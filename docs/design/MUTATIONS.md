@@ -2757,9 +2757,6 @@ mutations cover them).
 | `flt-fltout-pass` | C/Step | FltCallOut: an indeterminate argument is out | C/SemTestsFloat `not_fltCallOut_indet` | not measured |
 | `flt-fltout-nc` | C/Step | FltCallOut: conflicting operands are out | C/SemTestsFloat `not_fltCallOut_conflict` | not measured |
 | `flt-fneg-fmt` | C/Expr | Red.fneg: always binary64 | C/SemTestsFloat `fneg_zero` | not measured |
-| `flt-callin-bad` | C/Step | EnvViolation.callIn: unreadable floating arguments are a violation | C/SemTestsFloat `callIn_flt_not_bad` | not measured |
-| `flt-readable-flt` | C/Step | ArgsReadable: `long double` arguments read too | C/SemTestsFloat `callIn_flt_readable` | not measured |
-| `flt-readable-len` | C/Step | ArgsReadable: the argument count unchecked | C/SemTestsFloat `callIn_flt_readable` | not measured |
 | `flt-fltout-void` | C/Step | FltCallOut: a missing return value as an argument is out | C/SemTestsFloat `not_fltCallOut_void` | not measured |
 | `flt-decode-off` | C/Mem | Decode.flt: no decoding | C/SemTestsFloat `nan_round_trip` | not measured |
 | `flt-retoutub-indet` | C/Step | Step.retOutUB: an indeterminate `long double` return is out | C/SemTestsFloat `retOutUB_indet` | not measured |
@@ -3654,7 +3651,6 @@ whose tests changed). The third added `fcabi-toabi-f32-fmt`, killed.
 | `fcabi-ofabi-f64-int` | C/Value | OfAbi.f64: a `double` read from an INTEGER value | C/SemTestsFloat `ofAbi_flt` | not measured |
 | `fcabi-ofabi-f32-fmt` | C/Value | OfAbi.f32: any floating type reads 32 SSE bits | C/SemTestsFloat `ofAbi_class_mismatch` | not measured |
 | `fcabi-missingflt` | C/Step | ToAbiRet: no value for a `double` function that fell off its end | C/SemTestsFloat `toAbiRet_missing_dbl` | not measured |
-| `fcabi-readable-flt` | C/Step | ArgsReadable: no floating argument is readable | C/SemTestsFloat `callIn_dbl_readable` | not measured |
 | `fcabi-missingflt-f64` | C/Step | ToAbiRet.missingFlt: only a `double` function returns SSE bits after falling off its end | C/SemTestsFloat `toAbiRet_missing_dbl` | not measured |
 | `fcabi-toabi-f32-fmt` | C/Value | ToAbi.f32: a `float` value passed as a value of any floating type | C/SemTestsFloat `toAbi_flt_width` | not measured |
 
@@ -4014,6 +4010,130 @@ initialisation steps), each killed by a test of
 | `bf-kept-index` | C/BitField | bfKept: each byte is judged by the next byte's mask, so a filled byte is read | VerifiedCC/C/SemTestsBitfields `bf_write_mixed_no_expose` | not measured |
 | `bf-desig-ub` | C/Expr | RedUB.bitFieldAt: a null designator is not undefined | VerifiedCC/C/SemTestsBitfields `bf_null_designator_ub` | not measured |
 
+## Variable length arrays and `alloca`
+
+The rules of `Step.lean` and `Expr.lean` for variably modified types and
+`__builtin_alloca`, and their helpers in `Vla.lean` (docs/C-SEMANTICS.md,
+*Variable length arrays and `alloca`*). Each mutation's designated check
+is its named test, which kills it; the compiler's proofs were not
+measured ("not measured" below). The intake refusing these constructs
+does not keep a proof from rejecting a mutant: a proof that cases on a
+rule still uses its premises (`vla-alloca-plugret` changes the
+`PlugRet` premise of `Step.alloca` that
+VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `vla-bound-block` | C/Step | Step.vlaBoundS: the size is stored in another block than the bound's | VerifiedCC/C/SemTestsVla `vla_bound_eval` | not measured |
+| `vla-bound-pos` | C/Step | Step.vlaBoundV: a size of 0 is stored | VerifiedCC/C/SemTestsVla `vla_bound_zero_no_store` | not measured |
+| `vla-bound-range` | C/Step | Step.vlaBoundV: a size that size_t cannot hold is stored, converted | VerifiedCC/C/SemTestsVla `vla_bound_too_large_no_store` | not measured |
+| `vla-bound-ub-range` | C/Step | Step.vlaBoundUB: a size that size_t cannot hold is not undefined | VerifiedCC/C/SemTestsVla `vla_bound_too_large_ub` | not measured |
+| `vla-bound-ub` | C/Step | Step.vlaBoundUB: a size of 0 is not undefined (C17 6.7.6.2p5) | VerifiedCC/C/SemTestsVla `vla_bound_zero_ub` | not measured |
+| `vla-alloc-eval` | C/Step | Step.vlaAllocS: the allocation forgets the element alignment | VerifiedCC/C/SemTestsVla `vla_alloc_eval` | not measured |
+| `vla-alloc-bind` | C/Step | Step.vlaAllocV: the new block is not given to the array | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
+| `vla-alloc-kind` | C/Step | Step.vlaAllocV: a VLA of const elements is writable | VerifiedCC/C/SemTestsVla `vla_alloc_const_readonly` | not measured |
+| `vla-align` | C/Vla | vlaAlign: a VLA is aligned to its element only, not to 16 (psABI 3.1.2) | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
+| `vla-alloc-ub` | C/Step | Step.vlaAllocUB: a VLA that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `vla_alloc_unplaceable_ub` | not measured |
+| `vla-alloc-ub-placeable` | C/Step | Step.vlaAllocUB: a VLA that a placement holds may also be undefined | VerifiedCC/C/SemTestsVla `vla_alloc_keeps_cont` | not measured |
+| `vla-free` | C/Step | Step.vlaFreeS: the end of a VLA's block does not free it | VerifiedCC/C/SemTestsVla `vla_free_ends` | not measured |
+| `vla-exit` | C/Step | Step.vlaExitS: a jump out of a VLA's scope does not leave its block | VerifiedCC/C/SemTestsVla `vla_exit_cont` | not measured |
+| `vla-vmdecl` | C/Step | Step.vmDeclS: the declaration of a pointer to a VLA is not a no-op | VerifiedCC/C/SemTestsVla `vm_decl_noop` | not measured |
+| `vla-vmstatic` | C/Step | Step.vmStaticS: a block-scope static of VM type is not a no-op | VerifiedCC/C/SemTestsVla `vm_decl_noop` | not measured |
+| `vla-sizeof` | C/Expr | Red.vlaSizeof: sizeof of a VLA is 0 | VerifiedCC/C/SemTestsVla `vla_sizeof_value` | not measured |
+| `vla-vmkids` | C/Vla | vmKids: sizeof of a VLA does not evaluate its size | VerifiedCC/C/SemTestsVla `vla_sizeof_unfolds` | not measured |
+| `vla-vmkids-stride` | C/Vla | vmKids: the element size of vmPtrAdd/vmPtrDiff is an unsequenced operand, not evaluated after the two | VerifiedCC/C/SemTestsVla `vm_ptr_add_unfolds` | not measured |
+| `vla-vmstride` | C/Vla | vmStride: the element size of vmPtrDiff is never started | VerifiedCC/C/SemTestsVla `vm_ptr_diff_unfolds` | not measured |
+| `vla-ptradd-stride-conflict` | C/Expr | Red.vmPtrAdd: the element size's reads conflict with the operands' accesses | VerifiedCC/C/SemTestsVla `vm_ptr_add_stride_after_operand` | not measured |
+| `vla-ptrdiff-stride-conflict` | C/Expr | Red.vmPtrDiff: the element size's reads conflict with the operands' accesses | VerifiedCC/C/SemTestsVla `vm_ptr_add_stride_after_operand` | not measured |
+| `vla-vmkids-order` | C/Vla | vmKids: the pointer and index operands of vmPtrAdd are swapped | VerifiedCC/C/SemTestsVla `vm_ptr_add_unfolds` | not measured |
+| `vla-ptradd-scale` | C/Expr | Red.vmPtrAdd: the index is not scaled by the run-time element size | VerifiedCC/C/SemTestsVla `vm_ptr_add_scaled` | not measured |
+| `vla-ptradd-sub` | C/Expr | Red.vmPtrAdd: p - i adds i | VerifiedCC/C/SemTestsVla `vm_ptr_sub_scaled` | not measured |
+| `vla-ptradd-conflict` | C/Expr | Red.vmPtrAdd: conflicting operands are not undefined | VerifiedCC/C/SemTestsVla `vm_ptr_add_conflict_ub` | not measured |
+| `vla-ptrdiff-exact` | C/Expr | Red.vmPtrDiff: pointers not a whole number of elements apart may be subtracted | VerifiedCC/C/SemTestsVla `vm_ptr_diff_inexact_ub` | not measured |
+| `vla-ptrdiff-value` | C/Expr | Red.vmPtrDiff: the difference is in bytes, not elements | VerifiedCC/C/SemTestsVla `vm_ptr_diff_value` | not measured |
+| `vla-inslice` | C/Expr | NodeInSlice: a VLA node with no step is stuck, not undefined | VerifiedCC/C/SemTestsVla `vm_nodes_inSlice` | not measured |
+| `vla-lenruntime` | C/Vla | lenRuntime: an unspecified length [*] does not make an array variably modified | VerifiedCC/C/SemTestsVla `vla_runtime_array` | not measured |
+| `vla-alloca-base` | C/Step | Step.alloca: the allocation is freed at the end of the innermost block, not at return | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
+| `vla-alloca-settle` | C/Step | Step.alloca: the operand's accesses are not settled by the call | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
+| `vla-alloca-align` | C/Vla | allocaAlign: alloca's block is not aligned to 16 | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
+| `vla-alloca-ub` | C/Step | Step.allocaUB: an alloca that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `alloca_huge_ub` | not measured |
+| `vla-alloca-ub-placeable` | C/Step | Step.allocaUB: an alloca that a placement holds may also be undefined | VerifiedCC/C/SemTestsVla `alloca_placeable_not_ub` | not measured |
+| `vla-alloca-unfold` | C/Expr | Red.allocaUnfold: alloca's operand is dropped | VerifiedCC/C/SemTestsVla `alloca_unfolds` | not measured |
+| `vla-isalloca` | C/Vla | IsAlloca: an embedder builtin named __builtin_alloca is alloca without its declaration | VerifiedCC/C/SemTestsVla `alloca_needs_decl` | not measured |
+| `vla-isalloca-first` | C/Vla | IsAlloca: any declaration of the name in the table counts, not the one the frontend used | VerifiedCC/C/SemTestsVla `alloca_first_decl` | not measured |
+| `vla-extent-rows` | C/Expr | arrayExtent: a fixed-length array of VLA rows asks nothing, so a one-past designator decays | VerifiedCC/C/SemTestsVla `vla_rows_extent` | not measured |
+| `vla-bytes-min` | C/Vla | vlaBytes: a request of no bytes is a block of no bytes | VerifiedCC/C/SemTestsVla `alloca_zero_unique` | not measured |
+| `vla-extent-align` | C/Expr | arrayExtent: a fixed-length array of VLA rows asks no alignment | VerifiedCC/C/SemTestsVla `vla_rows_extent` | not measured |
+| `vla-extent-valign` | C/Expr | arrayExtent: an array of variable or unknown length asks only its element's own alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
+| `vla-rowsize` | C/Expr | rowSize: an array of fixed rows has no static size, so it asks one byte | VerifiedCC/C/SemTestsVla `fixed_rows_extent` | not measured |
+| `vla-extent-fixalign` | C/Expr | arrayExtent: an array of statically sized rows asks only the row's own alignment | VerifiedCC/C/SemTestsVla `fixed_rows_extent` | not measured |
+| `vla-ptralign` | C/Value | ptrAlign: a pointer to a VLA type asks only alignOf of its innermost element, without the frontend's layout (long double) | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
+| `vla-runtimearray` | C/Value | runtimeArray: only the outermost length counts | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
+| `vla-inneralign` | C/Value | innerAlign: the alignment of the outermost element only | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
+| `vla-alloc-sizeok` | C/Step | Step.vlaAllocV: a wrapped or too large size is allocated | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_no_alloc` | not measured |
+| `vla-alloc-ub-size` | C/Step | Step.vlaAllocUB: a wrapped size is not undefined | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_ub` | not measured |
+| `vla-sizeok-exact` | C/Step | VlaSizeOk: the computed size need not be the exact size | VerifiedCC/C/SemTestsVla `vla_size_exact` | not measured |
+| `vla-sizeok-max` | C/Step | VlaSizeOk: a size above PTRDIFF_MAX is accepted | VerifiedCC/C/SemTestsVla `vla_alloc_too_large_ub` | not measured |
+| `vla-exact-bound` | C/Expr | vlaExact: a variable length does not multiply the size | VerifiedCC/C/SemTestsVla `vla_size_exact` | not measured |
+| `vla-exact-fixed` | C/Expr | vlaExact: a constant length does not multiply the size | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_ub` | not measured |
+| `vla-boundval` | C/Expr | boundVal: only the low four bytes of the bound are read | VerifiedCC/C/SemTestsVla `vla_alloc_wrapped_ub` | not measured |
+| `vla-decay-min` | C/Expr | decayExtent: an exact size of 0 asks no byte, so a one-past designator decays | VerifiedCC/C/SemTestsVla `vla_decay_zero_size_one_byte` | not measured |
+| `vla-decay-exact` | C/Expr | decayExtent: a VLA designator asks only one row, not its exact size | VerifiedCC/C/SemTestsVla `vla_decay_short_no_step` | not measured |
+| `vla-rowalign-quals` | C/Expr | rowAlign: an aligned typedef of a nested element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-extent-quals` | C/Expr | arrayExtent: an aligned typedef of the element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-inneralign-quals` | C/Value | innerAlign: an aligned typedef of the element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-ptralign-quals` | C/Value | ptrAlign: an aligned typedef of the VLA type itself is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-ret-stmtexpr-refused` | Frontend/Slice | Slice: a `return` with a statement expression in a VLA's scope is not refused for itself | tests/lean/IntakeTests `vla_ret_stmt_expr_rejected` | not measured |
+| `vla-anynode-complit` | Frontend/Slice | Slice.Expr.anyNode: a compound literal's initialiser is not searched | tests/lean/IntakeTests `vla_ret_stmt_expr_rejected` | not measured |
+| `vla-ptrdiff-fixed-refused` | Frontend/Slice | Slice: a fixed-stride pointer subtraction with a variably modified pointee is not refused as `slice.vla` | tests/lean/IntakeTests `vm_ptr_diff_fixed_rejected` | not measured |
+| `vla-vmtype-pointer` | Frontend/Slice | Slice.vmType: a pointer to a variably modified type is not variably modified | tests/lean/IntakeTests `vm_ptr_diff_fixed_rejected` | not measured |
+| `vla-atomic-ptradd-refused` | Frontend/Slice | Slice: an atomic addition to a pointer to a VLA is not refused as `slice.vla` | tests/lean/IntakeTests `vm_atomic_ptr_add_rejected` | not measured |
+| `vla-atomic-vmsized` | Frontend/Slice | ExprNode.vmAtomicPtrAdd: a fixed-stride atomic pointer addition with a variably modified pointee is refused as slice.vla | tests/lean/IntakeTests `vm_atomic_ptr_add_rejected` | not measured |
+| `vla-rmw-call-refused` | Frontend/Slice | Slice.checkFunction: a full expression with a VLA pointer update and a call is not refused | VerifiedCC/C/SemTestsVlaFrontend `frontend_vm_rmw_call_refused` | not measured |
+| `vla-lift-vm-ptr-add` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer addition on a pointer to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |
+| `vla-lift-vm-ptr-diff` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer subtraction on pointers to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |
+| `vla-early-sizeof-src` | C/EvalOrder | nodeEarlyOk: an unevaluated vlaSizeof fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
+| `vla-early-vm-ptr-src` | C/EvalOrder | nodeEarlyOk: unevaluated VLA pointer arithmetic fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
+| `vla-early-vm-op` | C/Expr | RExpr.earlyOk: an unfolded vlaSizeof fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
+| `vla-early-stride` | C/Expr | RExpr.earlyOk: the element size of VLA pointer arithmetic is not checked before it is started | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
+| `vla-rmw-call-builtin` | Frontend/Slice | ExprNode.isCall: a builtin (sequenced as a call) does not count as a call | VerifiedCC/C/SemTestsVlaFrontend `frontend_vm_rmw_call_refused` | not measured |
+| `vla-rmw-effect-refused` | Frontend/Slice | Slice: the frontend's `p = p + e` for a VLA pointer is not refused when `e` may have a side effect | tests/lean/IntakeTests `vm_rmw_effect_rejected` | not measured |
+| `vla-decay-packed-refused` | C/Expr | decayExtent: a member asks the alignment its structure's layout gives it (packed layouts modelled, not refused) | VerifiedCC/C/SemTestsVla `packed_member_decay_natural` | not measured |
+| `vla-decay-quals` | C/Expr | decayExtent: an aligned typedef of the designator's type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-alloca-plugret` | C/Step | Step.alloca: the sequenced operands before the call are not settled by it | VerifiedCC/C/SemTestsVla `alloca_settles_comma` | not measured |
+| `vla-decay-fallback-align` | C/Expr | decayExtent: an aligned typedef of a fixed array designator's type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-ptrdiff-samesize` | C/Expr | SameShape: the evaluated lengths of a dimension need not agree | VerifiedCC/C/SemTestsVla `vm_ptr_diff_bounds_mismatch_ub` | not measured |
+| `vla-shape-depth` | C/Expr | SameShape: only the outermost lengths are compared | VerifiedCC/C/SemTestsVla `vla_shape_inner_mismatch` | not measured |
+| `vla-addbase-stmtexpr` | C/Step | Cont.addBase: an alloca inside a statement expression ends with it | VerifiedCC/C/SemTestsVla `alloca_in_stmt_expr_base` | not measured |
+| `vla-vaarg-reg-shape` | C/Expr | Red.vaArgReg: the slot's recorded type need not agree with the va_arg type's saved lengths | VerifiedCC/C/SemTestsVarargs `va_arg_reads_slot_shape` | not measured |
+| `vla-vaarg-ovf-shape` | C/Expr | Red.vaArgOvf: the slot's recorded type need not agree with the va_arg type's saved lengths | VerifiedCC/C/SemTestsVarargs `va_arg_reads_slot_shape` | not measured |
+| `vla-unseqkids` | C/Step | unseqKids: the stride of vmPtrAdd/vmPtrDiff counts as an unsequenced operand in ExprConflict | VerifiedCC/C/SemTestsVla `vm_ptr_add_stride_no_conflict` | not measured |
+| `vla-snaplens` | C/Expr | snapLens: a variadic argument's variable length is recorded unevaluated | VerifiedCC/C/SemTestsVla `vla_snap_lens` | not measured |
+| `vla-snaplens-call` | C/Step | CallStep.internalVa: a variadic argument's type is recorded with its lengths as written | VerifiedCC/C/SemTestsVla `internalVa_records_snapped` | not measured |
+| `vla-snaplens-ret` | C/Expr | snapLens: lengths behind a function return type are recorded unevaluated | VerifiedCC/C/SemTestsVla `vla_snap_lens` | not measured |
+| `vla-vashape` | C/Expr | VaShape: a va_arg type's saved length is not compared with the argument's | VerifiedCC/C/SemTestsVla `va_shape_vla` | not measured |
+| `vla-shape-pointer` | C/Expr | SameShape: lengths behind pointers are not compared | VerifiedCC/C/SemTestsVla `vla_shape_pointer_mismatch` | not measured |
+| `vla-shape-atomic` | C/Expr | SameShape: lengths behind atomic types are not compared | VerifiedCC/C/SemTestsVla `vla_shape_atomic_function_mismatch` | not measured |
+| `vla-shape-function` | C/Expr | SameShape: lengths behind function return types are not compared | VerifiedCC/C/SemTestsVla `vla_shape_atomic_function_mismatch` | not measured |
+| `vla-lenval-bound` | C/Expr | lenVal: a variable length is never known | VerifiedCC/C/SemTestsVla `vm_ptr_diff_bounds_mismatch_ub` | not measured |
+| `vla-decay-derefaddr` | C/Expr | decayExtent: `*&e` is not `e`'s designator (`*(&s.data)` asks an element past a flexible member) | VerifiedCC/C/SemTestsVla `flex_member_decay_deref_addr` | not measured |
+| `vla-derefaddr-depth` | C/Expr | addrTarget: only one `*&` is cancelled | VerifiedCC/C/SemTestsVla `flex_member_decay_deref_addr` | not measured |
+| `vla-derefaddr-comma` | C/Expr | addrTarget: a comma's right operand is not followed (`*((void)0, &s.data)` asks an element past the flexible member) | VerifiedCC/C/SemTestsVla `flex_member_decay_comma_addr` | not measured |
+| `vla-decay-flex` | C/Expr | decayExtent: a flexible array member asks one row, so its decay is undefined when no row fits | VerifiedCC/C/SemTestsVla `flex_member_decay_extent` | not measured |
+| `vla-decay-rows` | C/Expr | decayExtent: an array of unknown length of VLA rows asks one byte, not one row | VerifiedCC/C/SemTestsVla `vla_decay_incomplete_rows` | not measured |
+| `vla-extent-zero-rows` | C/Expr | arrayExtent: an array of unknown length of rows of size 0 asks no byte, so a one-past designator decays | VerifiedCC/C/SemTestsVla `incomplete_zero_rows_extent` | not measured |
+| `vla-ptrdiff-stride` | C/Expr | Red.vmPtrDiff: a stride of 0 is not undefined | VerifiedCC/C/SemTestsVla `vm_ptr_diff_zero_stride_ub` | not measured |
+| `vla-inneralign-layout` | C/Value | innerAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vm_ptr_align` | not measured |
+| `vla-rowsize-enum` | C/Expr | rowSize: the frontend's layout without the unit's enumeration table | VerifiedCC/C/SemTestsVla `vla_enum_rows_extent` | not measured |
+| `vla-rowsize-layout` | C/Expr | rowSize: an element the slice has no values of has no size, so its rows ask one byte | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
+| `vla-rowalign-layout` | C/Expr | rowAlign: an element the slice has no values of asks no alignment | VerifiedCC/C/SemTestsVla `vla_ld_rows_extent` | not measured |
+| `vla-sizeknown` | C/Step | Step.vlaAllocUB: an allocation whose exact size nothing computes is undefined, not stuck | VerifiedCC/C/SemTestsVla `vla_alloc_unknown_stuck` | not measured |
+| `vla-exact-layout` | C/Expr | vlaExact: the innermost element is sized by the slice's scalars only, not the frontend's layout | VerifiedCC/C/SemTestsVla `vla_alloc_long_double_wrapped_ub` | not measured |
+| `vla-const-depth` | C/Vla | vlaConst: only the outermost element type's const counts | VerifiedCC/C/SemTestsVla `vla_alloc_const_2d` | not measured |
+| `vla-alloca-decl` | C/Vla | allocaDecl: alloca's operand is an int, not a size_t | VerifiedCC/C/SemTestsVlaFrontend `frontend_alloca` | not measured |
+| `vla-alloca-bycall` | C/Step | Step.alloca: the return settles the operand as a sequence point, not as a call's | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
+| `vla-addbase` | C/Step | Cont.addBase: the block is not added to the function's outermost block | VerifiedCC/C/SemTestsVla `alloca_survives_break` | not measured |
+
 ## Milestone 6, PR 2 (PIEs)
 
 The rules that let the check read a position-independent executable
@@ -4296,7 +4416,7 @@ each batch was run once on its own.
 | `atom-promo-atomic` | C/Value | promoChanges: atomic parameter never promotes | C/SemTestsAtomics `atomic_promo` | not measured |
 | `atom-vol-silent` | C/Step | Step.atomic: volatile load or store also silent | C/SemTestsAtomics `atomic_vol_not_silent` | not measured |
 | `atom-callin-nonatomic` | C/Step | Step.callIn: atomic parameter type to OfAbiList | C/SemTestsFloat `callIn_dbl` (imported first; `SemTestsAtomics.callIn_atomic_param` checks it too) | not measured |
-| `atom-envviol-nonatomic` | C/Step | EnvViolation.callIn: atomic parameter type to ArgsReadable | C/SemTestsFloat `callIn_flt_not_bad` (imported first; `SemTestsAtomics.callIn_atomic_param` checks it too) | not measured |
+| `atom-envviol-nonatomic` | C/Step | EnvViolation.callIn: atomic parameter type to OfAbiList | C/SemTestsAtomics `callIn_atomic_param` | not measured |
 | `atom-ubsome-back` | C/Atomic | AtomicUBSome.farithBack: undefined when the result converts back | C/SemTestsAtomics `rmw_one_no_ubsome` | not measured |
 | `atom-casok-expected-val` | C/Atomic | AtomicStep.casOk: object's value for `*expected`'s in label | C/SemTestsAtomics `cas_ptr_provenance` | not measured |
 | `atom-volredex-store` | C/Atomic | AtomicVolRedex: volatile store not one | C/SemTestsAtomics `atomic_vol_store_not_silent` | not measured |
@@ -4461,7 +4581,6 @@ still refuses them. The named tests are in
 | `m4sv-toabi-expose` | C/Value | ToAbi.agg: exposes nothing | C/SemTestsStructAbi `toAbi_agg_ptr_exposes` | not measured |
 | `m4sv-padstore-frag` | C/Value | PadStore: a fragment kept in padding | C/SemTestsStructAbi `pad_store_no_frag` | not measured |
 | `m4sv-membervalagg-fp` | C/Expr | Red.memberValAgg: the value's footprint | C/SemTestsStructAbi `member_val_agg_source` | not measured |
-| `m4sv-envviolation-unit` | C/Step | EnvViolation.callIn: unit 0's table | C/SemTestsStructAbi `callIn_agg_unit_table` | not measured |
 | `m4sv-envviolation-extret-unit` | C/Step | EnvViolation.extRet: unit 0's table | C/SemTestsStructAbi `extRet_agg_unit_table` | not measured |
 | `m4sv-layoutsize` | C/Value | layoutSize: an array member has no storage size | C/SemTestsStructAbi `pad_at_md` | not measured |
 | `m4sv-layoutsize-float` | C/Value | layoutSize: no size for a long double member | C/SemTestsStructAbi `pad_at_ldouble` | not measured |
@@ -4483,7 +4602,6 @@ still refuses them. The named tests are in
 | `m4sv-extvaraggs-ub` | C/Step | Step.callUB: a structure variadic argument is undefined | C/SemTestsStructAbi `var_aggs_not_ub` | not measured |
 | `m4sv-aggnode-void` | C/Expr | AggNodeIn: assigning the missing value to an unlaid-out structure is stuck | C/SemTestsStructAbi `assign_enum_missing_node` | not measured |
 | `m4sv-intvolagg-ub` | C/Step | Step.callUB: a call with a volatile-member parameter is undefined | C/SemTestsStructAbi `int_vol_agg_not_ub` | not measured |
-| `m4sv-callin-volaggparams` | C/Step | Step.callInUB: a callback with a volatile-member parameter is undefined | C/SemTestsStructAbi `callIn_vol_agg_no_ub` | not measured |
 | `m4sv-initaggub-volfirst` | C/Step | Step.initAggUB: the missing value into a volatile-member structure is stuck | C/SemTestsStructAbi `init_vol_missing_wrong` | not measured |
 | `m4sv-aggnode-volfirst` | C/Expr | AggNodeIn: assigning the missing value to a volatile-member structure is stuck | C/SemTestsStructAbi `assign_vol_missing_node` | not measured |
 | `m4sv-laidout-fam` | C/Value | LaidOut: a flexible array member needs a size | C/SemTestsStructAbi `laidOut_fam` | not measured |
@@ -4499,7 +4617,6 @@ still refuses them. The named tests are in
 | `m4sv-initaggub-void` | C/Step | Step.initAggUB: the missing value into an unlaid-out structure is stuck | C/SemTestsStructAbi `init_enum_missing_wrong` | not measured |
 | `m4sv-initstore-volabove` | C/Step | Step.initStore: a structure store under a volatile object has a rule | C/SemTestsStructAbi `init_vol_outer_member_stuck` | not measured |
 | `m4sv-extret-step-unit` | C/Step | Step.extRet: unit 0's table | C/SemTestsStructAbi `extRet_agg_step` | not measured |
-| `m4sv-callin-step-unit` | C/Step | Step.callIn: unit 0's table | C/SemTestsStructAbi `callIn_agg_step` | not measured |
 | `m4sv-missingagg-size` | C/Step | ToAbiRet.missingAgg: any number of bytes | C/SemTestsStructAbi `toAbiRet_missing_agg` | not measured |
 | `m4sv-initagg-store` | C/Mem | InitAgg: stores nothing | C/SemTestsStructAbi `bind_agg_param` | not measured |
 
@@ -4937,8 +5054,6 @@ once the same way: both killed.
 | `ea-intenumcall-args` | C/Step | IntEnumCall: a call with too few arguments into such a definition is stuck | C/SemTestsEnumAbi `int_enum_arity_ub` | not measured |
 | `ea-intenumcall-pass` | C/Step | IntEnumCall: a call passing the missing value into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_param_missing_ub` | not measured |
 | `ea-intenumcall-passable` | C/Step | IntEnumCall: an indeterminate or dangling argument into such a definition is stuck | C/SemTestsEnumAbi `int_enum_param_unpassable_ub` | not measured |
-| `ea-callin-violation-enums` | C/Step | EnvViolation.callIn: a callback's arguments checked with unit 0's enum table | C/SemTestsEnumAbi `callIn_enum_unit_table` | not measured |
-| `ea-callinub-enumparam` | C/Step | Step.callInUB: a callback with an enumerated parameter is undefined | C/SemTestsEnumAbi `callIn_enum_param_no_ub` | not measured |
 | `ea-enumparams-atomic` | C/Step | EnumParams: an `_Atomic enum` parameter not counted | C/SemTestsEnumAbi `cba_atomic_not_ub` | not measured |
 | `ea-intenumcall-atomic` | C/Step | IntEnumCall: arguments compared with the atomic parameter types | C/SemTestsEnumAbi `cba_atomic_not_ub` | not measured |
 | `ea-intenumcall-knr-atomic` | C/Step | IntEnumCall: an old-style atomic parameter checked against its unpromoted type | C/SemTestsEnumAbi `cbka_knr_atomic_not_ub` | not measured |
@@ -5078,6 +5193,7 @@ test.
 | `m50-touches-hi` | Target/X64/Abi | Touches: an access must start below the range's start, not its end | Target/AbiTests `not_accsMatch_unmatched_vol` | not measured |
 | `m50-touches-lo` | Target/X64/Abi | Touches: an access straddling a range's start does not touch it | Target/AbiTests `not_accsMatch_unmatched_straddle` | not measured |
 | `m50-accs-skip` | Target/X64/Abi | AccsMatch: an unmatched access may touch a volatile range | Target/AbiTests `not_accsMatch_unmatched_vol` | not measured |
+| `c1-accs-unread` | Target/X64/Abi | AccsMatch: a volatile event's value may be unread | Target/AbiTests `not_accsMatch_vol_unread` | not measured |
 | `m50-accs-bytes` | Target/X64/Abi | AccsMatch: a volatile access need not have the value's bytes | Target/AbiTests `not_accsMatch_vol_value` | not measured |
 | `m50-accs-kind` | Target/X64/Abi | AccsMatch: a read may be a volatile write | Target/AbiTests `not_accsMatch_kind` | not measured |
 | `m50-sig-ret` | C/AbiDomain | RetCovered: any result type is covered | Target/AbiTests `not_sigCovered_struct_ret` | not measured |
@@ -5209,3 +5325,277 @@ exclusion in their hunks.
 | `elf-tls-dynsym-value` | Elf | File.tlsErrors: a dynamic definition may label bytes of the initialization image (by its value) | ElfTests `tls_sym_value` | none |
 | `elf-tls-dynsym-section` | Elf | File.tlsErrors: a dynamic section symbol may be in a thread-local section | ElfTests `tls_sym_value` | none |
 | `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | none (the reader refuses such an anchor first) |
+
+## The ABI relation's C side (decision 50, PR C1)
+
+The shape rule (`CallInShape`, `RetShape`), the event `callInUncovered`
+and the call-in steps' `DefCovered` premise in `C/Step.lean`, and the
+shapes (`AbiVal.shape`, `tyShape`) in `C/AbiDomain.lean`
+(docs/design/ABI-MATCH.md, section 4). Most are tested in
+`VerifiedCC/C/SemTestsAbiShape.lean`, which imports only the semantics;
+the rest by the slice tests whose behaviour they change.
+`c1-abity-unread` (`abiTy` of an unread value) was dropped before the
+first run: `valBytes` of an unread value is empty, so the mutant is
+equivalent.
+
+Nine older mutants were removed with their targets: `flt-callin-bad`,
+`flt-readable-flt`, `flt-readable-len` and `fcabi-readable-flt`
+mutated `ArgsReadable`, which is gone (a call in to a definition with
+a `long double` parameter is now `callInUncovered`, and the argument
+count is the shape rule's); `m4sv-envviolation-unit`,
+`m4sv-callin-step-unit` and `ea-callin-violation-enums` mutated the
+unit whose tables check a call in's aggregate or enum arguments, and
+`m4sv-callin-volaggparams` and `ea-callinub-enumparam` the
+`Step.callInUB` premises excluding volatile-member and enum
+parameters; a covered definition has no aggregate or enum parameter,
+so all five became equivalent. `c-r2-impossible-read`,
+`c-c4-area-step` and `atom-envviol-nonatomic` were re-anchored and
+their tests changed with the shape rule.
+
+All 27, with the twelve older mutants whose hunks or tests changed,
+were run together (`scripts/mutation_check.py -j 4`, without the
+artifact cache). Three escaped to another test: the two `nonatomic`
+mutants broke `callIn_dbl_readable` (imported before
+`SemTestsAtomics`), whose statement was then given per parameter so
+that it no longer depends on the spelling of the parameter types, and
+`c1-retshape-val` dropped `RetShape`'s use of `L` (a section variable,
+so the definition lost the argument) and now keeps it. Those three and
+the five mutants killed by `callIn_dbl_readable` were run again, and
+each of the 39 was killed by the named test.
+
+Codex's first review of PR #284 added `c1-retshape-unread`,
+`c1-asmviol-unread`, `c1-uncov-badops` and `c1-envviol-extret-conv`;
+they were run with the seven mutants whose tests changed with them
+(`asm-bad-ofabi`, `asm-bad-label`, `asm-violation-noblock`,
+`m4t-asm-start`, `m4t-asm-exit`, `c1-retshape-nopending`,
+`c1-tyshape-enum-complete`), and all eleven were killed by the named
+test.
+
+The intake's refusal of definitions outside `C.DefCovered` (a trusted
+narrowing of InSlice, `slice.abi`) added `c1-slice-abi` and
+`c1-slice-abi-unchecked`; both were killed by the named test. Where no
+function may be called, a call in with any arguments is a violation
+until C2 (a call in at a non-exported entry); `c1-callinshape-no-target`
+and `c1-callinshape-any` replace the two mutants of the canonical
+`callIn fa []` that rule had. `c1-accs-unread` drops `AccsMatch.vol`'s
+refusal of an `unread` value, which an empty access would otherwise
+match.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `c1-callinshape-no-target` | C/Step | CallInShape: where no function may be called, only the empty argument list fits | C/SemTestsAbiShape `callIn_no_target` | not measured |
+| `c1-callinshape-any` | C/Step | CallInShape: any argument list fits at any address, a covered definition's too | C/SemTestsAbiShape `callIn_arity_impossible` | not measured |
+| `c1-callinshape-covered` | C/Step | CallInShape: a definition that is not covered has callIn shapes too | C/SemTestsStructAbi `callIn_agg_uncovered` | not measured |
+| `c1-callinshape-shapes` | C/Step | CallInShape: the arguments' shapes are not compared with the parameters' | C/SemTestsFloat `callIn_dbl_readable` | not measured |
+| `c1-callinshape-nonatomic` | C/Step | CallInShape: an atomic parameter's shape is its atomic type's (none) | C/SemTestsAtomics `callIn_atomic_param` | not measured |
+| `c1-retshape-void` | C/Step | RetShape: a void call cannot return | C/SemTestsAbiShape `extRet_void_violation` | not measured |
+| `c1-retshape-val` | C/Step | RetShape: a result of any shape fits | C/SemTestsEnumAbi `ext_enum_ret_bad_width` | not measured |
+| `c1-retshape-mismatch` | C/Step | RetShape: a void result of a value call, or a value of a void call, fits | C/SemTestsAbiShape `extRet_missing_impossible` | not measured |
+| `c1-retshape-unit` | C/Step | RetShape: the result's shape is read with unit 0's tables | C/SemTestsEnumAbi `extRet_enum_unit_table` | not measured |
+| `c1-retshape-nopending` | C/Step | RetShape: with no pending call, no return is possible | C/SemTestsAbiShape `extRet_no_pending_violation` | not measured |
+| `c1-retshape-nonatomic` | C/Step | RetShape: an atomic result's shape is its atomic type's (none) | C/SemTestsAbiShape `extRet_atomic_result` | not measured |
+| `c1-envviol-extret-shape` | C/Step | EnvViolation.extRet: an ill-shaped return is the environment's violation | C/SemTestsEnumAbi `ext_enum_ret_bad_width` | not measured |
+| `c1-envviol-callin-shape` | C/Step | EnvViolation.callIn: an ill-shaped call in is the environment's violation | C/SemTestsFloat `callIn_dbl_readable` | not measured |
+| `c1-uncov-covered` | C/Step | EnvViolation.callInUncovered: a covered definition's call in may be callInUncovered | C/SemTestsAbiShape `callInUncovered_covered` | not measured |
+| `c1-uncov-target` | C/Step | EnvViolation.callInUncovered: an address where no function may be called is uncovered | C/SemTestsAbiShape `callInUncovered_no_target` | not measured |
+| `c1-uncov-ops` | C/Step | EnvViolation.callInUncovered: a call in whose read disagrees with memory is a violation | C/SemTestsAbiShape `callInUncovered_impossible_ops` | not measured |
+| `c1-step-callin-covered` | C/Step | Step.callIn: a call in may enter a definition that is not covered | C/SemTestsAbiShape `callIn_uncovered_no_step` | not measured |
+| `c1-step-callinvol-covered` | C/Step | Step.callInVol: a call in may enter a definition that is not covered | C/SemTestsAbiShape `callIn_uncovered_no_step` | not measured |
+| `c1-step-callinub-covered` | C/Step | Step.callInUB: a call in to a definition that is not covered may be undefined | C/SemTestsAbiShape `callIn_uncovered_no_step` | not measured |
+| `c1-shape-unread` | C/AbiDomain | AbiVal.shape: an unpassed argument is INTEGER, of either class | C/SemTestsFloat `callIn_dbl_readable` | not measured |
+| `c1-tyshape-int` | C/AbiDomain | tyShape: every integer type is 64 bits | C/SemTestsFloat `callIn_dbl_readable` | not measured |
+| `c1-tyshape-ptr` | C/AbiDomain | tyShape: a pointer is 32 bits | C/SemTestsAbiShape `callIn_ptr_unread` | not measured |
+| `c1-tyshape-f32` | C/AbiDomain | tyShape: a float is 64 SSE bits | C/SemTestsAbiShape `callIn_float_unread` | not measured |
+| `c1-tyshape-f64` | C/AbiDomain | tyShape: a double is INTEGER | C/SemTestsFloat `callIn_dbl_readable` | not measured |
+| `c1-tyshape-agg` | C/AbiDomain | tyShape: a structure or union has no shape | C/SemTestsAbiShape `extRet_agg_violation` | not measured |
+| `c1-tyshape-enum-complete` | C/AbiDomain | tyShape: an incomplete enumerated type has its placeholder's shape | C/SemTestsAbiShape `extRet_incomplete_enum` | not measured |
+| `c1-tyshape-enum-int` | C/AbiDomain | tyShape: a complete enumerated type is 32 bits, whatever its compatible type | C/SemTestsAbiShape `extRet_packed_enum` | not measured |
+| `c1-retshape-unread` | C/Step | RetShape: a return may carry an unread result | C/SemTestsAbiShape `extRet_unread_impossible` | not measured |
+| `c1-asmviol-unread` | C/Step | AsmViolation: an asm block's end may carry an unread output | C/SemTestsAbiShape `asmRet_unread_impossible` | not measured |
+| `c1-uncov-badops` | C/Step | EnvViolation.callInUncovered: operations the environment may not make are no violation | C/SemTestsAbiShape `callInUncovered_bad_ops` | not measured |
+| `c1-envviol-extret-conv` | C/Step | EnvViolation.extRet: a well-shaped result that is no value of the type is no violation | C/SemTestsAbiShape `extRet_bool_invalid` | not measured |
+| `c1-slice-abi` | Frontend/Slice | checkCovered: a definition outside DefCovered is in the slice | IntakeTests `valist_param_rejected` | not measured |
+| `c1-slice-abi-unchecked` | Frontend/Slice | checkAt: definitions are not checked against DefCovered | IntakeTests `valist_param_check` | not measured |
+
+## Milestone 4, volatile, part (c1): a non-volatile access to a volatile object
+
+Each block records the byte ranges of its volatile-qualified subobjects
+(`Block.volatile`, from `volRanges`, set at every allocation with no
+default), and an access through a non-volatile lvalue that touches an
+object defined `volatile` (`VolTouch`: by designation for a named
+lvalue, by those bytes through a pointer) is undefined (C17 6.7.3p6,
+`RedUB.volObj`), as is a
+`__builtin_memcpy` of such bytes (`RedUB.volCopy`). The tests are in
+VerifiedCC/C/SemTestsVolatile.lean and SemTestsMemcpy.lean; each mutant
+was run once and killed by its named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4vc1-volobj` | C/Expr | RedUB.volObj never applies | C/SemTestsVolatile `vol_obj_nonvol_read_ub` | not measured |
+| `m4vc1-accessed-assign` | C/Expr | accessed: a simple assignment is no access | C/SemTestsVolatile `vol_obj_nonvol_write_ub` | not measured |
+| `m4vc1-entry-read` | C/Expr | RedUB.volObj: the entry read of a volatile parameter is undefined too | C/SemTestsVolatile `entry_read_not_volObj` | not measured |
+| `m4vc1-volhit` | C/Volatile | VolHit: an access must start inside a range to touch it | C/SemTestsVolatile `straddle_hit` | not measured |
+| `m4vc1-volranges-member` | C/Volatile | volRanges: a structure's members are not looked at | C/SemTestsVolatile `volRanges_member` | not measured |
+| `m4vc1-volranges-offset` | C/Volatile | volRanges: a member's ranges are not shifted to its offset | C/SemTestsVolatile `volRanges_member` | not measured |
+| `m4vc1-volranges-elems` | C/Volatile | volRanges: only an array's first element's ranges count | C/SemTestsVolatile `volRanges_member_array` | not measured |
+| `m4vc1-volobj-nohit` | C/Expr | VolTouch: any non-volatile access through a pointer is undefined | C/SemTestsVolatile `other_member_read_not_volObj` | not measured |
+| `m4vc1-named-designation` | C/Expr | VolTouch: a named lvalue is decided by its bytes too | C/SemTestsVolatile `union_member_not_touch` | not measured |
+| `m4vc1-named-member-vol` | C/Expr | namedObj: a member declared volatile is not | C/SemTestsVolatile `named_touch` | not measured |
+| `m4vc1-named-root-vol` | C/Expr | namedObj: a local declared volatile is not | C/SemTestsVolatile `named_touch` | not measured |
+| `m4vc1-named-desc` | C/Expr | VolTouch: a named object's own volatile subobjects are not looked at | C/SemTestsVolatile `named_touch` | not measured |
+| `m4vc1-union-merge` | C/Volatile | compRanges: a union's members' ranges are concatenated, not merged | C/SemTestsVolatile `volRanges_union_order` | not measured |
+| `m4vc1-volcopy-part` | C/Expr | RedUB.volCopy: a copy from a block with any volatile byte is undefined | C/SemTestsMemcpy `memcpy_ordinary_part_not_volCopy` | not measured |
+| `m4vc1-named-global` | C/Expr | namedObj: a global is not named | C/SemTestsVolatile `global_member_designation` | not measured |
+| `m4vc1-typesize-float` | C/Volatile | typeSize: an unmodelled floating type has no size | C/SemTestsVolatile `typeSize_storage` | not measured |
+| `m4vc1-push-all` | C/Volatile | pushRange: a range joins only the first it overlaps | C/SemTestsVolatile `merge_wide` | not measured |
+| `m4vc1-named-subscript` | C/Expr | ptrObj: `a[k]` of a declared array is not named | C/SemTestsVolatile `subscript_member_not_touch` | not measured |
+| `m4vc1-typesize-complex` | C/Volatile | typeSize: a complex type has no size | C/SemTestsVolatile `typeSize_storage` | not measured |
+| `m4vc1-unsized-member` | C/Volatile | compRanges: an unsized volatile member has no ranges | C/SemTestsVolatile `volRanges_complex_enum` | not measured |
+| `m4vc1-coalesce` | C/Volatile | compRanges: a structure's ranges that meet are not joined | C/SemTestsVolatile `volRanges_adjacent` | not measured |
+| `m4vc1-named-extent` | C/Expr | VolTouch: a named lvalue is judged by designation out of its object's bytes too | C/SemTestsVolatile `deref_array_past_first_bytes` | not measured |
+| `m4vc1-named-deref-array` | C/Expr | namedObj: `*p` is not named, so neither is `*a` of a declared array | C/SemTestsVolatile `deref_array_member_not_touch` | not measured |
+| `m4vc1-flexible` | C/Volatile | compRanges: a flexible array member takes every byte to the end | C/SemTestsVolatile `volRanges_flexible` | not measured |
+| `m4vc1-flexible-enum` | C/Volatile | volRangesWith: an array of volatile enumerated elements has no volatile bytes | C/SemTestsVolatile `volRanges_flexible_enum` | not measured |
+| `m4vc1-named-element` | C/Expr | elemLoc: `a[k]` is always the first element | C/SemTestsVolatile `subscript_later_member_not_touch` | not measured |
+| `m4vc1-named-element-bound` | C/Expr | elemLoc: an element past the array's end is designated | C/SemTestsVolatile `subscript_past_array_bytes` | not measured |
+| `m4vc1-named-const-idx` | C/Expr | elemLoc: a constant index is taken as element 0 | C/SemTestsVolatile `nested_subscript_const_not_touch` | not measured |
+| `m4vc1-const-idx` | C/Expr | constVal: no integer constant has a value | C/SemTestsVolatile `nested_subscript_const_not_touch` | not measured |
+| `m4vc1-named-ambiguous` | C/Expr | subscriptObj: an index from the offset under another is taken | C/SemTestsVolatile `nested_subscript_bytes` | not measured |
+| `m4vc1-named-addr-subscript` | C/Expr | ptrObj: `(&u)[0]` is not named | C/SemTestsVolatile `addr_subscript_not_touch` | not measured |
+| `m4vc1-bitfield` | C/Volatile | compRanges: a volatile bit-field has no volatile bytes | C/SemTestsVolatile `volRanges_bitfield` | not measured |
+| `m4vc1-constval-sub` | C/Expr | constVal: a difference is not a constant | C/SemTestsVolatile `nested_subscript_const_expr_not_touch` | not measured |
+| `m4vc1-named-elem-addr` | C/Expr | ptrObj: the index of `p + j` is dropped | C/SemTestsVolatile `elem_addr_subscript_not_touch` | not measured |
+| `m4vc1-addrobj` | C/Expr | addrObj: `&e` does not point to `e` | C/SemTestsVolatile `memcpy_member_not_volCopy` | not measured |
+| `m4vc1-named-size` | C/Expr | VolTouch: a named object's volatile bytes are those of an object the access's size | C/SemTestsVolatile `memcpy_named_one_byte` | not measured |
+| `m4vc1-addrobj-int` | C/Expr | addrObj: a conversion through an integer keeps the designation | C/SemTestsVolatile `addrObj_int_cast` | not measured |
+| `m4vc1-ovf-designation` | C/Expr | accessed: an overflow builtin's store has no lvalue | C/SemTestsVolatile `ovf_member_designation` | not measured |
+| `m4vc1-constval-div` | C/Expr | constVal: a quotient is not a constant | C/SemTestsVolatile `nested_subscript_const_div_not_touch` | not measured |
+| `m4vc1-constval-wrap` | C/Expr | constVal: unsigned arithmetic does not wrap | C/SemTestsVolatile `nested_subscript_const_wrap_not_touch` | not measured |
+| `m4vc1-addrobj-elem` | C/Expr | addrObj: `p + k` points to nothing | C/SemTestsVolatile `memcpy_first_element_array` | not measured |
+| `m4vc1-elements-join` | C/Volatile | volRangesWith: ranges meeting across elements are not joined | C/SemTestsVolatile `volRanges_elements_join` | not measured |
+| `m4vc1-volcopy-offset` | C/Expr | RedUB.volCopy: checked at offset 0, not the resolved one | C/SemTestsMemcpy `memcpy_volatile_part_ub` | not measured |
+| `m4vc1-volhit-empty` | C/Volatile | VolHit: an access of no bytes inside a range touches it | C/SemTestsVolatile `empty_no_hit` | not measured |
+| `m4vc1-voltable-rounds` | C/Volatile | volTable: one level only, so a nested structure is volatile at all its bytes | C/SemTestsVolatile `volRanges_nested` | not measured |
+| `m4vc1-typesize-2d` | C/Volatile | typeSize: an array of arrays has no size | C/SemTestsVolatile `typeSize_storage` | not measured |
+| `m4vc1-accessed-compound` | C/Expr | accessed: a compound assignment is no access | C/SemTestsVolatile `vol_obj_compound_ub` | not measured |
+| `m4vc1-accessed-incdec` | C/Expr | accessed: `++`/`--` is no access | C/SemTestsVolatile `vol_obj_inc_ub` | not measured |
+| `m4vc1-accessed-ptr-compound` | C/Expr | accessed: a pointer compound assignment is no access | C/SemTestsVolatile `vol_obj_ptr_compound_ub` | not measured |
+| `m4vc1-accessed-ptr-incdec` | C/Expr | accessed: pointer `++`/`--` is no access | C/SemTestsVolatile `vol_obj_ptr_inc_ub` | not measured |
+| `m4vc1-accessed-overflow` | C/Expr | accessed: an overflow builtin's store is no access | C/SemTestsVolatile `vol_obj_overflow_ub` | not measured |
+| `m4vc1-alloc-locals` | C/Step | AllocLocals: a volatile local's block has no volatile bytes | C/SemTestsVolatile `allocLocals_volatile` | not measured |
+| `m4vc1-bind-params` | C/Step | BindParams: a volatile parameter's block has no volatile bytes | C/SemTestsVolatile `bindParams_volatile` | not measured |
+| `m4vc1-initblock-unit` | C/Program | InitBlock.objUnit: the ranges are not the definition's type's | C/SemTestsVolatile `initBlock_volatile` | not measured |
+| `m4vc1-initblock-env` | C/Program | InitBlock.objEnv: the ranges are not the declarations' types' | C/SemTestsVolatile `initBlock_env_volatile` | not measured |
+| `m4vc1-envstatic` | C/Program | EnvStatic: the environment's own storage may be volatile | C/SemTestsVolatile `envStatic_not_volatile` | not measured |
+| `m4vc1-env-alloc` | C/Env | EnvOps.alloc: the environment's allocation is volatile | C/SemTestsVolatile `envOps_alloc_not_volatile` | not measured |
+| `m4vc1-volcopy` | C/Expr | RedUB.volCopy never applies | C/SemTestsMemcpy `memcpy_volatile_dst_ub` | not measured |
+| `m4vc1-volcopy-src` | C/Expr | RedUB.volCopy: only the destination checked | C/SemTestsMemcpy `memcpy_volatile_src_ub` | not measured |
+| `m4vc1-addrobj-nested` | C/Expr | addrObj: `p + k` looks through a decay only | C/SemTestsVolatile `memcpy_nested_element_array` | not measured |
+| `m4vc1-addrobj-fallback` | C/Expr | addrObj: `&*p` for a pointer object points to nothing | C/SemTestsVolatile `memcpy_nested_element_array` | not measured |
+| `m4vc1-constval-cmp` | C/Expr | constVal: a comparison is not a constant | C/SemTestsVolatile `nested_subscript_const_cmp_not_touch` | not measured |
+| `m4vc1-constval-lognot` | C/Expr | constVal: `!e` is `e`'s truth value | C/SemTestsVolatile `constVal_logic` | not measured |
+| `m4vc1-constval-logand` | C/Expr | constVal: `a && b` is `a`'s truth value | C/SemTestsVolatile `constVal_logic` | not measured |
+| `m4vc1-constval-logor` | C/Expr | constVal: `0 \|\| b` is 0 | C/SemTestsVolatile `constVal_logic` | not measured |
+| `m4vc1-constval-cond` | C/Expr | constVal: `c ? t : e` is `t` whatever `c` | C/SemTestsVolatile `constVal_logic` | not measured |
+| `m4vc1-constval-lazy` | C/Expr | constVal: an unevaluated `&&` operand must have a value | C/SemTestsVolatile `constVal_logic` | not measured |
+| `m4vc1-ptrobj-addr-deref` | C/Expr | ptrObj: `&*p` is a one-element array holding `*p` | C/SemTestsVolatile `elem_addr_subscript_not_touch` | not measured |
+| `m4vc1-constval-float` | C/Expr | constVal: a floating constant cast to an integer type is not a constant | C/SemTestsVolatile `constVal_float_cast` | not measured |
+| `m4vc1-has-layout` | C/Expr | VolTouch: a named object of a type incomplete in the unit is judged by designation | C/SemTestsVolatile `memcpy_incomplete_global` | not measured |
+| `m4vc1-constval-float-bool` | C/Expr | constVal: a floating constant cast to `_Bool` truncates | C/SemTestsVolatile `constVal_float_cast` | not measured |
+| `m4vc1-ptrobj-cast` | C/Expr | ptrObj: a conversion between pointers to the same type hides the designation | C/SemTestsVolatile `identity_cast_designation` | not measured |
+| `m4vc1-addrobj-char` | C/Expr | addrObj: a conversion to a character pointer hides the designation | C/SemTestsVolatile `char_and_void_trip_designation` | not measured |
+| `m4vc1-addrobj-trip` | C/Expr | addrObj: a round trip through `void *` hides the designation | C/SemTestsVolatile `char_and_void_trip_designation` | not measured |
+| `m4vc1-ptrobj-char` | C/Expr | ptrObj: a conversion to a character pointer hides the designation | C/SemTestsVolatile `char_and_void_trip_designation` | not measured |
+| `m4vc1-ptrobj-trip` | C/Expr | ptrObj: a round trip through `void *` hides the designation | C/SemTestsVolatile `char_and_void_trip_designation` | not measured |
+| `m4vc1-addrobj-any-ptr` | C/Expr | addrObj: every pointer conversion keeps the designation | C/SemTestsVolatile `addrObj_conversions` | not measured |
+| `m4vc1-addrobj-void` | C/Expr | addrObj: a conversion to `void *` hides the designation | C/SemTestsVolatile `addrObj_conversions` | not measured |
+| `m4vc1-ptrobj-any-ptr` | C/Expr | ptrObj: every pointer conversion keeps the designation | C/SemTestsVolatile `identity_cast_designation` | not measured |
+| `m4vc1-bind-params-flt` | C/Step | BindParams.consFlt: a K&R volatile float parameter's block has no volatile bytes | C/SemTestsVolatile `knr_volatile_float_bind` | not measured |
+| `m4vc1-ptrobj-pend` | C/Expr | ptrObj: a conversion above `&e` is not judged | C/SemTestsVolatile `char_and_void_trip_designation` | not measured |
+| `m4vc1-voltable-deps` | C/Volatile | volTable: the structures and unions a member holds are not computed | C/SemTestsVolatile `volRanges_nested` | not measured |
+| `m4vc1-compmemo-base` | C/Volatile | compMemo: the fallback past the levels is not kept, so the entry that needs it reads none | C/SemTestsVolatile `volRanges_cyclic` | not measured |
+| `m4vc1-voltable-fuel` | C/Volatile | volTable: no levels, so every structure and union is volatile at all its bytes | C/SemTestsVolatile `volRanges_nested` | not measured |
+| `m4vc1-accessed-intptr` | C/Expr | accessed: GNU `i += p` makes no access | C/SemTestsVolCases `intPtrAdd_vol_ub` | not measured |
+| `m4vc1-volaccess-nullptr` | C/Expr | volAccessOf: a `nullptr_t` access has no chunk | C/SemTestsVolCases `nullptr_vol_read_ub` | not measured |
+| `m4vc1-ptrobj-void-void` | C/Expr | ptrObj: a conversion between `void` pointers ends a pending round trip | C/SemTestsVolCases `qual_void_trip_designation` | not measured |
+| `m4vc1-addrobj-void-void` | C/Expr | addrObj: a conversion between `void` pointers ends a pending round trip | C/SemTestsVolCases `qual_void_trip_designation` | not measured |
+| `m4vc1-convacc-void` | C/Expr | convAcc: a conversion to `void *` is no designation | C/SemTestsVolCases `qual_void_trip_designation` | not measured |
+| `m4vc1-namesize-enum` | C/Expr | nameSize: an enumerated type has no size | C/SemTestsVolCases `enum_member_designation` | not measured |
+| `m4vc1-asm-vol` | C/Step | Step.asmVolUB: asks a volatile lvalue instead of a non-volatile one | C/SemTestsVolCases `asm_vol_rw_ub` | not measured |
+| `m4vc1-volbitfield` | C/Expr | RedUB.volBitField: asks a volatile bit-field lvalue instead of a non-volatile one | C/SemTestsVolCases `bf_vol_read_ub` | not measured |
+| `m4vc1-bfaccessed-load` | C/Expr | bfAccessed: a bit-field read makes no access | C/SemTestsVolCases `bf_vol_read_ub` | not measured |
+| `m4vc1-asm-rw` | C/Step | Step.asmVolUB: a write-only register output is undefined before the block | C/SemTestsVolCases `asm_vol_out_entry_not_ub` | not measured |
+| `m4vc1-asm-ret-vol` | C/Step | Step.asmRetVolUB: a register output's store never touches a volatile object | C/SemTestsVolCases `asm_vol_out_ub` | not measured |
+| `m4vc1-bftouch-bytes` | C/Expr | BFTouch: a named bit-field is judged by the bytes | C/SemTestsVolCases `bf_shared_byte` | not measured |
+| `m4vc1-bftouch-member` | C/Expr | BFTouch: a bit-field member declared volatile is not a volatile object | C/SemTestsVolCases `bf_shared_byte` | not measured |
+| `m4vc1-volva-start` | C/Expr | vaAccessed: va_start accesses no va_list | C/SemTestsVolCases `va_vol_ub` | not measured |
+| `m4vc1-volva-copy-src` | C/Expr | vaAccessed: va_copy accesses only its destination | C/SemTestsVolCases `va_vol_ub` | not measured |
+| `m4vc1-volva-arg` | C/Expr | vaAccessed: va_arg accesses no va_list | C/SemTestsVolCases `va_vol_ub` | not measured |
+| `m4vc1-sameobj-array` | C/Expr | sameObjTy: array types with one bound unknown (`int [2]`, `int []`, compatible) are not the same object type; unequal constant bounds are incompatible, C17 6.7.6.2p6 | C/SemTestsVolCases `array_compat_designation` | not measured |
+| `m4vc1-volagg` | C/Expr | RedUB.volAgg never applies | C/SemTestsVolCases `agg_vol_ub` | not measured |
+| `m4vc1-volagg-desig` | C/Expr | VolTouchAgg: a copy of a named union is judged by its members' volatile parts, as a scalar access | C/SemTestsVolCases `agg_vol_union_member_not_ub` | not measured |
+| `m4vc1-ptrobj-comma` | C/Expr | ptrObj: `*(0, &u.i)` loses the designation of `u.i` | C/SemTestsVolCases `comma_designation` | not measured |
+| `m4vc1-addrobj-comma` | C/Expr | addrObjP: `(0, &u.i)` names no object | C/SemTestsVolCases `comma_designation` | not measured |
+| `m4vc1-ptrobj-char-trip` | C/Expr | ptrObj: a round trip through a character pointer hides the designation | C/SemTestsVolCases `char_trip_designation` | not measured |
+| `m4vc1-addrobj-char-trip` | C/Expr | addrObj: a round trip through a character pointer hides the designation | C/SemTestsVolCases `char_trip_designation` | not measured |
+| `m4vc1-elemloc-enum` | C/Expr | elemLoc: an enumerated element has no size, so a later element is judged by the bytes | C/SemTestsVolCases `enum_member_designation` | not measured |
+| `m4vc1-volva-end` | C/Expr | vaAccessed: va_end accesses no va_list | C/SemTestsVolCases `va_vol_ub` | not measured |
+| `m4vc1-volva-copy-dst` | C/Expr | vaAccessed: va_copy accesses only its source | C/SemTestsVolCases `va_vol_ub` | not measured |
+| `m4vc1-asm-vol-disjoint` | C/Step | Step.asmVolUB: overlapping register outputs are undefined, not a refusal | C/SemTestsVolCases `asm_vol_overlap_not_ub` | not measured |
+| `m4vc1-asm-vol-placed` | C/Step | Step.asmVolUB: the register outputs' overlap is judged before the placement, so outputs aligned in only some placements never overlap | C/SemTestsVolCases `asm_vol_overlap_placed_not_ub` | not measured |
+| `m4vc1-vla-vol` | C/Step | Step.vlaAllocV: a variable length array of volatile elements is allocated with no volatile bytes | C/SemTestsVla `vla_alloc_volatile_ranges` | not measured |
+| `m4vc1-vla-vol-exact` | C/Step | Step.vlaAllocV: the volatile ranges are of the block's size, so the extra byte of an array of no bytes is volatile | C/SemTestsVla `vla_alloc_empty_volatile_none` | not measured |
+| `m4vc1-asm-vol-items` | C/Step | Step.asmVolUB: a block whose operands have no meaning (`AsmItemsOK`) is undefined, not a refusal | C/SemTestsVolCases `asm_vol_mixed_not_ub` | not measured |
+| `m4vc1-volobj-slice` | C/Expr | RedUB.volObj: a node outside the slice (GNU `v += &g`) is undefined, not a refusal | C/SemTestsVolCases `vol_fnptr_add_not_ub` | not measured |
+| `m4vc1-volobj-nullptr` | C/Expr | RedUB.volObj: a `nullptr_t` access, outside `NodeInSlice`, is not judged | C/SemTestsVolCases `nullptr_vol_read_ub` | not measured |
+| `m4vc1-volva-slice` | C/Expr | RedUB.volVa: `va_arg` of a `double`, outside the slice, is undefined, not a refusal | C/SemTestsVolCases `va_vol_double_not_ub` | not measured |
+| `m4vc1-volranges-unnamed` | C/Volatile | compRanges: an unnamed volatile bit-field, padding, has volatile bytes | C/SemTestsVolCases `volRanges_unnamed_bitfield` | not measured |
+| `m4vc1-volagg-flex` | C/Expr | RedUB.volAgg: a whole read or assignment is judged at all its bytes, a flexible array member's too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
+| `m4vc1-aggcopy-flex` | C/Volatile | aggCopyRanges: a structure's copy accesses its flexible array member's bytes too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
+| `m4vc1-aggcopy-union` | C/Volatile | aggCopyRanges: a union's structure member gives all its bytes, its flexible array member's too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
+| `m4vc1-aggcopy-unnamed` | C/Volatile | aggCopyRanges: an unnamed bit-field of a union gives all its type's bytes | C/SemTestsVolCases `aggCopy_unnamed_bitfield` | not measured |
+| `m4vc1-atomic-volexpected` | C/Atomic | AtomicUBSome.volExpected: a compare-exchange's `*expected` read through a non-volatile lvalue of a volatile object is not undefined | C/SemTestsVolCases `atomic_vol_expected_ub` | not measured |
+| `m4vc1-ptrobj-first-member` | C/Expr | ptrObj: `*(int *)&u.s` loses the designation of `u.s` | C/SemTestsVolCases `first_member_designation` | not measured |
+| `m4vc1-first-member-vol` | C/Expr | firstMemberObj: a volatile initial member is not | C/SemTestsVolCases `first_member_volatile` | not measured |
+| `m4vc1-first-member-union` | C/Expr | firstMemberObjs: a union's members past the first are not candidates | C/SemTestsVolCases `union_cast_ambiguous_bytes` | not measured |
+| `m4vc1-first-member-ambiguous` | C/Expr | firstMemberObj: of several candidates, the first is taken | C/SemTestsVolCases `union_cast_ambiguous_bytes` | not measured |
+| `m4vc1-first-member-desc` | C/Expr | firstMemberObj: a pointer converted from `&o` designates `o`, not its initial member | C/SemTestsVolCases `first_member_volatile` | not measured |
+| `m4vc1-aggcopy-table` | C/Volatile | aggCopyRanges: no levels, so every structure or union is judged at all its bytes | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
+| `m4vc1-addrobj-first-member` | C/Expr | addrObjP: `(int *)&u.s` names no object | C/SemTestsVolCases `first_member_designation` | not measured |
+| `m4vc1-volbitfield-slice` | C/Expr | RedUB.volBitField: a bit-field access outside the slice (`(*p).f += 1.0L`) is undefined, not a refusal | C/SemTestsVolCases `bf_vol_ld_not_ub` | not measured |
+| `m4vc1-aggcopy-named-bf` | C/Volatile | aggCopyRanges: a named bit-field of a union gives all its type's bytes, not its bits' | C/SemTestsVolCases `aggCopy_named_bitfield` | not measured |
+| `m4vc1-constval-wide` | C/Expr | constVal: a floating constant cast to an integer type of more than 64 bits is not a constant | C/SemTestsVolatile `constVal_float_cast` | not measured |
+| `m4vc1-tls-mask` | C/Tls | Linked.tlsBlockOf: a thread's instance of a thread-local object has no volatile bytes | C/SemTestsTls `tlsBlockOf_init` | not measured |
+| `m4vc1-tls-image-mask` | C/Tls | TlsInstance: an instance need not keep the startup block's volatile bytes | C/SemTestsTls `allocTls_instance` | not measured |
+| `m4vc1-volagg-laidout` | C/Expr | RedUB.volAgg: an assignment of a structure without a known layout is undefined, not a refusal | C/SemTestsVolCases `agg_vol_unlaid_not_ub` | not measured |
+| `m4vc1-sameobj-qual` | C/Expr | sameObjTy: the qualifiers of an array's elements count, so `(const int (*)[2])&u.a` loses `u.a` | C/SemTestsVolCases `array_qual_designation` | not measured |
+| `m4vc1-namesize-array` | C/Expr | nameSize: an array of an enumerated type has no size | C/SemTestsVolCases `enum_member_designation` | not measured |
+| `m4vc1-ptrobj-char-add0` | C/Expr | ptrObj: a pending conversion stops at `+ 0` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |
+| `m4vc1-ptrobj-char-addr` | C/Expr | ptrObj: a pending conversion stops at `&*` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |
+| `m4vc1-addrobj-char-addr` | C/Expr | addrObj: a pending conversion stops at `&*` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |
+| `m4vc1-addrobj-char-add` | C/Expr | addrObj: a pending conversion stops at `+ k` on a character pointer | C/SemTestsVolCases `char_trip_designation` | not measured |
+| `m4vc1-ptrobj-deref-comp` | C/Expr | ptrObj: `*(int *)&*&u.s` loses the designation of `u.s` | C/SemTestsVolCases `first_member_deref_back` | not measured |
+| `m4vc1-addrobj-deref-comp` | C/Expr | addrObjP: `(int *)&*&u.s` names no object | C/SemTestsVolCases `first_member_deref_back` | not measured |
+| `m4vc1-parent-obj` | C/Expr | ptrObj: `((union U *)&u.s)->s.x` is judged by the bytes, not as `u.s.x` | C/SemTestsVolCases `first_member_deref_back` | not measured |
+| `m4vc1-parent-obj-type` | C/Expr | parentObj: the enclosing structure or union is designated whatever type the conversion points to | C/SemTestsVolCases `enum_compat_cast_bytes` | not measured |
+| `m4vc1-parent-obj-up` | C/Expr | parentObj: only the immediate structure or union | C/SemTestsVolCases `first_member_deref_back` | not measured |
+| `m4vc1-ptrobj-decay-first` | C/Expr | ptrObj: `*(int *)u.a`, for an array of structures `u.a`, loses the designation of `u.a[0]` | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
+| `m4vc1-first-member-zero-width` | C/Expr | firstMemberObjs: a leading zero-width bit-field is the initial member | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
+| `m4vc1-addrobj-comp-comp` | C/Expr | addrObjP: `(union U *)&u.s` names `u.s`, though it may point to an enclosing object | C/SemTestsVolCases `first_member_deref_back` | not measured |
+| `m4vc1-addrobj-decay-comp-comp` | C/Expr | addrObjP: `(union U *)u.a`, for an array of structures, names `u.a` | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
+| `m4vc1-vol-block-mask` | C/Expr | VolTouch: a named object's volatile bytes are this unit's layout alone, not also the block's | C/SemTestsVolCases `named_block_mask` | not measured |
+| `m4vc1-ptrobj-add-first` | C/Expr | ptrObj: `*(int *)(u.a + 1)` loses the designation of `u.a[1]` | C/SemTestsVolCases `first_member_decay_zero_width` | not measured |
+| `m4vc1-ptrobj-qual-conv` | C/Expr | ptrObj: a qualification conversion drops a pending conversion | C/SemTestsVolCases `first_member_deref_back` | not measured |
+| `m4vc1-sign-pointee` | C/Expr | convAcc: a conversion to a pointer to the corresponding unsigned type loses the designation | C/SemTestsVolCases `sign_cast_designation` | not measured |
+| `m4vc1-sign-pendkeeps` | C/Expr | pendKeeps: `(unsigned int *)&u.i` names no object | C/SemTestsVolCases `sign_cast_designation` | not measured |
+| `m4vc1-ptradd-zero-pend` | C/Expr | ptrObj: a pending conversion stops at `p + 0` of a pointer to a structure | C/SemTestsVolCases `first_member_add0_back` | not measured |
+| `m4vc1-fm-count-memo` | C/Expr | fmCount: no levels, so no initial member is ever found | C/SemTestsVolCases `first_member_designation` | not measured |
+| `m4vc1-aggcopy-deps` | C/Volatile | aggCopyRanges: a union's structure member's ranges are not computed | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
+| `m4vc1-atomic-volexpected-plain` | C/Atomic | AtomicUBSome.volExpected: a compare-exchange is undefined whatever `*expected` touches | C/SemTestsAtomics `cas_weak_writable_no_ub` | not measured |
+| `m4vc1-early-volobj` | C/Expr | RedUB.earlyVolObj: a compound assignment's early read of a volatile object through a non-volatile lvalue is not undefined | C/SemTestsEvalOrder `early_read_vol_ub` | not measured |
+| `m4vc1-sign-void-trip` | C/Expr | ptrObj: a round trip through `void *` to the corresponding unsigned type loses the designation | C/SemTestsVolCases `sign_cast_designation` | not measured |
+| `m4vc1-addrobj-sign-void-trip` | C/Expr | addrObjP: `(unsigned int *)(void *)&u.i` names no object | C/SemTestsVolCases `sign_cast_designation` | not measured |
+| `m4vc1-early-volobj-calls` | C/Expr | RedUB.earlyVolObj: the early read is judged with a call left in the right operand | C/SemTestsEvalOrder `early_read_vol_call_not_ub` | not measured |
+| `m4vc1-early-volobj-held` | C/Expr | RedUB.earlyVolObj: the early read is judged where its bytes cannot be held (an indeterminate pointer), an order Red.compoundRead does not take | C/SemTestsEvalOrder `early_read_vol_indet_ptr_not_ub` | not measured |
+| `m4vc1-early-volobj-expose` | C/Expr | RedUB.earlyVolObj: the early read is judged where the load would expose an object, an order Red.compoundRead does not take | C/SemTestsEvalOrder `early_read_vol_expose_not_ub` | not measured |
+| `m4vc1-addrobj-qual-conv` | C/Expr | addrObjP: a qualification conversion drops a pending conversion | C/SemTestsVolCases `first_member_deref_back` | not measured |

@@ -52,6 +52,8 @@ def nodeEarlyOk (calls : Bool) : ExprNode → Bool
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _ => exprEarlyOk calls a && exprEarlyOk calls b
   | .cond a b c => exprEarlyOk calls a && exprEarlyOk calls b && exprEarlyOk calls c
+  | .vlaSizeof _ e => exprEarlyOk calls e
+  | .vmPtrAdd a b sz _ | .vmPtrDiff a b sz => exprEarlyOk calls a && exprEarlyOk calls b && exprEarlyOk calls sz
   | .call f ⟨args⟩ _ => calls && exprEarlyOk calls f && exprListEarlyOk calls args
   | .compoundLit _ ⟨steps⟩ => initEarlyOk calls steps
   | _ => false
@@ -93,11 +95,18 @@ of `&&`, `||`, `?:` or the comma (a sequence point follows it, 6.5.13p4,
 6.5.14p4, 6.5.15p4, 6.5.17p2), not a compound literal (its initialisers
 are indeterminately sequenced with each other, 6.7.9p23; the store of
 the last one evaluated could come later, a known imprecision,
-docs/C-SEMANTICS.md), nor any other node, conservatively. -/
+docs/C-SEMANTICS.md), nor any other node, conservatively. Pointer
+arithmetic on a pointer to a variable length array (`vmPtrAdd`,
+`vmPtrDiff`) is lifted through as `ptrAdd` and `ptrDiff` are: its
+run-time element size (`Red.vmStride`) reads only the saved bounds, and
+C17 does not sequence an operand's store before it (6.5.6p8, 6.5.16p3).
+Not `vlaSizeof`, whose one operand is the size expression, which
+stores nothing (an evaluated operand is a comma before it). -/
 def liftThrough : ExprNode → Bool
   | .conv .. | .unary .. | .logNot _ | .deref .. | .addrOf _ | .member .. | .bitField ..
   | .arith .. | .cmp .. | .ptrAdd .. | .ptrDiff .. | .assign .. | .compoundAssign ..
-  | .ptrCompoundAssign .. | .intPtrAddAssign .. | .incDec .. | .ptrIncDec .. => true
+  | .ptrCompoundAssign .. | .intPtrAddAssign .. | .incDec .. | .ptrIncDec ..
+  | .vmPtrAdd .. | .vmPtrDiff .. => true
   -- Complex types: a part (`__real__`, `__imag__`) of its one operand,
   -- with no sequence point (docs/C-SEMANTICS.md, *Complex types*).
   | .complexPart .. => true

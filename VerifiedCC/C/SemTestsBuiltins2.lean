@@ -91,6 +91,7 @@ theorem objsize_only_step (m m' : Mem) (r : RExpr) :
     rw [show objSizeUnknown ctxA.L.target .ulong 1 = some 18446744073709551615 by decide] at hv
     cases hv; exact ⟨rfl, rfl⟩
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
 
 /-- `__builtin_dynamic_object_size` gives the same answers, and does not
 evaluate its operand either: it is its only step. -/
@@ -105,6 +106,7 @@ theorem objsize_dynamic (m m' : Mem) (r : RExpr) :
     rw [show objSizeUnknown ctxA.L.target .ulong 3 = some 0 by decide] at hv
     cases hv; exact ⟨rfl, rfl⟩
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
 
 /-! ### Overflow predicates -/
 
@@ -146,6 +148,7 @@ theorem ovfp_no_store (m m' : Mem) (r : RExpr) :
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | overflowP _ => exact ⟨rfl, rfl⟩
+  | vmStride hk => simp [vmStride, ovfpN] at hk
 
 /-- `__builtin_add_overflow_p(i++, i, 0)` is undefined (C17 6.5p2): the
 operands are unsequenced, and the redex is in the slice. -/
@@ -157,6 +160,7 @@ theorem ovfp_conflict_ub (m : Mem) :
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | overflowP hnc => exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | vmStride hk => simp [vmStride, ovfpN] at hk
 
 /-- `c` is not evaluated: the builtin unfolds to `a` and `b` only. A `c`
 with a side effect (`i++`) is outside the semantics: the node does not
@@ -171,6 +175,7 @@ theorem ovfp_kids (m m' : Mem) (r : RExpr) :
     fun h => ?_⟩
   cases h with
   | unfold hk => simp only [kidsOf, builtinKids, ovfpN, hi] at hk; cases hk
+  | vmUnfold hk => cases hk
 
 /-- The children are the first two operands, in order: for
 `__builtin_sub_overflow_p(1, 2, (int)0)` they are `1` then `2`, so the
@@ -673,6 +678,10 @@ theorem sqrt_step (m : Mem) :
       | sqrtOperand hv => exact hv _ rfl
       | nullptrAccess hn _ _ => simp [NullptrRedex, fltbN] at hn
       | bitField _ hb _ => cases hb
+      | volObj ha => simp [accessed, fltbN] at ha
+      | volBitField ha => simp [bfAccessed, fltbN] at ha
+      | volVa ha => simp [vaAccessed, fltbN] at ha
+      | volAgg ha => simp [accessed, fltbN] at ha
 
 /-- `__builtin_sqrt` on an indeterminate operand (an uninitialised
 `double`, read as `.undef` or `.mixed`) is undefined, as `fabs` on one

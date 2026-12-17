@@ -1189,8 +1189,8 @@ say, is still a step.
 `Open.Image.volRanges`). The interface lists the objects with static
 storage duration whose type has a volatile part (`C.hasVolatile`: a
 volatile-qualified type or an array of volatile elements; members of a
-structure or union are not looked at, as in the C semantics, and the
-slice has no volatile member) that a unit defines, or declares and uses,
+structure or union are not looked at, unlike the C semantics' byte
+masks, `C.volRanges`, and the slice has no volatile member) that a unit defines, or declares and uses,
 at their labels (the symbol for external linkage, `localLabel` of the
 unit's tag otherwise), with their extents (`Open.VolExtent`): `size n`,
 the size `C.objSize` gives (an array of unknown length takes the size a
@@ -1264,12 +1264,30 @@ so a compiled program making an unlisted access to volatile storage is
 stuck there. This is the guarantee the target semantics gives: an
 untagged instruction that touches a tracked volatile range has no step.
 It is not yet a refinement result about programs with volatile objects:
-the theorems' open process has no volatile range (`NoVol`, below), and a
-stuck target is allowed after undefined behaviour of the source, which
-C17 6.7.3p6 makes of a non-volatile access to a volatile-defined object
-(the semantics defines it for now: docs/C-SEMANTICS.md, *Volatile
-accesses*), so the compiler's obligation for such accesses comes with
-part (c) (Codex's eighth review of PR #142). An instruction of the table never steps silently to a running
+the theorems' open process has no volatile range (`NoVol`, below). At
+the source, an access through a non-volatile lvalue that touches an
+object defined `volatile` is undefined (C17 6.7.3p6, `C.RedUB.volObj`,
+`C.VolTouch`), so a stuck target there is allowed for the storage both
+models track: the objects of our units with static storage whose type has
+a volatile part (here) and whose blocks record those bytes
+(`Block.volatile`). Storage the C semantics records no range for (a
+foreign unit's private static, or an object with no linked symbol of
+ours, docs/C-SEMANTICS.md, *Volatile accesses*) is not covered by this
+correspondence; a volatile bit-field, whose bytes the C semantics
+records, is outside it because the intake refuses every volatile member
+(`Slice.memberOk`), whether or not the program names it. A defined program's C code makes the accesses the volatility check
+covers (`RedUB.volObj` and its siblings) to the tracked bytes only
+through volatile lvalues (an `asm` register output through a
+non-volatile lvalue of them is undefined, `Step.asmVolUB`, `Step.asmRetVolUB`; what an
+`asm` block itself does to memory while it has control, through a
+memory operand or a `"memory"` clobber, is the environment's, not a C
+access). Atomic accesses are the exception: by a model choice, an atomic
+access through a non-volatile `_Atomic` lvalue of a volatile object
+(`*(_Atomic int *)(void *)&v`) steps without a volatile event
+(docs/C-SEMANTICS.md, *Atomics*, *Volatile*); the intake refuses atomic
+types and operations, so no accepted program makes one. The compiler's
+obligation to make each of those volatile accesses by an instruction of
+the table comes with part (c). An instruction of the table never steps silently to a running
 state; it faults silently only when it made no data access (its access
 was refused, before it is made, or it faulted before asking for any, a
 `ud2` say). The table's kind and width are checked of a volatile step

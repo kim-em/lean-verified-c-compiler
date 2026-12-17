@@ -611,7 +611,7 @@ the initialiser too, as the startup block held it, not another thread's
 current value, and lives from `t`. -/
 theorem fresh_instance_init (m₀ : Mem) (hm : InitMem LT m₀) (t : Nat) (blk : Block)
     (h : TlsInstance LT m₀ 0 t blk) : blk.contents 0 = .int 3 ∧ blk.born = t ∧ blk.alive = true := by
-  obtain ⟨blk₀, hb₀, -, -, -, -, hc⟩ := h.image
+  obtain ⟨blk₀, hb₀, -, -, -, -, hc, -⟩ := h.image
   obtain ⟨blk', hb', hinit, -⟩ := hm.blocks 0 ⟨none, "x"⟩ (by decide)
   rw [hb₀] at hb'; cases hb'
   exact ⟨by rw [hc]; exact (x_block_bytes hinit).2 0, h.born, h.alive⟩
@@ -631,7 +631,7 @@ theorem tlsBlockOf_init {L : Linked} {s : Sym} {t : Nat} {blk : Block} (h : L.tl
     split at h
     · rename_i n hn
       obtain ⟨bs, hbs, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact ⟨by simpa using htl, ⟨u, g, hd⟩, .objUnit hd hn hbs rfl rfl rfl rfl (fun _ => rfl), rfl, rfl, rfl⟩
+      exact ⟨by simpa using htl, ⟨u, g, hd⟩, .objUnit hd hn hbs rfl rfl rfl rfl (fun _ => rfl) rfl, rfl, rfl, rfl⟩
     · cases h
   · cases h
 
@@ -640,11 +640,12 @@ defines is determined by the definition (`InitBlock.objUnit`). -/
 theorem objUnit_eq {L : Linked} {s : Sym} {u : Nat} {g : GlobalVar} {blk : Block} (hw : L.WF) (hsym : s ∈ L.syms)
     (hd : L.objDefs s = [(u, g)]) (h : InitBlock L s blk) :
     ∃ n bs, objSize L.target (L.comps u) g.type.ty = some n ∧ initBytes L u g n = some bs ∧ blk.size = n ∧
-      blk.align = g.align ∧ blk.kind = objKind g.type ∧ blk.owner = .unit ∧ ∀ i, blk.contents i = bs.getD i .undef := by
+      blk.align = g.align ∧ blk.kind = objKind g.type ∧ blk.owner = .unit ∧ (∀ i, blk.contents i = bs.getD i .undef) ∧
+      blk.volatile = volRanges L.target (L.comps u) n g.type := by
   have hne : L.objDecls s ≠ [] := fun h0 => by simp [Linked.objDefs, h0] at hd
   have hf : L.funDecls s = [] := (hw.oneKind s hsym).resolve_left hne
   cases h with
-  | objUnit hd' hn hb hs ha hk ho hc => rw [hd] at hd'; cases hd'; exact ⟨_, _, hn, hb, hs, ha, hk, ho, hc⟩
+  | objUnit hd' hn hb hs ha hk ho hc hv => rw [hd] at hd'; cases hd'; exact ⟨_, _, hn, hb, hs, ha, hk, ho, hc, hv⟩
   | objEnv _ hd' => rw [hd] at hd'; cases hd'
   | fnUnit hd' => simp [Linked.funDefs, hf] at hd'
   | fnEnv hd' => exact absurd hf hd'
@@ -664,13 +665,13 @@ theorem allocTls_instance {L : Linked} {m₀ m m' : Mem} {s : Sym} {b₀ b : Nat
   obtain ⟨htl, ⟨u, g, hd⟩, hi, ha, hborn, hdied⟩ := tlsBlockOf_init hb
   obtain ⟨blk₀, hb₀, hi₀, -⟩ := hm₀.blocks b₀ s hs
   have hsym : s ∈ L.syms := List.mem_of_getElem? hs
-  obtain ⟨n, bs, hn, hbs, h1, h2, h3, h4, h5⟩ := objUnit_eq hw hsym hd hi
-  obtain ⟨n', bs', hn', hbs', h1', h2', h3', h4', h5'⟩ := objUnit_eq hw hsym hd hi₀
+  obtain ⟨n, bs, hn, hbs, h1, h2, h3, h4, h5, h6⟩ := objUnit_eq hw hsym hd hi
+  obtain ⟨n', bs', hn', hbs', h1', h2', h3', h4', h5', h6'⟩ := objUnit_eq hw hsym hd hi₀
   rw [hn] at hn'; cases hn'; rw [hbs] at hbs'; cases hbs'
   have htls : L.tlsBlock b₀ = true := by simp only [Linked.tlsBlock, hs]; exact htl
   refine ⟨rfl, rfl, rfl, fun b' hb' => by simp [Mem.update, hb'], blk, by simp [Mem.update], htls,
     ⟨blk₀, hb₀, by rw [h1, h1'], by rw [h2, h2'], by rw [h3, h3'], by rw [h4, h4'],
-      funext fun i => by rw [h5, h5']⟩, ha, hborn, hdied⟩
+      funext fun i => by rw [h5, h5'], by rw [h6, h6']⟩, ha, hborn, hdied⟩
 
 /-! #### A startup memory of the valid program `LV` -/
 
@@ -680,7 +681,7 @@ def bytesQ : List AByte := (List.range 8).map fun i => .frag (.blk 1 0) i
 /-- A block of `LV`'s startup memory: shared, exposed, revealed at `a`. -/
 def vBlk (size align a : Nat) (contents : Nat → AByte) (kind : BlockKind) : Block :=
   { size, align, contents, alive := true, addr := some a, exposed := true, born := 0, died := none,
-    shared := true, kind, owner := .unit }
+    shared := true, kind, owner := .unit, volatile := [] }
 
 def mV : Mem where
   blocks := fun b =>
@@ -717,16 +718,16 @@ theorem LV_initMem : InitMem LV mV := by
     match b, hs with
     | 0, hs =>
       cases hs
-      exact ⟨_, rfl, .objUnit LV_objDefs_x rfl rfl rfl rfl rfl rfl (fun _ => rfl), rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .objUnit LV_objDefs_x rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide), rfl, rfl, rfl⟩
     | 1, hs =>
       cases hs
-      exact ⟨_, rfl, .objUnit LV_objDefs_g rfl rfl rfl rfl rfl rfl (fun _ => rfl), rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .objUnit LV_objDefs_g rfl rfl rfl rfl rfl rfl (fun _ => rfl) (by decide), rfl, rfl, rfl⟩
     | 2, hs =>
       cases hs
-      exact ⟨_, rfl, .objUnit LV_objDefs_q rfl (by decide) rfl rfl rfl rfl (fun _ => rfl), rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .objUnit LV_objDefs_q rfl (by decide) rfl rfl rfl rfl (fun _ => rfl) (by decide), rfl, rfl, rfl⟩
     | 3, hs =>
       cases hs
-      exact ⟨_, rfl, .fnUnit LV_funDefs_f rfl rfl rfl rfl, rfl, rfl, rfl⟩
+      exact ⟨_, rfl, .fnUnit LV_funDefs_f rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
   · intro b h1 h2; rw [LV_syms, hstr] at h1; simp only [mV, List.length_cons, List.length_nil] at h1 h2; omega
   · intro b h
     have : b ≠ 0 ∧ b ≠ 1 ∧ b ≠ 2 ∧ b ≠ 3 := by
@@ -811,6 +812,7 @@ theorem lvs_plug {e r r' e₁ : RExpr} (h : LVS e) (hp : Plug e r r' e₁) :
       cases hr with
       | globalVar => exact .opLoc _ _
       | unfold hk => cases hk
+      | vmUnfold hk => cases hk
     · simp at hi
   case opLoc.kid i k k' hi hk =>
     rcases i with _ | i
@@ -837,6 +839,7 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     | bitField _ hbf _ => cases h <;> cases hbf
     | held => cases h
     | earlyRead => cases h
+    | earlyVolObj => cases h
     | bitFieldAt => cases h
     | enumFlt => cases h
     | litStoreUB => cases h
@@ -847,6 +850,11 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     | placed _ hin hno =>
       cases h <;> simp [RedInSlice, RExpr.done] at hin
       exact hno ⟨_, _, .addrOf⟩
+    | volObj ha => cases h <;> cases ha
+    | volCopy => cases h
+    | volBitField ha => cases h <;> cases ha
+    | volVa ha => cases h <;> cases ha
+    | volAgg ha => cases h <;> cases ha
 
 theorem LV_initExprs : InitExprsOK LV mV := by
   intro s hs d hd i hi e he ⟨e₁, m₁, r, r', e₂, hst, hp, hw⟩
@@ -882,7 +890,7 @@ theorem allocTls_fresh (m : Mem) :
       b = m.next ∧ ∃ blk, m'.blocks b = some blk ∧ TlsInstance LV mV 0 m.clock blk ∧ blk.contents 0 = .int 3 := by
   refine ⟨rfl, fun m' b h => ?_⟩
   obtain ⟨hb, -, -, -, blk, hblk, hi⟩ := allocTls_instance LV_wf LV_initMem (b₀ := 0) (by decide) h
-  obtain ⟨blk₀, hb₀, -, -, -, -, hc⟩ := hi.image
+  obtain ⟨blk₀, hb₀, -, -, -, -, hc, -⟩ := hi.image
   cases hb₀
   exact ⟨hb, blk, hblk, hi, by rw [hc]; rfl⟩
 
@@ -916,7 +924,7 @@ theorem exported_tls_shared (m : Mem) (hm : InitMem LT m) :
 /-- An object of the environment holding a whole pointer to block `b`. -/
 def envPtrBlk (b : Nat) : Block :=
   { size := 8, align := 8, contents := fun i => .frag (.blk b 0) i, alive := true, addr := none,
-    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env }
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, volatile := [] }
 
 /-- **No startup pointer to an instance** (`EnvBytes`; C11 6.6p9,
 6.7.9p4): a foreign object's startup bytes cannot hold the address of
@@ -967,6 +975,7 @@ theorem tls_var_only_main_instance (a : Act) (ha : a.unit = 0) (m m' : Mem) (r :
     rw [ha] at hr
     exact ⟨_, by rw [Linked.resolveIn_main]; exact hr, rfl, rfl⟩
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
 
 /-- **Another thread's instances are other blocks**: for a thread whose
 instance of `x` is block 7, `x` designates block 7, and the non-thread-local
@@ -978,7 +987,7 @@ theorem resolveIn_other_thread :
 /-- The main thread's instance of `x`, holding 3, revealed at 16. -/
 def xBlk : Block :=
   { size := 4, align := 4, contents := fun i => bytes3.getD i .undef, alive := true, addr := some 16,
-    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit }
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .unit, volatile := [] }
 
 def mX : Mem := { blocks := fun b => if b = 0 then some xBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
@@ -998,7 +1007,7 @@ theorem revealInts (m : Mem) : ∀ l : List (BitVec 8), Mem.RevealFrags m (l.map
 the main thread's instance of `x` in `mX`. -/
 def envIntBlk : Block :=
   { size := 8, align := 8, contents := fun i => if i = 0 then .int 16 else .int 0, alive := true, addr := none,
-    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env }
+    exposed := false, born := 0, died := none, shared := false, kind := .object true, owner := .env, volatile := [] }
 
 /-- **A startup integer may equal an instance's address** (`EnvBytes`
 refuses only pointer fragments to an instance; C11 6.6p9 allows an
@@ -1088,7 +1097,7 @@ theorem main_return_keeps_tls (E : EnvSpec) (a : Act) (r : Option AbiVal) (m : M
 /-- An automatic object of `main`, block 1, born at its block's entry. -/
 def locBlk : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none,
-    exposed := false, born := 1, died := none, shared := false, kind := .object true, owner := .unit }
+    exposed := false, born := 1, died := none, shared := false, kind := .object true, owner := .unit, volatile := [] }
 
 /-- `mX` with `main`'s automatic object alive. -/
 def mXL : Mem :=
@@ -1252,7 +1261,7 @@ theorem atexit_reads_main_tls :
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
         (show ContractOK exitE (logH ++ [.extCall "exit" [.mk 32 0]]) [exitFrame (.mk 32 0) aMain] (.callIn 64 [] []) from
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0]], rfl⟩)
-        ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil rfl .nil)
+        ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil .nil rfl .nil)
       (by simp) (fun _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
       (fun _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) (by decide), fun h => absurd (h rfl) (by decide)⟩
   · simp only [Mem.locOf, (hc.1 0 xBlk rfl).2.2.2 16 rfl]
@@ -1507,7 +1516,7 @@ theorem threadStart_after_change :
 space but its first byte. -/
 def fullBlk : Block :=
   { size := Mem.addrBound - 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
-    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env }
+    exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env, volatile := [] }
 
 /-- A memory that meets every other premise of `ThreadStart` for `LV`
 (time 1, its next block past `LV`'s four startup blocks, no block born
@@ -1751,15 +1760,16 @@ theorem thread_start_not_permitted (A : Nat → Prop) (m m' : Mem) (ops : List E
 
 /-- **A response that starts a thread leads to `envWrong`**: the return
 of an external call (`pthread_create` returning after starting one) ... -/
-theorem thread_start_envWrong (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (v : Option AbiVal) :
-    Step L E log (.wait stk m) (some (.extRet v [.threadStart])) .envWrong :=
-  .envBad (Or.inl .threadStart)
+theorem thread_start_envWrong (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (v : Option AbiVal)
+    (hv : RetShape L stk v) : Step L E log (.wait stk m) (some (.extRet v [.threadStart])) .envWrong :=
+  .envBad ⟨hv, Or.inl .threadStart⟩
 
 /-- ... and a call into the units made after starting one (a call from
 another thread is indistinguishable from it). -/
 theorem thread_start_callIn_envWrong (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (fa : Nat)
-    (args : List AbiVal) : Step L E log (.wait stk m) (some (.callIn fa args [.threadStart])) .envWrong :=
-  .envBad (Or.inl .threadStart)
+    (args : List AbiVal) (ha : CallInShape L m fa args) :
+    Step L E log (.wait stk m) (some (.callIn fa args [.threadStart])) .envWrong :=
+  .envBad ⟨ha, Or.inl .threadStart⟩
 
 /-- **The refusal rests on the announcement.** A contract for a
 thread-creating function that requires the announcement in its success
@@ -1772,10 +1782,11 @@ def createContract : Contract :=
 def EC : EnvSpec := { contract := fun f => if f = "pthread_create" then createContract else Contract.any }
 
 theorem thread_create_unannounced_envWrong (L : Linked) (args : List AbiVal) (hist : List Event)
-    (rt : QualType) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+    (rt : QualType) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (hv : RetShape L (.pending "pthread_create" args hist rt e c k a :: stk) (some (.mk 32 0))) :
     Step L EC log (.wait (.pending "pthread_create" args hist rt e c k a :: stk) m)
       (some (.extRet (some (.mk 32 0)) [])) .envWrong :=
-  .envBad (Or.inr ⟨m, .nil, Or.inr (Or.inl fun h => by simpa using h [] rfl)⟩)
+  .envBad ⟨hv, Or.inr ⟨m, .nil, Or.inr (Or.inl fun h => by simpa using h [] rfl)⟩⟩
 
 /-- ... while under the most general specification (`EnvSpec.any`) the
 same unannounced success is an ordinary return (`Step.extRet`): the
@@ -1803,7 +1814,7 @@ main thread has no step but `envWrong` (`Mem.AsmBadOps.threadStart`,
 theorem asm_thread_envWrong (L : Linked) (E : EnvSpec) (info : CFrontend.Ast.AsmInfo)
     (ins : List (Option AbiVal)) (hist : List Event) (rs : List AsmRegion) (ds : List (Ptr × QualType))
     (k : Cont) (a : Act) (stk : List Frame) (m : Mem) (outs : List AbiVal) (s' : State)
-    (op : EnvOp) (hop : op = .threadStart ∨ op = .threadExit) :
+    (op : EnvOp) (hop : op = .threadStart ∨ op = .threadExit) (houts : ∀ v ∈ outs, v.isUnread = false) :
     (∀ m', ¬ m.AsmOps E.imageArea (asmMemory info) rs [op] m') ∧
       Step L E log (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmStep [op])) .envWrong ∧
       Step L E log (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs [op] none)) .envWrong ∧
@@ -1815,7 +1826,7 @@ theorem asm_thread_envWrong (L : Linked) (E : EnvSpec) (info : CFrontend.Ast.Asm
     · exact .threadExit
   have hok : ∀ m', ¬ m.AsmOps E.imageArea (asmMemory info) rs [op] m' := by
     rcases hop with rfl | rfl <;> intro _ h <;> cases h
-  refine ⟨hok, Step.asmBad (Or.inl hbad), Step.asmBad (Or.inl hbad), fun h => ?_⟩
+  refine ⟨hok, Step.asmBad (Or.inl hbad), Step.asmBad ⟨houts, Or.inl hbad⟩, fun h => ?_⟩
   cases h with
   | asmStep _ h => exact (hok _ h).elim
   | asmBad | envBad => rfl

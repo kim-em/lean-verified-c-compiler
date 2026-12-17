@@ -278,6 +278,7 @@ theorem cmp_nonInt_wrongs {fe : Bool} {op ck x y ty ka kb w s} {ea eb : Expr (.i
   | cmpCplx _ _ _ hce =>
     cases xv <;> (try cases ‹C.FFmt›) <;> simp [C.cplxEq, C.FFmt.partsOf] at hce <;> simp [TyOK] at hxo
   | _ => first | (simp_all; done) |
+    (rename_i hk; simp [C.vmStride] at hk; done) |
     (rename_i hi; exact absurd (List.mem_of_getElem? hi) (by simp)) |
     (cases xv <;> cases yv <;> (try cases ‹C.FFmt›) <;> simp_all [TyOK, C.fltCmp])
 

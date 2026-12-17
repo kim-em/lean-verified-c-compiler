@@ -123,14 +123,15 @@ theorem selRest_nil (k : Nat) (term : Cfg.Term) : selRest opt k [] term = (selTe
 theorem selEnd_nil (k : Nat) (term : Cfg.Term) : selEnd opt k [] term = (selTerm opt term k).2 := rfl
 
 inductive FrRel : Mx.Frame → Cfg.FFrame → Prop
-  | internal {k : Nat} {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {rest : List Cfg.Inst} {term : Cfg.Term} :
-      ARel gs opt FL fa a → BodyOf fa.fn rest term →
-      FrRel (.internal a (selDst dst) (selRest opt k rest term) (selEnd opt k rest term)) (.internal fa dst rest term)
+  | internal {k : Nat} {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {fret : Option Sty} {rest : List Cfg.Inst}
+      {term : Cfg.Term} :
+      ARel gs opt FL fa a → BodyOf fa.fn rest term → (∀ d, dst = some d → fret = some d.1) →
+      FrRel (.internal a (selDst fret dst) (selRest opt k rest term) (selEnd opt k rest term)) (.internal fa dst rest term)
   | pending {k : Nat} {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {fret : Option Sty} {f : String}
       {rest : List Cfg.Inst} {term : Cfg.Term} :
       ARel gs opt FL fa a → BodyOf fa.fn rest term → (∀ d, dst = some d → fret = some d.1) →
-      (∀ d, dst = some d → d.1.isFlt = false) →
-      FrRel (.pending a (selDst dst) (selRest opt k rest term) (selEnd opt k rest term))
+      (∀ d, dst = some d → d.1.isFlt = false) → fret.all (!·.isFlt) = true →
+      FrRel (.pending a (selDst fret dst) (selRest opt k rest term) (selEnd opt k rest term))
         (.pending fa dst fret f rest term)
 
 inductive StkRel : List Mx.Frame → List Cfg.FFrame → Prop

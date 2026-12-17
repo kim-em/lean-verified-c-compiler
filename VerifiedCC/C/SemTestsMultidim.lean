@@ -88,8 +88,9 @@ theorem layout :
 the whole of `int [2][3]`, one row of `int [3]` (`a[i]`), and one row for
 an array of rows of unknown length (`*p` for `int (*p)[][3]`). -/
 theorem extent :
-    arrayExtent T #[] mat.ty = (24, 4) ∧ arrayExtent T #[] row3.ty = (12, 4) ∧
-      arrayExtent T #[] incMat.ty = (12, 4) ∧ arrayExtent T cs smat.ty = (32, 4) := by
+    arrayExtent T default mat.ty = (24, 4) ∧ arrayExtent T default row3.ty = (12, 4) ∧
+      arrayExtent T default incMat.ty = (12, 4) ∧
+      arrayExtent T { (default : Program) with composites := cs } smat.ty = (32, 4) := by
   decide
 
 /-- **Subobjects through arrays of arrays** (C11 6.5.2.1p3: `a[i][j]` is
@@ -176,7 +177,7 @@ def actM : Act := Act.start 0 (fd "f" .external .external none) bodyM
 theorem localAlign_mat : localAlign T #[] lvA = 16 := rfl
 
 /-- The memory after `a`'s allocation. -/
-def mA : Mem := (Mem.empty.alloc 24 16 (localKind mat)).1
+def mA : Mem := (Mem.empty.alloc 24 16 [] (localKind mat)).1
 
 theorem mA_consistent : mA.Consistent (fun _ => 16) := by
   refine ⟨fun b blk h => ?_, fun b b' blk blk' hne h h' _ _ => ?_, fun c hc => by simp [mA, Mem.alloc, Mem.update, Mem.empty] at hc⟩
@@ -242,6 +243,7 @@ theorem row_add : Red ctxA (rowR 1) matObj (.val (.ptr (.blk 0 12)) []) matObj �
 theorem row_add_oob_ub (r' : RExpr) (m' : Mem) : ¬ Red ctxA (rowR 3) matObj r' m' := by
   intro h
   cases h with
+  | vmStride hk => simp_all [vmStride, rowAdd]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrAdd _ hp => cases hp with
     | blk hb _ _ _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
@@ -262,7 +264,7 @@ theorem row_decay_one_past_ub (r' : RExpr) (m' : Mem) :
   | defer hs => cases hs
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arrayDecay hext hr =>
-    have : arrayExtent ctxA.L.target (ctxA.L.comps ctxA.act.unit) rowLv.ty.ty = (12, 4) := rfl
+    have : decayExtent ctxA.L ctxA.act matObj rowLv = (12, 4) := rfl
     rw [this] at hext; cases hext
     cases hr with
     | blk hb _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
@@ -302,6 +304,7 @@ theorem row_overrun_whole_object (r' : RExpr) (m' : Mem) :
     .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)),
     .ptrAdd noConflict_nil2 (.blk rfl rfl rfl (by decide) (by decide) (by decide)), fun h => ?_⟩
   cases h with
+  | vmStride hk => simp_all [vmStride, elemAdd]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrAdd _ hp => cases hp with
     | blk hb _ _ _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
@@ -320,6 +323,7 @@ theorem row_diff (r' : RExpr) (m' : Mem) :
       ¬ Red ctxA (diffR (.blk 0 4) (.blk 0 0)) matObj r' m' := by
   refine ⟨.ptrDiff (k := .long) (sz := 12) (o₁ := 12) (o₂ := 0) noConflict_nil2 (.blk matObj_live) (by decide) (by decide) rfl (by decide), fun h => ?_⟩
   cases h with
+  | vmStride hk => simp_all [vmStride, diffNode]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrDiff _ hs _ hmod => cases hs; exact absurd hmod (by decide)
 
@@ -765,7 +769,7 @@ theorem static_row_one_past_ub : ¬ InitExprsOK LQ matObj := by
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arrayDecay hext hr =>
-    have : arrayExtent T #[] row3.ty = (12, 4) := rfl
+    have : arrayExtent T default row3.ty = (12, 4) := rfl
     cases hext
     cases hr with
     | blk hb' _ _ hle =>

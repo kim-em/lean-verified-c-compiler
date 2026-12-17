@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Lower.ExprDone
 /-!
 # Full-expression steps once the operand's code has run
 
-Toward `StepParts.done`: the operand match has no code left (`MR … []`).
+Toward `StepPartsAt.done`: the operand match has no code left (`MR … []`).
 C catches up on the operand (`MRAt.catchUp`), then:
 
 * `done_discard`: an expression statement hands off to the
@@ -81,7 +81,7 @@ theorem done_cond (hS : Setting ps us) {i S K a' stk' m' e c k a stk m P X n r n
     (done_cuD hS hx hinv hmr) with ⟨v, fp, hv, hs⟩ | hb
   rotate_left
   · exact .inl (.inl hb)
-  have hinv' : Inv ps (.expr (.val v fp) c k a stk m) := Inv.star hS.units hS.objs hs hinv
+  have hinv' : Inv ps (.expr (.val v fp) c k a stk m) := InvAt.star hS.units hS.objs hs hinv
   refine stepOut_preD hs ?_
   cases hc with
   | @int _ w s ev =>
