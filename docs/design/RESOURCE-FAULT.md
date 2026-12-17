@@ -174,8 +174,8 @@ has two consequences:
   * `SlotStep.allocSim` starts from a flat allocation step;
   * `callIn_case` already has the flat parameter stores (`hbp`) when it
     tests for a Cfg `BindParams` witness;
-  * `callInFault_case` has no flat allocation at all: the flat side
-    faults for want of stack;
+  * `callInFault_case`: see its `EnvResp` premise and
+    `FStep.callInFault` (the callback's frame is not allocated);
   * `callSim` decides `∃ CallStep` for the whole call, which covers more
     than allocation, including real contract failures of external calls,
     so that arm is reachable.
@@ -183,8 +183,8 @@ has two consequences:
   That the placement component of a source allocation cannot fail where
   the target allocated is an argument from `MemInv`'s bounded target
   placement, and no lemma proves it in these branches. In
-  `callInFault_case` the target allocated nothing, so even the argument
-  is missing.
+  `callInFault_case` the target allocated no frame for the callback, so
+  even the argument is missing.
 
 ## 2. The options
 
@@ -442,10 +442,10 @@ placement choice
 implementation's choice, not the program's, so a step must be defined
 for every placement it may pick. `held` inherits the judgment of the
 `RedUB` it replays. `asmUB` and `asmS0UB` stay per
-placement for the contract's precondition likewise. In a memory with no
-bounded placement they stay demonic, exhaustion included: they can fire
-on a choice that strands a later reveal while another choice completes.
-This is no decision-72 regression: such a memory is reachable only after
+placement for the contract's precondition likewise; for which failed
+placements reach them and which reach `asmPlaceUB` and `asmS0PlaceUB`,
+see those constructors. In a memory with no bounded placement this is no
+decision-72 regression: such a memory is reachable only after
 an allocation that was undefined on main, or from a startup memory main
 had no initial state for. Making them existential over
 exhaustion is follow-up #375 (linked to #313).
@@ -569,8 +569,8 @@ Each reveal site was checked for an undefined fallback:
     It is the environment's violation when its target is an uncovered
     definition (`CallInTarget`, `DefCovered = false`) and its operations
     are `EnvOps` or `EnvBadOps`, and impossible otherwise, even if a read in it needs a
-    reveal that is not left. `ContractOK` gates `envPlaceUB` only. A
-    response the contract forbids never takes it, and `envBad` keeps its
+    reveal that is not left. A
+    response the contract forbids never takes `envPlaceUB`, and `envBad` keeps its
     own premises: such a response is the environment's violation when
     `EnvViolation` holds, and is otherwise impossible. The rule's label is
     the whole response `ev`, with the operations after the failing read
@@ -833,8 +833,11 @@ than the source. Other obligations remain:
   a memory loses its last bounded placement the set can grow (unbounded
   placements start to count), so that proof needs a boundedness
   hypothesis. Its whole-run placement argument (König's lemma) uses the
-  finite address domain too, so it needs a bounded-run premise or
-  another argument.
+  finite address domain too, and without a bounded-run premise the
+  implication fails: in an unbounded run whose activations each record
+  `&x + 1 == parent` as true, every finite prefix has a placement (its
+  oldest block high enough) but the whole run has none. So it needs a
+  bounded-run premise or a change to the oracle's design.
 * **R1a still applies to an oversized dead object.**
 
 Letting the bridge's `MemInv` admit source blocks without a target
