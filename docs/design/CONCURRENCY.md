@@ -1718,7 +1718,15 @@ The contracts use them like this:
   environment's own), and only a valid argument reaches the lifetime
   end and the release. Tests: `free(p + 1)`, a double `free`, and a
   `realloc` of a freed pointer go `wrong`, and `free(NULL)` performs no
-  `syncRel`.
+  `syncRel`. **A successful `free` reads and restores `errno`**: the
+  pinned `__libc_free`, for a non-null argument, saves `errno` (at
+  `0x9b882`) and writes it back (at `0x9b8d3` or `0x9b91a`). Keeping its
+  value is still an access, so the contract performs that read and
+  write by 2.3's rule (`tlsPriv` before `errno` is shared, ordinary
+  accesses with origin `prog` after), and an unordered peer read of a
+  shared `errno` races with it; `free(NULL)` makes no such access. A
+  regression shares `errno` and checks the race for `free(p)` and its
+  absence for `free(NULL)`.
 
   **`realloc` keeps the old contents** (7.22.3.5p2: "the contents of the
   new object shall be the same as that of the old object prior to
@@ -2085,7 +2093,13 @@ checks that the exit's housekeeping is allowed and that the new owner
 reads its own bytes. **The reuse check is target bookkeeping, not a
 source acquire**: an allocation of the byte by any
 thread requires, on the target, that **no other thread's** buffer
-holds a store to it **at the hand-off**, the allocation's first
+holds a store to it **at the hand-off**, nor to any unallocated byte
+that shares a containing helper word with it (the padding beside a
+`malloc(3)` block in its aligned 4-byte word, say: a store buffered
+there before the allocation could drain between a partial-word helper's
+snapshot and its attempt, and force a retry that no source write
+justifies, 2.6; a delayed-drain schedule checks that such an
+allocation has no transition), the allocation's first
 environment step that takes the byte, before any of its own writes to
 it (`calloc`'s zeroing among them), and that no other thread's step
 writes it between the hand-off and the return; otherwise it is the
@@ -2686,7 +2700,17 @@ gives:
   `syncAcq` on `streamList` before the first stream's steps and
   `syncRel` on it after the last, and the contracts that open or close a
   stream (`fopen`, `fdopen`, `freopen`, `tmpfile`, `fclose`) perform the
-  same pair around their list update. **The list lock has an owner and
+  same pair around their list update. **The unlink nests the stream
+  lock inside the list lock**: `fclose` calls `_IO_un_link`, which takes
+  `list_all_lock` (at `0x846fc`) and then, for a default-mode stream,
+  the stream's own lock (at `0x84755`), so the close contract's unlink
+  step takes `streamList` first and then the stream's lock with the
+  owner rule (blocking while another thread holds it, nesting for the
+  caller), and keeps `streamList` while it waits; a three-thread
+  schedule has a peer hold the stream through `flockfile`, the closer
+  block in the unlink, and a third thread's `fflush(NULL)` block before
+  its traversal until the peer's `funlockfile` lets the close finish.
+  **The list lock has an owner and
   a depth in contract state**, as a recursive mutex has (the pinned
   `_IO_flush_all` compares the owner with the caller and only adds to
   the count when they match, `0x85b8d` to `0x85bc5`): the step that
@@ -5340,7 +5364,9 @@ simulation proof, not of a particular pass:
   memory bridge proves the address mapped and readable. x86-TSO tolerates
   races (5.1.2.4 NOTE 20, p38), but the footprint obligation counts the read,
   so a speculative read must be covered by a source access in the same
-  region, or proved dead and excluded from the obligation.
+  region (7.2); a read whose result is dead gets no exemption, and a
+  pass that would introduce one on a path with no source access must
+  remove it instead.
 - **Atomic operations are never removed, merged or reordered** with each
   other in the first version, even where C would allow it (two adjacent
   relaxed loads of one location).
