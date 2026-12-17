@@ -1219,9 +1219,9 @@ with the concurrency statements.
   specifies threads, TLS and termination for C17 programs whose foreign
   code respects those contracts. Assumed, not modelled:
   - **stdio internals**: no stream a unit operates on is backed by storage a
-    unit can reach, or writes objects a unit can reach on a flush or close
-    (a foreign `fmemopen` on a unit's buffer, or `open_memstream` given a
-    unit's size slot, is `envBad`);
+    unit can reach, or writes objects a unit can reach on a flush or close through a
+    destination installed in the stream (a foreign `fmemopen` on a unit's buffer, or `open_memstream` given a
+    unit's size slot, is `envBad`; the calling thread's `errno` is no such destination);
     each stream's internal lock is the acquire and release on its
     `stream s` key that CONCURRENCY.md 2.2 gives every locking stream call
     (the units call no `_unlocked` one and install no buffer of their own,

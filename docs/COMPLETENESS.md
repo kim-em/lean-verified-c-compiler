@@ -144,8 +144,9 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   `mtx_plain` or a permitted recursive combination), and any use of
   `mtx_init` other than as a direct callee; and a `call_once` whose
   first argument is not the expression `&f` for a static-storage
-  `once_flag f` initialised with `ONCE_FLAG_INIT` (a pointer to such an
-  `f` included), whose function argument is not an identifier naming a
+  `once_flag f` whose definition, initialised with `ONCE_FLAG_INIT`, is in
+  the same unit (a pointer to such an `f` included, an `extern` flag
+  another unit defines refused), whose function argument is not an identifier naming a
   function defined in a linked unit (`c ? init_a : init_b` and an inline-only definition included), or that
   is not a direct call, any other use of a `once_flag` object, and any
   type with a `once_flag` member or element. These include
@@ -167,6 +168,10 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   `open_memstream` and `open_wmemstream`, which publish their own
   growing buffer through caller objects on a flush or close, and taking
   their addresses;
+* forming an lvalue of type `FILE`, or converting a `FILE *` to another
+  object pointer type (`void *` included) (CONCURRENCY.md, 2.6, round
+  134), which C17 permits for reading an object's bytes (6.2.6.1p4):
+  a stream's control object is the runtime's;
 * taking the address of the `<stdatomic.h>` fence and flag functions
   (`atomic_thread_fence`, `atomic_signal_fence`, `atomic_flag_*`), which
   C17 allows for library functions (7.1.4p1) (CONCURRENCY.md, 6.2).

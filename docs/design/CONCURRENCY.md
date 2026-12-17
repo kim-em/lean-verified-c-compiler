@@ -987,7 +987,7 @@ The C library creates threads. `thrd_create(&t, start, arg)` is
 an external call, like any other (on the pinned glibc it runs the
 runtime's `pthread_create`, which foreign components may also call;
 units reference no `pthread_*` function, 2.2). Its contract (2.2) lets the
-environment, during the call, start a new thread whose first action, for a compiled `start`, is a call into the units at `start` with argument `arg`. **A value a library call holds for later delivery** (`thrd_create`'s `arg`, a value `tss_set` stores, a saved thread result) **is kept as the source value**, of its own type (a pointer with its provenance, a thread result an `int`), and delivered as that value; if its pointee dies meanwhile the pointer is indeterminate (6.2.4p2), and its later use takes the ordinary lifetime verdict (R12). So:
+environment, during the call, start a new thread whose first action, for a compiled `start`, is a call into the units at `start` with argument `arg`. **A value a library call holds for later delivery** (`thrd_create`'s `arg`, a value `tss_set` stores, a saved thread result) **is kept as the source value**, of its own type (a pointer with its provenance, a thread result an `int`), and delivered as that value; if its pointee dies meanwhile the pointer is indeterminate (6.2.4p2), and its later use takes the ordinary lifetime verdict (R12). On the three delivery paths (a start routine's argument, a TSS destructor's argument, `tss_get`'s result) the retained value is the source parameter or result, not a decoding of the ABI bits, which match the trace's. So:
 
 - a **new environment operation** `EnvOp.spawn (t : TId) (base : Nat)` creates thread
   `t`, whose thread pointer is `base` (2.4), with the environment in control of it and nothing pending. A creation that reserved a place in the thread count (`EnvOp.threadReserve`, 2.2) names the reservation in its `spawn`, which consumes it. `t` is
@@ -1393,9 +1393,11 @@ hardware harness checks it at startup.
   write into a live one's bytes that intake cannot see (`memcpy`, a
   character access) retires its generation, as `mtx_destroy` does; the
   next call on it before an initialisation, and any later phase of a
-  pending call on it (a blocked lock, a wait's wake-up or relock: a
+  pending call on it (a blocked lock, a wait's wake-up or relock: after such a write a
   pending call keeps the generation it entered with, and a
-  reinitialisation in between gives it no other), is `wrong`, as for a
+  reinitialisation in between gives it no other; after an ordinary
+  `mtx_destroy` and `mtx_init`, a wait's relock uses the current
+  generation, 7.26.3.6p2), is `wrong`, as for a
   zero-initialised one (7.1.4p1: C17 does not say whether the
   overwritten object still represents one); what the pinned glibc then
   does is a permitted target behaviour (decision 43, `docs/TRUST.md`).
@@ -1835,8 +1837,9 @@ naming a refused function or a `pthread_` symbol is refused with it):
   7.26.6.2 does not allow);
 - **`call_once` on any flag but a static one**: a direct `call_once`
   call whose first argument is not the expression `&f` for a
-  `once_flag` object `f` with static storage duration and initialiser
-  `ONCE_FLAG_INIT` (a pointer to such an `f` is refused too), or whose
+  `once_flag` object `f` with static storage duration whose definition,
+  with initialiser `ONCE_FLAG_INIT`, is in the same unit (so an `extern`
+  flag another unit defines is refused; a pointer to such an `f` is refused too), or whose
   second argument is not an identifier naming a function whose external
   definition (6.9p5, not an inline one, 6.7.4p7) is in one
   of the linked units (a link-time check, as 1.2.13's is, 6.2; so
@@ -2226,9 +2229,10 @@ program's behalf and for the state
 lifted contract does not depend on where top-level `envStep`s with
 ordinary effects (a foreign `main`'s write before it calls in) fall in
 the projected history, which the sequential machine places only during
-a pending call. **Process entry is never lifted**: a
-foreign `main`'s return and every other `exitEnter` (2.1) take the
-concurrent top-level contract of C4c beside any lifted function
+a pending call. **Process entry is never lifted**: an
+`exitEnter` (2.1) with nothing pending (a foreign `main`'s return) takes the
+concurrent top-level contract of C4c, and one inside a pending call (a
+foreign `finish()` that calls `exit`) the concurrent contract of that call, not its lift, beside any lifted function
 contracts, and 6.2's reuse statement assumes it. The `asm` selector and
 `AsmContract` are not lifted before the assembly-covered form lands
 (7.2; until then the statements assume no `asm`, 6.2). That lets the sequential contracts be reused. It does
@@ -2443,12 +2447,12 @@ gives:
   deferred to PR C4c;
 - **streams.** The stdio contracts give their POSIX/C17 results, and
   the lock is 2.2's `stream s` key, its internals a premise in
-  `docs/TRUST.md`. **`Intake` refuses a unit that calls `flockfile`, `ftrylockfile` or `funlockfile`, or a stdio function whose name ends in `_unlocked` (`getc_unlocked`, `putc_unlocked` and the like), or GNU `__fsetlocking`, which can turn a stream's locking off, or takes their address** (the 2026-12-17 narrowing ruling), a completeness gap; so every stream call a unit makes takes the stream's lock (7.21.2p7–8), 2.2's `stream s` key; `fflush(NULL)` takes the streams' keys one at a time, acquiring, flushing and releasing each (7.21.5.2p3). **`Intake` also refuses a unit that calls `setbuf`, or `setvbuf` with a buffer argument that is not a null pointer constant, or the POSIX and GNU functions that put a stream over or buffer it in caller storage (`fmemopen`, `setbuffer`) or publish its own growing buffer through caller objects on a flush or close (`open_memstream`, `open_wmemstream`), or takes their address** (the same ruling's principle, rounds 121 and 124), so no stream buffer is program storage the race check sees; a completeness gap. **A stream a foreign component creates over storage a unit can reach** (`fmemopen` on a unit's buffer, say), or whose flush or close writes objects a unit can reach (a foreign `open_memstream` given a unit's size slot), is outside that premise, and so is one whose locking a foreign component turned off (`__fsetlocking`): a unit's stream call on it is `envBad` (`docs/TRUST.md`).
+  `docs/TRUST.md`. **`Intake` refuses a unit that calls `flockfile`, `ftrylockfile` or `funlockfile`, or a stdio function whose name ends in `_unlocked` (`getc_unlocked`, `putc_unlocked` and the like), or GNU `__fsetlocking`, which can turn a stream's locking off, or takes their address** (the 2026-12-17 narrowing ruling), a completeness gap; so every stream call a unit makes takes the stream's lock (7.21.2p7–8), 2.2's `stream s` key; `fflush(NULL)` takes the streams' keys one at a time, acquiring, flushing and releasing each (7.21.5.2p3). **`Intake` also refuses a unit that calls `setbuf`, or `setvbuf` with a buffer argument that is not a null pointer constant, or the POSIX and GNU functions that put a stream over or buffer it in caller storage (`fmemopen`, `setbuffer`) or publish its own growing buffer through caller objects on a flush or close (`open_memstream`, `open_wmemstream`), or takes their address** (the same ruling's principle, rounds 121 and 124), so no stream buffer is program storage the race check sees; a completeness gap. **`Intake` also refuses a unit that forms an lvalue of type `FILE` or converts a `FILE *` to another object pointer type, `void *` included** (round 134), so no unit reads or writes a stream's control object, which is the runtime's (7.21.3p6); a completeness gap. **A stream a foreign component creates over storage a unit can reach** (`fmemopen` on a unit's buffer, say), or whose flush or close writes, through a destination installed in the stream, objects a unit can reach (a foreign `open_memstream` given a unit's size slot; the calling thread's `errno` is no such destination), is outside that premise, and so is one whose locking a foreign component turned off (`__fsetlocking`): a unit's stream call on it is `envBad` (`docs/TRUST.md`).
   **A stream call's accesses to caller objects are not ordered by the
   key**: the string `fputs` or `puts` reads, `fread`'s buffer and the
   `int` of `%n` race as ordinary accesses with any access not otherwise
   ordered with the call, since the pinned glibc makes some of them
-  outside the lock (`fputs` reads its string before it locks). They
+  outside the lock (`fputs` reads its string before it locks). A stream call's access to the calling thread's `errno` is one of them, its slot private or shared (2.3). They
   carry the calling thread's clock at the call's entry, without the
   key's acquire, and are recorded at the thread's epoch after the
   release at its exit, so that release does not publish them; the
@@ -4649,7 +4653,7 @@ rounding**. It takes the linked layout `L` (every piece's extent and
 permissions, opaque foreign pieces included, which `Open.image` omits),
 and **counts the stack (`st`) and the TLS area (`tls`) as writable
 bytes**, since `Open.LinkLoaded` admits a stack top just below `.rodata`
-on the same page. **The concurrent target checks permissions per page**:
+on the same page. It also requires the initial thread's guard to be as 2.4 requires a spawned one's: unmapped, at least one page and directly below the stack (`Open.LinkLoaded` alone admits an empty one). **The concurrent target checks permissions per page**:
 `Tso.image` rounds `Open.image`'s byte-exact permissions to pages, a
 page being writable only if every mapped byte of it is, as the kernel
 maps it, and the three statements run the TSO model on the rounded image
@@ -4847,7 +4851,7 @@ execution only under these hypotheses, each stated in 3.1:
   before the new thread starts (7.26.5.1p2), a thread's end before
   `thrd_join`'s return (7.26.5.6p2), a `mtx_unlock` before the next lock
   of that mutex (7.26.4), a locking stream call's `syncRel` on its
-`stream s` key before the next call's `syncAcq` on it (7.21.2p7–8; not for their caller-object accesses, 2.6), `call_once`'s completion before the other
+`stream s` key before the next call's `syncAcq` on it (7.21.2p7–8; not for their caller-object accesses, 2.6, and not `fflush(NULL)`'s phase on a stream 7.21.5.2p2 does not require it to flush, which is unwitnessed), `call_once`'s completion before the other
   calls return (7.26.2.1p2), and a deallocation before a reallocation
   of its storage (7.22.3p2), when both the allocation that returned the
   freed storage and the reallocation are calls that C17 lets succeed. The
@@ -5645,3 +5649,19 @@ the pinned runtime, writes the contract and adds the regression.
   exclusion; an intake refusal in its place would discharge the
   decision-72 blocker but not the exclusion, which goes only when the
   corollary's domain is the admitted units' or the semantics changes.
+
+### Deferred to implementation (Part B)
+
+From round 134 (the checkpoint ruling), a finding about a rule's exact
+coverage, ordering detail, witness-list completeness or imprecise
+wording is a line here; the implementing PR settles it in Lean.
+
+- Round 134, part 1 #1: 1.2.29, 2.2 and `docs/C-SEMANTICS.md` cite round 124 for the once-flag refusal; the final rule (every use of `f` but `call_once`'s `&f`) is round 125's.
+- Round 134, part 1 #5: 2.2's mutex byte-read example ("see any bytes") means the representation the library chose at its update, read as the visible write (5.1.2.4p20).
+- Round 134, part 1 #6: 2.2's indirect-call dispatch gives the named contract to indirect calls intake admits (`&mtx_init` and `&call_once` are refused).
+- Round 134, part 1 #8: 2.2's `call_once` refusal excludes inline-only definitions (6.7.4p7), not `static inline` ones with a retained definition.
+- Round 134, part 1 #9: 2.2's by-value refusal covers copying an aggregate containing an `mtx_t` or `cnd_t` at any depth, as `docs/COMPLETENESS.md` words it.
+- Round 134, part 2 #8: §8's `lean-cc` mixed-compiler litmus runs need C6 and milestone 9's lowering, not C5 alone; C5b keeps the TSO model and native runs.
+- Round 134, part 2 #9: 2.3's `errno` examples: model tests in C4a, the named-call (`strtol`, `perror`, `__errno_location`) regressions in C4c.
+- Round 134, part 2 #10: §7.2 step 3(c)'s intervening unordered write is one where at least one of the two accesses is non-atomic.
+- Round 134, part 2 #11: `docs/SOURCES.md`'s POSIX row should cite XBD 4.12 for #371 directly, not through D10.
