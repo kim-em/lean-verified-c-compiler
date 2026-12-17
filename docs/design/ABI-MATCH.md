@@ -215,8 +215,11 @@ is anchored to a *closed* source prefix, so it covers a bad callback
 during implicit exit processing too. There the target has already made
 `mainExit`, matched only by the closed model's `extCall "exit"`, and the
 open source would have made `retOut` (Codex's nineteenth review of PR
-#230). That is no weaker than today,
-whose closed target excluded such moves by the entry list's guards.
+#230). For transfers to non-entry addresses this is no weaker than today,
+whose closed target excluded them by the entry list's guards. Other bad
+callbacks, ABI-valid calls to listed entries that a contract forbids, were
+already admitted by today's target, and the closed C model already
+rejected them (Codex's twenty-first review of PR #230).
 
 **Aliases of `exit`.** For a closed image, `extInj` also covers `exit`:
 its address is distinct from every foreign function our units call. So
@@ -594,8 +597,10 @@ label is a `mem` event".
 
 > - **Volatile accesses.** Each volatile access is an event with its address,
 >   width and value. The target semantics depends on the machine, the link,
->   and the loader's record of which objects the units share, but not on the
->   ABI. Every data access the compiled code makes is a target event with its
+>   and the loader's record of which objects the units share. It does not
+>   depend on the source's signatures or on matching events to the ABI.
+>   It keeps the ABI's signature-independent call-entry guards (stack
+>   alignment, a clear direction flag). Every data access the compiled code makes is a target event with its
 >   address and bytes. The one trusted ABI relation (`Abi.AbiMatch`) requires every source
 >   volatile access to be matched, in order, by a target access with the same
 >   kind, address and bytes. A target access matched by no source event must
@@ -688,7 +693,15 @@ review).
   definition (`CallInTarget` holds) with a `va_list` parameter is
   `callInUncovered`. If `CallInTarget` fails, it is §3's canonical
   `callIn fa [] ops` instead, so the three cases stay disjoint (Codex's
-  twentieth review of PR #230). Either way the source goes `envBad`
+  twentieth review of PR #230). The restriction also covers *indirect*
+  handoffs, which no signature reveals. The environment can pass `&ap` as
+  a `void *` to a covered callback that casts it back. So `va_arg`,
+  `va_copy` and `va_end` on a `va_list` object that is no object of our
+  units (it lies in environment memory, which the C memory model tells
+  apart from our own blocks) go `envBad` in the C semantics: the
+  environment handed us a list it started. Only a missing cursor on an
+  object of our own is program UB (Codex's twenty-first review of PR
+  #230). Either way the direct case goes `envBad`
   at the boundary and the body never runs, so this is not program UB.
   Coverage has a direction (`SigCovered : Dir → …`, `Dir := in | out`).
   `.in` excludes `va_list` parameters, and `.out` admits them through
