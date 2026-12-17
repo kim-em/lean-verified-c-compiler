@@ -379,10 +379,12 @@ with open(err, "w") as e:
         stop.set()
         timer.join()
     finally:
+        # Also when the runner itself fails (the watchdog thread not
+        # starting, say): the compiler reaped and every child left swept.
         killgrp()
-    p = procs.pop()
-    r = p.wait()
-    reap_left()
+        p = procs.pop()
+        r = p.wait()
+        reap_left()
 print(ns)
 # A timeout is the watchdog's kill: a compiler that exited by itself just
 # before the deadline keeps its status.

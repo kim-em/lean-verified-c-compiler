@@ -1057,6 +1057,10 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 -- (`CUnit.replayCppScript`), and the driver's dependency output and
 -- `-save-temps` are the host preprocessor's.
 #guard ((ok ["-Iinc", "x.c"]).bind fun o => (frontendOptions o).toOption.map (·.cpp)) == some .external
+-- The host GCC's mangled `_Pragma(u8"...")` and `_Pragma(u"...")` forms
+-- are refused; other pragmas, names or not, are the frontend's.
+#guard badPragma? "#pragma 8\"pack(1)" && badPragma? "  #pragma \"x" && badPragma? "#pragma 8\"a\\\"b"
+#guard !badPragma? "#pragma pack(1)" && !badPragma? "#pragma 123" && !badPragma? "#pragma \"ok\"" && !badPragma? "#pragmas 8\"x"
 
 /-- The frontend is told `__STDC_NO_COMPLEX__` and `__STDC_NO_THREADS__`
 (`frontendMacros`) before the user's macros, and a user's `-D` or `-U`

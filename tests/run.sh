@@ -1518,7 +1518,7 @@ for j in brk cnt cnts; do
   else grep -q "^$out/$j.c:1:.*\[stmt\.\(break\|continue\)-outside\]" "$out/s1.err" && grep -q "rejected by lean-c-frontend" "$out/s1.err" \
     && pass "intake: $j.c (a jump outside its statement) rejected by the frontend, as by gcc" || fail "intake: $j.c: $(head -3 "$out/s1.err")"; fi
 done
-# _Pragma of a u8, u or U string literal: GCC before 12 leaves
+# _Pragma of a u8, u or U string literal: the host GCC may leave
 # `#pragma 8"pack(1)` (C17 6.10.9p1 drops the prefix), which the frontend
 # would ignore, so it is refused; the unprefixed form reaches the frontend.
 printf '_Pragma(u8"pack(1)")\nstruct s { char c; int i; };\nint main(void) { return sizeof(struct s); }\n' > "$out/pragu8.c"
@@ -1532,6 +1532,11 @@ else
   "$cc" -c "$out/pragu8.c" -o "$out/pragu8.o" 2>"$out/s1.err" && fail "intake: _Pragma(u8\"pack(1)\") must be refused (as pack)" \
     || { grep -q "unsupported.pragma-pack" "$out/s1.err" && pass "intake: _Pragma(u8\"pack(1)\") reaches the frontend as #pragma pack" || fail "intake: pragu8.c: $(head -2 "$out/s1.err")"; }
 fi
+# A pragma not starting with a name but with no unterminated string is
+# not the mangled form: it reaches the frontend, which ignores it.
+printf '#pragma 123\n#pragma "ok"\nint main(void) { return 0; }\n' > "$out/prag123.c"
+"$cc" -c "$out/prag123.c" -o "$out/prag123.o" 2>"$out/s1.err" && [ -e "$out/prag123.o" ] \
+  && pass "intake: #pragma 123 and #pragma \"ok\" are not refused" || fail "intake: prag123.c: $(head -2 "$out/s1.err")"
 # A for clause 1 declares only auto or register objects (C17 6.8.5p3):
 # a function declarator there is rejected (by the frontend's own
 # [stmt.for-decl] since its pin 82abe900; lean-cc's check of the syntax
@@ -1715,6 +1720,12 @@ if [ "${c23v:-0}" -lt 202311 ]; then
   if "$cc" -std=c23 -c "$out/iftrue.c" -o "$out/iftrue.o" 2>"$out/s1.err"; then fail "intake: -std=c23 with a host preprocessor below C23 ($c23v) must be refused"
   else grep -q "is not supported with C input on this host: its preprocessor gives __STDC_VERSION__ ${c23v}L" "$out/s1.err" && [ ! -e "$out/iftrue.o" ] \
     && pass "intake: -std=c23 refused, the host preprocessor gives __STDC_VERSION__ ${c23v}L" || fail "intake: -std=c23 on this host: $(head -2 "$out/s1.err")"; fi
+  # The probe ignores include-path variables and implicit headers: a
+  # CPATH stdc-predef.h claiming C23 does not change it.
+  mkdir -p "$out/c23inc"; printf '#undef __STDC_VERSION__\n#define __STDC_VERSION__ 202311L\n' > "$out/c23inc/stdc-predef.h"
+  if CPATH="$out/c23inc" C_INCLUDE_PATH="$out/c23inc" "$cc" -std=c23 -fsyntax-only "$out/iftrue.c" 2>"$out/s1.err"; then fail "intake: -std=c23 with a CPATH stdc-predef.h must still be refused"
+  else grep -q "its preprocessor gives __STDC_VERSION__ ${c23v}L" "$out/s1.err" \
+    && pass "intake: the C23 probe ignores CPATH and stdc-predef.h" || fail "intake: -std=c23 with CPATH: $(head -2 "$out/s1.err")"; fi
   if "$cc" -std=gnu2x -fsyntax-only "$out/iftrue.c" 2>"$out/s1.err"; then fail "intake: -std=gnu2x below C23 must be refused"
   else grep -q "'-std=gnu23' is not supported with C input on this host: its preprocessor gives __STDC_VERSION__ ${c23v}L" "$out/s1.err" \
     && pass "intake: -std=gnu2x refused on this host" || fail "intake: -std=gnu2x on this host: $(head -2 "$out/s1.err")"; fi

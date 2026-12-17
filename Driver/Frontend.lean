@@ -496,17 +496,26 @@ def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
     if (← getEnv v).isSome then return some v
   return none
 
-/-- Is the preprocessed line `l` a `#pragma` whose text does not start
-with a name (an identifier: `pack`, `GCC`, `STDC`) or is empty, as GCC 11
-leaves `_Pragma(u8"pack(1)")` (`#pragma 8"pack(1)`)? -/
+/-- Is the preprocessed line `l` a `#pragma` as the host GCC leaves a
+`_Pragma` of a `u8`, `u` or `U` string literal (GCC 11 and 14 at least):
+`_Pragma(u8"pack(1)")` gives `#pragma 8"pack(1)` and `_Pragma(u"x")`
+`#pragma "x`, a text starting with `8"` or `"` whose unescaped quotes do not pair
+(an unterminated string, which no valid pragma's tokens make; C17
+6.10.9p1 drops the prefix instead). Any other pragma, `#pragma 123` say,
+is the frontend's to take or ignore (C17 6.10.6p1). -/
 def badPragma? (l : String) : Bool :=
   let t := l.trimAsciiStart.toString
   if !t.startsWith "#pragma" then false else
   let r := (t.drop 7).toString
   if !(r.isEmpty || r.front == ' ' || r.front == '\t') then false else
-  match r.trimAsciiStart.toString.toList with
-  | c :: _ => !(c.isAlpha || c == '_')
-  | [] => false
+  let r := r.trimAsciiStart.toString
+  -- Quotes not escaped by a backslash.
+  let rec quotes : List Char → Nat
+    | '\\' :: _ :: cs => quotes cs
+    | '"' :: cs => quotes cs + 1
+    | _ :: cs => quotes cs
+    | [] => 0
+  (r.startsWith "\"" || r.startsWith "8\"") && quotes r.toList % 2 == 1
 
 /-- Under a C23 dialect, why the host preprocessor that preprocesses C
 input (`cpp := .external`) cannot be used: its `__STDC_VERSION__` for that
@@ -520,7 +529,10 @@ def c23HostRefusal (fo : CFrontend.Options) (path : String) : IO (Option String)
   -- `-std=c23`, then `-std=c2x`); the first the host takes is the one used.
   for flag in fo.dialect.hostStdFlags do
     let out ← try
-        IO.Process.output { cmd := fo.hostCC, args := #[flag, "-dM", "-E", "-x", "c", "/dev/null"] }
+        -- Without implicit headers (`stdc-predef.h`) and include-path
+        -- variables, which could define `__STDC_VERSION__` themselves.
+        IO.Process.output { cmd := fo.hostCC, args := #[flag, "-nostdinc", "-dM", "-E", "-x", "c", "/dev/null"],
+                            env := #[("CPATH", none), ("C_INCLUDE_PATH", none), ("CPLUS_INCLUDE_PATH", none), ("OBJC_INCLUDE_PATH", none)] }
       catch e => return some s!"lean-cc: {path}: cannot ask the host preprocessor for its C23 support: {e}"
     if out.exitCode != 0 then continue
     let ver := (out.stdout.splitOn "\n").findSome? fun l =>
@@ -561,12 +573,12 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   -- remainders (`FoldedRem.foldedRemsIn`).
   let (pdiags, text?) ← preprocessFile checked fo' path
   if let some text := text? then
-    -- GCC before 12 destringizes `_Pragma(u8"pack(1)")` (also `u"…"`,
+    -- The host GCC destringizes `_Pragma(u8"pack(1)")` (also `u"…"`,
     -- `U"…"`) into `#pragma 8"pack(1)` instead of dropping the prefix (C17
     -- 6.10.9p1), and the frontend then ignores a pragma it would have
-    -- acted on or refused: a pragma not starting with a name is refused.
+    -- acted on or refused: such a pragma is refused (`badPragma?`).
     if let some l := (text.splitOn "\n").find? (badPragma? ·) then
-      return .error s!"lean-cc: {path}: the host preprocessor gave the pragma '{l.trimAscii}', which does not start with a name: a _Pragma of a u, U or u8 string literal that it did not destringize as C17 6.10.9p1 requires; not supported"
+      return .error s!"lean-cc: {path}: the host preprocessor gave the pragma '{l.trimAscii}', an unterminated string: a _Pragma of a u, U or u8 string literal that it did not destringize as C17 6.10.9p1 requires; not supported"
     -- A GNU `case` range the frontend found empty before converting its
     -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
     -- kim-em/lean-c-frontend#92): every one is refused, before elaboration,
