@@ -190,10 +190,12 @@ states its proof against `Cfg.lts` under `Cfg.Ssa`. Neither construction
 nor the allocator needs it for correctness (sections 3.3 and 5.5); the
 allocator needs it only for the optimality of its colouring. A
 milestone-8 pass obtains `Cfg.Ssa` from `ssa`'s output theorem,
-`Ssa.construct_ssa` *(to prove, PR 7)*; until that theorem exists it runs
-`Ssa.check` and, if the check fails, takes its explicit "no change"
-decision (PLAN.md, *Verified optimisation*). That is a decision of the
-pass, not a malformed certificate.
+`Ssa.construct_ssa` *(proved, PR 7c; 3.5)*, whose premise `FloatSsa`
+asks that the input's floating temporaries already be in SSA form
+(3.4). A pass whose input is not known to satisfy that runs `Ssa.check`
+and, if the check fails, takes its explicit "no change" decision
+(PLAN.md, *Verified optimisation*). That is a decision of the pass, not
+a malformed certificate.
 
 ## 3. Construction
 
@@ -467,16 +469,17 @@ passed `v` or `p`.
 no fallback: `Ssa.correct` with the consistency theorem gives the
 refinement for every input.
 
-**`Ssa.construct_ssa`** *(to prove, PR 7)*: `Cfg.Ok g → (∀ f ∈ g.funcs,
+**`Ssa.construct_ssa`** *(proved, PR 7c; 3.5)*: `Cfg.Ok g → (∀ f ∈ g.funcs,
 ∀ lb ∈ f.blocks, lb.2.params.Nodup) → FloatSsa g → Cfg.Unit.Ssa (ssa g)` (the
 distinct-parameter premise above: a function with a repeated block
 parameter is returned unchanged and keeps its two definitions; and,
 since floating temporaries are not renamed (section 3.4), `FloatSsa g`:
-each floating temporary of `g` has at most one definition, and it
-dominates the temporary's uses). One definition holds by construction (fresh versions). Dominance
-is the dominance theory that consistency avoided, and it is needed only
-by milestone 8, so it comes last; until then milestone-8 passes check
-(section 2).
+each floating temporary of `g` has at most one definition site, and if
+it has one, that site dominates the temporary's uses in blocks reachable
+from the entry, as `Cfg.Ssa` asks). One definition holds by construction
+(fresh versions). Dominance is the dominance theory that consistency
+avoided; it is needed only by milestone 8, and is proved by induction on
+paths from the certificate's conditions (3.5).
 
 ### 3.4 As implemented (PR 5)
 
@@ -523,9 +526,9 @@ what the code does.
   output is `Cfg.Ssa` only if each floating temporary already has at
   most one definition and it dominates the temporary's uses (a float
   assigned twice, or loaded in one arm and read after the join, stays
-  so): `Ssa.construct_ssa` (PR 7) is stated for units whose floating
-  temporaries satisfy that, or floats are renamed once selection takes
-  them.
+  so): `Ssa.construct_ssa` (PR 7c, 3.5) is stated for units whose
+  floating temporaries satisfy that (`FloatSsa`), until floats are
+  renamed once selection takes them.
 * **Trivial parameters** are removed on the certificate, not on the
   code: `substAt` replaces the parameter's version by its one other
   incoming version `v` in every environment (`tryRemove`), and
@@ -637,6 +640,70 @@ what the code does.
   `Cfg.transferFastIn`, one forward pass per block with hash-set tests
   (the same members as `transferIn`, `mem_transferFastIn`), so a block
   with many live temporaries is not quadratic.
+
+### 3.5 As implemented (PR 7c): `Ssa.construct_ssa`
+
+`Proof/Ssa/Form.lean`. The statement is 3.3's, with `FloatSsa g`
+(`FloatSsaF` of every function: `Cfg.Ssa`'s `oneDef` and `dom`
+restricted to floating temporaries). `func_ssa` proves `Cfg.Ssa (func
+f)` for one `Cfg.FuncOk` function with distinct block parameters, and
+`construct_ssa` maps it over the unit. `FuncOk` of the output is
+`func_ok` (`Proof/Ssa/Preserve.lean`), and distinct block parameters
+are `rwBlock_params_nodup`.
+
+* **The certificate's new conditions.** `CertOk` (the invariant of the
+  construction, `Proof/Ssa/Construct.lean`) gains three fields, with
+  the statement of `cert_consistent` unchanged: every non-floating
+  parameter, original or new, has an odd version (`pver`); no two blocks
+  give one non-floating temporary's parameters one version (`puniq`);
+  and the entry's environment gives version 0 to every temporary other
+  than its parameters (`eenv`). The visit's invariant (`Inv`) carries
+  them, with the counter's range so far: a block's parameters take
+  versions `2c + 1` for counter values `c` not used before. A removal
+  keeps them because the only parameter with the removed version for
+  its temporary is the removed one (`puniq`), so every remaining
+  parameter keeps its version (`removeAt_ok`, which now takes the
+  removed temporary's membership in the block's list; `removeBlock_ok`
+  carries, over its fold, that the temporaries still to try are in the
+  list and not yet removed).
+* **One definition** (`oneDef_func`). A definition site of the output
+  is a version `verT N y k` of a temporary `y` of the input below the
+  modulus, so the version determines `y` and `k` (`verT_inj`). For a
+  non-floating `y`, two parameter sites with one version are one block
+  (`puniq`); a parameter's version is odd and a definition's,
+  `defK (base + i)`, even; and two definitions with one version are at
+  one position of one block, since `bases` gives distinct blocks
+  disjoint ranges of positions (`fold_bstep_disj`). A floating `y` keeps
+  version 0, its output sites are its input sites (`defAt_flt`), and
+  `FloatSsa` gives the rest.
+* **Dominance** (`dom_func`). The output has the graph of `pre f`, the
+  input with its added entry if it has one (`path_func`), so its paths
+  may pass a label the input does not have. A use reads the version its block's environment has at
+  that point: a definition earlier in the block, which gives the first
+  case of `dom` (`envAfter_cases`), or the block's starting version, in
+  which case the temporary is live at the block's start (`live_at`,
+  `liveIn_fix`; a new parameter's argument on an edge is live at the
+  target). `envSite` proves, by induction on a path from the entry, that
+  if the starting version of a temporary live at `l` has a definition
+  site, that site is `l`'s parameter or lies at a block earlier on the
+  path (a version may have none: version 0, read by `undefRet`): at the entry it is a
+  parameter or version 0, which nothing defines (`eenv`, `no_def_zero`);
+  along an edge into `l`, if `l` has no parameter for it, C4 gives it
+  the predecessor's version at its end, defined in the predecessor's
+  body or, by induction, earlier still. On a path that reaches the use's
+  block only at its end (`path_simple`), an earlier block is another
+  block; on every path it is an earlier block, so it dominates. No step
+  reasons about the removal loop: the conditions are those of the
+  final certificate (`cf_ok`). Floating temporaries take `FloatSsa`
+  through `pre` (`floatSsa_pre`: a path from the added entry is the
+  entry followed by a path of the input).
+* **Tests** (`SsaTests`, *Floating temporaries*): `floatTwice`, a
+  floating temporary loaded twice, stays defined twice and fails
+  `Ssa.check` after construction (the case `FloatSsa` excludes), while
+  `intTwice`, the same with an integer, passes it; `floatArm`, a
+  floating temporary loaded in one arm and stored after the join, keeps
+  its one definition and fails the check on dominance, while `mixed`,
+  whose load precedes the diamond, passes it.
 
 ## 4. Destruction
 
@@ -840,8 +907,32 @@ totality would have to prove unreachable, which is the same proof again.
    does not depend on the visiting order (5.5), so the dominator tree
    needs no proof: an unproved approximation of it only costs colours.
    (PR 2's order is the function's registers in `f.vregs` order, then
-   every register of a pair, which covers the whole graph; PR 7 puts the
-   dominator-tree preorder first.)
+   every register of a pair, which covers the whole graph; PR 7b puts
+   a dominance order first.)
+
+   **As implemented** (PR 7b; `Regalloc.domOrder`). The order put first
+   is not a dominator-tree preorder but a reverse postorder of the
+   depth-first walk from the entry (`Mx.postGo`, the walk liveness
+   already uses), each block's parameters and then its instructions'
+   definitions in program order, after the function's parameters. What
+   the optimality argument needs of the order is only that every block
+   comes after the blocks that dominate it, and any reverse postorder
+   of a walk from the entry has that property (a dominator of a block
+   is an ancestor of it in the walk's tree), so no dominator tree is
+   computed: the walk is linear and already proved to terminate. Blocks
+   the walk does not reach and registers with no definition follow, in
+   `f.vregs` order and then the adjacency's keys, as before; `respects`
+   is unchanged, since it holds for any order. Tests
+   (`RegallocTests`, *Dominance order*): a diamond stored out of order
+   (`3, 1, 2, 0`) lists the parameter, then the entry's definition, then
+   the arms', then the join's; and a chain stored out of order
+   (`chainShuffled`), whose interference is a path, gets two colours
+   through `Regalloc.func` where colouring in storage order gives
+   three. Measured on two corpora (BENCHMARKS.md): on the regalloc
+   corpus (`tests/regalloc-corpus.sh`, the intake and regalloc sources)
+   the colour total is unchanged (281 over 122 functions; per-function
+   counts are not compared); on the codegen baseline's corpus (pinned
+   at `8460710b`) `.text` shrinks by 0.03 %.
 4. **Renaming**: the output is `f.rename σ`, every virtual register `v`
    replaced by `⟨σ v⟩` everywhere (operands, parameters, edges, call
    arguments and results). `rename` is a structural map that changes
@@ -1855,9 +1946,13 @@ generalisation is the largest proof, so the order is:
    as this PR's prerequisite: machine SSA needs them), then
    **`Ssa.construct_ssa`** and the dominance-order colouring, the
    prerequisites of milestone 8's SSA passes. Split as 7a (per-function
-   scratch numbering only; 6.3, *As implemented*) and 7b
-   (`Ssa.construct_ssa` and the dominance-order colouring), which
-   follows 7a. The colouring changes
+   scratch numbering only; 6.3, *As implemented*; #259), 7b (the
+   dominance-order colouring alone; 5.2, *As implemented*; #272) and 7c
+   (`Ssa.construct_ssa`, *proved*; 3.5, *As implemented*: one definition
+   per version from the certificate's numbering, and dominance by
+   induction on paths from the proved consistency and liveness), in that
+   order.
+   The colouring changes
    only the visiting order. Optimality is guaranteed for the full
    interference graph, but the allocator colours the copy-aware graph
    with a bias (5.3), so its colour count stays a measured quality

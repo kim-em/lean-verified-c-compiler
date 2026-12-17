@@ -152,7 +152,7 @@ theorem zeroAt_bits {T : Target} {cs : Array Composite} {ty : QualType} {i : Ini
   | store _ _ => simp [zeroAt] at h
   | string _ _ _ => simp [zeroAt] at h
   | zero path =>
-    unfold zeroAt at h
+    simp only [zeroAt] at h
     split at h
     · cases h
     · split at h

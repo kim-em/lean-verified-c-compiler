@@ -34,6 +34,11 @@ import VerifiedCC.Proof.Lower.MidStage
   `return`'s result has the function's result type (`RetR`, from the
   typing invariant).
 
+Each is indexed by the flag `fl` of the lowering (`DecRAt`, `FullMAt`,
+`MidMAt`, `exprMatchAt`); `exprMatch_start` holds at either flag, from
+`TInvAt ps fl` and an activation of the function lowered at `fl`
+(`ActRAt`). The names without `At` are the `false` instances.
+
 Owner: lane A (`Lower.correct`).
 -/
 
@@ -42,32 +47,43 @@ namespace VerifiedCC.Proof.Lower
 open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
+variable {fl : Bool}
+
 /-- **A decided loop condition**, of truth value `t`: the code after the
 lowered test's branch (`skip` when true, `exit 0` when false) in the
 loop's `loop`. -/
-inductive DecR : SCtx → C.ExprCont → C.Cont → Bool → List St → Lc.Cont → Prop
-  | whileCond {X c body k n₀ code v n cc cv n₁ b n₂ K t} : LowR X.E c n₀ code (some v) n → CondR v n cc cv n₁ →
-      LowS X.loopBody body n₁ b n₂ → LowK X k (kflat K).1 (kflat K).2 →
-      DecR X.loopBody (.whileCond c body) k t ((if t then [] else [.exit 0]) ++ [.block b])
+inductive DecRAt (fl : Bool) : SCtx → C.ExprCont → C.Cont → Bool → List St → Lc.Cont → Prop
+  | whileCond {X c body k n₀ code v n cc cv n₁ b n₂ K t} : LowRAt X.E fl c n₀ code (some v) n → CondRAt fl v n cc cv n₁ →
+      LowSAt fl X.loopBody body n₁ b n₂ → LowKAt fl X k (kflat K).1 (kflat K).2 →
+      DecRAt fl X.loopBody (.whileCond c body) k t ((if t then [] else [.exit 0]) ++ [.block b])
         (.loop (.seq (.seq (seqList (code ++ cc)) (testIte cv)) (.block b)) K)
-  | doCond {X body c k n₀ b n code v n₁ cc cv n₂ K t} : LowS X.loopBody body n₀ b n →
-      LowR X.E c n code (some v) n₁ → CondR v n₁ cc cv n₂ → LowK X k (kflat K).1 (kflat K).2 →
-      DecR X.loopBody (.doCond body c) k t (if t then [] else [.exit 0])
+  | doCond {X body c k n₀ b n code v n₁ cc cv n₂ K t} : LowSAt fl X.loopBody body n₀ b n →
+      LowRAt X.E fl c n code (some v) n₁ → CondRAt fl v n₁ cc cv n₂ → LowKAt fl X k (kflat K).1 (kflat K).2 →
+      DecRAt fl X.loopBody (.doCond body c) k t (if t then [] else [.exit 0])
         (.loop (.seq (.block b) (.seq (seqList (code ++ cc)) (testIte cv))) K)
-  | forCond {X c step body k n₀ code v n cc cv n₁ b n₂ st n₃ K t fi} : LowR X.E c n₀ code (some v) n →
-      CondR v n cc cv n₁ → LowS X.loopBody body n₁ b n₂ → LowStep X step n₂ st n₃ →
-      LowK X k (kflat K).1 (kflat K).2 →
-      DecR X.loopBody (.forCond (some c) step body fi) k t ((if t then [] else [.exit 0]) ++ [.block b] ++ flatS st)
+  | forCond {X c step body k n₀ code v n cc cv n₁ b n₂ st n₃ K t fi} : LowRAt X.E fl c n₀ code (some v) n →
+      CondRAt fl v n cc cv n₁ → LowSAt fl X.loopBody body n₁ b n₂ → LowStepAt fl X step n₂ st n₃ →
+      LowKAt fl X k (kflat K).1 (kflat K).2 →
+      DecRAt fl X.loopBody (.forCond (some c) step body fi) k t ((if t then [] else [.exit 0]) ++ [.block b] ++ flatS st)
         (.loop (.seq (.seq (seqList (code ++ cc)) (testIte cv)) (.seq (.block b) st)) K)
 
+/-- `DecRAt` without the floats slice. -/
+abbrev DecR := DecRAt false
+abbrev DecR.whileCond := @DecRAt.whileCond false
+abbrev DecR.doCond := @DecRAt.doCond false
+abbrev DecR.forCond := @DecRAt.forCond false
+
 /-- **The match of a full expression in mid-evaluation.** -/
-def FullM (us : List Lc.Unit) (X : SCtx) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (m : C.Mem)
+def FullMAt (fl : Bool) (us : List Lc.Unit) (X : SCtx) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (m : C.Mem)
     (code : List St) (B : Lc.Cont) (a' : Lc.Act) : Prop :=
-  (∃ n code₀ r n' tail, MR X.E (a'.ctx us) a'.temps m e n code₀ r n' ∧ code = code₀ ++ tail ∧
-    FullR (a'.ctx us) a'.fn.sig.ret X c k r n' tail B) ∨
-  (∃ v fp t, e = .val v fp ∧ C.truth m v = some t ∧ DecR X c k t code B) ∨
-  ∃ v fp r n cc cv n₁, e = .val v fp ∧ Ready (a'.ctx us) a'.temps m v cv ∧ CondR r n cc cv n₁ ∧ IsCond c ∧
-    FullR (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ code) B
+  (∃ n code₀ r n' tail, MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n' ∧ code = code₀ ++ tail ∧
+    FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail B) ∨
+  (∃ v fp t, e = .val v fp ∧ C.truth m v = some t ∧ DecRAt fl X c k t code B) ∨
+  ∃ v fp r n cc cv n₁, e = .val v fp ∧ Ready (a'.ctx us) a'.temps m v cv ∧ CondRAt fl r n cc cv n₁ ∧ IsCond c ∧
+    FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ code) B
+
+/-- `FullMAt` without the floats slice. -/
+abbrev FullM := FullMAt false
 
 /-- **A combined redex between its lowered load and its lowered store**
 (`compoundAssign`, `incDec`, `ptrCompoundAssign`, `ptrIncDec`): the
@@ -75,52 +91,63 @@ operand match is a `MidR` (`MidStage.lean`), with the C memory `m` the
 one before the combined step and the lowered memory `mL` the one of the
 stage; then the code of the full expression's use and of the
 continuation (`FullR`). -/
-def MidM (us : List Lc.Unit) (X : SCtx) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (m mL : C.Mem)
+def MidMAt (fl : Bool) (us : List Lc.Unit) (X : SCtx) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (m mL : C.Mem)
     (code : List St) (B : Lc.Cont) (a' : Lc.Act) : Prop :=
-  ∃ n code₀ r n' tail, MidR X.E (a'.ctx us) a'.temps m mL e n code₀ r n' ∧ code = code₀ ++ tail ∧
-    FullR (a'.ctx us) a'.fn.sig.ret X c k r n' tail B
+  ∃ n code₀ r n' tail, MidRAt X.E (a'.ctx us) a'.temps m mL fl e n code₀ r n' ∧ code = code₀ ++ tail ∧
+    FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail B
+
+/-- `MidMAt` without the floats slice. -/
+abbrev MidM := MidMAt false
 
 /-- In a combined redex's in-between states the code still to run starts
 with an instruction that is not a call. -/
-theorem MidM.head {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B a'}
-    (h : MidM us X e c k m mL code B a') : ∃ i rest, code = .instr i :: rest ∧ Cfg.isCall i = false := by
+theorem MidMAt.head {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B a'}
+    (h : MidMAt fl us X e c k m mL code B a') : ∃ i rest, code = .instr i :: rest ∧ Cfg.isCall i = false := by
   obtain ⟨_, _, _, _, tail, hm, rfl, -⟩ := h
   obtain ⟨i, rest, rfl, hi⟩ := hm.head
   exact ⟨i, rest ++ tail, rfl, hi⟩
 
-/-- **The expression match.** The memories are equal (but for `extDefs`),
-or a combined redex is in between its lowered load and store (`MidM`). -/
-def exprMatch (us : List Lc.Unit) : EMatch where
-  cur X e c k _ m mL code B a' := (FullM us X e c k m code B a' ∧ MemEq m mL) ∨ MidM us X e c k m mL code B a'
-  susp X e c k _ dst code B a' := ∀ fp e' v m, C.PlugRet e (.hole fp) (.val v fp.settleCall) e' → DstOK dst v →
-    FullM us X e' c k m code B (a'.setDst dst v)
+theorem MidM.head {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B a'}
+    (h : MidM us X e c k m mL code B a') : ∃ i rest, code = .instr i :: rest ∧ Cfg.isCall i = false :=
+  MidMAt.head h
 
-theorem exprMatch_resumesExt (us : List Lc.Unit) : ResumesExt (exprMatch us) :=
+/-- **The expression match**, at the flag `fl`. The memories are equal
+(but for `extDefs`), or a combined redex is in between its lowered load
+and store (`MidMAt`). -/
+def exprMatchAt (fl : Bool) (us : List Lc.Unit) : EMatch where
+  cur X e c k _ m mL code B a' := (FullMAt fl us X e c k m code B a' ∧ MemEq m mL) ∨ MidMAt fl us X e c k m mL code B a'
+  susp X e c k _ dst code B a' := ∀ fp e' v m, C.PlugRet e (.hole fp) (.val v fp.settleCall) e' → DstOK dst v →
+    FullMAt fl us X e' c k m code B (a'.setDst dst v)
+
+/-- `exprMatchAt` without the floats slice. -/
+abbrev exprMatch := exprMatchAt false
+
+theorem exprMatch_resumesExt (us : List Lc.Unit) : ResumesExt (exprMatchAt fl us) :=
   fun _ _ _ _ _ _ _ _ _ _ fp e' v m _ hs hp hv hd hm => .inl ⟨hs fp e' v m hp (dstOK_of hd hv), hm⟩
 
-theorem exprMatch_resumesInt (us : List Lc.Unit) : ResumesInt (exprMatch us) :=
+theorem exprMatch_resumesInt (us : List Lc.Unit) : ResumesInt (exprMatchAt fl us) :=
   fun _ _ _ _ _ _ _ _ _ fp e' v m _ hs hp _ hd hm => .inl ⟨hs fp e' v m hp hd, hm⟩
 
 /-! ### Starting a full expression -/
 
-theorem flatS_condS {X : SCtx} {c n sc cv n₁} (h : CondS X c n sc cv n₁) :
-    ∃ n' code v cc, LowR X.E c n code (some v) n' ∧ CondR v n' cc cv n₁ ∧ sc = seqList (code ++ cc) ∧
+theorem flatS_condS {X : SCtx} {c n sc cv n₁} (h : CondSAt fl X c n sc cv n₁) :
+    ∃ n' code v cc, LowRAt X.E fl c n code (some v) n' ∧ CondRAt fl v n' cc cv n₁ ∧ sc = seqList (code ++ cc) ∧
       flatS sc = code ++ cc := by
   cases h with
   | mk hl hc => exact ⟨_, _, _, _, hl, hc, rfl, ((lowR_atoms hl).append (condR_atoms hc)).seqList⟩
 
 theorem start_mr {us : List Lc.Unit} {X : SCtx} {e : Ast.Expr} {c k m code B a'} {n code₀ r n' tail}
-    (hl : LowR X.E e n code₀ r n') (hf : FullR (a'.ctx us) a'.fn.sig.ret X c k r n' tail B) (hc : code = code₀ ++ tail) :
-    FullM us X (.src e) c k m code B a' :=
+    (hl : LowRAt X.E fl e n code₀ r n') (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail B) (hc : code = code₀ ++ tail) :
+    FullMAt fl us X (.src e) c k m code B a' :=
   .inl ⟨n, code₀, r, n', tail, .src hl, hc, hf⟩
 
-/-- **Every way a statement starts a full expression matches.** For
-`return e`, the typing invariant ties the lowered result to the
-function's lowered result type (`retR_start`). -/
+/-- **Every way a statement starts a full expression matches**, at the
+flag `fl`. For `return e`, the typing invariant ties the lowered result
+to the function's lowered result type (`retR_start`). -/
 theorem exprMatch_start {ps : List Program} {us : List Lc.Unit} {P : Program} {X : SCtx} {e : Ast.Expr}
-    {c k a stk m code B a'} (hA : ActR ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hinv : TInv ps (.expr (.src e) c k a stk m))
-    (h : Start (a'.ctx us) X e c k code B) : FullM us X (.src e) c k m code B a' := by
+    {c k a stk m code B a'} (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
+    (hinv : TInvAt ps fl (.expr (.src e) c k a stk m))
+    (h : StartAt fl (a'.ctx us) X e c k code B) : FullMAt fl us X (.src e) c k m code B a' := by
   cases h with
   | discard hl hk => exact start_mr hl (.discard hk) rfl
   | ite hc ht he hk =>

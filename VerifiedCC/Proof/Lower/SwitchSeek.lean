@@ -149,13 +149,13 @@ theorem strFill_jf {s : SlotId} {o w count N n cs n'} (h : StrFill s o w count N
   | none => exact .nil
   | some _ ho hz => exact (offR_jf ho).append (zeroL_jf hz)
 
-theorem lowI_jf {X : SCtx} {s ty i n st n'} (h : LowI X s ty i n st n') : st.jumpFree = true := by
+theorem lowI_jf {fl : Bool} {X : SCtx} {s ty i n st n'} (h : LowIAt fl X s ty i n st n') : st.jumpFree = true := by
   cases h with
   | store _ _ _ hl ho => exact (((lowR_jf hl).append (offR_jf ho)).append (.instr _)).seqJF
   | zero _ _ ho hz => exact ((offR_jf ho).append (zeroL_jf hz)).seqJF
   | string _ _ hs hf => exact ((strSt_jf hs).append (strFill_jf hf)).seqJF
 
-theorem lowIs_jf {X : SCtx} {s ty steps n sts n'} (h : LowIs X s ty steps n sts n') : JFree sts := by
+theorem lowIs_jf {fl : Bool} {X : SCtx} {s ty steps n sts n'} (h : LowIsAt fl X s ty steps n sts n') : JFree sts := by
   induction h with
   | nil => exact .nil
   | cons hi _ ih =>
@@ -163,20 +163,20 @@ theorem lowIs_jf {X : SCtx} {s ty steps n sts n'} (h : LowIs X s ty steps n sts 
   | zrun _ _ _ _ ho hz _ ih =>
     simp only [JFree, List.all_cons, ((offR_jf ho).append (zeroL_jf hz)).seqJF, Bool.true_and]; exact ih
 
-theorem condS_jf {X : SCtx} {c n sc cv n'} (h : CondS X c n sc cv n') : sc.jumpFree = true := by
+theorem condS_jf {fl : Bool} {X : SCtx} {c n sc cv n'} (h : CondSAt fl X c n sc cv n') : sc.jumpFree = true := by
   cases h with
   | mk hl hc => exact ((lowR_jf hl).append (condR_jf hc)).seqJF
 
-theorem testS_jf {X : SCtx} {c n t n'} (h : TestS X c n t n') : t.jumpFree = true := by
+theorem testS_jf {fl : Bool} {X : SCtx} {c n t n'} (h : TestSAt fl X c n t n') : t.jumpFree = true := by
   cases h with
   | mk hc => simp [Lc.Stmt.jumpFree, condS_jf hc]
 
-theorem lowStep_jf {X : SCtx} {s n st n'} (h : LowStep X s n st n') : st.jumpFree = true := by
+theorem lowStep_jf {fl : Bool} {X : SCtx} {s n st n'} (h : LowStepAt fl X s n st n') : st.jumpFree = true := by
   cases h with
   | some hl => exact (lowR_jf hl).seqJF
   | none => rfl
 
-theorem swV_jf {X : SCtx} {e n sc v n'} (h : SwV X e n sc v n') : sc.jumpFree = true := by
+theorem swV_jf {fl : Bool} {X : SCtx} {e n sc v n'} (h : SwVAt fl X e n sc v n') : sc.jumpFree = true := by
   cases h with
   | mk hl => exact (lowR_jf hl).seqJF
 
@@ -217,12 +217,12 @@ theorem setPaths_seqList_jf (B : St) {l : List St} (h : JFree l) : setPaths B (s
 
 /-- The lowering of a statement is still one once its `goto`s' paths are
 set (`LowS.goto` takes any path). -/
-theorem lowS_setPaths (B : St) {X : SCtx} {s : Stmt} {n : Nat} {S : St} {n' : Nat}
-    (h : LowS X s n S n') : LowS X s n (setPaths B S) n' := by
-  apply LowS.rec
-    (motive_1 := fun X s n S n' _ => LowS X s n (setPaths B S) n')
+theorem lowS_setPaths (B : St) {fl : Bool} {X : SCtx} {s : Stmt} {n : Nat} {S : St} {n' : Nat}
+    (h : LowSAt fl X s n S n') : LowSAt fl X s n (setPaths B S) n' := by
+  apply LowSAt.rec
+    (motive_1 := fun X s n S n' _ => LowSAt fl X s n (setPaths B S) n')
     (motive_2 := fun _ _ _ _ _ _ => True)
-    (motive_3 := fun X ss n sts n' _ => LowSL X ss n (sts.map (setPaths B)) n') (t := h)
+    (motive_3 := fun X ss n sts n' _ => LowSLAt fl X ss n (sts.map (setPaths B)) n') (t := h)
   case expr => intro X e n code r n₁ hl; rw [setPaths_seqList_jf B (lowR_jf hl)]; exact .expr hl
   case init =>
     intro X x steps n s lv sts n₁ h1 h2 hi; rw [setPaths_seqList_jf B (lowIs_jf hi)]; exact .init h1 h2 hi
