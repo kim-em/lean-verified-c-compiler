@@ -375,8 +375,7 @@ try:
             bd = tempfile.mkdtemp(prefix="vcc-tracker-classic-", dir="/var/tmp")
             try:
                 exe = os.path.join(bd, "a.out")
-                if subprocess.run(["gcc", "-std=gnu17", "-O1"] + ([d] if d else [])
-                                  + [os.path.join(ROOT, src), "-o", exe],
+                if subprocess.run(["gcc", "-std=gnu17", "-O1", d, os.path.join(ROOT, src), "-o", exe],
                                   capture_output=True).returncode != 0:
                     return None
                 r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
@@ -487,14 +486,17 @@ try:
             return re.sub(r"'(\\.|[^'\\])'", "0", r.stdout)
         LIT_ = r'"(?:\\.|[^"\\])*"'
         FLOAT_ = (r"(?<![\w.])(\d+\.\d*|\.\d+|\d+[eE][+-]?\d+|0[xX][0-9a-fA-F]*\.?[0-9a-fA-F]*[pP][+-]?\d+)"
-                  r"|\b(float|double)\b")
+                  r"|\b(float|double|float_t|double_t)\b")
         VOIDP_ = r"\bvoid\b(?=(?:\s|\bconst\b|\bvolatile\b|\brestrict\b)*\*)|\btypedef\s+void\b"
         # What each unblocker's construct looks like in a demo, and the six
         # demos' constructs that the others stay clear of. A limited textual
         # convention, not the intake's classification, which generate.py
         # checks (off_target).
+        # An array initialised from a string literal, braced or not (C17
+        # 6.7.9p14); a pointer initialised from one is the strings case.
+        ARRINIT_ = r"\[[^\]]*\]\s*=\s*\{?\s*" + LIT_
         uses_ = {"varargs-calls": r"\bprintf\s*\(", "strings": r"[(,]\s*" + LIT_,
-                 "string-init": r"\[\s*\]\s*=\s*" + LIT_, "void-ptr": r"^(?=(?s:.)*\bmalloc\s*\()(?=(?s:.)*\bfree\s*\()",
+                 "string-init": ARRINIT_, "void-ptr": r"^(?=(?s:.)*\bmalloc\s*\()(?=(?s:.)*\bfree\s*\()",
                  "floats": r"\bdouble\b",
                  "volatile": r"\bvolatile\s+unsigned\s+char\s+status\s*;(?s:.)*\bvolatile\s+unsigned\s+char\s+data\s*;"}
         for name_, (src_, wit_) in DEMOS.items():
@@ -505,14 +507,16 @@ try:
                 bad_.append("does not preprocess")
             if not re.search(uses_[wit_], code_):
                 bad_.append("its own construct")
+            # The printf and scanf families only: a header's variadic
+            # declaration (open, fcntl) is not seen here.
             if wit_ != "varargs-calls" and re.search(r"\b\w*(printf|scanf)\b", code_):
                 bad_.append("a printf or scanf")
             if "..." in code_:
                 bad_.append("a variadic declaration")
-            if wit_ == "strings" and re.search(r"[={]\s*" + LIT_, code_):
-                bad_.append("a string literal initialiser")
-            if wit_ == "string-init" and (len(lits_) != 1 or not re.search(r"=\s*" + LIT_, code_)):
-                bad_.append("string literals other than its one initialiser")
+            if wit_ == "strings" and re.search(ARRINIT_, code_):
+                bad_.append("an array initialised from a string literal")
+            if wit_ == "string-init" and (len(lits_) != len(re.findall(ARRINIT_, code_))):
+                bad_.append("a string literal other than an array's initialiser")
             if wit_ not in ("strings", "string-init") and lits_:
                 bad_.append("a string literal")
             if wit_ != "floats" and re.search(FLOAT_, code_):
@@ -522,7 +526,8 @@ try:
             if wit_ != "void-ptr" and (re.search(VOIDP_, code_)
                                        or re.search(r"\b(malloc|calloc|realloc|free)\b", code_)):
                 bad_.append("void *")
-            check(f"demos: {src_} uses its own construct and none of the others' (source convention)"
+            check(f"demos: {src_} spells its own construct and none of the others' (a convention on its code, "
+                  "not the intake's verdict)"
                   + (f": {bad_}" if bad_ else ""), not bad_)
         check("demos: the demos compile as strict C17 (-std=c17 -pedantic-errors)",
               all(subprocess.run(["gcc", "-std=c17", "-pedantic-errors", "-fsyntax-only",
@@ -615,11 +620,17 @@ try:
             bd = tempfile.mkdtemp(prefix="vcc-tracker-demo-", dir="/var/tmp")
             try:
                 exe = os.path.join(bd, "a.out")
-                b = subprocess.run([cc, "-std=gnu17", lv, os.path.join(demo_dir_, src), "-o", exe],
-                                   capture_output=True, text=True)
+                try:
+                    b = subprocess.run([cc, "-std=gnu17", lv, os.path.join(demo_dir_, src), "-o", exe],
+                                       capture_output=True, text=True, timeout=300)
+                except subprocess.TimeoutExpired:
+                    return None, None, f"{cc} {lv}: the compile timed out"
                 if b.returncode != 0:
                     return None, None, f"{cc} {lv}: {b.stderr.strip()[:200]}"
-                r = subprocess.run([exe], capture_output=True, timeout=60)
+                try:
+                    r = subprocess.run([exe], capture_output=True, timeout=60)
+                except subprocess.TimeoutExpired:
+                    return None, None, f"{cc} {lv}: the run timed out"
                 return r.stdout, r.returncode, (f"{cc} {lv}: exit {r.returncode}" if r.returncode else "")
             finally:
                 shutil.rmtree(bd, ignore_errors=True)
@@ -751,13 +762,26 @@ try:
         demo_("d-off", "strings", "slice.string", "slice.function"),
         demo_("d-cap", "vla", "slice.vla", diagnostics_total=2),
         demo_("d-err", "strings", "slice.string", status="error"),
+        demo_("d-wrong", "strings", "slice.vla"),
+        demo_("d-link", "strings", status="link-failed"),
+        demo_("d-miss", "strings", missing=["scripts/tracker/classics/d-miss.c"]),
         refused_("plain", "slice.function", "slice.vla")])
     dpp_, _, _ = gen.analyse(dres_, wubs_, wrules_)
-    check("off_target: a demo refused for its witness alone, or compiled, is on target; one refused for more, "
-          "with capped diagnostics, or failing is off target, with what is observed",
+    check("off_target: a demo refused for its witness alone, or compiled, is on target; one refused for more "
+          "or for another alone, with capped diagnostics, failing, failing to link or missing is off target, "
+          "with what is observed",
           gen.off_target(dres_, dpp_, wubs_)
           == [("d-off", "strings", ["strings", "functions"]), ("d-cap", "vla", ["vla", "capped diagnostics"]),
-              ("d-err", "strings", ["error"])])
+              ("d-err", "strings", ["error"]), ("d-wrong", "strings", ["vla"]),
+              ("d-link", "strings", ["link-failed"]), ("d-miss", "strings", ["missing"])])
+    bad_wits_ = []
+    for bw_ in (["strings"], None, 3):
+        try:
+            gen.off_target(dict(results, programs=[demo_("d-bad", bw_, "slice.string")]), {}, wubs_)
+        except gen.DataError:
+            bad_wits_.append(bw_)
+    check("off_target: a witness that is not a string naming an unblocker (a list, null, a number) is a data error",
+          bad_wits_ == [["strings"], None, 3])
     try:
         gen.off_target(dict(results, programs=[demo_("d-bad", "no-such", "slice.string")]), {}, wubs_)
         bad_wit_ = False
@@ -781,6 +805,19 @@ try:
                                           demo_("d-ok", "varargs-calls", status="ok")]), f)
     with contextlib.redirect_stderr(io.StringIO()):
         drc2_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d2"), "--check-witnesses"])
+    # Both causes at once: each has its own summary line.
+    with open(dpath_, "w") as f:
+        json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function")]), f)
+    derr3_ = io.StringIO()
+    with contextlib.redirect_stderr(derr3_):
+        drc3_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d3"), "--check-witnesses"])
+    check("generate --check-witnesses: an unwitnessed unblocker and an off-target demo together give both summaries",
+          drc3_ == 3 and derr3_.getvalue()
+          == "generate: 2 unblockers block programs but are the only blocker of none (flagged on the page)\n"
+             "generate: 1 only-blocker demo is off target (named on the page)\n")
+    with open(dpath_, "w") as f:
+        json.dump(dict(results, programs=[demo_("d-on", "strings", "slice.string"),
+                                          demo_("d-ok", "varargs-calls", status="ok")]), f)
     check("generate --check-witnesses: exits 0 when every demo is on target and every blocker witnessed; "
           "the index names no demo",
           drc2_ == 0 and "Only-blocker demos off target"
@@ -1719,8 +1756,18 @@ try:
                          'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "cw.json",
                          extra=("--levels=-O1", "--programs", tw_))
     _, cnw_ = run_collect('exit 1\n', "cnw.json")
-    check("collect: a row's witness is carried into its results; a row without one has none",
-          cw_["programs"][0].get("witness") == "strings" and "witness" not in cnw_["programs"][0])
+    with open(tw_, "w") as f:
+        f.write('[[program]]\nname = "wc"\ntitle = "Word count"\nkind = "classic"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["no-such-demo.c"]\nlink = true\nrun = true\n'
+                'witness = "strings"\n')
+    _, cwm_ = run_collect('exit 1\n', "cwm.json", extra=("--levels=-O1", "--programs", tw_))
+    cwm_p_ = cwm_["programs"][0]
+    cwm_pp_ = gen.analyse(cwm_, wubs_, wrules_)[0]
+    check("collect: a row's witness is carried into its results, also when its source is missing (and the "
+          "demo is then off target); a row without one has none",
+          cw_["programs"][0].get("witness") == "strings" and "witness" not in cnw_["programs"][0]
+          and cwm_p_.get("witness") == "strings" and cwm_p_.get("missing")
+          and gen.off_target(cwm_, cwm_pp_, wubs_) == [("wc", "strings", ["missing"])])
     # A row's unset_env is removed from its runs' environment (sqlite3-shell:
     # SQLITE_DEBUG_BREAK).
     os.environ["VCC_TRACKER_TEST_UNSET"] = "set"
@@ -3015,6 +3062,7 @@ check("docs/TRACKER.md: the packages are compile inputs only, not reference mate
 gen_step_ = re.search(r"(?ms)- name: Generate the pages\n(.*?)\n\n", wf).group(1)
 check("tracker.yml: the witness check warns, and never fails the build (only another exit status does)",
       "--check-witnesses || rc=$?" in gen_step_ and 'if [ "$rc" = 3 ]; then\n            echo "::warning::' in gen_step_
+      and "only blocker of no program" in gen_step_ and "only-blocker demos are off target" in gen_step_
       and 'elif [ "$rc" != 0 ]; then\n            exit "$rc"' in gen_step_)
 check("tracker.yml: only the generated site and results.json are published (no package binary or object)",
       re.findall(r"\bcp\b[^\n]*", gen_step_) == ['cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"']

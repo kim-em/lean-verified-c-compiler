@@ -40,8 +40,9 @@
 #   witness  an only-blocker demo: the one unblocker (unblockers.toml id)
 #            it is written to be refused for; generate.py
 #            --check-witnesses exits 3, and the index names the demo, when
-#            lean-cc refuses it for anything else (or neither refuses nor
-#            compiles it)
+#            lean-cc -O1 refuses it for anything else, its diagnostics were
+#            capped (MAX_DIAGS), or lean-cc -O1 neither refuses nor
+#            compiles it (docs/TRACKER.md, Unblockers)
 
 [[program]]
 name = "coremark"

@@ -16,11 +16,11 @@
  * (FLT_EVAL_METHOD 0, C17 5.2.4.2.2p9), rounded to nearest, ties to even,
  * with no contraction of a multiply and an add into one fused operation
  * (FP_CONTRACT off, C17 6.5p8), and the decimal constants converted to
- * the nearest binary64 value (C17 6.4.4.2p3 leaves the choice between the
- * two nearest to the implementation; GCC and Clang take the nearest).
+ * the nearest binary64 value (C17 6.4.4.2p3 allows the nearest or either
+ * representable value adjacent to it; GCC and Clang take the nearest).
  * gcc and clang on x86-64 evaluate in SSE2 at -std=gnu17 unless told
- * otherwise (-mfpmath=387 gives FLT_EVAL_METHOD 2), and contract only
- * when FMA instructions are enabled, which the tracker's builds (no
+ * otherwise (GCC's -mfpmath=387 gives FLT_EVAL_METHOD 2), and contract
+ * only when FMA instructions are enabled, which the tracker's builds (no
  * -march) do not do unless the compiler was configured with a default
  * -march that has them.
  */
@@ -30,8 +30,8 @@
 #define HEIGHT 32
 #define MAX_ITER 200
 
-/* The number of iterations, up to MAX_ITER, before |z|^2 exceeds 4 for
-   z = z*z + c from 0. MAX_ITER means it did not within MAX_ITER: such a
+/* For z = z*z + c from z0 = 0, the first k below MAX_ITER with |zk|^2
+   above 4, or MAX_ITER when none of z0 to z(MAX_ITER - 1) is: such a
    point is shown as in the set, which some are not. */
 static int escape(double cr, double ci) {
   double zr = 0.0, zi = 0.0;

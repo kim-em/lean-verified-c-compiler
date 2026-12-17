@@ -525,18 +525,19 @@ def unwitnessed(ustats):
 
 def off_target(results, per_prog, ubs):
     """The only-blocker demos (a row with `witness`, programs.toml) that do
-    not show it: [(name, witness, what is observed)]. A demo is on target
-    when lean-cc compiles it (its unblocker has landed) or refuses it for
-    its witness alone, with no diagnostics dropped (`truncated`); one
-    refused for anything else, or not refused or compiled (an error, a
-    failed link, missing inputs), is off target."""
+    not show it: [(name, witness, what is observed)]. As everywhere on the
+    index, the verdict is lean-cc -O1's (program_status). A demo is on
+    target when lean-cc compiles it (its unblocker has landed) or refuses
+    it for its witness alone, with no diagnostics dropped (`truncated`);
+    one refused for anything else, or neither refused nor compiled (an
+    error, a failed link, missing inputs), is off target."""
     out = []
     for p in results.get("programs", []):
-        w = p.get("witness")
-        if w is None:
+        if "witness" not in p:
             continue
-        if w not in ubs:
-            raise DataError(f"{p['name']}: witness {w!r} is not an unblocker")
+        w = p["witness"]
+        if not isinstance(w, str) or w not in ubs:
+            raise DataError(f"{p['name']}: witness {w!r} is not an unblocker id")
         st, rs = program_status(p), set(per_prog.get(p["name"], {}))
         if st == "ok" or (st == "refused" and rs == {w} and not truncated(p)):
             continue

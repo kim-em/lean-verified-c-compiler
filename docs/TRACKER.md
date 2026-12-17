@@ -411,10 +411,11 @@ avoids the others' constructs: `collatz.c` (`varargs-calls`) builds its
 variadic; `roman.c` (`string-init`) uses a string literal only to
 initialise an array; `listsort.c` (`void-ptr`) converts only at `malloc`
 and `free`; `mandel.c` (`floats`) and `ticks.c` (`volatile`) print with
-`putchar`. A demo is *off target* when lean-cc refuses it for anything
-but its witness, its diagnostics were capped, or it is neither refused
-nor compiled (an error, a failed link, inputs not found); once its
-witness lands and lean-cc compiles it, it is on target. The index names
+`putchar`. A demo is *off target* when lean-cc `-O1` (the level the
+index's verdicts are for) refuses it for anything but its witness, its
+diagnostics were capped (`MAX_DIAGS`), or it is neither refused nor
+compiled (an error, a failed link, inputs not found); once its witness
+lands and lean-cc `-O1` compiles it, it is on target. The index names
 every demo off target, with what is observed, and `generate.py
 --check-witnesses` exits 3 for one as for a flagged unblocker (one
 summary line each). `mandel.c` is off target, also showing `aggregates`,
@@ -422,9 +423,13 @@ until the intake names the operand type of a refused comparison (a
 floating comparison's refusal names none today, so it goes to the
 `slice.expr` catch-all).
 `tests/tracker_test.py`, which does not run lean-cc,
-checks the demos' rows, that their sources keep to these conventions
-(a textual check of the preprocessed code, not of the intake's
-classification) and that they run to their expected outputs.
+checks the demos' rows, that they run to their expected outputs, and that
+their own spelling keeps to these conventions: a textual check of the
+demo's code without its headers (what a header declares or a macro from
+one expands to is not seen: `open` is variadic, `fwrite` converts to
+`const void *`), so the guard against variadic calls covers the
+`printf` and `scanf` families only. That lean-cc refuses a demo for its
+witness alone is what the off-target check above checks.
 
 ## Deployment and security
 
