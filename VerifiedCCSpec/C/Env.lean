@@ -229,13 +229,14 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
 closure** (issue #309, R1b; docs/design/RESOURCE-FAULT.md): the
 operations before it are permitted, and a read of a live shared byte
 fails in `ReadOK` (`ExposeFrags`, then the closure): the byte's pointer
-fragment, within its block (`FragsInBlock`), cannot be exposed
-(`readExpose`), or, after the exposure, with
+fragment cannot be exposed (`readExpose`, under its `FragsInBlock` and
+`ByteMayRead` premises, see those definitions), or, after the exposure, with
 a byte value `ReadOK` would accept from it, the sharing closure cannot
 be taken (`readClosure`). `Step.envPlaceUB` makes a permitted response
 that reaches it undefined when, besides, no `EnvOps` succeeds. -/
 inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readExpose {m a v ops b blk base} : SharedAt m a b blk base → FragsInBlock m [blk.contents (a - base)] →
+      ByteMayRead m (blk.contents (a - base)) v →
       (¬ ∃ m₁, ExposeFrags m [blk.contents (a - base)] m₁) → EnvPlaceFail A m (.read a v :: ops)
   | readClosure {m m₁ a v ops b blk base} : SharedAt m a b blk base → ExposeFrags m [blk.contents (a - base)] m₁ →
       (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →

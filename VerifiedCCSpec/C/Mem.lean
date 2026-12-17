@@ -697,6 +697,16 @@ resource fallbacks that a failed exposure reaches ask it). -/
 def FragsInBlock (m : Mem) (bs : List AByte) : Prop :=
   ∀ p i, (.frag p i : AByte) ∈ bs → LivePtr m (m.norm p) → PtrInBlock m (m.norm p)
 
+/-- The byte `x` can read as `v` in some consistent placement of `m`
+(`Consistent`, which bounds no unrevealed block's position): a pointer
+fragment's byte of its pointer's address there (`locOf`, as `intByte`
+reads it); any other byte, whatever `v` (issue #309: a read whose
+exposure fails for want of an address asks this, so that a byte that
+no placement gives stays impossible, not undefined). -/
+def ByteMayRead (m : Mem) : AByte → BitVec 8 → Prop
+  | .frag p i, v => ∃ pl, Consistent m pl ∧ (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v
+  | _, _ => True
+
 inductive RevealPtr (m : Mem) : Ptr → Mem → Prop
   | blk {b off m' a} : Reveal m b m' a → RevealPtr m (.blk b off) m'
   | addr {a} : RevealPtr m (.addr a) m

@@ -1726,8 +1726,8 @@ format has no rule). -/
   /-- The first pending step, a zero step of a bit-field (6.7.9p10, p21:
   a member not explicitly initialised), makes the field zero, as `Step.initZeroBF`, with the
   field's store footprint, settled. A unit beyond the object (`BFInit`)
-  has no step, stuck as `Step.initZeroBF` is; a write with no address
-  left for a kept fragment's block is `RedUB.litZeroBFUB`. -/
+  has no step, stuck as `Step.initZeroBF` is; for when a failed write is
+  undefined, see `RedUB.litZeroBFUB`. -/
   | litZeroBF {x steps rest ty fp h hs m b lv path off bf m'} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
       bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
@@ -3211,8 +3211,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       RedUB X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
   /-- A compound literal's first pending step, a zero step of a bit-field
   (`Red.litZeroBF`), whose storage unit is within the object (`BFInit`),
-  and the pointer fragments of the bytes it keeps bits of within their
-  blocks (`FragsInBlock`), but whose write fails (`Mem.BFWrite`), is
+  under the `FragsInBlock` premise (see `Mem.FragsInBlock`), but whose
+  write fails (`Mem.BFWrite`), is
   undefined (restriction 1 (b), issue #309), as `Step.initZeroBFUB`. -/
   | litZeroBFUB {x steps rest ty fp h hs m b lv path off bf} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
