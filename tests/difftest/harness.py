@@ -231,22 +231,27 @@ def rejection_ids(text):
 
 # lean-cc's own refusals of a C input that lean-c-frontend accepted (a
 # constant it folded that could hide undefined behaviour, a pointer
-# converted to _Bool in a static initialiser, ...; Driver/Frontend.lean,
-# frontendSlice) are `lean-cc: ...` lines, not `file:line:col: error:`
-# diagnostics, and -fsyntax-only ends them with this summary line.
+# converted to _Bool in a static initialiser, a folded '%'; Driver/
+# Frontend.lean, frontendSlice) are `lean-cc: ...` lines, not
+# `file:line:col: error:` diagnostics, and -fsyntax-only ends them with
+# this summary line. Each such refusal says that the input is outside
+# the verified subset; the driver's other errors (a failed preprocessor
+# probe, a checker that rejects the frontend's output, an internal
+# error) do not, and stay checker errors.
 DRIVER_REFUSED = re.compile(r"^lean-cc: \d+ of \d+ C inputs rejected$")
+SUBSET_REFUSAL = "outside the verified subset"
 
 
 def is_driver_refusal(st, err):
     """Exit 1, a last line that is the driver's summary of rejected C
-    inputs, and at least one `lean-cc: ` reason line before it: lean-cc
-    refused the input on purpose. A refusal that names a bug (the
-    frontend's checker rejecting its own output) is not one."""
+    inputs, and before it only `lean-cc: ` reason lines (at least one),
+    each saying that its input is outside the verified subset: lean-cc
+    refused the input on purpose, not on a failure of its own or of a
+    tool it runs."""
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
     lines = [l for l in text.splitlines() if l.strip()]
     return (st == 1 and len(lines) >= 2 and bool(DRIVER_REFUSED.match(lines[-1]))
-            and any(l.startswith("lean-cc: ") for l in lines[:-1])
-            and "this is a bug in" not in text)
+            and all(l.startswith("lean-cc: ") and SUBSET_REFUSAL in l for l in lines[:-1]))
 
 
 def slice_check(argv, path, timeout=120, exempt=()):

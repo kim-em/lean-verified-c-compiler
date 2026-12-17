@@ -21,12 +21,45 @@ jobs:
   build-and-test:
     # The pinned host toolchain is GCC 11 (docs/TOOLCHAIN.md, decision 43):
     # lean-cc follows the host gcc, and the tests compare it with gcc, as,
-    # ld and the C library. ubuntu-22.04 has GCC 11.4, binutils 2.38 and
-    # glibc 2.35 as its system tools, so every test sees them under their
-    # plain names; ubuntu-latest (26.04: GCC 15, binutils 2.45) failed on
-    # toolchain drift, not on lean-cc.
-    runs-on: ubuntu-22.04
+    # ld and the C library. The job runs in the official ubuntu:22.04
+    # image, pinned by digest (GCC 11.4, binutils 2.38, glibc 2.35 as its
+    # system tools, so every test sees them under their plain names), on
+    # a current runner: the runner's own image (ubuntu-latest, 26.04: GCC
+    # 15, binutils 2.45) failed on toolchain drift, not on lean-cc, and
+    # GitHub retires its ubuntu-22.04 runner image in April 2027.
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+    # The steps run as the unprivileged user ci (made in the first step),
+    # not as the container's root: the tests check refusals of unreadable
+    # files and unsafe directories, which root would bypass. -m keeps the
+    # job's environment (HOME, PATH with what GITHUB_PATH adds).
+    defaults:
+      run:
+        shell: runuser -m -u ci -- bash --noprofile --norc -eo pipefail {0}
     steps:
+      # As root. Everything the job runs comes from the image's apt
+      # archive, at the versions of the pinned image's release: the
+      # toolchain; the build tools whose compiler detection
+      # tests/driver/probes.sh runs with CC=lean-cc, and with which
+      # tests/build-systems/run.sh builds its toy projects; and
+      # shellcheck, which tests/workflow_check.py hands to actionlint and
+      # requires under REQUIRE_ACTIONLINT. The versions are logged, so
+      # that drift is visible.
+      - name: Install the toolchain and tools, and the user ci
+        shell: bash --noprofile --norc -eo pipefail {0}
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git gcc libc6-dev binutils make python3 file unzip xz-utils zstd \
+            autoconf automake cmake meson ninja-build pkg-config shellcheck
+          # The user that runs the steps owns the workspace and HOME
+          # (/github/home, where elan goes).
+          useradd -u 1001 -M -d "$HOME" -s /bin/bash ci
+          gcc --version
+          as --version
+          ldd --version
+
       - uses: actions/checkout@v4
 
       - name: Cache elan and Lake
@@ -35,11 +68,16 @@ jobs:
           path: |
             ~/.elan
             .lake
-          # The image is in the key: lean-cc and the other executables in
-          # .lake are linked against the image's C library.
-          key: lean-${{ runner.os }}-ubuntu-22.04-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
+          # The image digest is in the key: lean-cc and the other
+          # executables in .lake are linked against the image's C library.
+          key: lean-${{ runner.os }}-ubuntu-22.04-f8094bc50f64-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
           restore-keys: |
-            lean-${{ runner.os }}-ubuntu-22.04-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+            lean-${{ runner.os }}-ubuntu-22.04-f8094bc50f64-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+
+      # Checkout and the cache restore ran as root.
+      - name: Hand the workspace and HOME to ci
+        shell: bash --noprofile --norc -eo pipefail {0}
+        run: chown -R ci:ci "$GITHUB_WORKSPACE" "$HOME"
 
       - name: Install elan (toolchain from lean-toolchain)
         run: |
@@ -58,14 +96,6 @@ jobs:
       # this is where a verdict or hash line that does not type-check fails.
       - name: Build the witness check module
         run: lake build VerifiedCC.Spike.WitnessProbes VerifiedCC.Spike.WitnessCheck
-
-      # The build tools whose compiler detection tests/driver/probes.sh
-      # runs with CC=lean-cc, and with which tests/build-systems/run.sh
-      # builds its toy projects (each skips any tool that is missing);
-      # and shellcheck, which tests/workflow_check.py hands to actionlint
-      # and requires under REQUIRE_ACTIONLINT.
-      - name: Install Autoconf, Automake, CMake, Meson and ShellCheck
-        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends autoconf automake cmake meson ninja-build shellcheck
 
       # c-testsuite (tests/MANIFEST, kind tool), at its pinned revision and
       # checksum, so that the differential harness's quick mode runs its

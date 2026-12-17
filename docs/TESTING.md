@@ -113,13 +113,14 @@ from then on:
 A file is out of the slice only if the checker exits 1 with at least one
 `file:line:col: error:` diagnostic (the path is printed unquoted, so it
 may contain spaces), or exits 1 with lean-cc's own refusal: one or more
-`lean-cc: ` reason lines and, last, its summary `lean-cc: N of M C inputs
+`lean-cc: ` reason lines, each saying that its input is outside the
+verified subset, and, last, the summary `lean-cc: N of M C inputs
 rejected`. Those are the driver's refusals of a unit that lean-c-frontend
 accepted (`Driver/Frontend.lean`, `frontendSlice`: a folded `%`, a
 pointer that may be converted to `_Bool` in a static initialiser, an
-overflowing constant, ...), which are not printed as diagnostics; one
-that names a bug (the frontend's checker rejecting its own output) is
-still a checker error. The startup probe's out-of-slice program must be
+overflowing constant), which are not printed as diagnostics. The
+driver's other errors (a failed preprocessor probe, the frontend's
+checker rejecting its own output, an internal error) are checker errors. The startup probe's out-of-slice program must be
 rejected by the same rule, with a `[slice.` diagnostic, and so must the
 self-tests' function-pointer program (`slice` exits 1 for rejections and
 2 for checker errors). Any other failure of the checker (a
@@ -1075,8 +1076,9 @@ fallbacks): a project outside the slice fails.
 
 **Host tools.** The toy projects need Autoconf >= 2.70 with Automake,
 CMake >= 3.16, and Meson with Ninja; each part is skipped when its tool is
-missing. CI's runner (`ubuntu-latest`) installs `autoconf automake cmake
-meson ninja-build` from apt (Autoconf 2.71). On the development host
+missing. CI's job (the pinned `ubuntu:22.04` container,
+`docs/TOOLCHAIN.md`) installs `autoconf automake cmake meson ninja-build`
+from apt (Autoconf 2.71). On the development host
 (Autoconf 2.69, no Meson or Ninja) they were installed user-locally under
 `/var/tmp/m5-buildtools`, put first on `PATH`: Meson 1.12.1 and Ninja
 1.13.2 in a Python virtual environment (`python3 -m venv`, `pip install

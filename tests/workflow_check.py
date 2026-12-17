@@ -87,8 +87,8 @@ def main(argv):
         return 1
     if al:
         sc = os.environ.get("SHELLCHECK") or shutil.which("shellcheck")
-        if sc and not os.access(sc, os.X_OK):
-            print(f"workflow_check: SHELLCHECK={sc} is not executable", file=sys.stderr)
+        if sc and not (os.path.isfile(sc) and os.access(sc, os.X_OK)):
+            print(f"workflow_check: SHELLCHECK={sc} is not an executable file", file=sys.stderr)
             return 1
         if not sc:
             if mode == "require-actionlint":

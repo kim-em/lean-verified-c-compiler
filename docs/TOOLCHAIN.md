@@ -72,8 +72,16 @@ host `gcc` (and through it `as` and `ld`). For C input, `lean-c-frontend`
 runs the host `gcc` as its external preprocessor, as its
 `docs/PREPROCESSING.md` specifies. The pinned host toolchain is GCC 11
 (decision 43; the benchmark machine's exact versions are in
-`docs/BENCHMARKS.md`), and the hosted runner image follows that pin:
-`ci.yml` runs on `ubuntu-22.04`, whose system `gcc` is GCC 11.4, with
-binutils 2.38 and glibc 2.35. A change of the pinned GCC changes the
-runner image with it (`ubuntu-latest`, GCC 15 and binutils 2.45 at
-26.04, failed on toolchain drift, not on lean-cc).
+`docs/BENCHMARKS.md`), and the hosted CI image follows that pin. The
+`ci.yml` job runs on `ubuntu-latest` in a container of the official
+Docker Hub `ubuntu:22.04` image, pinned by its index digest
+`sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f`
+(the build of 2026-12-14, read from the registry on 2026-12-17). Its
+system `gcc` is GCC 11.4, with binutils 2.38 and glibc 2.35, all from
+its apt archive, and the job logs `gcc --version`, `as --version` and
+`ldd --version`. This pin is part of decision 43: a change of the pinned
+GCC, or a new digest, is a change of this record. The runner's own
+image (`ubuntu-latest`: GCC 15 and binutils 2.45 at 26.04) failed on
+toolchain drift, not on lean-cc, and GitHub retires its `ubuntu-22.04`
+runner image in April 2027. The nightly jobs (`nightly.yml`) still run on
+`ubuntu-latest` itself.

@@ -265,24 +265,24 @@ jobs:
           python3 -I tests/difftest/difftest.py slice --seeds 0:2000 --size large -j 4
           python3 -I tests/abi/abi.py slice --seeds 0:2000 -j 4
       - name: Differential testing, fixed range (seeds 0-9999, medium)
-        run: python3 -I tests/difftest/difftest.py run --seeds 0:10000 -j 4 --slice "$DT_SLICE" --reduce --out tests/out/nightly/difftest-medium
+        run: python3 -I tests/difftest/difftest.py run --seeds 0:10000 -j 4 --slice "${DT_SLICE:-auto}" --reduce --out tests/out/nightly/difftest-medium
       - name: Differential testing, fixed range (seeds 0-1999, large)
         if: ${{ !cancelled() }}
-        run: python3 -I tests/difftest/difftest.py run --seeds 0:2000 --size large -j 4 --slice "$DT_SLICE" --reduce --out tests/out/nightly/difftest-large
+        run: python3 -I tests/difftest/difftest.py run --seeds 0:2000 --size large -j 4 --slice "${DT_SLICE:-auto}" --reduce --out tests/out/nightly/difftest-large
       - name: Differential testing, open-ended range (5000 seeds from the run number)
         if: ${{ !cancelled() }}
         run: |
           start=$((1000000 + GITHUB_RUN_NUMBER * 5000))
-          python3 -I tests/difftest/difftest.py run --seeds "$start:$((start + 5000))" -j 4 --slice "$DT_SLICE" --reduce --out tests/out/nightly/difftest-open
+          python3 -I tests/difftest/difftest.py run --seeds "$start:$((start + 5000))" -j 4 --slice "${DT_SLICE:-auto}" --reduce --out tests/out/nightly/difftest-open
       - name: Differential testing, corpora (c-testsuite and the frontend corpus, in-slice cases)
         if: ${{ !cancelled() }}
         run: |
           bench/fetch.sh c-testsuite
           fe=(); [ -d .lake/packages/CFrontend/tests ] && fe=(--frontend)
-          python3 -I tests/difftest/difftest.py corpus --c-testsuite "${fe[@]}" -j 4 --slice "$DT_SLICE" --out tests/out/nightly/difftest-corpus
+          python3 -I tests/difftest/difftest.py corpus --c-testsuite "${fe[@]}" -j 4 --slice "${DT_SLICE:-auto}" --out tests/out/nightly/difftest-corpus
       - name: ABI interop (seeds 0-1999, all four combinations and the delivery path)
         if: ${{ !cancelled() }}
-        run: python3 -I tests/abi/abi.py run --seeds 0:2000 -j 4 --slice "$DT_SLICE" --out tests/out/nightly/abi
+        run: python3 -I tests/abi/abi.py run --seeds 0:2000 -j 4 --slice "${DT_SLICE:-auto}" --out tests/out/nightly/abi
       - name: Upload summaries and failing cases
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
