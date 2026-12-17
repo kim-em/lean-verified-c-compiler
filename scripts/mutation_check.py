@@ -6190,14 +6190,6 @@ CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
 # keyword, which may continue an identifier, is refused).
 DERIVING = re.compile(r"deriving(?![A-Za-z0-9_'!?.])")
 DERIVING_COMMAND = re.compile(r"deriving[ \t]+(noncomputable[ \t]+)?instance(?![A-Za-z0-9_'!?.])")
-# A clause is accepted only as a whole simple class list on its line,
-# possibly after one `@[...]` (`deriving Repr, BEq`); anything else (a
-# trailing comma, a comment, a parenthesised term) is refused, as is a
-# next line (comment lines aside) that does not plainly start a command
-# (`, BEq`, `$ 0`, an argument may continue the class list).
-_CLS = r"(?:[A-Za-z_][\w'.]*|«[^»\"/-]*»)"  # an escaped name holding no comment or string opener
-DERIVING_CLAUSE = re.compile(r"deriving[ \t]+(?!(?:noncomputable|instance)(?![A-Za-z0-9_'!?.]))(?:@\[[\w .,]*\][ \t]*)?"
-                             + _CLS + r"(?:[ \t]*,[ \t]*" + _CLS + r")*[ \t]*$")
 MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
 NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
 ATTRS = r"(?:@\[[^\]]*\]\s*)*"
@@ -6240,7 +6232,7 @@ class SpanError(Exception):
     pass
 
 
-def lex_state(line, depth, in_str, murky=False, opens=None, raws=None):
+def lex_state(line, depth, in_str, murky=False, ev=None):
     """The (block-comment depth, inside a string literal, murky) after
     LINE, given those before it. Nested `/- -/` comments, `--` line
     comments, string literals with escapes (a quote toggles: neither
@@ -6249,17 +6241,25 @@ def lex_state(line, depth, in_str, murky=False, opens=None, raws=None):
     parser before #411.
 
     MURKY says whether the file so far may hold text that the quote
-    toggling misplaces: an escaped identifier `«` or a syntax quotation
-    `` `( `` anywhere (in comments and strings too), or a `{` inside an
+    toggling misplaces: an escaped identifier `«`, a syntax quotation
+    `` `( `` or a `⟦` (`raw⟦...⟧`) anywhere (in comments and strings
+    too), or a `{` inside an
     ordinary string as the toggling reads it (an interpolation), or a word
     that declares syntax (SYNTAX_WORD: `notation`, `macro`, `elab`, ...)
     anywhere, which may make a command's spelling a term or a command
     unknown to the scan. In such a
     file the span is refereed by main's parser (see decl_span_lines).
-    OPENS, if a list, gets the index of each block comment opened at depth
-    0 on LINE; RAWS, if a list, the index of each `r`, `r#`, ... followed
-    by a quote outside comments and strings (a raw-string opener, or an
-    identifier ending in `r` before a string: either is refused)."""
+    EV, if a dict (refused_form's), collects events on LINE: "live", the
+    index of each block comment opened on LINE (at any depth) and still
+    open at its end; "raws", the index of each `r`, `r#`, ... followed by a
+    quote outside comments and strings (a raw-string opener, or an
+    identifier ending in `r` before a string: either is refused);
+    "interp", the index of each `/-`, `--`, `r"` or `r#` inside a string
+    after a `{` in it (text that, in an interpolation, opens a comment or
+    a raw string). EV["brace"] carries across lines whether the open
+    string holds a `{`."""
+    if ev is not None:
+        ev.update(live=[], raws=[], interp=[])
     i, n = 0, len(line)
     while i < n:
         c = line[i]
@@ -6267,43 +6267,56 @@ def lex_state(line, depth, in_str, murky=False, opens=None, raws=None):
             if c == "\\":
                 i += 2
                 continue
+            if ev is not None and ev.get("brace") and (line.startswith(("/-", "--", 'r"', "r#"), i)):
+                ev["interp"].append(i)
             if c == '"':
                 in_str = False
             elif c == "{":
                 murky = True
+                if ev is not None:
+                    ev["brace"] = True
         elif depth > 0:
             if line.startswith("/-", i):
+                if ev is not None:
+                    ev["live"].append(i)
                 depth += 1
                 i += 2
                 continue
             if line.startswith("-/", i):
+                if ev is not None and ev["live"]:
+                    ev["live"].pop()
                 depth -= 1
                 i += 2
                 continue
         elif line.startswith("--", i):
             break
         elif line.startswith("/-", i):
-            if opens is not None:
-                opens.append(i)
+            if ev is not None:
+                ev["live"].append(i)
             depth += 1
             i += 2
             continue
         elif c == '"':
             in_str = True
+            if ev is not None:
+                ev["brace"] = False
         elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
             m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
             if m:
                 i += m.end()
                 continue
-        elif c == "r" and raws is not None and re.match(r'r#*"', line[i:]):
-            raws.append(i)
+        elif c == "r" and ev is not None and RAW_OPENER.match(line, i):
+            ev["raws"].append(i)
         i += 1
-    return depth, in_str, murky or "\u00ab" in line or "`(" in line or bool(SYNTAX_WORD.search(line))
+    return depth, in_str, murky or "\u00ab" in line or "`(" in line or "\u27e6" in line or bool(SYNTAX_WORD.search(line))
+
+
+RAW_OPENER = re.compile(r'r#*"')
 
 
 # A word that declares notation or syntax (see lex_state), anywhere.
 SYNTAX_WORD = re.compile(r"(?<![\w'.])(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro(?:_rules)?|"
-                         r"elab(?:_rules)?|declare_syntax_cat|term_elab|command_elab|binder_predicate)"
+                         r"elab(?:_rules)?|declare_syntax_cat|[a-z_]*_elab|[a-z_]+_parser|binder_predicate)"
                          r"(?![\w'!?])")
 
 
@@ -6321,17 +6334,25 @@ def refused_form(lines):
     line, it may hide or expose a command: `trivial /- c` then `-/ theorem
     u`). Under the accidental threat model a form refused is a loud setup
     error; no test file uses either (#411, ruling C)."""
-    depth, in_str = 0, False
+    depth, in_str, ev = 0, False, {}
     for i, l in enumerate(lines):
-        if RAW_TEXT.search(l):
-            return i + 1, 'the text `r#"` (a raw string opener, whether in code, a comment or a string)'
-        d0, s0, opens, raws = depth, in_str, [], []
-        depth, in_str, _ = lex_state(l, depth, in_str, False, opens, raws)
-        if raws:
+        m = RAW_TEXT.search(l)
+        if m:
+            return i + 1, f'the text `{m.group()}` (a raw string opener, whether in code, a comment or a string)'
+        d0, s0 = depth, in_str
+        depth, in_str, _ = lex_state(l, depth, in_str, False, ev)
+        if ev["raws"]:
             return i + 1, 'a raw string literal (`r"..."`) or an identifier ending in `r` before a string'
-        if depth > 0 and opens:
-            pos, _ = first_token(l, 0) if d0 == 0 and not s0 else (None, 0)
-            if d0 > 0 or s0 or (pos is not None and pos < opens[-1]):
+        if ev["interp"]:
+            return i + 1, ("a `/-`, `--`, `r\"` or `r#` after a `{` inside a string (in an interpolation, "
+                           "a comment or raw string the quote toggling does not see)")
+        live = ev["live"]
+        if live and (d0 > 0 or s0):
+            return i + 1, ("a block comment opened on a line that began inside a comment or string, "
+                           "and still open at the end of that line")
+        if live:
+            pos, _ = first_token(l, 0)
+            if pos is not None and pos < live[0]:
                 return i + 1, "a block comment opened after a token and still open at the end of its line"
     return None
 
@@ -6502,24 +6523,6 @@ def _main_decl_span_lines(lines, name):
     return span
 
 
-def definite_command(tok):
-    """TOK (a line's first token onward) starts a command and continues no
-    term or clause: a command keyword (COMMAND), a `deriving instance`
-    command, an attribute or a `#` command (not a `#v[...]` or `#[...]`
-    term). (`open ... in` and `set_option ... in` may be terms, a `/--`
-    comment may document a constructor: not definite.) A command keyword
-    or `#` word followed by a non-ASCII character, which may continue it as
-    an identifier (`initialize℀`), is not definite. (A term notation
-    spelled like a command, `end` or `@[0]`, is caught only where the file
-    declares it: such syntax makes the file murky, see lex_state. No
-    module in the repository exports one.)"""
-    m = (COMMAND.match(" " + tok) or DERIVING_COMMAND.match(" " + tok, 1)
-         or re.compile(r"#[a-z_]+(?![\w'!?.\[])").match(" " + tok, 1))
-    if m:
-        return not re.match(r"[^\x00-\x7f]", tok[m.end() - 1:])
-    return tok.startswith("@[")
-
-
 _REFUSED_FORMS = {}  # refused_form's result by the SHA-256 of a file's text
 
 
@@ -6577,7 +6580,6 @@ def _head_span_lines(lines, name):
     # Column mode ("0" or "indent") of a leading comment still open at the
     # end of the previous line, whose first token is still to come.
     pending = None
-    after_clause = False  # the previous judged line (comments aside) was a `deriving` clause
     murky = False  # see lex_state
     for i, l in enumerate(lines):
         eff = None  # the line as judged, or None (nothing to judge)
@@ -6604,15 +6606,6 @@ def _head_span_lines(lines, name):
             start = i
         elif start is not None and eff is not None:
             tok = eff.lstrip()
-            was_clause = after_clause and not tok.startswith("--")
-            after_clause = after_clause and tok.startswith("--")
-            # After a `deriving` clause, the next line must plainly start a
-            # command: anything else (`, BEq`, `$ 0`, an argument, `open X
-            # in`, a constructor's `/--`) may continue the clause.
-            if was_clause and not (DERIVING.match(tok) or definite_command(tok)):
-                raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} may continue a "
-                                f"`deriving` clause on a new line; cannot determine where "
-                                f"{name} ends")
             if DERIVING.match(tok):
                 dc = DERIVING_COMMAND.match(tok)
                 if re.match(r"deriving[^\x00-\x7f]", tok) or (dc and re.match(r"[^\x00-\x7f]", tok[dc.end():])):
@@ -6621,8 +6614,9 @@ def _head_span_lines(lines, name):
                                     f"an identifier; cannot determine where {name} ends")
                 if dc:
                     span, start = (start + 1, i + 1), None
-                elif DERIVING_CLAUSE.match(tok):
-                    after_clause = True
+                elif eff[:1] not in ("", " ", "\t") and not re.match(
+                        r"deriving[ \t]*(?:$|/-|--)|deriving[ \t]+noncomputable(?![A-Za-z0-9_'!?.])", tok):
+                    pass  # a column-0 clause continues the span, as on main
                 else:
                     raise SpanError(f"line {i + 1} ({tok[:40]!r}) inside {name} begins with "
                                     f"`deriving` not followed on the line by `instance`, "

@@ -193,6 +193,12 @@ try:
             return span(text, name)
         except mc.SpanError:
             return "refused"
+    def refusal(text, name="t"):
+        try:
+            span(text, name)
+        except mc.SpanError as e:
+            return str(e)
+        return None
     # deriving: the two command spellings end the span; a whole simple
     # class list on its line continues it; anything else is refused.
     pre = "structure S where\n  x : Nat\ntheorem t : True := trivial\n"
@@ -215,8 +221,6 @@ try:
     for cls in ("«Repr»", "@[expose] Repr"):
         check(f"still: a column-0 `deriving {cls}` clause continues the span",
               tryspan(f"inductive t where\n  | a\nderiving {cls}\nopaque o : Nat\n") == (1, 4))
-    check("an indented `deriving Repr, BEq` clause continues the span",
-          tryspan("inductive t where\n  | a\n  deriving Repr, BEq\nopaque o : Nat\n") == (1, 4))
     for src, still in [("inductive t where\n  | a\n  deriving Repr,\nBEq\naxiom o : Nat\n", True),
                        ("inductive t where\n  | a\n  deriving Repr\n, BEq\naxiom o : Nat\n", True),
                        ("inductive t where\n  | a\n  deriving Repr\n-- another\n, BEq\naxiom o : Nat\n", True),
@@ -224,8 +228,6 @@ try:
                        ("inductive t where\n  | a\n  deriving @[expose\n]\nRepr\naxiom o : Nat\n", True),
                        ("inductive t where\n  | a\n  deriving Repr, @[expose\n]\nBEq\naxiom o : Nat\n", True),
                        ("def t := Nat\n  deriving (\nRepr)\naxiom o : Nat\n", True),
-                       ("inductive t where\n  | a\nderiving Repr,\nBEq\naxiom o : Nat\n", False),
-                       ("inductive t where\n  | a\nderiving Repr\n-- another\n, BEq\naxiom o : Nat\n", False),
                        # in a syntax quotation, a command is a term of the declaration
                        ("import Lean\ndef t : Lean.MacroM Lean.Syntax := `(command|\n"
                         "  deriving noncomputable instance Repr for S)\naxiom o : Nat\n", True),
@@ -237,8 +239,12 @@ try:
     # and closed on a later line, anywhere in a file, refuses every span in
     # it; main's parser referees the `deriving` rules in files the quote
     # toggling may misplace.
-    check('a raw string with hashes refuses every span in its file',
-          tryspan('theorem t : True := trivial\ndef s : String := r#"a "quote\nopaque inside the string"#\ntheorem u : True := by\n  trivial\nopaque o : Nat\n', 's') == 'refused')
+    for q in ("t", "s", "u", "missing"):
+        e = refusal('theorem t : True := trivial\ndef s : String := r#"a "quote\nopaque inside the string"#\ntheorem u : True := by\n  trivial\nopaque o : Nat\n', q)
+        check(f'a raw string with hashes refuses every span in its file ({q})',
+              e is not None and e.startswith('line 2 has the text `r#"`'))
+    e = refusal('theorem t : True := trivial\naxiom o : Nat\ndef s := r##"x"##\n')
+    check('the error names the hashes found (`r##"`)', e is not None and e.startswith('line 3 has the text `r##"`'))
     check('still: a hashless raw string in code refuses the file',
           tryspan('def t : String := r"a\\"\nopaque o : Nat\n', 't') == 'refused')
     check('a raw string with hashes in a comment refuses the file',
@@ -247,12 +253,6 @@ try:
           tryspan('def t (x : Nat) := x...r#"a " quote\n  opaque inside"#.length\naxiom o : Nat\n', 't') == 'refused')
     check('a raw string after a bracket refuses the file',
           tryspan('def t : List String := [r#"a "quote\nopaque inside the string"#]\nopaque o : Nat\n', 't') == 'refused')
-    def refusal(text, name="t"):
-        try:
-            span(text, name)
-        except mc.SpanError as e:
-            return str(e)
-        return None
     check('a hashless raw string after `...` refuses the file',
           tryspan('def t (x : Nat) := x...r"x".length\naxiom o : Nat\n', 't') == 'refused')
     check('a hashless raw string after a bracket refuses the file',
@@ -280,13 +280,26 @@ try:
           tryspan('theorem t : True := trivial /- outer /- inner -/\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
     check("a comment opened on a string's closing line refuses the file",
           tryspan('def t : String := "first\nsecond" /- note\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
-    check("a comment opened on a comment's closing line refuses the file",
-          tryspan('def t : Nat := 0 /- one\n-/ + 1 /- two\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
+    e = refusal('/- one\n-/ def t : Nat := 0 + 1 /- two\n-/ theorem u : True := trivial\naxiom o : Nat\n')
+    check("a comment opened on a comment's closing line refuses the file at its line",
+          e is not None and e.startswith('line 2 has a block comment opened on a line that began inside a comment'))
+    e = refusal('theorem t : True := by\n/- outer\n  /- inner\n  -/\n-/  trivial\naxiom o : Nat\n')
+    check('a nested comment opened inside a comment and open at the end of its line refuses the file',
+          e is not None and e.startswith('line 3 has a block comment opened on a line that began inside a comment'))
+    e = refusal('theorem t : True := by\n/- outer\n  /- inner -/ still the outer\n-/  trivial\naxiom o : Nat\n')
+    check('still: a nested comment closed on its line, inside a comment, is no trigger', e is None or 'line 3' not in e)
+    for src, line in (('def t : String := s!"{r"one\nopaque inside\nmore"}"\naxiom o : Nat\n', 1),
+                      ('def t : String := s!"{1 /- example quote: "\nopaque inside\n-/ + 1}"\naxiom o : Nat\n', 1),
+                      ('def t : String := s!"{1 -- a "quote\n}"\nopaque inside\naxiom o : Nat\n', 1),
+                      ('def t : String := s!"a {\n  1 /- x "\nopaque inside\n-/ + 1}"\naxiom o : Nat\n', 2)):
+        e = refusal(src)
+        check(f'an opener after a `{{` in a string refuses the file: {src.splitlines()[line - 1][-22:]!r}',
+              e is not None and e.startswith(f'line {line} has a `/-`, `--`'))
     check('a second comment on a line, left open, refuses the file',
           tryspan('theorem t : True := trivial /- first -/ /- second\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
     e = refusal('theorem t : True := trivial\n/- first\n-/ /- second\n-/ theorem u : True := trivial\naxiom o : Nat\n')
     check("a comment opened on a comment's closing line, after a leading comment, refuses the file at its line",
-          e is not None and e.startswith('line 3 has a block comment opened after a token and still open'))
+          e is not None and e.startswith('line 3 has a block comment opened on a line that began inside a comment'))
     e = refusal('theorem t : True := trivial\naxiom o : Nat\ndef s := 0 /- late\n-/\n')
     check('a trailing comment after the span refuses the file at its line',
           e is not None and e.startswith('line 3 has a block comment opened after a token and still open'))
@@ -298,20 +311,8 @@ try:
           tryspan('/-- A doc comment\non two lines. -/\ntheorem t : True := trivial\naxiom o : Nat\n', 't') == (3, 4))
     check('still: an indented leading comment closed on a later line is no trigger',
           tryspan('theorem t : True := by\n  /- a note\n  -/ trivial\naxiom o : Nat\n', 't') == (1, 4))
-    check('still: an operator line after a `deriving` clause is refused',
-          tryspan('class C (n : Nat) (α : Type) where\n  n0 : Nat\ninstance : C 0 Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n$ 0\naxiom o : Nat\n', 't') == 'refused')
-    check('still: an operator line after a `deriving` clause and a comment line is refused',
-          tryspan('class C (n : Nat) (α : Type) where\n  n0 : Nat\ninstance : C 0 Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n-- comment\n<| 0\naxiom o : Nat\n', 't') == 'refused')
-    check('still: an indented argument after a `deriving` clause is refused',
-          tryspan('class C (n : Nat) (α : Type) where\n  n0 : Nat\ninstance : C 0 Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n    0\naxiom o : Nat\n', 't') == 'refused')
-    check('still: a comma line after a clause and a comment line is refused',
-          tryspan('inductive t where\n  | a\n  deriving Repr\n-- another class follows\n, BEq\naxiom o : Nat\n', 't') == 'refused')
     check('still: a multi-line `deriving (` term is refused',
           tryspan('def t := Nat\n  deriving (\nRepr)\naxiom o : Nat\n', 't') == 'refused')
-    check('a column-0 clause with a trailing comma is refused',
-          tryspan('inductive t where\n  | a\nderiving Repr,\nBEq\naxiom o : Nat\n', 't') == 'refused')
-    check('a `deriving` clause at the end of the file ends the span there',
-          tryspan('inductive t where\n  | a\n  deriving Repr\n', 't') == (1, 5))
     check('still: an escaped class name holding a quote is refused',
           tryspan('class «C"» (α : Type) where\n  v : α\n-- "\ninstance : «C"» Nat := ⟨0⟩\n-- "\ndef t := Nat\n  deriving «C"»\ntheorem u : True := trivial\n-- "\naxiom o : Nat\n', 't') == 'refused')
     check('still: a plain `deriving instance` with `noncomputable` in a comment ends the span',
@@ -350,21 +351,19 @@ try:
           tryspan('def t : String := "int f() { return 0; }"\nopaque o : Nat\n') == (1, 2))
     check('a string with braces makes the file murky: the referee refuses a deriving span',
           tryspan('structure S where\n  x : Nat\ndef s := "{}"\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S\naxiom o : Nat\n') == 'refused')
-    # Round 11: a line after a `deriving` clause that a term may continue.
-    cls = 'class C (n : Nat) (α : Type) where\n  n0 : Nat\n'
-    check('still: a command keyword continued by a non-ASCII character after a clause is refused',
-          tryspan(cls + 'def initialize℀ := 0\ninstance : C initialize℀ Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n    initialize℀\naxiom o : Nat\n') == 'refused')
-    for decl, use in (('local notation:max T:max " end" => T (0 : Nat)', 'end'),
-                      ('local notation:max T:max " @[" n "]" => T n', '@[0]'),
-                      ('local notation:max T:max " #zero" => T (0 : Nat)', '#zero')):
-        check(f'still: a notation {use!r} after a clause, declared in the file, is refused',
-              tryspan(cls + decl + '\ninstance : C 0 Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n' + use + '\naxiom o : Nat\n') == 'refused')
+    # Round 11: syntax declared in the file.
     for ind in ("  ", ""):
         check(f"{'still: an indented' if ind else 'a column-0'} notation spelled as a deriving command, declared in the file, is refused",
               tryspan('local notation "deriving" "noncomputable" "instance" "Repr" "for" "S" => (0 : Nat)\ndef t : Nat :=\n'
                       + ind + 'deriving noncomputable instance Repr for S\naxiom o : Nat\n') == 'refused')
-    check('still: a command spelled as a deriving clause, declared in the file, is refused',
-          tryspan('import Lean\nelab "deriving " ident : command => pure ()\ntheorem t : True := trivial\n  deriving Foo\naxiom o : Nat\n') == 'refused')
+    for ind in ("", "  "):
+        check(f"{'still: an indented' if ind else 'a column-0'} deriving command spelled in a `raw⟦` term: the referee refuses",
+              tryspan('def t : Nat := raw⟦\n  let deriving : (forall (x : @Nat), forall (y : @Nat), @Nat) := fun (x : @Nat) (y : @Nat) => x;\n'
+                      '  let noncomputable : @Nat := 1;\n  let instance : @Nat := 2;\n  (\n' + ind + 'deriving noncomputable instance\n  )\n  ⟧\naxiom o : Nat\n') == 'refused')
+        check(f"{'still: an indented' if ind else 'a column-0'} deriving command a `@[term_parser]` makes a term: the referee refuses",
+              tryspan('import Lean\nopen Lean Parser\n@[term_parser] def derivingLookalike : Parser :=\n'
+                      '  node `Lean.Parser.Term.sorry (symbol "deriving" >> symbol "noncomputable" >> symbol "instance")\n'
+                      'def t : Nat :=\n' + ind + 'deriving noncomputable instance\naxiom o : Nat\n') == 'refused')
     check('a Unicode letter continuing `deriving` is refused',
           tryspan('def derivingα : Nat := 0\ndef t : Nat :=\nderivingα\naxiom o : Nat\n') == 'refused')
     for ind in ("  ", ""):

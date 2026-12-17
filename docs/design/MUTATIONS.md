@@ -152,71 +152,68 @@ ends the span (twenty-third review: before it, such a line was read as a
 comment, a continuation, and an error in `other` was `KILLED`); a line
 that is only comments continues it.
 
-Two forms are refused rather than lexed (#411; no test file uses
-either). If a file holds one anywhere, every span in it is refused,
-naming the form and its line:
+Three forms are refused rather than lexed (#411; no test file uses
+any). If a file holds one anywhere, every span in it is refused, naming
+the form and its line:
 
 * a raw string literal: an `r"`, `r#"`, ... outside comments and strings
   as the quote toggling reads them, whatever precedes the `r` (so an
   identifier ending in `r` directly before a string is refused too), or
   the text `r#"`, `r##"`, ... anywhere, comments and strings included
-  (the error names it as text). A
-  hashless `r"` inside an ordinary string (`"+r"`, an asm constraint) is
-  text to the toggling and is not detected; inside an interpolation such
-  a raw string is a case for #417;
-* a block comment opened after a token and still open at the end of its
-  line (`trivial /- note` followed by `-/ theorem u`): the line-based scan would not see a command after it,
-  or would take a constructor named after a keyword for one. A comment
-  opened on a line that began inside a string or a comment counts too. A
-  leading comment, alone on its lines, is judged as above.
+  (the error names the text found). A hashless `r"` inside an ordinary
+  string with no `{` before it (`"+r"`, an asm constraint) is text to
+  the toggling and is not detected;
+* a block comment still open at the end of the line where it opened, if
+  a token comes before it on that line (`trivial /- note` followed by
+  `-/ theorem u`) or the line began inside a comment or a string (at
+  any depth: an inner `/-` in a comment counts). The line-based scan
+  would not see a command after it, or would take a constructor named
+  after a keyword for one. A leading comment, alone on its lines, is
+  judged as above;
+* a `/-`, `--`, `r"` or `r#` inside a string after a `{` in it, as the
+  toggling reads it: in an interpolation (`s!"{1 /- note "`) that text
+  opens a comment or a raw string, which the toggling takes for string
+  text, so a quote in it would be misread.
 
 A line beginning with `deriving`, in column 0 or indented, is judged
 alone: `deriving instance` and `deriving noncomputable instance`, with
-only spaces between the words, are commands and end the span. A clause
-`deriving C, ...` continues it if its whole class list is on the line:
-simple names that begin with an ASCII letter or `_` and go on with
-letters, digits, `_`, `'` or `.` (so not `Ζ` or `C?`, which are
-refused), or escaped ones holding no quote, `-` or `/`, after an
-optional `@[...]` of plain words. If another line follows (comment lines
-aside), it must plainly start a command (a command keyword, `@[`, a `#`
-command or another `deriving`, with no non-ASCII character directly
-after the keyword: `initialize℀` may be an identifier); else it may continue the class list
-(`, BEq`, `$ 0`, an argument, `open ... in`, a `/--` comment that may
-document a constructor) and is refused. This check only screens for a
-continued class list: the line is then judged by the rules above, so an
-indented `@[...]` or `#guard` is still refused as ambiguous.
+only spaces between the words, are commands and end the span. A
+clause `deriving C, ...` continues it in column 0 and is refused when
+indented, as before (an indented clause, a class list on several lines
+or a term after it is not decided).
 A column-0 identifier such as `deriving.x` or `deriving'` continues the
 span, as before; a non-ASCII character next to `deriving` or
 `deriving instance` (`deriving℀`, `derivingα`, `deriving§`,
 `deriving instanceα`) may continue an identifier and is refused.
 Any other spelling (a comment or a line break after `deriving` or
-`noncomputable`, a trailing comma, a parenthesis) is refused. This rule
+`noncomputable`) is refused. This rule
 comes before the column-0 rule above: a column-0 `deriving` line that it
 refuses is not taken for a command.
 
 Strings are lexed as by main's parser: a quote opens one and the next
 unescaped quote closes it, whatever introduces it (`s!"..."` included;
 its `{...}` terms are not lexed). That toggling misplaces text in an
-escaped identifier `«...»`, in an interpolation's `{...}` and in a
-syntax quotation `` `(...) ``, where the `deriving` rules could act on
+escaped identifier `«...»`, in an interpolation's `{...}`, in a
+syntax quotation `` `(...) `` and in a `raw⟦...⟧` term, where the `deriving` rules could act on
 text; and a file may declare syntax that makes a command's spelling a
-term or a class list a command (a notation `end`, `@[0]` or `#zero`
-after a clause, a notation `deriving noncomputable instance ...`, an
-`elab "deriving " ident : command`). So main's parser before #411, kept verbatim in the script
-(`_main_decl_span_lines`), referees. Its refusal of a duplicate
-declaration always stands. In a file that holds a `«` or a `` `( ``
-(anywhere, comments included), a `{` inside an ordinary string as the
+term (a notation `deriving noncomputable instance ...`, a
+`@[term_parser]`). So main's parser before #411, kept verbatim in the
+script (`_main_decl_span_lines`) and run on the same lines (Lean's: see
+below), referees. Its refusal of a duplicate
+declaration always stands. In a file that holds a `«`, a `` `( `` or a
+`⟦` (anywhere, comments included), a `{` inside an ordinary string as the
 toggling reads it (not in a comment), or a word that declares syntax
 (`notation`, `infix`, `prefix`, `postfix`, `syntax`, `macro`, `elab`,
-`declare_syntax_cat`, ...; anywhere, comments included), a span other
+`declare_syntax_cat`, an attribute such as `term_parser` or
+`command_elab`, ...; anywhere, comments included), a span other
 than main's is refused. So the `deriving` rules give a span of their
 own only in files the toggling reads as Lean does, with Lean's own
 syntax; elsewhere the result is main's or a refusal. Syntax a file
 imports is not seen: no module of the repository declares a notation
 spelled like a command.
 
-Lines are counted as Lean counts them: a line ends at LF (CRLF is one
-break), not at a lone CR inside a string.
+Lines are counted as Lean counts them, by both parsers: a line ends at
+LF (CRLF is one break), not at a lone CR inside a string.
 
 A span that runs into a block comment (or string) never closed by the
 end of the file has no determinable end and is refused like an
