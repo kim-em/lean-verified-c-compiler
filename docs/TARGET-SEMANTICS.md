@@ -801,8 +801,9 @@ allocated non-executable sections as `RawImage.dataByte` says. Tests:
 `Target/LinkTests.lean`.
 
 **The image read from the file** (`Target/Elf.lean`, `File.toRawImage`):
-a static non-PIC x86-64 `ET_EXEC` (no interpreter, dynamic section, TLS
-or indirect functions), its `PT_LOAD` segments disjoint at page
+a static non-PIC x86-64 `ET_EXEC` (no interpreter, dynamic section or
+indirect functions; thread-local storage only another object's, *Foreign
+thread-local storage* in `Target/Elf.lean`), its `PT_LOAD` segments disjoint at page
 granularity; each allocated section in one segment, its bytes the file
 bytes that segment loads at its address (`SHT_NOBITS` in the zero-filled
 part); with its segment's permissions, which grant what its flags ask
@@ -1352,7 +1353,8 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   FOLLOWUP-3).
 - The driver's post-link check has no units to check until the verified
   backend produces them (`Driver/CheckImage.lean`). The reader refuses a
-  static glibc (`STT_GNU_IFUNC`, TLS), and shared objects. A PIE given
+  static glibc (`STT_GNU_IFUNC`; its `PT_TLS` alone would pass as
+another object's thread-local storage), and shared objects. A PIE given
   to `lean-cc --check-image` is checked at its link addresses and the
   result carried to every load bias (`PieTransfer.checkFile_nil_at`,
   docs/design/CODE-MODELS.md). For a hosted link within the check's

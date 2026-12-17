@@ -1835,6 +1835,8 @@ theorem dso_handle_size : True := by
   run_tac expectEq ((dsoF 0).dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
   -- A `.tbss` takes no address in the image: its range gives no extent.
   run_tac expectEq ({ dsoF with sections := [dsec 1 ".tbss" 8 0x403 0x1000 16 0 0 0] }.dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
+  -- Nor a `.tdata`: the TLS initialization image.
+  run_tac expectEq ({ dsoF with sections := [dsec 1 ".tdata" 1 0x403 0x1000 16 0 0 0] }.dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
   trivial
 
 /-- `PT_GNU_RELRO` over a PIE's `__dso_handle` (8 bytes in the model, in
@@ -1958,6 +1960,10 @@ theorem tls_align : True := by
   -- Above the profile: `p_align` beyond the page, `p_memsz` beyond `2 ^ 32`.
   run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0x2000 })) (some (.badSegment 2 "PT_TLS: p_align 8192 is above 4096"))
   run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 32 + 16 })) (some (.badSegment 2 "PT_TLS: p_memsz 0x100000010 is above 0x100000000"))
+  -- The accepted endpoints: `p_memsz` `2 ^ 32`, and `p_filesz = p_memsz`
+  -- (no zero-filled tail, an empty `.tbss` at its end).
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 32 })) none
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 8 } (tbss := fun s => { s with size := 0 }))) none
   -- A thread-local section asking for more than `p_align`, or whose
   -- address does not meet its alignment.
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with align := 16 }))) (some (.badSection 7 "thread-local section .tbss: its alignment 16 is not met in PT_TLS (p_align 8)"))
@@ -2032,6 +2038,46 @@ theorem tls_meets : True := by
     (some ()))
   run_tac expectEq (tlsErr (tlsF (tdataFlags := 3))) (some (.badSection 2 "section .tdata meets PT_TLS's initialization image [0x401200, 0x401208)"))
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with flags := 3, addr := 0x401204, size := 4 }))) (some (.badSection 7 "section .tbss meets PT_TLS's initialization image [0x401200, 0x401208)"))
+  -- By file offset: the section-header and program-header tables, a
+  -- section's contents (unallocated, at another address), and a program
+  -- header's bytes (a note), by offset or by address.
+  run_tac (expectEq (tlsErr { tlsF with header := { tlsF.header with shoff := 0x204 } })
+    (some (.badSegment 2 "PT_TLS: its initialization image's file bytes [0x200, 0x208) meet the file header or a header table")))
+  run_tac (expectEq (tlsErr { tlsF with sections := tlsF.sections ++ [{ ImageTests.sec0 with index := 8, name := ".alias", type := 1, offset := 0x204, size := 4 }] })
+    (some (.badSection 8 "section .alias's file bytes meet PT_TLS's initialization image's [0x200, 0x208)")))
+  run_tac (expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 4, vaddr := 0x500000, offset := 0x204, filesz := 4, memsz := 4 }])))
+    (some (.badSegment 3 "its bytes meet PT_TLS's initialization image [0x401200, 0x401208) (program header 2)")))
+  run_tac (expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 0x6474e553, vaddr := 0x401204, offset := 0x900, filesz := 4, memsz := 4 }])))
+    (some (.badSegment 3 "its bytes meet PT_TLS's initialization image [0x401200, 0x401208) (program header 2)")))
+  -- `PT_GNU_RELRO` over it (as `ld` lays it out) reads none of its bytes.
+  run_tac expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 0x6474e552, filesz := 8, memsz := 8 }]))) none
+  trivial
+
+/-- No symbol the view keeps labels bytes of the initialization image,
+whatever its section index; no ordinary symbol of the dynamic table is in
+a thread-local section, a section symbol included. -/
+theorem tls_sym_value : True := by
+  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 1, shndx := 0xfff1, value := 0x401204, size := 4 } else y })
+    (some (.badSymbol 3 "symbol x labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  -- Just past it, size 0: no byte of it.
+  run_tac expectEq (({ tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 1, shndx := 0xfff1, value := 0x401208, size := 0 } else y } : Elf.File).tlsErrors.toOption) (some ())
+  run_tac (expectEq (tlsErr { tlsF with dynsyms := [{ index := 1, name := "d", bind := 1, type := 1, shndx := 0xfff1, value := 0x401200, size := 8 }] })
+    (some (.dynamic "dynamic symbol d (entry 1) labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
+  run_tac (expectEq (tlsErr { tlsF with dynsyms := [{ index := 1, name := "", bind := 1, type := 3, shndx := 2, value := 0x401200, size := 0 }] })
+    (some (.dynamic "dynamic symbol  (entry 1) is defined in a thread-local section but is not STT_TLS")))
+  trivial
+
+/-- Thread-local sections are data (`SHT_PROGBITS` or `SHT_NOBITS`, not
+executable), and no two of them share bytes of the TLS block. -/
+theorem tls_sections : True := by
+  run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with type := 7 }))) (some (.badSection 7 "thread-local section .tbss: type 7 is not SHT_PROGBITS or SHT_NOBITS"))
+  run_tac expectEq (tlsErr (tlsF (tdataFlags := 0x407))) (some (.badSection 2 "thread-local section .tdata is executable (SHF_EXECINSTR)"))
+  run_tac (expectEq (tlsErr { tlsF with sections := tlsF.sections ++ [{ tbssSec with index := 8, name := ".tbss2", addr := 0x40120c, size := 4 }] })
+    (some (.badSection 8 "thread-local section .tbss2 meets the thread-local section .tbss (section header 7)")))
+  run_tac (expectEq (tlsErr { tlsF with sections := tlsF.sections ++ [{ tbssSec with index := 8, name := ".tdata2", type := 1, addr := 0x401204, offset := 0x204, size := 4 }] })
+    (some (.badSection 8 "thread-local section .tdata2 meets the thread-local section .tdata (section header 2)")))
+  -- Adjacent ones do not meet.
+  run_tac expectEq (tlsErr (let f := tlsF { tlsSeg with memsz := 20 }; { f with sections := f.sections ++ [{ tbssSec with index := 8, name := ".tbss2", addr := 0x401210, size := 4 }] })) none
   trivial
 
 /-- A `.tbss` is no memory of the image: a dynamic relocation's field in

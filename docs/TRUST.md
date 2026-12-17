@@ -1675,36 +1675,53 @@ at its link addresses, together with the reader's PIE rules
 Our units have no thread-local storage: lean-cc refuses `_Thread_local`
 at intake (`slice.global`; milestone 9). Another object of the link may
 have it, and a Lake executable always does (the Lean runtime's), so the
-image has a `PT_TLS` segment, its initialization image `.tdata` and its
-zero-filled tail `.tbss`. Such an image passes the check when the reader
-accepts it (`Elf.File.tlsErrors`; *Foreign thread-local storage* in
-`Target/Elf.lean`): at most one `PT_TLS`, with `p_filesz ≤ p_memsz` and
-`p_vaddr` and `p_offset` congruent modulo `p_align`, a power of two; `p_align` at most the
-page and `p_memsz` at most `2 ^ 32` (a conservative profile, so that
-the loader's layout arithmetic for the static TLS cannot overflow); its
-initialization image `[p_vaddr, p_vaddr + p_filesz)` mapped from the
-file, readable, at `p_vaddr` by one loadable segment, not at address 0
-(glibc takes a null image for none), meeting none of
-the loader's metadata (`Elf.File.loaderMeta`, the program-header table
-included); every thread-local section allocated and inside it (`.tdata`
-in the image, `.tbss` in the tail), its alignment (0 or a power of
-two) at most `p_align` and
-met by its address, none without it; and, if the image is not empty, no
-other allocated section meeting it; every defined thread-local
-symbol in a thread-local section or at `SHN_ABS` (GNU ld's absolute
-alias of one, also a TLS offset), and no other symbol (but a section or
-file symbol) in one, in the symbol table or the dynamic one; and no
-field the reader reads (a GOT slot's lazy stub address,
-`Elf.File.readAddr`) read from a thread-local section. `.tdata` is then a foreign
-section of the reader's view like any other, its contents opaque to the
-model (`ImageCheck.foreignPieces`), `.tbss` is left out of the view (its
-addresses are offsets in a TLS block, which `ld` also gives to the
-sections after it), a thread-local symbol is no symbol of the view
-(its value is an offset, not an address; `Elf.File.definedSymbols`),
-and the check refuses a piece of ours anchored in a thread-local
-section (`ImageCheck.place`, `.anchorTls`; the reader has already
-refused its symbol, which is not `STT_TLS`). So no byte the check
-relies on is a byte of the initialization image, and no proof reads
+image has a `PT_TLS` segment and thread-local sections: its
+initialization image `.tdata` and its zero-filled tail `.tbss`, either
+of which may be absent or empty. Such an image passes the check when the
+reader accepts it (`Elf.File.tlsErrors`; *Foreign thread-local storage*
+in `Target/Elf.lean`, which lists the rules):
+
+- at most one `PT_TLS`, with `p_filesz ≤ p_memsz`, `p_align` a power of
+  two (not 0, which the gABI allows) at most the page, `p_vaddr` and
+  `p_offset` congruent modulo it, and `p_memsz` at most `2 ^ 32` (a
+  conservative profile, so that the loader's layout arithmetic for the
+  static TLS cannot overflow);
+- its initialization image `[p_vaddr, p_vaddr + p_filesz)`, if not
+  empty, mapped from the file, readable, at `p_vaddr` by one loadable
+  segment, not at address 0 (glibc takes a null image for none), and
+  sharing no byte the reader or the loader reads: by address, none of
+  the loader's metadata (`Elf.File.loaderMetaWith` with `PT_INTERP`'s
+  `p_filesz` bytes, the interpreter's name the loader reads; the
+  program-header table included), no other allocated section, and no
+  program header's bytes but a loadable one's, `PT_GNU_STACK`'s or
+  `PT_GNU_RELRO`'s; by file offset, not the file header, the program-
+  or section-header table, another section's contents or such a program
+  header's;
+- every thread-local section allocated, `SHT_PROGBITS` or `SHT_NOBITS`
+  and not executable, inside `PT_TLS` (`.tdata` in the image at the
+  file offset `PT_TLS` maps to its address, `.tbss` in the tail), its
+  alignment (0 or a power of two) at most `p_align` and met by its
+  address, no two of them sharing bytes of the TLS block, and none
+  without a `PT_TLS`;
+- every defined thread-local symbol in a thread-local section or at
+  `SHN_ABS` (GNU ld's absolute alias of one, also a TLS offset); no
+  other symbol (but a section or file symbol of the symbol table) in
+  one, in the symbol table or the dynamic one; and no symbol the view
+  keeps labelling a byte of the image, whatever its section index;
+- no field the reader reads (a GOT slot's lazy stub address,
+  `Elf.File.readAddr`) read from a thread-local section, and no extent
+  of `__dso_handle` taken from one (`Elf.File.dsoHandleSize`).
+
+`.tdata` is then a foreign section of the reader's view like any other,
+its contents opaque to the model (`ImageCheck.foreignPieces`); `.tbss`
+is left out of the view (its link addresses, which `ld` also gives to
+the sections after it, only place it in the TLS block); a thread-local
+symbol is no symbol of the view (its value is an offset in the TLS
+block, not an address; `Elf.File.definedSymbols`); and the check
+refuses a piece of ours anchored in a thread-local section
+(`ImageCheck.place`, `.anchorTls`; the reader has already refused its
+symbol, which is not `STT_TLS`). So no byte the check relies on is a
+byte of the initialization image, and no proof reads
 its contents. Trusted, beyond the cases above:
 
 - **The kernel** ignores `PT_TLS`: it maps the loadable segments only.
@@ -1826,8 +1843,8 @@ checked in a private file and discarded (PR 21's fifth review).
 
 The deviation is limited to the links the user explicitly asks to be
 outside the check's scope (`Driver.uncheckedReason`): a **static
-glibc** (`-static`: IFUNC, TLS and IRELATIVE relocations, which the
-reader refuses) and **lazy binding** (the user's `-z lazy`, as
+glibc** (`-static`: IFUNC and IRELATIVE relocations, which the
+reader refuses; its own `PT_TLS`, which it sets up itself, is not why) and **lazy binding** (the user's `-z lazy`, as
 `-Wl,-z,lazy` or `-Xlinker -z -Xlinker lazy`), each decided on the
 effective options of the link the driver runs, in link order
 (`Driver.effectiveLazy`): the last of the linker's `-z lazy` and `-z now`

@@ -5145,12 +5145,20 @@ and the check's refusal of an anchor in a thread-local section
 checks the corruptions of its `PT_TLS` too. `elf-tbss-overlap`,
 `elf-tbss-image` and `elf-tbss-nobits` make the check refuse what it
 should accept (a `.tbss` sharing addresses with the next section, as
-`ld` lays it out), as does `elf-tls-empty-meets`. The six rows
-from `elf-tls-empty-meets` came with the PR's first review, the
-next three with its second, and the three after them with its third; its fourth replaced
-`elf-tls-vaddr-align` by the congruence rule (`elf-tls-offset`) and
-added `elf-sec-align-parse`, its fifth `elf-tls-interp`, and its sixth the two before `img-anchor-tls`. `m6-nobits-empty`
-and `m6-dso-size` gained the `.tbss` exclusion in their hunks.
+`ld` lays it out); so does `elf-tls-empty-meets`, for an empty
+initialization image at an address inside an ordinary `.data`. By
+review of the PR: the first added `elf-tls-empty-meets` to
+`elf-tls-sec-align`; the second `elf-tls-zero`, `elf-tls-sec-pow2` and
+`elf-tbss-dso`; the third `elf-tls-meta-empty` and `elf-tls-sym-section`
+(and `elf-tls-vaddr-align`, which the fourth replaced by
+`elf-tls-offset`); the fourth `elf-sec-align-parse`; the fifth and sixth
+`elf-tls-interp`, `elf-tls-sec-offset` and `elf-tls-sym-reserved`; the
+eighth `elf-tls-sym-abs` and `elf-tls-sym-object`; the ninth
+`elf-tls-dynsym-object` and `elf-tls-readaddr`; the tenth the rows from
+`elf-tls-sec-type` to `elf-tls-dynsym-section`, and `elf-tbss-dso`'s
+hunk became the thread-local sections'. `m6-nobits-empty` and
+`m6-dso-size` gained the `.tbss` (and, for `m6-dso-size`, thread-local)
+exclusion in their hunks.
 
 | ID | File | Bug | Killed by | Elsewhere |
 |---|---|---|---|---|
@@ -5159,13 +5167,13 @@ and `m6-dso-size` gained the `.tbss` exclusion in their hunks.
 | `elf-tls-align-pow2` | Elf | File.tlsErrors: PT_TLS's p_align need not be a power of two | ElfTests `tls_align` | tests/link-image.sh (not measured) |
 | `elf-tls-mapped` | Elf | File.tlsErrors: the TLS initialization image need not be the file's bytes a readable loadable segment maps there | ElfTests `tls_mapped` | tests/link-image.sh (not measured) |
 | `elf-tls-inside` | Elf | File.tlsErrors: a thread-local section with contents may lie outside the initialization image | ElfTests `tls_inside` | tests/link-image.sh (not measured) |
-| `elf-tbss-inside` | Elf | File.tlsErrors: a thread-local SHT_NOBITS section may lie outside PT_TLS's zero-filled tail | ElfTests `tls_inside` | tests/link-image.sh (not measured) |
-| `elf-tls-nosegment` | Elf | File.tlsErrors: a thread-local section is accepted without a PT_TLS | ElfTests `tls_inside` | tests/link-image.sh (not measured) |
+| `elf-tbss-inside` | Elf | File.tlsErrors: a thread-local SHT_NOBITS section may lie outside PT_TLS's zero-filled tail | ElfTests `tls_inside` | none |
+| `elf-tls-nosegment` | Elf | File.tlsErrors: a thread-local section is accepted without a PT_TLS | ElfTests `tls_inside` | none |
 | `elf-tls-meets` | Elf | File.tlsErrors: a section that is not thread-local may meet the TLS initialization image | ElfTests `tls_meets` | tests/link-image.sh (not measured) |
 | `elf-tbss-overlap` | Elf | File.sectionOverlapErrors: a .tbss counts as taking its addresses, so the section ld places there overlaps it | ElfTests `tls_ok` | tests/link-image.sh (not measured) |
 | `elf-tbss-image` | Elf | File.rawSections: a .tbss is a section of the loader's view | ElfTests `tls_ok` | tests/link-image.sh (not measured) |
 | `elf-tls-symbols` | Elf | File.definedSymbols: a thread-local symbol's value (a TLS offset) is taken as an address | ElfTests `tls_ok` | tests/link-image.sh (not measured) |
-| `elf-tbss-dynfield` | Elf | File.dynRelocErrors: a dynamic relocation's field may lie in a .tbss | ElfTests `tls_tbss_relocs` | tests/link-image.sh (not measured) |
+| `elf-tbss-dynfield` | Elf | File.dynRelocErrors: a dynamic relocation's field may lie in a .tbss | ElfTests `tls_tbss_relocs` | none |
 | `elf-tbss-nobits` | Elf | File.dynRelocErrors: a .tbss counts as @nobits memory, so a bias relocation of the section ld places there is refused | ElfTests `tls_tbss_relocs` | tests/link-image.sh (not measured) |
 | `elf-tls-empty-meets` | Elf | File.tlsErrors: an empty initialization image at an address inside a section meets it | ElfTests `tls_ok` | none |
 | `elf-tls-unalloc` | Elf | File.tlsErrors: an SHF_TLS section without SHF_ALLOC escapes the TLS checks | ElfTests `tls_inside` | none |
@@ -5175,7 +5183,7 @@ and `m6-dso-size` gained the `.tbss` exclusion in their hunks.
 | `elf-tls-sec-align` | Elf | File.tlsErrors: a thread-local section's alignment need not be met in PT_TLS | ElfTests `tls_align` | none |
 | `elf-tls-zero` | Elf | File.tlsErrors: a nonempty TLS initialization image may be at address 0 | ElfTests `tls_align` | none |
 | `elf-tls-sec-pow2` | Elf | File.tlsErrors: a thread-local section's sh_addralign need not be a power of two | ElfTests `tls_align` | none |
-| `elf-tbss-dso` | Elf | dsoHandleSize: a .tbss's range gives __dso_handle its 8 bytes | ElfTests `dso_handle_size` | none |
+| `elf-tbss-dso` | Elf | dsoHandleSize: a thread-local section's range (.tbss's, .tdata's) gives __dso_handle its 8 bytes | ElfTests `dso_handle_size` | none |
 | `elf-tls-offset` | Elf | File.tlsErrors: PT_TLS's p_offset need not be congruent to p_vaddr modulo p_align | ElfTests `tls_align` | none |
 | `elf-tls-meta-empty` | Elf | File.tlsErrors: an empty range of the loader's metadata meets the initialization image | ElfTests `tls_meets` | none |
 | `elf-tls-sym-section` | Elf | File.tlsErrors: a defined thread-local symbol may be in a section that is not thread-local | ElfTests `tls_inside` | none |
@@ -5187,4 +5195,17 @@ and `m6-dso-size` gained the `.tbss` exclusion in their hunks.
 | `elf-tls-sym-object` | Elf | File.tlsErrors: an ordinary symbol may be defined in a thread-local section | ElfTests `tls_inside` | none |
 | `elf-tls-dynsym-object` | Elf | File.tlsErrors: an ordinary dynamic symbol may be defined in a thread-local section | ElfTests `tls_inside` | none |
 | `elf-tls-readaddr` | Elf | File.readAddr: a field may be read from the TLS initialization image | ElfTests `tls_inside` | none |
+| `elf-tls-sec-type` | Elf | File.tlsErrors: a thread-local section may be a table (not SHT_PROGBITS or SHT_NOBITS) | ElfTests `tls_sections` | none |
+| `elf-tls-sec-exec` | Elf | File.tlsErrors: a thread-local section may be executable | ElfTests `tls_sections` | none |
+| `elf-tls-sec-meet` | Elf | File.tlsErrors: two thread-local sections may share bytes of the TLS block | ElfTests `tls_sections` | none |
+| `elf-tls-sec-meet-adjacent` | Elf | File.tlsErrors: adjacent thread-local sections are taken to meet | ElfTests `tls_sections` | none |
+| `elf-tls-file-tables` | Elf | File.tlsErrors: the initialization image's file bytes may be the file header or a header table | ElfTests `tls_meets` | none |
+| `elf-tls-file-section` | Elf | File.tlsErrors: another section's contents may be the initialization image's file bytes | ElfTests `tls_meets` | none |
+| `elf-tls-file-segment` | Elf | File.tlsErrors: a program header's bytes (a note) may meet the initialization image by file offset | ElfTests `tls_meets` | none |
+| `elf-tls-addr-segment` | Elf | File.tlsErrors: a program header's bytes (PT_GNU_PROPERTY) may meet the initialization image by address | ElfTests `tls_meets` | none |
+| `elf-tls-relro-exempt` | Elf | File.tlsErrors: PT_GNU_RELRO over the initialization image is refused | ElfTests `tls_meets` | none |
+| `elf-tls-sym-value` | Elf | File.tlsErrors: a symbol the view keeps may label bytes of the initialization image (by its value) | ElfTests `tls_sym_value` | none |
+| `elf-tls-sym-value-end` | Elf | File.tlsErrors: a size-0 symbol just past the initialization image is taken to label it | ElfTests `tls_sym_value` | none |
+| `elf-tls-dynsym-value` | Elf | File.tlsErrors: a dynamic definition may label bytes of the initialization image (by its value) | ElfTests `tls_sym_value` | none |
+| `elf-tls-dynsym-section` | Elf | File.tlsErrors: a dynamic section symbol may be in a thread-local section | ElfTests `tls_sym_value` | none |
 | `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | none (the reader refuses such an anchor first) |

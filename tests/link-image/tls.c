@@ -23,7 +23,7 @@ int tls_bump(int x) {
 }
 
 __attribute__((constructor)) static void tls_check(void) {
-  if (*tls_ptr != 4 || tls_count != 3 || tls_big[8191] != 0 || tls_bump(100) != 4 + 3 + 1 + 102)
+  if (tls_ptr != &tls_global || *tls_ptr != 4 || tls_count != 3 || tls_big[8191] != 0 || tls_bump(100) != 4 + 3 + 1 + 102)
     _exit(97);
   const char *mark = getenv("VCC_TLS_MARK");
   if (mark) {

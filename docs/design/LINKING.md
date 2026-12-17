@@ -251,9 +251,10 @@ review).
   `DF_1_PIE`, eagerly bound, read at its link addresses, by the driver's
   post-link check and by `lean-cc --check-image`;
   docs/design/CODE-MODELS.md); no `STT_GNU_IFUNC`; thread-local storage
-  only another object's (at most one `PT_TLS`, its initialization image
-  `.tdata` a foreign section that no other section meets, `.tbss` and
-  the thread-local symbols left out: *Foreign thread-local storage* in
+  only another object's (at most one `PT_TLS`; its initialization image,
+  `.tdata` if any, a foreign section sharing no byte with another
+  section; `.tbss`, if any, and the thread-local symbols, whose values
+  are TLS-block offsets, left out: *Foreign thread-local storage* in
   `Target/Elf.lean`; issue #290, item 2);
 * a program-header table Linux loads: one to 73 entries. Linux reads the
   table into one buffer of at most 64 KiB and at most a page (4 KiB on
@@ -263,7 +264,9 @@ review).
   `e_phnum = PN_XNUM` (`0xffff`, the count in section 0's `sh_info`) is
   refused whatever section 0 says (`Header.phXnum`; Linux gives
   `ENOEXEC`; PR 18's fourth review);
-* the allocated sections do not overlap, checked on the section headers
+* the allocated sections do not overlap (but a `.tbss`, whose link
+  addresses `ld` also gives to the sections after it), checked on the
+  section headers
   before any section's bytes are copied (`Elf.Error.sectionsOverlap`), so
   sections claiming one large range cannot make the reader copy it again
   and again;
@@ -276,7 +279,8 @@ review).
 * each allocated section lies in one `PT_LOAD`; a section with contents
   lies in its file part at the offset the segment maps to its address, so
   `RawSection.bytes` are the bytes loaded there; a `SHT_NOBITS` section
-  lies in the zero-filled part;
+  lies in the zero-filled part (but a `.tbss`, no memory of the image,
+  which needs no `PT_LOAD`);
 * a section's permissions are its segment's (`PF_W`, `PF_X`), which is
   what the loader grants, and the segment must grant what the section's
   flags ask for (`PF_R` always, `PF_W` for `SHF_WRITE`, `PF_X` for
@@ -677,8 +681,8 @@ is refused; after, it passes.
   environment's return site has no symbol (the checker then takes the
   startup symbol as the environment's return label, which the open
   semantics does not use; *Dynamically linked executables*); a static
-  glibc has `STT_GNU_IFUNC`, TLS and IRELATIVE relocations, which the
-  reader refuses. Linking against the shared `libc.so.6` with `-no-pie
+  glibc has `STT_GNU_IFUNC` and IRELATIVE relocations, which the
+  reader refuses (its `PT_TLS` alone would pass as another object's). Linking against the shared `libc.so.6` with `-no-pie
   -z now` is covered.
 * **Linker relaxation**: under the static model nothing is relaxed
   (no GOT, no TLS). GOT-to-direct call relaxation and TLS relaxation
