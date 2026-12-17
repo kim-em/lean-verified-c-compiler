@@ -56,7 +56,7 @@ already have a home and stay there.
 | Freedom | C17 | Where it lives |
 |---|---|---|
 | unspecified behaviour | 3.4.4 | **σ** (`C.Choice`) |
-| implementation-defined behaviour: sizes, layouts, representations, the integer–pointer mapping | 3.4.1 | the C-level `Target` the frontend elaborates for, and the ABI facts it records |
+| implementation-defined behaviour: sizes, layouts, representation formats and encodings, the integer–pointer mapping | 3.4.1 | the C-level `Target` the frontend elaborates for, and the ABI facts it records |
 | dialect decisions of the profile: contraction (6.5p8) and loop termination (6.8.5p6) are C17 latitude; effective types (6.5p7) and signed overflow (6.5p5) are relaxations of undefined behaviour that GCC makes selectable by flags; ignoring `restrict` (6.7.3.1) is lvcc's own dialect decision, which no GCC flag selects; and now the edition | 6.5p8, 6.8.5p6; dialect: 6.5p5, 6.5p7, 6.7.3.1 | the per-unit `C.Profile` (decision 51; `Profile.std` added by decision 70(b)) |
 | undefined behaviour | 3.4.3 | the rules (`RedUB`, `Step.*UB`), each citing its clause; edition-gated UB reads `std` (section 4) |
 | the environment's results (library calls, the top-level caller) | 7, 5.1.2.2 | `C.EnvSpec` and its contracts; σ filters only the placement-dependent witnesses of a response (section 4) |
@@ -134,7 +134,7 @@ where docs/C-SEMANTICS.md uses N1570 numbering, it lists the exceptions.
 
 | Field | C17 freedom | Outcomes C17 allows | σ_gcc |
 |---|---|---|---|
-| `order.interleave` | 6.5p2, p3, 5.1.2.3p3; 6.5.2.2p10 | any interleaving of unsequenced operands' steps, except that a called function's body runs as a whole, before or after the caller's other evaluations | all of them |
+| `order.interleave` | 6.5p2, p3, 5.1.2.3p3; 6.5.2.2p10 | any interleaving of unsequenced operands' steps, except that a called function's body runs as a whole, before or after each of the caller's other evaluations | all of them |
 | `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2, 5.1.2.3p3 | a side effect made at once or deferred, up to the evaluations it is sequenced before; a simple assignment's store may follow an indeterminately sequenced sibling call; a read-modify-write is a single evaluation with respect to such a call (6.5.2.4p2, 6.5.16.2p3), so the call never comes between its read and its store | **partly fixed**: a scalar non-volatile store may be deferred (#229); aggregate, simple volatile and provenance-resolving stores are made at once |
 | `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 | a compound assignment's read of its left operand at any point after the left operand's evaluation, and after any call in the right operand | **partly fixed**: the early reads #229 allows; the others at the operation |
 | `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p6 | the volatile read before, during or after the right operand's evaluation, once the left operand's designator identifies the object and after any call in the right operand; an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first, read and write consecutive |
@@ -155,7 +155,7 @@ where docs/C-SEMANTICS.md uses N1570 numbering, it lists the exceptions.
 | `vlaSizeof` | 6.7.6.2p5 | a size expression in a `sizeof` operand whose value cannot affect the result: evaluated or not | **fixed**: the frontend's choice (`c17-119`) |
 | `order.vlaBounds` | 6.8p4, 6.5.2.2p10 | the bounds of one variably modified declarator, or of one inline type name, interleaved in any way, a called function's body running as a whole | **fixed**: each bound settled before the next, in the frontend's order |
 | `placement` | 6.2.4p2, 6.5.9p6 | any assignment of addresses to the block origins no premise pins; whether an assignment is consistent with a run's actual blocks (their sizes and lifetimes, `Mem.Consistent`) is checked by the guards against the witness memory, not by `Sound` | all of them; revealed blocks at their load addresses (`ImageMem`) |
-| `nan` | core C only: 5.2.4.2.2p3 with 6.2.6.1p1 (the format is the target's, 5.2.4.2.2p1; the IEEE operations are the dialect's own rules, docs/design/FLOATS.md, F7, not Annex F) | the sign and payload of a quiet NaN that an operation propagates from an operand, and of `fabs` and unary `-` of a NaN, whose values 7.12.7.2p2 and 6.5.3.3p3 give without fixing a NaN's sign and payload (the exact operations are the dialect's) (a representation copy, `memcpy`, copies the bytes, 6.2.6.1p4, 7.24.2.1p2, and is no choice); the evaluation format is not a choice (5.2.4.2.2p9's `FLT_EVAL_METHOD` 0 applies at translation time too, by the footnote to 6.6p5) | the runtime propagation points: all of them within the dialect's `Permitted` (FLOATS.md, F9), lvcc's narrowing; `fabs` and unary `-` **fixed** to the dialect's exact operations. A NaN from an exceptional condition is outside the `nan` field (ruling 24): the dialect's existing relation supplies its runtime outcomes (both signs for `0.0 / 0.0`), and S_std makes the operation undefined (6.5p5; 6.5.5p5 for a zero divisor). A static initialiser's NaN is **fixed** to the frontend's folded bytes (the intake refuses initialisers marked `freeFloat`, `checkGlobal`); widening it needs the frontend to keep the operation, so that a quiet-NaN propagation (5.2.4.2.2p3) can be told from a folded exceptional operation (6.5p5, 6.5.5p5) |
+| `nan` | core C only: 5.2.4.2.2p3 with 6.2.6.1p1 (the format is the target's, 5.2.4.2.2p1; the IEEE operations are the dialect's own rules, docs/design/FLOATS.md, F7, not Annex F) | the sign and payload of a quiet NaN that an operation propagates from an operand, and of `fabs` and unary `-` of a NaN, which 7.12.7.2p2 and 6.5.3.3p3 do not give for a NaN (5.2.4.2.2p3 tells NaNs from floating-point numbers; the exact operations are the dialect's, FLOATS.md) (a representation copy, `memcpy`, copies the bytes, 6.2.6.1p4, 7.24.2.1p2, and is no choice); the evaluation format is not a choice (5.2.4.2.2p9's `FLT_EVAL_METHOD` 0 applies at translation time too, by the footnote to 6.6p5) | the runtime propagation points: all of them within the dialect's `Permitted` (FLOATS.md, F9), lvcc's narrowing; `fabs` and unary `-` **fixed** to the dialect's exact operations. A NaN from an exceptional condition is outside the `nan` field (ruling 24): the dialect's existing relation supplies its runtime outcomes (both signs for `0.0 / 0.0`), and S_std makes the operation undefined (6.5p5; 6.5.5p5 for a zero divisor). A static initialiser's NaN is **fixed** to the frontend's folded bytes (the intake refuses initialisers marked `freeFloat`, `checkGlobal`); widening it needs the frontend to keep the operation, so that a quiet-NaN propagation (5.2.4.2.2p3) can be told from a folded exceptional operation (6.5p5, 6.5.5p5) |
 | `vaEnd` | 7.16.1.3p2 | `va_end`'s argument bytes kept or modified in any way (made indeterminate, or set to concrete bytes); its ended state independent of the bytes | **fixed**: made indeterminate (lvcc's choice; GCC keeps them) |
 
 `Permitted` also lets an operation on a signalling NaN return any result.
@@ -358,7 +358,7 @@ not σ.**
 | Rule | C99 | C11/17 | Today |
 |---|---|---|---|
 | `INT_MIN % -1` (and `/`), on the modelled two's-complement target, where the quotient is not representable | undefined, by decision 70(b) (N1256 6.5.5p6 states its identity only when the quotient is representable) | undefined, 6.5.5p6 | undefined in both: no change |
-| uninitialised automatic object whose address is never taken | no such clause: an `unsigned char` one has an unspecified value (N1256 6.7.8p10, 6.2.6.1p3) | undefined, 6.3.2.1p2 | a copy or a discarded value is defined when no read or write in the operation needs a determinate value (a volatile source or destination does, for its event), and a use that needs a determinate value (`x + 1`) is `wrong`, in both editions: more defined than C11/17, but for C99 the `wrong` uses of an `unsigned char` object are less defined than C99, the deliberate C99-only departure `c17-127` (section 9); the strict rule, `S_std`'s, is C11/17-only and reads `std` |
+| uninitialised automatic object whose address is never taken | no such clause: an `unsigned char` one has an unspecified value (N1256 6.7.8p10, 6.2.6.1p3) | undefined, 6.3.2.1p2 | a copy or a discarded value is defined when no read or write in the operation needs a determinate value (a volatile source or destination does, for its event), and a use that needs a determinate value (`x + 1`) is `wrong`, in both editions (a use undefined whatever the value, such as `1 / (0 * x)`, is undefined in C99 too): more defined than C11/17, but for C99 the `wrong` uses of an `unsigned char` object are less defined than C99, the deliberate C99-only departure `c17-127` (section 9); the strict rule, `S_std`'s, is C11/17-only and reads `std` |
 | loops assumed to terminate | no such clause | 6.8.5p6 | not assumed (`Profile.loops = .preserved`); a later `assumed` value reads `std` |
 | `realloc(p, 0)`, as an obligation on a supplied library contract (`EnvSpec.contract` is caller-supplied and defaults to `Contract.any`) | valid nonnull `p`: implementation-defined, a null pointer or a pointer that may not be used to access an object (N1256 7.20.3p1); null `p`: `malloc(0)`; invalid `p`: undefined whatever the size (7.20.3.4p3) | the same (7.22.3p1, 7.22.3.5p3); C17 alone adds that whether the old object is deallocated when no new one is allocated is implementation-defined, which N1570 lacks; the shared `.c17` contract follows C17's text for `-std=c11` too, C17 being C11 with its defects corrected | no edition-gated rule; undefined for valid nonnull `p` only in C23, which comes with C23 |
 
@@ -573,9 +573,9 @@ The other definitions:
   witnesses, along the whole `RedStar` prefix and at the terminal step,
   range over mutually compatible placements σ permits (`static char a[8]; static int *p = (int *)a;` is undefined, 6.3.2.3p7,
   only at a misaligned such placement), and that ordinary outcome
-  guards never enter, so an oracle cannot erase an initialiser's
-  undefined behaviour (`int *p = (a + 3) - 2;`, 6.5.6p8) by refusing the
-  steps that reach it.
+  guards never enter, so ordinary guards cannot turn a memory whose initialiser is
+  undefined (`static int b[2]; static int *q = (b + 3) - 2;`, 6.5.6p8)
+  into a defined start by refusing the steps that reach it.
 * `C.StartupUB S σ m` (new) is the positive undefined branch: either the
   flattened-address check fails (`¬ InitAddrsOK`, σ-free, as in
   `static_addr_out_of_bounds_ub`), or there is a `StaticExprUB` witness
@@ -643,8 +643,10 @@ instances lose nothing for the links it produces.
   address space, so by König's lemma a closed predicate that permits a
   placement for each finite prefix of a run permits one for the whole
   run (6.2.4p2). Without closedness, a policy "some occurrence of this
-  allocation site is at address A", for a site that allocates for ever,
-  has a witness for every prefix and none for the whole run. σ_gcc
+  allocation site is at address A" fails for a site that allocates for
+  ever, freeing each block before the next, in a run that reveals every
+  occurrence at address B: each prefix has a witness (a later occurrence
+  at A) and the whole run has none. σ_gcc
   permits every placement, so it is closed, and S_std's characterisation
   (section 9) has closedness too. How the prefix witnesses arise is PR
   4's (section 11).
@@ -1029,7 +1031,7 @@ Deferred mechanisms, each to the PR named:
   step at `Choice.top` from each program-controlled nonterminal state;
   a σ-independent `Step` at top-level waits, pending calls and `asm`
   blocks (`Step.envIdle`, `Step.asmIdle`, `Step.envBad`); the transfer by
-  liveness.
+  liveness at σ-reachable states.
 * PR 4: how the frozen-relation manifest is computed. `StatementDeps`'s
   `depsOf` rejects an inductive root, so either wrapper propositions or
   a root walker that fingerprints constructor types.
