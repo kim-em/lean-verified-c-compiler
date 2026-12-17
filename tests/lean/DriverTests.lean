@@ -658,7 +658,8 @@ theorem entry_info_parse : True := by
 directory of mode 0700 in the `TMPDIR` given, two calls giving two
 directories; a `TMPDIR` that does not exist is passed over for `/tmp`,
 as GCC passes it over (#378's third review); in one that cannot be
-written, none is made, and the build is refused. -/
+written, or looked up (its parent not searchable), none is made, and the
+build is refused. -/
 def scratchTemp : IO (List Bool) := do
   let d ← scratchDir "scratch"
   try
@@ -675,12 +676,19 @@ def scratchTemp : IO (List Bool) := do
     discard <| IO.Process.output { cmd := "chmod", args := #["0500", d ++ "/ro"] }
     let refused ← try discard <| mkTempDir (tmpdir := some (d ++ "/ro")); pure false catch _ => pure true
     discard <| IO.Process.output { cmd := "chmod", args := #["0700", d ++ "/ro"] }
-    return [ok, fellBack, refused && (← System.FilePath.readDir (d ++ "/ro")).isEmpty]
+    -- One below a parent that cannot be searched exists but cannot be
+    -- looked up: refused, not passed over (#378's fifth review).
+    IO.FS.createDirAll (d ++ "/hid/c")
+    discard <| IO.Process.output { cmd := "chmod", args := #["0000", d ++ "/hid"] }
+    let hidden ← try discard <| mkTempDir (tmpdir := some (d ++ "/hid/c")); pure false catch _ => pure true
+    discard <| IO.Process.output { cmd := "chmod", args := #["0700", d ++ "/hid"] }
+    return [ok, fellBack, refused && (← System.FilePath.readDir (d ++ "/ro")).isEmpty,
+      hidden && (← System.FilePath.readDir (d ++ "/hid/c")).isEmpty]
   finally
     IO.FS.removeDirAll d
 
 theorem scratch_temp : True := by
-  run_tac do expectEq (← scratchTemp) [true, true, true]
+  run_tac do expectEq (← scratchTemp) [true, true, true, true]
   trivial
 
 /-- PR #43's fourth and fifth reviews, in a scratch directory `d`, with

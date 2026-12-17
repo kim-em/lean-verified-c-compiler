@@ -278,7 +278,7 @@ mkdir -p "$out/fakepie"
 #     sets the compile default apart from the link's (#187's fourth and
 #     sixth reviews); FAKE_LOG, if set, logs each probe, and FAKE_ARGLOG
 #     each probe's arguments.
-printf '#!/bin/sh\nm=-fno-PIE; [ "$FAKE_PIE" = -pie ] && m=-fPIE; [ -n "$FAKE_LEVEL" ] && m=$FAKE_LEVEL\ncase "$*" in\n  *"-E -Xpreprocessor -dM -x c /dev/null") [ -n "$FAKE_LOG" ] && echo level >> "$FAKE_LOG"; [ -n "$FAKE_ARGLOG" ] && echo "$*" >> "$FAKE_ARGLOG"; exec %s "$@" $m ;;\nesac\ncase " $* " in\n  *" -c "*|*" -S "*|*" -E "*|*" -M "*|*" -MM "*|*" -fsyntax-only "*) exec %s $m "$@" ;;\nesac\nexec %s $m $FAKE_PIE "$@"\n' \
+printf '#!/bin/sh\n[ -n "$FAKE_ARGLOG" ] && echo "$*" >> "$FAKE_ARGLOG"\nm=-fno-PIE; [ "$FAKE_PIE" = -pie ] && m=-fPIE; [ -n "$FAKE_LEVEL" ] && m=$FAKE_LEVEL\ncase "$*" in\n  *"-E -Xpreprocessor -dM -x c /dev/null") [ -n "$FAKE_LOG" ] && echo level >> "$FAKE_LOG"; exec %s "$@" $m ;;\nesac\ncase " $* " in\n  *" -c "*|*" -S "*|*" -E "*|*" -M "*|*" -MM "*|*" -fsyntax-only "*) exec %s $m "$@" ;;\nesac\nexec %s $m $FAKE_PIE "$@"\n' \
   "$(command -v gcc)" "$(command -v gcc)" "$(command -v gcc)" > "$out/fakepie/gcc"
 chmod +x "$out/fakepie/gcc"
 printf '#if !defined __PIE__ || __PIE__ != 2 || __pic__ != 2\n#error not PIE\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pie.c"
@@ -551,6 +551,14 @@ if [ "$rc" -eq 1 ] && [ ! -e "$out/fakepie/pt/fail.o" ] \
    && [ "$rc2" -eq 0 ] && [ -s "$out/fakepie/pt/ok.o" ] && has 'the time report is not written' < "$out/fakepie/err2" && [ ! -e "$out/fakepie/none" ]; then
   pass "time report: written after a failed build (exit 1 kept); one that cannot be written is a diagnostic, the build's success kept"
 else fail "time report: exit $rc and $rc2: $(head -2 "$out/fakepie/err") $(head -2 "$out/fakepie/err2")"; fi
+#     A host gcc that cannot give its version fails -v, which still
+#     appends its time report (the banner is in the report's try).
+mkdir -p "$out/fakepie/nover"; rm -f "$out/fakepie/nv.json"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "no version here" >&2; exit 3; }\nexec %s "$@"\n' "$(command -v gcc)" > "$out/fakepie/nover/gcc"; chmod +x "$out/fakepie/nover/gcc"
+PATH="$out/fakepie/nover:$PATH" "$cc" -v -c "$out/fakepie/s.c" -o "$out/fakepie/nv.o" --time-report="$out/fakepie/nv.json" 2>"$out/fakepie/err"; rc=$?
+if [ "$rc" -eq 1 ] && [ "$(wc -l < "$out/fakepie/nv.json")" -eq 1 ] && python3 -I -c 'import json,sys; json.loads(open(sys.argv[1]).read())' "$out/fakepie/nv.json" 2>/dev/null; then
+  pass "time report: -v with a host gcc that cannot give its version fails (exit 1) and appends one record"
+else fail "time report: -v and a failing gcc --version: exit $rc: $(tail -2 "$out/fakepie/err")"; fi
 #     -fsyntax-only with a time report: a check that passes appends one
 #     record with its frontend pass; one that fails keeps exit 1 and
 #     appends one too.
@@ -609,17 +617,17 @@ else fail "code model: the compile-default probe: $(head -3 "$out/fakepie/err") 
 rm -f "$out/fakepie/args.log"
 if FAKE_ARGLOG="$out/fakepie/args.log" fp -no-pie "$cc" -c -I "$out/fakepie/incok" -include "$out/fakepie/incok/stdc-predef.h" \
      -DPROBE_SEES=1 -fuse-ld=bfd "$out/fakepie/s.c" -o "$out/fakepie/args.o" 2>"$out/fakepie/err" \
-   && [ "$(wc -l < "$out/fakepie/args.log")" -eq 1 ] \
-   && grep -qxF -- '-march=x86-64 -mtune=generic -Xpreprocessor -nostdinc -E -Xpreprocessor -dM -x c /dev/null' "$out/fakepie/args.log" \
-   && ! grep -q -- 'incok\|PROBE_SEES\|fuse-ld\|s\.c' "$out/fakepie/args.log"; then
+   && grep -- '-dM' "$out/fakepie/args.log" | grep -- '-march=x86-64' > "$out/fakepie/dumps.log" \
+   && [ "$(wc -l < "$out/fakepie/dumps.log")" -eq 1 ] \
+   && grep -qxF -- '-march=x86-64 -mtune=generic -Xpreprocessor -nostdinc -E -Xpreprocessor -dM -x c /dev/null' "$out/fakepie/dumps.log"; then
   pass "code model: the probe runs once, its arguments the baseline (-march=x86-64 -mtune=generic) and -nostdinc, none of the invocation's -I, -include, -D or -fuse-ld="
-else fail "code model: the probe's arguments: $(head -1 "$out/fakepie/args.log") $(head -2 "$out/fakepie/err")"; fi
+else fail "code model: the probe's arguments: $(cat "$out/fakepie/dumps.log" 2>&1) $(head -2 "$out/fakepie/err")"; fi
 #     The probe's arguments read no implicit header: a stdc-predef.h on
 #     CPATH that gcc's own dump shows is not in the probe's dump.
 mkdir -p "$out/fakepie/predefx" && printf '#define PROBE_READ_PREDEF 1\n' > "$out/fakepie/predefx/stdc-predef.h"
 # shellcheck disable=SC2046
 if CPATH="$out/fakepie/predefx" gcc -E -dM -x c /dev/null | has PROBE_READ_PREDEF \
-   && CPATH="$out/fakepie/predefx" gcc $(cat "$out/fakepie/args.log") > "$out/fakepie/pdump" && grep -q '__x86_64__' "$out/fakepie/pdump" \
+   && CPATH="$out/fakepie/predefx" gcc $(cat "$out/fakepie/dumps.log") > "$out/fakepie/pdump" && grep -q '__x86_64__' "$out/fakepie/pdump" \
    && ! has PROBE_READ_PREDEF < "$out/fakepie/pdump"; then
   pass "code model: the probe reads no stdc-predef.h from CPATH (gcc's own dump reads it)"
 else fail "code model: the probe and an implicit header on CPATH"; fi
@@ -898,11 +906,13 @@ printf 'INPUT(%s)\nOUTPUT(custom-app)\n' "$sl/b.o" > "$sl/outscr/out.ld"
 #     A gcc first on PATH lists the caller's tmp while the replay runs it:
 #     the replay's private directory is there.
 rm -rf "$sl/rel"; mkdir -p "$sl/rel/tmp" "$sl/rel/lsgcc"
-printf '#!/bin/sh\nls -A "%s" >> "%s"\nexec %s "$@"\n' "$sl/rel/tmp" "$sl/rel/lsgcc/log" "$(command -v gcc)" > "$sl/rel/lsgcc/gcc"; chmod +x "$sl/rel/lsgcc/gcc"
+#     A gcc run from the recorded directory (the replay's) logs the
+#     replay script's directories there: a lean-cc.* holding a gcc script.
+printf '#!/bin/sh\n[ "$(pwd -P)" = "%s" ] && ls -d "%s"/lean-cc.*/gcc >> "%s" 2>/dev/null\nexec %s "$@"\n' "$(cd "$sl/src" && pwd -P)" "$(cd "$sl/rel/tmp" && pwd -P)" "$sl/rel/lsgcc/log" "$(command -v gcc)" > "$sl/rel/lsgcc/gcc"; chmod +x "$sl/rel/lsgcc/gcc"
 if (cd "$sl/rel" && TMPDIR=tmp PATH="$sl/rel/lsgcc:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") \
-   && has '^lean-cc\.' < "$sl/rel/lsgcc/log" && : > "$sl/rel/lsgcc/log" \
+   && [ -s "$sl/rel/lsgcc/log" ] && : > "$sl/rel/lsgcc/log" \
    && (cd "$sl/rel" && TMPDIR=tmp PATH="$sl/rel/lsgcc:$PATH" "$cc" --check-image=app 2>>"$out/stage.err") \
-   && has '^lean-cc\.' < "$sl/rel/lsgcc/log" && [ -z "$(ls -A "$sl/rel/tmp")" ]; then
+   && [ -s "$sl/rel/lsgcc/log" ] && [ -z "$(ls -A "$sl/rel/tmp")" ]; then
   check_run "separate link: a relative TMPDIR: the link and --check-image replay the records, nothing left in it" "$sl/rel/app"
 else fail "separate link: a relative TMPDIR: $(head -3 "$out/stage.err"); $(ls -A "$sl/rel/tmp")"; fi
 #     One source compiled twice (one tag): refused, its anchors would be

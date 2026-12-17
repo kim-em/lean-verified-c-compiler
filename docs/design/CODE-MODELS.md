@@ -652,8 +652,8 @@ open:
    This host's gcc does not default to PIE, and a fixed PIE default
    broke plain `gcc -c` objects there. A hosted link is the kind gcc
    links by default (a PIE on a PIE-default host; the driver adds no
-   `-pie` or `-no-pie`, section 6), with `-Wl,-z,now -Wl,--emit-relocs`. The user's `-pie` or `-no-pie` selects the other
-   kind, and both kinds are checked. Freestanding links stay static and
+   `-pie` or `-no-pie`, section 6), with `-Wl,-z,now -Wl,--emit-relocs`. The user's `-pie` or `-no-pie` selects the kind
+   it names, and both kinds are checked. Freestanding links stay static and
    non-PIE (section 6).
 2. **The GOT is deferred to the PIC slice.** Our code makes no GOT
    accesses: calls go through the PLT, and an object's address comes

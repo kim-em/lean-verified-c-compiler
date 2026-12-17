@@ -425,12 +425,41 @@ def ldTable : List Spec :=
   ldLongFlags.flatMap (long · .flag) ++
   long "force-exe-suffix" .flag
 
+/-- Whether ld reads the one-dash word `w` (up to an `=`) as an
+abbreviation of a long option of its table that it takes with one dash
+(`-entr` of `-entry`), when it is no option of the table as spelled. -/
+def ldAbbreviates (w : String) : Bool :=
+  let base := (w.splitOn "=").head!
+  base.startsWith "-" && !base.startsWith "--" && base.length > 2 && !(ldTable.any (·.name == base)) &&
+    ldTable.any (fun s => !s.name.startsWith "--" && s.name.length > 2 && s.name.startsWith base)
+
+/-- The name under which a one-dash abbreviation of a long ld option is
+read (`ldAbbrevPrefix` and the word up to its `=`), which
+`ldAbbreviationRefusal` refuses for a link. -/
+def ldAbbrevPrefix : String := "abbrev:"
+
+/-- A one-dash abbreviation `w` (`ldAbbreviates`) read as ld reads it
+(`getopt_long_only`: `-entr` is `-entry`), not as the short option its
+first letter names (`-e ntr`): with its operand joined after `=`, or the
+next word when the options it abbreviates take one (#378's fifth review:
+so that the operand is never read as an option of its own). -/
+def ldAbbrevArg (w : String) (rest : List String) : Arg × Nat :=
+  let base := (w.splitOn "=").head!
+  let spec : Spec := { name := ldAbbrevPrefix ++ base, arity := .sep }
+  let takesOperand := ldTable.any fun s => !s.name.startsWith "--" && s.name.startsWith base &&
+    (s.arity != .flag && s.arity != .flagOrEq)
+  if w.contains '=' || !takesOperand then (.opt spec (w.splitOn "=").tail.head? [w], 1)
+  else match rest with
+    | v :: _ => (.opt spec (some v) [w, v], 2)
+    | [] => (.opt spec none [w], 1)
+
 /-- The special case of ld's `-G`: a size from the next word if that is a
 number (decimal or hexadecimal), else a request for a shared object;
 joined (`-G0x10`), the size must be a number. A shared request is
 `Except.error`. -/
 def ldPre (w : String) (rest : List String) : Option (Except String (Arg × Nat)) :=
   if ldAsksShared w then some (throw w)
+  else if ldAbbreviates w then some (pure (ldAbbrevArg w rest))
   else if w == "-G" then
     match rest with
     | v :: _ => if isLdSepNumber v then some (pure (.opt { name := "-G", arity := .sep } (some v) [w, v], 2))
@@ -446,14 +475,6 @@ measured with GCC 11: those starting `-flto`, `-fno-lto` or `-fuse-ld=`,
 and `-debug`). -/
 def collect2Drops (w : String) : Bool :=
   w.startsWith "-flto" || w.startsWith "-fno-lto" || w.startsWith "-fuse-ld=" || w == "-debug"
-
-/-- Whether ld reads the one-dash word `w` (up to an `=`) as an
-abbreviation of a long option of its table that it takes with one dash
-(`-entr` of `-entry`), when it is no option of the table as spelled. -/
-def ldAbbreviates (w : String) : Bool :=
-  let base := (w.splitOn "=").head!
-  base.startsWith "-" && !base.startsWith "--" && base.length > 2 && !(ldTable.any (·.name == base)) &&
-    ldTable.any (fun s => !s.name.startsWith "--" && s.name.length > 2 && s.name.startsWith base)
 
 /-- Read the words the linker sees from the link items (the user's
 forwarded words, in gcc's order, with the argument each came from): a
@@ -475,13 +496,6 @@ def parseLdForwarded (ws : List (String × String)) : Except String (List Arg) :
   match parseArgs (ldTable.filter (·.forward)) .refuse ldPre (ws.map (·.1)) with
   | .ok as => pure as
   | .error w =>
-    -- A word refused right after a one-dash abbreviation is that
-    -- option's operand to ld (`-Wl,-entr,-shared`: the entry `-shared`),
-    -- so the abbreviation is the reason given (#378's fourth review).
-    let prev := ((ws.map (·.1)).zip ((ws.map (·.1)).drop 1)).find? (·.2 == w) |>.map (·.1)
-    if let some p := prev then
-      if ldAbbreviates p then
-        throw (rejectMsg (srcOf p) s!"ld reads '{p}' as an abbreviation of a long option, which lean-cc does not follow; spell the option in full")
     if ldAsksShared w || w.startsWith "-G" then throw (rejectMsg (srcOf w) whyPic)
     else throw s!"lean-cc: unsupported linker option '{w}' in '{srcOf w}' (rejected because it may change semantics)"
 
@@ -495,11 +509,17 @@ table reads as a query; #378's first review: for every link, not only
 a rebuild; its second: only when a link runs, as GCC ignores the
 linker's words otherwise). -/
 def ldAbbreviationRefusal (ws : List (String × String)) : Except String Unit := do
-  let srcOf (w : String) := ((ws.find? (·.1 == w)).map (·.2)).getD w
+  -- Each argument's words are the next ones of `ws`, in order, so the
+  -- argument a word came from is the one at its position (#378's fifth
+  -- review), not the first with the same word.
+  let mut i := 0
   for a in ← parseLdForwarded ws do
-    if let .opt _ _ (w :: _) := a then
-      if ldAbbreviates w then
-        throw (rejectMsg (srcOf w) s!"ld reads '{w}' as an abbreviation of a long option, which lean-cc does not follow; spell the option in full")
+    let n := match a with | .opt _ _ ws' => ws'.length | .operand _ => 1
+    if let .opt s _ (w :: _) := a then
+      if s.name.startsWith ldAbbrevPrefix then
+        let src := (ws[i]?.map (·.2)).getD w
+        throw (rejectMsg src s!"ld reads '{w}' as an abbreviation of a long option, which lean-cc does not follow; spell the option in full")
+    i := i + n
 
 /-! ## The gcc driver -/
 

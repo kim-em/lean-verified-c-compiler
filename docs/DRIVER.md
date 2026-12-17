@@ -145,9 +145,11 @@ reads it as it does.
 GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (the suffix
 from the last `.` of its file name replaced; when that is the output
 itself, as in `-MD x.c -o .d`, the result is GCC's: a link keeps the
-executable, `-c` the object and `-S` the dependency file; a link that
-fails leaves an earlier file of that name as it was, as the driver does
-not write the dependency file there, `Driver.depNamesLinkOutput`), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
+executable, `-c` the object and `-S` the dependency file; the driver
+does not write the dependency file there, `Driver.depNamesLinkOutput`,
+so a staged link that fails leaves an earlier file of that name as it
+was, while an unstaged one, outside the check's scope, is ld's, which
+may remove it, as with gcc), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
 target is `OUT` (with `-c`, `-S` or linking), else `STEM.o`; with `-M` or
 `-MM`, which select dependency output whatever else is asked
 (`-MM -c -MD x.c -o all.d`), the target is `STEM.o`, as GCC's. When
@@ -461,7 +463,10 @@ say, at the same path), so no rejected image is ever at the output.
 
 *Staging* (PR #43's third review). The staging is a directory
 `.lean-cc-XXXXXX` made by `mktemp -d` in `TMPDIR`, or in `/tmp` if
-`TMPDIR` is unset, empty or no directory, as GCC passes it over (a
+`TMPDIR` is unset, empty, missing or no directory (the driver's own
+fallback, `/tmp` alone; GCC also passes over a missing `TMPDIR`, for
+`TMP` and others; a `TMPDIR` that cannot be looked up or written refuses
+the build) (a
 fresh, unpredictable name, owner-only: mode 0700 less what the umask
 removes, with a set-group-ID bit its parent passes on; the file `image`
 created exclusively in it before the link; `Driver.stagingPath`,

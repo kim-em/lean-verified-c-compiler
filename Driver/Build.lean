@@ -347,9 +347,10 @@ def normPath (p : String) : String :=
 /-- Whether the dependency file the driver names itself (no user `-MF`)
 is the link's own output (`-MD x.c -o app.d`, whose file is `app.d`):
 then it is not written there (`/dev/null`, or the private copy not
-published), as the link replaces it, so that a link or check that fails
-leaves an earlier output as it was (#378's third review). A link that
-succeeds ends as GCC's, with the executable. -/
+published), as the link replaces it, so that a staged link or check
+that fails leaves an earlier output as it was (#378's third review; an
+unstaged link's output is ld's, which may remove it on failure). A link
+that succeeds ends as GCC's, with the executable. -/
 def depNamesLinkOutput (o : Options) (i : Input) : Bool :=
   o.mode == .link && hasDepFile o && !userDepOpt o "-MF" &&
     o.output.any fun out => normPath (depFileDefault o i) == normPath out
@@ -695,16 +696,26 @@ def entryInfo (p : String) : IO (Option EntryInfo) := do
 
 /-- A fresh private directory (`mktemp -d`: owner-only, 0700 less what
 the umask removes, an unpredictable name `PREFIXXXXXXX`) in `TMPDIR` if
-it names a directory, else `/tmp` (as GCC passes over a `TMPDIR` that
-does not exist; #378's third review); `tmpdir` overrides `TMPDIR` (for
+it names a directory, else `/tmp` (the driver's own fallback; GCC too
+passes over a `TMPDIR` that does not exist, #378's third review); `tmpdir` overrides `TMPDIR` (for
 the tests). Only `mktemp`'s terminating newline is stripped from its
 output; the name returned is its real path. -/
 def freshTempDir (pre : String) (tmpdir : Option String := none) : IO (Except String String) := do
   let t ← match tmpdir with
     | some t => pure (some t)
     | none => IO.getEnv "TMPDIR"
+  -- `/tmp` for a `TMPDIR` unset, empty, missing or no directory; one
+  -- that cannot be looked up (a parent that cannot be searched) is kept,
+  -- and `mktemp` then refuses the build (#378's fifth review).
   let root ← match t with
-    | some t => pure (if !t.isEmpty && (← System.FilePath.isDir t) then t else "/tmp")
+    | some t =>
+      if t.isEmpty then pure "/tmp" else
+      try
+        let m ← System.FilePath.metadata t
+        pure (if m.type == .dir then t else "/tmp")
+      catch
+        | .noFileOrDirectory .. => pure "/tmp"
+        | _ => pure t
     | none => pure "/tmp"
   let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, pre ++ "XXXXXX"] }
   if r.exitCode != 0 then return .error s!"cannot create a private directory in {root}: {r.stderr.trimAscii}"

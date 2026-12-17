@@ -902,6 +902,12 @@ done
 refused_with "-Wl,-entr,--version (ld's -entry)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,--version -o f
 refused_with "-Wl,-entr,-r (ld's -entry)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,-r -o f
 refused_with "-Wl,-entr,-shared (the entry -shared, not a shared request)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,-shared -o f
+refused_with "-Wl,-entr=main (joined)" "'-Wl,-entr=main' is not supported: ld reads '-entr=main' as an abbreviation" -nostdlib f.s -Wl,-entr=main -o f
+# Read as ld reads it: after -entry, -entr is its operand, and the
+# -shared after it is the shared request.
+refused_with "-Wl,-entry,-entr,-shared (-shared a shared request)" "position-independent code for shared libraries" -nostdlib f.s -Wl,-entry,-entr,-shared -o f
+# The argument named is the one the abbreviation came from.
+refused_with "-Wl,-entry,-entr -Xlinker -entr -Xlinker m (names -Xlinker -entr)" "'-Xlinker -entr' is not supported: ld reads '-entr'" -nostdlib f.s -Wl,-entry,-entr -Xlinker -entr -Xlinker m -o f
 # At an operand position the word is the operand, not an abbreviation:
 # -Wl,-entry,-entr links, as with gcc.
 rm -rf "$work"; cp -a "$tmpl" "$work"
@@ -910,6 +916,7 @@ if (cd "$work" && gcc -nostdlib f.s -Wl,-entry,-entr -o g >/dev/null 2>&1) && (c
 else fail "-Wl,-entry,-entr: $(head -1 "$out/xl.err")"; fi
 # Without a link the linker's words are unused, as in gcc: not refused.
 same_as_gcc "-c with -Wl,-entr,x (no link) as gcc" -c f.s -Wl,-entr,x -o f.o
+same_as_gcc "-c with -Wl,-entr,-shared (no link; -shared the operand) as gcc" -c f.s -Wl,-entr,-shared -o f.o
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -nostdlib f.s -Wl,-entry,f -o f 2>"$out/xl.err") && [ -x "$work/f" ] \
   && pass "-Wl,-entry,f spelled in full links" || fail "-Wl,-entry,f: $(head -1 "$out/xl.err")"
@@ -954,10 +961,11 @@ done
 rm -rf "$work"; cp -a "$tmpl" "$work"
 if (cd "$work" && "$cc" -c -MD -MF t.d t.c -o nodir/t.o 2>"$out/ba.err"); then fail "-c -MD with a failing assembly: accepted"
 elif grep -q 'nodir/t.o' "$out/ba.err" && [ ! -e "$work/t.d" ]; then
-  echo seeded > "$work/t.d"
-  (cd "$work" && "$cc" -c -MD -MF t.d t.c -o nodir/t.o 2>/dev/null)
-  [ "$(cat "$work/t.d")" = seeded ] && pass "-c -MD with an assembly that fails publishes no .d, an earlier one kept" \
-    || fail "-c -MD with a failing assembly replaced t.d"
+  echo seeded > "$work/t.d"; cp "$work/t.d" "$out/t.d.seed"
+  if (cd "$work" && "$cc" -c -MD -MF t.d t.c -o nodir/t.o 2>"$out/ba.err"); then fail "-c -MD with a failing assembly, t.d seeded: accepted"
+  elif grep -q 'nodir/t.o' "$out/ba.err" && cmp -s "$work/t.d" "$out/t.d.seed"; then
+    pass "-c -MD with an assembly that fails publishes no .d, an earlier one kept"
+  else fail "-c -MD with a failing assembly, t.d seeded: $(head -1 "$out/ba.err"); $(head -1 "$work/t.d")"; fi
 else fail "-c -MD with a failing assembly: $(head -1 "$out/ba.err"); $(ls "$work" | tr '\n' ' ')"; fi
 rm -f "$tmpl/dd.c"
 rm -rf "$tmpl/vs"
