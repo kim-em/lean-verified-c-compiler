@@ -98,6 +98,7 @@ theorem styOf?_noFlt {T : Target} {c : CType} (h : C.isFltTy c = false) (fl : Bo
     cases c with
     | int k => cases k <;> rfl
     | float k => simp [C.isFltTy] at h
+    | complex k => simp [C.isFltTy] at h
     | _ => rfl
 
 /-- The lowered signature at `false` has no floating result. -/
@@ -120,6 +121,7 @@ theorem sigOf?_fltRet {T : Target} {f : FunType} {sig : Sig} (h : sigOf? T f = s
         intro hs
         cases c with
         | float k => simp [styOf?] at hs
+        | complex k => simp [styOf?] at hs
         | atomic b q w => simp [styOf?] at hs
         | _ => rfl
 
