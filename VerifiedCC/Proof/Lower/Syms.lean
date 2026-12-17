@@ -117,8 +117,8 @@ theorem lower_strings {p : Program} {U : Lc.Unit} (h : lower p = .ok U) : p.stri
 
 /-- Units that lower have no string literals, so their startup memories
 have no blocks of them (`C.Linked.strs`, `C.InitMem.strs`). -/
-theorem strs_nil_of_lower {T : Target} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) :
-    (⟨T, ps⟩ : C.Linked).strs = [] := by
+theorem strs_nil_of_lower {T : Target} {pf : Nat → C.Profile} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) :
+    (⟨T, ps, pf⟩ : C.Linked).strs = [] := by
   have hall : ∀ p ∈ ps, p.strings = #[] := by
     have hpw := forall₂_of_mapM h
     clear h
@@ -150,8 +150,8 @@ theorem flatMap_zipIdx_syms :
     rw [flatMap_zipIdx_syms hs (n + 1), lower_syms_unit h, unitRefs_syms]
 
 /-- **The linked lowered units have the C units' symbols, in order.** -/
-theorem lower_syms {T : Target} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) :
-    Lc.syms us = (⟨T, ps⟩ : C.Linked).syms := by
+theorem lower_syms {T : Target} {pf : Nat → C.Profile} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) :
+    Lc.syms us = (⟨T, ps, pf⟩ : C.Linked).syms := by
   unfold Lc.syms C.Linked.syms
   congr 1
   exact flatMap_zipIdx_syms (forall₂_of_mapM h) 0
@@ -161,11 +161,11 @@ theorem lower_syms {T : Target} {ps : List Program} {us : List Lc.Unit} (h : ps.
 /-- A reference the lowering makes to the global `s` of unit `u`, declared
 there with linkage `l`, resolves to the block the C semantics gives `s`
 (`C.Linked.resolve`). -/
-theorem resolve_refOf {T : Target} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us)
+theorem resolve_refOf {T : Target} {pf : Nat → C.Profile} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) {s : String} {l : Linkage} (hl : C.declLinkage P s = some l) :
-    Lc.resolve us u (Lower.refOf s l) = (⟨T, ps⟩ : C.Linked).resolve u s := by
+    Lc.resolve us u (Lower.refOf s l) = (⟨T, ps, pf⟩ : C.Linked).resolve u s := by
   unfold Lc.resolve C.Linked.resolve C.Linked.blockOf
-  simp only [hP, hl, Option.bind_some, symOfRef_refOf, lower_syms (T := T) h]
+  simp only [hP, hl, Option.bind_some, symOfRef_refOf, lower_syms (T := T) (pf := pf) h]
 
 /-! ### Functions -/
 
@@ -325,7 +325,7 @@ theorem pw_getElem? {α β : Type} {R : α → β → Prop} :
   | _ :: _, _ :: _, .cons _ hs, i + 1 => by simpa using pw_getElem? hs i
 
 /-- The linked C units of the sources (`C.openLTS`'s argument). -/
-abbrev srcL (ps : List Program) : C.Linked := ⟨Target.x86_64_linux, ps⟩
+abbrev srcL (ps : List Program) : C.Linked := ⟨Target.x86_64_linux, ps, fun _ => C.Profile.base⟩
 
 /-- **A function block designates the lowering of the definition it
 designates in the C semantics.** -/

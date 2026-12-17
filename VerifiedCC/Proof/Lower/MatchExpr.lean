@@ -413,7 +413,7 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | fltConv {ck e ty k n code v n₁ t st cf fe} :
       (ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast) →
       MRAt true k n code (some v) n₁ → styOf? X.T ty.ty true = some t → ty.ty ≠ .int .bool →
-      FltConvR v t n₁ st →
+      FltConvR v t n₁ st → ValOk e.ty (some v) ∧ FltOk e.ty (some v) →
       MRAt true (.op (.conv ck e cf fe) ty [k]) n (code ++ [st]) (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | fneg {ak e ty k n code f x n₁} : MRAt true k n code (some ⟨.flt f, x⟩) n₁ → C.arithFltOf X.T ak = some f →
       MRAt true (.op (.unary .neg ak e) ty [k]) n
@@ -747,7 +747,7 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
   | _, _, _, _, _, .memcpy _ ha => by
     obtain ⟨h₁, h₂, h₃⟩ := MArgsAt.bounds ha
     exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .some (h₃ _ (by simp))⟩
-  | _, _, _, _, _, .fltConv _ h _ _ hst => by
+  | _, _, _, _, _, .fltConv _ h _ _ hst _ => by
     obtain ⟨h₁, h₂, -⟩ := MRAt.bounds h
     cases hst <;>
       exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)),

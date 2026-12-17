@@ -131,9 +131,13 @@ values the frontend recorded in a unit (`sizeof`, the layouts) are
 given, whatever they record, and a unit agrees with `T` when the
 frontend elaborated it at the profile `T` (as the driver does), not
 merely under its name. The main theorems are about the x86-64
-instance, `Target.x86_64_linux` (docs/TRUST.md, *Target genericity*). -/
+instance, `Target.x86_64_linux` (docs/TRUST.md, *Target genericity*).
+Each unit is under the semantic profile its options select
+(`Opts.profile`, a `C.Profile`; a unit index past the list has none,
+and is given `C.Profile.base`). -/
 def srcOf (T : Target) (units : List (Opts × Ast.Program)) : C.Linked :=
-  { target := T, units := units.map (·.2) }
+  { target := T, units := units.map (·.2),
+    profile := fun u => (units[u]?.map (·.1.profile)).getD C.Profile.base }
 
 /-- The interface of the units with the environment, at the target: the
 foreign functions they call (with the signature of their prototyped
@@ -251,11 +255,205 @@ def ImageStart (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linke
   (srcOf T units).WF ∧ c.2 = [] ∧ ∃ m, C.InitMem (srcOf T units) m ∧ ImageMem T units L s₀ m ∧
     ((C.StartupOK (srcOf T units) m ∧ c.1 = .wait [] m) ∨ (¬ C.StartupOK (srcOf T units) m ∧ c.1 = .wrong))
 
+/-! ## What linking asks of the foreign components
+
+Theorem 1 says that the objects link (`TotalStatement`, its second
+conjunct) with any foreign components that define the symbols the units
+refer to and do not define, placed apart from them. The model's linker
+(`Link.link`) checks more than symbol resolution, so `ForeignFor` lists
+what each of its checks asks of foreign code, one field per check, and
+`Placed` what its layout checks ask of the placement. `ForeignFor` is
+stated in terms of the source units and the link model, never of the
+compiled objects, so that no compiler can make it unsatisfiable by its
+choice of labels. `Placed` reads the objects' sections (their number and
+sizes), so the statement does not say that a placement exists: objects
+too large for the address space would link at none (docs/TRUST.md,
+*Known weakness of the link conjunct*). The link is the model's symbol
+resolution by name: of a foreign definition of a symbol the units use it
+asks the name, the binding, a function's arity and the section of an
+object the units may modify, not a type compatible with the units'
+declarations (C17 6.2.7p2). No model input carries a foreign
+definition's C type: the refinement theorem's boundary (`Open.Iface`)
+models the ABI slots and object layout the units' own declarations
+give, not C17 compatibility with foreign definitions. -/
+
+/-- The names of external linkage the units define: a function with a
+body, or an object (a tentative definition included, C17 6.9.2p2). -/
+def definedNames (units : List (Opts × Ast.Program)) : List Label :=
+  ((srcOf Target.x86_64_linux units).syms.filter fun s =>
+    s.unit.isNone && (!((srcOf Target.x86_64_linux units).objDefs s).isEmpty || !((srcOf Target.x86_64_linux units).funDefs s).isEmpty)).map (·.name)
+
+/-- The functions of external linkage the units define (with a body):
+those a link of their objects exports (`Link.Linked.exported`). -/
+def definedFuns (units : List (Opts × Ast.Program)) : List Label :=
+  ((srcOf Target.x86_64_linux units).syms.filter fun s =>
+    s.unit.isNone && !((srcOf Target.x86_64_linux units).funDefs s).isEmpty).map (·.name)
+
+/-- **The symbols the units refer to and do not define**: every symbol
+of external linkage of the linked units (`C.Linked.syms`: defined, or
+declared and used by some unit, `C.usedSyms`, so an unused declaration
+from a header is none) that no unit defines. The foreign components must
+define them (`ForeignFor.defines`). The uses are those the frontend's
+elaborated program keeps (`C.usedSyms`): an operand that constant
+folding drops, as `b` in `1 ? &a : &b`, is none, though C17 6.9p5 still
+asks the program for a definition of it. Asking the foreign components
+for fewer definitions makes the conjunct stronger. -/
+def foreignSyms (units : List (Opts × Ast.Program)) : List Label :=
+  ((srcOf Target.x86_64_linux units).syms.filter fun s =>
+    s.unit.isNone && ((srcOf Target.x86_64_linux units).objDefs s).isEmpty && ((srcOf Target.x86_64_linux units).funDefs s).isEmpty).map (·.name)
+
+/-- The objects of external linkage that some unit declares with a type
+that is not `const` (`C.constObj`) and no unit defines: a unit may store
+to them (C17 6.7.3p7), so their foreign definitions must be writable
+(`ForeignFor.writable`). -/
+def writableNames (units : List (Opts × Ast.Program)) : List Label :=
+  ((srcOf Target.x86_64_linux units).syms.filter fun s =>
+    s.unit.isNone && ((srcOf Target.x86_64_linux units).objDefs s).isEmpty && ((srcOf Target.x86_64_linux units).funDefs s).isEmpty &&
+      ((srcOf Target.x86_64_linux units).objDecls s).any fun d => !C.constObj d.2.type).map (·.name)
+
+/-- **The compiler's label namespace**: the labels of the units' objects
+other than the names of their external symbols. They are those starting
+with `.Lv` (the local labels of functions: blocks, trampolines and ends),
+with `__vcc_text.Lv`, `__vcc_rodata.Lv`, `__vcc_data.Lv` or `__vcc_bss.Lv`
+(the sections' start labels), or with a unit's tag and a dot
+(`tag.name`, the labels of internal symbols, `Open.localLabel`). It is
+the compiler's own namespace, which the foreign components must avoid
+(`ForeignFor.labelsApart`). Every label in it holds a dot, which no C
+identifier does, so it is disjoint from the C identifiers of any unit,
+ours or foreign (C17 7.1.3 reserves `__vcc_…` to the implementation,
+but would not keep an implementation from giving such an identifier
+external linkage; the dot does). C17 constrains identifiers, not the
+labels of a foreign object.
+`.L` is only the GNU assembler's convention for local labels (`as -L`
+keeps them, and `.globl` can export one), and another compiler's local
+symbols may fall in the namespace (GCC names a block-scope
+`static int u1` the local symbol `u1.0`): the components must leave
+such labels out. The namespace leaves out the rest of `__vcc_`, so the
+driver's own startup code may define `__vcc_env_ret`
+(`Driver.defaultEnvRet`). -/
+def Reserved (units : List (Opts × Ast.Program)) (l : Label) : Prop :=
+  l.startsWith ".Lv" ∨ (∃ s ∈ ["text", "rodata", "data", "bss"], l.startsWith ("__vcc_" ++ s ++ ".Lv")) ∨
+    ∃ u ∈ units, l.startsWith (u.1.unitTag ++ ".")
+
+/-- The objects `objs` as link components, the `i`-th placed at
+`bases[i]` (`Object.component`), as `LinkedFrom` links them. -/
+def placedComps (objs : List Backend.X64.Object) (bases : List (List Nat)) : List Link.Component :=
+  (objs.zip bases).map fun (o, b) => o.component b
+
+/-- Two placed pieces, `p` before `q` in the link's order, are apart:
+the one the linker places first ends before the other starts, and is of
+the same section or an earlier one in the order `.text`, `.rodata`,
+`.data`, `.bss` (`SecKind.rank`). The linker sorts the pieces by base,
+stably (`Link.sortBy`), so at equal bases `p` comes first. -/
+def Apart (p q : Link.Piece) : Prop :=
+  (p.base ≤ q.base → p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank) ∧
+    (q.base < p.base → q.hi ≤ p.base ∧ q.kind.rank ≤ p.kind.rank)
+
+/-- **A placement of the objects** at `bases` beside the foreign
+components: one base per object and one per section of each, and every
+two pieces of the link (the objects' sections and the foreign
+components' pieces) apart, ending in the canonical lower half (at most
+`2 ^ 47`). It is the layout the model's linker checks
+(`Link.Linked.wfErrors`: `layout`, `tooHigh`); the static linker
+chooses one. -/
+def Placed (objs : List Backend.X64.Object) (bases : List (List Nat)) (foreign : List Link.Component) : Prop :=
+  bases.length = objs.length ∧
+    (∀ (i : Nat) (o : Backend.X64.Object) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
+      b.length = o.sections.length) ∧
+    (∀ p ∈ (placedComps objs bases ++ foreign).flatMap (·.pieces), p.hi ≤ 2 ^ 47) ∧
+    ((placedComps objs bases ++ foreign).flatMap (·.pieces)).Pairwise Apart
+
+/-- **The foreign labels that survive resolution**: the labels of the
+foreign components that their own resolution keeps (`Link.erase` among
+`foreign` alone) and that are no name the units define. The link keeps
+exactly these of the foreign labels: the units' definitions are strong,
+so a name the units do not define resolves among the foreign components
+as it does among them alone, and a foreign label that is a name the
+units define is that of a preempted definition (`ForeignFor.definedLabels`). -/
+def keptLabels (units : List (Opts × Ast.Program)) (foreign : List Link.Component) : List Label :=
+  foreign.zipIdx.flatMap fun (c, j) => c.pieces.flatMap fun p =>
+    (Link.erase foreign j p c).labels.filter (· ∉ definedNames units)
+
+/-- **Foreign components fit for the units** (with `envRet` the label the
+link model requires in foreign code, `Link.link`): what each check of
+the model's linker asks of foreign code, a field per check. Where the
+check reads the link after resolution, so does the field: it reads the
+foreign components' own resolution (`Link.winner`, `Link.erase` and
+`keptLabels` on `foreign` alone), which the link's agrees with on every
+name the units do not define. -/
+structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.Component) (envRet : Label) :
+    Prop where
+  /-- They are foreign components (the link model's flag). -/
+  isForeign : ∀ c ∈ foreign, c.foreign = true
+  /-- `undefinedRef`: every symbol the units refer to and do not define
+  has a definition, strong or weak, in a foreign component. -/
+  defines : ∀ n ∈ foreignSyms units, ∃ c ∈ foreign, ∃ d ∈ c.defs, d.name = n
+  /-- `multiplyDefined`: at most one strong definition of each name among
+  the foreign components. -/
+  oneStrong : ∀ n, ((foreign.flatMap (·.defs)).filter fun d => d.name == n && !d.weak).length ≤ 1
+  /-- `multiplyDefined`: a foreign definition of a name the units define
+  is weak (the units' definitions are strong, and preempt it). -/
+  weakOfDefined : ∀ c ∈ foreign, ∀ d ∈ c.defs, d.name ∈ definedNames units → d.weak = true
+  /-- `defNotLabel`: every foreign definition names a label of its
+  component. -/
+  defLabels : ∀ c ∈ foreign, ∀ d ∈ c.defs, d.name ∈ c.labels
+  /-- `duplicateLabel`: the foreign labels that survive resolution are
+  distinct. -/
+  labelsNodup : (keptLabels units foreign).Nodup
+  /-- `duplicateLabel`: no foreign label that survives resolution is in
+  the compiler's namespace (`Reserved`). -/
+  labelsApart : ∀ l ∈ keptLabels units foreign, ¬ Reserved units l
+  /-- `duplicateLabel`: a foreign label that is a name the units define
+  is the label of a definition of its component (weak, `weakOfDefined`),
+  which the units' definition preempts, so the link erases the label
+  (`Link.erase`). -/
+  definedLabels : ∀ c ∈ foreign, ∀ l ∈ c.labels, l ∈ definedNames units → ∃ d ∈ c.defs, d.name = l
+  /-- `envRet`: the environment's return label is no name the units
+  define, and a label that survives resolution of a `.text` piece of a
+  foreign component. -/
+  envRetLabel : envRet ∉ definedNames units ∧ ∃ (j : Nat) (c : Link.Component), foreign[j]? = some c ∧
+    ∃ p ∈ c.pieces, p.kind = .text ∧ envRet ∈ (Link.erase foreign j p c).labels
+  /-- `arity` (`Link.Linked.wfErrors`): a foreign function that wins
+  resolution of a name the units do not define (an external of the link)
+  takes at most six integer arguments. A check of the link model's own;
+  it goes when the boundary compares calls through `AbiMatch` (decision
+  50, abi-match PR C), and this field with it. -/
+  arity : ∀ n (j : Nat) (d : Link.SymDef), n ∉ definedNames units → Link.winner foreign n = some (j, d) →
+    d.func = true → ∀ k, d.arity = some k → k ≤ 6
+  /-- `noArity`: a foreign function that wins resolution of a symbol the
+  units refer to and do not define gives its arity. A check of the link
+  model's own; it goes with `arity` in abi-match PR C (decision 50). -/
+  hasArity : ∀ n ∈ foreignSyms units, ∀ (j : Nat) (d : Link.SymDef), Link.winner foreign n = some (j, d) →
+    d.func = true → d.arity.isSome
+  /-- `notOpaque` (and so `content` and `modifier`): every foreign piece
+  holds labels (of size zero, as `Link.opaquePiece` makes them) and opaque
+  bytes only (`Link.blank`). Stricter than the check, which takes labels
+  of any size: a restriction of the representation (`Link.opaquePiece`
+  makes labels of size zero) that the proof relies on. -/
+  opaqueDirs : ∀ c ∈ foreign, ∀ p ∈ c.pieces, ∀ d ∈ p.dirs,
+    (∃ l, d = ⟨.label l, 0⟩) ∨ d.directive = .byteArray ByteArray.empty
+  /-- `readOnlyObject`: a foreign label that survives resolution and
+  names an object the units may modify (`writableNames`) is in a `.data`
+  or `.bss` piece. Stricter than the check, which asks only that the
+  object's extent not overlap the `.rodata` hull (and which a link with
+  no `.rodata` skips). -/
+  writable : ∀ (j : Nat) (c : Link.Component), foreign[j]? = some c → ∀ p ∈ c.pieces,
+    ∀ l ∈ (Link.erase foreign j p c).labels, l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss
+
 /-- **Theorem 1 (totality), its statement.** For a unit tag the asm
 library accepts (`Opts.TagOk`), every unit that satisfies the
 totality premises `Accepted` compiles to the asm library's checked
-program (`X64.Object`, whose `checked` field is the checker's acceptance).
-The statement takes the premise as a parameter: `TotalIntakeStatement`
+program (`X64.Object`, whose `checked` field is the checker's acceptance);
+and units that satisfy them, with distinct tags the asm library accepts,
+that link as C units (`C.Linked.WF`), compile to objects that link
+(`Link.link`) with any foreign components fit for them (`ForeignFor`:
+among others, defining the symbols the units refer to and do not
+define, `foreignSyms`), at any placement apart from them (`Placed`),
+and the link exports exactly the functions the units define
+(`definedFuns`); and the objects define, strongly and with its kind,
+every name the units define, so it wins resolution in every link of
+them, and no other name (so a symbol the units leave to foreign code
+resolves to foreign code). The statement takes the premise as a parameter: `TotalIntakeStatement`
 instantiates it with the intake, and `TotalWTStatement` with the pinned
 frontend's `WellTyped` judgement and the named source predicates
 (PLAN.md, *Totality*); both instances are proved (`Main.compile_total`,
@@ -265,7 +463,17 @@ errors, so totality against `WellTyped` owes them: `WellTyped` with
 `InSlice` implies `Typed` and `Scoped` (`Proof.WellTyped.typed_of`,
 `Proof.WellTyped.scoped_of_wt`; `Main.total_of_passes`). -/
 def TotalStatement (compile : Compiler) (Accepted : Ast.Program → Prop) : Prop :=
-  ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compile o p = .ok obj
+  (∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compile o p = .ok obj) ∧
+  ∀ units : List (Opts × Ast.Program), (∀ u ∈ units, u.1.TagOk ∧ Accepted u.2) →
+    (units.map (·.1.unitTag)).Nodup → (srcOf Target.x86_64_linux units).WF →
+    ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧
+      (∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
+        (d.func = true ↔ n ∈ definedFuns units)) ∧
+      (∀ o ∈ objs, ∀ d ∈ o.defs, d.name ∈ definedNames units) ∧
+      ∀ (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label),
+        Placed objs bases foreign → ForeignFor units foreign envRet →
+        ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L ∧
+          ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units
 
 /-- **Theorem 1 (totality) for the intake, its statement.** Every unit
 that passes the intake check (`Intake`: the first slice, `Typed` and
@@ -273,7 +481,9 @@ that passes the intake check (`Intake`: the first slice, `Typed` and
 most six parameters per function type; objects and initialisers below
 `2 ^ 62` bytes; every global's alignment a positive power of two) and `Names` (every symbol an ASCII identifier, not
 reserved, C17 7.1.3; distinct symbols), compiles, for every unit tag
-the asm library accepts, to the asm library's checked program. -/
+the asm library accepts, to the asm library's checked program; and the
+objects of such units, with distinct tags, that link as C units, link
+with any foreign components fit for them (`TotalStatement`). -/
 def TotalIntakeStatement (compile : Compiler) : Prop :=
   TotalStatement compile (fun p => Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p)
 
@@ -284,7 +494,8 @@ Linux (`CFrontend.Check.WellTyped`, which `checkWellTyped` decides) and
 the named source predicates, the first slice (`Slice.InSlice`), its
 implementation limits (`Bounds`) and its names (`Names`), compiles,
 for every unit tag the asm library accepts, to the asm library's
-checked program. Proved as `Main.compile_total_wt`: it follows from
+checked program, and the objects of such linked units link
+(`TotalStatement`). Proved as `Main.compile_total_wt`: it follows from
 `TotalIntakeStatement` with `WellTyped ∧ InSlice → Typed ∧ Scoped`
 (`Proof.WellTyped.typed_of`, `Proof.WellTyped.scoped_of_wt`),
 docs/TRUST.md, *Totality against the frontend's `WellTyped`*. The

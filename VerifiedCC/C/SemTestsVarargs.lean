@@ -31,7 +31,7 @@ open CFrontend CFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 
-def L : Linked := { target := T, units := [] }
+def L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [] }
 
 def intTy : QualType := .mk (.int .int) {} none
 def uintTy : QualType := .mk (.int .uint) {} none
@@ -430,7 +430,7 @@ def unitEn (es : Array EnumInfo) : Program :=
   { target := "x86_64-linux", composites := #[], enums := es, strings := #[], globals := #[], functions := #[] }
 
 /-- `enum E` is entry 0 of unit 0's table and entry 1 of unit 1's. -/
-def LE : Linked := { target := T, units := [unitEn #[enumE], unitEn #[enumD, enumE]] }
+def LE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitEn #[enumE], unitEn #[enumD, enumE]] }
 
 def ptrTo (t : CType) : CType := .pointer (.mk t {} none)
 
@@ -455,7 +455,7 @@ def compS (t : CType) : Composite :=
     size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
 def LS : Linked :=
-  { target := T, units := [{ unitEn #[enumE] with composites := #[compS (.enum 0)] },
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitEn #[enumE] with composites := #[compS (.enum 0)] },
     { unitEn #[] with composites := #[compS (.int .uint)] }, { unitEn #[] with composites := #[compS (.int .int)] }] }
 
 /-- The relation of entry 0 of two units' tables. -/
@@ -496,7 +496,7 @@ def compA (al : Nat) : Composite :=
       { name := some "y", type := .mk (.int .long) {} none, offset := 8 }],
     size := 16, align := 8, complete := true, hasFlexibleArray := false, packed := false }
 
-def LA : Linked := { target := T, units := [{ unitEn #[] with composites := #[compA 8] }, { unitEn #[] with composites := #[compA 0] }] }
+def LA : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitEn #[] with composites := #[compA 8] }, { unitEn #[] with composites := #[compA 0] }] }
 
 /-- **And a member of an aligned typedef's type:** `struct A *` read in
 the unit whose `struct A` spells the member `int`: the alignment is no
@@ -521,7 +521,7 @@ def compF (flex : Bool) : Composite :=
     size := 16, align := 8, complete := true, hasFlexibleArray := flex, packed := false }
 
 def LF : Linked :=
-  { target := T, units := [{ unitEn #[] with composites := #[compF true] }, { unitEn #[] with composites := #[compF false] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitEn #[] with composites := #[compF true] }, { unitEn #[] with composites := #[compF false] }] }
 
 /-- **And a structure with a flexible array member:** `struct F *` from
 the unit whose `struct F` ends in `char data[]`, read in the one whose
@@ -541,7 +541,7 @@ def compFU : Composite :=
       { name := some "data", type := .mk (.array (.mk (.int .uchar) {} none) (.fixed 1)) {} none, offset := 9 }) }
 
 def LFU : Linked :=
-  { target := T, units := [{ unitEn #[] with composites := #[compF true] }, { unitEn #[] with composites := #[compFU] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitEn #[] with composites := #[compF true] }, { unitEn #[] with composites := #[compFU] }] }
 
 /-- **But the element types still have to be compatible:** `struct F *`
 from the unit whose `struct F` ends in `char data[]`, read in one whose
@@ -573,7 +573,7 @@ def unionU (swap : Bool) : Composite :=
     complete := true, hasFlexibleArray := false, packed := false }
 
 def LU : Linked :=
-  { target := T, units := [{ unitEn #[] with composites := #[unionU false] }, { unitEn #[] with composites := #[unionU true] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitEn #[] with composites := #[unionU false] }, { unitEn #[] with composites := #[unionU true] }] }
 
 /-- **Pointers naming a union:** `union U *` from one unit read as
 `union U *` in the other, which declares the members in the other order:
@@ -608,7 +608,7 @@ def unionUC : Composite :=
       { name := some "c", type := longTy, offset := 0 }] }
 
 def LUC : Linked :=
-  { target := T, units := [{ unitEn #[] with composites := #[unionU false] }, { unitEn #[] with composites := #[unionUC] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitEn #[] with composites := #[unionU false] }, { unitEn #[] with composites := #[unionUC] }] }
 
 /-- **Pointers to incompatible unions are not read**: `union U *` read
 as a `union U *` whose second member has another name is undefined (C17
@@ -864,6 +864,7 @@ frontend rejects it). -/
 theorem va_start_nonvariadic_no_step (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, actNo⟩ (startR ap) mVa r' m' := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vaStart hv => cases hv
 
 /-- `ap` in `M`, holding `gp_offset` `gp` and `overflow_arg_area` at `o`. -/
@@ -1139,6 +1140,7 @@ theorem va_arg_reads_slot {M : Mem} {t : QualType} {r' : RExpr} {m' : Mem} (gp o
         (vaGpEnd < gp + 8 * w ∧ M.Load c 8 (.blk 2 (if w = 2 then roundUp16 o else o)) bq oq m₂ v)) ∧
       m₂.vaSlots bq oq = some (u, t', gp, 2, o) ∧ VaArgOK L u t' 0 t.ty v := by
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vaArgReg hw hc hg hle hpa hl hs =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := hget hg
     cases hpa
@@ -1310,6 +1312,7 @@ is undefined: no step. -/
 theorem va_arg_without_start_no_step (t : QualType) (r' : RExpr) (m' : Mem) : ¬ Red X (argR t ap) mVa r' m' := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | vaArgReg _ _ hg => exact get_undef (by decide) hg
   | vaArgOvf _ _ hg => exact get_undef (by decide) hg
 
@@ -1335,6 +1338,7 @@ theorem va_end_null_no_step (t : QualType) (r' : RExpr) (m' : Mem) :
       exact ⟨field_frags hf₂, field_frags hf₃⟩
   refine ⟨fun h => ?_, fun h => ?_⟩
   · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | vaEnd hR _ _ hl =>
       cases hR
       rcases hl with hl | ⟨_, _, _, _, hg, hs⟩
@@ -1342,6 +1346,7 @@ theorem va_end_null_no_step (t : QualType) (r' : RExpr) (m' : Mem) :
       · obtain ⟨rfl, rfl⟩ := hn hg
         exact hs.elim (· 0 rfl) (· 0 rfl)
   · cases h with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | vaArgReg _ _ hg _ hpa => rw [(hn hg).2] at hpa; cases hpa
     | vaArgOvf _ _ hg _ hc =>
       obtain ⟨rfl, -⟩ := hn hg
@@ -1469,9 +1474,11 @@ theorem va_arg_after_end_no_step {m₁ : Mem} (h : Red X (endR ap) ((apAt 8 0).s
     cases hR
     refine ⟨fun h => ?_, fun h => ?_⟩
     · cases h with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | vaArgReg _ _ hg => exact get_undef (by decide) hg
       | vaArgOvf _ _ hg => exact get_undef (by decide) hg
     · cases h with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | vaEnd hR _ _ hl =>
         cases hR
         rcases hl with hl | ⟨_, _, _, _, hg, -⟩
@@ -1651,7 +1658,7 @@ def unitV : Program where
   strings := #[]
   globals := #[]
   functions := #[fdV]
-def LV : Linked := { target := T, units := [unitV] }
+def LV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitV] }
 
 def exI (n : ExprNode) : Ast.Expr := .mk n intTy .rvalue default
 def callF (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.intConst 1), a] fV
@@ -1753,9 +1760,10 @@ domain** (`VaCallOut`, as `FltCallOut`). -/
 theorem callUB_notVa (L : Linked) (E : EnvSpec) (log : List Event) {e fn args fty ty kids r' e' c k a stk m}
     (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hv : ¬ VaCallOut L a.unit m args fty kids) (hg : CallUBGuard L E log a.unit m args fty kids)
-    (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s) :
+    (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
+    (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong :=
-  .callUB hp ho hv hg hk hc
+  .callUB hp ho hv hg hk hc (by simp [hrw])
 
 /-- `f(1, 2.0)`: a `double` argument. -/
 def dblTy : QualType := .mk (.float .double) {} none
@@ -1774,7 +1782,7 @@ theorem call_va_double_out :
 /-- `struct S f(int n, ...)`, in a unit whose table has `struct S`. -/
 def fS : FunType := .mk (.mk (.composite 0) {} none) [intTy] true true
 def fdS : FunctionDecl := { fdV with type := fS }
-def LVS : Linked := { target := T, units := [{ unitV with composites := #[compS (.enum 0)], functions := #[fdS] }] }
+def LVS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV with composites := #[compS (.enum 0)], functions := #[fdS] }] }
 
 theorem compat_fS : LVS.CompatTy 0 0 (.function fS) (.function fS) :=
   ⟨fun a b => a == 0 && b == 0, fun a b h => ⟨compS (.enum 0), compS (.enum 0), by
@@ -1876,7 +1884,7 @@ theorem va_out_of_slice_aapcs64 (t : QualType) :
   refine ⟨?_, ?_⟩ <;> simp [NodeInSlice, Target.aarch64_linux, -vaWords]
 
 /-- `LV` (`int f(int n, ...)`) on AArch64. -/
-def LVA : Linked := { target := Target.aarch64_linux, units := [unitV] }
+def LVA : Linked := { target := Target.aarch64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitV] }
 
 theorem bind_nA : ∃ a' m' bs, BindParams LVA (Act.start 0 fdV bodyV) mF bodyV.params.toList [.int 1] a' m' bs := by
   have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 (localKind intTy)).1.blocks b = none := by

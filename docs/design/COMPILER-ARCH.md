@@ -506,9 +506,11 @@ the target of its simulation).
   signature's types (`Instr.sigOk`), branch edge arguments that are
   temporaries (`Mx.br` computes both edges' arguments first), parameter
   slots as large as their types. The selected entry block zeroes the
-  registers of the function's temporaries (the flat semantics starts
-  every temporary at zero, `Mx` registers hold anything) before storing
-  the arguments; the relation covers only the function's temporaries.
+  registers of the temporaries live at the entry (the flat semantics
+  starts every temporary at zero, `Mx` registers hold anything) before
+  storing the arguments; the relation covers only the function's
+  temporaries, and holds of a flat state that agrees with the
+  semantics' on the live ones (SSA.md 5.4, *As implemented*).
 * **Totality.** `Select.ok` *(to prove)*: `Cfg.Ok g → Mx.Ok (select g)`.
 
 ### 3.5 Assignment and emission (lane E): `emit : Opts → Mx.Unit → (Mx.Func → Assignment) → Except CompileError Obj`
@@ -591,11 +593,13 @@ asm library's decoder on our code. `check_initMem` and the code checks
 discharge the parts of `LinkLoaded` that are about the image's bytes;
 what remains (the loader maps the sections as `RawImage.dataByte` says,
 the stack and guard) is in `docs/TRUST.md`. A link with the host C
-library is linked non-PIE with eager binding (`-no-pie -Wl,-z,now
--Wl,--emit-relocs`, `Driver.hostLinkArgs` = `CheckImage.dynLinkFlags`)
+library is linked with eager binding, a PIE or not as gcc links by
+default or the user asks (`-Wl,-z,now -Wl,--emit-relocs` and no `-pie`
+or `-no-pie` of the driver's, `Driver.hostLinkArgs`,
+`CheckImage.dynLinkFlags`; docs/design/CODE-MODELS.md)
 and checked by the dynamic reader (lane D; the dynamic loader's
-assumptions are in `docs/TRUST.md`). Only the user's `-pie`, `-static`
-or `-z lazy` puts a link outside the check: the driver notes on standard
+assumptions are in `docs/TRUST.md`). Only the user's `-static` or
+`-z lazy` puts a link outside the check: the driver notes on standard
 error that the check was not run, or refuses the link under
 `-fvcc-require-image-check` (a temporary deviation from PLAN.md,
 *Testing* item 6, recorded in `docs/TRUST.md`). The placeholder backend
@@ -668,17 +672,32 @@ def ArityAgrees (S : C.Linked) (c : Link.Component) : Prop :=
   ∀ d ∈ c.defs, d.func = true → ∀ n, S.declArity d.name = some n → d.arity = some n
 ```
 
-**Theorem 1 (totality).**
+**Theorem 1 (totality).** `TotalStatement` (`VerifiedCCSpec/Correctness.lean`),
+in outline, with `units : List (Opts × Ast.Program)` (tagged units) and
+`Main.srcOf T units` the C program of their sources at the C-level
+target `T` (not the `srcOf` of plain programs above):
 
 ```lean
-theorem compile_total (o : Opts) (p : Ast.Program) (h : Accepted p) :
-    ∃ obj, compileUnit o p = .ok obj
+(∀ o p, o.TagOk → Accepted p → ∃ obj, compile o p = .ok obj) ∧
+∀ units, (∀ u ∈ units, u.1.TagOk ∧ Accepted u.2) → (units.map (·.1.unitTag)).Nodup →
+  (Main.srcOf Target.x86_64_linux units).WF → ∃ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs ∧
+    (∀ n ∈ definedNames units, ∃ o ∈ objs, ∃ d ∈ o.defs, d.name = n ∧ d.weak = false ∧
+      (d.func = true ↔ n ∈ definedFuns units)) ∧
+    (∀ o ∈ objs, ∀ d ∈ o.defs, d.name ∈ definedNames units) ∧
+    ∀ bases foreign envRet, Placed objs bases foreign → ForeignFor units foreign envRet →
+      ∃ L, Link.link (placedComps objs bases ++ foreign) envRet = .ok L ∧
+        ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units
 ```
+
+The second conjunct, *the objects link*, is described below with its
+premises (`ForeignFor`: what each check of `Link.link` asks of foreign
+code; `Placed`: the layout).
 
 The artifact is `Obj`, which carries `obj.asm.check.isEmpty = true`: the
 asm library's checker accepts it, so the assembler does not reject it.
 The other toolchain failures are at their own boundaries (PLAN.md):
-driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`),
+driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`,
+which the second conjunct excludes under `ForeignFor.defines`),
 final placement (relocation ranges, checked by `LinkCheck`), host
 limits.
 
@@ -1247,6 +1266,20 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     initialiser's `flat` item; a bodyless function with no linkage; a
     bodyless static whose `definition` field claims one) were closed in
     the trusted `Bounds` and `Slice`.
+  - **The objects link** (decision 53, item 2): `TotalStatement`'s
+    second conjunct, for linked units (`C.Linked.WF`) with distinct
+    tags, says their objects link (`Link.link`) with any foreign
+    components fit for them (`ForeignFor`, one field per check of
+    `Link.link` on foreign code) at any placement apart from them
+    (`Placed`), and that the link exports exactly the functions the
+    units define (`definedFuns`). `Main/LinkOk.lean` (`link_ok`) is the combinatorics of
+    `Link.link`'s checks given what our components satisfy (`OursOk`);
+    `Main/Links.lean` proves `OursOk` of the compiled objects
+    (`Setting.oursOk`: labels from `uLabels`, distinct across units by
+    the tags, `encTag_inj`, and `C.Linked.WF.oneDef`; references from
+    `emitFunc_ok` and the initialisers' `WF.initOK`; writable objects
+    by `sameObjType`, `constObj_of_decls`) and the conjunct from the
+    first (`total_of_compiles`).
 * The lanes' semantics and lemmas (m3-laneA-correct, m3-laneA-progress,
   m3-laneC2) are against the C semantics before PR 10's third review:
   the open state without the trace, contracts without the log. They do
@@ -1256,15 +1289,19 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   `Bounds`, `Scoped`, `Lc.Ok`) verbatim. Each lane's lemma is to be
   restated with the trace (for example `Main.ProgressUnits`, the shape
   of `C.progress_units` from `(.wait [] m₀, [])`).
-* **Entry zeroing of temporaries** (lane D). `Cfg.flatLTS` starts every
-  temporary of an activation at zero (`FTemps.zero`), so the selected
-  entry block zeroes the registers of all the function's temporaries,
-  which costs code size and time on every call. A later pass should make
-  the temporaries of `Cfg.lts` and `Cfg.flatLTS` start unconstrained
-  (any value, or indeterminate on the block side), which the lowering
-  justifies because it always writes a temporary before it reads it; then
-  `Select` can drop the entry zeroing and `Select.correct` relates only
-  temporaries written so far.
+* **Entry zeroing of temporaries** (lane D; closed by SSA.md 10, PR 6b).
+  `Cfg.flatLTS` starts every temporary of an activation at zero
+  (`FTemps.zero`), and still does. The selected entry block zeroes the
+  registers of only the temporaries live at the start of the entry block
+  (`Select.entryTemps`, the least solution of `Cfg` liveness,
+  `Live.solve_least`), and `Select.correct` relates the registers to a
+  flat state that agrees with the semantics' on the live temporaries
+  (`Proof/Select/Live.lean`; SSA.md 5.4, *As implemented*). A function
+  in which, on every path of its control-flow graph, each temporary is
+  written before it is read zeroes nothing. The paths are the graph's,
+  not the executions': liveness does not evaluate branch conditions, so
+  a temporary read only in the arm of a constant branch that is never
+  taken is still zeroed.
 * **Writable bytes and the environment's own objects** (lane D3). A
   program store in `Cfg.flatLTS` and `Mx.lts` writes only `writableB`
   bytes: the stack, the units' objects that are not read-only (also the

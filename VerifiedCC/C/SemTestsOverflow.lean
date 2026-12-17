@@ -143,6 +143,7 @@ theorem ovf_operands_conflict_ub (m m' : Mem) (r : RExpr) :
       .val (.ptr (.blk 0 4)) []]) m r m' := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | overflow _ _ _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
 
@@ -154,6 +155,7 @@ theorem ovf_dest_conflict_ub (m m' : Mem) (r : RExpr) :
       .val (.ptr (.blk 1 0)) [⟨false, 0, 0, 4, false, false, false⟩]]) m r m' := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | overflow _ _ _ hnc _ =>
     exact hnc 0 2 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
 
@@ -164,6 +166,7 @@ theorem ovf_null_ub (m : Mem) :
   refine ⟨⟨by simp [RExpr.done], (ovf_inSlice .add).1⟩, ?_⟩
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | overflow _ _ _ _ hs =>
     cases hs with
     | mk hr _ _ _ => cases hr
@@ -176,6 +179,7 @@ def roObj : Mem := mem1 (blk0 8 4 (.object false) .unit none false)
 theorem ovf_readonly_ub : ¬ ∃ r m', Red ctxA (ovfR .add 1 2 (.blk 0 0)) roObj r m' := by
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | overflow _ _ _ _ hs =>
     cases hs with
     | mk hr hb hw _ =>

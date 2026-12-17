@@ -118,7 +118,10 @@ theorem objPos_vaListGet {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {ov
 
 /-- **The redex steps** keep live objects of positive size. -/
 theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : ObjPos m) : ObjPos m' := by
-  cases h with
+  induction h with
+  | defer _ _ _ _ _ _ hb₂ _ ih => exact objPos_setBytes (ih hp) hb₂ _ _
+  | pendFire hb _ => exact objPos_setBytes hp hb _ _
+  | compoundHeld _ _ _ hb _ ih => exact ih (objPos_setBytes hp hb _ _)
   | load _ _ hl => exact objPos_load hl hp
   | conv hc => exact objPos_conv hc hp
   | convEnumFlt _ _ hc => exact objPos_conv hc hp
@@ -168,7 +171,7 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | memberVal _ _ _ _ hd => exact objPos_decode hd hp
   | _ => exact hp
 
-theorem objPos_toAbiList {T : Target} {cs} {m m' : Mem} {vs as} (h : ToAbiList T cs m vs m' as) (hp : ObjPos m) : ObjPos m' := by
+theorem objPos_toAbiList {T : Target} {cs es} {m m' : Mem} {vs as} (h : ToAbiList T cs es m vs m' as) (hp : ObjPos m) : ObjPos m' := by
   induction h with
   | nil => exact hp
   | cons h _ ih => exact ih (objPos_toAbi h hp)

@@ -24,7 +24,7 @@ open CFrontend CFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 
-def L : Linked := { target := T, units := [] }
+def L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [] }
 
 def intTy : QualType := .mk (.int .int) {} none
 def vintTy : QualType := .mk (.int .int) { volatile := true } none
@@ -124,8 +124,10 @@ theorem vol_read_only_stored (ev : Event) (v : Val) (fp : Footprint) (m' : Mem)
 asks a non-volatile lvalue) has a step for it, so it cannot happen
 without its event. -/
 theorem vol_read_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a⟩ vload (mem) r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load hv => revert hv; decide
   | loadNullptr hv => revert hv; decide
   | loadAgg hv => revert hv; decide
@@ -135,8 +137,11 @@ theorem vol_read_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a�
 store without its event (`VolStep.store`, `vol_store_event`). -/
 theorem vol_store_not_silent (a : Act) (v : Val) (fp : Footprint) (r' : RExpr) (m' : Mem) :
     ¬ Red ⟨L, a⟩ (vstore v fp) (mem) r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign hv => revert hv; decide
   | assignNullptr hv => revert hv; decide
   | assignAgg hv => revert hv; decide
@@ -598,6 +603,7 @@ theorem plug_touched_le {e n ty kids r' e'} (h : Plug e (.op n ty kids) r' e') :
   | here => subst hr; simp [RExpr.touched]
   | kid hk _ ih => have := touched_get_le _ _ _ hk; have := ih hr; simp [RExpr.touched]; omega
   | seqd _ ih => have := ih hr; simp [RExpr.touched]; omega
+  | pend _ ih => have := ih hr; simp [RExpr.touched]; omega
 
 /-- An expression that has made at most one access has no unsequenced
 conflict. -/
@@ -1045,7 +1051,7 @@ def unitK : Program where
   strings := #[]
   globals := #[]
   functions := #[knrDecl]
-def LK : Linked := { target := T, units := [unitK] }
+def LK : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitK] }
 /-- `g`'s block, shared with the environment, at 64. -/
 def gBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 0, alive := true, addr := some 64, exposed := true, born := 0,
@@ -1078,7 +1084,7 @@ theorem knr_float_callIn_linked (log : List Event) :
       ∀ bk, m₁.blocks 1 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int := by
   obtain ⟨a₁, m₁, hb, hm⟩ := knr_float_bind_linked
   refine ⟨a₁, m₁, .callIn trivial ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil ?_ rfl hb, hm⟩
-  show OfAbiList LK.target (LK.comps 0) mK [.float .double] _ _ _
+  show OfAbiList LK.target (LK.comps 0) (LK.enums 0) mK [.float .double] _ _ _
   exact .cons (.f64 rfl) .nil
 
 /-- **The same callback has no step to undefined behaviour**: its one
@@ -1090,7 +1096,7 @@ theorem knr_float_callIn_linked_no_ub (log : List Event) :
     ¬ Step LK EnvSpec.any log (.wait [] mK) (some (.callIn 64 [.sse 64 d2p24p1] [])) .wrong := by
   intro h
   cases h with
-  | callInUB _ ht hops hv _ _ hno =>
+  | callInUB _ ht hops hv _ _ _ hno =>
     obtain ⟨b, blk, f, hb, -, -, ha, hk, hd, -⟩ := ht
     by_cases h0 : b = 0
     · subst h0
