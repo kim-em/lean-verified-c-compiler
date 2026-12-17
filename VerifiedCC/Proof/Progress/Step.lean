@@ -252,7 +252,7 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
             obtain ⟨sz, hsz', hle⟩ := fits_bound (X := ctxOf P a) hf hsz
             rw [hsty] at hsz'
             simp only [objSize, scalarSize, Option.map_some, Option.some.injEq] at hsz'
-            obtain ⟨b', hb'm, hb'⟩ := GoodK.bound hk' x hx
+            obtain ⟨b', hb'm, hb'⟩ := GoodKAt.bound hk' x hx
             rw [hb] at hb'
             cases hb'
             obtain ⟨blk', hblk', hal, -⟩ := hm.2.1.2 b (List.mem_append_left _ hb'm)

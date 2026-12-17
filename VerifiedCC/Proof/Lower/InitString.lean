@@ -243,7 +243,7 @@ theorem strH (hS : Setting ps us) : StrH ps us E := by
   rw [hsty] at hnn
   simp only [C.objSize, C.scalarSize, Option.map_some, Option.some.injEq] at hnn
   rw [hT₀] at hnn
-  obtain ⟨b', hb'm, hb'⟩ := VerifiedCC.Proof.Progress.GoodK.bound hk' x hx
+  obtain ⟨b', hb'm, hb'⟩ := VerifiedCC.Proof.Progress.GoodKAt.bound hk' x hx
   rw [hbx] at hb'; cases hb'
   obtain ⟨blk', hblk', hal, -⟩ := hmo.2.1.2 b (List.mem_append_left _ hb'm)
   rw [hblk] at hblk'; cases hblk'
