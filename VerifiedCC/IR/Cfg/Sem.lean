@@ -78,6 +78,7 @@ pointer type). -/
 def chunkOf : Sty → C.Chunk
   | .int w s => .int w.bytes s
   | .ptr => .ptr
+  | .flt f => .flt f
 
 /-- A unit value of IR type `t` as an ABI value (as `C.ToAbi`): an
 integer as its bit pattern at the type's width, a pointer as its
@@ -85,6 +86,10 @@ address, exposing its block (TS 6010). An indeterminate value has none. -/
 inductive ToAbi : Mem → Sty → Val → Mem → AbiVal → Prop
   | int {m w s v} : ToAbi m (.int w s) (.int v) m (.mk w.n (BitVec.ofInt w.n v))
   | ptr {m p m' a} : m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a → ToAbi m .ptr (.ptr p) m' (.mk 64 a)
+  /-- A floating value as an SSE value (as `C.ToAbi.f32`, `C.ToAbi.f64`):
+  its bit pattern. -/
+  | f32 {m b} : ToAbi m (.flt .f32) (.f32 b) m (.sse 32 b)
+  | f64 {m b} : ToAbi m (.flt .f64) (.f64 b) m (.sse 64 b)
 
 inductive ToAbiList : Mem → List (Sty × Val) → Mem → List AbiVal → Prop
   | nil {m} : ToAbiList m [] m []
@@ -97,6 +102,9 @@ integer-to-pointer conversion (`Mem.IntToPtr`). -/
 inductive OfAbi : Mem → Sty → AbiVal → Mem → Val → Prop
   | int {m w s} {v : BitVec w.n} : OfAbi m (.int w s) (.mk w.n v) m (.int (if s then v.toInt else v.toNat))
   | ptr {m a p} : m.IntToPtr a p → OfAbi m .ptr (.mk 64 a) m.bumpAmb (.ptr p)
+  /-- An SSE value as a floating value (as `C.OfAbi.f32`, `C.OfAbi.f64`). -/
+  | f32 {m} {b : BitVec 32} : OfAbi m (.flt .f32) (.sse 32 b) m (.f32 b)
+  | f64 {m} {b : BitVec 64} : OfAbi m (.flt .f64) (.sse 64 b) m (.f64 b)
 
 inductive OfAbiList : Mem → List Sty → List AbiVal → Mem → List Val → Prop
   | nil {m} : OfAbiList m [] [] m []
@@ -107,6 +115,7 @@ inductive OfAbiList : Mem → List Sty → List AbiVal → Mem → List Val → 
 def abiBits : Sty → Nat
   | .int w _ => w.n
   | .ptr => 64
+  | .flt f => f.bits
 
 /-- A value returned to the environment (`none`: a `void` function), as
 `C.ToAbiRet`. A non-`void` function that returns no value (`.void`: it
@@ -116,7 +125,11 @@ use of the value by the caller is undefined). -/
 inductive ToAbiRet : Mem → Option Sty → Val → Mem → Option AbiVal → Prop
   | void {m v} : ToAbiRet m none v m none
   | val {m t v m' a} : ToAbi m t v m' a → ToAbiRet m (some t) v m' (some a)
-  | missing {m t} {a : BitVec (abiBits t)} : ToAbiRet m (some t) .void m (some (.mk (abiBits t) a))
+  | missing {m t} {a : BitVec (abiBits t)} : t.isFlt = false →
+      ToAbiRet m (some t) .void m (some (.mk (abiBits t) a))
+  /-- As `missing`, for a floating result (as `C.ToAbiRet.missingFlt`):
+  any bits of the SSE class. -/
+  | missingFlt {m f} {a : BitVec f.bits} : ToAbiRet m (some (.flt f)) .void m (some (.sse f.bits a))
 
 /-- The value an external function returns. -/
 inductive OfAbiRet : Mem → Option Sty → Option AbiVal → Mem → Val → Prop

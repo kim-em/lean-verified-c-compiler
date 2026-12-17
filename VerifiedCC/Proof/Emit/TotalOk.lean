@@ -10,7 +10,7 @@ import VerifiedCC.Proof.Emit.Total
 `Emit.total` (COMPILER-ARCH.md, section 3.5): emission succeeds on every
 `Mx.Ok` unit whose names and sizes are within the asm library's rules.
 By `emit_ok_iff` that is the asm library's checker accepting
-`(emitUnit o m spillAll).asm`. `Program.check` is written imperatively
+`(emitUnit o m al).asm`. `Program.check` is written imperatively
 (hash maps, loops) and has no proved specification yet (requested from
 the asm library). This file
 
@@ -28,7 +28,7 @@ the asm library). This file
   `fileErrors_nil`, `locErrors_nil`, `CheckOk.labelDefs`, the last also
   giving the label table's keys), so that `CheckSpec` reduces to the
   symbol and reference passes (`check_nil_of`);
-* proves the clauses of `CheckOk (emitUnit o m spillAll).asm` about
+* proves the clauses of `CheckOk (emitUnit o m al).asm` about
   sections, files and data items (`emitUnit_items`), leaving the code's
   items and the label and symbol tables as `EmitResidual`;
 * states `Emit.total` from `CheckSpec`, `NamesOk` and `EmitResidual`.
@@ -198,9 +198,9 @@ structure NamesOk (o : Opts) (m : Mx.Unit) : Prop where
 /-- **`Emit.total`, from the checker's specification**: if `CheckOk`
 programs pass the checker, emission succeeds whenever its program is
 `CheckOk`. -/
-theorem Emit.total_of_spec (hspec : CheckSpec) {o : Opts} {m : Mx.Unit}
-    (h : CheckOk (emitUnit o m spillAll).asm) (hc : unitChecks m (emitUnit o m spillAll).sections = true) :
-    ∃ obj, emit o m spillAll = .ok obj := by
+theorem Emit.total_of_spec (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment}
+    (h : CheckOk (emitUnit o m al).asm) (hc : unitChecks m (emitUnit o m al).sections = true) :
+    ∃ obj, emit o m al = .ok obj := by
   rw [emit_ok_iff, hspec _ h]; exact ⟨rfl, hc⟩
 
 /-! ## Parts of the specification, against the checker's code -/
@@ -637,22 +637,23 @@ theorem emitUnit_items {o : Opts} {m : Mx.Unit} {alloc : Mx.Func → Assignment}
 `NamesOk`: the items of the functions' code (instruction forms and
 references), and the label and symbol tables (validity and distinctness
 of the generated names). -/
-structure EmitResidual (o : Opts) (m : Mx.Unit) : Prop where
-  text : ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o fi f (spillAll f),
-    ItemOk (emitUnit o m spillAll).asm .text (.kraken d)
-  labelsNodup : ((labelsOf (emitUnit o m spillAll).asm).map (·.1)).Nodup
-  labels : ∀ l ∈ (labelsOf (emitUnit o m spillAll).asm).map (·.1), VerifiedAsm.Names.validName l = true ∧
+structure EmitResidual (o : Opts) (m : Mx.Unit) (al : Mx.Func → Assignment) : Prop where
+  text : ∀ fi f, (f, fi) ∈ m.funcs.zipIdx → ∀ d ∈ emitFunc o fi f (al f),
+    ItemOk (emitUnit o m al).asm .text (.kraken d)
+  labelsNodup : ((labelsOf (emitUnit o m al).asm).map (·.1)).Nodup
+  labels : ∀ l ∈ (labelsOf (emitUnit o m al).asm).map (·.1), VerifiedAsm.Names.validName l = true ∧
     l ∉ VerifiedAsm.Check.reservedNames ∧
-    l ∉ (emitUnit o m spillAll).asm.sections.map (·.name.name) ++ SectionName.standardNames ∧
+    l ∉ (emitUnit o m al).asm.sections.map (·.name.name) ++ SectionName.standardNames ∧
     (VerifiedAsm.Names.isLocalLabel l = false →
-      ∃ s ∈ (emitUnit o m spillAll).asm.symbols, s.name = l ∧ ∃ size k, s.definition = some (.atLabel size k))
-  symbolsNodup : ((emitUnit o m spillAll).asm.symbols.map (·.name)).Nodup
-  symbols : ∀ s ∈ (emitUnit o m spillAll).asm.symbols, SymbolOk (emitUnit o m spillAll).asm s
+      ∃ s ∈ (emitUnit o m al).asm.symbols, s.name = l ∧ ∃ size k, s.definition = some (.atLabel size k))
+  symbolsNodup : ((emitUnit o m al).asm.symbols.map (·.name)).Nodup
+  symbols : ∀ s ∈ (emitUnit o m al).asm.symbols, SymbolOk (emitUnit o m al).asm s
 
-theorem checkOk_emitUnit {o : Opts} {m : Mx.Unit} (hn : NamesOk o m) (hr : EmitResidual o m) :
-    CheckOk (emitUnit o m spillAll).asm where
-  sections := emitUnit_sections o m spillAll
-  files := emitUnit_files o m spillAll
+theorem checkOk_emitUnit {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} (hn : NamesOk o m)
+    (hr : EmitResidual o m al) :
+    CheckOk (emitUnit o m al).asm where
+  sections := emitUnit_sections o m al
+  files := emitUnit_files o m al
   items := emitUnit_items hn hr.text
   labelsNodup := hr.labelsNodup
   labels := hr.labels
@@ -669,9 +670,9 @@ the lowering, the declared external calls (`callDeclared`) from the
 lowering, which gives a direct call `sigOf?` of its type, compatible with
 the callee's declaration in its unit by `Typed.calleeCompat`, and the
 encoder's success on every emitted instruction). -/
-theorem Emit.total (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} (_hok : Mx.Unit.Ok m) (hn : NamesOk o m)
-    (hr : EmitResidual o m) (hc : unitChecks m (emitUnit o m spillAll).sections = true) :
-    ∃ obj, emit o m spillAll = .ok obj :=
+theorem Emit.total (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} (_hok : Mx.Unit.Ok m)
+    (hn : NamesOk o m) (hr : EmitResidual o m al) (hc : unitChecks m (emitUnit o m al).sections = true) :
+    ∃ obj, emit o m al = .ok obj :=
   Emit.total_of_spec hspec (checkOk_emitUnit hn hr) hc
 
 end VerifiedCC.Proof.Emit

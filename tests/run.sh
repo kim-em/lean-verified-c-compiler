@@ -1850,6 +1850,14 @@ fails=$((fails + $(grep -c '^FAIL ' "$out/mutation-check-test.log")))
 if [ "$mrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/mutation-check-test.log"; then
   fail "mutation-check unit tests exited $mrc: $(tail -3 "$out/mutation-check-test.log")"; fi
 
+# --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
+python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
+grep -E '^(PASS|FAIL) ' "$out/tracker-test.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/tracker-test.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/tracker-test.log")))
+if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/tracker-test.log"; then
+  fail "tracker unit tests exited $trc: $(tail -3 "$out/tracker-test.log")"; fi
+
 # --- The linked-image check end to end (tests/link-image.sh).
 "$root/tests/link-image.sh" > "$out/link-image.log" 2>&1; lrc=$?
 grep -E '^(PASS|FAIL) ' "$out/link-image.log"
@@ -1867,6 +1875,14 @@ if command -v as > /dev/null && as --version 2>/dev/null | has "GNU assembler" \
   if "$root/tests/emit/smoke.sh" > "$out/emit-smoke.log" 2>&1; then pass "emit smoke: $(tail -1 "$out/emit-smoke.log")"
   else fail "emit smoke (tests/emit/smoke.sh): $(tail -3 "$out/emit-smoke.log")"; fi
 else echo "SKIP emit smoke: needs GNU as, objdump and gcc"; fi
+
+# --- The register allocator on the intake corpus as it is now, and a
+#     C program compiled with it, run (tests/regalloc-corpus.sh).
+if command -v as > /dev/null && command -v gcc > /dev/null; then
+  if "$root/tests/regalloc-corpus.sh" > "$out/regalloc-corpus.log" 2>&1; then
+    pass "$(tail -2 "$out/regalloc-corpus.log" | paste -sd ';' -)"
+  else fail "regalloc corpus (tests/regalloc-corpus.sh): $(tail -3 "$out/regalloc-corpus.log")"; fi
+else echo "SKIP regalloc corpus: needs GNU as and gcc"; fi
 
 # --- The benchmark scripts (offline; tests/bench-smoke.sh).
 "$root/tests/bench-smoke.sh" > "$out/bench-smoke.log" 2>&1; brc=$?

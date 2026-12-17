@@ -585,6 +585,7 @@ theorem run_switchVal {X : SCtx} {e s sc v s'} (h : (switchVal X e).run s = .ok 
   obtain ⟨code, ⟨t, x⟩, s₂, hem, hl, k₂⟩ := bindRV (rvalue_inv _) h₁
   cases t with
   | ptr => exact (run_fail k₂).elim
+  | flt _ => exact (run_fail k₂).elim
   | int w sg =>
     obtain ⟨rfl, rfl⟩ := run_pure k₂
     refine ⟨?_, ho⟩

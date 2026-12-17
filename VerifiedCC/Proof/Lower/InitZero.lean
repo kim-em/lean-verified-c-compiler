@@ -104,14 +104,8 @@ theorem zeroSize_size {T : Target} {cs : Array Composite} {q : QualType} {kk es 
     obtain ⟨t, qs, w⟩ := e
     rw [he] at hn
     simp only [C.objSize, QualType.ty] at hn hes
-    rw [CStep.elemSize_of_scalar hes] at hn; cases hn; rfl
-  | one hne hes =>
-    have he : C.objSize T cs q.ty = C.elemSize T cs q.ty := by
-      unfold C.objSize
-      split
-      · rename_i t _ _ k' h; exact absurd h (hne ⟨t, _, _⟩ k')
-      · rfl
-    rw [he, CStep.elemSize_of_scalar hes] at hn; cases hn; simp
+    rw [CStep.objSize_scalar hes] at hn; cases hn; rfl
+  | one _ hes => rw [CStep.objSize_scalar hes] at hn; cases hn; simp
   | bytes hs => rw [hs] at hn; cases hn; simp
 
 theorem offR_le {base : Expr .ptr} {off n co a n'} (h : OffR base off n co a n') : n ≤ n' := by
@@ -378,9 +372,9 @@ theorem zgood_iter {base : Expr .ptr} {es kk : Nat} {w : Bits} {n : Nat} {b : C.
       have := C.Mem.PtrAdd.blk (m := mL) (b := b) (off := o₀) (k := ((j * es : Nat) : Int)) hbL
         (by simpa using hal) (by simpa using hob) (by simp; omega) (by omega) (by simp; omega)
       rwa [show ((o₀ : Int) + ((j * es : Nat) : Int)).toNat = o₀ + j * es by omega] at this
-    refine zgood_instr rfl ⟨_, _, .ptrAdd hbase hk hpa⟩ fun ρ₁ mL₁ hst₁ => ?_
+    refine zgood_instr rfl ⟨_, _, .ptrAdd hbase hk (fun _ h => by cases h) hpa⟩ fun ρ₁ mL₁ hst₁ => ?_
     cases hst₁ with
-    | ptrAdd hs' hk' hpa' =>
+    | ptrAdd hs' hk' _ hpa' =>
     rw [hbase] at hs'; cases hs'
     rw [hk] at hk'; cases hk'
     cases ptrAdd_det hpa hpa'
@@ -490,9 +484,9 @@ theorem zgood_zero {ρ : Cfg.Temps} {mC mL : C.Mem} {s : SlotId} {b : C.BlockId}
     have hpa : mL.PtrAdd (mL.norm (.blk b 0)) ((off : Int) * 1) (.blk b off) := by
       have := C.Mem.PtrAdd.blk (m := mL) (b := b) (off := 0) (k := (off : Int) * 1) hbL hal hob (by omega) (by omega) (by omega)
       rwa [show ((0 : Nat) + (off : Int) * 1).toNat = off by omega] at this
-    refine zgood_instr rfl ⟨_, _, .ptrAdd hslot (eval_constOf_off hsm) hpa⟩ fun ρ' mL' hst => ?_
+    refine zgood_instr rfl ⟨_, _, .ptrAdd hslot (eval_constOf_off hsm) (fun _ h => by cases h) hpa⟩ fun ρ' mL' hst => ?_
     cases hst with
-    | ptrAdd hs' hk' hpa' =>
+    | ptrAdd hs' hk' _ hpa' =>
     rw [hslot] at hs'; cases hs'
     rw [eval_constOf_off hsm] at hk'; cases hk'
     cases ptrAdd_det hpa hpa'
@@ -657,8 +651,12 @@ theorem zeroAggH (hS : Setting ps us) : ZeroAggH ps us E := by
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm
   obtain ⟨hmo, hact, P₀, B₀, hP₀, hg, hk⟩ := hinv.sinv
   replace hk := hk.resolve_right (by rintro ⟨-, h⟩; cases h)
-  obtain ⟨hx, -, -, -⟩ := hg.init
+  obtain ⟨hx, ty, hty, hsteps⟩ := hg.init
   have hlv' : a.localVar x = some lv := by rw [← hlv, hV]; rfl
+  have hw : C.wholeInit steps = false := by
+    obtain ⟨lv₁, hlv₁, hty₁⟩ := VerifiedCC.Proof.Progress.varTy_localVar hty
+    rw [hlv'] at hlv₁; cases hlv₁
+    subst hty₁; exact VerifiedCC.Proof.Progress.wholeInit_false hco hsteps
   obtain ⟨lv', blk, hlv'', hblk, hsz⟩ := hact.bound x b hb
   rw [hlv'] at hlv''; cases hlv''
   obtain ⟨b', hb'm, hb'⟩ := VerifiedCC.Proof.Progress.GoodK.bound hk x hx
@@ -667,7 +665,7 @@ theorem zeroAggH (hS : Setting ps us) : ZeroAggH ps us E := by
   rw [hblk] at hblk'; cases hblk'
   have hob := hinv.objs b (List.mem_append_left _ hb'm) blk hblk
   have hnn : blk.size = kk * es := zeroSize_size hz (by rw [hTX, hCX]; exact hsz)
-  refine ⟨_, .initAgg hb hlv' hco hsz hblk hal (Nat.le_refl _), fun code B S K hc => ?_⟩
+  refine ⟨_, .initAgg hb hlv' hco hw hsz hblk hal (Nat.le_refl _), fun code B S K hc => ?_⟩
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzr hslot hm hblk hal hob
     (block_size_le hmo.1 hblk) (by omega)
   rw [← hnn] at hF

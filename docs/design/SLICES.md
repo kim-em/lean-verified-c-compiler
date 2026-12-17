@@ -117,9 +117,12 @@ prologue's extensions) were already width-general.
 * A conversion to `_Bool` (the frontend's `toBool` conversion: from an
   integer or pointer type, by assignment, cast, argument passing or
   return, C17 6.3.1.2) is in the intake when its source type is in the
-  slice (`Slice.QualType.slice?`: an unqualified integer type other
-  than `__int128`, or an unqualified pointer to a slice type; so not
-  from a floating type, a structure or a `void *`; issue #62)
+  slice (`Slice.QualType.slice?`: an unqualified integer type of the
+  supported kinds above, `_Bool` included (`Slice.intKindOk`: not
+  `__int128` or `unsigned __int128`), or an unqualified pointer to a
+  slice type; so not from an enumerated type, which C17 counts among the
+  integer types but the slice does not take, a floating type, a
+  structure or a `void *`; issues #54, #62)
   (`Slice.toBoolConv`,
   `Typed`'s `.conv .toBool` clause) and is lowered as the truth of its
   operand: `x != 0` (`Lower`'s `.conv .toBool` case, via `condOf`), so
@@ -220,7 +223,9 @@ offset within the object), `objSize`/`objAlign` over the table (the old
 `sizeOf` is kept for scalars), and `Linked.WF.sameSize` (linking asks the
 sizes of an object's declarations to agree). Structure and union types
 are compared across units member by member (`Linked.CompatTy`,
-`compMatch`), which the link check decides (`Driver.CLinkCheck.compatB`). Effective types stay unenforced, so
+`CompMatch`), which the link check checks soundly, not completely
+(`Driver.CLinkCheck.compatB`: a union's correspondence of members is
+found greedily). Effective types stay unenforced, so
 union type punning is defined by the byte semantics.
 
 The lowering computes a member's designator as a `ptrAdd` of the
@@ -254,12 +259,15 @@ and unions (`struct-uninit-padding.c`,
 enumerated members reached through a pointer member
 (`struct-enum-through-pointer.c`), and compound literals.
 
-**Step 2 (next): copies.** Assignment, initialisation from a structure
-value, and `return` of a local copy need a block-copy primitive: a
-semantic `Red` for the aggregate assignment (a byte copy of `objSize`
-bytes, 6.5.16.1p2, with the overlap rule of 6.5.16.1p3), a copy
-instruction in the IR (or an unrolled sequence of 8-byte moves) and its
-lowering and selection, and the simulation of it.
+**Step 2: copies.** The C semantics is in: assignment (a byte copy of
+`objSize` bytes, 6.5.16.1p2, with the overlap rule of 6.5.16.1p3),
+initialisation from a structure value, structure parameters and
+results, and the boundary's bytes (`Red.loadAgg`, `Red.assignAgg`,
+`Step.initAggV`, `BindParams.consAgg`, `ToAbi.agg`, `OfAbi.agg`;
+docs/C-SEMANTICS.md, *Structures and unions as values*), ahead of the
+compiler (PLAN.md, *Milestones*). Next: a copy instruction in the IR (or
+an unrolled sequence of 8-byte moves), its lowering and selection, and
+the simulation of it; the intake refuses copies until then.
 
 **Step 3 (next): the ABI.** Structure and union arguments and results by
 value, classified by `X86Asm.Call.classify`: INTEGER-class aggregates of
@@ -472,12 +480,15 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   the frontend gives a literal `16` (an `int`) or `(size_t)16`. This is a
   pattern on the builtin's third operand as the frontend elaborates it,
   not constant folding, so the limit is syntactic: an operand the frontend
-  gives as an `intConst` is accepted (an enumeration constant `N` is
-  one), but other integer constant expressions, even of a value from 0
+  gives as an `intConst` is accepted (a C17 enumeration constant `N` is
+  one, of type `int`), if the constant under the conversion has an
+  unqualified integer type of the slice (issue #28; so not a C23
+  enumeration constant of the enumerated type, docs/C-SEMANTICS.md,
+  *Restrictions of the supported domain*), but other integer constant expressions, even of a value from 0
   to 4096 (`1 + 1`, `_Alignof(int)`, `(unsigned)4`, a cast under the
   argument's conversion), and a `const` variable are refused
   (`slice.expr`, *the size of __builtin_memcpy must be an integer literal
-  (possibly cast) or a sizeof, from 0 to 4096*), and so is a negative
+  (possibly cast) or a sizeof, from 0 to 4096, ...*), and so is a negative
   constant or one above 4096 (`4097`, `4096 + 1`). A call of the
   library's `memcpy` stays a call, of a function returning `void *`,
   outside the slice (`slice.type`).
@@ -501,8 +512,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
 * The lowering gives the pointers' code, then one `copy pd ps n`
   (`IR.Instr.copy`, `InstrStep.copy` and `copyZero`, the same conditions
   as `Red.memcpy` and `Red.memcpyZero`). Selection copies `n / 8`
-  8-byte pieces, then `n % 8` 1-byte pieces, through a scratch register
-  (`selCopy`); a copy of 0 bytes is one `mov`, so no tile is empty.
+  8-byte pieces, then `n % 8` 1-byte pieces, each through a fresh scratch
+  register (`Rules.copyTile`); a copy of 0 bytes is one `mov`, so no tile
+  is empty.
 * In the proofs, `MR.memcpy` (with `MArgs`) matches the operands' code
   running, and `CopyHead` the `copy` (`Proof/Lower/ExprMemcpy.lean`,
   `copy_heads`): C catches up on the operands, and the `copy`'s step is

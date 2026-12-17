@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
+import VerifiedCCSpec.C.Args
 
 /-!
 # Linking and closing: the whole-program semantics
@@ -16,18 +17,22 @@ closing.
   block in every unit, so a call from one unit to a function another
   defines finds a function block of the units, and `CallStep.internal`
   runs it: no event, nothing shared. A call to a function no unit defines
-  is still an `extCall`. `Linked.WF` is what linking checks.
+  is still an `extCall`. `Linked.WF` is what linking checks. The string
+  literals of the units go with them (`Linked.strs`): each unit's are
+  its own objects, never merged with another unit's.
 * **Closing** (`closedLTS`) replaces the environment by the rest of the
   process: the C runtime, which calls `main` once at startup (C11
-  5.1.2.2.1) and turns its return into a call of `exit` with the value
-  returned (5.1.2.2.3), and the external functions that remain (the C
+  5.1.2.2.1), with the program's arguments if it takes them (`ArgsMem`,
+  `mainArgs`; the arguments are part of the start state), and turns its
+  return into a call of `exit` with the value returned (5.1.2.2.3), and the external functions that remain (the C
   library), specified by their contracts (`EnvSpec`). Nothing else calls
   into the units (but the functions they call may call back, `atexit`
   handlers during `exit` among them), `exit` never returns (7.22.4.4p6),
   and the closing environment never breaks a contract: its responses are
   exactly those the contracts allow.
 
-docs/C-SEMANTICS.md, *Linking*, *Closing*, *Startup*.
+docs/C-SEMANTICS.md, *Linking*, *Closing*, *Startup*, *The program's
+arguments*.
 -/
 
 namespace VerifiedCC.C
@@ -39,11 +44,13 @@ open VerifiedCC.Sem
 first. -/
 def Linked.link (L₁ L₂ : Linked) : Linked := { target := L₁.target, units := L₁.units ++ L₂.units }
 
-/-- States of the whole program: before startup, or running (until it
-terminates, `.run .halted`), with the trace so far (`log`, which the
-contracts see, as in `openLTS`). -/
+/-- States of the whole program: before startup, with the startup
+memory and the program's arguments the host environment supplies
+(C17 5.1.2.2.1p2), or running (until it terminates, `.run .halted`),
+with the trace so far (`log`, which the contracts see, as in
+`openLTS`). -/
 inductive CState where
-  | start (m : Mem)
+  | start (m : Mem) (args : ProgArgs)
   | run (s : State) (log : List Event)
 
 /-- The type `void`. -/
@@ -56,29 +63,58 @@ contract of `exit` specifies, and terminates the process. It never
 returns, so the caller recorded is never resumed. -/
 def exitFrame (r : AbiVal) (a : Act) : Frame := .pending "exit" [r] [] voidTy (.hole []) .discard .stop a
 
-/-- The function `main` of the linked units, of the slice's hosted form
-`int main(void)` (C11 5.1.2.2.1; `int main() { ... }` is equivalent, so
-the definition may lack a prototype): no parameters, not variadic, and
-returning `int`, whose value `exit` receives (5.1.2.2.3). A `main` of
-another type (`int *main(void)`) is not booted: its form is
+/-- The function `main` of the linked units, of one of the two hosted
+forms of C17 5.1.2.2.1p1: `int main(void)` (`int main() { ... }` is
+equivalent, so the definition may lack a prototype), with no parameters,
+or `int main(int argc, char *argv[])` or equivalent (`ArgvParams`); not
+variadic, and returning `int`, whose value `exit` receives (5.1.2.2.3). A
+`main` of another type (`int *main(void)`, or with a third parameter
+`char **envp`, a common extension, J.5.1) is not booted: its form is
 implementation-defined (5.1.2.2.1p1), and outside the supported domain.
 Open translation units are not restricted: a function named `main` is an
 ordinary function there. -/
 def MainDef (L : Linked) (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) : Prop :=
   ∃ b blk, L.blockOf ⟨none, "main"⟩ = some b ∧ m.blocks b = some blk ∧
-    blk.kind = .function (some u) "main" ∧ L.funDefIn u "main" = some (d, body) ∧ body.params = #[] ∧
+    blk.kind = .function (some u) "main" ∧ L.funDefIn u "main" = some (d, body) ∧
+    (body.params = #[] ∨ ArgvParams body.params) ∧
     d.type.ret.ty = .int .int ∧ d.type.variadic = false
+
+/-- The arguments the runtime passes to `main` (C17 5.1.2.2.1p2): none
+to `int main(void)`; to `int main(int argc, char *argv[])`, `argc`, the
+number of arguments, and `argv`, a pointer to the first element of the
+array of pointers to them (`ArgsMem`, whose block is `argv`). -/
+def mainArgs (body : FunctionBody) (args : ProgArgs) (argv : BlockId) : List Val :=
+  if body.params.isEmpty then [] else [.int args.length, .ptr (.blk argv 0)]
 
 /-- The steps of the closed program. -/
 inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState → Prop
   /-- Program startup: the runtime calls `main` (C11 5.1.2.2.1), once the
-  static objects are initialised (5.1.2p1). -/
-  | boot {m u d body} : StartupOK L m → MainDef L m u d body →
-      CStep L E (.start m) none (.run (.stmt body.body (.endBlock [] .stop) (Act.start u d body) [] m) [])
+  static objects are initialised (5.1.2p1; their initialisers checked in
+  the memory with the arguments, `StartupOK`), the program's arguments are
+  in memory (`ArgsMem`, at addresses the environment chooses), and the
+  parameters of `main`, if any, are bound to `argc` and `argv`
+  (`mainArgs`; automatic objects of `main`, freed when it returns, as
+  any function's). A `volatile` parameter is initialised by a volatile
+  write, an event, before the body runs (`volEntry`, as for a call,
+  `CallStep.internalVol`). -/
+  | boot {m args u d body m₁ argv a m₂ bs} : ArgsMem m args m₁ argv → StartupOK L m₁ → MainDef L m u d body →
+      BindParams L (Act.start u d body) m₁ body.params.toList (mainArgs body args argv) a m₂ bs →
+      CStep L E (.start m args) none
+        (.run (.stmt (if hasVolParam body then volEntry body else body.body) (.endBlock bs .stop) a [] m₂) [])
+  /-- The parameters of `main` cannot be placed once the arguments are
+  in memory (explicit restriction, "object too large to place", as for a
+  callback, `Step.callInUB`): undefined from startup. -/
+  | bootParamsUB {m args u d body m₁ argv} : ArgsMem m args m₁ argv → StartupOK L m₁ → MainDef L m u d body →
+      (¬ ∃ a m₂ bs, BindParams L (Act.start u d body) m₁ body.params.toList (mainArgs body args argv) a m₂ bs) →
+      CStep L E (.start m args) none (.run .wrong [])
   /-- A static initialiser that is undefined (`StartupOK`: an address
   outside its object, C11 6.5.6p8, or an undefined operation in the
-  typed initialiser, 6.6p9): undefined from startup. -/
-  | bootUB {m} : ¬ StartupOK L m → CStep L E (.start m) none (.run .wrong [])
+  typed initialiser, 6.6p9): undefined from startup. It is checked in the
+  memory with the arguments in place, as `boot` checks it: the arguments'
+  objects constrain the placements an undefined initialiser may need
+  (`RedUB.placed`), so both rules see the same placements. -/
+  | bootUB {m args m₁ argv} : ArgsMem m args m₁ argv → ¬ StartupOK L m₁ →
+      CStep L E (.start m args) none (.run .wrong [])
   /-- A step of the open semantics that the closing environment makes or
   allows: anything but a contract violation, a call into the units when
   no external call is pending, a return from `exit` (C11 7.22.4.4p6), or
@@ -114,7 +150,11 @@ def closedLTS (L : Linked) (E : EnvSpec) : LTS CState Event where
   trap := fun | .run .trapped _ => True | _ => False
 
 /-- The initial states of the whole program: a startup memory of linked
-units that link (`Linked.WF`). -/
-def closedInit (L : Linked) (s : CState) : Prop := L.WF ∧ ∃ m, InitMem L m ∧ s = .start m
+units that link (`Linked.WF`), with any arguments the host environment
+can supply (`ProgArgs.OK`, C17 5.1.2.2.1p2) that fit in memory beside it
+(`ArgsMem`). The whole-program behaviours are those of every such start:
+the run is quantified over the arguments, which are not a constant. -/
+def closedInit (L : Linked) (s : CState) : Prop :=
+  L.WF ∧ ∃ m args, InitMem L m ∧ args.OK ∧ (∃ m₁ argv, ArgsMem m args m₁ argv) ∧ s = .start m args
 
 end VerifiedCC.C

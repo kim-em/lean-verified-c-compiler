@@ -610,8 +610,8 @@ theorem emitUnit_placeable' (o : Opts) (m : Mx.Unit) (alloc : Mx.Func → Assign
   exact this hd
 
 /-- `unitChecks`' clause `dirPlaceable`, as `Emit.total'` takes it. -/
-theorem emitUnit_placeable {o : Opts} {m : Mx.Unit} (_hm : Mx.Unit.Ok m) (_hn : NamesOk' o m) :
-    (emitUnit o m spillAll).sections.all (fun s => s.dirs.all dirPlaceable) = true :=
-  emitUnit_placeable' o m spillAll
+theorem emitUnit_placeable {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} (_hm : Mx.Unit.Ok m)
+    (_hn : NamesOk' o m) : (emitUnit o m al).sections.all (fun s => s.dirs.all dirPlaceable) = true :=
+  emitUnit_placeable' o m al
 
 end VerifiedCC.Proof.Emit.Placeable

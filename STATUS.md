@@ -143,9 +143,9 @@ waiting for the language slices.
   `TotalIntakeStatement` (the intake check, `Bounds` and `Names`).
   `TotalWTStatement`, its instance for units the frontend's `WellTyped`
   judgement accepts that are also in the first slice (`InSlice`) and
-  satisfy `Bounds` and `Names`, for an admissible unit tag, is stated,
-  not yet proved (#28): it is not totality over all of the frontend's
-  well-typed programs.
+  satisfy `Bounds` and `Names`, for an admissible unit tag, is proved
+  too (`compile_total_wt`, #28): it is not totality over all of the
+  frontend's well-typed programs, only over those in the slice.
 - *(milestone 3)* Proof hygiene (`docs/design/HYGIENE.md`): the axiom check
   on the main theorems (`scripts/check-axioms.sh`, list in
   `scripts/main-theorems.txt`), independent kernel checks

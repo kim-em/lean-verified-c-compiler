@@ -8,9 +8,14 @@ This file lists what a reader must trust to believe the compiler's
 theorems (PLAN.md, *The correctness theorems*, *Finite stack*). The main
 theorems are milestone 3's, stated in `VerifiedCCSpec/Correctness.lean`
 and proved in `Main/Theorems.lean` for the compiler `Compile.compileObj`
-(`compile_refines`, `compile_no_stuck`, `compile_safe`, `compile_total`;
-`scripts/main-proved.txt`); `TotalStatement` and `TotalWTStatement` are
-stated and not proved yet (`scripts/main-unproved.txt`). The milestone-2
+(`compile_refines`, `compile_no_stuck`, `compile_safe`, `compile_total`,
+`compile_total_wt`; `scripts/main-proved.txt`). `TotalStatement` is the
+totality schema, a property of a compiler over an acceptance predicate
+`Accepted`, not a claim for every `Accepted` (`fun _ => True` would take
+in the units outside the slice the compiler refuses): it is listed in
+`scripts/main-unproved.txt` so that its dependencies are tracked, and
+its instances `TotalIntakeStatement` and `TotalWTStatement` are what is
+proved. The milestone-2
 spike's end-to-end theorems (`spike_correct`, `spike_no_stuck`,
 `tiny_spike_correct`, `VerifiedCC/Spike/EndToEnd.lean`) are kept and
 checked too (`scripts/main-theorems.txt`), as the exceptions the older
@@ -116,10 +121,8 @@ C source, one trusts:
 - every external-function contract: foreign code keeps the boundary's
   conventions (the open semantics' assumptions).
 
-**Future work, not trusted yet because not done yet.** The totality
-statements `TotalStatement` and `TotalWTStatement` are not proved
-(`scripts/main-unproved.txt`); inline assembly and the slices after the
-first are not accepted, so they have no contracts yet; the data flow of
+**Future work, not trusted yet because not done yet.** Inline assembly
+and the slices after the first are not accepted, so they have no contracts yet; the data flow of
 the driver's IO and the native edges (#110) are trusted rather than
 checked.
 
@@ -251,21 +254,72 @@ one decision `Compile.sourceCheck`, which the driver's `-fsyntax-only`
 calls too and which accepts exactly the units of
 `TotalIntakeStatement` (`Main.sourceCheck_ok_iff`).
 
+**The floats slice's flag** (floats PR 3b-1). The intake's checks take
+a flag: `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats :
+Bool)`, with `Slice.InSliceAt` and `Frontend.TypedAt` (beside `Frontend.Typed`). With it they also
+admit floating scalars (docs/design/FLOATS.md, *Status (floats PR
+3b-1)*). The names every statement uses, `Slice.check`, `Typed.check`,
+`InSlice` and `Typed`, are the language the compiler accepts, defined as
+the `false` instances: the pin lives in the two definitions
+`Slice.check := checkAt false` and `Typed.check := checkAt false`, which
+are what to read to know whether floats are in the accepted language
+(they are not: no object of a floating type is admitted and no floating
+value is evaluated. A structure or union with a floating member is
+admitted as storage, as before. Its bytes may be copied, as by
+`__builtin_memcpy` of the whole object, since that copies the object
+representation without evaluating the member as a value). Both flip to `true` when floats join it. They are not
+redundant: flipping `Typed.check` alone leaves every floating unit
+refused by `Slice.check`, but flipping `Slice.check` alone admits
+floating objects that no typing fact sees, such as an unused
+`float g = 1.0f;` (`Typed` checks a global's size, not its type, and
+`Lower.unit` copies its flattened bytes); `Compile.sourceCheck` runs
+both. The mutation `fl3b-slice-pin` flips `Slice.check`, killed by
+`IntakeTests.float_unit_rejected`, and `fl3b-typed-pin` flips
+`Typed.check`, killed by `LowerTests.typed_check_pin`. The `true` arms are in the statements'
+dependencies (through `checkAt`), but `checkAt false` never takes them;
+floats PR 3b-2 states its lowering proofs over `InSliceAt true` and
+`TypedAt true`.
+
 **Totality against the frontend's `WellTyped`** (PLAN.md, *Totality*;
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
-for the pinned frontend's judgement (`CFrontend.Check.WellTyped`) and is
-**not proved yet** (`scripts/main-unproved.txt`): it owes `WellTyped ∧
-InSlice ∧ Bounds ∧ Names → Typed ∧ Scoped`, with which it follows
-from `TotalIntakeStatement`. The one conjunct of `Typed` the judgement
+for the pinned frontend's judgement (`CFrontend.Check.WellTyped`), and
+`Main.compile_total_wt` proves it (issue #28): it follows from
+`TotalIntakeStatement` with `WellTyped ∧ InSlice → Typed ∧ Scoped`
+(`Proof.WellTyped.typed_of`, `scoped_of_wt`, below), which needs
+neither `Bounds` nor `Names`. The one conjunct of `Typed` the judgement
 cannot give, every global's power-of-two alignment (`WellTyped` says
-nothing of alignments), is now `Bounds`'s (`bounds.align`). Proved so
-far (issue #28): the conjuncts of `Typed` about the unit as a whole, from
-`WellTyped` and `InSlice` (`Proof.WellTyped.typed_of_funcs`: distinct
-symbols, positive sizes of the objects it defines or uses, the prototypes
-and slice signatures of the declarations it uses), whose premise is
-that each function definition has the facts of `Typed.func`; what is left
-is that premise, and `Scoped`. On the notion of "used" (part 2 of
+nothing of alignments), is now `Bounds`'s (`bounds.align`). The parts
+(issue #28): `WellTyped ∧ InSlice → Typed`
+(`Proof.WellTyped.typed_of`). The conjuncts of `Typed` about the unit as
+a whole (`typed_of_funcs`: distinct symbols, positive sizes of the
+objects it defines or uses, the prototypes and slice signatures of the
+declarations it uses) come from `WellTyped` and `InSlice`; the facts of
+each function definition (`Typed.func`, `func_of`) from its
+`FunctionBodyWT` and the slice's checks of it: the objects' types, sizes
+and alignments from `Slice.checkLocal` and `Slice.checkCompObj`
+(`local_ok`), each parameter's slice type, its prototype's, from the
+judgement's `ParamsOK` (`param_slice`; the slice refuses K&R
+definitions, where the passed type is the promoted one), the body's
+statements (`stmt_of`), the objects they name being in scope
+(`scoped_of`), `break` and `continue` inside their loops and `switch`es
+(`jumps_of`), and the labels and `goto`s (`labelsOk_of`). The facts of an
+expression (`ExprWT`) of a function of the unit that passes the slice's
+checks and refers only to the unit's used symbols (`Proof.WellTyped.SOk`)
+are `Typed.expr` of a value, `Typed.lvalue` of a designator
+(`Proof.WellTyped.res_expr`), and `Typed.expr` of one whose value is
+discarded (`res_disc`; `__builtin_memcpy` is admitted only there). A
+call's direct callee, which is not an expression the slice checks on its
+own (`Slice.checkCallee`), is a case of the call's: it is compatible
+with the unit's declaration, `C.funCompat`, from the judgement's
+`Compatible` (`res_call`). An initialisation step's subobject
+(`C.subobject`) is the one the judgement types (`pathType`), and has no
+volatile part, as no structure or union of the slice has one at any
+depth (`initStep_of`). `Scoped` follows from `Typed` and `InSlice`
+(`Proof.WellTyped.scoped_of_typed`, so `scoped_of_wt` from `WellTyped`):
+its scoping is `Typed.func`'s `stmtScoped`, and the slice admits an
+integer conversion kind only between integer types (`Slice.checkConv`),
+so none converts a pointer (`convOk_of`). On the notion of "used" (part 2 of
 the issue), the coverage is one way: `Slice` checks the declarations its
 own references reach, and those references include `C.usedSyms`, the
 notion `Typed` and the lowering use (`SliceRefs.used_refs`, an
@@ -348,7 +402,7 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   the proved list is not empty, every proved row's statement is in
   `main-statements.txt` (so the statement proved is the one tracked), and
   every statement there is proved or listed in `scripts/main-unproved.txt`
-  (intentionally unproved: `TotalStatement` for now), and then not
+  (intentionally unproved: the schema `TotalStatement`), and then not
   proved; self-tested.
 - **What the statements mean.** Each main theorem's statement is
   committed in `tests/statement-deps/<theorem>.txt` as a fingerprint of
@@ -417,7 +471,8 @@ are written to be read.
   `addps`/`subps` use per-lane `X86Float.F32` arithmetic instead of Lean's
   `Float32`, which changes those semantic fingerprints. Kraken does not
   model MXCSR: SSE results assume round-to-nearest-even, masked exceptions,
-  and no DAZ or FTZ, matching the MXCSR premise in PLAN.md.
+  and no DAZ or FTZ, matching the MXCSR premise in PLAN.md (stated for
+  the open semantics in *The floating-point environment* below).
 - **The target lifting**, documented in `docs/TARGET-SEMANTICS.md`:
   - `VerifiedCCSpec/Target/X64/Lift.lean`. `Out` (`:65`) turns Kraken's effect
     trees into outcomes. Every `undefined` choice is a separate outcome
@@ -543,8 +598,19 @@ its boundary assumes of the other code in the process:
 
 - **Calls out and returns** as above (the saved return address, the
   callee-saved registers, `rsp`, the direction flag), with the result in
-  the low bits of `rax` at the callee's result width; the upper bits are
-  any value.
+  the low bits of `rax`, or of `%xmm0` for an SSE (`float`, `double`)
+  result, at the callee's result width; the upper bits are any value.
+  The arguments are in the argument registers of their class, counted
+  per class (`%rdi … %r9` for INTEGER, `%xmm0 … %xmm7` for SSE;
+  `Open.AbiSlot`, `Open.argVals`; psABI §3.2.3). Every `%xmm` register
+  is caller-saved (§3.2.1), so the environment may return or call in
+  with any values in them. That the lifting's register rule is the
+  psABI's, as `lean-verified-asm`'s shared classifier computes it, is
+  proved outside the trusted base (`classify_scalar_agrees`,
+  `Target/ClassifyAgree.lean`); the classifier itself is not trusted.
+  The C semantics gives a `float` or `double` its bit pattern as an
+  `AbiVal.sse` (`C.ToAbi`, `C.OfAbi`); a `long double` has no ABI
+  value, and a call or return passing one is outside the domain.
 - **Calls in** only at the entry of one of our functions (`entries`), with
   the stack as above, and a return address in foreign code
   (`ForeignRet`), which may differ for every call in: a callback returns
@@ -598,8 +664,9 @@ its boundary assumes of the other code in the process:
   (docs/C-SEMANTICS.md, *Restrictions*, 10).
 - **Startup** (`closedLTS`): the startup code calls `int main(void)`,
   at the label `main`, with no arguments and an `int` result
-  (`mainEntry`, as the closed C semantics boots only that form,
-  `C.MainDef`). This is an assumption of the closed semantics only: the
+  (`mainEntry`; the closed C semantics boots that form and `int
+  main(int argc, char *argv[])`, `C.MainDef`, whose target side, the
+  System V entry stack, is not modelled yet). This is an assumption of the closed semantics only: the
   main theorems (`compile_refines`, `compile_no_stuck`, `compile_safe`)
   are about the open semantics, which start with the environment in
   control and neither require nor make a call of `main`, so they
@@ -650,7 +717,10 @@ its boundary assumes of the other code in the process:
   with a registry unit (`--unit`, no source) they are assumed.
 - **Intercepted functions** (`Open.extOf`, integration round 3): the
   interface intercepts a declared foreign function only if a unit that
-  declares it uses it (`C.usedSyms`) and it has at most six parameters,
+  declares it uses it (`C.usedSyms`) and its signature fits the argument
+  registers (`AbiSig.fitsRegs`: at most six INTEGER and eight SSE
+  parameters, each an INTEGER slot of at most 64 bits or an SSE slot of
+  32 or 64 bits, `AbiSlot.ok`; the floats slice, the ABI),
   so the loader assumption on intercepted functions (`Boundary.arity`)
   asks nothing of an unused header declaration (it would otherwise make
   the main theorems vacuous for any unit including one with seven
@@ -718,6 +788,47 @@ its boundary assumes of the other code in the process:
   object changing outside the modelled steps gets no guarantee about the
   values it reads**. The initialisation of a static volatile object is
   not in the trace (its bytes are in the startup memory).
+- **The floating-point environment** (the floats slice, the ABI;
+  docs/design/FLOATS.md, section 3, ledger decision 16; docs/PROFILE.md,
+  *MXCSR* and *Floating point at external calls*). Kraken has no MXCSR
+  and no x87 control word: its SSE operations are `lean-hardware-float`'s
+  default-environment functions (round to nearest, ties to even, all
+  exceptions masked, no FTZ or DAZ). Two premises on concrete
+  executions, not contracts the model can check, so an execution that
+  violates one is outside the theorems, not `envBad`:
+  - **Control bits**: at every transfer of control into compiled code
+    (process entry, a return from foreign code, a callback from it), the
+    MXCSR control bits are `0x1F80`'s and the x87 control word is
+    `0x037F`. At entry the psABI gives these (§3.4.1); across calls they
+    are callee-saved (§3.2.1), so foreign code may change them while it
+    runs if it restores them before control returns, and such executions
+    are covered. Compiled code never writes them: the selection subset
+    has no `ldmxcsr`, `fldcw`, `fxrstor` or `xrstor` (and Kraken has none
+    of them). So they hold whenever compiled code has control, and
+    Kraken's SSE semantics is the hardware's there. A callback entered
+    with a changed rounding mode violates the premise.
+  - **Status flags**: in a covered execution, no foreign component's
+    observable behaviour (its results, its memory effects, its events
+    and its I/O) depends on the MXCSR status flags or the x87 status
+    word as they are when compiled code transfers control to it. Neither
+    semantics has the flags. A unit's own test of them is undefined when
+    the code was translated with `FENV_ACCESS` off (C17 7.6.1p2, the
+    default state being implementation-defined; GCC does not implement
+    the pragma and treats it as off). Under `FENV_ACCESS ON` the test is
+    defined by C17 but not by the model, which has no status flags. The
+    intake accepts the pragma only where no floating operation is in
+    its scope (`slice.fenv`), so such a unit tests the flags only
+    through a foreign call (`fetestexcept`), whose result may not depend
+    on them by this premise: an execution where it does is outside what
+    the theorems cover (a restriction of the model, as for a foreign
+    component that reads flags the unit raised).
+    These premises are about the hardware only. They do not make the
+    unit's calls of the `<fenv.h>` functions defined C: under
+    `FENV_ACCESS` off, setting a control mode (`fesetround`, even to the
+    mode already in force) or testing a flag is undefined (C17 7.6.1p2),
+    and the unit-side checks that would refuse such calls
+    (docs/design/FLOATS.md, section 3) are deferred. The intake and the
+    C semantics treat them as ordinary calls of external functions.
 - **Not modelled:** a call in at an address that is not an entry, a
   jump into foreign code other than at an external's label or the
   innermost return address, concurrency, signals, `longjmp`.
@@ -1162,12 +1273,15 @@ system headers too, but for GCC's `max_align_t` exactly as printed
 program's own type is compatible with it), and refuses any brace inside
 an attribute's arguments (`__attribute__((...))` or `[[...]]`), which
 could define a structure the scan would not see, with a message saying
-so (`Driver.AlignHit`, issue #91). `C.Linked.WF` also compares enumerated types by table index, not
-by definition: the gate refuses any declaration of a linked symbol, used
-or not, whose type reaches a structure or union with an enumerated member
-(`Driver.CLinkCheck.enumUnitsOK`, one walk of each unit's table;
-`enumOK` names the symbol at fault; the intake refuses those of the
-symbols a unit defines or uses). Of an object's alignment, `C.Linked.WF`
+so (`Driver.AlignHit`, issue #91). `C.Linked.WF` compares enumerated
+types with each other, and atomic and complex types, as C17 6.2.7p1
+does, but not an enumerated type with its compatible integer type
+(6.7.2.2p4; docs/C-SEMANTICS.md, *Known imprecisions*), and the
+semantics has no values of them, so, as a restriction of the slice, the gate refuses any
+declaration of a linked symbol, used or not, whose type reaches a
+structure or union with such a member (`Driver.CLinkCheck.enumUnitsOK`,
+one walk of each unit's table; `enumOK` names the symbol at fault; the
+intake refuses those of the symbols a unit defines or uses). Of an object's alignment, `C.Linked.WF`
 and the gate ask only that each declaration's divide the definition's,
 which is what the program needs. They do not check C17 6.7.5p7, that
 the `_Alignas` specifiers of an object's declarations are equivalent

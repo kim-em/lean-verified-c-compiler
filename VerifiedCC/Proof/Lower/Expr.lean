@@ -387,6 +387,55 @@ theorem sigOf?_ok {f : FunType} (h : Typed.funTypeOk f = true) :
     obtain ⟨t, qs, w⟩ := f.ret
     cases t <;> simp [Slice.isVoidTy] <;> intro <;> rfl
 
+/-! ### The lowering's flag on the slice's types
+
+`styOf?` with `floats` differs from `styOf?` without only on floating
+types, so it agrees with it on every type a `Typed` unit (without
+`floats`) gives a value, and `sigOf?` on every signature of one. -/
+
+theorem styOf?_true {T : Target} {c : CType} (h : ∀ k, c ≠ .float k) : styOf? T c true = styOf? T c := by
+  cases c with
+  | int k => cases k <;> rfl
+  | float k => exact absurd rfl (h k)
+  | _ => rfl
+
+theorem slice_not_float {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) : ∀ k, q.ty ≠ .float k := by
+  intro k hk
+  obtain ⟨t, qs, w⟩ := q
+  simp only [QualType.ty] at hk; subst hk
+  simp [Slice.QualType.slice?, Slice.CType.slice?] at h
+
+theorem void_not_float {q : QualType} (h : Slice.isVoidTy q = true) : ∀ k, q.ty ≠ .float k := by
+  intro k hk
+  obtain ⟨t, qs, w⟩ := q
+  simp only [QualType.ty] at hk; subst hk
+  simp [Slice.isVoidTy] at h
+
+theorem sigOf?_fl {T : Target} {f : FunType} (h : Typed.funTypeOk f = true) {fl : Bool} :
+    sigOf? T f fl = sigOf? T f := by
+  cases fl
+  · rfl
+  simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
+  obtain ⟨⟨-, hps⟩, hret⟩ := h
+  have key : ∀ l : List QualType, (∀ q ∈ l, (Slice.QualType.slice? q).isSome = true) →
+      l.mapM (fun q => styOf? T q.ty true) = l.mapM (fun q => styOf? T q.ty) := by
+    intro l hl
+    induction l with
+    | nil => rfl
+    | cons q qs ih =>
+      obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (hl q (by simp))
+      simp only [List.mapM_cons, styOf?_true (slice_not_float hτ), ih fun q' hq' => hl q' (by simp [hq'])]
+  have hr : ∀ k, f.ret.ty ≠ .float k := by
+    rcases hret with hret | hret
+    · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hret; exact slice_not_float hτ
+    · exact void_not_float hret
+  unfold sigOf?
+  rw [key _ hps]
+  generalize f.ret.ty = t at hr ⊢
+  cases t with
+  | void => rfl
+  | _ => simp only [styOf?_true hr]
+
 /-! ### Typing facts as slice types -/
 
 theorem int_of {e : Ast.Expr} (h : Typed.isInt e = true) : Slice.QualType.slice? e.ty = some (.int .int) :=
@@ -437,7 +486,7 @@ theorem memcpyLen_shape {nd : ExprNode} {ty c l} {v : Int} (h : Slice.memcpyLen?
       · rename_i hk
         obtain ⟨rfl, hs⟩ := memcpySize_some h
         refine ⟨hs, .inr (.inr ⟨k, ity, ic, il, cf, fe, rfl, ?_⟩)⟩
-        cases k <;> first | exact .inl rfl | exact .inr rfl | (exfalso; revert hk; decide)
+        cases k <;> first | exact .inl rfl | exact .inr rfl | (exfalso; simp only [Bool.and_eq_true] at hk; exact absurd hk.1 (by decide))
       · cases h
     | _ => simp [Slice.memcpyLen?] at h
   | _ => simp [Slice.memcpyLen?] at h

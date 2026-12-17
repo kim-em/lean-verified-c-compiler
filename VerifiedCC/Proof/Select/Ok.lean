@@ -2,13 +2,17 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Backend.X64.Select
+import VerifiedCC.Proof.Select.Refs
 import VerifiedCC.IR.Cfg.Check
 
 /-!
 # Selection keeps slots and signatures, and produces well-formed `Mx`
 
 docs/design/COMPILER-ARCH.md, *Instruction selection*:
+
+All of it holds for selection with any optional rules (`selectWith opt`),
+the slots of the selected code coming from each rule's `RefsOk`
+(`Proof/Select/Refs.lean`).
 
 * `Select.slots`: selection keeps every function's name, signature and
   slots (and the unit's globals and declarations);
@@ -30,25 +34,6 @@ open VerifiedCC.IR
 
 /-! ### The slots and edges of `Cfg` syntax -/
 
-/-- The slots an expression names. -/
-def exprSlots : {t : Sty} → Expr t → List SlotId
-  | _, .temp _ | _, .const _ | _, .sym _ | _, .null => []
-  | _, .bin _ a b | _, .shift _ a b | _, .cmp _ a b => exprSlots a ++ exprSlots b
-  | _, .un _ a | _, .lnot a | _, .conv a => exprSlots a
-  | _, .slot s => [s]
-
-def argsSlots : List AExpr → List SlotId
-  | [] => []
-  | ⟨_, e⟩ :: es => exprSlots e ++ argsSlots es
-
-def instrSlots : Instr → List SlotId
-  | .set _ e | .load _ e _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e => exprSlots e
-  | .store p v _ | .init p v _ => exprSlots p ++ exprSlots v
-  | .ptrAdd _ p k _ => exprSlots p ++ exprSlots k
-  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprSlots p ++ exprSlots q
-  | .call _ (.direct _) _ args => argsSlots args
-  | .call _ (.indirect p) _ args => exprSlots p ++ argsSlots args
-
 def instSlots : Cfg.Inst → List SlotId
   | .op i => instrSlots i
   | .alloc _ | .free _ => []
@@ -68,7 +53,7 @@ def termEdges : Cfg.Term → List Cfg.Edge
   | .ret _ | .trap => []
 
 /-- The block with label `l` of a `Cfg` function. -/
-def lookup (f : Cfg.Func) (l : Label) : Option Cfg.Block := (f.blocks.find? (·.1 == l)).map (·.2)
+def lookup (f : Cfg.Func) (l : IR.Label) : Option Cfg.Block := (f.blocks.find? (·.1 == l)).map (·.2)
 
 /-- What selection needs of a `Cfg` function: the part of `Cfg.Ok` about
 labels, edges, block parameters, the signature and slots. -/
@@ -81,6 +66,7 @@ structure FuncShape (f : Cfg.Func) : Prop where
   slots : (f.slots.map (·.id)).Nodup
   paramSlots : ∀ p ∈ f.params, p.1 ∈ f.slots.map (·.id)
   slotRefs : ∀ lb ∈ f.blocks, ∀ s ∈ blockSlots lb.2, s ∈ f.slots.map (·.id)
+  sigNoFlt : sigFltFree f.sig = true
 
 structure Shape (g : Cfg.Unit) : Prop where
   funcs : ∀ f ∈ g.funcs, FuncShape f
@@ -88,33 +74,16 @@ structure Shape (g : Cfg.Unit) : Prop where
 
 /-! ### Registers -/
 
-theorem styCode_lt (t : Sty) : styCode t < 9 := by
-  cases t with
-  | int w s => cases w <;> cases s <;> decide
-  | ptr => decide
-
 theorem nodup_map_of_inj {α β : Type} {f : α → β} {l : List α} (hf : ∀ a b, f a = f b → a = b) (h : l.Nodup) :
     (l.map f).Nodup :=
   h.map f fun a b hab he => hab (hf a b he)
 
-theorem styCode_inj {t t' : Sty} (h : styCode t = styCode t') : t = t' := by
-  rcases t with ⟨w, s⟩ | _ <;> rcases t' with ⟨w', s'⟩ | _ <;>
-    (try cases w) <;> (try cases s) <;> (try cases w') <;> (try cases s') <;> simp_all [styCode]
-
-/-- Temporaries have distinct registers. -/
-theorem tempReg_inj {t t' : Sty} {x : Temp t} {y : Temp t'} (h : tempReg x = tempReg y) :
-    (⟨t, x⟩ : ATemp) = ⟨t', y⟩ := by
-  have h' : 3 * (9 * x.idx + styCode t) = 3 * (9 * y.idx + styCode t') := congrArg Mx.VReg.id h
-  have h1 := styCode_lt t
-  have h2 := styCode_lt t'
-  have hi : x.idx = y.idx := by omega
-  have hc : styCode t = styCode t' := by omega
-  obtain rfl := styCode_inj hc
-  cases x; cases y; simp_all
-
 /-! ### Selected syntax -/
 
-theorem selArgs_length (es : List AExpr) (k : Nat) : (selArgs es k).2.1.length = es.length := by
+section
+variable {opt : List Rules.Rule}
+
+theorem selArgs_length (T : Rules.ETiler) (es : List AExpr) (k : Nat) : (selArgs T es k).2.1.length = es.length := by
   induction es generalizing k with
   | nil => rfl
   | cons e es ih => obtain ⟨t, e⟩ := e; simp [selArgs, ih]
@@ -134,206 +103,100 @@ theorem SlotsIn.nil {S : List SlotId} : SlotsIn [] S := by intro s hs; simp at h
 theorem SlotsIn.single {i : Mx.Instr} {S : List SlotId} (h : ∀ s ∈ i.slots, s ∈ S) : SlotsIn [i] S := by
   intro s hs; simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil] at hs; exact h s hs
 
-/-- An operand that is not memory. -/
-def Opnd.NoMem : Mx.Opnd → Prop
-  | .mem _ => False
-  | _ => True
+theorem CodeIn.slotsIn {is : List Mx.Instr} {S : List SlotId} (h : CodeIn (· ∈ S) (fun _ => True) is) :
+    SlotsIn is S := by
+  intro s hs
+  obtain ⟨i, hi, hs⟩ := List.mem_flatMap.1 hs
+  exact (h i hi).2.1 s hs
 
-theorem Opnd.NoMem.slots {o : Mx.Opnd} (h : Opnd.NoMem o) : o.slots = [] := by
-  cases o <;> simp_all [Opnd.NoMem, Mx.Opnd.slots]
+/-- Only the slots: an expression whose slots are in `S`. -/
+theorem exprIn_slots {t : Sty} {e : Expr t} {S : List SlotId} (h : ∀ s ∈ exprSlots e, s ∈ S) :
+    ExprIn (· ∈ S) (fun _ => True) e := ⟨h, fun _ _ => trivial⟩
 
-/-- A tile names only its expression's slots, and its result is not
-memory. -/
-theorem toReg_slots {x : Tile} {S : List SlotId} (h : SlotsIn x.1 S) (ho : Opnd.NoMem x.2.1) :
-    SlotsIn (toReg x).1 S := by
-  obtain ⟨is, o, k⟩ := x
-  cases o with
-  | reg r => exact h
-  | imm v => exact h.append (.single (by simp [Mx.Instr.slots, Mx.Opnd.slots]))
-  | mem a => exact absurd ho id
+theorem argsSlots_mem : ∀ {es : List AExpr} {a : AExpr}, a ∈ es → ∀ s ∈ exprSlots a.2, s ∈ argsSlots es
+  | ⟨_, _⟩ :: es, a, ha, s, hs => by
+    rcases List.mem_cons.1 ha with rfl | ha
+    · simp [argsSlots, hs]
+    · simp [argsSlots, argsSlots_mem ha s hs]
 
-theorem selExpr_noMem {t : Sty} (e : Expr t) (k : Nat) : Opnd.NoMem (selExpr e k).2.1 := by
-  induction e generalizing k with
-  | bin op a b iha ihb =>
-      simp only [selExpr]; split <;> trivial
-  | conv a ih =>
-      simp only [selExpr]; split
-      · exact ih k
-      · trivial
-  | _ => trivial
+theorem selArgs_slots (es : List AExpr) (k : Nat) : SlotsIn (selArgs (ET opt) es k).1 (argsSlots es) :=
+  CodeIn.slotsIn (selArgs_in opt es k fun _ ha => exprIn_slots (argsSlots_mem ha))
 
-theorem selExpr_slots {t : Sty} (e : Expr t) (k : Nat) : SlotsIn (selExpr e k).1 (exprSlots e) := by
-  induction e generalizing k with
-  | temp x => exact .nil
-  | const v => exact .nil
-  | bin op a b iha ihb =>
-      simp only [selExpr]
-      have ha := (toReg_slots (iha k) (selExpr_noMem a k)).mono (S' := exprSlots (.bin op a b))
-        (fun s hs => by simp [exprSlots, hs])
-      split
-      · refine (ha.append ((ihb _).mono fun s hs => by simp [exprSlots, hs])).append
-          (.single (by simp [Mx.Instr.slots, (selExpr_noMem b _).slots]))
-      · refine (ha.append ((toReg_slots (ihb _) (selExpr_noMem b _)).mono fun s hs => by simp [exprSlots, hs])).append
-          (.single (by simp [Mx.Instr.slots]))
-  | shift op a n iha ihn =>
-      simp only [selExpr]
-      refine (((toReg_slots (iha k) (selExpr_noMem a k)).mono fun s hs => by simp [exprSlots, hs]).append
-        ((ihn _).mono fun s hs => by simp [exprSlots, hs])).append
-        (.single (by simp [Mx.Instr.slots, (selExpr_noMem n _).slots]))
-  | un op a ih =>
-      simp only [selExpr]
-      refine ((toReg_slots (ih k) (selExpr_noMem a k)).mono fun s hs => by simp [exprSlots, hs]).append
-        (.single ?_)
-      cases op <;> simp [Mx.Instr.slots]
-  | cmp op a b iha ihb =>
-      simp only [selExpr]
-      refine (((toReg_slots (iha k) (selExpr_noMem a k)).mono fun s hs => by simp [exprSlots, hs]).append
-        ((ihb _).mono fun s hs => by simp [exprSlots, hs])).append
-        (.single (by simp [Mx.Instr.slots, (selExpr_noMem b _).slots]))
-  | lnot a ih =>
-      simp only [selExpr]
-      exact ((toReg_slots (ih k) (selExpr_noMem a k)).mono fun s hs => by simp [exprSlots, hs]).append
-        (.single (by simp [Mx.Instr.slots, Mx.Opnd.slots]))
-  | conv a ih =>
-      simp only [selExpr]
-      split
-      · exact ih k
-      · exact (ih k).append (.single (by simp [Mx.Instr.slots, (selExpr_noMem a k).slots]))
-  | sym g => exact .single (by simp [Mx.Instr.slots, Mx.Addr.slots])
-  | slot s => exact .single (by simp [Mx.Instr.slots, Mx.Addr.slots, exprSlots])
-  | null => exact .nil
-
-theorem toReg_selExpr_slots {t : Sty} (e : Expr t) (k : Nat) : SlotsIn (toReg (selExpr e k)).1 (exprSlots e) :=
-  toReg_slots (selExpr_slots e k) (selExpr_noMem e k)
-
-theorem selArgs_slots (es : List AExpr) (k : Nat) : SlotsIn (selArgs es k).1 (argsSlots es) := by
-  induction es generalizing k with
-  | nil => exact .nil
-  | cons e es ih =>
-      obtain ⟨t, e⟩ := e
-      simp only [selArgs, argsSlots]
-      exact ((toReg_selExpr_slots e k).mono fun s hs => by simp [hs]).append ((ih _).mono fun s hs => by simp [hs])
-
-theorem selAddr_slots (p : Expr .ptr) (k : Nat) :
-    SlotsIn (selAddr p k).1 (exprSlots p) ∧ ∀ s ∈ (selAddr p k).2.1.slots, s ∈ exprSlots p := by
-  unfold selAddr
-  split
-  · exact ⟨.nil, by simp [Mx.Addr.slots]⟩
-  · exact ⟨.nil, by simp [Mx.Addr.slots, exprSlots]⟩
-  · exact ⟨toReg_selExpr_slots _ k, by simp [Mx.Addr.slots]⟩
+theorem toReg_selExpr_slots {t : Sty} (e : Expr t) (k : Nat) :
+    SlotsIn (toReg (ET opt t e k)).1 (exprSlots e) :=
+  CodeIn.slotsIn (toReg_selExpr_in opt e k (exprIn_slots fun _ h => h))
 
 private theorem sub_l {a b : List SlotId} : ∀ s ∈ a, s ∈ a ++ b := fun _ hs => List.mem_append_left _ hs
 private theorem sub_r {a b : List SlotId} : ∀ s ∈ b, s ∈ a ++ b := fun _ hs => List.mem_append_right _ hs
 
-/-- A copy's pieces name no slot (their memory operands are registers). -/
-theorem selPieces_noSlots (w : Bits) (rd rs t : Mx.VReg) :
-    ∀ o q, (selPieces w rd rs t o q).flatMap Mx.Instr.slots = []
-  | _, 0 => rfl
-  | o, q + 1 => by
-    simp only [selPieces, List.flatMap_cons, Mx.Instr.slots, Mx.Opnd.slots, Mx.Addr.slots,
-      selPieces_noSlots w rd rs t (o + w.bytes) q, List.append_nil]
-
-theorem selCopy_slots (rd rs t : Mx.VReg) (n : Nat) {S : List SlotId} : SlotsIn (selCopy rd rs t n) S := by
-  intro s hs
-  unfold selCopy at hs
-  split at hs
-  · simp [Mx.Instr.slots, Mx.Opnd.slots] at hs
-  · simp [List.flatMap_append, selPieces_noSlots] at hs
-
-theorem selInstr_slots (i : Instr) : SlotsIn (selInstr i) (instrSlots i) := by
+theorem selInstr_slots (i : IR.Instr) : SlotsIn (selInstr opt i) (instrSlots i) := by
   cases i with
-  | set x e =>
-      simp only [selInstr, instrSlots]
-      exact (selExpr_slots e 0).append (.single (by simp [Mx.Instr.slots, (selExpr_noMem e 0).slots]))
-  | load x p a =>
-      simp only [selInstr, instrSlots]
-      exact (selAddr_slots p 0).1.append (.single fun s hs => by
-        simp only [Mx.Instr.slots, Mx.Opnd.slots] at hs; exact (selAddr_slots p 0).2 s hs)
-  | store p v a =>
-      simp only [selInstr, instrSlots]
-      refine (((selAddr_slots p 0).1.mono sub_l).append ((selExpr_slots v _).mono sub_r)).append (.single ?_)
-      simp only [Mx.Instr.slots, (selExpr_noMem v _).slots, List.append_nil]
-      exact fun s hs => sub_l s ((selAddr_slots p 0).2 s hs)
-  | init p v a =>
-      simp only [selInstr, instrSlots]
-      refine (((selAddr_slots p 0).1.mono sub_l).append ((selExpr_slots v _).mono sub_r)).append (.single ?_)
-      simp only [Mx.Instr.slots, (selExpr_noMem v _).slots, List.append_nil]
-      exact fun s hs => sub_l s ((selAddr_slots p 0).2 s hs)
-  | ptrAdd x p n sc =>
-      simp only [selInstr, instrSlots]
-      exact (((toReg_selExpr_slots p 0).mono sub_l).append ((toReg_selExpr_slots n _).mono sub_r)).append
-        (by intro s hs; simp [Mx.Instr.slots, Mx.Opnd.slots] at hs)
-  | ptrCmp x op p q =>
-      simp only [selInstr, instrSlots]
-      exact (((toReg_selExpr_slots p 0).mono sub_l).append ((selExpr_slots q _).mono sub_r)).append
-        (.single (by simp [Mx.Instr.slots, (selExpr_noMem q _).slots]))
-  | ptrDiff x p q sc =>
-      simp only [selInstr, instrSlots]
-      exact (((toReg_selExpr_slots p 0).mono sub_l).append ((toReg_selExpr_slots q _).mono sub_r)).append
-        (by intro s hs; simp [Mx.Instr.slots, Mx.Opnd.slots] at hs)
-  | copy d s n =>
-      simp only [selInstr, instrSlots]
-      exact (((toReg_selExpr_slots d 0).mono sub_l).append ((toReg_selExpr_slots s _).mono sub_r)).append
-        (selCopy_slots _ _ _ n)
-  | ptrToInt x p =>
-      simp only [selInstr, instrSlots]
-      exact (selExpr_slots p 0).append (.single (by simp [Mx.Instr.slots, (selExpr_noMem p 0).slots]))
-  | intToPtr x e =>
-      simp only [selInstr, instrSlots]
-      refine (selExpr_slots e 0).append (.single ?_)
-      split <;> simp [Mx.Instr.slots, (selExpr_noMem e 0).slots]
-  | ptrTruth x p =>
-      simp only [selInstr, instrSlots]
-      exact (toReg_selExpr_slots p 0).append (.single (by simp [Mx.Instr.slots, Mx.Opnd.slots]))
   | call dst f sig args =>
+      cases hr : sig.ret.all (!·.isFlt)
+      case false => rw [selInstr_call_flt opt _ _ _ _ hr]; exact .nil
       cases f with
       | direct f =>
-          simp only [selInstr, instrSlots]
+          rw [selInstr_direct _ _ _ _ _ hr]
           exact (selArgs_slots args 0).append (.single (by simp [Mx.Instr.slots]))
       | indirect p =>
-          simp only [selInstr, instrSlots]
+          rw [selInstr_indirect _ _ _ _ _ hr]
           exact (((toReg_selExpr_slots p 0).mono sub_l).append ((selArgs_slots args _).mono sub_r)).append
             (.single (by simp [Mx.Instr.slots]))
+  | _ =>
+    rw [selInstr_tile opt (fun _ _ _ _ h => by cases h)]
+    exact CodeIn.slotsIn (tileInstr_in opt _ ⟨fun _ h => h, fun _ _ => trivial⟩)
 
 theorem selTerm_slots (t : Cfg.Term) :
-    SlotsIn (selTerm t).1 (termSlots t) ∧ (selTerm t).2.slots = [] := by
+    SlotsIn (selTerm opt t).1 (termSlots t) ∧ (selTerm opt t).2.slots = [] := by
   cases t with
-  | jump e => exact ⟨selArgs_slots _ _, rfl⟩
+  | jump e => rw [selTerm_jump]; exact ⟨selArgs_slots _ _, rfl⟩
   | branch c t f =>
-      refine ⟨?_, by simp [selTerm, Mx.Term.slots, Mx.Opnd.slots]⟩
-      simp only [selTerm, selEdge, termSlots]
+      rw [selTerm_branch]
+      refine ⟨?_, by simp [Mx.Term.slots, Mx.Opnd.slots]⟩
+      simp only [selEdge, termSlots]
       exact (((toReg_selExpr_slots c 0).mono fun s hs => by simp [hs]).append
         ((selArgs_slots _ _).mono fun s hs => by simp [hs])).append ((selArgs_slots _ _).mono fun s hs => by simp [hs])
   | ret v =>
       rcases v with _ | ⟨t, e⟩
       · exact ⟨.nil, rfl⟩
-      · exact ⟨toReg_selExpr_slots e 0, rfl⟩
+      · cases ht : t.isFlt
+        · rw [selTerm_ret _ _ ht]; exact ⟨toReg_selExpr_slots e 0, rfl⟩
+        · rw [selTerm_ret_flt _ _ ht]; exact ⟨.nil, rfl⟩
   | trap => exact ⟨.nil, rfl⟩
 
-theorem selBlock_slots (b : Cfg.Block) : ∀ s ∈ (selBlock b).slots, s ∈ blockSlots b := by
-  have hbody : SlotsIn (b.body.flatMap selInst) (b.body.flatMap instSlots) := by
+theorem selBlock_slots (b : Cfg.Block) : ∀ s ∈ (selBlock opt b).slots, s ∈ blockSlots b := by
+  have hbody : SlotsIn (b.body.flatMap (selInst opt)) (b.body.flatMap instSlots) := by
     intro s hs
     simp only [List.flatMap_assoc, List.mem_flatMap] at hs
     obtain ⟨i, hi, hs⟩ := hs
     refine List.mem_flatMap.mpr ⟨i, hi, ?_⟩
     cases i with
     | op i => exact selInstr_slots i s (List.mem_flatMap.mpr hs)
-    | alloc _ | free _ => simp [selInst] at hs
+    | alloc _ | free _ => simp [selInst_alloc, selInst_free] at hs
   intro s hs
   simp only [selBlock, Mx.Block.slots, (selTerm_slots b.term).2, List.append_nil] at hs
   exact (hbody.mono (fun s hs => by simp [blockSlots, hs])).append
     ((selTerm_slots b.term).1.mono fun s hs => by simp [blockSlots, hs]) s hs
 
 theorem selTerm_edges (t : Cfg.Term) :
-    (selTerm t).2.edges.map (fun e => (e.target, e.args.length)) =
+    (selTerm opt t).2.edges.map (fun e => (e.target, e.args.length)) =
       (termEdges t).map (fun e => (e.target, e.args.length)) := by
   cases t with
-  | jump e => simp [selTerm, selEdge, Mx.Term.edges, termEdges, selArgs_length]
-  | branch c t f => simp [selTerm, selEdge, Mx.Term.edges, termEdges, selArgs_length]
-  | ret v => rcases v with _ | ⟨t, e⟩ <;> rfl
+  | jump e => simp [selTerm_jump, selEdge, Mx.Term.edges, termEdges, selArgs_length]
+  | branch c t f => simp [selTerm_branch, selEdge, Mx.Term.edges, termEdges, selArgs_length]
+  | ret v =>
+    rcases v with _ | ⟨t, e⟩
+    · rfl
+    · cases ht : t.isFlt
+      · rw [selTerm_ret _ _ ht]; rfl
+      · rw [selTerm_ret_flt _ _ ht]; rfl
   | trap => rfl
 
+end
+
 /-! ### Labels -/
+
+variable {opt : List Rules.Rule}
 
 theorem le_foldl_max (xs : List Nat) (a : Nat) : a ≤ xs.foldl max a ∧ ∀ l ∈ xs, l ≤ xs.foldl max a := by
   induction xs generalizing a with
@@ -346,11 +209,11 @@ theorem le_foldl_max (xs : List Nat) (a : Nat) : a ≤ xs.foldl max a ∧ ∀ l 
       · exact Nat.le_trans (Nat.le_max_right a l) h1
       · exact h2 l hl
 
-theorem lt_entryLabel {f : Cfg.Func} {l : Label} (h : l ∈ f.blocks.map (·.1)) : l < entryLabel f :=
+theorem lt_entryLabel {f : Cfg.Func} {l : IR.Label} (h : l ∈ f.blocks.map (·.1)) : l < entryLabel f :=
   Nat.lt_succ_of_le ((le_foldl_max _ 0).2 l h)
 
-theorem selFunc_block (f : Cfg.Func) (l : Label) :
-    (selFunc f).block l = if l = entryLabel f then some (entryBlock f) else (lookup f l).map selBlock := by
+theorem selFunc_block (f : Cfg.Func) (l : IR.Label) :
+    (selFunc opt f).block l = if l = entryLabel f then some (entryBlock f) else (lookup f l).map (selBlock opt) := by
   simp only [Mx.Func.block, selFunc, lookup]
   by_cases h : l = entryLabel f
   · subst h; simp
@@ -359,7 +222,7 @@ theorem selFunc_block (f : Cfg.Func) (l : Label) :
     simp only [h, ↓reduceIte, hne, List.find?_map, Option.map_map]
     rfl
 
-theorem lookup_mem {f : Cfg.Func} {l : Label} {b : Cfg.Block} (h : lookup f l = some b) : l ∈ f.blocks.map (·.1) := by
+theorem lookup_mem {f : Cfg.Func} {l : IR.Label} {b : Cfg.Block} (h : lookup f l = some b) : l ∈ f.blocks.map (·.1) := by
   simp only [lookup, Option.map_eq_some_iff] at h
   obtain ⟨⟨l', b'⟩, hf, rfl⟩ := h
   have := List.find?_some hf
@@ -367,13 +230,13 @@ theorem lookup_mem {f : Cfg.Func} {l : Label} {b : Cfg.Block} (h : lookup f l = 
   subst this
   exact List.mem_map.mpr ⟨_, List.mem_of_find?_eq_some hf, rfl⟩
 
-theorem selFunc_block_of_lookup {f : Cfg.Func} {l : Label} {b : Cfg.Block} (h : lookup f l = some b) :
-    (selFunc f).block l = some (selBlock b) := by
+theorem selFunc_block_of_lookup {f : Cfg.Func} {l : IR.Label} {b : Cfg.Block} (h : lookup f l = some b) :
+    (selFunc opt f).block l = some (selBlock opt b) := by
   rw [selFunc_block]; simp [Nat.ne_of_lt (lt_entryLabel (lookup_mem h)), h]
 
 /-! ### `Select.ok` -/
 
-theorem selFunc_ok {f : Cfg.Func} (h : FuncShape f) : (selFunc f).Ok where
+theorem selFunc_ok {f : Cfg.Func} (h : FuncShape f) : (selFunc opt f).Ok where
   labels := by
     simp only [selFunc, List.map_cons, List.map_map, Function.comp_def]
     refine List.nodup_cons.mpr ⟨fun hm => ?_, ?_⟩
@@ -425,24 +288,25 @@ theorem selFunc_ok {f : Cfg.Func} (h : FuncShape f) : (selFunc f).Ok where
       simp only [Mx.Instr.slots, Mx.Addr.slots, Mx.Opnd.slots, List.append_nil, List.mem_singleton] at hs
       subst hs
       exact h.paramSlots _ (List.fst_mem_of_mem_zipIdx hi)
-    · exact h.slotRefs _ hb s (selBlock_slots b s hs)
+    · exact h.slotRefs _ hb s (selBlock_slots (opt := opt) b s hs)
+  sigNoFlt := by simpa [selFunc, sigFltFree] using h.sigNoFlt
 
 /-- Selection keeps every function's name, signature and slots, and the
 unit's target, globals and declarations. -/
 theorem Select.slots (g : Cfg.Unit) :
-    (select g).funcs.map (fun f => (f.name, f.sig, f.slots)) = g.funcs.map (fun f => (f.name, f.sig, f.slots)) ∧
-      (select g).target = g.target ∧ (select g).globals = g.globals ∧ (select g).decls = g.decls := by
-  simp [select, List.map_map, Function.comp_def, selFunc]
+    (selectWith opt g).funcs.map (fun f => (f.name, f.sig, f.slots)) = g.funcs.map (fun f => (f.name, f.sig, f.slots)) ∧
+      (selectWith opt g).target = g.target ∧ (selectWith opt g).globals = g.globals ∧ (selectWith opt g).decls = g.decls := by
+  simp [selectWith, List.map_map, Function.comp_def, selFunc]
 
 /-- Selection produces well-formed `Mx` (`Mx.Unit.Ok`) from `Shape`. -/
-theorem Select.ok {g : Cfg.Unit} (h : Shape g) : (select g).Ok where
+theorem Select.ok {g : Cfg.Unit} (h : Shape g) : (selectWith opt g).Ok where
   funcs := by
     intro f hf
-    simp only [select, List.mem_map] at hf
+    simp only [selectWith, List.mem_map] at hf
     obtain ⟨f, hf, rfl⟩ := hf
     exact selFunc_ok (h.funcs f hf)
   names := by
-    simpa [select, List.map_map, Function.comp_def, selFunc] using h.names
+    simpa [selectWith, List.map_map, Function.comp_def, selFunc] using h.names
 
 /-! ### From `Cfg.Ok` -/
 
@@ -453,7 +317,7 @@ def isTempArg : AExpr → Bool
 
 /-- The scale of a `ptrDiff` is positive and below `2 ^ 63` (element
 sizes). -/
-def scaleOkB : Instr → Bool
+def scaleOkB : IR.Instr → Bool
   | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
   | _ => true
 
@@ -482,6 +346,8 @@ structure FuncExtra (f : Cfg.Func) : Prop where
   insts : ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, instExtra i = true
   terms : ∀ lb ∈ f.blocks, termExtra lb.2.term = true
   params : ∀ p ∈ f.params, paramOkB f p = true
+  /-- No floating point (selection does not take it yet). -/
+  fltFree : funcFltFree f = true
 
 /-- What selection needs beyond `Cfg.Ok`: for `Shape` (distinct block
 parameters, declared slot references, distinct function names), and for
@@ -495,15 +361,50 @@ structure ShapeExtra (g : Cfg.Unit) : Prop where
 
 /-- Decide `FuncExtra`. -/
 def FuncExtra.check (f : Cfg.Func) : Bool :=
-  f.blocks.all (fun lb => lb.2.body.all instExtra && termExtra lb.2.term) && f.params.all (paramOkB f)
+  f.blocks.all (fun lb => lb.2.body.all instExtra && termExtra lb.2.term) && f.params.all (paramOkB f) &&
+    funcFltFree f
 
 theorem FuncExtra.check_iff (f : Cfg.Func) : FuncExtra.check f = true ↔ FuncExtra f := by
   simp only [FuncExtra.check, Bool.and_eq_true, List.all_eq_true]
   constructor
-  · rintro ⟨h1, h2⟩
-    exact ⟨fun lb hlb => (h1 lb hlb).1, fun lb hlb => (h1 lb hlb).2, h2⟩
-  · rintro ⟨h1, h2, h3⟩
-    exact ⟨fun lb hlb => ⟨h1 lb hlb, h2 lb hlb⟩, h3⟩
+  · rintro ⟨⟨h1, h2⟩, h4⟩
+    exact ⟨fun lb hlb => (h1 lb hlb).1, fun lb hlb => (h1 lb hlb).2, h2, h4⟩
+  · rintro ⟨h1, h2, h3, h4⟩
+    exact ⟨⟨fun lb hlb => ⟨h1 lb hlb, h2 lb hlb⟩, h3⟩, h4⟩
+
+theorem FuncExtra.inst_fltFree {f : Cfg.Func} (h : FuncExtra f) {lb}
+    (hlb : lb ∈ f.blocks) {i : Cfg.Inst} (hi : i ∈ lb.2.body) : instFltFree i = true := by
+  have := h.fltFree
+  simp only [funcFltFree, Bool.and_eq_true, List.all_eq_true] at this
+  exact (this.2 lb hlb).1.2 i hi
+
+theorem FuncExtra.term_fltFree {f : Cfg.Func} (h : FuncExtra f) {lb}
+    (hlb : lb ∈ f.blocks) : termFltFree lb.2.term = true := by
+  have := h.fltFree
+  simp only [funcFltFree, Bool.and_eq_true, List.all_eq_true] at this
+  exact (this.2 lb hlb).2
+
+theorem FuncExtra.params_fltFree {f : Cfg.Func} (h : FuncExtra f) : f.params.all (!·.2.isFlt) = true := by
+  have := h.fltFree
+  simp only [funcFltFree, Bool.and_eq_true] at this
+  exact this.1.2
+
+theorem FuncExtra.ret_fltFree {f : Cfg.Func} (h : FuncExtra f) {t : Sty} (ht : f.sig.ret = some t) :
+    t.isFlt = false := by
+  have := h.fltFree
+  simp only [funcFltFree, sigFltFree, Bool.and_eq_true, ht, Option.all_some, Bool.not_eq_true'] at this
+  exact this.1.1.2
+
+/-- Arguments of types with no floating type, and no floating operation. -/
+theorem args_fltFree : ∀ {args : List AExpr} {ps : List Sty}, args.map (·.1) = ps → ps.all (!·.isFlt) = true →
+    args.all (exprFltFree ·.2) = true → args.all aexprFltFree = true
+  | [], _, _, _, _ => rfl
+  | a :: args, _ :: ps, ht, hp, he => by
+      simp only [List.map_cons, List.cons.injEq] at ht
+      simp only [List.all_cons, Bool.and_eq_true] at hp he ⊢
+      refine ⟨?_, args_fltFree ht.2 hp.2 he.2⟩
+      simp only [aexprFltFree, Bool.and_eq_true, ht.1, hp.1, he.1, and_self]
+  | _ :: _, [], ht, _, _ => by simp at ht
 
 /-- Decide `ShapeExtra`. -/
 def ShapeExtra.check (g : Cfg.Unit) : Bool :=
@@ -520,7 +421,7 @@ theorem ShapeExtra.check_iff (g : Cfg.Unit) : ShapeExtra.check g = true ↔ Shap
   · rintro ⟨h1, h2, h3, h4⟩
     exact ⟨fun f hf => ⟨fun lb hlb => ⟨h1 f hf lb hlb, h2 f hf lb hlb⟩, h4 f hf⟩, h3⟩
 
-theorem lookup_eq_block (f : Cfg.Func) (l : Label) : lookup f l = f.block l := by
+theorem lookup_eq_block (f : Cfg.Func) (l : IR.Label) : lookup f l = f.block l := by
   simp only [lookup, Cfg.Func.block]
   induction f.blocks with
   | nil => rfl
@@ -549,11 +450,15 @@ theorem Shape.of_ok {g : Cfg.Unit} (h : Cfg.Ok g) (hx : ShapeExtra g) : Shape g 
       sig := ok.sig
       slots := ok.slotIds
       paramSlots := ok.params
-      slotRefs := hx.slotRefs f hf }
+      slotRefs := hx.slotRefs f hf
+      sigNoFlt := by
+        have := (hx.funcs f hf).fltFree
+        simp only [funcFltFree, Bool.and_eq_true] at this
+        exact this.1.1 }
   names := hx.names
 
 /-- `Cfg.Ok`, with `ShapeExtra`, gives well-formed `Mx`. -/
-theorem Select.ok_of_cfgOk {g : Cfg.Unit} (h : Cfg.Ok g) (hx : ShapeExtra g) : (select g).Ok :=
+theorem Select.ok_of_cfgOk {g : Cfg.Unit} (h : Cfg.Ok g) (hx : ShapeExtra g) : (selectWith opt g).Ok :=
   Select.ok (Shape.of_ok h hx)
 
 end VerifiedCC.Backend.X64.Select

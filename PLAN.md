@@ -344,6 +344,9 @@ Requirements:
 - **Nondeterminism.** Unspecified evaluation order is nondeterministic, as
   given by the AST's sequencing information. Unsequenced conflicting
   accesses are undefined.
+  - Exception (decision 26, 2026-12-16): the order of the volatile
+    accesses within a single volatile read-modify-write (`v += w`, `v++`,
+    `v--`) is fixed to GCC's, recorded in `docs/C-SEMANTICS.md`.
   - NaN payloads are chosen at the producing operation, as
     `lean-x86-float`'s C view allows. They are then preserved exactly.
   - Payload freedom justifies reordering the operands of commutative
@@ -592,6 +595,11 @@ The compiler accepts everything the frontend accepts, in slices (see
   the frontend's interpreter and this semantics, so they use the same rule.
   It is validated against a GCC build, target and flags pinned for this
   purpose in `docs/TOOLCHAIN.md`.
+  - Temporary exception (decision 40, 2026-12-16): until
+    kim-em/lean-c-frontend#145 lands, the semantics follows GCC 14 where
+    the profile entry differs (the `cdiv64` boundary cases), with
+    `tests/complex-gcc` as the evidence. Once it lands, both sides follow
+    the corrected entry.
 
 Each builtin has a semantics and is covered by the theorem, including the
 overflow-checking and atomic builtins, `bswap`, `clz`/`ctz`, `sqrt`,
@@ -654,7 +662,10 @@ for this project, within these requirements:
   - **Composition:** prove that rules compose correctly, accounting for
     live flags, clobbers, memory effects, traps and shared uses.
   - **Coverage:** a check at build time confirms that every IR operation
-    at every type has a baseline rule.
+    at every type has a baseline rule, except signatures listed in an
+    explicit, checked refused list (decision 41, 2026-12-16: currently
+    floats, until their selection rules exist). The list must be empty at
+    the end of the floats milestone.
 - **Optimisations.** The repertoire is driven by profiling the benchmark
   suite against the performance target. Record each optimisation in
   `docs/OPTIMISATIONS.md`, with its expected benefit before implementation

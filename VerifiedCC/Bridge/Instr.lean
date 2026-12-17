@@ -71,11 +71,13 @@ theorem chunk_size (t : Sty) : (Cfg.chunkOf t).size = t.width / 8 := by
   cases t with
   | int w s => cases w <;> rfl
   | ptr => rfl
+  | flt f => cases f <;> rfl
 
 theorem width_eq (t : Sty) : t.width = 8 * (Cfg.chunkOf t).size := by
   cases t with
   | int w s => cases w <;> rfl
   | ptr => rfl
+  | flt f => cases f <;> rfl
 
 theorem chunk_ne_bool (t : Sty) : Cfg.chunkOf t ≠ .bool := by
   cases t <;> simp [Cfg.chunkOf]
@@ -136,13 +138,27 @@ theorem load_int_not_ptr {w : Bits} {s : Bool} {al : Nat} {p : Ptr} {b : BlockId
     | int => cases hv
     | indet _ _ _ => split at hv <;> cases hv
 
-/-- The source never loads a floating value at a temporary's type. -/
-theorem load_noFlt {t : Sty} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
-    (h : Mem.Load m (Cfg.chunkOf t) al p b off m' v) : NoFlt v := by
+/-- The source loads a floating value only at a floating type, of its
+format. -/
+theorem load_fltOk {t : Sty} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
+    (h : Mem.Load m (Cfg.chunkOf t) al p b off m' v) : FltOk t v := by
   cases h with
   | mk _ _ hD =>
-    cases t <;> simp only [Cfg.chunkOf] at hD
-    all_goals (cases hD <;> first | trivial | (split <;> trivial))
+    cases t with
+    | flt fm =>
+      simp only [Cfg.chunkOf] at hD
+      cases fm <;> cases hD <;> first | rfl | trivial | (split <;> trivial)
+    | _ => simp only [Cfg.chunkOf] at hD; (cases hD <;> first | trivial | (split <;> trivial))
+
+/-- The source never loads an integer or a pointer at a floating type. -/
+theorem load_flt_val {fm : FFmt} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
+    (h : Mem.Load m (Cfg.chunkOf (.flt fm)) al p b off m' v) : (∀ i, v ≠ .int i) ∧ ∀ q, v ≠ .ptr q := by
+  change Mem.Load m (.flt fm) al p b off m' v at h
+  cases h with
+  | mk _ _ hD =>
+    cases hD with
+    | flt => cases fm <;> simp [fltOfBytes]
+    | indet => split <;> simp
 
 theorem valRel_cast {n n' : Nat} (h : n = n') {v : Val} {ws : List (BitVec 8)}
     (hv : ValRel ta m n v (ofBytes n ws)) : ValRel ta m n' v (ofBytes n' ws) := by subst h; exact hv
@@ -156,12 +172,16 @@ theorem load_trel {t : Sty} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' :
     (hv : ValRel ta m' (8 * (Cfg.chunkOf t).size) v (ofBytes (8 * (Cfg.chunkOf t).size) ws)) :
     TRel ta m' t v (ofBytes t.width ws) := by
   cases t with
-  | ptr => exact ⟨hv, (fun i e => by subst e; exact (load_ptr_not_int hL).elim), fun _ _ => rfl, load_noFlt hL⟩
+  | ptr => exact ⟨hv, (fun i e => by subst e; exact (load_ptr_not_int hL).elim), fun _ _ => rfl, load_fltOk hL⟩
+  | flt fm =>
+    obtain ⟨hi, hq⟩ := load_flt_val hL
+    exact ⟨valRel_cast (width_eq (.flt fm)).symm hv, (fun i e => (hi i e).elim), (fun q e => (hq q e).elim),
+      load_fltOk hL⟩
   | int w s =>
     have hf : ∀ i, v = .int i → Sty.IntFits w s i := fun i e => by subst e; exact load_int_fits hL
     have e8 := width_eq (.int w s)
     refine ⟨valRel_cast e8.symm hv, fun i e => ?_, (fun q e => by subst e; exact (load_int_not_ptr hL).elim),
-      load_noFlt hL⟩
+      load_fltOk hL⟩
     have hfi := hf i e; subst e
     show ival s (ofBytes (Sty.int w s).width ws) = i
     rw [ofBytes_cast e8.symm hv]; exact ival_ofInt hfi
@@ -396,6 +416,35 @@ theorem copyBytes_spec {R W : Nat → Bool} {d s n : Nat} {f : FMem} (hd : d + n
 
 /-! ### Instructions -/
 
+/-! ### Floating operations
+
+The flat machine computes the x86 result of a floating operation
+(`farithBits`, `fconvBits`), which is one of the results the source
+permits (`X86Float.C.BinOp.eval_permitted`, `convertEval_permitted`,
+`IEEEFloat.C.convertPermitted_self`). -/
+
+theorem farith_permitted (op : FBin) (fm : FFmt) (x y : BitVec fm.bits) :
+    FltArith fm op.op (fltVal fm x) (fltVal fm y) (fltVal fm (farithBits op fm x y)) := by
+  have hop : fltBinOp op.op = some op.cop := by cases op <;> rfl
+  cases fm
+  · exact .f32 hop (X86Float.C.BinOp.eval_permitted IEEEFloat.Format.binary32_wf op.cop x y)
+  · exact .f64 hop (X86Float.C.BinOp.eval_permitted IEEEFloat.Format.binary64_wf op.cop x y)
+
+theorem fconv_permitted (fm fm' : FFmt) (x : BitVec fm.bits) :
+    FltConv fm fm' (fltVal fm x) (fltVal fm' (fconvBits fm fm' x)) := by
+  cases fm <;> cases fm'
+  · exact .f32f32 (IEEEFloat.C.convertPermitted_self _)
+  · exact .f32f64 (X86Float.C.convertEval_permitted IEEEFloat.Format.binary32 _ IEEEFloat.Format.binary64_wf (by decide) x)
+  · exact .f64f32 (X86Float.C.convertEval_permitted IEEEFloat.Format.binary64 _ IEEEFloat.Format.binary32_wf (by decide) x)
+  · exact .f64f64 (IEEEFloat.C.convertPermitted_self _)
+
+theorem fltArith_fmt {fm : FFmt} {o : CFrontend.Ast.ArithOp} {a b r : Val} (h : FltArith fm o a b r) :
+    isFltOf fm a = true ∧ isFltOf fm b = true := by
+  cases h <;> exact ⟨rfl, rfl⟩
+
+theorem fltConv_fmt {fm fm' : FFmt} {a r : Val} (h : FltConv fm fm' a r) : isFltOf fm a = true := by
+  cases h <;> rfl
+
 /-- **Instructions.** Whenever the source can execute an instruction
 other than a call, the flat machine executes it, and the source can make
 a related step. -/
@@ -457,14 +506,14 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       ofNat_toNat hlt, Cfg.storeBytes, length_bytesOf, ← chunk_size, hR', hW', Bool.or_false,
       Bool.false_eq_true, ↓reduceIte, hw]
     rfl
-  | @ptrAdd x p k _ q n q' scale hp hk hA =>
+  | @ptrAdd x p k _ q n q' whole scale hp hk hW hA =>
     obtain ⟨xa, hxa, hra⟩ := ev p hp
     obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
     obtain ⟨xk, hxk, hrk⟩ := ev k hk
     have hxk' : xk = BitVec.ofInt 64 n := hrk.1
     obtain ⟨t', ht', he⟩ := hI.ptrAdd_tgt htt.norm hA
-    have hm : (m.commitAdd q (n * scale)).blocks = m.blocks := by simp
-    refine ⟨_, _, a.temps.set x (BitVec.ofNat 64 t'), f, ?_, .ptrAdd hp hk hA, hI.commitAdd _ _,
+    have hm : (m.commitAdd q (ptrAddCommit whole (n * scale))).blocks = m.blocks := by simp
+    refine ⟨_, _, a.temps.set x (BitVec.ofNat 64 t'), f, ?_, .ptrAdd hp hk hW hA, hI.commitAdd _ _,
       MemExt.ofBlocks hm, Keeps.ofBlocks hm,
       (hρ.ext (MemExt.ofBlocks hm)).set x (trel_ptr (PtrTgt.congr hm ht'))⟩
     have e2 : BitVec.ofNat 64 tt + (show BitVec 64 from xk) * BitVec.ofNat 64 scale = BitVec.ofNat 64 t' := by
@@ -561,11 +610,12 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
           simp only [h0, ne_eq, decide_false, decide_not, Bool.not_false, bne_iff_ne]
           exact this
       | int i => exact (hra.2.1 i rfl).elim
-      | f32 _ => exact hra.2.2.2.elim
-      | f64 _ => exact hra.2.2.2.elim
+      | f32 _ => exact absurd hra.2.2.2 (by simp [FltOk])
+      | f64 _ => exact absurd hra.2.2.2 (by simp [FltOk])
       | undef => simp [truth] at ht
       | mixed => simp [truth] at ht
       | void => simp [truth] at ht
+      | agg => simp [truth] at ht
     refine ⟨_, m, a.temps.set x (boolBits b), f, ?_, .ptrTruth hp ht, hI, MemExt.refl _ _,
       Keeps.refl _, hρ.set x (trel_bool b)⟩
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some, key]
@@ -638,5 +688,21 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxd, hxs, Option.bind_eq_bind, Option.bind_some, Cfg.copyBytes,
       Cfg.copyPieces]
     rfl
+  | @farith fm x op pa pb _ va vb r ha hb hA =>
+    obtain ⟨xa, hxa, hra⟩ := ev pa ha
+    obtain ⟨xb, hxb, hrb⟩ := ev pb hb
+    have hf := fltArith_fmt hA
+    have hA' : FltArith fm op.op va vb (fltVal fm (farithBits op fm xa xb)) := by
+      rw [trel_flt_eq hra hf.1, trel_flt_eq hrb hf.2]; exact farith_permitted op fm xa xb
+    exact ⟨_, m, a.temps.set x (farithBits op fm xa xb), f,
+      by simp [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxb], .farith ha hb hA', hI, MemExt.refl _ _,
+      Keeps.refl _, hρ.set x (trel_fltVal fm _)⟩
+  | @fconv fm fm' x pa _ va r ha hC =>
+    obtain ⟨xa, hxa, hra⟩ := ev pa ha
+    have hC' : FltConv fm fm' va (fltVal fm' (fconvBits fm fm' xa)) := by
+      rw [trel_flt_eq hra (fltConv_fmt hC)]; exact fconv_permitted fm fm' xa
+    exact ⟨_, m, a.temps.set x (fconvBits fm fm' xa), f,
+      by simp [Cfg.FAct.instr, Cfg.FAct.eval, hxa], .fconv ha hC', hI, MemExt.refl _ _,
+      Keeps.refl _, hρ.set x (trel_fltVal fm' _)⟩
 
 end VerifiedCC.Bridge

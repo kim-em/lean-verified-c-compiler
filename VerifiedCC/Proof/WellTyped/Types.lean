@@ -1,0 +1,135 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.Expr
+import CFrontend.Check.WellTyped
+
+/-!
+# `Typed` from `WellTyped`: types
+
+The frontend's judgement compares types up to their typedef names
+(`CType.erase`) and, in places, their qualifiers; `Typed` compares slice
+types (`Slice.QualType.slice?`). The two agree on the slice's types,
+which are unqualified: `slice_eq_of_erase`. The integer facts of the
+judgement (`Representable`, `arithKindOf`) are those of `Typed`
+(`InRange`, `kindOf`) on the slice's integer types.
+
+Owner: lane T (totality).
+-/
+
+namespace VerifiedCC.Proof.WellTyped
+
+open CFrontend CFrontend.Ast VerifiedCC.Frontend
+open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy)
+
+/-! ### Qualifiers -/
+
+theorem plain_iff {q : Quals} : plainQuals q = true ↔ q = {} := by
+  obtain ⟨c, v, r, a⟩ := q
+  simp only [plainQuals, Quals.isNone, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq]
+  constructor
+  · rintro ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩; rfl
+  · intro h; cases h; simp
+
+theorem slice_quals {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) : q.quals = {} := by
+  obtain ⟨t, qs, w⟩ := q
+  simp only [Slice.QualType.slice?] at h
+  split at h
+  · rename_i hp; exact plain_iff.1 hp
+  · cases h
+
+theorem slice_quals' {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) : q.quals = {} := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+  exact slice_quals hτ
+
+theorem void_quals {q : QualType} (h : isVoidTy q = true) : q.quals = {} ∧ q.ty = .void := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t <;> simp only [isVoidTy, Bool.false_eq_true] at h
+  exact ⟨plain_iff.1 h, rfl⟩
+
+/-- A type of the slice or `void`: what the slice admits as the type of a
+value. -/
+def ValTy (q : QualType) : Prop := isVoidTy q = true ∨ (Slice.QualType.slice? q).isSome = true
+
+theorem ValTy.quals {q : QualType} (h : ValTy q) : q.quals = {} :=
+  h.elim (fun h => (void_quals h).1) slice_quals'
+
+/-! ### Typedef names -/
+
+mutual
+theorem ctype_slice_erase : ∀ t : CType, Slice.CType.slice? t.erase = Slice.CType.slice? t
+  | .void => rfl
+  | .int _ => rfl
+  | .enum _ => rfl
+  | .float _ => rfl
+  | .complex _ => rfl
+  | .pointer (.mk t q w) => by
+    have ih := qual_slice_erase (.mk t q w)
+    cases t <;> simp_all [CType.erase, QualType.erase, Slice.CType.slice?]
+  | .array _ _ => rfl
+  | .function _ => rfl
+  | .composite _ => rfl
+  | .nullptr => rfl
+  | .atomic _ _ _ => rfl
+
+theorem qual_slice_erase : ∀ q : QualType, Slice.QualType.slice? q.erase = Slice.QualType.slice? q
+  | .mk t q w => by
+    simp only [QualType.erase, Slice.QualType.slice?]
+    rw [ctype_slice_erase t]
+end
+
+/-- **Slice types up to typedef names**: two unqualified types whose
+erasures agree have one slice type. -/
+theorem slice_eq_of_erase {a b : QualType} (ha : a.quals = {}) (hb : b.quals = {}) (h : a.ty.erase = b.ty.erase) :
+    Slice.QualType.slice? a = Slice.QualType.slice? b := by
+  obtain ⟨ta, qa, wa⟩ := a
+  obtain ⟨tb, qb, wb⟩ := b
+  simp only [QualType.quals] at ha hb
+  subst ha hb
+  simp only [QualType.ty] at h
+  simp only [Slice.QualType.slice?, show plainQuals {} = true from rfl, ite_true]
+  rw [← ctype_slice_erase ta, h, ctype_slice_erase]
+
+/-- `void` up to typedef names, unqualified. -/
+theorem void_of_erase {a b : QualType} (ha : a.quals = {}) (hb : isVoidTy b = true) (h : a.ty.erase = b.ty.erase) :
+    isVoidTy a = true := by
+  obtain ⟨hbq, hbt⟩ := void_quals hb
+  obtain ⟨ta, qa, wa⟩ := a
+  simp only [QualType.quals] at ha
+  subst ha
+  rw [hbt] at h
+  simp only [QualType.ty] at h
+  cases ta <;> simp_all [CType.erase, isVoidTy, plainQuals, Quals.isNone]
+
+/-! ### Integers -/
+
+/-- A value of an integer kind (the judgement's `Representable`) is in its
+range (`C.InRange`). -/
+theorem natCast_two_pow_sub_one (n : Nat) : (((2 ^ n - 1 : Nat)) : Int) = (2 : Int) ^ n - 1 := by
+  rw [Int.ofNat_sub Nat.one_le_two_pow, Int.natCast_pow]; rfl
+
+theorem inRange_of_representable {k : IntKind} {v : Int}
+    (h : Check.Representable Target.x86_64_linux k v) : C.InRange Target.x86_64_linux k v := by
+  unfold Check.Representable Check.minVal Check.maxVal at h
+  unfold C.InRange Target.intMin Target.intMax
+  by_cases hb : k = .bool
+  · subst hb
+    simp only [ite_true] at h
+    refine ⟨by simpa [Target.isSigned] using h.1, ?_⟩
+    have : (1 : Int) ≤ (((2 ^ Target.x86_64_linux.intWidth .bool - 1 : Nat)) : Int) := by
+      rw [natCast_two_pow_sub_one]; decide
+    simp only [Target.isSigned, Bool.false_eq_true, ite_false]
+    omega
+  · simp only [hb, ite_false] at h
+    split
+    · rename_i hs
+      simp only [hs, ite_true] at h
+      refine ⟨by simpa [Int.natCast_pow] using h.1, ?_⟩
+      rw [natCast_two_pow_sub_one]; exact h.2
+    · rename_i hs
+      simp only [hs, Bool.false_eq_true, ite_false] at h
+      refine ⟨h.1, ?_⟩
+      rw [natCast_two_pow_sub_one]; exact h.2
+
+end VerifiedCC.Proof.WellTyped

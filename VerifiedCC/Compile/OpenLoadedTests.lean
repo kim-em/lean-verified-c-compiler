@@ -45,7 +45,7 @@ def idL : Linked where
   envRet := envRetL
 
 /-- The interface: the entry `f`, `int f(int)`. -/
-def idF : Open.Iface := { ext := [], entries := [⟨"f", "f", ⟨[32], some 32⟩⟩] }
+def idF : Open.Iface := { ext := [], entries := [⟨"f", "f", ⟨[.int 32], some (.int 32)⟩⟩] }
 
 /-- The initial memory: the stack `[0x11000, 0x11010)` (`ldSt`), zero. -/
 def idMem : DataMem := fill (fun _ => 0) ∅ 0x11000 16
@@ -234,18 +234,18 @@ theorem id_call_return :
     ∃ t, Star (Open.lts OI) (Open.init idState)
       [.callIn 0x401000 [Open.abiOf 32 5] [], .retOut (some (Open.abiOf 32 7))] t ∧ (Open.lts OI).final t := by
   have h1 : Open.Step OI (Open.init idState) (some (.callIn 0x401000 [Open.abiOf 32 5] []))
-      (.run s1 [.env sv1 0 (some 32)] []) :=
-    Open.Step.callIn (e := ⟨"f", "f", ⟨[32], some 32⟩⟩) (pc := Int64.ofNat 0x401000) (d' := d1) (ra := 0)
+      (.run s1 [.env sv1 0 (some (.int 32))] []) :=
+    Open.Step.callIn (e := ⟨"f", "f", ⟨[.int 32], some (.int 32)⟩⟩) (pc := Int64.ofNat 0x401000) (d' := d1) (ra := 0)
       (by simp [OI, Open.image, idF]) ((id_addr "f").trans id_addr_f) (by decide)
       ⟨idMem, idMem, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
       (by decide) (by decide) (by decide) ra0_foreign idMem_slot rfl rfl
-  have h2 : Open.Step OI (.run s1 [.env sv1 0 (some 32)] []) none (.run s2 [.env sv1 0 (some 32)] []) := by
+  have h2 : Open.Step OI (.run s1 [.env sv1 0 (some (.int 32))] []) none (.run s2 [.env sv1 0 (some (.int 32))] []) := by
     refine Open.Step.exec ?_ ?_ ⟨rfl, fun _ _ _ _ _ ⟨_, h, _⟩ => by simp [Open.image, Open.volRangesOf, idF] at h⟩ ret_out
     · rintro (⟨g, sig, h, -⟩ | ⟨sv, ra, w, ctl', h, hpc⟩)
       · rw [oi_ext] at h; cases h
       · cases h; revert hpc; decide
     · exact id_fetch
-  have h3 : Open.Step OI (.run s2 [.env sv1 0 (some 32)] []) (some (.retOut (some (Open.abiOf 32 7))))
+  have h3 : Open.Step OI (.run s2 [.env sv1 0 (some (.int 32))] []) (some (.retOut (some (Open.abiOf 32 7))))
       (.wait s2 [] []) :=
     Open.Step.retOut (by decide) (by unfold Saved.Holds; decide) rfl
   have hs := Star.step (L := Open.lts OI) h1 (Star.step (L := Open.lts OI) h2
@@ -276,7 +276,7 @@ def tcL : Linked where
   envRet := envRetL
 
 /-- The interface: the entry `int f(int)`, the import `int g(int)`. -/
-def tcF : Open.Iface := { ext := [("g", ⟨[32], some 32⟩)], entries := [⟨"f", "f", ⟨[32], some 32⟩⟩] }
+def tcF : Open.Iface := { ext := [("g", ⟨[.int 32], some (.int 32)⟩)], entries := [⟨"f", "f", ⟨[.int 32], some (.int 32)⟩⟩] }
 
 abbrev tcI : Image := tcL.toImage ldSt
 
@@ -389,8 +389,8 @@ theorem tc_link_loaded : Link.LinkLoaded tcL ldSt idState := by
 
 abbrev TI : Open.Image := Open.image tcL ldSt tcF
 
-theorem ti_ext {g : Label} {sig : Open.AbiSig} (h : TI.ext g = some sig) : g = "g" ∧ sig = ⟨[32], some 32⟩ := by
-  change [("g", (⟨[32], some 32⟩ : Open.AbiSig))].lookup g = some sig at h
+theorem ti_ext {g : Label} {sig : Open.AbiSig} (h : TI.ext g = some sig) : g = "g" ∧ sig = ⟨[.int 32], some (.int 32)⟩ := by
+  change [("g", (⟨[.int 32], some (.int 32)⟩ : Open.AbiSig))].lookup g = some sig at h
   simp only [List.lookup_cons, List.lookup_nil] at h
   by_cases e : g = "g"
   · subst e; simp at h; exact ⟨rfl, h.symm⟩
@@ -510,11 +510,11 @@ theorem tc_call_out :
   have hnil : ∀ (b : Nat) (m : DataMem), Open.EnvMem TI b m [] [] m [] := fun _ m =>
     ⟨m, m, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
   have h1 : Open.Step TI (Open.init idState) (some (.callIn 0x401000 [Open.abiOf 32 5] []))
-      (.run s1 [.env sv1 0 (some 32)] []) :=
-    Open.Step.callIn (e := ⟨"f", "f", ⟨[32], some 32⟩⟩) (pc := Int64.ofNat 0x401000) (d' := d1) (ra := 0)
+      (.run s1 [.env sv1 0 (some (.int 32))] []) :=
+    Open.Step.callIn (e := ⟨"f", "f", ⟨[.int 32], some (.int 32)⟩⟩) (pc := Int64.ofNat 0x401000) (d' := d1) (ra := 0)
       (by simp [TI, Open.image, tcF]) ((tc_addr "f").trans tc_addrs.1) (by decide)
       (hnil _ _) (by decide) (by decide) (by decide) ra0_foreign_tc idMem_slot rfl rfl
-  have h2 : Open.Step TI (.run s1 [.env sv1 0 (some 32)] []) none (.run t2 [.env sv1 0 (some 32)] []) := by
+  have h2 : Open.Step TI (.run s1 [.env sv1 0 (some (.int 32))] []) none (.run t2 [.env sv1 0 (some (.int 32))] []) := by
     refine Open.Step.exec ?_ ?_ ⟨rfl, fun _ _ _ _ _ ⟨_, h, _⟩ => by simp [Open.image, Open.volRangesOf, tcF] at h⟩ jmp_out
     · rintro (⟨g, sig, h, hpc⟩ | ⟨sv, ra, w, ctl', h, hpc⟩)
       · obtain ⟨rfl, -⟩ := ti_ext h
@@ -522,17 +522,79 @@ theorem tc_call_out :
         revert hpc; decide
       · cases h; revert hpc; decide
     · exact tc_fetch
-  have h3 : Open.Step TI (.run t2 [.env sv1 0 (some 32)] []) (some (.extCall "g" [Open.abiOf 32 5]))
-      (.wait t2 [.ext "g" (Saved.of d1.regs) 0 (some 32), .env sv1 0 (some 32)] []) :=
-    Open.Step.extCall (sig := ⟨[32], some 32⟩) rfl (by decide)
+  have h3 : Open.Step TI (.run t2 [.env sv1 0 (some (.int 32))] []) (some (.extCall "g" [Open.abiOf 32 5]))
+      (.wait t2 [.ext "g" (Saved.of d1.regs) 0 (some (.int 32)), .env sv1 0 (some (.int 32))] []) :=
+    Open.Step.extCall (sig := ⟨[.int 32], some (.int 32)⟩) rfl (by decide)
       ((tc_addr "g").trans tc_addrs.2.1) (by decide) rfl idMem_slot (by decide) (by decide)
-  have h4 : Open.Step TI (.wait t2 [.ext "g" (Saved.of d1.regs) 0 (some 32), .env sv1 0 (some 32)] [])
-      (some (.extRet (some (Open.abiOf 32 9)) [])) (.run ⟨d3, Int64.ofBitVec 0⟩ [.env sv1 0 (some 32)] []) :=
+  have h4 : Open.Step TI (.wait t2 [.ext "g" (Saved.of d1.regs) 0 (some (.int 32)), .env sv1 0 (some (.int 32))] [])
+      (some (.extRet (some (Open.abiOf 32 9)) [])) (.run ⟨d3, Int64.ofBitVec 0⟩ [.env sv1 0 (some (.int 32))] []) :=
     Open.Step.extRet (d' := d3) (hnil _ _) rfl (by unfold Saved.Holds; decide) (by decide) rfl
-  have h5 : Open.Step TI (.run ⟨d3, Int64.ofBitVec 0⟩ [.env sv1 0 (some 32)] []) (some (.retOut (some (Open.abiOf 32 9))))
+  have h5 : Open.Step TI (.run ⟨d3, Int64.ofBitVec 0⟩ [.env sv1 0 (some (.int 32))] []) (some (.retOut (some (Open.abiOf 32 9))))
       (.wait ⟨d3, Int64.ofBitVec 0⟩ [] []) :=
     Open.Step.retOut (by decide) (by unfold Saved.Holds; decide) rfl
   refine ⟨_, Star.step (L := Open.lts TI) h1 (Star.step (L := Open.lts TI) h2 (Star.step (L := Open.lts TI) h3
     (Star.step (L := Open.lts TI) h4 (Star.step (L := Open.lts TI) h5 (Star.refl (L := Open.lts TI) _))))), trivial⟩
+
+/-! ### Both register banks full (Codex's fourth review of PR #151)
+
+The same linked program, with the import `g` and the entry `f` of
+fourteen arguments, six INTEGER and eight SSE, and a `double` result:
+the loader assumption is satisfiable for them (a cap on the total number
+of arguments in `Boundary.arity` or `Boundary.entryArity` would make it
+impossible). -/
+
+/-- Six `long` and eight `double` arguments, a `double` result. -/
+def fullSig : Open.AbiSig := ⟨List.replicate 6 (.int 64) ++ List.replicate 8 (.sse 64), some (.sse 64)⟩
+
+def fullF : Open.Iface := { ext := [("g", fullSig)], entries := [⟨"f", "f", fullSig⟩] }
+
+abbrev FI : Open.Image := Open.image tcL ldSt fullF
+
+theorem fi_ext {g : Label} {sig : Open.AbiSig} (h : FI.ext g = some sig) : g = "g" ∧ sig = fullSig := by
+  change [("g", fullSig)].lookup g = some sig at h
+  simp only [List.lookup_cons, List.lookup_nil] at h
+  by_cases e : g = "g"
+  · subst e; simp at h; exact ⟨rfl, h.symm⟩
+  · have : (g == "g") = false := by simpa using e
+    rw [this] at h; cases h
+
+theorem fi_foreignCode : FI.foreignCode = [(0x401010, 0x401020)] := by decide +kernel
+
+theorem full_loaded : Open.LinkLoaded tcL ldSt fullF idState where
+  link := tc_link_loaded
+  boundary :=
+    { extAddr := fun g sig h => by
+        obtain ⟨rfl, -⟩ := fi_ext h
+        exact ⟨_, (tc_addr "g").trans tc_addrs.2.1⟩
+      extStub := fun g sig pc h hpc d hd i => by
+        obtain ⟨rfl, -⟩ := fi_ext h
+        rw [show FI.base.addr "g" = tcL.addr "g" from tc_addr "g", tc_addrs.2.1] at hpc
+        cases hpc
+        exact tc_stub d hd i
+      extForeign := fun g sig pc h hpc => by
+        obtain ⟨rfl, -⟩ := fi_ext h
+        rw [show FI.base.addr "g" = tcL.addr "g" from tc_addr "g", tc_addrs.2.1] at hpc
+        cases hpc
+        rw [fi_foreignCode]; unfold Open.InRanges; decide
+      extInj := fun g g' sig sig' pc h h' _ _ => by rw [(fi_ext h).1, (fi_ext h').1]
+      arity := fun g sig h => by obtain ⟨-, rfl⟩ := fi_ext h; decide
+      entryArity := fun e he => by
+        simp only [Open.image, fullF, List.mem_cons, List.not_mem_nil, or_false] at he
+        subst he; decide
+      entryFetch := fun e he => by
+        simp only [Open.image, fullF, List.mem_cons, List.not_mem_nil, or_false] at he
+        subst he
+        exact ⟨_, (tc_addr "f").trans tc_addrs.1, tc_fetch⟩
+      foreignInCode := fun r hr => by
+        rw [fi_foreignCode] at hr
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+        subst hr
+        rw [show FI.base.codeLo = tcI.codeLo from rfl, show FI.base.codeHi = tcI.codeHi from rfl, tc_code.1,
+          tc_code.2.1]
+        decide
+      guard := by decide }
+  objsFit := by decide +kernel
+  volsFit := rfl
+  declsFit := by decide +kernel
 
 end VerifiedCC.Compile.OpenLoadedTests

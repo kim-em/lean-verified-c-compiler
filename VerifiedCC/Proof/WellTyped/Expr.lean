@@ -1,0 +1,1586 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.WellTyped.ExprBase
+import VerifiedCC.Proof.WellTyped.Program
+
+/-!
+# `Typed` from `WellTyped`: expressions
+
+Each node of a well-typed expression of the slice (`Setting`, `SOk`) has
+`Typed`'s facts (`Res`): one lemma per node, from its operands' facts,
+and `res_expr`, by recursion on the expression, for all of them.
+
+The judgement and `Typed` mostly ask the same of a node, the judgement
+of types up to typedef names (`CType.erase`), `Typed` of slice types; the
+slice's checks give the rest (`Slice.checkNode`: the integer kinds, the
+conversions, the byte swap's type; `Slice.compExpr`: the element size of
+pointer arithmetic on a structure). A call asks more: its callee is
+compatible, as `C.funCompat` has it, with the unit's declaration of the
+function. The judgement gives that the designator's type is compatible
+(`Compatible`) with the declaration's; on the slice's signatures,
+compatible types are the same up to typedef names (`fun_erase`), and so
+`C.funCompat` (`funCompat_of_erase`). The declaration is a function
+(not an object of function type, `ObjTy.not_fun`) and has a signature of
+the slice because the unit uses it (`Setting`, `SOk.refs`).
+
+An expression whose value is discarded (an operand of a cast to `void`,
+a comma's left operand) has `Typed.expr` (`res_disc`): its checks are
+those of its value, except for `__builtin_memcpy`, which the slice admits
+only there and whose `void *` value has no `Res` (`res_memcpy`; its
+pointer operands are conversions, whose operands `res_inners` reaches).
+
+Owner: lane T (totality).
+-/
+
+namespace VerifiedCC.Proof.WellTyped
+
+open CFrontend CFrontend.Ast CFrontend.Check VerifiedCC.Frontend
+open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy checkExpr checkNode compExpr compNode)
+open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne)
+
+variable {Γ : Env} {X : Typed.Ctx}
+
+theorem Res.rv {e : Expr} (hc : e.cat = .rvalue) (h : Typed.expr X e = true) (hv : ValTy e.ty) : Res X e :=
+  ⟨fun _ => ⟨h, hv⟩, fun h' => by rw [hc] at h'; cases h'⟩
+
+theorem Res.lv {e : Expr} (hc : e.cat = .lvalue) (h : Typed.lvalue X e = true) (hv : ObjTy e.ty) : Res X e :=
+  ⟨fun h' => (by rw [hc] at h'; cases h'), fun _ => ⟨h, hv⟩⟩
+
+theorem ValTy.of_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (h : (checkExpr (.mk n ty c loc)).rejections.isEmpty = true) (hn : ¬ Desig n) : ValTy ty :=
+  ((checkExpr_mk h).2.2.resolve_left fun h => hn h.1).2
+
+theorem res_logNot (_hS : Setting Γ X) {x : Expr} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.logNot x) ty c loc)) (hs : SOk X (.mk (.logNot x) ty c loc))
+    (ih : ExprWT Γ x → SOk X x → Res X x) : Res X (.mk (.logNot x) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode] at hn
+  simp only [compExpr, compNode] at hc
+  cases hw with
+  | logNot hC hok hx =>
+    obtain ⟨hcat, hxc, hxs, hT⟩ := hok
+    obtain ⟨hxe, hxv⟩ := (ih hx (hs.child hn hc (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hxc
+    refine Res.rv hcat ?_ hv
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true]
+    refine ⟨⟨hxe, isScalar_of hxv hxs⟩, ?_⟩
+    have := slice_int_of (k := .int) hv (P := Γ.prog) (by simp [hT, Check.intKindOf])
+    simp [Typed.qIsInt, this]
+
+theorem ObjTy.of_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (h : (checkExpr (.mk n ty c loc)).rejections.isEmpty = true) (hn : Desig n) : ObjTy ty :=
+  ((checkExpr_mk h).2.2.resolve_right fun h => h.1 hn).2
+
+theorem ObjTy.not_void {q : QualType} (h : ObjTy q) : q.ty ≠ .void := by
+  obtain ⟨t, qs, w⟩ := q
+  intro hv; simp only [QualType.ty] at hv; subst hv
+  rcases h with h | h <;> simp [Slice.QualType.object?, Slice.QualType.compObject?, Slice.QualType.slice?,
+    Slice.CType.slice?] at h
+
+theorem res_varLocal (hS : Setting Γ X) {x : String} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.var (.local x)) ty c loc)) (hs : SOk X (.mk (.var (.local x)) ty c loc)) :
+    Res X (.mk (.var (.local x)) ty c loc) := by
+  have ho := ObjTy.of_mk hs.check trivial
+  cases hw with
+  | varLocal hC hcat hsc hvm hvn hT =>
+    refine Res.lv hcat ?_ ho
+    simp only [Typed.lvalue, Typed.Ctx.varTy, Option.isSome_map]
+    exact List.find?_isSome.2 ⟨_, hS.vars ▸ hvm, by simp [hvn]⟩
+
+theorem res_varGlobal (hS : Setting Γ X) {s : String} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.var (.global s)) ty c loc)) (hs : SOk X (.mk (.var (.global s)) ty c loc)) :
+    Res X (.mk (.var (.global s)) ty c loc) := by
+  have ho := ObjTy.of_mk hs.check trivial
+  cases hw with
+  | varGlobal hC hcat hg hgs hq hcomp =>
+    exact Res.lv hcat (by simpa [Typed.lvalue] using declLinkage_of_global (hS.prog ▸ hg) hgs) ho
+  | varFunction hC hcat hf hfs hq hcomp =>
+    exact Res.lv hcat (by simpa [Typed.lvalue] using declLinkage_of_fun (hS.prog ▸ hf) hfs) ho
+
+theorem constOk_of {ty : QualType} {k : IntKind} {v : Int} (hk : Slice.QualType.slice? ty = some (.int k))
+    (h : Representable Target.x86_64_linux k v) : (Typed.qIsIntTy ty && Typed.constOk ty v) = true := by
+  simp only [Typed.qIsIntTy, Typed.constOk, hk, Bool.true_and, decide_eq_true_eq]
+  exact inRange_of_representable h
+
+theorem typed_intConst (hS : Setting Γ X) {v : Int} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.intConst v) ty c loc)) (hv : ValTy ty) :
+    Typed.expr X (.mk (.intConst v) ty c loc) = true := by
+  cases hw with
+  | intConst hC hok =>
+    obtain ⟨-, hm⟩ := hok
+    simp only [Typed.expr, Typed.node']
+    rcases ValTy.cases hv with h | ⟨k, hk, hsk⟩ | ⟨p, τ, hp, -⟩
+    · rw [h] at hm; simp [intKindOf] at hm
+    · rw [hk] at hm; simp only [intKindOf] at hm
+      exact constOk_of hsk (hS.target ▸ hm)
+    · rw [hp] at hm; simp [intKindOf] at hm
+
+theorem res_intConst (hS : Setting Γ X) {v : Int} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.intConst v) ty c loc)) (hs : SOk X (.mk (.intConst v) ty c loc)) :
+    Res X (.mk (.intConst v) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hcat : ExprWT Γ (.mk (.intConst v) ty c loc) → c = .rvalue := by
+    intro hw; cases hw with
+    | intConst hC hok => exact hok.1
+  exact Res.rv (hcat hw) (typed_intConst hS hw hv) hv
+
+theorem typed_sizeofType (hS : Setting Γ X) {A : QualType} {v : Nat} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.sizeofType A v) ty c loc)) (hv : ValTy ty) :
+    Typed.expr X (.mk (.sizeofType A v) ty c loc) = true := by
+  cases hw with
+  | sizeofType hC hok =>
+    obtain ⟨-, hT, -, -, -, hr⟩ := hok
+    simp only [Typed.expr, Typed.node']
+    rw [hS.target] at hT hr
+    exact constOk_of (slice_int_of hv (P := Γ.prog) (by simp [hT, intKindOf])) hr
+
+theorem res_sizeofType (hS : Setting Γ X) {A : QualType} {v : Nat} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.sizeofType A v) ty c loc)) (hs : SOk X (.mk (.sizeofType A v) ty c loc)) :
+    Res X (.mk (.sizeofType A v) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hcat : ExprWT Γ (.mk (.sizeofType A v) ty c loc) → c = .rvalue := by
+    intro hw; cases hw with
+    | sizeofType hC hok => exact hok.1
+  exact Res.rv (hcat hw) (typed_sizeofType hS hw hv) hv
+
+theorem res_alignofType (hS : Setting Γ X) {A : QualType} {v : Nat} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.alignofType A v) ty c loc)) (hs : SOk X (.mk (.alignofType A v) ty c loc)) :
+    Res X (.mk (.alignofType A v) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  cases hw with
+  | alignofType hC hok =>
+    obtain ⟨hcat, hT, -, -, -, hr⟩ := hok
+    refine Res.rv hcat ?_ hv
+    simp only [Typed.expr, Typed.node']
+    rw [hS.target] at hT hr
+    exact constOk_of (slice_int_of hv (P := Γ.prog) (by simp [hT, intKindOf])) hr
+
+theorem qIsInt_of {ty : QualType} {P : Program} (hv : ValTy ty) (hT : ty.ty = .int .int) : Typed.qIsInt ty = true := by
+  have := slice_int_of (k := .int) hv (P := P) (by simp [hT, intKindOf])
+  simp [Typed.qIsInt, this]
+
+theorem res_logic (_hS : Setting Γ X) {a b : Expr} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (and : Bool)
+    (hw : ExprWT Γ (.mk (if and then .logAnd a b else .logOr a b) ty c loc))
+    (hs : SOk X (.mk (if and then .logAnd a b else .logOr a b) ty c loc))
+    (iha : ExprWT Γ a → SOk X a → Res X a) (ihb : ExprWT Γ b → SOk X b → Res X b) :
+    Res X (.mk (if and then .logAnd a b else .logOr a b) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by cases and <;> simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  cases and <;> simp only [Bool.false_eq_true, ite_false, ite_true] at hw hs hn hc ⊢ <;>
+    simp only [checkNode, compExpr, compNode, rej_append, isEmpty_append] at hn hc
+  · cases hw with
+    | logOr hC hok ha hb =>
+      obtain ⟨hcat, hac, hbc, has, hbs, hT⟩ := hok
+      obtain ⟨hae, hav⟩ := (iha ha (hs.child hn.1 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hac
+      obtain ⟨hbe, hbv⟩ := (ihb hb (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hbc
+      refine Res.rv hcat ?_ hv
+      simp only [Typed.expr, Typed.node', Bool.and_eq_true]
+      exact ⟨⟨⟨⟨hae, hbe⟩, isScalar_of hav has⟩, isScalar_of hbv hbs⟩, qIsInt_of (P := Γ.prog) hv hT⟩
+  · cases hw with
+    | logAnd hC hok ha hb =>
+      obtain ⟨hcat, hac, hbc, has, hbs, hT⟩ := hok
+      obtain ⟨hae, hav⟩ := (iha ha (hs.child hn.1 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hac
+      obtain ⟨hbe, hbv⟩ := (ihb hb (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hbc
+      refine Res.rv hcat ?_ hv
+      simp only [Typed.expr, Typed.node', Bool.and_eq_true]
+      exact ⟨⟨⟨⟨hae, hbe⟩, isScalar_of hav has⟩, isScalar_of hbv hbs⟩, qIsInt_of (P := Γ.prog) hv hT⟩
+
+theorem res_deref (_hS : Setting Γ X) {x : Expr} {sb : Bool} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.deref x sb) ty c loc)) (hs : SOk X (.mk (.deref x sb) ty c loc))
+    (ih : ExprWT Γ x → SOk X x → Res X x) : Res X (.mk (.deref x sb) ty c loc) := by
+  have ho := ObjTy.of_mk hs.check trivial
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode] at hn
+  simp only [compExpr, compNode] at hc
+  cases hw with
+  | deref hC hok hx =>
+    obtain ⟨hcat, hxc, -, hm⟩ := hok
+    obtain ⟨hxe, hxv⟩ := (ih hx (hs.child hn hc (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hxc
+    refine Res.lv hcat ?_ ho
+    simp only [Typed.lvalue, Bool.and_eq_true]
+    refine ⟨hxe, isPtr_of hxv ?_⟩
+    split at hm
+    · rename_i q hq; simp [hq, isPointerTy]
+    · cases hm
+
+theorem res_addrOf (_hS : Setting Γ X) {x : Expr} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.addrOf x) ty c loc)) (hs : SOk X (.mk (.addrOf x) ty c loc))
+    (ih : ExprWT Γ x → SOk X x → Res X x) : Res X (.mk (.addrOf x) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode] at hn
+  simp only [compExpr, compNode] at hc
+  cases hw with
+  | addrOf hC hok hreg hx =>
+    obtain ⟨hcat, hxc, -, -, hT⟩ := hok
+    obtain ⟨hxl, -⟩ := (ih hx (hs.child hn hc (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hxc
+    refine Res.rv hcat ?_ hv
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true]
+    refine ⟨hxl, isPtr_of hv ?_⟩
+    rw [← isPointerTy_erase, hT]; rfl
+
+theorem res_member (_hS : Setting Γ X) {x : Expr} {cc i : Nat} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.member x cc i) ty c loc)) (hs : SOk X (.mk (.member x cc i) ty c loc))
+    (ih : ExprWT Γ x → SOk X x → Res X x) : Res X (.mk (.member x cc i) ty c loc) := by
+  have ho := ObjTy.of_mk hs.check trivial
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode] at hn
+  simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
+  cases hw with
+  | member hC hok hx =>
+    obtain ⟨hcat, hxt, -⟩ := hok
+    have hr := ih hx (hs.child hn hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))
+    cases c with
+    | rvalue =>
+      obtain ⟨-, hxv⟩ := hr.1 hcat.symm
+      rcases ValTy.cases hxv with h | ⟨k, h, -⟩ | ⟨p, τ, h, -⟩ <;> rw [h] at hxt <;> cases hxt
+    | lvalue =>
+      obtain ⟨hxl, -⟩ := hr.2 hcat.symm
+      refine Res.lv rfl ?_ ho
+      simp only [Typed.lvalue, Bool.and_eq_true, decide_eq_true_eq]
+      refine ⟨⟨hxl, hcat.symm⟩, ?_⟩
+      have hm := hc.1
+      unfold Slice.checkMember at hm
+      split at hm
+      · split at hm
+        · rename_i mb hmb
+          split at hm
+          · rename_i hlt
+            simp only [Typed.memberOk, hmb, decide_eq_true_eq]
+            exact of_decide_eq_true hlt
+          · simp [reject_ne] at hm
+        · simp [reject_ne] at hm
+      · simp [reject_ne] at hm
+
+theorem intKind_complexOf {k : ArithKind} (hk : Slice.intKind k = true) : k.complexOf? = none := by
+  cases k <;> simp_all [Slice.intKind, ArithKind.complexOf?]
+
+theorem slice_eq_val {a b : QualType} (ha : ValTy a) (hb : ValTy b) (h : a.ty.erase = b.ty.erase) :
+    Slice.QualType.slice? a = Slice.QualType.slice? b := ValTy.slice_eq ha hb h
+
+/-- The slice type of a value of a promoted integer kind of the slice, by
+its judgement's arithmetic kind. -/
+theorem slice_of_arithKind {q : QualType} {k : ArithKind} {P : Program} (hv : ValTy q)
+    (ha : arithKindOf Target.x86_64_linux P q.ty = some k) :
+    ∃ ik, Slice.QualType.slice? q = some (.int ik) := by
+  rcases ValTy.cases hv with h | ⟨ik, h, hs⟩ | ⟨p, τ, h, -⟩
+  · rw [h] at ha; simp [arithKindOf, intKindOf] at ha
+  · exact ⟨ik, hs⟩
+  · rw [h] at ha; simp [arithKindOf, intKindOf] at ha
+
+theorem res_unary (hS : Setting Γ X) {op : UnaryArith} {k : ArithKind} {x : Expr} {ty : QualType} {c : ValueCat}
+    {loc : SrcPos} (hw : ExprWT Γ (.mk (.unary op k x) ty c loc)) (hs : SOk X (.mk (.unary op k x) ty c loc))
+    (ih : ExprWT Γ x → SOk X x → Res X x) : Res X (.mk (.unary op k x) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode, rej_append, isEmpty_append] at hn
+  simp only [compExpr, compNode] at hc
+  have hk : Slice.intKind k = true := ite_ok hn.1
+  cases hw with
+  | unary hC hok hx =>
+    obtain ⟨hcat, hxc, -, hm⟩ := hok
+    rw [intKind_complexOf hk] at hm
+    obtain ⟨-, hTe, -, hak, -⟩ := hm
+    obtain ⟨hxe, hxv⟩ := (ih hx (hs.child hn.2 hc (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hxc
+    refine Res.rv hcat ?_ hv
+    rw [hS.target] at hak
+    obtain ⟨ik, hik⟩ := slice_of_arithKind hv hak
+    have heq : Slice.QualType.slice? ty = Slice.QualType.slice? x.ty := slice_eq_val hv hxv hTe
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, Typed.tyOf, Typed.isIntTy, beq_iff_eq]
+    refine ⟨⟨⟨heq ▸ arithOk_of hik hak hk, hxe⟩, isIntTy_of_slice (heq ▸ hik)⟩, heq⟩
+
+theorem erase_parts {a b : QualType} (h : a.erase = b.erase) : a.ty.erase = b.ty.erase ∧ a.quals = b.quals := by
+  obtain ⟨ta, qa, wa⟩ := a
+  obtain ⟨tb, qb, wb⟩ := b
+  simp only [QualType.erase, QualType.mk.injEq] at h
+  exact ⟨h.1, h.2.1⟩
+
+theorem discarded_rvalue {e : Expr} (h : (Slice.checkDiscarded e).rejections.isEmpty = true) : e.cat = .rvalue := by
+  unfold Slice.checkDiscarded at h
+  split at h
+  · assumption
+  · simp [reject_ne] at h
+
+theorem res_arith (hS : Setting Γ X) {op : ArithOp} {k : ArithKind} {a b : Expr} {fe : Bool} {ty : QualType}
+    {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.arith op k a b fe) ty c loc)) (hs : SOk X (.mk (.arith op k a b fe) ty c loc))
+    (iha : ExprWT Γ a → SOk X a → Res X a) (ihb : ExprWT Γ b → SOk X b → Res X b) :
+    Res X (.mk (.arith op k a b fe) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode, rej_append, isEmpty_append] at hn
+  simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
+  have hk : Slice.intKind k = true := ite_ok hn.1.1
+  cases hw with
+  | arith hC hok ha hb =>
+    obtain ⟨hcat, hac, hbc, hm⟩ := hok
+    rw [intKind_complexOf hk] at hm
+    obtain ⟨-, -, -, hak, hlT, hr, -⟩ := hm
+    obtain ⟨hae, hav⟩ := (iha ha (hs.child hn.1.2 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hac
+    obtain ⟨hbe, hbv⟩ := (ihb hb (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hbc
+    refine Res.rv hcat ?_ hv
+    rw [hS.target] at hak
+    obtain ⟨ik, hik⟩ := slice_of_arithKind hv hak
+    have heq : Slice.QualType.slice? ty = Slice.QualType.slice? a.ty := slice_eq_val hv hav hlT.symm
+    have hro : Typed.rightOk op a b = true := by
+      cases op <;> simp only [ArithOp.isShift, ite_true, ite_false, Bool.false_eq_true, ite_false] at hr <;>
+        simp only [Typed.rightOk, Typed.tyOf, beq_iff_eq, Typed.isIntTy]
+      all_goals first
+        | exact isIntTy_of hbv hr.2
+        | exact slice_eq_val hbv hav (hr.trans hlT.symm)
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, Typed.tyOf, beq_iff_eq]
+    exact ⟨⟨⟨⟨⟨heq ▸ arithOk_of hik hak hk, hae⟩, hbe⟩, isIntTy_of_slice (heq ▸ hik)⟩, hro⟩, heq⟩
+
+theorem cmpOk_of {q : QualType} {ik : IntKind} {k : CmpKind} {P : Program}
+    (hq : Slice.QualType.slice? q = some (.int ik)) (hp : isPromotedArith Target.x86_64_linux q.ty = true)
+    (hk : (arithKindOf Target.x86_64_linux P q.ty).map cmpKindOf = some k) :
+    Typed.cmpOk k (Slice.QualType.slice? q) = true := by
+  rw [slice_ty_eq hq] at hp hk
+  rw [hq]
+  simp only [arithKindOf, intKindOf, Option.map_some, Option.some.injEq] at hk
+  have hb : ik ≠ .bool := by
+    intro h; subst h; revert hp; decide
+  simp only [Typed.cmpOk, Bool.and_eq_true, decide_eq_true_eq]
+  refine ⟨by cases ik <;> first | rfl | exact absurd rfl hb, ?_⟩
+  rw [← hk]; split <;> rfl
+
+theorem res_cmp (hS : Setting Γ X) {op : CmpOp} {k : CmpKind} {a b : Expr} {fe : Bool} {ty : QualType}
+    {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.cmp op k a b fe) ty c loc)) (hs : SOk X (.mk (.cmp op k a b fe) ty c loc))
+    (iha : ExprWT Γ a → SOk X a → Res X a) (ihb : ExprWT Γ b → SOk X b → Res X b) :
+    Res X (.mk (.cmp op k a b fe) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode, rej_append, isEmpty_append] at hn
+  simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
+  have hk : Slice.cmpKind k = true := ite_ok hn.1.1
+  cases hw with
+  | cmp hC hok ha hb =>
+    obtain ⟨hcat, hac, hbc, hT, -, -, hab, hm⟩ := hok
+    obtain ⟨hae, hav⟩ := (iha ha (hs.child hn.1.2 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hac
+    obtain ⟨hbe, hbv⟩ := (ihb hb (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hbc
+    refine Res.rv hcat ?_ hv
+    have hi : Typed.qIsInt ty = true := qIsInt_of (P := Γ.prog) hv hT
+    rw [hS.target] at hm
+    cases k
+    case pointer =>
+      simp only [ite_true] at hm
+      have hpa : isPointerTy a.ty.ty = true := by
+        rcases ValTy.cases hav with h | ⟨k, h, -⟩ | ⟨p, τ, h, -⟩ <;> rw [h] at hm ⊢ <;> simp_all [isPointerTy]
+      have hpb : isPointerTy b.ty.ty = true := by rw [← isPointerTy_erase, ← hab, isPointerTy_erase]; exact hpa
+      simp only [Typed.expr, Typed.node', Bool.and_eq_true]
+      exact ⟨⟨⟨⟨hae, hbe⟩, isPtr_of hav hpa⟩, isPtr_of hbv hpb⟩, hi⟩
+    all_goals first
+      | (simp [Slice.cmpKind] at hk; done)
+      | skip
+    all_goals
+      simp only [reduceCtorEq, ite_false, CmpKind.complexOf?] at hm
+      obtain ⟨hp, hak⟩ := hm
+      have hlv : ValTy a.ty := hav
+      rcases ValTy.cases hav with h | ⟨ik, h, hik⟩ | ⟨p, τ, h, -⟩
+      · rw [h] at hp; simp [isPromotedArith] at hp
+      · have hba : Slice.QualType.slice? b.ty = Slice.QualType.slice? a.ty := slice_eq_val hbv hav hab.symm
+        simp only [Typed.expr, Typed.node', Bool.and_eq_true, Typed.tyOf, beq_iff_eq]
+        exact ⟨⟨⟨⟨⟨cmpOk_of hik hp hak, hae⟩, hbe⟩, isIntTy_of_slice hik⟩, hba⟩, hi⟩
+      · rw [h] at hp; simp [isPromotedArith] at hp
+
+theorem res_assign (_hS : Setting Γ X) {l r : Expr} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.assign l r) ty c loc)) (hs : SOk X (.mk (.assign l r) ty c loc))
+    (ihl : ExprWT Γ l → SOk X l → Res X l) (ihr : ExprWT Γ r → SOk X r → Res X r) :
+    Res X (.mk (.assign l r) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode, rej_append, isEmpty_append] at hn
+  simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
+  cases hw with
+  | assign hC hok hconst hl hr =>
+    obtain ⟨hcat, ⟨hlc, -, -⟩, hrc, hre, -, hTe⟩ := hok
+    obtain ⟨hll, hlo⟩ := (ihl hl (hs.child hn.1 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hlc
+    obtain ⟨hre', hrv⟩ := (ihr hr (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hrc
+    refine Res.rv hcat ?_ hv
+    have h1 : Slice.QualType.slice? ty = Slice.QualType.slice? l.ty := slice_eq_of_erase hv.quals hlo.quals hTe
+    have h2 : Slice.QualType.slice? r.ty = Slice.QualType.slice? l.ty := slice_eq_of_erase hrv.quals hlo.quals hre
+    have hsome : (Slice.QualType.slice? ty).isSome = true :=
+      hv.slice fun h => hlo.not_void (erase_eq_void (hTe.symm.trans (by rw [h]; rfl)))
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, Typed.tyOf, beq_iff_eq, Typed.isScalar]
+    exact ⟨⟨⟨⟨hll, h1 ▸ hsome⟩, hre'⟩, h2⟩, h1⟩
+
+theorem res_comma (_hS : Setting Γ X) {a b : Expr} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.comma a b) ty c loc)) (hs : SOk X (.mk (.comma a b) ty c loc))
+    (iha : ExprWT Γ a → SOk X a true → a.cat = .rvalue → Typed.expr X a = true)
+    (ihb : ExprWT Γ b → SOk X b → Res X b) :
+    Res X (.mk (.comma a b) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode, rej_append, isEmpty_append] at hn
+  simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
+  cases hw with
+  | comma hC hok ha hb =>
+    obtain ⟨hcat, hbc, hTe⟩ := hok
+    have hae := iha ha (hs.child hn.1.2 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h])) (discarded_rvalue hn.1.1)
+    obtain ⟨hbe, hbv⟩ := (ihb hb (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hbc
+    refine Res.rv hcat ?_ hv
+    obtain ⟨hte, hq⟩ := erase_parts hTe
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, Bool.or_eq_true, Typed.tyOf, beq_iff_eq]
+    refine ⟨⟨hae, hbe⟩, ?_⟩
+    rcases hv with hvv | hvs
+    · exact .inl ⟨hvv, void_of_erase (hq ▸ (void_quals hvv).1) hvv hte.symm⟩
+    · exact .inr ⟨hvs, (slice_eq_val hbv (.inr hvs) hte.symm)⟩
+
+theorem res_cond (_hS : Setting Γ X) {x a b : Expr} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.cond x a b) ty c loc)) (hs : SOk X (.mk (.cond x a b) ty c loc))
+    (ihx : ExprWT Γ x → SOk X x → Res X x)
+    (iha : ExprWT Γ a → SOk X a → Res X a) (ihb : ExprWT Γ b → SOk X b → Res X b) :
+    Res X (.mk (.cond x a b) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode, rej_append, isEmpty_append] at hn
+  simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
+  cases hw with
+  | cond hC hok hx ha hb =>
+    obtain ⟨hcat, hxc, hxs, hac, hbc, -, hae, hbe, -⟩ := hok
+    obtain ⟨hxe, hxv⟩ := (ihx hx (hs.child hn.1.1 hc.1.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hxc
+    obtain ⟨hae', hav⟩ := (iha ha (hs.child hn.1.2 hc.1.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hac
+    obtain ⟨hbe', hbv⟩ := (ihb hb (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hbc
+    refine Res.rv hcat ?_ hv
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, Bool.or_eq_true, Typed.tyOf, beq_iff_eq]
+    refine ⟨⟨⟨⟨hxe, isScalar_of hxv hxs⟩, hae'⟩, hbe'⟩, ?_⟩
+    rcases hv with hvv | hvs
+    · have ht := (void_quals hvv).2
+      refine .inl ⟨⟨hvv, hav.void (erase_eq_void (by rw [hae, ht]; rfl))⟩, hbv.void (erase_eq_void (by rw [hbe, ht]; rfl))⟩
+    · exact .inr ⟨⟨hvs, slice_eq_val hav (.inr hvs) hae⟩, slice_eq_val hbv (.inr hvs) hbe⟩
+
+theorem elemSize_pos {P : Program} {e : Expr} {τ : Ty} {sz : Nat} {loc : SrcPos}
+    (hq : Slice.QualType.slice? e.ty = some (.ptr τ))
+    (hc : (Slice.checkPtrComp P.composites loc e).rejections.isEmpty = true)
+    (hs : ptrElemSize Target.x86_64_linux P e.ty.ty = some sz) : 0 < sz := by
+  obtain ⟨t, qs, w, he, -, ht⟩ := Lower.slice_ty hq
+  unfold Slice.checkPtrComp at hc
+  rw [he] at hc hs
+  simp only [QualType.ty] at hs
+  cases t
+  all_goals try (simp [Slice.CType.slice?] at ht; done)
+  rename_i p
+  obtain ⟨pt, pq, pw⟩ := p
+  cases pt
+  case composite c =>
+    simp only at hc
+    have hok : Slice.compOk P.composites c = true := ite_ok hc
+    obtain ⟨s, hsz, hpos⟩ := compOk_size hok
+    simp only [ptrElemSize, QualType.ty, sizeOfTy] at hs
+    unfold C.compSize at hsz
+    cases h : P.composites[c]? <;> rw [h] at hs hsz <;> simp_all
+  case int k =>
+    simp only [ptrElemSize, QualType.ty, sizeOfTy, Option.some.injEq] at hs
+    subst hs
+    cases k <;> first | decide | simp_all [Slice.QualType.slice?, Slice.CType.slice?, Slice.intKindOk]
+  case pointer =>
+    simp only [ptrElemSize, QualType.ty, sizeOfTy, Option.some.injEq] at hs
+    subst hs; decide
+  all_goals simp_all [Slice.QualType.slice?, Slice.CType.slice?]
+
+theorem isPointerTy_of_elemSize {T : Target} {P : Program} {t : CType} {sz : Nat}
+    (h : ptrElemSize T P t = some sz) : isPointerTy t = true := by
+  cases t <;> simp_all [ptrElemSize, isPointerTy]
+
+/-- A slice type of a pointer type is a pointer slice type. -/
+theorem ptr_of_slice {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) (hp : isPointerTy q.ty = true) :
+    ∃ τ, Slice.QualType.slice? q = some (.ptr τ) := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty hτ
+  rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨p, τ', rfl, rfl⟩
+  · cases hp
+  · exact ⟨τ', hτ⟩
+
+/-- A slice type of a real type is an integer slice type. -/
+theorem int_of_slice {q : QualType} {T : Target} {P : Program} (h : (Slice.QualType.slice? q).isSome = true)
+    (hr : isRealTy T P q.ty = true) : ∃ k, Slice.QualType.slice? q = some (.int k) := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty hτ
+  rcases Lower.ctype_slice ht with ⟨k, -, rfl, rfl⟩ | ⟨p, τ', rfl, rfl⟩
+  · exact ⟨k, hτ⟩
+  · simp [isRealTy, isIntegerTy, intKindOf, QualType.ty] at hr
+
+/-- The value a store to `l` has: of `l`'s slice type, which the result
+type `ty` of the store shares. -/
+theorem store_slice {l : Expr} {ty : QualType} (hv : ValTy ty) (hlo : ObjTy l.ty) (hTe : ty.ty.erase = l.ty.ty.erase) :
+    Slice.QualType.slice? ty = Slice.QualType.slice? l.ty ∧ (Slice.QualType.slice? l.ty).isSome = true := by
+  have h1 : Slice.QualType.slice? ty = Slice.QualType.slice? l.ty := slice_eq_of_erase hv.quals hlo.quals hTe
+  have hsome : (Slice.QualType.slice? ty).isSome = true :=
+    hv.slice fun h => hlo.not_void (erase_eq_void (hTe.symm.trans (by rw [h]; rfl)))
+  exact ⟨h1, h1 ▸ hsome⟩
+
+theorem res_ptrAdd (hS : Setting Γ X) {p i : Expr} {sz : Nat} {sub : Bool} {ty : QualType} {c : ValueCat}
+    {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.ptrAdd p i sz sub) ty c loc)) (hs : SOk X (.mk (.ptrAdd p i sz sub) ty c loc))
+    (ihp : ExprWT Γ p → SOk X p → Res X p) (ihi : ExprWT Γ i → SOk X i → Res X i) :
+    Res X (.mk (.ptrAdd p i sz sub) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode, rej_append, isEmpty_append] at hn
+  simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
+  cases hw with
+  | ptrAdd hC hok hp hi =>
+    obtain ⟨hcat, hpc, hic, -, -, hTe, hii, -, hsz⟩ := hok
+    obtain ⟨hpe, hpv⟩ := (ihp hp (hs.child hn.1 hc.1.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hpc
+    obtain ⟨hie, hiv⟩ := (ihi hi (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hic
+    refine Res.rv hcat ?_ hv
+    rw [hS.target, hS.prog] at hsz
+    have hpp := isPointerTy_of_elemSize hsz
+    obtain ⟨τ, hτ⟩ := ptr_of_slice (hpv.slice fun h => by rw [h] at hpp; cases hpp) hpp
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, decide_eq_true_eq]
+    refine ⟨⟨⟨⟨⟨hpe, hie⟩, isPtr_of hpv hpp⟩, isIntTy_of hiv hii⟩, isPtr_of hv ?_⟩,
+      elemSize_pos hτ hc.1.1.1 hsz⟩
+    rw [← isPointerTy_erase, hTe, isPointerTy_erase]; exact hpp
+
+theorem res_ptrCompoundAssign (hS : Setting Γ X) {l i : Expr} {sz : Nat} {sub : Bool} {ty : QualType}
+    {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.ptrCompoundAssign l i sz sub) ty c loc))
+    (hs : SOk X (.mk (.ptrCompoundAssign l i sz sub) ty c loc))
+    (ihl : ExprWT Γ l → SOk X l → Res X l) (ihi : ExprWT Γ i → SOk X i → Res X i) :
+    Res X (.mk (.ptrCompoundAssign l i sz sub) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode, rej_append, isEmpty_append] at hn
+  simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
+  cases hw with
+  | ptrCompoundAssign hC hok hconst hl hi =>
+    obtain ⟨hcat, ⟨hlc, -, -⟩, hic, hii, -, hsz, -, hTe⟩ := hok
+    obtain ⟨hll, hlo⟩ := (ihl hl (hs.child hn.1 hc.1.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hlc
+    obtain ⟨hie, hiv⟩ := (ihi hi (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hic
+    refine Res.rv hcat ?_ hv
+    rw [hS.target, hS.prog] at hsz
+    have hpp := isPointerTy_of_elemSize hsz
+    obtain ⟨h1, hsome⟩ := store_slice hv hlo hTe
+    obtain ⟨τ, hτ⟩ := ptr_of_slice hsome hpp
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, decide_eq_true_eq, Typed.tyOf, beq_iff_eq]
+    exact ⟨⟨⟨⟨⟨hll, isPtr_of_slice hτ⟩, hie⟩, isIntTy_of hiv hii⟩, h1⟩, elemSize_pos hτ hc.1.1.1 hsz⟩
+
+theorem res_ptrIncDec (_hS : Setting Γ X) {pre inc : Bool} {l : Expr} {sz : Nat} {ty : QualType}
+    {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.ptrIncDec pre inc l sz) ty c loc))
+    (hs : SOk X (.mk (.ptrIncDec pre inc l sz) ty c loc))
+    (ihl : ExprWT Γ l → SOk X l → Res X l) :
+    Res X (.mk (.ptrIncDec pre inc l sz) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode] at hn
+  simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
+  cases hw with
+  | ptrIncDec hC hok hconst hl =>
+    obtain ⟨hcat, ⟨hlc, -, -⟩, hsz, -, hTe⟩ := hok
+    obtain ⟨hll, hlo⟩ := (ihl hl (hs.child hn hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hlc
+    refine Res.rv hcat ?_ hv
+    have hpp := isPointerTy_of_elemSize hsz
+    obtain ⟨h1, hsome⟩ := store_slice hv hlo hTe
+    obtain ⟨τ, hτ⟩ := ptr_of_slice hsome hpp
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, Typed.tyOf, beq_iff_eq]
+    exact ⟨⟨hll, isPtr_of_slice hτ⟩, h1⟩
+
+theorem notBool_of {q : QualType} (h : Slice.notBoolTy q = true) : (!Typed.qIsBool q) = true := by
+  simpa [Slice.notBoolTy, Typed.qIsBool] using h
+
+theorem sliceIsInt {q : QualType} (h : Slice.isIntTy q = true) : ∃ k, Slice.QualType.slice? q = some (.int k) := by
+  unfold Slice.isIntTy at h
+  split at h
+  · rename_i k hk; exact ⟨k, hk⟩
+  · cases h
+
+theorem res_incDec (hS : Setting Γ X) {pre inc : Bool} {l : Expr} {k : ArithKind} {ct : QualType} {fe : Bool}
+    {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.incDec pre inc l k ct fe) ty c loc))
+    (hs : SOk X (.mk (.incDec pre inc l k ct fe) ty c loc))
+    (ihl : ExprWT Γ l → SOk X l → Res X l) :
+    Res X (.mk (.incDec pre inc l k ct fe) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode, rej_append, isEmpty_append] at hn
+  simp only [compExpr, compNode] at hc
+  have hkc := ite_ok hn.1.1
+  simp only [Bool.and_eq_true] at hkc
+  have hnb := ite_ok hn.1.2
+  cases hw with
+  | incDec hC hok hconst hl =>
+    obtain ⟨hcat, ⟨hlc, -, -⟩, hlr, -, hak, -, hTe⟩ := hok
+    obtain ⟨hll, hlo⟩ := (ihl hl (hs.child hn.2 hc (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hlc
+    refine Res.rv hcat ?_ hv
+    obtain ⟨h1, hsome⟩ := store_slice hv hlo hTe
+    obtain ⟨lk, hlk⟩ := int_of_slice hsome hlr
+    obtain ⟨ck, hck⟩ := sliceIsInt hkc.2
+    rw [hS.target] at hak
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, Typed.tyOf, beq_iff_eq, Typed.isIntTy]
+    exact ⟨⟨⟨⟨arithOk_of hck hak hkc.1, hll⟩, isIntTy_of_slice hlk⟩, isIntTy_of_slice hck⟩,
+      h1, notBool_of hnb⟩
+
+theorem compoundConv_of {a b : ConvKind} (h : Slice.compoundConvOk a b = true) : Typed.compoundConv a b = true := by
+  revert h; cases a <;> cases b <;> decide
+
+theorem res_compoundAssign (hS : Setting Γ X) {op : ArithOp} {k : ArithKind} {l r : Expr} {ct : QualType}
+    {c₁ c₂ : ConvKind} {fe : Bool} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.compoundAssign op k l r ct c₁ c₂ fe) ty c loc))
+    (hs : SOk X (.mk (.compoundAssign op k l r ct c₁ c₂ fe) ty c loc))
+    (ihl : ExprWT Γ l → SOk X l → Res X l) (ihr : ExprWT Γ r → SOk X r → Res X r) :
+    Res X (.mk (.compoundAssign op k l r ct c₁ c₂ fe) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode, rej_append, isEmpty_append] at hn
+  simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
+  have hkc := ite_ok hn.1.1.1
+  simp only [Bool.and_eq_true] at hkc
+  obtain ⟨⟨hkk, hct⟩, hcv⟩ := hkc
+  have hnb := ite_ok hn.1.1.2
+  cases hw with
+  | compoundAssign hC hok hconst hl hr =>
+    obtain ⟨hcat, ⟨hlc, -, -⟩, hrc, -, hTe, hm⟩ := hok
+    rw [intKind_complexOf hkk] at hm
+    obtain ⟨hlr, -, -, hak, hsh, -⟩ := hm
+    obtain ⟨hll, hlo⟩ := (ihl hl (hs.child hn.1.2 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hlc
+    obtain ⟨hre, hrv⟩ := (ihr hr (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hrc
+    refine Res.rv hcat ?_ hv
+    obtain ⟨h1, hsome⟩ := store_slice hv hlo hTe
+    obtain ⟨lk, hlk⟩ := int_of_slice hsome hlr
+    obtain ⟨ck, hck⟩ := sliceIsInt hct
+    rw [hS.target] at hak
+    have hro : Typed.rightOkC op r ct = true := by
+      cases op <;> simp only [ArithOp.isShift, ite_true, ite_false, Bool.false_eq_true] at hsh <;>
+        simp only [Typed.rightOkC, Typed.tyOf, beq_iff_eq, Typed.isIntTy]
+      all_goals first
+        | exact isIntTy_of hrv hsh.2.1
+        | exact slice_eq_of_erase hrv.quals (slice_quals hck) hsh
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, Typed.tyOf, beq_iff_eq, Typed.isIntTy]
+    exact ⟨⟨⟨⟨⟨⟨⟨arithOk_of hck hak hkk, hll⟩, isIntTy_of_slice hlk⟩, hre⟩, hro⟩, isIntTy_of_slice hck⟩, h1⟩,
+      compoundConv_of hcv, notBool_of hnb⟩
+
+theorem npc_parts {T : Target} {P : Program} {x : Expr} (h : isNullPtrConst T P x = true) :
+    x.cat = .rvalue ∧ x.ty.ty ≠ .void := by
+  unfold isNullPtrConst at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+  refine ⟨h.1, fun hv => ?_⟩
+  rcases h.2 with (h | h) | h
+  · rw [hv] at h; cases h
+  · rw [hv] at h; simp [isIntegerTy, intKindOf] at h
+  · split at h
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      simp only [Expr.ty] at hv
+      rw [hv] at h; cases h.1.1
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      simp only [Expr.ty] at hv
+      rw [hv] at h; cases h.1.1
+    · cases h
+
+theorem intToInt_parts {a b : QualType} (h : Slice.intToIntConv a b = true) :
+    (∃ k, Slice.QualType.slice? a = some (.int k)) ∧ ∃ k, Slice.QualType.slice? b = some (.int k) ∧ k ≠ .bool := by
+  unfold Slice.intToIntConv at h
+  split at h
+  · rename_i k₁ k₂ h₁ h₂
+    exact ⟨⟨k₁, h₁⟩, k₂, h₂, fun e => by rw [e] at h; exact absurd h (by decide)⟩
+  · cases h
+
+theorem intConv_ok {k : ConvKind} {loc : SrcPos} {a b : QualType}
+    (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion)
+    (h : (Slice.checkConv loc k a b).rejections.isEmpty = true) : Slice.intToIntConv a b = true := by
+  revert h
+  cases hi : Slice.intToIntConv a b
+  · rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp only [Slice.checkConv, hi, Bool.false_eq_true, ite_false] <;>
+      split <;> simp [reject_ne]
+  · intro; rfl
+
+theorem res_conv (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} {ty : QualType} {c : ValueCat}
+    {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.conv k x fc fe) ty c loc)) (hs : SOk X (.mk (.conv k x fc fe) ty c loc))
+    (ih : ExprWT Γ x → SOk X x → Res X x)
+    (ihd : ExprWT Γ x → SOk X x true → x.cat = .rvalue → Typed.expr X x = true) :
+    Res X (.mk (.conv k x fc fe) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  have hn' : (Slice.checkConv loc k x.ty ty).rejections.isEmpty = true ∧
+      (checkExpr x (k == .toVoid)).rejections.isEmpty = true := by
+    cases k <;> (simp only [checkNode, rej_append, isEmpty_append] at hn; exact hn)
+  simp only [compExpr, compNode] at hc
+  obtain ⟨hk, hxs⟩ := hn'
+  have hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs (.mk (.conv k x fc fe) ty c loc) := by
+    intro s h; simp [C.exprRefs, C.nodeRefs, h]
+  cases hw with
+  | conv hC hcat hok hcf hx =>
+    obtain ⟨-, hm⟩ := hok
+    have hr : (k == .toVoid) = false → Res X x := fun hk' =>
+      ih hx (hs.child (hk' ▸ hxs) hc hsub)
+    refine Res.rv hcat ?_ hv
+    have hint : (k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) →
+        Res X x → x.cat = .rvalue → Typed.node' X ty (.conv k x fc fe) = true := by
+      intro hkk hr hxc
+      obtain ⟨hxe, -⟩ := hr.1 hxc
+      obtain ⟨⟨a, ha⟩, b, hb, hbb⟩ := intToInt_parts (intConv_ok hkk hk)
+      have hT : Typed.qIsIntTy ty = true ∧ (!Typed.qIsBool ty) = true := by
+        constructor <;> simp [Typed.qIsIntTy, Typed.qIsBool, hb, hbb]
+      rcases hkk with rfl | rfl | rfl | rfl | rfl <;>
+        simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.true_and] <;>
+        exact ⟨⟨hxe, isIntTy_of_slice ha⟩, hT⟩
+    cases k
+    case lvalue =>
+      obtain ⟨hxc, -, hTe, -⟩ := hm
+      obtain ⟨hxl, hxo⟩ := (hr rfl).2 hxc
+      obtain ⟨h1, hsome⟩ := store_slice hv hxo hTe
+      simp only [Typed.expr, Typed.node', Bool.and_eq_true, Typed.tyOf, beq_iff_eq, Typed.isScalar]
+      exact ⟨⟨hxl, hsome⟩, h1⟩
+    case arrayDecay =>
+      dsimp only at hm
+      have hxc : x.cat = .lvalue := by
+        cases hxc : x.cat
+        · rfl
+        · exfalso
+          obtain ⟨-, hxv⟩ := (hr rfl).1 hxc
+          revert hm; rcases ValTy.cases hxv with h | ⟨_, h, -⟩ | ⟨_, _, h, -⟩ <;> rw [h] <;> simp
+      obtain ⟨hxl, -⟩ := (hr rfl).2 hxc
+      simp only [Typed.expr, Typed.node', Bool.and_eq_true]
+      refine ⟨hxl, isPtr_of hv ?_⟩
+      revert hm; split
+      · intro hm; rw [← isPointerTy_erase, hm]; rfl
+      · intro hm; cases hm
+    case toVoid =>
+      obtain ⟨hxc, hT⟩ := hm
+      have hxe := ihd hx (hs.child hxs hc hsub) hxc
+      simp only [Typed.expr, Typed.node', Bool.and_eq_true]
+      exact ⟨hxe, hv.void hT⟩
+    case pointerToPointer =>
+      obtain ⟨hxc, hxp, hTp⟩ := hm
+      obtain ⟨hxe, hxv⟩ := (hr rfl).1 hxc
+      simp only [Typed.expr, Typed.node', Bool.and_eq_true]
+      exact ⟨⟨hxe, isPtr_of hxv hxp⟩, by rw [isPtr_of hv hTp]; rfl⟩
+    case toBool =>
+      obtain ⟨hxc, -⟩ := hm
+      obtain ⟨hxe, -⟩ := (hr rfl).1 hxc
+      simp only [Slice.checkConv] at hk
+      have hb := ite_ok hk
+      simp only [Slice.toBoolConv, Bool.and_eq_true, beq_iff_eq] at hb
+      simp only [Typed.expr, Typed.node', Bool.and_eq_true, Typed.isScalar, Typed.tyOf, Typed.qIsBool, beq_iff_eq]
+      exact ⟨⟨hxe, hb.1⟩, hb.2⟩
+    case nullToPointer =>
+      obtain ⟨hnp, hTp⟩ := hm
+      obtain ⟨hxc, hxnv⟩ := npc_parts hnp
+      obtain ⟨hxe, hxv⟩ := (hr rfl).1 hxc
+      have hTp' : isPointerTy ty.ty = true := by
+        rcases hTp with h | h
+        · exact h
+        · exfalso; rcases ValTy.cases hv with h' | ⟨_, h', -⟩ | ⟨_, _, h', -⟩ <;> rw [h'] at h <;> cases h
+      simp only [Typed.expr, Typed.node', Bool.and_eq_true, Typed.isScalar, Typed.tyOf]
+      exact ⟨⟨hxe, hxv.slice hxnv⟩, isPtr_of hv hTp'⟩
+    case intPromotion => exact hint (.inl rfl) (hr rfl) hm.1
+    case usualArith => exact hint (.inr (.inl rfl)) (hr rfl) hm.1
+    case assign => exact hint (.inr (.inr (.inl rfl))) (hr rfl) hm.1
+    case cast => exact hint (.inr (.inr (.inr (.inl rfl)))) (hr rfl) hm.1
+    case defaultArgPromotion => exact hint (.inr (.inr (.inr (.inr rfl)))) (hr rfl) hm.1
+    case toTransparentUnion => exact hm.elim
+    all_goals simp [Slice.checkConv, reject_ne] at hk
+
+/-! ### Function types: the judgement's compatibility and `C.funCompat` -/
+
+/-- The types a signature of the slice has, and their pointees: `void`,
+the slice types, and structures and unions. -/
+def SigTy (t : CType) : Prop := t = .void ∨ (Slice.CType.slice? t).isSome = true ∨ ∃ c, t = .composite c
+
+theorem qslice_ct {t : CType} {q : Quals} {w : Option String} (h : (Slice.QualType.slice? (.mk t q w)).isSome = true) :
+    (Slice.CType.slice? t).isSome = true := by
+  simp only [Slice.QualType.slice?] at h
+  split at h
+  · exact h
+  · cases h
+
+theorem sigTy_of_slice {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) : SigTy q.ty := by
+  obtain ⟨t, qs, w⟩ := q
+  exact .inr (.inl (qslice_ct h))
+
+theorem sigTy_of_ret {q : QualType} (h : ((Slice.QualType.slice? q).isSome || isVoidTy q) = true) :
+    q.quals = {} ∧ SigTy q.ty := by
+  simp only [Bool.or_eq_true] at h
+  rcases h with h | h
+  · exact ⟨slice_quals' h, sigTy_of_slice h⟩
+  · exact ⟨(void_quals h).1, .inl (void_quals h).2⟩
+
+theorem ptr_sig {a : QualType} (h : (Slice.CType.slice? (.pointer a)).isSome = true) : a.quals = {} ∧ SigTy a.ty := by
+  obtain ⟨t, q, w⟩ := a
+  cases t
+  case composite c =>
+    simp only [Slice.CType.slice?] at h
+    split at h
+    · exact ⟨plain_iff.1 ‹_›, .inr (.inr ⟨c, rfl⟩)⟩
+    · cases h
+  all_goals
+    simp only [Slice.CType.slice?, Option.isSome_map] at h
+    exact ⟨slice_quals' h, .inr (.inl (qslice_ct h))⟩
+
+theorem compat_erase_np {T : Target} {P : Program} {a b : CType} (hnp : ∀ q, a ≠ .pointer q) (ga : SigTy a)
+    (gb : SigTy b) (h : Compatible T P a b) : a.erase = b.erase := by
+  cases h with
+  | same h => exact h
+  | pointer _ _ => exact absurd rfl (hnp _)
+  | intEnum _ => simp [SigTy, Slice.CType.slice?] at gb
+  | _ => simp [SigTy, Slice.CType.slice?] at ga
+
+theorem compat_erase {T : Target} {P : Program} : ∀ (a : CType) {b : CType}, SigTy a → SigTy b →
+    Compatible T P a b → a.erase = b.erase
+  | .pointer ⟨ta, qa, wa⟩, b, ga, gb, h => by
+    cases h with
+    | same h => exact h
+    | pointer hq hc =>
+      rename_i b'
+      have ga' : (Slice.CType.slice? (.pointer ⟨ta, qa, wa⟩)).isSome = true := by
+        rcases ga with h | h | ⟨_, h⟩ <;> first | exact h | cases h
+      have gb' : (Slice.CType.slice? (.pointer b')).isSome = true := by
+        rcases gb with h | h | ⟨_, h⟩ <;> first | exact h | cases h
+      obtain ⟨qa', sa⟩ := ptr_sig ga'
+      obtain ⟨qb', sb⟩ := ptr_sig gb'
+      have e := compat_erase ta sa sb hc
+      obtain ⟨tb, qb, wb⟩ := b'
+      simp only [QualType.ty, QualType.quals] at e qa' qb'
+      simp [CType.erase, QualType.erase, e, qa', qb']
+  | .void, _, ga, gb, h | .int _, _, ga, gb, h | .enum _, _, ga, gb, h | .float _, _, ga, gb, h
+  | .complex _, _, ga, gb, h | .array _ _, _, ga, gb, h | .function _, _, ga, gb, h
+  | .composite _, _, ga, gb, h | .nullptr, _, ga, gb, h | .atomic _ _ _, _, ga, gb, h =>
+    compat_erase_np (fun _ => by simp) ga gb h
+
+theorem params_erase {T : Target} {P : Program} : ∀ {ps qs : List QualType},
+    (∀ q ∈ ps, (Slice.QualType.slice? q).isSome = true) → (∀ q ∈ qs, (Slice.QualType.slice? q).isSome = true) →
+    ParamsCompatible T P ps qs → QualType.eraseList ps = QualType.eraseList qs
+  | [], [], _, _, .nil => rfl
+  | a :: as, b :: bs, ha, hb, .cons hc hr => by
+    have sa := ha a (by simp)
+    have sb := hb b (by simp)
+    have e := compat_erase a.ty (sigTy_of_slice sa) (sigTy_of_slice sb) hc
+    have qa := slice_quals' sa
+    have qb := slice_quals' sb
+    have er := params_erase (fun q h => ha q (by simp [h])) (fun q h => hb q (by simp [h])) hr
+    obtain ⟨ta, qa', wa⟩ := a
+    obtain ⟨tb, qb', wb⟩ := b
+    simp only [QualType.ty, QualType.quals] at e qa qb
+    simp [QualType.eraseList, QualType.erase, e, qa, qb, er]
+
+/-- **Two compatible function types of the slice's signatures**, both
+prototyped, are the same up to typedef names. -/
+theorem fun_erase {T : Target} {P : Program} {f g : FunType} (hf : Typed.sliceSig f = true)
+    (hg : Typed.sliceSig g = true) (hfp : f.prototyped = true) (hgp : g.prototyped = true)
+    (h : Compatible T P (.function f) (.function g)) : f.erase = g.erase := by
+  obtain ⟨r, ps, v, p⟩ := f
+  obtain ⟨r', qs, v', p'⟩ := g
+  simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at hf hg
+  cases h with
+  | same h => simpa [CType.erase] using h
+  | funProto hq hc hp =>
+    obtain ⟨qr, sr⟩ := sigTy_of_ret (q := r) hf.2
+    obtain ⟨qr', sr'⟩ := sigTy_of_ret (q := r') hg.2
+    have e := compat_erase r.ty sr sr' hc
+    have ep := params_erase hf.1 hg.1 hp
+    obtain ⟨tr, q1, w1⟩ := r
+    obtain ⟨tr', q2, w2⟩ := r'
+    simp only [QualType.ty, QualType.quals] at e qr qr'
+    simp only [FunType.erase, QualType.erase, e, qr, qr', FunType.mk.injEq, true_and, and_true]
+    exact ep
+  | funOld _ _ => cases hfp
+  | funProtoOld _ _ _ => cases hgp
+  | funOldProto _ _ _ => cases hfp
+
+theorem tyCompat_of_erase : ∀ (a : CType) {b : CType}, SigTy a → a.erase = b.erase → C.tyCompat a b = true
+  | .void, b, _, h => by rw [erase_eq_void h.symm]; rfl
+  | .int k, b, _, h => by cases b <;> simp_all [CType.erase, C.tyCompat]
+  | .composite c, b, _, h => by cases b <;> simp_all [CType.erase, C.tyCompat]
+  | .pointer ⟨ta, qa, wa⟩, b, ga, h => by
+    have ga' : (Slice.CType.slice? (.pointer ⟨ta, qa, wa⟩)).isSome = true := by
+      rcases ga with h | h | ⟨_, h⟩ <;> first | exact h | cases h
+    obtain ⟨hqa, sa⟩ := ptr_sig ga'
+    simp only [QualType.quals] at hqa
+    cases b with
+    | pointer q =>
+      obtain ⟨tb, qb, wb⟩ := q
+      simp only [CType.erase, QualType.erase, CType.pointer.injEq, QualType.mk.injEq] at h
+      simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true]
+      rw [← h.2.1, hqa]
+      exact ⟨by decide, tyCompat_of_erase ta sa h.1⟩
+    | _ => simp [CType.erase] at h
+  | .enum _, _, ga, _ | .float _, _, ga, _ | .complex _, _, ga, _ | .array _ _, _, ga, _
+  | .function _, _, ga, _ | .nullptr, _, ga, _ | .atomic _ _ _, _, ga, _ => by
+    simp [SigTy, Slice.CType.slice?] at ga
+
+theorem paramsCompat_of_erase : ∀ {ps qs : List QualType}, (∀ q ∈ ps, (Slice.QualType.slice? q).isSome = true) →
+    QualType.eraseList ps = QualType.eraseList qs → C.paramsCompat ps qs = true
+  | [], [], _, _ => by simp [C.paramsCompat]
+  | ⟨ta, qa, wa⟩ :: as, ⟨tb, qb, wb⟩ :: bs, ha, h => by
+    simp only [QualType.eraseList, QualType.erase, List.cons.injEq, QualType.mk.injEq] at h
+    simp only [C.paramsCompat, Bool.and_eq_true]
+    exact ⟨tyCompat_of_erase ta (sigTy_of_slice (q := ⟨ta, qa, wa⟩) (ha _ (by simp))) h.1.1,
+      paramsCompat_of_erase (fun q hq => ha q (by simp [hq])) h.2⟩
+  | [], _ :: _, _, h | _ :: _, [], _, h => by simp [QualType.eraseList] at h
+
+/-- **A prototyped function type of the slice's signatures** is
+compatible, as `C.funCompat` has it, with every type it is up to typedef
+names. -/
+theorem funCompat_of_erase {f g : FunType} (hf : Typed.sliceSig f = true) (hp : f.prototyped = true)
+    (h : f.erase = g.erase) : C.funCompat f g = true := by
+  obtain ⟨⟨tr, qr, wr⟩, ps, v, p⟩ := f
+  obtain ⟨⟨tr', qr', wr'⟩, ps', v', p'⟩ := g
+  simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at hf
+  simp only [FunType.erase, QualType.erase, FunType.mk.injEq, QualType.mk.injEq, and_true] at h
+  obtain ⟨⟨htr, hqr⟩, hps, hv, hpp⟩ := h
+  subst hv hpp hqr
+  obtain rfl : p = true := hp
+  obtain ⟨hq0, sr⟩ := sigTy_of_ret hf.2
+  subst hq0
+  have h1 := tyCompat_of_erase tr sr htr
+  have h2 := paramsCompat_of_erase hf.1 hps
+  simp only [C.funCompat, C.qtCompat, h1, Bool.and_self, ite_true, beq_self_eq_true, Bool.true_and]
+  exact h2
+
+/-! ### Calls -/
+
+theorem ite_not_ok {b : Bool} {id : String} {loc : SrcPos} {msg : String}
+    (h : (if b = true then Slice.reject id loc msg else Slice.ok).rejections.isEmpty = true) : b = false := by
+  cases b
+  · rfl
+  · simp [reject_ne] at h
+
+theorem funType_parts {loc : SrcPos} {name : String} {f : FunType}
+    (h : (Slice.checkFunType loc name f).rejections.isEmpty = true) :
+    f.prototyped = true ∧ f.variadic = false ∧ Typed.sliceSig f = true := by
+  have hs := checkFunType_sliceSig h
+  unfold Slice.checkFunType at h
+  simp only [rej_append, isEmpty_append] at h
+  exact ⟨ite_ok h.1.1.1, ite_not_ok h.1.1.2, hs⟩
+
+theorem funType_of_checkFunction {f : FunctionDecl} (h : (Slice.checkFunction f).rejections.isEmpty = true) :
+    (Slice.checkFunType f.loc f.name f.type).rejections.isEmpty = true := by
+  unfold Slice.checkFunction at h
+  simp only [rej_append, isEmpty_append] at h
+  exact h.1.1.1.1.1
+
+theorem find_symbol_eq {l : List FunctionDecl} (hnd : (l.map (·.symbol)).Nodup) {f : FunctionDecl} (hf : f ∈ l) :
+    l.find? (·.symbol == f.symbol) = some f := by
+  induction l with
+  | nil => cases hf
+  | cons d l ih =>
+    rw [List.map_cons, List.nodup_cons] at hnd
+    rw [List.find?_cons]
+    by_cases hd : d.symbol = f.symbol
+    · have : (d.symbol == f.symbol) = true := beq_iff_eq.2 hd
+      rw [this]
+      rcases List.mem_cons.1 hf with rfl | hf'
+      · rfl
+      · exact absurd (List.mem_map.2 ⟨f, hf', hd.symm⟩) hnd.1
+    · have : (d.symbol == f.symbol) = false := by simpa using hd
+      rw [this]
+      rcases List.mem_cons.1 hf with rfl | hf'
+      · exact absurd rfl hd
+      · exact ih hnd.2 hf'
+
+theorem isVoidTy_eq_of_erase {a b : QualType} (ha : a.quals = {}) (hb : b.quals = {}) (h : a.ty.erase = b.ty.erase) :
+    isVoidTy a = isVoidTy b := by
+  obtain ⟨ta, qa, wa⟩ := a
+  obtain ⟨tb, qb, wb⟩ := b
+  simp only [QualType.quals, QualType.ty] at ha hb h
+  subst ha hb
+  cases ta <;> cases tb <;> simp_all [isVoidTy, CType.erase]
+
+theorem nonAtomic_sig {t : CType} (h : SigTy t) : t.nonAtomic = t := by
+  cases t <;> first | rfl | simp [SigTy, Slice.CType.slice?] at h
+
+theorem eraseList_slice : ∀ {ps qs : List QualType}, QualType.eraseList ps = QualType.eraseList qs →
+    ps.map Slice.QualType.slice? = qs.map Slice.QualType.slice?
+  | [], [], _ => rfl
+  | a :: as, b :: bs, h => by
+    simp only [QualType.eraseList, List.cons.injEq] at h
+    simp only [List.map_cons, List.cons.injEq]
+    exact ⟨by rw [← qual_slice_erase a, h.1, qual_slice_erase], eraseList_slice h.2⟩
+  | [], _ :: _, h | _ :: _, [], h => by simp [QualType.eraseList] at h
+
+theorem isVoidTy_erase (q : QualType) : isVoidTy q.erase = isVoidTy q := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t <;> rfl
+
+theorem sliceSig_of_erase {f g : FunType} (h : f.erase = g.erase) (hg : Typed.sliceSig g = true) :
+    Typed.sliceSig f = true := by
+  obtain ⟨r, ps, v, p⟩ := f
+  obtain ⟨r', ps', v', p'⟩ := g
+  simp only [FunType.erase, FunType.mk.injEq] at h
+  have hm := eraseList_slice h.2.1
+  have hr : Slice.QualType.slice? r = Slice.QualType.slice? r' := by
+    rw [← qual_slice_erase r, h.1, qual_slice_erase]
+  have hv : isVoidTy r = isVoidTy r' := by rw [← isVoidTy_erase r, h.1, isVoidTy_erase]
+  simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at hg ⊢
+  have hg1 : ∀ x ∈ ps', (Slice.QualType.slice? x).isSome = true := hg.1
+  have hg2 : ((Slice.QualType.slice? r').isSome || isVoidTy r') = true := hg.2
+  show (∀ x ∈ ps, (Slice.QualType.slice? x).isSome = true) ∧ ((Slice.QualType.slice? r).isSome || isVoidTy r) = true
+  refine ⟨fun q hq => ?_, by rw [hr, hv]; exact hg2⟩
+  have : Slice.QualType.slice? q ∈ ps'.map Slice.QualType.slice? := hm ▸ List.mem_map_of_mem hq
+  obtain ⟨q', hq', he⟩ := List.mem_map.1 this
+  rw [← he]; exact hg1 q' hq'
+
+theorem checkExprList_mem : ∀ {es : List Expr}, (Slice.checkExprList es).rejections.isEmpty = true →
+    ∀ e ∈ es, (checkExpr e).rejections.isEmpty = true
+  | [], _, _, h => by cases h
+  | a :: as, h, e, he => by
+    simp only [Slice.checkExprList, rej_append, isEmpty_append] at h
+    rcases List.mem_cons.1 he with rfl | he
+    · exact h.1
+    · exact checkExprList_mem h.2 e he
+
+theorem compExprList_mem {cs : Array Composite} : ∀ {es : List Expr},
+    (Slice.compExprList cs es).rejections.isEmpty = true → ∀ e ∈ es, (compExpr cs e).rejections.isEmpty = true
+  | [], _, _, h => by cases h
+  | a :: as, h, e, he => by
+    simp only [Slice.compExprList, rej_append, isEmpty_append] at h
+    rcases List.mem_cons.1 he with rfl | he
+    · exact h.1
+    · exact compExprList_mem h.2 e he
+
+theorem exprListRefs_mem : ∀ {es : List Expr} {e : Expr}, e ∈ es → ∀ s ∈ C.exprRefs e, s ∈ C.exprListRefs es
+  | [], _, h, _, _ => by cases h
+  | a :: as, e, he, s, hs => by
+    simp only [C.exprListRefs, List.mem_append]
+    rcases List.mem_cons.1 he with rfl | he
+    · exact .inl hs
+    · exact .inr (exprListRefs_mem he s hs)
+
+/-- An argument the slice checks is no `__builtin_va_arg_pack()` and no
+conversion into a transparent union. -/
+theorem arg_plain {e : Expr} (h : (checkExpr e).rejections.isEmpty = true) :
+    e.isVaArgPack = false ∧ e.argOperand = e := by
+  obtain ⟨n, ty, c, loc⟩ := e
+  obtain ⟨hf, hn, -⟩ := checkExpr_mk h
+  constructor
+  · cases n <;> try rfl
+    rename_i b _ _ _
+    cases b <;> first | rfl | simp [Slice.ExprNode.forbidden?] at hf
+  · cases n <;> try rfl
+    rename_i k x _ _
+    cases k <;> try rfl
+    simp only [checkNode, Slice.checkConv, rej_append, isEmpty_append, reject_ne] at hn
+    exact absurd hn.1 (by simp)
+
+theorem passedArgs_eq {args : Array Expr} (h : ∀ a ∈ args.toList, a.isVaArgPack = false) :
+    Expr.passedArgs args = args := by
+  unfold Expr.passedArgs
+  cases hb : args.back? with
+  | none => rfl
+  | some a =>
+    have : a ∈ args.toList := by
+      rw [Array.back?_eq_some_iff] at hb
+      obtain ⟨as, has⟩ := hb
+      subst has; simp
+    simp [h a this]
+
+theorem argList_of {X : Typed.Ctx} : ∀ (es : List Expr) (qs : List QualType), es.length = qs.length →
+    (∀ e ∈ es, Typed.expr X e = true ∧ ValTy e.ty) → (∀ q ∈ qs, (Slice.QualType.slice? q).isSome = true) →
+    (∀ ap ∈ es.zip qs, ap.1.ty.ty.erase = ap.2.ty.nonAtomic.erase) → Typed.argList X es qs = true
+  | [], [], _, _, _, _ => by simp [Typed.argList]
+  | e :: es, q :: qs, hl, he, hq, hz => by
+    obtain ⟨hee, hev⟩ := he e (by simp)
+    have hqs := hq q (by simp)
+    have hz1 := hz (e, q) (by simp)
+    rw [nonAtomic_sig (sigTy_of_slice hqs)] at hz1
+    simp only [Typed.argList, Bool.and_eq_true, Typed.tyOf, beq_iff_eq]
+    refine ⟨⟨⟨hee, slice_eq_of_erase hev.quals (slice_quals' hqs) hz1⟩, hqs⟩,
+      argList_of es qs (by simpa using hl) (fun e h => he e (by simp [h])) (fun q h => hq q (by simp [h]))
+        (fun ap h => hz ap (by simp [h]))⟩
+  | [], _ :: _, hl, _, _, _ | _ :: _, [], hl, _, _, _ => by simp at hl
+
+theorem ObjTy.not_fun {q : QualType} (h : ObjTy q) (f : FunType) : q.ty ≠ .function f := by
+  obtain ⟨t, qs, w⟩ := q
+  intro hv; simp only [QualType.ty] at hv; subst hv
+  rcases h with h | h <;> simp [Slice.QualType.object?, Slice.QualType.compObject?, Slice.QualType.slice?,
+    Slice.CType.slice?] at h
+
+theorem compat_fun_left {T : Target} {P : Program} {f : FunType} {t : CType} (h : Compatible T P (.function f) t) :
+    ∃ g, t = .function g := by
+  cases h with
+  | same h =>
+    cases t <;> simp [CType.erase] at h
+    exact ⟨_, rfl⟩
+  | funProto _ _ _ => exact ⟨_, rfl⟩
+  | funOld _ _ => exact ⟨_, rfl⟩
+  | funProtoOld _ _ _ => exact ⟨_, rfl⟩
+  | funOldProto _ _ _ => exact ⟨_, rfl⟩
+
+theorem callee_shape {loc : SrcPos} {fn : Expr} {fty : FunType}
+    (h : (Slice.checkCallee loc fn fty).rejections.isEmpty = true) :
+    ∃ f xt xc xl fc fe ft fcat floc,
+      fn = .mk (.conv .functionDecay (.mk (.var (.global f)) xt xc xl) fc fe) ft fcat floc ∧
+      (Slice.checkFunType loc f fty).rejections.isEmpty = true := by
+  unfold Slice.checkCallee at h
+  split at h
+  · simp only [rej_append, isEmpty_append] at h
+    exact ⟨_, _, _, _, _, _, _, _, _, rfl, h.2⟩
+  · simp [reject_ne] at h
+
+theorem prototyped_erase (f : FunType) : f.erase.prototyped = f.prototyped := by
+  obtain ⟨⟩ := f; rfl
+
+theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunType} {ty : QualType}
+    {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.call fn args fty) ty c loc)) (hs : SOk X (.mk (.call fn args fty) ty c loc))
+    (iha : ∀ a ∈ args.toList, ExprWT Γ a → SOk X a → Res X a) :
+    Res X (.mk (.call fn args fty) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := hs.comp
+  simp only [checkNode, rej_append, isEmpty_append] at hn
+  simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
+  obtain ⟨hcal, hargs⟩ := hn
+  obtain ⟨f, xt, xc, xl, fc, fe, ft, fcat, floc, rfl, hft⟩ := callee_shape hcal
+  obtain ⟨hpro, hvar, hsig⟩ := funType_parts hft
+  have hargs' : ∀ a ∈ args.toList, (checkExpr a).rejections.isEmpty = true := by
+    obtain ⟨es⟩ := args; exact checkExprList_mem hargs
+  have hcargs : ∀ a ∈ args.toList, (compExpr X.P.composites a).rejections.isEmpty = true := by
+    obtain ⟨es⟩ := args; exact compExprList_mem hc.2
+  have hfu : f ∈ C.usedSyms X.P := hs.refs f (by simp [C.exprRefs, C.nodeRefs])
+  have hpass : Expr.passedArgs args = args := passedArgs_eq fun a h => (arg_plain (hargs' a h)).1
+  cases hw with
+  | call hC hok hfn hwa =>
+    unfold CallOK at hok
+    rw [hpass] at hok
+    obtain ⟨-, -, hcat, -, hfnty, -, hTq, hTe, hac, hproto, hzip, -⟩ := hok
+    have hsa : ∀ a ∈ args.toList, SOk X a := fun a h =>
+      hs.child (hargs' a h) (hcargs a h) (fun s hs' => by
+        simp only [C.exprRefs, C.nodeRefs, List.mem_append]
+        obtain ⟨es⟩ := args
+        exact .inr (exprListRefs_mem h s hs'))
+    have hra : ∀ a ∈ args.toList, Typed.expr X a = true ∧ ValTy a.ty := fun a h => by
+      have hwa' := hwa a h (arg_plain (hargs' a h)).1
+      rw [(arg_plain (hargs' a h)).2] at hwa'
+      exact (iha a h hwa' (hsa a h)).1 (hac a h).1
+    refine Res.rv hcat ?_ hv
+    -- The callee.
+    cases hfn with
+    | conv hC' hcat' hok' hcf' hx =>
+      obtain ⟨-, hxl, hxt⟩ := hok'
+      simp only [Expr.ty] at hxt hfnty
+      split at hxt
+      · rename_i ft' hft'
+        -- The call's type and the designator's agree up to typedef names.
+        have hfe : ft'.erase = fty.erase := by
+          have := hxt.symm.trans hfnty
+          simpa [CType.erase, QualType.erase] using this
+        have hsig' := sliceSig_of_erase hfe hsig
+        have hpro' : ft'.prototyped = true := by
+          rw [← prototyped_erase, hfe, prototyped_erase]; exact hpro
+        cases hx with
+        | varGlobal hC'' hcat'' hg hgs hq hcomp =>
+          exfalso
+          rw [hft'] at hcomp
+          obtain ⟨g', hg'⟩ := compat_fun_left hcomp
+          have hgc := hS.globalChecked _ (hS.prog ▸ hg) (hgs ▸ hfu)
+          unfold Slice.checkGlobal at hgc
+          simp only [rej_append, isEmpty_append] at hgc
+          exact ObjTy.not_fun (checkObjTy_ok hgc.1.1.1.1.1) g' hg'
+        | varFunction hC'' hcat'' hf hfs hq hcomp =>
+          rw [hft'] at hcomp
+          have hf' : _ ∈ X.P.functions.toList := hS.prog ▸ hf
+          have hfc := funType_parts (funType_of_checkFunction (hS.funChecked _ hf' (hfs ▸ hfu)))
+          have he := fun_erase hsig' hfc.2.2 hpro' hfc.1 hcomp
+          have hfind := find_symbol_eq hS.funSyms hf'
+          rw [hfs] at hfind
+          simp only [Typed.expr, Typed.node', Typed.callee, Typed.calleeCompat, hfind, Bool.and_eq_true]
+          obtain ⟨hqr, sr⟩ := sigTy_of_ret (q := fty.ret)
+            (by simp only [Typed.sliceSig, Bool.and_eq_true] at hsig; exact hsig.2)
+          rw [nonAtomic_sig sr] at hTe
+          have hlen : (args.size == fty.params.length) = true := by
+            rcases hproto hpro with h | ⟨h, -⟩
+            · simpa using h
+            · rw [hvar] at h; cases h
+          refine ⟨⟨⟨⟨⟨declLinkage_of_fun hf' hfs, ?_⟩, ?_⟩, hlen⟩, ?_⟩,
+            funCompat_of_erase hfc.2.2 hfc.1 (he.symm.trans hfe)⟩
+          · simp only [Typed.funTypeOk, Bool.and_eq_true]
+            simp only [Typed.sliceSig, Bool.and_eq_true] at hsig
+            exact ⟨⟨⟨by simp [hvar], hpro⟩, hsig.1⟩, hsig.2⟩
+          · simp only [Typed.retMatches, Bool.and_eq_true, beq_iff_eq]
+            exact ⟨slice_eq_of_erase hqr hv.quals hTe.symm, isVoidTy_eq_of_erase hqr hv.quals hTe.symm⟩
+          · have hz : ∀ ap ∈ args.toList.zip fty.params, ap.1.ty.ty.erase = ap.2.ty.nonAtomic.erase := by
+              intro ap h
+              have := hzip ap (by simpa [hpro] using h)
+              exact this.1
+            simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at hsig
+            exact argList_of _ _ (by simpa using beq_iff_eq.1 hlen) hra hsig.1 hz
+      · exact hxt.elim
+
+/-! ### Builtins -/
+
+theorem intKindOk_of_slice {q : QualType} {k : IntKind} (h : Slice.QualType.slice? q = some (.int k)) :
+    Slice.intKindOk k = true := by
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
+  rcases Lower.ctype_slice ht with ⟨k', hk', rfl, h'⟩ | ⟨q', τ', rfl, h'⟩
+  · cases h'; exact hk'
+  · cases h'
+
+theorem bitOperand_of (hS : Setting Γ X) {x : Expr} {w : Nat} (hxv : ValTy x.ty)
+    (h : isUnsignedOfWidth Γ w x.ty.ty = true) : Typed.bitOperandOk w (Typed.tyOf x) = true := by
+  unfold isUnsignedOfWidth at h
+  split at h
+  · rename_i k hk
+    have hsl := slice_int_of hxv hk
+    rw [hS.target] at h
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h
+    simp only [Typed.bitOperandOk, Typed.tyOf, hsl, intKindOk_of_slice hsl, Bool.true_and, Bool.and_eq_true,
+      Bool.not_eq_true', beq_iff_eq]
+    exact ⟨⟨by cases k <;> first | rfl | exact absurd rfl h.1.1, h.1.2⟩, h.2⟩
+  · cases h
+
+theorem ovf_ok {a b p : Expr} (hpv : ValTy p.ty)
+    (hm : match p.ty.ty with
+      | .pointer q => q.quals.const = false ∧ (match q.ty with
+        | .int k => k ≠ .bool
+        | _ => False)
+      | _ => False) : Typed.ovfTargetOk [a, b, p] = true := by
+  obtain ⟨pn, ⟨pt, pqs, pw⟩, pc, pl⟩ := p
+  simp only [Expr.ty, QualType.ty] at hm hpv
+  cases pt
+  case pointer pq =>
+    obtain ⟨qt, qq, qw⟩ := pq
+    simp only [QualType.quals] at hm
+    cases qt
+    case int k =>
+      have hk := hm.2
+      have hs : (Slice.QualType.slice? ⟨.pointer ⟨.int k, qq, qw⟩, pqs, pw⟩).isSome = true :=
+        hpv.slice (fun h => by cases h)
+      have hs' : (Slice.QualType.slice? ⟨.int k, qq, qw⟩).isSome = true := by
+        have := qslice_ct hs
+        simpa [Slice.CType.slice?] using this
+      have hsl := slice_int (P := default) hs' (k := k) rfl
+      simp [Typed.ovfTargetOk, C.ovfTarget, hk, hsl]
+    all_goals exact hm.2.elim
+  all_goals exact hm.elim
+
+theorem not_memcpy_builtin {b : Builtin} {args : Array Expr} {nm : String} {fe : Bool}
+    (h : isMemcpyNode (.builtin b args nm fe) = false) : b ≠ .memcpy := by
+  rintro rfl; simp [isMemcpyNode] at h
+
+theorem checkNode_builtin {loc : SrcPos} {ty : QualType} {b : Builtin} {args : Array Expr} {nm : String}
+    {fe : Bool} (hb : b ≠ .memcpy) :
+    checkNode loc ty (.builtin b args nm fe) = Slice.checkBuiltinTy loc b args ty ++ Slice.checkArgs args := by
+  cases b <;> first | rfl | exact absurd rfl hb
+
+theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name : String} {fe : Bool}
+    {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.builtin b args name fe) ty c loc)) (hs : SOk X (.mk (.builtin b args name fe) ty c loc))
+    (iha : ∀ a ∈ args.toList, ExprWT Γ a → SOk X a → Res X a) :
+    Res X (.mk (.builtin b args name fe) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  obtain ⟨hf, hn, -⟩ := checkExpr_mk hs.check
+  have hb := not_memcpy_builtin hs.not_memcpy
+  have hc := hs.comp
+  rw [checkNode_builtin hb, rej_append, isEmpty_append] at hn
+  simp only [compExpr, compNode] at hc
+  obtain ⟨hbt, hargs⟩ := hn
+  have hargs' : ∀ a ∈ args.toList, (checkExpr a).rejections.isEmpty = true := by
+    obtain ⟨es⟩ := args; exact checkExprList_mem hargs
+  have hcargs : ∀ a ∈ args.toList, (compExpr X.P.composites a).rejections.isEmpty = true := by
+    obtain ⟨es⟩ := args; exact compExprList_mem hc
+  have hsa : ∀ a ∈ args.toList, SOk X a := fun a h =>
+    hs.child (hargs' a h) (hcargs a h) (fun s hs' => by
+      simp only [C.exprRefs, C.nodeRefs]
+      obtain ⟨es⟩ := args
+      exact exprListRefs_mem h s hs')
+  cases hw with
+  | builtin hC hok hwa =>
+    obtain ⟨hcat, hac, hm⟩ := hok
+    have hra : ∀ a ∈ args.toList, Typed.expr X a = true ∧ ValTy a.ty := fun a h =>
+      (iha a h (hwa a h) (hsa a h)).1 (hac a h)
+    refine Res.rv hcat ?_ hv
+    obtain ⟨es⟩ := args
+    rcases es with _ | ⟨x, _ | ⟨y, _ | ⟨z, _ | ⟨w, rest⟩⟩⟩⟩
+    · cases b <;> (try simp only at hm) <;> first
+        | exact hm.elim
+        | (simp [Slice.ExprNode.forbidden?] at hf; done)
+        | (simp only [Typed.expr, Typed.node', Bool.and_eq_true]
+           exact ⟨rfl, hv.void hm⟩)
+    · obtain ⟨hxe, hxv⟩ := hra x (by simp)
+      cases b <;> (try simp only at hm) <;> first
+        | exact hm.elim
+        | (simp [Slice.ExprNode.forbidden?] at hf; done)
+        | skip
+      case bswap w =>
+        obtain ⟨hw, hx, -⟩ := hm
+        have hty : Slice.QualType.slice? x.ty = Slice.QualType.slice? ty := by
+          simpa [Slice.checkBuiltinTy] using ite_ok hbt
+        simp only [Typed.expr, Typed.node', Typed.bitBuiltinOk, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
+          Typed.tyOf]
+        exact ⟨hxe, ⟨by omega, bitOperand_of hS hxv hx⟩, hty.symm⟩
+      all_goals
+        obtain ⟨hw, hx, hT⟩ := hm
+        simp only [Typed.expr, Typed.node', Typed.bitBuiltinOk, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq]
+        exact ⟨hxe, ⟨by omega, bitOperand_of hS hxv hx⟩, slice_int_of (P := Γ.prog) hv (by simp [hT, intKindOf])⟩
+    · cases b <;> (try simp only at hm) <;> first
+        | exact hm.elim
+        | (simp [Slice.ExprNode.forbidden?] at hf; done)
+    · cases b <;> (try simp only at hm) <;> first
+        | exact hm.elim
+        | (simp [Slice.ExprNode.forbidden?] at hf; done)
+        | exact absurd rfl hb
+        | skip
+      case overflow op =>
+        obtain ⟨hai, hbi, hp, -, hT⟩ := hm
+        obtain ⟨hxe, hxv⟩ := hra x (by simp)
+        obtain ⟨hye, hyv⟩ := hra y (by simp)
+        obtain ⟨hze, hzv⟩ := hra z (by simp)
+        have hpp : isPointerTy z.ty.ty = true := by
+          revert hp; cases z.ty.ty <;> simp [isPointerTy]
+        simp only [Typed.expr, Typed.node', Bool.and_eq_true, Typed.qIsBool, beq_iff_eq]
+        exact ⟨⟨⟨⟨⟨⟨⟨hxe, hye⟩, hze⟩, isIntTy_of hxv hai⟩, isIntTy_of hyv hbi⟩, isPtr_of hzv hpp⟩, ovf_ok hzv hp⟩,
+          slice_int_of (P := Γ.prog) hv (by simp [hT, intKindOf])⟩
+    · cases b <;> (try simp only at hm) <;> first
+        | exact hm.elim
+        | (simp [Slice.ExprNode.forbidden?] at hf; done)
+
+/-! ### `__builtin_memcpy`, whose value is discarded -/
+
+theorem qIsVoidPtr_of {q : QualType} (h : Slice.isVoidPtrTy q = true) : Typed.qIsVoidPtr q = true := by
+  obtain ⟨t, qs, w⟩ := q
+  unfold Slice.isVoidPtrTy at h
+  split at h
+  · rename_i heq
+    cases heq
+    simpa [Typed.qIsVoidPtr, C.fromVoidPtr, QualType.ty, QualType.quals] using h
+  · cases h
+
+theorem qIsVoidPtr_of_plain {q : QualType} (h : Slice.isPlainVoidPtrTy q = true) : Typed.qIsVoidPtr q = true := by
+  obtain ⟨t, qs, w⟩ := q
+  unfold Slice.isPlainVoidPtrTy at h
+  split at h
+  · rename_i heq
+    cases heq
+    simp only [Bool.and_eq_true] at h
+    rw [plain_iff.1 h.1]
+    rfl
+  · cases h
+
+/-- A pointer operand of `__builtin_memcpy` (`Slice.checkMemcpyPtr`): a
+pointer of the slice converted to `void *` or `const void *`. -/
+theorem memcpy_ptr {a : Expr} {loc : SrcPos} (hd : (Slice.checkMemcpyPtr loc a).rejections.isEmpty = true)
+    (hw : ExprWT Γ a) (hm : (compExpr X.P.composites a).rejections.isEmpty = true)
+    (hrefs : ∀ s ∈ C.exprRefs a, s ∈ C.usedSyms X.P)
+    (ih : ∀ k p f g, a.node = .conv k p f g → ExprWT Γ p → SOk X p → Res X p) :
+    Typed.expr X a = true ∧ Typed.memcpyPtrOk a = true := by
+  obtain ⟨an, aty, ac, al⟩ := a
+  cases an
+  case conv k p f g =>
+    cases k
+    case pointerToPointer =>
+      unfold Slice.checkMemcpyPtr at hd
+      split at hd
+      · rename_i hvp
+        cases hw with
+        | conv hC hcat hok hcf hp =>
+          obtain ⟨-, hpc, hpp, -⟩ := hok
+          simp only [compExpr, compNode] at hm
+          have hr := ih _ p f g rfl hp ⟨hd, hm, fun s h => hrefs s (by simp [C.exprRefs, C.nodeRefs, h])⟩
+          obtain ⟨hpe, hpv⟩ := hr.1 hpc
+          simp only [Typed.expr, Typed.node', Typed.memcpyPtrOk, Bool.and_eq_true, Bool.or_eq_true]
+          exact ⟨⟨⟨hpe, isPtr_of hpv hpp⟩, .inr (qIsVoidPtr_of hvp)⟩, qIsVoidPtr_of hvp⟩
+      · simp [reject_ne] at hd
+    all_goals simp [Slice.checkMemcpyPtr, reject_ne] at hd
+  all_goals simp [Slice.checkMemcpyPtr, reject_ne] at hd
+
+theorem memcpyLen_conv_int {k : ConvKind} {v w : Int} {ity ty : QualType} {ic c : ValueCat} {il loc : SrcPos}
+    {cf fe : Bool} (h : Slice.memcpyLen? (.mk (.conv k (.mk (.intConst v) ity ic il) cf fe) ty c loc) = some w) :
+    Slice.isIntTy ity = true := by
+  simp only [Slice.memcpyLen?] at h
+  split at h
+  · rename_i hk; simp only [Bool.and_eq_true] at hk; exact hk.2
+  · cases h
+
+theorem valTy_of_int {q : QualType} {k : IntKind} (h : Slice.QualType.slice? q = some (.int k)) : ValTy q :=
+  .inr (by simp [h])
+
+/-- The size of `__builtin_memcpy` (`Slice.memcpyLen?`, which `Typed`
+asks for too): an integer constant, or `sizeof`, of type `size_t`, or an
+integer constant of an integer type of the slice converted to `size_t`. -/
+theorem memcpy_size (hS : Setting Γ X) {n : Expr} (hl : (Slice.memcpyLen? n).isSome = true) (hw : ExprWT Γ n) :
+    Typed.expr X n = true := by
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hl
+  obtain ⟨nd, nty, nc, nl⟩ := n
+  obtain ⟨⟨hsl, -, -⟩, hsh⟩ := Lower.memcpyLen_shape hv
+  rcases hsh with rfl | ⟨t, m, rfl, rfl⟩ | ⟨k, ity, ic, il, cf, fe, rfl, hk⟩
+  · exact typed_intConst hS hw (valTy_of_int hsl)
+  · exact typed_sizeofType hS hw (valTy_of_int hsl)
+  · obtain ⟨ik, hik⟩ := sliceIsInt (memcpyLen_conv_int hv)
+    cases hw with
+    | conv hC hcat hok hcf hx =>
+      have hxe := typed_intConst hS hx (valTy_of_int hik)
+      have hT : Typed.qIsIntTy nty = true ∧ (!Typed.qIsBool nty) = true := by
+        constructor <;> simp [Typed.qIsIntTy, Typed.qIsBool, hsl]
+      rcases hk with rfl | rfl <;> rw [Typed.expr] <;>
+        simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.true_and] <;>
+        exact ⟨⟨hxe, isIntTy_of_slice hik⟩, hT⟩
+
+/-- **`__builtin_memcpy`**, whose value is discarded: `Typed.node'`'s
+conditions, from the slice's (`Slice.checkNode`) and the judgement's. -/
+theorem res_memcpy (hS : Setting Γ X) {args : Array Expr} {nm : String} {fe : Bool} {ty : QualType}
+    {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.builtin .memcpy args nm fe) ty c loc))
+    (hs : SOk X (.mk (.builtin .memcpy args nm fe) ty c loc) true)
+    (ihm : ∀ a ∈ args.toList, ∀ k p f g, a.node = .conv k p f g → ExprWT Γ p → SOk X p → Res X p) :
+    Typed.expr X (.mk (.builtin .memcpy args nm fe) ty c loc) = true := by
+  have hn : (checkNode loc ty (.builtin .memcpy args nm fe)).rejections.isEmpty = true := by
+    have h := hs.check
+    unfold checkExpr at h
+    rw [forbidden_none hs.check] at h
+    exact h
+  have hc := hs.comp
+  simp only [compExpr, compNode] at hc
+  cases hw with
+  | builtin hC hok hwa =>
+    obtain ⟨es⟩ := args
+    have hcargs : ∀ a ∈ es, (compExpr X.P.composites a).rejections.isEmpty = true := compExprList_mem hc
+    have hrefs : ∀ a ∈ es, ∀ s ∈ C.exprRefs a, s ∈ C.usedSyms X.P := fun a h s hs' =>
+      hs.refs s (by simp only [C.exprRefs, C.nodeRefs]; exact exprListRefs_mem h s hs')
+    rcases es with _ | ⟨d, _ | ⟨s, _ | ⟨n, _ | ⟨w, rest⟩⟩⟩⟩
+    · simp [checkNode, reject_ne] at hn
+    · simp [checkNode, reject_ne] at hn
+    · simp [checkNode, reject_ne] at hn
+    · simp only [checkNode, rej_append, isEmpty_append] at hn
+      obtain ⟨⟨⟨hvp, hd⟩, hs'⟩, hl⟩ := hn
+      have hdd := memcpy_ptr hd (hwa d (by simp)) (hcargs d (by simp)) (hrefs d (by simp)) (ihm d (by simp))
+      have hss := memcpy_ptr hs' (hwa s (by simp)) (hcargs s (by simp)) (hrefs s (by simp)) (ihm s (by simp))
+      have hnn := memcpy_size hS (ite_ok hl) (hwa n (by simp))
+      simp only [Typed.expr, Typed.node', Bool.and_eq_true]
+      exact ⟨⟨⟨⟨⟨⟨hdd.1, hss.1⟩, hnn⟩, hdd.2⟩, hss.2⟩, ite_ok hl⟩, qIsVoidPtr_of_plain (ite_ok hvp)⟩
+    · simp [checkNode, reject_ne] at hn
+
+/-- A builtin whose value is discarded: `__builtin_memcpy`
+(`res_memcpy`), or another, whose checks are those of its value. -/
+theorem res_builtinD (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {nm : String} {fe : Bool}
+    {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.builtin b args nm fe) ty c loc)) (hs : SOk X (.mk (.builtin b args nm fe) ty c loc) true)
+    (hc : c = .rvalue)
+    (iha : ∀ a ∈ args.toList, ExprWT Γ a → SOk X a → Res X a)
+    (ihm : ∀ a ∈ args.toList, ∀ k p f g, a.node = .conv k p f g → ExprWT Γ p → SOk X p → Res X p) :
+    Typed.expr X (.mk (.builtin b args nm fe) ty c loc) = true := by
+  cases hb : isMemcpyNode (.builtin b args nm fe)
+  · exact ((res_builtin hS hw (hs.undisc hb) iha).1 hc).1
+  · cases b
+    case memcpy => exact res_memcpy hS hw hs ihm
+    all_goals simp [isMemcpyNode] at hb
+
+/-! ### Every expression -/
+
+/-- `Typed`'s facts of an expression (`Res`), and, where its value is
+discarded, `Typed.expr` (`__builtin_memcpy`, whose value can only be
+discarded, has no `Res`). -/
+def DRes (X : Typed.Ctx) (e : Expr) : Prop :=
+  (SOk X e → Res X e) ∧ (SOk X e true → e.cat = .rvalue → Typed.expr X e = true)
+
+theorem DRes.of {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} (hn : isMemcpyNode n = false)
+    (h : SOk X (.mk n ty c loc) → Res X (.mk n ty c loc)) : DRes X (.mk n ty c loc) :=
+  ⟨h, fun hs hc => ((h (hs.undisc hn)).1 hc).1⟩
+
+theorem forbid {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : Bool}
+    (hs : SOk X (.mk n ty c loc) d) (hf : Slice.ExprNode.forbidden? n ≠ none) : False :=
+  hf (forbidden_none hs.check)
+
+theorem DRes.forbidden {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hf : Slice.ExprNode.forbidden? n ≠ none) : DRes X (.mk n ty c loc) :=
+  ⟨fun hs => (WellTyped.forbid hs hf).elim, fun hs _ => (WellTyped.forbid hs hf).elim⟩
+
+mutual
+/-- **`Typed`'s facts of a well-typed expression of the slice** (as a
+value or as a designator) in a function of a well-typed unit. -/
+theorem res_expr (hS : Setting Γ X) : ∀ e : Expr, ExprWT Γ e → SOk X e → Res X e
+  | .mk n ty c loc, hw => (res_node hS n ty c loc hw).1
+
+/-- **`Typed.expr` of a well-typed expression of the slice whose value is
+discarded.** -/
+theorem res_disc (hS : Setting Γ X) : ∀ e : Expr, ExprWT Γ e → SOk X e true → e.cat = .rvalue →
+    Typed.expr X e = true
+  | .mk n ty c loc, hw => (res_node hS n ty c loc hw).2
+
+theorem res_node (hS : Setting Γ X) : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPos),
+    ExprWT Γ (.mk n ty c loc) → DRes X (.mk n ty c loc)
+  | .var (.local _), _, _, _, hw => .of rfl (res_varLocal hS hw)
+  | .var (.global _), _, _, _, hw => .of rfl (res_varGlobal hS hw)
+  | .intConst _, _, _, _, hw => .of rfl (res_intConst hS hw)
+  | .sizeofType .., _, _, _, hw => .of rfl (res_sizeofType hS hw)
+  | .alignofType .., _, _, _, hw => .of rfl (res_alignofType hS hw)
+  | .conv _ x _ _, _, _, _, hw => .of rfl (res_conv hS hw · (res_expr hS x) (res_disc hS x))
+  | .unary _ _ x, _, _, _, hw => .of rfl (res_unary hS hw · (res_expr hS x))
+  | .logNot x, _, _, _, hw => .of rfl (res_logNot hS hw · (res_expr hS x))
+  | .arith _ _ a b _, _, _, _, hw => .of rfl (res_arith hS hw · (res_expr hS a) (res_expr hS b))
+  | .cmp _ _ a b _, _, _, _, hw => .of rfl (res_cmp hS hw · (res_expr hS a) (res_expr hS b))
+  | .ptrAdd a b _ _, _, _, _, hw => .of rfl (res_ptrAdd hS hw · (res_expr hS a) (res_expr hS b))
+  | .logAnd a b, _, _, _, hw => .of rfl (res_logic hS true hw · (res_expr hS a) (res_expr hS b))
+  | .logOr a b, _, _, _, hw => .of rfl (res_logic hS false hw · (res_expr hS a) (res_expr hS b))
+  | .cond x a b, _, _, _, hw =>
+    .of rfl (res_cond hS hw · (res_expr hS x) (res_expr hS a) (res_expr hS b))
+  | .comma a b, _, _, _, hw => .of rfl (res_comma hS hw · (res_disc hS a) (res_expr hS b))
+  | .deref x _, _, _, _, hw => .of rfl (res_deref hS hw · (res_expr hS x))
+  | .addrOf x, _, _, _, hw => .of rfl (res_addrOf hS hw · (res_expr hS x))
+  | .member x _ _, _, _, _, hw => .of rfl (res_member hS hw · (res_expr hS x))
+  | .assign a b, _, _, _, hw => .of rfl (res_assign hS hw · (res_expr hS a) (res_expr hS b))
+  | .compoundAssign _ _ a b _ _ _ _, _, _, _, hw =>
+    .of rfl (res_compoundAssign hS hw · (res_expr hS a) (res_expr hS b))
+  | .ptrCompoundAssign a b _ _, _, _, _, hw =>
+    .of rfl (res_ptrCompoundAssign hS hw · (res_expr hS a) (res_expr hS b))
+  | .incDec _ _ a _ _ _, _, _, _, hw => .of rfl (res_incDec hS hw · (res_expr hS a))
+  | .ptrIncDec _ _ a _, _, _, _, hw => .of rfl (res_ptrIncDec hS hw · (res_expr hS a))
+  | .call _ ⟨args⟩ _, _, _, _, hw => .of rfl (res_call hS hw · (res_list hS args))
+  | .builtin _ ⟨args⟩ _ _, _, _, _, hw =>
+    ⟨fun hs => res_builtin hS hw hs (res_list hS args),
+      fun hs hc => res_builtinD hS hw hs hc (res_list hS args) (res_inners hS args)⟩
+  | .floatConst _, _, _, _, _ | .complexConst .., _, _, _, _ | .stringLit _, _, _, _, _
+  | .vlaSizeof .., _, _, _, _ | .ptrDiff .., _, _, _, _ | .vmPtrAdd .., _, _, _, _
+  | .vmPtrDiff .., _, _, _, _ | .bitField .., _, _, _, _ | .complexPart .., _, _, _, _
+  | .intPtrAddAssign .., _, _, _, _ | .vaArg _, _, _, _, _ | .compoundLit .., _, _, _, _
+  | .stmtExpr .., _, _, _, _ | .atomicLoad .., _, _, _, _ | .atomicStore .., _, _, _, _
+  | .atomicExchange .., _, _, _, _ | .atomicRMW .., _, _, _, _
+  | .atomicCompareExchange .., _, _, _, _ | .atomicFence _, _, _, _, _
+  | .atomicSignalFence _, _, _, _, _ => .forbidden (by simp [Slice.ExprNode.forbidden?])
+
+theorem res_list (hS : Setting Γ X) : ∀ es : List Expr, ∀ a ∈ es, ExprWT Γ a → SOk X a → Res X a
+  | [], _, h => by cases h
+  | e :: es, a, h =>
+    (List.mem_cons.1 h).elim (fun h' => h' ▸ res_expr hS e) (fun h' => res_list hS es a h')
+
+/-- The operand of a conversion among a builtin's operands (a pointer
+operand of `__builtin_memcpy`, `Slice.checkMemcpyPtr`). -/
+theorem res_inners (hS : Setting Γ X) : ∀ es : List Expr, ∀ a ∈ es, ∀ k p f g, a.node = .conv k p f g →
+    ExprWT Γ p → SOk X p → Res X p
+  | [], _, h => by cases h
+  | .mk n _ _ _ :: es, a, h =>
+    (List.mem_cons.1 h).elim (fun h' => by subst h'; exact res_inner hS n) (fun h' => res_inners hS es a h')
+
+theorem res_inner (hS : Setting Γ X) : ∀ n : ExprNode, ∀ k p f g, n = .conv k p f g →
+    ExprWT Γ p → SOk X p → Res X p
+  | .conv _ p _ _, _, _, _, _, h => by cases h; exact res_expr hS p
+  | .var _, _, _, _, _, h | .intConst _, _, _, _, _, h | .floatConst _, _, _, _, _, h
+  | .complexConst .., _, _, _, _, h | .stringLit _, _, _, _, _, h | .sizeofType .., _, _, _, _, h
+  | .alignofType .., _, _, _, _, h | .vlaSizeof .., _, _, _, _, h | .unary .., _, _, _, _, h
+  | .logNot _, _, _, _, _, h | .arith .., _, _, _, _, h | .cmp .., _, _, _, _, h
+  | .ptrAdd .., _, _, _, _, h | .ptrDiff .., _, _, _, _, h | .vmPtrAdd .., _, _, _, _, h
+  | .vmPtrDiff .., _, _, _, _, h | .logAnd .., _, _, _, _, h | .logOr .., _, _, _, _, h
+  | .cond .., _, _, _, _, h | .comma .., _, _, _, _, h | .deref .., _, _, _, _, h
+  | .addrOf _, _, _, _, _, h | .member .., _, _, _, _, h | .bitField .., _, _, _, _, h
+  | .complexPart .., _, _, _, _, h | .assign .., _, _, _, _, h | .compoundAssign .., _, _, _, _, h
+  | .ptrCompoundAssign .., _, _, _, _, h | .intPtrAddAssign .., _, _, _, _, h | .incDec .., _, _, _, _, h
+  | .ptrIncDec .., _, _, _, _, h | .call .., _, _, _, _, h | .builtin .., _, _, _, _, h
+  | .vaArg _, _, _, _, _, h | .compoundLit .., _, _, _, _, h | .stmtExpr .., _, _, _, _, h
+  | .atomicLoad .., _, _, _, _, h | .atomicStore .., _, _, _, _, h | .atomicExchange .., _, _, _, _, h
+  | .atomicRMW .., _, _, _, _, h | .atomicCompareExchange .., _, _, _, _, h
+  | .atomicFence _, _, _, _, _, h | .atomicSignalFence _, _, _, _, _, h => by cases h
+end
+
+end VerifiedCC.Proof.WellTyped

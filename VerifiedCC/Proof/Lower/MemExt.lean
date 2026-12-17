@@ -28,7 +28,7 @@ namespace VerifiedCC.C.Mem
 open CFrontend
 
 /-- The memory `m` with the external definitions `d`. -/
-def withExt (m : Mem) (d : String → Option (Ast.FunType × Bool)) : Mem := { m with extDefs := d }
+def withExt (m : Mem) (d : String → Option (Nat × Ast.FunType × Bool)) : Mem := { m with extDefs := d }
 
 @[simp] theorem withExt_blocks (m : Mem) (d) : (m.withExt d).blocks = m.blocks := rfl
 @[simp] theorem withExt_extDefs (m : Mem) (d) : (m.withExt d).extDefs = d := rfl
@@ -54,12 +54,12 @@ theorem MemEq.trans {m₁ m₂ m₃ : Mem} (h₁ : MemEq m₁ m₂) (h₂ : MemE
   unfold MemEq at *; rw [← h₂, ← h₁]; rfl
 
 /-- The `extDefs` an execution's calls fix change none of the rest. -/
-theorem MemEq.bindExt {mC mL : Mem} (h : MemEq mC mL) (sym t knr) : MemEq (mC.bindExt sym t knr) mL := by
+theorem MemEq.bindExt {mC mL : Mem} (h : MemEq mC mL) (sym u t knr) : MemEq (mC.bindExt sym u t knr) mL := by
   unfold MemEq at *; rw [← h]; rfl
 
 /-! ### The operations, with other external definitions -/
 
-variable (d : String → Option (Ast.FunType × Bool))
+variable (d : String → Option (Nat × Ast.FunType × Bool))
 
 theorem update_ext (m : Mem) (b blk) : (m.update b blk).withExt d = (m.withExt d).update b blk := rfl
 theorem alloc_ext (m : Mem) (n al k o) :
@@ -146,6 +146,8 @@ theorem EnvBadOps.ext {A} {m : Mem} {ops} (h : EnvBadOps A m ops) : EnvBadOps A 
   | free h1 h2 h3 h4 _ ih => exact .free h1 h2 h3 h4 ih
   | output _ ih => exact .output ih
   | input _ ih => exact .input ih
+  | threadStart => exact .threadStart
+  | threadExit => exact .threadExit
 
 theorem IntToPtr.ext {m : Mem} {v p} (h : IntToPtr m v p) : IntToPtr (m.withExt d) v p := by
   cases h with
@@ -189,30 +191,41 @@ namespace VerifiedCC.C
 
 open VerifiedCC.C.Mem
 
-variable (d : String → Option (CFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × CFrontend.Ast.FunType × Bool))
 
-theorem OfAbi.ext {T : CFrontend.Target} {m m' : Mem} {t a v} (h : OfAbi T m t a m' v) :
-    OfAbi T (m.withExt d) t a (m'.withExt d) v := by
+theorem OfAbi.ext {T : CFrontend.Target} {cs} {m m' : Mem} {t a v} (h : OfAbi T cs m t a m' v) :
+    OfAbi T cs (m.withExt d) t a (m'.withExt d) v := by
   cases h with
   | int h1 h2 h3 => exact .int h1 h2 h3
   | bool h1 => exact .bool h1
   | ptr h1 h2 => exact .ptr h1 (h2.ext d)
   | funPtr h1 h2 => exact .funPtr h1 (h2.ext d)
+  | f32 h1 => exact .f32 h1
+  | f64 h1 => exact .f64 h1
+  | agg h1 => exact .agg h1
 
-theorem OfAbiList.ext {T : CFrontend.Target} {m m' : Mem} {ts as vs} (h : OfAbiList T m ts as m' vs) :
-    OfAbiList T (m.withExt d) ts as (m'.withExt d) vs := by
+theorem OfAbiList.ext {T : CFrontend.Target} {cs} {m m' : Mem} {ts as vs} (h : OfAbiList T cs m ts as m' vs) :
+    OfAbiList T cs (m.withExt d) ts as (m'.withExt d) vs := by
   induction h with
   | nil => exact .nil
   | cons h1 _ ih => exact .cons (h1.ext d) ih
 
-theorem ToAbi.ext {T : CFrontend.Target} {m m' : Mem} {t v a} (h : ToAbi T m t v m' a) :
-    ToAbi T (m.withExt d) t v (m'.withExt d) a := by
+theorem AbiBytes.ext {m : Mem} {bs vs} (h : AbiBytes m bs vs) : AbiBytes (m.withExt d) bs vs := by
+  induction h with
+  | nil => exact .nil
+  | cons h1 _ ih => exact .cons h1 ih
+
+theorem ToAbi.ext {T : CFrontend.Target} {cs} {m m' : Mem} {t v a} (h : ToAbi T cs m t v m' a) :
+    ToAbi T cs (m.withExt d) t v (m'.withExt d) a := by
   cases h with
   | int h1 => exact .int h1
   | ptr h1 h2 => exact .ptr h1 (h2.ext d)
+  | f32 h1 => exact .f32 h1
+  | f64 h1 => exact .f64 h1
+  | agg hn h0 h1 h2 => exact .agg hn h0 (h1.ext d) (h2.ext d)
 
-theorem ToAbiList.ext {T : CFrontend.Target} {m m' : Mem} {vs as} (h : ToAbiList T m vs m' as) :
-    ToAbiList T (m.withExt d) vs (m'.withExt d) as := by
+theorem ToAbiList.ext {T : CFrontend.Target} {cs} {m m' : Mem} {vs as} (h : ToAbiList T cs m vs m' as) :
+    ToAbiList T cs (m.withExt d) vs (m'.withExt d) as := by
   induction h with
   | nil => exact .nil
   | cons h1 _ ih => exact .cons (h1.ext d) ih
@@ -223,12 +236,14 @@ namespace VerifiedCC.IR
 
 open VerifiedCC.C VerifiedCC.C.Mem
 
-variable (d : String → Option (CFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × CFrontend.Ast.FunType × Bool))
 
 theorem Cfg.OfAbi.ext {m m' : Mem} {t a v} (h : Cfg.OfAbi m t a m' v) : Cfg.OfAbi (m.withExt d) t a (m'.withExt d) v := by
   cases h with
   | int => exact .int
   | ptr h1 => exact .ptr (h1.ext d)
+  | f32 => exact .f32
+  | f64 => exact .f64
 
 theorem Cfg.OfAbiList.ext {m m' : Mem} {ts as vs} (h : Cfg.OfAbiList m ts as m' vs) :
     Cfg.OfAbiList (m.withExt d) ts as (m'.withExt d) vs := by
@@ -246,6 +261,8 @@ theorem Cfg.ToAbi.ext {m m' : Mem} {t v a} (h : Cfg.ToAbi m t v m' a) : Cfg.ToAb
   cases h with
   | int => exact .int
   | ptr h1 h2 => exact .ptr h1 (h2.ext d)
+  | f32 => exact .f32
+  | f64 => exact .f64
 
 theorem Cfg.ToAbiList.ext {m m' : Mem} {vs as} (h : Cfg.ToAbiList m vs m' as) :
     Cfg.ToAbiList (m.withExt d) vs (m'.withExt d) as := by
@@ -258,7 +275,8 @@ theorem Cfg.ToAbiRet.ext {m m' : Mem} {t v a} (h : Cfg.ToAbiRet m t v m' a) :
   cases h with
   | void => exact .void
   | val h1 => exact .val (h1.ext d)
-  | missing => exact .missing
+  | missing h => exact .missing h
+  | missingFlt => exact .missingFlt
 
 theorem BindParams.ext {decls σ m ps vs σ' m' bs} (h : BindParams decls σ m ps vs σ' m' bs) :
     BindParams decls σ (m.withExt d) ps vs σ' (m'.withExt d) bs := by

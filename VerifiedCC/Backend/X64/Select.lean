@@ -2,49 +2,44 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Backend.X64.Mx
+import VerifiedCC.Backend.X64.Rules.Baseline
 
 /-!
-# Baseline instruction selection: `Cfg` to `Mx`
+# Instruction selection: `Cfg` to `Mx`, by proved rules
 
-docs/design/COMPILER-ARCH.md, *Instruction selection*. A total function,
-structurally recursive, with no error type: every instruction of `Cfg` at
-every type has a baseline tile (PLAN.md: selection never depends on a
-side condition holding). Milestone 7 replaces the tiling by rules in a
-DSL with a coverage check; these tiles are its baseline rules.
+docs/design/COMPILER-ARCH.md, *Instruction selection*; docs/design/SSA.md,
+section 6. A total function with no error type: every operation of
+`Cfg` at every type is lowered by a rule (`Backend/X64/Rules.lean`), a
+baseline rule of the table (`Rules.baselineFor`, by its signature) or a
+fixed rule (`Rules.fixedFor`: calls, slot lifetimes, terminators), so
+selection never depends on a side condition holding (PLAN.md).
+
+**The tiler** is maximal munch over each expression tree (SSA.md 6.3):
+at each node it tries the optional rules `opt`, largest pattern first
+(the first of the largest, in list order), takes one whose pattern
+matches at the top (`Pat.matchTop`) and whose side condition accepts the
+match, and otherwise the baseline rule of the node's signature. It then
+tiles the holes left to right from the scratch index (`tileHoles`: an
+`?e` hole by the tiler, an `?r` hole by the tiler and `toReg`, an `?a`
+hole as a memory operand: a symbol or slot address as its base
+itself, any other pointer in a register; an `?x` or `?c` hole as
+its register or immediate, with no code) and runs the rule's code on the
+holes' operands from the scratch index after them. A match binds strict
+subterms (`matchTop_size`), so the tiler is well-founded on the
+expression's size, with no fuel. An instruction is tiled the same way
+from scratch index 0 (no instruction pattern is a hole, so every match
+is at the top), with its destination temporary's register as the
+rule's destination. `select` has no optional rules: its code is the
+baseline's, today's tiles.
 
 **Registers.** Each temporary of `Cfg` becomes one virtual register
 (`tempReg`, injective in the temporary's type and index), block
 parameters become `Mx` block parameters, slots are kept. A tile's
 intermediate values go to scratch registers (`tmpReg k`), numbered from 0
-in each tile and threaded through it, so that a subexpression's tile
-never overwrites a value an enclosing tile still needs. The function's
-arguments arrive in parameter registers (`paramReg i`). The three
-families are disjoint (`id` modulo 3).
-
-**Tiles.** Pure expressions compute into an operand (a register or an
-immediate, never memory): a temporary is its register, a constant an
-immediate, the null pointer the immediate 0. Integer operators at their
-width (signed overflow is undefined in `Cfg`, so the wrapping machine
-operation refines it); division and remainder as `Mx.div` (`Cfg`'s
-undefined cases are where it is undefined); shifts as `Mx.shift`
-(arithmetic for signed types; the hardware's masking is irrelevant
-wherever `Cfg` is defined, as the count is then below the width);
-comparisons fused with their test in `setcc`, at the signedness of
-their type; narrowing conversions are no code (the value is the low
-bits), widening ones `movx` by the source's signedness. Symbol and slot
-addresses are `lea` of `Base.sym` and `Base.slot`; a load or store
-through a symbol or slot address uses it as the memory operand's base.
-Pointer operations are integer ones: `ptrAdd` a 64-bit multiply and add,
-`ptrCmp` an unsigned `setcc`, `ptrDiff` the exact distance divided by the
-scale rounding down, by unsigned 64-bit operations that never fault,
-`ptrToInt` a `mov` at the integer's width, `intToPtr` a `movx` by the
-integer's signedness, `ptrTruth` a `setcc ne` against 0, `copy` a
-`mov` from the source and a `store` to the destination for every eight
-bytes, then for every byte left (`selCopy`; a `mov` to a scratch
-register for 0 bytes).
-Calls are `Mx.call` (direct) and `Mx.callInd`; slot `alloc` and `free`
-have no code.
+in each instruction's tile and threaded through it, so that a
+subexpression's tile never overwrites a value an enclosing tile still
+needs. The function's arguments arrive in parameter registers
+(`paramReg i`). The three families are disjoint (`id` modulo 3).
 
 **Functions.** A new entry block (label one above every label of the
 function) zeroes the register of every temporary the function mentions
@@ -61,244 +56,289 @@ open VerifiedCC.IR
 
 namespace Select
 
-/-- A code for each scalar type (`Temp`s of different types are different
-temporaries). -/
-def styCode : Sty → Nat
-  | .int .b8 s => cond s 1 0
-  | .int .b16 s => cond s 3 2
-  | .int .b32 s => cond s 5 4
-  | .int .b64 s => cond s 7 6
-  | .ptr => 8
+open Rules
 
-/-- The register of temporary `x` of type `t`. -/
-def tempReg {t : Sty} (x : Temp t) : Mx.VReg := ⟨3 * (9 * x.idx + styCode t)⟩
+/-! ### Choosing a rule -/
 
-/-- The `k`-th scratch register of a tile. -/
-def tmpReg (k : Nat) : Mx.VReg := ⟨3 * k + 1⟩
+/-- A rule chosen for an expression, with its top-level match. -/
+structure Pick {t : Sty} (e : Expr t) where
+  rule : Rule
+  m : Match
+  hmatch : rule.pat.matchTop e = some m
+  acc : accepts rule.side m = true
 
-/-- The register of the `i`-th argument. -/
-def paramReg (i : Nat) : Mx.VReg := ⟨3 * i + 2⟩
+/-- A rule chosen for an instruction, with its match. -/
+structure IPick (i : IR.Instr) where
+  rule : Rule
+  m : Match
+  hmatch : rule.pat.matchI i = some m
+  acc : accepts rule.side m = true
 
-/-- Code, its result operand, and the next free scratch index. -/
-abbrev Tile := List Mx.Instr × Mx.Opnd × Nat
+/-- The larger of two picks by pattern size; the first on a tie. -/
+def larger {α : Type} (size : α → Nat) : Option α → α → Option α
+  | none, p => some p
+  | some q, p => if size q < size p then some p else some q
 
-/-- Put a tile's result in a register (an immediate is moved into the
-next scratch register). -/
-def toReg : Tile → List Mx.Instr × Mx.VReg × Nat
-  | (is, .reg r, k) => (is, r, k)
-  | (is, o, k) => (is ++ [.mov .b64 (tmpReg k) o], tmpReg k, k + 1)
+/-- The optional rules that match an expression at the top and accept. -/
+def candidates (opt : List Rule) {t : Sty} (e : Expr t) : List (Pick e) :=
+  opt.filterMap fun r =>
+    match h : r.pat.matchTop e with
+    | some m => if ha : accepts r.side m = true then some ⟨r, m, h, ha⟩ else none
+    | none => none
 
-/-- The condition code of a comparison at a signedness. -/
-def cmpCond (s : Bool) : Cmp → Mx.Cond
-  | .eq => .e
-  | .ne => .ne
-  | .lt => if s then .l else .b
-  | .le => if s then .le else .be
-  | .gt => if s then .g else .a
-  | .ge => if s then .ge else .ae
+/-- The optional rules that match an instruction and accept. -/
+def icandidates (opt : List Rule) (i : IR.Instr) : List (IPick i) :=
+  opt.filterMap fun r =>
+    match h : r.pat.matchI i with
+    | some m => if ha : accepts r.side m = true then some ⟨r, m, h, ha⟩ else none
+    | none => none
 
-/-- The ALU operation of an integer operator; `none` for division and
-remainder, which have their own tile. -/
-def aluOf : IntBin → Option Mx.Alu
-  | .add => some .add
-  | .sub => some .sub
-  | .mul => some .imul
-  | .and => some .and
-  | .or => some .or
-  | .xor => some .xor
-  | .div | .rem => none
+/-- The baseline rule of an expression, by its signature. -/
+def basePick {t : Sty} (e : Expr t) (s : TSig) (hs : sigOf e = .table s) : Pick e :=
+  match hm : (baselineFor s).pat.matchTop e with
+  | some m => ⟨baselineFor s, m, hm, by rw [baselineFor_side]; rfl⟩
+  | none => absurd hm (by
+      obtain ⟨m, h⟩ := matchTop_of_covers (baselineFor_covers s) hs
+      rw [h]; simp)
 
-/-- The tile of a pure expression, with scratch registers from `k`. -/
-def selExpr : {t : Sty} → Expr t → Nat → Tile
-  | _, .temp x, k => ([], .reg (tempReg x), k)
-  | _, .const v, k => ([], .imm (v.setWidth 64), k)
-  | _, .bin (w := w) (s := s) op a b, k =>
-      let (ia, ra, k₁) := toReg (selExpr a k)
-      match aluOf op with
-      | some alu =>
-          let (ib, ob, k₂) := selExpr b k₁
-          let d := tmpReg k₂
-          (ia ++ ib ++ [.alu alu w d ra ob], .reg d, k₂ + 1)
-      | none =>
-          let (ib, rb, k₂) := toReg (selExpr b k₁)
-          let d := tmpReg k₂
-          let q := if op = .div then some d else none
-          let r := if op = .div then none else some d
-          (ia ++ ib ++ [.div s w q r ra rb], .reg d, k₂ + 1)
-  | _, .shift (w := w) (s := s) op a n, k =>
-      let (ia, ra, k₁) := toReg (selExpr a k)
-      let (ib, ob, k₂) := selExpr n k₁
-      let d := tmpReg k₂
-      let sop : Mx.ShiftOp := match op with
-        | .shl => .shl
-        | .shr => if s then .sar else .shr
-      (ia ++ ib ++ [.shift sop w d ra ob], .reg d, k₂ + 1)
-  | _, .un (w := w) op a, k =>
-      let (ia, ra, k₁) := toReg (selExpr a k)
-      let d := tmpReg k₁
-      let i : Mx.Instr := match op with
-        | .neg => .neg w d ra
-        | .not => .not w d ra
-      (ia ++ [i], .reg d, k₁ + 1)
-  | _, .cmp (w := w) (s := s) op a b, k =>
-      let (ia, ra, k₁) := toReg (selExpr a k)
-      let (ib, ob, k₂) := selExpr b k₁
-      let d := tmpReg k₂
-      (ia ++ ib ++ [.setcc w (cmpCond s op) d ra ob], .reg d, k₂ + 1)
-  | _, .lnot (w := w) a, k =>
-      let (ia, ra, k₁) := toReg (selExpr a k)
-      let d := tmpReg k₁
-      (ia ++ [.setcc w .e d ra (.imm 0)], .reg d, k₁ + 1)
-  | _, .conv (w := w) (w' := w') (s := s) a, k =>
-      let (ia, oa, k₁) := selExpr a k
-      if w'.n ≤ w.n then (ia, oa, k₁)
-      else
-        let d := tmpReg k₁
-        (ia ++ [.movx (if s then .sign else .zero) w d oa], .reg d, k₁ + 1)
-  | _, .sym g, k => ([.lea (tmpReg k) { base := .sym g }], .reg (tmpReg k), k + 1)
-  | _, .slot s, k => ([.lea (tmpReg k) { base := .slot s }], .reg (tmpReg k), k + 1)
-  | _, .null, k => ([], .imm 0, k)
+/-- The baseline rule of a straight-line instruction, by its signature. -/
+def baseIPick (i : IR.Instr) (s : TSig) (hs : sigOf i = .table s) : IPick i :=
+  match hm : (baselineFor s).pat.matchI i with
+  | some m => ⟨baselineFor s, m, hm, by rw [baselineFor_side]; rfl⟩
+  | none => absurd hm (by
+      obtain ⟨m, h⟩ := matchI_of_covers (baselineFor_covers s) hs
+      rw [h]; simp)
 
-/-- The memory operand of a pointer expression: a symbol or slot address
-directly, otherwise the register holding the pointer. -/
-def selAddr (p : Expr .ptr) (k : Nat) : List Mx.Instr × Mx.Addr × Nat :=
-  match p with
-  | .sym g => ([], { base := .sym g }, k)
-  | .slot s => ([], { base := .slot s }, k)
-  | p =>
-      let (is, r, k') := toReg (selExpr p k)
-      (is, { base := .reg r }, k')
+/-- Maximal munch over the optional rules, then the baseline. -/
+def munch (opt : List Rule) {t : Sty} (e : Expr t) (s : TSig) (hs : sigOf e = .table s) : Pick e :=
+  match (candidates opt e).foldl (larger fun p => p.rule.pat.size) none with
+  | some p => p
+  | none => basePick e s hs
 
-/-- The signedness of a scalar type's values (pointers: unsigned). -/
-def stySigned : Sty → Bool
-  | .int _ s => s
-  | .ptr => false
+/-- The rule of an expression: a temporary is a leaf, its register, by its
+baseline rule whatever the optional rules (a branch's edge arguments are
+temporaries, and the branch has no code for them); any other expression by
+maximal munch. -/
+def pick (opt : List Rule) : {t : Sty} → (e : Expr t) → (s : TSig) → sigOf e = .table s → Pick e
+  | _, .temp x, s, hs => basePick (.temp x) s hs
+  | _, e, s, hs => munch opt e s hs
 
-/-- Compute a list of expressions into registers, with their widths and
-signedness. -/
-def selArgs : List AExpr → Nat → List Mx.Instr × List Mx.Arg × Nat
-  | [], k => ([], [], k)
-  | ⟨t, e⟩ :: es, k =>
-      let (ie, r, k₁) := toReg (selExpr e k)
-      let (is, rs, k₂) := selArgs es k₁
-      (ie ++ is, ⟨Mx.width t, stySigned t, r⟩ :: rs, k₂)
+/-- The rule of a straight-line instruction. -/
+def ipick (opt : List Rule) (i : IR.Instr) (s : TSig) (hs : sigOf i = .table s) : IPick i :=
+  match (icandidates opt i).foldl (larger fun p => p.rule.pat.size) none with
+  | some p => p
+  | none => baseIPick i s hs
 
-/-- The register of the destination of a call, with its width. -/
-def selDst : Option ATemp → Option (Bits × Mx.VReg)
-  | none => none
-  | some ⟨t, x⟩ => some (Mx.width t, tempReg x)
+/-! ### Tiling holes -/
 
-/-- Copy `q` pieces of width `w` from `[rs + o]` to `[rd + o]` and up
-through the scratch register `t` (`Cfg.copyPieces`). -/
-def selPieces (w : Bits) (rd rs t : Mx.VReg) : Nat → Nat → List Mx.Instr
-  | _, 0 => []
-  | o, q + 1 => .mov w t (.mem { base := .reg rs, disp := o }) ::
-      .store w { base := .reg rd, disp := o } (.reg t) :: selPieces w rd rs t (o + w.bytes) q
+/-- Tile one hole, with a tiler for the expressions no larger than the
+hole's. -/
+def tileHoleR (b : Bound) (T : (t : Sty) → (e : Expr t) → sizeOf e ≤ b.size → Nat → Tile) (k : Nat) :
+    List Mx.Instr × Oper × Nat :=
+  match b, T with
+  | .expr t e false, T =>
+    let (is, o, k') := T t e (Nat.le_refl _) k
+    (is, .opnd o, k')
+  | .expr t e true, T =>
+    let (is, r, k') := toReg (T t e (Nat.le_refl _) k)
+    (is, .opnd (.reg r), k')
+  | .addr p, T =>
+    match p, T with
+    | .sym g, _ => ([], .addr { base := .sym g }, k)
+    | .slot s, _ => ([], .addr { base := .slot s }, k)
+    | p, T =>
+      let (is, r, k') := toReg (T .ptr p (Nat.le_refl _) k)
+      (is, .addr { base := .reg r }, k')
+  | .temp _ x, _ => ([], .opnd (.reg (tempReg x)), k)
+  | .const _ _ v, _ => ([], .opnd (.imm (v.setWidth 64)), k)
 
-/-- Copy `n` bytes from `[rs]` to `[rd]` through `t`, in the order of the
-flat semantics (`Cfg.copyBytes`): eight bytes at a time while at least
-eight remain, then one at a time. A copy of 0 bytes is a `mov` of `rd`
-into `t`, which changes nothing but the scratch register, so that no
-instruction's tile is empty. -/
-def selCopy (rd rs t : Mx.VReg) (n : Nat) : List Mx.Instr :=
-  if n = 0 then [.mov .b64 t (.reg rd)]
-  else selPieces .b64 rd rs t 0 (n / 8) ++ selPieces .b8 rd rs t (8 * (n / 8)) (n % 8)
+/-- Tile the holes left to right, threading the scratch index. -/
+def tileHolesR : (l : List Bound) → ((b : Bound) → b ∈ l → Nat → List Mx.Instr × Oper × Nat) → Nat →
+    List Mx.Instr × Operands × Nat
+  | [], _, k => ([], [], k)
+  | b :: l, f, k =>
+    let (i₁, o, k₁) := f b (List.mem_cons_self ..) k
+    let (i₂, os, k₂) := tileHolesR l (fun b' h => f b' (List.mem_cons_of_mem _ h)) k₁
+    (i₁ ++ i₂, o :: os, k₂)
 
-/-- The tile of an instruction. -/
-def selInstr : Instr → List Mx.Instr
-  | .set (t := t) x e =>
-      let (is, o, _) := selExpr e 0
-      is ++ [.mov (Mx.width t) (tempReg x) o]
-  | .load (t := t) x p _ =>
-      let (is, a, _) := selAddr p 0
-      is ++ [.mov (Mx.width t) (tempReg x) (.mem a)]
-  | .store (t := t) p v _ =>
-      let (ip, a, k) := selAddr p 0
-      let (iv, o, _) := selExpr v k
-      ip ++ iv ++ [.store (Mx.width t) a o]
-  -- An initialisation is a store in the compiled image (see `FAct.instr`).
-  | .init (t := t) p v _ =>
-      let (ip, a, k) := selAddr p 0
-      let (iv, o, _) := selExpr v k
-      ip ++ iv ++ [.store (Mx.width t) a o]
-  | .ptrAdd x p n scale =>
-      let (ip, rp, k₁) := toReg (selExpr p 0)
-      let (iN, rn, k₂) := toReg (selExpr n k₁)
-      let t := tmpReg k₂
-      ip ++ iN ++ [.alu .imul .b64 t rn (.imm (BitVec.ofNat 64 scale)), .alu .add .b64 (tempReg x) rp (.reg t)]
-  | .ptrCmp x op p q =>
-      let (ip, rp, k₁) := toReg (selExpr p 0)
-      let (iq, oq, _) := selExpr q k₁
-      ip ++ iq ++ [.setcc .b64 (cmpCond false op) (tempReg x) rp oq]
-  | .ptrDiff x p q scale =>
-      let (ip, rp, k₁) := toReg (selExpr p 0)
-      let (iq, rq, k₂) := toReg (selExpr q k₁)
-      -- The exact distance `p - q` over the integers, divided by `scale`
-      -- rounding down: with `M` all ones when `p < q` (unsigned) and zero
-      -- otherwise, it is `((p - q) ^ M) / scale ^ M` in unsigned 64-bit
-      -- arithmetic (`ptrDiff_math`), which never faults.
-      let d := tmpReg k₂
-      let c := tmpReg (k₂ + 1)
-      let mk := tmpReg (k₂ + 2)
-      let y := tmpReg (k₂ + 3)
-      let sc := tmpReg (k₂ + 4)
-      let u := tmpReg (k₂ + 5)
-      ip ++ iq ++ [.alu .sub .b64 d rp (.reg rq), .setcc .b64 .b c rp (.reg rq), .neg .b64 mk c,
-        .alu .xor .b64 y d (.reg mk), .mov .b64 sc (.imm (BitVec.ofNat 64 scale)),
-        .div false .b64 (some u) none y sc, .alu .xor .b64 (tempReg x) u (.reg mk)]
-  | .ptrToInt (w := w) x p =>
-      let (ip, op, _) := selExpr p 0
-      ip ++ [.mov w (tempReg x) op]
-  | .intToPtr (w := w) (s := s) x e =>
-      let (ie, oe, _) := selExpr e 0
-      ie ++ [if w = .b64 then .mov .b64 (tempReg x) oe else .movx (if s then .sign else .zero) w (tempReg x) oe]
-  | .ptrTruth x p =>
-      let (ip, rp, _) := toReg (selExpr p 0)
-      ip ++ [.setcc .b64 .ne (tempReg x) rp (.imm 0)]
-  | .copy d s n =>
-      let (id, rd, k₁) := toReg (selExpr d 0)
-      let (is, rs, k₂) := toReg (selExpr s k₁)
-      id ++ is ++ selCopy rd rs (tmpReg k₂) n
-  | .call dst (.direct f) _ args =>
-      let (ia, rs, _) := selArgs args 0
-      ia ++ [.call f rs (selDst dst)]
-  | .call dst (.indirect p) _ args =>
-      let (ip, rp, k₁) := toReg (selExpr p 0)
-      let (ia, rs, _) := selArgs args k₁
-      ip ++ ia ++ [.callInd rp rs (selDst dst)]
+/-- Tile one hole with an expression tiler. -/
+def tileHole (T : ETiler) (b : Bound) (k : Nat) : List Mx.Instr × Oper × Nat :=
+  tileHoleR b (fun t e _ => T t e) k
 
-/-- The tile of a block instruction: slot lifetimes have no code. -/
-def selInst : Cfg.Inst → List Mx.Instr
-  | .op i => selInstr i
-  | .alloc _ | .free _ => []
+/-- Tile holes with an expression tiler. -/
+def tileHoles (T : ETiler) (l : List Bound) (k : Nat) : List Mx.Instr × Operands × Nat :=
+  tileHolesR l (fun b _ => tileHole T b) k
 
-/-- An edge: its arguments computed into registers first. -/
-def selEdge (e : Cfg.Edge) (k : Nat) : List Mx.Instr × Mx.Edge × Nat :=
-  let (is, rs, k') := selArgs e.args k
-  (is, { target := e.target, args := rs.map (·.reg) }, k')
+/-! ### The tiler -/
 
-/-- The code before a terminator, and the terminator. -/
-def selTerm : Cfg.Term → List Mx.Instr × Mx.Term
-  | .jump e =>
-      let (is, e', _) := selEdge e 0
-      (is, .jmp e')
-  | .branch (w := w) c t f =>
-      let (ic, rc, k₁) := toReg (selExpr c 0)
-      let (it, et, k₂) := selEdge t k₁
-      let (iF, ef, _) := selEdge f k₂
-      (ic ++ it ++ iF, .br w .ne rc (.imm 0) et ef)
-  | .ret none => ([], .ret none)
-  | .ret (some ⟨t, e⟩) =>
-      let (is, r, _) := toReg (selExpr e 0)
-      (is, .ret (some (Mx.width t, r)))
-  | .trap => ([], .trap)
+/-- The holes of a pick bind smaller expressions. -/
+theorem Pick.hole_lt {t : Sty} {e : Expr t} (p : Pick e) {b : Bound} (hb : b ∈ p.m.holes) {t' : Sty} {e' : Expr t'}
+    (h : sizeOf e' ≤ b.size) : sizeOf e' < sizeOf e :=
+  Nat.lt_of_le_of_lt h (matchTop_size p.hmatch b hb)
 
-def selBlock (b : Cfg.Block) : Mx.Block :=
-  let (it, t) := selTerm b.term
-  { params := b.params.map (fun x => tempReg x.2), body := b.body.flatMap selInst ++ it, term := t }
+/-- The tile of a pure expression, with scratch registers from `k`. An
+expression of a refused signature (a floating operation) is not lowered:
+its tile is a placeholder that computes nothing (the pipeline refuses such
+a unit before selection, `funcFltFree`). -/
+def selExpr (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat) : Tile :=
+  match hs : sigOf e with
+  | .table s =>
+    let p := pick opt e s hs
+    let (ih, os, k₁) := tileHolesR p.m.holes (fun b _ k => tileHoleR b (fun _ e' _ k => selExpr opt e' k) k) k
+    let (ic, out, k₂) := p.rule.code p.m os .none k₁
+    (ih ++ ic.map (·.val), out.toOpnd, k₂)
+  | .fixed f => absurd hs (sigOf_expr_ne_fixed e f)
+  | .refused _ => ([], .imm 0, k)
+termination_by sizeOf e
+decreasing_by
+  exact Pick.hole_lt (pick opt e s hs) ‹_› ‹_›
+
+/-- The expression tiler with optional rules `opt`. -/
+abbrev ET (opt : List Rule) : ETiler := fun _ e k => selExpr opt e k
+
+theorem selExpr_eq (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat) {s : TSig} (hs : sigOf e = .table s) :
+    selExpr opt e k =
+      let p := pick opt e s hs
+      let (ih, os, k₁) := tileHoles (ET opt) p.m.holes k
+      let (ic, out, k₂) := p.rule.code p.m os .none k₁
+      (ih ++ ic.map (·.val), out.toOpnd, k₂) := by
+  rw [selExpr]; split
+  · next s' hs' => obtain rfl : s = s' := OpSig.table.inj (hs.symm.trans hs'); rfl
+  · next f hs' => exact absurd hs' (sigOf_expr_ne_fixed e f)
+  · next r hs' => cases hs.symm.trans hs'
+
+/-- An expression of a refused signature has the placeholder tile. -/
+theorem selExpr_refused (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat) {r : RSig} (hs : sigOf e = .refused r) :
+    selExpr opt e k = ([], .imm 0, k) := by
+  rw [selExpr]; split
+  · next s' hs' => cases hs.symm.trans hs'
+  · next f hs' => exact absurd hs' (sigOf_expr_ne_fixed e f)
+  · rfl
+
+/-- An expression's signature is a table one or a refused one. -/
+theorem sigOf_expr_cases {t : Sty} (e : Expr t) : (∃ s, sigOf e = .table s) ∨ ∃ r, sigOf e = .refused r := by
+  cases h : sigOf e with
+  | table s => exact .inl ⟨s, rfl⟩
+  | fixed f => exact absurd h (sigOf_expr_ne_fixed e f)
+  | refused r => exact .inr ⟨r, rfl⟩
+
+/-- A temporary's tile is its register, with no code. -/
+theorem selExpr_temp (opt : List Rule) {t : Sty} (x : Temp t) (k : Nat) :
+    selExpr opt (.temp x) k = ([], .reg (tempReg x), k) := by
+  rw [selExpr_eq (hs := rfl)]
+  rcases t with ⟨w, s⟩ | _ | f <;> (try cases w) <;> (try cases s) <;> (try cases f) <;> rfl
+
+/-- The tile of a straight-line instruction by its rule: the holes from
+scratch index 0, then the rule's code with the instruction's
+destination. -/
+def tileInstr (opt : List Rule) (i : IR.Instr) : List Mx.Instr :=
+  match hs : sigOf i with
+  | .table s =>
+    let p := ipick opt i s hs
+    let (ih, os, k₁) := tileHoles (ET opt) p.m.holes 0
+    ih ++ (p.rule.code p.m os (destOf i) k₁).1.map (·.val)
+  | .fixed _ => []
+  | .refused _ => []
+
+/-- The tile of an instruction: a call by its fixed rule, any other
+instruction by its rule. A call whose signature returns a floating value,
+and a floating instruction, are refused: no code (`tileInstr`). -/
+def selInstr (opt : List Rule) : IR.Instr → List Mx.Instr
+  | .call dst (.direct f) sig args => match sig.ret with
+    | some (.flt _) => []
+    | r => (fixedFor (.callDirect r)).lower (ET opt) (dst, f, args)
+  | .call dst (.indirect p) sig args => match sig.ret with
+    | some (.flt _) => []
+    | r => (fixedFor (.callInd r)).lower (ET opt) (dst, p, args)
+  | i => tileInstr opt i
+
+/-- The tile of a block instruction: slot lifetimes by their fixed rules
+(no code). -/
+def selInst (opt : List Rule) : Cfg.Inst → List Mx.Instr
+  | .op i => selInstr opt i
+  | .alloc ss => (fixedFor .alloc).lower (ET opt) ss
+  | .free ss => (fixedFor .free).lower (ET opt) ss
+
+/-- The code before a terminator, and the terminator, by its fixed rule.
+The return of a floating value is refused: a placeholder `trap`. -/
+def selTerm (opt : List Rule) : Cfg.Term → List Mx.Instr × Mx.Term
+  | .jump e => (fixedFor .jump).lower (ET opt) e
+  | .branch (w := w) (s := s) c t f => (fixedFor (.branch w s)).lower (ET opt) (c, t, f)
+  | .ret none => (fixedFor (.ret none)).lower (ET opt) ()
+  | .ret (some ⟨.flt _, _⟩) => ([], .trap)
+  | .ret (some ⟨t, e⟩) => (fixedFor (.ret (some t))).lower (ET opt) e
+  | .trap => (fixedFor .trap).lower (ET opt) ()
+
+/-! ### Equations -/
+
+theorem selInstr_direct (opt : List Rule) (dst : Option ATemp) (f : SymRef) (sig : Sig) (args : List AExpr)
+    (hr : sig.ret.all (!·.isFlt) = true) :
+    selInstr opt (.call dst (.direct f) sig args) =
+      (selArgs (ET opt) args 0).1 ++ [.call f (selArgs (ET opt) args 0).2.1 (selDst dst)] := by
+  rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> first | rfl | cases hr
+
+theorem selInstr_indirect (opt : List Rule) (dst : Option ATemp) (p : Expr .ptr) (sig : Sig) (args : List AExpr)
+    (hr : sig.ret.all (!·.isFlt) = true) :
+    selInstr opt (.call dst (.indirect p) sig args) =
+      (toReg (ET opt _ p 0)).1 ++ (selArgs (ET opt) args (toReg (ET opt _ p 0)).2.2).1 ++
+        [.callInd (toReg (ET opt _ p 0)).2.1 (selArgs (ET opt) args (toReg (ET opt _ p 0)).2.2).2.1 (selDst dst)] := by
+  rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> first | rfl | cases hr
+
+/-- A call whose signature returns a floating value is refused: no code. -/
+theorem selInstr_call_flt (opt : List Rule) (dst : Option ATemp) (c : Callee) (sig : Sig) (args : List AExpr)
+    (hr : sig.ret.all (!·.isFlt) = false) : selInstr opt (.call dst c sig args) = [] := by
+  rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> cases c <;> first | rfl | cases hr
+
+/-- The return of a floating value is refused: a placeholder `trap`. -/
+theorem selTerm_ret_flt (opt : List Rule) {t : Sty} (e : Expr t) (ht : t.isFlt = true) :
+    selTerm opt (.ret (some ⟨t, e⟩)) = ([], .trap) := by
+  rcases t with ⟨w, s⟩ | _ | f
+  · cases ht
+  · cases ht
+  · rfl
+
+theorem selTerm_jump (opt : List Rule) (e : Cfg.Edge) :
+    selTerm opt (.jump e) = ((selEdge (ET opt) e 0).1, .jmp (selEdge (ET opt) e 0).2.1) := rfl
+
+theorem selTerm_branch (opt : List Rule) {w : Bits} {s : Bool} (c : Expr (.int w s)) (t f : Cfg.Edge) :
+    selTerm opt (.branch c t f) =
+      ((toReg (ET opt _ c 0)).1 ++ (selEdge (ET opt) t (toReg (ET opt _ c 0)).2.2).1 ++
+          (selEdge (ET opt) f (selEdge (ET opt) t (toReg (ET opt _ c 0)).2.2).2.2).1,
+        .br w .ne (toReg (ET opt _ c 0)).2.1 (.imm 0) (selEdge (ET opt) t (toReg (ET opt _ c 0)).2.2).2.1
+          (selEdge (ET opt) f (selEdge (ET opt) t (toReg (ET opt _ c 0)).2.2).2.2).2.1) := rfl
+
+theorem selTerm_retNone (opt : List Rule) : selTerm opt (.ret none) = ([], .ret none) := rfl
+
+theorem selTerm_ret (opt : List Rule) {t : Sty} (e : Expr t) (ht : t.isFlt = false) :
+    selTerm opt (.ret (some ⟨t, e⟩)) =
+      ((toReg (ET opt t e 0)).1, .ret (some (Mx.width t, (toReg (ET opt t e 0)).2.1))) := by
+  rcases t with ⟨w, s⟩ | _ | f
+  · rfl
+  · rfl
+  · cases ht
+
+theorem selTerm_trap (opt : List Rule) : selTerm opt .trap = ([], .trap) := rfl
+
+theorem selInst_alloc (opt : List Rule) (ss : List SlotId) : selInst opt (.alloc ss) = [] := rfl
+
+theorem selInst_free (opt : List Rule) (ss : List SlotId) : selInst opt (.free ss) = [] := rfl
+
+theorem selInst_op (opt : List Rule) (i : IR.Instr) : selInst opt (.op i) = selInstr opt i := rfl
+
+/-- Any instruction other than a call is tiled by its rule. -/
+theorem selInstr_tile (opt : List Rule) {i : IR.Instr} (hi : ∀ dst f sig args, i ≠ .call dst f sig args) :
+    selInstr opt i = tileInstr opt i := by
+  cases i with
+  | call => exact absurd rfl (hi _ _ _ _)
+  | _ => rfl
+
+def selBlock (opt : List Rule) (b : Cfg.Block) : Mx.Block :=
+  let (it, t) := selTerm opt b.term
+  { params := b.params.map (fun x => tempReg x.2), body := b.body.flatMap (selInst opt) ++ it, term := t }
+
 
 /-- The label of the new entry block: above every label of the function. -/
-def entryLabel (f : Cfg.Func) : Label := (f.blocks.map (·.1)).foldl max 0 + 1
+def entryLabel (f : Cfg.Func) : IR.Label := (f.blocks.map (·.1)).foldl max 0 + 1
 
 /-- The temporaries a terminator mentions, with their types. -/
 def termTemps : Cfg.Term → List (Nat × Sty)
@@ -337,16 +377,33 @@ def entryBlock (f : Cfg.Func) : Mx.Block :=
     body := zeroTemps f ++ paramStores f,
     term := .jmp { target := f.entry, args := [] } }
 
-def selFunc (f : Cfg.Func) : Mx.Func :=
+def selFunc (opt : List Rule) (f : Cfg.Func) : Mx.Func :=
   { name := f.name, sig := f.sig, slots := f.slots,
     params := f.params.zipIdx.map fun p => (Mx.width p.1.2, paramReg p.2),
     entry := entryLabel f,
-    blocks := (entryLabel f, entryBlock f) :: f.blocks.map fun lb => (lb.1, selBlock lb.2) }
+    blocks := (entryLabel f, entryBlock f) :: f.blocks.map fun lb => (lb.1, selBlock opt lb.2) }
 
 end Select
 
-/-- Select one unit. -/
-def select (u : Cfg.Unit) : Mx.Unit :=
-  { target := u.target, globals := u.globals, decls := u.decls, funcs := u.funcs.map Select.selFunc }
+/-- Select one unit with optional rules `opt`. Total, and correct (for
+any list of sound optional rules) only for a unit with both of
+`Select.correct`'s premises on the CFG: `Cfg.Ok` (the CFG's own
+well-formedness: every edge to a block of the function, with its arity,
+the entry block, declared slots, parameters matching the signature) and
+`ShapeExtra` (`Proof/Select/Ok.lean`: distinct block parameters and function names,
+declared slots, and `FuncExtra`, which includes having no floating
+operation, `funcFltFree`). `ShapeExtra` is no substitute for `Cfg.Ok`. In the compile
+pipeline, linearisation gives `Cfg.Ok` (`Linearise.ok`), and the pipeline
+refuses a unit without `ShapeExtra` (`checkLinearised`) before
+selecting. Called directly on a unit without either, `selectWith` may give
+wrong code: a jump to a missing label, or a placeholder for a node of a
+refused signature (`Rules.Sigs.refused`: a floating operation, a call
+returning a floating value, a floating return). -/
+def selectWith (opt : List Rules.Rule) (u : Cfg.Unit) : Mx.Unit :=
+  { target := u.target, globals := u.globals, decls := u.decls, funcs := u.funcs.map (Select.selFunc opt) }
+
+/-- Select one unit: the baseline rules only (see `selectWith` for the
+premises of its correctness). -/
+def select (u : Cfg.Unit) : Mx.Unit := selectWith [] u
 
 end VerifiedCC.Backend.X64

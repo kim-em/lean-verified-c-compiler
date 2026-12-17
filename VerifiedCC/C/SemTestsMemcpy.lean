@@ -81,7 +81,7 @@ def mcMem (dstW : Bool := true) (dstAlive : Bool := true) (upW : Bool := true) :
       else if b = 1 then some { obj16 (fun _ => .int 0) dstW with alive := dstAlive }
       else if b = 2 then some (obj16 (fun _ => .int 0) upW)
       else none,
-    next := 3, clock := 3 }
+    next := 3, clock := 3, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 theorem aligned_one (m : Mem) (p : Ptr) : Mem.Aligned m p 1 := fun _ _ => Nat.mod_one _
 
@@ -136,8 +136,8 @@ theorem memcpy_adjacent_ok :
 /-- A write in the count, `memcpy(d, s, i++)` (`i` in block 3), does not
 conflict with the pointers, and is settled when the builtin returns. -/
 theorem memcpy_count_settled :
-    Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4 [] [] mcN [⟨true, 3, 0, 4, false⟩]) mcMem
-      (.val (.ptr (.blk 1 0)) [⟨true, 3, 0, 4, true⟩]) (copied mcMem 0 0 4) := by
+    Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4 [] [] mcN [⟨true, 3, 0, 4, false, false, false⟩]) mcMem
+      (.val (.ptr (.blk 1 0)) [⟨true, 3, 0, 4, true, true, false⟩]) (copied mcMem 0 0 4) := by
   refine .memcpy ?_ (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
     (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide))
   rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
@@ -183,9 +183,9 @@ theorem memcpy_zero_null_src_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.addr 0
 /-- An empty copy, `memcpy(d, s, i++)` with `n` 0: its value is `d`, the
 count's write is settled on return, and the memory is unchanged. -/
 theorem memcpy_zero_result :
-    (∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcN [⟨true, 3, 0, 4, false⟩]) mcMem r m') ∧
-      ∀ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcN [⟨true, 3, 0, 4, false⟩]) mcMem r m' →
-        r = .val (.ptr (.blk 1 0)) [⟨true, 3, 0, 4, true⟩] ∧ m' = mcMem := by
+    (∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcN [⟨true, 3, 0, 4, false, false, false⟩]) mcMem r m') ∧
+      ∀ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 0 [] [] mcN [⟨true, 3, 0, 4, false, false, false⟩]) mcMem r m' →
+        r = .val (.ptr (.blk 1 0)) [⟨true, 3, 0, 4, true, true, false⟩] ∧ m' = mcMem := by
   refine ⟨⟨_, _, .memcpyZero ?_ rfl (.blk rfl rfl rfl (by decide)) (.blk rfl rfl rfl (by decide)) rfl rfl⟩,
     fun r m' h => ?_⟩
   · rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
@@ -329,7 +329,7 @@ theorem memcpy_dead_ub : ¬ ∃ r m', Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4) (mc
 the same object in the other) are undefined (C17 6.5p2): the operands are
 unsequenced, as a call's arguments are. -/
 theorem memcpy_conflict_ub (m m' : Mem) (r : RExpr) :
-    ¬ Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4 [⟨true, 2, 0, 4, false⟩] [⟨false, 2, 0, 4, false⟩]) m r m' := by
+    ¬ Red ctxA (mcR (.blk 1 0) (.blk 0 0) 4 [⟨true, 2, 0, 4, false, false, false⟩] [⟨false, 2, 0, 4, false, false, false⟩]) m r m' := by
   intro h
   cases h with
   | memcpy hnc =>
@@ -340,7 +340,7 @@ theorem memcpy_conflict_ub (m m' : Mem) (r : RExpr) :
 undefined (C17 6.5p2): the destination reads `i`, the count writes it,
 and the operands are unsequenced. Also for 0 bytes. -/
 theorem memcpy_count_conflict_ub (m m' : Mem) (r : RExpr) (n : Int) :
-    ¬ Red ctxA (mcR (.blk 1 0) (.blk 0 0) n [⟨false, 3, 0, 4, false⟩] [] mcN [⟨true, 3, 0, 4, false⟩]) m r m' := by
+    ¬ Red ctxA (mcR (.blk 1 0) (.blk 0 0) n [⟨false, 3, 0, 4, false, false, false⟩] [] mcN [⟨true, 3, 0, 4, false, false, false⟩]) m r m' := by
   intro h
   cases h with
   | memcpy hnc =>

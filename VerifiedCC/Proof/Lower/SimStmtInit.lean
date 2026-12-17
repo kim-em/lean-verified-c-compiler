@@ -73,7 +73,7 @@ theorem init_run {EM : EMatch} (hS : Setting ps us) {n : Nat} (IH : StmtIH EM ps
     show a'.slots s = some b
     rw [hA.slots x s (by rw [← hX]; exact hsl), hb]
   rw [flatS_seqList] at hc
-  exact IH.via hS (.initS hb hlv₀ hco) (by have := cmeas_initS x steps b lv.type k a stk m; omega)
+  exact IH.via hS (.initS hb hlv₀ (.inl hco)) (by have := cmeas_initS x steps b lv.type k a stk m; omega)
     (.stmt hA hX hV (.init hslot his hk hc hm) hi hstk hd) hinv h
 
 /-- **The end of the initialisation steps.** -/
@@ -122,7 +122,8 @@ theorem initStore_init (F : ExprFacts) (hS : Setting ps us) (hcall : CallH (F.EM
     rw [hT, ← hT', hPc, hsub] at h₁
     simp only [Bool.and_eq_true] at h₁
     exact h₁.1.1.1
-  refine start_stay F hS hcall IH (.initStore (i := 0) rfl hsub' (fun _ _ h => by simp at h)) hA hX hV
+  refine start_stay F hS hcall IH (.initStore (i := 0) rfl hsub'
+    (fun c hc => absurd hc (Progress.slice_notComp hsl c)) (fun _ _ h => by simp at h) (fun _ h => by simp at h)) hA hX hV
     (by rw [h1, h2]; simpa using Start.init hb hsub ht hal hl ho his hk hsl) hm hi hstk hd ?_ hinv h
   simp only [CMeas, cMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
 
