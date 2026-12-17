@@ -6066,7 +6066,7 @@ CONT_WORDS = frozenset("""
     by_contra contradiction trivial assumption congr ext funext specialize generalize
     change conv injection left right exists use skip done and_intros bv_decide grind
     norm_cast push_cast clear rename_i show_term absurd calc_step nth_rewrite
-    truth subobject check c m stk h byte resolve run_tac
+    truth subobject check c m stk h ha byte resolve run_tac replace
     """.split())
 
 
