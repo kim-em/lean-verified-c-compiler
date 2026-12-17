@@ -1823,12 +1823,12 @@ theorem dso_handle_size : True := by
 `.data.rel.ro`) passes, but not over a non-PIE's, which GCC's
 `crtbegin.o` puts in `.rodata` (#169's twenty-second review); over any other object of size 0, which a
 foreign function could return as writable storage (#169's eighteenth
-review), or one of size 8, it is refused. -/
+review), or one of size 8, it is refused, a PIE's too. -/
 theorem relro_empty_object : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL) (type := 3)) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL)) [.relro 0x405000 0x406000]
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0)) [.relro 0x405000 0x406000]
-  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 8)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0) (type := 3)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 8) (type := 3)) [.relro 0x405000 0x406000]
   trivial
 
 def biasSec : RawSection where
