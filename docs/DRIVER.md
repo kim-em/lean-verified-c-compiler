@@ -267,8 +267,12 @@ sub/e.s` writes `sub/e.d`, for `sub/e.s`).
 relative order exactly. The tool selectors `--sysroot`, `-B` and
 `-fuse-ld=` are recorded as options when parsed (an operand of another
 option, as in `-include -Bx`, is never taken for one); `--sysroot` and
-`-B` reach the preprocessor, every assembly (also of generated code) and
-the link, and all three reach the `-print-…` queries. Each keeps its
+`-B` reach the host's preprocessing (`-E`, `-M`, `-MM`, `.S` inputs),
+every assembly (also of generated code) and the link, and all three reach
+the `-print-…` queries. Compiled C is preprocessed by lean-c-frontend's
+own command (below), which takes neither: its headers are those of the
+host gcc as probed, whatever `-B` or `--sysroot` says, though `-###`
+shows the host command with them in its place. Each keeps its
 words: `-B ''` (an empty prefix) stays two words, so that the host does
 not take the next option for the prefix.
 The linker's arguments are read as GCC passes them and with GNU ld's
@@ -887,12 +891,15 @@ and the frontend decides which others it accepts; preprocessing alone
 driver's list above (`Args.knownStd`: not `c9x`, say) and the host gcc
 take (GCC 11 takes `-std=c2x`, not `-std=c23`). C input is
 preprocessed by the host gcc (lean-c-frontend's `--cpp=external`), so a
-C23 dialect with C input is refused unless the host preprocessor's
-`__STDC_VERSION__` under it is at least C23's `202311L` (GCC 11's `-std=c2x`
-gives `202000L`, and its `#if true` takes the `#else` arm; decision 43),
-and also when it defines `__STDC_EMBED_FOUND__` (it implements `#embed`,
-whose result macros lean-c-frontend's command removes, so
-`__has_embed(...) == __STDC_EMBED_FOUND__` would take the wrong arm). This
+C23 dialect with C input is refused on every host: when the host
+preprocessor's `__STDC_VERSION__` under it is below C23's `202311L`
+(GCC 11's `-std=c2x` gives `202000L`, and its `#if true` takes the `#else`
+arm; decision 43); when it defines `__STDC_EMBED_FOUND__` (it implements
+`#embed`, whose result macros lean-c-frontend's command removes, so
+`__has_embed(...) == __STDC_EMBED_FOUND__` would take the wrong arm); and
+when it does not (nothing then defines the result macros of C23's
+`#embed`, which a name formed by `##` can reach). C11 and C17 are the
+dialects compiled. This
 is checked before the frontend's headers are written; for a link of
 lean-cc's units in scope for replay (an unchecked link, `-z lazy` say,
 replays nothing and is not checked), before any is probed, for every
@@ -936,11 +943,16 @@ character names in it too, so `__STDC_EMBED_\u00e9` is refused and
 11 skips the first two outside C23, so `#if 0` … `#elifdef D` … `#else`
 would take the `#else` arm, and lean-c-frontend's command removes
 `#embed`'s result macros, which lean-c-frontend's own preprocessor
-supplied. As a name of those macros can be formed by `##`, which no scan
-of the text sees, the unit is also preprocessed twice more by the same
-command, once as it is and once with them defined as C23 has them
-(`__STDC_EMBED_NOT_FOUND__` 0, `__STDC_EMBED_FOUND__` 1,
-`__STDC_EMBED_EMPTY__` 2), and refused if the two texts differ.
+supplied. A name of those macros formed by `##`, which no scan of the
+text sees, is not refused: C11 and C17 have no such macros, so the host's
+reading of it (an identifier that is no macro, 0 in `#if`, C17 6.10.1p4)
+is theirs, and C23 is refused. A file the unit reads that has a NUL byte
+is refused too (GCC 11 reads one between a backslash and a line end as
+padding of a line splice, which the scan does not follow). After the
+preprocessing pass of compiled C (a dependency file, `-save-temps`,
+`-H`), a file its line markers name that is no regular file is refused
+before the frontend opens it again, so that a FIFO the pass consumed
+does not block the build.
 Preprocessing alone (`-E`, `-M`, `-MM`) is the host gcc's, with the
 user's options.
 

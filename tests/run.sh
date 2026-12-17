@@ -2303,8 +2303,11 @@ else grep -q "cannot read h.h, a file the unit read" "$out/s1.err" && pass "inta
 # over a recorded source, and a query's report named a.out.
 r14="$out/r14"; rm -rf "$r14"; mkdir -p "$r14"
 printf '#define P(a,b) a ## b\n#if P(__STDC_, EMBED_FOUND__) == 1\nint x = 1;\n#else\nint x = 2;\n#endif\nint main(void) { return x; }\n' > "$r14/p.c"
-if "$cc" -std=c17 -c "$r14/p.c" -o "$r14/p.o" 2>"$out/s1.err"; then fail "intake: #embed's result macro formed by ## must be refused"
-else grep -q "depends on #embed's result macros" "$out/s1.err" && pass "intake: #embed's result macro formed by ## is refused" || fail "intake: paste: $(head -2 "$out/s1.err")"; fi
+# (C17 has no such macro, so the name is 0 in #if, C17 6.10.1p4: Codex
+# round 15 on PR #213.)
+if "$cc" -std=c17 "$r14/p.c" -o "$r14/p.out" 2>"$out/s1.err"; then "$r14/p.out"; rc=$?
+  [ "$rc" -eq 2 ] && pass "intake: a name of #embed's result macros formed by ## is no macro under C17" || fail "intake: paste: exit $rc"
+else fail "intake: paste: $(head -2 "$out/s1.err")"; fi
 for pr in 'L"note"' 'u8"note"'; do
   printf '#pragma %s\nint main(void) { return 0; }\n' "$pr" > "$r14/pr.c"
   if "$cc" -std=c17 -c "$r14/pr.c" -o "$r14/pr.o" 2>"$out/s1.err"; then fail "intake: #pragma $pr must be refused"
@@ -2315,6 +2318,17 @@ mkfifo "$r14/g.h"; printf '#include "g.h"\nint main(void) { return g; }\n' > "$r
 if (cd "$r14" && timeout 120 "$cc" -std=c17 -c f.c -o f.o 2>"$out/s1.err"); then fail "intake: a FIFO header with an existing output must be refused"
 else grep -q "g.h, a file the unit reads, is not a regular file" "$out/s1.err" && pass "intake: a FIFO header read by the reads pre-pass is refused" || fail "intake: fifo pre-pass: $(head -2 "$out/s1.err")"; fi
 kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null
+# Codex round 15 on PR #213: a FIFO header on a first build with a
+# dependency file (the preprocessing pass consumes it), and a NUL byte.
+rm -f "$r14/f.o" "$r14/g.h"; mkfifo "$r14/g.h"
+{ printf 'int g;\n' > "$r14/g.h"; } & fpid=$!
+if (cd "$r14" && timeout 120 "$cc" -std=c17 -c -MD f.c -o f.o 2>"$out/s1.err"); then fail "intake: a FIFO header on a first -MD build must be refused"
+else grep -q "g.h, a file the unit reads, is not a regular file, which the frontend cannot read again after the preprocessing pass" "$out/s1.err" && [ ! -e "$r14/f.o" ] \
+  && pass "intake: a FIFO header consumed by the preprocessing pass is refused" || fail "intake: fifo -MD: $(head -2 "$out/s1.err")"; fi
+kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null
+printf '#if 0\n#elif\\\0\ndef X\n#endif\nint main(void) { return 0; }\n' > "$r14/nul.c"
+if "$cc" -std=c17 -c "$r14/nul.c" -o "$r14/nul.o" 2>"$out/s1.err"; then fail "intake: a NUL byte in a splice must be refused"
+else grep -q "has a NUL byte" "$out/s1.err" && pass "intake: a file with a NUL byte is refused" || fail "intake: nul: $(head -2 "$out/s1.err")"; fi
 printf 'int lib(void) { return 1; }\n' > "$r14/lib.c"; cp "$r14/lib.c" "$r14/lib.keep"
 if (cd "$r14" && "$cc" -c lib.c -o lib.o && ar rcs libentry.a lib.o) 2>"$out/s1.err" \
    && ! (cd "$r14" && "$cc" -L. -lentry -Wl,-Map=- --time-report=lib.c 2>"$out/s1.err") && cmp -s "$r14/lib.c" "$r14/lib.keep"; then
@@ -2648,17 +2662,12 @@ elif [ "$c23embed" -eq 1 ]; then
   else grep -q "its preprocessor implements #embed" "$out/s1.err" && [ ! -e "$out/iftrue.o" ] \
     && pass "intake: -std=c23 refused, the host preprocessor implements #embed" || fail "intake: -std=c23 on an #embed host: $(head -2 "$out/s1.err")"; fi
 else
-  for s in c23 gnu23; do
-    rm -f "$out/iftrue-$s"
-    if "$cc" -std=$s "$out/iftrue.c" -o "$out/iftrue-$s" 2>"$out/s1.err"; then "$out/iftrue-$s"; rc=$?
-      [ "$rc" -eq 17 ] && pass "intake: -std=$s #if true takes its first arm" || fail "intake: -std=$s #if true: exit $rc"
-    else fail "intake: -std=$s on a C23 host: $(head -2 "$out/s1.err")"; fi
-  done
+  # A C23 host without #embed is refused too (Codex round 15 on PR #213).
+  if "$cc" -std=c23 -c "$out/iftrue.c" -o "$out/iftrue.o" 2>"$out/s1.err"; then fail "intake: -std=c23 on a host without #embed must be refused"
+  else grep -q "its preprocessor does not implement #embed" "$out/s1.err" && [ ! -e "$out/iftrue.o" ] \
+    && pass "intake: -std=c23 refused, the host preprocessor does not implement #embed" || fail "intake: -std=c23 on a host without #embed: $(head -2 "$out/s1.err")"; fi
 fi
-if [ "${c23v:-0}" -lt 202311 ] || [ "$c23embed" -eq 1 ]; then pass "intake: booltypeof.c (-std=c23): skipped, C23 is refused on this host"
-elif "$cc" -std=c23 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to typeof(true) in a static initialiser (booltypeof.c, -std=c23) must be refused"
-else grep -q "^lean-cc: $out/booltypeof.c:1:10: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
-  && pass "intake: a pointer converted to typeof(true) in a static initialiser refused (-std=c23)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
+# (booltypeof.c, -std=c23: C23 with C input is refused on every host.)
 # The same through a static structure's member (its initialiser is folded
 # member by member, Driver/BoolInit.lean, compInitBad).
 printf 'int a[2];\nstruct s { int x; } g = { (_Bool)(a + 100) };\nint main(void) { return g.x; }\n' > "$out/boolinit-s.c"

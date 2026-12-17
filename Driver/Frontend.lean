@@ -600,7 +600,10 @@ def badPragma? (l : String) : Bool :=
 `#embed` (`__STDC_EMBED_FOUND__`), whose result macros the pinned
 lean-c-frontend's command undefines as the host's own (so `#if
 __has_embed(...) == __STDC_EMBED_FOUND__` would take the wrong arm;
-Codex round 6 on PR #213). -/
+Codex round 6 on PR #213); or it does not, and then nothing defines the
+result macros C23's `#embed` has, which a name formed by `##` can reach
+(Codex rounds 14 and 15 on PR #213): C23 with C input is refused on every
+host. -/
 def c23DefinesRefusal (name path flag dm : String) : Option String :=
   let defs := (dm.splitOn "\n").filterMap fun l =>
     match l.trimAscii.toString.splitOn " " with
@@ -612,7 +615,8 @@ def c23DefinesRefusal (name path flag dm : String) : Option String :=
       some s!"lean-cc: {path}: '-std={name}' is not supported with C input on this host: its preprocessor gives __STDC_VERSION__ {v}L under '{flag}', below C23's 202311L, so it would not preprocess the unit as C23 (decision 43)"
     else if (defs.lookup "__STDC_EMBED_FOUND__").isSome then
       some s!"lean-cc: {path}: '-std={name}' is not supported with C input on this host: its preprocessor implements #embed (__STDC_EMBED_FOUND__ under '{flag}'), whose result macros lean-c-frontend's preprocessing command removes; not supported"
-    else none
+    else
+      some s!"lean-cc: {path}: '-std={name}' is not supported with C input on this host: its preprocessor does not implement #embed (no __STDC_EMBED_FOUND__ under '{flag}'), so nothing defines the result macros of C23's #embed; not supported"
   | none => some s!"lean-cc: {path}: the host preprocessor does not define __STDC_VERSION__ under '{flag}'"
 
 /-- Under a C23 dialect, why the host preprocessor that preprocesses C
@@ -797,6 +801,11 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
             return .error s!"lean-cc: {path}: {f}, a file the unit read, is not a regular file, which the check for directives the host preprocessor does not take in every dialect cannot read again; not supported"
         match ← (try some <$> IO.FS.readBinFile rf catch _ => pure none) with
         | some b =>
+          -- GCC 11 reads a NUL between a backslash and a line end as
+          -- padding of a line splice, which the scan does not follow
+          -- (Codex round 15 on PR #213): a NUL byte anywhere is refused.
+          if b.data.contains 0 then
+            return .error s!"lean-cc: {path}: {f}, a file the unit read, has a NUL byte, which the check for directives the host preprocessor does not take in every dialect does not read as GCC 11 does; not supported"
           let t := String.ofList (b.toList.map fun c => Char.ofNat c.toNat)
           if let some w := gnuDirectiveUse? t then
             return .error s!"lean-cc: {path}: {f} uses {w}, which the host preprocessor does not take in every dialect as lean-c-frontend's own preprocessor did (GCC 11 skips #elifdef and #elifndef outside C23, and lean-c-frontend's command removes #embed's result macros); not supported"
@@ -807,20 +816,10 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
         | none =>
           unless path == "-" && (f == "-" || f == "<stdin>") do
             return .error s!"lean-cc: {path}: cannot read {f}, a file the unit read, to check it for directives the host preprocessor does not take in every dialect; not supported"
-    -- A unit whose preprocessing depends on #embed's result macros, which
-    -- the frontend's command removes, however their names are formed
-    -- (`__STDC_ ## EMBED_FOUND__`; Codex round 14 on PR #213): the
-    -- same command with them defined as C23 has them must give the same
-    -- text (after the files it read are checked, so that none is read a
-    -- third time when it cannot be read again).
-    unless path == "-" do
-      let a := ExternalCpp.cppArgs checked.env fo' path
-      let run (extra : Array String) := ExternalCpp.runCapture checked.env.compiler ((a.pop ++ #["-w"] ++ extra).push a.back!)
-      match ← run #[], ← run #["-D__STDC_EMBED_NOT_FOUND__=0", "-D__STDC_EMBED_FOUND__=1", "-D__STDC_EMBED_EMPTY__=2"] with
-      | .ok o1, .ok o2 =>
-        if o1.exitCode != 0 || o2.exitCode != 0 || o1.stdout != o2.stdout then
-          return .error s!"lean-cc: {path}: the unit's preprocessing depends on #embed's result macros (__STDC_EMBED_FOUND__ and the others), which lean-c-frontend's command removes (perhaps under a name formed by ##); not supported"
-      | _, _ => return .error s!"lean-cc: {path}: cannot run the host preprocessor to check the unit for #embed's result macros; not supported"
+    -- (A name of #embed's result macros formed by `##` is not
+    -- refused: C17 has no such macros, so the host's reading of it, an
+    -- identifier that is no macro, is C17's; C23 is refused on every host,
+    -- `c23DefinesRefusal`. Codex rounds 14 and 15 on PR #213.)
     -- A GNU `case` range the frontend found empty before converting its
     -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
     -- kim-em/lean-c-frontend#92): every one is refused, before elaboration,

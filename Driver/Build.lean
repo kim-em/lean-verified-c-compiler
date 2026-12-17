@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
 import Driver.CheckImage
+import CFrontend.Preprocess.External
 
 /-!
 # `lean-cc`: planning and running the build steps
@@ -939,6 +940,18 @@ def runOrDie (cmd : String) (args : Array String) (env : Array (String × Option
 def writeOut (path : String) (s : String) : IO Unit :=
   if path == "-" then IO.print s else IO.FS.writeFile path s
 
+/-- A file that the preprocessed text `pp` names in its line markers and
+that is no regular file (a FIFO), if any: the frontend opens the files of
+its unit again after the preprocessing pass, and would block on one the
+pass consumed (Codex round 15 on PR #213). -/
+def nonRegularRead? (pp : String) : IO (Option String) := do
+  let some b ← (try some <$> IO.FS.readBinFile pp catch _ => pure none) | return none
+  let t := String.ofList (b.toList.map fun c => Char.ofNat c.toNat)
+  for f in CFrontend.ExternalCpp.lineMarkerFiles t do
+    if let some m ← (try some <$> (System.FilePath.mk f).metadata catch _ => pure none) then
+      unless m.type == .file do return some f
+  return none
+
 /-- Run a plan, or print it under `-###`. Under `-v` each step is printed
 before it runs, and the host steps get `-v` too, so that their own
 details (include search list, the linker command line) are reported as
@@ -951,7 +964,12 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
   for s in p.steps do
     if o.verbose then IO.eprintln (showStep s)
     match s with
-    | .compile _ out source => writeOut out (← compile source)
+    | .compile i out source =>
+      -- After the preprocessing pass of a C input (its `.i` is `i`).
+      if i.path != source.path then
+        if let some f ← nonRegularRead? i.path then
+          die s!"lean-cc: {source.path}: {f}, a file the unit reads, is not a regular file, which the frontend cannot read again after the preprocessing pass; not supported"
+      writeOut out (← compile source)
     | .copy src dst keep drop =>
       let same ← match keep with
         | some k =>
