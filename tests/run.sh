@@ -942,7 +942,7 @@ chmod +x "$sl/rgcc/gcc"
 rcs=
 for e in "$out/stage.err" /dev/full; do
   rm -rf "$sl/caller" "$sl/caller.old" "$sl/rgcc/done" "$sl/rgcc/linked" "$sl/rtmp"; mkdir "$sl/caller"; mkdir -m 0700 "$sl/rtmp"
-  (cd "$sl/caller" && TMPDIR="$slp/rtmp" PATH="$sl/rgcc:$PATH" "$cc" -fvcc-require-image-check ../a.o ../b.o -o app --time-report=rep.jsonl) 2>"$e"; rcs="$rcs $?"
+  (cd -P "$sl/caller" && TMPDIR="$slp/rtmp" PATH="$sl/rgcc:$PATH" "$cc" -fvcc-require-image-check ../a.o ../b.o -o app --time-report=rep.jsonl) 2>"$e"; rcs="$rcs $?"
   [ -e "$sl/rgcc/linked" ] && [ -d "$sl/rgcc/done" ] && [ -d "$sl/caller.old" ] && [ -z "$(ls -A "$sl/caller")" ] && [ -z "$(ls -A "$sl/caller.old")" ] || rcs="$rcs wrote"
   [ "$e" = /dev/full ] || has "was replaced during the replay; stopping before any other write" < "$e" || rcs="$rcs no-message"
   rm -rf "$sl/rtmp"
