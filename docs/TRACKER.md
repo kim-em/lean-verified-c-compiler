@@ -40,7 +40,12 @@ change a compiler's options behind its command line, as `bench/run.py`
 does (`UNSET_ENV`: Clang's `CCC_OVERRIDE_OPTIONS`). Clang is run so
 that no configuration file its command does not name can change the
 level or dialect: Clang 16 and later with `--no-default-config`, Clang 15
-and earlier only under a plain driver name (`clang`, `clang-N`); a Clang
+and earlier only under a plain driver name (`clang`, `clang-N`). Its
+version is probed the same way (`--no-default-config --version` first,
+since a configuration file can change what `--version` prints; the plain
+`--version` for a Clang 15 or earlier, which rejects that option), as
+`bench/run.py` probes a run's compiler with the run's
+`--no-default-config`. A Clang
 that cannot be run so (a target-prefixed Clang 15, an unreadable version)
 is not used, and the page says why. Then it compiles each source of each program separately
 with `-c`, with each compiler at each level, and times it (`--reps N`
@@ -89,9 +94,14 @@ its output is one of the driver's rejections (a summary such as
 lines; one that a newline in a `#line` name splits over lines is put
 back together first, from the lines as written (over any number of
 lines, blank ones too), if no line in between starts another `lean-cc: `
-line or shows a failure: here `collect.py` is more lenient than
-`scripts/codegen-baseline.sh`, which reads lines one at a time), and no
-line shows a failure. The two are told apart as
+line or shows a failure, except after the opening of the folded
+constant's refusal (`a constant expression overflows (C11 6.6p4) at `,
+which names its position after its known text): there every line up to
+its ending is the name's, whatever it holds. Here `collect.py` is more
+lenient than `scripts/codegen-baseline.sh`, which reads lines one at a
+time), and no line shows a failure. Failures are looked for in the
+lines so put back together, so a fragment of a name in a refusal is not
+one. The two are told apart as
 `scripts/codegen-baseline.sh` tells them apart (its `bug` and `rejected`
 patterns, which `collect.py`'s `BUG` and `REJECTED` follow, and its
 check that a missing include, `[cpp.include-not-found]`, is a failure,
@@ -299,7 +309,14 @@ earlier version (one in progress when this version reached `main`, or a
 re-run of an old run, which uses the workflow of its own commit) has
 neither the `pages` group nor the final check, and could publish an older
 revision. So when this version lands, cancel any tracker run still in
-progress, and do not re-run tracker runs from before it.
+progress, and do not re-run tracker runs from before it. Cancelling a run
+does not prove that Pages cancelled a deployment the run had already
+submitted (the cancellation request can fail), and the old runs are
+outside the `pages` group: so before the first run of this version
+publishes, confirm in the repository's Deployments (the `github-pages`
+environment) that every deployment of an old run has settled (finished
+or cancelled), holding the new run (or re-running it after) until they
+have.
 
 It restores CI's Lake cache, under CI's key. When CI has saved the cache
 for that commit (after a successful CI run), `lake build lean-cc`

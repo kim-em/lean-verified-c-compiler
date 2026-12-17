@@ -13,6 +13,7 @@ import glob
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -311,8 +312,10 @@ try:
             code_ = f.read()
         uses_ = [ln for ln in code_.split("#endif", 1)[1].splitlines()
                  if re.search(rf"\b{knob}\b(?!\s+must)", ln) and not ln.lstrip().startswith(("/*", "*"))]
+        # Occurrences, not lines: two expansions on one line count twice.
+        occ_ = sum(len(re.findall(rf"\b{knob}\b(?!\s+must)", ln)) for ln in uses_)
         check(f"classics: {src_} names {knob} once, as IN_RANGE's argument, for the constant its check and use share",
-              len(uses_) == 1 and uses_[0].startswith(f"enum {{ {const} = IN_RANGE({knob}, 0, "))
+              len(uses_) == 1 and occ_ == 1 and uses_[0].startswith(f"enum {{ {const} = IN_RANGE({knob}, 0, "))
     if shutil.which("gcc"):
         def compiles(src, d):
             return subprocess.run(["gcc", "-std=gnu17", "-fsyntax-only", d, os.path.join(ROOT, src)],
@@ -348,6 +351,18 @@ try:
               "(fib(24) = 46368, fib(30) = 832040)",
               runs("scripts/tracker/classics/fib.c", "-DFIB_MAX=30") == "".join(f"{v}\n" for v in fibs_)
               and fibs_[24] == 46368 and fibs_[30] == 832040)
+        # An override that differs at each expansion (__COUNTER__ is 0 at
+        # its first) is expanded once: the value checked is the value run.
+        hmoves_, hcheck_ = 0, 0
+        hanoi_ref(1, 0, 2, 1)
+        h1_ = f"{hmoves_} {hcheck_}\n"
+        hmoves_, hcheck_ = 0, 0
+        hanoi_ref(12, 0, 2, 1)
+        check("classics: a __COUNTER__ override runs with the value its range check saw "
+              "(fib.c: fib(0) only; hanoi.c: one disc)",
+              runs("scripts/tracker/classics/fib.c", "-DFIB_MAX=__COUNTER__") == "0\n"
+              and runs("scripts/tracker/classics/hanoi.c", "-DDISCS=(__COUNTER__ + 1)") == h1_
+              and h1_ == "1 2\n")
         check("classics: hanoi.c reduces its checksum modulo 2^64 explicitly (unsigned long long may be wider)",
               "& 0xffffffffffffffffULL;" in hanoi_)
         check("classics: hanoi.c with DISCS=12 prints 4095 moves and the checksum (mod 2^64) a Python "
@@ -894,6 +909,34 @@ try:
           and [(d["code"], d.get("file"), d.get("line")) for d in c34["programs"][0]["diagnostics"]]
           == [("driver.refusal", "a\nchapter: rejected by lean-c-frontend\nexample.c", 17)]
           and c34["programs"][0]["other_errors"] == [])
+    # The folded constant's refusal names its position (` at NAME:L:C`)
+    # after its known opening: a `#line` name there may hold a failure's
+    # text before a newline (`a: error: y [cpp.failed]\nb`), or a line
+    # of its own that looks like one, or one that begins `lean-cc: `
+    # (`alpha\nlean-cc: beta.c`). All are the name's: one refusal.
+    fold_ = "; the frontend folded it, so it is outside the verified subset (checked in system headers too)"
+    for tag_, mid_, name_ in (("c35", ["a: error: y [cpp.failed]"], "a: error: y [cpp.failed]\nb"),
+                              ("c36", ["a", "x: error: y [cpp.failed]"], "a\nx: error: y [cpp.failed]\nb"),
+                              ("c37", ["alpha"], "alpha\nlean-cc: beta.c")):
+        last_ = "lean-cc: beta.c:25:1" if tag_ == "c37" else "b:25:1"
+        body_ = ("printf '%s\\n' " + " ".join(shlex.quote(x) for x in (
+                 [f"lean-cc: SRC: a constant expression overflows (C11 6.6p4) at {mid_[0]}"] + mid_[1:]
+                 + [last_ + fold_])).replace("SRC", "'\"$src\"'") + " >&2\nexit 1\n")
+        _, cj_ = run_collect(body_, f"{tag_}.json")
+        pj_ = cj_["programs"][0]
+        check(f"collect: a folded-constant refusal whose #line name holds {name_!r} is one refusal, not a failure",
+              pj_["results"]["lean-cc"]["-O1"]["status"] == "refused" and pj_["other_errors"] == []
+              and [(d["code"], d.get("file")) for d in pj_["diagnostics"]]
+              == [("driver.refusal", "scripts/tracker/classics/wc.c")]
+              and pj_["diagnostics"][0]["message"]
+              == f"a constant expression overflows (C11 6.6p4) at {name_}:25:1{fold_}")
+    check("join_refusals: an open folded-constant refusal runs to its ending; a failure before it stays",
+          collect.join_refusals(["PANIC at X.y X:1:2: b", "lean-cc: f.c: a constant expression overflows (C11 6.6p4) at a",
+                                 "lean-cc: b:1:2" + fold_, "x"])
+          == ["PANIC at X.y X:1:2: b",
+              "lean-cc: f.c: a constant expression overflows (C11 6.6p4) at a\nlean-cc: b:1:2" + fold_, "x"]
+          and collect.join_refusals(["lean-cc: f.c: a constant expression overflows (C11 6.6p4) at a", "b"])
+          == ["lean-cc: f.c: a constant expression overflows (C11 6.6p4) at a", "b"])
     huge_ = ["lean-cc: p"] + [f"q{i}" for i in range(20000)] + ["r.c:1:2: outside the slice (1 reason above)"]
     t0_ = time.perf_counter()
     jh_ = collect.join_refusals(huge_)
@@ -926,6 +969,23 @@ try:
           r30.get("status") == "ok" and r30.get("run") == "same"
           and c30["compilers"]["clang"].get("flags") == ["--no-default-config"])
     v15_ = 'if [ "$1" = --version ]; then echo "clang version 15.0.7"; exit 0; fi\n'
+    # A Clang 16+ whose default configuration file changes what --version
+    # prints (-dumpmachine): its version is probed as its builds run it.
+    cfgv_ = ('case "$*" in "--no-default-config --version") echo "clang version 18.1.8"; exit 0;; '
+             '"--version") echo x86_64-pc-linux-gnu; exit 0;; esac\n')
+    _, c38 = run_collect(f'exec {host_gcc} "$@"\n', "c38.json", clang=("clang", cfgv_ + want_))
+    r38 = c38["programs"][0]["results"].get("clang", {}).get("-O1", {})
+    check("collect: a Clang 16+ is probed with --no-default-config, which its configuration cannot override",
+          c38["compilers"]["clang"]["available"] is True and c38["compilers"]["clang"]["version"] == "clang version 18.1.8"
+          and r38.get("status") == "ok" and r38.get("run") == "same")
+    # A plain-named Clang 15 rejects the option: its plain probe is used.
+    rej_ = ('case " $* " in *" --no-default-config "*) echo "clang: error: unknown argument: '
+            "'--no-default-config'\" >&2; exit 1;; esac\n")
+    _, c39 = run_collect(f'exec {host_gcc} "$@"\n', "c39.json", clang=("clang", rej_ + v15_ + f'exec {host_gcc} "$@"\n'))
+    r39 = c39["programs"][0]["results"].get("clang", {}).get("-O1", {})
+    check("collect: a plain Clang 15, which rejects --no-default-config, is probed without it and used without it",
+          c39["compilers"]["clang"]["version"] == "clang version 15.0.7" and c39["compilers"]["clang"].get("flags") == []
+          and r39.get("status") == "ok" and r39.get("run") == "same")
     _, c31 = run_collect(f'exec {host_gcc} "$@"\n', "c31.json",
                          clang=("x86_64-linux-gnu-clang", v15_ + f'exec {host_gcc} "$@"\n'))
     check("collect: a target-prefixed Clang 15 (an implicit configuration it cannot turn off) is not used",

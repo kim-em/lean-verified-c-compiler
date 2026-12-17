@@ -954,7 +954,12 @@ def main():
 
     b = Bench(a)
     try:
-        ver = subprocess.run(b.cc + ["--version"], capture_output=True, text=True).stdout.splitlines()
+        # With the run's --no-default-config, if it has one: Clang 16 and
+        # later load their default configuration file for --version too,
+        # and one that adds an option such as -dumpmachine would replace
+        # the version banner the results are labelled by.
+        probe = b.cc + [f for f in a.cflags if f == "--no-default-config"] + ["--version"]
+        ver = subprocess.run(probe, capture_output=True, text=True).stdout.splitlines()
     except OSError as e:
         print(f"run.sh: cannot run {a.cc}: {e}", file=sys.stderr)
         return 2

@@ -106,13 +106,26 @@ REJECTED = re.compile(
 # (the newlines are in the `#line` name, before the message).
 assert REJECTED.pattern.startswith("^lean-cc: .*")
 REJECTED_END = re.compile(REJECTED.pattern[len("^lean-cc: .*"):])
+# The opening of the driver's one refusal whose `#line` name comes after
+# its known text: the folded constant expression's position (` at
+# NAME:LINE:COL`, Driver/Frontend.lean). Up to the last line with its
+# ending (OPEN_REFUSAL_END; the refusal is the driver's last output),
+# every line after it is its name's, even one that begins `lean-cc: ` or
+# looks like a failure.
+OPEN_REFUSAL = re.compile(r"^lean-cc: .*: a constant expression overflows \(C11 6\.6p4\) at ")
+OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the verified subset "
+                              r"\(checked in system headers too\)$")
+
+
 def join_refusals(lines):
     """LINES with each driver rejection that a newline in a `#line` name
     (C17 6.10.4: an escaped `\\n` in the string literal) split over lines
     put back together: a `lean-cc: ` line (even one that is itself one
     of REJECTED), and the lines after it, up to the last that completes a
     REJECTED rejection, if none of them starts another `lean-cc: ` line
-    or shows a failure. Other lines are kept as they are."""
+    or shows a failure; after an OPEN_REFUSAL opening, up to the last
+    line with its ending, whatever the lines between hold. Other lines
+    are kept as they are."""
     out, i = [], 0
     while i < len(lines):
         x, end = lines[i], None
@@ -124,7 +137,12 @@ def join_refusals(lines):
             # REJECTED's ending before the next `lean-cc: ` line or
             # failure. (From a `lean-cc: ` line to a line with that ending
             # is a REJECTED match, so no join need be tested: linear.)
+            opening = OPEN_REFUSAL.match(x) and not REJECTED.search(x)
             for j in range(i + 1, len(lines)):
+                if opening:
+                    if OPEN_REFUSAL_END.search(lines[j]):
+                        end = j
+                    continue
                 if lines[j].startswith("lean-cc: ") or failure_line(lines[j]):
                     break
                 if REJECTED_END.search(lines[j]):
@@ -312,13 +330,28 @@ def clang_config_flags(path, version):
                   "configuration file, which cannot be turned off")
 
 
-def compiler_version(cc):
+def compiler_version(cc, flags=()):
     try:
-        out = subprocess.run([cc, "--version"], capture_output=True, text=True, timeout=60)
+        out = subprocess.run([cc, *flags, "--version"], capture_output=True, text=True, timeout=60)
     except OSError:
         return None
     first = out.stdout.splitlines()[:1]
     return first[0].strip() if out.returncode == 0 and first else None
+
+
+def clang_version(path):
+    """Clang at PATH's version banner, or None. Probed with
+    --no-default-config first, as every build of a Clang 16 or later runs:
+    those load their default configuration file for --version too, and one
+    that adds an option such as -dumpmachine replaces the banner. Clang 15
+    and earlier reject that option; for them the plain probe is the one
+    clang_config_flags judges (under a plain driver name they load no
+    configuration file)."""
+    v = compiler_version(path, ["--no-default-config"])
+    m = re.search(r"\bclang version (\d+)\.", v or "")
+    if m and int(m.group(1)) >= 16:
+        return v
+    return compiler_version(path)
 
 
 def run_timed(cmd, cwd, stdin=subprocess.DEVNULL):
@@ -385,15 +418,18 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
         # only the last, makes the unit an error, whatever its exit status
         # (scripts/codegen-baseline.sh).
         failed, fail_err = False, None
+        # Each attempt's failures are read from its refusals put back
+        # together, so that a fragment of a `#line` name in a refusal
+        # split over lines is not taken for a failure line.
         for _ in range(max(1, reps)):
             rc, sec, _, err = run_timed(prog.compile_cmd(cc, level, src, obj, cc_flags), bdir)
             best = sec if best is None else min(best, sec)
-            if lean and failure_in(lines_of(err)):
+            if lean and failure_in(join_refusals(lines_of(err))):
                 failed = True
                 fail_err = fail_err if fail_err is not None else err
             if rc != 0:
                 break
-        if fail_err is not None and not failure_in(lines_of(err)):
+        if fail_err is not None and not failure_in(join_refusals(lines_of(err))):
             err = fail_err  # publish the attempt that failed, not a later clean one
         lines = join_refusals(lines_of(err)) if lean else lines_of(err)
         d, o = parse_diagnostics(err, lean, lines)
@@ -561,7 +597,7 @@ def main(argv=None):
     compilers = {"lean-cc": dict(path=lean_cc, version=compiler_version(lean_cc),
                                   available=os.access(lean_cc, os.X_OK)),
                  "gcc": dict(path=gcc, version=compiler_version(gcc), available=True),
-                 "clang": dict(path=clang, version=compiler_version(clang) if clang else None,
+                 "clang": dict(path=clang, version=clang_version(clang) if clang else None,
                                available=clang is not None)}
     if not compilers["lean-cc"]["available"]:
         print(f"collect: {lean_cc} is not executable", file=sys.stderr)

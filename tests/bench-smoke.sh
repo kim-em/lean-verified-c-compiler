@@ -232,6 +232,17 @@ if CCC_OVERRIDE_OPTIONS=O3 bench/run.sh --cc "$t/bin/envcc" -O1 --workloads core
   pass "run.sh clears CCC_OVERRIDE_OPTIONS for every compiler call, and records it"
 else fail "run.sh CCC_OVERRIDE_OPTIONS: $(cat "$t/envcc.seen" 2>/dev/null | head -2) $(tail -2 "$t/envcc.log")"; fi
 
+# A Clang 16+ whose default configuration file changes what --version
+# prints (-dumpmachine) is probed with the run's --no-default-config, so
+# the results carry its version banner.
+printf '#!/bin/sh\ncase "$*" in "--no-default-config --version") echo "clang version 18.1.8"; exit 0;; "--version") echo x86_64-pc-linux-gnu; exit 0;; esac\n[ "$1" = --no-default-config ] && shift\nexec gcc "$@"\n' > "$t/bin/cfgcc"
+chmod +x "$t/bin/cfgcc"
+if bench/run.sh --cc "$t/bin/cfgcc" --no-default-config -O1 --workloads coremark --mode smoke --cpu -1 --reps 1 --compile-reps 0 \
+     --warmup 0 --out "$rel/cfgcc.json" > "$t/cfgcc.log" 2>&1 \
+   && json_has "$t/cfgcc.json" 'd["cc_version"] == "clang version 18.1.8" and d["workloads"]["coremark"]'; then
+  pass "run.sh probes the compiler's version with the run's --no-default-config"
+else fail "run.sh --no-default-config version probe: $(tail -2 "$t/cfgcc.log")"; fi
+
 # --- Relative paths: the build runs in its own directory, so a relative
 #     compiler path and a relative BENCH_CACHE must be resolved first.
 bench/run.sh --cc "$rel/bin/mycc" -O1 --compile-time-only --compile-reps 1 --cpu -1 \
