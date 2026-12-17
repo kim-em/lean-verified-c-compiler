@@ -734,8 +734,10 @@ def entryInfo (p : String) : IO (Option EntryInfo) := do
 
 /-- A fresh private directory (`mktemp -d`: owner-only, 0700 less what
 the umask removes, an unpredictable name `PREFIXXXXXXX`) in `TMPDIR` if
-its real path is a directory, else `/tmp`, as on main and as GCC passes
-over a `TMPDIR` that does not exist; `tmpdir` overrides `TMPDIR` (for
+its real path is a directory, else `/tmp` (main's fallback for a
+missing or unresolvable one, as GCC passes over a `TMPDIR` that does not
+exist; main also passed over one other users can write, which this
+does not); `tmpdir` overrides `TMPDIR` (for
 the tests). The root is taken by its real path, so the name returned is
 absolute (a relative `TMPDIR` would not be after the replay enters the
 recorded directory, #378's second review). Only `mktemp`'s terminating

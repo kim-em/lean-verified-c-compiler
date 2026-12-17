@@ -548,10 +548,8 @@ loader, and that launch is outside the threat model (an AST record would
 then name the loader's digest).
 
 *The threat model.* The guarantees are these: the bytes published are
-the bytes the gate after the link passed, the linked-image check when it
-runs (a link that took no recorded unit, or units with no code or data,
-is published with a note that nothing was checked, and
-`-fvcc-require-image-check` refuses it) (the staging directory and the publication's private
+the bytes the gate after the link passed (*The check after the link*
+says when it publishes an image it did not check) (the staging directory and the publication's private
 directory are the user's, made fresh and owner-only, so no other user
 can open the staged file or the copy before the rename); the driver's
 cleanup removes only the private staging directory and its image, the

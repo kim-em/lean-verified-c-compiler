@@ -1551,7 +1551,7 @@ done
 mkdir -p "$r6/hid/maps"; chmod 0000 "$r6/hid"
 rm -f "$r6/app" "$r6/last.map"
 "$cc" -Wl,-Map="$r6/hid/maps" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err" && [ -x "$r6/app" ] && [ -s "$r6/last.map" ] \
-  && pass "delivery: an overridden map name below an unsearchable directory is not judged, the later map written" || fail "delivery: overridden -Map=hid/maps: $(head -3 "$r6/err")"
+  && pass "delivery: an overridden map name whose lookup fails counts as no directory, as on main; the later map written" || fail "delivery: overridden -Map=hid/maps: $(head -3 "$r6/err")"
 chmod 0700 "$r6/hid"; rm -f "$r6/app"
 "$cc" -Wl,-Map="$r6/app.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err" && [ -s "$r6/app.map" ] && [ -x "$r6/app" ] \
   && pass "delivery: an explicit map file is still written for a checked link" || fail "delivery: -Wl,-Map=FILE: $(head -3 "$r6/err")"
@@ -1679,6 +1679,13 @@ for x in w g s; do
 done
 #     (That the staging is made in TMPDIR, and removed, is the linker
 #     wrapper's test above.)
+#     A TMPDIR with a % in its name, which ld would read in a map's name:
+#     the driver's private map is made in /tmp instead (#378's seventeenth
+#     review).
+mkdir -p "$r12/scratch%build"
+TMPDIR="$r12/scratch%build" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tp" 2>"$r11/err" && [ -z "$(ls -A "$r12/scratch%build")" ] \
+  && check_run "delivery: a TMPDIR whose name has a % gives a checked link" "$r12/tp" \
+  || fail "delivery: a TMPDIR with a %: $(head -3 "$r11/err")"
 TMPDIR="$r12/none" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tn" 2>"$r11/err" && [ ! -e "$r12/none" ] \
   && check_run "delivery: a TMPDIR that does not exist is passed over for /tmp, as by gcc" "$r12/tn" \
   || fail "delivery: a TMPDIR that does not exist: $(head -3 "$r11/err")"

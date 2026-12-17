@@ -499,7 +499,16 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- object is assembled and before any scratch directory is made
   -- (`cPreflight` runs again in `build`).
   if free then cPreflight o fo
-  let mapDir ← if readsMap then some <$> mkTempDir else pure none
+  -- ld (2.40 and later) reads a `%` in a map's name as the output's
+  -- name, so the private map's directory has none: in `/tmp` if
+  -- `TMPDIR`'s path has one (#378's seventeenth review).
+  let mapDir ← if readsMap then do
+      let d ← mkTempDir
+      if d.contains '%' then
+        IO.FS.removeDir d
+        some <$> mkTempDir (tmpdir := some "/tmp")
+      else pure (some d)
+    else pure none
   let mapFile := mapDir.map (· ++ "/link.map")
   -- Where the driver copies the private map to, for a link whose map it
   -- reads (`mapFile`): the user's `-Map` operand. Only a staged link

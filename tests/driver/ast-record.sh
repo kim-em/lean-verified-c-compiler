@@ -530,6 +530,13 @@ mkdir -p actual; ln -sfn actual alias; rm -f actual/fresh.o
 if "$cc" -c fnv1a.c -o actual/fresh.o -fvcc-ast-record=alias/fresh.o > r.log 2>&1; then fail "alias: the record through a symbolic link to the object's directory accepted"
 elif [ ! -e actual/fresh.o ] && has "the record and the object (-o) name one file" < r.log; then pass "alias: the record through a symbolic link to the object's directory refused, nothing written"
 else fail "alias: the record through a symbolic link: $(tail -2 r.log)"; fi
+#   Distinct leaves through the same symbolic link: written, and it checks
+#   (#378's seventeenth review).
+rm -f actual/fresh.o actual/fresh.rec
+if "$cc" -c fnv1a.c -o actual/fresh.o -fvcc-ast-record=alias/fresh.rec > r.log 2>&1 \
+   && "$cc" --check-ast-record=actual/fresh.rec actual/fresh.o > c.log 2>&1; then
+  pass "alias: a record through a symbolic link to the object's directory, another leaf, is written and checks"
+else fail "alias: a record through a symbolic link, another leaf: $(tail -2 r.log; tail -2 c.log)"; fi
 # Through /proc/self/cwd, this process's directory: the same file,
 # refused, nothing written (#378's ninth review).
 if [ -d /proc/self/cwd ]; then

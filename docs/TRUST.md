@@ -1932,12 +1932,10 @@ in `TMPDIR` or else `/tmp` (`Driver.stagingPath`,
 bytes published are the bytes the gate after the link passed, and every check of the image is in
 that directory; its cleanup removes the staged image and the directory,
 by `unlink` and `rmdir` only, PR #43's first review; a link to
-`/dev/null` discards its executable (the user's map is delivered as
-docs/DRIVER.md, *The threat model*, says) and is checked in the build's scratch
-directory, `lean-cc.XXXXXX`, removed recursively), runs the check on
-it when it took a recorded unit with code or data (otherwise the image
-is published with a note that nothing was checked, which
-`-fvcc-require-image-check` refuses), and only then publishes its bytes at the output (copied
+`/dev/null` discards its executable (the user's map is copied as for any
+checked link: docs/DRIVER.md, on a map named by a file) and is checked in the build's scratch
+directory, `lean-cc.XXXXXX`, removed recursively), runs the gate after the link on it (docs/DRIVER.md, *The check after
+the link*, says when that publishes an image it did not check), and only then publishes its bytes at the output (copied
 into a private (owner-only) directory made in the output's directory,
 and renamed from there onto it, by the output directory's real path;
 docs/DRIVER.md, *The threat model*); a link or check that fails removes the staged file, so a
