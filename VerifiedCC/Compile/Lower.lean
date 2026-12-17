@@ -975,8 +975,9 @@ def zeroShape (T : Target) (cs : Array Composite) (q : QualType) : Option (Nat �
   | some (n, es) => if (bitsOf (8 * es)).isSome then some (n, es) else (C.objSize T cs q.ty).map ((·, 1))
   | none => (C.objSize T cs q.ty).map ((·, 1))
 
-/-- The element kind and length of an array of an integer type of known
-length: the arrays a string step initialises (`C.Step.initString`). -/
+/-- The element kind and length of an array of a non-enumerated integer
+type (the AST's `.int`; C17 6.2.5p17 counts enumerated types as integer
+types too) of known length: the arrays a string step initialises (`C.Step.initString`). -/
 def strArr? : CType → Option (IntKind × Nat)
   | .array (.mk (.int k) _ _) (.fixed n) => some (k, n)
   | _ => none
@@ -1050,7 +1051,7 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bo
     let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList
       | fail "a string initialisation of a subobject outside the lowering's scope"
     let some (k, n) := strArr? sty.ty
-      | fail "a string initialisation of other than an array of an integer type"
+      | fail "a string initialisation of other than an array of a non-enumerated integer type"
     let w := C.unitSize X.E.T k
     let (st, _) ← sub do
       strStores s off (strData w units count)

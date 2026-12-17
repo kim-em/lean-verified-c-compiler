@@ -605,7 +605,20 @@ with the unit's declaration, `C.funCompat`, from the judgement's
 `Compatible` (`res_call`). An initialisation step's subobject
 (`C.subobject`) is the one the judgement types (`pathType`), and has no
 volatile part, as no structure or union of the slice has one at any
-depth (`initStep_of`). `Scoped` follows from `Typed` and `InSlice`
+depth (`initStep_of`). A string step (`InitStep.string path units
+count`, an array initialised from a literal, PR #226) widens the
+predicates under `NoStuckStatement`, `TotalIntakeStatement` and
+`TotalWTStatement` (`InSlice`, `Typed.initStep`; their golden files in
+`tests/statement-deps` were regenerated): the judgement's
+`StringStepOK` gives the element kind, that each unit fits it, and
+`count ≤ n` and `count ≤ units.size`; the slice adds what
+`C.Step.initString` asks beyond them (`Slice.strArrOk`: `count = min n
+units.size`, `units.size ≤ n + 1`, no volatile part or enclosing
+volatile object, an integer kind of the slice), and `Typed.initStep`
+states them for the proofs (`Typed.strStep_facts`). That the units are
+the literal's, a prefix of it with its terminating null last (C17
+6.4.5p6, 6.7.9p14, p15), is the frontend's elaboration, trusted as the
+rest of it is, not checked on the AST. `Scoped` follows from `Typed` and `InSlice`
 (`Proof.WellTyped.scoped_of_typed`, so `scoped_of_wt` from `WellTyped`):
 its scoping is `Typed.func`'s `stmtScoped`, and the slice admits an
 integer conversion kind only between integer types (`Slice.checkConv`),

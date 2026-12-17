@@ -578,8 +578,9 @@ def typed (e : Ast.Expr) : Bool := Frontend.Typed.expr ctxPv e
 
 /-! A string step (the strings slice) is `Typed` when it meets the slice's
 static premises of `C.Step.initString` (`Slice.strArrOk`): `char s[3] = "ok"` and `char s[2] = "ab"`
-(the null dropped) are, a step copying fewer units than fit or dropping
-more than the null is not, nor is one into an array of a volatile type. -/
+(the null dropped) are, a step copying fewer units than fit, dropping
+more than the null, or copying more than the literal or the array has is
+not, nor is one into an array of a volatile type. -/
 
 def chArr (n : Nat) (q : Ast.Quals := {}) : Ast.QualType := .mk (.array (.mk (.int .char) q none) (.fixed n)) {} none
 
@@ -588,6 +589,8 @@ theorem typed_string_step :
       Frontend.Typed.initStep ctxPv (chArr 2) (.string #[] #[97, 98, 0] 2) = true) ∧
     (Frontend.Typed.initStep ctxPv (chArr 3) (.string #[] #[97, 0] 1) = false ∧
       Frontend.Typed.initStep ctxPv (chArr 2) (.string #[] #[97, 98, 99, 0] 2) = false ∧
+      Frontend.Typed.initStep ctxPv (chArr 3) (.string #[] #[97, 0] 3) = false ∧
+      Frontend.Typed.initStep ctxPv (chArr 2) (.string #[] #[97, 98, 0] 3) = false ∧
       Frontend.Typed.initStep ctxPv (chArr 3 { volatile := true }) (.string #[] #[97, 0] 2) = false) := by
   decide +kernel
 
@@ -1727,14 +1730,38 @@ def bodyOf (src : String) (f : String) : Option Lc.Stmt :=
 def initAligns : Lc.Stmt → List Nat
   | .instr (.init _ _ al) => [al]
   | .seq a b | .ite _ a b => initAligns a ++ initAligns b
-  | .block b | .loop b | .scope _ b => initAligns b
+  | .block b | .loop b | .scope _ b | .label _ b | .switch _ b | .case _ _ _ b | .dflt _ b => initAligns b
   | _ => []
+
+/-- The offset from its slot of a pointer, from the `ptrAdd`s of a
+constant offset seen so far (`env`, by temporary). -/
+def slotOff (env : List (Nat × Int)) : IR.Expr .ptr → Option Int
+  | .slot _ => some 0
+  | .temp x => env.lookup x.idx
+  | _ => none
+
+/-- The destinations of a statement's stores, in order: `init o` for an
+`init` at offset `o` of its slot (`init ?` when the address is not a
+constant offset, as in a loop), and `base o` for the base, at offset
+`o`, of a `ptrAdd` by a variable index (a zero loop's). -/
+def initDests : Lc.Stmt → List (Nat × Int) → List String × List (Nat × Int)
+  | .instr (.ptrAdd x p k sc _), env => match slotOff env p, UnionZero.cInt? k with
+    | some o, some c => ([], (x.idx, o + c * sc) :: env)
+    | some o, none => ([s!"base {o}"], env)
+    | none, _ => ([], env)
+  | .instr (.init a _ _), env => ([match slotOff env a with | some o => s!"init {o}" | none => "init ?"], env)
+  | .seq a b, env => let (l, e) := initDests a env; let (l', e') := initDests b e; (l ++ l', e')
+  | .ite _ a b, env => let (l, e) := initDests a env; let (l', e') := initDests b e; (l ++ l', e')
+  | .block b, env | .loop b, env | .scope _ b, env | .label _ b, env | .switch _ b, env
+  | .case _ _ _ b, env | .dflt _ b, env => initDests b env
+  | _, env => ([], env)
 
 /-! A member at an odd offset and a 32-bit exact fit: `struct P p =
 {'a', "abcdefgh"}` zeroes the structure (a loop of byte stores), stores
 `c` (converted, so no constant), then the 9 bytes of `m` at offset 1 in
 pieces of 8 and 1 bytes, each store claiming alignment 1 (a character array
-has no larger alignment, C17 6.7.9p14), and `unsigned int w[1] =
+has natural alignment 1, and `m` is at offset 1, in the x86-64 layout,
+C17 6.2.8), and `unsigned int w[1] =
 U"\x10ffff"` is one 32-bit store, no terminator (C17 6.7.9p15). -/
 
 def strSrc2 : String :=
@@ -1746,6 +1773,17 @@ def strSrc2 : String :=
     if w == "loop" then w else if w == "b8 true" then "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b8) true"
     else s!"init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.{w}) false"
 #guard (bodyOf strSrc2 "g").map initAligns = some [1, 1, 1, 1, 1]
+-- The destinations: the structure's zero loop from offset 0, `c` at 0,
+-- `m`'s pieces at 1 and 9, `w` at 0 (the last two bases are the
+-- `return`'s element reads).
+#guard (bodyOf strSrc2 "g").map (initDests · [] |>.1) =
+  some ["base 0", "init ?", "init 0", "init 1", "init 9", "init 0", "base 1", "base 0"]
+-- For `strSrc`: `s`'s pieces at 0, 8, 16, 20 and 22, its zero loop from
+-- 23; `t` at 0; `u` at 0, its one-element tail at 2; `w` at 0 (then the
+-- `return`'s reads).
+#guard (bodyOf strSrc "f").map (initDests · [] |>.1) =
+  some ["init 0", "init 8", "init 16", "init 20", "init 22", "base 23", "init ?", "init 0", "init 0", "init 2",
+    "init 0", "base 0", "base 0", "base 0", "base 0"]
 #guard (bodyOf strSrc2 "g").map (UnionZero.consts · |>.2) = some [0, 0x6867666564636261, 0, 0x10ffff]
 
 end VerifiedCC.IR.Lc.LowerTests

@@ -194,6 +194,7 @@ private def intake? (src : String) : Option (List String × List String) :=
 -- `prune` removes (docs/design/SLICES.md), automatic and static: the
 -- raw unit is refused (`slice.string`), the pruned one accepted.
 #guard (intake? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.1) == some []
+#guard (ids? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.contains "slice.string") == some true
 #guard (intake? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.1) == some []
 #guard (ids? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.contains "slice.string") == some true
 
@@ -473,6 +474,17 @@ volatile part and not inside a volatile object. -/
 #guard (ids? "enum E { A = 0 }; enum E a[] = U\"ab\";").map (·.contains "slice.type") == some true
 #guard (ids? "enum E { A = 0 }; int f(void) { enum E a[] = U\"ab\"; return 0; }").map
   (fun l => l.contains "slice.type" && l.contains "slice.init") == some true
+-- Its `slice.init` names the element type, not the fit (`Slice.strWhy`).
+#guard (elab? "enum E { A = 0 }; int f(void) { enum E a[] = U\"ab\"; return 0; }").map (fun p =>
+  ((check p).toList.filter (·.id == "slice.init")).map (·.message.endsWith "(only arrays of a known length of a non-enumerated integer type)")) == some [true]
+-- A static volatile array, or a volatile structure with a string member,
+-- at file scope or `static`: flattened startup data, no string step, so
+-- `slice.type` and no `slice.init` (the driver's `bounds.volatile` is a
+-- separate check, `Compile.sourceCheck`).
+#guard (ids? "int f(void) { static volatile char a[3] = \"ab\"; return 0; }").map
+  (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
+#guard (ids? "struct S { char s[3]; }; volatile struct S x = {\"ab\"};").map
+  (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
 -- The literal itself, as an expression, stays outside.
 #guard ids? "int f(void) { char *p = \"ab\"; return p[0]; }" == some ["slice.expr", "slice.string"]
 
@@ -493,10 +505,14 @@ theorem string_init_accepted :
   decide +kernel
 
 /-- A string step whose counts are not those of `C.Step.initString` (fewer
-units copied than fit, or more than the null dropped) is refused. -/
+units copied than fit, more than the null dropped, more copied than the
+literal has, or more than the array has) is refused. -/
 theorem string_init_counts :
     (idsOf (check (withS (arrOf chQ 3) #[.string #[] #[97, 0] 1])),
-      idsOf (check (withS (arrOf chQ 2) #[.string #[] #[97, 98, 99, 0] 2]))) = (["slice.init"], ["slice.init"]) := by
+      idsOf (check (withS (arrOf chQ 2) #[.string #[] #[97, 98, 99, 0] 2])),
+      idsOf (check (withS (arrOf chQ 3) #[.string #[] #[97, 0] 3])),
+      idsOf (check (withS (arrOf chQ 2) #[.string #[] #[97, 98, 0] 3]))) =
+      (["slice.init"], ["slice.init"], ["slice.init"], ["slice.init"]) := by
   decide +kernel
 
 /-- `strArrOk` refuses an array with a volatile element type, and one

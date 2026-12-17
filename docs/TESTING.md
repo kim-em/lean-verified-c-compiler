@@ -178,10 +178,11 @@ none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
 quick mode applies it to 1200 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check, in its
-bulk runs, to 240 (the default programs of 40 seeds at three sizes, and
-the 120 large `+strinit,+loops,+switch` programs, a batch the real check
-also takes, so both checks see the same sources; the feature checks add
-single programs). Pointer subtraction is excluded by construction: every `-` the
+shell batches, to 240 (the default programs of 40 seeds at three sizes,
+and the 120 large `+strinit,+loops,+switch` programs, a batch the real
+check also takes, so both checks see the same sources; the feature
+checks add single programs, and the harness's unit tests 40 medium
+`+strinit` programs, checked with and without the allowance). Pointer subtraction is excluded by construction: every `-` the
 generator writes has `int` operands.
 
 The operators covered are `+ - * / %`, the comparisons, `&& || !`,
@@ -269,13 +270,16 @@ are passed to `dt_out` right after its declaration, and each global one's at
 the end of `main`, whenever the run reaches the declaration (for a
 local) or the end of `main`. `dt_out` folds every value into the
 checksum but prints only the first 4,000 (`DT_PRINT_LIMIT`, rt.c): a
-wrong byte among the printed values shows directly, and one observed
-later shows only through the 32-bit checksum, which may collide. `sizeof` of a literal
+wrong byte whose dedicated observation is among the printed values shows
+directly, and one whose dedicated observation comes later contributes
+there only to the 32-bit checksum, which may collide (a generated
+expression reading the byte may still change an earlier printed value). `sizeof` of a literal
 is a `size_t` (6.5.3.4p5), converted to `int` by `dt_add`'s parameter
 (a small value, so the conversion keeps it). With `--allow strinit`
-(`difftest.py` passes it for `+strinit`), the lexical check admits
-exactly the generator's forms, matched token by token
-(`check_slice.strinit_ok`), and nothing it would have to parse:
+(`difftest.py` passes it for `+strinit`), the lexical check admits the
+token patterns below, which cover the generator's output (and some
+sources it never writes, `char a[9999] = "\000";` say), matched token by
+token (`check_slice.strinit_ok`), and nothing it would have to parse:
 - `char NAME[] = LIT;` or `char NAME[N] = LIT;` (`unsigned char` too)
   starting a statement or a file-scope declaration, `static` before it
   at file scope only, with `N` a positive decimal constant of at most

@@ -732,10 +732,11 @@ def run(d):
           "int g(int a, int b); int a[g(sizeof \"x\", 1)];\n",
           "int g(int a, int b) { return a + b; } int a[] = { 0 && g(sizeof \"x\", 1) };\n",
           "int f(int x) { return (unsigned char)x; }\n", "int f(void) { char c = 1; return c; }\n")))
-    t("lexical slice check: a large run of adjacent literals and many declarations (smoke test)",
+    # CPU time, not wall-clock: a descheduled process does not fail it.
+    t("lexical slice check: a large run of adjacent literals and many declarations (smoke test, CPU time)",
       (lambda t0: not check_slice.check("char a[] = " + " ".join(["\"a\""] * 20000) + ";\n", ("strinit",))
        and not check_slice.check("".join(f"char a{i}[] = \"x\";\n" for i in range(20000)), ("strinit",))
-       and time.monotonic() - t0 < 10)(time.monotonic()))
+       and time.process_time() - t0 < 10)(time.process_time()))
 
     def want_of(n):
         return list(range(n)) if n <= 16 else list(range(8)) + list(range(n - 8, n))

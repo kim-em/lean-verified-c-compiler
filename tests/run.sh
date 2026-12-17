@@ -2192,18 +2192,22 @@ for f in "$root"/tests/intake/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
   why="outside the slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
-  if "$cc" -fsyntax-only "$f" 2>"$out/s1.err"; then fail "intake: rejects $n (it was accepted)"
+  "$cc" -fsyntax-only "$f" 2>"$out/s1.err"; st=$?
+  if [ "$st" = 0 ]; then fail "intake: rejects $n (it was accepted)"
   elif grep -F -- "[$id]" "$out/s1.err" | has -F -- "$f:" \
        && grep -q "lean-cc: .*: $why" "$out/s1.err"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$out/s1.err")"; fi
+  # Kept, with the rejection's status, for the position check below.
+  [ "$n" = intake/reject/string-init-volatile.c ] && { cp "$out/s1.err" "$out/strvol.err"; echo "$st" > "$out/strvol.st"; }
 done
 # The string step's refusal is at the declaration (line 8), not at the
-# statement before it (line 7).
-"$cc" -fsyntax-only "$root/tests/intake/reject/string-init-volatile.c" 2>"$out/s1.err"
-grep -F -- "[slice.init]" "$out/s1.err" > "$out/s2.err"
-if [ -s "$out/s2.err" ] && ! grep -v -F -- "/string-init-volatile.c:8:" "$out/s2.err" > /dev/null; then
+# statement before it (line 7): from the loop's run, rejected (status 1,
+# the driver's summary last), each [slice.init] at line 8.
+grep -F -- "[slice.init]" "$out/strvol.err" > "$out/s2.err"
+if [ "$(cat "$out/strvol.st")" = 1 ] && [ -s "$out/s2.err" ] && ! grep -v -F -- "/string-init-volatile.c:8:" "$out/s2.err" > /dev/null \
+   && tail -1 "$out/strvol.err" | has -F "lean-cc: 1 of 1 C inputs rejected"; then
   pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
-else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$out/s1.err")"; fi
+else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$out/strvol.err")"; fi
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)
 # has no Annex F, VLAs, atomics, complex types or threads, and says so (C17
 # 6.10.8.3): a program selects its fallbacks; the host preprocessing pass

@@ -8070,7 +8070,13 @@ startup memory holds them like any other static initialiser.
   `slice.type` for the volatile object itself. A static one (`static
   volatile char a[3] = "ab";`, or a file-scope volatile structure with
   such a member) takes no string step: its bytes are flattened startup
-  data, and only `slice.type` refuses it.
+  data, and of the slice check only `slice.type` refuses it (no
+  `slice.init`; tests/lean/IntakeTests.lean), the driver's
+  `Compile.sourceCheck` refusing it too (`bounds.volatile`). In a
+  function, a volatile object with a designated initialiser (`volatile
+  struct S x = { .s = "ab" };`) is refused first by
+  `slice.volatile-designator`, in layout order or not
+  (tests/intake/reject/string-init-volatile-designator.c).
 * An array of an enumerated type initialised from a wide literal (C17
   6.7.9p15 allows one whose element type is compatible with `char32_t`,
   say, and the frontend gives its `InitStep.string`) has no rule:
@@ -8084,7 +8090,10 @@ startup memory holds them like any other static initialiser.
   (`slice.string`, `InSlice.strings`), as it refuses their uses
   (`slice.expr`): the compiler emits no literal objects yet. An array
   initialised from a literal is in the intake (docs/design/SLICES.md,
-  *Arrays initialised from string literals*), by two paths. An automatic
+  *Arrays initialised from string literals*), by two paths (a later
+  designator overriding an element, `{ .a = "ab", .a[2] = 'x' }`,
+  6.7.9p19, makes the frontend expand the literal into scalar
+  initialisers instead, as for any other array). An automatic
   one is an `InitStep.string` of code units, referencing no
   `StringData`, and the intake checks `Step.initString`'s static premises
   on it (`Slice.strArrOk`: an integer element type of the slice, no
@@ -10140,8 +10149,8 @@ that direction are under *Restrictions of the supported domain* and
 | Atomics | 6.5.2.2p4, 7.17.5.1 | blocking: the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.3.2.3p6, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.init-order` (tests/intake/reject/init-order.c, init-order-struct.c) |
-| [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p14, 6.5.2.3p3 | automatic: `slice.init` (`Slice.strArrOk`, `C.volAbove`; tests/intake/reject/string-init-volatile.c, tests/lean/IntakeTests.lean) and `slice.type`; static: `slice.type` |
-| [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p15, 6.7.2.2p4 | `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
+| [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p14, 6.5.2.3p3 | automatic: `slice.init` (`Slice.strArrOk`, `C.volAbove`; tests/intake/reject/string-init-volatile.c, tests/lean/IntakeTests.lean) and `slice.type`, a designated initialiser `slice.volatile-designator` first (tests/intake/reject/string-init-volatile-designator.c); static: `slice.type` |
+| [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p15, 6.7.2.2p4 | static: `slice.type`; automatic: `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 
 

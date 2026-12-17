@@ -2024,9 +2024,10 @@ integer type of the slice (`intKindOk`), with no volatile part and not
 inside a volatile object (`C.volAbove`), and `count` and `units` as the
 rule asks: `count = min n units.size`, and at most one unit, the last,
 not copied (`units.size ≤ n + 1`). That the last unit is the terminating
-null is the frontend's elaboration of the literal, not checked here. The
-frontend's `WellTyped` gives only `count ≤ n` and `count ≤ units.size`
-(`StringStepOK`). -/
+null is the frontend's elaboration of the literal, not checked here. For
+the counts, the frontend's `WellTyped` gives only `count ≤ n` and `count
+≤ units.size` (`StringStepOK`, which also checks the element kind and
+that each unit fits). -/
 def strArrOk (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (sty : QualType)
     (units : Array Nat) (count : Nat) : Bool :=
   match sty.ty with
@@ -2036,18 +2037,20 @@ def strArrOk (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep)
 
 /-- Why `compInitStep` refuses a string step into the subobject `sty` at
 `off` of an object of type `ty`: the premise of `initFits` and
-`strArrOk` that fails, for the diagnostic. -/
+`strArrOk` that fails, for the diagnostic: the shape of the array first
+(an enumerated element type has no size in the semantics, so `initFits`
+fails on it too), then the fit, the volatility and the counts. -/
 def strWhy (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (off : Nat) (sty : QualType)
     (units : Array Nat) (count : Nat) : String :=
   let what := s!"a string initialiser of a subobject of type '{QualType.show sty}'"
-  if !initFits cs ty off sty then s!"{what} that does not fit in its object is outside the slice" else
   match sty.ty with
   | .array (.mk (.int k) _ _) (.fixed n) =>
     if !intKindOk k then s!"{what} is outside the slice (its element type)"
+    else if !initFits cs ty off sty then s!"{what} that does not fit in its object is outside the slice"
     else if VerifiedCC.C.hasVolatile sty || VerifiedCC.C.volAbove cs ty path.toList then
       s!"{what} is outside the slice (a volatile array, or one inside a volatile object)"
     else s!"{what} is outside the slice (the literal's {units.size} code units, {count} copied, are not a step of the semantics into {n} elements)"
-  | _ => s!"{what} is outside the slice (only arrays of a known length of an integer type)"
+  | _ => s!"{what} is outside the slice (only arrays of a known length of a non-enumerated integer type)"
 
 /-- An initialisation step of an object of type `ty`: its subobject
 exists (`C.subobject`: elements within their arrays, members that are no
@@ -2096,8 +2099,9 @@ def compStmt (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : Stmt
   | .expr e, _ => compExpr cs e
   | .init x steps, fl =>
     match vars.find? (·.name == x) with
-    -- The declaration's own position: a zero or string step has none, and
-    -- the statement's `loc` is the previous statement's.
+    -- The declaration's own position (`v.loc`): a zero or string step
+    -- has none, and `loc` is only the position available, of an earlier
+    -- statement, of this one's first store, or of the enclosing one.
     | some v => steps.foldl (fun acc st => acc ++ compInitStep cs v.loc v.type st fl) ok
     | none => ok
   | .block _ body, fl => compStmts cs vars loc body fl

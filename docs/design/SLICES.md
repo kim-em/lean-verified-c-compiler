@@ -678,13 +678,17 @@ definition (`slice.type`) and each access to the member as well
 so is a block-scope `static` array (below). The pinned frontend
 rejects a definition whose bound comes from an earlier declaration,
 `extern char a[8]; char a[] = "ab";` (`decl.conflicting-types`), where
-C17 gives `a` the composite type `char[8]` (6.2.7p3) and zero-fills it. It also
+C17 gives `a` the composite type `char[8]` (6.2.7p3), the type at the
+later declaration (6.2.7p4), and zero-fills it. It also
 rejects, as an internal error of its checker, a literal with a byte
 above 127 into a `char` array that a later designator then overrides
 (`struct S { char a[4]; } s = { .a = "\xff" "BC", .a[2] = 'x' };`): it
 expands the literal into scalar stores and then finds 255 not
 representable in the signed `char`. GCC accepts it (lean-c-frontend
-issue #187).
+issue #187). Without such a byte the override is in the slice
+(`{ .a = "ab", .a[2] = 'x' }`, 6.7.9p19; the fixture's `so` and `gso`):
+the frontend's expansion gives scalar stores (automatic) and a typed
+array of scalar initialisers (static), not the string nodes below.
 
 Its semantics is `Step.initString` (automatic
 storage) and the startup memory's flattened bytes (static storage), in
@@ -726,13 +730,18 @@ place the literal's block at its label, which the main statements'
   rule does not ask. The rule's run-time premises, a live block and a
   write within it (`blk.alive`, `off + n * unitSize ≤ blk.size`), are not
   checked by the intake: the progress invariant establishes them for the
-  block being initialised. The frontend's `WellTyped` gives only `count ≤ n` and
-  `count ≤ units.size`, so the two premises beyond them, `count` equal to
+  block being initialised. For the counts, the frontend's `WellTyped`
+  gives only `count ≤ n` and `count ≤ units.size` (its `StringStepOK`
+  also checks the element kind and that each unit fits), so the two premises beyond them, `count` equal to
   the minimum and room for every unit but the last, are checked here
   (`slice.init`, *a string initialiser of a subobject of type ... is
   outside the slice*, naming the premise that fails)
   and stated by `Typed.initStep` for the proofs (`Typed.strStep_facts`).
-  A `volatile char s[3] = "ab"` is refused already as a volatile object.
+  A `volatile char s[3] = "ab"` is refused already as a volatile object
+  (`slice.type`) and by the string step (`slice.init`); a designated
+  initialiser of an automatic object with a volatile part is refused
+  first, by the driver (`slice.volatile-designator`,
+  tests/intake/reject/string-init-volatile-designator.c).
 * The lowering (`Lower.initStep`, `strStores`): the copied units' bytes
   (`strData`, each unit little-endian at the element's width), stored
   in pieces of 8, 4, 2 and 1 bytes (`pieceLen`: the largest that fits),
@@ -757,7 +766,7 @@ place the literal's block at its label, which the main statements'
   takes `initString` from `Typed.strStep_facts`.
 * Tests: `tests/intake/accept/string-init.c` and
   `tests/intake/accept-env/string-init.c` (end to end, against gcc: every
-  form above, `sizeof "abc"`, a 23-byte copy and a 300-byte zero fill,
+  form above, `sizeof "abc"`, a 23-byte copy and a 298-byte zero fill in a 300-byte array,
   re-initialisation in a loop, arrays passed as `char *` and `unsigned
   char *` to functions compiled by gcc, one of which writes a copied and
   a zero-filled byte through the pointer, `sizeof` of ordinary and wide

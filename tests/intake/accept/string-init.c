@@ -14,6 +14,15 @@ int putchar(int c);
 int ext_sum(char *s, int n);
 int ext_ok(unsigned char *s);
 void ext_poke(char *s);
+/* A later designator overriding an element of a string-initialised array
+   (C17 6.7.9p19): the frontend expands the literal into element stores. */
+struct S4 { char a[4]; };
+struct S4 gso = { .a = "ab", .a[2] = 'x' };
+/* sizeof of a literal at file scope, folded: no literal object left. */
+int gsz = sizeof "abc" + sizeof u"\U0001F600";
+char gsa[sizeof "ab"] = "ab";
+/* A wide member at a nonzero offset, with a zero-filled tail. */
+struct WM { int n; unsigned short w[4]; };
 
 char g[] = "global";
 static char gs[10] = "st";
@@ -195,9 +204,16 @@ int main(void) {
   /* Writes through the escaped pointer, by gcc's code: a copied byte and
      a zero-filled one (6.5.2.2p10). */
   if (b[0] != 'h' || b[1] != 'i') return 40;
+  struct S4 so = { .a = "ab", .a[2] = 'x' };
+  if (so.a[0] != 'a' || so.a[1] != 'b' || so.a[2] != 'x' || so.a[3] != 0) return 41;
+  if (gso.a[0] != 'a' || gso.a[1] != 'b' || gso.a[2] != 'x' || gso.a[3] != 0) return 41;
+  if (gsz != 10 || sizeof gsa != 3 || gsa[0] != 'a' || gsa[1] != 'b' || gsa[2] != 0) return 42;
+  struct WM wm = { 7, u"\x1234" };
+  if (wm.n != 7 || wm.w[0] != 0x1234 || wm.w[1] != 0 || wm.w[2] != 0 || wm.w[3] != 0) return 43;
   ext_poke(b);
   if (b[0] != 'Q' || b[1] != 'i' || b[7] != 'R') return 38;
   puts_n(r.name);
+  dc(so.a, 4); dc(gso.a, 4); dc(gsa, 3); ds(wm.w, 4);
   dc(a, 3); dc(b, 8); dc(c, 3); dc(d, 23); dc(lc, 220); dc(buf, 300); du(hi, 4); dc(mid, 6);
   hex((unsigned char)sc[0]); hex((unsigned char)sc[1]); putchar('\n');
   di(w, 4); ds(u16, 3); ds(sp, 2); dw(u32, 2); du(u8s, 5);
