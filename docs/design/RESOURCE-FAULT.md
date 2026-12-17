@@ -65,10 +65,8 @@ When the placement fails, the outcome depends on the site:
     smaller size: `__builtin_alloca(ULONG_MAX + 1UL)` receives 0 by
     unsigned arithmetic (C17 6.2.5p9), and the model requests a one-byte
     block, which still needs a placement;
-  * `callUB`, for a call with no `CallStep` once its guards hold
-    (`FltCallOut` and `VaCallOut` false, `CallUBGuard`, settled
-    operands, no open read-modify-write, `rmwOpen = false`), among
-    them a call whose type is incompatible with its definition (C17
+  * `callUB`, for a call with no `CallStep` once its guards hold (see
+    `Step.callUB`), among them a call whose type is incompatible with its definition (C17
     6.5.2.2p9) and a false precondition in an external call's contract.
 
   `callInUB` needs `ContractOK`, a covered target (`CallInTarget`,
@@ -452,6 +450,8 @@ exhaustion is follow-up #375 (linked to #313).
 
 Each reveal site was checked for an undefined fallback:
 
+* **Startup.** A typed static initialiser whose pointer-to-integer
+  conversion needs a reveal has `StaticExprUB` through `StartupOK`.
 * **Sites that already have one.** Conversions have `exprUB` (no `Red`
   step at all) and `RedUB.placed`, which reaches `.wrong` through
   `exprUBSome`: a cast to `int` can have a `Red` result at a low address
@@ -533,9 +533,8 @@ Each reveal site was checked for an undefined fallback:
     C17 6.2.6.1p4, 7.24.2.1) must expose that fragment's block, then
     share the closure
     (`ReadOK`). The call's sharing closure follows only whole pointers,
-    so the block may be unrevealed. If no reveal is left, neither
-    `EnvOps` nor `readBad` applies, so no rule took that response;
-    `envPlaceUB` gives it a transition. `Mem.EnvPlaceFail` describes
+    so the block may be unrevealed. For when such a response is
+    undefined, see `EnvPlaceFail.readExpose` and `Step.envPlaceUB`. `Mem.EnvPlaceFail` describes
     operations permitted up to such a read, which fails in one of two
     ways:
     * `readExpose`: `Mem.FragsInBlock` and `Mem.ByteMayRead` of the byte
@@ -637,6 +636,9 @@ not refute it). Its conclusion keeps the `envBad` release.
   reached. The step is undefined (the #309 rules when no choice
   succeeds; the legacy per-placement rules as before, see *One
   quantifier*, #375):
+  * a private static's typed initialiser that converts a pointer to an
+    integer and finds no address: `StartupOK` fails (`StaticExprUB`), so
+    the open start is `.wrong` and the closed start takes `CStep.bootUB`;
   * a conversion (`exprUB`, and `RedUB.placed` through `exprUBSome`), an external call
     and a return, under their guards (see `Step.callUB`, `Step.retOutUB`,
     `Step.retOutShareUB`);
@@ -882,7 +884,9 @@ Option (iii), as a conservative extension:
   * a counterfactual reveal with no bound, defined explicitly;
   * fault transitions at the consuming steps (conversion, call, return,
     and every other site of the R1b inventory (section 2.3, *What stays
-    undefined*), explicit initialisers and zero steps included), keeping the events already made and the
+    undefined*), explicit initialisers and zero steps included), and a
+    decision for the startup case, which `StartupOK` classifies before
+    any step (#313 must say whether it covers it), keeping the events already made and the
     other, non-resource failures. A failed attempt emits no event of its
     own: `initZeroVolUB` no `.vol`, `retOutShareUB` no `.retOut`, while
     a volatile read-modify-write may have emitted its read. The fault
