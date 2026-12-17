@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Lower.InvStep
 # Full-expression steps: conditions
 
 The steps of the target from a full expression whose operand code has
-run, toward `StepParts.ready` and `StepParts.dec`:
+run, toward `StepPartsAt.ready` and `StepPartsAt.dec`:
 
 * `ready_step`: a condition whose truth value is ready (`FullM`'s third
   case). For `if`, the lowered `ite` is C's `iteV`. For `while`, the

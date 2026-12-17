@@ -78,6 +78,10 @@ def Linked.enumRel (L : Linked) (u₁ u₂ : Nat) : EnumCmp where
   left := L.enumInt u₁
   right := L.enumInt u₂
 
+/-- The program of unit `u` (an empty one for a unit that does not
+exist). -/
+def Linked.prog (L : Linked) (u : Nat) : Program := (L.units[u]?).getD default
+
 /-- A symbol of the linked program: one with external linkage is global
 (`unit = none`); one with internal or no linkage belongs to its unit (C11
 6.2.2: the same identifier with internal linkage in two units denotes two

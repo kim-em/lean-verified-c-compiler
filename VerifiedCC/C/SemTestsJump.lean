@@ -265,6 +265,7 @@ theorem sw2_select : selectCase 2 sw2 = some ([.block ["y"], .seq [.null]], .cas
 
 /-- A value is its own only evaluable subexpression. -/
 theorem plug_val {v fp r r' e'} (h : Plug (.val v fp) r r' e') : r = .val v fp := by cases h; rfl
+theorem plugRet_val {v fp r r' e'} (h : PlugRet (.val v fp) r r' e') : r = .val v fp := by cases h; rfl
 
 /-- `switch (2)` on that body (`Step.switchV`) enters `y`'s block
 without running its initialiser: `y` is a new object (block `m.next`),
@@ -306,6 +307,7 @@ theorem switch_enters_scope (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Lis
   case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
+  case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
   case atomic => cases ‹PlugRet _ _ _ _›; cases ‹AtomicStep _ _ _ _ _ _›
 
 /-- The memory after `y`'s allocation in `switch_enters_scope`. -/
@@ -351,7 +353,7 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
     | volBitField ha => simp [bfAccessed] at ha
     | volVa ha => cases ha
     | volAgg ha _ _ hc => cases ha <;> cases hc
-  case exprConflictUB => cases plug_val ‹Plug _ _ _ _›
+  case exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases plug_val hp
   case callUB => cases plug_val ‹Plug _ _ _ _›
   case volUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹VolRedex _ _› id
   case stmtExprS => cases plug_val ‹Plug _ _ _ _›
@@ -366,6 +368,8 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
   case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
+  case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
+  case allocaUB => cases plug_val ‹Plug _ _ _ _›
   case atomic => cases ‹PlugRet _ _ _ _›; cases ‹AtomicStep _ _ _ _ _ _›
 
 /-! ### `switch` from its statement -/

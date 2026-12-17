@@ -29,8 +29,8 @@ The steps of `Lc` at a call instruction, once C has its operands ready
 * `call_reach`, the `call` of `StmtFacts`: an
   internal call of `Lc` is C's, into the definition whose lowering it
   runs; the activations, the callee's body and the suspended caller match
-  (`actR_entry`, `FrameR.internal`). An external call of `Lc` is C's,
-  with the same event; the pending call is related (`FrameR.pending`,
+  (`actR_entry`, `FrameRAt.internal`). An external call of `Lc` is C's,
+  with the same event; the pending call is related (`FrameRAt.pending`,
   `retTyR_of_sig`). An undefined call of `Lc` is C's (`lc_of_c`).
 
 `stmtFacts_of` builds `StmtFacts` from its `stmt` field, with

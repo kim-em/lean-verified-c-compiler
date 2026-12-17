@@ -179,13 +179,13 @@ theorem noConflict_load_pend (st : PendStore) (fp : Footprint) :
       ¬ ExprConflict (.pend st (loadB fp)) ∧ ¬ ExprConflict (.pend st (.val (.int 0) (fp ++ [rB]))) := by
   refine ⟨?_, ?_, ?_⟩ <;> rintro ⟨_, _, _, _, _, hp, i, j, _, _, hij, hi, hj, -⟩
   · cases hp with
-    | here => rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp_all
+    | here => rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp_all [unseqKids]
     | @kid _ _ _ i' _ _ _ _ hk hp =>
       rcases i' with _ | i' <;> simp at hk
       subst hk; cases hp with | pend hp => cases hp
   · cases hp with
     | pend hp => cases hp with
-      | here => rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp_all
+      | here => rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp_all [unseqKids]
       | @kid _ _ _ i' _ _ _ _ hk hp =>
         rcases i' with _ | i' <;> simp at hk
         subst hk; cases hp
@@ -246,7 +246,7 @@ theorem order_postfix_member_conflict_ub (E : EnvSpec) (log : List Event) (v₁ 
     (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
     Step SemTests.L2 E log (.expr (.op SemTests.plusNode intTy [.val v₁ (incA [rI, wI, rB] 0), .val v₂ (readA 0)])
       c k a stk m) none .wrong :=
-  .exprConflictUB (r' := .hole []) .here ⟨0, 1, _, _, by decide, rfl, rfl, by
+  .exprConflictUB ⟨_, _, _, .hole [], _, .here, 0, 1, _, _, by decide, rfl, rfl, by
     simp only [RExpr.touched]; unfold incA readA Conflict Touch.Same rI wI rB; decide⟩
 
 /-- `g.i = 1` with its operands evaluated. -/
@@ -809,14 +809,14 @@ theorem plus_call_no_conflict (k₀ : RExpr) (hk₀ : ∀ n ty kids r' e', ¬ Pl
   rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, hij, hi, hj, hc⟩
   cases hp with
   | here =>
-    rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj <;> subst hi hj <;>
+    rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp [unseqKids, vmStride, callNodeI] at hi hj <;> subst hi hj <;>
       first | exact hij rfl | (obtain ⟨x, hx, y, hy, -⟩ := hc; simp [RExpr.touched, touchedList, callE] at hx hy)
   | @kid _ _ _ i' _ _ _ _ hk hp' =>
     rcases i' with _ | _ | i' <;> simp at hk <;> subst hk
     · exact hk₀ _ _ _ _ _ hp'
     · cases hp' with
       | here =>
-        rcases i with _ | _ | _ | i <;> rcases j with _ | _ | _ | j <;> simp at hi hj <;> subst hi hj <;>
+        rcases i with _ | _ | _ | i <;> rcases j with _ | _ | _ | j <;> simp [unseqKids, vmStride, callNodeI] at hi hj <;> subst hi hj <;>
           first | exact hij rfl | (obtain ⟨x, hx, y, hy, -⟩ := hc; simp [RExpr.touched] at hx hy)
       | @kid _ _ _ i'' _ _ _ _ hk' hp'' =>
         rcases i'' with _ | _ | _ | i'' <;> simp at hk' <;> subst hk' <;> cases hp''

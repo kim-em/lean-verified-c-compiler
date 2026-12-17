@@ -544,6 +544,7 @@ theorem str_static_arith_ub (m : Mem) (hm : InitMem LB m) : InitAddrsOK LB m ∧
       .kid (i := 0) rfl .here, .inl ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩⟩
     rintro ⟨r', m', hr⟩
     cases hr with
+    | vmStride hk => simp [vmStride] at hk
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | ptrAdd _ hp =>
       cases hp with

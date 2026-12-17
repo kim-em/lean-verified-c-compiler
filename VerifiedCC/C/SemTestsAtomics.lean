@@ -1409,7 +1409,16 @@ theorem atomic_vol_not_silent (E : EnvSpec) (log : List Event) (k : Cont) (e' : 
     ¬ Step SemTestsVolatile.L E log (.expr (vaload .seqCst) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven))
       none (.expr e' .discard k actA [] m') := by
   intro h
+  -- `Step.alloca` changes the continuation, which `cases` cannot unify
+  -- with the target's `k` without a fresh name for it.
+  obtain ⟨k', hk', h⟩ : ∃ k', k' = k ∧ Step SemTestsVolatile.L E log (.expr (vaload .seqCst) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven))
+      none (.expr e' .discard k' actA [] m') := ⟨k, rfl, h⟩
   cases h with
+  | alloca _ _ _ hp _ =>
+    cases hp with
+    | kid hk hp' =>
+      rcases List.mem_iff_getElem?.2 ⟨_, hk⟩ with _ | ⟨_, hm⟩
+      all_goals first | (cases hm; done) | (cases hp'; done)
   | atomic _ hp hnv ha =>
     cases hp with
     | here => exact hnv rfl
@@ -1437,7 +1446,16 @@ theorem atomic_vol_store_not_silent (E : EnvSpec) (log : List Event) (k : Cont) 
     ¬ Step SemTestsVolatile.L E log (.expr vastore .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven))
       none (.expr e' .discard k actA [] m') := by
   intro h
+  -- `Step.alloca` changes the continuation, which `cases` cannot unify
+  -- with the target's `k` without a fresh name for it.
+  obtain ⟨k', hk', h⟩ : ∃ k', k' = k ∧ Step SemTestsVolatile.L E log (.expr vastore .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven))
+      none (.expr e' .discard k' actA [] m') := ⟨k, rfl, h⟩
   cases h with
+  | alloca _ _ _ hp _ =>
+    cases hp with
+    | kid hk hp' =>
+      rcases List.mem_iff_getElem?.2 ⟨_, hk⟩ with _ | ⟨_, _ | ⟨_, hm⟩⟩
+      all_goals first | (cases hm; done) | (cases hp'; done)
   | atomic _ hp hnv ha =>
     cases hp with
     | here => exact hnv rfl
@@ -1544,10 +1562,29 @@ theorem atomic_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (st : Pen
     ¬ Step L2 E log (.expr (.op plusNode intTy [.pend st (.val v fp), loadR .seqCst]) .discard k actA [] (aMem 5 0))
       none (.expr (.op plusNode intTy [.pend st (.val v fp), .val w fp']) .discard k actA [] m') := by
   intro h
+  obtain ⟨k', e'', hk', he'', h⟩ : ∃ k' e'', k' = k ∧ e'' = .op plusNode intTy [.pend st (.val v fp), .val w fp'] ∧
+      Step L2 E log
+      (.expr (.op plusNode intTy [.pend st (.val v fp), loadR .seqCst]) .discard k actA [] (aMem 5 0))
+      none (.expr e'' .discard k' actA [] m') := ⟨k, _, rfl, rfl, h⟩
   cases h with
+  | alloca _ _ _ hp _ =>
+    cases hp with
+    | kid hk hp' =>
+      rcases List.mem_iff_getElem?.2 ⟨_, hk⟩ with _ | ⟨_, hm⟩
+      all_goals first
+        | (cases hm; done) | (simp [loadR] at hm; done) | (cases hp'; done)
+        | (cases hp' with | pend hq => (cases hq; done))
+        | (have hm' : _ ∈ [loadR .seqCst] := hm
+           simp only [List.mem_singleton, loadR] at hm'
+           cases hm'
+           cases hp' with
+           | kid hk2 hp2 =>
+             rcases List.mem_iff_getElem?.2 ⟨_, hk2⟩ with h2
+             simp at h2; subst h2; cases hp2)
   | atomic _ _ _ _ hr => simp [RExpr.rmwOpen, rmwOpenList, hst] at hr
   | call _ hc => cases hc
   | exprStep _ hp hr =>
+    subst he''
     unfold PlugRed at hp
     split at hp
     all_goals
@@ -1604,13 +1641,13 @@ theorem atomic_straddle (E : EnvSpec) (log : List Event) (k : Cont) (st : PendSt
   rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, hij, hi, hj, hc⟩
   cases hp with
   | here =>
-    rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj <;> subst hi hj <;>
+    rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj <;> subst hi hj <;>
       first | exact hij rfl | (obtain ⟨x, hx, y, hy, -⟩ := hc; simp [RExpr.touched, touchedList, loadR] at hx hy)
   | @kid _ _ _ i' _ _ _ _ hk hp' =>
     rcases i' with _ | _ | i' <;> simp at hk <;> subst hk
     · cases hp' with | pend hp'' => cases hp''
     · cases hp' with
-      | here => rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij
+      | here => rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij
       | @kid _ _ _ i'' _ _ _ _ hk' hp'' =>
         rcases i'' with _ | _ | i'' <;> simp at hk' <;> subst hk' <;> cases hp''
 
@@ -1665,12 +1702,12 @@ theorem pend_pair_other {L : Linked} {E : EnvSpec} {log : List Event} {k : Cont}
     (halive : ∀ m₁, Mem.RevealMore m m₁ → ∃ blk, m₁.blocks st.blk = some blk ∧ blk.alive = true)
     (hns : ¬ RedInSlice L.target (.op n ty kids))
     (hvol : ¬ VolRedex L.target (.op n ty kids)) (hagg : ¬ AggNodeIn L.target (L.comps a.unit) n ty kids)
-    (hub : ∀ m, ¬ RedUB ⟨L, a⟩ (.op n ty kids) m) (hkc : ¬ KidsConflict kids) :
+    (hub : ∀ m, ¬ RedUB ⟨L, a⟩ (.op n ty kids) m) (hkc : ¬ KidsConflict (unseqKids n kids)) :
     let e₀ := RExpr.op plusNode intTy [.pend st (.val v []), .op n ty kids]
     e₀.rmwOpen = true ∧
     (∀ {r r' e'}, Plug e₀ r r' e' → RedInSlice L.target r → (¬ ∃ r'' m', Red ⟨L, a⟩ r m r'' m') → False) ∧
     (∀ {r r' e'}, Plug e₀ r r' e' → RedUB ⟨L, a⟩ r m → False) ∧
-    (∀ {n' ty' kids' r' e'}, Plug e₀ (.op n' ty' kids') r' e' → KidsConflict kids' → False) ∧
+    (∀ {n' ty' kids' r' e'}, Plug e₀ (.op n' ty' kids') r' e' → KidsConflict (unseqKids n' kids') → False) ∧
     (∀ {n' ty' kids' r' e'}, Plug e₀ (.op n' ty' kids') r' e' → (∀ k ∈ kids', k.done.isSome) →
       AggNodeIn L.target (L.comps a.unit) n' ty' kids' → False) ∧
     (∀ {xs body w ty cat loc e'}, Plug e₀ (.src (.mk (.stmtExpr xs body w) ty cat loc)) (.hole []) e' → False) ∧
@@ -1709,7 +1746,7 @@ theorem pend_pair_other {L : Linked} {E : EnvSpec} {log : List Event} {k : Cont}
   · intro n' ty' kids' r' e' hp hc
     rcases plug_pend_pair hk hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
     · obtain ⟨i, j, ki, kj, hij, hi, hj, hc⟩ := hc
-      rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;>
+      rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc
     · exact hkc hc
   · intro n' ty' kids' r' e' hp hd hag
@@ -1747,10 +1784,18 @@ theorem atomic_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : V
   obtain ⟨hrw, h1, h2, h3, h4, h5, h6⟩ := pend_pair_other h rfl (by simp) aMem_alive
     (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
     (fun _ h => by cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
-    (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp at hi hj hij)
+    (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij)
   cases h
   case call | callUB | atomicUB | atomicVolUB | atomicUBSome =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
+  case exprConflictUB hc =>
+    obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
+    exact h3 hp hc
+  all_goals try (case alloca hp _ =>
+    obtain ⟨_, hp⟩ := plugRet_plug hp
+    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
+  all_goals try (case allocaUB hp _ _ =>
+    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
   all_goals first
     | exact h1 ‹_› ‹_› ‹_›
     | exact h2 ‹_› ‹_›
@@ -1775,11 +1820,19 @@ theorem call_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val
     (fun _ h => by
       cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, callNodeI, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, hc⟩ => by
-      rcases i with _ | _ | _ | i <;> rcases j with _ | _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;>
+      rcases i with _ | _ | _ | i <;> rcases j with _ | _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc)
   cases h
   case call | callUB | atomicUB | atomicVolUB | atomicUBSome =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
+  case exprConflictUB hc =>
+    obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
+    exact h3 hp hc
+  all_goals try (case alloca hp _ =>
+    obtain ⟨_, hp⟩ := plugRet_plug hp
+    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
+  all_goals try (case allocaUB hp _ _ =>
+    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
   all_goals first
     | exact h1 ‹_› ‹_› ‹_›
     | exact h2 ‹_› ‹_›
@@ -1800,10 +1853,18 @@ theorem atomic_vol_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v
     (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
     (fun _ h => by
       cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
-    (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp at hi hj hij)
+    (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij)
   cases h
   case call | callUB | atomicUB | atomicVolUB | atomicUBSome =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
+  case exprConflictUB hc =>
+    obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
+    exact h3 hp hc
+  all_goals try (case alloca hp _ =>
+    obtain ⟨_, hp⟩ := plugRet_plug hp
+    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
+  all_goals try (case allocaUB hp _ _ =>
+    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
   all_goals first
     | exact h1 ‹_› ‹_› ‹_›
     | exact h2 ‹_› ‹_›
@@ -1825,11 +1886,19 @@ theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (
     (fun _ h => by
       cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, hc⟩ => by
-      rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;>
+      rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc)
   cases h
   case call | callUB | atomicUB | atomicVolUB | atomicUBSome =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
+  case exprConflictUB hc =>
+    obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
+    exact h3 hp hc
+  all_goals try (case alloca hp _ =>
+    obtain ⟨_, hp⟩ := plugRet_plug hp
+    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
+  all_goals try (case allocaUB hp _ _ =>
+    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
   all_goals first
     | exact h1 ‹_› ‹_› ‹_›
     | exact h2 ‹_› ‹_›
@@ -1894,11 +1963,13 @@ theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v 
         | simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
     · cases hu <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
     · cases hu <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
-  case exprConflictUB =>
-    have hp := ‹Plug _ _ _ _›; have hc := ‹KidsConflict _›
+  case allocaUB hp _ _ =>
+    rcases hpos hp with h | h | h | h <;> cases h
+  case exprConflictUB hc =>
+    obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
     rcases hpos hp with h | h | h | h <;> cases h
     obtain ⟨i, j, ki, kj, hij, hi, hj, hc⟩ := hc
-    rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;>
+    rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij <;> subst hi hj <;>
       simp [RExpr.touched, Conflict] at hc
   case exprAggUB =>
     have hp := ‹Plug _ _ _ _›; have hd := ‹∀ k ∈ _, RExpr.done k |>.isSome›

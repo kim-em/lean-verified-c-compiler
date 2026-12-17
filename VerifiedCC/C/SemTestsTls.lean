@@ -812,6 +812,7 @@ theorem lvs_plug {e r r' e₁ : RExpr} (h : LVS e) (hp : Plug e r r' e₁) :
       cases hr with
       | globalVar => exact .opLoc _ _
       | unfold hk => cases hk
+      | vmUnfold hk => cases hk
     · simp at hi
   case opLoc.kid i k k' hi hk =>
     rcases i with _ | i
@@ -974,6 +975,7 @@ theorem tls_var_only_main_instance (a : Act) (ha : a.unit = 0) (m m' : Mem) (r :
     rw [ha] at hr
     exact ⟨_, by rw [Linked.resolveIn_main]; exact hr, rfl, rfl⟩
   | unfold hk => cases hk
+  | vmUnfold hk => cases hk
 
 /-- **Another thread's instances are other blocks**: for a thread whose
 instance of `x` is block 7, `x` designates block 7, and the non-thread-local
