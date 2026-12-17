@@ -29,6 +29,9 @@ shipped before it.
 * **Protocol workloads** (docs/BENCHMARKS.md), on the pinned instance
   under the protocol, as each workload enters the intake. None does yet.
 
+Once the levels' pipelines diverge, a pass's `lean-cc` rows use its
+enabling level, so labelled (`docs/design/OPT.md`, section 4.1).
+
 Every figure names its commit, host and whether it is protocol-grade.
 Nothing below is protocol-grade yet.
 
@@ -63,12 +66,12 @@ start-up, then frontend, `compileUnit` and assembler at 2.0–2.7× `gcc -O1
 | M1 | The pass framework, and constant folding of constant subexpressions | `Cfg` pass | 1 | planned | about 1 % of instructions; 6 % of `collatz`'s instructions. Estimate: dropping the sign extension of a just-loaded constant (`movq $c; cltq`). Its value is the framework | — | none (no memory access is touched) |
 | B1 | Assignments of identity conversions and same-width copies selected as 64-bit copies | optional rule | 2a | planned | 12 % less time. Estimate: with direct branches, dropping the identity conversions whose operand and result share a register took the geometric mean from 6.17× to 5.40× (8–25 % fewer instructions) | — | none |
 | B2 | Direct branches (`jmp`/`jcc` with forced 32-bit displacements) | emission, object model (`TRUSTED`), asm library | 4 | planned | 28 % less time. Estimate: rewriting the emitted `lea; jmp *%r11` and `cmov`-selected jumps took the geometric mean from 8.79× to 6.31×. The estimate used bare label branches, which GNU `as` may relax; with B2's forced near forms, the transfer itself shrinks from 21 to 11 bytes for a conditional branch and from 10 to 5 for a jump (the operand loads, `cmp` and edge moves are outside these figures). Dropping jumps to the next block: no measurable change (6.36×), so not planned | — | none |
-| B3 | Compare-and-branch: a comparison substituted into its branch and selected as `cmp; jcc` once B2 has landed | `Cfg` pass (the substitution, its own link) and a selection case (terminator lowering) | 2b | planned | 9 % less time, after B2 (before B2 it branches through the present `cmov` sequence). Estimate: with direct branches, replacing `setcc`, the copies and the compare with zero by one `jcc` took the geometric mean from 6.31× to 5.75× (6–24 % fewer instructions) | — | none (pure temporaries only) |
+| B3 | Compare-and-branch: a comparison substituted into its branch and emitted as `cmp; jcc` once B2 has landed | `Cfg` pass (the substitution, its own link) and a selection case (terminator lowering) | 2b | planned | 9 % less time, after B2 (before B2 it branches through the present `cmov` sequence). Estimate: with direct branches, replacing `setcc`, the copies and the compare with zero by one `jcc` took the geometric mean from 6.31× to 5.75× (6–24 % fewer instructions) | — | none (pure temporaries only) |
 | M2 | SSA of the non-floating temporaries and the SSA value lemma | proofs | 3 | planned | none by itself; enables M5–M7 | — | none |
 | M3 | Slot promotion of scalar locals whose address does not escape | `Cfg` pass | 5 | planned | the largest middle-end item. Estimate, a proxy that also keeps dead and repeated accesses: `gcc -O1` with every local `volatile` takes 1.59× as long as `gcc -O1` on the same programs (worst `isort`, 3.26×) | — | open: enabled with threads only given a proof that write-backs cover every point another thread or its contracts can observe the block |
 | M4a | Forward substitution of single-use temporaries | `Cfg` pass | 6 | planned | medium after M3: larger trees for the tiler | — | none (pure temporaries only) |
 | M4b | Dead code elimination | `Cfg` pass | 6 | planned | small to medium after M3: fewer instructions | — | none (pure temporaries only) |
-| M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | `Cfg` pass | 7 | planned | small before M3; medium after M3 (M9 is a later interaction, remeasured in its PR) | — | none (it removes unreachable blocks and folds reachable branches to the arm that runs; its effects obligation is the refinement and section 6's rules) |
+| M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | `Cfg` pass | 7 | planned | small before M3; medium after M3 (M9 is a later interaction, remeasured in its PR) | — | none (it removes unreachable blocks and folds reachable branches to the arm that runs; its effects obligation is the refinement and `docs/design/OPT.md` section 6) |
 | B4a | Multiplication by powers of two | optional rules | 8 | planned | small | — | none |
 | B4b | 32-bit division and remainder by constants | optional rules | 8 | planned | large on division-heavy code (`collatz`, digit printing), none elsewhere | — | none |
 | B4c | 64-bit division and remainder by constants | `Mx` operation, optional rules | 8 | planned | as B4b, for 64-bit code | — | none |

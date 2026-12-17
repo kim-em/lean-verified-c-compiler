@@ -89,15 +89,15 @@ with its own kind of proof:
    emission**: no new link. An optional rule carries the whole
    `Rules.Rule` contract (`RuleSound`, flat `Cfg` against straight-line
    `Mx`, with its scratch, reference and non-empty-code obligations) and
-   is covered by `Select.correct` over rules (SSA.md, section
+   is covered by `Select.correct_with` over rules (SSA.md, section
    6). A new case of selection's terminator lowering is proved inside
    `Select.correct`. A change to an emitted sequence is proved inside
    `Emit.correct` (SSA.md, section 5.6). Identity conversions, the
    selection case of compare-and-branch (B3's substitution of the
    comparison into its branch is a `Cfg` pass, with its own link), strength reduction, addressing modes and direct
    branches live here.
-4. **A change to an existing back-end stage**: no new link; proved
-   inside that stage's link (`Alloc.correct`, …). B6, and B7's tail calls
+4. **A change to allocation, destruction or across stages**: no new
+   link; proved inside the stages' links (`Alloc.correct`, …). B6, and B7's tail calls
    (selection, `Mx` calls, allocation, emission; not an `Mx` pass).
 
 Below the bridge there are no indeterminate values (`Cfg.flatLTS`
@@ -142,11 +142,10 @@ but a rewrite that is exact only below it is simplest to prove there.
   elaborated input is the same for accepted invocations that differ only
   in level and the level changes only
   compilation after elaboration. Defining `__OPTIMIZE__` could change
-  what glibc's headers expose, through two separate gates: its
-  `extern inline` definitions, only if `__NO_INLINE__` and
-  `__OPTIMIZE_SIZE__` were also undefined, and its fortified wrappers,
-  under a positive `_FORTIFY_SOURCE`. That would be its own change with real-header
-  fixtures, and none is planned here.
+  what glibc's headers expose (header-specific macros, and through
+  further gates `extern inline` definitions and fortified wrappers);
+  that would be its own change with real-header fixtures, and none is
+  planned here.
 * **F3. `-O0` means no `Cfg` pass, no `Mx` pass and baseline rules
   only.** The optional selection rules (`Rules.opt`, SSA.md's PR 6c,
   #292, and the rules here) are optional optimisations, so at `O0` the
@@ -343,8 +342,9 @@ symbol no object of the link uses, so a pass that deleted the link's last
 call to a shared-library function (SCCP removing `if (0) putchar(65)`) could
 turn an accepted link into a `foreignMissing` failure. So every pass
 keeps at least one reference to every foreign symbol its input refers to
-(`imports`, over `Opt.Foreign g`, the foreign symbols the bodies
-reference). It is checked on the whole candidate output, not removal by
+(`imports`, over `Opt.Foreign g`: every symbol the bodies reference
+that the unit does not define, a per-unit, conservative superset of
+what `CUnit.foreignOf` selects at link time), one witness per symbol. It is checked on the whole candidate output, not removal by
 removal (two deletions that are each harmless can together erase the
 last use), and since `run` decides function by function, the decisions
 must compose: `prep g` computes once from the input unit `g` a witness
@@ -614,9 +614,9 @@ discharges it for each pass that sets it, on each unit whose level runs
 that pass, from preservation facts of the passes that unit ran before it.
 From M2 on, every pass also keeps `SsaInt` of its output; the floats
 slice establishes `FloatSsa` and from then every pass keeps full SSA,
-as PLAN.md's SSA middle end asks (selection's and allocation's theorems
-assume only `Cfg.Ok` and `ShapeExtra`, so this is about the code, not
-their correctness); an `Mx` pass before allocation keeps single
+as PLAN.md's SSA middle end asks (neither selection's nor allocation's
+theorem assumes `Cfg` SSA, so this is about the code, not their
+correctness); an `Mx` pass before allocation keeps single
 definitions likewise; M2's PR states those facts and their exact
 hypotheses.
 
@@ -643,8 +643,8 @@ The same contract on `Mx`: `Mx.Ok` and `NamesOk'` at the unit's own
 pass), the body-dependent emission checks kept (return widths, call
 checks, as `refs` does for a `Cfg` pass) and a reference to every
 foreign symbol (as `imports` does), a `BSim` on `Mx.lts` for any choice of units, and the unit's
-headers kept: the target, the globals with their initialisers (and the
-symbol order derived from them), the declarations, and for each function its name, parameter widths,
+headers kept: the target, the globals with their initialisers (the symbol
+order derives from globals, declarations and functions), the declarations, and for each function its name, parameter widths,
 signature and slot layout (what `IfaceMx`, the data image and emission
 read; `Mx.init` is given the same flat memory on both sides, so a
 changed initialiser would escape the simulation). Its link goes between `Select.correct` and
@@ -677,8 +677,7 @@ are counted with direct branches already substituted (below), so they
 show the instructions that remain.
 
 Even with direct branches, `lean-cc` executes 5 to 20 times the
-instructions of `gcc -O1`, at a high
-rate of instructions per cycle. In its static code, 42 % of
+instructions of `gcc -O1`. In its static code, 42 % of
 instructions are register-to-register moves, 8 % compute a slot's
 address with `lea`, 7 % are 32-bit zero-extensions (`movl %eax, %eax`),
 7 % load a constant into a register, and every jump is `lea r11; jmp
@@ -873,9 +872,10 @@ states and proves it, or answers it; none changes the framework.
 
 ### 4.1 What can be measured now
 
-Every `-O1` in sections 4 and 5 means a pass's enabling level once the
-levels' pipelines diverge (section 4.2); the protocol verdict stays at
-`-O1`.
+In sections 4 and 5 and in `docs/OPTIMISATIONS.md`, a local `lean-cc
+-O1` measurement of a pass means its enabling level once the levels'
+pipelines diverge (section 4.2), so labelled; `gcc -O1`, the
+`sqlite3.c` budget and the protocol stay as stated.
 
 `lean-cc` compiles none of the thirteen protocol workloads today. The
 software tracker lists their blockers: string literals, `void *`
@@ -953,8 +953,8 @@ those workloads (section 3.3).
 
 **The code-size target is checked separately.** Milestone 8 runs until
 the performance, code-size and compile-time targets are met (PLAN.md,
-milestone 8), but `compare.py --targets` only reports the code-size
-ratio, without failing on it, because PLAN.md's *Testing* item 9 calls it
+milestone 8), but `compare.py --targets` prints the code-size check's
+`FAIL` without failing its exit status, because PLAN.md's *Testing* item 9 calls it
 a soft target. The verdict's builds must also satisfy the zero-fallback
 rule (section 6); how their outcome reports are collected without
 changing the benchmark's recorded flags is deferred to the exit work's
@@ -1072,7 +1072,7 @@ removed to pay for it without a measurement.
   access across an atomic operation, a fence or a call. A pass with an
   open obligation is enabled with threads only once it is discharged. In
   milestone 8 the theorem is sequential, and M3, M8 and B7 ship enabled
-  under it. When milestone 10 admits threads, a pass whose obligation is
+  under it if they pass the enablement gate (section 7). When milestone 10 admits threads, a pass whose obligation is
   still open is disabled in every unit, since a unit cannot know whether
   it will be linked with code that starts threads. That is interim:
   milestone 10's exit needs every shipped optimisation proved under the
@@ -1086,8 +1086,9 @@ removed to pay for it without a measurement.
   `Cfg` instruction, with its event (COMPILER-ARCH.md, section 6), the
   passes keep it, and the checked correspondence of each access to its
   instruction and its PC after relocation (PLAN.md) follows the actual
-  selection, emission and relocation of every variant, since any change
-  to the code before an access moves its PC. No pass changes the volatile accesses
+  selection, emission and relocation of every variant, since a change to
+  the code before an access can move its PC. Each target execution's
+  volatile trace is that of a permitted source execution. No pass changes the volatile accesses
   an execution performs or their order (C17 5.1.2.3p6, 6.7.3), up to
   the refinement's escapes (`Beh.Improves`): after a prefix on which the
   input has undefined behaviour (a removed dead `1/x` with `x == 0`), or
@@ -1113,7 +1114,8 @@ removed to pay for it without a measurement.
 * **Reproducibility** (F8).
 * **Stack bound (milestone 9).** When milestone 9's stack-bound
   certificate exists, its bound is derived or rechecked against the
-  call graph and final frames of the configurations the link selects,
+  call graph, final frames and simultaneously live VLAs and `alloca`
+  objects of the configurations the link selects,
   not reused from an earlier pipeline.
 * **Cross-repository.** B2 needs the asm library to express and print a
   forced-near branch (section 3.3), requested upstream under PLAN.md's
@@ -1137,7 +1139,9 @@ measured benefit that turns out negative is recorded too. Each
 enablement names its deciding metric before it is measured (instructions
 on the micro suite, wall time once protocol workloads compile), subject
 to the compile-time caps of section 5 and the milestone targets; a pass
-that wins on its metric but breaks a cap is negative. A negative
+that wins on its metric but breaks a cap is negative. A timing within
+the host's run-to-run spread is inconclusive: it is repeated, on the
+pinned instance if need be, and does not decide on its own. A negative
 optimisation stays disabled until it pays for itself: a pass stays out
 of the pass list, an optional rule out of the level's rules, an optional
 stage mode (B3, B6, B7) off at every level, and a baseline sequence
@@ -1239,8 +1243,8 @@ enable its optimisation (section 7).
   would be a trusted change and is not proposed.
 * Profile-guided decisions: there is no profiling run in the build.
 * Optimisations needing whole-program knowledge across translation units
-  (link-time optimisation). The theorem is per unit and composes by
-  linking (COMPILER-ARCH.md D1). No interprocedural assumption crosses a
+  (link-time optimisation). Compilation is per unit and refinement is of
+  the linked units (COMPILER-ARCH.md D1). No interprocedural assumption crosses a
   unit.
 * Floating-point algebraic rewrites. The passes preserve the existing C
   floating-point profile (docs/C-SEMANTICS.md), and `-ffast-math` is
