@@ -60,6 +60,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import uuid
 
 try:
     import tomllib
@@ -214,15 +215,21 @@ def load(root):
         if not isinstance(manifest, dict):
             raise ValueError("not a JSON object")
         ver = manifest.get("version")
-        if not (isinstance(ver, str) and re.fullmatch(r"1\.([0-3])\.[0-9]+(-.*)?", ver)):
-            raise ValueError(f"version {ver!r} is not a 1.x manifest version this Lake (1.3) reads")
+        # Lake reads any 1.x.y, with an optional non-empty -suffix.
+        if not (isinstance(ver, str) and re.fullmatch(r"1\.[0-9]+\.[0-9]+(-.+)?", ver)):
+            raise ValueError(f"version {ver!r} is not a 1.x.y manifest version")
+        for k, t in (("fixedToolchain", bool), ("name", str), ("lakeDir", str)):
+            if k in manifest and manifest[k] is not None and not isinstance(manifest[k], t):
+                raise ValueError(f"{k} is not a {t.__name__}")
         pkgs = manifest["packages"]
         pkgs_dir = manifest.get("packagesDir")
         if not isinstance(pkgs, list) or not (pkgs_dir is None or isinstance(pkgs_dir, str)):
             raise ValueError("packages is not a list, or packagesDir is not a string")
-        for p in pkgs:
+        for i, p in enumerate(pkgs):
             if not isinstance(p, dict) or not isinstance(p.get("name"), str):
-                raise ValueError(f"a package has no string name: {p!r}")
+                # (The entry's index only: the record could hold a URL with
+                # credentials.)
+                raise ValueError(f"package entry {i} has no string name")
             if not isinstance(p.get("inherited"), bool):
                 raise ValueError(f"a package has no boolean inherited field, which Lake requires: {p.get('name')!r}")
             # The other fields Lake decodes, with the types it requires.
@@ -318,6 +325,12 @@ def compare_tree(name, d):
         problems.append(f"{name}: git ls-files failed in the checkout")
     elif index != entries:
         problems.append(f"{name}: the checkout's index differs from HEAD (staged or unmerged changes)")
+    else:
+        # Also what ls-files -s does not show, such as intent-to-add entries.
+        rc, _ = git(d, "diff-index", "--cached", "--quiet", "--ita-invisible-in-index", "--no-ext-diff",
+                    "--no-textconv", "HEAD", "--")
+        if rc != 0:
+            problems.append(f"{name}: the checkout's index differs from HEAD (git diff-index --cached)")
     return problems
 
 
@@ -346,7 +359,8 @@ def check_checkout(name, d, rev, url):
     # origin to it when it updates the checkout.
     # (Through a probe remote defined on the command line: given the URL
     # itself, `ls-remote --get-url` would also look it up as a remote name.)
-    rc, eff = git(d, "-c", f"remote.dep-pins-probe.url={url}", "ls-remote", "--get-url", "dep-pins-probe")
+    probe = "dep-pins-probe-" + uuid.uuid4().hex  # a remote name no configuration has
+    rc, eff = git(d, "-c", f"remote.{probe}.url={url}", "ls-remote", "--get-url", probe)
     if rc != 0 or eff != url:
         problems.append(f"{name}: git rewrites lake-manifest.json's URL {redact(url)} to {redact(eff)}")
     problems += compare_tree(name, d)
@@ -372,6 +386,17 @@ def check(root):
     pkgs, pkgs_dir, requires = load(root)
     problems = []
     by_name = {}
+    # In a git checkout, the lockfile must be the committed one: a build
+    # could otherwise have resolved a fresh manifest.
+    rc, top = git(root, "rev-parse", "--show-toplevel")
+    if rc == 0 and os.path.realpath(top) == os.path.realpath(root):
+        entries = tree_entries(root) or {}
+        ent = entries.get(b"lake-manifest.json")
+        rc, h = git(root, "hash-object", "--no-filters", "--", "lake-manifest.json")
+        if ent is None:
+            problems.append("lake-manifest.json is not committed: the pins must be the commit's")
+        elif rc != 0 or h != ent[1]:
+            problems.append("lake-manifest.json differs from the committed one: commit it, or restore it")
     if os.path.lexists(os.path.join(root, ".lake", "package-overrides.json")):
         problems.append(".lake/package-overrides.json exists: Lake builds the overriding directories, not the pinned checkouts")
     url_map = os.environ.get("LAKE_PKG_URL_MAP")
@@ -404,7 +429,7 @@ def check(root):
             continue
         # Lake takes a URL that names an existing path as a local source,
         # before git sees it.
-        if os.path.lexists(os.path.join(root, url)):
+        if os.path.exists(os.path.join(root, url)):  # Lake's pathExists follows links
             problems.append(f"{name}: lake-manifest.json's URL {url} also names a local path, which Lake would use")
             continue
         if p.get("subDir") is not None:
@@ -418,7 +443,8 @@ def check(root):
         cfg = p.get("configFile")
         cfg = "lakefile" if cfg is None else cfg  # Lake's default for a missing or null one
         ext = lean_ext(cfg) if isinstance(cfg, str) else None
-        if not isinstance(cfg, str) or cfg.endswith("/") or ext not in ("", ".lean", ".toml"):
+        if not isinstance(cfg, str) or cfg.endswith("/") or os.path.basename(cfg) in ("", ".", "..") \
+                or ext not in ("", ".lean", ".toml"):
             # Lake loads only NAME.lean or NAME.toml.
             sel = None
         elif ext:
@@ -450,7 +476,7 @@ def check(root):
     for req in requires or []:
         name = req.get("name")
         if not isinstance(name, str):
-            problems.append(f"lakefile.toml has a requirement with no name: {req!r}")
+            problems.append(f"lakefile.toml has a requirement with no string name (requirement {requires.index(req)})")
             continue
         p = by_name.get(require_name(name))
         if p is None:
@@ -753,10 +779,37 @@ def selftest_cases():
         g("config", f"remote.{gh}.url", "/var/tmp/elsewhere")
         expect("a remote named like the manifest URL is not taken for a rewrite", root, None)
         g("config", "--remove-section", f"remote.{gh}")
+        g("config", "remote.dep-pins-probe.url", "/var/tmp/elsewhere")
+        expect("an existing remote named dep-pins-probe does not disturb the probe", root, None)
+        g("config", "--remove-section", "remote.dep-pins-probe")
+        os.symlink("/no/such/target", os.path.join(root, "https:"))
+        expect("a dangling link at the URL's local spelling is not a local source", root, None)
+        os.remove(os.path.join(root, "https:"))
+        open(os.path.join(pkg, "E"), "w").close()
+        g("add", "E")
+        g("commit", "-qm", "empty file")
+        withe = git(pkg, "rev-parse", "HEAD")[1]
+        g("rm", "-q", "--cached", "E")
+        g("add", "-N", "E")
+        write(withe)
+        expect("an intent-to-add entry masking a staged deletion fails", root, "index differs from HEAD")
+        g("reset", "-q", "--hard", new)
+        if os.path.exists(os.path.join(pkg, "E")):
+            os.remove(os.path.join(pkg, "E"))
+        for c in ("", "sub/.", "sub/.."):
+            write(new, extra={"configFile": c})
+            expect(f"a configFile {c!r} with no file name fails", root, "is not a NAME.lean or NAME.toml")
         write(new, extra={"scope": 3})
         expect("a manifest with a numeric scope is reported", root, "unreadable: cannot read lake-manifest.json")
         write(new, extra={"manifestFile": 1})
         expect("a manifest with a numeric manifestFile is reported", root, "unreadable: cannot read lake-manifest.json")
+        write(new)
+        with open(os.path.join(root, "lake-manifest.json")) as fh:
+            m = json.load(fh)
+        m["version"] = "1.4.0"
+        with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
+            json.dump(m, fh)
+        expect("a manifest of a later minor version 1.4.0 is read", root, None)
         write(new)
         with open(os.path.join(root, "lakefile.toml"), "w") as fh:
             fh.write('name = "t"\n')
@@ -764,7 +817,7 @@ def selftest_cases():
         write(new, extra={"inherited": True})
         with open(os.path.join(root, "lakefile.toml"), "w") as fh:
             fh.write('name = "t"\n')
-        expect("an inherited manifest entry needs no requirement", root, None)
+        expect("an inherited manifest entry needs no requirement", root, None, toml=True)
         write(new, url="https://github.com/", lake_url="https://github.com/")
         expect("a GitHub URL with no repository fails", root, "not a public GitHub repository")
         os.makedirs(os.path.join(pkg, "cfgdir"))
@@ -978,12 +1031,25 @@ def selftest_cases():
         os.makedirs(os.path.join(root, ".lake", "packages", "Other"))
         subprocess.run(["git", "-C", root, "init", "-q"], check=True, capture_output=True, env=env)
         expect("a package directory that is not its own git checkout fails", root, "Other: the package directory is not a git checkout")
+        expect("in a git root, an uncommitted lake-manifest.json fails", root, "lake-manifest.json is not committed")
+        subprocess.run(["git", "-C", root, "add", "lake-manifest.json"], check=True, env=env)
+        subprocess.run(["git", "-C", root, "commit", "-qm", "m"], check=True, env=env)
+        got = check(root)
+        ok = not any("lake-manifest.json is not committed" in x or "differs from the committed" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a committed lake-manifest.json is accepted" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        with open(os.path.join(root, "lake-manifest.json"), "a") as fh:
+            fh.write(" ")
+        expect("in a git root, a lake-manifest.json differing from the commit fails", root, "differs from the committed one")
+        subprocess.run(["rm", "-rf", os.path.join(root, ".git")], check=True)
         write(new)
         expect("the pinned checkout still passes", root, None)
         with open(os.path.join(root, "lake-manifest.json"), "w") as f:
             f.write("{")
         expect("an unreadable manifest is reported", root, "unreadable: cannot read lake-manifest.json")
         for desc, m in [("no version", {"packages": []}), ("version 2.0.0", {"version": "2.0.0", "packages": []}),
+                        ("an empty version suffix", {"version": "1.3.0-", "packages": []}),
+                        ("a string fixedToolchain", {"version": "1.3.0", "packages": [], "fixedToolchain": "false"}),
                         ("a null package list", {"version": "1.3.0", "packages": None}), ("a non-string packagesDir", {"version": "1.3.0", "packages": [], "packagesDir": 3}),
                         ("a package with no name", {"version": "1.3.0", "packages": [{"rev": "x", "inherited": False}]}),
                         ("a package with no inherited field", {"version": "1.3.0", "packages": [{"name": "Dep", "rev": "x"}]})]:
