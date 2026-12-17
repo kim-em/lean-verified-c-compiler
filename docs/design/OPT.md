@@ -973,7 +973,12 @@ on constants (signed overflow, a division by zero) is left unfolded.
 Folding a branch and dropping blocks that no executable edge reaches
 (except a block holding the last reference to a foreign symbol, which is
 kept, section 2.1). A kept block whose successors are otherwise removed
-has its terminator replaced by `trap` (`Cfg.Term.trap`) directly, so no
+has its terminator replaced by `trap` (`Cfg.Term.trap`) directly, unless
+the reference is in that terminator (a `.sym g` edge argument of an
+unconditional jump, which M4a may have substituted there): then the edge
+and its target are kept as well, and it is the target's terminator that
+becomes `trap`. Either way the kept fragment still holds the reference
+after the rewriting, so no
 new edge is made and the slot discipline (which checks every edge,
 unreachable ones included) is unaffected. The kept blocks are
 unreachable, so this changes no execution, and every retained block's
@@ -1380,8 +1385,12 @@ removed to pay for it without a measurement.
   beyond its contract.
 * **Reproducibility** (F8).
 * **Cross-repository.** B2 needs the asm library to express and print a
-  forced-near branch (section 3.3). No other item needs a change in
-  another repository.
+  forced-near branch (section 3.3). The milestone-8 exit also depends on
+  `lean-c-frontend` accepting GNU labels as values (`goto *`, `&&label`),
+  which both Lua workloads need (section 4.2): a `cross-repo` request to
+  the frontend first, then a separate pin update here, then the slice,
+  producer first as PLAN.md asks. No other item needs a change in another
+  repository.
 
 ## 7. Recording
 
@@ -1463,7 +1472,9 @@ its pass to the pass list.
 ## 9. Questions for the coordinator
 
 1. **Milestone 8's exit criterion.** The targets cannot be evaluated
-   until milestone 9's VLA and atomics slices (section 4.2). Options:
+   until milestone 9's VLA and atomics slices, the frontend's labels as
+   values (with its pin update) and checked dynamic exports (section
+   4.2). Options:
    (a) milestone 8 stays open, its PRs landing alongside milestones 4 and
    9, and closes on the first protocol verdict that passes together with
    the code-size target met as well, with no change to PLAN.md; (b) a dated PLAN.md note giving milestone 8 an interim
