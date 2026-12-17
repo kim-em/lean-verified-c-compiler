@@ -7349,9 +7349,12 @@ checked for compatibility (*Type compatibility*).
   wholly indeterminate, so neither is undefined where C is not. The
   per-bit determinacy above would give both precisely.
 * **Stricter than GCC: qualification-only pointer conversions.**
-  `Conv.ptrToPtr` checks the referenced type's alignment for every
-  pointer-to-pointer conversion not from `void *`, including one that
-  only adds qualifiers (`int *` to `const int *`, 6.3.2.3p2; *Alignment*).
+  `Conv.ptrToPtr` checks the referenced type's alignment (`ptrAlign`)
+  for every pointer-to-pointer conversion not from `void *`, including
+  one that only adds qualifiers (`int *` to `const int *`, 6.3.2.3p2;
+  *Alignment*). `ptrAlign` is 1, no requirement, for a structure or
+  union (as for any type without an alignment there), so `struct S *`
+  to `const struct S *` is not checked; an access through it is.
   This follows the letter of 6.3.2.3p7 with 6.2.5p26, but GCC does
   nothing at the conversion, and 6.3.2.3p2 can be read as defining it
   (the result compares equal to the original). So converting a

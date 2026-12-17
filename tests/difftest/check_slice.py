@@ -94,6 +94,11 @@ def fnptr_name(toks, j):
     wrap = 0
     while j - 3 - wrap >= 0 and toks[j - 3 - wrap][2] == "(":
         wrap += 1
+    # Only in a declaration: the outermost wrapper follows the declaration
+    # specifiers or a `*`, not a control keyword or a call
+    # (`if ((*p)) (p = 0);`).
+    while wrap and not (j - 3 - wrap >= 0 and toks[j - 3 - wrap][2] in DECL_KEYWORDS | {"*"}):
+        wrap -= 1
     depth = 1
     named = False
     while j < len(toks):
@@ -259,11 +264,17 @@ def check(text, allow=()):
                     base.append(toks[j][2])
                     j += 1
                 # The abstract declarator: `*`s and qualifiers, under
-                # parentheses too (`(const void (*))p` is `(const void *)p`).
+                # parentheses too (`(const void (*))p` is `(const void *)p`),
+                # and after a `*` array suffixes (`(const int (*)[1])p`,
+                # a pointer to an array).
                 stars = 0
                 depth = 0
                 while any(b in names for b in base) and j < len(toks) and (
-                        toks[j][2] in ("*", "(") + quals or toks[j][2] == ")" and depth > 0):
+                        toks[j][2] in ("*", "(") + quals or toks[j][2] == ")" and depth > 0
+                        or toks[j][2] == "[" and stars):
+                    if toks[j][2] == "[":
+                        while j + 1 < len(toks) and toks[j][2] != "]":
+                            j += 1
                     stars += toks[j][2] == "*"
                     depth += {"(": 1, ")": -1}.get(toks[j][2], 0)
                     j += 1

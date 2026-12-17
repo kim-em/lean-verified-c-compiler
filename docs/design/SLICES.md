@@ -210,11 +210,14 @@ stays refused, and so does the alignment of an aligned typedef.
   unqualified parameter types, so `int f(const int)` and `int f(int)`
   are compatible), from which `C.funCompat` follows.
 
-Still refused: a use that needs the layout of a structure or union
-with a `const` member at any depth (`Slice.memberOk`: its members, an
-object of it; `tests/intake/reject/struct-const-member.c`). A pointer
-to one used opaquely is in (`struct S { const int x; };
-int f(const struct S *p) { return p != 0; }`). The
+Still refused: a structure or union with a `const` member at any depth
+(`Slice.memberOk`, through `compOk`) where the slice checks its layout:
+a member access (`checkMember`), an object of it or an array of them
+(`checkCompObj`), and pointer arithmetic on a pointer to it
+(`checkPtrComp`; `tests/intake/reject/struct-const-member.c`). Other
+uses are in: a pointer to one carried, passed and compared, and
+`sizeof`, whose value the frontend folds (`struct S { const int x; };
+int f(const struct S *p) { return p != 0; }`, or `sizeof *p`). The
 semantics does not yet track `const` per member (docs/C-SEMANTICS.md,
 *Writability*): a store through a pointer to a `const` member would be
 defined there, though C17 6.7.3p6 makes it undefined. A semantics PR

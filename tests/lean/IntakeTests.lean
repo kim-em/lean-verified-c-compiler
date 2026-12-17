@@ -934,6 +934,10 @@ theorem qualified_types :
 -- qualifier of the definition's parameter applies in the body, 6.7.6.3p15).
 -- Their valid neighbours (`const` on the outer pointee; a read) elaborate.
 #guard elab? "int f(int **p) { const int **q = p; return q != 0; }" |>.isNone
+-- Dropping the pointee's `const` implicitly (6.5.16.1p1; the explicit
+-- cast, `accept/const.c`, is valid).
+#guard elab? "int f(const int *p) { int *q = p; return q != 0; }" |>.isNone
+#guard elab? "int f(const int *p) { int *q = (int *)p; return q != 0; }" |>.isSome
 #guard elab? "int f(int **p) { int *const *q = p; return q != 0; }" |>.isSome
 #guard elab? "int f(int *p); int f(int *const p) { p = 0; return 0; }" |>.isNone
 #guard elab? "int f(int *p); int f(int *const p) { *p = 0; return 0; }" |>.isSome
