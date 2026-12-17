@@ -707,8 +707,10 @@ image as one.
   which asks for executable bytes at `e_entry`. A GNU ld shared object
   has `e_entry = 0` by default, but not always: `gcc -shared -Wl,-e,f`
   puts `f`'s address there. The library gets a transfer that does not
-  read the entry, whatever its value, and a fixture with a nonzero
-  entry shows that zero is not special-cased. Its bias premises (every `PT_LOAD` mapped at one
+  read the entry, whatever its value. A fixture links with a nonzero
+  `e_entry` outside every loadable segment (`-Wl,-e,0x12345678`): the
+  library must pass the check and load normally, which shows that no
+  executable bytes are required at a nonzero entry either. Its bias premises (every `PT_LOAD` mapped at one
   page-aligned bias, the relative layout kept) come from `ld.so`'s
   mapping of a shared object, a loader fact in docs/TRUST.md, not from
   the kernel's loading of an executable that the PIE argument uses.
@@ -817,7 +819,14 @@ image as one.
   glibc calls it. So each direct tag's address and each slot's target
   must be a callable CRT entry: an `STT_FUNC` symbol's address in an
   authenticated CRT object's code, in an executable `PT_LOAD`. A
-  refusal fixture's target is foreign data. An
+  refusal fixture's target is foreign data. The whole linked CRT
+  routine counts, not only its entry: a custom linker script could add
+  bytes to the output `.init` without a foreign input, and `_init`
+  would fall through them before reaching `crtn.o`. So a `-shared`
+  link with a user linker script is refused in the first slice.
+  Finaliser-only fixtures, each with only a `DT_FINI` or a
+  `DT_FINI_ARRAY` target invalid, show that the finaliser paths, which
+  glibc reads on close, enforce the same rules. An
   unrelocated slot is refused, and so is every symbolic relocation of
   an entry. A symbolic target is not fixed by the file even when the
   library defines the name: a preemptible symbol can bind elsewhere at
@@ -839,7 +848,12 @@ image as one.
   (*External contracts*), that the environment makes no call into our
   units until `ld.so` has relocated the library and applied its
   `PT_GNU_RELRO` protection. The initialiser rule above covers only the
-  phase after that.
+  phase after that. Early environment code must also leave the checked
+  state alone. A resolver that runs while the library's relocation
+  targets and metadata are still writable must not change a byte of our
+  pieces, an already-filled slot, or the relocated metadata, before the
+  modelled start: RELRO would then protect the changed value. The
+  premise states it.
 * **Imports resolve outside our pieces.** An import's resolver (an
   IFUNC of a dependency) could also return the address of one of our
   exports without calling it. The eagerly bound PLT entry would then
@@ -918,7 +932,16 @@ image as one.
   every live announced buffer. An announcement valid when made could
   otherwise overlap the next callback's frame. A boundary test tells an
   overlap with a live buffer, refused, from reuse of the same addresses
-  after the buffer's lifetime ends, accepted. This is
+  after the buffer's lifetime ends, accepted. A live announcement could
+  also miss the return slot but overlap the frame that the first
+  prologue reserves, and the call would then be stuck with no
+  stack-exhaustion fault. The caller-side premise therefore excludes
+  this: at a call into our units, no live announced buffer lies below
+  the caller's stack pointer and its red zone. As the psABI has it,
+  that memory is not the caller's to keep live. A call that breaks the
+  premise is a contract violation by the environment, outside the
+  guarantee, not a stuck state of ours. The boundary fixture exercises
+  an overlap below an otherwise valid return slot. This is
   the proposed shape of the statement, not settled text: it changes the
   loading premises, and it goes to Kim with the D4 statement text. A
   fixture passes a buffer the caller owns to an export. A reentrant
@@ -1032,8 +1055,11 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   accepted (the coordinator, on round 9). That test needs function
   pointers in the intake, which today refuses a function-pointer type
   whatever the code model (#187 changed only the code-model selection).
-  It lands with that intake change. It passes a real callback (`&f` to
-  `qsort`) on the host's PIE-default path. The `-shared` link also
+  It lands with that intake change. It passes a real callback, `&f` to
+  an `int apply(int (*g)(int), int x)` of the same program, on the
+  host's PIE-default path. Not `qsort`, whose `void *` and `const void
+  *` parameters the slice refuses (`Slice.checkFunType`) independently
+  of function pointers. The `-shared` link also
   requires every included recorded unit to be a PIC one, by its record's
   code-model kind. A non-PIC or PIE unit could carry a RIP-relative
   address of an export into the library, which `-Bsymbolic-functions`
@@ -1052,20 +1078,29 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   gcc uses `-B` both to choose the `crti.o` it links and to answer
   `-print-file-name=crti.o`, so a query with the user's options would
   only compare a replacement with itself. The reference is therefore
-  resolved by the host gcc with no user options (`gcc
-  -print-file-name=crti.o`, and the same for the rest). In a `-shared`
-  link, the options that change the CRT inputs are refused: `-B`,
-  `--sysroot`, `-specs=`, `-nostartfiles` and `-nostdlib`. Each
+  resolved by the host gcc with no user options and with the search
+  environment cleared: `GCC_EXEC_PREFIX`, `COMPILER_PATH` and
+  `LIBRARY_PATH`, which on GCC 11 change both the query's answer and the
+  startfiles the link selects (`gcc -print-file-name=crti.o`, and the
+  same for the rest). In a `-shared` link, the options that change the
+  CRT inputs are refused: `-B`, `--sysroot`, `-specs=`, `-nostartfiles`
+  and `-nostdlib`, and so is any of those variables set. Each
   included CRT input, by the path in the link map, must then be that
   reference file, with matching contents. A refusal fixture links a
-  rebuilt lookalike `crti.o` through `-B`, and is refused for the
-  option. A record
+  rebuilt lookalike `crti.o` through `-B`, and another through
+  `GCC_EXEC_PREFIX`, each refused. A record
   identifies a replayable unit, not the whole object that holds it: a
   partial link (`-r`) can merge a recorded PIC unit with an ordinary GCC
   object into one input. So each object the link includes must be
   covered by its records. Its loaded contents (every allocatable
   section's bytes) must be exactly the pieces of the units it records,
-  or the object is refused. A mixed partial-link fixture is refused.
+  and its symbols and their storage must be the recorded units', or the
+  object is refused. Bytes alone do not suffice: a GCC unit with only
+  `int foreign_counter;` under `-fcommon` adds an `SHN_COMMON` symbol
+  and no allocatable bytes to an `ld -r` merge. The final link would
+  allocate it in `.bss` and could export it outside our pieces. Mixed
+  partial-link fixtures, one with a code object and one with a
+  common-only object, are refused.
   Any other foreign object is refused, with a dedicated refusal code
   (`link.shared.foreign`) and a test (the coordinator, on round 8). The
   flag then affects only our code, and the compiler's refusal of `&f`
@@ -1105,7 +1140,13 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   
   Those premises, the start predicate of the ruling, are generalised so
   that one statement covers both, since the proofs factor through
-  `Open.lts`. The generalised statement text goes to Kim's review
+  `Open.lts`. That covers the start only. The caller-buffer design
+  (state-dependent stack ownership, above) changes the transitions
+  after the start too, and with them the simulation. For example,
+  `VerifiedCC/Proof/Emit/SimCallIn.lean` uses `Open.bound` to build the
+  next activation, and `VerifiedCC/Proof/Emit/EnvMirror.lean` consumes
+  the current `Open.EnvMem` rule. The draft sent to Kim separates the
+  start-only generalisation from that simulation work. The generalised statement text goes to Kim's review
   before any code. The draft says that the library's own calls to
   functions it defines are not interposable (D1), unlike GCC's default
   `-fPIC`.
