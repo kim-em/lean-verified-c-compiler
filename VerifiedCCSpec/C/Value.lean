@@ -438,8 +438,8 @@ type. Undefined cases:
 * a signed quotient that is not representable (`INT_MIN / -1`), which
   makes `%` undefined too (6.5.5p6);
 * a shift by a negative amount or by at least the width (6.5.7p3).
-A signed left shift is GCC's (its manual, *Integers implementation*):
-the two's-complement reading of `a * 2 ^ b`, also for a negative `a` or
+A signed left shift by `0 ≤ b < w` is GCC's (its manual, *Integers
+implementation*): the two's-complement reading of `a * 2 ^ b`, also for a negative `a` or
 a result not representable, which C17 leaves undefined (6.5.7p4;
 docs/C-SEMANTICS.md, *More defined than C17*, c17-137).
 Signed division truncates toward zero (6.5.5p6). A right shift of a

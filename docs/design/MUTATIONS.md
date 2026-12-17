@@ -885,10 +885,6 @@ load; it is killed by `assign_clash_ub` alone and in the full run.)
 | `c-unsigned-wrap` | C/Value | intArith: unsigned + is not reduced modulo 2^w | C/SemTests `unsigned_add_wraps` | none |
 | `c-div-intmin` | C/Value | intArith: a signed quotient that is not representable (INT_MIN / -1) is defined | C/SemTests `int_min_div_ub` | none |
 | `c-shift-width` | C/Value | intArith: a left shift by the width is defined | C/SemTests `shift_width_ub` | none |
-| `c-shl-signed-checked` | C/Value | intArith: a signed left shift past the sign bit is undefined (checkS, not GCC's two's complement) | C/SemTestsInts `shift_64` | not measured |
-| `c-shl-signed-negative` | C/Value | intArith: a signed left shift of a negative value is undefined | C/SemTestsInts `shift_64` | not measured |
-| `c-shl-signed-unreduced` | C/Value | intArith: a signed left shift is not reduced into the type's range | C/SemTestsInts `shift_64` | not measured |
-| `c-shl-negative-count` | C/Value | intArith: a left shift by a negative amount is defined | C/SemTestsInts `shift_64` | not measured |
 | `c-shr-logical` | C/Value | intArith: the right shift of a negative signed value is logical, not arithmetic | C/SemTests `shr_negative_arith` | none |
 | `c-conv-signed` | C/Value | convInt: an out-of-range value converted to a signed type is kept, not reduced | C/SemTests `conv_signed_wraps` | none |
 | `c-truth-indet` | C/Value | truth: an indeterminate value is false, so branching on it is defined | C/SemTests `branch_mixed_ub` | none |
@@ -909,6 +905,19 @@ load; it is killed by `assign_clash_ub` alone and in the full run.)
 | `c-symof-linkage` | C/Program | symOf: every symbol is global, so two units' static objects are one | C/SemTests `resolve_static_distinct` | none |
 | `c-fnunit-kind` | C/Program | InitBlock.fnUnit: a function the units define is a function of the environment | C/SemTests `add_block_internal` | none |
 | `c-subobject-offset` | C/Subobject | subobject: array element i is at byte offset i, not i * sizeof(element) | C/SemTests `table_layout` | none |
+
+#### The signed left shift (#451)
+
+Added with GCC's two's-complement signed `<<` (docs/C-SEMANTICS.md,
+c17-137), after the compiler's proofs came to use `intArith`. Each is
+killed by `shift_signed_gcc` in `VerifiedCC/C/SemTestsInts.lean`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-shl-signed-checked` | C/Value | intArith: a signed left shift whose product is not representable is undefined (checkS, not GCC's two's complement) | C/SemTestsInts `shift_signed_gcc` | not measured |
+| `c-shl-signed-negative` | C/Value | intArith: a signed left shift of a negative value is undefined | C/SemTestsInts `shift_signed_gcc` | not measured |
+| `c-shl-signed-unreduced` | C/Value | intArith: a signed left shift is not reduced into the type's range | C/SemTestsInts `shift_signed_gcc` | not measured |
+| `c-shl-negative-count` | C/Value | intArith: a left shift by a negative amount is defined | C/SemTestsInts `shift_signed_gcc` | not measured |
 
 With the milestone-3 branches together on `main`'s semantics (Kraken
 `b20d114`, reviews 24 and 25, linking, C semantics), `scripts/mutation-check.sh

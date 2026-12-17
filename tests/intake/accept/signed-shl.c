@@ -1,0 +1,42 @@
+/* A signed << of a negative value or past the sign bit, with a count in
+   range: GCC's two's complement (docs/C-SEMANTICS.md, c17-137), at 32
+   and 64 bits, by << and <<=, the int result widened to long. The
+   operands are globals, so that no constant expression folds them
+   (original work, Apache-2.0). */
+int putchar(int c);
+
+int one = 1, neg = -1, big = 0x7fffffff, half = 0x40000001, nmax = -2147483647, imin = -2147483647 - 1;
+long lone = 1, lneg = -1;
+int c0 = 0, c1 = 1, c2 = 2, c31 = 31;
+long c63 = 63;
+
+static int check(void) {
+  long w = one << c31;
+  if (w != -2147483647L - 1) return 1;
+  if ((neg << c1) != -2) return 2;
+  if ((neg << c0) != -1) return 3;
+  if ((big << c1) != -2) return 4;
+  if ((half << c2) != 4) return 5;
+  if ((nmax << c1) != 2) return 6;
+  if ((imin << c1) != 0) return 7;
+  if ((one << 30) != 1073741824) return 8;
+  if ((lone << c63) != -9223372036854775807L - 1) return 9;
+  if ((lneg << c63) != -9223372036854775807L - 1) return 10;
+  if ((lneg << c1) != -2L) return 11;
+  int x = 1;
+  x <<= 31u;
+  if (x != imin) return 12;
+  int y = neg;
+  y <<= c2;
+  if (y != -4) return 13;
+  long z = lone;
+  z <<= c63;
+  if (z != -9223372036854775807L - 1) return 14;
+  return 0;
+}
+
+int main(void) {
+  int r = check();
+  if (r == 0) { putchar('o'); putchar('k'); putchar('\n'); }
+  return r;
+}

@@ -86,11 +86,13 @@ theorem lc_indet_operand_ub :
 
 /-- A shift's count has its own type: `1 << 31u` is `INT_MIN` at `int`
 (GCC's two's complement, c17-137), `1u << 31` is `2^31`; a count of 32
-is undefined (6.5.7p3). -/
+is undefined (6.5.7p3), and so is a 64-bit count of `2^32 + 1`, not
+narrowed to the left operand's width. -/
 theorem lc_shift_count_type :
     (Expr.shift .shl (ci 1) (Expr.const (s := false) (w := .b32) 31)).eval ctx ρ₀ = some (.int (-2147483648)) ∧
     (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 31)).eval ctx ρ₀ = some (.int 2147483648) ∧
-    (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 32)).eval ctx ρ₀ = none := by decide
+    (Expr.shift (s := false) (w := .b32) .shl (.const 1) (ci 32)).eval ctx ρ₀ = none ∧
+    (Expr.shift .shl (ci 1) (Expr.const (s := false) (w := .b64) 4294967297)).eval ctx ρ₀ = none := by decide
 
 /-! ### Floating expressions and instructions -/
 

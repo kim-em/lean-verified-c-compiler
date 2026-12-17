@@ -541,11 +541,11 @@ its clause:
 | shift by a negative amount or at least the width | 6.5.7p3 |
 | pointer converted to an integer type that cannot represent it | 6.3.2.3p6 |
 
-Unsigned arithmetic is modulo `2^w` (6.2.5p9). A signed left shift by
-an amount in range is GCC's (the GCC manual, *Integers implementation*:
+Unsigned arithmetic is modulo `2^w` (6.2.5p9). A signed left shift `E1 << E2` with
+`0 ≤ E2 <` the width `w` of the promoted left operand is GCC's (the GCC manual, *Integers implementation*:
 GCC does not use C99's and C11's latitude to treat signed `<<` as
 undefined): the two's-complement reading of `E1 × 2^E2` modulo `2^w`
-(`1 << 31` is `INT_MIN`, `-1 << 1` is -2; decision 43). <a id="c17-137"></a>*More defined than C17 (6.5.7p4): forbids* treating a signed left shift of a negative value, or one whose result is not representable, as undefined (deleting its path, or assuming the result is non-negative or equals `E1 × 2^E2` as an integer). Signed division truncates
+(`1 << 31` is `INT_MIN`, `-1 << 1` is -2; decision 43). <a id="c17-137"></a>*More defined than C17 (6.5.7p4): forbids* treating a signed left shift `E1 << E2` with `0 ≤ E2 <` the width of the promoted left operand as undefined when `E1` is negative or `E1 × 2^E2` is not representable (deleting its path, or inferring from the operator alone that the result is non-negative or equals `E1 × 2^E2` as an integer). Signed division truncates
 toward zero (6.5.5p6). Bitwise operators act on two's-complement
 representations (6.2.6.2p2). Comparisons compare the values (6.5.8p6,
 6.5.9p3) and yield `int` 0 or 1.
@@ -588,7 +588,7 @@ their clauses:
 | the type of an integer constant from its value and suffix | 6.4.4.1p5 | the frontend; `Typed.constOk` states the value is in range |
 | shifts: each operand promoted separately, the result of the left one's type | 6.5.7p3 | `intArith` (`shl`, `shr`) |
 | shift by a negative amount or at least the width: undefined | 6.5.7p3 | `intArith` |
-| left shift of a signed type (after promotion): the two's-complement reading of `E1 × 2^E2` modulo `2^N`, GCC's, also for a negative `E1` or a result not representable (more defined than C17, *Integers*); of an unsigned type: reduced modulo `2^N` (`3UL << 63` is defined) | 6.5.7p4 | `intArith` (`shl`) |
+| left shift of a signed type (after promotion), by `0 ≤ E2 < N`: the two's-complement reading of `E1 × 2^E2` modulo `2^N`, GCC's, also for a negative `E1` or a result not representable (more defined than C17, *Integers*); of an unsigned type: reduced modulo `2^N` (`3UL << 63` is defined) | 6.5.7p4 | `intArith` (`shl`) |
 | right shift of a negative value: implementation-defined, arithmetic | 6.5.7p5 | `intArith` |
 | signed overflow: undefined; unsigned arithmetic modulo `2^N` | 6.5p5, 6.2.5p9 | `intArith`, `intUnary` |
 | division and remainder by zero, `INT_MIN / -1` and `INT_MIN % -1` (in any signed type: the quotient is not representable): undefined | 6.5.5p5, p6 | `intArith`; a `%` the frontend folds is refused by the driver (`Driver/FoldedRem.lean`, *Known restrictions*) |
@@ -10185,7 +10185,7 @@ that will read the fields, with their further values, come later
 | [Effective types](#c17-3) | 6.5p7 | type-based alias analysis (GCC's `-fstrict-aliasing`, on from `-O2`), the profile field `aliasing` (*The profile and its costs*) |
 | [Alignment](#c17-4) | 6.3.2.3p1, p7 | inferring the destination type's alignment from the conversion alone (folding a later test of the pointer's low bits, say); a direct load or store of the destination type through the pointer still has that alignment (`Mem.Aligned`), so alignment-based loads and stores at such an access stay allowed; a member access does not (`Red.member` forms the member's designator from a misaligned structure pointer and `Mem.Load` checks only the member's alignment, *Pointer arithmetic within a structure*), so a `char` member read through a `struct S *` from `void *` is no evidence of `struct S`'s alignment |
 | [Pointer operations](#c17-5) | 6.3.2.3p7, 6.5.6p8 | using the first element's representation as the bound of a character pointer derived from it (`(unsigned char *)&a[0] + 5` for `int a[2]`), to rule out its reaching the next element; the library's rule for `memcpy` covers only the library's accesses, not ordinary character-pointer arithmetic |
-| [Integers](#c17-137) | 6.5.7p4 | treating a signed left shift of a negative value, or one whose result is not representable, as undefined (deleting its path, or assuming the result is non-negative or equals `E1 × 2^E2` as an integer) |
+| [Integers](#c17-137) | 6.5.7p4 | treating a signed left shift `E1 << E2` with `0 ≤ E2 <` the width of the promoted left operand as undefined when `E1` is negative or `E1 × 2^E2` is not representable (deleting its path, or inferring from the operator alone that the result is non-negative or equals `E1 × 2^E2` as an integer) |
 | [Builtins](#c17-6) | 6.7.3p6 | discarding the path of a nonempty copy into a `const` member of a writable object, or assuming the member unchanged across it (PR 3's `WritableAt` makes the structure case undefined; a union whose overlapping member is writable, `union { const int x; int y; } u` copied into through `(void *)&u.x`, still passes until decision 52 (whose designation, kept apart from a `void *` cast's widened bounds, judges it), though the expression names `u.x`, and a copy of the whole union whose writable witnesses come from an alternative other than the one last stored (`{ .x = 1 }` copied to through `&u`, or bits spread over alternatives) stays defined beyond it, until the semantics records the union's last-stored member, and so does a copy into a `const` flexible array element that lies within the structure's size, which also has an unqualified padding witness (a copy through `&s.a[0]` until decision 52; a copy of the whole structure through `&s` beyond it, a separate follow-up): PR 3 keeps #162's designation check for volatility only, and adds none for `const`) |
 | [Builtins](#c17-7) | 7.1.4p1, 7.24.1p2 | using a zero-length copy's `const`-member destination to discard the path (PR 3 keeps it for a pointer that may also designate a writable enclosing object, and decision 52's designated subobject makes it exact; docs/design/C17-PROFILE.md section 4.4) |
 | [Atomics](#c17-8) | 6.7.3p6 | treating an atomic access through a non-volatile `_Atomic` lvalue of a volatile object (`*(_Atomic int *)(void *)&v`) as unreachable; the semantics gives it a non-volatile atomic step |
