@@ -32,15 +32,18 @@ summarised here, not re-argued.
 | `Varargs.lean` | variadic functions: the abstract variadic arguments, their System V layout, the `va_list` structure, the type check of `va_arg` |
 | `Asm.lean` | inline assembly: what a block receives from its operands, its memory permissions, the stores of its outputs |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
-| `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
+| `Atomic.lean` | atomic operations under the sequential semantics (`AtomicStep`, the atomic memory operations, the labels the concurrency milestone refines) |
+| `Step.lean` | statements, calls, returns, volatile accesses, atomic operations, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompLitBF.lean` | definitions-only regression tests (see *Validation*) |
-| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
+| `Tls.lean` | thread storage duration: the threads' instances of the thread-local objects (`TlsMap`, `TlsInstance`), the designation of a name by the evaluating thread (`Linked.resolveIn`), the end of a thread (`TlsExit`) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsAtomicsFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
+| `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -180,7 +183,9 @@ the intake (the semantics has their rules: *String literals*; the intake
 refuses them), compound literals and
 statement expressions in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
-TLS, atomics.
+atomics (the semantics has their rules: *Atomics*; the
+intake refuses them). Thread-local storage has its semantics (*Thread-local
+storage*) ahead of the compiler, whose intake still refuses it.
 
 ## Values
 
@@ -814,12 +819,12 @@ offset 0 can then be read through it whatever its alignment. This is
 more defined than C.
 
 **Across units.** Structure and union types of two units are compared
-member by member through their tables (`Linked.CompatTy`, `compMatch`;
+member by member through their tables (`Linked.CompatTy`, `CompMatch`;
 *Type compatibility*), wherever they sit in the tables; within one unit,
 two entries are two types (6.7.2.3p5). Linking also asks the sizes of an
 object's declarations to agree (`Linked.WF.sameSize`), so that its
 startup block has one size; compatible complete types have one layout
-(`compMatch` compares the frontend's sizes and offsets, which the
+(`CompMatch` compares the frontend's sizes and offsets, which the
 System V rules determine from the members).
 
 **Out of this step** (the intake rejects them, docs/design/SLICES.md):
@@ -856,10 +861,11 @@ enumerated members, and members holding a complex or atomic type
 union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
 (`Slice.checkLinkReach`, `reachAll`): the link check compares those
-(`Driver.CLinkCheck.memberPairs`), and the semantics has no enumerated
-objects (*Small constructs*). An unused declaration is compared only
+(`Driver.CLinkCheck.memberPairs`), and the semantics has no values of
+these types (no enumerated objects, *Small constructs*; a restriction:
+`Linked.CompatTy` compares the types as C17 6.2.7p1 does). An unused declaration is compared only
 if another unit contributes its symbol; the driver's link check then
-refuses it if its type reaches an enumerated member
+refuses it if its type reaches an enumerated, complex or atomic member
 (`Driver.CLinkCheck.enumOK`), so that an unused header declaration
 (`<expat.h>`'s, say) leaves the unit in the slice. A
 static structure or union's initialiser is folded member by member as an
@@ -2672,7 +2678,10 @@ the intake and the semantics. Strict C17 rejects it at file scope
     events (*Volatile accesses*), which these rules do not make. The
     refusal is to be lifted once blocks carry a per-byte volatile mask.
   * A store to a subobject with no access (`accessOf`: a structure
-    value, an `_Atomic` member; `lit_no_access_stuck`), or not aligned
+    value, an `_Atomic` member whose type has no atomic access, such as
+    an atomic structure or, on the baseline target, `_Atomic long
+    double`; `lit_no_access_stuck`; an `_Atomic int` member has an
+    access, so its store is an ordinary initialisation, *Atomics*), or not aligned
     for its access in every placement (a member of a packed structure
     off its alignment; `lit_packed_stuck`): it is never picked, since
     `Mem.Initialise` could not make it, and these are outside the
@@ -2889,7 +2898,9 @@ A call node whose operands are all evaluated is either:
   f(void)` is a definition (`ext_def_incomplete_param`,
   `ext_def_incomplete_ret`), nor, with a home that only declares `enum
   e` (a GNU forward declaration), `enum e f(void)`
-  (`ext_def_incomplete_enum`). A call from a unit other than the home
+  (`ext_def_incomplete_enum`), nor `int f(_Atomic(struct fwd))` or
+  `_Atomic(struct fwd) f(void)`: the atomic version of an incomplete type
+  is incomplete (6.2.5p27; `ext_def_incomplete_atomic`). A call from a unit other than the home
   is ready (`CallReady`) as from the home (`ext_cross_unit_ready`). Each declaration is compared
   with `t` across its unit's tables and the home's
   (`Linked.CompatTy d.1 h`), as the declarations of two units are
@@ -3209,66 +3220,60 @@ undefined or indeterminate, as GCC does on x86-64):
   bytes. A `va_arg` from the copy still has no step (no area to read
   through);
 * `va_arg` at a pointer type of an argument of a pointer type, either
-  naming an enumerated type, a complex type, a union, an atomic type, a
-  variable length array or an aligned typedef's type at any depth
+  naming an enumerated type or an aligned typedef's type at any depth
   (also a member's own type, `ok_struct_aligned_member_ptr`), or a
   structure with a flexible array member (`ok_flexible_ptr`),
-  also through the members of a structure or union (`VaInexact`), agrees
+  also through the members of a structure or union and through atomic
+  types (`ok_atomic_flexible_ptr`; `VaInexact`), agrees
   whatever the pointed-to types (`VaArgOK`, `ok_enum_ptr`,
-  `ok_struct_enum_ptr`, `ok_union_ptr`, `ok_atomic_ptr`,
-  `ok_vla_fn_ptr`, `ok_aligned_ptr`, `ok_complex_ptr`): the semantics
-  never relates an enumerated type to its compatible integer type
-  (`tyCompatIn`; 6.7.2.2p4 makes them compatible), and it compares union
-  members in order, though 6.2.7p1
-  lets two units declare them in any order, and it relates a complex or
-  an atomic type to nothing, not even itself, and the lengths of variable length
-  arrays as written, though such an array is compatible with one of any
-  length (6.7.6.2p6); so the check would make undefined a
-  read that C defines, such as `enum E *` read as `unsigned *` (for an
-  `enum E` whose compatible type is `unsigned int`), `union U *`, or
-  `struct S *` for a `struct S` with such a member, passed from one unit
-  and read in another, `_Atomic int *` or `double _Complex *` read as itself, or `int (*)(int, int
-  (*)[2])` read as `int (*)(int, int (*)[*])`. So
-  a read between such pointer types that C does make undefined (their
-  pointed-to types not compatible) is defined too: a load of the pointer
-  from its eightbyte, as GCC's is. This is a stopgap: the seven cases below make `tyCompatIn` stricter than 6.2.7p1
-  everywhere it is used, so they
-  are also spurious undefined behaviour at linking (`Linked.WF`) and at
-  calls (`CallStep.internal`'s `Linked.CompatTy`). Their fix in
-  `tyCompatIn` is a follow-up of its own, which then removes
-  `VaInexact`. The seven cases:
+  `ok_struct_enum_ptr`, `ok_aligned_ptr`): the semantics never relates
+  an enumerated type to its compatible integer type (`tyCompatIn`;
+  6.7.2.2p4 makes them compatible), compares an aligned typedef's
+  alignment with the qualifiers and compares the flexible-array flag;
+  so the check would make undefined a read that C defines, such as
+  `enum E *` read as `unsigned *` (for an `enum E` whose compatible type
+  is `unsigned int`), `AI *` read as `int *`, or `struct S *` for a
+  `struct S` with such a member, passed from one unit and read in
+  another. So a read between such pointer types that C does make
+  undefined (their pointed-to types not compatible) is defined too: a
+  load of the pointer from its eightbyte, as GCC's is. This is a
+  stopgap: the three cases below make `tyCompatIn` stricter than
+  6.2.7p1 everywhere it is used, so they are also spurious undefined
+  behaviour at linking (`Linked.WF`) and at calls (`CallStep.internal`'s
+  `Linked.CompatTy`); the follow-up that fixes them in `tyCompatIn` then
+  removes `VaInexact`. Unions (members in any order), atomic and complex
+  types and variable length arrays are compared as C17 6.2.7p1 asks
+  (*Type compatibility*), except for the layout `CompMatch` asks of
+  structures and unions, a requirement of the model: compatible types
+  whose layouts the frontend gives differently are not compatible here,
+  and no case below covers a read between them (*Known imprecisions*,
+  the atomic structure of two alignments). So `union U *` with its members declared in
+  another order, `_Atomic int *` and `double _Complex *` read as
+  themselves, and `int (*)(int, int (*)[2])` read as `int (*)(int, int
+  (*)[*])` agree by compatibility (`ok_union_ptr`, `ok_atomic_ptr`,
+  `ok_complex_ptr`, `ok_vla_fn_ptr`). Incompatible ones that reach none
+  of the remaining cases below do not agree (`not_ok_union_ptr`,
+  `not_ok_atomic_int_long`, `not_ok_complex_ptr`, `not_ok_vla_fn_ptr`).
+  One that reaches a remaining case still agrees through `VaInexact`:
+  for example, `_Atomic(enum E) *` read as `_Atomic long *` agrees
+  through `VaInexact.atomic` and `VaInexact.enum`. The three cases:
   * enumerated types, compared only with enumerated types
-    (`VerifiedCCSpec/C/Value.lean:204`, `| .enum a, .enum b => E a b`,
-    by their constants across units, `Linked.enumRel`), never with their
-    compatible integer type (6.7.2.2p4; the restriction of *Small
-    constructs*, as enumerated types have no values yet);
-  * union members, compared in order (`compMatch`,
-    `VerifiedCCSpec/C/Value.lean:252`, the `zip` of the members), though
-    a union's may be declared in any order;
-  * atomic types, with no case at all (`VerifiedCCSpec/C/Value.lean:211`,
-    the fallthrough `| _, _ => false`), so `_Atomic int` is not
-    compatible even with itself;
-  * complex types, likewise with no case (the same fallthrough), so
-    `double _Complex` is not compatible with itself; only pointers to
-    them reach `va_arg`, as complex values are outside the slice;
-  * array lengths, compared as written (`VerifiedCCSpec/C/Value.lean:207`,
-    `n == n' || n == .incomplete || n' == .incomplete`), so a variable or
-    `[*]` length is compatible only with itself, not with any length
-    (6.7.6.2p6);
+    (`| .enum a, .enum b => E a b`, by their constants across units,
+    `Linked.enumRel`), never with their compatible integer type
+    (6.7.2.2p4; the restriction of *Small constructs*, as enumerated
+    types have no values yet);
   * the alignment of an aligned typedef (`typedef int AI
     __attribute__((aligned(8)))`), compared as part of the qualifiers
-    (`qtCompatIn`, `VerifiedCCSpec/C/Value.lean:216`, `q == q'` on
-    `Quals`, whose `align` is not a C qualifier), so `AI *` and `int *`
-    are not compatible though the frontend treats them as such; also
-    for a member's type (`compMatch`, `VerifiedCCSpec/C/Value.lean:254`,
-    `qtCompatIn R E mm.1.type mm.2.type`), so two `struct S` whose member
-    is spelled `AI` in one and `_Alignas(8) int` in the other are not
-    compatible;
-  * the flexible-array flag of a structure (`compMatch`,
-    `VerifiedCCSpec/C/Value.lean:251`, `c.hasFlexibleArray ==
-    c'.hasFlexibleArray`), so `struct F { long n; char tag; char data[];
-    }` in one unit and the same with `char data[1]` in another are not
-    compatible, though their last members' types are (6.7.6.2p6).
+    (`qtCompatIn`, `q == q'` on `Quals`, whose `align` is not a C
+    qualifier), so `AI *` and `int *` are not compatible though the
+    frontend treats them as such; also for a member's type
+    (`memberMatch`), so two `struct S` whose member is spelled `AI` in
+    one and `_Alignas(8) int` in the other are not compatible;
+  * the flexible-array flag of a structure (`CompMatch`,
+    `c.hasFlexibleArray = c'.hasFlexibleArray`), so `struct F { long n;
+    char tag; char data[]; }` in one unit and the same with `char
+    data[1]` in another are not compatible, though their last members'
+    types are (6.7.6.2p6).
 
 **Refused or limited** for now:
 
@@ -3710,6 +3715,887 @@ never silent (`vol_add_not_silent`).
   non-volatile integer object only (`Red.intPtrAdd`, *Small constructs*):
   its volatile form, which would make events, has none. The intake refuses every volatile object, so the compiler and
   its proofs are unchanged (`GR.not_volRMW`).
+
+## Atomics (`Atomic.lean`, `AtomicStep`, milestone 9)
+
+
+The semantics has one thread. Atomics are given their sequential meaning
+here; the C11 memory model (5.1.2.4, 7.17.3) is milestone 10 (PLAN.md),
+which refines these rules without rewriting them.
+
+**The nodes.** The frontend gives every atomic operation as an explicit
+node with its memory order (lean-c-frontend `docs/AST.md`, *Atomic
+operations*): the lvalue conversion of an `_Atomic` object is a
+`seq_cst` `atomicLoad` (6.3.2.1p2, 7.17.7.2), simple assignment an
+`atomicStore` (6.5.16.1, 7.17.7.1), compound assignment and `++`/`--` an
+`atomicRMW` (6.5.16.2p3, 6.5.2.4p2), and the `<stdatomic.h>` generic
+functions (7.17), GCC's `__atomic_*` and `__sync_*` builtins and Clang's
+`__c11_atomic_*` builtins the nodes of its table (`atomicExchange`,
+`atomicCompareExchange`, `atomicFence`, `atomicSignalFence`; some of
+GCC's `<stdatomic.h>` macros and `__sync_*_compare_and_swap` wrap the
+node in a compound literal or a statement expression, *Outside, and
+why*). The
+frontend computes GCC's fetch builtins on a signed type in the
+corresponding unsigned type, so they wrap (GCC manual, *__atomic
+Builtins*; 7.17.7.5p3 makes the generic functions wrap too), while `x += 1`
+on an `_Atomic int` computes in `int`, so a signed overflow there is
+undefined (6.5p5, as for the non-atomic operator)
+(`SemTestsAtomicsFrontend.frontend_operators`, `frontend_builtins`;
+`SemTestsAtomics.rmw_signed_overflow_ub`, `rmw_fetch_wraps`). Operands
+are `kidsOf`'s: the object (and a compare-exchange's `expected`) as
+lvalues, the values as rvalues (`kids_atomic`).
+
+**Types.** `_Atomic T` is `CType.atomic T size align`, with the
+frontend's (GCC's) size and alignment: the size of `T`, and alignment the
+size for sizes 1, 2, 4, 8 and 16, else `T`'s (`_Atomic __int128` aligned
+to 16, `_Atomic struct { char c[3]; }` to 1; docs/PROFILE.md, *Atomics
+and TLS*). The semantics accesses an atomic integer, pointer, `float` or
+`double` object with its base's chunk (`atomicScalarOk`, `scalarSize`,
+`scalarAlign`, `chunkOf`), and only when the frontend's size is the
+base's (C11 6.2.5p27 lets them differ; on this target they do not). Atomic
+types are compatible when their bases are (6.2.7p1) and their sizes
+agree (`tyCompat`; the size condition is a model requirement, as for
+`CompMatch`'s layout, *Type compatibility*). The frontend gives an atomic structure or union that is
+incomplete in its unit the size 0, so one of size 0 matches its
+completion in another unit (`struct S; _Atomic(struct S) *p;` against
+the unit that completes `S`; `tyCompatIn`, `atomic_compat`). Initialising an atomic object is an ordinary store of its
+chunk (6.7.9; initialisation is not an atomic operation: a concurrent
+access to the object being initialised is a data race, 7.17.2.1p3, as
+for `atomic_init`, 7.17.2.2p3). For a `volatile _Atomic` object with
+automatic storage duration it is `Step.initVol`'s volatile write, with
+the value as an ABI value of the unqualified type (`CType.nonAtomic`;
+`atomic_vol_init`). A static one, such as `volatile _Atomic int g = 1;`,
+has its initial bytes before the program starts (`InitBlock.objUnit`)
+and makes no event, as for any static volatile object (*Volatile*). A parameter of atomic type is bound as an argument
+of the unqualified type (6.5.2.2p7: the argument is converted "to the
+unqualified version" of the parameter's type; 6.7.3p5 counts `_Atomic`
+as a qualifier), so `ArgsOK`, `ArgsReadable` and `OfAbiList` take
+`incoming.ty.nonAtomic`, and `ExtTypeOK` the unqualified parameter types
+of the environment's function, and a call of `int g(_Atomic int x)` with
+an `int` is defined, as is a callback into it, also with a `volatile
+_Atomic int` parameter (`call_atomic_param`, `ext_atomic_param`,
+`callInVol_atomic_param`;
+`SemTestsAtomicsFrontend.frontend_atomic_param`). A variadic definition's
+named atomic parameters are matched (`ArgsOK`) and laid out before the
+variadic arguments (`vaFixed`, psABI §3.5.7) as their unqualified types
+too, in `CallStep.internalVa` and `VaCallOut`: `f(1, 5)` for `int
+f(_Atomic int n, ...)` is entered with `gp_offset` 8, as for `int n`
+(`call_va_atomic_param`, `call_va_atomic_double_out`,
+`call_va_atomic_not_out`). A result of atomic
+type is passed as its base too (`ToAbiRet` and `OfAbiRet` take
+`ret.ty.nonAtomic`; `ext_atomic_ret`, `retOut_atomic`). So an
+`_Atomic double` argument or result is an SSE value, as a `double` is
+(`atomic_flt_ty`). An atomic floating type is floating for `isFltTy`, as
+for `noAbiTy`. *Model
+choice:* for the compatibility of function types the atomic parameter
+type is kept (`paramsCompat` drops only the other qualifiers, 6.7.6.3p15),
+as GCC does: it rejects `int g(_Atomic int); int g(int);` as conflicting
+types. Against a function type without a prototype, an atomic parameter
+promotes as its base does (`promoChanges`, 6.7.6.3p15): `int g();` is
+compatible with `int g(_Atomic int)` but not with `int g(_Atomic
+short)`, as GCC has it (`atomic_promo`). *Not modelled:* `__c11_atomic_init`, Clang's `atomic_init`, is a
+`relaxed` atomic store to the frontend (`frontend_init_and_loops`), so
+its label is an atomic access, although the initialisation is not an
+atomic operation (7.17.2.2p3); with one thread the two cannot be told
+apart, and milestone 10 has to treat that store as an initialisation.
+*Frontend gap:* the pinned frontend does not promote an atomic parameter
+of a K&R definition: for `int g(x) _Atomic short x; { ... }` it records
+`_Atomic short` as the type the caller passes, not `int` (6.5.2.2p6,
+6.9.1p10), so a call `g(7)` has no `ArgsOK` and is undefined in the
+semantics although C defines it. The intake refuses atomics, so the
+compiler never meets it; the fix belongs in the frontend
+(kim-em/lean-c-frontend#143; `frontend_knr_atomic_param`). With the
+promoted type recorded, the parameter is converted on entry as its
+non-atomic type is (6.9.1p10, 6.5.16.1p2: assignment converts to the
+type of the left operand after lvalue conversion, which drops
+`_Atomic`): `entryVal` converts an `int` argument to an `_Atomic _Bool`
+parameter, so `f(2)` for `int f(b) _Atomic _Bool b;` holds 1
+(`knr_atomic_bool_bind`), and `BindParams.consFlt` rounds a `double`
+argument for an `_Atomic float` one (`knr_atomic_float_bind`).
+*Model choice:* the atomic versions of structures, unions and complex
+types have no chunk, so their accesses are stuck, outside the
+semantics. So has `_Atomic long double` on the baseline target, whose
+`long double` is the 16-byte x87 format. On `x86_64_linux_ldbl64`, where
+`long double` has the format of a `double`, an 8-byte `_Atomic long
+double` has a binary64 access, as the non-atomic type does there
+(`atomic_ldbl64`). Its compound assignment and `++`/`--` are
+binary64 read-modify-writes: the frontend gives them the `double`
+arithmetic kind with the `long double` computation type, which has the
+binary64 format there (`AtomicRMWOpIn`, `atomic_ldbl64_rmw`). Like
+`long double`, it has no ABI value
+(`noAbiTy` sees through `_Atomic`), so a call or return passing one
+across the environment boundary is outside the domain (`atomic_types`,
+`stuck_outside`, `SemTestsAtomicsFrontend.frontend_outside`); a call
+between the units passes no ABI value, so `int h(_Atomic long double
+x)` called as `h(0.0L)` binds `x` to the binary64 value
+(`CallStep.internal`, `call_atomic_ldbl64_param`), and a return
+between the units (`Step.retInternal`) is the same. So are atomic enumerations
+(`_Atomic enum E`, an integer type by 6.2.5p17): `atomicScalarOk` takes
+`int`, pointer and floating bases only, as the slice has no enumeration
+accesses.
+
+**Lock-freedom.** An atomic node is made only for an object that is
+lock-free on the target (`Target.isLockFreeObj`: 1, 2, 4 or 8 bytes,
+aligned to its size; 16 bytes is not lock-free on the baseline target,
+docs/PROFILE.md); the others, and a load, store, exchange or
+compare-exchange whose order is not a constant, are calls of
+`libatomic`'s entry points (`__atomic_load`, `__atomic_store`,
+`__atomic_exchange`, `__atomic_compare_exchange`, with the size and the
+order as arguments; `frontend_invalid_order`), a policy of the pinned
+frontend (GCC inlines a lock-free operation with a runtime order as
+`seq_cst`). The calls of a runtime-order load and of the generic,
+buffer-taking builtins (`__atomic_load`, `__atomic_store`,
+`__atomic_exchange`, `__atomic_compare_exchange`) have evaluable
+arguments: the semantics sees them as external calls, constrained only
+by the contract the environment specification gives them (by default
+`Contract.any`: any behaviour the environment may have), not by
+`libatomic`'s documented behaviour, which no contract states yet. So
+is a lock-free query the frontend does not fold, a call of
+`__atomic_is_lock_free` (as `atomic_is_lock_free((A *)0)` lowers for a
+three-byte atomic structure type `A`): under `Contract.any` two such
+queries on one object may return different answers in one execution,
+though 7.17.5.1p3 makes the answer whether that object's operations are
+lock-free, a contract gap of the same kind. Those
+of the value-taking forms (`__atomic_store_n`, `__atomic_exchange_n`,
+`__atomic_compare_exchange_n`) pass a value through a compound literal,
+which the semantics evaluates before the call (*Compound literals and
+statement expressions*; `frontend_init_and_loops`). The generic builtins are atomic nodes only
+when the buffers have the object's type (and are not volatile): with an
+`int` object and an `unsigned int` buffer, `__atomic_load(&x, &out, 5)`
+is a `libatomic` call although the object is lock-free and the order a
+constant, so its behaviour is the external contract's, not
+`AtomicStep`'s (a policy of the pinned frontend; `frontend_init_and_loops`). A non-constant order on a fetch of a lock-free
+object, a flag operation (`__atomic_test_and_set`, `__atomic_clear`) or
+a fence is `seq_cst` instead, an atomic node, as GCC does. An order
+expression with side effects, or a volatile one, is still evaluated, into
+a temporary. *Frontend gap:* the pinned frontend drops a plain read, so
+the read of `p` in `__c11_atomic_fetch_add(&y, ++p, p)` is not there, and
+the unsequenced read and write that make the C17 call undefined (6.5p2)
+are not seen (kim-em/lean-c-frontend#152,
+`frontend_runtime_order_dropped`). The same holds of a non-constant
+`weak` argument of a compare-exchange: the frontend makes the operation
+strong (which C allows, 7.17.7.4p5) and evaluates the argument only if
+it has side effects, so in `__atomic_compare_exchange_n(&x, &e, w++, w,
+5, 5)` the read of `w` is gone and the call's undefined behaviour
+(6.5p2) is not seen (kim-em/lean-c-frontend#158, `frontend_cas_weak_dropped`). On a fetch of
+an object that is not lock-free it makes a compare-exchange loop of
+`libatomic` calls in a statement expression, which the semantics
+evaluates as any other (`frontend_init_and_loops`). The rules check the same
+lock-freedom condition (`atomicAccessOf`). The lock-freedom
+macros come from the profile through the frontend's predefined macros:
+every `__GCC_ATOMIC_*_LOCK_FREE` macro the frontend defines, as GCC
+does (`BOOL`, `CHAR`, `CHAR16_T`, `CHAR32_T`, `WCHAR_T`, `SHORT`, `INT`,
+`LONG`, `LLONG` and `POINTER`; there is none for `__int128`, whose
+16-byte atomics are not lock-free on the baseline target), is 2, and
+`__GCC_ATOMIC_TEST_AND_SET_TRUEVAL` 1 (from which `<stdatomic.h>`'s
+`ATOMIC_*_LOCK_FREE` come, 7.17.1p3), and `__atomic_always_lock_free(16,
+0)` is 0 (`SemTestsAtomicsFrontend.frontend_lock_free_macros`,
+`frontend_layout`). The semantics defines no rule for these macros: they
+are constants of the source.
+
+**One step per operation.** With one thread an atomic operation is a
+single access, and a read-modify-write, an exchange or a successful
+compare-exchange is a read and a write in one step with nothing between
+them, so it is indivisible (7.17.7.5p2, 7.17.7.3p2, 7.17.7.4p3,
+6.5.16.2p3). Each rule reaches the bytes through `Mem.ALoad`,
+`Mem.AStore`, `Mem.ARmw` and `Mem.ACasFail`, which carry the order and
+are the ordinary `Mem.Load` and `Mem.Store` here (so the value read is
+decoded from the memory the step is given, with the same rules for
+dead, out-of-bounds, misaligned, read-only and indeterminate cases as
+any access: `load_dead_ub`, `store_readonly_ub`). Each `AtomicStep` is
+labelled (`AtomicAcc`) with the order (`consume` labelled `acquire`, as
+GCC implements it, for the fences too, which 7.17.4.1p2 makes the same;
+`labelOrder`), the object's bytes and the values read and written, and
+for a compare-exchange the bytes of `*expected` it reads (`casOk`) or
+writes (`casFail`), the ordinary accesses that are part of the
+operation; `Step.atomic` drops the label. The concurrency milestone is
+to refine `Step.atomic` into an interaction with the memory model, and
+the wrappers into the memory model's operations, from this label.
+
+**Memory orders.** An order has no effect with one thread: it only
+constrains what other threads may observe (5.1.2.4, 7.17.3). An order
+that the operation does not allow is undefined (7.17.7.1p2: a store may
+not be `consume`, `acquire` or `acq_rel`; 7.17.7.2p2: a load may not be
+`release` or `acq_rel`; 7.17.7.4p2: a compare-exchange's failure order
+may not be `release` or `acq_rel`, nor stronger than its success order),
+a "shall" outside a constraint (4p2), so those rules have an order
+premise and there is no step (`load_order_ub`, `store_order_ub`,
+`cas_order_ub`). "Stronger" is GCC's rank (`MemOrder.rank`: `relaxed` <
+`consume` < `acquire` < `release` < `acq_rel` < `seq_cst`; `casOrdersOk`),
+as GCC checks it. *Model choice:* C17 does not say whether `acquire` is
+stronger than `release`; under the rank it is not, so `release` success
+with `acquire` failure is allowed, as GCC allows it. For a constant
+order the frontend rejects these programs at compile time
+(`atomic.invalid-order`, `frontend_invalid_order`); a non-constant order
+makes a `libatomic` call (or, for the fetches, flag operations and
+fences, GCC's `seq_cst`), so the rules' premise is reached only through the AST
+directly. Exchange and read-modify-write allow every order (7.17.7.3,
+7.17.7.5). The fences `atomic_thread_fence` and `atomic_signal_fence`
+(7.17.4) are no-ops with every order: there is no other thread and no
+signal handler (`fences_noop`); each has its own rule with its order
+(`consume` labelled `acquire`), for milestone 10.
+
+**Read-modify-write** (`AtomicRMWNew`): integer operations as compound
+assignment computes them (the old value converted to the computation
+type, the operation, `intArith`, undefined in its cases, the conversion
+back), GCC's nand (`~(old & operand)`, `rmw_nand`), `+ - * /` on `float`
+and `double` (`FltArith`, never undefined, F.3; `rmw_double_add`; not
+under `#pragma STDC FENV_ACCESS`, which the semantics does not support),
+also when the object is an integer and the operand floating (`x += 0.5`
+on an `_Atomic int` or `_Atomic _Bool` computes in `double`), the
+result converted back as by assignment (6.5.16.2p3: to `_Bool` by
+comparison with 0, 6.3.1.2, `fltBack`, as for the non-atomic operator; to another integer by
+truncation, undefined out of range, 6.3.1.4p1; `rmw_bool_double`,
+`rmw_float_in`). The floating case covers only conversions of the slice
+both ways (`AtomicRMWOpIn` requires `FltCompoundInSlice`, as the
+non-atomic operator does): a node with a conversion the slice has not is
+stuck, outside the semantics, not undefined. `x += 1.0` on an `_Atomic
+__int128`, lock-free on a target with 16-byte atomics, is covered, as
+the 128-bit integer types convert to and from the floating types
+(`IsWideInt`, *Small constructs*; `rmw_float_in`). The operations also include
+pointer arithmetic for `p += n` and `p++` on an `_Atomic(T *)`, scaled by
+the element size and undefined out of the object as for the non-atomic
+operator (6.5.6p8; `rmw_ptr_scaled`, `rmw_ptr_oob_ub`), and the fetch
+builtins on a pointer, which compute on the address,
+`(T *)((uintptr_t)old ± (uintptr_t)n * size)` (GCC's do not scale, size
+1; Clang's do; GCC's `<stdatomic.h>` defines C17's `atomic_fetch_add`
+and `atomic_fetch_sub` as GCC's builtins, so on an `_Atomic(T *)` they
+move the address by bytes, not elements: *model choice*, following GCC,
+where C17 7.17.7.5p3 with 6.5.6 has the element size,
+`frontend_pointers`), never undefined from the arithmetic (7.17.7.5p3:
+"no undefined results"), with the ordinary conversions: the old pointer's
+address is exposed, and the result designates an object only as an
+integer-to-pointer conversion of it does (TS 6010; `rmw_ptr_address`).
+An indeterminate old value has no conversion, so no step (`rmw_indet_ub`).
+A floating operation may permit several results (`FltArith`: a NaN
+operand, F.3), and some of them may have no conversion back to an
+integer object (a NaN, an infinity, an out-of-range value, 6.3.1.4p1):
+then the operation is undefined although other results have a step
+(`AtomicUBSome.farithBack`, `Step.atomicUBSome`; `rmw_snan_ub`), as
+`RedUB.fcompoundBack` has it for the non-atomic operator; the result of
+the operation is not angelic.
+The value is the old value for the fetch-then-operate forms and postfix
+`++`/`--`, else the new. GCC's `x += p` on an atomic integer
+(`intPtrAdd`, as the non-atomic `intPtrAddAssign`) is outside.
+
+**Compare-exchange** (7.17.7.4). It compares the object's value with
+`*expected` as `memcmp` would (7.17.7.4p3, and NOTE 1, p4): integers by value,
+which on this target is their representation; `float` and `double` by
+bit pattern (`-0.0` is not `+0.0`, a NaN is equal to itself when its
+bits are; `cas_float_bits`); pointers as `==` compares them
+(`Mem.PtrEq`, with its placement constraint). *Model choice:* comparing
+pointers by `==`, not by their bytes, does not expose either pointer; an
+indeterminate value (or a pointer to a dead object) is not compared, so
+the operation is undefined, as any other use of such a value is
+(`cas_indet_ub`; *Bytes and the uninitialised-read rule*). A `_Bool`
+object and `*expected` are compared and copied as `unsigned char`
+(`casChunk`). The comparison is of representations, and a `_Bool` byte
+other than 0 or 1 (written through a character pointer) has no `_Bool`
+value but is still compared: it differs from 0 and 1, and the failed
+exchange overwrites it (`cas_bool_bytes`). No other integer type of this
+target has padding bits. A successful
+compare-exchange (`casOk`) reads `*expected` (an ordinary read), then
+stores `desired` in one atomic access with the success order, and
+yields 1 (`cas_success`); its label (`AtomicAcc.casOk`) has both, with
+the value read from each: two pointers with the same address and
+different provenance (one past the end of an array and the start of the
+object after it) compare the same, so the exchange succeeds and the label
+keeps both pointers (`cas_ptr_provenance`). *Model choice:* a successful
+compare-exchange does not require `*expected` to be modifiable, as GCC's
+`__atomic_compare_exchange` writes it only on failure; C17 makes passing
+a pointer to non-modifiable storage to the generic function's
+non-`const` parameter undefined (7.1.4p1) even on success, but the
+frontend's node does not tell the generic function from GCC's builtin,
+and the semantics takes the more defined of the two. When an exchange
+may also fail (a weak one, 7.17.7.4p5, or a pointer comparison that may
+go either way), that failure writes `*expected`. If that write is
+undefined, the operation is undefined although its success has a step
+(`AtomicUBSome.casFailBack`, `cas_weak_readonly_ub`). A failing one (`casFail`) is
+one step too: the atomic read with the failure order, the ordinary,
+non-atomic copy of the object's bytes into `*expected`, and the value 0
+(`cas_failure`). The copy is of abstract bytes (`Mem.CasWriteBack`; 7.17.7.4p3:
+"updates the contents of the memory pointed to by `expected` with that
+pointed to by `object`", contents and not a value, and the `memcpy` of
+NOTE p4), not the value read re-encoded. An object holding an address as
+integer bytes therefore leaves those bytes in `*expected`, and they keep
+the provenance that a later read of them can find
+(`cas_ptr_writeback_bytes`). A failed exchange does not store `desired`,
+but it uses it: the missing value of a call that reached the `}` of a
+non-`void` function is undefined on either outcome (6.9.1p12;
+`cas_void_desired_ub`; on success `Mem.encode` has no bytes for it, as
+for a store or an exchange). *Model choice:* the operands are not
+otherwise checked as a call's arguments would be (`Step.Passable`: an
+indeterminate value, a dangling pointer). The pinned frontend gives C17's
+by-value functions (`atomic_store`, `atomic_exchange`,
+`atomic_compare_exchange_*`, where C17 makes such an argument undefined)
+the same nodes as GCC's buffer forms (`__atomic_store(&x, &v, o)`,
+`__atomic_exchange`, `__atomic_compare_exchange`, whose operand is the
+buffer `*v`, which GCC copies), and as `=` on an `_Atomic` object, which
+copies an indeterminate value as any assignment does. The semantics
+takes the more defined reading for all of them (`cas_indet_desired`), and
+the frontend is asked to tell the forms apart
+(kim-em/lean-c-frontend#154, `frontend_buffer_forms`). The label (`AtomicAcc.casFail`) carries the three
+accesses, in the order the rule makes them: the atomic read of the
+object, the plain read of `*expected` with its value, and the plain
+write of `*expected` (`casOk`'s has the plain read between the atomic
+read and write; C17 does not order the two reads, nor can one thread
+observe it), so
+milestone 10 can treat the write as the separate, non-atomic access it
+is. *Model choice:* the write-back is in the same step as the read, so
+no other evaluation in the full expression comes between them; the
+operation is a function call in C (7.17.1), whose body is not
+interleaved with the caller's evaluations (6.5.2.2p10, 5.1.2.3p3). A strong compare-exchange
+fails only if the values differ (`cas_strong_no_spurious`); a weak one
+may fail whatever the comparison gives (7.17.7.4p5, `cas_weak_spurious`).
+A compare-exchange on an object defined `const` is undefined even when it
+would fail (`Mem.WritableAt`, `cas_readonly_ub`): the operation is a
+read-modify-write of the object (7.17.7.4p3, 6.7.3p6), and on x86-64 a
+`lock cmpxchg` writes its destination whatever the comparison gives.
+The failure's write-back into `*expected` checks the writability of the
+block, as every store does (*Writability*). So do the atomic store, the
+exchange, the read-modify-writes and a successful compare-exchange on
+the object: a `const` member of a non-`const` structure reached through
+a cast (`__c11_atomic_store((_Atomic int *)&s.x, 1, 5)` for `struct S {
+const _Atomic int x; } s;`, undefined by 6.7.3p6) is not detected, as
+it is not for an ordinary store, and such structures are outside the
+intake (`Slice.memberOk`) until the semantics tracks `const` per
+member.
+
+**Sequencing.** *Model choice:* an atomic operation is sequenced like a
+call. Its operands are unsequenced with each other (`NoConflict`, as a
+call's arguments, 6.5.2.2p10; `store_conflict_ub`), their accesses are
+settled as a call's when the operation yields its value
+(`Footprint.settleCall`), so the implicit read of a compound assignment
+whose right operand it is does not conflict with them
+(`CompoundNoConflict`; `atomic_call_compound_ok`). Its value fills its
+place as a call's return does (`PlugRet` in `Step.atomic` and
+`Step.atomicVol`, as `Step.retInternal`), so the first operand of a
+sequenced operator around it is settled by it too: `i += (i = 1,
+atomic_load(&x))` is defined (`atomic_comma_before_call_ok`,
+`atomicVol_comma_before_call`), with the atomic node written directly
+(`__c11_atomic_load`, `__atomic_load_n`). Through GCC 11's
+`<stdatomic.h>`, whose `atomic_load` is a statement expression around
+the node (*Outside, and why*), it is not: the statement expression's
+value fills its place by `Plug` (`Step.stmtExprVal`), not `PlugRet`, so
+the write to `i` is not settled as by a call and `CompoundNoConflict`
+makes the update undefined (*Known imprecisions*). The operation's own
+accesses are not in the value's footprint, so they never conflict with
+the rest of the full expression. For the generic functions this is
+6.5.2.2p10 (they are generic functions, 7.17.1). For the operators on
+`_Atomic` objects, which the frontend's nodes do not distinguish from the
+functions, it is more defined than C17, where `x = x++` on an `_Atomic
+int` is as unsequenced as on an `int` (6.5p2); the semantics gives it a
+meaning, which the compiler must then implement (it is a restriction on
+the compiler only). This describes the atomic node, not always the whole
+source builtin. With a constant order and a buffer of the object's type,
+the pinned frontend lowers a generic builtin such as
+`__atomic_load(&x, (x = 1, &out), 0)` to `*(x = 1, &out) = load(x)`, one
+assignment whose operands are unsequenced. The load may therefore read
+`x` before or after `x = 1`, and the two accesses do not conflict, since
+the load's own access is not in its footprint
+(`frontend_buffer_sequencing`). GCC's builtins are not C17 functions,
+and GCC 11 reads 0 here. The semantics allows that outcome and also the
+other one.
+
+**Undefined behaviour.** `Step.atomicUB` makes an `AtomicRedex` with no
+`AtomicStep` undefined: an order the operation does not allow, an access
+that is undefined, an arithmetic result that is (`step_atomicUB`).
+`Step.atomicUBSome` makes one undefined also when it has a step, if one
+of its permitted results is undefined (`AtomicUBSome`: a floating
+read-modify-write whose result may not convert back, `rmw_snan_ub`; a
+compare-exchange whose possible failure's write-back is undefined,
+`cas_weak_readonly_ub`), as `Step.exprUBSome` does for `RedUB`. A
+floating update whose permitted results all convert back is not one
+(`rmw_one_no_ubsome`). As
+for `RedUB.placed` and `Step.volUB`, this holds also once more addresses
+are revealed (`Mem.RevealMore`): the placement is the implementation's,
+so an `_Atomic _Bool` read of a pointer's low byte, 0 or 1 for some
+placements and 2 for others, is undefined (`atomic_placement_ub`). An
+atomic node the semantics does not cover (`AtomicNodeIn` false) is not
+an `AtomicRedex`, so it is stuck, outside the semantics, not undefined.
+
+**Volatile.** A volatile atomic load or store is one access that is both
+atomic and volatile: `Step.atomicVol` makes it, with the atomic access
+(`AtomicStep`) and `Step.vol`'s event (`AtomicVolStep`: the address,
+revealed, and the value as an ABI value), recorded as `Step.vol` records
+its events (`atomic_vol_load`, `step_atomicVol`), and `Step.atomic`
+excludes it, so it has no step without the event
+(`atomic_vol_not_silent`, `atomic_vol_store_not_silent`); with no step it is
+undefined (`Step.atomicVolUB`, `step_atomicVolUB`). *Model choice:*
+read-modify-writes, exchanges and compare-exchanges of a volatile object,
+and a volatile `expected`, are outside (stuck). A read-modify-write or
+exchange of a volatile object is a read and a write of it. For a
+compare-exchange the volatile accesses depend on the outcome. If the
+object is volatile, success reads and writes it and failure only reads
+it. If `*expected` is volatile, success reads it once and failure reads
+it and writes it. *Multi-event steps* (`State.emit`) now give such a
+step its events in order; using them for these operations is a
+follow-up.
+
+**Outside, and why.** Atomic structures, unions, enumerations and
+complex types, and `long double` on the baseline target (no chunk); objects that are not lock-free and
+the loads, stores, exchanges and compare-exchanges with a non-constant
+order (`libatomic` calls: those with evaluable arguments reach the
+environment under its contract, `Contract.any` by default, as no
+contract states `libatomic`'s behaviour; the others pass a value
+through a compound literal first, *Lock-freedom*); `intPtrAdd`;
+floating read-modify-writes under `FENV_ACCESS`; the volatile operations
+above. Two source forms reach the atomic rules only through another
+construct, which the frontend wraps the operation in
+(`SemTestsAtomicsFrontend.frontend_wrapped`):
+`__sync_bool_compare_and_swap` and `__sync_val_compare_and_swap` pass
+the expected value as a compound literal (`compoundLit`), and GCC's
+`<stdatomic.h>` defines the generic functions with a pointer argument
+(`atomic_load`, `atomic_store`, `atomic_exchange`,
+`atomic_compare_exchange_strong` and `_weak`, and their `_explicit`
+forms, and `atomic_init`, which GCC 11's header defines through
+`atomic_store_explicit` with `memory_order_relaxed`; Clang's
+`__c11_atomic_init`, written directly, is the relaxed store of *Types*)
+as statement expressions (`stmtExpr`) around the generic
+builtins. So is `kill_dependency` (7.17.3.1), which GCC 11's header
+defines as a statement expression that evaluates its operand into a
+temporary and yields it, evaluating `i++` once (`frontend_wrapped`).
+The semantics has rules for both constructs (*Compound literals and
+statement expressions*), so these forms are evaluated through them;
+the intake refuses both, as it does atomics. In
+`__sync_val_compare_and_swap(&x, 0, 1)` the compound literal is the
+node's `expected` lvalue itself and the result a read of its object
+after the node (`frontend_sync_cas_literal`), so a failing exchange's
+write-back (`cas_failure`) is what it yields: with `x == 2`, 2, and `x`
+unchanged, as GCC's builtin returns the old value. *Frontend gap:* on
+success nothing is written back, so the result is the `expected`
+operand, not the value read from the object. For integers the two have
+the same bits, but pointers compare as `==` compares them
+(`cas_ptr_provenance`), so a pointer with the object's address and
+other provenance (one past the end of the array before it, 6.5.9p6)
+succeeds and is yielded in place of the object's pointer, where GCC
+yields the old value. The intake refuses atomics, and the fix belongs
+in the frontend's lowering (kim-em/lean-c-frontend#163). No test runs the
+whole sequence of steps; it is that of the two sets of rules, each
+tested on its own. The `__atomic_*_n`, `__c11_atomic_*`, the other `__sync_*`
+builtins, and the generic `__atomic_load` and friends written directly,
+reach the rules. *Frontend gap:* `__atomic_test_and_set` and
+`__atomic_clear` access an object of another type (a `volatile _Atomic
+_Bool`, say) through an `unsigned char` lvalue from which the pinned
+frontend drops the `volatile` qualifier (`frontend_flags`). On such a
+flag they are ordinary atomic accesses with no volatile event, where GCC
+treats them as volatile. On a `volatile unsigned char` the qualifier is
+kept: `__atomic_clear` is a volatile atomic store with its event, and
+`__atomic_test_and_set` a volatile exchange, outside (*Volatile*); the
+intake refuses atomics, and the fix belongs in the frontend
+(kim-em/lean-c-frontend#144). Two more frontend gaps, documented and
+pinned by tests: GCC's fetch builtins on a pointer convert their operand
+as `(long)(T *)n`, which for a negative `n` is a pointer-to-integer
+conversion out of range, undefined (6.3.2.3p6), where GCC subtracts
+(kim-em/lean-c-frontend#146, `frontend_pointers`); and a folded
+`__atomic_is_lock_free` (and so `atomic_is_lock_free`) drops its pointer
+argument, so its side effects are lost, which 7.1.4p1 forbids
+(kim-em/lean-c-frontend#147, `frontend_lock_free_eval`). And
+`__atomic_clear` rejects the order `consume`, which C17 allows for
+`atomic_flag_clear_explicit` (7.17.8.2p2), the operation GCC's header
+maps to it (kim-em/lean-c-frontend#149, `frontend_flags`). A plain,
+non-constant order selected as `seq_cst` is not evaluated
+(kim-em/lean-c-frontend#152, `frontend_runtime_order_dropped`; *Lock-freedom*). GCC's
+`atomic_flag` is an atomic structure (`_Atomic struct { _Bool __val; }`
+on this target, where `__GCC_ATOMIC_TEST_AND_SET_TRUEVAL` is 1), so an `atomic_flag` object has no size (`objSize`) and is
+outside (7.17.8), although the flag builtins on a `_Bool` or `unsigned
+char` reach the rules. So is an `atomic_flag` the environment defines
+(`extern atomic_flag g;`): `__atomic_test_and_set(&g, o)` and
+`__atomic_clear(&g, o)` are lowered to an `unsigned char` exchange and
+store (with a `volatile` qualifier dropped, kim-em/lean-c-frontend#144;
+`frontend_flags`), but using `g` asks its declared type to have a size
+(`Linked.WF.objTypes`, `DeclTypeOK`), so the program does not link
+(`atomic_flag_decl_not_ok`).
+None of this is reachable from the compiler yet, by two checks. The
+driver's frontend profile has no atomics (`frontendProfile`:
+`__STDC_NO_ATOMICS__`, and every use of `_Atomic` or an atomic builtin is
+refused before elaboration). The AST intake (`Slice.check`) refuses
+`_Atomic` types and every atomic node (`slice.atomic`), but not a
+builtin the frontend has folded away: in the frontend's default profile,
+`__atomic_is_lock_free(4, (++side, &x))` on a plain `int x` becomes `1`,
+dropping `++side` (#147), and `check` accepts the result
+(`tests/lean/IntakeTests.lean`). A client of the AST intake alone does
+not get that refusal.
+
+## Thread-local storage (`Tls.lean`, `Linked.WF`, `EnvOp.threadStart`)
+
+An object declared with `_Thread_local` (or `thread_local`, in C17 a
+macro for `_Thread_local` from `<threads.h>` (7.26.1p3) and a keyword
+only from C23; GNU `__thread`, which GCC treats alike in C) has **thread storage duration**
+(C11 6.2.4p4): "Its lifetime is the entire execution of the thread for
+which it is created, and its stored value is initialized when the thread
+is started. There is a distinct object per thread, and use of the
+declared name in an expression refers to the object associated with the
+thread evaluating the expression." The frontend records it on the object
+(`GlobalVar.threadLocal`), at file scope and for a block-scope `static`
+or `extern` declaration (6.7.1p3; a block-scope `static _Thread_local`
+object is lifted to a global of no linkage, its unit's own, as any
+block-scope `static`, `tls_block_static_distinct`), and diagnoses the
+constraints within one unit: declarations that disagree
+(`decl.thread-local-mismatch`), a block-scope one without `static` or
+`extern` (`decl.thread-local-block`), and the address of a thread-local
+object in a static initialiser (`frontend_tls_constraints`).
+A thread-local object cannot have a variable length array type
+(6.7.6.2p2), but it may have another variably modified type: a
+block-scope `static _Thread_local int (*p)[n];` is valid C17, and the
+frontend accepts it, emitting `vlaBound` and `vmStatic` entries for the
+bound. Those statements have no step rule on this branch (their
+semantics is the VLA pull request's, #157), so such a declaration is
+outside the modelled domain, as for any variably modified type: the
+semantics of thread storage duration does not extend to it.
+
+**One thread, for now.** The semantics is single-threaded until the
+concurrency milestone: every step is the main thread's, the thread that
+runs `main` and every call into the units. Thread storage is specified so
+that a multi-threaded semantics extends it without changing it (a model
+choice; `Tls.lean`):
+
+* **Instances.** Each thread has its own instance of every thread-local
+  object, a block (`TlsMap`: for the startup block of a thread-local
+  symbol, the block of the thread's instance).
+* **The main thread's instances** are the symbols' startup blocks
+  (`Linked.mainTls`). The main thread starts at program startup, so its
+  instances are initialised as the static objects are, before any code
+  runs (5.1.2p1, 6.7.9p10; the frontend gives a thread-local object a
+  `GlobalInit` exactly as a static one): `InitMem` gives each its block holding its initialiser
+  (`InitBlock`), and each is an instance for the thread started at time 0
+  (`main_instances`, `main_instance_init`). A file-scope
+  `_Thread_local int x;` without an initialiser is a definition by
+  GCC's convention, not by C17's rule: 6.9.2p2 makes a tentative
+  definition only of a declaration with no storage-class specifier or
+  with `static`, and `_Thread_local` is one (GCC places `x` in `.tbss`,
+  and the pinned frontend gives it no `GlobalInit`, as for a tentative
+  definition). Its value zero is then C17's: 6.7.9p10 initialises an
+  object of thread storage duration with no initialiser to zero. So
+  the startup state (*The startup state*) includes the main thread's
+  instances, and nothing else in it changes.
+* **Fresh instances.** A thread started later, at logical time `t`, gets
+  new blocks (`TlsInstance L m₀ b t blk`): each a copy of the object's
+  block `b` in the startup memory `m₀` as it was at startup, so of the
+  object's one definition (6.9p5), whoever defines it: its size,
+  alignment, writability and owner, and its initial bytes (the image of
+  `.tdata`/`.tbss`, not the current value of another thread's instance,
+  6.2.4p4 "initialized when the thread is started"); alive from `t`
+  (`fresh_instance_init`). For an object the environment defines, that
+  fixes the bytes its definition gives and the size it chose once for an
+  array declared without a length (`extern _Thread_local int a[];`), so
+  every thread's instance has the same layout and initial value as the
+  main thread's. `Mem.allocTls` is the function that allocates one, for
+  a thread-local object a unit defines (`none` for any other symbol,
+  `allocTls_not_tls`): the next block, born now (`m.clock`, never a
+  later time), with the contents `Linked.tlsBlockOf` gives (the same
+  `InitBlock` as the startup block); the next block advances, so
+  successive allocations are distinct blocks and keep the earlier ones,
+  and the clock does not (`allocTls_instance`, `allocTls_fresh`,
+  `allocTls_twice`). `Mem.threadStart` is a thread's start, the function
+  a multi-threaded semantics calls: at time `t = m.clock` it allocates an
+  instance of every thread-local object the units define, all born at
+  `t`, then advances the clock once, and gives the thread's start time
+  and its instance map (`threadStart_LV`, `threadStart_after_change`:
+  the instances hold the initial bytes even after the main thread's
+  instance changed). `ThreadStart L m m' t τ` is the relational form a
+  semantics steps by: it is `Mem.threadStart` with a witness that the
+  new memory still has a consistent placement, so a start that leaves no
+  room for its instances is not a step (`threadStart_placed`,
+  `threadStart_no_room`), and it needs the tick unused: no block of `m`
+  is born at `m.clock`. Every other allocation advances the clock
+  (`Mem.alloc`), so this fails only after an instance allocated outside
+  a thread's start (`Mem.allocTls` alone), and then the start is not a
+  step (`threadStart_tick_used`). It also needs no block at `m.next` or
+  after (as `InitMem.noOther` and every allocation keep), so that
+  `Mem.allocTls` overwrites none (`threadStart_cursor_used`). So the units' blocks born at `t` after
+  startup are exactly that thread's instances. The new instances are unshared
+  and unrevealed, also those of objects with external linkage
+  (`threadStart_exported_unshared`), although foreign code on the new
+  thread may name such an object by its symbol: the environment reaches
+  only shared blocks (`Mem.EnvOps`), so before the concurrency milestone
+  lets the environment start a thread it must share a new thread's
+  instances of the exported objects at its start, as `InitMem` shares
+  the main thread's (`ExportReach.sym`). An instance of an object the environment defines holds
+  the environment's bytes, as at startup, and is the environment's to
+  allocate.
+* **Designation.** A name designates the instance of the thread
+  evaluating it (`Linked.resolveIn L inst u name`: the thread's instance
+  for a thread-local symbol, the symbol's block for any other;
+  `resolveIn_other_thread`). For the main thread that is the symbol's
+  block (`Linked.resolveIn_main`), which `Red.globalVar` gives
+  (`Linked.resolve`), so the existing rule already designates the main
+  thread's instance (`tls_var_main_instance`,
+  `tls_var_only_main_instance`, `tls_read_main_instance`), and `&x` is a
+  pointer to it (`Red.addrOf`, 6.5.3.2p3). **Deferred to the
+  concurrency PR (milestone 10), by the coordinator's decision on this
+  slice (the concurrency design asks that a thread-local name resolve
+  through a per-thread instance map, not the global symbol-to-block
+  table; doing it now would change `Red.globalVar` and the compiler's
+  proofs that use it, with only one thread to test it on):** that PR adds the evaluating thread's
+  instance map to `Act` and replaces `L.resolve` in `Red.globalVar` by
+  `L.resolveIn` with that map, so that a thread-local name no longer goes
+  through the global symbol-to-block table; until then the two agree on
+  the main thread by `Linked.resolveIn_main`, which pins the
+  single-threaded meaning the swap must keep. A pointer to an instance is an ordinary
+  pointer, and an access through it an ordinary access while the
+  instance lives, from any thread: accessing another thread's instance
+  is implementation-defined (6.2.4p4), and with GCC and glibc it is an
+  ordinary memory access (each thread's TLS block is ordinary memory in
+  the process's address space). Nothing in the semantics refuses it
+  (blocks carry no thread), so the concurrent semantics needs no change
+  for it.
+* **Lifetime.** An instance lives as long as its thread (`TlsExit L t`:
+  the end of the thread started at time `t > 0` ends exactly its
+  instances' lifetimes, the units' blocks born at `t` after startup, so
+  the static objects, the environment's blocks and other threads'
+  instances live on; all at the one moment the thread ends, whatever the
+  order they are listed in, `TlsKill`; and the clock then advances once,
+  past the thread's end, so a later access through a pointer to one is
+  undefined, 6.2.4p2; `tls_exit_dead`, `tls_exit_det`,
+  `tls_exit_keeps_static`, `tls_exit_not_main`, `tls_exit_needs_alive`,
+  and from `Mem.threadStart` to the end, `mV2_exitBlock`,
+  `threadStart_exit`). `TlsExit` is a memory helper, not a thread rule:
+  the memory does not record which times were thread starts, so the
+  multi-threaded semantics, which records each thread, must apply it
+  only to a live thread that `ThreadStart` started at `t` (at any
+  other time it would kill what the units allocated then, and a thread
+  with no instances could end repeatedly). Both helpers cover the units'
+  own thread-local objects: for one the environment defines,
+  `Mem.threadStart` allocates nothing and maps nothing
+  (`threadStart_foreign`), its instances being the environment's, so the
+  concurrency milestone must put their instance map and their lifetime
+  in the environment's contract before the environment may start a
+  thread. The main thread ends only with the process (`exit`,
+  or returning from `main`, which is calling `exit`, 5.1.2.2.3), so its
+  instances, like the static objects, never die: returning from `main`
+  frees only `main`'s blocks (`main_return_keeps_tls`; and with an
+  automatic object of `main` alive, it dies and `x` still reads its
+  value, `main_return_frees_local_keeps_tls`), and they stay alive while
+  the `atexit` handlers run (glibc never frees the main thread's static
+  TLS block): a registered `void` handler called by `exit` reads what
+  `main` stored (`atexit_reads_main_tls`, closed, step by step: the
+store, the return calling `exit`, the callback and the read are each
+shown, and the registration enters as the trace; a run composed from
+`closedInit` is left to the executable stepper). `TlsExit` is not used by the single-threaded semantics.
+  The one way C17 has to end the main thread before the process,
+  `thrd_exit` (or `pthread_exit`) called on the only thread, is not
+  modelled: the process then terminates as if by `exit` only after the
+  last thread has terminated (7.26.5.5p5), so the `atexit` handlers run
+  with the main thread's instances already dead (6.2.4p4). The semantics
+  refuses it as it refuses a thread start: the environment ending the
+  main thread is an operation, `EnvOp.threadExit`, in the response to
+  that call, and a contract violation (`Mem.EnvBadOps.threadExit`,
+  `thread_exit_envWrong`; *Restrictions*, 16).
+
+Nothing about thread storage is undefined in the single-threaded
+semantics that is not undefined for a static object: the undefined
+behaviour of 6.2.4p2 for another thread's instance after that thread
+ended needs a second thread. Thread-local objects are read-only when
+`const`, aligned, sized, initialised and accessed exactly as static ones.
+GCC's `tls_model` attribute (`GlobalVar.tlsModel`) is a code-generation
+choice with no meaning in the semantics, which ignores it.
+
+**Linking** (`Linked.WF`). Two conditions, both translation failures,
+so a set of units violating either has no semantics:
+
+* `tlsAgree`: every declaration of an object agrees on whether it is
+  thread-local. C11 6.7.1p3 is a constraint ("If `_Thread_local` appears
+  in any declaration of an object, it shall be present in every
+  declaration of that object"), and the declarations of an object with
+  external linkage in different units declare one object (6.2.2p2). ELF
+  agrees: a symbol is `STT_TLS` or not, and GNU `ld` refuses a TLS
+  definition against a non-TLS reference, a non-TLS definition against
+  a TLS reference, and two references that disagree ("TLS reference in
+  g.o mismatches non-TLS reference in h.o"; GCC 11.5 and binutils run as
+  black boxes, also against a shared library's definition;
+  `tls_mismatch_unlinkable`, `tls_refs_mismatch_unlinkable`,
+  `tls_agree_ok`). The check covers every declaration of a symbol of the
+  program, used or not, as 6.7.1p3 does; `ld` sees only the declarations
+  the units use, so the semantics refuses slightly more (an unused
+  declaration of `int x` in one unit against a thread-local `x` in
+  another), which no conforming program has. A symbol that no unit
+  defines or uses is not a symbol of the program (*Linking*, *Unused
+  declarations*), and its declarations are not compared, as they are not
+  compared for type compatibility either (6.2.7p2): two units that only
+  declare `x`, one thread-local and one not, and never use it link,
+  although 6.7.1p3 is violated. The violation has no effect on any
+  execution (no block, no reference, nothing `ld` sees), so accepting it
+  only accepts more programs, as with unused incompatible declarations.
+* `tlsNoAddr`: no static initialiser takes the address of a thread-local
+  object. An address constant designates an object of static storage
+  duration (6.6p9), and every initialiser of an object of static or
+  thread storage duration consists of constant expressions or string
+  literals (6.7.9p4, a constraint: "All the expressions in an
+  initializer for an object that has static or thread storage duration
+  shall be constant expressions or string literals"), so `int *p = &t;` and `_Thread_local int *q =
+  &t;` are not C17 constant expressions (6.6p10 lets an implementation
+  accept more, and the modelled toolchain cannot: GCC reports
+  "initializer element is not constant", and no ELF relocation gives the
+  address of a thread's instance), while
+  `_Thread_local int *q = &g;` for a static `g` is an address constant
+  and links (`tls_addr_const_unlinkable`, with the relocation in the
+  flattened form only and refused by that condition alone,
+  `LP_wf_but_noAddr`; `tls_init_static_addr_ok`).
+* `tlsNoRef`: nor does the typed form of a static initialiser name a
+  thread-local object anywhere (`staticInitRefs`), by the unit's own
+  declaration of the name: neither an arithmetic constant expression
+  nor an address constant may designate one (6.6p7, p9; the operand of
+  a `sizeof` whose type is not a variable length array type, or of
+  `_Alignof`, is not evaluated (6.5.3.4p2), and the frontend folds it;
+  a thread-local object never has a variable length array type,
+  6.7.6.2p2, and a `sizeof` of such a type, which is evaluated, is no
+  constant expression:
+  `int n = sizeof t;` links and does not make `t` a symbol,
+  `frontend_sizeof_tls_links`). The walk covers arrays, structures and
+  unions (`tls_nested_ref_unlinkable`, each correctly sized and refused
+  by that condition alone: `lArr_wf_but_noRef`, `lStr_wf_but_noRef`,
+  `lUni_wf_but_noRef`). The condition is on the
+  frontend's folded initialiser, not on every name the source writes:
+  `int *p = 1 ? &g : &t;` for a static `g` is the address constant `&g`
+  (6.6p7; the unselected arm is not evaluated, 6.5.15p4), which GCC and
+  Clang accept in strict C17, and the frontend drops the arm `&t`, so it
+  links (`frontend_unselected_tls_links`).
+  The flattened form alone cannot tell: a `Linked` program may give
+  `_Bool b = (_Bool)&t;` an integer as its flattened form, with no
+  relocation for `tlsNoAddr` to see, and with nothing else using `t` it
+  is not even a symbol of the program (`tls_typed_ref_unlinkable`, with
+  `t` only declared; every other condition holds of that program,
+  `LB_wf_but_noRef`). Neither `&t` nor `(_Bool)&t` is a C17 constant
+  expression, though 6.6p10 lets an implementation accept more forms.
+  The modelled toolchain cannot accept `int *p = &t;` (ELF has no static
+  relocation that gives a thread's instance's address). It does accept
+  `(_Bool)&t`: GCC 11 and Clang take it as an extension and fold it to
+  `1`. Refusing that one is a subset choice, made by the pinned frontend
+  and by `Linked.WF`.
+
+An object the units declare `extern _Thread_local` and no unit defines
+belongs to the environment, as any external object (`InitBlock.objEnv`).
+The environment's definition of it is thread-local too, since `ld`
+refuses anything else; the semantics has no foreign declarations to
+compare, and assumes (a model choice) the link that produced the program
+succeeded. The driver's link check (`Driver.CLinkCheck.wfCore`) is
+stricter than `Linked.WF`: it refuses every thread-local object the
+program uses (a symbol of it), as the compiler's intake does
+(`slice.global`, `intake_refuses_tls`), until the compiler slice; an
+unused thread-local declaration links (`unused_tls_decl_links`). It
+checks `tlsNoRef` as stated, unit by unit (`Driver.CLinkCheck.noTlsRef`,
+which collects the unit's thread-local names once and skips the
+initialisers when there are none), so `_Bool b = (_Bool)&t;` is refused
+even though `t` is not a symbol (`typed_tls_ref_refused`), with a
+diagnosis naming the initialised object and `t`
+(`Driver.CLinkCheck.problem`, `tlsRefOf`).
+
+**The environment boundary.** Foreign code accesses a thread-local
+object of the units through its exported symbol (with `__tls_get_addr`,
+or `%fs`-relative code in the initial-exec and local-exec models) or
+through a pointer it was given. On the main thread, the only one, that
+is the main thread's instance: an exported thread-local object is
+shared, exposed and revealed at startup as any exported object
+(`ExportReach.sym`; `exported_tls_shared`), and the environment reads and
+writes it with its ordinary operations (`EnvOp.read`, `EnvOp.write`),
+during a call as before. The instance's address is the main thread's: in
+the loaded image it is inside the static TLS block that the loader places
+next to the thread control block, not at a link-time address. The
+semantics chooses it at run time and asserts nothing more about it:
+an exported instance's address is revealed at startup (`InitMem`), as
+any shared object's; an instance not shared at startup is revealed
+lazily, when its address is first observed. Neither is a link-time
+symbol value.
+So the instances must not be pinned to link-time addresses: the bridge's
+pinned placements (`Main.pin`, `Main.pins`, *Restrictions*, 9) are for
+static objects, and when the compiler slice comes a thread-local
+symbol's block is left out of them (its symbol's value is an offset in
+the TLS segment, not an address), its address revealed lazily as any
+unrevealed block's, or taken from the thread pointer. A foreign object's
+startup bytes never hold a pointer to a thread-local object (`EnvBytes`,
+`env_startup_no_tls_ptr`, and for a thread-local object the environment
+defines, `env_startup_no_env_tls_ptr`): no static initialiser, foreign or ours, can
+produce one (an address constant designates an object of static storage
+duration, 6.6p9, 6.7.9p4, and no relocation gives an instance's
+address), and the bytes of a pointer to the ordinary exported `g` are
+admitted as before. The condition is on the symbols: a block of the
+environment's own storage that no symbol names (`EnvStatic`) is not
+classified by storage duration, so a startup pointer to one is admitted
+whatever it is in the foreign component (a foreign thread-local object
+no unit names is outside what the semantics distinguishes; as above, no
+static initialiser can produce such a pointer either). It is also on the pointer, with its
+provenance, that a relocation gives: integer bytes stay admitted
+whatever their value, and if a foreign object's startup bytes happen to
+equal the run-time address of an exported instance (exposed at startup),
+an integer-to-pointer conversion of them may designate it
+(`Mem.IntToPtr`), as for any exposed object (`env_startup_tls_addr_int`). Such bytes can come from a
+static initialiser: 6.6p9 allows an integer constant cast to a pointer
+type in an address constant, and GCC and Clang accept `int *p = (int
+*)0x1000;` in strict C17. What no static initialiser gives is the
+symbolic relocation to an instance (the pointer with its provenance),
+and that is what `EnvBytes` excludes; a numeric address that happens to
+match an instance is a guess about the layout, admitted as any other
+integer. A foreign constructor function run before `main`
+could store one, but the real constructor execution is not covered: the
+closed boot has no environment operations before `main`, and
+constructors are trusted to change no byte the units can see
+(docs/TRUST.md, *Initializers and finalizers*). This constrains the
+startup state only: during the execution, foreign code accesses an
+exported instance as any exported object (*The environment boundary*,
+below).
+
+**Threads of the environment are refused.** The environment can start a
+thread: the units call `thrd_create` or `pthread_create`, or a foreign
+component starts one of its own. Such a thread would have its own
+instances of the units' thread-local objects, could call into the units
+and see those instances, and would run concurrently with them; the
+single-threaded semantics can model none of this. So a thread start is an
+operation of the environment, `EnvOp.threadStart`, among the operations
+of the response in which it happens (the `extRet` of `pthread_create`,
+an `envStep`, or the operations before a `callIn`, `exit` or `abort`;
+or the `asmStep` or `asmRet` of an `asm` block),
+and it is never permitted: `Mem.EnvBadOps.threadStart` makes the
+response a contract violation, which `Step.envBad` takes to `envWrong`,
+and so does `Mem.AsmBadOps.threadStart` during a block, through
+`Step.asmBad`, whatever the block's clobbers (`asm_thread_envWrong`;
+the same for an end of the main thread, `Mem.AsmBadOps.threadExit`),
+behaviour `Beh.envBad` after the trace so far, in the open semantics
+(the closed semantics has no step to `envWrong`, `CStep.step`: no
+closed execution takes such a response, and none ends in `Beh.envBad`) (`thread_start_bad`,
+`thread_start_after_ops_bad`, `thread_start_not_permitted`,
+`thread_start_envWrong`, `thread_start_callIn_envWrong`). That
+classifies the announced response, not the program: the execution ends
+there in a contract violation, not in undefined behaviour of the units,
+so the source semantics does not call a program unsafe for starting a
+thread, but nor does it say the program is safe. An unannounced success
+(under `EnvSpec.any`) is an ordinary return, after which the caller's
+success branch runs, single-threaded, and may itself be undefined. Either
+way the real, multi-threaded execution is not covered by the main theorems from the thread start on, and the
+`envBad` behaviour is no help there: refinement excuses a target only
+once its trace contains the violating response, and no target trace
+contains a thread start (below). Such executions are outside the target
+model, and so outside the guarantee (*Restrictions*, 16). The refusal
+rests on the announcement: a callback from another thread cannot be told
+apart from one on the main thread in the trace, which carries no thread
+identity, and a successful `pthread_create` response with no
+announcement is, by itself, an ordinary return. So the specification of
+the environment must say which responses start a thread: the contract
+of a function that creates one (`thrd_create`, `pthread_create`)
+requires the announcement in every response that reports success, and
+then an unannounced success is a violation of that contract
+(`thread_create_unannounced_envWrong`). The most general specification,
+`EnvSpec.any`, has no such contract and permits the unannounced success
+(`thread_create_unannounced_any`); with it, the refusal rests on every
+execution's responses being labelled faithfully, with every thread
+start announced (and every end of the main thread, `EnvOp.threadExit`), which is the caller's obligation (*Restrictions*,
+16). That obligation holds under every specification, not only
+`EnvSpec.any`: a thread start must be announced in the first response
+it can affect, which may be a call into the units from the new thread
+before the creating call returns, or one made while it never returns. A
+contract that checks only the success return, as
+`thread_create_unannounced_envWrong`'s does, is a backstop for that
+return, not a substitute for the announcement. The one exception is the
+one *Restrictions*, 16 makes: a thread the environment starts without
+the units' knowledge whose activity the model cannot observe (no memory
+the units can observe, no call into them, no input, output or volatile
+access) need not be announced, and its start appears in no response; a
+helper thread with any such effect, direct or through the foreign
+component's private state deciding a response the units see or the
+termination of the process, is a thread start like any other, and must
+be announced in the first response it can affect. The target lifting has no such operation (`Open.Ops` has no rule
+for it): the target model is single-threaded too, so no target trace
+contains a thread start or the end of the main thread.
 
 ## The environment (open semantics)
 
@@ -4757,7 +5643,10 @@ parameters, each compatible with the promoted type of the definition's
 parameter (6.7.6.3p15, 6.2.7p2; `Linked.WF.knrProto`,
 `knr_proto_unlinkable`, `empty_oldstyle_proto_unlinkable`: `int f(int);`
 does not link with `int f() { return 0; }`), whether or not any call
-is made through the prototype; and a symbol with internal linkage that
+is made through the prototype; all declarations of an object agree on
+whether it is thread-local, and no static initialiser takes the address of, or names,
+a thread-local object (`tlsAgree`, `tlsNoAddr`, `tlsNoRef`: *Thread-local
+storage*); and a symbol with internal linkage that
 the program uses is defined in its own unit (6.9p3: the environment
 cannot define it, so `static int f(void);` called but never defined does
 not link; `Linked.WF.localDef`, `static_fn_undefined_unlinkable`). The
@@ -4772,25 +5661,113 @@ counts, and qualifiers do. The frontend's own `QualType.same` is
 `partial`, so the semantics has its own total, structural relation, and
 the one C asks for between declarations (6.2.7p2) and between a call and
 the function called (6.5.2.2p9) is compatibility (6.2.7p1):
-same integer kind (6.7.2p5), pointers to compatible types with identical
-qualifiers (6.7.6.1p2), arrays of compatible element types whose lengths
-agree when both are known (6.7.6.2p6), and functions with compatible
-returns and, if both have prototypes, the same number of parameters,
-compatible unqualified parameter types and the same ellipsis; if only one
-has a prototype, it has no ellipsis and no parameter type that the
-default argument promotions change (6.7.6.3p15; `compat_semantic`).
+the same integer (6.7.2p5), floating or complex kind,
+pointers to compatible types with identical qualifiers (6.7.6.1p2),
+arrays of compatible element types whose lengths agree when both are
+integer constant expressions: an incomplete, variable (`[n]`) or
+unspecified (`[*]`) length is compatible with any (6.7.6.2p6,
+`arrayLenCompat`; the compatibility is of the types, statically: when
+both lengths are evaluated and differ, 6.7.6.2p6 also makes undefined
+the evaluation that needs them compatible, which the slice does not
+reach, as it has no variable length arrays), the atomic versions of compatible types (6.2.5p27,
+6.7.3p11: an atomic type is compatible with no non-atomic one; its
+recorded alignment does not take part, and its recorded size must agree,
+a model requirement: 6.2.7p1 can make structures of different sizes
+compatible across units, `char data[]` with `char data[8]` as last
+members, 6.7.6.2p6, which `CompMatch` excludes too; the frontend's size
+0 for an atomic structure or union incomplete in its unit matches any,
+*Atomics*), and functions with
+compatible returns and, if both have prototypes, the same number of
+parameters, compatible unqualified parameter types and the same
+ellipsis; if only one has a prototype and the other is a declarator
+with an empty identifier list that is not part of a definition, the
+prototype has no ellipsis and no parameter type that the default
+argument promotions change (6.7.6.3p15; `compat_semantic`). The other
+rule of 6.7.6.3p15, for a prototype against an old-style definition
+(the same number of parameters, each compatible with the promoted type
+of the definition's, so `int f(int);` does not agree with `int f() {
+return 0; }`), is not in `tyCompatIn`, whose function types do not
+record whether they come from a definition: `Linked.WF.knrProto` asks
+it of every old-style definition and each prototype of its symbol. An atomic type counts as changed when
+its non-atomic type is (`_Atomic short` is, `_Atomic int` is not;
+`compat_atomic_promo`). This is GCC's resolution of an unclear point:
+C17 does not say whether the promotions apply to an atomic integer type
+(6.2.5p27 makes `_Atomic short` a type distinct from `short`, and the
+promotions are not preceded by the atomic lvalue conversion of
+6.3.2.1p2), and GCC reports `int f();` and `int f(_Atomic short);` as
+conflicting while accepting `int f(_Atomic int);`. The frontend takes
+the other reading: its `selfPromoting` counts every atomic type as
+unchanged. So it accepts `int f(); int f(_Atomic short);` in one unit
+and merges the two into the prototype. The semantics refuses the same
+declarations when they are in two units (`link_compat_c17` tests both
+placements), so the result depends on where the declarations are
+written. Aligning the two is a frontend change, outside this
+repository. For now this cannot be reached: the intake refuses atomic
+parameters (`profile.atomics`).
 `Linked.CompatTy L u₁ u₂` takes the units of the two types, so that
 tagged types, whose table indices are per unit, can be compared through
-their entries: it is `tyCompatIn R` for some relation `R` between the
-two tables' entries (`Linked.CompatBy`) that relates only entries
-matching member by member (`Linked.CompRel`, `compMatch`: the same tag,
-kind and, if both are complete, members of the same names, offsets,
-bit-field data and alignments, of types compatible by `R`, in the same
-order; 6.2.7p1), and, within one unit, relates an entry only to itself.
+their entries: it is `tyCompatIn R (Linked.enumRel L u₁ u₂)` for some
+relation `R` between the two units' composite tables (the witness of
+`Linked.CompatBy`) that relates only entries of compatible definitions
+(`Linked.CompRel`), and, within one unit, an entry only to itself (a
+unit's table has one entry per type, 6.7.2.3p5). The relation between
+enumerated types is no witness: it is fixed, `Linked.enumRel`, below. Two
+structures or unions match (`CompMatch`) with the same tag (or none for
+both) and kind and, if both are complete, a one-to-one correspondence
+of their members (`memberMatch`: the same names, offsets and bit-field
+data, and types compatible by `R` and `Linked.enumRel`) and the same size
+and alignment, whether or not GCC's `packed` attribute was written (it
+is no C type information; the layout it gives is what is compared:
+`union __attribute__((packed)) U { char c; }` and `union U { char c; }`
+are compatible, `compat_packed_layout`); a structure's members correspond in order, a
+union's in any order (6.2.7p1; `MembersCorrespond`: some reordering of
+one matches the other member by member; `compat_union_any_order`).
+A member's recorded alignment (`Member.align`) is not compared
+(`compat_member_align`). The frontend does not keep alignment specifiers
+(`_Alignas(4) int x` and `int x` both have 4), and the driver refuses
+them on members before elaboration (*Structures and unions*). So in the
+driver's units the field holds only GNU layout data: what `packed` or
+`aligned` makes of the type's alignment, or an atomic type's recorded
+alignment, which the frontend can give differently for one type
+(https://github.com/kim-em/lean-c-frontend/issues/162). The
+layout is compared through the offsets, the bit-field data and the
+structure or union's size and alignment. Packing a member can change that
+layout: `union U { unsigned b : 3; }` has size and alignment 4, and 1
+with `b` packed, so those do not link. Where another member keeps the
+layout, it does not: `union U { int x; unsigned b : 3; }` links with
+the same union with `b` packed, in another order, and so does
+`struct S { int x; int y; }` with `x` packed. Members that differ only
+in an alignment specifier therefore match, where 6.2.7p1 makes the
+types incompatible (*Known imprecisions*).
 For recursive types (`struct node { struct node *next; }`) compatibility
 is the largest such relation, so any one shows it; the linking check
-builds a candidate from the pairs the types meet and checks it
-(`Driver.CLinkCheck.compatB`, `compatB_sound`). Enumerated types are
+builds a candidate of the composite pairs the types meet (for unions,
+the unnamed members paired in order among those of one key, `unnamedKey`:
+the member's shape and, recursively, the keys of its members, in order
+for a structure and sorted for a union, down to the names and the
+unnamed bit-fields' layouts and types), prunes it to the pairs that
+match, and checks it (`Driver.CLinkCheck.compatB`, `compatB_sound`). It
+finds a union's correspondence in the order written or greedily (`corr`,
+of the members sorted by name, an unnamed one by its key, when the
+sorted keys agree: each member takes the first one left that it
+matches). Two unnamed members of one union with one key make no name
+accessible and are alike down to their bit-fields, so the greedy choice
+loses nothing; it can miss a correspondence only where the key cannot
+tell unnamed bit-fields of two enumerated types apart (it records an
+enumerated type by its tag, or without one by its constants, the
+tables' indices being the units' own, so two of one tag declared in
+different scopes look alike), or in an elaborated AST whose union makes
+one name accessible twice (a constraint violation, 6.7p3 with
+6.7.2.1p13, which the frontend refuses), as the key records a named
+member's name, not its type, or in a union with two anonymous atomic
+structures whose members share names (`_Atomic struct { int x; };` and
+`_Atomic struct { unsigned x; };`), which the frontend accepts, as it
+makes no name visible through an atomic member, and whose keys are one,
+so they are paired in order (DriverTests `link_compat_c17`; the driver's
+guard on atomic members refuses them anyway), or where the 64-bit hashes by which a key
+records its nested anonymous members' keys collide (`canonKey`): such
+units are refused, the check being
+sound, not complete. Enumerated types are
 compared through their entries too (`Linked.enumRel`, `enumMatch`;
 6.2.7p1): across units, the same tag (or none for both) and, if both are
 complete, the same constants, names and values, in any order (a
@@ -4798,24 +5775,50 @@ one-to-one correspondence: the names of one enumeration's constants are
 distinct, 6.2.1p4); within one unit, an entry only with itself (one entry
 per enumerated type, 6.7.2.2p4). An incomplete entry (a GNU forward
 reference, `enum e;`) is compatible with any entry of its tag
-(`enum_match`, `enumRel_units`, `link_enum_by_constants`). Three
+(`enum_match`, `enumRel_units`, `link_enum_by_constants`). Five
 departures from 6.2.7p1, each a restriction (C says the types are
 compatible; here they do not link, so the program has no semantics).
 That two enumerated types agree on having a fixed underlying type, and
 then on that type, is no departure: C23 6.2.7p1 asks it (`enum e :
 unsigned int { A };` and `enum e { A };` are incompatible), and on one
-target compatible underlying types are the same type. The three:
-the members of two unions must be listed in the same order, which C
-does not ask; two complete enumerated types without a fixed underlying
-type must also have the same compatible integer type, which differ for
-the same constants only with GCC's `packed` attribute or
-`-fshort-enums`; and an enumerated type is not
-compatible with its compatible integer type (6.7.2.2p4: `enum e f(void)`
-and `unsigned f(void)` are compatible in C, not here). The semantics has
-no enumerated objects (*Restrictions*), so the intake still refuses a
-structure or union reaching an enumerated member from any symbol a unit
-defines or uses (`Slice.checkLinkReach`), and the link check refuses one
-reached from any declaration of a linked symbol
+target compatible underlying types are the same type. The five: First,
+`CompMatch` compares whether two complete structures have a flexible
+array member (`hasFlexibleArray`), so `struct S { long a; char b; char
+c[]; }` and the same with `char c[1]` (whose members' types are
+compatible, 6.7.6.2p6, and whose sizes and alignments agree on this
+target) are not compatible. Removing that comparison alone would not relate
+every such pair: `CompMatch` also asks for the same size, offsets and
+alignment, a requirement of the model rather than of 6.2.7p1, and
+`struct S { char tag; char data[]; }` and the same with `char data[1]`
+have sizes 1 and 2. Second, `Linked.WF.knrProto` refuses every
+old-style definition that a prototype declares with an atomic parameter
+the promotions could change (`promoChanges`: `_Atomic` of an integer
+type of rank below `int`, of `float` or of an enumerated type), whatever
+the prototype, so `int f(_Atomic short);` against `int f(x) _Atomic
+short x; { ... }` is refused. The frontend records the atomic type as
+the parameter's incoming type, not a promoted type, and compilers differ
+on these: GCC 11 accepts `int f(_Atomic int);` against `int f(x) _Atomic
+short x; { ... }`, Clang 15 refuses it. Other atomic parameters
+(`_Atomic int`, `_Atomic(int *)`) promote to themselves, so their
+recorded types are compared as they are, and GCC 11 and Clang 15 accept
+the matching declarations.
+DriverTests `link_compat_c17` checks this project's refusal, not the
+host compilers. Third, two complete enumerated types without a fixed
+underlying type must also have the same compatible integer type, which
+differ for the same constants only with GCC's `packed` attribute or
+`-fshort-enums`. Fourth, an enumerated type is not compatible with its
+compatible integer type (6.7.2.2p4: `enum e f(void)` and `unsigned
+f(void)` are compatible in C, not here). Fifth, an aligned typedef's
+alignment is compared as part of the qualifiers (`qtCompatIn`, `q ==
+q'` on `Quals`, whose `align` is no C qualifier), so with `typedef int
+AI __attribute__((aligned(8)))`, `AI *` and `int *` are not compatible
+though the frontend treats them as compatible (*Variadic functions*, where
+`VaInexact.aligned` covers it for `va_arg`). The semantics has no values of
+enumerated, complex or atomic types in structures and unions
+(*Restrictions*), so the intake still refuses a structure or union
+reaching such a member from any symbol a unit defines or uses
+(`Slice.checkLinkReach`), and the link check refuses one reached from
+any declaration of a linked symbol
 (`Driver.CLinkCheck.enumUnitsOK`, part of `Driver.CLinkCheck.wfCheck`,
 which the driver's post-link gate runs, and `--check-image` of C units
 alone; `--check-image` mixing a registry `--unit` with a `--c-unit`
@@ -4824,9 +5827,12 @@ does not run it, as it does not run the rest of the link check:
 declaration's type is compared by its constants (a prototype returning
 `enum e { A }` fails against a definition returning `enum d { B, C }`),
 and the intake refuses it in a declaration the unit uses or defines, as
-an enumerated type is not a type of the slice. A caller
-with elaborated units that have not passed the intake (`Slice.check`)
-must not rely on the link check for them (issues #111, #121). For a
+an enumerated type is not a type of the slice. The member-type guard is a
+restriction, not a guard against a gap in `Linked.WF`, which
+`wfCore` checks soundly but not completely. A caller with elaborated
+units that have not passed the intake (`Slice.check`) gets `Linked.WF`
+from the link check, but not the slice's other restrictions (issues
+#111, #121). For a
 K&R definition, 6.7.6.3p15 also compares a prototype's parameters with
 the definition's promoted ones (`funCompat` cannot: a function type does
 not record the definition's parameters); the linking check does
@@ -4875,10 +5881,14 @@ static storage duration are initialised before program startup):
   aligned for every declaration (6.7.5p7: `_Alignas(32) extern int x;`
   in one unit and `extern int x;` in another give an alignment of 32,
   `env_obj_align_all_decls`), read-only if its type is `const`;
+* the main thread's instances of the thread-local objects are these
+  blocks, initialised in the same way (*Thread-local storage*);
 * the environment's objects hold bytes it chose (`EnvBytes`): integers,
   or the eight fragments in order of a pointer stored whole, which keeps
   its provenance, to a block it can name (a symbol with external linkage
-  or its own storage): a foreign `int (*p)(void) = f;` holds a pointer to
+  or its own storage), never to a symbol with a thread-local declaration,
+  the units' or the environment's (no static initialiser gives an
+  instance's address, *Thread-local storage*): a foreign `int (*p)(void) = f;` holds a pointer to
   `f`'s block, which `ExportReach` shares and `p()` in the units calls
   (`foreign_fnptr_bytes`; PLAN.md's provenance model);
 * after the symbols' blocks, one block per string literal of the units
@@ -5133,8 +6143,9 @@ undefined). Model choices are marked *(choice)*.
   type (`(int *)p` with `p` an `int *`, which the frontend gives as a
   `cast` conversion, not `pointerToPointer`) is the value itself
   (`Conv.castPtr`, 6.3p2), also to a pointer to an atomic or complex
-  type, which the frontend gives the operand's type exactly
-  (`cast_ptr_identity_atomic`; `cast_ptr_identity`). So is GNU's cast
+  type (`cast_ptr_identity_atomic`, `cast_ptr_identity`: `tyCompat`
+  relates these types to themselves since 6.2.7p1 is followed, *Type
+  compatibility*). So is GNU's cast
   of a structure or union to its own type (`(struct S)s`; GCC's manual,
   *Cast to a Union Type*), applied to the structure or union value that
   `s`'s whole read gives (`Red.loadAgg`, *Structures and unions as
@@ -5531,6 +6542,47 @@ justified*):
    template to a private function of the units whose address never
    escaped is likewise the environment's violation (`CallInTarget` asks
    for a shared function block), and is not covered.
+16. **Threads of the environment** (restricting the environment and
+   the guarantee). A thread start (`EnvOp.threadStart`: a successful
+   `thrd_create` or `pthread_create`, or a foreign component's own
+   thread) is a contract violation (`Mem.EnvBadOps.threadStart`) once it
+   is announced: the specification of the environment must give each
+   thread-creating function a contract requiring the announcement in its
+   success responses (a backstop), and under every specification the
+   caller must label the execution faithfully, announcing a thread start
+   in the first response it can affect (a call into the units from the
+   new thread may come before the creating call returns), since an
+   unannounced thread start is otherwise
+   an ordinary response (*Thread-local storage*); the same holds for
+   the end of the main thread below. It is refused since
+   the single-threaded semantics cannot give the new thread its
+   instances of the thread-local objects, run the units in it, or
+   interleave it with the main thread (*Thread-local storage*); so is
+   the end of the main thread before the process (`EnvOp.threadExit`,
+   `Mem.EnvBadOps.threadExit`: `thrd_exit` or `pthread_exit` on the only
+   thread, after which the `atexit` handlers run with its thread-local
+   objects dead, C17 7.26.5.5p5, 6.2.4p4). The target model has neither
+   operation (`Open.Ops`), and refinement excuses a target behaviour by
+   a source contract violation only once the target's trace contains the
+   violating response (`Beh.Improves`), so these executions are not
+   covered by the `envBad` exception: they are outside the target model,
+   and the main theorems say nothing about a real execution from its
+   first thread start or main-thread exit on. A thread the environment
+   starts without the units' knowledge (a library's helper thread) is
+   outside the model in the same way, and must be announced as any
+   thread start, unless its activity has no effect the model can
+   observe (such a thread need not be announced, and the execution is
+   covered as if it did not exist): it touches no memory the units can observe,
+   never calls into them, and makes no observable input or output
+   (`EnvOp.output`, `EnvOp.input`) or volatile access, since the target
+   model cannot interleave such an effect with the units' steps. The
+   checklist covers indirect effects too: a helper that touches only the
+   foreign component's private state is still observable, and must be
+   announced, if that state decides any response the units see (whether
+   or when a pending external call returns, the value it returns, the
+   operations before it, whether it calls back into the units) or the
+   termination of the process. TODO (concurrency milestone): threads, with their own instances
+   (`TlsInstance`, `Linked.resolveIn`, `TlsExit`).
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
@@ -5581,10 +6633,15 @@ a + 100;` and `int x = (_Bool)(a + 100);` would hide undefined
 behaviour; a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no identifier, no `_Bool` (or C23 `bool`) and
-no `typeof` (C23 `(typeof(true))p` converts to `_Bool`: issue #62)
-outside the operand of `sizeof`, which is not evaluated (also `sizeof _Generic(...)`),
-and a structure or union's no `_Bool` or `typeof` keyword and no
-typedef name declared with one (`compInitBad`: its initialiser may name
+no `typeof`, `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23
+`(typeof(true))p` converts to `_Bool`: issue #62) outside the operand of
+`sizeof`, `_Alignof`, C23 `alignof` or GNU `__alignof__`, which is not
+evaluated (a conservative token scan: a parenthesised operand, or a
+unary one of primary expressions and postfix operators, is skipped, and
+anything else, such as `__alignof__ __extension__ g`, is scanned) (also `sizeof _Generic(...)`; so `unsigned long n =
+alignof(typeof(true));` passes in C23, issue #54),
+and a structure or union's none of these `_Bool` and `typeof`
+keywords (any spelling above) and no typedef name declared with one (`compInitBad`: its initialiser may name
 objects, `&g`; this also refuses the defined
 `_Bool f = a;`, `_Bool b = (_Bool)1;` and `int x = E;` with an
 enumerator; TODO: the frontend keeps the converted operand, as it
@@ -5614,11 +6671,10 @@ that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
 startup memory, as no image of them can be loaded); enumerated types of different units,
 when both are complete, only with the same compatible integer type and
 use of a fixed underlying type (an incomplete `enum e;` matches any
-complete `enum e` with the same tag), an enumerated type never with an integer type, and unions of
-different units only with their members in the same order (*Type
+complete `enum e` with the same tag), and an enumerated type never with an integer type (*Type
 compatibility*); objects of an enumerated type (*Small constructs*);
 volatile `nullptr_t` objects (*Small constructs*); objects declared with a type outside the slice (other
-than an unused declaration); no attributes, TLS or inline-only
+than an unused declaration); no attributes or inline-only
 definitions, and no GNU `aligned(N)` on a defined function (the slice does
 not place code at a requested alignment); a compound assignment or
 `++`/`--` whose target is a `_Bool` (`slice.expr`; TODO: lower the
@@ -6116,16 +7172,55 @@ checked for compatibility (*Type compatibility*).
   A more precise semantics would make the bytes outside the frontend's
   defined-bit mask indeterminate; the mask is not in the AST
   (lean-c-frontend computes it for `--emit=data`, `Elab.definedMask`).
-* Structure and union types across units are compared member by member
-  (*Type compatibility*), but a union's members must be listed in the
-  same order in both units (6.2.7p1 allows any order), and enumerated
-  types must have the same compatible integer type, so some valid
-  multi-unit programs do not link. The same comparison checks calls to
-  the environment across the caller's and the definition's home tables
-  (`ExtTypeOK`): if two units declare `int f();` and pass pointers to a
-  `union U` whose members they list in different orders, one of the
-  two calls is undefined (`Step.callUB`), since the definition's home is
-  one of the two units.
+* An enumerated type is not compatible with its compatible integer type
+  (6.7.2.2p4: `tyCompatIn` compares types without the units' tables), so
+  some valid multi-unit programs do not link, nor are calls between the
+  two defined (*Type compatibility*): an unused declaration `enum E
+  f(void);`, which the intake keeps, does not link with a definition
+  `unsigned int f(void)` in another unit. For the same reason an
+  enumerated parameter type, atomic or not, counts as changed by the
+  default argument promotions (`promoChanges`), so `int f();` does not
+  agree with `int f(enum E x) { ... }`, which C17 makes compatible when
+  `E`'s compatible type is `unsigned int` (GCC accepts it), nor with
+  `int f(_Atomic(enum E) x) { ... }`, which GCC also accepts: whether the
+  promotions apply to an atomic type is unclear in C17, and the
+  semantics follows GCC's reading (*Type compatibility*). The frontend
+  takes the other reading (`selfPromoting`), so `int f(); int
+  f(_Atomic short);` is accepted in one unit and refused across two;
+  aligning the frontend is
+  https://github.com/kim-em/lean-c-frontend/issues/159. The intake refuses enumerated
+  types wherever a unit defines or uses them.
+* Less defined than C17 where the frontend gives one atomic structure
+  type two alignments (https://github.com/kim-em/lean-c-frontend/issues/162):
+  `typedef _Atomic struct S A;` before `struct S { int a, b; }` is
+  completed records `A`'s alignment as 4, after it as 8, so with `union
+  U { A x; }` the two units' `union U` have alignments 4 and 8.
+  `CompMatch` asks for the same alignment (the layout is a requirement
+  of the model), so the units do not link, and a `va_arg` read of a
+  `union U *` from one in the other is undefined (no case of
+  `VaInexact`), though the types are compatible (6.2.7p1). The model
+  does not paper over the frontend's layout: the fix is the frontend's.
+  The intake refuses atomic types, so lean-cc does not reach this
+  (DriverTests `link_compat_c17`).
+* More defined than C17 for members that differ only in an alignment
+  specifier: `memberMatch` does not compare a member's recorded
+  alignment, so `struct S { _Alignas(8) int x; long y; }` in an
+  elaborated unit and the same without the specifier (both of size 16
+  and alignment 8) are compatible here, where 6.2.7p1 makes them incompatible (and
+  a program declaring an object with both, undefined, 6.2.7p2). This is
+  sound: the offsets, the bit-field data and each structure or union's
+  size and alignment are still compared, so the two declarations
+  describe the same bytes, and every access agrees. It is also out of
+  reach of the driver, which refuses alignment specifiers on members of
+  structures and unions before elaboration (`alignedMemberRejections`,
+  DriverTests `aligned_member_at`); a caller with elaborated units of its
+  own gets the more defined reading.
+* Enumerated types across units must have the same compatible integer
+  type (*Type compatibility*), so some valid multi-unit programs do not
+  link. The same comparison checks calls to the environment across the
+  caller's and the definition's home tables (`ExtTypeOK`), so there too a
+  union's members may be listed in any order, and enumerated types must
+  agree on their compatible integer type.
 * A call whose callee has a parameter of an enumerated type or of type
   `nullptr_t`, and a call to the environment with a `nullptr_t`
   argument, is undefined (`Step.callUB`: neither type has a parameter
@@ -6249,6 +7344,105 @@ checked for compatibility (*Type compatibility*).
   assigned to `unsigned a:8`, may store any byte). C17 makes both values
   wholly indeterminate, so neither is undefined where C is not. The
   per-bit determinacy above would give both precisely.
+* Atomics (*Atomics*): the operators on `_Atomic` objects are sequenced
+  like the generic functions, which is more defined than C17 6.5p2; the
+  atomic versions of structures, unions and (on the baseline target)
+  `long double`, and the volatile read-modify-writes, exchanges and
+  compare-exchanges, are outside. The `libatomic` calls (non-lock-free
+  objects, non-constant orders) are of two kinds. Those with evaluable
+  arguments (a load, the generic buffer builtins) reach the environment
+  as external calls and are constrained only by the contract the
+  environment specification gives them (`Contract.any` by default), since
+  no contract states `libatomic`'s behaviour. Those that pass a value
+  through a compound literal (`__atomic_store_n`, `__atomic_exchange_n`,
+  `__atomic_compare_exchange_n`) evaluate the literal first, then are
+  the same (*Lock-freedom*). The memory model is milestone 10.
+* **Spurious UB for GCC's `_Bool` buffer load (frontend).** The pinned
+  frontend lowers `__atomic_load(&x, &out, 0)` on `_Bool` buffers as
+  `out = load(x)`, a typed `_Bool` load. If `x` holds a byte other than
+  0 and 1 (written through an `unsigned char *`), that load is undefined
+  (6.2.6.1p5), where GCC copies the byte. `__atomic_store` and
+  `__atomic_exchange` on `_Bool` buffers are the same, and so is the
+  desired buffer of `__atomic_compare_exchange`, an operand read as a
+  typed `_Bool` before either outcome, so a byte 2 in it is undefined
+  even when the comparison fails and only `*expected` is written. This UB is
+  spurious, but the intake refuses atomics (`slice.atomic`; the case is
+  pinned in `tests/lean/IntakeTests.lean`), so it does not reach the
+  compiler. The fix belongs in the frontend (kim-em/lean-c-frontend#154,
+  `SemTestsAtomicsFrontend.frontend_buffer_forms`). The same typed
+  lowering loses byte provenance on pointer buffers: GCC copies the
+  bytes of `src`, while `dst = load(src)` reads a pointer value, so
+  integer bytes spelling a not-yet-exposed address yield a pointer with
+  empty provenance, which a later exposure does not repair. The failed
+  compare-exchange's write-back, which the semantics controls, copies
+  bytes (`Mem.CasWriteBack`, `cas_ptr_writeback_bytes`); the buffer forms
+  wait for the same frontend fix.
+* **An external function's enumerated result is blamed on the
+  environment.** A call of an environment's function returning `enum E`
+  or `_Atomic enum E` (`extern _Atomic enum E get(void);`) is
+  `CallStep.external`'s: the types are compatible (`tyCompatIn`, by the
+  enumeration constants) and `noAbiTy` is `false` for them. But
+  `OfAbiRet` reads the result as `enum E` (`CType.nonAtomic`), for which
+  `OfAbi` has no case, as enumerated types have no values yet (*Small
+  constructs*), so every return, even of an enumerator, is the
+  environment's violation (`EnvViolation`, `atomic_enum_ret_unreadable`) instead of outside the
+  domain. The `_Atomic` case adds nothing to the `enum E` case of the
+  semantics without atomics (an `_Atomic struct S` result, by contrast,
+  is read as a `struct S` one, with the structure ABI:
+  `ext_atomic_struct_ret`), and neither reaches the compiler (the
+  intake refuses atomics, `slice.atomic`). The fix is a value or an
+  exclusion for enumerated types at the ABI boundary (`OfAbi` or
+  `noAbiTy`), with enumerated values.
+* **Spurious undefined behaviour through `<stdatomic.h>`'s statement
+  expressions.** GCC 11's `atomic_load` and the other generic functions
+  with a pointer argument are statement expressions around the atomic
+  node, and a statement expression's value is not sequenced as a call's
+  return (`Step.stmtExprVal` fills it by `Plug`), so `i += (i = 1,
+  atomic_load(&x))` is undefined here. C17 defines it when the generic
+  function is an actual call (6.5.2.2p10); 7.1.4p1 (with its footnote)
+  lets a library function implemented as a macro omit the call's
+  sequence points, so GCC's expansion is allowed to leave it
+  unsequenced, and the semantics follows the expansion it is given,
+  stricter than the call. The node written directly is sequenced as a
+  call (*Sequencing* under
+  *Atomics*). The intake refuses statement expressions and atomics, so
+  this does not reach the compiler.
+* **Spurious undefined behaviour for atomic structure or union
+  parameters.** A definition with a parameter of atomic structure or
+  union type (`int g(_Atomic(struct S) arg)`) has no binding rule: the
+  atomic type has no size (`objSize`, `atomicScalarOk`), so neither
+  `BindParams.cons` nor `consAgg` binds it. Its argument is read through
+  `_Atomic` as a structure (`OfAbiList` of `CType.nonAtomic`, the
+  structure ABI), so a callback into `g` with a valid argument is
+  `Step.callInUB`, and a direct call `Step.callUB`, even if `g` never
+  reads `arg`, where C defines the call. The intake refuses atomics, so
+  this does not reach the compiler: such a parameter is refused in a
+  definition and in a called external declaration (`slice.type`,
+  pinned in `tests/lean/IntakeTests.lean`). A return of atomic
+  structure type is the same: `Step.retOutUB` checks the padding layout
+  (`AggsLaidOut`) on the declared type, vacuously for the atomic
+  wrapper, while `ToAbiRet` encodes the structure (`CType.nonAtomic`),
+  so returning such a structure with an unsupported layout to the
+  environment is undefined, where the same return without `_Atomic` is
+  outside the domain. The intake refuses `_Atomic(struct S) f(void)`
+  too (pinned in the same file). The fix is an exclusion like
+  `VolAggParams` for these parameters (out of the domain, not undefined),
+  or a size and binding for atomic aggregates.
+* **Unlabelled atomic undefined behaviour (owed to milestone 10).**
+  `Step.atomicUB`, `Step.atomicVolUB` and `Step.atomicUBSome` step to
+  `.wrong` with no label: they do not record which access of the
+  operation is undefined, nor whether it is undefined from the access
+  itself (dead, out of bounds, misaligned, read-only, a forbidden order)
+  or from the value read (an indeterminate value, an arithmetic result,
+  a result with no conversion back). `Step.atomicUB` is negative (an
+  `AtomicRedex` with no `AtomicStep`, also once more addresses are
+  revealed), so it has no access to name. With one thread the label
+  is not needed, since the value read is the memory's. The memory model
+  needs it to check a value-dependent UB against the history entry it
+  chose, because another thread's write may supply a value that makes
+  the operation defined. Milestone 10 will replace the negative rule with
+  positive undefined cases, one per access and kind, each labelled like
+  `AtomicAcc` with no default (concurrency design, R12).
 * No proofs about the semantics yet (progress, the interpreter soundness
   and adequacy results of PLAN.md).
 
@@ -6327,6 +7521,18 @@ the mixed cases through their conversions, the undefined conversion
 back to `int`, the accesses' checks, the format of the kind, and the
 nodes in and outside the slice; `SemTestsFltCompoundFrontend.lean`
 checks the computation types and conversions the frontend gives them.
+`VerifiedCC/C/SemTestsCompat.lean` covers type compatibility across
+units (*Type compatibility*): union members in any order and one to
+one, atomic, complex and variable length array types, GCC's `packed`
+attribute taking no part, and the refusal
+of old-style definitions with atomic parameters that the promotions
+could change, each beside an
+incompatible case (enumerated types: `SemTestsSmallGaps.lean`,
+`enum_match` and `enumRel_units`); tests/lean/DriverTests
+`link_compat_c17` links the same cases from C source, and
+`tests/fixtures/union-order` (`tests/run.sh`) compiles and runs two units
+that declare a union with its members, the unnamed one included, in
+opposite orders, one storing to members the other reads.
 `SemTestsVolatileFrontend.lean` checks that the frontend converts
 discarded volatile lvalues, and the initialisation steps it emits for
 volatile arrays (in strict C17 too, and in layout order for designators).
@@ -6415,3 +7621,31 @@ checks the shapes the frontend gives them, and `tests/lean/DriverTests.lean`
 `VerifiedCC/C/SemTestsInt128Float.lean` tests the 128-bit integer
 types' floating conversions at the boundaries of their ranges, in a
 compound assignment, and at the frontend.
+
+`VerifiedCC/C/SemTestsAtomics.lean` covers atomics (*Atomics*): the
+atomic types' sizes, chunks and compatibility, lock-freedom, loads and
+stores with the orders they allow, exchange, read-modify-writes on
+integers (signed overflow, wrapping, nand), pointers (scaled, out of
+bounds, on the address) and `double`, compare-exchange (success, failure
+and its write-back, strong and weak, the orders, indeterminate values,
+`const` objects, floating bit patterns), the fences, `Step.atomic`,
+`Step.atomicUB` with placement-dependent undefined behaviour, volatile
+atomic loads (`Step.atomicVol`, `Step.atomicVolUB`), and what is outside;
+`SemTestsAtomicsFrontend.lean` checks the nodes, orders and operations
+the frontend gives the operators and builtins, its rejection of invalid
+constant orders, the layout and the lock-freedom macros.
+
+`VerifiedCC/C/SemTestsTls.lean` covers thread-local storage
+(*Milestone 4, thread-local storage*): agreement of the declarations at
+linking, address constants of thread-local objects, block-scope
+thread-local objects (two of one name in one unit are two objects), a
+well-formed linked program with thread-local objects that boots from a
+startup state, the main thread's instances at
+startup and fresh instances as copies of the startup blocks, designation and reads of the current thread's instance,
+another thread's instances, the end of a thread (all its instances at
+once), exported thread-local
+objects at startup, and thread starts by the environment (under a
+contract requiring their announcement, and under `EnvSpec.any`); and, at the
+frontend boundary, which declarations are thread-local (a bare one is
+a definition, zero), the constraints
+the frontend diagnoses, and the intake's refusal.

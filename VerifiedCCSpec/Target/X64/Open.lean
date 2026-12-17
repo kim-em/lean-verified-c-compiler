@@ -408,7 +408,11 @@ C library hands out, such as `malloc`'s, is writable storage, C17
 read-only data is one range, the hull of its `.rodata` pieces, so an
 allocation in an unmapped gap of that hull is refused: the environment
 of an image with such a gap is to keep it free (docs/C-SEMANTICS.md,
-*Restrictions*, 12; PR 21's eighth review). -/
+*Restrictions*, 12; PR 21's eighth review). A thread start or
+the end of the main thread (`EnvOp.threadStart`, `EnvOp.threadExit`)
+has no rule: the target model is single-threaded,
+as the source is, where it is a contract violation
+(docs/C-SEMANTICS.md, *Thread-local storage*). -/
 inductive Ops (I : Image) : DataMem → Heap → List EnvOp → DataMem → Heap → Prop
   | nil {m h} : Ops I m h [] m h
   | read {m h a v ops m' h'} : byte m a = some v → Ops I m h ops m' h' → Ops I m h (.read a v :: ops) m' h'

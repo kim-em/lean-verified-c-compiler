@@ -62,7 +62,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
       · exact ⟨_, _, .retIndetUB hp⟩
     · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := fun e c k' a' stk' h =>
         hi ⟨e, c, k', a', stk', h⟩
-      by_cases hr : ∃ m₁ r, ToAbiRet L (L.comps a.unit) m a.fn.type.ret.ty v m₁ r
+      by_cases hr : ∃ m₁ r, ToAbiRet L (L.comps a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r
       · obtain ⟨m₁, r, hto⟩ := hr
         obtain ⟨hm₁, -⟩ := MemOK.pres hs.1 (toAbiRet_pres hto)
         obtain ⟨hm₂, -⟩ := MemOK.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)

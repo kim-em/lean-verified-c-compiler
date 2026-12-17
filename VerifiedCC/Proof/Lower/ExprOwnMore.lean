@@ -89,7 +89,7 @@ theorem head_of_ready' {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest 
   rotate_left
   · exact ⟨fun _ _ _ _ => .inl (hw.ctx (isCtx_one nd ty)), fun _ => hw.ctx (isCtx_one nd ty)⟩
   cases hcr with
-  | @int wb sg ev =>
+  | @int _ wb sg ev =>
     simp only [List.nil_append, List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     cases ht : C.truth m w with
@@ -100,7 +100,7 @@ theorem head_of_ready' {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest 
       obtain ⟨z, rfl⟩ := int_of_truthD hv.2 ht
       obtain ⟨h₁, h₂⟩ := hready _ fp ⟨z, b, hv.1, ht, ht⟩ hb₁
       exact ⟨fun ρ' m' s' h => Adv.ctx1 hs (h₁ ρ' m' s' h), fun h => (h₂ h).pre (hs.ctx (isCtx_one nd ty))⟩
-  | @ptr p =>
+  | @ptr _ p =>
     simp only [List.singleton_append, List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     refine ⟨fun ρ' m' s' h => ?_, fun h => ?_⟩
@@ -229,7 +229,7 @@ theorem head_logRight {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty 
   have hcu := MR.catchUp (m := m) hA hmr rfl (gr_seqd hg) (tr_seqd ht)
   have hb := (MR.bounds hmr).1
   cases hsb with
-  | @int w s e =>
+  | @int _ w s e =>
     refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (fun h => ?_)
     · cases hi with
       | set he =>
@@ -251,7 +251,7 @@ theorem head_logRight {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty 
         · exact (h ⟨_, _, .set (by simp [Expr.eval, hv1, eval_constOf_zero, IR.asInt]; rfl)⟩).elim
         · exact (hv.2.notPtr _ rfl).elim
       · exact hw.ctx (IsCtx.seqd _ _ _)
-  | @ptr p =>
+  | @ptr _ p =>
     refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (fun h => ?_)
     · cases hi with
       | @ptrTruth _ _ _ v b he htr =>
