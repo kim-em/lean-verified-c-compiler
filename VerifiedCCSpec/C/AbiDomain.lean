@@ -1,0 +1,67 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Value
+
+/-!
+# The domain of the ABI relation (decision 50)
+
+`Abi.AbiMatch` (`Target/X64/Abi.lean`) covers calls whose parameters and
+result are scalars of the slice: integers and pointers (class INTEGER),
+and `float` and `double` (class SSE). `SigCovered` is the one place this
+domain is stated (docs/design/ABI-MATCH.md, section 4). Each new case of
+`AbiMatch` widens it in the same change.
+
+The predicate has a direction (section 8). A call *in* to one of our
+definitions takes no `va_list` parameter, because the environment started
+such a list and our model has no cursor for it (Q4). A call *out* may
+pass one, as `vprintf` takes it. An outbound call may be variadic
+(`printf`). An inbound one cannot, since a variadic definition is no call
+target (`CallInTarget`).
+
+Until PR C, nothing uses this predicate. Then the C semantics' environment
+rules make a call in to an uncovered definition a violation, and the
+compiler refuses a call out of an uncovered type.
+-/
+
+namespace VerifiedCC.C
+
+open CFrontend CFrontend.Ast
+
+/-- The direction of a call across the boundary. -/
+inductive Dir where
+  /-- The environment calls one of our definitions. -/
+  | inbound
+  /-- Our code calls the environment. -/
+  | outbound
+  deriving DecidableEq, Repr
+
+/-- A parameter or result type of the slice's ABI: an integer or pointer
+type with an INTEGER ABI value (`abiWidth`), or a floating type with an
+SSE format (`abiFmt`; `long double` has none). -/
+def abiScalar (T : Target) : CType → Bool
+  | .int k => (abiWidth T (.int k)).isSome
+  | .pointer _ => true
+  | .float k => (abiFmt T k).isSome
+  | _ => false
+
+/-- The type `__va_list_tag *`, which a `va_list` parameter has after
+adjustment (C17 6.7.6.3p7; psABI §3.5.7). -/
+def isVaListParam (cs : Array Composite) : CType → Bool
+  | .pointer q =>
+    match q.ty with
+    | .composite c => (cs[c]?.bind (·.tag)) == some "__va_list_tag"
+    | _ => false
+  | _ => false
+
+/-- **The calls `AbiMatch` covers** in direction `d`. Every parameter is a
+scalar of the slice (`abiScalar`), and so is the result unless it is
+`void`. A call in takes no `va_list` parameter and is not variadic. -/
+def SigCovered (d : Dir) (T : Target) (cs : Array Composite) : FunType → Bool
+  | .mk r ps v _ =>
+    (match r.ty with | .void => true | t => abiScalar T t) &&
+    ps.all (fun p => abiScalar T p.ty && (d == .outbound || !isVaListParam cs p.ty)) &&
+    (d == .outbound || !v)
+
+end VerifiedCC.C

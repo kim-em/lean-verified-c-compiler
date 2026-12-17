@@ -4546,3 +4546,41 @@ on them.
 | `m50-bsimby-trap` | Sem/Match | BSimBy: a target trap needs no source trap | Sem/MatchSim `BSimBy.refines` | not measured |
 | `m50-bsimby-progress-stuck` | Sem/Match | BSimBy: a stuck target needs no stuck source | Sem/MatchSim `BSimBy.refines` | not measured |
 | `m50-bsimby-successor` | Sem/Match | BSimBy: a matched step relates the old target state | Sem/MatchSim `BSimBy.star` | not measured |
+
+## The ABI relation (decision 50, PR B)
+
+The definitions of `Target/X64/Abi.lean` (`InWindow`, `ArgsAt`, `AlOk`,
+`RetAt`, `AbiMatch`, `Touches`, `AccsMatch`) and `C/AbiDomain.lean`
+(`abiScalar`, `SigCovered`; docs/design/ABI-MATCH.md, section 4), tested
+directly by `VerifiedCC/Target/AbiTests.lean`, which imports only them.
+Each mutant was run once (`scripts/mutation_check.py -j 4`, without the
+artifact cache) and killed by the named test.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `m50-inwindow` | Target/X64/Abi | InWindow: a stack argument may lie above the window | Target/AbiTests `not_argsAt_outside_window` | not measured |
+| `m50-argsat-bytes` | Target/X64/Abi | ArgsAt: an argument's place need not hold its bytes | Target/AbiTests `not_argsAt_swapped` | not measured |
+| `m50-al-count` | Target/X64/Abi | AlOk: %al need not count the vector registers used | Target/AbiTests `not_alOk_double` | not measured |
+| `m50-al-max` | Target/X64/Abi | AlOk: %al may exceed 8 | Target/AbiTests `not_alOk_nine` | not measured |
+| `m50-retat-bytes` | Target/X64/Abi | RetAt: the result registers need not hold the result | Target/AbiTests `not_retAt_int128_swapped` | not measured |
+| `m50-callout-addr` | Target/X64/Abi | AbiMatch: a call out may reach any address | Target/AbiTests `not_abiMatch_callOut_addr` | not measured |
+| `m50-callout-args` | Target/X64/Abi | AbiMatch: a call out's arguments need not be placed | Target/AbiTests `not_abiMatch_callOut_args` | not measured |
+| `m50-callout-al` | Target/X64/Abi | AbiMatch: a call out need not set %al | Target/AbiTests `not_abiMatch_callOut_al` | not measured |
+| `m50-callout-df` | Target/X64/Abi | AbiMatch: a call out may have the direction flag set | Target/AbiTests `not_abiMatch_df` | not measured |
+| `m50-callout-align` | Target/X64/Abi | AbiMatch: a call out need not align the stack | Target/AbiTests `not_abiMatch_misaligned` | not measured |
+| `m50-callin-addr` | Target/X64/Abi | AbiMatch: a call in may be at any address | Target/AbiTests `not_abiMatch_callIn_addr` | not measured |
+| `m50-callin-args` | Target/X64/Abi | AbiMatch: a call in's arguments need not be placed | Target/AbiTests `not_abiMatch_callIn_args` | not measured |
+| `m50-extret` | Target/X64/Abi | AbiMatch: an environment return's result need not be placed | Target/AbiTests `not_abiMatch_extRet` | not measured |
+| `m50-retout` | Target/X64/Abi | AbiMatch: a return out's result need not be placed | Target/AbiTests `not_abiMatch_retOut` | not measured |
+| `m50-mainexit-name` | Target/X64/Abi | AbiMatch: main's return is any external call | Target/AbiTests `not_abiMatch_mainExit_name` | not measured |
+| `m50-mainexit-status` | Target/X64/Abi | AbiMatch: main's return is exit of any status | Target/AbiTests `not_abiMatch_mainExit_status` | not measured |
+| `m50-touches-hi` | Target/X64/Abi | Touches: an access must start below the range's start, not its end | Target/AbiTests `not_accsMatch_unmatched_vol` | not measured |
+| `m50-touches-lo` | Target/X64/Abi | Touches: an access straddling a range's start does not touch it | Target/AbiTests `not_accsMatch_unmatched_straddle` | not measured |
+| `m50-accs-skip` | Target/X64/Abi | AccsMatch: an unmatched access may touch a volatile range | Target/AbiTests `not_accsMatch_unmatched_vol` | not measured |
+| `m50-accs-bytes` | Target/X64/Abi | AccsMatch: a volatile access need not have the value's bytes | Target/AbiTests `not_accsMatch_vol_value` | not measured |
+| `m50-accs-kind` | Target/X64/Abi | AccsMatch: a read may be a volatile write | Target/AbiTests `not_accsMatch_kind` | not measured |
+| `m50-sig-ret` | C/AbiDomain | SigCovered: any result type is covered | Target/AbiTests `not_sigCovered_struct_ret` | not measured |
+| `m50-sig-param` | C/AbiDomain | SigCovered: any parameter type is covered | Target/AbiTests `not_sigCovered_longDouble` | not measured |
+| `m50-sig-float` | C/AbiDomain | abiScalar: long double is a scalar of the slice | Target/AbiTests `not_sigCovered_longDouble` | not measured |
+| `m50-sig-valist` | C/AbiDomain | SigCovered: a call in may take a va_list | Target/AbiTests `not_sigCovered_vaList_in` | not measured |
+| `m50-sig-variadic` | C/AbiDomain | SigCovered: a call in may be variadic | Target/AbiTests `not_sigCovered_printf_in` | not measured |
