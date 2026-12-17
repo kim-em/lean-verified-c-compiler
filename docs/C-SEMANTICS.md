@@ -2595,12 +2595,13 @@ the intake and the semantics. Strict C17 rejects it at file scope
   the field fills the byte or shares it (6.5p2, `Touch.BitsMeet`;
   `lit_bf_full_byte_conflict`). Such a read can be unsequenced with the
   initialisation only on a re-evaluation of the literal, through a
-  pointer to the earlier instance, and a literal whose earlier instance
-  holds determinate bytes is evaluated again only if its steps cover the
-  whole object (`Red.litStartAgg`, `stepsCover`), so with a field that
-  shares a byte the conflict is a property of the footprint, not one an
-  execution reaches; with a field that fills its bytes it is reached
-  (`lit_bf_reeval_alias_ub`). So
+  pointer to the earlier instance. `Red.litStartAgg` evaluates a literal
+  again when every byte of the earlier instance is indeterminate (a
+  `memcpy` from an indeterminate source can make them so while the
+  pointer is live), or when its steps are one step over the whole object
+  (`oneStep`). With a field that shares a byte, only the first case
+  reaches the conflict; with a field that fills its bytes, the second
+  does too (`lit_bf_reeval_alias_ub`). So
   `++((struct S){.a = 1}).a` is defined, and an unsequenced read of the
   field through a pointer to an earlier instance conflicts
   (`lit_bf_settled`). An indeterminate value, which the frontend gives

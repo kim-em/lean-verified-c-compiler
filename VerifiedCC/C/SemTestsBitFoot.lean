@@ -132,11 +132,14 @@ theorem bf_bits_meet :
 /-- **`(s.a = 1) + ((unsigned char *)&s)[1]` and `(s.a = 1) +
 (((unsigned char *)&s)[1] = 2)` are defined**: byte 1 holds no bit of
 `a`. A wider byte access over bytes 1 to 3 does not meet `a` either, and
-one over bytes 0 to 3 does. -/
+one over bytes 0 to 3 does; one over bytes 8 and 9 meets `f`, in byte 9
+only, and one over byte 8 alone does not. -/
 theorem bf_byte_other_defined :
     ¬ Conflict (bfFoot bfA true 0 0) [charR 1] ∧ ¬ Conflict (bfFoot bfA true 0 0) [charW 1] ∧
       ¬ Conflict (bfFoot bfA true 0 0) [⟨false, 0, 1, 3, false, false, true⟩] ∧
-      Conflict (bfFoot bfA true 0 0) [⟨false, 0, 0, 4, false, false, true⟩] := by
+      Conflict (bfFoot bfA true 0 0) [⟨false, 0, 0, 4, false, false, true⟩] ∧
+      Conflict (bfFoot bfF true 0 0) [⟨false, 0, 8, 2, false, false, true⟩] ∧
+      ¬ Conflict (bfFoot bfF true 0 0) [⟨false, 0, 8, 1, false, false, true⟩] := by
   decide
 
 /-! ### Two bit-fields -/
