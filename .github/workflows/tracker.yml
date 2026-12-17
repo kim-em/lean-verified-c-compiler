@@ -6,10 +6,11 @@ name: Software tracker
 #
 # It runs after CI has passed on main, once a day on main (CI on main is
 # often cancelled by the next merge before it finishes, so it may not
-# pass for days), and on demand on main. It restores CI's Lake cache
-# (never saving one): on a commit CI built, `lake build lean-cc` is a
-# no-op; otherwise it builds what the restored cache lacks, up to the
-# whole compiler. Hosted CI is main-only (ci.yml); this workflow adds no
+# pass for days), and on demand on main. It restores CI's Lake cache:
+# on a commit CI built, `lake build lean-cc` is a no-op; otherwise it
+# builds what the restored cache lacks, up to the whole compiler, and
+# saves the result under CI's key for that commit, so the next run (or
+# CI) restores it. Hosted CI is main-only (ci.yml); this workflow adds no
 # pull-request or other push trigger.
 on:
   workflow_run:
@@ -49,8 +50,9 @@ jobs:
 
       # The key is ci.yml's, on the same commit, so this restores the cache
       # CI's build saved, or else the newest one of the same toolchain and
-      # manifest, or none. Restore only: this workflow never writes a cache.
+      # manifest, or none.
       - name: Restore CI's elan and Lake cache
+        id: cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -72,6 +74,18 @@ jobs:
       # restored cache lacks.
       - name: Build lean-cc
         run: lake build lean-cc
+
+      # Saved straight after the build, so a later failure does not lose
+      # it; skipped when the restore hit this exact key (the cache exists,
+      # and cache keys are immutable).
+      - name: Save the elan and Lake cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.elan
+            .lake
+          key: lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
 
       # gcc 11, the pinned baseline (docs/BENCHMARKS.md), and the runner's
       # clang; collect.py records both versions.

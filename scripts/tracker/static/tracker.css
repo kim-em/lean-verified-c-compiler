@@ -42,3 +42,10 @@ pre { white-space: pre-wrap; word-break: break-word; }
   left: 0;
   z-index: 4;
 }
+/* Every column has one alignment, shared by its heading and its cells:
+   text columns left, numeric columns (class num on both) right. */
+table th, table td { text-align: left; }
+table th.num, table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table th.text-center { text-align: center; }
+/* The footer's lines stack: the credit is a block of its own. */
+footer p { display: block; margin: 0.25rem 0; }

@@ -16,6 +16,7 @@ import re
 import shutil
 import sys
 import tempfile
+from html.parser import HTMLParser
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "tracker"))
@@ -31,6 +32,88 @@ def check(name, ok):
     print(("PASS " if ok else "FAIL ") + "tracker: " + name)
     if not ok:
         fails += 1
+
+
+class Tables(HTMLParser):
+    """Collects each table as header rows and body rows of cells
+    (tag, colspan, rowspan, alignment class)."""
+
+    def __init__(self):
+        super().__init__()
+        self.tables, self.cur, self.part, self.footer, self.in_footer = [], None, None, [], False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "table":
+            self.cur = dict(head=[], body=[])
+            self.tables.append(self.cur)
+        elif tag in ("thead", "tbody") and self.cur is not None:
+            self.part = "head" if tag == "thead" else "body"
+        elif tag == "tr" and self.cur is not None:
+            self.cur[self.part or "body"].append([])
+        elif tag in ("th", "td") and self.cur is not None:
+            cls = (a.get("class") or "").split()
+            self.cur[self.part or "body"][-1].append(
+                (tag, int(a.get("colspan") or 1), int(a.get("rowspan") or 1),
+                 "num" if "num" in cls else "center" if "text-center" in cls else "left"))
+        elif tag == "footer":
+            self.in_footer = True
+        elif tag == "p" and self.in_footer:
+            self.footer.append("")
+
+    def handle_endtag(self, tag):
+        if tag == "table":
+            self.cur, self.part = None, None
+        elif tag == "footer":
+            self.in_footer = False
+
+    def handle_data(self, data):
+        if self.in_footer and self.footer:
+            self.footer[-1] += data
+
+
+def grid(rows):
+    """The rows as a grid of (row, column) -> cell, honouring spans."""
+    g, width = {}, 0
+    for i, row in enumerate(rows):
+        j = 0
+        for cell in row:
+            while (i, j) in g:
+                j += 1
+            for di in range(cell[2]):
+                for dj in range(cell[1]):
+                    g[(i + di, j + dj)] = cell
+            j += cell[1]
+        width = max([width] + [c + 1 for (r, c) in g if r == i])
+    return g, width
+
+
+def table_problems(html):
+    """Tables whose header and body rows disagree on the number of columns,
+    or a column whose heading and cells are aligned differently."""
+    t = Tables()
+    t.feed(html)
+    probs = []
+    for n, tab in enumerate(t.tables):
+        if not tab["head"]:
+            continue
+        hg, hw = grid(tab["head"])
+        heading = {c: hg[(max(r for (r, c2) in hg if c2 == c), c)] for c in range(hw)}
+        for k, row in enumerate(tab["body"]):
+            bg, bw = grid([row])
+            if bw != hw:
+                probs.append(f"table {n} body row {k}: {bw} columns, header {hw}")
+                continue
+            if len(row) == 1 and row[0][1] == hw:
+                continue        # a full-width group row (kind-row)
+            for c in range(hw):
+                if bg[(0, c)][3] != heading[c][3]:
+                    probs.append(f"table {n} row {k} column {c}: cell {bg[(0, c)][3]}, heading {heading[c][3]}")
+    if t.footer and not (len(t.footer) >= 2 and t.footer[-1].strip().startswith("Look adapted")):
+        probs.append("the credit is not a paragraph of its own at the end of the footer")
+    if "is-center" in html.split("<footer", 1)[-1].split(">", 1)[0]:
+        probs.append("the footer is a flex row (is-center), so its paragraphs run on")
+    return probs
 
 
 def raises(f, exc=gen.DataError):
@@ -219,8 +302,10 @@ try:
                               dict(code="weird.code", message=evil, repeats=1)],
                  diagnostics_total=4, other_errors=[evil]),
             dict(name="fib", title="Fib", kind="classic", record="repo", bench=[], units=["a.c"],
-                 results={"lean-cc": {"-O1": dict(status="ok", compile_seconds=0.2, units={}, run="same")},
-                          "gcc": {"-O1": dict(status="ok", compile_seconds=0.1, units={}, run="reference")}},
+                 results={"lean-cc": {"-O1": dict(status="ok", compile_seconds=0.2, units={}, run="same",
+                                                  runtime=dict(median=0.3, samples=[0.3] * 5))},
+                          "gcc": {"-O1": dict(status="ok", compile_seconds=0.1, units={}, run="reference",
+                                              runtime=dict(median=0.2, samples=[0.2] * 5))}},
                  diagnostics=[], other_errors=[]),
             dict(name="coremark", title="CoreMark", kind="benchmark", record="coremark", bench=["coremark"],
                  units=[], results={}, diagnostics=[], other_errors=[], missing=["coremark/core_main.c"]),
@@ -257,12 +342,17 @@ try:
     check("generate: the varargs unblocker is listed with its plan link",
           'id="u-varargs-calls"' in text["index.html"] and "PLAN.md#milestones" in text["index.html"])
     check("generate: an unmapped frontend code goes to the frontend unblocker", 'id="u-frontend"' in text["index.html"])
-    check("generate: repeats count in the diagnostics", re.search(r'<td class="text-right">3</td>', text["p/evil.html"]))
+    check("generate: repeats count in the diagnostics", re.search(r'<td class="num">3</td>', text["p/evil.html"]))
     check("generate: a compiled program shows a compile time ratio",
-          re.search(r"<td class=\"text-right\">2\.00×</td>", text["index.html"]) is not None)
+          re.search(r"<td class=\"num\">2\.00×</td>", text["index.html"]) is not None)
     check("generate: the gcc baselines from bench/results are shown on a benchmark page",
           "coremark" in text["p/coremark.html"] and re.search(r"\d+ B", text["p/coremark.html"]))
     check("generate: CompCert appears nowhere", "compcert" not in allt.lower())
+    check("generate: host runtimes on the index and the program page, labelled as the collection host's",
+          re.search(r'<td class="num">1\.50×</td>', text["index.html"]) is not None
+          and "<h2>Host runtime</h2>" in text["p/fib.html"] and "300 ms" in text["p/fib.html"]
+          and all(gen.HOST_NOTE in text[k] for k in ("index.html", "p/fib.html"))
+          and "<h2>Host runtime</h2>" not in text["p/evil.html"])
     idx = text["index.html"]
     check("generate: compiling programs first, then refused, then not collected",
           0 <= idx.find('href="p/fib.html"') < idx.find('href="p/evil.html"') < idx.find('href="p/coremark.html"'))
@@ -302,9 +392,21 @@ try:
     gen.main(["--results", rpath, "--out", out2, "--bench"] + benchfiles + [fpath])
     idx2 = open(os.path.join(out2, "index.html"), encoding="utf-8").read()
     row = re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', idx2).group(0)
-    cells = re.findall(r'<td class="text-right">([^<]*)</td>', row)
+    cells = re.findall(r'<td class="num">([^<]*)</td>', row)
     check("generate: with lean-cc benchmark results, runtime and size ratios against the baselines",
-          "runtime vs gcc" in idx2 and len(cells) == 12 and cells[3] == "1.00×" and cells[10] == "1.00×")
+          "runtime vs gcc" in idx2 and len(cells) == 14 and cells[5] == "1.00×" and cells[12] == "1.00×")
+    for d_ in (outdir, out2):
+        for page in sorted(glob.glob(os.path.join(d_, "**", "*.html"), recursive=True)):
+            name_ = os.path.relpath(page, work)
+            with open(page, encoding="utf-8") as f:
+                probs_ = table_problems(f.read())
+            check(f"generate: {name_}: every table's heading and cells line up (columns, alignment)"
+                  + (f": {probs_[0]}" if probs_ else ""), not probs_)
+    check("generate: the results files read are named on the benchmark page",
+          "<code>lean-O1.json</code>" in open(os.path.join(out2, "p", "coremark.html"), encoding="utf-8").read())
+    check("split_flags: an option's operand is not read as the -O level",
+          gen.split_flags(["-O0", "-Xlinker", "-O"]) == ("-O0", ["-Xlinker", "-O"])
+          and gen.split_flags(["-O2", "-O"]) == ("-O", []))
     bset = gen.load_bench(benchfiles + [fpath])
     check("pair_problem: the same host, mode and inputs compare",
           gen.pair_problem(bset, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True) is None)
@@ -314,7 +416,16 @@ try:
     other["host"]["machine_id"] = "0" * 32
     args = json.loads(json.dumps(fake))
     args["workloads"]["coremark"]["args"] = ["0x0", "0x0", "0x66", "20000", "7", "1", "2000"]
+    nover = json.loads(json.dumps(fake))
+    nover["protocol"].pop("version", None)
+    nobuild = json.loads(json.dumps(fake))
+    nobuild["workloads"]["coremark"].pop("build_id", None)
+    noargs = json.loads(json.dumps(fake))
+    noargs["workloads"]["coremark"].pop("args", None)
     for label, d_, why in (("a smoke-mode run", smoke, "not both target mode"),
+                           ("a file without a protocol version", nover, "different protocol versions"),
+                           ("a run without a build id", nobuild, "different builds or arguments"),
+                           ("a run without recorded arguments", noargs, "different builds or arguments"),
                            ("a run on another host", other, "different hosts"),
                            ("other arguments", args, "different builds or arguments")):
         with open(fpath, "w") as f:
@@ -364,9 +475,9 @@ try:
         with open(os.path.join(work, out)) as f:
             return rc_, json.load(f)
 
-    diag = 'echo "$src:1:2: error: \'$PWD/secret/inc.h\' not found [cpp.include-not-found]" >&2\n'
-    crc, cj = run_collect(diag + diag + 'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\n'
-                          'echo "lean-cc: DEPENDENCIES_OUTPUT is set" >&2\nexit 1\n', "c.json")
+    diag = 'echo "$src:1:2: error: \'$PWD/secret/inc.h\' is a string literal [slice.string]" >&2\n'
+    crc, cj = run_collect(diag + diag + 'echo "lean-cc: DEPENDENCIES_OUTPUT is set" >&2\n'
+                          'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c.json")
     wc = cj["programs"][0]
     ctext = json.dumps(cj)
     check("collect: runs with a relative --gcc and records gcc's run of the classic",
@@ -374,11 +485,11 @@ try:
           and wc["results"]["gcc"]["-O1"]["run"] == "reference")
     check("collect: a stand-in lean-cc's refusal recorded, with its code",
           wc["results"]["lean-cc"]["-O1"]["status"] == "refused"
-          and [d["code"] for d in wc["diagnostics"]] == ["cpp.include-not-found"])
+          and [d["code"] for d in wc["diagnostics"]] == ["slice.string"])
     check("collect: the total counts the deduplicated diagnostics (one unit, reported twice: 1)",
           wc["diagnostics_total"] == 1 and wc["diagnostics"][0]["repeats"] == 1)
     check("collect: no host path in the results (message paths reduced)",
-          work not in ctext and "'inc.h' not found" in wc["diagnostics"][0]["message"])
+          work not in ctext and "'inc.h' is a string literal" in wc["diagnostics"][0]["message"])
     check("collect: the standalone driver error kept, the summary dropped",
           wc["other_errors"] == ["scripts/tracker/classics/wc.c: lean-cc: DEPENDENCIES_OUTPUT is set"])
 
@@ -392,6 +503,35 @@ try:
     c3 = c3["programs"][0]
     check("collect: a coded failure of the host preprocessor ([cpp.failed]) is an error",
           c3["results"]["lean-cc"]["-O1"]["status"] == "error")
+    rc3 = dict(results, programs=[c3])
+    with open(rpath, "w") as f:
+        json.dump(rc3, f)
+    out4 = os.path.join(work, "site4")
+    gen.main(["--results", rpath, "--out", out4])
+    pg4 = open(os.path.join(out4, "p", "wc.html"), encoding="utf-8").read()
+    check("generate: a failed (not refused) program's page lists its coded diagnostics",
+          "<h2>Diagnostics</h2>" in pg4 and "<code>cpp.failed</code>" in pg4
+          and "Why lean-cc refuses it" not in pg4)
+    check("generate: site4/p/wc.html: every table's heading and cells line up", not table_problems(pg4))
+    _, c6 = run_collect('echo "$src:1:2: error: \'x.h\' file not found [cpp.include-not-found]" >&2\n'
+                        'echo "lean-cc: $src: rejected by lean-c-frontend" >&2\nexit 1\n', "c6.json")
+    check("collect: a missing include ([cpp.include-not-found]) is an error, as in codegen-baseline.sh",
+          c6["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error")
+    _, c7 = run_collect('echo "$src:1:2: error: x [slice.string]" >&2\n'
+                        'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\n'
+                        'echo "lean-cc: something else went wrong" >&2\nexit 1\n', "c7.json")
+    check("collect: a rejection that is not the last line of the output is no refusal",
+          c7["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error")
+    _, c8 = run_collect('echo "$src:1:2: error: x [slice.string]" >&2\n'
+                        'echo "lean-cc: $src: violates a constraint (C17 6.8.5p3) that the elaborated '
+                        'program no longer shows" >&2\nexit 1\n', "c8.json")
+    c8 = c8["programs"][0]
+    check("collect: the C17 6.8.5p3 summary ends a refusal and is dropped from the other messages",
+          c8["results"]["lean-cc"]["-O1"]["status"] == "refused" and c8["other_errors"] == [])
+    rt = wc["results"]["gcc"]["-O1"].get("runtime") or {}
+    check("collect: a classic's correct run timed (median of the timed runs, with the samples)",
+          isinstance(rt.get("median"), float) and len(rt.get("samples", [])) == 5
+          and rt["median"] in rt["samples"] and "runtime" not in wc["results"]["lean-cc"]["-O1"])
     _, c4 = run_collect('echo "lean-cc: $src:3:9: a \'%\' (or \'%=\') that the program does not evaluate at run time '
                         'is outside the verified subset: ... (as of sizeof), which is discarded" >&2\nexit 1\n',
                         "c4.json")
@@ -550,6 +690,12 @@ check("tracker.yml: concurrency cancels in progress; only a run the build job ac
 uses = re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", wf)
 check(f"tracker.yml: every action ({len(uses)}) pinned by a full commit SHA",
       uses and all(re.match(r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$", u) for u in uses))
+keys_ = re.findall(r"(?m)^\s*key: (.*)$", wf)
+check("tracker.yml: saves the cache it builds under the key it restores, unless that key hit",
+      len(keys_) == 2 and keys_[0] == keys_[1]
+      and re.search(r"id: cache\n\s*uses: actions/cache/restore@", wf) is not None
+      and re.search(r"if: steps\.cache\.outputs\.cache-hit != 'true'\n\s*uses: actions/cache/save@", wf)
+      is not None)
 check("tracker.yml: uses the Pages actions",
       all(any(u.startswith(a + "@") for u in uses)
           for a in ("actions/configure-pages", "actions/upload-pages-artifact", "actions/deploy-pages")))

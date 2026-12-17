@@ -40,8 +40,16 @@ with `-c`, with each compiler at each level, and times it (`--reps N`
 keeps the fastest of N; the default is 1). A program *compiles* with
 `lean-cc` when every unit compiles and, for programs that link (the
 benchmarks and the classics), the link succeeds. A classic is also run (with its
-`stdin` file, if any), and its standard output and exit status are
-compared with gcc `-O1`'s.
+`stdin` file, if any) at every level, and its standard output and exit
+status are compared with gcc `-O1`'s. A run whose output matches is then
+timed `--run-reps` more times (default 5; the checked run is the
+warm-up), and the median wall-clock time is recorded with the samples.
+These *host runtimes* are measured on the collection host (a GitHub
+runner, or a local machine), not under the benchmark protocol: they are
+indicative only, and the page labels them so. The index shows lean-cc
+`-O1`'s against gcc `-O1` and clang `-O1`, and each program page all
+levels. The classics' inputs (`FIB_MAX`, `DISCS` in `programs.toml`)
+are sized for runs of about 0.2 s or more at gcc `-O1`.
 Every compiler gets `-std=gnu17`, lean-cc's default dialect, which pins
 the language whatever a compiler's own default is (GCC 15 and later
 default to GNU C23).
@@ -52,13 +60,18 @@ a compiler given by a path is resolved against the caller's directory),
 any; without one the clang columns are empty and the page says so),
 `--levels`, `--only a,b`.
 
-A unit is *refused* when lean-cc exits with status 1 with a rejection (a
-coded diagnostic, or one of the driver's own rejection lines) and no sign
-of a failure. The two are told apart as `scripts/codegen-baseline.sh`
-tells them apart (its `bug` and `rejected` patterns, which `collect.py`'s
-`BUG` and `REJECTED` follow): a bug report, a failure of the host
-preprocessor or a probe, or an implementation limit (C17 5.2.4.1) makes
-the unit an *error*, and so does any other failure. An error is shown as
+A unit is *refused* when lean-cc exits with status 1, the last line of
+its output is one of the driver's rejections (a summary such as
+`outside the slice (N reasons above)`, or one of its own rejection
+lines), and no line shows a failure. The two are told apart as
+`scripts/codegen-baseline.sh` tells them apart (its `bug` and `rejected`
+patterns, which `collect.py`'s `BUG` and `REJECTED` follow, with
+`[cpp.include-not-found]` also a failure, since a missing header is a
+fault of the configuration, not a reason lean-cc refuses C): a bug
+report, a failure of the host preprocessor or a probe, a missing include,
+or an implementation limit (C17 5.2.4.1) makes the unit an *error*, and
+so does any other failure. An error's coded diagnostics are listed on its
+page, under *Diagnostics*. An error is shown as
 such on the page, with its messages, and adds nothing to the refusal and
 unblocker tables. The driver's rejection lines that carry no code (a
 folded `%`, an overflowing constant expression) are recorded with the code
@@ -72,8 +85,8 @@ listed once and counted once per distinct unit. Locations are shown
 relative to the program's `tests/MANIFEST` record or to this repository;
 system headers keep their path, and any other path, also inside a
 message (quoted paths with spaces too), is reduced to its file name, so no host path is published. The
-driver's summary line (`lean-cc: FILE: outside the slice (N reasons
-above)`) is dropped; every other message without a code is kept. The frontend and the intake check in
+driver's summary lines (`outside the slice (N reasons above)`, `rejected
+by lean-c-frontend`, and the C17 6.8.5p3 one) are dropped; every other message without a code is kept. The frontend and the intake check in
 stages, so a program shows only the reasons of the first stage that
 refuses it.
 
@@ -97,7 +110,9 @@ and C library release; a runtime ratio also needs both files in target
 mode, the workload's same arguments, and the same recorded host (machine
 identity, CPU, kernel, pinned CPU). A field that is not recorded matches
 nothing. A file whose optimisation mode is not one of the page's levels
-(`-Og`, `-Ofast`) is ignored. Each workload is read from the last file
+(`-Og`, `-Ofast`) is ignored; the mode is the last `-O` option of
+`cflags`, not counting an operand of an option that takes one (as in
+`-Xlinker -O`). Each workload is read from the last file
 given that attempted it, so partial runs (`bench/run.py --workloads`)
 combine; when that file records the workload as failed, there is no
 measurement (an older success does not stand in for it). A file whose
@@ -109,8 +124,9 @@ to the manifest separates new results from the baselines measured before
 it: the baselines (`bench/results/`) and the `lean-cc` results must be
 measured as a matched set, with the same manifest. Program pages list the
 pairs that were not compared, and why. A pair that does
-not match shows no ratio, and each program page lists the files it read,
-with their mode and host. The runtime and size columns appear once a
+not match shows no ratio, and each program page lists the files it read
+(by file name), with their mode and host. These protocol numbers are the
+authoritative runtimes; the host runtimes above are not a substitute. The runtime and size columns appear once a
 `lean-cc` results file is given. Until
 a `lean-cc` results file exists, these columns are empty and the program
 pages show the baselines.
@@ -140,13 +156,16 @@ publishes cancels an older one; a run for a failed or cancelled CI run
 publishes nothing and is in a concurrency group of its own, so it cancels
 nothing.
 
-It restores CI's Lake cache and never saves one. When CI has saved the
-cache for that commit (after a successful CI run), `lake build lean-cc`
+It restores CI's Lake cache, under CI's key. When CI has saved the cache
+for that commit (after a successful CI run), `lake build lean-cc`
 rebuilds nothing. Otherwise (the daily or a manual run on a commit CI has
 not built, or after the cache was evicted) it restores the newest cache of
 the same toolchain and manifest, or none, and builds what that lacks on
 the hosted runner, up to the whole compiler; the build job's timeout (240
-minutes) leaves room for a cold build. It fetches the inputs, collects,
+minutes) leaves room for a cold build. It then saves what it built under
+CI's key for the commit (`actions/cache/save`, straight after the build,
+and skipped when the restore hit that exact key, since cache keys cannot
+be overwritten), so the next run, or CI on the same commit, starts warm. It fetches the inputs, collects,
 generates, and deploys with `actions/upload-pages-artifact` and
 `actions/deploy-pages`. There is no `gh-pages` branch: the results file
 is published with the page (`results.json`) and is never committed to

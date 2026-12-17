@@ -7,6 +7,12 @@
  */
 #include <stdio.h>
 
+/* The number of discs; the tracker sets it (programs.toml) so that a run
+   lasts long enough to time. */
+#ifndef DISCS
+#define DISCS 20
+#endif
+
 static unsigned long moves;
 static unsigned long check;
 
@@ -26,7 +32,7 @@ static void print_ulong(unsigned long v) {
 }
 
 int main(void) {
-  hanoi(20, 0, 2, 1);
+  hanoi(DISCS, 0, 2, 1);
   print_ulong(moves);
   putchar(' ');
   print_ulong(check);

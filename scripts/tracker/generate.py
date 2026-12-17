@@ -114,6 +114,31 @@ def classify(code, message, rules):
 
 
 OPT = re.compile(r"^-O")
+# GCC options whose operand is the next argument, so that an operand that
+# looks like a flag (`-Xlinker -O`, `-o -O1`) is not read as one.
+OPERAND_OPTS = {"-o", "-x", "-I", "-D", "-U", "-L", "-l", "-include", "-imacros", "-isystem",
+                "-iquote", "-idirafter", "-iprefix", "-isysroot", "-MF", "-MT", "-MQ", "-T",
+                "-Xlinker", "-Xassembler", "-Xpreprocessor", "-aux-info", "-u", "-z", "-e", "--param"}
+
+
+def split_flags(flags):
+    """(the last -O option or None, the other arguments) of FLAGS, reading
+    each operand of OPERAND_OPTS as part of its option."""
+    level, rest, skip = None, [], False
+    for f in flags:
+        if not isinstance(f, str):
+            rest.append(f)
+        elif skip:
+            rest.append(f)
+            skip = False
+        elif f in OPERAND_OPTS:
+            rest.append(f)
+            skip = True
+        elif OPT.match(f):
+            level = f
+        else:
+            rest.append(f)
+    return level, rest
 SHOWN_LEVELS = {"-O0", "-O1", "-O2", "-O3", "-Os"}
 
 
@@ -136,8 +161,8 @@ def bench_key(b):
         comp = "gcc"
     else:
         return None
-    opts = [f for f in b.get("cflags", []) if isinstance(f, str) and OPT.match(f)]
-    level = {"-O": "-O1"}.get(opts[-1], opts[-1]) if opts else "-O0"
+    opt, _ = split_flags(b.get("cflags", []))
+    level = {"-O": "-O1"}.get(opt, opt) if opt else "-O0"
     return (comp, level) if level in SHOWN_LEVELS else None
 
 
@@ -155,6 +180,7 @@ def load_bench(paths):
         key = bench_key(b)
         if key is None:
             continue
+        b["_file"] = os.path.basename(path)
         slot = out.setdefault(key, {"runtime": [], "size": []})
         slot["size"].append(b)
         if not b.get("protocol", {}).get("size_only"):
@@ -200,8 +226,7 @@ SIZE_HOST_KEYS = ("os", "libc_release")
 def other_flags(b):
     """B's compiler and link flags other than its optimisation level, which
     the page varies on purpose."""
-    return ([f for f in b.get("cflags", []) if not (isinstance(f, str) and OPT.match(f))],
-            b.get("ldflags", []))
+    return split_flags(b.get("cflags", []))[1], b.get("ldflags", [])
 
 
 def pair_problem(bench, new_key, base_key, workload, timed):
@@ -218,7 +243,7 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     if measured(a, workload) is None or measured(b, workload) is None:
         return "the latest run of the workload failed"
     pa, pb = a.get("protocol", {}), b.get("protocol", {})
-    if pa.get("version") != pb.get("version"):
+    if pa.get("version") is None or pa.get("version") != pb.get("version"):
         return "different protocol versions"
     if pa.get("inputs") is None or pa.get("inputs") != pb.get("inputs"):
         return "different inputs (re-measure the baselines with the same tests/MANIFEST)"
@@ -233,7 +258,9 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     if any(ha.get(k) != hb.get(k) for k in keys):
         return "different hosts"
     wa, wb = measured(a, workload), measured(b, workload)
-    if wa.get("build_id") != wb.get("build_id") or (timed and wa.get("args") != wb.get("args")):
+    if wa.get("build_id") is None or wa.get("build_id") != wb.get("build_id"):
+        return "different builds or arguments"
+    if timed and (not isinstance(wa.get("args"), list) or wa.get("args") != wb.get("args")):
         return "different builds or arguments"
     return None
 
@@ -337,9 +364,9 @@ def page(title, body, root, results, repo):
 <main>
 {body}
 </main>
-<footer class="is-center text-grey">
+<footer class="text-center text-grey">
 <p class="small">{" · ".join(foot)}</p>
-<p class="small">Look adapted from the <a href="https://arena.lean-lang.org/">Lean Kernel Arena</a>
+<p class="small credit">Look adapted from the <a href="https://arena.lean-lang.org/">Lean Kernel Arena</a>
 (<a href="https://github.com/leanprover/lean-kernel-arena">source</a>,
 <a href="{root}static/LICENSE-Apache-2.0.txt">Apache-2.0</a>);
 <a href="https://github.com/jenil/chota">chota.css</a> (<a href="{root}static/LICENSE-chota.txt">MIT</a>).</p>
@@ -384,12 +411,24 @@ def ratio(a, b):
     return a / b if a is not None and b else None
 
 
-def status_cell(st):
+def status_cell(st, num=False):
+    """A status cell; NUM in a numeric column, whose heading and cells are
+    right-aligned."""
     label = {"ok": "compiles", "refused": "refused", "error": "error",
              "link-failed": "link failed", "missing": "not collected"}.get(st, st)
     cls = {"ok": "bg-success", "refused": "bg-error", "missing": "", "error": "bg-warning",
            "link-failed": "bg-warning"}.get(st, "bg-warning")
-    return f'<td class="text-center {cls}">{esc(label)}</td>'
+    return f'<td class="{"num " if num else ""}{cls}">{esc(label)}</td>'
+
+
+def htime(p, comp, level):
+    """The median seconds of the timed runs on the collection host."""
+    r = p.get("results", {}).get(comp, {}).get(level)
+    rt = r.get("runtime") if r else None
+    return rt.get("median") if isinstance(rt, dict) else None
+
+
+HOST_NOTE = "collection host (GitHub runner or local), not the benchmark protocol"
 
 
 def ctime(p, comp, level):
@@ -471,15 +510,24 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     if not perf:
         out.append("<p>No lean-cc benchmark results yet, so there are no runtime or code-size "
                    "columns; each benchmark's page shows its gcc baselines.</p>")
-    head2 = "<th>gcc</th><th>clang</th>"
+    host = any(htime(p, "lean-cc", "-O1") is not None for p in progs)
+    if host:
+        out.append(f"<p>Host runtime: lean-cc -O1 against gcc -O1 and clang -O1, median of the timed "
+                   f"runs on the {esc(HOST_NOTE)}; benchmark-protocol numbers, where they exist, "
+                   "are in the runtime columns and on the program pages.</p>")
+    head2 = '<th class="num">gcc</th><th class="num">clang</th>'
     head1 = ("<th rowspan=2>Program</th><th rowspan=2>Kind</th><th rowspan=2>lean-cc</th><th rowspan=2>Blocked by</th>"
              "<th colspan=2 class=\"text-center\">compile time vs</th>")
+    if host:
+        head1 += "<th colspan=2 class=\"text-center\">host runtime vs</th>"
+        head2 += '<th class="num">gcc</th><th class="num">clang</th>'
     if perf:
         head1 += ("<th colspan=4 class=\"text-center\">runtime vs gcc</th>"
                   "<th colspan=4 class=\"text-center\">runtime vs clang</th>"
                   "<th colspan=2 class=\"text-center\">size vs gcc</th>")
-        head2 += "".join(f"<th>{lv}</th>" for lv in RUN_LEVELS) * 2 + "<th>-O1</th><th>-Os</th>"
-    ncols = 7 + (10 if perf else 0)
+        head2 += ("".join(f'<th class="num">{lv}</th>' for lv in RUN_LEVELS) * 2
+                  + '<th class="num">-O1</th><th class="num">-Os</th>')
+    ncols = 7 + (2 if host else 0) + (10 if perf else 0)
     out.append('<div class="sticky-table"><table class="striped">')
     out.append(f"<thead><tr>{head1}<th rowspan=2 class=\"spacer-col\"></th></tr><tr>{head2}</tr></thead>")
     for label, group in program_groups(progs, per_prog, ubs):
@@ -495,13 +543,17 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                      f'<td>{esc(KIND_LABEL.get(p.get("kind"), p.get("kind")))}</td>',
                      status_cell(st),
                      f'<td class="tags">{tags}</td>',
-                     f"<td class=\"text-right\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
-                     f"<td class=\"text-right\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
+                     f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
+                     f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
+            if host:
+                hl = htime(p, "lean-cc", "-O1")
+                for base in ("gcc", "clang"):
+                    cells.append(f'<td class="num">{fmt_ratio(ratio(hl, htime(p, base, "-O1")))}</td>')
             if perf:
                 w = bench_workload(p)
                 for base, timed in offered_pairs():
                     r = bench_ratio(bench, ("lean-cc", "-O1"), base, w, timed)
-                    cells.append(f'<td class="text-right">{fmt_ratio(r)}</td>')
+                    cells.append(f'<td class="num">{fmt_ratio(r)}</td>')
             cells.append('<td class="spacer-col"></td>')
             out.append("<tr>" + "".join(cells) + "</tr>")
         out.append("</tbody>")
@@ -513,16 +565,17 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                "with at least one reason of this kind; <em>only blocker</em> those it is the only "
                "remaining kind for (as far as the first refusing stage shows).</p>")
     out.append('<div class="sticky-table"><table class="striped"><thead><tr>'
-               "<th>Unblocker</th><th>Programs</th><th>Only blocker</th><th>Diagnostics</th>"
+               "<th>Unblocker</th><th class=\"num\">Programs</th><th class=\"num\">Only blocker</th>"
+               "<th class=\"num\">Diagnostics</th>"
                "<th>Codes</th><th>Plan, PRs and issues</th><th class=\"spacer-col\"></th>"
                "</tr></thead><tbody>")
     for u in sorted((u for u in ubs if ustats[u]["programs"]), key=lambda u: ub_order(ubs, u)):
         s, ub = ustats[u], ubs[u]
         note = f'<br><span class="text-grey small">{esc(ub["note"])}</span>' if ub.get("note") else ""
         out.append(f'<tr id="u-{esc(u)}"><td class="wrap"><span class="tag">{esc(u)}</span> {esc(ub["title"])}{note}</td>'
-                   f'<td class="text-right">{len(s["programs"])}</td>'
-                   f'<td class="text-right">{len(s["only"])}</td>'
-                   f'<td class="text-right">{s["diags"]}</td>'
+                   f'<td class="num">{len(s["programs"])}</td>'
+                   f'<td class="num">{len(s["only"])}</td>'
+                   f'<td class="num">{s["diags"]}</td>'
                    f"<td>{' '.join(f'<code>{esc(c)}</code>' for c in sorted(s['codes']))}</td>"
                    f"<td class=\"wrap\">{ub_links(repo, ub)}</td><td class=\"spacer-col\"></td></tr>")
     out.append("</tbody></table></div>")
@@ -532,14 +585,14 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     out.append("<p>lean-cc's diagnostics, deduplicated: a reason is a diagnostic code and its "
                "message with the identifiers masked; <em>Count</em> is the number of diagnostics.</p>")
     out.append('<div class="sticky-table"><table class="striped"><thead><tr>'
-               "<th>Code</th><th>Reason</th><th>Count</th><th>Programs</th><th>Unblocker</th>"
+               "<th>Code</th><th>Reason</th><th class=\"num\">Count</th><th>Programs</th><th>Unblocker</th>"
                "<th class=\"spacer-col\"></th></tr></thead><tbody>")
     for (code, msg), r in sorted(rstats.items(),
                                  key=lambda kv: (ub_order(ubs, kv[1]["unblocker"]), -kv[1]["count"],
                                                  kv[0][0] or "", kv[0][1])):
         progs_l = ", ".join(f'<a href="p/{esc(n)}.html">{esc(n)}</a>' for n in sorted(r["programs"]))
         out.append(f"<tr><td><code>{esc(code or '—')}</code></td><td class=\"wrap\">{esc(msg)}</td>"
-                   f'<td class="text-right">{r["count"]}</td><td class="wrap">{progs_l}</td>'
+                   f'<td class="num">{r["count"]}</td><td class="wrap">{progs_l}</td>'
                    f'<td><a href="#u-{esc(r["unblocker"])}">{esc(r["unblocker"])}</a></td>'
                    "<td class=\"spacer-col\"></td></tr>")
     out.append("</tbody></table></div>")
@@ -581,54 +634,77 @@ def program_html(p, results, bench, ubs, rs, repo):
     out.append("<h2>Compile time</h2><p>Sum over the units, each compiled separately with "
                "<code>-c</code>; only shown where every unit compiled.</p>")
     out.append('<table class="striped"><thead><tr><th>Compiler</th>'
-               + "".join(f"<th>{esc(lv)}</th>" for lv in levels) + "</tr></thead><tbody>")
+               + "".join(f'<th class="num">{esc(lv)}</th>' for lv in levels) + "</tr></thead><tbody>")
+    absent = []
     for comp in COMPILERS:
         if not comps.get(comp, {}).get("available"):
-            out.append(f"<tr><td>{esc(comp)}</td><td colspan={len(levels)} class=\"text-grey\">"
-                       f"{esc(comps.get(comp, {}).get('note', 'not available'))}</td></tr>")
+            absent.append(f"{esc(comp)}: {esc(comps.get(comp, {}).get('note', 'not available'))}")
+            out.append(f"<tr><td>{esc(comp)}</td>" + '<td class="num">—</td>' * len(levels) + "</tr>")
             continue
         cells = []
         for lv in levels:
             r = p.get("results", {}).get(comp, {}).get(lv)
             if not r:
-                cells.append("<td>—</td>")
+                cells.append('<td class="num">—</td>')
             elif r.get("status") == "ok":
-                cells.append(f'<td class="text-right">{fmt_s(r.get("compile_seconds"))}</td>')
+                cells.append(f'<td class="num">{fmt_s(r.get("compile_seconds"))}</td>')
             else:
-                cells.append(status_cell(r.get("status")))
+                cells.append(status_cell(r.get("status"), num=True))
         out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
     out.append("</tbody></table>")
+    if absent:
+        out.append('<p class="small">Not available: ' + "; ".join(absent) + "</p>")
     runs = {c: p.get("results", {}).get(c, {}).get("-O1", {}).get("run") for c in COMPILERS}
     if any(runs.values()):
         out.append("<p>Output at -O1 against gcc -O1's: "
                    + ", ".join(f"{esc(c)}: {esc(v)}" for c, v in runs.items() if v) + "</p>")
+    if any(htime(p, c, lv) is not None for c in COMPILERS for lv in levels):
+        out.append(f"<h2>Host runtime</h2><p>Median wall-clock seconds of the timed runs on the "
+                   f"{esc(HOST_NOTE)}: indicative only. A cell is empty where the run's output "
+                   "differed from gcc -O1's or the run failed.</p>")
+        out.append('<table class="striped"><thead><tr><th>Compiler</th>'
+                   + "".join(f'<th class="num">{esc(lv)}</th>' for lv in levels) + "</tr></thead><tbody>")
+        for comp in COMPILERS:
+            cells = []
+            for lv in levels:
+                m = htime(p, comp, lv)
+                cells.append(f'<td class="num">{fmt_s(m) if m is not None else "—"}</td>')
+            out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
+        out.append("</tbody></table>")
+        runs_n = sorted({len(r["runtime"].get("samples", [])) for c in COMPILERS
+                         for r in p.get("results", {}).get(c, {}).values()
+                         if isinstance(r, dict) and isinstance(r.get("runtime"), dict)})
+        if runs_n:
+            out.append(f'<p class="small">Timed runs per cell: {esc(", ".join(map(str, runs_n)))}.</p>')
 
     # Runtimes.
     w = bench_workload(p)
     if w:
-        out.append("<h2>Runtime and size</h2><p>From the benchmark protocol's results files "
+        out.append("<h2>Runtime and size</h2><p>From the benchmark protocol's results files, the "
+                   "authoritative numbers "
                    "(median wall-clock seconds; total loadable size in bytes).</p>")
         for wl in p.get("bench", []):
             out.append(f"<h3>{esc(wl)}</h3>")
             out.append('<table class="striped"><thead><tr><th>Compiler</th>'
-                       + "".join(f"<th>{esc(lv)}</th>" for lv in RUN_LEVELS + ["-Os"])
+                       + "".join(f'<th class="num">{esc(lv)}</th>' for lv in RUN_LEVELS + ["-Os"])
                        + "</tr></thead><tbody>")
             for comp in COMPILERS:
                 cells = []
                 for lv in RUN_LEVELS + ["-Os"]:
                     m, s = median(bench, (comp, lv), wl), size(bench, (comp, lv), wl)
                     txt = " / ".join(x for x in (fmt_s(m) if m else None, f"{s} B" if s else None) if x)
-                    cells.append(f'<td class="text-right">{esc(txt or "—")}</td>')
+                    cells.append(f'<td class="num">{esc(txt or "—")}</td>')
                 out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
             out.append("</tbody></table>")
-        prov, seen = [], set()
+        prov = []
         for wl in p.get("bench", []):
             for key in sorted(bench):
                 for kind in ("runtime", "size"):
                     b = bench_file(bench, key, kind, wl)
-                    if b is not None and id(b) not in seen:
-                        seen.add(id(b))
-                        prov.append(f"<li>{esc(key[0])} {esc(key[1])}: {esc(provenance(b))}</li>")
+                    if b is not None:
+                        state = "" if measured(b, wl) else " (recorded as failed)"
+                        prov.append(f"<li>{esc(wl)}, {esc(kind)}, {esc(key[0])} {esc(key[1])}: "
+                                    f"<code>{esc(b.get('_file'))}</code>{esc(state)}, {esc(provenance(b))}</li>")
         if prov:
             out.append('<p class="small">Results files read:</p><ul class="small">' + "".join(prov) + "</ul>")
         if any(k[0] == "lean-cc" for k in bench):
@@ -651,7 +727,7 @@ def program_html(p, results, bench, ubs, rs, repo):
             ub = ubs[u]
             out.append(f'<h3><span class="tag">{esc(u)}</span> {esc(ub["title"])}</h3>'
                        f"<p class=\"small\">{ub_links(repo, ub)}</p>")
-            out.append('<table class="striped"><thead><tr><th>Code</th><th>Reason</th><th>Count</th>'
+            out.append('<table class="striped"><thead><tr><th>Code</th><th>Reason</th><th class="num">Count</th>'
                        "<th>First locations</th></tr></thead><tbody>")
             for (code, msg), ds in sorted(rs[u].items(), key=lambda kv: -len(kv[1])):
                 locs = []
@@ -661,8 +737,18 @@ def program_html(p, results, bench, ubs, rs, repo):
                 more = f" and {len(ds) - 5} more" if len(ds) > 5 else ""
                 n = sum(d.get("repeats", 1) for d in ds)
                 out.append(f"<tr><td><code>{esc(code or '—')}</code></td><td class=\"wrap\">{esc(msg)}</td>"
-                           f'<td class="text-right">{n}</td><td class="wrap">{"<br>".join(locs)}{esc(more)}</td></tr>')
+                           f'<td class="num">{n}</td><td class="wrap">{"<br>".join(locs)}{esc(more)}</td></tr>')
             out.append("</tbody></table>")
+    if program_status(p) != "refused" and p.get("diagnostics"):
+        out.append("<h2>Diagnostics</h2><p>lean-cc failed rather than refused this program, so these "
+                   "count towards no unblocker.</p>")
+        out.append('<table class="striped"><thead><tr><th>Code</th><th>Message</th><th>Location</th>'
+                   "</tr></thead><tbody>")
+        for d in p["diagnostics"][:50]:
+            loc = f"{d['file']}:{d.get('line')}:{d.get('col')}" if d.get("file") else ""
+            out.append(f"<tr><td><code>{esc(d.get('code'))}</code></td><td class=\"wrap\">{esc(d.get('message'))}</td>"
+                       f"<td><code>{esc(loc)}</code></td></tr>")
+        out.append("</tbody></table>")
     if p.get("other_errors"):
         out.append("<h2>Other messages</h2><pre>" + esc("\n".join(p["other_errors"])) + "</pre>")
     return page(f"{p.get('title', p['name'])} · lean-cc software tracker", "\n".join(out), "../",

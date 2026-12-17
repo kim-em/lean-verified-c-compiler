@@ -6,6 +6,12 @@
  */
 #include <stdio.h>
 
+/* The largest n printed; the tracker sets it (programs.toml) so that a
+   run lasts long enough to time. */
+#ifndef FIB_MAX
+#define FIB_MAX 25
+#endif
+
 static int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
 
 static void print_uint(unsigned v) {
@@ -16,7 +22,7 @@ static void print_uint(unsigned v) {
 
 int main(void) {
   int i;
-  for (i = 0; i <= 25; i++) {
+  for (i = 0; i <= FIB_MAX; i++) {
     print_uint((unsigned)fib(i));
     putchar('\n');
   }

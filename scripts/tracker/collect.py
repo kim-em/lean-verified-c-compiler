@@ -24,6 +24,7 @@ import os
 import platform
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -50,14 +51,17 @@ MAX_DIAGS = 50000
 # The driver's summaries after the diagnostics they count
 # (Driver/Frontend.lean); every other "lean-cc: ..." line is a message of
 # its own and is kept.
-SUMMARY = re.compile(r"^lean-cc: .*(: outside the slice \(\d+ reasons? above\)|: rejected by lean-c-frontend)$")
+SUMMARY = re.compile(r"^lean-cc: .*(: outside the slice \(\d+ reasons? above\)|: rejected by lean-c-frontend"
+                     r"|: violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows)$")
 MAX_OTHER = 20
 # How the driver reports a failure and a rejection, as
 # scripts/codegen-baseline.sh reads them (its `bug` and `rejected`
-# patterns; keep the three in step). A failure is a bug of lean-cc, a
-# failure of its infrastructure (the host preprocessor, a probe) or one of
-# its implementation limits (C17 5.2.4.1): never a refusal, whatever else
-# the output says. A rejection is the driver's own refusal of the program.
+# patterns, and its rule for a missing include; keep them in step). A
+# failure is a bug of lean-cc, a failure of its infrastructure (the host
+# preprocessor, a probe), one of its implementation limits (C17 5.2.4.1),
+# or a missing include (the tracker's configuration, not the program):
+# never a refusal, whatever else the output says. A rejection is the
+# driver's own refusal of the program, the last line of its output.
 BUG = re.compile(
     r": error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|"
     r"diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|"
@@ -66,7 +70,8 @@ BUG = re.compile(
     r"|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$"
     r"|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$"
     r"|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$"
-    r"|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$")
+    r"|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$"
+    r"|: error: .*\[cpp\.include-not-found\]$")
 REJECTED = re.compile(
     r"^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|"
     r": violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|"
@@ -254,11 +259,12 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
                 break
         d, o = parse_diagnostics(err)
         lines = err.splitlines()
-        # A refusal is lean-cc's exit status 1 with a rejection (a coded
-        # diagnostic, or one of the driver's rejection lines) and no sign
-        # of a failure (BUG); anything else that fails is an error.
+        # A refusal is lean-cc's exit status 1 whose last line is one of the
+        # driver's rejections, with no sign of a failure (BUG) anywhere;
+        # anything else that fails is an error (scripts/codegen-baseline.sh).
         failed = any(BUG.search(x) for x in lines)
-        rejected = bool(d) or any(REJECTED.search(x) for x in lines)
+        last = [x for x in lines if x.strip()][-1:]
+        rejected = bool(last) and bool(REJECTED.search(last[0]))
         refused_unit = lean and rc == 1 and rejected and not failed
         if lean:
             for x in o:
@@ -310,6 +316,24 @@ def run_verdict(ref, got):
     return "same" if got == ref else "differs"
 
 
+def time_runs(exe, args, cwd, stdin_path, reps):
+    """The median wall-clock seconds of REPS runs of EXE (after the checked
+    run, which serves as the warm-up), with every sample; None as the median
+    if any run fails or times out. These are timings on the collection host,
+    not the benchmark protocol (docs/BENCHMARKS.md)."""
+    samples = []
+    for _ in range(reps):
+        if stdin_path is None:
+            rc, sec, _, _ = run_timed([exe] + args, cwd)
+        else:
+            with open(stdin_path, "rb") as f:
+                rc, sec, _, _ = run_timed([exe] + args, cwd, stdin=f)
+        if rc != 0:
+            return dict(median=None, samples=[round(x, 6) for x in samples], failed=str(rc))
+        samples.append(sec)
+    return dict(median=round(statistics.median(samples), 6), samples=[round(x, 6) for x in samples])
+
+
 def run_exe(exe, args, cwd, stdin_path):
     if stdin_path is None:
         rc, sec, out, _ = run_timed([exe] + args, cwd)
@@ -326,6 +350,8 @@ def main(argv=None):
     ap.add_argument("--clang", default="auto", help="auto (clang on PATH, if any), none, or a path")
     ap.add_argument("--levels", default=",".join(LEVELS))
     ap.add_argument("--reps", type=int, default=1, help="compiles per unit; the fastest is kept")
+    ap.add_argument("--run-reps", type=int, default=5,
+                    help="timed runs of each classic that runs correctly; the median is kept (0: none)")
     ap.add_argument("--only", help="comma-separated program names")
     ap.add_argument("--programs", default=os.path.join(HERE, "programs.toml"))
     ap.add_argument("--no-verify", action="store_true",
@@ -414,7 +440,9 @@ def main(argv=None):
                 if not c["available"]:
                     continue
                 entry["results"][cname] = {}
-                for lv in levels:
+                # -O1 first: gcc's -O1 run is the reference every other run
+                # is checked against.
+                for lv in sorted(levels, key=lambda x: x != "-O1"):
                     bdir = os.path.join(tmp, prog.name, cname, lv.lstrip("-"))
                     os.makedirs(bdir)
                     keep = cname == "lean-cc" and lv == DIAG_LEVEL
@@ -425,13 +453,15 @@ def main(argv=None):
                         entry["diagnostics_total"] = sum(x["repeats"] for x in entry["diagnostics"])
                         entry["diagnostics"] = entry["diagnostics"][:MAX_DIAGS]
                         entry["other_errors"] = other[:MAX_OTHER]
-                    if prog.run and exe and lv == "-O1":
+                    if prog.run and exe:
                         got = run_exe(exe, prog.args, bdir, prog.stdin)
-                        if cname == "gcc":
+                        if cname == "gcc" and lv == "-O1":
                             ref_out = got if got[0] != "timeout" else None
                             res["run"] = "reference" if ref_out else "timeout"
                         else:
                             res["run"] = run_verdict(ref_out, got)
+                        if res["run"] in ("reference", "same") and a.run_reps > 0:
+                            res["runtime"] = time_runs(exe, prog.args, bdir, prog.stdin, a.run_reps)
                     entry["results"][cname][lv] = res
                     shutil.rmtree(bdir, ignore_errors=True)
                     print(f"  {cname} {lv}: {res['status']} {res['compile_seconds']:.3f}s", flush=True)
