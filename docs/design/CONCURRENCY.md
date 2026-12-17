@@ -3014,12 +3014,10 @@ states it; the rejected options are in the history of #281. "Kim 43" and
   program read of the bytes is defined and unspecified (not undefined,
   since C17 defines reading any object's bytes through `unsigned
   char`), and races with a concurrent call that updates the object
-  (not with a read-only one); a program write is allowed (except to a
-  `once_flag`, whose writes part B 2.2 refuses or makes `wrong`, the
-  round-124 ruling), and a later
-  library call before reinitialisation is undefined when the bytes no
-  longer match a representation the environment wrote that the call
-  can read (part B 2.2) (7.1.4p1). Path-specific spans, contended writes and bookkeeping are
+  (not with a read-only one); a program write of the bytes is an
+  ordinary write (a `once_flag` is out of the program's reach, and an
+  `mtx_t` or `cnd_t` is never copied by value, part B 2.2's refusals),
+  and what a later call then does follows the pinned glibc (decision 43). Path-specific spans, contended writes and bookkeeping are
   not modelled. The calls carry no `drain` (a barrier the hardware
   might not execute would forbid real executions; a missing one only
   adds target behaviours). `libatomic` was path-exact under this ruling; the scope ruling of
