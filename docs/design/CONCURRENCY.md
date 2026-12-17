@@ -552,9 +552,15 @@ anyway; section 5.3 and 7.2 give the argument.
    install other bytes. C17's `atomic_exchange` passes its operand by
    value, and GCC 11's header passes distinct temporaries, so only the
    raw GNU builtin reaches this. The contract's precondition requires
-   `val` and `ret` to be disjoint, and its failure is the program's
-   undefined behaviour (`wrong`). A regression uses a 24-byte object
-   with buffers one byte apart.
+   `val` and `ret` to be disjoint, **and each of them disjoint from the
+   atomic object**. A `ret` equal to the object would make the result
+   write, an ordinary write, clear the object's history (3.2) before
+   the same RMW inserts its replacement after the entry it read. Failing
+   the precondition is the program's undefined behaviour (`wrong`).
+   Since only the GNU builtin, which C17 does not define, can reach this,
+   no C17-defined program is affected. Regressions use a 24-byte object
+   with buffers one byte apart, and one with `ret` equal to the
+   object.
 18. **A non-lock-free RMW is the frontend's helper load and
    compare-exchange loop (strengthening).** `casLoop`
    (`CFrontend/Elab/Body.lean` at `82abe900d`) lowers `x op= v` on an
@@ -759,6 +765,18 @@ requires.
   neither the qualified type nor the range metadata names the member;
   the entry stays until the helper interface carries that distinction
   (or such calls are refused). C4c records it with the entry above.
+- **A cast-hidden `volatile` object reached by an ordinary atomic
+  helper call**, such as `atomic_load_explicit((const _Atomic int
+  *)(void *)&v, o)` with a runtime `o` and `v` defined
+  `volatile _Atomic int`, goes `wrong` through the resolved-object
+  check of the `libatomic` contracts (R11, 4.2). C17 defines it: the
+  generic functions take `volatile`-qualified pointers, and the cast
+  makes no access through an unqualified lvalue. This is spurious
+  undefined behaviour too, and kim-em/lean-c-frontend#177 does not
+  remove it, because it concerns the helper path, not the inline flag
+  lowering. It stays until the helper interface carries the `volatile`
+  access, or such calls are refused at intake. C4c records it with
+  the entries above.
 
 ## 2. Threads in the open semantics
 
@@ -1342,7 +1360,14 @@ harness checks it at startup.
   supplied the bytes**, not only their values, and needs no drain for
   it. Bytes alone cannot do this, so the label of a `call_once`'s
   `objAcc` carries a flag, `fresh : Bool`, which each machine's rule
-  computes from its own state. The flag says whether the write that
+  computes from its own state. **Across lifetimes**, if the
+  environment's last update at that address was to a block whose
+  lifetime has ended, the flag is `true`. The source keys histories by
+  block (3.2), so the new object's writes and the old completion are in
+  different modification orders, and only this rule relates them. On
+  the target, which orders writes by address, the old updates precede
+  the new initialisation in memory, so the same value results.
+  **Within one lifetime**, the flag says whether the write that
   supplied the bytes follows, in the flag's modification order, the
   environment's last update at that address in the contract's history.
   On the source, the supplying write is the history entry read. On the
@@ -1688,7 +1713,17 @@ The contracts use them like this:
   checks that another thread's `mtx_trylock` returns `thrd_busy`. Once-initialisation (`call_once`,
   7.26.2.1p2: "completion of an effective call … synchronizes with all
   subsequent calls" with the same flag) uses the flag's `obj` key. A
-  call that finds the flag set acquires the completion. **Timed calls
+  call that finds the flag set acquires the completion. **On that
+  path the acquire comes first**: the list is `syncAcq` on the flag's
+  key, then the `objAcc` read, so the read is race-checked with the
+  joined clock. The contract knows from its history that the
+  generation is completed, and adds no drain. So if A initialises an
+  automatic flag, completes `call_once` on it, and publishes its
+  address with a relaxed store, a call by B through that pointer does
+  not race with A's `ONCE_FLAG_INIT` write, which happens before A's
+  completion. A test checks that case. It is separate from the
+  unsynchronised first use, whose `objAcc` comes first and races with
+  the initialisation (above). **Timed calls
   read the caller's deadline**: `cnd_timedwait` and `mtx_timedlock` read
   `*ts`, an ordinary read with origin `prog`, on the paths that use
   it (7.26.3.5p2, 7.26.4.4p2), so another thread changing
@@ -3747,9 +3782,11 @@ A foreign worker writes `g` on its own account, and then `c` selects
 the call-free branch. Committing the read gives `envWrong`, not
 `wrong`. `compoundDrop` discards the read
 and its notes. Deferred stores are likewise committed when the store
-is made, not when it is deferred. Regressions: `g += y * 2`, whose
-early read is retained because its operand has no call, and which races
-with an unordered peer write, goes `wrong` at the compound's step; and
+is made, not when it is deferred. Regressions: in `g += y * 2` the early
+read is irrevocable at once, because its operand has no call. So an
+unordered peer write of `g` made after the read goes `wrong` at that
+write, and one made before the read goes `wrong` at the read, even
+if the compound's store never executes. And
 `g += join_worker()`, where the worker writes `g` and the early read
 is dropped before the join, has no race. In
 `g; g += join_worker(y * 2)`, the worker's unordered write still races
@@ -3788,9 +3825,16 @@ on its write-back (checked after).
 **The journal is hidden from contracts.** `Contract.pre` sees
 `Mem.envView`, which already erases `extDefs` so that a contract cannot
 tell two memories apart by bookkeeping (`docs/C-SEMANTICS.md`, *The
-environment*). PR C3 erases `journal` in `envView` too, with the
-lemma `env_view_ignores_journal`. Otherwise a contract could
-distinguish two byte-identical memories by a silent load. The alternative is to change `Step`'s signature to return the
+environment*). PR C3 erases `journal` in `envView` too, with the lemma
+`env_view_ignores_journal`. Otherwise a contract could distinguish two
+byte-identical memories by a silent load. C4c erases the `volatile`
+range metadata of `Mem.Block` there as well. So a general contract's
+`Contract.pre` cannot tell apart memories that differ only in that
+metadata. Only the two approved checks read it, from the unerased
+`Mem`: the helper-call check and the concurrent machine's inline
+atomic step (R11). A test gives two memories that differ only in the
+metadata to an unrelated contract, and checks that it decides the same
+for both. The alternative is to change `Step`'s signature to return the
 accesses, which would touch every rule. Decision D6. The journal is a
 change to a shared definition (`Mem`), so it has its own small PR, C3,
 and needs the coordinator's approval before it starts. The non-atomic
