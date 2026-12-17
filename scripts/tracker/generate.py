@@ -35,7 +35,7 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 URL = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 COMPILERS = ["lean-cc", "gcc", "clang"]
 RUN_LEVELS = ["-O0", "-O1", "-O2", "-O3"]
-STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt"]
+STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt", "banner.webp"]
 # An identifier in quotes, in a diagnostic: masked when reasons are
 # grouped, so that "function 'printf' is variadic" and "function 'scanf'
 # is variadic" are one reason. Quoted types ('pointer to const char')
@@ -346,6 +346,10 @@ def page(title, body, root, results, repo):
     if isinstance(rev, str) and re.match(r"^[0-9a-f]{7,40}$", rev):
         foot.append(f'<a href="{esc(repo)}/commit/{esc(rev)}">revision {esc(rev[:9])}</a>')
     foot.append(f'<a href="{esc(repo)}">source</a>')
+    # The banner heads the index only: on a program page it would push the
+    # tables below the fold.
+    banner = ('<img class="banner" src="static/banner.webp" width="1200" height="400" '
+              'alt="Software tracker banner">\n' if root == "" else "")
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -360,7 +364,7 @@ def page(title, body, root, results, repo):
 </head>
 <body>
 <div class="container">
-<header class="is-center"><h1>{esc(title)}</h1></header>
+{banner}<header class="is-center"><h1>{esc(title)}</h1></header>
 <main>
 {body}
 </main>

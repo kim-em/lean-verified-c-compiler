@@ -197,3 +197,8 @@ import removed, and the vendored chota.css v0.9.2 (MIT, its licence in
 `scripts/tracker/static/LICENSE-chota.txt`). Both are credited in every
 page's footer, which links the two licences; the site carries a copy of
 the Apache License 2.0 (`static/LICENSE-Apache-2.0.txt`, from `LICENSE`). `tracker.css` holds the tracker's own additions.
+The index is headed by the tracker's banner (`static/banner.webp`, a
+1200-pixel-wide WebP copy of the original artwork, about 80 KB); the
+program pages omit it, to keep their tables in view. Every table's
+headings share their column's alignment: numeric columns (class `num`)
+are right-aligned in both, text columns left-aligned in both.

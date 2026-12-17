@@ -49,3 +49,5 @@ table th.num, table td.num { text-align: right; font-variant-numeric: tabular-nu
 table th.text-center { text-align: center; }
 /* The footer's lines stack: the credit is a block of its own. */
 footer p { display: block; margin: 0.25rem 0; }
+/* The banner: the content column's width, its own aspect ratio. */
+img.banner { display: block; width: 100%; max-width: 100%; height: auto; margin: 1rem 0 0; border-radius: 6px; }

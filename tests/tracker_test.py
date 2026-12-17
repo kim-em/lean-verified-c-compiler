@@ -329,12 +329,18 @@ try:
           "&lt;script&gt;" in text["index.html"] and "<script" not in text["index.html"])
     check("generate: an upstream that is not https is not a link", 'href="javascript' not in allt)
     tags = re.findall(r"<(?:link|script|img|iframe|object|embed|form)\b[^>]*>", allt)
-    check("generate: no script, frame or form, and every stylesheet is local",
-          tags and all(t.startswith("<link") and re.search(r'href="(\.\./)?static/', t) for t in tags))
+    check("generate: no script, frame or form, and every stylesheet and image is local",
+          tags and all((t.startswith("<link") and re.search(r'href="(\.\./)?static/', t))
+                       or (t.startswith("<img") and re.search(r'src="(\.\./)?static/', t)) for t in tags))
     check("generate: a content security policy without scripts",
           all("default-src 'none'" in t and "script-src" not in t for t in text.values()))
     check("generate: the arena and chota are credited",
           "Lean Kernel Arena" in text["index.html"] and "LICENSE-chota.txt" in text["index.html"])
+    check("generate: the banner heads the index (local, sized, with alt text), not the program pages",
+          re.search(r'<img class="banner" src="static/banner\.webp" width="1200" height="400" '
+                    r'alt="Software tracker banner">', text["index.html"])
+          and not any("banner.webp" in t for k, t in text.items() if k != "index.html")
+          and os.path.getsize(os.path.join(outdir, "static", "banner.webp")) < 300_000)
     check("generate: static files copied",
           all(os.path.isfile(os.path.join(outdir, "static", f)) for f in gen.STATIC)
           and os.path.isfile(os.path.join(outdir, ".nojekyll")))
