@@ -481,18 +481,22 @@ def bfTouchBase : Nat := 2 ^ 64
 structure or union at offset `o` of block `b`, as a footprint entry
 (C17 6.5p2): the field's own bits, numbered from `bfTouchBase` (bit `n`
 of the object at `bfTouchBase + n`), as `width` positions, a member
-access (`Touch.repr` false). The bit-field is its own scalar object, so
-it conflicts (`Touch.Same`) with an access to the same bit-field (the
-same range) and with a whole access to a structure or union holding it
-(`aggBits`, `aggBitWrites`: one bit inside its range), and with nothing
-else: not with an access to another member, a bit-field sharing its
-byte or memory location (3.14 concerns data races between threads,
-5.1.2.4p4, not unsequenced evaluation) or an overlapping member of a
-union, bit-field or not (distinct declared members are distinct
-objects); and, a model choice, not with a character access to a byte
-holding it, which the semantics cannot tell from an access to a
-declared character member through a pointer (docs/C-SEMANTICS.md,
-*Bit-fields*, *Known imprecisions*). Each store is one read-modify-write
+access (`Touch.repr` false). The bit-field is its own scalar object.
+`Touch.Same` compares ranges, not members: the touch matches another
+bit-field access with the same range (the same field, or, a known
+imprecision, a distinct member of a union with the same first bit and
+width), and a one-bit representation touch inside its range (a whole
+access to a structure or union whose storage holds it, `aggBits`,
+`aggBitWrites`: the object holding it, or, a known imprecision, an
+aggregate member of a union overlapping it). It matches nothing else:
+not an access to another member, a bit-field sharing its byte or memory
+location (3.14 concerns data races between threads, 5.1.2.4p4, not
+unsequenced evaluation) or an overlapping scalar member of a union of
+another layout (distinct declared members are distinct objects); and,
+a model choice, not a character access to a byte holding it, which the
+semantics cannot tell from an access to a declared character member
+through a pointer (docs/C-SEMANTICS.md, *Bit-fields*, *Known
+imprecisions*). Each store is one read-modify-write
 step of its bits, so two of them compose in either order. -/
 def bfTouch (bf : BitFieldLayout) (write : Bool) (b : BlockId) (o : Nat) : Touch :=
   ⟨write, b, bfTouchBase + 8 * (o + bf.unitOffset) + bf.bitPos, bf.width, false, false, false⟩

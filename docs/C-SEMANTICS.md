@@ -6002,7 +6002,13 @@ checked for compatibility (*Type compatibility*).
   postfix store is committed at once, `Red.incDec`, `Red.bfIncDec`; a
   compound assignment reads its left operand last), so the result is
   that of the semantics' orders: more defined than C, in the safe
-  direction. *Compiler obligation:* the compiled code must not reorder a
+  direction. The fixed order also hides undefined behaviour that
+  another order C17 permits would have elsewhere: with `u.c` zero,
+  `x[(u.a += (u.c = 1)) - 1]++ + x[0]` increments `x[1]` in the
+  semantics (`Red.bfCompound` reads `u.a` after the store to `u.c`),
+  while reading `u.a` first would make it `x[0]`, in conflict with the
+  read of `x[0]` (6.5p2: undefined if any permitted order is). Defined
+  in the semantics, the program's compiled code must follow its order. *Compiler obligation:* the compiled code must not reorder a
   store to one member past an overlapping read or store of another that
   the semantics orders before or after it. The *eval-order-nondet*
   change will make these orders a choice.
@@ -6421,8 +6427,12 @@ checked for compatibility (*Type compatibility*).
   that of one of the semantics' orders of the two accesses. *Compiler
   obligation:* the compiled code must perform the bit-field's
   read-modify-write and the character access each as a whole, in an
-  order the semantics allows: either, when they are unsequenced; the
-  sequenced one otherwise. The optimisation this forbids is reordering
+  order the semantics' reduction rules allow: either, where both
+  operands can step first; the semantics' fixed order where its rules
+  fix one, which C17 may not (`*(unsigned char *)&s = s.a++` commits
+  the increment, `Red.bfIncDec`, before the store, so with `a` one in
+  the low bits the byte ends at the stored old value, 1, never 2). The
+  optimisation this forbids is reordering
   a bit-field read-modify-write past a character access to the same
   byte, into the middle of it or against the sequencing, as a compiler
   relying on 6.5p2 for a character view of the object might
