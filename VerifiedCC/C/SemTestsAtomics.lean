@@ -12,6 +12,7 @@ import VerifiedCC.C.SemTestsSmallGaps
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.SemTestsStructAbi
 import VerifiedCC.C.SemTestsExtDef
+import VerifiedCC.C.SemTestsCompat
 
 /-!
 # Regression tests of the C semantics: atomics
@@ -28,7 +29,8 @@ mutations. The frontend's side (which C gives which node) is in
   base's, `long double` and the atomic structure types are outside),
   `atomic_ldbl64` (`_Atomic long double` on the binary64 target),
   `atomic_ldbl64_rmw` (its binary64 read-modify-write),
-  `atomic_compat` (compatible bases, one size), `atomic_access`
+  `atomic_compat` (compatible bases, one size), `atomic_incomplete_compat`
+  (an incomplete atomic structure with its completion, across units), `atomic_access`
   (lock-free; `atomicAccessNV` not volatile);
 * loads: `load_reads` (the value, the label, the operand settled),
   `load_order_ub` (`release` and `acq_rel`), `load_dead_ub`,
@@ -275,6 +277,28 @@ theorem atomic_compat :
     tyCompatIn (fun a b => a == 0 && b == 1) (fun _ _ => false) (.atomic (.composite 1) 4 4) (.atomic (.composite 0) 0 1) = false ∧
     tyCompatIn (fun _ _ => true) (fun _ _ => true) (.atomic (.int .int) 0 1) (.atomic (.int .int) 4 4) = false := by
   decide
+
+/-- `struct S;` (incomplete) in unit 0 and `struct S { int x; };` in
+unit 1. -/
+def sInc : Composite := { SemTestsCompat.sX with tag := some "S", members := #[], size := 0, align := 1, complete := false }
+def sCom : Composite := { SemTestsCompat.sX with tag := some "S" }
+def LSI : Linked :=
+  { target := T, units := [{ SemTestsCompat.P with composites := #[sInc] }, { SemTestsCompat.P with composites := #[sCom] }] }
+
+/-- Across the two units, `_Atomic(struct S) *` with the frontend's size
+0 for the incomplete structure is compatible with the completed one's
+(size 4; 6.2.7p1, 6.2.5p27: the size condition only compares complete
+types), and not with a pointer to the non-atomic `struct S`. -/
+theorem atomic_incomplete_compat :
+    LSI.CompatTy 0 1 (.pointer (.mk (.atomic (.composite 0) 0 1) {} none)) (.pointer (.mk (.atomic (.composite 0) 4 4) {} none)) ∧
+      ¬ LSI.CompatTy 0 1 (.pointer (.mk (.atomic (.composite 0) 0 1) {} none)) (.pointer (.mk (.composite 0) {} none)) := by
+  refine ⟨⟨fun a b => a == 0 && b == 0, fun a b h => ?_, fun h => absurd h (by decide), by decide⟩, ?_⟩
+  · simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨sInc, sCom, rfl, rfl, rfl, rfl, fun h => absurd h (by decide)⟩
+  · rintro ⟨R, -, -, h⟩
+    simp only [tyCompatIn, qtCompatIn] at h
+    exact absurd h (by decide)
 
 /-- The object's access: lock-free (1, 2, 4 or 8 bytes, aligned to its
 size), volatile or not; `atomicAccessNV` refuses volatile. An `__int128`
