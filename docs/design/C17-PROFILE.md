@@ -22,8 +22,12 @@ Inputs:
   6.2.6.2p1–p2, 6.4.5p7, 6.5p2, 6.5p6–p8, 6.5.2.3p3 and p5, 6.5.2.5p7,
   6.7.2.1p11–p18, 6.7.3p6 and p9, 6.7.3.1, 6.7.9p10, 6.8.5p6,
   7.17.7.4p2–p4 (with its NOTE), 7.24.2.1;
-- the open PRs that touch the same definitions: #165 (atomics), #162
-  (a non-volatile access to a volatile byte is undefined), #217 (bit-level
+- #162 (a non-volatile access to a volatile byte is undefined), merged
+  into main as e42e9e881: its volatile ranges, its documented
+  stricter-than-C cases (unreachable through the intake) and c17-124
+  are main's baseline for PR 3 and PR 4, and PR 3 replaces the ranges
+  as section 4.4 says;
+- the open PRs that touch the same definitions: #165 (atomics), #217 (bit-level
   footprints), #222 (`const` and `restrict` in the intake), the
   eval-order-nondet branch (deferred stores, `PendStore`), #149 (the
   concurrency note), and decision 49:d (one list of static objects, with

@@ -478,7 +478,9 @@ the target of its simulation).
   (`Rules.baselineFor`, `Rules/Baseline.lean`) and one fixed rule per
   call, lifetime and terminator signature (`Rules.fixedFor`). The tiler
   (`Select.selExpr`) is maximal munch over a list of optional rules,
-  then the baseline; `select` has none, so its code is the tiles above.
+  then the baseline; `select` runs the optional rules `Rules.opt`
+  (`Rules/Opt.lean`: a constant or scaled `ptrAdd` offset, a constant
+  left operand; SSA.md 6.3, *As implemented (PR 6c)*).
   `Select.correct_with` proves selection correct for any list of
   optional rules, from their proofs alone; `Backend/X64/RulesTests.lean`
   checks signature completeness and coverage. The floating operations,

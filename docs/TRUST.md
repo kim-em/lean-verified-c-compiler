@@ -1111,7 +1111,32 @@ its boundary assumes of the other code in the process:
   handler) are not modelled, so **a program that relies on a volatile
   object changing outside the modelled steps gets no guarantee about the
   values it reads**. The initialisation of a static volatile object is
-  not in the trace (its bytes are in the startup memory).
+  not in the trace (its bytes are in the startup memory). An access
+  through a non-volatile lvalue to an object defined `volatile` is
+  undefined (C17 6.7.3p6, `C.RedUB.volObj`), so a program that makes one,
+  `*(int *)&v` say, gets no guarantee. The check covers the storage the
+  semantics tracks: the units' objects, automatic and static (those with
+  a startup block), and an object foreign code defines that a unit
+  declares and names, whose linked symbol carries the volatile bytes the
+  unit's declarations give it (`InitBlock.objEnv`). The environment's own static
+  storage (`EnvStatic`: the private statics of foreign code, and an
+  object a unit declares but reaches only through a pointer foreign code
+  passes, so that it has no symbol in the link) has no volatile bytes,
+  though such an object may be defined `volatile`: an access to one
+  through a non-volatile lvalue is not undefined here, as 6.7.3p6 makes
+  it (docs/C-SEMANTICS.md, *Volatile accesses*). The environment's
+  allocations (`EnvOp.alloc`) have no volatile bytes for another reason,
+  which loses nothing for a genuine allocation: allocated storage has no
+  declared type (6.5p6), so it holds no object defined `volatile`. An
+  `EnvOp.alloc` that announces an existing foreign static
+  (docs/C-SEMANTICS.md, *Foreign static storage exposed through a call*) gets no volatile
+  bytes either, so an access to one defined `volatile` through a
+  non-volatile lvalue is not undefined here, as for `EnvStatic`. A lvalue that names its object
+  (`u.i`, `(&u)->i`) is judged by the member it designates, so `u.i = 1`
+  is defined beside a volatile `u.v`; one through any other pointer is
+  judged by the bytes it touches, so `int *p = &u.i; *p = 1;` is
+  undefined here, though C17 defines it (`C.VolTouch`;
+  docs/C-SEMANTICS.md, *Volatile accesses*).
 - **The floating-point environment** (the floats slice, the ABI;
   docs/design/FLOATS.md, section 3, ledger decision 16; docs/PROFILE.md,
   *MXCSR* and *Floating point at external calls*). Kraken has no MXCSR
