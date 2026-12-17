@@ -105,6 +105,11 @@ def lvC : LocalVar := { name := "c", type := cvlaTy, align := 4, loc := default 
 /-- `volatile int v[n]`. -/
 def vvlaTy : QualType := .mk (.array (.mk (.int .int) { volatile := true } none) (.variable bnd)) {} none
 def lvV : LocalVar := { name := "v", type := vvlaTy, align := 4, loc := default }
+/-- `volatile int y[n][n][0]`: no bytes, and a row of no static size. -/
+def vzTy : QualType :=
+  .mk (.array (.mk (.array (.mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 0)) {} none)
+    (.variable bnd)) {} none) (.variable bnd)) {} none
+def lvY : LocalVar := { name := "y", type := vzTy, align := 4, loc := default }
 /-- `char w[n][2^32]`, `char g[n]` and `int z[n][0]` (rows of no size, a
 GNU extension). -/
 def wTy : QualType := .mk (.array (.mk (.array charQT (.fixed (2 ^ 32))) {} none) (.variable bnd)) {} none
@@ -122,7 +127,7 @@ def lvL : LocalVar := { name := "l", type := ldTy, align := 16, loc := default }
 def lvU : LocalVar := { name := "u", type := uTy, align := 1, loc := default }
 
 def vb : FunctionBody :=
-  { params := #[], locals := #[lvBnd, lvA, lvC, lvW, lvG, lvZ, lvL, lvU, lvV], body := .block #[bnd] #[] }
+  { params := #[], locals := #[lvBnd, lvA, lvC, lvW, lvG, lvZ, lvL, lvU, lvV, lvY], body := .block #[bnd] #[] }
 
 /-- A unit elaborated with the embedder builtins `bs`. -/
 def unitV (bs : Array BuiltinDecl) : Program := { unitU with builtins := bs }
@@ -524,6 +529,15 @@ theorem vla_alloc_empty_ok (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List
     Step LV E log (.expr (.val (.int 0) fp) (.vlaAlloc "z" 4) k actV stk m0) none
       (.stmt .null k (actV.bind "z" 1) stk (m0.alloc 1 16 []).1) :=
   .vlaAllocV (lv := lvZ) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 1 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide))
+
+/-- **The extra byte of a volatile array of no bytes is not volatile**
+(`vlaBytes`, `volRanges` of the exact size): `volatile int y[n][n][0]`
+gets a block of one byte with no volatile range, though its rows have no
+static size (whose ranges would otherwise cover the whole block). -/
+theorem vla_alloc_empty_volatile_none (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
+    Step LV E log (.expr (.val (.int 0) fp) (.vlaAlloc "y" 4) k actV stk m0) none
+      (.stmt .null k (actV.bind "y" 1) stk (m0.alloc 1 16 []).1) :=
+  .vlaAllocV (lv := lvY) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 1 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide))
 
 /-! ### Deallocation -/
 

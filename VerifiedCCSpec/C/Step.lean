@@ -1501,14 +1501,15 @@ inductive Step : State → Option Event → State → Prop
   contents (6.2.4p6, 6.7.9p10), read-only if its element type is `const`
   at any depth (`vlaKind`), aligned to at least 16 (`vlaAlign`, System V AMD64 ABI
   §3.1.2), with the bytes of its volatile-qualified elements volatile
-  (`volRanges`, of the computed size, as for any automatic object), which
-  the activation now gives to `x`. -/
+  (`volRanges`, of the exact size, as for any automatic object: the
+  extra byte of an array of no bytes, `vlaBytes`, is not an element's,
+  and is not volatile), which the activation now gives to `x`. -/
   | vlaAllocV {s fp x al k a stk m lv} : a.localVar x = some lv →
       VlaSizeOk L a m lv.type.ty s →
-      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type)).1 pl) →
+      (∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).1 pl) →
       Step (.expr (.val (.int s) fp) (.vlaAlloc x al) k a stk m) none
-        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type)).2) stk
-          (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type)).1)
+        (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).2) stk
+          (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).1)
   /-- A variable length array whose computed size is not its exact size
   (the `size_t` product wrapped) or exceeds `PTRDIFF_MAX` is undefined
   (`VlaSizeOk`), and so is one that no placement can hold, as for any
@@ -1520,7 +1521,7 @@ inductive Step : State → Option Event → State → Prop
   stack*). -/
   | vlaAllocUB {v fp x al k a stk m lv} : a.localVar x = some lv → VlaSizeKnown L a m lv.type.ty →
       (¬ ∃ s, v = .int s ∧ VlaSizeOk L a m lv.type.ty s ∧
-        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) (vlaBytes s) lv.type) (vlaKind lv.type)).1 pl) →
+        ∃ pl, Mem.Consistent (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).1 pl) →
       Step (.expr (.val v fp) (.vlaAlloc x al) k a stk m) none .wrong
   /-- The end of a block that allocated the variable length arrays `names`:
   execution leaves their scope, and their lifetimes end (C11 6.2.4p7). -/
