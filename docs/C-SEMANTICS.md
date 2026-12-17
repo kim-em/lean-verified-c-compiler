@@ -10465,9 +10465,11 @@ preprocessed unit, system headers included, with a `...` before the `:`
 that ends it, `[slice.case-range]` (`Driver/CaseRange.lean`, PR #69;
 TODO, issue #72: kim-em/lean-c-frontend#92, then a repin, lifts it); a
 GNU placement attribute that the frontend discards (with an
-`attr.ignored` warning at most: none in a system header, for instance):
+`attr.ignored` or `parse.ignored-attribute` warning at most: none in a
+system header or on a label, for instance):
 `noinit`, `persistent` and `retain`, with which GCC (11.5 and 14,
-x86-64) can put an object in `.noinit` or `.persistent`, or flag the
+x86-64) can put an object in `.noinit` or `.persistent` (unless a
+`section` attribute takes precedence), or flag the
 section of an object or function `SHF_GNU_RETAIN` (without a `section`
 attribute, a section of its own, such as `.data.x`, `.rodata.x` or
 `.text.f`), where `lean-cc` places it as it places any other; `lean-cc`

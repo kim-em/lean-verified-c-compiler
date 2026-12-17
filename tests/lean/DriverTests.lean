@@ -1335,15 +1335,16 @@ theorem placement_attrs : True := by
 ignores wherever it appears) does not hide a group: between the opener's
 tokens, after a comma, or around C23's `::`. -/
 theorem placement_attrs_pragmas : True := by
-  run_tac expectEq (placementLines "int x __attribute__\n#pragma clang diagnostic push\n((noinit));\nint y __attribute__((\n#pragma foo\n(retain));") [(3, "noinit"), (6, "retain")]
+  run_tac expectEq (placementLines "int x __attribute__\n#pragma clang diagnostic push\n((noinit));\nint y __attribute__(\n#pragma foo\n(retain));") [(3, "noinit"), (6, "retain")]
   run_tac expectEq (placementLines "int x __attribute__((unused,\n#pragma foo\npersistent)) = 1;") [(3, "persistent")]
   run_tac expectEq (placementLines "[\n#pragma foo\n[gnu\n#pragma foo\n::\n#pragma foo\nretain]] int x;" (c23 := true)) [(7, "retain")]
   trivial
 
 /-- Inside the arguments of a C23 attribute the parser keeps as tokens
 (not under `gnu`, not `deprecated` or `nodiscard`), which GCC ignores,
-nothing is refused; inside the parsed arguments of a `gnu::` one, or of
-`deprecated`, a nested group is. -/
+nothing is refused, with or without a namespace; inside the parsed
+arguments of a `gnu::` one a nested group is, and an opaque entry after
+`deprecated(...)` hides nothing outside its own arguments. -/
 theorem placement_attrs_opaque_args : True := by
   run_tac expectEq (placementLines "[[vendor::note(__attribute__((noinit)), [[gnu::retain]])]] int x;\n[[note(__attribute__((retain)))]] int y;" (c23 := true)) []
   run_tac expectEq (placementLines "[[gnu::aligned(sizeof (int __attribute__((noinit))))]] int x;\n[[deprecated(\"m\"), vendor::n([[gnu::retain]])]] int y;\nint z [[gnu::retain]];" (c23 := true)) [(1, "noinit"), (3, "retain")]

@@ -18,15 +18,21 @@ drops the warnings of system headers, gives none for an attribute on a
 label, and a C23 attribute in some positions gets a parser warning
 instead. GCC 11.5 and 14 on x86-64, observed:
 
-* `noinit` puts an object with static storage, no initialiser and no
-  `const` in `.noinit` (GCC ignores it, with a warning, on an initialised
-  or `const` object);
-* `persistent` puts an object with static storage, an initialiser and
-  no `const` in `.persistent` (ignored on the others);
-* `retain` flags the section of the object or function `SHF_GNU_RETAIN`,
-  which `--gc-sections` keeps; without a `section` attribute GCC gives
-  it a section of its own (`.data.x`, `.bss.x`, `.rodata.x`, `.text.f`),
-  while objects sharing a `section` share the flagged section.
+* `noinit` can put an object with static storage, no initialiser and
+  no `const` in `.noinit` (GCC ignores it, with a warning, on an
+  initialised or `const` object, and rejects it on an automatic one);
+* `persistent` can put an object with static storage, an initialiser
+  and no `const` in `.persistent` (ignored on an uninitialised or
+  `const` one, rejected on an automatic one);
+* for both, a `section` attribute takes precedence (`section(".bank"),
+  noinit` puts the object in `.bank`);
+* `retain` can flag the section of an object or function
+  `SHF_GNU_RETAIN`, which `--gc-sections` keeps. Without a `section`
+  attribute GCC gives it a section of its own (`.data.x`, `.bss.x`,
+  `.rodata.x`, `.text.f`). With one, it shares that section only with
+  other `retain` symbols: a symbol without `retain` of the same section
+  name goes, with a warning, in a second section of that name, not
+  flagged.
 
 So `lean-cc`, which places such an object or function where it places
 any other, can lay a unit out differently from GCC. The driver refuses
@@ -67,9 +73,9 @@ open CFrontend CFrontend.Syntax
 /-- The attributes refused, by their names without the `__…__`
 decoration, with what GCC does with them. -/
 def placementAttrs : List (String × String) :=
-  [("noinit", "puts an object with static storage, no initialiser and no const in .noinit"),
-   ("persistent", "puts an object with static storage, an initialiser and no const in .persistent"),
-   ("retain", "flags the section of the object or function SHF_GNU_RETAIN, which --gc-sections keeps (without a section attribute, a section of its own, such as .data.x or .text.f)")]
+  [("noinit", "can put an object with static storage, no initialiser and no const in .noinit"),
+   ("persistent", "can put an object with static storage, an initialiser and no const in .persistent"),
+   ("retain", "can flag the section of an object or function SHF_GNU_RETAIN, which --gc-sections keeps (without a section attribute, in a section of its own, such as .data.x or .text.f)")]
 
 /-- `__name__` is the same attribute as `name` (the frontend's
 `Elab.normAttrName`). -/

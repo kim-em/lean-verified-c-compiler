@@ -2265,26 +2265,38 @@ grep -q "slice.function" "$out/s1.err" && ! grep -q "slice.case-range" "$out/s1.
   && pass "intake: a variadic prototype, a range designator and a ?: in a case label are no case ranges" || fail "intake: crange2.c: $(head -3 "$out/s1.err")"
 # The placement attributes the frontend discards (noinit, persistent,
 # retain; Driver/PlacementAttr.lean) are refused under C23's [[gnu::...]]
-# spelling, in a system header under -w (whose warnings the frontend
-# drops), across an ignored pragma inside the group's opener, and together
-# with the intake's own [slice.attribute] for a kept section.
+# spelling, in a system header (where the frontend gives no warning), on
+# a label (where it gives none either), across an ignored pragma inside
+# the group's opener, through a macro under -c (no object is written), and
+# together with the intake's own [slice.attribute] for a kept section.
+# The file:line:col prefix is matched literally (pa_at).
+pa_at() { grep -F -- "$1: " "$out/s1.err" | has -F -- "[$2]"; }
 printf '[[gnu::noinit]] int x;\nint main(void) { return x; }\n' > "$out/pa-c23.c"
 if "$cc" -std=c2x -fsyntax-only "$out/pa-c23.c" 2>"$out/s1.err"; then fail "intake: [[gnu::noinit]] (pa-c23.c) must be refused"
-else grep -q "^$out/pa-c23.c:1:8: .*\[slice.placement-attribute\]" "$out/s1.err" \
+else pa_at "$out/pa-c23.c:1:8" slice.placement-attribute \
   && pass "intake: a C23 [[gnu::noinit]] is refused" || fail "intake: pa-c23.c: $(head -3 "$out/s1.err")"; fi
 mkdir -p "$out/pa-sys"
-printf '#pragma GCC system_header\nstatic int pa_kept __attribute__((retain)) = 7;\n' > "$out/pa-sys/pa.h"
+printf 'static int pa_kept __attribute__((retain)) = 7;\n' > "$out/pa-sys/pa.h"
 printf '#include <pa.h>\nint main(void) { return 0; }\n' > "$out/pa-sys.c"
-if "$cc" -w -I "$out/pa-sys" -fsyntax-only "$out/pa-sys.c" 2>"$out/s1.err"; then fail "intake: retain in a system header under -w (pa-sys.c) must be refused"
-else grep -q "pa-sys/pa.h:2:35: .*\[slice.placement-attribute\]" "$out/s1.err" \
-  && pass "intake: retain in a system header is refused under -w" || fail "intake: pa-sys.c: $(head -3 "$out/s1.err")"; fi
+if C_INCLUDE_PATH="$out/pa-sys" "$cc" -fsyntax-only "$out/pa-sys.c" 2>"$out/s1.err"; then fail "intake: retain in a system header (pa-sys.c) must be refused"
+else pa_at "$out/pa-sys/pa.h:1:35" slice.placement-attribute && ! grep -qF "[attr.ignored]" "$out/s1.err" \
+  && pass "intake: retain in a system header is refused, with no frontend warning" || fail "intake: pa-sys.c: $(head -3 "$out/s1.err")"; fi
+printf 'int f(void) { goto L; L: __attribute__((retain)) return 0; }\nint main(void) { return f(); }\n' > "$out/pa-label.c"
+if "$cc" -fsyntax-only "$out/pa-label.c" 2>"$out/s1.err"; then fail "intake: retain on a label (pa-label.c) must be refused"
+else pa_at "$out/pa-label.c:1:41" slice.placement-attribute \
+  && pass "intake: retain on a label is refused" || fail "intake: pa-label.c: $(head -3 "$out/s1.err")"; fi
 printf 'int x __attribute__\n#pragma clang diagnostic push\n((noinit));\nint main(void) { return x; }\n' > "$out/pa-pragma.c"
 if "$cc" -fsyntax-only "$out/pa-pragma.c" 2>"$out/s1.err"; then fail "intake: noinit after an ignored pragma (pa-pragma.c) must be refused"
-else grep -q "^$out/pa-pragma.c:3:3: .*\[slice.placement-attribute\]" "$out/s1.err" \
+else pa_at "$out/pa-pragma.c:3:3" slice.placement-attribute \
   && pass "intake: noinit is refused across an ignored pragma in its group's opener" || fail "intake: pa-pragma.c: $(head -3 "$out/s1.err")"; fi
+printf '#define KEEP __attribute__((retain))\nKEEP int x = 1;\nint main(void) { return x - 1; }\n' > "$out/pa-macro.c"
+rm -f "$out/pa-macro.o"
+if "$cc" -c "$out/pa-macro.c" -o "$out/pa-macro.o" 2>"$out/s1.err"; then fail "intake: retain through a macro (pa-macro.c) must be refused under -c"
+else pa_at "$out/pa-macro.c:2:16" slice.placement-attribute && [ ! -e "$out/pa-macro.o" ] \
+  && pass "intake: retain through a macro is refused under -c, and no object is written" || fail "intake: pa-macro.c: $(head -3 "$out/s1.err")"; fi
 printf 'int x __attribute__((retain, section(".bank"))) = 1;\nint main(void) { return x - 1; }\n' > "$out/pa-sec.c"
 if "$cc" -fsyntax-only "$out/pa-sec.c" 2>"$out/s1.err"; then fail "intake: retain with section (pa-sec.c) must be refused"
-else grep -q "^$out/pa-sec.c:1:5: .*\[slice.attribute\]" "$out/s1.err" && grep -q "^$out/pa-sec.c:1:22: .*\[slice.placement-attribute\]" "$out/s1.err" \
+else pa_at "$out/pa-sec.c:1:5" slice.attribute && pa_at "$out/pa-sec.c:1:22" slice.placement-attribute \
   && pass "intake: retain with section is refused with both reasons" || fail "intake: pa-sec.c: $(head -3 "$out/s1.err")"; fi
 # Issue #48: a '%' the frontend folds (an array bound, a static
 # initialiser, an enumerator, sizeof's operand) may hide an unrepresentable
