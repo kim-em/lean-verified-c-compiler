@@ -191,9 +191,9 @@ The tick `m.clock` is then the new thread's alone: the blocks born at it
 are exactly its instances, which is what `TlsExit` ends. Instances that
 no placement can hold are an explicit restriction of the supported
 domain, as for automatic objects (`AllocLocals`, "object too large to
-place"): the start is not a step. As they are unrevealed, that is only
-an instance that does not fit the address space on its own
-(`Block.Fits`, issue #309). The relation a multi-threaded
+place"): the start is not a step. As they are unrevealed, an instance
+that does not fit the address space on its own (`Block.Fits`, issue
+#309) is one such case. The relation a multi-threaded
 semantics uses at a thread's start (giving the memory, the start time
 and the instance map); `Mem.threadStart` is the computation.
 

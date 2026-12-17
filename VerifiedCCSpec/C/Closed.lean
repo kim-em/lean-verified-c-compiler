@@ -106,13 +106,13 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
   /-- The parameters of `main` cannot be placed once the arguments are
   in memory (explicit restriction, "object too large to place", as for a
   callback, `Step.callInUB`): undefined from startup. Unrevealed blocks
-  may be placed above `Mem.addrBound` (issue #309), so the allocation
-  premise fails only for a parameter that does not fit the address space
-  on its own (`Block.Fits`); binding's other premises, such as the
+  may be placed above `Mem.addrBound` (issue #309), so a parameter that
+  does not fit the address space on its own (`Block.Fits`) is one case
+  of a failed allocation premise; binding's other premises, such as the
   initialisation, can still fail. A parameter of alignment 0 does not fit
-  (SemTestsMainArgv `params_unfit_ub`); the allocation premise holds
-  beside any arguments for an `argc` of the ordinary layout (SemTestsDeep
-  `params_place_beyond`). -/
+  (SemTestsMainArgv `params_unfit_ub`); one four-byte allocation aligned
+  to 4 has a placement beside arguments that fill the address space
+  (SemTestsDeep `params_place_beyond`). -/
   | bootParamsUB {m args u d body m₁ argv} : ArgsMem m args m₁ argv → StartupOK L m₁ → MainDef L m u d body →
       (¬ ∃ a m₂ bs, BindParams L (Act.start u d body) m₁ body.params.toList (mainArgs body args argv) a m₂ bs) →
       CStep L E (.start m args) none (.run .wrong [])

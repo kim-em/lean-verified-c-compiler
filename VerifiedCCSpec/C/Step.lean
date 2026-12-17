@@ -543,10 +543,11 @@ entry creates new instances, with indeterminate values, 6.7.9p10). An
 object that no placement can hold is undefined, as an explicit
 restriction of the supported domain ("object too large to place", the
 spike's rule). An unrevealed block may be placed at any address, above
-`Mem.addrBound` too (`Mem.Consistent`, issue #309), so this happens only
-for an object that does not fit the address space on its own
-(`Block.Fits`; docs/C-SEMANTICS.md, *Restrictions*, 1 (a)), never because
-of the other live objects. A `const` object's block is read-only (`localKind`), and
+`Mem.addrBound` too (`Mem.Consistent`, issue #309), so an object that
+does not fit the address space on its own (`Block.Fits`;
+docs/C-SEMANTICS.md, *Restrictions*, 1 (a)) is one case, and, in a
+consistent memory whose recorded comparisons do not depend on the new
+block, the only one (`Proof.CStep.alloc_consistent`). A `const` object's block is read-only (`localKind`), and
 records the bytes of its volatile-qualified subobjects (`volRanges`,
 `Mem.Block.volatile`); its alignment is `localAlign`'s. -/
 inductive AllocLocals : Act → Mem → List String → Act → Mem → List BlockId → Prop

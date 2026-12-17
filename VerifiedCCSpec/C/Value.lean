@@ -648,8 +648,8 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
   /-- Pointer to pointer (C11 6.3.2.3p1, p2, p7): the value is unchanged.
   A result that is not correctly aligned for the referenced type is
   undefined (6.3.2.3p7), at the conversion itself, whatever is done with
-  the result: the pointer must be aligned for it in every consistent
-  placement (`Mem.Aligned`, as for an access; docs/C-SEMANTICS.md,
+  the result: the pointer must be aligned for it in every placement that
+  counts (`Mem.Aligned`, `Mem.Placement`, as for an access; docs/C-SEMANTICS.md,
   *Alignment*). A conversion from `void *` is not checked: its value may
   be a pointer to the destination type converted to `void *`, which
   converts back to a pointer equal to it (6.3.2.3p1), aligned or not (an
