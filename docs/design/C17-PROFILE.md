@@ -443,8 +443,10 @@ compiler computes its own tables and proves them equal).
 Why "every leaf": an access through an lvalue refers to one of the
 subobjects at its address (6.5.2.3, 6.7.3p6). With pointers that carry
 only a block and an offset, the semantics cannot always tell which; taking
-the attribute that holds of every leaf makes it undefined exactly when
-every reading makes it undefined. This is more defined than C17 in two
+the attribute that holds of every leaf makes it undefined only when
+every reading makes it undefined (a rejection implies that every
+designation rejects; the converse fails, as the example of witnesses
+across layouts below shows). This is more defined than C17 in two
 cases, both written down under the convention: an access through a
 type-punned or character lvalue to a byte that only some leaves make
 `const` or `volatile` (`*(int *)&u.v` for `union { int i; volatile int v;
@@ -612,10 +614,14 @@ unreachable, and decision 52 makes it exact.
   gives `*expected` the non-atomic type of the operation, as 7.17.7.4p3
   writes the value back through it, so a failed compare-exchange on an
   `_Atomic int` leaves an allocated `int *expected` readable as `int`): a source byte of a declared object is tagged
-  with the copied object's type and its offset in it, the object the
-  copy's source pointer designates where that is known (copying `&s.i`
-  tags with `I`, copying `&s` with `S`) and the complete object
-  otherwise, and an untyped source byte passes its tag on. The check reads a tag `(O, i)`
+  with the copied object's type and its offset in it. The copied object
+  is the smallest object that contains the whole copied range: the
+  object the copy's source pointer designates where that is known and
+  covers the range (copying `&s.i` for its size tags with `I`, copying
+  `&s` with `S`), otherwise the enclosing object that does (`memcpy(dst,
+  &a[0], sizeof a)` for `int a[2]` tags with `int[2]`, as the copy
+  covers both elements; *Pointer operations* in C-SEMANTICS), and the
+  complete object when the designation is not known, and an untyped source byte passes its tag on. The check reads a tag `(O, i)`
   through `Sub`, a relation of every subobject of `O` (aggregates and
   their members included, of which `Leaf` is the leaves). The check is of
   the access as a whole, loads and stores alike, and first selects the
