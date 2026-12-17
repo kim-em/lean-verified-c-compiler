@@ -1098,6 +1098,15 @@ its boundary assumes of the other code in the process:
   (`C.OfAbi.ptr`); converting it to a pointer that only adds qualifiers
   is defined (C17 6.3.2.3p2, `C.addsQuals`); any other pointer conversion
   by `C.Conv.ptrToPtr` not from `void *` asks `C.ptrAlign` (6.3.2.3p7).
+  In a program the driver's frontend profile accepts, an implicit
+  `pointerToPointer` conversion that removes a qualifier between pointees
+  of the same type and GNU alignment (`C.qualsOnly`), which
+  `C.Red.convQualImplicit` keeps unchecked, arises only from a
+  comparison's operand conversion (LeanCFrontend Elab/Expr.lean:889);
+  assignment, argument and return discards are frontend errors
+  (`conv.discards-qualifiers`, tests/lean/VoidPtrTests.lean), and the
+  atomic builtins that make one are refused (`profile.atomics`;
+  tests/intake/reject/atomic-store-discards-const.c).
   **The environment's announcements are of storage the process can
   write** (milestone 6; the coordinator's ruling on #169's eighteenth
   to twentieth reviews): an `EnvOp.alloc` announces only storage the

@@ -622,6 +622,15 @@ def addsQuals (src : CType) (q : QualType) : Bool :=
   | .pointer q' => CType.same q'.ty q.ty && q.quals.includes q'.quals && q.quals.align == q'.quals.align
   | _ => false
 
+/-- `src` and `dst` are pointers to the same type, differing at most in
+its qualifiers, with the same GNU `aligned` alignment (`Quals.align`):
+`int *` and `const int *`, `void **` and `void *const *`
+(`Red.convQualImplicit`). -/
+def qualsOnly (src dst : CType) : Bool :=
+  match src, dst with
+  | .pointer q', .pointer q => CType.same q'.ty q.ty && q'.quals.align == q.quals.align
+  | _, _ => false
+
 /-- The conversions of the slice, as the frontend tags them
 (`ConvKind`), from type `src` to type `dst`: `Conv T m k src dst v m' v'`.
 Lvalue conversion and the decays are not value conversions; the
