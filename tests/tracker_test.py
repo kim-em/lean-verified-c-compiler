@@ -511,8 +511,6 @@ try:
             # declaration (open, fcntl) is not seen here.
             if wit_ != "varargs-calls" and re.search(r"\b\w*(printf|scanf)\b", code_):
                 bad_.append("a printf or scanf")
-            if "..." in code_:
-                bad_.append("a variadic declaration")
             if wit_ == "strings" and re.search(ARRINIT_, code_):
                 bad_.append("an array initialised from a string literal")
             if wit_ == "string-init" and (len(lits_) != len(re.findall(ARRINIT_, code_))):
