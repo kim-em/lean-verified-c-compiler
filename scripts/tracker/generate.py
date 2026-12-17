@@ -135,7 +135,7 @@ OPERAND_OPTS = {"-o", "-x", "-I", "-D", "-U", "-L", "-l", "-B", "--sysroot", "-i
                 "--include-with-prefix", "--include-with-prefix-before", "--include", "--imacros",
                 "--define-macro", "--undefine-macro", "--library-directory", "--output", "--language",
                 "--prefix", "--dump", "--assert", "-A", "-F", "-iframework", "-iframeworkwithsysroot",
-                "-isystem-after", "-iwithsysroot", "-cxx-isystem", "-target", "-arch", "-ivfsoverlay", "-include-pch", "-MJ", "-serialize-diagnostics",
+                "-isystem-after", "-iwithsysroot", "-cxx-isystem", "-target", "-arch", "-fdebug-compilation-dir", "-ivfsoverlay", "-include-pch", "-MJ", "-serialize-diagnostics",
                 "-Xopenmp-target", "-Xcuda-ptxas", "-Xcuda-fatbinary", "-u", "-z", "-e", "--param"}
 # Clang frontend (cc1) options, given with -Xclang, that take the next
 # argument as their operand.

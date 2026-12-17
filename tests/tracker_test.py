@@ -293,6 +293,10 @@ try:
     check("programs.toml: includes hello world", "hello" in names)
     # The classics' size knobs: an expression-valued override out of range
     # is rejected at compile time (the macro parenthesised at each use).
+    with open(os.path.join(ROOT, "scripts", "tracker", "classics", "hanoi.c"), encoding="utf-8") as f:
+        hanoi_ = f.read()
+    check("classics: hanoi.c counts its moves in unsigned long long (2^40 - 1 fit on any C17 target)",
+          "static unsigned long long moves;" in hanoi_ and "static unsigned long moves;" not in hanoi_)
     for src_, knob, const in (("fib.c", "FIB_MAX", "fib_max"), ("hanoi.c", "DISCS", "discs")):
         with open(os.path.join(ROOT, "scripts", "tracker", "classics", src_), encoding="utf-8") as f:
             code_ = f.read()
@@ -484,6 +488,8 @@ try:
           == ("-O1", ["-Xopenmp-target=x86_64-unknown-linux-gnu", "-Og"])
           and gen.split_flags(["-O1", "-Xarch_x86_64", "-O3"]) == ("-O1", ["-Xarch_x86_64", "-O3"])
           and gen.split_flags(["-O1", "-isystem-after", "-Oz"]) == ("-O1", ["-isystem-after", "-Oz"])
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-fdebug-compilation-dir", "-Og"],
+                                 ldflags=[])) == ("clang", "-O1")
           and gen.split_flags(["-O0", "-Xclang", "-main-file-name", "-Xclang", "-O"])
           == ("-O0", ["-Xclang", "-main-file-name", "-Xclang", "-O"])
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Xclang", "-O3"])) is None
@@ -699,6 +705,10 @@ try:
     c9 = c9["programs"][0]
     check("collect: a Lean panic is an error even when lean-cc exits 0",
           c9["results"]["lean-cc"]["-O1"]["status"] == "error")
+    _, c9b = run_collect('echo "PANIC at Init.GetElem:42:7: index out of bounds" >&2\nexec ' + host_gcc + ' "$@"\n',
+                         "c9b.json")
+    check("collect: a module-only Lean panic (mkPanicMessage) is an error even when lean-cc exits 0",
+          c9b["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error")
     _, c10 = run_collect('echo "uncaught exception: boom" >&2\necho "$src:1:2: error: x [slice.string]" >&2\n'
                          'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c10.json")
     _, c22 = run_collect('printf "%s:1:2: error: x \\vPANIC at y [slice.string]\\n" "$src" >&2\n'
@@ -715,6 +725,8 @@ try:
     check("collect: a fragment of a diagnostic split by a newline in a #line name, beginning 'PANIC at', is no panic",
           c23["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "ok"
           and collect.PANIC.match("PANIC at Foo.bar Foo:1:2: oops")
+          and collect.PANIC.match("PANIC at Init.Data.Array.Basic:120:14: index out of bounds")
+          and collect.PANIC.match("INTERNAL PANIC at Lean.Foo:3:4: x")
           and not collect.PANIC.match("PANIC at the disco"))
     check("collect: a diagnostic whose file name begins 'PANIC at' is no panic",
           c11["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused")
@@ -1040,35 +1052,46 @@ env_ = dict(re.findall(r"(?m)^          ([A-Z_]+): (.*)$", step_))
 script_ = "\n".join(ln[10:] for ln in step_.split("        run: |\n", 1)[1].splitlines())
 nb = tempfile.mkdtemp(prefix="vcc-tracker-newer-")
 try:
-    def newer(live_json, status):
-        for name, body in (("curl", 'case "$*" in *results.json*) ;; *) exit 9;; esac\n'
-                                    + ('exit 22\n' if live_json is None else f"printf '%s' '{live_json}'\n")),
-                           ("gh", 'case "$*" in "api repos/o/r/compare/"*"...'
-                                  + "b" * 40 + '"*) ;; *) exit 9;; esac\n'
-                                  + ('exit 1\n' if status is None else f"echo {status}\n"))):
+    def newer(live, status, code="200"):
+        """The script's verdict when the site answers CODE with the body
+        LIVE (None: curl fails, as on a timeout) and gh's compare says
+        STATUS (None: gh fails)."""
+        curl_ = ('case "$*" in *results.json*) ;; *) exit 9;; esac\n'
+                 'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
+                 + ("exit 28\n" if live is None else f"printf '%s' '{live}' > \"$out\"; printf '%s' {code}\n"))
+        gh_ = ('case "$*" in "api repos/o/r/compare/"*"...' + "b" * 40 + '"*) ;; *) exit 9;; esac\n'
+               + ('exit 1\n' if status is None else f"echo {status}\n"))
+        for name, body in (("curl", curl_), ("gh", gh_)):
             with open(os.path.join(nb, name), "w") as f:
                 f.write("#!/bin/sh\n" + body)
             os.chmod(os.path.join(nb, name), 0o755)
         out_ = os.path.join(nb, "out")
         open(out_, "w").close()
         # As the runner runs a step (bash --noprofile --norc -eo pipefail),
-        # with no stdin, so that no startup file resets PATH.
+        # with no stdin, so that no startup file resets PATH. No jq: the
+        # script parses the JSON with python3, which the tests need anyway.
         r_ = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script_],
                             stdin=subprocess.DEVNULL,
-                            env=dict(PATH=nb + os.pathsep + os.environ["PATH"], GITHUB_OUTPUT=out_, GITHUB_RUN_ID="1",
-                                REPO="o/r", SHA="b" * 40, SITE=env_.get("SITE", "")),
+                            env=dict(PATH=nb + os.pathsep + os.path.dirname(sys.executable) + os.pathsep
+                                     + "/usr/bin:/bin", GITHUB_OUTPUT=out_, GITHUB_RUN_ID="1", RUNNER_TEMP=nb,
+                                     REPO="o/r", SHA="b" * 40, SITE=env_.get("SITE", "")),
                             capture_output=True, check=False)
         with open(out_) as f:
             return f.read().strip() if r_.returncode == 0 else f"exit {r_.returncode}: {r_.stderr[-300:]!r}"
     live_ = '{"commit": "' + "a" * 40 + '"}'
-    got_ = [newer(None, None), newer('{"commit": "x; rm -rf /"}', None), newer("<html>", None)]
-    check("tracker.yml newer: no readable published revision (none yet, site down, malformed) publishes"
-          + ("" if got_ == ["publish=true"] * 3 else f": {got_}"), got_ == ["publish=true"] * 3)
+    got_ = [newer("<html>404</html>", None, "404")]
+    check("tracker.yml newer: nothing published yet (404) publishes" + ("" if got_ == ["publish=true"] else f": {got_}"),
+          got_ == ["publish=true"])
+    got_ = [newer(None, None), newer("<html>", None, "503"), newer("<html>", None), newer('{"commit": "x; rm -rf /"}', None),
+            newer("[]", None)]
+    check("tracker.yml newer: an unreadable published revision (timeout, 5xx, malformed) fails closed"
+          + ("" if got_ == ["publish=false"] * 5 else f": {got_}"), got_ == ["publish=false"] * 5)
     check("tracker.yml newer: the published revision or a descendant publishes, even if main has moved on",
           newer(live_, "identical") == "publish=true" and newer(live_, "ahead") == "publish=true")
     check("tracker.yml newer: an older or diverged revision, or a failed comparison, does not publish",
           newer(live_, "behind") == "publish=false" and newer(live_, "diverged") == "publish=false"
           and newer(live_, None) == "publish=false")
+    check("tracker.yml newer: uses no jq", "jq" not in re.sub(r"--jq \.status", "", script_))
     check("tracker.yml newer: reads the site's own results.json",
           env_.get("SITE") == "https://kim-em.github.io/lean-verified-c-compiler")
 finally:

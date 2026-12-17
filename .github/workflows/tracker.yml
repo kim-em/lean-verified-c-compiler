@@ -28,9 +28,11 @@ permissions:
 jobs:
   # An eligible run (a successful CI run on main, the daily run, or a
   # manual run on main) builds only if its revision is newer than the
-  # published one (the `commit` of the live results.json), or none can be
-  # read: it must descend from it (GitHub's compare: `ahead`) or be it
-  # (`identical`). So a delayed CI completion for a revision older than
+  # published one (the `commit` of the live results.json), or nothing is
+  # published yet (HTTP 404): it must descend from it (GitHub's compare:
+  # `ahead`) or be it (`identical`). If the published revision cannot be
+  # read otherwise (a timeout, a 5xx, malformed JSON), it fails closed and
+  # publishes nothing; the next run tries again. So a delayed CI completion for a revision older than
   # the page does nothing, while a revision that main has since passed
   # still publishes if nothing newer has: a busy main never starves the
   # page. The same check (step `newer`, the same script in each job,
@@ -55,16 +57,24 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           SITE: https://kim-em.github.io/lean-verified-c-compiler
         run: |
-          live=$(curl -fsSL --max-time 60 "$SITE/results.json?run=$GITHUB_RUN_ID-$(date +%s%N)" | jq -r '.commit // empty') || live=""
-          if ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::no published revision could be read: $SHA may publish"
-          elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$SHA is not newer than the published $live (${status:-the comparison failed}): nothing to publish"
+          body="$RUNNER_TEMP/published-results.json"
+          code=$(curl -sSL --max-time 60 --retry 3 --retry-all-errors -o "$body" -w '%{http_code}' "$SITE/results.json?run=$GITHUB_RUN_ID-$(date +%s%N)") || code=000
+          live=""
+          if [ "$code" = 200 ]; then
+            live=$(python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1])).get("commit"); print(c if isinstance(c, str) else "")' "$body") || live=""
           fi
+          status=""
+          if [ "$code" = 404 ]; then
+            publish=true; why="nothing is published yet"
+          elif ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
+            publish=false; why="the published revision could not be read (HTTP $code): nothing to publish"
+          elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
+            publish=true; why=""
+          else
+            publish=false; why="not newer than the published $live (${status:-the comparison failed}): nothing to publish"
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
 
   build:
     needs: current
@@ -161,16 +171,24 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           SITE: https://kim-em.github.io/lean-verified-c-compiler
         run: |
-          live=$(curl -fsSL --max-time 60 "$SITE/results.json?run=$GITHUB_RUN_ID-$(date +%s%N)" | jq -r '.commit // empty') || live=""
-          if ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::no published revision could be read: $SHA may publish"
-          elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$SHA is not newer than the published $live (${status:-the comparison failed}): nothing to publish"
+          body="$RUNNER_TEMP/published-results.json"
+          code=$(curl -sSL --max-time 60 --retry 3 --retry-all-errors -o "$body" -w '%{http_code}' "$SITE/results.json?run=$GITHUB_RUN_ID-$(date +%s%N)") || code=000
+          live=""
+          if [ "$code" = 200 ]; then
+            live=$(python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1])).get("commit"); print(c if isinstance(c, str) else "")' "$body") || live=""
           fi
+          status=""
+          if [ "$code" = 404 ]; then
+            publish=true; why="nothing is published yet"
+          elif ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
+            publish=false; why="the published revision could not be read (HTTP $code): nothing to publish"
+          elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
+            publish=true; why=""
+          else
+            publish=false; why="not newer than the published $live (${status:-the comparison failed}): nothing to publish"
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
 
       - if: steps.newer.outputs.publish == 'true'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
@@ -208,16 +226,24 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           SITE: https://kim-em.github.io/lean-verified-c-compiler
         run: |
-          live=$(curl -fsSL --max-time 60 "$SITE/results.json?run=$GITHUB_RUN_ID-$(date +%s%N)" | jq -r '.commit // empty') || live=""
-          if ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::no published revision could be read: $SHA may publish"
-          elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$SHA is not newer than the published $live (${status:-the comparison failed}): nothing to publish"
+          body="$RUNNER_TEMP/published-results.json"
+          code=$(curl -sSL --max-time 60 --retry 3 --retry-all-errors -o "$body" -w '%{http_code}' "$SITE/results.json?run=$GITHUB_RUN_ID-$(date +%s%N)") || code=000
+          live=""
+          if [ "$code" = 200 ]; then
+            live=$(python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1])).get("commit"); print(c if isinstance(c, str) else "")' "$body") || live=""
           fi
+          status=""
+          if [ "$code" = 404 ]; then
+            publish=true; why="nothing is published yet"
+          elif ! [[ "$live" =~ ^[0-9a-f]{40}$ ]]; then
+            publish=false; why="the published revision could not be read (HTTP $code): nothing to publish"
+          elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
+            publish=true; why=""
+          else
+            publish=false; why="not newer than the published $live (${status:-the comparison failed}): nothing to publish"
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
       # Here rather than in build, which runs with read-only permissions.
       - if: steps.newer.outputs.publish == 'true'
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

@@ -85,7 +85,7 @@ check that a missing include, `[cpp.include-not-found]`, is a failure,
 which `BUG` includes): a bug
 report, a failure of the host preprocessor or a probe, a missing include,
 an implementation limit (C17 5.2.4.1), or a Lean panic or uncaught
-exception (Lean's formats in full, `PANIC at DECL MODULE:LINE:COL: ` and
+exception (Lean's formats in full, `PANIC at [DECL ]MODULE:LINE:COL: ` and
 `uncaught exception: `; a rendered diagnostic whose file name begins so,
 or a fragment of one split over lines by a newline in a `#line` name, is
 not one),
@@ -195,9 +195,11 @@ or cancelled CI run builds nothing. Otherwise a first job checks that the
 run's revision is newer than the published one: the `commit` of the live
 site's `results.json` (fetched past the CDN's cache) must be the run's
 revision or an ancestor of it (GitHub's compare API: `identical` or
-`ahead`), or no published revision can be read (none yet, the site
-down). An older or diverged revision, or a failed comparison, builds
-nothing. A revision that `main` has since passed still publishes if
+`ahead`), or nothing is published yet (the site answers 404). An older or
+diverged revision, a failed comparison, or a published revision that
+cannot be read (a timeout or other HTTP failure after retries, malformed
+JSON) builds and publishes nothing: freshness unknown fails closed, and
+the next run tries again. A revision that `main` has since passed still publishes if
 nothing newer has, so a busy `main`, whose newest commits may not have
 results yet, never starves the page. Builds are grouped by revision: a
 newer run of the same revision cancels an older one, and no run cancels

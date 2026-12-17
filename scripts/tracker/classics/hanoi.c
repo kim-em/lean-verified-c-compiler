@@ -28,29 +28,31 @@
 enum { discs = IN_RANGE(DISCS, 0, 40) };
 _Static_assert(discs >= 0, "DISCS must be between 0 and 40");
 
-static unsigned long moves;
-static unsigned long check;
+/* At least 64 bits (C17 5.2.4.2.1): 2^40 - 1 moves fit, whatever the
+   width of unsigned long. */
+static unsigned long long moves;
+static unsigned long long check;
 
 static void hanoi(int n, int from, int to, int via) {
   if (n == 0)
     return;
   hanoi(n - 1, from, via, to);
   moves++;
-  check = check * 31 + (unsigned long)(from * 3 + to);
+  check = check * 31 + (unsigned long long)(from * 3 + to);
   hanoi(n - 1, via, to, from);
 }
 
-static void print_ulong(unsigned long v) {
+static void print_ull(unsigned long long v) {
   if (v >= 10)
-    print_ulong(v / 10);
+    print_ull(v / 10);
   putchar('0' + (int)(v % 10));
 }
 
 int main(void) {
   hanoi(discs, 0, 2, 1);
-  print_ulong(moves);
+  print_ull(moves);
   putchar(' ');
-  print_ulong(check);
+  print_ull(check);
   putchar('\n');
   return 0;
 }

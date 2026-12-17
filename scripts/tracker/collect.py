@@ -40,7 +40,8 @@ LEVELS = ["-O0", "-O1", "-O2", "-O3", "-Os"]
 DIAG_LEVEL = "-O1"
 TIMEOUT = 900
 # The dialect every compiler is given, lean-cc's default (GNU C17), so that
-# a newer gcc or clang (GNU C23 by default) sees the same language.
+# every compiler sees the same language whatever its own default (GCC 15
+# and later default to GNU C23).
 STD = "-std=gnu17"
 # A diagnostic line: "FILE:LINE:COL: error: MESSAGE [CODE]", or without a
 # location "error: MESSAGE [CODE]" or "TOOL: error: MESSAGE [CODE]" (the
@@ -75,12 +76,13 @@ BUG = re.compile(
 # A Lean panic or uncaught exception is a failure even when lean-cc then
 # exits 0, unless the line is a rendered diagnostic (a `#line` directive
 # can name a file `PANIC at ...`), as in scripts/codegen-baseline.sh.
-# Lean's own formats: `PANIC at DECL MODULE:LINE:COL: MESSAGE` and
+# Lean's own formats: `PANIC at [DECL ]MODULE:LINE:COL: MESSAGE`
+# (mkPanicMessageWithDecl, mkPanicMessage) and
 # `uncaught exception: MESSAGE`. Matched in full, so that a fragment of a
 # diagnostic split over lines by a newline in a #line name (C17 6.10.4)
 # that merely begins `PANIC at ` is not one; a name crafted to reproduce
 # the whole format still would be (as in codegen-baseline.sh, looser).
-PANIC = re.compile(r"^((INTERNAL )?PANIC at \S+ \S+:\d+:\d+: |uncaught exception: )")
+PANIC = re.compile(r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |uncaught exception: )")
 DIAGLINE = re.compile(r":[0-9]+:[0-9]+: ((warning|error|fatal error): .*\[[^]]+\]|note: .*)$")
 
 
