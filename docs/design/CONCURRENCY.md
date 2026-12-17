@@ -130,7 +130,10 @@ contracts (#149).
   intake refusals is a separate prerequisite, and #228 stays the gate on
   generated generic-helper calls only.
 - **Orders**: `relaxed`, `acquire`, `release`, `acq_rel` and `seq_cst`
-  (7.17.3p2–6). `consume` is accepted and treated as `acquire` (1.2).
+  (7.17.3p2–6). `consume` is accepted and treated as `acquire` (1.2),
+  except on an inline clear: a constant `consume` clear is refused and a
+  runtime one becomes `seq_cst` (1.2.14); the out-of-line
+  `atomic_flag_clear_explicit` follows its named contract (part B 2.6).
 - **Fences**: `atomic_thread_fence` with every order (7.17.4.1; the
   7.17.4p2–4 synchronisation rules and the 7.17.3p9–11 rules for
   `seq_cst` fences). `atomic_signal_fence` constrains only a thread and
@@ -399,10 +402,12 @@ anyway; section 5.3 and 7.2 give the argument.
     objects' retirement), so an unordered unit access to it is the
     environment's violation (`envWrong`), not the program's. So another
     thread's access to a local, a thread-local or a heap object must
-    happen before the object dies. Otherwise the step goes `wrong` when
-    the end and the access both have origin `prog`, and `envWrong` when
-    either has origin `env` (3.3's rule, with its precedence over the
-    step's violations): a foreign worker's write still buffered or
+    happen before the object dies. If the two are unordered, the step
+    goes `wrong` when the end and the access both have origin `prog`, and
+    `envWrong` when either has origin `env` (3.3's rule, with its
+    precedence over the step's violations); an access ordered after the
+    end is a use after the lifetime (6.2.4p2), charged by the access's
+    own origin (R12, 4.2): a foreign worker's write still buffered or
     unordered when a unit frees the object is `envWrong`, although the
     free is `prog`. C17 does not say how a lifetime's end is ordered
     with other threads, so this is a documented restriction. x86-64
@@ -534,8 +539,8 @@ anyway; section 5.3 and 7.2 give the argument.
     undefined. **`consume` is different**: 7.17.8.2p2 forbids only
     `memory_order_acquire` and `memory_order_acq_rel` for a clear, so a
     clear with `memory_order_consume` is valid C17. The frontend rejects
-    the constant form (its `isStoreOrder` check, frontend policy, a
-    refusal and so a restriction of the fragment), and makes a runtime
+    the constant form of the inline clear (its `isStoreOrder` check,
+    frontend policy, a refusal and so a restriction of the fragment), and makes a runtime
     `consume` a `seq_cst` clear, as for any runtime order. **The order
     expression's own read is dropped too.** `memOrderOf` keeps a runtime
     order expression only if it has side effects (`hasSideEffects`), so
@@ -938,7 +943,10 @@ not go `wrong` and makes no `Event.vol` for that access, and the target
 admits the access with no volatile event (5.2). Ruled by the
 coordinator, after round 90.
 
-- **A `volatile atomic_flag` reached through a `void *`** from a
+- **An atomic object defined `volatile` only in a foreign component**,
+  reached through a `void *` (N1's last sentence covers every such
+  access, a foreign `volatile _Atomic int` loaded inline included); for
+  example a `volatile atomic_flag` from a
   foreign component (N1 refuses the type in the units), by a direct call
   of the out-of-line `atomic_flag_clear` or `atomic_flag_test_and_set`
   (or their `_explicit` forms): the named contract's atomic store or
@@ -3371,11 +3379,14 @@ if `read` is `some`, and that write entry if `written` is `some`. Every
 other entry is an ordinary access. PR C4a proves, by cases on
 `AtomicStep`, that the journal of an atomic step is the label's entries
 plus the step's ordinary accesses (`AtomicStep.journal_split`), so the
-subtraction removes exactly the atomic access. A race case goes with it:
-a producer writes `expected`'s object and then release-stores the
-compare-exchange's object; an acquire compare-exchange that fails by
-reading that store races on its read of `*expected` (checked before the
-acquire) and not on its write-back (checked after).
+subtraction removes exactly the atomic access. Two race cases go with
+it. A producer that **writes** `expected`'s object and then
+release-stores the compare-exchange's object races with the consumer's
+read of `*expected` (checked before the acquire), which ends the
+execution. A producer that only **reads** `expected`'s object before its
+release store lets both reads complete: the consumer's write-back
+after a failing acquire comparison is ordered after the producer's read,
+and after a failing relaxed one it races (5.1.2.4p11, p35).
 
 **Preconditions read no mutable shared bytes directly.** A
 `Contract.pre` is a logical obligation over state no peer can change
@@ -3656,10 +3667,12 @@ Tests for this section: deferred to PR C4a.
   `expected`, `desired`), judged before conversion to a parameter type
   (N1), is refused whatever path it lowers to, so the
   `libatomic` lowering's loss of the qualifier (`genLoad` passes the
-  address as `void *`) is never reached. What intake cannot see, a
-  foreign `volatile atomic_flag` reached through a `void *`, is treated
-  as non-`volatile` (1.4's imprecision); its inline macro form is
-  refused by N3.
+  address as `void *`) is never reached. What intake cannot see, any
+  atomic object defined `volatile` only in a foreign component and
+  reached through a `void *` (a foreign `volatile _Atomic int` loaded
+  inline, a foreign `volatile atomic_flag` by the out-of-line calls), is
+  accessed as non-`volatile` with no volatile event, as N1 states (1.4's
+  imprecisions).
 
 Tests for this section: deferred to PR C4d.
 
@@ -3855,9 +3868,11 @@ SDM 11.2.2).
     hardware tests. For a named call, intake refuses a statically
     misaligned or wrongly sized operand and a runtime misalignment goes
     `wrong` at the access check before any helper effect (1.4, N5), so
-    every helper effect that executes is on a naturally aligned object
+    every object access a helper makes is on a naturally aligned object
     of 1, 2, 4 or 8 bytes; for a call through an
     environment-supplied pointer that is an execution premise (`docs/TRUST.md`).
+    Lock-free queries and fences access no object and take neither
+    condition, only the one-step premise.
     Such an object takes the **word path**, which C5's
     validation checks. **The sized
     symbols act on their full width `N`**, except
@@ -3953,11 +3968,11 @@ SDM 11.2.2).
   is gone, and the stores before it are in `mem`. The SDM does not make
   entering the kernel serializing (11.3 lists `IRET`, which a
   terminating thread need not execute), so this is not derived from the
-  SDM. It is a premise about the thread library and the kernel. The join
-  protocol publishes a thread's end through a locked instruction or a
-  futex wake, and a thread that joins it sees the stores the ending
-  thread made before it ended. `docs/TRUST.md` records the premise in
-  that form. The thread's state is removed only then, except for the
+  SDM. It is a premise about the thread library and the kernel: a
+  thread's end drains its buffer before its `threadEnd` (Part B's
+  platform premises in `docs/TRUST.md`), which every later reader relies
+  on, joined or not. The join protocol (a locked instruction or a futex
+  wake) is what gives the join edge of 7.26.5.6p2 on top of that. The thread's state is removed only then, except for the
   last thread (below).
 
   **Exit processing on the target.** When the last thread ends, the
@@ -4841,8 +4856,12 @@ Two consequences for the proof and for interoperation:
   already implements it.
 - **A failed `lock cmpxchg` writes.** It writes back the value it read,
   atomically, with the buffer empty, so memory is unchanged and no
-  thread can observe the write. The proof maps it to a source read with
-  the failure order. For the destination its only visible difference is
+  thread can observe the write. For an explicit compare-exchange the proof
+  maps it to the source's failed read with the failure order
+  (7.17.7.4p3); for an internal retry of an RMW loop (the table above)
+  there is no source step, and its write permission comes from the
+  RMW the source has enabled there, which writes the same span
+  (part B 7.2). For the destination its only visible difference is
   the need for write permission, restriction 1.2.7; **it also drains**,
   as any locked instruction does, so a failed relaxed `lock cmpxchg` can
   publish an earlier buffered store, which 5.2 models.
@@ -5048,8 +5067,10 @@ simulation proof, not of a particular pass:
   including widening a bit-field store or a structure copy over another
   memory location (5.1.2.4 NOTE 19, p37; R9). One narrow exception: a
   failed `lock cmpxchg`'s write-back of the bits it read (7.1) is
-  covered by the source's atomic read of the same span, only where the
-  source checked write permission there (1.2.7); the ordinary
+  covered by the source's atomic read of the same span (an explicit
+  compare-exchange) or by the enabled RMW that writes it (an internal
+  retry, which commits no source step), only where the source checked
+  write permission there (1.2.7); the ordinary
   `*expected` write stays under the usual footprint rule.
 - **No movement of shared accesses across a sync event**: in the first
   version, every atomic operation, fence and external call is a full
@@ -5074,8 +5095,8 @@ simulation proof, not of a particular pass:
   pass that would introduce one on a path with no source access must
   remove it instead.
 - **Atomic operations are never removed, merged or reordered** with each
-  other in the first version, even where C would allow it (two adjacent
-  relaxed loads of one location).
+  other in the first version, even where C would allow it (merging two
+  adjacent relaxed loads of one location into one).
 - Register promotion, GVN of loads, LICM and dead-store elimination of
   **non-atomic, non-`volatile`** shared accesses within a region between
   sync events are allowed. `volatile` accesses keep their events, as
