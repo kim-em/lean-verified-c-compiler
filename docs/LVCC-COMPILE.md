@@ -41,9 +41,10 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   (`astRecordDestRefusal?`, checked before the compile and again before
   the record is written). So the record never replaces another file,
   such as a header that lean-c-frontend's preprocessing read but the host
-  scan did not list. The record is staged in a new file beside `FILE`
-  and renamed over it, so a symbolic link put at `FILE` meanwhile is
-  replaced, not followed.
+  scan did not list. The record is staged in a new file in `FILE`'s
+  directory (with an existing `FILE`'s permissions, set before anything
+  is written to it), flushed, and renamed over `FILE`, so a symbolic link
+  put at `FILE` meanwhile is replaced, not followed.
 - Every other flag is as for any `lean-cc -c` (docs/DRIVER.md). The flags
   that would change the semantics are refused there. The unit is
   compiled under `C.Profile.base`, the one profile there is
@@ -125,8 +126,9 @@ exits 1, naming the first check that failed (`AstRecord.checkWith`):
 
 1. the record is of this format and version, and no object in it repeats
    a member name (JSON readers differ on which of two they take);
-2. it was written by this `lean-cc`: the same `producer.version`,
-   `executableSha256`, `toolchain` and `pins`;
+2. its producer metadata is this `lean-cc`'s: the same `producer.version`,
+   `executableSha256`, `toolchain` and `pins` (a comparison of values,
+   not an authentication of who wrote the record);
 3. the object's bytes, read once, have the record's `object.sha256` and
    `size`, and are an ELF64 relocatable object (`ET_REL`, not an archive);
 4. `unit.document` has the digest `unit.sha256`. It decodes, it is the
@@ -372,8 +374,10 @@ vacuous for that environment (PLAN.md).
 - **No claim about the C text.** The theorems are about the AST `q`.
   That `q` is what the C source means is the frontend's elaboration,
   which is trusted (docs/TRUST.md, *Trusted base*). The record ties the
-  object to `q`; it does not tie `q` to the consumer's AST unless check
-  8 or the identity comparison is made.
+  object to `q`; it does not tie `q` to the consumer's theorem inputs
+  unless the consumer compares them with the record's `identity` (check
+  8 alone is provenance: it compares the elaborated AST, not the
+  post-intake unit or the options).
 - **Nothing outside the traces.** Top-level environment activity with no
   later `callIn`, `exit` or `abort`, a foreign function handing out the
   address of an undeclared foreign global, execution past the first

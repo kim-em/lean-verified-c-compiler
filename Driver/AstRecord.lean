@@ -135,12 +135,15 @@ def toJson (s : Source) : Except String Json := do
 /-- The record's text: its JSON, then a newline. -/
 def encode (s : Source) : Except String String := return (← toJson s).render ++ "\n"
 
-/-- SHA-256 of the running `lean-cc` executable (`IO.appPath`), by the
+/-- SHA-256 of the running `lean-cc` executable (`/proc/PID/exe`, the
+file the process runs even if its path was replaced meanwhile; else
+`IO.appPath`), by the
 host's `sha256sum` (coreutils): the executable is large (about 150 MB),
 which `Sha256.hashBytes` takes seconds for. Not trusted for soundness:
 the record names the compiler, and the check compares it with its own. -/
 def executableSha256 : IO String := do
-  let exe := (← IO.appPath).toString
+  let self := s!"/proc/{← IO.Process.getPID}/exe"
+  let exe ← if ← System.FilePath.pathExists self then pure self else pure (← IO.appPath).toString
   let out ← IO.Process.output { cmd := "sha256sum", args := #["--", exe], env := #[("LC_ALL", some "C")] }
   -- GNU sha256sum escapes a name with a backslash or newline, and then
   -- starts its line with a backslash.

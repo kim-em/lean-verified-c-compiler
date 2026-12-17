@@ -243,6 +243,20 @@ def astRecordDestRefusal? (f : String) (isRecord : Bool) : IO (Option String) :=
       return some s!"lean-cc: -fvcc-ast-record={f}: the file exists and is not an AST record; it is not replaced"
   return none
 
+/-- The permissions of the existing file `f` (by the host's `stat`,
+coreutils), so that a record replacing `f` keeps them; `none` if `f`
+does not exist. -/
+def accessRightsOf? (f : String) : IO (Option IO.FileRight) := do
+  unless ← System.FilePath.pathExists f do return none
+  let out ← IO.Process.output { cmd := "stat", args := #["-c", "%a", "--", f], env := #[("LC_ALL", some "C")] }
+  let ds := out.stdout.trimAscii.toString.toList
+  unless out.exitCode == 0 && !ds.isEmpty && ds.length ≤ 4 && ds.all (fun c => '0' ≤ c && c ≤ '7') do
+    die s!"lean-cc: -fvcc-ast-record={f}: its permissions cannot be read: {out.stderr.trimAscii}"
+  let m := ds.foldl (fun n c => 8 * n + (c.toNat - '0'.toNat)) 0
+  let r (s : Nat) : IO.AccessRight :=
+    { read := (m >>> (s + 2)) % 2 == 1, write := (m >>> (s + 1)) % 2 == 1, execution := (m >>> s) % 2 == 1 }
+  return some { user := r 6, group := r 3, other := r 0 }
+
 /-- Write the AST record (`AstRecord.encode`) of the one unit `us` holds,
 compiled to the object `o.output`, to `f`; fail if it cannot be. -/
 def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit := do
@@ -266,13 +280,23 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   let text ← match AstRecord.encode src with
     | .ok text => pure text
     | .error e => die s!"lean-cc: -fvcc-ast-record={f}: {e}"
-  -- Staged in a new file beside `f` (created exclusively), and renamed
-  -- over `f` once its destination is checked again: no other file is
-  -- truncated, and no symbolic link at `f` is followed.
-  let tmp := s!"{f}.tmp-{← IO.Process.getPID}"
-  try IO.FS.withFile tmp .writeNew fun h => h.putStr text
+  -- Staged in a new file in `f`'s directory (created exclusively, with an
+  -- existing `f`'s permissions before anything is written), flushed and
+  -- read back, and renamed over `f` once its destination is checked
+  -- again: no other file is truncated, no symbolic link at `f` is
+  -- followed, and no record is published short.
+  let dir := ((System.FilePath.mk f).parent.map (·.toString)).getD "."
+  let dir := if dir.isEmpty then "." else dir
+  let tmp := s!"{dir}/.vcc-ast-record-{← IO.Process.getPID}.tmp"
+  let mode ← accessRightsOf? f
+  try IO.FS.withFile tmp .writeNew fun _ => pure ()
   catch e => die s!"lean-cc: -fvcc-ast-record={f}: the staging file {tmp} cannot be created: {e}"
   try
+    if let some m := mode then IO.setAccessRights tmp m
+    try IO.FS.withFile tmp .write fun h => do h.putStr text; h.flush
+    catch e => throw (IO.userError s!"lean-cc: -fvcc-ast-record={f}: the record cannot be written: {e}")
+    unless (← IO.FS.readFile tmp) == text do
+      throw (IO.userError s!"lean-cc: -fvcc-ast-record={f}: the record could not be written in full")
     if let some e ← astRecordDestRefusal? f true then throw (IO.userError e)
     IO.FS.rename tmp f
   catch e =>

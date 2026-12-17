@@ -200,9 +200,10 @@ expect_refused "another format version" "another version" \
 # --- Invocations the record does not support are refused, writing nothing.
 refused_inv() {  # NAME PATTERN ARGS...
   local name=$1 pat=$2; shift 2
-  rm -f inv.rec
+  rm -f inv.rec inv.o inv.d inv.s inv.out fnv1a.o.d fnv1a.d fnv1a.i fnv1a.s a.out
   if "$cc" "$@" > r.log 2>&1; then fail "invocation: $name accepted"
-  elif has -- "$pat" < r.log && [ ! -e inv.rec ]; then pass "invocation: $name refused, nothing written"
+  elif has -- "$pat" < r.log && ! ls inv.rec inv.o inv.d inv.s inv.out fnv1a.d fnv1a.i fnv1a.s a.out > /dev/null 2>&1; then
+    pass "invocation: $name refused, nothing written"
   else fail "invocation: $name: $(tail -2 r.log)"; fi
 }
 refused_inv "-S" "only with -c" -S fnv1a.c -o inv.s -fvcc-ast-record=inv.rec
@@ -229,6 +230,30 @@ alias_refused() {  # NAME FILE ARGS...
 alias_refused "the record over the source" alias.c -c alias.c -o alias.o -fvcc-ast-record=alias.c
 echo '#define UNUSED 1' > hdr.h
 alias_refused "the record over an included header" hdr.h -c fnv1a.c -include hdr.h -o hdr.o -fvcc-ast-record=hdr.h
+# Symbolic links at either destination: refused, their targets unchanged.
+echo 'target' > target.txt
+ln -sf target.txt link.rec; ln -sf target.txt link.o
+if "$cc" -c fnv1a.c -o lk.o -fvcc-ast-record=link.rec > r.log 2>&1; then fail "alias: the record to a symbolic link accepted"
+elif [ "$(cat target.txt)" = target ] && [ -L link.rec ] && has "not a regular file" < r.log; then pass "alias: the record to a symbolic link refused, its target intact"
+else fail "alias: the record to a symbolic link: $(tail -2 r.log)"; fi
+if "$cc" -c fnv1a.c -o link.o -fvcc-ast-record=lk.rec > r.log 2>&1; then fail "alias: the object to a symbolic link accepted"
+elif [ "$(cat target.txt)" = target ] && [ -L link.o ] && [ ! -e lk.rec ] && has "not a regular file" < r.log; then pass "alias: the object to a symbolic link refused, its target intact"
+else fail "alias: the object to a symbolic link: $(tail -2 r.log)"; fi
+# Replacing a record keeps its permissions, and leaves no staging file.
+cp fnv1a.rec perm.rec; chmod 600 perm.rec
+if "$cc" -c fnv1a.c -o perm.o -fvcc-ast-record=perm.rec > r.log 2>&1 && [ "$(stat -c %a perm.rec)" = 600 ] \
+   && "$cc" --check-ast-record=perm.rec perm.o > /dev/null 2>&1 && ! ls .vcc-ast-record-* > /dev/null 2>&1; then
+  pass "record: replacing a record keeps its permissions (0600), no staging file left"
+else fail "record: permissions $(stat -c %a perm.rec) ($(tail -2 r.log))"; fi
+# A record that cannot be written in full (a file size limit below its
+# size, above the assembly's): the compile fails, the old record intact.
+cp fnv1a.rec lim.rec
+lim=$(( $(stat -c %s fnv1a.rec) / 1024 ))
+if (trap '' XFSZ; ulimit -f "$lim"; "$cc" -c fnv1a.c -o lim.o -fvcc-ast-record=lim.rec) > r.log 2>&1; then
+  fail "record: a short write accepted"
+elif cmp -s lim.rec fnv1a.rec && has -- "-fvcc-ast-record=lim.rec: the record cannot be written" < r.log && ! ls .vcc-ast-record-* > /dev/null 2>&1; then
+  pass "record: a short write fails, the old record intact, no staging file left"
+else fail "record: short write: $(tail -2 r.log)"; fi
 echo 'not a record' > notes.txt
 alias_refused "the record over a file that is not a record" notes.txt -c fnv1a.c -o notes.o -fvcc-ast-record=notes.txt
 rm -f fresh.o
