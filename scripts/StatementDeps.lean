@@ -66,8 +66,10 @@ where `MODULES` is a comma-separated list of modules to import. Writes
 `OUTDIR/NAME.txt` for each theorem `NAME`.
 `lake env lean --run scripts/StatementDeps.lean --selftest` checks the
 SHA-256 implementation against known answers, that each literal kind's
-constants are `leanexport`'s list, and that each field of an inductive's
-`InductiveVal` reaches its fingerprint.
+constants are `leanexport`'s list, and that each of an inductive's
+`InductiveVal` fields from `numParams` to `hasLargeElim` reaches its
+fingerprint (the type and universe parameters, common to every constant,
+are held fixed; the name is printed beside the fingerprint, not hashed).
 -/
 
 open Lean
@@ -290,9 +292,10 @@ def fingerprint (ci : ConstantInfo) : String := digestOf do
   | .quotInfo q => encByte (match q.kind with | .type => 0 | .ctor => 1 | .lift => 2 | .ind => 3)
   | .thmInfo _ => pure ()
 
-/-- Each field of an inductive's `InductiveVal` reaches its fingerprint:
-the same type and constructors, with one field changed at a time, give
-pairwise different fingerprints (`--selftest`). -/
+/-- Each `InductiveVal` field from `numParams` to `hasLargeElim` reaches
+the fingerprint: the same name, universe parameters and type, with one of
+those fields changed at a time, give pairwise different fingerprints
+(`--selftest`). -/
 def inductFieldsBase : InductiveVal where
   name := `T
   levelParams := []

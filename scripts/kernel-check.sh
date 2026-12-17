@@ -135,6 +135,13 @@ if bad or missing: sys.exit(1)
 print(f"{decls} declarations; axioms: {', '.join(sorted(map(show, axioms))) or 'none'}")
 PY
 }
+# panicked ERRFILE: ERRFILE has a panic line. Lean's panic message is a
+# line "PANIC at DECL MODULE:LINE:COL: …" (Init/Util.lean,
+# panicWithPosWithDecl); the C runtime's starts "INTERNAL PANIC". Only
+# those lines count, not, say, a Lake warning that quotes a path
+# containing "panic" (self-tested).
+panic_re='^(INTERNAL PANIC|PANIC at )'
+panicked() { grep -qE "$panic_re" "$1"; }
 # run_leanexport FILE MODULES NAME...: leanexport into FILE. It can print
 # a panic (for one, on a name it cannot parse) and still exit 0, so a
 # panic fails the export (when LEAN_ABORT_ON_PANIC is set, it aborts
@@ -143,12 +150,8 @@ run_leanexport() {
   local f=$1 mods=$2; shift 2
   # shellcheck disable=SC2046
   lake env "$bin/leanexport" $(tr , ' ' <<<"$mods") -- "$@" > "$f" 2> "$f.err" || { cat "$f.err" >&2; return 1; }
-  # Lean's panic message is a line "PANIC at DECL MODULE:LINE:COL: …"
-  # (Init/Util.lean, panicWithPosWithDecl); the C runtime's starts
-  # "INTERNAL PANIC". Only those lines count, not, say, a Lake warning that
-  # quotes a path containing "panic".
-  if grep -qE '^(INTERNAL PANIC|PANIC at )' "$f.err"; then
-    echo "kernel-check: leanexport panicked: $(grep -m1 -E '^(INTERNAL PANIC|PANIC at )' "$f.err" | head -c 300)" >&2; return 1
+  if panicked "$f.err"; then
+    echo "kernel-check: leanexport panicked: $(grep -m1 -E "$panic_re" "$f.err" | head -c 300)" >&2; return 1
   fi
   cat "$f.err" >&2
 }
@@ -271,6 +274,14 @@ done
 # returns 0 rather than aborting.
 export_panic() { (unset LEAN_ABORT_ON_PANIC; run_leanexport "$scratch/panic.ndjson" VerifiedCC.KernelProbe probeGood 'probe«Good»') 2> "$scratch/panic.out"; }
 refuse "a leanexport panic (a malformed name) fails the export" 1 "$scratch/panic.out" '^kernel-check: leanexport panicked' export_panic
+# What counts as a panic: Lean's and the runtime's panic lines, not a
+# warning that merely mentions the word (as in a worktree path).
+printf '%s\n' 'warning: /var/tmp/panic-worktree/lakefile.toml: dependency changed; panicked.lean rebuilt' > "$scratch/benign.err"
+printf '%s\n' 'info: done' 'PANIC at Option.get! Init.Data.Option.BasicAux:22:14: value is none' > "$scratch/lean-panic.err"
+printf '%s\n' 'INTERNAL PANIC: out of memory' > "$scratch/rt-panic.err"
+expect "a warning that mentions panic (a path) is no leanexport panic" reject panicked "$scratch/benign.err"
+expect "Lean's PANIC at line is a leanexport panic" accept panicked "$scratch/lean-panic.err"
+expect "the runtime's INTERNAL PANIC line is a leanexport panic" accept panicked "$scratch/rt-panic.err"
 export_opt() { do_export "$scratch/panic.ndjson" VerifiedCC.KernelProbe probeGood --probe 2> "$scratch/panic.out"; }
 refuse "an option-shaped name (--probe) is refused before leanexport runs" 1 "$scratch/panic.out" '^kernel-check: malformed theorem name' export_opt
 rm -f "$scratch/panic.ndjson" "$scratch/panic.ndjson.err"
