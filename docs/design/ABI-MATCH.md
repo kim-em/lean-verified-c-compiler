@@ -646,16 +646,19 @@ label is a `mem` event".
   Being above `rsp + 8` does not protect the areas from our own
   callbacks, which run while the call is pending. A miscompiled
   `reg_save_area` could alias a live local array that a callback changes
-  (Codex's eleventh review of PR #230). So the projection checks itself.
-  A machine read in the footprint is dropped only if its bytes are the
-  ones `VaListAt` located there at the call: an argument's bytes from
-  `rest`, or a field's bytes. A read of changed bytes is not dropped. It
-  is compared as an ordinary operation, and nothing on the C side matches
-  a read of a save-area byte. So the target, not the environment, fails to
-  match, and the backing pointer is blamed. After the environment's own
-  listed write to a field of the 24 bytes at `p`, C's memory holds the
-  written bytes, so later reads of that field match as ordinary
-  operations.
+  (Codex's eleventh review of PR #230). An unprojected read of such a byte
+  would not blame the compiler either: the source could list it as a
+  `readBad` violation of the same address and bytes, and be excused. So
+  the footprint is made invariant on our side. A data access of ours (a
+  `mem` event) that writes into the footprint of a pending call matches
+  nothing (`AccsMatch`). Like the environment's events, `mem` events carry
+  the pending calls' data for this. A callback that changes a backing
+  byte, or a backing pointer that aliases live storage a callback writes,
+  is then the target's failure to match, and the compiler is blamed. The
+  footprint changes only by the environment's own listed writes, and those
+  are compared. After such a write to a field of the 24 bytes at `p`, C's
+  memory holds the written bytes, so later reads of that field match as
+  ordinary operations.
 - **Restriction (new):** a `va_list` that the environment started and passed
   in (a callback or exported `myvprintf(const char *, va_list)`) is
   outside the domain, *at the boundary*. Today `VaEnvArea` admits it. A
