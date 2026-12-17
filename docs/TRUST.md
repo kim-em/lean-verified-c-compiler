@@ -555,6 +555,21 @@ dependencies (through `checkAt`), but `checkAt false` never takes them;
 floats PR 3b-2 states its lowering proofs over `InSliceAt true` and
 `TypedAt true`.
 
+**Definitions the ABI relation covers** (decision 50, PR C1; a trusted
+narrowing of `InSlice`). `Slice.checkAt` rejects every function
+definition that `C.DefCovered` (with `Target.x86_64_linux` and the
+unit's composite and enum tables) does not cover, with the id
+`slice.abi` (`Slice.checkCovered`). The predicate is `DefCovered`
+itself, not an approximation of it, so the two cannot drift apart. The
+environment may call any shared definition, and the C semantics makes a
+call in to an uncovered one the environment's violation
+(`callInUncovered`), so the compiled code's behaviour there would be
+unconstrained. Most of what `DefCovered` excludes the slice already
+rejects; what it adds in practice is a `va_list` parameter. The
+correctness proofs read `DefCovered` from `InSlice`. Mutants
+`c1-slice-abi` and `c1-slice-abi-unchecked`, killed by
+`IntakeTests.valist_param_rejected` and `valist_param_check`.
+
 **Totality against the frontend's `WellTyped`** (PLAN.md, *Totality*;
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
@@ -903,7 +918,16 @@ its boundary assumes of the other code in the process:
   pending call's result type,
   cannot happen (`CallInShape`, `RetShape`, `tyShape`): the register
   file always holds some value of the right shape, so such an event is
-  not an environment violation, it is no event at all. A call in to a
+  not an environment violation, it is no event at all. A call in where
+  no function may be called (`CallInTarget` fails: the middle of a
+  function, or a static function's address the environment never saw)
+  is the environment's violation with any arguments, as before decision
+  50. This is the case "call-in at a non-exported entry; removed by C2
+  via AbiMatch": the trusted `Open.entriesOf` still offers static
+  functions as entries, and until `AbiMatch` relates machine call ins
+  to C events, this excused violation is how such a call in is matched.
+  C2 must turn it back into a real guarantee (follow-up on #248).
+  Mutants `c1-callinshape-no-target` and `c1-callinshape-any`. A call in to a
   definition outside the covered domain (`DefCovered` false, e.g. a
   `long double`, aggregate or enum parameter) is the event
   `callInUncovered`, which is an environment violation; it carries no

@@ -2084,8 +2084,8 @@ theorem callIn_atomic_param (log : List Event) :
     rintro ⟨_, _, h⟩
     cases h with
     | cons h _ => cases h
-  · rintro ⟨⟨-, h⟩ | ⟨u', d', body', h', -, hsh⟩, -⟩
-    · cases h
+  · rintro ⟨hn | ⟨u', d', body', h', -, hsh⟩, -⟩
+    · exact hn ⟨_, _, _, ht⟩
     · obtain ⟨rfl, rfl⟩ := hg u' d' body' h'
       cases hsh
 

@@ -793,7 +793,7 @@ theorem callIn_flt_uncovered (L : Linked) (hT : L.target = T) (E : EnvSpec) (log
     simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
     exact .inr ⟨q, hq, by rw [hl, hT]; simp [show abiScalar T (L.enums u') (.float .longDouble) = false from rfl]⟩
   have hns : ¬ CallInShape L m f args := by
-    rintro (⟨hn, -⟩ | ⟨u', d', body', h, hc, -⟩)
+    rintro (hn | ⟨u', d', body', h, hc, -⟩)
     · exact hn ⟨_, _, _, ht⟩
     · rw [hnc _ _ _ h] at hc; cases hc
   refine ⟨⟨⟨u, d, body, ht, hnc _ _ _ ht⟩, .inr ⟨m₁, hops⟩⟩, fun h => hns h.1, fun s h => ?_⟩
@@ -824,8 +824,8 @@ theorem callIn_dbl_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log 
   refine ⟨.cons (OfAbi.int (n := 4) (by decide) rfl (by rw [hT]; rfl)) (.cons (.f64 (by rw [hT]; rfl)) .nil),
     ?_, ⟨.inr ⟨u, d, body, ht, hcov, by simp only [hb, List.map_cons, List.map_nil, h₁, h₂, hT]; rfl⟩,
       .inr ⟨m₁, hops, .inr (.inr ⟨u, d, body, ht, ?_⟩)⟩⟩⟩
-  · rintro ⟨⟨-, h⟩ | ⟨u', d', body', h', -, hs⟩, -⟩
-    · cases h
+  · rintro ⟨hn | ⟨u', d', body', h', -, hs⟩, -⟩
+    · exact hn ⟨_, _, _, ht⟩
     · obtain ⟨rfl, rfl⟩ := huniq u' d' body' h'
       simp only [hb, List.map_cons, List.map_nil, h₁, h₂, hT] at hs
       cases hs

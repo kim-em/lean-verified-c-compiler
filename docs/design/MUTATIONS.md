@@ -4938,10 +4938,18 @@ they were run with the seven mutants whose tests changed with them
 `c1-tyshape-enum-complete`), and all eleven were killed by the named
 test.
 
+The intake's refusal of definitions outside `C.DefCovered` (a trusted
+narrowing of InSlice, `slice.abi`) added `c1-slice-abi` and
+`c1-slice-abi-unchecked`; both were killed by the named test. Where no
+function may be called, a call in with any arguments is a violation
+until C2 (a call in at a non-exported entry); `c1-callinshape-no-target`
+and `c1-callinshape-any` replace the two mutants of the canonical
+`callIn fa []` that rule had.
+
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
-| `c1-callinshape-canon-args` | C/Step | CallInShape: where no function may be called, any argument list fits | C/SemTestsAbiShape `callIn_canonical` | not measured |
-| `c1-callinshape-canon-target` | C/Step | CallInShape: the empty argument list fits at any address, a covered definition's too | C/SemTestsAbiShape `callIn_arity_impossible` | not measured |
+| `c1-callinshape-no-target` | C/Step | CallInShape: where no function may be called, only the empty argument list fits | C/SemTestsAbiShape `callIn_no_target` | not measured |
+| `c1-callinshape-any` | C/Step | CallInShape: any argument list fits at any address, a covered definition's too | C/SemTestsAbiShape `callIn_arity_impossible` | not measured |
 | `c1-callinshape-covered` | C/Step | CallInShape: a definition that is not covered has callIn shapes too | C/SemTestsStructAbi `callIn_agg_uncovered` | not measured |
 | `c1-callinshape-shapes` | C/Step | CallInShape: the arguments' shapes are not compared with the parameters' | C/SemTestsFloat `callIn_dbl_readable` | not measured |
 | `c1-callinshape-nonatomic` | C/Step | CallInShape: an atomic parameter's shape is its atomic type's (none) | C/SemTestsAtomics `callIn_atomic_param` | not measured |
@@ -4971,3 +4979,5 @@ test.
 | `c1-asmviol-unread` | C/Step | AsmViolation: an asm block's end may carry an unread output | C/SemTestsAbiShape `asmRet_unread_impossible` | not measured |
 | `c1-uncov-badops` | C/Step | EnvViolation.callInUncovered: operations the environment may not make are no violation | C/SemTestsAbiShape `callInUncovered_bad_ops` | not measured |
 | `c1-envviol-extret-conv` | C/Step | EnvViolation.extRet: a well-shaped result that is no value of the type is no violation | C/SemTestsAbiShape `extRet_bool_invalid` | not measured |
+| `c1-slice-abi` | Frontend/Slice | checkCovered: a definition outside DefCovered is in the slice | IntakeTests `valist_param_rejected` | not measured |
+| `c1-slice-abi-unchecked` | Frontend/Slice | checkAt: definitions are not checked against DefCovered | IntakeTests `valist_param_check` | not measured |

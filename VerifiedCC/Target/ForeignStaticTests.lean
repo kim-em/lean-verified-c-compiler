@@ -176,7 +176,7 @@ theorem unannounced_envBad (m : Mem) :
     Step L2 getSpec [.extCall "get" []] (.wait [getFrame] m) (some (.extRet getRet [])) .envWrong ∧
       ∀ s', Step L2 getSpec [.extCall "get" []] (.wait [getFrame] m) (some (.extRet getRet [])) s' →
         s' = .envWrong := by
-  refine ⟨.envBad (.inr ⟨m, .nil, .inr (.inl ?_)⟩), fun s' h => ?_⟩
+  refine ⟨.envBad ⟨rfl, .inr ⟨m, .nil, .inr (.inl ?_)⟩⟩, fun s' h => ?_⟩
   · simp [ContractOK, getFrame, getSpec, announceOps]
   · cases h with
     | extRet hal | extRetNoreturnUB hal => simp [getSpec, announceOps] at hal

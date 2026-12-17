@@ -114,7 +114,7 @@ def accepted (src : String) : Bool :=
 -- Codex round 4: a misaligned array of arrays.
 #guard ids? "struct S { char c; int a[1][1] __attribute__((packed)); } g;" == some ["slice.type"]
 #guard ids? "struct s { int a; } x, y; void f(void) { x = y; }" == some ["slice.type"]
-#guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice.type"]
+#guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice.type", "slice.abi"]
 #guard ids? "struct s { int a : 3; } g; int f(void) { return g.a; }" == some ["slice.expr"]
 #guard ids? "struct s { int n; int a[]; } g;" == some ["slice.type"]
 -- A flexible array member of rows is refused too (`compShallowOk`), so the

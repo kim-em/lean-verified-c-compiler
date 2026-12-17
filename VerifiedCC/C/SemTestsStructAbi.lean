@@ -1355,7 +1355,7 @@ theorem callIn_agg_uncovered (E : EnvSpec) (log : List Event) (stk : List Frame)
     simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
     exact .inr ⟨q, hq, by simp [hq', abiScalar, CType.nonAtomic]⟩
   refine ⟨⟨⟨1, d, body, ht, hnc⟩, .inr ⟨m₁, hops⟩⟩, ?_⟩
-  rintro ⟨⟨hn, -⟩ | ⟨u', d', body', h, hc, -⟩, -⟩
+  rintro ⟨hn | ⟨u', d', body', h, hc, -⟩, -⟩
   · exact hn ⟨_, _, _, ht⟩
   · obtain ⟨rfl, rfl, rfl⟩ := huniq u' d' body' h
     rw [hnc] at hc; cases hc

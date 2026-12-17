@@ -509,6 +509,25 @@ Notes:
 
 **Open for PR C** (settled against the code in PR C's review):
 
+- **Call-ins at non-exported entries (blocking follow-up on #248).**
+  Until C2 the target's labels are C events compared with `Eq`, and the
+  trusted `Open.entriesOf` lists static functions as entries, so the
+  machine may call in at a static function's address with register
+  arguments. The C semantics has no callee there unless the environment
+  saw the address (`CallInTarget` fails), so §3's canonical payload
+  would leave such a call no source event. PR C1 therefore keeps main's
+  rule: where `CallInTarget` fails, a call in with any arguments is the
+  environment's violation (`CallInShape`'s no-target arm, named in
+  `EnvViolation`'s docstring "call-in at a non-exported entry; removed
+  by C2 via AbiMatch"). It is excused, but explicit in the violation
+  list. The lower languages do the same where no function is, and call
+  in at any function of the units. C2 must turn this violation back
+  into a real guarantee: with `AbiMatch` the target has no entry list,
+  and the canonical `callIn fa [] ops` of §3 replaces the any-arguments
+  arm. Narrowing `Open.entriesOf` to exported functions instead was
+  ruled out: it shrinks the trusted target model, so the theorem would
+  quantify over fewer environments without the statement showing it.
+
 - how the target lets the callee change its stack-argument area, and only
   that, without signatures (above);
 - `C.Event.forbidden`'s exact form, and the theorem that no C step emits

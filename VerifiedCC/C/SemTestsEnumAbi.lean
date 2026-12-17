@@ -510,7 +510,7 @@ theorem callIn_enum_param_uncovered (E : EnvSpec) (stk : List Frame) {m m₁ : M
     simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
     exact .inr ⟨_, List.mem_singleton_self _, by decide⟩
   have hns : ¬ CallInShape L2e m f args := by
-    rintro (⟨hn, -⟩ | ⟨u, d, body, h, hc, -⟩)
+    rintro (hn | ⟨u, d, body, h, hc, -⟩)
     · exact hn ⟨_, _, _, ht⟩
     · rw [hnc u d body h] at hc; cases hc
   refine ⟨⟨⟨1, cbDecl, cbBody, ht, rfl⟩, .inr ⟨m₁, hops⟩⟩, fun h => hns h.1, fun s h => ?_⟩

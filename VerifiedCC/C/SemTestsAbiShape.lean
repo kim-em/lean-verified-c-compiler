@@ -12,8 +12,9 @@ test or a positive and a negative one each, as `scripts/mutation_check.py`
 checks (docs/design/MUTATIONS.md, *The ABI relation's C side*). Like
 `SemTests.lean`, they import only the definitions.
 
-* the shape rule for a call in (`CallInShape`): `callIn_canonical` (where
-  no function may be called, the one possible argument list is empty),
+* the shape rule for a call in (`CallInShape`): `callIn_no_target` (where
+  no function may be called, at a static function's address say, a call
+  in with any arguments is a violation),
   `callIn_arity_impossible` (at a covered definition, as many arguments
   as parameters), `callIn_ptr_unread` and `callIn_float_unread` (an
   argument the environment did not pass has the shape of its slot, a
@@ -48,16 +49,14 @@ variable (log : List Event)
 
 /-! ### The shape rule for a call in -/
 
-/-- **Where no function may be called, the arguments are none**: a call in
-there with operations the environment keeps is its violation, with the
-empty argument list, and impossible with any other. -/
-theorem callIn_canonical (L : Linked) (E : EnvSpec) {stk m m₁ fa ops}
-    (hn : ¬ ∃ u d body, CallInTarget L m fa u d body) (hops : m.EnvOps E.imageArea ops m₁) (v : AbiVal) :
-    EnvViolation L E log stk m (.callIn fa [] ops) ∧ ¬ EnvViolation L E log stk m (.callIn fa [v] ops) := by
-  refine ⟨⟨.inl ⟨hn, rfl⟩, .inr ⟨m₁, hops, .inr (.inl hn)⟩⟩, ?_⟩
-  rintro ⟨⟨-, h⟩ | ⟨u, d, body, h, -⟩, -⟩
-  · cases h
-  · exact hn ⟨u, d, body, h⟩
+/-- **Where no function may be called, any arguments are a violation**: a
+call in there (the middle of a function, or a static function's address
+the environment never saw) with operations the environment keeps is its
+violation, whatever arguments it carries. -/
+theorem callIn_no_target (L : Linked) (E : EnvSpec) {stk m m₁ fa ops}
+    (hn : ¬ ∃ u d body, CallInTarget L m fa u d body) (hops : m.EnvOps E.imageArea ops m₁) (args : List AbiVal) :
+    EnvViolation L E log stk m (.callIn fa args ops) :=
+  ⟨.inl hn, .inr ⟨m₁, hops, .inr (.inl hn)⟩⟩
 
 /-- **At a covered definition, one argument per parameter**: a call in with
 none to a definition of one parameter is impossible, not a violation. -/
@@ -66,7 +65,7 @@ theorem callIn_arity_impossible (L : Linked) (E : EnvSpec) {stk m fa ops u d bod
     (huniq : ∀ u' d' body', CallInTarget L m fa u' d' body' → u' = u ∧ body' = body)
     (hp : body.params.size = 1) :
     ¬ EnvViolation L E log stk m (.callIn fa [] ops) := by
-  rintro ⟨⟨hn, -⟩ | ⟨u', d', body', h, -, hsh⟩, -⟩
+  rintro ⟨hn | ⟨u', d', body', h, -, hsh⟩, -⟩
   · exact hn ⟨_, _, _, ht⟩
   · obtain ⟨rfl, rfl⟩ := huniq _ _ _ h
     have := congrArg List.length hsh
@@ -119,7 +118,7 @@ theorem callInUncovered_covered (L : Linked) (E : EnvSpec) {stk m fa ops u d bod
   cases hc
 
 /-- **Nor is it at an address where no function may be called**: there the
-call in is the canonical `callIn fa []` (`callIn_canonical`). -/
+call in is a `callIn` violation (`callIn_no_target`). -/
 theorem callInUncovered_no_target (L : Linked) (E : EnvSpec) {stk m fa ops}
     (hn : ¬ ∃ u d body, CallInTarget L m fa u d body) :
     ¬ EnvViolation L E log stk m (.callInUncovered fa ops) := by

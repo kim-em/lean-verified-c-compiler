@@ -5429,11 +5429,13 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   or union's size, a complete enumerated type's compatible type), of the
   non-atomic type, with the callee's or the calling unit's tables. A `void`
   call returns `none`. With no pending call, any return is a violation.
-  At an address where no function may be called (`CallInTarget` fails)
-  there is no signature, so the one possible call in is the canonical
-  `callIn fa []`. A value of the right shape that is no value of its
+  At an address where no function may be called (`CallInTarget` fails:
+  the middle of a function, a static function's address the environment
+  never saw) there is no signature, so a call in with any arguments is
+  the environment's violation (a call in at a non-exported entry,
+  removed by C2 via `AbiMatch`). A value of the right shape that is no value of its
   type, a `_Bool` of 2, is still the environment's violation
-  (`callIn_canonical`, `callIn_arity_impossible`, `callIn_dbl_readable`,
+  (`callIn_no_target`, `callIn_arity_impossible`, `callIn_dbl_readable`,
   `extRet_missing_impossible`, `extRet_void_violation`,
   `extRet_no_pending_violation`, `extRet_atomic_result`,
   `extRet_agg_violation`, `extRet_incomplete_enum`, `extRet_packed_enum`,

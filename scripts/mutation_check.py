@@ -13363,15 +13363,15 @@ MUTATIONS += [
 # touch.
 C_TESTS_SHAPE = "VerifiedCC/C/SemTestsAbiShape.lean"
 MUTATIONS += [
-    dict(id="c1-callinshape-canon-args",
-         what="CallInShape: where no function may be called, any argument list fits",
+    dict(id="c1-callinshape-no-target",
+         what="CallInShape: where no function may be called, only the empty argument list fits",
          file=C_STEP,
-         hunks=[("  ((¬ ∃ u d body, CallInTarget L m fa u d body) ∧ args = []) ∨", "  ((¬ ∃ u d body, CallInTarget L m fa u d body) ∧ True) ∨")],
-         test=(C_TESTS_SHAPE, "callIn_canonical")),
-    dict(id="c1-callinshape-canon-target",
-         what="CallInShape: the empty argument list fits at any address, a covered definition's too",
+         hunks=[("  (¬ ∃ u d body, CallInTarget L m fa u d body) ∨\n", "  ((¬ ∃ u d body, CallInTarget L m fa u d body) ∧ args = []) ∨\n")],
+         test=(C_TESTS_SHAPE, "callIn_no_target")),
+    dict(id="c1-callinshape-any",
+         what="CallInShape: any argument list fits at any address, a covered definition's too",
          file=C_STEP,
-         hunks=[("  ((¬ ∃ u d body, CallInTarget L m fa u d body) ∧ args = []) ∨", "  (True ∧ args = []) ∨")],
+         hunks=[("  (¬ ∃ u d body, CallInTarget L m fa u d body) ∨\n", "  True ∨\n")],
          test=(C_TESTS_SHAPE, "callIn_arity_impossible")),
     dict(id="c1-callinshape-covered",
          what="CallInShape: a definition that is not covered has callIn shapes too",
@@ -13505,6 +13505,18 @@ MUTATIONS += [
          file=ABI_DOM,
          hunks=[("    | some info => if info.complete then int info.compatible else none", "    | some info => if info.complete then some (.int 32) else none")],
          test=(C_TESTS_SHAPE, "extRet_packed_enum")),
+    # The intake refuses a definition outside the ABI relation's domain
+    # (slice.abi; the coordinator's ruling on PR #284).
+    dict(id="c1-slice-abi",
+         what="Slice.checkCovered: a definition outside DefCovered is in the slice",
+         file=SLICE,
+         hunks=[("  | some b => if C.DefCovered Target.x86_64_linux p.composites p.enums f.type b then ok else", "  | some b => if true then ok else")],
+         test=(INTAKE_TESTS, "valist_param_rejected")),
+    dict(id="c1-slice-abi-unchecked",
+         what="Slice.checkAt: definitions are not checked against DefCovered",
+         file=SLICE,
+         hunks=[("acc ++ checkFunction f floats ++ checkCovered p f else acc) ok ++", "acc ++ checkFunction f floats else acc) ok ++")],
+         test=(INTAKE_TESTS, "valist_param_check")),
     # Codex's first review of PR #284: only a call in's arguments may be
     # unread; the uncovered call in's and the return's other arms.
     dict(id="c1-retshape-unread",

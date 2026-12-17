@@ -986,15 +986,16 @@ def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (d : FunctionDecl) (body : Funct
 section 4): the arguments `args` of a call by the environment at address
 `fa` have the shapes the ABI relation reads from them. At an address
 where no function may be called (`CallInTarget` fails: the middle of a
-function, or a definition the environment cannot call), no signature
-gives the shapes, so there is one, canonical, argument list: none. At a
+function, or a definition the environment cannot call, such as a static
+function it never saw), no signature gives the shapes, so any arguments
+fit: the call in is a violation whatever it carries (`EnvViolation`). At a
 covered definition (`DefCovered`), there is one value per parameter its
 body binds, of the shape of the type the caller passes (`tyShape` of
 `Param.incoming`), which an argument the environment did not pass
 (`AbiVal.unread`) has too. A call in to a definition that is not covered
 is no `callIn`: its event is `callInUncovered`. -/
 def CallInShape (m : Mem) (fa : Nat) (args : List AbiVal) : Prop :=
-  ((¬ ∃ u d body, CallInTarget L m fa u d body) ∧ args = []) ∨
+  (¬ ∃ u d body, CallInTarget L m fa u d body) ∨
   ∃ u d body, CallInTarget L m fa u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = true ∧
     body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =
       args.map (fun a => some a.shape)
@@ -1019,7 +1020,11 @@ def RetShape : List Frame → Option AbiVal → Prop
 /-- The environment broke its contract with event `ev`: its operations
 are not permitted (`Mem.EnvBadOps`), or they are (`Mem.EnvOps`) and the
 response is not (no pending call to return from, the contract forbids
-it, an ill-formed value, no such function to call). A call in to a
+it, an ill-formed value, no such function to call). No such function
+includes a call in at a non-exported entry, the address of a function
+the environment cannot call (a static one it never saw), with any
+arguments; removed by C2 via AbiMatch, which relates such a machine call
+in to no event. A call in to a
 definition outside the ABI relation's domain (not `DefCovered`) has its
 own event, `callInUncovered`, which is always a violation. A response
 whose values do not have the shapes of the pending call's result

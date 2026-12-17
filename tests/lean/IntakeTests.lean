@@ -568,6 +568,37 @@ theorem range_temp_rejected :
     ["slice.range"] := by
   decide +kernel
 
+/-- A definition of `int cb(Q p)`, in a unit whose composite 0 has the
+tag `tag` (incomplete). -/
+private def covUnit (tag : String) (q : QualType) : Program × FunctionDecl :=
+  let v : LocalVar := { name := "p", type := q, align := 8, loc := at_ "t.c" }
+  let p : Param := { var := v, incoming := q }
+  let f : FunctionDecl := { (mkFn "cb" "t.c" .external [q] #[] ret0) with
+    body := some { params := #[p], locals := #[], body := ret0 } }
+  let c : Composite :=
+    { tag := some tag, isUnion := false, members := #[], size := 0, align := 1, complete := false,
+      hasFlexibleArray := false, packed := false }
+  ({ (unit #[f]) with composites := #[c] }, f)
+
+private def vaQ : QualType := .mk (.pointer (.mk (.composite 0) {} none)) {} none
+
+/-- **A definition outside the ABI relation's domain is refused**
+(`slice.abi`, `C.DefCovered`, decision 50): a `va_list` parameter, a
+pointer to the built-in `__va_list_tag` (composite 0). -/
+theorem valist_param_rejected :
+    idsOf (checkCovered (covUnit "__va_list_tag" vaQ).1 (covUnit "__va_list_tag" vaQ).2).rejections = ["slice.abi"] := by
+  decide +kernel
+
+/-- The intake's decision runs it on every definition. -/
+theorem valist_param_check :
+    "slice.abi" ∈ idsOf (check (covUnit "__va_list_tag" vaQ).1) := by
+  decide +kernel
+
+/-- A pointer to a structure of another tag is covered. -/
+theorem struct_ptr_param_covered :
+    idsOf (checkCovered (covUnit "S" vaQ).1 (covUnit "S" vaQ).2).rejections = [] := by
+  decide +kernel
+
 theorem user_range_name_accepted :
     idsOf (check (unit #[mkFn "f" "t.c" .external []
       #[{ name := "__range.0", source := "__range", type := intQ, align := 4, loc := at_ "t.c" }] ret0])) =
@@ -898,6 +929,11 @@ private def has (id : String) (src : String) : Bool :=
 -- Variable length arrays and variably modified types: the declaration,
 -- `sizeof` of one and pointer arithmetic on a pointer to one.
 #guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 1; return a[0]; }"
+-- A definition outside the ABI relation's domain (`DefCovered`, decision
+-- 50): a `va_list` parameter. A pointer to a structure of the program's
+-- own named `__va_list_tag` is an ordinary parameter.
+#guard ids? "typedef __builtin_va_list va_list; int cb(va_list ap) { return 0; }" == some ["slice.abi"]
+#guard ids? "struct __va_list_tag { int x; }; int cb(struct __va_list_tag *p) { return 0; }" == some []
 #guard has "slice.vla" "int f(int n) { return sizeof(int[n]); }"
 -- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
 -- since the declaration of the pointer is refused already.)
@@ -914,7 +950,7 @@ private def has (id : String) (src : String) : Bool :=
 -- undefined behaviour in the semantics, docs/C-SEMANTICS.md, *Known
 -- imprecisions*): refused in a definition and in a called external
 -- declaration (its storage-class keyword spelled in pieces for the audit).
-#guard ids? "struct S { int a; }; int g(_Atomic(struct S) arg) { return 0; }" == some ["slice.type", "slice.type"]
+#guard ids? "struct S { int a; }; int g(_Atomic(struct S) arg) { return 0; }" == some ["slice.type", "slice.type", "slice.abi"]
 #guard has "slice.type" ("struct S { int a; }; " ++ "ext" ++ "ern" ++
   " int g(_Atomic(struct S) arg); int f(void) { _Atomic(struct S) s; return g(s); }")
 -- And a result of atomic structure type (`Step.retOutUB`, same entry).
@@ -1118,7 +1154,7 @@ private def idsPerm? (src : String) : Option (List String) :=
 
 -- An enumerated parameter: of a definition, and of a declaration a call uses
 -- (`Step.callUB` has no binding for it).
-#guard onlyType "enum e { A }; int f(enum e x) { return 0; }"
+#guard ids? "enum e { A }; int f(enum e x) { return 0; }" == some ["slice.type", "slice.type", "slice.abi"]
 #guard ((ids? "enum e { A }; int g(enum e); int f(void) { return g(A); }").map (·.contains "slice.type")) == some true
 -- GNU `i += p`: an error without `-fpermissive` (which `lean-cc` does not
 -- pass), and with it refused, for a narrowing `int` and for a function pointer.

@@ -1989,6 +1989,23 @@ def fenvPragmas : Bool → Program → Result
           "#pragma STDC FENV_ACCESS with floating types is outside the slice"
       else acc) ok
 
+/-- **A definition outside the ABI relation's domain** (decision 50,
+docs/design/ABI-MATCH.md, section 4): a function the unit defines whose
+type or parameters `C.DefCovered` does not cover. The environment may
+call any shared definition, and a call in to an uncovered one is the
+environment's violation (`C.Event.callInUncovered`), whatever the
+compiled code does, so the compiler keeps such a definition out. The
+rest of the slice already rejects most of what `DefCovered` excludes
+(structures, unions, enumerated, floating and atomic parameters and
+results, K&R and variadic definitions); this rejects the rest, a
+`va_list` parameter (`C.isVaListParam`). -/
+def checkCovered (p : Program) (f : FunctionDecl) : Result :=
+  match f.body with
+  | some b => if C.DefCovered Target.x86_64_linux p.composites p.enums f.type b then ok else
+      reject "slice.abi" f.loc
+        s!"the function '{f.name}' has a parameter or result outside the ABI relation's domain (such as a va_list parameter), outside the slice"
+  | none => ok
+
 /-- Every reason the translation unit is outside the slice, in the
 order of the unit's globals and functions. Definitions are checked whole;
 a declaration only when the unit refers to it, and a function with
@@ -2004,7 +2021,7 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let defs : Result :=
     p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++
     p.functions.foldl (fun acc f =>
-      if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats else acc) ok ++
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f else acc) ok ++
     p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok
   let used (s : String) : Bool := defs.refs.contains s
   let decls : Result :=
