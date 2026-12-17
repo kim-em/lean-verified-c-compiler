@@ -226,6 +226,14 @@ OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the v
                               r"\(checked in system headers too\)$")
 
 
+# The endings only the driver's located refusals have (the folded '%' and
+# the _Bool initialiser, Driver/Frontend.lean): a line with one but no
+# located start before it is a fragment of a `#line` name
+# (`part (as of sizeof), which is discarded\nlean-cc: other.c`), not a
+# whole refusal.
+LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded|no typedef name of _Bool\))$")
+
+
 # The known start of the driver's located refusals (DRIVER_LOCATED), after
 # the presumed name and its position: on the record's last line, since
 # their message holds no newline.
@@ -244,7 +252,9 @@ def join_refusals(lines):
       - after any other `lean-cc: ` line, to the last line with REJECTED's
         ending before the next `lean-cc: ` line or failure;
       - but after a line that is incomplete (no rejection, no diagnostic,
-        no failure: it may be the start of a name, such as `lean-cc:
+        no failure; a line with only a located refusal's ending,
+        LOCATED_ONLY_END, and no located start counts as none: it may be
+        the start of a name, such as `lean-cc:
         chapter` of `chapter\\nlean-cc: part.c`), across `lean-cc: `
         lines to a located refusal (LOCATED_REFUSAL_TAIL, whose name is
         the presumed one), if it ends the record so read: to the last line
@@ -290,7 +300,8 @@ def join_refusals(lines):
     while i < n:
         x, end = lines[i], None
         if lcc[i]:
-            complete = bool(REJECTED.search(x)) or rendered[i] or fail[i]
+            complete = ((bool(REJECTED.search(x)) and not (LOCATED_ONLY_END.search(x) and not loc[i]))
+                        or rendered[i] or fail[i])
             if OPEN_REFUSAL.match(x) and not REJECTED.search(x):
                 end = last_open_end if last_open_end > i else None
             else:
@@ -547,6 +558,10 @@ def clang_version(path):
     if m and int(m.group(1)) >= 16:
         return v, None
     v = compiler_version(path)
+    if v is None and os.path.isfile(path) and os.access(path, os.X_OK):
+        # Found, but neither probe answered: not a missing Clang.
+        return None, (f"{os.path.basename(path)}: found, but its version could not be read "
+                      "(--version failed or timed out, with and without --no-default-config)")
     m = re.search(r"\bclang version (\d+)\.", v or "")
     if m and int(m.group(1)) >= 16:
         # A Clang 16 or later whose config-free probe failed: it cannot be

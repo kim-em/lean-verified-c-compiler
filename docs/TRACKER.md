@@ -121,7 +121,12 @@ before that line, such as a real panic, is not. So a name with a
 failure-shaped line before a line that begins `lean-cc: `
 (`chapter\nPANIC: filename\nlean-cc: part.c`) makes the unit an error:
 its output is exactly that of a real panic between two of the driver's
-messages, and the tracker reads it as the failure, not as a refusal. Every record's end
+messages, and the tracker reads it as the failure, not as a refusal. A
+`lean-cc: ` line that ends like one of the located refusals (`(as of
+sizeof), which is discarded`, `no typedef name of _Bool)`) but has no
+located start is not a refusal of its own but the start of a name
+(`part (as of sizeof), which is discarded\nlean-cc: other.c`), and is
+read as an incomplete line. Every record's end
 is found in constant time from tables of the lines, so the joining is
 linear in the output. Here `collect.py` is more
 lenient than `scripts/codegen-baseline.sh`, which reads lines one at a
@@ -311,10 +316,11 @@ publishes; the next run then publishes the newer head): the
 `newer` check reads the head through the API
 (`repos/{owner}/{repo}/git/ref/heads/main`, which needs only `contents:
 read`) and publishes only if it equals the collected revision. It runs
-three times, the same script in each job (`tests/tracker_test.py` runs it
+four times, the same script in each job (`tests/tracker_test.py` runs it
 with a stand-in for `gh`): in a first job, so that a run `main` has
-already passed builds nothing; after generating, before the upload; and
-last inside the deploy job, immediately before `deploy-pages`. A revision
+already passed builds nothing; after generating, before the upload; in a
+`ready` job after the upload, outside the deploy group (below); and last
+inside the deploy job, immediately before `deploy-pages`. A revision
 `main` has moved past, or an API error, publishes nothing; a run for the
 newer head (its CI run, or a manual run) publishes that. Builds are
 grouped by revision: a newer run of the same revision cancels an older
@@ -334,8 +340,14 @@ its check, and later deployments are of later heads: the page never goes
 back. It may lag: if `main` moves on before a run's deploy job, that run
 publishes nothing, and the page waits for a run of the newer head. A
 pending deploy job may be replaced by a later one (GitHub's default for a
-concurrency group); the later one makes its own check, so this too can
-only delay the page, never move it back.
+concurrency group, whatever the revisions); the later one makes its own
+check, so this too can only delay the page, never move it back. It
+cannot lose the current head's deployment either: a deploy job reaches
+the group only seconds after the `ready` job found its revision to be
+`main`'s head, so a build `main` has moved past (one whose upload was
+slow) never gets there, and a newer head's deploy job cannot already be
+pending then, as that head's run starts only after its CI, which
+follows its merge, which follows that check.
 
 The argument is about deployments `deploy-pages` saw finish. If it gives
 up instead (its polling times out, or the Pages API keeps failing), it

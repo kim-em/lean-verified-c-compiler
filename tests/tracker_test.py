@@ -233,8 +233,9 @@ check("classify: a structure's boilerplate list of reasons is not a const qualif
       and gen.classify("slice.type", "'ap' in 'sum' has the type 'array of a structure or union type' of a "
                        "structure or union outside the slice (incomplete, a const, volatile member)", rules)
       == "aggregates")
-check("classify: a string initialiser is strings",
-      gen.classify("slice.init", "string initialisers are outside the slice", rules) == "strings")
+check("classify: a string initialiser is string-init (#226), not the expression uses' strings",
+      gen.classify("slice.init", "string initialisers are outside the slice", rules) == "string-init"
+      and 226 in ubs["string-init"]["prs"] and 226 not in ubs["strings"]["prs"])
 check("classify: a string literal in an expression is strings",
       gen.classify("slice.expr", "string literals are outside the slice", rules) == "strings")
 check("classify: an indirect call is fn-ptr",
@@ -929,6 +930,14 @@ try:
           c48["compilers"]["clang"]["available"] is False
           and c48["programs"][0]["results"]["gcc"]["-O1"]["status"] == "ok"
           and c48["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "ok")
+    # A Clang found on the host whose two probes both fail: the page says
+    # its version could not be read, not that there is no clang.
+    _, c52 = run_collect(f'exec {host_gcc} "$@"\n', "c52.json", clang=("clang", "exit 1\n"))
+    check("collect: a Clang that is found but answers neither version probe is unreadable, not missing",
+          c52["compilers"]["clang"]["available"] is False
+          and "its version could not be read" in c52["compilers"]["clang"].get("note", "")
+          and "no clang on the host" not in c52["compilers"]["clang"].get("note", "")
+          and c52["programs"][0]["results"]["gcc"]["-O1"]["status"] == "ok")
     # The runtime's bounds-check panic: it prints its message, returns a
     # default value, and lean-cc may still exit 0.
     for tag_, msg_ in (("c41", "Error: index out of bounds"),
@@ -1069,6 +1078,17 @@ try:
           p51["results"]["lean-cc"]["-O1"]["status"] == "refused" and p51["other_errors"] == []
           and [(d["code"], d.get("file"), d.get("line")) for d in p51["diagnostics"]]
           == [("driver.refusal", "chapter\nPANIC: filename\nexample.c", 25)])
+    # A name whose first part ends like a located refusal
+    # (`#line 25 "part (as of sizeof), which is discarded\nlean-cc: other.c"`):
+    # that part has no located start, so it is not a refusal of its own.
+    jl_ = collect.join_refusals(["lean-cc: part (as of sizeof), which is discarded", "lean-cc: other.c" + loc_])
+    check("join_refusals: a name fragment with a located refusal's ending but no location joins the refusal",
+          jl_ == ["lean-cc: part (as of sizeof), which is discarded\nlean-cc: other.c" + loc_]
+          and collect.driver_refusal(jl_[0])["file"] == "part (as of sizeof), which is discarded\nlean-cc: other.c"
+          and collect.join_refusals(["lean-cc: part (as of sizeof), which is discarded"])
+          == ["lean-cc: part (as of sizeof), which is discarded"]
+          # A whole located refusal before another stays separate.
+          and collect.join_refusals(["lean-cc: a.c" + loc_, "lean-cc: b.c" + loc_]) == ["lean-cc: a.c" + loc_, "lean-cc: b.c" + loc_])
     check("join_refusals: a failure before the refusal's last lean-cc line (a real panic) stays separate",
           collect.join_refusals(["lean-cc: a", "PANIC at M:1:2: x", "lean-cc: chapter", "file.c" + loc_])
           == ["lean-cc: a", "PANIC at M:1:2: x", "lean-cc: chapter\nfile.c" + loc_]
@@ -1590,13 +1610,14 @@ job_text = {m.group(1): m.group(2) for m in re.finditer(r"(?ms)^  ([a-z]+):\n(.*
                                                         wf.split("\njobs:\n", 1)[1])}
 cond = re.sub(r"\s+", " ", re.search(r"(?ms)^    if: >-\n(.*?)\n    runs-on:", job_text.get("current", ""))
               .group(1)).strip()
-# Each step up to the next, less any blank or comment lines before it.
-newer_steps = {k: [re.sub(r"(?:\n(?:      #.*)?)+\Z", "\n", st)
+# Each step up to the next (or the next job), less any blank or comment
+# lines before it.
+newer_steps = {k: [re.sub(r"(?:\n(?: *#.*)?)+\Z", "\n", st)
                    for st in re.findall(r"(?ms)^      - id: newer\n(.*?)(?=^      - |\Z)", v)]
                for k, v in job_text.items()}
-check("tracker.yml: one `newer` check, the same in the current, build and deploy jobs",
-      all(len(newer_steps.get(k, [])) == 1 for k in ("current", "build", "deploy"))
-      and len({v[0] for k, v in newer_steps.items() if k in ("current", "build", "deploy")}) == 1)
+check("tracker.yml: one `newer` check, the same in the current, build, ready and deploy jobs",
+      all(len(newer_steps.get(k, [])) == 1 for k in ("current", "build", "ready", "deploy"))
+      and len({v[0] for k, v in newer_steps.items() if k in ("current", "build", "ready", "deploy")}) == 1)
 check("tracker.yml: only an eligible run newer than the published page builds",
       cond.startswith("github.repository == 'kim-em/lean-verified-c-compiler' && ((github.event_name == "
                       "'workflow_dispatch' && github.ref == 'refs/heads/main')"
@@ -1610,7 +1631,14 @@ check("tracker.yml: the build checks again after generating, and uploads and dep
       and re.search(r"- if: steps\.newer\.outputs\.publish == 'true'\n\s+uses: actions/upload-pages-artifact@",
                     build_steps)
       and "publish: ${{ steps.newer.outputs.publish }}" in build_steps
-      and "    needs: build\n    if: needs.build.outputs.publish == 'true'\n" in job_text.get("deploy", ""))
+      and "    needs: build\n    if: needs.build.outputs.publish == 'true'\n" in job_text.get("ready", ""))
+# A build main has moved past (its upload slow) must not reach the deploy
+# group, where it would replace the current head's pending deploy job.
+ready_ = job_text.get("ready", "")
+check("tracker.yml: a `ready` job checks again after the upload, outside the deploy group, and gates deploy",
+      "concurrency:" not in ready_ and "publish: ${{ steps.newer.outputs.publish }}" in ready_
+      and "    needs: ready\n    if: needs.ready.outputs.publish == 'true'\n" in job_text.get("deploy", "")
+      and list(job_text) == ["current", "build", "ready", "deploy"])
 deploy_steps = job_text.get("deploy", "")
 check("tracker.yml: the deploy job checks inside its slot, just before configure-pages and deploy-pages",
       0 <= deploy_steps.find("- id: newer")
@@ -1622,9 +1650,9 @@ check("tracker.yml: the deploy job checks inside its slot, just before configure
 # The `newer` script itself, run with a stand-in gh that answers main's
 # head from a file (what gh prints after its --jq; no file is an API
 # error): a revision publishes only if it is main's current head. Each
-# case runs every job's copy, and passes only if all three agree.
+# case runs every job's copy, and passes only if all four agree.
 scripts_ = {k: "\n".join(ln[10:] for ln in newer_steps[k][0].split("        run: |\n", 1)[1].splitlines())
-            for k in ("current", "build", "deploy") if len(newer_steps.get(k, [])) == 1}
+            for k in ("current", "build", "ready", "deploy") if len(newer_steps.get(k, [])) == 1}
 script_ = scripts_.get("build", "")
 nb = tempfile.mkdtemp(prefix="vcc-tracker-newer-")
 A_, B_ = "a" * 40, "b" * 40
@@ -1637,10 +1665,10 @@ try:
 
     def newer(head):
         """The scripts' common verdict when main's head is HEAD (None: the
-        API call fails); if the three jobs' copies disagree, each job's."""
+        API call fails); if the four jobs' copies disagree, each job's."""
         got = {k: newer1(v, head) for k, v in scripts_.items()}
         vals = set(got.values())
-        return vals.pop() if len(vals) == 1 and len(got) == 3 else repr(got)
+        return vals.pop() if len(vals) == 1 and len(got) == 4 else repr(got)
 
     def newer1(script, head):
         data = os.path.join(nb, "data")
@@ -1711,7 +1739,7 @@ def job_perms(text):
 perms_ = {k: job_perms(v) for k, v in job_text.items()}
 check("tracker.yml: only the deploy job has permissions of its own (contents read, pages and id-token write); "
       "the others have the workflow's contents: read, all the newer check needs",
-      perms_.get("current") == [] and perms_.get("build") == []
+      perms_.get("current") == [] and perms_.get("build") == [] and perms_.get("ready") == []
       and perms_.get("deploy") == [("contents", "read"), ("pages", "write"), ("id-token", "write")]
       and "deployments:" not in wf and "actions: read" not in wf)
 with open(os.path.join(ROOT, ".github", "actionlint.yaml"), encoding="utf-8") as f:

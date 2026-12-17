@@ -181,6 +181,43 @@ jobs:
         with:
           path: ${{ runner.temp }}/site
 
+  # The check once more, after the upload and outside the deploy group.
+  # GitHub keeps one pending job per concurrency group and replaces it with
+  # the newest to arrive, whatever its revision, so a build that main has
+  # moved past (whose upload was slow) must not reach the group, where it
+  # would displace the current head's pending deploy job. A deploy job that
+  # follows this check by seconds cannot displace a newer head's: that
+  # head's run starts only after its CI, which follows its merge, which
+  # follows this check.
+  ready:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.newer.outputs.publish }}
+    steps:
+      - id: newer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          # Publish only main's current head: read it through the API
+          # (contents: read) and compare it with the revision this run
+          # collected. Anything else, or an API error, publishes nothing: a
+          # run for the newer head will publish it.
+          head=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha) || head=""
+          if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
+            publish=false; why="main's head could not be read: nothing to publish"
+          elif [ "$head" = "$SHA" ]; then
+            publish=true; why=""
+          else
+            publish=false; why="main has moved on to $head: nothing to publish (a run for it will)"
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
+
   # One deploy job at a time (group `pages`), never cancelled midway.
   # Inside the job, just before deploy-pages, the `newer` check requires
   # the collected revision to be main's current head. Since deploy jobs
@@ -188,10 +225,11 @@ jobs:
   # deploys before any later job starts its own check, and the page only
   # ever moves forward to main's head (docs/TRACKER.md). A pending job may
   # be replaced by a later one (GitHub's default for a group); the later
-  # one checks for itself.
+  # one checks for itself, and the `ready` job keeps a revision main has
+  # moved past from replacing the current head's.
   deploy:
-    needs: build
-    if: needs.build.outputs.publish == 'true'
+    needs: ready
+    if: needs.ready.outputs.publish == 'true'
     concurrency:
       group: pages
       cancel-in-progress: false
