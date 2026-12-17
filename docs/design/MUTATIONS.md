@@ -2888,6 +2888,7 @@ not look at other declarations).
 | `la-null-deref-addr` | C/LinkAttrs | nullArr: *&xs of an undefined weak array decays to its (absent) block | C/SemTestsLinkAttrs `weak_array_deref_addr_null` | not measured |
 | `la-fresh-strings` | C/LinkAttrs | ResolveOK.fresh: a copy may take a string literal's symbol | C/SemTestsLinkAttrs `inline_fresh_string_refused` | not measured |
 | `la-section-decls` | C/LinkAttrs | sectionUses: a declaration counts as a section's contents | C/LinkAttrs `resolveOK_plain` (an unused declaration's section must not refuse a plain unit) | C/SemTestsLinkAttrs `section_uses_defs` |
+| `la-section-dead` | C/LinkAttrs | sectionUses: a block-scope static GCC does not emit counts as a section's contents | C/SemTestsLinkAttrs `section_dead_static` | not measured |
 | `la-section-volatile` | C/LinkAttrs | roObj: a const volatile object is read-only data | C/SemTestsLinkAttrs `section_uses_defs` | not measured |
 | `la-alias-section` | C/LinkAttrs | Linked.AliasOK: an alias may have its own section | C/SemTestsLinkAttrs `alias_section_refused` | not measured |
 | `la-alias-strings` | C/LinkAttrs | ResolveOK.aliasStrings: an alias's target may be the symbol of a string literal | C/SemTestsLinkAttrs `alias_string_refused` | not measured |

@@ -56,7 +56,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_fresh_refused`, `inline_copy_inj_refused`, `inline_attrs_refused`;
 * the other attributes: `common_refused`, `section_names`,
   `obj_section_refused`, `fun_section_refused`, `section_bounds_refused`,
-  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `pack_static_resolves`, `main_alias_not_defined`, `section_conflict_refused`,
+  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `pack_static_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
   `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
   `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`,
@@ -2266,6 +2266,15 @@ theorem pack_static_resolves :
         refine ⟨fun s off h => ?_, by decide⟩
         simp [pInitW] at h; obtain ⟨rfl, rfl⟩ := h; decide
     · cases hi
+
+/-- A dead `static const int` in section `sec` (`deadStatic`) beside a
+modifiable `int c` there: GCC 11 emits only `c`, so `sec` holds
+modifiable data only (`sectionUses`). -/
+theorem section_dead_static :
+    sectionUses (unitOf #[{ gv "c" .external .definition with attrs := { sectionName := some "sec" } },
+      { pDead with type := constInt, init := none, attrs := { sectionName := some "sec" } }]
+      #[{ sqVar true with loc := posAt 11 }]) = [("sec", 1)] := by
+  decide
 
 /-- A function alias named `main` has no body (`int main(void)
 __attribute__((alias("entry")));`): `Linked.mainDefined` does not count it. -/

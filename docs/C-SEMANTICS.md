@@ -5493,7 +5493,11 @@ resolution drops them.
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`,
   `frontend_asm_bound`). One section of a unit holds one kind of
   entity: code, modifiable data, or read-only data (`sectionUses`: of the
-  definitions only, since a declaration puts nothing in the section; a
+  definitions only, since a declaration puts nothing in the section, and
+  not a block-scope `static` of an inline-only body using the pack,
+  which GCC does not emit, `deadStatic`, `section_dead_static`,
+  `frontend_section_dead_static`; so its section names no bounds and
+  meets no `sectionSyms` check either; a
   `const volatile` object is modifiable data; `section_uses_defs`; an
   array is read-only data when `const` is on it or on any dimension of
   its element, as the frontend puts it on the innermost one, `roObj`,

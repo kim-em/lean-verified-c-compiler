@@ -693,10 +693,11 @@ where
     | .mk _ q _ => q.volatile
 
 /-- The sections of unit `P`'s definitions (a declaration puts nothing
-in a section), with what each holds: code (0), modifiable data (1) or
+in a section, nor does a block-scope `static` GCC does not emit,
+`deadStatic`), with what each holds: code (0), modifiable data (1) or
 read-only data (2). -/
 def sectionUses (P : Program) : List (String × Nat) :=
-  P.globals.toList.filterMap (fun g => if g.status = .declaration then none else
+  P.globals.toList.filterMap (fun g => if g.status = .declaration ∨ deadStatic P g = true then none else
     g.attrs.sectionName.map fun n => (n, if roObj g.type then 2 else 1)) ++
   P.functions.toList.filterMap (fun f => if f.definition = .none then none else
     f.attrs.sectionName.map fun n => (n, 0))
@@ -1494,8 +1495,10 @@ units declaring a function with the C name `main` `inline` or
 `_Noreturn` (C17 6.7.4p4), or giving the external symbol `main` another
 C name through an assembler name (`int entry(void) __asm__("main")`,
 even without a specifier: a model restriction, since the frontend may
-have merged a `_Noreturn` declaration into it). The semantics without
-attributes checks neither. -/
+have merged a `_Noreturn` declaration into it), nor for units none of
+which defines `main` with a body (`Linked.mainDefined`: a shared
+library's `main` would be the entry), though `closedInit` has such
+start states. The semantics without attributes checks none of these. -/
 theorem closedInitA_plain {L : Linked} (h : L.plain = true) (c : Linked × CState) :
     closedInitA LinkEnv.plain L c ↔
       L.noInlineMain = true ∧ L.mainDefined = true ∧ c.1 = L ∧ closedInit L c.2 := by

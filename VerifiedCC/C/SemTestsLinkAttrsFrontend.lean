@@ -31,6 +31,8 @@ the forms resolution relies on and its results on them:
   and not seen;
 * `frontend_overridden_init_erased`: an overridden designated
   initialiser keeps no reference (a limitation of `InlineRefsOK`).
+* `frontend_section_dead_static`: a dead static's section is not one of
+  the unit's (`sectionUses`).
 * `frontend_pack_static_dead`: a block-scope `static` of an uncalled
   inline-only body using the pack is not emitted (`deadStatic`).
 * `frontend_va_arg_pack_variadic`: `__builtin_va_arg_pack` is accepted
@@ -154,6 +156,19 @@ theorem frontend_va_arg_pack_variadic : True := by
       { return f(a, __builtin_va_arg_pack()); }") with
     | .ok _ => throwError "va_arg_pack accepted in a non-variadic function"
     | .error _ => pure ()
+  trivial
+
+/-- A dead `static const int k` in section `sec` of an uncalled inline-only
+body using the pack, beside a modifiable `int c` in `sec`: GCC 11 at
+`-O0` emits only `c` and links, so `sec` holds modifiable data only. -/
+theorem frontend_section_dead_static : True := by
+  run_tac do
+    let p ← parseOk ("int c __attribute__((section(\"sec\"))) = 1; int f(int, ...); " ++ kE ++
+      " inline __attribute__((gnu_inline)) int g(int a, ...)
+      { static const int k __attribute__((section(\"sec\"))) = 2; return f(a, __builtin_va_arg_pack_len()) + k; }
+      int main(void) { return c; }")
+    check "k dead" (p.globals.toList.any fun g => g.name == "k" && deadStatic p g)
+    check "sec: modifiable data only" (sectionUses p == [("sec", 1)])
   trivial
 
 /-- A block-scope `static int *const p = &missing;` of an uncalled
