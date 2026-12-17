@@ -532,6 +532,10 @@ def unwitnessed(ustats):
     return sorted(u for u, s in ustats.items() if s["programs"] and not s["only"])
 
 
+# The verdicts collect.py gives a compile (its compile result's "status").
+COMPILE_STATUSES = ("ok", "refused", "error", "link-failed")
+
+
 def off_target(results, per_prog, ubs):
     """The only-blocker demos (a row with `witness`, programs.toml) in
     RESULTS that do not show it (a row left out of the collection is not
@@ -552,13 +556,15 @@ def off_target(results, per_prog, ubs):
         if not isinstance(w, str) or w not in ubs or w == "unclassified":
             raise DataError(f"{p['name']}: witness {w!r} is not an unblocker id that can be witnessed")
         st, rs = program_status(p), set(per_prog.get(p["name"], {}))
-        # Checked here, before any page is written: the pages show the
-        # status as text. The raw one is checked too, as missing inputs
-        # take precedence over it in the verdict but not on the page.
-        r1 = p.get("results", {}).get("lean-cc", {}).get("-O1") or {}
-        for s_ in (st, r1.get("status", "error")):
-            if not isinstance(s_, str):
-                raise DataError(f"{p['name']}: lean-cc -O1 status {s_!r} is not a string")
+        # Checked here, before any page is written: a present lean-cc -O1
+        # record has one of the collector's verdicts (collect.py), even
+        # beside missing inputs, which take precedence over it in the
+        # verdict but not on the program page.
+        r1 = p.get("results", {}).get("lean-cc", {}).get("-O1")
+        if r1 is not None and (not isinstance(r1, dict) or r1.get("status") not in COMPILE_STATUSES):
+            raise DataError(f"{p['name']}: lean-cc -O1 status "
+                            f"{(r1.get('status') if isinstance(r1, dict) else r1)!r} is not one of "
+                            + ", ".join(COMPILE_STATUSES))
         if st == "ok" or (st == "refused" and rs == {w} and not truncated(p)):
             continue
         if st == "refused":

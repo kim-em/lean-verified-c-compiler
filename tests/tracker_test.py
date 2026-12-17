@@ -617,8 +617,10 @@ try:
                     n = n // 2 if n % 2 == 0 else 3 * n + 1
                     k += 1
                 return k
-            out, best, best_k = [], 1, 0
-            for n in range(1, 100000):
+            # Records among the starts above 1 (the header's rule): the
+            # first must beat start 1's own count.
+            out, best, best_k = [], 1, steps(1)
+            for n in range(2, 100000):
                 k = steps(n)
                 if k > best_k:
                     best, best_k = n, k
@@ -899,6 +901,7 @@ try:
         demo_("d-okcap", "strings", "slice.vla", status="ok", diagnostics_total=5),
         demo_("d-off", "strings", "slice.string", "slice.function"),
         demo_("d-cap", "vla", "slice.vla", diagnostics_total=2),
+        demo_("d-cap2", "strings", "slice.string", "slice.function", diagnostics_total=5),
         demo_("d-err", "strings", "slice.string", status="error"),
         demo_("d-wrong", "strings", "slice.vla"),
         demo_("d-nocode", "strings"),
@@ -915,6 +918,7 @@ try:
           "with what is observed (missing inputs told from an -O1 result not collected)",
           gen.off_target(dres_, dpp_, wubs_)
           == [("d-off", "strings", ["strings", "functions"]), ("d-cap", "vla", ["vla", "capped diagnostics"]),
+              ("d-cap2", "strings", ["strings", "functions", "capped diagnostics"]),
               ("d-err", "strings", ["error"]), ("d-wrong", "strings", ["vla"]),
               ("d-nocode", "strings", ["unclassified"]),
               ("d-link", "strings", ["link-failed"]), ("d-miss", "strings", ["inputs missing"]),
@@ -1048,7 +1052,11 @@ try:
     # looked at), and for a verdict that is not a string (null, a number).
     bad_rows_ = [demo_("d-typo", "float", status="ok"), demo_("d-null", "strings", status=None),
                  demo_("d-num", "strings", status=1),
-                 demo_("d-mlist", "strings", status=[], missing=["scripts/tracker/classics/d-mlist.c"])]
+                 demo_("d-mlist", "strings", status=[], missing=["scripts/tracker/classics/d-mlist.c"]),
+                 demo_("d-empty", "strings", status=""), demo_("d-other", "strings", status="crashed")]
+    nostat_ = demo_("d-nostat", "strings")
+    del nostat_["results"]["lean-cc"]["-O1"]["status"]
+    bad_rows_.append(nostat_)
     bad_rcs_ = []
     for br_ in bad_rows_:
         with open(dpath_, "w") as f:
@@ -1059,8 +1067,9 @@ try:
         except Exception as e_:
             bad_rcs_.append(type(e_).__name__)
     check("generate: a compiled demo with a witness that is not an unblocker, and a demo whose lean-cc -O1 "
-          "status is null, a number, or a list beside missing inputs, exit 1 and leave the earlier site exactly as it was",
-          bad_rcs_ == [1, 1, 1, 1] and site_files_(os.path.join(work, "site-d4")) == before_site_)
+          "status is null, a number, a list beside missing inputs, empty, not a collector verdict or absent "
+          "from its record, exit 1 and leave the earlier site exactly as it was",
+          bad_rcs_ == [1] * 7 and site_files_(os.path.join(work, "site-d4")) == before_site_)
     # Both causes at once: each has its own summary line.
     with open(dpath_, "w") as f:
         json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function")]), f)
@@ -3517,31 +3526,46 @@ check("tracker.yml: the witness check warns, and never fails the build (only ano
       == ['echo "::warning::some unblockers are the only blocker of no program, or some only-blocker demos '
           'are off target (flagged on the page)"']
       and 'elif [ "$rc" != 0 ]; then\n            exit "$rc"' in gen_step_)
-# The step itself, with the generator replaced by a stub that exits 0, 1
+# The step itself, with the generator replaced by a stub that checks the
+# step's --results and --out, creates the --out directory, and exits 0, 1
 # or 3: 3 (a flagged unblocker or an off-target demo) warns and still
-# copies results.json for publishing; 1 fails the step.
+# copies results.json for publishing; 1 fails the step. The same step with
+# its --out changed fails (the stub refuses it), so the check depends on
+# the step's real arguments.
 wf_run_ = re.search(r"(?ms)^        run: \|\n(.*)", gen_step_).group(1)
 wf_run_ = "\n".join(ln_[10:] for ln_ in wf_run_.splitlines())
-wf_stubbed_ = re.sub(r"python3 -I scripts/tracker/generate\.py [^|]*\|\| rc=\$\?", "(exit $STUB_RC) || rc=$?", wf_run_)
-wf_res_ = {}
-for rc_ in ("0", "1", "3"):
-    rt_ = tempfile.mkdtemp(prefix="vcc-tracker-wf-")
+WF_STUB_ = ('stubgen() { res= out=; while [ $# -gt 0 ]; do case $1 in --results) res=$2; shift;; '
+            '--out) out=$2; shift;; esac; shift; done; '
+            '[ "$res" = "$RUNNER_TEMP/tracker/results.json" ] && [ "$out" = "$RUNNER_TEMP/site" ] || return 2; '
+            'mkdir -p "$out"; return "$STUB_RC"; }\n')
+
+
+def wf_stub_(run):
+    return WF_STUB_ + run.replace("python3 -I scripts/tracker/generate.py ", "stubgen ", 1)
+
+
+def wf_step_(script, rc):
+    rt = tempfile.mkdtemp(prefix="vcc-tracker-wf-")
     try:
-        os.makedirs(os.path.join(rt_, "tracker"))
-        os.makedirs(os.path.join(rt_, "site"))
-        with open(os.path.join(rt_, "tracker", "results.json"), "w") as f:
+        os.makedirs(os.path.join(rt, "tracker"))
+        with open(os.path.join(rt, "tracker", "results.json"), "w") as f:
             f.write("{}")
         # -e, as GitHub Actions runs a Linux step (bash -e {0}).
-        r_ = subprocess.run(["bash", "-e", "-c", wf_stubbed_], capture_output=True, text=True,
-                            env=dict(os.environ, RUNNER_TEMP=rt_, STUB_RC=rc_))
-        wf_res_[rc_] = (r_.returncode, "::warning::" in r_.stdout,
-                        os.path.isfile(os.path.join(rt_, "site", "results.json")))
+        r = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True,
+                           env=dict(os.environ, RUNNER_TEMP=rt, STUB_RC=rc), timeout=60)
+        return (r.returncode, "::warning::" in r.stdout, os.path.isfile(os.path.join(rt, "site", "results.json")))
     finally:
-        shutil.rmtree(rt_, ignore_errors=True)
-check("tracker.yml: the generation step, run with a stub generator: 0 and 3 publish results.json "
-      "(3 with a warning), 1 fails",
-      wf_stubbed_ != wf_run_
-      and wf_res_ == {"0": (0, False, True), "1": (1, False, False), "3": (0, True, True)})
+        shutil.rmtree(rt, ignore_errors=True)
+
+
+wf_stubbed_ = wf_stub_(wf_run_)
+wf_res_ = {rc_: wf_step_(wf_stubbed_, rc_) for rc_ in ("0", "1", "3")}
+wf_wrong_ = wf_run_.replace('--out "$RUNNER_TEMP/site"', '--out "$RUNNER_TEMP/wrong"')
+check("tracker.yml: the generation step, run with a stub generator checking its arguments: 0 and 3 publish "
+      "results.json (3 with a warning), 1 fails, and a wrong --out fails",
+      "stubgen " in wf_stubbed_ and "generate.py" not in wf_stubbed_ and wf_wrong_ != wf_run_
+      and wf_res_ == {"0": (0, False, True), "1": (1, False, False), "3": (0, True, True)}
+      and wf_step_(wf_stub_(wf_wrong_), "0")[0] != 0)
 check("tracker.yml: only the generated site and results.json are published (no package binary or object)",
       re.findall(r"\bcp\b[^\n]*", gen_step_) == ['cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"']
       and re.search(r"(?m)^          path: \$\{\{ runner\.temp \}\}/site$", wf))
