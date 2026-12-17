@@ -4512,3 +4512,187 @@ were not run against the mutants.
 | `ef-ub-kinds` | C/Expr | RedUB.enumFlt: any conversion kind | C/SemTestsEnumFloat `enumFlt_ub_kinds` | not measured |
 | `ef-red-unit0` | C/Expr | Red.convEnumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum` | not measured |
 | `ef-ub-unit0` | C/Expr | RedUB.enumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum_ub` | not measured |
+
+## Enumerated types at the boundary
+
+One mutation per new rule of docs/C-SEMANTICS.md, *Enumerated types at
+the boundary* (`OfAbi.enum`, `ToAbi.enum`, `ToAbiRet.missingEnum`, and
+the `EnumParams` guards of `Step.callUB` and `Step.callInUB`), each
+killed by a definitions-only test of `VerifiedCC/C/SemTestsEnumAbi.lean`.
+The relations' new enum-table argument re-anchored 33 earlier mutations
+(the hunks name `OfAbi T cs es m`, `L.enums a.unit` and the extended
+guards); their changes are as before. Run once each (`-j 8`): the 33
+re-anchored ones and the five new ones killed in their named tests
+(`ea-callub-enumparam` and `ea-callinub-enumparam` were first rejected
+elsewhere, by `SemTestsFloat`'s uses of the two guards, which the test
+file then imported; it now imports `SemTests` only, and both are
+killed).
+After Codex round 1 on PR #205, `IntEnumParam` became a conjunct of the
+whole `CallUBGuard` (every call into such a definition, ready or not):
+`ea-callub-enumparam`, `m4sv-intvolagg-ub` and `m4sv-callready` were
+re-anchored and run again, all killed.
+After round 2, `BadArg` keeps the undefined arguments (the missing value
+of a call, an indeterminate value, a dangling pointer) undefined into such a
+definition: `ea-callub-enumparam` and `m4sv-callready` re-anchored, and
+the new `ea-callub-enumparam-badarg` and `ea-callin-violation-enums` (a
+callback's arguments checked with the callee's enum table), run once
+with `LAKE_ARTIFACT_CACHE=false -j 4`: all four killed.
+After round 3, the exemption is limited to calls that could be valid
+with an enumerated type and its compatible integer type counted
+compatible (`IntEnumCall`, `EnumFunCompat`, `EnumCompatTy`), which
+replaces `IntEnumParam` and `BadArg`: `ea-callub-enumparam`,
+`m4sv-callready` and `m4sv-callready-void` re-anchored,
+`ea-callub-enumparam-badarg` replaced by `ea-intenumcall-pass`, the new
+`ea-intenumcall-compat`, `ea-enumcompatty` and
+`ea-enumfuncompat-params`, and `ea-callin-violation-enums` (its test now
+names a real callback), run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
+all eight killed.
+After merging main (#203's home unit, `∃ sym h t knr` in `CallReady`),
+`m4sv-callready-void` re-anchored and run once: killed.
+After round 4, `EnumCompatTy` erases enumerated types at any depth
+(`eraseEnums`) and `IntEnumCall` asks `CallReady`'s compatibility and
+`ArgsOK` up to it (`EnumFunCompat` dropped, with
+`ea-enumfuncompat-params`): `ea-intenumcall-compat`, `ea-enumcompatty`
+and `ea-intenumcall-pass` changed or moved, and the new
+`ea-intenumcall-args`, `ea-erase-pointer` and `ea-erase-function`, run
+once with `LAKE_ARTIFACT_CACHE=false -j 4`: all six killed.
+After round 6, `EnumCompatTy` compares position by position
+(`alignEnums`: an enumerated type facing another is kept, one facing
+anything else erased), so each position may match either way and two
+distinct enumerated types do not: `ea-erase-pointer` and
+`ea-erase-function` retired (`eraseEnums` now serves only the aligned
+positions and the parameters facing no prototype), the new
+`ea-align-kept`, `ea-align-pointer`, `ea-align-function`,
+`ea-align-noproto` and `ea-intenumcall-passable` (its test
+`int_enum_param_unpassable_ub` new), and `ea-enumcompatty` and
+`ea-intenumcall-pass` (their tests changed), run once with
+`LAKE_ARTIFACT_CACHE=false -j 4`: all seven killed.
+After round 7, `eraseEnums` keeps an incomplete enumerated type (its
+compatible type is a placeholder): `ea-enumcompatty` re-anchored and the
+new `ea-erase-incomplete`, run once with `LAKE_ARTIFACT_CACHE=false
+-j 4`: both killed.
+After round 8, `OfAbi.enum`, `ToAbi.enum` and `ToAbiRet.missingEnum`
+ask a complete entry: `ea-ofabi-compatible`, `ea-toabi-compatible` and
+`ea-missingenum-width` re-anchored, the replacements of
+`m4v-ptr-expose-init`, `m4v-ptr-expose-load` and `m4v-ptr-expose-store`
+given the enum-table argument they lacked (`ToAbi L.target #[] #[]`),
+and the new `ea-ofabi-complete`, `ea-toabi-complete`,
+`ea-missingenum-complete` and `ea-retoutub-enums`, run once with
+`LAKE_ARTIFACT_CACHE=false -j 4`: all ten killed.
+After round 9 (and merging main's thread-local storage, #156, whose
+`SemTestsTls` return proofs took the enum table), the new
+`ea-noreturn-enums` (`Step.extRetNoreturnUB` reading with unit 0's table),
+run once with `LAKE_ARTIFACT_CACHE=false -j 4`: killed.
+After merging main's atomics (#165, `.nonAtomic` at the ABI sites), the
+anchors that now carry both changes (the six `atom-*-nonatomic` ones,
+`ea-retoutub-enums`, `ea-noreturn-enums`, `c-contract-extret`,
+`extret-decode-before-ops`, `m4v-ptr-expose-init`, `flt-callin-bad`,
+`cc-extret-bycall`, `cc-extret-plugret`, `sg-noreturn-ext-abi` and the
+five `m4sv-*-unit` ones), run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
+all twenty killed.
+After round 11, `EnumParams` asks the non-atomic type of a parameter
+(`_Atomic enum E`) and `IntEnumCall` compares the arguments with the
+parameters' non-atomic types, as `CallReady` does: `ea-intenumcall-args`
+re-anchored and the new `ea-enumparams-atomic` and
+`ea-intenumcall-atomic`, run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
+all three killed.
+After round 12, `IntEnumCall` does not check the arguments of an
+unprototyped call into an old-style definition with an atomic parameter
+(its incoming type unpromoted): `ea-intenumcall-args` and
+`ea-intenumcall-atomic` re-anchored, the new `ea-intenumcall-knr-atomic`,
+and `ea-align-array` and `ea-align-atomic` for `alignEnums`' array and
+atomic cases (untested before; `enum_compat_array_atomic`), run once
+with `LAKE_ARTIFACT_CACHE=false -j 4`: all five killed.
+After round 13 (and merging main's enumerated-floating conversions,
+#219), the exemption is per argument: an argument for an atomic
+parameter of an old-style definition, in a call without a prototype, is
+not compared, and the number of arguments and the others still are:
+`ea-intenumcall-args`, `ea-intenumcall-atomic` and
+`ea-intenumcall-knr-atomic` re-anchored, and the new
+`ea-intenumcall-argtype` (arguments of any type accepted;
+`cb_noproto_double_ub`), run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
+all four killed.
+After round 14, two mutations for tests of rules already there:
+`ea-intenumcall-knr-all` (no argument of an old-style definition's
+unprototyped call compared; `cbkm_knr_mixed_ub`) and
+`ea-intenumcall-argexc` (the 6.5.2.2p6 exceptions refused;
+`cbk_noproto_signed`), run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
+both killed.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ea-ofabi-compatible` | C/Value | OfAbi.enum: read as an `int`, whatever the compatible type | C/SemTestsEnumAbi `ofAbi_enum_compatible` | not measured |
+| `ea-toabi-compatible` | C/Value | ToAbi.enum: passed as an `int`, whatever the compatible type | C/SemTestsEnumAbi `toAbi_enum_compatible` | not measured |
+| `ea-missingenum-width` | C/Step | ToAbiRet.missingEnum: any width | C/SemTestsEnumAbi `toAbiRet_missing_enum` | not measured |
+| `ea-ofabi-complete` | C/Value | OfAbi.enum: an incomplete entry read as its placeholder type | C/SemTestsEnumAbi `ofAbi_enum_width` | not measured |
+| `ea-toabi-complete` | C/Value | ToAbi.enum: an incomplete entry passed as its placeholder type | C/SemTestsEnumAbi `toAbi_enum_compatible` | not measured |
+| `ea-missingenum-complete` | C/Step | ToAbiRet.missingEnum: an incomplete entry has a missing value | C/SemTestsEnumAbi `toAbiRet_missing_enum` | not measured |
+| `ea-retoutub-enums` | C/Step | Step.retOutUB: checked with unit 0's enum table | C/SemTestsEnumAbi `retOut_enum_own_table` | not measured |
+| `ea-noreturn-enums` | C/Step | Step.extRetNoreturnUB: read with unit 0's enum table | C/SemTestsEnumAbi `extRet_noreturn_enum` | not measured |
+| `ea-callub-enumparam` | C/Step | Step.callUB: a call into a definition with an enumerated parameter is undefined | C/SemTestsEnumAbi `int_enum_param_not_ub` | not measured |
+| `ea-intenumcall-compat` | C/Step | IntEnumCall: a call through an incompatible type into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_incompat_ub` | not measured |
+| `ea-intenumcall-args` | C/Step | IntEnumCall: a call with too few arguments into such a definition is stuck | C/SemTestsEnumAbi `int_enum_arity_ub` | not measured |
+| `ea-intenumcall-pass` | C/Step | IntEnumCall: a call passing the missing value into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_param_missing_ub` | not measured |
+| `ea-enumcompatty` | C/Step | eraseEnums: an enumerated type erases to `int`, whatever its compatible type | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
+| `ea-erase-incomplete` | C/Step | eraseEnums: an incomplete enumerated type erased to its placeholder | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
+| `ea-align-kept` | C/Step | alignEnums: an enumerated type facing another erased too | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
+| `ea-align-pointer` | C/Step | alignEnums: a pointer's pointed-to type not aligned | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
+| `ea-align-function` | C/Step | alignEnums: a function type not aligned | C/SemTestsEnumAbi `enum_fun_compat` | not measured |
+| `ea-align-noproto` | C/Step | alignEnumsL: a parameter facing no prototype not erased | C/SemTestsEnumAbi `enum_fun_compat` | not measured |
+| `ea-intenumcall-passable` | C/Step | IntEnumCall: an indeterminate or dangling argument into such a definition is stuck | C/SemTestsEnumAbi `int_enum_param_unpassable_ub` | not measured |
+| `ea-callin-violation-enums` | C/Step | EnvViolation.callIn: a callback's arguments checked with unit 0's enum table | C/SemTestsEnumAbi `callIn_enum_unit_table` | not measured |
+| `ea-callinub-enumparam` | C/Step | Step.callInUB: a callback with an enumerated parameter is undefined | C/SemTestsEnumAbi `callIn_enum_param_no_ub` | not measured |
+| `ea-enumparams-atomic` | C/Step | EnumParams: an `_Atomic enum` parameter not counted | C/SemTestsEnumAbi `cba_atomic_not_ub` | not measured |
+| `ea-intenumcall-atomic` | C/Step | IntEnumCall: arguments compared with the atomic parameter types | C/SemTestsEnumAbi `cba_atomic_not_ub` | not measured |
+| `ea-intenumcall-knr-atomic` | C/Step | IntEnumCall: an old-style atomic parameter checked against its unpromoted type | C/SemTestsEnumAbi `cbka_knr_atomic_not_ub` | not measured |
+| `ea-intenumcall-knr-all` | C/Step | IntEnumCall: no argument of an old-style unprototyped call compared | C/SemTestsEnumAbi `cbkm_knr_mixed_ub` | not measured |
+| `ea-intenumcall-argexc` | C/Step | IntEnumCall: the 6.5.2.2p6 exceptions refused | C/SemTestsEnumAbi `cbk_noproto_signed` | not measured |
+| `ea-intenumcall-argtype` | C/Step | IntEnumCall: arguments of any type accepted, only their number checked | C/SemTestsEnumAbi `cb_noproto_double_ub` | not measured |
+| `ea-align-array` | C/Step | alignEnums: an array's element type not aligned | C/SemTestsEnumAbi `enum_compat_array_atomic` | not measured |
+| `ea-align-atomic` | C/Step | alignEnums: an atomic type's base not aligned | C/SemTestsEnumAbi `enum_compat_array_atomic` | not measured |
+
+## Decision 53, item 3: the model is the program's
+
+`Object.Models` (`Target/X64/Obj.lean`) states that an object's model
+(`sections`, `defs`) is its asm program's. One mutation per clause, each
+run once (`scripts/mutation_check.py`, `LAKE_ARTIFACT_CACHE=false`) and
+killed by the named test of `VerifiedCC/Target/ObjModelsTests.lean`.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `m53-dirsize-instr` | Target/X64/Obj | dirSize?: every instruction has size 0, not its encoding's | Target/ObjModelsTests `instr_size` | not measured |
+| `m53-itemdir-align` | Target/X64/Obj | itemDir: alignment padding is empty | Target/ObjModelsTests `align_pad` | not measured |
+| `m53-itemdir-other` | Target/X64/Obj | itemDir: an item with no model directive (a comment, `.loc`, `.cfi`) is an empty one | Target/ObjModelsTests `comment_none` | not measured |
+| `m53-alignof` | Target/X64/Obj | alignOf: alignment items are ignored, so every section has alignment 1 | Target/ObjModelsTests `alignOf_max` | not measured |
+| `m53-sec-kind` | Target/X64/Obj | ObjSection.Models: the kind is not the program section's | Target/ObjModelsTests `kind_rejected` | not measured |
+| `m53-sec-start` | Target/X64/Obj | ObjSection.Models: the section need not open with its start label | Target/ObjModelsTests `start_rejected` | not measured |
+| `m53-sec-dirs` | Target/X64/Obj | ObjSection.Models: the directives are not the items' | Target/ObjModelsTests `dirs_rejected` | not measured |
+| `m53-sec-align` | Target/X64/Obj | ObjSection.Models: the alignment is not the items' | Target/ObjModelsTests `align_rejected` | not measured |
+| `m53-sym-name` | Target/X64/Obj | SymDef.Models: the symbol's name is not the definition's | Target/ObjModelsTests `name_rejected` | not measured |
+| `m53-sym-binding` | Target/X64/Obj | SymDef.Models: the symbol's binding is not the definition's | Target/ObjModelsTests `binding_rejected` | not measured |
+| `m53-sym-type` | Target/X64/Obj | SymDef.Models: the symbol's type is not the definition's | Target/ObjModelsTests `type_rejected` | not measured |
+| `m53-sym-bytes` | Target/X64/Obj | SymDef.Models: a symbol's byte size is not the definition's | Target/ObjModelsTests `bytes_rejected` | not measured |
+| `m53-sym-until` | Target/X64/Obj | SymDef.Models: a size up to an end label needs no end label | Target/ObjModelsTests `until_rejected` | not measured |
+| `m53-sym-until-size` | Target/X64/Obj | SymDef.Models: a size up to an end label is not the size between the labels | Target/ObjModelsTests `until_size_rejected` | not measured |
+| `m53-obj-length` | Target/X64/Obj | Object.Models: the model may have fewer sections than the program | Target/ObjModelsTests `length_rejected` | not measured |
+| `m53-obj-secs` | Target/X64/Obj | Object.Models: the sections are not the program's | Target/ObjModelsTests `secs_rejected` | not measured |
+| `m53-obj-syms` | Target/X64/Obj | Object.Models: a definition need not be a symbol of the program | Target/ObjModelsTests `syms_rejected` | not measured |
+| `m53-obj-globals` | Target/X64/Obj | Object.Models: a defined global symbol of the program need not be a definition | Target/ObjModelsTests `globals_rejected` | not measured |
+| `m53-obj-names` | Target/X64/Obj | Object.Models: two program sections may have one name | Target/ObjModelsTests `names_rejected` | not measured |
+| `m53-obj-defnames` | Target/X64/Obj | Object.Models: two definitions may have one name | Target/ObjModelsTests `defNames_rejected` | not measured |
+| `m53-obj-nocommon` | Target/X64/Obj | Object.Models: the program may have common symbols | Target/ObjModelsTests `noCommon_rejected` | not measured |
+| `m53-layout-jmp` | Target/X64/Obj | layoutBranch: a jmp to a label is not refused, so it gets its near size | Target/ObjModelsTests `jmp_refused` | not measured |
+| `m53-layout-jcc` | Target/X64/Obj | layoutBranch: a jcc is not refused, so it gets its near size | Target/ObjModelsTests `jcc_refused` | not measured |
+| `m53-layout-jrcxz` | Target/X64/Obj | layoutBranch: a jrcxz is not refused, whatever its reach | Target/ObjModelsTests `jrcxz_refused` | not measured |
+| `m53-wordok-pcrel` | Target/X64/Obj | wordOk: a word relative to its own address is kept | Target/ObjModelsTests `word_pcrel_refused` | not measured |
+| `m53-obj-anchors-local` | Target/X64/Obj | Object.Models: a weak symbol may anchor a section | Target/ObjModelsTests `anchors_weak_rejected` | not measured |
+| `m53-wordok` | Target/X64/Obj | wordOk: every word is kept, a difference of labels the assembler folds included | Target/ObjModelsTests `word_diff_refused` | not measured |
+| `m53-itemsmodel-pos` | Target/X64/Obj | itemsModel: the offset does not advance over the items | Target/ObjModelsTests `align_after_items` | not measured |
+| `m53-obj-anchors` | Target/X64/Obj | Object.Models: a section's start label need not be a symbol | Target/ObjModelsTests `anchors_rejected` | not measured |
+| `m53-sym-until-self` | Target/X64/Obj | SymDef.Models: a size up to the symbol's own label needs the label twice | Target/ObjModelsTests `until_self_models` | not measured |
+| `m53-sym-until-self-size` | Target/X64/Obj | SymDef.Models: a size up to the symbol's own label may be any size | Target/ObjModelsTests `until_self_size_rejected` | not measured |
+| `m53-addr64` | Target/X64/Obj | dirSize?: an instruction at the 32-bit address size is kept | Target/ObjModelsTests `addr32_refused` | not measured |
+| `m53-word-zero` | Target/X64/Obj | dirSize?: a word of no bytes is kept | Target/ObjModelsTests `word_zero_refused` | not measured |
+| `m53-obj-secs-order` | Target/X64/Obj | Object.Models: the model sections are matched to the program sections in reverse order | Target/ObjModelsTests `swapped_sections_rejected` | not measured |
+| `m53-zero-data` | Target/X64/Obj | itemDir: zero fill is zero bytes of data, not blank | Target/ObjModelsTests `fill_is_blank` | not measured |
+| `m53-sym-until-count` | Target/X64/Obj | SymDef.Models: a size up to an end label counts the directives between the labels | Target/ObjModelsTests `until_span_models` | not measured |

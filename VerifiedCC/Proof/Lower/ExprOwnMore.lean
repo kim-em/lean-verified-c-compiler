@@ -10,16 +10,19 @@ import VerifiedCC.Proof.Lower.ExprIte
 
 `HeadOK` (`ExprOwn.lean`) for the heads not done there:
 
-* `!e` (`Own.logNot`, `Own.logNotReady`): the truth value's `CondR` code
-  (a pointer's `ptrTruth` takes the node to its ready state), then the
-  `set` of `lnot`, which is C's `Red.logNot`;
+* `!e` (`Own.logNot`, `Own.logNotReady`): the truth value's `CondRAt` code
+  (a pointer's `ptrTruth` takes the node to its ready state; a floating
+  value's `ftruth` has none), then the `set` of `lnot`, which is C's
+  `Red.logNot`; and `(_Bool)e` the same way;
 * the lowered `ptrAdd` of pointer arithmetic with its signed offset ready
   (`Own.ptrAddLast`), C's `Red.ptrAdd`;
 * the truth value of the second operand of `&&` and `||`
-  (`Own.logRight`), C's `Red.logR`;
+  (`Own.logRight`; a floating one's `ftruth`), C's `Red.logR`;
 * the copy of the chosen operand's value of a `?:` (`Own.condValRight`),
   C's `Red.valR`.
 
+`!e`, `(_Bool)e` and the second operand of `&&` and `||` hold at either
+flag (`HeadOKAt`); the `ptrAdd` and the `?:` copy are still at `false`.
 Then `OwnAt.toMR` (a head matches its own code, at either flag) and `own_headOK`: every
 head other than a combined redex (`CombinedHead`, whose load leads to
 the mid-stage `MidM`) has `HeadOK`.
@@ -53,15 +56,15 @@ theorem logNot_wrongs {e ty} {w : C.Val} {fp} (ht : C.truth m w = none) :
   | logNot h => rw [ht] at h; cases h
 
 /-- **`!e` at its `set`**, the truth value ready. -/
-theorem head_logNotReady {e ty w fp n cv n₂} (hr : Ready G ρ m w cv) (hn : n ≤ n₂) :
-    HeadOK L a X G ρ m (.op (.logNot e) ty [.val w fp]) n (.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))) []
+theorem head_logNotReady {fl : Bool} {e ty w fp n cv n₂} (hr : Ready G ρ m w cv) (hn : n ≤ n₂) :
+    HeadOKAt L a X G ρ m fl (.op (.logNot e) ty [.val w fp]) n (.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))) []
       (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
   obtain ⟨z, b, hz, htz, hw⟩ := hr
   have hb : b = (z != 0) := by rw [truth_int] at htz; cases htz; rfl
   subst hb
   have hev : (Expr.lnot cv.2.2).eval G ρ = some (.int (if z = 0 then 1 else 0)) := by
     simp [Expr.eval, hz, IR.asInt]
-  refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega)
+  refine HeadOKAt.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega)
     (fun h => (h ⟨_, _, .set hev⟩).elim)
   cases hi with
   | set he =>
@@ -75,15 +78,15 @@ theorem head_logNotReady {e ty w fp n cv n₂} (hr : Ready G ρ m w cv) (hn : n 
 
 /-- `head_of_readyD` (`ExprIte.lean`) for a node whose value-operand
 form goes wrong at a value with no truth value (`hwr`). -/
-theorem head_of_ready' {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest : List St}
+theorem head_of_ready' {fl : Bool} {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest : List St}
     (hwr : ∀ w fp, C.truth m w = none → Wrongs L a (.op nd ty [.val w fp]) m)
-    (hmr : MR X G ρ m ka n [] (some va) n₁) (hcr : CondR va n₁ cc cv n₂) (hcu : CU L a G ρ ka m (some va))
+    (hmr : MRAt X G ρ m fl ka n [] (some va) n₁) (hcr : CondRAt fl va n₁ cc cv n₂) (hcu : CU L a G ρ ka m (some va))
     (hc : s :: rest = cc ++ [ite])
     (hready : ∀ w fp, Ready G ρ m w cv → n ≤ n₂ →
-      (∀ ρ' m' s', CodeStep G ρ m ite ρ' m' s' → Adv X L a G ρ' (.op nd ty [.val w fp]) m m' n (flatS s' ++ []) rr n') ∧
+      (∀ ρ' m' s', CodeStep G ρ m ite ρ' m' s' → AdvAt X L a G fl ρ' (.op nd ty [.val w fp]) m m' n (flatS s' ++ []) rr n') ∧
         (CodeStuck G ρ m ite → Wrongs L a (.op nd ty [.val w fp]) m))
-    (hmrR : ∀ ρ₁ w fp, Ready G ρ₁ m w cv → n ≤ n₂ → MR X G ρ₁ m (.op nd ty [.val w fp]) n [ite] rr n') :
-    HeadOK L a X G ρ m (.op nd ty [ka]) n s rest rr n' := by
+    (hmrR : ∀ ρ₁ w fp, Ready G ρ₁ m w cv → n ≤ n₂ → MRAt X G ρ₁ m fl (.op nd ty [.val w fp]) n [ite] rr n') :
+    HeadOKAt L a X G ρ m fl (.op nd ty [ka]) n s rest rr n' := by
   have hb₁ := (MRAt.bounds hmr).1
   rcases hcu with ⟨w, fp, hs, hv⟩ | hw
   rotate_left
@@ -99,7 +102,17 @@ theorem head_of_ready' {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest 
     | some b =>
       obtain ⟨z, rfl⟩ := int_of_truthD hv.2 ht
       obtain ⟨h₁, h₂⟩ := hready _ fp ⟨z, b, hv.1, ht, ht⟩ hb₁
-      exact ⟨fun ρ' m' s' h => Adv.ctx1 hs (h₁ ρ' m' s' h), fun h => (h₂ h).pre (hs.ctx (isCtx_one nd ty))⟩
+      exact ⟨fun ρ' m' s' h => AdvAt.ctx1 hs (h₁ ρ' m' s' h), fun h => (h₂ h).pre (hs.ctx (isCtx_one nd ty))⟩
+  | @flt f x _ =>
+    simp only [List.nil_append, List.cons.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    cases ht : C.truth m w with
+    | none =>
+      exact ⟨fun _ _ _ _ => .inl ((hwr w fp ht).pre (hs.ctx (isCtx_one nd ty))),
+        fun _ => (hwr w fp ht).pre (hs.ctx (isCtx_one nd ty))⟩
+    | some b =>
+      obtain ⟨h₁, h₂⟩ := hready _ fp (ready_ftruth hv ht) hb₁
+      exact ⟨fun ρ' m' s' h => AdvAt.ctx1 hs (h₁ ρ' m' s' h), fun h => (h₂ h).pre (hs.ctx (isCtx_one nd ty))⟩
   | @ptr _ p =>
     simp only [List.singleton_append, List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
@@ -117,11 +130,11 @@ theorem head_of_ready' {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest 
       | some b => exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ hno
 
 /-- **`!e` at its operand's truth value.** -/
-theorem head_logNot (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
-    (hg : GR L a (.op (.logNot e) ty [k])) (ht : TR Y (.op (.logNot e) ty [k]))
-    (hmr : MR X G ρ m k n [] (some v) n₁) (hcr : CondR v n₁ cc cv n₂)
+theorem head_logNot {fl : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
+    (hg : GR L a (.op (.logNot e) ty [k])) (ht : TRAt Y fl (.op (.logNot e) ty [k]))
+    (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))]) :
-    HeadOK L a X G ρ m (.op (.logNot e) ty [k]) n s rest (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
+    HeadOKAt L a X G ρ m fl (.op (.logNot e) ty [k]) n s rest (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
   obtain ⟨-, hg', ht'⟩ := kid1 hg ht
   exact head_of_ready' (fun _ _ h => logNot_wrongs h) hmr hcr (MRAt.catchUp hA hmr rfl hg' ht') hc
     (fun w fp hr hn => head_logNotReady hr hn) (fun _ w fp hr hn => .logNotReady hr hn)
@@ -146,8 +159,8 @@ theorem toBool_wrongs {cf fe : Bool} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice
 /-- **A conversion to `_Bool` at its `set`**, the truth value ready:
 the lowered `(v != 0)`, narrowed to the byte, is C's 0 or 1 (C17
 6.3.1.2). -/
-theorem head_toBoolReady {cf fe : Bool} {e ty w fp n cv n₂} (hr : Ready G ρ m w cv) (hn : n ≤ n₂) :
-    HeadOK L a X G ρ m (.op (.conv .toBool e cf fe) ty [.val w fp]) n (.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))) []
+theorem head_toBoolReady {fl cf fe : Bool} {e ty w fp n cv n₂} (hr : Ready G ρ m w cv) (hn : n ≤ n₂) :
+    HeadOKAt L a X G ρ m fl (.op (.conv .toBool e cf fe) ty [.val w fp]) n (.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))) []
       (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
   obtain ⟨z, b, hz, htz, hw⟩ := hr
   have hb : b = (z != 0) := by rw [truth_int] at htz; cases htz; rfl
@@ -157,7 +170,7 @@ theorem head_toBoolReady {cf fe : Bool} {e ty w fp n cv n₂} (hr : Ready G ρ m
     have h0 := eval_constOf_zero (G := G) (ρ := ρ) cv.1 cv.2.1
     simp only [Expr.eval, hz, h0, IR.asInt]
     by_cases h : z = 0 <;> simp [h, C.cmpNum, convTo, Cmp.op, C.wrapU, Bits.n]
-  refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega)
+  refine HeadOKAt.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega)
     (fun h => (h ⟨_, _, .set hev⟩).elim)
   cases hi with
   | set he =>
@@ -166,11 +179,11 @@ theorem head_toBoolReady {cf fe : Bool} {e ty w fp n cv n₂} (hr : Ready G ρ m
     exact valR_set (TyOK.int (by by_cases h0 : z = 0 <;> simp [h0, Sty.IntFits, Bits.n]))
 
 /-- **A conversion to `_Bool` at its operand's truth value.** -/
-theorem head_toBool {cf fe : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
-    (hg : GR L a (.op (.conv .toBool e cf fe) ty [k])) (ht : TR Y (.op (.conv .toBool e cf fe) ty [k]))
-    (hmr : MR X G ρ m k n [] (some v) n₁) (hcr : CondR v n₁ cc cv n₂)
+theorem head_toBool {fl cf fe : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
+    (hg : GR L a (.op (.conv .toBool e cf fe) ty [k])) (ht : TRAt Y fl (.op (.conv .toBool e cf fe) ty [k]))
+    (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]) :
-    HeadOK L a X G ρ m (.op (.conv .toBool e cf fe) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
+    HeadOKAt L a X G ρ m fl (.op (.conv .toBool e cf fe) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
   obtain ⟨-, hg', ht'⟩ := kid1 hg ht
   have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
   exact head_of_ready' (fun _ _ h => toBool_wrongs hn h) hmr hcr (MRAt.catchUp hA hmr rfl hg' ht') hc
@@ -209,7 +222,7 @@ theorem head_condValRight {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄} (hg : GR
       (some ⟨t, .temp ⟨n₂⟩⟩) n₄ := by
   have hcu := MRAt.catchUp (m := m) hA hmr rfl (gr_seqd hg) (tr_seqd ht)
   have hb := (MRAt.bounds hmr).1
-  refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (fun h => ?_)
+  refine HeadOKAt.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (fun h => ?_)
   · cases hi with
     | set he =>
       refine CUm.seqd hcu fun v fp' hv => ?_
@@ -223,15 +236,16 @@ theorem head_condValRight {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄} (hg : GR
 
 /-- **The truth value of the second operand of `&&` or `||`**: C's
 `Red.logR`. -/
-theorem head_logRight {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty fp kb)) (ht : TR Y (.seqd nd ty fp kb))
+theorem head_logRight {fl : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty fp kb))
+    (ht : TRAt Y fl (.seqd nd ty fp kb))
     (hnd : (∃ x y, nd = .logAnd x y) ∨ ∃ x y, nd = .logOr x y) (hn : n ≤ n₂)
-    (hmr : MR X G ρ m kb (n₂ + 1) [] (some vb) n₃) (hsb : TruthR ⟨n₂⟩ vb sb) :
-    HeadOK L a X G ρ m (.seqd nd ty fp kb) n sb [] (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
+    (hmr : MRAt X G ρ m fl kb (n₂ + 1) [] (some vb) n₃) (hsb : TruthRAt ⟨n₂⟩ fl vb sb) :
+    HeadOKAt L a X G ρ m fl (.seqd nd ty fp kb) n sb [] (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
   have hcu := MRAt.catchUp (m := m) hA hmr rfl (gr_seqd hg) (tr_seqd ht)
   have hb := (MRAt.bounds hmr).1
   cases hsb with
   | @int _ w s e =>
-    refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (fun h => ?_)
+    refine HeadOKAt.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (fun h => ?_)
     · cases hi with
       | set he =>
         refine CUm.seqd hcu fun v fp' hv => ?_
@@ -253,7 +267,7 @@ theorem head_logRight {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty 
         · exact (hv.2.notPtr _ rfl).elim
       · exact hw.ctx (IsCtx.seqd _ _ _)
   | @ptr _ p =>
-    refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (fun h => ?_)
+    refine HeadOKAt.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (fun h => ?_)
     · cases hi with
       | @ptrTruth _ _ _ v b he htr =>
         refine CUm.seqd hcu fun v' fp' hv => ?_
@@ -265,6 +279,19 @@ theorem head_logRight {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty 
         cases htv : C.truth m v with
         | none => rfl
         | some b => exact (h ⟨_, _, .ptrTruth hv.1 htv⟩).elim
+      · exact hw.ctx (IsCtx.seqd _ _ _)
+  | @flt f e =>
+    refine HeadOKAt.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (fun h => ?_)
+    · cases hi with
+      | set he =>
+        refine CUm.seqd hcu fun v fp' hv => ?_
+        obtain ⟨b, htv, rfl⟩ := ftruth_eval (m := m) hv.1 he
+        exact CUm.red (.logR hnd htv) (valR_set (tyOK_bool b))
+    · rcases hcu with ⟨v, fp', hs, hv⟩ | hw
+      · refine Wrongs.pre (hs.ctx (IsCtx.seqd _ _ _)) (logR_wrongs hnd ?_)
+        cases htv : C.truth m v with
+        | none => rfl
+        | some b => exact (h ⟨_, _, .set (eval_ftruth hv htv)⟩).elim
       · exact hw.ctx (IsCtx.seqd _ _ _)
 
 end
@@ -279,7 +306,7 @@ theorem head_ptrAddLast {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} (hv : v
     (hxr : ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr))) :
     HeadOK L a X G ρ m (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
       (.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz none)) [] (some ⟨.ptr, .temp ⟨x⟩⟩) n₃ := by
-  refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (.some hxr) (by omega) (fun h => ?_)
+  refine HeadOKAt.instr rfl (fun ρ' m' hi => ?_) (.some hxr) (by omega) (fun h => ?_)
   · cases hi with
     | @ptrAdd _ _ _ _ q₁ k q' _ _ hp hk _ hpa =>
       rw [hv] at hp; cases hp
@@ -364,7 +391,7 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
     · simpa using MRAt.callVoid hcal hargs (.inl rfl) hsig hret hvo
     · simpa using MRAt.callVal hcal hargs (.inl rfl) hsig hret hvo
-  | fltConv hck h hs hb hst => simpa using MRAt.fltConv hck h hs hb hst
+  | fltConv hck h hs hb hst hv => simpa using MRAt.fltConv hck h hs hb hst hv
   | fneg h hk => simpa using MRAt.fneg h hk
   | farith ha hb hk ho => simpa using MRAt.farith ha hb (.inl rfl) hk ho
   | fcmp hck ha hb hk => simpa using MRAt.fcmp hck ha hb (.inl rfl) hk

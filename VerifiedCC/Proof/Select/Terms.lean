@@ -102,7 +102,7 @@ theorem item_jump (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {cod
     cases hs with
     | jmp htk' =>
       rw [htk] at htk'; cases htk'
-      exact ⟨_, _, Plus.single' (l := none) (Cfg.FStep.jump hed), R.bnd (hB.edge hA' hfn hcs hl)⟩
+      exact ⟨_, _, Plus.single' (l := none) (Cfg.FStep.jump hed), (R.bnd (hB.edge hA' hfn hcs hl)).rs⟩
 
 theorem execs_nil_inv {P : List Mx.Unit} {R : Nat → Bool} {a : Act} {m : FMem} {ρ : Regs} {m' : FMem}
     (h : execs P FL R a m [] = .ok (ρ, m')) : ρ = a.regs ∧ m' = m := by
@@ -189,7 +189,7 @@ theorem item_branch (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {c
     | br hr htk'' =>
       rw [hread] at hr; cases hr
       rw [htk'] at htk''; cases htk''
-      exact ⟨_, _, Plus.single' (l := none) (Cfg.FStep.branch hv hed), R.bnd (hB.edge hA' hfn hcs hl)⟩
+      exact ⟨_, _, Plus.single' (l := none) (Cfg.FStep.branch hv hed), (R.bnd (hB.edge hA' hfn hcs hl)).rs⟩
     | brWrong hr => rw [hread] at hr; cases hr
 
 theorem low_setWidth (w : Bits) (x : BitVec w.n) : low w (x.setWidth 64) = x := by
@@ -349,7 +349,7 @@ theorem item_ret_missing (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Ac
         | @internal c' fc dst rest fterm' hc hbody =>
           obtain ⟨x, temps, htemps, hregs⟩ := missing_regs (hset fc dst rest fterm' _ rfl) hρ hc.on.regs
           refine ⟨_, _, Plus.single' (l := none) (Cfg.FStep.retInternalMissing ht (hfm hfm') htemps),
-            R.bnd (a := { cc with regs := _, heap := a.heap }) ?_⟩
+            R.rs <| R.bnd (a := { cc with regs := _, heap := a.heap }) ?_⟩
           exact { code := rfl, term := rfl, act := hc.updateH hregs hB.act.heap, body := hbody, srel := hrest,
                   sinv := hsi.2, ainv := hsi.1, out := hout, mem := hB.mem.dom (frameMem_dom hfm') }
     | retOut _ hv _ => rw [hv rfl] at hat; cases hat
@@ -362,7 +362,7 @@ theorem item_ret_missing (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Ac
       · rw [missing_abi _ ((fn_facts hgs hB.act.mem).2.ret_fltFree ht)]
         exact Plus.single' (l := some _) (Cfg.FStep.retOutMissing hnot ht (hfm hfm'))
       · rw [← hcs]
-        exact R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm')) hB.act.heap
+        exact R.rs <| R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm')) hB.act.heap
 
 /-- A return. -/
 theorem item_ret (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : FMem}
@@ -414,7 +414,7 @@ theorem item_ret (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {code
           obtain ⟨temps, htemps⟩ := Option.isSome_iff_exists.mp hs'
           have hregs := ret_regs hret htemps hρ hc.on.regs
           refine ⟨_, _, Plus.single' (l := none) (Cfg.FStep.retInternal hr hsig (hfm hfm') htemps),
-            R.bnd (a := { cc with regs := _, heap := a.heap }) ?_⟩
+            R.rs <| R.bnd (a := { cc with regs := _, heap := a.heap }) ?_⟩
           exact { code := rfl, term := rfl, act := hc.updateH hregs hA.heap, body := hbody, srel := hrest,
                   sinv := hsi.2, ainv := hsi.1, out := hout, mem := hB.mem.dom (frameMem_dom hfm') }
     | retOutMissing _ ht _ => rw [hvoid rfl] at ht; cases ht
@@ -425,7 +425,7 @@ theorem item_ret (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {code
       refine ⟨0, .wait fstk m2 fa.callerSp fa.heap, ?_, ?_⟩
       · rw [hab]; exact Plus.single' (l := some _) (Cfg.FStep.retOut hnot hr hsig (hfm hfm'))
       · rw [← hcs]
-        exact R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm')) hA.heap
+        exact R.rs <| R.wait hB.srel hB.sinv hnot hnest htop (hB.mem.dom (frameMem_dom hfm')) hA.heap
 
 
 /-- A trap. -/
@@ -438,7 +438,7 @@ theorem item_trap {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List 
     ⟨_, _, Step.trap⟩, ?_⟩
   intro l' t' hs
   cases hs
-  exact ⟨0, _, Plus.single' (l := none) Cfg.FStep.trap, R.trapped⟩
+  exact ⟨0, _, Plus.single' (l := none) Cfg.FStep.trap, R.trapped.rs⟩
 
 end
 

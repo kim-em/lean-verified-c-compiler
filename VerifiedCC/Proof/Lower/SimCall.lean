@@ -63,7 +63,7 @@ def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.
   ∃ p b blk sym h t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function none sym ∧
     C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre log vs m.envView ∧
-    C.ToAbiList L.target (L.comps a.unit) m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
+    C.ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
     m₁.ExposeClosure vs m₂
 
 /-- **A call C can make is at the call's node.** -/
@@ -204,9 +204,10 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       (Progress.not_fltCallOut (Progress.argList_notFlt hal)
         (Progress.funType_notFlt hft))
       (Progress.not_vaCallOut fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic)
-      (Or.inl ⟨Progress.aggsLaidOut_args (Progress.argList_notComp hal),
+      ⟨Or.inl ⟨Progress.aggsLaidOut_args (Progress.argList_notComp hal),
           Progress.extVarAggs_args (Progress.argList_notComp hal),
-          Progress.intVolAgg_none (Progress.units_paramsNotComp hS.units)⟩)
+          Progress.intVolAgg_none (Progress.units_paramsNotComp hS.units)⟩,
+        Progress.intEnumCall_none (Progress.units_paramsNotEnum hS.units)⟩
       (valsOf_done_kids hvals) hC,
       by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs⟩ := hC
@@ -249,7 +250,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       rw [hk] at hk'; cases hk'
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
-      have hta' := (toAbiList_lc (tb := (srcL ps).comps a.unit) habi hta).ext m₁.extDefs
+      have hta' := (toAbiList_lc (tb := (srcL ps).comps a.unit) (te := (srcL ps).enums a.unit) habi hta).ext m₁.extDefs
       rw [← hm₁.eq_withExt] at hta'
       have hstC := C.Step.call hnc (C.CallStep.external (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
         (CStep.noAbiTy_false (Progress.funType_notFlt hft)) (Progress.varAggs_args (Progress.argList_notComp hal)) hpre hta'

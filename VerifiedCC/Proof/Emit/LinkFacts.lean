@@ -390,7 +390,9 @@ theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} 
   simp only [] at h
   split at h
   · split at h
-    · cases h; rfl
+    · split at h
+      · cases h; rfl
+      · cases h
     · cases h
   · cases h
 
@@ -402,7 +404,9 @@ theorem emit_vols {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj
   simp only [] at h
   split at h
   · split at h
-    · cases h; rfl
+    · split at h
+      · cases h; rfl
+      · cases h
     · cases h
   · cases h
 
