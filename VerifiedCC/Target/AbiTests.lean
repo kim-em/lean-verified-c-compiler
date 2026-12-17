@@ -18,7 +18,7 @@ namespace VerifiedCC.Target.AbiTests
 
 open VerifiedCC.Target.Abi
 open X86Asm.Call (retLocOf)
-open VerifiedCC.C (AbiVal Dir SigCovered)
+open VerifiedCC.C (AbiVal Dir SigCovered DefCovered)
 
 /-- Machine data with the given argument registers, `%rax`, `%rsp`, and
 `%xmm0`'s low 64 bits. -/
@@ -143,13 +143,13 @@ theorem byte_fill (f : Nat → BitVec 8) (m : DataMem) (lo : Nat) :
       · rw [ite_t' h1, ite_t' (by omega)]
       · rw [ite_f' h1, ite_f' (by omega)]
 
-/-- The stack `[0x1000, 0x1028)`, each byte its offset plus one: the
-return slot holds bytes 1–8, the slots above it 9–16, 17–24, 25–32 and
-33–40. -/
-def stk : DataMem := fill (fun a => BitVec.ofNat 8 (a - 0x1000 + 1)) ∅ 0x1000 40
+/-- The stack `[0x1000, 0x1030)`, each byte its offset plus one: the
+return slot holds bytes 1–8, the slots above it 9–16, 17–24, 25–32,
+33–40 and 41–48. -/
+def stk : DataMem := fill (fun a => BitVec.ofNat 8 (a - 0x1000 + 1)) ∅ 0x1000 48
 
 theorem byte_stk (a : Nat) :
-    X64.byte stk a = if 0x1000 ≤ a ∧ a < 0x1000 + 40 then some (BitVec.ofNat 8 (a - 0x1000 + 1)) else none := by
+    X64.byte stk a = if 0x1000 ≤ a ∧ a < 0x1000 + 48 then some (BitVec.ofNat 8 (a - 0x1000 + 1)) else none := by
   unfold stk; rw [byte_fill _ _ _ _ (by omega)]
   have : X64.byte (∅ : DataMem) a = none := by unfold X64.byte; split <;> simp
   rw [this]
@@ -161,7 +161,7 @@ def eight : List AbiVal := [.mk 64 5, .mk 64 7, .mk 64 3, .mk 64 4, .mk 64 6, .m
 def stkMd : MachineData :=
   { regs := { rdi := 5, rsi := 7, rdx := 3, rcx := 4, r8 := 6, r9 := 8, rsp := 0x1000 }, dmem := stk }
 
-theorem stack_slot (a : Nat) (h : 0x1000 ≤ a ∧ a + 8 ≤ 0x1028) :
+theorem stack_slot (a : Nat) (h : 0x1000 ≤ a ∧ a + 8 ≤ 0x1030) :
     memBytes stk a 8 = some ((List.range 8).map fun i => BitVec.ofNat 8 (a + i - 0x1000 + 1)) := by
   rw [memBytes, show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl]
   simp only [List.mapM_cons, List.mapM_nil, byte_stk, List.map_cons, List.map_nil]
@@ -178,7 +178,7 @@ theorem stack8 : memBytes stk 0x1010 8 = some (valBytes (.mk 64 0x18171615141312
 theorem stack9 : memBytes stk 0x1018 8 = some (valBytes (.mk 64 0x201F1E1D1C1B1A19)) := by
   rw [stack_slot _ (by omega)]; decide
 
-theorem stack_slot16 (a : Nat) (h : 0x1000 ≤ a ∧ a + 16 ≤ 0x1028) :
+theorem stack_slot16 (a : Nat) (h : 0x1000 ≤ a ∧ a + 16 ≤ 0x1030) :
     memBytes stk a 16 = some ((List.range 16).map fun i => BitVec.ofNat 8 (a + i - 0x1000 + 1)) := by
   rw [memBytes, show List.range 16 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] from rfl]
   simp only [List.mapM_cons, List.mapM_nil, byte_stk, List.map_cons, List.map_nil]
@@ -195,6 +195,19 @@ theorem stack16a : memBytes stk 0x1008 16 = some (valBytes (.mk 128 i128a)) := b
 
 theorem stack16b : memBytes stk 0x1018 16 = some (valBytes (.mk 128 i128b)) := by
   rw [stack_slot16 _ (by omega)]; decide
+
+def i128c : BitVec 128 := 0x302F2E2D2C2B2A292827262524232221
+
+theorem stack16c : memBytes stk 0x1020 16 = some (valBytes (.mk 128 i128c)) := by
+  rw [stack_slot16 _ (by omega)]; decide
+
+/-- An `int` in the slot at `0x1010` is its 4 bytes, 17–20, not the
+slot's padding 21–24. -/
+theorem stack4 : memBytes stk 0x1010 4 = some (valBytes (.mk 32 0x14131211)) := by
+  rw [memBytes, show List.range 4 = [0, 1, 2, 3] from rfl]
+  simp only [List.mapM_cons, List.mapM_nil, byte_stk]
+  rw [ite_t' (by omega), ite_t' (by omega), ite_t' (by omega), ite_t' (by omega)]
+  decide
 
 /-- The seventh and eighth arguments are in the stack slots above the
 return address, inside the window. -/
@@ -473,6 +486,24 @@ theorem abiMatch_callOut_sse :
   | 0, hv, ha => cases hv; cases ha; exact ⟨trivial, by decide⟩
   | _ + 1, hv, _ => simp at hv
 
+/-- A call out, `%rsp + 8` 16-byte aligned, spilling an `int` (its 4
+bytes; the slot's padding is not read) then an `__int128` at the next
+16-byte-aligned address, `0x1020`. -/
+theorem abiMatch_callOut_int_int128 :
+    AbiMatch X (.extCall "f" [.mk 64 5, .mk 64 7, .mk 64 3, .mk 64 4, .mk 64 6, .mk 64 8, .mk 32 0x14131211, .mk 128 i128c]) (.callOut 0x2000 callMd 0x1030) := by
+  refine ⟨rfl, ⟨_, rfl, by decide, ?_⟩, ⟨_, rfl, by decide, by decide⟩, rfl, by decide⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
+    cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | 6, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack4⟩
+  | 7, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack16c⟩
+  | _ + 8, hv, _ => simp at hv
+
 /-- A call out passing a `double` with `%al = 0` does not match. -/
 theorem not_abiMatch_callOut_al :
     ¬ AbiMatch X (.extCall "f" [.sse 64 0]) (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) := by
@@ -612,6 +643,17 @@ theorem not_accsMatch_vol_width : ¬ AccsMatch X [.write 0x3000 [1]] [.vol true 
   cases h with
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
   | vol _ hw _ => revert hw; decide
+
+/-- An extra access to the static volatile object after the matched one
+does not match. -/
+theorem not_accsMatch_extra_vol :
+    ¬ AccsMatch X [.write 0x3000 [1, 0, 0, 0], .read 0x3000 [0, 0, 0, 0]] [.vol true 0x3000 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | vol h _ _ =>
+    cases h with
+    | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
 /-- An empty access touches nothing. -/
 theorem accsMatch_empty : AccsMatch X [.read 0x3002 []] [] := by
@@ -789,5 +831,45 @@ theorem sigCovered_atomic_vaList_out : SigCovered .outbound CFrontend.Target.x86
   decide
 theorem not_sigCovered_atomic_vaList_in :
     SigCovered .inbound CFrontend.Target.x86_64_linux vaCs #[] atomicVfTy = false := by decide
+
+open CFrontend.Ast in
+/-- `long double` is excluded as a type, not only by its format: on the
+target where it is binary64, it is still no scalar of the slice. -/
+theorem not_sigCovered_longDouble64 :
+    SigCovered .outbound CFrontend.Target.x86_64_linux_ldbl64 #[] #[]
+      (.mk (.ofType (.int .int)) [.ofType (.float .longDouble)] false true) = false := by decide
+
+open CFrontend.Ast in
+/-- A parameter as the body binds it: declared with `t`, passed as `t`. -/
+def param (t : CType) : Param :=
+  let v : LocalVar := { (default : LocalVar) with name := "p", type := .ofType t, align := 4 }
+  { (default : Param) with var := v, incoming := .ofType t }
+
+open CFrontend.Ast in
+/-- `int cb(int);` then `int cb(enum E e) { ... }`: the type records the
+declaration's `int`, the body binds an `enum E`, so a call in is not
+covered; with an `int` body it is. -/
+def cbTy : FunType := .mk (.ofType (.int .int)) [.ofType (.int .int)] false true
+
+open CFrontend.Ast in
+theorem not_defCovered_enum_body :
+    DefCovered CFrontend.Target.x86_64_linux #[] es cbTy { (default : FunctionBody) with params := #[param (.enum 0)] } =
+      false := by decide
+
+open CFrontend.Ast in
+theorem defCovered_int_body :
+    DefCovered CFrontend.Target.x86_64_linux #[] es cbTy { (default : FunctionBody) with params := #[param (.int .int)] } =
+      true := by decide
+
+open CFrontend.Ast in
+theorem not_defCovered_vaList_body :
+    DefCovered CFrontend.Target.x86_64_linux vaCs es cbTy
+      { (default : FunctionBody) with params := #[param (.pointer (.ofType (.composite 0)))] } = false := by decide
+
+open CFrontend.Ast in
+/-- A covered body does not cover a variadic type. -/
+theorem not_defCovered_variadic :
+    DefCovered CFrontend.Target.x86_64_linux #[] es printfTy
+      { (default : FunctionBody) with params := #[param (.pointer (.ofType (.int .char)))] } = false := by decide
 
 end VerifiedCC.Target.AbiTests

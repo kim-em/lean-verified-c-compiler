@@ -4550,15 +4550,13 @@ on them.
 ## The ABI relation (decision 50, PR B)
 
 The definitions of `Target/X64/Abi.lean` (`InWindow`, `ArgsAt`, `AlOk`,
-`RetAt`, `AbiMatch`, `Touches`, `AccsMatch`) and `C/AbiDomain.lean`
-(`abiInt`, `abiScalar`, `SigCovered`; docs/design/ABI-MATCH.md, section 4), tested
-directly by `VerifiedCC/Target/AbiTests.lean`, which imports only them.
-Each mutant was run once (`scripts/mutation_check.py -j 4`, without the
-artifact cache) and killed by the named test. The last thirty-five rows
-were added after Codex's first to sixth reviews of PR #260;
-`m50-inwindow` was retargeted after the second, and `m50-sig-variadic`
-rewritten after the third (when `SigCovered` began to require a
-prototype for a call in).
+`RetAt`, `AbiMatch`, `Touches`, `AccsMatch`, `EvMatch`) and
+`C/AbiDomain.lean` (`abiInt`, `abiScalar`, `SigCovered`, `DefCovered`;
+docs/design/ABI-MATCH.md, section 4), tested directly by
+`VerifiedCC/Target/AbiTests.lean`, which imports only them. All 66
+mutants were last run together after Codex's seventh review of PR #260
+(`scripts/mutation_check.py -j 4`, without the artifact cache), and
+each was killed by the named test.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -4623,3 +4621,8 @@ prototype for a call in).
 | `m50-callout-al-state` | Target/X64/Abi | AbiMatch: a call out's %al is read from a state with %rax cleared | Target/AbiTests `abiMatch_callOut_sse` | not measured |
 | `m50-retout-state` | Target/X64/Abi | AbiMatch: a return out's result is read from no registers | Target/AbiTests `abiMatch_retOut` | not measured |
 | `m50-extret-state` | Target/X64/Abi | AbiMatch: an environment return's result is read from no registers | Target/AbiTests `abiMatch_extRet` | not measured |
+| `m50-defcov-body` | C/AbiDomain | DefCovered: the parameters the body binds are not checked | Target/AbiTests `not_defCovered_enum_body` | not measured |
+| `m50-defcov-sig` | C/AbiDomain | DefCovered: the definition's type need not be covered inbound | Target/AbiTests `not_defCovered_variadic` | not measured |
+| `m50-sig-float-fmt` | C/AbiDomain | abiScalar: a floating type is covered by its format, long double included | Target/AbiTests `not_sigCovered_longDouble64` | not measured |
+| `m50-argbytes-slot` | Target/X64/Abi | argBytes: a stack argument is its whole 8-byte slot | Target/AbiTests `abiMatch_callOut_int_int128` | not measured |
+| `m50-accs-rest` | Target/X64/Abi | AccsMatch: accesses after the last volatile event need not be checked | Target/AbiTests `not_accsMatch_extra_vol` | not measured |

@@ -92,4 +92,19 @@ def SigCovered (d : Dir) (T : Target) (cs : Array Composite) (es : Array EnumInf
       (d == .outbound || (!isVaListParam cs p.ty.nonAtomic && !isEnum p.ty.nonAtomic))) &&
     (d == .outbound || (p && !v))
 
+/-- **A definition a call in covers**: its type is covered inbound
+(`SigCovered .inbound`), and so is each parameter its body binds. The
+type's parameters can be an earlier compatible declaration's (`int
+cb(int);` then `int cb(enum E e) {...}`), so the body's are checked too:
+the type the caller passes (`Param.incoming`) is a scalar of the slice,
+and neither it nor the declared type is a `va_list` or an enumerated
+type, atomic or not. -/
+def DefCovered (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ft : FunType) (body : FunctionBody) :
+    Bool :=
+  SigCovered .inbound T cs es ft &&
+  body.params.toList.all (fun q =>
+    abiScalar T es q.incoming.ty &&
+    !isVaListParam cs q.incoming.ty.nonAtomic && !isEnum q.incoming.ty.nonAtomic &&
+    !isVaListParam cs q.var.type.ty.nonAtomic && !isEnum q.var.type.ty.nonAtomic)
+
 end VerifiedCC.C

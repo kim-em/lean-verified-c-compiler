@@ -129,7 +129,9 @@ The audit's "bounded stack window" is the restriction of this snapshot to
   the machine call uniquely (Codex's sixth and seventh reviews of PR
   #230). The three cases are disjoint:
   - `¬ CallInTarget`: the canonical `callIn fa [] ops`;
-  - `CallInTarget` but not `SigCovered .in`: `callInUncovered fa ops`;
+  - `CallInTarget` but not `DefCovered` (`SigCovered .in` of its type, and
+    the parameters its body binds; Codex's seventh review of PR #260):
+    `callInUncovered fa ops`;
   - otherwise, `callIn fa vs ops` with the callee's shapes.
 - `retOut`: as now, labelled `.retOut (retState s)`.
 - `exit`, `abort`, `envStep`, `envIdle`: unchanged, apart from the label type.
@@ -419,7 +421,9 @@ Notes:
   a large struct look the same. `Ctx` has no signatures, and keeps none
   (decision 50:b). So the C semantics emits a distinct event for this
   call, `C.Event.callInUncovered fa ops`, only when the definition at `fa`
-  is not `SigCovered`, and then goes `envBad`. A covered definition's call
+  is not covered (`DefCovered`: its type is `SigCovered .in`, and so are
+  the parameters its body binds, which can differ from an earlier
+  compatible declaration's), and then goes `envBad`. A covered definition's call
   in emits `callIn`, never this event. `AbiMatch` matches a machine
   `callIn` at `fa` with the same `ops` to it. It says nothing about the
   arguments, and the source goes wrong right after it. So it gives
