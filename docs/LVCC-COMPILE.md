@@ -41,15 +41,17 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   host's dependency scan a condition of the build). And both
   destinations, the object and `FILE`, must be absent or regular files,
   not symbolic links or devices (`-o /dev/null` is refused), and an
-  existing `FILE` must already be an AST record as lean-cc writes one: it
+  existing `FILE` must be a file with the record prefix: it
   must begin with the bytes `{"format":"vcc-ast-record"` (a record
   re-serialized otherwise, which the check may accept, is not replaced)
   (`astRecordDestRefusal?`, checked before the compile and again before
   the record is written). And an existing `FILE` is not replaced if
-  lean-c-frontend's preprocessor read it (`Intake.reads`: an `#include`
-  or an `#embed` of an earlier record, say; checked before the record is
+  lean-c-frontend's preprocessor read its contents (`Intake.reads`: an
+  `#include`, `#embed` or `__has_embed` of an earlier record, say; checked before the record is
   written, after the object). So the record never replaces another file,
-  nor an earlier record the compile read. `FILE`'s directory must be one no other user can
+  nor an earlier record the compile read. `FILE` may not be in the
+  directory the frontend writes its own headers into (under
+  `$XDG_CACHE_HOME/cfrontend`), which the frontend rewrites before the compile. `FILE`'s directory must be one no other user can
   change (`stableDir`: every directory on its real path owned by the
   user or root, and not writable by others unless sticky), as for a
   checked link's output; else the record is refused, after the object
@@ -79,7 +81,7 @@ not read the source, so whether the record is that of the current source
 is the consumer's question: compare its AST with the record (check 8)
 and its theorem inputs with the record's `identity`.
 
-**Determinism.** The same invocation, in the same directory, on the same
+**Determinism.** The same successful invocation, in the same directory, on the same
 files, with the same `lean-cc` and the same preprocessing environment,
 writes byte-identical objects and records (`tests/driver/ast-record.sh`
 checks this). The preprocessing environment includes the environment
@@ -116,9 +118,9 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 | `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`CFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program the frontend elaborated, before the intake, and `document` that encoding itself. |
 | `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted list of files the preprocessor flagged as system headers, which the intake's `Slice.prune` takes. `"pinned-record"` (the interim classification of #293) and `"origins"` (per-definition origins, lean-c-frontend#200) are reserved for the frozen path. |
 | `unit` | The post-intake unit, the one `compileUnit` compiled and the theorems are about (below): `sha256` of its encoding, and `document`, that encoding itself (a JSON string), so that a check can compare it exactly and replay its compilation. Here `unit = Slice.prune (· ∈ systemFiles) ast`. |
-| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` the resolved source path (`CUnit.tagOf`); `namespace` and `root` are `null` for `c-source` (#293's frozen path uses the package name with the manifest's digest, and the logical root). `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel`, `pie` (the PIE level of the predefined macros), `visibility`, `functionSections`, `dataSections`. Today `Opts` is the tag and the profile, and these settings select no other code model in the backend (docs/DRIVER.md, *Code-generation settings*). The PIE level also sets the predefined macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, so a unit that tests them can elaborate to another AST: that change is in `ast` and `unit`, which the record holds. |
+| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` the resolved source path (`CUnit.tagOf`); `namespace` and `root` are `null` for `c-source` (#293's frozen path uses the package name with the manifest's digest, and the logical root). `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` (the PIE level of the predefined macros), `visibility` (`"default"`, `"hidden"`, `"internal"` or `"protected"`), and the Booleans `functionSections` and `dataSections`. Today `Opts` is the tag and the profile, and these settings select no other code model in the backend (docs/DRIVER.md, *Code-generation settings*). The PIE level also sets the predefined macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, so a unit that tests them can elaborate to another AST: that change is in `ast` and `unit`, which the record holds. |
 | `object` | `sha256` and `size` of the object file's bytes; `asmSha256`, the digest of the printed assembly it was assembled from, without the unit record note. |
-| `source` | `c-source` only: the provenance fields of the object's unit record note (the note's tag is `config.unitTag.tag`, and its assembly hash is only in the note) (`noteFormat` `"vcc-unit-3"`, `path` as given, `canonical`, `cwd` (the directory a replay runs in, `/` when the invocation's directory is not needed: an absolute source path and no relative include inputs), `std`, `noWarnings`, `pie`, `cppArgs`, `cpath`, `cIncludePath`; docs/DRIVER.md, *Checking separate links*). |
+| `source` | `c-source` only: the provenance fields of the object's unit record note (the note's tag is `config.unitTag.tag`; its FNV-1a 64-bit assembly hash is only in the note, distinct from `object.asmSha256`) (`noteFormat` `"vcc-unit-3"`, `path` as given, `canonical`, `cwd` (the directory a replay runs in, `/` when the invocation's directory is not needed: an absolute source path and no relative include inputs), `std`, `noWarnings`, `pie`, `cppArgs`, `cpath`, `cIncludePath`; docs/DRIVER.md, *Checking separate links*). |
 
 **The proof identity** (`AstRecord.identity`, for #293's image check):
 the compact rendering of `{unit: <unit.document>, opts: {unitTag:
@@ -155,7 +157,7 @@ lean-cc --check-ast-record=UNIT.o.vcc.json UNIT.o [--ast=AST.json]
 ```
 
 This mode is selected by the first argument (as `--check-image` is). It
-first reads the three files (and hashes the running executable); a file
+first reads the record, the object and, if given, the `--ast` file (and hashes the running executable); a file
 that cannot be read is reported then, before any check. It exits 0 and
 prints the unit's digest if every check passes; otherwise it exits 1,
 naming the first check that failed (`AstRecord.checkWith`):
@@ -190,8 +192,9 @@ naming the first check that failed (`AstRecord.checkWith`):
    alignment leaves no trace in the AST, though C17 6.2.7p1 compares
    member specifiers across units), with the guard on braces in
    attribute arguments, overflowing constant
-   expressions, folded remainders, `_Bool` initialisers that could
-   convert a pointer, and designators of volatile automatic objects
+   expressions, folded remainders, initialisers of static storage that
+   could hide a folded pointer-to-`_Bool` conversion (through casts and
+   aggregate initialisers too), and designators of volatile automatic objects
    (`frontendSliceFull`, docs/DRIVER.md);
 6. compiling the unit with `config.unitTag.tag` and `config.profile`
    (`CUnit.compileProgram`, the driver's compile function) prints
@@ -286,21 +289,28 @@ user.
 1. **The invocation.** The unit was compiled as in *The invocation*
    above. The profile is `C.Profile.base`, the only one the driver
    compiles under.
-2. **The record check.** `lean-cc --check-ast-record=R O` passes, with
-   `--ast` given the AST the consumer's proof is about. Alternatively,
-   the consumer compares its unit and options with the record's
-   `identity`. This ties the object `O` to `q` (*Checking a record*).
+2. **The record check and the identity, both.** `lean-cc
+   --check-ast-record=R O` passes, which ties the object `O` to the
+   record's unit; and the consumer compares the post-intake unit and
+   options its proof is about with the record's `identity`, which ties
+   the record's unit to the proof. `--ast` is optional provenance: an
+   elaborated AST can equal `ast.document` while the proof is about
+   another unit (*Checking a record*).
 3. **The link** (`LinkedFrom`). Every unit of the link compiles under
    `compileObj`, the bases are aligned, and the foreign components link
    into `L` by the link model. That the real linker's output is `L` is
-   shown by `lean-cc --check-image` where it applies. It is a premise
-   for a link outside that check, including Lake's (docs/TRUST.md,
+   shown by `lean-cc --check-image` where it applies, provided that the
+   check's units (its `--c-unit` sources or the unit notes it replays)
+   are the consumer's theorem inputs, in the same order; the image check
+   does not read these records. It is a premise for a link outside that
+   check, including Lake's (docs/TRUST.md,
    *Linked programs*, *The linked-image check in the driver*).
 4. **The source units link** (`(srcOf … units).WF`, `C.Linked.WF` in
    `VerifiedCCSpec/C/Program.lean`). The driver checks it only for the
-   links whose image it checks. Of foreign definitions, only names,
-   bindings and arities are modelled. Their C types are the user's
-   responsibility (`Correctness.lean`, on `LinkedFrom`).
+   links whose image it checks. What the model asks of foreign
+   definitions is in `objsFit` and `declsFit` (`Open.lean`); that their C
+   types are compatible with the units' declarations (C17 6.2.7p2) is
+   the user's responsibility (`Correctness.lean`, on `LinkedFrom`).
 5. **The loader** (`Open.LinkLoaded`, with `Open.Boundary`, `objsFit`,
    `declsFit` and `volsFit` in `VerifiedCCSpec/Target/X64/Open.lean`).
    This is trusted (docs/TRUST.md, the loader assumption).

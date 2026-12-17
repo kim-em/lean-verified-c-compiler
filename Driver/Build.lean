@@ -779,11 +779,16 @@ def gccWritesIn (cache : Option GccPlans) (args : Array String) : IO (Option (Li
 /-- The device and inode of each path (following symbolic links), so that
 two names of one file (hard links) are recognised. -/
 def fileIds (paths : Array String) : IO (Array String) := do
-  if paths.isEmpty then return #[]
-  let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ paths }
-  let ids := (out.stdout.splitOn "\n").filter (· != "") |>.toArray
-  if out.exitCode != 0 || ids.size != paths.size then
-    die s!"lean-cc: cannot identify the files {paths.toList}"
+  -- In batches of 256, so that a long list (a unit's every header) stays
+  -- within the host's argument-size limit.
+  let mut ids := #[]
+  for i in [0:(paths.size + 255) / 256] do
+    let batch := paths.extract (i * 256) ((i + 1) * 256)
+    let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--"] ++ batch }
+    let got := (out.stdout.splitOn "\n").filter (· != "") |>.toArray
+    if out.exitCode != 0 || got.size != batch.size then
+      die s!"lean-cc: cannot identify the files {batch.toList}"
+    ids := ids ++ got
   return ids
 
 def runOrDie (cmd : String) (args : Array String) (env : Array (String × Option String) := #[]) : IO Unit := do
@@ -2031,7 +2036,7 @@ staging name (`checkStagedLink`; PR 21's sixth review). The writes
 `deferredUnread` (the AST record) are deferred writes too, checked
 against the build's writes, but not against its reads: the caller makes
 sure they replace no file the build reads (`astRecordDestRefusal?`: only
-an earlier AST record is replaced; `writeAstRecord`: not one the
+a file with the AST record's prefix is replaced; `writeAstRecord`: not one the
 frontend's preprocessor read), so that an existing one does not make
 the host's dependency scan a condition of the build. A link to `/dev/null` is staged
 privately, checked and discarded, and one to another non-regular file is

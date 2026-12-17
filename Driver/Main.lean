@@ -234,6 +234,16 @@ leave a record of no object); and an existing record destination must
 be an AST record already (`AstRecord.formatName`), so that no other file,
 a header the frontend read say, is replaced by one. -/
 def astRecordDestRefusal? (f : String) (isRecord : Bool) : IO (Option String) := do
+  -- Not in the directory the frontend's preprocessor probe writes its own
+  -- headers into (`CFrontend.Headers.materialise`, before the compile):
+  -- it would replace a record there before the compile could fail, and a
+  -- record there would replace one of its headers.
+  if isRecord then if let .ok hd ← CFrontend.Headers.directory then
+    let parent := ((System.FilePath.mk f).parent.map (·.toString)).getD ""
+    let parent := if parent.isEmpty then "." else parent
+    let real (d : String) : IO String := do try (·.toString) <$> IO.FS.realPath d catch _ => pure d
+    if (← real parent) == (← real hd.toString) then
+        return some s!"lean-cc: -fvcc-ast-record={f}: the file is in the directory the frontend writes its own headers into ({hd}); a record is not written there"
   let some md ← (try some <$> (System.FilePath.mk f).symlinkMetadata catch _ => pure none) | return none
   if md.type != .file then
     return some s!"lean-cc: -fvcc-ast-record: '{f}' exists and is not a regular file (a symbolic link, a directory or a device); the object and the record must be regular files"
@@ -566,7 +576,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       (stage := staged)
       -- The AST record is written after the build too (`writeAstRecord`).
       -- It is checked against the build's writes, not its reads: it
-      -- replaces only an earlier record (`astRecordDestRefusal?`), and
+      -- replaces only a file with the record prefix (`astRecordDestRefusal?`), and
       -- not one the frontend read (`writeAstRecord`, `Intake.reads`).
       (extraReads := replayReads) (auxWrites := auxWrites) (deferred := userMapDest.toList)
       (deferredUnread := o.astRecord.toList)

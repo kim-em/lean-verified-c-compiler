@@ -97,11 +97,17 @@ def visibilityName : Visibility → String
 def num (n : Nat) : Json := .num n
 
 /-- The natural number a JSON number is, whatever its spelling (`1`,
-`1.0`, `10e-1`), if it is one. -/
+`1.0`, `10e-1`), if it is one (with a positive exponent, at most 400 trailing
+zeros, as the frontend's `Json.int?`). -/
 def natOf? : Json → Option Nat
   | .num m e =>
     if m < 0 then none
-    else if e ≥ 0 then some (m.toNat * 10 ^ e.toNat)
+    -- Zero first, and the power bounded, so that a spelling such as
+    -- `0e-1000000000` or `1e1000000000` is not expanded.
+    else if m == 0 then some 0
+    else if e ≥ 0 then (if e ≤ 400 then some (m.toNat * 10 ^ e.toNat) else none)
+    -- A nonzero value with fewer digits than `-e` is not an integer.
+    else if (-e).toNat > (toString m.toNat).length then none
     else if m.toNat % 10 ^ (-e).toNat == 0 then some (m.toNat / 10 ^ (-e).toNat) else none
   | _ => none
 
@@ -253,7 +259,8 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   ensure (f == formatName) s!"the file is not an AST record (format '{f}', not '{formatName}')"
   ensure (isNat j ["version"] formatVersion)
     s!"an AST record of another version than this lean-cc's ({formatVersion})"
-  -- Written by this lean-cc: what it compiles from a unit could differ.
+  -- Producer metadata matching this lean-cc's, for the replay (what it
+  -- compiles from a unit could differ); not evidence of who wrote the file.
   ensure ((← strField j ["producer", "tool"]) == "lean-cc" && (← strField j ["producer", "input"]) == "c-source")
     "an AST record of another producer than lean-cc's -c"
   ensure ((← strField j ["producer", "version"]) == version && (← strField j ["producer", "executableSha256"]) == exe)

@@ -247,6 +247,11 @@ for k, v in [("\"version\":1,", "\"version\":1.0,"), ("\"size\":%d" % r["object"
 open("num.rec","w").write(s)' && "$cc" --check-ast-record=num.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log; then
   pass "check: the numeric members spelled otherwise (1.0, 10e-1) pass"
 else fail "check: numeric members by value ($(tail -2 r.log))"; fi
+if mutate fnv1a.rec huge.rec 'pass' && py '
+s = open("huge.rec").read(); assert "\"version\":1," in s
+open("huge.rec","w").write(s.replace("\"version\":1,", "\"version\":1e1000000000,", 1))'; then
+  expect_refused "a version spelled with a huge exponent (not expanded)" "another version" --check-ast-record=huge.rec fnv1a.o
+else fail "mismatch: the huge-exponent fixture"; fi
 refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
 refused_by "a fractional PIE level in codegen" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = r["config"]["codegen"]["pie"] + 0.5'
 # The unit ill typed (the canonical text edited in place, its digest and
@@ -500,6 +505,26 @@ printf 'unsigned char data[] = {\n#embed "earlier.rec"\n};\nint emb(void) { retu
 if "$cc" -c emb.c -o emb.o -fvcc-ast-record=earlier.rec > r.log 2>&1; then fail "alias: the record over a file the unit #embeds accepted"
 elif cmp -s earlier.rec earlier.keep && has "the compile read this file" < r.log; then pass "alias: the record over a file the unit #embeds refused, intact"
 else fail "alias: #embed of the record: $(tail -2 r.log)"; fi
+# The directory the frontend writes its own headers into: a record there is
+# refused before the compile, and an ordinary directory beside it is not.
+mkdir -p xdg; rm -f xh.o
+XDG_CACHE_HOME=$PWD/xdg "$cc" -c fnv1a.c -o xh.o > r.log 2>&1
+hd=$(dirname "$(find xdg -name '*.h' | head -1)")
+if [ -d "$hd" ] && ! XDG_CACHE_HOME=$PWD/xdg "$cc" -c fnv1a.c -o xh.o -fvcc-ast-record="$hd/x.rec" > r.log 2>&1 \
+   && [ ! -e "$hd/x.rec" ] && has "the frontend writes its own headers into" < r.log \
+   && XDG_CACHE_HOME=$PWD/xdg "$cc" -c fnv1a.c -o xh.o -fvcc-ast-record=xdg/x.rec > /dev/null 2>&1; then
+  pass "record: refused in the frontend's header directory, accepted beside it"
+else fail "record: the frontend's header directory: $(tail -2 r.log)"; fi
+# A unit with more headers than one identity batch (fileIds, 256 a call):
+# rebuilding over its earlier record replaces it.
+rm -rf many; mkdir many; : > many.c
+for i in $(seq 1 300); do printf 'int h%d(void);\n' "$i" > "many/h$i.h"; printf '#include "many/h%d.h"\n' "$i" >> many.c; done
+printf 'int many(void) { return 1; }\n' >> many.c
+if "$cc" -c many.c -o many.o -fvcc-ast-record=many.rec > r.log 2>&1 \
+   && "$cc" -c many.c -o many.o -fvcc-ast-record=many.rec > r.log 2>&1 \
+   && "$cc" --check-ast-record=many.rec many.o > /dev/null 2>&1; then
+  pass "record: a unit of 300 headers rebuilt over its earlier record"
+else fail "record: 300 headers: $(tail -2 r.log)"; fi
 # Only a file the compile read counts: a record probed by __has_include
 # but not read is replaced as usual.
 cp fnv1a.rec probed.rec; rm -f probed.o
