@@ -80,8 +80,9 @@ def trampLabel (o : Opts) (fi : Nat) (n : Nat) : String :=
 /-- The local label after the last instruction of function `fi`. -/
 def endLabel (o : Opts) (fi : Nat) : String := s!".Lv{encTag o.unitTag}_{fi}_end"
 
-/-- The local alias of function `fi`, at its entry (D1,
-docs/design/CODE-MODELS.md: our own functions bind locally). -/
+/-- The name of function `fi`'s local alias (D1,
+docs/design/CODE-MODELS.md: our own functions bind locally); where
+emission places it, at the function's entry, see `aliasCode`. -/
 def aliasLabel (o : Opts) (fi : Nat) : String := s!".Lv{encTag o.unitTag}_{fi}_a"
 
 /-- Whether a function `g` the unit defines gets a local alias: in a PIC

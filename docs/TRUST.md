@@ -71,7 +71,9 @@ first review):
   (`compileProgram path tag prof pie p = Except.mapError (errorMessage path)
   (compileUnit { unitTag := tag, profile := prof, codeModel := codeModelOf pie } p)`:
   the profile it is given, and the code model of the PIE level it is
-  given (`CUnit.codeModelOf`), reach the `Opts` of the statements; that
+  given (`CUnit.codeModelOf`), reach the `Opts` of the statements (the
+  pin fixes the application of `codeModelOf`, not its level-to-model
+  mapping, which `tests/lean/DriverTests.lean` checks); that
   the driver gives the profile and the level its flags or a record select
   (`Codegen.profile`, `Options.pieLevel`, a record's level) is outside
   this check), with the standard axioms only,

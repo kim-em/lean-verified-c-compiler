@@ -3337,6 +3337,9 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord
 -- The model before the note: both wrong at a valid level gets the model's diagnostic.
 #guard (match (recSource .nonPic 2).map (fun s => Driver.AstRecord.encode { s with note := { s.note with pie := 1 } }) with
   | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
+-- The range before the note: level 3 with a level-2 note gets the level's diagnostic.
+#guard (match (recSource .pie 3).map (fun s => Driver.AstRecord.encode { s with note := { s.note with pie := 2 } }) with
+  | some (.error e) => e == "the PIE level is not 0, 1 or 2" | _ => false)
 -- The range before the model: level 3 with `.nonPic` gets the level's diagnostic.
 #guard (match (recSource .nonPic 3).map Driver.AstRecord.encode with
   | some (.error e) => e == "the PIE level is not 0, 1 or 2" | _ => false)

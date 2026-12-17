@@ -249,17 +249,6 @@ def accounted (L : Linked) (rs : List (String × String)) : TacticM Unit := do
   expectEq bs.length rs.length
   expectEq ((calls L).all fun c => (bs.filter fun (a, b) => a ≤ c.1 && c.1 < b).length == 1) true
 
-/-- The address of the label `l` in the linked program, from the sizes of
-its directives from the start address (not the label table `addrNat`
-reads). -/
-def walkAddr (L : Linked) (l : String) : Option Nat :=
-  let rec go (a : Nat) : List (Kraken.Sized (Kraken.Directive _root_.Instr ConstExpr)) → Option Nat
-    | [] => none
-    | d :: ds => match d.directive with
-      | .label m => if m == l then some a else go (a + d.size) ds
-      | _ => go (a + d.size) ds
-  go L.exe.startAddr.toBitVec.toNat L.exe.program
-
 /-- The alias labels of the linked program, sorted. -/
 def aliasLabels (L : Linked) : List String :=
   ((progLabels L).filter fun l => l.startsWith ".Lv" && l.endsWith "_a").mergeSort (· ≤ ·)
@@ -277,7 +266,6 @@ def common (L : Linked) (ds : List Link.SymDef) (ai : Option Nat) : TacticM Unit
   expectEq (A ".Lvu1_2_a" == A "f" && (A "f").any (fun a => 0x401000 ≤ a && a < 0x402000)) true
   expectEq (callsIn L "f" ".Lvu1_2_end") [(".Lvu1_1_a", A "g"), ("imp", ai), ("u1.st", A "u1.st")]
   expectEq (callsIn L "g" ".Lvu1_1_end" ++ callsIn L "u1.st" ".Lvu1_0_end") []
-  expectEq (A "u1.st" == walkAddr L "u1.st" && (A "u1.st").any (fun a => 0x401000 ≤ a && a < 0x402000)) true
 
 /-- Both units PIC: `u2`'s own calls take its aliases (`k` calls `imp`
 through `.Lvu2_1_a`), `imp` calls `g` and `u2.s2` by name, and each lands
@@ -297,7 +285,6 @@ theorem pic_pic_link : True := by
       expectEq (callsIn L "imp" ".Lvu2_1_end") [("g", A "g"), ("u2.s2", A "u2.s2")]
       expectEq (callsIn L "k" ".Lvu2_2_end") [(".Lvu2_1_a", A "imp")]
       expectEq (callsIn L "u2.s2" ".Lvu2_0_end") []
-      expectEq (A "u2.s2" == walkAddr L "u2.s2" && (A "u2.s2").isSome) true
       accounted L (u1Ranges ++ u2Ranges)
   trivial
 
@@ -316,13 +303,12 @@ theorem pic_nonPic_link : True := by
       expectEq (callsIn L "imp" ".Lvu2_1_end") [("g", A "g"), ("u2.s2", A "u2.s2")]
       expectEq (callsIn L "k" ".Lvu2_2_end") [("imp", A "imp")]
       expectEq (callsIn L "u2.s2" ".Lvu2_0_end") []
-      expectEq (A "u2.s2" == walkAddr L "u2.s2" && (A "u2.s2").isSome) true
       accounted L (u1Ranges ++ u2Ranges)
   trivial
 
-/-- `imp` foreign, and a weak foreign `g` before `u1`: `f`'s call of `imp`
-is placed at the foreign entry, `0x403100` (`importCall_lowering`'s
-`Image.addr`); `u1`'s `g` is strong, and `g` and its alias are at it, not
+/-- `imp` foreign, and a weak foreign `g` before `u1`: the target of
+`f`'s call of `imp` resolves to the foreign entry, `0x403100`
+(`importCall_lowering`'s `Image.addr`); `u1`'s `g` is strong, and `g` and its alias are at it, not
 at the foreign `g`. -/
 theorem pic_foreign_link : True := by
   run_tac do

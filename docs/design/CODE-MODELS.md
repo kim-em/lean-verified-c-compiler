@@ -1547,11 +1547,11 @@ Each PR is reported before it starts.
 
 1. This section. No code.
 2. **TRUSTED**: `PT_GNU_RELRO` in the model (D5).
-3. **TRUSTED**: the compiler: a local alias for every emitted non-weak
-   function definition with external linkage, with its
-   emission proofs (D1), and the code model's call lowering theorem
-   over `SimCall`'s proof (*What GCC emits*, above), in a PIC compile (`-fpic`, `-fPIC`) only, and
-   only for a non-weak definition. Verified emission then depends on
+3. **TRUSTED**: the compiler: in a PIC compile (`-fpic`, `-fPIC`)
+   only, a local alias for every emitted non-weak function definition
+   with external linkage, with its emission proofs (D1); and, for every
+   code model, the import call's lowering theorem over `SimCall`'s
+   proof (*What GCC emits*, above; `importCall_lowering`). Verified emission then depends on
    the unit's code model, which PR 3 adds to `Opts`
    (`VerifiedCCSpec/Compile/Error.lean`). That moves the statements'
    dependency fingerprints and goldens but leaves the text of
@@ -1579,11 +1579,9 @@ Each PR is reported before it starts.
    function's label, and `callLabel` (`Backend/X64/Seq.lean`) sends the unit's direct calls of
    its own external functions to it. The compiler emits no weak
    definition. The call lowering theorem is `importCall_lowering`
-   (`Proof/Emit/SimCall.lean`): a placed and runnable import call is
-   `call f.name`; under `ExtIntercepted` it has the source call's ABI
-   signature and an address `Image.addr`; and with the machine at the
-   call and its return slot readable and writable, its step pushes the
-   return address and jumps there.
+   (`Proof/Emit/SimCall.lean`; see it for its premises): an import
+   call is `call f.name`, and its step is one `Open.Step` to
+   `Image.addr f.name`, with the return address pushed.
    `ev_call_direct` uses its effect (`importCall_wp`), and takes the
    push fault apart (`ev_call_pushFault`). In a checked ELF image that
    gives the import a PLT symbol (`Elf.File.pltSymbols`, today for
@@ -1801,9 +1799,13 @@ Each PR is reported before it starts.
    case, and another links a `-fPIC -c` unit into a PIE and checks it.
    For each driver call site that compiles a unit (`compileToAsm`,
    `compileCSrc`, `compileRecorded`, `AstRecord.checkWith`), a test at a
-   PIC level checks that the assembly carries the aliases, so that the
-   code model reaching each compile is observed (PR 3's tests observe
-   only the level, since `nonPic` and `pie` emit the same code). Tests compile a unit
+   PIC level observes the code model reaching that compile (PR 3's tests
+   observe only the level, since `nonPic` and `pie` emit the same code):
+   for `compileToAsm` and `compileCSrc`, the assembly carries the
+   aliases; for the replays (`compileRecorded`, `checkWith`), the
+   fixture is an alias-bearing compile, checked so on its own, and the
+   test asserts the replay's result (its assembly hash, the image check
+   or the record check), which a replay under another model fails. Tests compile a unit
    that calls one of its own definitions with `-fPIC -c`, then make a
    separate checked `-shared` link, and build the same library in one
    `-fPIC -shared` invocation. Both are checked by their own `-shared` link.

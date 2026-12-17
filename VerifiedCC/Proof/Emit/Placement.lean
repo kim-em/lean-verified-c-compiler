@@ -249,8 +249,8 @@ theorem instr_ne_foreignRet {I : Open.Image} {k : Nat} {i : _} {ra : BitVec 64} 
 
 theorem sized_length (c : Code) : (sized c).length = c.length := List.length_map ..
 
-/-- **The entry labels take no space**: placed at `j`, the code after
-them starts at `j`'s address. -/
+/-- **The entry labels take no space**: placed at `j`, the address past
+them is `j`'s. -/
 theorem entryLabels_addr {I : Image} {j : Nat} {o : Opts} {fi : Nat} {f : Mx.Func}
     (h : PlacedAt I j (sized (entryLabels o fi f))) :
     I.exe.addrOf (j + (sized (entryLabels o fi f)).length) = I.exe.addrOf j := by
