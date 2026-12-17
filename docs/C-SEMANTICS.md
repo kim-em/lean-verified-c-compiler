@@ -1947,8 +1947,10 @@ represent every constant), *(choice, as GCC; C23 6.7.2.2 makes it the
 underlying type's)*. That type is GCC's choice: `unsigned
 int` when no constant is negative, `int` otherwise, a wider type when
 the constants need it, the smallest that holds them with GCC's `packed`
-attribute or `-fshort-enums`, or a C23 fixed underlying type as
-written. The frontend records it as `EnumInfo.compatible`, and
+attribute, or a C23 fixed underlying type as written (GCC's
+`-fshort-enums` would make every enumeration short; the driver refuses
+it as ABI-changing, so the frontend's choice is `packed`'s only). The
+frontend records it as `EnumInfo.compatible`, and
 `enumCompat` reads it from the unit's enum table. So the conversion is
 `Conv`'s between the compatible type and the floating type
 (`enumFltConvTys` replaces the enumerated type by it):
@@ -1985,7 +1987,12 @@ gives `assign` for a return or an initialiser and `cast` for a cast. In
 `e + 1.0` it applies the integer promotions to `e` first
 (`intPromotion`: to `unsigned int` for an `enum U` compatible with it,
 to `int` for a packed enumeration compatible with `unsigned char`). So
-the floating conversion there is from an integer type (`frontend_enum_float_conv`, `promotion_not_enumFlt`). `Conv` takes
+the floating conversion there is from an integer type (`frontend_enum_float_conv`, `promotion_not_enumFlt`).
+That promotion has no rule (the integer conversions of an enumerated
+value are outside the semantics, below), so mixed arithmetic such as
+`(enum U)2.9 + 1.0` is still stuck after the cast: `Red.convEnumFlt`
+covers a direct conversion between an enumerated and a floating type,
+not the promotion sequence of 6.3.1.8. `Conv` takes
 the target only, not a unit's tables, so the enumerated type is replaced
 in the redex rule, which has the unit (`X.act.unit`). For the same
 reason `NodeInSlice` cannot see the table: a conversion between an

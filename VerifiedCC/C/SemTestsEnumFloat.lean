@@ -30,11 +30,13 @@ with `unsigned char`, an incomplete `enum F`, C23 `enum B : bool` and
 * defined, so not undefined: `enum_to_double_not_ub`;
 * the activation's unit's table: `unit1_to_enum`, `unit1_to_enum_ub`;
 * outside the slice (stuck, not undefined): the incomplete `enum F`
-  (`incomplete_enum_stuck`), `enum B : bool` from a floating type
-  (`benum_from_double_stuck`), the conversion kinds `Conv` has no
+  (`incomplete_enum_no_step`, `incomplete_enum_stuck`), `enum B : bool`
+  from a floating type (`benum_no_step`, `benum_from_double_stuck`), the conversion kinds `Conv` has no
   floating rule for (`convEnumFlt_kinds`, `enumFlt_ub_kinds`,
   `promotion_not_enumFlt`);
-* the frontend: `frontend_enum_float_conv`, `frontend_enum_compat`.
+* explicit casts (`fromCast`): `explicit_casts`;
+* the frontend: `frontend_enum_float_conv`, `frontend_enum_cast_flag`,
+  `frontend_enum_compat`.
 -/
 
 namespace VerifiedCC.C.SemTestsEnumFloat
@@ -162,6 +164,19 @@ theorem double_to_wenum (m : Mem) :
     Red ctxE (cv .assign (.float .double) (.enum 5) (.f64 one64)) m (.val (.int 1) []) m :=
   .convEnumFlt (by decide) rfl (.fltToWide (.inl rfl) rfl rfl rfl (by decide) (by decide +kernel))
 
+def twoPt9f : BitVec 32 := 0x4039999A             -- 2.9f
+
+/-- The frontend's explicit casts carry `fromCast := true`
+(`frontend_enum_cast_flag`): `(enum U)2.9f` with that flag is `2`, from
+`float`, and `(float)e` of it is `2.0f`, as in `(float)(enum U)2.9f`. -/
+theorem explicit_casts (m : Mem) :
+    Red ctxE (.op (.conv .cast (rv (.float .float)) true false) (qt (.enum 0)) [.val (.f32 twoPt9f) []]) m
+      (.val (.int 2) []) m ∧
+    Red ctxE (.op (.conv .cast (rv (.enum 0)) true false) (qt (.float .float)) [.val (.int 2) []]) m
+      (.val (.f32 0x40000000) []) m :=
+  ⟨.convEnumFlt (by decide) rfl (.fltToInt (.inr rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel)),
+    .convEnumFlt (by decide) rfl (.intToFlt (.inr (.inr rfl)) rfl (by decide) rfl rfl (by decide +kernel))⟩
+
 /-! ### Undefined (C17 6.3.1.4p1) -/
 
 theorem flt_dbl : IsFlt T (.float .double) := by unfold IsFlt; decide
@@ -248,8 +263,32 @@ theorem two56_to_penum_ub (m : Mem) :
 
 /-! ### Outside the slice -/
 
-/-- A conversion to or from the incomplete `enum F` has no rule and is
-not undefined: stuck (GCC refuses it, "conversion to incomplete type";
+/-- No step from `double` to the incomplete `enum F` by `assign` or
+`cast`. -/
+theorem incomplete_enum_no_step {k : ConvKind} (hk : k = .assign ∨ k = .cast) (m : Mem) :
+    ¬ ∃ r' m', Red ctxE (cv k (.float .double) (.enum 3) (.f64 one64)) m r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h with
+  | conv hc => exact no_conv_to_enum hk hc
+  | convEnumFlt _ hs => cases hs
+
+/-- No step from `double` to `enum B : bool` by `assign` or `cast`:
+`Conv.fltToInt` excludes `_Bool`. -/
+theorem benum_no_step {k : ConvKind} (hk : k = .assign ∨ k = .cast) (m : Mem) :
+    ¬ ∃ r' m', Red ctxE (cv k (.float .double) (.enum 4) (.f64 one64)) m r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h with
+  | conv hc => exact no_conv_to_enum hk hc
+  | convEnumFlt _ hs hc =>
+    cases hs
+    rcases hk with rfl | rfl <;>
+    · cases hc with
+      | fltToInt _ _ _ hd hb => cases hd; exact hb rfl
+      | fltToWide _ _ _ hd hw => cases hd; exact absurd hw (by decide)
+      | _ => simp_all
+
+/-- A conversion to or from the incomplete `enum F` has no rule
+(`incomplete_enum_no_step`) and is not undefined: stuck (GCC refuses it, "conversion to incomplete type";
 the frontend accepts it, `frontend_enum_compat`). -/
 theorem incomplete_enum_stuck (m : Mem) :
     enumFltConvTys unitE.enums (.float .double) (.enum 3) = none ∧
@@ -266,7 +305,8 @@ theorem incomplete_enum_stuck (m : Mem) :
 
 /-- `enum B : bool` from `double`: the conversion is `_Bool`'s, which
 `Conv` has by kind `toBool` only, not by `assign`, so it is outside the
-slice: stuck, not undefined. -/
+slice: stuck (no step, `benum_no_step`, by `assign` or `cast`), not
+undefined. -/
 theorem benum_from_double_stuck (m : Mem) :
     enumFltConvTys unitE.enums (.float .double) (.enum 4) = some (.float .double, .int .bool) ∧
       ¬ ConvInSlice T .assign (.float .double) (.int .bool) ∧
@@ -416,6 +456,31 @@ theorem frontend_enum_float_conv : True := by
     expectConv "enum E { A, B }; enum E f(double d) { return (enum E)d; }" .cast (.float .double) (.enum 0)
     match retArith "enum E { A, B }; double f(enum E e) { return e + 1.0; }" with
     | .ok r => unless r == (.usualArith, .int .uint, .intPromotion, .enum 0) do throwError m!"e + 1.0: unexpected"
+    | .error e => throwError m!"{e}"
+  trivial
+
+/-- `(float)(enum E)2.9f`, returned from a `float` function: both casts
+are `cast` with `fromCast := true`, `float` to `enum E` inside and `enum
+E` to `float` outside (the nodes of `explicit_casts`). -/
+def castFlags (src : String) : Except String (Bool × CType × CType × Bool × CType) :=
+  match SemTestsSmallGapsFrontend.parse "" src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some { body := .block _ ss, .. }, .. } =>
+      match ss.toList.findSome? (fun | .ret (some e) => some e | _ => none : Ast.Stmt → Option Ast.Expr) with
+      | some e => match e.node with
+        | .conv .cast x c₁ _ => match x.node with
+          | .conv .cast y c₂ _ => .ok (c₁, x.ty.ty, y.ty.ty, c₂, e.ty.ty)
+          | _ => .error "no inner cast"
+        | _ => .error "no outer cast"
+      | none => .error "no return"
+    | _ => .error "no function f with a block body"
+
+theorem frontend_enum_cast_flag : True := by
+  run_tac do
+    match castFlags "enum E { A, B }; float f(void) { return (float)(enum E)2.9f; }" with
+    | .ok r => unless r == (true, .enum 0, .float .float, true, .float .float) do
+        throwError m!"(float)(enum E)2.9f: unexpected {repr r}"
     | .error e => throwError m!"{e}"
   trivial
 

@@ -1044,6 +1044,16 @@ private def floatsOnly (src : String) : Bool :=
 #guard (idsAt? true "struct S { float a[2]; }; int f(void) { struct S s = {{1.0f, 2.0f}}; return s.a[0] > 0; }").map
   (· != []) == some true
 
+-- Conversions between an enumerated and a floating type stay outside the
+-- floats slice (docs/C-SEMANTICS.md, *Enumerated types and the floating
+-- types*; tests/intake/reject/enum-to-float.c, float-to-enum.c): the same
+-- programs with `unsigned` for the enumerated type are in it.
+#guard idsAt? true "double f(unsigned x) { return x; }" == some []
+#guard (idsAt? true "enum e { A }; double f(enum e x) { return x; }").map (·.contains "slice.type") == some true
+#guard idsAt? true "int f(void) { return (unsigned)2.5 == 1; }" == some []
+#guard (idsAt? true "enum e { A, B }; int f(void) { return (enum e)2.5 == B; }").map
+  (·.contains "slice.type") == some true
+
 /-- **The pin** (`check` is `checkAt false`): a function with a `double`
 local is refused by the intake of the language the compiler accepts,
 and accepted by the floats slice's. -/
