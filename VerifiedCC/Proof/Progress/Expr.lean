@@ -212,6 +212,39 @@ theorem GR.not_volRedex {r : RExpr} (h : GR L a r) (hv : VolRedex L.target r) : 
   · exact h.not_volAssign hv.1
   · exact hv
 
+/-! ### Atomics
+
+An expression of the slice has no atomic operation: `NodeInSlice` has no
+atomic node, so no `AtomicStep` and no `Step.atomicUB` applies to its
+redexes. -/
+
+theorem GR.not_atomicOp {n : ExprNode} {ty : QualType} {kids : List RExpr}
+    (h : GR L a (.op n ty kids)) (hn : AtomicNodeIn L.target n) : False := by
+  cases h with
+  | op hok =>
+    rcases hok with hok | ⟨_, _, _, rfl, -⟩ | ⟨_, _, rfl⟩
+    · cases n <;> simp_all [NodeInSlice, AtomicNodeIn]
+    · exact hn
+    · exact hn
+
+theorem GR.not_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc : AtomicAcc} (h : GR L a r)
+    (hv : AtomicStep X r m acc r' m') : False := by
+  cases hv <;>
+    (cases h with
+     | op hok => rcases hok with hok | ⟨_, _, _, hok, -⟩ | ⟨_, _, hok⟩ <;> simp_all [NodeInSlice])
+
+theorem GR.not_atomicVolStep {a' : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : GR L a r)
+    (hv : AtomicVolStep L a' r m ev r' m') : False := by
+  cases hv with
+  | load _ ha => exact h.not_atomicStep ha
+  | store _ ha => exact h.not_atomicStep ha
+
+theorem GR.not_atomicRedex {r : RExpr} (h : GR L a r) (hv : AtomicRedex L.target r) : False := by
+  unfold AtomicRedex at hv
+  split at hv
+  · exact h.not_atomicOp hv.2
+  · exact hv
+
 /-! ### `Plug` -/
 
 theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) : GR L a r ∧ (GR L a r' → GR L a e') := by
