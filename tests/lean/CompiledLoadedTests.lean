@@ -173,6 +173,9 @@ theorem cc_compiled : True := by
 /-- A unit that uses a declared `long double` object. -/
 def ldSrc : String := "extern long double ld; void *get(void) { return &ld; }"
 
+/-- A unit of `int`s only, the same at both x86-64 profiles. -/
+def intSrc : String := "extern int n; int get(void) { return n; }"
+
 /-- Parse and elaborate `src` for the frontend's target profile `T`, without
 preprocessing (`IR.Lc.LowerTests.parse`, at `T`). -/
 def parseFor (T : CFrontend.Target) (src : String) : Except String CFrontend.Ast.Program :=
@@ -191,7 +194,8 @@ the x87 format none, `C.fltFmt`), so the environment is asked only its
 alignment, 16 (`objAligns`); for the `-mlong-double-64` profile
 (`Target.x86_64_linux_ldbl64`) it is an 8-byte object of alignment 8
 (`objs`); and only the latter pair passes the statements' link premise
-`(srcOf T units).WF`. -/
+`(srcOf T units).WF`, which, for a unit the same at both profiles,
+rejects a unit read at the profile it was not elaborated for. -/
 theorem iface_reads_target : True := by
   run_tac do
     let ofE {α} : Except String α → Lean.Elab.Tactic.TacticM α
@@ -212,11 +216,19 @@ theorem iface_reads_target : True := by
     expectEq (Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux_ldbl64 [(opts, p')]),
         Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux [(opts, p')]),
         Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux [(opts, p)])) (true, false, false)
+    -- The target's name alone: a unit of `int`s links at the profile it
+    -- was elaborated for and not at the other.
+    let q ← ofE (parseFor .x86_64_linux intSrc)
+    let q' ← ofE (parseFor .x86_64_linux_ldbl64 intSrc)
+    expectEq (Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux [(opts, q)]),
+        Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux_ldbl64 [(opts, q')]),
+        Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux_ldbl64 [(opts, q)]),
+        Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux [(opts, q')])) (true, true, false, false)
   trivial
 
 /-- The frontend's profiles have distinct names, so a unit's recorded
 target name (`C.Linked.WF`'s `target`) determines the profile among them
-(`Main.RefinesAt`'s `T ∈ Target.all`). -/
+(`Main.srcOf`). -/
 example : (CFrontend.Target.all.map (·.name)) = ["x86_64-linux", "aarch64-linux", "x86_64-linux-ldbl64"] := rfl
 
 

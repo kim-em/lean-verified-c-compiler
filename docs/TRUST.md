@@ -204,9 +204,11 @@ takes the frontend's `Target` as a parameter, and so do the statements
 `ImageStart`, `pins` and `pin` take the C-level target `T` (the units
 must already be elaborated for it, as `C.Linked.WF` asks by the
 target's name; `srcOf` does not retarget them), and the refinement
-statements are stated for it (`RefinesAt`, `SafeAt`), which must be one
-of the frontend's profiles (`T ∈ Target.all`, whose names are
-distinct), so that the name a unit records names one profile. That a
+statements are stated for it (`RefinesAt`, `SafeAt`), meant at one of
+the frontend's profiles (`Target.all`, whose names are distinct, so
+that the name a unit records names one profile): they are only ever
+instantiated, at `Target.x86_64_linux` for the main theorems, so no
+premise restricts `T`. That a
 unit's recorded values (`sizeof`, the layouts) are that profile's is
 not a premise: the statements are about the ASTs as given, and the
 values agree when the frontend elaborated the unit at the profile
@@ -233,6 +235,14 @@ would fit:
 - the C memory: `C.Mem.addrBound := 2 ^ 47`, x86-64's lower canonical
   half (an AArch64 user address space is usually `2 ^ 48`), and the
   System V layouts assumed in `C/Value.lean`'s documentation;
+- the C semantics' System V rules, which take `T` but follow x86-64
+  whatever it is: `C.localAlign` gives an automatic array of 16 bytes or
+  more 16-byte alignment (the SysV x86-64 rule, GCC's behaviour there),
+  and the variadic calls out (`C.VaCallOut`) have System V's `va_list`
+  layout only (`Target.vaList`), so on another target such a call, which
+  C17 7.16.1.1 defines, is outside the domain (no rule). A statement instantiated at
+  `Target.aarch64_linux` is not a claim of AArch64 conformance of the
+  source semantics;
 - the acceptance predicates: `Slice` (sizes from
   `x86_64_linux.intLayout`, `objSize`, `objAlign` and `subobject` at
   `x86_64_linux`, `targetName`), `Typed` (`T := x86_64_linux`, the

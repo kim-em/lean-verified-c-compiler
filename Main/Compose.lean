@@ -438,7 +438,7 @@ theorem lower_correct_proved : ∀ (units : List (Opts × Ast.Program)) (lcs : L
 
 /-- **Theorem 2 from the chain.** -/
 theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
-  intro _ E units bases foreign envRet L st s₀ hL hwf hld hA
+  intro E units bases foreign envRet L st s₀ hL hwf hld hA
   obtain ⟨objs, hc, hb, hbsa, hf, hl⟩ := linkedFromObj_of hL
   have hbs := fun i o b h1 h2 => (hbsa i o b h1 h2).1
   have hal : BasesAligned objs bases := fun i o b h1 h2 => (hbsa i o b h1 h2).2
@@ -516,7 +516,7 @@ theorem ProgressStatement.of_units (h : ProgressUnits) : ProgressStatement := by
 /-- **Theorem 2' from the chain and source progress.** -/
 theorem Chain.noStuck (c : Chain) (hprog : ProgressStatement) : NoStuckStatement compileObj := by
   intro E units bases foreign envRet L st s₀ hL hwf hld hA hin
-  obtain ⟨c₀, hc₀, hr⟩ := c.refines (.head _) E units bases foreign envRet L st s₀ hL hwf hld hA
+  obtain ⟨c₀, hc₀, hr⟩ := c.refines E units bases foreign envRet L st s₀ hL hwf hld hA
   refine ⟨c₀, hc₀, fun bt hbt => ?_⟩
   obtain ⟨bs, hbs, hi⟩ := hr bt hbt
   exact ⟨bs, hbs, hi, fun tr h => hprog E units c₀ hin hc₀.openInit tr (h ▸ hbs)⟩
@@ -537,8 +537,8 @@ theorem refines_safe {σ τ ε : Type} {T : LTS τ ε} {S : LTS σ ε} {t : τ} 
 
 /-- **The safe-program corollary from Theorem 2.** -/
 theorem safe_of_refines {compile : Compiler} (h : RefinesStatement compile) : SafeStatement compile := by
-  intro hT E units bases foreign envRet L st s₀ hL hwf hld hA hsafe
-  obtain ⟨c₀, hc₀, hr⟩ := h hT E units bases foreign envRet L st s₀ hL hwf hld hA
+  intro E units bases foreign envRet L st s₀ hL hwf hld hA hsafe
+  obtain ⟨c₀, hc₀, hr⟩ := h E units bases foreign envRet L st s₀ hL hwf hld hA
   exact ⟨c₀, hc₀, refines_safe hr (hsafe c₀ hc₀)⟩
 
 /-! ## Totality -/
