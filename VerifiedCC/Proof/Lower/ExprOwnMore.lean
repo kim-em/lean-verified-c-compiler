@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprOwn
 import VerifiedCC.Proof.Lower.ExprIte
+import VerifiedCC.Proof.Lower.ExprFlt
 
 /-!
 # One step of a head node's own code: the remaining heads
@@ -21,11 +22,10 @@ import VerifiedCC.Proof.Lower.ExprIte
 * the copy of the chosen operand's value of a `?:` (`Own.condValRight`),
   C's `Red.valR`.
 
-`!e`, `(_Bool)e` and the second operand of `&&` and `||` hold at either
-flag (`HeadOKAt`); the `ptrAdd` and the `?:` copy are still at `false`.
-Then `OwnAt.toMR` (a head matches its own code, at either flag) and `own_headOK`: every
-head other than a combined redex (`CombinedHead`, whose load leads to
-the mid-stage `MidM`) has `HeadOK`.
+All of them hold at either flag (`HeadOKAt`). Then `OwnAt.toMR` (a head
+matches its own code) and `own_headOK`: at either flag, every head other
+than a combined redex (`CombinedHead`, whose load enters the mid-stage,
+`MidHAt`) has `HeadOKAt`; the floating heads are `ExprFlt.lean`'s.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -217,10 +217,11 @@ include hA
 
 /-- **The copy of a `?:`'s chosen operand's value** into the node's
 temporary: C's `Red.valR`. -/
-theorem head_condValRight {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄} (hg : GR L a (.seqd (.cond cnd x y) ty fp kb))
-    (ht : TR Y (.seqd (.cond cnd x y) ty fp kb)) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
-    (hmr : MR X G ρ m kb n₅ [] (some ⟨t, eb⟩) n₃) :
-    HeadOK L a X G ρ m (.seqd (.cond cnd x y) ty fp kb) n (.instr (.set (⟨n₂⟩ : Temp t) eb)) []
+theorem head_condValRight {fl : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄}
+    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb))
+    (ht : TRAt Y fl (.seqd (.cond cnd x y) ty fp kb)) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
+    (hmr : MRAt X G ρ m fl kb n₅ [] (some ⟨t, eb⟩) n₃) :
+    HeadOKAt L a X G ρ m fl (.seqd (.cond cnd x y) ty fp kb) n (.instr (.set (⟨n₂⟩ : Temp t) eb)) []
       (some ⟨t, .temp ⟨n₂⟩⟩) n₄ := by
   have hcu := MRAt.catchUp (m := m) hA hmr rfl (gr_seqd hg) (tr_seqd ht)
   have hb := (MRAt.bounds hmr).1
@@ -303,10 +304,10 @@ end
 /-- **The `ptrAdd` of pointer arithmetic**, its signed offset ready: C's
 `Red.ptrAdd`, unless it has no rule (the operands' accesses conflict, or
 the result is outside the object). -/
-theorem head_ptrAddLast {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} (hv : vp.eval G ρ = some (.ptr q)) (h₀ : n ≤ n₀)
+theorem head_ptrAddLast {fl : Bool} {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} (hv : vp.eval G ρ = some (.ptr q)) (h₀ : n ≤ n₀)
     (ho : (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int (if sub then -j else j))) (hn : n₀ ≤ n₃)
     (hxr : ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr))) :
-    HeadOK L a X G ρ m (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
+    HeadOKAt L a X G ρ m fl (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
       (.instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o⟩) sz none)) [] (some ⟨.ptr, .temp ⟨x⟩⟩) n₃ := by
   refine HeadOKAt.instr rfl (fun ρ' m' hi => ?_) (.some hxr) (by omega) (fun h => ?_)
   · cases hi with
@@ -405,31 +406,33 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
 /-! ### Every head but a combined redex -/
 
 /-- The combined redexes (`compoundAssign`, `incDec` and their pointer
-forms): their load leads to the mid-stage `MidM` (lane A21). -/
+forms, floating ones included): their load enters the mid-stage
+(`own_enter`, `EnterOK`, to `MidHAt` at the flag; lane A21). -/
 def CombinedHead : C.RExpr → Prop
   | .op (.compoundAssign ..) _ _ | .op (.ptrCompoundAssign ..) _ _ | .op (.incDec ..) _ _
   | .op (.ptrIncDec ..) _ _ => True
   | _ => False
 
-/-- **Every head other than a combined redex has `HeadOK`.** -/
-theorem own_headOK (hP : StepParts) {k n s rest r n'} (henv : NodeEnv X G L a m) (hg : GR L a k) (ht : TR Y k)
-    (ho : Own X G ρ m k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap) :
-    HeadOK L a X G ρ m k n s rest r n' := by
+/-- **Every head other than a combined redex has `HeadOKAt`**, at either
+flag. -/
+theorem own_headOK {fl : Bool} (hP : StepParts) {k n s rest r n'} (henv : NodeEnv X G L a m) (hg : GR L a k)
+    (ht : TRAt Y fl k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap) :
+    HeadOKAt L a X G ρ m fl k n s rest r n' := by
   have hA := henv.atom
   have hT : X.T = L.target := hA.T.trans henv.T.symm
   generalize hc : s :: rest = code at ho
   cases ho with
-  | cond h => subst hc; exact head_steps hP.cond henv hg ht h
-  | ptrConv h => subst hc; exact head_steps hP.ptrConv henv hg ht h
-  | ovf h => subst hc; exact head_steps hP.ovf henv hg ht h
-  | copy h => subst hc; exact head_steps hP.copy henv hg ht h
+  | cond h => subst hc; exact head_steps (hP.cond fl) henv hg ht h
+  | ptrConv h => subst hc; exact head_steps (hP.ptrConv fl) henv hg ht h
+  | ovf h => subst hc; exact head_steps (hP.ovf fl) henv hg ht h
+  | copy h => subst hc; exact head_steps (hP.copy fl) henv hg ht h
   | valSet hv hty hx hx' =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valSet hv hty hx hx'
   | load hl hs hal =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_load hA hP hT henv.T henv.minv henv.pos hg ht hl hs hal
   | ptrToInt h hs =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrToInt hA hT hg ht h hs
-  | intToPtr => exact (tr_intToPtr hA ht).elim
+  | intToPtr => exact (tr_intToPtr ht).elim
   | convInt hck h hs =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_convInt hA hT hck hg ht h hs
   | @unary _ op _ _ _ _ _ _ _ _ _ h hk =>
@@ -459,10 +462,18 @@ theorem own_headOK (hP : StepParts) {k n s rest r n'} (henv : NodeEnv X G L a m)
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_condValRight hA hg ht hn h₅ h₃ hb
   | assign hl hs hr hal =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_assign hA hP hT henv.T hg ht hl hs hr hal
-  | compound | ptrCompound | incDec | ptrIncDec => exact (hnc trivial).elim
+  | compound | ptrCompound | incDec | ptrIncDec | fcompound | fincDec => exact (hnc trivial).elim
   | call =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_call
   | trap => simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact (hh rfl).elim
+  | fltConv hck h hs hnb hst hv =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_fltConv hA hck hg ht h hs hnb hst hv
+  | fneg h hk =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_fneg hA hg ht h hk
+  | farith ha hb hk ho =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_farith hA hg ht ha hb hk ho
+  | fcmp _ ha hb hk =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_fcmp hA hg ht ha hb hk
 
 end
 

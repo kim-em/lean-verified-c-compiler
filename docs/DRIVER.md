@@ -481,7 +481,16 @@ build runs, instead of noting it (under the compile default, after the
 code-model probes, `gcc -E -dM`, which write no output of the build
 (only their dependency files, in the driver's scratch directory): so without a host
 gcc the probe's failure is reported instead; #187's seventeenth and
-eighteenth reviews). This is a temporary deviation from PLAN.md
+eighteenth reviews). That order applies once the invocation passes the
+checks that precede the probes: what C input refuses (an option
+lean-c-frontend cannot take, such as `-Werror`, a macro prefix map, or
+a dependency-output option forwarded with `-Wp,` or `-Xpreprocessor`)
+is refused before them, and so is a refusal of the build's planning,
+which comes first (`-c -o one.o a.c b.c`), so that the probes do not
+run, and `-static
+-fvcc-require-image-check -Werror a.c` reports `-Werror` even without a
+host gcc. Under `-v`, the banner, which asks the host gcc for its
+version, comes before that refusal. This is a temporary deviation from PLAN.md
 (*Testing*, item 6), recorded in `docs/TRUST.md`. A final link of an executable for which
 the build plan compiles no C in the invocation (objects compiled earlier
 by `lean-cc -c`, a partial link `lean-cc -r`, archives, `-l` libraries,

@@ -406,6 +406,12 @@ def normPath (p : String) : String :=
   let cs := (p.splitOn "/").filter fun c => c != "" && c != "."
   (if abs then "/" else "") ++ "/".intercalate cs
 
+/-- The refusal of a dependency-output option `w` forwarded to the
+preprocessor (`forwardedDepOutput`) with C input (`compileSteps`, and
+before the code-model probes). -/
+def forwardedDepMsg (w : String) : String :=
+  rejectMsg w "a dependency-output option given through -Wp, or -Xpreprocessor cannot be kept private until the compilation of C succeeds; give it directly (-MD, -MMD, -MF FILE)"
+
 /-- Steps that compile one compilable input to assembly in `asmFile`, and
 then, unless `obj` is `none` (`-S`), assemble it to `obj`. `scratch` is a
 private base name for this input's temporary files.
@@ -425,7 +431,7 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
   let mut publish : Array Step := #[]
   if i.lang == .c then
     if let some w := forwardedDepOutput o then
-      throw (rejectMsg w "a dependency-output option given through -Wp, or -Xpreprocessor cannot be kept private until the compilation of C succeeds; give it directly (-MD, -MMD, -MF FILE)")
+      throw (forwardedDepMsg w)
   if i.lang == .c && (hasDepFile o || o.saveTemps.isSome || o.cppOutArgs.contains "-H") then
     let pp := if o.saveTemps.isSome then auxBase o i ++ ".i" else scratch ++ ".i"
     if hasDepFile o then
