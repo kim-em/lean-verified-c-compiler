@@ -147,6 +147,23 @@ r = json.load(open("fnv1a.rec")); r["source"]["std"] = "c89"
 open("otherstd.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 expect_refused "a record naming another dialect" "another source, directory, dialect" \
   --check-ast-record=otherstd.rec fnv1a.o
+# Repeated members: JSON readers differ on which they take.
+py '
+r = open("fnv1a.rec").read()
+open("repeat.rec","w").write(r.replace("{\"format\":", "{\"unit\":{\"sha256\":\"0\",\"document\":\"x\"},\"format\":", 1))'
+expect_refused "a record repeating a member" "repeats a member name" --check-ast-record=repeat.rec fnv1a.o
+# Another AST encoding version.
+py '
+import json
+r = json.load(open("fnv1a.rec")); r["ast"]["encodingVersion"] = 2
+open("otherenc.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "an AST in another encoding version" "another encoding" --check-ast-record=otherenc.rec fnv1a.o
+# A namespace on a C source unit's tag.
+py '
+import json
+r = json.load(open("fnv1a.rec")); r["config"]["unitTag"]["namespace"] = "Foo"
+open("ns.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "a C source unit tag with a namespace" "not the one lean-cc derives" --check-ast-record=ns.rec fnv1a.o
 # A record whose unit is another unit's, with every digest made consistent:
 # the replayed compilation is not the object's.
 py '
@@ -214,6 +231,10 @@ echo '#define UNUSED 1' > hdr.h
 alias_refused "the record over an included header" hdr.h -c fnv1a.c -include hdr.h -o hdr.o -fvcc-ast-record=hdr.h
 echo 'not a record' > notes.txt
 alias_refused "the record over a file that is not a record" notes.txt -c fnv1a.c -o notes.o -fvcc-ast-record=notes.txt
+rm -f fresh.o
+if "$cc" -c fnv1a.c -o fresh.o -fvcc-ast-record=fresh.o > r.log 2>&1; then fail "alias: the record and the object at one absent path accepted"
+elif [ ! -e fresh.o ] && has "written by this build and also" < r.log; then pass "alias: the record and the object at one absent path refused, nothing written"
+else fail "alias: the record and the object at one absent path wrote it"; fi
 cp fnv1a.o same.o
 if "$cc" -c fnv1a.c -o same.o -fvcc-ast-record=same.o > r.log 2>&1; then fail "alias: the record over the object accepted"
 else pass "alias: the record over the object refused"; fi

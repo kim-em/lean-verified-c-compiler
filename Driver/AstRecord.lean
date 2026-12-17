@@ -163,6 +163,17 @@ def strField (j : Json) (path : List String) : Except String String := do
   | .str s => pure s
   | _ => throw s!"the record's '{".".intercalate path}' is not a string"
 
+/-- Does no object in `j` repeat a member name? `Json.get?` reads the
+first of repeated members, other readers the last, so a record with
+repeated members could name one unit to the check and another to its
+consumer: it is refused. -/
+partial def noRepeats : Json → Bool
+  | .obj fs =>
+    let ks := fs.map (·.1)
+    (ks.toList.eraseDups.length == ks.size) && fs.all (noRepeats ·.2)
+  | .arr xs => xs.all noRepeats
+  | _ => true
+
 /-- **The proof identity** of a record (#293, section 6): the canonical
 encodings of the theorems' own inputs for the unit, the post-intake unit
 (`unit.document`) and its `Compile.Opts` (the tag, `config.unitTag.tag`,
@@ -175,6 +186,7 @@ their identities are equal strings: the comparison is of the encodings,
 not of their digests. A link's identity is the ordered list of its
 units'. -/
 def identity (j : Json) : Except String String := do
+  unless noRepeats j do throw "the record repeats a member name"
   let doc ← strField j ["unit", "document"]
   return (Json.obj #[("unit", .str doc),
     ("opts", .obj #[("unitTag", .str (← strField j ["config", "unitTag", "tag"])),
@@ -185,6 +197,7 @@ def sameIdentity (a b : Json) : Except String Bool := return (← identity a) ==
 
 /-- `cond`, or the error `msg`. -/
 def ensure (cond : Bool) (msg : String) : Except String Unit := if cond then .ok () else .error msg
+
 
 /-- Is `b` an ELF64 little-endian relocatable object (`ET_REL`)? -/
 def isRelocatable (b : ByteArray) : Bool :=
@@ -205,6 +218,7 @@ is the result. -/
 def checkWith (rec : String) (obj : ByteArray) (exe version : String)
     (ast : Option String) : Except String String := do
   let j ← (Json.parse rec).mapError (s!"the record is not JSON: {·}")
+  ensure (noRepeats j) "the record repeats a member name (an object with two members of one name)"
   let f ← strField j ["format"]
   ensure (f == formatName) s!"the file is not an AST record (format '{f}', not '{formatName}')"
   ensure ((field j ["version"]).toOption == some (num formatVersion))
@@ -238,6 +252,9 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   let sys ← strings "system files" (← field j ["intakeInputs", "systemFiles"])
   -- The intake, replayed: the elaborated AST the record embeds, pruned by
   -- the recorded system files, is exactly the unit.
+  ensure ((← strField j ["ast", "encoding"]) == Ast.JsonCodec.formatName &&
+      (field j ["ast", "encodingVersion"]).toOption == some (num Ast.JsonCodec.formatVersion))
+    "the record's AST is in another encoding than this lean-cc's frontend reads"
   let adoc ← strField j ["ast", "document"]
   ensure ((← strField j ["ast", "sha256"]) == Sha256.hashString adoc)
     "the record's AST document does not have the record's AST SHA-256"
@@ -271,6 +288,11 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
     "the object's unit record names another source, directory, dialect, PIE level or preprocessing than the record"
+  -- The tag of a C source unit: derived from its resolved path, with no
+  -- namespace or root (those are a frozen unit's, #293).
+  ensure (tag == CUnit.tagOf d.canonical && (← field j ["config", "unitTag", "namespace"]) == .null &&
+      (← field j ["config", "unitTag", "root"]) == .null)
+    "the record's unit tag is not the one lean-cc derives from its source path"
   -- The AST given: exactly the record's elaborated AST.
   if let some a := ast then
     let p ← (Ast.JsonCodec.decodeString a).mapError fun e => s!"the AST given does not decode: {e.msg}"

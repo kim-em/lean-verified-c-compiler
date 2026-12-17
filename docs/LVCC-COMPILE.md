@@ -41,7 +41,9 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   (`astRecordDestRefusal?`, checked before the compile and again before
   the record is written). So the record never replaces another file,
   such as a header that lean-c-frontend's preprocessing read but the host
-  scan did not list.
+  scan did not list. The record is staged in a new file beside `FILE`
+  and renamed over it, so a symbolic link put at `FILE` meanwhile is
+  replaced, not followed.
 - Every other flag is as for any `lean-cc -c` (docs/DRIVER.md). The flags
   that would change the semantics are refused there. The unit is
   compiled under `C.Profile.base`, the one profile there is
@@ -55,7 +57,8 @@ old object and record that still match each other. The check (below)
 refuses a record whose object is not the one it names, a mismatched or
 stale pair after a successful rebuild that changed the object. It does
 not read the source, so whether the record is that of the current source
-is the consumer's question: compare its AST with the record (check 8).
+is the consumer's question: compare its AST with the record (check 8)
+and its theorem inputs with the record's `identity`.
 
 **Determinism.** The same invocation, in the same directory, on the same
 files, with the same `lean-cc` and the same preprocessing environment,
@@ -120,7 +123,8 @@ This mode is selected by the first argument (as `--check-image` is). It
 exits 0 and prints the unit's digest if every check passes; otherwise it
 exits 1, naming the first check that failed (`AstRecord.checkWith`):
 
-1. the record is of this format and version;
+1. the record is of this format and version, and no object in it repeats
+   a member name (JSON readers differ on which of two they take);
 2. it was written by this `lean-cc`: the same `producer.version`,
    `executableSha256`, `toolchain` and `pins`;
 3. the object's bytes, read once, have the record's `object.sha256` and
@@ -129,7 +133,8 @@ exits 1, naming the first check that failed (`AstRecord.checkWith`):
    canonical encoding of the AST it decodes to, that AST passes the
    frontend's `WellTyped` checker and the intake's decision
    (`Compile.sourceCheck`), and `intakeInputs` is of the kind `system-files`;
-5. the intake, replayed: `ast.document` has the digest `ast.sha256`, is
+5. the intake, replayed: `ast.encoding` and `ast.encodingVersion` are the
+   frontend's (`cfrontend/ast`, 1), `ast.document` has the digest `ast.sha256`, is
    canonical, and pruned by `intakeInputs.systemFiles` (`Slice.prune`)
    gives exactly `unit.document`;
 6. compiling the unit with `config.unitTag.tag` and `config.profile`
@@ -141,7 +146,9 @@ exits 1, naming the first check that failed (`AstRecord.checkWith`):
    the record's: the source path, resolved path (also
    `config.unitTag.path`) and directory, `-std=`, `-w`, the PIE level
    (also `config.codegen.pie`), the preprocessor arguments and the
-   include-path variables. The other `codegen` settings (`optLevel`,
+   include-path variables. The tag is the one lean-cc derives from the
+   resolved path (`CUnit.tagOf`), and `config.unitTag.namespace` and
+   `root` are null. The other `codegen` settings (`optLevel`,
    `visibility`, the section flags) are informational: they change no
    compiled code, and the note does not record them;
 8. with `--ast=FILE` (an AST in the frontend's encoding, for instance
@@ -160,9 +167,13 @@ What this does and does not establish:
   the compiled model directly.
 - The record is not trusted for soundness: everything the check
   accepts, it recomputed. A consumer that wants the guarantee about its
-  own AST compares that AST with the record, by check 8, or its
-  post-intake unit and options with the record's `identity`. It should
-  not rely on the record's digests alone.
+  own AST must compare the theorems' inputs it uses with the record's
+  `identity`: the post-intake unit (`unit.document`) and the options
+  (`config.unitTag.tag`, `config.profile`). Check 8 alone shows only
+  that its elaborated AST is the one lean-cc started from; a consumer
+  that prunes that AST itself (with other system files), or states its
+  theorem with other options, proves something about another unit. It
+  should not rely on the record's digests alone.
 
 ## What the theorems give for the unit
 
@@ -266,9 +277,12 @@ For a link `L` whose `units` include the record's pair:
    *The linked-image check in the driver*).
 2. **The source units link**: `(srcOf Target.x86_64_linux units).WF`
    (`C.Linked.WF`, `VerifiedCCSpec/C/Program.lean`). Among its fields:
-   the units were elaborated for x86-64 Linux, a symbol has at most one
-   definition and is an object or a function, not both, and its
-   declarations have compatible types across units.
+   each unit's target name is the link's (`target`, a comparison of
+   names), a symbol has at most one definition and is an object or a
+   function, not both, and its declarations have compatible types across
+   units. That a unit's sizes and layouts really are x86-64 Linux's is
+   not a field: for this unit the frontend elaborated it for that target;
+   for the consumer's other units it is the consumer's to establish.
    The driver checks it (`CLinkCheck.wfCheck`) only of the links whose
    image it checks; for every other link (a partial link `-r`, a link
    outside the check's scope, a Lake link) it is the consumer's premise.
@@ -376,7 +390,7 @@ vacuous for that environment (PLAN.md).
 ### What a consumer trusts at `lvcc-compile`
 
 With the record checked and the consumer's AST compared with it
-(check 8, or `identity`), the object is the compiled model of the AST
+(`identity`, with check 8 for its provenance), the object is the compiled model of the AST
 the consumer's proof is about, except for what the trusted base lists
 for every `lean-cc -c` object (docs/TRUST.md): Lean and the semantics as
 stated, the driver (including the record writer and this check), the

@@ -263,9 +263,21 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
     unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile },
     tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel,
     object := ← IO.FS.readBinFile out, asm := u.asm, note }
-  match AstRecord.encode src with
-  | .ok text => IO.FS.writeFile f text
-  | .error e => die s!"lean-cc: -fvcc-ast-record={f}: {e}"
+  let text ← match AstRecord.encode src with
+    | .ok text => pure text
+    | .error e => die s!"lean-cc: -fvcc-ast-record={f}: {e}"
+  -- Staged in a new file beside `f` (created exclusively), and renamed
+  -- over `f` once its destination is checked again: no other file is
+  -- truncated, and no symbolic link at `f` is followed.
+  let tmp := s!"{f}.tmp-{← IO.Process.getPID}"
+  try IO.FS.withFile tmp .writeNew fun h => h.putStr text
+  catch e => die s!"lean-cc: -fvcc-ast-record={f}: the staging file {tmp} cannot be created: {e}"
+  try
+    if let some e ← astRecordDestRefusal? f true then throw (IO.userError e)
+    IO.FS.rename tmp f
+  catch e =>
+    try IO.FS.removeFile tmp catch _ => pure ()
+    die s!"{e}"
 
 def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- Informational queries are answered and nothing is compiled, as in GCC.
