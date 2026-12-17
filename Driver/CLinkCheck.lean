@@ -319,9 +319,13 @@ def unitKeys (KC : Array UnitKeys) (L : Linked) (u : Nat) : UnitKeys :=
 
 /-- The key of an unnamed member: of one of structure or union type, its
 shape and canonical key (`shapeKey`, `canonKey`); of another, its
-`scalarKey`. Two members whose types are compatible have one key (their
-members correspond, by name or layout, recursively, unions' in any
-order). Two unnamed members of one union with one key make the same
+`scalarKey`. Two members whose types are compatible mostly have one key
+(their members correspond, by name or layout, recursively, unions' in
+any order), but not always: an unnamed bit-field of an enumerated type
+and one of its compatible integer type have one key only with `ik`, and
+inside an unnamed structure or union never (`canonKey` records the tag).
+Keys only guide the search: differing keys make it fail, so the check
+refuses, which proves no incompatibility. Two unnamed members of one union with one key make the same
 names accessible, so none (a union's member names are distinct): their
 keys then record every member down to the bit-fields (of an enumerated
 type, its tag only), and two with one key are alike, short of two
@@ -335,8 +339,8 @@ def unnamedKey (K : UnitKeys) (ik : Bool) (m : Member) : String :=
   | none => scalarKey K.es ik m
 
 /-- The key a member of a union is sorted by: its name, or for an
-unnamed one, its `unnamedKey`, the unnamed first. Members that can
-correspond have equal keys. -/
+unnamed one, its `unnamedKey`, the unnamed first. Members that
+correspond mostly have equal keys (`unnamedKey` says when not). -/
 def memberKey (K : UnitKeys) (ik : Bool) (m : Member) : Bool × String :=
   match m.name with
   | some n => (true, n)
@@ -361,7 +365,9 @@ theorem sortByKey_perm (k : Member → Bool × String) (ms : List Member) : (sor
 /-- `C.MembersCorrespond`, decided (soundly): the members in the order
 written, or else a greedy correspondence (`corr`) of the members of each
 sorted by key (`k`, `k'`: `memberKey`), when the sorted keys agree
-(members that correspond have one key, so otherwise there is none). A
+(otherwise it fails; as members that correspond can have different
+keys, `unnamedKey`, a failure does not show that there is none: the
+check then refuses, soundly). A
 member then meets the members of its key first in the pool, so the search
 costs no scan of other keys; and members of one union with one key are
 alike (`unnamedKey`), so taking the first loses no correspondence. -/

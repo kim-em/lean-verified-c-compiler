@@ -82,6 +82,10 @@ theorem scalarSize_compat {T : Target} {R : Nat → Nat → Bool} {E : VerifiedC
     cases a <;> cases b <;> first | rfl | exact absurd h (by decide)
   · rw [← hn, ← hn']
   · rw [← hn, ← hn']
+  · rcases h.2 with hs | hs
+    · rw [← hn.2, ← hn'.2, hs]
+    · rename_i a _ _ _ _ _
+      cases a <;> simp_all [atomicScalarOk]
 
 theorem sizeOf_compat {T : Target} {R : Nat → Nat → Bool} {E : VerifiedCC.C.EnumCmp} {t t' : CType} (h : tyCompatIn R E t t' = true) {n n' : Nat}
     (hn : C.sizeOf T t = some n) (hn' : C.sizeOf T t' = some n') : n = n' := by

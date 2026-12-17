@@ -26,6 +26,14 @@ namespace VerifiedCC.Target.Open
 
 open CFrontend CFrontend.Ast
 
+/-- Atomics: compatible bases are accessed alike. -/
+theorem atomicScalarOk_of_compat (T : CFrontend.Target) {a b : CType} (sz : Nat) (h : C.tyCompat a b = true) :
+    C.atomicScalarOk T a sz = C.atomicScalarOk T b sz := by
+  cases a <;> cases b <;> simp only [C.tyCompat, Bool.false_eq_true] at h <;> first | rfl | skip
+  all_goals first
+    | (obtain rfl := IntKind.eq_of_beq' h; rfl)
+    | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
+
 /-- Compatible types have the same scalar size. -/
 theorem scalarSize_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
     C.scalarSize T t = C.scalarSize T t' := by
@@ -34,6 +42,10 @@ theorem scalarSize_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyComp
   all_goals first
     | (obtain rfl := IntKind.eq_of_beq' h; rfl)
     | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
+    | (rename_i a sz _ b sz' _
+       simp only [Bool.and_eq_true, beq_iff_eq] at h
+       obtain ⟨h, rfl⟩ := h
+       simp only [C.scalarSize, atomicScalarOk_of_compat T sz h])
 
 /-- Compatible types have the same ABI width. -/
 theorem abiWidth_of_compat (T : CFrontend.Target) {t t' : CType} (h : C.tyCompat t t' = true) :
@@ -111,6 +123,19 @@ theorem scalarSize_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool}
     | (simp [C.scalarSize] at hx hy; done)
     | (obtain rfl := IntKind.eq_of_beq' h; rfl)
     | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
+    | (rename_i a sz _ b sz' _
+       -- Both atomic bases are accessed (`atomicScalarOk`), so neither is
+       -- a structure, and the sizes agree.
+       simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+       simp only [C.scalarSize] at hx hy ⊢
+       split at hx
+       · split at hy
+         · rename_i ha hb
+           obtain ⟨-, hs | hs⟩ := h
+           · subst hs; simp [ha, hb]
+           · cases a <;> simp at hs; simp [C.atomicScalarOk] at ha
+         · cases hy
+       · cases hx)
 
 /-- Compatible types that both have an ABI width have the same one. -/
 theorem abiWidth_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType}

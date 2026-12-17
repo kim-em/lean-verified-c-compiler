@@ -2069,11 +2069,11 @@ theorem link_compat_c17 : True := by
   -- `enum __attribute__((packed)) E { A }` is `unsigned char`, which the
   -- promotions change, so `int f(enum E)` and `int f()` do not link; with
   -- `A = 65536` it is `unsigned int`, unchanged, and they do
-  -- (`promoChangesIn`).
+  -- (`promoChangesIn`; the call passes `0u`, an `unsigned int`, 6.5.2.2p6).
   run_tac expectEq (wfLinks? ["enum __attribute__((packed)) E { A }; int f(enum E x) { return 0; }",
     "int f(); int main(void) { return f(0); }"]) (some (false, false))
   run_tac expectEq (wfLinks? ["enum __attribute__((packed)) E { A = 65536 }; int f(enum E x) { return 0; }",
-    "int f(); int main(void) { return f(0); }"]) (some (true, true))
+    "int f(); int main(void) { return f(0u); }"]) (some (true, true))
   -- An aligned typedef's alignment is no qualifier for an object's
   -- declarations either: `AI g;` (aligned to 8) satisfies `extern int
   -- g;`; the reverse, `int g;` against `extern AI g;`, is refused, as the
