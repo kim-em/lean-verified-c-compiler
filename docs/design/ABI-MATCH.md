@@ -204,9 +204,13 @@ through the source's `envBad`, but the closed C model (`C.CStep`) has no
 `Main/Compose` and not statement text, keeps the open theorem's exception.
 A closed target behaviour is improved by a closed source behaviour, or
 there is a witness of a violation. The witness is a closed source
-execution whose trace is matched by a prefix of the target's, followed by
-one open environment step from its last state that goes `envBad`: the
-environment (libc, for a closed program) broke its contract. The witness
+execution, followed by one open environment step from its last state that
+goes `envBad`, whose trace *including that step's event* is
+`HasPrefixBy`-matched by the target's, as in `Beh.ImprovesBy`. The
+violation must be something the target did. A hypothetical step the
+target never made, such as a `threadStart`, excuses nothing (Codex's
+twentieth review of PR #230). This means the environment (libc, for a
+closed program) broke its contract. The witness
 is anchored to a *closed* source prefix, so it covers a bad callback
 during implicit exit processing too. There the target has already made
 `mainExit`, matched only by the closed model's `extCall "exit"`, and the
@@ -680,8 +684,11 @@ review).
   classifier (INTEGER, 64 bits). The `VaListAt` case of `AbiMatch` checks
   `p` in its slot, then the pointee by psABI §3.5.7's algorithm over
   `rest`. `vaNext` and `roundUp16` move there from Varargs.lean.
-- **Restriction: inbound `va_list`s (Q4 a).** A call in to a definition
-  with a `va_list` parameter is `callInUncovered`. The source goes `envBad`
+- **Restriction: inbound `va_list`s (Q4 a).** A call in to a callable
+  definition (`CallInTarget` holds) with a `va_list` parameter is
+  `callInUncovered`. If `CallInTarget` fails, it is §3's canonical
+  `callIn fa [] ops` instead, so the three cases stay disjoint (Codex's
+  twentieth review of PR #230). Either way the source goes `envBad`
   at the boundary and the body never runs, so this is not program UB.
   Coverage has a direction (`SigCovered : Dir → …`, `Dir := in | out`).
   `.in` excludes `va_list` parameters, and `.out` admits them through
