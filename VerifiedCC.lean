@@ -7,6 +7,7 @@ import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsOverflow
 import VerifiedCC.C.SemTestsMemcpy
+import VerifiedCC.C.SemTestsBuiltins2
 import VerifiedCC.C.SemTestsStrings
 import VerifiedCC.C.SemTestsCompoundCall
 import VerifiedCC.C.SemTestsInts
@@ -18,6 +19,7 @@ import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsMainArgvFrontend
 import VerifiedCC.C.SemTestsMultidim
 import VerifiedCC.C.SemTestsCompat
+import VerifiedCC.C.SemTestsCompatGaps
 import VerifiedCC.C.SemTestsStructAbi
 import VerifiedCC.Spike.SemTests
 import VerifiedCC.Spike.ConstProp
@@ -57,9 +59,11 @@ import VerifiedCC.Spike.WitnessProbes
 import VerifiedCC.Spike.WitnessCheck
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.ObjModelsTests
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
 import VerifiedCC.Target.ImageCheck
+import VerifiedCC.Target.PieTransfer
 import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.ImageTests
 import VerifiedCC.Target.ElfTests
@@ -72,6 +76,9 @@ import VerifiedCC.IR.Cfg
 import VerifiedCC.Bridge.Layout
 import VerifiedCC.Compile.Lower
 import VerifiedCC.Compile.Linearise
+import VerifiedCC.IR.Cfg.Live
+import VerifiedCC.IR.Cfg.Ssa
+import VerifiedCC.Compile.Ssa
 import VerifiedCC.Backend.Target
 import VerifiedCC.Backend.X64.Mx
 import VerifiedCC.Backend.X64.Rules
@@ -118,6 +125,7 @@ import VerifiedCC.IR.Cfg.Sem
 import VerifiedCC.IR.Cfg.SemTests
 import VerifiedCC.IR.Cfg.Check
 import VerifiedCC.Compile.LineariseTests
+import VerifiedCC.Compile.SsaTests
 import VerifiedCC.Proof.Linearise.Ok
 import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Proof.Lower.EmitFacts
@@ -227,6 +235,18 @@ import VerifiedCC.Proof.Linearise.Catchup
 import VerifiedCC.Proof.Linearise.Sim
 import VerifiedCC.Proof.Linearise.Correct
 import VerifiedCC.Proof.Linearise.Fresh
+import VerifiedCC.Proof.Ssa.Rename
+import VerifiedCC.Proof.Ssa.Consistent
+import VerifiedCC.Proof.Ssa.Rel
+import VerifiedCC.Proof.Ssa.Steps
+import VerifiedCC.Proof.Ssa.Calls
+import VerifiedCC.Proof.Ssa.Back
+import VerifiedCC.Proof.Ssa.Fwd
+import VerifiedCC.Proof.Ssa.Facts
+import VerifiedCC.Proof.Ssa.Construct
+import VerifiedCC.Proof.Ssa.Correct
+import VerifiedCC.Proof.Ssa.Preserve
+import VerifiedCC.Proof.Ssa.Fresh
 import VerifiedCC.IR.Cfg.LtsTests
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.SymsUnique
@@ -243,6 +263,7 @@ import VerifiedCC.Proof.Lower.CodeFunc
 import VerifiedCC.Proof.Lower.IntFits
 import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.MatchSeqEq
+import VerifiedCC.Proof.Lower.MatchTests
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
@@ -294,6 +315,7 @@ import VerifiedCC.Proof.Lower.ExprRet
 import VerifiedCC.Proof.Lower.ExprCall
 import VerifiedCC.Proof.Lower.CallSearch
 import VerifiedCC.Proof.Lower.ExprOwnMore
+import VerifiedCC.Proof.Lower.ExprFlt
 import VerifiedCC.Proof.Lower.ExprStepOf
 import VerifiedCC.Proof.Lower.ExprMidEnter
 import VerifiedCC.Proof.Lower.SimStmt
@@ -359,8 +381,12 @@ import VerifiedCC.C.SemTestsSmallGapsFrontend
 import VerifiedCC.C.SemTestsStructAbiFrontend
 import VerifiedCC.C.SemTestsExtDef
 import VerifiedCC.C.SemTestsInt128Float
+import VerifiedCC.C.SemTestsEnumFloat
 import VerifiedCC.C.SemTestsLoadClash
+import VerifiedCC.C.SemTestsBitFoot
 import VerifiedCC.C.SemTestsBitfields
+import VerifiedCC.C.SemTestsEnumAbi
+import VerifiedCC.C.SemTestsEnumAbiFrontend
 import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsAtomicsFrontend
 import VerifiedCC.C.SemTestsTls

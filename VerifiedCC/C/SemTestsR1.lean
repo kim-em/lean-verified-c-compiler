@@ -34,7 +34,7 @@ C semantics*):
 * falling off a non-`void` function: `fallthrough_unused_ok`
   (`Step.nullStop`);
 * dangling pointers as arguments: `dangling_arg_ub` (`Passable`);
-* initialiser lists: `init_any_order` (`Step.initStore`);
+* initialiser lists: `init_list_order`, `init_first_runs` (`Step.initStore`);
 * the environment's static storage at startup: `env_static_startup`
   (`InitMem`);
 * returning from `main`: `main_return_calls_exit` (`CStep.mainRet`),
@@ -228,7 +228,7 @@ def unitU : Program where
   globals := #[{ gv "unused" .external .declaration with type := .mk (.float .double) {} none, align := 8 }]
   functions := #[mainFd mainRet0]
 
-def LU : Linked := { target := T, units := [unitU] }
+def LU : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitU] }
 
 /-- The unused declaration is not a symbol of the program (as in the
 intake), so the units link. -/
@@ -271,7 +271,7 @@ def unitX2 : Program where
   globals := #[gx2]
   functions := #[]
 
-def LX : Linked := { target := T, units := [unitX1, unitX2] }
+def LX : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitX1, unitX2] }
 
 /-- The declarations' types are incompatible (C11 6.2.7p2), so the units
 do not link and the open semantics has no initial state. -/
@@ -302,7 +302,7 @@ def unitF : Program where
   functions := #[{ fd "f" .external .none none with type := fTy },
     mainFd { mainRet0 with body := .expr (ex callF) }]
 
-def LF : Linked := { target := T, units := [unitF] }
+def LF : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitF] }
 
 /-- The environment's `f`, at 16. -/
 def fMem : Mem := mem1 (blk0 1 1 (.function none "f") .env (some 16) true)
@@ -364,7 +364,7 @@ def fnMem : Mem := mem1 (blk0 1 1 (.function (some 0) "g") .unit (some 4096) tru
 
 /-- The environment gives back the address of an exposed function, as a
 function pointer: it designates that function. -/
-theorem abi_fun_ptr_roundtrip : OfAbi T #[] fnMem (.pointer fnQT) (.mk 64 4096) fnMem (.ptr (.blk 0 0)) := by
+theorem abi_fun_ptr_roundtrip : OfAbi T #[] #[] fnMem (.pointer fnQT) (.mk 64 4096) fnMem (.ptr (.blk 0 0)) := by
   refine .funPtr rfl (.one ⟨_, rfl, rfl, rfl, rfl, rfl⟩ fun b' ⟨blk', hb, _⟩ => ?_)
   by_cases h : b' = 0
   · exact h
@@ -384,7 +384,7 @@ def unitP : Program where
   globals := #[gv "x" .external .tentative, gP]
   functions := #[]
 
-def LP : Linked := { target := T, units := [unitP] }
+def LP : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitP] }
 
 /-- `&x + 2` is not within `x` (C11 6.5.6p8): in every startup memory
 the address check fails, so the program is undefined from startup. -/
@@ -511,19 +511,40 @@ def e1 : Ast.Expr := ex (.intConst 1)
 
 def st1 : InitStep := .store #[.element 1] e1
 
-/-- The initialisers are indeterminately sequenced (C11 6.7.9p23): the
-second may be evaluated first, and its value goes to `a[1]`. -/
-theorem init_any_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
+/-- The initialisation occurs in initialiser list order (C11 6.7.9p19):
+the first step is the only one taken, its initialiser evaluated just
+before its store. 6.7.9p23 leaves the evaluations indeterminately
+sequenced; list order is one of the orders it allows (a refinement,
+docs/C-SEMANTICS.md, *Known imprecisions*). -/
+theorem init_list_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (l : Option Event) (s : State) (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) l s) :
+    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [st1] k) a stk m := by
+  unfold st0 at h
+  cases h with
+  | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
+  | initStore hsub =>
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    rfl
+
+/-- And it is taken. -/
+theorem init_first_runs (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest b tableTy [st0, st1] k) a stk m) none
-      (.expr (.src e1) (.init b 4 intTy) (.initRest b tableTy [st0] k) a stk m) :=
-  .initStore (i := 1) rfl rfl (fun _ h => nomatch h) (fun _ st hst h => by
-    simp at hst; subst hst
-    rcases h with h | ⟨_, _, _, _, _, he, hs, hc, -⟩
-    · have h0 : volStep L2.target (L2.comps a.unit) tableTy st0 = false := rfl
-      rw [h0] at h; cases h
-    · cases he
-      have : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy) := rfl
-      rw [this] at hs; cases hs; cases hc) (fun _ _ => rfl)
+      (.expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [st1] k) a stk m) :=
+  .initStore rfl (fun _ h => nomatch h)
+
+/-- A store before a zero step (`int t[2] = {0}`'s shape): the zero
+step does not overtake it (6.7.9p19); the store's initialiser is the
+only step. -/
+theorem init_store_before_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (l : Option Event) (s : State)
+    (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, .zero #[.element 1]] k) a stk m) l s) :
+    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [.zero #[.element 1]] k) a stk m := by
+  unfold st0 at h
+  cases h with
+  | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
+  | initStore hsub =>
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    rfl
 
 /-! ### Returning from `main` -/
 
@@ -658,7 +679,7 @@ def unitE : Program where
   globals := #[gEP]
   functions := #[mainFd { mainRet0 with body := .expr (ex (.var (.global "p"))) }]
 
-def LE : Linked := { target := T, units := [unitE] }
+def LE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitE] }
 
 /-- `p`, the environment's, at 8192, holding the address 4096. -/
 def bp : Block :=

@@ -62,7 +62,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
       · exact ⟨_, _, .retIndetUB hp⟩
     · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := fun e c k' a' stk' h =>
         hi ⟨e, c, k', a', stk', h⟩
-      by_cases hr : ∃ m₁ r, ToAbiRet L (L.comps a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r
+      by_cases hr : ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r
       · obtain ⟨m₁, r, hto⟩ := hr
         obtain ⟨hm₁, -⟩ := MemOK.pres hs.1 (toAbiRet_pres hto)
         obtain ⟨hm₂, -⟩ := MemOK.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
@@ -74,7 +74,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
     refine .inr (.inr (.inr (.inr ?_)))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
     cases hd : e.done with
-    | none => exact expr_step E (fun h => def_noVariadic hU h) (units_paramsNotComp hU) he hh hd
+    | none => exact expr_step E (fun h => def_noVariadic hU h) (units_paramsNotComp hU) (units_paramsNotEnum hU) he hh hd
     | some fp₀ =>
       cases e with
       | val v fp =>
@@ -205,9 +205,8 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
             simp only [Typed.initStep] at h₁
             split at h₁
             · rename_i off sty hsub
-              exact ⟨_, _, .initStore (i := 0) rfl (by rw [hU.target, comps_of_unit hP]; exact hsub)
-                (fun c hc => absurd hc (slice_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))
-                (fun _ _ h => by simp at h) (fun _ h => by simp at h)⟩
+              exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP]; exact hsub)
+                (fun c hc => absurd hc (slice_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
             · cases h₁
           | zero path =>
             simp only [Typed.initStep] at h₁
@@ -230,7 +229,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
               obtain ⟨blk', hblk', hal, -⟩ := hm.2.1.2 b (List.mem_append_left _ hb'm)
               rw [hblk] at hblk'
               cases hblk'
-              exact ⟨_, _, .initZero (i := 0) rfl hsub hnv hn hblk hal hle⟩
+              exact ⟨_, _, .initZero hsub hnv hn hblk hal hle⟩
             · cases h₁
           | string => simp [Typed.initStep] at h₁
     | «break» =>

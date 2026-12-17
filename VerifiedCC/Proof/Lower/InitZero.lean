@@ -533,7 +533,7 @@ theorem zeroH_of_obj (hS : Setting ps us)
   have hob := hobj hinv b hb'm blk hblk
   have hnn : nn = kk * es := zeroSize_size hz (by rw [hTX, hCX]; exact hn)
   subst hnn
-  refine ⟨_, .initZero (i := 0) rfl hsub' hnv hn hblk hal hle, fun code B S K hc => ?_⟩
+  refine ⟨_, .initZero hsub' hnv hn hblk hal hle, fun code B S K hc => ?_⟩
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzr hb hm hblk hal hob
     (block_size_le hmo.1 hblk) hle
   exact ⟨_, hF S K hc⟩
@@ -576,7 +576,7 @@ theorem zero_cstep (hS : Setting ps us) {log : List C.Event} {a' : Lc.Act} {X : 
   have hob := hinv.objs b (List.mem_append_left _ hb'm) blk hblk
   have hnn : nn = kk * es := zeroSize_size hz (by rw [hTX, hCX]; exact hn)
   subst hnn
-  exact ⟨blk, hblk, hal, hob, hle, .initZero (i := 0) rfl hsub' hnv hn hblk hal hle⟩
+  exact ⟨blk, hblk, hal, hob, hle, .initZero hsub' hnv hn hblk hal hle⟩
 
 /-- **C's steps of a run of zero initialisations** (`ZRun`) of adjacent
 subobjects: one each, which together zero the bytes of the run. -/

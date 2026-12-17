@@ -8,7 +8,7 @@ import VerifiedCC.Proof.CStep.Plug
 /-!
 # The match does not look at the footprints of sequenced operators
 
-`MR.seqEq`: a runtime expression matches the code still to run as
+`MRAt.seqEq`: a runtime expression matches the code still to run as
 another one does that differs from it only in the footprints of the
 first operands of sequenced operators (`CStep.SeqEq`). A returning
 call's value fills its hole with those footprints settled
@@ -102,7 +102,7 @@ variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 mutual
 /-- **The match of an operand ignores the footprints of sequenced
 operators.** -/
-theorem MR.seqEq : ∀ {e e' n code r n'}, MR X G ρ m e n code r n' → SeqEq e e' → MR X G ρ m e' n code r n'
+theorem MRAt.seqEq {fl : Bool} : ∀ {e e' n code r n'}, MRAt X G ρ m fl e n code r n' → SeqEq e e' → MRAt X G ρ m fl e' n code r n'
   | _, _, _, _, _, _, h@(.src _), hs | _, _, _, _, _, _, h@(.val ..), hs | _, _, _, _, _, _, h@(.valSet ..), hs
   | _, _, _, _, _, _, h@(.trap), hs
   | _, _, _, _, _, _, h@(.logNotReady ..), hs | _, _, _, _, _, _, h@(.toBoolReady ..), hs
@@ -111,114 +111,129 @@ theorem MR.seqEq : ∀ {e e' n code r n'}, MR X G ρ m e n code r n' → SeqEq e
   | _, _, _, _, _, _, h@(.condValReady ..), hs | _, _, _, _, _, _, h@(.ovfTail ..), hs => by
     rw [seqEq_flat hs (by simp [Flat, Leafy])]; exact h
   | _, _, _, _, _, _, .load h ht ha, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .load (ML.seqEq h h₁) ht ha
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .load (MLAt.seqEq h h₁) ht ha
   | _, _, _, _, _, _, .arrayDecay h, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .arrayDecay (ML.seqEq h h₁)
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .arrayDecay (MLAt.seqEq h h₁)
   | _, _, _, _, _, _, .funDecay h, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .funDecay (ML.seqEq h h₁)
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .funDecay (MLAt.seqEq h h₁)
   | _, _, _, _, _, _, .toVoid h, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .toVoid (MR.seqEq h h₁)
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .toVoid (MRAt.seqEq h h₁)
   | _, _, _, _, _, _, .nullPtr h hp, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .nullPtr (MR.seqEq h h₁) hp
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .nullPtr (MRAt.seqEq h h₁) hp
   | _, _, _, _, _, _, .nullKeep h, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .nullKeep (MR.seqEq h h₁)
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .nullKeep (MRAt.seqEq h h₁)
   | _, _, _, _, _, _, .ptrPtr h, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .ptrPtr (MR.seqEq h h₁)
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .ptrPtr (MRAt.seqEq h h₁)
   | _, _, _, _, _, _, .ptrToInt h ht, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .ptrToInt (MR.seqEq h h₁) ht
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .ptrToInt (MRAt.seqEq h h₁) ht
   | _, _, _, _, _, _, .intToPtr h, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .intToPtr (MR.seqEq h h₁)
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .intToPtr (MRAt.seqEq h h₁)
   | _, _, _, _, _, _, .convInt hk h ht, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .convInt hk (MR.seqEq h h₁) ht
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .convInt hk (MRAt.seqEq h h₁) ht
   | _, _, _, _, _, _, .convPtr hk h ht, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .convPtr hk (MR.seqEq h h₁) ht
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .convPtr hk (MRAt.seqEq h h₁) ht
   | _, _, _, _, _, _, .unary h hk, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .unary (MR.seqEq h h₁) hk
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .unary (MRAt.seqEq h h₁) hk
   | _, _, _, _, _, _, .builtin h hb, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .builtin (MR.seqEq h h₁) hb
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .builtin (MRAt.seqEq h h₁) hb
   | _, _, _, _, _, _, .logNot h hc, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .logNot (MR.seqEq h h₁) hc
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .logNot (MRAt.seqEq h h₁) hc
   | _, _, _, _, _, _, .toBool h hc, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .toBool (MR.seqEq h h₁) hc
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .toBool (MRAt.seqEq h h₁) hc
   | _, _, _, _, _, _, .arith ha hb h2 hk hr, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
-    exact .arith (MR.seqEq ha h₁) (MR.seqEq hb h₂) (h2.seqEq h₂) hk hr
+    exact .arith (MRAt.seqEq ha h₁) (MRAt.seqEq hb h₂) (h2.seqEq h₂) hk hr
   | _, _, _, _, _, _, .cmpPtr ha hb h2, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
-    exact .cmpPtr (MR.seqEq ha h₁) (MR.seqEq hb h₂) (h2.seqEq h₂)
+    exact .cmpPtr (MRAt.seqEq ha h₁) (MRAt.seqEq hb h₂) (h2.seqEq h₂)
   | _, _, _, _, _, _, .cmpInt hc ha hb h2, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
-    exact .cmpInt hc (MR.seqEq ha h₁) (MR.seqEq hb h₂) (h2.seqEq h₂)
+    exact .cmpInt hc (MRAt.seqEq ha h₁) (MRAt.seqEq hb h₂) (h2.seqEq h₂)
   | _, _, _, _, _, _, .ptrAdd ha hb h2 hp hv, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
-    exact .ptrAdd (MR.seqEq ha h₁) (MR.seqEq hb h₂) (h2.seqEq h₂) hp hv
+    exact .ptrAdd (MRAt.seqEq ha h₁) (MRAt.seqEq hb h₂) (h2.seqEq h₂) hp hv
   | _, _, _, _, _, _, .ptrDiff ha hb h2 ht, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
-    exact .ptrDiff (MR.seqEq ha h₁) (MR.seqEq hb h₂) (h2.seqEq h₂) ht
+    exact .ptrDiff (MRAt.seqEq ha h₁) (MRAt.seqEq hb h₂) (h2.seqEq h₂) ht
   | _, _, _, _, _, _, .logAnd h hc hl ht, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .logAnd (MR.seqEq h h₁) hc hl ht
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .logAnd (MRAt.seqEq h h₁) hc hl ht
   | _, _, _, _, _, _, .logOr h hc hl ht, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .logOr (MR.seqEq h h₁) hc hl ht
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .logOr (MRAt.seqEq h h₁) hc hl ht
   | _, _, _, _, _, _, .logRight hnd hn h ht, hs => by
-    obtain ⟨_, _, rfl, h₁⟩ := seqEq_seqd hs; exact .logRight hnd hn (MR.seqEq h h₁) ht
+    obtain ⟨_, _, rfl, h₁⟩ := seqEq_seqd hs; exact .logRight hnd hn (MRAt.seqEq h h₁) ht
   | _, _, _, _, _, _, .condVoid hv h hc hl₁ hl₂, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .condVoid hv (MR.seqEq h h₁) hc hl₁ hl₂
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .condVoid hv (MRAt.seqEq h h₁) hc hl₁ hl₂
   | _, _, _, _, _, _, .condVoidRight hv hn₁ hn₂ h, hs => by
-    obtain ⟨_, _, rfl, h₁⟩ := seqEq_seqd hs; exact .condVoidRight hv hn₁ hn₂ (MR.seqEq h h₁)
+    obtain ⟨_, _, rfl, h₁⟩ := seqEq_seqd hs; exact .condVoidRight hv hn₁ hn₂ (MRAt.seqEq h h₁)
   | _, _, _, _, _, _, .condVal hv h hc ht hl₁ hl₂, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .condVal hv (MR.seqEq h h₁) hc ht hl₁ hl₂
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .condVal hv (MRAt.seqEq h h₁) hc ht hl₁ hl₂
   | _, _, _, _, _, _, .condValRight hv hn₁ hn₂ hn₃ h, hs => by
-    obtain ⟨_, _, rfl, h₁⟩ := seqEq_seqd hs; exact .condValRight hv hn₁ hn₂ hn₃ (MR.seqEq h h₁)
+    obtain ⟨_, _, rfl, h₁⟩ := seqEq_seqd hs; exact .condValRight hv hn₁ hn₂ hn₃ (MRAt.seqEq h h₁)
   | _, _, _, _, _, _, .comma h hl, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .comma (MR.seqEq h h₁) hl
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .comma (MRAt.seqEq h h₁) hl
   | _, _, _, _, _, _, .commaRight hn h, hs => by
-    obtain ⟨_, _, rfl, h₁⟩ := seqEq_seqd hs; exact .commaRight hn (MR.seqEq h h₁)
+    obtain ⟨_, _, rfl, h₁⟩ := seqEq_seqd hs; exact .commaRight hn (MRAt.seqEq h h₁)
   | _, _, _, _, _, _, .addrOf h, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .addrOf (ML.seqEq h h₁)
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .addrOf (MLAt.seqEq h h₁)
   | _, _, _, _, _, _, .assign hl ht hr h2 ha, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
-    exact .assign (ML.seqEq hl h₁) ht (MR.seqEq hr h₂) (h2.seqEq h₂) ha
+    exact .assign (MLAt.seqEq hl h₁) ht (MRAt.seqEq hr h₂) (h2.seqEq h₂) ha
   | _, _, _, _, _, _, .compound hl hr h2 h₃ h₄ h₅ h₆ h₇, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
-    exact .compound (ML.seqEq hl h₁) (MR.seqEq hr h₂) (h2.seqEq h₂) h₃ h₄ h₅ h₆ h₇
+    exact .compound (MLAt.seqEq hl h₁) (MRAt.seqEq hr h₂) (h2.seqEq h₂) h₃ h₄ h₅ h₆ h₇
   | _, _, _, _, _, _, .ptrCompound hl hr h2 ha hp hv, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
-    exact .ptrCompound (ML.seqEq hl h₁) (MR.seqEq hr h₂) (h2.seqEq h₂) ha hp hv
+    exact .ptrCompound (MLAt.seqEq hl h₁) (MRAt.seqEq hr h₂) (h2.seqEq h₂) ha hp hv
   | _, _, _, _, _, _, .incDec hl h₂ h₃ h₄ h₅, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .incDec (ML.seqEq hl h₁) h₂ h₃ h₄ h₅
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .incDec (MLAt.seqEq hl h₁) h₂ h₃ h₄ h₅
   | _, _, _, _, _, _, .ptrIncDec hl ha, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .ptrIncDec (ML.seqEq hl h₁) ha
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .ptrIncDec (MLAt.seqEq hl h₁) ha
   | _, _, _, _, _, _, .overflow hk ha h₃ h₄ h₅, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_opL hs; exact .overflow hk (MArgs.seqEq ha h₁) h₃ h₄ h₅
+    obtain ⟨_, rfl, h₁⟩ := seqEq_opL hs; exact .overflow hk (MArgsAt.seqEq ha h₁) h₃ h₄ h₅
   | _, _, _, _, _, _, .memcpy hk ha, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_opL hs; exact .memcpy hk (MArgs.seqEq ha h₁)
+    obtain ⟨_, rfl, h₁⟩ := seqEq_opL hs; exact .memcpy hk (MArgsAt.seqEq ha h₁)
   | _, _, _, _, _, _, .callVoid hc ha ho h₄ h₅ h₆, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_opCons hs
-    exact .callVoid (MCallee.seqEq hc h₁) (MArgs.seqEq ha h₂) (orSrc_seqEqL ho h₂) h₄ h₅ h₆
+    exact .callVoid (MCalleeAt.seqEq hc h₁) (MArgsAt.seqEq ha h₂) (orSrc_seqEqL ho h₂) h₄ h₅ h₆
   | _, _, _, _, _, _, .callVal hc ha ho h₄ h₅ h₆, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_opCons hs
-    exact .callVal (MCallee.seqEq hc h₁) (MArgs.seqEq ha h₂) (orSrc_seqEqL ho h₂) h₄ h₅ h₆
+    exact .callVal (MCalleeAt.seqEq hc h₁) (MArgsAt.seqEq ha h₂) (orSrc_seqEqL ho h₂) h₄ h₅ h₆
+  | _, _, _, _, _, _, .fltConv hk h ht hb hst hv, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .fltConv hk (MRAt.seqEq h h₁) ht hb hst hv
+  | _, _, _, _, _, _, .fneg h hk, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .fneg (MRAt.seqEq h h₁) hk
+  | _, _, _, _, _, _, .farith ha hb h2 hk ho, hs => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
+    exact .farith (MRAt.seqEq ha h₁) (MRAt.seqEq hb h₂) (h2.seqEq h₂) hk ho
+  | _, _, _, _, _, _, .fcmp hc ha hb h2 hk, hs => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
+    exact .fcmp hc (MRAt.seqEq ha h₁) (MRAt.seqEq hb h₂) (h2.seqEq h₂) hk
+  | _, _, _, _, _, _, .fcompound hl hr h2 h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀, hs => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs
+    exact .fcompound (MLAt.seqEq hl h₁) (MRAt.seqEq hr h₂) (h2.seqEq h₂) h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀
+  | _, _, _, _, _, _, .fincDec hl h₂ h₃ h₄ h₅, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .fincDec (MLAt.seqEq hl h₁) h₂ h₃ h₄ h₅
 
-theorem ML.seqEq : ∀ {e e' n code a n'}, ML X G ρ m e n code a n' → SeqEq e e' → ML X G ρ m e' n code a n'
+theorem MLAt.seqEq {fl : Bool} : ∀ {e e' n code a n'}, MLAt X G ρ m fl e n code a n' → SeqEq e e' → MLAt X G ρ m fl e' n code a n'
   | _, _, _, _, _, _, h@(.src _), hs | _, _, _, _, _, _, h@(.loc ..), hs => by
     rw [seqEq_flat hs (by simp [Flat, Leafy])]; exact h
   | _, _, _, _, _, _, .deref h, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .deref (MR.seqEq h h₁)
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .deref (MRAt.seqEq h h₁)
   | _, _, _, _, _, _, .member h hm, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .member (ML.seqEq h h₁) hm
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .member (MLAt.seqEq h h₁) hm
 
-theorem MCallee.seqEq : ∀ {e e' n code c n'}, MCallee X G ρ m e n code c n' → SeqEq e e' →
-    MCallee X G ρ m e' n code c n'
+theorem MCalleeAt.seqEq {fl : Bool} : ∀ {e e' n code c n'}, MCalleeAt X G ρ m fl e n code c n' → SeqEq e e' →
+    MCalleeAt X G ρ m fl e' n code c n'
   | _, _, _, _, _, _, h@(.src _), hs | _, _, _, _, _, _, h@(.val ..), hs => by
     rw [seqEq_flat hs (by simp [Flat, Leafy])]; exact h
-  | _, _, _, _, _, _, .indirect h, hs => .indirect (MR.seqEq h hs)
+  | _, _, _, _, _, _, .indirect h, hs => .indirect (MRAt.seqEq h hs)
 
-theorem MArgs.seqEq : ∀ {ks ks' n code vs n'}, MArgs X G ρ m ks n code vs n' → SeqEqL ks ks' →
-    MArgs X G ρ m ks' n code vs n'
+theorem MArgsAt.seqEq {fl : Bool} : ∀ {ks ks' n code vs n'}, MArgsAt X G ρ m fl ks n code vs n' → SeqEqL ks ks' →
+    MArgsAt X G ρ m fl ks' n code vs n'
   | _, _, _, _, _, _, .nil, hs => by cases hs; exact .nil
   | _, _, _, _, _, _, .cons h ha ho, hs => by
     cases hs with
-    | cons h₁ h₂ => exact .cons (MR.seqEq h h₁) (MArgs.seqEq ha h₂) (orSrc_seqEqL ho h₂)
+    | cons h₁ h₂ => exact .cons (MRAt.seqEq h h₁) (MArgsAt.seqEq ha h₂) (orSrc_seqEqL ho h₂)
 end
 
 end VerifiedCC.Proof.Lower

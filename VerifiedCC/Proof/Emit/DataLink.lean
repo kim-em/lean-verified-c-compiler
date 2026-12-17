@@ -123,9 +123,15 @@ theorem lower_items (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) :
     simp only [List.map_cons, EItem.lower]
     cases it <;> simp [dataItem, itemSd, lower_items]
 
+theorem itemSd_addr (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (s : String) (off : Int) :
+    itemSd o u (.addr s off) = ⟨(match dataItem o u (.addr s off) with | .dir d => d | _ => .label ""), 8⟩ := by
+  by_cases h : off < 0 <;> simp [itemSd, dataItem, dirSize, h]
+
 theorem itemSd_size (o : VerifiedCC.Compile.Opts) (u : Mx.Unit) (it : CFrontend.Ast.DataItem) :
     (itemSd o u it).size = DataItem.size it := by
-  cases it <;> simp [itemSd, dataItem, dirSize, DataItem.size, Link.blank, VerifiedAsm.Item.leBytes, ByteArray.size]
+  cases it with
+  | addr s off => rw [itemSd_addr]; rfl
+  | _ => simp [itemSd, dataItem, dirSize, DataItem.size, Link.blank, VerifiedAsm.Item.leBytes, ByteArray.size]
 
 theorem dirBytes_itemSd (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.Unit)
     (it : CFrontend.Ast.DataItem) (bs : List UInt8) (h : itemBytesAt (symNat L) o u it = some bs) (a : Nat) :
@@ -134,6 +140,7 @@ theorem dirBytes_itemSd (L : Link.Linked) (o : VerifiedCC.Compile.Opts) (u : Mx.
   | addr s off =>
     simp only [itemBytesAt, Option.map_eq_some_iff] at h
     obtain ⟨S, hS, rfl⟩ := h
+    rw [itemSd_addr]
     exact dirBytes_addr L o u s off S hS a
   | zeros n =>
     simp only [itemBytesAt, itemBytes, Option.some.injEq] at h; subst h

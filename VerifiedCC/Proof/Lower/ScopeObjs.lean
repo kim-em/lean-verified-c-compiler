@@ -248,6 +248,7 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   cases h with
   | load _ _ hl => exact funBack_load hl
   | conv hc => exact funBack_conv hc
+  | convEnumFlt _ _ hc => exact funBack_conv hc
   | ptrRel _ _ hs => exact funBack_sameObj hs
   | ptrAdd => exact funBack_commitAdd _ _ _
   | member => exact funBack_commitAdd _ _ _
@@ -264,11 +265,11 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | ptrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
   | litStartAgg _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litZero _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
-  | litZeroSplit _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
+  | litZeroAgg _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litString _ _ _ _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
-  | litStore _ _ _ _ _ hi => exact funBack_initialise hi
-  | litStoreBF _ _ _ _ _ hw => exact funBack_bfWrite hw
-  | litBFIndet _ _ _ _ _ _ hw => exact funBack_bfWrite hw
+  | litStore _ _ _ _ _ _ hi => exact funBack_initialise hi
+  | litStoreBF _ _ _ _ _ _ hw => exact funBack_bfWrite hw
+  | litBFIndet _ _ _ _ _ _ _ hw => exact funBack_bfWrite hw
   | litZeroBF _ _ _ _ _ hw => exact funBack_bfWrite hw
   | vaStart => exact ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl)
   | vaEnd => exact ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl)
@@ -300,26 +301,29 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | memberVal _ _ _ _ hd => exact funBack_decode hd
   | _ => first | exact .refl _ | exact .of_blocks rfl
 
-theorem funBack_toAbi {T : Target} {cs} {m m' : Mem} {t v a} (h : ToAbi T cs m t v m' a) : FunBack m m' := by
-  cases h with
+theorem funBack_toAbi {T : Target} {cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) : FunBack m m' := by
+  induction h with
   | int | f32 | f64 => exact .refl _
   | ptr _ h => exact funBack_ptrToInt h
   | agg _ _ h _ => exact funBack_exposeFrags h
+  | enum _ _ _ ih => exact ih
 
-theorem funBack_toAbiList {T : Target} {cs} {m m' : Mem} {vs as} (h : ToAbiList T cs m vs m' as) : FunBack m m' := by
+theorem funBack_toAbiList {T : Target} {cs es} {m m' : Mem} {vs as} (h : ToAbiList T cs es m vs m' as) : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | cons h _ ih => exact (funBack_toAbi h).trans ih
 
-theorem funBack_toAbiRet {L : Linked} {cs} {m m' : Mem} {t v r} (h : ToAbiRet L cs m t v m' r) : FunBack m m' := by
+theorem funBack_toAbiRet {L : Linked} {cs es} {m m' : Mem} {t v r} (h : ToAbiRet L cs es m t v m' r) : FunBack m m' := by
   cases h with
   | void => exact .refl _
   | val h => exact funBack_toAbi h
   | missing | missingFlt => exact .refl _
-  | missingAgg => exact .refl _
+  | missingAgg | missingEnum => exact .refl _
 
-theorem funBack_ofAbi {T : Target} {cs} {m m' : Mem} {t a v} (h : OfAbi T cs m t a m' v) : FunBack m m' := by
-  cases h <;> exact .refl _
+theorem funBack_ofAbi {T : Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi T cs es m t a m' v) : FunBack m m' := by
+  induction h with
+  | enum _ _ _ ih => exact ih
+  | _ => exact .refl _
 
 theorem funBack_volAbi {T : Target} {m m' : Mem} {t v a} (h : VolAbi T m t v m' a) : FunBack m m' := by
   cases h with
@@ -387,12 +391,12 @@ theorem funBack_atomicVolStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem}
   | load _ ha hr ht => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
   | store _ ha hr ht => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
 
-theorem funBack_ofAbiList {T : Target} {cs} {m m' : Mem} {ts as vs} (h : OfAbiList T cs m ts as m' vs) : FunBack m m' := by
+theorem funBack_ofAbiList {T : Target} {cs es} {m m' : Mem} {ts as vs} (h : OfAbiList T cs es m ts as m' vs) : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | cons h _ ih => exact (funBack_ofAbi h).trans ih
 
-theorem funBack_ofAbiRet {L : Linked} {cs} {m m' : Mem} {t r v} (h : OfAbiRet L cs m t r m' v) : FunBack m m' := by
+theorem funBack_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet L cs es m t r m' v) : FunBack m m' := by
   cases h with
   | void => exact .refl _
   | val h => exact funBack_ofAbi h
@@ -444,8 +448,8 @@ theorem funBack_asmOps {A mem rs} {m m' : Mem} {ops} (h : Mem.AsmOps A mem rs m 
   | output _ ih => exact ih
   | input _ ih => exact ih
 
-theorem funBack_asmArgs {T cs} {m m' : Mem} {items ins vals rs ds xs ws roots}
-    (h : AsmArgs T cs m items m' ins vals rs ds xs ws roots) : FunBack m m' := by
+theorem funBack_asmArgs {T cs es} {m m' : Mem} {items ins vals rs ds xs ws roots}
+    (h : AsmArgs T cs es m items m' ins vals rs ds xs ws roots) : FunBack m m' := by
   induction h with
   | nil => exact .refl _
   | outW _ _ _ _ _ _ _ ih => exact (funBack_commit _ _ _).trans ih
@@ -605,14 +609,14 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | block hal =>
     obtain ⟨hk, hn⟩ := allocLocals_objs hal
     simpa [StateObjs, Cont.scopes, List.append_assoc] using hn.append (ScopeObjs.back hs hk)
-  | initZero _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
-  | initString _ _ _ _ _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
-  | initZeroVol _ _ _ _ _ hb _ _ _ hr =>
+  | initZero _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
+  | initString _ _ _ _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
+  | initZeroVol _ _ _ hb _ _ _ hr =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
     exact ScopeObjs.back hs ((funBack_update_of hb (by rfl)).trans (funBack_reveal hr))
   | initAgg _ _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
   | initZeroSplit => exact hs
-  | initZeroBF _ _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
+  | initZeroBF _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
   | initBFV _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
   | initBFIndet _ _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
   | breakS hb =>

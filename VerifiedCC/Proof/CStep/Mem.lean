@@ -575,30 +575,32 @@ theorem noAbiTy_false {T : Target} {t : CType} (h : isFltTy t = false) : noAbiTy
   | atomic b => exact noAbiTy_false (t := b) h
   | _ => simp_all [isFltTy, noAbiTy]
 
-theorem toAbi_pres {T : Target} {cs} {m m' : Mem} {t : CType} {v : Val} {a : AbiVal} (h : ToAbi T cs m t v m' a) :
+theorem toAbi_pres {T : Target} {cs es} {m m' : Mem} {t : CType} {v : Val} {a : AbiVal} (h : ToAbi T cs es m t v m' a) :
     Pres m m' := by
-  cases h with
+  induction h with
   | int | f32 | f64 => exact Pres.refl m
   | ptr _ hp => exact ptrToInt_pres hp
   | agg _ _ hx _ => exact exposeFrags_pres hx
+  | enum _ _ _ ih => exact ih
 
-theorem toAbiList_pres {T : Target} {cs} {m m' : Mem} {vs : List (CType × Val)} {as : List AbiVal}
-    (h : ToAbiList T cs m vs m' as) : Pres m m' := by
+theorem toAbiList_pres {T : Target} {cs es} {m m' : Mem} {vs : List (CType × Val)} {as : List AbiVal}
+    (h : ToAbiList T cs es m vs m' as) : Pres m m' := by
   induction h with
   | nil => exact Pres.refl _
   | cons h₁ _ ih => exact (toAbi_pres h₁).trans ih
 
-theorem ofAbi_pres {T : Target} {cs} {m m' : Mem} {t : CType} {a : AbiVal} {v : Val} (h : OfAbi T cs m t a m' v) :
+theorem ofAbi_pres {T : Target} {cs es} {m m' : Mem} {t : CType} {a : AbiVal} {v : Val} (h : OfAbi T cs es m t a m' v) :
     Pres m m' := by
-  cases h with
+  induction h with
   | int => exact Pres.refl m
   | bool => exact Pres.refl m
   | ptr => exact bumpAmb_pres m
   | funPtr | f32 | f64 => exact Pres.refl m
   | agg => exact Pres.refl m
+  | enum _ _ _ ih => exact ih
 
-theorem ofAbiList_pres {T : Target} {cs} {m m' : Mem} {ts : List CType} {as : List AbiVal} {vs : List Val}
-    (h : OfAbiList T cs m ts as m' vs) : Pres m m' := by
+theorem ofAbiList_pres {T : Target} {cs es} {m m' : Mem} {ts : List CType} {as : List AbiVal} {vs : List Val}
+    (h : OfAbiList T cs es m ts as m' vs) : Pres m m' := by
   induction h with
   | nil => exact Pres.refl _
   | cons h₁ _ ih => exact (ofAbi_pres h₁).trans ih
@@ -610,16 +612,16 @@ theorem conv_pres {T : Target} {m m' : Mem} {k : CFrontend.Ast.ConvKind} {s d : 
   | intToPtr => exact bumpAmb_pres m
   | _ => exact Pres.refl m
 
-theorem toAbiRet_pres {L : Linked} {cs} {m m' : Mem} {t : CType} {v : Val} {r : Option AbiVal}
-    (h : ToAbiRet L cs m t v m' r) : Pres m m' := by
+theorem toAbiRet_pres {L : Linked} {cs es} {m m' : Mem} {t : CType} {v : Val} {r : Option AbiVal}
+    (h : ToAbiRet L cs es m t v m' r) : Pres m m' := by
   cases h with
   | void => exact Pres.refl m
   | val h => exact toAbi_pres h
   | missing | missingFlt => exact Pres.refl m
-  | missingAgg => exact Pres.refl m
+  | missingAgg | missingEnum => exact Pres.refl m
 
-theorem ofAbiRet_pres {L : Linked} {cs} {m m' : Mem} {t : CType} {r : Option AbiVal} {v : Val}
-    (h : OfAbiRet L cs m t r m' v) : Pres m m' := by
+theorem ofAbiRet_pres {L : Linked} {cs es} {m m' : Mem} {t : CType} {r : Option AbiVal} {v : Val}
+    (h : OfAbiRet L cs es m t r m' v) : Pres m m' := by
   cases h with
   | void => exact Pres.refl m
   | val h => exact ofAbi_pres h

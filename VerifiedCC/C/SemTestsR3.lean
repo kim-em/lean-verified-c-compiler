@@ -164,7 +164,7 @@ def unitNP : Program where
   globals := #[]
   functions := #[{ fd "f" .external .none none with type := noProtoTy }]
 
-def LNP : Linked := { target := T, units := [unitNP] }
+def LNP : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitNP] }
 
 /-- The environment defines `int f(x) int x; { return x; }`. -/
 def knrSpec : EnvSpec :=
@@ -201,7 +201,7 @@ def unitED : Program where
   globals := #[]
   functions := #[emptyF]
 
-def LED : Linked := { target := T, units := [unitKP, unitED] }
+def LED : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitKP, unitED] }
 
 /-- The definition has no parameters, the prototype one (C11
 6.7.6.3p15): the units do not link, though `funCompat` accepts the
@@ -308,7 +308,7 @@ def unitPM : Program where
   globals := #[]
   functions := #[ptrMain]
 
-def LPM : Linked := { target := T, units := [unitPM] }
+def LPM : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitPM] }
 
 /-- A `main` returning a pointer is not the hosted `int main(void)` (C11
 5.1.2.2.1): the runtime does not boot it, so its return is never an

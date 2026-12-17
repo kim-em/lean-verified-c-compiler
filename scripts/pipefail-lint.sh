@@ -319,6 +319,10 @@ function endword(   k, w, r, q, st) {
 }
 function pipe(   k) {
   endword(); k = owner()
+  # A pipeline of its own in a substitution whose command reads a pipe is
+  # outside the subset (Codex round 15 on PR #206: an exemption of the
+  # outer pipe would cover it).
+  if (T[k] ~ /^(cmd|bt|pst|pst2)$/ && (PF[k] || inpipedframe(k)) && !PIPED[k]) nested("a pipeline in a substitution")
   if (!PS[k]) PS[k] = CL[k] ? CL[k] : FNR
   endcmd(k); PIPED[k] = 1; CL[k] = 0; CONT[k] = 1
 }
@@ -366,6 +370,8 @@ function ansiesc(line, i,   x, v, m) {
   # A \c at the end of the text is itself (Codex round 14 on PR #206).
   if (x == "c" && (i > length(line) || substr(line, i, 1) == "\047")) { AV = "\\c"; return i }
   if (x == "c" && substr(line, i, 2) == "\\\\") { AV = sprintf("%c", 28); return i + 2 }
+  # Any other \c\ is not followed (Codex round 15 on PR #206: $\047a\c\\\047b\047).
+  if (x == "c" && substr(line, i, 1) == "\\") { printf "pipefail-lint: %s:%d: cannot scan: a \\c escape of a backslash (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1; AV = ""; return i + 1 }
   if (x == "c" && i <= length(line)) { v = ORD[substr(line, i, 1)]; AV = sprintf("%c", substr(line, i, 1) == "?" ? 127 : v % 32); return i + 1 }
   if (x == "n") AV = "\n"; else if (x == "t") AV = "\t"; else if (x == "e" || x == "E") AV = "\033"
   else if (x == "a") AV = "\007"; else if (x == "b") AV = "\010"; else if (x == "f") AV = "\014"
@@ -391,6 +397,9 @@ function hdword(line, i,   n, c, q, nul, x, m, v) {
     # An expansion is one piece of the word, blanks and all (`<<${a:-x y}`
     # ends at the line ${a:-x y}; Codex round 11 on PR #206); a quote in
     # one, or one left open, is not followed.
+    # A command substitution, which Bash respells, is not followed (Codex
+    # round 15 on PR #206: <<$( echo x ) ends at $(echo x)).
+    if ((c == "$" && i < n && substr(line, i + 1, 1) == "(") || c == "`") { HDX = 1; return n + 1 }
     if ((c == "$" && i < n && index("{(", substr(line, i + 1, 1))) || c == "`") {
       x = (c == "`") ? "`" : (substr(line, i + 1, 1) == "{" ? "}" : ")"); m = (c == "`") ? 1 : 2
       HDW = HDW substr(line, i, m); i += m; v = 1
@@ -570,8 +579,15 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # input (3<<<x 0>&3), count as replacing it; any other operand is taken
       # to leave the pipe (0>&0, 0>& 0, 0>&"0": Codex rounds 7 and 10).
       if (c == "<" && toin && two != "<&") SIN[k] = 1
-      if ((two == "<&" && toin || two == ">&" && fd ~ /^0+$/) && substr(line, i + 2) ~ /^-([^0-9A-Za-z_]|$)/) SIN[k] = 1
-      if ((two == "<&" && toin || two == ">&" && fd ~ /^0+$/) && match(substr(line, i + 2), /^[0-9]+([^0-9A-Za-z_]|$)/) && index(DFD[k], " " (substr(line, i + 2, RLENGTH) + 0) " ")) SIN[k] = 1
+      # Each copy rebinds: the last one into stdin decides (Codex round 15
+      # on PR #206: 3>&0 4<<<x 0>&4 0>&3 reads the pipe again).
+      if (two == "<&" || two == ">&") {
+        v = ""; if (match(substr(line, i + 2), /^[0-9]+([^0-9A-Za-z_]|$)/)) v = substr(line, i + 2, RLENGTH) + 0
+        if (toin && (two == "<&" || fd ~ /^0+$/)) {
+          if (substr(line, i + 2) ~ /^-([^0-9A-Za-z_]|$)/) SIN[k] = 1
+          else if (v == "" || v != 0) SIN[k] = (v != "" && index(DFD[k], " " v " ")) ? 1 : 0
+        } else if (fd ~ /^[0-9]+$/ && v != "" && ((v == 0 && SIN[k]) || (v != 0 && index(DFD[k], " " v " ")))) DFD[k] = DFD[k] " " (fd + 0) " "
+      }
       RED[k] = "skip"; i++
       while (i <= n && index(">&|", substr(line, i, 1))) i++
       continue
@@ -580,6 +596,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
   }
   if (join) return
   t = T[d]
+  # Also inside a quote (Codex round 15 on PR #206).
+  if (nh > 0 && t ~ /^(sq|dq|param|ansi|arith)$/) { hs = 0; for (x = 1; x <= d; x++) if (T[x] ~ /^(cmd|bt|pst|pst2)$/) hs = 1
+    if (hs) { printf "pipefail-lint: %s:%d: cannot scan: a here-document pending while a substitution is open across lines (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 } }
   if (t == "sq" || t == "dq" || t == "param" || t == "ansi") { addc("\n"); return }
   if (t == "arith") return
   endword(); k = owner()
