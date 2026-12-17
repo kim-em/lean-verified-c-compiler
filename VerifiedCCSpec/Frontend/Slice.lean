@@ -1017,83 +1017,65 @@ def mixedLv : Bool → Bool → Expr → Bool
 termination_by structural _ _ e => e
 end
 
-/-- How a start of a chain is judged for `startsPun`: a member base by
-`C.ptrCast`; an element access (`ReprMode.elem`, `ReprMode.arr`) by
-`C.elemRepr` of the pointer below any pointer arithmetic, whether it
-designates a declared object at all. `C.arrRepr` flags the address of
-every non-array, and an offset that is no literal 0 is flagged, also
-where it is a constant expression equal to 0
-(`((unsigned char *)&g.c)[0 + 0]`, `(&g.s + (0 + 0))`, C17 6.7.2.1p15):
-the classifier flags those whatever the conversion, so they would hide
-it. -/
-def startFlag : ReprMode → Expr → Bool
-  | .base, x => C.ptrCast x
-  | _, .mk (.ptrAdd q _ _ _) .. => startFlag .elem q
-  | _, x => C.elemRepr x
-termination_by structural _ x => x
+/-- Whether the pointer `q` is a pointer value read from an object (an
+lvalue conversion: a variable, a member, an element, `*pp`) or returned
+by a call, possibly through a chain of pointer conversions and identity
+casts applied to it directly: a pointer the semantics classifies as one
+of unknown provenance (`C.elemRepr` flags it, `C.ptrCast` takes it for a
+declared object), whatever the conversions. -/
+def directBase : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. => directBase x
+  | .mk (.conv .cast x _ _) .. => directBase x
+  | .mk (.conv .lvalue _ _ _) .. => true
+  | .mk (.call ..) .. => true
+  | _ => false
+termination_by structural q => q
 
-/-- Whether a start of the chain of pointer conversions `x` to `dst` (as
-`startsCls` walks it) is a pointer the classifier of `m` does not flag
-(a declared object, a member, a variable or call as a member base)
-whose type the chain changes (`identityConv` false: other than in
-qualifiers, also of a pointer pointee): the chain's
-conversion, not its start, is what makes the classifier flag it. A
-start is judged by `startFlag`. A conversion that changes only
-qualifiers (`(int *const *)&p`, admitted before the void-pointer intake)
-changes no type. -/
-def startsPun (m : ReprMode) (dst : QualType) : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsPun m dst x
-  | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsPun m dst r
-  | .mk (.cond _ t e) .. => startsPun m dst t || startsPun m dst e
-  | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsPun m dst q
-  | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => startsPun m dst q
-  | x => !identityConv x.ty dst && !startFlag m x
+/-- Whether a start of the chain of pointer conversions `q` to `dst` (as
+`C.ptrConvQualOnly` follows it: pointer conversions, identity casts, the
+right operands of comma expressions and assignments, both arms of
+conditionals, `&*q` and `q + 0`) has a type other than `dst` other than
+in qualifiers (`identityConv` false, also of a pointer pointee): the
+chain is not a round trip. -/
+def startsTC (dst : QualType) : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsTC dst x
+  | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsTC dst r
+  | .mk (.cond _ t e) .. => startsTC dst t || startsTC dst e
+  | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsTC dst q
+  | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => startsTC dst q
+  | x => !identityConv x.ty dst
+termination_by structural q => q
 
-mutual
-/-- Whether an access through `q`, judged by the classifier of `m`, goes
-through a type-changing pointer conversion of a pointer the classifier
-does not flag (`startsPun`), at any conversion the classifier reaches
-(the walk of `mixedConv`). -/
-def punConv : ReprMode → Expr → Bool
-  | m, .mk (.conv .pointerToPointer x _ _) dst .. => startsPun m dst x || punStarts m x
-  | m, .mk (.conv .cast x _ _) .. => punConv m x
-  | m, .mk (.comma _ r) .. => punConv m r
-  | m, .mk (.assign _ r) .. => punConv m r
-  | m, .mk (.cond _ t e) .. => punConv m t || punConv m e
-  | .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => punConv .elem q
-  | .elem, .mk (.ptrAdd q _ _ _) .. => punConv .arr q
-  | m, .mk (.ptrAdd q _ _ _) .. => punConv m q
-  | .arr, .mk (.addrOf (.mk (.deref q _) ..)) .. => punConv .arr q
-  | .arr, .mk (.addrOf _) .. => false
-  | m, .mk (.addrOf a) .. => punLv (m matches .base) a
-  | m, .mk (.conv .arrayDecay a _ _) .. => punLv (m matches .base) a
-  | _, _ => false
-termination_by structural _ e => e
-/-- `punConv` below a conversion of each start of the chain `x` (as
-`mixedStarts`). -/
-def punStarts : ReprMode → Expr → Bool
-  | m, .mk (.conv .pointerToPointer x _ _) .. => punStarts m x
-  | m, .mk (.conv .cast x _ _) .. => punStarts m x
-  | m, .mk (.comma _ r) .. => punStarts m r
-  | m, .mk (.assign _ r) .. => punStarts m r
-  | m, .mk (.cond _ t e) .. => punStarts m t || punStarts m e
-  | m, .mk (.addrOf (.mk (.deref q _) ..)) .. => punStarts m q
-  | m, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => punStarts m q
-  | .elem, .mk (.ptrAdd q _ _ _) .. => punConv .arr q
-  | m, .mk (.ptrAdd q _ _ _) .. => punConv m q
-  | .arr, .mk (.addrOf _) .. => false
-  | m, .mk (.addrOf a) .. => punLv (m matches .base) a
-  | m, .mk (.conv .arrayDecay a _ _) .. => punLv (m matches .base) a
-  | _, _ => false
-termination_by structural _ e => e
-/-- `punConv` through an lvalue, as `mixedLv`. -/
-def punLv : Bool → Expr → Bool
-  | _, .mk (.member e ..) .. => punLv true e
-  | false, .mk (.deref q _) .. => punConv .elem q
-  | true, .mk (.deref q _) .. => punConv .base q
-  | _, _ => false
-termination_by structural _ e => e
-end
+/-- Whether the pointer `q`, as the classifiers walk it (as `convIn`),
+goes through a pointer conversion to an object pointer type that is not
+a round trip (`startsTC`): one that changes the type the classification
+of the access is judged against. A conversion to `void *` is only a hop
+of a chain, judged at the conversion ending it. -/
+def tcIn : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) dst .. =>
+    ((!(dst.ty matches .pointer (.mk .void _ _))) && startsTC dst x) || tcIn x
+  | .mk (.conv .cast x _ _) .. => tcIn x
+  | .mk (.comma _ r) .. => tcIn r
+  | .mk (.assign _ r) .. => tcIn r
+  | .mk (.cond _ t e) .. => tcIn t || tcIn e
+  | .mk (.ptrAdd q _ _ _) .. => tcIn q
+  | .mk (.addrOf a) .. => tcIn a
+  | .mk (.conv .arrayDecay a _ _) .. => tcIn a
+  | .mk (.member e ..) .. => tcIn e
+  | .mk (.deref q _) .. => tcIn q
+  | _ => false
+termination_by structural e => e
+
+/-- The recognised forms of an access through a type-changing conversion
+(`tcIn`) the intake accepts: an element access (`*q`, `q[i]`; not a
+member of `*q`) through a chain of conversions applied directly to a
+pointer read from an object or returned by a call (`directBase`:
+`*(int *)p`, `((unsigned char *)p)[i]`, `*((int *)v + 1)`), which the
+semantics classifies as it does `*p`, whatever the conversion. -/
+def goodPun : ReprMode → Expr → Bool
+  | .base, _ => false
+  | _, .mk (.ptrAdd q _ _ _) .. => directBase q
+  | _, q => directBase q
 
 /-- Interim refusal (#221, Codex rounds 5 to 8): an access through the
 pointer `q` (`*q`: `ReprMode.elem`; a member of `*q`: `ReprMode.base`)
@@ -1113,28 +1095,28 @@ refused, `*(k ? &g.c : q)` stays in, as before the void-pointer intake). `*q` is
 the semantics classifies by `C.ptrCast` (both are checked there):
 conservative, as the intake does not see the context of `*q`.
 
-Also refused (`slice.pun`, Codex round 14; decision 72): an access the
-semantics classifies as one that may be to a representation (`m.cls q`)
-when `q` goes through a type-changing pointer conversion of a pointer
-the classifier does not flag itself (`punConv`), so that the conversion
-is what makes it flag the access: a
-type-punned access written inline, `*(unsigned char *)&g.i`,
-`((unsigned char *)&x)[0]`, `((union U *)&h)->c` (6.7.2.1p15),
-`((union U *)((unsigned char *)&g + 1 - 1))->c`, `((struct s
-*)v)->a`. C17 makes many of these designate a declared member, which the
-semantics' syntactic classification cannot tell from a representation
-access, so an unsequenced store to an overlapping member would be a
-spurious conflict. Round trips (`*(int *)(void *)p`, `((union u *)(void
-*)&g)->c`), conversions of pointers the classifier flags already
-(`*(int *)p`, `p` a `void *`, flagged as `*p` is), and the same access
-through a variable (`p[1]` after `unsigned char *p = (unsigned char
-*)&x;`) stay in. Subobject provenance
-(ledger decision 52) lifts both refusals. -/
+Also refused (`slice.pun`, Codex rounds 14 to 16; decision 72): an
+access through `q` when `q` goes through a type-changing pointer
+conversion (`tcIn`: not a round trip), unless it has a recognised form
+(`goodPun`): `*q` or `q[i]` with `q` a chain of conversions applied
+directly to a pointer read from an object or returned by a call.
+Everything else is refused, conservatively: a type-punned access written
+inline (`*(unsigned char *)&g.i`, `((unsigned char *)&x)[1]`), a forward
+cast to a first member (`((union U *)&h)->c`, 6.7.2.1p15), arithmetic
+between conversions (`((union U *)((unsigned char *)&g + 1 - 1))->c`),
+computed offsets, conditionals, and a member access through any
+type-changing conversion (`((struct s *)v)->a`). C17 makes many of these
+designate a declared member, which the semantics' syntactic
+classification cannot tell from a representation access, so an
+unsequenced store to an overlapping member would be a spurious conflict.
+Round trips (`*(int *)(void *)p`, `((union u *)(void *)&g)->c`,
+`*(int *const *)&p`) and the same accesses through a variable stay in.
+Subobject provenance (ledger decision 52) widens both lists. -/
 def checkCondArms (m : ReprMode) (loc : SrcPos) (q : Expr) : Result :=
   if mixedConv false m q then
     reject "slice.expr" loc
       "a pointer conversion of a conditional whose arms point to objects of different kinds (a member and a representation) is outside the slice"
-  else if punConv m q && m.cls q then
+  else if tcIn q && !goodPun m q then
     reject "slice.pun" loc
       "a type-changing pointer conversion used inline for an access (one the semantics would take as a representation access) is outside the slice until subobject provenance"
   else ok
@@ -1146,62 +1128,29 @@ def checkMemberCondArms (loc : SrcPos) : Expr → Result
   | .mk (.deref q _) .. => checkCondArms .base loc q
   | _ => ok
 
-/-- Whether the pointer `q` points into a member: `&e.m`, `&p->m`, the
-decay of a member array (`e.b`), and these plus an index (`e.b + k`,
-`&e.b[k]`, which is `&*(e.b + k)`), also through conversions, comma
-expressions, assignments and conditionals below the index
-(`(unsigned char *)(void *)&g.i + 1 - 1`). -/
-def memberAddr : Expr → Bool
-  | .mk (.addrOf (.mk (.member ..) ..)) .. => true
-  | .mk (.conv .arrayDecay (.mk (.member ..) ..) _ _) .. => true
-  | .mk (.ptrAdd q _ _ _) .. => memberAddr q
-  | .mk (.addrOf (.mk (.deref q _) ..)) .. => memberAddr q
-  | .mk (.conv .pointerToPointer x _ _) .. => memberAddr x
-  | .mk (.conv .cast x _ _) .. => memberAddr x
-  | .mk (.comma _ r) .. => memberAddr r
-  | .mk (.assign _ r) .. => memberAddr r
-  | .mk (.cond _ t e) .. => memberAddr t || memberAddr e
-  | _ => false
-termination_by structural q => q
-
-/-- Whether a start of the chain of pointer conversions `q` to `dst` (as
-`C.ptrConvQualOnly` follows it: pointer conversions, identity casts, the
-right operands of comma expressions and assignments, both arms of
-conditionals, `&*q` and `q + 0`) points into a member (`memberAddr`) of
-a type other than `dst`'s pointee. -/
-def memberStart (dst : QualType) : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. => memberStart dst x
-  | .mk (.conv .cast x _ _) .. => memberStart dst x
-  | .mk (.comma _ r) .. => memberStart dst r
-  | .mk (.assign _ r) .. => memberStart dst r
-  | .mk (.cond _ t e) .. => memberStart dst t || memberStart dst e
-  | .mk (.addrOf (.mk (.deref q _) ..)) .. => memberStart dst q
-  | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => memberStart dst q
-  | x => memberAddr x && !C.qualOnlyPtrConv x.ty dst
-termination_by structural q => q
-
-/-- Interim refusal (#221, Codex round 13; decision 72): a conversion to
-a pointer to a structure or union (`dst`) of a pointer into a member of
-another type (`memberStart`), through any chain of conversions
-(`(union U *)&g.i`, `(union U *)(void *)&g.i`, `(struct S *)&o.in.x`).
-C17 6.7.2.1p15 and p16 make the conversion of a pointer to a structure's
-first member or to a union's member back to the enclosing type point to
-the enclosing object, so a member access through it designates a
-declared member; the semantics classifies the access by syntax
-(`C.ptrCast`, `C.memberBaseCast`), as one that may be to a
-representation, and would report a spurious unsequenced conflict
-(`((g.i = 2) != 0) + ((union U *)&g.i)->c`). The intake refuses every such
-conversion to a structure or union pointee reached from a member
-address, not only those at offset 0 of an enclosing object. A pointer
-that is not a member's address (a call's result, `(struct s *)malloc(n)`;
-a variable, `(struct s *)v`) stays in. Subobject provenance (ledger
-decision 52) lifts this. -/
+/-- Interim refusal (#221, Codex rounds 13 to 16; decision 72): a
+conversion to a pointer to a structure or union (`dst`) is accepted only
+in recognised forms: a round trip, every start of its chain (as
+`C.ptrConvQualOnly` follows it) of `dst`'s type up to qualifiers
+(`startsTC` false: `(union u *)(void *)&g`, `(struct s *)(void *)&o.in`),
+or a chain of conversions applied directly to a pointer read from an
+object or returned by a call (`directBase`: `(struct s *)malloc(n)`,
+`(struct s *)v`, `(struct node *)n->next`). Every other one is refused:
+the address of a member or of an object of another type, pointer
+arithmetic between the conversions, and the rest (`(union U *)&g.i`,
+`(union U *)(void *)&g.i`, `(struct s *)g.b`, `(union U *)((unsigned char
+*)&g.i + 1 - 1)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make many of
+these point to an enclosing or first-member object, so a member access
+through them designates a declared member, which the semantics
+classifies by syntax as a possible representation access (`C.ptrCast`):
+a spurious unsequenced conflict. The list is conservative, refusing
+defined forms too; subobject provenance (ledger decision 52) widens it. -/
 def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
   match k, dst.ty with
   | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>
-    if memberStart dst e then
+    if !directBase e && startsTC dst e then
       reject "slice.conv" loc
-        s!"a conversion of a pointer into a member to '{QualType.show dst}' (to an enclosing structure or union, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance"
+        s!"a conversion to '{QualType.show dst}' of a pointer that is neither of that type nor a pointer read from an object or returned by a call (an address, pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance"
     else ok
   | _, _ => ok
 
