@@ -1055,10 +1055,15 @@ After PR 4, with typed blocks and `ByteSame`:
   non-atomic `expected` buffer, in place of its scalar access checks.
   `atomicScalarOk` stays the compiler intake's restriction.
 - A member access of an atomic structure or union is undefined
-  (6.5.2.3p5), judged by the object, not only the lvalue's type: a
-  `RedUB` rule on `Red.member` and on the bit-field designator path
-  (`BFAt` and the bit-field redex rules, which `((struct S *)&a)->x`
-  takes when `x` is a bit-field). It fires when the lvalue's type is
+  (6.5.2.3p5), judged by the object, not only the lvalue's type, and
+  only at an access (3.1: a read or a modification), not at the
+  designation: `Red.member` marks the member lvalue it forms when its
+  base passes the test below, the loads, stores and bit-field reads and
+  writes of a marked lvalue have a `RedUB` rule (the bit-field
+  designator path, `BFAt` and the bit-field redex rules, which
+  `((struct S *)&a)->x` takes when `x` is a bit-field, carry the same
+  mark), and `Red.addrOf` drops the mark, so `(void)&a.x` for
+  `_Atomic(struct S) a` is defined. The test passes when the lvalue's type is
   atomic, or when there is at least one subobject at the base's offset
   and every one is an atomic aggregate (an untyped `malloc` block has
   none, so `p->x = 1` through a non-atomic `struct S *p` into it stays
@@ -1116,14 +1121,15 @@ After PR 4, with typed blocks and `ByteSame`:
   FP_CONTRACT OFF` (or `ON`) override it in its scope, so the rule that
   adds `FpContract.within` also reads the pragma state the frontend
   records for each expression and resolves it to one effective setting
-  (7.12.2): `ON` or `OFF` in scope decides, whatever the unit's field,
-  and `DEFAULT`, or no pragma, takes the field. So an explicit `ON` in
-  a unit whose pragma default is off permits contraction there. That
-  default differs from an explicit `-ffp-contract=off`, which disables
-  contraction whatever the pragmas say (as GCC's flag does), so the
-  field that adds `within` also tells the two apart: an explicit `off`
-  no pragma overrides, and an implementation-defined default that `ON`
-  overrides. PR 2's `.off` and the Q5 flag ruling are unchanged.
+  (7.12.2), one precedence for every case: an explicit
+  `-ffp-contract=off` disables contraction whatever the pragmas say (as
+  GCC's flag does); otherwise an in-scope `ON` or `OFF` decides; and
+  `DEFAULT`, or no pragma, takes the unit's implementation-defined
+  default. So the pragmas override the default, never the explicit
+  `off`: an `ON` in a unit whose default is off permits contraction
+  there, and an `ON` in a unit compiled with explicit `off` does not.
+  The field that adds `within` tells the explicit `off` from the
+  default. PR 2's `.off` and the Q5 flag ruling are unchanged.
 
 ## 9. Migration order, PRs, and what breaks
 
