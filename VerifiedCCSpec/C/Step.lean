@@ -1181,8 +1181,8 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
         ¬ ContractOK E log stk (.envStep ops))
   | _ => False
 
-/-- **The response `ev` is one the units could be undefined at**
-(`Step.envPlaceUB`): it is possible where it happens, and what it passes
+/-- **A premise of `Step.envPlaceUB`** (for its other premises, such as
+`envRespOps` and `ContractOK`, see that rule): what the response passes
 is a value of its type. A return (`extRet`) or a step of a call
 (`envStep`) needs a pending external call, as `Step.extRet` and
 `Step.envStep` do, and a return has the pending call's shape
@@ -1631,10 +1631,10 @@ inductive Step : State → Option Event → State → Prop
           (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).1)
   /-- A variable length array whose computed size is not its exact size
   (the `size_t` product wrapped) or exceeds `PTRDIFF_MAX` is undefined
-  (`VlaSizeOk`), and so is one that no placement can hold, as for any
-  automatic object (explicit restriction: docs/C-SEMANTICS.md,
-  *Restrictions*, 1 (a): one that does not fit the address space on its
-  own, `Block.Fits`). One whose exact size is not known (`VlaSizeKnown`:
+  (`VlaSizeOk`), and so is one after whose allocation no consistent
+  placement exists (explicit restriction: docs/C-SEMANTICS.md,
+  *Restrictions*, 1 (a); for when fitting alone suffices, see
+  `Proof.CStep.alloc_consistent`). One whose exact size is not known (`VlaSizeKnown`:
   an element type the frontend does not size) is stuck, outside the
   slice. The semantics has no other bound on the stack: the
   target's stack exhaustion is its own behaviour (PLAN.md, *Finite
@@ -1681,10 +1681,9 @@ inductive Step : State → Option Event → State → Prop
       (∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign []).1 pl) →
       Step (.expr e c k a stk m) none (.expr e' c (k.addBase (m.alloc (vlaBytes n) allocaAlign []).2) a stk
         (m.alloc (vlaBytes n) allocaAlign []).1)
-  /-- An `alloca` that no placement can hold is undefined (explicit
-  restriction, as `vlaAllocUB`: one that does not fit the address space
-  on its own; the C side has no stack bound), as is one
-  of an indeterminate size. -/
+  /-- An `alloca` after whose allocation no consistent placement exists
+  is undefined (explicit restriction, as `vlaAllocUB`; the C side has no
+  stack bound), as is one of an indeterminate size. -/
   | allocaUB {e args nm fe ty kids r' e' c k a stk m P} : L.units[a.unit]? = some P → IsAlloca P nm →
       Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' → (∀ k ∈ kids, k.done.isSome) →
       (¬ ∃ n fp, kids = [.val (.int n) fp] ∧ ∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign []).1 pl) →
@@ -2046,11 +2045,9 @@ inductive Step : State → Option Event → State → Prop
         (.wait (.pending f args (hist ++ [.envStep ops]) rt e c k a :: stk) m₁)
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
-  /-- A response the contract allows whose operations read a shared byte
-  whose pointer fragment cannot be exposed (`EnvPlaceFail.readExpose`),
-  or after whose exposure the sharing closure cannot be taken
-  (`readClosure`: a lone fragment of `&x` exposes `x`, which holds a
-  pointer to `y`, and `y` has no room) (explicit restriction:
+  /-- A response the contract allows whose operations meet
+  `EnvPlaceFail.readExpose` or `readClosure` (see those constructors)
+  (explicit restriction:
   docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309): the response
   is undefined. As for every
   resource fallback, only when no choice of addresses makes the
@@ -2160,7 +2157,8 @@ inductive Step : State → Option Event → State → Prop
   Asm*; lean-c-frontend `docs/AST.md`, *Sequencing*: the assembly is
   sequenced after the operands' evaluation): what it receives is
   `AsmArgs`'s, the operands have a meaning (`AsmItemsOK`; a block whose
-  operands have none is outside the semantics, a refusal), their accesses
+  operands have none is outside the semantics, a refusal, except as
+  `asmPlaceUB` takes it), their accesses
   (and the read of a read-write register output) do not conflict (C11
   6.5p2), the register outputs designate objects with no byte in common
   (`AsmDisjoint`; overlapping ones are a refusal too), a `"memory"` clobber shares what the values reach
@@ -2211,7 +2209,8 @@ inductive Step : State → Option Event → State → Prop
   contract's precondition fails. Only for operands with a meaning
   (`AsmItemsOK`) whose register outputs do not overlap (`AsmOutsDisjoint`, on
   the items alone: overlapping ones are a refusal, whatever the
-  precondition and whether or not the other operands can be prepared). As for `volUB`, the addresses of more blocks may be
+  precondition and whether or not the other operands can be prepared,
+  except as `asmPlaceUB` takes them). As for `volUB`, the addresses of more blocks may be
   fixed first (`Mem.RevealMore`), so that a precondition on a memory
   operand's address that one placement meets and another does not is
   undefined in the executions with the other. The placement is then

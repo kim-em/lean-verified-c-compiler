@@ -1725,9 +1725,9 @@ format has no rule). -/
         (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ bfInitFoot bf b off) :: hs)) m'
   /-- The first pending step, a zero step of a bit-field (6.7.9p10, p21:
   a member not explicitly initialised), makes the field zero, as `Step.initZeroBF`, with the
-  field's store footprint, settled. A unit beyond the object (`BFInit`)
-  has no step, stuck as `Step.initZeroBF` is; for when a failed write is
-  undefined, see `RedUB.litZeroBFUB`. -/
+  field's store footprint, settled. A unit beyond the object (no
+  `BFInit`) has no zero step; for when a failed write is undefined, see
+  `RedUB.litZeroBFUB`. -/
   | litZeroBF {x steps rest ty fp h hs m b lv path off bf m'} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
       bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →

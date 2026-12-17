@@ -182,10 +182,8 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | input {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.input fd v :: ops) m'
 
 /-- The environment's operations break its contract: the first operation
-that is not permitted (a read or write outside live shared memory, a
-write to a read-only object, an allocation that meets the image's area
-or whose requested address is not valid or does not keep the bound, a free of something that is not a live object
-it allocated) comes after operations that were. As in the spike, a read that disagrees with the
+that is not permitted (for each kind, see its constructor: `readBad`,
+`writeBad`, `allocBad`, `freeBad`, ...) comes after operations that were. As in the spike, a read that disagrees with the
 memory before any violation makes the response impossible: it is neither
 accepted nor a violation. -/
 inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
@@ -227,13 +225,9 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
 
 /-- **The environment's operations fail at a read's exposure or
 closure** (issue #309, R1b; docs/design/RESOURCE-FAULT.md): the
-operations before it are permitted, and a read of a live shared byte
-fails in `ReadOK` (`ExposeFrags`, then the closure): the byte's pointer
-fragment cannot be exposed (`readExpose`, under its `FragsInBlock` and
-`ByteMayRead` premises, see those definitions), or, after the exposure, with
-a byte value `ReadOK` would accept from it, the sharing closure cannot
-be taken (`readClosure`). `Step.envPlaceUB` makes a permitted response
-that reaches it undefined when, besides, no `EnvOps` succeeds. -/
+operations before it are permitted, and then a read meets `readExpose`
+or `readClosure` (see those constructors). `Step.envPlaceUB` asks, in
+addition, that no `EnvOps` succeed. -/
 inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readExpose {m a v ops b blk base} : SharedAt m a b blk base → FragsInBlock m [blk.contents (a - base)] →
       ByteMayRead m (blk.contents (a - base)) v →
