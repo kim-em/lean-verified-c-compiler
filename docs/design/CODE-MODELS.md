@@ -535,8 +535,9 @@ Then:
   default, `Driver.hostBaseline`). The default is read with the target
   baseline alone, in one probe that reads no header (`-nostdinc`), the
   four macros compared by value. A `specs` file that selects the code
-  model by another option of the invocation, or a header on the include
-  path that redefines one of the macros, is an unsupported toolchain
+  model by another option of the invocation, or a header gcc's
+  preprocessor alone includes (its implicit `stdc-predef.h`) that
+  defines one of the macros, is an unsupported toolchain
   setup that the probe does not detect (docs/DRIVER.md, *Known
   restriction*; the coordinator, on #187's twelfth review; #324). The flags change nothing else: for the same
   preprocessed translation unit the code is the same (section 1), though
@@ -649,9 +650,9 @@ open:
 1. **The driver's code model is the host gcc's default** (decided on
    PR 3, refining the first decision, "PIE by default, as GCC does").
    This host's gcc does not default to PIE, and a fixed PIE default
-   broke plain `gcc -c` objects there. A hosted link is `-pie` on a
-   PIE-default host and `-no-pie` elsewhere, then `-Wl,-z,now
-   -Wl,--emit-relocs`. The user's `-pie` or `-no-pie` selects the other
+   broke plain `gcc -c` objects there. A hosted link is the kind gcc
+   links by default (a PIE on a PIE-default host; the driver adds no
+   `-pie` or `-no-pie`, section 6), with `-Wl,-z,now -Wl,--emit-relocs`. The user's `-pie` or `-no-pie` selects the other
    kind, and both kinds are checked. Freestanding links stay static and
    non-PIE (section 6).
 2. **The GOT is deferred to the PIC slice.** Our code makes no GOT

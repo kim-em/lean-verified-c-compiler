@@ -310,7 +310,7 @@ def classifyF (a body : String) : Verdict :=
     -- the driver's plan.
     else if (body.startsWith "diagnostics-format=" && body.endsWith "-file")
         || body.startsWith "diagnostics-add-output" || body.startsWith "diagnostics-set-output" then
-      rej "a diagnostic format that writes a file beside the input is not supported (its file is not in gcc's plan, so it could overwrite an input)"
+      rej "a diagnostic format that writes a file beside the input is not supported (its file is named after the input, outside the driver's plan)"
     else if isDiagnosticF body then acc id
     else if isTuning body then acc fun c => { c with tuning := c.tuning.push a }
     else Verdict.reject s!"lean-cc: unsupported option '{a}' (rejected because it may change semantics)"

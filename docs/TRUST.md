@@ -1841,10 +1841,13 @@ undefined; refusing it would also refuse valid GNU C. A partial link (`-r`, `Dri
 the link options read with their operands, so that `-Wl,-Map,-r` is not
 one; PR 21's fifth review)
 produces an object, not an executable: it gets no startup code and no
-check, which runs when the object is linked into an executable. The
-output is checked against the build's inputs (headers included), no
-auxiliary linker output may alias it, and a link to `/dev/null` is
-checked in a private file and discarded (PR 21's fifth review).
+check, which runs when the object is linked into an executable. A
+checked link is staged in a private file and published only once the
+check has passed, so the output holds the checked image or is left as
+it was (a separately requested output of the same name, a map say, is
+the user's to avoid; docs/DRIVER.md, *Inputs*), and a link to
+`/dev/null` is checked in a private file and discarded (PR 21's fifth
+review).
 
 The deviation is limited to the links the user explicitly asks to be
 outside the check's scope (`Driver.uncheckedReason`): a **static
@@ -1858,9 +1861,8 @@ the driver's `-Wl,-z,now` overrides a `-z lazy`, and the image is eager
 and checked); `-static` has no negation in GCC. For those the check is **not run**; the driver says so on standard
 error (`Driver.uncheckedNote`), never silently, and
 `-fvcc-require-image-check` refuses such a link before any step of the
-build runs (under the compile default, after the code-model probes,
-which write no output of the build, only private dependency files in
-the driver's scratch directory; docs/DRIVER.md).
+build runs (under the compile default, after the PIE probe, which
+writes no file; docs/DRIVER.md).
 (Were one of them missed, the check itself refuses the image: lazy
 binding and a static glibc's relocations are reader errors, so the
 build fails, it does not pass unchecked. A PIE is not missed: the

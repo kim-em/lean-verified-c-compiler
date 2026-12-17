@@ -245,7 +245,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       if let some e := r0 then IO.eprintln s!"lean-cc: note: -###: without records, the link would be refused: {e}"
       if let some e := r1 then IO.eprintln s!"lean-cc: note: -###: with records, the link would be refused: {e}"
   else if let some e := linkRefusal o (!scanned.isEmpty) then die e
-  let scannedRecs := scanned.map (·.record)
+  let scannedRecs := scanned
   let units ← IO.mkRef (#[] : Array Compiled)
   -- A partial link (`-r`) of C is an object: no startup code, no C
   -- library flags and no linked-image check (`isPartialLink`).
@@ -489,10 +489,9 @@ def main (args : List String) : IO UInt32 := do
             !isPartialLink o && linkerQuery o then
           if let some e := linkRefusal o true then die e
         -- What C input refuses (an option the frontend cannot take, a
-        -- macro prefix map) is refused before the probes, which run gcc
-        -- and need a scratch directory: the build would refuse it anyway
-        -- (an unwritable TMPDIR is then no failure of its own,
-        -- `tests/driver/flags.sh`).
+        -- macro prefix map) is refused before the PIE probe, which runs
+        -- gcc: the build would refuse it anyway, so the frontend's
+        -- diagnostic is the one given, and no gcc work is done for it.
         -- A planning refusal first, as in `build`, whose planning
         -- refusals come before its preflight (`-c -o one.o a.c b.c`; a
         -- forwarded dependency output, `compileSteps`). `-fsyntax-only`

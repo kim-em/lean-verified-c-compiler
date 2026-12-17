@@ -94,8 +94,11 @@ scripts need more, 3.11, for `tomllib`: the axiom check
 import check `scripts/exe-imports.sh`, which `scripts/audit.sh` runs). For C intake, `lean-c-frontend`
 preprocesses with the preprocessor `CFrontend.Options.cpp` selects (its
 built-in one by default at the pinned revision; `docs/PREPROCESSING.md`
-there). The driver also runs the host `gcc` on C input, to probe the host
-environment (its compile default, `Driver.hostPieLevel`). The pinned host toolchain is that of
+there), and probes the host compiler for its environment itself. The
+driver also runs the host `gcc` on C input: once to read its compile
+default (`Driver.hostPieLevel`, skipped when `-fpie`, `-fPIE` or
+`-fno-pie` gives the level), and, when a dependency file, `-save-temps`
+or `-H` is asked for, for one preprocessing pass that writes them. The pinned host toolchain is that of
 the benchmark machine, Amazon Linux 2023: GCC 11.5, binutils 2.41 and
 glibc 2.34 (decision 43; exact versions in `docs/BENCHMARKS.md`). It stays
 authoritative. Hosted CI is a drift detector for it: the `ci.yml` job

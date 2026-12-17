@@ -366,7 +366,13 @@ grep -q '^\. hdr.h' "$out/hg.err" && grep -q '^\. hdr.h' "$out/hl.err" \
 cp "$tmpl/main.S" "$tmpl/a.S"; cp "$tmpl/f.s" "$tmpl/a.s"
 (cd "$tmpl" && cp a.s a.s.orig)
 same_as_gcc "-c -save-temps a.S a.s writes a.s over the input, as gcc" -c -save-temps a.S a.s
-cmp -s "$out/l/a.s" "$tmpl/a.s.orig" && fail "-c -save-temps a.S a.s: a.s unchanged (test setup)"
+# lean-cc succeeds, and the a.s left is a.S preprocessed (RESULT replaced).
+rm -rf "$work"; cp -a "$tmpl" "$work"
+if ! (cd "$work" && "$cc" -c -save-temps a.S a.s 2>"$out/st.err") || [ ! -s "$work/a.o" ]; then
+  fail "-c -save-temps a.S a.s: failed: $(head -1 "$out/st.err")"
+elif ! grep -q 'movl \$0, %eax' "$work/a.s" || grep -q 'RESULT\|^#include' "$work/a.s"; then
+  fail "-c -save-temps a.S a.s: a.s is not a.S preprocessed"
+else pass "-c -save-temps a.S a.s: succeeds, a.s is a.S preprocessed"; fi
 rm -f "$tmpl/a.S" "$tmpl/a.s.orig"
 
 rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir "$work/maps"
@@ -869,6 +875,15 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 printf '{ global: *; };\n' > "$work/v.map"
 (cd "$work" && touch f && "$cc" -nostdlib f.s -Wl,--version-script,v.map -Xlinker --entry -Xlinker '-L=/any' -o f 2>"$out/xl.err") \
   && pass "a version-script link rebuilt (-Xlinker --entry -Xlinker -L=/any is an entry symbol)" || fail "-Xlinker --entry -Xlinker -L=/any: $(grep -v warning "$out/xl.err" | head -1)"
+# ld reads a one-dash abbreviation of a long option as that option
+# (-entr is -entry, its operand the next word), not as the table's short
+# option (-e ntr): refused, a first build too (#378's first review); the
+# option spelled in full links.
+refused_with "-Wl,-entr,--version (ld's -entry)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,--version -o f
+refused_with "-Wl,-entr,-r (ld's -entry)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,-r -o f
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -nostdlib f.s -Wl,-entry,f -o f 2>"$out/xl.err") && [ -x "$work/f" ] \
+  && pass "-Wl,-entry,f spelled in full links" || fail "-Wl,-entry,f: $(head -1 "$out/xl.err")"
 # -MD -o .d: the dependency file has the output's name. As gcc, -c keeps
 # the object, -S the dependency file, and a link the executable.
 printf 'int main(void) { return 0; }\n' > "$tmpl/dd.c"
@@ -880,15 +895,12 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -MD dd.c -o .d) && file -b "$work/.d" | has '^ELF' && "$work/.d" && pass "-MD -o .d, linking, keeps the executable" || fail "-MD -o .d, linking"
 rm -f "$tmpl/dd.c"
 rm -rf "$tmpl/vs"
-printf '#include "a.i"\nint y;\n' > "$tmpl/a.c"; printf 'int x;\n' > "$tmpl/a.i"
 printf '\t.include "inc.s"\n' > "$tmpl/incl.s"; cp "$tmpl/f.s" "$tmpl/inc.s"
-printf '\t.text\n\t.globl g\ng:\n\tret\n' > "$tmpl/extra.s"
-printf '#include "hx.s"\n' > "$tmpl/hx.S"; printf '\t.text\n' > "$tmpl/hx.s"
 # A rebuild over the previous outputs is not refused.
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -c -save-temps main.S -MD && "$cc" -c -save-temps main.S -MD && "$cc" -c incl.s && "$cc" -c incl.s) \
   && pass "a rebuild over its own outputs (headers and .include read)" || fail "a rebuild over its own outputs"
-rm -f "$tmpl/a.c" "$tmpl/a.i" "$tmpl/incl.s" "$tmpl/inc.s" "$tmpl/extra.s" "$tmpl/hx.S" "$tmpl/hx.s"
+rm -f "$tmpl/incl.s" "$tmpl/inc.s"
 same_as_gcc "-E -MD -MF - -o - (standard output)" -E -MD -MF - -o - main.S
 # Diagnostic formats that write a file are refused.
 refused_with "-fdiagnostics-format=json-file" "'-fdiagnostics-format=json-file' is not supported" -E -fdiagnostics-format=json-file t.c

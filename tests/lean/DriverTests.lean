@@ -11,6 +11,7 @@ import Driver.CLinkCheck
 import Driver.UnitRecord
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.ImageTests
+import Lean.Data.Json
 
 /-! Unit tests for `lean-cc` argument parsing, checked at build time. -/
 
@@ -976,7 +977,9 @@ theorem macro_names : True := by
 code-model flag, not a plan, `-E` or `-M` alone, assembly or a link of
 objects. Its dump is read by value (`pieLevelIn`): the four PIE macros
 all 1, all 2 or none; any other combination (`__PIC__` without
-`__PIE__`, a level that differs between them) is refused. -/
+`__PIE__`, a level that differs between them) is refused. In a dump
+(`pieDefsIn`), a function-like definition is no level, and a longer name
+is not the macro (#378's first review). -/
 theorem pie_probes : True := by
   run_tac (expectEq ([["-c", "x.c"], ["-c", "-fpie", "x.c"], ["x.o"], ["-c", "x.S"], ["-E", "x.c"],
       ["-fsyntax-only", "-fpie", "x.c"], ["-fsyntax-only", "x.c"], ["-###", "-S", "x.c"], ["-M", "x.c"]].map fun a =>
@@ -986,6 +989,13 @@ theorem pie_probes : True := by
       [none, none, none, none], [none, none, some " 2", some " 2"], [some " 2", some " 1", some " 2", some " 2"],
       [some " 2", some " 2", some " 2", some " 2L"]].map pieLevelIn)
     [some 2, some 1, some 0, none, none, none])
+  run_tac (expectEq ([
+      "#define __pie__ 2\n#define __PIE__ 2\n#define __pic__ 2\n#define __PIC__ 2\n",
+      "#define __x86_64__ 1\n",
+      "#define __PIE__(x) 1\n",
+      "#define __PIE__X 1\n#define __pic__1 1\n"].map (pieLevelIn ∘ pieDefsIn))
+    [some 2, some 0, none, some 0])
+  run_tac expectEq (pieDefsIn "#define __PIE__(x) 1\n") [none, some "(x) 1", none, none]
   trivial
 
 /-- Annex D, comments and C23 separators in macro lines (#187's
@@ -2726,11 +2736,11 @@ def compatibleCases : IO (List (Option Bool)) := do
     let ar2 ← IO.Process.output { cmd := "ar", args := #["rcST", "thin1.a", "c.o", "a.o"], cwd := d }
     if ar2.exitCode != 0 then throw (IO.userError s!"ar: {ar2.stderr}")
     IO.FS.removeFile (d ++ "/b.o"); IO.FS.removeFile (d ++ "/c.o")
-    return [← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s32.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s64.so"),
-      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/s.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/thin.a"),
-      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/hash.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/a64.so"),
-      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/el.so"), ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/el.so") (littleEndian := true),
-      ← UnitRecord.compatible UnitRecord.plainRead (d ++ "/thin1.a")]
+    return [← UnitRecord.compatible (d ++ "/s32.so"), ← UnitRecord.compatible (d ++ "/s64.so"),
+      ← UnitRecord.compatible (d ++ "/s.so"), ← UnitRecord.compatible (d ++ "/thin.a"),
+      ← UnitRecord.compatible (d ++ "/hash.so"), ← UnitRecord.compatible (d ++ "/a64.so"),
+      ← UnitRecord.compatible (d ++ "/el.so"), ← UnitRecord.compatible (d ++ "/el.so") (littleEndian := true),
+      ← UnitRecord.compatible (d ++ "/thin1.a")]
   finally IO.FS.removeDirAll d
 
 theorem compatible_cases : True := by
@@ -2766,26 +2776,6 @@ theorem gcc_temp_dir : True := by
   run_tac do expectEq (← gccTempCases) [true, true, true, true, true, true, true]
   trivial
 
-/-- Every file the pre-scan reads is one of its `files`, selected or
-skipped (Codex round 2 on PR #128): for `-L sa -L sb -lf`, `sa/libf.so`,
-a linker script of a 32-bit `OUTPUT_FORMAT` that the search reads and
-skips, as well as `sb/libf.so`, which it selects. -/
-def prescanReadsCases : IO (List Bool) := do
-  let d ← scratchDir "prescan"
-  try
-    IO.FS.createDirAll (d ++ "/sa"); IO.FS.createDirAll (d ++ "/sb")
-    IO.FS.writeFile (d ++ "/sa/libf.so") "OUTPUT_FORMAT(elf32-i386)\nGROUP ( libnone.so )\n"
-    IO.FS.writeFile (d ++ "/sb/libf.so") "GROUP ( libnone.so )\n"
-    let some o := ok ["-L" ++ d ++ "/sa", "-L" ++ d ++ "/sb", "-lf", "-o", d ++ "/app"]
-      | throw (IO.userError "the options do not parse")
-    let pre ← UnitRecord.prescan o false
-    return [pre.files.contains (d ++ "/sa/libf.so"), pre.files.contains (d ++ "/sb/libf.so")]
-  finally IO.FS.removeDirAll d
-
-theorem prescan_reads : True := by
-  run_tac do expectEq (← prescanReadsCases) [true, true]
-  trivial
-
 /-- What the pre-scan refuses rather than models, for a link with
 records (Codex rounds 2 to 4 on PR #128): the linker's `-Y` path, a
 sysroot spelled otherwise than `--sysroot=DIR` and a default script of
@@ -2817,7 +2807,7 @@ def refusalCases : IO (List Bool) := do
       w "inc.ld" "INCLUDE other.ld\n"; w "file.ld" "INPUT ( INSERT )\n"
       w "files.ld" "INPUT ( INCLUDE )\nGROUP ( INSERT AFTER )\n"
       discard <| IO.Process.output { cmd := "mkfifo", args := #[d ++ "/s/fifo.ld"] }
-      let sw := fun (n : String) => do return (← UnitRecord.scriptWhy UnitRecord.plainRead (d ++ "/s/" ++ n)).isSome
+      let sw := fun (n : String) => do return (← UnitRecord.scriptWhy (d ++ "/s/" ++ n)).isSome
       let progs ← UnitRecord.linkerPrefixes #["-B" ++ d ++ "/c/"]
       pure [(← UnitRecord.linkerOverride [d ++ "/b/"]) == some (d ++ "/b/real-ld"),
         (← UnitRecord.linkerOverride [d ++ "/b"]) == some (d ++ "/b/real-ld"),
@@ -2889,7 +2879,9 @@ def timingAppends : IO (List Bool) := do
     let created := (← IO.FS.readFile (d ++ "/later")).startsWith "{\"args\":[\"x\"]"
     let big := "".pushn 'a' 200000
     writeTiming (d ++ "/big.json") [big] {}
-    let bigWritten := (← IO.FS.readFile (d ++ "/big.json")).length > 200000
+    let bigWritten := match Lean.Json.parse (← IO.FS.readFile (d ++ "/big.json")).trimAscii.toString with
+      | .ok j => (j.getObjValAs? (List String) "args").toOption == some [big]
+      | .error _ => false
     let tasks ← (List.range 8).mapM fun i =>
       IO.asTask (writeTiming (d ++ "/shared.json") [toString i, "".pushn 'z' 100000] {})
     let mut allOk := true
@@ -2898,13 +2890,31 @@ def timingAppends : IO (List Bool) := do
       | .ok _ => pure ()
       | .error _ => allOk := false
     let ls := ((← IO.FS.readFile (d ++ "/shared.json")).splitOn "\n").filter (· != "")
-    let whole := ls.length == 8 && ls.all fun l => l.startsWith "{\"args\":[\"" && l.endsWith "}" && l.length > 100000
+    -- Each line a whole JSON record, of its own invocation: the eight
+    -- argument lists, each once, in full.
+    let argsOf (l : String) : Option (List String) := do
+      let .ok j := Lean.Json.parse l | none
+      let .ok a := j.getObjValAs? (List String) "args" | none
+      let .ok (_ : Nat) := j.getObjValAs? Nat "peak_rss_kb" | none
+      some a
+    let want := (List.range 8).map fun i => some [toString i, "".pushn 'z' 100000]
+    let whole := ls.length == 8 && want.all fun w => (ls.map argsOf).count w == 1
     let refused ← try writeTiming (d ++ "/none/t.json") ["x"] {}; pure false
       catch e => pure ((toString e).length > 0)
-    return [written, created, bigWritten, allOk && whole, refused && !(← System.FilePath.pathExists (d ++ "/none"))]
+    -- A record larger than a pipe's buffer, to a report that cannot be
+    -- opened: the shell's diagnostic, not a broken pipe, and no hang
+    -- (#378's first review); and a name too long to open, the same.
+    let cause ← try writeTiming (d ++ "/none/t.json") [big] {}; pure ""
+      catch e => pure (toString e)
+    let long ← try writeTiming (d ++ "/" ++ "".pushn 'n' 5000) [big] {}; pure ""
+      catch e => pure (toString e)
+    return [written, created, bigWritten, allOk && whole,
+      refused && !(← System.FilePath.pathExists (d ++ "/none")),
+      (cause.splitOn "No such file or directory").length > 1,
+      (long.splitOn "too long").length > 1]
   finally
     IO.FS.removeDirAll d
 
 theorem timing_appends : True := by
-  run_tac do expectEq (← timingAppends) [true, true, true, true, true]
+  run_tac do expectEq (← timingAppends) [true, true, true, true, true, true, true]
   trivial

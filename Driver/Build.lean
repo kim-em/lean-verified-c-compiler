@@ -69,7 +69,11 @@ delegated to the host toolchain (wall time of the child process); the peak
 memory is this process's own and excludes children. The line is appended
 to `file` in one write (`dd`, given the line on its standard input), so
 that it is not split among those of other invocations appending to the
-same report (`make -j` with a shared report; Codex round 2 on PR #143). -/
+same report (`make -j` with a shared report; Codex round 2 on PR #143).
+The shell's standard error is read while the line is written (so that
+neither waits on the other), and on a failure its diagnostic is the
+error, not the broken pipe of a write it did not read (#378's first
+review). -/
 def writeTiming (file : String) (args : List String) (t : Timing) : IO Unit := do
   let rss ← peakRssKb
   let passes := t.passes.toList.map fun (n, ns) => s!"\{\"pass\":\"{jsonEscape n}\",\"ns\":{ns}}"
@@ -80,10 +84,12 @@ def writeTiming (file : String) (args : List String) (t : Timing) : IO Unit := d
     { cmd := "sh", args := #["-c", script, "sh", toString line.utf8ByteSize, file]
       stdin := .piped, stdout := .null, stderr := .piped }
   let (stdin, child) ← child.takeStdin
-  stdin.putStr line
-  stdin.flush
-  let err ← child.stderr.readToEnd
-  if (← child.wait) != 0 then throw (IO.userError err.trimAscii.toString)
+  let err ← IO.asTask child.stderr.readToEnd .dedicated
+  let wrote ← try stdin.putStr line; stdin.flush; pure none catch e => pure (some e)
+  let rc ← child.wait
+  let err := match err.get with | .ok e => e.trimAscii.toString | .error _ => ""
+  if rc != 0 then throw (IO.userError (if err.isEmpty then s!"exit status {rc}" else err))
+  if let some e := wrote then throw e
 
 /-- Base name without directory and suffix. -/
 def stem (p : String) : String :=
@@ -156,10 +162,10 @@ inductive Step where
   dependency file, if any, is the driver's own. -/
   | host (stage : String) (cmd : String) (args : Array String) (sidePass : Bool := false)
   /-- Copy a private file to its final place (`-` is standard output):
-  a dependency file, published once the compilation has succeeded. Not
-  done if `dst` is the same file as `keep` (GCC's object replaces a
-  dependency file of the same name). -/
-  | copy (src dst : String) (keep : Option String := none)
+  a dependency file, published once the compilation has succeeded (none
+  is planned when the dependency path names the object, compared as a
+  path when planned: GCC's object replaces it). -/
+  | copy (src dst : String)
   deriving Repr, BEq, Inhabited
 
 structure Plan where
@@ -372,7 +378,7 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
         (cppOutForCompile o ++ #["-MF", depTmp] ++ depTargetDefault o i ++ #["-o", pp])
       s := s.push (.host "preprocess" cmd args true)
       if obj.map normPath != some (normPath (depFile o i)) then
-        publish := #[.copy depTmp (depFile o i) obj]
+        publish := #[.copy depTmp (depFile o i)]
     else
       let (cmd, args) := cpp o i (cppOutForCompile o ++ #["-o", pp])
       s := s.push (.host "preprocess" cmd args true)
@@ -490,7 +496,7 @@ as the pseudo-command `lean-cc -cc1`; it is not a separate program. -/
 def showStep : Step → String
   | .compile i out _ => " " ++ " ".intercalate (["lean-cc", "-cc1", i.path, "-o", out].map quoteWord)
   | .host _ cmd args _ => " " ++ " ".intercalate ((cmd :: args.toList).map quoteWord)
-  | .copy src dst _ => " " ++ " ".intercalate (["lean-cc", "-copy", src, dst].map quoteWord)
+  | .copy src dst => " " ++ " ".intercalate (["lean-cc", "-copy", src, dst].map quoteWord)
 
 /-- The environment of the code-model probe (`hostPieLevel`): the dependency-output
 variables (`CUnit.replayClearedEnv`) unset, with which the host
@@ -501,18 +507,28 @@ def probeEnv : Array (String × Option String) := CUnit.replayClearedEnv.toArray
 `__PIE__`, `__pic__`, `__PIC__` (`Frontend.pieMacros`). -/
 def pieMacroList : List String := ["__pie__", "__PIE__", "__pic__", "__PIC__"]
 
+/-- The definitions of the PIE macros (`pieMacroList`) in a `-dM` dump:
+each the text after its name, or none. A function-like definition
+(`#define __PIE__(x) …`, C17 6.10.3p10) is its text from the
+parenthesis, so it is no level (#378's first review). -/
+def pieDefsIn (dump : String) : List (Option String) :=
+  let ls := dump.splitOn "\n"
+  pieMacroList.map fun m => ls.findSome? fun l => do
+    let rest := (← l.dropPrefix? s!"#define {m}").toString
+    if rest.startsWith " " || rest.startsWith "(" then some rest else none
+
 /-- **The definitions of the PIE macros in the host gcc's preprocessor**
 (`pieMacroList`, each the text after its name in gcc's `-dM` dump, or
 none), given `args` (the bare baseline, `hostBaseline`), read from one
 `gcc -E -dM` of `/dev/null` with `-nostdinc`, so that no header is
 included (GCC otherwise includes `stdc-predef.h`): only gcc's own
-predefined macros are read. If gcc fails, its diagnostic. -/
+predefined macros are read (`pieDefsIn`). If gcc fails, its
+diagnostic. -/
 def pieDump? (args : Array String) : IO (Except String (List (Option String))) := do
   let args := args ++ #["-Xpreprocessor", "-nostdinc", "-E", "-Xpreprocessor", "-dM", "-x", "c", "/dev/null"]
   let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
   if out.exitCode != 0 then return .error out.stderr.trimAscii.toString
-  let ls := out.stdout.splitOn "\n"
-  return .ok (pieMacroList.map fun m => ls.findSome? fun l => (l.dropPrefix? s!"#define {m} ").map (" " ++ ·.toString))
+  return .ok (pieDefsIn out.stdout)
 
 /-- The PIE level of the four macros' definitions: the level in each, or
 none of them (#187's fifteenth review). -/
@@ -557,7 +573,7 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
     if o.verbose then IO.eprintln (showStep s)
     match s with
     | .compile _ out source => writeOut out (← compile source)
-    | .copy src dst _ =>
+    | .copy src dst =>
       let b ← IO.FS.readBinFile src
       if dst == "-" then (← IO.getStdout).write b else IO.FS.writeBinFile dst b
     | .host stage cmd args side =>

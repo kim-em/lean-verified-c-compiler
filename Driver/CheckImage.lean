@@ -274,9 +274,10 @@ def valueOf (pre a : String) : Option String :=
 /-- `--emit-c-unit=FILE.c [-o OUT] [-fpie | -fPIE | -fno-pie]`: the
 verified pipeline's assembly
 for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
-(`hostPieLevel`, `Driver.pieLevelOf`, which refuses a unit whose
-options change it; #187's first, sixth and twelfth reviews), unless a code-model flag (`pieArgs`) gives the level (#187's
-third review). -/
+(`hostPieLevel`, `Driver.pieLevelOf`: the bare baseline's default, read
+once, whatever the unit's other options; #187's first review and #324),
+unless a code-model flag (`pieArgs`) gives the level (#187's third
+review). -/
 def emitC (hostPieLevel : Options → IO Nat)
     (path : String) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
@@ -322,9 +323,8 @@ def replayForeign (foreign derived : List ForeignFn) (mixed : Bool) : List Forei
 /-- Run `--check-image`, `--emit-unit` or `--emit-c-unit`; the exit
 status. `scratch` makes the replay's private directory
 (`CUnit.withReplayCpp`; the driver's `mkTempDir`); `hostPieLevel` reads the
-host gcc's compile default for the frontend options given
-(`Driver.pieLevelOf`, as the driver reads it
-for a compile; #187's sixth review), which a C unit
+host gcc's compile default (`Driver.pieLevelOf`: of the bare baseline,
+as the driver reads it for a compile; #324), which a C unit
 given neither `-fpie`, `-fPIE` nor `-fno-pie` is compiled with, as the
 driver compiles it (#187's first review); a unit record carries its
 level. -/

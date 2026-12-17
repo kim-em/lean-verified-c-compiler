@@ -94,19 +94,24 @@ the host steps get the form given; a bare `-save-temps` does not override
 an earlier `=cwd` or `=obj`, as in GCC).
 
 **Inputs.** `.c`, `.i`, `.s`, `.S`, objects, archives and shared objects,
-any number, in link order. An input that does not exist is an error before
-anything runs, and an output that is also an input is refused (`input
-file 'X' is the same as output file`), as GCC refuses it. Beyond that a
+any number, in link order. An input that does not exist is an error
+before the build's plan runs (the PIE probe and a link's record pre-scan
+may come first; `-###` reads no input), and an output that is also an
+input is refused (`input file 'X' is the same as output file`), as GCC
+refuses it. Beyond that a
 build does what its command line says, as GCC does: a write over another
 of its inputs (`-c -save-temps a.S a.s`, which GCC carries out by
 overwriting `a.s`), over a header an input includes, or over a file ld
 reads is not refused, and the driver does not follow which files a
 linker script makes ld read or write. When `DEPENDENCIES_OUTPUT` or
-`SUNPRO_DEPENDENCIES` is set, the host preprocessing of compiled C runs
-without them, and C input is refused while either is set, to any value
+`SUNPRO_DEPENDENCIES` is set, compiling or checking C through
+lean-c-frontend (`-c`, `-S`, linking, `-fsyntax-only`, `--emit-c-unit`,
+`--check-image --c-unit`) is refused while either is set, to any value
 (an empty one too, with which GCC fails to open the empty name; issue
-#65), because `lean-c-frontend`'s host preprocessor would write that
-file outside any plan.
+#65), because the frontend's host preprocessor would write that file
+outside any plan; the host-only modes (`-E`, `-M`, `-MM` on a `.c`
+file) run gcc with them, as GCC does, and a recorded unit's replay
+clears them.
 
 **Preprocessor.** `-I`, `-D`, `-U` (joined or separate), `-include`,
 `-imacros`, `-isystem`, `-iquote`, `-idirafter`, `-iprefix`,
@@ -135,9 +140,8 @@ reads it as it does.
 `-MP`, `-MG`, with escaping as GCC's (spaces, `$`, `#`). Names follow
 GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (the suffix
 from the last `.` of its file name replaced; when that is the output
-itself, as in `-MD x.c -o .d`, a checked link is refused, as GCC writes
-the file and then links over it; as GCC does, `-c` keeps the object
-and `-S` the dependency file), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
+itself, as in `-MD x.c -o .d`, the result is GCC's: a link keeps the
+executable, `-c` the object and `-S` the dependency file), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
 target is `OUT` (with `-c`, `-S` or linking), else `STEM.o`; with `-M` or
 `-MM`, which select dependency output whatever else is asked
 (`-MM -c -MD x.c -o all.d`), the target is `STEM.o`, as GCC's. When
@@ -163,8 +167,7 @@ driver's own, so the write could not be kept private; given directly, the
 same options work. When the dependency file has
 the name of the output, the result is GCC's: with `-c` the object, with
 `-S` the dependency file. The names are compared as paths (`./out.o` is
-`out.o`) when planning, and as files (device and inode) when the copy
-would be made. `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
+`out.o`) when planning. `-M -` and `-MM -` need `-E` or `-x`, as in GCC. `-S` on a
 `.S` input writes the preprocessed text to standard output, as GCC does,
 while `-o` still names the dependency file and its target (`-S -MD x.S -o
 sub/e.s` writes `sub/e.d`, for `sub/e.s`).
@@ -521,7 +524,8 @@ link, and is checked. A partial link asked of the linker (`-Wl,-r`,
 (PR 21's fifth review).
 
 The time report (`--time-report=FILE`) is appended after the build,
-whatever its outcome, in one write, so that invocations sharing a report
+whatever its outcome, for an invocation whose options are read (one
+refused as its options are read, and a `-###`, write none), in one write, so that invocations sharing a report
 do not split one another's lines (`Driver.writeTiming`); one that cannot
 be written gets a diagnostic and does not fail the build, which has
 already succeeded or failed on its own. The linker is run with the
@@ -634,9 +638,9 @@ macros are compared by value (`Driver.pieLevelIn`): all 1, all 2, or
 none; any other dump (a default of `-fpic` without PIE: `__PIC__`
 without `__PIE__`) is refused, and so is a failure of the probe.
 **Known restriction: a `specs` file that selects the code model by any
-other option of the invocation, or a header on the include path that
-redefines one of the four macros, is not supported**: the probe sees
-neither, so lean-cc's macros follow the bare default while gcc's
+other option of the invocation, or a header gcc's preprocessor alone
+includes (its implicit `stdc-predef.h`) that defines one of the four
+macros, is not supported**: the probe sees neither, so lean-cc's macros follow the bare default while gcc's
 preprocessor may not (the coordinator, on #187's twelfth review; #324).
 A known restriction, and a follow-up: the checks of a `-U` operand's
 line (an unterminated comment, a forbidden universal character name)
@@ -901,11 +905,7 @@ read, write and search, `tempDirUsable`; Codex round 6 on PR 61 and round
 1 on PR #128), which gcc removes before it returns, in a
 link with an input of GCC LTO bytecode (a `.gnu.lto_` section): their
 code is foreign, as lean-cc's objects are never LTO bytecode (PR 61's
-fifth review). The files the build writes before the link (a dependency file
-of C compiled here, `-save-temps` files) cannot be checked against the
-headers of the archive members the link includes, which only the link
-shows: when its inputs have records in archive members, one that exists
-already is refused before anything runs. A link
+fifth review). A link
 outside the check's scope (a user's `-static` or `-z lazy`)
 replays nothing: it gets the note, and `-fvcc-require-image-check`
 refused it before it ran. Each other record is replayed
@@ -931,14 +931,16 @@ nothing (`Driver.linkerNoOutput`: `--version`, `--help`, `--target-help`,
 
 A record's options reach no subprocess unless the frontend takes them
 (`CUnit.replayOptions`, the same allowlist as for a compile,
-`frontendOptions`). For the objects the link names, which it always
-includes, this is done before anything runs, and a record whose options
-the frontend does not take refuses the link; an archive member's record
-is read after the link, if the link included the member. The files the
-replay reads are not protected from the build's own writes: a write of
-the build that clobbers one (a dependency file named over a recorded
-unit's header, say) makes the replay differ from the image, and the
-check fails, so the worst case is a false failure, never a false pass. Under `-###` the inputs are not
+`frontendOptions`). They are checked when the unit is replayed, after
+the staged link: a record whose options the frontend does not take
+refuses the link, and nothing is published. The pre-scan reads the
+records of every input, archive members included; only the units the
+link included are replayed. The files the replay reads are not
+protected from the build's own writes: a write before the replay that
+clobbers one (a dependency file named over a recorded unit's header,
+say) and so stops its recompilation or changes its assembly refuses the
+link, so the worst case is a false failure, never a false pass; a write
+after the replay (the copy of the user's map) does not affect it. Under `-###` the inputs are not
 read, so the plan of a link of objects says it is conditional: with
 records, it would get the check and its flags.
 
@@ -956,8 +958,7 @@ elaborates, reads
 against the process's own directory, so the driver enters the recorded
 directory for the replay and returns afterwards (`CUnit.withRecordedCwd`;
 a directory that cannot be entered is refused). The frontend's external
-preprocessor, its probe of the host compiler and the dependency listing
-of the replay, runs there too: it is a script in a private directory
+preprocessor and its probe of the host compiler run there too: it is a script in a private directory
 (`CUnit.replayCppScript`; the directory made by `Driver.mkTempDir`, as
 every scratch directory) that inherits that directory,
 clears `DEPENDENCIES_OUTPUT` and `SUNPRO_DEPENDENCIES` (so that the replay
@@ -1026,15 +1027,14 @@ code, a shared library with a record, one source compiled twice, and
 `-fvcc-require-image-check` with no records. PR 61's first review adds:
 an unused recorded archive under `-fvcc-require-image-check`; a linker
 script discarding one unit's note; a map on standard output, and the
-user's map file; a linker query next to an existing output; an output
-naming a recorded source or header; the dependency-output variables;
+user's map file; a linker query next to an existing output; the
+dependency-output variables;
 `-include` and `__FILE__` in the replay; `-l` in a freestanding link and
 with `--push-state`/`--pop-state`; a thin archive of a regular archive;
 100,000 lines of foreign assembly; `-###`. PR 61's second review adds:
 a record whose options the frontend does not take, in an object (refused,
-nothing written) and in an unused archive member (nothing run); a
-discarded note of `0xb.o`; an output naming a header read only under
-the frontend's `__has_feature`; a relative `CPATH`; a 32-bit `-l`
+nothing published) and in an unused archive member (nothing run); a
+discarded note of `0xb.o`; a relative `CPATH`; a 32-bit `-l`
 candidate skipped, and an archive of 32- and 64-bit members refused; two
 members of one name; a `-Wl,-z,lazy` link whose recorded source is gone; units
 of declarations alone, linked and under `--check-image`; 3000 members of

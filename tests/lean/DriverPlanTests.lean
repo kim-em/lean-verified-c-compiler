@@ -139,7 +139,7 @@ private def has (xs : Array String) (w : List String) : Bool :=
 -- dependency file, with the target gcc chooses; the file is copied to the
 -- name gcc chooses once the compilation has succeeded.
 private def copies (args : List String) : Option (Array (String × String)) :=
-  (steps args).map fun ss => ss.filterMap fun | .copy s d _ => some (s, d) | _ => none
+  (steps args).map fun ss => ss.filterMap fun | .copy s d => some (s, d) | _ => none
 #guard (hostArgs "preprocess" ["-c", "-MD", "x.c"]).map (·.map (has · ["-MF", "/T/0-x.d", "-MQ", "x.o", "-o", "/T/0-x.i"])) == some #[true]
 #guard copies ["-c", "-MD", "x.c"] == some #[("/T/0-x.d", "x.d")]
 #guard compiles ["-c", "-MD", "x.c"] == some #[("/T/0-x.i", "/T/0-x.s")]
@@ -357,8 +357,8 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 -- A dependency path naming the object is compared as a path.
 #guard copies ["-c", "-MD", "-MF", "./output.o", "x.c", "-o", "output.o"] == some #[]
 #guard copies ["-c", "-MD", "-MF", "sub//./o.o", "x.c", "-o", "sub/o.o"] == some #[]
-#guard (steps ["-c", "-MD", "-MF", "../d/o.o", "x.c", "-o", "o.o"]).map (·.toList.filterMap fun | .copy _ _ k => k | _ => none) ==
-  some ["o.o"]
+#guard (steps ["-c", "-MD", "-MF", "../d/o.o", "x.c", "-o", "o.o"]).map (·.toList.filterMap fun | .copy _ d => some d | _ => none) ==
+  some ["../d/o.o"]
 -- -save-temps names for a single input with the output's stem, as GCC 11's.
 #guard compiles ["-save-temps", "main.c", "-o", "sub/main"] == some #[("sub/main.i", "sub/main.s")]
 #guard compiles ["-save-temps", "main.c", "-o", "sub/main.exe"] == some #[("sub/main.i", "sub/main.s")]
