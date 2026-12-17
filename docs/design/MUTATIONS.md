@@ -102,7 +102,8 @@ commands, so two kinds of line end a span:
 
 * a line in column 0 that is not a continuation of the declaration (a `|`
   match arm, `where`, `termination_by`, `decreasing_by`, a `deriving`
-  clause (see below), `with`, `by`, `:=`, a closing bracket, a `--` comment or a
+  clause (see below), `with`, `by`, `:=`, a closing bracket, a string,
+  raw string or byte string literal, a `--` comment or a
   plain `/-` comment). Any other column-0 line starts a command
   (`opaque`, `axiom`, `instance`, `#guard`, a doc comment, `namespace`,
   `set_option`, a modifier, `macro`, ...), so no list of commands is
@@ -156,23 +157,30 @@ after the column-0 continuations: `trivial /- note` followed by
 A line beginning with `deriving`, in column 0 or indented, is judged
 alone: `deriving instance` and `deriving noncomputable instance`, with
 only spaces between the words, are commands and end the span; a clause
-`deriving C, ...`, with a class name after spaces, continues it; any
+`deriving C, ...`, with a class (or `@[...]`) after spaces on the line,
+continues it; any
 other spelling (a comment or a line break after `deriving` or
 `noncomputable`) is refused.
 
-Strings are lexed as Lean does, so that a quote or a command-like line
-inside one is not taken for code. A raw string literal (`r"..."`,
-`r#"..."#`, opened where `r` begins a token) has no escapes and ends at
-a quote immediately followed by exactly as many `#` as opened it (none
-for `r"`). An escaped identifier `«...»` is one token. A string literal
-is read as interpolated (`{` opens a term, lexed as code up to its `}`)
-after `s!`, `m!`, `f!` or another `word!`, `throwError` or `dbg_trace`
-on the same line, and as plain otherwise. A string on a line naming a
-keyword that takes a term before an interpolated string
-(`throwErrorAt`, `throwNamedError`, `logNamedError`, ...,
-`Macro.trace[`, `trace_goal[`) may be either: if a quote occurs in it
-while a `{` is open, the two readings disagree, and the span is
-refused. A span that runs into a block
+String literals are lexed so that a quote or a command-like line inside
+one is not taken for code, for the forms the test files use; a form the
+lexer does not handle is refused (the threat model is accidental, as
+everywhere: a form it cannot read must be a setup error, never a wrong
+span). A raw string literal (`r"..."`, `r#"..."#`, where the `r` is not
+part of an identifier such as `x.r`) has no escapes and ends at the first
+quote followed by the opener's number of `#` (none for `r"`; a further
+`#` begins the next token). An escaped identifier `«...»` is one token;
+one not closed on its line is refused. Only `s!"`, `m!"` and `f!"`, with
+the quote directly after the `!`, are read as interpolated: a `{` there
+opens a term, lexed as code up to its `}`, and a comment in the term is
+refused; a string inside the term is read as plain unless it is itself
+`s!"` or the like. A string directly after other syntax that may
+interpolate it (a `word!` macro such as `panic!`, `throwError`,
+`throwErrorAt r`, `trace[c]`, `dbg_trace`, ..., or `s!` with a comment
+between; for a string that begins its line, at the end of the line
+before) is read as plain, and refused if a quote, backslash, apostrophe, `«` or comment
+opener occurs in it while one of its `{` is open, where the two readings
+would differ. A span that runs into a block
 comment (or string) never closed by the end of the file has no
 determinable end and is refused like an ambiguous line.
 
@@ -182,7 +190,8 @@ tactics and terms; a `/--` or `/-!` comment, `@[...]` or a modifier
 alone, which may begin a structure field; a `#` command such as
 `#guard`, which may also be a tactic) is not guessed at: if one occurs
 inside a named test's span, or the test's name is declared more than
-once or not at all, or its file is missing, unreadable or not UTF-8, the script refuses to run (setup error, exit 2,
+once or not at all, or the span check finds its file missing,
+unreadable or not UTF-8, the script refuses to run (setup error, exit 2,
 before any mutant is built), and a mutant's classification reports
 `NOSPAN` (`NOTEST` for a name declared nowhere or a file that cannot be
 read). The test files are written so that this does not happen (none

@@ -6036,16 +6036,16 @@ def make_copy(dest):
 # never closed. The test files are written so that
 # neither happens (tests/mutation_check_test.py).
 CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
-                          r"with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!])|r#*\"|\")")
+                          r"with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!])|r#*\"|b\"|\")")
 # A line beginning with `deriving` (in column 0 or indented) is judged
 # alone: the commands `deriving instance` and `deriving noncomputable
 # instance`, with only spaces between the words, end the span; a clause
-# `deriving C, ...`, with a class name after spaces, continues it; any
+# `deriving C, ...`, with a class (or `@[...]`) after spaces, continues it; any
 # other (a comment or a line break after `deriving` or `noncomputable`)
 # is refused.
 DERIVING = re.compile(r"deriving(?![\w'!?.])")
 DERIVING_COMMAND = re.compile(r"deriving[ \t]+(?:noncomputable[ \t]+)?instance(?![\w'!?.])")
-DERIVING_CLAUSE = re.compile(r"deriving[ \t]+(?!(?:noncomputable|instance)(?![\w'!?.]))[A-Za-z_«]")
+DERIVING_CLAUSE = re.compile(r"deriving[ \t]+(?!(?:noncomputable|instance)(?![\w'!?.]))(?!/-|--)\S")
 MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
 NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
 ATTRS = r"(?:@\[[^\]]*\]\s*)*"
@@ -6101,56 +6101,60 @@ def raw_opener(line, i):
     if not m:
         return None
     j = i
-    while j > 0 and (line[j - 1].isalnum() or line[j - 1] in "_'!?"):
+    while j > 0 and (line[j - 1].isalnum() or line[j - 1] in "_'!?."):
         j -= 1
     if j < i and (line[j].isalpha() or line[j] == "_"):
         return None
     return '"' + m.group(1)
 
 
-# Lean's syntax that reads a string literal as interpolated
-# (`interpolatedStr`): `s!`, `m!`, `f!`, `println!` and other macros named
-# `word!` written before the string, `throwError` and `dbg_trace` (INTERP).
-# Others take a term between the keyword and the string, so where the
-# string begins cannot be told from the line: a string on a line that
-# names one of them (MAYBE_INTERP) may or may not be interpolated.
-INTERP = re.compile(r"(?:[\w'!?.]*[A-Za-z_][\w'?.]*!|(?<![\w'!?.])(?:throwError|dbg_trace))\s*$")
-MAYBE_INTERP = re.compile(r"(?<![\w'!?.])(?:throwErrorAt|throwNamedError|throwNamedErrorAt|logNamedError|"
-                          r"logNamedErrorAt|logNamedWarning|logNamedWarningAt|Macro\.trace\[|"
-                          r"trace_goal\[)")
+# Interpolated strings (Lean's `interpolatedStr`). Only `s!"`, `m!"` and
+# `f!"`, with the quote directly after the `!`, are read as interpolated
+# (INTERP). Other syntax directly before the string may interpolate it
+# too (`throwError`, `throwErrorAt r`, `trace[c]`, `dbg_trace`, a `word!`
+# macro, or `s!` with a comment or a line break before the quote) or not
+# (`panic! "{"`): such a string (MAYBE_INTERP, matched against the source
+# before the quote, or against the previous line when the string begins
+# its line) is read as plain, and refused (LexUncertain) if a character
+# that the two readings would lex differently occurs while one of its `{`
+# is open.
+INTERP = re.compile(r"(?<![\w'!?.])[smf]!$")
+MAYBE_INTERP = re.compile(r"(?:(?<![\w'!?.])(?:[A-Za-z_][\w'?.]*!|throwError|dbg_trace)|\]|"
+                          r"(?<![\w'!?.])(?:throwErrorAt|throwNamedError|logNamedError|logNamedWarning|"
+                          r"throwNamedErrorAt|logNamedErrorAt|logNamedWarningAt)(?:\s+\S+){1,2})"
+                          r"\s*(?:/-.*-/\s*)?$")
 
 
 def interp_kind(before):
-    """Whether a string literal after BEFORE (its line up to the quote) is
-    interpolated: "yes", "maybe" or "no"."""
+    """Whether a string literal after BEFORE (the source before its quote)
+    is interpolated: "yes", "maybe" or "no"."""
     if INTERP.search(before):
         return "yes"
     return "maybe" if MAYBE_INTERP.search(before) else "no"
 
 
-def lex_state(line, depth, in_str):
+def lex_state(line, depth, in_str, prev=""):
     """The (block-comment depth, string state) after LINE, given those
-    before it. The string state is () outside string literals, otherwise a
-    stack of frames, innermost last:
+    before it and the line before it (PREV). The string state is () outside
+    string literals, otherwise a stack of frames, innermost last:
 
-    * ("s", interp, braces, plain): a string literal (escapes skipped).
-      interp: it is interpolated (interp_kind "yes": `s!"`, `throwError
-      "`), so `{` opens an interpolated term. plain: it is not (interp_kind
-      "no": `"int f() { return 0; }"`), so braces are characters.
-      Otherwise (interp_kind "maybe") braces counts the `{` not yet
-      closed, and a quote while one is open would end the literal if it
-      is not interpolated and open a nested one if it is, so LexUncertain
-      is raised; plain is set by a backslash after a `{` (no term
-      contains one), after which the braces no longer matter;
-    * ("r", closer): a raw string literal (`r"..."`, `r#"..."#`): no
-      escapes, closed by a quote followed by exactly as many `#` as
-      opened it, none for `r"`;
-    * ("e", braces): the term of an interpolation in an interp literal,
-      lexed as code, up to its unmatched `}`.
+    * ("s", kind, braces): a string literal (escapes skipped), kind its
+      interp_kind. "yes": `{` opens an interpolated term. "no": braces are
+      characters. "maybe": braces counts the `{` not yet closed, and a
+      quote, backslash, apostrophe, `«` or comment opener while one is
+      open is lexed differently by the two readings, so LexUncertain is
+      raised;
+    * ("r", closer): a raw string literal (`r"..."`, `r#"..."#`, see
+      raw_opener): no escapes, closed by a quote followed by the opener's
+      number of `#` (none for `r"`; a further `#` begins the next token);
+    * ("e", braces): the term of an interpolation in a "yes" literal,
+      lexed as code up to its unmatched `}`; a comment there is refused
+      (LexUncertain).
 
     In code, nested `/- -/` comments, `--` line comments, escaped
-    identifiers `«...»` (whose contents are not lexed), and character
-    literals such as '"' (so that they open no string) are recognised."""
+    identifiers `«...»` (whose contents are not lexed; one not closed on
+    its line is refused) and character literals such as '"' (so that they
+    open no string) are recognised."""
     stack = list(in_str or ())
     i, n = 0, len(line)
     while i < n:
@@ -6164,23 +6168,20 @@ def lex_state(line, depth, in_str):
             i += 1
             continue
         if top is not None and top[0] == "s":
-            _, interp, braces, plain = top
+            _, kind, braces = top
+            if braces and (c in "\\\"'\u00ab" or line.startswith(("/-", "--"), i)):
+                raise LexUncertain()
             if c == "\\":
-                if braces and not interp:
-                    stack[-1] = ("s", interp, 0, True)
                 i += 2
                 continue
             if c == '"':
-                if braces and not interp and not plain:
-                    raise LexUncertain()
                 stack.pop()
-            elif c == "{":
-                if interp:
-                    stack.append(("e", 0))
-                elif not plain:
-                    stack[-1] = ("s", interp, braces + 1, plain)
-            elif c == "}" and braces and not interp and not plain:
-                stack[-1] = ("s", interp, braces - 1, plain)
+            elif c == "{" and kind == "yes":
+                stack.append(("e", 0))
+            elif c == "{" and kind == "maybe":
+                stack[-1] = ("s", kind, braces + 1)
+            elif c == "}" and braces:
+                stack[-1] = ("s", kind, braces - 1)
             i += 1
             continue
         # Code: at top level, or in an interpolated term (top is "e").
@@ -6195,6 +6196,8 @@ def lex_state(line, depth, in_str):
                 continue
             i += 1
             continue
+        if line.startswith(("--", "/-"), i) and top is not None:
+            raise LexUncertain()
         if line.startswith("--", i):
             break
         if line.startswith("/-", i):
@@ -6202,8 +6205,11 @@ def lex_state(line, depth, in_str):
             i += 2
             continue
         if c == '"':
-            kind = interp_kind(line[:i])
-            stack.append(("s", kind == "yes", 0, kind != "maybe"))
+            if top is not None:  # in an interpolated term: only `s!"` and the like
+                kind = "yes" if INTERP.search(line[:i]) else "no"
+            else:
+                kind = interp_kind(line[:i] if line[:i].strip() else prev.rstrip())
+            stack.append(("s", kind, 0))
         elif c == "r" and raw_opener(line, i):
             closer = raw_opener(line, i)
             stack.append(("r", closer))
@@ -6211,7 +6217,9 @@ def lex_state(line, depth, in_str):
             continue
         elif c == "\u00ab":
             k = line.find("\u00bb", i + 1)
-            i = n if k < 0 else k + 1
+            if k < 0:
+                raise LexUncertain()
+            i = k + 1
             continue
         elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
             m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
@@ -6265,7 +6273,7 @@ def unknown_word(eff):
         return None
     if eff[m.start(2):].startswith(":="):  # a `where` or structure-instance field
         return None
-    if m.group(1) == "r" and m.group(2) == '"':  # a raw string literal
+    if m.group(1) in ("r", "b") and eff[m.end(1):m.end(1) + 1] == '"':  # a raw or byte string literal
         return None
     return m.group(1)
 
@@ -6334,13 +6342,11 @@ def decl_span_lines(lines, name):
                                 f"known term or tactic word (CONT_WORDS); cannot determine "
                                 f"where {name} ends")
         try:
-            depth, in_str = lex_state(l, depth, in_str)
+            depth, in_str = lex_state(l, depth, in_str, lines[i - 1] if i else "")
         except LexUncertain:
-            if span is not None:
-                break
-            raise SpanError(f"line {i + 1} has a string literal with a quote inside an open `{{`, "
-                            f"which ends it unless it is interpolated; cannot determine where "
-                            f"{name} ends")
+            raise SpanError(f"line {i + 1} has a string literal, interpolated term or escaped "
+                            f"identifier the span parser does not lex (see lex_state); cannot "
+                            f"determine where {name} ends")
         # A block comment opened after a token and still open at the end of
         # the line: the first token after it, on a later line, is judged
         # as indented, after the clauses CONTINUATION names (`trivial /- c`

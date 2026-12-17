@@ -205,10 +205,13 @@ try:
                     "deriving noncomputable\ninstance Repr for S",
                     "deriving\nnoncomputable instance Repr for S",
                     "deriving -- note\ninstance Repr for S"):
-            check(f"{'an indented' if ind else 'a column-0'} {cmd!r} is refused",
+            check(f"{'still: an indented' if ind else 'a column-0'} {cmd!r} is refused",
                   tryspan(pre + ind + cmd + "\nopaque o : Nat\n") == "refused")
     check("still: a column-0 `deriving Repr` clause continues the span",
           tryspan("inductive t where\n  | a\nderiving Repr\nopaque o : Nat\n") == (1, 4))
+    for cls in ("Ω", "@[expose] Repr"):
+        check(f"still: a column-0 `deriving {cls}` clause continues the span",
+              tryspan(f"inductive t where\n  | a\nderiving {cls}\nopaque o : Nat\n") == (1, 4))
     check("an indented `deriving Repr, BEq` clause continues the span",
           tryspan("inductive t where\n  | a\n  deriving Repr, BEq\nopaque o : Nat\n") == (1, 4))
     # A block comment opened after a token, closed on a later line.
@@ -241,18 +244,36 @@ try:
           tryspan('def t : String := s!"value: {r#"a "quote"\nopaque inside"#}"\nopaque o : Nat\n') == (1, 3))
     check("a raw string beginning a column-0 line is one",
           tryspan('def t : String :=\nr#"a "quote\nopaque inside"#\nopaque o : Nat\n') == (1, 4))
+    check("still: an unknown word followed by a separate string is refused",
+          tryspan('def t (r : String → String) : String :=\n  r "text"\nopaque o : Nat\n') == "refused")
+    check("a byte string beginning a column-0 line continues the span",
+          tryspan('def t : ByteArray :=\nb"abc"\nopaque o : Nat\n') == (1, 3))
     check("a raw string beginning an indented line continues the span",
           tryspan('def t : String :=\n  r"value"\nopaque o : Nat\n') == (1, 3))
     check("still: a raw-string lookalike inside an escaped identifier is not one",
           tryspan('def t : Nat := let «raw r#"sample"» := 1; «raw r#"sample"»\n'
                   'def u : String := r#"literal"#\n') == (1, 2))
-    check("a string whose quote may end it or open an interpolated one is refused",
-          tryspan('def t (r : Syntax) : MetaM Unit := throwErrorAt r "a {b" ++ "c"\nopaque o : Nat\n')
-          == "refused")
+    # Interpolation the parser does not lex is refused (#411 round 2).
+    for src in ['def t (r : Syntax) : MetaM Unit := throwErrorAt r "a {"b"}"\nopaque o : Nat\n',
+                'def t : Nat := panic! "{"\ndef u : String := "}"\n',
+                'def t : String := s! /- note -/ "{"\nopaque inside"}"\n',
+                'def t : CoreM Unit := do trace[Elab] "{"\nopaque inside"}"\n',
+                'def t (r : Syntax) : MetaM Unit := throwErrorAt r "{/- \\ -/ "\nopaque inside"}"\n',
+                'def t (r : Syntax) : MetaM Unit := throwErrorAt r "{\'}\'.toString ++ "\nopaque inside"}"\n',
+                'def t : String := s!"{/- } -/ x}"\nopaque o : Nat\n',
+                'def t : Nat := let «name "\nopaque inside\n"» := 0\n  0\nopaque o : Nat\n']:
+        check(f"refused: {src.splitlines()[0][:50]!r}", tryspan(src) == "refused")
+    check("an `s!` string on the line after its `s!` is read as interpolated",
+          tryspan('def t : String := s!\n  "{"\nopaque inside"}"\nopaque o : Nat\n') == (1, 4))
+    check("still: an interpolated term with an identifier only is read",
+          tryspan('def t (x : Nat) : MetaM Unit := throwError "a {x} b"\nopaque o : Nat\n') == (1, 2))
+    check("still: a raw-string lookalike after a qualified identifier is not one",
+          tryspan('def t (x : R) : CoreM Unit := throwErrorAt x.r"a\\""\ndef u : String := "first\n'
+                  'second"\n') == (1, 2))
     check("still: a plain string with an unclosed brace ends at its quote",
           tryspan('def t (k : String) : String := "{" ++ k ++ "}"\nopaque o : Nat\n') == (1, 2))
     check("an interpolated string with a string inside a term continues past it",
-          tryspan('def t (f : String → String) : String := s!"a {f "x}"} b\nopaque inside"\n'
+          tryspan('def t (f : String → String) : String := s!"a {f "x\nopaque inside"} b"\n'
                   'opaque o : Nat\n') == (1, 3))
     check("still: a string with balanced braces and no quote inside them is not refused",
           tryspan('def t : String := "int f() { return 0; }"\nopaque o : Nat\n') == (1, 2))
@@ -276,6 +297,11 @@ try:
         errs = None
     check("a named-test file that is not UTF-8 is a setup error, not a traceback",
           errs is not None and len(errs) == 1 and "cannot be read" in errs[0])
+    try:
+        st, det = mc.classify(work, dict(test=("T/Bad.lean", "t")), 1, "")
+    except ValueError:
+        st, det = None, ""
+    check("classify reports a named-test file that is not UTF-8 as NOTEST", st == "NOTEST" and "T/Bad.lean" in det)
 
     # Continuations in column 0, blank lines and comments do not end it.
     cont = ("def t : Nat → Nat\n"
