@@ -473,4 +473,30 @@ where
       let lang := xl.getD (langOfPath a)
       next { o with items := o.items.push (.input ⟨a, lang⟩) }
 
+/-- The macro name of a `-D` or `-U` operand as GCC's `#define` or
+`#undef` line reads it: the identifier after any white space (blanks,
+tabs, form feeds, vertical tabs) and `/* */` comments, which are white
+space too (C17 5.1.1.2p1, phase 3; `-D '/**/__PIE__=1'`, #187's eighth
+and ninth reviews); its replacement text is not read
+(`-DSELECT_PIE=__PIE__` names `SELECT_PIE`, #187's tenth review). The
+frontend undefines the name `-U` gives, as gcc does (#187's twelfth
+review). -/
+def macroOperandName (v : String) : String :=
+  let rec skip : Nat → List Char → List Char
+    | 0, cs => cs
+    | k + 1, c :: cs => if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then skip k cs else c :: cs
+    | _, [] => []
+  let rec go : Nat → List Char → List Char
+    | 0, cs => cs
+    | k + 1, cs =>
+      match skip cs.length cs with
+      | '/' :: '*' :: rest => go k (comment rest)
+      | cs' => cs'
+  String.ofList ((go v.length v.toList).takeWhile fun c => c.isAlphanum || c == '_' || c == '$')
+where
+  comment : List Char → List Char
+  | '*' :: '/' :: rest => rest
+  | _ :: rest => comment rest
+  | [] => []
+
 end Driver

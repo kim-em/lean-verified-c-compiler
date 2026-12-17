@@ -515,7 +515,14 @@ Then:
   default of `-fPIE`, 1 under `-fpie`, undefined under `-fno-pie`
   (`Frontend.pieMacros`, `Driver.hostPieLevel`; the host preprocessing
   pass gets no code-model flag but the user's, so it has the same
-  default, `Driver.hostBaseline`). They change nothing else: for the same
+  default, `Driver.hostBaseline`). The default is read with the target
+  baseline alone. A `specs` file that selects the code model by another
+  option (`-pthread`, a `-D`, `-include`, a dependency option, the alias
+  scan's `-M`) is an unsupported toolchain setup: a second probe with
+  the invocation's options must give the same level, or the invocation
+  is refused (`Driver.pieLevelOf`; the coordinator, on #187's twelfth
+  review, after rounds five to eleven had passed each such option to
+  the probe in turn). They change nothing else: for the same
   preprocessed translation unit the code is the same (section 1), though
   a source that branches on these macros compiles the branch its level
   selects. `-fpic`/`-fPIC` and `-shared` stay refused until the PIC

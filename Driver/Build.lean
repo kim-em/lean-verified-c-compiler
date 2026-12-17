@@ -619,9 +619,8 @@ def probeEnv : Array (String × Option String) := CUnit.replayClearedEnv.toArray
 
 /-- **The PIE level the host gcc's preprocessor predefines by default**:
 its `__PIE__` given neither `-fpie`, `-fPIE` nor `-fno-pie`, or 0
-(`gcc -E -dM`), given `args`, the invocation's own preprocessing
-arguments (`pieLevelArgs`: a `specs` file may select the code model by
-any of them, `-pthread` say; #187's fifth review). The link's kind is not
+(`gcc -E -dM`), given `args` (the bare baseline, or the options probe's
+`pieLevelArgs`; `pieLevelOf`). The link's kind is not
 read: it is gcc's own link default, which a `specs` file may set apart
 from this one (`hostLinkArgs`; #187's third and sixth reviews). With `-nostdinc`, so that no header is included (GCC otherwise
 includes `stdc-predef.h`, which `CPATH` or `C_INCLUDE_PATH` may supply):
@@ -858,12 +857,10 @@ def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) : IO (List Str
   if preprocessed then
     let d := tmp ++ s!"/reads{n}.d"
     -- For C, with the profile's macros where `hostCpp` puts them (#187's
-    -- tenth and eleventh reviews), and the user's `-MD` or `-MMD`, which
-    -- `-M` overrides, so that a `specs` file selecting by one sees it.
+    -- tenth and eleventh reviews). Its `-M` cannot select another code
+    -- model: `pieLevelOf` refuses a host whose `specs` would.
     let prof := if i.lang == .c then profileCppArgs else #[]
-    let md := ((depArgsParsed o).filterMap fun a =>
-      if a.name? == some "-MD" || a.name? == some "-MMD" then a.name? else none).toArray
-    runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o prof ++ md ++ #["-w", "-M"] ++
+    runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o prof ++ #["-w", "-M"] ++
       (if mg then #["-MG"] else #[]) ++ #["-MF", d, "-MT", "lean-cc-reads", "-x", langFlag i.lang, i.path])
     reads := reads ++ makePrereqs (← IO.FS.readFile d)
   if assembled then
@@ -2026,62 +2023,31 @@ programs the build uses (`-fuse-ld=gold -print-prog-name=ld` is `ld.gold`). -/
 def hostQueryArgs (o : Options) : Array String :=
   #["-m64"] ++ o.tools.flatten
 
-/-- The macro name of a `-D` or `-U` operand as GCC's `#define` or
-`#undef` line reads it: the identifier after any white space (blanks,
-tabs, form feeds, vertical tabs) and `/* */` comments, which are white
-space too (C17 5.1.1.2p1, phase 3; `-D '/**/__PIE__=1'`, #187's eighth
-and ninth reviews); its replacement text is not read
-(`-DSELECT_PIE=__PIE__` names `SELECT_PIE`, #187's tenth review). -/
-def macroOperandName (v : String) : String :=
-  let rec skip : Nat → List Char → List Char
-    | 0, cs => cs
-    | k + 1, c :: cs => if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then skip k cs else c :: cs
-    | _, [] => []
-  let rec go : Nat → List Char → List Char
-    | 0, cs => cs
-    | k + 1, cs =>
-      match skip cs.length cs with
-      | '/' :: '*' :: rest => go k (comment rest)
-      | cs' => cs'
-  String.ofList ((go v.length v.toList).takeWhile fun c => c.isAlphanum || c == '_' || c == '$')
-where
-  comment : List Char → List Char
-  | '*' :: '/' :: rest => rest
-  | _ :: rest => comment rest
-  | [] => []
-
 /-- Whether a `-D` or `-U` operand names one of the macros the PIE level
 predefines (`__pie__`, `__PIE__`, `__pic__`, `__PIC__`;
 `macroOperandName`). -/
 def pieMacroName (v : String) : Bool :=
   ["__pie__", "__PIE__", "__pic__", "__PIC__"].contains (macroOperandName v)
 
-/-- The arguments of the compile-default probe (`hostPieLevel`): those
-of the invocation's host preprocessing step of C (`hostCpp`:
-`hostBaseline`, the profile's macros, `profileCppArgs`, #187's ninth
-review, the user's preprocessing flags and arguments, `-std=`), so that a
-`specs` file selecting the code model by one of them selects it for the
-probe too (#187's fifth review), and the user's dependency options
-(`-M`, `-MD`, …, but `-MG`, which gcc takes only with `-M` or `-MM`)
-with a last `-MF /dev/null`, so that a `specs` file selecting by one of
-them selects it for the probe too but no dependency file is written
-(gcc writes the last `-MF`, and prints `-dM`'s macros under `-M` too;
-#187's eleventh review), the files
-of `-include` and `-imacros` replaced by `/dev/null`, so that a `specs`
-file selecting by those options sees them but no file is read (#187's
-eighth review), and none that forwards words unread
-(`-Wp,`, `-Xpreprocessor`), and no `-D` or `-U` of a PIE macro
-(`pieMacroName`): the probe reads gcc's built-in level, and the user's
-definitions of those apply over it, in the frontend as in gcc (#187's
-sixth review), while any other `-D` or `-U` reaches it, as a `specs`
-file may select by one (#187's seventh review). Each option is read
-with its separate operand (`-I -Dinc` is a directory, kept), as the
-parser stored them. With `flags := false`, without the code-generation,
-warning and machine flags (`Options.cppFlags`; `pieLevelOf`). `-std=` as the frontend's
-host preprocessor gets it (`CFrontend.Dialect.hostStdFlags`, its last,
-most widely accepted spelling: GCC 11 and 13 take `c2x`, not `c23`). No
-`-fuse-ld=` and no `-m64` the step does not get (#187's fourth and fifth
-reviews). -/
+/-- The arguments of the **options probe** (`pieLevelOf`), which only
+checks that this invocation's options do not change the host gcc's
+compile default: those of its host preprocessing step of C (`hostCpp`:
+`hostBaseline`, the profile's macros, `profileCppArgs`, the user's
+preprocessing flags and arguments, `-std=`), and the dependency
+options (but `-MG`, which gcc takes only with `-M` or `-MM`), then `-M`,
+which the alias scan gives (`inputReads`), and a last `-MF /dev/null`, so
+that no dependency file is written (gcc writes the last `-MF`, and prints
+`-dM`'s macros under `-M` too). The files of `-include` and `-imacros`
+are replaced by `/dev/null`, so that none is read. Not given: the words
+forwarded unread (`-Wp,`, `-Xpreprocessor`), and the `-D` and `-U` of a
+PIE macro (`pieMacroName`), whose definitions apply over gcc's level in
+the frontend as in gcc (#187's sixth review). Each option is read with
+its separate operand (`-I -Dinc` is a directory, kept), as the parser
+stored them. With `flags := false`, without the code-generation, warning
+and machine flags (`Options.cppFlags`; `pieLevelOf`). `-std=` as the
+frontend's host preprocessor gets it (`CFrontend.Dialect.hostStdFlags`,
+its last, most widely accepted spelling: GCC 11 and 13 take `c2x`, not
+`c23`). -/
 def pieLevelArgs (o : Options) (flags : Bool := true) : Array String := Id.run do
   let mut out : Array String := #[]
   let mut i := 0
@@ -2100,25 +2066,39 @@ def pieLevelArgs (o : Options) (flags : Bool := true) : Array String := Id.run d
       i := i + 1
   let deps := ((depArgsParsed o).filter (·.name? != some "-MG")).toArray.flatMap (·.words.toArray)
   return hostBaseline o ++ profileCppArgs ++ (if flags then o.cppFlags else #[]) ++ out ++
-    (if deps.isEmpty then #[] else deps ++ #["-MF", "/dev/null"]) ++ (match o.std with
+    deps ++ #["-M", "-MF", "/dev/null"] ++ (match o.std with
     | some s => match CFrontend.Dialect.parse? s with
       | some d => ((CFrontend.Dialect.hostStdFlags d).getLast?).toArray
       | none => #[s!"-std={s}"]
     | none => #[])
 
-/-- **The compile default of an invocation**: `hostPieLevel` of
-`pieLevelArgs o`, or, if gcc refuses those, of them without the
-code-generation, warning and machine flags (`pieLevelArgs o false`):
-lean-cc accepts some of those as having no effect that an older gcc
-does not know (`-mno-ibt` on GCC 11), and an invocation with no host
-preprocessing step (`-c` without dependency output, `-fsyntax-only`)
-gives gcc none of them, so that the probe must not either (#187's
-seventh review). An invocation whose host preprocessing step does get
-them fails there as before. -/
+/-- The refusal of an invocation whose options change the host gcc's
+compile default (`pieLevelOf`). -/
+def pieSpecsMsg (base with_ : Nat) : String :=
+  s!"lean-cc: the host gcc's compile default depends on this invocation's options (its PIE level is {base} without them and {with_} with them: a specs file selecting the code model by an option), which lean-cc does not support; give -fpie, -fPIE or -fno-pie"
+
+/-- **The compile default of an invocation**: `hostPieLevel` of the bare
+`hostBaseline`, the host gcc's own default. A `specs` file that selects
+the code model by some other option of the invocation (`-pthread`, a
+`-D`, `-include`, a dependency option, or the alias scan's `-M`) is an
+unsupported toolchain setup (docs/DRIVER.md, *Known restrictions*;
+docs/design/CODE-MODELS.md, section 6; the coordinator, on #187's
+twelfth review): the options probe (`pieLevelArgs`) must give the same
+level, or the invocation is refused (`pieSpecsMsg`). If gcc refuses the
+options, it is retried without the code-generation, warning and machine
+flags (`pieLevelArgs o false`): lean-cc accepts some of those as having
+no effect that an older gcc does not know (`-mno-ibt` on GCC 11), and an
+invocation with no host preprocessing step (`-c` without dependency
+output, `-fsyntax-only`) gives gcc none of them (#187's seventh review).
+A `-D` or `-U` of a PIE macro is not seen by either probe, so a `specs`
+file selecting by one is not detected (the same restriction). -/
 def pieLevelOf (o : Options) : IO Nat := do
-  match ← hostPieLevel? (pieLevelArgs o) with
-  | .ok n => return n
-  | .error _ => hostPieLevel (pieLevelArgs o false)
+  let n ← hostPieLevel (hostBaseline o)
+  let w ← match ← hostPieLevel? (pieLevelArgs o) with
+    | .ok w => pure w
+    | .error _ => hostPieLevel (pieLevelArgs o false)
+  if w != n then die (pieSpecsMsg n w)
+  return n
 
 /-- The host gcc's answer to a query. Its diagnostics are passed on, and
 its failure is this driver's failure, so that a caller can tell an error

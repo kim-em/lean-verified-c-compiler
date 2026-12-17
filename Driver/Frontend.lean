@@ -187,6 +187,14 @@ so a program that has a fallback without `<threads.h>`'s facilities
 selects it. -/
 def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
 
+/-- The name a `-U` operand undefines, as gcc reads it (`macroOperandName`:
+`-U ' __PIE__'` and `-U '/**/__PIE__'` undefine `__PIE__`); the operand
+itself when it names none, which the frontend then refuses as gcc does
+(#187's twelfth review). -/
+def undefName (v : String) : String :=
+  let n := macroOperandName v
+  if n.isEmpty then v else n
+
 /-- The code model's macros, as GCC predefines them (lean-c-frontend
 leaves them to the driver): `__pic__`, `__PIC__`, `__pie__` and
 `__PIE__`, each `level`, for `-fpie` (1) or `-fPIE` (2); none for
@@ -234,13 +242,13 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
         | v :: rest' =>
           let f := if a == "-I" then { f with includeDirs := f.includeDirs.push v }
             else if a == "-D" then { f with macros := f.macros.push (.define v) }
-            else if a == "-U" then { f with macros := f.macros.push (.undef v) }
+            else if a == "-U" then { f with macros := f.macros.push (.undef (undefName v)) }
             else { f with preIncludes := f.preIncludes.push v }
           go rest' f
         | [] => throw s!"lean-cc: missing argument to '{a}'"
       else if a.startsWith "-I" then go rest { f with includeDirs := f.includeDirs.push (dropS a 2) }
       else if a.startsWith "-D" then go rest { f with macros := f.macros.push (.define (dropS a 2)) }
-      else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (dropS a 2)) }
+      else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (undefName (dropS a 2))) }
       else throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend does not take it)"
   let macros := frontendMacros ++ pieMacros o.pieLevel
   let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := frontendProfile, macros }

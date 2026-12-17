@@ -274,9 +274,8 @@ def valueOf (pre a : String) : Option String :=
 /-- `--emit-c-unit=FILE.c [-o OUT] [-fpie | -fPIE | -fno-pie]`: the
 verified pipeline's assembly
 for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
-(`hostPieLevel`, `Driver.pieLevelOf`, given the unit's options as
-the driver gives them, `Driver.pieLevelArgs`; #187's first and sixth
-reviews), unless a code-model flag (`pieArgs`) gives the level (#187's
+(`hostPieLevel`, `Driver.pieLevelOf`, which refuses a unit whose
+options change it; #187's first, sixth and twelfth reviews), unless a code-model flag (`pieArgs`) gives the level (#187's
 third review). -/
 def emitC (hostPieLevel : Options → IO Nat) (path : String) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1

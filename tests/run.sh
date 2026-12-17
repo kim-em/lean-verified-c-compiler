@@ -309,85 +309,71 @@ pl="$pl|$(probelog "$cc" -no-pie "$out/fakepie/m.o" -o "$out/fakepie/pl")|$(prob
 pl="$pl|$(probelog "$cc" -fno-pie -nostdlib "$out/fakepie/m.c" -o "$out/fakepie/pl")|$(probelog "$cc" "$out/fakepie/gm.o" -o "$out/fakepie/pl")"
 pl="$pl|$(probelog "$cc" -fsyntax-only "$out/fakepie/s.c")|$(probelog "$cc" -### "$out/fakepie/m.o")|$(probelog "$cc" "$out/fakepie/m.o" -o "$out/fakepie/pl")"
 pl="$pl|$(probelog "$cc" -fsyntax-only -fpie "$out/fakepie/s.c")"  # a code-model flag: no probe (#187's ninth review)
-want="|||||||||level |||"
+want="|||||||||level level |||"
 if [ "$pl" = "$want" ]; then
   pass "code model: each probe runs only for an invocation that uses its default"
 else fail "code model: the probes run ('$pl', want '$want')"; fi
-#     The compile-default probe gets the preprocessing step's own flags
-#     (#187's fifth review): with a default that a specs file selects by
-#     -pthread (faked: -fpie under -pthread), the compiled branch, the
-#     dependency file and the --c-unit replay (with -pthread) agree on level 1.
+#     The compile default is the bare baseline's; a specs file that
+#     selects the code model by another option of the invocation is not
+#     supported, and the options probe refuses it (the coordinator, on
+#     #187's twelfth review): faked here by FAKE_SEL_PIE, -fpie under
+#     -pthread, a -D, -include, -MD, the profile's -D__STDC_NO_THREADS__=1
+#     or the alias scan's -M. Each is refused, with nothing written, and
+#     the same build without the selecting option compiles at the
+#     default (status 6, zero.h).
 mkdir -p "$out/fakepie/pt"
 printf '#if __PIE__ == 1\n#include "one.h"\n#else\n#include "zero.h"\n#endif\nint main(void) { return V; }\n' > "$out/fakepie/pt/pt.c"
 printf '#define V 5\n' > "$out/fakepie/pt/one.h"; printf '#define V 6\n' > "$out/fakepie/pt/zero.h"
-if FAKE_SEL_PIE=-pthread fp -no-pie "$cc" -pthread -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pt.o" -MD -MF "$out/fakepie/pt/pt.d" 2>"$out/fakepie/err" \
-   && FAKE_SEL_PIE=-pthread fp -no-pie "$cc" -pthread "$out/fakepie/pt/pt.o" -o "$out/fakepie/pt/pt" 2>>"$out/fakepie/err" \
-   && FAKE_SEL_PIE=-pthread fp -no-pie "$cc" --check-image="$out/fakepie/pt/pt" --c-unit="$out/fakepie/pt/pt.c" -pthread 2>>"$out/fakepie/err" \
-   && ! FAKE_SEL_PIE=-pthread fp -no-pie "$cc" --check-image="$out/fakepie/pt/pt" --c-unit="$out/fakepie/pt/pt.c" 2>/dev/null \
-   && { "$out/fakepie/pt/pt"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/pt.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/pt.d"; then
-  pass "code model: the compile-default probe takes the preprocessing flags (-pthread), so the branch compiled, the dependency file and the --c-unit replay agree"
-else fail "code model: the compile-default probe and the preprocessing flags: $(head -3 "$out/fakepie/err")"; fi
-#     The same with a -D the faked specs select by (#187's seventh
-#     review): the probe gets every -D and -U but those of the PIE macros.
+cp "$out/fakepie/pt/one.h" "$out/fakepie/pt/one.keep"
+specs_ok=1
+for sel in "-pthread|-pthread" "-DSELECT_PIE=__PIE__|-DSELECT_PIE=__PIE__" "-include|-include $out/fakepie/pt/one.keep" \
+           "-MD|-MD -MF $out/fakepie/pt/sp.d" "-D__STDC_NO_THREADS__=1|" "-M|"; do
+  word=${sel%%|*}; opts=${sel#*|}
+  rm -f "$out/fakepie/pt/sp.o" "$out/fakepie/pt/sp.d" "$out/fakepie/pt/sp.json"
+  # shellcheck disable=SC2086
+  if FAKE_SEL_PIE=$word fp -no-pie "$cc" $opts -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/sp.o" \
+       --time-report="$out/fakepie/pt/one.h" 2>"$out/fakepie/err" \
+     || ! has 'depends on this invocation.s options' < "$out/fakepie/err" \
+     || [ -e "$out/fakepie/pt/sp.o" ] || [ -e "$out/fakepie/pt/sp.d" ] || ! cmp -s "$out/fakepie/pt/one.h" "$out/fakepie/pt/one.keep"; then
+    specs_ok=0; echo "  selecting by $word: $(head -2 "$out/fakepie/err")"
+  fi
+done
+if [ $specs_ok = 1 ] && FAKE_SEL_PIE=-pthread fp -no-pie "$cc" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/sp.o" -MD -MF "$out/fakepie/pt/sp.d" 2>"$out/fakepie/err" \
+   && fp -no-pie "$cc" "$out/fakepie/pt/sp.o" -o "$out/fakepie/pt/sp" 2>>"$out/fakepie/err" \
+   && { "$out/fakepie/pt/sp"; [ $? = 6 ]; } && grep -q 'zero\.h' "$out/fakepie/pt/sp.d" && ! grep -q 'one\.h' "$out/fakepie/pt/sp.d" \
+   && ! FAKE_SEL_PIE=-pthread fp -no-pie "$cc" --check-image="$out/fakepie/pt/sp" --c-unit="$out/fakepie/pt/pt.c" -pthread 2>"$out/fakepie/err" \
+   && has 'depends on this invocation.s options' < "$out/fakepie/err"; then
+  pass "code model: a specs file selecting the code model by an option (-pthread, -D, -include, -MD, the profile's macros, -M) is refused, nothing written; without it the default applies"
+else fail "code model: specs selecting by an option: $(head -3 "$out/fakepie/err")"; fi
 #     A -D__PIE__ of the user's is not read as gcc's level: under a
-#     non-PIE default, -D__PIE__=2 defines __PIE__ alone, as in gcc.
-if FAKE_SEL_PIE=-DSELECT_PIE=__PIE__ fp -no-pie "$cc" -std=c17 -DSELECT_PIE=__PIE__ -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/ps.o" -MMD -MF "$out/fakepie/pt/ps.d" 2>"$out/fakepie/err" \
-   && FAKE_SEL_PIE=-DSELECT_PIE fp -no-pie "$cc" "$out/fakepie/pt/ps.o" -o "$out/fakepie/pt/ps" 2>>"$out/fakepie/err" \
-   && { "$out/fakepie/pt/ps"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/ps.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/ps.d" \
-   && printf '#if __PIE__ != 2 || defined __PIC__ || defined __pic__\n#error level\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pt/dp.c" \
-   && fp -no-pie "$cc" -D__PIE__=2 -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err" \
+#     non-PIE default, -D__PIE__=2 defines __PIE__ alone, as in gcc, and
+#     -U of a PIE macro, however spelt, undefines it in the frontend as
+#     in gcc (#187's twelfth review).
+printf '#if __PIE__ != 2 || defined __PIC__ || defined __pic__\n#error level\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pt/dp.c"
+printf '#if defined __PIE__ || __PIC__ != 2\n#error level\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pt/up.c"
+if fp -no-pie "$cc" -D__PIE__=2 -fsyntax-only "$out/fakepie/pt/dp.c" 2>"$out/fakepie/err" \
    && fp -no-pie gcc -D__PIE__=2 -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err" \
    && fp -no-pie "$cc" -D ' __PIE__ =2' -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err" \
    && fp -no-pie gcc -D ' __PIE__ =2' -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err" \
    && fp -no-pie "$cc" -D '/**/__PIE__=2' -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err" \
-   && fp -no-pie gcc -D '/**/__PIE__=2' -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err"; then
-  pass "code model: the probe takes a -D the specs select by (-DSELECT_PIE=__PIE__; branch and dependency file agree), and not the user's -D__PIE__ (nor -D ' __PIE__ =2', -D '/**/__PIE__=2')"
-else fail "code model: the probe and -D: $(head -3 "$out/fakepie/err")"; fi
-#     -include, which the faked specs select by (#187's eighth review):
-#     the probe gets it, with /dev/null for its file, so the branch
-#     compiled and the dependency file agree on level 1.
-: > "$out/fakepie/pt/empty.h"
-if FAKE_SEL_PIE=-include fp -no-pie "$cc" -std=c17 -include "$out/fakepie/pt/empty.h" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pi.o" -MD -MF "$out/fakepie/pt/pi.d" 2>"$out/fakepie/err" \
-   && fp -no-pie "$cc" "$out/fakepie/pt/pi.o" -o "$out/fakepie/pt/pi" 2>>"$out/fakepie/err" \
-   && { "$out/fakepie/pt/pi"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/pi.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/pi.d"; then
-  pass "code model: the probe sees -include (its file /dev/null), so the branch compiled and the dependency file agree"
-else fail "code model: the probe and -include: $(head -3 "$out/fakepie/err")"; fi
-#     The profile's macros, which the host preprocessing pass gets
-#     (profileCppArgs), reach the probe too (#187's ninth review): with
-#     specs selecting by -D__STDC_NO_THREADS__=1, the branch compiled
-#     and the dependency file agree on level 1.
-if FAKE_SEL_PIE=-D__STDC_NO_THREADS__=1 fp -no-pie "$cc" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pp.o" -MD -MF "$out/fakepie/pt/pp.d" 2>"$out/fakepie/err" \
-   && fp -no-pie "$cc" "$out/fakepie/pt/pp.o" -o "$out/fakepie/pt/pp" 2>>"$out/fakepie/err" \
-   && { "$out/fakepie/pt/pp"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/pp.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/pp.d" \
-   && cp "$out/fakepie/pt/one.h" "$out/fakepie/pt/one.keep" \
-   && ! FAKE_SEL_PIE=-D__STDC_NO_THREADS__=1 fp -no-pie "$cc" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pp.o" --time-report="$out/fakepie/pt/one.h" 2>/dev/null \
-   && cmp -s "$out/fakepie/pt/one.h" "$out/fakepie/pt/one.keep"; then
-  pass "code model: the probe and the alias scan get the profile's macros, so the branch compiled, the dependency file and the reads agree"
-else fail "code model: the probe and the profile's macros: $(head -3 "$out/fakepie/err")"; fi
-#     The scan gets them before the user's options, as the preprocessing
-#     pass does, so -U__STDC_NO_THREADS__ applies over them in both: with
-#     an existing output, a header only the profile's branch includes is
-#     neither compiled nor scanned (#187's eleventh review).
+   && fp -no-pie gcc -D '/**/__PIE__=2' -fsyntax-only "$out/fakepie/pt/dp.c" 2>>"$out/fakepie/err" \
+   && fp -pie "$cc" -U ' __PIE__' -fsyntax-only "$out/fakepie/pt/up.c" 2>>"$out/fakepie/err" \
+   && fp -pie gcc -U ' __PIE__' -fsyntax-only "$out/fakepie/pt/up.c" 2>>"$out/fakepie/err" \
+   && fp -pie "$cc" -U '/**/__PIE__' -fsyntax-only "$out/fakepie/pt/up.c" 2>>"$out/fakepie/err" \
+   && fp -pie gcc -U '/**/__PIE__' -fsyntax-only "$out/fakepie/pt/up.c" 2>>"$out/fakepie/err"; then
+  pass "code model: the user's -D__PIE__ is not gcc's level (nor -D ' __PIE__ =2', -D '/**/__PIE__=2'), and -U ' __PIE__' and -U '/**/__PIE__' undefine it, as in gcc"
+else fail "code model: the user's -D and -U of PIE macros: $(head -3 "$out/fakepie/err")"; fi
+#     The scan gets the profile's macros before the user's options, as
+#     the preprocessing pass does, so -U__STDC_NO_THREADS__ applies over
+#     them in both: with an existing output, a header only the profile's
+#     branch includes is neither compiled nor scanned (#187's eleventh
+#     review).
 printf '#ifdef __STDC_NO_THREADS__\n#include "nothere.h"\n#endif\nint u;\n' > "$out/fakepie/pt/nt.c"
 echo old > "$out/fakepie/pt/nt.i"
 if "$cc" -E -U__STDC_NO_THREADS__ "$out/fakepie/pt/nt.c" -o "$out/fakepie/pt/nt.i" 2>"$out/fakepie/err" \
    && grep -q 'int u;' "$out/fakepie/pt/nt.i"; then
   pass "code model: the alias scan puts the profile's macros before the user's -U, as the preprocessing pass does"
 else fail "code model: the alias scan and -U of a profile macro: $(head -3 "$out/fakepie/err")"; fi
-#     The user's dependency options reach the probe, with a last
-#     -MF /dev/null, and the scan, -MD or -MMD (#187's eleventh review):
-#     with specs selecting by -MD, the branch compiled, the dependency
-#     file and the reads agree on level 1, and no other dependency file
-#     is written.
-rm -f "$out/fakepie/pt/pm.d" "$out/fakepie/pt/pm.o" null.d
-if FAKE_SEL_PIE=-MD fp -no-pie "$cc" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pm.o" -MD -MF "$out/fakepie/pt/pm.d" 2>"$out/fakepie/err" \
-   && fp -no-pie "$cc" "$out/fakepie/pt/pm.o" -o "$out/fakepie/pt/pm" 2>>"$out/fakepie/err" \
-   && { "$out/fakepie/pt/pm"; [ $? = 5 ]; } && grep -q 'one\.h' "$out/fakepie/pt/pm.d" && ! grep -q 'zero\.h' "$out/fakepie/pt/pm.d" \
-   && [ ! -e null.d ] && [ ! -e "$out/fakepie/pt/null.d" ] \
-   && ! FAKE_SEL_PIE=-MD fp -no-pie "$cc" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/pm.o" -MD -MF "$out/fakepie/pt/pm.d" --time-report="$out/fakepie/pt/one.h" 2>/dev/null \
-   && cmp -s "$out/fakepie/pt/one.h" "$out/fakepie/pt/one.keep"; then
-  pass "code model: the probe and the alias scan get the dependency options (-MD), so the branch compiled, the dependency file and the reads agree"
-else fail "code model: the probe and -MD: $(head -3 "$out/fakepie/err")"; fi
 #     A probe that fails is the build's failure (#187's eighth review);
 #     the files the build reads are then not known, so no time report
 #     is written, with a note, over the source or a header it includes

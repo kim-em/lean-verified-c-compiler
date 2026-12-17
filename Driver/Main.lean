@@ -569,7 +569,7 @@ def main (args : List String) : IO UInt32 := do
               ref.modify fun t => { t with readsKnown := false }
               if let some f := o.timeReport then
                 unless o.dryRun do
-                  IO.eprintln s!"lean-cc: {f}: the time report is not written: the host gcc's compile default could not be read, so the files the build reads are not known"
+                  IO.eprintln s!"lean-cc: {f}: the time report is not written: the host gcc's compile default could not be read or was refused, so the files the build reads are not known"
               throw e
           else pure o
         driver ref o
