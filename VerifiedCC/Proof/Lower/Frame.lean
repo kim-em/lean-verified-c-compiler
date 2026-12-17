@@ -81,7 +81,7 @@ theorem styOf_int_size {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : sty
 
 /-- The lowering's scalar types are not floating. -/
 theorem styOf?_isFlt {T : Target} {c : CType} {t : Sty} (h : styOf? T c = some t) : t.isFlt = false := by
-  unfold styOf? at h
+  unfold styOf? at h; dsimp only at h
   split at h
   · split at h
     · cases h; rfl
@@ -96,7 +96,7 @@ theorem styOf_flt {T : Target} {c : CType} {f : C.FFmt} (h : styOf? T c = some (
   have := styOf?_isFlt h; simp [Sty.isFlt] at this
 
 theorem styOf_ptr {T : Target} {c : CType} (h : styOf? T c = some .ptr) : ∃ q, c = .pointer q := by
-  unfold styOf? at h
+  unfold styOf? at h; dsimp only at h
   split at h
   · split at h <;> cases h
   · cases h
