@@ -802,7 +802,7 @@ Semantics first, in one `TRUSTED:` commit, then the proofs:
      * `env_read_place_ub` and `env_read_no_place_ub` (`rf-envplace-ub`).
        The negative is a plain one, in which the reveal exists: a fixture
        with two choices was not tractable, so the per-choice mutant of
-       `envPlaceUB` has no killer.
+       `envPlaceUB` has no killer yet; the choice test is on #350.
    * **The size boundary.** At alignment 16, `2 ^ 47 - 16` bytes fit and
      `2 ^ 47 - 15` do not (`fits_exact`, `rf-fits-align`), and an `alloca`
      of each steps normally and is undefined (`alloca_fits_exactly`).
