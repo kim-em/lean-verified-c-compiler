@@ -816,13 +816,12 @@ blocking* the follow-up that lifts the refusal.
   contract, and the shape is an execution premise of it (5.2,
   `docs/TRUST.md`). This subsumes 1.2.13's partial-word and mixed-path refusal.
 - **N6. Pointer compare-exchange across a pointee's death**, in an
-  execution: an inline pointer compare-exchange in which either compared
-  pointer, the saved `*expected` operand or the atomic object's selected
-  entry, points to a block whose lifetime has ended by the comparison,
-  before the first phase included; and a compare-exchange through a
-  `libatomic` helper (the word path, 5.2) whose `*expected` buffer or
-  atomic object holds, at the comparison, a byte of a pointer
-  representation whose block's lifetime has ended (6.2.4p2).
+  execution: a compare-exchange, inline or through a `libatomic` helper
+  (the word path, 5.2), whose compared bytes (the saved `*expected`
+  operand or buffer, or the atomic object's selected entry) include, at
+  the comparison, before the first phase included, a byte of a pointer
+  representation whose block's lifetime has ended, a byte saved apart in
+  character storage included (6.2.4p2).
 - **N7. Inline assembly while another thread is live**, in an
   execution: any step of any thread while an `asm` frame is pending on a
   thread's stack, a frame suspended below a callback included, and
@@ -1115,7 +1114,7 @@ executions in which a read, atomic or ordinary, takes a value no C17
 side effect supplies (5.1.2.4p20, p23; an uninitialised automatic's, 6.3.2.1p2): an automatic atomic's (1.2.12,
 7.17.2.1p2; 6.3.2.1p2 makes the read undefined when the address is never
 taken), or untouched bytes of a `malloc`, `aligned_alloc` or `realloc`
-(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic history action, a foreign contract's included, whose span is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a foreign GNU atomic on a declared plain `int`, an `_Atomic float` load of an `_Atomic unsigned int`, or `__atomic_test_and_set_4`'s one byte of an `_Atomic unsigned int`; 5.1.2.4p7, p23, 6.5p6–7; D14's opaque records are not history actions), executions in which the program reads a live `mtx_t`'s or `cnd_t`'s bytes (Part B 2.2), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), and executions with **any
+(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic history action, a foreign contract's included, whose span is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a foreign GNU atomic on a declared plain `int`, an `_Atomic float` load of an `_Atomic unsigned int`, or `__atomic_test_and_set_4`'s one byte of an `_Atomic unsigned int`; 5.1.2.4p7, p23, 6.5p6–7; D14's opaque records are not history actions), executions in which the program reads a `mtx_t`'s or `cnd_t`'s bytes while it is live or a call on it is pending (Part B 2.2), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
 bytes**, successful or failing (the settled exclusion, with
 `AByte.undef` unchanged in this PR), among them those in which a strong
@@ -3216,6 +3215,7 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
 - round 144 #1: items 7 and 23 state the block-level writability rule alike;
 - round 144 #2: the census mirrors N2's execution predicate for foreign unions;
 - round 144 #3: the RMW mapping notes name the formats the sequential rules support;
+- round 147: 4.1's label summary lists compare-exchange under `casFail`; the census adds the `_Atomic(enum)` layout and runtime-`weak` gates; TRUST's boundary qualifier leads the helper premise;
 - round 146: 1.2.7 cites N2176 6.7.3p7; the bit-field lowering regression belongs to the lowering PR (7.3);
 - round 145: the seven P3s of the round-145 review (introduction's §12 pointer, census `_Atomic` aggregate refusal, flag-clear staleness, comma citation, R14 regression spelling, Kraken pin, sized test-and-set registry);
 - round 141 #1, round 142 #9: the regression for 3.3's lifetime-only
