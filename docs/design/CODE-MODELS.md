@@ -767,9 +767,15 @@ names another, and that PR may refine, merge or replace them.
   `ImageCheck.segmentProblems` and `X64.Loaded.code`. Left out of the
   hull, it would still be in `Open.image`'s `foreignCode`, whose ranges
   `Open.Boundary.foreignInCode` requires inside the hull. So the library
-  profile keeps the return label apart from the loaded pieces. Its
-  `envRet` is an address of the environment's code, a parameter of the
-  library's loading and call-in premises, not a piece of the link.
+  profile keeps the return label apart from the loaded pieces. There
+  is no single return address for a library. A constructor's call and
+  a later host call push different ones into the same loaded instance,
+  and `Open.lts` already takes each call in's own return address
+  (`ForeignRet`, which may differ for every call in; docs/TRUST.md) and
+  does not use the milestone-2 `envRet`. So the validity premise is
+  stated per call, for that call's actual return address. Any `envRet`
+  that the legacy loading model still needs is a placeholder, not a
+  piece of the link, and nothing in the library guarantee reads it.
   The static link premise drops the return label: `LinkedFrom` goes
   through `Link.link`, and Theorem 1's `ForeignFor.envRetLabel`
   (`VerifiedCCSpec/Correctness.lean`) asks for it in a linked foreign
@@ -777,12 +783,12 @@ names another, and that PR may refine, merge or replace them.
   profile neither `Link.link` nor `ForeignFor` asks for a return label,
   and the rest of their premises apply unchanged. Theorem 1's
   totality, which is decided at static link time with no loaded image
-  and no caller, therefore needs no address facts. The return
-  address's validity ("outside every piece and `PT_LOAD` of the image,
-  in the environment's code") is a premise of the loading contract and
-  the call-in boundary, which have the load bias and the segment
-  mappings. It replaces the boundary's requirement that `envRet` lie in
-  the code range. `foreignCode`, the hull and the loaded-piece checks
+  and no caller, therefore needs no address facts. The validity of
+  each call's return address ("outside every piece and `PT_LOAD` of the
+  image, in the environment's code", `ForeignRet` with the library's
+  `EnvCode`) is a premise of the call-in boundary, which has the load
+  bias and the segment mappings. It replaces the boundary's requirement
+  that `envRet` lie in the code range. `foreignCode`, the hull and the loaded-piece checks
   see only the real pieces. This changes both the link and the loading
   premises, so it is part of the D4 statement. PR 4's check relies on
   that shape, so PR 4's report (each PR is reported before it starts)
@@ -858,6 +864,24 @@ names another, and that PR may refine, merge or replace them.
   bytes to the output `.init` without a foreign input, and `_init`
   would fall through them before reaching `crtn.o`. So a `-shared`
   link with a user linker script is refused in the first slice.
+
+  What the check establishes about the CRT, and what it trusts, are
+  kept apart. Foreign code stays opaque (docs/TRUST.md): the model never
+  executes it. The check establishes four things. Each included CRT
+  input is the reference file, by its contents. Each initialiser or
+  finaliser target lies in an input section of one of those inputs,
+  by the link map. The map's output ranges agree with the image's
+  sections and segments, as the existing map checks compare. And no
+  other input contributes to the output `.init`, `.fini` or the arrays
+  (no foreign object but the CRT's, no user linker script). It trusts,
+  as a linker fact that goes into docs/TRUST.md with PR 4, that GNU ld
+  places each input section at the map's address with that input's
+  bytes, relocated as its relocations say, so that the linked routine
+  is the reference input's. It also trusts that the routine follows
+  the SysV contract, as for all foreign code. These are among the
+  "remaining linker and loader facts" that PLAN.md's linked-bytes
+  requirement lists in docs/TRUST.md, and the check does not compare
+  the linked CRT bytes themselves.
   Finaliser-only fixtures, each with only a `DT_FINI` or a
   `DT_FINI_ARRAY` target invalid, show that the finaliser paths, which
   glibc reads on close, enforce the same rules. An
@@ -913,7 +937,14 @@ names another, and that PR may refine, merge or replace them.
   a tail jump that keeps one of ours. The normal reentrant fixture,
   which re-enters with an ordinary call, is not this case.
 * **One loaded instance.** The guarantee covers one load of the
-  library, from the start above until a `dlclose` unloads it.
+  library, from the start above until a `dlclose` unloads it. That is
+  the loaded instance's lifetime, not the set of observations. The
+  theorem relates the trace's events. `Open.lts` records the top-level
+  operations after the final return only when a later call in, `exit`
+  or `abort` carries them (docs/TRUST.md). So if a host reads a shared
+  buffer after its last export call and then unloads the library with
+  no further call in, that read is outside what the theorem relates,
+  although the library is still loaded at that point.
   `Open.lts` has no unload or reinitialisation transition. A later load,
   even at the same address, is a fresh start, with the `static` objects
   of our units initialised again.
@@ -992,7 +1023,17 @@ names another, and that PR may refine, merge or replace them.
   stack-exhaustion fault. The caller-side premise therefore excludes
   this: at a call into our units, no live announced buffer intersects
   the modelled stack below the caller's pre-call `%rsp`, including the
-  128-byte red zone just below it. The premise is about the stack range
+  128-byte red zone just below it. That `%rsp` bounds the frames, and
+  it is not the stack-argument window. At the callee's entry, the first
+  stack argument starts at `%rsp + 8`, which is the caller's pre-call
+  `%rsp`, and the argument area is the callee's during the call
+  (docs/design/ABI-MATCH.md, "The callee owns its stack arguments").
+  The first slice's calls pass every argument in registers (`Bounds`,
+  `stackSize = 0`), so the area is empty. Once stack arguments enter,
+  the area, from the pre-call `%rsp` up by the call's argument size, is
+  a second bound kept apart from the first: no live announcement may
+  intersect it either, and the window's end is that area's end, not the
+  pre-call `%rsp`. The premise is about the stack range
   only: a buffer elsewhere, on the heap or in static data, at a lower
   address is unaffected. As the psABI has it, nothing below the
   caller's `%rsp` survives a call: the red zone is for a function's own
@@ -1190,8 +1231,11 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   which has no copy relocations, so the object lies outside our image.
   That breaks `Open`'s assumption that the foreign objects our units
   declare lie in the image (`objsFit`, `declsFit`, the footprint,
-  `Main.ImageMem`). The first slice accepts only a library whose units
-  declare no environment objects. Changing the `Open` footprint
+  `Main.ImageMem`). The first slice accepts only a library whose
+  linked units reference no foreign object. An unused declaration
+  (`extern int x;` with `x` never used) does not count. C17 6.9p5
+  requires no definition for it, and `Open.objsOf` already leaves it
+  out, so no foreign storage enters the footprint. Changing the `Open` footprint
   statement is a later slice, through Kim's review.
 * **D4. The library statement generalises the existing ones.** The
   existing statements (Theorem 2 and its companions) already run the
@@ -1359,8 +1403,14 @@ Each PR is reported before it starts.
    later, and a dependency's constructor can run after this library is
    relocated and protected but before its own initialisers are read.
    The guarantee therefore carries an ongoing premise. From the modelled
-   post-relocation state, each range the check relies on keeps its bytes
-   and stays mapped through the loader's last use of it. The initialiser
+   post-relocation state, each range the check relies on keeps its
+   bytes, stays mapped and keeps the access the loader's use needs
+   through the loader's last use of it. Read access is needed for the
+   slots, the tables, `.dynamic` and the lookup metadata, and execute
+   access for the CRT routines that the initialiser and finaliser tags
+   name. A host that removes read access from a checked slot's page
+   without changing its bytes breaks the premise, just as a write
+   would. The initialiser
    tags (`DT_INIT`, `DT_INIT_ARRAY`, `DT_INIT_ARRAYSZ` in `.dynamic`) and
    the `DT_INIT_ARRAY` table are kept until `ld.so` has run this
    library's initialisers. The checked `JUMP_SLOT` slots and the lookup
