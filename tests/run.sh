@@ -2080,7 +2080,7 @@ else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-
 # --- The dependency-pin check fails on each kind of drift (its self-test).
 python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log" 2>&1; r=$?
 if [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of source, pin and checkout drift it covers"
-else fail "dep-pins selftest: exit $r: $(grep -m3 -E 'FAIL|dep-pins' "$out/dep-pins-selftest.log")"; fi
+else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftest.log" || tail -n 3 "$out/dep-pins-selftest.log")"; fi
 fi # scripts
 
 if area intake; then

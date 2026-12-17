@@ -12,8 +12,10 @@ The checks, against lake-manifest.json and lakefile.toml:
   prefer) whose URL is the manifest's `url` for that package. The
   checkout's origin, after git's insteadOf rewrites, is that URL too.
   A manifest entry has no subDir, and its configFile stays inside the
-  checkout. A `.lake/package-overrides.json` or a LAKE_PKG_URL_MAP
-  fails, because Lake would build or fetch something else.
+  checkout (Lake's candidates for an extensionless name included). A
+  `.lake/package-overrides.json`, a non-empty LAKE_PKG_URL_MAP or a
+  lakefile.lean (which Lake prefers to lakefile.toml) fails, because
+  Lake would build or fetch something else.
 - Pin. Each `[[require]]` rev is the manifest's `inputRev`, so an
   edited pin with no `lake update` is caught. When the rev is a full
   commit SHA, the manifest's `rev` must be that SHA too.
@@ -33,10 +35,13 @@ other tree's revisions. A mismatch after a build means the build used
 sources other than the pinned ones.
 
 It runs no Lake command, reads no build output and writes nothing. Git
-runs read-only: the caller's GIT_* variables are dropped, optional
+runs read-only: the caller's GIT_* variables are dropped (except the
+GIT_CONFIG_* ones, which Lake's git would honour too), the filesystem
+monitor and untracked cache are off, optional
 locks are off (status does not refresh the index), lazy fetching of a
-partial clone is off (GIT_NO_LAZY_FETCH, and protocol.allow=never for
-a git before 2.45: a missing object is reported, not fetched), and
+partial clone is off (GIT_NO_LAZY_FETCH, and an empty
+GIT_ALLOW_PROTOCOL for a git before 2.45: a missing object is
+reported, not fetched), and
 replacement refs are ignored. It needs Python 3.9 or later. lakefile.toml
 is read with tomllib where it exists (3.11). Otherwise a small reader
 takes only plain `key = "string"` lines inside plain `[[require]]`
@@ -59,11 +64,19 @@ except ImportError:  # Python < 3.11
 
 def git(path, *args):
     """Run git in PATH, read-only. Returns (status, stdout)."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update({"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1"})
-    # protocol.allow=never refuses every transport, so a partial clone's
-    # lazy fetch fails on a git older than 2.45 too (GIT_NO_LAZY_FETCH).
-    r = subprocess.run(["git", "-c", "protocol.allow=never", "-C", path, *args], capture_output=True, text=True, env=env)
+    # The caller's GIT_* variables are dropped, except those that carry
+    # configuration (GIT_CONFIG_*), which Lake's own git runs would see too
+    # (for example a url.*.insteadOf rewrite).
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k.startswith("GIT_CONFIG")}
+    # An empty GIT_ALLOW_PROTOCOL allows no transport, whatever the
+    # configuration says, so a partial clone's lazy fetch fails on a git
+    # older than 2.45 too (GIT_NO_LAZY_FETCH).
+    env.update({"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1",
+                "GIT_ALLOW_PROTOCOL": ""})
+    # No filesystem monitor (status would trust its change list, and could
+    # start a daemon) and no untracked cache.
+    r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", path, *args],
+                       capture_output=True, text=True, env=env)
     return r.returncode, r.stdout.strip()
 
 
@@ -116,6 +129,9 @@ def requires_of(text, use_tomllib=True):
         t = line.strip()
         if not t or t.startswith("#"):
             continue
+        if '"""' in t or "'''" in t:
+            # A multi-line string could hold lines that look like headers.
+            raise ValueError(f"line {n}: {cannot}: {t}")
         if t.startswith("["):
             if re.fullmatch(r"\[\[require\]\](\s*#.*)?", t):
                 cur, top = {}, False
@@ -170,9 +186,13 @@ def load(root):
             requires, lake_pkgs_dir = requires_of(f.read().decode("utf-8"))
     except (OSError, ValueError) as e:  # TOMLDecodeError and UnicodeDecodeError are ValueErrors
         raise Unreadable(f"cannot read lakefile.toml: {e}")
-    # Lake's order: the manifest's packagesDir, else the lakefile's, else
-    # .lake/packages.
-    return pkgs, pkgs_dir or lake_pkgs_dir or ".lake/packages", requires
+    # Lake's order: the manifest's packagesDir when present, else the
+    # lakefile's, else .lake/packages. An empty one is refused rather than
+    # replaced by another directory.
+    chosen = pkgs_dir if pkgs_dir is not None else lake_pkgs_dir if lake_pkgs_dir is not None else ".lake/packages"
+    if chosen == "":
+        raise Unreadable("the packages directory (packagesDir) is empty")
+    return pkgs, chosen, requires
 
 
 def check_checkout(name, d, rev, url):
@@ -226,8 +246,16 @@ def check(root):
     by_name = {}
     if os.path.lexists(os.path.join(root, ".lake", "package-overrides.json")):
         problems.append(".lake/package-overrides.json exists: Lake builds the overriding directories, not the pinned checkouts")
-    if os.environ.get("LAKE_PKG_URL_MAP"):
-        problems.append("LAKE_PKG_URL_MAP is set: Lake would fetch the packages from the URLs it maps to")
+    url_map = os.environ.get("LAKE_PKG_URL_MAP")
+    if url_map:  # `lake env` exports an empty map, {}
+        try:
+            mapped = json.loads(url_map)
+        except ValueError:
+            mapped = url_map
+        if mapped != {}:
+            problems.append("LAKE_PKG_URL_MAP maps packages to other URLs: Lake would fetch them from there")
+    if os.path.lexists(os.path.join(root, "lakefile.lean")):
+        problems.append("lakefile.lean exists: Lake would load it instead of lakefile.toml")
     for p in pkgs:
         name, rev = strip_name(p["name"]), p.get("rev")
         by_name[name] = p
@@ -244,8 +272,12 @@ def check(root):
         if not os.path.isdir(d):
             problems.append(f"{name}: {os.path.join(pkgs_dir, name)} is absent (run lake build)")
             continue
+        # The configuration file Lake would load: the name as given, or
+        # with no extension, NAME.lean and NAME.toml.
         cfg = p.get("configFile", "lakefile")
-        if cfg is not None and not inside(d, cfg):
+        cands = [cfg] if isinstance(cfg, str) and os.path.splitext(cfg)[1] else \
+            ([cfg, cfg + ".lean", cfg + ".toml"] if isinstance(cfg, str) else [cfg])
+        if not all(inside(d, c) for c in cands):
             problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not inside the checkout")
         problems += check_checkout(name, d, rev, url)
     for req in requires:
@@ -297,7 +329,21 @@ def main(argv):
 
 
 def selftest():
-    """Each check, on a scratch root with one git package."""
+    """Each check, on a scratch root with one git package. The checks run
+    without the host's global and system git configuration."""
+    saved = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")}
+    os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    try:
+        return selftest_cases()
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def selftest_cases():
     fails = 0
 
     def expect(desc, root, want):
@@ -387,9 +433,30 @@ def selftest():
         write(new)
         os.environ["LAKE_PKG_URL_MAP"] = json.dumps({"Dep": "/var/tmp/dep"})
         try:
-            expect("a LAKE_PKG_URL_MAP fails", root, "LAKE_PKG_URL_MAP is set")
+            expect("a LAKE_PKG_URL_MAP fails", root, "LAKE_PKG_URL_MAP maps packages")
+            os.environ["LAKE_PKG_URL_MAP"] = "{}"
+            expect("the empty LAKE_PKG_URL_MAP of lake env passes", root, None)
         finally:
             del os.environ["LAKE_PKG_URL_MAP"]
+        with open(os.path.join(root, "lakefile.lean"), "w") as f:
+            f.write("")
+        expect("a lakefile.lean beside lakefile.toml fails", root, "lakefile.lean exists")
+        os.remove(os.path.join(root, "lakefile.lean"))
+        write(new, pkgs_dir="")
+        expect("an empty packagesDir is reported", root, "unreadable: the packages directory (packagesDir) is empty")
+        os.symlink("/etc/hostname", os.path.join(pkg, "cfg.toml"))
+        write(new, extra={"configFile": "cfg"})
+        expect("an extensionless configFile whose .toml leaves the checkout fails", root, "configFile 'cfg' is not inside the checkout")
+        os.remove(os.path.join(pkg, "cfg.toml"))
+        write(new)
+        os.environ["GIT_CONFIG_COUNT"] = "1"
+        os.environ["GIT_CONFIG_KEY_0"] = "url./var/tmp/mirror/.insteadOf"
+        os.environ["GIT_CONFIG_VALUE_0"] = "https://github.com/t/"
+        try:
+            expect("an insteadOf rewrite from the build's GIT_CONFIG_* fails", root, "the checkout fetches from /var/tmp/mirror/dep")
+        finally:
+            for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+                del os.environ[k]
         g("config", "url./var/tmp/local/.insteadOf", "https://github.com/t/")
         expect("an insteadOf rewrite of the checkout's origin fails", root, "the checkout fetches from /var/tmp/local/dep")
         g("config", "--remove-section", "url./var/tmp/local/")
@@ -406,6 +473,8 @@ def selftest():
         before_packs = count()
         write(new, name="Lz", url="https://github.com/t/lz")
         expect("a partial clone with missing objects fails", root, "Lz: git status failed")
+        subprocess.run(["git", "-C", lz, "config", "protocol.file.allow", "always"], check=True, env=env)
+        expect("a partial clone with missing objects fails under protocol.file.allow=always", root, "Lz: git status failed")
         ok = count() == before_packs
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the check fetches nothing into a partial clone")
         fails += not ok
@@ -481,7 +550,8 @@ def selftest():
                            ("a quoted require header", '[[ "require" ]]\nname = "Dep"\nrev = "abc"\n'),
                            ("an inline require array", 'require = [{name = "Dep", rev = "abc"}]\n'),
                            ("an escaped require header", '[[ "\\u0072equire" ]]\nname = "Dep"\nrev = "abc"\n'),
-                           ("a quoted packagesDir", "packagesDir = 'deps'\n")]:
+                           ("a quoted packagesDir", "packagesDir = 'deps'\n"),
+                           ("a multi-line string", 'description = """\n[example]\n"""\nrequire = [{name = "Dep", path = "x"}]\n')]:
             try:
                 requires_of(text, use_tomllib=False)
                 ok = False
