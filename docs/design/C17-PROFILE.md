@@ -608,7 +608,15 @@ unreachable, and decision 52 makes it exact.
   storage, `p->b = 3` keeps the `S` tags and a later `struct S copy =
   *p` is defined; modifying a member does not erase the enclosing
   object's effective type. A store that does not match (an `int` store
-  over a `float` member) retags the bytes it writes. `memcpy`, `memmove`, a character-wise
+  over a `float` member) retags the bytes it writes. A bit-field store
+  tags not with the field's type but with the structure or union that
+  holds the field (the member designation of a bit-field lvalue always
+  names it, `p->a` through a `struct S *`), at the offset of the bytes
+  in it: one byte can hold several fields, and a tag per byte cannot
+  hold two field types. So in allocated storage holding `struct S {
+  unsigned a:3; _Bool b:1; }`, `p->a = 1` tags the shared byte `(S, 0)`,
+  `p->b = 1` then matches that tag (`b` is a leaf of `S` there) and
+  keeps it, and a later read of `p->a` matches it too. `memcpy`, `memmove`, a character-wise
   copy give the destination bytes the source's effective type (6.5p6;
   `CasWriteBack` keeps the representation's bits and identities but
   gives `*expected` the non-atomic type of the operation, as 7.17.7.4p3
@@ -989,7 +997,12 @@ After PR 4, with typed blocks and `ByteSame`:
 - **`restrict`.** Based-on tracking rides on 52's provenance; the
   profile field is there.
 - **FP contraction, loop termination, wrapping.** Rules read
-  `L.profile u`; nothing in memory changes.
+  `L.profile u`; nothing in memory changes. For contraction the unit's
+  field is only the default: C17 7.12.2 lets a lexical `#pragma STDC
+  FP_CONTRACT OFF` (or `ON`) override it in its scope, so the rule that
+  adds `FpContract.within` also reads the pragma state the frontend
+  records for each expression, and fuses `a*b+c` only where both allow
+  it. PR 2's `.off` and the Q5 flag ruling are unchanged.
 
 ## 9. Migration order, PRs, and what breaks
 
