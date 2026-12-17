@@ -632,6 +632,13 @@ code = "driver.option"
 match = "^'-g[0-9]?' is not supported: the verified backend that compiles "
 unblocker = "hardening-debug"
 
+# What lean-c-frontend cannot take yet with C input (-Werror,
+# -pedantic-errors and the like: Driver/Frontend.lean): frontend work.
+[[rule]]
+code = "driver.option"
+match = "^'[^']*' is not supported with C input yet \\("
+unblocker = "frontend"
+
 # -ftls-model=: thread-local storage arrives in milestone 9
 # (Driver/Flags.lean, whyTls).
 [[rule]]

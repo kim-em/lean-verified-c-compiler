@@ -464,11 +464,14 @@ def option_refusal(line, argv):
     """Whether LINE is the driver's refusal of one of ARGV's options: by
     its own spelling, or (the verified backend's) by its setting's."""
     for a in argv:
-        head = f"lean-cc: '{a}' is not supported: "
+        head = f"lean-cc: '{a}' is not supported"
         # LINE spans lines only as far as the argument does (a path with a
-        # newline); the reason after it is one line.
-        if a.startswith("-") and line.startswith(head) and line[len(head):].strip() \
-                and "\n" not in line[len(head):]:
+        # newline); the reason after it is one line. The reason follows
+        # `: `, or, for C input (Driver/Frontend.lean), ` with C input: `,
+        # ` with C input yet (` or ` with C input by `.
+        rest = line[len(head):] if line.startswith(head) else None
+        if a.startswith("-") and rest is not None and "\n" not in rest \
+                and re.match(r"(: | with C input(: | yet \(| by ))\S", rest):
             return True
         # The other form (Driver/Flags.lean, Driver/Args.lean), for an
         # option the driver does not know to be harmless.
@@ -604,6 +607,23 @@ def sanitise(line, roots):
 OPEN_ERROR = re.compile(r"^(/[^\n]*): (?:" + "|".join(
     re.escape(os.strerror(e)) for e in (errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.EISDIR,
                                         errno.ELOOP, errno.ENAMETOOLONG)) + r")$")
+
+
+def redact_arg(a, roots):
+    """Argument A as published: a path operand in it (from its first `/`,
+    `-fprofile-generate=/a b/c`, `-I/x`) shown as display_path shows it,
+    whole, spaces and all, which strip_paths, not knowing where the
+    operand ends, could not do."""
+    i = a.find("/")
+    return a if i < 0 else a[:i] + display_path(a[i:], roots)
+
+
+def redact_args(text, argv, roots):
+    """TEXT with each of ARGV's arguments quoted in it ('A') redacted."""
+    for a in sorted(set(argv), key=len, reverse=True):
+        if a.startswith("-") and "/" in a:
+            text = text.replace(f"'{a}'", f"'{redact_arg(a, roots)}'")
+    return text
 
 
 def strip_paths(text, roots):
@@ -928,7 +948,8 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
                 if REJECTED.search(x) and not SUMMARY.match(x):
                     d.append(driver_refusal(x, src))
             if opt:
-                d.append(dict(code=OPTION_CODE, message=opt[0][len("lean-cc: "):]))
+                d.append(dict(code=OPTION_CODE, message=strip_paths(redact_args(opt[0][len("lean-cc: "):], cmd,
+                                                                        prog.roots), prog.roots)))
             o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
         res["compile_seconds"] += best

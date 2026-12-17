@@ -308,7 +308,7 @@ tracker compiles some packages:
 
 | Row | Record | What |
 |---|---|---|
-| `nauty-geng` | `[nauty]` | nauty's graph generator, run as `geng -cq 9` |
+| `nauty-geng` | `[nauty]` | nauty's graph generator, run as `geng -cq 9`; every unit is compiled with `-DMAXN=WORDSIZE -DWORDSIZE=32`, which the release's makefile gives all but `gtools.c` and `schreier.c` (a deliberate difference: one set of flags per row) |
 | `quake` | `[quake]` | WinQuake with its null drivers, compiled with `-fcommon` and linked, not run (there is no game data, so it would stop at startup). Its headers make tentative definitions (C17 6.9.2) of variables in several units, more than the one external definition C17 6.9p5 allows, so it links only with `-fcommon`, which merges them as common symbols (the extension of C17 J.5.11): gcc and clang get it, and lean-cc's refusal of it (by design, `docs/DRIVER.md`) is the row's blocker, the `common` unblocker. The driver's refusal of an option (`lean-cc: '-fcommon' is not supported: ...`) as a unit's last line counts as a refusal, with the code `driver.option` |
 | `glibc-libm` | `[glibc-libm]` | glibc's double-precision floor, ceil, trunc, round, rint, fabs and copysign, with stand-ins for two of glibc's internal headers and a driver that prints every result's bits |
 | `sqlite3-shell` | `[sqlite]` | the sqlite3 shell (`shell.c` with `sqlite3.c`, `-DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION`), run as `sqlite3 -noinit :memory:` (no startup file) reading `scripts/tracker/packages/sqlite3-shell.sql` |

@@ -1442,6 +1442,28 @@ try:
           and p48["diagnostics"][0]["message"].startswith("'" + sp_ + "' is not supported: ")
           and c49["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error"
           and collect.option_refusal("lean-cc: '-fcommon' is not supported: ", ["-fcommon"]) is False)
+    # A path operand in a refused option is shown as any path is: its
+    # base name, spaces and all, never the host's directories.
+    hp_ = "-fprofile-generate=/home/Jane Doe/project/profiles"
+    _, c56 = run_collect('echo "lean-cc: \'' + hp_ + '\' is not supported: profiling changes the program" >&2\n'
+                         'exit 1\n', "c56.json", extra=wc_with_([hp_]))
+    m56_ = [d["message"] for d in c56["programs"][0]["diagnostics"]]
+    check("collect: a refused option's path operand is redacted in the published message",
+          c56["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and m56_ == ["'-fprofile-generate=profiles' is not supported: profiling changes the program"]
+          and "Jane" not in json.dumps(c56))
+    # The driver's refusal of an option it has no meaning for yet with C
+    # input (-Werror, -pedantic-errors): a refusal, the frontend unblocker.
+    we_ = "lean-cc: '-Werror' is not supported with C input yet (lean-c-frontend cannot make warnings errors)"
+    _, c57 = run_collect("echo \"" + we_ + "\" >&2\nexit 1\n", "c57.json", extra=wc_with_(["-Werror"]))
+    p57 = c57["programs"][0]
+    check("collect: the driver's -Werror refusal (with C input yet) is a driver.option refusal, the frontend unblocker",
+          p57["results"]["lean-cc"]["-O1"]["status"] == "refused" and p57["other_errors"] == []
+          and [d["code"] for d in p57["diagnostics"]] == ["driver.option"]
+          and gen.classify("driver.option", p57["diagnostics"][0]["message"], ru46_) == "frontend"
+          and collect.option_refusal("lean-cc: '-Werror' is not supported with C input: x", ["-Werror"])
+          and collect.option_refusal("lean-cc: '-Werror' is not supported with C input by y", ["-Werror"])
+          and not collect.option_refusal("lean-cc: '-Werror' is not supported with C inputs", ["-Werror"]))
     # The verified backend names the setting, not the spelling: '-g' for
     # -g2, -ggdb or -gdwarf-4. That counts when the unit has a -g option,
     # and not otherwise.
@@ -2474,7 +2496,9 @@ lrev_ = manifest_.get("lean4-compile-bench", {}).get("revision", "")
 lsha_ = re.match(r"git ([0-9a-f]{40}) \(tag ([^,)]+)", lrev_)
 with open(os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8") as f:
     lrec_ = re.search(r"(?ms)^\[lean4-compile-bench\]\n(.*?)(?:\n\n|\Z)", f.read()).group(1)
-lurls_ = re.findall(r"https://raw\.githubusercontent\.com/leanprover/lean4/([0-9a-f]{40})/", lrec_)
+lfetch_ = re.findall(r"(?m)^fetch: \S+ \S+ (\S+)$", lrec_)
+lurls_ = [(re.match(r"https://raw\.githubusercontent\.com/leanprover/lean4/([0-9a-f]{40})/\S+$", u_) or
+           re.match(r"()", "")).group(1) for u_ in lfetch_]
 check("packages: the Lean benchmark sources are pinned at lean-toolchain's tag, every fetch at that commit",
       lsha_ is not None and lsha_.group(2) == ltag_ and lurls_ and all(u_ == lsha_.group(1) for u_ in lurls_))
 # emit.sh runs lean through `elan run TOOLCHAIN lean` and stops, writing
