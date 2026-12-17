@@ -17,7 +17,8 @@ Regressions for floats PR 3b-2h2's relations with the floats slice
   `lowerAt true` (the intake's decision at the flag, `sourceCheckAt`);
 - `lowerAt true` keeps the intake's decision: a unit that `Lower.unit`
   lowers at the flag, with a floating comparison after
-  `#pragma STDC FENV_ACCESS OFF`, is refused (`slice.fenv`);
+  `#pragma STDC FENV_ACCESS OFF`, is refused (`slice.fenv`, the
+  intake's blanket refusal of the pragma with floats, `Slice.fenvPragmas`);
 - `RetsOKAt true` holds (`retsOKAt`);
 - a suspended caller is matched at the flag (`StkRAt`, `FrameRAt`,
   `SuspRAt` at `true`);
@@ -66,7 +67,11 @@ def rejectsAt (src : String) : Option (Array String) :=
 
 /- `lowerAt true` keeps the intake's decision: a unit that `Lower.unit … true`
 lowers, a floating comparison after `#pragma STDC FENV_ACCESS OFF`, is
-refused by the intake at the flag (`slice.fenv`), so by `lowerAt true`. -/
+refused by the intake at the flag (`slice.fenv`), so by `lowerAt true`.
+The refusal is deliberate and blanket: with `floats`, the intake refuses
+every file-scope `FENV_ACCESS` pragma, whatever its state
+(`Slice.fenvPragmas`), since the frontend does not flag the implicit
+truth tests of a floating value in the scope of `FENV_ACCESS ON`. -/
 def fenvSrc : String := "#pragma STDC FENV_ACCESS OFF\nint f(double x) { return x > 1.0; }"
 #guard unitLowersAt fenvSrc = some true
 #guard lowersAt fenvSrc = some (false, false)
