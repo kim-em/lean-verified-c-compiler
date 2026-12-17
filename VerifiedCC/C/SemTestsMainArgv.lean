@@ -38,12 +38,10 @@ and the array `argv` at `0x2000`, `0x3000` and `0x4000`:
   strings or do not fit in the address space), `args2_mem` (the objects of
   `"a"` and `"xy"` and the array, of 2, 3 and 24 bytes), `argStrs_shared` (the strings are the environment's, shared,
   exposed and at their addresses: `Mem.allocArg`);
-* a parameter that does not fit the address space on its own:
-  `params_unfit_ub` (startup is undefined, `CStep.bootParamsUB`);
-* an argument filling the address space below `Mem.addrBound`: `mFill`,
-  beside which `SemTestsDeep.params_place_beyond` still satisfies the
-  placement premise of a four-byte `argc`, above the bound (issue #309;
-  the full boot is #350);
+* `CStep.bootParamsUB`: `params_unfit_ub`;
+* `mFill` (see its blocks), beside which
+  `SemTestsDeep.params_place_beyond` places a four-byte block (issue
+  #309; the full boot is #350);
 * `volatile int argc`: `vol_argc_booted` (booted, the parameter written
   by a volatile write first, `volEntry`);
 * no arguments: `boot_no_args` (from an initial state of the closed
@@ -358,11 +356,10 @@ the closed program (`startup_mem`, `LAV_wf`). -/
 theorem args2_initial : closedInit (LAV) (.start m₀ args2) :=
   ⟨LAV_wf, m₀, args2, startup_mem, by unfold ProgArgs.OK args2; decide, ⟨_, _, args2_mem⟩, rfl⟩
 
-/-! ### Arguments that fill the address space
+/-! ### Arguments that fill the space below the bound
 
-Beside them, the fixture leaves a consistent placement above the bound
-for an `argc`-sized block (`SemTestsDeep.params_place_beyond`, issue
-#309). Binding both parameters, the full boot, is #350. -/
+Used by `SemTestsDeep.params_place_beyond` (issue #309; the full boot is
+#350). -/
 
 /-- `main`'s block at address 1. -/
 def mainBlk1 : Block := { mainBlk with addr := some 1 }
@@ -402,15 +399,11 @@ arguments, `mPZ`. -/
 theorem static_init_ub_at_boot (E : EnvSpec) : CStep SemTestsR2.LPA E (.start mPA []) none (.run .wrong []) :=
   .bootUB (.mk .nil ⟨_, consistent_grid _ mPZ_grid rfl⟩ (keeps_grid _ _ mPZ_grid rfl)) (fun h => SemTestsR2.static_init_ops_ub mPZ rfl h.2)
 
-/-- `int argc` with the alignment 0, which no object has
-(`Block.Fits`): a parameter no placement holds. -/
+/-- The synthetic `Param` used by `params_unfit_ub`: `argc` with
+alignment 0 (see `Block.Fits`). -/
 def pArgc0 : Param := ⟨{ name := "argc", type := intTy, align := 0, loc := default }, intTy, false⟩
 
-/-- **Startup is undefined when a parameter of `main` does not fit the
-address space on its own** (`CStep.bootParamsUB`): `argc` of alignment
-0 has no placement, so it cannot be bound. One four-byte allocation
-aligned to 4 has a placement beside arguments that fill the address
-space (`SemTestsDeep.params_place_beyond`, issue #309). -/
+/-- **`CStep.bootParamsUB`'s witness**: `pArgc0` cannot be bound. -/
 theorem params_unfit_ub (E : EnvSpec) : CStep (LAV #[pArgc0, pArgv]) E (.start m₀ args2) none (.run .wrong []) := by
   have hd : MainDef (LAV #[pArgc0, pArgv]) m₀ 0 (avMain #[pArgc0, pArgv]) (avBody #[pArgc0, pArgv]) :=
     ⟨0, _, blockOf_main _, rfl, rfl, rfl, .inr ⟨_, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩

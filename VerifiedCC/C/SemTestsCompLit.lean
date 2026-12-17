@@ -1703,8 +1703,8 @@ theorem stmt_expr_goto_out (E : EnvSpec) (log : List Event) (e : RExpr) (c : Exp
       (.stmt (.goto "B") (.seq [inner, .goto "L"] (.endBlock [0] (.endBlock [] .stop))) actF stk (m.freeAll [5])) :=
   .gotoLeave rfl rfl ⟨5, by simp [Cont.scopes], by simp [Cont.scopes]⟩
 
-/-- An object too large to be placed (`char[2^47]`, the whole address
-space). -/
+/-- An object too large to be placed (`char[1UL << 47]`; see
+`Block.Fits`). -/
 def bigLv : LocalVar :=
   { name := "big", type := .mk (.array (.mk (.int .char) {} none) (.fixed (2 ^ 47))) {} none, align := 1,
     loc := default }

@@ -1564,11 +1564,9 @@ theorem mFull_start_blocks (b : Nat) (blk : Block) (h : (mFull.threadStart LV).1
       obtain ⟨hs, ha, hn⟩ := this
       exact .inr ⟨hb, hs, ha, hn⟩
 
-/-- **Room beyond the bound** (issue #309): in `mFull` the environment's
-revealed block fills the address space below the bound, but a thread of
-`LV` still starts. Its instances are not revealed, so a placement may put
-them above the bound (`Block.Fits`); only a revealed block must end at
-or below it. -/
+/-- **Room beyond the bound** (issue #309): in `mFull`, whose revealed
+block fills the space below the bound, a thread of `LV` still starts,
+its unrevealed instances above the bound (see `Mem.Consistent`). -/
 theorem threadStart_room_beyond : ThreadStart LV mFull (mFull.threadStart LV).1 (mFull.threadStart LV).2.1
     (mFull.threadStart LV).2.2 := by
   obtain ⟨h1, h2, h3, h4⟩ := mFull_premises
@@ -1617,10 +1615,9 @@ def LBig : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.bas
 def mT0 : Mem := { blocks := fun _ => none, next := 1, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- **An instance that does not fit the address space on its own**
-(`2 ^ 47` bytes, `Block.Fits`): no placement holds it, so a thread of
-`LBig` does not start, although the memory before the start has a
-placement (the empty one). The placement is checked on the memory with
-the instances (`ThreadStart`). -/
+(`2 ^ 47` bytes; see `Block.Fits`): a thread of `LBig` does not start
+(see `ThreadStart`'s placement premise), although the memory before the
+start has a placement. -/
 theorem threadStart_huge_none (m' : Mem) (t : Nat) (τ : TlsMap) : ¬ ThreadStart LBig mT0 m' t τ := by
   rintro ⟨-, -, -, -, ⟨pl, hc⟩⟩
   have hs : LBig.tlsSyms = [(0, ⟨none, "big"⟩)] := by decide

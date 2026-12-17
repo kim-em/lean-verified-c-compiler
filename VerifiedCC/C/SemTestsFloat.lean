@@ -861,12 +861,10 @@ theorem callIn_dbl_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log 
       | cons h _ => cases h
 
 /-- **A callback whose arguments cannot be read has no step to undefined
-behaviour**: `Step.callInUB` needs them read (a callback into a function
-with a `long double` parameter is outside the domain; one whose other
-arguments are not readable is the environment's violation,
-`EnvViolation.callIn`). The environment's operations are permitted
-(`hok`): otherwise they may need an address the units have no room for
-(`Step.envPlaceUB`). -/
+behaviour**: `Step.callInUB` needs them read (a `long double` parameter
+is outside the domain; for the other cases see `callIn_dbl_readable` and
+`EnvViolation`). The operations are permitted (`hok`), so that
+`Step.envPlaceUB` is out of the way. -/
 theorem callIn_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {stk m f args ops}
     (hok : ∃ m₁, m.EnvOps E.imageArea ops m₁)
     (hno : ∀ u d body m₁, CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →

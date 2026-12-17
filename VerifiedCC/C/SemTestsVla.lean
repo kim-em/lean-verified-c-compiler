@@ -73,9 +73,8 @@ for them.
 * `__builtin_alloca`: a new block of `n` bytes aligned to 16, freed only
   when the function returns (`alloca_allocates`, `alloca_survives_break`,
   `alloca_freed_on_return`); a size of 0 gives a non-null pointer to a
-  block of its own of one byte (`alloca_zero_unique`); one that no placement holds is
-  undefined (`alloca_huge_ub`), and at alignment 16, `2 ^ 47 - 16` bytes
-  step normally while `2 ^ 47 - 15` are undefined (`alloca_fits_exactly`,
+  block of its own of one byte (`alloca_zero_unique`); for when it is
+  undefined see `Step.allocaUB` (`alloca_huge_ub`, `alloca_fits_exactly`,
   issue #309), as is an indeterminate one
   (`alloca_indet_ub`); its operand's accesses are settled
   (`alloca_settles`); it survives leaving the scope of a VLA declared
@@ -112,8 +111,8 @@ def vzTy : QualType :=
   .mk (.array (.mk (.array (.mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 0)) {} none)
     (.variable bnd)) {} none) (.variable bnd)) {} none
 def lvY : LocalVar := { name := "y", type := vzTy, align := 4, loc := default }
-/-- `char w[n][2^32]`, `char g[n]` and `int z[n][0]` (rows of no size, a
-GNU extension). -/
+/-- `char w[n][1UL << 32]`, `char g[n]` and `int z[n][0]` (rows of no
+size, a GNU extension). -/
 def wTy : QualType := .mk (.array (.mk (.array charQT (.fixed (2 ^ 32))) {} none) (.variable bnd)) {} none
 def gTy : QualType := .mk (.array charQT (.variable bnd)) {} none
 def zTy : QualType := .mk (.array (.mk (.array intTy (.fixed 0)) {} none) (.variable bnd)) {} none
@@ -326,7 +325,7 @@ theorem vla_size_exact :
     cases hP; cases he
     exact absurd hs (by decide)⟩
 
-/-- `char w[n][2^32]` with `n = 2^32`: the exact size is `2^64`, which
+/-- `char w[n][1UL << 32]` with `n = 1UL << 32`: the exact size is `2 ^ 64`, which
 the `size_t` size expression wraps to 0. The allocation is undefined
 (the frontend's `docs/AST.md`, and its interpreter, which checks the
 exact product), not a block of one byte. -/
@@ -521,9 +520,8 @@ theorem vla_alloc_const_2d :
     vlaKind (.mk (.array (.mk (.array (.mk (.int .int) { const := true } none) (.variable bnd)) {} none)
       (.fixed 2)) {} none) = .object false := rfl
 
-/-- An array that no placement can hold (`2 ^ 47` bytes: the address
-space is `[0, 2 ^ 47)` and no block is at 0; `int a[2 ^ 45]`, its exact
-size) is undefined. -/
+/-- `int a[n]` with the saved bound `1UL << 45` (`2 ^ 47` bytes) is
+undefined (see `Step.vlaAllocUB` and `Block.Fits`). -/
 theorem vla_alloc_unplaceable_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.val (.int (2 ^ 47)) fp) (.vlaAlloc "a" 4) k actV stk (stored (2 ^ 45))) none .wrong := by
   refine .vlaAllocUB (lv := lvA) rfl (sizeKnown_of rfl rfl) ?_
@@ -1901,11 +1899,9 @@ theorem alloca_exact_consistent : Mem.Consistent (m1.alloc (2 ^ 47 - 16) 16 []).
       omega
   · exact absurd hc (by simp [Mem.alloc, Mem.update, show m1.constraints = [] from rfl])
 
-/-- **The bound is exact at alignment 16** (`Block.Fits`, issue #309): an
-`alloca` of `2 ^ 47 - 16` bytes fits, at 16, the least nonzero multiple
-of its alignment, one past its end at the bound (`addrBound`), the
-bound's block and `a` going above it; one of `2 ^ 47 - 15` does not, and
-is undefined (at `Block.Fits`, `SemTestsPlacement.fits_exact`). -/
+/-- **The bound is exact at alignment 16** (see `Block.Fits`, issue #309):
+an `alloca` of `2 ^ 47 - 16` bytes steps, one of `2 ^ 47 - 15` is
+undefined (`SemTestsPlacement.fits_exact`). -/
 theorem alloca_fits_exactly (E : EnvSpec) (fp : Footprint) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem)
     (h : fp.length ≤ 1) :
     Step LV E log (.expr (allocE (2 ^ 47 - 16) fp) .discard k actA stk m1) none

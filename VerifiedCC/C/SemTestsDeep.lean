@@ -8,37 +8,22 @@ import VerifiedCC.C.SemTestsMainArgv
 /-!
 # Tests: running out of address space (issue #309)
 
-An unrevealed block may have a consistent position above `Mem.addrBound`,
-provided it fits the address space on its own (`Block.Fits`); only a
-revealed block must lie below the bound, one past its end at most the
-bound (`Mem.Consistent`,
-docs/C-SEMANTICS.md, *Lazy addresses* and *Restrictions*, 1).
+For where a block may be placed, see `Block.Fits` and `Mem.Consistent`
+(docs/C-SEMANTICS.md, *Lazy addresses* and *Restrictions*, 1).
 
-* `Proof.CStep.alloc_consistent` (from any
-  memory with a consistent placement whose blocks all lie below `next`,
-  of any block that fits alone, provided no recorded comparison reads
-  the new block's identifier); `deep_places`: a synthetic memory of
-  `2 ^ 50` four-byte allocations, `2 ^ 52` bytes, has a placement
-  (`deep_recursion_places`; a placement witness, not an execution of
-  `AllocLocals`, and not example B of docs/design/RESOURCE-FAULT.md,
-  which is issue #350);
-* the first placement premise of `main`'s start, one four-byte
-  allocation, holds beside arguments that fill the space below the bound
-  (`params_place_beyond`; not a full boot, which is issue #350);
-* a revealed block ends at or below the bound: `reveal_below_bound`, and
-  so the value of `(long)&x` is at most the bound (`ptrToInt_below_bound`);
-* what is left undefined (restriction 1 (b), issue #313): a reveal can
-  have no address left below the bound (`reveal_full_none`); the zero
-  initialisation of a volatile object (`init_zero_vol_full_ub`), an `asm`
-  block (`asm_s0_place_ub`, `asm_place_ub`), a return to the environment
-  (`ret_out_share_ub`) and environment responses (`env_read_place_ub`,
-  `env_ret_place_ub`; for the guards see `Step.envPlaceUB` and
-  `EnvRespOK`) are undefined;
-* only when no choice of addresses succeeds: a read for which an
-  `EnvOps` succeeds is not `Step.envPlaceUB`'s undefined behaviour
-  (`env_read_no_place_ub`), and a return that
-  one conversion completes though another does not is not
-  `retOutShareUB` (`ret_choice_not_ub`).
+* any depth: `deep_places`, `deep_recursion_places` (through
+  `Proof.CStep.alloc_consistent`; placement witnesses, not executions of
+  `AllocLocals`: issue #350) and `params_place_beyond` (not a full boot,
+  #350);
+* revealed addresses: `reveal_below_bound`, `ptrToInt_below_bound`;
+* restriction 1 (b), one witness per rule (see each rule for its
+  premises): `reveal_full_none`, `init_zero_vol_full_ub`,
+  `asm_s0_place_ub`, `asm_place_ub`, `ret_out_share_ub`,
+  `env_read_place_ub`, `env_ret_place_ub`;
+* their negatives: `env_read_no_pending`, `env_ret_bad_bool_not_ub`,
+  `env_read_closure_wrong_byte`, `env_read_oob_not_ub`,
+  `env_read_expose_wrong_byte`, `env_read_no_place_ub`,
+  `ret_choice_not_ub`.
 
 The mutants are listed in docs/design/MUTATIONS.md.
 -/
@@ -71,9 +56,8 @@ theorem stack_bounded : ∀ n b, (stack n).next ≤ b → (stack n).blocks b = n
     simp only [stack, Mem.alloc, Mem.update, hne, ↓reduceIte]
     exact stack_bounded n b (Nat.le_of_succ_le h')
 
-/-- **Every depth has a placement**: `stack n` has one for every `n`
-(through `Proof.CStep.alloc_consistent`, whose premises the proof
-establishes). -/
+/-- **`stack n` has a placement for every `n`** (through
+`Proof.CStep.alloc_consistent`). -/
 theorem deep_places : ∀ n, ∃ pl, Mem.Consistent (stack n) pl
   | 0 => by
     refine ⟨fun _ => 0, fun _ _ h => ?_, fun _ _ _ _ _ h => ?_, fun _ h => ?_⟩ <;> simp [stack, Mem.empty] at h
@@ -84,23 +68,18 @@ theorem deep_places : ∀ n, ∃ pl, Mem.Consistent (stack n) pl
       (fun c hc => by rw [stack_constraints n] at hc; cases hc)
     exact ⟨pl', hc'⟩
 
-/-- **`2 ^ 50` four-byte allocations have a placement**: a synthetic
-memory (`stack`) of `2 ^ 50` live four-byte objects, `2 ^ 52` bytes, more
-than the `2 ^ 47` below the bound, has a consistent placement. It is a
-placement witness only: not an execution of `AllocLocals`, and not the
-issue's example B (issue #350). -/
+/-- **`2 ^ 50` four-byte objects (`stack`) have a placement**, more bytes
+than lie below the bound. A placement witness only: not an execution of
+`AllocLocals`, and not example B (issue #350). -/
 theorem deep_recursion_places : (∃ pl, Mem.Consistent (stack (2 ^ 50)) pl) ∧
     Mem.addrBound < 4 * (stack (2 ^ 50)).next := by
   refine ⟨deep_places _, ?_⟩
   rw [stack_next]; decide
 
-/-- **The first placement premise of `main`'s start holds when the
-arguments fill the address space** (issue #309): the argument string and
-`argv` take every address below `Mem.addrBound` beside `main`'s block
-(`SemTestsMainArgv.mFill`), yet one four-byte allocation aligned to 4,
-as `argc`'s block, still has a placement, above the bound. This tests
-that premise of `BindParams` only, for one allocation; it is not a full
-boot (issue #350). -/
+/-- **One four-byte allocation beside `SemTestsMainArgv.mFill` has a
+placement** (see `mFill` for its blocks), above the bound. It tests that
+premise of `BindParams` only, for one allocation; not a full boot (issue
+#350). -/
 theorem params_place_beyond (s : List (BitVec 8)) (hs : s.length = 2 ^ 47 - 19)
     (vr : List (Nat × Nat)) (k : BlockKind) (o : Owner) :
     ∃ pl, Mem.Consistent ((SemTestsMainArgv.mFill s).alloc 4 4 vr k o).1 pl ∧
@@ -131,10 +110,8 @@ theorem params_place_beyond (s : List (BitVec 8)) (hs : s.length = 2 ^ 47 - 19)
 
 /-! ### Revealed addresses keep the bound -/
 
-/-- **A revealed block ends at or below the bound** (base plus size at
-most `addrBound`):
-the known address of a consistent memory (`Block.Fits`) and a fresh one
-(`ValidAddr`) alike. -/
+/-- **A revealed block ends at or below the bound**, known (see
+`Block.Fits`) or fresh (see `ValidAddr`). -/
 theorem reveal_below_bound {m m' : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {a : Nat}
     (hc : Mem.Consistent m pl) (hb : m.blocks b = some blk) (h : m.Reveal b m' a) :
     a + blk.size ≤ Mem.addrBound := by
@@ -146,12 +123,8 @@ theorem reveal_below_bound {m m' : Mem} {pl : BlockId → Nat} {b : BlockId} {bl
     rw [hb] at hb'; cases hb'
     exact hv.2.2.1
 
-/-- **`(long)&x`**: converting a pointer into a block
-to an integer reveals the block's address (`Mem.PtrToInt`, `Expose`),
-which lies below `Mem.addrBound` with the whole block, as before issue
-#309; only unrevealed blocks may be placed above it. So the converted
-value, one past the end included (C17 6.5.6p8), is at most the bound,
-and it is representable (6.3.2.3p6). -/
+/-- **`(long)&x` is at most the bound** (see `Mem.PtrToInt`), one past the
+end included (C17 6.5.6p8), so it is representable (6.3.2.3p6). -/
 theorem ptrToInt_below_bound {m m' : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {off : Nat}
     {v : BitVec 64} (hc : Mem.Consistent m pl) (hb : m.blocks b = some blk) (h : m.PtrToInt (.blk b off) m' v) :
     ∃ a, v = BitVec.ofNat 64 (a + off) ∧ a + blk.size ≤ Mem.addrBound ∧ a + off ≤ Mem.addrBound := by
@@ -180,9 +153,8 @@ def mFullR : Mem :=
     vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
 /-- **A reveal with no address left is not a step** (restriction 1 (b),
-issue #313): the memory has a placement, `oneBlk` above the bound, but
-its address cannot be revealed, as every address below the bound but 0
-is `fullBlk`'s. -/
+issue #313): `mFullR` has a placement, but `oneBlk` cannot be revealed
+(see `Mem.Reveal`). -/
 theorem reveal_full_none : (∃ pl, Mem.Consistent mFullR pl) ∧ ¬ ∃ m' a, mFullR.Reveal 1 m' a := by
   refine ⟨⟨fun b => if b = 0 then 1 else Mem.addrBound, ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_,
     fun c hc => by simp [mFullR] at hc⟩⟩, ?_⟩
@@ -206,10 +178,8 @@ def mFullV : Mem :=
       else if b = 1 then some { oneBlk with size := 4, align := 4, volatile := [(0, 4)] } else none,
     next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
-/-- **The zero initialisation of a volatile object with no address left
-is undefined** (`Step.initZeroVolUB`, restriction 1 (b)): its write
-needs the object's address, and every address below the bound but 0 is
-`fullBlk`'s. -/
+/-- **`Step.initZeroVolUB`'s witness** (restriction 1 (b)): the volatile
+object of `mFullV` has no address left. -/
 theorem init_zero_vol_full_ub (E : EnvSpec) (log : List Event) (rest : List CFrontend.Ast.InitStep) (k : Cont) (a : Act)
     (stk : List Frame) :
     Step (SemTestsMainArgv.LAV) E log (.stmt .null (.initRest 1 SemTestsMainArgv.volIntTy (.zero #[] :: rest) k) a stk mFullV)
@@ -226,10 +196,7 @@ theorem init_zero_vol_full_ub (E : EnvSpec) (log : List Event) (rest : List CFro
     simp [fullBlk, Mem.setBytes, Mem.addrBound] at h1 this
     omega
 
-/-! ### The other fallbacks of a failed placement (issue #309)
-
-Each new rule fires beside revealed blocks that fill the space below the
-bound. -/
+/-! ### The other fallbacks of a failed placement (issue #309) -/
 
 /-- No more addresses can be revealed in `mFullR`: every reveal is of
 `fullBlk`, which has its address. -/
@@ -255,16 +222,14 @@ theorem full_not_placed : ¬ ∃ m₀, Mem.RevealMore mFullR m₀ ∧ m₀.AllPl
   have := hp 1 oneBlk rfl rfl
   simp [oneBlk] at this
 
-/-- **An `asm` statement without operands with no complete placement is
-undefined** (`Step.asmS0PlaceUB`, restriction 1 (b), issue #309). -/
+/-- **`Step.asmS0PlaceUB`'s witness**, in `mFullR` (restriction 1 (b)). -/
 theorem asm_s0_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : CFrontend.Ast.AsmInfo)
     (k : Cont) (a : Act) (stk : List Frame) :
     Step L E log (.stmt (.asm info #[] #[]) k a stk mFullR) none .wrong :=
   .asmS0PlaceUB rfl full_not_placed
 
-/-- **An `asm` continuation with no complete placement is undefined**
-(`Step.asmPlaceUB`, restriction 1 (b), issue #309): a synthetic
-continuation with one finished slot, whatever `outs` and `ins` are. -/
+/-- **`Step.asmPlaceUB`'s witness**, in `mFullR` (restriction 1 (b)): a
+synthetic continuation with one finished slot. -/
 theorem asm_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : CFrontend.Ast.AsmInfo)
     (outs ins : Array CFrontend.Ast.Expr) (k : Cont) (a : Act)
     (stk : List Frame) :
@@ -320,10 +285,9 @@ theorem mSh_no_closure (roots : List Val) : ¬ ∃ m₃, mSh.ExposeClosure roots
         · exact mSh_no_reveal ⟨_, _, hr⟩
         · simp [mSh] at hb
 
-/-- **Returning to the environment when what it can reach cannot be
-shared is undefined** (`Step.retOutShareUB`, restriction 1 (b), issue
-#309): a synthetic return of the `int` 0 to the environment, which
-converts, but the object `ptrSh` points to has no address left. -/
+/-- **`Step.retOutShareUB`'s witness** (restriction 1 (b)): a synthetic
+return of the `int` 0 from `mSh`, whose sharing closure has no address
+left. -/
 theorem ret_out_share_ub (E : EnvSpec) (log : List Event) :
     Step SemTests.L2 E log (.ret (.int 0) .stop SemTests.actA [] mSh) none .wrong :=
   .retOutShareUB (fun _ _ _ _ _ h => by cases h) rfl ⟨_, _, .val (.int rfl)⟩ fun ⟨m₁, r, m₃, hto, hcl⟩ => by
@@ -332,11 +296,9 @@ theorem ret_out_share_ub (E : EnvSpec) (log : List Event) :
       cases h with
       | int _ => exact mSh_no_closure _ ⟨m₃, by simpa [Cont.scopes, Mem.freeAll] using hcl⟩
 
-/-- A shared eight-byte block at `2 ^ 47 - 8` whose first byte is one
-fragment of a pointer to block 2 and whose other bytes are integers. A
-lone fragment is not a pointer, so the call's sharing closure does not
-reach block 2 through it (`Mem.WordReach`). The byte is shared, but no
-read of it succeeds: exposing the fragment needs block 2's address. -/
+/-- `ptrSh` with only its first byte a fragment of the pointer to block 2:
+a lone fragment, which the sharing closure does not follow (see
+`Mem.WordReach`). -/
 def fragSh : Block := { ptrSh with contents := fun i => if i = 0 then .frag (.blk 2 0) 0 else .int 0 }
 
 /-- `mSh` with `fragSh` in place of `ptrSh`. -/
@@ -394,12 +356,9 @@ theorem mFr_may_read (v : BitVec 8) : Mem.ByteMayRead mFr (.frag (.blk 2 0) 0) v
 /-- A pending call of `g`, returning `int`. -/
 def gFrame (c : ExprCont) (k : Cont) (a : Act) : Frame := .pending "g" [] [] SemTests.intTy (.hole []) c k a
 
-/-- **An environment read that needs an address the units have no room
-for is undefined** (`Step.envPlaceUB`, restriction 1 (b), issue #309).
-This is a step witness from a synthetic waiting state. During a call to
-`g`, the environment reads the shared byte at `2 ^ 47 - 8`, the lone
-fragment of a pointer to an object with no address left, and its
-contract allows that. -/
+/-- **`Step.envPlaceUB`'s witness through `readExpose`** (restriction
+1 (b)): a step from a synthetic waiting state, a read of `fragSh`'s
+fragment during a call of `g`. -/
 theorem env_read_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (v : BitVec 8) :
     Step SemTests.L2 {} log (.wait [gFrame c k a] mFr) (some (.envStep [.read (Mem.addrBound - 8) v])) .wrong := by
   refine .envPlaceUB rfl trivial ⟨_, _, _, _, _, _, _, _, _, rfl⟩ (.readExpose mFr_shared_at
@@ -434,10 +393,8 @@ theorem mFr_no_envOps (v : BitVec 8) :
     · simp [mFr] at hb; subst hb; simp [oneBlk] at hsh
     · simp [mFr] at hb
 
-/-- **A step of a call needs a pending call, also to be undefined**
-(`EnvRespOK`, issue #309): with no call pending, the read of `mFr`'s
-fragment that `env_read_place_ub` makes undefined during a call of `g`
-is no undefined step (mutant `rf-envresp-pending`). -/
+/-- **Negative for `EnvRespOK`'s pending call**: `env_read_place_ub`'s
+read with no call pending (mutant `rf-envresp-pending`). -/
 theorem env_read_no_pending (log : List Event) (v : BitVec 8) :
     ¬ Step SemTests.L2 {} log (.wait [] mFr) (some (.envStep [.read (Mem.addrBound - 8) v])) .wrong := by
   intro h
@@ -458,10 +415,8 @@ def boolQ : CFrontend.Ast.QualType := .mk (.int .bool) {} none
 /-- A pending call of `g`, returning `_Bool`. -/
 def gBoolFrame (c : ExprCont) (k : Cont) (a : Act) : Frame := .pending "g" [] [] boolQ (.hole []) c k a
 
-/-- **A response that passes no value of its type is not undefined**
-(`EnvRespOK` reads the payload, `OfAbiRet`, issue #309): a return of 2
-for a `_Bool`, whose operations make the same failing read, is the
-environment's violation or impossible, never undefined (mutant
+/-- **Negative for `EnvRespOK`'s payload** (see `OfAbiRet`): a return of
+2 for a `_Bool` with `env_read_place_ub`'s read (mutant
 `rf-envresp-decode`). -/
 theorem env_ret_bad_bool_not_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (v : BitVec 8) :
     ¬ Step SemTests.L2 {} log (.wait [gBoolFrame c k a] mFr)
@@ -475,10 +430,8 @@ theorem env_ret_bad_bool_not_ub (log : List Event) (c : ExprCont) (k : Cont) (a 
     | val h => exact ofAbi_not_bool2 h rfl rfl
   | extRetNoreturnUB _ hops => exact mFr_no_envOps v ⟨_, hops⟩
 
-/-- **A return whose operations make the failing read is undefined**
-(`Step.envPlaceUB` through `EnvRespOK`'s return case, issue #309): the
-pending call of `g` returns the `_Bool` 1, which decodes, with the read
-of `env_read_place_ub`. -/
+/-- **`Step.envPlaceUB`'s witness for a return**: `g` returns the
+`_Bool` 1 with `env_read_place_ub`'s read. -/
 theorem env_ret_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (v : BitVec 8) :
     Step SemTests.L2 {} log (.wait [gBoolFrame c k a] mFr)
       (some (.extRet (some (.mk 8 1)) [.read (Mem.addrBound - 8) v])) .wrong :=
@@ -491,13 +444,8 @@ theorem env_ret_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) 
 
 /-! ### A read whose closure has no address left (`EnvPlaceFail.readClosure`)
 
-Revealed shared blocks fill `[1, 8)` and `[16, 2 ^ 47)`; the high one's
-first byte is a lone fragment of a pointer to `x` (block 2, eight bytes
-aligned to 8), which holds a pointer to `y` (block 3, the same), stored
-whole. Neither is revealed, and both need the hole `[8, 16)`, so the
-memory has no bounded placement. Reading the fragment reveals `x` at 8,
-its only address, and exposes it; the closure must then share `x`, and
-so `y`, which has no address left. -/
+In `mRc` (see its blocks), reading the fragment at 16 reveals `x` at 8,
+and the closure must then share `y`, which has no address left. -/
 
 def rcL : Block :=
   { size := 7, align := 1, contents := fun _ => .undef, alive := true, addr := some 1, exposed := true,
@@ -666,11 +614,8 @@ theorem rc_byte {m : Mem} (h : RcBad m) : m.intByte (.frag (.blk 2 0) 0) = some 
   simp [Mem.intByte, Mem.ptrAddr, Mem.norm, h2, rcX]
   decide
 
-/-- **An environment read whose closure has no address left is
-undefined** (`EnvPlaceFail.readClosure`, `Step.envPlaceUB`, restriction
-1 (b), issue #309): during a call to `g`, the environment reads the byte
-at 16, the lone fragment of `&x`, as 8, the byte exposing `x` gives; the
-closure must then share `y`, which has no address left. -/
+/-- **`Step.envPlaceUB`'s witness through `readClosure`**: a read of 8,
+the byte exposing `x` gives, at 16 in `mRc`. -/
 theorem env_read_closure_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) :
     Step SemTests.L2 {} log (.wait [gFrame c k a] mRc) (some (.envStep [.read 16 8])) .wrong := by
   refine .envPlaceUB rfl trivial ⟨_, _, _, _, _, _, _, _, _, rfl⟩
@@ -683,10 +628,9 @@ theorem env_read_closure_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Ac
     obtain ⟨rfl, rfl, rfl⟩ := rc_sharedAt hsa
     exact rcBad_no_closure (rc_expose he) hcl
 
-/-- **A read that disagrees with the byte exposure gives is not
-undefined** (`EnvPlaceFail.readClosure` asks `ReadOK`'s byte value,
-issue #309): the same read reporting any byte but 8 is not undefined
-(mutant `rf-envplace-closure-byte`). -/
+/-- **In `mRc`, a read at 16 reporting any byte but 8 is not undefined**
+(see `EnvPlaceFail.readClosure`'s byte premise; mutant
+`rf-envplace-closure-byte`). -/
 theorem env_read_closure_wrong_byte (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (v : BitVec 8)
     (hv : v ≠ 8) :
     ¬ Step SemTests.L2 {} log (.wait [gFrame c k a] mRc) (some (.envStep [.read 16 v])) .wrong := by
@@ -734,10 +678,9 @@ theorem oob_sharedAt {b : BlockId} {blk : Block} {base : Nat}
   · simp [mOob] at hb; subst hb; simp [oneBlk] at hsh
   · simp [mOob] at hb
 
-/-- **An environment read of a fragment beyond its block is not
-undefined** (`EnvPlaceFail.readExpose` asks `FragsInBlock`, issue
-#309): the exposure fails at the offset check, which is no exhaustion,
-so the response is not `envPlaceUB` (mutant `rf-envplace-inblock`). -/
+/-- **Negative for `readExpose`'s `FragsInBlock` premise**: a read of
+`fragOob`'s fragment, beyond its block, is not `envPlaceUB` (mutant
+`rf-envplace-inblock`). -/
 theorem env_read_oob_not_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (v : BitVec 8) :
     ¬ Step SemTests.L2 {} log (.wait [gFrame c k a] mOob) (some (.envStep [.read (Mem.addrBound - 8) v])) .wrong := by
   intro h
@@ -794,11 +737,9 @@ theorem mFr8_no_expose : ¬ ∃ m₁, mFr8.ExposeFrags [.frag (.blk 2 0) 0] m₁
   | fragDead hnl => exact hnl ⟨alBlk, rfl, rfl⟩
   | other h => exact h _ _ rfl
 
-/-- **A read of a byte no placement gives is not undefined**
-(`EnvPlaceFail.readExpose` asks `ByteMayRead`, issue #309): block 2 of
-`mFr8` is aligned to 8, so the first byte of its address is a multiple
-of 8 in every consistent placement, and a read reporting 1 there is
-impossible, not `envPlaceUB` (mutant `rf-envplace-expose-byte`). -/
+/-- **Negative for `readExpose`'s `ByteMayRead` premise**: in `mFr8`,
+block 2 is aligned to 8, so a read reporting 1 for its first byte is not
+`envPlaceUB` (mutant `rf-envplace-expose-byte`). -/
 theorem env_read_expose_wrong_byte (log : List Event) (c : ExprCont) (k : Cont) (a : Act) :
     ¬ Step SemTests.L2 {} log (.wait [gFrame c k a] mFr8) (some (.envStep [.read (Mem.addrBound - 8) 1])) .wrong := by
   intro h
@@ -829,9 +770,8 @@ def mInt : Mem :=
   { blocks := fun b => if b = 0 then some intSh else none, next := 1, clock := 1, vaSlots := fun _ _ => none,
     vaLive := fun _ _ => false }
 
-/-- **A read for which an `EnvOps` succeeds steps to no `.wrong`**
-(`Step.envPlaceUB` asks that no `EnvOps` succeed, issue #309): the proof
-gives the `EnvOps` witness for `mInt` (see `Mem.ReadOK`). -/
+/-- **Negative for `Step.envPlaceUB`'s `¬ ∃ EnvOps` premise**: this
+`envStep` read of `mInt`, which has an `EnvOps`, steps to no `.wrong`. -/
 theorem env_read_no_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) :
     ¬ Step SemTests.L2 {} log (.wait [gFrame c k a] mInt) (some (.envStep [.read 1 7])) .wrong := by
   intro h
@@ -846,14 +786,8 @@ theorem env_read_no_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : A
 
 /-! ### A return that one conversion completes (`Step.retOutShareUB`)
 
-Revealed shared blocks fill `[1, 8)` and `[24, 2 ^ 47)`. `x` (block 2,
-eight bytes aligned to 1) holds a pointer to `y` (block 3, eight bytes
-aligned to 8), stored whole; neither is revealed. Block 4, sixteen bytes
-aligned to 16, is dead but was alive with them (born 0, died 1), so a
-placement keeps it apart from them, and it has no room below the bound:
-the memory has no bounded placement, and `x` may be revealed at any
-base from 8 to 16, inside the hole `[8, 24)`. Returning `&x` reveals `x`, then shares `y`. If `x`
-went to 8, `y` goes to 16; if it went to 12, `y` has no room. -/
+In `mCh` (see its blocks), returning `&x` reveals `x`, then shares `y`:
+with `x` at 8, `y` goes to 16; with `x` at 12, `y` has no room. -/
 
 def chL : Block :=
   { size := 7, align := 1, contents := fun _ => .undef, alive := true, addr := some 1, exposed := true,
@@ -987,12 +921,9 @@ theorem ch_toAbi (a : Nat) (hv : mCh.ValidAddr 2 chX a) :
       actP.fn.type.ret.ty.nonAtomic vCh (chExposed a) (some (.mk 64 (BitVec.ofNat 64 (a + 0)))) :=
   .val (.ptr ⟨chX, rfl, rfl⟩ (.blk rfl (by decide) (.mk (blk := { chX with addr := some a }) (.fresh rfl rfl rfl hv) (by simp [Mem.update]))))
 
-/-- **A return is `retOutShareUB` only if no conversion is followed by a
-closure** (`Step.retOutShareUB` is existential, restriction 1 (b), issue
-#309): returning `&x` from `mCh` to the environment may reveal `x` at
-12, after which `y` cannot be shared, or at 8, after which it can. The
-return, from a function that is not `_Noreturn`, is not undefined, and
-returning at 8 is a step (mutant `rf-retoutshare-demonic`). -/
+/-- **Negative for `Step.retOutShareUB`'s existential form**: returning
+`&x` from `mCh`, which one conversion completes, is not undefined and is
+a step (mutant `rf-retoutshare-demonic`). -/
 theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
     (∃ m₁ r, ToAbiRet SemTests.L2 (SemTests.L2.comps actP.unit) (SemTests.L2.enums actP.unit) mCh
         actP.fn.type.ret.ty.nonAtomic vCh m₁ r ∧ ¬ ∃ m₃, (m₁.freeAll Cont.stop.scopes).ExposeClosure [vCh] m₃) ∧

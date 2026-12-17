@@ -444,10 +444,8 @@ theorem lit_bf_zero_place_ub : RedUB (XV bfsTy) (.op (litN stB) bfsTy [.val .voi
   .litZeroBFUB rfl rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ SemTestsBitfields.memFr_frags
     SemTestsBitfields.memFr_no_bfwrite (slots_open slots_nil)
 
-/-- **A literal's ordinary zero step of a bit-field is not undefined**: in
-`memB [7]` the field's write exists (`lit_bf_zero_runs`), so
-`RedUB.litZeroBFUB` does not apply, and no other rule makes it
-undefined. -/
+/-- **A literal's ordinary zero step of a bit-field is not undefined**:
+in `memB [7]`, whose write exists (`lit_bf_zero_runs`). -/
 theorem lit_bf_zero_not_ub : ¬ RedUB (XV bfsTy) (.op (litN stB) bfsTy [.val .void [], o, o]) (memB [7]) := by
   intro h
   cases h with

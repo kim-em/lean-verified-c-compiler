@@ -11,24 +11,14 @@ import VerifiedCC.C.SemTestsCompoundCall
 `unsigned f(unsigned n) { return f(n + 1u); }` (docs/design/RESOURCE-FAULT.md,
 example A). In C17's abstract machine it runs for ever; before issue #309
 the source semantics made it undefined once its live parameters filled
-`2 ^ 47` bytes, about `2 ^ 45` frames. An unrevealed block may now be
-placed above `Mem.addrBound` (`Mem.Consistent`, `Block.Fits`), so every
-call's parameter has a placement (`Proof.CStep.alloc_consistent`), and
-the source has an infinite silent execution from the start of any
-activation of `f` whose memory satisfies `Inv`: every block below
-`next`, live blocks not dead, some consistent placement
-(`Proof.CStep.MInv`), no recorded comparison, `f`'s block at 0, and the
-parameter's block a live four-byte object, aligned to 4, holding an
-integer (`recursion_diverges`). `recursion_diverges_from_call` is that
-for one synthetic activation (`mCall`), an existential witness of the
-divergence; it is not an accepted environment call (`Step.callIn`
-needs `f`'s block revealed and shared, `CallInTarget`, and `mCall`'s is
-not revealed).
+`2 ^ 47` bytes. `recursion_diverges`: from any activation's start whose
+memory satisfies `Inv` (see its fields), the source runs for ever
+silently. `recursion_diverges_from_call` is that for one synthetic
+activation (`mCall`), not an accepted environment call (see
+`Step.callIn`'s `CallInTarget`: `mCall`'s `f` is not revealed).
 
-The cycle (`cycle`): `return f(n + 1u);` evaluates the function
-designator, reads `n`, adds 1 (unsigned, so it wraps and is never
-undefined, C17 6.2.5p9), and enters `f` (`CallStep.internal`), binding
-its parameter in a new block (`BindParams`); nothing is revealed.
+One call is `cycle` (unsigned arithmetic, C17 6.2.5p9; nothing is
+revealed).
 -/
 
 namespace VerifiedCC.C.SemTestsRecursion
@@ -92,9 +82,7 @@ def waiting (b : BlockId) (fp : Footprint) : Frame := .internal (.hole fp) .ret 
 
 /-! ### The invariant -/
 
-/-- What every activation's start keeps: a memory with a placement, no
-recorded comparison, `f`'s block, and `n`'s block a live four-byte
-object holding an integer. -/
+/-- What every activation's start keeps (see the fields). -/
 structure Inv (m : Mem) (b : BlockId) : Prop where
   minv : Proof.CStep.MInv m
   cons : m.constraints = []
@@ -219,11 +207,8 @@ theorem cycle (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : Li
 
 /-! ### For ever -/
 
-/-- **Unbounded recursion runs for ever** (issue #309): from the start of
-any activation of `f` in a memory with the invariant, at any depth, the
-source has an infinite execution with no event, so no undefined step:
-the behaviour `.diverge []`. Before #309 every execution was undefined
-once the live parameters filled the address space. -/
+/-- **Unbounded recursion runs for ever** (issue #309): from any
+activation's start with `Inv`, the behaviour `.diverge []`. -/
 theorem recursion_diverges (E : EnvSpec) (log : List Event) {m : Mem} {b : BlockId} {stk : List Frame}
     (hI : Inv m b) : Behaves (openLTS LF E) (atBody b stk m, log) (.diverge []) :=
   Behaves.diverge_of_cycle (Star.refl _) (fun c => ∃ b stk m, Inv m b ∧ c = (atBody b stk m, log))
@@ -256,12 +241,9 @@ theorem mCall_inv : Inv mCall 1 := by
   · rcases b with _ | _ | b <;> rcases b' with _ | _ | b' <;> simp [mCall] at hb hb' hne <;> subst hb hb' <;>
       simp [fBlk, nBlk]
 
-/-- **A divergence witness**: from a synthetic activation of `f` with
-`n = 0`, in `mCall`, which satisfies `Inv`, the source runs for ever,
-with no event and no undefined step (`recursion_diverges`). It is not
-reached by an accepted environment call: `f`'s block in `mCall` has no
-address, and `Step.callIn` needs a revealed, shared function block
-(`CallInTarget`). -/
+/-- **A divergence witness** from the synthetic activation `mCall`
+(through `recursion_diverges`); not an accepted environment call (see
+the module docstring). -/
 theorem recursion_diverges_from_call (E : EnvSpec) (log : List Event) (stk : List Frame) :
     Behaves (openLTS LF E) (atBody 1 stk mCall, log) (.diverge []) :=
   recursion_diverges E log mCall_inv

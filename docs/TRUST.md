@@ -1122,38 +1122,22 @@ its boundary assumes of the other code in the process:
   `Mem.addrBound` too.
 - **Objects that cannot all be placed below the bound** (issue #309,
   docs/design/RESOURCE-FAULT.md; `VerifiedCCSpec/C/Mem.lean`,
-  `Env.lean`, `Args.lean`, `Step.lean`): `Mem.Consistent` no longer
-  bounds unrevealed blocks by the address space, only by fitting it on
-  their own (`Block.Fits`); only a revealed block must end at or below
-  `Mem.addrBound`. So the placement premise of an
-  allocation of a fresh unrevealed block that fits alone holds in a
-  memory with a consistent placement, no block at or beyond `next`, and
-  no recorded comparison that depends on the new block's position
-  (`Proof.CStep.alloc_consistent`) (a
-  recursion of any depth; `main`'s parameters of the ordinary layouts, or
-any satisfying `Block.Fits`, beside any arguments),
-  where it used to fail once the live blocks filled the space. While any
-  bounded placement exists, only bounded placements count
-  (`Mem.Placement`, read by `ValidAddr`, `PlaceWith` and `Aligned`), so in
-  a memory with one these three observations mean what they did: a
-  conservative extension. An environment allocation
-  keeps that property, judged in the memory before it (`Mem.KeepsBound`
-  in `EnvOps.alloc` and `allocBad`): it never takes the only bounded room
-  an unrevealed local needs. The placement of the program's arguments
-  keeps it too (`KeepsBound` in `ArgsMem`): `argv` never takes a private
-  static's only bounded slot. The trust is that this is the model's
-  fault policy, not a C17 rule: C17 sets no limit on the number of
-  objects (5.2.4.1 gives minimum capabilities, and 6.5.2.2p11 requires
-  recursive calls), and specifies no exhaustion transition; the target's
-  exhaustion is its witnessed stack-guard fault after a source prefix.
-  The new R1b rules (docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue
-  #313) are `Step.retOutShareUB`, `Step.asmPlaceUB`,
-  `Step.asmS0PlaceUB`, `Step.initZeroVolUB`, `Step.initZeroBFUB`,
-  `RedUB.litZeroBFUB` and `Step.envPlaceUB` (an environment response
-  with a read whose exposure fails, or whose sharing closure fails after
-  it, `Mem.EnvPlaceFail`; for the exposure and bit-field rules' premises
-  see `Mem.FragsInBlock` and `Mem.ByteMayRead`) for the steps that had no fallback; each
-  fires only when no choice succeeds. The older per-placement rules stay
+  `Env.lean`, `Args.lean`, `Step.lean`): for where blocks may lie, see
+  `Block.Fits`, `Mem.Consistent` and `Mem.Placement` (read by
+  `ValidAddr`, `PlaceWith` and `Aligned`); for when a fresh allocation's
+  placement premise holds, see `Proof.CStep.alloc_consistent`. An
+  environment allocation (`EnvOps.alloc`, `allocBad`) and the placement
+  of the program's arguments (`ArgsMem.mk`) ask `Mem.KeepsBound`. The
+  trust is that this is the model's fault policy, not a C17 rule: C17
+  sets no limit on the number of objects (5.2.4.1 gives minimum
+  capabilities, and 6.5.2.2p11 requires recursive calls), and specifies
+  no exhaustion transition; the target's exhaustion is its witnessed
+  stack-guard fault after a source prefix. The new R1b rules
+  (docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #313) are
+  `Step.retOutShareUB`, `Step.asmPlaceUB`, `Step.asmS0PlaceUB`,
+  `Step.initZeroVolUB`, `Step.initZeroBFUB`, `RedUB.litZeroBFUB` and
+  `Step.envPlaceUB` (see each, and `Mem.EnvPlaceFail`); each fires only
+  when no choice succeeds. The older per-placement rules stay
   per-placement (#375). The main theorems' statements need no change:
   the target's addresses are a bounded consistent placement
   (`Bridge.MemInv.placement`, `MemInv.keepsBound`), and the statement

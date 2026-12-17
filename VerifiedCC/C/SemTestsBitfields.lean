@@ -1283,9 +1283,8 @@ theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Optio
 
 /-! ### A zero step with no address left (`Step.initZeroBFUB`, issue #309)
 
-`a`'s byte, which its zero step keeps bits of, holds a lone fragment of a
-pointer to a one-byte object (block 2), not revealed, and a revealed
-block fills `[1, 2 ^ 47)`, so block 2 has no address left. -/
+In `memFr`, `a`'s byte holds a fragment of a pointer to block 2, which
+has no address left. -/
 
 /-- A `struct S1` object whose byte 0 is a fragment of a pointer to block 2. -/
 def blkFr : Block := { blkB [] with contents := fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0 }
@@ -1304,8 +1303,7 @@ def memFr : Mem :=
   { blocks := fun b => if b = 0 then some blkFr else if b = 1 then some fillBlk else if b = 2 then some tgtBlk
       else none, next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
-/-- The zero of `a` cannot be written: its kept byte's fragment is of a
-block with no address left. -/
+/-- The zero of `a` cannot be written (see `Mem.BFWrite`). -/
 theorem memFr_no_bfwrite : ¬ ∃ m', memFr.BFWrite bfA 0 0 0 m' := by
   rintro ⟨m', h⟩
   cases h with
@@ -1331,8 +1329,7 @@ theorem memFr_no_bfwrite : ¬ ∃ m', memFr.BFWrite bfA 0 0 0 m' := by
     | fragDead hnl => exact hnl ⟨tgtBlk, rfl, rfl⟩
     | other h => exact h _ _ rfl
 
-/-- The kept byte's fragment is within its block (`FragsInBlock`): the
-write fails only at the reveal. -/
+/-- `FragsInBlock` of the kept byte. -/
 theorem memFr_frags : ∀ blk, memFr.blocks 0 = some blk →
     memFr.FragsInBlock (bfKept bfA 0 (Mem.bfBytes blk bfA 0)) := by
   intro blk hb p i hm _
@@ -1351,8 +1348,7 @@ theorem bf_zero_place_ub (E : EnvSpec) (log : List Event) (k : Cont) :
   .initZeroBFUB rfl ⟨blkFr, rfl, rfl, rfl, by decide⟩ memFr_frags memFr_no_bfwrite
 
 /-- **An ordinary zero step of a bit-field is not undefined**: in
-`memB [7]` the field's write exists, so `Step.initZeroBFUB` does not
-apply, and no other rule makes the step undefined. -/
+`memB [7]`, whose write exists. -/
 theorem bf_zero_not_ub (E : EnvSpec) (log : List Event) (k : Cont) :
     ¬ Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] (memB [7])) none .wrong := by
   have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
@@ -1381,9 +1377,8 @@ theorem memOob_frags : ¬ memOob.FragsInBlock (bfKept bfA 0 (Mem.bfBytes blkOob 
   obtain ⟨blk, hb, hle⟩ := h (.blk 2 2) 0 (by rw [hk]; exact List.mem_singleton_self _) ⟨tgtBlk, rfl, rfl⟩
   simp [memOob] at hb; subst hb; simp [tgtBlk] at hle
 
-/-- **A zero step of a bit-field whose kept fragment is beyond its block
-is not undefined** (`Step.initZeroBFUB` asks `FragsInBlock`, issue #309):
-the write fails at the offset check, which is no exhaustion (mutant
+/-- **Negative for `Step.initZeroBFUB`'s `FragsInBlock` premise**: in
+`memOob`, the kept fragment is beyond its block (mutant
 `rf-initzerobf-inblock`). -/
 theorem bf_zero_oob_not_ub (E : EnvSpec) (log : List Event) (k : Cont) :
     ¬ Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] memOob) none .wrong := by

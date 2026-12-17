@@ -5526,29 +5526,16 @@ was run once and killed by its named test.
 
 ## Objects that cannot be placed below the bound (issue #309)
 
-An unrevealed block may be placed above `Mem.addrBound`, but while the
-blocks of a memory fit below it together only the bounded placements
-count (`Mem.Placement`), at each of the three definitions that read a
-placement: `ValidAddr` (a reveal's address, and an environment
-allocation's), `PlaceWith` (a comparison) and `Aligned`. What each
-mutation changes is in its row; the tests, in
-VerifiedCC/C/SemTestsPlacement.lean, import the trusted `Env` and `Args`
-modules (and through them the memory model) and no compiler proof
-module, so that no proof rejects the mutant first. The zero initialisation of a
-volatile object with no address left is undefined
-(`Step.initZeroVolUB`; SemTestsDeep.lean). An environment allocation and
-the program's arguments keep a bounded placement if there was one
-(`Mem.KeepsBound`, in `EnvOps.alloc` and `ArgsMem`); `asmPlaceUB`,
-`asmS0PlaceUB`, `retOutShareUB` and `envPlaceUB` are undefined only when
-no choice of addresses succeeds, and
-`Step.retOutShareUB` is existential over the conversions
-(SemTestsDeep.lean); for the fit check see `Block.Fits` and
-`fits_exact` (SemTestsPlacement.lean, since the proofs in VerifiedCC/Proof reject the
-mutant before SemTestsVla.lean's `alloca_fits_exactly`). Requiring one
-past the end strictly below the bound is rejected by `Block.fits_of_le`
-in the memory model itself, so it has no row.
+For the definitions, see `Mem.Placement` (read by `ValidAddr`,
+`PlaceWith` and `Aligned`), `Mem.KeepsBound`, `Block.Fits` and each
+rule named in the rows; what each mutation changes is in its row, and
+the tests are named there. `fits_exact` is in SemTestsPlacement.lean
+because the proofs in VerifiedCC/Proof reject the mutant before
+SemTestsVla.lean's `alloca_fits_exactly`. Requiring one past the end
+strictly below the bound is rejected by `Block.fits_of_le` in the
+memory model itself, so it has no row.
 
-| Mutation | File | Change | Killed by | Also rejected by |
+| Mutation | File | Change | Designated test | Also rejected by |
 |---|---|---|---|---|
 | `rf-validaddr-placement` | C/Mem | ValidAddr: any consistent placement gives a reveal its address, an unbounded one too | C/SemTestsPlacement `two_holes_reveal` | not measured |
 | `rf-validaddr-placement-env` | C/Mem | ValidAddr: any consistent placement gives an environment allocation its address, an unbounded one too | C/SemTestsPlacement `env_alloc_hole_invalid` | not measured |
