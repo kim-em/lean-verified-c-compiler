@@ -1570,7 +1570,7 @@ def arrTy (n : ArrayLen) : CType := .array intTy n
 /-- A variable length (`int[n]`) or an unspecified one (`int[*]`, of a
 prototype's parameter) is compatible with any length (C17 6.7.6.2p6),
 with or without the composite types' relation. -/
-theorem vla_len_compat (R E : Nat → Nat → Bool) :
+theorem vla_len_compat (R : Nat → Nat → Bool) (E : EnumCmp) :
     tyCompat (arrTy (.variable bnd)) (arrTy (.fixed 3)) = true ∧
       tyCompat (arrTy .unspecified) (arrTy (.variable bnd)) = true ∧
       tyCompat (arrTy (.fixed 3)) (arrTy .unspecified) = true ∧
@@ -1600,7 +1600,7 @@ theorem vla_param_args_ok (b : BlockId) :
   .cons (.inl rfl) (.cons (.inl rfl) .nil)
 
 /-- Two constant lengths that differ are still incompatible. -/
-theorem fixed_len_incompat (R E : Nat → Nat → Bool) :
+theorem fixed_len_incompat (R : Nat → Nat → Bool) (E : EnumCmp) :
     tyCompat (arrTy (.fixed 2)) (arrTy (.fixed 3)) = false ∧
       tyCompatIn R E (arrTy (.fixed 2)) (arrTy (.fixed 3)) = false := by
   refine ⟨rfl, rfl⟩

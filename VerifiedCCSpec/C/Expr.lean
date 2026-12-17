@@ -855,8 +855,7 @@ atomic types and function return types (C17 7.16.1.1p2, 6.7.6.2p6:
 `&row` for `int row[3]` is undefined). The call records `t` with the
 caller's evaluated lengths (`snapLens`), so `&a` for `int a[m]` with `m
 == 3` is recorded as `int (*)[3]`. A `[*]` length, and a variable length
-whose bound the caller did not know, agree with any. `Red.vaArgReg` and
-`Red.vaArgOvf` do not ask it of a read that `VaInexact` covers. -/
+whose bound the caller did not know, agree with any. -/
 def VaShape (a : Act) (m : Mem) : CType → CType → Prop
   | .array (.mk T _ _) l, .array (.mk t _ _) l' =>
       (∀ x y, lenVal a m l = some x → (match l' with | .fixed n => some n | _ => none) = some y → x = y) ∧
@@ -1742,9 +1741,7 @@ format has no rule). -/
   it, as any read of the structure does. Its type must
   agree with `T` (`VaArgOK`, 7.16.1.1p2), and so must the lengths of
   `T` known from its saved bounds with the constant lengths of the
-  recorded type (`VaShape`), unless one of the two types is one of
-  `VaArgOK`'s exceptions (`VaInexact`), which agree whatever the
-  pointed-to types, lengths included; otherwise undefined. The
+  recorded type (`VaShape`); otherwise undefined. The
   structure must hold a `va_list` (`VaListGet`): one never set by
   `va_start` or `va_copy`, or ended by `va_end`, is indeterminate, and
   `va_arg` on it is undefined (7.16.1.1p2: `ap` initialised by
@@ -1760,7 +1757,7 @@ format has no rule). -/
         VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
       (∀ u' t' gp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', bo', oo') →
-        VaInexact X.L u' t' ∨ VaInexact X.L X.act.unit ty.ty ∨ VaShape X.act m ty.ty t') →
+        VaShape X.act m ty.ty t') →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b off ((bytesOfInt 4 (gp + 8 * w)).map .int))
   /-- `va_arg(ap, T)` from the overflow area, once the registers are used
@@ -1784,7 +1781,7 @@ format has no rule). -/
       ((m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
       (∀ u' t' gp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', bo', oo') →
-        VaInexact X.L u' t' ∨ VaInexact X.L X.act.unit ty.ty ∨ VaShape X.act m ty.ty t') →
+        VaShape X.act m ty.ty t') →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))
 

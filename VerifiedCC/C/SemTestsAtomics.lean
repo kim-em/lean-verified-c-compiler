@@ -267,15 +267,15 @@ theorem atomic_compat :
     tyCompat (.atomic (.int .int) 4 4) (.atomic (.int .uint) 4 4) = false ∧
     tyCompat (.atomic (.int .int) 4 4) (.atomic (.int .int) 8 8) = false ∧
     tyCompat (.atomic (.int .int) 4 4) (.int .int) = false ∧
-    tyCompatIn (fun _ _ => true) (fun _ _ => true) (.atomic (.int .int) 4 4) (.atomic (.int .int) 4 4) = true ∧
-    tyCompatIn (fun _ _ => true) (fun _ _ => true) (.atomic (.int .int) 4 4) (.atomic (.int .int) 8 8) = false ∧
+    tyCompatIn (fun _ _ => true) ⟨fun _ _ => true, fun _ => none, fun _ => none⟩ (.atomic (.int .int) 4 4) (.atomic (.int .int) 4 4) = true ∧
+    tyCompatIn (fun _ _ => true) ⟨fun _ _ => true, fun _ => none, fun _ => none⟩ (.atomic (.int .int) 4 4) (.atomic (.int .int) 8 8) = false ∧
     -- `struct S; _Atomic(struct S) *p;` in one unit (size 0, incomplete)
     -- and `struct S { int a; }; _Atomic(struct S) *p;` in another (the
     -- two structures related by `R`): compatible. Only a structure or
     -- union base has an incomplete size; an integer's 0 matches nothing.
-    tyCompatIn (fun a b => a == 0 && b == 1) (fun _ _ => false) (.atomic (.composite 0) 0 1) (.atomic (.composite 1) 4 4) = true ∧
-    tyCompatIn (fun a b => a == 0 && b == 1) (fun _ _ => false) (.atomic (.composite 1) 4 4) (.atomic (.composite 0) 0 1) = false ∧
-    tyCompatIn (fun _ _ => true) (fun _ _ => true) (.atomic (.int .int) 0 1) (.atomic (.int .int) 4 4) = false := by
+    tyCompatIn (fun a b => a == 0 && b == 1) ⟨fun _ _ => false, fun _ => none, fun _ => none⟩ (.atomic (.composite 0) 0 1) (.atomic (.composite 1) 4 4) = true ∧
+    tyCompatIn (fun a b => a == 0 && b == 1) ⟨fun _ _ => false, fun _ => none, fun _ => none⟩ (.atomic (.composite 1) 4 4) (.atomic (.composite 0) 0 1) = false ∧
+    tyCompatIn (fun _ _ => true) ⟨fun _ _ => true, fun _ => none, fun _ => none⟩ (.atomic (.int .int) 0 1) (.atomic (.int .int) 4 4) = false := by
   decide
 
 /-- `struct S;` (incomplete) in unit 0 and `struct S { int x; };` in
@@ -1987,14 +1987,14 @@ atomic version of a 4-byte structure). -/
 def fSA : FunType := .mk (.mk (.atomic (.composite 0) 4 4) {} none) [intTy] true true
 def fdSA : FunctionDecl := { SemTestsVarargs.fdV with type := fSA }
 def LVSA : Linked :=
-  { target := T, units := [{ SemTestsVarargs.unitV with composites := #[SemTestsVarargs.compS 0], functions := #[fdSA] }] }
+  { target := T, units := [{ SemTestsVarargs.unitV with composites := #[SemTestsVarargs.compS (.enum 0)], functions := #[fdSA] }] }
 
 theorem compat_fSA : LVSA.CompatTy 0 0 (.function fSA) (.function fSA) :=
-  ⟨fun a b => a == 0 && b == 0, fun a b h => ⟨SemTestsVarargs.compS 0, SemTestsVarargs.compS 0, by
+  ⟨fun a b => a == 0 && b == 0, fun a b h => ⟨SemTestsVarargs.compS (.enum 0), SemTestsVarargs.compS (.enum 0), by
       simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; rfl, by
       simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h; rfl, by
       simp only [Bool.and_eq_true, beq_iff_eq] at h; obtain ⟨rfl, rfl⟩ := h
-      exact ⟨rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩⟩,
+      exact ⟨rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩⟩,
     fun _ a b h => by simp only [Bool.and_eq_true, beq_iff_eq] at h; omega, by decide⟩
 
 theorem bind_nSA : ∃ a' m' bs, BindParams LVSA (Act.start 0 fdSA SemTestsVarargs.bodyV) SemTestsVarargs.mF

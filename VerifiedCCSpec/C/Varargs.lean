@@ -295,49 +295,19 @@ def vaCorrUnsigned : IntKind → Option IntKind
   | .int128 => some .uint128
   | _ => none
 
-/-- A pointer to unqualified `void`. -/
+/-- A pointer to unqualified `void` (C qualifiers: an aligned typedef's
+alignment, `Quals.align`, is none). -/
 def isVoidPtr : CType → Bool
-  | .pointer (.mk .void q _) => q == {}
+  | .pointer (.mk .void q _) => q.cvr == {}
   | _ => false
 
-/-- A pointer to an unqualified character type (C11 6.2.5p15). -/
+/-- A pointer to an unqualified character type (C11 6.2.5p15; as
+`isVoidPtr`, an aligned typedef's alignment is no qualifier: `AC *` for
+`typedef char AC __attribute__((aligned(8)))`). -/
 def isCharPtr : CType → Bool
   | .pointer (.mk (.int .char) q _) | .pointer (.mk (.int .schar) q _) | .pointer (.mk (.int .uchar) q _) =>
-      q == {}
+      q.cvr == {}
   | _ => false
-
-/-- `VaInexact L u t`: the type `t`, as unit `u` writes it, names, at
-any depth (through pointers, arrays, function types, atomic types and the
-members of the structures and unions of `u`'s table), a type whose compatibility
-across units `tyCompatIn` decides more strictly than C17 6.2.7p1: an
-enumerated type (never related to its compatible integer type, though
-6.7.2.2p4 makes them compatible: `enum E *` and `unsigned *`), a
-pointed-to, element or member type with an alignment from an aligned
-typedef (which `qtCompatIn` compares with the qualifiers, though it is
-not one: `AI *` and `int *` for `typedef int AI
-__attribute__((aligned(8)))`), or a structure with a flexible array
-member (whose flag `CompMatch` compares, though `char data[]` and `char
-data[1]` as last members are compatible, 6.7.6.2p6). Unions, atomic,
-complex and variable length array types are compared as C17 6.2.7p1
-asks (docs/C-SEMANTICS.md, *Type compatibility*), so they need no case
-here, except that `CompMatch` also asks compatible structures and unions
-for one layout, which the model requires and 6.2.7p1 does not: a read
-between compatible types whose layouts the frontend gives differently
-(kim-em/lean-c-frontend#162) has no case here and is undefined
-(docs/C-SEMANTICS.md, *Known imprecisions*). -/
-inductive VaInexact (L : Linked) (u : Nat) : CType → Prop
-  | enum {e} : VaInexact L u (.enum e)
-  | aligned {t q} : (t = .pointer q ∨ ∃ n, t = .array q n) → q.quals.align ≠ 0 → VaInexact L u t
-  | pointer {q} : VaInexact L u q.ty → VaInexact L u (.pointer q)
-  | array {q n} : VaInexact L u q.ty → VaInexact L u (.array q n)
-  | atomic {t s a} : VaInexact L u t → VaInexact L u (.atomic t s a)
-  | ret {f} : VaInexact L u f.ret.ty → VaInexact L u (.function f)
-  | param {f q} : q ∈ f.params → VaInexact L u q.ty → VaInexact L u (.function f)
-  | member {c cs mem} : (L.comps u)[c]? = some cs → mem ∈ cs.members.toList → VaInexact L u mem.type.ty →
-      VaInexact L u (.composite c)
-  | flexible {c cs} : (L.comps u)[c]? = some cs → cs.hasFlexibleArray = true → VaInexact L u (.composite c)
-  | memberAligned {c cs mem} : (L.comps u)[c]? = some cs → mem ∈ cs.members.toList → mem.type.quals.align ≠ 0 →
-      VaInexact L u (.composite c)
 
 /-- `va_arg(ap, T)` in unit `u'` may read the argument of type `t` that
 the call from unit `u` passed, when the value read is `v` (C11 7.16.1.1p2):
@@ -352,25 +322,16 @@ qualifiers and `_Atomic` (the frontend's `unqualNonAtomic`), so a
 `va_arg(ap, const int)` of an `int` argument, undefined in C17 (6.7.3p10),
 is defined here: a deviation the frontend induces (docs/C-SEMANTICS.md).
 
-A model choice: two pointer types either of which names an enumerated
-type or an aligned typedef's type, or a structure with a flexible array
-member, also through the members of a structure or union (`VaInexact`),
-always agree. `tyCompatIn` decides their compatibility more strictly
-than C17 6.2.7p1 (enumerated types never with their compatible integer
-types, the alignment with the qualifiers, the flexible array member's
-flag), so it would make undefined a read that C defines (`enum E *`
-read as `unsigned *`, `AI *` as `int *`, or `struct S *` for a `struct
-S` with such a member, passed from one unit and read in another). Such
-a read is defined here instead, also when the pointed-to types are not
-compatible (a refinement), as GCC's is: a pointer loaded from its
-eightbyte. A variable length array needs no exception: `tyCompatIn`
-relates a run-time or `[*]` length to any length (6.7.6.2p6), and still
-asks the element types to be compatible. -/
+Compatibility is C17 6.2.7p1's (`tyCompatIn`): an enumerated type with
+its compatible integer type (6.7.2.2p4: `enum E *` read as `unsigned *`
+for an `E` whose compatible type is `unsigned int`), an aligned typedef's
+pointer with the plain one (`AI *` as `int *`), and a structure ending
+in `char data[]` with one ending in `char data[1]` (6.7.6.2p6) of the
+same layout (`CompMatch`) agree. -/
 def VaArgOK (L : Linked) (u : Nat) (t : CType) (u' : Nat) (T : CType) (v : Val) : Prop :=
   L.CompatTy u u' t T ∨
   (∃ k k' x, ((t = .int k ∧ T = .int k') ∨ (t = .int k' ∧ T = .int k)) ∧ vaCorrUnsigned k = some k' ∧
     v = .int x ∧ InRange L.target k x ∧ InRange L.target k' x) ∨
-  (isVoidPtr t = true ∧ isCharPtr T = true) ∨ (isCharPtr t = true ∧ isVoidPtr T = true) ∨
-  (∃ q q', t = .pointer q ∧ T = .pointer q' ∧ (VaInexact L u t ∨ VaInexact L u' T))
+  (isVoidPtr t = true ∧ isCharPtr T = true) ∨ (isCharPtr t = true ∧ isVoidPtr T = true)
 
 end VerifiedCC.C
