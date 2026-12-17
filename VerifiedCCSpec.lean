@@ -10,6 +10,7 @@ import VerifiedCCSpec.C.SmallGaps
 import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.EvalOrder
+import VerifiedCCSpec.C.Tls
 import VerifiedCCSpec.C.Env
 import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Varargs

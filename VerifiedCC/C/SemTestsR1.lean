@@ -245,7 +245,12 @@ theorem unused_decl_ignored : LU.syms = [⟨none, "main"⟩] ∧ LU.WF := by
   have hod : LU.objDefs ⟨none, "main"⟩ = [] := rfl
   have hf : LU.funDecls ⟨none, "main"⟩ = [(0, mainFd mainRet0)] := rfl
   have hfd : LU.funDefs ⟨none, "main"⟩ = [(0, mainFd mainRet0, mainRet0)] := rfl
-  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
+  have hr : ∀ (u : Nat) (P : Program), LU.units[u]? = some P → ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
+      ∀ sym ∈ staticInitRefs i.typed, ∀ g' ∈ P.globals.toList, g'.symbol = sym → g'.threadLocal = false := by
+    intro u P hP g hg i hi
+    rcases u with _ | u <;> simp [LU] at hP
+    subst hP; simp [unitU] at hg; subst hg; simp [gv] at hi
+  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_⟩⟩
   · intro P hP; simp only [LU, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,

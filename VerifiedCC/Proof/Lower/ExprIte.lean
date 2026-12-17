@@ -67,7 +67,7 @@ theorem head_of_readyD {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest 
   rotate_left
   · exact ⟨fun _ _ _ _ => .inl (hw.ctx (isCtx_one nd ty)), fun _ => hw.ctx (isCtx_one nd ty)⟩
   cases hcr with
-  | @int wb sg ev =>
+  | @int _ wb sg ev =>
     simp only [List.nil_append, List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     cases ht : C.truth m w with
@@ -78,7 +78,7 @@ theorem head_of_readyD {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest 
       obtain ⟨z, rfl⟩ := int_of_truthD hv.2 ht
       obtain ⟨h₁, h₂⟩ := hready _ fp ⟨z, b, hv.1, ht, ht⟩ hb₁
       exact ⟨fun ρ' m' s' h => Adv.ctx1 hs (h₁ ρ' m' s' h), fun h => (h₂ h).pre (hs.ctx (isCtx_one nd ty))⟩
-  | @ptr p =>
+  | @ptr _ p =>
     simp only [List.singleton_append, List.cons.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     refine ⟨fun ρ' m' s' h => ?_, fun h => ?_⟩

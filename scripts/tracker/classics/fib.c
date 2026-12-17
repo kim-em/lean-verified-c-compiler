@@ -1,0 +1,24 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2026 Lean FRO, LLC.
+ *
+ * scripts/tracker/classics/fib.c: recursive Fibonacci numbers, printed
+ * digit by digit with putchar (software tracker, docs/TRACKER.md).
+ */
+#include <stdio.h>
+
+static int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+
+static void print_uint(unsigned v) {
+  if (v >= 10)
+    print_uint(v / 10);
+  putchar('0' + (int)(v % 10));
+}
+
+int main(void) {
+  int i;
+  for (i = 0; i <= 25; i++) {
+    print_uint((unsigned)fib(i));
+    putchar('\n');
+  }
+  return 0;
+}

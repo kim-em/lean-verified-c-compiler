@@ -19,10 +19,16 @@ was accepted as a one-element array). The pinned frontend now reports
 that quotient's overflow (`decl.array-size-overflow` in an array bound,
 `const.overflow` elsewhere, which the driver refuses), but the driver
 keeps refusing every folded remainder: the check below does not depend
-on how complete the frontend's fold checks are. The operand of `sizeof`
-is another case: it is not evaluated (C17 6.5.3.4p2), so the frontend
-neither folds nor keeps it, and only its type is used; a remainder there
-is discarded, not folded (issue #62).
+on how complete the frontend's fold checks are. An ordinary operand
+expression of `sizeof` is another case: it is not evaluated (C17
+6.5.3.4p2, except for a variable length array, which is outside the
+slice), so the frontend neither folds nor keeps it, and only its type is
+used; a remainder there is discarded, not folded (issue #62). A constant
+expression nested in the operand is still folded where C requires one:
+an array bound in a type the operand names (in
+`sizeof *(int (*)[1 + 4 % 3])0` the dereference is not evaluated, but
+`4 % 3` is folded for the bound), or the initialiser of a compound
+literal at file scope (`sizeof (int){4 % 3}`, C17 6.5.2.5p3; issue #54).
 
 Every other undefined operation of the fold is reported (an overflow by
 `const.overflow`, which the driver refuses; a division by zero and an
