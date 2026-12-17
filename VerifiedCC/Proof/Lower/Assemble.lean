@@ -15,7 +15,7 @@ lemmas:
 * `Rel.reach`: a target step that every matching C state with the
   invariants reaches (`Reach`, `ExprFacts.lean`) is matched as
   `Sem.BSim.step` asks; the invariants of the C state reached are those
-  of the matching state, along C's steps (`Inv.star`);
+  of the matching state, along C's steps (`InvAt.star`);
 * `Matched.reach`: the step lemmas of the environment and of returns
   (`wait_step`, `ret_step`, which give one C step, `Matched`) reach;
 * the steps of a target state matched to a C statement, and of a call
@@ -80,7 +80,7 @@ theorem Rel.reach (hS : Setting ps us) {i : Nat} {t : Lc.State} {log : List C.Ev
     · exact .inr ⟨by simpa using hs.trans hp, hi⟩
   refine .inr ⟨i', s', ⟨hl'.symm, ?_⟩, hp⟩
   rcases hr with hms' | hb
-  · exact .inr ⟨s'.1, .refl _, hms', Inv.star hS.units hS.objs hst₀ hinv⟩
+  · exact .inr ⟨s'.1, .refl _, hms', InvAt.star hS.units hS.objs hst₀ hinv⟩
   · exact .inl hb
 
 /-- The step lemmas of one C step reach. -/
@@ -146,14 +146,14 @@ theorem ms_reach (F : ExprFacts) (G : StmtFacts F) (hS : Setting ps us) {E : C.E
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (G.stmt hS hms₂ (Inv.star hS.units hS.objs hs₂ hinv) h)
+        exact Reach.prepend hs₂ (G.stmt hS hms₂ (InvAt.star hS.units hS.objs hs₂ hinv) h)
     · rcases F.call hS hms hinv with hr | ⟨s₂, hs₂, hms₂, ⟨s, k₂, a₂, stk₂, m₂, he⟩, -⟩
       · exact G.call hS hms hinv hr h
       · obtain ⟨c₂, l₂⟩ := s₂
         dsimp only at he hms₂; subst he
         have hl₂ : l₂ = log := by simpa using star_log hs₂
         subst hl₂
-        exact Reach.prepend hs₂ (G.stmt hS hms₂ (Inv.star hS.units hS.objs hs₂ hinv) h)
+        exact Reach.prepend hs₂ (G.stmt hS hms₂ (InvAt.star hS.units hS.objs hs₂ hinv) h)
   | ret hA hk hrv hstk hd hm =>
     exact Matched.reach (ret_step (i := i) hS.units hS.rets (F.resumesInt ps us) (.ret hA hk hrv hstk hd hm) hinv h)
   | wait hstk hd hm =>

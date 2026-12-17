@@ -1069,13 +1069,14 @@ expression is `condTy fl`: one of the slice's integer and pointer types,
 and with the flag also unqualified `float` and `double`. All of these
 are C17 scalar types (6.2.5p21; 6.8.4.1p1, 6.8.5p2). A `switch` still
 takes an integer controlling expression (6.8.4.2p1). Every C step keeps it for units with `TypedAt fl`
-(`TInvAt.cstep`), as before. That covers entering a definition
+(`TInvAt.cstep`), from a source state with the progress invariant at
+the same flag (`Progress.SInvAt fl`, since floats PR 3b-2h3). That covers entering a definition
 (`tinv_entry`, `Typed.func … fl`), the statements and their
 continuations, the redex steps (`red_TR`, `plug_TR`, `RStepA.tr`, now
 at the flag), and calls and returns. The names without `At` are the
-`false` instances (`TInv`, `TInv.cstep` for units with `Typed`), so the
-simulation and its source of the typing (`Progress.Units.typed`, of
-`Typed`) are unchanged.
+`false` instances (`TInv`; `TInvAt.cstep` at `false`, for units with `Typed`), so the
+simulation and its source of the typing (`Progress.UnitsAt.typed`, of
+`Typed` at `false`) are unchanged.
 
 **Status (floats PR 3b-2h1, the relations at the flag).** The
 relations of the lowering of statements are indexed by the flag
@@ -1113,38 +1114,36 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
   parts as statements: `StepPartsAt`, `MidStepAt` and `MidEnterAt`.
   Symbol resolution and the functions and declarations of the lowered
   units hold at either flag (`resolve_refOfAt`, `funcIn_of_funDefInAt`,
-  `decls_protoAt`, `ActRAt.atomR`). The results' fact `RetsOKAt` holds
-  at either flag (`retsOKAt`): it asks a result type that is not
-  floating, which the returning state's `SInv` gives. At `true`,
-  `SettingAt` and `InvAt` still restrict the floats, by predicate:
-  - `SettingAt`'s `Progress.Units` asks `Typed`, at `false`. That
-    refuses, in the function bodies, every floating expression and
-    floating store of a runtime initialisation step, and a floating
-    parameter or result of the function type of a definition or of a
-    declaration the unit uses. It admits what it does not check: a
-    floating object no expression uses, with a static initialiser or
-    none (`double g = 1.0; int f(void) { return 0; }`), and a prototype
-    the unit does not use (`double ext(double); int f(void) { return 0; }`).
-    Both pass `Typed` at `false` and lower at `true`;
-  - `SettingAt`'s `DefsOKAt` asks `DefOK`, whose `ParamOK` refuses a
-    floating parameter of a definition. `Typed` refuses it already;
-  - `InvAt`'s `SInv`, by state: at `.stmt` and in the continuations of
-    `.expr`, the statements are `Typed` at `false` (`GoodS`, `GoodK`,
-    `GoodC`); at `.expr` and in suspended frames, `GR` admits floating
-    values but no floating constant, and `NodeOK` no call with a
-    floating argument or result; at `.ret`, the activation's declared
-    result type is not floating (it asks nothing of the returned value
-    itself). So `.expr (.val …) .ret` may hold a floating value, while
-    the `.ret` state after it has no `SInv` when the function's declared
-    result type is floating;
-  - `MSAt`'s `FrameRAt.pending` asks `RetTyR` (of `AbiTyR`, at `false`)
-    of a pending external call's result type, which refuses a floating
-    one.
-  Their docstrings say so;
+  `decls_protoAt`, `ActRAt.atomR`);
 - floats PR 3b-2h3: `Progress.UnitsAt fl` and the progress invariant at
-  the flag (`Progress.SInv`, `GE`, `GR`, `NodeOK`), with `SInv` kept by
-  the steps at `true`, and the ABI facts of definitions and results at
-  the flag;
+  the flag (`Progress.SInvAt`, `GE`, `GR`, `NodeOK`, `GoodSAt`,
+  `GoodKAt`, `GoodCAt`, `GoodStepAt`), which `SettingAt` and `InvAt`
+  take. At `true` its statements and initialisation steps are typed by
+  `TypedAt true`; `GE` has the floating constants of a format of the
+  target (`GE.floatConst`); `NodeOK` has the calls whose arguments and
+  result are not excluded from the ABI boundary (`noAbiTy` is `false`:
+  no complex type, and no floating one without an ABI format); and a
+  returning state's result type is not excluded either. The steps keep
+  it at either flag (`SInvAt.step`). For units with `UnitsAt fl`, a
+  state with it and the jump invariant (`JInv`) is final, undefined
+  behaviour, an environment violation or a trap, or has a step
+  (`SInvAt.progress`), so `C.progress` holds of `UnitsAt fl`. The
+  expression facts (`GE`, `GR`, `NodeOK`) and the returning state's
+  clause take no flag: only the typing facts do; `TInvAt.cstep` takes `SInvAt fl`. The ABI facts are at
+  the flag too: `AbiTyRAt fl` and `RetTyRAt fl` (of `styOf?` at the
+  flag, and of a type `noAbiTy` does not exclude: `long double` of the
+  format of a `double`, which `styOf?` lowers by its storage, does not
+  cross), in `DefOKAt fl` (`DefsOKAt fl`), in `FrameRAt.pending`, and in
+  `RetsOKAt fl`, which holds at either flag (`retsOKAt`). `ParamOK`
+  takes no flag: a floating parameter has the floating kind the caller
+  passes, so not a K&R `float` passed as a `double`, which C converts at
+  entry (`C.BindParams.consFlt`); the intake at the flag refuses a K&R
+  definition with a floating parameter (`slice.function`), so this
+  refuses no unit it admits. `DefsOKAt true` stays a hypothesis of
+  `SettingAt true`, satisfiable (`SInvAtTests.dblUnit_defsOKAt`, of
+  `double f(void) { return 1.0; }` and its lowering at `true`). Open
+  item: its proof from the lowering at `true` for every unit, as
+  `sliceFacts_setting` is at `false`, is the assembly PR's below;
 - floats PR 3b-2h4: the proofs at `true` of the expression step's parts
   (`StepPartsAt`' `done`, `dec` and `ready`: `ExprDone`,
   `ExprDoneCond`, `ExprRet`) and of the seams (`MidEnterAt`,
@@ -1152,7 +1151,8 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
   from `TInvAt ps true`. The statement simulation (`SimStmt*`) stays at
   `false`: it is the assembly's;
 - the assembly: `Lower.correct` at the flag, its units' typing as
-  `∀ P ∈ L.units, TypedAt fl P` (`Progress.Units.typed` at the flag);
+  `∀ P ∈ L.units, TypedAt fl P` (`Progress.UnitsAt.typed`), and
+  `DefsOKAt fl` of the lowering at the flag;
 - **the pin flip** (after floats PR 3b-2 and selection), which makes
   `Typed.check` `Typed.checkAt true` (and `Slice.check` `checkAt true`).
   It is the PR that supplies `∀ P ∈ L.units, TypedAt true P`, from the
@@ -1160,28 +1160,11 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
   instances have no caller at the top level, and no hypothesis of
   theirs reaches it.
 
-Deferred to floats PR 3b-2h3: the progress invariant, `Progress.GE`/`GR`, does not yet
-admit the floats slice. It has no floating constant, and `NodeOK` no
-call with a floating argument or result. With the flag the results that
-take it hold only of expressions without either, until the C invariant
-is extended. The relations and
-`exprMatch_start` do not take it: `exprMatch_start` covers every start
-with its premises (`TInvAt ps fl`, an activation `ActRAt fl` in the
-function's context, and a `StartAt fl` start), floating constants and
-calls included.
-
-Deferred too, to floats PR 3b-2h3: the rest of the progress invariant,
-`Progress.SInv`, is at `false`. Its statements and initialisation steps
-are checked by `Typed` without the flag (`GoodS`, `GoodStep`), and its
-returning state excludes a floating result type (`SInv`'s `.ret` case).
-So in `double f(double x) { return x; }`, which has `TypedAt true`, the
-statement state of the body's start and the returning state after
-`return` have no `SInv`. Its expression states do: once `x` is a value,
-`.expr (.val …) .ret` has `SInv`, since `GR` admits floating values and
-`GoodC` asks nothing of `.ret`'s result type. `TInvAt.cstep` takes
-`SInv` of the source state only, so at `true` it covers the steps from
-the states `SInv` admits until that is extended. The redex steps
-(`red_TR`, `RStepA.tr`, `TInvAt.rstep`) do not take it.
+The relations and `exprMatch_start` do not take the progress invariant:
+`exprMatch_start` covers every start with its premises (`TInvAt ps fl`,
+an activation `ActRAt fl` in the function's context, and a `StartAt fl`
+start), floating constants and calls included. Nor do the redex steps
+(`red_TR`, `RStepA.tr`, `TInvAt.rstep`).
 
 Not yet: `Lower.correct` and the lowering's totality with the flag on
 (the rest of floats PR 3b-2). The other proofs hold at `floats = false`

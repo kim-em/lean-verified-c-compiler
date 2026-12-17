@@ -37,7 +37,7 @@ theorem StmtIH.via {n : Nat} (IH : StmtIH EM ps us E n) (hS : Setting ps us) {lo
     (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
     (hms : MS EM ps us i (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : Inv ps s₀)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : Reach EM ps us E i (s₀, log) l t' :=
-  Reach.prepend (cstar1 hst) (IH hlt hms (Inv.cstep hS.units hS.objs hst hinv) h)
+  Reach.prepend (cstar1 hst) (IH hlt hms (InvAt.cstep hS.units hS.objs hst hinv) h)
 
 theorem skip_of_cfg_nil {S : St} {K B : Lc.Cont} (hn : ¬ Stutter S K) (h : cfg S K = ([], B)) : S = .skip ∧ K = B := by
   rcases atom_cfg hn with ⟨rfl, -, hc⟩ | ⟨-, -, hc⟩ <;> rw [hc] at h

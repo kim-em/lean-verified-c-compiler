@@ -186,7 +186,7 @@ theorem goto_run (hS : Setting ps us) {EM : EMatch} {log i S K a' stk' m' lb k a
   rw [hls] at hsr
   obtain ⟨Y, n₁, n₂, hp, ht⟩ := hsr
   -- The bases, and the kept parts.
-  obtain ⟨bs, hbase, -, -⟩ := Progress.GoodK.base hkG
+  obtain ⟨bs, hbase, -, -⟩ := Progress.GoodKAt.base hkG
   have hKb : K.base = .scope bs .stop := by rw [base_kflat]; exact lowK_base hk' hbase
   have hsc : k.scopes = K.scopes := by rw [lowK_scopes hk', ← scopes_kflat]
   cases hkp : C.keptPart a k.scopes fs k.base with

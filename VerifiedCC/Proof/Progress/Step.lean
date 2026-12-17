@@ -7,9 +7,10 @@ import VerifiedCC.Proof.Progress.Jumps
 /-!
 # A state satisfying the invariant is not stuck
 
-`SInv.progress`: a state of units of the first slice (`Units`) that
-satisfies the progress invariant and the jump invariant (`JInv`) is final, undefined behaviour or an
-environment violation, or has a step, by its form: statements,
+`SInvAt.progress`: a state of units of the first slice (`UnitsAt fl`,
+at either flag of the floats slice) that satisfies the progress
+invariant (`SInvAt fl`) and the jump invariant (`JInv`) is final, undefined behaviour, an
+environment violation or a trap (`__builtin_trap()`), or has a step, by its form: statements,
 expressions (`expr_step`) and their values, returns, and the
 environment's turn.
 
@@ -20,7 +21,7 @@ namespace VerifiedCC.Proof.Progress
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
 
-variable {L : Linked} {E : EnvSpec}
+variable {L : Linked} {E : EnvSpec} {fl : Bool}
 
 /-- A subobject lies inside its object (`Typed.fits`). -/
 theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.fits X ty off sty = true)
@@ -34,7 +35,7 @@ theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.
   · cases h
 
 /-- **Progress** of a state satisfying the invariant. -/
-theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L s) (hj : JInv s) :
+theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs : SInvAt fl L s) (hj : JInv s) :
     (openLTS L E).final (s, log) ∨ (openLTS L E).ub (s, log) ∨ (openLTS L E).envBad (s, log) ∨
       (openLTS L E).trap (s, log) ∨ ∃ l s', Step L E log s l s' := by
   cases s with
@@ -64,11 +65,11 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
         hi ⟨e, c, k', a', stk', h⟩
       by_cases hr : ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r
       · obtain ⟨m₁, r, hto⟩ := hr
-        obtain ⟨hm₁, -⟩ := MemOK.pres hs.1 (toAbiRet_pres hto)
-        obtain ⟨hm₂, -⟩ := MemOK.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
+        obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
+        obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
         obtain ⟨m₃, hcl⟩ := exposeClosure_exists [v] hm₂.1
         exact ⟨_, _, .retOut hne hto hcl⟩
-      · exact ⟨_, _, .retOutUB hne (.inl (CStep.noAbiTy_false hs.2.1)) (fun t ht c hc => by
+      · exact ⟨_, _, .retOutUB hne (.inl hs.2.1) (fun t ht c hc => by
           simp at ht; subst ht; exact absurd hc (hs.2.2 c)) hr⟩
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr ?_)))
@@ -204,11 +205,15 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
           obtain ⟨h₁, -⟩ := hsteps st (List.mem_cons_self ..)
           cases st with
           | store path e =>
-            simp only [Typed.initStep] at h₁
-            split at h₁
+            cases fl <;> simp only [Typed.initStep] at h₁ <;> split at h₁
             · rename_i off sty hsub
               exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP]; exact hsub)
                 (fun c hc => absurd hc (slice_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
+            · cases h₁
+            · rename_i off sty hsub
+              exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP]; exact hsub)
+                (fun c hc => absurd hc (param_notComp (by
+                  simp only [Bool.and_eq_true, Bool.or_eq_true] at h₁; exact h₁.1.1.1) c))⟩
             · cases h₁
           | zero path =>
             simp only [Typed.initStep] at h₁
@@ -225,7 +230,7 @@ theorem SInv.progress (hU : Units L) {log : List Event} {s : State} (hs : SInv L
               obtain ⟨n, hn, hle⟩ := fits_bound (X := ctxOf P a) h₁ hsz
               replace hn : objSize L.target (L.comps a.unit) sty.ty = some n := by
                 rw [hU.target, comps_of_unit hP]; exact hn
-              obtain ⟨b', hb'm, hb'⟩ := GoodK.bound hk' x hx
+              obtain ⟨b', hb'm, hb'⟩ := GoodKAt.bound hk' x hx
               rw [hb] at hb'
               cases hb'
               obtain ⟨blk', hblk', hal, -⟩ := hm.2.1.2 b (List.mem_append_left _ hb'm)

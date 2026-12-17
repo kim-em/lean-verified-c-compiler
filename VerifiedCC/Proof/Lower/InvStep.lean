@@ -7,8 +7,8 @@ import VerifiedCC.Proof.Lower.ExprFacts
 /-!
 # The invariants of the overall relation, along every C step
 
-`Inv ps s` (`Rel.lean`) is the C semantics' progress invariant
-(`Progress.SInv`, preserved by every step: `SInv.step`) and the positive
+`InvAt fl ps s` (`Rel.lean`) is the C semantics' progress invariant
+(`Progress.SInvAt fl`, preserved by every step: `SInvAt.step`) and the positive
 sizes of the live objects (`ObjPos`). Here `ObjPos` is preserved by every
 step of the C semantics, given that the objects a step allocates have
 positive sizes: the automatic objects of every definition of the units
@@ -20,7 +20,7 @@ types are scalars and arrays of a positive number of elements).
   `objPos_load`, `objPos_store`, `objPos_conv`, `objPos_sameObj`,
   `objPos_toAbiList`), and the redex steps (`objPos_red`);
 * allocation of a block's objects (`objPos_allocLocals`);
-* `objPos_step`: every step; `Inv.cstep`, `Inv.star`: the invariants
+* `objPos_step`: every step; `InvAt.cstep`, `InvAt.star`: the invariants
   along C steps and executions.
 
 Owner: lane A (`Lower.correct`).
@@ -211,7 +211,7 @@ variable {ps : List Program} {E : C.EnvSpec} {log : List C.Event}
 size**, given the objects of the units' definitions positive sizes. -/
 theorem objPos_step (hO : ObjsPos ps)
     (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : Inv ps s) :
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
     ∀ m, memOf s' = some m → ObjPos m := by
   have hp : ∀ m, memOf s = some m → ObjPos m := hinv.pos
   intro m' hm'
@@ -270,7 +270,7 @@ theorem objPos_step (hO : ObjsPos ps)
   -- Variable length arrays and `alloca` are outside the slice.
   | vlaFreeS =>
     obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
-    simp [Progress.GoodS, Frontend.Typed.stmt] at hg
+    simp [Progress.GoodSAt, Frontend.Typed.stmt] at hg
   | vlaBoundV | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim
@@ -298,21 +298,21 @@ theorem objPos_step (hO : ObjsPos ps)
   | asmEnter | asmS0 | asmRet | asmStep =>
     have hs := hinv.sinv
     first
-      | (simp [Progress.SInv, Progress.GoodS, VerifiedCC.Frontend.Typed.stmt] at hs; done)
-      | (simp [Progress.SInv, Progress.GoodC] at hs; done)
-      | (simp [Progress.SInv, Progress.MemOK, Progress.FrameOK] at hs; done)
+      | (simp [Progress.SInvAt, Progress.GoodSAt, VerifiedCC.Frontend.Typed.stmt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.GoodCAt] at hs; done)
+      | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 /-- **The invariants along every C step.** -/
-theorem Inv.cstep (hU : Progress.Units (srcL ps)) (hO : ObjsPos ps) {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hinv : Inv ps s) : Inv ps s' :=
-  Inv.step hU h hinv (objPos_step hO (fun hd => Progress.def_noVariadic hU hd) h hinv)
+theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) {s s' : C.State} {l}
+    (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl ps s) : InvAt fl ps s' :=
+  InvAt.step hU h hinv (objPos_step hO (fun hd => Progress.def_noVariadic hU hd) h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
-theorem Inv.star (hU : Progress.Units (srcL ps)) (hO : ObjsPos ps) {s s' : C.State × List C.Event} {tr}
-    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : Inv ps s.1) : Inv ps s'.1 := by
+theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) (hO : ObjsPos ps) {s s' : C.State × List C.Event} {tr}
+    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl ps s.1) : InvAt fl ps s'.1 := by
   induction h with
   | refl => exact hinv
-  | step hs _ ih => exact ih (Inv.cstep hU hO hs.1 hinv)
+  | step hs _ ih => exact ih (InvAt.cstep hU hO hs.1 hinv)
 
 end VerifiedCC.Proof.Lower

@@ -13,7 +13,7 @@ import VerifiedCC.Proof.Progress.Pres
 the current activation and in the suspended ones. Every
 step keeps it (`JInv.step`, given `SInv`, which rules out the statements
 outside the slice), so every reachable state satisfies it
-(`SJInv.star`), and in such a state `break` and `continue` step
+(`SJInvAt.star`), and in such a state `break` and `continue` step
 (`inBrk_breakOut`, `inLoop_continueAt`). A `switch` jumps to a `case`
 or `default` label along a path of its body (`seek`) whose frames keep
 the invariant (`JPath`, `seek_jpath`, `enter_jk`).
@@ -25,7 +25,7 @@ namespace VerifiedCC.Proof.Progress
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
 
-variable {L : Linked} {E : EnvSpec}
+variable {L : Linked} {E : EnvSpec} {fl : Bool}
 
 /-- A continuation is inside a loop or `switch` of the activation:
 `break` has a target. -/
@@ -246,15 +246,15 @@ theorem keptPart_jk {a : Act} {keep : List BlockId} : ∀ {fs : List PathFrame} 
 
 /-- **A `goto`'s kept part** keeps the jump invariant, the rest of its
 path too. -/
-theorem goto_jk (hU : Units L) {l : String} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
+theorem goto_jk (hU : UnitsAt fl L) {l : String} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
     {fs : List PathFrame} {t : Stmt} {k₁ : Cont} {rest : List PathFrame}
-    (hs : SInv L (.stmt (.goto l) k a stk m)) (hseek : seek (.label l) a.body.body = some (fs, t))
+    (hs : SInvAt fl L (.stmt (.goto l) k a stk m)) (hseek : seek (.label l) a.body.body = some (fs, t))
     (hkp : keptPart a k.scopes fs k.base = (k₁, rest)) : JK k₁ ∧ JPath k₁.inBrk k₁.inLoop rest t := by
   obtain ⟨-, hact, P, B, hP, -, hk⟩ := hs
   replace hk := goodK_of hk (by nostop)
   obtain ⟨-, hj, -⟩ := body_good hU hact hP
   have hp := seek_jpath _ hj hseek
-  obtain ⟨bs, hbase, -, -⟩ := GoodK.base hk
+  obtain ⟨bs, hbase, -, -⟩ := GoodKAt.base hk
   have := keptPart_jk (a := a) (keep := k.scopes) (fs := fs) (k := k.base) (t := t)
     (by rw [hbase]; exact hp) (by rw [hbase]; trivial)
   rw [hkp] at this; exact this
@@ -275,7 +275,7 @@ theorem JF.recordEv {stk : List Frame} (h : ∀ f ∈ stk, JF f) (ev : Event) : 
   | .asm .. :: _, h => exact ((h _ (List.mem_cons_self ..)) : False).elim
 
 /-- A function of the units has its jumps inside loops. -/
-theorem fun_jumps (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
+theorem fun_jumps (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) : Typed.jumps false false body.body = true := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -283,8 +283,8 @@ theorem fun_jumps (hU : Units L) {u : Nat} {sym : String} {d : FunctionDecl} {bo
   exact func_jumps (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
 
 /-- **Preservation** of the jump invariant. -/
-theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s')
-    (hs : SInv L s) (hj : JInv s) : JInv s' := by
+theorem JInv.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s')
+    (hs : SInvAt fl L s) (hj : JInv s) : JInv s' := by
   cases h with
   | nullSeq => exact ⟨hj.2.1.1 _ (List.mem_cons_self ..), ⟨fun s hs => hj.2.1.1 s (List.mem_cons_of_mem _ hs),
       hj.2.1.2⟩, hj.2.2⟩
@@ -302,7 +302,7 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   -- Variable length arrays and `alloca` are outside the slice.
   | vlaBoundS | vlaAllocS | vlaFreeS | vlaExitS | vmDeclS | vmStaticS =>
     obtain ⟨-, -, P, B, -, hg, -⟩ := hs
-    simp [GoodS, Typed.stmt] at hg
+    simp [GoodSAt, Typed.stmt] at hg
   | vlaBoundV | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hs
     exact hc.elim
@@ -418,8 +418,8 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | retIndetUB => trivial
   | retOut => exact JF.recordEv hj _
   -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
-  | asmS | asmS0 => simp [SInv, GoodS, Typed.stmt] at hs
-  | asmNext | asmEnter => simp [SInv, GoodC] at hs
+  | asmS | asmS0 => simp [SInvAt, GoodSAt, Typed.stmt] at hs
+  | asmNext | asmEnter => simp [SInvAt, GoodCAt] at hs
   | asmRet | asmStep => exact ((hj _ (List.mem_cons_self ..)) : False).elim
   | asmIdle => exact hj
   | asmConflictUB | asmUB | asmS0UB | asmStoreUB | asmBad | asmTrap => trivial
@@ -446,14 +446,14 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
 
 /-- Every state reachable from one satisfying both invariants satisfies
 them. -/
-theorem SJInv.star (hU : Units L) {s s' : State × List Event} {tr : List Event} (h : Star (openLTS L E) s tr s')
-    (hs : SInv L s.1 ∧ JInv s.1) : SInv L s'.1 ∧ JInv s'.1 := by
+theorem SJInvAt.star (hU : UnitsAt fl L) {s s' : State × List Event} {tr : List Event} (h : Star (openLTS L E) s tr s')
+    (hs : SInvAt fl L s.1 ∧ JInv s.1) : SInvAt fl L s'.1 ∧ JInv s'.1 := by
   induction h with
   | refl => exact hs
-  | step h₁ _ ih => exact ih ⟨SInv.step hU h₁.1 hs.1, JInv.step hU h₁.1 hs.1 hs.2⟩
+  | step h₁ _ ih => exact ih ⟨SInvAt.step hU h₁.1 hs.1, JInv.step hU h₁.1 hs.1 hs.2⟩
 
 /-- A startup memory satisfies both invariants. -/
-theorem sjInv_init {m₀ : Mem} (h : InitMem L m₀) : SInv L (.wait [] m₀) ∧ JInv (.wait [] m₀) :=
+theorem sjInv_init {m₀ : Mem} (h : InitMem L m₀) : SInvAt fl L (.wait [] m₀) ∧ JInv (.wait [] m₀) :=
   ⟨sInv_init h, fun _ h => by cases h⟩
 
 end VerifiedCC.Proof.Progress

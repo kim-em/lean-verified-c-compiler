@@ -195,14 +195,14 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
   cases hms with
   | expr hA _ _ _ _ hstk hdc => ?_
   obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
-  have hinv₁ : Inv ps (.expr e₁ c k a stk m₁) := Inv.star hS.units hS.objs hst hinv
+  have hinv₁ : Inv ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs hst hinv
   obtain ⟨Y, hal, hft⟩ := call_typed hinv₁ hpe'
   have hsusp' : SuspR EM ps us e' c k a dst K a' := ⟨_, X, hA, hXE _ hA.prog, hXV, hsusp e' hpe'⟩
   by_cases hC : ∃ l s, C.CallStep (srcL ps) E log e₁ c k a stk m₁ l s
   case neg =>
     exact .inl ⟨(.wrong, log), hst.trans (Star.single (l := none) ⟨C.Step.callUB hpe'
-      (Progress.not_fltCallOut (Progress.argList_notFlt hal)
-        (Progress.funType_notFlt hft))
+      (Progress.not_fltCallOut (fun x hx => CStep.noAbiTy_false (Progress.argList_notFlt hal x hx))
+        (CStep.noAbiTy_false (Progress.funType_notFlt hft)))
       (Progress.not_vaCallOut fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic)
       ⟨Or.inl ⟨Progress.aggsLaidOut_args (Progress.argList_notComp hal),
           Progress.extVarAggs_args (Progress.argList_notComp hal),

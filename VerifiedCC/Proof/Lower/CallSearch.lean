@@ -84,7 +84,7 @@ theorem slice_not_fun {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? 
 /-- A slice type lowers to its lowered type at the ABI boundary. -/
 theorem abiTyR_of_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
     AbiTyR Target.x86_64_linux q.ty (sty τ) := by
-  refine ⟨styOf?_slice h, fun q' hq f hf => ?_⟩
+  refine ⟨styOf?_slice h, fun q' hq f hf => ?_, noAbiTy_of_styOf (styOf?_slice h)⟩
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   simp only [QualType.ty] at hq
   subst hq

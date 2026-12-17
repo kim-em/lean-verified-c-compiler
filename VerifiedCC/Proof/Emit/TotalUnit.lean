@@ -228,7 +228,7 @@ open Proof.Iface (kept global_of_mem mem_of_global global_ok decl_of_mem funcsOf
 variable {p : Ast.Program} {q : Lc.Unit} {o : Opts}
 
 theorem mfunc_of {f : Mx.Func} (hf : f ∈ (select (middle q)).funcs) :
-    ∃ fn ∈ q.funcs, f = Select.selFunc [] (middleFunc fn) := by
+    ∃ fn ∈ q.funcs, f = Select.selFunc Rules.opt (middleFunc fn) := by
   rw [(select_linearise q).2.2] at hf
   obtain ⟨fn, hfn, rfl⟩ := List.mem_map.1 hf
   exact ⟨fn, hfn, rfl⟩
@@ -237,7 +237,7 @@ theorem mfunc_of {f : Mx.Func} (hf : f ∈ (select (middle q)).funcs) :
 theorem mfunc_src (hu : Lower.unit Target.x86_64_linux p = .ok q) {f : Mx.Func}
     (hf : f ∈ (select (middle q)).funcs) :
     ∃ fd ∈ p.functions.toList, ∃ b, fd.body = some b ∧ ∃ fn ∈ q.funcs,
-      Lower.func Target.x86_64_linux p fd b = .ok fn ∧ f = Select.selFunc [] (middleFunc fn) ∧
+      Lower.func Target.x86_64_linux p fd b = .ok fn ∧ f = Select.selFunc Rules.opt (middleFunc fn) ∧
       f.name = Lower.refOf fd.symbol fd.linkage := by
   obtain ⟨fn, hfn, rfl⟩ := mfunc_of hf
   obtain ⟨fd, hfd, b, hb, hfb⟩ := funcsOf_mem_right (unit_funcs hu) fn hfn
@@ -511,7 +511,7 @@ theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
     cases hb : fd.body with
     | some b =>
       obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs hu) fd hfd b hb
-      refine List.mem_append_left _ (List.mem_append_left _ (List.mem_map.2 ⟨Select.selFunc [] (middleFunc fn), ?_, ?_⟩))
+      refine List.mem_append_left _ (List.mem_append_left _ (List.mem_map.2 ⟨Select.selFunc Rules.opt (middleFunc fn), ?_, ?_⟩))
       · rw [(select_linearise q).2.2]; exact List.mem_map.2 ⟨fn, hfn, rfl⟩
       · exact func_name hfb
     | none =>
@@ -558,7 +558,7 @@ theorem params_of (hq : lower p = .ok q) :
   obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
   have hsig := (Proof.Lower.func_inv hfb).2.1
   have hpre := (Proof.Lower.pre_of_ok (Proof.Lower.lower_lcOk hq) fn hfn).sig
-  have h1 : (Select.selFunc [] (middleFunc fn)).params.length = fn.params.length := by
+  have h1 : (Select.selFunc Rules.opt (middleFunc fn)).params.length = fn.params.length := by
     simp [Select.selFunc]
   have h2 : fn.params.length = fn.sig.params.length := by rw [← hpre, List.length_map]
   rw [h1, h2, sig_params_length hsig]
@@ -646,7 +646,7 @@ theorem mfunc_named (hu : Lower.unit Target.x86_64_linux p = .ok q) {d : Functio
     {b : FunctionBody} (hb : d.body = some b) :
     ((select (middle q)).funcs.any (·.name == Lower.refOf d.symbol d.linkage)) = true := by
   obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs hu) d hd b hb
-  refine List.any_eq_true.2 ⟨Select.selFunc [] (middleFunc fn), ?_, ?_⟩
+  refine List.any_eq_true.2 ⟨Select.selFunc Rules.opt (middleFunc fn), ?_, ?_⟩
   · rw [(select_linearise q).2.2]; exact List.mem_map.2 ⟨fn, hfn, rfl⟩
   · show (fn.name == _) = true
     rw [func_name hfb]; exact beq_self_eq_true _
