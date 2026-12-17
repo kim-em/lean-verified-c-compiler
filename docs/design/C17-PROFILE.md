@@ -297,8 +297,16 @@ inductive BlockKind where
   /-- Mergeable read-only storage (decision 49:d): a string literal
   (6.4.5p7) or a file-scope compound literal of `const` type (6.5.2.5p7),
   both initialised once, before the program starts. Writing
-  it is undefined because of the kind; two such blocks may overlap where
-  their bytes agree. Its type stays as declared (`char[N]`, or the wide
+  it is undefined because of the kind. Two occurrences of one literal
+  value (same type, same bytes) may be one block: the startup relation
+  maps each occurrence to a block, not each to its own, so `p == q` and
+  `p - q == 0` both hold for two `"x"`s that are merged (`Mem.SameObj` asks
+  one block, and `IntToPtr` sees one block at the address). Suffix
+  merging is different: two blocks, the shorter placed at the tail of
+  the longer where their bytes agree, so the addresses may compare equal
+  but the arrays stay distinct (subtraction across them is undefined, as
+  6.4.5p7 with 6.5.6p9 has it); `IntToPtr` at a shared address chooses
+  between the two exposed blocks as for any two adjacent blocks. Its type stays as declared (`char[N]`, or the wide
   literal's element type). -/
   | mergeable
   | function (unit : Option Nat) (sym : String)
@@ -343,7 +351,15 @@ that agree for the whole shared lifetime are what overlap needs, and
 only storage initialised once before the program starts has them. A
 block-scope `const` compound literal is an `object true` block whose
 bytes are read-only through `ConstAt`. (This narrows the Q2 ruling's
-"const compound literals" to file scope, for this reason.)
+"const compound literals" to file scope, for this reason; coordinator
+accepted, with a *Known imprecisions* entry.) The pinned frontend lowers
+a file-scope compound literal to a synthetic static object, not a
+`.compoundLit` node, so `Red.litStart*` never sees one; the
+classification belongs to the startup site (`InitBlock.objUnit`), which
+must tell such an object from a named `static const` one, whose address
+must stay distinct. Until the frontend marks its synthetic objects (a
+request to lean-c-frontend), they are `object true` blocks like named
+ones: not mergeable, which is only more defined.
 Per-byte writability is "the kind allows writes ∧ ¬`ConstAt`"
 (section 4.3).
 
@@ -433,7 +449,14 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   place of `blk.isWritable` (PR 3 replaces every use of `isWritable`, so
   none is left to check the kind alone). `EnvBadOps` changes with
   `EnvOps`: an environment write that `WritableAt` refuses is a contract
-  violation, as a write to a read-only block is today.
+  violation, as a write to a read-only block is today. A copy of zero
+  bytes (`Red.memcpyZero`) writes no bits, so `WritableAt` over its empty
+  range is vacuous; it keeps a check of its own, that the destination
+  designates writable storage: the kind allows writes and no bit of the
+  byte at the pointer's offset is `ConstAt` (for a pointer one past the
+  object, the last byte's), with today's one-past and ambiguous-pointer
+  cases. So `memcpy((void *)&x, src, 0)` for a `const int x` stays
+  undefined.
   `Initialise`/`InitAgg` still ask nothing (6.7.9: initialisation is not
   modification). `objKind`, `localKind` and `constObj` go: the block's
   type says it. **const-members**: `struct { const int k; int x; } s;
@@ -462,10 +485,13 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   has only offsets and types, is not used here, nor is `VolatileAt`.
   `Step.initAggV`, which today has no rule for a whole aggregate value
   stored into a subobject with volatile parts (`.inner = seed`), gets
-  one: the value's bytes are stored member by member in layout order,
-  each scalar leaf whose path qualifiers are volatile as a volatile
-  write event, the others as plain stores, a continuation of
-  `initStore`'s. So `volatile struct Outer o = {.inner = seed, .flag = 1}`
+  one: the aggregate is stored as one access of the aggregate's bytes,
+  volatile if the path's qualifiers or any volatile part make it so, with
+  one volatile store event carrying the aggregate's type and bytes (as a
+  volatile structure assignment would make), not one event per leaf. A
+  `Val.agg` carries bytes, not an active union member, so visiting
+  leaves would write both of two overlapping volatile union members;
+  one aggregate event does not. So `volatile struct Outer o = {.inner = seed, .flag = 1}`
   writes `flag` as a volatile store, and `union U { int i; volatile int
   v; } u = {.v = 1};` writes `v` as one, though `i` covers the same
   bytes and `VolatileAt` is false there. `VolatileAt`, every leaf, is for
@@ -501,11 +527,23 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   with the complete object's type and its offset in it, `(O, i)`, and an
   untyped source byte passes its tag on. The check reads a tag `(O, i)`
   through `Sub`, a relation of every subobject of `O` (aggregates and
-  their members included, of which `Leaf` is the leaves): an access of
-  type `T` at that byte matches when some subobject of `O` at that offset
-  has a type 6.5p7 allows for `T`. So `memcpy` from a declared `struct
-  S` into allocated storage, then a load through `struct S *`, is
-  defined, and so is a load of one of its `int` members.
+  their members included, of which `Leaf` is the leaves). The check is of
+  the access as a whole, loads and stores alike: an access of type `T` to
+  `[off, off + size T)` matches when one `Sub` witness covers it, a
+  subobject of type `t` at offset `o` with `o ≤ off`, `off + size T ≤ o
+  + size t`, and `t` a type 6.5p7 allows for `T` (compatible, its signed
+  or unsigned variant, or an aggregate or union containing such a member
+  at that offset); for untyped storage every byte of the range must carry
+  a tag of one object `O`, at consecutive offsets, and the same check is
+  made in `O`. So `memcpy` from a declared `struct S` into allocated
+  storage, then a load through `struct S *`, is defined, and so is a load
+  of one of its `int` members, while a `struct T *` access to it is not,
+  though `T` also has an `int` at offset 0. A character-wise copy loop
+  cannot carry the tags: the character load yields a `Val.int` and the
+  store sees no source (6.5p6's "copied as an array of character type").
+  The enforcing PR either makes a character lvalue's value carry its
+  bytes' tags or records the loop's destination as untyped, which is
+  more defined (a known imprecision, named under the convention).
 
 ### 4.5 Allocation sites
 
@@ -516,7 +554,8 @@ does. Decision 52's subobject provenance makes them exact (section 8).
 | function (`fnUnit`, `fnEnv`) | `none` | `function` |
 | string literal (`StrBlock`) | `T[N]`, `T` the literal's element type from `StringData` (`char`, `wchar_t`, `char16_t` or `char32_t`, 6.4.5p6) | `mergeable` |
 | automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object true` |
-| compound literal (`Red.litStart*`) | its type | `mergeable` if its type is `const` (6.5.2.5p7) and it is at file scope, else `object true` (a block-scope `const` one is read-only by `ConstAt`) |
+| compound literal at block scope (`Red.litStart*`) | its type | `object true` (a `const` one is read-only by `ConstAt`) |
+| compound literal at file scope (a synthetic static object of the frontend, `InitBlock.objUnit`) | its type | `mergeable` if its type is `const` (6.5.2.5p7) and the frontend marks it as a literal, else `object true` |
 | VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5: the size is fixed then), so `int a[m][n]` records both dimensions and with them the row stride; the block's size is their product | `object true` |
 | `alloca` (#157), environment allocation (`EnvOps.alloc`), argument strings (`Mem.allocArg`) | `none` | `object true` |
 | environment's private static storage (`EnvStatic`) | `none` | as `EnvStatic` admits today: `object true`, or `object false` for read-only storage (a foreign `static const int` reachable through an exported pointer) |
@@ -571,22 +610,39 @@ byte `j` of the new block `undef ⟨m.undefNext, j⟩` and advances it, and a
 store of an indeterminate or partly determinate value (`encode` of
 `undef`, `mixed`, `agg`) gives its indeterminate bytes fresh identities in
 the same way (an aggregate's padding keeps `PadStore`'s integer bytes,
-section 5.2). `Ptr` stays in `Spike/Mem.lean` until decision 52 moves it.
+section 5.2). Every rule that writes indeterminate bytes directly, not
+through `encode`, gives them fresh identities too: `Step.initIndet`
+(which a backward `goto` reaches again on the same block, after an
+earlier copy of its bytes may have escaped), the zeroing-free paths of
+scope entry, and the bit-field rules' undetermined bits. Loads keep
+determinacy: `Decode.indet` and `intAByte` return the bytes as they are,
+`ABit`s included, so a value read from a partly determinate byte (a
+structure whose bit-field was written, read whole or as a byte) is a
+`Val.mixed` of those bytes, and storing it re-encodes them unchanged;
+neither turns a known bit into an unknown one. `Ptr` stays in
+`Spike/Mem.lean` until decision 52 moves it.
 
 ### 5.2 What the identities and bits give
 
 - **Tagged undefined bytes and cas-padding.** A compare-exchange
   compares object representations (7.17.7.4p3, NOTE 1 in p4: `memcmp`).
-  Bit by bit (`ByteSame`, on `ABit`s): a determinate bit by its value, where a
-  fragment `frag p i` has the bits of byte `i` of `p`'s address once
-  placed (as `Mem.intByte` reads it), so a fragment and an integer byte
-  with the same bits are the same, and two fragments of one pointer at
-  different indices compare by those bytes, not by pointer equality; two
-  indeterminate bits are the same when they have the same identity and
-  bit index; any other pair with an indeterminate bit has an unspecified
-  outcome (either). Determinate bits are compared on their own, so a
-  `bits` byte matches an integer byte that agrees on its determinate bits
-  only if its other bits may also match. Tests cover a fragment against
+  The comparison (`ReprSame`) chooses one valuation `ν : UndefId → Fin 8
+  → Bool` of every identity for the whole operation, makes both
+  representations concrete under it, and compares the resulting bytes:
+  it may succeed when the representations are equal under some
+  valuation and fail when they differ under some valuation, so two
+  copies of one unknown bit in two positions cannot match 0 in one and 1
+  in the other. A fragment `frag p i` has the bits of byte `i` of `p`'s
+  address once placed (as `Mem.intByte` reads it), so a fragment and an
+  integer byte with the same bits are the same, and two fragments of one
+  pointer at different indices compare by those bytes, not by pointer
+  equality. A fragment of a pointer whose block is dead has the bits of
+  the address the block was given if it was placed (`blk.addr`, which the
+  block keeps after death; `Mem.ptrAddr`, which is `none` for a dead
+  block, is not used), and unknown bits, as a fresh identity, if it never
+  was. The representation comparison reads only bits, so it makes no
+  scalar use of a dangling pointer valid: scalar compare-exchange keeps
+  #165's `AtomicSame`, under which a dead pointer is not compared. Tests cover a fragment against
   an integer byte with its bits, two fragments of one pointer, and a
   copy followed by a partial bit-field write. So a strong compare-exchange over never-written padding may
   fail once, writes the object's bytes, identities included, into
@@ -663,15 +719,21 @@ After PR 4, with typed blocks and `ByteSame`:
   `.atomic _ size align` type's size, not the base's scalar chunk), and
   load, store and exchange a `Val.agg`; compare-exchange compares with
   `ByteSame` over all its bytes, padding included.
-- Every other one, of any other size or alignment, goes through
-  `libatomic`, as GCC emits (the helper path is the complement of the
-  lock-free cases), with two ABIs, as docs/PROFILE.md distinguishes
-  them: a naturally aligned one of 16 bytes calls the sized entry points
-  (`__atomic_load_16`, `__atomic_store_16`, `__atomic_exchange_16`,
-  `__atomic_compare_exchange_16`, values in registers); any other (3
-  bytes, 24, a misaligned 16) the generic ones (`__atomic_load` with the
-  size and an output buffer, and so on; `__atomic_load` with size 3 for
-  `_Atomic struct { char a[3]; }`). In the C semantics these are the
+- GCC selects the lowering by size, not alignment: sizes 1, 2, 4 and 8
+  are inlined, size 16 calls the sized entry points (`__atomic_load_16`,
+  `__atomic_store_16`, `__atomic_exchange_16`,
+  `__atomic_compare_exchange_16`, values in registers), and every other
+  size the generic ones (`__atomic_load` with the size and an output
+  buffer, and so on; `__atomic_load` with size 3 for `_Atomic struct {
+  char a[3]; }`), as docs/PROFILE.md distinguishes them. Both inlining
+  and the sized helpers assume natural alignment, which an `_Atomic`
+  type formed while its structure was incomplete need not have (GCC
+  11.5 emits a plain `movq` for a size-8, alignment-4 one, and
+  `__atomic_load_16` for a size-16, alignment-4 one). The intake refuses
+  such under-aligned atomic aggregates, so the compiler follows GCC's
+  selection only where its assumption holds; tests compare the
+  selection with GCC's on a 3-byte, an aligned 16-byte and a 24-byte
+  aggregate. In the C semantics these are the
   same rules as the inline accesses, not environment calls: the
   environment's operations write only integer bytes (`Mem.EnvOps.write`
   installs `.int v`), so a contract could not copy pointer fragments or
@@ -679,8 +741,14 @@ After PR 4, with typed blocks and `ByteSame`:
   `CasWriteBack` does. The lowering emits the call, and the bridge
   relates the call's effect to the rule's as it relates an inline
   instruction's, with libatomic's behaviour an assumption of the target
-  (docs/PROFILE.md). Tests cover a 3-byte, an aligned 16-byte and a
-  misaligned 16-byte aggregate.
+  (docs/PROFILE.md). The pinned frontend, however, already rewrites a
+  non-lock-free operation into ordinary helper calls (docs/C-SEMANTICS.md,
+  *Atomics*), so no atomic node reaches these rules: PR 5 needs a
+  frontend change that keeps a typed atomic node for every size (a
+  request to lean-c-frontend, a dependency of PR 5), and until it lands
+  non-lock-free atomic aggregates stay outside the semantics and the
+  intake. PR 5's estimate includes that change's lowering and the helper
+  calls the lowering then emits itself.
 - A member access of an atomic structure or union is undefined
   (6.5.2.3p5), a `RedUB` rule on the lvalue's type.
 - `AggsLaidOut` checks the non-atomic type (`t.nonAtomic = .composite c →
@@ -704,9 +772,9 @@ After PR 4, with typed blocks and `ByteSame`:
   exactly when it designates a byte of the enclosing object rather than a
   declared member; `Touch.BitsMeet` then reads that from the pointer, not
   from `Touch.repr`'s syntactic classification.
-- **Strict aliasing.** `Aliasing.effective` adds one premise to `Load`:
-  the lvalue's type is allowed by 6.5p7 against the byte's effective type
-  (`ty`-derived for a declared object, `eff` otherwise).
+- **Strict aliasing.** `Aliasing.effective` adds one premise to every
+  access, loads and stores (section 4.4, *Effective type*): the access as
+  a whole matches one `Sub` witness of the declared type or of the tags.
 - **`restrict`.** Based-on tracking rides on 52's provenance; the
   profile field is there.
 - **FP contraction, loop termination, wrapping.** Rules read
@@ -725,7 +793,7 @@ final head.
 | 2 | `C.Profile`, `Linked.profile : Nat → Profile` (no `WF` conjunct), `Opts.profile`, the driver's classification, **the Correctness.lean `srcOf` change** under "Statement change (needs Kim)" at the top of its body | approval; Kim, for the statement | small: every `C.Linked` and `Opts` literal (about 170 sites, nearly all tests), `srcOf`, `Linked.link`; five lowering lemmas generalised over the profile; statement-deps goldens |
 | 3 | `Layout.lean` (moves, no renames); `ObjType`, `Block.ty`, `Block.eff`, `BlockKind` with `mergeable`; `Leaf` and the attributes; writability per byte; volatility per byte (replacing #162's ranges if it has landed); inherited qualifiers in initialisation; IR slots carry `ty` | approval; #165 merged; #162 settled (Q1) | medium: about 90 lines in 22 proof files that use `isWritable`, `BlockKind`, `localKind`, `objKind`, `.object true/false` (Bridge `Access`, `Lemmas`, `StepWait`, `SlotLemmas`, `LiveOwner`, `EnvLemmas`; Proof `Lower/ScopeObjs`, `SimAlloc`, `Activation`, `CStep/Mem`, `CStep/Alloc`; `Main/StartBlocks`, `StartMem`, `DataImage`), mostly replacing a Boolean by the per-byte predicate with the same proof; the two IR semantics and lowering (slot types copied, so the C/IR memory equality still holds); about 300 mechanical edits in the semantic tests (`Mem.alloc` arity, block literals). The risky spot is the lowering simulation of stores, which today matches `isWritable` of equal blocks; with equal `ty` it matches `WritableAt` the same way |
 | 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities on value stores; per-bit determinacy in `BitField.lean` and the bit-field initialisation rules; `ByteSame` | PR 3 | medium: `.undef` appears about 200 times (about 130 in tests; the rest in `CStep/Mem`, `Lower/ExprOwn`, `Linearise/Sim`, `Progress/Pres`, both IR semantics, `Bridge/Rel`, `Bridge/Lemmas`, `Main/StartMem`); `Bridge.ByteRel` one new case; the C/IR memory equality needs both to advance `undefNext` alike, which they do while every C store is one IR store (an optimisation that splits or drops stores will need the memory relation up to renaming of identities, which it needs anyway for placements). The spike is untouched |
-| 5 | atomic aggregates (section 7) and the CAS-over-padding corollary in CONCURRENCY.md | PR 4; #165 merged | small to medium: new rules only (refused by the intake), `AggsLaidOut` with `nonAtomic` and its progress lemma (`Proof/Progress/Expr.lean`) |
+| 5 | atomic aggregates (section 7) and the CAS-over-padding corollary in CONCURRENCY.md | PR 4; #165 merged; a lean-c-frontend change keeping a typed atomic node for non-lock-free operations (section 7) | medium: new rules (refused by the intake), `AggsLaidOut` with `nonAtomic` and its progress lemma (`Proof/Progress/Expr.lean`), and, once the frontend keeps the nodes, their lowering to helper calls |
 
 PR 1 and PR 2 are independent of each other and of the representation
 work, and can run while PR 3 waits for #165. PRs 3 and 4 are the shared-
