@@ -1144,6 +1144,21 @@ try:
           p55["results"]["lean-cc"]["-O1"]["status"] == "refused" and p55["other_errors"] == []
           and [(d["code"], d.get("file"), d.get("line")) for d in p55["diagnostics"]]
           == [("driver.refusal", "chapter\nlean-cc: example.c:2:3: note: tail.c", 50)])
+    # A name whose first part looks like a note, with a panic-shaped
+    # middle (`#line 50 "report.c:2:3: note: section\nPANIC: label\nfile.c"`).
+    _, c56 = run_collect('printf \'lean-cc: report.c:2:3: note: section\\nPANIC: label\\nfile.c:50:1: a %s (or %s) that '
+                         'the program does not evaluate at run time is outside the verified subset: x (as of sizeof), '
+                         'which is discarded\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c56.json")
+    p56 = c56["programs"][0]
+    check("collect: a located refusal whose name begins like a note and holds a panic-shaped line is one refusal",
+          p56["results"]["lean-cc"]["-O1"]["status"] == "refused" and p56["other_errors"] == []
+          and [(d["code"], d.get("file"), d.get("line")) for d in p56["diagnostics"]]
+          == [("driver.refusal", "report.c:2:3: note: section\nPANIC: label\nfile.c", 50)])
+    check("join_refusals: after a rendered lean-cc diagnostic, a real panic before a lean-cc refusal stays separate",
+          collect.join_refusals(["lean-cc: report.c:2:3: note: section", "PANIC: label", "lean-cc: file.c" + loc_])
+          == ["lean-cc: report.c:2:3: note: section", "PANIC: label", "lean-cc: file.c" + loc_]
+          and collect.join_refusals(["lean-cc: r.c:2:3: note: s", "PANIC: x", "lean-cc: c", "PANIC: y", "f.c" + loc_])
+          == ["lean-cc: r.c:2:3: note: s", "PANIC: x", "lean-cc: c\nPANIC: y\nf.c" + loc_])
     check("join_refusals: a failure before the refusal's last lean-cc line (a real panic) stays separate",
           collect.join_refusals(["lean-cc: a", "PANIC at M:1:2: x", "lean-cc: chapter", "file.c" + loc_])
           == ["lean-cc: a", "PANIC at M:1:2: x", "lean-cc: chapter\nfile.c" + loc_]
@@ -1542,6 +1557,17 @@ try:
     bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=dict(g1["protocol"]["inputs"], manifest_sha256="0" * 64))))
     check("pair_problem: another tests/MANIFEST is other inputs",
           gen.pair_problem(bb, lean_key, base_key, "coremark", True).startswith("different inputs"))
+    # Both files with the same placeholder for tests/MANIFEST's digest: no
+    # fingerprint, so no ratio.
+    for ph_ in ("", "unknown", None, "0" * 63):
+        pin_ = dict(g1["protocol"], inputs=dict(g1["protocol"]["inputs"], manifest_sha256=ph_))
+        gph_ = json.loads(json.dumps(g1))
+        gph_["protocol"] = pin_
+        bb = bset_of(variant(protocol=pin_), gph_)
+        check(f"pair_problem: matching placeholders ({ph_!r}) for tests/MANIFEST's digest are no fingerprint",
+              gen.pair_problem(bb, lean_key, base_key, "coremark", True)
+              == "inputs not recorded (no fingerprint of tests/MANIFEST)"
+              and gen.bench_ratio(bb, lean_key, base_key, "coremark", True) is None)
     bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=dict(
         g1["protocol"]["inputs"], repo=dict(g1["protocol"]["inputs"]["repo"], **{"bench/lua/x.lua": "0" * 64})))))
     check("pair_problem: a repository input that differs is named, not blamed on tests/MANIFEST",

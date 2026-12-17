@@ -130,7 +130,10 @@ read as an incomplete line. Nor is a rejection with no located start
 that does not name the unit as `lean-cc` was given it: the driver's
 summaries and file-only refusals all begin `lean-cc: UNIT: ` on one line,
 so `lean-cc: chapter: rejected by lean-c-frontend` before a located
-refusal is the start of that refusal's name. Every record's end
+refusal is the start of that refusal's name. And a rendered diagnostic's line may be a name's first part too: when
+the located refusal's last line does not begin `lean-cc: `, the record
+runs on from it as from an incomplete line
+(`report.c:2:3: note: section\nPANIC: label\nfile.c`). Every record's end
 is found in constant time from tables of the lines, so the joining is
 linear in the output. Here `collect.py` is more
 lenient than `scripts/codegen-baseline.sh`, which reads lines one at a
@@ -272,8 +275,10 @@ not name. Such a file is not read at all
 
 `protocol.inputs` includes the sha256 of `tests/MANIFEST`, and of each
 repository-owned workload input (`bench/run.py`, `REPO_INPUTS`); a pair
-is compared only if both files record both, with a fingerprint of every
-input `bench/run.py` lists (else "inputs not recorded"),
+is compared only if both files record both as SHA-256 digests (64 hex
+digits; a placeholder such as `unknown` is no fingerprint), with a
+fingerprint of every input `bench/run.py` lists (else "inputs not
+recorded"),
 with the same manifest and the same repository inputs (the page names
 those that differ). So any change
 to the manifest separates new results from the baselines measured before

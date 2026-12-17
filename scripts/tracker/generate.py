@@ -380,7 +380,9 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     missing = [k for k in repo_inputs() for x in (ia, ib) if not re.fullmatch(r"[0-9a-f]{64}", str(x["repo"].get(k)))]
     if missing:
         return "inputs not recorded (no fingerprint of " + ", ".join(sorted(set(missing))) + ")"
-    if ia.get("manifest_sha256") is None or ia.get("manifest_sha256") != ib.get("manifest_sha256"):
+    if not all(re.fullmatch(r"[0-9a-f]{64}", str(x.get("manifest_sha256"))) for x in (ia, ib)):
+        return "inputs not recorded (no fingerprint of tests/MANIFEST)"
+    if ia.get("manifest_sha256") != ib.get("manifest_sha256"):
         return "different inputs (re-measure the baselines with the same tests/MANIFEST)"
     if ia != ib:
         ra, rb = ia.get("repo"), ib.get("repo")

@@ -342,9 +342,12 @@ def join_refusals(lines, src=None):
     while i < n:
         x, end = lines[i], None
         if lcc[i]:
-            complete = ((bool(REJECTED.search(x)) and not (LOCATED_ONLY_END.search(x) and not loc[i])
-                         and (loc[i] or named(x)))
-                        or rendered[i] or fail[i])
+            # A rejection or a failure; a rendered diagnostic is complete
+            # too, but may also begin a name (below).
+            strict = ((bool(REJECTED.search(x)) and not (LOCATED_ONLY_END.search(x) and not loc[i])
+                       and (loc[i] or named(x)))
+                      or fail[i])
+            complete = strict or rendered[i]
             if OPEN_REFUSAL.match(x) and not REJECTED.search(x):
                 end = last_open_end if last_open_end > i else None
             else:
@@ -359,6 +362,7 @@ def join_refusals(lines, src=None):
                     e2 = last_rend[stop2 - 1] if stop2 - 1 > i else -1
                     if e2 > e and loc[e2]:
                         e = e2
+                if not strict:
                     # Past rendered `lean-cc: ` diagnostics too, when the
                     # located refusal's last line does not begin
                     # `lean-cc: `: the driver begins every line it writes
@@ -370,7 +374,10 @@ def join_refusals(lines, src=None):
                     # and that last line, which continues the name it
                     # began, every line is the name's
                     # (`chapter\nPANIC: filename\nexample.c`), while a
-                    # failure before it (a real panic) is not.
+                    # failure before it (a real panic) is not. So also
+                    # after a rendered diagnostic, which may itself be the
+                    # name's first part
+                    # (`report.c:2:3: note: section\nPANIC: label\nfile.c`).
                     stop3 = next_fail[i + 1]
                     first = next_rend[i + 1]
                     stop4 = next_lcc[first + 1] if first < n else n
