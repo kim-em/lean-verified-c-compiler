@@ -654,7 +654,8 @@ theorem fincTail_inv (hk : C.arithFltOf L.target k = some f) {c : C.Chunk}
   exact ⟨r, m₂, hfa, hst, hwc⟩
 
 /-- **An instruction of the stages with no step**: this result of the
-load has no completion, so the C redex is undefined (`CombinedLoadUB`). -/
+load has no completion, so C's redex with it is undefined
+(`CombinedLoadUB`). -/
 theorem fincStage_stuck {ρ' : Cfg.Temps} {cs cs' : List St} {i : Instr}
     (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (.flt f, al)) (hk : C.arithFltOf L.target k = some f)

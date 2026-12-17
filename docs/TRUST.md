@@ -1225,9 +1225,10 @@ its boundary assumes of the other code in the process:
     with the floats flag, every file-scope `FENV_ACCESS` pragma
     (`slice.fenv`), so such a unit tests the flags only through a
     foreign call (`fetestexcept`), an external call in the source model
-    whose result may not depend on the hardware flags by this premise: an execution where it does is outside what
+    whose result may not depend on the flags as compiled code left them,
+    by this premise: an execution where it does is outside what
     the theorems cover (a restriction of the model, as for a foreign
-    component that reads flags the unit raised).
+    component whose behaviour depends on flags the unit raised).
     These premises are about the hardware only. They do not make the
     unit's calls of the `<fenv.h>` functions defined C: under
     `FENV_ACCESS` off, setting a control mode (`fesetround`, even to the

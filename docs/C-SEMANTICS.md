@@ -2236,8 +2236,8 @@ outside the dialect (C17 7.6.1p2); reading the rounding mode
 (`fegetround`) and writing flags are not (docs/design/FLOATS.md,
 section 3). The intake does not refuse any of them yet: today `lean-cc`
 compiles a call of `fegetround` or `fesetround` as an ordinary call of
-an external function. A foreign function that changes a control mode
-and returns breaks the profile's premise on concrete executions
+an external function. A foreign function that returns with a control
+mode not at its default breaks the profile's premise on concrete executions
 (docs/PROFILE.md, *Floating point at external calls*), so such an
 execution is outside the theorems. Refusing the mode-setting and
 flag-testing functions in the intake is proposed, not implemented
@@ -2848,12 +2848,12 @@ to an integer type other than `_Bool`.
 
 `NodeInSlice` covers a floating compound assignment when, besides the
 non-volatile lvalue with an access, `op` has a floating form, `ct` is
-`float` or `double` in the kind's format, and both conversions are
+a floating type whose target format is the kind's, and both conversions are
 conversions of the slice (`FltCompoundInSlice`, `ConvInSlice`, the
 conversion back taken as `fltBack`; `fcompound_back_out`,
 `fcompound_tc_out`); and a
-floating `++`/`--` when `l`'s type is `float` or `double`, `ct` is that
-type and the kind is its format (`FltIncDecInSlice`). So such a node
+floating `++`/`--` when `l`'s type is a floating type with a target
+format, `ct` is that type and the kind is its format (`FltIncDecInSlice`). So such a node
 with no step is undefined (`fcompound_inSlice`, `fincDec_inSlice`; an
 `__int128` left operand too, whose floating conversions are in *Small
 constructs*, `fcompound_int128_inSlice`).
@@ -2863,7 +2863,8 @@ refusal, not a claim about C):
 * a volatile left operand (`fcompound_volatile_out`), as for integers
   (*Volatile accesses*): the rules ask a non-volatile lvalue, so such a
   node has no step (`fcompound_volatile_stuck`);
-* `long double`, which has no values on the default target.
+* a floating type with no target format (`long double` on the default
+  target).
 
 The `fenvAccess` flag of the nodes is ignored, as for `arith`: a
 floating operation in the scope of `#pragma STDC FENV_ACCESS ON` is
@@ -6165,8 +6166,8 @@ integer-to-pointer conversion of it does (TS 6010; `rmw_ptr_address`).
 An indeterminate old value has no conversion, so no step (`rmw_indet_ub`).
 A floating operation may permit several results (`FltArith`: a NaN
 operand, F.3), and some of them may have no conversion back to an
-integer object (an out-of-range value, 6.3.1.4p1; a NaN or an infinity,
-4p2):
+integer object (a truncated value out of range, 6.3.1.4p1; a NaN or an
+infinity, 4p2):
 then the operation is undefined although other results have a step
 (`AtomicUBSome.farithBack`, `Step.atomicUBSome`; `rmw_snan_ub`), as
 `RedUB.fcompoundBack` has it for the non-atomic operator; the result of
