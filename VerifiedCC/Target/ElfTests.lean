@@ -1880,7 +1880,8 @@ of a `PT_TLS` (program header 2, `[0x401200, 0x401208)` from file offset
 `0x200`, `p_memsz` 16, `p_align` 8); `.tbss` (section 7, 8 bytes) at
 `0x401208` in its zero-filled tail, where `ld` also puts the next
 section, here `.bss`; `x` is a thread-local symbol of `.tbss` (its value
-8, an offset in the TLS block). -/
+8, an offset in the TLS block), and `.data`'s symbols thread-local
+symbols of `.tdata`. -/
 
 def tlsSeg : Elf.Segment :=
   { index := 2, type := 7, flags := 4, offset := 0x200, vaddr := 0x401200, filesz := 8, memsz := 16, align := 8 }
@@ -1897,7 +1898,9 @@ def tlsF (g : Elf.Segment := tlsSeg) (tdataFlags : Nat := 0x403) (extra : List E
       segments := f.segments ++ [g] ++ extra
       sections := f.sections.map (fun s => if s.index == 2 then { s with name := ".tdata", flags := tdataFlags } else s) ++
         [tbss tbssSec]
-      symbols := f.symbols.map fun y => if y.name == "x" then { y with type := 6, value := 8, shndx := 7 } else y }
+      symbols := f.symbols.map fun y =>
+        if y.name == "x" then { y with type := 6, value := 8, shndx := 7 }
+        else if y.shndx == 2 && tdataFlags &&& 0x400 != 0 then { y with type := 6, value := y.value - 0x401200 } else y }
   | .error _ => dynF
 
 def tlsView (f : Elf.File) : Except Elf.Error (List (String × Nat × Nat × Bool × Bool × Bool) × List RawSym) := do
@@ -1986,10 +1989,16 @@ theorem tls_inside : True := by
   -- `.tdata` at another file offset than `PT_TLS` maps to its address.
   run_tac (expectEq (tlsErr { tlsF with sections := tlsF.sections.map fun s => if s.index == 2 then { s with offset := 0x208 } else s })
     (some (.badSection 2 "thread-local section .tdata: its file offset 0x208 is not the one PT_TLS maps to its address")))
-  -- A thread-local symbol with a reserved index (`SHN_ABS`), whatever
-  -- the section at that position.
-  run_tac (expectEq (tlsErr tlsAbsF)
-    (some (.badSymbol 3 "thread-local symbol x is not defined in a thread-local section")))
+  -- A thread-local symbol at `SHN_ABS` (GNU ld's absolute alias, a TLS
+  -- offset) passes, and an ordinary one there is not taken for a
+  -- symbol of the thread-local section at that position of the table.
+  run_tac expectEq (tlsErr tlsAbsF) none
+  run_tac (expectEq (({ tlsAbsF with symbols := tlsAbsF.symbols.map fun y => if y.name == "x" then { y with type := 1 } else y } : Elf.File).tlsErrors.toOption)
+    (some ()))
+  -- An ordinary symbol in a thread-local section, which has no storage
+  -- in the image.
+  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with type := 1 } else y })
+    (some (.badSymbol 3 "symbol x is defined in a thread-local section but is not STT_TLS")))
   -- A thread-local symbol defined outside a thread-local section.
   run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with shndx := 1 } else y })
     (some (.badSymbol 3 "thread-local symbol x is not defined in a thread-local section")))

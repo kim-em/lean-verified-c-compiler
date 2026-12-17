@@ -5182,5 +5182,7 @@ and `m6-dso-size` gained the `.tbss` exclusion in their hunks.
 | `elf-sec-align-parse` | Elf | parseSectionRaw: sh_addralign is not read (every section's alignment is 1) | ElfTests `tls_align` | none |
 | `elf-tls-interp` | Elf | File.tlsErrors: PT_INTERP's range misses the interpreter's name (the p_filesz bytes the loader reads) | ElfTests `tls_meets` | none |
 | `elf-tls-sec-offset` | Elf | File.tlsErrors: a .tdata may be at another file offset than PT_TLS maps to its address | ElfTests `tls_inside` | none |
-| `elf-tls-sym-reserved` | Elf | File.tlsErrors: a thread-local symbol's reserved section index is looked up as a position | ElfTests `tls_inside` | none |
-| `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | tests/link-image.sh (not measured) |
+| `elf-tls-sym-reserved` | Elf | File.tlsErrors: a symbol's reserved section index is looked up as a position | ElfTests `tls_inside` | none |
+| `elf-tls-sym-abs` | Elf | File.tlsErrors: a thread-local symbol at SHN_ABS (GNU ld's absolute alias) is refused | ElfTests `tls_inside` | none |
+| `elf-tls-sym-object` | Elf | File.tlsErrors: an ordinary symbol may be defined in a thread-local section | ElfTests `tls_inside` | none |
+| `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | none (the reader refuses such an anchor first) |

@@ -979,11 +979,19 @@ def tlsErrors : R Unit := do
         throw (.badSection s.index s!"section {s.name} meets PT_TLS's initialization image [{hex lo}, {hex mid})")
   | g :: h :: _ => throw (.badSegment h.index s!"a second PT_TLS (the first is program header {g.index})")
   -- A defined thread-local symbol, which the view leaves out
-  -- (`definedSymbols`), names a thread-local section.
+  -- (`definedSymbols`), names a thread-local section or is `SHN_ABS`
+  -- (GNU ld's absolute alias of one, a TLS offset). Every symbol the
+  -- view keeps is outside the thread-local sections, which have no
+  -- storage in the image.
   let secs := f.sections.toArray
   for y in f.symbols do
-    if y.type == STT_TLS && y.defined && (y.shndx ≥ SHN_LORESERVE || !((secs[y.shndx]?.map (·.tls)).getD false)) then
-      throw (.badSymbol y.index s!"thread-local symbol {y.name} is not defined in a thread-local section")
+    if y.defined && y.index != 0 then
+      let inTls := y.shndx < SHN_LORESERVE && (secs[y.shndx]?.map (·.tls)).getD false
+      if y.type == STT_TLS then
+        unless inTls || y.shndx == SHN_ABS do
+          throw (.badSymbol y.index s!"thread-local symbol {y.name} is not defined in a thread-local section")
+      else if inTls && y.type != STT_SECTION && y.type != STT_FILE then
+        throw (.badSymbol y.index s!"symbol {y.name} is defined in a thread-local section but is not STT_TLS")
 
 /-! ### Position-independent executables (milestone 6)
 

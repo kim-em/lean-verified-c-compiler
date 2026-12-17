@@ -655,6 +655,13 @@ if gcc -c -O2 -fpie "$src/tls-align.c" -o "$out/tls-align.o" \
   && checka "$out/tlsalign" 2>"$out/err" && runad "$out/tlsalign" && tls_ran; then
   pass "a PIE with a foreign object's 64-byte-aligned TLS passes (and runs)"
 else fail "the 64-byte-aligned foreign-TLS PIE must pass and run: $(head -5 "$out/err")"; fi
+# GNU ld's absolute alias of a thread-local symbol (STT_TLS at SHN_ABS,
+# its value a TLS offset) passes.
+if pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls.o" -Wl,--defsym,tls_alias=tls_count+0 -o "$out/tlsabs" \
+  && LC_ALL=C readelf -sW "$out/tlsabs" | awk '$8 == "tls_alias" && $4 == "TLS" && $7 == "ABS" { f = 1 } END { exit !f }' \
+  && checka "$out/tlsabs" 2>"$out/err" && runad "$out/tlsabs" && tls_ran; then
+  pass "a PIE with an absolute alias of a foreign thread-local symbol passes (and runs)"
+else fail "the absolute-TLS-alias PIE must pass and run: $(head -5 "$out/err")"; fi
 unset VCC_TLS_MARK
 corrupt_from tlspie tls-dup tlsdup \
   && reject "a second PT_TLS" "a second PT_TLS (the first is program header" checka "$out/tls-dup"
@@ -673,7 +680,7 @@ corrupt_from tlspie tls-meet allocdup .comment .tdata \
 tlsanc=$(nm "$out/tlspie" | awk '$3 ~ /^__vcc_data\.Lva/ { print $3; exit }')
 [ -n "$tlsanc" ] || fail "the foreign-TLS PIE has no anchor of a.c's .data"
 corrupt_from tlspie tls-anchor symsec "$tlsanc" .tdata \
-  && reject "an anchor of ours in .tdata" "is in the thread-local section .tdata" checka "$out/tls-anchor"
+  && reject "an anchor of ours in .tdata (not STT_TLS)" "symbol $tlsanc is defined in a thread-local section but is not STT_TLS" checka "$out/tls-anchor"
 corrupt_from tlspie tls-sym symtype table 6 \
   && reject "our symbol table made STT_TLS, outside a thread-local section" "thread-local symbol table is not defined in a thread-local section" checka "$out/tls-sym"
 corrupt_from tls-sym tls-sym2 symsec table .tdata \

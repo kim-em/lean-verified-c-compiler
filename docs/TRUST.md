@@ -1690,15 +1690,18 @@ included); every thread-local section allocated and inside it (`.tdata`
 in the image, `.tbss` in the tail), its alignment (0 or a power of
 two) at most `p_align` and
 met by its address, none without it; and, if the image is not empty, no
-other allocated section meeting it; and every defined thread-local
-symbol in a thread-local section. `.tdata` is then a foreign
+other allocated section meeting it; every defined thread-local
+symbol in a thread-local section or at `SHN_ABS` (GNU ld's absolute
+alias of one, also a TLS offset), and no other symbol (but a section or
+file symbol) in one. `.tdata` is then a foreign
 section of the reader's view like any other, its contents opaque to the
 model (`ImageCheck.foreignPieces`), `.tbss` is left out of the view (its
 addresses are offsets in a TLS block, which `ld` also gives to the
 sections after it), a thread-local symbol is no symbol of the view
 (its value is an offset, not an address; `Elf.File.definedSymbols`),
 and the check refuses a piece of ours anchored in a thread-local
-section (`ImageCheck.place`, `.anchorTls`). So no byte the check
+section (`ImageCheck.place`, `.anchorTls`; the reader has already
+refused its symbol, which is not `STT_TLS`). So no byte the check
 relies on is a byte of the initialization image, and no proof reads
 its contents. Trusted, beyond the cases above:
 
