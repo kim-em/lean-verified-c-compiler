@@ -208,7 +208,7 @@ or the left operand of a comma. The lexical check admits it only with
 `--allow memcpy` (`difftest.py` passes it for `+memcpy`). The opt-in
 feature `+const` adds `const` and `restrict` (in the slice since
 milestone 4, docs/design/SLICES.md, *Qualifiers*): `const int` globals
-(in `.rodata`), locals and parameters, read only and never addressed,
+(in `.rodata`: their initialisers are literals), locals and parameters, read only and never addressed,
 since the generator's pointers are `int *`; `int *const` locals and
 parameters, written through but never assigned; `const int *` locals,
 read through; and reads through a pointer to `int` converted to `const

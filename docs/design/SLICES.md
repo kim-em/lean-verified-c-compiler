@@ -161,8 +161,12 @@ stays refused, and so does the alignment of an aligned typedef.
   `C.localKind`), a store to it is undefined (6.7.3p6, `Mem.Store`), and
   its initialiser is an initialisation (`Mem.Initialise`), which a
   read-only object admits (docs/C-SEMANTICS.md, *Accesses*). The
-  lowering already followed it: a `const` global goes to `.rodata`
-  (`Lower.global`: `C.constObj` and the frontend's placement), a `const`
+  lowering already followed it: a `const` global is a read-only object
+  of the lowered unit (`Lower.global`: `C.constObj` and the frontend's
+  placement), placed in `.rodata` unless its initialiser holds an
+  address, which the loader relocates, so in `.data` (`Emit.globalKind`;
+  `int *const p = &x;`): C's non-writability does not promise a
+  read-only section. A `const`
   local's slot is read-only (`SlotDecl.writable`) and its initialiser an
   `init`, not a `store`. Writing through a cast to a `const` object is
   undefined; the compiler does not detect it.
@@ -198,9 +202,10 @@ for per-member `const` lifts the refusal. Also `volatile` at any level
 `__builtin_memcpy` (the `void *` slice).
 
 Tests: `tests/intake/accept/const.c` (replacing the rejection fixture
-`const.c`) and `tests/intake/accept/stringh.c` (glibc's `<string.h>`
-prototypes, defined by its foreign component), run end to end against
-gcc; `tests/lean/IntakeTests.lean`
+`const.c`; with calls through prototypes whose parameters' qualifiers
+differ from the definition's), run end to end against gcc; the intake
+check in `tests/run.sh` of calls of glibc's `<string.h>`, `<stdio.h>`
+and `<stdlib.h>` functions (hosted, so checked, not linked); `tests/lean/IntakeTests.lean`
 (`memcpy_size_const_type`); difftest feature `+const`
 (`tests/difftest/`).
 

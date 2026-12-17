@@ -1454,6 +1454,29 @@ for f in "$root"/tests/intake/accept/*.c "$root"/tests/fixtures/*/[ab].c; do
   if "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "intake: accepts $n"
   else fail "intake: accepts $n: $(head -3 "$out/s1.err")"; fi
 done
+# glibc's <string.h>, <stdio.h> and <stdlib.h> declarations with const and
+# restrict parameters are in the slice when called (the qualifiers slice,
+# docs/design/SLICES.md, *Qualifiers*); hosted, so checked, not linked.
+cat > "$out/libc-const.c" <<'EOF'
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+int main(void) {
+  char a[8]; char b[8];
+  a[0] = 'h'; a[1] = 'i'; a[2] = 0;
+  strcpy(b, a); strcat(b, a); strncpy(b, a, 2);
+  const char *c = strchr(b, 'i');
+  int r = (int)strlen(b) + strcmp(a, b) + strncmp(a, b, 2) + (c != 0) + (strstr(b, a) != 0);
+  r += atoi(a) + (int)strtol(a, 0, 10) + (getenv(a) != 0);
+  FILE *f = fopen(a, a);
+  if (f) { fputs(a, f); fclose(f); }
+  puts(b);
+  return r;
+}
+EOF
+if "$cc" -fsyntax-only "$out/libc-const.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then
+  pass "intake: calls of glibc's string.h, stdio.h and stdlib.h functions with const and restrict parameters are in the slice"
+else fail "intake: glibc const declarations: $(head -3 "$out/s1.err")"; fi
 for f in "$root"/tests/intake/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }

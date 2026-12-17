@@ -901,7 +901,12 @@ class Gen:
             for _ in range(r.randrange(0, 3)):
                 name = self.fresh("gp")
                 # An address constant: never another pointer variable.
-                pe = self.r.choice([s for s in self.ptr_sources(GLOBAL) if s[0].startswith(("&", "("))])
+                srcs = [s for s in self.ptr_sources(GLOBAL) if s[0].startswith(("&", "("))]
+                if not srcs:
+                    # With const every int global may be const, so not
+                    # addressable, and with -arrays there is no array.
+                    break
+                pe = self.r.choice(srcs)
                 out.append(f"int *{name} = {pe[0]};")
                 self.globals.append(Var(name, "ptr", GLOBAL, lifetime=GLOBAL))
         # rt.c's dt_touch reads and writes this exported global.

@@ -153,19 +153,27 @@ def check(text, allow=()):
                              and inner[0][2] not in C_KEYWORDS and b >= 0 and toks[b][2] in DECL_KEYWORDS)
                     if control or not (k >= 0 and k + 1 < i - 1 and toks[k + 1][2] == "*" or named):
                         prev = None
+                # With const, the qualifiers are part of the type name, on the
+                # base type and after each `*`.
+                quals = ("const", "restrict") if "const" in allow else ()
                 j = i + 1
                 base = []
-                while j < len(toks) and toks[j][2] in names:
+                while j < len(toks) and (toks[j][2] in names or toks[j][2] in quals):
                     base.append(toks[j][2])
                     j += 1
                 stars = 0
-                while base and j < len(toks) and toks[j][2] == "*":
-                    stars += 1
+                while any(b in names for b in base) and j < len(toks) and toks[j][2] in ("*",) + quals:
+                    stars += toks[j][2] == "*"
                     j += 1
-                if base and j < len(toks) and toks[j][2] == ")" and not (
+                if any(b in names for b in base) and j < len(toks) and toks[j][2] == ")" and not (
                         prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"
                                   or (ints and prev[2] == "sizeof"))):
-                    if not ints:
+                    # The one pointer cast in the slice the generator writes:
+                    # to `const int *`, a qualification conversion of an
+                    # `int *` (C17 6.3.2.3p2).
+                    if quals and stars == 1 and sorted(base) == ["const", "int"] and toks[j - 1][2] == "*":
+                        pass
+                    elif not ints:
                         errs.append((ln, "cast"))
                     elif stars or "void" in base:
                         errs.append((ln, "cast to a pointer or void type"))

@@ -2,7 +2,9 @@
    objects (static, automatic, parameters, arrays and structures), pointers
    to const, const pointers, the qualification conversions of C17
    6.3.2.3p2 (char * to const char *, as an argument, by assignment, a
-   cast and in ?:), and restrict pointers (original work, Apache-2.0). */
+   cast and in ?:), restrict pointers, and calls through prototypes whose
+   parameters' qualifiers differ from the definition's (compatible, C17
+   6.7.6.3p15) (original work, Apache-2.0). */
 const int k = 7;
 static const unsigned char tab[5] = {1, 2, 3, 5, 8};
 const long tentative;
@@ -30,6 +32,13 @@ static void copy(int *restrict d, const int *restrict s, const int n) {
 
 static int ptsum(const struct pt *p) { return p->x + p->y; }
 
+int deref(int *p);
+int addk(int k, const char *s);
+static const char name[3] = {4, 5, 0};
+static int early(void) { return deref(&counter) + addk(1, name); }
+int deref(int *const p) { return *p; }
+int addk(const int k, const char *const s) { return k + s[0]; }
+
 static const int *pick(int c, const int *a, int *b) { return c ? a : b; }
 
 int main(void) {
@@ -48,5 +57,6 @@ int main(void) {
   int r = len(m) + len(cm) + len(ccm) + z + k + tab[4] + (int)tentative;
   r += sum(arr, 3) + sum(w, 3) + *cp + ptsum(&origin) + ptsum(&pts[1]) + ptsum(&local);
   r += *pick(0, &z, &counter) + *pick(1, &arr[1], w) + local.y + origin.x;
-  return r - 471;
+  r += early();
+  return r - 478;
 }

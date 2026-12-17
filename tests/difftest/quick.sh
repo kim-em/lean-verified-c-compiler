@@ -93,6 +93,12 @@ py "$here/gen_slice.py" --seed 3 --features +const --size large > "$out/const.c"
 if grep -q 'const int \*' "$out/const.c" && grep -q 'restrict' "$out/const.c" && ! py "$here/check_slice.py" "$out/const.c" >/dev/null \
    && py "$here/check_slice.py" --allow const "$out/const.c" >/dev/null
 then pass "feature const: const and restrict, admitted lexically only with --allow const"; else fail "feature const: generator or lexical check"; fi
+# A cast to a qualified pointer other than `const int *` (here `const void
+# *`, outside the slice) stays a lexical violation with --allow const.
+printf 'int f(int *p) { return (const void *)p == 0; }\nint g(int *p) { return *(int *const)p; }\n' > "$out/constcast.c"
+if [ "$(py "$here/check_slice.py" --allow const "$out/constcast.c" | grep -c ': cast$')" -eq 2 ]
+then pass "feature const: the lexical check refuses casts to qualified pointer types other than const int *"
+else fail "feature const: the lexical check on qualified casts"; fi
 # The integer types (feature ints): the rest of the program is unchanged
 # by the feature, the lexical check admits it only with --allow ints, and
 # the generator's model re-evaluates every expression it emits.

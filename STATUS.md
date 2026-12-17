@@ -69,7 +69,7 @@ waiting for the language slices.
 
 - *(milestone 4, qualifiers)* The intake accepts `const` and `restrict`
   at any level of a type (`Slice.sliceQuals`): `const` objects, static
-  (in `.rodata`) and automatic, `const` parameters, arrays of `const`
+  (in `.rodata` unless the initialiser holds an address) and automatic, `const` parameters, arrays of `const`
   elements, `const` structures and unions, pointers to `const`, `const`
   pointers, `restrict` pointers, and the qualification conversions
   (`char *` to `const char *`, C17 6.3.2.3p2). Calls of glibc's
@@ -80,8 +80,8 @@ waiting for the language slices.
   with a `const` member (the semantics does not yet track `const` per
   member), and qualified `void` (`const void *`) outside
   `__builtin_memcpy` (docs/design/SLICES.md, *Qualifiers*). Tests:
-  `tests/intake/accept/const.c`, `tests/intake/accept/stringh.c`,
-  difftest feature `+const`.
+  `tests/intake/accept/const.c`, the glibc header check in
+  `tests/run.sh`, difftest feature `+const`.
 - *(milestone 4, integer types)* The intake (`Slice`, `Typed`) accepts
   every integer type but `__int128` and `unsigned __int128`: `_Bool`,
   `char`, `signed char`, `unsigned char`, `short`, `unsigned short`,
