@@ -170,8 +170,14 @@ private def feOk (args : List String) : Bool :=
 -- The C99 dialects stay refused with C input, though the pinned frontend
 -- parses them (#147): the semantics is referenced to C17 (decision 70 open).
 #guard !feOk ["-std=c99", "x.c"] && !feOk ["-std=gnu99", "x.c"] && !feOk ["-std=iso9899:1999", "x.c"]
-#guard ["c11", "c17", "c18", "c23", "gnu11", "gnu17", "gnu23", "iso9899:2011", "iso9899:2017"].all
+#guard ["c11", "c17", "c18", "gnu11", "gnu17", "gnu18", "iso9899:2011", "iso9899:2017", "iso9899:2018"].all
   fun d => feOk [s!"-std={d}", "x.c"]
+-- So do the C23 ones: the host's `gcc -E` preprocesses C input, and the
+-- pinned GCC 11 has no reliable C23 preprocessing.
+#guard ["c23", "c2x", "gnu23", "gnu2x"].all fun d => !feOk [s!"-std={d}", "x.c"]
+#guard (match ok ["-std=gnu23", "x.c"] with
+  | some o => match frontendOptions o with | .error e => e == c23Msg "gnu23" | .ok _ => false
+  | none => false)
 #guard (match ok ["-std=c99", "x.c"] with
   | some o => match frontendOptions o with | .error e => e == c99Msg "c99" | .ok _ => false
   | none => false)

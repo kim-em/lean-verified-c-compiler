@@ -188,7 +188,13 @@ def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX
 /-- The refusal of a C99 dialect (`-std=c99`, `c9x`, `iso9899:1999`,
 `iso9899:199x`, `gnu99`, `gnu9x`) for C input. -/
 def c99Msg (s : String) : String :=
-  s!"lean-cc: '-std={s}' (C99) is not supported with C input: the C semantics is referenced to C17, so lean-cc accepts c11, c17, c23 and their gnu forms"
+  s!"lean-cc: '-std={s}' (C99) is not supported with C input: the C semantics is referenced to C17, so lean-cc accepts c11, c17 and their gnu forms"
+
+/-- The refusal of a C23 dialect (`-std=c23`, `c2x`, `gnu23`, `gnu2x`) for
+C input: the host preprocessor lean-cc uses (`gcc -E`) does not preprocess
+C23 reliably. -/
+def c23Msg (s : String) : String :=
+  s!"lean-cc: '-std={s}' (C23) is not supported with C input: lean-cc preprocesses it with the host's gcc -E, which has no reliable C23 preprocessing (an #elifdef can be skipped without a diagnostic), so lean-cc accepts c11, c17 and their gnu forms"
 
 def frontendOptions (o : Options) : Except String CFrontend.Options := do
   let dialect ← match o.std with
@@ -197,8 +203,15 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
       -- The C99 dialects, which lean-c-frontend accepts since its repin
       -- (#147), stay refused: the semantics is referenced to C17, and
       -- whether to take a C99 dialect is an open decision (70).
-      | some d => if d.std == .c99 then throw (c99Msg s) else pure d
-      | none => throw s!"lean-cc: '-std={s}' is not supported with C input by lean-c-frontend (it accepts c11, c17, c23 and their gnu forms)"
+      -- The C23 dialects are refused too: C input is preprocessed by the
+      -- host's `gcc -E` (`cpp := .external` below), and the pinned GCC 11
+      -- has no real C23 preprocessing (under its `-std=c2x` an `#elifdef`
+      -- after a false `#if` is skipped without a diagnostic).
+      | some d =>
+        if d.std == .c99 then throw (c99Msg s)
+        else if d.std == .c23 then throw (c23Msg s)
+        else pure d
+      | none => throw s!"lean-cc: '-std={s}' is not supported with C input by lean-c-frontend (lean-cc accepts c11, c17 and their gnu forms)"
   let noWarnings := o.cppFlags.contains "-w"
   -- The frontend has no option making warnings errors; refuse the flags
   -- that would, rather than report success where GCC fails.

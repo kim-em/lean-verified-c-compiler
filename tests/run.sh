@@ -1838,11 +1838,14 @@ if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "intake: a p
 else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer in a static _Bool initialiser refused" || fail "intake: boolinit.c: $(head -3 "$out/s1.err")"; fi
 # Issue #62: in C23 a cast to typeof(true) converts to _Bool with no
-# _Bool keyword; the fold would hide the null-pointer arithmetic.
+# _Bool keyword; the fold would hide the null-pointer arithmetic. C23 input
+# is refused as a dialect now (Frontend.c23Msg: the host gcc -E has no
+# reliable C23 preprocessing), before the fold; Driver/BoolInit.lean's C23
+# case is kept and unit-tested (DriverTests, issue #62).
 printf 'int x = (typeof(true))((int *)0 + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
 if "$cc" -std=c23 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to typeof(true) in a static initialiser (booltypeof.c, -std=c23) must be refused"
-else grep -q "^lean-cc: $out/booltypeof.c:1:10: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
-  && pass "intake: a pointer converted to typeof(true) in a static initialiser refused (-std=c23)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
+else grep -q "'-std=c23' (C23) is not supported with C input" "$out/s1.err" \
+  && pass "intake: booltypeof.c (-std=c23) refused, by the C23 dialect refusal" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
 # The same through a static structure's member (its initialiser is folded
 # member by member, Driver/BoolInit.lean, compInitBad).
 printf 'int a[2];\nstruct s { int x; } g = { (_Bool)(a + 100) };\nint main(void) { return g.x; }\n' > "$out/boolinit-s.c"
@@ -1928,10 +1931,25 @@ for d in c99 gnu99 iso9899:1999; do
       pass "intake: -std=$d (C99) refused with C input ($m)"
     else fail "intake: -std=$d $m message: $(head -3 "$out/s1.err")"; fi
   done
-  "$cc" -E -std=$d "$s1/accept/control.c" -o "$out/c99.i" 2>"$out/s1.err" && [ -s "$out/c99.i" ] \
-    && pass "intake: -std=$d still preprocesses with -E" || fail "intake: -std=$d -E: $(head -3 "$out/s1.err")"
+  # Fresh output that shows the C99 dialect was selected.
+  rm -f "$out/c99.i"; printf 'long v = __STDC_VERSION__;\n' > "$out/c99v.c"
+  "$cc" -E -P -std=$d "$out/c99v.c" -o "$out/c99.i" 2>"$out/s1.err" && grep -q "^long v = 199901L;" "$out/c99.i" \
+    && pass "intake: -std=$d still preprocesses with -E, as C99 (__STDC_VERSION__ 199901L)" || fail "intake: -std=$d -E: $(head -3 "$out/s1.err")"
 done
-for d in c9x iso9899:199x gnu9x; do
+# The C23 dialects are refused too (Frontend.c23Msg): the host gcc -E,
+# which preprocesses C input, has no reliable C23 preprocessing (GCC 11
+# skips an #elifdef after a false #if without a diagnostic).
+printf '#if 0\nint main(void) { return 1; }\n#elifdef __STDC__\nint main(void) { return 0; }\n#else\nint main(void) { return 2; }\n#endif\n' > "$out/elifdef.c"
+for d in c23 c2x gnu23 gnu2x; do
+  for m in -fsyntax-only -c; do
+    rm -f "$out/c23.o"
+    if "$cc" $m -std=$d "$out/elifdef.c" -o "$out/c23.o" 2>"$out/s1.err"; then fail "intake: -std=$d $m must be refused"
+    elif grep -q "'-std=$d' (C23) is not supported with C input" "$out/s1.err" && [ ! -e "$out/c23.o" ]; then
+      pass "intake: -std=$d (C23) refused with C input ($m)"
+    else fail "intake: -std=$d $m message: $(head -3 "$out/s1.err")"; fi
+  done
+done
+for d in iso9899:2024 c9x iso9899:199x gnu9x; do
   if "$cc" -fsyntax-only -std=$d "$s1/accept/control.c" 2>"$out/s1.err"; then fail "intake: -std=$d must be refused"
   elif grep -q "unsupported dialect '-std=$d'" "$out/s1.err"; then pass "intake: -std=$d refused by name"
   else fail "intake: -std=$d message: $(head -3 "$out/s1.err")"; fi

@@ -647,12 +647,35 @@ defaults.
 
 **Dialect.** `-std=` with the C99, C11, C17 and C23 names and their GNU
 forms (`Args.knownStd`). C input that is checked or compiled
-(`-fsyntax-only`, `-c`, a link) takes the C11, C17 and C23 ones: the C
-semantics is referenced to C17, so the C99 dialects (`c99`, `gnu99`,
-`iso9899:1999`, which the frontend parses, and `c9x`, `gnu9x`,
-`iso9899:199x`, which `knownStd` does not list) are refused there
-(`Frontend.c99Msg`). Preprocessing alone (`-E`) still accepts the names
-in `knownStd`, C99 ones included, as GCC's preprocessor does.
+(`-fsyntax-only`, `-c`, a link) takes the C11 and C17 ones only:
+* the C99 dialects (`c99`, `gnu99`, `iso9899:1999`, which the frontend
+  parses, and `c9x`, `gnu9x`, `iso9899:199x`, which `knownStd` does not
+  list) are refused, since the C semantics is referenced to C17
+  (`Frontend.c99Msg`);
+* the C23 dialects (`c23`, `c2x`, `gnu23`, `gnu2x`; `iso9899:2024` is
+  not in `knownStd`) are refused, since C input is preprocessed by the
+  host's `gcc -E` (`cpp := .external`, below) and the pinned GCC 11 has
+  no reliable C23 preprocessing: under its `-std=c2x` an `#elifdef` after
+  a false `#if` is skipped without a diagnostic, so the wrong branch
+  would be compiled (`Frontend.c23Msg`). Preprocessing alone (`-E`) passes a name in
+`knownStd`, C99 ones included, unchanged to the host's `gcc -E`, so
+whether it works depends on the installed GCC (GCC 11 refuses
+`-std=c23` and suggests `-std=c2x`).
+
+**Preprocessor.** C input is preprocessed by the host's `gcc -E`
+(`Frontend.frontendOptions` sets `cpp := .external`; lean-c-frontend's
+default since the #147 repin is its built-in preprocessor, which the
+separate-link replay cannot use yet; issue #258). Its known limitations, besides
+C23 (above):
+* `_Pragma` with a prefixed string literal (`_Pragma(u8"pack(1)")`,
+  whose prefix C17 6.10.9p1 deletes): GCC 11 does not recognise the
+  pragma, warns, and lays the structure out by default, so lean-cc
+  compiles the program as gcc does, with the default layout.
+* Feature probes are answered by the host GCC, not the frontend:
+  `__has_attribute(cleanup)` is 1 in the GNU dialects, and the frontend
+  then refuses the attribute, so a program whose portable fallback the
+  probe would select is refused, not miscompiled.
+
 
 **Queries**, answered without compiling (as in GCC, inputs are then
 ignored): `--version`, `-dumpversion`, `-dumpfullversion`, `-dumpmachine`,
