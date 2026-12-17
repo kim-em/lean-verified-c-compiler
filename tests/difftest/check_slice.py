@@ -370,9 +370,13 @@ def str_context_ok(toks, i, starts=None, block=None):
     # `] = {"..."}` (or `{"...",}`); not `{"hi"[0]}`, an element indexing
     # a literal, nor `{"a", "b"}`.
     after2 = toks[e + 2][2] if e + 2 < len(toks) else None
+    # The token after the list's `}`, which must end the declarator too
+    # (`;` or `,`; not `{"x"}[0]`).
+    close = e + 1 if after == "}" else e + 2
+    end = toks[close + 1][2] if close + 1 < len(toks) else None
     if prev[-2:] == ["]", "="] and after in (";", ","):
         k = j - 2
-    elif prev == ["]", "=", "{"] and (after == "}" or (after == "," and after2 == "}")):
+    elif prev == ["]", "=", "{"] and (after == "}" or (after == "," and after2 == "}")) and end in (";", ","):
         k = j - 3
     else:
         return False
@@ -671,6 +675,23 @@ def vla_bound(toks, i):
             return True
         k += 1
     bound = toks[i + 1:k]
+    if any(t[1] == "str" for t in bound):
+        # A bound on a string literal's size is classified only as the
+        # whole bound `sizeof "..."` (adjacent literals, parentheses
+        # allowed), at least 1. Arithmetic on it has size_t's conversions,
+        # which are not modelled, and may give 0 or wrap (`[sizeof "x" -
+        # 2]`, an empty array outside the slice, slice.type), so it is
+        # refused, conservatively, as if variable.
+        def bare(b):
+            while len(b) >= 2 and b[0][2] == "(" and b[-1][2] == ")" and skip_group(b, 0) == len(b):
+                b = b[1:-1]
+            return b
+        b = bare(bound)
+        if not (b and b[0][2] == "sizeof"):
+            return True
+        lits = bare(b[1:])
+        return not (lits and all(t[1] == "str" and t[2].startswith('"') and str_units(t[2]) is not None
+                                 for t in lits))
     if not any(t[2] in NON_ICE_OPS or is_assign_op(t[2]) for t in bound):
         return False
     # An operator no integer constant expression has (6.6p3: comma,

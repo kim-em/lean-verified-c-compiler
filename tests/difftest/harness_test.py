@@ -925,10 +925,12 @@ def run(d):
           ("int f(void) { int a[0xffffffffu + 1u ? 2 : (1, 3)]; return 0; }\n", ("ints",)),
           ("int a[7 / 2 ? 2 : (1, 1)];\n", ()),
           ("int a[" + "(" * 400 + "1 ? 2 : (1, 1)" + ")" * 400 + "];\n", ()),
-          ("signed char a[2] = (char[2]){1, 2};\n", ("ints", "strinit"))))
+          ("signed char a[2] = (char[2]){1, 2};\n", ("ints", "strinit")),
+          # Arithmetic on a literal's size in a bound is refused since round 37.
+          ("int a[sizeof \"a\" \"b\" + (0 && (1, 2))];\n", ("strinit",))))
       and not any(check_slice.check(x, a) for x, a in (
           ("int a[1 || 0 || (1, 2)];\n", ()),
-          ("int a[sizeof \"a\" \"b\" + (0 && (1, 2))];\n", ("strinit",)),
+          ("int a[sizeof (\"a\" \"b\")];\n", ("strinit",)),
           ("int a[2] = (signed int[2]){1, 2};\n", ("ints",)),
           ("long int a[2] = (long[2]){1, 2};\n", ("ints",)))))
     t("lexical slice check: unnamed VLA parameters, excess compound literal elements, incomplete arrays of pointers refused; repeated qualifiers kept (round 26)",
@@ -980,6 +982,17 @@ def run(d):
       and not check_slice.check("int f(void) { return sizeof (char[]){1,2,3} + sizeof (char[2]){1}; }\n", ("strinit",)))
     t("lexical slice check: a bound of many sizeof terms is evaluated in linear time",
       not check_slice.check("int f(void) { int a[" + " + ".join(["sizeof(0,1)"] * 20000) + " + (0 && (1, 2))]; return 0; }\n", ("ints",)))
+    t("lexical slice check: a bound on a string literal's size is taken only as the whole bound (round 37)",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "int main(void) { char a[sizeof \"x\" - 2]; return sizeof a; }\n",
+          "char a[sizeof \"x\" + 1];\n", "char a[sizeof L\"x\"];\n"))
+      and not any(check_slice.check(x, ("strinit",)) for x in (
+          "char a[sizeof \"x\"];\n", "char a[sizeof (\"x\" \"y\")];\n",
+          "int main(void) { char a[(sizeof \"ab\")]; return sizeof a; }\n")))
+    t("lexical slice check: a braced string initialiser must end the declarator (round 37)",
+      bool(check_slice.check("char a[] = {\"x\"}[0];\n", ("strinit",)))
+      and bool(check_slice.check("char a[] = {\"x\",}[0];\n", ("strinit",)))
+      and not check_slice.check("char a[] = {\"x\"}, b[] = {\"y\",};\n", ("strinit",)))
     t("lexical slice check: a compound literal under sizeof with a pointer or group beside an array suffix is refused (round 36)",
       all(bool(check_slice.check(f"int f(void) {{ return sizeof {c}; }}\n", ("strinit",)))
           for c in ("(char *[2][2]){{0}}", "(char *[1]){0, 0}", "(char (*)[2]){0}", "(char *[2]){0, 0}"))
