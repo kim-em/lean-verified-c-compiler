@@ -190,14 +190,14 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.
 example {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     (Expr.ftruth (.fconst (f := .f64) 0x8000000000000000)).eval G ρ = some (.int 0) ∧
       C.truth m (.f64 0x8000000000000000) = some false := by
-  have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; decide +kernel
+  have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; dsimp only; decide +kernel
   exact ⟨eval_ftruth (G := G) (ρ := ρ) ⟨rfl, by simp [TyOK]⟩ h, h⟩
 
 /-- `ftruth` of a quiet NaN is 1, C's truth value of a NaN, true. -/
 example {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     (Expr.ftruth (.fconst (f := .f64) 0x7FF8000000000000)).eval G ρ = some (.int 1) ∧
       C.truth m (.f64 0x7FF8000000000000) = some true := by
-  have h : C.truth m (.f64 0x7FF8000000000000) = some true := by unfold C.truth; decide +kernel
+  have h : C.truth m (.f64 0x7FF8000000000000) = some true := by unfold C.truth; dsimp only; decide +kernel
   exact ⟨eval_ftruth (G := G) (ρ := ρ) ⟨rfl, by simp [TyOK]⟩ h, h⟩
 
 /-- A `double` to `unsigned char` is the lowering's `ftoi` to the
@@ -220,7 +220,7 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m 
     C.Red ⟨L, a⟩ (.op (.logAnd x y) ty [.val (.f64 0x8000000000000000) fp]) m (.val (.int 0) fp.settle) m ∧
       MRAt X G ρ m₀ true (.val (.int 0) fp.settle) n [.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0))]
         (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
-  have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; decide +kernel
+  have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; dsimp only; decide +kernel
   exact ite_logAnd (ready_ftruth hv h) hn hy hsb (eval_ftruth hv h) rfl
 
 /-- The same through the head's lowered code: `x && y` with `x` a
@@ -233,7 +233,7 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m 
     (hy : LowRAt X true y (n₂ + 1) cb (some vb) n₃) (hsb : TruthRAt ⟨n₂⟩ true vb sb) :
     AdvAt X L a G true ρ (.op (.logAnd x y) ty [.val (.f64 0x8000000000000000) fp]) m m n
       [.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0))] (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
-  have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; decide +kernel
+  have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; dsimp only; decide +kernel
   have hd := head_of_readyD (L := L) (a := a) (nd := .logAnd x y) (ty := ty) (ka := .val (.f64 0x8000000000000000) fp) (rr := some ⟨.cint, .temp ⟨n₂⟩⟩)
     (n' := n₃) (s := .ite (.ftruth e) (seqList (cb ++ [sb]))
       (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0)))) (rest := [])
