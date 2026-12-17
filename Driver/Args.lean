@@ -141,10 +141,6 @@ structure Options where
   default, not read (`Driver.hostLinkArgs`), so a `specs` file may set
   the two apart (#187's third and sixth reviews). -/
   hostPieLevel : Nat := 2
-  /-- The headers the code-model probes read (`Driver.pieLevelOf`:
-  `stdc-predef.h`, from the include path too), reads of the build that
-  no output may replace (#187's nineteenth and twentieth reviews). -/
-  probeReads : Array String := #[]
   deriving Repr, Inhabited
 
 /-- The PIE level the compile predefines (`Frontend.pieMacros`): the last
@@ -337,6 +333,8 @@ def parse (args : List String) : Except String Options := do
   -- The words forwarded to the host tools, each read with its tool's
   -- operand-aware model (`Driver/ToolArgs.lean`).
   discard <| parseLdForwarded (linkerWords o.items)
+  if o.mode == .link && !o.syntaxOnly && !o.depsOnly && o.queries.isEmpty then
+    ldAbbreviationRefusal (linkerWords o.items)
   discard <| parseAsmForwarded (asmWordsSrc o.asmArgs)
   -- Only when the assembler runs: a C or assembly input compiled or
   -- linked (not `-S`, `-E`, `-fsyntax-only`, `-M`, a query or objects

@@ -549,20 +549,20 @@ Then:
   default (a `specs` file may set the two differently): 2 under a
   default of `-fPIE`, 1 under `-fpie`, undefined under `-fno-pie`
   (`Frontend.pieMacros`, `Driver.hostPieLevel`; the host preprocessing
-  pass gets no code-model flag but the user's, so it has the same
-  default, `Driver.hostBaseline`). The default is read with the target
-  baseline alone. A `specs` file that selects the code model by another
-  option (`-pthread`, a `-D`, `-include`, a dependency option, `-H`,
-  `-o`, `-v`, the alias scan's `-M`) is an unsupported toolchain setup: two more
-  probes with the invocation's options, as the host preprocessing step
-  and as the alias scan get them, must give the same level, or the
-  invocation is refused (`Driver.pieLevelOf`; the coordinator, on
-  #187's twelfth review, after rounds five to eleven had passed each
-  such option to the probe in turn). Both are given the user's `-D` and
-  `-U` of the PIE macros too, and must define the four macros exactly as
-  a reference run of gcc's preprocessor prints the frontend's (the level
-  with those applied over it; docs/DRIVER.md, *Known restriction*;
-  #187's sixteenth to twentieth reviews). Beyond the macros, the flags
+  pass gets no code-model flag but the user's, so it starts from the
+  same predefined PIE macros, `Driver.hostBaseline` (how a unit then
+  uses them can differ with the other predefined macros, docs/DRIVER.md),
+  unless a `specs` file or a header gcc
+  alone includes changes the value or the definedness of one of the
+  macros, the restriction below). The default is read with the target
+  baseline alone, in one probe that reads no header (`-nostdinc`), the
+  four macros' replacements compared exactly (`1` in all four, `2` in
+  all four, or none). A `specs` file that selects the code
+  model by another option of the invocation, or a header gcc's
+  preprocessor alone includes (its implicit `stdc-predef.h`) that
+  defines, redefines or `#undef`s one of the macros, is an unsupported toolchain
+  setup that the probe does not detect (docs/DRIVER.md, *Known
+  restriction*; the coordinator, on #187's twelfth review; #324). Beyond the macros, the flags
   select `Opts.codeModel` (`nonPic` at level 0, `pie` otherwise; PIC PR 3)
   and the level the unit record holds: for the same preprocessed
   translation unit the code is the same (section 1), though
@@ -697,11 +697,17 @@ open:
 1. **The driver's code model is the host gcc's default** (decided on
    PR 3, refining the first decision, "PIE by default, as GCC does").
    This host's gcc does not default to PIE, and a fixed PIE default
-   broke plain `gcc -c` objects there. A hosted link is `-pie` on a
-   PIE-default host and `-no-pie` elsewhere, then `-Wl,-z,now
-   -Wl,--emit-relocs`. The user's `-pie` or `-no-pie` selects the other
-   kind, and both kinds are checked. Freestanding links stay static and
-   non-PIE (section 6).
+   broke plain `gcc -c` objects there. A hosted link is the kind gcc
+   links by default (a PIE on a PIE-default host; the driver adds no
+   `-pie` or `-no-pie`, section 6), with `-Wl,-z,now -Wl,--emit-relocs`
+   for a final hosted executable link when the driver compiles C in it or finds unit records among its
+   inputs (a link of foreign objects alone gets neither flag; its `-o`
+is docs/DRIVER.md's default-output rule). The user's `-pie` or `-no-pie` selects the kind
+   it names, and both kinds are checked, for a hosted link within the
+   check's scope: `-static` overrides `-pie` and stays outside the
+   check, as does an effective `-z lazy` (section 6). A freestanding executable link of the driver's
+   units is static and non-PIE (section 6); a foreign-only one keeps
+   GCC's kind.
 2. **The GOT is deferred to the PIC slice.** Our code makes no GOT
    accesses: calls go through the PLT, and an object's address comes
    from a copy relocation (section 2). The resulting refusals are
