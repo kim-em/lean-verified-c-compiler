@@ -213,8 +213,8 @@ int main(void) {
   if (ext_sum(d, 22) != sum(d, 22)) return 16;
   if (!ext_ok(hi)) return 17;
   /* Writes through the escaped pointer, by gcc's code: a copied byte and
-     a zero-filled one (6.5.2.2p4 and its footnote; the call is sequenced
-     before the reads, p10). */
+     a zero-filled one (6.5.2.2p4 and its footnote; the call's full
+     expression is sequenced before the reads, 6.8p4). */
   if (b[0] != 'h' || b[1] != 'i') return 40;
   dc(b, 8);
   struct S4 so = { .a = "ab", .a[2] = 'x' };
@@ -233,7 +233,7 @@ int main(void) {
   dc(r.name, 6); du(r.tag, 3); dc(ra[0].name, 6); du(ra[0].tag, 3); dc(ra[1].name, 6); du(ra[1].tag, 3);
   dc(ln.inner.a, 3); dc(gn.inner.a, 3); dc(lcs, 6); dc(lci, 3); dc(gc, 9); ds(gcw, 3);
   dc(g, 7); dc(gs, 10); du(gu, 4); dc(ls, 12); ds(gw, 4); dw(gW, 3);
-  dc(gsr.s, 6); dc(rb, 12); dc(om.s, 12); ds(gwf.u, 2); dw(gwf.w, 1); di(gL, 1); di(lw, 2); dw(lU, 3);
+  dc(gsr.s, 6); dc(rb + 4, 6); dc(om.s, 12); ds(gwf.u, 2); dw(gwf.w, 1); di(gL, 1); di(lw, 2); dw(lU, 3);
   ds(cs, 4); dc(gus.s, 6); dc(lus.s, 6);
   return 0;
 }

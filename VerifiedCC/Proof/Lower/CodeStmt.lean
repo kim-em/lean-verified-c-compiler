@@ -76,7 +76,8 @@ inductive StrSt (s : SlotId) : Nat → List (BitVec 8) → Nat → List St → N
         (co ++ [.instr (.init a (constOf w false (C.natOfBytes (bs.take (pieceLen bs.length)) : Nat)) 1)] ++ cs) n₂
 
 /-- The zero fill of a string step whose array of `N` elements of `w`
-bytes has `count` units copied: none if they fill it; otherwise the
+bytes has `count` units copied: none if `N ≤ count` (for a typed
+string step, `count = N`, when they fill it); otherwise the
 address of the rest, at `o`, and its zeroing (`ZeroL`: one store for
 one element, a loop for more). -/
 inductive StrFill (s : SlotId) (o w count N : Nat) : Nat → List St → Nat → Prop

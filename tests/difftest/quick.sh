@@ -137,7 +137,7 @@ for s in $(seq 0 119); do
 done
 if [ "$genok" -eq 1 ] && py "$here/check_slice.py" --allow strinit "$out"/strinit-lex/*.c >> "$out/strinit-lex.log"
 then pass "120 large +strinit,+loops,+switch programs pass the lexical check (the seed range the real slice check takes below when it is available)"
-else fail "the lexical check refuses generated strinit programs: $(head -3 "$out/strinit-lex.log")"; fi
+else fail "the strinit lexical batch failed (a generation or the lexical check): $(head -3 "$out/strinit-lex.log")"; fi
 # The integer types (feature ints): the rest of the program is unchanged
 # by the feature, the lexical check admits it only with --allow ints, and
 # the generator's model re-evaluates every expression it emits.

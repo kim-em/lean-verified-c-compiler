@@ -752,8 +752,9 @@ def run(d):
           g2 + "const int f(void) { return g(sizeof \"ab\", 1); }\n"))
       and not check_slice.check("static int f(void) { return 0; }\n" + g2
                                 + "int *h(int *p) { g(sizeof \"ab\", 1); return p; }\n", ("strinit",)))
-    # The keyword refusals do not decide these: signed under ints, const
-    # under const, the literal check refuses them.
+    # Under ints, `signed` is allowed and the literal check refuses the
+    # array; under const, `const` is allowed and the `char` keyword and
+    # literal checks refuse it (`strinit_ok` takes no `const char`).
     t("lexical slice check: strinit refuses signed char and const char arrays with ints and const allowed",
       bool(check_slice.check("signed char a[] = \"x\";\n", ("ints", "strinit")))
       and not check_slice.check("signed char a[2];\n", ("ints", "strinit"))
@@ -789,7 +790,7 @@ def run(d):
           "int (*f(x))[2] int x; { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a; }",
           "int *(h(void)) { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a[0]; }",
           "int *(h(x)) int x; { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a[0]; }",
-          "int *(*h(void))[2] { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a; }",
+          "int *(*h(void))[2] { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return 0; }",
           "int h(void) { return g(sizeof \"x\", 1); }", "int h() { return g(sizeof \"x\", 1); }"))
       and not check_slice.check("int g(int a, int b) { return a + b; }\nint main(void) { int n = 1; "
                                 "if (n) { n = g(sizeof \"ab\", n); } while (n > 9) { n--; } { n++; } "

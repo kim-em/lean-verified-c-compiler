@@ -671,8 +671,8 @@ of a structure (`struct S { char s[4]; } x = { "ab" };`) are in. The
 intake's `strArrOk` is broader (any integer kind of the slice): it states
 the semantics' premises, not the language rule, which the frontend has
 already applied. Since the qualifiers slice (#222), `const` arrays are
-in too: `const char s[] = "ok";` automatic (`strArrOk` asks no volatile
-part only; initialisation is no modification, 6.7.3p6) and at file scope
+in too: `const char s[] = "ok";` automatic (`const` alone does not
+stop it, see `Slice.strArrOk`; initialisation is no modification, 6.7.3p6) and at file scope
 (in `.rodata`, *Qualifiers*). The slice's other restrictions still
 apply: a structure with a `const` member is refused, its type at the
 definition (`slice.type`) and each access to the member as well
@@ -803,7 +803,7 @@ place the literal's block at its label, which the main statements'
 
 A parenthesised literal (`char s[] = ("foo");`) is accepted with the
 literal's meaning, as GCC accepts it (an extension it diagnoses only
-under `-pedantic`): the frontend's elaboration drops the parentheses, so
+in pedantic mode): the frontend's elaboration drops the parentheses, so
 the intake cannot tell it from `"foo"`. C17 makes it undefined, not a
 constraint violation (6.7.9p16: the initialiser of an aggregate "shall
 be" a brace-enclosed list, outside a constraint), so no diagnostic is

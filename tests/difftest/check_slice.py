@@ -25,8 +25,8 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   (`(const int *)`, a qualification conversion; the qualifiers slice of
   milestone 4). strinit allows the forms gen_slice.py's `strinit`
   feature writes, matched trivially, token by token (`strinit_ok`): a
-  declaration `[static] char NAME[] = LIT;` or `NAME[N] = LIT;` (`char`
-  or `unsigned char`) after `;`, `{` or `}` or at the file's start,
+  declaration `[static] char NAME[] = LIT;` or `[static] char NAME[N] =
+  LIT;` (`unsigned char` too in both) after `;`, `{` or `}` or at the file's start,
   N a positive decimal constant of at most four digits, no leading zero,
   at least the literal's number of decoded code units (explicit zero
   units included, the appended null not), `static` only at file scope;
@@ -39,8 +39,9 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   `nested_def`). The check does not parse: a
   sequence of these tokens gcc rejects may pass it; agreement needs
   difftest's reference gcc compile to succeed, so such a program is
-  classified invalid or cut-compile-fail in a generated run, and is
-  uninteresting to the reducer (see `difftest.classify`). LIT is
+  classified invalid or cut-compile-fail in a generated run, and the
+  reducer keeps it only as a compiler failure of the class it preserves
+  (see `difftest.classify`); it never counts as agreement. LIT is
   a run of adjacent literals, each of letters, digits, spaces and
   three-digit octal escapes up to `\377`, and an optional final
   two-digit hex escape. Any other
@@ -307,7 +308,8 @@ def fn_header(toks, k):
 
 def strinit_ok(toks, depth, body):
     """The indices of the tokens of the `strinit` forms (see the module
-    docstring), matched token by token; every other string or character
+    docstring), matched token by token: the indices `check` exempts from
+    its keyword and literal checks; every other string or character
     literal, and every
     other `char`, `unsigned` or `sizeof`, stays refused."""
     ok = set()

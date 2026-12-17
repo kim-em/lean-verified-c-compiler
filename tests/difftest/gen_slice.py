@@ -594,8 +594,8 @@ class Gen:
         k = r.choice(opts)
         if k == "str":
             # Observed at once: the copied units, the null and the zero
-            # fill are passed to `dt_out` (printed among its first 4,000
-            # values, else folded into the checksum; docs/TESTING.md).
+            # fill are passed to `dt_out`, which folds every value into
+            # the checksum and prints the first 4,000 (docs/TESTING.md).
             d = self.str_decl(depth)
             v = self.scopes[-1][-1]
             return [ind + d] + [f"{ind}dt_out({v.name}[{j}]);" for j in self.observed(v)]
