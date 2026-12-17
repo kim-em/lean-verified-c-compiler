@@ -53,9 +53,12 @@ No Mathlib.
 ## Proof checkers
 
 The proof-hygiene checks (PLAN.md, *Proofs* and *Testing* item 11;
-`docs/design/HYGIENE.md`) use only binaries that ship in the
+`docs/design/HYGIENE.md`) run the exporter and checkers that ship in the
 `v4.38.0-rc1` release toolchain itself (`$(lean --print-prefix)/bin`), so
-they are pinned by `lean-toolchain` and nothing is fetched separately. The
+those are pinned by `lean-toolchain` and nothing is fetched separately.
+`scripts/kernel-check.sh` also needs the host's `python3` (3.8 or later)
+for its scan of the export and its theorem-name check (*Host tools*
+below). The
 toolchain's `src/CMakeLists.txt` at tag `v4.38.0-rc1` (Lean commit
 `4b0b4e960f459d46bcc702df65fcda065cba602f`) records where each was built
 from. From `v4.38.0-rc1` the toolchain no longer bundles nanoda and
@@ -74,14 +77,17 @@ under "Independent kernel"):
 `scripts/kernel-check.sh` refuses to run if any of these tools is missing
 from the toolchain or the export format differs, so a toolchain bump that
 changes them must update this table. The Lean-hosted checkers (`lake check --paranoid`, which runs
-the same tools under a `bwrap` sandbox) are not used: the code being
-checked is this repository's own, so the sandbox buys nothing, and `bwrap`
-is not available on every runner.
+the same tools in a sandbox: `bwrap` on Linux, Seatbelt through
+`sandbox-exec` on macOS, per the toolchain's `src/lake/Lake/CLI/Check.lean`)
+are not used: the code being checked is this repository's own, so the
+sandbox buys nothing, and `bwrap` is not available on every Linux runner.
 
 ## Host tools
 
 The milestone-1 driver delegates preprocessing, assembly and linking to the
-host `gcc` (and through it `as` and `ld`). For C input, `lean-c-frontend`
+host `gcc` (and through it `as` and `ld`). `scripts/kernel-check.sh` (and the
+repository's other Python scripts) need the host's `python3`, 3.8 or
+later. For C input, `lean-c-frontend`
 runs the host `gcc` as its external preprocessor, as its
 `docs/PREPROCESSING.md` specifies. CI uses the `gcc` and binutils
 of `ubuntu-latest`; the benchmark machine's versions are pinned in

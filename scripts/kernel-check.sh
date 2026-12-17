@@ -34,6 +34,9 @@ tools=(leanexport con-leche con-ron leanchecker); [ $paranoid -eq 1 ] && tools+=
 for t in "${tools[@]}"; do
   [ -x "$bin/$t" ] || { echo "kernel-check: $bin/$t missing from the toolchain" >&2; exit 2; }
 done
+# The export scan and the name check are Python (docs/TOOLCHAIN.md, *Host tools*).
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null \
+  || { echo "kernel-check: python3 (3.8 or later) is needed for the export scan" >&2; exit 2; }
 # Worker threads of con-leche and con-ron (con-leche defaults to one per
 # hardware thread, too many on a shared machine).
 jobs=8
@@ -158,10 +161,12 @@ do_export() {
 run_scan() { local exp=$1; shift; scan_export "$exp" "$@" > "$scratch/scan.out" 2>&1; }
 # con-leche and con-ron: exit 0 and the "accepted" line (exit 1 rejects,
 # 2 declines an unsupported feature, such as a non-standard axiom).
-run_conleche() { "$bin/con-leche" --jobs=$jobs -- "$1" > "$scratch/conleche.out" 2>&1 \
-  && grep -q '^con-leche: accepted [0-9]* declarations (--verified)' "$scratch/conleche.out"; }
-run_conron() { "$bin/con-ron" --jobs=$jobs -- "$1" > "$scratch/conron.out" 2>&1 \
-  && grep -q '^con-ron: accepted [0-9]* declarations (--verified)' "$scratch/conron.out"; }
+# raw_*: the checker alone, its own exit status (what the self-test's
+# refusals check); run_*: that plus the "accepted" line.
+raw_conleche() { "$bin/con-leche" --jobs=$jobs -- "$1" > "$scratch/conleche.out" 2>&1; }
+raw_conron() { "$bin/con-ron" --jobs=$jobs -- "$1" > "$scratch/conron.out" 2>&1; }
+run_conleche() { raw_conleche "$1" && grep -q '^con-leche: accepted [0-9]* declarations (--verified)' "$scratch/conleche.out"; }
+run_conron() { raw_conron "$1" && grep -q '^con-ron: accepted [0-9]* declarations (--verified)' "$scratch/conron.out"; }
 run_lean() { "$bin/leanchecker" --silent --from-export "$1"; }
 run_paranoid() { "$bin/leanchecker-paranoid" --silent --from-export "$1"; }
 
@@ -273,11 +278,11 @@ refuse "the export scan rejects an unused non-standard axiom (sorryAx)" 1 "$so" 
 expect "KNOWN GAP: con-leche accepts an unused sorryAx (the scan refuses it)" accept run_conleche "$psx"
 expect "KNOWN GAP: con-ron accepts an unused sorryAx (the scan refuses it)" accept run_conron "$psx"
 expect "con-leche accepts a good probe" accept run_conleche "$pg"
-refuse "con-leche rejects a tampered proof" 1 "$lo" 'invalid: type mismatch in theorem probeGood' run_conleche "$pt"
-refuse "con-leche rejects a non-standard axiom" 2 "$lo" 'non-standard axiom \(probeAx\)' run_conleche "$pb"
+refuse "con-leche rejects a tampered proof" 1 "$lo" 'invalid: type mismatch in theorem probeGood' raw_conleche "$pt"
+refuse "con-leche rejects a non-standard axiom" 2 "$lo" 'non-standard axiom \(probeAx\)' raw_conleche "$pb"
 expect "con-ron accepts a good probe" accept run_conron "$pg"
-refuse "con-ron rejects a tampered proof" 1 "$ro" 'rejected: type mismatch in theorem' run_conron "$pt"
-refuse "con-ron rejects a non-standard axiom" 2 "$ro" 'non-standard axiom \(probeAx\)' run_conron "$pb"
+refuse "con-ron rejects a tampered proof" 1 "$ro" 'rejected: type mismatch in theorem' raw_conron "$pt"
+refuse "con-ron rejects a non-standard axiom" 2 "$ro" 'non-standard axiom \(probeAx\)' raw_conron "$pb"
 expect "Lean's kernel accepts a good probe" accept run_lean "$pg"
 # Without --silent, so that the reason is seen.
 run_lean_v() { "$bin/leanchecker" --from-export "$1" > "$scratch/lean.out" 2>&1; }

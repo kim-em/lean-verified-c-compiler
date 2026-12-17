@@ -37,7 +37,7 @@ trap cleanup EXIT
 LAKE_ARTIFACT_CACHE=false lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "statement-deps: the main theorems' modules do not build" >&2; exit 2; }
 lake env lean --run scripts/StatementDeps.lean "$scratch/now" "$mt_modules" --elide="$elide" "${mt_names[@]}" \
   || { echo "statement-deps: listing failed" >&2; exit 2; }
-lake env lean --run scripts/StatementDeps.lean --selftest || { echo "FAIL statement-deps: SHA-256 self-test" >&2; exit 2; }
+lake env lean --run scripts/StatementDeps.lean --selftest || { echo "FAIL statement-deps: self-test (SHA-256, inductive fields)" >&2; exit 2; }
 
 status=0
 if [ $update -eq 1 ]; then
@@ -159,11 +159,12 @@ st "changed Nat literal (32-bit hash collision)" differs \
 st "changed byte-array literal (one byte)" differs \
   "$base"$'\n''def probeK : ByteArray := b"ab"'$'\n''theorem probeThm : probeK = probeK := rfl' \
   "$base"$'\n''def probeK : ByteArray := b"ac"'$'\n''theorem probeThm : probeK = probeK := rfl'
-# The constants leanexport lists for a literal (its conservative
-# dependency list: `litConstants` in StatementDeps.lean) are listed: for a
-# byte-array literal UInt8.ofNat and ByteArray.mk, for a string literal
-# String.ofList and Char.ofNat. Each literal kind is its own probe, so
-# dropping either path fails one.
+# The constants leanexport lists for a literal (`litConstants` in
+# StatementDeps.lean) are listed, checked by those that nothing else in the
+# probe reaches: UInt8.ofNat for a byte-array literal (ByteArray and its
+# constructor ByteArray.mk come through the probe's type anyway), and
+# String.ofList and Char.ofNat for a string literal. Each literal kind is
+# its own probe, so dropping either path fails one.
 lit_probe() { # description, dir, lean line, grep patterns...
   local d=$1 dir=$2 line=$3 p; shift 3
   printf '%s\n' "$base" "$line" > "$probe"
@@ -173,8 +174,8 @@ lit_probe() { # description, dir, lean line, grep patterns...
     echo "PASS statement-deps selftest: $d"
   else echo "FAIL statement-deps selftest: $d (the probe did not build or list)"; status=1; fi
 }
-lit_probe "a byte-array literal's constants (UInt8.ofNat, ByteArray.mk) are listed" BA \
-  'def probeK : ByteArray := b"ab"'$'\n''theorem probeThm : probeK.data.size = 2 := rfl' '^UInt8.ofNat def' '^ByteArray.mk ctor'
+lit_probe "a byte-array literal's constant UInt8.ofNat is listed" BA \
+  'def probeK : ByteArray := b"ab"'$'\n''theorem probeThm : probeK.data.size = 2 := rfl' '^UInt8.ofNat def'
 lit_probe "a string literal's constants (String.ofList, Char.ofNat) are listed" STR \
   'theorem probeThm : "ab" = "ab" := rfl' '^String.ofList def' '^Char.ofNat def'
 st "changed binder info only" differs \

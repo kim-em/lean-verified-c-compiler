@@ -82,7 +82,8 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
    exits 0, so the script also fails an export whose `leanexport` printed
    a panic. The self-test runs that probe with `LEAN_ABORT_ON_PANIC` unset.
    All of these are self-tested. Each refusal of the scan, con-leche, con-ron and Lean's
-   kernels must have its expected exit code and diagnostic (con-leche and
+   kernels must have its expected exit code (the checker's own, not the
+   script's wrapper) and diagnostic (con-leche and
    con-ron: 1 and a type mismatch for the tampered proof, 2 and
    "non-standard axiom" for the axiom; Lean's kernels: 1 and a type
    mismatch), so a crash does not pass for a refusal.
@@ -110,9 +111,10 @@ export misrepresents the environment (`leanexport` is trusted;
 `docs/TRUST.md`, section 1).
 
 `lake check --paranoid` runs the same tools, but builds and exports the
-whole project inside a `bwrap` sandbox meant for untrusted code. The code
-here is the repository's own, the export of the default targets is far
-larger than the theorems' closure, and `bwrap` is not on every runner, so
+whole project inside a sandbox meant for untrusted code (`bwrap` on Linux,
+Seatbelt through `sandbox-exec` on macOS). The code here is the
+repository's own, the export of the default targets is far larger than
+the theorems' closure, and `bwrap` is not on every Linux runner, so
 the script invokes the tools directly, with the configuration Lake uses.
 
 ## Statement dependencies

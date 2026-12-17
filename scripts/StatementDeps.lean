@@ -65,7 +65,8 @@ Usage:
 where `MODULES` is a comma-separated list of modules to import. Writes
 `OUTDIR/NAME.txt` for each theorem `NAME`.
 `lake env lean --run scripts/StatementDeps.lean --selftest` checks the
-SHA-256 implementation against known answers.
+SHA-256 implementation against known answers, and that each field of an
+inductive's `InductiveVal` reaches its fingerprint.
 -/
 
 open Lean
@@ -288,17 +289,49 @@ def fingerprint (ci : ConstantInfo) : String := digestOf do
   | .quotInfo q => encByte (match q.kind with | .type => 0 | .ctor => 1 | .lift => 2 | .ind => 3)
   | .thmInfo _ => pure ()
 
-/-- The constants a literal in `e` stands for without naming them, the
-conservative list `leanexport` adds to its closure: a `Nat` literal is of
-`Nat`; a string literal `String`, `String.ofList` and `Char.ofNat` (its
-value as a list of characters) and the byte-array constants (the kernel
-reduces its byte projection to a byte-array literal); a byte-array literal
-(from v4.38.0-rc1) `ByteArray`, `ByteArray.mk` and `UInt8.ofNat`, which
-the kernel unfolds it through. Not every one is a step of the kernel's
-reduction of every literal; listing them is on the safe side. -/
+/-- Each field of an inductive's `InductiveVal` reaches its fingerprint:
+the same type and constructors, with one field changed at a time, give
+pairwise different fingerprints (`--selftest`). -/
+def inductFieldsBase : InductiveVal where
+  name := `T
+  levelParams := []
+  type := .sort Level.one
+  numParams := 0
+  numIndices := 0
+  all := [`T]
+  ctors := []
+  numNested := 0
+  isRec := false
+  isUnsafe := false
+  isImpredicative := false
+  isK := false
+  hasProjections := false
+  hasEta := false
+  hasLargeElim := false
+
+def inductFieldsSelftest : Bool :=
+  let b := inductFieldsBase
+  let vs := [b, { b with numParams := 1 }, { b with numIndices := 1 }, { b with all := [`T, `U] },
+    { b with ctors := [`T.mk] }, { b with numNested := 1 }, { b with isRec := true },
+    { b with isUnsafe := true }, { b with isImpredicative := true }, { b with isK := true },
+    { b with hasProjections := true }, { b with hasEta := true }, { b with hasLargeElim := true }]
+  let fps := vs.map (fingerprint <| .inductInfo ·)
+  fps.eraseDups.length == fps.length
+
+/-- The constants a literal in `e` stands for without naming them:
+exactly the list `leanexport` adds to its closure for each literal
+(`dumpNatDeps`, `dumpStrDeps`, `dumpByteArrayDeps` in the toolchain's
+`src/lean/LeanExport/Basic.lean`). A `Nat` literal is of `Nat`. A string
+literal `s` adds `String`, `String.ofList` and `Char.ofNat` (its value as
+a list of characters), and, since `s.1` reduces to a byte-array literal,
+that literal's constants. A byte-array literal `b` (from v4.38.0-rc1)
+adds `ByteArray` and `UInt8.ofNat`: the kernel reduces `b.1` to
+`Array.mk [UInt8.ofNat …]`. It does not unfold `b` through `ByteArray.mk`,
+which is listed only as a constructor of `ByteArray`, through the
+ordinary walk. -/
 def litConstants (e : Expr) : Array Name :=
   let has (p : Literal → Bool) := (e.find? fun s => match s with | .lit l => p l | _ => false).isSome
-  let bytes := #[``ByteArray, ``ByteArray.mk, ``UInt8.ofNat]
+  let bytes := #[``ByteArray, ``UInt8.ofNat]
   (if has (· matches .natVal _) then #[``Nat] else #[]) ++
   (if has (· matches .strVal _) then #[``String, ``String.ofList, ``Char.ofNat] ++ bytes else #[]) ++
   (if has (· matches .byteArrayVal _) then bytes else #[])
@@ -470,8 +503,12 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
 
 unsafe def main (args : List String) : IO UInt32 := do
   if args == ["--selftest"] then
-    if Sha256.selftest then IO.println "statement-deps: SHA-256 known answers ok"; return 0
-    else IO.eprintln "statement-deps: SHA-256 known answers WRONG"; return 1
+    unless Sha256.selftest do IO.eprintln "statement-deps: SHA-256 known answers WRONG"; return 1
+    IO.println "statement-deps: SHA-256 known answers ok"
+    unless inductFieldsSelftest do
+      IO.eprintln "statement-deps: an inductive's field does not reach its fingerprint"; return 1
+    IO.println "statement-deps: each inductive field (numParams … hasLargeElim) reaches the fingerprint"
+    return 0
   let outDir :: mods :: names := args
     | IO.eprintln "usage: StatementDeps OUTDIR MODULES [--elide=FILE] NAME..."; return 2
   let (opts, names) := names.partition (·.startsWith "--")
