@@ -44,7 +44,8 @@ migration (section 6) if the commit it adopts already has the form,
 otherwise a `TRUSTED` pin PR after it (section 3.3). B2's own PR
 updates docs/TRUST.md for the object model: the forms it admits, what
 establishes their reach and size, and what still relies on the printer
-and the assembler.
+and the assembler, and links `docs/TARGET-SEMANTICS.md`'s encoding
+account to the object-level rule for the new form.
 
 The C semantics and the totality premises are unchanged. If a later step
 finds that it needs a change to statement text, it stops and asks first;
@@ -242,8 +243,9 @@ def Opt.Pass.Some (P : Opt.Pass) (gs gs' : List Cfg.Unit) : Prop :=
     (g' = P.unit g ∧ (P.needsSsa → Cfg.SsaInt g))) gs gs'
 
 -- `P.func g f := (P.run (P.prep g) f).body`, and `P.unit g` maps `P.func g` over
--- the functions: defined outside the structure, so the body the compiler
--- uses and the outcome the report counts come from one `run`.
+-- the functions: defined outside the structure. The back end's
+-- application (`P.x64`, section 2.3) returns the committed unit and its
+-- final outcomes together, and both compilation and the report use it.
 
 /-- A pass's result on one function (F6). Only `changed` carries a
 function, and one that differs from the input, so "no change" and
@@ -353,7 +355,7 @@ plan, one designated reference for each foreign symbol of `g`, which
 every function's `run` receives, and a candidate for `f`
 is accepted only if it keeps every designated reference in `f`. The
 accepted functions then compose into a unit that keeps every foreign
-symbol, with each function's outcome final when it is decided. If the checked-link contract later accepts a declared but unused
+symbol. If the checked-link contract later accepts a declared but unused
 import, this obligation is relaxed with it.
 
 **Back-end facts are separate.** `ShapeExtra` (checked by
@@ -969,7 +971,9 @@ PR (section 3.3). So milestone 8's exit needs, besides a passing
 verdict, `compare.py`'s soft check on the same protocol results to hold:
 `total loadable size geomean <= 1.25`, the unrounded geometric mean of
 `size.exe.load_memsz` over the protocol's distinct builds, against
-`gcc -O1`. The exit report also gives `.text`, the
+`gcc -O1`, and evidence that each exit executable passed the
+linked-image check (collection deferred with the reports'). The exit
+report also gives `.text`, the
 read-only tables and the total loadable size against both `gcc -O1` and
 `gcc -Os`, as PLAN.md's *Testing* item 9 asks; the threshold is against
 `gcc -O1` only. That check is mandatory while PLAN.md is
@@ -1015,7 +1019,12 @@ recomputed when `sqlite3.c` compiles:
   one the target sees.
 * **Each pass** adds at most 5 % net. Both caps compare the summed
   whole-invocation time of each input set (the corpus, the generated
-  programs), and each set must clear each cap on its own. That its validator take no longer
+  programs), and each set must clear each cap on its own. The timing
+  set is the base run's accepted inputs, each needing a successful
+  PR-side measurement; acceptance changes are recorded separately. The
+  caps apply to every pipeline a change affects (B2 and B5: `-O0` too).
+  Every executable enablement publishes its `opt-timer` result, checks
+  included, on a named admitted input before it merges. That its validator take no longer
   than the transformation it checks is a design preference, not a gate,
   since validators are not timed separately.
 * **Complexity**: every checker is one pass over the function and its
@@ -1203,7 +1212,8 @@ enable its optimisation (section 7).
    prerequisites (sections 3.3, 4.2). Options:
    (a) milestone 8 stays open, its PRs landing alongside milestones 4 and
    9, and closes on the first protocol verdict that passes, with the
-   code-size target met and zero fallbacks in the exit builds (a failing
+   code-size target met, zero fallbacks and checked images in the exit
+   builds (a failing
    verdict may come earlier; section
    4.2), with no change to PLAN.md; (b) a dated PLAN.md note giving milestone 8 an interim
    exit on the workloads that compile, the final verdict moving to
@@ -1228,8 +1238,9 @@ enable its optimisation (section 7).
   refused (docs/DRIVER.md).
 * Exploiting C17 6.3.2.1p2 (the read of an uninitialised automatic
   object that could have been declared `register`: its address is never
-  taken, and nothing such as `_Alignas` prevents the declaration). The semantics defines that read
-  (docs/C-SEMANTICS.md, *Bytes and the uninitialised-read rule*), so no
+  taken, and nothing such as `_Alignas` prevents the declaration). An ordinary load
+  there can yield an indeterminate value (docs/C-SEMANTICS.md, *Bytes and
+  the uninitialised-read rule*; volatile reads have their own rule), so no
   pass may treat the path that makes it as undefined on the strength of
   6.3.2.1p2 alone. Removing a read whose value is unused is still
   allowed where its refinement is proved (C17 5.1.2.3p4).
