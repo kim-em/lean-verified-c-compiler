@@ -129,7 +129,7 @@ OPERAND_OPTS = {"-o", "-x", "-I", "-D", "-U", "-L", "-l", "-B", "--sysroot", "-i
                 "--include-with-prefix", "--include-with-prefix-before", "--include", "--imacros",
                 "--define-macro", "--undefine-macro", "--library-directory", "--output", "--language",
                 "--prefix", "--dump", "--assert", "-A", "-F", "-iframework", "-iframeworkwithsysroot",
-                "-target", "-arch", "-ivfsoverlay", "-include-pch", "-MJ", "-serialize-diagnostics",
+                "-isystem-after", "-iwithsysroot", "-cxx-isystem", "-target", "-arch", "-ivfsoverlay", "-include-pch", "-MJ", "-serialize-diagnostics",
                 "-Xopenmp-target", "-Xcuda-ptxas", "-Xcuda-fatbinary", "-u", "-z", "-e", "--param"}
 # Options spelt with a joined qualifier that still take the next argument
 # (Clang's -Xopenmp-target=TRIPLE ARG, -Xarch_ARCH ARG).
@@ -263,8 +263,10 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     same recorded host."""
     kind = "runtime" if timed else "size"
     a, b = bench_file(bench, new_key, kind, workload), bench_file(bench, base_key, kind, workload)
-    if not a or not b:
+    if not a and not b:
         return "no results"
+    if not a or not b:
+        return f"no {' '.join(new_key if not a else base_key)} {kind} measurement of the workload"
     if measured(a, workload) is None or measured(b, workload) is None:
         return "the latest run of the workload failed"
     pa, pb = a.get("protocol", {}), b.get("protocol", {})

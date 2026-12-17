@@ -123,7 +123,9 @@ def parse_manifest(path):
     return recs
 
 
-DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>[^:]+?)(?::(?P<line>\d+):(?P<col>\d+))?: (?P<msg>.*)$")
+# The file is the shortest prefix followed by its coordinates, if any, and
+# `: `, so a file name may contain colons (`part:example.c:3:9: ...`).
+DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.+?)(?::(?P<line>\d+):(?P<col>\d+))?: (?P<msg>.*)$")
 
 
 def driver_refusal(line):

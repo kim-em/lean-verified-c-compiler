@@ -159,13 +159,13 @@ jobs:
         with:
           path: ${{ runner.temp }}/site
 
+  # No concurrency group: a group keeps one pending job and replaces it,
+  # so a stale deploy job queued later could evict the current one. Only a
+  # job whose revision is main's head at its own check deploys, and of two
+  # that pass, the later (the newer revision) deploys last.
   deploy:
     needs: build
     if: needs.build.outputs.publish == 'true'
-    # One deployment at a time, never cancelled midway.
-    concurrency:
-      group: ${{ github.workflow }}-deploy
-      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read

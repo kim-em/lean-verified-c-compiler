@@ -13,8 +13,8 @@
 #define DISCS 20
 #endif
 /* hanoi() stops at 0 discs; 40 already takes days. Checked as the C
-   constant expression the call uses, not with #if, whose arithmetic is
-   intmax_t's (C17 6.10.1p4). */
+   constant expression the call uses, not with #if, where signed
+   and unsigned integers act as intmax_t and uintmax_t (C17 6.10.1p4). */
 /* Evaluated once, into an int constant, so the check and the call see the
    same value (an override using __LINE__ expands differently at each use). */
 enum { discs = (DISCS) };

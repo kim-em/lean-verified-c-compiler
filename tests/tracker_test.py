@@ -465,6 +465,7 @@ try:
                                  cflags=["-O1", "-Xopenmp-target=x86_64-unknown-linux-gnu", "-Og"])) == ("clang", "-O1")
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Xarch_x86_64", "-O3"]))
           == ("clang", "-O1")
+          and gen.split_flags(["-O1", "-isystem-after", "-Oz"]) == ("-O1", ["-isystem-after", "-Oz"])
           and gen.split_flags(["-O0", "-Xclang", "-main-file-name", "-Xclang", "-O"])
           == ("-O0", ["-Xclang", "-main-file-name", "-Xclang", "-O"])
           and gen.split_flags(["-O0", "--sysroot", "-O2", "-iwithprefix", "-O3"])
@@ -501,6 +502,15 @@ try:
     nobuild["workloads"]["coremark"].pop("build_id", None)
     noargs = json.loads(json.dumps(fake))
     noargs["workloads"]["coremark"].pop("args", None)
+    part = json.loads(json.dumps(fake))
+    part["workloads"].pop("coremark")
+    with open(fpath, "w") as f:
+        json.dump(part, f)
+    bp = gen.load_bench(benchfiles + [fpath])
+    check("pair_problem: a workload only the baseline measured names the missing side",
+          gen.pair_problem(bp, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True)
+          == "no lean-cc -O1 runtime measurement of the workload"
+          and gen.pair_problem(bp, ("lean-cc", "-O1"), ("clang", "-O1"), "coremark", True) == "no results")
     noldf = json.loads(json.dumps(fake))
     noldf.pop("ldflags", None)
     with open(fpath, "w") as f:
@@ -707,6 +717,15 @@ try:
     check("collect: gcc -O1 is the reference before -O0 runs (-O0's different output is 'differs')",
           r18["-O1"]["run"] == "reference" and r18["-O0"]["run"] == "differs"
           and "runtime" in r18["-O1"] and "runtime" not in r18["-O0"])
+    times_ = iter([0.5, 0.1, 0.4, 0.2, 0.3])
+    real_run_timed = collect.run_timed
+    collect.run_timed = lambda cmd, cwd, stdin=None: (0, next(times_), b"ok", "")
+    try:
+        tr = collect.time_runs("x", [], work, None, 5, (0, b"ok"))
+    finally:
+        collect.run_timed = real_run_timed
+    check("time_runs: the median of distinct, unsorted samples, with the samples in run order",
+          tr == dict(median=0.3, samples=[0.5, 0.1, 0.4, 0.2, 0.3]))
     rt = wc["results"]["gcc"]["-O1"].get("runtime") or {}
     check("collect: a classic's correct run timed (median of the timed runs, with the samples)",
           isinstance(rt.get("median"), float) and len(rt.get("samples", [])) == 5
@@ -721,6 +740,13 @@ try:
           == [("driver.refusal", "scripts/tracker/classics/wc.c", 3)]
           and c4["other_errors"] == []
           and gen.classify("driver.refusal", c4["diagnostics"][0]["message"], rules) == "driver")
+    dcol = collect.driver_refusal("lean-cc: part:example.c:3:9: a '%' (or '%=') that the program does not "
+                                  "evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded")
+    check("driver_refusal: a file name with a colon keeps its coordinates",
+          (dcol.get("file"), dcol.get("line"), dcol.get("col")) == ("part:example.c", 3, 9)
+          and dcol["message"].startswith("a '%'")
+          and collect.driver_refusal("lean-cc: a.c: a constant expression overflows (C11 6.6p4); x")
+          == dict(code="driver.refusal", file="a.c", message="a constant expression overflows (C11 6.6p4); x"))
     _, c20 = run_collect('echo "lean-cc: $src: a constant expression overflows (C11 6.6p4); the frontend folded it, '
                          'so it is outside the verified subset" >&2\nexit 1\n', "c20.json")
     c20 = c20["programs"][0]
@@ -894,20 +920,19 @@ check("tracker.yml: the build checks main's head again after generating, and upl
       and "publish: ${{ steps.still.outputs.head }}" in build_steps
       and "    needs: build\n    if: needs.build.outputs.publish == 'true'\n" in job_text.get("deploy", ""))
 deploy_steps = job_text.get("deploy", "")
-check("tracker.yml: the deploy job checks main's head inside its slot, before configure-pages and deploy-pages",
+check("tracker.yml: the deploy job checks main's head just before configure-pages and deploy-pages",
       0 <= deploy_steps.find('gh api "repos/$REPO/commits/main" --jq .sha')
       < deploy_steps.find("actions/configure-pages@") < deploy_steps.find("actions/deploy-pages@")
       and len(re.findall(r"if: steps\.head\.outputs\.head == 'true'\n\s+(?:uses: actions/configure-pages@|"
                          r"uses: actions/deploy-pages@)", deploy_steps)) == 2
       and re.search(r"permissions:\n\s+contents: read\n\s+pages: write\n\s+id-token: write\n", deploy_steps))
 check("tracker.yml: no workflow-level concurrency; builds are grouped by revision (no run cancels another "
-      "revision's), and deployments are never cancelled",
+      "revision's); the deploy job has no group (no pending job can evict another)",
       not re.search(r"(?m)^concurrency:", wf)
       and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-build-\$\{\{ "
                     r"github\.event\.workflow_run\.head_sha \|\| github\.sha \}\}\n\s+cancel-in-progress: true",
                     job_text["build"])
-      and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-deploy\n\s+cancel-in-progress: false",
-                    job_text.get("deploy", "")))
+      and "concurrency:" not in job_text.get("deploy", "x concurrency:"))
 uses = re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", wf)
 check(f"tracker.yml: every action ({len(uses)}) pinned by a full commit SHA",
       uses and all(re.match(r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$", u) for u in uses))

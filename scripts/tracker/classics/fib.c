@@ -12,8 +12,8 @@
 #define FIB_MAX 25
 #endif
 /* fib(46) is the largest that fits a 32-bit int (C17 6.5p5). Checked as
-   the C constant expression the loop uses, not with #if, whose arithmetic
-   is intmax_t's (C17 6.10.1p4). */
+   the C constant expression the loop uses, not with #if, where signed
+   and unsigned integers act as intmax_t and uintmax_t (C17 6.10.1p4). */
 /* Evaluated once, into an int constant, so the check and the loop see the
    same value (an override using __LINE__ expands differently at each use). */
 enum { fib_max = (FIB_MAX) };

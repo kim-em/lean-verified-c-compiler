@@ -57,7 +57,9 @@ indicative only, and the page labels them so. The index shows lean-cc
 levels. The classics' inputs (`FIB_MAX`, `DISCS` in `programs.toml`)
 are sized for runs of about 0.2 s or more at gcc `-O1`; each source
 rejects a value outside its range with `_Static_assert` (a C constant
-expression, as the program evaluates it, not `#if`'s `intmax_t` arithmetic).
+expression, evaluated as the program evaluates it, not with `#if`, whose
+signed and unsigned integers act as `intmax_t` and `uintmax_t`, C17
+6.10.1p4).
 Every compiler gets `-std=gnu17`, lean-cc's default dialect, which pins
 the language whatever a compiler's own default is (GCC 15 and later
 default to GNU C23).
@@ -144,7 +146,8 @@ record `cflags` and `ldflags` (a missing list is not an empty one).
 to the manifest separates new results from the baselines measured before
 it: the baselines (`bench/results/`) and the `lean-cc` results must be
 measured as a matched set, with the same manifest. Program pages list the
-pairs that were not compared, and why. A pair that does
+pairs that were not compared, and why (including which side has no
+measurement, when only one has). A pair that does
 not match shows no ratio, and each program page lists the files it read
 (by file name), with their mode and host. A target-mode median is a
 protocol measurement, valid as far as its run met the protocol's
@@ -182,10 +185,11 @@ has superseded, builds and publishes nothing. Builds are grouped by
 revision: a newer run of the same revision cancels an older one, and no
 run cancels another revision's build. After generating, the build checks
 main's head again and uploads its pages only if its revision still is,
-so a revision superseded while it built publishes nothing. Deployments
-run one at a time and are never cancelled midway, and the deploy job
-checks once more, inside its slot, just before `deploy-pages`, so an
-older revision that waited behind a newer deployment never replaces it.
+so a revision superseded while it built publishes nothing. The deploy
+job checks once more, just before `deploy-pages`, so an older revision
+never replaces a newer page. It has no concurrency group: a group keeps
+only one pending job and replaces it with the next, so a stale deploy job
+queued later could evict the current revision's.
 
 It restores CI's Lake cache, under CI's key. When CI has saved the cache
 for that commit (after a successful CI run), `lake build lean-cc`
