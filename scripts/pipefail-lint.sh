@@ -44,8 +44,9 @@
 # What it does not follow, it reports as `unsupported (...)`, with the
 # same exemption: a grep after a pipe run through a wrapper (timeout,
 # nice, stdbuf, nohup, sudo, setsid, ionice, taskset, flock, chronic,
-# unbuffer, time, exec, builtin) or through `env` with options, a grep in
-# a string run by eval or a shell (sh, bash, dash, ksh, zsh) after a
+# unbuffer, time, exec, builtin), any command in a string split by
+# `env -S` (whatever it runs; other `env` options, assignments and nested
+# `env` are read through), a grep in a string run by eval or a shell (sh, bash, dash, ksh, zsh) after a
 # pipe, and a command after a pipe named by an expansion and given -q,
 # --quiet or --silent. It does not see through
 # functions or aliases (a function that runs `grep -q`, piped into, is
@@ -103,7 +104,7 @@ function code(t) { return t == "top" || t == "cmd" || t == "par" || t == "pst" |
 function owner(   k) { k = d; while (!code(T[k])) k--; return k }
 function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
 function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
-  KW[k] = 0; KPL[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
+  KW[k] = 0; KPL[k] = 0; KSD[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
   KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PL0[k] = PLN[k]; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
 function inpiped(k) { return PIPED[k] || PF[k] || (KPL[k] && KW[k] >= KPL[k]) }
 # The first line of the pipeline a command of frame k reads: that of the frame
@@ -194,11 +195,11 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r) {
     i++
     while (i <= n && WD[k, i] ~ /^-/) { if (WD[k, i] == "--") { i++; break } if (WD[k, i] ~ /[vV]/) return; i++ }
   }
-  if (base(WD[k, i]) == "env") {
-    # Options, then assignments, then the command. `env -S "grep -q pat"`
-    # splits its string: one naming grep is reported (#104).
+  # Options, then assignments, then the command, which may be env again
+  # (Codex round 5 on PR #206).
+  while (base(WD[k, i]) == "env") {
     i++
-    while (i <= n && WD[k, i] ~ /^-/) {
+    while (i <= n && WD[k, i] ~ /^-/ && WD[k, i] != "-") {
       if (WD[k, i] == "--") { i++; break }
       r = envopt(WD[k, i])
       # The split string is not read: reported, whatever it runs (#104).
@@ -206,8 +207,10 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r) {
       if (r == 1) i++
       i++
     }
-    # GNU env takes any operand with = in it as an assignment (x-y=1).
-    while (i <= n && WD[k, i] ~ /^[^=]+=/) i++
+    # GNU env takes - as -i, and any operand with = in it as an
+    # assignment (x-y=1, =x; Codex round 5 on PR #206).
+    if (i <= n && WD[k, i] == "-") i++
+    while (i <= n && WD[k, i] ~ /=/) i++
   }
   w = WD[k, i]
   if (isgrep(w)) {
@@ -231,7 +234,9 @@ function endcmd(k) {
 # first line of the command is that of the compound (KST), so that a pipe after it
 # starts its pipeline there (#104).
 function closekw(k) {
-  if (KPL[k] && KW[k] <= KPL[k]) KPL[k] = 0
+  if (KPL[k] && KW[k] <= KPL[k]) {
+    if (KSD[k]) { KPL[k] = KSL[k, KSD[k]]; KPS[k] = KSS[k, KSD[k]]; KPN[k] = KSN[k, KSD[k]]; KSD[k]-- } else KPL[k] = 0
+  }
   if (KW[k] > 0) KW[k]--
   CL[k] = (KW[k] == 0 && KST[k]) ? KST[k] : (CL[k] ? CL[k] : FNR)
   if (KW[k] == 0) KST[k] = 0
@@ -256,7 +261,9 @@ function endword(   k, w, r, q, st) {
     TK[k] = 0
     if (w ~ /^(if|while|until|for|select|case)$/) {
       KW[k]++; if (w == "case") { CASE[k]++; CS[k, CASE[k]] = "hdr" }
-      if (PIPED[k] && !KPL[k]) KPL[k] = KW[k]
+      # A piped compound inside another keeps the pipeline of the outer one to
+      # restore when it closes (Codex round 5 on PR #206).
+      if (PIPED[k]) { if (KPL[k]) { KSD[k]++; KSL[k, KSD[k]] = KPL[k]; KSS[k, KSD[k]] = KPS[k]; KSN[k, KSD[k]] = KPN[k] } KPL[k] = KW[k] }
       if (!CL[k]) CL[k] = FNR
       if (KW[k] == 1) KST[k] = CL[k]
       if (PIPED[k] && !PS[k]) PS[k] = CL[k]
@@ -329,6 +336,9 @@ function hdword(line, i,   n, c, q) {
     if (index(" \t;|&<>()", c)) break
     HDW = HDW c; i++
   }
+  # A quote still open at the end of the line continues the word on the
+  # next (Codex round 5 on PR #206).
+  if (q != "") HDCONT = 1
   return i
 }
 function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, hs) {

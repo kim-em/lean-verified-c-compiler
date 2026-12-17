@@ -192,6 +192,27 @@ def importClosure (env : Environment) (root : Name) : Std.HashSet Name := Id.run
               todo := imp.module :: todo
   return seen
 
+/-- Is `ty` a function type, read through the definitions its head names
+(`abbrev Unary := Nat → Nat`; Codex round 5 on PR #206), a few levels
+deep (conservatively not, when that does not end): a closed `unsafe`
+definition of such a type is a function, which its module's initialiser
+does not call. -/
+def isFunType (env : Environment) (ty : Expr) : Bool := Id.run do
+  let mut t := ty
+  for _ in [0:32] do
+    match t.consumeMData with
+    | .forallE .. => return true
+    | e =>
+      match e.getAppFn with
+      | .const n ls =>
+        match env.find? n with
+        | some (.defnInfo v) =>
+          if v.levelParams.length != ls.length then return false
+          t := (v.value.instantiateLevelParams v.levelParams ls).beta e.getAppArgs
+        | _ => return false
+      | _ => return false
+  return false
+
 /-- The code the executable runs when it starts, before `main` (issue
 #110: a native edge `main`'s code does not show), in the modules the
 executable's root module `root` imports (`importClosure`) but the
@@ -218,7 +239,7 @@ def initRoots (env : Environment) (root : Name) (toolchain : Name → Bool) : Ar
     if let some d := env.header.moduleData[i]? then
       for c in d.constNames do
         if let some (.defnInfo v) := env.find? c then
-          if v.safety == .unsafe && !v.type.isForall then out := out.push c
+          if v.safety == .unsafe && !(isFunType env v.type) then out := out.push c
   return out
 
 unsafe def main (args : List String) : IO UInt32 := do
