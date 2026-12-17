@@ -781,6 +781,10 @@ class Program:
         if not self.gen:
             return None
         gendir = os.path.join(tmp, self.name + "-generated")
+        # A step must stay waitable (waitid below): an inherited ignored
+        # SIGCHLD would have the kernel reap it at exit.
+        if signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN:
+            signal.signal(signal.SIGCHLD, signal.SIG_DFL)
         os.makedirs(gendir)
         env = dict(os.environ, CC=gcc)
         g = os.path.join(REPO, self.gen[0])
@@ -885,16 +889,17 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
         cmd = prog.compile_cmd(cc, level, src, obj, cc_flags)
 
         def split(text):
-            """lean-cc's lines with its refusals put back together, and a
-            terminal option refusal taken out first (its lines quote an
-            argument, which may hold anything, a failure-like line too)."""
-            ls = join_refusals(lines_of(text), src)
+            """lean-cc's lines with its refusals put back together, a
+            terminal option refusal taken out first, from the lines as
+            written (its lines quote an argument, which may hold anything:
+            a failure-like line, or one join_refusals would join)."""
+            ls = lines_of(text)
             opt = terminal_option_refusal(ls, cmd)
             if opt:
                 while ls and not ls[-1].strip():
                     ls = ls[:-1]
                 ls = ls[:-len(opt[1])]
-            return ls, opt
+            return join_refusals(ls, src), opt
 
         for _ in range(max(1, reps)):
             rc, sec, _, err = run_timed(cmd, bdir)

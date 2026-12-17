@@ -1281,6 +1281,17 @@ try:
         time.sleep(1)
         check(f"collect: a {sig_.name} between a step's launch and its cleanup is held, and the step's group is still killed",
               twin_ == 128 + sig_ and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_)
+    # An ignored SIGCHLD, inherited from the launcher, would have the kernel
+    # reap the step before waitid: the collection resets it and goes on.
+    gen_programs(genscript_)
+    old_chld_ = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    try:
+        rcch_, cch_ = run_gen(f'exec {host_gcc} "$@"\n', "cch.json")
+    finally:
+        signal.signal(signal.SIGCHLD, old_chld_)
+    check("collect: a generation step is waited for even when SIGCHLD was inherited ignored",
+          rcch_ == 0 and "missing" not in cch_["programs"][0]
+          and cch_["programs"][0]["results"]["gcc"]["-O1"]["status"] == "ok")
     # A failing step's log is shown by its tail only (4000 bytes of each).
     loud_ = os.path.join(work, "gen-loud.sh")
     with open(loud_, "w") as f:
@@ -1463,6 +1474,16 @@ try:
           c54["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [d["code"] for d in c54["programs"][0]["diagnostics"]] == ["driver.option"]
           and c54["programs"][0]["other_errors"] == [])
+    # An argument whose lines join_refusals would join (a folded-constant
+    # refusal's opening and ending): matched as written, before joining.
+    nl3_ = ("-fprofile-generate=lean-cc: x: a constant expression overflows (C11 6.6p4) at \n"
+            "r; the frontend folded it, so it is outside the verified subset (checked in system headers too)\na")
+    _, c55 = run_collect("printf '%s\\n' \"lean-cc: '" + nl3_ + "' is not supported: instrumentation is not "
+                         "provided\" >&2\nexit 1\n", "c55.json", extra=wc_with_([nl3_]))
+    check("collect: a refused argument with lines that join_refusals would join is still a terminal refusal",
+          c55["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in c55["programs"][0]["diagnostics"]] == ["driver.option"]
+          and c55["programs"][0]["other_errors"] == [])
     check("collect: an option refusal quoting an argument with a newline is a refusal, over its two lines",
           c53["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [d["code"] for d in c53["programs"][0]["diagnostics"]] == ["driver.option"]
