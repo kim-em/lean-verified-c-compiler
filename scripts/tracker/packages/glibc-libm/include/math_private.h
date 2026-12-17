@@ -31,8 +31,10 @@
 		memcpy(&(d), &lvcc_stub_u_, 8);                 \
 	} while (0)
 
-/* Whether a function is the compiler's builtin rather than the file's
- * own code: never, so that the file's code is what is compiled. */
+/* Whether floor, ceil, trunc, round and rint are the compiler's builtin
+ * rather than the file's own code: not, so that those five files' own
+ * implementations are compiled. (s_fabs.c and s_copysign.c call their
+ * builtins whatever these say.) */
 #define USE_FLOOR_BUILTIN 0
 #define USE_CEIL_BUILTIN 0
 #define USE_TRUNC_BUILTIN 0

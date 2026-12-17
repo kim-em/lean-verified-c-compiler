@@ -516,7 +516,7 @@ def analyse(results, ubs, rules):
 
 def unwitnessed(ustats):
     """The unblockers that block some program but are the only blocker of
-    none: no program's results show that their work alone unblocks it.
+    none: no collected program has one as its only observed blocker.
     Those that block no program are not listed, so not flagged (ruling 7,
     read narrowly)."""
     return sorted(u for u, s in ustats.items() if s["programs"] and not s["only"])
@@ -697,7 +697,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     out.append('<p class="intro">Standard programs and benchmarks, compiled with <code>lean-cc</code>, '
                'the verified C compiler. <code>lean-cc</code> has only verified compilation: a program '
                'outside what its verified pipeline covers (its <em>intake</em>) is refused, with the '
-               'reasons below, and each reason is mapped to the work that removes it.</p>')
+               'reasons below, each grouped under its kind: the planned work that removes it, or a '
+               'refusal by design.</p>')
     out.append(f'<p class="is-center"><span class="tag is-large bg-success">{n_ok} compile</span> '
                f'<span class="tag is-large bg-error">{n_ref} refused</span> '
                + (f'<span class="tag is-large bg-warning">{n_other} other</span> ' if n_other else "") +
@@ -720,8 +721,9 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                "of the same protocol version, inputs and build; for runtimes also in target mode, "
                "with the same arguments, on the same host.</li>"
                "<li>Refusal reasons are lean-cc's diagnostics at <code>-O1</code>. The frontend and the "
-               "intake check in stages, so a program can show only the reasons of the first stage "
-               "that refuses it; more may appear once those are removed.</li></ul></details>")
+               "intake check each translation unit in stages, so each unit shows only the reasons of "
+               "its own first refusing stage, and a program's reasons are its units' together; more "
+               "may appear once those are removed.</li></ul></details>")
 
     # Programs table. The runtime and size columns appear once there is a
     # lean-cc benchmark results file to compare; until then a note says so.
@@ -778,14 +780,17 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
 
     # Unblockers.
     out.append("<h2>What unblocks the refused programs</h2>")
-    out.append("<p>In roughly the order the work will land. <em>Programs</em> counts the programs "
+    out.append("<p>The observed refusals, grouped by kind, roughly in the order the planned work "
+               "lands (some kinds are refused by design and have no work planned, as their notes say). "
+               "<em>Programs</em> counts the programs "
                "with at least one reason of this kind; <em>only blocker</em> names those it is the only "
                "kind observed so far, as far as each unit's first refusing stage shows. A program whose "
-               "diagnostics were capped, or one with a unit refused without a code, is no unblocker's "
-               "only-blocker program: a reason not shown could be another kind. Its landing lets the "
+               "diagnostics were capped is no kind's only-blocker program, as a reason not kept could be "
+               "another kind; a unit refused without a code adds <em>unclassified</em> to its program's "
+               "kinds, so a coded kind beside it is not the only one. Removing a kind lets the "
                "later stages run on them, which may refuse them for other reasons (an option refused "
-               "before any unit is read hides everything after it). An unblocker that blocks programs but is the only blocker of "
-               "none is flagged: nothing yet shows its work landing. A unit that lean-c-frontend "
+               "before any unit is read hides everything after it). A kind that blocks programs but is the only blocker of "
+               "none is flagged: no collected program has it as its only observed blocker. A unit that lean-c-frontend "
                "refuses shows only the frontend's reasons: lean-cc's own intake reasons for it "
                "appear once the frontend accepts it.</p>")
     flagged = unwitnessed(ustats)

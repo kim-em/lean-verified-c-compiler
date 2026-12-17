@@ -514,7 +514,10 @@ try:
     with contextlib.redirect_stderr(werr_):
         wrc2_ = gen.main(["--results", wpath_, "--out", wout_ + "2", "--check-witnesses"])
     widx_ = open(os.path.join(wout_, "index.html"), encoding="utf-8").read()
-    wrow_ = {u: re.search(rf'<tr id="u-{u}">.*?</tr>', widx_, re.S).group(0) for u in ("functions", "strings", "vla")}
+    # A missing row or page is a failed check, not an exception that stops
+    # the suite.
+    wrow_ = {u: (re.search(rf'<tr id="u-{u}">.*?</tr>', widx_, re.S) or re.match("()", "")).group(0)
+             for u in ("functions", "strings", "vla")}
     check("generate: each unblocker's only-blocker programs are named and linked; one with none is flagged",
           wrc_ == 0 and wrc2_ == 3
           and '1: <a href="p/w-fn.html">w-fn</a>' in wrow_["functions"]
@@ -523,7 +526,8 @@ try:
           and "Flagged, the only blocker of no program" in widx_)
     # Warning mode (exit 3) still writes every page: the workflow goes on
     # to publish them.
-    widx2_ = open(os.path.join(wout_ + "2", "index.html"), encoding="utf-8").read()
+    widx2_ = (open(os.path.join(wout_ + "2", "index.html"), encoding="utf-8").read()
+              if os.path.isfile(os.path.join(wout_ + "2", "index.html")) else "")
     check("generate --check-witnesses: exit 3 still writes the flagged index and its linked program pages",
           wrc2_ == 3 and widx2_ == widx_ and "Flagged, the only blocker of no program" in widx2_
           and all(os.path.isfile(os.path.join(wout_ + "2", "p", n + ".html")) for n in ("w-fn", "w-two", "w-three"))
@@ -598,7 +602,7 @@ try:
         json.dump(wres3_, f)
     gen.main(["--results", wpath_, "--out", wout_ + "5"])
     widx5_ = open(os.path.join(wout_ + "5", "index.html"), encoding="utf-8").read()
-    wreason5_ = widx5_.split("<h2>Refusal reasons</h2>", 1)[1]
+    wreason5_ = widx5_.partition("<h2>Refusal reasons</h2>")[2]
     check("generate: the two builtin reasons are two rows, linked to their own unblockers",
           wreason5_.count("<tr><td><code>unsupported.builtin</code>") == 2
           # Each row links its own program and its own unblocker.
@@ -607,6 +611,23 @@ try:
           and any("b-trap" in r_ and f'href="#u-{next(iter(wpp3_["b-trap"]))}"' in r_
                   and 'href="#u-math-builtins"' not in r_ and "b-floor" not in r_
                   for r_ in re.findall(r"<tr><td><code>unsupported\.builtin</code>.*?</tr>", wreason5_, re.S)))
+    # On the page, each frontend unblocker's row links its own
+    # lean-c-frontend issue.
+    wres6_ = dict(wres_, programs=[
+        refused_m_("fe-goto", "unsupported.computed-goto", "computed 'goto *' is not supported"),
+        refused_m_("fe-flex", "unsupported.flexible-init", "initialization of a flexible array member is not supported"),
+        refused_m_("fe-floor", "unsupported.builtin", "the builtin '__builtin_floor' is not supported"),
+        refused_m_("fe-ret", "stmt.return-value", "'return' with a value, in function returning void")])
+    with open(wpath_, "w") as f:
+        json.dump(wres6_, f)
+    gen.main(["--results", wpath_, "--out", wout_ + "6"])
+    widx6_ = open(os.path.join(wout_ + "6", "index.html"), encoding="utf-8").read()
+    wrow6_ = {u_: (re.search(rf'<tr id="u-{u_}">.*?</tr>', widx6_, re.S) or re.match("()", "")).group(0)
+              for u_ in ("computed-goto", "flexible-init", "math-builtins", "return-void-expr")}
+    check("generate: each frontend unblocker's row on the index links its own lean-c-frontend issue",
+          all(f'href="https://github.com/kim-em/lean-c-frontend/issues/{n_}">#{n_}</a>' in wrow6_[u_]
+              for u_, n_ in (("computed-goto", 229), ("flexible-init", 214), ("math-builtins", 230),
+                             ("return-void-expr", 231))))
 
     rpath = os.path.join(work, "r.json")
     with open(rpath, "w") as f:
@@ -1220,6 +1241,34 @@ try:
     check("collect + analyse: a unit refused without a code, beside a coded one, keeps vla from being the only blocker",
           [u_["coded"] for u_ in tuu_.values()] == [True, False]
           and set(tur_) == {"vla", "unclassified"} and tus_["vla"]["only"] == set())
+    # One unit refused at the frontend, the other at the intake: each
+    # unit's own first stage, and the program has both kinds.
+    stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
+             'for a; do case $a in *.c) src=$a;; esac; done\n'
+             'case $src in *wc.c) echo "$src:1:2: error: \'return\' with a value, in function returning void '
+             '[stmt.return-value]" >&2; echo "lean-cc: $src: rejected by lean-c-frontend" >&2;;\n'
+             '*) echo "$src:1:2: error: a variable length array [slice.vla]" >&2; '
+             'echo "lean-cc: $src: outside the slice (1 reason above)" >&2;; esac\nexit 1\n')
+    os.chdir(work)
+    try:
+        collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                      "--programs", tu_, "--out", "two-stages.json"])
+    finally:
+        os.chdir(cwd)
+    with open(os.path.join(work, "two-stages.json")) as f:
+        tsj_ = json.load(f)
+    check("collect + analyse: a frontend refusal in one unit and an intake refusal in another both count",
+          set(gen.reasons(tsj_["programs"][0], wrules_)) == {"return-void-expr", "vla"})
+    # A program refused only without a code: unclassified is its only kind
+    # (and so listed as its only blocker), which credits no coded kind.
+    uo_ = dict(name="w-uncoded", title="u", kind="software", record="zlib", bench=[], units=["a.c"],
+               results={"lean-cc": {"-O1": dict(status="refused", compile_seconds=0.1,
+                                                units={"a.c": dict(rc=1, refused=True, coded=False)})}},
+               diagnostics=[], other_errors=[])
+    _, uos_, _ = gen.analyse(dict(tuj_, programs=[uo_]), wubs_, wrules_)
+    check("analyse: a program refused only without a code has unclassified as its only kind",
+          uos_["unclassified"]["only"] == {"w-uncoded"}
+          and all(not s_["programs"] for u_, s_ in uos_.items() if u_ != "unclassified"))
     # Row names: lower-case letters, digits and dashes, one row each.
     nm_ = os.path.join(work, "names.toml")
     def names_rc_(body_):
@@ -2677,6 +2726,21 @@ check("programs.toml: each package row has the sources, flags, inputs and run se
       and all(prow_[n_]["gen"] == ["scripts/tracker/packages/lean/emit.sh", s_]
               and prow_[n_]["gen_srcs"] == [s_ + ".c"] and prow_[n_]["run"] is True
               for n_, s_ in LEAN_ROWS.items()))
+check("programs.toml: each package row has all its units, its own files, and links",
+      prow_["nauty-geng"]["srcs"] == ["geng.c", "gtools.c", "nauty.c", "nautil.c", "naugraph.c", "schreier.c", "naurng.c"]
+      and all(n_ in prow_["quake"]["srcs"] for n_ in ("sys_null.c", "vid_null.c", "snd_null.c", "cd_null.c",
+                                                       "in_null.c", "net_none.c", "host.c", "world.c"))
+      and prow_["quake"]["repo_srcs"] == ["scripts/tracker/packages/quake/chase-unit.c",
+                                          "scripts/tracker/packages/quake/glue.c"]
+      and prow_["glibc-libm"]["repo_srcs"] == ["scripts/tracker/packages/glibc-libm/driver.c"]
+      and prow_["glibc-libm"]["repo_incs"] == ["scripts/tracker/packages/glibc-libm/include"]
+      and prow_["linux-lib"]["srcs"] == ["lib/sort.c", "lib/list_sort.c", "lib/crc32.c", "lib/zlib_inflate/inflate.c",
+                                         "lib/zlib_inflate/inftrees.c", "lib/zlib_inflate/inffast.c",
+                                         "lib/zlib_inflate/infutil.c"]
+      and prow_["linux-lib"]["repo_incs"] == ["scripts/tracker/packages/linux/include"]
+      and "-DCONFIG_64BIT=1" in prow_["linux-lib"]["defs"]
+      and all(prow_[n_]["link"] is True for n_ in ("nauty-geng", "glibc-libm", "sqlite3-shell", "linux-lib", *LEAN_ROWS))
+      and prow_["sqlite3-shell"]["run"] is True)
 # The Lean-emitted rows' sources are at the toolchain lean-toolchain names.
 with open(os.path.join(ROOT, "lean-toolchain"), encoding="utf-8") as f:
     ltag_ = f.read().strip().split(":", 1)[1]
@@ -2781,7 +2845,6 @@ for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "righ
             os.rename(os.path.join(llib_, "lean", a_), os.path.join(llib_, "lean", a_ + ".away"))
             lmiss_[a_] = emit_("binarytrees")
             os.rename(os.path.join(llib_, "lean", a_ + ".away"), os.path.join(llib_, "lean", a_))
-        lgen2_, lp2_ = lmiss_["libcadical.a"]
         # Nor does it go on without the toolchain's own lean.h.
         os.remove(os.path.join(lfake_, "prefix", "include", "lean", "lean.h"))
         lgen4_ = tempfile.mkdtemp(dir=lfake_)

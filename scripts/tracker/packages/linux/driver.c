@@ -198,6 +198,18 @@ static int cmp_item(void *priv, const struct list_head *a, const struct list_hea
 	return ITEM_OF(a)->key > ITEM_OF(b)->key;
 }
 
+/* The index of the original node P is, or -1: found by comparing P with
+ * each original's address for equality (C17 6.5.9p6), so that a link to
+ * anything else is never followed. */
+static int node_index(const struct item *items, int n, const struct list_head *p)
+{
+	int k;
+	for (k = 0; k < n; k++)
+		if (p == &items[k].node)
+			return k;
+	return -1;
+}
+
 static void test_list_sort(void)
 {
 	enum { N = 1500 };
@@ -206,7 +218,7 @@ static void test_list_sort(void)
 	static unsigned char seen[N];
 	struct list_head head, *p;
 	unsigned long h = 0;
-	int i, n = 0, ok = 1, prev_key = -1, prev_seq = -1, back = 1, closed;
+	int i, n = 0, ok = 1, prev_key = -1, prev_k = -1, back = 1, closed;
 
 	head.next = head.prev = &head;
 	for (i = 0; i < N; i++) {
@@ -220,33 +232,42 @@ static void test_list_sort(void)
 		head.prev = &items[i].node;
 	}
 	list_sort(NULL, &head, cmp_item);
-	/* Each node's prev link: the first's (to HEAD) here, the others' and
-	 * HEAD's through p->next->prev below. */
-	/* A null link is checked before it is followed (C17 6.5.3.2p4): it
-	 * ends the walk as a failure. */
-	if (head.next == NULL || head.next->prev != &head)
+	/* Each link is checked to be HEAD or one of the original nodes
+	 * before it is followed (C17 6.5.3.2p4); anything else ends the walk
+	 * as a failure. A node's identity is its address, not its (mutable)
+	 * fields: its key and seq are then checked against the original's.
+	 * The first node's prev link (to HEAD) is checked here, the others'
+	 * and HEAD's through the next node's prev below. */
+	p = head.next;
+	if (p == NULL || (p != &head && node_index(items, N, p) < 0)) {
+		back = ok = 0;
+		p = NULL;
+	} else if (p->prev != &head)
 		back = 0;
 	/* At most N nodes, so a chain that cycles without returning to HEAD
 	 * ends the walk; the N-th node's next must then be HEAD. */
-	for (p = head.next; p != NULL && p != &head && n < N; p = p->next) {
-		struct item *it = ITEM_OF(p);
-		if (it->key < prev_key || (it->key == prev_key && it->seq < prev_seq))
+	while (p != NULL && p != &head && n < N) {
+		int k = node_index(items, N, p);
+		struct list_head *next = items[k].node.next;
+		/* Each node once, with its own key and seq; equal keys in
+		 * their original order (the sort is stable). */
+		if (seen[k] || items[k].key != key0[k] || items[k].seq != k)
 			ok = 0;
-		/* Each node is one of the originals, once, with its own key. */
-		if (it->seq < 0 || it->seq >= N || seen[it->seq] || key0[it->seq] != it->key)
+		seen[k] = 1;
+		if (key0[k] < prev_key || (key0[k] == prev_key && k < prev_k))
 			ok = 0;
-		else
-			seen[it->seq] = 1;
-		if (p->next == NULL) {
-			back = 0;
+		prev_key = key0[k];
+		prev_k = k;
+		h = mix(h, (unsigned long)k);
+		n++;
+		if (next == NULL || (next != &head && node_index(items, N, next) < 0)) {
+			back = ok = 0;
+			p = NULL;
 			break;
 		}
-		if (p->next->prev != p)
+		if (next->prev != p)
 			back = 0;
-		prev_key = it->key;
-		prev_seq = it->seq;
-		h = mix(h, (unsigned long)it->seq);
-		n++;
+		p = next;
 	}
 	closed = p == &head;
 	printf("list_sort: %d of %d nodes, back to the head %d, stable order %d, prev links %d, checksum %lu\n",

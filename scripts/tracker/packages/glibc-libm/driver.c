@@ -72,12 +72,14 @@ int main(void)
 		}
 	}
 	/* copysign: the magnitude of the first, the sign of the second
-	 * (C17 7.12.11.1p2), for every first operand above: zeros,
-	 * subnormals, infinities and the NaN too. */
+	 * (C17 7.12.11.1p2), for every first operand above, of either sign
+	 * (zeros, subnormals, infinities and the NaN too), with a donor of
+	 * each sign: a result that ignored the donor would differ. */
 	for (i = 0; i < ns + np; i++) {
 		double x = i < ns ? from_bits(special[i]) : plain[i - ns];
-		printf("copysign %016llx %016llx %016llx\n", bits(x), bits(__copysign(x, -0.0)),
-		       bits(__copysign(-x, 1.0)));
+		printf("copysign %016llx: %016llx %016llx %016llx %016llx\n", bits(x),
+		       bits(__copysign(x, 1.0)), bits(__copysign(x, -0.0)),
+		       bits(__copysign(-x, 1.0)), bits(__copysign(-x, -0.0)));
 	}
 	return 0;
 }
