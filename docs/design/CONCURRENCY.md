@@ -1115,7 +1115,7 @@ executions in which a read, atomic or ordinary, takes a value no C17
 side effect supplies (5.1.2.4p20, p23; an uninitialised automatic's, 6.3.2.1p2): an automatic atomic's (1.2.12,
 7.17.2.1p2; 6.3.2.1p2 makes the read undefined when the address is never
 taken), or untouched bytes of a `malloc`, `aligned_alloc` or `realloc`
-(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic history action, a foreign contract's included, whose span is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a foreign GNU atomic on a declared plain `int`, an `_Atomic float` load of an `_Atomic unsigned int`, or `__atomic_test_and_set_4`'s one byte of an `_Atomic unsigned int`; 5.1.2.4p7, p23, 6.5p6–7; D14's opaque records are not history actions), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), and executions with **any
+(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic history action, a foreign contract's included, whose span is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a foreign GNU atomic on a declared plain `int`, an `_Atomic float` load of an `_Atomic unsigned int`, or `__atomic_test_and_set_4`'s one byte of an `_Atomic unsigned int`; 5.1.2.4p7, p23, 6.5p6–7; D14's opaque records are not history actions), executions in which the program reads a live `mtx_t`'s or `cnd_t`'s bytes (Part B 2.2), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
 bytes**, successful or failing (the settled exclusion, with
 `AByte.undef` unchanged in this PR), among them those in which a strong
@@ -1136,7 +1136,7 @@ signalled by a relaxed atomic, before the owner leaves the scope) is a
 **lifetime violation**, stated apart from the race verdicts; the
 validation theorem's race-exactness claim is over the other accesses
 only, and its lifetime claim says that each lifetime-end verdict is an
-access not happening before the end of its object's lifetime (1.2.10's
+access, or a liveness-only check (3.3, outside the race correspondence), not happening before the end of its object's lifetime (1.2.10's
 restriction). The validation theorem states them for the normalised
 program under that transcription. It agrees with C17's own conflict
 relation on executions in which no two accesses of different threads
@@ -1898,10 +1898,9 @@ decodes the bytes, so a load with no successful `Mem.Load.mk` (a `_Bool`
 byte `2`, which `Mem.Decode.bool` rejects) still leaves its read. **A designator that fails on an ended block is
 journalled too**: `Red.member` and subscripting check liveness
 (`Mem.PtrAdd`) before any load, so C3 journals, on the block the
-pointer would have resolved to before its end, the span the access
-would have used (the member's or element's) as an attempted access,
-which 3.3 pairs with that end, and a pointer operation with no access
-as 3.3's lifetime-only record; a null, bounds or alignment failure
+pointer would have resolved to before its end, the designator or
+pointer operation, which itself accesses no object, as 3.3's
+lifetime-only record (a later load or store is journalled when reached); a null, bounds or alignment failure
 stays its own failure. **A
 `volatile` load goes through `Step.volUB`**, which returns `wrong` with
 no output memory, so C3 carries the resolved span through that rule as
@@ -2488,7 +2487,7 @@ SDM 11.2.2).
   peer can run between them, on both sides alike. A foreign component's
   contract therefore issues each shared access as its own step, except
   a `libatomic` helper reached through an environment-supplied pointer,
-  one step by the same premise, as is a helper a foreign component calls itself, at its own contract's step. C5c
+  one step by the same premise; a helper a foreign component calls itself is part of that contract's effects (Part B 2.6), outside this premise. C5c
   proves that each grouped list whose instructions the design models
   (a locked instruction and private accesses) linearises to one step
   from the prestate after the drains that precede it, which a peer may
@@ -3217,6 +3216,7 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
 - round 144 #1: items 7 and 23 state the block-level writability rule alike;
 - round 144 #2: the census mirrors N2's execution predicate for foreign unions;
 - round 144 #3: the RMW mapping notes name the formats the sequential rules support;
+- round 146: 1.2.7 cites N2176 6.7.3p7; the bit-field lowering regression belongs to the lowering PR (7.3);
 - round 145: the seven P3s of the round-145 review (introduction's §12 pointer, census `_Atomic` aggregate refusal, flag-clear staleness, comma citation, R14 regression spelling, Kraken pin, sized test-and-set registry);
 - round 141 #1, round 142 #9: the regression for 3.3's lifetime-only
   record: a foreign free ordered after A's writes, B's unordered `p + 1`

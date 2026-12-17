@@ -1317,7 +1317,7 @@ concurrency PRs land.
   to the atomic object and its copies to and from the caller's buffers,
   `*val`, `*ret`, `*out`, `*expected`, `*desired`; for a fence, its
   fence; for a lock-free query, its answer), in one environment
-  step of the calling thread, while the call is pending when it crosses the unit boundary, keeping the
+  step of the calling thread, while the call is pending, for a call that crosses the unit boundary (a helper called within foreign code is that component's contract's effect), keeping the
   store order below and the buffering it permits. The helpers'
   instruction sequences (their half-word copies, retry loops and
   internal samples) are not modelled. **A process-wide termination by
