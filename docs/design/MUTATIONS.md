@@ -5145,8 +5145,9 @@ and the check's refusal of an anchor in a thread-local section
 checks the corruptions of its `PT_TLS` too. `elf-tbss-overlap`,
 `elf-tbss-image` and `elf-tbss-nobits` make the check refuse what it
 should accept (a `.tbss` sharing addresses with the next section, as
-`ld` lays it out), as does `elf-tls-empty-meets`. The last six rows
-before `img-anchor-tls` came with the PR's first review. `m6-nobits-empty`
+`ld` lays it out), as does `elf-tls-empty-meets`. The six rows
+from `elf-tls-empty-meets` came with the PR's first review, and the
+next three with its second. `m6-nobits-empty`
 and `m6-dso-size` gained the `.tbss` exclusion in their hunks.
 
 | ID | File | Bug | Killed by | Elsewhere |
@@ -5171,4 +5172,7 @@ and `m6-dso-size` gained the `.tbss` exclusion in their hunks.
 | `elf-tls-size-max` | Elf | File.tlsErrors: PT_TLS's p_memsz is unbounded | ElfTests `tls_align` | none |
 | `elf-tls-meta` | Elf | File.tlsErrors: the TLS initialization image may meet the loader's metadata | ElfTests `tls_meets` | none |
 | `elf-tls-sec-align` | Elf | File.tlsErrors: a thread-local section's alignment need not be met in PT_TLS | ElfTests `tls_align` | none |
+| `elf-tls-zero` | Elf | File.tlsErrors: a nonempty TLS initialization image may be at address 0 | ElfTests `tls_align` | none |
+| `elf-tls-sec-pow2` | Elf | File.tlsErrors: a thread-local section's sh_addralign need not be a power of two | ElfTests `tls_align` | none |
+| `elf-tbss-dso` | Elf | dsoHandleSize: a .tbss's range gives __dso_handle its 8 bytes | ElfTests `dso_handle_size` | none |
 | `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | tests/link-image.sh (not measured) |

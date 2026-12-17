@@ -1818,7 +1818,7 @@ def dsoLUsed : Link.Linked :=
 
 /-- `__dso_handle`'s extent as the check reads it (`Elf.File.dsoHandleSize`):
 its 8 bytes when its symbol says 0 and they lie in one allocated
-section; any other symbol, or one whose 8 bytes leave the section, or
+section that is not a `.tbss`; any other symbol, or one whose 8 bytes leave the section, or
 one outside every allocated section, keeps its size (#169's nineteenth
 review). -/
 def dsoF (flags : Nat := 2) : Elf.File := { pieG with sections := [dsec 1 ".data.rel.ro" 1 flags 0x1000 16 0 0 0] }
@@ -1832,6 +1832,8 @@ theorem dso_handle_size : True := by
   run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "far" 0x1008 0)) 0
   run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "__dso_handle" 0x1000 4)) 4
   run_tac expectEq ((dsoF 0).dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
+  -- A `.tbss` takes no address in the image: its range gives no extent.
+  run_tac expectEq ({ dsoF with sections := [dsec 1 ".tbss" 8 0x403 0x1000 16 0 0 0] }.dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
   trivial
 
 /-- `PT_GNU_RELRO` over a PIE's `__dso_handle` (8 bytes in the model, in
@@ -1939,6 +1941,9 @@ theorem tls_align : True := by
   -- address does not meet its alignment.
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with align := 16 }))) (some (.badSection 7 "thread-local section .tbss: its alignment 16 is not met in PT_TLS (p_align 8)"))
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with addr := 0x40120c, size := 4, align := 8 }))) (some (.badSection 7 "thread-local section .tbss: its alignment 8 is not met in PT_TLS (p_align 8)"))
+  run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with addr := 0x40120c, size := 3, align := 3 }))) (some (.badSection 7 "thread-local section .tbss: sh_addralign 3 is not 0 or a power of two"))
+  -- A nonempty initialization image at 0, which glibc takes for none.
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with vaddr := 0, offset := 0, filesz := 8, memsz := 8 })) (some (.badSegment 2 "PT_TLS: a nonempty initialization image at address 0"))
   trivial
 
 /-- The initialization image is the file's bytes a readable loadable

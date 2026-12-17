@@ -884,13 +884,14 @@ asks (`tlsErrors`; each refusal names its program or section header):
   at `p_vaddr` by one loadable segment (`p_offset` the file offset that
   segment maps there, so congruent to `p_vaddr` modulo the page, and so
   modulo `p_align`), so its
-  bytes are the image's, and meeting none of the loader's metadata
+  bytes are the image's, not at address 0 (glibc takes a null image for
+  none, so a PIE's would be copied from 0), and meeting none of the loader's metadata
   (`loaderMeta`, which includes the program-header table at `AT_PHDR`);
 * every thread-local section (`SHF_TLS`) allocated and inside `PT_TLS`:
   one with contents (`.tdata`) in the initialization image, a
   `SHT_NOBITS` one (`.tbss`) in the zero-filled tail
   `[p_vaddr + p_filesz, p_vaddr + p_memsz)`, each with its alignment
-  (`sh_addralign`) at most `p_align` and met by its address, so met in
+  (`sh_addralign`, 0 or a power of two) at most `p_align` and met by its address, so met in
   every thread's copy; no thread-local section without a `PT_TLS`;
 * if the initialization image is not empty, no other allocated section
   meeting it, so that no byte the check relies on (our pieces, which
@@ -933,6 +934,10 @@ def tlsErrors : R Unit := do
     let mid := g.vaddr + g.filesz
     let hi := g.vaddr + g.memsz
     if g.filesz > 0 then
+      -- glibc takes a null initialization image for none (it rebases
+      -- `l_tls_initimage` only when nonzero), so a PIE's image at 0
+      -- would be copied from address 0.
+      if lo == 0 then throw (.badSegment g.index "PT_TLS: a nonempty initialization image at address 0")
       unless f.loads.any (fun l => l.read && l.vaddr ≤ lo && mid ≤ l.vaddr + l.filesz &&
           g.offset == l.offset + (lo - l.vaddr)) do
         throw (.badSegment g.index s!"PT_TLS: its initialization image [{hex lo}, {hex mid}) is not mapped from the file, readable, at p_vaddr by one loadable segment")
@@ -940,6 +945,8 @@ def tlsErrors : R Unit := do
         throw (.badSegment g.index s!"PT_TLS: its initialization image [{hex lo}, {hex mid}) meets the dynamic loader's metadata")
     for s in f.sections do
       if s.tls then
+        if s.align &&& (s.align - 1) != 0 then
+          throw (.badSection s.index s!"thread-local section {s.name}: sh_addralign {s.align} is not 0 or a power of two")
         if s.align > g.align || (s.align > 1 && s.addr % s.align != 0) then
           throw (.badSection s.index s!"thread-local section {s.name}: its alignment {s.align} is not met in PT_TLS (p_align {g.align})")
         if s.nobits then

@@ -1683,10 +1683,12 @@ accepts it (`Elf.File.tlsErrors`; *Foreign thread-local storage* in
 page and `p_memsz` at most `2 ^ 32` (a conservative profile, so that
 the loader's layout arithmetic for the static TLS cannot overflow); its
 initialization image `[p_vaddr, p_vaddr + p_filesz)` mapped from the
-file, readable, at `p_vaddr` by one loadable segment, meeting none of
+file, readable, at `p_vaddr` by one loadable segment, not at address 0
+(glibc takes a null image for none), meeting none of
 the loader's metadata (`Elf.File.loaderMeta`, the program-header table
 included); every thread-local section allocated and inside it (`.tdata`
-in the image, `.tbss` in the tail), its alignment at most `p_align` and
+in the image, `.tbss` in the tail), its alignment (0 or a power of
+two) at most `p_align` and
 met by its address, none without it; and, if the image is not empty, no
 other allocated section meeting it. `.tdata` is then a foreign
 section of the reader's view like any other, its contents opaque to the
