@@ -1391,8 +1391,11 @@ concurrency PRs land.
   helper call under the named query contract and the named-entry-point
   binding premise above. The driver's pre-fold gate on the typed operand refuses
   an argument with side effects, an atomic access, a pointer-to-integer
-  conversion or a read of an object of non-pointer type; that the dropped evaluation is otherwise unobservable is a
-  frontend premise, established by that gate, not by this section.
+  conversion or a read of an object of non-pointer type; an argument whose C17 evaluation would
+  race, be undefined, or conflict unsequenced with another evaluation of
+  its full expression is not seen by the gate: those executions are
+  outside the C17 corollary by its hypothesis (CONCURRENCY.md 1.2.15,
+  3.1), not established here.
 
 
 ## 3. The loader assumption `Loaded` (`X64.lean:390`)
