@@ -51,8 +51,9 @@ except ImportError:  # Python < 3.11: check 5 is skipped
 # Inherited variables that would make git read another repository (from a
 # git hook, say), another configuration file, or pathspecs another way.
 # Settings a parent git passes on (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT
-# and GIT_CONFIG_KEY_n/VALUE_n) are dropped too.
-DROPPED = ("GIT_CONFIG", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
+# and GIT_CONFIG_KEY_n/VALUE_n) are dropped too; GIT_CONFIG_GLOBAL and
+# GIT_CONFIG_NOSYSTEM are kept (the selftest isolates git with them).
+DROPPED = ("GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
            "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
 
 
@@ -60,7 +61,7 @@ def git(path, *args):
     """(status, stdout, stderr) of git run in the checkout at path, with
     only the record terminator removed from stdout (paths keep their
     bytes, as surrogate escapes)."""
-    env = {k: v for k, v in os.environ.items() if k not in DROPPED and not k.startswith("GIT_CONFIG_")}
+    env = {k: v for k, v in os.environ.items() if k not in DROPPED and not re.match(r"GIT_CONFIG_(KEY|VALUE)_", k)}
     try:
         r = subprocess.run(["git", "-C", path, *args], capture_output=True, env=env)
     except (OSError, ValueError) as e:  # no git to run, or a path git cannot take (a NUL)
@@ -255,6 +256,13 @@ def selftest_cases():
             got = [f"unreadable: {e}"]
         report(desc, len(got) == len(want) and all(w in x for w, x in zip(want, got)), got)
 
+    def cli(root):
+        """main's exit status and output lines for ROOT."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = main(["--root", root])
+        return rc, out.getvalue().splitlines()
+
     with tempfile.TemporaryDirectory() as tmp:
         root = os.path.join(tmp, os.fsdecode(b"w\xff"))
         pkg = os.path.join(root, ".lake", "packages", "Dep")
@@ -287,8 +295,8 @@ def selftest_cases():
 
         def write(rev=new, u=url, extra=(), pkgs_dir=".lake/packages", **fields):
             with open(os.path.join(root, "lake-manifest.json"), "w") as f:
-                json.dump({"version": "1.1.0", "packagesDir": pkgs_dir,
-                           "packages": [{"name": "Dep", "rev": rev, "url": u, "type": "git", "inherited": False,
+                json.dump({"version": "1.3.0", "packagesDir": pkgs_dir,
+                           "packages": [{"name": "«Dep»", "rev": rev, "url": u, "type": "git", "inherited": False,
                                          "configFile": "lakefile.toml", **fields}, *extra]}, f)
 
         write()
@@ -372,14 +380,18 @@ def selftest_cases():
         # Problems are reported together.
         write(rev=old)
         put(pkg, {"A.lean": "def a := 4\n"})
-        expect("a wrong revision and an edit are both reported", root, "lake-manifest.json pins", "has local changes")
+        rc, lines = cli(root)
+        lines = [x for x in lines if " note: " not in x]  # (without tomllib)
+        report("a wrong revision and an edit are both printed, one FAIL line each, with exit 1",
+               rc == 1 and len(lines) == 2 and "pins" in lines[0] and "has local changes" in lines[1]
+               and all(x.startswith("FAIL dep-pins: Dep: ") for x in lines), (rc, lines))
         g("checkout", "-q", "--", "A.lean")
         write()
         # 5. The package's requirements are locked.
         if tomllib is None:
             print("SKIP dep-pins selftest: requirement checks (Python 3.11 tomllib)")
         else:
-            req = '[[require]]\nname = "Other"\ngit = "https://github.com/t/other"\nrev = "main"\n'
+            req = '[[require]]\nname = "Other"\ngit = "https://github.com/t/other.git"\nrev = "main"\n'
             reqd = commit({"lakefile.toml": 'name = "Dep"\n' + req}, "requires Other")
             write(rev=reqd)
             expect("a requirement the manifest does not lock fails", root, "Dep: it requires 'Other', which lake-manifest.json does not lock")
@@ -389,22 +401,26 @@ def selftest_cases():
             g("checkout", "-q", old, cwd=other)
             write(rev=reqd, extra=[{"name": "Other", "rev": old, "url": "https://github.com/t/other", "configFile": "lakefile.toml"}])
             got, notes = check(root)
-            report("a requirement the manifest locks passes", got == [] and notes == [], (got, notes))
+            report("a requirement the manifest locks passes, at the manifest's URL and rev rather than the declared ones",
+                   got == [] and notes == [], (got, notes))
             subprocess.run(["rm", "-rf", other], check=True)
             lean = commit({"lakefile.lean": "-- Lean\n"}, "a lakefile.lean")
             write(rev=lean, configFile="lakefile.lean")
-            got, notes = check(root)
-            report("a Lean configuration is skipped with a note", got == [] and len(notes) == 1 and "is Lean" in notes[0], (got, notes))
+            rc, lines = cli(root)
+            report("a Lean configuration is skipped with a printed note, and exit 0",
+                   rc == 0 and len(lines) == 2 and lines[0] == "dep-pins: note: Dep: its requirements were not checked: its configuration lakefile.lean is Lean",
+                   (rc, lines))
             real_tomllib = globals()["tomllib"]
             globals()["tomllib"] = None
             try:
                 write(rev=lean)
-                got, notes = check(root)
+                rc, lines = cli(root)
             finally:
                 globals()["tomllib"] = real_tomllib
-            report("without tomllib, the requirements are skipped with a note naming the configuration",
-                   got == [] and notes == ["Dep: its requirements were not checked: reading its configuration lakefile.toml needs Python 3.11 (tomllib)"],
-                   (got, notes))
+            report("without tomllib, the requirements are skipped with a printed note naming the configuration, and exit 0",
+                   rc == 0 and len(lines) == 2
+                   and lines[0] == "dep-pins: note: Dep: its requirements were not checked: reading its configuration lakefile.toml needs Python 3.11 (tomllib)",
+                   (rc, lines))
             for bad, want in (("name = [", "cannot be read"), ("require = 42\n", "gives require as something other than tables")):
                 bc = commit({"lakefile.toml": bad}, "a bad config")
                 write(rev=bc)
