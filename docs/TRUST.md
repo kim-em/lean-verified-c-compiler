@@ -1111,26 +1111,40 @@ its boundary assumes of the other code in the process:
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.
 - **Objects that cannot all be placed below the bound** (issue #309,
-  docs/design/RESOURCE-FAULT.md; `VerifiedCCSpec/C/Mem.lean`): an
-  unrevealed block may be placed at any address, above `Mem.addrBound`
-  too, provided it fits the address space on its own (`Block.Fits`);
-  only a revealed block must lie below the bound (`Mem.Consistent`). So
-  an allocation of a block that fits is always defined (a recursion of
-  any depth; `main`'s parameters beside any arguments), where it was
-  undefined before. While any bounded placement exists, only bounded
-  placements count (`Mem.Placement`, read by `ValidAddr`, `PlaceWith`
-  and `Aligned`), so a memory whose blocks fit below the bound behaves
-  exactly as before: a conservative extension. The trust is that this is
-  the C17 meaning: C17 sets no limit on the number of objects, and an
-  implementation that cannot create one is exhausted, not undefined. What
-  stays undefined is a reveal with no address left below the bound, in a
-  memory with no bounded placement (docs/C-SEMANTICS.md,
-  *Restrictions*, 1 (b); issue #313), with the rules `Step.retOutShareUB`,
-  `Step.asmPlaceUB`, `Step.asmS0PlaceUB` and `Step.initZeroVolUB` for
-  the steps that need such a reveal. The compiler's proofs need no
-  change of statement: the target's addresses are a bounded consistent
-  placement (`Bridge.MemInv.placement`), and `Correctness.lean` is
-  unchanged.
+  docs/design/RESOURCE-FAULT.md; `VerifiedCCSpec/C/Mem.lean`,
+  `Env.lean`, `Args.lean`, `Step.lean`): an unrevealed block may be
+  placed at any address, above `Mem.addrBound` too, provided it fits the
+  address space on its own (`Block.Fits`); only a revealed block must lie
+  below the bound (`Mem.Consistent`). So the placement premise of an
+  allocation of a fresh unrevealed block that fits alone always holds (a
+  recursion of any depth; `main`'s parameters beside any arguments),
+  where it used to fail once the live blocks filled the space; the
+  allocation's other premises (an environment allocation's prescribed
+  address, a VLA's size) are as before. While any bounded placement
+  exists, only bounded placements count (`Mem.Placement`, read by
+  `ValidAddr`, `PlaceWith` and `Aligned`), so a memory with one behaves
+  exactly as before: a conservative extension. An environment allocation
+  keeps that property, judged in the memory before it (`Mem.KeepsBound`
+  in `EnvOps.alloc` and `allocBad`): it never takes the only bounded room
+  an unrevealed local needs. The placement of the program's arguments
+  keeps it too (`KeepsBound` in `ArgsMem`): `argv` never takes a private
+  static's only bounded slot. The trust is that this is the model's
+  fault policy, not a C17 rule: C17 sets no limit on the number of
+  objects (5.2.4.1 gives minimum capabilities, and 6.5.2.2p11 requires
+  recursive calls), and specifies no exhaustion transition; the target's
+  exhaustion is its witnessed stack-guard fault after a source prefix.
+  What stays undefined is a step that needs a reveal, or a completed
+  placement, for which no choice of addresses exists, in a memory with no
+  bounded placement (docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue
+  #313), with the rules `Step.retOutShareUB`, `Step.asmPlaceUB`,
+  `Step.asmS0PlaceUB`, `Step.initZeroVolUB` and `Step.envPlaceUB` (an
+  environment response whose read must expose a pointer fragment's block,
+  `Mem.EnvPlaceFail`) for the steps that had no fallback; each fires only
+  when no choice succeeds. The compiler's proofs need no change of
+  statement: the target's addresses are a bounded consistent placement
+  (`Bridge.MemInv.placement`, `MemInv.keepsBound`), and the statement
+  text of `Correctness.lean` is unchanged (its dependency fingerprints
+  change).
 - **Volatile accesses at the target** (milestone 4, volatile part (b);
   docs/TARGET-SEMANTICS.md, *Volatile accesses*): the compiled program's
   table of volatile accesses says which instructions make them, and the

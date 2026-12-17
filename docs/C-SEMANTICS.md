@@ -317,15 +317,17 @@ Unchanged from the spike (MEMORY-SPIKE.md, *Addresses are revealed
 lazily*, *Pointer equality never reveals*): an address is chosen only when
 observed (pointer-to-integer conversion, reading a pointer's bytes as
 integers, passing it to the environment), nondeterministically, aligned,
-nonzero, in the target's address space (`Mem.addrBound`: the block, one
-past its end included, lies below `2 ^ 47`, the lower canonical half,
-which is the only memory a loaded x86-64 image maps,
-`Target.X64.Canonical`), disjoint from every revealed block with an
+nonzero, in the target's address space (`Mem.addrBound`: the block lies
+below `2 ^ 47`, its base plus its size at most `2 ^ 47`, so one past its
+end may be `2 ^ 47` itself; the lower canonical half, which is the only
+memory a loaded x86-64 image maps, `Target.X64.Canonical`), disjoint from every revealed block with an
 overlapping lifetime, and consistent with every comparison observed so
 far. A placement no loaded image can have is so no placement of any
-execution: it cannot make `(long)&x` undefined by putting `x` at `2 ^ 63`
-(`long_ptrToInt_defined`; `RedUB.ptrToIntRange` still applies to
-narrower types, as `(int)&x` at `2 ^ 32`). An address that is never observed never
+execution: a successful reveal gives an address of at most `2 ^ 47`,
+which a `long` represents (C17 6.3.2.3p6), so `RedUB.ptrToIntRange`
+cannot make `(long)&x` undefined (`long_ptrToInt_defined`; it still
+applies to narrower types, as `(int)&x` at `2 ^ 32`). The conversion can
+still fail for want of an address (*Restrictions*, 1 (b)). An address that is never observed never
 constrains the layout, which is what lets the compiler keep objects in
 registers, merge slots, or remove allocations. So the bound applies
 to revealed blocks only (`Mem.Consistent`, `Block.Fits`; issue #309,
@@ -333,15 +335,20 @@ docs/design/RESOURCE-FAULT.md): a block whose address is never revealed
 may be placed at any aligned position, provided it fits the address
 space on its own. The live automatic objects of an execution are thus not
 bounded in total. A recursion as deep as C17's abstract machine allows
-(`unsigned f(unsigned n) { return f(n + 1u); }`) runs for ever in the
-source, with no event and no undefined step, from any activation at any
-depth (`SemTestsRecursion.recursion_diverges`), and a terminating one has
-every allocation defined (`SemTestsDeep.deep_places`,
-`deep_recursion_places`: a stack of `2 ^ 50` frames has a placement). The target's stack exhaustion is the target's
-permitted fault (`Open.Step.guard`), after a prefix of the source's
-trace. Only two cases are undefined, as explicit restrictions
-(*Restrictions*, 1): an object that does not fit the address space on its
-own, and a reveal for which no address is left below the bound.
+(`unsigned f(unsigned n) { return f(n + 1u); }`, C17 6.5.2.2p11, 6.2.4p6,
+6.2.5p9) has an infinite silent execution with no undefined step from an
+activation of `f` satisfying `SemTestsRecursion.Inv`, at any depth
+(`SemTestsRecursion.recursion_diverges`, an existential suffix witness;
+that no execution is undefined is #350), and a placement exists for any
+number of allocations of objects that each fit alone
+(`SemTestsDeep.deep_places`, `deep_recursion_places`: `2 ^ 50` four-byte
+blocks, a synthetic placement witness, not an execution of a
+terminating recursion, which is #350 too). The target's stack exhaustion
+is the target's permitted fault (`Open.Step.guard`), after a prefix of
+the source's trace. Only two cases are undefined, as explicit
+restrictions (*Restrictions*, 1): an object that does not fit the
+address space on its own, and a step that needs a reveal, or a
+completed placement, for which no address is left.
 
 **While any bounded placement exists, only bounded placements count**
 (`Mem.Placement`): the placements that `Mem.ValidAddr` (a reveal's
@@ -349,21 +356,51 @@ address, an environment allocation's), `Mem.PlaceWith` (a comparison,
 so `Mem.MayAlias` and `Mem.PtrEq`) and `Mem.Aligned` read are the
 consistent ones that keep every block below the bound, when there is one,
 and any consistent one otherwise (`placement_of_consistent`: one always
-counts when one is consistent). So a memory whose blocks fit below the
-bound together behaves exactly as before issue #309, a conservative
-extension: a reveal of `x` cannot take the only hole `y` needs, leaving
-`(long)&y` undefined (`SemTestsPlacement.two_holes_reveal`);
-`&x == (char *)(2 ^ 47 + 1)` is false, and `(long)&x` is defined after it
-(`cmp_high_false`, `cmp_high_then_reveal`); an environment allocation
-cannot take the hole an unrevealed local needs (`env_alloc_hole_invalid`);
-and an access that every bounded placement aligns is aligned, as before
-(`forced_aligned`), although an unbounded placement could misalign it.
-`Mem.Aligned` is the only rule that asks something of every placement,
-so only it could become less defined with more placements; with the
-bounded ones alone counting, it cannot (decision 72's alignment argument
-stands). Placements above the bound count only in a memory whose
-blocks cannot all be placed below it, where the source ran deeper than
-any target could, and the target has already faulted.
+counts when one is consistent). "Every block" is every block the memory
+records, dead ones included, with its recorded comparisons: freed blocks
+keep their lifetime intervals, and a recorded equality can force an
+unrevealed block high. So a memory with a bounded placement behaves
+exactly as before issue #309, a conservative extension: a reveal of `x`
+cannot take the only hole `y` needs, leaving `(long)&y` undefined
+(`SemTestsPlacement.two_holes_reveal`);
+`&x == (char *)((1UL << 47) + 1UL)` is false, and `(long)&x` is defined
+after it (`cmp_high_false`, `cmp_high_then_reveal`); and an access that
+every bounded placement aligns is aligned, as before (`forced_aligned`),
+although an unbounded placement could misalign it. More placements could
+make a memory less defined in two ways, and `Placement` rules out both:
+`Mem.Aligned` is the only observation that quantifies over every
+placement, and the existential ones (`ValidAddr`, `PlaceWith`) could
+otherwise record a choice, a reveal at a bad address or a comparison
+outcome, that leaves a later reveal no address (decision 72's alignment
+argument stands).
+
+Two steps are not the units' own allocations, and a memory with a
+bounded placement keeps one across them (`Mem.KeepsBound`, judged in the
+memory before the step): an environment allocation (`EnvOps.alloc`, and
+`allocBad` with the same test: one into the only bounded hole an
+unrevealed local needs is not permitted, `env_alloc_hole_invalid` and its
+neighbours) and the placement of the program's arguments (`ArgsMem`: no
+`argv` takes a private static's only bounded slot). So a memory with no
+bounded placement is reached only by an allocation of the units' own
+objects that each fit alone and that used to be undefined. Such a memory
+cannot satisfy the bridge's invariant (`MemInv` gives every source block
+a bounded target address), but it does not by itself mean the target has
+faulted: the abstract startup memory of private statics that fit alone
+but not together has no target at all (*Restrictions*, 1).
+
+**Placement fallbacks are existential.** A step that needs a reveal, or a
+completed placement, makes its choice of addresses inside one atomic
+relation (`CallStep`, `ToAbiRet` with its closure, `RevealMore` with
+`AllPlaced`, `EnvOps`). A choice that fails part way is not a state. So
+the step is taken whenever some choice succeeds, and its undefined
+fallback (`callUB`, `retOutShareUB`, `asmPlaceUB`, `asmS0PlaceUB`,
+`initZeroVolUB`, `envPlaceUB`) fires only when no choice succeeds: in
+`sink(&x, &y)`, revealing `x` where it leaves `y` no address is no step,
+and the call is taken with a choice that leaves room. A fallback that
+fired on a bad choice while a good one exists would make undefined a
+program that need not be (decision 72). This is about whether an address
+exists at all; what a step computes from the addresses it picks is not
+angelic, below.
 
 **Placements are not angelic.** The placement is the implementation's
 choice (TS 6010, PNVI-ae-udi), so a step must be defined for every
@@ -4869,16 +4906,23 @@ Otherwise the call is undefined (`Step.callUB`): calling through a
 pointer that is not to a live function (6.5.2.2p1, 6.3.2.3p8), through an
 incompatible type or with arguments that do not agree (6.5.2.2p6, p9),
 with an indeterminate argument or a dangling pointer (restriction),
-violating the callee's contract precondition (the library's clause), or
-with a parameter that does not fit the address space on its own
-(restriction 1).
+violating the callee's contract precondition (the library's clause), or,
+as implementation restrictions (*Restrictions*, 1) rather than C17's
+call rules: with a parameter that does not fit the address space on its
+own; at an internal variadic call, with a register-save or overflow area
+that does not; or at an external call, when no choice of addresses lets
+`ToAbiList` reveal the arguments' blocks and `ExposeClosure` share what
+they reach (1 (b)). As for every placement fallback, only when no choice
+succeeds (*Lazy addresses*).
 
 Returning into a caller of the units fills its hole (`retInternal`).
 Returning to the environment converts the value to an ABI value while
 the activation's objects are alive, then frees them, then takes the
 sharing closure (`retOut`, as the spike's `retTop`/`retOut`): returning
-the address of a local is defined, and the environment receives a
-dangling address.
+the address of a local is defined, once its conversion and the sharing
+succeed, and the environment receives a dangling address. A return
+whose value converts but whose closure no choice can share is undefined
+(`retOutShareUB`, restriction 1 (b)).
 
 ## Variadic functions (`Varargs.lean`, `CallStep.internalVa`, `Red.vaStart` ... `Red.vaArgOvf`)
 
@@ -6915,11 +6959,20 @@ through the addresses they are given), and frees of objects it allocated
 which do not touch the units' memory. The first operation that is not
 permitted, after operations that were, is a contract violation
 (`Mem.EnvBadOps`); a read that disagrees with memory before any
-violation makes the response impossible (the spike's rule). An
+violation makes the response impossible (the spike's rule). A read of a
+shared byte that holds a fragment of a pointer (copied there byte by
+byte, C17 6.2.6.1p4, 7.24.2.1) must expose the fragment's block
+(`ReadOK`); if that block can no longer be revealed, no address being
+left for it, the units ran out of address space, and a response the
+contract allows that reaches such a read is undefined (`Step.envPlaceUB`,
+`Mem.EnvPlaceFail`; *Restrictions*, 1 (b)), when no choice of addresses
+lets the operations succeed. An
 allocation at an address that overlaps a live block already placed
 there, an object of the units revealed at its address among them, is not
 permitted (`Mem.ValidAddr`), so it is a contract violation
-(`env_alloc_over_unit_bad`). Neither is an allocation that meets the
+(`env_alloc_over_unit_bad`); nor is one that takes the only room below
+the bound an unrevealed object of the units has, in a memory that has a
+bounded placement (`Mem.KeepsBound`, issue #309). Neither is an allocation that meets the
 image's area (`EnvSpec.imageArea`, `env_alloc_area_violation`): the
 addresses the program occupies once linked and loaded, its stack and the
 static storage and code of the image (the units' objects and functions,
@@ -9747,7 +9800,14 @@ numbers here are C17's (unchanged from C11).
   `CStep.bootParamsUB`, as `Step.callInUB` for a callback;
   `void_main_boot_defined`: never for `int main(void)`). Arguments that
   fill the address space leave room for the parameters, which are not
-  revealed (`params_place_beyond`).
+  revealed: `params_place_beyond` establishes the first placement
+  premise of the binding, one four-byte allocation beside them (a full
+  boot witness is #350). Binding is not the end of startup: a
+  `volatile int argc` bound above the bound is then written by
+  `volEntry`, whose reveal can find no address and is undefined
+  (`initVolUB`) before the body runs (C17 5.1.2.2.1p1, 6.7.3p7). The
+  arguments themselves are placed only where a bounded startup memory
+  stays bounded (`ArgsMem`, `Mem.KeepsBound`).
 * **Returning.** Unchanged: a `return` from the `main` the runtime called
   is a call of `exit` with the value (5.1.2.2.3; `CStep.mainRet`, which
   needs an empty call stack, so a recursive call of `main` returns as any
@@ -10165,28 +10225,38 @@ justified*):
    address that does not** (issue #309; docs/design/RESOURCE-FAULT.md).
    The bound `Mem.addrBound` applies only to the blocks whose addresses
    are revealed (`Block.Fits`), so the live automatic objects are not
-   bounded in total, and deep or unbounded recursion is defined
-   (*Lazy addresses, exposure, placements*). Two cases remain undefined.
+   bounded in total, and recursion deeper than the bound allows is not
+   undefined for want of room (*Lazy addresses, exposure, placements*:
+   what the tests show and what is left to #350). Two cases remain
+   undefined.
    (a) A single object (block-scope object, compound literal or object of
-   a statement expression, parameter, variable length array, `alloca`
-   storage) that does not fit the address space on its own, one past its
-   end included, at any nonzero multiple of its alignment: `char
-   big[2^47]` (`stmt_expr_alloc_ub`), a VLA (`vla_alloc_unplaceable_ub`)
-   or an `alloca` (`alloca_huge_ub`) of `2 ^ 47` bytes. No loaded image
-   can hold it. (b) A reveal for which no address is left: the revealed
-   blocks whose lifetimes overlap the new one fill the space below the
-   bound, so `Mem.Reveal` has no step and the conversion or call that
-   reveals is undefined (`reveal_full_none`; `Step.exprUB` through
-   `RedUB.placed`, `Step.callUB`, `Step.retOutShareUB`,
-   `Step.asmPlaceUB`, `Step.asmS0PlaceUB`, and `Step.initZeroVolUB` for
-   the zero initialisation of a volatile object,
-   `init_zero_vol_full_ub`). It arises only in a memory with no
-   bounded placement: while one exists, the reveal takes a bounded
-   placement's address (`Mem.Placement`). A target never reaches
-   this along a matched execution, since revealed objects lie in its
-   memory, but a source execution whose reveals fragment the space can
-   (follow-up: a matched resource fault, #313). Kept: such an
-   object or address is none of any execution, and 5.2.4.1 only bounds
+   a statement expression, parameter, variadic call's backing area,
+   variable length array, `alloca` storage) that does not fit the address
+   space on its own: for a fresh object, `¬ (0 < align ∧ align + size ≤
+   2 ^ 47)`. `char big[1UL << 47]` (`stmt_expr_alloc_ub`), a VLA
+   (`vla_alloc_unplaceable_ub`) or an `alloca` (`alloca_huge_ub`) of
+   `2 ^ 47` bytes, or a parameter of alignment 0 (`params_unfit_ub`). No
+   loaded image can hold it. (b) A step that needs a legal reveal, or a
+   completed placement, for which no choice of addresses exists. Free
+   bytes need not be missing: alignment, fragmentation, a recorded
+   comparison (in a memory whose history rules out a bounded placement,
+   `PtrEq` can record an unrevealed `char` at `2 ^ 47 + 1`), or the need
+   to place several live blocks at once (`asm`) can rule out every
+   address (`reveal_full_none`). The step is undefined:
+   `Step.exprUB` through `RedUB.placed`, `Step.callUB`,
+   `Step.retOutUB`, `Step.retOutShareUB`; the volatile and atomic rules
+   (`volUB`, `volRMWUB`, `atomicUB`, `atomicVolUB`, `initVolUB`), and
+   `Step.initZeroVolUB` for the zero initialisation of a volatile object
+   (`init_zero_vol_full_ub`); `exprAggUB`; `Step.asmPlaceUB`,
+   `Step.asmS0PlaceUB`; and `Step.envPlaceUB` for an environment response
+   whose read must expose a pointer fragment's block. Each fires only when
+   no choice succeeds. It arises only in a memory with no bounded
+   placement: while one exists, the reveal takes a bounded placement's
+   address (`Mem.Placement`). A target never reaches this along a matched
+   execution while the bridge's invariant gives every source block a
+   bounded target address, but a source execution whose reveals fragment
+   the space can (follow-up: a matched resource fault, #313). Kept: such
+   an object or address is none of any execution, and 5.2.4.1 only bounds
    what an implementation must support, so no clause covers it.
 2. **Passing or returning an indeterminate value** (`undef`, `mixed`) or
    a pointer to an object whose lifetime has ended (`Step.Passable`),
