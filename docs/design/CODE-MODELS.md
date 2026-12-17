@@ -123,8 +123,8 @@ When function pointers enter the intake, three cases arise:
   refused at link time by `ld`, under `-pie`. The driver says so, and
   `-no-pie` still links it, through a canonical PLT entry as today;
 * modelling it as GCC does, through a GOT slot holding an address
-  outside the image, belongs with the GOT of the PIC slice. There, every
-  preemptible symbol needs the GOT: `LinkModel.got`, a resolver for
+  outside the image, belongs with the GOT slice that follows the first
+  PIC slice (section 10). There, every preemptible symbol needs the GOT: `LinkModel.got`, a resolver for
   `@GOTPCREL`, `ld`'s `GOTPCRELX`-to-`lea` relaxation, and calls
   intercepted at addresses outside the image.
 
@@ -672,9 +672,10 @@ open:
    `lookupFinds`), so it stays among `symbolicTargets` and is refused
    where its field meets our pieces (#169's eighteenth review; a PIE
    whose address words have only `R_X86_64_RELATIVE` relocations needs
-   no lookup table). The PIC
-   slice needs the GOT for every preemptible symbol, so the GOT is
-   designed once, there.
+   no lookup table). The GOT is designed once, for the PIC work, but
+   not in its first slice. Section 10 makes the first checked PIC
+   slice PLT-only (no GOT access in our code, D2 and D3), and GOT
+   lowering is a later slice of its own (section 10, *The PR series*).
 3. **Read-only objects holding addresses go in `.data`** for every code
    model (section 1). A stray write through a cast is then not trapped
    at run time, as GCC's `.data.rel.ro` under `PT_GNU_RELRO` would trap
@@ -981,8 +982,12 @@ names another, and that PR may refine, merge or replace them.
   call a host function that creates a buffer and passes it to a second
   export. So ownership is per call. The footprint's stack is, for each
   active call into our units, the range from that call's top down to
-  the lowest point its frames reach. While a nested call runs, the
-  outer call's frames are suspended but stay ours: the environment
+  its live frames' lowest point: the current stack pointer while it
+  runs, and the call out's witness (`rsp + 8`, below) while it is
+  suspended. Space that a completed internal helper used below that
+  point is dead and is not ours. A foreign callee may put a buffer
+  there and pass it to a callback. While a nested call runs, the
+  outer call's live frames are suspended but stay ours: the environment
   cannot allocate over them, and makes no unlisted change to them. It
   may still make the listed writes `Mem.EnvOps.write` permits to a
   shared writable object there. An export may pass `&x` of a local `x`
@@ -1521,7 +1526,15 @@ Each PR is reported before it starts.
    `Open.Private` and `Open.Scribble` must preserve, like
    `Image.visible`, and no listed write (an update to an announced
    buffer) may touch them either, so a trace that changes them, by a
-   listed write or an unlisted one, is outside the guarantee. This changes the contract's statement, and it goes to
+   listed write or an unlisted one, is outside the guarantee. They are
+   reserved against announcements too, on both sides of the allocation
+   contract. The source's `C.EnvOps.alloc` and the machine's
+   `Mem.EnvOps.alloc` refuse an announced buffer that meets them, as
+   they refuse one in our image. Otherwise a host could announce the
+   bytes of a read-only `.dynsym` outside RELRO, which
+   `Elf.File.rawSections` omits and `Image.readOnly` does not reserve,
+   and pass them to an export as writable storage. Then the source
+   would have writable storage where the real page is read-only. This changes the contract's statement, and it goes to
    Kim with the D4 text.
    
    It comes with `tests/link-image.sh` fixtures and one mutant per new
@@ -1590,3 +1603,15 @@ Each PR is reported before it starts.
 
 Later: the GOT slice (D2's GOT access, D3's foreign objects), which also
 covers function addresses through the GOT (section 2's deferred cases).
+Its design must settle two points this note leaves to it. Function
+identity: binding calls locally while address references stay
+preemptible does not by itself keep `&f` equal to the function `f()`
+reaches. With `LD_PRELOAD` supplying another `f`, the call reaches our
+body while `&f` resolves to the preloaded one (GCC 11, GNU ld), so the
+slice needs a resolution rule or premise that tells a canonical PLT
+address of the same function from another definition's. Static
+initialisers: `static int (*p)(void) = f;` with `f` imported needs the
+loader to write the resolved address into `p` through a symbolic
+relocation, which GOT-load lowering does not establish. The slice
+either covers symbolic relocations of our initialisers or keeps the
+case refused, as the check refuses it today (section 2).
