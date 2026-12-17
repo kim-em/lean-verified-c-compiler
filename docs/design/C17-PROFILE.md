@@ -784,15 +784,20 @@ unreachable, and decision 52 makes it exact.
   consecutive offsets, the same check then being made in `O`, or, only
   when they carry tags of more than one object, agree with the accessed
   type run by run: each run of tags `(T, i)` starting at offset `k` of
-  the access matches when every scalar leaf of the lvalue's type that
-  overlaps the run, at offset `k + j` of the access, is a type that
+  the access matches when, for some choice of one alternative in each
+  union of the lvalue's type (one coherent reading, not all of them),
+  every scalar leaf of that reading that overlaps the run, at offset
+  `k + j` of the access, is a type that
   6.5p7 allows as the access type for the subobject of `T` at `i + j`
   (through `Sub`; the lvalue's subobject is the access type, the tag's
   the effective type, not the reverse), so the run is checked over its
   whole extent, not only at its start: after copying a declared
   `float[2]` into allocated storage and storing an `int` at byte 8, a
   load as `struct { float a; int b; int c; }` is rejected, since `b`
-  reads the second `float`. A range tagged as one object is checked by the
+  reads the second `float`, and after `p->u.i = 1; p->n = 2;` through a
+  `malloc`-backed `struct S { union { int i; float f; } u; int n; } *p`,
+  `struct S copy = *p;` is defined through the reading with `u.i`,
+  though `f` matches no run. A range tagged as one object is checked by the
   first case alone, with the object selection above: a full `struct S {
   int x; }` tag read through an unrelated `struct T { int x; }` is
   rejected when the `S` designation is known, and accepted through the
@@ -975,7 +980,13 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   reads) and `AbiBytes.cons` (aggregate ABI transfers) take a mask-aware
   relation, `ByteConcr b w` (each determinate bit of `b` is that bit of
   `w`), the same one `Bridge.ByteRel` uses, so a field written to 1 in a
-  partly indeterminate byte is seen as 1 by the environment.
+  partly indeterminate byte is seen as 1 by the environment. The
+  unknown bits are concretised by one valuation of `(UndefId, bit
+  index)` for the whole transfer (a whole `AbiBytes` list, or one
+  environment read), as `ReprSame` does for a comparison, so bits that
+  share an identity get the same value: a structure passed by value to
+  a foreign function, holding the promoted value of an indeterminate
+  `signed int x:1` in an `int` member, passes 0 or -1, never 1.
 - **Room for "unspecified".** 6.2.6.1p6 gives padding unspecified
   values after a member store or a structure assignment (an unspecified
   value is one kind of indeterminate value, 3.19.2, but a character type
