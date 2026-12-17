@@ -2128,6 +2128,14 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   outside the semantics, not undefined (`sqrt_step`). A NaN operand of
   either kind is no domain error and leaves `errno` alone; only a quiet
   one is sure to give a quiet NaN.
+  - **This is a known gap, not a property of C.** C17 defines such a
+    call: it returns an implementation-defined value, a NaN on this
+    profile, and sets `errno` to `EDOM` (7.12.1p2, 7.12.7.5p2). Being
+    stuck makes a defined program fall outside the semantics. No program
+    of the theorems' domain reaches it, because the intake refuses
+    `__builtin_sqrt` (`slice.expr`). It stays stuck until `errno` is
+    modelled, which belongs with the contracts of the C library's
+    functions (math domain errors set `errno`), and gets a step then.
 - A `sqrt` on an indeterminate operand (`.undef`, `.mixed`) is undefined,
   as for `fabs` and any use of an indeterminate value. As `sqrt` is not in
   `NodeInSlice`, this is a rule of its own, `RedUB.sqrtOperand`, for an
