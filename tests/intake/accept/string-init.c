@@ -67,6 +67,10 @@ int main(void) {
   if (w[0] != 'a' || w[1] != 'b' || w[2] != 0 || w[3] != 0) return 9;
   unsigned short u16[] = u"\x1234z";
   if (sizeof u16 != 6 || u16[0] != 0x1234 || u16[1] != 'z' || u16[2] != 0) return 10;
+  /* A supplementary character is a surrogate pair in UTF-16: two units,
+     an exact fit, so only the null is dropped. */
+  unsigned short sp[2] = u"\U0001F600";
+  if (sp[0] != 0xd83d || sp[1] != 0xde00) return 26;
   unsigned int u32[2] = U"\x10ffff";
   if (u32[0] != 0x10ffff || u32[1] != 0) return 11;
   /* A braced UTF-8 literal (6.7.9p14), two code units for U+00E9, the

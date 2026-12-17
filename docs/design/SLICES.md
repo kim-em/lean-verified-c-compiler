@@ -571,8 +571,14 @@ initialiser's source of values: the frontend gives the step with no
 storage duration, but no expression designates it, so its identity
 cannot be observed and the elaborated program leaves it out (an
 omission of the representation, as *String literals* in
-`docs/C-SEMANTICS.md` says). `InSlice.strings` (every
-unit has no `StringData` after `prune`) is unchanged. A literal as an
+`docs/C-SEMANTICS.md` says). The frontend may still record a
+`StringData` that no initialiser references: with brace elision through
+a nested structure (`struct S { struct { char a[2]; } inner; } s = {
+"a" };`) it records one while probing whether the literal initialises
+the enclosing structure, then uses only the code units for the member.
+`prune`, not the elaboration, removes such an entry, as it removes the
+literal of `sizeof "abc"`. `InSlice.strings` (every unit has no
+`StringData` after `prune`) is unchanged. A literal as an
 expression (`char *p = "hi";`, `f("hi")`, `"hi"[0]`) is still refused
 (`slice.string`, `slice.expr`): its object needs the start memory to
 place the literal's block at its label, which the main statements'

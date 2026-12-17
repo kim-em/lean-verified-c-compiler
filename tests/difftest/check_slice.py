@@ -87,8 +87,10 @@ def str_units(lit):
     null, in UTF-8 (the target's encoding): an octal escape (one to three
     digits), a hex escape and a simple escape count one each, a universal
     character name `\\u`/`\\U` and any other character the length of
-    its UTF-8 encoding."""
-    body, n, i = lit[1:-1], 0, 0
+    its UTF-8 encoding. None for a malformed universal character name
+    (not exactly 4 or 8 hex digits, above U+10FFFF or a surrogate)."""
+    # Translation phase 2: a backslash-newline is spliced away first.
+    body, n, i = lit[1:-1].replace("\\\n", ""), 0, 0
     while i < len(body):
         if body[i] == "\\" and i + 1 < len(body):
             i += 1
@@ -105,8 +107,13 @@ def str_units(lit):
                 n += 1
             elif body[i] in "uU":
                 d = 4 if body[i] == "u" else 8
-                cp = int(body[i + 1:i + 1 + d], 16)
-                n += len(chr(cp).encode("utf-8", "surrogatepass"))
+                hexd = body[i + 1:i + 1 + d]
+                if len(hexd) != d or any(c not in "0123456789abcdefABCDEF" for c in hexd):
+                    return None
+                cp = int(hexd, 16)
+                if cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
+                    return None
+                n += len(chr(cp).encode("utf-8"))
                 i += 1 + d
             else:
                 i += 1
@@ -131,7 +138,7 @@ def str_context_ok(toks, i):
     prev = [t[2] for t in toks[max(0, j - 3):j]]
     after = toks[e + 1][2] if e + 1 < len(toks) else None
     if prev[-1:] == ["sizeof"] or (prev[-2:] == ["sizeof", "("] and after == ")"):
-        return True
+        return all(str_units(t[2]) is not None for t in toks[j:e + 1])
     # The run of literals is the whole initialiser: `] = "..." ;` (or `,`),
     # `] = {"..."}` (or `{"...",}`); not `{"hi"[0]}`, an element indexing
     # a literal, nor `{"a", "b"}`.
@@ -152,15 +159,20 @@ def str_context_ok(toks, i):
     # A literal longer than the array by more than its null is a
     # constraint violation (C17 6.7.9p2), which lean-cc rejects
     # (init.string-too-long) and GCC only warns about.
-    if toks[k + 1][1] == "num" and toks[k + 2][2] == "]":
-        units = sum(str_units(t[2]) for t in toks[j:e + 1])
-        m = INT_LIT_SUFFIX.match(toks[k + 1][2])
-        if m:
-            v = m.group(1)
-            n = int(v, 16) if v[:2] in ("0x", "0X") else int(v, 8) if len(v) > 1 and v[0] == "0" else int(v)
-            if units > n:
-                return False
-    return True
+    us = [str_units(t[2]) for t in toks[j:e + 1]]
+    if None in us:
+        return False
+    if toks[k + 1][2] == "]":
+        return True
+    # A bound other than one integer constant is not evaluated here.
+    if not (toks[k + 1][1] == "num" and toks[k + 2][2] == "]"):
+        return False
+    m = INT_LIT_SUFFIX.match(toks[k + 1][2])
+    if not m:
+        return False
+    v = m.group(1)
+    n = int(v, 16) if v[:2] in ("0x", "0X") else int(v, 8) if len(v) > 1 and v[0] == "0" else int(v)
+    return sum(us) <= n
 
 
 def check(text, allow=()):
@@ -172,10 +184,22 @@ def check(text, allow=()):
         ({"__builtin_memcpy"} if "memcpy" in allow else set())
     lit = INT_LIT_SUFFIX if ints else INT_LIT
     toks = list(tokens(text))
+    # Each run of adjacent literals is checked once (`str_context_ok`
+    # walks and counts the whole run), keyed by its first token.
+    runs = {}
+    start = []
+    for k, t in enumerate(toks):
+        start.append(start[k - 1] if k and t[1] == "str" and toks[k - 1][1] == "str" else k)
+
+    def run_ok(i):
+        j = start[i]
+        if j not in runs:
+            runs[j] = str_context_ok(toks, j)
+        return runs[j]
     for i, (ln, kind, val) in enumerate(toks):
         if kind == "bad":
             errs.append((ln, f"unexpected character {val!r}"))
-        elif kind == "str" and not (strinit and val.startswith('"') and str_context_ok(toks, i)):
+        elif kind == "str" and not (strinit and val.startswith('"') and run_ok(i)):
             errs.append((ln, "string or character literal" + (" outside an array initialiser or sizeof" if strinit else "")))
         elif kind == "num" and not lit.match(val):
             errs.append((ln, f"not a plain int literal: {val}"))

@@ -552,6 +552,13 @@ def run(d):
       and not check_slice.check("char a[2u] = \"ab\";\n", ("strinit", "ints"))
       and not check_slice.check("int f(void) { return sizeof \"ab\" + sizeof(\"cd\"); }\n", ("strinit",))
       and not check_slice.check("int f(void) { char s[3] = {\"a\" \"b\"}; return s[0]; }\n", ("strinit",)))
+    t("lexical slice check: --allow strinit refuses malformed universal character names and unevaluated bounds, without raising",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "char s[8] = \"\\uZ\";\n", "char s[8] = \"\\U00110000\";\n", "char s[8] = \"\\u123\";\n",
+          "char s[8] = \"\\ud800\";\n", "char s[1 + 0] = \"ab\";\n"))
+      and not check_slice.check("char s[2] = \"a\\\nb\";\n", ("strinit",)))
+    t("lexical slice check: a run of adjacent literals is checked in linear time",
+      not check_slice.check("char a[] = " + " ".join(["\"a\""] * 20000) + ";\n", ("strinit",)))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",
