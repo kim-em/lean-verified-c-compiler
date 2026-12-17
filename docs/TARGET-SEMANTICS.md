@@ -811,9 +811,8 @@ segment, its bytes the file bytes that segment loads at its address
 (`SHT_NOBITS` in the zero-filled part; a `.tbss` is not in the view and
 needs no segment: its link addresses only place it in the TLS block); with its segment's permissions, which grant what its flags ask
 for; the entry point executable;
-read-only notes left out (loader metadata); the defined global and weak
-symbols but the thread-local ones (TLS-block offsets) and GNU ld's
-thread-local markers (`File.tlsBound`). **The model** (`Target/ImageCheck.lean`, `model`): our units'
+read-only notes left out (loader metadata); its symbols as
+`Target/Elf.lean` describes them. **The model** (`Target/ImageCheck.lean`, `model`): our units'
 pieces placed at their anchor labels' addresses in the symbol table, every
 other part of an allocated section an opaque foreign piece labelled with
 the image's global and weak symbols in it, the declared foreign functions'

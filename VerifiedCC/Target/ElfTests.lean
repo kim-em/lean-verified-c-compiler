@@ -1996,7 +1996,7 @@ theorem tls_align : True := by
   -- Above the profile: `p_align` or `p_memsz` beyond `2 ^ 47`.
   run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 2 ^ 48 })) (some (.badSegment 2 "PT_TLS: p_align 0x1000000000000 is above 0x800000000000"))
   run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 47 + 16 })) (some (.badSegment 2 "PT_TLS: p_memsz 0x800000000010 is above 0x800000000000"))
-  -- The accepted endpoints: `p_memsz` `2 ^ 32`, and `p_filesz = p_memsz`
+  -- The accepted endpoints: `p_memsz` `2 ^ 47`, and `p_filesz = p_memsz`
   -- (no zero-filled tail: an empty `.tbss` at its end, or none).
   run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 47 })) none
   run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 8 } (tbss := fun s => { s with size := 0 }) (xAt := none))) none
@@ -2137,6 +2137,12 @@ theorem tls_sym_value : True := by
   -- address, passes too; elsewhere in it, it is an ordinary symbol.
   run_tac (expectEq ((tlsView (tlsBoundF "__tdata_start" 0x401200 ".tdata")).toOption.map (·.2.map (·.name)))
     (some ["main"]))
+  -- In the dynamic table too (`--export-dynamic-symbol` exports GNU ld's
+  -- protected `__start_S`): left out; an ordinary symbol there is refused.
+  run_tac (expectEq ((tlsView { tlsBoundF "__start_my_tls" 0x401200 with dynsyms := [{ index := 1, name := "__start_my_tls", bind := 1, type := 0, shndx := 2, value := 0x401200, size := 0 }] }).toOption.map (·.2.map (·.name)))
+    (some ["main"]))
+  run_tac (expectEq (tlsErr { tlsBoundF "__start_my_tls" 0x401200 with dynsyms := [{ index := 1, name := "__start_my_tls", bind := 1, type := 0, shndx := 2, value := 0x401204, size := 0 }] })
+    (some (.dynamic "dynamic symbol __start_my_tls (entry 1) is defined in a thread-local section but is not STT_TLS")))
   run_tac (expectEq (tlsErr (tlsBoundF "__tdata_start" 0x401204 ".tdata"))
     (some (.badSymbol 3 "symbol __tdata_start is defined in a thread-local section but is not STT_TLS")))
   -- With no `.tdata`, ld gives `__tdata_start` the preceding section's

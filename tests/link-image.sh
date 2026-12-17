@@ -676,14 +676,12 @@ if gcc -c -O2 -fpie "$src/tls-align8k.c" -o "$out/tls-align8k.o" \
   && checka "$out/tlsalign8k" 2>"$out/err" && tlsrun "$out/tlsalign8k" && tls_ran; then
   pass "a PIE with a foreign object's 8192-byte-aligned TLS passes (and runs)"
 else fail "the 8192-byte-aligned foreign-TLS PIE must pass and run: $(head -5 "$out/err")"; fi
-# GCC's zero-length thread-local array: ld drops its empty .tbss and
-# emits no PT_TLS, but keeps the size-0 STT_TLS symbol in another
-# section; it passes.
+# GCC's zero-length thread-local array (a size-0 STT_TLS symbol) passes.
 if gcc -c -O2 -fpie "$src/tls-empty.c" -o "$out/tls-empty.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-empty.o" -o "$out/tlsempty" \
   && LC_ALL=C readelf -sW "$out/tlsempty" | awk '$8 == "tls_none" && $4 == "TLS" && $3 == 0 { f = 1 } END { exit !f }' \
   && checka "$out/tlsempty" 2>"$out/err" && runad "$out/tlsempty"; then
-  pass "a PIE with a foreign size-0 thread-local symbol and no PT_TLS passes (and runs)"
+  pass "a PIE with a foreign zero-length thread-local array passes (and runs)"
 else fail "the zero-length foreign-TLS PIE must pass and run: $(head -5 "$out/err")"; fi
 # A zero-filled TLS template above 4 GiB (p_filesz 0) passes; it is not
 # run (the loader would allocate it).
@@ -703,6 +701,13 @@ if gcc -c -O2 -fpie "$src/tls-bound.c" -o "$out/tls-bound.o" \
   && checka "$out/tlsbound" 2>"$out/err" && runad "$out/tlsbound"; then
   pass "a PIE whose foreign object refers to TLS section bounds (__start/__stop, __tdata_start) passes, and addr-data runs"
 else fail "the TLS-bounds PIE must pass and run: $(head -5 "$out/err")"; fi
+# With __start/__stop exported (--export-dynamic-symbol), they are
+# dynamic symbols too; it passes.
+if pie -Wl,--export-dynamic-symbol=__start_my_tls,--export-dynamic-symbol=__stop_my_tls "$out/ad-a.o" "$out/ad-b.o" "$out/tls-bound.o" -o "$out/tlsbounddyn" \
+  && LC_ALL=C readelf -W --dyn-syms "$out/tlsbounddyn" | awk '($8 == "__start_my_tls" || $8 == "__stop_my_tls") && $4 == "NOTYPE" { n++ } END { exit n != 2 }' \
+  && checka "$out/tlsbounddyn" 2>"$out/err" && runad "$out/tlsbounddyn"; then
+  pass "exported TLS section bounds pass, and addr-data runs"
+else fail "the PIE exporting TLS section bounds must pass and run: $(head -5 "$out/err")"; fi
 # GNU ld's absolute alias of a thread-local symbol (STT_TLS at SHN_ABS,
 # its value a TLS offset) passes.
 if pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls.o" -Wl,--defsym,tls_alias=tls_count+0 -o "$out/tlsabs" \

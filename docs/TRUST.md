@@ -1812,8 +1812,7 @@ whether it passes:
   section or at `SHN_ABS` (GNU ld's absolute alias of one, also a TLS
   offset); no other symbol in one, in the symbol table or the dynamic
   one, but, in the symbol table, a section or file symbol and GNU ld's
-  markers `Elf.File.tlsBound` lists (left out of the view; refused in
-  the dynamic table); and no symbol the view
+  markers `Elf.File.tlsBound` lists (left out of the view); and no symbol the view
   keeps labelling a byte of the image, whatever its section index;
 - no field the reader reads (a GOT slot's lazy stub address,
   `Elf.File.readAddr`) read from a thread-local section, and no extent

@@ -989,8 +989,7 @@ each refusal names its program or section header, or its symbol):
   section, or at `SHN_ABS` (GNU ld's absolute alias of one, also a TLS
   offset); no other symbol in a thread-local section, in the symbol
   table or the dynamic one, but, in the symbol table, a section or file
-  symbol and GNU ld's markers `tlsBound` lists, left out of the view
-  (refused in the dynamic table); and no
+  symbol and GNU ld's markers `tlsBound` lists, left out of the view; and no
   symbol the view keeps (`definedSymbols`, `dynDefs`), whatever its
   section index, labelling a byte of the initialization image.
 
@@ -1041,8 +1040,7 @@ def dynDefs : List Symbol := f.dynsyms.filter fun d => d.index != 0 && d.defined
 /-- The `PT_TLS` program headers. -/
 def tlsSegs : List Segment := f.segments.filter (·.type == PT_TLS)
 
-/-- The largest `p_align` of a `PT_TLS` the reader accepts: `2 ^ 47`,
-the x86-64 user address space (no larger block can be allocated). -/
+/-- The largest `p_align` of a `PT_TLS` the reader accepts: `2 ^ 47`. -/
 def tlsAlignMax : Nat := 2 ^ 47
 
 /-- The largest `p_memsz` of a `PT_TLS` the reader accepts: `2 ^ 47`. -/
@@ -1161,7 +1159,7 @@ def tlsErrors : R Unit := do
   -- Likewise in the dynamic symbol table (whose thread-local symbols
   -- `dynamicErrors` refuses).
   for d in f.dynsyms do
-    if d.defined && d.index != 0 && d.type != STT_TLS &&
+    if d.defined && d.index != 0 && d.type != STT_TLS && !f.tlsBound d &&
         d.shndx < SHN_LORESERVE && (secs[d.shndx]?.map (·.tls)).getD false then
       throw (.dynamic s!"dynamic symbol {d.name} (entry {d.index}) is defined in a thread-local section but is not STT_TLS")
   -- No symbol the view keeps (by its value: an `SHN_ABS` one included)
@@ -1174,7 +1172,7 @@ def tlsErrors : R Unit := do
       throw (.badSymbol y.index s!"symbol {y.name} labels bytes of PT_TLS's initialization image [{hex lo}, {hex mid})")
     -- (A thread-local dynamic symbol's value is an offset, not an
     -- address: `dynamicErrors` refuses it for what it is.)
-    if let some d := (f.dynDefs.filter (·.type != STT_TLS)).find? meets then
+    if let some d := (f.dynDefs.filter fun d => d.type != STT_TLS && !f.tlsBound d).find? meets then
       throw (.dynamic s!"dynamic symbol {d.name} (entry {d.index}) labels bytes of PT_TLS's initialization image [{hex lo}, {hex mid})")
 
 /-! ### Position-independent executables (milestone 6)
@@ -2043,7 +2041,7 @@ def pltSymbols : R (List RawSym) := do
   pure out.toList
 
 def dynDefSymbols : List RawSym :=
-  f.dynDefs.map fun d =>
+  (f.dynDefs.filter (!f.tlsBound ·)).map fun d =>
     ({ name := d.name, value := d.value, size := d.size, func := d.type == STT_FUNC, weak := d.bind == STB_WEAK } : RawSym)
 
 /-- A symbol-table name `n@VERSION` (or `n@@VERSION`) of a dynamic symbol
