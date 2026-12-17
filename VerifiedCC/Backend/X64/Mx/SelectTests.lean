@@ -528,6 +528,10 @@ function's instructions write, in block order. -/
 def scratchDefs (f : Mx.Func) : List Nat :=
   f.blocks.flatMap fun lb => lb.2.body.flatMap fun i => (i.defs.map (·.id)).filter (· % 3 == 1)
 
+-- With the pipeline's optional rules (`select`): `optU`'s swapped `add`
+-- and mirrored `setcc` write two distinct scratch registers.
+#guard (select optU).funcs.all fun f => (scratchDefs f).Nodup && (scratchDefs f).length == 2
+
 /- Scratch registers are numbered per function (SSA.md 5.4, S3): each
 is written by one instruction of the function, across all its tiles and
 blocks. (Numbered per tile, `tmpReg 0` would be written by most of

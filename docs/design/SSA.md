@@ -1772,9 +1772,12 @@ optional rules, in list order:
 The swap rules tile the operands in the same order as the baseline
 (left, then right), but with the holes `?c ?r` in place of the
 baseline's `?r ?e`: the left constant becomes the immediate with no
-`Mx` move (a virtual register fewer), and the right operand is put in a
-register, so when both operands are literals the right constant is
-moved into a register instead of the left. Native emission still loads
+`Mx` move, and the right operand is put in a register. That saves a
+virtual register when the right operand's tile already gives one (a
+temporary, or a tile computing into a scratch register); when it gives
+an immediate (a literal, or a narrowing conversion of one, which
+`convCode` forwards unchanged), the right operand is moved instead of
+the left, with no net saving. Native emission still loads
 the immediate into `rcx` (`SCtx.ldOp` and `ldImm`, as for `ptrAddImm`):
 the `.text` saving comes from the virtual register and its moves to and
 from its home, not from an x86 immediate encoding. On the corpus
