@@ -274,6 +274,9 @@ for lv in "-fno-pie:0" "-fpie:1" "-fPIE:2"; do
 done
 # The PIE level missing from codegen: refused, not defaulted.
 refused_by "no PIE level in codegen" "the record has no member 'config.codegen.pie'" lv0.rec lv0.o 'del r["config"]["codegen"]["pie"]'
+# A string or Boolean level is not taken for 1.
+refused_by "PIE level \"1\" in codegen" "the record's PIE level is not 0, 1 or 2" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = "1"'
+refused_by "PIE level true in codegen" "the record's PIE level is not 0, 1 or 2" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = True'
 # A negative or null level is not taken for 0.
 refused_by "PIE level -1 in codegen" "the record's PIE level is not 0, 1 or 2" lv0.rec lv0.o 'r["config"]["codegen"]["pie"] = -1'
 refused_by "PIE level null in codegen" "the record's PIE level is not 0, 1 or 2" lv0.rec lv0.o 'r["config"]["codegen"]["pie"] = None'

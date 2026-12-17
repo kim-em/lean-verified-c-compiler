@@ -130,15 +130,15 @@ int f(void) { return h(); }
 #guard callsOf (asmOf .pic "u1" srcInherit) "f:" == ["\tcall u1.h"]
 
 /-- A weak function definition, which D1's alias would bind locally
-against the link: the compile refuses it (`slice.attribute`), PIC or
-not. -/
+against the link: the compile refuses it (`slice.attribute`) under every
+code model. -/
 def srcWeak : String := "
 int g(void) __attribute__((weak));
 int g(void) { return 7; }
 int f(void) { return g(); }
 "
 
-#guard [VerifiedAsm.CodeModel.pic, .nonPic].all fun cm => match asmOf cm "u1" srcWeak with
+#guard [VerifiedAsm.CodeModel.pic, .pie, .nonPic].all fun cm => match asmOf cm "u1" srcWeak with
   | [l] => l.startsWith "compile error VerifiedCC.Compile.CompileError.rejected" && (l.splitOn "id := \"slice.attribute\"").length == 2
   | _ => false
 
@@ -274,7 +274,7 @@ def linkSrcs (fc : Component) (us : List (String × String × Nat)) : IO (Except
     | .error e => throw (IO.userError s!"compileUnit fails: {reprStr e}")
   return link (fc :: cs) envRetL
 
-/-- One C spelling, `g`, three ways (C17 6.2.2p2-4): `u1`'s static `g`,
+/-- One C spelling, `g`, three ways (C17 6.2.2p2-5): `u1`'s static `g`,
 which `fa` calls; `u2`'s public `g`, which `fb` calls; and `u3`'s
 declaration of `g`, which `fc` calls. -/
 def srcSA : String := "
@@ -424,6 +424,15 @@ theorem pic_static_foreign_link : True := by
       expectEq ((A "u1.g").any (fun a => 0x401000 ≤ a && a < 0x402000)) true
       expectEq (callsIn L "fa" ".Lvu1_1_end") [("u1.g", A "u1.g")]
       expectEq (callsIn L "fc" ".Lvu3_0_end") [("g", some 0x403200)]
+  trivial
+
+/-- No public `g` anywhere: `fc`'s reference stays undefined, though `u1`
+has a static body spelled `g` (C17 6.2.2p2-5, 6.9p5). -/
+theorem pic_static_unresolved_link : True := by
+  run_tac do
+    match ← linkSrcs (startC false) [(srcSA, "u1", 0x401000), (srcSC, "u3", 0x404000)] with
+    | .ok _ => throwError "link: accepted"
+    | .error es => expectEq (es.any fun e => match e with | .undefinedRef _ "g" => true | _ => false) true
   trivial
 
 end VerifiedCC.Compile.CodeModelTests

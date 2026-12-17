@@ -1574,7 +1574,7 @@ Each PR is reported before it starts.
    Status: implemented. `Opts.codeModel` is the asm library's
    `CodeModel`, with no default; the driver sets `nonPic` or `pie`
    (`Driver.CUnit.codeModelOf`) until PR 6 selects `pic`. Under `pic`,
-   `aliasCode` (`Backend/X64/Emit.lean`; the order is `entryLabels`') puts the alias `.Lv<encTag tag>_<fi>_a` (`fi` the
+   `emitFunc` (`Backend/X64/Emit.lean`) starts with `entryLabels`, which puts the alias `.Lv<encTag tag>_<fi>_a` (from `aliasCode`; `fi` the
    function's index in `Mx.Unit.funcs`, from 0: the unit's function
    definitions, internal ones included, declarations not) just before an external
    function's label, and `callLabel` (`Backend/X64/Seq.lean`) sends the unit's direct calls of
