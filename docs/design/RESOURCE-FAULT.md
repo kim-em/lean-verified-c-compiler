@@ -775,21 +775,37 @@ Semantics first, in one `TRUSTED:` commit, then the proofs:
        `rf-validaddr-placement-env`);
      * an access every bounded placement aligns is aligned
        (`forced_aligned`; `rf-aligned-placement`).
-   * **The bound kept before a step that is not the units' allocation**,
-     each with a mutant that drops `KeepsBound`: an environment
+   * **The bound kept before a step that is not the units' allocation**
+     (`SemTestsPlacement`, on the helper `one_hole`): an environment
      allocation into a bounded memory's only hole is not permitted, and
-     is `allocBad`; one into a memory with no bounded placement is
-     permitted; and no `argv` takes a private static's only bounded slot.
-   * **The new UB rules, one positive and one negative each.**
-     `init_zero_vol_full_ub` (`initZeroVolUB` beside a revealed block
-     filling the space); positive step witnesses of `retOutShareUB`,
-     `asmPlaceUB`, `asmS0PlaceUB` and `envPlaceUB`; for `retOutShareUB`
-     and `envPlaceUB` a state where one choice of addresses fails and
-     another succeeds steps normally, each with a mutant restoring the
-     per-choice form. The negatives of the asm rules are the existing
-     `asm_unplaced_not_ub` and its neighbours.
+     is `allocBad` (`env_alloc_keeps_bound`, mutant
+     `rf-envalloc-keepsbound`); one into a memory with no bounded
+     placement is permitted (`env_alloc_unbounded_ok`,
+     `rf-envalloc-bounded`); and no `argv` takes a private static's only
+     bounded slot (`argv_keeps_bound`, `rf-argsmem-keepsbound`).
+   * **Beyond a bounded memory** (`SemTestsPlacement`): a reveal that
+     succeeds (`unbounded_reveal`), a comparison true only above the
+     bound (`unbounded_cmp_true`), and an alignment check an unbounded
+     placement refutes (`unbounded_misaligned`).
+   * **The new UB rules, one positive and one negative each**
+     (`SemTestsDeep`):
+     * `init_zero_vol_full_ub` (`initZeroVolUB` beside a revealed block
+       filling the space; `rf-initzerovol-ub`);
+     * `asm_s0_place_ub`, `asm_place_ub` (`rf-asms0place-ub`,
+       `rf-asmplace-ub`), whose negatives are the existing
+       `asm_unplaced_not_ub` and its neighbours;
+     * `ret_out_share_ub` (an `int` return of 0 whose closure must share
+       a block a shared pointer reaches; `rf-retoutshare-ub`), and
+       `ret_choice_not_ub`, a return where one conversion choice leaves
+       the closure no address and another completes, which steps normally
+       (`rf-retoutshare-demonic` restores the per-choice form);
+     * `env_read_place_ub` and `env_read_no_place_ub` (`rf-envplace-ub`).
+       The negative is a plain one, in which the reveal exists: a fixture
+       with two choices was not tractable, so the per-choice mutant of
+       `envPlaceUB` has no killer.
    * **The size boundary.** At alignment 16, `2 ^ 47 - 16` bytes fit and
-     `2 ^ 47 - 15` do not.
+     `2 ^ 47 - 15` do not (`fits_exact`, `rf-fits-align`), and an `alloca`
+     of each steps normally and is undefined (`alloca_fits_exactly`).
    * **Startup.** `params_unfit_ub` (mutant `ma-boot-params-ub-fires`).
    * **The kept UB witnesses.** `alloca_huge_ub`, `stmt_expr_alloc_ub`
      and `vla_alloc_unplaceable_ub` stay. `stmt_expr_ub_rmw_blocked`
