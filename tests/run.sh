@@ -2271,7 +2271,7 @@ grep -q "slice.function" "$out/s1.err" && ! grep -q "slice.case-range" "$out/s1.
 # together with the intake's own [slice.attribute] for a kept section.
 # The file:line:col prefix is matched literally, at the start of the
 # line (pa_at).
-pa_at() { awk -v p="$1: " 'index($0, p) == 1' "$out/s1.err" | has -F -- "[$2]"; }
+pa_at() { PA_P="$1: " awk 'index($0, ENVIRON["PA_P"]) == 1' "$out/s1.err" | has -F -- "[$2]"; }
 printf '[[gnu::noinit]] int x;\nint main(void) { return x; }\n' > "$out/pa-c23.c"
 if "$cc" -std=c2x -fsyntax-only "$out/pa-c23.c" 2>"$out/s1.err"; then fail "intake: [[gnu::noinit]] (pa-c23.c) must be refused"
 else pa_at "$out/pa-c23.c:1:8" slice.placement-attribute \
@@ -2293,12 +2293,23 @@ else pa_at "$out/pa-pragma.c:3:3" slice.placement-attribute \
 printf '#define KEEP __attribute__((retain))\nKEEP int x = 1;\nint main(void) { return x - 1; }\n' > "$out/pa-macro.c"
 rm -f "$out/pa-macro.o"
 if "$cc" -c "$out/pa-macro.c" -o "$out/pa-macro.o" 2>"$out/s1.err"; then fail "intake: retain through a macro (pa-macro.c) must be refused under -c"
-else pa_at "$out/pa-macro.c:2:16" slice.placement-attribute && [ ! -e "$out/pa-macro.o" ] \
+else pa_at "$out/pa-macro.c:2:1" slice.placement-attribute && [ ! -e "$out/pa-macro.o" ] \
   && pass "intake: retain through a macro is refused under -c, and no object is written" || fail "intake: pa-macro.c: $(head -3 "$out/s1.err")"; fi
 printf 'int x __attribute__((retain, section(".bank"))) = 1;\nint main(void) { return x - 1; }\n' > "$out/pa-sec.c"
 if "$cc" -fsyntax-only "$out/pa-sec.c" 2>"$out/s1.err"; then fail "intake: retain with section (pa-sec.c) must be refused"
 else pa_at "$out/pa-sec.c:1:5" slice.attribute && pa_at "$out/pa-sec.c:1:22" slice.placement-attribute \
   && pass "intake: retain with section is refused with both reasons" || fail "intake: pa-sec.c: $(head -3 "$out/s1.err")"; fi
+# An attribute written after a macro expansion on the same line keeps its
+# own column, and a unit the intake accepts gets both driver reasons
+# (a member's alignment specifier and the placement attribute).
+printf '#define DECL int ordinary_var;\nDECL int x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-col.c"
+if "$cc" -fsyntax-only "$out/pa-col.c" 2>"$out/s1.err"; then fail "intake: retain after a macro expansion (pa-col.c) must be refused"
+else pa_at "$out/pa-col.c:2:27" slice.placement-attribute \
+  && pass "intake: retain after a macro expansion is reported at its own column" || fail "intake: pa-col.c: $(head -3 "$out/s1.err")"; fi
+printf 'struct S { _Alignas(4) int n; };\nint get(struct S *s) { return s->n; }\nint x __attribute__((retain));\nint main(void) { return x; }\n' > "$out/pa-mem.c"
+if "$cc" -fsyntax-only "$out/pa-mem.c" 2>"$out/s1.err"; then fail "intake: retain with a member alignment specifier (pa-mem.c) must be refused"
+else grep -qF "[slice.member-align]" "$out/s1.err" && pa_at "$out/pa-mem.c:3:22" slice.placement-attribute \
+  && pass "intake: retain is refused alongside a member alignment specifier" || fail "intake: pa-mem.c: $(head -3 "$out/s1.err")"; fi
 # Issue #48: a '%' the frontend folds (an array bound, a static
 # initialiser, an enumerator, sizeof's operand) may hide an unrepresentable
 # quotient (C17 6.5.5p6): every folded '%' is refused, also when its value

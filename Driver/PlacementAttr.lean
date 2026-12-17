@@ -17,8 +17,8 @@ ignored", with at most a warning (none in some positions, such as on a
 label). GCC 11.5 and 14 on x86-64 honour them on some of the
 declarations they can be written on:
 
-* `noinit` can put an uninitialised object with static storage in
-  `.noinit`;
+* `noinit` can put an object with static storage and no explicit
+  initialiser in `.noinit`;
 * `persistent` can put an initialised one in `.persistent`;
 * `retain` can flag the section of an emitted object or function
   `SHF_GNU_RETAIN`, which `--gc-sections` does not discard, and can give
@@ -68,7 +68,7 @@ open CFrontend CFrontend.Syntax
 /-- The attributes refused, by their names without the `__…__`
 decoration, with what GCC does with them. -/
 def placementAttrs : List (String × String) :=
-  [("noinit", "can put an uninitialised object with static storage in .noinit"),
+  [("noinit", "can put an object with static storage and no explicit initialiser in .noinit"),
    ("persistent", "can put an initialised object with static storage in .persistent"),
    ("retain", "can flag the section of an object or function SHF_GNU_RETAIN, which --gc-sections does not discard, possibly a section of its own such as .data.x or .text.f")]
 
@@ -202,8 +202,12 @@ def scan (toks : Array Token) : List (SrcPos × String × String) :=
 
 /-- `scan` of the tokens of the preprocessed `text` of `file` as the
 frontend's parser sees them (`Syntax.parseTextFull`: lexed, then without
-the pragmas that `Syntax.liftPragmas` takes out). -/
-def placementAttrsIn (d : Dialect) (file text : String) : List (SrcPos × String × String) :=
-  scan (Syntax.liftPragmas (Syntax.lex d file text).1).1
+the pragmas that `Syntax.liftPragmas` takes out). With the built-in
+preprocessor's provenance `prov?`, each token is at its exact column
+(`lexPreprocessed`: that of its spelling, or of the outermost macro name
+for a token of a macro's replacement), not its column in the text. -/
+def placementAttrsIn (d : Dialect) (file text : String) (prov? : Option InternalCpp.Provenance := none) :
+    List (SrcPos × String × String) :=
+  scan (Syntax.liftPragmas (lexPreprocessed d file text prov?).1).1
 
 end Driver.PlacementAttr

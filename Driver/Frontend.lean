@@ -562,9 +562,9 @@ def alignedMemberRejections (sys : String → Bool) (tu : Syntax.TranslationUnit
 /-- The rejections of `PlacementAttr.placementAttrsIn`: an attribute
 that can change where GCC places an object or function, which the
 frontend discards (`noinit`, `persistent`, `retain`). -/
-def placementRejections (d : CFrontend.Dialect) (file text : String) :
-    Array VerifiedCC.Frontend.Slice.Rejection :=
-  (PlacementAttr.placementAttrsIn d file text).toArray.map fun (pos, n, why) =>
+def placementRejections (d : CFrontend.Dialect) (file text : String)
+    (prov? : Option CFrontend.InternalCpp.Provenance) : Array VerifiedCC.Frontend.Slice.Rejection :=
+  (PlacementAttr.placementAttrsIn d file text prov?).toArray.map fun (pos, n, why) =>
     { id := "slice.placement-attribute", loc := some pos,
       message := s!"the attribute '{n}' is outside the slice: GCC {why}, and lean-c-frontend discards it, so lean-cc could place the object or function differently from GCC" }
 
@@ -623,7 +623,10 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   let fo' : CFrontend.Options := { fo with noWarnings := false }
   -- `parseFile`, keeping the preprocessed text for the check of folded
   -- remainders (`FoldedRem.foldedRemsIn`).
-  let (pdiags, text?) ← preprocessFile checked fo' path
+  -- `preprocessFull` keeps the built-in preprocessor's provenance of the
+  -- tokens, which the placement-attribute scan uses for exact columns.
+  let (pdiags, full?) ← preprocessFull checked fo' path
+  let text? := full?.map (·.1)
   if let some text := text? then
     -- A GNU `case` range the frontend found empty before converting its
     -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
@@ -703,7 +706,7 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     return .error s!"lean-cc: {path}: the frontend's checker rejects the unit without its unused header definitions ({e.msg}); this is a bug in lean-cc's intake"
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons.
-  let pa := placementRejections fo'.dialect (displayName path) (text?.getD "")
+  let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2))
   match VerifiedCC.Compile.sourceCheck q with
   | .ok () =>
     -- Alignment specifiers of members, which the elaborated unit no
