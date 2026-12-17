@@ -1955,7 +1955,10 @@ written. The frontend records it as `EnumInfo.compatible`, and
 
 * to the floating type (`usualArith`, `assign`, `cast`; `Conv.intToFlt`,
   `Conv.wideToFlt` for `enum W : __int128`): exact when representable,
-  otherwise rounded to nearest, ties to even (6.3.1.4p2, F.3), as GCC:
+  otherwise rounded to nearest, ties to even (6.3.1.4p2, F.3), as GCC
+  (a C23 `enum : unsigned __int128` value that rounds beyond `float`'s
+  range gives `+∞`, `Conv.wideToFlt`'s choice under *Small constructs*,
+  where 6.3.1.4p2 alone would make it undefined):
   `float f = e;` with `e` holding `16777217` is `16777216.0f`, and
   an `enum U` value holding `4294967295` (`enum U` compatible with
   `unsigned int`) converts to `4294967295.0` (`enum_to_float_rounds`,
@@ -1987,8 +1990,10 @@ the target only, not a unit's tables, so the enumerated type is replaced
 in the redex rule, which has the unit (`X.act.unit`). For the same
 reason `NodeInSlice` cannot see the table: a conversion between an
 enumerated and a floating type is not `RedInSlice`, and its undefined
-cases are `RedUB.enumFlt`, for a conversion with no step whose
-conversion on the compatible type is of the slice (`ConvInSlice`;
+cases are `RedUB.enumFlt`, for a conversion of the same kinds with no
+step whose conversion on the compatible type is of the slice
+(`ConvInSlice`; `enumFlt_ub_kinds`; the table is the activation's
+unit's: `unit1_to_enum`, `unit1_to_enum_ub`;
 `enum_to_double_not_ub`: a defined one is not undefined). This is the
 pattern of `RedUB.nullptrAccess` and `RedUB.bitField`.
 
@@ -2015,8 +2020,12 @@ Refused (stuck, not undefined; *Restrictions*):
   cover it as they cover `double`.
 
 The other conversions of an enumerated value (to and from the integer
-types, to `_Bool`, the integer promotions) and enumerated objects stay
-outside the semantics (*Small constructs*). So a program reaches these
+types, the integer promotions) and enumerated objects stay outside the
+semantics (*Small constructs*). The conversion to `_Bool` already steps
+(`Conv.toBool` looks at the value, not the source type), so `(_Bool)(enum
+U)2.9` is `1`; it is not of the slice (`ConvInSlice .toBool` asks for a
+scalar source), so on an indeterminate value it is stuck, not
+undefined. So a program reaches these
 rules through a cast or a function's result: `(double)(enum U)2.9` is
 `2.0`. The intake refuses enumerated types (`slice.type`,
 `tests/intake/reject/enum-to-float.c` and `float-to-enum.c`), so no

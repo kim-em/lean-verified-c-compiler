@@ -28,10 +28,12 @@ with `unsigned char`, an incomplete `enum F`, C23 `enum B : bool` and
   indeterminate value): `negOne_to_enum_ub`, `two32_to_enum_ub`,
   `nan_to_enum_ub`, `undef_to_enum_ub`, `two56_to_penum_ub`;
 * defined, so not undefined: `enum_to_double_not_ub`;
+* the activation's unit's table: `unit1_to_enum`, `unit1_to_enum_ub`;
 * outside the slice (stuck, not undefined): the incomplete `enum F`
   (`incomplete_enum_stuck`), `enum B : bool` from a floating type
   (`benum_from_double_stuck`), the conversion kinds `Conv` has no
-  floating rule for (`convEnumFlt_kinds`, `promotion_not_enumFlt`);
+  floating rule for (`convEnumFlt_kinds`, `enumFlt_ub_kinds`,
+  `promotion_not_enumFlt`);
 * the frontend: `frontend_enum_float_conv`, `frontend_enum_compat`.
 -/
 
@@ -171,31 +173,39 @@ theorem no_conv_to_enum {k : ConvKind} {fk : FloatKind} {i : Nat} {m m' : Mem} {
   intro h
   rcases hk with rfl | rfl <;> cases h <;> simp_all
 
-/-- A `double`-to-enumerated conversion by `assign` or `cast` of `x`,
-for an enumerated type `i` of compatible type `ek` (at most 64 bits),
-has no step if `fltToInt` gives none: the only rule is `convEnumFlt`,
+/-- A `double`-to-enumerated conversion by `assign` or `cast` of `x`, in
+a context `X` on the target `T`, for an enumerated type `i` whose
+compatible type in the activation's unit is `ek` (at most 64 bits), has
+no step if `fltToInt` gives none: the only rule is `convEnumFlt`,
 through `Conv.fltToInt` at `ek`. -/
-theorem flt_to_enum_no_step {k : ConvKind} {i : Nat} {ek : IntKind} {x : Val} {m : Mem}
-    (hk : k = .assign ∨ k = .cast) (hi : enumCompat unitE.enums i = some ek) (hw : T.intWidth ek ≤ 64)
-    (hn : fltToInt T ek .f64 x = none) :
-    ¬ ∃ r' m', Red ctxE (cv k (.float .double) (.enum i) x) m r' m' := by
+theorem flt_to_enum_no_step_in {X : Ctx} (hX : X.L.target = T) {k : ConvKind} {i : Nat} {ek : IntKind}
+    {x : Val} {m : Mem} (hk : k = .assign ∨ k = .cast) (hi : enumCompat (X.L.enums X.act.unit) i = some ek)
+    (hw : T.intWidth ek ≤ 64) (hn : fltToInt T ek .f64 x = none) :
+    ¬ ∃ r' m', Red X (cv k (.float .double) (.enum i) x) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
-  | conv hc => exact no_conv_to_enum hk hc
+  | conv hc => rw [hX] at hc; exact no_conv_to_enum hk hc
   | convEnumFlt _ hs hc =>
-    have e : enumFltConvTys (ctxE.L.enums ctxE.act.unit) (rv (.float .double)).ty.ty (qt (.enum i)).ty =
+    have e : enumFltConvTys (X.L.enums X.act.unit) (rv (.float .double)).ty.ty (qt (.enum i)).ty =
         some (.float .double, .int ek) := by
-      show (enumCompat unitE.enums i).map _ = _
+      show (enumCompat (X.L.enums X.act.unit) i).map _ = _
       rw [hi]; rfl
     rw [e] at hs; cases hs
+    rw [hX] at hc
     cases hc with
     | fltToInt _ hs hf hd _ _ hr =>
       cases hs; cases hd
-      rw [show fltFmt ctxE.L.target .double = some .f64 from rfl] at hf; cases hf
-      rw [show fltToInt ctxE.L.target ek .f64 x = none from hn] at hr; cases hr
+      rw [show fltFmt T .double = some .f64 from rfl] at hf; cases hf
+      rw [hn] at hr; cases hr
     | fltToWide _ hs _ hd hw' => cases hd; exact absurd hw (Nat.not_le.2 hw')
     | _ => simp_all
   | castAgg hty => cases hty
+
+theorem flt_to_enum_no_step {k : ConvKind} {i : Nat} {ek : IntKind} {x : Val} {m : Mem}
+    (hk : k = .assign ∨ k = .cast) (hi : enumCompat unitE.enums i = some ek) (hw : T.intWidth ek ≤ 64)
+    (hn : fltToInt T ek .f64 x = none) :
+    ¬ ∃ r' m', Red ctxE (cv k (.float .double) (.enum i) x) m r' m' :=
+  flt_to_enum_no_step_in rfl hk hi hw hn
 
 /-- The `double`-to-`unsigned int` conversion, of the slice by kind
 `assign` or `cast`. -/
@@ -210,30 +220,30 @@ theorem uint_inSlice (k : ConvKind) (hk : k = .assign ∨ k = .cast) :
 (as for `(unsigned)-1.0`). -/
 theorem negOne_to_enum_ub (m : Mem) :
     RedUB ctxE (cv .cast (.float .double) (.enum 0) (.f64 SemTestsFloat.negOne64)) m :=
-  .enumFlt rfl (uint_inSlice _ (.inr rfl)) (flt_to_enum_no_step (.inr rfl) rfl (by decide) (by decide +kernel))
+  .enumFlt (by decide) rfl (uint_inSlice _ (.inr rfl)) (flt_to_enum_no_step (.inr rfl) rfl (by decide) (by decide +kernel))
 
 /-- `enum U e = 0x1p32;`: `2^32` is out of `unsigned int`'s range. -/
 theorem two32_to_enum_ub (m : Mem) :
     RedUB ctxE (cv .assign (.float .double) (.enum 0) (.f64 two32D)) m :=
-  .enumFlt rfl (uint_inSlice _ (.inl rfl)) (flt_to_enum_no_step (.inl rfl) rfl (by decide) (by decide +kernel))
+  .enumFlt (by decide) rfl (uint_inSlice _ (.inl rfl)) (flt_to_enum_no_step (.inl rfl) rfl (by decide) (by decide +kernel))
 
 /-- `(enum U)NAN`: a NaN converts to no integer (C17 6.3.1.4p1, 4p2). -/
 theorem nan_to_enum_ub (m : Mem) :
     RedUB ctxE (cv .cast (.float .double) (.enum 0) (.f64 SemTestsFloat.qnan64)) m :=
-  .enumFlt rfl (uint_inSlice _ (.inr rfl)) (flt_to_enum_no_step (.inr rfl) rfl (by decide) (by decide +kernel))
+  .enumFlt (by decide) rfl (uint_inSlice _ (.inr rfl)) (flt_to_enum_no_step (.inr rfl) rfl (by decide) (by decide +kernel))
 
 /-- An indeterminate `double` converted to `enum U`: undefined, as to
 `unsigned int`. -/
 theorem undef_to_enum_ub (m : Mem) :
     RedUB ctxE (cv .cast (.float .double) (.enum 0) .undef) m :=
-  .enumFlt rfl (uint_inSlice _ (.inr rfl)) (flt_to_enum_no_step (.inr rfl) rfl (by decide) rfl)
+  .enumFlt (by decide) rfl (uint_inSlice _ (.inr rfl)) (flt_to_enum_no_step (.inr rfl) rfl (by decide) rfl)
 
 /-- The packed `enum P`: `256.0` is out of `unsigned char`'s range,
 although `int`'s would hold it. -/
 theorem two56_to_penum_ub (m : Mem) :
     RedUB ctxE (cv .assign (.float .double) (.enum 2) (.f64 two56D)) m := by
   have h64 : IsInt64 T (.int .uchar) := by unfold IsInt64; decide
-  exact .enumFlt rfl (.inr (.inr (.inl ⟨.inl rfl, flt_dbl, h64, fun h => by cases h⟩)))
+  exact .enumFlt (by decide) rfl (.inr (.inr (.inl ⟨.inl rfl, flt_dbl, h64, fun h => by cases h⟩)))
     (flt_to_enum_no_step (.inl rfl) rfl (by decide) (by decide +kernel))
 
 /-! ### Outside the slice -/
@@ -247,7 +257,7 @@ theorem incomplete_enum_stuck (m : Mem) :
       ¬ RedUB ctxE (cv .cast (.float .double) (.enum 3) (.f64 one64)) m := by
   refine ⟨rfl, rfl, fun h => ?_⟩
   cases h with
-  | enumFlt hs => cases hs
+  | enumFlt _ hs => cases hs
   | placed _ hs =>
     exact absurd hs.2 (show ¬ ConvInSlice T .cast (.float .double) (.enum 3) by
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame])
@@ -266,7 +276,7 @@ theorem benum_from_double_stuck (m : Mem) :
     all_goals intros; decide
   refine ⟨rfl, hb, fun h => ?_⟩
   cases h with
-  | enumFlt hs hin => cases hs; exact hb hin
+  | enumFlt _ hs hin => cases hs; exact hb hin
   | placed _ hs =>
     exact absurd hs.2 (show ¬ ConvInSlice T .assign (.float .double) (.enum 4) by
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame])
@@ -279,7 +289,7 @@ theorem enum_to_double_not_ub (m : Mem) :
     ¬ RedUB ctxE (cv .cast (.enum 0) (.float .double) (.int 2)) m := by
   intro h
   cases h with
-  | enumFlt _ _ hn => exact hn ⟨_, _, enum_to_double m⟩
+  | enumFlt _ _ _ hn => exact hn ⟨_, _, enum_to_double m⟩
   | placed _ hs =>
     exact absurd hs.2 (show ¬ ConvInSlice T .cast (.enum 0) (.float .double) by
       simp [ConvInSlice, IsInt64, IsWideInt, IsFlt, CastSame])
@@ -307,6 +317,49 @@ enumerated and a floating type is no conversion of the slice. -/
 theorem promotion_not_enumFlt :
     ¬ ConvInSlice T .intPromotion (.int .uint) (.float .double) := by
   simp [ConvInSlice, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt]
+
+/-- `RedUB.enumFlt` has `Red.convEnumFlt`'s kinds: a `toBool` node from
+`enum U` to `double` (which the frontend never gives) with an
+indeterminate operand has no step, and is not undefined although its
+conversion on `unsigned int` is of the slice (`ConvInSlice .toBool`
+admits any scalar source). -/
+theorem enumFlt_ub_kinds (m : Mem) :
+    ConvInSlice T .toBool (.int .uint) (.float .double) ∧
+      ¬ RedUB ctxE (cv .toBool (.enum 0) (.float .double) .undef) m := by
+  refine ⟨.inl trivial, fun h => ?_⟩
+  cases h with
+  | enumFlt hk => rcases hk with h | h | h <;> cases h
+  | placed _ hs =>
+    exact absurd hs.2 (show ¬ ConvInSlice T .toBool (.enum 0) (.float .double) by
+      simp [ConvInSlice, IsScalar])
+  | nullptrAccess hn => simp [NullptrRedex, cv] at hn
+  | bitField _ hb => cases hb
+
+/-! ### The activation's unit -/
+
+/-- A second unit whose entry 3 is a complete packed enumeration
+(compatible with `unsigned char`), where unit 0's entry 3 is the
+incomplete `enum F`. -/
+def unitE2 : Program := { unitE with enums := #[eU, eS, eP, eP] }
+
+def LE2 : Linked := { target := T, units := [unitE, unitE2] }
+
+/-- An activation in unit 1. -/
+def ctxE1 : Ctx := ⟨LE2, Act.start 1 default default⟩
+
+/-- In unit 1, `(enum 3)255.5` is `255`: the enumerated type is read in
+the activation's unit's table (unit 0's entry 3 is incomplete). -/
+theorem unit1_to_enum (m : Mem) :
+    Red ctxE1 (cv .cast (.float .double) (.enum 3) (.f64 p255)) m (.val (.int 255) []) m :=
+  .convEnumFlt (by decide) rfl (.fltToInt (.inr rfl) rfl rfl rfl (by decide) (by decide) (by decide +kernel))
+
+/-- In unit 1, `(enum 3)256.0` is undefined: out of `unsigned char`'s
+range, by unit 1's table. -/
+theorem unit1_to_enum_ub (m : Mem) :
+    RedUB ctxE1 (cv .cast (.float .double) (.enum 3) (.f64 two56D)) m := by
+  have h64 : IsInt64 T (.int .uchar) := by unfold IsInt64; decide
+  exact .enumFlt (by decide) rfl (.inr (.inr (.inl ⟨.inr rfl, flt_dbl, h64, fun h => by cases h⟩)))
+    (flt_to_enum_no_step_in rfl (.inr rfl) rfl (by decide) (by decide +kernel))
 
 /-! ### The frontend -/
 
