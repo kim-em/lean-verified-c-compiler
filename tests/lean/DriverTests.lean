@@ -1935,6 +1935,15 @@ theorem link_compat_c17 : True := by
   -- links with `unsigned f(void)`, not with `int f(void)`.
   run_tac expectEq (wfLinks? ["enum E { A }; enum E f(void);", "unsigned f(void) { return 0; }"]) (some (true, true))
   run_tac expectEq (wfLinks? ["enum E { A }; enum E f(void);", "int f(void) { return 0; }"]) (some (false, false))
+  -- A flexible array member and `char data[1]` (C17 6.7.6.2p6), passed by
+  -- pointer only: one layout (size 16) links; without `long n` the sizes
+  -- (1 and 2) differ, which the model's layout requirement refuses.
+  run_tac expectEq (wfLinks? [
+    "struct S { long n; char tag; char data[]; }; struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { long n; char tag; char data[1]; }; struct S *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [
+    "struct S { char tag; char data[]; }; struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { char tag; char data[1]; }; struct S *get(void) { return 0; }"]) (some (false, false))
   -- An aligned typedef's alignment is no qualifier, also in the keys the
   -- check sorts a union's unnamed members by: the members in another
   -- order still link.

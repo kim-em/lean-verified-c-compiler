@@ -4879,7 +4879,9 @@ enumerated type is also compatible with its compatible integer type
 (6.7.2.2p4), the one its unit's table records (`EnumInfo.compatible`,
 GCC's choice: `unsigned int` if no constant is negative, else `int`, or
 a wider type that holds the constants; with GCC's `packed`, the
-smallest character or `short` type that does), across units and within
+smallest character or `short` type that does, or failing those the type
+it would have without `packed`: `enum __attribute__((packed)) E { A =
+65536 }` is compatible with `unsigned int`), across units and within
 one (`Linked.enumRel`'s `left` and `right`, `Linked.enumInt`): `enum e
 f(void)` and `unsigned f(void)` are compatible for an `e` whose
 compatible type is `unsigned int`, and so are `enum e *` and `unsigned
@@ -6240,10 +6242,13 @@ checked for compatibility (*Type compatibility*).
   function with them do not link, a call between them is undefined
   (`Step.callUB`), and so is a `va_arg(ap, struct S *)` in one unit of a
   `struct S *` passed from the other (`VaArgOK`), although reading the
-  pointer touches no pointee. The intake refuses structures with a
-  flexible array member, so no compiled program reaches it
-  (`tests/intake/reject/flexarray-compat.c`, the unit with `char data[]`
-  of such a pair, `slice.member`). The layout requirement is to be
+  pointer touches no pointee. No compiled program reaches it: the
+  intake refuses a member access through a structure with a flexible
+  array member (`tests/intake/reject/flexarray-compat.c`, the unit with
+  `char data[]` of such a pair, `slice.member`) and has no `va_arg`;
+  a unit that only passes or compares pointers to it is accepted, and
+  the pair is then refused by the link check, as `C.Linked.WF` does not
+  hold (DriverTests `link_compat_c17`). The layout requirement is to be
   revisited with the typed blocks and subobject provenance of the
   redesign (decisions 51 and 52).
 * More defined than C17 for members that differ only in an alignment
