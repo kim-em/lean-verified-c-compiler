@@ -652,6 +652,9 @@ stub incdepthext 'echo "r.h:1:15: error: #include nested depth 200 exceeds maxim
 stub noinchash 'echo "x.c:1:10: error: #absent.h: No such file or directory [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub unreadable 'echo "lean-cfront: error: cc1: x.c: Permission denied [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub upragma 'echo "lean-cc: x.c:3: a pragma whose text begins with a string literal is ignored by lean-c-frontend (the host gcc -E leaves one for a _Pragma operand with a u8, u or U prefix, which C17 6.10.9p1 deletes); outside the verified subset" >&2; exit 1'
+stub cppkill 'echo "lean-cfront: error: gcc: Killed signal terminated program cc1 [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub cppsig 'echo "lean-cfront: error: gcc: program cc1 got fatal signal 11 [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub cppice 'echo "lean-cfront: error: cc1: internal compiler error: Segmentation fault [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 # A source's own #error naming a missing file is the source's rejection.
 stub errormsg 'echo "x.c:1:2: error: #error config.h: No such file or directory [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub refusal 'echo "lean-cc: x.c:1:16: a '"'"'%'"'"' (or '"'"'%='"'"') that the program does not evaluate at run time is outside the verified subset: lean-cc conservatively refuses every one the frontend folds in a constant expression, rather than depend on how completely its fold checks for undefined behaviour (C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is discarded" >&2; exit 1'
@@ -857,6 +860,23 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
     && [ -s "$cb/hang.pid" ] && { for _ in $(seq 100); do running "$(cat "$cb/hang.pid")" || break; sleep 0.05; done; ! running "$(cat "$cb/hang.pid")"; } \
     && pass "codegen-baseline: a hanging compilation times out, fails its row, and the run goes on" \
     || fail "codegen-baseline with a hanging compiler (rc=$rc, $((SECONDS - start)) s)"
+  # A descendant in a session of its own (the frontend's host gcc -E,
+  # which it starts with setsid; #252) is not in the compiler's group:
+  # it is killed too, on a timeout and after a normal exit alike (an
+  # orphan left running would overlap the next file).
+  rm -f "$cb/hangs.pid" "$cb/orph.pid"
+  stub hangsess "case \$PWD in */tests) setsid bash -c 'echo \$\$ > \"\$0\"; exec sleep 60' '$cb/hangs.pid' ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; start=$SECONDS
+  cbrun hangsess --seeds 0 --reps 1 --timeout 2 --out "$cb/hangs.tsv" 2> "$cb/hangs.err" || rc=$?
+  [ $rc -eq 1 ] && [ $((SECONDS - start)) -lt 30 ] && grep -q $'^tests/a.c\tfailed' "$cb/hangs.tsv" && has 'timed out' < "$cb/hangs.err" \
+    && [ -s "$cb/hangs.pid" ] && { for _ in $(seq 100); do running "$(cat "$cb/hangs.pid")" || break; sleep 0.05; done; ! running "$(cat "$cb/hangs.pid")"; } \
+    && pass "codegen-baseline: a timed-out compilation's descendant in its own session is killed" \
+    || fail "codegen-baseline left a timed-out compilation's own-session descendant (rc=$rc, $((SECONDS - start)) s)"
+  stub orphan "case \$PWD in */tests) setsid -f bash -c 'echo \$\$ > \"\$0\"; exec sleep 60' '$cb/orph.pid'; for _ in \$(seq 100); do [ -s '$cb/orph.pid' ] && break; sleep 0.05; done ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; cbrun orphan --seeds 0 --reps 1 --out "$cb/orph.tsv" 2> "$cb/orph.err" || rc=$?
+  [ $rc -eq 0 ] && [ -s "$cb/orph.pid" ] && { for _ in $(seq 100); do running "$(cat "$cb/orph.pid")" || break; sleep 0.05; done; ! running "$(cat "$cb/orph.pid")"; } \
+    && pass "codegen-baseline: a compilation's orphan in its own session is killed after a normal exit" \
+    || fail "codegen-baseline left a compilation's own-session orphan running (rc=$rc)"
   # The wall column: a compiler that takes 0.3 s with a 5 ns compileUnit
   # pass; each row's wall time reflects the delay, the total sums them.
   stub slow "sleep 0.3; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
@@ -1204,7 +1224,7 @@ for k in reject refusal overflow forcon warnincl errormsg upragma; do
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
     || fail "codegen-baseline with a rejecting stub ($k, rc=$rc)"
 done
-for k in crash other noinclude noincext noincspace noinchash unreadable incdepthext panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth initdepth typesize initsize reprej ice icelc checker corrupt $fstubs; do
+for k in crash other noinclude noincext noincspace noinchash unreadable incdepthext cppkill cppsig cppice panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth initdepth typesize initsize reprej ice icelc checker corrupt $fstubs; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \

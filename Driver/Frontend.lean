@@ -211,7 +211,10 @@ the literal's first and last characters, so `u8"pack(1)"` becomes
 the same, and is refused with it. -/
 def stringPragmaLine (l : String) : Bool :=
   let ltrim (s : String) : String := String.ofList (s.toList.dropWhile fun c => c == ' ' || c == '\t')
-  let l := ltrim l
+  -- Only a prefix is read: a line can be as long as the whole text (a
+  -- string literal of many megabytes), and `gcc -E` writes a pragma's
+  -- `#` at the line's start.
+  let l := ltrim (l.take 256).toString
   l.startsWith "#" &&
     let r := ltrim (dropS l 1)
     r.startsWith "pragma" &&

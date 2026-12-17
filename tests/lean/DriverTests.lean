@@ -2568,7 +2568,7 @@ and a record names the working directory only when one of its paths is
 relative (`CUnit.relativeIn`). -/
 def sampleRecord : UnitRecord.Record :=
   { path := "src/a.c", canonical := "/w/src/a.c", cwd := "/w", tag := "a_0123", hash := "00ff00ff00ff00ff",
-    std := "c99", noWarnings := true, pie := 1, cppArgs := ["-I", "inc", "-DX=1 2", ""] }
+    std := "c11", noWarnings := true, pie := 1, cppArgs := ["-I", "inc", "-DX=1 2", ""] }
 
 def linkRefWith (args : List String) (records : Bool) : Option Bool :=
   (ok args).map fun o => (linkRefusal o records).isSome

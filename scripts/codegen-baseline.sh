@@ -268,9 +268,17 @@ done
 # started), creates the file MARK and exits 124. Interrupted (SIGINT,
 # SIGTERM, SIGHUP: Ctrl-C reaches this script's group, not CMD's), it
 # kills CMD's group too before dying of the signal, so nothing is left
-# running.
+# running. Its descendants in sessions of their own (the frontend's host
+# gcc -E, cpp := .external, and its cc1) are killed too: run.py is their
+# subreaper, so an orphan becomes its child, and every live child is
+# killed until none is left.
 cat > "$work/run.py" <<'PY'
-import os, signal, subprocess, sys, threading, time
+import ctypes, os, signal, subprocess, sys, threading, time
+# PR_SET_CHILD_SUBREAPER (Linux): the orphans of CMD's tree are this
+# process's children, never init's, and so stay findable (and their IDs
+# unreusable until reaped here).
+if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
+    sys.exit("run.py: cannot become a subreaper (prctl PR_SET_CHILD_SUBREAPER)")
 # An ignored SIGCHLD, inherited, would make the kernel reap the compiler
 # before waitid sees it: reset to the default.
 signal.signal(signal.SIGCHLD, signal.SIG_DFL)
@@ -286,6 +294,42 @@ def killgrp():
             os.killpg(p.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+    killrest()
+def children():  # this process's children, live and zombie, by /proc
+    me, live, dead = os.getpid(), [], []
+    for q in os.listdir("/proc"):
+        if not q.isdigit():
+            continue
+        try:
+            st = open(f"/proc/{q}/stat").read()
+        except OSError:
+            continue
+        f = st[st.rindex(")") + 2:].split()
+        if int(f[1]) == me:
+            (dead if f[0] == "Z" else live).append(int(q))
+    return live, dead
+# Every live child is killed, round after round: a child killed leaves
+# its own children to this subreaper, which kills them next. A child's ID
+# cannot be reused while it is unreaped, so only this tree is signalled.
+# The zombies other than CMD's are then reaped (CMD's is reaped below).
+def killrest():
+    for _ in range(1000):
+        live, _dead = children()
+        if not live:
+            break
+        for q in live:
+            try:
+                os.kill(q, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.01)
+    lead = procs[0].pid if procs else None
+    for q in children()[1]:
+        if q != lead:
+            try:
+                os.waitpid(q, 0)
+            except ChildProcessError:
+                pass
 def exited(p):  # without reaping it
     return os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 def die(n):
@@ -434,8 +478,13 @@ rows="$work/rows"
 # reports (Driver/: `(a bug in lean-cc: ...)`, `this is a bug in ...`)
 # or reporting a failed preprocessor probe or host gcc query, matched at
 # the line's end so that a source path cannot match. (A Lean panic and
-# Lean's uncaught exception: below.)
-bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$|: error: #include nested depth [0-9]+ exceeds maximum of [0-9]+ .*\[cpp\.error\]$'
+# Lean's uncaught exception: below.) And a crash of the host preprocessor
+# (cpp := .external), which the frontend relays without a place as
+# 'lean-cfront: error: gcc: Killed signal terminated program cc1
+# [cpp.error]' (GCC's "%s signal terminated program %s", "program %s got
+# fatal signal %d", or an internal compiler error): the host failed, not
+# the source.
+bug=': error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$|: error: #include nested depth [0-9]+ exceeds maximum of [0-9]+ .*\[cpp\.error\]$|^lean-cfront: error: [^ :]+: ([A-Za-z0-9 ]+ signal terminated program [^ ]+|program [^ ]+ got fatal signal [0-9]+|internal compiler error: .*) \[cpp\.error\]$'
 # A rendered diagnostic (`file:line:col: severity: text [id]`, or a note,
 # `file:line:col: note: text`, which has no identifier), which a
 # `#line` directive can give a file name that begins `PANIC at ` or
