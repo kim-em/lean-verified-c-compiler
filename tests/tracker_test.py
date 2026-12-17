@@ -572,7 +572,7 @@ try:
                  "string-init": ARRINIT_, "void-ptr": r"^(?=(?s:.)*\bmalloc\s*\()(?=(?s:.)*\bfree\s*\()",
                  "floats": r"\bdouble\b",
                  "volatile": r"\bvolatile\s+unsigned\s+char\s+status\s*;(?s:.)*\bvolatile\s+unsigned\s+char\s+data\s*;",
-                 "abi-domain": r"\bstatic\s+int\s+keep\s*\(\s*unsigned\s+n\s*,\s*va_list\s+options\s*\)"}
+                 "abi-domain": r"\bstatic\s+int\s+keep\s*\(\s*unsigned\s+n\s*,\s*va_list\s+options\s*\)\s*\{"}
         for name_, (src_, wit_) in DEMOS.items():
             code_ = demo_tokens(src_) or ""
             lits_ = re.findall(LIT_, code_)
@@ -598,7 +598,7 @@ try:
             if wit_ != "abi-domain" and re.search(r"\bva_list\b", code_):
                 bad_.append("va_list")
             if re.search(r"\bva_(start|arg|end|copy)\b|\.\.\.", code_):
-                bad_.append("a variadic definition or a va_list read")
+                bad_.append("a variadic ellipsis or a <stdarg.h> macro")
             if wit_ != "void-ptr" and (re.search(VOIDP_, code_)
                                        or re.search(r"\b(malloc|calloc|realloc|free)\b", code_)):
                 bad_.append("void *")
@@ -694,14 +694,14 @@ try:
             return f"{total:08x}\n"
 
         def vfilter_ref():
-            comp = [False, False] + [True] * 9998
+            prime = [False, False] + [True] * 9998
             for i in range(2, 100):
-                if comp[i]:
+                if prime[i]:
                     for j in range(i * i, 10000, i):
-                        comp[j] = False
+                        prime[j] = False
             out, kept, total = [], 0, 0
             for i in range(10000):
-                if comp[i] and sum(map(int, str(i))) % 2 == 1:
+                if prime[i] and sum(map(int, str(i))) % 2 == 1:
                     kept += 1
                     total += i
                     if kept % 100 == 0:

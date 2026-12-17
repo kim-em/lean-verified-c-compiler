@@ -13,11 +13,12 @@
  * varargs-defs unblocker, and it calls no variadic function, so not
  * varargs-calls either.
  *
- * The filter takes no options here: main passes a null pointer for the
- * va_list, which the filter does not read. That is an x86-64 property,
- * not a portable one: there va_list is an array type, so the parameter
- * has a pointer type (C17 6.7.6.3p7), and a null pointer constant
- * converts to it (C17 6.5.2.2p7, 6.5.16.1p1).
+ * The filter takes no options here: main passes 0 for the parameter, and
+ * the filter only discards that pointer value, accessing no va_list
+ * object. That is an x86-64 property, not a portable one: there va_list
+ * is an array type, so the parameter has a pointer type (C17 6.7.6.3p7),
+ * and the null pointer constant 0 converts to it (C17 6.3.2.3p3,
+ * 6.5.2.2p7).
  */
 #include <stdarg.h>
 #include <stdio.h>

@@ -437,8 +437,9 @@ variadic; `roman.c` (`string-init`) uses a string literal only to
 initialise an array; `listsort.c` (`void-ptr`) converts to and from
 `void *` only at `malloc` and `free`; `mandel.c` (`floats`) and `ticks.c` (`volatile`) print with
 `putchar`; `vfilter.c` (`abi-domain`) defines a function with a
-`va_list` parameter, which it never reads (no variadic definition, so not
-`varargs-defs`), and prints with `putchar`. A demo is *on target* when lean-cc `-O1` (the level the
+`va_list` parameter, whose pointer value it only discards, with no
+`<stdarg.h>` macro and no variadic definition (so not `varargs-defs`),
+and prints with `putchar`. A demo is *on target* when lean-cc `-O1` (the level the
 index's verdicts are for) compiles it, whatever its diagnostics, or
 refuses it for its witness alone with none of its diagnostics dropped
 (`MAX_DIAGS`). It is *off target* otherwise: refused for anything but its
