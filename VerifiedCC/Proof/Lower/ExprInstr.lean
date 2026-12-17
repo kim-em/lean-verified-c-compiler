@@ -501,6 +501,7 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
   | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
+  | convEnumFlt => exact .val
 
 /-- `TR` of an expression gives it of the redex at a position, and back
 for the expression with the redex replaced by one with `TR`. -/

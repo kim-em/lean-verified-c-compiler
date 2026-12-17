@@ -9965,5 +9965,56 @@ MUTATIONS += [
          test=(C_TESTS_CM, "bf_union_overlap_conflicts")),
 ]
 
+# Enumerated types and the floating types (docs/C-SEMANTICS.md, *Enumerated
+# types and the floating types*): one mutation per new rule and helper,
+# each killed by a definitions-only test of SemTestsEnumFloat.
+C_EF = "VerifiedCCSpec/C/EnumFloat.lean"
+C_TESTS_EF = "VerifiedCC/C/SemTestsEnumFloat.lean"
+
+MUTATIONS += [
+    dict(id="ef-compat-complete",
+         what="enumCompat: an incomplete enumerated type has its recorded compatible type",
+         file=C_EF,
+         hunks=[("  | some i => if i.complete then some i.compatible else none",
+                 "  | some i => some i.compatible")],
+         test=(C_TESTS_EF, "incomplete_enum_stuck")),
+    dict(id="ef-tys-to",
+         what="enumFltConvTys: an enumerated value converts to a floating type as an unsigned int",
+         file=C_EF,
+         hunks=[("  | .enum e, .float fk => (enumCompat es e).map fun k => (.int k, .float fk)",
+                 "  | .enum e, .float fk => (enumCompat es e).map fun _ => (.int .uint, .float fk)")],
+         test=(C_TESTS_EF, "senum_to_double")),
+    dict(id="ef-tys-from",
+         what="enumFltConvTys: a floating value converts to an enumerated type as to int",
+         file=C_EF,
+         hunks=[("  | .float fk, .enum e => (enumCompat es e).map fun k => (.float fk, .int k)",
+                 "  | .float fk, .enum e => (enumCompat es e).map fun _ => (.float fk, .int .int)")],
+         test=(C_TESTS_EF, "double_to_wenum")),
+    dict(id="ef-red-kinds",
+         what="Red.convEnumFlt: any conversion kind",
+         file=C_EXPR,
+         hunks=[("  | convEnumFlt {k e cst fe ty v fp m m' v' s d} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →",
+                 "  | convEnumFlt {k e cst fe ty v fp m m' v' s d} : (k = .usualArith ∨ k = .assign ∨ k = .cast ∨ True) →")],
+         test=(C_TESTS_EF, "convEnumFlt_kinds")),
+    dict(id="ef-red-table",
+         what="Red.convEnumFlt: the enumerated type read in another unit's table",
+         file=C_EXPR,
+         hunks=[("      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) → Conv X.L.target m k s d v m' v' →",
+                 "      enumFltConvTys (X.L.enums (X.act.unit + 1)) e.ty.ty ty.ty = some (s, d) → Conv X.L.target m k s d v m' v' →")],
+         test=(C_TESTS_EF, "enum_to_double")),
+    dict(id="ef-ub-slice",
+         what="RedUB.enumFlt: undefined whether or not the conversion on the compatible type is of the slice",
+         file=C_EXPR,
+         hunks=[("      ConvInSlice X.L.target k s d → (¬ ∃ r' m', Red X (.op (.conv k e cst fe) ty [.val v fp]) m r' m') →",
+                 "      True → (¬ ∃ r' m', Red X (.op (.conv k e cst fe) ty [.val v fp]) m r' m') →")],
+         test=(C_TESTS_EF, "benum_from_double_stuck")),
+    dict(id="ef-ub-nostep",
+         what="RedUB.enumFlt: undefined even when the conversion steps",
+         file=C_EXPR,
+         hunks=[("      ConvInSlice X.L.target k s d → (¬ ∃ r' m', Red X (.op (.conv k e cst fe) ty [.val v fp]) m r' m') →",
+                 "      ConvInSlice X.L.target k s d → (True ∨ ¬ ∃ r' m', Red X (.op (.conv k e cst fe) ty [.val v fp]) m r' m') →")],
+         test=(C_TESTS_EF, "enum_to_double_not_ub")),
+]
+
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

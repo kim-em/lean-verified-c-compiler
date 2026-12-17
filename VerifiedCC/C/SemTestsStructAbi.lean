@@ -716,6 +716,7 @@ theorem cast_agg_void_none :
     | fltToInt _ h => cases h
     | fltToFlt _ h => cases h
     | fltToWide _ h => cases h
+  | convEnumFlt _ hs => cases hs
 
 /-- `u.a = flag ? seed : (0, u.c).s` with `flag` false (Codex round
 19): `u.c`, a `struct ha` read whole at offset 0, has an array member,
