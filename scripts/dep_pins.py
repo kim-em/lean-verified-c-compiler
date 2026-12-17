@@ -45,9 +45,9 @@ partial clone is off (GIT_NO_LAZY_FETCH, and an empty
 GIT_ALLOW_PROTOCOL for a git before 2.45: a missing object is
 reported, not fetched), and
 replacement refs are ignored. It needs Python 3.9 or later. lakefile.toml
-is read with tomllib where it exists (3.11). Otherwise a small reader
-takes only plain `key = "string"` lines inside plain `[[require]]`
-headers, and refuses any other form that could hold a requirement.
+is read with tomllib (Python 3.11). Below 3.11 the lakefile checks are
+skipped, which the output says, and the rest still run; the gate's host
+and CI have 3.12.
 Exit status: 0 when every check passes, 1 when one fails, 2 when the
 manifest or lakefile cannot be read.
 """
@@ -85,8 +85,9 @@ def git(path, *args, input=None, raw=False):
 
 
 def strip_name(n):
-    # Lake writes names that are not plain identifiers in French quotes.
-    return n.strip("«»")
+    # Lake writes name components that are not plain identifiers in
+    # French quotes; its directory is the name without them.
+    return n.replace("«", "").replace("»", "")
 
 
 def norm_url(u):
@@ -109,70 +110,16 @@ class Unreadable(Exception):
     pass
 
 
-def requires_of(text, use_tomllib=True):
-    """The `[[require]]` tables of a lakefile.toml, as dicts of their
-    string values, and its top-level `packagesDir` (or None). With
-    tomllib, the whole file is parsed. Without it, the reader fails
-    closed: a header must be a plain `[[require]]` or a bracketed bare
-    key; a top-level line that sets a key must set a bare key that is not
-    `require`; and inside a requirement every line must be a plain
-    `key = "string"` (a basic string without escapes). Anything else
-    is refused, so that no pin is silently missed."""
-    if tomllib is not None and use_tomllib:
-        data = tomllib.loads(text)
-        reqs = data.get("require", [])
-        if not isinstance(reqs, list) or not all(isinstance(r, dict) for r in reqs):
-            raise ValueError("require is not an array of tables")
-        pd = data.get("packagesDir")
-        if pd is not None and not isinstance(pd, str):
-            raise ValueError("packagesDir is not a string")
-        return reqs, pd
-    reqs, cur, top, pd = [], None, True, None
-    cannot = "a line this reader cannot read (needs Python 3.11 tomllib)"
-    for n, line in enumerate(text.splitlines(), 1):
-        t = line.strip()
-        if not t or t.startswith("#"):
-            continue
-        if '"""' in t or "'''" in t:
-            # A multi-line string could hold lines that look like headers.
-            raise ValueError(f"line {n}: {cannot}: {t}")
-        if t.startswith("["):
-            if re.fullmatch(r"\[\[require\]\](\s*#.*)?", t):
-                cur, top = {}, False
-                reqs.append(cur)
-                continue
-            if re.fullmatch(r"\[\[?[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*\]\]?(\s*#.*)?", t):
-                if t.lstrip("[").split("]")[0].split(".")[0] == "require":
-                    raise ValueError(f"line {n}: {cannot}: {t}")
-                cur, top = None, False
-                continue
-            # Any other line starting with a bracket: a header this reader
-            # cannot classify, or an array continuation; refuse both.
-            raise ValueError(f"line {n}: {cannot}: {t}")
-        # Every other line must be a whole `key = value` statement: a value
-        # whose brackets or braces do not close on its line, or a line with
-        # no `=`, could be the continuation of a multi-line value.
-        bare = re.sub(r'"[^"\\]*"|\'[^\']*\'', '""', t).split("#", 1)[0]
-        if "=" not in t or bare.count("[") != bare.count("]") or bare.count("{") != bare.count("}"):
-            raise ValueError(f"line {n}: {cannot}: {t}")
-        if top:
-            m = re.match(r"([A-Za-z0-9_-]+)\s*=", t)
-            if not m:
-                raise ValueError(f"line {n}: {cannot}: {t}")
-            if m and m.group(1) == "require":
-                raise ValueError(f"line {n}: {cannot}: {t}")
-            if m and m.group(1) == "packagesDir":
-                v = re.fullmatch(r'packagesDir\s*=\s*"([^"\\]*)"\s*(#.*)?', t)
-                if not v:
-                    raise ValueError(f"line {n}: {cannot}: {t}")
-                pd = v.group(1)
-            continue
-        if cur is None:
-            continue
-        m = re.fullmatch(r'([A-Za-z0-9_-]+)\s*=\s*"([^"\\]*)"\s*(#.*)?', t)
-        if not m:
-            raise ValueError(f"line {n}: a requirement line this reader cannot read (needs Python 3.11 tomllib): {t}")
-        cur[m.group(1)] = m.group(2)
+def requires_of(text):
+    """The `[[require]]` tables of a lakefile.toml and its top-level
+    `packagesDir` (or None)."""
+    data = tomllib.loads(text)
+    reqs = data.get("require", [])
+    if not isinstance(reqs, list) or not all(isinstance(r, dict) for r in reqs):
+        raise ValueError("require is not an array of tables")
+    pd = data.get("packagesDir")
+    if pd is not None and not isinstance(pd, str):
+        raise ValueError("packagesDir is not a string")
     return reqs, pd
 
 
@@ -191,11 +138,15 @@ def load(root):
                 raise ValueError(f"a package has no string name: {p!r}")
     except (OSError, ValueError, KeyError) as e:
         raise Unreadable(f"cannot read lake-manifest.json: {e}")
-    try:
-        with open(os.path.join(root, "lakefile.toml"), "rb") as f:
-            requires, lake_pkgs_dir = requires_of(f.read().decode("utf-8"))
-    except (OSError, ValueError) as e:  # TOMLDecodeError and UnicodeDecodeError are ValueErrors
-        raise Unreadable(f"cannot read lakefile.toml: {e}")
+    requires, lake_pkgs_dir = None, None
+    if tomllib is not None:
+        try:
+            with open(os.path.join(root, "lakefile.toml"), "rb") as f:
+                requires, lake_pkgs_dir = requires_of(f.read().decode("utf-8"))
+        except (OSError, ValueError) as e:  # TOMLDecodeError and UnicodeDecodeError are ValueErrors
+            raise Unreadable(f"cannot read lakefile.toml: {e}")
+    elif pkgs_dir is None:
+        raise Unreadable("lake-manifest.json gives no packagesDir, and lakefile.toml's needs Python 3.11 (tomllib)")
     # Lake's order: the manifest's packagesDir when present, else the
     # lakefile's, else .lake/packages. An empty one is refused rather than
     # replaced by another directory.
@@ -255,11 +206,18 @@ def compare_tree(name, d):
     if changed:
         problems.append(f"{name}: the checkout has local changes ({len(changed)} file(s) differ from HEAD, "
                         f"first: {changed[0].decode(errors='replace')!r})")
-    rc, out = git(d, "ls-files", "-z", raw=True)
+    # The index: the tree's paths, modes and objects, all at stage 0.
+    rc, out = git(d, "ls-files", "-s", "-z", raw=True)
+    index = {}
+    for rec in out.split(b"\0"):
+        if rec:
+            meta, path = rec.split(b"\t", 1)
+            mode, oid, stage = meta.decode().split(" ")
+            index[path] = (mode, oid) if stage == "0" else None
     if rc != 0:
         problems.append(f"{name}: git ls-files failed in the checkout")
-    elif set(p for p in out.split(b"\0") if p) != set(entries):
-        problems.append(f"{name}: the checkout's index does not list HEAD's files")
+    elif index != entries:
+        problems.append(f"{name}: the checkout's index differs from HEAD (staged or unmerged changes)")
     return problems
 
 
@@ -319,6 +277,9 @@ def check(root):
     for p in pkgs:
         name, rev = strip_name(p["name"]), p.get("rev")
         by_name[name] = p
+        if not name or "/" in name or "\\" in name or name in (".", ".."):
+            problems.append(f"{p['name']!r}: a package name this check cannot map to a directory")
+            continue
         url = p.get("url")
         if p.get("type") != "git" or not isinstance(url, str) or not url.startswith("https://github.com/"):
             problems.append(f"{name}: lake-manifest.json takes it from {p.get('type')} {url!r}, not a public GitHub repository")
@@ -346,10 +307,12 @@ def check(root):
             # an ignored local file.
             tracked = tree_entries(d) or {}
             present = [c for c in cands if os.path.lexists(os.path.join(d, c))]
-            if not present or any(os.path.normpath(c).encode() not in tracked for c in present):
+            real_d = os.path.realpath(d)
+            if not present or any(os.fsencode(os.path.relpath(os.path.realpath(os.path.join(d, c)), real_d)) not in tracked
+                                  for c in present):
                 problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
         problems += check_checkout(name, d, rev, url)
-    for req in requires:
+    for req in requires or []:
         name = req.get("name")
         if not isinstance(name, str):
             problems.append(f"lakefile.toml has a requirement with no name: {req!r}")
@@ -373,7 +336,7 @@ def check(root):
         elif p.get("inputRev") != rev:
             problems.append(f"{name}: lakefile.toml pins {rev}, lake-manifest.json was resolved from {p.get('inputRev')} (run lake update {name})")
         elif SHA.fullmatch(rev) and str(p.get("rev")).lower() != rev.lower():
-            problems.append(f"{name}: lakefile.toml pins the commit {rev}, lake-manifest.json locks {p['rev']} (run lake update {name})")
+            problems.append(f"{name}: lakefile.toml pins the commit {rev}, lake-manifest.json locks {p.get('rev')} (run lake update {name})")
     return problems
 
 
@@ -396,6 +359,8 @@ def main(argv):
         print(f"FAIL dep-pins: {p}")
     if problems:
         return 1
+    if tomllib is None:
+        print("dep-pins: note: lakefile.toml was not compared with the manifest (needs Python 3.11 tomllib)")
     print("dep-pins: every dependency checkout is at its pinned revision")
     return 0
 
@@ -403,14 +368,14 @@ def main(argv):
 def selftest():
     """Each check, on a scratch root with one git package. The checks run
     without the host's global and system git configuration."""
-    saved = {k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG")}
+    saved = {k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG") or k == "LAKE_PKG_URL_MAP"}
     for k in saved:
         del os.environ[k]
     os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
     try:
         return selftest_cases()
     finally:
-        for k in [k for k in os.environ if k.startswith("GIT_CONFIG")]:
+        for k in [k for k in os.environ if k.startswith("GIT_CONFIG") or k == "LAKE_PKG_URL_MAP"]:
             del os.environ[k]
         os.environ.update(saved)
 
@@ -418,8 +383,12 @@ def selftest():
 def selftest_cases():
     fails = 0
 
-    def expect(desc, root, want):
+    def expect(desc, root, want, toml=False):
+        """TOML: the case needs lakefile.toml to be read (Python 3.11)."""
         nonlocal fails
+        if toml and tomllib is None:
+            print(f"SKIP dep-pins selftest: {desc} (needs Python 3.11 tomllib)")
+            return
         try:
             got = check(root)
         except Unreadable as e:
@@ -470,19 +439,19 @@ def selftest_cases():
         write(old)
         expect("a checkout at another revision than the manifest's fails", root, f"is at {new}, lake-manifest.json pins {old}")
         write(new, lake_rev=old, input_rev=new)
-        expect("a lakefile pin the manifest was not resolved from fails", root, f"lakefile.toml pins {old}")
+        expect("a lakefile pin the manifest was not resolved from fails", root, f"lakefile.toml pins {old}", toml=True)
         write(old, lake_rev=new, input_rev=new)
-        expect("a commit pin the manifest locks to another commit fails", root, f"pins the commit {new}, lake-manifest.json locks {old}")
+        expect("a commit pin the manifest locks to another commit fails", root, f"pins the commit {new}, lake-manifest.json locks {old}", toml=True)
         write(new, lake_rev="v1", input_rev="v1")
         expect("a tag pin resolved to a commit passes", root, None)
         write(new, url="/var/tmp/dep", lake_url="/var/tmp/dep")
         expect("a dependency from a local path fails", root, "not a public GitHub repository")
         write(new, lake_url="https://github.com/t/other")
-        expect("a lakefile URL the manifest was not resolved from fails", root, "lakefile.toml takes it from https://github.com/t/other")
+        expect("a lakefile URL the manifest was not resolved from fails", root, "lakefile.toml takes it from https://github.com/t/other", toml=True)
         write(new, lake_url=gh + ".git")
         expect("a lakefile URL differing only by .git passes", root, None)
         write(new, lake_rev=new.upper(), input_rev=new.upper(), extra={"rev": old})
-        expect("an upper-case commit pin locked to another commit fails", root, f"lake-manifest.json locks {old}")
+        expect("an upper-case commit pin locked to another commit fails", root, f"lake-manifest.json locks {old}", toml=True)
         write(new, lake_rev=new.upper(), input_rev=new.upper())
         expect("an upper-case commit pin locked to that commit passes", root, None)
         write(new, extra={"subDir": "sub"})
@@ -492,16 +461,16 @@ def selftest_cases():
         write(new, extra={"configFile": "/etc/lakefile.toml"})
         expect("an absolute configFile fails", root, "is not inside the checkout")
         write(new, lake_extra='path = "../dep"\n')
-        expect("a requirement with a local path as well as git fails", root, "requires it from a local path")
+        expect("a requirement with a local path as well as git fails", root, "requires it from a local path", toml=True)
         write(new, extra={"type": "path", "dir": "../dep", "rev": None})
         expect("a path entry in the manifest is a policy failure", root, "not a public GitHub repository")
         os.makedirs(os.path.join(root, "deps"))
         os.rename(os.path.join(root, ".lake", "packages", "Dep"), os.path.join(root, "deps", "Dep"))
         write(new, pkgs_dir=None, lake_head='packagesDir = "deps"\n')
-        expect("the lakefile's packagesDir is used when the manifest has none", root, None)
+        expect("the lakefile's packagesDir is used when the manifest has none", root, None, toml=True)
         with open(os.path.join(root, "deps", "Dep", "A.lean"), "w") as f:
             f.write("def a := 9\n")
-        expect("a change in the lakefile's packagesDir checkout fails", root, "has local changes")
+        expect("a change in the lakefile's packagesDir checkout fails", root, "has local changes", toml=True)
         os.rename(os.path.join(root, "deps", "Dep"), os.path.join(root, ".lake", "packages", "Dep"))
         g("checkout", "-q", "--", "A.lean")
         write(new)
@@ -561,7 +530,7 @@ def selftest_cases():
         subprocess.run(["rm", "-rf", os.path.join(pkg, "Sub")], check=True)
         expect("the pinned checkout passes after the .gitignore case", root, None)
         write(new, lake_extra='subDir = "sub"\n')
-        expect("a requirement with a subDir fails", root, "requirement sets subDir")
+        expect("a requirement with a subDir fails", root, "requirement sets subDir", toml=True)
         os.symlink("/etc/hostname", os.path.join(pkg, "cfg.toml"))
         write(new, extra={"configFile": "cfg"})
         expect("an extensionless configFile whose .toml leaves the checkout fails", root, "configFile 'cfg' is not inside the checkout")
@@ -581,6 +550,40 @@ def selftest_cases():
         expect("the checkout passes once the rewrite is gone", root, None)
         write(new, extra={"rev": None})
         expect("a git package with no rev fails", root, "Dep: lake-manifest.json locks no rev")
+        with open(os.path.join(root, "lake-manifest.json")) as fh:
+            m = json.load(fh)
+        del m["packages"][0]["rev"]
+        with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
+            json.dump(m, fh)
+        expect("a git package with no rev key, under a commit pin, is reported", root, "Dep: lake-manifest.json locks no rev")
+        # A staged edit with the working file restored to HEAD's content.
+        with open(os.path.join(pkg, "A.lean"), "w") as fh:
+            fh.write("def a := 5\n")
+        g("add", "A.lean")
+        with open(os.path.join(pkg, "A.lean"), "w") as fh:
+            fh.write("def a := 2\n")
+        write(new)
+        expect("a staged change with the file restored fails", root, "index differs from HEAD")
+        g("reset", "-q", "--", "A.lean")
+        expect("the pinned checkout passes once the index is reset", root, None)
+        # A quoted name component: Lake's directory is the name without the quotes.
+        qd = os.path.join(root, ".lake", "packages", "A-B.Dep")
+        os.rename(pkg, qd)
+        write(new, name="A-B».Dep")
+        with open(os.path.join(root, "lake-manifest.json")) as fh:
+            m = json.load(fh)
+        m["packages"][0]["name"] = "«A-B».Dep"
+        with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
+            json.dump(m, fh)
+        with open(os.path.join(root, "lakefile.toml"), "w") as fh:
+            fh.write(f'name = "t"\n\n[[require]]\nname = "A-B.Dep"\ngit = "{gh}"\nrev = "{new}"\n')
+        expect("a quoted name component maps to Lake's directory", root, None)
+        with open(os.path.join(qd, "A.lean"), "w") as fh:
+            fh.write("def a := 6\n")
+        expect("an edit in the quoted-name checkout fails", root, "A-B.Dep: the checkout has local changes")
+        os.rename(qd, pkg)
+        g("checkout", "-q", "-f", "--", "A.lean")
+        write(new)
         # A partial clone missing its trees: git status would fetch them
         # from the promisor remote; the check must fail instead.
         g("config", "uploadpack.allowFilter", "true")
@@ -678,33 +681,7 @@ def selftest_cases():
         os.remove(os.path.join(root, ".lake", "package-overrides.json"))
         with open(os.path.join(root, "lakefile.toml"), "wb") as f:
             f.write(b'name = "t\xff"\n')
-        expect("a lakefile.toml that is not UTF-8 is reported", root, "unreadable: cannot read lakefile.toml")
-        # The reader for Python < 3.11: the same pins as tomllib on this
-        # repository's lakefile.toml, and a refusal of a form it cannot read.
-        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lakefile.toml")
-        with open(here, encoding="utf-8") as f:
-            text = f.read()
-        pins = lambda rs: [(r.get("name"), r.get("rev")) for r in rs]
-        small = pins(requires_of(text, use_tomllib=False)[0])
-        ok = bool(small) and all(n and r for n, r in small) and (tomllib is None or small == pins(requires_of(text)[0]))
-        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the small lakefile reader finds the repository's pins" + ("" if ok else f" (got {small})"))
-        fails += not ok
-        for desc, text in [("a literal-string rev", '[[require]]\nname = "Dep"\nrev = \'abc\'\n'),
-                           ("a quoted rev key", '[[require]]\nname = "Dep"\n\'rev\' = "abc"\n'),
-                           ("a quoted require header", '[[ "require" ]]\nname = "Dep"\nrev = "abc"\n'),
-                           ("an inline require array", 'require = [{name = "Dep", rev = "abc"}]\n'),
-                           ("an escaped require header", '[[ "\\u0072equire" ]]\nname = "Dep"\nrev = "abc"\n'),
-                           ("a quoted packagesDir", "packagesDir = 'deps'\n"),
-                           ("a comment closing a bracket", 'x = [ # ]\n  [[true]]\n]\nrequire = [{name = "Dep", path = "x"}]\n'),
-                           ("a nested-array continuation", 'x = [\n  [1],\n]\nrequire = [{name = "Dep", path = "x"}]\n'),
-                           ("a multi-line string", 'description = """\n[example]\n"""\nrequire = [{name = "Dep", path = "x"}]\n')]:
-            try:
-                requires_of(text, use_tomllib=False)
-                ok = False
-            except ValueError:
-                ok = True
-            print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the small lakefile reader refuses {desc}")
-            fails += not ok
+        expect("a lakefile.toml that is not UTF-8 is reported", root, "unreadable: cannot read lakefile.toml", toml=True)
         write(new, name="Other")
         expect("a manifest package with no checkout fails", root, "Other: .lake/packages/Other is absent")
         os.makedirs(os.path.join(root, ".lake", "packages", "Other"))

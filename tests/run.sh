@@ -96,13 +96,14 @@ has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 [ -x "$cc" ] || { echo "lean-cc not built; run lake build"; exit 1; }
 # A stale lean-cc (left over from an earlier build, when the current
 # sources do not build) would test another compiler: refuse it.
-if command -v lake > /dev/null && ! (cd "$root" && lake --no-build build lean-cc > /dev/null 2>&1); then
-  echo "lean-cc is not up to date with the sources (lake --no-build build lean-cc fails); run lake build"; exit 1; fi
 # The dependency checkouts are the pinned ones (scripts/dep_pins.py):
 # a lean-cc built against another revision of a dependency would be
-# tested in place of the pinned one.
+# tested in place of the pinned one. Checked before any Lake command,
+# which would move (and git clean) a checkout to its pin first.
 if ! pins=$(cd "$root" && python3 -I scripts/dep_pins.py 2>&1); then
   echo "$pins"; echo "the dependency checkouts are not the pinned ones (scripts/dep_pins.py); run lake build"; exit 1; fi
+if command -v lake > /dev/null && ! (cd "$root" && lake --no-build build lean-cc > /dev/null 2>&1); then
+  echo "lean-cc is not up to date with the sources (lake --no-build build lean-cc fails); run lake build"; exit 1; fi
 
 # --- The foreign components of the freestanding links: putchar by a
 #     system call, and the startup code of tests/link-image (for links by
