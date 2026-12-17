@@ -28,8 +28,9 @@ used.
   bias 0; *Position-independent executables* below); no shared objects
   (milestone 6's PIC slice), no indirect-function (`STT_GNU_IFUNC`)
   symbols; thread-local storage only another object's, at most one
-  `PT_TLS` whose initialization image is disjoint from every section
-  that is not thread-local, its `.tbss` and thread-local symbols left out (*Foreign thread-local
+  `PT_TLS` whose initialization image meets, by address, no allocated
+  section that is not thread-local and, by file offset, no other
+  section's contents, its `.tbss` and thread-local symbols left out (*Foreign thread-local
   storage* below; TLS in our units is milestone 9);
 * the loadable segments (`PT_LOAD`) ascend by `p_vaddr` in the header
   table, as the loader's zero-filling assumes, and do not overlap, even
@@ -879,11 +880,14 @@ def loaderMeta : List (Nat × Nat) := f.loaderMetaWith fun g => g.vaddr + g.mems
 
 /-! ### Foreign thread-local storage
 
-Our units have no thread-local objects: lean-cc refuses a thread-local
-definition, and every reference that needs a thread-local symbol (one
-that survives elaboration: `sizeof own` needs none), at intake
-(`slice.global`; an unused `extern _Thread_local` declaration, which
-needs no object, passes; TLS in our units is milestone 9). Another
+Our units have no thread-local objects: lean-cc refuses, at intake
+(`slice.global`), every thread-local definition it retains and every
+reference that needs a thread-local symbol, after elaboration and
+pruning (`sizeof own` needs none; an unreferenced `static
+_Thread_local` definition in a system header, like a header helper
+that alone refers to one, is pruned; an unused `extern _Thread_local`
+declaration, which needs no object, passes; TLS in our units is
+milestone 9). Another
 object of the link may have them, and a Lake executable always does
 (the Lean runtime's), so the file has a `PT_TLS` segment and its
 thread-local sections (gABI, *Thread-Local Storage*; docs/TRUST.md,
@@ -896,9 +900,15 @@ initialization image `[p_vaddr, p_vaddr + p_filesz)` into it, reading
 the image's memory there and writing nothing in the image (trusted).
 A later thread's block would be the thread library's (possibly in
 storage a foreign component supplies, such as a thread stack it
-allocates), but creating a thread is outside the current guarantee,
-which is single-threaded (a foreign `pthread_create` is the bad
-operation `EnvOp.threadStart`). So `PT_TLS` maps nothing: the initialization image is bytes
+allocates), but the current guarantee is single-threaded: a thread
+start that can affect the units (a successful `pthread_create`, or a
+foreign component's own thread) is to be announced in the first
+response it can affect, possibly a call into the units before
+`pthread_create` returns, as the bad operation `EnvOp.threadStart`,
+which the target's `Open.Ops` has no rule for; a failed
+`pthread_create` starts no thread, and a foreign thread that affects
+no response need not be announced (docs/C-SEMANTICS.md,
+*Restrictions*, 16). So `PT_TLS` maps nothing: the initialization image is bytes
 of a loadable segment, and `.tdata` is a foreign section like any other,
 its contents opaque (`ImageCheck.foreignPieces`), while `.tbss` is no
 memory of the image and is left out: its link addresses, which `ld`
@@ -922,16 +932,19 @@ each refusal names its program or section header, or its symbol):
   p_filesz)`, so the sections and metadata the reader reads by address
   never reach them elsewhere (the kernel may still map a file page they
   share with a neighbouring segment twice, as padding no check reads); not at address 0 (glibc takes a null image for
-  none, so a PIE's would be copied from 0); and sharing no byte the
-  reader or the loader reads: by address, none of the loader's metadata
+  none, so a PIE's would be copied from 0); and sharing no byte used
+  for checking or as loader metadata, other than its own (the reader
+  reads `.tdata` as a foreign section, `rawSection`, and the loader
+  copies the image into the main thread's block): by address, none of
+  the loader's metadata
   (`loaderMetaWith`: the ranges it reads while it applies the
   relocations, which it lists, among them the program-header table at
   `AT_PHDR` and the interpreter's name, `p_filesz` bytes at
   `PT_INTERP`'s address; ranges read later, such as `DT_INIT_ARRAY`'s,
   are not listed: in GNU ld's layout they are ordinary sections, which
   the image must not meet, and what the startup reads there is the
-  environment's, docs/TRUST.md, *The dynamic loader*), no section that
-  is not thread-local, and no program header's bytes but those of a
+  environment's, docs/TRUST.md, *The dynamic loader*), no nonempty
+  allocated section that is not thread-local, and no program header's bytes but those of a
   `PT_NULL`, a loadable one, `PT_GNU_STACK` or `PT_GNU_RELRO` (a note,
   `PT_GNU_PROPERTY`, `PT_DYNAMIC`, ...); by file offset, not the file
   header, the program-header or section-header table, another section's

@@ -1754,11 +1754,13 @@ at its link addresses, together with the reader's PIE rules
 
 ### Foreign thread-local storage (issue #290, item 2)
 
-Our units have no thread-local storage: lean-cc refuses a thread-local
-definition, and every reference that needs a thread-local symbol (one
-that survives elaboration: `sizeof own` needs none), at intake
-(`slice.global`; an unused `extern _Thread_local` declaration, which
-needs no object, passes; milestone 9). Another object of the link may
+Our units have no thread-local storage: lean-cc refuses, at intake
+(`slice.global`), every thread-local definition it retains and every
+reference that needs a thread-local symbol, after elaboration and
+pruning (`sizeof own` needs none; an unreferenced `static
+_Thread_local` definition in a system header, like a header helper
+that alone refers to one, is pruned; an unused `extern _Thread_local`
+declaration, which needs no object, passes; milestone 9). Another object of the link may
 have it, and a Lake executable always does (the Lean runtime's), so the
 image has a `PT_TLS` segment and thread-local sections: `.tdata` within
 its initialization image and `.tbss` within its zero-filled range,
@@ -1780,15 +1782,17 @@ whether it passes:
   loadable segment's declared file range (the kernel may still map a
   file page shared with a neighbouring segment twice, as padding no
   check reads), not at address 0 (glibc takes a null image for
-  none), and sharing no byte the reader or the loader reads: by address,
+  none), and sharing no byte used for checking or as loader metadata,
+  other than its own (the reader reads `.tdata` as a foreign section,
+  and the loader copies the image into the main thread's block): by address,
   none of the loader's metadata (`Elf.File.loaderMetaWith`: the ranges
   the loader reads while it applies the relocations, which it lists,
   with `PT_INTERP`'s `p_filesz` bytes, the interpreter's name; the
   program-header table included; ranges read later, such as
   `DT_INIT_ARRAY`'s, are not listed: in GNU ld's layout they are
   ordinary sections, and what the startup reads there is the
-  environment's, *The dynamic loader* above), no section that is not
-  thread-local, and no program header's bytes but those of a `PT_NULL`,
+  environment's, *The dynamic loader* above), no nonempty allocated
+  section that is not thread-local, and no program header's bytes but those of a `PT_NULL`,
   a loadable one, `PT_GNU_STACK` or `PT_GNU_RELRO`; by file offset, not
   the file header, the program- or section-header table, another
   section's contents or such a program header's;
@@ -1836,10 +1840,16 @@ its contents. Trusted, beyond the cases above:
   bytes there and writes none of them. A later thread's block, and its
   thread control block, would be the thread library's (possibly in
   storage a foreign component supplies, such as a thread stack it
-  allocates), but creating a thread is outside the current guarantee,
-  which is single-threaded: a foreign `pthread_create` is the bad
-  operation `EnvOp.threadStart` (`EnvBadOps`), which the target's
-  `Open.Ops` has no rule for. `%fs` and the TLS blocks are the
+  allocates), but the current guarantee is single-threaded: a thread
+  start that can affect the units (a successful `pthread_create`, or a
+  foreign component's own thread) is to be announced in the first
+  response it can affect, possibly a call into the units before
+  `pthread_create` returns, as the bad operation `EnvOp.threadStart`
+  (`EnvBadOps`), which the target's `Open.Ops` has no rule for; a
+  failed `pthread_create` starts no thread, and a foreign thread that
+  affects no response, such as a private worker using only its own
+  thread-local storage, need not be announced (docs/C-SEMANTICS.md,
+  *Restrictions*, 16). `%fs` and the TLS blocks are the
   environment's: our units have no thread-local symbol reference and
   no compiler-generated TLS access; an access of ours through a pointer
   foreign code supplies (`&x` of its own `_Thread_local int x`, which

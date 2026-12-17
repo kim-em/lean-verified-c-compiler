@@ -2127,6 +2127,8 @@ theorem tls_sym_value : True := by
     [some ["main"], some ["main"]])
   run_tac (expectEq (tlsErr (tlsBoundF "__stop_my_tls" 0x401204))
     (some (.badSymbol 3 "symbol __stop_my_tls is defined in a thread-local section but is not STT_TLS")))
+  run_tac (expectEq (tlsErr (tlsBoundF "__start_my_tls" 0x401204))
+    (some (.badSymbol 3 "symbol __start_my_tls is defined in a thread-local section but is not STT_TLS")))
   -- A thread-local dynamic definition's value is an offset: not taken as
   -- an address in the image (`dynamicErrors` refuses it as thread-local).
   run_tac expectEq (tlsOnlyErr { tlsF with dynsyms := [{ index := 1, name := "z", bind := 1, type := 6, shndx := 7, value := 0x401200, size := 4 }] }) none

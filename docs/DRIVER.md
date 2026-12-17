@@ -487,18 +487,20 @@ otherwise `lean-cc` fails listing every problem:
   congruent modulo, its `p_filesz` at most its `p_memsz`, which is at
   most `2 ^ 32`; its initialization image, if not empty, bytes that one
   readable, not executable, loadable segment maps (in no other
-  loadable segment's declared file range), sharing no byte (by address or by file offset) with a
-  section that is not thread-local, the loader's relocation-time
-  metadata (the ranges `loaderMetaWith` lists), the bytes of a program
-  header other than a `PT_NULL`, `PT_LOAD`, `PT_GNU_STACK` or
-  `PT_GNU_RELRO`, or the file's headers; every thread-local section data inside `PT_TLS`, none
+  loadable segment's declared file range), sharing no address with an
+  allocated section that is not thread-local or the loader's
+  relocation-time metadata (the ranges `loaderMetaWith` lists), and no
+  address or file byte with a program header other than a `PT_NULL`,
+  `PT_LOAD`, `PT_GNU_STACK` or `PT_GNU_RELRO`, and no file byte with
+  another section's contents or the file's headers; every thread-local section data inside `PT_TLS`, none
   without one; and no symbol of the view, and no piece of our units, in
   a thread-local section or its image. Each refusal names its program or
   section header, or its symbol. Thread-local dynamic symbols and TLS
   dynamic relocations (a TLS block a shared library defines or binds
-  to) stay refused, and so do a thread-local definition and every
-  reference that needs a thread-local symbol in a unit lean-cc compiles (`slice.global`; an
-  unused `extern _Thread_local` declaration passes; milestone 9). A known limit: the driver's
+  to) stay refused, and so do, in a unit lean-cc compiles, every
+  thread-local definition and every reference that needs a thread-local
+  symbol left after elaboration and pruning (`slice.global`; an unused
+  `extern _Thread_local` declaration passes; milestone 9). A known limit: the driver's
   freestanding startup (`-nostdlib`, `Driver.startupAsm`) leaves TLS
   unset, so a foreign object's access to its thread-local storage
   before anything sets it up can fault, and the image check, which does

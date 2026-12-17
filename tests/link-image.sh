@@ -619,8 +619,9 @@ else fail "addr-data's PIE with -z ibtplt must pass and run: $(head -5 "$out/err
 # the next section too. As a PIE, as a non-PIE and through the driver,
 # the image passes and runs; each malformed PT_TLS, and each of our
 # pieces or symbols made thread-local, is refused for its reason.
-# lean-cc's own units still refuse a thread-local definition (and every
-# reference that needs a thread-local symbol).
+# lean-cc's own units still refuse a retained thread-local definition
+# (and every reference that needs a thread-local symbol after
+# elaboration and pruning).
 gcc -c -O2 -fpie "$src/tls.c" -o "$out/tls.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls.o" -o "$out/tlspie" \
   && gcc -no-pie -Wl,-z,now,--emit-relocs "$out/ad-a.o" "$out/ad-b.o" "$out/tls.o" -o "$out/tlsnopie" \
@@ -704,11 +705,24 @@ tph=$(phidx TLS); sph=$(phidx GNU_STACK); csh=$(shidx .comment); dsh=$(shidx .td
 tcv=$(LC_ALL=C readelf -sW "$out/tlspie" | awk '$8 == "tls_count" && $4 == "TLS" { print $2; exit }')
 tlv=$(awk '$1 == "TLS" { print $3 }' "$out/tls.l")
 read -r tda tdz < <(awk '$1 == ".tdata" { print $3, $5 }' "$out/tls.s")
+# tls_ptr, the word the loader relocates: an eight-byte STT_TLS whose
+# template word (PT_TLS's p_vaddr plus its value) has an
+# R_X86_64_RELATIVE among the dynamic relocations.
+read -r tpv tpz < <(LC_ALL=C readelf -sW "$out/tlspie" | awk '$8 == "tls_ptr" && $4 == "TLS" { print $2, $3; exit }')
+LC_ALL=C readelf -rDW "$out/tlspie" > "$out/tls.r" 2>&1; trs=$?
+ishex() { [[ $1 =~ ^(0x)?[0-9a-fA-F]+$ ]]; }
+if ! { ishex "$tcv" && ishex "$tlv" && ishex "$tda" && ishex "$tdz"; }; then
+  fail "the foreign-TLS PIE's tls_count, PT_TLS or .tdata field is missing (tcv=$tcv tlv=$tlv tda=$tda tdz=$tdz)"
+else
+if ! ishex "$tpv" || [ "$tpz" != 8 ] || [ "$trs" -ne 0 ]; then
+  fail "the foreign-TLS PIE's tls_ptr is not an eight-byte STT_TLS ($tpv, $tpz)"
+elif awk -v a=$(( 16#${tlv#0x} + 16#$tpv )) '$3 == "R_X86_64_RELATIVE" && strtonum("0x" $1) == a { f = 1 } END { exit !f }' "$out/tls.r"; then
+  pass "the loader relocates tls_ptr's template word (R_X86_64_RELATIVE at p_vaddr + st_value)"
+else fail "no R_X86_64_RELATIVE at tls_ptr's template word ($tlv + $tpv)"; fi
 tco=$(( 16#${tlv#0x} + 16#$tcv - 16#$tda ))
 # The scan of the dynamic relocations' fields (readelf -D: the tables the
 # dynamic section names, not the retained ones) must itself succeed
 # (status 0: none meets the byte's word; 1: one does; else it failed).
-LC_ALL=C readelf -rDW "$out/tlspie" > "$out/tls.r" 2>&1; trs=$?
 python3 -I -c '
 import re, sys
 a = int(sys.argv[1])
@@ -727,6 +741,7 @@ if [ -z "$tcv" ] || (( tco < 0 || tco + 4 > 16#$tdz )) || [ "$trs" -ne 0 ] || [ 
 elif corrupt_from tlspie tls-byte secbyte .tdata $tco && checka "$out/tls-byte" 2>"$out/err"; then
   pass "a PIE whose TLS initializer byte changed passes as before"
 else fail "a changed TLS initializer byte must not change the check's answer: $(head -5 "$out/err")"; fi
+fi
 corrupt_from tlspie tls-dup tlsdup \
   && reject "a second PT_TLS" "program header $sph: a second PT_TLS (the first is program header $tph)" checka "$out/tls-dup"
 # The corruptions follow the linked p_align (tal, a power of two of at

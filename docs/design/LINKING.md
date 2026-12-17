@@ -252,8 +252,9 @@ review).
   post-link check and by `lean-cc --check-image`;
   docs/design/CODE-MODELS.md); no `STT_GNU_IFUNC`; thread-local storage
   only another object's (at most one `PT_TLS`; its initialization image,
-  holding the `.tdata` sections if any, foreign and disjoint from every
-  section that is not thread-local; `.tbss`, if any, the thread-local
+  holding the `.tdata` sections if any, foreign, meeting by address no
+  allocated section that is not thread-local and by file offset no other
+  section's contents; `.tbss`, if any, the thread-local
   symbols, whose values are TLS-block offsets, and GNU ld's
   `__start_S`/`__stop_S` bounds of a thread-local section
   (`File.tlsBound`) left out: *Foreign thread-local storage* in
