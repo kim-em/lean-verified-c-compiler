@@ -17,6 +17,8 @@ int eq_s(int x) { return 1 == x; }
 int ne_u(unsigned x) { return 0u != x; }
 int lt_sl(long x) { return 1L < x; }
 int gt_ul(unsigned long x) { return 1UL > x; }
+int lt_big(unsigned long x) { return 0x100000000UL < x; }
+int ge_big(long x) { return 0x100000001L >= x; }
 
 int main(void) {
   int bad = 0;
@@ -34,5 +36,8 @@ int main(void) {
   if (5 + m1 != 4 || 3 * m1 != -3 || (0xF0 & (int)um) != 0xF0) bad = bad | 64;
   if ((0x0Fu | (um - 0xFFu)) != UINT_MAX - 0xF0u || (1u ^ um) != UINT_MAX - 1u || 2L * (lm / 4) != lm / 2)
     bad = bad | 128;
+  if (lt_big(0x100000000UL) || !lt_big(0x100000001UL) || lt_big(1UL) || !lt_big(ULONG_MAX)
+      || !ge_big(0x100000001L) || ge_big(0x100000002L) || !ge_big(1L) || !ge_big(LONG_MIN) || ge_big(LONG_MAX))
+    bad = bad | 32;
   return bad;
 }

@@ -1680,7 +1680,8 @@ settled details:
   in order (`Pat.Binds`), which every match does.
 * `Select.correct_with` is `Select.correct` for any list of sound
   optional rules (every `Rule` carries its proofs), and `correct` is its
-  instance at `[]`. The simulation's relations take `opt`.
+  instance at the pipeline's rules: `[]` until PR 6c, `Rules.opt` since
+  (below). The simulation's relations take `opt`.
 * The slot and symbol facts of the selected code (`Proof/Select/Refs.lean`)
   come from each rule's `RefsOk` through one predicate, `CodeIn`, rather
   than tile by tile; a straight-line instruction's symbols are
