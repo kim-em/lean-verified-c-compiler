@@ -13,7 +13,7 @@ it can fail. Times are on the development machine, after `lake build`.
 | Check | Script | Runs | Time |
 |---|---|---|---|
 | Axioms | `scripts/check-axioms.sh` | CI, nightly | about 20 s |
-| Independent kernels | `scripts/kernel-check.sh` | nightly (`kernel` job) | about 2 min, 2.5 min with `--paranoid` |
+| Independent kernels | `scripts/kernel-check.sh` | nightly (`kernel` job) | about 3 min, 4 min with `--paranoid` |
 | Statement dependencies | `scripts/statement-deps.sh` | CI, nightly | about 30 s |
 | Native primitives | `docs/TRUST.md`, section 1 | review | not yet needed |
 
@@ -21,12 +21,15 @@ it can fail. Times are on the development machine, after `lake build`.
 
 `scripts/CheckAxioms.lean` imports the theorems' modules and runs Lean's
 `collectAxioms` on each: only `propext`, `Classical.choice` and
-`Quot.sound` are allowed, so `sorryAx` and `Lean.ofReduceBool`
-(`native_decide`) are refused. The self-test uses a probe module with a
+`Quot.sound` are allowed, so `sorryAx` and the axiom `native_decide`
+asserts (generated per use, such as
+`probeNative._native.native_decide.ax_1_1`) are refused. From
+`v4.38.0-rc1`, `native_decide` is accepted only with the option
+`trustEvalAsAxioms`, which the probe sets. The self-test uses a probe module with a
 standard-axiom theorem, a theorem using a declared axiom, a `native_decide`
 theorem and a missing name. `scripts/audit.sh` checks the same over every
-tracked module, and nanoda (below) refuses any other axiom in the exported
-closure, independently of Lean's `collectAxioms`.
+tracked module, and `scripts/kernel-check.sh` (below) refuses any other
+axiom in the exported closure, independently of Lean's `collectAxioms`.
 
 ## Independent kernels
 
@@ -34,32 +37,71 @@ closure, independently of Lean's `collectAxioms`.
 
 1. exports the declaration closure of the main theorems with the
    toolchain's `leanexport` (`leanexport MODULES -- NAMES`, NDJSON format
-   3.1.0). The closure is every declaration the theorems mention,
+   3.2.0). The closure is every declaration the theorems mention,
    transitively: definitions, inductive types with their constructors and
    recursors, axioms, the theorems used in the proofs and the statements
-   themselves (about 14,500 declarations, 134 MB, 8 s);
-2. checks the export with
-   - **nanoda** (`nanoda_bin`, a kernel written in Rust, with the Nat and
-     String extensions), configured to permit only the three standard
-     axioms with a hard error on any other, and to pretty-print each main
-     theorem back from the export; the script requires each to be printed
-     and the "no errors" line (about 8 s);
-   - **lean4lean** (`lean4lean --import`, a kernel written in Lean,
-     independent of the C++ kernel) (about 60 s);
+   themselves (about 43,400 declarations, 816 MB, 26 s);
+2. reads the export itself (a Python scan of its NDJSON records): every
+   axiom declared in it must be `propext`, `Classical.choice` or
+   `Quot.sound`, and each main theorem must be a theorem of it, so the
+   statements the kernels check are the ones listed (about 20 s);
+3. checks the export with
+   - **con-leche** (`con-leche FILE.ndjson`, a checker written in Lean,
+     independent of the C++ kernel, with a proof of consistency), in its
+     default `--verified` mode; the script requires exit 0 and its
+     "accepted N declarations" line. It declines (exit 2) a non-standard
+     axiom such as the probe's, but not every one (it accepts an unused
+     `sorryAx` declaration): the strict three-axiom allowlist is the
+     scan's (about 12 s);
+   - **con-ron** (`con-ron FILE.ndjson`, con-leche's checker ported to
+     Rust), with the same requirements. The two are separate
+     implementations of one design, so they guard against implementation
+     bugs, less against a design flaw common to both (about 12 s);
    - **Lean's own kernel**, replaying the export into a fresh environment
-     (`leanchecker --from-export`) (about 27 s), and with `--paranoid` also
-     `leanchecker-paranoid` (about 40 s);
-3. self-tests on a probe module: each kernel accepts a good theorem
+     (`leanchecker --from-export`) (about 60 s), and with `--paranoid` also
+     `leanchecker-paranoid` (about 75 s);
+4. self-tests on a probe module: each kernel accepts a good theorem
    (`12345678901 + 1 = 12345678902 := rfl`) and rejects the same export
    with the statement's literal changed to `12345678903` (with `--paranoid`
    the paranoid checker too, so the nightly run shows that it rejects a
-   bad export; PR 10's third review); nanoda rejects a
-   theorem proved by a declared axiom, and the script notices a theorem
-   missing from the export.
+   bad export; PR 10's third review); the scan, con-leche and con-ron
+   reject a theorem proved by a declared axiom, and the scan notices a
+   theorem missing from the export, an unused `sorryAx` declaration
+   exported beside a good theorem (refused by the scan alone: con-leche and
+   con-ron accept it, and the self-test pins that), a name that is a
+   definition of it
+   rather than a theorem, and a two-component name that prints like the
+   one-component theorem `«probeDot.x»` of the export (names are compared
+   by components). Every requested name must be a Lean name, checked
+   before `leanexport` runs: each component is wholly `«quoted»`, all
+   digits, or an identifier by the toolchain's own predicates (`isIdFirst`,
+   `isIdRest` in `Init/Meta/Defs.lean`, copied into the scan), so the probe's
+   `℘probeU₁` is accepted. So `probe«Good»` does not pass
+   for `probeGood`, and `--probe`, which `leanexport` would read as an
+   option, is refused. `leanexport` panics on a name it cannot parse but
+   exits 0, so the script also fails an export whose `leanexport` printed
+   a panic (a line starting `PANIC at` or `INTERNAL PANIC`, not just any
+   mention of the word). The self-test runs that probe with `LEAN_ABORT_ON_PANIC` unset.
+   All of these are self-tested. Each refusal of the scan, con-leche, con-ron and Lean's
+   kernels must have its expected exit code (the checker's own, not the
+   script's wrapper) and diagnostic (con-leche and
+   con-ron: 1 and a type mismatch for the tampered proof, 2 and
+   "non-standard axiom" for the axiom; Lean's kernels: 1 and a type
+   mismatch), so a crash does not pass for a refusal.
+
+Through `v4.37.0` the script ran nanoda (`nanoda_bin`, in Rust, permitting
+only the standard three axioms and printing each main theorem back from
+the export) and lean4lean (`lean4lean --import`, in Lean). `v4.38.0-rc1`
+no longer bundles them (lean4#16903, temporarily, until they catch up with
+the kernel renovation); PLAN.md, *Proofs*, records the exception. Their
+checks map to the new ones: the axiom refusal to the scan (and con-leche's
+and con-ron's own refusal), the read-back of the statements to the scan's
+check that each main theorem is in the export, and the two independent
+kernels to con-leche and con-ron.
 
 All the tools ship with the pinned toolchain; their upstream commits are
-in `docs/TOOLCHAIN.md`, *Proof checkers*. The script checks the nanoda
-version and the export format, and stops if they change. Nothing is
+in `docs/TOOLCHAIN.md`, *Proof checkers*. The script stops if any of them
+is missing from the toolchain or the export format changes. Nothing is
 fetched, so there is no `tests/MANIFEST` record. The check runs nightly
 because of its cost; it can run in `ci.yml` too if that becomes
 worthwhile.
@@ -70,9 +112,10 @@ export misrepresents the environment (`leanexport` is trusted;
 `docs/TRUST.md`, section 1).
 
 `lake check --paranoid` runs the same tools, but builds and exports the
-whole project inside a `bwrap` sandbox meant for untrusted code. The code
-here is the repository's own, the export of the default targets is far
-larger than the theorems' closure, and `bwrap` is not on every runner, so
+whole project inside a sandbox meant for untrusted code (`bwrap` on Linux,
+Seatbelt through `sandbox-exec` on macOS). The code here is the
+repository's own, the export of the default targets is far larger than
+the theorems' closure, and `bwrap` is not on every Linux runner, so
 the script invokes the tools directly, with the configuration Lake uses.
 
 ## Statement dependencies

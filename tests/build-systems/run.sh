@@ -257,7 +257,7 @@ else
   same_header cmake "$d/lean/config.h" "$d/gcc/config.h"
   new_invocations "$d" inv-build; inv_build=$LEANCC_INVOCATIONS
   if (cd "$d" && timeout 1800 cmake --build lean -j $jobs > lean-build.log 2>&1); then
-    if (cd "$d/lean" && timeout 600 ctest > ctest.log 2>&1) && grep -q "100% tests passed, 0 tests failed out of 1" "$d/lean/ctest.log"; then
+    if (cd "$d/lean" && timeout 600 ctest > ctest.log 2>&1) && grep -qE "100% tests passed(, 0 tests failed)? out of 1$" "$d/lean/ctest.log"; then
       pass "cmake: lean-cc builds the project and ctest passes (1 test)"
     else fail "cmake: ctest with lean-cc: $(tail -3 "$d/lean/ctest.log")"; fi
   else fail "cmake: the build with lean-cc fails: $(grep -E 'lean-cc|Error' "$d/lean-build.log" | head -3)"; fi

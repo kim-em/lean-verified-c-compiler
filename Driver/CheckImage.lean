@@ -393,6 +393,10 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
     let o ← match Driver.parse cOpts.toList with
       | .ok o => pure o
       | .error e => return ← fail e
+    -- What the frontend refuses (a newline in a `-D` operand), before
+    -- the code-model probes, which run gcc (#278's first review), as the
+    -- driver does (`Driver.main`).
+    if let .error e := Driver.frontendOptions o then return ← fail e
     let o ← if o.codegen.pie.isSome then pure o else pure { o with hostPieLevel := (← hostPieLevel o).1 }
     -- The units' tags as the driver allocates them for one invocation
     -- (`CUnit.uniqueTag`, in order), so that a file given twice is

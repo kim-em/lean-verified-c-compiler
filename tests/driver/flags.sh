@@ -799,6 +799,51 @@ if [ -w "$work/tmp" ]; then echo "SKIP: -nostdlib -fmacro-prefix-map scratch tes
 elif (cd "$work" && TMPDIR="$work/tmp" "$cc" -nostdlib -fmacro-prefix-map=/x=/y pm.c -o fs 2>"$out/pmf.err"); then fail "-nostdlib -fmacro-prefix-map: accepted"
 elif grep -q "is not supported with C input" "$out/pmf.err" && [ -z "$(ls -A "$work/tmp")" ] && [ ! -e "$work/fs" ]; then pass "-nostdlib -fmacro-prefix-map: refused, no scratch directory left"
 else fail "-nostdlib -fmacro-prefix-map: $(head -1 "$out/pmf.err") $(ls -A "$work/tmp")"; fi
+# An option the frontend refuses is refused before the code-model
+# probes: no gcc runs (a logging gcc first on PATH), and with an
+# unwritable TMPDIR the frontend's refusal is still the diagnostic.
+mkdir -p "$work/loggcc"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "$*" >> "$LOGGCC_LOG"\nexec "$LOGGCC_REAL" "$@"\n' > "$work/loggcc/gcc" && chmod +x "$work/loggcc/gcc"
+logcc() { (cd "$work" && LOGGCC_LOG="$work/loggcc/calls" LOGGCC_REAL="$(command -v gcc)" PATH="$work/loggcc:$PATH" "$cc" "$@"); }
+cp "$work/pm.c" "$out/pm.c.orig"
+if ! logcc -c pm.c -o ok.o 2>"$out/pmi.err" || [ ! -s "$work/loggcc/calls" ]; then fail "-isystem: the logging gcc records no call of a plain -c: $(head -1 "$out/pmi.err")"
+else
+  rm -f "$work/loggcc/calls"
+  if logcc -isystem . -c pm.c -o fs.o 2>"$out/pmi.err"; then fail "-isystem: accepted"
+  elif grep -q "'-isystem' is not supported with C input" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-isystem: refused before the code-model probes, with no gcc run"
+  else fail "-isystem: $(head -1 "$out/pmi.err"), gcc runs: $(wc -l < "$work/loggcc/calls" 2>/dev/null)"; fi
+  if logcc --time-report=pm.c -isystem . -c pm.c -o fs.o 2>"$out/pmi.err"; then fail "-isystem --time-report=pm.c: accepted"
+  elif grep -q "'-isystem' is not supported with C input" "$out/pmi.err" && cmp -s "$work/pm.c" "$out/pm.c.orig"; then pass "-isystem --time-report=pm.c: refused before the probes, the source intact"
+  else fail "-isystem --time-report=pm.c: $(head -1 "$out/pmi.err")"; fi
+  rm -f "$work/loggcc/calls"; cp "$work/pm.c" "$work/pm2.c"
+  if logcc -c -isystem . pm.c pm2.c -o one.o 2>"$out/pmi.err"; then fail "-c -isystem with two sources and -o: accepted"
+  elif grep -q "cannot specify -o with -c" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-c -isystem with two sources and -o: the planning refusal first, with no gcc run"
+  else fail "-c -isystem with two sources and -o: $(head -1 "$out/pmi.err")"; fi
+  for f in "-Wp,-MF,dep.d" "-Xpreprocessor -MF -Xpreprocessor dep.d"; do
+    rm -f "$work/loggcc/calls"
+    # shellcheck disable=SC2086
+    if logcc -c -MD $f pm.c -o fs.o 2>"$out/pmi.err"; then fail "-c -MD $f: accepted"
+    elif grep -q "a dependency-output option given through" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-c -MD $f: refused before the code-model probes, with no gcc run"
+    else fail "-c -MD $f: $(head -1 "$out/pmi.err"), gcc runs: $(wc -l < "$work/loggcc/calls" 2>/dev/null)"; fi
+  done
+  rm -f "$work/loggcc/calls"
+  if logcc -nostdlib -fmacro-prefix-map=/x=/y pm.c -o fs 2>"$out/pmi.err"; then fail "-nostdlib -fmacro-prefix-map: accepted"
+  elif grep -q "'-fmacro-prefix-map=/x=/y' is not supported with C input" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-nostdlib -fmacro-prefix-map: refused before the code-model probes, with no gcc run"
+  else fail "-nostdlib -fmacro-prefix-map: $(head -1 "$out/pmi.err"), gcc runs: $(wc -l < "$work/loggcc/calls" 2>/dev/null)"; fi
+  rm -f "$work/loggcc/calls"
+  if logcc -isystem . -fmacro-prefix-map=/x=/y -c pm.c -o fs.o 2>"$out/pmi.err"; then fail "-isystem -fmacro-prefix-map: accepted"
+  elif grep -q "'-isystem' is not supported with C input" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-isystem -fmacro-prefix-map: the frontend refusal first, with no gcc run"
+  else fail "-isystem -fmacro-prefix-map: $(head -1 "$out/pmi.err"), gcc runs: $(wc -l < "$work/loggcc/calls" 2>/dev/null)"; fi
+  rm -f "$work/loggcc/calls"
+  if logcc -fsyntax-only -Wa,-al=listing -isystem . pm.c 2>"$out/pmi.err"; then fail "-fsyntax-only -Wa,-al -isystem: accepted"
+  elif grep -q "'-isystem' is not supported with C input" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-fsyntax-only -Wa,-al -isystem: the frontend refusal, with no gcc run"
+  else fail "-fsyntax-only -Wa,-al -isystem: $(head -1 "$out/pmi.err"), gcc runs: $(wc -l < "$work/loggcc/calls" 2>/dev/null)"; fi
+fi
+if [ -w "$work/tmp" ]; then echo "SKIP: -isystem scratch test (a mode-500 directory is writable here)"
+elif (cd "$work" && TMPDIR="$work/tmp" "$cc" -isystem . -c pm.c -o fs.o 2>"$out/pmi.err"); then fail "-isystem with an unwritable TMPDIR: accepted"
+elif grep -q "'-isystem' is not supported with C input" "$out/pmi.err" && [ -z "$(ls -A "$work/tmp")" ]; then pass "-isystem with an unwritable TMPDIR: the frontend refusal, no scratch directory left"
+else fail "-isystem with an unwritable TMPDIR: $(head -1 "$out/pmi.err") $(ls -A "$work/tmp")"; fi
 chmod 700 "$work/tmp"
 # With a time report, -fsyntax-only is refused: the files it reads are not
 # known (Codex rounds 11 and 12 on PR #155).

@@ -665,24 +665,29 @@ constraints in `Typed` itself, so the API boundary enforces them.)
 - **Independent kernels.** `scripts/kernel-check.sh` (nightly) exports
   the full declaration closure of the main theorems (definitions,
   inductives, axioms and the statements themselves) with the toolchain's
-  `leanexport`, and checks the export with nanoda (an independent kernel
-  in Rust), lean4lean (an independent kernel in Lean) and Lean's own kernel
-  replaying it into a fresh environment. So a proof is trusted if *any one*
+  `leanexport`, and checks the export with con-leche (an independent
+  checker in Lean), con-ron (con-leche's checker ported to Rust) and Lean's
+  own kernel replaying it into a fresh environment. (Through `v4.37.0` it
+  used nanoda and lean4lean, which `v4.38.0-rc1` no longer bundles; PLAN.md,
+  *Proofs*.) So a proof is trusted if *any one*
   of these kernels is sound and the exporter is faithful; a bug in the
   elaborator-side kernel alone cannot admit a false theorem. The exporter
-  itself is trusted (a faithful export is what is checked); nanoda reads
-  the statements back from the export and the script checks they are
-  present. The pinned versions are in `docs/TOOLCHAIN.md`, *Proof
+  itself is trusted (a faithful export is what is checked); the script
+  reads the export and checks that each main theorem is a theorem of it. The pinned versions are in `docs/TOOLCHAIN.md`, *Proof
   checkers*; design in `docs/design/HYGIENE.md`.
 - **Axioms.** Only the standard three: `propext`, `Classical.choice`
   and `Quot.sound`. `#print axioms VerifiedCC.Spike.EndToEnd.spike_correct`
   lists exactly these. `scripts/audit.sh` checks every tracked module:
   no `sorry`, no declared axiom, transitive axioms only the standard
-  three, so no `Lean.ofReduceBool` from `native_decide`, and no native
+  three, so no axiom from `native_decide` (one generated per use, which
+  from `v4.38.0-rc1` also needs the option `trustEvalAsAxioms`), and no native
   implementation attributes. `scripts/check-axioms.sh` (CI) checks the
   main theorems listed in `scripts/main-theorems.txt` and
-  `scripts/main-proved.txt`, and nanoda refuses any other axiom in their
-  exported closure.
+  `scripts/main-proved.txt`, and `scripts/kernel-check.sh` refuses any
+  other axiom in their exported closure (its own scan of the export
+  enforces the three-axiom allowlist; con-leche and con-ron also decline
+  non-standard axioms, with exceptions such as an unused `sorryAx`
+  declaration).
 - **Which list each check reads.** `scripts/main-theorems.txt` (the
   spike's theorems) is read by `check-axioms.sh`, `kernel-check.sh` and
   `statement-deps.sh`. `scripts/main-proved.txt` (the proved milestone-3
@@ -1092,6 +1097,33 @@ its boundary assumes of the other code in the process:
   table is carried by the model link only; the linked-image check does
   not check it (the compiler lists no access until volatile part (c)).
   Automatic volatile objects have no range (*Known gaps* there).
+- **Distinct foreign definitions** (`C.LinkEnv`,
+  `VerifiedCCSpec/C/LinkAttrs.lean`, and the semantics without
+  attributes, which gives each symbol the environment defines its own
+  block): the environment's definitions of distinct external symbols the
+  units refer to are distinct objects and functions. A foreign component
+  that defines two of them at one address (an alias in a foreign unit,
+  glibc's `environ` and `__environ`, or a foreign strong alias of `v`
+  overriding a weak `w` of the units) makes `&w == &v` true in the
+  executable and false in the semantics. For objects of a nonzero
+  declared size the linked-image check enforces it among the objects of
+  its interface: `Open.declsFit` (`LinkLoaded.declsFit`) puts the objects
+  of `Iface.objs` at disjoint addresses. That interface is built from the
+  units (`Open.objsOf` leaves out every symbol a unit defines), so it
+  does not see the case above, a foreign definition overriding a weak
+  `w` that a unit defines: a check of an image of units with attributes
+  must build the interface from the resolved units
+  (`Linked.Resolves`), where `w` is the environment's, before it can
+  rely on this. No such check exists yet. The compiler's intake refuses
+  an attributed definition (it skips only declarations its unit does not
+  refer to, docs/C-SEMANTICS.md), so a unit-defined weak `w` never
+  reaches the compiler, and no compiled program reaches this. For
+  functions it does not yet (`declsFit` asks only that a
+  declared foreign function lie in foreign `.text`), so **a program that
+  compares the addresses of two foreign functions that are one function
+  gets no guarantee about the result**; a queued trusted-target
+  follow-up adds function distinctness to `declsFit`, with a reject test
+  of the image check.
 - **Volatile objects** (milestone 4, `C.VolStep`; docs/C-SEMANTICS.md,
   *Volatile accesses*): every volatile access is an event, and a
   volatile read returns the object's bytes in the modelled memory: the
