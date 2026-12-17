@@ -6247,7 +6247,7 @@ write of `*expected` (`AtomicAcc.casOk`, the label of an ordinary
 success, has the plain read between the atomic read and write; C17
 does not order the two reads, nor can one thread observe it; a success
 with write-back, `casOkWB`, has `casOk`'s label too, so its write of
-`*expected` is not in the label), so
+`*expected` is not in the label, [#348](https://github.com/kim-em/lean-verified-c-compiler/issues/348)), so
 milestone 10 can treat the write as the separate, non-atomic access it
 is. *Model choice:* the write-back is in the same step as the read, so
 no other evaluation in the full expression comes between them; the
