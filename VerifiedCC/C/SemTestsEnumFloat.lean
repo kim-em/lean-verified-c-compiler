@@ -69,7 +69,7 @@ def unitE : Program where
   globals := #[]
   functions := #[]
 
-def LE : Linked := { target := T, units := [unitE] }
+def LE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitE] }
 
 def ctxE : Ctx := ⟨LE, Act.start 0 default default⟩
 
@@ -398,7 +398,7 @@ theorem enumFlt_ub_kinds (m : Mem) :
 incomplete `enum F`. -/
 def unitE2 : Program := { unitE with enums := #[eU, eS, eP, eP] }
 
-def LE2 : Linked := { target := T, units := [unitE, unitE2] }
+def LE2 : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitE, unitE2] }
 
 /-- An activation in unit 1. -/
 def ctxE1 : Ctx := ⟨LE2, Act.start 1 default default⟩

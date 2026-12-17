@@ -125,22 +125,23 @@ theorem objPos_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') (hp : ObjPo
   | output _ ih => exact ih hp
   | input _ ih => exact ih hp
 
-theorem objPos_ofAbi {T : Target} {cs} {m m' : Mem} {t a v} (h : OfAbi T cs m t a m' v) (hp : ObjPos m) : ObjPos m' := by
-  cases h with
+theorem objPos_ofAbi {T : Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi T cs es m t a m' v) (hp : ObjPos m) : ObjPos m' := by
+  induction h with
   | int => exact hp
   | bool => exact hp
   | ptr => exact hp
   | funPtr => exact hp
   | f32 | f64 => exact hp
   | agg => exact hp
+  | enum _ _ _ ih => exact ih
 
-theorem objPos_ofAbiList {T : Target} {cs} {m m' : Mem} {ts as vs} (h : OfAbiList T cs m ts as m' vs) (hp : ObjPos m) :
+theorem objPos_ofAbiList {T : Target} {cs es} {m m' : Mem} {ts as vs} (h : OfAbiList T cs es m ts as m' vs) (hp : ObjPos m) :
     ObjPos m' := by
   induction h with
   | nil => exact hp
   | cons h _ ih => exact ih (objPos_ofAbi h hp)
 
-theorem objPos_ofAbiRet {L : Linked} {cs} {m m' : Mem} {t r v} (h : OfAbiRet L cs m t r m' v) (hp : ObjPos m) : ObjPos m' := by
+theorem objPos_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet L cs es m t r m' v) (hp : ObjPos m) : ObjPos m' := by
   cases h with
   | void => exact hp
   | val h => exact objPos_ofAbi h hp
@@ -237,9 +238,9 @@ theorem DefOK.incoming_nonAtomic {P : Program} {d : FunctionDecl} {body : Functi
   exact this
 
 /-- With no floating parameter, readable arguments are read. -/
-theorem ofAbiList_of_readable {T : Target} {cs : Array CFrontend.Ast.Composite} :
+theorem ofAbiList_of_readable {T : Target} {cs : Array CFrontend.Ast.Composite} {es : Array CFrontend.Ast.EnumInfo} :
     ∀ {m : C.Mem} {ts : List CType} {as : List C.AbiVal}, (∀ t ∈ ts, C.isFltTy t = false) →
-      C.ArgsReadable T cs m ts as → ∃ m₂ vs, C.OfAbiList T cs m ts as m₂ vs
+      C.ArgsReadable T cs es m ts as → ∃ m₂ vs, C.OfAbiList T cs es m ts as m₂ vs
   | _, [], [], _, _ => ⟨_, _, .nil⟩
   | m, t :: ts, a :: as, hf, h => by
     simp only [C.ArgsReadable, CStep.noAbiTy_false (hf t (List.mem_cons_self ..)), Bool.false_eq_true, ↓reduceIte] at h
@@ -305,7 +306,7 @@ theorem stkR_pendHist {f args hist rt e c k a stk rt' dst K a' stk'}
 /-! ### Contract violations -/
 
 theorem lc_ofAbiRet_back {m₁ m₂ : C.Mem} {d} {rt : QualType} {rt' : Option Sty} (hr : RetTyR Target.x86_64_linux rt rt')
-    {cs r v} (h : C.OfAbiRet (srcL ps) cs (m₁.withExt d) rt.ty r m₂ v) : Cfg.OfAbiRet m₁ rt' r (m₂.withExt m₁.extDefs) v := by
+    {cs es r v} (h : C.OfAbiRet (srcL ps) cs es (m₁.withExt d) rt.ty r m₂ v) : Cfg.OfAbiRet m₁ rt' r (m₂.withExt m₁.extDefs) v := by
   have := (ofAbiRet_c hr h).ext m₁.extDefs
   simpa using this
 
@@ -453,13 +454,29 @@ theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
     exact Inv.step hU hst hinv fun m₃ h₃ => by
         cases h₃; exact objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv))
 
+/-- No parameter the lowering accepts is of enumerated type: its
+object has a size (`ParamOK`). -/
+theorem paramOK_notEnum {T : Target} {cs : Array Composite} {slotOf decls} :
+    ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T cs slotOf decls) params lps →
+      ∀ q ∈ params, ∀ e, q.var.type.ty.nonAtomic ≠ .enum e
+  | [], [], .nil, _, hq, _, _ => by cases hq
+  | p :: _, _ :: _, .cons hp hps, q, hq, e, he => by
+    rcases List.mem_cons.1 hq with rfl | hq
+    · obtain ⟨_, _, _, _, hacc, _⟩ := hp.2.2.1
+      unfold C.accessOf at hacc
+      generalize q.var.type.ty = t at he hacc
+      cases t <;> simp only [CType.nonAtomic, reduceCtorEq] at he
+      · simp [C.chunkOf] at hacc
+      · subst he; simp [C.chunkOf] at hacc
+    · exact paramOK_notEnum hps q hq e he
+
 /-- The arguments of a call read from the ABI need no conversion at
 entry. -/
 theorem entryIds {T : Target} {cs : Array Composite} {slotOf decls} :
     ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T cs slotOf decls) params lps →
-      ∀ {cs' : Array Composite} {m m' : C.Mem} {as vs}, C.OfAbiList T cs' m (params.map (·.incoming.ty)) as m' vs → Pw (EntryId T) params vs
-  | [], [], .nil, _, _, _, _, _, h => by cases h; exact .nil
-  | p :: _, _ :: _, .cons hp hps, _, _, _, _, _, h => by
+      ∀ {cs' : Array Composite} {es} {m m' : C.Mem} {as vs}, C.OfAbiList T cs' es m (params.map (·.incoming.ty)) as m' vs → Pw (EntryId T) params vs
+  | [], [], .nil, _, _, _, _, _, _, h => by cases h; exact .nil
+  | p :: _, _ :: _, .cons hp hps, _, _, _, _, _, _, h => by
     cases h with
     | cons h1 h2 =>
       refine .cons ?_ (entryIds hps h2)
@@ -492,9 +509,9 @@ theorem callIn_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us
   | wait hs hdc hm =>
     obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm ht
     have hops' := hm.envOps hops
-    have hv'' : C.OfAbiList Target.x86_64_linux ((srcL ps).comps u) (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
+    have hv'' : C.OfAbiList Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
         (m₂.withExt m.extDefs) vs ∨ NoReadList (body.params.toList.map (·.incoming.ty)) args := by
-      have := ofAbiList_lc (tb := (srcL ps).comps u) hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
+      have := ofAbiList_lc (tb := (srcL ps).comps u) (te := (srcL ps).enums u) hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
     rcases hv'' with hv' | hno
     rotate_left
     · -- An argument C does not read (a `_Bool` neither 0 nor 1): the environment broke its contract.
@@ -527,9 +544,9 @@ theorem callInUB_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
   | wait hs hdc hm =>
     obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm ht
     have hops' := hm.envOps hops
-    have hv'' : C.OfAbiList Target.x86_64_linux ((srcL ps).comps u) (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
+    have hv'' : C.OfAbiList Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
         (m₂.withExt m.extDefs) vs ∨ NoReadList (body.params.toList.map (·.incoming.ty)) args := by
-      have := ofAbiList_lc (tb := (srcL ps).comps u) hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
+      have := ofAbiList_lc (tb := (srcL ps).comps u) (te := (srcL ps).enums u) hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
     rcases hv'' with hv' | hno
     rotate_left
     · exact ⟨_, .envBad (.inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht', fun hr =>
@@ -538,7 +555,8 @@ theorem callInUB_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
     refine ⟨_, .callInUB (L := srcL ps) ((hs.contractOK _).1 hc) ht' hops'
       (by rw [hok.incoming_nonAtomic]; exact hv')
       (fun t ht i hi => absurd hi (abiTyR_notComp hok.abi t ht i))
-      (fun ⟨q, hq, _, ⟨c, hc⟩, _⟩ => abiTyR_notComp hok.abi _ (List.mem_map_of_mem hq) c hc) ?_, .inl rfl⟩
+      (fun ⟨q, hq, _, ⟨c, hc⟩, _⟩ => abiTyR_notComp hok.abi _ (List.mem_map_of_mem hq) c hc)
+      (fun ⟨q, hq, e, he⟩ => paramOK_notEnum hok.entry.params q hq e he) ?_, .inl rfl⟩
     rintro ⟨a', m₃, bs, hb⟩
     have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
     obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb (by rw [hcs]; exact hok.entry.params)

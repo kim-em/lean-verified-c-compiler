@@ -83,7 +83,7 @@ def judge : Except String (List (String × Bool × Bool)) := do
   let ss ← match body.body with
     | .block _ ss => pure ss
     | _ => throw "no block"
-  let L : Linked := { target := T, units := [p] }
+  let L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
   let X : Ctx := ⟨L, Act.start 0 d body⟩
   (memcpyDsts ss).mapM fun e => do
     match addrObj e with
@@ -160,7 +160,7 @@ def actF : Act :=
   { unit := 0, fn := default, body := { params := #[], locals := localsF, body := .block #[] #[] },
     locals := fun x => if x = "s" then some 0 else if x = "v" ∨ x = "d" then some 1 else none, va := none }
 
-def ctxF : Ctx := ⟨{ target := T, units := [] }, actF⟩
+def ctxF : Ctx := ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [] }, actF⟩
 
 /-- The copy of 4 bytes, its operands evaluated. -/
 def copyR (n : ExprNode) : RExpr := .op n voidPT [.val (.ptr (.blk 1 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 4) []]
@@ -274,7 +274,7 @@ def judgePtr : Except String (List (Bool × String × String × Bool)) := do
   let ss ← match body.body with
     | .block _ ss => pure ss
     | _ => throw "no block"
-  let X : Ctx := ⟨{ target := T, units := [p] }, Act.start 0 d body⟩
+  let X : Ctx := ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }, Act.start 0 d body⟩
   let assigned := ss.toList.filterMap fun
     | .expr (.mk (.assign (.mk (.var (.local x)) _ _ _) r) _ _ _) => some (x, r)
     | _ => none

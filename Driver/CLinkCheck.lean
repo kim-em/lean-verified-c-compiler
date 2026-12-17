@@ -1029,7 +1029,7 @@ atomic member, outside the slice (`enumOK`); the message names the
 first symbol at fault. It is `none`
 exactly when `wfCheck` holds (`problem_eq_none`). -/
 def problem (progs : List Program) : Option String :=
-  let L : Linked := { target := Target.x86_64_linux, units := progs }
+  let L : Linked := { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }
   -- `wfCore` once (issue #111): its result decides which diagnosis runs,
   -- so that `symOK` is not run again when only the member-type guard
   -- (`enumUnitsOK`) fails.
@@ -1047,13 +1047,13 @@ theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none := by
     split at h <;> simp at h
 
 theorem problem_eq_none (progs : List Program) :
-    problem progs = none ↔ wfCheck { target := Target.x86_64_linux, units := progs } = true := by
+    problem progs = none ↔ wfCheck { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = true := by
   -- Through `wfCheckWith` unopened, so that `problem` follows any
   -- change to it.
   unfold problem
   simp only [wfCheck]
-  generalize wfCore { target := Target.x86_64_linux, units := progs } = c
-  cases h : wfCheckWith c { target := Target.x86_64_linux, units := progs } <;>
+  generalize wfCore { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = c
+  cases h : wfCheckWith c { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } <;>
     cases c <;> simp [coreProblem_ne_none] <;> split <;> simp
 
 /-- Why the `main` the freestanding startup calls is not a checked `int

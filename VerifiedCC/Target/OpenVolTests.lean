@@ -453,6 +453,7 @@ whose addresses the definitions `volatile int *p = ext;` and
 ext[3]`, which completes `ext`, and does not use it. -/
 def volUnits : C.Linked :=
   { target := Target.x86_64_linux,
+    profile := fun _ => VerifiedCC.C.Profile.base,
     units := [{ prog #[] with globals := #[gv "r" volIntTy .external .tentative, gv "a" volArrTy .internal .tentative,
       gv "plain" intTy .external .tentative, gv "unused" volIntTy .external .declaration,
       gv "ext" (.mk (.array volIntTy .incomplete) {} none) .external .declaration,

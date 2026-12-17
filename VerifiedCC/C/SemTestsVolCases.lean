@@ -233,14 +233,14 @@ def fsP : Program where
   functions := #[]
 
 def Xfs : Ctx :=
-  ⟨{ target := T, units := [fsP] },
+  ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [fsP] },
     { unit := 0, fn := default, va := none, locals := fun x => if x = "u" then some 0 else none,
       body := { params := #[], body := .block #[] #[], locals := #[{ name := "u", type := fsuTy, align := 4, loc := default }] } }⟩
 
 def foTy : QualType := .mk (.composite 2) {} none
 
 def Xfo : Ctx :=
-  ⟨{ target := T, units := [fsP] },
+  ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [fsP] },
     { unit := 0, fn := default, va := none, locals := fun x => if x = "o" then some 0 else none,
       body := { params := #[], body := .block #[] #[], locals := #[{ name := "o", type := foTy, align := 4, loc := default }] } }⟩
 
@@ -386,7 +386,7 @@ def unitE : Program where
   functions := #[]
 
 def XE : Ctx :=
-  ⟨{ target := T, units := [unitE] },
+  ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitE] },
     { unit := 0, fn := default, va := none, locals := fun x => if x = "u" then some 0 else none,
       body := { params := #[], body := .block #[] #[], locals := #[{ name := "u", type := uevTy, align := 8, loc := default }] } }⟩
 
@@ -670,7 +670,7 @@ def localsB : Array LocalVar :=
   #[{ name := "s", type := sbTy, align := 4, loc := default }, { name := "p", type := sbPtrTy, align := 8, loc := default }]
 
 def XB : Ctx :=
-  ⟨{ target := T, units := [unitB] },
+  ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitB] },
     { unit := 0, fn := default, va := none, locals := fun x => if x = "s" then some 0 else none,
       body := { params := #[], body := .block #[] #[], locals := localsB } }⟩
 
@@ -744,7 +744,7 @@ def sb2Comp : Composite :=
       { name := some "v", type := vuintTy, offset := 0, bitField := some bfV3, align := 4 }] }
 
 def XB2 : Ctx :=
-  ⟨{ target := T, units := [{ unitB with composites := #[sb2Comp] }] }, XB.act⟩
+  ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitB with composites := #[sb2Comp] }] }, XB.act⟩
 
 /-- **`s.f` shares its byte with the volatile `s.v`, and touches
 nothing**: the access is of the field `f` (`BFTouch`, by designation),
@@ -894,7 +894,7 @@ def fvP : Program where
   functions := #[]
 
 def Xfv : Ctx :=
-  ⟨{ target := T, units := [fvP] }, { unit := 0, fn := default, body := default, locals := fun _ => none, va := none }⟩
+  ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [fvP] }, { unit := 0, fn := default, body := default, locals := fun _ => none, va := none }⟩
 
 /-- A `struct fv` whose flexible array's bytes (9 to 16) are volatile. -/
 def fvMem : Mem :=
@@ -991,12 +991,12 @@ def ufP : Program where
   functions := #[]
 
 def Xuf : Ctx :=
-  ⟨{ target := T, units := [ufP] },
+  ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [ufP] },
     { unit := 0, fn := default, va := none, locals := fun x => if x = "u" then some 0 else none,
       body := { params := #[], body := .block #[] #[], locals := #[{ name := "u", type := ufTy, align := 4, loc := default }] } }⟩
 
 def Xspb : Ctx :=
-  ⟨{ target := T, units := [ufP] },
+  ⟨{ target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [ufP] },
     { unit := 0, fn := default, va := none, locals := fun x => if x = "s" then some 0 else none,
       body := { params := #[], body := .block #[] #[], locals := #[{ name := "s", type := spbTy, align := 1, loc := default }] } }⟩
 

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Frontend.Slice
+import VerifiedCCSpec.C.Profile
 
 /-!
 # Compilation errors and options
@@ -39,6 +40,12 @@ structure Opts where
   are distinct (docs/design/LINKING.md, *Symbol resolution*). Not part of
   any symbol with external linkage. -/
   unitTag : String
+  /-- The profile the unit is compiled under (`C.Profile`): the choices
+  of C17 that GCC's flags select, which the driver sets from the flags it
+  accepts (`Driver.Codegen.profile`; docs/DRIVER.md, *The profile*). The
+  source semantics of the unit is the one of this profile
+  (`Main.srcOf`). -/
+  profile : C.Profile
   deriving Repr, Inhabited
 
 end VerifiedCC.Compile
