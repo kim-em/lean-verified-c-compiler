@@ -348,7 +348,8 @@ each direct external-linkage call of a function the unit does not define
 declaration's widths (`Emit.callDeclared`), every call's argument count
 against the registers (`Emit.callArgsOk`; type agreement is
 `Instr.sigOk`'s), and the names (`NamesOk`), on the bodies. `Opt.Refs g`
-is the set of references a unit's bodies make: every call, direct or
+is the set of references a unit's blocks make, in instructions and
+terminators (return values, branch conditions, edge arguments): every call, direct or
 indirect, with its ABI signature, each symbol named, and each slot named
 together with the function naming it.
 Selection takes the call's result width from the signature
@@ -382,9 +383,9 @@ symbol no object of the link uses, so a pass that deleted the link's last
 call to a shared-library function (SCCP removing `if (0) putchar(65)`) could
 turn an accepted link into a `foreignMissing` failure. So every pass
 keeps at least one reference to every foreign symbol its input refers to
-(`imports`, over `Opt.Foreign g`: every symbol the input IR's bodies
-reference that the unit does not define, decided per unit), one witness
-per symbol. (A reference the lowering already discarded, after a
+(`imports`, over `Opt.Foreign g`: every symbol the input IR's
+instructions and terminators reference that the unit does not define, decided per unit), one witness
+per symbol. (A reference linearisation already discarded, after a
 `return`, is outside it.) It is checked on the whole candidate output, not removal by
 removal (two deletions that are each harmless can together erase the
 last use), and since `run` decides function by function, the decisions
@@ -807,7 +808,8 @@ C source, made only to estimate, and each output was checked against
 The emitted code also shows instruction overhead from selection and
 emission. Arithmetic and comparison operands are copied through `rax`
 or `rcx`, constants are materialised into registers, and results are
-copied back; those sequences use no immediate or memory operands (loads
+copied back; the arithmetic and comparison instructions themselves use
+no immediate or memory operands (loads
 and frame setup do). The middle-end passes cannot remove that overhead
 for the operations that survive them, and most of
 the measured items are selection and emission changes. So the repertoire

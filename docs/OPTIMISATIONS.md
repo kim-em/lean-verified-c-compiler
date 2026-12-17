@@ -31,7 +31,7 @@ shipped before it.
   under the protocol, as each workload enters the intake. None does yet.
 
 Every measured row names its commit, host and whether it is
-protocol-grade; the estimates are exploratory runs.
+protocol-grade; an estimate is an exploratory run or a reasoned guess.
 Nothing below is protocol-grade yet.
 
 ## The base line
