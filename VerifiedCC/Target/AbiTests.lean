@@ -113,13 +113,13 @@ theorem byte_fill (f : Nat → BitVec 8) (m : DataMem) (lo : Nat) :
       · rw [ite_t' h1, ite_t' (by omega)]
       · rw [ite_f' h1, ite_f' (by omega)]
 
-/-- The stack `[0x1000, 0x1018)`, each byte its offset plus one: the
-return slot holds bytes 1–8, the first stack argument 9–16, the second
-17–24. -/
-def stk : DataMem := fill (fun a => BitVec.ofNat 8 (a - 0x1000 + 1)) ∅ 0x1000 24
+/-- The stack `[0x1000, 0x1028)`, each byte its offset plus one: the
+return slot holds bytes 1–8, the slots above it 9–16, 17–24, 25–32 and
+33–40. -/
+def stk : DataMem := fill (fun a => BitVec.ofNat 8 (a - 0x1000 + 1)) ∅ 0x1000 40
 
 theorem byte_stk (a : Nat) :
-    X64.byte stk a = if 0x1000 ≤ a ∧ a < 0x1000 + 24 then some (BitVec.ofNat 8 (a - 0x1000 + 1)) else none := by
+    X64.byte stk a = if 0x1000 ≤ a ∧ a < 0x1000 + 40 then some (BitVec.ofNat 8 (a - 0x1000 + 1)) else none := by
   unfold stk; rw [byte_fill _ _ _ _ (by omega)]
   have : X64.byte (∅ : DataMem) a = none := by unfold X64.byte; split <;> simp
   rw [this]
@@ -130,7 +130,7 @@ def eight : List AbiVal := [.mk 64 5, .mk 64 7, .mk 64 0, .mk 64 0, .mk 64 0, .m
 
 def stkMd : MachineData := { regs := { rdi := 5, rsi := 7, rsp := 0x1000 }, dmem := stk }
 
-theorem stack_slot (a : Nat) (h : 0x1000 ≤ a ∧ a + 8 ≤ 0x1018) :
+theorem stack_slot (a : Nat) (h : 0x1000 ≤ a ∧ a + 8 ≤ 0x1028) :
     memBytes stk a 8 = some ((List.range 8).map fun i => BitVec.ofNat 8 (a + i - 0x1000 + 1)) := by
   rw [memBytes, show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl]
   simp only [List.mapM_cons, List.mapM_nil, byte_stk, List.map_cons, List.map_nil]
@@ -143,6 +143,24 @@ theorem stack7 : memBytes stk 0x1008 8 = some (valBytes (.mk 64 0x100F0E0D0C0B0A
 
 theorem stack8 : memBytes stk 0x1010 8 = some (valBytes (.mk 64 0x1817161514131211)) := by
   rw [stack_slot _ (by omega)]; decide
+
+theorem stack_slot16 (a : Nat) (h : 0x1000 ≤ a ∧ a + 16 ≤ 0x1028) :
+    memBytes stk a 16 = some ((List.range 16).map fun i => BitVec.ofNat 8 (a + i - 0x1000 + 1)) := by
+  rw [memBytes, show List.range 16 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] from rfl]
+  simp only [List.mapM_cons, List.mapM_nil, byte_stk, List.map_cons, List.map_nil]
+  repeat rw [ite_t' (by omega)]
+  rfl
+
+/-- An `__int128` in the slots at `0x1008` (bytes 9–24) and at `0x1018`
+(bytes 25–40). -/
+def i128a : BitVec 128 := 0x1817161514131211100F0E0D0C0B0A09
+def i128b : BitVec 128 := 0x2827262524232221201F1E1D1C1B1A19
+
+theorem stack16a : memBytes stk 0x1008 16 = some (valBytes (.mk 128 i128a)) := by
+  rw [stack_slot16 _ (by omega)]; decide
+
+theorem stack16b : memBytes stk 0x1018 16 = some (valBytes (.mk 128 i128b)) := by
+  rw [stack_slot16 _ (by omega)]; decide
 
 /-- The seventh and eighth arguments are in the stack slots above the
 return address, inside the window. -/
@@ -169,6 +187,69 @@ theorem not_argsAt_stack_window : ¬ ArgsAt eight stkMd 0x1010 := by
   cases htys
   have := (h 7 _ _ rfl rfl).1
   dsimp only [InWindow] at this; revert this; decide
+
+/-- An `__int128` needs two INTEGER registers: with only `%r9` left it
+goes on the stack whole, and the next `long` still takes `%r9`. -/
+theorem argsAt_int128_spill :
+    ArgsAt [.mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .mk 128 i128a, .mk 64 9]
+      { regs := { rsp := 0x1000, r9 := 9 }, dmem := stk } 0x1028 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 6, hv, ha =>
+    cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | 5, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack16a⟩
+  | _ + 7, hv, _ => simp at hv
+
+/-- A stack `__int128` is 16-byte aligned: after one stack `long` (at
+offset 0) it is at offset 16, not 8. -/
+theorem argsAt_int128_aligned :
+    ArgsAt [.mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0x100F0E0D0C0B0A09, .mk 128 i128b]
+      { regs := { rsp := 0x1000 }, dmem := stk } 0x1028 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
+    cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | 6, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack7⟩
+  | 7, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack16b⟩
+  | _ + 8, hv, _ => simp at hv
+
+/-- Nine `double`s interleaved with `long`s: the doubles take `%xmm0`–`%xmm7`
+in order and the ninth goes on the stack; the longs take `%rdi`, `%rsi`. -/
+def mixed : List AbiVal :=
+  [.sse 64 10, .mk 64 1, .sse 64 11, .sse 64 12, .mk 64 2, .sse 64 13, .sse 64 14, .sse 64 15, .sse 64 16,
+   .sse 64 17, .sse 64 0x100F0E0D0C0B0A09]
+
+def mixedMd : MachineData :=
+  { regs := { rdi := 1, rsi := 2, rax := 8, rsp := 0x1000 }, dmem := stk,
+    zmms := { zmm0 := (10 : BitVec 64).setWidth 512, zmm1 := (11 : BitVec 64).setWidth 512,
+              zmm2 := (12 : BitVec 64).setWidth 512, zmm3 := (13 : BitVec 64).setWidth 512,
+              zmm4 := (14 : BitVec 64).setWidth 512, zmm5 := (15 : BitVec 64).setWidth 512,
+              zmm6 := (16 : BitVec 64).setWidth 512, zmm7 := (17 : BitVec 64).setWidth 512 } }
+
+theorem stack7_sse : memBytes stk 0x1008 8 = some (valBytes (.sse 64 0x100F0E0D0C0B0A09)) := stack7
+
+theorem argsAt_mixed : ArgsAt mixed mixedMd 0x1028 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha | 6, hv, ha | 7, hv, ha
+  | 8, hv, ha | 9, hv, ha =>
+    cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | 10, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack7_sse⟩
+  | _ + 11, hv, _ => simp [mixed] at hv
+
+/-- `%al = 8` bounds them: only eight are in vector registers. -/
+theorem alOk_mixed : AlOk mixed mixedMd := ⟨_, rfl, by decide, by decide⟩
 
 /-! ## `%al` -/
 
@@ -378,6 +459,35 @@ theorem evMatch_rmw :
       [.vol false 0x3000 (.mk 32 1), .vol true 0x3000 (.mk 32 2)] :=
   .mem (.vol (.vol .nil (by decide) (by decide)) (by decide) (by decide))
 
+/-- ... and not in the other order ... -/
+theorem not_evMatch_rmw_reordered :
+    ¬ EvMatch X (.mem [.read 0x3000 [1, 0, 0, 0], .write 0x3000 [2, 0, 0, 0]])
+      [.vol true 0x3000 (.mk 32 2), .vol false 0x3000 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | mem h =>
+    cases h with
+    | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- ... nor at another address. -/
+theorem not_evMatch_vol_addr :
+    ¬ EvMatch X (.mem [.write 0x3000 [1, 0, 0, 0]]) [.vol true 0x3004 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | one h => exact (h : False).elim
+  | mem h =>
+    cases h with
+    | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- A machine event other than an access is one C event it matches. -/
+theorem evMatch_callOut : EvMatch X (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) [.extCall "f" []] :=
+  .one abiMatch_callOut
+
+theorem not_evMatch_callOut_addr : ¬ EvMatch X (.callOut 0x2004 (md 0 0 0 0x1008) 0x2000) [.extCall "f" []] := by
+  intro h
+  cases h with
+  | one h => exact not_abiMatch_callOut_addr h
+
 /-! ## The domain -/
 
 open CFrontend.Ast in
@@ -409,6 +519,19 @@ def vaCs : Array CFrontend.Ast.Composite :=
 open CFrontend.Ast in
 /-- `void vf(va_list)`: a call out may pass a `va_list`, a call in may not. -/
 def vfTy : FunType := .mk (.ofType .void) [.ofType (.pointer (.ofType (.composite 0)))] false true
+
+/-- A program's own `struct __va_list_tag` (composite 1) is an ordinary
+structure: a call in may take a pointer to it. -/
+def ownCs : Array CFrontend.Ast.Composite :=
+  vaCs.push
+    { tag := some "__va_list_tag", isUnion := false, members := #[], size := 4, align := 4, complete := true,
+      hasFlexibleArray := false, packed := false }
+
+open CFrontend.Ast in
+def ownTy : FunType := .mk (.ofType .void) [.ofType (.pointer (.ofType (.composite 1)))] false true
+
+theorem sigCovered_own_tag_in : SigCovered .inbound CFrontend.Target.x86_64_linux ownCs ownTy = true := by decide
+theorem not_sigCovered_builtin_in : SigCovered .inbound CFrontend.Target.x86_64_linux ownCs vfTy = false := by decide
 
 theorem sigCovered_vaList_out : SigCovered .outbound CFrontend.Target.x86_64_linux vaCs vfTy = true := by decide
 theorem not_sigCovered_vaList_in : SigCovered .inbound CFrontend.Target.x86_64_linux vaCs vfTy = false := by decide

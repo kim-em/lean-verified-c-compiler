@@ -4554,12 +4554,13 @@ The definitions of `Target/X64/Abi.lean` (`InWindow`, `ArgsAt`, `AlOk`,
 (`abiScalar`, `SigCovered`; docs/design/ABI-MATCH.md, section 4), tested
 directly by `VerifiedCC/Target/AbiTests.lean`, which imports only them.
 Each mutant was run once (`scripts/mutation_check.py -j 4`, without the
-artifact cache) and killed by the named test. The last twelve rows were
-added after Codex's first review of PR #260.
+artifact cache) and killed by the named test. The last sixteen rows were
+added after Codex's first and second reviews of PR #260, and
+`m50-inwindow` was retargeted after the second.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
-| `m50-inwindow` | Target/X64/Abi | InWindow: a stack argument may lie above the window | Target/AbiTests `not_argsAt_outside_window` | not measured |
+| `m50-inwindow` | Target/X64/Abi | InWindow: a stack argument may lie above the window | Target/AbiTests `not_argsAt_stack_window` | not measured |
 | `m50-argsat-bytes` | Target/X64/Abi | ArgsAt: an argument's place need not hold its bytes | Target/AbiTests `not_argsAt_swapped` | not measured |
 | `m50-al-count` | Target/X64/Abi | AlOk: %al need not count the vector registers used | Target/AbiTests `not_alOk_double` | not measured |
 | `m50-al-max` | Target/X64/Abi | AlOk: %al may exceed 8 | Target/AbiTests `not_alOk_nine` | not measured |
@@ -4597,3 +4598,7 @@ added after Codex's first review of PR #260.
 | `m50-exit-status` | Target/X64/Abi | AbiMatch: an exit's status need not be the machine's | Target/AbiTests `not_abiMatch_exit_status` | not measured |
 | `m50-exit-ops` | Target/X64/Abi | AbiMatch: an exit's operations need not be the machine's | Target/AbiTests `not_abiMatch_exit_ops` | not measured |
 | `m50-abort-ops` | Target/X64/Abi | AbiMatch: an abort's operations need not be the machine's | Target/AbiTests `not_abiMatch_abort_ops` | not measured |
+| `m50-valist-identity` | C/AbiDomain | isVaListParam: any composite tagged __va_list_tag is the built-in va_list | Target/AbiTests `sigCovered_own_tag_in` | not measured |
+| `m50-evmatch-one` | Target/X64/Abi | EvMatch: a non-access machine event need not match its C event | Target/AbiTests `not_evMatch_callOut_addr` | not measured |
+| `m50-regval-xmm1` | Target/X64/Abi | regVal: %xmm1 is read as %xmm0 | Target/AbiTests `argsAt_mixed` | not measured |
+| `m50-regval-r9` | Target/X64/Abi | regVal: %r9 holds nothing | Target/AbiTests `argsAt_int128_spill` | not measured |

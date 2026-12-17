@@ -47,11 +47,15 @@ def abiScalar (T : Target) : CType → Bool
   | _ => false
 
 /-- The type `__va_list_tag *`, which a `va_list` parameter has after
-adjustment (C17 6.7.6.3p7; psABI §3.5.7). -/
+adjustment (C17 6.7.6.3p7; psABI §3.5.7): a pointer to the built-in
+`va_list` structure, composite 0, which the frontend creates before any
+declaration (`CFrontend.Elab.initState`) with the tag `__va_list_tag`. A
+structure the program declares with that tag is another composite, and a
+pointer to it is an ordinary parameter. -/
 def isVaListParam (cs : Array Composite) : CType → Bool
   | .pointer q =>
     match q.ty with
-    | .composite c => (cs[c]?.bind (·.tag)) == some "__va_list_tag"
+    | .composite 0 => (cs[0]?.bind (·.tag)) == some "__va_list_tag"
     | _ => false
   | _ => false
 
