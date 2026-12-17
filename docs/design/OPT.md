@@ -1199,6 +1199,15 @@ alternative, building both compilers with Lua's switch dispatcher,
 would change the pinned workload and need the baseline remeasured under
 the protocol, so it is not proposed.
 
+`lua-objects` also takes a path outside the theorem on successful runs:
+the `-DLUA_USE_LINUX` build implements coroutines with `_setjmp` and
+`_longjmp`, and the workload's generator yields. PLAN.md compiles
+`setjmp`/`longjmp` as external calls outside the theorem and asks that
+this be documented. So that workload's runs count as performance
+evidence for the verdict, as any compiled program's do, but not as
+evidence covered by the theorem, and the exit report and
+docs/BENCHMARKS.md say so. No further support is an exit prerequisite.
+
 **The code-size target is checked separately.** Milestone 8 runs until
 the performance, code-size and compile-time targets are met (PLAN.md,
 milestone 8), but `compare.py --targets` only reports the code-size
@@ -1302,7 +1311,9 @@ removed to pay for it without a measurement.
   differential driver, the ABI harness, the external-corpus scripts, the
   build-system harness (`tests/build-systems/run.sh`, whose Autoconf,
   CMake and Meson builds compile through `CC`, so its report flag goes in
-  `CFLAGS` as well as `LDFLAGS`), the image-check tests
+  `CFLAGS` as well as `LDFLAGS`, and whose direct `--check-image
+  --c-unit` replays pass the build's level explicitly, as
+  `tests/link-image.sh`'s do), the image-check tests
   (`tests/link-image.sh`, whose `--emit-c-unit` compiles and
   `--check-image --c-unit` recompiles run at `-O1` as well) and the
   corpus script each compile at
