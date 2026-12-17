@@ -326,6 +326,7 @@ theorem bf_store_none (e : Ast.Expr) (v : Val) (m : Mem)
   | litZeroAgg _ _ hs => simp at hs
   | litString _ _ hs => simp at hs
   | litZeroBF _ _ hs => simp at hs
+  | vmStride hk => simp [vmStride, litN] at hk
 
 /-- **The missing value of a call is undefined** (6.9.1p12,
 `RedUB.litStoreBFUB`): `Red.litStoreBF` writes an integer,
@@ -774,6 +775,6 @@ theorem lit_bf_reeval_alias_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (
     (m : Mem) :
     Step XF.L E log (.expr (.op SemTests.plusNode intTy [.op (litN ⟨[]⟩) fTy [.val .void (bfInitFoot bfF32 0 0)],
         .val (.int 0) (bfFoot bfF32 false 0 0)]) c k XF.act stk m) none .wrong :=
-  .exprConflictUB (r' := .val .void []) (e' := .val .void []) .here ⟨0, 1, _, _, by decide, rfl, rfl, by decide⟩
+  .exprConflictUB ⟨_, _, _, .val .void [], .val .void [], .here, 0, 1, _, _, by decide, rfl, rfl, by decide⟩
 
 end VerifiedCC.C.SemTestsCompLitBF

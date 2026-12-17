@@ -132,6 +132,8 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | complexPartLoc => exact objPos_commitAdd hp _ _
   | ptrDiff _ hs => exact objPos_sameObj hs hp
   | assign _ _ _ hs _ => exact objPos_store hs hp
+  | vmPtrAdd => exact objPos_commitAdd hp _ _
+  | vmPtrDiff _ hs => exact objPos_sameObj hs hp
   | overflow _ _ _ _ hs => exact objPos_store hs hp
   | memcpy _ _ _ _ hb =>
     exact objPos_setBytes (objPos_commit (objPos_commit hp _ _) _ _)
@@ -262,6 +264,16 @@ theorem objPos_step (hO : ObjsPos ps)
   | envStep _ hops => cases hm'; exact objPos_envOps hops (hp _ rfl)
   | emitCons | emitNil => exact hp _ hm'
   | gotoLeave => cases hm'; exact objPos_freeAll _ (hp _ rfl)
+  -- Variable length arrays and `alloca` are outside the slice.
+  | vlaFreeS =>
+    obtain ⟨-, -, P, B, -, hg, -⟩ := hinv.sinv
+    simp [Progress.GoodS, Frontend.Typed.stmt] at hg
+  | vlaBoundV | vlaAllocV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    exact hc.elim
+  | alloca _ _ _ hpl =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hinv.sinv
+    exact (Progress.not_GR_embedder (Progress.plugRet_GR hpl he).1).elim
   | gotoS _ _ _ hen =>
     cases hm'
     exact (Proof.CStep.Enter.allocs (P := fun a m => ActIn (srcL ps) a ∧ ObjPos m)
