@@ -309,7 +309,8 @@ entry less defined than C17 with no tested intake refusal):
 - planned (milestone 10, #149): the profile's other stated restrictions
   (a non-self `thrd_join` of a thread another join is waiting on, a call on a
   copied `mtx_t` or `cnd_t` used in place of an initialisation, a use of a pointer to an automatic object
-  that an explicit `thrd_exit` retired early); blocking, on the
+  that a thread-ending call, `thrd_exit` or a foreign one, retired
+  early); blocking, on the
   follow-ups that CONCURRENCY.md 12 lists for them.
 
 **Open for the inventory** (docs/C-SEMANTICS.md's annotations and
