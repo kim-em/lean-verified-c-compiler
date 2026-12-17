@@ -91,7 +91,11 @@ host `gcc` (and through it `as` and `ld`), and explicit preprocessing
 scripts need more: `scripts/check-axioms.sh` 3.11, for `tomllib`). For C intake, `lean-c-frontend`
 preprocesses with the preprocessor `CFrontend.Options.cpp` selects (its
 built-in one by default at the pinned revision; `docs/PREPROCESSING.md`
-there). The driver also runs the host `gcc` on C input: to probe the host
+there). `lean-cc` selects the external one, the host's `gcc -E`
+(`Driver.frontendOptions` sets `cpp := .external`; `docs/DRIVER.md`,
+*Preprocessor*; the move to the built-in one is issue #258), so the host
+`gcc` preprocesses every C unit the driver checks or compiles. The
+driver also runs the host `gcc` on C input: to probe the host
 environment, and for a `-E -M` scan of the files an ordinary build reads
 (the overwrite checks, `Driver/Build.lean`), which can reject an input
 before elaboration. The pinned host toolchain is that of
