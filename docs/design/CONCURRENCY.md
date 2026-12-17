@@ -341,7 +341,11 @@ anyway; section 5.3 and 7.2 give the argument.
    lock-free RMWs are made `seq_cst` instead, item 14). The reviewed
    frontend revision (`82abe900d`, 3.2) emits the generic entry point, `__atomic_load(size, ptr,
    out, order)` (`CFrontend/Elab/Body.lean`, `genLoad`), and reads the
-   result from a temporary. Its contract is the atomic operation on
+   result from a temporary. (For a generic compare-exchange the pinned
+   frontend drops the `weak` argument's side effects before the call,
+   kim-em/lean-c-frontend#160, a settled frontend departure that 2.6
+   records; a program that relies on them is outside the fragment.)
+   Its contract is the atomic operation on
    the object plus an ordinary write, with origin `prog`, of the bytes
    read to `*out`. That write is `EnvOp.writeRep` (2.2), fed from the copy
    register that the atomic read fills: it stores the abstract bytes of
@@ -1029,11 +1033,14 @@ inside it: A reads the result buffer and release-stores, B's
 `acq_rel` helper exchange reads A's store and writes the buffer, C
 acquires B's value and reads the buffer; both reads are race-free in
 the machine and not in C17, a regression checks the machine's verdict
-and its exclusion from the corollary), executions in which a strong
-generic compare-exchange fails only
-because the comparison resolved undefined bytes of a representation
-copy independently (2.6: the over-approximation that lets the first
-such attempt fail, which 7.17.7.4p3 does not). They take 7.17.3p13 in its acyclicity reading (1.2.2, D15), not its literal one. And they use **byte-level memory locations**
+and its exclusion from the corollary), executions with **any compare-exchange whose comparison covers padding
+or other undefined bytes**, successful or failing (the settled
+exclusion: `AByte.undef` is unchanged, and C17's value comparison over
+padding is not what the machine compares), among them those in which a
+strong generic compare-exchange fails only because the comparison
+resolved undefined bytes of a representation copy independently (2.6:
+the over-approximation that lets the first such attempt fail, which
+7.17.7.4p3 does not). They take 7.17.3p13 in its acyclicity reading (1.2.2, D15), not its literal one. And they use **byte-level memory locations**
 (1.2.11): the transcription `C17Exec.Consistent` takes as memory
 locations the bytes, and the runs of adjacent bit-fields (3.14's
 second case), not C17's scalar objects. **Lifetime ends are not C17
@@ -1787,7 +1794,12 @@ One requirement is new:
   that is not writable (1.2.7). These need no history entry; the label
   names only the operation and its address (`AtomicUB.access o a n`),
   and the concurrent rule checks them against the view memory's blocks
-  and permissions, as the sequential rule does today. (ii)
+  and permissions, as the sequential rule does today. **The accesses
+  that precede the failure are still made and race-checked first**, in
+  4.1's order: an inline compare-exchange reads `*expected` before its
+  `lock cmpxchg`, so if a foreign thread wrote `*expected` with no
+  ordering and the atomic operand is read-only, the verdict is
+  `envWrong`, not `wrong`. A regression checks that case. (ii)
   *Value-dependent* undefined behaviour: an overflow in the update of
   an RMW, entry bytes that do not decode at the access's type (an
   invalid representation), and **a compare-exchange's write-back to
@@ -2872,7 +2884,11 @@ simulation proof, not of a particular pass:
   fence in S, does a `seq_cst` load of `x`, with no other publication;
   the load must not read the initial 0, which catches a load rule that
   honours earlier `seq_cst` stores but ignores the entries the frontier
-  took from a fence. A fifth schedule isolates **7.17.3p9**: A
+  took from a fence. A failed-compare-exchange schedule isolates the
+  frontier on a CAS's read: A `seq_cst`-stores `x = 1`; B, after that
+  store in S, performs a `seq_cst` compare-exchange with `expected = 2`.
+  Both entries mismatch, and B's `*expected` must receive 1, never the
+  initial 0. It runs on the inline path and on the helper path. A fifth schedule isolates **7.17.3p9**: A
   `seq_cst`-stores `x = 1`; B, after that store in S, executes a
   `seq_cst` fence and then a relaxed load of `x`, with no other
   publication; the load must not read the initial 0, which the p10 test
