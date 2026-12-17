@@ -1237,8 +1237,9 @@ with the concurrency statements.
   power of two, up to `SIZE_MAX / 2 + 1`, rounds it up and attempts the
   allocation (which may fail with `ENOMEM`) instead of returning null
   (7.22.3.1p2), and above that bound returns null with `EINVAL`; an
-  `atexit` or `at_quick_exit` registration can fail for lack of memory
-  before 32 have succeeded (7.22.4.2p3, 7.22.4.3p3).
+  `atexit` registration can fail for lack of memory before 32 have
+  succeeded (7.22.4.2p3; the `at_quick_exit` list starts empty and
+  takes 32 without allocating).
   The pinned glibc behaves so (observed). The predicate is 6.2's: the
   `tss_create` path changes a call's accesses, so an execution that
   takes it is outside the C17 corollary; the others change only a

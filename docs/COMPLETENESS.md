@@ -73,7 +73,7 @@ COMPILER-ARCH.md (*Open points*).
 
 **Planned rejections of the concurrency profile (milestone 10).** These
 will be reasons of the source check (row 1), added with the profile's
-intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The list is partial: the cancellation and cleanup refusals (CONCURRENCY.md, 2.1) are listed there:
+intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The list is partial: the cancellation and cleanup refusals (CONCURRENCY.md, 2.1) are listed there, and the staged refusal of generated calls to the four generic `libatomic` helpers until kim-em/lean-c-frontend#228 is CONCURRENCY.md 1.2.13's:
 
 * the narrowing refusals of CONCURRENCY.md 1.4 (the 2026-12-17
   ruling), each a C17-defined use, a GNU extension or a runtime
@@ -105,6 +105,9 @@ intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The l
   references, whether POSIX.1-2017 defines it or it is a GNU extension
   such as `pthread_setattr_default_np` (CONCURRENCY.md, 2.2; the
   2026-12-17 pthread ruling); units use the C11 `<threads.h>` calls.
+  The prefix rule also refuses ordinary C17 identifiers that begin with
+  `pthread_` (`static int pthread_count;`), a collateral gap that the
+  rule accepts for simplicity;
   Lifting the POSIX part needs the POSIX contracts (#371); the GNU
   `_np` names stay refused unless a later ruling admits them;
 * calls to `flockfile`, `ftrylockfile` and `funlockfile` and to the
