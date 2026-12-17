@@ -76,15 +76,17 @@ will be reasons of the source check (row 1), added with the profile's
 intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The list is partial: the thread-attribute refusals beyond the detach state and the cancellation and cleanup refusals (CONCURRENCY.md, 2.1 and 2.2) are listed there:
 
 * the narrowing refusals of CONCURRENCY.md 1.4 (the 2026-12-17
-  ruling), each C17-defined and left out because the first
-  implementation PRs do not need it: `volatile`-qualified atomic types
+  ruling), each a C17-defined use, a GNU extension or a runtime
+  precondition, left out because the first implementation PRs do not
+  need it: `volatile`-qualified atomic types
   and atomic operations through `volatile` pointers (N1); union types
-  with an `_Atomic` member, and, in a program with atomic operations,
+  with an `_Atomic` member, and, in a unit with atomic operations,
   union types with a `volatile` member (N2); the GNU `__atomic` and
   `__sync` builtins on objects whose type is not `_Atomic` (N3); atomic
   operations on objects that are not lock-free, and `libatomic` calls
   for objects that are not naturally aligned and of 1, 2, 4 or 8 bytes
-  (N5). The execution-level parts of N3 and N4 (mixed-size or
+  (N5). The execution-level parts of N2, N3 and N4 (an atomic operation
+  on a union with a `volatile` member defined in another unit, mixed-size or
   overlapping accesses to atomic storage while another thread is live,
   in-place reallocation and unmapping of atomic storage) are not intake
   checks: they are hypotheses of the C17 corollary.

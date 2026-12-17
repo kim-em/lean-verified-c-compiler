@@ -1236,9 +1236,11 @@ concurrency PRs land.
 - **Each `libatomic` helper call is one atomic step for its
   C-observable effects**, whether the call is direct or through an
   environment-supplied pointer under the generic foreign-call contract
-  (the premise is about the helper, not the call form): its access to the atomic object and its
-  copies to and from the caller's buffers (`*val`, `*ret`, `*out`,
-  `*expected`, `*desired`) take effect together, in one environment
+  (the premise is about the helper, not the call form): its applicable
+  effects take effect together (for an object-access helper, its access
+  to the atomic object and its copies to and from the caller's buffers,
+  `*val`, `*ret`, `*out`, `*expected`, `*desired`; for a fence, its
+  fence; for a lock-free query, its answer), in one environment
   step of the calling thread while the call is pending, keeping the
   store order below and the buffering it permits. The helpers'
   instruction sequences (their half-word copies, retry loops and
@@ -1247,13 +1249,15 @@ concurrency PRs land.
   design relies on are stated with it, one per helper: the 1-, 2-,
   4- and 8-byte store, exchange, RMW and compare-exchange are locked
   whatever the order; the exact-width exchange writes `*ret` after its
-  release. Only naturally aligned objects of 1, 2, 4 and 8 bytes reach a
-  helper (CONCURRENCY.md 1.4, N5).
+  release. Only naturally aligned objects of 1, 2, 4 and 8 bytes reach an
+  object-access helper (CONCURRENCY.md 1.4, N5).
 - **The pinned runtime**: `libatomic.so.1.2.0` from the package
   `libatomic-14.2.1-7.amzn2023.0.3.x86_64`, SHA-256
   `02fef229ee9bee4d3373d21857c92da7b90b054af70dcd3a87620031975f4ae8`,
   checked by the hardware tests before they run. On the AMD host the
-  x86-TSO properties of SDM 11.2.2–11.2.4 that 5.2 models are a
+  guaranteed atomic operations and locked-operation atomicity of SDM
+  11.1.1–11.1.2 and the x86-TSO properties of SDM 11.2.2–11.2.4 that
+  5.2 and 5.4 rely on are a
   hardware premise too.
 
 
