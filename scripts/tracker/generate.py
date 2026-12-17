@@ -324,46 +324,54 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                "intake check in stages, so a program can show only the reasons of the first stage "
                "that refuses it; more may appear once those are removed.</li></ul></details>")
 
-    # Programs table.
+    # Programs table. The runtime and size columns appear once there is a
+    # lean-cc benchmark results file to compare; until then a note says so.
+    perf = any(k[0] == "lean-cc" for k in bench)
     out.append("<h2>Programs</h2>")
+    if not perf:
+        out.append("<p>No lean-cc benchmark results yet, so there are no runtime or code-size "
+                   "columns; each benchmark's page shows its gcc baselines.</p>")
+    head2 = "<th>gcc</th><th>clang</th>"
+    head1 = ("<th rowspan=2>Program</th><th rowspan=2>lean-cc</th><th rowspan=2>Blocked by</th>"
+             "<th colspan=2 class=\"text-center\">compile time vs</th>")
+    if perf:
+        head1 += ("<th colspan=4 class=\"text-center\">runtime vs gcc</th>"
+                  "<th colspan=4 class=\"text-center\">runtime vs clang</th>"
+                  "<th colspan=2 class=\"text-center\">size vs gcc</th>")
+        head2 += "".join(f"<th>{lv}</th>" for lv in RUN_LEVELS) * 2 + "<th>-O1</th><th>-Os</th>"
+    ncols = 6 + (10 if perf else 0)
     out.append('<div class="sticky-table"><table class="striped">')
-    out.append("<thead><tr><th rowspan=2>Program</th><th rowspan=2>lean-cc</th>"
-               "<th colspan=2 class=\"text-center\">compile time vs</th>"
-               "<th colspan=4 class=\"text-center\">runtime vs gcc</th>"
-               "<th colspan=4 class=\"text-center\">runtime vs clang</th>"
-               "<th colspan=2 class=\"text-center\">size vs gcc</th>"
-               "<th rowspan=2>Blocked by</th><th rowspan=2 class=\"spacer-col\"></th></tr><tr>"
-               "<th>gcc</th><th>clang</th>"
-               + "".join(f"<th>{lv}</th>" for lv in RUN_LEVELS) * 2 +
-               "<th>-O1</th><th>-Os</th></tr></thead>")
+    out.append(f"<thead><tr>{head1}<th rowspan=2 class=\"spacer-col\"></th></tr><tr>{head2}</tr></thead>")
     kinds = [("benchmark", "Benchmarks"), ("software", "Software"), ("classic", "Classics")]
     for kind, label in kinds:
         group = [p for p in progs if p.get("kind") == kind]
         if not group:
             continue
-        out.append(f'<tbody><tr class="kind-row"><th colspan=17>{esc(label)}</th></tr>')
+        out.append(f'<tbody><tr class="kind-row"><th colspan={ncols}>{esc(label)}</th></tr>')
         for p in group:
             name = p["name"]
             st = program_status(p)
             lc = ctime(p, "lean-cc", "-O1")
+            rs = per_prog.get(name, {})
+            tags = " ".join(f'<a class="tag" href="#u-{esc(u)}" title="{esc(ubs[u]["title"])}">{esc(u)}</a>'
+                            for u in sorted(rs, key=lambda u: ub_order(ubs, u)))
             cells = [f'<td><a href="p/{esc(name)}.html">{esc(p.get("title", name))}</a></td>',
                      status_cell(st),
+                     f'<td class="tags">{tags}</td>',
                      f"<td class=\"text-right\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
                      f"<td class=\"text-right\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
-            w = bench_workload(p)
-            mine = median(bench, ("lean-cc", "-O1"), w) if w else None
-            for comp in ("gcc", "clang"):
-                for lv in RUN_LEVELS:
-                    base = median(bench, (comp, lv), w) if w else None
-                    cells.append(f'<td class="text-right">{fmt_ratio(ratio(mine, base))}</td>')
-            mysize = size(bench, ("lean-cc", "-O1"), w) if w else None
-            for lv in ("-O1", "-Os"):
-                base = size(bench, ("gcc", lv), w) if w else None
-                cells.append(f'<td class="text-right">{fmt_ratio(ratio(mysize, base))}</td>')
-            rs = per_prog.get(name, {})
-            tags = " ".join(f'<span class="tag" title="{esc(ubs[u]["title"])}">{esc(u)}</span>'
-                            for u in sorted(rs, key=lambda u: ub_order(ubs, u)))
-            cells.append(f"<td class=\"tags\">{tags}</td><td class=\"spacer-col\"></td>")
+            if perf:
+                w = bench_workload(p)
+                mine = median(bench, ("lean-cc", "-O1"), w) if w else None
+                for comp in ("gcc", "clang"):
+                    for lv in RUN_LEVELS:
+                        base = median(bench, (comp, lv), w) if w else None
+                        cells.append(f'<td class="text-right">{fmt_ratio(ratio(mine, base))}</td>')
+                mysize = size(bench, ("lean-cc", "-O1"), w) if w else None
+                for lv in ("-O1", "-Os"):
+                    base = size(bench, ("gcc", lv), w) if w else None
+                    cells.append(f'<td class="text-right">{fmt_ratio(ratio(mysize, base))}</td>')
+            cells.append('<td class="spacer-col"></td>')
             out.append("<tr>" + "".join(cells) + "</tr>")
         out.append("</tbody>")
     out.append("</table></div>")

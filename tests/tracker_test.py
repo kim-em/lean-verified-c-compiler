@@ -74,6 +74,13 @@ check("display_path: any other host path by its base name only",
 check("display_path: a prefix of a directory name is not that directory",
       collect.display_path(cache + "/zlib/unpacked/zlib-1.3.1x/a.c", roots) == "a.c")
 
+check("sanitise: a warning's location relative to its record",
+      collect.sanitise(cache + "/zlib/unpacked/zlib-1.3.1/zlib.h:9:1: warning: w [attr.ignored]", roots)
+      == "zlib/zlib.h:9:1: warning: w [attr.ignored]")
+check("sanitise: host paths inside a message reduced to base names",
+      collect.sanitise("/usr/bin/ld: /tmp/lvcc-tracker-1/p/a.o: undefined reference to 'f'", roots)
+      == "ld: a.o: undefined reference to 'f'")
+
 dd = collect.dedupe([dict(code="a.b", message="m", file="h.h", line=1, col=1, unit="u1"),
                      dict(code="a.b", message="m", file="h.h", line=1, col=1, unit="u2"),
                      dict(code="a.b", message="m", file="h.h", line=2, col=1, unit="u2")])
@@ -214,6 +221,25 @@ try:
     check("generate: the gcc baselines from bench/results are shown on a benchmark page",
           "coremark" in text["p/coremark.html"] and re.search(r"\d+ B", text["p/coremark.html"]))
     check("generate: CompCert appears nowhere", "compcert" not in allt.lower())
+    check("generate: without lean-cc benchmark results, no runtime columns and a note",
+          "runtime vs gcc" not in text["index.html"] and "No lean-cc benchmark results yet" in text["index.html"])
+    # A lean-cc results file (here gcc -O1's, relabelled): ratios against gcc -O1 are 1.
+    with open(os.path.join(ROOT, "bench", "results", "gcc-O1.json")) as f:
+        fake = json.load(f)
+    fake.update(cc="lean-cc", cc_version="lean-cc 0.1.0")
+    fpath = os.path.join(work, "lean-O1.json")
+    with open(fpath, "w") as f:
+        json.dump(fake, f)
+    results["programs"][2].pop("missing")
+    with open(rpath, "w") as f:
+        json.dump(results, f)
+    out2 = os.path.join(work, "site2")
+    gen.main(["--results", rpath, "--out", out2, "--bench"] + benchfiles + [fpath])
+    idx2 = open(os.path.join(out2, "index.html"), encoding="utf-8").read()
+    row = re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', idx2).group(0)
+    cells = re.findall(r'<td class="text-right">([^<]*)</td>', row)
+    check("generate: with lean-cc benchmark results, runtime and size ratios against the baselines",
+          "runtime vs gcc" in idx2 and len(cells) == 12 and cells[3] == "1.00×" and cells[10] == "1.00×")
 
     for bad_name in ("../x", "A", ""):
         r2 = dict(results, programs=[dict(results["programs"][1], name=bad_name)])

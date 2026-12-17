@@ -40,7 +40,7 @@ TIMEOUT = 900
 # "error: MESSAGE [CODE]".
 DIAG = re.compile(r"^(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): )?error: "
                   r"(?P<msg>.*?)\s*\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
-MAX_DIAGS = 5000
+MAX_DIAGS = 50000
 MAX_OTHER = 20
 
 
@@ -98,6 +98,19 @@ def display_path(path, roots):
     if p.startswith("/usr/include/") or p.startswith("/usr/lib/gcc/"):
         return p
     return os.path.basename(p)
+
+
+LOCATED = re.compile(r"^(?P<file>[^:\s][^:]*):(?P<rest>\d+:\d+: .*)$")
+
+
+def sanitise(line, roots):
+    """LINE (a message that is not a coded diagnostic) with its leading
+    location shown as display_path shows it, and every other occurrence of
+    a root, or of any absolute path, reduced as display_path reduces it."""
+    m = LOCATED.match(line)
+    if m:
+        line = display_path(m.group("file"), roots) + ":" + m.group("rest")
+    return re.sub(r"(?<![\w.])/[^\s:'\"]+", lambda t: display_path(t.group(0), roots), line)
 
 
 def compiler_version(cc):
@@ -183,7 +196,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
                     x["file"] = display_path(x["file"], prog.roots)
                 x["unit"] = unit
             diags += d
-            other += [f"{unit}: {line}" for line in o]
+            other += [f"{unit}: {sanitise(line, prog.roots)}" for line in o]
         objs.append(obj)
     res["compile_seconds"] = round(res["compile_seconds"], 4)
     rcs = [u["rc"] for u in res["units"].values()]
@@ -203,7 +216,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
             exe = None
             res["status"] = "link-failed"
             if keep_diags:
-                other += [f"link: {line}" for line in err.splitlines() if line.strip()]
+                other += [f"link: {sanitise(line, prog.roots)}" for line in err.splitlines() if line.strip()]
     return res, exe, diags, other
 
 
