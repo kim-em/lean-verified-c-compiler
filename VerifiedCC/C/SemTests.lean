@@ -43,6 +43,33 @@ theorem plugRet_plug {e r r' e' : RExpr} (h : PlugRet e r r' e') : ∃ e₁, Plu
   | here => exact ⟨_, .here⟩
   | kid hk _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .kid hk h⟩
   | seqd _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .seqd h⟩
+  | pend _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .pend h⟩
+
+/-- A redex whose operands are evaluated, none with a pending store, and
+with at most two operands (no held read, `Red.compoundHeld`), has no
+step if it has none but `Red.defer`'s (docs/C-SEMANTICS.md, *Deferred
+stores and early reads*): that rule steps only where another steps to a
+value. -/
+theorem noStep_of_imm {X : Ctx} {n : CFrontend.Ast.ExprNode} {ty : CFrontend.Ast.QualType} {kids : List RExpr} {m : Mem}
+    (hk : ∀ k ∈ kids, k.done.isSome) (hl : kids.length ≤ 2)
+    (h : ∀ r' m', Red X (.op n ty kids) m r' m' → (∀ st e, r' ≠ .pend st e) → False) :
+    ∀ r' m', ¬ Red X (.op n ty kids) m r' m' := by
+  intro r' m' hr
+  by_cases hp : ∃ st e, r' = .pend st e
+  · cases hr with
+    | defer _ _ hi => exact h _ _ hi (fun _ _ h => by cases h)
+    | pendLift _ hi => simpa [RExpr.done] using hk _ (List.mem_of_getElem? hi)
+    | compoundHeld => simp at hl
+    | _ => obtain ⟨_, _, hp⟩ := hp; first | cases hp | (split at hp <;> cases hp)
+  · exact h _ _ hr fun st e he => hp ⟨st, e, he⟩
+
+/-- `noStep_of_imm`'s converse form: a step of such a redex gives one to
+no pending store. -/
+theorem nonPend_of_imm {X : Ctx} {n : CFrontend.Ast.ExprNode} {ty : CFrontend.Ast.QualType} {kids : List RExpr}
+    {m : Mem} {r' : RExpr} {m' : Mem} (hk : ∀ k ∈ kids, k.done.isSome) (hl : kids.length ≤ 2)
+    (h : Red X (.op n ty kids) m r' m') :
+    ∃ r'' m'', Red X (.op n ty kids) m r'' m'' ∧ ∀ st e, r'' ≠ .pend st e :=
+  Classical.byContradiction fun hne => noStep_of_imm hk hl (fun _ _ h' hnp => hne ⟨_, _, h', hnp⟩) _ _ h
 
 /-- A `PlugRed` position is a `Plug` one. -/
 theorem PlugRed.plug {e r r' e' : RExpr} (h : PlugRed e r r' e') : ∃ e₁, Plug e r r' e₁ := by
@@ -139,6 +166,7 @@ theorem clz_zero_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp :
     ¬ Red X (.op (.builtin (.clz 32) args "" false) ty [.val (.int 0) fp]) m r m' := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | builtin h => rw [show bitBuiltin (.clz 32) 0 = none by decide] at h; cases h
 
 /-- A builtin of the slice with no value for its operand is undefined: the
@@ -150,6 +178,7 @@ theorem bit_none_ub {b : Builtin} {a : Int} (X : Ctx) (args : Array Ast.Expr) (t
   refine ⟨⟨by simp [RExpr.done], hs⟩, ?_⟩
   rintro ⟨r, m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | builtin h => rw [hb] at h; cases h
 
 /-- `__builtin_clzll(0)` (64 bits) is undefined. -/
@@ -179,20 +208,21 @@ theorem ctz32_high_ub (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Fo
 theorem unreachable_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (m m' : Mem) (r : RExpr) :
     ¬ Red X (.op (.builtin .unreachable args "" false) ty []) m r m' := by
   intro h
-  cases h
+  cases h with
+  | pendLift _ hi => cases hi
 
 theorem unreachable_inSlice (args : Array Ast.Expr) (ty : QualType) :
     RedInSlice T (.op (.builtin .unreachable args "" false) ty []) := ⟨by simp, trivial⟩
 
-/-- A builtin without a semantics (here `__builtin_fabs`) does not
+/-- A builtin without a semantics (here `__builtin_complex`) does not
 evaluate its operands: it has no `Red` step at all, so an execution that
 reaches it is stuck, even if an operand would be undefined
-(`__builtin_fabs(1 / n)` with `n` zero). The builtins with a semantics
+(`__builtin_complex((double)(1 / n), 0.0)` with `n` zero). The builtins with a semantics
 unfold to their operands. -/
 theorem unsupported_builtin_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : ValueCat)
     (loc : SrcPos) (m m' : Mem) (r : RExpr) :
-    kidsOf (.builtin .fabs args "" false) = none ∧ kidsOf (.builtin (.popcount 32) args "" false) = some args.toList ∧
-      ¬ Red X (.src (.mk (.builtin .fabs args "" false) ty cat loc)) m r m' := by
+    kidsOf (.builtin .complex args "" false) = none ∧ kidsOf (.builtin (.popcount 32) args "" false) = some args.toList ∧
+      ¬ Red X (.src (.mk (.builtin .complex args "" false) ty cat loc)) m r m' := by
   refine ⟨rfl, rfl, ?_⟩
   intro h
   cases h with
@@ -275,7 +305,7 @@ def unitB : Program where
   globals := #[gv "counter" .external .definition, gv "s" .internal .tentative]
   functions := #[fd "add" .external .external (some addBody)]
 
-def L2 : Linked := { target := T, units := [unitA, unitB] }
+def L2 : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitA, unitB] }
 
 /-- The symbols: `counter` and `add` once each, the two `s` apart. -/
 theorem L2_syms : L2.syms = [⟨none, "counter"⟩, ⟨some 0, "s"⟩, ⟨none, "add"⟩, ⟨none, "main"⟩, ⟨some 1, "s"⟩] := by
@@ -335,8 +365,9 @@ theorem call_add_silent (m : Mem) (hm : InitMem L2 m) (E : EnvSpec) (a : Act) (c
       match i, hi with
       | 0, hi | 1, hi | 2, hi => cases hi; cases hp' <;> cases hv
   case asmEnter => simp_all [RExpr.done]
-  case atomicVol _ hp hv =>
-    cases hp with
+  case atomicVol =>
+    have hv := ‹AtomicVolStep _ _ _ _ _ _ _›
+    cases ‹PlugRet _ _ _ _› with
     | here => cases hv
     | kid hi hp' =>
       rename_i i _ _
@@ -464,6 +495,7 @@ theorem unseq_write_read_ub (m : Mem) :
   refine ⟨⟨by simp [RExpr.done], by simp [NodeInSlice, plusNode, arithIntOf]⟩, ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | farith hk => simp [arithFltOf] at hk
@@ -489,8 +521,22 @@ the side effect of `i++` on `i` are unsequenced, so there is no step. -/
 theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
     ¬ Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5) [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]])
       intObj r' m' := by
-  intro h
+  -- No step to a value; so none that defers the store (`Red.defer`).
+  suffices H : ∀ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5)
+      [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]]) intObj r' m' →
+      (∀ st e, r' ≠ .pend st e) → False by
+    intro h
+    by_cases hp : ∃ st e, r' = .pend st e
+    · cases h with
+      | defer _ _ hi => exact H _ _ hi (fun _ _ h => by cases h)
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | _ => obtain ⟨_, _, hp⟩ := hp; cases hp
+    · exact H _ _ h fun st e he => hp ⟨st, e, he⟩
+  intro r' m' h hnp
   cases h with
+  | defer => exact hnp _ _ rfl
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | assignNullptr _ ht => cases ht
   | assign _ hacc _ hs hcl =>
     have : accessOf ctxA.L.target (ex (.var (.local "i"))).ty = some (.int 4 true, 4) := rfl

@@ -41,8 +41,8 @@ mutations:
 * a declaration without an initialiser reached again (6.8p3):
   `init_indet`;
 * GNU range designators: `range_temp_first` (the step that sets the
-  temporary may run first), `range_temp_order` (a step that reads it may
-  not run before);
+  temporary runs first), `range_temp_order` (a step that reads it does
+  not run before), `range_temps_in_order` (nor does a later range's);
 * returning from a `_Noreturn` function (C11 6.7.4p8):
   `noreturn_ret_ub`, `noreturn_cross_unit`, `noreturn_ext_ret_ub` (an
   external one), `noreturn_ext_bad_ret` (not for a malformed return).
@@ -100,7 +100,7 @@ def unitE1 : Program := { unitA with enums := #[enumD, enumAB] }
 
 def unitE2 : Program := { unitA with enums := #[enumBA, enumAB2] }
 
-def LEn : Linked := { target := T, units := [unitE1, unitE2] }
+def LEn : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitE1, unitE2] }
 
 /-- Across units, entries are compared by their constants, not by their
 index in the tables: entry 1 of the first unit (`enum e { A, B }`) is
@@ -108,9 +108,9 @@ compatible with entry 0 of the second (`enum e { B = 1, A = 0 }`), not
 with entry 1 (`enum e { A, B = 2 }`); entry 0 of the first (`enum d`)
 with neither. Within one unit, an entry is compatible only with itself. -/
 theorem enumRel_units :
-    LEn.enumRel 0 1 1 0 = true ∧ LEn.enumRel 0 1 1 1 = false ∧ LEn.enumRel 0 1 0 0 = false ∧
-      LEn.enumRel 1 0 0 1 = true ∧ LEn.enumRel 0 0 1 1 = true ∧ LEn.enumRel 0 0 0 1 = false ∧
-      LEn.enumRel 0 1 2 0 = false := by
+    (LEn.enumRel 0 1).rel 1 0 = true ∧ (LEn.enumRel 0 1).rel 1 1 = false ∧ (LEn.enumRel 0 1).rel 0 0 = false ∧
+      (LEn.enumRel 1 0).rel 0 1 = true ∧ (LEn.enumRel 0 0).rel 1 1 = true ∧ (LEn.enumRel 0 0).rel 0 1 = false ∧
+      (LEn.enumRel 0 1).rel 2 0 = false := by
   decide +kernel
 
 /-- The type `enum e` of the two units is the same type for function
@@ -254,8 +254,11 @@ def badObj : Mem := mem1 { B0 with contents := fun i => if i = 0 then .int 1 els
 representation is undefined (C23 7.21.2p3). -/
 theorem nullptr_load_bad_rep_ub : RedUB ctxA npLoad badObj := by
   refine .nullptrAccess ⟨rfl, rfl⟩ .refl ?_
-  rintro ⟨r', m', h⟩
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | loadNullptr _ _ hl =>
     cases hl with
     | mk hr hb hd =>
@@ -275,8 +278,11 @@ theorem nullptr_load_bad_rep_ub : RedUB ctxA npLoad badObj := by
 7.21.2p3: no null pointer's representation). -/
 theorem nullptr_load_undef_ub : RedUB ctxA npLoad (mem1 (blk0 8 8 (.object true) .unit none false .undef)) := by
   refine .nullptrAccess ⟨rfl, rfl⟩ .refl ?_
-  rintro ⟨r', m', h⟩
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | loadNullptr _ _ hl =>
     cases hl with
     | mk hr hb hd =>
@@ -351,8 +357,11 @@ theorem pmem_bytes (a : Nat) (m' : Mem)
 /-- With block 1 at `0x1001`, the object's low byte is 1: no null
 pointer's representation, so the read has no step. -/
 theorem nullptr_load_no_step_1001 : ¬ ∃ r' m', Red ctxA npLoad (pmemAt 0x1001) r' m' := by
-  rintro ⟨r', m', h⟩
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | loadNullptr _ _ hl =>
     cases hl with
     | mk hr hb hd =>
@@ -376,8 +385,11 @@ theorem nullptr_load_placement_ub : RedUB ctxA npLoad pmem :=
 /-- Reading a dead `nullptr_t` object is undefined (C11 6.2.4p2). -/
 theorem nullptr_load_dead_ub : RedUB ctxA npLoad deadObj := by
   refine .nullptrAccess ⟨rfl, rfl⟩ .refl ?_
-  rintro ⟨r', m', h⟩
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | loadNullptr _ _ hl =>
     cases hl with
     | mk hr => cases hr with
@@ -444,10 +456,7 @@ theorem nullptr_zero_vol_none (E : EnvSpec) (k : Cont) (a : Act) (stk : List Fra
     ¬ Step L2 E log (.stmt .null (.initRest 0 vnpTy [.zero #[]] k) a stk m) (some ev) s := by
   intro h
   cases h with
-  | initZeroVol hst hsub _ _ _ _ _ _ _ _ hnp =>
-    obtain ⟨hi, he⟩ := List.getElem?_eq_some_iff.mp hst
-    have hi' := Nat.lt_one_iff.mp (by simpa using hi); subst hi'
-    simp only [List.getElem_cons_zero, InitStep.zero.injEq] at he; subst he
+  | initZeroVol hsub _ _ _ _ _ _ _ hnp =>
     simp [subobject] at hsub; obtain ⟨-, rfl⟩ := hsub; exact hnp rfl
 
 /-- `nullptr_t n = f();` with `f` reaching its `}`: the missing value is
@@ -562,8 +571,12 @@ theorem intPtrAdd_oob_ub :
       ¬ ∃ r' m', Red ctxA (.op (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT
         [.loc (.blk 0 0) [], .val (.ptr (.blk 0 16)) []]) lObj r' m' := by
   refine ⟨⟨rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩, ?_⟩
-  rintro ⟨r', m', h⟩
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | intPtrAdd _ hacc _ hl hpa =>
     cases hacc
     cases hl with
@@ -602,8 +615,12 @@ theorem intPtrAdd_int_high_ub :
       ¬ ∃ r' m', Red ctxA (.op (.intPtrAddAssign iVar pE 4 .pointerToInt) intTy
         [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) []]) hObj r' m' := by
   refine ⟨⟨rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩, ?_⟩
-  rintro ⟨r', m', h⟩
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | intPtrAdd _ hacc _ hl hpa hc =>
     cases hacc
     cases hl with
@@ -647,8 +664,11 @@ comma, but the read of `i` that `+=` makes is unsequenced with it (C11
 theorem intPtrAdd_read_conflict_ub (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (.op (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT
       [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) [⟨true, 0, 0, 8, true, false, false⟩]]) lObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | intPtrAdd _ hacc hnc hl =>
     cases hacc
     cases hl with
@@ -679,8 +699,11 @@ theorem intPtrAdd_funPtr_no_step (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (.op (.intPtrAddAssign lVar (.mk (.var (.global "g"))
         (.mk (.pointer (.mk (.function ⟨longQT, [], false, true⟩) {} none)) {} none) .rvalue default) 1 .pointerToInt)
       longQT [.loc (.blk 0 0) [], .val (.ptr (.blk 0 0)) []]) lObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | intPtrAdd _ _ _ _ _ _ _ _ hf => exact hf _ _ rfl rfl
 
 /-- `b += p` with `b` dead is undefined (the read of `b`): the node is in
@@ -688,8 +711,12 @@ the slice and has no step. -/
 theorem intPtrAdd_dead_ub (p : Ptr) :
     NodeInSlice T ipaN boolQT ∧ ¬ ∃ r' m', Red ctxA (ipaR p) deadObj r' m' := by
   refine ⟨⟨rfl, rfl, ⟨_, rfl⟩, .inr rfl, _, rfl, fun _ h => by cases h⟩, ?_⟩
-  rintro ⟨r', m', h⟩
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | intPtrAdd _ _ _ hl =>
     cases hl with
     | mk hr =>
@@ -752,17 +779,18 @@ def rGet : Ast.Expr := .mk (.conv .lvalue rLv false false) intTy .rvalue default
 from the temporary's assignment, `a[1]` from the temporary. -/
 def rSteps : List InitStep := [.store #[.element 0] rSet, .store #[.element 1] rGet]
 
-theorem rVar_temp : actR.rangeTemp "__range.0" = true ∧ actX.rangeTemp "x" = false := by
+theorem rVar_temp : isRangeTempVar rVar = true := by
   decide +kernel
 
 /-- The step that sets the temporary may run first. -/
 theorem range_temp_first (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps k) actR stk m) none
       (.expr (.src rSet) (.init 0 0 intTy) (.initRest 0 tableTy [.store #[.element 1] rGet] k) actR stk m) :=
-  .initStore (i := 0) rfl rfl (fun _ h => nomatch h) (fun _ _ h => by simp at h) (fun _ h => by simp at h)
+  .initStore rfl (fun _ h => nomatch h)
 
 /-- A step that reads the temporary may not run before the one that sets
-it: GCC evaluates the value once, before its stores. -/
+it: GCC evaluates the value once, before its stores, and every step is
+the first remaining one (C17 6.7.9p19). -/
 theorem range_temp_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
     ¬ Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps k) actR stk m) none
       (.expr (.src rGet) (.init 0 4 intTy) (.initRest 0 tableTy [.store #[.element 0] rSet] k) actR stk m) := by
@@ -770,10 +798,7 @@ theorem range_temp_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
   generalize hs : State.expr (.src rGet) (.init 0 4 intTy) (.initRest 0 tableTy [.store #[.element 0] rSet] k) actR
     stk m = s' at h
   cases h with
-  | @initStore _ _ _ i _ _ _ _ _ _ _ _ hi _ _ _ hord =>
-    match i, hi with
-    | 0, hi => cases hi; cases hs
-    | 1, hi => cases hi; exact absurd (hord _ (List.mem_singleton_self _)) (by decide +kernel)
+  | initStore => cases hs
   | _ => cases hs
 
 /-- A second range's temporary, at block 2. -/
@@ -794,21 +819,18 @@ with its own temporary. -/
 def rSteps2 : List InitStep :=
   [.store #[.element 0] rSet, .store #[.element 1] rGet, .store #[.element 2] rSet1, .store #[.element 3] rGet1]
 
-/-- The two ranges are independent: the second range's assigning store
-may run before both stores of the first (6.7.9p23); only stores sharing
-a temporary are ordered. -/
-theorem range_temps_independent (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
-    actR2.rangeTemp "__range.1" = true ∧
-    Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps2 k) actR2 stk m) none
-      (.expr (.src rSet1) (.init 0 8 intTy)
-        (.initRest 0 tableTy [.store #[.element 0] rSet, .store #[.element 1] rGet, .store #[.element 3] rGet1] k)
-        actR2 stk m) :=
-  ⟨by decide +kernel, .initStore (i := 2) rfl rfl (fun _ h => nomatch h) (fun h => absurd h (by
-    rintro (h | ⟨_, _, _, _, _, he, hs, hc, -⟩)
-    · exact absurd h (by decide +kernel)
-    · cases he
-      rw [show subobject L2.target (L2.comps actR2.unit) tableTy [.element 2] = some (8, intTy) from rfl] at hs
-      cases hs; cases hc)) (by decide +kernel)⟩
+/-- Nor does the second range's assigning store run before the stores of
+the first: the steps are taken in list order (C17 6.7.9p19), the
+evaluations with them. -/
+theorem range_temps_in_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (l : Option Event) (s : State)
+    (h : Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps2 k) actR2 stk m) l s) :
+    s = .expr (.src rSet) (.init 0 0 intTy) (.initRest 0 tableTy (rSteps2.drop 1) k) actR2 stk m := by
+  unfold rSteps2 at h
+  cases h with
+  | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
+  | initStore hsub =>
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps actR2.unit) tableTy [.element 0] = some (0, intTy))
+    rfl
 
 /-! ### `#pragma` -/
 
@@ -848,7 +870,7 @@ def unitNr1 : Program := { unitA with functions := #[fNr] }
 
 def unitNr2 : Program := { unitA with functions := #[{ fd "f" .external .none none with noreturn := true }] }
 
-def LNr : Linked := { target := T, units := [unitNr1, unitNr2] }
+def LNr : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitNr1, unitNr2] }
 
 /-- A return from `f` is undefined when another unit declares it
 `_Noreturn` (C11 6.7.4p8, the same function by 6.2.2p2), though its
@@ -862,7 +884,7 @@ theorem noreturn_cross_unit (E : EnvSpec) (v : Val) (k : Cont) (stk : List Frame
 
 /-- A unit declaring `_Noreturn int stop(void);`, defined by no unit. -/
 def LStop : Linked :=
-  { target := T, units := [{ unitA with functions := #[{ fd "stop" .external .none none with noreturn := true }] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitA with functions := #[{ fd "stop" .external .none none with noreturn := true }] }] }
 
 def stopFrame : Frame := .pending "stop" [] [] intTy (.hole []) .discard .stop actA
 

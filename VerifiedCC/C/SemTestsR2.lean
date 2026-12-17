@@ -67,6 +67,7 @@ theorem and_short_circuit_settles (m m' : Mem) (r : RExpr) :
       r = .val (.int 0) [⟨false, 0, 0, 4, true, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩] := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | logAndL ht => simp [truth] at ht; subst ht; rfl
 
 /-- The same for `x++ || 1` with `x` 1 (6.5.14p4). -/
@@ -75,6 +76,7 @@ theorem or_short_circuit_settles (m m' : Mem) (r : RExpr) :
       r = .val (.int 1) [⟨false, 0, 0, 4, true, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩] := by
   intro h
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | logOrL ht => simp [truth] at ht; subst ht; rfl
 
 /-! ### The read of compound assignment: `x += (x = 3, 4)` -/
@@ -88,8 +90,11 @@ read of `x` that `+=` makes is unsequenced with it (C11 6.5p2,
 6.5.16.2p3): undefined. -/
 theorem compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
     ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) [⟨true, 0, 0, 4, true, false, false⟩]]) intObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target lx.ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
@@ -106,8 +111,11 @@ def ptrCompNode : ExprNode := .ptrCompoundAssign lp (ex (.intConst 0)) 4 false
 /-- The same for `p += (p = q, 1)` on a pointer. -/
 theorem ptr_compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
     ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false, false⟩]]) intObj r' m' := by
-  intro h
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | ptrCompound _ _ hnc hl =>
     cases hl with
     | mk hr _ _ =>
@@ -159,7 +167,7 @@ def unitPA : Program where
   globals := #[gA, gPA]
   functions := #[]
 
-def LPA : Linked := { target := T, units := [unitPA] }
+def LPA : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitPA] }
 
 /-- `a + 3` is outside `a` (C11 6.5.6p8), so the initialiser is undefined
 (6.6p9), in any memory in which `a` (block 0) is its 8-byte object,
@@ -182,6 +190,7 @@ theorem static_init_ops_ub (m : Mem) (hb : m.blocks 0 = some (blk0 8 4 (.object 
       .kid (i := 0) rfl .here, .inl ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩⟩
   rintro ⟨r', m', hr⟩
   cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrAdd _ hp =>
     cases hp with
     | blk hb' _ _ _ _ hle =>
@@ -200,8 +209,11 @@ theorem null_array_decay_ub (m : Mem) :
     RedInSlice T (.op decayNode ptrTy [.loc (.addr 0) []]) ∧
       ¬ ∃ r' m', Red ctxA (.op decayNode ptrTy [.loc (.addr 0) []]) m r' m' := by
   refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
-  rintro ⟨r', m', h⟩
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arrayDecay _ hr => cases hr
 
 /-- `&*p` with `p` null is still defined (C11 6.5.3.2p3): no decay, no
@@ -267,7 +279,7 @@ def unitKD : Program where
   globals := #[]
   functions := #[knrF]
 
-def LK : Linked := { target := T, units := [unitKP, unitKD] }
+def LK : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitKP, unitKD] }
 
 /-- The prototype has one parameter and the definition two (C11
 6.7.6.3p15): the units do not link, though `funCompat` alone accepts the
@@ -300,7 +312,7 @@ def unitG : Program where
   globals := #[]
   functions := #[{ fd "g" .external .none none with type := .mk intTy [pa2] false true }]
 
-def LG : Linked := { target := T, units := [unitG] }
+def LG : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitG] }
 
 /-- The environment defines `int g(int (*)[])`. -/
 def gSpec : EnvSpec :=
@@ -340,7 +352,7 @@ def unitH : Program where
   globals := #[]
   functions := #[hF]
 
-def LH : Linked := { target := T, units := [unitH] }
+def LH : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitH] }
 
 /-- `h`, exported, shared at 64. -/
 def hMem : Mem := mem1 (blk0 1 1 (.function (some 0) "h") .unit (some 64) true)
@@ -377,7 +389,7 @@ def unitAI : Program where
   globals := #[gAI]
   functions := #[]
 
-def LAI : Linked := { target := T, units := [unitAI] }
+def LAI : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAI] }
 
 /-- The environment's `a` cannot be one byte long: any definition of it
 holds a whole number of `int`s, at least one (C11 6.7.6.2p1). -/
@@ -406,7 +418,7 @@ def unitSF : Program where
   globals := #[]
   functions := #[sF, mainFd { mainRet0 with body := .ret (some (ex callSF)) }]
 
-def LSF : Linked := { target := T, units := [unitSF] }
+def LSF : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitSF] }
 
 /-- `f` has internal linkage and no definition in its unit (C11 6.9p3):
 the units do not link, so the environment cannot supply it. -/
@@ -492,7 +504,7 @@ theorem putchar_output_checked (k : Cont) (m : Mem) :
 /-- No ABI value is one of a bit-field width type (`IntKind.bits`): it is
 no parameter or result type (`OfAbi.int`), even at a width of a scalar. -/
 theorem ofAbi_bits_none (m m' : Mem) (a : AbiVal) (r : Val) :
-    ¬ OfAbi Target.x86_64_linux #[] m (.int (.bits false 32)) a m' r := by
+    ¬ OfAbi Target.x86_64_linux #[] #[] m (.int (.bits false 32)) a m' r := by
   intro h
   cases h <;> simp_all [IntKind.isBits]
 
@@ -546,7 +558,7 @@ theorem call_entry_saves_arg_fp (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : L
     (Linked.compatTy_none (by decide))
     (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl
     (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁
-      (.cons (v := .int 2) rfl rfl ⟨_, small_consistent _ h₂⟩ hs₂ .nil)))⟩
+      (.cons (v := .int 2) rfl rfl ⟨_, small_consistent _ h₂⟩ hs₂ .nil))) rfl⟩
   rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
 
 end VerifiedCC.C.SemTestsR2

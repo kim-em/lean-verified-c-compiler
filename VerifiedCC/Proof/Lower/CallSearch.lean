@@ -13,14 +13,14 @@ import VerifiedCC.Proof.Lower.MatchSeqEq
 match (`exprMatch_call`). At a call instruction heading the operand
 match's code:
 
-* the match decomposes at its head (`MR.decomp`), which is the call node
+* the match decomposes at its head (`MRAt.decomp`), which is the call node
   (`Own.callHead`), C having unfolded and evaluated what it needs to
   reach it, in memory it leaves unchanged;
-* C catches up on the call's code-less operands (`MCallee.catchUp`,
-  `MArgs.catchUp`) to the values of the lowered callee and arguments,
+* C catches up on the call's code-less operands (`MCalleeAt.catchUp`,
+  `MArgsAt.catchUp`) to the values of the lowered callee and arguments,
   or goes wrong; with conflicting accesses it goes wrong too;
 * the caught-up expression is still a match (`MCtx`), so it has no hole
-  and the call node is its only ready call node (`MR.good`);
+  and the call node is its only ready call node (`MRAt.good`);
 * the arguments' lowered types are their types at the ABI boundary
   (`ValOk`, `Typed.argList`), the values fit them (`TyOK`), and the
   call's destination has its lowered result type (`CallRes`);
@@ -143,7 +143,7 @@ theorem callSearch : CallSearch := by
   rw [← hX] at hAt
   obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
   obtain ⟨⟨_, _, ht, _⟩, _⟩ := hinv.typed
-  rcases MR.decomp hAt hm (by simp) hg ht with hw | ⟨K₁, h, n₀, c₀, r₀, n₀', tail₀, hK₁, hs, hcode, -, ho, hgh, hth, hmc⟩ |
+  rcases MRAt.decomp hAt hm (by simp) hg ht with hw | ⟨K₁, h, n₀, c₀, r₀, n₀', tail₀, hK₁, hs, hcode, -, ho, hgh, hth, hmc⟩ |
     ⟨_, _, _, _, _, _, _, -, -, hcode, -, ho, -⟩
   · exact .inl hw.bad
   rotate_left
@@ -155,13 +155,13 @@ theorem callSearch : CallSearch := by
   simp only [List.cons_append, List.nil_append, List.cons.injEq, true_and] at hcode
   subst hcode
   have hmid := isCtx_mid (.call fn cargs fty) ty [] ks
-  obtain ⟨hn₀₁, -, hrf⟩ := MCallee.bounds hcal
-  have hn₁₂ := (MArgs.bounds hargs).1
-  rcases MCallee.catchUp hAt hcal (gr_kid hgh (by simp)) (tr_kid hth (by simp)) (m := m) with
+  obtain ⟨hn₀₁, -, hrf⟩ := MCalleeAt.bounds hcal
+  have hn₁₂ := (MArgsAt.bounds hargs).1
+  rcases MCalleeAt.catchUp hAt hcal (gr_kid hgh (by simp)) (tr_kid hth (by simp)) (m := m) with
     ⟨vp, fpf, hsf, hvp⟩ | hwf
   rotate_left
   · exact .inl ((((hwf.ctx hmid).ctx hK₁).pre hs).bad)
-  rcases MArgs.catchUp hAt hargs rfl (fun k hk => gr_kid hgh (by simp [hk])) (fun k hk => tr_kid hth (by simp [hk]))
+  rcases MArgsAt.catchUp hAt hargs rfl (fun k hk => gr_kid hgh (by simp [hk])) (fun k hk => tr_kid hth (by simp [hk]))
     (.call fn cargs fty) ty [.val vp fpf] (m := m) with hwa | ⟨ks', ws, fps, hsa, hvals, hpw, hmargs⟩
   · exact .inl (((((hwa.ctx hK₁).pre ((hsf.ctx hmid).ctx hK₁)).pre hs)).bad)
   -- The caught-up call node.
@@ -172,10 +172,10 @@ theorem callSearch : CallSearch := by
     have hcal' : MCallee X.E (a'.ctx us) a'.temps m (.val vp fpf) n₀ [] f n₁ := .val hvp hrf hn₀₁
     have hargs' := hmargs a'.temps m (AgreeBelow.refl _)
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
-    · simpa using MR.callVoid hcal' hargs' (.inl rfl) hsig hret hvo
-    · simpa using MR.callVal hcal' hargs' (.inl rfl) hsig hret hvo
+    · simpa using MRAt.callVoid hcal' hargs' (.inl rfl) hsig hret hvo
+    · simpa using MRAt.callVal hcal' hargs' (.inl rfl) hsig hret hvo
   have hme := hmc _ _ _ _ hmh (AgreeBelow.refl _)
-  have hgood := (MR.good hme).1
+  have hgood := (MRAt.good hme).1
   have hready : ReadyCall h' := ⟨fn, cargs, fty, ty, _, rfl, fun k hk => by
     rcases List.mem_cons.1 hk with rfl | hk
     · rfl
@@ -187,7 +187,7 @@ theorem callSearch : CallSearch := by
   · exact .inl (silentBad_of_star hstar (silentBad_of_conflict hcf))
   have hsrc : ∃ c l, SrcT _ (.mk (.call fn cargs fty) ty c l) := (tr_op hth).1
   obtain ⟨cc, ll, hsrc⟩ := hsrc
-  refine .inr ⟨K₁ h', m, fn, cargs, fty, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf,
+  refine .inr ⟨K₁ h', m, fn, cargs, fty, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf, hgood.1.2,
     fun x => ⟨_, hK₁ h' x⟩, by simp [C.valsOf, hvals], ?_, hvp, evalList_of hpw,
     argList_abi (call_argList hsrc) hvo, argFits_of hpw, hAt.T ▸ hsig, ?_, ?_, hV, ?_⟩
   · intro fn' cargs' fty' ty' kids' x e'' hp hd
@@ -202,9 +202,9 @@ theorem callSearch : CallSearch := by
     exact hX
   · intro e' hp fp e'' v m'' hp2 hdok
     obtain ⟨e₀, hp2', hse⟩ := hp2.plug
-    obtain ⟨rfl, hp3⟩ := plug_hole hgood.1 hp hp2'
+    obtain ⟨rfl, hp3⟩ := plug_hole hgood.1.1 hp hp2'
     obtain ⟨-, rfl⟩ := hgood.2 _ _ _ _ _ hp3 (hK₁ h' _) hready hready
-    refine .inl ⟨n, rest, r, n', tail, MR.seqEq ?_ hse, hK, by rw [setDst_ctx, setDst_fn]; exact hf⟩
+    refine .inl ⟨n, rest, r, n', tail, MRAt.seqEq ?_ hse, hK, by rw [setDst_ctx, setDst_fn]; exact hf⟩
     rw [setDst_ctx]
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
     · have hv : v = .void := DstOK.none hdok

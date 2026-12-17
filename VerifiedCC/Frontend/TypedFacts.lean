@@ -43,7 +43,7 @@ theorem Typed.func_noVariadic {T : Target} {d : FunctionDecl} {body : FunctionBo
   exact h.1.1.1.1.1.2.1.1.1
 
 /-- A function `Typed.func` accepts has no volatile parameter (they are
-of slice types, which are unqualified). -/
+of slice types, which are not `volatile`). -/
 theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBody}
     (h : Typed.func T p d body = true) : C.hasVolParam body = false := by
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
@@ -55,11 +55,59 @@ theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBo
     simp only [Slice.QualType.slice?] at h
     split at h
     · rename_i hn
-      simp only [Slice.plainQuals, Quals.isNone, Bool.and_eq_true, Bool.not_eq_true'] at hn
-      exact hn.1.1.2
+      simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hn
+      exact hn.1
     · simp at h
   rw [key _ (hs q hq)] at hv
   cases hv
+/-! ### At either flag (`TypedAt`) -/
+
+theorem TypedAt.funcs {fl : Bool} (h : TypedAt fl p) : ∀ f ∈ p.functions.toList, (match f.body with
+    | some b => Typed.func Target.x86_64_linux p f b fl
+    | none => !(C.usedSyms p).contains f.symbol || (f.type.prototyped && !f.type.variadic)) = true := by
+  simp only [TypedAt, Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h; exact h.1.2
+
+/-- `Typed.func_noVariadic` at either flag. -/
+theorem Typed.func_noVariadicAt {fl : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func T p d body fl = true) : d.type.variadic = false := by
+  cases fl
+  · exact Typed.func_noVariadic h
+  · simp only [Typed.func, Typed.funTypeOk, Bool.and_eq_true, Bool.not_eq_true'] at h
+    exact h.1.1.1.1.1.2.1.1.1
+
+/-- A floating type of the slice is not `volatile` (`QualType.flt?`
+asks plain qualifiers). -/
+theorem flt_notVolatile {t : QualType} (h : (Slice.QualType.flt? t).isSome = true) : t.quals.volatile = false := by
+  obtain ⟨t, qs, w⟩ := t
+  show qs.volatile = false
+  cases t <;> simp [Slice.QualType.flt?] at h
+  rename_i k
+  cases k <;> simp [Slice.plainQuals, Quals.isNone] at h <;> exact h.1.1.2
+
+/-- `Typed.func_noVolParam` at either flag: a floating parameter's type
+is unqualified (`QualType.flt?`). -/
+theorem Typed.func_noVolParamAt {fl : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func T p d body fl = true) : C.hasVolParam body = false := by
+  cases fl
+  · exact Typed.func_noVolParam h
+  · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
+    have hs := h.1.1.1.1.1.1.1.1.2
+    simp only [C.hasVolParam, List.any_eq_false]
+    intro q hq hv
+    have key : ∀ t : QualType, ((Slice.QualType.slice? t).isSome || (Slice.QualType.flt? t).isSome) = true →
+        t.quals.volatile = false := by
+      rintro ⟨t, qs, w⟩ h
+      simp only [Bool.or_eq_true] at h
+      rcases h with h | h
+      · simp only [Slice.QualType.slice?] at h
+        split at h
+        · rename_i hn
+          simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hn
+          exact hn.1
+        · simp at h
+      · exact flt_notVolatile h
+    rw [key _ (hs q hq)] at hv
+    cases hv
 end
 
 end VerifiedCC.Frontend

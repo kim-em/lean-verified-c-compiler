@@ -15,7 +15,7 @@ them is final, undefined behaviour or an environment violation, or has a step
 (`SInv.progress`).
 
 `progress_units` has the shape of lane G's `ProgressStatement`, for the
-linked program `srcOf units`, with the hypotheses `Typed` and `Scoped`
+linked program `srcOf .x86_64_linux units`, with the hypotheses `Typed` and `Scoped`
 of each unit in place of `InSlice`: neither `InSlice` nor `Typed`
 requires a variable to be used inside its scope, and `Typed` admits an
 integer conversion between pointer types, both of which are stuck (see
@@ -48,8 +48,8 @@ options of any type), as lane G's `ProgressStatement` states it, with
 `Typed` and `Scoped` of each unit as hypotheses. -/
 theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Program)) (m₀ : Mem)
     (ht : ∀ u ∈ units, Typed u.2) (hs : ∀ u ∈ units, Scoped u.2)
-    (h₀ : InitMem { target := Target.x86_64_linux, units := units.map (·.2) } m₀) (tr : List Event) :
-    ¬ Behaves (openLTS { target := Target.x86_64_linux, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
+    (h₀ : InitMem { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := units.map (·.2) } m₀) (tr : List Event) :
+    ¬ Behaves (openLTS { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
   refine progress E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_⟩ h₀ tr
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact ht u hu

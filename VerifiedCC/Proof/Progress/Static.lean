@@ -22,12 +22,12 @@ open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.C
 /-! ### Slice types -/
 
 theorem slice_ty {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
-    ∃ t qs w, q = .mk t qs w ∧ qs.isNone = true ∧ Slice.CType.slice? t = some τ := by
+    ∃ t qs w, q = .mk t qs w ∧ qs.volatile = false ∧ Slice.CType.slice? t = some τ := by
   obtain ⟨t, qs, w⟩ := q
   simp only [Slice.QualType.slice?] at h
   split at h
   · rename_i hq
-    simp only [Slice.plainQuals, Bool.and_eq_true] at hq
+    simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hq
     exact ⟨t, qs, w, rfl, hq.1, h⟩
   · cases h
 
@@ -52,8 +52,7 @@ theorem scalar_access {q : QualType} (h : (Slice.QualType.slice? q).isSome = tru
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, hn, ht⟩ := slice_ty hτ
   refine ⟨?_, ?_⟩
-  · simp only [Quals.isNone, Bool.and_eq_true, Bool.not_eq_true'] at hn
-    exact hn.1.2
+  · exact hn
   · rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
     · cases k <;> first | rfl | simp [Slice.intKindOk] at hk
     · obtain ⟨t', _, _⟩ := q'
@@ -90,6 +89,13 @@ theorem slice_notComp {q : QualType} (h : (Slice.QualType.slice? q).isSome = tru
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
   rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> intro c hc <;> cases hc
+
+/-- Nor of enumerated type. -/
+theorem slice_notEnum {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
+    ∀ e, q.ty.nonAtomic ≠ .enum e := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
+  rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> intro e he <;> cases he
 
 /-- Nor are the arguments of a typed call. -/
 theorem argList_notComp {X : Typed.Ctx} :

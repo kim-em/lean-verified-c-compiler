@@ -108,19 +108,30 @@ structure ARel (fa : Cfg.FAct) (a : Act) : Prop where
 def BodyOf (fn : Cfg.Func) (body : List Cfg.Inst) (term : Cfg.Term) : Prop :=
   ∃ l blk pre, (l, blk) ∈ fn.blocks ∧ blk.body = pre ++ body ∧ blk.term = term
 
-/-- The `Mx` code of the rest of a flat block. -/
-def selRest (body : List Cfg.Inst) (term : Cfg.Term) : List Mx.Instr :=
-  body.flatMap (selInst opt) ++ (selTerm opt term).1
+/-- The `Mx` code of the rest of a flat block, tiled from scratch index
+`k`. -/
+def selRest (k : Nat) (body : List Cfg.Inst) (term : Cfg.Term) : List Mx.Instr :=
+  (selBody opt body k).1 ++ (selTerm opt term (selBody opt body k).2).1
+
+/-- The `Mx` terminator of the rest of a flat block, tiled from scratch
+index `k`. -/
+def selEnd (k : Nat) (body : List Cfg.Inst) (term : Cfg.Term) : Mx.Term :=
+  (selTerm opt term (selBody opt body k).2).2
+
+theorem selRest_nil (k : Nat) (term : Cfg.Term) : selRest opt k [] term = (selTerm opt term k).1 := rfl
+
+theorem selEnd_nil (k : Nat) (term : Cfg.Term) : selEnd opt k [] term = (selTerm opt term k).2 := rfl
 
 inductive FrRel : Mx.Frame → Cfg.FFrame → Prop
-  | internal {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {rest : List Cfg.Inst} {term : Cfg.Term} :
+  | internal {k : Nat} {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {rest : List Cfg.Inst} {term : Cfg.Term} :
       ARel gs opt FL fa a → BodyOf fa.fn rest term →
-      FrRel (.internal a (selDst dst) (selRest opt rest term) (selTerm opt term).2) (.internal fa dst rest term)
-  | pending {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {fret : Option Sty} {f : String} {rest : List Cfg.Inst}
-      {term : Cfg.Term} :
+      FrRel (.internal a (selDst dst) (selRest opt k rest term) (selEnd opt k rest term)) (.internal fa dst rest term)
+  | pending {k : Nat} {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {fret : Option Sty} {f : String}
+      {rest : List Cfg.Inst} {term : Cfg.Term} :
       ARel gs opt FL fa a → BodyOf fa.fn rest term → (∀ d, dst = some d → fret = some d.1) →
       (∀ d, dst = some d → d.1.isFlt = false) →
-      FrRel (.pending a (selDst dst) (selRest opt rest term) (selTerm opt term).2) (.pending fa dst fret f rest term)
+      FrRel (.pending a (selDst dst) (selRest opt k rest term) (selEnd opt k rest term))
+        (.pending fa dst fret f rest term)
 
 inductive StkRel : List Mx.Frame → List Cfg.FFrame → Prop
   | nil : StkRel [] []
@@ -128,11 +139,12 @@ inductive StkRel : List Mx.Frame → List Cfg.FFrame → Prop
       FrRel gs opt FL mf ff → StkRel stk fstk → (Cfg.NotInternal fstk → mf.act.outSP = ff.act.callerSp) →
       StkRel (mf :: stk) (ff :: fstk)
 
-/-- Related run states at a tile boundary. -/
-structure Bnd (a : Act) (code : List Mx.Instr) (term : Mx.Term) (stk : List Mx.Frame) (m : Mx.FMem)
+/-- Related run states at a tile boundary, the rest of the block tiled
+from scratch index `k`. -/
+structure Bnd (k : Nat) (a : Act) (code : List Mx.Instr) (term : Mx.Term) (stk : List Mx.Frame) (m : Mx.FMem)
     (fa : Cfg.FAct) (body : List Cfg.Inst) (fterm : Cfg.Term) (fstk : List Cfg.FFrame) : Prop where
-  code : code = selRest opt body fterm
-  term : term = (selTerm opt fterm).2
+  code : code = selRest opt k body fterm
+  term : term = selEnd opt k body fterm
   act : ARel gs opt FL fa a
   body : BodyOf fa.fn body fterm
   srel : StkRel gs opt FL stk fstk
@@ -178,7 +190,7 @@ theorem StkRel.reserved_at {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : Fl
   | cons hf _ _ ih =>
       cases hf with
       | internal ha _ => simp only [stkReserved, Cfg.stackReserved, ha.reserved, ih]
-      | @pending a fa _ _ _ _ _ ha _ _ _ =>
+      | @pending _ a fa _ _ _ _ _ ha _ _ _ =>
           simp only [stkReserved, Cfg.stackReserved, ha.reserved, ih, ha.sp]
           by_cases h1 : frameBase fa.sp ≤ x <;> by_cases h2 : x < fa.sp <;> simp [h1, h2] <;>
             cases Cfg.FAct.reserved fa x <;> simp

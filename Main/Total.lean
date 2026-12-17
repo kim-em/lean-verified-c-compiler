@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Main.Compose
+import Main.Links
 import VerifiedCC.Proof.Emit.TotalUnit
 import VerifiedCC.Proof.Destruct.Names
 import VerifiedCC.Proof.Emit.Placeable
@@ -13,14 +14,17 @@ import VerifiedCC.Proof.Asm.CheckSpec
 
 `total_of_passes` (`Main/Compose.lean`) with every premise discharged:
 the lowering's totality (`Proof.Lower.total`, from the first slice,
-`Bounds`, `Names` and `Typed`), linearisation's and selection's
-(`Linearise.ok`, `Select.ok_of_cfgOk`), the checks after linearisation
-(`lin_checks_of_slice`), and emission's (`Emit.total'`, from the asm
+`Bounds`, `Names` and `Typed`), the middle end's and selection's
+(`middle_ok`: `Linearise.ok` and `Ssa.ssa_ok`; `Select.ok_of_cfgOk`), the
+checks after the middle end (`lin_checks_of_slice`, with
+`Ssa.ssa_shapeExtra` and `Ssa.ssa_progExtra`), and emission's (`Emit.total'`, from the asm
 library's checker's specification `checkSpec`, `NamesOk'` of the
 selected unit, `namesOk'_of`, and emission's checks, `unitChecks_of_lower`
 with `Placeable.emitUnit_placeable`, both kept by register allocation
 and SSA destruction: `Destruct.namesOk'_prepare`,
-`Destruct.unitChecks_prepare`, `Destruct.prepare_ok`).
+`Destruct.unitChecks_prepare`, `Destruct.prepare_ok`). The statement's
+link conjunct follows from the first (`Links.total_of_compiles`: the
+compiled objects of linked units link, `Main/Links.lean`).
 -/
 
 namespace VerifiedCC.Main
@@ -30,13 +34,13 @@ open VerifiedCC.Compile VerifiedCC.Backend VerifiedCC.Proof.Emit
 /-- **Theorem 1 (totality) for the intake**: every unit of the intake
 within the first slice's bounds and names compiles. -/
 theorem total_intake : TotalIntakeStatement compileObj :=
-  total_of_passes (Accepted := fun p => Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p)
+  Links.total_of_compiles <| total_of_passes (Accepted := fun p => Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p)
     (CfgOk := IR.Cfg.Ok) (MxOk := X64.Mx.Unit.Ok)
     (NamesOk := fun o m => NamesOk' o m ∧
       X64.unitChecks m (X64.emitUnit o (X64.prepare m) X64.place).sections = true)
     (fun _ h => Proof.Lower.total h.1.1 h.2.1 h.2.2 h.1.2.1 h.1.2.2)
     (fun _ h => ⟨h.1.2.1, h.1.2.2⟩)
-    (fun _ h => Linearise.ok h)
+    (fun _ h => middle_ok h)
     (lin_checks_of_slice fun _ h => h.1.1)
     (fun _ h hx => X64.Select.Select.ok_of_cfgOk h hx)
     (fun _ _ _ ho _ hq => ⟨namesOk'_of hq ho, unitChecks_of_lower hq (Placeable.emitUnit_placeable' _ _ _)⟩)

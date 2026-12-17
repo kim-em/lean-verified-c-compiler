@@ -16,7 +16,7 @@ import VerifiedCC
 A `.c` input goes through `lean-c-frontend` and the first-slice intake
 (`Driver.Frontend`), then through the verified pipeline
 (`Compile.compileUnit`, the function both main theorems are about:
-lower, linearise, select, emit), whose program the asm library prints
+lower, linearise, ssa, select, emit), whose program the asm library prints
 as GNU `as` source (`Driver/CUnit.lean`). A unit outside the slice, or one
 the compiler rejects (`CompileError.rejected`), gets its reasons and a
 non-zero exit; an internal error (`CompileError.internal`, unreachable on
@@ -32,9 +32,12 @@ linked-image check (`Driver/CheckImage.lean`) runs on the linked file,
 mandatory (lean-cc fails if the image does not match): a freestanding
 link (`-nostdlib`), which the driver makes static and non-PIE with its
 own startup code (`Driver.freestandingLink`), and a link with the host C
-library, which it makes non-PIE with eager binding (`Driver.hostLink`,
-`CheckImage.dynLinkFlags`). Only a link the user asks to be outside the
-check's scope (`uncheckedReason`: their `-pie`, `-static` or `-z lazy`)
+library, which gcc makes a PIE or not as its own default is (the
+driver adds no `-pie` or `-no-pie`), with eager binding
+(`Driver.hostLink`, `CheckImage.dynLinkFlags`; a user's `-pie` or
+`-no-pie` selects the kind, also checked). Only a link the user asks to
+be outside the check's scope (`uncheckedReason`: their `-static` or
+`-z lazy`)
 is not checked: the driver says so on standard error (`uncheckedNote`),
 or, under `-fvcc-require-image-check`, refuses the link (`linkRefusal`).
 This is a temporary deviation from PLAN.md (Testing, item 6), recorded
@@ -83,8 +86,9 @@ partial def expandResponse (args : List String) (active : List String := []) : I
 
 /-- Elaborate a C input and check it against the first slice, or fail
 with the frontend's diagnostics and the slice's rejections. -/
-def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) : IO CFrontend.Ast.Program := do
-  match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path) with
+def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) (macroMaps : List String := []) :
+    IO CFrontend.Ast.Program := do
+  match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroMaps)) with
   | .ok p => pure p
   | .error e => die e
 
@@ -108,7 +112,7 @@ it honours all the others as it is. Each compiled unit is recorded in
 record (`UnitRecord.noteAsm`, of `CUnit.recordOf` with the options `o`),
 which every object made of it carries into the links it goes into. -/
 def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Options)
-    (fo : Except String CFrontend.Options) (_settings : Codegen) (i : Input) : IO String := do
+    (fo : Except String CFrontend.Options) (settings : Codegen) (i : Input) : IO String := do
   match i.lang with
   | .c => do
     -- The frontend reads a file; standard input was consumed by the host
@@ -118,11 +122,11 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let fo ← match fo with
       | .ok f => pure f
       | .error e => die e
-    let p ← checkC ref fo i
+    let p ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile p) with
     | .ok (obj, asm) =>
       let r := (← CUnit.recordOf i.path o tag asm).encode
       units.modify (·.push { path := i.path, prog := p, obj, record := r })
@@ -141,6 +145,13 @@ def checkDepEnv : IO Unit := do
   if let some v ← depEnvSet then
     die s!"lean-cc: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which lean-cc does not plan or check; it is not supported with C input (unset it, or use -MD/-MF)"
 
+/-- Issue #19: a file-name map the frontend's preprocessor does not
+apply, which C input refuses (`cPreflight`, and before the code-model
+probes). -/
+def macroMapRefusal? (o : Options) : Option String :=
+  (macroPrefixMaps o.codegen.prefixMaps).head?.map fun m =>
+    s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
+
 /-- What compiling C is known to refuse, checked before any step runs
 (`build`'s `preflight`), so that no host step writes a file for an
 invocation that cannot succeed: options the frontend cannot take
@@ -153,6 +164,8 @@ def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit :=
   -- (`-###` still shows how standard input would be read.)
   if cs.any (·.path == "-") && !o.dryRun then
     die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
+  if let some m := macroMapRefusal? o then die m
+
 
 /-- The identity of the file at `path` (device, inode, size and
 modification time), if there is one: whether a link wrote it. -/
@@ -184,7 +197,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   if !o.queries.isEmpty then
     for q in o.queries do answerQuery versionBanner versionString o q
     return
+  -- A refusal here comes before any read is known: no time report then
+  -- (Codex round 13 on PR #155: `-o` naming the input, the report a header).
+  let known := (← ref.get).readsKnown
+  ref.modify fun t => { t with readsKnown := false }
   checkOutputNotInput o
+  ref.modify fun t => { t with readsKnown := known }
   if o.mode == .preprocess || o.depsOnly then return (← preprocess ref o)
   let ins := o.inputs
   -- The frontend's options are needed only for C inputs; a mapping error
@@ -192,6 +210,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let fo := frontendOptions o
   -- `-fsyntax-only`, as in GCC: check the C inputs, produce nothing.
   if o.syntaxOnly then
+    -- A refusal below comes before the check's reads are known: no time
+    -- report then (`Timing.readsKnown`; Codex round 10 on PR #155).
+    ref.modify fun t => { t with readsKnown := false }
     -- As in compilation, and as GCC: standard input needs `-x`.
     if o.stdinNoLang then die "lean-cc: -E or -x required when input is from standard input"
     let fo ← if ins.any (·.lang == .c) then
@@ -208,10 +229,21 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       die s!"lean-cc: '{a}' is not supported with -fsyntax-only (no dependency file would be written)"
     if o.saveTemps.isSome then
       die "lean-cc: '-save-temps' is not supported with -fsyntax-only (no intermediate file would be written)"
+    -- Issue #19: GCC prints the include tree; the frontend's check does not.
+    if o.cppOutArgs.contains "-H" then
+      die "lean-cc: '-H' is not supported with -fsyntax-only (no include tree would be printed)"
     let cs := ins.filter (·.lang == .c)
     if cs.isEmpty then die "lean-cc: no C input files for -fsyntax-only"
     if cs.any (·.path == "-") then
       die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
+    -- Issue #19: refused before the dry run too.
+    if let some m := (macroPrefixMaps o.codegen.prefixMaps).head? then
+      die s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
+    -- The files the check reads (a header too) are not known without a
+    -- second preprocessing pass, so a time report could be written over
+    -- one (Codex rounds 11 and 12 on PR #155).
+    if o.timeReport.isSome then
+      die "lean-cc: '--time-report' is not supported with -fsyntax-only (the files the check reads, which the report must not replace, are not known)"
     -- `-###` shows the check and runs nothing (no input need exist).
     if o.dryRun then
       for i in cs do
@@ -221,7 +253,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- Every input is checked, then the driver fails if any was rejected.
     let mut failed := 0
     for i in cs do
-      match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path) with
+      match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroPrefixMaps o.codegen.prefixMaps)) with
       | .ok _ => pure ()
       | .error e => IO.eprintln e; failed := failed + 1
     if failed > 0 then die s!"lean-cc: {failed} of {cs.size} C inputs rejected"
@@ -235,8 +267,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let finalLink := o.mode == .link && !isPartialLink o
   -- The files the pre-scan read are reads of the build from here on, so
   -- a time report naming one is not written though the link is refused
-  -- next (Codex round 6 on PR 61: `-pie` under
-  -- `-fvcc-require-image-check`), and none is written if the scan itself
+  -- next (Codex round 6 on PR 61: then `-pie` under
+  -- `-fvcc-require-image-check`; now `-static`), and none is written if the scan itself
   -- fails (`recordScan`; Codex round 1 on PR #128).
   let pre ← if finalLink && !o.dryRun then recordScan ref (fun p : UnitRecord.Prescan => p.files) (UnitRecord.prescan o (isFreestanding o))
     else pure {}
@@ -284,6 +316,17 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- output's: which file that is cannot be told.
     if userMap.any (·.contains '%') then
       die "lean-cc: a checked link writes the linker's map where the user's -Map names it after the checks; a map name with '%' is not supported with it"
+  -- What compiling C is known to refuse, refused before the startup
+  -- object is assembled and before any scratch directory is made
+  -- (`cPreflight` runs again in `build`).
+  -- Before the alias checks, so a refusal here writes no time report
+  -- (`Timing.readsKnown`; Codex round 9 on PR #155: `--time-report=x.c`
+  -- over the source refused for a prefix map).
+  if free then
+    let known := (← ref.get).readsKnown
+    ref.modify fun t => { t with readsKnown := false }
+    cPreflight o fo
+    ref.modify fun t => { t with readsKnown := known }
   let mapDir ← if readsMap then some <$> mkTempDir else pure none
   let mapFile := mapDir.map (· ++ "/link.map")
   -- Where the user's map goes (ld writes a map given a directory into
@@ -533,10 +576,19 @@ def main (args : List String) : IO UInt32 := do
     let args ← expandResponse args
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
-    if CheckImage.wants args then return ← CheckImage.main mkTempDir args
+    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf isOneOf args
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
+      -- The host gcc's compile default, which lean-cc follows, read only
+      -- when the invocation uses it (`Options.needsPieLevel`): for C the
+      -- frontend compiles or checks without a code-model flag (#187's
+      -- third and fourth reviews), not for the informational queries,
+      -- which lean-cc answers itself (#187's first review). The link
+      -- default is gcc's own: the driver adds no `-pie` or `-no-pie`
+      -- (`hostLink`; #187's sixth review). Read in the build's `try`, so
+      -- that its failure is reported in the time report too (#187's
+      -- eighth review).
       if o.verbose || o.dryRun then verboseBanner versionString
       let ref ← IO.mkRef ({} : Timing)
       -- The time report is written after the build, whatever its outcome:
@@ -546,7 +598,55 @@ def main (args : List String) : IO UInt32 := do
         if !o.dryRun && (o.output.isSome || o.mode == .link) && (← samePath f (o.output.getD "a.out")) then
           IO.eprintln s!"lean-cc: {o.output.getD "a.out"}: the build also writes '{f}' there (an auxiliary output aliasing the output: the time report); it is refused"
           return 1
-      try driver ref o
+      try
+        -- A pure linker query with C input links no image, so it is
+        -- refused before the probes run (docs/DRIVER.md; #187's
+        -- twenty-second review); the files the build reads are not known
+        -- then, so no time report is written.
+        if o.queries.isEmpty && o.needsPieLevel && !o.dryRun && !o.syntaxOnly && o.mode == .link &&
+            !isPartialLink o && linkerQuery o then
+          if let some e := linkRefusal o true then
+            ref.modify fun t => { t with readsKnown := false }
+            die e
+        -- What C input refuses (an option the frontend cannot take, a
+        -- macro prefix map) is refused before the probes, which run gcc
+        -- and need a scratch directory: the build would refuse it anyway
+        -- (an unwritable TMPDIR is then no failure of its own,
+        -- `tests/driver/flags.sh`). No reads are known then.
+        -- A planning refusal first, as in `build`, whose planning
+        -- refusals come before its preflight (`-c -o one.o a.c b.c`; a
+        -- forwarded dependency output, `compileSteps`). `-fsyntax-only`
+        -- plans no compile or link, so only its frontend refusals.
+        if o.queries.isEmpty && o.needsPieLevel then
+          let planErr := if o.syntaxOnly then none else
+            match planBuild o hostCpp dryRunScratch with
+            | .error e => some e
+            | .ok _ => none
+          let refusal := planErr <|> (match frontendOptions o with
+            | .error r => some r
+            | .ok _ => macroMapRefusal? o)
+          if let some r := refusal then
+            ref.modify fun t => { t with readsKnown := false }
+            die r
+        let o ← if o.queries.isEmpty && o.needsPieLevel then
+            try
+              let (n, rs) ← pieLevelOf o
+              -- The headers the probes read are reads of the build
+              -- (#187's nineteenth review).
+              ref.modify fun t => { t with reads := t.reads ++ rs.toArray }
+              pure { o with hostPieLevel := n, probeReads := rs.toArray }
+            catch e =>
+              -- The build's reads are not known yet (its inputs'
+              -- headers were not scanned), so the time report, which
+              -- could land on one of them, is not written (#187's ninth
+              -- and tenth reviews; `Timing.readsKnown`).
+              ref.modify fun t => { t with readsKnown := false }
+              if let some f := o.timeReport then
+                unless o.dryRun do
+                  IO.eprintln s!"lean-cc: {f}: the time report is not written: the host gcc's compile default could not be read or was refused, so the files the build reads are not known"
+              throw e
+          else pure o
+        driver ref o
       finally
         -- `-###` runs nothing, so it writes no time report either.
         if let some f := o.timeReport then

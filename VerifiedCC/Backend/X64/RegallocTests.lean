@@ -6,6 +6,7 @@ import VerifiedCC.Backend.X64.Regalloc
 import VerifiedCC.Backend.X64.Mx.SelectTests
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.IR.Lc.LowerTests
+import VerifiedCC.IR.Cfg.Ssa
 
 /-!
 # Tests of the register allocator (`Backend/X64/Regalloc.lean`)
@@ -14,8 +15,10 @@ Independent of the proofs (`Proof/Alloc`), which say that renaming by any
 colouring that respects liveness refines; these check what the colouring
 is.
 
-* `inc_alloc`: the allocated `inc` of `SelectTests` uses two registers,
-  in the exact code given;
+* `inc_alloc`: the allocated `inc` of `SelectTests` uses one register,
+  in the exact code given (its entry block zeroes nothing, as no
+  temporary is live at the entry, so the argument's register dies at its
+  store);
 * `all_alloc_check`: the allocated unit of `SelectTests.allU` (every
   instruction and expression former) passes `Mx.Unit.check`, with fewer
   registers;
@@ -43,8 +46,8 @@ is.
   shared prefix collects the registers of many exits (`sharedPrefix`);
 * the corpus (`checkCorpus`, run by tests/regalloc-corpus.sh): every
   program of `tests/intake/accept` and `tests/regalloc`, through the
-  driver's preprocessing and intake, selects to
-  units whose allocation passes `Mx.Unit.check` and emits, uses no more
+  driver's preprocessing and intake, is in SSA form after the middle
+  end (`Cfg.Ssa.checkUnit`), and selects to units whose allocation passes `Mx.Unit.check` and emits, uses no more
   registers than the selected code in every function, and fewer in at
   least one (tests/regalloc/pp-gnu.c and tests/regalloc/iso/pp-iso.c
   need the preprocessor: a predefined macro, and a `//` comment spliced
@@ -94,18 +97,84 @@ def σ (f : Mx.Func) : VReg → VReg := Regalloc.colour f
 
 def incAlloc : List (IR.Label × Mx.Block) :=
   [(1, { params := [],
-         body := [.mov .b32 (r 1) (.imm 0), .mov .b32 (r 1) (.imm 0), .store .b32 { base := .slot 0 } (.reg (r 0))],
+         body := [.store .b32 { base := .slot 0 } (.reg (r 0))],
          term := .jmp ⟨0, []⟩ }),
    (0, { params := [],
-         body := [.mov .b32 (r 1) (.mem { base := .slot 0 }), .alu .add .b32 (r 0) (r 1) (.imm 1),
-           .mov .b32 (r 1) (.reg (r 0))],
-         term := .ret (some (.b32, r 1)) })]
+         body := [.mov .b32 (r 0) (.mem { base := .slot 0 }), .alu .add .b32 (r 0) (r 0) (.imm 1),
+           .mov .b32 (r 0) (.reg (r 0))],
+         term := .ret (some (.b32, r 0)) })]
 
 #guard (Regalloc.func SelectTests.incMx).blocks == incAlloc
-#guard regCount SelectTests.incMx = 4 && regCount (Regalloc.func SelectTests.incMx) = 2
+#guard regCount SelectTests.incMx = 4 && regCount (Regalloc.func SelectTests.incMx) = 1
 
 #guard (Regalloc.unit (select SelectTests.allU)).check
-#guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(20, 7), (4, 2)]
+#guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(38, 6), (4, 1)]
+
+/-! ## Dominance order -/
+
+/-- A diamond stored out of order, `3, 1, 2, 0`, with entry `0`: `0`
+branches to `1` and `2`, which both jump to `3`; each block defines one
+register (`r 10` to `r 13`), and `r 9` is a function parameter. -/
+def shuffled : Mx.Func :=
+  { name := { name := "sh" }, sig := { params := [.cint], ret := some .cint }, slots := [],
+    params := [(.b32, r 9)], entry := 0,
+    blocks := [
+      (3, { params := [r 20], body := [.alu .add .b64 (r 13) (r 20) (.imm 1)], term := .ret (some (.b32, r 13)) }),
+      (1, { params := [], body := [.mov .b64 (r 11) (.imm 1)], term := .jmp ⟨3, [r 11]⟩ }),
+      (2, { params := [], body := [.mov .b64 (r 12) (.imm 2)], term := .jmp ⟨3, [r 12]⟩ }),
+      (0, { params := [], body := [.mov .b64 (r 10) (.reg (r 9))],
+            term := .br .b64 .ne (r 10) (.imm 0) ⟨1, []⟩ ⟨2, []⟩ })] }
+
+/-- Where `v` is in the colouring's dominance order. -/
+def domPos (f : Mx.Func) (v : VReg) : Nat := (Regalloc.domOrder f f.index f.index_mem).idxOf v
+
+-- The parameter first, then the entry's definition, then each arm's,
+-- then the join's parameter and definition: every definition after the
+-- definitions of the blocks that dominate it, whatever the storage
+-- order (in `f.vregs` order the join's registers come first).
+#guard domPos shuffled (r 9) = 0 && domPos shuffled (r 10) = 1
+#guard [r 11, r 12].all fun v => domPos shuffled (r 10) < domPos shuffled v && domPos shuffled v < domPos shuffled (r 20)
+#guard domPos shuffled (r 20) < domPos shuffled (r 13)
+#guard (Regalloc.domOrder shuffled shuffled.index shuffled.index_mem).length = 6
+
+/-- A chain `0 → 1 → 2 → 3` stored as `0, 3, 1, 2`, whose interference
+is a path `r1 - r2 - r3 - r4` (and `r5` alone): two colours suffice.
+Coloured in storage order (`f.vregs`), `r4` is coloured before `r2` and
+`r3`, gets the colour of `r1`, and `r3` then needs a third. -/
+def chainShuffled : Mx.Func :=
+  { name := { name := "cs" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.mov .b64 (r 1) (.imm 1)], term := .jmp ⟨1, []⟩ }),
+      (3, { params := [], body := [.alu .add .b64 (r 4) (r 2) (.reg (r 3)), .alu .add .b64 (r 5) (r 4) (.reg (r 3))],
+            term := .ret (some (.b32, r 5)) }),
+      (1, { params := [], body := [.mov .b64 (r 2) (.imm 2)], term := .jmp ⟨2, []⟩ }),
+      (2, { params := [], body := [.alu .add .b64 (r 3) (r 1) (.reg (r 2))], term := .jmp ⟨3, []⟩ })] }
+
+/-- The colour count of `f` coloured in the order `f.vregs`, then the
+adjacency's keys (the allocator's order before PR 7b). -/
+def storageOrderColours (f : Mx.Func) : Nat :=
+  let sol := liveSol f
+  let ix := f.index
+  let bk : Mx.Blocks := fun l => ix[l]?
+  let g := Regalloc.funcIG f bk fun l => sol.get l
+  let c := Regalloc.colourAll g.adj (Regalloc.prefOf f bk) (f.vregs ++ Regalloc.adjKeys g.adj)
+  (f.vregs.map fun v => c.getD v.id 0).eraseDups.length
+
+#guard storageOrderColours chainShuffled = 3
+#guard regCount (Regalloc.func chainShuffled) = 2
+
+/-- `r7` is used but never defined, and `r8` is defined only in the
+unreachable block 1; neither interferes with anything, so neither is an
+adjacency key. -/
+def offWalk : Mx.Func :=
+  { name := { name := "ow" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.mov .b64 (r 1) (.reg (r 7))], term := .ret (some (.b32, r 1)) }),
+      (1, { params := [], body := [.mov .b64 (r 8) (.imm 3)], term := .ret (some (.b32, r 8)) })] }
+
+-- The dominance walk misses both; the `f.vregs` fallback colours them.
+#guard ![r 7, r 8].any (Regalloc.domOrder offWalk offWalk.index offWalk.index_mem).contains
+#guard [7, 8].all (Regalloc.colouring offWalk).contains
 
 /-! ## Small functions -/
 
@@ -214,7 +283,7 @@ def unbiased (f : Mx.Func) : VReg → VReg :=
   let ix := f.index
   let bk : Mx.Blocks := fun l => ix[l]?
   let g := Regalloc.funcIG f bk fun l => sol.get l
-  let c := Regalloc.colourAll g.adj {} (f.vregs ++ Regalloc.adjKeys g.adj)
+  let c := Regalloc.colourAll g.adj {} ((Regalloc.domOrder f ix f.index_mem ++ f.vregs) ++ Regalloc.adjKeys g.adj)
   fun v => ⟨c.getD v.id 0⟩
 
 /-- As `edges`, but `b1(r5): ret r1` does not read its parameter: the
@@ -686,7 +755,9 @@ def countTotals (cs : List FuncCounts) : String :=
 tests/regalloc, whose host-compiled drivers are in tests/regalloc/host),
 loaded by `load` (tests/regalloc-corpus.sh passes the
 driver's own preprocessing and intake, `Driver.frontendSlice`), is
-lowered, selected and allocated; the allocated unit must pass
+lowered and put through the middle end, whose output must pass
+`Cfg.Ssa.check` (SSA form, docs/design/SSA.md section 2), selected and
+allocated; the allocated unit must pass
 `Mx.Unit.check`, and so must the allocated, destructed one (`prepare`,
 which `compileUnit` emits), which must emit; no function may use more
 registers than before, and the allocator must save some. Returns the sources checked
@@ -710,14 +781,17 @@ def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Prog
         match Compile.lower p with
         | .error e => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
         | .ok lc =>
-          let m := select (Compile.linearise lc)
+          let g := Compile.middle lc
+          -- The middle end's output is in SSA form (SSA.md section 2).
+          unless IR.Cfg.Ssa.checkUnit g do throw (IO.userError s!"{f.path}: the middle end's unit fails Ssa.check")
+          let m := select g
           let m' := Regalloc.unit m
           unless m'.check do throw (IO.userError s!"{f.path}: the allocated unit fails Mx.Unit.check")
           -- What `compileUnit` emits: the allocated unit, destructed
           -- (`prepare m`, by `prepare_eq`, without allocating again).
           let m'' := Destruct.unit m'
           unless m''.check do throw (IO.userError s!"{f.path}: the destructed unit fails Mx.Unit.check")
-          unless (emit { unitTag := "u1" } m'' place).isOk do
+          unless (emit { unitTag := "u1", profile := VerifiedCC.C.Profile.base } m'' place).isOk do
             throw (IO.userError s!"{f.path}: the allocated, destructed unit does not emit")
           for (fn, fn') in m.funcs.zip m'.funcs do
             let n := regCount fn
@@ -743,7 +817,7 @@ emission), as assembly: tests/regalloc-corpus.sh assembles it, links it
 with a C driver and compares the run with the host compiler's build of
 the same program. -/
 def allocAsm (p : CFrontend.Ast.Program) : Except String String := do
-  match Compile.compileUnit { unitTag := "ra" } p with
+  match Compile.compileUnit { unitTag := "ra", profile := VerifiedCC.C.Profile.base } p with
   | .error e => throw s!"compileUnit rejects the program: {reprStr e}"
   | .ok o => return o.asm.print
 
@@ -787,7 +861,7 @@ fixture keeps a register live across its two calls, so the run tests
 that the allocation preserves it. -/
 def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
   let lc ← (Compile.lower p).mapError reprStr
-  let m0 := select (Compile.linearise lc)
+  let m0 := select (Compile.middle lc)
   let m := prepare m0
   -- Checked on the unit that is emitted below, not on a second allocation.
   let some f := m.funcs.find? (·.name.name == "use") | throw "no function use"
@@ -797,7 +871,7 @@ def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
   unless regCount f < regCount f0 do
     throw s!"use: the allocation reuses no register ({regCount f0} before, {regCount f} after)"
   unless m.check do throw "the allocated, destructed unit fails Mx.Unit.check"
-  match emit { unitTag := "ra" } m place with
+  match emit { unitTag := "ra", profile := VerifiedCC.C.Profile.base } m place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o =>
     -- The production path compiles to the same assembly.
@@ -828,10 +902,10 @@ def frameTables (src : String) : Except String
     (List (String × Nat × List (Option Nat)) × List (String × Nat × List (Option Nat)) ×
       List (String × Nat × List (Option Nat)) × Bool) := do
   let p ← VerifiedCC.IR.Lc.LowerTests.parse src
-  let o : Compile.Opts := { unitTag := "fs" }
+  let o : Compile.Opts := { unitTag := "fs", profile := VerifiedCC.C.Profile.base }
   let lc ← (Compile.lower p).mapError reprStr
   let a ← (Compile.compileUnit o p).mapError reprStr
-  let m := select (Compile.linearise lc)
+  let m := select (Compile.middle lc)
   let r ← (emit o (prepare m) place).mapError reprStr
   let b ← (emit o m spillAll).mapError reprStr
   return (frameView a.frames m, frameView r.frames m, frameView b.frames m, a.asm.print == r.asm.print)
@@ -862,7 +936,7 @@ it), as assembly, for tests/regalloc-corpus.sh. -/
 def mxAsm : Except String String := do
   let m := prepare mxUnit
   unless m.check do throw "the allocated, destructed unit fails Mx.Unit.check"
-  match emit { unitTag := "mx" } m place with
+  match emit { unitTag := "mx", profile := VerifiedCC.C.Profile.base } m place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
 

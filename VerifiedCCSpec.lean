@@ -3,28 +3,37 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Sem.Behaviour
+import VerifiedCCSpec.Sem.Match
+import VerifiedCCSpec.Sem.MatchSim
 import VerifiedCCSpec.Spike.Mem
 import VerifiedCCSpec.Spike.Lang
 import VerifiedCCSpec.C.Mem
 import VerifiedCCSpec.C.SmallGaps
 import VerifiedCCSpec.C.Value
+import VerifiedCCSpec.C.AbiDomain
 import VerifiedCCSpec.C.Program
+import VerifiedCCSpec.C.EvalOrder
 import VerifiedCCSpec.C.Tls
 import VerifiedCCSpec.C.Env
+import VerifiedCCSpec.C.Builtins
 import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Varargs
+import VerifiedCCSpec.C.EnumFloat
 import VerifiedCCSpec.C.Expr
 import VerifiedCCSpec.C.Atomic
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.C.VolRMW
 import VerifiedCCSpec.C.Args
 import VerifiedCCSpec.C.Closed
+import VerifiedCCSpec.C.LinkAttrs
 import VerifiedCCSpec.Target.X64.Kraken
 import VerifiedCCSpec.Target.X64.Lift
 import VerifiedCCSpec.Target.X64.Machine
 import VerifiedCCSpec.Target.X64.Link
 import VerifiedCCSpec.Target.X64.Open
 import VerifiedCCSpec.Target.X64.Obj
+import VerifiedCCSpec.Target.X64.Event
+import VerifiedCCSpec.Target.X64.Abi
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCCSpec.Frontend.Bounds

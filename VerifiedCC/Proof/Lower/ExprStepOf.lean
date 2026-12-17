@@ -18,7 +18,7 @@ proves `ExprFacts.step` for `exprMatch`. From a matched expression state
 * the mid-stage of a combined redex (`MidM`) is `hMid` (lane A21);
 * `FullM`'s decided loop condition and ready condition are `h.dec` and
   `h.ready`; with the operand's code all run, `h.done`;
-* otherwise the operand's code has a first statement. `MR.decomp` finds
+* otherwise the operand's code has a first statement. `MRAt.decomp` finds
   its head: C goes wrong on the way, or reaches the head by
   memory-preserving redex steps. A combined head's load is `hEnter`
   (lane A21: it leads to `MidM`). Every other head has `HeadOK`
@@ -63,8 +63,8 @@ theorem headOf_setsFrom (n : Nat) (es : List AExpr) (i : Instr) : HeadOf (Overfl
   | cons e es => obtain ⟨t, e⟩ := e; exact trivial
 
 /-- **A head's own code starts with an instruction or an `ite`**, or is
-the `trap` of `__builtin_trap()`. -/
-theorem Own.headOf {k n c r n'} (ho : Own X G ρ m k n c r n') :
+the `trap` of `__builtin_trap()`; at either flag. -/
+theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n') :
     HeadOf c ∨ ∃ ty nm fe, k = .op (.builtin .trap ⟨[]⟩ nm fe) ty [] ∧ c = [.trap] := by
   cases ho with
   | cond h =>
@@ -82,6 +82,7 @@ theorem Own.headOf {k n c r n'} (ho : Own X G ρ m k n c r n') :
   | logNot _ hc | toBool _ hc => left; cases hc <;> exact trivial
   | logRight _ _ _ hsb => left; cases hsb <;> exact trivial
   | trap => exact .inr ⟨_, _, _, rfl, rfl⟩
+  | fltConv _ _ _ _ hst _ => left; cases hst <;> exact trivial
   | _ => exact .inl trivial
 
 /-- A step of a statement of an operand's code, in the lowered memory,
@@ -180,11 +181,11 @@ theorem ownL_step (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P
   | @member e cc i ty k n p₀ n₁ mb hk hmb =>
   obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
   have hn := hn (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
-  have hb := ML.bounds hk
+  have hb := MLAt.bounds hk
   have hK := isCtx_one (.member e cc i) ty
   refine ⟨_, rfl, by simpa using (WritesIn.nil (lo := n) (hi := n₁ + 1)).append (.instr (by simp [Instr.dst]; omega)),
     trivial, fun _ h => by cases h; rfl, ?_⟩
-  rcases ML.catchUp hA hk rfl hg' ht' with ⟨q, fp, hsk, hq⟩ | hwk
+  rcases MLAt.catchUp hA hk rfl hg' ht' with ⟨q, fp, hsk, hq⟩ | hwk
   rotate_left
   · exact ⟨fun _ _ _ _ => .inl (hwk.ctx hK), fun _ => hwk.ctx hK⟩
   have hsk' := hsk.ctx hK
@@ -211,7 +212,9 @@ theorem ownL_step (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P
         rw [ptrAddCommit_member hsz hle]
         cases ptrAdd_det hpa hpa'
         exact .inr ⟨.loc q' fp, hsk'.trans (.single (RStep.red (.member hmb₂ hsz₂ hfit hle hpa'))),
-          by simpa [flatS] using ML.loc eval_temp_set (.temp (by omega)) (by omega)⟩
+          by simpa [flatS] using MLAt.loc eval_temp_set (.temp (by omega)) (by omega)⟩
+      | defer hs => cases hs
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | _ => simp_all
     · exact .inl (hnr hr)
   · refine hnr ?_
@@ -226,6 +229,8 @@ theorem ownL_step (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P
           split at h <;> cases h
           rename_i h0
           exact ⟨by simpa using h0, ⟨_, hfit⟩, by simp, by simpa using hle⟩) (by simpa using hpa')⟩
+    | defer hs => cases hs
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => simp_all
 
 end
@@ -269,7 +274,7 @@ theorem exprCode_step (hP : StepParts) (hEnter : MidEnter) (hS : Setting ps us)
   obtain ⟨⟨P', hP', ht, -⟩, -⟩ := hinv.typed
   rw [hx.act.prog] at hP'
   cases hP'
-  rcases MR.decomp hAt hmr hne hg ht with hw | ⟨Kx, h, n₀, c₀, r₀, n₀', tail₀, hK, hrs, hc, hlo, ho, hgh, hth, hmc⟩ |
+  rcases MRAt.decomp hAt hmr hne hg ht with hw | ⟨Kx, h, n₀, c₀, r₀, n₀', tail₀, hK, hrs, hc, hlo, ho, hgh, hth, hmc⟩ |
     ⟨Kx, h, n₀, c₀, p₀, n₀', tail₀, hK, hrs, hc, hlo, ho, hgh, hth, hmc⟩
   · exact .inl (.inl hw.bad)
   rotate_left
@@ -311,7 +316,7 @@ theorem exprCode_step (hP : StepParts) (hEnter : MidEnter) (hS : Setting ps us)
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a m := ⟨hAt, rfl, hmi, hinv.pos m rfl⟩
   have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh)
-  obtain ⟨-, hwr, -⟩ := MR.bounds ho.toMR
+  obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, rfl⟩⟩ := lcStep_code hsh hnc hst
   rotate_left
   · exact .inl (.inl (((hok.2 (codeStuck_memEq hx.mem hstuck)).ctx hK).pre hrs).bad)

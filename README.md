@@ -46,9 +46,9 @@ first language slice (`int`, pointers, functions, `if`/`while`, globals
 and external calls) and compiled by `compileUnit`; a program outside the
 slice is rejected with the reasons (`lean-cc -fsyntax-only file.c`
 checks only). The linked-image check runs on every link of C the driver
-makes, freestanding (`-nostdlib`) and with the host C library; only a
-user's `-pie`, `-static` or `-z lazy` link is not checked, and the driver
-says so (`docs/DRIVER.md`). Preprocessing (`-E`, `-M`, `-MM`) uses the
+makes, freestanding (`-nostdlib`) and with the host C library (a PIE or
+not, as the host gcc's default is, or as `-pie`/`-no-pie` say); only a user's `-static` or `-z lazy` link is not
+checked, and the driver says so (`docs/DRIVER.md`). Preprocessing (`-E`, `-M`, `-MM`) uses the
 host preprocessor.
 
 ## Testing and auditing
@@ -57,6 +57,9 @@ host preprocessor.
 tests/run.sh               # end-to-end fixtures and slice-1 programs (all lean-cc/gcc combinations,
                            # freestanding links with the linked-image check), driver tests,
                            # and the quick modes of the differential and ABI harnesses
+tests/run.sh --list        # its areas (fixtures, separate-link, intake, driver, build-systems, ...)
+tests/run.sh --only intake,driver  # just those areas: a PR's gate runs the areas it touches
+                           # (each run clears tests/out first: name all the areas in one list)
 python3 -I tests/difftest/difftest.py run --seeds 0:1000   # differential testing (docs/TESTING.md)
 python3 -I tests/difftest/difftest.py corpus --c-testsuite  # in-slice c-testsuite cases (bench/fetch.sh c-testsuite)
 python3 -I tests/abi/abi.py run --seeds 0:200              # ABI interop, all four combinations
