@@ -2261,9 +2261,12 @@ results are those of a GCC-compiled program in the profile's dialect.
   expression: `e` is still evaluated, so `__imag__ f()` calls `f`), and
   as `0` alone otherwise, with no `complexPart`: `__imag__ (*p)` with a
   `double *p` has no dereference in the elaborated AST, so it is `0`
-  even for a null `p` (lean-c-frontend, `CFrontend/Elab/Body.lean`;
-  undefined behaviour the semantics does not see, the safe direction,
-  and the compiled code does not dereference either).
+  even for a null `p` (lean-c-frontend, `CFrontend/Elab/Body.lean`).
+  C17 does not specify the GNU `__imag__`, so whether its operand is
+  evaluated is the dialect's: the pinned frontend evaluates no
+  dereference there, and GCC 11 at `-O0` emits no load, so the result
+  is `0`. The dereference would be undefined (6.5.3.2p4) only if it
+  were evaluated.
 * **`__builtin_complex(x, y)`** (GCC's manual, *Other Builtins*): the
   complex value with parts `x` and `y`, of one real type, without
   arithmetic (`Red.builtinComplex`, `builtinComplex_pair`). Its operands

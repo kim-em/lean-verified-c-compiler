@@ -1418,6 +1418,29 @@ theorem complexPart_amb_commits (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m' 
     simp [Mem.commitAdd, Mem.commit, ambMem]
   | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
+/-- ... and `__real__ *p` with `p` ambiguous does step
+(`Red.complexPartLoc`), to the start of block 1, the object after it. -/
+theorem complexPart_amb_steps (X : Ctx) (hX : X.L.target = T) :
+    ∃ p', Red X (.op (.complexPart false zLv) dblTy [.loc (.amb 0 1 0) []]) ambMem (.loc p' [])
+      (ambMem.commitAdd (.amb 0 1 0) 16) ∧ (ambMem.commitAdd (.amb 0 1 0) 16).norm p' = .blk 1 0 := by
+  have hf : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
+  have hsz : scalarSize X.L.target zLv.ty.ty = some 16 := by rw [hX]; rfl
+  have hal : scalarAlign X.L.target zLv.ty.ty = some 8 := by rw [hX]; rfl
+  refine ⟨.amb 0 1 0, .complexPartLoc (q := .blk 1 16) rfl hf hsz ?_ hal ?_ ?_, ?_⟩
+  · have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, ambMem, Mem.aliveB, blk0]
+    rw [hn]
+    exact .ambUp (blk := blk0 16 8 (.object true) .unit none false) (by simp [ambMem]) (by simp [blk0])
+      (by decide) (by simp [blk0])
+  · exact .inl fun pl hc => by
+      have hb : ambMem.blocks 1 = some (blk0 16 8 (.object true) .unit none false) := by simp [ambMem]
+      have h := (hc.1 1 _ hb).1
+      have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, ambMem, Mem.aliveB, blk0]
+      rw [hn]; simpa [Mem.locOf, blk0] using h
+  · have hn : ambMem.norm (.amb 0 1 0) = .amb 0 1 0 := by simp [Mem.norm, ambMem, Mem.aliveB, blk0]
+    rw [hn]
+    exact .ambZero (by simp [Mem.isAlive, ambMem, blk0])
+  · simp [Mem.norm, Mem.commitAdd, Mem.commit, ambMem]
+
 /-- Invalid volatile accesses of a complex object stay undefined
 (`RedUB.volCplxLoad`, `volCplxStore`, through `Step.exprUBSome`): a
 read of `*(volatile double _Complex *)0`, and a store of `1 + 2i` to it,
@@ -2334,7 +2357,7 @@ theorem frontend_member_part_forms : True := by
     for (body, want) in [("__real__ z", true), ("*&__real__ z", true), ("*(&__real__ z + 0)", true),
         ("*((&__real__ z + 0) + 0)", true), ("*(const double *)&__real__ z", true), ("*(double *)&__real__ z", true),
         ("(&__real__ z)[0]", true), ("*((void)0, &__real__ z)", true), ("*(c ? &__real__ z : &__imag__ z)", true),
-        ("*(c ? &__real__ z : q)", false), ("*(long *)&__real__ z", false), ("*q", false),
+        ("*(c ? &__real__ z : q)", false), ("*(c ? q : &__real__ z)", false), ("*(long *)&__real__ z", false), ("*q", false),
         ("*({ &__real__ z; })", true), ("*({ q; })", false), ("*(q = &__real__ z)", true), ("*(q = q)", false)] do
       match retExpr s!"double f(double _Complex z, double *q, int c) \{ return {body}; }" with
       | .ok e => match readLv e with
@@ -2947,5 +2970,60 @@ theorem builtin_complex_holds_order :
     liftThrough (.builtin .complex #[zLv, zLv] "__builtin_complex" false) = false ∧
     exprEarlyOk true (ex (.complexPart false (ex (.builtin .complex #[zLv, zLv] "__builtin_complex" false) cdTy))
       dblTy) = false := ⟨rfl, rfl⟩
+
+/-! ### A complex member of a structure value -/
+
+namespace MemberCplx
+
+/-- `struct dz { double d; double _Complex z; }`: `z` at offset 8. -/
+def dzComp : Composite :=
+  { tag := some "dz", isUnion := false,
+    members := #[{ name := some "d", type := dblTy, offset := 0, align := 8 },
+      { name := some "z", type := cdTy, offset := 8, align := 8 }],
+    size := 24, align := 8, complete := true, hasFlexibleArray := false, packed := false }
+
+def P : Program where
+  target := "x86_64-linux"
+  composites := #[dzComp]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[]
+
+def L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [P] }
+
+def X : Ctx := { L, act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
+
+/-- A call `make()` returning `struct dz`. -/
+def mk : Ast.Expr := .mk (.var (.local "make")) (.mk (.composite 0) {} none) .rvalue default
+
+/-- The bytes of `{ 3.0, 1 + 2i }`. -/
+def dzBytes : List AByte :=
+  (([0, 0, 0, 0, 0, 0, 8, 0x40, 0, 0, 0, 0, 0, 0, 0xF0, 0x3F, 0, 0, 0, 0, 0, 0, 0, 0x40] : List (BitVec 8))).map .int
+
+/-- **A complex member of a structure value** (C17 6.5.2.3p3,
+`Red.memberVal`, the complex chunk): `make().z` is the bytes at offset 8
+read as `1 + 2i`, and `__imag__ make().z` is `2` (`Red.complexPartVal`):
+the member's bytes, not the structure's first ones, and its imaginary
+part, not its real one. -/
+theorem member_val_cplx (m : Mem) :
+    Red X (.op (.member mk 0 1) cdTy [.val (.agg dzBytes) []]) m (.val (.c64 one64 two64) []) m ∧
+      Red X (.op (.complexPart true (ex (.member mk 0 1) cdTy)) dblTy [.val (.c64 one64 two64) []]) m
+        (.val (.f64 two64) []) m := by
+  refine ⟨?_, .complexPartVal rfl⟩
+  have hb : (dzBytes.drop 8).take (Chunk.cplx .f64).size =
+      (([0, 0, 0, 0, 0, 0, 0xF0, 0x3F, 0, 0, 0, 0, 0, 0, 0, 0x40] : List (BitVec 8))).map .int := by decide
+  have hx : ∀ (ns : List (BitVec 8)), Mem.ExposeFrags m (ns.map .int) m := by
+    intro ns
+    induction ns with
+    | nil => exact .nil
+    | cons n ns ih => exact .other (b := .int n) (fun _ _ h => by cases h) ih
+  have hv : cplxOfBytes .f64 [0, 0, 0, 0, 0, 0, 0xF0, 0x3F, 0, 0, 0, 0, 0, 0, 0, 0x40] = .c64 one64 two64 := by decide
+  refine .memberVal (mb := { name := some "z", type := cdTy, offset := 8, align := 8 }) (ch := .cplx .f64) (al := 8)
+    rfl rfl rfl (by decide) ?_
+  rw [hb, ← hv]
+  exact .cplx (hx _) rfl
+
+end MemberCplx
 
 end VerifiedCC.C.SemTestsComplex
