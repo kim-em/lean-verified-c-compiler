@@ -3490,17 +3490,18 @@ are gone, and with them the mutants `bf-foot-bytes`, `bf-foot-write`,
 `c-r4-char-alias`, `c-r4-char-alias-span`, `cm-same-repr`,
 `m4sv-loadagg-clash` and `m4sv-assignagg-clash` were re-anchored. Each
 mutant below was run once (`scripts/mutation_check.py`, with the
-re-anchored ones) and killed by the named test of
-`VerifiedCC/C/SemTestsBitFoot.lean`.
+re-anchored ones) and killed by the named test (of `VerifiedCC/C/SemTestsBitFoot.lean`, or,
+where the mutant already breaks a test it imports, of
+`VerifiedCC/C/SemTestsBitfields.lean`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `bfp-meet-fwd` | C/Expr | Touch.BitSame: a byte access in the first position does not meet a bit-field's bits | C/SemTestsBitFoot `bit_char_read_conflict` | not measured |
-| `bfp-meet-bwd` | C/Expr | Touch.BitSame: a byte access in the second position does not meet a bit-field's bits, so `*(unsigned char *)&s = s.a++` is defined | C/SemTestsBitFoot `bf_byte_store_clash_ub` | not measured |
+| `bfp-meet-fwd` | C/Expr | Touch.BitSame: a byte access in the first position does not meet a bit-field's bits | C/SemTestsBitfields `bf_assign_same_incdec` | not measured |
+| `bfp-meet-bwd` | C/Expr | Touch.BitSame: a byte access in the second position does not meet a bit-field's bits, so `*(unsigned char *)&s = s.a++` is defined | C/SemTestsBitfields `bf_conflicts` | not measured |
 | `bfp-overlap` | C/Expr | Touch.BitSame: overlapping bit-fields of a union of different widths do not conflict | C/SemTestsBitFoot `bf_union_wide_overlap_conflicts` | not measured |
 | `bfp-meet-hi` | C/Expr | Touch.BitsMeet: the first bit after a byte is in it | C/SemTestsBitFoot `bf_bits_meet` | not measured |
 | `bfp-meet-lo` | C/Expr | Touch.BitsMeet: a field ending at a byte's first bit is in it | C/SemTestsBitFoot `bf_bits_meet` | not measured |
-| `bfp-foot-write` | C/Expr | bfFoot: a bit-field store's footprint is a read | C/SemTestsBitFoot `bf_byte_store_clash_ub` | not measured |
+| `bfp-foot-write` | C/Expr | bfFoot: a bit-field store's footprint is a read | C/SemTestsBitfields `bf_conflicts` | not measured |
 | `bfp-initfoot-write` | C/Expr | bfInitFoot: a literal's bit-field initialisation is a read | C/SemTestsBitFoot `lit_bf_shared_byte_conflict` | not measured |
 
 ## Bit-fields in the C semantics
