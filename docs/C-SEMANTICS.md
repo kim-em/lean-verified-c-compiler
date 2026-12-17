@@ -1877,10 +1877,12 @@ results are those of a GCC-compiled program in the profile's dialect.
   s.z` is the address at offset 1, as GCC 14 gives it, and so are
   `&__real__ ({ s.z; })`, `&__real__ *&s.z` (`*&E` is `E`, 6.5.3.2p4
   and its footnote) and `&__real__ *((&s.z + 0) + 0)` (`isMemberLv`, the
-  forms of `lvThrough`), and for a member array `double _Complex z[2]`
-  of the packed structure, `&__imag__ s.z[1]`, an element of the member
-  (6.5.2.1p2; GCC 14 gives offset 25) (`lvThrough`'s decayed array plus
-  an index; `complexPart_packed_member`,
+  forms of `lvThrough`), and so is an element of a member array
+  (`&__imag__ s.w[1]` for `double _Complex w[2]`, 6.5.2.1p2: `lvThrough`'s
+  decayed array plus an index), though the array's decay itself checks
+  the array's alignment (`Red.arrayDecay`), so a misaligned packed member
+  array is undefined before any part is designated (*Known
+  imprecisions*; `complexPart_packed_member`,
   `complexPart_packed_stmtExpr`, `complexPart_packed_derefAddr`,
   `frontend_member_part_forms`). A conversion of the misaligned address
   is undefined itself, before any part is designated: `&__real__ *(const
@@ -1978,8 +1980,11 @@ results are those of a GCC-compiled program in the profile's dialect.
   `CplxArith`): the frontend's `arith op complexFloat|complexDouble`, each
   operand of the complex type or of its corresponding real type. The
   computation is GCC's on x86-64. Off x86-64 a `double _Complex`
-  quotient by a complex value (`z / w`, `x / z`) is outside the slice,
-  so it is stuck (`CplxOpOk`, `cplx_div_target`): AArch64 GCC contracts
+  quotient by a complex value (`z / w`, `x / z`) evaluated at run time
+  is outside the slice, so it is stuck (`CplxOpOk`, `cplx_div_target`);
+  a quotient of constants the frontend folds (`(8.0 + 4.0i) / (2.0 +
+  1.0i)`, a complex constant in the AST) has no division node and is
+  not affected, while `x / (2.0 + 1.0i)` is a division and is: AArch64 GCC contracts
   the multiply-adds of that algorithm into fused ones, which `CplxArith`
   does not model (lean-c-frontend `docs/INTERP.md`). The quotient by a
   real value (`z / x`, two divisions), the product, and the `float
@@ -7597,6 +7602,17 @@ checked for compatibility (*Type compatibility*).
   one (`"=r"(__real__ z)`) it does not: the block's store is after the
   operands' evaluation, in no conflict check, so only the store's own
   touch is `plain`.
+* The decay of a member array of a GNU packed structure placed off its
+  element type's alignment is undefined (`Red.arrayDecay` resolves the
+  array with its alignment, `Mem.Resolve`), though GCC forms the address
+  without an access: `&s.a[1]` for `struct __attribute__((packed)) {
+  char c; int a[2]; } s`, and so `&__imag__ s.z[1]` for a `double
+  _Complex z[2]` member at offset 1 (GCC 14: offset 25). `isMemberLv`
+  recognises the element (`frontend_member_part_forms`), so
+  `Red.complexPartLoc` would take it; the decay is the shared rule's.
+  This is spurious undefined behaviour of the shared rule, for every
+  element type; the fix is for `Red.arrayDecay` to waive the alignment
+  of a member operand, as `Red.member` does, in its own change.
 * The pinned frontend folds `__builtin_complex` of two constants into a
   complex constant, so its call sequencing (`RExpr.isBuiltin`) is lost:
   `x += (x = 3.0, __real__ __builtin_complex(2.0, 0.0))` is undefined,

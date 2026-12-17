@@ -2440,6 +2440,23 @@ theorem cplx_va_ret_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : 
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of rfl (by decide) (by decide))) rfl rfl) .nil)
     rfl rfl ⟨_, consistent_fin _ 4 (by decide) rfl (hout _ (.inr rfl)) (by decide)⟩ rfl, rfl⟩
 
+/-- The activation of the variadic `f` above, entered (`cplx_va_ret_enters`). -/
+def actVC : Act := { SemTestsVarargs.actNo with fn := fdVC, va := some ⟨2, 3, 8, vaGpEnd, 0⟩ }
+
+/-- **A complex result of a variadic definition reaches its caller**:
+`return z;` in `f`'s activation, with `z` equal to `1 + 2i`, returns the
+value (`Step.retV`: not `.void`), and the return into an internal caller
+(`Step.retInternal`) fills the caller's hole with `1 + 2i`, both parts
+unchanged, the activation's blocks (the variadic areas among them) ending
+(`freeAll`). -/
+theorem cplx_va_ret (E : EnvSpec) (log : List Event) (k : Cont) (c : ExprCont) (k' : Cont) (a' : Act)
+    (stk : List Frame) (m : Mem) :
+    Step LVC E log (.expr (.val (.c64 one64 two64) []) .ret k actVC (.internal (.hole []) c k' a' :: stk) m) none
+        (.ret (.c64 one64 two64) k actVC (.internal (.hole []) c k' a' :: stk) m) ∧
+      Step LVC E log (.ret (.c64 one64 two64) k actVC (.internal (.hole []) c k' a' :: stk) m) none
+        (.expr (.val (.c64 one64 two64) []) c k' a' stk (m.freeAll k.scopes)) :=
+  ⟨.retV (fun h => nomatch h), .retInternal (by simp [Passable, Val.Indet]) .here⟩
+
 /-- **A complex variadic argument is outside the domain, not undefined**
 (`VaCallOut`, so `Step.callUB` does not apply; `callUB_notVa`):
 `f(1, z)` would enter `f` (which may well not read it) but for the
