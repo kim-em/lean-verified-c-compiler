@@ -2477,7 +2477,8 @@ if plt=$(mktemp -d); then
   # (POSIXLY_CORRECT order and xargs -a too.)
   printf 'yes x | { env -i POSIXLY_CORRECT=1 grep -q x -e -; }\n' > "$plt/posixo.sh"
   printf 'seq 100000 | xargs -a /dev/null grep -q 1\n' > "$plt/xargsa.sh"
-  for f in kwarg.sh posixo.sh xargsa.sh; do
+  printf 'yes x=y | { grep -q -d recurse x=y -; }\n' > "$plt/kwpat.sh"
+  for f in kwarg.sh posixo.sh xargsa.sh kwpat.sh; do
     bash "$root/scripts/pipefail-lint.sh" "$plt/$f" > "$out/plt.out" 2>"$out/plt.err"; rr=$?
     if [ "$rr" -eq 1 ] && grep -q "$f:1:" "$out/plt.out"; then pass "pipefail-lint: $f is reported (exit 1, a finding)"
     else fail "pipefail-lint: $f: exit $rr, $(head -2 "$out/plt.out") $(head -2 "$out/plt.err")"; fi
@@ -2495,6 +2496,17 @@ if plt=$(mktemp -d); then
   printf ': >&2<(true)\n' > "$plt/dupps.sh"
   printf 'printf x | env X="$value" cat\n' > "$plt/envval.sh"
   for f in posdev.sh declexp2.sh grpred.sh grpred2.sh dupps.sh envval.sh; do outside_cannot "$f"; done
+  # Codex round 43 on PR #206.
+  printf 'set -[k]\n' > "$plt/setglob.sh"
+  printf 'declare -[i] n\n' > "$plt/declglob.sh"
+  printf 'printf x | env A=~ printenv A\n' > "$plt/envtilde.sh"
+  printf 'command grep x /dev/stdin\n' > "$plt/cmddev.sh"
+  printf 'env -i grep x /dev/stdin\n' > "$plt/envdev.sh"
+  printf 'x=$(if true; then :)\n' > "$plt/subif.sh"
+  for f in setglob.sh declglob.sh envtilde.sh cmddev.sh envdev.sh subif.sh; do outside_cannot "$f"; done
+  printf 'printf x | env A=\047~\047 printenv A\n' > "$plt/envtildeq.sh"
+  if bash "$root/scripts/pipefail-lint.sh" "$plt/envtildeq.sh" > "$out/plt.out" 2>&1; then pass "pipefail-lint: a quoted tilde in an env assignment is in the subset"
+  else fail "pipefail-lint: envtildeq.sh: $(head -2 "$out/plt.out")"; fi
   printf ': >&2 </dev/null\n' > "$plt/dupok.sh"
   if bash "$root/scripts/pipefail-lint.sh" "$plt/dupok.sh" > "$out/plt.out" 2>&1; then pass "pipefail-lint: >&2 then a separate redirection is in the subset"
   else fail "pipefail-lint: dupok.sh: $(head -2 "$out/plt.out")"; fi

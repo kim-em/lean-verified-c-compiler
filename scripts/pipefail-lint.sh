@@ -111,7 +111,9 @@
 # parameter expansion but in the WORD of ${NAME:-WORD} and the like (in
 # a trimming pattern Bash honours it); a redirection with no target, or
 # a >& whose target word goes on (>&2<(...)); an env assignment with an
-# expansion; a command named by an expansion with a declare option that
+# expansion or an unquoted tilde; a glob in an option of set or declare
+# (set -[k]); a group, subshell or substitution that closes inside a
+# compound command or after an operator; a command named by an expansion with a declare option that
 # may make a nameref or integer variable ("$setter" -i); a
 # file that ends inside a
 # pipeline, list, compound command or function definition; a tilde as a
@@ -204,7 +206,7 @@ LC_ALL=C awk '
 function code(t) { return t == "top" || t == "cmd" || t == "par" || t == "pst" || t == "bt" || t == "brace" }
 function owner(   k) { k = d; while (!code(T[k])) k--; return k }
 function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
-function reset(k) { W[k] = ""; INW[k] = 0; FNB[k] = 0; UG[k] = 0; UB[k] = 0; WAQ[k] = 0; KAR[k] = 0; SUBX[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
+function reset(k) { W[k] = ""; INW[k] = 0; FNB[k] = 0; UG[k] = 0; UT[k] = 0; UB[k] = 0; WAQ[k] = 0; KAR[k] = 0; SUBX[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
   KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; RSIN[k] = 0; SIN[k] = 0; DFD[k] = ""; FV[k] = 0; LV[k] = 0; DB[k] = 0; GD[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
   KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PL0[k] = PLN[k]; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
 # Whether a frame at or around k already reads a pipe: a group or
@@ -232,7 +234,10 @@ function push(t,   p) { p = d; d++; T[d] = t; PM[d] = 0; ARC[d] = 0; SH[d] = 0; 
 # finding inside it is reported, and exempted, from the pipeline start (#104).
 function pushcode(t, piped,   o) { o = owner(); if (piped && (PIPED[o] || t == "pst") && inpipedframe(o)) nested("a piped group, subshell or process substitution"); push(t); PF[d] = piped
   if (piped) PST[d] = (PIPED[o] && PS[o]) ? PS[o] : pstart(o) ? pstart(o) : (PS[o] ? PS[o] : (pstart(o) ? pstart(o) : (CL[o] ? CL[o] : FNR))) }
-function closeframe(   k) { k = d; endword(); endcmd(k); d--; GD[owner()] = 1; GDP[owner()] = inpiped(owner()) || inpipedframe(owner()) }
+# A frame that closes inside a compound or after an operator is unfinished
+# (x=$(if true; then :); Codex round 43 on PR #206).
+function unfinished(k) { if (KW[k] > 0 || FNB[k] || CONT[k]) outside("an unfinished compound command, function definition, pipeline or list in a group, subshell or substitution") }
+function closeframe(   k) { k = d; endword(); unfinished(k); endcmd(k); d--; GD[owner()] = 1; GDP[owner()] = inpiped(owner()) || inpipedframe(owner()) }
 function pop() { if (code(T[d])) closeframe(); else d-- }
 # A finding, with the pipeline each frame around it was in (FPS, and FPC
 # that of a piped compound it is in, which the separators inside the
@@ -289,18 +294,17 @@ function longopt(x,   n, i, m, hit) {
 # file to read rather than standard input (FILEOP): an input operand,
 # other than `-` (standard input; #104), the first operand being the
 # pattern unless -e or -f gave one.
-function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
+function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std, n2) {
   QUIET = 0; pat = 0; endop = 0; rec = 0; nops = 0; GX = 0; FOP = 0
   # A glob anywhere among the words, an option value too (-e -?*), may give
   # several words or an option (Codex round 29 on PR #206).
   for (x = j; x <= NW[k]; x++) if (WG[k, x]) GX = 1
   for (; j <= NW[k]; j++) {
     w = WD[k, j]
-    # A word shaped as an assignment is no operand: keyword mode, which an
-    # expanded command may turn on ("$mode" -k), takes it out of the
-    # arguments (Codex round 40 on PR #206).
-    if (w ~ /^[A-Za-z_][A-Za-z_0-9]*\+?=/) continue
-    if (endop || w == "-" || w !~ /^-/) { if (devname(w)) outside("a grep operand " w); if (!FOP) FOP = j; OPS[++nops] = w; OPE[nops] = endop; OPG[nops] = WG[k, j]; continue }
+    # A word shaped as an assignment (OPA) is an operand, or none in
+    # keyword mode, which an expanded command may turn on ("$mode" -k):
+    # both readings are checked (Codex rounds 40 and 43 on PR #206).
+    if (endop || w == "-" || w !~ /^-/) { if (devname(w)) outside("a grep operand " w); if (!FOP) FOP = j; OPS[++nops] = w; OPE[nops] = endop; OPG[nops] = WG[k, j]; OPA[nops] = (w ~ /^[A-Za-z_][A-Za-z_0-9]*\+?=/); continue }
     if (w == "--") { endop = 1; continue }
     # An option word with an expansion may be any option ("-$opt" is -q
     # if opt=q; Codex round 26 on PR #206).
@@ -337,6 +341,9 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
   # Under POSIXLY_CORRECT, which the environment may set, every word after
   # the first operand is an operand (grep -q x -e - reads -; Codex round
   # 41 on PR #206).
+  # The keyword-mode reading: without the assignment-shaped operands.
+  n2 = 0; for (i = 1; i <= nops; i++) if (!OPA[i]) { n2++; if (n2 > (pat ? 0 : 1) && (OPS[i] == "-" || isstdin(OPS[i]) || maystdin(OPS[i]) || OPS[i] ~ /[*?[]/)) std = 1 }
+  if (!rec && n2 - (pat ? 0 : 1) <= 0) std = 1
   if (FOP) for (x = FOP + 1; x <= NW[k]; x++) { if (devname(WD[k, x])) outside("a grep operand " WD[k, x]); if (WD[k, x] == "-" || isstdin(WD[k, x]) || maystdin(WD[k, x])) std = 1 }
   # Before --, a word that starts with an expansion may be an option, GNU
   # grep taking options after operands too ("$prefix"-F; Codex round 22).
@@ -436,7 +443,7 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
     if (i <= n && WD[k, i] == "-") i++
     # (By a literal =, not one in an expansion: ${x:=y}; Codex round 30.)
     # (And a literal value: env X="$v" cat; Codex round 42.)
-    while (i <= n && WD[k, i] ~ /^[^\001\005]*=/) { if (WD[k, i] ~ /[\001\005]/) { outside("an env assignment with an expansion"); return } i++ }
+    while (i <= n && WD[k, i] ~ /^[^\001\005]*=/) { if (WD[k, i] ~ /[\001\005]/ || WT[k, i]) { outside("an env assignment with an expansion or an unquoted tilde"); return } i++ }
     # (Anywhere in it: "X$tail" may be an assignment; Codex round 33.)
     if (i <= n && WD[k, i] ~ /[\001\005]/) { outside("a word after env with an expansion in it"); return }
     # An unquoted expansion may vanish or split, so the option boundary is
@@ -513,7 +520,7 @@ function endcmd(k,   i, j, m) {
     while (i < NW[k] && (WD[k, i] ~ /^(command|builtin)$/ || (WD[k, i] ~ /^-/ && WD[k, i - 1] ~ /^(command|builtin|-.*)$/ && WD[k, 1] != "set"))) i++
     # (Its options only: set -- ARGS sets the positional parameters.)
     if (WD[k, i] == "set") for (j = i + 1; j <= NW[k] && WD[k, j] != "--"; j++) {
-      if (WD[k, j] ~ /[\001\005]/ || WD[k, j] ~ /^[-+][A-Za-z]*k/ || WD[k, j] == "keyword") { outside("keyword mode, or a set option that may be it"); break }
+      if (WD[k, j] ~ /[\001\005]/ || WG[k, j] || WD[k, j] ~ /^[-+][A-Za-z]*k/ || WD[k, j] == "keyword") { outside("keyword mode, or a set option that may be it"); break }
       # (An option group ending in o takes the next word: set -euo pipefail
       # -k; Codex round 38 on PR #206.)
       if (WD[k, j] !~ /^[-+]/ && WD[k, j - 1] !~ /^[-+][A-Za-z]*o$/) break }
@@ -529,7 +536,7 @@ function endcmd(k,   i, j, m) {
     # -i n; Codex round 42 on PR #206.)
     if (WD[k, i] ~ /[\001\005]/) for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /^[-+][aAfFgiIlnprtux]*[in][aAfFgiIlnprtux]*$/) { outside("a nameref or integer variable, or a declare option that may make one"); break }
     if (WD[k, i] ~ /^(declare|typeset|local)$/) for (j = i + 1; j <= NW[k] && WD[k, j] ~ /^([-+]|[\001\005])/; j++)
-      if (WD[k, j] ~ /[\001\005]/ || WD[k, j] ~ /^[-+][A-Za-z]*[ni]/) { outside("a nameref or integer variable, or a declare option that may make one"); break }
+      if (WD[k, j] ~ /[\001\005]/ || WG[k, j] || WD[k, j] ~ /^[-+][A-Za-z]*[ni]/) { outside("a nameref or integer variable, or a declare option that may make one"); break }
     # test -v and [ -v evaluate a subscript too (Codex round 37).
     if (WD[k, i] ~ /^(test|\[)$/ && (inpiped(k) || inpipedframe(k))) for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /^-[vR]$/) { outside("a -v test in a frame that reads a pipe"); break }
     # And, there, an operator that is not literal ([ "$a" "$op" b ], which
@@ -554,7 +561,8 @@ function endcmd(k,   i, j, m) {
   if (RED[k] != "") outside("a redirection with no target")
   if (NW[k] > 0 && (PIPED[k] || inpiped(k))) check(k, PIPED[k])
   # The subset holds outside a pipe too (Codex round 27: grep x /dev/stdin).
-  else if (NW[k] > 0) { i = 1; while (i < NW[k] && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
+  # (Through literal command and env prefixes too: Codex round 43.)
+  else if (NW[k] > 0) { i = 1; while (i < NW[k] && (WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/ || WD[k, i] ~ /^(command|env|builtin|exec)$/ || (i > 1 && WD[k, i] ~ /^-/ && !isgrep(WD[k, i])))) i++
     if (isgrep(WD[k, i])) for (i++; i <= NW[k]; i++) if (WD[k, i] !~ /^-/ && devname(WD[k, i])) { outside("a grep operand " WD[k, i]); break } }
   NW[k] = 0; SIN[k] = 0; DFD[k] = ""; RED[k] = ""; RSIN[k] = 0; LV[k] = 0; SUBX[k] = 0; KAR[k] = 0
 }
@@ -593,10 +601,10 @@ function closekw(k) {
   CL[k] = (KW[k] == 0 && KST[k]) ? KST[k] : (CL[k] ? CL[k] : FNR)
   if (KW[k] == 0) KST[k] = 0
 }
-function endword(   k, w, r, q, st, fv, lv, ug, wa) {
+function endword(   k, w, r, q, st, fv, lv, ug, wa, ut) {
   k = owner(); if (!INW[k]) return
   w = W[k]; W[k] = ""; INW[k] = 0; q = QW[k]; QW[k] = 0
-  ug = UG[k]; UG[k] = 0; UB[k] = 0; wa = WAQ[k]; WAQ[k] = 0
+  ug = UG[k]; UG[k] = 0; UB[k] = 0; wa = WAQ[k]; WAQ[k] = 0; ut = UT[k]; UT[k] = 0
   # ([[, ]] and [ are no globs: Codex round 30 on PR #206.)
   if (!q && w ~ /^(\[|\[\[|\]\])$/) ug = 0
   # (A < from /dev/stdin keeps the pipe: Codex round 19 on PR #206.)
@@ -681,11 +689,11 @@ function endword(   k, w, r, q, st, fv, lv, ug, wa) {
     if (w == "!") use("! (negation)")
     if (w ~ /^(then|do|else|elif|in|!)$/) { CL[k] = 0; return }
     if (w == "{") { use("{ ...; } (a group)"); if (!CL[k]) CL[k] = FNR; pushcode("brace", inpiped(k)); return }
-    if (w == "}" && T[k] == "brace") { endcmd(k); d--; GD[owner()] = 1; GDP[owner()] = inpiped(owner()) || inpipedframe(owner()); return }
+    if (w == "}" && T[k] == "brace") { unfinished(k); endcmd(k); d--; GD[owner()] = 1; GDP[owner()] = inpiped(owner()) || inpipedframe(owner()); return }
   }
   TK[k] = 0
   if (NW[k] == 0 && !CL[k]) CL[k] = FNR
-  NW[k]++; WD[k, NW[k]] = w; WG[k, NW[k]] = ug; WA[k, NW[k]] = wa
+  NW[k]++; WD[k, NW[k]] = w; WG[k, NW[k]] = ug; WA[k, NW[k]] = wa; WT[k, NW[k]] = ut
 }
 function pipe(   k) {
   endword(); k = owner()
@@ -1082,6 +1090,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     }
     # An unquoted glob character (WG, for the words of grep; Codex round 27).
     if (index("*?[", c)) UG[k] = 1
+    # An unquoted tilde (UT: env A=~; Codex round 43 on PR #206).
+    if (c == "~") UT[k] = 1
     # A brace expansion, a{b,c} or {1..3}, splits a word (Codex round 28
     # on PR #206): an unquoted , or .. after an unquoted { in a word.
     if (c == "{" && !(NW[k] == 0 && !INW[k] && (i == n || substr(line, i + 1, 1) ~ /[ \t]/))) UB[k] = 1
