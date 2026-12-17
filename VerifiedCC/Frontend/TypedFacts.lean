@@ -43,7 +43,7 @@ theorem Typed.func_noVariadic {T : Target} {d : FunctionDecl} {body : FunctionBo
   exact h.1.1.1.1.1.2.1.1.1
 
 /-- A function `Typed.func` accepts has no volatile parameter (they are
-of slice types, which are unqualified). -/
+of slice types, which are not `volatile`). -/
 theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBody}
     (h : Typed.func T p d body = true) : C.hasVolParam body = false := by
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
@@ -55,8 +55,8 @@ theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBo
     simp only [Slice.QualType.slice?] at h
     split at h
     · rename_i hn
-      simp only [Slice.plainQuals, Quals.isNone, Bool.and_eq_true, Bool.not_eq_true'] at hn
-      exact hn.1.1.2
+      simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hn
+      exact hn.1
     · simp at h
   rw [key _ (hs q hq)] at hv
   cases hv
