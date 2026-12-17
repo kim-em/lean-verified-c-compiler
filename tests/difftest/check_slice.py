@@ -33,10 +33,8 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   and `sizeof LIT` opening a call's arguments in a function body (whose outermost brace follows a whole header
   `[static] int NAME (...)`, `[static] void NAME (...)` or
   `[static] int * NAME (...)`): the token prefix `NAME ( sizeof LIT ,`
-  (`dt_add(sizeof LIT, ...)`). A unit with a digraph (`<%`, `%>`, `<:`,
-  `:>`, `%:`) spelled anywhere in the source, comments included, or a
-  line splice (backslash, optional spaces, newline) gets no strinit
-  allowance. The check does not parse: a
+  (`dt_add(sizeof LIT, ...)`). A unit with a line splice, a digraph or a
+  trigraph spelled anywhere gets no strinit allowance (`ALT_SPELLING`). The check does not parse: a
   sequence of these tokens gcc rejects may pass it; agreement needs
   difftest's reference gcc compile to succeed, so such a program is
   classified invalid (or cut-compile-fail, when the compiler under test
@@ -52,6 +50,13 @@ Exit status 0 iff every file passes; each violation is printed.
 
 import re
 import sys
+
+# Spellings the token walk does not model, anywhere in the source
+# (comments and literals included): a line splice (a backslash, optional
+# spaces as gcc allows, a newline; C17 5.1.1.2p1 phase 2), a digraph
+# (6.4.6p3) or a trigraph (5.2.1.1). A unit with any of them gets no
+# strinit allowance: one blanket over-refusal, never a misread.
+ALT_SPELLING = re.compile(r"\\[ \t\f\v]*\r?\n|<%|%>|<:|:>|%:|\?\?[=(/)'<!>-]")
 
 ALLOWED_KEYWORDS = {"int", "void", "if", "else", "while", "do", "for", "break", "continue",
                     "switch", "case", "default", "goto", "return", "static", "extern"}
@@ -309,13 +314,7 @@ def check(text, allow=()):
     lit = INT_LIT_SUFFIX if ints else INT_LIT
     toks = list(tokens(text))
     strinit = set()
-    # The brace walk below reads `{` and `}` only, and the tokenizer
-    # reads physical lines: a unit with any digraph's spelling (`<%`,
-    # `%>`, `<:`, `:>`, `%:`, C17 6.4.6p3) anywhere, comments included,
-    # or with a line splice (a backslash before a newline, gcc allowing
-    # spaces between; C17 5.1.1.2p1 phase 2) gets no strinit allowance
-    # (refused, never misread).
-    if "strinit" in allow and not re.search(r"<%|%>|<:|:>|%:|\\[ \t\f\v]*\r?\n", text):
+    if "strinit" in allow and not ALT_SPELLING.search(text):
         # The brace depth before each token (0 at file scope), and whether
         # the token is in a function body: its outermost brace follows a
         # function definition's header, `int NAME (...)`, `void NAME (...)`

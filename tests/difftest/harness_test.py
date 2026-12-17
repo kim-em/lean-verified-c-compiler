@@ -767,6 +767,13 @@ def run(d):
           ("const // t \\ \n;\nchar a[] = \"x\";\n", ("const", "strinit")),
           ("char a[] = \"x\" // t \\\n;\n, b;\n", ("strinit",)),
           ("int g(int n); int f(void) { return g(sizeof \"ab\" // s \\\n, 1\n); }\n", ("strinit",)))))
+    # A trigraph (C17 5.2.1.1, replaced under -std=c17 or -trigraphs):
+    # `??/` is a backslash, so it splices the comment's line and hides the
+    # `}` after it. Any trigraph withholds the allowance.
+    t("lexical slice check: --allow strinit takes nothing from a unit with a trigraph",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "char a[] = \"x\"; // ??/\n",
+          "int main(void) { // ??/\n}\nstatic char a[] = \"x\";\nreturn a[0] != 120;\n}\n")))
     # A digraph brace (C17 6.4.6p3) would misplace the function bodies:
     # a unit with any digraph gets no strinit allowance.
     t("lexical slice check: --allow strinit takes nothing from a unit with a digraph",

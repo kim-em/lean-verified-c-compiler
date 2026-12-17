@@ -296,11 +296,8 @@ where `LIT` is a run of adjacent unprefixed literals, each of letters,
 digits, spaces and three-digit octal escapes up to `\377`, and an
 optional final two-digit hex escape. Every other string or character literal, and every
 other `char`, `unsigned` or `sizeof` (without `--allow ints`), is
-refused, as is every such literal in a unit with a digraph's spelling
-anywhere, comments included (`<%`, `%>`, `<:`, `:>`, `%:`; C17 6.4.6p3:
-the brace walk reads `{` and `}` only), or with a line splice (a
-backslash, optional spaces, a newline; C17 5.1.1.2p1: the tokenizer
-reads physical lines),
+refused, as is every such literal in a unit with a line splice, a
+digraph or a trigraph spelled anywhere (see `check_slice.ALT_SPELLING`),
 including many forms the real intake accepts (`signed char`,
 `const`, braces, later declarators, other escapes, prefixed literals):
 the check over-refuses rather than parse C. Not parsing, it may also
