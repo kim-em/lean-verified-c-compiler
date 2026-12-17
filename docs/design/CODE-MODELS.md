@@ -784,10 +784,16 @@ names another, and that PR may refine, merge or replace them.
   and the rest of their premises apply unchanged. Theorem 1's
   totality, which is decided at static link time with no loaded image
   and no caller, therefore needs no address facts. The validity of
-  each call's return address ("outside every piece and `PT_LOAD` of the
-  image, in the environment's code", `ForeignRet` with the library's
-  `EnvCode`) is a premise of the call-in boundary, which has the load
-  bias and the segment mappings. It replaces the boundary's requirement
+  each call's return address is a premise of the call-in boundary,
+  which has the load bias and the segment mappings. It keeps both of
+  `ForeignRet`'s branches. The address may be in the environment's code
+  outside the image (outside every piece and `PT_LOAD`, the library's
+  `EnvCode`), or in foreign code inside it, which in a first-slice
+  library means an authenticated CRT object's code. The second branch
+  is needed: `_init` calls a dependency's `__gmon_start__` hook, which
+  can tail-call an export and leave `_init`'s return address in the
+  library's own CRT code on the stack. That return address is the
+  environment's, so the call is covered, not excluded. It replaces the boundary's requirement
   that `envRet` lie in the code range. `foreignCode`, the hull and the loaded-piece checks
   see only the real pieces. This changes both the link and the loading
   premises, so it is part of the D4 statement. PR 4's check relies on
@@ -1323,7 +1329,10 @@ Each PR is reported before it starts.
    an `ET_DYN` file without `DF_1_PIE` or `PT_INTERP`, and checks our
    ELF exports. Three lists stay distinct. The model's symbols
    (`definedFuns`, which `TotalStatement`'s `L.exported` must contain)
-   are every external definition, as today. The call-in entries are
+   are every external function definition (`definedFuns` keeps
+   function definitions only), as today. A data definition with
+   external linkage is not one of them, whether or not D2 lets it be
+   exported. The call-in entries are
    what the boundary's call-in rule admits, which the open statement
    uses. The ELF exports are `.dynsym`'s names, which the image check
    validates and the D4 statement uses only to say that the loader's
@@ -1450,7 +1459,13 @@ Each PR is reported before it starts.
    (PR 3) depend on that kind alone, not on whether the invocation also
    links with `-shared`: every PIC compile emits them for its non-weak
    definitions, so that a replay from the record reproduces the
-   assembly that `CUnit.compileRecorded` hashes. Tests compile a unit
+   assembly that `CUnit.compileRecorded` hashes. A `-fPIC` object linked
+   into an executable is accepted with its aliases intact. Its alias
+   calls are already bound to the unit's own non-weak definitions, and
+   in an executable such a definition is not preempted either (PR 3), so
+   the aliases bind as the link would. A strong duplicate elsewhere is
+   a link error, not a silent rebinding. A fixture links a `-fPIC -c`
+   unit into a PIE and checks it. Tests compile a unit
    that calls one of its own definitions with `-fPIC -c`, then make a
    separate checked `-shared` link, and build the same library in one
    `-fPIC -shared` invocation. Both are checked by their own `-shared` link.
