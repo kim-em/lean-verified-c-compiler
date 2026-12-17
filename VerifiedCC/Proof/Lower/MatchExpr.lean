@@ -36,7 +36,7 @@ also `FltOk`. The facts of this file (`MRAt.done`, `MRAt.bounds`,
   the temporaries is `v` (`ValR`; the address `p`), reading only
   temporaries below the operand's end (`RB`, `ReadsBelow`), so that the
   code still to run, which sets only fresher ones (`lowR_temps`), keeps
-  it (`MRAt.agree`).
+  it (`MRAt.done`, by `ValR.agree`).
 * A node is at the stage of its lowering's code: its operands are
   matched, left to right (an operand to the right of one whose code has
   not all run is not yet evaluated, `Seq2`), and the node's own
