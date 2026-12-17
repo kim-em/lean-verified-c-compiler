@@ -309,6 +309,19 @@ def char_decl(toks, d, starts=None, block=None):
     return starts[("specs", k)]
 
 
+def str_bound_ok(toks, i):
+    """Whether the number at `i` is a suffixed bound (`[2U]`) of an array
+    initialised from a string literal, `[N] = "..."` or `[N] = {"..."`:
+    an integer constant `str_context_ok` checks by value, so its suffix
+    is allowed with strinit alone."""
+    v = [t[2] for t in toks[i - 1:i + 3]]
+    nxt = toks[i + 3] if i + 3 < len(toks) else None
+    nxt2 = toks[i + 4] if i + 4 < len(toks) else None
+    return i >= 1 and v[:3] == ["[", toks[i][2], "]"] and len(v) == 4 and v[3] == "=" \
+        and INT_LIT_SUFFIX.match(toks[i][2]) is not None and nxt is not None \
+        and (nxt[1] == "str" or nxt[2] == "{" and nxt2 is not None and nxt2[1] == "str")
+
+
 def str_context_ok(toks, i, starts=None, block=None):
     """With strinit: a string literal (or a run of adjacent ones) is in the
     slice only as an array's initialiser, `] = "..."` or `] = {"..."`, or
@@ -371,10 +384,13 @@ def str_context_ok(toks, i, starts=None, block=None):
     if n is None:
         # Malformed, or beyond any object size.
         return False
-    # A positive bound (6.7.6.2p1; lean-cc refuses `[0]`, slice.type) below
+    # A positive bound (6.7.6.2p1; lean-cc refuses `[0]`, slice.type)
+    # below the limit for its storage (one-byte elements): at file scope
     # the slice's object-size limit, 2^62 bytes (Frontend/Bounds.lean,
-    # bounds.size; one-byte elements).
-    return 0 < n < 2 ** 62 and sum(us) <= n
+    # bounds.size, `checkGlobal`); in a block the frontend's, 2^63
+    # (decl.array-too-large).
+    limit = 2 ** 63 if block is not None and block[k] > 0 else 2 ** 62
+    return 0 < n < limit and sum(us) <= n
 
 def fnptr_name(toks, j):
     """After `( *`: the rest of a declarator, then `) (`. The declarator may
@@ -853,7 +869,7 @@ def check(text, allow=()):
             errs.append((ln, f"unexpected character {val!r}"))
         elif kind == "str" and not (strinit and val.startswith('"') and run_ok(i)):
             errs.append((ln, "string or character literal" + (" outside an array initialiser or sizeof" if strinit else "")))
-        elif kind == "num" and not lit.match(val):
+        elif kind == "num" and not lit.match(val) and not (strinit and str_bound_ok(toks, i)):
             errs.append((ln, f"not a plain int literal: {val}"))
         elif kind == "id" and (val in C_KEYWORDS or val.startswith("__")) and val not in allowed:
             errs.append((ln, f"keyword or extension outside the slice: {val}"))

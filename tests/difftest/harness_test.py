@@ -943,6 +943,14 @@ def run(d):
       and not any(check_slice.check(x, ("strinit",)) for x in (
           "int f(void) { return sizeof (\"ab\")[0] + sizeof \"ab\"[0]++; }\n",
           "char s[1] = \"\\e\";\nchar t[1] = \"\\E\";\n")))
+    t("lexical slice check: suffixed string-array bounds with strinit alone; size limits by storage (round 28)",
+      not any(check_slice.check(x, ("strinit",)) for x in (
+          "static unsigned char s[2U] = \"ab\";\n", "char s[3UL] = {\"ab\"};\n",
+          "void f(void) { char s[0x4000000000000000] = \"x\"; }\n",
+          "void f(void) { char s[0x7fffffffffffffff] = \"x\"; }\n"))
+      and all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "int a[2U];\n", "char s[1u] = \"ab\";\n", "char s[0x4000000000000000] = \"x\";\n",
+          "void f(void) { char s[0x8000000000000000] = \"x\"; }\n")))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",
