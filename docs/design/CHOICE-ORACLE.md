@@ -253,13 +253,12 @@ Two inputs have a ruling for that PR:
   `knownStd`). PR 2 refuses them at the driver. Reading them as C17
   would quietly give C23-only constructs C17's meaning, and C23 is
   deferred (decision 70's option d).
-* **C99 modes.** PR 2 adds `Std` and threads it, and refuses C99 at the
-  driver. Today the driver accepts `c99`, `gnu99` and `iso9899:1999` and
-  passes them to the pinned frontend, which accepts them. The intake
-  test that expects `-std=c99` to be refused (`tests/run.sh`, "dialect
-  the frontend lacks refused") assumes an older frontend, so PR 2's
-  explicit refusal is what makes it hold. Enabling C99 is a separate, later PR
-  (section 11).
+* **C99 modes.** The driver accepts `c99`, `gnu99` and `iso9899:1999`
+  on main and passes them to the pinned frontend, which accepts them.
+  Refusing them at the driver, with its tests, is #252's job ("Driver:
+  refuse C99 dialects"). PR 2 is sequenced after #252 merges, and builds
+  on that refusal and its tests. PR 2 adds `Std` and threads it. Enabling
+  C99 is a separate, later PR (section 11).
 
 ## 5. σ_gcc and its lemma
 
@@ -534,14 +533,16 @@ to keep.
 
 1. **This design PR.** It adds this document and the PLAN.md note
    (section 8). No code changes.
-2. **TRUSTED: the edition** (decision 70(b)). It adds:
+2. **TRUSTED: the edition** (decision 70(b)), after #252 merges. It
+   adds:
    * `C.Std` and `Profile.std`;
    * the driver's `-std=c11`, `gnu11`, `c17` and `gnu17` (with their ISO
-     spellings) mapped to `.c17`; C99 and C23 modes refused (section 4),
-     with the driver's stale error text in `Driver/Frontend.lean`
-     corrected (it says the frontend accepts only c11, c17 and c23; the
-     frontend also has c99 and gnu99); driver-level refusal tests for
-     each C23 spelling (`c2x`, `c23`, `gnu2x`, `gnu23`) and for C99; and
+     spellings) mapped to `.c17`; the C23 modes refused (section 4),
+     with driver-level refusal tests for each spelling (`c2x`, `c23`,
+     `gnu2x`, `gnu23`); the C99 refusal is #252's, which PR 2 follows;
+     the driver's stale error text in `Driver/Frontend.lean` corrected,
+     unless #252 already does (it says the frontend accepts only c11, c17
+     and c23; the frontend also has c99 and gnu99); and
      a change to issue #62's `-std=c23` intake regression in
      `tests/run.sh` (a pointer converted to `typeof(true)`), which would
      otherwise fail on the refusal. It is re-expressed without C23 where
