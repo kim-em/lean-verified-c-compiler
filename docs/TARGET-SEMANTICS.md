@@ -801,14 +801,13 @@ allocated non-executable sections as `RawImage.dataByte` says. Tests:
 `Target/LinkTests.lean`.
 
 **The image read from the file** (`Target/Elf.lean`, `File.toRawImage`):
-an x86-64 executable of the kinds `Target/Elf.lean` lists: a non-PIC
+an x86-64 executable of the kinds `Target/Elf.lean` lists: an
 `ET_EXEC`, static or dynamically linked with eager binding, or a PIE
 read at its link addresses (no shared object or indirect functions;
 thread-local storage only another object's, *Foreign thread-local
 storage* there), its `PT_LOAD` segments disjoint at page
 granularity; each allocated section of the loader's view in one
-segment, its bytes the file bytes that segment loads at its address
-(`SHT_NOBITS` in the zero-filled part; a `.tbss` is not in the view and
+segment (`SHT_NOBITS` in the zero-filled part; a `.tbss` is not in the view and
 needs no segment: its link addresses only place it in the TLS block); with its segment's permissions, which grant what its flags ask
 for; the entry point executable;
 read-only notes left out (loader metadata); its symbols as

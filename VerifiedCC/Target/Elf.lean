@@ -67,8 +67,8 @@ used.
   defines and the shared libraries' functions at their PLT entries
   (`dynDefSymbols`, `pltSymbols`);
   a symbol's section index names a section, or is `SHN_ABS`;
-  thread-local symbols (`STT_TLS`) and GNU ld's bounds of a
-  thread-local section (`File.tlsBound`) are none of them;
+  thread-local symbols (`STT_TLS`) and the symbols `File.tlsBound`
+  accepts are none of them;
 * the program-header table is one Linux loads: one to 73 entries (at
   most 4096 bytes, the page; Linux also caps it at 64 KiB);
 * a loadable segment's file contents lie in the file (when it has any:
@@ -85,8 +85,8 @@ used.
 
 `File.definedSymbols` lists every defined symbol, local ones included (the
 model's placement of our units' pieces uses them; `ImageCheck`), but
-section, file and thread-local symbols and the bounds of a thread-local
-section (`File.tlsBound`), and
+section, file and thread-local symbols and those `File.tlsBound`
+accepts, and
 `File.relocs` the retained relocations.
 -/
 
@@ -742,9 +742,8 @@ against an undefined function `f` is the address of `f`. The loader fills
 consistency check the field's initial contents are what `ld` writes
 there, the entry's lazy stub (`push $i` of the relocation's index `i`,
 after an `endbr64`), though eager binding overwrites them. And it gains
-the dynamic symbols the executable defines but GNU ld's thread-local
-markers (`dynDefSymbols`: a shared library's object copied into the
-executable by `R_X86_64_COPY`, under each of its names), whose versioned names in the symbol table
+the dynamic symbols the executable defines but those `tlsBound`
+accepts (`dynDefSymbols`), whose versioned names in the symbol table
 (`environ@GLIBC_2.2.5`) are left out. The dynamic-linking metadata
 (`.interp`, the hash tables, `.dynsym`, `.dynstr`, the version tables,
 the dynamic relocation tables) is, like the notes, not part of the
@@ -915,11 +914,8 @@ response it can affect, possibly a call into the units before
 `pthread_create` returns, as the bad operation `EnvOp.threadStart`,
 which the target's `Open.Ops` has no rule for (and a thread-creating
 function's contract is to require the announcement in its success
-responses); a failed `pthread_create` starts no thread, and a foreign
-thread with no observable activity that can affect a response to the
-units or their termination (no I/O, volatile access, access to memory
-they can see, or call into them, directly or indirectly) need not be
-announced (docs/C-SEMANTICS.md, *Restrictions*, 16). The end of the
+responses; docs/C-SEMANTICS.md, *Restrictions*, 16, has the
+exceptions). The end of the
 main thread before the process (`thrd_exit` or `pthread_exit` on the
 only thread, after which the `atexit` handlers run with its
 thread-local objects dead) is likewise to be announced, as
@@ -947,8 +943,7 @@ each refusal names its program or section header, or its symbol):
   other loadable segment's declared file range `[p_offset, p_offset +
   p_filesz)`, so the sections and metadata the reader reads by address
   never reach them elsewhere (the kernel may still map a file page they
-  share with a neighbouring segment twice, as padding no check reads); not at address 0 (glibc takes a null image for
-  none, so a PIE's would be copied from 0); and sharing no byte used
+  share with a neighbouring segment twice, as padding no check reads); not at address 0; and sharing no byte used
   for checking or as loader metadata, other than its own (the reader
   reads `.tdata` as a foreign section, `rawSection`, and the loader
   copies the image into the main thread's block): by address, none of
@@ -1000,8 +995,8 @@ dynamic symbols stay refused (`dynamicErrors`), and so do the TLS
 dynamic relocations (`dynRelocErrors`): a TLS block a shared library
 defines or binds to is not covered. -/
 
-/-- The bounds of the empty arrays GNU ld's default script provides
-outside an output section, which take the index of a neighbouring one. -/
+/-- The bounds of the arrays GNU ld's default script provides, which,
+for an empty array, take the index of a neighbouring section. -/
 def ldArrayBounds : List String :=
   ["__preinit_array_start", "__preinit_array_end", "__init_array_start",
    "__init_array_end", "__fini_array_start", "__fini_array_end"]
@@ -1011,8 +1006,7 @@ def ldArrayBounds : List String :=
 C identifier), at its first address and at its end; its default
 script's `__tdata_start`, at `PT_TLS`'s `p_vaddr` (whatever section
 index ld gives it); and an `ldArrayBounds` symbol with a thread-local
-section's index, at the address after it (the end of a `.tdata`, the
-start of a `.tbss`, whose addresses the next section shares), or a
+section's index, at the end of a `.tdata` or the start of a `.tbss`, or a
 `__start_`/`__stop_` one at a thread-local section's end (the bounds
 of an empty section ld dropped); and a size-0 `STT_NOTYPE` or
 `STT_OBJECT` symbol at the end of its own section, not thread-local,
@@ -1034,8 +1028,8 @@ def tlsBound (y : Symbol) : Bool :=
 
 /-- Every defined symbol, local ones included, except section and file
 symbols, thread-local ones, whose value is an offset in a TLS block,
-not an address, and the bounds of a thread-local section (`tlsBound`;
-*Foreign thread-local storage*). -/
+not an address, and those `tlsBound` accepts (*Foreign thread-local
+storage*). -/
 def definedSymbols : List Symbol :=
   f.symbols.filter fun s =>
     s.defined && s.index != 0 && s.type != STT_SECTION && s.type != STT_FILE && s.type != STT_TLS &&

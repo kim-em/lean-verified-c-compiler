@@ -1958,6 +1958,8 @@ theorem tls_ok : True := by
   run_tac (expectEq ((tlsView (tlsF)).toOption)
     (some ([(".text", 0x400100, 4, false, true, false), (".tdata", 0x401200, 8, true, false, false),
       (".bss", 0x401208, 8, true, false, true)], [{ name := "main", value := 0x400100, size := 4, func := true }])))
+  -- No thread-local symbol, local ones included, is left for placement.
+  run_tac expectEq ((tlsF.symbols.any (·.type == 6)), (tlsF.definedSymbols.any (·.type == 6))) (true, false)
   -- An empty initialization image, and `p_align` 1; one at an address
   -- inside `.tdata` (not thread-local), which it does not meet.
   -- (`x` at offset 0 of the block, which is `.tbss`.)
@@ -2052,7 +2054,7 @@ theorem tls_inside : True := by
   run_tac (expectEq (tlsErr { tlsF with dynsyms := [{ index := 1, name := "d", bind := 1, type := 1, shndx := 7, value := 0x401208, size := 8 }] })
     (some (.dynamic "dynamic symbol d (entry 1) is defined in a thread-local section but is not STT_TLS")))
   -- No field the check reads (a GOT slot's lazy stub address) is read
-  -- from the initialization image; outside it, it is.
+  -- from a thread-local section.
   run_tac expectEq (tlsF.readAddr 0x401200 8) none
   run_tac expectEq ((tlsF (tdataFlags := 3)).readAddr 0x401200 8).isSome true
   -- `SHF_TLS` without `SHF_ALLOC`.
@@ -2171,10 +2173,10 @@ theorem tls_sym_value : True := by
     (some (.badSymbol 3 "symbol x labels bytes of PT_TLS's initialization image [0x401200, 0x401208)")))
   -- The bounds of an empty section ld dropped, under a thread-local
   -- section's index at its end; elsewhere in it, ordinary symbols.
-  run_tac (expectEq ((tlsView (tlsBoundF "__start_before_tls" 0x401208 ".tdata")).toOption.map (·.2.map (·.name)))
-    (some ["main"]))
-  run_tac (expectEq (tlsErr (tlsBoundF "__stop_before_tls" 0x401204 ".tdata"))
-    (some (.badSymbol 3 "symbol __stop_before_tls is defined in a thread-local section but is not STT_TLS")))
+  run_tac (expectEq (["__start_before_tls", "__stop_before_tls"].map fun n =>
+      ((tlsView (tlsBoundF n 0x401208 ".tdata")).toOption.map (·.2.map (·.name)), tlsErr (tlsBoundF n 0x401204 ".tdata")))
+    (["__start_before_tls", "__stop_before_tls"].map fun n =>
+      (some ["main"], some (.badSymbol 3 s!"symbol {n} is defined in a thread-local section but is not STT_TLS"))))
   -- A thread-local symbol of size 0 (GCC's zero-length array) in
   -- another section.
   run_tac expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with shndx := 1, size := 0 } else y }) none
@@ -2200,8 +2202,7 @@ theorem tls_sym_value : True := by
 /-- Thread-local sections are data (`SHT_PROGBITS` or `SHT_NOBITS`, not
 executable), and no two of them share bytes of the TLS block. -/
 theorem tls_sections : True := by
-  -- Refused as the parser reads the section headers, before a
-  -- thread-local `SHT_REL`, symbol table or note is read by its type.
+  -- Refused as the parser reads the section headers.
   run_tac (expectEq ([9, 2, 7].map fun t => match Elf.parse (elf { dataType := t, dataFlags := 0x403 }) with | .error e => some e | .ok _ => none)
     ([9, 2, 7].map fun t => some (.badSection 2 s!"thread-local section .data: type {t} is not SHT_PROGBITS or SHT_NOBITS")))
   run_tac expectEq (tlsErr (tlsF (tdataFlags := 0x407))) (some (.badSection 2 "thread-local section .tdata is executable (SHF_EXECINSTR)"))

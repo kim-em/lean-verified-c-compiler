@@ -5,7 +5,7 @@
    and at its end; and its default script's __tdata_start (the PR's
    seventeenth and eighteenth reviews), a hidden STT_NOTYPE marker at
    PT_TLS's p_vaddr, local once linked: with no .tdata, as here, ld gives
-   it the preceding section's index. tls_v is static, so that it is
+   it another section's index. tls_v is static, so that it is
    never a dynamic symbol. Original work, Apache-2.0. */
 __attribute__((section("my_tls"))) static _Thread_local int tls_v = 1;
 extern char __start_my_tls[];

@@ -266,8 +266,7 @@ review).
   `e_phnum = PN_XNUM` (`0xffff`, the count in section 0's `sh_info`) is
   refused whatever section 0 says (`Header.phXnum`; Linux gives
   `ENOEXEC`; PR 18's fourth review);
-* the allocated sections do not overlap (but a `.tbss`, whose link
-  addresses `ld` also gives to the sections after it), checked on the
+* the allocated sections do not overlap (but a `.tbss`), checked on the
   section headers
   before any section's bytes are copied (`Elf.Error.sectionsOverlap`), so
   sections claiming one large range cannot make the reader copy it again

@@ -662,6 +662,7 @@ reject "the driver's foreign-TLS link runs the image check" "independent disasse
 # A .tbss aligned to 64 after a 4-byte .tdata: PT_TLS's p_align is 64,
 # and the run checks the main thread's copy (status 95 otherwise) and
 # leaves its mark.
+: >"$out/err"
 if gcc -c -O2 -fpie "$src/tls-align.c" -o "$out/tls-align.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-align.o" -o "$out/tlsalign" \
   && [ "$(LC_ALL=C readelf -lW "$out/tlsalign" | awk '$1 == "TLS" { print $NF }')" == 0x40 ] \
@@ -670,6 +671,7 @@ if gcc -c -O2 -fpie "$src/tls-align.c" -o "$out/tls-align.o" \
 else fail "the 64-byte-aligned foreign-TLS PIE must pass and run: $(head -5 "$out/err")"; fi
 # A .tdata aligned to 8192, above the page: PT_TLS's p_align is 8192, and
 # the run checks the main thread's copy (status 95 otherwise).
+: >"$out/err"
 if gcc -c -O2 -fpie "$src/tls-align8k.c" -o "$out/tls-align8k.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-align8k.o" -o "$out/tlsalign8k" \
   && [ "$(LC_ALL=C readelf -lW "$out/tlsalign8k" | awk '$1 == "TLS" { print $NF }')" == 0x2000 ] \
@@ -677,6 +679,7 @@ if gcc -c -O2 -fpie "$src/tls-align8k.c" -o "$out/tls-align8k.o" \
   pass "a PIE with a foreign object's 8192-byte-aligned TLS passes (and runs)"
 else fail "the 8192-byte-aligned foreign-TLS PIE must pass and run: $(head -5 "$out/err")"; fi
 # GCC's zero-length thread-local array (a size-0 STT_TLS symbol) passes.
+: >"$out/err"
 if gcc -c -O2 -fpie "$src/tls-empty.c" -o "$out/tls-empty.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-empty.o" -o "$out/tlsempty" \
   && LC_ALL=C readelf -sW "$out/tlsempty" | awk '$8 == "tls_none" && $4 == "TLS" && $3 == 0 { f = 1 } END { exit !f }' \
@@ -685,31 +688,36 @@ if gcc -c -O2 -fpie "$src/tls-empty.c" -o "$out/tls-empty.o" \
 else fail "the zero-length foreign-TLS PIE must pass and run: $(head -5 "$out/err")"; fi
 # A zero-filled TLS template above 4 GiB (p_filesz 0) passes; it is not
 # run (the loader would allocate it).
+: >"$out/err"
 if gcc -c -O2 -fpie "$src/tls-big.c" -o "$out/tls-big.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-big.o" -o "$out/tlsbig" \
   && [ "$(LC_ALL=C readelf -lW "$out/tlsbig" | awk '$1 == "TLS" { print $6 }')" == 0x100000001 ] \
-  && checka "$out/tlsbig" 2>"$out/err"; then
+  && timeout 120 "$cc" --check-image="$out/tlsbig" --c-unit="$fxa/a.c" --c-unit="$fxa/b.c" --foreign=putchar:1 2>"$out/err"; then
   pass "a PIE with a foreign zero-filled TLS template above 4 GiB passes"
 else fail "the 4 GiB foreign-TLS PIE must pass: $(head -5 "$out/err")"; fi
 # GNU ld's bounds of a thread-local section named like a C identifier
 # (__start_my_tls, __stop_my_tls: STT_NOTYPE, size 0), and its default
 # script's __tdata_start marker, pass: the linked bound symbols are
 # accepted and addr-data's program runs (its main calls no accessor).
+: >"$out/err"
 if gcc -c -O2 -fpie "$src/tls-bound.c" -o "$out/tls-bound.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-bound.o" -o "$out/tlsbound" \
-  && LC_ALL=C readelf -sW "$out/tlsbound" | awk '($8 == "__start_my_tls" || $8 == "__stop_my_tls" || $8 == "__tdata_start") && $4 == "NOTYPE" && $3 == 0 { n++ } END { exit n != 3 }' \
+  && mti=$(LC_ALL=C readelf -SW "$out/tlsbound" | sed -n 's/^ *\[ *\([0-9]*\)\] my_tls .* WAT .*/\1/p') && [ -n "$mti" ] \
+  && LC_ALL=C readelf -sW "$out/tlsbound" | awk -v i="$mti" '(($8 == "__start_my_tls" || $8 == "__stop_my_tls") && $7 == i || $8 == "__tdata_start") && $4 == "NOTYPE" && $3 == 0 { n++ } END { exit n != 3 }' \
   && checka "$out/tlsbound" 2>"$out/err" && runad "$out/tlsbound"; then
   pass "a PIE whose foreign object refers to TLS section bounds (__start/__stop, __tdata_start) passes, and addr-data runs"
 else fail "the TLS-bounds PIE must pass and run: $(head -5 "$out/err")"; fi
 # With __start/__stop exported (--export-dynamic-symbol), they are
 # dynamic symbols too; it passes.
+: >"$out/err"
 if pie -Wl,--export-dynamic-symbol=__start_my_tls,--export-dynamic-symbol=__stop_my_tls "$out/ad-a.o" "$out/ad-b.o" "$out/tls-bound.o" -o "$out/tlsbounddyn" \
-  && LC_ALL=C readelf -W --dyn-syms "$out/tlsbounddyn" | awk '($8 == "__start_my_tls" || $8 == "__stop_my_tls") && $4 == "NOTYPE" { n++ } END { exit n != 2 }' \
+  && LC_ALL=C readelf -W --dyn-syms "$out/tlsbounddyn" | awk -v i="$mti" '($8 == "__start_my_tls" || $8 == "__stop_my_tls") && $4 == "NOTYPE" && $7 == i { n++ } END { exit n != 2 }' \
   && checka "$out/tlsbounddyn" 2>"$out/err" && runad "$out/tlsbounddyn"; then
   pass "exported TLS section bounds pass, and addr-data runs"
 else fail "the PIE exporting TLS section bounds must pass and run: $(head -5 "$out/err")"; fi
 # GNU ld's absolute alias of a thread-local symbol (STT_TLS at SHN_ABS,
 # its value a TLS offset) passes.
+: >"$out/err"
 if pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls.o" -Wl,--defsym,tls_alias=tls_count+0 -o "$out/tlsabs" \
   && LC_ALL=C readelf -sW "$out/tlsabs" | awk '$8 == "tls_alias" && $4 == "TLS" && $7 == "ABS" { f = 1 } END { exit !f }' \
   && checka "$out/tlsabs" 2>"$out/err" && tlsrun "$out/tlsabs" && tls_ran; then
@@ -720,12 +728,12 @@ unset VCC_TLS_MARK
 # tlsdup turns into a second PT_TLS) index in the program-header table,
 # .comment's and .tdata's in the section-header table.
 phidx() { awk -v t="$1" '/^Program Headers:/ { p = 1; next } p && /^ *$/ { exit } p && /^  [A-Z]/ && $1 != "Type" { if ($1 == t) { print n; exit } n++ }' "$out/tls.l"; }
-# reject, with a second fixed string the diagnostic must also contain
-# (one verdict per case).
+# reject, with a second fixed string the same diagnostic line must also
+# contain (one verdict per case).
 reject_at() {
   local name=$1 want=$2 also=$3; shift 3
   if "$@" 2>"$out/err" >/dev/null; then fail "$name: accepted"
-  elif grep -qF -- "$want" "$out/err" && grep -qF -- "$also" "$out/err"; then pass "$name: rejected ($want ... $also)"
+  elif grep -F -- "$want" "$out/err" | grep -qF -- "$also"; then pass "$name: rejected ($want ... $also)"
   else fail "$name: wrong reason: $(head -3 "$out/err")"; fi
 }
 shidx() { LC_ALL=C readelf -SW "$out/tlspie" | sed -n "s/^ *\[ *\([0-9]*\)\] $1 .*/\1/p"; }
@@ -745,10 +753,12 @@ read -r tda tdz < <(awk '$1 == ".tdata" { print $3, $5 }' "$out/tls.s")
 read -r tpv tpz < <(LC_ALL=C readelf -sW "$out/tlspie" | awk '$8 == "tls_ptr" && $4 == "TLS" { print $2, $3; exit }')
 LC_ALL=C readelf -rDW "$out/tlspie" > "$out/tls.r" 2>&1; trs=$?
 ishex() { [[ $1 =~ ^(0x)?[0-9a-fA-F]+$ ]]; }
-if ! { ishex "$tcv" && ishex "$tlv" && ishex "$tda" && ishex "$tdz"; }; then
+if [ "$trs" -ne 0 ]; then
+  fail "readelf -rDW of the foreign-TLS PIE failed: $(head -3 "$out/tls.r")"
+elif ! { ishex "$tcv" && ishex "$tlv" && ishex "$tda" && ishex "$tdz"; }; then
   fail "the foreign-TLS PIE's tls_count, PT_TLS or .tdata field is missing (tcv=$tcv tlv=$tlv tda=$tda tdz=$tdz)"
 else
-if ! ishex "$tpv" || [ "$tpz" != 8 ] || [ "$trs" -ne 0 ]; then
+if ! ishex "$tpv" || [ "$tpz" != 8 ]; then
   fail "the foreign-TLS PIE's tls_ptr is not an eight-byte STT_TLS ($tpv, $tpz)"
 elif awk -v a="$(printf '%016x' $(( 16#${tlv#0x} + 16#$tpv )))" '$1 == a && $3 == "R_X86_64_RELATIVE" { f = 1 } END { exit !f }' "$out/tls.r"; then
   pass "the loader relocates tls_ptr's template word (R_X86_64_RELATIVE at p_vaddr + st_value)"
@@ -775,9 +785,10 @@ for line in open(sys.argv[2]):
             sys.exit(1)
 sys.exit(0 if seen else 2)
 ' $(( 16#$tda + tco )) "$out/tls.r"; tsc=$?
-if [ -z "$tcv" ] || (( tco < 0 || tco + 4 > 16#$tdz )) || [ "$trs" -ne 0 ] || [ "$tsc" -ne 0 ]; then
+if (( tco < 0 || tco + 4 > 16#$tdz )) || [ "$tsc" -ne 0 ]; then
   fail "tls_count's initializer is not a byte of .tdata outside every relocation field ($tcv, $tco)"
-elif corrupt_from tlspie tls-byte secbyte .tdata $tco && checka "$out/tls-byte" 2>"$out/err"; then
+elif ! corrupt_from tlspie tls-byte secbyte .tdata $tco; then :
+elif checka "$out/tls-byte" 2>"$out/err"; then
   pass "a PIE whose TLS initializer byte changed passes as before"
 else fail "a changed TLS initializer byte must not change the check's answer: $(head -5 "$out/err")"; fi
 fi

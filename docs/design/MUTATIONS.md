@@ -5287,7 +5287,7 @@ the twelfth moved `elf-tls-sec-type` to `parse` and added the rows from
 `elf-tls-dropped-bounds-value`. `m6-nobits-empty` and
 `m6-dso-size` gained the `.tbss` (and, for `m6-dso-size`, thread-local)
 exclusion in their hunks. "Elsewhere" is "not measured" where the run
-was of the named test only (no `--full` build). Several named tests
+had no `--full` build. Several named tests
 assert the located diagnostic of a case another rule would also refuse
 (`tls_filesz`, cases of `tls_align`, `tls_mapped`, `tls_inside` and
 `tls_meets`): there the mutant is killed because the diagnostic
@@ -5364,7 +5364,7 @@ changes, a test of the rules' precedence.
 | `elf-tls-bound-dynview` | Elf | File.dynDefSymbols: GNU ld's thread-local markers are symbols of the view | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-bound-dynscan` | Elf | File.tlsErrors: GNU ld's thread-local markers in the dynamic table are taken as labels of the initialization image | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-end-marker` | Elf | File.tlsBound: a size-0 symbol at its own section's end, where the initialization image starts, labels the image | ElfTests `tls_sym_value` | not measured |
-| `elf-tls-end-marker-value` | Elf | File.tlsBound: a size-0 symbol anywhere in a non-thread-local section counts as a marker at the image's start | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-end-marker-value` | Elf | File.tlsBound: a size-0 symbol at the image's start counts as a marker whether or not its own section ends there | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-dropped-bounds` | Elf | File.tlsBound: the bounds of a dropped empty section, under a thread-local section's index at its end, are refused as ordinary symbols | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-dropped-bounds-value` | Elf | File.tlsBound: a __start_/__stop_ symbol anywhere in a thread-local section counts as a marker | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-bound-view` | Elf | File.definedSymbols: a thread-local section's bounds are symbols of the view | ElfTests `tls_sym_value` | not measured |

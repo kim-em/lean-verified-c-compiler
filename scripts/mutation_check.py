@@ -15907,7 +15907,7 @@ MUTATIONS += [
          hunks=[('((y.type == STT_NOTYPE || y.type == STT_OBJECT) && !s.tls && y.value == s.addr + s.size &&', '(false &&')],
          test=(ELFTESTS, "tls_sym_value")),
     dict(id="elf-tls-end-marker-value",
-         what="File.tlsBound: a size-0 symbol anywhere in a non-thread-local section counts as a marker at the image's start",
+         what="File.tlsBound: a size-0 symbol at the image's start counts as a marker whether or not its own section ends there",
          file=ELF,
          hunks=[('!s.tls && y.value == s.addr + s.size &&', '!s.tls &&')],
          test=(ELFTESTS, "tls_sym_value")),

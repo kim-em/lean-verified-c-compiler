@@ -1786,8 +1786,7 @@ whether it passes:
   segment that is not executable (`PF_X`), its file bytes in no other
   loadable segment's declared file range (the kernel may still map a
   file page shared with a neighbouring segment twice, as padding no
-  check reads), not at address 0 (glibc takes a null image for
-  none), and sharing no byte used for checking or as loader metadata,
+  check reads), not at address 0, and sharing no byte used for checking or as loader metadata,
   other than its own (the reader reads `.tdata` as a foreign section,
   and the loader copies the image into the main thread's block): by address,
   none of the loader's metadata (`Elf.File.loaderMetaWith`: the ranges
@@ -1822,13 +1821,12 @@ whether it passes:
 
 `.tdata` is then a foreign section of the reader's view like any other,
 its contents opaque to the model (`ImageCheck.foreignPieces`); `.tbss`
-is left out of the view (its link addresses, which `ld` also gives to
-the sections after it, only place it in the TLS block); a thread-local
+is left out of the view (its link addresses only place it in the TLS
+block); a thread-local
 symbol is no symbol of the view (its value is an offset in the TLS
 block, not an address; `Elf.File.definedSymbols`); and the check
 refuses a piece of ours anchored in a thread-local section
-(`ImageCheck.place`, `.anchorTls`; the reader has already refused its
-symbol, which is not `STT_TLS`). So no byte the check relies on is a
+(`ImageCheck.place`, `.anchorTls`). So no byte the check relies on is a
 byte of the initialization image, and no proof reads
 its contents. Trusted, beyond the cases above:
 
@@ -1855,11 +1853,8 @@ its contents. Trusted, beyond the cases above:
   (`EnvBadOps`), which the target's `Open.Ops` has no rule for (and the
   contract of a thread-creating function such as `thrd_create` or
   `pthread_create` is to require the announcement in its success
-  responses); a failed `pthread_create` starts no thread, and a foreign
-  thread with no observable activity that can affect a response to the
-  units or their termination (no I/O, volatile access, access to memory
-  they can see, or call into them, directly or indirectly) need not be
-  announced (docs/C-SEMANTICS.md, *Restrictions*, 16). The end of the
+  responses; docs/C-SEMANTICS.md, *Restrictions*, 16, has the
+  exceptions). The end of the
   main thread before the process (`thrd_exit` or `pthread_exit` on the
   only thread, after which the `atexit` handlers run with its
   thread-local objects dead) is likewise to be announced, as

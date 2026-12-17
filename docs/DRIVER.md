@@ -481,7 +481,7 @@ otherwise `lean-cc` fails listing every problem:
   either possibly absent or empty). On top of the image's other
   checks, which still apply, the TLS-specific restrictions are, in
   summary (*Foreign thread-local storage* in `VerifiedCC/Target/Elf.lean`
-  is the complete list; docs/TRUST.md): one `PT_TLS`, its `p_align` a
+  is the complete list; docs/TRUST.md): at most one `PT_TLS`, its `p_align` a
   power of two that `p_vaddr` and `p_offset` are congruent modulo, its
   `p_filesz` at most its `p_memsz`, both bounded by `2 ^ 47`; its initialization image, if not empty, bytes that one
   readable, not executable, loadable segment maps (in no other
@@ -491,7 +491,7 @@ otherwise `lean-cc` fails listing every problem:
   address or file byte with the range a program header describes, but
   for a `PT_NULL`, `PT_LOAD`, `PT_GNU_STACK`, `PT_GNU_RELRO` or the
   `PT_TLS` itself, and no file byte with another section's contents,
-  the file header or a header table; every thread-local section data inside `PT_TLS`, none
+  the file header or a header table; every thread-local section inside `PT_TLS`, none
   without one; and no symbol of the view, and no piece of our units, in
   a thread-local section or its image. Each refusal names its program or
   section header, or its symbol. Thread-local dynamic symbols and TLS
