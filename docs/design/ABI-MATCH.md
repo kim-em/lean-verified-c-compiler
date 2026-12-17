@@ -148,7 +148,12 @@ because `AbiMatch` uses the classifier directly.
   ranges, which are taken from the source and the link, not the compiler.
   They feed `Abi.Ctx.volRanges`, not `Open.lts`.
 - `ForeignRet`, but stated against the link's foreign function symbols
-  instead of `Iface.ext`.
+  and `Iface.extNames`' addresses, instead of `Iface.ext`. A
+  source-declared callee placed in foreign `.text` whose link symbol is not
+  marked as a function is still no return address. Otherwise a callback
+  returning there, which then calls `f`, would have `callOut` disabled
+  (its `pc` is the return address) and `retOut` unable to fire (Codex's
+  eleventh review of PR #230).
 - `Boundary` reduced to `foreignInCode`, `guard`, `extInj`, and a new
   `extOutside`: every foreign function symbol lies outside `ourText`.
   `extInj` (distinct foreign functions at distinct addresses) stays,
@@ -171,7 +176,12 @@ because `AbiMatch` uses the classifier directly.
   there would be a `callOut` that `AbiMatch` matches to `extCall "f"` by
   address alone (Codex's tenth review of PR #230).
 
-The closed LTS (`CStep`) boots at `L.addr "main"`. The frame `exitCtl`
+The closed LTS (`CStep`) boots at `L.addr "main"`. The `int main(void)`
+restriction, which `Open.CStep.boot` checks today through `mainEntry`'s
+signature, moves to the closed theorem's applicability condition. That is
+`C.MainDef`, which already accepts only that signature, so
+`int main(int x)` is outside the theorem rather than booted with an
+arbitrary `%edi` (Codex's eleventh review of PR #230). The frame `exitCtl`
 pushes for the return from `main` has an explicit no-return marker in
 place of a destination (`Ctl.ext`'s `dest` is `.noReturn` or `.at pc`).
 So an image with no `exit` symbol, such as `int main(void) { return 0; }`,
@@ -633,10 +643,28 @@ label is a `mem` event".
   `reg_save_area` pointing into the free stack fails `VaListAt`, even if
   it holds the right value at the call. The 24 bytes at `p` are an exposed
   C object, and change only by listed writes too.
+  Being above `rsp + 8` does not protect the areas from our own
+  callbacks, which run while the call is pending. A miscompiled
+  `reg_save_area` could alias a live local array that a callback changes
+  (Codex's eleventh review of PR #230). So the projection checks itself.
+  A machine read in the footprint is dropped only if its bytes are the
+  ones `VaListAt` located there at the call: an argument's bytes from
+  `rest`, or a field's bytes. A read of changed bytes is not dropped. It
+  is compared as an ordinary operation, and nothing on the C side matches
+  a read of a save-area byte. So the target, not the environment, fails to
+  match, and the backing pointer is blamed. After the environment's own
+  listed write to a field of the 24 bytes at `p`, C's memory holds the
+  written bytes, so later reads of that field match as ordinary
+  operations.
 - **Restriction (new):** a `va_list` that the environment started and passed
-  in (a callback or exported `myvprintf(const char *, va_list)`) has no
-  cursor, so `va_arg` on it is UB in the model. Today `VaEnvArea` admits it.
-  The restriction is inbound only. `myvprintf(const char *, va_list)` has
+  in (a callback or exported `myvprintf(const char *, va_list)`) is
+  outside the domain, *at the boundary*. Today `VaEnvArea` admits it. A
+  call in to a definition with a `va_list` parameter is `callInUncovered`,
+  so the source goes `envBad` and the body never runs. `Safe` counts UB,
+  not `envBad`, so this is not program UB. The missing-cursor UB of
+  `va_arg` is reached only by our own code: `va_arg` on a list never
+  started, one ended, a spent one, or one whose bytes were overwritten
+  (Codex's eleventh review of PR #230). The restriction is inbound only. `myvprintf(const char *, va_list)` has
   exactly `vprintf`'s signature, and a call *out* to `vprintf` must stay
   covered. So coverage has a direction:
   `Abi.SigCovered : Dir → Target → composites → FunType → Bool`, with
