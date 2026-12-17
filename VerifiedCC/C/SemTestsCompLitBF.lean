@@ -436,6 +436,30 @@ theorem lit_bf_zero_bounds_stuck :
     cases hbf.symm.trans bfs_a
     exact noBFInit_small _ hin
 
+/-- **A literal's zero step of a bit-field whose write cannot expose a
+kept fragment's block is undefined** (`RedUB.litZeroBFUB`, restriction
+1 (b), issue #309), as `Step.initZeroBFUB`: in `SemTestsBitfields.memFr`, `a`'s byte holds
+a fragment of a pointer to a block with no address left. -/
+theorem lit_bf_zero_place_ub : RedUB (XV bfsTy) (.op (litN stB) bfsTy [.val .void [], o, o]) SemTestsBitfields.memFr :=
+  .litZeroBFUB rfl rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ SemTestsBitfields.memFr_no_bfwrite (slots_open slots_nil)
+
+/-- **A literal's ordinary zero step of a bit-field is not undefined**: in
+`memB [7]` the field's write exists (`lit_bf_zero_runs`), so
+`RedUB.litZeroBFUB` does not apply, and no other rule makes it
+undefined. -/
+theorem lit_bf_zero_not_ub : ¬ RedUB (XV bfsTy) (.op (litN stB) bfsTy [.val .void [], o, o]) (memB [7]) := by
+  intro h
+  cases h with
+  | litZeroBFUB hl hlv hs hbf _ hn _ =>
+    rw [el_bfs] at hlv; cases hlv
+    simp [stB] at hs; obtain ⟨rfl, rfl⟩ := hs
+    cases hbf.symm.trans bfs_a
+    cases hl.symm.trans (rfl : (XV bfsTy).act.locals litName = some 0)
+    exact hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩
+  | _ => first
+    | (cases ‹BFRedex _ (.op (litN stB) bfsTy [.val .void [], o, o])›; done)
+    | simp_all [RedInSlice, NodeInSlice, litN, NullptrRedex, accessed, bfAccessed]
+
 /-! ### Outside the domain, and sequencing -/
 
 /-- `struct S1` with a `volatile` bit-field `a` (`SemTestsBitfields.s1Vol`). -/

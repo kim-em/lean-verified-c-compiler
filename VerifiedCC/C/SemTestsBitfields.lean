@@ -1281,6 +1281,77 @@ theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Optio
     | initZeroVolUB hsub => rw [ha] at hsub; cases hsub
     | initZeroSplit hsub => rw [ha] at hsub; cases hsub
 
+/-! ### A zero step with no address left (`Step.initZeroBFUB`, issue #309)
+
+`a`'s byte, which its zero step keeps bits of, holds a lone fragment of a
+pointer to a one-byte object (block 2), not revealed, and a revealed
+block fills `[1, 2 ^ 47)`, so block 2 has no address left. -/
+
+/-- A `struct S1` object whose byte 0 is a fragment of a pointer to block 2. -/
+def blkFr : Block := { blkB [] with contents := fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0 }
+
+/-- A revealed block filling `[1, 2 ^ 47)`. -/
+def fillBlk : Block :=
+  { size := Mem.addrBound - 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 1,
+    exposed := true, born := 0, died := none, volatile := [] }
+
+/-- A live one-byte object, not revealed. -/
+def tgtBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+    born := 0, died := none, volatile := [] }
+
+def memFr : Mem :=
+  { blocks := fun b => if b = 0 then some blkFr else if b = 1 then some fillBlk else if b = 2 then some tgtBlk
+      else none, next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- The zero of `a` cannot be written: its kept byte's fragment is of a
+block with no address left. -/
+theorem memFr_no_bfwrite : ¬ ∃ m', memFr.BFWrite bfA 0 0 0 m' := by
+  rintro ⟨m', h⟩
+  cases h with
+  | mk hb hx _ _ =>
+    simp only [memFr, ↓reduceIte, Option.some.injEq] at hb; subst hb
+    have hk : bfKept bfA 0 (Mem.bfBytes blkFr bfA 0) = [.frag (.blk 2 0) 0] := by rfl
+    rw [hk] at hx
+    cases hx with
+    | fragLive _ hp _ =>
+      simp only [Mem.norm] at hp
+      cases hp with
+      | blk _ _ he =>
+        cases he with
+        | mk hr _ =>
+          cases hr with
+          | known hb _ ha => simp [memFr, tgtBlk] at hb; subst hb; cases ha
+          | fresh hb _ _ hv =>
+            simp [memFr] at hb; subst hb
+            obtain ⟨-, h0, h1, hd, -⟩ := hv
+            have := hd 1 fillBlk 1 (by decide) rfl rfl trivial
+            simp [fillBlk, tgtBlk, Mem.addrBound] at h1 this
+            omega
+    | fragDead hnl => exact hnl ⟨tgtBlk, rfl, rfl⟩
+    | other h => exact h _ _ rfl
+
+/-- **The zero step of a bit-field whose write cannot expose a kept
+fragment's block is undefined** (`Step.initZeroBFUB`, restriction 1 (b),
+issue #309): no address is left below the bound for block 2. With
+`memB [7]` instead, the step is the write (`bf_init_head_only`). -/
+theorem bf_zero_place_ub (E : EnvSpec) (log : List Event) (k : Cont) :
+    Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] memFr) none .wrong :=
+  .initZeroBFUB rfl ⟨blkFr, rfl, rfl, rfl, by decide⟩ memFr_no_bfwrite
+
+/-- **An ordinary zero step of a bit-field is not undefined**: in
+`memB [7]` the field's write exists, so `Step.initZeroBFUB` does not
+apply, and no other rule makes the step undefined. -/
+theorem bf_zero_not_ub (E : EnvSpec) (log : List Event) (k : Cont) :
+    ¬ Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] (memB [7])) none .wrong := by
+  have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
+  intro h
+  cases h with
+  | initZeroBFUB hbf _ hn =>
+    cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
+    exact hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩
+  | initZeroVolUB hsub => rw [ha] at hsub; cases hsub
+
 def outerTy : QualType := .mk (.composite 2) {} none
 
 /-- A `struct Outer` object holding the bytes `bs` (then zeros). -/

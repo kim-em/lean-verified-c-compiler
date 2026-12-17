@@ -394,6 +394,279 @@ theorem env_read_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act)
       · simp [mFr] at hb; subst hb; simp [oneBlk] at hsh
       · simp [mFr] at hb
 
+/-- The failing read of `mFr` has no `EnvOps`. -/
+theorem mFr_no_envOps (v : BitVec 8) :
+    ¬ ∃ m', mFr.EnvOps ({} : EnvSpec).imageArea [.read (Mem.addrBound - 8) v] m' := by
+  rintro ⟨m', h⟩
+  cases h with
+  | read hr _ =>
+    obtain ⟨b, blk, base, m₁, hsa, he, -⟩ := hr
+    obtain ⟨hb, -, -, hsh, ha, hle, hlt⟩ := hsa
+    rcases b with _ | _ | _ | b
+    · simp [mFr] at hb; subst hb; simp [bigSh] at ha; subst ha; simp [bigSh, Mem.addrBound] at hlt
+    · simp [mFr] at hb; subst hb; simp [fragSh, ptrSh] at ha; subst ha
+      exact mFr_no_expose _ ⟨m₁, by simpa [fragSh] using he⟩
+    · simp [mFr] at hb; subst hb; simp [oneBlk] at hsh
+    · simp [mFr] at hb
+
+/-- **A step of a call needs a pending call, also to be undefined**
+(`EnvRespOK`, issue #309): with no call pending, the read of `mFr`'s
+fragment that `env_read_place_ub` makes undefined during a call of `g`
+is no undefined step (mutant `rf-envresp-pending`). -/
+theorem env_read_no_pending (log : List Event) (v : BitVec 8) :
+    ¬ Step SemTests.L2 {} log (.wait [] mFr) (some (.envStep [.read (Mem.addrBound - 8) v])) .wrong := by
+  intro h
+  cases h with
+  | envPlaceUB _ _ hr _ _ => obtain ⟨_, _, _, _, _, _, _, _, _, h⟩ := hr; cases h
+
+/-- No reading of 2 as a `_Bool`. -/
+theorem ofAbi_not_bool2 {T cs es m t a m' v} (h : OfAbi T cs es m t a m' v)
+    (ht : t = .int .bool) (ha : a = .mk 8 2) : False := by
+  cases h with
+  | int hk => cases ht; exact hk rfl
+  | bool hv => cases ha; exact absurd hv (by decide)
+  | _ => cases ht
+
+/-- `_Bool`. -/
+def boolQ : CFrontend.Ast.QualType := .mk (.int .bool) {} none
+
+/-- A pending call of `g`, returning `_Bool`. -/
+def gBoolFrame (c : ExprCont) (k : Cont) (a : Act) : Frame := .pending "g" [] [] boolQ (.hole []) c k a
+
+/-- **A response that passes no value of its type is not undefined**
+(`EnvRespOK` reads the payload, `OfAbiRet`, issue #309): a return of 2
+for a `_Bool`, whose operations make the same failing read, is the
+environment's violation or impossible, never undefined (mutant
+`rf-envresp-decode`). -/
+theorem env_ret_bad_bool_not_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (v : BitVec 8) :
+    ¬ Step SemTests.L2 {} log (.wait [gBoolFrame c k a] mFr)
+      (some (.extRet (some (.mk 8 2)) [.read (Mem.addrBound - 8) v])) .wrong := by
+  intro h
+  cases h with
+  | envPlaceUB _ _ hr _ _ =>
+    obtain ⟨-, _, _, _, _, _, _, _, _, _, hs, m₂, w, hd⟩ := hr
+    cases hs
+    cases hd with
+    | val h => exact ofAbi_not_bool2 h rfl rfl
+  | extRetNoreturnUB _ hops => exact mFr_no_envOps v ⟨_, hops⟩
+
+/-! ### A read whose closure has no address left (`EnvPlaceFail.readClosure`)
+
+Revealed shared blocks fill `[1, 8)` and `[16, 2 ^ 47)`; the high one's
+first byte is a lone fragment of a pointer to `x` (block 2, eight bytes
+aligned to 8), which holds a pointer to `y` (block 3, the same), stored
+whole. Neither is revealed, and both need the hole `[8, 16)`, so the
+memory has no bounded placement. Reading the fragment reveals `x` at 8,
+its only address, and exposes it; the closure must then share `x`, and
+so `y`, which has no address left. -/
+
+def rcL : Block :=
+  { size := 7, align := 1, contents := fun _ => .undef, alive := true, addr := some 1, exposed := true,
+    born := 0, died := none, volatile := [], shared := true }
+
+def rcH : Block :=
+  { size := Mem.addrBound - 16, align := 1, contents := fun i => if i = 0 then .frag (.blk 2 0) 0 else .int 0,
+    alive := true, addr := some 16, exposed := true, born := 0, died := none, volatile := [], shared := true }
+
+def rcX : Block :=
+  { size := 8, align := 8, contents := fun i => .frag (.blk 3 0) i, alive := true, addr := none,
+    exposed := false, born := 0, died := none, volatile := [] }
+
+def rcY : Block :=
+  { size := 8, align := 8, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
+    born := 0, died := none, volatile := [] }
+
+def mRc : Mem :=
+  { blocks := fun b => if b = 0 then some rcL else if b = 1 then some rcH else if b = 2 then some rcX
+      else if b = 3 then some rcY else none,
+    next := 4, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- `x` and `y` both need `[8, 16)`: no bounded placement. -/
+theorem rc_unbounded : ¬ ∃ pl, Mem.Consistent mRc pl ∧ Mem.Bounded mRc pl := by
+  rintro ⟨pl, hc, hbd⟩
+  have p0 := (hc.1 0 _ rfl).2.2.2 1 rfl
+  have p1 := (hc.1 1 _ rfl).2.2.2 16 rfl
+  have q2 := (hc.1 2 _ rfl).2.1
+  have q3 := (hc.1 3 _ rfl).2.1
+  have d20 := hc.2.1 2 0 _ _ (by decide) rfl rfl trivial trivial
+  have d21 := hc.2.1 2 1 _ _ (by decide) rfl rfl trivial trivial
+  have d30 := hc.2.1 3 0 _ _ (by decide) rfl rfl trivial trivial
+  have d31 := hc.2.1 3 1 _ _ (by decide) rfl rfl trivial trivial
+  have d23 := hc.2.1 2 3 _ _ (by decide) rfl rfl trivial trivial
+  have b2 := hbd 2 _ rfl
+  have b3 := hbd 3 _ rfl
+  simp only [rcL, rcH, rcX, rcY, Mem.addrBound] at p0 p1 q2 q3 d20 d21 d30 d31 d23 b2 b3
+  omega
+
+/-- `x` at 8, `y` above the bound. -/
+def plRc (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then 16 else if b = 2 then 8 else Mem.addrBound
+
+theorem rc_valid8 : mRc.ValidAddr 2 rcX 8 := by
+  refine ⟨by decide, by decide, by simp [rcX, Mem.addrBound], fun b' blk' a' hne hb' ha' _ => ?_, plRc,
+    ⟨⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [mRc] at hc⟩,
+      fun h => absurd h rc_unbounded⟩, rfl⟩
+  · rcases b' with _ | _ | _ | _ | b' <;> simp [mRc] at hb' hne <;> subst hb' <;>
+      simp [rcL, rcH, rcY] at ha' <;> subst ha' <;> simp [rcX, rcL, rcH, Mem.addrBound]
+  · rcases b with _ | _ | _ | _ | b <;> simp [mRc] at hb <;> subst hb <;>
+      simp [plRc, rcL, rcH, rcX, rcY, Block.Fits, Mem.addrBound]
+  · rcases b with _ | _ | _ | _ | b <;> rcases b' with _ | _ | _ | _ | b' <;>
+      simp [mRc] at hb hb' hne <;> subst hb hb' <;> simp [plRc, rcL, rcH, rcX, rcY, Mem.addrBound]
+
+/-- `mRc` once `x` is revealed at 8 and exposed, shared or not yet. -/
+def RcBad (m : Mem) : Prop :=
+  m.blocks 0 = some rcL ∧ m.blocks 1 = some rcH ∧
+    (∃ s, m.blocks 2 = some { rcX with addr := some 8, exposed := true, shared := s }) ∧
+    m.blocks 3 = some rcY ∧ ∀ b : Nat, 4 ≤ b → m.blocks b = none
+
+theorem rcBad_no_reveal {m : Mem} (h : RcBad m) : ¬ ∃ m' a, m.Reveal 3 m' a := by
+  rintro ⟨m', a, hr⟩
+  obtain ⟨h0, h1, ⟨s, h2⟩, h3, -⟩ := h
+  cases hr with
+  | known hb _ ha => rw [h3] at hb; cases hb; cases ha
+  | fresh hb _ _ hv =>
+    rw [h3] at hb; cases hb
+    obtain ⟨hal, h0', h1', hd, -⟩ := hv
+    have e0 := hd 0 _ 1 (by decide) h0 rfl trivial
+    have e1 := hd 1 _ 16 (by decide) h1 rfl trivial
+    have e2 := hd 2 _ 8 (by decide) h2 rfl trivial
+    simp only [rcL, rcH, rcX, rcY, Mem.addrBound] at hal h1' e0 e1 e2
+    omega
+
+theorem rcBad_step {m m₁ : Mem} (h : RcBad m) (hs : Mem.ExposeStep [] m m₁) : RcBad m₁ := by
+  obtain ⟨h0, h1, ⟨s, h2⟩, h3, h4⟩ := h
+  cases hs with
+  | @mk b blk a hr hb hsh hshare =>
+    rcases b with _ | _ | _ | _ | b
+    · rw [h0] at hb; cases hb; simp [rcL] at hsh
+    · rw [h1] at hb; cases hb; simp [rcH] at hsh
+    · rw [h2] at hb; cases hb
+      cases hshare with
+      | mk hrv hb' =>
+        cases hrv with
+        | known hb'' _ _ =>
+          rw [h2] at hb'; cases hb'
+          refine ⟨by simp [Mem.update, h0], by simp [Mem.update, h1], ⟨true, by simp [Mem.update]⟩,
+            by simp [Mem.update, h3], fun b hb => ?_⟩
+          simp [Mem.update, show b ≠ 2 by omega, h4 b hb]
+        | fresh hb'' _ hna _ => rw [h2] at hb''; cases hb''; cases hna
+    · cases hshare with | mk hrv _ => exact absurd ⟨_, _, hrv⟩ (rcBad_no_reveal ⟨h0, h1, ⟨s, h2⟩, h3, h4⟩)
+    · rw [h4 (b + 1 + 1 + 1 + 1) (by omega)] at hb; cases hb
+
+/-- Once `x` is at 8 and exposed, the closure cannot share everything. -/
+theorem rcBad_no_closure {m m₃ : Mem} (h : RcBad m) (hc : m.ExposeClosure [] m₃) : False := by
+  revert h
+  induction hc with
+  | done hd =>
+    intro h
+    obtain ⟨-, -, ⟨s, h2⟩, h3, -⟩ := h
+    cases s
+    · have := hd 2 _ ⟨⟨_, h2, rfl⟩, .inl ⟨_, h2, rfl⟩⟩ h2
+      cases this
+    · have := hd 3 _ ⟨⟨_, h3, rfl⟩, .inr (.inr ⟨2, _, 0, h2, rfl, rfl, by decide,
+        ⟨.blk 3 0, by decide, .inl ⟨0, rfl⟩⟩⟩)⟩ h3
+      simp [rcY] at this
+  | step hs _ ih => intro h; exact ih (rcBad_step h hs)
+
+/-- `mRc` with `x` revealed at 8 and exposed. -/
+def mRcX : Mem :=
+  (mRc.update 2 { rcX with addr := some 8 }).update 2 { rcX with addr := some 8, exposed := true }
+
+theorem rc_expose_ok : Mem.ExposeFrags mRc [.frag (.blk 2 0) 0] mRcX :=
+  .fragLive ⟨rcX, rfl, rfl⟩
+    (.blk rfl (by decide) (.mk (blk := { rcX with addr := some 8 }) (.fresh rfl rfl rfl rc_valid8) (by simp [Mem.update])))
+    .nil
+
+theorem rcBad_mRcX : RcBad mRcX :=
+  ⟨rfl, rfl, ⟨false, rfl⟩, rfl, fun b hb => by
+    simp [mRcX, Mem.update, mRc, show b ≠ 0 by omega, show b ≠ 1 by omega, show b ≠ 2 by omega,
+      show b ≠ 3 by omega]⟩
+
+/-- Reading the fragment exposes `x` at 8, its only address. -/
+theorem rc_expose {m₁ : Mem} (h : Mem.ExposeFrags mRc [.frag (.blk 2 0) 0] m₁) : RcBad m₁ := by
+  cases h with
+  | fragLive _ hp hrest =>
+    simp only [Mem.norm] at hp
+    cases hp with
+    | @blk _ _ _ a _ hb _ he =>
+      simp [mRc] at hb; subst hb
+      cases he with
+      | mk hr hb' =>
+        cases hr with
+        | known hb _ ha => simp [mRc] at hb; subst hb; cases ha
+        | fresh hb _ _ hv =>
+          simp [mRc] at hb; subst hb
+          obtain ⟨hal, h0, h1, hd, -⟩ := hv
+          have e0 := hd 0 rcL 1 (by decide) rfl rfl trivial
+          have e1 := hd 1 rcH 16 (by decide) rfl rfl trivial
+          simp only [rcL, rcH, rcX, Mem.addrBound] at hal h1 e0 e1
+          have ha : a = 8 := by omega
+          subst ha
+          simp [Mem.update] at hb'; subst hb'
+          cases hrest
+          exact ⟨by simp [Mem.update, mRc], by simp [Mem.update, mRc], ⟨false, by simp [Mem.update, rcX]⟩,
+            by simp [Mem.update, mRc], fun b hb => by
+              simp [Mem.update, mRc, show b ≠ 0 by omega, show b ≠ 1 by omega, show b ≠ 2 by omega,
+                show b ≠ 3 by omega]⟩
+  | fragDead hnl => exact absurd ⟨rcX, rfl, rfl⟩ hnl
+  | other h => exact absurd rfl (h _ _)
+
+/-- The only shared byte at 16 is `rcH`'s first. -/
+theorem rc_sharedAt {b : BlockId} {blk : Block} {base : Nat} (h : Mem.SharedAt mRc 16 b blk base) :
+    b = 1 ∧ blk = rcH ∧ base = 16 := by
+  obtain ⟨hb, -, -, hsh, ha, hle, hlt⟩ := h
+  rcases b with _ | _ | _ | _ | b
+  · simp [mRc] at hb; subst hb; simp [rcL] at ha; subst ha; simp [rcL] at hlt
+  · simp [mRc] at hb; subst hb; simp [rcH] at ha; exact ⟨rfl, rfl, ha.symm⟩
+  · simp [mRc] at hb; subst hb; simp [rcX] at hsh
+  · simp [mRc] at hb; subst hb; simp [rcY] at hsh
+  · simp [mRc] at hb
+
+/-- The byte the fragment reads as, once `x` is at 8. -/
+theorem rc_byte {m : Mem} (h : RcBad m) : m.intByte (.frag (.blk 2 0) 0) = some 8 := by
+  obtain ⟨-, -, ⟨s, h2⟩, -, -⟩ := h
+  simp [Mem.intByte, Mem.ptrAddr, Mem.norm, h2, rcX]
+  decide
+
+/-- **An environment read whose closure has no address left is
+undefined** (`EnvPlaceFail.readClosure`, `Step.envPlaceUB`, restriction
+1 (b), issue #309): during a call to `g`, the environment reads the byte
+at 16, the lone fragment of `&x`, as 8, the byte exposing `x` gives; the
+closure must then share `y`, which has no address left. -/
+theorem env_read_closure_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) :
+    Step SemTests.L2 {} log (.wait [gFrame c k a] mRc) (some (.envStep [.read 16 8])) .wrong := by
+  refine .envPlaceUB rfl trivial ⟨_, _, _, _, _, _, _, _, _, rfl⟩
+    (.readClosure (b := 1) (blk := rcH) (base := 16) ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by
+      simp [rcH, Mem.addrBound]⟩ rc_expose_ok (.inl (rc_byte rcBad_mRcX))
+      fun ⟨m', h⟩ => rcBad_no_closure rcBad_mRcX h) fun ⟨m', h⟩ => ?_
+  cases h with
+  | read hr _ =>
+    obtain ⟨b, blk, base, m₁, hsa, he, -, hcl⟩ := hr
+    obtain ⟨rfl, rfl, rfl⟩ := rc_sharedAt hsa
+    exact rcBad_no_closure (rc_expose he) hcl
+
+/-- **A read that disagrees with the byte exposure gives is not
+undefined** (`EnvPlaceFail.readClosure` asks `ReadOK`'s byte value,
+issue #309): the same read reporting any byte but 8 is impossible, not
+undefined (mutant `rf-envplace-closure-byte`). -/
+theorem env_read_closure_wrong_byte (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (v : BitVec 8)
+    (hv : v ≠ 8) :
+    ¬ Step SemTests.L2 {} log (.wait [gFrame c k a] mRc) (some (.envStep [.read 16 v])) .wrong := by
+  intro h
+  cases h with
+  | envPlaceUB he _ _ hf _ =>
+    simp only [envRespOps, Option.some.injEq] at he; subst he
+    cases hf with
+    | readExpose hsa hne =>
+      obtain ⟨rfl, rfl, rfl⟩ := rc_sharedAt hsa
+      exact hne ⟨_, rc_expose_ok⟩
+    | readClosure hsa hex hb _ =>
+      obtain ⟨rfl, rfl, rfl⟩ := rc_sharedAt hsa
+      have h8 := rc_byte (rc_expose hex)
+      rcases hb with hb | hb <;> rw [show rcH.contents (16 - 16) = .frag (.blk 2 0) 0 from rfl, h8] at hb
+      · exact hv (Option.some.inj hb).symm
+      · cases hb
+    | read _ hr => cases hr
+
 /-- A shared byte holding the integer 7, at 1. -/
 def intSh : Block :=
   { size := 1, align := 1, contents := fun _ => .int 7, alive := true, addr := some 1, exposed := true,
