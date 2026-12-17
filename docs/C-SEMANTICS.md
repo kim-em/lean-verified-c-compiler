@@ -2758,8 +2758,11 @@ the intake and the semantics. Strict C17 rejects it at file scope
   an array of them, first zeroes the indeterminate bytes that no step
   initialises (`Red.litStartAgg`, `stepsCover`): its padding and the
   bytes of a union's other members, which take unspecified values
-  (6.2.6.1p6, p7); zero is the model's choice, as for `Step.initAgg`. <a id="c17-37"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them. On
-  a re-evaluation those bytes are determinate and keep their values. These
+  (6.2.6.1p6, p7); zero is the model's choice, as for `Step.initAgg`. <a id="c17-37"></a>*More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, and, on a re-evaluation, storing anything (a fresh zero included) to those bytes once they are determinate. On
+  a re-evaluation those bytes are determinate and keep their values: a
+  character store that set a padding byte to a nonzero value before a
+  backward jump re-evaluates the literal is read back after it, where
+  C17 6.2.6.1p6 leaves the padding unspecified. These
   bytes are no scalar's, so they are not in the footprint. The start also
   zeroes the indeterminate bytes a bit-field holds only some bits of
   (*Bit-fields*, above), whose field bits the field's step then writes:
@@ -6491,7 +6494,7 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | [Statements](#c17-34) | 6.8.5p6 | deleting such a loop, or hoisting code past it on the assumption that it terminates (the profile's `loops`, *The profile and its costs*) |
 | [Compound literals](#c17-35) | 6.2.6.1p1 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy removes the choice |
 | [Compound literals](#c17-36) | 6.7.9p23 | evaluating another initialiser between the writes of a zero step over a structure or union |
-| [Compound literals](#c17-37) | 6.2.6.1p6, p7 | leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them |
+| [Compound literals](#c17-37) | 6.2.6.1p6, p7 | leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them, and, on a re-evaluation, storing anything (a fresh zero included) to those bytes once they are determinate |
 | [Compound literals](#c17-38) | 6.7.9p10, p23 | leaving out the start's zero write to the field bits of such a byte when an initialiser can observe it (through a pointer to an earlier instance, after a byte copy made the byte indeterminate) |
 | [Compound literals](#c17-39) | 6.5.2.5p7 | sharing storage between `const` compound literals with equal values or overlapping representations (the tail of `(const int[]){1, 2}` holding `(const int[]){2}`); decision 49:d's mergeable storage lifts it for file-scope ones only, and whether it covers tail sharing is strings PR-A's (*Known imprecisions*) |
 | [Calls](#c17-40) | 6.5.2.2p6, p9 | treating an external call without a contract type as undefined because the environment's definition might be incompatible with it, when a compatible one would make it defined (the call must keep the ABI of such a definition) |
@@ -6531,7 +6534,7 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | [Known imprecisions (TODO)](#c17-74) | 6.5.2.3p4, 6.5p2 | treating such a byte read and an unsequenced store to the other object as undefined, or assuming that they do not overlap; either order of the two stays allowed |
 | [Known imprecisions (TODO)](#c17-75) | 6.7.6.3p7 | assuming that a `[static n]` parameter points to `n` elements (speculative loads, hoisting them out of conditionals) |
 | [Known imprecisions (TODO)](#c17-76) | 6.7.6.2p5, 6.5.5p5 | using the bound's evaluation as a fact (that it is positive, or that its evaluation is defined, to delete a branch); only `[static n]` promises accessible elements |
-| [Known imprecisions (TODO)](#c17-77) | 6.3.2.1p3, 6.5.6p8 | using row bounds (dependence analysis per row) |
+| [Known imprecisions (TODO)](#c17-77) | 6.3.2.1p1, p3, 6.5.6p8 | using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used) |
 | [Known imprecisions (TODO)](#c17-78) | 6.7.5p7 | treating a program whose declarations of one object have different alignment specifiers as unreachable (the emitted layout makes its accesses work; it does not restore 6.7.5p7's requirement) |
 | [Known imprecisions (TODO)](#c17-79) | 6.3.2.3p7 | assuming a structure's alignment for a converted pointer (alignment-based vector accesses) |
 | [Known imprecisions (TODO)](#c17-80) | 6.7.9p23 | evaluating an initialiser anywhere but immediately before its own store, in the frontend's step order (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value) |
@@ -7194,7 +7197,7 @@ checked for compatibility (*Type compatibility*).
   the element), not that an array subobject starts there: for `int
   a[2][2][3]`, `*(int (*)[2][3])((char *)&a + 4)` decays, although no
   `int [2][3]` starts 4 bytes in (6.3.2.1p3). More defined than C; the
-  compiler must not use row bounds. <a id="c17-77"></a>*More defined than C17 (6.3.2.1p3, 6.5.6p8): forbids* using row bounds (dependence analysis per row).
+  compiler must not use row bounds. <a id="c17-77"></a>*More defined than C17 (6.3.2.1p1, p3, 6.5.6p8): forbids* using row bounds (dependence analysis per row), and treating as unreachable the decay of an array designator that designates no array object (a path where it is reached, even if the resulting pointer is never used).
 * Alignment specifiers are not compared across units: the link check
   (`Linked.WF.alignDef`) asks only that a declaration's alignment divide
   its definition's, so `_Alignas(8) int g[2][3] = {{1}};` with `extern

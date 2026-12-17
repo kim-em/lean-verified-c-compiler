@@ -459,8 +459,18 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   and every rule that writes bytes directly, not through those
   relations (`Red.memcpy`, which checks `blkd.isWritable` and calls
   `Mem.setBytes`, and the other `setBytes` callers in `Expr.lean`, the
-  bit-field stores of `BitField.lean`), ask it of the bits written, in
-  place of `blk.isWritable` (PR 3 replaces every use of `isWritable`, so
+  bit-field stores of `BitField.lean`), ask it of the bits written when
+  the write is a modification, in place of `blk.isWritable`. The
+  exemption is by what the write is, not by which relation makes it: a
+  write that initialises an object (6.7.9: initialisation is not
+  modification) asks no `WritableAt`, whether it goes through
+  `Initialise`/`InitAgg` or writes bytes directly, so `Red.litZero`,
+  `Red.litZeroAgg`, `Red.litString`, `Red.litStartAgg`, the prefill of
+  `Step.initAgg` and the bit-field initialisation rules (`Step.initBF*`,
+  `Red.litBF*`) keep writing into `const` subobjects
+  (`((const struct S){ .text = "x" }).text[0]` for `struct S { char
+  text[4]; }` is initialised as today); the kind check of these rules
+  stays as it is (PR 3 replaces every use of `isWritable`, so
   none is left to check the kind alone). `EnvBadOps` changes with
   `EnvOps`: an environment write that `WritableAt` refuses is a contract
   violation, as a write to a read-only block is today. A copy of zero
@@ -496,8 +506,8 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   `SimStmtMain`'s matching of that loop to the source prefill is redone
   for them; otherwise the lowered code would write zeros the source no
   longer writes, breaking the equal-memory simulation.
-  `Initialise`/`InitAgg` still ask nothing (6.7.9: initialisation is not
-  modification). `objKind`, `localKind` and `constObj` go: the block's
+  `Initialise`/`InitAgg` and the other initialisation writes above
+  still ask nothing (6.7.9: initialisation is not modification). `objKind`, `localKind` and `constObj` go: the block's
   type says it. **const-members**: `struct { const int k; int x; } s;
   s.x = 1` is defined and `*(int *)&s.k = 1` undefined (6.7.3p6), so
   #222's refusal of `const` members can be lifted by a later intake PR.
@@ -766,7 +776,9 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   makes the field's bits determinate and leaves the others with their
   identities (an indeterminate value stored gives the field's bits a
   fresh one); a bit-field read is determinate
-  exactly when every bit of the field is, and otherwise yields `undef`.
+  exactly when every bit of the field is, and otherwise yields a
+  `Val.mixed` of its bits with the known bits kept (section 6), so a
+  copy of a field with only some bits written keeps those bits.
   This replaces the model choice that gives a partly initialised byte's
   other bits arbitrary determinate values (`fillIndet`,
   `Step.initBFIndet`, `Red.litBFIndet`, `Red.bfAssignIndet`; the
@@ -849,8 +861,8 @@ After PR 4, with typed blocks and `ByteSame`:
   and the sized helpers assume natural alignment, which an `_Atomic`
   type formed while its structure was incomplete need not have (GCC
   11.5 emits a plain `movq` for a size-8, alignment-4 one, and
-  `__atomic_load_16` for a size-16, alignment-4 one). The intake refuses
-  such under-aligned atomic aggregates, so the compiler follows GCC's
+  `__atomic_load_16` for a size-16, alignment-4 one). PR 5b's intake
+  refuses such under-aligned atomic aggregates, so the compiler follows GCC's
   selection only where its assumption holds; tests compare the
   selection with GCC's on a 3-byte, an aligned 16-byte and a 24-byte
   aggregate. In the C semantics these are the
@@ -863,12 +875,18 @@ After PR 4, with typed blocks and `ByteSame`:
   instruction's, with libatomic's behaviour an assumption of the target
   (docs/PROFILE.md). The pinned frontend, however, already rewrites a
   non-lock-free operation into ordinary helper calls (docs/C-SEMANTICS.md,
-  *Atomics*), so no atomic node reaches these rules: PR 5 needs a
+  *Atomics*), so no atomic node reaches these rules: PR 5b needs a
   frontend change that keeps a typed atomic node for every size (a
-  request to lean-c-frontend, a dependency of PR 5), and until it lands
+  request to lean-c-frontend, a dependency of PR 5b), and until it lands
   non-lock-free atomic aggregates stay outside the semantics and the
-  intake. PR 5's estimate includes that change's lowering and the helper
-  calls the lowering then emits itself. The target needs its own
+  intake. PR 5 is semantics only: it adds the rules, the layout and the
+  comparison, and the intake keeps refusing every atomic aggregate, so
+  no accepted input reaches them yet. A follow-up, PR 5b, waits for that
+  frontend change and admits the supported subset: atomic aggregates of
+  the inlined sizes and the libatomic-lowered ones, the under-aligned
+  ones still refused. PR 5b lowers them (inline instructions, and the
+  helper calls the lowering then emits itself) and is the PR that
+  introduces those calls. The target needs its own
   mechanism too: an ordinary call is an `extCall` event in the target
   semantics (`Open.Step.extCall`), compared with the source trace by
   `RefinesStatement`, and its ABI boundary has one integer result slot
@@ -881,8 +899,8 @@ After PR 4, with typed blocks and `ByteSame`:
   their events was Q6: ruled (a), coordinator, 2026-12-17. The calls
   are a private, silent target transition, not PLAN.md external calls,
   and the correctness of the libatomic implementation is a trust
-  assumption, which PR 5 adds to docs/TRUST.md's list (as for CFI,
-  63:a).
+  assumption, which PR 5b, the PR that introduces the calls, adds to
+  docs/TRUST.md's list (as for CFI, 63:a).
 - The source layout and the redex coverage change with the rules, apart
   from the compiler's intake: `objSize` and `objAlign` of an
   `.atomic _ size align` type take the frontend's size and alignment
@@ -910,14 +928,20 @@ After PR 4, with typed blocks and `ByteSame`:
   LaidOut …`), closing #165 round 20's `retOutUB` gap; that needs the
   progress invariant to know `LaidOut` of atomic aggregate parameters,
   which the intake (refusing them) gives trivially.
-- The intake keeps refusing atomic aggregates; `atomicScalarOk` stays.
+- In PR 5 the intake keeps refusing atomic aggregates and
+  `atomicScalarOk` stays; PR 5b relaxes it to the subset above.
 
 ## 8. Room left for what comes later
 
 - **Decision 52 (subobject provenance).** `Ptr.blk b off (sub : Extent)`
-  narrows to the designated subobject. `Leaf`'s path relation is the one
-  its narrowing needs (the extent of a member or element at an offset),
-  so it will live in `Layout.lean` and be shared. With the designated
+  narrows to the designated subobject. An extent alone does not
+  designate one: `Leaf` has no member path (section 4.4), and in `union
+  { const int c; int i; } u` the members `u.c` and `u.i` have the same
+  extent, so decision 52 must carry a designation that tells
+  overlapping members apart (a member path, or an index into the layout
+  witnesses) and selects the corresponding layout witness. The layout
+  relation that maps such a designation to its extent and type will
+  live in `Layout.lean` and be shared with `Leaf`. With the designated
   subobject known, `ConstAt`/`VolatileAt` of an access become the
   attributes of the designated leaf rather than of every leaf, which
   removes section 4.3's two "more defined" cases; `ty` is what 52 needs
@@ -948,7 +972,8 @@ final head.
 | 2 | `C.Profile`, `Linked.profile : Nat → Profile` (no `WF` conjunct), `Opts.profile`, the driver's classification, **the Correctness.lean `srcOf` change** under "Statement change (needs Kim)" at the top of its body | approval; Kim, for the statement | small: every `C.Linked` and `Opts` literal (about 170 sites, nearly all tests), `srcOf`, `Linked.link`; five lowering lemmas generalised over the profile; statement-deps goldens |
 | 3 | `Layout.lean` (moves, no renames); `ObjType`, `Block.ty`, `Block.eff`, `BlockKind` keeping `mergeable` if strings PR-A has introduced it (PR 3 does not introduce mergeable storage itself); `Leaf` and the attributes; writability per byte; volatility per byte (replacing #162's ranges if it has landed); inherited qualifiers in initialisation; IR slots carry `ty` | approval; #165 merged; #162 settled (Q1) | medium: about 90 lines in 22 proof files that use `isWritable`, `BlockKind`, `localKind`, `objKind`, `.object true/false` (Bridge `Access`, `Lemmas`, `StepWait`, `SlotLemmas`, `LiveOwner`, `EnvLemmas`; Proof `Lower/ScopeObjs`, `SimAlloc`, `Activation`, `CStep/Mem`, `CStep/Alloc`; `Main/StartBlocks`, `StartMem`, `DataImage`), mostly replacing a Boolean by the per-byte predicate with the same proof; the two IR semantics and lowering (slot types copied, so the C/IR memory equality still holds); about 300 mechanical edits in the semantic tests (`Mem.alloc` arity, block literals). The risky spot is the lowering simulation of stores, which today matches `isWritable` of equal blocks; with equal `ty` it matches `WritableAt` the same way |
 | 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities on value stores; per-bit determinacy in `BitField.lean` and the bit-field initialisation rules; `ByteSame` | PR 3 | medium: `.undef` appears about 200 times (about 130 in tests; the rest in `CStep/Mem`, `Lower/ExprOwn`, `Linearise/Sim`, `Progress/Pres`, both IR semantics, `Bridge/Rel`, `Bridge/Lemmas`, `Main/StartMem`); `Bridge.ByteRel` one new case; the C/IR memory equality needs both to advance `undefNext` alike, which they do while every C store is one IR store (an optimisation that splits or drops stores will need the memory relation up to renaming of identities, which it needs anyway for placements). The spike is untouched |
-| 5 | atomic aggregates (section 7) and the CAS-over-padding corollary in CONCURRENCY.md | PR 4; #165 merged; a lean-c-frontend change keeping a typed atomic node for non-lock-free operations (section 7) | medium: new rules (refused by the intake), `AggsLaidOut` with `nonAtomic` and its progress lemma (`Proof/Progress/Expr.lean`), and, once the frontend keeps the nodes, their lowering to helper calls |
+| 5 | atomic aggregates in the semantics (section 7) and the CAS-over-padding corollary in CONCURRENCY.md; the intake still refuses them | PR 4; #165 merged | medium: new rules (refused by the intake), `AggsLaidOut` with `nonAtomic` and its progress lemma (`Proof/Progress/Expr.lean`) |
+| 5b | admitting the supported atomic aggregates (section 7): their lowering, inline or to libatomic's entry points, the silent target transition, and libatomic's correctness in docs/TRUST.md | PR 5; a lean-c-frontend change keeping a typed atomic node for non-lock-free operations (section 7) | medium: the lowering of the new rules and its simulation, the target transition |
 
 PR 1 and PR 2 are independent of each other and of the representation
 work, and can run while PR 3 waits for #165. PRs 3 and 4 are the shared-
@@ -992,13 +1017,15 @@ where designation is known.
 
 **Open for PR 5** (atomic aggregates):
 - the atomic member check on the bit-field path (`BFAt`);
+- the aggregate access descriptor in `AtomicNodeIn`.
+
+**Open for PR 5b** (admitting them):
 - how the link binds the silent helper transition to the compiler's
   generated call sites and to the assumed libatomic (a source call
   naming the same entry point keeps its call event; a link that
   supplies another definition does not get libatomic's modelled
   effects), consistent with PLAN.md's link rules;
-- the frontend change keeping typed atomic nodes, and the aggregate
-  access descriptor in `AtomicNodeIn`.
+- the frontend change keeping typed atomic nodes.
 
 ### Other in-flight work on `Mem`
 
@@ -1045,7 +1072,7 @@ constructor, literal types kept faithful (section 4.2); Q3 (b), the
   operation has no event, and C17 gives these operations no observable
   call). (b) Yes: the source semantics gets an event for each atomic
   aggregate operation, so the traces match, at the cost of events C17
-  does not have. Not needed before PR 5.
+  does not have. Not needed before PR 5b.
 - **Q5. Flags that a supported profile refines.** `-ffp-contract=fast` and
   `-ffinite-loops` request less defined semantics than the one lean-cc
   implements, so accepting them would be sound. (a) Keep today's
