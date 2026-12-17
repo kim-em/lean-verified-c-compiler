@@ -3485,10 +3485,12 @@ Unsequenced accesses involving a bit-field are compared by bit
 entries of `bfFoot` and `bfInitFoot` and the whole read's bits (`aggBits`)
 are gone, and with them the mutants `bf-foot-bytes`, `bf-foot-write`,
 `bf-clash-bytes`, `cl-bf-full-bytes`, `m4sv-aggbits`,
-`m4sv-assignagg-bits`, `cm-aggbits-repr`, `cm-bfinitfoot-repr`,
-`cm-bffoot-repr` and `cm-bftouch-repr` (whose change is now no change).
+`m4sv-assignagg-bits`, `cm-aggbits-repr`, `cm-bfinitfoot-repr` and
+`cm-bffoot-repr`; `cm-bftouch-repr` becomes `bfp-touch-repr`, now that a
+bit-field's touch is a member access.
 `c-r4-char-alias`, `c-r4-char-alias-span`, `cm-same-repr`,
-`m4sv-loadagg-clash` and `m4sv-assignagg-clash` were re-anchored. Each
+`m4sv-loadagg-clash`, `m4sv-assignagg-clash` and `bf-touch-unit` were
+re-anchored. Each
 mutant below was run once (`scripts/mutation_check.py`, with the
 re-anchored ones) and killed by the named test (of `VerifiedCC/C/SemTestsBitFoot.lean`, or,
 where the mutant already breaks a test it imports, of
@@ -3498,7 +3500,9 @@ where the mutant already breaks a test it imports, of
 |---|---|---|---|---|
 | `bfp-meet-fwd` | C/Expr | Touch.BitSame: a byte access in the first position does not meet a bit-field's bits | C/SemTestsBitfields `bf_assign_same_incdec` | not measured |
 | `bfp-meet-bwd` | C/Expr | Touch.BitSame: a byte access in the second position does not meet a bit-field's bits, so `*(unsigned char *)&s = s.a++` is defined | C/SemTestsBitfields `bf_conflicts` | not measured |
-| `bfp-overlap` | C/Expr | Touch.BitSame: overlapping bit-fields of a union of different widths do not conflict | C/SemTestsBitFoot `bf_union_wide_overlap_conflicts` | not measured |
+| `bfp-meet-repr` | C/Expr | Touch.BitsMeet: a byte access through a declared member meets an overlapping bit-field of a union | C/SemTestsBitFoot `union_member_bf_defined` | not measured |
+| `bfp-meet-size` | C/Expr | Touch.BitsMeet: a wider access through a pointer meets a bit-field whose bits its bytes hold | C/SemTestsBitFoot `bf_byte_other_defined` | not measured |
+| `bfp-touch-repr` | C/Expr | bfTouch: a bit-field's bits are a representation access, so a one-bit union field conflicts with an overlapping wider one | C/SemTestsCharMember `bf_union_overlap_members_defined` | not measured |
 | `bfp-meet-hi` | C/Expr | Touch.BitsMeet: the first bit after a byte is in it | C/SemTestsBitFoot `bf_bits_meet` | not measured |
 | `bfp-meet-lo` | C/Expr | Touch.BitsMeet: a field ending at a byte's first bit is in it | C/SemTestsBitFoot `bf_bits_meet` | not measured |
 | `bfp-foot-write` | C/Expr | bfFoot: a bit-field store's footprint is a read | C/SemTestsBitfields `bf_conflicts` | not measured |

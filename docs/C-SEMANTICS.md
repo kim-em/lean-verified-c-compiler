@@ -1452,41 +1452,47 @@ access, more defined than C (6.3.2.3p7 makes the pointer's conversion
 undefined), as for members (*Structures and unions*, *Alignment checks*).
 
 **Unsequenced accesses** (6.5p2). A bit-field is a scalar object of its
-own, distinct from the other bit-fields of its memory location: 6.5p2
-speaks of "the same scalar object", and the memory location (3.14, a
-maximal run of adjacent bit-fields) concerns data races between threads
+own, distinct from every other member: 6.5p2 speaks of "the same scalar
+object". Distinct declared members are distinct objects whatever their
+storage, the other bit-fields of its memory location as much as
+overlapping members of a union (the standard treats overlap where it
+wants it undefined, 6.5.16.1p3). The memory location (3.14, a maximal
+run of adjacent bit-fields) concerns data races between threads
 (5.1.2.4p4), not unsequenced evaluation; the semantics has no notion of
 it until the concurrency model needs one for races (M10). Footprints are
-compared at the
-granularity of bits where a bit-field is involved (*bit-level
-footprints*). A bit-field access's footprint (`bfFoot`) is its own bits
-(`bfTouch`: a touch whose offset and size number bits, in a range of
-offsets above every byte offset, `bfTouchBase`; bit `n` of the object
-is at `bfTouchBase + n`), and `Touch.Same` relates it to:
-* an access to the same bit-field, or to a bit-field of a union whose
-  bits overlap its bits (`Touch.Same`'s overlap of bit ranges): `s.a =
-  s.a++` is undefined (`bf_assign_same_incdec`, `bf_assign_clash_ub`),
-  and so, as a model restriction, is `(u.a = 1) + u.b` for `union {
-  unsigned a:3; unsigned b:5; }` (`bf_union_wide_overlap_conflicts`):
-  C17 does not make two declared members the same scalar object, so this
-  may be a spurious undefined behaviour (*Known imprecisions*, *Bit-fields
-  overlapping other members of a union*);
-* a byte access whose bytes hold any bit of the field (`Touch.BitsMeet`):
-  bit `j` of the object is in byte `j / 8`. That is a character access
+compared at the granularity of bits where a bit-field is involved
+(*bit-level footprints*). A bit-field access's footprint (`bfFoot`) is
+its own bits (`bfTouch`: a member access whose offset and size number
+bits, in a range of offsets above every byte offset, `bfTouchBase`; bit
+`n` of the object is at `bfTouchBase + n`), and `Touch.Same` relates it
+to:
+* an access to the same bit-field (the same first bit and width): `s.a
+  = s.a++` is undefined (`bf_assign_same_incdec`, `bf_assign_clash_ub`);
+* a character view of a byte that holds any bit of the field
+  (`Touch.BitsMeet`: a one-byte access through an lvalue that may be the
+  representation of another object, `Touch.repr`; bit `j` of the object
+  is in byte `j / 8`). That is a character access through a pointer
   (`(s.a = 1) + *(unsigned char *)&s`, `(s.a = 1) + (*(unsigned char
   *)&s = 2)`, `s.a = (*(unsigned char *)&s = 2)` and `*(unsigned char
-  *)&s = s.a++` are undefined), a store to or read of an overlapping
-  member of a union (`((u.i = 2) != 0) + u.a`), or a whole access to the
-  structure or union (`g(s, s.b = 1)`, *Structures and unions*). Byte
-  accesses of any size and through any lvalue meet a bit-field so; for a
-  declared member of a union this is a conservative restriction, not a
-  consequence of C17 (`((g.i = 2) != 0) + g.a` reads `g.a`, a member
-  distinct from `g.i`; for two ordinary members, only a character access
-  or an exact overlap conflicts, *Byte accesses through a member*).
+  *)&s = s.a++` are undefined), or a byte of a whole access to the
+  structure or union (`g(s, s.b = 1)`, *Structures and unions*).
 
-It is not related to an access to another bit-field whose bits it does
-not share, even in the same byte or memory location
-(`bf_conflicts`, `bf_distinct_fields_defined`, `bf_bits_meet`; the
+A byte access through a declared member is to that member (*Byte
+accesses through a member*), so an overlapping member of a union, of any
+width, bit-field or not, does not conflict with a bit-field:
+`((u.i = 2) != 0) + u.a`, `(u.a = 1) + u.c` and `(u.a = 1) + (u.b = 2)`
+for `union { unsigned a:3; unsigned b:5; unsigned i; unsigned char c; }`
+are defined (`union_member_bf_defined`, `bf_union_overlap_defined`), and
+so is `u.c = u.a++` (`union_member_store_defined`); their result follows
+the semantics' order of the accesses (*Known imprecisions*, *Overlapping
+members of a union*). As for ordinary members, two members of a union
+with the same first bit and width are compared as one (*Known
+imprecisions*, *Union members of the same size at the same offset*).
+Only a one-byte view meets a bit-field: a wider access through a pointer
+is an access of its own type (6.5p7 is not checked).
+
+Nor is it related to an access to another bit-field of a structure, even
+in the same byte or memory location (`bf_conflicts`, `bf_distinct_fields_defined`, `bf_bits_meet`; the
 bit-level tests are in `VerifiedCC/C/SemTestsBitFoot.lean`): `s.a =
 s.b++` is defined
 (`bf_assign_other_incdec`), and so are `(s.a = 1) + (s.b = 2)` and
@@ -1494,12 +1500,12 @@ s.b++` is defined
 bits (`(s.a = 1) + ((unsigned char *)&s)[1]` with `a` in byte 0 only,
 `bf_byte_other_defined`). Fields separated by a zero-width bit-field,
 or in different storage units, are no different: what counts is
-whether the bits are shared. A
+whether it is the same field. A
 load, too, asks that its designator's footprint have no write clashing
 with the field (`BFClash`): `s[s[0].a++].a` with `s[0].a` zero is
 undefined (`bf_load_clash`). A store's clash check (`WriteClash`) is
-symmetric between bytes and bits: a bit-field store with a pending
-character store among its operands is undefined (`BFClash`), and so is
+symmetric between character views and bits: a bit-field store with a
+pending character store among its operands is undefined (`BFClash`), and so is
 an ordinary store with a pending bit-field store among its operands
 (`*(unsigned char *)&s = s.a++`, `bf_byte_store_clash_ub`; settled by a
 comma, `*(unsigned char *)&s = (s.a++, 7)`, it is defined,
@@ -5973,16 +5979,19 @@ checked for compatibility (*Type compatibility*).
   apart, so this narrows a pre-existing imprecision. Telling them apart
   needs the pointer value to carry the designated object (as for *A
   byte member reached through a pointer*); that follow-up is queued.
-* **Bit-fields overlapping other members of a union.** An access to a
-  member of a union conflicts with an unsequenced access to a bit-field
-  whose bits its bytes hold, if one of the two writes (`((g.i = 2) != 0)
-  + g.a`, `(g.a = 1) + g.i`), as does a bit-field with an overlapping one
-  (*Bit-fields*, `bf_union_overlap_conflicts`,
-  `bf_union_wide_overlap_conflicts`). Under the distinct-member reading
-  used for byte members, 6.5p2 does not make these undefined. This may be
-  a spurious undefined behaviour (the unsafe direction), kept as a
-  conservative restriction: bit-level footprints compare a bit-field with
-  any byte access by bit, whatever its lvalue.
+* **Overlapping members of a union.** Distinct declared members are
+  distinct objects (6.5p2), so unsequenced accesses to two overlapping
+  members of a union do not conflict, bit-fields included (`(u.a = 1) +
+  (u.b = 2)`, `(u.a = 1) + u.c`, `u.c = u.a++`; *Bit-fields*,
+  `union_member_bf_defined`, `bf_union_overlap_defined`). C17 leaves the
+  order of their accesses unspecified; the semantics fixes some of it (a
+  postfix store is committed at once, `Red.incDec`, `Red.bfIncDec`; a
+  compound assignment reads its left operand last), so the result is
+  that of the semantics' orders: more defined than C, in the safe
+  direction. *Compiler obligation:* the compiled code must not reorder a
+  store to one member past an overlapping read or store of another that
+  the semantics orders before or after it. The *eval-order-nondet*
+  change will make these orders a choice.
 * **Union members of the same size at the same offset.** `Touch.Same`
   treats two accesses to the same bytes with the same size as accesses
   to one scalar object (*Unsequenced accesses*), whatever lvalues they

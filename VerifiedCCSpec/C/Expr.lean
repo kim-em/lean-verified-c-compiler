@@ -204,28 +204,32 @@ bits, is never taken for an ordinary access's bytes (`Touch.Same`
 compares the two kinds by `Touch.BitsMeet`). -/
 def bfTouchBase : Nat := 2 ^ 64
 
-/-- The byte access `x` (its offset and size number bytes, below
-`bfTouchBase`) covers a bit of the bit-field access `y` (its offset and
-size number bits, from `bfTouchBase`: bit `n` of the object at
-`bfTouchBase + n`): bit `j` of `y` lies in byte `j / 8`. A byte access
-that holds a bit of a bit-field accesses that field's representation:
-a character access, a store to an overlapping member of a union, or a
-whole access to a structure or union (C17 6.5p2: a store to the byte
-modifies the field; a read of the byte reads it). -/
+/-- The byte access `x`, through an lvalue that may access the
+representation of another object (`Touch.repr`: a character view
+through a pointer, `*(unsigned char *)&s`, or a byte of a whole access
+to a structure or union, `aggTouches`), is to a byte (its offset and
+size number bytes, below `bfTouchBase`) that holds a bit of the
+bit-field access `y` (its offset and size number bits, from
+`bfTouchBase`: bit `n` of the object at `bfTouchBase + n`; bit `j` lies
+in byte `j / 8`). It then accesses that field's representation (C17
+6.5p2: a store to the byte modifies the field; a read of the byte reads
+it). A byte access through a declared member (`u.c` of a union) is to
+that member, another object than an overlapping bit-field (6.2.5p20),
+as for ordinary members (`Touch.Same`). -/
 def Touch.BitsMeet (x y : Touch) : Prop :=
-  x.off + x.size ≤ bfTouchBase ∧ bfTouchBase ≤ y.off ∧
+  x.size = 1 ∧ x.repr ∧ x.off + x.size ≤ bfTouchBase ∧ bfTouchBase ≤ y.off ∧
     y.off < bfTouchBase + 8 * (x.off + x.size) ∧ bfTouchBase + 8 * x.off < y.off + y.size
 
 instance (x y : Touch) : Decidable (x.BitsMeet y) := by unfold Touch.BitsMeet; infer_instance
 
-/-- Two accesses, at least one a bit-field access (`bfTouch`), compared
-by bit, in one object (`Touch.Same` compares the blocks): two bit-field
-accesses whose bits overlap (the same field, or overlapping fields of a
-union), or a byte access whose bytes hold a bit of a bit-field access
-(`Touch.BitsMeet`). -/
+/-- A character view of a byte and a bit-field access whose bits the byte
+holds, in either order (`Touch.BitsMeet`), in one object (`Touch.Same`
+compares the blocks). Two bit-field accesses are compared as other
+touches are, by first bit and width (`Touch.Same`'s first clause): only
+the same field conflicts with itself; distinct members, also overlapping
+ones of a union, do not. -/
 def Touch.BitSame (x y : Touch) : Prop :=
-  x.BitsMeet y ∨ y.BitsMeet x ∨
-    (bfTouchBase ≤ x.off ∧ bfTouchBase ≤ y.off ∧ x.off < y.off + y.size ∧ y.off < x.off + x.size)
+  x.BitsMeet y ∨ y.BitsMeet x
 
 instance (x y : Touch) : Decidable (x.BitSame y) := by unfold Touch.BitSame; infer_instance
 
@@ -239,12 +243,12 @@ declared member is to that member, another object than an overlapping
 member of a union (6.2.5p20): `((u.i = 2) != 0) + u.c` is defined.
 Accesses to different bytes, and to distinct elements of an array, which
 do not overlap, are to different objects. A bit-field access (`bfTouch`,
-numbering bits) is to the same object as another bit-field access whose
-bits overlap its own (the same field; an overlapping field of a union),
-and as a byte access (of any size, through any lvalue) whose bytes hold
-one of its bits (`Touch.BitsMeet`; `Touch.BitSame`); not as one to another bit-field
-sharing its byte, a scalar object of its own (C17 6.5p2: the same scalar
-object, not the same memory location, 3.14). -/
+numbering bits) is to the same object as an access to the same field,
+and as a character view of a byte that holds one of its bits
+(`Touch.BitsMeet`, `Touch.BitSame`); not as an access to another member,
+even one sharing its byte or overlapping it in a union, each declared
+member being an object of its own (C17 6.5p2: the same scalar object,
+not the same memory location, 3.14, nor overlapping storage). -/
 def Touch.Same (x y : Touch) : Prop :=
   x.blk = y.blk ∧ ((x.off = y.off ∧ x.size = y.size) ∨
     (x.size = 1 ∧ x.repr ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨
@@ -517,28 +521,27 @@ structure or union at offset `o` of block `b`, as a footprint entry
 (C17 6.5p2): the field's own bits, numbered from `bfTouchBase` (bit `n`
 of the object at `bfTouchBase + n`), as `width` positions. The bit-field
 is its own scalar object, so it conflicts (`Touch.Same`) with an access
-to the same bit-field, to an overlapping one of a union (their bits
-overlap), and to a byte that holds one of its bits (`Touch.BitsMeet`: a
-character access, an overlapping member of a union, a whole access to
-the structure or union), and not with an access to another bit-field
-whose bits it does not share, even in one byte or one memory location
-(3.14 concerns data races between threads, 5.1.2.4p4, not unsequenced
-evaluation): each store is one read-modify-write step of its bits, so
-two of them compose in either order (docs/C-SEMANTICS.md, *Bit-fields*).
-`Touch.repr` is set, for the one-bit clause of `Touch.Same` (subsumed by
-the overlap of bits). -/
+to the same bit-field and with a character view of a byte that holds one
+of its bits (`Touch.BitsMeet`: `*(unsigned char *)&s`, or a whole access
+to the structure or union), and not with an access to another member: a
+bit-field sharing its byte or memory location (3.14 concerns data races
+between threads, 5.1.2.4p4, not unsequenced evaluation), or an
+overlapping member of a union, bit-field or not. Each store is one
+read-modify-write step of its bits, so two of them compose in either
+order (docs/C-SEMANTICS.md, *Bit-fields*). The touch is a member access
+(`Touch.repr` false): its positions are the field's own. -/
 def bfTouch (bf : BitFieldLayout) (write : Bool) (b : BlockId) (o : Nat) : Touch :=
-  ⟨write, b, bfTouchBase + 8 * (o + bf.unitOffset) + bf.bitPos, bf.width, false, false, true⟩
+  ⟨write, b, bfTouchBase + 8 * (o + bf.unitOffset) + bf.bitPos, bf.width, false, false, false⟩
 
-/-- The footprint of a bit-field access: its own bits (`bfTouch`). A byte
-access to a byte holding one of them meets it by bit (`Touch.BitsMeet`),
-so it needs no byte entries. -/
+/-- The footprint of a bit-field access: its own bits (`bfTouch`). A
+character view of a byte holding one of them meets it by bit
+(`Touch.BitsMeet`), so it needs no byte entries. -/
 def bfFoot (bf : BitFieldLayout) (write : Bool) (b : BlockId) (o : Nat) : Footprint :=
   [bfTouch bf write b o]
 
 /-- A store to the field `bf` clashes with an unsettled side effect among
-its operands' (`WriteClash`): on the same bit-field, an overlapping one of
-a union, or a byte holding one of its bits (C17 6.5.16p3, 6.5p2). The
+its operands' (`WriteClash`): on the same bit-field, or through a
+character view of a byte holding one of its bits (C17 6.5.16p3, 6.5p2). The
 converse, an ordinary store with an unsettled bit-field write among its
 operands' (`*(unsigned char *)&s = s.a++`), is `WriteClash` of that
 store, through `Touch.BitsMeet`. -/
@@ -1284,7 +1287,8 @@ format has no rule). -/
   6.7.2.1p10): the field's value (`Mem.BFRead`), of its declared type;
   indeterminate if one of its bytes is. Undefined if the composite is no
   live object (`BFAt`), or if the designator's evaluation left an
-  unsettled write to the field or to a byte holding it (`BFClash`:
+  unsettled write to the field or, through a character view, to a byte
+  holding it (`BFClash`:
   `s[s[0].a++].a` reads `s[0].a` unsequenced with its increment, C17
   6.5p2, 6.5.2.4p2). -/
   | bfLoad {e cst fe ty x c i bty p fp m bf b o m₁ v} : bty.quals.volatile = false →
@@ -1302,7 +1306,8 @@ format has no rule). -/
   conversion is `bfAssignIndet`. Undefined if the object is not writable
   (6.7.3p6), a floating value converted to the field does not fit its
   width (`bfFromFloat`, 6.3.1.4p1), or an operand has an unsettled write
-  to the field or to a byte holding it (6.5p2, 6.5.16p3; `BFClash`: a
+  to the field or, through a character view, to a byte holding it (6.5p2,
+  6.5.16p3; `BFClash`: a
   pending write, not a read, so `s.a = s.a` is defined and `s.a = s.a++`
   is not). -/
   | bfAssign {l r ty x c i bty p v f₁ f₂ m bf b o blk m₁} : bty.quals.volatile = false →

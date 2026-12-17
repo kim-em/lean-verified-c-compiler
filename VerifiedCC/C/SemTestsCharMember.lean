@@ -897,28 +897,31 @@ theorem asm_rw_byte_member_enter (log : List Event) (k : Cont) (a : Act) (stk : 
 
 /-! ### Bit-fields
 
-A bit-field's footprint is its bits (`bfTouch`, `bfFoot`), compared with
-a byte access by bit (`Touch.BitsMeet`) whatever its lvalue, so a
-bit-field conflicts with an overlapping member of a union of any width
-(`SemTestsBitFoot` has more cases). -/
+A bit-field's footprint is its bits (`bfTouch`, `bfFoot`), a member
+access, compared by bit only with a character view of a byte
+(`Touch.BitsMeet`), so a bit-field does not conflict with an overlapping
+member of a union, bit-field or not: distinct declared members are
+distinct objects (`SemTestsBitFoot` has more cases). -/
 
 open VerifiedCC.C.SemTestsBitfields (bfA) in
 /-- `union { unsigned a:3; unsigned e:1; unsigned i; } g;`:
 `(g.a = 1) + g.e`, a one-bit field inside the wider one, and
 `((g.i = 2) != 0) + g.a`, a wider store over the byte holding `g.a`'s
-bits, conflict. -/
-theorem bf_union_overlap_conflicts :
-    Conflict (bfFoot bfA true 0 0)
+bits, are defined: distinct members (C17 6.5p2). -/
+theorem bf_union_overlap_members_defined :
+    ¬ Conflict (bfFoot bfA true 0 0)
       (bfFoot { unitOffset := 0, unitSize := 4, bitPos := 0, width := 1, «signed» := false } false 0 0) ∧
-    Conflict [⟨true, 0, 0, 4, false, false, false⟩] (bfFoot bfA false 0 0) := by
+    ¬ Conflict [⟨true, 0, 0, 4, false, false, false⟩] (bfFoot bfA false 0 0) := by
   decide
 
 /-- A compound literal's initialisation of a 32-bit field (`bfInitFoot`)
-conflicts with a wider read of an overlapping union member at the same
-place, whose bytes hold its bits. -/
+does not conflict with a read of an overlapping union member at the same
+place, another object, and does with a character view of its byte. -/
 theorem bf_init_wide_conflict :
+    ¬ Conflict (bfInitFoot { unitOffset := 0, unitSize := 4, bitPos := 0, width := 32, «signed» := false } 0 0)
+      [⟨false, 0, 0, 4, false, false, false⟩] ∧
     Conflict (bfInitFoot { unitOffset := 0, unitSize := 4, bitPos := 0, width := 32, «signed» := false } 0 0)
-      [⟨false, 0, 0, 4, false, false, false⟩] := by
+      [⟨false, 0, 3, 1, false, false, true⟩] := by
   decide
 
 end VerifiedCC.C.SemTestsCharMember

@@ -11,24 +11,27 @@ Unsequenced accesses that involve a bit-field are compared by bit
 (docs/C-SEMANTICS.md, *Bit-fields*, *Unsequenced accesses*;
 `Touch.BitSame`, `Touch.BitsMeet`). A bit-field is a scalar object of
 its own (C17 6.5p2 speaks of "the same scalar object"; the memory
-location of 3.14 concerns data races between threads), so:
+location of 3.14 concerns data races between threads; distinct declared
+members are distinct objects, whatever their storage), so:
 
-* a byte access conflicts with a bit-field access when its bytes hold
-  any bit of the field and one of the two is a write: a character read
+* a character view of a byte (through a pointer, `Touch.repr`) conflicts
+  with a bit-field access when the byte holds any bit of the field and
+  one of the two is a write: a character read
   or store (`bit_char_read_conflict`, `bit_char_store_conflict`), the
   ordinary store `*(unsigned char *)&s = s.a++` (`bf_byte_store_clash_ub`;
   settled by a comma it is defined, `bf_byte_store_comma_ok`), a
   character load with a pending field store in its designator
   (`load_byte_bf_clash_ub`), a whole read of the structure
-  (`agg_read_bf_conflict`), an overlapping member of a union
-  (`union_member_bf_conflict`), and a compound literal's field
-  initialisation (`lit_bf_shared_byte_conflict`);
+  (`agg_read_bf_conflict`), and a compound literal's field
+  initialisation (`lit_bf_shared_byte_conflict`); a byte access through a
+  declared member is to that member, so an overlapping member of a union
+  does not (`union_member_bf_defined`, `union_member_store_defined`);
 * a byte access to a byte that holds no bit of the field does not
   (`bf_byte_other_defined`, `bf_bits_meet` at the byte boundaries);
-* two bit-fields conflict only if their bits overlap: overlapping fields
-  of a union do (`bf_union_wide_overlap_conflicts`); two fields of one
-  byte, of one memory location in different storage units, or separated
-  by a zero-width bit-field do not (`bf_distinct_fields_defined`).
+* two distinct bit-fields never conflict: two fields of one byte, of one
+  memory location in different storage units, separated by a zero-width
+  bit-field (`bf_distinct_fields_defined`), or overlapping in a union
+  (`bf_union_overlap_defined`).
 
 The layouts are the frontend's (`frontend_layouts`), with `struct S1` of
 `SemTestsBitfields` for the rest.
@@ -131,15 +134,14 @@ theorem bf_bits_meet :
 
 /-- **`(s.a = 1) + ((unsigned char *)&s)[1]` and `(s.a = 1) +
 (((unsigned char *)&s)[1] = 2)` are defined**: byte 1 holds no bit of
-`a`. A wider byte access over bytes 1 to 3 does not meet `a` either, and
-one over bytes 0 to 3 does; one over bytes 8 and 9 meets `f`, in byte 9
-only, and one over byte 8 alone does not. -/
+`a`. Only a one-byte view meets a bit-field, as only a byte access
+meets another scalar (`Touch.Same`): a wider access over bytes 0 to 3 is
+an access of its own type, not a character view (6.5p7 is not checked:
+the compiler does no type-based alias analysis). -/
 theorem bf_byte_other_defined :
     ¬ Conflict (bfFoot bfA true 0 0) [charR 1] ∧ ¬ Conflict (bfFoot bfA true 0 0) [charW 1] ∧
-      ¬ Conflict (bfFoot bfA true 0 0) [⟨false, 0, 1, 3, false, false, true⟩] ∧
-      Conflict (bfFoot bfA true 0 0) [⟨false, 0, 0, 4, false, false, true⟩] ∧
-      Conflict (bfFoot bfF true 0 0) [⟨false, 0, 8, 2, false, false, true⟩] ∧
-      ¬ Conflict (bfFoot bfF true 0 0) [⟨false, 0, 8, 1, false, false, true⟩] := by
+      ¬ Conflict (bfFoot bfA true 0 0) [⟨false, 0, 0, 4, false, false, true⟩] ∧
+      ¬ Conflict (bfFoot bfF true 0 0) [charR 8] := by
   decide
 
 /-! ### Two bit-fields -/
@@ -159,27 +161,30 @@ theorem bf_distinct_fields_defined :
       Conflict (bfFoot s2B true 0 0) (bfFoot s2B false 0 0) := by
   decide
 
-/-- **Overlapping bit-fields of a union conflict** (`(u.a = 1) + u.b`
-with `unsigned a:3; unsigned b:5`, both from bit 0: their bits overlap,
-though neither is one bit wide), in both orders and with two stores. -/
-theorem bf_union_wide_overlap_conflicts :
-    Conflict (bfFoot u2A true 0 0) (bfFoot u2B false 0 0) ∧
-      Conflict (bfFoot u2B true 0 0) (bfFoot u2A false 0 0) ∧
-      Conflict (bfFoot u2A true 0 0) (bfFoot u2B true 0 0) ∧
-      ¬ Conflict (bfFoot u2A false 0 0) (bfFoot u2B false 0 0) := by
+/-- **Overlapping bit-fields of a union do not conflict**: `(u.a = 1) +
+(u.b = 2)` and `(u.a = 1) + u.b` with `unsigned a:3; unsigned b:5`, both
+from bit 0, are defined (C17 6.5p2: distinct declared members are
+distinct scalar objects, whatever their storage). Each field conflicts
+with itself. -/
+theorem bf_union_overlap_defined :
+    ¬ Conflict (bfFoot u2A true 0 0) (bfFoot u2B false 0 0) ∧
+      ¬ Conflict (bfFoot u2B true 0 0) (bfFoot u2A false 0 0) ∧
+      ¬ Conflict (bfFoot u2A true 0 0) (bfFoot u2B true 0 0) ∧
+      Conflict (bfFoot u2B true 0 0) (bfFoot u2B false 0 0) := by
   decide
 
-/-- **A member of a union overlapping a bit-field conflicts with it**,
-in both directions, whatever the member: `((u.i = 2) != 0) + u.a` and
-`(u.a = 1) + u.i` (the wider `i`, a member access, `repr` false), and
-`(u.a = 1) + u.c` and `(u.c = 1) + u.a` (the character member `c`). A
-conservative restriction for declared members (docs/C-SEMANTICS.md,
-*Bit-fields*). -/
-theorem union_member_bf_conflict :
-    Conflict [⟨true, 0, 0, 4, false, false, false⟩] (bfFoot u2A false 0 0) ∧
-      Conflict (bfFoot u2A true 0 0) [⟨false, 0, 0, 4, false, false, false⟩] ∧
-      Conflict (bfFoot u2A true 0 0) [⟨false, 0, 0, 1, false, false, false⟩] ∧
-      Conflict [⟨true, 0, 0, 1, false, false, false⟩] (bfFoot u2A false 0 0) := by
+/-- **A member of a union overlapping a bit-field does not conflict with
+it**, in either direction, whatever the member: `((u.i = 2) != 0) + u.a`
+and `(u.a = 1) + u.i` (the wider `i`), `(u.a = 1) + u.c` and `(u.c = 1) +
+u.a` (the character member `c`): member accesses (`repr` false), to
+distinct objects (C17 6.5p2, 6.2.5p20). **A character view of the
+union's byte does** (`(u.a = 1) + *(unsigned char *)&u`). -/
+theorem union_member_bf_defined :
+    ¬ Conflict [⟨true, 0, 0, 4, false, false, false⟩] (bfFoot u2A false 0 0) ∧
+      ¬ Conflict (bfFoot u2A true 0 0) [⟨false, 0, 0, 4, false, false, false⟩] ∧
+      ¬ Conflict (bfFoot u2A true 0 0) [⟨false, 0, 0, 1, false, false, false⟩] ∧
+      ¬ Conflict [⟨true, 0, 0, 1, false, false, false⟩] (bfFoot u2A false 0 0) ∧
+      Conflict (bfFoot u2A true 0 0) [charR 0] ∧ Conflict [charW 0] (bfFoot u2B false 0 0) := by
   decide
 
 /-- **A whole read of the structure conflicts with an unsequenced store
@@ -278,5 +283,17 @@ theorem load_byte_bf_clash_ub (r' : RExpr) (m' : Mem) :
       | blk => exact hc (by unfold WriteClash; decide)
   | loadNullptr _ ht => cases ht
   | loadAgg _ _ hc => exact nomatch hc
+
+/-- **`u.c = u.a++` is defined** for the union `U2`: the store to the
+character member `c` is a member access (`repr` false), another object
+than `a`, so it does not clash with the pending increment of `a`, though
+their storage overlaps (C17 6.5p2). The result follows the semantics'
+order of the two stores (*Known imprecisions*, *Overlapping members of a
+union*). A store through a character view of the byte does clash. -/
+theorem union_member_store_defined :
+    ¬ WriteClash (bfFoot u2A false 0 0 ++ bfFoot u2A true 0 0) ⟨true, 0, 0, 1, false, false, false⟩ ∧
+      ¬ WriteClash [⟨true, 0, 0, 1, false, false, false⟩] (bfTouch u2A true 0 0) ∧
+      WriteClash (bfFoot u2A false 0 0 ++ bfFoot u2A true 0 0) (charW 0) := by
+  decide
 
 end VerifiedCC.C.SemTestsBitFoot
