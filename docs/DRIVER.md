@@ -662,7 +662,9 @@ forms (`Args.knownStd`). C input that is checked or compiled
   skipped group they are skipped, as C17 6.10.1p6 has it (pinned by
   `tests/run.sh`). In the GNU dialects, the default `gnu17` included,
   they are what the host GCC makes of them: GCC 11 skips them, GCC 12
-  and later take them as an extension. Preprocessing alone (`-E`) passes a name in
+  and later take them as an extension. So, with the external
+  preprocessor, what a GNU-dialect program means can depend on the host
+  GCC's version (issue #258). Preprocessing alone (`-E`) passes a name in
 `knownStd`, C99 ones included, unchanged to the host's `gcc -E`, so
 whether it works depends on the installed GCC (GCC 11 refuses
 `-std=c23` and suggests `-std=c2x`).
