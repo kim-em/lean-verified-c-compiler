@@ -391,120 +391,49 @@ anyway; section 5.3 and 7.2 give the argument.
    result into another object is defined and adding 1 to it goes
    `wrong`, through the value, not through a race. Treating it as a
    non-atomic store instead is decision D13 (b), which needs R10.
-13. **`libatomic` operations on an object whose placement mixes paths
-   are undefined (restriction).** An object inside an aligned 16-byte
-   word, in no aligned word of at most 8 bytes and not the whole
-   16-byte word (a 9-byte object at offset 0, a 3-byte object at offset
-   7), gets a lock-free load and a locked-copy compare-exchange from the
-   pinned runtime, which are not indivisible with respect to each other
-   (5.2). This is an **explicit domain check**, not an absence of
-   contract: the default contract `Contract.any` would let such a call
-   respond and diverge as it likes, and keep it inside the theorem. The
-   statements' premises fix the `libatomic` entry points' contracts to
-   those of C4c (`C.Conc.EnvSpec.LibatomicOK E`), and those contracts
-   reject such a placement. **The check sees the address the call
-   actually passes**: `Contract.pre` runs in `CallStep.external` before
-   `ToAbiList` reveals pointer addresses, and an unrevealed 3-byte local
-   can still be placed inside an aligned 4-byte word or across an
-   8-byte boundary. So the placement check is a separate premise of the
-   external call, evaluated on the ABI arguments after the reveal
-   (`Contract.preAbi`, added in C4c). **The check is decided by
-   alignment, not by the address chosen**: a `wrong` that only some
-   source placements reach would excuse, through `Beh.Improves`, a
-   target execution whose call passes a supported address, and would
-   defeat `ConcSafe`'s safety premise for a program the compiler
-   places well; and choosing a good placement when the address is
-   revealed does not help either, since a runtime index can pick which
-   element of an array is accessed after the base is chosen. So for a
-   block the source places (a unit's own object), a helper access at
-   offset `o` of the block is supported **only if it is in a supported
-   placement class for every base that is a multiple of the block's
-   alignment `A`**, and otherwise goes `wrong`, in every execution
-   alike. `A` is the declared alignment, raised, for a block whose type
-   is or contains a non-lock-free `_Atomic` subobject, to the smallest
-   power of two at least that subobject's size, up to 16: a source
-   placement rule, which the compiler's layout meets (GCC gives
-   `_Atomic struct { char a[3]; }` alignment 1, observed, so the rule is
-   the semantics', not the ABI's). The verdict depends only on the
-   type, the offset and the size, so it is the same for every placement
-   and every reveal, a cast before the call included. A block whose
-   address the link fixes (a foreign definition, which may put a
-   nine-byte `_Atomic` aggregate at a 16-byte-aligned address) is
-   checked against that fixed address, which is also the same in every
-   execution; its address may be observed and passed on freely, and only
-   a helper access to it at an unsupported placement goes `wrong`. **A
-   block the allocator places** (`malloc`, `calloc`, `realloc`,
-   `aligned_alloc`; 2.2 records alignment 1 for it, since the source
-   does not place it) is likewise checked against the address the
-   allocator returned, which is fixed once the call returns; the
-   pinned glibc returns 16-byte-aligned addresses, so a helper access at
-   the base is supported for sizes 1 to 8 (inside an aligned word of at
-   most 8 bytes), exactly 16, and over 16 (the lock path), while sizes
-   9 to 15 there are in the mixed-path class and go `wrong`. Tests: a GNU
-   `__atomic_load` of the three bytes returned by `malloc(3)` is
-   defined. One of three bytes at the base returned by `malloc(16)`
-   goes `wrong`, because the rest of its word belongs to the same
-   allocation (the dedicated-word rule below). One of nine bytes at
-   that base, and one of three bytes at offset 7 of it (7 modulo 16),
-   both in the mixed-path class, go `wrong`.
-   **Every helper word is dedicated (fail-closed).** A partial-word
-   helper access works on the whole aligned word that contains the
-   object (2.6, 5.2), while the object fills only part of it. Such an
-   access is supported only when that word is **storage nothing else
-   occupies**: every byte of the word outside the accessed object
-   belongs to no program object, no padding of an enclosing object, no
-   foreign object and no allocator metadata, and nothing writes it
-   while the object lives. So the accessed object must be a whole
-   block, not a member, an array element or a prefix of a larger
-   allocation. The source checks that by the same type-and-offset rule
-   as the placement classes, in every execution alike, and any other
-   partial-word helper access goes `wrong`. The rest of the word is
-   then reserved, and how depends on who places the block:
-   - **for a unit's own static or automatic block, lvcc's placement
-     rule**: lvcc places such a block at the start of its aligned word
-     and leaves the rest of the word unused, by data layout, frame
-     layout and spills alike (7.2);
-   - **for a block the allocator places, a checked premise**: the pinned
-     allocator keeps the rest of the word inside the live chunk's usable
-     space and writes none of it while the chunk is allocated. At the
-     hand-off no buffer, the allocating thread's included, may hold a
-     store to any byte of the word (2.4). A violation is the
-     environment's;
-   - **for a block the link places, a checked layout premise**: no other
-     image object, declared or not, has a byte in the word, which the
-     link-level check of the image verifies. It is recorded in
-     `docs/TRUST.md`.
+13. **Atomic operations on a type that needs a helper word are refused
+   (restriction, fail-closed at compile time).** On the pinned runtime
+   an atomic object takes one indivisible family of paths only in two
+   cases (5.2). One is the **exact-width path**, taken when its type
+   has size 1, 2, 4, 8 or 16 and alignment at least its size, inline or
+   through `__atomic_*_N`. The other is the **lock path**, for a size
+   over 16, since no aligned 16-byte word can contain the object. Any
+   other type reaches a different path. Such types are those of size 3,
+   5, 6, 7 or 9 to 15, and those of a power-of-two size up to 16 with
+   smaller alignment, such as a structure of two `char`s or an
+   `_Atomic` aggregate that GCC 11 leaves at its base type's alignment.
+   They reach the **partial-word** paths, which load and update a
+   containing word that may hold other storage, or the **mixed** paths,
+   whose load and compare-exchange are not indivisible with respect to
+   each other. Making those accesses `wrong` would give a program that
+   C17 defines undefined behaviour, and the semantics must never do that
+   (decision 72's direction principle). So **`Intake` refuses** every
+   atomic operation whose object type is one of these, taking the type
+   as written at the operation after any cast. That covers the operators
+   and generic functions on an `_Atomic` object, `atomic_init`, and the
+   GNU `__atomic` builtins. The refusal is static, because the type
+   decides it. Whether an access goes to a whole, dedicated block cannot
+   be decided at intake, so these types are refused outright. An
+   accepted program therefore never reaches a partial-word or mixed
+   helper, and the semantics needs no placement check and no `wrong`
+   verdict for placement. An exact-width type's alignment keeps every
+   address the program can form without undefined behaviour
+   (6.3.2.3p7) on the exact-width path, and a larger object is always
+   on the lock path. Reject tests: the driver refuses
+   - `atomic_load` on `_Atomic struct { char a[3]; }`;
+   - the GNU `__atomic_load` on a three-byte structure of `char`s, with
+     and without `_Alignas(4)`, passed as `&s`;
+   - `__atomic_store` on a nine-byte structure;
+   - `__atomic_exchange` on a structure of two `char`s.
 
-   So a partial-word helper attempt can fail only because another
-   thread wrote the object itself, and 2.6's retry rule needs no case
-   for neighbours. Supporting shared helper words is left open
+   Each refusal's message names the type's size and alignment. A
+   `char[3]` is not a fixture, because the pinned frontend's
+   `atomicObjArg` already rejects a pointer to an array. The accepted
+   controls are `__atomic_load` on an `int`, `atomic_store` on a
+   16-byte `_Atomic` structure of alignment 16, and `__atomic_load` on
+   a 24-byte structure (the lock path). 1.4 lists the refusal, and
+   supporting odd-size atomics without a dedicated block is open
    (section 12).
-   **Ordinary storage reached through the GNU builtins** follows the
-   same rule with its declared alignment, so a builtin on a 3-byte
-   structure of `char` members (alignment 1) goes `wrong` unless the
-   program aligns it (`_Alignas(4)`), a restriction of this item that the R13 tests
-   observe by aligning their storage. Tests: the generic load on an
-   unrevealed `_Atomic` 3-byte local (alignment 4 by the rule) is
-   defined in every execution, with a cast before the call too, and the
-   compiled program places it at the start of an aligned word whose
-   fourth byte it leaves unused. On an array of sixteen such objects, a
-   helper access to any element is `wrong` in every execution, because
-   each element shares its word with a neighbour; the builtin on such a 3-byte structure is
-   `wrong` on an object with its declared alignment of 1, and defined on
-   an `_Alignas(4)` one. Both fixtures pass `&s` of the same structure
-   type, so both reach the same three-byte helper. A `char[3]` is not
-   used, because the pinned frontend's `atomicObjArg` rejects a pointer
-   to an array, and the array without `&` decays to a one-byte
-   `char *` access. A 3-byte member of a four-byte-aligned structure
-   whose fourth byte is an `unsigned char` member goes `wrong`, and so
-   does one followed by tail padding. A link-level test places a
-   three-byte `_Atomic` global and a foreign one-byte global in the
-   same word, and expects the layout check to reject the image. A unit passes the
-   address of a foreign nine-byte `_Atomic` aggregate at a
-   16-byte-aligned address to an external function without accessing
-   it, which is defined; and a 3-byte member at offset 7 of a
-   16-byte-aligned buffer goes `wrong`. A failed precondition is the
-   program's undefined behaviour (`wrong`).
 14. **Runtime orders that the frontend makes `seq_cst`
    (strengthening).** At the reviewed frontend revision, an order that is not a
    constant does not always reach `libatomic`: `memOrderOf` turns the
@@ -751,6 +680,11 @@ outside the fragment, not given a different meaning.
   `atomic_store` on a four-byte `_Atomic` structure of two `short`s,
   with the refusal's message naming the aggregate; R13 turns that test
   into the positive one of 4.2.
+- **Atomic operations on a type that needs a partial-word or mixed
+  helper path** (1.2.13): sizes 3, 5, 6, 7 and 9 to 15, and
+  power-of-two sizes up to 16 with smaller alignment. This lasts until
+  the open item "supporting odd-size atomics without a dedicated
+  block" (section 12) is taken up.
 
 **Known imprecisions (interim).** These are cases where the design
 is weaker than C17 for a defined program, until a named fix: either it
@@ -2223,12 +2157,7 @@ may write them silently, including after the user-level `free`, as
 glibc's housekeeping does (a worker that exits with chunks in its
 cache passes them back to `__libc_free` from
 `__malloc_arena_thread_freeres`, which updates their metadata with no
-allocation in between). **Except in a live block's dedicated
-helper word** (1.2.13): the rest of that word may not be written
-silently while the block lives, a premise recorded in `docs/TRUST.md`.
-A fixed-schedule test checks that the target has no silent write to
-the fourth byte of `malloc(3)`'s word while the block lives. What must not happen is such a write
-drainingWhat must not happen is such a write
+allocation in between). What must not happen is such a write
 draining into the chunk after another thread has reused it, and that
 is checked **at the reuse**, the one place it matters. A cross-thread
 test frees a chunk on A, reuses it on B through the allocator's
@@ -2239,23 +2168,14 @@ checks that the exit's housekeeping is allowed and that the new owner
 reads its own bytes. **The reuse check is target bookkeeping, not a
 source acquire**: an allocation of the byte by any
 thread requires, on the target, that **no other thread's** buffer
-holds a store to it **at the hand-off**, which is the allocation's first
-environment step that takes the bytethe allocation's first
+holds a store to it **at the hand-off**, the allocation's first
 environment step that takes the byte, before any of its own writes to
 it (`calloc`'s zeroing among them), and that no other thread's step
 writes it between the hand-off and the return; otherwise it is the
 environment's violation. Checking only at the return would be too
 late: a foreign buffered write could drain after the zeros and before
 the return, and pass. The allocating thread's own buffer is not
-constrained, **except in a dedicated helper word**. At the hand-off, no buffer, the
-allocating thread's included, may hold a store to any byte of the new
-block's dedicated helper word (1.2.13), whether in the block or in the
-rest of the word. A peer that already knows the exposed address could
-otherwise see such a store drain between its helper snapshot and its
-attempt. A delayed-drain regression checks that. If the pinned
-allocator can leave such a store buffered, C4c's allocation contract
-performs an explicit `drain` first (section 12).
-Otherwise its stores drain in order,Otherwise its stores drain in order, so writes left from the old
+constrained: its stores drain in order, so writes left from the old
 lifetime drain before the new initialisation (the same-thread reuse
 of 5.2), and the allocation's own stores, such as `calloc`'s zeroing,
 may still be buffered at the return (5.2) and drain before any later
@@ -2411,8 +2331,8 @@ uses it as `expected` in a successful comparison that resolves one of
 its padding bytes, and then reads the buffer by an ordinary load and
 by a helper load, both of which see the resolved bits.
 **Only the comparison resolves.** `AByte.undef` also stands for
-uninitialised value bytes (`VerifiedCCSpec/C/Mem.lean`), so a load,
-an RMW's read or an `aobserve` copies such bytes as they are, as
+uninitialised value bytes (`VerifiedCCSpec/C/Mem.lean`), so a load
+or an RMW's read copies such bytes as they are, as
 `Red.memcpy` does, and an uninitialised `_Atomic int` read by a
 generic load keeps the sequential indeterminate-value rule. The
 comparison reads both sides as arrays of `unsigned char` (NOTE 1 of
@@ -2475,132 +2395,24 @@ a racing write to a runtime `weak` variable and `weak = (n++, 1)` on a
 result of the comparison), which `Contract.allowed` checks against the
 operation in the trace. A test makes the comparison fail and checks
 that no response reporting success is allowed. **Which buffers are
-read depends on the path**, and the path is the helper's dispatch on
-size **and address**, as the pinned binary shows (5.2), not the size
-alone: the **exact-width path** is taken when `n` is 1, 2, 4, 8 or 16
-and `a` is a multiple of `n`; the **partial-word path** when the object
-lies inside one aligned word of 2, 4 or 8 bytes but is not naturally
-aligned for its size (a 3-byte object in an aligned 4-byte word, and
-also a 4-byte object at offset 1 of an aligned 8-byte word); the
-**lock path** otherwise (the placements of 1.2.13 are undefined). On
-the exact-width path the helper loads `*pd` before the locked
-instruction, whatever the outcome; on the partial-word path it
-compares a snapshot of the word with `*pe` first and reads `*pd` only
-if the snapshot matched, and it can then still fail, with `*pd` read;
-on the lock path it compares first and reads `*pd` only on success.
-The contract classifies the placement by this dispatch, allows
-exactly that path's access sequences, and the source takes the one
-the execution takes. **A partial-word call takes two environment
-steps**, as `cnd_wait` does (2.2), because another thread can store
-between its snapshot and its locked instruction. The pinned helper
-drains, loads the word, and compares the snapshot with `*pe`; on a
-match it reads `*pd` and attempts the `lock cmpxchg`, which a store
-of another thread to the word can make fail. So the contract's first
-`envStep` is the snapshot, an observation of an entry of `a`'s
-history, made by a shared operation of its own, **`EnvOp.aobserve a
-n`** (C2e): neither `aload`, which would enter `acqPend`, nor `acas`,
-which completes the comparison. In the source it chooses an entry
-coherence-at-or-after the thread's view of `a`, advances only that
-coherence view, and keeps the entry's bytes in a copy register for
-the comparison; on the target it is the plain load of the containing
-word through the thread's buffer, and the call stays pending between
-the steps as `cnd_wait` does. On a mismatch that observation is the failing `acas`'s read,
-with no `*pd` read, and the call ends. **It is then the acquiring
-read**: the failure order's acquire, if any, takes effect at the
-snapshot (its synchronisation joins the thread's clock and enters
-`acqPend` there, 3.5), and the `*pe` read after it is checked with the
-joined clock (3.2). **With a relaxed failure order the final snapshot
-still feeds `acqPend`**, as any relaxed atomic read does (3.5): a
-release store it reads synchronizes with a later acquire fence of the
-thread (7.17.4p4). A test has a producer write a payload and
-release-store the value that makes a relaxed-failure compare-exchange
-fail at its snapshot, followed by an acquire fence and a payload read,
-which must not race; the existing test that a non-final snapshot
-supplies no such edge is its counterpart. **The snapshot that becomes
-the final read obeys the full read rule of the failure order**, not
-only coherence: for a
-`seq_cst` failure order it reads at or after `max (view ℓ) (scF ℓ)`
-(3.6). So after a `seq_cst` store changes a 3-byte object from 0 to 1,
-a `seq_cst` compare-exchange expecting 1 that comes later in S cannot
-read 0 and fail (7.17.3p6); a regression checks that, apart from the
-acquire-order tests. A snapshot that later matches and is followed by
-another attempt is only an observation, and the attempt's read obeys
-the rule instead. So a producer that writes `*pe` and then
-release-stores the value that makes the compare-exchange fail does not
-race with the comparison's read of `*pe` under an acquire failure
-order. When the snapshot matches and a later attempt fails, the
-acquire takes effect at that failed attempt instead. Tests cover both
-cases. On a match the call continues,
-other threads may step, and the second `envStep` reads `*pd` and
-performs the `acas` against the history as it then is: a success, or
-a failure, **or a retry**. A failure's accesses are, in this order,
-the failed locked read, which reads an entry differing from `*pe` and
-coherence-after the snapshot (3.4) and is the acquiring read; then the
-second ordinary read of `*pe` (the helper's comparison of the word
-that failed attempt returned), checked with the joined clock; then the
-write-back to `*pe` on the mismatch. The pinned helper
-loops when its locked attempt on the containing word fails: it
-compares the word it got back with `*pe` again and, if the object's
-bytes still match, reads `*pd` again and attempts again. The word is
-dedicated (1.2.13), so only another thread's write to the object
-itself can cause that: one that the snapshot missed and that leaves the
-object's bytes equal to `*pe`, or, for a store or exchange, any write to
-the object. So a retry needs a **failed full-word attempt**, justified
-in the source by a distinct **earlier write by another thread** to the
-object: each failed attempt of the call is matched to its own
-such write, made at any point before the attempt, **not necessarily
-after the snapshot**, and not matched to an earlier failed attempt of
-the call. A store executes (and makes its event, for a `volatile` one)
-when it enters its thread's buffer, but becomes visible when it
-drains, which can be after the helper's snapshot; the source fixes the
-store's place in the trace but not its drain, so it cannot require the
-write to come after the snapshot. The helper's own thread's stores do
-not count (the call drains them first). The number of failed attempts
-is thus bounded by the writes other threads have made to the object, and
-a thread whose object no other thread writes takes none (the pinned
-helper's strong `lock cmpxchg` then succeeds or fails on the object's
-own bytes, and cannot loop). A retry then
-re-observes an entry of `a`'s history that still equals `*pe`
-(coherence-at-or-after the last observation), reads `*pd`, and
-continues the call with another attempt step; like the snapshot, a
-re-observation is not a C17 read. **Each retry reads `*pe` again**,
-an ordinary access with origin `prog`: the pinned helper goes back
-through its `memcmp` of the returned word with `*pe`. **On the
-partial-word path the snapshot comes before the `*pe` read**: the
-helper loads the containing word (at `0x2717`) before `memcmp` reads
-`*pe` (at `0x2737`), and on a retry the failed `cmpxchg` supplies the
-new snapshot before the next `*pe` read; the contract orders the two
-that way. The exact-width path reads `*pe` first for 1, 2, 4 and 8
-bytes; **for a naturally aligned 16-byte object `*pd` comes first**:
-the generic helper loads both halves of `*pd` (at `0x2852` and
+read depends on the path**, which is the helper's dispatch (5.2).
+Accepted programs reach only two paths (1.2.13). The **exact-width
+path** is for an object of 1, 2, 4, 8 or 16 bytes at a multiple of its
+size, and the **lock path** is for one over 16 bytes. On the
+exact-width path the helper loads `*pd` before the locked instruction,
+whatever the outcome. On the lock path it compares first and reads
+`*pd` only on success. The contract allows exactly the taken path's
+access sequences. The exact-width path reads `*pe` first for 1, 2, 4
+and 8 bytes. **For a naturally aligned 16-byte object `*pd` comes
+first**: the generic helper loads both halves of `*pd` (at `0x2852` and
 `0x2855`) and then tail-calls `__atomic_compare_exchange_16`, which
-reads `*pe`. The access-order tests cover each of the three orders. If the object's
-bytes then differ, the call fails with that `*pe` read and no new
-`*pd` read; if they match, it reads `*pd` and attempts again. A
-fixed-schedule test has another thread store a different value to the
-object and then store the original back, both drained between the
-snapshot and the attempt, and checks that the strong compare-exchange
-succeeds on the next attempt and that the access list is: snapshot,
-`*pe`, `*pd`, failed attempt (whose returned word is the
-re-observation), `*pe`, `*pd`, successful attempt. The contract rejects a `*pd` read
-on a failure without a matching snapshot step before it. On the
-target the two are two environment steps of the thread (5.2), the
-drain and the plain load of the word in the first, the locked
-instruction in the second. **The snapshot is not a C17 read.** It
-joins no clock and does not enter `acqPend` (3.5); it only advances
-the thread's coherence view of `a`. C17 sees the compare-exchange's
-read alone (7.17.4p4), so if A writes a payload and release-stores 1,
-B breaks the release sequence with a relaxed store of 2, and the
-helper's snapshot reads 1 and its attempt fails against 2, a payload
-read after the caller's acquire fence still races. A test checks
-that case. Regressions cover the partial word's immediate mismatch
-(no `*pd` read); its matched-then-failed retry, as a scheduled
-target and source test in which another thread changes the object
-between the two steps (a snapshot, `*pe`, a `*pd` read, a failed
-attempt, `*pe` again, and the failure), checking the access list;
-a misaligned mismatch on a 4-byte
-object at offset 1 of an 8-byte word (the partial-word path, so no
-`*pd` read), and the lock path's mismatch. **On the lock path the
+reads `*pe`. The access-order tests cover each order. Neither path
+retries. The exact-width `lock cmpxchg` succeeds or fails on the
+object's own bytes, and the lock path compares and copies under its
+lock. The partial-word paths are not reached by accepted programs.
+Their two-step contract, with the snapshot and the retry rule, is left
+to the open item of section 12, and `EnvOp.aobserve` (C2e) is reserved
+for it. A regression covers the lock path's mismatch. **On the lock path the
 atomic read comes first and is the acquiring read**: the helper enters
 its critical section before `memcmp` reads either input, so the order
 is the object's read (with the success or failure order's acquire),
@@ -2674,7 +2486,7 @@ buffer, the generic `__atomic_compare_exchange` takes the lock path,
 while `__atomic_compare_exchange_4` would be a `lock cmpxchg` on the
 same bytes without the lock, and the two could both succeed against
 one old value. So the **path family is a property of the location**
-(its placement class, 1.2.13), for every party: the sized entry
+(its path class, exact-width or lock for the types 1.2.13 accepts), for every party: the sized entry
 points' contracts require natural alignment at their size (a
 misaligned sized call by the units is `wrong`), and an environment
 atomic access to a location of the lock-path class that does not take
@@ -4305,66 +4117,13 @@ Steps:
     SHA-256 `02fef229ee9bee4d3373d21857c92da7b90b054af70dcd3a87620031975f4ae8`.
     `docs/TRUST.md` records the package and the hash, and the hardware
     tests check the hash before they run. An object of 1, 2, 4 or 8
-    bytes naturally aligned, or one that lies inside one naturally
-    aligned word of at most 8 bytes (a 3-byte object in an aligned
-    4-byte word), takes the **word path**: inline instructions on the
-    containing word. A load is a plain `mov` with no drain. **A store,
+    bytes naturally aligned takes the **word path**: inline
+    instructions on the object's own word. A load is a plain `mov` with no drain. **A store,
     an exchange, an RMW and a compare-exchange are locked whatever the
     order**: the pinned `libatomic.so.1.2.0` implements `__atomic_store_4` as `xchg %esi,(%rdi)`, and
-    the generic `__atomic_store` with `xchg` or a `lock cmpxchg` loop
-    for a partial word (observed by disassembly). **The partial-word
-    paths end with a drain too**: the pinned helper runs a trailing
-    `lock or` on a partial-word store's success (at `0x24f7`), on a
-    partial-word compare-exchange's success (at `0x2773`) and on its
-    mismatch (at `0x28f5`), the last one before the `*expected` copy;
-    so those lists end with `drain` (a mismatch's `writeRep pe` after
-    it), as the exchange's does, and the access-order tests check the
-    write-back's position after the drain. The partial-word
-    compare-exchange is two environment steps of the thread (2.6): the
-    drain, the plain load of the word and the comparison, then, after
-    a match and any steps of other threads, the `*pd` read and the
-    locked attempt. **The partial-word store and exchange loop the same
-    way**: the generic `__atomic_store` and `__atomic_exchange` drain
-    and load the containing word first (at `0x2522` and `0x2dcc` in the
-    pinned binary), then read `*val` and attempt a `lock cmpxchg` of
-    the word with the object's bytes replaced. When another thread has
-    written the object since the snapshot (the word is dedicated,
-    1.2.13), the attempt fails; they then reuse the
-    word the failed `cmpxchg` returned, with no new plain load, read
-    `*val` again and retry (the loops branch back at `0x255a` and
-    `0x2e08`). So their contracts on this path are steps with other
-    threads between them. **The full word is target state**: the
-    target keeps the snapshot of the whole containing word in the
-    call's copy register across the steps, and replaces it with the
-    word each failed attempt returns; the source keeps only the
-    object's location, which is the whole word apart from reserved
-    bytes. In the source a failed attempt changes nothing, but it
-    **needs an intervening change**, by the same rule as the
-    partial-word compare-exchange (2.6): each failed attempt is matched
-    to a distinct earlier write by another thread to the object, made at any point before the attempt (a buffered
-    store can drain after the snapshot), so a lone thread's supported
-    partial-word store or exchange takes no failed attempt and cannot
-    retry forever. A fixed schedule for each of the three helpers has
-    another thread make an atomic store to the object before the
-    snapshot and drain it between the snapshot and the locked
-    attempt, and checks that the source allows the resulting retry; it reads `*val` (an ordinary
-    access), and the successful attempt is the `astoreR` or `armwR`.
-    A quiescent schedule (no other thread steps during the call)
-    checks for each helper, the partial-word compare-exchange included,
-    that the first attempt succeeds (or, for a compare-exchange whose
-    object differs from `*pe`, fails once with no retry). A
-    fixed-schedule test for each helper has a peer change the object's
-    bytes after the first snapshot and before the first locked attempt.
-    It checks the access list (`*val`, failed attempt, `*val`,
-    successful attempt) and the result, and that the exchange returns the value its successful retry replaced,
-    not the first snapshot. **The partial-word exchange's success
-    then drains and writes the result**: the pinned helper executes a
-    `lock or` (at `0x2d7a`), a `drain`, and then copies the saved old
-    bytes to `*ret` (at `0x2d8a`), an ordinary write through the buffer
-    that can still be pending when the helper returns; so its list
-    ends `armwR` (with `ret = none`), `drain`, `writeRep ret`, and a test
-    checks that the result write can be buffered after the drain.
-    **The exact-width exchange also writes the result after its
+    the generic `__atomic_store` with `xchg` (observed by disassembly).
+    Its `lock cmpxchg` loops for a partial word are not reached by
+    accepted programs (1.2.13). **The exact-width exchange also writes the result after its
     release**: the pinned four-byte path's `xchg` (at `0x2e8e`) precedes
     the store to `*ret` (at `0x2e90`), so its list is `armwR` with
     `ret = none` and then `writeRep ret`, through the buffer; only the
@@ -4378,10 +4137,7 @@ Steps:
     for a naturally aligned 4-byte store with a runtime order even
     through the generic builtin, and the harness checks the binary's
     disassembly for the call; the frontend's lowering to the helper is
-    checked separately. The bytes of the
-    word outside the object are read and written back unchanged by a
-    locked instruction, so, as for a failed `lock cmpxchg` (7.1), they
-    are not accesses for race detection. **A naturally aligned 16-byte object takes a
+    checked separately. **A naturally aligned 16-byte object takes a
     path the helper selects at run time from the CPU's features.** The
     model fixes one: **the helpers resolve to their `vmovdqa` and
     `lock cmpxchg16b` paths**. Two CPUID bits are not enough: the
@@ -4406,7 +4162,7 @@ Steps:
     with no drain, indivisible by that premise (5.4), and the
     read-modify-writes and compare-exchanges are `lock cmpxchg16b`,
     which drains. **The 16-byte exchange and RMWs are loops, modeled
-    path-exactly as the partial-word ones are.** The pinned
+    path-exactly.** The pinned
     `__atomic_exchange_16` (CPU-selected at `0x42f0`, or `0x4a10`
     without AVX) is a `lock orq` (a drain), two 8-byte loads of the
     object that sample it, then `lock cmpxchg16b` with the sample as
@@ -4414,9 +4170,8 @@ Steps:
     and a trailing `lock orq` (a drain). **The sample has no source
     counterpart.** The two half-loads are separate reads, so a peer
     that replaces `(A, A)` with `(B, B)` between them makes the helper
-    sample `(A, B)`, which no history entry holds; unlike the
-    compare-exchange's snapshot, an exchange's sample never becomes the
-    operation's read, since the exchange always ends with a successful
+    sample `(A, B)`, which no history entry holds. The sample never
+    becomes the operation's read, since the exchange always ends with a successful
     attempt. So the half-loads, the comparison and each failed attempt
     are target-side state of the pending call only, mapped to no
     source step (they write nothing and the successful attempt's read
@@ -4512,42 +4267,37 @@ Steps:
     unobservable), and the helper never returns with its result copy
     buffered. A test checks the thread's buffer at the helper's return
     in a multi-threaded process.
-    **The containing word must be accessible.** The word and partial-word
-    paths load and update the whole aligned word, neighbours included,
-    while `Open.Ops.alloc` maps byte ranges. So the target model keeps
+    **Mappings are page-granular.** `Open.Ops.alloc` maps byte ranges,
+    while the kernel maps and protects whole pages. So the target model keeps
     an invariant that mappings and permissions are **page-granular**
     (the environment maps and protects whole pages, as `mmap` and
     `mprotect` do), recorded in `docs/TRUST.md` with the kernel
-    premises; an aligned word of at most 16 bytes never crosses a page,
-    so it has its object's permissions. The invariant holds initially
+    premises. The invariant holds initially
     by the statements' premise `Tso.PageMapped s₀` (6.2) and is
     preserved by the environment operations. A test checks that an
     initial state that satisfies `Open.LinkLoaded` with a mapped
-    three-byte object and an unmapped fourth byte of its word does not
-    satisfy `Tso.PageMapped`, so the statements' premises exclude it.
-    **The supported placements are decided by containment, not by
-    size** (restriction 1.2.13). An object is supported when every
-    operation on it takes one indivisible family of paths: (i) it lies
-    inside one naturally aligned word of at most 8 bytes (the word
-    path); (ii) it is a naturally aligned 16-byte object (the 16-byte
-    entry points, CPU-selected); (iii) no naturally aligned 16-byte word
-    contains it (the lock path). Any other placement, an object inside
-    an aligned 16-byte word but in no aligned word of at most 8 bytes
-    and not the whole 16-byte word, is unsupported, whatever its size:
-    a 9-byte object at offset 0, and equally a 3-byte object at offset 7
-    of an aligned 16-byte word. On the pinned runtime the generic load
-    of such an object reaches `__atomic_load_16` (on the AVX path a
-    `vmovdqa` with no lock) while its compare-exchange takes the
-    mutex-and-copy path, so a load can see a compare-exchange's copy
-    half done. C5's validation runs every combination of operations at
-    each placement class on the pinned runtime, the 3-byte object at
-    offset 7 among them, and checks the path each takes against this
-    list. A store-buffering test puts a
-    3-byte helper load of an independent object between each thread's
-    inline relaxed store and inline load of the raced-on `int`s, and
-    checks that `r1 == r2 == 0` is allowed on the word path (8). (With
-    3-byte raced-on objects, the stores would go through the helper and
-    drain, which would test nothing about the loads.);
+    three-byte object and an unmapped rest of its page does not satisfy
+    `Tso.PageMapped`, so the statements' premises exclude it.
+    **The supported paths are decided by the type** (restriction
+    1.2.13). Accepted programs make atomic operations only on three
+    kinds of object:
+    - naturally aligned objects of 1, 2, 4 or 8 bytes (the word path);
+    - naturally aligned 16-byte objects (the 16-byte entry points,
+      selected by CPU);
+    - objects over 16 bytes (the lock path).
+
+    Intake refuses the types that would reach the partial-word or mixed
+    paths. One mixed case is a 9-byte object at offset 0 of an aligned
+    16-byte word. On the pinned runtime its generic load reaches
+    `__atomic_load_16`, a `vmovdqa` with no lock on the AVX path, while
+    its compare-exchange takes the mutex-and-copy path, so a load could
+    see a compare-exchange's copy half done. C5's validation runs every
+    combination of operations on the three accepted kinds on the pinned
+    runtime, and checks the path each takes against this list. A
+    store-buffering test puts a sized `__atomic_load_4` helper call on
+    an independent aligned `int` between each thread's inline relaxed
+    store and its inline load of the raced-on `int`s. It checks that
+    `r1 == r2 == 0` is allowed on the word path (8);
   - acquire and release fences do nothing;
   - **`syncRel k` is buffered**: it appends a release marker to the
     thread's buffer, and the release becomes acquirable on the target
@@ -4949,7 +4699,7 @@ side.
 
 The statements also take `C.Conc.EnvSpec.LibatomicOK E`: `E`'s
 contracts for the `libatomic` entry points are those of PR C4c, with
-their order and placement preconditions (2.6, 1.2.13). **They include
+their order and alignment preconditions (2.6). **They include
 the out-of-line fences.** 7.1.4p1 lets a program call
 `(atomic_thread_fence)(order)` or take the function's address; GCC 11's
 header declares the function apart from its macro, the frontend
@@ -5065,7 +4815,7 @@ offset 0 of an aligned word (word path, lock-free) or at offset 15
 false for two separately placed objects of that type at offsets 0 and
 15 of a 16-byte-aligned buffer (not an array of them, whose stride 3
 puts element 2 at offset 6, across an 8-byte boundary inside the
-aligned 16-byte word, which 1.2.13's placement check refuses). **For
+aligned 16-byte word). The query makes no access, so it is not refused, though intake refuses every atomic operation on such a type (1.2.13). **For
 sizes up to 8 other than 1, 2, 4 and 8 the runtime does not meet
 7.17.5.1p3** (for sizes above 8 the pinned query returns false
 unconditionally, the branch at `0x2f18`, so a 9-, 16- or 24-byte type
@@ -5098,7 +4848,7 @@ width 4, the pinned runtime answers true at offset 1 of an aligned
 offset 15 of a 16-byte-aligned buffer (across the 16-byte boundary,
 the lock path). At offset 7 it answers false too, but that placement
 is inside an aligned 16-byte word and in no aligned 8-byte word, the
-mixed placement of 1.2.13, whose operations are undefined. Such a pointer cannot point
+mixed placement, whose operations intake refuses for the types that reach it (1.2.13). Such a pointer cannot point
 to an `_Atomic int` (6.3.2.3p7), so this is a GNU contract outside
 C17, and the contract returns the runtime's answer there too. Tests
 query two separately placed objects of that type at offsets 0 and 15
@@ -5196,8 +4946,7 @@ undeclared foreign component's writable `.data` piece in the page
 after a unit's `.rodata`.
 `Open.LinkLoaded` does not imply it, since `Link.InitMem.mapped` checks
 only the bytes of each linked piece, so a mapped three-byte object can
-sit in a word whose fourth byte is unmapped, where a partial-word
-helper would fault on a defined access. The target's `alloc`, `free`
+sit in a page that is only partly mapped. The target's `alloc`, `free`
 and `mprotect`-like environment operations preserve it (5.2). It is a
 loader assumption (the kernel maps whole pages), listed in
 `docs/TRUST.md` with `Open.LinkLoaded`.
@@ -5451,13 +5200,7 @@ once, which the per-thread proofs plug into:
    integer and cast it back, and the history then holds an integer, not
    a pointer fragment, while `Mem.Expose` does not set the block's
    `shared` bit; so the closure is seeded with all live exposed blocks,
-   as the existing sharing rule is (`docs/C-SEMANTICS.md`, exposure). **A dedicated
-   helper word's reserved bytes are not private scratch**: lvcc's
-   placement rule (1.2.13) leaves them unused, so no spill or other
-   private slot goes there, and the obligation counts any store a pass
-   makes to one. A negative simulation test places a spill in the
-   fourth byte of a three-byte `_Atomic` local's word, and expects the
-   pass to be rejected.
+   as the existing sharing rule is (`docs/C-SEMANTICS.md`, exposure).
    The footprint obligation counts every access to the rest. Tests
    publish a local through an atomic pointer, and through an atomic
    `uintptr_t` cast back on the worker, have the worker write it, join,
@@ -5654,8 +5397,8 @@ simulation proof, not of a particular pass:
   model over-approximates there, as a trusted target model may. And
   with a recursive re-lock of a mutex each thread already owns:
   allowed. Also with a
-  3-byte `libatomic` load of an independent object between each
-  thread's inline relaxed store and inline load: allowed. With a
+  sized `__atomic_load_4` helper call on an independent aligned `int`
+  between each thread's inline relaxed store and inline load: allowed. With a
   16-byte helper load there: allowed, on the AVX and `CMPXCHG16B`
   processor the theorem assumes (5.2). The hardware run first checks
   that the processor enumerates both, that the OS has enabled the AVX
@@ -5734,7 +5477,7 @@ base. Arrows show what each depends on.
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (any width for `libatomic`) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` with the post-reveal placement check (`Contract.preAbi`) and the lock-free query; the `volatile` subobject range metadata on `Mem.Block` (6.2), accepted by the coordinator on the same terms as the access journal: it is additive, no sequential `Step` rule reads it, and contracts cannot observe it except through the helper-call check and the concurrent machine's inline atomic step (R11, 4.2; **interim**, until kim-em/lean-c-frontend#177 makes the inline `atomic_flag` lowering use the qualified parameter type, when that use goes away); C4c also adds the resulting spurious-UB entry (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed partial-word compare-exchange's final snapshot, 2.6, and the out-of-line fence's `afence`, 6.2) |
+| **C4c** | the environment's atomic operations (any width for `libatomic`) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic` on the exact-width and lock paths (1.2.13) with the lock-free query; the `volatile` subobject range metadata on `Mem.Block` (6.2), accepted by the coordinator on the same terms as the access journal: it is additive, no sequential `Step` rule reads it, and contracts cannot observe it except through the helper-call check and the concurrent machine's inline atomic step (R11, 4.2; **interim**, until kim-em/lean-c-frontend#177 makes the inline `atomic_flag` lowering use the qualified parameter type, when that use goes away); C4c also adds the resulting spurious-UB entry (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2) |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) and runtime-order helpers (R11) | no | C4b, C4c, the frontend request of section 11 for R11 (and R10 under D13 (b)) |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
@@ -5796,8 +5539,8 @@ sequential semantics go to the coordinator.
   mixed-size atomics are undefined, compare-exchange on a read-only
   object is undefined, `atexit` handlers run without the last thread's
   TLS, the end of a lifetime counts as a conflicting access, and
-  `libatomic` placements whose operations take mixed paths are
-  unsupported, a lock-free query whose argument has side effects or races or contains an atomic operation
+  atomic operations on types that need partial-word or mixed
+  `libatomic` paths are refused at intake (1.2.13), a lock-free query whose argument has side effects or races or contains an atomic operation
   is outside the fragment, and overlapping `val` and `ret` buffers of
   the generic exchange are undefined, `thrd_exit` and `pthread_exit` ending the
   thread's automatic objects before its TSS destructors, and a
@@ -6092,17 +5835,15 @@ the pinned runtime, writes the contract and adds the regression.
   and written only by the next flush. The `fflush(NULL)` contract should
   state the traversal rule, and the callback regression should check
   when the new stream's output becomes visible.
-- **The allocator's pending stores to a new block's dedicated helper
-  word** (rounds 81 and 82). The design requires that at the hand-off
-  no buffer, the allocating thread's included, holds a store to any byte
-  of the word (1.2.13, 2.4). C4c checks whether the pinned allocator can
-  leave such a store buffered, for example a tcache link written by a
-  `free` on the same thread just before the `malloc`. If it can, C4c
-  adds an explicit `drain` to the allocation contract before the
-  hand-off.
-- **Supporting shared helper words.** The design is fail-closed: every
-  partial-word helper word is dedicated (1.2.13), and findings about
-  sharing it with neighbours, padding or foreign objects (rounds 79 to
-  82) are answered by that rule. Allowing a shared word would need
-  each neighbour's writes to be visible to the source, so that they can
-  justify retries.
+- **Supporting odd-size atomics without a dedicated block.** Intake
+  refuses every atomic operation on a type that needs a partial-word or
+  mixed `libatomic` path (1.2.13, 1.4). Lifting that refusal needs one
+  of two things. Either the helper word must be dedicated storage, with
+  a compiler placement rule, an allocator premise (including the
+  allocator's buffered stores at the hand-off) and a link layout
+  premise. Or every neighbour's writes must be visible to the source,
+  so that they justify helper retries. It also needs the partial-word
+  contracts: a two-step compare-exchange with its snapshot
+  (`EnvOp.aobserve`), and the retry rule for store, exchange and
+  compare-exchange. Findings about helper-word sharing (rounds 79 to 82)
+  are answered by this item.
