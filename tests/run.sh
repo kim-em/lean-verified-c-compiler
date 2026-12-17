@@ -2310,6 +2310,17 @@ printf 'struct S { _Alignas(4) int n; };\nint get(struct S *s) { return s->n; }\
 if "$cc" -fsyntax-only "$out/pa-mem.c" 2>"$out/s1.err"; then fail "intake: retain with a member alignment specifier (pa-mem.c) must be refused"
 else grep -qF "[slice.member-align]" "$out/s1.err" && pa_at "$out/pa-mem.c:3:22" slice.placement-attribute \
   && pass "intake: retain is refused alongside a member alignment specifier" || fail "intake: pa-mem.c: $(head -3 "$out/s1.err")"; fi
+# Strict C17 under -w: the reserved spelling __persistent__ is still
+# refused, with no frontend warning shown. A backslash-newline splice in
+# the group does not hide it (its position is the logical line's start:
+# the pinned frontend's provenance has columns, not lines).
+if "$cc" -std=c17 -w -fsyntax-only "$root/tests/intake/reject/placement-persistent.c" 2>"$out/s1.err"; then fail "intake: placement-persistent.c under -std=c17 -w must be refused"
+else grep -qF "[slice.placement-attribute]" "$out/s1.err" && ! grep -qF "[attr.ignored]" "$out/s1.err" \
+  && pass "intake: persistent is refused under -std=c17 -w" || fail "intake: placement-persistent.c under -std=c17 -w: $(head -3 "$out/s1.err")"; fi
+printf 'int x __attribute__((\\\nretain));\nint main(void) { return x; }\n' > "$out/pa-splice.c"
+if "$cc" -fsyntax-only "$out/pa-splice.c" 2>"$out/s1.err"; then fail "intake: retain after a line splice (pa-splice.c) must be refused"
+else grep -F -- "$out/pa-splice.c:" "$out/s1.err" | has -F -- "[slice.placement-attribute]" \
+  && pass "intake: retain after a line splice is refused" || fail "intake: pa-splice.c: $(head -3 "$out/s1.err")"; fi
 # Issue #48: a '%' the frontend folds (an array bound, a static
 # initialiser, an enumerator, sizeof's operand) may hide an unrepresentable
 # quotient (C17 6.5.5p6): every folded '%' is refused, also when its value

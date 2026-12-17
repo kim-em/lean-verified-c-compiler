@@ -29,12 +29,12 @@ When GCC honours them (which depends on the storage, the initialiser,
 emits the definition at all) is GCC's business, and not modelled here:
 every occurrence is refused.
 
-So `lean-cc`, which places such an object or function where it places
-any other, can lay a unit out differently from GCC. The driver refuses
+So `lean-cc`, which would place such an object or function where it
+places any other, could lay a unit out differently from GCC. The driver refuses
 every occurrence of these attributes (`placementAttrs`) in the
 preprocessed unit (`placementAttrsIn`), wherever it is written and
-whether or not GCC would honour it there, in system headers too (glibc 2.34's headers, and GCC
-11.5's and 14's own, use none). An occurrence is one in a GNU
+whether or not GCC would honour it there, in system headers too (glibc
+2.34's headers, and GCC 11.5's and 14's own, use none). An occurrence is one in a GNU
 `__attribute__((...))` group (any spelling of the name, `retain` or
 `__retain__`) or in a C23 `[[...]]` one under the `gnu` namespace
 (`[[gnu::noinit]]`, `[[__gnu__::__noinit__]]`). GCC ignores the
@@ -44,14 +44,23 @@ frontend, so those are not refused.
 
 The scan follows the frontend's parser (`Syntax.parse`): it reads the
 tokens after `Syntax.liftPragmas`, which takes out the pragmas that
-GCC ignores wherever they appear (so `__attribute__ #pragma ... ((noinit))`
-is still a group), and reads the attribute names of each group, not
+GCC ignores wherever they appear (so a `#pragma` directive on a line of
+its own between `__attribute__` and `((noinit))` does not hide the
+group), and reads the attribute names of each group, not
 their arguments, so an argument that happens to spell one
 (`aligned(sizeof (retain))`) is not refused. A group inside the
 arguments of another is found too, except inside the arguments of a
 C23 attribute that the parser keeps as unparsed tokens (one neither
 under `gnu` nor the standard `deprecated` or `nodiscard`), which GCC
 ignores with its arguments. The refusals are reported in source order.
+
+Positions: with the built-in preprocessor's provenance each token gets
+its exact column (`placementAttrsIn`), but its line is its line in the
+preprocessed text. After a backslash-newline splice (C17 5.1.1.2p1,
+phase 2) that is the line where the logical line starts, so the
+refusal can point at the wrong line of the splice; the unit is refused
+all the same. The pinned frontend's provenance has no lines, and its
+own diagnostics share this limitation.
 
 The refusals are reported with the slice's reasons
 (`Driver.frontendSlice`). A unit refused by an earlier check of the

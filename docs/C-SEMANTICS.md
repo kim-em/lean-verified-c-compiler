@@ -10470,7 +10470,7 @@ warning, and none in some positions, such as on a label):
 x86-64), on some of the declarations they can be written on, puts an
 object in `.noinit` or `.persistent`, or flags the section of an object
 or function `SHF_GNU_RETAIN` (possibly a section of its own, such as
-`.data.x`), where `lean-cc` places it as it places any other (when GCC
+`.data.x`), where `lean-cc` would place it as it places any other (when GCC
 honours them is not modelled); `lean-cc`
 refuses every one in a `__attribute__((...))` group or a C23
 `[[gnu::...]]` one of the preprocessed unit, system headers included,
