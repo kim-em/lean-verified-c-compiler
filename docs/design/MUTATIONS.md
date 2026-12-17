@@ -2859,6 +2859,8 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-zero-whole` | C/Expr | zeroWrites: a complex subobject's zero step is written byte by byte | C/SemTestsComplex `lit_cplx_zero_whole` | not measured |
 | `cx-member-base` | C/Expr | isMemberLv: a member designator is not a member operand | C/SemTestsComplex `complexPart_packed_member` | not measured |
 | `cx-through-stmtexpr` | C/Expr | lvThrough: an lvalue statement expression is not followed to its value | C/SemTestsComplex `stmtExpr_part_touch` | not measured |
+| `cx-through-stmtexpr-ptr` | C/Expr | lvThrough: a pointer-valued statement expression is not followed to its value | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-through-decay` | C/Expr | lvThrough: an element of a decayed array is not followed to the array | C/SemTestsComplex `frontend_member_part_forms` | not measured |
 | `cx-through-deref` | C/Expr | lvThrough: `*p` is not followed to the pointer | C/SemTestsComplex `derefAddr_part_touch` | not measured |
 | `cx-through-addrof` | C/Expr | lvThrough: `&e` is not followed to its operand | C/SemTestsComplex `derefAddr_part_touch` | not measured |
 | `cx-through-add0` | C/Expr | lvThrough: `p + 0` is not followed to `p` | C/SemTestsComplex `frontend_member_part_forms` | not measured |

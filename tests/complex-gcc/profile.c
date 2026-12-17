@@ -204,7 +204,15 @@ static double pick(void) {
   switch (r % 4) {
   case 0: return sp[(r >> 8) % (sizeof sp / sizeof sp[0])];
   case 1: { uint64_t u = rnd(); double v; memcpy(&v, &u, 8); return v; }
-  case 2: return ldexp(1.0 + (double)(rnd() % 1000) / 1000.0, (int)(rnd() % 2150) - 1075) * ((rnd() & 1) ? 1 : -1);
+  case 2: {
+    /* One draw per statement: the order of evaluation of the operands of
+       one expression is unspecified (C17 6.5p3), and the corpus must not
+       depend on the compiler's. */
+    double frac = (double)(rnd() % 1000) / 1000.0;
+    int e = (int)(rnd() % 2150) - 1075;
+    double sign = (rnd() & 1) ? 1 : -1;
+    return ldexp(1.0 + frac, e) * sign;
+  }
   default: return ldexp(1.0, (int)(rnd() % 2150) - 1075);
   }
 }
@@ -313,14 +321,23 @@ static long check_fixed(void) {
 
 static uint64_t u64(double x) { uint64_t u; memcpy(&u, &x, 8); return u; }
 static uint32_t u32(float x) { uint32_t u; memcpy(&u, &x, 4); return u; }
+/* A result's bits, every NaN as the default quiet NaN: the NaN choice
+   rule leaves a NaN result's sign and payload open, so the corpus
+   records only that it is a NaN, and any compiler the profile describes
+   reproduces it. */
+static uint64_t n64(double x) { return isnan(x) ? 0x7FF8000000000000ull : u64(x); }
+static uint32_t n32(float x) { return isnan(x) ? 0x7FC00000u : u32(x); }
 
 /* `profile.c --corpus`: the compiler's products and quotients on the
    first CORPUS quadruples of each format, drawn as main draws them, as
    the Lean list literals of `gccCorpus64` and `gccCorpus32`
    (VerifiedCC/C/SemTestsComplex.lean, `gcc_corpus`, which checks the
    x86 run of `cmul` and `cdiv` against them directly). Each entry is
-   `(a, b, c, d, re (p*q), im (p*q), re (p/q), im (p/q))`; run.sh checks
-   the Lean block is this output. */
+   `(a, b, c, d, re (p*q), im (p*q), re (p/q), im (p/q))`, a NaN result
+   as the default quiet NaN (n64, n32); run.sh checks the Lean block is
+   this output. The operands are the generator's, the same with every
+   compiler (one draw per statement); a result differs only where the
+   compiler's arithmetic is not the profile's. */
 #define CORPUS 48
 static void print_corpus(void) {
   uint64_t q64[CORPUS][8];
@@ -329,13 +346,13 @@ static void print_corpus(void) {
     volatile double a = pick(), b = pick(), c = pick(), d = pick();
     double _Complex p = __builtin_complex((double)a, (double)b), q = __builtin_complex((double)c, (double)d);
     double _Complex w = p * q, z = p / q;
-    uint64_t e64[8] = {u64(a), u64(b), u64(c), u64(d), u64(__real__ w), u64(__imag__ w), u64(__real__ z), u64(__imag__ z)};
+    uint64_t e64[8] = {u64(a), u64(b), u64(c), u64(d), n64(__real__ w), n64(__imag__ w), n64(__real__ z), n64(__imag__ z)};
     memcpy(q64[i], e64, sizeof e64);
     float s0 = (float)ldexp(a, -(int)(rnd() % 900)), s1 = (float)b, s2 = (float)c, s3 = (float)ldexp(d, -(int)(rnd() % 900));
     volatile float fa = pick32(s0), fb = pick32(s1), fc = pick32(s2), fd = pick32(s3);
     float _Complex fp = __builtin_complex((float)fa, (float)fb), fq = __builtin_complex((float)fc, (float)fd);
     float _Complex fw = fp * fq, fz = fp / fq;
-    uint32_t e32[8] = {u32(fa), u32(fb), u32(fc), u32(fd), u32(__real__ fw), u32(__imag__ fw), u32(__real__ fz), u32(__imag__ fz)};
+    uint32_t e32[8] = {u32(fa), u32(fb), u32(fc), u32(fd), n32(__real__ fw), n32(__imag__ fw), n32(__real__ fz), n32(__imag__ fz)};
     memcpy(q32[i], e32, sizeof e32);
   }
   printf("def gccCorpus64 : List (UInt64 × UInt64 × UInt64 × UInt64 × UInt64 × UInt64 × UInt64 × UInt64) := [\n");

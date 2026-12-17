@@ -206,20 +206,27 @@ def ptrQualOnly (src dst : QualType) : Bool :=
 
 /-- Whether `e` designates an lvalue that `base` accepts, as an lvalue
 (`ptr = false`) or as a pointer to it (`ptr = true`), through the forms
-that designate what their operand does: an lvalue statement expression
-whose value is one (a GNU extension, which `Step.stmtExprLoc` leaves
-for the enclosing expression to access), `*p` of such a pointer, and as
-pointers `&e`, `p + 0` (C11 6.5.3.2p4 and its footnote: `*&E` is `E`;
-6.5.6p8), a cast that changes only the pointed-to type's qualifiers
-or nothing (6.3.2.3p2), a comma expression whose right operand is such a
-pointer (6.5.17p2), and a conditional both of whose arms are (6.5.15p4:
-the result is one of them). A pointer read from an object, or converted to
-another pointed-to type, is not followed (`isPartLv`, `isMemberLv`). -/
+that designate what their operand does: a statement expression whose
+value is one (a GNU extension, which `Step.stmtExprLoc` leaves for the
+enclosing expression to access), as an lvalue or as a pointer, `*p` of
+such a pointer, and as pointers `&e`, `p + 0` (C11 6.5.3.2p4 and its
+footnote: `*&E` is `E`; 6.5.6p8), a cast that changes only the
+pointed-to type's qualifiers or nothing (6.3.2.3p2), a comma expression
+whose right operand is such a pointer (6.5.17p2), and a conditional both
+of whose arms are (6.5.15p4: the result is one of them); and, as a
+pointer into what it designates, the decayed array `a` plus any index
+(`a[i]`, 6.5.2.1p2, 6.3.2.1p3: an element of the array `a` designates,
+for a member array `s.z[1]`, within the member; no part of a complex
+object is an array, so for `isPartLv` it never applies). A pointer read
+from an object, or converted to another pointed-to type, is not
+followed (`isPartLv`, `isMemberLv`). -/
 def lvThrough (base : Ast.Expr → Bool) : Bool → Ast.Expr → Bool
   | false, .mk (.stmtExpr _ _ (some v)) _ _ _ => lvThrough base false v
   | false, .mk (.deref p _) _ _ _ => lvThrough base true p
   | false, e => base e
+  | true, .mk (.stmtExpr _ _ (some v)) _ _ _ => lvThrough base true v
   | true, .mk (.addrOf v) _ _ _ => lvThrough base false v
+  | true, .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _) _ _ _) _ _ _) _ _ _ => lvThrough base false a
   | true, .mk (.ptrAdd q (.mk (.intConst 0) _ _ _) _ _) _ _ _ => lvThrough base true q
   | true, .mk (.conv .pointerToPointer x _ _) ty _ _ => ptrQualOnly x.ty ty && lvThrough base true x
   | true, .mk (.conv .cast x _ _) _ _ _ => lvThrough base true x
@@ -233,9 +240,10 @@ def lvThrough (base : Ast.Expr → Bool) : Bool → Ast.Expr → Bool
 def isPartLv (e : Ast.Expr) : Bool :=
   lvThrough (fun | .mk (.complexPart ..) _ _ _ => true | _ => false) false e
 
-/-- Whether the lvalue `e` is a member designator (`s.m`, `p->m`),
-through the forms of `lvThrough` (`({ s.z; })`, `*&s.z`, `*((&s.z + 0)
-+ 0)`; `Red.complexPartLoc`). -/
+/-- Whether the lvalue `e` is a member designator (`s.m`, `p->m`), or
+an element of a member array (`s.z[1]`), through the forms of
+`lvThrough` (`({ s.z; })`, `*&s.z`, `*((&s.z + 0) + 0)`;
+`Red.complexPartLoc`). -/
 def isMemberLv (e : Ast.Expr) : Bool :=
   lvThrough (fun | .mk (.member ..) _ _ _ => true | _ => false) false e
 

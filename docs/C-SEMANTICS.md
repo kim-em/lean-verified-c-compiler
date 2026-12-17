@@ -1877,7 +1877,10 @@ results are those of a GCC-compiled program in the profile's dialect.
   s.z` is the address at offset 1, as GCC 14 gives it, and so are
   `&__real__ ({ s.z; })`, `&__real__ *&s.z` (`*&E` is `E`, 6.5.3.2p4
   and its footnote) and `&__real__ *((&s.z + 0) + 0)` (`isMemberLv`, the
-  forms of `lvThrough`; `complexPart_packed_member`,
+  forms of `lvThrough`), and for a member array `double _Complex z[2]`
+  of the packed structure, `&__imag__ s.z[1]`, an element of the member
+  (6.5.2.1p2; GCC 14 gives offset 25) (`lvThrough`'s decayed array plus
+  an index; `complexPart_packed_member`,
   `complexPart_packed_stmtExpr`, `complexPart_packed_derefAddr`,
   `frontend_member_part_forms`). A conversion of the misaligned address
   is undefined itself, before any part is designated: `&__real__ *(const
@@ -2041,8 +2044,11 @@ results are those of a GCC-compiled program in the profile's dialect.
   bits on the first 48 quadruples of each format (`profile.c --corpus`,
   GCC 14 at `-O0`) are checked in as `gccCorpus64` and `gccCorpus32`,
   and `gcc_corpus` runs the semantics' `cmul` and `cdiv` on them
-  (`FComp.runX86`) and compares, every NaN one value; `run.sh` checks
-  the checked-in block is the compiler's output.
+  (`FComp.runX86`) and compares, every NaN one value. The corpus records
+  a NaN result as the default quiet NaN and draws each operand in its
+  own statement, so it does not depend on the compiler's NaN payloads or
+  evaluation order, and `run.sh` checks the checked-in block is the
+  output of the compiler under test.
   Each floating operation of these computations has the results the C
   view permits (*Floating point*: the correctly rounded result where it
   is not a NaN, any quiet NaN where it is, any result for a signalling
@@ -2403,14 +2409,12 @@ Refused (stuck, not undefined; *Restrictions*):
   refuses a conversion to it ("conversion to incomplete type"); the
   frontend accepts the cast (`incomplete_enum_stuck`,
   `frontend_enum_compat`);
-* a floating value converted to a C23 enumeration with the fixed
-  underlying type `bool`: the frontend tags it `assign`, and `Conv` has
+* a floating value (real or complex) converted to a C23 enumeration
+  with the fixed underlying type `bool`: the frontend tags it `assign`, and `Conv` has
   the conversion of a floating value to `_Bool` (6.3.1.2) by `toBool`
   only, so `ConvInSlice` refuses it (`benum_from_double_stuck`). GCC
   gives the truth value (`0.5` gives `1`). From such an enumeration to a
   floating type is defined (`benum_to_double`);
-* the complex types: `Conv` has no conversion to or from a complex type
-  yet, so the enumerated types have none either;
 * `long double` where it has no format: on `x86_64_linux` it is x87's
   80-bit type, which has no values here (the frontend refuses it as a
   value). On a target whose `long double` is binary64
@@ -2629,7 +2633,8 @@ array of them, one write of each complex object, `zeroWrites`,
 for an access through `__real__` or `__imag__` (`cplx_part_touch`), or
 through an lvalue statement expression whose value is one (`isPartLv`:
 `({ __real__ z; })`, whose access `Step.stmtExprLoc` leaves to the
-enclosing expression, `stmtExpr_part_touch`), or `*&` of one (`*&E` is
+enclosing expression, `stmtExpr_part_touch`; and `*({ &__real__ z; })`,
+through a statement expression whose value is a pointer to one), or `*&` of one (`*&E` is
 `E`, 6.5.3.2p4 and its footnote; `derefAddr_part_touch`), or through
 `+ 0` or a qualifier-only or identity cast of its address (`lvThrough`;
 `qualcast_part_conflict`, `frontend_member_part_forms`), the
