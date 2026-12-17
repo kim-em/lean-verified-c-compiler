@@ -434,18 +434,18 @@ theorem StkEq.envWrong {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') {m : FM
     {e : C.Event} (he : Cfg.EnvWrong gs FL stk m sp hp e) : Cfg.EnvWrong gs FL stk' m sp hp e := by
   cases e with
   | extRet r ops =>
-    obtain ⟨a, dst, ret, f, rest, term, s, rfl, hb⟩ := he
+    obtain ⟨a, dst, ret, f, rest, term, s, rfl, hfit, hb⟩ := he
     cases h with
     | cons hf hs =>
       cases hf with
       | pending =>
-        refine ⟨_, _, _, _, _, _, _, rfl, ?_⟩
+        refine ⟨_, _, _, _, _, _, _, rfl, hfit, ?_⟩
         rcases hb with hb | ⟨m', hr, hn⟩
         · exact .inl ((StkEq.cons (.pending ‹_›) hs).envRespBad hb)
         · exact .inr ⟨m', (StkEq.cons (.pending ‹_›) hs).envResp hr, hn⟩
   | callIn fa args ops =>
-    obtain ⟨hn, hb⟩ := he
-    refine ⟨h.notInternal hn, ?_⟩
+    obtain ⟨hn, hsh, hb⟩ := he
+    refine ⟨h.notInternal hn, hsh, ?_⟩
     rcases hb with hb | ⟨m', hr, hn⟩ | ⟨u, fn, m', hf, hr, hn⟩
     · exact .inl (h.envRespBad hb)
     · exact .inr (.inl ⟨m', h.envResp hr, hn⟩)

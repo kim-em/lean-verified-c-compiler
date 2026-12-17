@@ -129,7 +129,7 @@ theorem flt_abi_bits :
 
 /-! ### A program -/
 
-def slot0 : SlotDecl := { id := 0, size := 4, align := 4 }
+def slot0 : SlotDecl := { id := 0, size := 4, align := 4, volatile := [] }
 
 def fSym : C.Sym := ⟨none, "f"⟩
 def gSym : C.Sym := ⟨none, "g"⟩
@@ -377,7 +377,7 @@ theorem env_read_reserved_bad :
       (some (.extRet none [.read (0x20000 - 8) 0])) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
-    exact ⟨_, _, _, _, _, _, _, rfl, Or.inl ⟨m1, scribble_refl _ _ _ _, .readBad (by decide)⟩⟩)
+    exact ⟨_, _, _, _, _, _, _, rfl, trivial, Or.inl ⟨m1, scribble_refl _ _ _ _, .readBad (by decide)⟩⟩)
 
 /-- `exit` carries the environment's operations: an `exit` that reads a
 reserved byte is a contract violation, and one with permitted operations
@@ -404,14 +404,14 @@ theorem output_read_reserved_bad :
       (some (.extRet none [.output 1 65, .read (0x20000 - 8) 0])) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
-    exact ⟨_, _, _, _, _, _, _, rfl, Or.inl ⟨m1, scribble_refl _ _ _ _, .output (.readBad (by decide))⟩⟩)
+    exact ⟨_, _, _, _, _, _, _, rfl, trivial, Or.inl ⟨m1, scribble_refl _ _ _ _, .output (.readBad (by decide))⟩⟩)
 
 /-- An allocation by the environment over the stack is a violation. -/
 theorem env_alloc_stack_bad :
     (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [.alloc 0x18000 16])) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
-    exact ⟨notInternal_nil, Or.inl ⟨m1, scribble_refl _ _ _ _, .allocBad ⟨0, by decide, Or.inl (by decide)⟩⟩⟩)
+    exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inl ⟨m1, scribble_refl _ _ _ _, .allocBad ⟨0, by decide, Or.inl (by decide)⟩⟩⟩)
 
 /-- Mapped memory the units do not own may hold an environment object. -/
 def m2 : FMem := fun a => if 0x8000 ≤ a ∧ a < 0x20000 then some 0 else none
@@ -422,7 +422,7 @@ rejected (a read of `0xFFF0`, just below the stack and so not private,
 which holds 0, seeing 1) the response is impossible: no violation. -/
 theorem callIn_unknown_bad :
     (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn 0x3000 [] [])) .envWrong :=
-  .envWrong ⟨notInternal_nil, Or.inr (Or.inl ⟨m2, envResp_nil _ _ _ _, rfl⟩)⟩
+  .envWrong ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inr (Or.inl ⟨m2, envResp_nil _ _ _ _, rfl⟩)⟩
 
 theorem callIn_unknown_impossible :
     ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn 0x3000 [] [.read 0xFFF0 1])) .envWrong := by
@@ -431,7 +431,7 @@ theorem callIn_unknown_impossible :
   | envWrong hw =>
     have hm : ∀ m₁, Scribble (FL1.Private (symsOf [unit1]) []) FL1.stackLo FL1.top m2 m₁ → m₁ 0xFFF0 = some 0 :=
       fun m₁ he => ((he 0xFFF0).2 (by simp [FL1]) (fun hp => hp.2.1 (by simp [FL1]))).trans (by simp [m2])
-    obtain ⟨-, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
+    obtain ⟨-, -, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
     · cases hb with
       | readBad h => rcases h with h | h
                      · simp [stackReserved] at h
@@ -490,7 +490,7 @@ theorem envStep_needs_pending (s : FState) : ¬ (flatLTS [unit1] FL1).step (flat
 which no unit defines, the call in is a contract violation. -/
 theorem callIn_decl_addr_bad :
     (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1030 [] [])) .envWrong :=
-  .envWrong ⟨notInternal_nil, Or.inr (Or.inl ⟨m1, envResp_nil _ _ _ _, rfl⟩)⟩
+  .envWrong ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inr (Or.inl ⟨m1, envResp_nil _ _ _ _, rfl⟩)⟩
 
 /-- `h`'s activation at frame base `0x20000`. -/
 def hAct : FAct := ⟨0, hFun, { size := 16, slotOff := fun _ => none }, 0x20000, 0x20000, FTemps.zero, []⟩
@@ -542,14 +542,14 @@ theorem env_write_readonly_bad :
     (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn 0x1000 [] [.write 0x9000 1])) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
-    exact ⟨notInternal_nil, Or.inl ⟨m3, scribble_refl _ _ _ _, .writeBad (Or.inr (Or.inl (by decide)))⟩⟩)
+    exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inl ⟨m3, scribble_refl _ _ _ _, .writeBad (Or.inr (Or.inl (by decide)))⟩⟩)
 
 /-- The environment reading unmapped memory breaks its contract. -/
 theorem env_read_unmapped_bad :
     (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn 0x1000 [] [.read 0x100 0])) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
-    exact ⟨notInternal_nil, Or.inl ⟨m3, scribble_refl _ _ _ _, .readBad (Or.inr (by decide))⟩⟩)
+    exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inl ⟨m3, scribble_refl _ _ _ _, .readBad (Or.inr (by decide))⟩⟩)
 
 /-! ### Writable bytes -/
 

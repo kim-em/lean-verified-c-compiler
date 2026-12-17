@@ -88,7 +88,7 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
     | @callExt _ f args ret is _ _ _ h0 h1 =>
       have habi := regs_args hrun
       have := Step.callExt (P := P.map (renU S)) (FL := FL) (a := a') (args := args.map (Arg.rename (S a.fn)))
-        (ret := ret.map fun p => (p.1, S a.fn p.2)) (is := is.map (Mx.Instr.rename (S a.fn)))
+        (ret := ret.map fun p => (p.1, p.2.map (S a.fn))) (is := is.map (Mx.Instr.rename (S a.fn)))
         (t := term.rename (S a.fn)) (stk := stk') (m := m) h0 (by rw [findDirect_renU, hrun.same.unit, h1]; rfl)
       rw [habi] at this
       exact ⟨_, this⟩
@@ -112,7 +112,7 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
       have habi := regs_argsInd hrun
       have hg := regs_uses hrun g (by simp [Mx.Instr.uses])
       have := Step.callIndExt (P := P.map (renU S)) (FL := FL) (a := a') (g := S a.fn g)
-        (args := args.map (Arg.rename (S a.fn))) (ret := ret.map fun p => (p.1, S a.fn p.2))
+        (args := args.map (Arg.rename (S a.fn))) (ret := ret.map fun p => (p.1, p.2.map (S a.fn)))
         (is := is.map (Mx.Instr.rename (S a.fn))) (t := term.rename (S a.fn)) (stk := stk') (m := m)
         (by rw [symAt_renU, hg]; exact h0) (by rw [findDef_renU, h1]; rfl) h2 (by rw [declFits_renU]; exact h3)
       rw [habi] at this
