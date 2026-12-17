@@ -27,7 +27,8 @@ or refuses (`__builtin_assume_aligned`, `__builtin_prefetch`), and of
   effect is stuck), `ovfp_kids_order`;
 * the checking functions: `chk_table`, `chk_baseArgs`,
   `chk_unknown_never_fires` (with `(size_t)-1` the contract is the
-  unchecked function's), `chk_proj`, `chk_fires_aborts`, `chk_fits_no_abort`,
+  unchecked function's), `chk_proj`, `chk_fires_aborts`, `chk_call_aborts`
+  (through `Step`), `chk_fits_no_abort`,
   `chk_content_known`, `chk_content_zero`, `chk_strcat_zero`, `chk_snprintf_flag`, `chk_flag`;
 * `__builtin_fabs` and `__builtin_sqrt`: `fabs_values` (exact, sign
   bit only), `sqrt_values` (rounding, signed zero, infinity, NaNs),
@@ -267,6 +268,21 @@ theorem chk_fires_aborts (c : Contract) (ty : Nat × FunType) (log hist : List E
       ¬ (c.chk memcpyK ty).diverge log args hist := by
   simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, memcpyK, abiNat, a64, ChkAbort]
 
+/-- Through the semantics: with `__memcpy_chk(d, s, 8, 4)` pending (its
+ABI arguments, the pointers as 64-bit values) and the environment's
+contract `Contract.chk c memcpyK ty`, the environment may abort the
+program (`Step.abort`), and any return (`Step.extRet`) is a violation of
+the environment (`Step.envBad`), whatever `memcpy`'s contract allows. -/
+theorem chk_call_aborts (L : Linked) (E : EnvSpec) (log hist : List Event) (c : Contract) (ty : Nat × FunType)
+    (rt : QualType) (e : RExpr) (ec : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (hE : E.contract "__memcpy_chk" = c.chk memcpyK ty) :
+    let s := State.wait (.pending "__memcpy_chk" [a64 16, a64 32, a64 8, a64 4] hist rt e ec k a :: stk) m
+    Step L E log s (some (.abort [])) .halted ∧
+      ∀ r ops s', Step L E log s (some (.extRet r ops)) s' → s' = .envWrong := by
+  refine ⟨.abort (by simp [ContractOK, hE, Contract.chk, ChkSpec.Fires, memcpyK, abiNat, a64, ChkAbort]) .nil, ?_⟩
+  intro r ops s' h
+  cases h <;> first | rfl | (simp_all [Contract.chk, ChkSpec.Fires, memcpyK, abiNat, a64, ChkAbort]; done)
+
 /-- `__memcpy_chk(d, s, 4, 4)`: the copy fits, so it may not abort unless
 `memcpy` may; it behaves as `memcpy` does. -/
 theorem chk_fits_no_abort (ty : Nat × FunType) (log hist : List Event) :
@@ -394,7 +410,9 @@ theorem frontend_object_size : True := by
 
 /-- `__builtin_add_overflow_p(a, b, (int)0)` is `overflowP add true 32`,
 which unfolds to `a` and `b`; with an `int x : 3` bit-field as `c` the
-range is 3 bits; `c = i++` has a side effect, so the node is stuck. -/
+range is 3 bits; `c = i++` has a side effect, and so has `c = *p` for a
+`volatile int *p` (a volatile access, C17 5.1.2.3p6), so the node is
+stuck. -/
 theorem frontend_overflow_p : True := by
   run_tac do
     let e ← firstExpr "int f(int a, int b) { return __builtin_add_overflow_p(a, b, (int)0); }"
@@ -416,6 +434,11 @@ theorem frontend_overflow_p : True := by
     | .builtin (.overflowP .sub false 32) _ _ _ =>
       unless (kidsOf e.node).isNone do throwError m!"a c with a side effect unfolds: {repr e}"
     | _ => throwError m!"not overflowP sub false 32: {repr e}"
+    let e ← firstExpr "int f(int a, volatile int *p) { return __builtin_add_overflow_p(a, 1, *p); }"
+    match e.node with
+    | .builtin (.overflowP .add true 32) _ _ _ =>
+      unless (kidsOf e.node).isNone do throwError m!"a volatile read as c unfolds: {repr e}"
+    | _ => throwError m!"not overflowP add true 32: {repr e}"
   trivial
 
 /-- `__builtin___memcpy_chk(d, s, n, __builtin_object_size(d, 0))` is a
@@ -615,14 +638,24 @@ is stuck, outside the semantics, not undefined (no `RedWrong`). -/
 theorem sqrt_step (m : Mem) :
     Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 four64) []]) m (.val (.f64 two64) []) m ∧
       Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 qnan64) []]) m (.val (.f64 negQnan64) []) m ∧
-      ¬ Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 four64) []]) m (.val (.f64 four64) []) m ∧
+      (∀ r m', Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 four64) []]) m r m' → r = .val (.f64 two64) [] ∧ m' = m) ∧
       (¬ ∃ r m', Red ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m r m') ∧
       ¬ RedInSlice T (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) ∧
       ¬ RedWrong ctxA (.op (fltbN .sqrt) dblTy [.val (.f64 negOne64) []]) m := by
   refine ⟨.fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel),
-    .fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel), fun h => ?_, ?_, ?_, ?_⟩
-  · cases h with
-    | fltBuiltin hb _ hp => cases hb; exact absurd hp (by decide +kernel)
+    .fltBuiltin rfl (fun _ => by decide +kernel) (by decide +kernel), ?_, ?_, ?_, ?_⟩
+  · intro r m' h
+    cases h with
+    | fltBuiltin hb _ hp =>
+      cases hb
+      simp only [X86Float.C.Double.UnPermitted, IEEEFloat.C.UnOp.Permitted, IEEEFloat.C.UnOp.PermittedBy,
+        IEEEFloat.C.UnOp.isExact] at hp
+      have hs : IEEEFloat.Bits.isSNaN (f := .binary64) four64 = false := by decide +kernel
+      have hn : IEEEFloat.Bits.isNaN (f := .binary64) two64 = false := by decide +kernel
+      have href : IEEEFloat.C.UnOp.ref .binary64 .sqrt four64 = two64 :=
+        BitVec.eq_of_toNat_eq (by decide +kernel)
+      simp only [href, hs, Bool.false_eq_true, ↓reduceIte] at hp
+      exact ⟨congrArg (fun b => RExpr.val (.f64 b) []) (hp.1 hn), rfl⟩
   · rintro ⟨r, m', h⟩
     cases h with
     | fltBuiltin hb hd _ => exact absurd (hd rfl) (by decide +kernel)

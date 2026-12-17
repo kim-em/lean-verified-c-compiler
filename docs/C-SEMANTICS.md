@@ -887,15 +887,17 @@ or from the width of its bit-field. Nothing is stored.
   bytes needed depend on the contents of memory: the lengths of strings,
   or of the formatted output (`ChkNeed.content`, `ChkNeed.zeroFirst`). A
   contract does not see the memory when it judges a response.
-  - Each of them always writes at least one byte, the terminating null
-    character (C17 7.24.2.3p2, 7.24.3.1p2, 7.24.3.2p2, 7.21.6.6p2,
-    7.21.6.9p2).
   - `strcat`, `strncat`, `sprintf` and `vsprintf` (`ChkNeed.zeroFirst`):
     glibc's checking functions refuse an `os` of 0 before they read
-    either string or the format, even for `strncat` with `n` 0. For them
-    an `os` of 0 is decided by the argument: the check fires (`Fires`),
-    the call is defined, and its only response is an early abort, as for
-    `os < n` above (`chk_content_zero`).
+    either string or the format, even for `strncat` with `n` 0. This is
+    the library's order of work, not a consequence of a write: a
+    successful `strncat` with `n` 0 may leave the destination's
+    terminator as it is. But an object of size 0 can hold neither the
+    string appended to nor `sprintf`'s terminating null character (C17
+    7.24.3.1p2, 7.24.3.2p2, 7.21.6.6p2, 7.21.6.13p2). For these
+    functions an `os` of 0 is decided by the argument: the check fires
+    (`Fires`), the call is defined, and its only response is an early
+    abort, as for `os < n` above (`chk_content_zero`, `chk_strcat_zero`).
   - `strcpy` and `stpcpy` (`ChkNeed.content`): glibc's `__strcpy_chk`
     takes the length of the source before it compares. For them, an
     `os` of 0 is treated as any other known size: the precondition is
@@ -991,8 +993,10 @@ pinned frontend in `SemTestsBuiltins2.lean`, `frontend_*`):
   here. When the frontend adds them, the intended meanings are as
   follows. `__builtin_assume_aligned(p, a)` is `p`, and undefined when
   `p` is not aligned to `a` (GCC's manual: the compiler may assume it).
-  `__builtin_prefetch(p, ...)` evaluates its operands and has no other
-  effect.
+  The three-argument form `__builtin_assume_aligned(p, a, off)` assumes
+  instead that `(char *)p - off` is aligned to `a` (`p` itself need not
+  be), and is undefined when that does not hold. `__builtin_prefetch(p,
+  ...)` evaluates its operands and has no other effect.
 - The frontend has no volatile helper builtins. Its builtins declared by
   the embedder (`Builtin.embedder`) have no meaning known to the
   frontend, and stay refused.

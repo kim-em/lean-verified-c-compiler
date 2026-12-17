@@ -98,11 +98,12 @@ argument `i` bytes, and the check fires exactly when `os` is smaller:
 `memcpy`'s `n`, C17 7.24.2.1p2; `memset`'s `n`, 7.24.6.1p2; `strncpy`'s
 `n`, which it always writes, 7.24.2.4p2-3; `snprintf`'s `n`, 7.21.6.5p2),
 or by the contents of memory: the length of a string or of the
-formatted output. Each of those functions writes at least one byte, its
-terminating null character. `zeroFirst` (`strcat`, `strncat`, `sprintf`,
+formatted output. `zeroFirst` (`strcat`, `strncat`, `sprintf`,
 `vsprintf`): the function refuses an `os` of 0 before it reads anything
 (glibc's `__strcat_chk`, `__strncat_chk`, `__sprintf_chk`), so that case
-is decided by the argument. `content` (`strcpy`, `stpcpy`): the function
+is decided by the argument. This is the library's order of work, not a
+consequence of a write: a successful `strncat` with `n` 0 may leave the
+destination's terminator as it is. `content` (`strcpy`, `stpcpy`): the function
 reads its source before it compares (glibc's `__strcpy_chk` takes
 `strlen` of it first), so even an `os` of 0 is decided only after memory
 is read. -/
@@ -168,10 +169,11 @@ def sizeUnknown : Nat := 2 ^ 64 - 1
 /-- The check fires for these ABI arguments: it is decided by an argument
 (`ChkNeed.arg`), and `os` is smaller than it; or it is decided by memory,
 the function refuses an `os` of 0 before it reads anything
-(`ChkNeed.zeroFirst`), and `os` is 0, smaller than the terminating null
-character it always writes (C17 7.24.3.1p2, 7.24.3.2p2, 7.21.6.6p2,
-7.21.6.9p2), whatever memory holds. Then the destination would overflow, and the
-function aborts instead. -/
+(`ChkNeed.zeroFirst`), and `os` is 0. An object of size 0 cannot hold
+the string that `strcat` and `strncat` append to, nor the terminating
+null character `sprintf` and `vsprintf` write (C17 7.24.3.1p2,
+7.24.3.2p2, 7.21.6.6p2, 7.21.6.13p2), so the library refuses it whatever
+memory holds, and aborts instead. -/
 def ChkSpec.Fires (k : ChkSpec) (args : List AbiVal) : Prop :=
   match k.size with
   | some (i, .arg j) => ∃ os n, args[i]? = some os ∧ args[j]? = some n ∧ abiNat os < abiNat n
