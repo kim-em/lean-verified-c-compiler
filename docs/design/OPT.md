@@ -133,7 +133,8 @@ violation, holds when no model-only failure is reachable.
   `-O1` and `-O2` (docs/DRIVER.md, *Code generation, recorded in `Codegen`*). The driver already
   records the level (`Driver/Flags.lean`, `Codegen.optLevel`, `O0` by
   default as in GCC), but the compiler cannot see it.
-  `Compile.compileUnit` is the function the theorems are about, so a
+  The theorems are about `Compile.compileObj`, which calls
+  `Compile.compileUnit` and projects its result, so a
   level that chose another function would put the compiled code outside
   the theorems. PR 1 therefore adds `optLevel : OptLevel` to
   `Compile.Opts` in `VerifiedCCSpec/Compile/Error.lean`, a compiler-side
@@ -399,7 +400,7 @@ import, this obligation is relaxed with it.
 `Opt.Pre`, and `correct` does not assume it: the refinement on `Cfg.lts`
 is target-independent. Each back end adds its own preservation
 obligation for its pass list, for x86-64 `Opt.X64Keeps P : ∀ g,
-ShapeExtra g → progExtra g → ShapeExtra (P.x64 g) ∧ progExtra (P.x64 g)`,
+ShapeExtra g → progExtra g → ShapeExtra (P.x64 g).1 ∧ progExtra (P.x64 g).1`,
 over the x86-64 application `P.x64 g` that the pipeline, totality and
 the `Some` witness all use (section 2.3). `progExtra` also checks
 that every slot's alignment divides 16, which is the x86-64 frame
@@ -591,12 +592,14 @@ it, the x86-64 pipeline's application of the pass makes that check on
 the whole transformed unit and keeps the input unit on failure, counting
 its changed functions as fallbacks. That application is again one of
 `Some`'s choices, so `correct` covers it unchanged, and another back end
-is not affected. `P.x64 g` is that application: for a pass that proves
+is not affected. `P.x64 g` is that application, the committed unit with
+its outcomes: for a pass that proves
 the obligation of `P.unit g` itself (`X64Keeps`'s statement over
-`P.unit g`) it is `P.unit g`, with no runtime check, and `X64Keeps`
+`P.unit g`) its unit is `P.unit g`, with no runtime check, and `X64Keeps`
 follows; for a pass
-that needs one it is `P.unit g` if that keeps `ShapeExtra` and
-`progExtra`, and `g` otherwise. `checkLinearised` still runs once after
+that needs one its unit is `P.unit g` if that keeps `ShapeExtra` and
+`progExtra`, and `g` (with its changed functions counted as fallbacks)
+otherwise. `checkLinearised` still runs once after
 the last pass (F1). A residual shape check, where a
 certificate's type leaves one (F6), comes first and yields the
 internal-error result, so a malformed certificate is never hidden as
@@ -640,8 +643,7 @@ the selected options: lowering, linearisation, SSA construction, each
 middle-end pass, selection, each `Mx` pass, allocation, destruction
 and emission, each timed, each pass with its checks. Its results are
 reported apart from the protocol's `compile_time.<input>.per_pass`,
-which keeps `--time-report`'s aggregate stages (docs/BENCHMARKS.md), so
-`lean-cc`'s timed compiles do only the audited path's work.
+which keeps `--time-report`'s aggregate stages (docs/BENCHMARKS.md).
 
 **Which to choose.** A validator is cheaper to prove where the analysis
 is a fixpoint computation (SCCP, available copies, value numbering, loop
@@ -784,9 +786,9 @@ C source, made only to estimate, and each output was checked against
   alone gave 6.17. Lowering emits these conversions for C's usual
   arithmetic conversions. In the `Cfg` of `s += x * 8 + i` they are two
   of nine instructions.
-* **Compare-and-branch**: on top of direct branches, replacing `setcc;
-  movzx`, the copies and the compare with zero by one `jcc` on the
-  comparison's flags takes 6.31 to **5.75** (−9 %; 6–24 % fewer
+* **Compare-and-branch**: on top of direct branches, removing `setcc;
+  movzx`, the copies and the compare with zero, so that the existing
+  `jcc` uses the comparison's flags, takes 6.31 to **5.75** (−9 %; 6–24 % fewer
   instructions).
 * **Constants**: dropping the sign extension of a small constant just
   loaded (`movq $10, %rax; cltq`), which folding `conv (const c)` would
@@ -1195,9 +1197,9 @@ removed to pay for it without a measurement.
   specification uses); B2 does not repin the asm library alone. Workload prerequisites in other
   repositories (Lua's labels as values in the frontend) are deferred to
   their slices (section 3.3). PR 1's AST-record version and identity
-  change is a breaking `lvcc-compile` interface change: whichever of PR 1
-  and #293 lands second aligns both producers, both replays and the
-  shared identity, before `verified_extern` repins. No other item needs a change in another
+  change is a breaking `lvcc-compile` interface change: PR 1 updates the
+  shared format and every path already shipped, and #293's implementing
+  PRs adopt it before `verified_extern`'s corresponding repin. No other item needs a change in another
   repository.
 
 ## 7. Recording
