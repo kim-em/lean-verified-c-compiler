@@ -1505,7 +1505,7 @@ the model's executions stay C17's. An execution in which one thread
 starves is a behaviour, and the theorem quantifies over all source
 behaviours, so this costs nothing.
 
-Tests for this section: deferred to PR C4a.
+Tests for this section: deferred to PR C4a, among them the three-thread attribution test of the settled precedence ruling (a unit read and a foreign read of a plain object, then an unordered unit write, expecting `wrong`).
 
 ### 3.4 Reads, writes and coherence (5.1.2.4p7, p23, p25–p31; 7.17.3p12)
 
