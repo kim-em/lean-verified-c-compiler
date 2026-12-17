@@ -42,13 +42,17 @@ open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile
 /-! ### Activations -/
 
 /-- The lowered activation `a'` runs the lowering of the C activation
-`a`'s function, of unit `P`. -/
-structure ActR (ps : List Program) (us : List Lc.Unit) (P : Program) (a : C.Act) (a' : Lc.Act) : Prop where
+`a`'s function, of unit `P` (with `fl`, its lowering with the floats
+slice). -/
+structure ActRAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (P : Program) (a : C.Act) (a' : Lc.Act) : Prop where
   prog : ps[a.unit]? = some P
   unit : a'.unit = a.unit
-  fn : Lower.func Target.x86_64_linux P a.fn a.body = .ok a'.fn
+  fn : Lower.func Target.x86_64_linux P a.fn a.body fl = .ok a'.fn
   slots : SlotR (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.slots a.locals
   ok : SlotsOK Target.x86_64_linux P.composites (funcCtx Target.x86_64_linux P a.body).E.slotOf a'.fn.slots a
+
+/-- `ActRAt` without the floats slice. -/
+abbrev ActR := ActRAt false
 
 /-- **Atoms.** A related activation's evaluation context gives the
 lowered slots and symbols the C activation's objects and blocks. -/

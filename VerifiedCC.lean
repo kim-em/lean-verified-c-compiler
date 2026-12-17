@@ -59,6 +59,7 @@ import VerifiedCC.Spike.WitnessProbes
 import VerifiedCC.Spike.WitnessCheck
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.AbiTests
 import VerifiedCC.Target.ObjModelsTests
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
@@ -247,6 +248,7 @@ import VerifiedCC.Proof.Ssa.Construct
 import VerifiedCC.Proof.Ssa.Correct
 import VerifiedCC.Proof.Ssa.Preserve
 import VerifiedCC.Proof.Ssa.Fresh
+import VerifiedCC.Proof.Ssa.Form
 import VerifiedCC.IR.Cfg.LtsTests
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.SymsUnique
@@ -265,6 +267,7 @@ import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.MatchSeqEq
 import VerifiedCC.Proof.Lower.MatchTests
 import VerifiedCC.Proof.Lower.TInvTests
+import VerifiedCC.Proof.Lower.MatchAtTests
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid

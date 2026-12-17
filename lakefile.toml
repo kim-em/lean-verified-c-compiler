@@ -5,7 +5,7 @@ defaultTargets = ["VerifiedCCSpec", "VerifiedCC", "Main", "Driver", "lean-cc", "
 [[require]]
 name = "Kraken"
 git = "https://github.com/kim-em/kraken"
-rev = "775e797c4d493017d0f1531f4043db29f39527b1"
+rev = "35c1bf141c01885dcd01135abf90a5be1a7cf003"
 
 [[require]]
 name = "CFrontend"
@@ -18,12 +18,12 @@ rev = "82abe900dff77c27191d3d404ca105791384f6fa"
 [[require]]
 name = "hardwarefloat"
 git = "https://github.com/kim-em/lean-hardware-float"
-rev = "1863eea3c374c027fd20a667f13ca93f633c9198"
+rev = "030807f8bd929ce34eda7fadeb0fca2bf5cbc990"
 
 [[require]]
 name = "lean-verified-asm"
 git = "https://github.com/kim-em/lean-verified-asm"
-rev = "076f3f988cbbb2e0dd7580474e22d0ba037ae9fe"
+rev = "888f030884110a448f0f740ef33a18e50688334f"
 
 [leanOptions]
 autoImplicit = false

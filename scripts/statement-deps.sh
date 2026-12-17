@@ -37,7 +37,7 @@ trap cleanup EXIT
 LAKE_ARTIFACT_CACHE=false lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "statement-deps: the main theorems' modules do not build" >&2; exit 2; }
 lake env lean --run scripts/StatementDeps.lean "$scratch/now" "$mt_modules" --elide="$elide" "${mt_names[@]}" \
   || { echo "statement-deps: listing failed" >&2; exit 2; }
-lake env lean --run scripts/StatementDeps.lean --selftest || { echo "FAIL statement-deps: SHA-256 self-test" >&2; exit 2; }
+lake env lean --run scripts/StatementDeps.lean --selftest || { echo "FAIL statement-deps: self-test (SHA-256, literal constants, inductive fields)" >&2; exit 2; }
 
 status=0
 if [ $update -eq 1 ]; then
@@ -153,6 +153,31 @@ st "added redundant hypothesis (same constants)" differs \
 st "changed Nat literal (32-bit hash collision)" differs \
   "$base"$'\n''def probeK : Nat := 116525'$'\n''theorem probeThm : probeK = 116525 := rfl' \
   "$base"$'\n''def probeK : Nat := 190205'$'\n''theorem probeThm : probeK = 190205 := rfl'
+# Byte-array literals (`b"…"`, `Literal.byteArrayVal` from v4.38.0-rc1) of
+# one length differing in one byte: the payload is encoded, not just the
+# tag or the length.
+st "changed byte-array literal (one byte)" differs \
+  "$base"$'\n''def probeK : ByteArray := b"ab"'$'\n''theorem probeThm : probeK = probeK := rfl' \
+  "$base"$'\n''def probeK : ByteArray := b"ac"'$'\n''theorem probeThm : probeK = probeK := rfl'
+# The constants leanexport lists for a literal (`litConstants` in
+# StatementDeps.lean) are listed, checked by those that nothing else in the
+# probe reaches: UInt8.ofNat for a byte-array literal (ByteArray and its
+# constructor ByteArray.mk come through the probe's type anyway), and
+# String.ofList and Char.ofNat for a string literal. Each literal kind is
+# its own probe, so dropping either path fails one.
+lit_probe() { # description, dir, lean line, grep patterns...
+  local d=$1 dir=$2 line=$3 p; shift 3
+  printf '%s\n' "$base" "$line" > "$probe"
+  if LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 \
+     && lake env lean --run scripts/StatementDeps.lean "$scratch/$dir" VerifiedCC.StatementDepsProbe probeThm >/dev/null; then
+    for p in "$@"; do grep -q "$p" "$scratch/$dir/probeThm.txt" || { echo "FAIL statement-deps selftest: $d (no /$p/)"; status=1; return; }; done
+    echo "PASS statement-deps selftest: $d"
+  else echo "FAIL statement-deps selftest: $d (the probe did not build or list)"; status=1; fi
+}
+lit_probe "a byte-array literal's constant UInt8.ofNat is listed" BA \
+  'def probeK : ByteArray := b"ab"'$'\n''theorem probeThm : probeK.data.size = 2 := rfl' '^UInt8.ofNat def'
+lit_probe "a string literal's constants (String.ofList, Char.ofNat) are listed" STR \
+  'theorem probeThm : "ab" = "ab" := rfl' '^String.ofList def' '^Char.ofNat def'
 st "changed binder info only" differs \
   "$base"$'\n''def probeK (n : Nat) : Nat := n'$'\n''theorem probeThm : probeK 1 = 1 := rfl' \
   "$base"$'\n''def probeK {n : Nat} : Nat := n'$'\n''theorem probeThm : @probeK 1 = 1 := rfl'
