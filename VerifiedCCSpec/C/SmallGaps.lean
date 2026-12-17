@@ -112,9 +112,4 @@ no object the program declares is taken for one. -/
 def isRangeTempVar (v : LocalVar) : Bool :=
   v.source.isEmpty && v.name.startsWith "__range."
 
-/-- The initialisation steps `st` and `st'` both name a local `t` with
-`isTemp t` (a range temporary). -/
-def stepsShareTemp (isTemp : String → Bool) (st st' : InitStep) : Bool :=
-  InitStep.namesLocalL (fun t => isTemp t && InitStep.namesLocalL (· == t) [st']) [st]
-
 end VerifiedCC.C
