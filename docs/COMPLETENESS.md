@@ -95,15 +95,16 @@ gap:
   checks but hypotheses of the C17 corollary, each as 1.4 states it: an
   atomic operation whose operand or buffer (`*expected` among them) lies
   in a union object with a `volatile` member defined in another unit
-  (N2); an atomic access overlapping an atomic history of another span,
+  (N2); an atomic access to an `_Atomic` member of a union object
+  defined only in a foreign component (N2); an atomic access overlapping an atomic history of another span,
   whatever the live threads (N3); a non-atomic access, a lifetime end
   excepted, to a byte of a location with an atomic history while another
   thread is live (N3); an in-place
   `realloc` of a block with an atomic history, whatever the live threads
   (N4); an unmapping of atomic storage while another thread is live
   (N4); an inline (phased) pointer compare-exchange whose saved `*expected` pointee
-  dies between its phases (N6); and inline assembly entered while
-  another thread is live (N7).
+  dies between its phases (N6); and a step of a pending `asm` statement
+  while another thread is live (N7).
 
 ## Failures at their own boundaries
 
