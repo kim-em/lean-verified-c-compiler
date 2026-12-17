@@ -4,7 +4,8 @@
    6.3.2.3p2 (char * to const char *, as an argument, by assignment, a
    cast and in ?:), restrict pointers, and calls through prototypes whose
    parameters' qualifiers differ from the definition's (compatible, C17
-   6.7.6.3p15) (original work, Apache-2.0). */
+   6.7.6.3p15), and a write through a pointer with const cast away
+   from a writable object (original work, Apache-2.0). */
 const int k = 7;
 static const unsigned char tab[5] = {1, 2, 3, 5, 8};
 const long tentative;
@@ -58,5 +59,9 @@ int main(void) {
   r += sum(arr, 3) + sum(w, 3) + *cp + ptsum(&origin) + ptsum(&pts[1]) + ptsum(&local);
   r += *pick(0, &z, &counter) + *pick(1, &arr[1], w) + local.y + origin.x;
   r += early();
+  /* Casting const away from a pointer to a writable object and writing
+     through it is defined (C17 6.7.3p6 is about objects defined const). */
+  *(int *)cp = 5;
+  r += counter == 5 ? 0 : 1000;
   return r == 222 ? 0 : 1;
 }

@@ -86,8 +86,12 @@ def fnptr_name(toks, j):
     """After `( *`: the rest of a declarator, then `) (`. The declarator may
     carry qualifiers, parentheses and array suffixes (`int (*const p)(void)`,
     `int (*const (p))(void)`, `int (*const p[1])(void)`, any array bound,
-    `p[1 + 1]`, skipped balanced); it holds a name and only declarator
+    `p[1 + 1]`, skipped balanced), and parentheses around it all
+    (`int ((*const p))(int n)`); it holds a name and only declarator
     tokens."""
+    wrap = 0
+    while j - 3 - wrap >= 0 and toks[j - 3 - wrap][2] == "(":
+        wrap += 1
     depth = 1
     named = False
     while j < len(toks):
@@ -104,7 +108,10 @@ def fnptr_name(toks, j):
         elif val == ")":
             depth -= 1
             if depth == 0:
-                return named and val == ")" and [t[2] for t in toks[j + 1:j + 2]] == ["("]
+                k = j + 1
+                while k < len(toks) and toks[k][2] == ")" and k - j <= wrap:
+                    k += 1
+                return named and [t[2] for t in toks[k:k + 1]] == ["("]
         elif kind == "id" and val not in C_KEYWORDS:
             named = True
         elif not (val in ("*", "const", "volatile", "restrict") or kind == "num"):
@@ -113,31 +120,48 @@ def fnptr_name(toks, j):
     return False
 
 
-def literal_value(val):
-    """The value of an integer literal token, its suffix dropped, or `None`
-    if the token is not an integer literal (`.5`, `08`: the main loop
-    reports it)."""
+def literal_is_zero(val):
+    """Whether an integer literal token denotes 0, its suffix dropped, or
+    `None` if the token is not an integer literal (`.5`, `08`: the main
+    loop reports it). The digits are inspected, not converted, so a long
+    literal costs nothing."""
     if not INT_LIT_SUFFIX.match(val):
         return None
     digits = re.match(r"^(0[xX][0-9a-fA-F]+|[0-9]+)", val).group()
-    return int(digits, 16) if digits[:2] in ("0x", "0X") else int(digits, 8 if digits.startswith("0") else 10)
+    return set(digits[2:] if digits[:2] in ("0x", "0X") else digits) == {"0"}
+
+
+def is_name(tok):
+    return tok[1] == "id" and tok[2] not in C_KEYWORDS
 
 
 def cast_operand_ok(toks, j):
-    """The operand of a `(const int *)` cast: a pointer expression, or an
-    integer literal (under parentheses and signs) whose value is 0, the
-    parentheses closing right after it: `(0 + 1)` is refused, and so,
-    conservatively, is `(1 - 1)`, a null pointer constant the intake takes."""
-    signed = False
+    """The operand of a `(const int *)` cast, by an allowlist of shapes,
+    since a lexical check cannot type an expression: an integer literal
+    (under parentheses and signs) whose value is 0, the parentheses
+    closing right after it; or one of the pointer shapes the generator
+    writes, `p`, `&x`, `&a[n]` and `(a + n)`. Everything else is refused,
+    syntactically integer-valued operands (`(!0)`, `(p != 0)`, `(0 + 1)`)
+    included, and so, conservatively, are `(1 - 1)`, a null pointer
+    constant the intake takes, and other pointer expressions."""
+    k = j
     opened = 0
-    while j < len(toks) and toks[j][2] in ("(", "-", "+"):
-        signed = signed or toks[j][2] != "("
-        opened += toks[j][2] == "("
-        j += 1
-    if j < len(toks) and toks[j][1] == "num":
-        return literal_value(toks[j][2]) == 0 and [t[2] for t in toks[j + 1:j + 1 + opened]] == [")"] * opened
-    # A signed operand that is not a literal is an integer, not a pointer.
-    return not signed
+    while k < len(toks) and toks[k][2] in ("(", "-", "+"):
+        opened += toks[k][2] == "("
+        k += 1
+    if k < len(toks) and toks[k][1] == "num":
+        return literal_is_zero(toks[k][2]) is True and [t[2] for t in toks[k + 1:k + 1 + opened]] == [")"] * opened
+    t = toks[j:j + 6]
+    vals = [x[2] for x in t]
+    # `p`, not a call or a subscript (whose value is an integer).
+    if t and is_name(t[0]):
+        return vals[1:2] not in (["("], ["["], ["."], ["->"])
+    # `&x`, `&x[n]`.
+    if vals[:1] == ["&"] and len(t) > 1 and is_name(t[1]):
+        return vals[2:3] != ["["] or (len(t) > 4 and t[3][1] in ("num", "id") and vals[4] == "]")
+    # `(a + n)`.
+    return len(t) >= 5 and vals[0] == "(" and is_name(t[1]) and vals[2] == "+" and t[3][1] == "num" \
+        and vals[4] == ")"
 
 
 def check(text, allow=()):

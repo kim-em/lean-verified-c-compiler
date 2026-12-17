@@ -41,18 +41,19 @@ rely on it (section 4).
 
 **The one emission change: read-only data holding addresses.** A `const`
 object whose initialiser holds an address (`static const char *const
-names[] = {"a", "b"};`) went to `.rodata` (`Emit.globalKind`). No unit
-of the intake has one yet, since qualified types are outside it
-(`slice.type`), so this change is ahead of the slice that admits
-`const`. In a PIE, its
+names[] = {"a", "b"};`) used to go to `.rodata` (`Emit.globalKind`).
+Since the qualifiers slice admits `const` (docs/design/SLICES.md,
+*Qualifiers*), intake units have such objects (`int *const p = &x;`,
+tests/intake/accept/const.c). In `.rodata` in a PIE, its
 `RELATIVE` relocation lands in a read-only segment, and `ld` warns
 "creating DT_TEXTREL in a PIE". The reader refuses text relocations
 (`DT_TEXTREL`), and the check refuses dynamic relocations in our pieces.
 GCC puts such objects in `.data.rel.ro`, which `ld` makes part of
 `PT_GNU_RELRO`: writable while the loader relocates, read-only after.
 
-Emission will put such an object in `.data` instead, whatever the code
-model. So objects keep linking both ways, and an object compiled
+Emission puts such an object in `.data` instead, whatever the code
+model (checked from C source by the const placement test in
+tests/run.sh). So objects keep linking both ways, and an object compiled
 `-fno-pie` can still go into a PIE that the check accepts. (`ld` links
 the `.rodata` placement into a PIE too, with `DT_TEXTREL` and a
 warning, and the program runs; it is the reader's refusal of text
