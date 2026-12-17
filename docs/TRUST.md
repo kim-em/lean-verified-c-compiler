@@ -1185,15 +1185,15 @@ with the concurrency statements.
   specifies threads, TLS and termination for C17 programs whose foreign
   code respects those contracts. Assumed, not modelled:
   - **stdio internals**: each stream's internal lock makes the stream
-    functions' accesses to the stream's own state race-free with each
+    functions' accesses to the stream's own state, and to a buffer installed by `setvbuf`, race-free with each
     other (7.21.2p7–8) and orders nothing else; the rest of the runtime's
     stream locking is its own;
-    exit-time flushing and closing writes out each stream's pending
-    bytes (7.22.4.4p4);
+    exit-time flushing and closing attempts to write out each stream's pending
+    bytes, the output being what the host accepts (7.22.4.4p4);
   - **C++ runtimes**: foreign C++ code makes no callback into the units
     outside the modelled calls, and the cleanups (destructors and
     `catch` blocks) that `pthread_exit`'s forced unwind runs touch no
-    object the units use;
+    object the units use and have no observable effect except through ordinary environment operations;
   - **foreign thread-local destructors**: no foreign component registers
     a C++ thread-local destructor (`__cxa_thread_atexit_impl`,
     `__cxa_thread_atexit`) or a cleanup handler, and none cancels a

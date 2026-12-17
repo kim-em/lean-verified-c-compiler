@@ -102,7 +102,7 @@ intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The l
   among them, is not a gap: 7.17.1p6 makes suppressing their macros
   undefined. The same refusal for the `libatomic` entry points is a
   restriction on GNU symbols that C17 does not define. With it, every
-  call from the units to one of these entry points is direct; calls
+  call from the units that gets one of these entry points' named contracts is direct; calls
   through environment-supplied addresses remain, under the generic
   foreign-call contract. Lifting the refusal needs a separate follow-up
   that models a unit's own indirect calls by the pointer's provenance:
