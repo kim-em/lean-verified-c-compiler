@@ -972,7 +972,7 @@ def run(d):
           ("int f(void) { return sizeof (int[]){1, 2}; }\n", ("ints",)))))
     noarr = [gen_slice.generate(s, gen_slice.parse_features("-arrays,+strinit"), "medium") for s in range(10)]
     t("generator: -arrays,+strinit still defines dt_idx for string subscripts, and gcc accepts the programs",
-      all("dt_idx(" in x and "int dt_idx(" in x for x in noarr)
+      all(re.search(r"\bs[0-9]+\[dt_idx\(", x) and "static int dt_idx(int i, int n) {" in x for x in noarr)
       and all(harness.run(["gcc", "-std=gnu17", "-fsyntax-only", "-w", write(os.path.join(d, f"noarr{k}.c"), x)])[0] == 0
               for k, x in enumerate(noarr)))
     t("lexical slice check: array compound literals under sizeof with a bound it cannot evaluate refused (round 31)",
@@ -980,6 +980,9 @@ def run(d):
       and not check_slice.check("int f(void) { return sizeof (char[]){1,2,3} + sizeof (char[2]){1}; }\n", ("strinit",)))
     t("lexical slice check: a bound of many sizeof terms is evaluated in linear time",
       not check_slice.check("int f(void) { int a[" + " + ".join(["sizeof(0,1)"] * 20000) + " + (0 && (1, 2))]; return 0; }\n", ("ints",)))
+    t("lexical slice check: a conditional with an arm of unknown type has an unknown value (round 32)",
+      bool(check_slice.check("int f(void) { char a[((1 ? -1 : sizeof \"x\") < 0) ? 1 : (1, 2)]; return 0; }\n", ("strinit",)))
+      and not check_slice.check("int a[1 ? 2 : (1, 1)] = {1, 2};\n", ()))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",

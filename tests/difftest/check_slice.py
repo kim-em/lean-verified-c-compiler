@@ -744,7 +744,12 @@ class ConstExpr:
         a = self.expr(ev and c != 0)
         self.take(":")
         b = self.cond(ev and (c is None or c == 0))
-        return None if c is None else a if c else b
+        # The usual arithmetic conversions apply to both arms (6.5.15p5):
+        # with an arm of unknown type or value (`1 ? -1 : sizeof "x"`, a
+        # size_t), the selected arm's value may convert, so it is unknown.
+        if c is None or a is None or b is None:
+            return None
+        return a if c else b
 
     def binary(self, level, ev):
         if level == len(self.BINARY):
