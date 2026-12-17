@@ -226,6 +226,31 @@ theorem iface_reads_target : True := by
         Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux [(opts, q')])) (true, true, false, false)
   trivial
 
+/-- `C.Linked.WF` itself, not only the link check, refuses a unit read at
+a profile it was not elaborated for (`C.Linked.WF.target`, by the
+name): a unit recorded for x86-64 Linux does not link at its
+`-mlong-double-64` profile. -/
+theorem wf_refuses_other_profile (P : CFrontend.Ast.Program) (hP : P.target = CFrontend.Target.x86_64_linux.name) :
+    ¬ (Main.srcOf .x86_64_linux_ldbl64 [(opts, P)]).WF := fun h => by
+  have := h.target P (by simp [Main.srcOf])
+  rw [hP] at this
+  exact absurd this (by simp only [Main.srcOf]; decide)
+
+/-- The definitions the target-parametric statements are built from
+(and the statements) name no fixed profile: the C-level target reaches
+the source semantics, the startup states and the interface only as
+their parameter `T`. -/
+theorem statements_take_target : True := by
+  run_tac do
+    let env ← Lean.getEnv
+    for n in [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageMem, ``Main.pins, ``Main.pin,
+        ``Main.ImageStart, ``Main.RefinesAt, ``Main.SafeAt] do
+      let some (.defnInfo d) := env.find? n | throwError m!"{n} is not a definition"
+      for c in [``CFrontend.Target.x86_64_linux, ``CFrontend.Target.x86_64_linux_ldbl64,
+          ``CFrontend.Target.aarch64_linux, ``CFrontend.Target.all] do
+        if d.value.getUsedConstants.contains c then throwError m!"{n} names {c}"
+  trivial
+
 /-- The frontend's profiles have distinct names, so a unit's recorded
 target name (`C.Linked.WF`'s `target`) determines the profile among them
 (`Main.srcOf`). -/

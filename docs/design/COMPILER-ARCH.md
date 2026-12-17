@@ -611,13 +611,16 @@ one per object, foreign components marked foreign), and the proved
 instance is `LinkedFrom compileObj …` (`compileObj` is `compileUnit`
 with the compiler-side fields forgotten; `Main.linkedFromObj_of` turns
 it into the proofs' `LinkedFromObj` over `compileUnit`); the target
-is `Open.lts (Open.image L st (ifaceOf units))` from `Open.init s₀`
+is `Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))`
+from `Open.init s₀` (`ifaceOf T units` in the target-parametric
+`RefinesAt` and `SafeAt`, of which the statements are the instances at
+`Target.x86_64_linux`)
 under `Open.LinkLoaded` (`Link.LinkLoaded` and the boundary's
 addresses); `ArityAgrees` is gone, since the open semantics takes the
 widths of every boundary function from the source declarations
 (`Open.ifaceOf`), not from the foreign components; and `Accepted` is a
 parameter of `TotalStatement` until `WellTyped` exists. The source's
-initial state is `C.openInit`'s (`∃ c₀, C.openInit (srcOf units) c₀ ∧
+initial state is `C.openInit`'s (`∃ c₀, C.openInit (srcOf T units) c₀ ∧
 …`): the open C semantics' states carry the trace so far (`State × List
 Event`), so a startup memory `m₀` gives `(.wait [] m₀, [])`, and a unit
 whose static initialisers are undefined (`¬ C.StartupOK`) starts in
@@ -704,7 +707,8 @@ symbol resolution; `hwf` is the source's linking condition (one
 definition, identical types), a premise on the link configuration.
 `E.imageArea` must contain the loaded image's footprint, a premise on
 `E` of all three statements (decision 12, option a: `∀ x,
-Open.footprint L st (ifaceOf units) x → E.imageArea x`; the footprint is
+Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea
+x`, `ifaceOf T units` in `RefinesAt` and `SafeAt`; the footprint is
 the stack with the 16 bytes below it, the `.text` hull, our pieces of
 every kind and the symbol table's objects, `Target/X64/Open.lean`): the
 theorems assume an environment that keeps its allocations out of our

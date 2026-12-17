@@ -237,10 +237,14 @@ would fit:
   System V layouts assumed in `C/Value.lean`'s documentation;
 - the C semantics' System V rules, which take `T` but follow x86-64
   whatever it is: `C.localAlign` gives an automatic array of 16 bytes or
-  more 16-byte alignment (the SysV x86-64 rule, GCC's behaviour there),
-  and the variadic calls out (`C.VaCallOut`) have System V's `va_list`
-  layout only (`Target.vaList`), so on another target such a call, which
-  C17 7.16.1.1 defines, is outside the domain (no rule). A statement instantiated at
+  more 16-byte alignment (the SysV x86-64 rule, GCC's behaviour there);
+  and a call between our units to a variadic definition
+  (`CallStep.internalVa`) asks the target's `va_list` to be System V's
+  (`Target.vaList = .sysvX86_64`, which both x86-64 profiles have), so
+  on a target with another layout (AAPCS64's) such a call, which C17
+  6.5.2.2 and 7.16.1.1 define, is outside the domain (no rule,
+  `C.VaCallOut`); calls to foreign functions (`CallStep.external`) do
+  not ask it. A statement instantiated at
   `Target.aarch64_linux` is not a claim of AArch64 conformance of the
   source semantics;
 - the acceptance predicates: `Slice` (sizes from
