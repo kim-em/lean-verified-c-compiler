@@ -661,20 +661,20 @@ unreachable, and decision 52 makes it exact.
   under the convention; decision 52's designated subobject makes it
   exact.
   `Step.initAgg`'s prefill changes with this. On a re-entry in the
-  same lifetime, in PR 3 it zeroes only the bytes no step of the
-  initialiser writes any bit of, and those zero writes move into the
-  member stores that make the bytes unspecified (6.2.6.1p6, p7),
-  neither before the initialiser's steps nor in one sweep after them. A union's bytes beyond the initialised
-  member are zeroed in the step that stores that member; a structure's
-  padding is zeroed in the step of the first store into that structure.
-  A backward `goto` keeps the object alive (6.2.4p6), so an initialiser
-  evaluated before that store sees the previous pass's bytes (for
+  same lifetime, in PR 3 it zeroes, before the initialiser's steps, only
+  the bytes outside the mask that are indeterminate (below), and
+  determinate bytes keep the previous pass's values: the member stores
+  keep the padding and a union's bytes beyond the stored member, as
+  every member store does (c17-9's choice; 6.2.6.1p6, p7 make them
+  unspecified, and keeping them is one allowed value), and no sweep
+  after the steps zeroes them. A backward `goto` keeps the object alive
+  (6.2.4p6), so an initialiser sees the previous pass's bytes (for
   `union U { unsigned char a, bytes[2]; } u = { u.bytes[1] };`, after a
   pass that stored 42 in `u.bytes[1]`, the initialiser reads 42, and
-  the store of `a` then zeroes the tail), and a later sibling's
-  initialiser that writes into those bytes after the store keeps its
-  write: a later store to another member does not make the nested
-  union's tail unspecified again, so no final sweep overwrites it. On
+  the store of `a` keeps the tail), and an initialiser's own write into
+  those bytes survives the member store (`union { unsigned char c,
+  bytes[2]; } u = { (u.bytes[1] = 1, 0) };` keeps 1 in byte 1, so `1 /
+  u.bytes[1]` stays defined, as on main). On
   the first entry into fresh storage, when nothing has written the
   object's bytes in its lifetime, today's prefill stays: every bit of the object outside its volatile
   scalar leaves is zeroed before the initialiser's steps (a volatile
@@ -735,8 +735,8 @@ unreachable, and decision 52 makes it exact.
   (`Slice.memberOk`, `volatileHeld`) and no `volatile` object
   (`sliceQuals`). Had main accepted one, PR 3 would keep main's
   behaviour for it instead (coordinator, 2026-12-17). Only an initialiser reached after the
-  object's bytes have been written in its lifetime writes no prefill
-  and zeroes in the member stores: a re-entry (a backward `goto`
+  object's bytes have been written in its lifetime writes no prefill of
+  determinate bytes: a re-entry (a backward `goto`
   reaching the declaration again), and a first run after a jump past
   the declaration and a store into the object (`goto set; init: ;
   struct S { int x; } s = { s.x }; return s.x; set: s.x = 42; goto
@@ -868,8 +868,14 @@ unreachable, and decision 52 makes it exact.
   from either member has the same block, offset and lvalue type), so the
   interim rule is stated over the possible designations: the
   subobjects of the accessed type at that offset (`Sub`), together with
-  the innermost declared subobjects (or the object) whose extent
-  contains the access, all of them where overlapping union members are
+  the declared subobjects (and the object) whose extent contains the
+  access, the innermost ones and every enclosing one (any of them can be
+  the lost designation: for an unqualified `struct A { volatile int x; }
+  a`, a same-sized `struct B { int x; }` load through a pointer cast
+  from `&a` has no `B` subobject and the innermost cover `a.x` is
+  volatile, but the enclosing, unqualified `a` is a candidate, so the
+  load stays defined, as `Red.loadAgg` accepts it on main), all of them
+  where overlapping union members are
   equally innermost, and the access is undefined only when every
   candidate is volatile-qualified (its own qualifiers or those its path
   inherits). A matching volatile type does not exclude an overlapping
@@ -1264,9 +1270,13 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   bytes and the memory type changes. The PR 4 contract is not chosen
   independently; it is derived from today's by one fixed construction,
   `Contract.lift C` (stated once, in PR 4, beside the memory relation
-  `≈`): `(lift C).pre log args m' ↔ ∃ m, m ≈ m' ∧ C.pre log args m`
-  (with `Mem.envView` on both sides), and every field that sees no memory
-  is `C`'s own. The lemma is stated for `C` and `lift C`, so it cannot
+  `≈` and its value relation, also written `≈`): `(lift C).pre log
+  args' m' ↔ ∃ args m, args ≈ args' ∧ m ≈ m' ∧ C.pre log args m` (with
+  `Mem.envView` on both sides), the arguments related jointly with the
+  memory, since a structure passed by value reaches `pre` as a `Val.agg`
+  whose bytes change type with PR 4; every field that sees neither
+  memory nor source values is `C`'s own. `AsmContract.pre`, which also
+  receives source values and `Mem.envView`, is lifted the same way. The lemma is stated for `C` and `lift C`, so it cannot
   be met by a weaker PR 4 contract (coordinator, 2026-12-17). So a precondition that
   asks byte 1 of `out` to be indeterminate (`Mem.intByte = none`) in the
   c17-9 example below holds under PR 4 too, the related today memory
