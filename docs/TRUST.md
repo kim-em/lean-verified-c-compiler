@@ -210,7 +210,9 @@ follow-up issue). Both predate the specification library:
     layout (`layoutBranch`: a `jcc` or a `jmp` to a displacement, which
     the assembler relaxes, and a `jrcxz`, which has only a short form),
     an instruction at the 32-bit address size (`addr64`: the printer
-    writes an `addr32` prefix the encoder omits), a data word other than
+    writes an `addr32` prefix the encoder omits on some, and `as` uses
+    the `moffs32` form for an accumulator `mov` to an absolute address;
+    the emitter produces none), a data word other than
     a constant or `label + addend` of at least one byte (`wordOk`: the
     assembler may fold a difference of labels, or a word relative to its
     own address, before the link) and any other item refuse the object;
@@ -223,10 +225,16 @@ follow-up issue). Both predate the specification library:
   assembler turn each directive into bytes that decode to it, in that
   size, and give each symbol its table entry. The linked-image check
   checks the bytes on the links it covers, except the values of the
-  alignment padding in `.text`: it checks that the padding bytes are
-  there. The model leaves them undescribed (`Link.blank` holds no
-  instruction), so a run of the model that reaches padding is stuck and
-  the theorems say nothing about what the padding holds. Of the symbol table it checks
+  alignment padding and zero fill (`.zero`) in `.text`: it checks that
+  those bytes are there. The model leaves them undescribed
+  (`Link.blank` holds no instruction), so a run of the model that
+  reaches them is stuck and the theorems say nothing about what they
+  hold. That GNU `as` accepts the program is not in the statements
+  either (for example a `call` to `label + k` whose resolved 32-bit
+  displacement overflows passes the asm library's checker): a program
+  it refuses makes the driver fail with no object, which the totality
+  statement, about the compiler's object and not the driver's, does
+  not see. Of the symbol table it checks
   only the entries of the winning global and weak definitions
   (`LinkCheck.symErrorsWith`) and, in the driver, the section anchors.
   A local object's or function's size or type is not checked. Symbol

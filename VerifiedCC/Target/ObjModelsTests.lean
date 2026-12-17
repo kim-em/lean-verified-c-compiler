@@ -197,4 +197,41 @@ theorem noCommon_rejected :
     ¬ Object.Models { asmA with symbols := [symF "buf" .local .object (some (.common 8 8))] } [objA] [] :=
   fun h => by have := h.noCommon _ (List.mem_singleton_self _); simp [symF, Symbol.isCommon] at this
 
+
+/-! ## Sections are matched by position -/
+
+def secB : Section X86Asm.x86_64 :=
+  { name := .rodata, items := [.kraken (.label "r"), .kraken (.byteArray ⟨#[2]⟩)] }
+
+def objB : ObjSection :=
+  { kind := .rodata, start := "r", dirs := [⟨.label "r", 0⟩, ⟨.byteArray ⟨#[2]⟩, 1⟩], align := 1 }
+
+def asmAB : VerifiedAsm.Program X86Asm.x86_64 :=
+  { sections := [secA, secB],
+    symbols := [symF "s" .local .notype (some (.atLabel (.bytes 0))),
+      symF "r" .local .notype (some (.atLabel (.bytes 0)))] }
+
+/-- Two sections in the program's order model it. -/
+theorem two_sections_model : Object.Models asmAB [objA, objB] [] where
+  length := rfl
+  names := by decide
+  secs := by
+    intro p hp
+    simp only [asmAB, List.zip_cons_cons, List.zip_nil_right, List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl
+    · exact ⟨rfl, rfl, rfl, rfl⟩
+    · exact ⟨rfl, rfl, rfl, rfl⟩
+  syms := by simp
+  defNames := by simp
+  globals := by simp [asmAB, symF]
+  noCommon := by simp [asmAB, symF, Symbol.isCommon]
+  anchors := by simp [asmAB, symF, objA, objB]
+
+/-- The same sections in the other order do not: a model section is the
+program section of its index, not one of its kind elsewhere. -/
+theorem swapped_sections_rejected : ¬ Object.Models asmAB [objB, objA] [] :=
+  fun h => by
+    have := (h.secs (objB, secA) (by simp [asmAB])).kind
+    simp [secA, objB, secKind?] at this
+
 end VerifiedCC.Target.ObjModelsTests

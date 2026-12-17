@@ -69,9 +69,12 @@ def layoutBranch : _root_.Instr → Bool
   | .regular _ _ (.jcc ..) _ | .regular _ _ (.jmp (.rel _) _) _ | .regular _ _ (.jrcxz _) _ => true
   | _ => false
 
-/-- An instruction at the 64-bit address size. At the 32-bit one the
-printer writes an `addr32` prefix that the asm library's encoder omits
-(`X86Asm.Elf.encodeAs`), so the sizes would differ; the model refuses it. -/
+/-- An instruction at the 64-bit address size. The model refuses every
+instruction at the 32-bit one, more than it must: for some the printer
+writes an `addr32` prefix the asm library's encoder omits
+(`X86Asm.Elf.encodeAs`), and `as` writes a `mov` between the accumulator
+and an absolute address in the `moffs32` form
+(`X86Asm.Elf.asLengthDiffers`); the emitter produces none of them. -/
 def addr64 : _root_.Instr → Bool
   | .regular aw .. | .avx aw .. => aw == .W64
 
