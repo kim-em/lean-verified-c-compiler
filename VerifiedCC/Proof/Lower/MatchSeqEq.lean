@@ -199,8 +199,8 @@ theorem MRAt.seqEq {fl : Bool} : ∀ {e e' n code r n'}, MRAt X G ρ m fl e n co
   | _, _, _, _, _, _, .callVal hc ha ho h₄ h₅ h₆, hs => by
     obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_opCons hs
     exact .callVal (MCalleeAt.seqEq hc h₁) (MArgsAt.seqEq ha h₂) (orSrc_seqEqL ho h₂) h₄ h₅ h₆
-  | _, _, _, _, _, _, .fltConv hk h ht hb hst, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .fltConv hk (MRAt.seqEq h h₁) ht hb hst
+  | _, _, _, _, _, _, .fltConv hk h ht hb hst hv, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .fltConv hk (MRAt.seqEq h h₁) ht hb hst hv
   | _, _, _, _, _, _, .fneg h hk, hs => by
     obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .fneg (MRAt.seqEq h h₁) hk
   | _, _, _, _, _, _, .farith ha hb h2 hk ho, hs => by

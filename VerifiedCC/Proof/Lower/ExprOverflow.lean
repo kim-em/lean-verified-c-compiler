@@ -174,7 +174,7 @@ theorem ovf_tail {nm : String} {fe : Bool} {o : OverflowOp} {args : Array Ast.Ex
           by_cases hnc : C.NoConflict [f₁, f₂, f₃]
           · have := hot.le
             have : 0 < ovfLen o := by unfold ovfLen; omega
-            refine Adv.of_cum (CUm.red (.overflow hk hvol hacc' hnc (hcr.store_iff.2 hst)) ⟨?_, ?_⟩)
+            refine AdvAt.of_cum (CUm.red (.overflow hk hvol hacc' hnc (hcr.store_iff.2 hst)) ⟨?_, ?_⟩)
               (rb_temp (by omega)) (by omega)
             · show some (ρ ⟨.int .b8 false, ⟨n₀ + es.length - 1⟩⟩) = _
               rw [hl, show n₀ + ovfLen o - 1 = n₀ + (Overflow.rkOff o + 3) by unfold ovfLen; omega, h10]

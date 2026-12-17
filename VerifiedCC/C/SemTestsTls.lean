@@ -841,6 +841,7 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     | enumFlt => cases h
     | litStoreUB => cases h
     | litStoreBFUB => cases h
+    | sqrtOperand => cases h
     | placed _ hin hno =>
       cases h <;> simp [RedInSlice, RExpr.done] at hin
       exact hno ⟨_, _, .addrOf⟩

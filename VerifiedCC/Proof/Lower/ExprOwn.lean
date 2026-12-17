@@ -23,26 +23,31 @@ section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
 variable (X L a G ρ m) in
-/-- **The steps of a head's first own statement `s`**. -/
-def HeadOK (k : C.RExpr) (n : Nat) (s : St) (rest : List St) (r : Option AExpr) (n' : Nat) : Prop :=
-  (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → Adv X L a G ρ' k m m' n (flatS s' ++ rest) r n') ∧
+/-- **The steps of a head's first own statement `s`**; with `floats`
+(`fl`), against `MRAt` at the flag (`AdvAt`). -/
+def HeadOKAt (fl : Bool) (k : C.RExpr) (n : Nat) (s : St) (rest : List St) (r : Option AExpr) (n' : Nat) : Prop :=
+  (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → AdvAt X L a G fl ρ' k m m' n (flatS s' ++ rest) r n') ∧
     (CodeStuck G ρ m s → Wrongs L a k m)
 
+variable (X L a G ρ m) in
+/-- `HeadOKAt` without `floats`. -/
+abbrev HeadOK := HeadOKAt L a X G ρ m false
+
 /-- A catch-up to a value of the result is an advance with no code left. -/
-theorem Adv.of_cum {ρ' : Cfg.Temps} {k : C.RExpr} {m' : C.Mem} {n n' : Nat} {r : Option AExpr}
-    (h : CUm L a G ρ' k m m' r) (hr : RB n' r) (hn : n ≤ n') : Adv X L a G ρ' k m m' n [] r n' := by
+theorem AdvAt.of_cum {fl : Bool} {ρ' : Cfg.Temps} {k : C.RExpr} {m' : C.Mem} {n n' : Nat} {r : Option AExpr}
+    (h : CUm L a G ρ' k m m' r) (hr : RB n' r) (hn : n ≤ n') : AdvAt X L a G fl ρ' k m m' n [] r n' := by
   rcases h with ⟨v, fp, hs, hv⟩ | hw
   · exact .inr ⟨_, hs, .val hv hr hn⟩
   · exact .inl hw
 
 /-- A head whose own code is one instruction other than a call. -/
-theorem HeadOK.instr {k : C.RExpr} {n n' : Nat} {i : Instr} {r : Option AExpr} (hc : Cfg.isCall i = false)
+theorem HeadOKAt.instr {fl : Bool} {k : C.RExpr} {n n' : Nat} {i : Instr} {r : Option AExpr} (hc : Cfg.isCall i = false)
     (hs : ∀ ρ' m', InstrStep G ρ i m ρ' m' → CUm L a G ρ' k m m' r) (hr : RB n' r) (hn : n ≤ n')
     (hw : (¬ ∃ ρ' m', InstrStep G ρ i m ρ' m') → Wrongs L a k m) :
-    HeadOK L a X G ρ m k n (.instr i) [] r n' := by
+    HeadOKAt L a X G ρ m fl k n (.instr i) [] r n' := by
   refine ⟨fun ρ' m' s' h => ?_, fun h => hw h.2⟩
   cases h with
-  | instr h => simpa [flatS] using Adv.of_cum (hs _ _ h) hr hn
+  | instr h => simpa [flatS] using AdvAt.of_cum (fl := fl) (hs _ _ h) hr hn
 
 theorem nis_of_gr {nd ty ks} (hg : GR L a (.op nd ty ks)) (hnc : ∀ f args fty, nd ≠ .call f args fty)
     (htr : ∀ nm fe, nd ≠ .builtin .trap ⟨[]⟩ nm fe) : C.NodeInSlice L.target nd ty :=
@@ -69,7 +74,7 @@ theorem tr_node {Y : Typed.Ctx} {nd ty ks} (h : TR Y (.op nd ty ks))
 
 theorem head_valSet {v fp n t x n'} {e : Expr t} (he : e.eval G ρ = some v) (hty : TyOK t v) (hx : n ≤ x)
     (hx' : x < n') : HeadOK L a X G ρ m (.val v fp) n (.instr (.set (⟨x⟩ : Temp t) e)) [] (some ⟨t, .temp ⟨x⟩⟩) n' :=
-  HeadOK.instr rfl (fun ρ' m' h => by
+  HeadOKAt.instr rfl (fun ρ' m' h => by
       cases h with
       | set he' => rw [he] at he'; cases he'; exact .inl ⟨v, fp, RStar.toB .refl, valR_set hty⟩)
     (rb_temp hx') (by omega) fun h => (h ⟨_, _, .set he⟩).elim
@@ -86,7 +91,7 @@ theorem head_unary (hP : StepParts) {op ak e ty k n w s v n₁} (hg : GR L a (.o
       [] (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MRAt.bounds h
-  exact HeadOK.instr rfl (fun ρ' m' hi => by
+  exact HeadOKAt.instr rfl (fun ρ' m' hi => by
       have h2 := step_unary (e := e) (ty := ty) hk hcu (hb.2.2 _ rfl) hi; rw [h2.1]; exact h2.2)
     (rb_temp (by omega)) (by omega) (hP.unaryStuck (nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)) hk hcu)
 
@@ -97,7 +102,7 @@ theorem head_builtin {b e ty k n w s v n₁ r nm fe} (hg : GR L a (.op (.builtin
       (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hcu := MRAt.catchUp (m := m) hA h rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hbd := MRAt.bounds h
-  exact HeadOK.instr rfl (fun ρ' m' hi => by
+  exact HeadOKAt.instr rfl (fun ρ' m' hi => by
       have h2 := step_builtin (e := e) (ty := ty) (nm := nm) (fe := fe) hb hcu (hbd.2.2 _ rfl) hi; rw [h2.1]; exact h2.2)
     (rb_temp (by omega)) (by omega) (stuck_builtin hb hcu)
 
@@ -110,7 +115,7 @@ theorem head_arith {fe : Bool} {op ak x y ty ka kb n va n₁ vb n₂ r} (hg : GR
   have hcb := MRAt.catchUp (m := m) hA hb rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have ba := MRAt.bounds ha; have bb := MRAt.bounds hb
   have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
-  exact HeadOK.instr rfl (fun ρ' m' hi => by
+  exact HeadOKAt.instr rfl (fun ρ' m' hi => by
       obtain ⟨rfl, h'⟩ := step_arith hn hk har hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi; exact CUm.of_cu h')
     (rb_temp (by omega)) (by omega) (step_arith_stuck hn hk har hca hcb)
 
@@ -135,7 +140,7 @@ theorem head_convInt {cf fe : Bool} {ck e ty k n w s v n₁ w' s'} (hT : X.T = L
     rcases hck with rfl | rfl | rfl | rfl | rfl <;>
     · simp only [Typed.node', Typed.intConv, Bool.and_eq_true, Bool.not_eq_true'] at hty
       exact intTy_ty hty.1.2
-  exact HeadOK.instr rfl (fun ρ' m' hi => by
+  exact HeadOKAt.instr rfl (fun ρ' m' hi => by
       obtain ⟨rfl, h'⟩ := step_convInt hT.symm hck hn he hk₂ hs hnb hcu (hb.2.2 _ rfl) hi; exact CUm.of_cu h')
     (rb_temp (by omega)) (by omega) (step_convInt_stuck hck hn he hk₂ hcu)
 
@@ -151,7 +156,7 @@ theorem head_ptrToInt {cf fe : Bool} {e ty k n p n₁ w s} (hT : X.T = L.target)
   rw [hk₂, hT] at hs
   have hnb : k₂ ≠ .bool := by
     have := tr_node ht (fun _ _ => rfl) (fun _ _ => rfl); simp [Typed.node', Typed.intConv] at this
-  exact HeadOK.instr rfl (fun ρ' m' hi => step_ptrToInt hk₂ hs hnb hcu (hb.2.2 _ rfl) hi)
+  exact HeadOKAt.instr rfl (fun ρ' m' hi => step_ptrToInt hk₂ hs hnb hcu (hb.2.2 _ rfl) hi)
     (rb_temp (by omega)) (by omega) (step_ptrToInt_stuck hn hk₂ hs hnb hcu)
 
 theorem head_ptrDiff {x y sz ty ka kb n pa n₁ pb n₂} (hT : X.T = L.target)
@@ -166,7 +171,7 @@ theorem head_ptrDiff {x y sz ty ka kb n pa n₁ pb n₂} (hT : X.T = L.target)
   have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
   obtain ⟨k₂, hk₂⟩ := styOf_int_inv hs
   rw [hk₂, hT] at hs
-  exact HeadOK.instr rfl (fun ρ' m' hi =>
+  exact HeadOKAt.instr rfl (fun ρ' m' hi =>
       step_ptrDiff hn hk₂ hs hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi)
     (rb_temp (by omega)) (by omega) (step_ptrDiff_stuck hn hk₂ hs hca hcb)
 
@@ -180,7 +185,7 @@ theorem head_cmpPtr {fe : Bool} (hP : StepParts) {op x y ty ka kb n pa n₁ pb n
   have ba := MRAt.bounds ha; have bb := MRAt.bounds hb
   have hn := nis_of_gr hg (fun _ _ _ h => by cases h) (fun _ _ h => by cases h)
   have hra := (ba.2.2 _ rfl).mono bb.1; have hrb := bb.2.2 _ rfl
-  refine HeadOK.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (hP.cmpPtrStuck hn hca hcb)
+  refine HeadOKAt.instr rfl (fun ρ' m' hi => ?_) (rb_temp (by omega)) (by omega) (hP.cmpPtrStuck hn hca hcb)
   cases op with
   | eq => exact step_ptrEq (.inl rfl) hn hca hcb hra hrb hi
   | ne => exact step_ptrEq (.inr rfl) hn hca hcb hra hrb hi
@@ -203,7 +208,7 @@ theorem head_cmpInt {fe : Bool} (hP : StepParts) {op ck x y ty ka kb n w s ea n�
     cases ck with
     | pointer => exact absurd rfl hck
     | _ => simp only [Typed.node', Bool.and_eq_true] at hty; exact cmpOk_int hty.1.1.1.1.1
-  exact HeadOK.instr rfl (fun ρ' m' hi => by
+  exact HeadOKAt.instr rfl (fun ρ' m' hi => by
       obtain ⟨rfl, h'⟩ := step_cmpInt hci hn hca hcb ((ba.2.2 _ rfl).mono bb.1) (bb.2.2 _ rfl) hi; exact h')
     (rb_temp (by omega)) (by omega) (hP.cmpIntStuck hci hn hca hcb)
 
@@ -318,9 +323,9 @@ theorem head_load {cf fe : Bool} (hP : StepParts) {e ty k n p n₁ t al} (hT : X
     rw [hT'] at hs ⊢; rw [styOf?_slice hτ]; rw [styOf?_slice (heq.trans hτ)] at hs; exact hs
   obtain ⟨c, hacc', hcr⟩ := slice_access hT' hτ hs' hal hacc
   rcases hcr with rfl | ⟨rfl, rfl⟩
-  · exact HeadOK.instr rfl (fun ρ' m' hi => step_load hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
+  · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_load hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
       (hP.loadStuck hv hacc' (.refl _) hcu)
-  · exact HeadOK.instr rfl (fun ρ' m' hi => step_loadBool hw hpos hv hacc' hcu hb.2.2 hi) (rb_temp (by omega))
+  · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_loadBool hw hpos hv hacc' hcu hb.2.2 hi) (rb_temp (by omega))
       (by omega) (hP.loadStuck hv hacc' (.inr ⟨rfl, rfl⟩) hcu)
 
 theorem head_assign (hP : StepParts) {lv rv ty kl kr n p n₁ t v n₂ al} (hT : X.T = L.target)
@@ -338,7 +343,7 @@ theorem head_assign (hP : StepParts) {lv rv ty kl kr n p n₁ t v n₂ al} (hT :
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hty.1.1.1.2
   rw [hT] at hs hal
   obtain ⟨c, hacc', hch⟩ := slice_access hT' hτ hs hal hacc
-  exact HeadOK.instr rfl (fun ρ' m' hi => by
+  exact HeadOKAt.instr rfl (fun ρ' m' hi => by
       have h2 := step_assign (rv := rv) (ty := ty) hv hacc' hch hcl hcr hi; rw [h2.1]; exact h2.2) br.2.2 (by omega)
     (hP.assignStuck hv hacc' hch hcl hcr)
 

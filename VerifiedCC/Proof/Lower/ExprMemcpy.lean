@@ -43,7 +43,7 @@ theorem copy_vals {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty : QualType} {
     ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl | rfl <;> rfl,
       trivial⟩
   have hvr : ValR G ρ (.ptr qd) (some ⟨.ptr, pd⟩) := valR_ptr hd
-  refine HeadOK.instr rfl (fun ρ' m' h => ?_) (fun _ hp => by cases hp; exact hrd) hn fun h => ?_
+  refine HeadOKAt.instr rfl (fun ρ' m' h => ?_) (fun _ hp => by cases hp; exact hrd) hn fun h => ?_
   · cases h with
     | copy hpos hd' hs' hRd hRs hbd hwr hbs hdisj =>
       subst hN

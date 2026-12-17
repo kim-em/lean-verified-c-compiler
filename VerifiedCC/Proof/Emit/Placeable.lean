@@ -58,18 +58,22 @@ def posB : Except EncodeError Encoding → Bool
 
 /-- An instruction whose normal form encodes with an opcode has a positive size. -/
 theorem size_pos {i : _root_.Instr} (n : NormInstr Value) (hl : lower i = .ok n)
-    (h : posB (encodeNorm .near n) = true) : 0 < instrSize i := by
-  unfold instrSize encode
+    (h : posB (encodeNorm .near n) = true) (hr : layoutBranch i = false)
+    (haw : addr64 i = true) : 0 < instrSize i := by
   cases he : encodeNorm .near n false with
   | error e => rw [he] at h; simp at h
   | ok e =>
     rw [he] at h
-    rw [hl]; simp only [bind_ok', he]
     simp only [posB_ok, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
-    show 0 < (Encoding.serialize e).size
-    simp only [Encoding.serialize, Fragment.size, Encoding.head, List.length_append]
-    have := List.length_pos_iff.2 h
-    omega
+    have hpos : 0 < (Encoding.serialize e).size := by
+      simp only [Encoding.serialize, Fragment.size, Encoding.head, List.length_append]
+      have := List.length_pos_iff.2 h
+      omega
+    have henc : encode i .near = .ok (Encoding.serialize e) := by
+      unfold encode; rw [hl]; simp only [bind_ok', he]; rfl
+    unfold instrSize
+    simp only [hr, haw, Bool.not_true, Bool.or_false, Bool.false_eq_true, ite_false, henc]
+    exact hpos
 
 /-- Evaluate the encoder of a normal form, symbolically. -/
 macro "enc_simp" : tactic => `(tactic| simp (config := {decide := true}) [encodeNorm, moffs?, gprOf, encodeRm,
@@ -153,6 +157,7 @@ theorem norm_call (l : Kraken.Label) :
 /-- A directive is placeable as code: an instruction encodes. -/
 def encB : Directive → Bool
   | .instr i => decide (0 < instrSize i)
+  | .word n e => wordOk n e
   | _ => true
 
 /-- Every instruction of `code` encodes. -/
@@ -178,7 +183,9 @@ theorem encB_instr {i : _root_.Instr} (h : 0 < instrSize i) : encB (.instr i) = 
 
 /-- An instruction whose normal form encodes is placeable. -/
 theorem encB_of (i : _root_.Instr) (n : NormInstr Value) (hl : lower i = .ok n)
-    (h : posB (encodeNorm .near n) = true) : encB (.instr i) = true := encB_instr (size_pos n hl h)
+    (h : posB (encodeNorm .near n) = true) (hr : layoutBranch i = false := by rfl)
+    (haw : addr64 i = true := by rfl) : encB (.instr i) = true :=
+  encB_instr (size_pos n hl h hr haw)
 
 theorem fits32_iff {d : Int} (h : fits32 d = true) : -2 ^ 31 ≤ d ∧ d < 2 ^ 31 := by
   unfold fits32 at h; simpa using h
@@ -530,7 +537,12 @@ theorem dirPlaceable_dir {d : Directive} (h : encB d = true) : dirPlaceable ⟨d
     by_cases hb : b.size = 0
     · right; simp [ByteArray.isEmpty, hb]
     · left; exact hb
-  | word n e => simp only [dirPlaceable, dirSize]; cases n <;> rfl
+  | word n e =>
+    simp only [encB] at h
+    simp only [dirPlaceable, dirSize, h, ite_true]
+    cases n with
+    | zero => simp [wordOk, X86Asm.X86.wordShape, VerifiedAsm.validWidth] at h
+    | succ => rfl
 
 theorem dirPlaceable_blank (n : Nat) : dirPlaceable (Link.blank n) = true := by
   simp only [dirPlaceable, Link.blank]; cases n <;> rfl
@@ -573,7 +585,9 @@ theorem emitGlobal_ok (o : Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array CF
   · split at he
     · simp only [List.mem_singleton] at he; subst he; trivial
     · obtain ⟨x, -, rfl⟩ := List.mem_map.1 he
-      cases x <;> first | trivial | rfl
+      cases x with
+      | addr s off => by_cases h : off < 0 <;> simp [EOk, dataItem, encB, h]
+      | _ => first | trivial | rfl
   · split at he
     · simp only [List.mem_singleton] at he; subst he; trivial
     · nomatch he
