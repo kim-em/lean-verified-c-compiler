@@ -2085,8 +2085,10 @@ undefined cases above) is undefined.
 
 `float` and `double` are IEEE 754 binary32 and binary64 (C17 6.2.5p10,
 F.2; docs/PROFILE.md, *Floating point*), of 4 and 8 bytes, aligned to
-their size; `long double` has no values here (no size or chunk: the
-frontend refuses it as a value). The operations are those of
+their size; `long double` has no values on the default target (no
+chunk: the frontend refuses it as a value there); on
+`x86_64_linux_ldbl64` it is binary64 (`fltFmt`), and the ABI excludes it
+on every target (`abiFmt`). The operations are those of
 `lean-hardware-float`'s C view (`X86Float.C`, `IEEEFloat.C`), which
 models the profile's dialect: `FLT_EVAL_METHOD == 0`, round to nearest,
 ties to even, no `FENV_ACCESS`. The control modes are fixed: they are
@@ -2235,26 +2237,25 @@ outside the dialect (C17 7.6.1p2); reading the rounding mode
 (`fegetround`) and writing flags are not (docs/design/FLOATS.md,
 section 3). The intake does not refuse any of them yet: today `lean-cc`
 compiles a call of `fegetround` or `fesetround` as an ordinary call of
-an external function. A foreign function that changes a control mode
-and returns breaks the profile's premise on concrete executions
+an external function. A return or call from foreign code into compiled
+code with a control mode not at its default breaks the profile's premise on concrete executions
 (docs/PROFILE.md, *Floating point at external calls*), so such an
 execution is outside the theorems. Refusing the mode-setting and
-flag-testing functions in the intake is planned (the intake PR of this
-slice). Until then a call of `fetestexcept(FE_INVALID)` with
+flag-testing functions in the intake is proposed, not implemented
+(docs/design/FLOATS.md, section 3). Until then a call of `fetestexcept(FE_INVALID)` with
 `FENV_ACCESS` off, undefined under 7.6.1p2, is an ordinary external call
 that `CallStep.external` admits under `Contract.any`. <a id="c17-32"></a>*More defined than C17 (7.6.1p2): forbids* discarding a path because it tests status flags or sets control modes with `FENV_ACCESS` off (reading the rounding mode, `fegetround`, or clearing flags, `feclearexcept`, is not undefined on that ground), and treating as undefined a function of a unit whose `FENV_ACCESS` state is off, entered from a foreign caller under a non-default mode (`Step.callIn` does not check the mode, and `FltArith` evaluates in the default one; docs/PROFILE.md's concrete-execution premise keeps that callback out of the theorem, not out of the source relation).
-`__STDC_IEC_559__` is still defined on both preprocessing paths,
-although the profile claims no Annex F conformance (docs/PROFILE.md):
-the pinned frontend predefines it until its repin, and `lean-cc -E` and
-the dependency modes (`-M`...) run the host GCC, whose `stdc-predef.h`
-defines it from `__GCC_IEC_559`. The repin alone would leave the two
-paths on different `#ifdef` branches. So a separate change to the
-trusted driver, planned and not part of this one, is to pass
-`-U__GCC_IEC_559 -D__GCC_IEC_559=0 -U__GCC_IEC_559_COMPLEX
--D__GCC_IEC_559_COMPLEX=0` to the host preprocessor (each built-in
-undefined first, so that `-Werror` does not reject the redefinition),
-with a test that checks the two paths' macros together
-(docs/design/FLOATS.md, section 3).
+By default `__STDC_IEC_559__` is defined on neither preprocessing path,
+as the profile claims no Annex F conformance (docs/PROFILE.md): the driver
+selects the frontend's profile without Annex F
+(`Driver.Frontend.frontendProfile`), and passes `-U__GCC_IEC_559
+-D__GCC_IEC_559=0 -U__GCC_IEC_559_COMPLEX -D__GCC_IEC_559_COMPLEX=0` to
+the host preprocessor of `lean-cc -E` and the dependency modes
+(`Driver.Args.profileCppArgs`), so that its `stdc-predef.h` does not
+define it either (docs/design/FLOATS.md, section 3). A user's `-D` or
+`-U` of these macros is refused when compiling
+(`Driver.Frontend.profileMacroNames`), not by `lean-cc -E` or the
+dependency-only modes, where `-D__GCC_IEC_559=2` restores the macro.
 
 ## Complex types (`Complex.lean`, milestone 4)
 
@@ -2686,7 +2687,7 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   `sqrt(-0.0)` is `-0.0`, and `sqrt(+inf)` is `+inf` (F.10.4.5). A
   negative operand, including `-inf`, is an invalid operation. It gives a
   quiet NaN, and the C view permits any quiet NaN, of either sign and with
-  any payload, but such a call is refused (see below). A quiet NaN
+  any payload, but `__builtin_sqrt` on it is stuck (see below). A quiet NaN
   operand gives any quiet NaN. A signalling NaN operand may give
   anything, a non-NaN included (`sqrt_values`). As for the arithmetic, the choice is
   made at the operation, and the value is then data.
@@ -2695,7 +2696,7 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   for any use of an indeterminate value. The operand's accesses are
   settled when the builtin returns, as for the other builtins (C17
   6.5.2.2p10).
-- **Refused: a `sqrt` with a domain error** (`sqrtDomainError`: a
+- **Stuck: a `__builtin_sqrt` with a domain error** (`sqrtDomainError`: a
   negative operand other than `-0.0`, `-inf` included; C17 7.12.7.5p2).
   The profile has `math_errhandling & MATH_ERRNO`: `lean-cc` accepts
   `-fmath-errno`, GCC's default, and rejects `-fno-math-errno`. So such a
@@ -2706,16 +2707,18 @@ signed-zero rules are docs/PROFILE.md's (*NaN results*):
   outside the semantics, not undefined (`sqrt_step`). A NaN operand of
   either kind is no domain error and leaves `errno` alone; only a quiet
   one is sure to give a quiet NaN.
-  - **This is a known gap, not a property of C.** C17 defines such a
-    call: it returns an implementation-defined value, a NaN on this
-    profile, and sets `errno` to `EDOM` (7.12.1p2, 7.12.7.5p2). Being
+  - **This is a known gap, not a property of C.** C17 defines the
+    library function's call, and GCC's builtin means it: it returns an
+    implementation-defined value, a NaN on this profile, and with
+    `math_errhandling & MATH_ERRNO`, as on this profile, sets `errno` to
+    `EDOM` (7.12.1p2, 7.12.7.5p2). Being
     stuck makes a defined program fall outside the semantics. No program
     of the theorems' domain reaches it, because the intake refuses
     `__builtin_sqrt` (`slice.expr`). It stays stuck until `errno` is
     modelled, which belongs with the contracts of the C library's
     functions (math domain errors set `errno`), and gets a step then.
-- A `sqrt` on an indeterminate operand (`.undef`, `.mixed`) is undefined,
-  as for `fabs` and any use of an indeterminate value. As `sqrt` is not in
+- A `__builtin_sqrt` on an indeterminate operand (`.undef`, `.mixed`) is
+  undefined, as for `fabs` and any use of an indeterminate value. As it is not in
   `NodeInSlice`, this is a rule of its own, `RedUB.sqrtOperand`, for an
   operand that is not a `double` value (`sqrt_indet_ub`).
 - `__builtin_inf()`, `__builtin_huge_val()` and their `f` forms, and
@@ -2746,8 +2749,8 @@ result back to `l`'s type. For the operators with a floating form
 usual arithmetic conversions of `l`'s type and `r`'s (6.3.1.8p1), a
 floating type, and `r` is already converted to it
 (`SemTestsFltCompoundFrontend`); the shifts promote their operands
-separately (6.5.7p3), but have no floating form. When `ct` is `float` or `double`,
-the node has the floating rules, separate from the integer ones
+separately (6.5.7p3), but have no floating form. When `ct` is a floating
+type with a modelled target format (`fltFmt`), the node has the floating rules, separate from the integer ones
 (`Red.compound`, `Red.incDec`) but with the same accesses:
 
 * **Compound assignment** (`Red.fcompound`): `l` is read once
@@ -2830,10 +2833,9 @@ The rules are relations, through `FltArith` and `FltConv`: where the
 C view permits several results (a NaN of either sign, anything for a
 signalling-NaN operand), the step may take any of them (*Floating
 point*). The choice is the implementation's, not the program's, so it
-is not angelic: if some permitted result of the operation has no
-conversion back, the compound assignment is undefined, even though a
-step takes another result (`RedUB.fcompoundBack`, used through
-`Step.exprUBSome`; docs/design/FLOATS.md, *The compound step's undefined
+is not angelic: `Step.exprUBSome` can add an undefined branch when some
+permitted result has no conversion back (under `RedUB.fcompoundBack`'s
+premises; docs/design/FLOATS.md, *The compound step's undefined
 branches*). `int i = 0; i += x;` with `x` a signalling NaN may compute
 `0.0`, which converts back, or a NaN, which does not: undefined
 (`fcompound_snan_ub`). `RedUB.fcompoundBack` applies only to a node of
@@ -2849,12 +2851,12 @@ to an integer type other than `_Bool`.
 
 `NodeInSlice` covers a floating compound assignment when, besides the
 non-volatile lvalue with an access, `op` has a floating form, `ct` is
-`float` or `double` in the kind's format, and both conversions are
+a floating type whose modelled target format (`fltFmt`) is the kind's, and both conversions are
 conversions of the slice (`FltCompoundInSlice`, `ConvInSlice`, the
 conversion back taken as `fltBack`; `fcompound_back_out`,
 `fcompound_tc_out`); and a
-floating `++`/`--` when `l`'s type is `float` or `double`, `ct` is that
-type and the kind is its format (`FltIncDecInSlice`). So such a node
+floating `++`/`--` when `l`'s type is a floating type with a modelled
+target format (`fltFmt`), `ct` is that type and the kind is its format (`FltIncDecInSlice`). So such a node
 with no step is undefined (`fcompound_inSlice`, `fincDec_inSlice`; an
 `__int128` left operand too, whose floating conversions are in *Small
 constructs*, `fcompound_int128_inSlice`).
@@ -2864,7 +2866,8 @@ refusal, not a claim about C):
 * a volatile left operand (`fcompound_volatile_out`), as for integers
   (*Volatile accesses*): the rules ask a non-volatile lvalue, so such a
   node has no step (`fcompound_volatile_stuck`);
-* `long double`, which has no values here.
+* a floating type with no modelled format (`fltFmt` is `none`: `long
+  double` on the default target, x87 extended).
 
 The `fenvAccess` flag of the nodes is ignored, as for `arith`: a
 floating operation in the scope of `#pragma STDC FENV_ACCESS ON` is
@@ -2910,8 +2913,9 @@ frontend records it as `EnumInfo.compatible`, and
   `negPoint9_to_enum`, `double_to_senum`, `double_to_penum`,
   `double_to_wenum`), as GCC gives. Otherwise the integral part cannot
   be represented by the type, which is undefined (6.3.1.4p1): `(enum
-  U)-1.0`, `enum U e = 0x1p32;`, `256.0` to the packed enumeration, a
-  NaN, an infinity, and an indeterminate value (`negOne_to_enum_ub`,
+  U)-1.0`, `enum U e = 0x1p32;`, `256.0` to the packed enumeration; so
+  are a NaN and an infinity (4p2) and, by the model's rule for
+  indeterminate values, an indeterminate value (`negOne_to_enum_ub`,
   `two32_to_enum_ub`, `two56_to_penum_ub`, `nan_to_enum_ub`,
   `undef_to_enum_ub`). The range is the compatible type's, not the
   constants': a value that no constant names is a value of the type
@@ -2949,7 +2953,7 @@ imaginary part `+0` to the complex type and discarded from it (6.3.1.7):
 `(enum U)(2.9 + 1i)` is `2` (`enum_to_cplx`, `senum_to_cplx`,
 `cplx_to_enum`, `frontend_enum_cplx_conv`). The real part is truncated
 toward zero first and only the integral part is checked (6.3.1.7p2,
-6.3.1.4p1; `fltToInt`): it is undefined when that integral part is out
+6.3.1.4p1, and 4p2 for an infinity or a NaN; `fltToInt`): it is undefined when that integral part is out
 of the compatible type's range, or the real part is an infinity or a NaN,
 as from a real floating type (`cplx_to_enum_ub`), so for an enum
 compatible with `unsigned int` a real part `-0.5` converts to `0`. From a complex type to a C23 `enum
@@ -3585,8 +3589,10 @@ object.
   indeterminate value or a dead pointer is undefined (`Step.condUB`). An
   omitted `for` condition is true (6.8.5.3p2). An iteration statement
   that does not terminate diverges, also one 6.8.5p6 lets an
-  implementation assume terminates. <a id="c17-40"></a>*More defined than C17 (6.8.5p6): forbids* deleting such a loop, or hoisting code past it on the assumption that it terminates (the profile's `loops`, *The profile and its costs*). `break` and `continue`
-  leave the innermost loop (6.8.6.2, 6.8.6.3).
+  implementation assume terminates. <a id="c17-40"></a>*More defined than C17 (6.8.5p6): forbids* deleting such a loop, or hoisting code past it on the assumption that it terminates (the profile's `loops`, *The profile and its costs*). `break` leaves
+  the innermost loop or `switch`, and `continue` goes to the innermost
+  loop's continuation (a `for`'s step, if present, first, 6.8.5.3p1;
+  6.8.6.2, 6.8.6.3; below).
 * **`return`** (6.8.6.4): the value (already converted by the frontend)
   is returned after the activation's objects are freed. Reaching the `}`
   of a function returns no value (`.void`, `Step.nullStop`), also from a
@@ -6162,11 +6168,13 @@ where C17 7.17.7.5p3 with 6.5.6 has the element size,
 address is exposed, and the result designates an object only as an
 integer-to-pointer conversion of it does (TS 6010; `rmw_ptr_address`).
 An indeterminate old value has no conversion, so no step (`rmw_indet_ub`).
-A floating operation may permit several results (`FltArith`: a NaN
-operand, F.3), and some of them may have no conversion back to an
-integer object (a NaN, an infinity, an out-of-range value, 6.3.1.4p1):
-then the operation is undefined although other results have a step
-(`AtomicUBSome.farithBack`, `Step.atomicUBSome`; `rmw_snan_ub`), as
+A floating read-modify-write of the slice through a nonvolatile lvalue
+(a volatile-qualified one is stuck, *Volatile*) has an undefined branch, beside any
+normal step, if a result the floating operation permits for the loaded
+value (`FltArith`; several for a NaN operand, F.3) has no conversion
+back to an integer object other than a `_Bool` (a truncated value out of
+range, 6.3.1.4p1; a NaN or an infinity, 4p2); the premises are
+`AtomicUBSome.farithBack`'s and `Step.atomicUBSome`'s (`rmw_snan_ub`), as
 `RedUB.fcompoundBack` has it for the non-atomic operator; the result of
 the operation is not angelic.
 The value is the old value for the fetch-then-operate forms and postfix
