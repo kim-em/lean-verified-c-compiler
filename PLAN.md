@@ -35,7 +35,7 @@ target semantics and the proofs.
 | Library | Provides | Status in the proof |
 |---|---|---|
 | `github.com/kim-em/lean-c-frontend` | preprocessing, parsing and elaboration into a typed AST with every conversion and every sequencing constraint explicit; a checked `WellTyped` judgement; an executable reference interpreter | trusted for elaboration; `WellTyped` is a premise |
-| `github.com/kim-em/lean-x86-float` | bit-exact binary32/64 arithmetic, its C (Annex F) view, and its theory | shared by both semantics |
+| `github.com/kim-em/lean-hardware-float` | bit-exact binary32/64 arithmetic, its C (Annex F) view, and its theory | shared by both semantics |
 | `github.com/kim-em/lean-verified-asm` | verified building blocks (frames, calls, varargs, block operations, jump tables, builtins, atomics, TLS), the link model, an encoder proved against a decoder, a verified peephole pass, and printing and object output | proved, except printing and ELF loading |
 | `github.com/AeneasVerif/kraken` | x86-64 instruction semantics | trusted, and differentially fuzzed against Intel SDE |
 
@@ -58,6 +58,15 @@ layouts and static data. The asm library's *Integration with the compiler
 core* section adds that the core and the asm library share one argument
 classifier and one frame-layout contract. The adapters from the
 companions' public types live in this repository, and are proved.
+
+**Downstream consumers.** Two repositories build on this one and on
+`lean-c-frontend`, for C bound to Lean declarations by `@[extern]`:
+`lean-ffi-proofs` (Lean's object model and runtime contracts) and
+`verified_extern` (the attribute and its Lake facet). Nothing in this
+repository knows about Lean's object model or `lean.h`. What they consume
+is generic: memory-aware contracts, contract libraries, C function
+specifications with their image-level corollary, a compile-a-frozen-AST
+API and Lean-toolchain compatibility (milestone 14).
 
 **Shared decisions.** `docs/PROFILE.md` records one versioned target
 profile, agreed with the companions. Each decision has a single owning
@@ -130,8 +139,8 @@ repository:
   from one, and agent context from other projects are never inputs.
 - **Language and dependencies:** Lean 4 and Lake, with Lean core, `Std`
   and the four libraries above. No Mathlib.
-  - **Toolchain: `leanprover/lean4:v4.37.0-rc2`.** All four repositories
-    (`lean-c-frontend`, `lean-verified-asm`, `lean-x86-float`,
+  - **Toolchain: `leanprover/lean4:v4.37.0`.** All four repositories
+    (`lean-c-frontend`, `lean-verified-asm`, `lean-hardware-float`,
     `lean-verified-c-compiler`) and Kraken use this same toolchain, so
     everything builds in one process.
     - Upstream Kraken `main` is on an older nightly. Until it moves, take
@@ -348,7 +357,7 @@ Requirements:
     accesses within a single volatile read-modify-write (`v += w`, `v++`,
     `v--`) is fixed to GCC's, recorded in `docs/C-SEMANTICS.md`.
   - NaN payloads are chosen at the producing operation, as
-    `lean-x86-float`'s C view allows. They are then preserved exactly.
+    `lean-hardware-float`'s C view allows. They are then preserved exactly.
   - Payload freedom justifies reordering the operands of commutative
     floating-point operations. It does not justify reordering side effects
     or ignoring exceptions.
@@ -371,7 +380,7 @@ Requirements:
   - **Effective types.** Decide, and document, whether the semantics
     enforces the effective-type rules. If it doesn't, the compiler must
     not exploit type-based aliasing.
-- **Floats:** every `float`/`double` operation is `lean-x86-float`'s C view
+- **Floats:** every `float`/`double` operation is `lean-hardware-float`'s C view
   of it.
 - **External functions.** Each external function is specified by a
   contract relating it to a source-level specification. A contract can
@@ -382,8 +391,16 @@ Requirements:
   - allocation and deallocation;
   - observable I/O;
   - non-return (`exit`, `abort`, `longjmp`-free divergence).
+
+  The environment's permitted responses, during a call and at the top
+  level, may depend on the bytes of shared memory when control passes to
+  it, not only on the trace: `strlen`'s result, or a reference-count
+  decrement that frees at zero. Unshared memory stays invisible to
+  contracts, so the compiler keeps its freedom over it.
   The contract format is shared with the frontend interpreter's libc
-  model.
+  model. Contracts come in **contract libraries**: the contracts of the
+  functions a header declares, each checked against that header's
+  declaration, combined into an environment with disjoint symbols.
 - **The reference interpreter is the frontend's.** The frontend provides
   `CFrontend.Interp`, which has bounded all-orders exploration and UB
   detection. Prove two results in this repository:
@@ -712,6 +729,11 @@ for this project, within these requirements:
     behaviour, which can occur only after a stack-overwriting UB prefix.
   - `-fstack-clash-protection`: the probes provably never skip the guard
     page the stack premise assumes.
+    - Temporary exception (decision 62, 2026-12-17): until milestone 11,
+      `lean-cc` accepts the flag, because `leanc` always passes it, and
+      emits no stack probes. A stack overflow is outside the theorem
+      anyway, so no guarantee is lost. `docs/TRUST.md` lists the
+      exception. It ends when milestone 11 emits the probes.
   - `-fcf-protection`: the CET targets and the ELF GNU property bits match
     the selected IBT or shadow-stack mode. A property note alone does not
     enforce CET.
@@ -745,6 +767,11 @@ Autoconf, CMake and Meson builds. It supports:
 - `-g`, and `-O0`/`-O`/`-O1`/`-O2`, where `-O0` means no optional
   optimisations;
 - `-std=` for the frontend's dialects, and `-w`;
+- the flags `leanc --print-cflags` and Lake pass (`-fPIC`,
+  `-fvisibility=hidden`, `-ffunction-sections`, `-fdata-sections`,
+  `-ffp-contract=off`, `-fstack-clash-protection`, `-O3`, `-DNDEBUG`), so
+  that `lean-cc` can be Lake's C compiler (milestone 14). `-O3` means
+  `-O2`;
 - the hardening options above;
 - `--version`, `-dumpversion`, `-dumpmachine`, `-print-file-name` and
   `-print-prog-name`, all answered honestly;
@@ -805,6 +832,9 @@ with checksums, and never commit it.
      Lean's test suite on it.
    - Lean's runtime and native components stay in the execution chain.
      The test is evidence of robustness, not a verified bootstrap.
+   - From milestone 14, the emitted C of a pinned Lean package is a
+     software-tracker target (`docs/TRACKER.md`), so what blocks it is
+     visible before this test can run.
 5. **Debugging.**
    - `gdb` `bt` and `backtrace()` through compiled frames, under `-g`.
    - Variable locations under optimisation: at identifiable observation
@@ -867,7 +897,7 @@ with checksums, and never commit it.
 
 This project is four repositories, each built by its own agent running
 `/goal PLAN.md`, all at the same time:
-- `kim-em/lean-x86-float`;
+- `kim-em/lean-hardware-float`;
 - `kim-em/lean-c-frontend`;
 - `kim-em/lean-verified-asm`;
 - `kim-em/lean-verified-c-compiler`.
@@ -952,26 +982,27 @@ requests.
 
 | Consumer milestone | Needs |
 |---|---|
-| `lean-x86-float`, all | nothing |
+| `lean-hardware-float`, all | nothing |
 | `lean-c-frontend` 1 | nothing |
-| `lean-c-frontend` 4 | nothing: a stand-in for `lean-x86-float` 6 and 7 (literals, C view) is used until they exist, and replaced when they land |
+| `lean-c-frontend` 4 | nothing: a stand-in for `lean-hardware-float` 6 and 7 (literals, C view) is used until they exist, and replaced when they land |
 | `lean-verified-asm` 1 | the Kraken branch |
 | `lean-verified-asm` 2 (integration gate) | `lean-verified-c-compiler` 1 |
-| `lean-verified-asm` 3 (SSE instructions) | `lean-x86-float` 3, and 7 for the C view |
+| `lean-verified-asm` 3 (SSE instructions) | `lean-hardware-float` 3, and 7 for the C view |
 | `lean-verified-c-compiler` 1 | nothing (it uses its allowed stand-ins) |
 | `lean-verified-c-compiler` 2 | the Kraken branch |
 | `lean-verified-c-compiler` 3 | `lean-c-frontend` 5 and 6, and `lean-verified-asm` 3–5 |
-| `lean-verified-c-compiler` floats slice | `lean-x86-float` 7 |
+| `lean-verified-c-compiler` floats slice | `lean-hardware-float` 7 |
 | `lean-verified-c-compiler` complex slice | the complex AST, layout and interpreter of `lean-c-frontend` 14, published on its `main`; the agreed complex entry in `docs/PROFILE.md`; the floats and varargs slices; `lean-verified-asm` 5 (the shared SysV classifier) and 8 (the proofs of its varargs prologue), unless the core proves those itself |
 | `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-verified-asm` 4 and 6 |
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
+| `lean-verified-c-compiler` 14 | `lean-c-frontend` 16 |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
 integration gate, so it goes first. End-to-end tests of
 `lean-c-frontend`'s features belong to `lean-verified-c-compiler`'s
 milestones: no
 `lean-c-frontend` milestone waits for another repository.
-`lean-x86-float` milestones 3, 6 and 7 unblock the most
+`lean-hardware-float` milestones 3, 6 and 7 unblock the most
 work in other repositories, so they take priority within its plan.
 
 ## Milestones
@@ -1093,6 +1124,99 @@ frontend, report it to `lean-c-frontend` as an issue.
     The intermediate languages stay target-neutral above instruction
     selection, with the target as an explicit parameter from milestone 3,
     so this milestone adds a back end, not a redesign.
+14. **C function specifications and Lean-toolchain interop.** Not ordered
+    after 13: its slices start as their prerequisites land. Everything here
+    is generic C; the downstream repositories (*Components*) supply what
+    is specific to Lean's runtime.
+    - **Memory-aware contracts.** `Contract.allowed` and
+      `EnvSpec.topLevel` also receive the memory when control passes to
+      the environment, restricted to the live shared blocks (as `pre`
+      receives `Mem.envView`). A `docs/C-SEMANTICS.md` change, re-proved
+      through every IR. Exit: contracts whose responses
+      read memory (`strlen`, a decrement that frees at zero) and a
+      top-level contract that requires a valid object behind an argument,
+      each tested in C, `Lc` and `Cfg`.
+    - **Contract libraries.** A contract library is a set of contracts
+      for the functions a header declares, each checked against the
+      header's elaborated declaration (`Contract.type`, by
+      compatibility), with `EnvSpec` built from disjoint libraries.
+      Exit: a glibc library (`malloc`, `calloc`, `free`, `memcpy`,
+      `memset`, `strlen`, `puts`, `exit`) checked against the pinned
+      headers, and `SafeStatement` applied to a hello world under it.
+    - **Function specifications.** In `VerifiedCCSpec`: `C.CallInTotal`,
+      total correctness of one call into the units from the environment
+      (no undefined behaviour, no stuck state, no divergence, contract
+      violations excused); `CImplements units E sym spec`, for an
+      environment `E` and a relation on arguments, result and shared
+      memory before and after; and `ImageGuarantee`, what it means for
+      the loaded image. In `Main`: `CImplements.toImage`, proved from
+      `compile_safe` and `compile_refines`, so a user's proof about C
+      needs neither the frontend's elaboration nor the C semantics to be
+      trusted. In a new library `VerifiedCCLogic`, importing
+      `VerifiedCCSpec` only: function specifications for internal
+      functions, reused across units by body equality, and `c_exec`, a
+      symbolic executor with loop invariants. Exit: `toImage` with the
+      standard axioms only and the independent-kernel check; with
+      `c_exec`, a scalar loop and a read of environment memory under a
+      memory-aware top-level contract, each with a non-vacuity theorem.
+    - **Compiling a frozen AST.** A library entry and a `lean-cc` mode
+      that compile a given `Ast.Program` through exactly
+      `Driver.CUnit.compileProgram`, and return the object, its unit
+      record for the image check and the AST's hash. Exit: on the test
+      corpus, its objects are byte-identical to `lean-cc -c` on the same
+      source.
+    - **Lean-toolchain interop:**
+      - `lean-cc` as Lake's C compiler for `extern_lib` and
+        `moreLinkObjs` targets, accepting `leanc`'s flags (*Driver*);
+      - objects that link under `lld` with the toolchain's sysroot, and
+        a standalone image check of an image linked by another driver,
+        against unit records;
+      - symbol visibility: `-fvisibility=hidden` and
+        `visibility("default")` (`LEAN_EXPORT`), the ELF `st_other`
+        bits, and a link-model rule that hidden symbols are not
+        preemptible;
+      - shared objects (`-shared` with PIC), with dynamic symbol
+        resolution in the link model;
+      - unwind information: `.eh_frame` for every function, with and
+        without `-g`, so that unwinders, `gdb` and `perf` pass through
+        compiled frames. CFI is metadata outside the theorem (decision
+        63): `docs/TRUST.md` lists it as unverified, and an unwind test
+        unwinds through every compiled frame of the test corpus, with
+        and without `-g`;
+      - callbacks: indirect calls to function pointers the environment
+        supplies (lifting restriction 4).
+
+      Exit: a pinned Lake package whose `extern_lib` C file is compiled
+      by `lean-cc` under an unmodified Lake links as a PIE with `lld`,
+      passes its tests and the standalone image check; `gdb bt` unwinds
+      through its frames; with `precompileModules` its shared library
+      loads.
+    - **Lean's emitted C** (EmitC output, ordinary C against `lean.h`) is
+      a tracker target from the start of the milestone. Exit: the
+      emitted C of a pinned small Lean package compiles with `lean-cc`
+      and the package's tests pass. Milestone 12's bootstrap test is the
+      large form.
+    - **Prerequisites:**
+      - AbiMatch (decision 50:b): more than six arguments, stack
+        arguments, and callbacks through environment function pointers
+        are its cases;
+      - typed blocks (decision 51:a): flexible array members, bit-field
+        intake, and environment blocks with no declared type; C that
+        reinterprets object bytes needs the profile without strict
+        aliasing;
+      - milestone 6 (PIE, then PIC): Lake links PIE and compiles C with
+        `-fPIC` (#150, #169, #187);
+      - #36 (restriction 10), lifted with AbiMatch's memory snapshots
+        at boundary events (decision 61): the memory at `retOut` is part
+        of the matched events, and `toImage`'s facts about memory after
+        a return follow from it, with no separate statement conjunct;
+      - milestone 9's atomics, for C that includes `<stdatomic.h>`;
+      - `-fstack-clash-protection` is accepted before milestone 11
+        under the dated exception in *Hardening options* (decision 62).
+    - A function-level compiler theorem (a C specification gives a
+      Kraken call specification) would be new text in
+      `VerifiedCCSpec/Correctness.lean`. It is not part of this
+      milestone, and waits for the human.
 
 ## Definition of done
 
