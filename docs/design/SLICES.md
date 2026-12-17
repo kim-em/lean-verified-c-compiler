@@ -701,15 +701,18 @@ a nested structure (`struct S { struct { char a[2]; } inner; } s = {
 the enclosing structure, then uses only the code units for the member.
 `prune`, not the elaboration, removes such an entry, as it removes the
 literal of `sizeof "abc"`. `InSlice.strings` (every unit has no
-`StringData` after `prune`) is unchanged. A literal as an
+`StringData` after `prune`) is unchanged: `slice.string` refuses the
+entries that survive `prune`. A literal as an
 expression (`char *p = "hi";`, `f("hi")`, `"hi"[0]`) is still refused
 (`slice.string`, `slice.expr`): its object needs the start memory to
 place the literal's block at its label, which the main statements'
 `ImageMem` does not yet say (ledger decision 49; the next PRs).
 
 * The intake (`Slice.checkInitStep`, `checkStaticInit`, `compInitStep`,
-  `strArrOk`; `Typed.initStep`): a static `StaticInit.string` is
-  accepted as any flattened initialiser. An automatic
+  `strArrOk`; `Typed.initStep`): a static array's typed
+  `StaticInit.string` (its code units) is accepted by `checkStaticInit`,
+  its startup bytes the frontend's flattened `GlobalInit.items`, as for
+  any static initialiser; `strArrOk` is not checked on it. An automatic
   `InitStep.string path units count` is accepted when its subobject
   exists within the object (`initFits`), its path meets no array of
   arrays (`rowsOnPath`, as for every initialiser: `char a[2][4] = {"ab",
@@ -724,8 +727,10 @@ place the literal's block at its label, which the main statements'
   write within it (`blk.alive`, `off + n * unitSize ≤ blk.size`), are not
   checked by the intake: the progress invariant establishes them for the
   block being initialised. The frontend's `WellTyped` gives only `count ≤ n` and
-  `count ≤ units.size`, so these are checked here (`slice.init`, *a
-  string initialiser of a subobject of type ... is outside the slice*)
+  `count ≤ units.size`, so the two premises beyond them, `count` equal to
+  the minimum and room for every unit but the last, are checked here
+  (`slice.init`, *a string initialiser of a subobject of type ... is
+  outside the slice*, naming the premise that fails)
   and stated by `Typed.initStep` for the proofs (`Typed.strStep_facts`).
   A `volatile char s[3] = "ab"` is refused already as a volatile object.
 * The lowering (`Lower.initStep`, `strStores`): the copied units' bytes
@@ -753,14 +758,19 @@ place the literal's block at its label, which the main statements'
   `tests/intake/accept-env/string-init.c` (end to end, against gcc: every
   form above, `sizeof "abc"`, a 23-byte copy and a 300-byte zero fill,
   re-initialisation in a loop, arrays passed as `char *` and `unsigned
-  char *` to functions compiled by gcc), `tests/intake/reject/string-init-volatile.c`
+  char *` to functions compiled by gcc, one of which writes a copied and
+  a zero-filled byte through the pointer, `sizeof` of ordinary and wide
+  literals, and every element of every array printed and compared),
+  `tests/intake/reject/string-init-volatile.c`
   and `string-init-order.c` (an initialiser writing into string members
   designated out of order, refused by the initialiser-order check of
   #212, `slice.init-order`, as for any other member), `tests/lean/IntakeTests.lean`
   (`string_init_accepted`, `string_init_counts`, `string_arr_volatile`,
   `string_arr_kind`, `static_string_init_accepted`, with their
   mutations), `IR/Lc/LowerTests.lean` (`typed_string_step`,
-  `string_step_bytes`), and the difftest generator's opt-in feature
+  `string_step_bytes`, and the lowered stores' widths and values, the
+  zero loop and the one-element tail, with exact fits that store no
+  terminator), and the difftest generator's opt-in feature
   `strinit` (gen_slice.py; check_slice.py `--allow strinit`).
 
 A parenthesised literal (`char s[] = ("foo");`) is accepted with the

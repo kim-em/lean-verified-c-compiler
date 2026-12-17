@@ -90,7 +90,7 @@ FEATURES = {
     "goto": (False, "labels and goto: a backward goto that counts down its own counter, its label on a block, and a forward goto out of a block into the start of a sibling block, also with locals in the shared outer block and on both sides (no jump passes an initialised declaration or goes back over one in a block it stays in)"),
     "bits": (False, "GCC's byte swaps and bit counts (__builtin_bswap16/32/64, clz, ctz, popcount and their l and ll forms) on int operands, a clz or ctz operand made nonzero by an | (in the first slice since milestone 4)"),
     "memcpy": (False, "__builtin_memcpy of a literal size between distinct int variables (4 bytes), distinct int arrays (a multiple of 4 within both), or any two pointers (0 bytes), as a statement or the left operand of a comma (in the first slice since milestone 4)"),
-    "strinit": (False, "char and unsigned char arrays initialised from string literals (char s[] = \"ab\", char s[N] = \"ab\" with N from the literal's length, the null dropped or zero-filled, octal and hex escapes), read through dt_idx, and sizeof of a string literal (in the first slice since milestone 4)"),
+    "strinit": (False, "char and unsigned char arrays initialised from string literals (char s[] = \"ab\", char s[N] = \"ab\" with N from the literal's length: the null dropped, the null fitting exactly, or the rest zero-filled; octal and hex escapes), read through dt_idx in generated expressions and by constant subscripts in the observations, and sizeof of a string literal (in the first slice since milestone 4)"),
     "const": (False, "const and restrict: const int globals, locals and parameters (read only), pointers to const int and int *const locals, reads through const int * and const int *restrict parameters, and the qualification conversion of int * to const int * (C17 6.3.2.3p2; in the slice since milestone 4, qualifiers)"),
     "ints": (False, "functions over every integer type but _Bool (gen_ints.py): promotions, conversions, suffixed constants, sizeof, narrow parameters and results, pointer arithmetic with any index type"),
 }
@@ -677,8 +677,9 @@ class Gen:
     def str_decl(self, depth):
         """A char or unsigned char array initialised from a literal: its
         size from the literal (`[]`, the null included), exactly the
-        literal without the null (the null dropped), or larger (zero
-        fill, C17 6.7.9p21)."""
+        literal without the null (the null dropped, C17 6.7.9p14), or
+        larger: one more (the null fits exactly) or more still (the rest
+        zero-filled, 6.7.9p21)."""
         r = self.r
         lit, units = self.str_lit()
         name = self.fresh("s")

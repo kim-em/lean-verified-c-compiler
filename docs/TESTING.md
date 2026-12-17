@@ -177,9 +177,11 @@ and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode applies it to 1200 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check to
-240 (the 120 default programs, and the 120 large `+strinit,+loops,+switch`
-programs the real check also takes, so both checks see the same sources). Pointer subtraction is excluded by construction: every `-` the
+quick mode applies it to 1200 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check, in its
+bulk runs, to 240 (the default programs of 40 seeds at three sizes, and
+the 120 large `+strinit,+loops,+switch` programs, a batch the real check
+also takes, so both checks see the same sources; the feature checks add
+single programs). Pointer subtraction is excluded by construction: every `-` the
 generator writes has `int` operands.
 
 The operators covered are `+ - * / %`, the comparisons, `&& || !`,
@@ -253,7 +255,8 @@ feature `+strinit` adds `char` and `unsigned char` arrays, local and
 global, initialised from string literals (in the first slice since
 milestone 4): `char s[] = "..."` (the size from the literal, its null
 included), `char s[N]` with `N` the literal's length (the null dropped,
-C17 6.7.9p14) or larger (zero fill, 6.7.9p21), the literals made of
+C17 6.7.9p14), its length plus one (the null fits exactly) or larger
+(the rest zero-filled, 6.7.9p21), the literals made of
 letters, digits, spaces, three-digit octal escapes and two-digit hex
 escapes (each followed by `""`, which ends the token, so the text after
 it starts the next adjacent literal: `"\x41""z"`, or `"\x41"""` at the
@@ -279,13 +282,16 @@ exactly the generator's forms, matched token by token
   at least the literal's length (its null aside);
 - `sizeof LIT` as the first argument of a call in a function body
   (`dt_add(sizeof LIT, ...)`);
-where `LIT` is a run of adjacent unprefixed literals of letters,
-digits, spaces, three-digit octal escapes up to `\377` and a final
-two-digit hex escape. Every other string or character literal, and every
+where `LIT` is a run of adjacent unprefixed literals, each of letters,
+digits, spaces and three-digit octal escapes up to `\377`, and an
+optional final two-digit hex escape. Every other string or character literal, and every
 other `char`, `unsigned` or `sizeof` (without `--allow ints`), is
 refused, including many forms the real intake accepts (`signed char`,
 `const`, braces, later declarators, other escapes, prefixed literals):
-the check over-refuses rather than parse C. Such a program is excluded
+the check over-refuses rather than parse C. Corpus mode
+(`difftest.py corpus`) passes no feature allowances, so its lexical
+fallback is the base check and excludes even `char a[] = "ok";`, which
+the real check admits. Such a program is excluded
 from the comparison (an `out-of-slice` failure, a `not-in-slice` corpus
 file, an uninteresting reduction candidate), never counted as agreeing.
 The corpus summary reports each corpus's excluded count and the check

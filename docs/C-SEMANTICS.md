@@ -8063,21 +8063,35 @@ startup memory holds them like any other static initialiser.
   semantics, where the events of a volatile structure object are not
   modelled yet, *Volatile accesses*), and its initialiser's events are
   made, as for any refused construct reached after an effect.
+  *Less defined than C17 (6.7.9p14, 6.5.2.3p3): kept out by* `slice.init`
+  (`Slice.strArrOk`, with `C.volAbove` for the enclosing object;
+  tests/intake/reject/string-init-volatile.c, and the member of a
+  volatile structure in tests/lean/IntakeTests.lean), besides
+  `slice.type` for the volatile object itself.
 * An array of an enumerated type initialised from a wide literal (C17
   6.7.9p15 allows one whose element type is compatible with `char32_t`,
   say, and the frontend gives its `InitStep.string`) has no rule:
   `Step.initString` asks for an integer element type, and an object of
   enumerated type has no access anywhere in the semantics (`chunkOf`);
-  enumerated types are not types of the slice.
+  enumerated types are not types of the slice. *Less defined than C17
+  (6.7.9p15, 6.7.2.2p4): kept out by* `slice.type` (the array of
+  enumerations, at file scope or automatic) and, for an automatic one,
+  `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`).
 * The intake refuses every unit with a string literal object
   (`slice.string`, `InSlice.strings`), as it refuses their uses
   (`slice.expr`): the compiler emits no literal objects yet. An array
   initialised from a literal is in the intake (docs/design/SLICES.md,
-  *Arrays initialised from string literals*): its step has no
-  `StringData`, and the intake checks `Step.initString`'s premises
-  (`Slice.strArrOk`: an integer element type of the slice, no volatile
-  part or enclosing volatile object, `count = min N units.size`,
-  `units.size ≤ N + 1`; `slice.init` otherwise). The automatic
+  *Arrays initialised from string literals*), by two paths. An automatic
+  one is an `InitStep.string` of code units, referencing no
+  `StringData`, and the intake checks `Step.initString`'s static premises
+  on it (`Slice.strArrOk`: an integer element type of the slice, no
+  volatile part or enclosing volatile object, `count = min N
+  units.size`, `units.size ≤ N + 1`; `slice.init` otherwise). A static
+  one is a typed `StaticInit.string` of code units, which
+  `checkStaticInit` admits; its startup bytes are the frontend's
+  flattened `GlobalInit.items`, as for every static initialiser, and
+  `strArrOk` does not apply to it. `slice.string` refuses the
+  `Program.strings` entries that survive `prune`. The automatic
   initialisation of the rows of an array of arrays from literals stays
   refused (`Slice.rowsOnPath`, also through a structure member); the definition
   of a static structure with such a member is accepted, its bytes
@@ -10123,6 +10137,8 @@ that direction are under *Restrictions of the supported domain* and
 | Atomics | 6.5.2.2p4, 7.17.5.1 | blocking: the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.3.2.3p6, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.init-order` (tests/intake/reject/init-order.c, init-order-struct.c) |
+| Restrictions of the supported domain (string initialisers) | 6.7.9p14, 6.5.2.3p3 | `slice.init` (`Slice.strArrOk`, `C.volAbove`; tests/intake/reject/string-init-volatile.c, tests/lean/IntakeTests.lean) and `slice.type` |
+| Restrictions of the supported domain (string initialisers) | 6.7.9p15, 6.7.2.2p4 | `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 
 

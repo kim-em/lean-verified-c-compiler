@@ -3761,10 +3761,10 @@ the mutation renames the rejection instead.
 
 ### Arrays initialised from string literals in the intake (decision 46, first part)
 
-The intake's rules for an array initialised from a literal
-(docs/design/SLICES.md, *Arrays initialised from string literals*), each
-killed by a test of tests/lean/IntakeTests (Frontend/Slice) or
-`IR/Lc/LowerTests` (Frontend/Typed).
+The mutations of the intake's rules for an array initialised from a
+literal (docs/design/SLICES.md, *Arrays initialised from string
+literals*), each killed by a test of tests/lean/IntakeTests
+(Frontend/Slice) or `IR/Lc/LowerTests` (Frontend/Typed).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

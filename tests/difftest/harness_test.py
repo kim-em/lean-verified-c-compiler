@@ -675,11 +675,27 @@ def run(d):
     t("difftest: +bits allows the builtins in the lexical check",
       difftest.Config(["gcc"], gen_slice.parse_features("+bits"), "small", 10, [], None, d).lexical_allow() == ("bits",))
     strs = [gen_slice.generate(s, gen_slice.parse_features("+strinit"), "medium") for s in range(40)]
-    for what, pat in (("char s[] = literal", r"char s[0-9]+\[\] = \""), ("char s[N] = literal", r"char s[0-9]+\[[0-9]+\] = \""),
-                      ("a hex escape", r"\\x[0-9a-f]{2}\"\""), ("an octal escape", r"\\[0-7]{3}"),
+
+    def lit_units(text):
+        # The code units of a run of generated literals, counted
+        # independently of check_slice: one per character, octal escape
+        # (three digits) or hex escape (two).
+        return sum(len(re.findall(r'\\[0-7]{3}|\\x[0-9a-fA-F]{2}|[^\\]', m)) for m in re.findall(r'"([^"]*)"', text))
+
+    decls = [(m.group(1), m.group(2), m.group(3), lit_units(m.group(4)))
+             for x in strs for m in re.finditer(r"^\s*(?:static )?((?:unsigned )?char) (s[0-9]+)\[([0-9]*)\] = (.*);$", x, re.M)]
+    kinds = {"[]": sum(1 for _, _, n, _ in decls if n == ""),
+             "null dropped": sum(1 for _, _, n, u in decls if n and int(n) == u),
+             "null fits exactly": sum(1 for _, _, n, u in decls if n and int(n) == u + 1),
+             "zero fill": sum(1 for _, _, n, u in decls if n and int(n) > u + 1)}
+    for what, pat in (("a hex escape", r"\\x[0-9a-f]{2}\"\""), ("an octal escape", r"\\[0-7]{3}"),
                       ("sizeof of a literal", r"sizeof \""), ("a read of an initialised array", r"s[0-9]+\[dt_idx\(")):
         n = sum(1 for x in strs if re.search(pat, x))
         t(f"generator: {what} occurs with +strinit ({n} of {len(strs)})", n >= len(strs) // 4)
+    t(f"generator: +strinit declares char and unsigned char arrays, each bound kind ({kinds})",
+      any(ty == "char" for ty, *_ in decls) and any(ty == "unsigned char" for ty, *_ in decls)
+      and all(v >= 1 for v in kinds.values())
+      and all(n == "" or int(n) >= u for _, _, n, u in decls))
     t("generator: default programs have no string literals", not any('"' in x.split("*/", 1)[1] for x in texts))
     t("lexical slice check: +strinit programs are in the first slice with --allow strinit, and refused without",
       all(not check_slice.check(x, ("strinit",)) for x in strs) and all(check_slice.check(x, ()) for x in strs))
@@ -689,7 +705,13 @@ def run(d):
       not any(check_slice.check(x, ("strinit",)) for x in (
           "char a[] = \"ok\";\n", "char a[2] = \"ok\";\n", "unsigned char a[9] = \"\\377\\x41\"\"z\";\n",
           "static char a[] = \"\";\n", "int f(void) { char a[3] = \"a\" \"b\"; return a[0]; }\n",
-          "int g(int a, int b); int f(void) { return g(sizeof \"ab\", 1); }\n")))
+          "int g(int a, int b); int f(void) { return g(sizeof \"ab\", 1); }\n",
+          "int g(int a, int b); int f(void) { int a[2] = {g(sizeof \"ab\", 1), 2}; return a[0]; }\n")))
+    t("lexical slice check: --allow strinit counts each escape and adjacent literal as one unit",
+      not any(check_slice.check(x, ("strinit",)) for x in (
+          "char a[2] = \"\\377\" \"\\x41\";\n", "char a[3] = \"\\101\\x42\"\"c\";\n", "char a[1] = \"\\x41\";\n"))
+      and all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "char a[1] = \"\\377\" \"\\x41\";\n", "char a[2] = \"\\101\\x42\"\"c\";\n", "char a[1] = \"\\101b\";\n")))
     t("lexical slice check: --allow strinit refuses every other use of a literal, char, unsigned and sizeof",
       all(bool(check_slice.check(x, ("strinit",))) for x in (
           "char a[1] = \"ok\";\n", "char a[] = \"\\400\";\n", "char a[] = \"\\x4\";\n", "char a[] = \"\\n\";\n",
@@ -701,44 +723,44 @@ def run(d):
           "int f(void) { return \"hi\"[0]; }\n", "int f(void) { return sizeof \"ab\"; }\n",
           "int g(int a, int b); int f(void) { return g(sizeof \"ab\"[0], 1); }\n",
           "int g(int a, int b); int a[g(sizeof \"x\", 1)];\n",
+          "int g(int a, int b) { return a + b; } int a[] = { 0 && g(sizeof \"x\", 1) };\n",
           "int f(int x) { return (unsigned char)x; }\n", "int f(void) { char c = 1; return c; }\n")))
-    t("lexical slice check: a run of adjacent literals and many declarations are checked in linear time",
+    t("lexical slice check: a large run of adjacent literals and many declarations (smoke test)",
       (lambda t0: not check_slice.check("char a[] = " + " ".join(["\"a\""] * 20000) + ";\n", ("strinit",))
        and not check_slice.check("".join(f"char a{i}[] = \"x\";\n" for i in range(20000)), ("strinit",))
-       and time.time() - t0 < 10)(time.time()))
-    def units_of(ln):
-        toks = list(check_slice.tokens(ln.split("=", 1)[1]))
-        return check_slice.lit_run(toks, 0)[1]
+       and time.monotonic() - t0 < 10)(time.monotonic()))
+
+    def want_of(n):
+        return list(range(n)) if n <= 16 else list(range(8)) + list(range(n - 8, n))
+
     def str_obs_ok(x):
+        # Every string array's observations are exactly its expected
+        # elements, nowhere else: a local's right after its declaration, a
+        # global's in the final run of observations before `return`.
         lines = x.splitlines()
-        for k, ln in enumerate(lines):
-            m = re.match(r"^( +)(?:unsigned )?char (s[0-9]+)\[([0-9]*)\] = ", ln)
+        ret = lines.index("  return dt_finish();")
+        k = ret
+        while k > 0 and re.match(r"^  dt_out\(", lines[k - 1]):
+            k -= 1
+        for i, ln in enumerate(lines):
+            m = re.match(r"^( *)(?:static )?(?:unsigned )?char (s[0-9]+)\[([0-9]*)\] = (.*);$", ln)
             if not m:
                 continue
-            n = int(m.group(3)) if m.group(3) else units_of(ln) + 1
-            want = list(range(n)) if n <= 16 else list(range(8)) + list(range(n - 8, n))
-            got = lines[k + 1:k + 1 + len(want)]
-            if got != [f"{m.group(1)}dt_out({m.group(2)}[{j}]);" for j in want]:
+            n = int(m.group(3)) if m.group(3) else lit_units(m.group(4)) + 1
+            want = [f"{m.group(1) or '  '}dt_out({m.group(2)}[{j}]);" for j in want_of(n)]
+            # The constant-subscript reads (generated expressions read
+            # through `dt_idx`).
+            reads = [j for j, l2 in enumerate(lines) if re.match(rf"^\s*dt_out\({m.group(2)}\[[0-9]+\]\);$", l2)]
+            if m.group(1):
+                if [lines[j] for j in reads] != want or reads != list(range(i + 1, i + 1 + len(want))):
+                    return False
+            elif [lines[j] for j in reads] != want or not all(k <= j < ret for j in reads):
                 return False
         return True
-    t("generator: +strinit prints every local string array's elements (units, null, zero fill) after its declaration",
-      all(str_obs_ok(x) for x in strs) and sum(len(re.findall(r"^ +(?:unsigned )?char s", x, re.M)) for x in strs) > 40)
-    def str_global_obs_ok(x):
-        # Each file-scope string array (`static` too) is observed at the end
-        # of `main`, after its last statement: its expected elements, in order.
-        lines = x.splitlines()
-        tail = "\n".join(lines[len(lines) - 1 - lines[::-1].index("  dt_budget = 500;"):])
-        for ln in lines:
-            m = re.match(r"^(?:static )?(?:unsigned )?char (s[0-9]+)\[([0-9]*)\] = ", ln)
-            if not m:
-                continue
-            n = int(m.group(2)) if m.group(2) else units_of(ln) + 1
-            want = list(range(n)) if n <= 16 else list(range(8)) + list(range(n - 8, n))
-            if "\n".join(f"  dt_out({m.group(1)}[{j}]);" for j in want) not in tail:
-                return False
-        return True
-    t("generator: +strinit observes every global string array's elements, static ones too, at the end of main",
-      all(str_global_obs_ok(x) for x in strs)
+    t("generator: +strinit passes every string array's elements (units, null, zero fill) to dt_out, exactly once, "
+      "a local's right after its declaration and a global's at the end of main",
+      all(str_obs_ok(x) for x in strs)
+      and sum(len(re.findall(r"^ +(?:unsigned )?char s", x, re.M)) for x in strs) > 40
       and sum(len(re.findall(r"^static (?:unsigned )?char s", x, re.M)) for x in strs) > 5
       and sum(len(re.findall(r"^(?:unsigned )?char s", x, re.M)) for x in strs) > 5)
     noarr = [gen_slice.generate(s, gen_slice.parse_features("-arrays,+strinit"), "medium") for s in range(10)]
@@ -748,6 +770,19 @@ def run(d):
               for k, x in enumerate(noarr)))
     t("difftest: +strinit allows string literals in the lexical check",
       difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d).lexical_allow() == ("strinit",))
+    # A program the lexical fallback refuses under +strinit, though gcc
+    # compiles it: out of the slice in a run, never a reduction target.
+    cfgs = difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d, deliver=False)
+    lsrc = write(os.path.join(d, "lexstr.c"), "char *p = \"x\";\nint main(void) { return p[0] != 120; }\n")
+    t("classify: under +strinit the lexical fallback's refusal is out-of-slice, and uninteresting to the reducer",
+      difftest.classify(lsrc, cfgs, os.path.join(d, "w-lexstr"))["class"] == "out-of-slice"
+      and difftest.classify(lsrc, cfgs, os.path.join(d, "w-lexstr2"), want="disagree")["class"] != "disagree")
+    by, ni = difftest.corpus_tally([{"corpus": "dir", "class": "not-in-slice"}, {"corpus": "dir", "class": "agree"},
+                                    {"corpus": "dir", "class": "not-in-slice"},
+                                    {"corpus": "frontend", "class": "agree"}, {"corpus": "frontend", "class": "slice-check-error"}])
+    t("corpus: exclusions are counted per corpus, a zero count included",
+      ni == {"dir": 2, "frontend": 0}
+      and by == {"dir": {"candidates": 3, "in_slice": 1}, "frontend": {"candidates": 2, "in_slice": 1}})
 
     # --- The ABI generator: no function pointers; no out-of-bounds pointer.
     abi = [gen_abi.generate(s)[0] for s in range(30)]

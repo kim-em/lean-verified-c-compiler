@@ -2112,18 +2112,22 @@ if "$cc" -c "$root/tests/intake/accept/const.c" -o "$out/const.o" 2>"$out/s1.err
     pass "intake: const globals from C source are placed in .rodata, an address-initialised one in .data"
   else fail "intake: const placement: k $(place k), tentative $(place tentative), pc $(place pc), counter $(place counter)"; fi
 else fail "intake: const placement: $(head -3 "$out/s1.err")"; fi
-# The placement of string-initialised arrays (docs/design/SLICES.md,
+# The placement and binding of string-initialised arrays (docs/design/SLICES.md,
 # *Arrays initialised from string literals*): the const `gc` and the
-# static const `gcw` in .rodata, the writable `g` and `gs` in .data.
-if "$cc" -c "$root/tests/intake/accept/string-init.c" -o "$out/strinit.o" 2>"$out/s1.err" \
-   && LC_ALL=C objdump -t "$out/strinit.o" > "$out/strinit.syms"; then
-  # A static's symbol is qualified by its unit (`UNIT.gcw`).
-  splace() { awk -v s="$1" '$NF == s || substr($NF, length($NF) - length(s)) == "." s { print $(NF-2) }' "$out/strinit.syms"; }
-  if [ "$(splace gc)" == .rodata ] && [ "$(splace gcw)" == .rodata ] && [ "$(splace g)" == .data ] \
-     && [ "$(splace gs)" == .data ]; then
-    pass "intake: const string-initialised arrays are placed in .rodata, writable ones in .data"
-  else fail "intake: string array placement: gc $(splace gc), gcw $(splace gcw), g $(splace g), gs $(splace gs)"; fi
-else fail "intake: string array placement: $(head -3 "$out/s1.err")"; fi
+# static const `gcw` in .rodata, the writable `g` and `gs` in .data; `g`
+# and `gc` global under their own names (external linkage, C17 6.2.2p5),
+# `gs` and `gcw` local and qualified by their unit (`UNIT.gs`, internal
+# linkage, 6.2.2p3). Checked on the object the accept loop compiled.
+so="$out/accept-string-init/lean.o"
+if [ -e "$so" ] && LC_ALL=C objdump -t "$so" > "$out/strinit.syms"; then
+  # The section and binding of the symbol named exactly `s`, or of the
+  # unit-qualified `UNIT.s` with `q`.
+  sym() { awk -v s="$1" -v q="${2:-}" '(q == "" && $NF == s) || (q != "" && $NF != s && substr($NF, length($NF) - length(s)) == "." s) { print $(NF-2) ":" $2 }' "$out/strinit.syms"; }
+  if [ "$(sym gc)" == .rodata:g ] && [ "$(sym g)" == .data:g ] && [ "$(sym gcw q)" == .rodata:l ] \
+     && [ "$(sym gs q)" == .data:l ] && [ -z "$(sym gs)" ] && [ -z "$(sym gcw)" ]; then
+    pass "intake: string-initialised arrays: const ones in .rodata, writable ones in .data, external ones global, internal ones local"
+  else fail "intake: string array placement: gc $(sym gc), g $(sym g), gcw $(sym gcw q) $(sym gcw), gs $(sym gs q) $(sym gs)"; fi
+else fail "intake: string array placement: no object from the accept loop ($so)"; fi
 # glibc's <string.h>, <stdio.h> and <stdlib.h> declarations with const and
 # restrict parameters are in the slice when called (the qualifiers slice,
 # docs/design/SLICES.md, *Qualifiers*); hosted, so this one is checked,

@@ -576,8 +576,8 @@ def nullP (e : Ast.Expr) : Ast.Expr := .mk (.conv .nullToPointer e false false) 
 
 def typed (e : Ast.Expr) : Bool := Frontend.Typed.expr ctxPv e
 
-/-! A string step (the strings slice) is `Typed` when `C.Step.initString`
-takes it (`Slice.strArrOk`): `char s[3] = "ok"` and `char s[2] = "ab"`
+/-! A string step (the strings slice) is `Typed` when it meets the slice's
+static premises of `C.Step.initString` (`Slice.strArrOk`): `char s[3] = "ok"` and `char s[2] = "ab"`
 (the null dropped) are, a step copying fewer units than fit or dropping
 more than the null is not, nor is one into an array of a volatile type. -/
 
@@ -601,9 +601,11 @@ theorem string_step_bytes :
 
 -- Arrays initialised from string literals lower, and a volatile one is
 -- refused by `compInitStep` (`slice.init`) besides its type.
-#guard rejections "int f(void) { char s[] = \"ok\"; char t[2] = \"ab\"; char u[8] = \"xy\"; return s[0] + t[1] + u[7]; }" = []
+#guard (lowerSrc "int f(void) { char s[] = \"ok\"; char t[2] = \"ab\"; char u[8] = \"xy\"; return s[0] + t[1] + u[7]; }").toBool
 #guard (rejections "int f(void) { volatile char s[3] = \"ab\"; return 0; }").contains "slice.init"
-#guard rejections "int f(void) { char m[2][4] = {\"ab\", \"cd\"}; return m[1][0]; }" ≠ []
+-- Rows of an array of arrays, through a member (the type itself in the
+-- slice): refused by the string step's `rowsOnPath`, `slice.init`.
+#guard rejections "struct R { char m[2][4]; }; int f(void) { struct R r = {{\"ab\", \"cd\"}}; return 0; }" = ["slice.init", "slice.init"]
 
 -- `p ? p : p` at type `void`, alone or as a null pointer constant
 -- (whose lowering, null, would differ from the C semantics' `p`), is
@@ -1696,4 +1698,30 @@ conditionals check in linear time. -/
 #guard typedAt ("double f(int c) { return " ++ String.join (List.replicate 40 "c ? 0.0 : (") ++ "1.0" ++
   String.join (List.replicate 40 ")") ++ "; }") = some (false, true)
 
+/-! The stores a string initialisation lowers to (`Lower.strStores`, then
+`Lower.zeroLoop`): for `char s[26]` from 22 letters, the 23 bytes copied
+in pieces of 8, 8, 4, 2 and 1 bytes, then a loop zeroing the 3 elements
+left (its body one store of a zero byte); for the exact fit `char t[2] = "ab"`, one store of the 2 bytes and
+no terminator; for `char u[3] = "x"`, the 2 bytes `x` and its null, then
+one store, no loop, for the one element left; for the exact fit
+`unsigned short w[2] = u"ab"`, one store of its 4 bytes. -/
+
+def strSrc : String :=
+  "int f(void) { char s[26] = \"abcdefghijklmnopqrstuv\"; char t[2] = \"ab\"; char u[3] = \"x\"; " ++
+  "unsigned short w[2] = u\"ab\"; return s[0] + t[0] + u[0] + w[0]; }"
+
+/-- The body of function `f` of a lowered source. -/
+def bodyOf (src : String) (f : String) : Option Lc.Stmt :=
+  match lowerSrc src with
+  | .ok u => (u.funcs.find? (·.name.name == f)).map (·.body)
+  | .error _ => none
+
+#guard (bodyTags strSrc "f").filter (fun (t : String) => t.startsWith "init" || t == "loop") =
+  ["b64", "b64", "b32", "b16", "b8", "loop", "b8", "b16", "b16", "b8", "b32"].map fun w =>
+    if w == "loop" then w else s!"init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.{w}) false"
+#guard (bodyOf strSrc "f").map UnionZero.zeroLoops = some [(some 3, 1, some 0, some 1)]
+#guard (bodyOf strSrc "f").map (UnionZero.consts · |>.2) =
+  some [0x6867666564636261, 0x706f6e6d6c6b6a69, 0x74737271, 0x7675, 0, 0, 0x6261, 0x78, 0, 0x620061]
+
 end VerifiedCC.IR.Lc.LowerTests
+

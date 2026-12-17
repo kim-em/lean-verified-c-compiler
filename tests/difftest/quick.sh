@@ -125,11 +125,13 @@ then pass "feature strinit: char arrays initialised from string literals, admitt
 # The lexical check on the programs the real slice check sees below
 # (seeds 0-119, large, +strinit,+loops,+switch): the fallback must take
 # every generated strinit form (the coordinator's ruling on #226).
-mkdir -p "$out/strinit-lex"
+rm -f "$out/strinit-lex.log"; mkdir -p "$out/strinit-lex"; genok=1
 for s in $(seq 0 119); do
-  py "$here/gen_slice.py" --seed "$s" --size large --features +strinit,+loops,+switch > "$out/strinit-lex/$s.c"
+  # A failed or empty generation fails the batch, never passes it.
+  py "$here/gen_slice.py" --seed "$s" --size large --features +strinit,+loops,+switch > "$out/strinit-lex/$s.c" \
+    && [ -s "$out/strinit-lex/$s.c" ] || { genok=0; echo "seed $s: generation failed" >> "$out/strinit-lex.log"; }
 done
-if py "$here/check_slice.py" --allow strinit "$out"/strinit-lex/*.c > "$out/strinit-lex.log"
+if [ "$genok" -eq 1 ] && py "$here/check_slice.py" --allow strinit "$out"/strinit-lex/*.c >> "$out/strinit-lex.log"
 then pass "120 large +strinit,+loops,+switch programs pass the lexical check, the seeds the real slice check takes below"
 else fail "the lexical check refuses generated strinit programs: $(head -3 "$out/strinit-lex.log")"; fi
 # The integer types (feature ints): the rest of the program is unchanged
@@ -393,7 +395,7 @@ else fail "corpus mode on a local corpus: $(tail -2 "$d.log")"; fi
 mkdir -p "$lc/str"; printf 'char a[] = "ok";\nint main(void) { return a[0] != 111 || a[2] != 0; }\n' > "$lc/str/s.c"
 d="$out/corpus-str-lexical"
 if dt corpus --dir "$lc/str" --cc gcc --out "$d" --slice off > "$d.log" 2>&1 \
-   && summary "$d" "d['corpora']['dir'] == {'candidates': 1, 'in_slice': 0} and d['not_in_slice'] == {'dir': 1}" \
+   && summary "$d" "d['corpora']['dir'] == {'candidates': 1, 'in_slice': 0} and d['not_in_slice'] == {'dir': 1} and d['counts'] == {} and d['selected'] == []" \
    && grep -q 'dir: 0 of 1 in the slice (1 excluded by the lexical slice check)' "$d.log"; then
   pass "corpus mode: the lexical fallback excludes a string-initialised array and counts it"
 else fail "corpus mode, lexical, string-initialised array: $(tail -2 "$d.log")"; fi

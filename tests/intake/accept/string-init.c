@@ -5,10 +5,13 @@
    (6.7.9p21); a static array holds the same bytes from startup. The
    literal of `sizeof "abc"` is never evaluated. Wide and UTF-16/32
    literals initialise arrays of their element types. The checksums are
-   reduced modulo a prime, so no signed arithmetic overflows. */
+   reduced modulo a prime, so no signed arithmetic overflows. At the end
+   every element of every array is printed (the `dump` helpers), so each
+   copied unit and each zero-filled element is compared with gcc's. */
 int putchar(int c);
 int ext_sum(char *s, int n);
 int ext_ok(unsigned char *s);
+void ext_poke(char *s);
 
 char g[] = "global";
 static char gs[10] = "st";
@@ -33,15 +36,17 @@ static struct srec gsr = { 7, "abc", -3 };
    bytes are read through a copy of the whole object. */
 struct rows { int k; char a[2][3]; short z; };
 static struct rows grw = { 9, { "ab", "c" }, -2 };
-/* A union's later member, designated (6.7.9p7): its bytes from the
-   literal, the rest of the member zero. */
 /* Static wide members that fit their literals only without the null
    (6.7.9p15), each followed by a nonzero member the null would hit. */
 struct wfit { unsigned short u[2]; short k; unsigned int w[1]; int z; };
 static struct wfit gwf = { u"\U0001F600", 5, U"\x10ffff", -9 };
-/* A 32-bit code unit with its top byte set: wchar_t is int, so -1. */
+/* A 32-bit code unit with its top byte set: wchar_t is int, 32 bits and
+   two's complement on the target, so -1 (6.2.6.2p2 allows other
+   representations; GCC takes the escape's value modulo 2^32). */
 static int gL[1] = L"\xffffffff";
 union ustr { int n; char s[6]; };
+/* A union's later member, designated (6.7.9p7): its bytes from the
+   literal, the rest of the member zero. */
 static union ustr gus = { .s = "ab" };
 
 static int sum(char *p, int n) {
@@ -52,6 +57,22 @@ static int sum(char *p, int n) {
 
 static void puts_n(char *p) { while (*p) putchar(*p++); putchar('\n'); }
 
+/* Every element, in hexadecimal, then a newline. */
+static void hex(unsigned int v) {
+  unsigned int d = 1;
+  while (v / d >= 16) d *= 16;
+  for (; d; d /= 16) {
+    int x = v / d % 16;
+    putchar(x < 10 ? '0' + x : 'a' + x - 10);
+  }
+  putchar(' ');
+}
+static void dc(const char *p, int n) { for (int i = 0; i < n; i++) hex((unsigned char)p[i]); putchar('\n'); }
+static void du(const unsigned char *p, int n) { for (int i = 0; i < n; i++) hex(p[i]); putchar('\n'); }
+static void ds(const unsigned short *p, int n) { for (int i = 0; i < n; i++) hex(p[i]); putchar('\n'); }
+static void dw(const unsigned int *p, int n) { for (int i = 0; i < n; i++) hex(p[i]); putchar('\n'); }
+static void di(const int *p, int n) { for (int i = 0; i < n; i++) hex((unsigned int)p[i]); putchar('\n'); }
+
 int main(void) {
   char a[] = "ok";
   if (sizeof a != 3 || a[0] != 'o' || a[1] != 'k' || a[2] != 0) return 1;
@@ -60,6 +81,10 @@ int main(void) {
   char c[3] = "abc";
   if (c[2] != 'c') return 3;
   if (sizeof "abc" != 4) return 4;
+  /* sizeof of wide literals: the code units and the null, each of the
+     element's size (6.4.5p6, 6.5.3.4p4): a surrogate pair is two UTF-16
+     units, U+00E9 two UTF-8 units. */
+  if (sizeof L"ab" != 12 || sizeof u"\U0001F600" != 6 || sizeof U"ab" != 12 || sizeof u8"\u00e9" != 3) return 36;
   /* Pieces of 8, 4, 2 and 1 bytes: 23 bytes with the null. */
   char d[] = "the quick brown fox ju";
   if (sizeof d != 23 || d[21] != 'u' || d[22] != 0) return 5;
@@ -135,6 +160,9 @@ int main(void) {
   if (ln.inner.a[0] != 'y' || ln.inner.a[1] != 'z' || ln.inner.a[2] != 0 || ln.n != 5) return 27;
   if (gn.inner.a[0] != 'x' || gn.inner.a[1] != 0 || gn.inner.a[2] != 0 || gn.n != 4) return 27;
   const char lcs[6] = "con";
+  /* An automatic const array, its bound from the literal. */
+  const char lci[] = "ok";
+  if (sizeof lci != 3 || lci[0] != 'o' || lci[1] != 'k' || lci[2] != 0) return 37;
   if (sizeof gc != 9 || gc[7] != 't' || gc[8] != 0 || gcw[0] != 0x4321 || gcw[1] != 0 || gcw[2] != 0) return 29;
   if (lcs[2] != 'n' || lcs[3] != 0 || lcs[5] != 0) return 29;
   if (gsr.x != 7 || gsr.s[0] != 'a' || gsr.s[2] != 'c' || gsr.s[3] != 0 || gsr.s[5] != 0 || gsr.y != -3) return 23;
@@ -161,6 +189,18 @@ int main(void) {
   if (ext_sum(a, 2) != sum(a, 2)) return 15;
   if (ext_sum(d, 22) != sum(d, 22)) return 16;
   if (!ext_ok(hi)) return 17;
+  /* Writes through the escaped pointer, by gcc's code: a copied byte and
+     a zero-filled one (6.5.2.2p10). */
+  ext_poke(b);
+  if (b[0] != 'Q' || b[1] != 'i' || b[7] != 'R') return 38;
   puts_n(r.name);
+  dc(a, 3); dc(b, 8); dc(c, 3); dc(d, 23); dc(lc, 220); dc(buf, 300); du(hi, 4); dc(mid, 6);
+  hex((unsigned char)sc[0]); hex((unsigned char)sc[1]); putchar('\n');
+  di(w, 4); ds(u16, 3); ds(sp, 2); dw(u32, 2); du(u8s, 5);
+  dc(r.name, 6); du(r.tag, 3); dc(ra[0].name, 6); du(ra[0].tag, 3); dc(ra[1].name, 6); du(ra[1].tag, 3);
+  dc(ln.inner.a, 3); dc(gn.inner.a, 3); dc(lcs, 6); dc(lci, 3); dc(gc, 9); ds(gcw, 3);
+  dc(g, 7); dc(gs, 10); du(gu, 4); dc(ls, 12); ds(gw, 4); dw(gW, 3);
+  dc(gsr.s, 6); dc(rb, 12); dc(om.s, 12); ds(gwf.u, 2); dw(gwf.w, 1); di(gL, 1); di(lw, 2); dw(lU, 3);
+  ds(cs, 4); dc(gus.s, 6); dc(lus.s, 6);
   return 0;
 }

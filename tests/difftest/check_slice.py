@@ -29,9 +29,10 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   or `unsigned char`) starting a statement or a file-scope declaration,
   N a decimal constant of at most four digits, at least the literal's
   length, `static` only at file scope; and `sizeof LIT` as a call's
-  first argument (`dt_add(sizeof LIT, ...)`). LIT is a run of
-  adjacent literals of letters, digits, spaces, three-digit octal
-  escapes up to `\377` and a final two-digit hex escape. Any other
+  first argument in a function body (`dt_add(sizeof LIT, ...)`). LIT is
+  a run of adjacent literals, each of letters, digits, spaces and
+  three-digit octal escapes up to `\377`, and an optional final
+  two-digit hex escape. Any other
   string literal, and `char`, `unsigned` or `sizeof` anywhere else
   (without ints), is refused: the check over-refuses rather than parse
   C (docs/TESTING.md, *Slice restriction*).
@@ -209,7 +210,7 @@ def lit_run(toks, i):
     return i, units
 
 
-def strinit_ok(toks, depth):
+def strinit_ok(toks, depth, body):
     """The indices of the tokens of the `strinit` forms (see the module
     docstring), matched token by token; every other literal, and every
     other `char`, `unsigned` or `sizeof`, stays refused."""
@@ -220,9 +221,10 @@ def strinit_ok(toks, depth):
             i += 1
             continue
         e, units = lit_run(toks, i)
-        # `NAME ( sizeof LIT ,` in a function body: the first argument of a call
+        # `NAME ( sizeof LIT ,` in a function body (an automatic array's
+        # brace list included): the first argument of a call
         # (`dt_add(sizeof "ab", e)`).
-        if i >= 3 and depth[i] > 0 and toks[i - 1][2] == "sizeof" and toks[i - 2][2] == "(" and is_name(toks[i - 3]) \
+        if i >= 3 and body[i] and toks[i - 1][2] == "sizeof" and toks[i - 2][2] == "(" and is_name(toks[i - 3]) \
                 and e < len(toks) and toks[e][2] == ",":
             ok.update(range(i - 1, e))
             i = e
@@ -263,12 +265,20 @@ def check(text, allow=()):
     toks = list(tokens(text))
     strinit = set()
     if "strinit" in allow:
-        # The brace depth before each token: 0 at file scope.
-        depth, d = [], 0
-        for t in toks:
+        # The brace depth before each token (0 at file scope), and whether
+        # the token is in a function body: its outermost brace follows the
+        # parameter list's `)`, not a file-scope initialiser's `=`.
+        depth, body, d, fn = [], [], 0, False
+        for k, t in enumerate(toks):
             depth.append(d)
-            d += {"{": 1, "}": -1}.get(t[2], 0)
-        strinit = strinit_ok(toks, depth)
+            body.append(d > 0 and fn)
+            if t[2] == "{":
+                if d == 0:
+                    fn = k > 0 and toks[k - 1][2] == ")"
+                d += 1
+            elif t[2] == "}" and d:
+                d -= 1
+        strinit = strinit_ok(toks, depth, body)
     for i, (ln, kind, val) in enumerate(toks):
         if i in strinit:
             continue

@@ -441,12 +441,14 @@ theorem string_unit_rejected :
 /-! Arrays initialised from string literals (the strings slice, C17
 6.7.9p14, p15) are in: a string step of an automatic array
 (`InitStep.string`, checked by `compInitStep` and `strArrOk`) and the
-flattened string initialiser of a static one (`StaticInit.string`). The
-literal of such an initialiser is no object of the unit (no
-`Program.strings`), so the unit is no unit with string literals. The
-counts must be the ones `C.Step.initString` takes (`count = min n
-units.size`, at most the null dropped), the elements of an integer type of
-the slice, with no volatile part and not inside a volatile object. -/
+flattened string initialiser of a static one (`StaticInit.string`). Such
+an initialiser carries the code units and references no literal object;
+an unreferenced `Program.strings` entry the elaboration may still record
+(brace elision into a nested member) is removed by `prune`, so the unit
+passes. The counts must meet the slice's static premises of
+`C.Step.initString` (`count = min n units.size`, at most the last unit
+not copied), the elements of an integer type of the slice, with no
+volatile part and not inside a volatile object. -/
 
 #guard ids? "int f(void) { char b[] = \"ok\"; return b[0]; }" == some []
 #guard ids? "int f(void) { char b[8] = \"hi\"; unsigned char c[3] = \"abc\"; return b[7] + c[2]; }" == some []
@@ -455,6 +457,18 @@ the slice, with no volatile part and not inside a volatile object. -/
 #guard ids? "char g[] = \"hey\"; static char h[9] = \"x\"; int f(void) { return g[1] + h[8]; }" == some []
 -- const arrays from literals (the qualifiers slice), automatic and static.
 #guard ids? "const char g[] = \"ok\"; int f(void) { const unsigned char s[4] = \"ab\"; return s[0] + g[1]; }" == some []
+-- A member of a volatile object (C17 6.7.3p9, 6.5.2.3p3: the member is
+-- volatile): refused by the string step (`C.volAbove`), the same member
+-- of a non-volatile object accepted.
+#guard (ids? "struct S { char s[3]; }; int f(void) { volatile struct S x = {\"ab\"}; return 0; }").map
+  (·.contains "slice.init") == some true
+#guard ids? "struct S { char s[3]; }; int f(void) { struct S x = {\"ab\"}; return x.s[0]; }" == some []
+-- A compatible enumeration element type (C17 6.7.9p15, 6.7.2.2p4): no
+-- array of enumerations is in the slice (`slice.type`), at file scope or
+-- automatic, where the string step is refused too.
+#guard (ids? "enum E { A = 0 }; enum E a[] = U\"ab\";").map (·.contains "slice.type") == some true
+#guard (ids? "enum E { A = 0 }; int f(void) { enum E a[] = U\"ab\"; return 0; }").map
+  (fun l => l.contains "slice.type" && l.contains "slice.init") == some true
 -- The literal itself, as an expression, stays outside.
 #guard ids? "int f(void) { char *p = \"ab\"; return p[0]; }" == some ["slice.expr", "slice.string"]
 
@@ -465,8 +479,9 @@ private def sVar (ty : QualType) : LocalVar := { name := "s", source := "s", typ
 private def withS (ty : QualType) (steps : Array InitStep) : Program :=
   unit #[mkFn "f" "t.c" .external [] #[sVar ty] (.block #["s"] #[.init "s" steps, .ret (some i0)])]
 
-/-- `char s[] = "ok"`, `char s[8] = "hi"` (zero-filled) and `char s[3] =
-"abc"` (the null dropped) are accepted. -/
+/-- The elaborated forms of `char s[] = "ok"` (its bound completed to 3),
+`char s[8] = "hi"` (zero-filled) and `char s[3] = "abc"` (the null
+dropped) are accepted; the source fixture checks the inferred bound. -/
 theorem string_init_accepted :
     (idsOf (check (withS (arrOf chQ 3) #[.string #[] #[111, 107, 0] 3])),
       idsOf (check (withS (arrOf chQ 8) #[.string #[] #[104, 105, 0] 3])),
@@ -506,7 +521,8 @@ theorem string_init_rows :
       (["slice.init"], []) := by
   decide +kernel
 
-/-- A static array's string initialiser (its flattened bytes) is accepted. -/
+/-- A static array's typed string initialiser node (`StaticInit.string`)
+is accepted. -/
 theorem static_string_init_accepted :
     idsOf (checkStaticInit (at_ "t.c") (.string #[104, 105, 0])).rejections = [] := by
   decide +kernel

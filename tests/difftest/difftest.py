@@ -854,6 +854,20 @@ def redact(rec):
     return out
 
 
+def corpus_tally(results):
+    """Per corpus, the candidates and those in the slice, and the files the
+    slice check excluded (`not-in-slice`): with the lexical fallback,
+    which refuses what it cannot classify, a growing count shows coverage
+    lost (docs/TESTING.md, *Slice restriction*)."""
+    by_corpus, not_in = {}, {}
+    for r in results:
+        b = by_corpus.setdefault(r["corpus"], {"candidates": 0, "in_slice": 0})
+        b["candidates"] += 1
+        b["in_slice"] += r["class"] not in ("not-in-slice", "slice-check-error")
+        not_in[r["corpus"]] = not_in.get(r["corpus"], 0) + (r["class"] == "not-in-slice")
+    return by_corpus, not_in
+
+
 def cmd_corpus(a):
     out_dir = os.path.abspath(a.out)
     raw_dir = os.path.abspath(a.raw_out) if a.raw_out else None
@@ -881,16 +895,7 @@ def cmd_corpus(a):
         selected = [(p, r, c) for p, r, c in results if r["class"] != "not-in-slice"]
         counts, failures, three = tally([(os.path.relpath(p, harness.REPO), r, c) for p, r, c in selected], "file")
         nfail = sum(counts.get(c, 0) for c in FAILURES)
-        by_corpus = {}
-        # The files the slice check excluded, per corpus: with the lexical
-        # fallback, which refuses what it cannot classify, a growing count
-        # shows coverage lost (docs/TESTING.md, *Slice restriction*).
-        not_in = {}
-        for _, r, _ in results:
-            b = by_corpus.setdefault(r["corpus"], {"candidates": 0, "in_slice": 0})
-            b["candidates"] += 1
-            b["in_slice"] += r["class"] not in ("not-in-slice", "slice-check-error")
-            not_in[r["corpus"]] = not_in.get(r["corpus"], 0) + (r["class"] == "not-in-slice")
+        by_corpus, not_in = corpus_tally([r for _, r, _ in results])
         summary = {"harness": "difftest-corpus", "corpora": by_corpus, "not_in_slice": not_in,
                    "counts": counts, "failures": nfail,
                    "three_way": three, "interp_coverage": interp_coverage(cfg, counts, three),
@@ -908,7 +913,7 @@ def cmd_corpus(a):
         print(f"difftest: corpus: {per}; {len(selected)} tested, {nfail} failing "
               f"({counts.get('agree', 0)} agree, {counts.get('compile-only', 0)} compile-only, "
               f"{counts.get('reference-rejects', 0)} rejected by the reference compiler, "
-              f"{counts.get('uninit-dependent', 0)} reading uninitialised storage, {len(excluded)} excluded; "
+              f"{counts.get('uninit-dependent', 0)} reading uninitialised storage, {len(excluded)} excluded by tests/MANIFEST; "
               f"interpreter: {summary['interp_coverage']}) in {summary['seconds']}s")
         return 1 if nfail else 0
     finally:

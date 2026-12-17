@@ -482,8 +482,8 @@ value of its type; a zero initialisation zeroes an object of the slice
 (a scalar, a structure or union, or an array of either) with no volatile
 part (`C.hasVolatile`: the slice has no volatile objects, and zeroing one
 is a volatile write, `C.Step.initZeroVol`); a string step initialises an
-array that `Slice.strArrOk` admits (one with a step of
-`C.Step.initString`). -/
+array that `Slice.strArrOk` admits (the slice's static premises of
+`C.Step.initString`; its premises on the memory are the semantics'). -/
 def initStep (X : Ctx) (ty : QualType) : InitStep → (floats : Bool := false) → Bool
   | .store path e, false => match C.subobject X.T X.P.composites ty path.toList with
     | some (off, sty) => (QualType.slice? sty).isSome && expr X e && tyOf e == QualType.slice? sty &&

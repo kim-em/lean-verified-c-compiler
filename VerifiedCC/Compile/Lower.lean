@@ -1043,7 +1043,8 @@ def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bo
     pure st
   -- An array initialised from a string literal (`C.Step.initString`): the
   -- bytes of the units copied, in pieces (`strStores`), then the zero
-  -- fill of the elements left over, as a zero initialisation's loop.
+  -- fill of the elements left over (`zeroLoop`: one store for one
+  -- element, a loop for more).
   | .string path units count, _ => do
     let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList
       | fail "a string initialisation of a subobject outside the lowering's scope"
