@@ -883,8 +883,17 @@ names another, and that PR may refine, merge or replace them.
   as a linker fact that goes into docs/TRUST.md with PR 4, that GNU ld
   places each input section at the map's address with that input's
   bytes, relocated as its relocations say, so that the linked routine
-  is the reference input's. It also trusts that the routine follows
-  the SysV contract, as for all foreign code. These are among the
+  is the reference input's, and that GNU ld binds and relaxes the CRT's
+  own references as the link's options say. `-Bsymbolic-functions`
+  reaches the CRT too: when the library defines the GNU `__gmon_start__`
+  hook, GNU ld 2.41 drops the hook's `GLOB_DAT` relocation and rewrites
+  `crti.o`'s `_init` to load the library-local address directly. That
+  binding and relaxation are part of the trusted linked CRT behaviour
+  (PLAN.md's linked-bytes requirement), not something the check
+  compares. A call that `_init` makes that way into one of our
+  functions is an environment call in, with its return address in CRT
+  code (`ForeignRet`'s in-image branch, above). The check also trusts
+  that the routine follows the SysV contract, as for all foreign code. These are among the
   "remaining linker and loader facts" that PLAN.md's linked-bytes
   requirement lists in docs/TRUST.md, and the check does not compare
   the linked CRT bytes themselves.
@@ -1061,14 +1070,22 @@ names another, and that PR may refine, merge or replace them.
   suspended activation of ours without a call in. During a callback, the
   host callee may have announced a local buffer of its own, and that
   buffer's lifetime ends when the host function returns (C17 6.2.4p6).
-  So the return boundary ends every live announcement in the stack
-  below the resumed call out's witness (its `rsp + 8`), which is the
-  space the resumed activation may reuse for its next call or prologue.
-  Announcements above it, in older caller frames between active calls,
-  stay live. The source sees the same end of lifetime at the
-  corresponding return event, so lifetimes match in both directions,
-  and the resumed code neither overwrites a live announcement nor gets
-  stuck on one without a guard-page fault. A fixture has a callback's
+  Which announcements end must not depend on the layout. Two runs with
+  the same events can place one buffer in an older caller's frame in
+  one layout and in the returning callee's in another, and
+  `Contract.pre` sees block liveness through `Mem.envView`. So lifetime
+  ends are source-visible operations. The environment ends its
+  announcements explicitly, in the operations that the return event
+  carries, as it makes them. The witness only checks the result: at
+  the return, no live announcement may remain in the stack below the
+  resumed call out's witness (its `rsp + 8`), the space the resumed
+  activation may reuse. A return that leaves one there is the
+  environment's contract violation, outside the guarantee.
+  Announcements in older caller frames above it stay live unless the
+  operations end them. The source and the machine see the same
+  operations, so lifetimes match in both directions, and the resumed
+  code neither overwrites a live announcement nor gets stuck on one
+  without a guard-page fault. A fixture has a callback's
   host function announce a local buffer and return, after which the
   resumed export calls deeper over the same addresses. This is
   the proposed shape of the statement, not settled text: it changes the
@@ -1339,7 +1356,16 @@ Each PR is reported before it starts.
 2. **TRUSTED**: `PT_GNU_RELRO` in the model (D5).
 3. The compiler: a local alias for every exported function, with its
    emission proofs (D1), in a PIC compile (`-fpic`, `-fPIC`) only, and
-   only for a non-weak definition. In an executable, a non-weak
+   only for a non-weak definition. Verified emission then depends on
+   the unit's code model, which `Compile.Opts` (`unitTag` and `profile`
+   today) does not hold. PR 3 adds it to `Opts`. That changes the main
+   statements' dependency fingerprints, so PR 3 goes through PLAN.md's
+   review gate (`needs-human-review`), with the new field's text, and
+   does not wait for PR 5. Theorem 1 already takes each unit's own
+   `Opts` (`units : List (Opts × Ast.Program)`), so a link of PIC and
+   non-PIC recorded objects is covered unit by unit. PR 6's record
+   change is what lets the driver replay each unit with its own mode.
+   In an executable, a non-weak
    definition is not preempted either, so the alias binds as the link
    does. For executables, calls to weak definitions stay on the ordinary
    path of symbol resolution: the assembler would bind an alias call to
