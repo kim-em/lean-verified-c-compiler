@@ -548,20 +548,36 @@ theorem vla_exit_return_scopes (E : EnvSpec) (e : Ast.Expr) (stk : List Frame) :
       (Cont.endBlock [1] (.endBlock [0] .stop)).scopes = [1, 0] ∧ m1.aliveB 1 = true :=
   ⟨.retSome, rfl, rfl⟩
 
-/-- `return a[0];` out of `a`'s scope, in a function called from `e`:
-the read of `a[0]` (7) is made while `a` (block 1) is alive, the value
-is returned, and only then is `a` freed, with the function's other
-objects (`retV`, `retInternal`). -/
+/-- `return a[0];` out of `a`'s scope, in a function called from `e`, as
+the frontend gives it (`.vlaExit #["a"] (.ret (some a[0]))`,
+`frontend_vla_stmts`): the wrapper adds `a`'s block (1) to the blocks
+the return leaves (`vlaExitS`), the read of `a[0]` (7) is made while `a`
+is alive, the value is returned, and only then is `a` freed, with the
+function's other objects (`retV`, `retInternal`). The caller's hole has
+its own footprint `fp`, from its designator and arguments, which the
+callee's read does not join. -/
 def blkA7 : Block :=
   { size := 12, align := 16, contents := fun i => if i = 0 then .int 7 else .int 0, alive := true, addr := none,
     exposed := false, born := 1, died := none }
 def mR : Mem := { blocks := fun b => if b = 1 then some blkA7 else none, next := 2, clock := 2, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 def aElem : Ast.Expr := .mk (.var (.local "a")) intTy .lvalue default
-def kRet : Cont := .endBlock [1] (.endBlock [0] .stop)
+def aRead : Ast.Expr := .mk (.conv .lvalue aElem false false) intTy .rvalue default
+def kBody : Cont := .endBlock [0] .stop
+def kRet : Cont := .endBlock [1] kBody
 def tA : Touch := ⟨false, 1, 0, 4, false, false, false⟩
 
 theorem vla_return_reads_then_frees (E : EnvSpec) (e e' : RExpr) (c : ExprCont) (k' : Cont) (a' : Act)
-    (stk : List Frame) (hp : PlugRet e (.hole [tA]) (.val (.int 7) (Footprint.settleCall [tA])) e') :
+    (stk : List Frame) (fp : Footprint) (hp : PlugRet e (.hole fp) (.val (.int 7) fp.settleCall) e') :
+    Step LV E log (.stmt (.vlaExit #["a"] (.ret (some aRead))) kBody actA (.internal e c k' a' :: stk) mR) none
+      (.stmt (.ret (some aRead)) kRet actA (.internal e c k' a' :: stk) mR) ∧
+    Step LV E log (.stmt (.ret (some aRead)) kRet actA (.internal e c k' a' :: stk) mR) none
+      (.expr (.src aRead) .ret kRet actA (.internal e c k' a' :: stk) mR) ∧
+    Step LV E log (.expr (.src aRead) .ret kRet actA (.internal e c k' a' :: stk) mR) none
+      (.expr (.op (.conv .lvalue aElem false false) intTy [.src aElem]) .ret kRet actA (.internal e c k' a' :: stk) mR) ∧
+    Step LV E log (.expr (.op (.conv .lvalue aElem false false) intTy [.src aElem]) .ret kRet actA
+        (.internal e c k' a' :: stk) mR) none
+      (.expr (.op (.conv .lvalue aElem false false) intTy [.loc (.blk 1 0) []]) .ret kRet actA
+        (.internal e c k' a' :: stk) mR) ∧
     Step LV E log (.expr (.op (.conv .lvalue aElem false false) intTy [.loc (.blk 1 0) []]) .ret kRet actA
         (.internal e c k' a' :: stk) mR) none
       (.expr (.val (.int 7) [tA]) .ret kRet actA (.internal e c k' a' :: stk) mR) ∧
@@ -570,7 +586,15 @@ theorem vla_return_reads_then_frees (E : EnvSpec) (e e' : RExpr) (c : ExprCont) 
     Step LV E log (.ret (.int 7) kRet actA (.internal e c k' a' :: stk) mR) none
       (.expr e' c k' a' stk (mR.freeAll [1, 0])) ∧
     mR.aliveB 1 = true ∧ (mR.freeAll [1, 0]).aliveB 1 = false :=
-  ⟨.exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
+  ⟨.vlaExitS rfl fun b hb => by
+      simp only [List.mem_singleton] at hb; subst hb; exact ⟨_, rfl, rfl, rfl⟩,
+    .retSome,
+    .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
+      (.unfold (n := .conv .lvalue aElem false false) (ty := intTy) (cat := .rvalue) (loc := default)
+        (es := [aElem]) rfl),
+    .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here))
+      (.localVar rfl),
+    .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (loadE (c := .int 4 true) (al := 4) (b := 1) (off := 0) rfl rfl
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (Nat.dvd_zero _))) rfl
           (.int (ints := [7, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [7, 0, 0, 0]) rfl))),
@@ -895,6 +919,23 @@ theorem vm_ptr_add_unfolds (m : Mem) (v₁ v₂ : Val) (f₁ f₂ : Footprint) :
     Red ctxV (.op (.vmPtrAdd ptrE idxE sizeE false) intTy [.val v₁ f₁, .val v₂ f₂]) m
       (.op (.vmPtrAdd ptrE idxE sizeE false) intTy [.val v₁ f₁, .val v₂ f₂, .src sizeE]) m :=
   ⟨.vmUnfold (es := [ptrE, idxE]) rfl, .vmStride rfl⟩
+
+/-- **A pending store of an operand stays pending past pointer arithmetic
+on a pointer to a variable length array** (`Red.pendLift`,
+`liftThrough`), as past `ptrAdd`: in `(*(p + (g = 1)))[0] + probe()`,
+the store of `g = 1` need not precede the element size, the addition,
+nor the read of the element (C17 6.5.16p3), so `probe()` may run after
+the read and still see the old `g`. Once lifted, the element size is
+started under the pending store (`Red.vmStride`). The same holds for
+`vmPtrDiff`. -/
+theorem vm_ptr_add_lifts_pend (m : Mem) (st : PendStore) (v₁ v₂ : Val) (f₁ f₂ : Footprint) :
+    Red ctxV (.op (.vmPtrAdd ptrE idxE sizeE false) intTy [.val v₁ f₁, .pend st (.val v₂ f₂)]) m
+      (.pend st (.op (.vmPtrAdd ptrE idxE sizeE false) intTy [.val v₁ f₁, .val v₂ f₂])) m ∧
+    Red ctxV (.op (.vmPtrAdd ptrE idxE sizeE false) intTy [.val v₁ f₁, .val v₂ f₂]) m
+      (.op (.vmPtrAdd ptrE idxE sizeE false) intTy [.val v₁ f₁, .val v₂ f₂, .src sizeE]) m ∧
+    Red ctxV (.op (.vmPtrDiff ptrE idxE sizeE) intTy [.pend st (.val v₁ f₁), .val v₂ f₂]) m
+      (.pend st (.op (.vmPtrDiff ptrE idxE sizeE) intTy [.val v₁ f₁, .val v₂ f₂])) m :=
+  ⟨.pendLift (i := 1) rfl rfl, .vmStride rfl, .pendLift (i := 0) rfl rfl⟩
 
 /-- A block of 48 bytes (four rows of `int[3]`). -/
 def mRows : Mem := (Mem.empty.alloc 48 16).1

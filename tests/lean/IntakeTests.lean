@@ -916,6 +916,10 @@ private def has (id : String) (src : String) : Bool :=
 -- scope, which gets no `vlaExit` (C-SEMANTICS.md, Intake refusals for VLAs;
 -- lean-c-frontend#197): refused, as an `asm` statement.
 #guard has "slice.asm" "void f(int n) { { int a[n]; asm volatile(\"\" : : \"r\" (({ goto out; 0; }))); } out: ; }"
+-- An update of a `volatile` pointer to a VLA, whose read and write the
+-- frontend's `p = p + 1` lets other events come between (C-SEMANTICS.md,
+-- Intake refusals for VLAs): refused, as a `volatile` type.
+#guard has "slice.type" "int f(int n, volatile int *t) { int a[4][n]; int (*volatile p)[n] = a; (void)((p++, 0) + *t); return 0; }"
 -- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
 -- since the declaration of the pointer is refused already.)
 -- Complex constants, `__real__` and `__builtin_complex`.

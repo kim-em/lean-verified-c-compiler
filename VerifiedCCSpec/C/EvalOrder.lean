@@ -88,11 +88,18 @@ of `&&`, `||`, `?:` or the comma (a sequence point follows it, 6.5.13p4,
 6.5.14p4, 6.5.15p4, 6.5.17p2), not a compound literal (its initialisers
 are indeterminately sequenced with each other, 6.7.9p23; the store of
 the last one evaluated could come later, a known imprecision,
-docs/C-SEMANTICS.md), nor any other node, conservatively. -/
+docs/C-SEMANTICS.md), nor any other node, conservatively. Pointer
+arithmetic on a pointer to a variable length array (`vmPtrAdd`,
+`vmPtrDiff`) is lifted through as `ptrAdd` and `ptrDiff` are: its
+run-time element size (`Red.vmStride`) reads only the saved bounds, and
+C17 does not sequence an operand's store before it (6.5.6p8, 6.5.16p3).
+Not `vlaSizeof`, whose one operand is the size expression, which
+stores nothing (an evaluated operand is a comma before it). -/
 def liftThrough : ExprNode → Bool
   | .conv .. | .unary .. | .logNot _ | .deref .. | .addrOf _ | .member .. | .bitField ..
   | .arith .. | .cmp .. | .ptrAdd .. | .ptrDiff .. | .assign .. | .compoundAssign ..
-  | .ptrCompoundAssign .. | .intPtrAddAssign .. | .incDec .. | .ptrIncDec .. => true
+  | .ptrCompoundAssign .. | .intPtrAddAssign .. | .incDec .. | .ptrIncDec ..
+  | .vmPtrAdd .. | .vmPtrDiff .. => true
   | _ => false
 
 /-- A sequenced operator a pending store of its last operand may be

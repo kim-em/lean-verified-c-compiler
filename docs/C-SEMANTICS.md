@@ -2546,7 +2546,8 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   waits, unless the store is lifted out of it. It is lifted out of an
   operand of an unsequenced operator (`liftThrough`: conversions,
   arithmetic, comparisons, `*`, `&`, members, pointer arithmetic,
-  assignments, `++`/`--`) and out of the last operand of `&&`, `||`,
+  also on a pointer to a VLA, whose element size reads only the saved
+  bounds (`vm_ptr_add_lifts_pend`), assignments, `++`/`--`) and out of the last operand of `&&`, `||`,
   `?:` and the comma (`liftSeqd`), after which no sequence point comes.
   It is not lifted out of a call's designator or arguments or a
   builtin's operands, which come before the call (6.5.2.2p10), nor out
@@ -3496,11 +3497,13 @@ subtraction, does not check what C17 asks), and each has an intake
 refusal of its own, so that lifting the blanket `slice.vla` refusal
 cannot expose it. Each dedicated refusal has a test and a mutant
 (docs/design/MUTATIONS.md). The last entries (the flexible member, the
-`asm` jump and the `void` statement expression) are inherited from rules
+`asm` jump, the `void` statement expression and the update of a
+`volatile` pointer) are inherited from rules
 independent of `slice.vla`, with their own tests: `comp_ok` and the
 mutant `m4s-compok-fam` for the flexible member, and the intake tests
-for `slice.asm` and for the `void` statement expression
-(tests/lean/IntakeTests.lean); those two have no VLA-specific mutant.
+for `slice.asm`, for the `void` statement expression and for the
+`volatile` pointer (tests/lean/IntakeTests.lean); those three have no
+VLA-specific mutant.
 
 **Lifting `slice.vla`.** The PR that admits VLAs into the slice must
 keep every refusal in this list, or fix its cause and drop the refusal
@@ -3645,6 +3648,21 @@ lean-c-frontend
   (lean-c-frontend#173; *Not covered, stuck* above): refused by rules
   independent of `slice.vla`, for the `void` result temporary
   (`slice.type`) and for statement expressions (`slice.expr`).
+* **An update of a `volatile` pointer to a VLA** (`int (*volatile
+  p)[n]`): the frontend's form `p = p + 1` of `p++` is two volatile
+  accesses, a read and a write, with the other operands' events free to
+  come between them, so `(p++, 0) + tick`, `tick` volatile, may read
+  `tick` between the read and the write of `p`. C17 permits that order
+  (6.5p2, 5.1.2.3p6), but it is not the repository's policy for a
+  volatile read-modify-write, whose read and write are consecutive
+  events as GCC emits them (`VolRMW`, *Volatile read-modify-write*).
+  Neither dedicated update refusal above catches it (the index is
+  constant and there is no call). It is refused by a rule independent
+  of `slice.vla`, the refusal of `volatile` types (`slice.type`;
+  tests/lean/IntakeTests.lean). The frontend's dedicated update node
+  (lean-c-frontend
+  [#142](https://github.com/kim-em/lean-c-frontend/issues/142)), given
+  `VolRMW`'s events, lifts it.
 
 `alloca` through the libc name (a macro for `__builtin_alloca` in
 glibc's `<alloca.h>`) is the builtin once the embedder declares it.
