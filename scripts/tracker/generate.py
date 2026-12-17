@@ -363,7 +363,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
             rs = per_prog.get(name, {})
             tags = " ".join(f'<span class="tag" title="{esc(ubs[u]["title"])}">{esc(u)}</span>'
                             for u in sorted(rs, key=lambda u: ub_order(ubs, u)))
-            cells.append(f"<td>{tags}</td><td class=\"spacer-col\"></td>")
+            cells.append(f"<td class=\"tags\">{tags}</td><td class=\"spacer-col\"></td>")
             out.append("<tr>" + "".join(cells) + "</tr>")
         out.append("</tbody>")
     out.append("</table></div>")
@@ -380,12 +380,12 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     for u in sorted((u for u in ubs if ustats[u]["programs"]), key=lambda u: ub_order(ubs, u)):
         s, ub = ustats[u], ubs[u]
         note = f'<br><span class="text-grey small">{esc(ub["note"])}</span>' if ub.get("note") else ""
-        out.append(f'<tr id="u-{esc(u)}"><td><span class="tag">{esc(u)}</span> {esc(ub["title"])}{note}</td>'
+        out.append(f'<tr id="u-{esc(u)}"><td class="wrap"><span class="tag">{esc(u)}</span> {esc(ub["title"])}{note}</td>'
                    f'<td class="text-right">{len(s["programs"])}</td>'
                    f'<td class="text-right">{len(s["only"])}</td>'
                    f'<td class="text-right">{s["diags"]}</td>'
                    f"<td>{' '.join(f'<code>{esc(c)}</code>' for c in sorted(s['codes']))}</td>"
-                   f"<td>{ub_links(repo, ub)}</td><td class=\"spacer-col\"></td></tr>")
+                   f"<td class=\"wrap\">{ub_links(repo, ub)}</td><td class=\"spacer-col\"></td></tr>")
     out.append("</tbody></table></div>")
 
     # Reasons.

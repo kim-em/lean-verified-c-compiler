@@ -6,7 +6,9 @@
  */
 p.intro { max-width: 60em; margin-left: auto; margin-right: auto; }
 .small { font-size: 0.8em; }
-td.wrap { white-space: normal; min-width: 20em; max-width: 50em; }
+td.wrap { white-space: normal; min-width: 16em; max-width: 50em; }
+td.tags { white-space: normal; min-width: 14em; max-width: 24em; }
+td.tags .tag { margin: 0.1rem 0; }
 tr.kind-row th {
   text-align: left;
   background-color: var(--bg-secondary-color, #f3f3f6);
