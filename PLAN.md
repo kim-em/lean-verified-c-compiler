@@ -1269,8 +1269,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       specification permits, with contract violations excused. Its
       premise is that the environment makes progress on the work it
       controls: between control passing to it and its next event that
-      returns control or ends the process, it takes finitely many steps.
-      Time spent in callbacks into the units does not count as the
+      returns control or ends the process, it takes finitely many steps,
+      and each pending external invocation reaches its return or a
+      process end after finitely many environment steps and finitely many
+      callbacks into the units (a contract may also rule out an
+      unbounded callback sequence itself). Without the second part an
+      external call could call back forever, each turn finite, and never
+      return. Time spent in callbacks into the units does not count as the
       environment's, so a callback that loops is divergence of compiled
       code, which the statement rules out. `CImplements units E sym spec`
       is for an environment `E` and a relation on arguments, result and
@@ -1319,8 +1324,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       environment-progress premise, the image does one of four things:
       - returns as specified;
       - ends the process as the specification permits;
-      - ends in a witnessed stack-exhaustion fault (*Finite stack*; a
-        stack-bound certificate discharges it);
+      - ends in a witnessed stack-exhaustion fault (*Finite stack*). A
+        stack-bound certificate discharges it only together with an
+        entry headroom premise: a foreign caller may enter at any
+        ABI-aligned stack pointer whose return slot fits
+        (`docs/TARGET-SEMANTICS.md`), so the premise bounds the headroom
+        at entry and accounts for foreign stack use before any nested
+        callback;
       - meets a contract violation by the environment during the call
         (`envBad`). That ends the guarantee, not necessarily the
         execution: nothing more is promised about it.
@@ -1381,7 +1391,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       and so on), and this repository runs every check itself, over the
       pruned unit, as the source path does: the pruning policy
       (`Slice.prune`) and the checks stay here, and the frontend only
-      supplies facts. Pruning is keyed by the per-definition pruning
+      supplies facts. Each check runs where the source path runs it:
+      the whole-unit checks (GNU case ranges, refused before elaboration;
+      the constant-overflow check, which covers unused system-header
+      definitions too) on the whole frozen unit before pruning, with
+      their facts kept for every definition, and the others, such as the
+      volatile-designator check, on the pruned unit. A test checks
+      rejection parity on an unused header definition. Pruning is keyed by the per-definition pruning
       origin the frozen AST carries (an occurrence of a file, with its
       role), not by the presumed `loc.file`. The byte-identity exit
       below runs on programs that both paths accept. Every public entry
@@ -1505,7 +1521,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         global anchor to stay global (`docs/design/LINKING.md`). So the
         reader and checker accept that localisation for a definition the
         unit record says is a hidden global, while the link model keeps
-        its cross-unit C linkage. The source side changes too: `C.Linked.WF`, which
+        its cross-unit C linkage. Hidden is about dynamic export, not
+        same-image reachability: a foreign object linked into the same
+        executable or shared object can still call a hidden definition,
+        so the source startup and target entry rules keep such symbols
+        reachable from same-image foreign code and unreachable from other
+        images; The source side changes too: `C.Linked.WF`, which
         refuses visibility attributes today, accepts them, with the same
         rules for interposition and for which symbols the environment
         can reach, so that annotated files stay under the theorem. Each
@@ -1632,10 +1653,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       target interface and the image check. The pinned `lean.h` does not
       declare `lean_initialize_runtime_module`, and the Lean runtime's
       contracts belong downstream (*Components*), so this milestone pins
-      its own small table of runtime entry prototypes, owned here: each
-      entry is elaborated from the declaration in the pinned Lean
-      source's runtime headers and checked against the symbol the pinned
-      runtime archive defines. It lands with this slice, before both this
+      its own small table of runtime entry prototypes, owned here, which
+      both the target interface and the image check consume. Its source
+      is the pinned Lean commit's runtime definitions (for
+      `lean_initialize_runtime_module`, its `extern "C"` definition in
+      `src/runtime/init_module.cpp`), each entry citing file and line;
+      the symbol in the runtime archive confirms the name only. It lands with this slice, before both this
       exit and milestone 12's bootstrap. EmitC also emits static string objects with a
       flexible-array initialiser (`.m_data = "hello"` in a
       `lean_string_object`), even for a one-line `IO.println`, which the
@@ -1669,7 +1692,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       - milestone 9's atomics, for C that includes `<stdatomic.h>`, and
         its TLS, for the runtime's `PT_TLS` in Lake's default link;
       - declarations without a prototype in the intake, with foreign
-        signatures from the runtime's contract library, and static
+        signatures from this milestone's runtime entry prototype table
+        (*Lean's emitted C*), and static
         flexible-array initialisers, for EmitC's output (*Lean's emitted
         C*), and the modelled RELRO pages, for the Lake PIE link;
       - `noreturn` declarations in the intake: `lean.h` declares the
@@ -1696,6 +1720,24 @@ frontend, report it to `lean-c-frontend` as an issue.
         (frontend milestone 16) and lowering here;
       - `-fstack-clash-protection` is accepted before milestone 11
         under the dated exception in *Hardening options* (decision 62).
+    - **Open for the implementing PRs** (implementation decisions, not
+      design; each is settled in the PR of the issue named):
+      - #244 (lld, image check) and milestone 9's TLS: `.tbss` shares a
+        virtual address with `.init_array` in the Lake PIE, and
+        `Elf.File.sectionOverlapErrors` rejects it; TLS templates must
+        not count as loaded storage while real overlaps stay rejected;
+      - #243 (driver as Lake's compiler): `__has_include` probes of a
+        header that is never included change the compiled branch but not
+        `-M`'s list, so the object trace needs the probe results (or the
+        preprocessed input), with a probe-only header test;
+      - #243: the custom-target fixture has no `lean_exe`, so `lake exe`
+        reports an unknown executable; the docs name the checked script
+        as its launch command and scope the unchecked-`lake exe` warning
+        to packages that use `lean_exe`;
+      - #245 (visibility): a test of a foreign object calling a hidden
+        `lean-cc` function in the same image;
+      - #249 (emitted C): how the runtime entry prototype table is
+        checked against the pinned runtime source.
     - A function-level compiler theorem (a C specification gives a
       Kraken call specification) would be new text in
       `VerifiedCCSpec/Correctness.lean`. It is not part of this
