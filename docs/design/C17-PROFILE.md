@@ -861,12 +861,17 @@ unreachable, and decision 52 makes it exact.
   the type, now keeping the enclosing qualifiers) decide; `Leaf`, which
   has only offsets and types, is not used here, nor is `VolatileAt`.
   Two initialisation steps keep today's exclusion under inherited
-  volatility, stuck rather than writing silently: a string step into a
-  subobject with a volatile part (`Step.initString`'s `volAbove` guard
-  stays, so `volatile struct { char text[4]; } s = { "x" };` is stuck,
-  as today), and the zeroing of an omitted complex member under
-  volatility (`Step.initZeroVol` has no complex event, `VolAbi` no
-  complex case). Both are outside the intake already (main admits no
+  volatility, as on main: a string step into a subobject with a
+  volatile part stays stuck (`Step.initString`'s `volAbove` guard stays,
+  so `volatile struct { char text[4]; } s = { "x" };` is stuck, as
+  today), and the zeroing of an omitted complex member keeps main's
+  behaviour (`Step.initZeroVol` has no complex event, `VolAbi` no
+  complex case): a member itself declared `volatile double _Complex`
+  stays stuck, and one volatile only by inheritance (`volatile struct {
+  int i; double _Complex z; } s = {1};`, where main's `subobject` gives
+  `z` its unqualified declared type) keeps main's plain zero write
+  rather than becoming stuck, a silent write named as an imprecision
+  until `VolAbi` has a complex case. Both are outside the intake already (main admits no
   volatile object or member); an eventful rule for each is a later
   PR's.
   `Step.initAggV`, which today has no rule for a whole aggregate value
@@ -884,7 +889,14 @@ unreachable, and decision 52 makes it exact.
   structures and unions: each member zeroed in layout order, a scalar
   whose inherited qualifiers are volatile by a volatile write, the rest
   plainly, and for a union only the member that zero initialisation
-  initialises (its first named member, 6.7.9p10), not its alternatives.
+  initialises (its first named member, 6.7.9p10), not its alternatives,
+  while the rest of the omitted union's representation (the bytes beyond
+  that member, which other alternatives cover) is zeroed by a plain
+  write with no event, as `Step.initZero` zeroes the whole
+  representation on main: c17-12's choice is kept, so with a `volatile
+  unsigned char c` first member and an earlier initialiser writing 1 to
+  `o.u.bytes[1]`, byte 1 is zero again, as on main, and its retirement
+  stays a separate PR (section 9).
   The split also zeroes the padding of every aggregate it zeroes,
   volatile ones included, by plain writes in layout order (6.7.9p10,
   p21; padding is no scalar object, so the write has no event): on fresh
@@ -1373,9 +1385,16 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   keeps the uninitialised-read rule, so `*q = *p; out = *q;` for an
   uninitialised `unsigned *p` still has no volatile write, as today;
   "today" is main when PR 4 lands, so PR 4 lands after #267's character-
-  read fix if that fix is in main by then, and keeps it: a character
-  read of a byte with `.indet` bits then has exactly the outcomes main's
-  oracle admits for `indet.charRead`, drawn through the same `Choice`:
+  read fix if that fix is in main by then, and keeps every rule main
+  then has that gives indeterminate or unspecified bytes defined reads,
+  not only `indet.charRead`: #267's rule that bytes a member store
+  leaves unspecified (`padding.member`, `padding.store`) are readable
+  through any type is kept too, so after `u.c = 1` in an otherwise
+  unwritten `union { unsigned char c; unsigned i; } u`, `(&u)->i != 0`
+  stays defined, PR 4 giving those bytes' `.indet` bits the outcomes
+  main's oracle admits there. A character read of a byte with `.indet`
+  bits then has exactly the outcomes main's oracle admits for
+  `indet.charRead`, drawn through the same `Choice`:
   under σ_gcc one choice per identity, stable for the run (the byte
   chosen at its first read and kept), so `unsigned char a[1]; unsigned
   char *p = &a[0]; return 1 + *p - *p;` returns 1, and under an oracle
@@ -1689,7 +1708,15 @@ After PR 4, with typed blocks and `ByteSame`:
   (`consAgg` on `t.nonAtomic`, the argument's bytes as for the
   structure), and the same for a return; PR 5b admits by-value atomic
   aggregate parameters and returns only with that binding, otherwise the
-  intake keeps refusing them (`slice.type`).
+  intake keeps refusing them (`slice.type`). In a foreign signature
+  binding is not enough: a foreign call taking a 24-byte
+  `_Atomic(struct S)` by value needs the aggregate calling convention,
+  which `Target.X64.Open.abiSlot` excludes and `Target.Abi.abiTy`
+  rejects (`AbiVal.agg`), and the private libatomic transition covers no
+  ordinary call; PR 5b keeps by-value atomic aggregates in foreign
+  signatures (called external declarations and definitions the
+  environment calls) refused until aggregate ABI matching exists, a
+  dependency of admitting them.
 - In PR 5 the intake keeps refusing atomic aggregates and
   `atomicScalarOk` stays; PR 5b relaxes it to the subset above.
 
@@ -1819,9 +1846,11 @@ code, where its review can check them.
   direct reset;
 - PR 4's valuations are drawn through #267's `Choice`, read
   antitonically (#267, the choice oracle);
-- the order with #267's character-read fix (`indet.charRead`): PR 4
-  keeps whatever main's rule for a character read of an indeterminate
-  byte is when PR 4 lands (section 5.1);
+- the order with #267's read fixes (`indet.charRead`, and the typed
+  reads of bytes a member store leaves unspecified): PR 4 keeps
+  whatever main's rules for reads of indeterminate or unspecified bytes
+  are when PR 4 lands, with the outcomes main's oracle admits (section
+  5.1);
 - the cases found in review where the planned rules would make a
   defined execution undefined, each a detail of the definedness
   preservation proof (the PR 4 checklist).
