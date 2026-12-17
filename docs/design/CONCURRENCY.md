@@ -434,7 +434,15 @@ anyway; section 5.3 and 7.2 give the argument.
    and calls it, and expects the refusal. Its accepted pair is a unit
    with no such declaration that calls the `__atomic_load` builtin on a
    24-byte structure, which the frontend lowers to a call to the same
-   symbol. Whether an access goes to a whole, dedicated block cannot
+   symbol. **Assembly is covered too.** Intake refuses an inline or
+   top-level `asm` template that names a generic helper symbol, or that
+   defines a symbol alias (`.set`, `.equ`, `.weakref`). The
+   linked-image check also rejects any relocation against those
+   symbols outside the call sites that the compiler records for its
+   own lowered calls. A negative fixture has a supported builtin bring
+   in the link reference to `__atomic_load`, and an `asm` template call
+   it with size 4 at offset 7 of an aligned buffer, and expects the
+   refusal. Whether an access goes to a whole, dedicated block cannot
    be decided at intake, so these types are refused outright. An
    accepted program therefore never reaches a partial-word or mixed
    helper, and the semantics needs no placement check and no `wrong`
@@ -3684,7 +3692,16 @@ read that replaces an earlier committed read and is then dropped would
 drop that read's conflicts too. A conflict that the held read takes part in, whether
 against an earlier write or a later one, is noted against it and is
 not yet a verdict. Each note keeps the conflicting access's origin.
-`compoundHeld` commits the read, and each noted conflict then gets
+**A held read becomes irrevocable as soon as it can no longer be
+dropped.** If its right operand has no call left to make, no
+`compoundDrop` can follow, so the read is committed at once and its
+notes become verdicts at that step. A read whose operand still has a
+call stays tentative. If the process ends before that call becomes
+ready, the read is discarded, because in C17 it is sequenced after a
+call that was never made. A fixed-schedule regression has thread A
+take the early read of `g += y * 2`, and thread B write `g` without
+ordering and then call `_Exit` before A's compound store, and expects
+the race. Otherwise, `compoundHeld` commits the read, and each noted conflict then gets
 3.3's verdict for its origins: `wrong` for a race between two
 accesses of origin `prog`, and `envWrong` for one in which the
 environment's access takes part. A regression has a foreign worker
@@ -4676,10 +4693,14 @@ undefined behaviour the sequential one lacks (mixed-size atomic access,
 that reach the last thread's TLS (2.1) are a different case: the TLS
 PR's sequential semantics already ends the initial thread before
 process exit with `EnvOp.threadExit`, which is `envBad`, and
-`Beh.Improves` excuses the target after `envBad` as after `wrong`. So
-there the two semantics classify the execution differently, but
-neither guarantees more. So the concurrent theorem says less
-about such a single-threaded program than the sequential theorem does.
+`Beh.Improves` excuses the target after `envBad` as after `wrong`.
+`EnvBadOps.threadExit` rejects that operation before any handler runs,
+while the concurrent machine runs the handlers and goes `wrong` only
+at a handler's access to the retired TLS. So in that case the
+sequential verdict comes at an earlier prefix and excuses more, and
+the concurrent theorem constrains the longer prefix. The mixed-size
+case goes the other way. So for single-threaded programs neither
+theorem implies the other.
 A corollary would need hypotheses that exclude exactly those cases, and
 it would be weaker than what is already proved. The two families state
 different things about different semantics, so keeping both is not a
