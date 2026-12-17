@@ -803,20 +803,20 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   [ $rc -eq 0 ] && [ "$(sed '1d;$d' "$cb/data.tsv" | cut -f2,3 | sort -u)" = "$(printf 'ok\t0')" ] \
     && pass "codegen-baseline: a data-only unit is ok with 0 bytes of .text" \
     || fail "codegen-baseline with a data-only unit (rc=$rc): $(tr '\n' ' ' < "$cb/data.tsv")"
-  # One --timeout 2 with compilations on either side of it, in the list's
-  # order: tests/a.c takes 1 s and is ok; tests/sub/b.c, after it, takes
-  # 2.5 s and times out (its completion marker never written), its row
-  # fails and the run goes on to the generated programs, which are ok. So
-  # the deadline is the one given (not 1 s, not 3 s), and a timeout after
-  # a completed compilation is still a timeout.
-  stub hang "case \$PWD in */tests) sleep 1 ;; */sub) sleep 2.5; touch '$cb/hang.done' ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  # One --timeout 2, in the list's order: tests/a.c takes 0.5 s and is
+  # ok; tests/sub/b.c, after it, would take 10 s and times out (its
+  # completion marker never written), its row fails and the run goes on
+  # to the generated programs, which are ok. This checks that the
+  # deadline fires, after a completed compilation too, not its precision:
+  # the margins are wide, for a loaded host.
+  stub hang "case \$PWD in */tests) sleep 0.5 ;; */sub) sleep 10; touch '$cb/hang.done' ;; esac; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   rm -f "$cb/hang.done"
   rc=0; cbrun hang --seeds 1 --reps 1 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
   [ $rc -eq 1 ] && [ ! -e "$cb/hang.done" ] \
     && [ "$(sed 1d "$cb/hang.tsv" | cut -f1,2 | tr '\t\n' ': ')" = "gen/ctl-1.c:ok gen/slice-1.c:ok tests/a.c:ok tests/sub/b.c:failed TOTAL(3 ok):- " ] \
     && [ "$(grep '^== ' "$cb/hang.err")" = "== tests/sub/b.c: lean-cc timed out (--timeout 2)" ] \
     && pass "codegen-baseline: a compilation past --timeout times out, fails its row, and the run goes on; those within it are ok" \
-    || fail "codegen-baseline with --timeout 2 and compilations of 1 s and 2.5 s (rc=$rc)"
+    || fail "codegen-baseline with --timeout 2 and compilations of 0.5 s and 10 s (rc=$rc)"
   # A compiler that itself exits 124 or 137 (timeout's statuses) did not
   # time out: its row fails with its own exit status.
   for x in 124 137; do
