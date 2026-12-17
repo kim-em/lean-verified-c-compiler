@@ -4,7 +4,11 @@
 # scripts/tracker/unblockers.toml: what unblocks each of lean-cc's refusal
 # reasons, for the software tracker page (docs/TRACKER.md).
 #
-# [[unblocker]]: a piece of work that removes some refusals.
+# [[unblocker]]: a category of refusals, named for the piece of work that
+# removes them. The categories cover lean-cc's coded diagnostics, the
+# synthesized driver.option refusal of an unsupported option and
+# driver.refusal for the driver's own uncoded rejections (collect.py), and
+# "unclassified" for a refusal no rule matches or one without a code.
 #   id         unique key, referenced by the rules below
 #   title      what the work is
 #   order      rough order in which we will get to it (lower is sooner);
@@ -13,11 +17,14 @@
 #   milestone  the PLAN.md milestone, as text ("" if none)
 #   prs        open pull requests (numbers) that carry the work
 #   issues     open issues (numbers) about it
+#   frontend_issues  lean-c-frontend issues (numbers) about it
 #   note       optional, one line shown on the page
 #
 # [[rule]]: maps a diagnostic to an unblocker. A diagnostic is lean-cc's
 # error line "... [CODE]" (CODE is slice.*, bounds.*, names.* from this
-# repository's intake, or profile.* and the like from lean-c-frontend).
+# repository's intake, or profile.* and the like from lean-c-frontend), or
+# one the collector synthesizes for an uncoded line: driver.option (the
+# driver's refusal of an option) or driver.refusal (its other rejections).
 #   code       the diagnostic code, exactly; or "PREFIX.*" for every code
 #              with that prefix; or "*" for any code
 #   match      optional regex (Python syntax), searched in the message
@@ -98,6 +105,15 @@ title = "Variadic function definitions (va_start, va_arg)"
 order = 20
 plan = "milestones"
 milestone = "4 (varargs)"
+prs = []
+issues = []
+
+[[unblocker]]
+id = "abi-domain"
+title = "Definitions with parameters or results outside the ABI relation's domain"
+order = 20
+plan = "milestones"
+milestone = "4 (language slices)"
 prs = []
 issues = []
 
@@ -230,6 +246,15 @@ prs = [169, 187]
 issues = []
 
 [[unblocker]]
+id = "codegen-settings"
+title = "Code-generation settings the verified backend does not implement yet (sections, frame pointer, unwind tables, -fexceptions, -fno-plt)"
+order = 41
+plan = "the-compiler"
+milestone = ""
+prs = []
+issues = []
+
+[[unblocker]]
 id = "vla"
 title = "VLAs and alloca"
 order = 50
@@ -244,6 +269,15 @@ title = "Thread-local storage"
 order = 51
 plan = "milestones"
 milestone = "9 (TLS)"
+prs = []
+issues = []
+
+[[unblocker]]
+id = "hardening-debug"
+title = "Hardening options and debug information"
+order = 70
+plan = "milestones"
+milestone = "11 (hardening and debug information)"
 prs = []
 issues = []
 
@@ -277,6 +311,16 @@ issues = []
 # --- Outside the plan -------------------------------------------------------
 
 [[unblocker]]
+id = "common"
+title = "Tentative definitions shared across units (-fcommon)"
+order = 89
+plan = "the-compiler"
+milestone = ""
+prs = []
+issues = []
+note = "lean-cc rejects -fcommon by design (docs/DRIVER.md): a program with a tentative definition of one variable (C17 6.9.2) in several units breaks C17 6.9p5, which allows one external definition; -fcommon emits each tentative definition that supplies its unit's definition as a common symbol, which the linker merges with the others or resolves to the one initialised definition, the extension of C17 J.5.11."
+
+[[unblocker]]
 id = "unsupported"
 title = "Not supported (long double, _BitInt, __int128, other targets)"
 order = 90
@@ -285,6 +329,49 @@ milestone = ""
 prs = []
 issues = []
 note = "PLAN.md, Language scope, Not supported: rejected by design."
+
+# lean-c-frontend's own refusals, each with its issue there (ledger
+# decision 76).
+
+[[unblocker]]
+id = "computed-goto"
+title = "Computed goto and label addresses (goto *p, &&label)"
+order = 91
+plan = "coordination-between-the-four-repositories"
+milestone = ""
+prs = []
+issues = []
+frontend_issues = [229]
+
+[[unblocker]]
+id = "flexible-init"
+title = "Initialisers of flexible array members"
+order = 92
+plan = "coordination-between-the-four-repositories"
+milestone = ""
+prs = []
+issues = []
+frontend_issues = [214]
+
+[[unblocker]]
+id = "math-builtins"
+title = "Math builtins (__builtin_floor, __builtin_ceil, __builtin_copysign)"
+order = 93
+plan = "coordination-between-the-four-repositories"
+milestone = ""
+prs = []
+issues = []
+frontend_issues = [230]
+
+[[unblocker]]
+id = "return-void-expr"
+title = "return with an expression in a void function (the GNU C extension of returning a void expression)"
+order = 94
+plan = "coordination-between-the-four-repositories"
+milestone = ""
+prs = []
+issues = []
+frontend_issues = [231]
 
 [[unblocker]]
 id = "frontend"
@@ -298,7 +385,7 @@ note = "Report to lean-c-frontend if the program is valid C17 for the target."
 
 [[unblocker]]
 id = "unclassified"
-title = "Unclassified: add a rule to scripts/tracker/unblockers.toml"
+title = "Unclassified (no rule matches the reason, or the refusal has no diagnostic code to match)"
 order = 99
 plan = ""
 milestone = ""
@@ -383,6 +470,21 @@ code = "slice.expr"
 match = "varargs builtins|\\bva_(arg|start|end|copy)\\b"
 unblocker = "varargs-defs"
 
+# A definition outside the ABI relation's domain (Slice.checkCovered,
+# decision 50): a variadic definition is varargs-defs; any other is
+# abi-domain (for example an enumerated or va_list parameter, an aggregate
+# or long double parameter or result, an old-style parameter recorded with
+# an atomic type the default promotions change, such as _Atomic short; an
+# ordinary promoted short or float is covered; AbiDomain.lean, DefCovered).
+[[rule]]
+code = "slice.abi"
+match = "is variadic"
+unblocker = "varargs-defs"
+
+[[rule]]
+code = "slice.abi"
+unblocker = "abi-domain"
+
 [[rule]]
 code = "slice.expr"
 match = "only direct calls"
@@ -453,9 +555,13 @@ unblocker = "aggregates"
 code = "slice.discarded-lvalue"
 unblocker = "aggregates"
 
+# lean-c-frontend's stmt.return-value refuses any return with an
+# expression in a void function (C17 6.8.6.4p1); the GNU C extension,
+# returning a void expression, is what #231 would admit, and the intake's
+# slice.return-void then refuses it too: two checks, one unblocker.
 [[rule]]
 code = "slice.return-void"
-unblocker = "functions"
+unblocker = "return-void-expr"
 
 [[rule]]
 code = "slice.global"
@@ -551,6 +657,64 @@ unblocker = "unsupported"
 code = "driver.refusal"
 unblocker = "driver"
 
+# The driver's refusal of an option it rejects by design (Driver/Flags.lean).
+[[rule]]
+code = "driver.option"
+match = "^'-fcommon' "
+unblocker = "common"
+
+# -fpic and -fPIC: position-independent code arrives in milestone 6
+# (Driver/Flags.lean, whyPic), not refused by design.
+[[rule]]
+code = "driver.option"
+match = "^'-f(pic|PIC)' is not supported: "
+unblocker = "pic"
+
+# The hardening options (-fstack-protector*, -fcf-protection, -mshstk,
+# ...), split DWARF and the verified backend's debug information (-g at
+# any level above 0): milestone 11 (Driver/Flags.lean, whyHardening; docs/DRIVER.md).
+[[rule]]
+code = "driver.option"
+match = "is not supported: (the hardening options arrive in milestone 11|split DWARF .*debug information is milestone 11)"
+unblocker = "hardening-debug"
+
+[[rule]]
+code = "driver.option"
+match = "^'-g[0-9]?' is not supported: the verified backend that compiles "
+unblocker = "hardening-debug"
+
+# The verified backend's other refusals (Driver/Build.lean,
+# verifiedRefusal; docs/DRIVER.md, Code-generation settings): planned
+# work, not refusals by design. A visibility other than default matters
+# for shared objects, milestone 6.
+[[rule]]
+code = "driver.option"
+match = "^'-fvisibility=[^']*' is not supported: the verified backend that compiles "
+unblocker = "pic"
+
+[[rule]]
+code = "driver.option"
+match = "is not supported: the verified backend that compiles "
+unblocker = "codegen-settings"
+
+# What lean-c-frontend cannot take yet with C input (-Werror,
+# -pedantic-errors and the like: Driver/Frontend.lean): frontend work.
+[[rule]]
+code = "driver.option"
+match = "^'[^']*' is not supported with C input yet \\("
+unblocker = "frontend"
+
+# -ftls-model=: thread-local storage arrives in milestone 9
+# (Driver/Flags.lean, whyTls).
+[[rule]]
+code = "driver.option"
+match = "^'-ftls-model=[^']*' is not supported: "
+unblocker = "tls"
+
+[[rule]]
+code = "driver.option"
+unblocker = "unsupported"
+
 [[rule]]
 code = "names.*"
 unblocker = "names"
@@ -625,6 +789,27 @@ unblocker = "floats"
 [[rule]]
 code = "profile.*"
 unblocker = "gnu-ext"
+
+[[rule]]
+code = "unsupported.computed-goto"
+unblocker = "computed-goto"
+
+[[rule]]
+code = "unsupported.label-address"
+unblocker = "computed-goto"
+
+[[rule]]
+code = "unsupported.flexible-init"
+unblocker = "flexible-init"
+
+[[rule]]
+code = "unsupported.builtin"
+match = "'__builtin_(floor|ceil|copysign)'"
+unblocker = "math-builtins"
+
+[[rule]]
+code = "stmt.return-value"
+unblocker = "return-void-expr"
 
 [[rule]]
 code = "*"
