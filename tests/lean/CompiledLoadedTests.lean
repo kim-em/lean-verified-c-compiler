@@ -249,14 +249,15 @@ theorem statements_take_target : True := by
       for c in [``CFrontend.Target.x86_64_linux, ``CFrontend.Target.x86_64_linux_ldbl64,
           ``CFrontend.Target.aarch64_linux, ``CFrontend.Target.all] do
         if d.value.getUsedConstants.contains c then throwError m!"{n} names {c}"
-  -- and in the statements every use of the target-taking definitions
+  -- and in the statements, and in the definitions themselves (`ImageStart`'s
+  -- link premise and startup memory, say), every use of the target-taking definitions
   -- (the link premise, the loader's interface, the startup states and the
   -- source semantics) is at the statement's own `T`, not at another target
   -- (`default`, say).
   run_tac do
     let env ← Lean.getEnv
     let users := [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageMem, ``Main.ImageStart, ``Main.pins, ``Main.pin]
-    for n in [``Main.RefinesAt, ``Main.SafeAt] do
+    for n in users ++ [``Main.RefinesAt, ``Main.SafeAt] do
       let some (.defnInfo d) := env.find? n | throwError m!"{n} is not a definition"
       let .lam _ _ body _ := d.value | throwError m!"{n} does not take the target first"
       let T : Lean.Expr := .fvar ⟨`statementTarget⟩
@@ -264,6 +265,7 @@ theorem statements_take_target : True := by
       if let some e := body.find? fun e => users.any e.isAppOf && e.getAppNumArgs ≥ 1 && e.getArg! 0 != T then
         throwError m!"{n} uses {e.getAppFn} at a target other than its own"
       for u in [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageStart] do
+        unless n == ``Main.RefinesAt || n == ``Main.SafeAt do continue
         unless (body.find? (·.isAppOf u)).isSome do throwError m!"{n} does not use {u}"
   trivial
 

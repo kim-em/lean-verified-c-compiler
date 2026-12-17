@@ -631,7 +631,7 @@ undefined behaviour; the target keeps no trace. Theorem 2' assumes the
 intake predicate `Main.Intake` of each unit (`Slice.InSlice ∧
 Frontend.Typed ∧ Proof.Progress.Scoped`), under which lane A proves
 progress (`C.progress_units`); the safe-program corollary assumes `Safe`
-from every initial state of `C.openInit`. The pipeline checks between
+from every image-matching initial state (`ImageStart T units L s₀`). The pipeline checks between
 passes (`Compile.checkLowered`: `Typed`, `Scoped`, `Lc.Ok`;
 `Compile.checkLinearised`: lane D's `ShapeExtra` and the bridge's
 `progExtra`), internal errors that correctness assumes and totality owes
