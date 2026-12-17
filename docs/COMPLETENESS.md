@@ -71,19 +71,23 @@ succeeds": each is a decidable predicate on the AST, stated without the
 compiler. A new predicate needs a stated reason here and in
 COMPILER-ARCH.md (*Open points*).
 
+**Planned rejections of the concurrency profile (milestone 10).** These
+will be reasons of the source check (row 1), added with the profile's
+intake check (docs/design/CONCURRENCY.md), and each is a completeness
+gap:
+
+* every union type, at any depth, in which two distinct members have
+  overlapping `_Atomic` subobjects (CONCURRENCY.md, 1.2.6). C17 defines
+  these programs (5.1.2.4p35: two atomic accesses do not race; 6.5.2.3,
+  footnote 97: reading another member is type punning), but 5.1.2.4p23
+  restricts an atomic load to the side effects on its own member, which
+  x86 store buffering cannot honour.
+
 ## Failures at their own boundaries
 
 These are not branches of `compileUnit` (PLAN.md, *Totality*):
 
 * driver I/O and the frontend's own errors (`Driver/`);
-* a completeness gap the concurrency profile adds (milestone 10,
-  docs/design/CONCURRENCY.md, 1.2.6): `Intake` will refuse every union
-  type, at any depth, in which two distinct members have overlapping
-  `_Atomic` subobjects. C17 defines these programs (5.1.2.4p4 and p35:
-  the accesses do not race; 6.5.2.3, footnote 97: reading another member
-  is type punning). But 5.1.2.4p23 restricts an atomic load to the side
-  effects on its own member, which x86 store buffering cannot honour.
-  The refusal is added with the profile's intake check;
 * assembler rejection: ruled out by the asm library's checker (row 5);
 * unresolved foreign symbols, multiple definitions, duplicate labels,
   layout errors: `Link.link`'s `LinkError`s, a premise on the link

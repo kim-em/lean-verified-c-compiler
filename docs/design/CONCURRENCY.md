@@ -152,12 +152,19 @@ rows for the SDM sections and the GCC manual section to
 
 ### 1.2 What is excluded or strengthened, and why
 
-Each item makes the semantics either refuse a program (a documented
+Most items make the semantics either refuse a program (a documented
 restriction, `docs/C-SEMANTICS.md`, *Restrictions*), or have fewer
 executions than C17 allows. The latter is a **strengthening**. It keeps
 the semantics sound, because every execution it has is one C permits. It
 only restricts the compiler, which must then produce code whose
-behaviours are among the fewer executions. Each strengthening below is
+behaviours are among the fewer executions. **A few items are neither**,
+and each says so: some define what C17 leaves undefined (item 12 makes
+`atomic_init` a relaxed store, so its initialisation race is not one
+here), and some follow a reading of a clause whose literal text the
+machine does not follow (D15's reading of 7.17.3p13, item 2). Where
+such an item admits an execution that C17 does not, the C17 corollary
+excludes it by a stated hypothesis (3.1, 6.2), so the validation claim
+is scoped to the executions it can justify. Each strengthening below is
 one that x86-64 code compiled by the mapping of section 7.1 meets
 anyway; section 5.3 and 7.2 give the argument.
 
@@ -829,7 +836,7 @@ model, completes: the target admits the access with no volatile event
   `_explicit` forms). C17 defines the call (7.17.8.1 and 7.17.8.2 take
   `volatile atomic_flag *`), but the inline lowering makes an atomic
   store or exchange of the flag's byte (`atomicStore`, `atomicExchange`)
-  with no `Event.vol` (R11, 4.2). The access stays atomic; only the
+  with no `Event.vol` (R11, 4.5). The access stays atomic; only the
   event is dropped. The fix is
   kim-em/lean-c-frontend#177: the inline lowering must use the
   parameter's qualified type.
@@ -853,7 +860,7 @@ model, completes: the target admits the access with no volatile event
   `volatile _Atomic int`. C17 defines it, since the generic functions
   take `volatile`-qualified pointers and the cast makes no access
   through an unqualified lvalue. The helper call is an ordinary atomic
-  access (R11, 4.2). #177 does not remove this one either. **The inline
+  access (R11, 4.5). #177 does not remove this one either. **The inline
   scalar path is the same**: with a constant order
   (`atomic_load_explicit((const _Atomic int *)(void *)&v,
   memory_order_acquire)`), the pinned frontend's `atomicObjArg` builds
@@ -863,7 +870,7 @@ model, completes: the target admits the access with no volatile event
   expects no `Event.vol` and no `wrong`.
 
 A `volatile` object that is visible at the call is still refused
-statically by `Intake` (R11, 4.2, 6.2), so these entries cover only
+statically by `Intake` (R11, 4.5, 6.2), so these entries cover only
 what intake cannot see. C4c records them in `docs/C-SEMANTICS.md`,
 *Known imprecisions*.
 
@@ -1710,7 +1717,12 @@ one outside the journalled operations, except the listed bookkeeping
 reads that are not accesses of the program: the pointer scan of
 `Mem.Reachable` that `Mem.ExposeClosure` runs at an external call
 reads no object on the program's behalf, so it is exempt and not
-journalled. A test has one thread pass `&shared` to a no-op external
+journalled. So is `Mem.CasWriteBack`'s extraction of the bytes of a
+failed compare-exchange's read (`VerifiedCCSpec/C/Atomic.lean`): the
+read is the atomic one already recorded, and only the ordinary write of
+those bytes to `*expected` is a new access. A test has a relaxed
+compare-exchange fail against a peer's atomic store with a private
+`expected`, and expects no race. A test has one thread pass `&shared` to a no-op external
 function while another writes a pointer member of `shared` with no
 ordering, and expects no race. A litmus test copies a shared
 structure as a whole (`dst = shared`) while a peer writes one member
@@ -1915,7 +1927,18 @@ One requirement is new:
   that is not writable (1.2.7). These need no history entry; the label
   names only the operation and its address (`AtomicUB.access o a n`),
   and the concurrent rule checks them against the view memory's blocks
-  and permissions, as the sequential rule does today. **The accesses
+  and permissions, as the sequential rule does today. **A dead operand
+is still race-checked against its lifetime end**: an operand that
+identifies a block whose lifetime has ended is checked, as an access of
+its range, against the block's lifetime-end record (1.2.10) before the
+failure. If the end has origin `env` and is unordered with the access,
+the verdict is `envWrong`, as when the access comes first (3.3: the
+attribution does not depend on the order). If the end happens before
+the access, or has origin `prog`, it is the program's use after the
+lifetime (`wrong`). Tests: foreign code frees its own allocation and a
+unit then makes an unordered atomic load through a retained pointer
+(`envWrong`), and the same with the free ordered before the load
+(`wrong`). **The accesses
   that precede the failure are still made and race-checked first**, in
   4.1's order: an inline compare-exchange reads `*expected` before its
   `lock cmpxchg`, so if a foreign thread wrote `*expected` with no
