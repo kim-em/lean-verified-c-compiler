@@ -546,8 +546,9 @@ spike's rule). An unrevealed block may be placed at any address, above
 `Mem.addrBound` too (`Mem.Consistent`, issue #309), so an object that
 does not fit the address space on its own (`Block.Fits`;
 docs/C-SEMANTICS.md, *Restrictions*, 1 (a)) is one case, and, in a
-consistent memory whose recorded comparisons do not depend on the new
-block, the only one (`Proof.CStep.alloc_consistent`). A `const` object's block is read-only (`localKind`), and
+consistent memory with no block at or beyond `next` whose recorded
+comparisons do not depend on the new block, the only one
+(`Proof.CStep.alloc_consistent`). A `const` object's block is read-only (`localKind`), and
 records the bytes of its volatile-qualified subobjects (`volRanges`,
 `Mem.Block.volatile`); its alignment is `localAlign`'s. -/
 inductive AllocLocals : Act → Mem → List String → Act → Mem → List BlockId → Prop

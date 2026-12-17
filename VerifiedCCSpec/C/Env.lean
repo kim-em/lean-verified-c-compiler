@@ -231,8 +231,8 @@ operations before it are permitted, and a read of a live shared byte
 fails in `ReadOK` (`ExposeFrags`, then the closure): the byte's pointer
 fragment cannot be exposed (`readExpose`), or, after the exposure, with
 a byte value `ReadOK` would accept from it, the sharing closure cannot
-be taken (`readClosure`). A permitted response that reaches it is
-undefined (`Step.envPlaceUB`). -/
+be taken (`readClosure`). `Step.envPlaceUB` makes a permitted response
+that reaches it undefined when, besides, no `EnvOps` succeeds. -/
 inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readExpose {m a v ops b blk base} : SharedAt m a b blk base →
       (¬ ∃ m₁, ExposeFrags m [blk.contents (a - base)] m₁) → EnvPlaceFail A m (.read a v :: ops)

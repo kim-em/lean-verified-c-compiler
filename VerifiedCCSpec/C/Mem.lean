@@ -357,8 +357,7 @@ reveal gives a pointer into or one past an object is representable as a
 not fire); the conversion `(long)&x` itself can still fail, for want of
 an address (docs/C-SEMANTICS.md, *Restrictions*, 1 (b)). An unrevealed
 block has no upper bound on its position, but must fit the address space
-on its own at its alignment (`Block.Fits`): its address is never
-observed, so it never needs to be one (issue #309,
+on its own at its alignment (`Block.Fits`; issue #309,
 docs/design/RESOURCE-FAULT.md). -/
 def addrBound : Nat := 2 ^ 47
 
@@ -393,8 +392,8 @@ theorem _root_.VerifiedCC.C.Block.placed_of_le {blk : Block} {x : Nat} (h₀ : x
 /-- `pl` is a placement of all the blocks of `m` consistent with
 everything observed: each block at a nonzero multiple of its own
 alignment, fitting the address space (`Block.Fits`: a revealed block below
-the bound `addrBound`, one past its end included; an unrevealed one
-anywhere, its address never being observed), at its revealed address if
+the bound `addrBound`, one past its end included; an unrevealed one with
+no upper bound from `Consistent` but the recorded comparisons), at its revealed address if
 it has one; blocks whose lifetimes overlap disjoint; every recorded
 comparison with its outcome. (The spike's `Consistent`, with per-block
 alignment and the target's address space for revealed addresses.) -/
@@ -597,8 +596,8 @@ def observe (m : Mem) (p q : Ptr) (r : Bool) : Mem :=
 /-- Pointer equality (C11 6.5.9p6), as in the spike: within one block by
 offset; otherwise by address when both are revealed; otherwise `false`
 unless some placement that counts (`Placement`, through `MayAlias`)
-makes them equal, and then unspecified (recorded by the step with
-`observe`). -/
+makes them equal, and then any result some placement that counts gives
+(`PlaceWith`), recorded by the step with `observe`. -/
 inductive PtrEq (m : Mem) : Ptr → Ptr → Bool → Prop
   | sameBlock {b o₁ o₂} : m.isAlive b → PtrEq m (.blk b o₁) (.blk b o₂) (o₁ == o₂)
   | known {p q a₁ a₂} : LivePtr m p → LivePtr m q →
