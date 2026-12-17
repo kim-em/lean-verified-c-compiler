@@ -47,16 +47,29 @@ def Linked.enums (L : Linked) (u : Nat) : Array EnumInfo :=
   | some P => P.enums
   | none => #[]
 
-/-- The compatible enumerated types of unit `u₁` and unit `u₂` (C11
-6.2.7p1): within one unit, an entry only with itself (a unit's table has
-one entry per enumerated type, so two entries are two types, 6.7.2.2p4
-and 6.7.2.3p5); across units, entries with the same tag and constants
-(`enumMatch`). -/
-def Linked.enumRel (L : Linked) (u₁ u₂ : Nat) (a b : Nat) : Bool :=
-  if u₁ = u₂ then a == b else
-    match (L.enums u₁)[a]?, (L.enums u₂)[b]? with
-    | some e, some e' => enumMatch e e'
-    | _, _ => false
+/-- The compatible integer type of entry `e` of unit `u`'s enum table
+(C17 6.7.2.2p4, `EnumInfo.compatible`, GCC's choice), if the entry is
+complete: an incomplete one (a GNU forward reference) has none yet. -/
+def Linked.enumInt (L : Linked) (u : Nat) (e : Nat) : Option IntKind :=
+  match (L.enums u)[e]? with
+  | some i => if i.complete then some i.compatible else none
+  | none => none
+
+/-- The enumerated types of unit `u₁` and unit `u₂` as `tyCompatIn`
+compares them (`EnumCmp`). Compatible entries (C11 6.2.7p1): within one
+unit, an entry only with itself (a unit's table has one entry per
+enumerated type, so two entries are two types, 6.7.2.2p4 and 6.7.2.3p5);
+across units, entries with the same tag and constants (`enumMatch`).
+Each unit's entries have the compatible integer types of its own table
+(`enumInt`). -/
+def Linked.enumRel (L : Linked) (u₁ u₂ : Nat) : EnumCmp where
+  rel a b :=
+    if u₁ = u₂ then a == b else
+      match (L.enums u₁)[a]?, (L.enums u₂)[b]? with
+      | some e, some e' => enumMatch e e'
+      | _, _ => false
+  left := L.enumInt u₁
+  right := L.enumInt u₂
 
 /-- A symbol of the linked program: one with external linkage is global
 (`unit = none`); one with internal or no linkage belongs to its unit (C11
@@ -310,7 +323,8 @@ def Linked.CompatBy (L : Linked) (u₁ u₂ : Nat) (P : (Nat → Nat → Bool) �
 compatible types (C11 6.2.7p1; `tyCompatIn`): typedef spellings ignored,
 qualifiers of nested types compared, structures and unions compared
 member by member through the units' tables (`CompatBy`), and enumerated
-types by their constants (`enumRel`). -/
+types by their constants, and with their compatible integer types, each
+read in its unit's table (`enumRel`). -/
 def Linked.CompatTy (L : Linked) (u₁ u₂ : Nat) (t₁ t₂ : CType) : Prop :=
   L.CompatBy u₁ u₂ (tyCompatIn · (L.enumRel u₁ u₂) t₁ t₂)
 
@@ -353,9 +367,13 @@ structure Linked.WF (L : Linked) : Prop where
   /-- A symbol is an object or a function, not both. -/
   oneKind : ∀ s ∈ L.syms, L.objDecls s = [] ∨ L.funDecls s = []
   /-- All declarations of a symbol have compatible types (C11 6.2.7p2),
-  qualifiers included and typedef names ignored (`Linked.CompatTy`). -/
+  qualifiers included and typedef names ignored (`Linked.CompatTy`). The
+  alignment an aligned typedef gives (`Quals.align`) is no qualifier
+  (`Quals.cvr`): `extern AI g;` and `int g;` for `typedef int AI
+  __attribute__((aligned(8)))` are compatible, as GCC has them; the
+  alignments are compared by `alignDef`. -/
   sameObjType : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s,
-    d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty
+    d.2.type.quals.cvr = d'.2.type.quals.cvr ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty
   sameFunType : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, ∀ d' ∈ L.funDecls s,
     L.CompatTy d.1 d'.1 (.function d.2.type) (.function d'.2.type)
   /-- An old-style definition and a declaration with a prototype agree:

@@ -95,74 +95,96 @@ theorem abiSig_of_compat (T : CFrontend.Target) {f f' : FunType} (h : C.funCompa
     have e3 : (abiSlot T r).map some = (abiSlot T r').map some := by rw [hs]
     simp only [e3]
 
-/-- Compatible types have the same scalar size. -/
-theorem scalarSize_of_compatIn (T : CFrontend.Target) {R E : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R E t t' = true) :
-    C.scalarSize T t = C.scalarSize T t' := by
+/-! Across units an enumerated type is compatible with its compatible
+integer type (C17 6.7.2.2p4, `C.tyCompatIn`), and has no scalar size,
+ABI width or slot where that type has one. So these facts are of two
+compatible types that both have one. -/
+
+/-- Compatible types that both have a scalar size have the same one. -/
+theorem scalarSize_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType}
+    (h : C.tyCompatIn R E t t' = true) {x y : Nat} (hx : C.scalarSize T t = some x) (hy : C.scalarSize T t' = some y) :
+    x = y := by
+  suffices e : C.scalarSize T t = C.scalarSize T t' by rw [hx, hy] at e; exact Option.some.inj e
   cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;>
     first | rfl | skip
   all_goals first
+    | (simp [C.scalarSize] at hx hy; done)
     | (obtain rfl := IntKind.eq_of_beq' h; rfl)
     | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
-/-- Compatible types have the same ABI width. -/
-theorem abiWidth_of_compatIn (T : CFrontend.Target) {R E : Nat → Nat → Bool} {t t' : CType}
-    (h : C.tyCompatIn R E t t' = true) : C.abiWidth T t = C.abiWidth T t' := by
+/-- Compatible types that both have an ABI width have the same one. -/
+theorem abiWidth_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType}
+    (h : C.tyCompatIn R E t t' = true) {x y : Nat} (hx : C.abiWidth T t = some x) (hy : C.abiWidth T t' = some y) :
+    x = y := by
+  suffices e : C.abiWidth T t = C.abiWidth T t' by rw [hx, hy] at e; exact Option.some.inj e
   cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;>
     first | rfl | skip
   all_goals first
+    | (simp [C.abiWidth] at hx hy; done)
     | (obtain rfl := IntKind.eq_of_beq' h; rfl)
     | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
-/-- Compatible types have the same ABI slot. -/
-theorem abiSlot_of_compatIn (T : CFrontend.Target) {R E : Nat → Nat → Bool} {t t' : CType}
-    (h : C.tyCompatIn R E t t' = true) : abiSlot T t = abiSlot T t' := by
+/-- Compatible types that both have an ABI slot have the same one. -/
+theorem abiSlot_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType}
+    (h : C.tyCompatIn R E t t' = true) {x y : AbiSlot} (hx : abiSlot T t = some x) (hy : abiSlot T t' = some y) :
+    x = y := by
+  suffices e : abiSlot T t = abiSlot T t' by rw [hx, hy] at e; exact Option.some.inj e
   cases t <;> cases t' <;> simp only [C.tyCompatIn, Bool.false_eq_true] at h <;>
     first | rfl | skip
   all_goals first
+    | (simp [abiSlot, C.abiWidth] at hx hy; done)
     | (obtain rfl := IntKind.eq_of_beq' h; rfl)
     | (rename_i a b; cases a <;> cases b <;> first | rfl | exact absurd h (by decide))
 
 /-- A type compatible with `void` is `void`. -/
-theorem void_of_compatIn {R E : Nat → Nat → Bool} {t t' : CType} (h : C.tyCompatIn R E t t' = true) : t = .void ↔ t' = .void := by
+theorem void_of_compatIn {R : Nat → Nat → Bool} {E : C.EnumCmp} {t t' : CType} (h : C.tyCompatIn R E t t' = true) : t = .void ↔ t' = .void := by
   cases t <;> cases t' <;> simp_all [C.tyCompatIn]
 
-/-- Compatible parameter lists have the same widths. -/
-theorem widths_of_paramsCompatIn (T : CFrontend.Target) {R E : Nat → Nat → Bool} :
-    ∀ {ps ps' : List QualType}, C.paramsCompatIn R E ps ps' = true →
-      (ps.map (·.ty)).mapM (abiSlot T) = (ps'.map (·.ty)).mapM (abiSlot T)
-  | [], [], _ => rfl
-  | .mk t _ _ :: qs, .mk t' _ _ :: qs', h => by
+/-- Compatible parameter lists whose types all have ABI slots have the
+same ones. -/
+theorem widths_of_paramsCompatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} :
+    ∀ {ps ps' : List QualType}, C.paramsCompatIn R E ps ps' = true → ∀ {xs ys : List AbiSlot},
+      (ps.map (·.ty)).mapM (abiSlot T) = some xs → (ps'.map (·.ty)).mapM (abiSlot T) = some ys → xs = ys
+  | [], [], _, _, _, hx, hy => by simp_all
+  | .mk t _ _ :: qs, .mk t' _ _ :: qs', h, xs, ys, hx, hy => by
     simp only [C.paramsCompatIn, Bool.and_eq_true] at h
-    rw [List.map_cons, List.map_cons, List.mapM_cons, List.mapM_cons, widths_of_paramsCompatIn T (R := R) h.2]
-    simp only [QualType.ty, abiSlot_of_compatIn T h.1]
-  | [], _ :: _, h | _ :: _, [], h => by simp [C.paramsCompatIn] at h
+    simp only [List.map_cons, List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, QualType.ty] at hx hy
+    obtain ⟨x, hx1, xs', hx2, rfl⟩ := hx
+    obtain ⟨y, hy1, ys', hy2, rfl⟩ := hy
+    rw [abiSlot_of_compatIn T h.1 hx1 hy1, widths_of_paramsCompatIn T h.2 hx2 hy2]
+  | [], _ :: _, h, _, _, _, _ | _ :: _, [], h, _, _, _, _ => by simp [C.paramsCompatIn] at h
 
-/-- Two compatible prototyped function types have the same signature. -/
-theorem abiSig_of_compatIn (T : CFrontend.Target) {R E : Nat → Nat → Bool} {f f' : FunType} (h : C.funCompatIn R E f f' = true)
-    (hp : f.prototyped = true) (hp' : f'.prototyped = true) :
-    abiSig T (f.params.map (·.ty)) f.ret.ty = abiSig T (f'.params.map (·.ty)) f'.ret.ty := by
+/-- Two compatible prototyped function types that both have an ABI
+signature have the same one. -/
+theorem abiSig_of_compatIn (T : CFrontend.Target) {R : Nat → Nat → Bool} {E : C.EnumCmp} {f f' : FunType} (h : C.funCompatIn R E f f' = true)
+    (hp : f.prototyped = true) (hp' : f'.prototyped = true) {s s' : AbiSig}
+    (hs : abiSig T (f.params.map (·.ty)) f.ret.ty = some s) (hs' : abiSig T (f'.params.map (·.ty)) f'.ret.ty = some s') :
+    s = s' := by
   obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
   obtain ⟨⟨r', rq', rw'⟩, ps', v', p'⟩ := f'
   simp only [FunType.prototyped] at hp hp'
   subst hp hp'
   simp only [C.funCompatIn, C.qtCompatIn, Bool.and_self, ite_true, Bool.and_eq_true] at h
   have hr := h.1.2
-  have hw : (ps.map (·.ty)).mapM (abiSlot T) = (ps'.map (·.ty)).mapM (abiSlot T) :=
-    widths_of_paramsCompatIn T (R := R) h.2.2
-  show abiSig T (ps.map (·.ty)) r = abiSig T (ps'.map (·.ty)) r'
-  unfold abiSig
-  rw [hw]
+  simp only [abiSig, FunType.params, FunType.ret, QualType.ty, Option.bind_eq_bind, Option.bind_eq_some_iff] at hs hs'
+  obtain ⟨xs, hxs, hs⟩ := hs
+  obtain ⟨ys, hys, hs'⟩ := hs'
+  obtain rfl := widths_of_paramsCompatIn T h.2.2 hxs hys
   have hv := void_of_compatIn hr
-  have hs := abiSlot_of_compatIn T hr
   by_cases hr0 : r = .void
-  · subst hr0; rw [hv.mp rfl]
+  · subst hr0
+    obtain rfl := hv.mp rfl
+    rw [← Option.some.inj (hs.symm.trans hs')]
   · have hr0' : r' ≠ .void := fun e => hr0 (hv.mpr e)
-    have e1 : (match r with | .void => (pure none : Option (Option AbiSlot)) | t => (abiSlot T t).map some) =
-        (abiSlot T r).map some := by cases r <;> first | exact absurd rfl hr0 | rfl
-    have e2 : (match r' with | .void => (pure none : Option (Option AbiSlot)) | t => (abiSlot T t).map some) =
-        (abiSlot T r').map some := by cases r' <;> first | exact absurd rfl hr0' | rfl
-    have e3 : (abiSlot T r).map some = (abiSlot T r').map some := by rw [hs]
-    simp only [e3]
+    split at hs
+    · exact absurd rfl hr0
+    split at hs'
+    · exact absurd rfl hr0'
+    simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff, Option.pure_def, Option.some.injEq] at hs hs'
+    obtain ⟨_, ⟨x, hx, rfl⟩, rfl⟩ := hs
+    obtain ⟨_, ⟨y, hy, rfl⟩, rfl⟩ := hs'
+    rw [abiSlot_of_compatIn T hr hx hy]
 
 /-! ### Integer-only signatures (the floats slice, the ABI)
 
@@ -278,9 +300,7 @@ theorem extOf_lookup {S : C.Linked} (hwf : S.WF) {name : String} (hs : (⟨none,
         obtain ⟨u', hu'⟩ := decl g P hP hg hc.1.1.1.1 hk
         obtain ⟨R, -, -, hc'⟩ := hwf.sameFunType _ hs (u, f) hf (u', g) hu'
         simp only [C.tyCompatIn] at hc'
-        have := abiSig_of_compatIn S.target hc' hp hc.1.1.1.2
-        rw [hsig] at this
-        exact Option.some.inj (this.trans hs').symm
+        exact (abiSig_of_compatIn S.target hc' hp hc.1.1.1.2 hsig hs').symm
       · cases hgp
     · cases hgp
   · refine ⟨(name, sig), ?_, rfl⟩

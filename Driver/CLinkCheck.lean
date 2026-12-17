@@ -358,13 +358,13 @@ sorted by key (`k`, `k'`: `memberKey`), when the sorted keys agree
 member then meets the members of its key first in the pool, so the search
 costs no scan of other keys; and members of one union with one key are
 alike (`unnamedKey`), so taking the first loses no correspondence. -/
-def membersCorrB (R E : Nat → Nat → Bool) (k k' : Member → Bool × String) (ms ms' : List Member) : Bool :=
+def membersCorrB (R : Nat → Nat → Bool) (E : EnumCmp) (k k' : Member → Bool × String) (ms ms' : List Member) : Bool :=
   (ms.length == ms'.length && (ms.zip ms').all fun mm => memberMatch R E mm.1 mm.2) ||
     (let s := keyed k ms
      let s' := keyed k' ms'
      s.map (·.1) == s'.map (·.1) && (corr (memberMatch R E) (s.map (·.2)) (s'.map (·.2))).isSome)
 
-theorem membersCorrB_sound {R E : Nat → Nat → Bool} {k k' : Member → Bool × String} {ms ms' : List Member}
+theorem membersCorrB_sound {R : Nat → Nat → Bool} {E : EnumCmp} {k k' : Member → Bool × String} {ms ms' : List Member}
     (h : membersCorrB R E k k' ms ms' = true) : MembersCorrespond R E ms ms' := by
   simp only [membersCorrB, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at h
   rcases h with ⟨hl, ha⟩ | h
@@ -380,24 +380,23 @@ theorem membersCorrB_sound {R E : Nat → Nat → Bool} {k k' : Member → Bool 
 
 /-- `C.CompMatch`, decided (soundly), of entries of the tables `cs₁` and
 `cs₂`. -/
-def compMatchB (K₁ K₂ : UnitKeys) (R E : Nat → Nat → Bool) (c c' : Composite) : Bool :=
+def compMatchB (K₁ K₂ : UnitKeys) (R : Nat → Nat → Bool) (E : EnumCmp) (c c' : Composite) : Bool :=
   c.tag == c'.tag && c.isUnion == c'.isUnion &&
     (!(c.complete && c'.complete) ||
       (c.size == c'.size && c.align == c'.align &&
-        c.hasFlexibleArray == c'.hasFlexibleArray &&
         if c.isUnion then membersCorrB R E (memberKey K₁) (memberKey K₂) c.members.toList c'.members.toList
         else c.members.size == c'.members.size &&
           (c.members.toList.zip c'.members.toList).all fun mm => memberMatch R E mm.1 mm.2))
 
-theorem compMatchB_sound {K₁ K₂ : UnitKeys} {R E : Nat → Nat → Bool} {c c' : Composite}
+theorem compMatchB_sound {K₁ K₂ : UnitKeys} {R : Nat → Nat → Bool} {E : EnumCmp} {c c' : Composite}
     (h : compMatchB K₁ K₂ R E c c' = true) : CompMatch R E c c' := by
   simp only [compMatchB, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true'] at h
   obtain ⟨⟨ht, hu⟩, h⟩ := h
   refine ⟨ht, hu, fun hc => ?_⟩
   rcases h with h | h
   · rw [hc] at h; cases h
-  obtain ⟨⟨⟨hs, ha⟩, hf⟩, hm⟩ := h
-  refine ⟨hs, ha, hf, ?_⟩
+  obtain ⟨⟨hs, ha⟩, hm⟩ := h
+  refine ⟨hs, ha, ?_⟩
   split at hm
   · rename_i hun; simp only [hun, ↓reduceIte]; exact membersCorrB_sound hm
   · rename_i hun; simp only [Bool.not_eq_true] at hun; simp only [hun, Bool.false_eq_true, ↓reduceIte]
@@ -513,7 +512,7 @@ theorem setRel_candSet_mem {cl : List (Nat × Nat)} {a b : Nat}
 
 /-- A pair of the candidate relation `R` matches (`C.CompMatch`, with
 the units' relation `E` of enumerated types). -/
-def pairOK (K₁ K₂ : UnitKeys) (R E : Nat → Nat → Bool) (p : Nat × Nat) : Bool :=
+def pairOK (K₁ K₂ : UnitKeys) (R : Nat → Nat → Bool) (E : EnumCmp) (p : Nat × Nat) : Bool :=
   match K₁.cs[p.1]?, K₂.cs[p.2]? with
   | some c, some c' => compMatchB K₁ K₂ R E c c'
   | _, _ => false
@@ -714,7 +713,7 @@ def symOK (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
   decide ((L.objDefs s).length + (L.funDefs s).length ≤ 1) &&
   ((L.objDecls s).isEmpty || (L.funDecls s).isEmpty) &&
   (L.objDecls s).all (fun d => (L.objDecls s).all fun d' =>
-    decide (d.2.type.quals = d'.2.type.quals) && compatTyB KC L d.1 d'.1 d.2.type.ty d'.2.type.ty) &&
+    decide (d.2.type.quals.cvr = d'.2.type.quals.cvr) && compatTyB KC L d.1 d'.1 d.2.type.ty d'.2.type.ty) &&
   (L.funDecls s).all (fun d => (L.funDecls s).all fun d' =>
     compatTyB KC L d.1 d'.1 (.function d.2.type) (.function d'.2.type)) &&
   (L.funDefs s).all (fun d => !(d.2.2.knr || !d.2.1.type.prototyped) ||
@@ -750,7 +749,7 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
     (L.objDefs s).length + (L.funDefs s).length ≤ 1 ∧
     (L.objDecls s = [] ∨ L.funDecls s = []) ∧
     (∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s,
-      d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty) ∧
+      d.2.type.quals.cvr = d'.2.type.quals.cvr ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty) ∧
     (∀ d ∈ L.funDecls s, ∀ d' ∈ L.funDecls s, L.CompatTy d.1 d'.1 (.function d.2.type) (.function d'.2.type)) ∧
     (∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) → ∀ d' ∈ L.funDecls s,
       d'.2.type.prototyped = true →

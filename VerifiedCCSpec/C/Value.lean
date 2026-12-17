@@ -128,8 +128,8 @@ actually asks for between declarations and calls, compatibility. -/
 
 /-- A type that the default argument promotions change (C11 6.5.2.2p6):
 the integer types of rank below `int`, and `float`. An enumerated type
-counts as changed (its compatible type is not known here; an atomic
-enumerated type too: docs/C-SEMANTICS.md, *Known imprecisions*). An
+counts as changed here, where its compatible type is not known; across
+units, `funCompatIn` asks `promoChangesIn`, which knows it. An
 atomic type counts as changed when its non-atomic type does: GCC's
 resolution of a point C17 leaves unclear (docs/C-SEMANTICS.md, *Type
 compatibility*), under which `int f();` and `int f(_Atomic int x) { ... }`
@@ -158,10 +158,10 @@ Structures, unions and enumerations are compared by their entry in the
 table, which is exact within one translation unit. Across units, the
 entries are the units' own, structures and unions are compared member by
 member (`tyCompatIn`, `CompMatch`, `Linked.CompatTy`), and enumerated types by
-their constants (`enumMatch`, `Linked.enumRel`). An enumerated type is
-not compatible here with its compatible integer type (C11 6.7.2.2p4
-makes them compatible): a restriction, as enumerated types have no
-values yet (docs/C-SEMANTICS.md, *Restrictions*). -/
+their constants (`enumMatch`, `Linked.enumRel`), and with their
+compatible integer types (C11 6.7.2.2p4), which `tyCompatIn` reads in
+the units' tables. Here, without the tables, an enumerated type is
+compatible only with itself. -/
 def tyCompat : CType → CType → Bool
   | .void, .void => true
   | .int a, .int b => a == b
@@ -207,18 +207,55 @@ def paramsCompat : List QualType → List QualType → Bool
   termination_by structural qs => qs
 end
 
+/-- What `tyCompatIn` asks of the enumerated types of two units (the
+left type's and the right type's, `Linked.enumRel`): which entries of
+their enum tables are compatible enumerated types (`rel`), and the
+compatible integer type of each unit's entries (`left`, `right`; C17
+6.7.2.2p4, `EnumInfo.compatible`), `none` for an entry that is not
+complete (a GNU forward reference, whose compatible type is not
+chosen yet, 6.7.2.2p4: the type is incomplete until the closing brace). -/
+structure EnumCmp where
+  rel : Nat → Nat → Bool
+  left : Nat → Option IntKind
+  right : Nat → Option IntKind
+
+/-- `promoChanges`, with the compatible integer types `K` of the unit's
+enumerated types: an enumerated type is changed by the default argument
+promotions as its compatible integer type is (C17 6.3.1.1p1: an
+enumerated type has its compatible type's rank, so it promotes to `int`
+or `unsigned int`, 6.3.1.1p2, which it is compatible with exactly when
+its compatible type is one of these), an atomic one as its non-atomic
+type is (`promoChanges`), and one with no known compatible type counts
+as changed. So with `E`'s compatible type `unsigned int`, `int f();`
+and `int f(enum E x) { ... }` are compatible, as GCC has them; with
+GCC's `packed` attribute (a character type), not. -/
+def promoChangesIn (K : Nat → Option IntKind) : CType → Bool
+  | .enum e => match K e with
+    | some k => promoChanges (.int k)
+    | none => true
+  | .atomic b _ _ => promoChangesIn K b
+  | t => promoChanges t
+
 mutual
 /-- `tyCompat` across translation units (C11 6.2.7p1): structures and
 unions, whose table entries are the units' own, are compared through a
 relation `R` between the entries of the two units' composite tables, which
 `Linked.CompatBy` asks to relate only member-by-member compatible
-entries (`CompMatch`), and enumerated types through the relation `E`
+entries (`CompMatch`), and enumerated types through the relation `E.rel`
 between the entries of their enum tables (`Linked.enumRel`: by their
-constants, `enumMatch`). Otherwise as `tyCompat`. -/
-def tyCompatIn (R E : Nat → Nat → Bool) : CType → CType → Bool
+constants, `enumMatch`). An enumerated type is compatible with its
+compatible integer type (C17 6.7.2.2p4), read in its own unit's table
+(`E.left`, `E.right`): `enum E` and `unsigned int` for an `E` whose
+compatible type is `unsigned int`, as GCC has them; not when the entry
+is incomplete. The qualifiers are compared without the alignment of an
+aligned typedef (`qtCompatIn`). Otherwise as `tyCompat`. -/
+def tyCompatIn (R : Nat → Nat → Bool) (E : EnumCmp) : CType → CType → Bool
   | .void, .void => true
   | .int a, .int b => a == b
-  | .enum a, .enum b => E a b
+  | .enum a, .enum b => E.rel a b
+  -- An enumerated type and its compatible integer type (C17 6.7.2.2p4).
+  | .enum a, .int k => (E.left a).any (· == k)
+  | .int k, .enum b => (E.right b).any (· == k)
   | .float a, .float b => a == b
   | .complex a, .complex b => a == b
   | .pointer a, .pointer b => qtCompatIn R E a b
@@ -230,23 +267,27 @@ def tyCompatIn (R E : Nat → Nat → Bool) : CType → CType → Bool
   | _, _ => false
   termination_by structural t => t
 
-/-- `qtCompat` across units. -/
-def qtCompatIn (R E : Nat → Nat → Bool) : QualType → QualType → Bool
-  | .mk t q _, .mk t' q' _ => q == q' && tyCompatIn R E t t'
+/-- `qtCompat` across units, with the C qualifiers alone (`Quals.cvr`):
+the alignment an aligned typedef gives (`Quals.align`, GCC's `typedef
+int AI __attribute__((aligned(8)))`) is no qualifier, and GCC treats
+`AI *` and `int *` as compatible. -/
+def qtCompatIn (R : Nat → Nat → Bool) (E : EnumCmp) : QualType → QualType → Bool
+  | .mk t q _, .mk t' q' _ => q.cvr == q'.cvr && tyCompatIn R E t t'
   termination_by structural q => q
 
-/-- `funCompat` across units. -/
-def funCompatIn (R E : Nat → Nat → Bool) : FunType → FunType → Bool
+/-- `funCompat` across units; the default argument promotions change an
+enumerated type as its compatible integer type (`promoChangesIn`). -/
+def funCompatIn (R : Nat → Nat → Bool) (E : EnumCmp) : FunType → FunType → Bool
   | .mk r ps v p, .mk r' ps' v' p' =>
     qtCompatIn R E r r' &&
       (if p && p' then v == v' && paramsCompatIn R E ps ps'
-       else if p then !v && ps.all (fun q => !promoChanges q.ty)
-       else if p' then !v' && ps'.all (fun q => !promoChanges q.ty)
+       else if p then !v && ps.all (fun q => !promoChangesIn E.left q.ty)
+       else if p' then !v' && ps'.all (fun q => !promoChangesIn E.right q.ty)
        else true)
   termination_by structural f => f
 
 /-- `paramsCompat` across units. -/
-def paramsCompatIn (R E : Nat → Nat → Bool) : List QualType → List QualType → Bool
+def paramsCompatIn (R : Nat → Nat → Bool) (E : EnumCmp) : List QualType → List QualType → Bool
   | [], [] => true
   | .mk t _ _ :: qs, .mk t' _ _ :: qs' => tyCompatIn R E t t' && paramsCompatIn R E qs qs'
   | _, _ => false
@@ -264,7 +305,7 @@ compared through the offsets, the bit-field data and the structure or
 union's size and alignment (`CompMatch`). So two members that differ
 only in an alignment specifier match, where C17 6.2.7p1 makes the types
 incompatible (docs/C-SEMANTICS.md, *Known imprecisions*). -/
-def memberMatch (R E : Nat → Nat → Bool) (m m' : Member) : Bool :=
+def memberMatch (R : Nat → Nat → Bool) (E : EnumCmp) (m m' : Member) : Bool :=
   m.name == m'.name && m.offset == m'.offset && m.bitField == m'.bitField &&
     qtCompatIn R E m.type m'.type
 
@@ -272,7 +313,7 @@ def memberMatch (R E : Nat → Nat → Bool) (m m' : Member) : Bool :=
 `ms'` of another (C17 6.2.7p1, which lets a union list them in any
 order): some reordering `σ` of `ms'` matches `ms` member by member
 (`memberMatch`). -/
-def MembersCorrespond (R E : Nat → Nat → Bool) (ms ms' : List Member) : Prop :=
+def MembersCorrespond (R : Nat → Nat → Bool) (E : EnumCmp) (ms ms' : List Member) : Prop :=
   ∃ σ, σ.Perm ms' ∧ ms.length = σ.length ∧ (ms.zip σ).all (fun mm => memberMatch R E mm.1 mm.2) = true
 
 /-- Entries `c` and `c'` of two units' tables are compatible structure or
@@ -286,7 +327,12 @@ of 6.2.7p1, which asks only that the members correspond: compatible
 types usually share a layout on one target, but not always (`struct S
 { char tag; char data[]; }` and the same with `char data[1]` have
 compatible members, 6.7.6.2p6, and sizes 1 and 2 on x86-64), so such
-pairs are refused (docs/C-SEMANTICS.md, *Type compatibility*). Whether GCC's
+pairs are refused (docs/C-SEMANTICS.md, *Type compatibility*). Whether
+a structure ends in a flexible array member (`hasFlexibleArray`) takes
+no part either: `char data[]` and `char data[1]` as last members are
+compatible (6.7.6.2p6), so `struct F { long n; char tag; char data[];
+}` and the same with `char data[1]`, both of size 16, are compatible.
+Whether GCC's
 `packed` attribute was written takes no part: it is no C type
 information, and the layout it gives is compared (offsets, alignments,
 size). A
@@ -294,11 +340,10 @@ structure's members correspond in order; a union's in any order
 (`MembersCorrespond`). An incomplete entry is compatible with any of its
 tag and kind (6.2.7p1: the further requirements are of types completed
 in both). -/
-def CompMatch (R E : Nat → Nat → Bool) (c c' : Composite) : Prop :=
+def CompMatch (R : Nat → Nat → Bool) (E : EnumCmp) (c c' : Composite) : Prop :=
   c.tag = c'.tag ∧ c.isUnion = c'.isUnion ∧
     ((c.complete && c'.complete) = true →
       c.size = c'.size ∧ c.align = c'.align ∧
-        c.hasFlexibleArray = c'.hasFlexibleArray ∧
         if c.isUnion then MembersCorrespond R E c.members.toList c'.members.toList
         else c.members.size = c'.members.size ∧
           (c.members.toList.zip c'.members.toList).all (fun mm => memberMatch R E mm.1 mm.2) = true)
