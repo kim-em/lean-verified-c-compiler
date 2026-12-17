@@ -3,9 +3,11 @@
 paths:
   .github/workflows/tracker.yml:
     ignore:
-      # GitHub's concurrency `queue` key (docs.github.com, "Control the
-      # concurrency of workflows and jobs"), which actionlint 1.7.12, the
-      # latest release, does not know yet. Only this message, only here.
+      # GitHub's concurrency `queue` key, documented at
+      # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+      # (jobs.<job_id>.concurrency), which actionlint 1.7.12, the latest
+      # release, does not know yet. Only this message, only here; drop it
+      # once actionlint accepts the key.
       - 'unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"'
 self-hosted-runner:
   # The pinned benchmark machine (.github/workflows/nightly.yml, job pinned).
