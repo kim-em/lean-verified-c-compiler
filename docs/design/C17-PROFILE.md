@@ -327,9 +327,13 @@ modifies `q` too): with `int *restrict q = &g; int *restrict
 association, since the write to `g` modifies `q` and `*q` reads `q`
 by name, not through `p`. And each association records the block
 execution it belongs to, and the transfer condition is part of the
-obligation: when `P` has been assigned a value known to be based on
-another restrict pointer `P2`, and `P` is then used to access an object
-that is modified during `P`'s block execution (the obligation above),
+obligation: when `P` is assigned a value known to be based on another
+restrict pointer `P2`, and `P` is used, anywhere in that execution of
+its block, before the assignment or after it, to access an object that
+is modified during the execution (the obligation above; `*q = 1; q =
+p;` triggers it through the earlier write to `*q`, though `q` is not
+used afterwards), so the check is made against the whole block
+execution, at the assignment or at the later qualifying access,
 the behaviour is undefined unless `P2`'s block began before `P`'s (an
 outer-to-inner transfer) or ended before the assignment. So in the
 body of `f(int *restrict p)`, `int *restrict q; q = p; *q = 1;` is
@@ -663,8 +667,14 @@ designation rejects; the converse fails, as the example of witnesses
 across layouts below shows). This is more defined than C17 in two
 cases, both written down under the convention: an access through a
 type-punned or character lvalue to a byte that only some leaves make
-`const` or `volatile` (`*(int *)&u.v` for `union { int i; volatile int v;
-} u`, where 6.7.3p6 makes it undefined). The cost is the same for this
+`const` or `volatile`, when the designation is actually lost (a pointer
+to `u.v` for `union { int i; volatile int v; } u` saved and then used
+through `int *`, where 6.7.3p6 makes it undefined). Where the
+expression still supplies the member, the designation-based check
+decides, as #162 has it: `*(int *)&u.v` is undefined, since `namedObj`
+and `ptrObj` recover `u.v` through the qualification cast and
+`RedUB.volObj` uses it (`VolTouch`), and PR 3 keeps that recovery, so
+the overlapping `u.i` does not hide a known volatile access. The cost is the same for this
 case and for the whole copy across layouts below: a compiler may not use
 6.7.3p6 to eliminate a path that makes such an access, whether or not
 today's optimisers try. Decision 52's subobject provenance makes them exact (section 8).
@@ -1010,8 +1020,10 @@ unreachable, and decision 52 makes it exact.
 - **Atomicity** (`Block.AtomicAt`) and **memory locations**
   (`Block.MemLoc`): used by nothing in the sequential semantics except
   6.5.2.3p5 (a member access of an atomic structure or union is
-  undefined, a `RedUB` rule on the lvalue's type, added with atomic
-  aggregates, section 7). They are the type-derived inputs the concurrency
+  undefined, a `RedUB` rule judged by the designated object, not the
+  lvalue's type, added with atomic aggregates, section 7: so
+  `((struct S *)&a)->x` for an atomic `a` is undefined though the cast
+  removes atomicity from the lvalue's type). They are the type-derived inputs the concurrency
   milestone needs (#149, 3.3 and 4.4: race checks per memory location,
   histories per atomic location). **m10-memory-location** is `MemLoc`.
   Sequencing (6.5p2) stays per scalar object, as #217 has it: 3.14 is
@@ -1858,7 +1870,15 @@ After PR 4, with typed blocks and `ByteSame`:
   the accessed type at its offset (so `struct S copy = *p` after
   separate stores to `p->a` and `p->b` is defined).
 - **`restrict`.** Based-on tracking rides on 52's provenance; the
-  profile field is there.
+  profile field is there. Provenance alone is not 6.7.3.1p3's relation:
+  a value can be based on `P` by being selected using `P` (with
+  distinct arrays `a` and `b` and `p == a`, `int *q = p == a ? a : b;
+  *p = 1; *q = 2;` gives `q` a value based on `p`, since repointing `p`
+  to a copy of `a` would change it, though the value comes from `a`).
+  The enforcing PR tracks that dependency (values computed under a
+  control or data dependency on `P`), or treats such a value as of
+  unknown relation (section 3.2), so the defined execution above is
+  not rejected.
 - **FP contraction, loop termination, wrapping.** Rules read
   `L.profile u`; nothing in memory changes. For contraction the unit's
   field is only the default: C17 7.12.2 lets a lexical `#pragma STDC
