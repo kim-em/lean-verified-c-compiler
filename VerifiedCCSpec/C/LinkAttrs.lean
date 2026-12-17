@@ -553,15 +553,30 @@ scope, inside `f`'s body by position). -/
 def ownedBy (P : Program) (f : String) (g : GlobalVar) : Bool :=
   g.linkage == .none && g.declLocs.toList.any (·.scope == .block) && bodyAt P g.loc.offset == some f
 
-/-- An inline-only definition that uses `__builtin_va_arg_pack`
-(`usesVaPack`): no call uses it, and GCC emits nothing for it. -/
-def packDead (f : FunctionDecl) : Bool := f.definition == .inlineOnly && usesVaPack f
+/-- The symbols that the typed static initialisers of `P`'s definitions
+refer to. The flat initialisers' symbols are in `usedSyms`. A typed one
+may also refer to a symbol whose address its value does not need, as
+`_Bool b = f;` does. -/
+def typedRefs (P : Program) : List String :=
+  -- Every object; `liveTypedRefs` is the emitted ones'.
+  P.globals.toList.flatMap fun g => if g.status = .declaration then [] else match g.init with
+    | some i => (staticScalars i.typed).flatMap exprRefs
+    | none => []
+
+/-- An inline-only definition of `P` that GCC emits nothing for, at any
+optimisation level: one that uses `__builtin_va_arg_pack` (`usesVaPack`),
+which no call uses, or one that nothing in `P` refers to (`usedSyms`,
+`typedRefs`; its own body counts, so a recursive one is kept), which no
+call can inline. GCC 11.5 at `-O0` emits neither the body nor its
+block-scope statics. -/
+def bodyDead (P : Program) (f : FunctionDecl) : Bool :=
+  f.definition == .inlineOnly && (usesVaPack f || !(usedSyms P ++ typedRefs P).contains f.symbol)
 
 /-- `g` is a block-scope `static` of such a definition (`ownedBy`), which
 GCC emits neither (GCC 11 at `-O0` emits no `p` for `static int *const p
 = &missing;` in it, and no relocation for `missing`). -/
 def deadStatic (P : Program) (g : GlobalVar) : Bool :=
-  P.functions.toList.any fun f => packDead f && ownedBy P f.symbol g
+  P.functions.toList.any fun f => bodyDead P f && ownedBy P f.symbol g
 
 /-- **The objects of unit `P` that GCC emits**: all but the block-scope
 statics of inline-only bodies using the pack (`deadStatic`), which
@@ -581,10 +596,10 @@ constraint GCC applies when it compiles the declaration, emitted or not
 def emittedObj (P : Program) (g : GlobalVar) : Bool := !deadStatic P g
 
 /-- `P` without what GCC emits nothing for: the inline-only definitions
-that use the pack (`packDead`) and their block-scope statics
+GCC emits nothing for (`bodyDead`) and their block-scope statics
 (`deadStatic`). -/
 def liveProg (P : Program) : Program :=
-  { P with functions := ⟨P.functions.toList.filter fun f => !packDead f⟩,
+  { P with functions := ⟨P.functions.toList.filter fun f => !bodyDead P f⟩,
            globals := ⟨P.globals.toList.filter fun g => emittedObj P g⟩ }
 
 /-- The symbols `P` uses (`usedSyms`) but in what GCC emits nothing for
@@ -628,8 +643,8 @@ def inlineCopy (ch : LinkChoice) (u : Nat) (r : RefMap) (f : FunctionDecl) : Fun
 /-- Unit `u`, resolved. The entries renamed to an alias's target come
 after the others, so that the target's own entry is the one found by
 symbol (`declLinkage`, `Linked.funDefIn`); the inline copies come last,
-none for an inline-only definition no call may use (`usesVaPack`), whose
-block-scope statics are dropped (`deadStatic`: GCC emits none). -/
+none for an inline-only definition GCC emits nothing for (`bodyDead`),
+whose block-scope statics are dropped (`deadStatic`). -/
 def Linked.resolveUnit (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (P : Program) : Program :=
   let r := L.refMap LE ch u P
   { P with
@@ -639,17 +654,7 @@ def Linked.resolveUnit (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (
       (P.globals.toList.filter (fun g => r.ren g.symbol != g.symbol)).map (L.resolveGlobal LE u r)⟩,
     functions := ⟨(P.functions.toList.filter (fun f => r.ren f.symbol == f.symbol)).map (L.resolveFun LE u r) ++
       (P.functions.toList.filter (fun f => r.ren f.symbol != f.symbol)).map (L.resolveFun LE u r) ++
-      (P.functions.toList.filter fun f => f.definition == .inlineOnly && !usesVaPack f).map (inlineCopy ch u r)⟩ }
-
-/-- The symbols that the typed static initialisers of `P`'s definitions
-refer to. The flat initialisers' symbols are in `usedSyms`. A typed one
-may also refer to a symbol whose address its value does not need, as
-`_Bool b = f;` does. -/
-def typedRefs (P : Program) : List String :=
-  -- Every object; `liveTypedRefs` is the emitted ones'.
-  P.globals.toList.flatMap fun g => if g.status = .declaration then [] else match g.init with
-    | some i => (staticScalars i.typed).flatMap exprRefs
-    | none => []
+      (P.functions.toList.filter fun f => f.definition == .inlineOnly && !bodyDead P f).map (inlineCopy ch u r)⟩ }
 
 /-- The typed initialisers' references of what GCC emits (`liveProg`): a
 block-scope `static` of an inline-only body using the pack is not
@@ -1603,7 +1608,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     simp [Linked.dropped, hgd P (hu u P hP) g hg' hd] at hdr
   · intro P hP g _ hd
     exfalso
-    simp only [deadStatic, packDead, List.any_eq_true, Bool.and_eq_true] at hd
+    simp only [deadStatic, bodyDead, List.any_eq_true, Bool.and_eq_true] at hd
     obtain ⟨f, hf', ⟨hi, _⟩, _⟩ := hd
     exact (hf P hP f hf').2 (by revert hi; cases f.definition <;> decide)
   · intro P _

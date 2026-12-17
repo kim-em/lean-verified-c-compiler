@@ -56,7 +56,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_fresh_refused`, `inline_copy_inj_refused`, `inline_attrs_refused`;
 * the other attributes: `common_refused`, `section_names`,
   `obj_section_refused`, `fun_section_refused`, `section_bounds_refused`,
-  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `pack_static_resolves`, `pack_static_null_refused`, `dead_init_refused`, `dead_matrix_triggers`, `dead_matrix_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
+  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `uncalled_inline_static_dead`, `pack_static_resolves`, `pack_static_null_refused`, `dead_init_refused`, `dead_matrix_triggers`, `dead_matrix_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
   `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
   `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`, `section_tls_refused`, `gone_tls_refused`, `pack_tls_not_live`, `pack_tls_resolves`, `alias_unseen_refused`, `alias_seen_other_refused`, `alias_tls_refused`,
@@ -436,8 +436,9 @@ def pW : GlobalVar := { gv "p" .external .definition with type := ptrTy, align :
 
 def LP : Linked := LOf [unitOf #[wDecl, pW] #[]]
 
-/-- `int *ps[2] = { &w, 0 };` for an undefined weak `w`: the flat form is
-the relocation and eight zero bytes. -/
+/-- The flat form of `int *ps[2] = { &w, 0 };` for an undefined weak
+`w`: the relocation and eight zero bytes (only the flat form matters
+here; `frontend_weak_null` runs the well-typed source). -/
 def psInit : GlobalInit := { typed := .zero, flat := #[.addr "w" 0, .zeros 8] }
 
 def psW : GlobalVar := { gv "ps" .external .definition with align := 8, init := some psInit }
@@ -1082,6 +1083,16 @@ def kLoc : DeclLoc := { loc := default, scope := .block, status := .tentative, s
 def posAt (o : Nat) : SrcPos := { file := "t.c", line := 1, col := o + 1, offset := o }
 def sqAt : FunctionDecl := { sqInl with loc := posAt 11 }
 def kStatic : GlobalVar := { gv "k.0" .none .tentative with loc := posAt 35, declLocs := #[kLoc] }
+
+/-- **A block-scope `static` of an inline-only definition nothing refers
+to is not emitted** (`bodyDead`, `deadStatic`): GCC 11.5 at `-O0` emits
+neither the body nor `k` (so a `section` on `k` meets no other object of
+its section, `frontend_uncalled_inline_static_dead`). Once a call refers
+to the definition, `k` counts. -/
+theorem uncalled_inline_static_dead :
+    deadStatic (unitOf #[kStatic] #[sqAt]) kStatic = true ∧
+      deadStatic (unitOf #[kStatic] #[sqAt, mainFd { mainRet0 with body := .expr callSq }]) kStatic = false := by
+  decide
 
 /-- C17 6.7.4p3 also forbids an unused modifiable static: `inline int
 sq(void) { static int k; return 3; }` (the lifted `k.0` is inside `sq`'s

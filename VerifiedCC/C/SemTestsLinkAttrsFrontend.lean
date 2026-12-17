@@ -33,6 +33,8 @@ the forms resolution relies on and its results on them:
   initialiser keeps no reference (a limitation of `InlineRefsOK`).
 * `frontend_section_dead_static`: a dead static's section is not one of
   the unit's (`sectionUses`).
+* `frontend_uncalled_inline_static_dead`: so is a block-scope `static`
+  of an inline-only definition nothing refers to (`bodyDead`);
 * `frontend_pack_static_dead`: a block-scope `static` of an uncalled
   inline-only body using the pack is not emitted (`deadStatic`).
 * `frontend_va_arg_pack_variadic`: `__builtin_va_arg_pack` is accepted
@@ -171,6 +173,19 @@ theorem frontend_section_dead_static : True := by
     check "sec: modifiable data only" (sectionUses p == [("sec", 1)])
   trivial
 
+/-- Codex's case: an uncalled C99 `inline int helper(void)` with
+`static const int k __attribute__((section("sec"))) = 2;`, beside a
+modifiable `int c` in `sec`: GCC 11.5 at `-O0` emits only `c` and links,
+so `k` is dead (`bodyDead`) and `sec` holds modifiable data only. -/
+theorem frontend_uncalled_inline_static_dead : True := by
+  run_tac do
+    let p ← parseOk ("int c __attribute__((section(\"sec\"))) = 1;
+      inline int helper(void) { static const int k __attribute__((section(\"sec\"))) = 2; return k; }
+      int main(void) { return c; }")
+    check "k dead" (p.globals.toList.any fun g => g.name == "k" && deadStatic p g)
+    check "sec: modifiable data only" (sectionUses p == [("sec", 1)])
+  trivial
+
 /-- A block-scope `static int *const p = &missing;` of an uncalled
 inline-only body using `__builtin_va_arg_pack_len` is lifted, but GCC 11
 emits neither the body nor `p`, so the link needs no `missing`: `p` is a
@@ -249,6 +264,17 @@ theorem frontend_weak_null : True := by
     check "no reference to xs" (refsIn L' 0 "f" == [])
     check "p null" (((L'.units[0]?).bind fun P => (glob? P "p").bind fun g => g.init.map (·.flat.toList)) ==
       some [.zeros 8])
+    -- `int *ps[2] = { &w, 0 };`: the null relocation's eight zero bytes
+    -- merge with the second element's (`mergeZeros`), so startup reads
+    -- both elements as null pointers from one run of 16 zero bytes, and
+    -- the typed form no longer refers to `w`.
+    let a ← parseOk (kE ++ " int w __attribute__((weak)); int *ps[2] = { &w, 0 };")
+    check "ps flat before" ((glob? a "ps").bind (fun g => g.init.map (·.flat.toList)) == some [.addr "w" 0, .zeros 8])
+    let L' := (linked [a]).resolveWith ⟨fun s => s == "w", fun _ => false, fun _ => false⟩ noInl
+    check "ps: one zero run" (((L'.units[0]?).bind fun P => (glob? P "ps").bind fun g => g.init.map (·.flat.toList)) ==
+      some [.zeros 16])
+    check "ps typed: no reference to w" (((L'.units[0]?).bind fun P => (glob? P "ps").bind fun g =>
+      g.init.map fun i => (staticScalars i.typed).all fun e => exprRefs e == []) == some true)
     let a ← parseOk (kE ++ " int xs[] __attribute__((weak)); int g(void) { return (*&xs) != 0; }")
     let L' := (linked [a]).resolveWith ⟨fun s => s == "xs", fun _ => false, fun _ => false⟩ noInl
     check "*&xs: no reference to xs" (refsIn L' 0 "g" == [])

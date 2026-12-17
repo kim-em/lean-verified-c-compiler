@@ -6115,7 +6115,7 @@ meets.
   as eight zero bytes (`weak_p_starts_null`), merged with any zero run
   beside them so that the flattened form keeps its canonical shape
   (`mergeZeros`, the frontend's `zerosMerged`; `int *ps[2] = { &w, 0 };`
-  becomes one run of 16 zero bytes, `weak_null_zeros_merged`); the typed form only has
+  becomes one run of 16 zero bytes, `weak_null_zeros_merged`, and from C source `frontend_weak_null`); the typed form only has
   to evaluate without undefined behaviour (`InitExprsOK`). `int *p = ((int *)&w) + 0;`, arithmetic on
   the null pointer, is refused (**model restriction**: GCC folds it to
   the null address). `_Bool b = &w;` with `w` already declared
@@ -6574,6 +6574,20 @@ variadic inline-only definition without them is used as any other
 (6.7.4p7 makes no exception; its copy is called by
 `CallStep.internalVa`; `inline_variadic_never`).
 
+The same holds for an inline-only definition that nothing in its unit
+refers to (`bodyDead`: no body, its own included, and no initialiser
+names it). No call can use it, so GCC emits nothing for it at any
+optimisation level: GCC 11.5 at `-O0` and `-O2` emits neither its body
+nor its block-scope statics. It gets no copy, its uses do not count
+(`liveProg`), and its statics are dropped like those of a body using
+the pack (`deadStatic`; `uncalled_inline_static_dead`,
+`frontend_uncalled_inline_static_dead`: a `static const int k` in
+section `sec` of an uncalled `inline int helper(void)` does not meet a
+modifiable `int c` in `sec`). As for the pack, C17 6.9p5 counts a use
+in such a body as a use, which the GNU link does not need
+(**model restriction** in the other direction: the semantics accepts
+the GNU link).
+
 An inline definition must keep the constraints of 6.7.4p3: no reference
 to an identifier with internal linkage, and no definition of a
 modifiable object with static or thread storage duration (a block-scope
@@ -6824,7 +6838,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an `inline` or `_Noreturn` `main` (closed semantics) | `closedInitA` (`noInlineMain`) | `inline_main_refused`, `noreturn_main_refused` |
 | units none of which defines `main` (closed semantics: a shared library's `main` would be the entry) | `closedInitA` (`mainDefined`) | `foreign_main_no_closed_start` |
 | a null symbol with a nonzero offset in a static initialiser | `nullItems` | `weak_null_offset_refused` |
-| a block-scope `static` of an inline-only body using the pack (not emitted) whose typed initialiser has an operation that may be undefined | `deadInit` (`deadStatic`, `litInit`) | `dead_init_refused`, `pack_static_null_refused` |
+| a block-scope `static` of an inline-only body GCC does not emit (one using the pack, or one nothing refers to, `bodyDead`) whose typed initialiser has an operation that may be undefined | `deadInit` (`deadStatic`, `litInit`) | `dead_init_refused`, `pack_static_null_refused` |
 | a component of the environment referring to the bounds of a section of the units | `envBounds` | `env_bounds_refused` |
 | a dropped weak old-style function definition | `weakProto` | `weak_knr_dropped_refused` |
 | an undefined weak thread-local reference | `nullTls` | `weak_tls_refused` |
