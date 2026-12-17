@@ -1,7 +1,7 @@
 # Code models (milestone 6): PIE, then PIC shared libraries
 
 Status: **PIE landed (#150, #169, #187); PIC shared libraries designed
-(section 10).** PLAN.md, milestone 6, asks for the
+(section 10), its PRs 2 (#304) and 3 implemented.** PLAN.md, milestone 6, asks for the
 code-model slices "PIE, then PIC shared libraries", each with the link
 model's lowering theorems. This note fixes what changes for a
 position-independent executable (PIE). Shared libraries are section 10. Measurements are from this host: gcc 11.5
@@ -1566,6 +1566,14 @@ Each PR is reported before it starts.
    `wcall-foreign` fixture, `tests/link-image.sh`). In a library, a
    call to a weak definition is likewise left to the link, where
    `-Bsymbolic-functions` binds it to the definition that won.
+   Status: implemented. `Opts.codeModel` is the asm library's
+   `CodeModel`, with no default; the driver sets `nonPic` or `pie`
+   (`CUnit.codeModelOf`) until PR 6 selects `pic`. Under `pic`,
+   `Emit.aliasCode` puts the alias `.Lv<tag>_<fi>_a` just before an
+   external function's label, and `Seq.callLabel` sends the unit's calls
+   of its own external functions to it. The compiler emits no weak
+   definition. The call lowering theorem is `importCall_lowering`
+   (`Proof/Emit/SimCall.lean`); tests: `Compile/CodeModelTests.lean`.
 4. **TRUSTED**: the reader and the check of a shared object. It accepts
    an `ET_DYN` file without `DF_1_PIE` or `PT_INTERP`, and checks our
    ELF exports. Three lists stay distinct. The model's symbols

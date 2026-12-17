@@ -68,10 +68,11 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof } p)`: the profile the
-  driver's flags select, `Codegen.profile`, reaches the `Opts` of the
-  statements unchanged), with the standard axioms only,
+  (`compileProgram path tag prof cm p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := cm } p)`:
+  the profile the driver's flags select, `Codegen.profile`, and the code
+  model, `CUnit.codeModelOf`, reach the `Opts` of the statements
+  unchanged), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);
 - the driver's emission is one pure function, `Driver.CUnit.emitText`:
