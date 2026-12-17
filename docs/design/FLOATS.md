@@ -1011,15 +1011,17 @@ combined floating redexes and the assembly are the rest of floats PR
 **Status (floats PR 3b-2f, the floating combined redexes).** A
 floating compound assignment (`Red.fcompound`) and a floating `++`/`--`
 (`Red.fincDec`) step between their lowered load and store as the
-integer ones do (`Proof/Lower/CombinedFlt.lean`): the stages
-(`FCompStage`, `FIncStage`) hold the values each lowered instruction
-chose, the conversion to the computation type (`itof`, `fconv`),
-`farith`, and the conversion back (`ftoi`, `fconv`), and the lowered
+integer ones do (`Proof/Lower/CombinedFlt.lean`). The stages hold the
+values each lowered instruction chose. A compound assignment's
+(`FCompStage`) run the conversion to the computation type (`itof`,
+`fconv`), `farith`, and the conversion back (`ftoi`, `fconv`). A
+`++`/`--`'s (`FIncStage`) run only `farith`, of the loaded value and
+`1.0` already in the object's format (`fltOneE`). In both, the lowered
 `store` is C's step with the same choices (`C.FltConv`, `C.FltArith`;
 `conv_lcv`, `lcv_conv`), unless the store clashes with an operand's
 unsettled write: then the lowered store still succeeds, but C's redex is
-undefined (C17 6.5p2; `WriteClash`, `RedWrong`). An instruction with no step makes C's redex
-undefined: a result with no conversion back to the lvalue's type is
+undefined (C17 6.5p2; `WriteClash`, `RedWrong`). An instruction with no
+step makes C's redex undefined: a result with no conversion back to the lvalue's type is
 `RedUB.fcompoundBack` (`int i = 0; i += 3e9;`, C17 6.3.1.4p1), and
 otherwise the load's result has no completion (`CombinedLoadUB`, now
 also for `Red.fcompound` and `Red.fincDec`, from `RedUB.placed`). The

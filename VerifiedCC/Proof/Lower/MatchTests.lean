@@ -52,7 +52,14 @@ the lowering (`LowerTests.lean`) do not reach:
   either of the sums C permits: a sum of `+0.0` reaches the store, which
   is C's step to `0` (`fcompStage_store`), and a quiet-NaN sum leaves the
   `ftoi` back with no step, so the redex is undefined (`fcompStage_stuck`,
-  `RedUB.fcompoundBack`);
+  `RedUB.fcompoundBack`; C17 4p2 with 6.3.1.4p1);
+- `float x = 0x1p24f; x += -16777217.0;` steps from the load to the store
+  through each instruction (`fcompStage_step`, the `fconv` both ways): the
+  sum is the `double` `-1.0`, converted back to `-1.0f`, C's value
+  (6.5.16.2p3); narrowing the right operand first would give `+0.0f`;
+- a lowered store that clashes with an unsettled write in the left
+  operand's footprint has a step, while C's redex is `RedWrong` (C17
+  6.5p2, `WriteClash`);
 - with `double d = 0.0;`, the lowered store of `d++` and of `++d` stores
   `1.0`; `d++` is C's step to the loaded `+0.0`, `++d` to `1.0`
   (`fincStage_store`; C17 6.5.2.4p2, 6.5.3.1p2).
@@ -364,7 +371,9 @@ example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
 
 /-- The other choice: the sum is a quiet NaN. The `ftoi` back to `int`
 has no step, so the redex is undefined (`fcompStage_stuck`, by
-`RedUB.fcompoundBack`; C17 6.3.1.4p1). -/
+`RedUB.fcompoundBack`). C17 6.3.1.4p1 defines the conversion of finite
+values only; a NaN's has no definition, so it is undefined by C17 4p2,
+this profile not claiming Annex F (`docs/design/FLOATS.md`). -/
 example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
     (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf (.int .b32 true), al))
@@ -383,6 +392,93 @@ example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
     have h0 : fltToIntS .b32 true .f64 (.f64 qNaN64) = none := by decide +kernel
     simp only [Expr.eval, Cfg.Temps.set, ite_true] at he
     simp [h0] at he
+
+/-- `float x = 0x1p24f; x += -16777217.0;`'s conversions, the loaded `x`
+in temporary 0: `fconv` of it to `double` into temporary 1, `fconv` of
+the sum (temporary 2) back to `float` into temporary 3. -/
+abbrev fcy : St := .instr (.fconv (⟨1⟩ : Temp (.flt .f64)) (.temp (⟨0⟩ : Temp (.flt .f32))))
+abbrev fcz : St := .instr (.fconv (⟨3⟩ : Temp (.flt .f32)) (.temp (⟨2⟩ : Temp (.flt .f64))))
+
+/-- `0x1p24f`, `-16777217.0`, `0x1p24`, `-1.0`, `-1.0f`. -/
+def two24f' : BitVec 32 := 0x4B800000
+def mtwo24p1 : BitVec 64 := 0xC170000010000000
+def two24d : BitVec 64 := 0x4170000000000000
+def mone64 : BitVec 64 := 0xBFF0000000000000
+def mone32 : BitVec 32 := 0xBF800000
+
+/-- **`float x = 0x1p24f; x += -16777217.0;`, from the load to the
+store**: each lowered instruction steps the stages (`fcompStage_step`);
+the sum is computed in `double` (6.5.16.2p3, 6.3.1.8p1), `-1.0`, and
+converted back to `-1.0f`, which the store stores and which is C's
+value (or the redex is undefined). Converting the right operand to
+`float` first would round it to `-0x1p24f` and give `+0.0f`. -/
+example (hty : FCompTy L.target k .add l ct tc fc (.flt .f32) .f64 .add)
+    (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf (.flt .f32), al))
+    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.flt .f32)).size, false, false, C.lvRepr l⟩ f₂)
+    (hl : m.Load (Cfg.chunkOf (.flt .f32)) al p b off m₁ (.f32 two24f'))
+    (hrd : ReadsBelow 0 er) (hy : er.eval G ρ = some (.f64 mtwo24p1))
+    (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow 0 a) {ρ'' : Cfg.Temps} {m₄ : C.Mem}
+    (hs : InstrStep G ((((fcT₁ ρ 0 (.flt .f32) (.f32 two24f')).set ⟨.flt .f64, ⟨1⟩⟩ (.f64 two24d)).set
+      ⟨.flt .f64, ⟨2⟩⟩ (.f64 mone64)).set ⟨.flt .f32, ⟨3⟩⟩ (.f32 mone32))
+      (.store a (.temp (⟨3⟩ : Temp (.flt .f32))) al) m₁ ρ'' m₄) :
+    C.Red ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p f₁ (.f64 mtwo24p1) f₂) m
+        (.val (.f32 mone32) (f₁ ++ f₂ ++ [⟨false, b, off, 4, false, false, C.lvRepr l⟩,
+          ⟨true, b, off, 4, false, false, C.lvRepr l⟩])) m₄ ∨
+      C.RedWrong ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p f₁ (.f64 mtwo24p1) f₂) m := by
+  have hag : AgreeBelow 0 ρ (fcT₁ ρ 0 (.flt .f32) (.f32 two24f')) := agree_set (Nat.le_refl _) _
+  have h₀ : FCompStage ρ 0 a al (.flt .f32) .add er fcy fcz (.f64 mtwo24p1) (.f32 two24f')
+      (fcompSets 0 a al (.flt .f32) .add er fcy fcz) (fcT₁ ρ 0 (.flt .f32) (.f32 two24f')) := .s₁
+  -- the conversion to `double`
+  obtain ⟨-, h₁⟩ := fcompStage_step (m₁ := m₁) .fconv .fconv hrd hy h₀ rfl (by simp)
+    (.fconv (v := .f32 two24f') (by simp [Expr.eval, fcT₁, Cfg.Temps.set]) (.f32f64 (a := two24f') (r := two24d) (by decide +kernel)))
+  -- the sum, in `double`
+  obtain ⟨-, h₂⟩ := fcompStage_step (m₁ := m₁) .fconv .fconv hrd hy h₁ rfl (by simp)
+    (.farith (va := .f64 two24d) (vb := .f64 mtwo24p1) (r := .f64 mone64)
+      (by simp [Expr.eval, Cfg.Temps.set]) (by rw [← eval_agree (hag.trans (agree_set (by omega) _)) _ hrd, hy])
+      (.f64 rfl (by decide +kernel)))
+  -- the conversion back to `float`
+  obtain ⟨-, h₃⟩ := fcompStage_step (m₁ := m₁) .fconv .fconv hrd hy h₂ rfl (by simp)
+    (.fconv (v := .f64 mone64) (by simp [Expr.eval, Cfg.Temps.set]) (.f64f32 (a := mone64) (r := mone32) (by decide +kernel)))
+  rcases fcompStage_store hty hw hpos hv hacc hnc hl .fconv .fconv ha hra h₃ rfl hs with
+    ⟨-, v, ⟨hve, -⟩, hr⟩ | hu
+  · simp [Expr.eval, Cfg.Temps.set] at hve
+    subst hve; exact .inl hr
+  · exact .inr hu
+
+/-- **A lowered store that clashes with an unsettled write of an operand
+is undefined in C** (C17 6.5p2): `int i = 0; i += y` with `y` `+0.0`,
+the left operand's footprint holding an unsettled write of `i`, the
+right one's empty. The operands do not conflict at the load
+(`CompoundNoConflict`), the lowered store has a step, and the redex has
+none (`Red.fcompound` asks `¬ WriteClash`), so it is `RedWrong`. -/
+example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
+    (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf (.int .b32 true), al))
+    (hl : m.Load (Cfg.chunkOf (.int .b32 true)) al p b off m₁ (.int 0))
+    (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow 0 a) {ρ'' : Cfg.Temps} {m₄ : C.Mem}
+    (hs : InstrStep G ((((fcT₁ ρ 0 (.int .b32 true) (.int 0)).set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0)).set
+      ⟨.flt .f64, ⟨2⟩⟩ (.f64 0)).set ⟨.int .b32 true, ⟨3⟩⟩ (.int 0)) (.store a (.temp (⟨3⟩ : Temp (.int .b32 true))) al) m₁ ρ'' m₄) :
+    C.RedWrong ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p [⟨true, b, off, 4, false, false, C.lvRepr l⟩]
+      (.f64 0) []) m := by
+  have hnc : C.CompoundNoConflict [⟨true, b, off, 4, false, false, C.lvRepr l⟩]
+      ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false, C.lvRepr l⟩ [] := by
+    refine ⟨fun i j f g hij hf hg hcf => ?_, fun ⟨_, _, _, hy, _⟩ => by simp at hy⟩
+    obtain ⟨_, hx, _, hy, _⟩ := hcf
+    rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp_all
+  have hst : FCompStage ρ 0 a al (.int .b32 true) .add er icy icz (.f64 0) (.int 0)
+      (fcompSets 0 a al (.int .b32 true) .add er icy icz).tail.tail.tail _ :=
+    .s₄ (zv := .f64 0) (zv' := .int 0) itof_zero (.f64 rfl (by decide +kernel)) (.ftoi (by decide +kernel))
+  rcases fcompStage_store hty hw hpos hv hacc hnc hl .itof .ftoi ha hra hst rfl hs with ⟨-, _, -, hr⟩ | hu
+  · exfalso
+    generalize C.RExpr.val _ _ = R at hr
+    cases hr with
+    | fcompound _ hacc' _ hl' _ _ _ _ _ hwc =>
+      rw [hacc] at hacc'; cases hacc'
+      obtain ⟨hb, ho⟩ := load_resolve hl hl'
+      exact hwc ⟨_, List.mem_append_left _ (List.mem_singleton_self _), rfl, rfl, by
+        simp [C.Touch.Same, hb, ho, Cfg.chunkOf, C.Chunk.size, Bits.bytes, Bits.n]⟩
+  · exact hu
 
 /-- `double d = 0.0;`: `d++` and `++d` add `1.0`, in temporary 1. -/
 theorem finc_zero : FIncStage ρ 0 a al .f64 true (.f64 0) (fincSets 0 a al .f64 true).tail
