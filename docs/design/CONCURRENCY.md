@@ -1481,8 +1481,9 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
   2. **a program read of the object's bytes** (through `unsigned
      char`) is defined and is an ordinary read: it returns the bytes of
      a write visible to it (5.1.2.4p20), the environment's update (an
-     unspecified value) or the program's own write, or, for a live
-     `mtx_t` or `cnd_t` or one a call is still pending on, any bytes on
+     unspecified value) or the program's own write, or, while a call on
+     the `mtx_t` or `cnd_t` is pending (on any generation, `mtx_init`,
+     `cnd_init` and the destroys included), any bytes on
      both machines (its representation is unspecified, and the pinned
      glibc writes it where the model's updates do not: a blocked lock's
      exchange, a wait's relock, a woken waiter's reference cleanup; the
@@ -1511,8 +1512,7 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      `call_once` starts its generation. So a mutex initialised by
      `mtx_init` and published with a relaxed store races with another
      thread's first lock, and does not with a release/acquire hand-off. A read of a mutex's bytes
-     after `mtx_lock` on one thread, which the source allows to see any
-     bytes; an unordered read of the bytes during another thread's lock,
+     after `mtx_lock` on one thread, which sees the lock's update; an unordered read of the bytes during another thread's lock,
      which races. `cnd_destroy`'s
      precondition is 7.26.3.2p2's (no thread is still blocked on the
      condition variable), not that every wait call has returned: a woken
@@ -4368,9 +4368,9 @@ Tests for this section: deferred to PR C5 and C5b.
 `RefinesStatement`, `NoStuckStatement` and `SafeStatement` relate
 `Open.lts`, a single machine state, to `C.openLTS`, a single thread.
 They remain true and useful for executions in which the process has one
-thread, and **they apply only to the executions 2.5's lift admits**
-(its complete eligibility rule), the only executions where the lifted
-contracts are reused (the r144 ruling). With a `thrd_create` among the external calls, the sequential
+thread, each over its own sequential machine and `C.EnvSpec`; 2.5's
+lift governs only the reuse of sequential contracts inside the
+concurrent semantics (the r144 ruling). With a `thrd_create` among the external calls, the sequential
 semantics treats it as an opaque call under its sequential contract,
 and the sequential target model has no second processor. So the
 statements say nothing about real executions once a second thread
@@ -4900,7 +4900,7 @@ execution only under these hypotheses, each stated in 3.1:
 - it has **no `spawn` by a foreign component's or a top-level contract** (3.1), whatever it relies on: this exclusion is separate from the edge rule above, since C17's thread-creation witness is `thrd_create`'s (7.26.5.1p2). Tests: deferred to PR C6;
 - no read in it, atomic or ordinary, takes a value no C17 side
   effect supplies (an automatic atomic's implicit initial entry, untouched `malloc`,
-  `aligned_alloc` or `realloc` bytes, an uninitialised automatic's, 6.3.2.1p2; 1.2.12, 3.1), and the program reads no live `mtx_t`'s or `cnd_t`'s bytes (2.2);
+  `aligned_alloc` or `realloc` bytes, an uninitialised automatic's, 6.3.2.1p2; 1.2.12, 3.1), and the program reads no `mtx_t`'s or `cnd_t`'s bytes while a call on it is pending (2.2);
 - it makes no access to a zero-size allocation's result (1.2.19), and
   no compare-exchange in it compares padding or other undefined bytes,
   whether it succeeds or fails and whatever bits the padding holds
@@ -5813,6 +5813,8 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 136, part 2 #9: §9's C4c row admits generated calls at the accepted recorded sites, not every call to the four generic symbols.
 - Round 136, part 2 #10: §11's negative site fixture calls the assembler alias with the helper's signature and asserts no generated site.
 - C6: intake test plus mutant for the stdio refusal (2.6), one case per refused form.
+- Round 148, part 2 #3–#5: the #414 summaries in 6.2, §12 and C17-PROFILE point to 2.2's predicate, keeping its completed-`cnd_destroy` exception.
+- Round 148, part 2 #6: the conditional `atomic_init` fixture keeps an admitted scalar in the driver and checks the aggregate at the frontend boundary.
 - Round 137, part 1 #4: 2.1's and 2.4's displayed `spawn` constructor carries the optional reservation `r` that 2.2 and C2e give it.
 - Round 137, part 2 #8: 6.2's guard text credits `Open.LinkLoaded`'s existing `guardMin` width check; `Tso.PageMapped` adds only the page layout.
 - Round 137, part 2 #9: §3.1 supplies the replay and witness criteria; §6.2 enumerates the corollary's hypotheses.
