@@ -2483,13 +2483,19 @@ fs = fs[:-1]
 # (vcc-unit-3: the PIE level is field 8, the count field 11; Codex round
 # 25 on PR #206.)
 assert fs[0] == b"vcc-unit-3", fs[:1]
-assert fs[1].endswith(b"/accept/control.c"), fs[1]
+import os
+assert fs[1] == os.fsencode(sys.argv[3]), fs[1]
+assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
 # The fields UnitRecord.decode requires (Codex round 45 on PR #206): the
 # path, canonical path, directory and tag nonempty, -w empty or "w", and
 # the PIE level 0, 1 or 2.
 assert all(fs[i] for i in (1, 2, 3, 4)), fs[1:5]
 assert fs[7] in (b"", b"w"), fs[7]
 assert fs[8] in (b"0", b"1", b"2"), fs[8]
+# No preprocessor arguments, so the count is exactly "0"; the tag is the
+# one the anchors of the text carry (Codex round 46 on PR #206).
+assert fs[11] == b"0" and len(fs) == 12, fs[11:]
+assert fs[4] in open(sys.argv[2], "rb").read(), fs[4]
 assert len(fs) >= 12 and len(fs) == 12 + int(fs[11]), fs
 # Field 5 is the FNV-1a 64 hash of the text before the note, the
 # standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
@@ -2497,7 +2503,7 @@ h = 0xcbf29ce484222325
 for b in open(sys.argv[2], "rb").read():
     h = ((h ^ b) * 0x100000001b3) & 0xffffffffffffffff
 assert fs[5] == b"%016x" % h, (fs[5], "%016x" % h)
-' "$out/emitS.note" "$out/emitU.s"; then
+' "$out/emitS.note" "$out/emitU.s" "$s1/accept/control.c"; then
     pass "-S writes --emit-c-unit's text (emitText) and the unit's note"
   else fail "-S and --emit-c-unit differ: $(cmp "$out/emitS.s" "$out/emitU.s" 2>&1 | head -1)"; fi
 else fail "-S / --emit-c-unit of control.c"; fi

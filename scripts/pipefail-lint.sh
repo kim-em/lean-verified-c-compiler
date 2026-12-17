@@ -41,17 +41,19 @@
 # this repository's scripts, and refuses anything else it cannot read; it
 # is not a bash parser. Each construct the scanner reads is tagged, and a
 # tag outside the allowlist below (ALLOW, the constructs this
-# repository's scripts use) is a lint error: exit 2, `FILE:LINE: cannot
-# scan: CONSTRUCT is outside the subset the lint follows; rewrite it`.
+# repository's scripts use) is a lint error: exit 2, `pipefail-lint:
+# FILE:LINE: cannot scan: CONSTRUCT is outside the subset the lint
+# follows; rewrite it`.
 # The scripts are the repository's own, trusted input: the lint guards
 # them against accidents, not against adversarial shell. Outside the
 # allowlist, among others: select, coproc, the function keyword, |&, ;&
-# and ;;&, <<- here-documents and >(...).
+# and ;;&, <<- here-documents, >(...) and the time keyword.
 #
 # What it does not follow, it reports as `unsupported (...)`, with the
 # same exemption: a grep after a pipe run through a wrapper (timeout,
 # nice, stdbuf, nohup, sudo, setsid, ionice, taskset, flock, chronic,
-# unbuffer, time, exec, builtin) or through `env` with options, a grep in
+# unbuffer, exec, builtin, and `time` by path, /usr/bin/time; the time
+# keyword is refused, above) or through `env` with options, a grep in
 # a string run by eval or a shell (sh, bash, dash, ksh, zsh) after a
 # pipe, and a command after a pipe named by an expansion and given -q,
 # --quiet or --silent. It does not see through

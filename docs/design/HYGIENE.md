@@ -45,7 +45,9 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
    themselves (about 43,400 declarations, 816 MB, 26 s);
 2. reads the export itself (a Python scan of its NDJSON records): every
    axiom declared in it must be `propext`, `Classical.choice` or
-   `Quot.sound`, and each main theorem and the two equations must be a theorem of it, so the
+   `Quot.sound`, and each main theorem and the two equations must be, by
+   name, a theorem of it (their types against the committed text are
+   check-axioms.sh's to check), so the
    statements the kernels check are the ones listed (about 20 s);
 3. checks the export with
    - **con-leche** (`con-leche FILE.ndjson`, a checker written in Lean,
