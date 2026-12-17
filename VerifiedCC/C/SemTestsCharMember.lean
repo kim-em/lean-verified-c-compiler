@@ -437,7 +437,7 @@ def derefRoundTrip : Ast.Expr :=
   let pc : QualType := .mk (.pointer charTy) {} none
   let pv : QualType := .mk (.pointer (.mk .void {} none)) {} none
   ex (.deref (.mk (.conv .pointerToPointer (.mk (.conv .pointerToPointer
-    (.mk (.addrOf gMemberC) pc .rvalue default) false false) pv .rvalue default) true false)
+    (.mk (.addrOf gMemberC) pc .rvalue default) true false) pv .rvalue default) true false)
     pc .rvalue default) false) charTy
 
 theorem load_roundtrip_touch :

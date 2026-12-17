@@ -708,6 +708,12 @@ def run(d):
     t("generator: +voidptr stores through a converted pointer, with and without nested declarations",
       any(re.search(r"^\s*\*\(int \*\)\(void \*\)&\w+ = ", x, re.M) for x in gvn)
       and any(re.search(r"\*\(int \*\)vp\d+ = ", x) for x in gvy))
+    # The feature combination the real-intake and differential sweeps of
+    # quick.sh submit (+voidptr,+loops,+switch) keeps its conversions.
+    gvc = {z: [gen_slice.generate(s, gen_slice.parse_features("+voidptr,+loops,+switch"), z) for s in range(20)]
+           for z in ("small", "large")}
+    t("generator: +voidptr,+loops,+switch programs convert through void * (small and large)",
+      sum("(void *)" in x for x in gvc["small"]) >= 5 and all("(void *)" in x for x in gvc["large"]))
     t("generator: with nested declarations, a void-pointer local, its conversion back and its use share a block of their own",
       any(re.search(r"^\s*\{ void \*(vp\d+) = &\w+; int \*(ip\d+) = \1; \w+ = \*\2; \}$", x, re.M) for x in gvy))
     # Issue #123: with +fnptr, the function-pointer locals stay at the top

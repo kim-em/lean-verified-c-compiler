@@ -156,11 +156,9 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "void *f(void *p) { return &*p; }") ["slice.type"]
   run_tac expectEq (rejections "unsigned long f(void *p) { return (unsigned long)p; }") ["slice.conv"]
   run_tac expectEq (rejections "void *f(unsigned long x) { return (void *)x; }") ["slice.conv"]
-  -- A pointer conversion of a conditional whose arms the semantics
-  -- classifies differently (a member, a representation) is refused until
-  -- subobject provenance (`Slice.checkCondArms`); arms alike pass this
-  -- check, and so does a conditional no conversion is applied to (an access
-  -- through either may still be refused as `slice.pun`, below).
+  -- Conditionals whose arms the semantics classifies differently (a
+  -- member, a representation), refused until subobject provenance: see
+  -- `Slice.checkCondArms`.
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return *(char *)(k ? (void *)&g.c : (void *)&g.i); }") ["slice.expr"]
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; unsigned x; char f(int k) { return ((union u *)(k ? (void *)&g : (void *)&x))->c; }") ["slice.expr", "slice.expr", "slice.conv"]
   -- (Refused twice: by `C.ptrCast` for the member, `C.elemRepr` for `*q`.)
@@ -195,7 +193,7 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; int x; char f(int k, int j) { return *(k ? (char *)(j ? (void *)&g.c : (void *)&g.i) : (char *)&x); }") ["slice.expr"]
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char x; char f(int k, int j) { return *(k ? (char *)(j ? (void *)&g.c : (void *)&g.c) : &x); }") []
   -- A conditional below a conversion's start (past `+ 1`, as `C.arrRepr`
-  -- judges it), its arms classified differently; alike, it stays in. `+ 0`
+  -- judges it), its arms classified differently (see `Slice.checkCondArms`). `+ 0`
   -- is part of the chain (`C.ptrConvQualOnly`: `q + 0` is `q`), so its
   -- arms are starts, judged against the chain's destination.
   run_tac expectEq (rejections "union u { unsigned i; unsigned char b[4]; }; union u g; unsigned char f(int k) { return *(unsigned char *)(void *)((k ? g.b : (unsigned char *)&g.i) + 1); }") ["slice.expr"]

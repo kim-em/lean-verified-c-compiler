@@ -1128,7 +1128,7 @@ def checkCondArms (m : ReprMode) (loc : SrcPos) (q : Expr) : Result :=
       "a pointer conversion of a conditional whose arms the semantics classifies differently (one a member access, the other a possible representation access) is outside the slice"
   else if tcIn q && !goodPun m q then
     reject "slice.pun" loc
-      "a type-changing pointer conversion used inline for an access (one the semantics would take as a representation access) is outside the slice until subobject provenance"
+      "a type-changing pointer conversion used inline for an access is outside the slice until subobject provenance (see Slice.checkCondArms)"
   else ok
 
 /-- `checkCondArms` for a member access `e.m`, with `e` the operand: when

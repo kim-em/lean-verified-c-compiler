@@ -3,7 +3,7 @@
    through <string.h> (C17 7.24.2.1), whose source parameter is a
    const void *, the conversions of int * and struct pt * to void * and
    const void *, a const void * of the program's own, and a call with
-   void * operands and a length known only at run time.
+   void * operands through a helper that forwards a length parameter.
    calls (one name per call site): memcpy memcpy memcpy memcpy memcpy */
 #include <string.h>
 int putchar(int c);

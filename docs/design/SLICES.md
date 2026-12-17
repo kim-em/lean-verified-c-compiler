@@ -845,8 +845,9 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   a caller relies on to be safe (for `malloc(n)` with `n > 0`, a
   non-null result is a fresh, writable object of `n` bytes, while a
   non-null result of `malloc(0)` may be copied, compared and passed to
-  `free` but not used to access an object, C17 7.22.3p1; `memset` writes only its range), and under the default
-  `Contract.any` a program dereferencing `malloc`'s result is not safe.
+  `free` but not used to access an object, C17 7.22.3p1; `memset` writes only its range), and the default
+  `Contract.any` does not guarantee a dereferenceable result, even after
+  a null check.
   A user may supply such an environment; the repository's libc
   contracts are queued as their own item.
 * Tests: `tests/lean/VoidPtrTests.lean` (the forms accepted and refused,

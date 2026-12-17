@@ -1941,20 +1941,14 @@ cat > "$libc_wrap" <<'WRAP'
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static unsigned long n_malloc, n_free, n_memset, n_memcpy, b_malloc, b_memset, b_memcpy, n_free_null;
 void *__real_malloc(size_t n);
 void __real_free(void *p);
 void *__real_memset(void *d, int c, size_t n);
 void *__real_memcpy(void *d, const void *s, size_t n);
-void *__wrap_malloc(size_t n) { n_malloc++; b_malloc += n; return __real_malloc(n); }
-void __wrap_free(void *p) { n_free++; n_free_null += !p; __real_free(p); }
-void *__wrap_memset(void *d, int c, size_t n) { n_memset++; b_memset += n; return __real_memset(d, c, n); }
-void *__wrap_memcpy(void *d, const void *s, size_t n) { n_memcpy++; b_memcpy += n; return __real_memcpy(d, s, n); }
-static void report(void) {
-  fprintf(stderr, "malloc %lu calls %lu bytes\nfree %lu calls %lu null\nmemset %lu calls %lu bytes\nmemcpy %lu calls %lu bytes\n",
-          n_malloc, b_malloc, n_free, n_free_null, n_memset, b_memset, n_memcpy, b_memcpy);
-}
-__attribute__((constructor)) static void init(void) { atexit(report); }
+void *__wrap_malloc(size_t n) { fprintf(stderr, "malloc %zu\n", n); return __real_malloc(n); }
+void __wrap_free(void *p) { fprintf(stderr, "free %s\n", p ? "ptr" : "null"); __real_free(p); }
+void *__wrap_memset(void *d, int c, size_t n) { fprintf(stderr, "memset %zu %d\n", n, c); return __real_memset(d, c, n); }
+void *__wrap_memcpy(void *d, const void *s, size_t n) { fprintf(stderr, "memcpy %zu\n", n); return __real_memcpy(d, s, n); }
 WRAP
 for f in "$root"/tests/intake/accept-libc/*.c; do
   n=$(basename "$f" .c); o="$out/accept-libc-$n"; mkdir -p "$o"
@@ -1981,11 +1975,11 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   else fail "accept-libc $n: objdump -r of lean-cc's object"; fi
   # Executed calls: gcc's program and lean-cc's object, each linked with
   # wrappers (ld --wrap) that count the calls of malloc, free, memset and
-  # memcpy (with their byte counts, and free's null arguments) and
-  # forward them to the C library, must both exit 0 printing NAME.stdout
-  # and record the same calls of every function the `calls:` line names,
-  # each called at least as often as the line names it (a skipped,
-  # inlined or misdirected call changes the record). The relocation
+  # memcpy, one line per call in order with its byte count (and free's
+  # null arguments), and forward them to the C library, must both exit 0
+  # printing NAME.stdout and record the same calls of every function the
+  # `calls:` line names, each called at least as often as the line names
+  # it (a skipped, inlined or misdirected call changes the record). The relocation
   # count above is a separate, static check.
   wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy"
   named=$(printf '^%s \n' $(printf '%s\n' $calls | sort -u))
@@ -2000,11 +1994,11 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
     done
     for c in $(printf '%s\n' $calls | sort -u); do
       want=$(printf '%s\n' $calls | grep -cx "$c")
-      got=$(sed -n "s/^$c \([0-9]*\) calls.*/\1/p" "$o/gcc-trace.txt")
-      [ "${got:-0}" -ge "$want" ] || trc=1
+      got=$(grep -c "^$c " "$o/gcc-trace.txt")
+      [ "$got" -ge "$want" ] || trc=1
     done
     if [ "$trc" -eq 0 ] && cmp -s "$o/gcc-trace.txt" "$o/lean-trace.txt"; then
-      pass "accept-libc $n: lean-cc's program makes gcc's library calls ($(tr '\n' ' ' < "$o/gcc-trace.txt"))"
+      pass "accept-libc $n: lean-cc's program makes gcc's library calls ($(wc -l < "$o/gcc-trace.txt") calls, in order, with their sizes)"
     else fail "accept-libc $n: library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"; fi
   else fail "accept-libc $n: the traced links"; fi
   "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
