@@ -1022,7 +1022,7 @@ environment, during the call, start a new thread whose first action is a
 call into the units at `start` with argument `arg`. So:
 
 - a **new environment operation** `EnvOp.spawn (t : TId) (base : Nat)` creates thread
-  `t`, whose thread pointer is `base` (2.4), with the environment in control of it and nothing pending. `t` is
+  `t`, whose thread pointer is `base` (2.4), with the environment in control of it and nothing pending. A creation that reserved a place in the thread count (`EnvOp.threadReserve`, 2.2) names the reservation in its `spawn`, which consumes it. `t` is
   fresh: the environment chooses it, as it chooses addresses, and it
   appears in the trace;
 - on the new thread, the environment then calls in at the start
@@ -1936,7 +1936,16 @@ The contracts use them like this:
   **A foreign creation counts while it is pending too**: a foreign
   wrapper's `pthread_create` makes the same pending-count transitions
   as the named contract (the count rises before its clone, and falls
-  again at a late failure), as environment operations in its response,
+  again at a late failure). **Two environment operations carry them**,
+  shared by both machines (C2e): `EnvOp.threadReserve r` raises the
+  count and opens reservation `r`; `EnvOp.spawn` of a reserved creation
+  names `r` and consumes it, so the count is not raised twice; and
+  `EnvOp.threadCancel r` closes `r` and lowers the count at a late
+  failure. Each is its own environment step, so other threads,
+  including a worker's end, can step between the reservation and the
+  spawn or the cancellation. The named contract makes the same
+  operations at its count steps, and a foreign wrapper's response makes
+  them in the same order,
   so during last-thread exit processing a handler-created worker can
   end while a foreign creation is pending, and be joined, as on the
   pinned glibc. The late-failure regression has a foreign-wrapper
@@ -2005,7 +2014,20 @@ The contracts use them like this:
   component configured beyond the detach state (`pthread_attr_setstack`
   and the rest) is `envBad`, as for mutex attributes, since the target
   model has no `spawn` on a caller-supplied stack; a test passes a
-  foreign `pthread_attr_setstack` object and expects `envBad`. A
+  foreign `pthread_attr_setstack` object and expects `envBad`.
+  **The process-wide defaults are glibc's initial ones.** A null
+  `attr`, and `thrd_create`, use the defaults that
+  `pthread_setattr_default_np` installs, while `pthread_attr_init`
+  still returns the joinable default (observed on the pinned glibc:
+  after setting a detached default, both `pthread_create(..., NULL,
+  ...)` and `thrd_create` start detached workers, and a fresh
+  attribute object is joinable). The contracts assume the initial
+  defaults, so `Intake` refuses a unit that references
+  `pthread_setattr_default_np`, and the separate-link scan (above)
+  refuses a foreign object whose undefined symbols include it; a call
+  reached through `dlsym` stays a `docs/TRUST.md` premise. Driver tests
+  link a foreign wrapper that sets a detached default and expect the
+  refusal, and refuse a unit that calls it. A
   test creates a worker detached with no later detach call, checks
   that a join of it goes `wrong`, and that its handle can be reused
   after it ends;
@@ -3046,7 +3068,21 @@ release-stores the value an acquire compare-exchange compares equal
 to is ordered before the helper's `*pd` read; a successful-CAS
 regression checks that beside the mismatch test. On success it writes the `*pd` register as
 an RMW with order `s`. On failure it reads with order `f` and writes
-the entry's bytes to `*pe` with `writeRep`. Copy registers are
+the entry's bytes to `*pe` with `writeRep`. **The write-back is its
+own pending-call step**, on both paths, as for the inline operation's
+pending phase (4.1) and the exchange's result copy (C4c): the pinned
+8-byte exact-width path executes `lock cmpxchg` at `0x2829` and stores
+to `*pe` on failure at `0x2838`, and the lock path's `memcpy` to `*pe`
+follows its `memcmp`, so a peer can read `*pe` and call `_Exit` in
+between, and the target trace has the comparison and no write-back.
+So `acas` is one operation in the label, but the machine performs its
+accesses as `envStep`s of the calling thread while the call is
+pending, each read and the comparison its own step in the path's
+order above, and on failure the `writeRep` of the saved entry bytes a
+last one. A fixed-schedule regression lets a peer read `*pe` and call
+`_Exit` after the failed 8-byte comparison and before the write-back,
+and checks that the source execution has the failure read, no write
+of `*pe` and no race. Copy registers are
 numbered, so reading `*pd` does not overwrite the saved `*pe`. A test
 runs a guaranteed mismatch on the lock path while another thread writes
 `*pd` unsynchronised, and checks that there is no race. A lock-free failed
@@ -6209,6 +6245,12 @@ execution only under these hypotheses, each stated in 3.1:
   of `ONCE_FLAG_INIT`'s bytes reset a completed flag in the same
   lifetime (1.2.29), which C17 7.26.2.1p2 forbids; a fresh flag at a
   reused address is not such a reset;
+- no `call_once` in it runs its function again after an earlier
+  effective call's function ended its thread by `thrd_exit` (or
+  `pthread_exit`) and the unwind reset the flag (2.2), a second
+  departure from 7.26.2.1p2 that needs no program write and can run
+  the initialiser's writes twice; the retry regression (2.2) also
+  checks that its execution fails this hypothesis;
 - the corollary is about **memory-model consistency**, not about the
   library's results: an execution that relies on a documented runtime
   departure (the `aligned_alloc` answer for an unsupported alignment,
@@ -6778,7 +6820,7 @@ base. Arrows show what each depends on.
 | **C1** | `docs/PROFILE.md`: the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire` | docs | C0 |
 | (merged) | sequential atomics (#165, `e53fc60b7`: `AtomicStep` and its labels, 4.1–4.2); TLS (#156, `0f69aad87`: `TlsMap`, `resolveIn`, `mainTls`, 4.3); "atomics" and "tls" below name these merged slices | yes | — |
 | **C2** | `Open.Step.vol`: the same-span read and write case for `xchg`, emitting one volatile write event (5.2); its test with the `seq_cst` `volatile _Atomic` store | yes | atomics |
-| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `tlsPriv`, `threadHandle`, `mallocBlock`, `astore` (with a `locked` flag for a store the target performs as a locked instruction), `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
+| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `tlsPriv`, `threadHandle`, `threadReserve` and `threadCancel` (with `spawn` naming the reservation it consumes), `mallocBlock`, `astore` (with a `locked` flag for a store the target performs as a locked instruction), `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |

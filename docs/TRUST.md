@@ -1178,6 +1178,12 @@ with the concurrency statements.
   `envBad`, and so is a unit's `pthread_create` with a foreign
   `pthread_attr_t` configured beyond the detach state (CONCURRENCY.md,
   2.2). Such executions are outside what the theorems cover.
+- **The process-wide default thread attributes are glibc's initial
+  ones.** A null `attr` and `thrd_create` use the defaults that
+  `pthread_setattr_default_np` installs (CONCURRENCY.md, 2.2). `Intake`
+  refuses a unit that references it, and the separate-link driver a
+  foreign object that does; the premise covers a call reached through
+  `dlsym` or a pointer built at run time.
 - **Foreign components do not cancel threads or register cleanup
   handlers by means a static scan cannot see** (CONCURRENCY.md, 2.1).
   The separate-link driver refuses foreign objects that reference the
