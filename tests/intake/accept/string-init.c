@@ -28,6 +28,11 @@ struct nest gn = { "x", 4 };
 /* A static member at a nonzero offset, between two other fields. */
 struct srec { int x; char s[6]; short y; };
 static struct srec gsr = { 7, "abc", -3 };
+/* Rows of a static member: each row from its literal at the row stride,
+   the nulls in place. Indexing the rows is outside the slice, so the
+   bytes are read through a copy of the whole object. */
+struct rows { int k; char a[2][3]; short z; };
+static struct rows grw = { 9, { "ab", "c" }, -2 };
 
 static int sum(char *p, int n) {
   int s = 0;
@@ -123,6 +128,10 @@ int main(void) {
   if (sizeof gc != 9 || gc[7] != 't' || gc[8] != 0 || gcw[0] != 0x4321 || gcw[1] != 0 || gcw[2] != 0) return 29;
   if (lcs[2] != 'n' || lcs[3] != 0 || lcs[5] != 0) return 29;
   if (gsr.x != 7 || gsr.s[0] != 'a' || gsr.s[2] != 'c' || gsr.s[3] != 0 || gsr.s[5] != 0 || gsr.y != -3) return 23;
+  char rb[sizeof grw];
+  __builtin_memcpy(rb, &grw, sizeof grw);
+  if (sizeof grw != 12 || rb[4] != 'a' || rb[5] != 'b' || rb[6] != 0 || rb[7] != 'c' || rb[8] != 0 || rb[9] != 0) return 30;
+  if (grw.k != 9 || grw.z != -2) return 30;
   if (ext_sum(a, 2) != sum(a, 2)) return 15;
   if (ext_sum(d, 22) != sum(d, 22)) return 16;
   if (!ext_ok(hi)) return 17;

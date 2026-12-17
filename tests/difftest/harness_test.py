@@ -594,6 +594,18 @@ def run(d):
           "char a[0100000000000000000000] = \"a\";\n")))
     t("lexical slice check: a run of adjacent literals is checked in linear time",
       not check_slice.check("char a[] = " + " ".join(["\"a\""] * 20000) + ";\n", ("strinit",)))
+    t("lexical slice check: digraphs are refused, `%:` as the `#` of a directive (round 11)",
+      bool(check_slice.check("%:define A *a\nchar A[1] = {\"a\"};\n", ("strinit",)))
+      and all(bool(check_slice.check(x, ())) for x in (
+          "int a<:2:>;\n", "int f(void) <% return 0; %>\n", "%:%:\n")))
+    t("lexical slice check: later declarators after a function or a block, and after a braced initialiser (round 11)",
+      not any(check_slice.check(x, ("strinit",)) for x in (
+          "int f(void) { return 0; }\nchar a[] = \"a\", b[] = \"b\";\n",
+          "int f(int x) { if (x) { x = 1; } char a[] = \"a\", b[] = \"b\"; return a[0] + b[0] + x; }\n",
+          "char r[3] = {\"ab\"}, b[] = \"b\";\n"))
+      and bool(check_slice.check("int f(void) { return 0; }\nint x, b[] = \"b\";\n", ("strinit",))))
+    t("lexical slice check: a declaration of many string arrays is walked once",
+      not check_slice.check("char " + ", ".join(f"a{i}[] = \"x\"" for i in range(20000)) + ";\n", ("strinit",)))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",

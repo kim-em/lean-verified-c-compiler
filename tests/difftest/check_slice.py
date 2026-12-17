@@ -5,7 +5,7 @@
 if, else, while, do, for, break, continue, switch, case, default, goto, return,
 static and extern; there are no string,
 character or floating literals, no integer suffixes, no preprocessing
-directives, no casts, no `...`, no `.` or `->`, and (unless allowed) no
+directives (nor digraphs), no casts, no `...`, no `.` or `->`, and (unless allowed) no
 function-pointer declarators `( * name ) (`.
 
 This is only an approximation: the authority on slice membership is the
@@ -52,8 +52,13 @@ TOKEN = re.compile(r"""
   | (?P<str>"(?:[^"\\\n]|\\.)*"|')
   | (?P<num>\.?[0-9][0-9a-zA-Z_.]*(?:[eEpP][+-][0-9a-zA-Z_.]*)*)
   | (?P<id>[A-Za-z_][A-Za-z_0-9]*)
-  | (?P<punct>\.\.\.|<<=|>>=|->|\+\+|--|[-+*/%&|^]=|<<|>>|<=|>=|==|!=|&&|\|\||[][(){};,?:~!<>=+\-*/%&|^.#])
+  | (?P<punct>\.\.\.|<<=|>>=|%:%:|%:|<:|:>|<%|%>|->|\+\+|--|[-+*/%&|^]=|<<|>>|<=|>=|==|!=|&&|\|\||[][(){};,?:~!<>=+\-*/%&|^.#])
 """, re.X | re.S)
+
+# The digraphs (C17 6.4.6p3): `%:` is `#`, so it may start a preprocessing
+# directive (refused like `#`), and the bracket spellings are refused too
+# (the generators never emit them).
+DIGRAPHS = {"%:%:", "%:", "<:", ":>", "<%", "%>"}
 
 # With --allow bits: GCC's byte swaps and bit counts.
 BIT_BUILTINS = {"__builtin_bswap16", "__builtin_bswap32", "__builtin_bswap64"} | {
@@ -160,25 +165,48 @@ def str_units(lit):
     return n
 
 
-def char_decl(toks, d):
+def char_decl(toks, d, starts=None):
     """Whether token `d`, just before a declarator's name, ends `char` (or
     `unsigned char`, `signed char`, possibly `static`) declaration
     specifiers, directly or as a later declarator after `,` of such a
     declaration (`char a[] = "a", b[] = "b";`, also after `char *p,`):
-    the name directly follows, so the declarator has no `*`."""
+    the name directly follows, so the declarator has no `*`. `starts`
+    caches, per such `,`, where its declaration begins (None for a comma
+    operator), so that a declaration of many declarators is walked once."""
     if toks[d][2] == "char":
         return True
     if toks[d][2] != ",":
         return False
+    if starts is None:
+        starts = {}
     k, depth = d - 1, 0
     while k >= 0:
         v = toks[k][2]
-        if v in (")", "]", "}"):
+        if v == "," and depth == 0 and k in starts:
+            k = starts[k]
+            break
+        if v in (")", "]"):
+            depth += 1
+        elif v == "}":
+            if depth == 0:
+                # A `}` at the declaration's level ends a braced
+                # initialiser `= {...}` of an earlier declarator, or else a
+                # block (a function body or a compound statement) that
+                # precedes the declaration.
+                j, n = k - 1, 1
+                while j >= 0 and n:
+                    n += {"}": 1, "{": -1}.get(toks[j][2], 0)
+                    j -= 1
+                if j < 0 or toks[j][2] != "=":
+                    break
+                k = j
+                continue
             depth += 1
         elif v in ("(", "["):
             depth -= 1
             if depth < 0:
                 # Inside parentheses: a comma operator, not a declarator.
+                starts[d] = None
                 return False
         elif v == "{":
             if depth == 0:
@@ -188,15 +216,19 @@ def char_decl(toks, d):
             break
         elif v in ("?", ":") and depth == 0:
             # A comma inside a conditional's operand is an operator.
+            starts[d] = None
             return False
         k -= 1
-    spec = [t[2] for t in toks[k + 1:d]]
-    while spec and spec[0] in ("static", "extern", "unsigned", "signed"):
-        spec = spec[1:]
-    return spec[:1] == ["char"]
+    starts[d] = k
+    if k is None:
+        return False
+    k += 1
+    while k < d and toks[k][2] in ("static", "extern", "unsigned", "signed"):
+        k += 1
+    return k < d and toks[k][2] == "char"
 
 
-def str_context_ok(toks, i):
+def str_context_ok(toks, i, starts=None):
     """With strinit: a string literal (or a run of adjacent ones) is in the
     slice only as an array's initialiser, `] = "..."` or `] = {"..."`, or
     as the operand of `sizeof`; the real intake refuses it as an
@@ -226,7 +258,7 @@ def str_context_ok(toks, i):
     # an assignment `p[0] = "hi"`.
     while k >= 0 and toks[k][2] != "[":
         k -= 1
-    if not (k >= 2 and toks[k - 1][1] == "id" and char_decl(toks, k - 2)):
+    if not (k >= 2 and toks[k - 1][1] == "id" and char_decl(toks, k - 2, starts)):
         return False
     # A literal longer than the array by more than its null is a
     # constraint violation (C17 6.7.9p2), which lean-cc rejects
@@ -369,7 +401,7 @@ def check(text, allow=()):
     toks = list(tokens(text))
     # Each run of adjacent literals is checked once (`str_context_ok`
     # walks and counts the whole run), keyed by its first token.
-    runs = {}
+    runs, starts = {}, {}
     start = []
     for k, t in enumerate(toks):
         start.append(start[k - 1] if k and t[1] == "str" and toks[k - 1][1] == "str" else k)
@@ -377,7 +409,7 @@ def check(text, allow=()):
     def run_ok(i):
         j = start[i]
         if j not in runs:
-            runs[j] = str_context_ok(toks, j)
+            runs[j] = str_context_ok(toks, j, starts)
         return runs[j]
     for i, (ln, kind, val) in enumerate(toks):
         if kind == "bad":
@@ -389,7 +421,7 @@ def check(text, allow=()):
         elif kind == "id" and (val in C_KEYWORDS or val.startswith("__")) and val not in allowed:
             errs.append((ln, f"keyword or extension outside the slice: {val}"))
         elif kind == "punct":
-            if val in ("...", "->", ".", "#"):
+            if val in ("...", "->", ".", "#") or val in DIGRAPHS:
                 errs.append((ln, f"punctuator outside the slice: {val}"))
             elif val == "(" and "fnptr" not in allow and [t[2] for t in toks[i + 1:i + 2]] == ["*"] \
                     and not (i and toks[i - 1][2] in ("if", "while", "for", "switch")) \

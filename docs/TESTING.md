@@ -239,7 +239,8 @@ too with more (casts to them stay refused without `ints`). It also admits unpref
 It does not admit character literals, prefixed literals (`u8`, `L`, `u`,
 `U`, which the real intake accepts as array initialisers) or escapes
 lean-cc rejects, and it does not model trigraphs (they are off in GNU
-C). The lexical check is a conservative stand-in for the real slice
+C). It refuses every digraph (C17 6.4.6p3), `%:` like the `#` that
+starts a directive. The lexical check is a conservative stand-in for the real slice
 check, not its equal.
 The quick mode runs the compiler under test on all seven (`+loops`,
 `+switch,+loops`, `+goto,+switch,+loops`, `+bits,+loops,+switch`,
