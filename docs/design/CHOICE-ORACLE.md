@@ -96,13 +96,15 @@ C17's freedom.
 | Field | C17 freedom | Outcomes C17 allows | Today's semantics (σ_gcc) | Rules |
 |---|---|---|---|---|
 | `order.interleave` | 6.5p2, p3 (unsequenced subexpressions), 5.1.2.3p3 | any interleaving of unsequenced operands' steps | all of them: any position steps (`Plug`) | `Step.expr`, `Plug`, `PlugRed` |
-| `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2 (a side effect after its operands' value computations, before the next sequence point), 5.1.2.3p3 | the store made at once or deferred to any point before the sequence point | **partly fixed**: a scalar non-volatile store may be deferred (#229); an aggregate assignment and a simple volatile store are made at once (`Red.defer` excludes them) | `Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd` |
+| `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2 (a side effect after its operands' value computations), 5.1.2.3p3 | the store made at once or deferred, as long as it comes before every evaluation that the assignment is sequenced before (at the latest, the next full expression); an indeterminately sequenced call in a sibling operand is not one of those, so in `(x = 1) + f()` the store may come after `f` returns (`order_call_reads_old`) | **partly fixed**: a scalar non-volatile store may be deferred (#229); an aggregate assignment and a simple volatile store are made at once (`Red.defer` excludes them) | `Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd` |
 | `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 (the read after the left operand's evaluation and after any call in the right operand) | the read made early, at its operation, or given up before a call | **partly fixed**: the early reads `Red.compoundRead` allows (#229); the others, among them a read of a pointer fragment, are made at the operation (docs/C-SEMANTICS.md, *Known imprecisions*) | `Red.compoundRead`, `Red.compoundHeld`, `Red.compoundDrop`, `RedUB.earlyRead` |
 | `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2 with 5.1.2.3p6 (the volatile accesses observable) | the volatile read at any point of the right operand's evaluation, between its sequenced subexpressions too (in `v += (a, b)` the read of `v` may come between those of `a` and `b`), except that a call in the right operand comes before the read (6.5.16.2p3, 6.5.2.2p10: the call does not split the operation, whose value needs its result); an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first; read and write consecutive | `Step.volRMW`, `Step.volRMWUB`, `Step.volRMWReadConflictUB` |
 | `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 (a bit-field store's side effect and a compound assignment's read, like any other) | the store deferred as an ordinary store is; a compound assignment's read early or late, as `order.compoundRead` allows (so `u.a += (u.c = 1, 1)` on an overlapping union may give 1 or 2) | **fixed**: made at once, and a compound assignment reads last | `Red.bfAssign`, `Red.bfIncDec`, `Red.bfCompound` |
 | `order.init` | 6.7.9p23 (the initialiser expressions' evaluations indeterminately sequenced), with the footnote to p19 (an overridden initialiser need not be evaluated) | any order of the expressions' evaluations; an overridden initialiser evaluated or not | **fixed**: each expression evaluated just before its store, in the frontend's step order; an overridden initialiser not evaluated (the frontend drops it, `Elab.Body.initList`, so the widening needs the frontend to keep it) | `Step.initV` and the initialiser walk |
 | `padding.store` | 6.2.6.1p6 (padding bytes take unspecified values when a structure or union is stored), p7 (bytes of other union members) | any byte value | all of them: any integer byte | `PadStore` |
 | `padding.member` | 6.2.6.1p7 (a store to a union member: the bytes that are outside that member and correspond to another member take unspecified values) | any byte value for those bytes only; the union's tail bytes that no member covers are not freed by p7 (6.2.6.1p6 is about stores of a whole structure or union) | **fixed**: unchanged | `Mem.Store` of a member |
+| `padding.memberEnclosing` | 6.2.6.1p6 (as docs/C-SEMANTICS.md, *Padding*, reads it: a member store may change the padding of the enclosing structure or union) | any value for the enclosing object's padding bytes | **fixed**: kept (a member store writes only the member's bytes) | `Mem.Store` of a member |
+| `padding.autoInit` | 6.2.6.1p6, p7 (an automatic structure or union with an initialiser list: its padding and other union members' bytes take unspecified values) | any value for those bytes | **fixed**: zero (`Step.initAgg` zeroes the object first) | `Step.initAgg` |
 | `atomic.weakCas` | 7.17.7.4 (the comparison is of memory contents, p3; a weak compare-exchange may fail spuriously) | when the representations compare equal (`AtomicSame`, bit patterns for floating types, so `+0.0` and `-0.0` differ), a weak operation succeeds or fails and a strong one succeeds; when they differ, both fail | all of them (`AtomicStep.casOk`, `AtomicStep.casFail`) | `AtomicStep.casOk`, `AtomicStep.casFail` |
 | `padding.static` | 6.7.9p10 (padding of an object, or a subobject, initialised implicitly: zero), p19 and p21 (omitted subobjects initialised implicitly, as for static storage), 6.2.6.1p6 (padding of an explicitly initialised structure or union: unspecified), 6.7.9p9 (unnamed members indeterminate) | per subobject: zero where p10 applies, any value where the subobject is explicitly initialised | **fixed**: zero, as the frontend's data gives it | `InitBlock`, `InitMem` |
 | `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays) | distinct, or storage shared by literals whose overlapping elements agree, suffixes included; each literal keeps its own array, just long enough for its elements (6.4.5p6), so sharing storage never shares bounds (`"b" - 1` stays undefined when `"b"` sits inside `"ab"`) | **fixed**: distinct (`Mem.PtrEq.unknownNe`), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock` |
@@ -385,11 +387,17 @@ The rest of the file is unchanged:
   until placement pinning (section 9). The startup fields (`strings`,
   `padding.static`, and `placement`'s startup constraints) are
   therefore consulted by no rule in PR 4. `placement`'s runtime choices
-  are gated in PR 4: the outcome of an unspecified pointer comparison
-  (`Mem.PtrEq.unknownMay`) and a revealed address (`Mem.RevealMore`).
-  Each takes the premise that some placement σ permits is consistent
-  with it, so a σ cannot forbid a placement and still observe its
-  equality or address result. `InitMem` gives today's outcomes, which are σ_gcc's. A σ that
+  are gated in PR 4. These are every transition, ordinary or
+  undefined, whose outcome depends on a placement: the outcome of an
+  unspecified pointer comparison (`Mem.PtrEq.unknownMay`), a revealed
+  address (`Mem.RevealMore`), a pointer's integer value (`PtrToInt`),
+  and the undefined-behaviour rules that pick a placement
+  (`RedUB.ptrToIntRange`, `RedUB.placed`). Each such transition carries
+  its placement witness to a guard that σ permits that placement. A σ
+  therefore cannot forbid a placement and still observe its equality or
+  address result, or reach undefined behaviour through it. These guards
+  are on the transitions. The negated definedness tests stay σ-free
+  (section 2). `InitMem` gives today's outcomes, which are σ_gcc's. A σ that
   picks a different startup outcome is one at which no theorem is
   stated. The #29 PR, which changes `InitMem` in any case, makes
   `InitMem` and `Linked.strBlock` read these fields.
@@ -413,7 +421,8 @@ statement gains `C.Choice`, `C.Choice.gcc` and the σ argument of
 Decision 72(b) says: "There is still one set of rules, one interpreter
 and one progress proof."
 
-* **One set of rules.** σ is an argument of the existing rules, consulted
+* **One set of rules** (until the widening, whose S_std is a separate
+  trusted definition by decision 72(d), section 9). σ is an argument of the existing rules, consulted
   through the premises `σ.f p o` of section 3. These premises sit on the
   `Step` and `Plug` rules that take a transition, never on `Red` or on
   a relation that an undefined-behaviour rule negates (section 2). No rule is duplicated
@@ -491,9 +500,15 @@ imprecisions*). The main groups are:
 S_std gets an undefined-behaviour rule for each of them, read only by
 S_std. S_lvcc keeps its definition, which is the safe direction.
 
-S_std becomes the trusted source. S_lvcc = S(std, σ_gcc) moves out of the
-trusted base, and a proved lemma states that S_lvcc refines S_std. The
-milestone:
+S_std is specified on its own, as a separate trusted definition (decision
+72(d), option c). It does not use the rules of S(std, σ), and it does not
+use `Allowed`, which mentions S(σ)'s `Step`. Otherwise the implementation
+rules would stay among the theorems' statement dependencies
+(docs/TRUST.md). The union of S(std, σ) over allowed σ, together with the
+strict undefined behaviour above, is related to S_std by a proved
+theorem: S_lvcc = S(std, σ_gcc) refines S_std. S_lvcc then leaves the
+trusted base. `GccChoiceStatement` stops being a tracked main
+statement, and the refinement theorem takes its place. The milestone:
 
 * adds the rules for the outcomes σ_gcc excludes (the **fixed** and
   **partly fixed** rows of section 3, and the startup fields), so that
@@ -552,15 +567,20 @@ to keep.
    * edition-indexed library contracts.
 
    No rule reads `std` yet, and `INT_MIN % -1` is undefined in both
-   editions already. The statements are unchanged: `srcOf` takes the
-   profile from `Opts.profile`.
+   editions already. The statements' text is unchanged, since `srcOf`
+   takes the profile from `Opts.profile`. Their dependencies do change:
+   `Profile.mk` and `Profile.base` are fingerprinted in the
+   statement-dependency goldens. PR 2 therefore regenerates its own
+   goldens and updates the trusted documentation under the existing
+   review gate (docs/design/HYGIENE.md).
 2a. **C99 units** (later, separately). It enables `-std=c99` and
    `gnu99` with `Profile.std = .c99` on the frontend's native C99
    dialects, and refuses `<threads.h>` in C99 units. Its precondition is in section 11.
 3. **TRUSTED: the choice record.** It adds `C.Choice` with the fields of
-   section 3, the `C17.*` freedoms, `C.Allowed`, `C.Choice.gcc` and the
-   proof of `gcc_allowed`. No rule reads σ yet, and the statements are
-   unchanged. Since no execution reads the relations yet, the PR tests
+   section 3, the `C17.*` freedoms, `C.Choice.gcc`, and the sound half of
+   `Allowed` (`C.Allowed.Sound`) with its proof for σ_gcc. The live half
+   mentions `Step` at an oracle, which only PR 4 has, so it comes with
+   PR 4. No rule reads σ yet, and the statements are unchanged. Since no execution reads the relations yet, the PR tests
    them directly. For each fixed field, σ_gcc permits its outcome, and
    `C17.f` permits the alternatives. For example, the volatile RMW's
    right-operand-first order is in σ_gcc, and the other order is in the
@@ -574,6 +594,13 @@ to keep.
    * threads σ through `Ctx`, `Step`, `C.openLTS` and `C.closedLTS`;
    * gives each choosing rule its `σ.f p o` premise;
    * updates every proof at σ_gcc, `C.progress_units` included;
+   * adds the live half of `Allowed`, and `C.Allowed` as sound ∧ live,
+     with the proof of `gcc_allowed` (section 5);
+   * adds a transition test of the guards with a test oracle, beside
+     the unchanged σ_gcc tests. For `v++ + w` with `v` overflowing and
+     an oracle that requires the volatile `w` to be read first, the `w`
+     step remains possible and the early read-of-`v` UB transition is
+     absent;
    * makes the change to `Correctness.lean` in section 6 and adds
      `GccChoiceStatement`;
    * regenerates the statement-dependency goldens.
