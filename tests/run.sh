@@ -912,6 +912,19 @@ if (cd "$sl/gone/src" && "$cc" -c -Iinc "$sl/gone/keep/a.c" -o "$sl/gone/a.o") 2
    && has -F "its working directory $(cd "$sl" && pwd -P)/gone/src cannot be entered" < "$out/stage.err" && [ ! -e "$sl/gone/app" ]; then
   pass "separate link: a recorded directory that is gone is refused (cannot be entered), and nothing is published"
 else fail "separate link: a gone recorded directory: $(head -3 "$out/stage.err")"; fi
+#     The same for a record-only --check-image, whose replay is not the
+#     link's dependency listing: an image linked while the recorded
+#     directory was there (an absolute source; its relative -I unused),
+#     checked after the directory is gone.
+mkdir -p "$sl/gone2/src/inc" "$sl/gone2/keep"
+cp "$fx/a.c" "$sl/gone2/keep/a.c"
+if (cd "$sl/gone2/src" && "$cc" -c -Iinc "$sl/gone2/keep/a.c" -o "$sl/gone2/a.o") 2>"$out/stage.err" \
+   && "$cc" -fvcc-require-image-check "$sl/gone2/a.o" "$sl/b.o" -o "$sl/gone2/app" 2>"$out/stage.err" \
+   && rm -rf "$sl/gone2/src" \
+   && { "$cc" --check-image="$sl/gone2/app" 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "its working directory $(cd "$sl" && pwd -P)/gone2/src cannot be entered" < "$out/stage.err"; then
+  pass "separate link: --check-image of an image whose recorded directory is gone is refused (cannot be entered)"
+else fail "separate link: --check-image with a gone recorded directory: $(head -3 "$out/stage.err")"; fi
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
 sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"

@@ -165,7 +165,8 @@ jobs:
       # pinned host (docs/TOOLCHAIN.md) runs the harness with MSan.
       # About twice the step's normal time (23 minutes on 2026-12-17): a
       # hung test fails the run instead of holding main's queue, whose
-      # runs are not cancelled, for the default 360 minutes.
+      # runs are not cancelled, until the job's default limit of 360
+      # minutes (counted from the job's start, the build included).
       - name: Test suite
         timeout-minutes: 60
         env:

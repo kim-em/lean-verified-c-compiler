@@ -57,7 +57,8 @@ selftest() { # description, expected (accept|reject), reason (regex, for a refus
 selftest "a closure without test modules passes" accept "" ExeProbe.Ok
 selftest "a test module imported through another module is refused" reject "contains VerifiedCC\\.C\\.SemTestsInts: a test module" ExeProbe.Trans
 selftest "a witness test module, whose name has no Tests, is refused" reject "contains VerifiedCC\\.Spike\\.WitnessProbes: a test module \\(the witness" ExeProbe.Witness
-selftest "a regression-example module imported through another is refused" reject "contains VerifiedCC\\.Spike\\.(Flat)?Examples: a test module" ExeProbe.Ex
+selftest "a regression-example module imported directly is refused" reject "contains VerifiedCC\\.Spike\\.FlatExamples: a test module" ExeProbe.Ex
+selftest "a regression-example module imported through another is refused" reject "contains VerifiedCC\\.Spike\\.Examples: a test module" ExeProbe.Ex
 selftest "a compiled-run fixture module is refused for its own name" reject "contains VerifiedCC\\.Spike\\.CodegenProof\\.NanFixture: a test module" ExeProbe.Fix
 selftest "the witness verdict module is refused for its own name" reject "contains VerifiedCC\\.Spike\\.WitnessCheck: a test module \\(the witness" ExeProbe.WCheck
 selftest "the umbrella VerifiedCC is refused" reject "contains VerifiedCC: the umbrella module" ExeProbe.Umbrella
