@@ -94,7 +94,9 @@ def LblBy (EM : α → List ε → Prop) : Option α → List ε → Prop
 
 /-- A backward simulation from a target `T` to a source `S` through `EM`:
 as `BSim`, but a target step with label `l` is matched by source steps
-over a block `b` of `l` (`LblBy`). -/
+over a block `b` of `l` (`LblBy`), or by a source that goes wrong after
+a prefix of such a block (one instruction making two volatile accesses,
+the first the source's last event before undefined behaviour). -/
 structure BSimBy (EM : α → List ε → Prop) (T : LTS τ α) (S : LTS σ ε) where
   R : Nat → τ → σ → Prop
   final : ∀ {i t s}, R i t s → T.final t → SilentBad S s ∨ ∃ s', Star S s [] s' ∧ S.final s'
@@ -104,7 +106,7 @@ structure BSimBy (EM : α → List ε → Prop) (T : LTS τ α) (S : LTS σ ε) 
   progress : ∀ {i t s}, R i t s → ¬ T.final t →
     SilentBad S s ∨ (∃ s', Star S s [] s' ∧ S.Stuck s') ∨ T.fault t ∨ T.trap t ∨ ∃ l t', T.step t l t'
   step : ∀ {i t s l t'}, R i t s → T.step t l t' →
-    SilentBad S s ∨ ∃ i' s' b, LblBy EM l b ∧ R i' t' s' ∧
+    SilentBad S s ∨ (∃ b p, LblBy EM l b ∧ p <+: b ∧ BadAfter S s p) ∨ ∃ i' s' b, LblBy EM l b ∧ R i' t' s' ∧
       (Plus S s b s' ∨ (Star S s b s' ∧ i' < i))
 
 end VerifiedCC.Sem

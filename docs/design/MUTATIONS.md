@@ -3852,7 +3852,8 @@ them (the simulation proofs are in `Sem/MatchSim.lean`, so that a mutant
 reaches the tests). Each mutant was run once (`scripts/mutation_check.py
 -j 4`, without the artifact cache) and killed by the named test; the three
 `m50-sameby-react-*` mutants were rerun after Codex's first review of PR
-#230 replaced the infinite clauses by one block assignment.
+#230 replaced the infinite clauses by one block assignment, and the last
+four rows were added after its second review.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -3864,3 +3865,7 @@ reaches the tests). Each mutant was run once (`scripts/mutation_check.py
 | `m50-sameby-react-prefix` | Sem/Match | SameBy: the blocks of an infinite target trace need not make the source's trace | Sem/MatchTests `not_sameBy_incoherent` | not measured |
 | `m50-improvesby-envbad` | Sem/Match | ImprovesBy: an environment violation permits nothing | Sem/MatchTests `improvesBy_envBad_nil` | not measured |
 | `m50-improvesby-fault` | Sem/Match | ImprovesBy: a fault is permitted after a trace the source cannot make | Sem/MatchTests `not_improvesBy_fault` | not measured |
+| `m50-sameby-diverge-trace` | Sem/Match | SameBy: a silent divergence's trace is not the blocks before it | Sem/MatchTests `sameBy_once_diverge` | not measured |
+| `m50-prefixby-whole` | Sem/Match | HasPrefixBy: every prefix of the target's trace must be chopped | Sem/MatchTests `improvesBy_envBad_unmatched_tail` | not measured |
+| `m50-refinesby-witness` | Sem/Match | RefinesBy: the permitting source behaviour need not be the source's | Sem/MatchTests `not_refinesBy_stuck` | not measured |
+| `m50-lblby-none` | Sem/Match | LblBy: a silent target step matches any block | Sem/MatchTests `not_lblBy_none` | not measured |

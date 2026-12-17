@@ -336,4 +336,70 @@ theorem not_improvesBy_fault : ¬ Beh.ImprovesBy EMz (.fault [4]) (.term [1]) :=
     simp at this; subst this
     simp [Beh.HasPrefix] at hp
 
+/-! ## Finite divergence traces, unmatched tails, source witnesses, silent steps -/
+
+/-- The event `100` once, then erased events for ever. -/
+def once100 (i : Nat) : Nat := if i = 0 then 100 else 0
+
+/-- A target that makes `100`, then only erased events, is a silent
+divergence of the source after `[5, 6]`. -/
+theorem sameBy_once_diverge : Beh.SameBy EMz (.react once100) (.diverge [5, 6]) :=
+  ⟨fun i => if i = 0 then [5, 6] else [], fun i => by by_cases h : i = 0 <;> simp [once100, EMz, h],
+    1, by simp [concatUpTo], fun i hi => by have : i ≠ 0 := by omega
+                                            simp [this]⟩
+
+/-- ... but not one after `[5]`: the trace before the divergence is the
+blocks' concatenation exactly. -/
+theorem not_sameBy_once_diverge : ¬ Beh.SameBy EMz (.react once100) (.diverge [5]) := by
+  rintro ⟨b, hb, k, hk, hz⟩
+  have h0 : b 0 = [5, 6] := by simpa [once100, EMz] using hb 0
+  cases k with
+  | zero =>
+    have := hz 0 (Nat.le_refl _)
+    rw [h0] at this; simp at this
+  | succ k =>
+    have hp : [5, 6] <+: concatUpTo b (k + 1) := by
+      clear hk hz
+      induction k with
+      | zero => simp [concatUpTo, h0]
+      | succ k ih => exact ih.trans (List.prefix_append _ _)
+    rw [hk] at hp
+    have := hp.length_le; simp at this
+
+/-- Only `100` is matched, by `[5, 6]`. -/
+def EMo (n : Nat) (b : List Nat) : Prop := n = 100 ∧ b = [5, 6]
+
+/-- A source violation after `5` permits a target that made `100` and
+then an event `7` that nothing matches: only a prefix of the target's
+trace is chopped. -/
+theorem improvesBy_envBad_unmatched_tail : Beh.ImprovesBy EMo (.term [100, 7]) (.envBad [5]) :=
+  Or.inr (Or.inl ⟨[5], Or.inr rfl, [100], [5, 6], ⟨[7], rfl⟩, .cons (b := [5, 6]) ⟨rfl, rfl⟩ .nil, ⟨[6], rfl⟩⟩)
+
+/-- A system that terminates at once. -/
+def termL : LTS Nat Nat := { step := fun _ _ _ => False, final := fun _ => True, ub := fun _ => False }
+
+/-- A system that is stuck at once. -/
+def stuckL : LTS Nat Nat := { step := fun _ _ _ => False, final := fun _ => False, ub := fun _ => False }
+
+/-- A terminating target is not permitted by a source that can only get
+stuck: the permitting source behaviour must be one the source has. -/
+theorem not_refinesBy_stuck : ¬ RefinesBy EMz termL 0 stuckL 0 := by
+  intro h
+  obtain ⟨bs, hb, hi⟩ := h (.term []) (.term (.refl 0) trivial)
+  cases hb with
+  | term _ hf => exact hf
+  | ub _ hu => exact hu
+  | envBad _ hu => exact hu
+  | fault _ hf => exact hf
+  | trap _ ht => exact ht
+  | stuck _ _ =>
+    rcases hi with h | ⟨ts, h | h, -⟩ | ⟨tt, ts, h, -⟩
+    · exact h
+    all_goals cases h
+  | diverge _ x _ => exact x.steps 0
+  | react x _ => exact x.steps 0
+
+/-- A silent target step matches only the empty block. -/
+theorem not_lblBy_none : ¬ LblBy EMz none [5] := by simp [LblBy]
+
 end VerifiedCC.Sem.MatchTests

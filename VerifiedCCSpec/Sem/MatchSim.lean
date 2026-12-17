@@ -97,27 +97,29 @@ variable {EM : α → List ε → Prop} {T : LTS τ α} {S : LTS σ ε}
 
 /-- A source that goes wrong after the events a prefix of `bt` has made
 through `EM` permits `bt`. -/
-theorem BadAfter.improvesBy {s : σ} {p : List α} {q : List ε} {bt : Beh α} (h : BadAfter S s q)
-    (hp : bt.HasPrefix p) (hc : Chop EM p q) : ∃ bs, Behaves S s bs ∧ bt.ImprovesBy EM bs := by
+theorem BadAfter.improvesBy {s : σ} {p : List α} {q q' : List ε} {bt : Beh α} (h : BadAfter S s q)
+    (hp : bt.HasPrefix p) (hc : Chop EM p q') (hq : q <+: q') :
+    ∃ bs, Behaves S s bs ∧ bt.ImprovesBy EM bs := by
   rcases h with h | h
-  · exact ⟨_, h, Or.inr (Or.inl ⟨q, Or.inl rfl, p, q, hp, hc, List.prefix_refl _⟩)⟩
-  · exact ⟨_, h, Or.inr (Or.inl ⟨q, Or.inr rfl, p, q, hp, hc, List.prefix_refl _⟩)⟩
+  · exact ⟨_, h, Or.inr (Or.inl ⟨q, Or.inl rfl, p, q', hp, hc, hq⟩)⟩
+  · exact ⟨_, h, Or.inr (Or.inl ⟨q, Or.inr rfl, p, q', hp, hc, hq⟩)⟩
 
 /-- Finite target executions are matched through `EM`, unless the
 source goes wrong after the events of a prefix of the target trace. -/
 theorem BSimBy.star (sim : BSimBy EM T S) {i : Nat} {t t' : τ} {s : σ} {tr : List α}
     (h : sim.R i t s) (ht : Star T t tr t') :
-    (∃ p q, p <+: tr ∧ Chop EM p q ∧ BadAfter S s q) ∨
+    (∃ p q q', p <+: tr ∧ Chop EM p q' ∧ q <+: q' ∧ BadAfter S s q) ∨
       ∃ i' s' ts, sim.R i' t' s' ∧ Star S s ts s' ∧ Chop EM tr ts := by
   induction ht generalizing i s with
   | refl => exact Or.inr ⟨i, s, [], h, .refl s, .nil⟩
   | @step t₁ t₂ t₃ l tr hs _ ih =>
-    rcases sim.step h hs with hu | ⟨i₁, s₁, b, hb, h₁, hst⟩
-    · exact Or.inl ⟨[], [], List.nil_prefix, .nil, BadAfter.of_silentBad (.refl s) hu⟩
+    rcases sim.step h hs with hu | ⟨b, p, hb, hpb, hbad⟩ | ⟨i₁, s₁, b, hb, h₁, hst⟩
+    · exact Or.inl ⟨[], [], [], List.nil_prefix, .nil, List.nil_prefix, BadAfter.of_silentBad (.refl s) hu⟩
+    · exact Or.inl ⟨l.toList, p, b, List.prefix_append _ _, by simpa using Chop.ofLbl hb, hpb, hbad⟩
     have hst : Star S s b s₁ := hst.elim Plus.star And.left
-    rcases ih h₁ with ⟨p, q, hp, hc, hbad⟩ | ⟨i', s', ts, h', hs', hc⟩
-    · exact Or.inl ⟨l.toList ++ p, b ++ q, List.prefix_append_right_inj _ |>.mpr hp,
-        (Chop.ofLbl hb).append hc, hbad.prepend hst⟩
+    rcases ih h₁ with ⟨p, q, q', hp, hc, hq, hbad⟩ | ⟨i', s', ts, h', hs', hc⟩
+    · exact Or.inl ⟨l.toList ++ p, b ++ q, b ++ q', List.prefix_append_right_inj _ |>.mpr hp,
+        (Chop.ofLbl hb).append hc, List.prefix_append_right_inj _ |>.mpr hq, hbad.prepend hst⟩
     · exact Or.inr ⟨i', s', b ++ ts, h', hst.trans hs', (Chop.ofLbl hb).append hc⟩
 
 /-- The blocks `w` of the steps of an execution whose infinite trace is
@@ -190,12 +192,15 @@ each step `n` of the target has a block `w n` of its label, and the
 concatenations of the blocks are, at infinitely many steps, the traces of
 the source execution `y`, every trace of which they extend. -/
 theorem BSimBy.inf (sim : BSimBy EM T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t s) (x : InfExec T t) :
-    (∃ m q, Chop EM (x.traceUpTo m) q ∧ BadAfter S s q) ∨
+    (∃ m q q', Chop EM (x.traceUpTo m) q' ∧ q <+: q' ∧ BadAfter S s q) ∨
     ∃ (y : InfExec S s) (w : Nat → List ε), (∀ n, LblBy EM (x.lbl n) (w n)) ∧
       (∀ M, ∃ M' k, M ≤ M' ∧ y.traceUpTo k = concatUpTo w M') ∧ (∀ k, ∃ M, y.traceUpTo k <+: concatUpTo w M) := by
-  by_cases hA : ∃ m q v'', Chop EM (x.traceUpTo m) q ∧ Star S s q v'' ∧ SilentBad S v''
-  · obtain ⟨m, q, v'', hc, hs, hu⟩ := hA
-    exact Or.inl ⟨m, q, hc, BadAfter.of_silentBad hs hu⟩
+  by_cases hA : ∃ m q v'', Chop EM (x.traceUpTo m) q ∧ Star S s q v'' ∧
+      (SilentBad S v'' ∨ ∃ b p, LblBy EM (x.lbl m) b ∧ p <+: b ∧ BadAfter S v'' p)
+  · obtain ⟨m, q, v'', hc, hs, hu | ⟨b, p, hb, hpb, hbad⟩⟩ := hA
+    · exact Or.inl ⟨m, q, q, hc, List.prefix_refl _, BadAfter.of_silentBad hs hu⟩
+    · refine Or.inl ⟨m + 1, q ++ p, q ++ b, ?_, List.prefix_append_right_inj _ |>.mpr hpb, hbad.prepend hs⟩
+      rw [x.traceUpTo_succ]; exact hc.append (Chop.ofLbl hb)
   refine Or.inr ?_
   -- One target step at a time: `(n, j, v)`, the target at step `n`, the index, the source state.
   let Good : Nat × Nat × σ → Prop := fun c =>
@@ -206,8 +211,9 @@ theorem BSimBy.inf (sim : BSimBy EM T S) {i : Nat} {t : τ} {s : σ} (h : sim.R 
     rintro ⟨n, j, v⟩
     by_cases hg : Good (n, j, v)
     · obtain ⟨hR, q, hc, hst⟩ := hg
-      rcases sim.step hR (x.steps n) with hu | ⟨j', v', b, hb, hR', hp⟩
-      · exact absurd ⟨n, q, v, hc, hst, hu⟩ hA
+      rcases sim.step hR (x.steps n) with hu | hbad | ⟨j', v', b, hb, hR', hp⟩
+      · exact absurd ⟨n, q, v, hc, hst, Or.inl hu⟩ hA
+      · exact absurd ⟨n, q, v, hc, hst, Or.inr hbad⟩ hA
       · exact ⟨((j', v'), b), fun _ => ⟨hb, hR', hp⟩⟩
     · exact ⟨((0, v), []), fun h => absurd h hg⟩
   obtain ⟨f, hf⟩ := Classical.axiomOfChoice hnext
@@ -282,49 +288,50 @@ theorem BSimBy.refines (sim : BSimBy EM T S) {i : Nat} {t : τ} {s : σ} (h : si
   intro bt hb
   cases hb with
   | @term tr t' hst hf =>
-    rcases sim.star h hst with ⟨p, q, hp, hc, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
-    · exact hub.improvesBy hp hc
+    rcases sim.star h hst with ⟨p, q, q', hp, hc, hq, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
+    · exact hub.improvesBy hp hc hq
     rcases sim.final h' hf with hu | ⟨s'', hs'', hfin⟩
-    · exact (BadAfter.of_silentBad hs' hu).improvesBy (List.prefix_refl _) hc
+    · exact (BadAfter.of_silentBad hs' hu).improvesBy (List.prefix_refl _) hc (List.prefix_refl _)
     · exact ⟨.term ts, by simpa using Behaves.term (hs'.trans hs'') hfin, Or.inl hc⟩
   | @ub tr t' hst hu =>
-    rcases sim.star h hst with ⟨p, q, hp, hc, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
-    · exact hub.improvesBy hp hc
-    · exact (BadAfter.of_silentBad hs' (sim.ub h' hu)).improvesBy (List.prefix_refl _) hc
+    rcases sim.star h hst with ⟨p, q, q', hp, hc, hq, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
+    · exact hub.improvesBy hp hc hq
+    · exact (BadAfter.of_silentBad hs' (sim.ub h' hu)).improvesBy (List.prefix_refl _) hc (List.prefix_refl _)
   | @envBad tr t' hst hu =>
-    rcases sim.star h hst with ⟨p, q, hp, hc, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
-    · exact hub.improvesBy hp hc
-    · exact (BadAfter.of_silentBad hs' (sim.envBad h' hu)).improvesBy (List.prefix_refl _) hc
+    rcases sim.star h hst with ⟨p, q, q', hp, hc, hq, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
+    · exact hub.improvesBy hp hc hq
+    · exact (BadAfter.of_silentBad hs' (sim.envBad h' hu)).improvesBy (List.prefix_refl _) hc (List.prefix_refl _)
   | @stuck tr t' hst hstk =>
-    rcases sim.star h hst with ⟨p, q, hp, hc, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
-    · exact hub.improvesBy hp hc
+    rcases sim.star h hst with ⟨p, q, q', hp, hc, hq, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
+    · exact hub.improvesBy hp hc hq
     obtain ⟨hnf, -, hnfa, -, hntp, hns⟩ := hstk
     rcases sim.progress h' hnf with hu | ⟨s'', hs'', hstk'⟩ | hfa | htp | ⟨l, t'', hstep⟩
-    · exact (BadAfter.of_silentBad hs' hu).improvesBy (List.prefix_refl _) hc
+    · exact (BadAfter.of_silentBad hs' hu).improvesBy (List.prefix_refl _) hc (List.prefix_refl _)
     · exact ⟨.stuck ts, by simpa using Behaves.stuck (hs'.trans hs'') hstk', Or.inl hc⟩
     · exact absurd hfa hnfa
     · exact absurd htp hntp
     · exact absurd hstep (hns l t'')
   | @trap tr t' hst htp =>
-    rcases sim.star h hst with ⟨p, q, hp, hc, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
-    · exact hub.improvesBy hp hc
+    rcases sim.star h hst with ⟨p, q, q', hp, hc, hq, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
+    · exact hub.improvesBy hp hc hq
     rcases sim.trap h' htp with hu | ⟨s'', hs'', htp'⟩
-    · exact (BadAfter.of_silentBad hs' hu).improvesBy (List.prefix_refl _) hc
+    · exact (BadAfter.of_silentBad hs' hu).improvesBy (List.prefix_refl _) hc (List.prefix_refl _)
     · exact ⟨.trap ts, by simpa using Behaves.trap (hs'.trans hs'') htp', Or.inl hc⟩
   | @fault tr t' hst hfa =>
-    rcases sim.star h hst with ⟨p, q, hp, hc, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
-    · exact hub.improvesBy hp hc
+    rcases sim.star h hst with ⟨p, q, q', hp, hc, hq, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
+    · exact hub.improvesBy hp hc hq
     · obtain ⟨b, hb, hbp⟩ := Behaves.exists_of_star hs'
       exact ⟨b, hb, Or.inr (Or.inr ⟨tr, ts, rfl, hc, hbp⟩)⟩
   | @diverge tr t' hst x hx =>
-    rcases sim.star h hst with ⟨p, q, hp, hc, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
-    · exact hub.improvesBy hp hc
-    rcases sim.inf h' x with ⟨m, q, hcq, hub⟩ | ⟨y, w, hw, -, hy2⟩
+    rcases sim.star h hst with ⟨p, q, q', hp, hc, hq, hub⟩ | ⟨i', s', ts, h', hs', hc⟩
+    · exact hub.improvesBy hp hc hq
+    rcases sim.inf h' x with ⟨m, q, q'', hcq, hqq, hub⟩ | ⟨y, w, hw, -, hy2⟩
     · rw [x.traceUpTo_silent hx] at hcq
-      rw [Chop.nil_left hcq] at hub
+      rw [Chop.nil_left hcq, List.prefix_nil] at hqq
+      rw [hqq] at hub
       have := hub.prepend hs'
       rw [List.append_nil] at this
-      exact this.improvesBy (List.prefix_refl _) hc
+      exact this.improvesBy (List.prefix_refl _) hc (List.prefix_refl _)
     · have hw0 : ∀ M, concatUpTo w M = [] := by
         intro M
         induction M with
@@ -343,8 +350,8 @@ theorem BSimBy.refines (sim : BSimBy EM T S) {i : Nat} {t : τ} {s : σ} (h : si
       exact ⟨.diverge ts, Behaves.diverge hs' y hy, Or.inl hc⟩
   | @react tr x hx =>
     have hxs := InfExec.traceUpTo_eq_streamTake hx
-    rcases sim.inf h x with ⟨m, q, hcq, hub⟩ | ⟨y, w, hw, hy1, hy2⟩
-    · exact hub.improvesBy (show x.traceUpTo m = streamTake tr (x.traceUpTo m).length from hxs m) hcq
+    rcases sim.inf h x with ⟨m, q, q', hcq, hqq, hub⟩ | ⟨y, w, hw, hy1, hy2⟩
+    · exact hub.improvesBy (show x.traceUpTo m = streamTake tr (x.traceUpTo m).length from hxs m) hcq hqq
     obtain ⟨b, hb, hbw⟩ := blocks_of_steps hx hw
     -- The target's traces are as long as wanted.
     have hlong : ∀ n M₁, ∃ M, M₁ ≤ M ∧ n ≤ (x.traceUpTo M).length := by

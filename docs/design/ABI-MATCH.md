@@ -216,6 +216,15 @@ Notes:
   predicate, `Abi.SigCovered : Target → composites → FunType → Bool`, in a
   small shared module `VerifiedCCSpec/C/AbiDomain.lean` that `AbiMatch`'s file
   also cites. A call in to an uncovered definition is an `EnvViolation`.
+  The violating `callIn` is in the source trace (`C.Step.envBad`), so the
+  machine call has to match it. `AbiMatch` therefore has one case for it:
+  a `callIn` at the address of a definition whose signature is not
+  `SigCovered` matches the C `callIn fa vs ops` for any `vs` of the
+  callee's parameter shapes (aggregates included) and the same `ops`. The
+  shape rule above still applies. This case says nothing about where the
+  arguments are, and the source goes wrong right after it, so it gives
+  uncovered calls no guarantee and lets no covered call take an
+  ill-shaped event (Codex's second review of PR #230).
   `extCall`s of uncovered types are outside the domain, as now
   (`noAbiTy`, `VarAggs`). This predicate is the one place the domain is
   narrowed. Each new case of `AbiMatch` widens it in the same PR.
@@ -263,10 +272,13 @@ incompatibly, matching a source trace that no single assignment makes
 
 The `react`/`diverge` case is for a target loop whose events are all erasable
 accesses (a loop that spills), against a silent source divergence. With
-`EM t b := b = [t]`, the definitions reduce to today's: `ImprovesBy_eq`
+`EM t b := b = [t]`, the definitions reduce to today's: `Beh.improvesBy_single_iff` (`VerifiedCC/Sem/MatchTests.lean`)
 (`Improves ↔ ImprovesBy (· = [·])`) is proved. The untrusted part is
 `BSimBy`, a backward simulation whose step clause matches a label `some t` by
-a source `Star`/`Plus` over a block `b` with `EM t b`. It also includes
+a source `Star`/`Plus` over a block `b` with `EM t b`, or by a source
+that goes wrong after a prefix of such a block. A simulation needs that
+second case for a step whose block the source only starts before
+undefined behaviour (Codex's second review of PR #230). It also includes
 `BSimBy.refines` (the generalisation of `BSim.refines`) and
 `RefinesBy.trans_refines` (target `RefinesBy`, then source `Refines`, gives
 `RefinesBy`) for the composition in `Main/Compose.lean`.
@@ -444,7 +456,7 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 
 | PR | Content | Trusted? | Statement text |
 |---|---|---|---|
-| A | `Behaviour.lean`: `Chop`, `SameBy`, `HasPrefixBy`, `ImprovesBy`, `RefinesBy`, `BSimBy`, `BSimBy.refines`, `ImprovesBy_eq`, composition lemmas. Nothing uses them yet. | defs yes | no |
+| A | `Behaviour.lean`: `Chop`, `SameBy`, `HasPrefixBy`, `ImprovesBy`, `RefinesBy`, `BSimBy`, `BSimBy.refines`, `Beh.improvesBy_single_iff` (a test), composition lemmas. Nothing uses them yet. | defs yes | no |
 | B | `Target/X64/Event.lean`, `Target/X64/Abi.lean` (`AbiMatch`, `EvMatch`, `AccsMatch`, `ArgsAt`, `AlOk`, `RetAt`), `C/AbiDomain.lean` (`SigCovered`), `SemTests`-style tests of `AbiMatch` against classifier examples (6+ args on the stack, `%al`, int128, SSE), mutants. Not used yet. | yes | no |
 | C | **The switch.** `Open.lean` to machine events, the cuts of §3, `SigCovered` in `EnvViolation`, Correctness via `RefinesBy`, the emission-proof migration, the Compose/Start migration, test migration, TS/TRUST docs. Volatile per §7 with the table still emitted but unused by the spec. | yes | **yes** |
 | D | `printf` calls (§9). Depends on C only. | intake text | no |
