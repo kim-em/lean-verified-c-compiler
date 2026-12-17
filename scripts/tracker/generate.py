@@ -843,8 +843,16 @@ def program_html(p, results, bench, ubs, rs, repo):
     out.append(f"<tr><th>Units</th><td>{len(p.get('units', []))}</td></tr>")
     out.append("</tbody></table>")
     if p.get("missing"):
-        out.append("<p>Inputs were not fetched when the results were collected: "
-                   + esc(", ".join(p["missing"])) + "</p>")
+        # collect.py records a failed generation step as one entry,
+        # "generated inputs (WHY)": that is not a missing download.
+        gen_failed = [m for m in p["missing"] if str(m).startswith("generated inputs (")]
+        unfetched = [m for m in p["missing"] if m not in gen_failed]
+        if unfetched:
+            out.append("<p>Inputs were not fetched when the results were collected: "
+                       + esc(", ".join(map(str, unfetched))) + "</p>")
+        if gen_failed:
+            out.append("<p>The row's generation step failed when the results were collected: "
+                       + esc(", ".join(map(str, gen_failed))) + "</p>")
 
     # Compile times.
     out.append("<h2>Compile time</h2><p>Sum over the units, each compiled separately with "

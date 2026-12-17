@@ -254,7 +254,13 @@ gen = ["scripts/tracker/packages/linux/gen-crc32table.sh"]
 # reads its byte buffers through u32 lvalues and inffast.c writes the
 # output window through unsigned short ones, which C17 6.5p7 does not
 # allow; lean-cc accepts the option (it never exploits 6.5p7,
-# docs/DRIVER.md).
+# docs/DRIVER.md). Beyond that, the row relies on what the kernel assumes
+# of its targets and C17 leaves undefined: inffast.c converts an odd
+# address to `unsigned short *` (6.3.2.3p7) before taking its bytewise
+# path, and crc32.c steps a u32 pointer over byte data (the driver's
+# buffers are u32 arrays, so its arithmetic at least stays in one). gcc's
+# x86-64 build, the reference, checks its own results (the driver exits 1
+# otherwise).
 defs = ["-DCONFIG_64BIT=1", "-fno-strict-aliasing"]
 link = true
 run = true

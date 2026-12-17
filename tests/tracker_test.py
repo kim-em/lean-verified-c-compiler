@@ -1142,6 +1142,12 @@ try:
     check("collect: a generation step that exits 0 without writing a declared source leaves the program not collected",
           rcn_ == 0 and cn_["programs"][0]["missing"] == ["generated inputs (gen-none.sh did not write gen.c)"]
           and cn_["programs"][0]["results"] == {} and work not in json.dumps(cn_))
+    # The page says a generation step failed, not that inputs were not fetched.
+    gen.main(["--results", os.path.join(work, "cb.json"), "--out", os.path.join(work, "site-cb")])
+    pcb_ = open(os.path.join(work, "site-cb", "p", "gentest.html"), encoding="utf-8").read()
+    check("generate: a failed generation step is shown as such, not as inputs not fetched",
+          "generation step failed" in pcb_ and "gen-bad.sh exited with status 7" in pcb_
+          and "were not fetched" not in pcb_)
 
     # The driver's refusal of an option the build needs (-fcommon), as the
     # unit's last line: a refusal, classified as the `common` unblocker.
@@ -1155,6 +1161,16 @@ try:
           and p46["diagnostics"][0]["message"].startswith("'-fcommon' is not supported: ")
           and gen.classify("driver.option", p46["diagnostics"][0]["message"], ru46_) == "common"
           and gen.classify("driver.option", "'-fwrapv' is not supported: x", ru46_) == "unsupported")
+    # An option-shaped line that is not the unit's last line is no option
+    # refusal: the unit ends in an intake refusal, and only that counts.
+    _, c47 = run_collect('echo "lean-cc: \'-fcommon\' is not supported: quoted in a note" >&2\n'
+                         'echo "$src:1:5: error: m [slice.type]" >&2\n'
+                         'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c47.json")
+    p47 = c47["programs"][0]
+    check("collect: an earlier option-shaped line is not a driver.option refusal; the terminal refusal counts",
+          p47["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in p47["diagnostics"]] == ["slice.type"]
+          and any("'-fcommon' is not supported" in x for x in p47["other_errors"]))
     # The runtime's bounds-check panic: it prints its message, returns a
     # default value, and lean-cc may still exit 0.
     for tag_, msg_ in (("c41", "Error: index out of bounds"),
@@ -2112,13 +2128,14 @@ check("packages: the Lean benchmark sources are pinned at lean-toolchain's tag, 
 lfake_ = tempfile.mkdtemp(prefix="vcc-tracker-lean-")
 for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "right")):
     with open(os.path.join(lfake_, "lean"), "w") as f:
-        f.write('#!/bin/sh\necho "$*" >> "' + lfake_ + '/calls"\n'
+        f.write('#!/bin/sh\necho "$*${LEAN_PATH+ LEAN_PATH=set}" >> "' + lfake_ + '/calls"\n'
                 'case "$2" in --githash) echo ' + lh_ + ';; *) exit 9;; esac\n')
     os.chmod(os.path.join(lfake_, "lean"), 0o755)
     lgen_ = tempfile.mkdtemp(dir=lfake_)
     lp_ = subprocess.run(["bash", os.path.join(ROOT, "scripts", "tracker", "packages", "lean", "emit.sh"),
                           lfake_, lgen_, "binarytrees"], cwd=ROOT, capture_output=True, text=True,
-                         env=dict(os.environ, PATH=lfake_ + os.pathsep + os.environ.get("PATH", "")))
+                         env=dict(os.environ, PATH=lfake_ + os.pathsep + os.environ.get("PATH", ""),
+                                  LEAN_PATH=os.path.join(lfake_, "shadow")))
     lcalls_ = open(os.path.join(lfake_, "calls")).read().splitlines()
     os.remove(os.path.join(lfake_, "calls"))
     if ltag2_ == "wrong":
@@ -2126,9 +2143,10 @@ for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "righ
               lp_.returncode == 2 and "not the [lean4-compile-bench] record's" in lp_.stderr
               and os.listdir(lgen_) == [] and lcalls_ == ["+leanprover/lean4:" + ltag_ + " --githash"])
     else:
-        check("packages: emit.sh selects lean-toolchain's toolchain explicitly for every lean call",
+        check("packages: emit.sh selects lean-toolchain's toolchain explicitly, with no LEAN_PATH, for every lean call",
               lp_.returncode == 9 and len(lcalls_) == 2
-              and all(c_.startswith("+leanprover/lean4:" + ltag_ + " ") for c_ in lcalls_))
+              and all(c_.startswith("+leanprover/lean4:" + ltag_ + " ") for c_ in lcalls_)
+              and not any("LEAN_PATH=set" in c_ for c_ in lcalls_))
 shutil.rmtree(lfake_, ignore_errors=True)
 # (4) fetched only by the tracker workflow: not by the gate, CI, the
 # nightly job or tests/run.sh.

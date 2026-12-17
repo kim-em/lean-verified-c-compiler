@@ -9,7 +9,8 @@
 # elan, whatever ELAN_TOOLCHAIN or an override says), and refuses to go on
 # unless its `lean --githash` is the commit of the [lean4-compile-bench]
 # record in tests/MANIFEST, so the C, lean.h and the runtime all come from
-# the revision the row names. Writes:
+# the revision the row names. LEAN_PATH is unset, so the modules
+# (Init) are the toolchain's own, not the caller's. Writes:
 #   GENDIR/NAME.c      tests/compile_bench/NAME.lean of the
 #                      [lean4-compile-bench] record under ROOT, as C
 #                      (`lean -c`)
@@ -27,6 +28,7 @@ set -euo pipefail
 root=$1 gen=$2 name=$3
 case "$name" in *[!a-z0-9_]*|"") echo "emit.sh: bad program name '$name'" >&2; exit 2 ;; esac
 src="$root/tests/compile_bench"
+unset LEAN_PATH
 toolchain=$(tr -d '\n' < lean-toolchain)
 want=$(sed -n '/^\[lean4-compile-bench\]$/,/^$/s/^revision: git \([0-9a-f]\{40\}\) .*/\1/p' tests/MANIFEST)
 have=$(lean "+$toolchain" --githash)

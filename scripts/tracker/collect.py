@@ -789,12 +789,16 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
         rejected = bool(last) and bool(REJECTED.search(last[0]) or OPTION_REFUSAL.match(last[0]))
         refused_unit = lean and rc == 1 and rejected and not failed
         if lean:
+            # An option refusal counts only as the unit's last line (the
+            # refusal itself); an option-shaped line before it stays an
+            # other error.
+            opt = last[0] if last and OPTION_REFUSAL.match(last[0]) else None
             for x in o:
                 if REJECTED.search(x) and not SUMMARY.match(x):
                     d.append(driver_refusal(x, src))
-                elif OPTION_REFUSAL.match(x):
+                elif x == opt:
                     d.append(dict(code=OPTION_CODE, message=x[len("lean-cc: "):]))
-            o = [x for x in o if not ((REJECTED.search(x) and not SUMMARY.match(x)) or OPTION_REFUSAL.match(x))]
+            o = [x for x in o if not ((REJECTED.search(x) and not SUMMARY.match(x)) or x == opt)]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
         res["compile_seconds"] += best
         if rc != 0 or failed:

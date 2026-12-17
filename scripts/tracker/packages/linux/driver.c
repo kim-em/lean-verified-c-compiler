@@ -145,6 +145,10 @@ static void test_list_sort(void)
 		head.prev = &items[i].node;
 	}
 	list_sort(NULL, &head, cmp_item);
+	/* Each node's prev link: the first's (to HEAD) here, the others' and
+	 * HEAD's through p->next->prev below. */
+	if (head.next->prev != &head)
+		back = 0;
 	for (p = head.next; p != &head; p = p->next) {
 		struct item *it = ITEM_OF(p);
 		if (it->key < prev_key || (it->key == prev_key && it->seq < prev_seq))
@@ -163,23 +167,25 @@ static void test_list_sort(void)
 
 /* --- crc32 ---------------------------------------------------------- */
 
-/* lib/crc32.c's word loop forms a pointer one word before its first
- * aligned word (`--b` before `*++b`). So that the pointer stays inside an
- * array object (C17 6.5.6p8), every buffer passed to it starts GUARD
- * bytes into the array that holds it. */
+/* lib/crc32.c steps a u32 pointer through its input and forms one a word
+ * before its first aligned word (`--b` before `*++b`). So that this
+ * arithmetic stays inside an array of u32 (C17 6.5.6p8), every buffer
+ * passed to it is a byte view of a u32 array, starting GUARD bytes (two
+ * words) in. */
 enum { GUARD = 8 };
+#define WORDS(bytes) ((GUARD + (bytes) + 3) / 4)
 
 static void test_crc32(void)
 {
 	enum { LEN = 10007 };
-	static unsigned char buf_store[GUARD + LEN];
-	static unsigned char check_store[GUARD + 9];
-	unsigned char *buf = buf_store + GUARD;
-	const unsigned char *check = check_store + GUARD;
+	static u32 buf_words[WORDS(LEN)];
+	static u32 check_words[WORDS(9)];
+	unsigned char *buf = (unsigned char *)buf_words + GUARD;
+	unsigned char *check = (unsigned char *)check_words + GUARD;
 	u32 le, c, be;
 	size_t i;
 
-	memcpy(check_store + GUARD, "123456789", 9);
+	memcpy(check, "123456789", 9);
 	for (i = 0; i < LEN; i++)
 		buf[i] = (unsigned char)(lcg() >> 16);
 	/* The standard check values over "123456789": CRC-32 0xcbf43926,
@@ -206,8 +212,8 @@ static void test_crc32(void)
 static void test_inflate(void)
 {
 	enum { OUT_LEN = INFLATED_LEN + 16 };
-	static unsigned char out_store[GUARD + OUT_LEN]; /* OUT goes to crc32_le */
-	unsigned char *out = out_store + GUARD;
+	static u32 out_words[WORDS(OUT_LEN)]; /* OUT goes to crc32_le */
+	unsigned char *out = (unsigned char *)out_words + GUARD;
 	static unsigned char chunked[INFLATED_LEN + 64];
 	z_stream strm;
 	size_t got = 0;
@@ -215,7 +221,8 @@ static void test_inflate(void)
 	unsigned long crc;
 
 	n = zlib_inflate_blob(out, OUT_LEN, raw_deflate, sizeof raw_deflate);
-	crc = n > 0 ? (unsigned long)(crc32_le(~0u, out, (size_t)n) ^ ~0u) : 0UL;
+	/* The length is checked before the buffer is read. */
+	crc = n > 0 && n <= OUT_LEN ? (unsigned long)(crc32_le(~0u, out, (size_t)n) ^ ~0u) : 0UL;
 	printf("zlib_inflate_blob: %d bytes (expected %d), crc32 %08lx (expected %08lx)\n", n, INFLATED_LEN,
 	       crc, (unsigned long)INFLATED_CRC32);
 	if (n != INFLATED_LEN || crc != (unsigned long)INFLATED_CRC32)
@@ -251,7 +258,7 @@ static void test_inflate(void)
 		got = (size_t)(strm.next_out - chunked);
 		calls++;
 	} while (rc == Z_OK && got < sizeof chunked && calls < 1000);
-	same = n > 0 && got == (size_t)n && memcmp(out, chunked, got) == 0;
+	same = n > 0 && n <= OUT_LEN && got == (size_t)n && memcmp(out, chunked, got) == 0;
 	printf("zlib_inflate in chunks: status %d after %d calls, %lu bytes, same as the blob %d, total_out %lu\n",
 	       rc, calls, (unsigned long)got, same, (unsigned long)strm.total_out);
 	if (rc != Z_STREAM_END || !same || strm.total_out != got)
