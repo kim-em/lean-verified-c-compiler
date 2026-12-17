@@ -108,10 +108,9 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   excepted, to a byte of a location with an atomic history while another
   thread is live (N3); an in-place
   `realloc` of a block with an atomic history, whatever the live threads
-  (N4); an inline (phased) pointer compare-exchange whose saved
-  `*expected` pointee or atomic-entry pointee is dead at its comparison,
-  or a helper compare-exchange comparing a dead pointer's representation
-  bytes (N6); any step while an `asm` frame is pending (a frame suspended
+  (N4); a compare-exchange, inline or helper, whose compared bytes
+  include a byte of a dead pointer's representation, a saved byte
+  included (N6); any step while an `asm` frame is pending (a frame suspended
   below a callback included), or an `asm` entry, while another thread is
   live, the step that makes a second thread live under such a frame
   included, and with one thread live an `asm` write-only memory operand over
