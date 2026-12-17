@@ -49,10 +49,12 @@ Not in scope, kept in #236 (milestone 14), which cites this note:
 - the concurrent per-call corollary (requested by `verified_extern` and
   `lean-ffi-proofs`), outside milestone 14.
 
-PIE linking (#266) and the foreign `PT_TLS` reader are #290's items 2a
-and 2b, separate PRs; this design does not wait for them, and its fixture
-(section 7) links with the existing non-PIE profile. A `verified_extern`
-image linked by Lake needs both, and #236's checked Lake link profile.
+PIE executables are already on `main` (milestone 6's first slice); the
+foreign `PT_TLS` reader is #290's item 2b, a separate PR. This design
+does not wait for it, and its fixture (section 7) links with an existing
+profile through `lean-cc`. A `verified_extern` executable linked by Lake
+needs the foreign `PT_TLS` reader and #236's checked Lake link profile;
+shared-library coverage needs the PIC slice (#266).
 
 ## 3. Interface consumed: the C-level statements
 
@@ -157,7 +159,17 @@ The boundary relation covers the ABI prefix and the shared snapshot
 only; the continuation invariant relates private state (statics) and
 pending frames. It is established at every covered entry from
 `ImageStart`, by the whole-image simulation up to that entry, not
-assumed from the boundary relation alone. The theorem also carries the
+assumed from the boundary relation alone.
+
+**Entry coverage.** `ImageGuarantee` is about target calls that have a
+related source entry, so the handoff also proves that every admitted
+target invocation reached from `ImageStart` has one: a reachable source
+entry related by the boundary relation, with its continuation-invariant
+witness, or a matched contract violation by the environment in its
+prefix. `SafeAt` supplies whole-behaviour witnesses, not this result, so
+it is part of the call-local theorem's obligation (#240), proved from the
+whole-image simulation; without it the guarantee would say nothing about
+an admitted call with no matching source entry. The theorem also carries the
 environment-progress premise to the source side.
 
 **The invariant-relative form**, for proofs by `CImplementsFrom`: from
@@ -202,8 +214,12 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   (kim-em/lean-c-frontend#225: `Embed.Included`, its program and its
   `Pinned.Record`): a definition is a system definition when its
   location's logical path is the canonical identity of a file the record
-  shows was read, under a system root of the manifest. This is a
-  function of the frozen literal alone, so it replays exactly. Its
+  shows was read, under a system root of the manifest. The record keeps
+  only the manifest's digest, not the roots' `system` flags, so the
+  intake inputs carry the manifest itself (its canonical form, whose
+  SHA-256 must equal the record's `manifest`), and the proof identity
+  and replay cover it. The classification is then a function of the
+  frozen literal and that manifest, so it replays exactly. Its
   limitation is `#line`: a user file can give a definition a system
   header's presumed name, and it is then classified as system: pruned if
   unused (it is then in neither the proved units nor the image, so a
@@ -212,7 +228,12 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   compiled by the verified backend). Both change which program is
   proved, not the guarantee about it, and the consumer proves about the
   post-intake unit it can inspect. The documented limitation is removed
-  by the origins below.
+  by the origins below. This is a scoped exception, owned here, to
+  #236's first-exit rule that occurrence-bearing intake never drops a
+  definition by `loc.file` alone: it applies only to frozen units on the
+  published freeze, before the origins, and #236 cites it. The source
+  path and the frozen path need not share a post-intake unit meanwhile;
+  that is the parity exit's concern (#236).
 - **With per-definition origins** (lcf#200, at the later repin to the
   frontend commit that completes milestone 16): pruning is keyed by the
   origins the frozen AST carries, and a definition is pruned only when
@@ -236,17 +257,34 @@ checker first, as the driver does after elaboration, and checks the
 pruned unit again, since `compileProgram` alone accepts ASTs that
 describe no valid C program.
 
-**The unit record.** It names the AST by its hash, and records the
-intake inputs, the effective code-generation settings (code model,
-visibility, per-function and per-data sections, optimisation level) and
-the unit tag. `compileProgram` takes a tag that determines internal
+**Accepted configurations.** `compileProgram` takes only the tag and
+the semantic profile (`Driver/CUnit.lean`), `-fvisibility=` has no
+effect on `srcOf` yet, and the driver refuses the split-section flags.
+So the frozen API and its replay accept only the existing configuration
+(default visibility, no split sections, the optimisation levels the
+driver accepts) and refuse other settings, until visibility (#245) and
+per-symbol sections (#236) give them their meaning.
+
+**The unit record.** One format serves both producers: the
+`vcc-ast-record` sidecar (version 1) that #290's interim `lean-cc -c
+-fvcc-ast-record=` CLI emits (`producer.input` `"c-source"`), and this
+API (`producer.input` `"frozen-ast"`). It names the pre-intake AST by
+its hash, embeds the post-intake unit's canonical encoding, and records
+the intake inputs (`intakeInputs`, kind `"system-files"` for the CLI;
+kind `"pinned-record"` here, with the manifest, the system-root names
+and the canonical identities of files read under system roots; kind
+`"origins"` once lcf#200's origins land), the effective configuration
+and the unit tag. A frozen record carries the manifest digest and the
+logical primary file in place of the CLI's source block. `compileProgram` takes a tag that determines internal
 symbols and placement anchors, which `-c` derives from the resolved
 physical path; the frozen path derives it from the logical root and
 path instead, so a frozen artifact replays in another checkout. A
 logical root name is not link-wide unique, nor is a package name, so
 the tag also includes a replayable namespace unique among the linked
-inputs (the package name with its manifest's digest); duplicates are a
-link error naming both.
+inputs (the package name with its manifest's digest; the record's
+`config.unitTag` is structured as namespace, root and path, with the
+CLI's namespace and root null); duplicates are a link error naming
+both.
 
 Exit: the API on a scalar fixture and on a unit that includes the pinned
 `lean.h` (pruned to what it uses), a link test of two separately
@@ -259,35 +297,40 @@ original's.
 `lean-cc --check-image` (`Driver/CheckImage.lean`) accepts unit records
 of the frozen path alongside today's source records. For each frozen
 record it replays compilation from the recorded AST and intake inputs,
-never by re-elaborating source:
-- it recomputes the digest from a versioned encoding of the exact AST
-  and intake inputs it replays, and compares it with the unit record
-  and with the identity the proof names. Digest equality is only a
-  lookup: different ASTs could share a digest, so the checker also
-  compares the canonical encodings of the replayed AST and its intake
-  inputs with the proof's exactly;
-- the effective settings are theorem inputs too (`-fvisibility=` changes
-  `srcOf` and which symbols the environment can reach), so the proof
-  names the unit's configuration as well as its AST, and the checker
-  compares both with the replay inputs;
-- a mismatch is rejected even when the image bytes match, since two ASTs
-  can differ in an unused declaration and still give identical code.
+never by re-elaborating source: it recomputes the post-intake unit as
+`intake ast inputs`, checks it is the unit the record embeds, and
+compiles it with `compileProgram` under the recorded configuration.
 
-It then runs the existing image check against the replayed units, which
-establishes `LinkedFrom`.
+**Proof identity.** The theorem is about the post-intake units, so the
+identity is the theorem's complete ordered unit list, `List (Opts ×
+Ast.Program)` as `LinkedFrom` takes it (`VerifiedCCSpec/Correctness.lean`),
+with each unit's effective options and tag, not a set of independently
+certified records. The check reads it from a certificate the consumer
+supplies (the bound theorem's units argument, as `verified_extern`'s
+image check extracts it); this repository exports the identity encoding
+and the comparison from `VerifiedCC`, the cross-repo interface with
+`verified_extern` (its milestone 8). The check requires the replayed
+ordered list to equal the proof's exactly, by canonical encoding (a
+digest is only a lookup key); a record of an input outside that list,
+such as an ordinary source record, is refused, or treated as foreign
+code with the checked boundary conditions of any foreign component,
+since an extra unit could turn an external call governed by `E` into an
+internal one. A mismatch is rejected even when the image bytes match.
+The pre-intake AST and intake inputs are provenance, checked by replay
+(`intake ast inputs` gives the recorded unit); two inputs that give the
+same post-intake unit are the same theorem input, and accepting either
+is sound.
 
-**Proof identity.** The check reads which units a proof is about from a
-certificate the consumer supplies (the bound theorem's units argument
-and configuration, as `verified_extern`'s image check extracts them);
-this repository defines the identity encoding and the comparison, and
-the consumer's reader supplies the identity. That is the cross-repo
-interface with `verified_extern` (its milestone 8): a versioned encoding
-of (AST, intake inputs, configuration), exported from `VerifiedCC`.
+Only then does it run the image check on the replayed objects, and its
+placement result with the successful replays gives `LinkedFrom` for
+exactly that list.
 
 Exit: the check accepts a frozen fixture's image and rejects, with a
-message naming the unit: a changed AST with identical bytes (an unused
-declaration added), changed intake inputs, a changed setting, a digest
-collision simulated by a substituted record, and a duplicate tag.
+message naming the unit: a changed post-intake unit with identical
+bytes (an unused user declaration added), a replayed list with an extra
+or missing unit or a different order, a changed setting or tag, a
+digest collision simulated by a substituted record, and a duplicate
+tag.
 
 ## 7. The loaded-call fixture
 
@@ -296,17 +339,20 @@ together (startup, footprint coverage and the boundary relation) for an
 admitted call in a loaded image and transfers a memory postcondition
 through a matching return, following the loaded-call witnesses of
 `docs/TRUST.md` (`cc_premises`, `cc_call_return`), with the image
-checked by the AST-only check. It links with today's non-PIE profile
-through `lean-cc`.
+checked by the AST-only check. Unlike `cc_premises`, which constructs
+`LinkedFrom` separately, the fixture obtains its `LinkedFrom` from the
+successful AST replay and the checker's placement result (section 6),
+so it tests that handoff. It links with an existing profile through
+`lean-cc`.
 
 ## 8. Dependencies
 
 | Needs | For |
 |---|---|
-| #239 (TRUSTED: `C.CallInTotal`, `CImplements`, `ImageGuarantee`) | everything; `ImageGuarantee` is designed here, the rest in #236's first exit |
-| #237 (memory-aware contracts) | #239, as its issue states |
+| #239 (TRUSTED: `C.CallInTotal`, `CImplements`, `ImageGuarantee`) | the theorem chain (section 9, PRs 1–4) and the fixture; `ImageGuarantee` is designed here, the rest in #236's first exit, which ships the scalar statements without memory-aware contracts; the compile and replay chain (PRs 5–6) does not need it |
+| #237 (memory-aware contracts) | only image work whose contracts read memory, such as section 7's memory postcondition if its contract reads environment memory; not the scalar statements or frozen compilation |
 | #36, the restriction-10 lift with the boundary relation's snapshots (decision 61:a) | the memory facts after `retOut` |
-| decision 50's boundary relation (#230 merged; PR C, #284) | the boundary relation `toImage` states |
+| decision 50's full switchover (#230 merged; PR C1, #284, is the C side and leaves `Correctness.lean` unchanged; the later part of PR C switches `Open.lts` and the main statements to `RefinesBy`, `docs/design/ABI-MATCH.md` section 10) | the theorem chain: until the main statements relate `Abi.EvMatch` events, `compile_refines` does not give the boundary relation `toImage` states |
 | the lvcc CFrontend repin PR (to be opened; published frontend `main`, `521a0a90`, with the `LeanCFrontend` rename) | sections 5–7: the frozen AST is a `LeanCFrontend.Ast.Program` from `include_c` |
 | intake prerequisites for `lean.h` (`void *` and pointer conversions, #221; string-literal arrays, #226; the others #236 lists) | section 5's `lean.h` fixture only; the scalar fixture needs none |
 
@@ -330,7 +376,10 @@ for Kim's review.
 4. **`CImplements.toImage`** (#240), both forms; standard axioms and the
    independent-kernel check.
 5. **The frozen-AST compile API** (#242): the library entry and
-   `lean-cc` mode, the intake inputs with the interim classification,
+   `lean-cc` mode, emitting the same `vcc-ast-record` format as #290's
+   interim CLI (a second producer, `"frozen-ast"`, which replaces the CLI
+   producer for frozen inputs; no second format), the intake inputs with
+   the interim classification,
    `WellTyped` checks, the unit record and tag. It
    needs the CFrontend repin.
 6. **The AST-only image check**: frozen records in `--check-image`, the
@@ -344,4 +393,8 @@ PRs 1–4 and 5–6 are independent chains; 7 needs both.
 - PR 5: the encoding of the intake inputs and the versioning of the
   record format.
 - PR 6: the certificate format the consumer's reader supplies.
+- PR 5: the `vcc-ast-record` field details shared with #290's CLI producer
+  (agreed with that PR; one version for both producers).
+- PR 6: whether an input outside the proof's list is refused or treated
+  as foreign code in the first version.
 - PR 7: the fixture's environment and contract.
