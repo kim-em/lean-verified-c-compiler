@@ -576,7 +576,8 @@ try:
             ["-O1", "-ObjC"], ["-O4"], ["-O1", "-I", "inc"], ["-O1", "-D", "X"], ["-O1", "-I-O3"],
             ["-O1", "-o", "-O3"], ["-O1", "-o", "@x"], ["-O1", "-o"], ["-O1", "-fno-inline"], ["-O1", "-Wl"],
             ["-O1", "-Wp"], ["-O1", "-DX=a b"], ["-O1", "-DX,Y"], ["-O1", 3],
-            ["-O1", "-lazy_library", "-O3"], ["-O1", "-lazy_framework", "-O3"]]
+            ["-O1", "-lazy_library", "-O3"], ["-O1", "-lazy_framework", "-O3"],
+            ["-O1", "-Wextra\n"], ["-O1\n"], ["-O1", "-c\n"], ["-O1", "-Iinc\n"]]
     got_ = [f for f in off_ if bk_(f) is not None or bk_(f, cc="clang") is not None]
     check("bench_key: any argument off the allowlist (forwarding, @file, --config, --optimize, unknown, "
           "separate operands) leaves the file unlabelled" + ("" if not got_ else f": {got_}"), not got_)
@@ -684,14 +685,15 @@ try:
               gen.pair_problem(bb, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True) == why
               and gen.bench_ratio(bb, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True) is None)
 
-    for bad_name in ("../x", "A", ""):
+    for bad_name in ("../x", "A", "", "ok\n"):
         r2 = dict(results, programs=[dict(results["programs"][1], name=bad_name)])
         with open(rpath, "w") as f:
             json.dump(r2, f)
         check(f"load_results: program name {bad_name!r} refused", raises(lambda: gen.load_results(rpath)))
     check("generate: a repository URL that is not GitHub's is refused",
           gen.main(["--results", os.path.join(work, "nope.json"), "--out", outdir]) == 1
-          and raises(lambda: gen.generate(results, {}, ubs, rules, outdir, "https://evil/\"x")))
+          and raises(lambda: gen.generate(results, {}, ubs, rules, outdir, "https://evil/\"x"))
+          and raises(lambda: gen.generate(results, {}, ubs, rules, outdir, "https://github.com/x/y\n")))
     with open(rpath, "w") as f:
         json.dump(dict(results, schema="other"), f)
     check("load_results: another schema is refused", raises(lambda: gen.load_results(rpath)))
@@ -1050,7 +1052,11 @@ try:
           and collect.join_refusals(["lean-cc: a", "PANIC: x", "lean-cc: chapter", "PANIC: y", "file.c" + loc_])
           == ["lean-cc: a", "PANIC: x", "lean-cc: chapter\nPANIC: y\nfile.c" + loc_]
           and collect.join_refusals(["lean-cc: chapter", "PANIC: filename", "file.c" + loc_])
-          == ["lean-cc: chapter\nPANIC: filename\nfile.c" + loc_])
+          == ["lean-cc: chapter\nPANIC: filename\nfile.c" + loc_]
+          # Before a line that begins `lean-cc: `, a failure-shaped name
+          # fragment reads as a real panic does (docs/TRACKER.md).
+          and collect.join_refusals(["lean-cc: chapter", "PANIC: filename", "lean-cc: part.c" + loc_])
+          == ["lean-cc: chapter", "PANIC: filename", "lean-cc: part.c" + loc_])
     check("join_refusals: an incomplete lean-cc line runs on through lean-cc lines to a located refusal only, "
           "not to a summary, nor past a lean-cc diagnostic or a failure",
           collect.join_refusals(["lean-cc: a", "lean-cc: b" + loc_]) == ["lean-cc: a\nlean-cc: b" + loc_]
@@ -1092,10 +1098,29 @@ try:
     t0_ = time.perf_counter()
     lj_ = collect.join_refusals([long_])
     lf_ = [collect.failure_line(long_), collect.failure_line(long_[:-len("[cpp.error]")] + "[cpp.failed]"),
-           collect.failure_line("lean-cc: " + "a: the frontend's preprocessor probe failed: " * 20000 + "x")]
+           collect.failure_line("lean-cc: " + "a: the frontend's preprocessor probe failed: " * 20000 + "x"),
+           collect.failure_line("lean-cc: " + "(a bug in lean-cc: x " * 20000),
+           collect.failure_line("lean-cc: " + "(a bug in lean-cc: x " * 20000 + ")"),
+           collect.failure_line("lean-cc: f.c: (a bug in lean-cc: x\ny)")]
     t1_ = time.perf_counter() - t0_
     check("failure_line: linear on one long line with many `: error: ` (600 KB in under 2 s)"
-          + ("" if t1_ < 2 else f": {t1_:.2f} s"), lj_ == [long_] and lf_ == [False, True, False] and t1_ < 2)
+          + ("" if t1_ < 2 else f": {t1_:.2f} s"), lj_ == [long_] and lf_ == [False, True, False, False, True, True] and t1_ < 2)
+    # One long line holding many rendered-diagnostic heads and no ending
+    # (an uncoded refusal whose #line name repeats them): DIAG and DIAGLINE
+    # read it once.
+    for what_, unit_ in (("warning", "f.c:1:2: warning: w "), ("error", "f.c:1:2: error: w "),
+                         ("note", "f.c:1:2: note: w\n")):
+        long_ = "lean-cc: " + unit_ * 40000 + "x"
+        t0_ = time.perf_counter()
+        lj_ = collect.join_refusals([long_])
+        pd_ = collect.parse_diagnostics(long_ + "\n", lean=True)
+        t1_ = time.perf_counter() - t0_
+        check(f"join_refusals, parse_diagnostics: linear on one long line of {what_} heads (under 2 s)"
+              + ("" if t1_ < 2 else f": {t1_:.2f} s"), lj_ == [long_] and pd_[0] == [] and t1_ < 2)
+    check("DIAG, DIAGLINE: still match a rendered diagnostic at a long line's end",
+          collect.DIAGLINE.search("lean-cc: " + "f.c:1:2: warning: w " * 40000 + "[x]")
+          and collect.DIAG.match("f.c:1:2: error: m " * 40000 + "[slice.a]").group("code") == "slice.a"
+          and collect.DIAGLINE.search("f.c:1:2: note: m\n" * 40000))
     huge_ = ["lean-cc: p"] + [f"q{i}" for i in range(20000)] + ["r.c:1:2: outside the slice (1 reason above)"]
     t0_ = time.perf_counter()
     jh_ = collect.join_refusals(huge_)

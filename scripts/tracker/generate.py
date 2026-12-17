@@ -66,7 +66,7 @@ def load_results(path):
     seen = set()
     for p in r.get("programs", []):
         n = p.get("name")
-        if not isinstance(n, str) or not NAME.match(n) or n in seen:
+        if not isinstance(n, str) or not NAME.fullmatch(n) or n in seen:
             raise DataError(f"{path}: bad or repeated program name {n!r}")
         seen.add(n)
     return r
@@ -130,7 +130,7 @@ VALUE = r"[A-Za-z0-9_./+=][A-Za-z0-9_./+=-]*"
 # know, gets no label, whatever the compiler would make of it. Every
 # option here is a single argument, so none takes the next as an operand.
 ALLOWED_FLAGS = re.compile(
-    r"^(?:" + "|".join([
+    r"(?:" + "|".join([
         r"-O([0-3]|s|z|g|fast)?",           # the levels (OPT)
         r"-[IDUL]" + VALUE,                 # include and library directories, macros (joined only)
         r"-l(?!azy_)" + VALUE,              # libraries (not Clang's -lazy_library X, -lazy_framework X)
@@ -141,7 +141,7 @@ ALLOWED_FLAGS = re.compile(
         r"-m(?:arch|tune|cpu)=" + VALUE,    # the target CPU
         r"-static", r"-pie", r"-no-pie", r"-pipe",
         r"--no-default-config",             # Clang: no implicit configuration file (bench_key)
-    ]) + r")$")
+    ]) + r")")  # matched in full (fullmatch: `$` would also match before a final newline)
 
 
 def flags_allowed(flags):
@@ -156,7 +156,7 @@ def flags_allowed(flags):
                 and re.fullmatch(VALUE, flags[i + 1]):
             i += 2
             continue
-        if not isinstance(f, str) or not ALLOWED_FLAGS.match(f):
+        if not isinstance(f, str) or not ALLOWED_FLAGS.fullmatch(f):
             return False
         i += 1
     return True
@@ -167,7 +167,7 @@ def split_flags(flags):
     flags_allowed accepts (so no operand is an -O option)."""
     level, rest = None, []
     for f in flags:
-        if isinstance(f, str) and OPT.match(f):
+        if isinstance(f, str) and OPT.fullmatch(f):
             level = f
         else:
             rest.append(f)
@@ -950,7 +950,7 @@ def program_html(p, results, bench, ubs, rs, repo):
 
 
 def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL):
-    if not URL.match(repo):
+    if not URL.fullmatch(repo):
         raise DataError(f"bad --repo-url {repo!r}")
     per_prog, ustats, rstats = analyse(results, ubs, rules)
     os.makedirs(os.path.join(out_dir, "p"), exist_ok=True)

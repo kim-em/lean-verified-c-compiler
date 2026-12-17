@@ -47,8 +47,30 @@ STD = "-std=gnu17"
 # A diagnostic line: "FILE:LINE:COL: error: MESSAGE [CODE]", or without a
 # location "error: MESSAGE [CODE]" or "TOOL: error: MESSAGE [CODE]" (the
 # frontend's form, "lean-cfront: error: ...", CFrontend/Diagnostic.lean).
-DIAG = re.compile(r"^(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): |[A-Za-z][\w-]*: )?error: "
-                  r"(?P<msg>.*?)\s*\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
+DIAG_RE = re.compile(r"^(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): |[A-Za-z][\w-]*: )?error: "
+                     r"(?P<msg>.*?)\s*\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
+DIAG_CODE = re.compile(r"\[[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+\]\s*$")
+
+
+class _Diag:
+    """DIAG_RE's match (`DIAG.match(x)`), in linear time: its trailing code
+    is found first, and a line whose text before it (but for the
+    whitespace there, which `\\s*` may take) holds a newline, which
+    neither the file nor the message may cross, is not tried. On any other
+    line each candidate file ends at its first `:LINE:COL: ` and the
+    message runs to that code, so no candidate rescans the line (a line
+    holding many `FILE:LINE:COL: error: ` and no code would otherwise be
+    read once from each)."""
+
+    @staticmethod
+    def match(x):
+        m = DIAG_CODE.search(x)
+        if m is None or "\n" in x[:m.start()].rstrip():
+            return None
+        return DIAG_RE.match(x)
+
+
+DIAG = _Diag()
 MAX_DIAGS = 50000
 # The driver's summaries after the diagnostics they count
 # (Driver/Frontend.lean); every other "lean-cc: ..." line is a message of
@@ -76,8 +98,9 @@ BUG_CODE = re.compile(
     r"decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$")
 BUG_MEMBER = ": error: a member at an offset of 2^62 bytes or more is outside the slice [slice.member]"
 BUG_DRIVER = re.compile(
-    r"^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$"
+    r"^lean-cc: .*(; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$"
     r"|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$")
+BUG_LEAN_CC = "(a bug in lean-cc: "
 BUG_PROBE = re.compile(r"\[[a-z0-9.-]+\]$")
 BUG_PROBE_TEXT = re.compile(r": the frontend.s preprocessor probe failed: ")
 
@@ -97,7 +120,16 @@ class _Bug:
             return True
         if one.endswith(BUG_MEMBER):
             return True
-        if not one.startswith("lean-cc: ") or "\n" in one:
+        if not one.startswith("lean-cc: "):
+            return False
+        # `^lean-cc: .*\(a bug in lean-cc: [^)]*\)$`: the opening after
+        # the `)` before the last, on the first line (`[^)]*` may cross
+        # newlines, `.*` may not).
+        if one.endswith(")"):
+            k = one.find(BUG_LEAN_CC, max(one.rfind(")", 0, len(one) - 1) + 1, len("lean-cc: ")))
+            if k >= 0 and "\n" not in one[:k]:
+                return True
+        if "\n" in one:
             return False
         if BUG_DRIVER.search(one):
             return True
@@ -122,7 +154,47 @@ BUG = _Bug()
 # and lean_array_set_panic; String.get!'s).
 PANIC = re.compile(r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |uncaught exception: |INTERNAL PANIC: |PANIC: "
                    r"|Error: index out of bounds$|Error: invalid `String\.Pos` at `String\.get!`$)")
-DIAGLINE = re.compile(r":[0-9]+:[0-9]+: ((warning|error|fatal error): .*\[[^]]+\]|note: .*)$")
+DIAGLINE_RE = re.compile(r":[0-9]+:[0-9]+: ((warning|error|fatal error): .*\[[^]]+\]|note: .*)$")
+DIAGLINE_NOTE = re.compile(r":[0-9]+:[0-9]+: note: ")
+DIAGLINE_HEAD = re.compile(r":[0-9]+:[0-9]+: (?:warning|error|fatal error): ")
+BRACKET_OR_NEWLINE = re.compile(r"[\[\n]")
+
+
+class _DiagLine:
+    """Whether DIAGLINE_RE matches (`DIAGLINE.search(x)`, true or false),
+    in linear time. Its `.` does not cross a newline and its `$` also
+    matches before a final one, so: a `:LINE:COL: note: ` on the last
+    line; or a `]` at the end, and between the `]` before it and that end
+    (`[^]]+`, which may cross newlines) a `[` with at least one character
+    after it, after a `:LINE:COL: warning: ` (or `error: `, `fatal
+    error: `) on the same line. Each such head and each `[` and newline
+    is read once, where the regular expression rescans the line from each
+    head."""
+
+    @staticmethod
+    def search(x):
+        one = x[:-1] if x.endswith("\n") else x
+        if DIAGLINE_NOTE.search(one, one.rfind("\n") + 1):
+            return True
+        if not one.endswith("]"):
+            return False
+        r = len(one) - 1
+        q = one.rfind("]", 0, r)
+        ends = [h.end() for h in DIAGLINE_HEAD.finditer(one, 0, r - 1)]
+        line_start = one.rfind("\n", 0, q + 1) + 1
+        k, best = 0, -1
+        for b in BRACKET_OR_NEWLINE.finditer(one, q + 1, r - 1):
+            p = b.start()
+            while k < len(ends) and ends[k] <= p:
+                best, k = ends[k], k + 1
+            if one[p] == "\n":
+                line_start = p + 1
+            elif best >= line_start:
+                return True
+        return False
+
+
+DIAGLINE = _DiagLine()
 
 
 def failure_line(x):
@@ -437,7 +509,7 @@ def clang_config_flags(path, version):
         return None, "clang's version could not be read, so an implicit configuration file cannot be ruled out"
     if not CLANG_GCC_MODE_NAME.fullmatch(os.path.basename(path)):
         return None, (f"{os.path.basename(path)}: a driver name that selects another of Clang's modes "
-                      "(clang-cl's CL mode ignores -std= and -O levels), not its GCC-compatible one")
+                      "(clang-cl's CL mode ignores -std= and -O3 and reads -O1 as optimise-for-size), not its GCC-compatible one")
     if int(m.group(1)) >= 16:
         return ["--no-default-config"], None
     if re.fullmatch(r"clang(-[0-9]+)?", os.path.basename(path)):

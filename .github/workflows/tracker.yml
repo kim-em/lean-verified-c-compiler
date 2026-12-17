@@ -4,9 +4,11 @@ name: Software tracker
 # Pages with the Pages actions: there is no gh-pages branch, and the
 # collected data is published with the page, never committed to main.
 #
-# It runs after CI has passed on main, once a day on main (CI on main is
-# often cancelled by the next merge before it finishes, so it may not
-# pass for days), and on demand on main. It restores CI's Lake cache:
+# It runs after CI has passed on main, once a day on main (a backstop: CI
+# on main may fail, and a run publishes nothing once main has moved on
+# during its build, so the page could otherwise stay behind until the
+# next CI run that passes and is still main's head when it is
+# published), and on demand on main. It restores CI's Lake cache:
 # on a commit CI built, `lake build lean-cc` is a no-op; otherwise it
 # builds what the restored cache lacks, up to the whole compiler, and
 # saves the result under a key of its own (`tracker-` and CI's key), so

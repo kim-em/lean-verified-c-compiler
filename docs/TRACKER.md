@@ -50,7 +50,8 @@ since a configuration file can change what `--version` prints; the plain
 that cannot be run so (a target-prefixed Clang 15, an unreadable version)
 is not used, and the page says why; nor is a Clang whose driver name
 selects another of its modes (`clang-cl`, whose CL mode ignores `-std=`
-and `-O` levels, `clang++`, `clang-cpp`): the name must be `clang`,
+and `-O3` and reads `-O1` as CL's optimise-for-size, `clang++`,
+`clang-cpp`): the name must be `clang`,
 maybe target-prefixed and versioned (`CLANG_GCC_MODE_NAME`). Then it compiles each source of each program separately
 with `-c`, with each compiler at each level, and times it (`--reps N`
 keeps the fastest of N; the default is 1). A program *compiles* with
@@ -116,7 +117,11 @@ refusal's last line does not begin `lean-cc: ` (the driver begins every
 line it writes so, so the line can only continue a name), the lines
 after the record's last `lean-cc: ` line are the name's even if they look
 like a failure (`chapter\nPANIC: filename\nexample.c`); a failure
-before that line, such as a real panic, is not. Every record's end
+before that line, such as a real panic, is not. So a name with a
+failure-shaped line before a line that begins `lean-cc: `
+(`chapter\nPANIC: filename\nlean-cc: part.c`) makes the unit an error:
+its output is exactly that of a real panic between two of the driver's
+messages, and the tracker reads it as the failure, not as a refusal. Every record's end
 is found in constant time from tables of the lines, so the joining is
 linear in the output. Here `collect.py` is more
 lenient than `scripts/codegen-baseline.sh`, which reads lines one at a
