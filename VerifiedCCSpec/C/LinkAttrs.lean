@@ -1030,10 +1030,15 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   of `-fno-common`). Every object: a block-scope `static` is never
   common. -/
   noCommon : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.common = false
-  /-- Sections only of the allowed names (`sectionOK`). -/
+  /-- Sections only of the allowed names (`sectionOK`), and none for a
+  thread-local object: GCC makes the named section a TLS section
+  (flags `WAT`, refusing an ordinary object in it as a "section type
+  conflict"), whose `__start_`/`__stop_` bounds delimit the
+  initialisation image rather than any thread's instance (C11 6.2.4p4),
+  a corner refused rather than modelled. -/
   objSection : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, emittedObj P g = true → g.status ≠ .declaration →
     ∀ n, g.attrs.sectionName = some n →
-    sectionOK false (constObj g.type) n = true
+    g.threadLocal = false ∧ sectionOK false (constObj g.type) n = true
   funSection : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition ≠ .none → ∀ n, f.attrs.sectionName = some n →
     sectionOK true false n = true
   /-- No entity with linkage that has a block-scope declaration
@@ -1118,8 +1123,11 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- An external thread-local symbol that the link refers to (in any
   unit, as its external identifier, `Linked.typedRefExt`: its other
   declarations, used or not, are removed with it) is
-  not null (`Linked.nullSym`): the semantics has no thread-local storage
-  (`Linked.WF.noTls`), and an undefined weak one is not null with GCC. -/
+  not null (`Linked.nullSym`): `&t` designates the evaluating thread's
+  instance of `t` (C11 6.2.4p4, `Linked.resolveIn`), never a null
+  pointer, and an undefined weak one is not null with GCC either (its
+  address is the thread pointer plus an offset), so the null replacement
+  would disagree with the executable. -/
   nullTls : ∀ P ∈ L.units,
     -- Every object: only external ones, which a dead static is not.
     ∀ g ∈ P.globals.toList, g.threadLocal = true → g.linkage = .external →
@@ -1167,13 +1175,16 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- The external declarations of a symbol of the units that is no
   symbol after resolution (a null symbol, or one referred to only in
   dropped weak bodies) meet `Linked.WF`'s checks of one kind and
-  compatible types (6.2.7p2), through the units' composite tables:
+  compatible types (6.2.7p2), through the units' composite tables, and
+  of agreement on `_Thread_local` (C11 6.7.1p3, `Linked.WF.tlsAgree`;
+  `ld` refuses a TLS reference against a non-TLS one):
   `Linked.WF` of the resolved link no longer makes them. -/
   goneKind : ∀ s, (⟨none, s⟩ ∈ L.syms ∨ L.funAliasDef s = true) → ⟨none, s⟩ ∉ (L.resolveWith LE ch).syms →
     L.objDecls ⟨none, s⟩ = [] ∨ L.funDecls ⟨none, s⟩ = []
   goneDecls : ∀ s, (⟨none, s⟩ ∈ L.syms ∨ L.funAliasDef s = true) → ⟨none, s⟩ ∉ (L.resolveWith LE ch).syms →
     (∀ d ∈ L.objDecls ⟨none, s⟩, ∀ d' ∈ L.objDecls ⟨none, s⟩,
-      d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty) ∧
+      d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty ∧
+        d.2.threadLocal = d'.2.threadLocal) ∧
     (∀ d ∈ L.funDecls ⟨none, s⟩, ∀ d' ∈ L.funDecls ⟨none, s⟩,
       L.CompatTy d.1 d'.1 (.function d.2.type) (.function d'.2.type))
   /-- A weak symbol has external linkage (GCC: "weak declaration must be

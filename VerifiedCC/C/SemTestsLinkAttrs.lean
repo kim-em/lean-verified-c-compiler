@@ -59,7 +59,7 @@ reject their mutations. The frontend-parsed tests are in
   `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `pack_static_resolves`, `pack_static_null_refused`, `dead_init_refused`, `dead_matrix_triggers`, `dead_matrix_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
   `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
-  `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`,
+  `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`, `section_tls_refused`, `gone_tls_refused`,
   `inline_env_decl_refused`, `weak_array_cast_null`, `env_bounds_refused`,
   `weak_knr_dropped_refused`, `weak_null_offset_refused`, `inline_env_weak_refused`,
   `noreturn_main_refused`, `weak_array_deref_addr_null`, `null_decls_refused`,
@@ -109,6 +109,15 @@ theorem visOK_of {L : Linked} {u : Nat} {P : Program}
     fun f h => by
       have := hf f h; revert this
       cases nonDefaultVis f.attrs <;> cases L.anyDef f.symbol <;> simp⟩
+
+/-- `Linked.WF.tlsNoRef` from a decidable form: no unit has a
+thread-local object. -/
+theorem tlsNoRef_of {L : Linked} (h : ∀ P ∈ L.units, P.globals.toList.all (fun g => !g.threadLocal) = true) :
+    ∀ (u : Nat) (P : Program), L.units[u]? = some P → ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
+      ∀ sym ∈ staticInitRefs i.typed, ∀ g' ∈ P.globals.toList, g'.symbol = sym → g'.threadLocal = false := by
+  intro u P hP _ _ _ _ _ _ g' hg' _
+  have := List.all_eq_true.1 (h P (List.mem_of_getElem? hP)) g' hg'
+  simpa using this
 
 /-- `ResolveOK.deadInit`, from its decided form. -/
 theorem deadInit_of {L : Linked}
@@ -457,10 +466,33 @@ theorem null_decls_refused : ¬ ∃ ch, LNullDecls.ResolveOK (undefEnv "w") ch :
   rintro ⟨ch, h⟩
   have hd : LNullDecls.objDecls ⟨none, "w"⟩ = [(0, wDecl), (1, wLong)] := rfl
   have := (h.goneDecls "w" (by decide) (of_decide_eq_true rfl)).1 (0, wDecl) (by rw [hd]; simp) (1, wLong) (by rw [hd]; simp)
-  obtain ⟨R, -, -, h⟩ := this.2
+  obtain ⟨R, -, -, h⟩ := this.2.1
   change tyCompatIn R _ (.int .int) (.int .long) = true at h
   simp only [tyCompatIn] at h
   exact absurd h (by decide)
+
+/-- A symbol `x` referred to only in dropped weak bodies, declared
+`_Thread_local` in one unit and not in the other, is refused: resolution
+removes `x`, so `Linked.WF.tlsAgree` would no longer compare the
+declarations (6.7.1p3). -/
+def xTls : GlobalVar := { gv "x" .external .declaration with threadLocal := true }
+
+def xPlain : GlobalVar := gv "x" .external .declaration
+
+def weakUsesX : FunctionDecl :=
+  { fd "f" .external .external (some { mainRet0 with body := .expr (ex (.var (.global "x"))) }) with
+    type := mainTy, attrs := weakA }
+
+def LGoneTls : Linked :=
+  LOf [unitOf #[xTls] #[weakUsesX], unitOf #[xPlain] #[weakUsesX],
+    unitOf #[] #[{ fd "f" .external .external (some mainRet0) with type := mainTy }]]
+
+theorem gone_tls_refused : ¬ ∃ ch, LGoneTls.ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  have hd : LGoneTls.objDecls ⟨none, "x"⟩ = [(0, xTls), (1, xPlain)] := rfl
+  have := (h.goneDecls "x" (by decide) (of_decide_eq_true rfl)).1 (0, xTls) (by rw [hd]; simp) (1, xPlain)
+    (by rw [hd]; simp)
+  exact absurd this.2.2 (by decide)
 
 /-- An undefined weak `w` declared an object in one unit and a function
 in another is refused (`Linked.WF.oneKind` would no longer see it). -/
@@ -591,11 +623,12 @@ theorem alias_resolves : LAl.Resolves LinkEnv.plain LAl' := by
     · rw [funAliasDef_false (L := LAl) (by decide) s] at h1; cases h1
   · have key : ∀ x ∈ LAl.syms, x.unit = none → x ∉ (LAl.resolveWith LinkEnv.plain noInl).syms →
         (∀ d ∈ LAl.objDecls x, ∀ d' ∈ LAl.objDecls x, d.2.type.quals = d'.2.type.quals ∧
-          tyCompatIn (fun _ _ => false) (LAl.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true) ∧
+          tyCompatIn (fun _ _ => false) (LAl.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true ∧
+          d.2.threadLocal = d'.2.threadLocal) ∧
         LAl.funDecls x = [] := by decide
     intro s h1 h2; rcases h1 with h1 | h1
     · obtain ⟨ho, hf⟩ := key _ h1 rfl h2
-      refine ⟨fun d hd d' hd' => ⟨(ho d hd d' hd').1, Linked.compatTy_none (ho d hd d' hd').2⟩, ?_⟩
+      refine ⟨fun d hd d' hd' => ⟨(ho d hd d' hd').1, Linked.compatTy_none (ho d hd d' hd').2.1, (ho d hd d' hd').2.2⟩, ?_⟩
       rw [hf]; intro d hd; cases hd
     · rw [funAliasDef_false (L := LAl) (by decide) s] at h1; cases h1
   · have key : ∀ x ∈ LAl.syms, x.unit = none → Linked.nullSym LinkEnv.plain LAl x.name = false →
@@ -1333,7 +1366,7 @@ theorem mix_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LMix.r
     exact fun s hs => List.isEmpty_iff.1 (this s hs)
   have hod : ∀ s ∈ (LMix.resolveWith LinkEnv.plain ch).syms, (LMix.resolveWith LinkEnv.plain ch).objDefs s = [] := by
     intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rcases hch with rfl | rfl <;> decide
   · rcases hch with rfl | rfl <;> decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -1352,6 +1385,7 @@ theorem mix_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LMix.r
     | (intro s hs d hd; rw [ho s hs] at hd; cases hd)
     | (intro s hs d hd; rw [hod s hs] at hd; cases hd)
     | (rcases hch with rfl | rfl <;> decide)
+    | (apply tlsNoRef_of; rcases hch with rfl | rfl <;> decide)
 
 /-- Both resolutions of `LVar` link (`Linked.WF`): the variadic copy and
 the external `int sq(int, ...)` are compatible with every declaration.
@@ -1365,7 +1399,7 @@ theorem var_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LVar.r
     exact fun s hs => List.isEmpty_iff.1 (this s hs)
   have hod : ∀ s ∈ (LVar.resolveWith LinkEnv.plain ch).syms, (LVar.resolveWith LinkEnv.plain ch).objDefs s = [] := by
     intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rcases hch with rfl | rfl <;> decide
   · rcases hch with rfl | rfl <;> decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -1384,6 +1418,7 @@ theorem var_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LVar.r
     | (intro s hs d hd; rw [ho s hs] at hd; cases hd)
     | (intro s hs d hd; rw [hod s hs] at hd; cases hd)
     | (rcases hch with rfl | rfl <;> decide)
+    | (apply tlsNoRef_of; rcases hch with rfl | rfl <;> decide)
 
 /-- **Each call position's choice is a resolution, and the choices
 differ**: with the inline definition `sq` (returning 3) in unit 0 and
@@ -1475,13 +1510,14 @@ theorem typed_kept_inline_resolves :
     · rw [funAliasDef_false (L := LTypedSq) (by decide) s] at h1; cases h1
   · have key : ∀ x ∈ LTypedSq.syms, x.unit = none → x ∉ (LTypedSq.resolveWith LinkEnv.plain allInl).syms →
         (∀ d ∈ LTypedSq.objDecls x, ∀ d' ∈ LTypedSq.objDecls x, d.2.type.quals = d'.2.type.quals ∧
-          tyCompatIn (fun _ _ => false) (LTypedSq.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true) ∧
+          tyCompatIn (fun _ _ => false) (LTypedSq.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true ∧
+          d.2.threadLocal = d'.2.threadLocal) ∧
         (∀ d ∈ LTypedSq.funDecls x, ∀ d' ∈ LTypedSq.funDecls x,
           tyCompatIn (fun _ _ => false) (LTypedSq.enumRel d.1 d'.1) (.function d.2.type) (.function d'.2.type) = true) := by
       decide
     intro s h1 h2; rcases h1 with h1 | h1
     · obtain ⟨ho, hf⟩ := key _ h1 rfl h2
-      exact ⟨fun d hd d' hd' => ⟨(ho d hd d' hd').1, Linked.compatTy_none (ho d hd d' hd').2⟩,
+      exact ⟨fun d hd d' hd' => ⟨(ho d hd d' hd').1, Linked.compatTy_none (ho d hd d' hd').2.1, (ho d hd d' hd').2.2⟩,
         fun d hd d' hd' => Linked.compatTy_none (hf d hd d' hd')⟩
     · rw [funAliasDef_false (L := LTypedSq) (by decide) s] at h1; cases h1
   · have key : ∀ x ∈ LTypedSq.syms, x.unit = none →
@@ -1563,6 +1599,16 @@ theorem obj_section_refused :
       #[]]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
   exact absurd (h.objSection _ List.mem_cons_self _ List.mem_cons_self (by decide) (by decide) _ rfl) (by decide)
+
+/-- A thread-local object in a user section (`my_sec`, which `sectionOK`
+allows for an ordinary object) is refused: GCC makes `my_sec` a TLS
+section. -/
+theorem section_tls_refused :
+    ¬ ∃ ch, (LOf [unitOf #[{ gv "t" .external .definition with
+                              attrs := { sectionName := some "my_sec" }, threadLocal := true }]
+      #[]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.objSection _ List.mem_cons_self _ List.mem_cons_self (by decide) (by decide) _ rfl).1 (by decide)
 
 /-- A function in a data section is refused. -/
 theorem fun_section_refused :
@@ -2336,13 +2382,14 @@ theorem pack_static_resolves :
     · rw [funAliasDef_false (L := LPackStatic) (by decide) s] at h1; cases h1
   · have key : ∀ x ∈ LPackStatic.syms, x.unit = none → x ∉ (LPackStatic.resolveWith LinkEnv.plain noInl).syms →
         (∀ d ∈ LPackStatic.objDecls x, ∀ d' ∈ LPackStatic.objDecls x, d.2.type.quals = d'.2.type.quals ∧
-          tyCompatIn (fun _ _ => false) (LPackStatic.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true) ∧
+          tyCompatIn (fun _ _ => false) (LPackStatic.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true ∧
+          d.2.threadLocal = d'.2.threadLocal) ∧
         (∀ d ∈ LPackStatic.funDecls x, ∀ d' ∈ LPackStatic.funDecls x,
           tyCompatIn (fun _ _ => false) (LPackStatic.enumRel d.1 d'.1) (.function d.2.type) (.function d'.2.type) = true) := by
       decide
     intro s h1 h2; rcases h1 with h1 | h1
     · obtain ⟨ho, hf⟩ := key _ h1 rfl h2
-      exact ⟨fun d hd d' hd' => ⟨(ho d hd d' hd').1, Linked.compatTy_none (ho d hd d' hd').2⟩,
+      exact ⟨fun d hd d' hd' => ⟨(ho d hd d' hd').1, Linked.compatTy_none (ho d hd d' hd').2.1, (ho d hd d' hd').2.2⟩,
         fun d hd d' hd' => Linked.compatTy_none (hf d hd d' hd')⟩
     · rw [funAliasDef_false (L := LPackStatic) (by decide) s] at h1; cases h1
   · have key : ∀ x ∈ LPackStatic.syms, x.unit = none →
@@ -2521,13 +2568,14 @@ theorem dead_matrix_resolves : LDead.Resolves envWM (LDead.resolveWith envWM noI
     · rw [funAliasDef_false (L := LDead) (by decide) s] at h1; cases h1
   · have key : ∀ x ∈ LDead.syms, x.unit = none → x ∉ (LDead.resolveWith envWM noInl).syms →
         (∀ d ∈ LDead.objDecls x, ∀ d' ∈ LDead.objDecls x, d.2.type.quals = d'.2.type.quals ∧
-          tyCompatIn (fun _ _ => false) (LDead.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true) ∧
+          tyCompatIn (fun _ _ => false) (LDead.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true ∧
+          d.2.threadLocal = d'.2.threadLocal) ∧
         (∀ d ∈ LDead.funDecls x, ∀ d' ∈ LDead.funDecls x,
           tyCompatIn (fun _ _ => false) (LDead.enumRel d.1 d'.1) (.function d.2.type) (.function d'.2.type) = true) := by
       decide
     intro s h1 h2; rcases h1 with h1 | h1
     · obtain ⟨ho, hf⟩ := key _ h1 rfl h2
-      exact ⟨fun d hd d' hd' => ⟨(ho d hd d' hd').1, Linked.compatTy_none (ho d hd d' hd').2⟩,
+      exact ⟨fun d hd d' hd' => ⟨(ho d hd d' hd').1, Linked.compatTy_none (ho d hd d' hd').2.1, (ho d hd d' hd').2.2⟩,
         fun d hd d' hd' => Linked.compatTy_none (hf d hd d' hd')⟩
     · rw [funAliasDef_false (L := LDead) (by decide) s] at h1; cases h1
   · have key : ∀ x ∈ LDead.syms, x.unit = none →
@@ -2746,7 +2794,7 @@ theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
         rw [ho, hf]
         refine ⟨fun d hd d' hd' => ?_, fun d hd => by cases hd⟩
         simp at hd hd'; subst hd hd'
-        exact ⟨rfl, Linked.compatTy_none (by decide)⟩
+        exact ⟨rfl, Linked.compatTy_none (by decide), rfl⟩
       · exact absurd hk h2
     · rw [funAliasDef_false (L := LP) (by decide) s] at h1; cases h1
   · intro u P hP; obtain rfl := lp_unit' hP
@@ -2767,9 +2815,11 @@ theorem lp'_wf : LP'.WF := by
   have hs : LP'.syms = [⟨none, "p"⟩] := by decide
   have hfd : (LP'.funDecls ⟨none, "p"⟩).isEmpty = true := by decide
   have hfD : (LP'.funDefs ⟨none, "p"⟩).isEmpty = true := by decide
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · decide
-  all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
+  all_goals first
+    | (apply tlsNoRef_of; decide)
+    | (intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs')
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -2787,6 +2837,9 @@ theorem lp'_wf : LP'.WF := by
           objSize LP'.target (LP'.comps d.1) d.2.type.ty = objSize LP'.target (LP'.comps d'.1) d'.2.type.ty := by
         decide
        intro d hd d' hd' n n' h1 h2; rw [key d hd d' hd', h2] at h1; exact (Option.some.inj h1).symm)
+    | (intro d _ i _ sym off _ b s' _ hb d' hd'
+       have key : ∀ s' ∈ LP'.syms, ∀ d' ∈ LP'.objDecls s', d'.2.threadLocal = false := by decide
+       exact key s' (List.mem_of_getElem? hb) d' hd')
     | exact deadInit_of (by decide)
     | skip
 

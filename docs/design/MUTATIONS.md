@@ -2866,6 +2866,8 @@ not look at other declarations).
 | `la-inline-inj` | C/LinkAttrs | ResolveOK.copyInj: two inline-only definitions may share a copy | C/SemTestsLinkAttrs `inline_copy_inj_refused` | not measured |
 | `la-common` | C/LinkAttrs | ResolveOK.noCommon: a common symbol is accepted | C/SemTestsLinkAttrs `common_refused` | not measured |
 | `la-obj-section` | C/LinkAttrs | ResolveOK.objSection: an object may be in any section | C/SemTestsLinkAttrs `obj_section_refused` | not measured |
+| `la-section-tls` | C/LinkAttrs | ResolveOK.objSection: a thread-local object may have a section | C/SemTestsLinkAttrs `section_tls_refused` | not measured |
+| `la-gone-tls` | C/LinkAttrs | ResolveOK.goneDecls: a removed symbol's declarations may disagree on _Thread_local | C/SemTestsLinkAttrs `gone_tls_refused` | not measured |
 | `la-fun-section` | C/LinkAttrs | ResolveOK.funSection: a function may be in any section | C/SemTestsLinkAttrs `fun_section_refused` | not measured |
 | `la-section-text` | C/LinkAttrs | sectionOK: a function may be in any section | C/SemTestsLinkAttrs `section_names` | not measured |
 | `la-section-rodata` | C/LinkAttrs | sectionOK: a modifiable object may be in .rodata | C/SemTestsLinkAttrs `section_names` | not measured |
@@ -3710,6 +3712,45 @@ initialisation steps), each killed by a test of
 | `bf-clash-bytes` | C/Expr | BFClash: only the field's own bits, so a pending character store to its byte does not clash | VerifiedCC/C/SemTestsBitfields `bf_assign_same_incdec` | not measured |
 | `bf-kept-index` | C/BitField | bfKept: each byte is judged by the next byte's mask, so a filled byte is read | VerifiedCC/C/SemTestsBitfields `bf_write_mixed_no_expose` | not measured |
 | `bf-desig-ub` | C/Expr | RedUB.bitFieldAt: a null designator is not undefined | VerifiedCC/C/SemTestsBitfields `bf_null_designator_ub` | not measured |
+
+## Milestone 4, thread-local storage: the semantics
+
+The semantics of thread storage duration (docs/C-SEMANTICS.md,
+*Thread-local storage*), ahead of the compiler, whose intake still
+refuses it. Each mutation keeps the shape of the definition (every
+constructor and premise, with its binders) and weakens its condition, so
+that its named test fails on the meaning (Codex round 14).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m4t-agree` | C/Program | Linked.WF.tlsAgree: a thread-local declaration links with a non-thread-local one | C/SemTestsTls `tls_mismatch_unlinkable` | not measured |
+| `m4t-noaddr` | C/Program | Linked.WF.tlsNoAddr: a static initialiser may take a thread-local object's address | C/SemTestsTls `tls_addr_const_unlinkable` | not measured |
+| `m4t-noref` | C/Program | Linked.WF.tlsNoRef: a typed static initialiser may name a thread-local object | C/SemTestsTls `tls_typed_ref_unlinkable` | not measured |
+| `m4t-thread-start` | C/Env | EnvBadOps.threadStart: a thread start is a violation only when another follows | C/SemTestsTls `thread_start_bad` | not measured |
+| `m4t-resolve-in` | C/Tls | Linked.resolveIn: a thread-local name designates the symbol's block in every thread | C/SemTestsTls `resolveIn_other_thread` | not measured |
+| `m4t-tls-block` | C/Tls | Linked.tlsBlock: no block is a thread-local symbol's | C/SemTestsTls `resolveIn_other_thread` | not measured |
+| `m4t-instance-init` | C/Tls | TlsInstance: a fresh instance need not hold the startup block's bytes | C/SemTestsTls `fresh_instance_init` | not measured |
+| `m4t-alloc-bytes` | C/Tls | Linked.tlsBlockOf: a fresh instance is indeterminate, not initialised | C/SemTestsTls `tlsBlockOf_init` | not measured |
+| `m4t-alloc-next` | C/Tls | Mem.allocTls: the instance returned is not the block allocated | C/SemTestsTls `allocTls_instance` | not measured |
+| `m4t-thread-exit` | C/Env | EnvBadOps.threadExit: ending the main thread is a violation only when another follows | C/SemTestsTls `thread_exit_envWrong` | not measured |
+| `m4t-alloc-cursor` | C/Tls | Mem.allocTls: the next block does not advance, so a second allocation overwrites the first | C/SemTestsTls `allocTls_instance` | not measured |
+| `m4t-alloc-guard` | C/Tls | Linked.tlsBlockOf: an ordinary object gets a thread's instance | C/SemTestsTls `allocTls_not_tls` | not measured |
+| `m4t-alloc-born` | C/Tls | Mem.allocTls: an instance is born after its thread's start, not at it | C/SemTestsTls `allocTls_instance` | not measured |
+| `m4t-exit` | C/Tls | TlsKill: the end of a thread leaves its instances alive | C/SemTestsTls `tlsKill_blocks` | not measured |
+| `m4t-exit-clock` | C/Tls | TlsExit: the clock does not advance past the end of a thread | C/SemTestsTls `tls_exit_dead` | not measured |
+| `m4t-exit-which` | C/Tls | TlsExit: the end of a thread kills the units' blocks after startup whatever their birth time, not exactly its instances | C/SemTestsTls `tls_exit_dead` | not measured |
+| `m4t-alloc-clock` | C/Tls | Mem.threadStart: the clock does not advance, so a later allocation is born with the thread's instances | C/SemTestsTls `threadStart_LV` | not measured |
+| `m4t-start-all` | C/Tls | Linked.tlsSyms: a thread's start allocates no instances | C/SemTestsTls `threadStart_LV` | not measured |
+| `m4t-start-placed` | C/Tls | ThreadStart: the placement is checked on the memory before the instances, so a start no placement can hold is a step | C/SemTestsTls `threadStart_no_room` | not measured |
+| `m4t-start-fresh` | C/Tls | ThreadStart: a thread may start in a tick in which a block was already born | C/SemTestsTls `threadStart_tick_used` | not measured |
+| `m4t-start-next` | C/Tls | ThreadStart: a thread's instances may be allocated among the startup blocks | C/SemTestsTls `threadStart_below_startup` | not measured |
+| `m4t-start-zero` | C/Tls | ThreadStart: a thread may start at time zero, the main thread's start | C/SemTestsTls `threadStart_not_at_zero` | not measured |
+| `m4t-noref-nest` | C/Program | staticInitRefs: the names in an array or structure initialiser are not collected | C/SemTestsTls `tls_nested_ref_unlinkable` | not measured |
+| `m4t-env-ptr` | C/Program | EnvBytes: a foreign object's startup bytes may point to a thread-local object | C/SemTestsTls `env_startup_no_tls_ptr` | not measured |
+| `m4t-exit-main` | C/Tls | TlsExit: a time-zero end (the main thread's) is not refused | C/SemTestsTls `tls_exit_not_main` | not measured |
+| `m4t-asm-start` | C/Asm | AsmBadOps.threadStart: a thread start in an asm block is a violation only when another follows | C/SemTestsTls `asm_thread_envWrong` | not measured |
+| `m4t-asm-exit` | C/Asm | AsmBadOps.threadExit: ending the main thread in an asm block is a violation only when another follows | C/SemTestsTls `asm_thread_envWrong` | not measured |
+| `m4t-start-cursor` | C/Tls | ThreadStart: a thread may start with a block at the allocation cursor, which its instance replaces | C/SemTestsTls `threadStart_cursor_used` | not measured |
 
 ## Type compatibility follows C17 6.2.7p1
 
