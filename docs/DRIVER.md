@@ -222,10 +222,15 @@ preprocessing pass, while the dumps (`-d…`), which GCC ignores when
 compiling, do not. When lean-c-frontend compiles or checks C (`-c`,
 `-S`, linking, `-fsyntax-only`, `--check-image --c-unit`), an operand
 of `-D` or `-U` with a newline or carriage return is refused: gcc's
-preprocessor ends the operand's line there, and lean-c-frontend does
-not (the coordinator, on #187's twenty-fourth review). The host-only
-modes, `-E`, `-M` and `-MM` on a `.c` file, pass the operand to gcc,
-which reads it as it does.
+preprocessor reads the operand as lines, and lean-c-frontend does not,
+so the two can read it differently (the coordinator, on #187's
+twenty-fourth review). The first such operand on the command line is
+named. The refusal also applies when a checked link replays a unit's
+recorded options, so an object or archive member that an older lean-cc
+compiled with such an operand (in a `-D` comment, say) no longer links
+checked: rebuild it with single-line operands. The host-only modes,
+`-E`, `-M` and `-MM` on a `.c` file, pass the operand to gcc, which
+reads it as it does.
 
 **Dependency files.** `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`,
 `-MP`, `-MG`, with escaping as GCC's (spaces, `$`, `#`). Names follow

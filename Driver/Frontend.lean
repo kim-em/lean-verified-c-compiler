@@ -204,31 +204,38 @@ name, `-U '__PIE__\u00A0'`; #187's fifteenth review). -/
 def badUndef (v : String) : String :=
   s!"lean-cc: -U '{v}': macro names must be identifiers (lean-c-frontend would undefine another name than gcc reads)"
 
-/-- The operands of the `flag` options (`-D` or `-U`) in `args`, joined
-(`-Dx`) or separate (`-D x`). -/
-def macroOperands (flag : String) : List String → List String
+/-- The operands of the `flags` options (`-D`, `-U`) in `args`, each with
+its option, joined (`-Dx`) or separate (`-D x`), in command-line order. -/
+def macroOperandsOf (flags : List String) : List String → List (String × String)
   | a :: v :: rest =>
-    if a == flag then v :: macroOperands flag rest
+    if flags.contains a then (a, v) :: macroOperandsOf flags rest
     -- Another option's separate operand (`-I -Ux`, a directory), or a
     -- word forwarded by `-Xpreprocessor`, is not one.
-    else if cppJoinable.contains a || cppSeparate.contains a || a == "-Xpreprocessor" then macroOperands flag rest
-    else if a.startsWith flag then (dropS a 2) :: macroOperands flag (v :: rest) else macroOperands flag (v :: rest)
-  | [a] => if a.startsWith flag then [dropS a 2] else []
+    else if cppJoinable.contains a || cppSeparate.contains a || a == "-Xpreprocessor" then macroOperandsOf flags rest
+    else match flags.find? (fun f => a.startsWith f) with
+      | some f => (f, dropS a 2) :: macroOperandsOf flags (v :: rest)
+      | none => macroOperandsOf flags (v :: rest)
+  | [a] => match flags.find? (fun f => a.startsWith f) with
+    | some f => [(f, dropS a 2)]
+    | none => []
   | [] => []
+
+/-- The operands of the `flag` options (`-D` or `-U`) in `args`. -/
+def macroOperands (flag : String) (args : List String) : List String :=
+  (macroOperandsOf [flag] args).map (·.2)
 
 /-- The operands of the `-U` options in `args`. -/
 def undefOperands : List String → List String := macroOperands "-U"
 
-/-- The first `-D` or `-U` operand with a newline or carriage return,
-with its option, which lean-cc refuses with C input: gcc's preprocessor reads the operand as a line of its own, which
-ends there (the rest of the operand is a line of its own, or a part of a
-comment), while lean-c-frontend reads the whole operand, so that the two
-could define or undefine different macros, or the same macro
-differently (the coordinator, on #187's twenty-fourth review). -/
+/-- The first `-D` or `-U` operand, in command-line order, with a newline
+or carriage return, with its option, which lean-cc refuses with C input:
+gcc's preprocessor reads the operand as lines, so that the rest after the
+break is usually a line of its own (though it stays part of a comment
+that the break falls in), while lean-c-frontend reads the whole operand,
+so that the two can define or undefine different macros, or the same
+macro differently (the coordinator, on #187's twenty-fourth review). -/
 def lineBreakOperand? (args : List String) : Option (String × String) :=
-  let broken (v : String) := v.contains '\n' || v.contains '\r'
-  ((macroOperands "-D" args).find? broken |>.map ("-D", ·)) <|>
-    ((macroOperands "-U" args).find? broken |>.map ("-U", ·))
+  (macroOperandsOf ["-D", "-U"] args).find? fun (_, v) => v.contains '\n' || v.contains '\r'
 
 /-- The name a `-U` operand undefines, as gcc reads it (`macroOperandName`:
 `-U ' __PIE__'` and `-U '/**/__PIE__'` undefine `__PIE__`); the operand
@@ -272,7 +279,7 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
   if let some (a, n) := macroArgIn? profileMacroNames o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: '{n}' says what the verified subset leaves out (Annex F, C17 6.10.8.3), which lean-cc sets itself for both preprocessing passes"
   if let some (f, v) := lineBreakOperand? o.cppArgs.toList then
-    throw s!"lean-cc: {f} '{v.replace "\n" "\\n" |>.replace "\r" "\\r"}': a newline or carriage return in a macro operand is not supported with C input (gcc's preprocessor ends the operand's line there, and lean-c-frontend does not)"
+    throw s!"lean-cc: {f} '{v.replace "\n" "\\n" |>.replace "\r" "\\r"}': a newline or carriage return in a macro operand is not supported with C input (gcc's preprocessor reads the operand as lines and lean-c-frontend does not, so the two can read it differently)"
   if let some v := (undefOperands o.cppArgs.toList).find? (macroOperandName · == "") then
     throw (badUndef v)
   -- An unterminated comment after the name, which gcc refuses (#187's

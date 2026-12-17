@@ -543,8 +543,12 @@ if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2
    && has "D 'LOCAL.nX': a newline or carriage return" < "$out/fakepie/err2" \
    && ! PATH=/nonexistent "$cc" --check-image="$out/fakepie/pm-no-pie" --c-unit="$out/fakepie/pm.c" -D "$(printf 'X\nY')" 2>"$out/fakepie/err2" \
    && has 'a newline or carriage return in a macro operand' < "$out/fakepie/err2" \
-   && "$cc" -E -D "$(printf 'CRV=2\r3')" "$out/fakepie/pt/nl.c" >/dev/null 2>>"$out/fakepie/err" \
-   && "$cc" -M -D "$(printf 'CRV=2\r3')" "$out/fakepie/pt/nl.c" >/dev/null 2>>"$out/fakepie/err" \
+   && printf '#if CRV != 2\n#error CRV\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pt/cr.c" \
+   && "$cc" -E -D "$(printf 'CRV=2\r3')" "$out/fakepie/pt/cr.c" >/dev/null 2>>"$out/fakepie/err" \
+   && ! "$cc" -E -D "$(printf 'CRV=3\r2')" "$out/fakepie/pt/cr.c" >/dev/null 2>/dev/null \
+   && "$cc" -M -D "$(printf 'CRV=2\r3')" "$out/fakepie/pt/cr.c" >/dev/null 2>>"$out/fakepie/err" \
+   && ! "$cc" -std=c17 -fPIE -U "$(printf 'A\rB')" -D "$(printf 'C\nD')" -fsyntax-only "$out/fakepie/pt/nl.c" 2>"$out/fakepie/err2" \
+   && has "U 'A.rB': a newline or carriage return" < "$out/fakepie/err2" \
    && ! "$cc" -c -Xpreprocessor -I -Xpreprocessor "$(printf -- '-DX\nY')" "$out/fakepie/pt/up.c" -o "$out/fakepie/xp.o" 2>"$out/fakepie/err2" \
    && ! has 'a newline or carriage return in a macro operand' < "$out/fakepie/err2" \
    && ! "$cc" -std=c17 -fPIE -DLOCAL -U 'LOCAL \u0041' -fsyntax-only "$out/fakepie/pt/nl.c" 2>"$out/fakepie/err2" \
