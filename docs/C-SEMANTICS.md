@@ -10464,6 +10464,16 @@ conversion) would be lost; `lean-cc` refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` before the `:`
 that ends it, `[slice.case-range]` (`Driver/CaseRange.lean`, PR #69;
 TODO, issue #72: kim-em/lean-c-frontend#92, then a repin, lifts it); a
+GNU placement attribute that the frontend drops with only a warning
+(`attr.ignored`): `noinit`, `persistent` and `retain`, which GCC (11
+and 14, x86-64) honours by putting the object in `.noinit` or
+`.persistent`, or the object or function in a section of its own
+flagged `SHF_GNU_RETAIN`, where `lean-cc` would use `.bss`, `.data` or
+`.text`; `lean-cc` refuses every one in a `__attribute__((...))` group
+or a C23 `[[gnu::...]]` one of the preprocessed unit, system headers
+included, `[slice.placement-attribute]` (`Driver/PlacementAttr.lean`;
+`section` and `used`, which the frontend keeps, are refused by the
+intake, `[slice.attribute]`); a
 designator in the initialiser of an automatic object (a block-scope
 object or compound literal) with a volatile part (`Driver/VolInit.lean`,
 issue #79): the frontend resolves designators into the object's

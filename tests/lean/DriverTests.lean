@@ -1310,6 +1310,27 @@ theorem case_ranges : True := by
   run_tac expectEq (caseRangeLines "int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint f(int u) {\n  switch (u) {\n  case 1 ? 2 : 3: return g(1, 2);\n  default: return 0;\n  }\n}") []
   trivial
 
+/-! Placement attributes the frontend drops (`Driver.PlacementAttr`,
+`[slice.placement-attribute]`). -/
+
+/-- The lines and names of the refused placement attributes of `src`,
+lexed as C17 (`c23 = false`) or C23. -/
+def placementLines (src : String) (c23 : Bool := false) : List (Nat × String) :=
+  let d : CFrontend.Dialect := if c23 then { std := .c23, gnu := true } else .default
+  (PlacementAttr.placementAttrsIn d "test.c" src).map fun (p, n, _) => (p.line, n)
+
+/-- `noinit`, `persistent` and `retain` are found in a GNU group, in any
+spelling, among other attributes, after a nested group in an argument
+and inside one; in C23, under `gnu::` or `__gnu__::` only. An argument
+or an identifier spelling a name, another attribute, and a C23 entry
+without the `gnu` namespace are not refused. -/
+theorem placement_attrs : True := by
+  run_tac expectEq (placementLines "int x __attribute__((noinit));\nint y __attribute((__persistent__)) = 1;\n__attribute__((unused, retain)) int f(void) { return 0; }") [(1, "noinit"), (2, "persistent"), (3, "retain")]
+  run_tac expectEq (placementLines "int x __attribute__((aligned(sizeof (int)), retain));\nint z __attribute__((aligned(sizeof (__typeof__(int __attribute__((noinit))))))) ;") [(1, "retain"), (2, "noinit")]
+  run_tac expectEq (placementLines "int retain(int noinit) { return noinit; }\nint x __attribute__((aligned(sizeof (retain)), section(\".s\"), used));\nint a[2]; int b = a[a[0]];") []
+  run_tac expectEq (placementLines "[[gnu::noinit]] int x;\nint y [[__gnu__::__retain__, gnu::unused]] = 1;\n[[noinit]] int z;\n[[clang::persistent]] int w;\n[[deprecated, gnu::persistent]] int v = 1;" (c23 := true)) [(1, "noinit"), (2, "retain"), (5, "persistent")]
+  trivial
+
 /-- The diagnostics of the driver's first elaboration of `src` (with the
 frontend's system files). -/
 def firstPass (fo : CFrontend.Options) (src : String) : Array CFrontend.Diagnostic :=

@@ -7,6 +7,7 @@ import Driver.FoldedRem
 import Driver.BoolInit
 import Driver.VolInit
 import Driver.CaseRange
+import Driver.PlacementAttr
 import Driver.Overflow
 import CFrontend.Frontend
 import CFrontend.Check.Checker
@@ -558,6 +559,15 @@ def alignedMemberRejections (sys : String → Bool) (tu : Syntax.TranslationUnit
         | .member => "an alignment specifier or 'aligned' attribute on a member of a structure or union is outside the slice (C17 6.2.7p1 compares them across units, and the frontend keeps only the effective alignment)"
         | .brace => "a brace in the arguments of an attribute is outside the slice (it could define a structure or union whose members' alignment specifiers the driver's scan would not see)" }
 
+/-- The rejections of `PlacementAttr.placementAttrsIn`: an attribute
+that changes where GCC places an object or function, which the frontend
+drops (`noinit`, `persistent`, `retain`). -/
+def placementRejections (d : CFrontend.Dialect) (file text : String) :
+    Array VerifiedCC.Frontend.Slice.Rejection :=
+  (PlacementAttr.placementAttrsIn d file text).toArray.map fun (pos, n, why) =>
+    { id := "slice.placement-attribute", loc := some pos,
+      message := s!"the attribute '{n}' is outside the slice: GCC {why}, and lean-c-frontend drops it (with only a warning), so lean-cc would lay the unit out differently from GCC" }
+
 /-- Issue #19: the options among the code-generation flags `maps`
 (`Codegen.prefixMaps`) that map the file names `__FILE__`,
 `__BASE_FILE__`, `__FILE_NAME__` and `__builtin_FILE ()` expand to:
@@ -691,6 +701,9 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   -- it of the pruned unit too (removing unused definitions should keep it).
   if let .error e := Check.checkWellTyped fo.target q then
     return .error s!"lean-cc: {path}: the frontend's checker rejects the unit without its unused header definitions ({e.msg}); this is a bug in lean-cc's intake"
+  -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
+  -- refused with the slice's reasons.
+  let pa := placementRejections fo'.dialect (displayName path) (text?.getD "")
   match VerifiedCC.Compile.sourceCheck q with
   | .ok () =>
     -- Alignment specifiers of members, which the elaborated unit no
@@ -698,7 +711,9 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     let rs := match r.tu with
       | some tu => alignedMemberRejections r.systemFiles.contains tu
       | none => #[]
+    let rs := rs ++ pa
     if rs.isEmpty then return .ok q else return .error (intakeMessage path (.rejected rs))
+  | .error (.rejected rs) => return .error (intakeMessage path (.rejected (rs ++ pa)))
   | .error e => return .error (intakeMessage path e)
 
 end Driver
