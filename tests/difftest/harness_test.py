@@ -768,6 +768,11 @@ def run(d):
           ("char a[] = \"x\" // t \\\n;\n, b;\n", ("strinit",)),
           ("int g(int n); int f(void) { return g(sizeof \"ab\" // s \\\n, 1\n); }\n", ("strinit",)),
           ("char a[] = \"x\"; // t \\\r", ("strinit",)))))
+    # A lone CR ends a line (and a `//` comment) for gcc: the check reads
+    # the same lines.
+    t("lexical slice check: a lone CR ends a line comment, as for gcc",
+      bool(check_slice.check("char a[] = \"x\" // c\r, b[2]\n;\n", ("strinit",)))
+      and not check_slice.check("char a[] = \"x\"; // c\rchar b[] = \"y\";\r", ("strinit",)))
     # A nested definition (GNU C) would take main's header: refused, the
     # unit given no strinit allowance (not refused for the unrelated
     # forms: a block, a control statement, a call).
@@ -781,7 +786,11 @@ def run(d):
           "int (f(void)) { char s[] = \"x\"; return g(sizeof \"x\", s[0]); }",
           "int (f(x)) int x; { char s[] = \"x\"; return g(sizeof \"x\", s[0]); }",
           "int (*f(void))[2] { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a; }",
-          "int (*f(x))[2] int x; { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a; }"))
+          "int (*f(x))[2] int x; { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a; }",
+          "int *(h(void)) { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a[0]; }",
+          "int *(h(x)) int x; { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a[0]; }",
+          "int *(*h(void))[2] { char s[] = \"x\"; a[0] = g(sizeof \"x\", s[0]); return &a; }",
+          "int h(void) { return g(sizeof \"x\", 1); }", "int h() { return g(sizeof \"x\", 1); }"))
       and not check_slice.check("int g(int a, int b) { return a + b; }\nint main(void) { int n = 1; "
                                 "if (n) { n = g(sizeof \"ab\", n); } while (n > 9) { n--; } { n++; } "
                                 "return g(n, 0) != 4; }\n", ("strinit",)))

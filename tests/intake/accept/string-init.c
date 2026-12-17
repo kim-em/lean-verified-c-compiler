@@ -213,7 +213,8 @@ int main(void) {
   if (ext_sum(d, 22) != sum(d, 22)) return 16;
   if (!ext_ok(hi)) return 17;
   /* Writes through the escaped pointer, by gcc's code: a copied byte and
-     a zero-filled one (6.5.2.2p10). */
+     a zero-filled one (6.5.2.2p4 and its footnote; the call is sequenced
+     before the reads, p10). */
   if (b[0] != 'h' || b[1] != 'i') return 40;
   dc(b, 8);
   struct S4 so = { .a = "ab", .a[2] = 'x' };

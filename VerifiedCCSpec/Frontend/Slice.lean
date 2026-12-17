@@ -2030,9 +2030,10 @@ def rowsOnPath (cs : Array Composite) : QualType → List SubobjectStep → Bool
 
 /-- The array `sty` at `path` in an object of type `ty`, initialised
 from the code units `units` of a string literal, `count` of them copied
-(the frontend's `InitStep.string`), is admitted by the slice (for the
-rule's own premises see `C.Step.initString`; the subobject's fit is
-`initFits`): an array of a known
+(the frontend's `InitStep.string`), meets this array predicate (for
+the slice's decision on the step see `compInitStep`, which also asks
+`initFits` and `rowsOnPath`; for the rule's premises see
+`C.Step.initString`): an array of a known
 number `n` of elements of an
 integer type of the slice (`intKindOk`, a restriction of the slice, not
 of the rule), with no volatile part and not
@@ -2077,28 +2078,19 @@ exists (`C.subobject`: elements within their arrays, members that are no
 bit-fields) within the object (`initFits`); a store's is of a type of
 the slice (`QualType.slice?`: not `volatile`, say), and a string step's
 an array `strArrOk` admits. A zero step checks only its path and fit
-here; `Typed.initStep`'s zero case asks path, fit and `!C.hasVolatile
-sty`, and the volatile objects are refused for their type (below). The
+here (for typing's zero case see `Typed.initStep`). The
 store and string checks are `Typed.initStep`'s facts of the
 subobject, so that an initialiser the lowering cannot store
 is refused here, never an internal error. Its path also meets no array
 of arrays (`rowsOnPath`): not a fact `Typed.initStep` needs (a zero step
 over a member `int m[2][3]` would type and lower), but a restriction of
 the intake, which keeps the slice as it was before `C.subobject` had
-paths through arrays of arrays. An object whose type is outside
-the slice is refused for its type (`checkObjTy`); a store into it is
-exempt from the subobject's type check once its path resolves, but a
-zero step checks only its path and fit (an element of an `enum E a[2]`
-has no size, so it gets `slice.init` too; the zero element of `volatile
-char a[2] = {'x'}` fits, and the object's volatility is refused by
-`checkObjTy`, `slice.type`; `Typed.initStep`'s zero case asks only that
-the resolved subobject has no volatile part, `C.hasVolatile sty`, so a
-zero step into an unqualified member of a `volatile struct` passes it,
-and only the object-level refusal keeps it out), and a string step is
-checked too (`strArrOk`, with `C.volAbove` for an enclosing volatile
-object), so a
-`volatile char a[3] = "ab"` or an automatic `enum E a[] = U"ab"` also
-gets `slice.init`. -/
+paths through arrays of arrays. For when a store is exempt from the
+subobject's type check, see the `.store` case below (both object
+classifiers, `QualType.object?` and `QualType.compObject?`, `none`);
+objects of types outside the slice are refused for their type (see
+`checkObjTy` and `checkCompObj`). For the zero case's volatility check
+in typing see `Typed.initStep` and `C.hasVolatile`. -/
 def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
   | .store path v, fl =>
     (if rowsOnPath cs ty path.toList then

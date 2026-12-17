@@ -300,7 +300,8 @@ theorem zeroH (hS : Setting ps us) : ZeroH ps us E :=
   ⟨zeroH_of_obj hS fun hinv b hb blk h => hinv.objs b (List.mem_append_left _ hb) blk h, zeroAggH hS, zeroRunH hS,
     strH hS⟩
 
-/-- **`StmtFacts.stmt`**, from the step lemmas of calls alone. -/
+/-- **`StmtFacts.stmt`**, from `ExprFacts`, `Setting` and the step lemmas
+of calls; the initialisation premises come from `zeroH`. -/
 theorem stmtFacts_stmt_of_call (F : ExprFacts)
     (hcall : ∀ {ps us}, Setting ps us → ∀ {E}, CallH (F.EM ps us) ps us E) :
     ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},

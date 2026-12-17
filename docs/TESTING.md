@@ -306,8 +306,9 @@ take a sequence of these tokens that is not C (`g(sizeof "ab",)`, say):
 difftest's `classify` compiles with the compiler under test first, then
 checks membership, then compiles the reference with gcc, and agreement
 needs that reference compile to succeed. Gcc rejects such a sequence,
-so it is classified `invalid` or `cut-compile-fail` (see
-`difftest.classify` and `REFUSAL_EXIT`), never a pass. Corpus mode
+so in a generated run it is classified `invalid` or `cut-compile-fail`,
+and to the reducer it is uninteresting (see `difftest.classify` and
+`REFUSAL_EXIT`), never a pass. Corpus mode
 (`difftest.py corpus`) passes no feature allowances, so its lexical
 fallback is the base check and excludes even `char a[] = "ok";`, which
 the real check admits. Such a program is excluded

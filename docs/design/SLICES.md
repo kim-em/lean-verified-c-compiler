@@ -685,7 +685,8 @@ with a different fixed bound from the literal's,
 C17 gives `a` the composite type `char[8]` (6.2.7p3), the type at the
 later declaration (6.2.7p4), and zero-fills it. It also
 rejects, as an internal error of its checker, a literal with a byte
-above 127 into a `char` array that a later designator then overrides
+above 127 that survives (no later designator replaces it) into a `char`
+array that a later designator then overrides elsewhere
 (`struct S { char a[4]; } s = { .a = "\xff" "BC", .a[2] = 'x' };`): it
 expands the literal into scalar stores and then finds 255 not
 representable in the signed `char`. GCC accepts it (lean-c-frontend

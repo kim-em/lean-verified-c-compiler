@@ -39,7 +39,8 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   `nested_def`). The check does not parse: a
   sequence of these tokens gcc rejects may pass it; agreement needs
   difftest's reference gcc compile to succeed, so such a program is
-  classified invalid or cut-compile-fail (see `difftest.classify`). LIT is
+  classified invalid or cut-compile-fail in a generated run, and is
+  uninteresting to the reducer (see `difftest.classify`). LIT is
   a run of adjacent literals, each of letters, digits, spaces and
   three-digit octal escapes up to `\377`, and an optional final
   two-digit hex escape. Any other
@@ -247,22 +248,37 @@ NESTED_SPECIFIERS = {"int", "char", "void", "unsigned", "signed", "short", "long
                      "_Thread_local", "_Noreturn", "__attribute__"}
 
 
+CONTROL_KEYWORDS = {"if", "while", "for", "switch"}
+
+
 def nested_def(toks, depth):
     """Whether a function body may hold a nested definition (GNU C),
-    conservatively: a `)` inside braces that may end a declarator, its
-    `(` after a name, a `)` or a specifier (not a cast, a call's operand
-    position or a control statement's condition), followed by what may
-    continue a declarator or start a body or an old-style parameter
-    declaration: `{`, `[`, a specifier or a name. This covers
-    `int h(void) {`, `int (h(void)) {`, `int (*h(void))[2] {` and the
-    old-style `int h(x) int x; {`."""
-    for k, t in enumerate(toks):
-        if t[2] != ")" or not depth[k] or k + 1 >= len(toks):
+    conservatively, by what comes before a brace or a declaration inside
+    braces. A `{` there must follow a control statement's `)` (`if`,
+    `while`, `for`, `switch`) or a compound literal's `(type)`, or any
+    token but `)` and `]`; a specifier or a name after a `)` or `]` must
+    follow a control statement's or a cast's `)`. Anything else, a
+    declarator however grouped (`int h(void) {`, `int *(h(void)) {`,
+    `int (*h(void))[2] {`) or an old-style parameter list (`h(x) int x;`),
+    counts as one."""
+    def group_ok(k):
+        # The `)` at k ends a control statement's condition or a type name.
+        o = match_open(toks, k)
+        if o < 1:
+            return False
+        before = toks[o - 1]
+        if before[2] in CONTROL_KEYWORDS:
+            return True
+        # A type name's `(` is an operand's start, never a declarator's
+        # (after a name, `)`, `]` or a specifier: `h(void)`).
+        return toks[o + 1][2] in NESTED_SPECIFIERS and not (is_name(before) or before[2] in (")", "]")
+                                                           or before[2] in NESTED_SPECIFIERS)
+    for k in range(1, len(toks)):
+        if not depth[k]:
             continue
-        nx = toks[k + 1]
-        if nx[2] in ("{", "[") or nx[2] in NESTED_SPECIFIERS or is_name(nx):
-            o = match_open(toks, k)
-            if o >= 1 and (is_name(toks[o - 1]) or toks[o - 1][2] == ")" or toks[o - 1][2] in NESTED_SPECIFIERS):
+        t, prev = toks[k][2], toks[k - 1][2]
+        if t == "{" or t in NESTED_SPECIFIERS or is_name(toks[k]):
+            if prev == "]" or prev == ")" and not group_ok(k - 1):
                 return True
     return False
 
@@ -291,7 +307,8 @@ def fn_header(toks, k):
 
 def strinit_ok(toks, depth, body):
     """The indices of the tokens of the `strinit` forms (see the module
-    docstring), matched token by token; every other literal, and every
+    docstring), matched token by token; every other string or character
+    literal, and every
     other `char`, `unsigned` or `sizeof`, stays refused."""
     ok = set()
     i = 0
@@ -336,6 +353,9 @@ def strinit_ok(toks, depth, body):
 
 
 def check(text, allow=()):
+    # Line endings as gcc reads them (C17 5.1.1.2p1): CRLF and a lone CR
+    # end a line, so a `//` comment ends there.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     errs = []
     ints = "ints" in allow
     allowed = ALLOWED_KEYWORDS | (INT_KEYWORDS if ints else set()) | (BIT_BUILTINS if "bits" in allow else set()) | \

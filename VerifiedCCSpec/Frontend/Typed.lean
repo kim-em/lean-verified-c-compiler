@@ -478,10 +478,10 @@ def fits (X : Ctx) (ty : QualType) (off : Nat) (sty : QualType) : Bool :=
 
 /-- An initialisation step of the object of type `ty`: the subobject
 exists (`C.subobject`) within the object (`fits`), and a store stores a
-value of its type; a zero initialisation zeroes a subobject with no
-volatile part (`C.hasVolatile`: zeroing one is a volatile write,
-`C.Step.initZeroVol`), whatever its type otherwise (the object's type is
-checked elsewhere, `Slice.checkObjTy`); a string step's array is
+value of its type; a zero initialisation's subobject satisfies
+`!C.hasVolatile` (see there; for the rules see `C.Step.initZeroVol` and
+`C.Step.initZeroSplit`, and for the intake's refusal of volatile
+composites `Slice.checkCompObj`); a string step's array is
 `fits` and admitted by `Slice.strArrOk` (see there; for the semantic
 rule see `C.Step.initString`). -/
 def initStep (X : Ctx) (ty : QualType) : InitStep → (floats : Bool := false) → Bool

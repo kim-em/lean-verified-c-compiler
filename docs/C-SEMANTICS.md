@@ -8048,8 +8048,9 @@ startup memory holds them like any other static initialiser.
 
 **Refusals.**
 
-* An automatic array with a volatile part, or inside a volatile object
-  (`volAbove`, which detects the enclosing qualification: the member `s`
+* An automatic array's string step (`InitStep.string`; for its premises
+  see `C.Step.initString`) into an array with a volatile part, or inside
+  a volatile object (`volAbove`, which detects the enclosing qualification: the member `s`
   of `volatile struct { char s[3]; } x = { "ab" };`, whose `char`
   elements are volatile-qualified, 6.5.2.3p3, 6.7.3p9), initialised from
   a literal (`volatile char s[3] = "ab"`, or the wide `volatile unsigned
@@ -8093,9 +8094,10 @@ startup memory holds them like any other static initialiser.
   (tests/intake/reject/string-init-volatile-designator.c).
 * An array of an enumerated type initialised from a wide literal (C17
   6.7.9p15 allows one whose element type is compatible with `char32_t`,
-  say) is outside the semantics: for an automatic one (an
-  `InitStep.string`) see `C.Step.initString`; for a static one (a
-  `StaticInit.string`) see `C.Linked.WF.defTypes` and `C.objSize`;
+  say): for an automatic one (an `InitStep.string`) see
+  `C.Step.initString`; for a standalone static one see
+  `C.Linked.WF.defTypes` and `C.objSize`, and for a member of a static
+  structure (startup data of a sized object) `C.initBytes`;
   enumerated types are not types of the slice. *Less defined than C17
   (6.7.9p15, 6.7.2.2p4): kept out by* `slice.type` (the array of
   enumerations, at file scope or automatic) and, for an automatic one,
@@ -10170,8 +10172,8 @@ that direction are under *Restrictions of the supported domain* and
 | Atomics | 6.5.2.2p4, 7.17.5.1 | blocking: the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.3.2.3p6, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.init-order` (tests/intake/reject/init-order.c, init-order-struct.c) |
-| [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p14, p15, 6.5.2.3p3 | automatic initialisation only: `slice.init` (`Slice.strArrOk`, `C.volAbove`; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean) and `slice.type`, a designated initialiser of a volatile-qualified object, or of an array of volatile elements, `slice.volatile-designator` first (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); it is kept out by `slice.type`, an intake restriction, not this gap |
-| [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p15, 6.7.2.2p4 | static (outside the semantics, see `C.Linked.WF.defTypes`): `slice.type`; automatic (see `C.Step.initString`): `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
+| [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p14, p15, 6.5.2.3p3 | automatic string steps only (`InitStep.string`, see `C.Step.initString`; scalar steps from a designator's expansion have rules, `C.Step.initVol`): `slice.init` (`Slice.strArrOk`, `C.volAbove`; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean) and `slice.type`, a designated initialiser of a volatile-qualified object, or of an array of volatile elements, `slice.volatile-designator` first (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); it is kept out by `slice.type`, an intake restriction, not this gap |
+| [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p15, 6.7.2.2p4 | static (a standalone array: see `C.Linked.WF.defTypes`; a structure member: see `C.initBytes`): `slice.type`; automatic (see `C.Step.initString`): `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 
