@@ -230,13 +230,20 @@ def char_decl(toks, d, starts=None, block=None):
                     n += {"}": 1, "{": -1}.get(toks[j][2], 0)
                     j -= 1
                 if j >= 0 and toks[j][2] == ")":
-                    # A compound literal `= (char){1}` (GNU C as an
-                    # initialiser): skip its parenthesised type name too.
+                    # A compound literal `(char){1}` in an earlier
+                    # declarator's initialiser (`= (char){1}`, `= sizeof
+                    # (char){1}`, `= 1 + (char){1}`): skip its parenthesised
+                    # type name too. Before a block, the parentheses follow
+                    # `if`, `while`, `for`, `switch` or a function's name.
                     p, n = j - 1, 1
                     while p >= 0 and n:
                         n += {")": 1, "(": -1}.get(toks[p][2], 0)
                         p -= 1
-                    j = p
+                    if p >= 0 and (toks[p][2] == "sizeof" or toks[p][1] == "punct"
+                                   and toks[p][2] not in (")", "]", "}", ";", "{")):
+                        k = p
+                        continue
+                    break
                 if j < 0 or toks[j][2] != "=":
                     break
                 k = j
@@ -578,6 +585,33 @@ def check(text, allow=()):
                 if any(b in names for b in base) and j < len(toks) and toks[j][2] == ")" and not (
                         prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"
                                   or ((ints or strinit) and prev[2] == "sizeof"))):
+                    # A compound literal `(T){...}` is in the real intake
+                    # only as a declarator's whole initialiser (GNU C: the
+                    # frontend takes it as the brace list; `int x =
+                    # (int){1};`, `int a[2] = (int[2]){3, 4};`) or under
+                    # `sizeof` (excluded above); anywhere else, as an
+                    # expression, it is refused (slice.expr), as is a cast
+                    # to an array type.
+                    q, n = j + 1, 0
+                    clit = q < len(toks) and toks[q][2] == "{"
+                    if clit:
+                        while q < len(toks):
+                            n += {"{": 1, "}": -1}.get(toks[q][2], 0)
+                            if n == 0:
+                                break
+                            q += 1
+                    whole = clit and n == 0 and q + 1 < len(toks) and toks[q + 1][2] in (";", ",") \
+                        and i >= 3 and toks[i - 1][2] == "="
+                    if arr:
+                        # An array's initialiser (`] = (int[2]){...}`), not a
+                        # pointer's (`char *p = (char[2]){1, 2};`, where the
+                        # array decays).
+                        if not (whole and toks[i - 2][2] == "]"):
+                            errs.append((ln, "compound literal or cast to an array type"))
+                    elif clit and ints and not (whole and is_name(toks[i - 2]) and toks[i - 3][2] in DECL_KEYWORDS):
+                        # A scalar one outside a first declarator's
+                        # initialiser: `1 + (int){1}`, `x = (int){1};`.
+                        errs.append((ln, "compound literal"))
                     # The one pointer cast in the slice the generator writes:
                     # to `const int *`, a qualification conversion of an
                     # `int *` (C17 6.3.2.3p2).
@@ -585,22 +619,6 @@ def check(text, allow=()):
                     # pointer constant however spelt (`0x0`, `(0)`, `-0`;
                     # C17 6.3.2.3p3); `(const int *)(1)` or `-1` is an
                     # integer-to-pointer conversion.
-                    if arr:
-                        # An array compound literal or a cast to an array
-                        # type: the real intake refuses both as expressions
-                        # (slice.expr). As a whole initialiser (`int a[2] =
-                        # (int[2]){3, 4};`, GNU C), the frontend takes the
-                        # compound literal as the brace list, and lean-cc
-                        # accepts it, as does gcc.
-                        q, n = j + 1, 0
-                        if q < len(toks) and toks[q][2] == "{" and i and toks[i - 1][2] == "=":
-                            while q < len(toks):
-                                n += {"{": 1, "}": -1}.get(toks[q][2], 0)
-                                if n == 0:
-                                    break
-                                q += 1
-                        if not (n == 0 and q + 1 < len(toks) and toks[q][2] == "}" and toks[q + 1][2] in (";", ",")):
-                            errs.append((ln, "compound literal or cast to an array type"))
                     elif quals and stars == 1 and sorted(base) == ["const", "int"] and toks[j - 1][2] == "*" \
                             and cast_operand_ok(toks, j + 1):
                         pass

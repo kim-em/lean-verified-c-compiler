@@ -678,6 +678,19 @@ def run(d):
       and all(bool(check_slice.check(x, a)) for x, a in (
           ("int f(void) { int x = (int[2]){3, 4}[0]; return x; }\n", ()),
           ("char return[] = \"x\";\n", ("strinit",)))))
+    t("lexical slice check: compound literals only as a declarator's whole initialiser or under sizeof (round 17)",
+      all(bool(check_slice.check(x, a)) for x, a in (
+          ("int f(void) { char *p = (char[2]){1, 2}; return p[0]; }\n", ("strinit",)),
+          ("int f(void) { return 1 + (int){1}; }\n", ("ints",)),
+          ("int f(void) { return (int){1}; }\n", ("ints",)),
+          ("int f(void) { int x; x = (int){1}; return x; }\n", ("ints",)),
+          ("int f(void) { char a = 1 + (char){1}, b[] = \"x\"; return a + b[0]; }\n", ("ints", "strinit"))))
+      and not any(check_slice.check(x, a) for x, a in (
+          ("int f(void) { int x = (int){1}; return x; }\n", ("ints",)),
+          ("int x = (int){1};\n", ("ints",)),
+          ("int f(void) { return sizeof (int){1}; }\n", ("ints",)),
+          ("int f(void) { char a = sizeof (char){1}, b[] = \"x\"; return a + b[0]; }\n", ("strinit",)),
+          ("int f(int x) { if (x) { x = 1; } char a[] = \"a\", b[] = \"b\"; return a[0]; }\n", ("strinit",)))))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",
