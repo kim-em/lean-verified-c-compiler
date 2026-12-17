@@ -251,9 +251,11 @@ anyway; section 5.3 and 7.2 give the argument.
    with `_Atomic` members of different sizes, such as `_Atomic unsigned`
    and `_Atomic unsigned long`, changes its active member by a store to
    the other member, which is defined. So for an access through an
-   lvalue of `_Atomic`-qualified type (the label records it, C4a), an
-   overlapping location of another offset or width is another member's
-   object: the access retires the overlapping histories and starts its
+   lvalue of `_Atomic`-qualified type (the label records it, C4a, and so
+   does the operation of a helper call that lowering generated for such
+   an operand, at its recorded site, since the site knows the operand's
+   type), an overlapping location of another offset, width or **member
+   type** is another member's object: the access retires the overlapping histories and starts its
    own location's history, with an initial entry of the current bytes,
    when every access in the retired histories happens before it.
    Otherwise the change is unordered, and the machine gives it a verdict
@@ -264,6 +266,16 @@ anyway; section 5.3 and 7.2 give the argument.
    storage. A test stores to each member in turn with `atomic_store` on
    one thread and expects no `wrong`; another does the two stores on two
    threads with no ordering and expects the overlap verdict, not a race.
+   A mixed variant stores to the small member with a constant order
+   (inline) and then to the large one with a runtime order (the
+   `libatomic` path), on one thread, and expects no `wrong`. **Members of
+   equal width are distinct objects too**: their locations differ in the
+   member type (`Loc.ty`, 3.2), so a release sequence never crosses a
+   change of member (5.1.2.4p10 keeps it on one atomic object). A test
+   has a thread write a payload, release-store an `_Atomic unsigned`
+   member, then relaxed-store the overlapping `_Atomic float` member,
+   and a peer acquire-load the float member and read the payload, and
+   expects the payload read to race.
 7. **A compare-exchange needs a writable object even when it fails
    (restriction).** 7.17.7.4p3 calls compare-exchange an atomic
    read-modify-write operation whatever its outcome, and `lock cmpxchg`
@@ -704,9 +716,13 @@ outside the fragment, not given a different meaning.
     dropped);
   - `__atomic_is_lock_free` and `atomic_is_lock_free` whose pointer
     argument has side effects (#147: a folded query drops them);
-  - a non-constant order argument with side effects where the frontend
-    selects `seq_cst` without evaluating it (#152).
-  Each has a reject test naming the gap.
+  Each has a reject test naming the gap. #152 needs no refusal: the
+  frontend keeps a non-constant order argument that has side effects
+  (`memOrderOf`, and `unseqRMW` before an inline fetch), and drops only
+  a plain read when it selects `seq_cst`, as `docs/C-SEMANTICS.md`
+  records. An acceptance test runs `atomic_thread_fence((++n, o))` and
+  checks that `n` is incremented exactly once and that the fence is
+  `seq_cst`; the existing test of the plain-read case stays.
 - **Inline atomic operations on scalar types the sequential rules do
   not step**: a type `atomicScalarOk` rejects (`VerifiedCCSpec/C/Value.lean`),
   such as `_Atomic(float _Complex)` or an `_Atomic` enumeration, though
@@ -1049,13 +1065,18 @@ abbrev TId := Nat
 happen before. -/
 abbrev Clock := TId → Nat
 
-/-- An atomic location: a block, an offset and a width. The width is
+/-- An atomic location: a block, an offset, a width and, for an access
+through an `_Atomic`-qualified lvalue, its type up to the variants that
+6.5p7 lets alias (a signed and an unsigned integer type of one width
+share it); `none` for the GNU builtins on ordinary storage. The width is
 1, 2, 4 or 8 for the units' atomics, and the object's size for an
-object accessed through `libatomic` (2.6). -/
+object accessed through `libatomic` (2.6). Equal-width union members
+of different types are different locations (1.2.6). -/
 structure Loc where
   b : BlockId
   off : Nat
   size : Nat
+  ty : Option AtomTy
 
 /-- Entries have identities that never change, so that views, snapshots
 and the frontier stay attached to the same store when another is
@@ -2131,7 +2152,7 @@ Steps:
   of `x` followed by its load of `y`, are separate `envStep`s while the
   call is pending (2.2), so a peer can run between them, on both sides
   alike. A foreign component's contract therefore issues each shared
-  access as its own step. C5 proves, for each grouped list of the
+  access as its own step. C5c proves, for each grouped list of the
   `libatomic` and library contracts, that the pinned code's
   instructions linearise to it. A fixed-schedule test has a foreign call
   store `x = 1` and then load `y`, both `seq_cst`, while a peer waits
