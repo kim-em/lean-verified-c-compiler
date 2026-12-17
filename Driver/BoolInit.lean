@@ -38,7 +38,8 @@ allowlists:
   keyword and no `typeof`, `typeof_unqual` or `__typeof__` (no
   conversion to `_Bool` by a cast, written, through a typedef name or
   through `typeof`, as `(typeof(true))p` in C23: issue #62), outside the
-  operand of `sizeof` or `_Alignof`, which is not evaluated.
+  operand of `sizeof` or `_Alignof` (C23 `alignof`, GNU `__alignof__`),
+  which is not evaluated, so C23's `alignof(typeof(true))` passes.
 
 A pointer, and so a conversion of one to `_Bool`, needs an identifier, a
 string, a compound literal (braces), `nullptr` (C23) or a cast; an
