@@ -14,7 +14,7 @@ semantics.
 
 | Work | Edition | Sections used | Purpose |
 |---|---|---|---|
-| The C99 draft with Technical Corrigenda 1 to 3 (not ISO/IEC 9899:1999 itself) | WG14 N1256 (committee draft, September 2007) | 5.1.2.3, 6.5, 6.5.5, 6.7.8, and the clauses the C99 citation table maps | the per-unit C99 edition (decision 70(b)): `docs/design/CHOICE-ORACLE.md` and the C99 citation table |
+| The C99 draft with Technical Corrigenda 1 to 3 (not ISO/IEC 9899:1999 itself) | WG14 N1256 (committee draft, September 2007) | 5.1.2.3, 6.2.5, 6.3.2.3, 6.5, 6.5.5, 6.7.8, and the clauses the C99 citation table maps | the per-unit C99 edition (decision 70(b)): `docs/design/CHOICE-ORACLE.md` and the C99 citation table |
 | ISO/IEC 9899:2011 (C11) | WG14 N1570 (committee draft, April 2011) | all, as needed | the C semantics; cited clause by clause in `docs/C-SEMANTICS.md` |
 | ISO/IEC 9899:2018 (C17) | final draft (WG14 N2176) | all, as needed | C17 differences from C11 |
 | ISO/IEC 9899:2024 (C23) | final draft; WG14 document number recorded when first used | the frontend's C23 subset | C23 features accepted by the frontend |
