@@ -811,19 +811,22 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   # repetition and would take 10 s on its second, which times out: its
   # row fails with no measurements, and the run goes on to the generated
   # programs, which are ok. The stub logs each compilation's start and
-  # end, so the order is checked too. This checks that the deadline
+  # end, so the order is checked too. Each source's two readings are 5
+  # and 7 ns (median 6), and b.c's completed one is 1000 ns, so that a
+  # reading carried over to the next file would move its median. This checks that the deadline
   # fires, not its precision: the margins are wide, for a loaded host.
   stub hang "echo \"start \${src##*/}\" >> '$cb/hang.log'
 case \$PWD in */tests) sleep 0.5 ;; */sub) [ -e '$cb/hang.once' ] && sleep 10; touch '$cb/hang.once' ;; esac
-cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\"; echo \"end \${src##*/}\" >> '$cb/hang.log'"
-  rm -f "$cb/hang.log" "$cb/hang.once"
+k='$cb/hang.n-'\${src##*/}; if [ -e \"\$k\" ]; then v=7; else v=5; touch \"\$k\"; fi; case \$src in */sub/b.c) v=1000 ;; esac
+cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": '\$v'}]}' > \"\$r\"; echo \"end \${src##*/}\" >> '$cb/hang.log'"
+  rm -f "$cb/hang.log" "$cb/hang.once" "$cb"/hang.n-*
   rc=0; cbrun hang --seeds 1 --reps 2 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
   [ $rc -eq 1 ] \
     && [ "$(tr '\n' ' ' < "$cb/hang.log")" = "start a.c end a.c start a.c end a.c start b.c end b.c start b.c start slice-1.c end slice-1.c start slice-1.c end slice-1.c start ctl-1.c end ctl-1.c start ctl-1.c end ctl-1.c " ] \
-    && [ "$(sed 1d "$cb/hang.tsv" | cut -f1-4 | tr '\t\n' ': ')" = "gen/ctl-1.c:ok:1:5 gen/slice-1.c:ok:1:5 tests/a.c:ok:1:5 tests/sub/b.c:failed:-:- TOTAL(3 ok):-:3:15 " ] \
+    && [ "$(sed 1d "$cb/hang.tsv" | cut -f1-4 | tr '\t\n' ': ')" = "gen/ctl-1.c:ok:1:6 gen/slice-1.c:ok:1:6 tests/a.c:ok:1:6 tests/sub/b.c:failed:-:- TOTAL(3 ok):-:3:18 " ] \
     && [ "$(grep $'^tests/sub/b.c\t' "$cb/hang.tsv")" = "$(printf 'tests/sub/b.c\tfailed\t-\t-\t-')" ] \
     && awk -F'\t' 'NR == 1 { if ($0 != "file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns") bad = 1; next }
-         NF != 5 { bad = 1 } $2 == "ok" { if ($5 !~ /^[1-9][0-9]*$/) bad = 1; w += $5 } /^TOTAL/ { t = $5 }
+         NF != 5 { bad = 1 } $2 == "ok" { if ($5 !~ /^[1-9][0-9]*$/) bad = 1; w += $5 } /^TOTAL/ { if ($5 !~ /^[1-9][0-9]*$/) bad = 1; t = $5 }
          END { exit !(!bad && w > 0 && t == w) }' "$cb/hang.tsv" \
     && [ "$(grep '^== ' "$cb/hang.err")" = "== tests/sub/b.c: lean-cc timed out (--timeout 2)" ] \
     && pass "codegen-baseline: a compilation past --timeout (a second repetition, after completed ones) times out, fails its row, and the run goes on" \
@@ -833,7 +836,7 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   for x in 124 137; do
     stub "exit$x" "exit $x"
     rc=0; cbrun "exit$x" --seeds 0 --reps 1 --out "$cb/exit$x.tsv" 2> "$cb/exit$x.err" || rc=$?
-    [ $rc -eq 1 ] && [ "$(cat "$cb/exit$x.tsv")" = "$(printf 'file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns\ntests/a.c\tfailed\t-\t-\t-\ntests/sub/b.c\tfailed\t-\t-\t-\nTOTAL(0 ok)\t-\t0\t0\t0')" ] \
+    [ $rc -eq 1 ] && printf 'file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns\ntests/a.c\tfailed\t-\t-\t-\ntests/sub/b.c\tfailed\t-\t-\t-\nTOTAL(0 ok)\t-\t0\t0\t0\n' | cmp -s - "$cb/exit$x.tsv" \
       && [ "$(grep '^== ' "$cb/exit$x.err")" = "$(printf '== tests/a.c: lean-cc exited %s\n== tests/sub/b.c: lean-cc exited %s' $x $x)" ] \
       && ! has 'timed out' < "$cb/exit$x.err" \
       && pass "codegen-baseline: a compiler exiting $x is a failure, not a timeout" \
