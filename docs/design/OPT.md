@@ -857,6 +857,8 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 * **PR 1, its framework code**: contract details only an implementation
   settles (report-record uniqueness, the reachability of certificate
   results).
+* **PR 1, `Opt.Refines`**: the exact definition of `Opt.GenuineBad`; the
+  proofs that `Opt.Refines` implies `Sem.Refines` and is transitive.
 * **PR 1, the framework**, its tests:
   * the driver test observes in the emitted code a `Rules.opt` tile
     absent at `-O0` (in 1a if PR 1 splits) and an M1 fold, and checks two
