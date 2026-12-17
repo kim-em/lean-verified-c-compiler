@@ -903,6 +903,16 @@ def run(d):
           ("int a = 0, b = (int){1};\n", ("ints",)),
           ("char c, a[2] = (char[2]){1, 2};\n", ("strinit",)),
           ("int a[2 == 2];\n", ()))))
+    t("lexical slice check: unevaluated comma operators in bounds, conditional commas in compound literal lists (round 24)",
+      not any(check_slice.check(x, a) for x, a in (
+          ("int a[1 ? 2 : (1, 1)] = {1, 2};\n", ()),
+          ("int a[0 ? (1, 1) : 2];\n", ()),
+          ("int a[1 || (1, 1)];\n", ()),
+          ("int a[1] = (int[]){0 ? 3, 4 : 5};\n", ())))
+      and all(bool(check_slice.check(x, a)) for x, a in (
+          ("int a[1 ? (1, 1) : 2];\n", ()),
+          ("int a[1 && (1, 1)];\n", ()),
+          ("int a[2] = (int[]){0 ? 3, 4 : 5};\n", ()))))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",

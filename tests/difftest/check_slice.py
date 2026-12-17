@@ -485,9 +485,15 @@ def same_bound(toks, lb, rb, suffix, brace):
     if lit is not None:
         return lit == dec
     # Count the list's elements at its top level.
-    k, depth, count, last = brace, 0, 0, None
+    # A comma in a conditional's middle operand (`{0 ? 3, 4 : 5}`)
+    # separates no elements: `pend` counts the `?`s awaiting their `:`.
+    k, depth, count, last, pend = brace, 0, 0, None, 0
     while k < len(toks):
         v = toks[k][2]
+        if depth == 1 and v == "?":
+            pend += 1
+        elif depth == 1 and v == ":" and pend:
+            pend -= 1
         if v in ("{", "(", "["):
             if v == "[" and depth == 1 and last in ("{", ","):
                 return False
@@ -496,7 +502,7 @@ def same_bound(toks, lb, rb, suffix, brace):
             depth -= 1
             if depth == 0:
                 break
-        elif depth == 1 and v == ",":
+        elif depth == 1 and v == "," and not pend:
             count += 1
         elif depth == 1 and v == "." and last in ("{", ","):
             return False
@@ -562,10 +568,11 @@ def skip_unary(toks, k):
 
 
 def vla_bound(toks, i):
-    """Whether the bound of the `[` at `i` names a variable, making a
-    variable-length array (profile.vla): `char a[n]`, `int f(int n, int
-    a[n])`. A name under `sizeof` (`char a[sizeof b]`, `int a[sizeof(x)]`)
-    is allowed; any other name is taken as a variable, conservatively."""
+    """Whether the bound of the `[` at `i` makes a variable-length array
+    (profile.vla): it names a variable (`char a[n]`, `int f(int n, int
+    a[n])`; a name under `sizeof`, `char a[sizeof b]`, is allowed, any
+    other is taken as a variable, conservatively), or evaluates an
+    operator no integer constant expression has (`a[(1, 2)]`)."""
     if i + 2 < len(toks) and toks[i + 1][2] == "*" and toks[i + 2][2] == "]":
         # `[*]`: a variable-length array of unspecified size (6.7.6.2p4).
         return True
@@ -579,14 +586,153 @@ def vla_bound(toks, i):
             continue
         n += {"[": 1, "]": -1}.get(v, 0)
         if n == 0:
-            return False
-        # A name, or an operator no integer constant expression has
-        # (6.6p3: comma, assignment, increment, decrement), outside sizeof.
-        if is_name(toks[k]) or v in (",", "++", "--") \
-                or v.endswith("=") and v not in ("==", "!=", "<=", ">="):
+            break
+        # A name outside sizeof is taken as a variable.
+        if is_name(toks[k]):
             return True
         k += 1
+    bound = toks[i + 1:k]
+    if not any(t[2] in NON_ICE_OPS or is_assign_op(t[2]) for t in bound):
+        return False
+    # An operator no integer constant expression has (6.6p3: comma,
+    # assignment, increment, decrement) is allowed only where it is not
+    # evaluated (`[1 ? 2 : (1, 1)]`): evaluate the bound to find out.
+    try:
+        ConstExpr(bound).parse()
+    except NotConstant:
+        return True
     return False
+
+
+NON_ICE_OPS = (",", "++", "--")
+
+
+def is_assign_op(v):
+    return v.endswith("=") and v not in ("==", "!=", "<=", ">=")
+
+
+class NotConstant(Exception):
+    """The tokens are no integer constant expression (C17 6.6p3, p6)."""
+
+
+class ConstExpr:
+    """A parser and evaluator of an integer constant expression of
+    constants, operators, parentheses and `sizeof` operands (an unknown
+    positive value, None), tracking which subexpressions are evaluated
+    (the arms of `?:`, the right of `&&` and `||`). An evaluated comma,
+    assignment, increment or decrement, a malformed expression or a
+    division by zero raises NotConstant."""
+
+    BINARY = [("||",), ("&&",), ("|",), ("^",), ("&",), ("==", "!="), ("<", ">", "<=", ">="),
+              ("<<", ">>"), ("+", "-"), ("*", "/", "%")]
+
+    def __init__(self, toks):
+        self.t = [x[2] for x in toks]
+        self.kinds = [x[1] for x in toks]
+        self.k = 0
+
+    def peek(self):
+        return self.t[self.k] if self.k < len(self.t) else None
+
+    def take(self, v=None):
+        if self.k >= len(self.t) or v is not None and self.t[self.k] != v:
+            raise NotConstant()
+        self.k += 1
+        return self.t[self.k - 1]
+
+    def parse(self):
+        v = self.expr(True)
+        if self.k != len(self.t):
+            raise NotConstant()
+        return v
+
+    def expr(self, ev):
+        v = self.assign(ev)
+        while self.peek() == ",":
+            if ev:
+                raise NotConstant()
+            self.take()
+            v = self.assign(ev)
+        return v
+
+    def assign(self, ev):
+        v = self.cond(ev)
+        if self.peek() is not None and is_assign_op(self.peek()):
+            if ev:
+                raise NotConstant()
+            self.take()
+            v = self.assign(ev)
+        return v
+
+    def cond(self, ev):
+        c = self.binary(0, ev)
+        if self.peek() != "?":
+            return c
+        self.take()
+        a = self.expr(ev and c != 0)
+        self.take(":")
+        b = self.cond(ev and (c is None or c == 0))
+        return None if c is None else a if c else b
+
+    def binary(self, level, ev):
+        if level == len(self.BINARY):
+            return self.unary(ev)
+        v = self.binary(level + 1, ev)
+        while self.peek() in self.BINARY[level]:
+            op = self.take()
+            rev = ev and not (op == "&&" and v == 0 or op == "||" and v not in (0, None))
+            w = self.binary(level + 1, rev)
+            v = self.apply(op, v, w, rev)
+        return v
+
+    @staticmethod
+    def apply(op, v, w, ev):
+        if v is None or w is None or not ev:
+            return None if ev else 0
+        if op in ("/", "%") and w == 0:
+            raise NotConstant()
+        return {"||": lambda: int(bool(v or w)), "&&": lambda: int(bool(v and w)), "|": lambda: v | w,
+                "^": lambda: v ^ w, "&": lambda: v & w, "==": lambda: int(v == w), "!=": lambda: int(v != w),
+                "<": lambda: int(v < w), ">": lambda: int(v > w), "<=": lambda: int(v <= w),
+                ">=": lambda: int(v >= w), "<<": lambda: v << min(w, 64) if w >= 0 else 0,
+                ">>": lambda: v >> min(w, 64) if w >= 0 else 0, "+": lambda: v + w, "-": lambda: v - w,
+                "*": lambda: v * w, "/": lambda: int(v / w), "%": lambda: v - w * int(v / w)}[op]()
+
+    def unary(self, ev):
+        v = self.peek()
+        if v in ("++", "--"):
+            if ev:
+                raise NotConstant()
+            self.take()
+            return self.unary(ev)
+        if v in ("+", "-", "!", "~"):
+            self.take()
+            x = self.unary(ev)
+            if x is None:
+                return None
+            return {"+": x, "-": -x, "!": int(not x), "~": ~x}[v]
+        if v == "sizeof":
+            self.k = skip_unary([(0, kd, t) for kd, t in zip(self.kinds, self.t)], self.k + 1)
+            return None
+        if v == "(":
+            self.take()
+            x = self.expr(ev)
+            self.take(")")
+            return self.postfix(x, ev)
+        if self.k < len(self.t) and self.kinds[self.k] == "num":
+            self.take()
+            x = int_value(v)
+            if x is None:
+                raise NotConstant()
+            return self.postfix(x, ev)
+        raise NotConstant()
+
+    def postfix(self, x, ev):
+        if self.peek() in ("++", "--"):
+            if ev:
+                raise NotConstant()
+            self.take()
+        return x
 
 
 def is_name(tok):

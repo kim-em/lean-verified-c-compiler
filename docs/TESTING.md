@@ -254,7 +254,9 @@ milestone 4): `char s[] = "..."` (the size from the literal, its null
 included), `char s[N]` with `N` the literal's length (the null dropped,
 C17 6.7.9p14) or larger (zero fill, 6.7.9p21), the literals made of
 letters, digits, spaces, three-digit octal escapes and two-digit hex
-escapes (each ended by an empty literal, `"\x41" ""`). The arrays are only
+escapes (each followed by `""`, which ends the token, so the text after
+it starts the next adjacent literal: `"\x41""z"`, or `"\x41"""` at the
+end). The arrays are only
 read, through `dt_idx`, so every read is in bounds; each local array's
 elements (all of them up to 16, else the first and last eight) are
 passed to `dt_out` right after its declaration, and each global one's at

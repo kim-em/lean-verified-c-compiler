@@ -2097,6 +2097,18 @@ if "$cc" -c "$root/tests/intake/accept/const.c" -o "$out/const.o" 2>"$out/s1.err
     pass "intake: const globals from C source are placed in .rodata, an address-initialised one in .data"
   else fail "intake: const placement: k $(place k), tentative $(place tentative), pc $(place pc), counter $(place counter)"; fi
 else fail "intake: const placement: $(head -3 "$out/s1.err")"; fi
+# The placement of string-initialised arrays (docs/design/SLICES.md,
+# *Arrays initialised from string literals*): the const `gc` and the
+# static const `gcw` in .rodata, the writable `g` and `gs` in .data.
+if "$cc" -c "$root/tests/intake/accept/string-init.c" -o "$out/strinit.o" 2>"$out/s1.err" \
+   && LC_ALL=C objdump -t "$out/strinit.o" > "$out/strinit.syms"; then
+  # A static's symbol is qualified by its unit (`UNIT.gcw`).
+  splace() { awk -v s="$1" '$NF == s || substr($NF, length($NF) - length(s)) == "." s { print $(NF-2) }' "$out/strinit.syms"; }
+  if [ "$(splace gc)" == .rodata ] && [ "$(splace gcw)" == .rodata ] && [ "$(splace g)" == .data ] \
+     && [ "$(splace gs)" == .data ]; then
+    pass "intake: const string-initialised arrays are placed in .rodata, writable ones in .data"
+  else fail "intake: string array placement: gc $(splace gc), gcw $(splace gcw), g $(splace g), gs $(splace gs)"; fi
+else fail "intake: string array placement: $(head -3 "$out/s1.err")"; fi
 # glibc's <string.h>, <stdio.h> and <stdlib.h> declarations with const and
 # restrict parameters are in the slice when called (the qualifiers slice,
 # docs/design/SLICES.md, *Qualifiers*); hosted, so this one is checked,
