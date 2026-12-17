@@ -78,9 +78,10 @@ PR named in section 10.
   full interference graph of its reachable part is chordal (section
   5.4). The graph the allocator actually colours omits copy pairs and
   need not be chordal (5.3), so on it dominance-order colouring stays a
-  heuristic. Two things break this
-  today, and section 5.4 removes both: tile scratch registers reused
-  across tiles, and the entry block's zeroing of every temporary.
+  heuristic. Two things broke this, and section 5.4 removes both: the
+  entry block's zeroing of every temporary (removed by PR 6b, which
+  zeroes only the temporaries live at the entry), and tile scratch
+  registers reused across tiles (still the case until PR 7).
 * **S4. Destruction comes after allocation, on `Mx`.** The copies an
   edge needs depend on the colours: a parameter coloured like its
   argument needs no copy. So the parallel copies are sequentialised after
@@ -939,7 +940,7 @@ Selection keeps the `Cfg` program's SSA form only if two things change.
   from zero (`Select.tmpReg k`, reused by every tile), which is correct
   but not SSA. Section 6 makes them fresh per function; that lands in
   PR 7 (section 10), as its prerequisite, not in PR 6b.
-* **Entry zeroing.** The entry block writes every temporary
+* **Entry zeroing.** Before PR 6b, the entry block wrote every temporary
   (`Select.zeroTemps`) to give the flat semantics' zero to a temporary
   read before any definition. A temporary with a later definition is
   then defined twice, so the output is not SSA, whether or not the

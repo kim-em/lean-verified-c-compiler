@@ -44,7 +44,11 @@ function.
   it never defines, zeroes exactly that one; `edgeF`, whose successor
   block reads an undefined temporary and its own parameter (passed by
   the edge), zeroes only the undefined one (liveness through the edge,
-  the parameter killed). And `undef_select_runs`: `undefF`'s selection,
+  the parameter killed); `loopF`, a loop that never touches `t0` with
+  an exit that defines it before returning it, zeroes only the loop's
+  condition (a post-fixpoint larger than the least could carry `t0`
+  around the back edge to the entry, and define it twice). And
+  `undef_select_runs`: `undefF`'s selection,
   run in `Mx.lts` from a register holding 7, returns 0, the flat
   semantics' value (selection without the entry zeroing returns 7).
 -/
@@ -169,6 +173,16 @@ def edgeF : Cfg.Func :=
             term := .ret (some ⟨.cint, .bin .add (.temp (ti 0)) (.temp (ti 1))⟩) })] }
 
 #guard zeroTemps edgeF = [.mov .b32 (tempReg (ti 0)) (.imm 0)]
+
+/-- `b0: jump b1`, `b1: if t2 then b1 else b2`, `b2: t0 := 1; return t0`:
+only the condition `t2` is read before a definition. -/
+def loopF : Cfg.Func :=
+  { name := { name := "l" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := [(0, { params := [], body := [], term := .jump ⟨1, []⟩ }),
+      (1, { params := [], body := [], term := .branch (.temp (ti 2)) ⟨1, []⟩ ⟨2, []⟩ }),
+      (2, { params := [], body := [.op (.set (ti 0) (.const 1))], term := .ret (some ⟨.cint, .temp (ti 0)⟩) })] }
+
+#guard zeroTemps loopF = [.mov .b32 (tempReg (ti 2)) (.imm 0)]
 
 def undefU : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [undefMx] }
 

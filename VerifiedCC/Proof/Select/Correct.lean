@@ -8,7 +8,10 @@ import VerifiedCC.Proof.Select.Terms
 # `Select.correct`
 
 The backward simulation `Select.bsim` of `Cfg.flatLTS gs FL` by
-`Mx.lts (gs.map (selectWith opt)) FL`, with relation `Select.R`, and the theorem
+`Mx.lts (gs.map (selectWith opt)) FL`, with relation `Select.RS` (`Select.R`
+to a flat state that agrees with the flat semantics' own state on every
+activation's live temporaries, `SEq`, so registers of dead temporaries
+need not be zeroed at the entry), and the theorem
 
 `Select.correct : Refines (Mx.lts (gs.map (selectWith opt)) FL) (Mx.init FL f₀)
   (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`
