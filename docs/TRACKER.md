@@ -250,42 +250,36 @@ on demand (`workflow_dispatch`, on `main`). The daily run is there because
 CI on `main` is often cancelled by the next merge before it finishes, so
 a successful CI run, and with it the `workflow_run` trigger, can be days
 apart. It has no pull-request or other push trigger. A run for a failed
-or cancelled CI run builds nothing. Otherwise a first job checks that the
-run's revision is newer than the published one, which is read from
-GitHub's own records rather than from the page (the Pages CDN may serve a
-stale `results.json` whatever the query string): the newest `github-pages`
-deployment, over the whole history, whose latest status is a success and
-whose job's `deploy-pages` step (named `Deploy to GitHub Pages`) ran and
-succeeded, whatever the deployment's status says (a deploy job that
-skipped the step, not being newer, still records a successful deployment,
-which published nothing, and GitHub may then mark the real one before it
-inactive); the workflow run that
-made it (from the status's log URL), and that run's title, which names the
-revision it collected (`run-name: Software tracker <sha>`; a run titled
-otherwise, from before `run-name`, counts as the deployment's own
-commit). That revision must be the run's revision or an ancestor of it
-(GitHub's compare API: `identical` or `ahead`), or nothing is published
-yet (no deployment that ran `deploy-pages`). An older or diverged
-revision, a failed comparison, or a published revision that cannot be
-read (any API error, a successful deployment that names no run or job)
-builds and publishes nothing: freshness unknown fails closed, and
-the next run tries again. A revision that `main` has since passed still publishes if
-nothing newer has, so a busy `main`, whose newest commits may not have
-results yet, never starves the page. Builds are grouped by revision: a
-newer run of the same revision cancels an older one, and no run cancels
-another revision's build. The same check (one script, the same in all
-three jobs, which `tests/tracker_test.py` runs with a stand-in for `gh`) runs again after generating, before the upload, and in the
-deploy job just before `deploy-pages`, so a revision overtaken meanwhile
-by a newer published one publishes nothing. Deploy jobs run one at a
-time, never cancelled, in a first-in-first-out queue (`queue: max`: by
-default a group holds one pending job and a later one replaces it, so a
-stale job, such as a re-run of an old deploy, could evict the current
-one). The check runs inside the slot and `deploy-pages` waits for its
-deployment to finish, so each job compares against the page its
-predecessors published, and an older revision queued behind a newer one
-skips. actionlint (1.7.12, the latest) does not know the `queue` key yet:
-`.github/actionlint.yaml` ignores exactly that message, in this workflow
-only.
+or cancelled CI run builds nothing. Otherwise a run publishes only its
+own revision, and only while that revision is `main`'s current head: the
+`newer` check reads the head through the API
+(`repos/{owner}/{repo}/git/ref/heads/main`, which needs only `contents:
+read`) and publishes only if it equals the collected revision. It runs
+three times, the same script in each job (`tests/tracker_test.py` runs it
+with a stand-in for `gh`): in a first job, so that a run `main` has
+already passed builds nothing; after generating, before the upload; and
+last inside the deploy job, immediately before `deploy-pages`. A revision
+`main` has moved past, or an API error, publishes nothing; a run for the
+newer head (its CI run, or the daily run) publishes that. Builds are
+grouped by revision: a newer run of the same revision cancels an older
+one, and no run cancels another revision's build.
+
+Why the page can only move forward. Deploy jobs are serialised: all of
+them are in one concurrency group (`pages`, `cancel-in-progress: false`),
+so at most one runs at a time, and none is cancelled midway. The last
+check runs inside the deploy job, and `deploy-pages` waits for its
+deployment to finish. So a job that passes the check, finding its
+revision R to be `main`'s head, has deployed R before any later deploy
+job starts and makes its own check. That later job deploys only if its
+own revision is `main`'s head at that later time, which is R or a
+descendant of R, because `main` only moves forward (it is never
+force-pushed). Each deployment is therefore `main`'s head at the time of
+its check, and later deployments are of later heads: the page never goes
+back. It may lag: if `main` moves on before a run's deploy job, that run
+publishes nothing, and the page waits for a run of the newer head. A
+pending deploy job may be replaced by a later one (GitHub's default for a
+concurrency group); the later one makes its own check, so this too can
+only delay the page, never move it back.
 
 It restores CI's Lake cache, under CI's key. When CI has saved the cache
 for that commit (after a successful CI run), `lake build lean-cc`
@@ -310,10 +304,8 @@ generates, and deploys with `actions/upload-pages-artifact` and
 is published with the page (`results.json`) and is never committed to
 `main`.
 
-- The workflow's default permissions are `contents: read`. The three jobs
-  that run the freshness check also have `deployments: read` and
-  `actions: read` (which deployment is live, and which run made it). Only
-  the deploy job
+- The workflow's permissions are `contents: read`, which is all the
+  `newer` check needs. Only the deploy job
   has `pages: write` and `id-token: write`, which `deploy-pages` needs.
   Checkout keeps no credentials, no secret is used, and every action is
   pinned by its full commit SHA.

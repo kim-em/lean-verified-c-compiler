@@ -13,10 +13,6 @@ name: Software tracker
 # the next tracker run on that commit restores it; CI never does, and its
 # own key stays free for its full build. Hosted CI is main-only (ci.yml); this workflow adds no
 # pull-request or other push trigger.
-# The title names the revision the run collects, which the `newer`
-# checks read back from the run that made the live deployment.
-run-name: Software tracker ${{ github.event.workflow_run.head_sha || github.sha }}
-
 on:
   workflow_run:
     workflows: [CI]
@@ -31,31 +27,20 @@ permissions:
 
 jobs:
   # An eligible run (a successful CI run on main, the daily run, or a
-  # manual run on main) builds only if its revision is newer than the
-  # published one, or nothing is published yet (no successful github-pages
-  # deployment): it must descend from it (GitHub's compare: `ahead`) or be
-  # it (`identical`). The published revision is read from GitHub's
-  # deployment records, not from the page, which the Pages CDN may serve
-  # stale. If it cannot be read (an API error), it fails closed and
-  # publishes nothing; the next run tries again. So a delayed CI completion for a revision older than
-  # the page does nothing, while a revision that main has since passed
-  # still publishes if nothing newer has: a busy main never starves the
-  # page. The same check (step `newer`, the same script in each job,
-  # tests/tracker_test.py) runs again before the upload and inside the
-  # deploy job, just before deploy-pages, so a revision overtaken by a
-  # newer published one meanwhile publishes nothing.
+  # manual run on main) builds and publishes only if its revision is
+  # main's current head, read through the API (step `newer`, the same
+  # script in each job, tests/tracker_test.py): first here, so a run that
+  # main has already passed does no work, then before the upload, and last
+  # inside the deploy job, just before deploy-pages. A revision main has
+  # moved past, or an API error, publishes nothing; a run for the newer
+  # head (its CI run, or the daily run) publishes that. The page may lag
+  # behind a busy main, but never goes back.
   current:
     if: >-
       github.repository == 'kim-em/lean-verified-c-compiler' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
        github.event_name == 'schedule' ||
        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))
-    # deployments and actions (read), for the `newer` check: which run
-    # made the live github-pages deployment, and that run's title.
-    permissions:
-      contents: read
-      deployments: read
-      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -67,43 +52,17 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          # The published revision, from GitHub's own records (not the page,
-          # which the Pages CDN may serve stale): the newest github-pages
-          # deployment, over the whole history, whose job's deploy-pages
-          # step ran and succeeded, whatever the deployment's status says (a
-          # deploy job that skipped the step, not being newer, still records
-          # a successful deployment, which published nothing, and may mark
-          # the real one before it inactive); then the run
-          # that made it (its log URL), and that run's title, which names
-          # the revision it collected (run-name). A run titled otherwise
-          # (one from before run-name) counts as the deployment's own commit.
-          live=""; status=""; err=""
-          deps=$(gh api --paginate "repos/$REPO/deployments?environment=github-pages&per_page=100" --jq '.[] | "\(.id) \(.sha)"') || err="the deployments could not be listed"
-          if [ -z "$err" ]; then
-            while read -r id dsha; do
-              [ -n "$id" ] || continue
-              url=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0].log_url // ""') || { err="deployment $id's status could not be read"; break; }
-              [ -n "$url" ] || continue  # no status yet: no job has run for it
-              # (dsha first: each [[ =~ ]] resets BASH_REMATCH.)
-              if ! [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$url" =~ /actions/runs/([0-9]+)/job/([0-9]+)(/|$) ]]; then
-                err="deployment $id names no run, job or commit"; break
-              fi
-              run=${BASH_REMATCH[1]}; job=${BASH_REMATCH[2]}
-              ran=$(gh api "repos/$REPO/actions/jobs/$job" --jq '[.steps[] | select(.name == "Deploy to GitHub Pages" or (.name | startswith("Run actions/deploy-pages@"))) | .conclusion] | join(" ")') || { err="deployment $id's job could not be read"; break; }
-              [ "$ran" = success ] || continue
-              title=$(gh api "repos/$REPO/actions/runs/$run" --jq .display_title) || { err="deployment $id's run could not be read"; break; }
-              if [[ "$title" =~ ^Software\ tracker\ ([0-9a-f]{40})$ ]]; then live=${BASH_REMATCH[1]}; else live=$dsha; fi
-              break
-            done <<< "$deps"
-          fi
-          if [ -n "$err" ]; then
-            publish=false; why="$err: nothing to publish"
-          elif [ -z "$live" ]; then
-            publish=true; why="nothing is published yet (no deployment that ran deploy-pages)"
-          elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
+          # Publish only main's current head: read it through the API
+          # (contents: read) and compare it with the revision this run
+          # collected. Anything else, or an API error, publishes nothing: a
+          # run for the newer head will publish it.
+          head=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha) || head=""
+          if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
+            publish=false; why="main's head could not be read: nothing to publish"
+          elif [ "$head" = "$SHA" ]; then
             publish=true; why=""
           else
-            publish=false; why="not newer than the published $live (${status:-the comparison failed}): nothing to publish"
+            publish=false; why="main has moved on to $head: nothing to publish (a run for it will)"
           fi
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
@@ -118,12 +77,6 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-build-${{ github.event.workflow_run.head_sha || github.sha }}
       cancel-in-progress: true
-    # deployments and actions (read), for the `newer` check: which run
-    # made the live github-pages deployment, and that run's title.
-    permissions:
-      contents: read
-      deployments: read
-      actions: read
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.newer.outputs.publish }}
@@ -201,50 +154,24 @@ jobs:
           python3 -I scripts/tracker/generate.py --results "$RUNNER_TEMP/tracker/results.json" --bench bench/results/*.json --out "$RUNNER_TEMP/site"
           cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"
 
-      # A newer revision may have published while this built.
+      # Main may have moved on while this built.
       - id: newer
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          # The published revision, from GitHub's own records (not the page,
-          # which the Pages CDN may serve stale): the newest github-pages
-          # deployment, over the whole history, whose job's deploy-pages
-          # step ran and succeeded, whatever the deployment's status says (a
-          # deploy job that skipped the step, not being newer, still records
-          # a successful deployment, which published nothing, and may mark
-          # the real one before it inactive); then the run
-          # that made it (its log URL), and that run's title, which names
-          # the revision it collected (run-name). A run titled otherwise
-          # (one from before run-name) counts as the deployment's own commit.
-          live=""; status=""; err=""
-          deps=$(gh api --paginate "repos/$REPO/deployments?environment=github-pages&per_page=100" --jq '.[] | "\(.id) \(.sha)"') || err="the deployments could not be listed"
-          if [ -z "$err" ]; then
-            while read -r id dsha; do
-              [ -n "$id" ] || continue
-              url=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0].log_url // ""') || { err="deployment $id's status could not be read"; break; }
-              [ -n "$url" ] || continue  # no status yet: no job has run for it
-              # (dsha first: each [[ =~ ]] resets BASH_REMATCH.)
-              if ! [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$url" =~ /actions/runs/([0-9]+)/job/([0-9]+)(/|$) ]]; then
-                err="deployment $id names no run, job or commit"; break
-              fi
-              run=${BASH_REMATCH[1]}; job=${BASH_REMATCH[2]}
-              ran=$(gh api "repos/$REPO/actions/jobs/$job" --jq '[.steps[] | select(.name == "Deploy to GitHub Pages" or (.name | startswith("Run actions/deploy-pages@"))) | .conclusion] | join(" ")') || { err="deployment $id's job could not be read"; break; }
-              [ "$ran" = success ] || continue
-              title=$(gh api "repos/$REPO/actions/runs/$run" --jq .display_title) || { err="deployment $id's run could not be read"; break; }
-              if [[ "$title" =~ ^Software\ tracker\ ([0-9a-f]{40})$ ]]; then live=${BASH_REMATCH[1]}; else live=$dsha; fi
-              break
-            done <<< "$deps"
-          fi
-          if [ -n "$err" ]; then
-            publish=false; why="$err: nothing to publish"
-          elif [ -z "$live" ]; then
-            publish=true; why="nothing is published yet (no deployment that ran deploy-pages)"
-          elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
+          # Publish only main's current head: read it through the API
+          # (contents: read) and compare it with the revision this run
+          # collected. Anything else, or an API error, publishes nothing: a
+          # run for the newer head will publish it.
+          head=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha) || head=""
+          if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
+            publish=false; why="main's head could not be read: nothing to publish"
+          elif [ "$head" = "$SHA" ]; then
             publish=true; why=""
           else
-            publish=false; why="not newer than the published $live (${status:-the comparison failed}): nothing to publish"
+            publish=false; why="main has moved on to $head: nothing to publish (a run for it will)"
           fi
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
@@ -254,87 +181,55 @@ jobs:
         with:
           path: ${{ runner.temp }}/site
 
-  # One deploy job at a time, in a FIFO queue (`queue: max`: up to 100
-  # pending jobs, none replacing another, where the default would cancel
-  # a pending job when the next arrives), never cancelled midway. The
-  # `newer` check runs inside the slot and deploy-pages waits for its
-  # deployment to finish, so each job checks against the page the jobs
-  # before it published: an older revision behind a newer one skips.
+  # One deploy job at a time (group `pages`), never cancelled midway.
+  # Inside the job, just before deploy-pages, the `newer` check requires
+  # the collected revision to be main's current head. Since deploy jobs
+  # are serialised and the check runs inside the job, a job that passes
+  # deploys before any later job starts its own check, and the page only
+  # ever moves forward to main's head (docs/TRACKER.md). A pending job may
+  # be replaced by a later one (GitHub's default for a group); the later
+  # one checks for itself.
   deploy:
     needs: build
     if: needs.build.outputs.publish == 'true'
     concurrency:
-      group: ${{ github.workflow }}-deploy
+      group: pages
       cancel-in-progress: false
-      queue: max
     runs-on: ubuntu-latest
-    # deployments and actions (read) for the `newer` check; pages and
-    # id-token (write) for deploy-pages.
+    # pages and id-token (write) for deploy-pages.
     permissions:
       contents: read
-      deployments: read
-      actions: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      # The last check, just before deploying: a newer revision may have
-      # published while this waited.
+      # The last check, inside the deploy slot, just before deploying:
+      # main may have moved on while this waited.
       - id: newer
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          # The published revision, from GitHub's own records (not the page,
-          # which the Pages CDN may serve stale): the newest github-pages
-          # deployment, over the whole history, whose job's deploy-pages
-          # step ran and succeeded, whatever the deployment's status says (a
-          # deploy job that skipped the step, not being newer, still records
-          # a successful deployment, which published nothing, and may mark
-          # the real one before it inactive); then the run
-          # that made it (its log URL), and that run's title, which names
-          # the revision it collected (run-name). A run titled otherwise
-          # (one from before run-name) counts as the deployment's own commit.
-          live=""; status=""; err=""
-          deps=$(gh api --paginate "repos/$REPO/deployments?environment=github-pages&per_page=100" --jq '.[] | "\(.id) \(.sha)"') || err="the deployments could not be listed"
-          if [ -z "$err" ]; then
-            while read -r id dsha; do
-              [ -n "$id" ] || continue
-              url=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0].log_url // ""') || { err="deployment $id's status could not be read"; break; }
-              [ -n "$url" ] || continue  # no status yet: no job has run for it
-              # (dsha first: each [[ =~ ]] resets BASH_REMATCH.)
-              if ! [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$url" =~ /actions/runs/([0-9]+)/job/([0-9]+)(/|$) ]]; then
-                err="deployment $id names no run, job or commit"; break
-              fi
-              run=${BASH_REMATCH[1]}; job=${BASH_REMATCH[2]}
-              ran=$(gh api "repos/$REPO/actions/jobs/$job" --jq '[.steps[] | select(.name == "Deploy to GitHub Pages" or (.name | startswith("Run actions/deploy-pages@"))) | .conclusion] | join(" ")') || { err="deployment $id's job could not be read"; break; }
-              [ "$ran" = success ] || continue
-              title=$(gh api "repos/$REPO/actions/runs/$run" --jq .display_title) || { err="deployment $id's run could not be read"; break; }
-              if [[ "$title" =~ ^Software\ tracker\ ([0-9a-f]{40})$ ]]; then live=${BASH_REMATCH[1]}; else live=$dsha; fi
-              break
-            done <<< "$deps"
-          fi
-          if [ -n "$err" ]; then
-            publish=false; why="$err: nothing to publish"
-          elif [ -z "$live" ]; then
-            publish=true; why="nothing is published yet (no deployment that ran deploy-pages)"
-          elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
+          # Publish only main's current head: read it through the API
+          # (contents: read) and compare it with the revision this run
+          # collected. Anything else, or an API error, publishes nothing: a
+          # run for the newer head will publish it.
+          head=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha) || head=""
+          if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
+            publish=false; why="main's head could not be read: nothing to publish"
+          elif [ "$head" = "$SHA" ]; then
             publish=true; why=""
           else
-            publish=false; why="not newer than the published $live (${status:-the comparison failed}): nothing to publish"
+            publish=false; why="main has moved on to $head: nothing to publish (a run for it will)"
           fi
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           if [ -n "$why" ]; then echo "::notice::$SHA: $why"; fi
       # Here rather than in build, which runs with read-only permissions.
       - if: steps.newer.outputs.publish == 'true'
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      # Named: the `newer` checks find this step, by name, in the job of
-      # each successful deployment, to tell a real publication from a job
-      # that skipped it.
       - id: deployment
-        name: Deploy to GitHub Pages
         if: steps.newer.outputs.publish == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
