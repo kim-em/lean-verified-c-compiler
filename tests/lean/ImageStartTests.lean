@@ -143,7 +143,7 @@ theorem image_start_witness (s₀ : MachineState) :
     ⟨0, bMain, "main", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have h1 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [] (.wait [] mU) (some (.callIn 0x401000 [] []))
       (.stmt mainRet0.body (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) :=
-    .callIn trivial hct .nil .nil rfl .nil
+    .callIn trivial hct rfl .nil .nil rfl .nil
   have h2 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] []]
       (.stmt mainRet0.body (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) none
       (.expr (.src (ex (.intConst 0))) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mU) :=

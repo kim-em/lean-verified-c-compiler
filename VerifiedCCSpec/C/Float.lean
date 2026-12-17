@@ -86,9 +86,10 @@ the frontend refuses its values). It concerns floating types only:
 `false` for any other type, which says nothing of whether that type has
 an ABI value (`ToAbi`, `OfAbi` decide that). The calls and returns
 that pass one to or from the environment are outside the domain
-(`FltCallOut`, `Step.retOutUB`, `ArgsReadable`). The complex types are
-excluded the same way for now (docs/C-SEMANTICS.md, *Complex types*:
-the SysV classes of `float _Complex` and `double _Complex` come later). -/
+(`FltCallOut`, `Step.retOutUB`; a call in, through `DefCovered`). The
+complex types are excluded the same way for now (docs/C-SEMANTICS.md,
+*Complex types*: the SysV classes of `float _Complex` and `double
+_Complex` come later). -/
 def noAbiTy (T : Target) : CType → Bool
   | .float k => (abiFmt T k).isNone
   | .complex _ => true
