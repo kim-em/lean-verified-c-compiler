@@ -82,7 +82,7 @@ J.2 is checked). Representative rows:
 | Choice now | C17 | Forbids |
 |---|---|---|
 | effective types not enforced | 6.5p7 | type-based alias analysis (GCC's `-fstrict-aliasing`, on at `-O2`) |
-| `restrict` ignored | 6.7.3.1 | restrict-based alias analysis; vectorising copy loops; hoisting loads past stores |
+| `restrict` ignored | 6.7.3.1 | restrict-based alias analysis (vectorising a copy loop, or hoisting a load past a store, where `restrict` would supply the disjointness proof) |
 | no FP contraction | 6.5p8 | contraction that changes the separately rounded result, such as an FMA over an inexact product (GCC's default for GNU C is `-ffp-contract=fast`); a fused instruction proven to give that result stays allowed |
 | side-effect-free infinite loops kept | 6.8.5p6 | deleting such loops; hoisting that assumes termination |
 | uninitialised register-class read not undefined | 6.3.2.1p2 | treating such reads as `undef` in SSA |
@@ -427,12 +427,15 @@ with those of every structure, union and array enclosing it, are `q`, and
 that is a leaf: a scalar (or atomic) object, a named bit-field (the bytes
 holding its bits, `memberCovers`), or the padding of the innermost
 structure or union covering `j` (a byte no member covers). A byte of a
-union has a leaf through each member covering it, and, when some member
-does not cover it, also one for the union's own representation (an
-`unsigned char` view of the union, with the union's qualifiers), so a
-byte beyond a shorter member keeps an unqualified candidate, while a
-byte every member covers has only the members' leaves (in `union {
-const int a; }` the bytes of `a` stay `const`): for `union U { unsigned char c; volatile
+union has a leaf through each member covering it, and, for each bit
+some member does not cover (attributes are tested per bit, `LeafBit`),
+also one for the union's own representation (an `unsigned char` view
+of the union, with the union's qualifiers), so a bit beyond a shorter
+member keeps an unqualified candidate, while a bit every member covers
+has only the members' leaves (in `union { const int a; }` the bytes of
+`a` stay `const`; in `union { volatile unsigned a:2; unsigned b:1; }`
+the second bit, which `b` leaves as padding, is not volatile, so a
+`memcpy` of `u = { .b = 1 }` stays defined): for `union U { unsigned char c; volatile
 unsigned char v[2]; } u = { .c = 1 };`, the byte beyond `c` has the
 `v[1]` leaf and the representation leaf, so `VolatileAt` is false there
 and a `memcpy` of `u` (6.2.6.1p7: that byte's value is unspecified)
@@ -1058,7 +1061,9 @@ After PR 4, with typed blocks and `ByteSame`:
   (6.5.2.3p5), judged by the object, not only the lvalue's type, and
   only at an access (3.1: a read or a modification), not at the
   designation: `Red.member` marks the member lvalue it forms when its
-  base passes the test below, the loads, stores and bit-field reads and
+  base passes the test below or is itself marked (so the mark follows
+  the direct designation chain: `a.inner.x` for an atomic `a` is marked
+  though `inner` is an ordinary structure at a nonzero offset), the loads, stores and bit-field reads and
   writes of a marked lvalue have a `RedUB` rule (the bit-field
   designator path, `BFAt` and the bit-field redex rules, which
   `((struct S *)&a)->x` takes when `x` is a bit-field, carry the same
@@ -1108,7 +1113,10 @@ After PR 4, with typed blocks and `ByteSame`:
   character view of the representation (known from the pointer) and an
   unsequenced access to a field whose bits the viewed byte holds.
 - **Strict aliasing.** `Aliasing.effective` adds one premise to every
-  access, loads and stores (section 4.4, *Effective type*): the access as
+  access, loads and stores (section 4.4, *Effective type*), except a
+  non-character store into storage with no declared type that does not
+  match its tags, which retags the bytes it writes (6.5p6; a `float`
+  then an `int` stored through `malloc`'s pointer is defined): the access as
   a whole matches one `Sub` witness of the declared type or of the tags
   of one object, or, run by run, each run of tags matches a subobject of
   the accessed type at its offset (so `struct S copy = *p` after
