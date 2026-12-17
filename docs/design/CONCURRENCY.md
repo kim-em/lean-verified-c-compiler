@@ -5251,155 +5251,48 @@ may not be taken**: `Intake` refuses any use of these functions' names
 other than as the callee of a direct call, so an indirect call cannot
 reach them with a visibly `volatile` argument that the check never
 saw. A regression stores `atomic_flag_clear` in a `void (*)(volatile
-atomic_flag *)` and expects the refusal. **A pointer to one of them
-from a foreign component** is outside that check: a separately linked
-factory can return `&atomic_flag_clear`, and a compiled unit can call
-it with a visibly `volatile` flag. Such a call is an indirect call into
-the environment, and it is treated as the cast-hidden case is: an
-ordinary atomic access with no `Event.vol` (1.4, decision 72). **Its
-interception does not need a direct reference**: `Open.extOf` lists
-only the symbols a unit declares and uses, so C4c adds every
-out-of-line flag function, out-of-line fence (`atomic_thread_fence`,
-`atomic_signal_fence`) and generic helper entry point that the link
-resolves to the interface, used by a unit or not. An indirect call to
-one of their addresses is then the named external call, through the
-same checked call boundary. For a flag function that selects its
-`LibatomicOK` contract; for a generic helper, resolving the address
-only identifies the boundary, and the contract follows the call's site
-(below): an environment-supplied indirect call gets the ordinary
-foreign-call contract. The
-source gets the same entry points: C4c adds them to `C.Linked.syms`,
-each with a function block pinned to its linked address and exposed at
-startup, so `Mem.IntToFunPtr` resolves the returned pointer to it.
-**Each entry point has two addresses**: its PLT entry, which the
-linker model uses as the symbol's address (`docs/design/LINKING.md`),
-and its implementation address in the loaded library, which `dlsym`
-returns (they differ for `__atomic_load` on the pinned runtime). C4c
-records both. The implementation address comes from **the loaded
-library's dynamic symbol table** (its `.dynsym` entry plus the load
-base, which `Open.LinkLoaded` checks against the loaded memory), so it
-is known even when the image has no PLT entry and no relocation for the
-symbol, the case where a foreign factory obtains `atomic_flag_clear`
-only through `dlsym`. The `R_X86_64_JUMP_SLOT` binding, where there is
-one, must agree with it. On the target, an indirect call to either
-address is the named external call. On the source, **each address has
-its own function block**, pinned to that address and exposed at
-startup, and both dispatch as the same entry point, so a function
-pointer round-tripped through an integer keeps the address the program
-received (`Mem.PtrToInt` gives back the implementation address for the
-`dlsym` pointer, and the PLT address for `&atomic_flag_clear`).
-Regressions call one entry point through `&atomic_flag_clear` and
-through the pointer `dlsym` returns, in one linked image, and check
-the integer round-trip of each; a fence message-passing regression
-calls `atomic_thread_fence` through a pointer from a foreign factory,
-with no reference to it elsewhere, between a relaxed store and a
-relaxed flag store, against an acquire reader; another obtains `atomic_flag_clear`
-only through `dlsym`, with no reference to it elsewhere in the image.
-**An indirect call of a generic helper** (`__atomic_load`,
-`__atomic_store`, `__atomic_exchange` or `__atomic_compare_exchange`)
-through a pointer the environment supplied (from `dlsym` or a foreign
-resolver, say) is an **ordinary foreign call** at an
-environment-supplied address. The generic foreign-call rule applies:
-the environment's operations under its memory contract, each shared
-access its own step (5.2), with no helper-specific typing. The helper
-contract and its `LibatomicOK` constraint apply only to calls at the
-sites lowering recorded (`sites`, 6.2). **Dispatch sees the site on both
-sides**: the call event carries `site : Option SiteId`, the recorded site
-(`none` for a call at no recorded site), and the pending-call state
-keeps it on both sides until the return. The source sets it from the
-elaborated unit, where the call is at a site in `sites`, and the target
-from the image, where the calling instruction's PC is that recorded
-site (the relocation `compile` checked against `sites`). Each site
+atomic_flag *)` and expects the refusal. **A pointer that the environment supplies** to one of these functions,
+or to any other `libatomic` entry point (a foreign factory's return
+value, or `dlsym`'s), is outside these checks and outside `libatomic`'s
+contracts: a call through it is an **ordinary foreign call** at an
+environment-supplied address, under the generic foreign-call contract,
+with no further promise. The pointer has the environment's provenance,
+so the source's call through it is an external call at that address
+(the generic rule for a call through an environment-supplied function
+pointer, which C4c states if the open semantics lacks it), never
+`wrong`. The environment's operations are under its memory contract,
+each shared access its own step (5.2). **The object accesses of such a
+call have origin `env`**, since the environment performs the operation;
+only its copies to and from the unit's buffers (`*out`, `*val`, `*ret`,
+`*expected`) have origin `prog`, as any call's buffer accesses do. So
+nothing the environment does there makes the program `wrong`: a race
+between two such calls' object accesses, whichever threads make them,
+is the environment's (`envWrong`), which excuses the guarantee from
+that point and is never undefined behaviour of the program (6.2).
+1.2.13's checks and the volatile policy do not apply, since the unit
+performs no atomic; a `volatile` flag passed to such a call gets no
+`Event.vol` (1.4). These are the coordinator's rulings. A test calls
+`__atomic_load` through a pointer from a foreign resolver and checks
+that the source takes it as an external call under the generic
+contract; a second has two compiled threads make such calls on one
+object, a load between the copy stores of a compare-exchange, and
+expects `envWrong`, not `wrong`.
+
+**Dispatch for generated calls sees the site on both sides**: the call
+event carries `site : Option SiteId`, the recorded site (`none` for a
+call at no recorded site), and the pending-call state keeps it on both
+sides until the return. The source sets it from the elaborated unit,
+where the call is at a site in `sites` (6.2), and the target from the
+image, where the calling instruction's PC is that recorded site (the
+relocation `compile` checked against `sites`). Only a call with a site
+gets the helper contract and its `LibatomicOK` constraint. Each site
 records its operand type, so two generated calls with identical ABI
 arguments, such as runtime-order loads of same-width `_Atomic unsigned`
 and `_Atomic float` union members, resolve different history keys
-(1.2.6). `AbiMatch` compares the site like any other argument, and the
-contract dispatches on it, so a generated call and an indirect call with
-the same arguments and prefix get different contracts. A second
+(1.2.6). `AbiMatch` compares the site like any other argument. A
 regression makes those two union-member loads at two sites with
-identical arguments, and checks that each uses its member's history. A regression makes
-both calls in one linked image and checks that only the generated one
-is bound by `LibatomicOK`. So the 1.2.13 checks never apply
-here: the unit does not perform the atomic; the environment does,
-under its own contract, and the race and TSO rules for environment
-operations cover what it does. **On a mixed or partial-word path** the
-helper's locked `cmpxchg` reads and writes the containing word's other
-bytes, which in C17 are other memory locations, and the x86 `LOCK`
-makes that indivisible: a concurrent write to a neighbouring byte is
-not lost (the `cmpxchg` fails and retries, or is ordered with it). So
-the environment memory contract follows `LOCK`: **an environment locked
-RMW is not race-checked on the bytes outside the call's object that it
-leaves unchanged**, and neither is an environment read of bytes outside
-the object whose values the call discards (the AVX path's `vmovdqa` of
-the containing 16-byte word, through `__atomic_load_16`, reads its
-neighbours and keeps only the requested span). **An indirect call is
-not indivisible**: the indivisibility 2.6 states is for generated helper
-calls. Under the foreign-call rule each shared access is its own step,
-so an indirect 9-byte `__atomic_load` (one `vmovdqa`) can run between
-the byte stores of an indirect `__atomic_compare_exchange` on the same
-span, which copies under a mutex the load never takes (the mixed
-path). **The object accesses of an indirect generic helper call have
-origin `env`**, since the environment performs the atomic on that
-object (the ruling above); only its copies to and from the unit's
-buffers (`*out`, `*val`, `*ret`, `*expected`) have origin `prog`, as
-any call's buffer accesses do (2.6). So whichever thread makes the
-calls, that is an unordered pair of environment accesses, at least one
-a plain store, so it is the environment's race, `envWrong`: the
-guarantee is excused from there, as for any foreign code, and it is not
-undefined behaviour of the program. Fixed-schedule regressions run
-the load between two of the copy's stores, once with both calls made
-by compiled threads and once with the compare-exchange made by a
-foreign worker on its own account, and expect `envWrong` in both. **Histories and overlap
-checks use the object's span too**: the call's atomic location is
-`[ptr, ptr + size)`, not the physical width of the instruction, so a
-4-byte `lock cmpxchg` for a three-byte field does not overlap an
-adjacent `_Atomic unsigned char`'s history (1.2.6). The bytes of the object itself are always
-race-checked, even when a store leaves them unchanged, since C17 makes
-an unordered access to the object a race whatever value is stored. The
-object's extent comes from the call: for a generic helper, the size
-argument from the pointer argument, `[ptr, ptr + size)`, recoverable
-for an indirect call as for a generated one. Where a call gives no
-extent (other foreign code), nothing is exempt. The exempt bytes get no
-race record and no race check, on either side. **Lifetime is checked
-separately from races**, as the ruling keeps it: an exempt byte that
-belongs to a source block is lifetime-checked as any environment
-access is, so a helper that touches a retired neighbouring object is
-the environment's violation. An exempt byte that belongs to no source
-block (the mapped padding after a standalone three-byte object) has
-no lifetime to check and gets the mapping check only. All exempt bytes
-are read and written within the one indivisible step. The environment
-checks of `VerifiedCCSpec/C/Env.lean` that require each accessed byte
-to be in a live shared block apply to the object's span; the exempt
-bytes of a source block need it live, not shared. A fixture runs an indirect helper on a
-standalone, four-byte-aligned three-byte object with no neighbour in
-its source block, and expects no verdict; another puts the object
-next to a neighbour whose lifetime has ended, and expects the
-environment's verdict. A unit's unordered access to a neighbouring byte is therefore
-neither the program's race nor the environment's, and the execution
-keeps the full guarantee. (`envWrong` itself, where it does apply, is
-the environment's fault: the guarantee is excused from that point, and
-it is never undefined behaviour of the program, 6.2.) The rule is the
-coordinator's. A test calls `__atomic_load` through a
-pointer obtained from a foreign resolver, with size 4 on an aligned
-`int`, and checks that the source takes it as an external call under
-the generic contract and that the compiled program, run, returns the
-stored value; a second makes the call on a 4-byte span at offset 7 of
-a 16-byte-aligned buffer while another thread writes a neighbouring
-byte with no ordering, and checks that there is no race verdict of
-either kind and that both the helper's result and the neighbour's write
-survive. A third has the helper store the object's current value
-while a unit reads the object itself with no ordering, and expects the
-race (with the verdict its origins give, 2.6). A fourth has a locked RMW
-of foreign code with no object extent leave a byte unchanged that a
-unit writes with no ordering, and expects `envWrong`. A fifth does
-the offset-7 load on the AVX path while a peer writes a neighbouring
-byte, and a sixth an indirect compare-exchange on a three-byte field
-next to an `_Atomic unsigned char` that a peer updates atomically; both
-expect no verdict.
-A regression links such a factory, with no unit referring to the flag
-function, calls the returned pointer on a
-`volatile atomic_flag`, and checks that the program does not go
-`wrong`, that the flag is clear, and that there is no `Event.vol`. **What
+identical arguments, and checks that each uses its member's history.
+**What
 the static check cannot see is treated as non-`volatile`.**
 `(atomic_flag_clear)((void *)&f)` reaches the `volatile atomic_flag *`
 parameter through `void *`, which C17 allows, with no non-volatile
