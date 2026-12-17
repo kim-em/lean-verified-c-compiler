@@ -297,6 +297,11 @@ try:
         hanoi_ = f.read()
     check("classics: hanoi.c counts its moves in unsigned long long (2^40 - 1 fit on any C17 target)",
           "static unsigned long long moves;" in hanoi_ and "static unsigned long moves;" not in hanoi_)
+    with open(os.path.join(ROOT, "scripts", "tracker", "classics", "fib.c"), encoding="utf-8") as f:
+        fib_ = f.read()
+    check("classics: fib.c computes and prints in long (fib(46) fits 32 bits; an int may have 16)",
+          "static long fib(int n)" in fib_ and "print_ulong((unsigned long)fib(i))" in fib_
+          and "static int fib(" not in fib_)
     for src_, knob, const in (("fib.c", "FIB_MAX", "fib_max"), ("hanoi.c", "DISCS", "discs")):
         with open(os.path.join(ROOT, "scripts", "tracker", "classics", src_), encoding="utf-8") as f:
             code_ = f.read()
@@ -516,6 +521,13 @@ try:
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O0", "-I", "-Xclang", "-O3"], ldflags=[]))
           == ("clang", "-O3")
           and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1"], ldflags=["-Xlinker", "@l.rsp"])) is None)
+    check("bench_key: a response file forwarded through -Wp, / -Wa, / -Xpreprocessor is not shown",
+          gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Wp,@opts.rsp"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-Wa,-g,@a.rsp"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-Xpreprocessor", "@p.rsp"], ldflags=[]))
+          is None
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Wp,-DX"], ldflags=[]))
+          == ("clang", "-O1"))
     check("bench_key: an unrecorded option file (clang --config, -Wl,@FILE) is not shown",
           gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["--config", "o3.cfg"], ldflags=[])) is None
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["--config=o3.cfg"], ldflags=[])) is None
@@ -844,6 +856,12 @@ try:
     check("driver_refusal: a #line name holding a location-like ':12:3: ' keeps the whole name and the last location",
           (dloc.get("file"), dloc.get("line"), dloc.get("col")) == ("report:12:3: label.c", 7, 14)
           and dloc["message"].startswith("a '%' (or '%=')"))
+    dpre = collect.driver_refusal(f"lean-cc: {src_abs}: gen.c:7:14: a '%' (or '%=') that the program does not "
+                                  "evaluate at run time is outside the verified subset: x (as of sizeof), which is discarded",
+                                  src_abs)
+    check("driver_refusal: a located refusal whose #line name begins with the unit's path and ': ' keeps its coordinates",
+          (dpre.get("file"), dpre.get("line"), dpre.get("col")) == (f"{src_abs}: gen.c", 7, 14)
+          and dpre["message"].startswith("a '%' (or '%=')"))
     dempty = collect.driver_refusal("lean-cc: :20:14: a '%' (or '%=') that the program does not evaluate at run "
                                     "time is outside the verified subset: x (as of sizeof), which is discarded")
     check("driver_refusal: an empty #line name keeps the coordinates, and is shown as such",
@@ -1016,11 +1034,13 @@ job_text = {m.group(1): m.group(2) for m in re.finditer(r"(?ms)^  ([a-z]+):\n(.*
                                                         wf.split("\njobs:\n", 1)[1])}
 cond = re.sub(r"\s+", " ", re.search(r"(?ms)^    if: >-\n(.*?)\n    runs-on:", job_text.get("current", ""))
               .group(1)).strip()
-newer_steps = {k: re.findall(r"(?ms)^      - id: newer\n(.*?)(?=^      - |\Z)", v) for k, v in job_text.items()}
+# Each step up to the next, less any blank or comment lines before it.
+newer_steps = {k: [re.sub(r"(?:\n(?:      #.*)?)+\Z", "\n", st)
+                   for st in re.findall(r"(?ms)^      - id: newer\n(.*?)(?=^      - |\Z)", v)]
+               for k, v in job_text.items()}
 check("tracker.yml: one `newer` check, the same in the current, build and deploy jobs",
       all(len(newer_steps.get(k, [])) == 1 for k in ("current", "build", "deploy"))
-      and len({v[0].split("          fi\n", 1)[0] for k, v in newer_steps.items()
-               if k in ("current", "build", "deploy")}) == 1)
+      and len({v[0] for k, v in newer_steps.items() if k in ("current", "build", "deploy")}) == 1)
 check("tracker.yml: only an eligible run newer than the published page builds",
       cond.startswith("github.repository == 'kim-em/lean-verified-c-compiler' && ((github.event_name == "
                       "'workflow_dispatch' && github.ref == 'refs/heads/main') || github.event_name == 'schedule'"
@@ -1046,16 +1066,25 @@ check("tracker.yml: the deploy job checks inside its slot, just before configure
 # The `newer` script itself, run with stand-in curl and gh: a revision
 # publishes if no published revision can be read, or if it is the
 # published one or descends from it; never if it is older or diverged,
-# or if the comparison fails.
+# or if the comparison fails. Each case runs every job's copy, and
+# passes only if all three agree.
 step_ = newer_steps["build"][0]
 env_ = dict(re.findall(r"(?m)^          ([A-Z_]+): (.*)$", step_))
-script_ = "\n".join(ln[10:] for ln in step_.split("        run: |\n", 1)[1].splitlines())
+scripts_ = {k: "\n".join(ln[10:] for ln in newer_steps[k][0].split("        run: |\n", 1)[1].splitlines())
+            for k in ("current", "build", "deploy") if len(newer_steps.get(k, [])) == 1}
+script_ = scripts_.get("build", "")
 nb = tempfile.mkdtemp(prefix="vcc-tracker-newer-")
 try:
     def newer(live, status, code="200"):
-        """The script's verdict when the site answers CODE with the body
-        LIVE (None: curl fails, as on a timeout) and gh's compare says
-        STATUS (None: gh fails)."""
+        """The scripts' common verdict when the site answers CODE with
+        the body LIVE (None: curl fails, as on a timeout) and gh's compare
+        says STATUS (None: gh fails); if the three jobs' copies disagree,
+        each job's verdict."""
+        got = {k: newer1(v, live, status, code) for k, v in scripts_.items()}
+        vals = set(got.values())
+        return vals.pop() if len(vals) == 1 and len(got) == 3 else repr(got)
+
+    def newer1(script, live, status, code):
         curl_ = ('case "$*" in *results.json*) ;; *) exit 9;; esac\n'
                  'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
                  + ("exit 28\n" if live is None else f"printf '%s' '{live}' > \"$out\"; printf '%s' {code}\n"))
@@ -1070,7 +1099,7 @@ try:
         # As the runner runs a step (bash --noprofile --norc -eo pipefail),
         # with no stdin, so that no startup file resets PATH. No jq: the
         # script parses the JSON with python3, which the tests need anyway.
-        r_ = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script_],
+        r_ = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
                             stdin=subprocess.DEVNULL,
                             env=dict(PATH=nb + os.pathsep + os.path.dirname(sys.executable) + os.pathsep
                                      + "/usr/bin:/bin", GITHUB_OUTPUT=out_, GITHUB_RUN_ID="1", RUNNER_TEMP=nb,

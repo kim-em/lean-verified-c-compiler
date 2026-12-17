@@ -147,10 +147,13 @@ def driver_refusal(line, src=None):
     "lean-cc: FILE[:LINE:COL]: MESSAGE", with the code DRIVER_CODE. A line
     naming the unit SRC as given, then `: `, is file-only whatever its
     message holds (the driver's overflow-check refusal embeds another
-    diagnostic, coordinates and all: Driver/Frontend.lean)."""
-    if src is not None and line.startswith(f"lean-cc: {src}: "):
+    diagnostic, coordinates and all: Driver/Frontend.lean), unless it is
+    one of the driver's located refusals (DRIVER_LOCATED), whose `#line`
+    name may itself begin with SRC and `: `."""
+    m = DRIVER_LOCATED.match(line)
+    if m is None and src is not None and line.startswith(f"lean-cc: {src}: "):
         return dict(code=DRIVER_CODE, message=line[len(f"lean-cc: {src}: "):], file=src)
-    m = DRIVER_LOCATED.match(line) or DRIVER_LINE.match(line)
+    m = m or DRIVER_LINE.match(line)
     if m:
         return dict(code=DRIVER_CODE, message=m.group("msg"), file=m.group("file"),
                     line=int(m.group("line")), col=int(m.group("col")))

@@ -11,7 +11,9 @@
 #ifndef FIB_MAX
 #define FIB_MAX 25
 #endif
-/* fib(46) is the largest that fits a 32-bit int (C17 6.5p5).
+/* fib(46) is the largest that fits a long of the minimum width, 32 bits
+   (C17 5.2.4.2.1; an int may have only 16, too few from fib(24) on), so
+   the numbers are computed and printed as longs (C17 6.5p5).
    The override is checked as a C constant expression in its own (possibly
    wider) type, before it becomes the int enumerator the program uses: not
    with #if, where signed and unsigned integers act as intmax_t and
@@ -27,18 +29,18 @@
 enum { fib_max = IN_RANGE(FIB_MAX, 0, 46) };
 _Static_assert(fib_max >= 0, "FIB_MAX must be between 0 and 46");
 
-static int fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+static long fib(int n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
 
-static void print_uint(unsigned v) {
+static void print_ulong(unsigned long v) {
   if (v >= 10)
-    print_uint(v / 10);
+    print_ulong(v / 10);
   putchar('0' + (int)(v % 10));
 }
 
 int main(void) {
   int i;
   for (i = 0; i <= fib_max; i++) {
-    print_uint((unsigned)fib(i));
+    print_ulong((unsigned long)fib(i));
     putchar('\n');
   }
   return 0;

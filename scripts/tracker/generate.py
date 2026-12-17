@@ -171,13 +171,18 @@ def driver_args(flags):
 def option_file(flags):
     """Whether FLAGS load options from a file whose contents the results
     file does not record: Clang's `--config FILE` / `--config=FILE`, or a
-    linker response file (`-Wl,@FILE`, `-Xlinker @FILE`), read as the
-    driver reads its arguments (driver_args)."""
+    response file forwarded to another tool (`-Wp,@FILE`, `-Wa,@FILE`,
+    `-Wl,@FILE`, `-Xpreprocessor @FILE`, `-Xassembler @FILE`, `-Xlinker
+    @FILE`: Clang's driver reads `-Wp,@FILE` itself, so its options, an -O
+    among them, apply to the compilation), read as the driver reads its
+    arguments (driver_args)."""
     return any(isinstance(f, str)
                and (f in ("--config", "--config-system-dir", "--config-user-dir")
                     or f.startswith(("--config=", "--config-system-dir=", "--config-user-dir="))
-                    or (f.startswith("-Wl,") and any(w.startswith("@") for w in f[4:].split(",")))
-                    or (f == "-Xlinker" and isinstance(v, str) and v.startswith("@")))
+                    or (re.match(r"-W[a-z],", f) is not None
+                        and any(w.startswith("@") for w in f[4:].split(",")))
+                    or (f in ("-Xlinker", "-Xpreprocessor", "-Xassembler")
+                        and isinstance(v, str) and v.startswith("@")))
                for f, v in driver_args(flags))
 
 

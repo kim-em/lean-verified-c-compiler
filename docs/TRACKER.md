@@ -88,7 +88,9 @@ an implementation limit (C17 5.2.4.1), or a Lean panic or uncaught
 exception (Lean's formats in full, `PANIC at [DECL ]MODULE:LINE:COL: ` and
 `uncaught exception: `; a rendered diagnostic whose file name begins so,
 or a fragment of one split over lines by a newline in a `#line` name, is
-not one),
+not one, unless the fragment itself has the full format, as
+`uncaught exception: x.c` does: such a line cannot be told from a real
+exception, and is counted as one),
 in any of the `--reps` attempts and whatever lean-cc's exit status, makes
 the unit an *error*, and so does any other failure. Uncoded failure lines
 are kept ahead of the cap on other messages (20). Messages are kept
@@ -150,8 +152,10 @@ ignored entirely, since those flags are not in `cflags` (stricter than
 `compare.py`, which still compares such a file informally and only
 withholds the protocol verdict of `--targets`); so is a file whose `cflags` or `ldflags` name a response file
 (`@FILE`, in any position, since compilers expand response files before
-they parse options), or loads one (Clang's `--config FILE`, a linker's
-`-Wl,@FILE`), whose contents are not recorded. Both files must
+they parse options), or loads one (Clang's `--config FILE`, or one
+forwarded to another tool: `-Wp,@FILE`, `-Wa,@FILE`, `-Wl,@FILE`, which
+Clang's driver may read itself, so an -O in `-Wp,@FILE` sets the level),
+whose contents are not recorded. Both files must
 record `cflags` and `ldflags` (a missing list is not an empty one).
 
 `protocol.inputs` includes the sha256 of `tests/MANIFEST`, so any change
