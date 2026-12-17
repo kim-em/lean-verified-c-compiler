@@ -186,9 +186,16 @@ nothing to decide. The rules that will read it get the current unit from
 the context (`Ctx.act.unit`), as they get its composite table now,
 except where C17 ties the choice to a declaration rather than to the
 code running: a `restrict` association lasts for the execution of the
-block that declares the pointer (6.7.3.1p4), calls into other units
+pointer's associated block (6.7.3.1p2, p4), calls into other units
 included, so `Restrict.enforced` is read from the declaring unit's
 profile and recorded with the association, not from the callee's. The
+declaration and the associated block are two facts: the declaring unit
+selects the profile, and the associated block sets the obligation's
+lifetime. For a block-scope or parameter declaration it is the block
+that declares the pointer (or the function body); for a file-scope
+`int *restrict p` it is the block of `main` (6.7.3.1p2), so the
+association lives for the whole execution, whichever unit declares `p`
+and whichever defines `main`. The
 semantics stays one relation, parameterised by the program, so no
 `Red`/`Step` signature changes, and every existing `L.units[u]?` use
 stays as it is.
@@ -571,8 +578,18 @@ unreachable, and decision 52 makes it exact.
   an aggregate access through a non-volatile lvalue to an object
   defined volatile (`*(struct S *)&v = w` for `volatile struct S v;`) is
   undefined (6.7.3p6): the check is on the designated object's
-  qualifiers, the qualifiers its path inherits from the declared type,
-  not on `VolatileAt` of the bytes, since `a = b` for `struct S {
+  qualifiers. Until decision 52 a saved pointer can lose the designation
+  (for `union { volatile struct S v; struct S n; } u`, a `struct S *`
+  from either member has the same block, offset and lvalue type), so the
+  interim rule is stated over the possible aggregate designations: the
+  subobjects of the accessed type at that offset (`Sub`), and the access
+  is undefined only when every one of them is volatile-qualified (its
+  own qualifiers or those its path inherits). It is not `VolatileAt`
+  over their leaves, since an unqualified aggregate whose members are
+  all volatile is not itself volatile. The `u` example is accepted:
+  more defined than C17, named under the convention, until decision 52.
+  The check reads the qualifiers a designation's path inherits from the
+  declared type, not `VolatileAt` of the bytes, since `a = b` for `struct S {
   volatile int x; } a, b;` strips no qualifier and is a copy of
   aggregates with a volatile part (modelled, as today, by
   `agg_vol_store_pending`'s rules or left out, as PLAN.md asks spurious
@@ -1012,8 +1029,12 @@ After PR 4, with typed blocks and `ByteSame`:
   records for each expression and resolves it to one effective setting
   (7.12.2): `ON` or `OFF` in scope decides, whatever the unit's field,
   and `DEFAULT`, or no pragma, takes the field. So an explicit `ON` in
-  a unit whose default is `off` permits contraction there. PR 2's
-  `.off` and the Q5 flag ruling are unchanged.
+  a unit whose pragma default is off permits contraction there. That
+  default differs from an explicit `-ffp-contract=off`, which disables
+  contraction whatever the pragmas say (as GCC's flag does), so the
+  field that adds `within` also tells the two apart: an explicit `off`
+  no pragma overrides, and an implementation-defined default that `ON`
+  overrides. PR 2's `.off` and the Q5 flag ruling are unchanged.
 
 ## 9. Migration order, PRs, and what breaks
 
