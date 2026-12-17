@@ -1181,7 +1181,11 @@ transcription counts it as a side effect on `a`, last in its
 modification order (the race check orders it after every earlier
 access), and 6.5.2.3's footnote 97 gives its value as the
 reinterpreted bytes; 5.1.2.4p23 is then met. A corollary regression
-runs that thread and checks the execution is consistent. Outside
+runs that thread and checks the execution is consistent. A write to
+`b` from another thread that is unordered with the accesses to `a` is
+still a race (`wrong`), and a second regression checks it: a thread
+relaxed-stores `a`, another writes `b` with no ordering, and the
+machine reports the race. Outside
 those cases the two conflict relations agree. For the original C17
 program the machine can miss a race that only the weaker ordering
 exposes: a `consume` load that reads a release store, followed by an
@@ -1295,7 +1299,12 @@ bytes in `m` are those of the last entry of `mo ℓ`. Non-atomic accesses
 read and write `m` directly. In an execution without races, a non-atomic
 read of a non-atomic scalar sees the unique visible side effect
 (5.1.2.4p20 and NOTE 9), which for a location without a history is the
-last write in the interleaving. That rule does not select a write for a
+last write in the interleaving. **What decides is whether the span has
+an atomic history, not its declared type**: two threads can make GNU
+atomic stores to an ordinary `int`, and a plain read after joining both
+is race-free although the two stores are unordered; the span has a
+history, so the read gets the last entry of its modification order,
+as below. That rule does not select a write for a
 representation read of an atomic object, such as a `memcpy` of it,
 whose writes need not be ordered with each other. **The model's rule
 for such a read is the last entry of the object's modification
@@ -1437,17 +1446,18 @@ of `q`. A thread that acquires `k` and reads both races on `q` only,
 which a litmus row checks (3.7).
 
 **Steps with several events.** The C semantics has a pending-events
-state (on `origin/main` since `33f6e0af`), which the concurrent wrapper
-reuses as it is: a step that makes several events (the uses on `origin/main`,
+state (on `origin/main` since `33f6e0af`), whose event sequencing the
+concurrent wrapper reuses, **but not its memory transition**: a step that makes several events (the uses on `origin/main`,
 such as a `volatile` `+=` or `++`; a `volatile` atomic RMW, exchange or compare-exchange would
 be one too, but stays refused, below) takes one silent step to
 `State.emit evs s'`, with its whole memory effect applied, and
 `Step.emitCons` then emits the events one per step. In the concurrent
-machine, **other threads may step between those events**. The memory
-effect, and its race records and history update, happen at the silent
-step, so another thread's conflicting access in between is a race
-either way, and accesses to other memory commute with the remaining
-events. That fits a `volatile` read-modify-write of a non-atomic
+machine, **other threads may step between those events**, so the
+wrapper keeps the step's accesses with their events: it holds a
+**pending write** for each write the step makes, applies none at the
+silent step, and applies each access, with its race record and history
+update, when its own event is emitted (below). Accesses to other
+memory commute with the remaining events. That fits a `volatile` read-modify-write of a non-atomic
 object, which the target performs as two instructions, a read and a
 write, each with its own event (5.2), with other threads free to run
 between them. **The accesses are split with the events**: the wrapper
@@ -1720,19 +1730,25 @@ The concurrent machine refines `Step.atomic` by reading the label.
   ordinary read of `*expected`, race-checked with `t`'s clock before the
   step, then the atomic RMW, with its acquire, if any, joined before its
   head is taken (3.3).
-- `casFail` is split by the machine into its three accesses, in one
-  machine step: first the ordinary read of `*expected`, race-checked
-  with `t`'s clock before the step; then the atomic read, a load from
-  the history with the failure order, whose acquire, if any, joins as
-  for a load; then the ordinary write of `*expected`, race-checked with
-  the joined clock and recorded as a non-atomic write (origin `prog`),
-  with no modification order and no synchronisation effect. On the
-  target the write-back is a separate `mov` after the `lock cmpxchg`,
-  and other threads may run in between. The source need not allow
-  that: an access by another thread in between either touches other
-  memory, and commutes with the write-back, or conflicts with it, and
-  is then a race in either order, since nothing orders it with `t`'s
-  write-back. The simulation reorders such steps.
+- `casFail` is split by the machine into its three accesses: first
+  the ordinary read of `*expected`, race-checked with `t`'s clock before
+  the step; then the atomic read, a load from the history with the
+  failure order, whose acquire, if any, joins as for a load; then the
+  ordinary write of `*expected`, race-checked with the joined clock and
+  recorded as a non-atomic write (origin `prog`), with no modification
+  order and no synchronisation effect. **The write-back is a pending
+  phase**: the first two accesses are one machine step, which leaves
+  the thread with the write-back pending, and the write is a second
+  step. On the target the write-back is a separate `mov` after the
+  `lock cmpxchg`, and a peer can read a shared `expected` and call
+  `_Exit` between the two, so the target prefix has the failure read
+  and no write. The pending phase lets the source match that prefix. A
+  fixed-schedule regression has the peer read `expected` and call
+  `_Exit` after the failed `lock cmpxchg` and before the write-back,
+  and checks that the source execution has no write of `expected` and
+  no race. Other interleavings commute as before: an access by another
+  thread in between either touches other memory or conflicts with the
+  write-back, and is then a race in either order.
 - An `access` with `read = some v` is a load from the history: the
   machine plugs the chosen entry's bytes into the view memory (3.3, R3),
   and `v` is what `AtomicStep` decoded from them.
@@ -2461,8 +2477,10 @@ Steps:
     path the helper selects at run time from the CPU's features.** The
     model fixes one: **the helpers resolve to their `vmovdqa` and
     `lock cmpxchg16b` paths**. Two CPUID bits are not enough: the
-    pinned resolver also checks the vendor string, and clears the AVX
-    bit it dispatches on unless the vendor is Intel or AMD, and AVX
+    pinned resolver (at `0x30a0`) also checks the vendor, though only
+    leaf 0's ECX word, for `ntel` or `cAMD` (the comparisons at `0x30e4`
+    and `0x30ec`), so any vendor ID with either suffix passes; it
+    clears the AVX bit it dispatches on otherwise, and AVX
     must be enabled by the operating system, **which the resolver (at
     `0x30a0`) does not check** (it reads neither OSXSAVE nor `XCR0`), so
     it can select the `vmovdqa` path where the AVX state is not enabled
