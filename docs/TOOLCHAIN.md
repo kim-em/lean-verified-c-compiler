@@ -78,8 +78,10 @@ Docker Hub `ubuntu:22.04` image, pinned by its index digest
 `sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f`
 (the build of 2026-12-14, read from the registry on 2026-12-17). Its
 system `gcc` is GCC 11.4, with binutils 2.38 and glibc 2.35, all from
-its apt archive, and the job logs `gcc --version`, `as --version` and
-`ldd --version`. This pin is part of decision 43: a change of the pinned
+its apt archive (with Python 3.11, the archive's `python3.11`, as
+`python3`: the scripts use `tomllib`, and the image's own `python3` is
+3.10), and the job logs `gcc --version`, `as --version`, `ldd --version`,
+`clang --version` and `python3 --version`. This pin is part of decision 43: a change of the pinned
 GCC, or a new digest, is a change of this record. The runner's own
 image (`ubuntu-latest`: GCC 15 and binutils 2.45 at 26.04) failed on
 toolchain drift, not on lean-cc, and GitHub retires its `ubuntu-22.04`

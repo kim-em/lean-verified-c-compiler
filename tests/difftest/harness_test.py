@@ -186,6 +186,10 @@ def run(d):
              'echo "lean-cc: $2:2:12: a \'%\' ... is outside the verified subset: ..." >&2\n'
              'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
              "a subset refusal after the frontend's warnings is a rejection"),
+            ('echo "$2:1:9: warning: cannot run until input is ready [pragma.message]" >&2\n'
+             'echo "lean-cc: $2:2:12: a \'%\' ... is outside the verified subset: ..." >&2\n'
+             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
+             "a failure phrase in a warning does not stop a subset refusal"),
             ('echo "lean-cc: /x/outside the verified subset/a.c: the frontend\'s preprocessor probe failed: x" >&2\n'
              'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
              "a tool failure whose path holds the subset phrase is a checker error"),

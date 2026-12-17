@@ -260,9 +260,9 @@ def is_driver_refusal(st, err):
     lines = [l for l in text.splitlines() if l.strip()]
     if st != 1 or len(lines) < 2 or not DRIVER_REFUSED.match(lines[-1]):
         return False
-    if any(f in l for l in lines for f in DRIVER_FAILURE):
-        return False
     reasons = [l for l in lines[:-1] if not NONFATAL.match(l)]
+    if any(f in l for l in reasons for f in DRIVER_FAILURE):
+        return False
     return bool(reasons) and all(l.startswith("lean-cc: ") and SUBSET_REFUSAL in l for l in reasons)
 
 

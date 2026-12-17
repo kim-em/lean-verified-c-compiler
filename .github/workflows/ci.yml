@@ -47,18 +47,21 @@ jobs:
       # tests/driver/probes.sh runs with CC=lean-cc, and with which
       # tests/build-systems/run.sh builds its toy projects; and
       # shellcheck, which tests/workflow_check.py hands to actionlint and
-      # requires under REQUIRE_ACTIONLINT; and clang, whose
-      # -ftrivial-auto-var-init and sanitizers the differential harness's
-      # corpus guard and sanitizer checks use (GCC 11 has neither; gcc
-      # stays the reference). The versions are logged, so that drift is
-      # visible.
+      # requires under REQUIRE_ACTIONLINT; and clang, which gives the
+      # differential harness's corpus guard -ftrivial-auto-var-init and
+      # MemorySanitizer (GCC 11 has neither), and a second ASan/UBSan
+      # build after GCC's; gcc stays the reference. The versions are
+      # logged, so that drift is visible.
       - name: Install the toolchain and tools, and the user ci
         shell: bash --noprofile --norc -eo pipefail {0}
         run: |
           apt-get update -q
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates curl git gcc libc6-dev binutils make python3 file unzip xz-utils zstd \
+            ca-certificates curl git gcc libc6-dev binutils make python3.11 file unzip xz-utils zstd \
             autoconf automake cmake meson ninja-build pkg-config shellcheck clang
+          # The scripts need Python 3.11 or later (tomllib); 22.04's own
+          # python3 is 3.10, so python3 on PATH is the archive's 3.11.
+          ln -s /usr/bin/python3.11 /usr/local/bin/python3
           # The user that runs the steps owns the workspace and HOME
           # (/github/home, where elan goes).
           useradd -u 1001 -M -d "$HOME" -s /bin/bash ci
@@ -71,6 +74,7 @@ jobs:
           as --version
           ldd --version
           clang --version
+          python3 --version
 
       - uses: actions/checkout@v4
 
