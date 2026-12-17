@@ -784,7 +784,9 @@ names another, and that PR may refine, merge or replace them.
   profile neither `Link.link` nor `ForeignFor` asks for a return label,
   and the rest of their premises apply unchanged. Theorem 1's
   totality, which is decided at static link time with no loaded image
-  and no caller, therefore needs no address facts. The validity of
+  and no caller, therefore needs no return-address or run-time loading
+  facts. It keeps its static placement premises (`Placed`: the linked
+  pieces' non-overlap and the canonical address bound). The validity of
   each call's return address is a premise of the call-in boundary,
   which has the load bias and the segment mappings. It keeps both of
   `ForeignRet`'s branches. The address may be in the environment's code
@@ -1200,7 +1202,8 @@ call through a PLT entry, `Elf.File.pltSymbols` reads that entry's
 contract. That is the first slice's exit criterion for the lowering
 theorem: PR 3's call lowering theorem over the `SimCall` proof, the
 PLT-entry bridge, and the data-address lowering, with no GOT lowering
-and no change to `Open`. The first slice still emits `lea R, [rip + l]`
+and no PLT-specific change to `Open`. (D4's stack-ownership work
+changes `Open.lts`'s transitions separately, above.) The first slice still emits `lea R, [rip + l]`
 (`Frame.leaLabel`) for static and localised objects. That is proved
 today by `wp_lea` (`VerifiedCC/Proof/Emit/Access.lean`) with
 `norm_leaLabel`, at link-time addresses. The library transfer then
@@ -1642,10 +1645,15 @@ Each PR is reported before it starts.
    would have writable storage where the real page is read-only.
 
    The compiled image itself is covered the same way, with one
-   distinction. Throughout the run, our pieces and the active stack
-   stay mapped and keep the access permissions that the model assumes
-   for them (`X64.Image.perms`: code executable, writable data
-   writable, read-only data readable). Code, read-only data and the
+   distinction. Throughout the run, our pieces stay mapped and keep the
+   access permissions that the model assumes for them
+   (`X64.Image.perms`: code executable, writable data writable,
+   read-only data readable). So does the whole modelled stack, not only
+   the live frames: all of it stays mapped readable and writable, and
+   its guard stays unmapped. Otherwise a host could revoke an unused
+   stack page between calls, and the next export would pass the
+   return-slot checks and then fault in its prologue outside the guard.
+   Only the ownership of the stack's bytes varies by activation. Code, read-only data and the
    loader metadata also keep their bytes. Writable data and the stack
    do not: their bytes change through compiled stores (a prologue's
    frame, the `static` update of the fixture below) and through the
