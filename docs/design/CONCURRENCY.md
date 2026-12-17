@@ -1457,7 +1457,20 @@ The contracts use them like this:
   `tss_set` one, and a test checks the status and the unchanged handle
   together. A
   late failure (the clone fails) has made the ordinary write to
-  `*thr`, with origin `prog`, and spawns nothing. A test makes a late
+  `*thr`, with origin `prog`, and spawns nothing. **A creation counts
+  in the thread count while it is pending.** The pinned
+  `pthread_create` increments `__nptl_nthreads` (`0x8b8ee`) after the
+  handle write and before the clone, and a late failure decrements it
+  (`0x8bcea`). So the contract's count rises at its own step after the
+  handle write, and falls again at the late failure's step. Other
+  threads may step in between, and an end in that window sees the
+  higher count (2.1's exit-time rule). A success keeps the increment
+  for the new thread. An early failure never touches the count. An
+  exit-time test has the ended last thread's handler create a worker
+  and then make a late-failing `thrd_create`. With the worker's end
+  scheduled between the increment and the decrement, the worker ends
+  and the handler's join of it returns. With the end after the
+  decrement, the worker blocks. A test makes a late
   failure while another thread reads the handle's storage without
   synchronisation, and expects the race. **The model's `TId`
   and the C handle are different things.** `spawn` takes a fresh `TId`
@@ -1858,7 +1871,11 @@ The contracts use them like this:
   deallocated"). glibc returns a null pointer and frees `p`. The
   contract does exactly that: the end of the old block's lifetime and
   `syncRel` on every byte of the old region, with no `syncAcq`, no
-  `readRep` and no `writeRep`, and the result is null. This is for a
+  `readRep` and no `writeRep`, and the result is null. It also makes
+  `free`'s `errno` read and write: the pinned `__libc_realloc` frees
+  the block by calling `__libc_free` (`0x9bcdb`), which saves and
+  restores `errno` as above, so the contract performs them by 2.3's
+  rule. This is for a
   non-null `p`. `realloc(NULL, 0)` is `malloc(0)` (7.22.3.5p3), which
   on glibc returns a unique non-null pointer: the allocation path,
   with its `syncAcq`, and a block that may not be used to access an
@@ -1901,7 +1918,9 @@ The contracts use them like this:
   the null result, and has thread C obtain the region from `malloc` and
   then read the payload: that read is race-free only through the
   release of the zero-size branch, so a contract that omits it fails
-  the test. A second test checks that a later access through `p` is a
+  the test. A variant shares `errno` and has a peer read it without
+  ordering, and expects the race with `realloc(p, 0)`'s `errno` access.
+  A second test checks that a later access through `p` is a
   use after its lifetime (`wrong`), and a third frees the result of
   `realloc(NULL, 0)` without dereferencing it. This goes into `docs/PROFILE.md` with the other
   implementation-defined choices (PR C1).
