@@ -15,12 +15,15 @@ lexical check cannot see (pointer subtraction, operand types, calls
 through function-typed values) is excluded by construction in the
 generators.
 
-Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy] FILE...
+Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const] FILE...
   ints allows the integer types, casts to them (not casts to pointer
   types or void), sizeof and integer suffixes (the integer-types slice,
   gen_ints.py). bits allows GCC's byte-swap and bit-count builtins
   (BIT_BUILTINS, in the first slice since milestone 4), memcpy
-  __builtin_memcpy (in the first slice since milestone 4).
+  __builtin_memcpy (in the first slice since milestone 4), const the
+  qualifiers const and restrict, and casts to a pointer to const int
+  (`(const int *)`, a qualification conversion; the qualifiers slice of
+  milestone 4).
 Exit status 0 iff every file passes; each violation is printed.
 """
 
@@ -79,11 +82,115 @@ def tokens(text):
         pos = m.end()
 
 
+def fnptr_name(toks, j):
+    """After `( *`: the rest of a declarator, then `) (`. The declarator may
+    carry qualifiers, parentheses and array suffixes (`int (*const p)(void)`,
+    `int (*const (p))(void)`, `int (*const p[1])(void)`, any array bound,
+    `p[1 + 1]`, skipped balanced), and parentheses around it all
+    (`int ((*const p))(int n)`), and a parameter list after the name
+    (`int (*const factory(void))(void)`, skipped balanced); it holds a
+    name and only declarator tokens, or is abstract (`int (*const)(void)`,
+    a parameter's)."""
+    wrap = 0
+    while j - 3 - wrap >= 0 and toks[j - 3 - wrap][2] == "(":
+        wrap += 1
+    # Only in a declaration: the outermost wrapper follows the declaration
+    # specifiers or a `*`, not a control keyword or a call
+    # (`if ((*p)) (p = 0);`).
+    while wrap and not (j - 3 - wrap >= 0 and toks[j - 3 - wrap][2] in DECL_KEYWORDS | {"*", "restrict"}):
+        wrap -= 1
+    depth = 1
+    named = False
+    while j < len(toks):
+        kind, val = toks[j][1], toks[j][2]
+        if val == "[":
+            nest = 1
+            while nest and j + 1 < len(toks):
+                j += 1
+                nest += {"[": 1, "]": -1}.get(toks[j][2], 0)
+            if nest:
+                return False
+        elif val == "(" and named:
+            nest = 1
+            while nest and j + 1 < len(toks):
+                j += 1
+                nest += {"(": 1, ")": -1}.get(toks[j][2], 0)
+            if nest:
+                return False
+        elif val == "(":
+            depth += 1
+        elif val == ")":
+            depth -= 1
+            if depth == 0:
+                k = j + 1
+                while k < len(toks) and toks[k][2] == ")" and k - j <= wrap:
+                    k += 1
+                return [t[2] for t in toks[k:k + 1]] == ["("]
+        elif kind == "id" and val not in C_KEYWORDS:
+            named = True
+        elif not (val in ("*", "const", "volatile", "restrict") or kind == "num"):
+            return False
+        j += 1
+    return False
+
+
+def literal_is_zero(val):
+    """Whether an integer literal token denotes 0, its suffix dropped, or
+    `None` if the token is not an integer literal (`.5`, `08`: the main
+    loop reports it). The digits are inspected, not converted, so a long
+    literal costs nothing."""
+    if not INT_LIT_SUFFIX.match(val):
+        return None
+    digits = re.match(r"^(0[xX][0-9a-fA-F]+|[0-9]+)", val).group()
+    return set(digits[2:] if digits[:2] in ("0x", "0X") else digits) == {"0"}
+
+
+def is_name(tok):
+    return tok[1] == "id" and tok[2] not in C_KEYWORDS
+
+
+def cast_operand_ok(toks, j):
+    """The operand of a `(const int *)` cast, by an allowlist of shapes,
+    since a lexical check cannot type an expression: an integer literal
+    (under parentheses and signs) whose value is 0, the parentheses
+    closing right after it; or one of the pointer shapes the generator
+    writes, `p`, `&x`, `&a[n]` and `(a + n)`. Everything else is refused,
+    syntactically integer-valued operands (`(!0)`, `(p != 0)`, `(0 + 1)`)
+    included, and so, conservatively, are `(1 - 1)`, a null pointer
+    constant the intake takes, and other pointer expressions."""
+    def ends(e):
+        # The operand ends at `e`: no postfix operator follows (`(0)[p]`
+        # is `p[0]`, an integer, C17 6.5.2.1p2).
+        return e >= len(toks) or toks[e][2] not in ("(", "[", ".", "->", "++", "--")
+    k = j
+    opened = 0
+    while k < len(toks) and toks[k][2] in ("(", "-", "+"):
+        opened += toks[k][2] == "("
+        k += 1
+    if k < len(toks) and toks[k][1] == "num":
+        return literal_is_zero(toks[k][2]) is True and [t[2] for t in toks[k + 1:k + 1 + opened]] == [")"] * opened \
+            and ends(k + 1 + opened)
+    t = toks[j:j + 6]
+    vals = [x[2] for x in t]
+    # `p`, not a call or a subscript (whose value is an integer).
+    if t and is_name(t[0]):
+        return ends(j + 1)
+    # `&x`, `&x[n]`.
+    if vals[:1] == ["&"] and len(t) > 1 and is_name(t[1]):
+        if vals[2:3] != ["["]:
+            return ends(j + 2)
+        return len(t) > 4 and t[3][1] in ("num", "id") and vals[4] == "]" and ends(j + 5)
+    # `(a + n)`.
+    return len(t) >= 5 and vals[0] == "(" and is_name(t[1]) and vals[2] == "+" and t[3][1] == "num" \
+        and vals[4] == ")" and ends(j + 5)
+
+
 def check(text, allow=()):
     errs = []
     ints = "ints" in allow
     allowed = ALLOWED_KEYWORDS | (INT_KEYWORDS if ints else set()) | (BIT_BUILTINS if "bits" in allow else set()) | \
-        ({"__builtin_memcpy"} if "memcpy" in allow else set())
+        ({"__builtin_memcpy"} if "memcpy" in allow else set()) | \
+        ({"const", "restrict"} if "const" in allow else set())
     lit = INT_LIT_SUFFIX if ints else INT_LIT
     toks = list(tokens(text))
     for i, (ln, kind, val) in enumerate(toks):
@@ -100,8 +207,7 @@ def check(text, allow=()):
                 errs.append((ln, f"punctuator outside the slice: {val}"))
             elif val == "(" and "fnptr" not in allow and [t[2] for t in toks[i + 1:i + 2]] == ["*"] \
                     and not (i and toks[i - 1][2] in ("if", "while", "for", "switch")) \
-                    and [t[1] for t in toks[i + 2:i + 3]] == ["id"] \
-                    and [t[2] for t in toks[i + 3:i + 5]] == [")", "("]:
+                    and fnptr_name(toks, i + 2):
                 errs.append((ln, "function-pointer declarator"))
             elif val == "(":
                 # A cast: "(" type-name ")" where an expression is expected,
@@ -149,19 +255,45 @@ def check(text, allow=()):
                              and inner[0][2] not in C_KEYWORDS and b >= 0 and toks[b][2] in DECL_KEYWORDS)
                     if control or not (k >= 0 and k + 1 < i - 1 and toks[k + 1][2] == "*" or named):
                         prev = None
+                # With const, the qualifiers are part of the type name, on the
+                # base type and after each `*`.
+                quals = ("const", "restrict") if "const" in allow else ()
                 j = i + 1
                 base = []
-                while j < len(toks) and toks[j][2] in names:
+                while j < len(toks) and (toks[j][2] in names or toks[j][2] in quals):
                     base.append(toks[j][2])
                     j += 1
+                # The abstract declarator: `*`s and qualifiers, under
+                # parentheses too (`(const void (*))p` is `(const void *)p`),
+                # and after a `*` array suffixes (`(const int (*)[1])p`,
+                # a pointer to an array).
                 stars = 0
-                while base and j < len(toks) and toks[j][2] == "*":
-                    stars += 1
+                depth = 0
+                while any(b in names for b in base) and j < len(toks) and (
+                        toks[j][2] in ("*", "(") + quals or toks[j][2] == ")" and depth > 0
+                        or toks[j][2] == "[" and stars):
+                    if toks[j][2] == "[":
+                        nest = 1
+                        while nest and j + 1 < len(toks):
+                            j += 1
+                            nest += {"[": 1, "]": -1}.get(toks[j][2], 0)
+                    stars += toks[j][2] == "*"
+                    depth += {"(": 1, ")": -1}.get(toks[j][2], 0)
                     j += 1
-                if base and j < len(toks) and toks[j][2] == ")" and not (
+                if any(b in names for b in base) and j < len(toks) and toks[j][2] == ")" and not (
                         prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"
                                   or (ints and prev[2] == "sizeof"))):
-                    if not ints:
+                    # The one pointer cast in the slice the generator writes:
+                    # to `const int *`, a qualification conversion of an
+                    # `int *` (C17 6.3.2.3p2).
+                    # Of an integer literal only when its value is 0, a null
+                    # pointer constant however spelt (`0x0`, `(0)`, `-0`;
+                    # C17 6.3.2.3p3); `(const int *)(1)` or `-1` is an
+                    # integer-to-pointer conversion.
+                    if quals and stars == 1 and sorted(base) == ["const", "int"] and toks[j - 1][2] == "*" \
+                            and cast_operand_ok(toks, j + 1):
+                        pass
+                    elif not ints:
                         errs.append((ln, "cast"))
                     elif stars or "void" in base:
                         errs.append((ln, "cast to a pointer or void type"))

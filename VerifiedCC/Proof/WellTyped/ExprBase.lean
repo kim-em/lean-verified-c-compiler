@@ -66,14 +66,16 @@ def ObjTy (q : QualType) : Prop :=
   (Slice.QualType.object? q).isSome = true ∨ (Slice.QualType.compObject? q).isSome = true
 
 /-- `Typed`'s fact of an expression: as a value, `Typed.expr`, of a slice
-type or `void`; as a designator, `Typed.lvalue`, unqualified. -/
+type or `void`; as a designator, `Typed.lvalue`, of an object type of
+the slice. -/
 def Res (X : Typed.Ctx) (e : Expr) : Prop :=
   (e.cat = .rvalue → Typed.expr X e = true ∧ ValTy e.ty) ∧
     (e.cat = .lvalue → Typed.lvalue X e = true ∧ ObjTy e.ty)
 
 /-! ### Types of the slice -/
 
-theorem object_quals {q : QualType} (h : (Slice.QualType.object? q).isSome = true) : q.quals = {} := by
+theorem object_quals {q : QualType} (h : (Slice.QualType.object? q).isSome = true) :
+    Slice.sliceQuals q.quals = true := by
   obtain ⟨t, qs, w⟩ := q
   cases t
   case array e len =>
@@ -81,29 +83,30 @@ theorem object_quals {q : QualType} (h : (Slice.QualType.object? q).isSome = tru
     case fixed n =>
       simp only [Slice.QualType.object?, QualType.quals] at h ⊢
       split at h
-      · rename_i hc; simp only [Bool.and_eq_true] at hc; exact plain_iff.1 hc.1
+      · rename_i hc; simp only [Bool.and_eq_true] at hc; exact hc.1
       · cases h
     all_goals exact slice_quals' (by simpa [Slice.QualType.object?] using h)
   all_goals exact slice_quals' (by simpa [Slice.QualType.object?] using h)
 
-theorem compObject_quals {q : QualType} (h : (Slice.QualType.compObject? q).isSome = true) : q.quals = {} := by
+theorem compObject_quals {q : QualType} (h : (Slice.QualType.compObject? q).isSome = true) :
+    Slice.sliceQuals q.quals = true := by
   obtain ⟨t, qs, w⟩ := q
   cases t
   case composite c =>
     simp only [Slice.QualType.compObject?, QualType.quals] at h ⊢
     split at h
-    · rename_i hc; exact plain_iff.1 hc
+    · rename_i hc; exact hc
     · cases h
   case array e len =>
     obtain ⟨et, eq, ew⟩ := e
     cases et <;> cases len <;> simp only [Slice.QualType.compObject?, QualType.quals, Option.isSome_none,
       Bool.false_eq_true] at h ⊢
     split at h
-    · rename_i hc; simp only [Bool.and_eq_true] at hc; exact plain_iff.1 hc.1.1
+    · rename_i hc; simp only [Bool.and_eq_true] at hc; exact hc.1.1
     · cases h
   all_goals simp [Slice.QualType.compObject?] at h
 
-theorem ObjTy.quals {q : QualType} (h : ObjTy q) : q.quals = {} :=
+theorem ObjTy.quals {q : QualType} (h : ObjTy q) : Slice.sliceQuals q.quals = true :=
   h.elim object_quals compObject_quals
 
 theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}

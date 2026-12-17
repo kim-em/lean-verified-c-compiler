@@ -39,8 +39,9 @@ title = "const-qualified types in the intake"
 order = 10
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = []
+prs = [222]
 issues = []
+note = "const and restrict are in with #222; a type quoting const is refused for its other part (volatile, void, float), so no rule maps to this"
 
 [[unblocker]]
 id = "strings"
@@ -298,11 +299,6 @@ unblocker = "functions"
 [[rule]]
 code = "slice.string"
 unblocker = "strings"
-
-[[rule]]
-code = "slice.type"
-quoted = "\\bconst\\b"
-unblocker = "const"
 
 [[rule]]
 code = "slice.type"
