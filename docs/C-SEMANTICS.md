@@ -5378,7 +5378,7 @@ to a flag whose generation has completed, with no waiter left and
 ordered after the completion, starts a new generation, and the next
 `call_once` on it runs its function again, as glibc does. A write over a
 claimed generation, or one unordered with the completion, is a
-representation mismatch and undefined (7.1.4p1). <a id="c17-124"></a>*Departure from C17 (7.26.2.1p2), follows glibc*: C17 calls the function only the first time `call_once` is called with that value of `flag`, and the reset does not change the pointer; an execution that takes the reset path is outside the concurrency profile's C17 corollary. Tests, with the contract (PR C4c): an ordered reinitialisation reruns the function; an unordered one, and one over a claimed generation, are a mismatch (`wrong`).
+representation mismatch and undefined (7.1.4p1). <a id="c17-125"></a>*Departure from C17 (7.26.2.1p2), follows glibc*: C17 calls the function only the first time `call_once` is called with that value of `flag`, and the reset does not change the pointer; an execution that takes the reset path is outside the concurrency profile's C17 corollary. Tests, with the contract (PR C4c): an ordered reinitialisation reruns the function; an unordered one, and one over a claimed generation, are a mismatch (`wrong`).
 
 ## The environment (open semantics)
 

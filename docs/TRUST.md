@@ -1171,6 +1171,12 @@ with the concurrency statements.
   the program's undefined behaviour. So owner-death recovery
   (`EOWNERDEAD`) and the priority protocols are not modelled, and an
   execution that uses them is outside what the theorems cover.
+- **Foreign components do not cancel threads or register cleanup
+  handlers** (CONCURRENCY.md, 2.1). The separate-link driver's scan of
+  six cancellation and cleanup symbols catches only part of this: a
+  foreign worker built with `-fexceptions` registers an unwind cleanup
+  for `pthread_cleanup_push` without referencing any of them, so the
+  rest is this premise.
 
 ## 3. The loader assumption `Loaded` (`X64.lean:390`)
 

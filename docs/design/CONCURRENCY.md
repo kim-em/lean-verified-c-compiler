@@ -1109,7 +1109,13 @@ call into the units at `start` with argument `arg`. So:
   components do not cancel threads or register cleanup handlers. The
   separate-link driver also refuses a foreign object whose undefined
   symbols include any of the six symbols above, and a driver test links
-  such a wrapper object and expects the refusal. `pthread_exit` first ends the
+  such a wrapper object and expects the refusal. **The scan is
+  partial**: a C worker built with `-fexceptions` that uses
+  `pthread_cleanup_push` and `pthread_exit` gets an unwind cleanup and
+  references none of the six (observed on the pinned host), and runs
+  its handler during `pthread_exit` with no cancellation. So the
+  premise stays an environment assumption in `docs/TRUST.md`, and that
+  build mode is a control of the link test, which the scan accepts. `pthread_exit` first ends the
   automatic objects of every frame on the thread's stack (the early
   unwind of 1.2 item 21), then runs the TSS destructors (the
   `pthread_key_create` ones too) while the thread-local objects live;
@@ -1897,7 +1903,14 @@ The contracts use them like this:
   returns its handle makes, in the same response, the `spawn` of the
   new `TId` and an environment operation that installs the handle in
   the map (`EnvOp.threadHandle h t`), so a compiled caller's join
-  resolves it and acquires the worker's end release. A mixed-unit test
+  resolves it and acquires the worker's end release. **Every `spawn`
+  counts in the runtime's thread count**: the count rises at the
+  `spawn` itself when no named creation contract's pending step has
+  already raised it for that thread (a foreign factory's spawn), and
+  at that step otherwise, so a named creation is not counted twice. A
+  regression has the initial thread call `thrd_exit` while a
+  factory-created worker still runs, and checks that exit processing
+  waits for the worker. A mixed-unit test
   has a foreign factory return a worker's `pthread_t`, the worker write
   a payload, and a compiled thread join it and read the payload with no
   race. `thrd_join` and `thrd_detach` on a handle
@@ -2272,7 +2285,16 @@ The contracts use them like this:
   `realloc` of a pointer that is not null and was not returned by a
   memory management function, or whose space was already deallocated,
   undefined. The contracts check the argument before their operation
-  list, against the live allocations they returned: `free(NULL)` is a
+  list, against the **ledger of live `malloc`-compatible allocations**:
+  the ones the named contracts returned, and the ones a foreign
+  allocator call registers there (`EnvOp.mallocBlock b`, made by a
+  foreign component whose response returns a block it obtained from
+  `malloc`, so a compiled caller may free it, as 7.22.3.3p2 allows
+  across any boundary). A block made by a generic `EnvOp.alloc` is not
+  in the ledger unless so registered. A mixed-unit test has a foreign
+  factory return a live `malloc` block and a compiled caller free it,
+  defined; the same with an unregistered `EnvOp.alloc` block is
+  `wrong`. `free(NULL)` is a
   no-op with no release, an argument that is neither null nor the base
   of a live allocated block is `wrong` (the program's UB, not
   `Mem.EnvBadOps.freeBad`, which charges a bad operation of the
@@ -2401,7 +2423,12 @@ The `pthread_*` contracts are written from **POSIX.1-2017** (decision
 D10, resolved (a)): its *Memory Synchronization* section (XBD 4.12) and
 the function pages of the calls the profile supports
 (`pthread_create`, `pthread_join`, `pthread_detach`, `pthread_exit`,
-`pthread_mutex_*`, `pthread_cond_*`, `pthread_once`,
+`pthread_mutex_*`, `pthread_cond_*` (process-private only: `Intake`
+refuses `pthread_condattr_setpshared` and taking its address, a POSIX
+completeness gap, and a unit's use of a condition variable or
+attribute object that a foreign component made process-shared is
+`envBad`, since another process's signal is outside the waiter
+registry; tests cover both), `pthread_once`,
 `pthread_key_create` and the rest of the TSD calls, and
 `pthread_attr_init`, `pthread_attr_setdetachstate` and
 `pthread_attr_destroy`), recorded in `docs/SOURCES.md`; C4c adds them
@@ -2448,13 +2475,18 @@ thread is started". So:
   no prior hand-off), initialised from the symbol's initialiser, the units' or the
   environment's bytes, as static objects are (`InitMem`). **The
   initialisation is recorded as non-atomic writes of the new thread**,
-  with origin `prog`, at the start of its clock (just after the
+  with **the spawn's origin**: `prog` for a thread the units create
+  (`thrd_create`, `pthread_create` from a unit), `env` for a thread a
+  foreign component starts on its own account, at the start of its clock (just after the
   creator's snapshot, 2.2): unlike the initial process memory, a new
   thread's TLS is initialised while other threads run. If the new
   thread publishes a pointer to one of its thread-local objects with a
   relaxed store, another thread that reads the object without an
   acquire races with that initialisation. A test checks relaxed
-  publication (a race) against release/acquire (none);
+  publication (a race) against release/acquire (none); a foreign-spawn
+  variant, whose worker passes a foreign-defined thread-local's
+  address to a compiled callback that publishes it relaxed, expects
+  `envWrong` for a compiled peer's unordered read;
 - **the environment's own thread-local objects** that a call hands to
   the program, which no unit declares: `__errno_location` returns a
   pointer into the acting thread's static TLS (glibc's `errno` is
@@ -6328,8 +6360,13 @@ once, which the per-thread proofs plug into:
      acquisition, since a peer's `seq_cst` fence can run between the
      acquisition and the copy; C5c's grouped list for the lock path puts
      its one environment step there), a `seq_cst` load at the `mov` that
-     reads (from `mem` or from its own buffer), and a `seq_cst` fence
-     at its `mfence` or `lock or`. A lock-path schedule has a 24-byte
+     reads (from `mem` or from its own buffer), **a compare-exchange
+     that fails with `seq_cst` failure order at its locked instruction**
+     (the failed `lock cmpxchg`, inline or exact-width: a read in S,
+     not an RMW), and a `seq_cst` fence at its `mfence` or `lock or`. An
+     S-order regression has a failed `seq_cst` compare-exchange and a
+     peer's `seq_cst` store and load, and checks the failure read's
+     place in S, not only the drain. A lock-path schedule has a 24-byte
      `seq_cst` helper store take its locks, a peer run a `seq_cst` fence
      before the copy and then a `seq_cst` load of the object, and checks that S puts the fence before the store and that
      the load waits for the hashed lock and returns the new value after
