@@ -8,7 +8,7 @@ import VerifiedCC.Backend.X64.Mx.Live
 import Lean.Compiler.IR
 
 /-!
-# Tests of baseline instruction selection
+# Tests of instruction selection
 
 Independent of the proofs: they import only `select` and the `Mx`
 definitions. Selection of a whole function runs `Cfg` liveness (the
@@ -27,6 +27,13 @@ function.
   signedness), `shr_signed_sar`, `shr_unsigned_shr`, `conv_narrow_free`
   (no code), `conv_widen_sign`, `conv_widen_zero`, `div_tile`, `rem_tile`,
   `ptrAdd_scales`, `ptrCmp_unsigned`, `load_slot_direct`;
+* the optional rules' choices (`Rules.opt`): `ptrAdd_imm`, `ptrAdd_imm_neg`
+  (one `add` of the immediate), `ptrAdd_lea`, `ptrAdd_lea_1` (one `lea`),
+  `ptrAdd_scale_other` (a scale `lea` lacks: the baseline),
+  `add_const_left`, `mul_const_left` (a constant left operand as the
+  immediate), `sub_const_left` (not commutative: the baseline),
+  `cmp_const_left_signed`, `cmp_const_left_unsigned` (the mirrored
+  condition), `ptrAdd_imm_baseline` (the baseline with no optional rule);
 * `all_select_ok` (a `#guard`): a function using every instruction and every
   expression former selects to a unit `Mx.Unit.check` accepts;
 * `call_args_signedness`: call arguments carry their widths and
@@ -302,6 +309,53 @@ theorem ptrCmp_unsigned : (selInstr [] (.ptrCmp (ti 0) .lt (.temp pt) .null) 0).
 
 theorem load_slot_direct : (selInstr [] (.load (ti 0) (.slot 3) 4) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
   decide +kernel
+
+/-! ### The optional rules (`Rules.opt`, PR 6c) -/
+
+/-- A constant offset: one `add` of the immediate `c * scale`. -/
+theorem ptrAdd_imm : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.const 3) 4 none) 0).1 =
+    [.alu .add .b64 (tempReg pt) (tempReg pt) (.imm 12)] := by decide +kernel
+
+/-- A negative constant offset: the immediate wraps at 64 bits. -/
+theorem ptrAdd_imm_neg : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.const (-1)) 8 none) 0).1 =
+    [.alu .add .b64 (tempReg pt) (tempReg pt) (.imm (BitVec.ofInt 64 (-8)))] := by decide +kernel
+
+/-- A scale of 1, 2, 4 or 8: one `lea` with the offset as the index. -/
+theorem ptrAdd_lea : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.temp ot) 4 none) 0).1 =
+    [.lea (tempReg pt) { base := .reg (tempReg pt), index := some (tempReg ot, .s4) }] := by decide +kernel
+
+theorem ptrAdd_lea_1 : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.temp ot) 1 none) 0).1 =
+    [.lea (tempReg pt) { base := .reg (tempReg pt), index := some (tempReg ot, .s1) }] := by decide +kernel
+
+/-- Another scale: `leaScale` rejects it, so the baseline. -/
+theorem ptrAdd_scale_other : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.temp ot) 12 none) 0).1 =
+    [.alu .imul .b64 (tmpReg 0) (tempReg ot) (.imm 12), .alu .add .b64 (tempReg pt) (tempReg pt) (.reg (tmpReg 0))] := by
+  decide +kernel
+
+/-- A constant left operand of a commutative operator: the immediate. -/
+theorem add_const_left : (selExpr Rules.opt (.bin .add (.const 5) s32) 0).1 =
+    [.alu .add .b32 (tmpReg 0) (tempReg (⟨2⟩ : Temp (.int .b32 true))) (.imm 5)] := by decide +kernel
+
+theorem mul_const_left : (selExpr Rules.opt (.bin .mul (.const 5) u32) 0).1 =
+    [.alu .imul .b32 (tmpReg 0) (tempReg (⟨1⟩ : Temp (.int .b32 false))) (.imm 5)] := by decide +kernel
+
+/-- Subtraction does not commute: the baseline, the constant in a register. -/
+theorem sub_const_left : (selExpr Rules.opt (.bin .sub (.const 5) s32) 0).1 =
+    [.mov .b64 (tmpReg 0) (.imm 5), .alu .sub .b32 (tmpReg 1) (tmpReg 0) (.reg (tempReg (⟨2⟩ : Temp (.int .b32 true))))] := by
+  decide +kernel
+
+/-- A constant left operand of a comparison: the mirrored condition, `5 < x`
+as `x > 5`, signed `g` and unsigned `a`. -/
+theorem cmp_const_left_signed : (selExpr Rules.opt (.cmp .lt (.const 5) s32) 0).1 =
+    [.setcc .b32 .g (tmpReg 0) (tempReg (⟨2⟩ : Temp (.int .b32 true))) (.imm 5)] := by decide +kernel
+
+theorem cmp_const_left_unsigned : (selExpr Rules.opt (.cmp .ge (.const 5) u32) 0).1 =
+    [.setcc .b32 .be (tmpReg 0) (tempReg (⟨1⟩ : Temp (.int .b32 false))) (.imm 5)] := by decide +kernel
+
+/-- Without the optional rules, the baseline: the constant in a register. -/
+theorem ptrAdd_imm_baseline : (selInstr [] (.ptrAdd pt (.temp pt) (.const 3) 4 none) 0).1 =
+    [.mov .b64 (tmpReg 0) (.imm 3), .alu .imul .b64 (tmpReg 1) (tmpReg 0) (.imm 4),
+      .alu .add .b64 (tempReg pt) (tempReg pt) (.reg (tmpReg 1))] := by decide +kernel
 
 /-! ### Every former -/
 
