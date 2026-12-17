@@ -132,7 +132,7 @@ static void test_list_sort(void)
 	static struct item items[N];
 	struct list_head head, *p;
 	unsigned long h = 0;
-	int i, n = 0, ok = 1, prev_key = -1, prev_seq = -1, back = 1;
+	int i, n = 0, ok = 1, prev_key = -1, prev_seq = -1, back = 1, closed;
 
 	head.next = head.prev = &head;
 	for (i = 0; i < N; i++) {
@@ -149,7 +149,9 @@ static void test_list_sort(void)
 	 * HEAD's through p->next->prev below. */
 	if (head.next->prev != &head)
 		back = 0;
-	for (p = head.next; p != &head; p = p->next) {
+	/* At most N nodes, so a chain that cycles without returning to HEAD
+	 * ends the walk; the N-th node's next must then be HEAD. */
+	for (p = head.next; p != &head && n < N; p = p->next) {
 		struct item *it = ITEM_OF(p);
 		if (it->key < prev_key || (it->key == prev_key && it->seq < prev_seq))
 			ok = 0;
@@ -160,8 +162,10 @@ static void test_list_sort(void)
 		h = mix(h, (unsigned long)it->seq);
 		n++;
 	}
-	printf("list_sort: %d of %d nodes, stable order %d, prev links %d, checksum %lu\n", n, N, ok, back, h);
-	if (!(n == N && ok && back))
+	closed = p == &head;
+	printf("list_sort: %d of %d nodes, back to the head %d, stable order %d, prev links %d, checksum %lu\n",
+	       n, N, closed, ok, back, h);
+	if (!(n == N && closed && ok && back))
 		failed = 1;
 }
 

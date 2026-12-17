@@ -258,7 +258,9 @@ gen = ["scripts/tracker/packages/linux/gen-crc32table.sh"]
 # of its targets and C17 leaves undefined: inffast.c converts an odd
 # address to `unsigned short *` (6.3.2.3p7) before taking its bytewise
 # path, and crc32.c steps a u32 pointer over byte data (the driver's
-# buffers are u32 arrays, so its arithmetic at least stays in one). gcc's
+# buffers are u32 arrays, so its word arithmetic at least stays in one)
+# and, for the last bytes, steps a u8 pointer back before an element's
+# bytes, `(u8 *)(b + 1) - 1` (6.3.2.3p7, 6.5.6p8). gcc's
 # x86-64 build, the reference, checks its own results (the driver exits 1
 # otherwise).
 defs = ["-DCONFIG_64BIT=1", "-fno-strict-aliasing"]

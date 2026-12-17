@@ -2148,16 +2148,26 @@ check("packages: the Lean benchmark sources are pinned at lean-toolchain's tag, 
       lsha_ is not None and lsha_.group(2) == ltag_ and lurls_ and all(u_ == lsha_.group(1) for u_ in lurls_))
 # emit.sh runs lean through `elan run TOOLCHAIN lean` and stops, writing
 # no C, when its githash is not the record's commit. A stand-in elan on
-# PATH answers with another commit, then the right one (and gets as far as
-# compiling); a decoy `lean`, ahead of it on PATH, must never run.
+# PATH answers with another commit, then the right one (and then writes
+# the C and names a stand-in prefix); a decoy `lean`, ahead of it on PATH,
+# must never run.
 lfake_ = tempfile.mkdtemp(prefix="vcc-tracker-lean-")
+# A stand-in toolchain prefix: lean.h, and of the optional static
+# libraries only libc++.a and libuv.a.
+os.makedirs(os.path.join(lfake_, "prefix", "include", "lean"))
+os.makedirs(os.path.join(lfake_, "prefix", "lib", "lean"))
+for a_ in ("libc++.a", "libuv.a"):
+    open(os.path.join(lfake_, "prefix", "lib", a_), "w").close()
 with open(os.path.join(lfake_, "lean"), "w") as f:
     f.write('#!/bin/sh\necho decoy >> "' + lfake_ + '/calls"\nexit 7\n')
 os.chmod(os.path.join(lfake_, "lean"), 0o755)
 for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "right")):
     with open(os.path.join(lfake_, "elan"), "w") as f:
         f.write('#!/bin/sh\necho "$*${LEAN_PATH+ LEAN_PATH=set}" >> "' + lfake_ + '/calls"\n'
-                'case "$4" in --githash) echo ' + lh_ + ';; *) exit 9;; esac\n')
+                'case "$4" in --githash) echo ' + lh_ + ';;\n'
+                ' --print-prefix) echo "' + lfake_ + '/prefix";;\n'
+                ' --root=*) [ "$5" = -c ] && echo "/* emitted from $7 */" > "$6";;\n'
+                ' *) exit 9;; esac\n')
     os.chmod(os.path.join(lfake_, "elan"), 0o755)
     lgen_ = tempfile.mkdtemp(dir=lfake_)
     lp_ = subprocess.run(["bash", os.path.join(ROOT, "scripts", "tracker", "packages", "lean", "emit.sh"),
@@ -2173,9 +2183,19 @@ for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "righ
               and os.listdir(lgen_) == [] and lcalls_ == [lrun_ + "--githash"])
     else:
         check("packages: emit.sh runs lean-toolchain's lean through elan run, with no LEAN_PATH, never PATH's lean",
-              lp_.returncode == 9 and len(lcalls_) == 2
+              lp_.returncode == 0 and len(lcalls_) == 3
               and all(c_.startswith(lrun_) for c_ in lcalls_)
               and not any("LEAN_PATH=set" in c_ or c_ == "decoy" for c_ in lcalls_))
+        llib_ = os.path.join(lfake_, "prefix", "lib")
+        lla_ = open(os.path.join(lgen_, "link-args")).read().splitlines() if os.path.isfile(
+            os.path.join(lgen_, "link-args")) else None
+        check("packages: emit.sh writes the C, the lean.h include path and the runtime's link arguments",
+              lp_.returncode == 0
+              and open(os.path.join(lgen_, "binarytrees.c")).read().startswith("/* emitted from ")
+              and "compile_bench/binarytrees.lean" in open(os.path.join(lgen_, "binarytrees.c")).read()
+              and os.path.realpath(os.path.join(lgen_, "lean")) == os.path.realpath(os.path.join(lfake_, "prefix", "include", "lean"))
+              and lla_ == ["-L" + llib_ + "/lean", "-lInit", "-lleanrt", "-lInit", "-lleanrt", "-lcadical",
+                           llib_ + "/libc++.a", llib_ + "/libuv.a", "-lpthread", "-ldl", "-lm"])
 shutil.rmtree(lfake_, ignore_errors=True)
 # (4) fetched only by the tracker workflow: not by the gate, CI, the
 # nightly job or tests/run.sh.

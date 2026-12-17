@@ -340,16 +340,16 @@ licence-evidence: the headers of s_floor.c, s_trunc.c and s_round.c (the GNU Les
 redistributed: nothing; fetched by "bench/fetch.sh glibc-libm" in the tracker workflow and local collect runs only
 used-by: scripts/tracker/programs.toml program "glibc-libm" (the software tracker, docs/TRACKER.md)
 note: kind tool, not bench: tracker input. A compile input only. Under the clean-room rule of docs/TRACKER.md (*Packages*) these files are not reference material for lean-cc's design, semantics or runtime, and nobody working on those reads them for it; only their #include lines and the names they use were read, to write the interface-only stand-ins in scripts/tracker/packages/glibc-libm/include.
-note: Single files, from sourceware's git web interface at the tag's commit (blob_plain), rather than the 40 MB release tarball that fetch.sh would re-extract on every verification.
-fetch: 20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95 COPYING.LESSERv2 https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=COPYING.LESSERv2;hb=c3a3a9808ad3ab4a3336836833f83288b672ccbf
-fetch: b22a69aa3f80a5201818c66cb0df0f25f9fa13cf5861b0093a058dbd12d50dce LICENSES https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=LICENSES;hb=c3a3a9808ad3ab4a3336836833f83288b672ccbf
-fetch: 0480ad7aebc8a9a16436ec814c6b5f3fd848e0aa2dde339ea764f3ea52596724 sysdeps/ieee754/dbl-64/s_ceil.c https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=sysdeps/ieee754/dbl-64/s_ceil.c;hb=c3a3a9808ad3ab4a3336836833f83288b672ccbf
-fetch: 5df891ba4795af547b0a47a19d3e3e044d9e8662ee6d4453a367ce3b2e904932 sysdeps/ieee754/dbl-64/s_copysign.c https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=sysdeps/ieee754/dbl-64/s_copysign.c;hb=c3a3a9808ad3ab4a3336836833f83288b672ccbf
-fetch: b2aefd350c70e242ae197dde716531cf02fca9767d26510654c95c0ad2e37d67 sysdeps/ieee754/dbl-64/s_fabs.c https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=sysdeps/ieee754/dbl-64/s_fabs.c;hb=c3a3a9808ad3ab4a3336836833f83288b672ccbf
-fetch: 19f8e6760db69904dfc4070422d363189d3d6bb24c1ae60bad0687b8bd32ffa8 sysdeps/ieee754/dbl-64/s_floor.c https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=sysdeps/ieee754/dbl-64/s_floor.c;hb=c3a3a9808ad3ab4a3336836833f83288b672ccbf
-fetch: 85730d490cb72777feb00cad30530e7a3af869ac6cbaca9a743da47d6e3a9f98 sysdeps/ieee754/dbl-64/s_rint.c https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=sysdeps/ieee754/dbl-64/s_rint.c;hb=c3a3a9808ad3ab4a3336836833f83288b672ccbf
-fetch: 53b27bc599657104da583140e5b6e0c3518ff25a56cf0db29e7db7f088a71dae sysdeps/ieee754/dbl-64/s_round.c https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=sysdeps/ieee754/dbl-64/s_round.c;hb=c3a3a9808ad3ab4a3336836833f83288b672ccbf
-fetch: fbb8f233e1ee2a4cca0ec23fcb98add48cca9b46930ef609dda5d7ae534af5ed sysdeps/ieee754/dbl-64/s_trunc.c https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=sysdeps/ieee754/dbl-64/s_trunc.c;hb=c3a3a9808ad3ab4a3336836833f83288b672ccbf
+note: Single files at the tag's commit, from the GitHub mirror of sourceware's glibc.git (bminor/glibc; sourceware's git web interface rate-limits a cold fetch with HTTP 429), rather than the 40 MB release tarball that fetch.sh would re-extract on every verification. The checksums are those of sourceware's files at the commit: the mirror's are identical, and fetch.sh verifies them.
+fetch: 20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95 COPYING.LESSERv2 https://raw.githubusercontent.com/bminor/glibc/c3a3a9808ad3ab4a3336836833f83288b672ccbf/COPYING.LESSERv2
+fetch: b22a69aa3f80a5201818c66cb0df0f25f9fa13cf5861b0093a058dbd12d50dce LICENSES https://raw.githubusercontent.com/bminor/glibc/c3a3a9808ad3ab4a3336836833f83288b672ccbf/LICENSES
+fetch: 0480ad7aebc8a9a16436ec814c6b5f3fd848e0aa2dde339ea764f3ea52596724 sysdeps/ieee754/dbl-64/s_ceil.c https://raw.githubusercontent.com/bminor/glibc/c3a3a9808ad3ab4a3336836833f83288b672ccbf/sysdeps/ieee754/dbl-64/s_ceil.c
+fetch: 5df891ba4795af547b0a47a19d3e3e044d9e8662ee6d4453a367ce3b2e904932 sysdeps/ieee754/dbl-64/s_copysign.c https://raw.githubusercontent.com/bminor/glibc/c3a3a9808ad3ab4a3336836833f83288b672ccbf/sysdeps/ieee754/dbl-64/s_copysign.c
+fetch: b2aefd350c70e242ae197dde716531cf02fca9767d26510654c95c0ad2e37d67 sysdeps/ieee754/dbl-64/s_fabs.c https://raw.githubusercontent.com/bminor/glibc/c3a3a9808ad3ab4a3336836833f83288b672ccbf/sysdeps/ieee754/dbl-64/s_fabs.c
+fetch: 19f8e6760db69904dfc4070422d363189d3d6bb24c1ae60bad0687b8bd32ffa8 sysdeps/ieee754/dbl-64/s_floor.c https://raw.githubusercontent.com/bminor/glibc/c3a3a9808ad3ab4a3336836833f83288b672ccbf/sysdeps/ieee754/dbl-64/s_floor.c
+fetch: 85730d490cb72777feb00cad30530e7a3af869ac6cbaca9a743da47d6e3a9f98 sysdeps/ieee754/dbl-64/s_rint.c https://raw.githubusercontent.com/bminor/glibc/c3a3a9808ad3ab4a3336836833f83288b672ccbf/sysdeps/ieee754/dbl-64/s_rint.c
+fetch: 53b27bc599657104da583140e5b6e0c3518ff25a56cf0db29e7db7f088a71dae sysdeps/ieee754/dbl-64/s_round.c https://raw.githubusercontent.com/bminor/glibc/c3a3a9808ad3ab4a3336836833f83288b672ccbf/sysdeps/ieee754/dbl-64/s_round.c
+fetch: fbb8f233e1ee2a4cca0ec23fcb98add48cca9b46930ef609dda5d7ae534af5ed sysdeps/ieee754/dbl-64/s_trunc.c https://raw.githubusercontent.com/bminor/glibc/c3a3a9808ad3ab4a3336836833f83288b672ccbf/sysdeps/ieee754/dbl-64/s_trunc.c
 
 [linux-lib]
 kind: tool
