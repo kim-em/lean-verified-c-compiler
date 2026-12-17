@@ -17,7 +17,8 @@
 
 /* The device: status bit 0 set means a byte is ready in data. Here the
    program plays both sides. Each read and write of them is one volatile
-   access (what an access is, C17 6.7.3p7 leaves to the implementation:
+   access (what an access is, C17 6.7.3 leaves to the implementation, in
+   paragraph 7 as N1570 and docs/PROFILE.md number it, 8 in N2176:
    docs/PROFILE.md, Volatile), and the compiler must perform them in
    order: each is in its own full expression (C17 6.8p4), and volatile
    accesses are observable behaviour (C17 5.1.2.3p6). */

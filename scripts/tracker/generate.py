@@ -537,10 +537,11 @@ def off_target(results, per_prog, ubs):
     RESULTS that do not show it (a row left out of the collection is not
     checked): [(name, witness, what is observed)]. As everywhere on the
     index, the verdict is lean-cc -O1's (program_status). A demo is on
-    target when lean-cc -O1 compiles it or refuses it for its witness
-    alone, with no diagnostics dropped (`truncated`);
-    one refused for anything else, or neither refused nor compiled (an
-    error, a failed link, missing inputs), is off target."""
+    target when lean-cc -O1 compiles it, whatever its diagnostics. A
+    refused one is on target when it is refused for its witness alone with
+    no diagnostics dropped (`truncated`), and off target otherwise; one
+    neither refused nor compiled (an error, a failed link, missing inputs)
+    is off target."""
     out = []
     for p in results.get("programs", []):
         if "witness" not in p:
@@ -551,10 +552,13 @@ def off_target(results, per_prog, ubs):
         if not isinstance(w, str) or w not in ubs or w == "unclassified":
             raise DataError(f"{p['name']}: witness {w!r} is not an unblocker id that can be witnessed")
         st, rs = program_status(p), set(per_prog.get(p["name"], {}))
-        # Checked here, before any page is written: the index names the
-        # verdict as text.
-        if not isinstance(st, str):
-            raise DataError(f"{p['name']}: lean-cc -O1 status {st!r} is not a string")
+        # Checked here, before any page is written: the pages show the
+        # status as text. The raw one is checked too, as missing inputs
+        # take precedence over it in the verdict but not on the page.
+        r1 = p.get("results", {}).get("lean-cc", {}).get("-O1") or {}
+        for s_ in (st, r1.get("status", "error")):
+            if not isinstance(s_, str):
+                raise DataError(f"{p['name']}: lean-cc -O1 status {s_!r} is not a string")
         if st == "ok" or (st == "refused" and rs == {w} and not truncated(p)):
             continue
         if st == "refused":

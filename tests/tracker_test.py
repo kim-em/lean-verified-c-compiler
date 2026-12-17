@@ -834,9 +834,8 @@ try:
           and gen.unwitnessed(gen.analyse(wres2_, wubs_, wrules_)[1]) == [])
     # Each demo's distinct refusals, as lean-cc -O1 writes them (every
     # distinct message, since a rule sees it before names are masked), classified by the real
-    # rules: each demo's set is its witness alone. mandel's comparison is
-    # given both ways: as the intake writes it now (it names no type and falls
-    # to aggregates) and as the message PR writes it (it names 'double').
+    # rules: each demo's set is its witness alone (mandel's comparison
+    # refusal names 'double').
     V_ = ("only the integer types other than __int128, and pointers to slice types, const or not, not volatile")
     G_ = ("only the integer types other than __int128, pointers to slice types and to structures and unions, "
           "structures and unions, and one-dimensional arrays of them, const or not, not volatile")
@@ -864,27 +863,21 @@ try:
                    ("slice.type", f"an arithmetic operator has type 'double', outside the slice ({V_})"),
                    ("slice.type", f"an assignment has type 'double', outside the slice ({V_})"),
                    ("slice.type", f"the lvalue conversion has type 'double', outside the slice ({V_})"),
-                   ("slice.expr", "floating constants are outside the slice")],
+                   ("slice.expr", "floating constants are outside the slice"),
+                   ("slice.expr", "a comparison of 'double' values outside the supported integer and pointer "
+                                  "comparisons")],
     }
-    cmp_now_ = ("slice.expr", "a comparison outside integer and pointer comparison")
-    cmp_typed_ = ("slice.expr", "a comparison of 'double' values outside the supported integer and pointer comparisons")
 
     def demo_fix_(name, pairs):
         return dict(refused_(name), witness=DEMOS[name][1],
                     diagnostics=[dict(code=c, message=m, repeats=1) for c, m in pairs])
-    dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_] + ([cmp_typed_] if n_ == "mandel" else []))
-                                 for n_ in DEMOS])
+    dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_]) for n_ in DEMOS])
     dfpp_, _, _ = gen.analyse(dfx_, wubs_, wrules_)
-    check("analyse: each demo's refusals (mandel's comparison as the message PR names it) make its witness the "
+    check("analyse: each demo's refusals make its witness the "
           "only blocker, and no demo is off target",
           sorted(dfpp_) == sorted(DEMOS)
           and all(set(dfpp_[n_]) == {DEMOS[n_][1]} for n_ in DEMOS)
           and gen.off_target(dfx_, dfpp_, wubs_) == [])
-    dfn_ = dict(wres_, programs=[demo_fix_("mandel", demo_diags_["mandel"] + [cmp_now_])])
-    dfnpp_, _, _ = gen.analyse(dfn_, wubs_, wrules_)
-    check("analyse: mandel's refusals with today's untyped comparison are floats and aggregates (off target)",
-          set(dfnpp_["mandel"]) == {"floats", "aggregates"}
-          and gen.off_target(dfn_, dfnpp_, wubs_) == [("mandel", "floats", ["floats", "aggregates"])])
     # A program whose diagnostics were capped (diagnostics_total above the
     # retained count) is not credited as anyone's only-blocker witness.
     wcap_ = dict(refused_("w-cap", "slice.vla"), diagnostics_total=2)
@@ -985,12 +978,16 @@ try:
     tie_code_ = (
         "import sys; sys.path.insert(0, sys.argv[1]); import generate as gen\n"
         "ubs = {u: dict(order=1, title='t') for u in ('b', 'a', 'w')}\n"
+        "pp = {'d-tie': {'b': {}, 'a': {}}}\n"
         "r = dict(programs=[dict(name='d-tie', witness='w', results={'lean-cc': {'-O1': dict(status='refused')}},"
         " diagnostics=[])])\n"
-        "print(list({'b', 'a'})[0], gen.off_target(r, {'d-tie': {'b': {}, 'a': {}}}, ubs)[0][2])\n")
-    tie_runs_ = [subprocess.run([sys.executable, "-I", "-c", tie_code_, os.path.join(ROOT, "scripts", "tracker")],
-                                capture_output=True, text=True, env=dict(os.environ, PYTHONHASHSEED=str(seed_)),
-                                timeout=60).stdout.split(" ", 1)
+        "print(list(set(pp['d-tie']))[0], gen.off_target(r, pp, ubs)[0][2])\n")
+    # Not -I or -E, which ignore PYTHONHASHSEED; -s and a bare environment
+    # instead, from the scratch directory.
+    tie_runs_ = [subprocess.run([sys.executable, "-s", "-c", tie_code_, os.path.join(ROOT, "scripts", "tracker")],
+                                capture_output=True, text=True, cwd=work, timeout=60,
+                                env={"PATH": os.environ.get("PATH", ""), "PYTHONHASHSEED": str(seed_)}).stdout
+                 .split(" ", 1)
                  for seed_ in range(1, 9)]
     check("off_target: the observed unblockers are in order, then title, then id (under hash seeds giving "
           "both set orders)",
@@ -1046,7 +1043,8 @@ try:
     # The same for a compiled demo (validated before its verdict is
     # looked at), and for a verdict that is not a string (null, a number).
     bad_rows_ = [demo_("d-typo", "float", status="ok"), demo_("d-null", "strings", status=None),
-                 demo_("d-num", "strings", status=1)]
+                 demo_("d-num", "strings", status=1),
+                 demo_("d-mlist", "strings", status=[], missing=["scripts/tracker/classics/d-mlist.c"])]
     bad_rcs_ = []
     for br_ in bad_rows_:
         with open(dpath_, "w") as f:
@@ -1057,8 +1055,8 @@ try:
         except Exception as e_:
             bad_rcs_.append(type(e_).__name__)
     check("generate: a compiled demo with a witness that is not an unblocker, and a demo whose lean-cc -O1 "
-          "status is null or a number, exit 1 and leave the earlier site exactly as it was",
-          bad_rcs_ == [1, 1, 1] and site_files_(os.path.join(work, "site-d4")) == before_site_)
+          "status is null, a number, or a list beside missing inputs, exit 1 and leave the earlier site exactly as it was",
+          bad_rcs_ == [1, 1, 1, 1] and site_files_(os.path.join(work, "site-d4")) == before_site_)
     # Both causes at once: each has its own summary line.
     with open(dpath_, "w") as f:
         json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function")]), f)

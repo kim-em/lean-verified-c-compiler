@@ -426,7 +426,7 @@ The *only-blocker demos* among the classics give the unblockers expected
 to land soon such a program: small programs of our own, each written to
 be refused for one unblocker alone (its `witness` in `programs.toml`,
 an unblocker id other than `unclassified`;
-its header names it too), so
+its leading comment names it too), so
 that its landing can turn a row green whatever order the others land in
 (whether it then compiles is to be seen, as above). A `printf` call with
 a string literal is both `varargs-calls` and `strings`, so each demo
@@ -446,10 +446,7 @@ collected). Only the demos in the results file are checked (a
 collection with `--only` leaves the others out). The index names
 every demo there off target, with what is observed, and `generate.py
 --check-witnesses` exits 3 for one as for a flagged unblocker (one
-summary line for each of the two, with its count, when there are any). `mandel.c` is off target, also showing `aggregates`,
-until the intake names the operand type of a refused comparison (a
-floating comparison's refusal names none today, so it goes to the
-`slice.expr` catch-all).
+summary line for each of the two, with its count, when there are any).
 `tests/tracker_test.py`, which does not run lean-cc,
 checks the demos' rows, that they run to their expected outputs, and that
 their own spelling keeps to these conventions: a textual check of the

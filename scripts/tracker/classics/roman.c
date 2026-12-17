@@ -12,8 +12,9 @@
  *
  * It prints 1 to 50, every multiple of 500 and 3999, then a checksum of
  * all 3999 numerals: their letters' character codes, so its value is the
- * one for ASCII, the execution character set of gcc, clang and lean-cc on
- * x86-64 Linux (C17 5.2.1 leaves the codes to the implementation).
+ * one for the ASCII codes of I V X L C D M, which those letters have with
+ * gcc, clang and lean-cc on x86-64 Linux (C17 5.2.1 leaves the codes to
+ * the implementation).
  */
 #include <stdio.h>
 

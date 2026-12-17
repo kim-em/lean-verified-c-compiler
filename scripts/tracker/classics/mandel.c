@@ -8,9 +8,8 @@
  * The floats demo: its only constructs outside lean-cc's intake are
  * floating ones (the type double, its constants and its operations,
  * comparisons included). No string literal is used and no variadic
- * function is called. Until the intake's refusal of a floating
- * comparison names its type (it names none today), the tracker also
- * shows aggregates for it (docs/TRACKER.md, Unblockers).
+ * function is called. The intake's refusal of its comparison names the
+ * type double, so the tracker classifies it as floats too.
  *
  * The coordinates and the recurrence are computed in double with + - * /,
  * and the escape test is zr2 + zi2 > 4.0. The picture is the same at
