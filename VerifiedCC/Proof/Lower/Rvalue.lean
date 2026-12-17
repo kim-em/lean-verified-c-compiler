@@ -143,7 +143,7 @@ theorem node_convPtr {cf fe : Bool} {ty : QualType} {e} (ih : IH X Y e)
   refine Succ.bindVal (ih he) hτ fun v hv => Succ.bind (succ_asTy hv) fun _ _ => Succ.pure ?_
   rcases Bool.or_eq_true_iff.1 hty with hty | hty
   · exact valOk_ptr hty _
-  · exact fun τ hτ => by rw [voidPtr_slice hty] at hτ; cases hτ
+  · exact valOk_voidPtr hty _
 
 theorem node_convInt {cf fe : Bool} (hc : Compat X Y) {ty : QualType} {k e} (ih : IH X Y e) (hk : Typed.intConv k = true)
     (h : Typed.node' Y ty (.conv k e cf fe) = true) : Succ (rvalueNode X ty (.conv k e cf fe)) (ValOk ty) := by
@@ -358,7 +358,7 @@ theorem node_memcpy {nm : String} {fe : Bool} {ty : QualType} {a b k : Ast.Expr}
   refine Succ.bind (Succ.pure (P := fun w : AExpr => w.1 = .ptr) rfl) fun w hw => ?_
   refine Succ.bind (succ_asTy hw) fun _ _ => ?_
   exact Succ.bind (succ_emitI _) fun _ _ =>
-    Succ.pure fun τ hτ => by rw [voidPtr_slice hty] at hτ; cases hτ
+    Succ.pure (valOk_voidPtr hty _)
 
 /-- A builtin with three operands: an overflow-checking one. -/
 theorem node_three {nm : String} {fe : Bool} (hc : Compat X Y) {ty : QualType} {bi a b p} (iha : IH X Y a) (ihb : IH X Y b)

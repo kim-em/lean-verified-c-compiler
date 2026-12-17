@@ -18,7 +18,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 area_list=(
   "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image"
   "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
-  "intake: tests/intake: accept/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
+  "intake: tests/intake: accept/ and accept-libc/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
@@ -1891,13 +1891,22 @@ run_as_gcc() { # name exe: as gcc's program, or for trap.c killed by SIGILL
 for f in "$root"/tests/intake/accept/*.c; do
   n=$(basename "$f" .c); o="$out/accept-$n"; mkdir -p "$o"; env=()
   if [ -e "$root/tests/intake/accept-env/$n.c" ]; then
-    "${fcc[@]}" "$root/tests/intake/accept-env/$n.c" -o "$o/env.o" || { fail "accept $n: compile its foreign component"; continue; }
+    # -fPIE: position-independent code, so that gcc's default PIE link
+    # (as on CI's toolchain) takes it too.
+    "${fcc[@]}" -fPIE "$root/tests/intake/accept-env/$n.c" -o "$o/env.o" || { fail "accept $n: compile its foreign component"; continue; }
     env=("$o/env.o")
   fi
   gcc -O0 -c "$f" -o "$o/gcc.o" || { fail "accept $n: gcc -c"; continue; }
   nm "$o/gcc.o" "${env[@]}" > "$o/nm.txt"; grep -q " T main$" "$o/nm.txt" || { fail "accept $n: no main in the unit or its foreign component"; continue; }
   gcc "$o/gcc.o" "${env[@]}" -o "$o/gcc-run" || { fail "accept $n: gcc link"; continue; }
   "$o/gcc-run" > "$o/exp.stdout"; echo $? > "$o/exp.exit"
+  # A unit with a fixed observation (NAME.stdout): gcc's program must exit
+  # 0 printing it, so that a foreign component doing nothing cannot pass.
+  if [ -e "${f%.c}.stdout" ]; then
+    if [ "$(cat "$o/exp.exit")" = 0 ] && cmp -s "$o/exp.stdout" "${f%.c}.stdout"; then
+      pass "accept $n: gcc's program exits 0 printing $n.stdout"
+    else fail "accept $n: gcc's program does not exit 0 printing $n.stdout"; continue; fi
+  fi
   exp_out="$o/exp.stdout"; exp_rc=$(cat "$o/exp.exit")
   [ "$n" = trap ] && trap_run "accept trap: gcc's program terminates abnormally after printing 0123456789:T" "$o/gcc-run" abnormal
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" "${env[@]}" -o "$o/lean-run" \
@@ -1918,6 +1927,85 @@ for f in "$root"/tests/intake/accept/*.c; do
       || { grep -q "must define 'int main(void)' in a C unit compiled by lean-cc" "$o/free.err" && [ ! -e "$o/free" ] \
            && pass "accept $n: freestanding link with a foreign main refused" || fail "accept $n: freestanding link: $(head -3 "$o/free.err")"; }
   fi
+done
+# --- tests/intake/accept-libc, end to end: units that call the C library
+#     (malloc, free, memset, ...), so linked with it only, never
+#     freestanding: each compiled by lean-cc (-c, and linked by lean-cc with
+#     the image checked) and by gcc; gcc's program must exit 0 printing
+#     NAME.stdout (so that it reached its end), and lean-cc's must print and
+#     exit as gcc's. gcc's reference is built with -fno-builtin, so that it
+#     calls the library too, and lean-cc's object must have at least as
+#     many call relocations of each function as the unit's `calls:` line
+#     names it (one name per call site: every call reaches the C library,
+#     none is an inline copy).
+libc_wrap="$out/accept-libc-wrap.c"
+cat > "$libc_wrap" <<'WRAP'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+void *__real_malloc(size_t n);
+void __real_free(void *p);
+void *__real_memset(void *d, int c, size_t n);
+void *__real_memcpy(void *d, const void *s, size_t n);
+void *__wrap_malloc(size_t n) { fprintf(stderr, "malloc %zu\n", n); return __real_malloc(n); }
+void __wrap_free(void *p) { fprintf(stderr, "free %s\n", p ? "ptr" : "null"); __real_free(p); }
+void *__wrap_memset(void *d, int c, size_t n) { fprintf(stderr, "memset %zu %d\n", n, c); return __real_memset(d, c, n); }
+void *__wrap_memcpy(void *d, const void *s, size_t n) { fprintf(stderr, "memcpy %zu\n", n); return __real_memcpy(d, s, n); }
+WRAP
+for f in "$root"/tests/intake/accept-libc/*.c; do
+  n=$(basename "$f" .c); o="$out/accept-libc-$n"; mkdir -p "$o"
+  gcc -O0 -fno-builtin "$f" -o "$o/gcc-run" || { fail "accept-libc $n: gcc"; continue; }
+  "$o/gcc-run" > "$o/exp.stdout"; echo $? > "$o/exp.exit"
+  if [ "$(cat "$o/exp.exit")" = 0 ] && cmp -s "$o/exp.stdout" "${f%.c}.stdout"; then
+    pass "accept-libc $n: gcc's program exits 0 printing $n.stdout"
+  else fail "accept-libc $n: gcc's program does not exit 0 printing $n.stdout"; continue; fi
+  exp_out="$o/exp.stdout"; exp_rc=$(cat "$o/exp.exit")
+  "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" -o "$o/lean-run" \
+    && check_run "accept-libc $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
+    || fail "accept-libc $n: lean-cc -c and gcc link"
+  calls=$(sed -n 's/^ *calls (one name per call site): \(.*\) \*\/$/\1/p' "$f")
+  if [ -z "$calls" ]; then fail "accept-libc $n: no calls: line"
+  elif objdump -r "$o/lean.o" > "$o/relocs.txt" 2>/dev/null; then
+    miss=""
+    for c in $(printf '%s\n' $calls | sort -u); do
+      want=$(printf '%s\n' $calls | grep -cx "$c")
+      got=$(grep -cE "R_X86_64_PLT32 +$c-0x" "$o/relocs.txt")
+      [ "$got" -ge "$want" ] || miss="$miss $c ($got of $want)"
+    done
+    if [ -z "$miss" ]; then pass "accept-libc $n: lean-cc's object has at least the call relocations its calls: line names, per function ($calls)"
+    else fail "accept-libc $n: lean-cc's object has too few call relocations:$miss"; fi
+  else fail "accept-libc $n: objdump -r of lean-cc's object"; fi
+  # Executed calls: gcc's program and lean-cc's object, each linked with
+  # wrappers (ld --wrap) that count the calls of malloc, free, memset and
+  # memcpy, one line per call in order with its byte count (and free's
+  # null arguments), and forward them to the C library, must both exit 0
+  # printing NAME.stdout and record the same calls, every wrapped call
+  # (also of a function the `calls:` line does not name), each function
+  # the line names called at least as often as it names it (a skipped,
+  # inlined, added or misdirected call changes the record). The relocation
+  # count above is a separate, static check.
+  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy"
+  if gcc -O0 -c "$libc_wrap" -o "$o/wrap.o" \
+     && gcc -O0 -fno-builtin "$f" "$o/wrap.o" $wraps -o "$o/gcc-traced" \
+     && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then
+    trc=0
+    for w in gcc lean; do
+      "$o/$w-traced" > "$o/$w-traced.stdout" 2> "$o/$w-traced.stderr" || trc=1
+      cmp -s "$o/$w-traced.stdout" "${f%.c}.stdout" || trc=1
+      cp "$o/$w-traced.stderr" "$o/$w-trace.txt"
+    done
+    for c in $(printf '%s\n' $calls | sort -u); do
+      want=$(printf '%s\n' $calls | grep -cx "$c")
+      got=$(grep -c "^$c " "$o/gcc-trace.txt")
+      [ "$got" -ge "$want" ] || trc=1
+    done
+    if [ "$trc" -eq 0 ] && cmp -s "$o/gcc-trace.txt" "$o/lean-trace.txt"; then
+      pass "accept-libc $n: lean-cc's program makes gcc's library calls ($(wc -l < "$o/gcc-trace.txt") calls, in order, with their sizes)"
+    else fail "accept-libc $n: library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"; fi
+  else fail "accept-libc $n: the traced links"; fi
+  "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
+    && check_run "accept-libc $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
+    || fail "accept-libc $n: link with the C library: $(head -3 "$o/dyn.err")"
 done
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 fi # intake
@@ -2152,11 +2240,12 @@ fi # scripts
 
 if area intake; then
 # --- C input: lean-c-frontend and the first-slice check (tests/intake).
-# Every file in accept/ (and every fixture source) is in the slice; every
+# Every file in accept/ and accept-libc/ (and every fixture source) is in
+# the slice; every
 # file in reject/ is not, for the reason its `expect:` line names. An
 # `expect: ID (frontend)` line means lean-c-frontend itself rejects it,
 # before the slice check.
-for f in "$root"/tests/intake/accept/*.c "$root"/tests/fixtures/*/[ab].c; do
+for f in "$root"/tests/intake/accept/*.c "$root"/tests/intake/accept-libc/*.c "$root"/tests/fixtures/*/[ab].c; do
   n=${f#"$root"/tests/}
   if "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "intake: accepts $n"
   else fail "intake: accepts $n: $(head -3 "$out/s1.err")"; fi
@@ -2187,7 +2276,7 @@ int main(void) {
   strcpy(b, a); strcat(b, a); strncpy(b, a, 2);
   const char *c = strchr(b, 'i');
   int r = (int)strlen(b) + strcmp(a, b) + strncmp(a, b, 2) + (c != 0) + (strstr(b, a) != 0);
-  r += atoi(a) + (int)strtol(a, 0, 10) + (getenv(a) != 0);
+  r += atoi(a) + (int)strtol(a, 0, 10) + (int)strtol(a, NULL, 10) + (getenv(a) != 0);
   FILE *f = fopen(a, a);
   if (f) { fputs(a, f); fclose(f); }
   puts(b);

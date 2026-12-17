@@ -39,8 +39,15 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   the conversions C17 6.5.16.2p3 makes (`compoundConv`);
 * `__builtin_memcpy`'s pointers are pointers of the slice converted to
   `void *` and `const void *`, and its size a constant from 0 to 4096
-  (`memcpyPtrOk`, `Slice.memcpyLen?`); a conversion to
-  `void *` is typed only as such an operand;
+  (`memcpyPtrOk`, `Slice.memcpyLen?`); `void *` and `const void *` are
+  pointer types of the slice (`.ptr .void`, typed by `qIsPtr` like the
+  others), and each operand must be both a `pointerToPointer` conversion
+  node and of an unqualified pointer type to `void`, whatever the
+  qualifiers of `void` (`qIsVoidPtr`; the frontend gives `void *` and
+  `const void *`): a bare operand already of the parameter's type, which
+  the frontend does not convert, has no such node and is refused (an
+  explicit cast from another pointer type, `(void *)&dst`, supplies it), and a conversion to
+  another pointer type has the node but not the type;
 * an lvalue conversion, `&`, an assignment or an increment is applied to
   a designator (a variable or `*e`); a call is to a named function;
 * an expression used for its value has a value (a slice type, not
@@ -387,8 +394,9 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- expression cast to `void *` (C17 6.3.2.3p3), never a `void`
   -- expression, whose nonexistent value shall not be used (6.3.2.2p1).
   | .conv .nullToPointer e _ _, fl => expr X e fl && isScalar e && qIsPtr ty
-  -- To a pointer of the slice, or to `void *` or `const void *` (an
-  -- operand of `__builtin_memcpy`, the only use `Slice` admits).
+  -- To a pointer of the slice (`void *` and `const void *` included,
+  -- `qIsPtr`), or to an unqualified pointer to `void` of any qualifiers
+  -- (`qIsVoidPtr`, the operands of `__builtin_memcpy`).
   | .conv .pointerToPointer e _ _, fl => expr X e fl && isPtr e && (qIsPtr ty || qIsVoidPtr ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
   | .conv .toBool e _ _, fl => expr X e fl && isScalar e && qIsBool ty

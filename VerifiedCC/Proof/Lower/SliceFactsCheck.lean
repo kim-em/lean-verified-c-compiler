@@ -211,6 +211,7 @@ theorem ty_size_pos (t : Ty) : 0 < t.size := by
        simp only [Target.x86_64_linux]; (repeat' split) <;> decide)
   | ptr => simp [Ty.size]
   | comp => simp [Ty.size]
+  | void => simp [Ty.size]
 
 /-- A slice type is its object type, of one element. -/
 theorem object_of_slice {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :
