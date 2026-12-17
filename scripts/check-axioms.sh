@@ -231,13 +231,15 @@ import AxiomProbeDrv
 initialize probeInitRun : Nat ← pure ((probeEntry 1 1).toOption.getD 0)
 def main : IO Unit := probeMain
 LEAN
-# An initialiser in an import after Lean's: the walk of the imports
-# reaches it however many modules Lean's share (Codex round 2 on PR #206).
+# An initialiser reached after Lean's imports: the walk takes the last
+# import first, so with this one listed before Lean it walks Lean's modules
+# first, and still reaches it however many modules they share (Codex
+# rounds 2 and 3 on PR #206).
 cat > "$scratch/src/AxiomProbeInitLate.lean" <<'LEAN'
 import AxiomProbeDrv
 initialize probeLateInitRun : Nat ← pure ((probeEntry 1 1).toOption.getD 0)
 LEAN
-printf 'import Lean\nimport AxiomProbeInitLate\ndef main : IO Unit := probeMain\n' > "$scratch/src/AxiomProbeExe/LateInit.lean"
+printf 'import AxiomProbeInitLate\nimport Lean\ndef main : IO Unit := probeMain\n' > "$scratch/src/AxiomProbeExe/LateInit.lean"
 # A proof-only module's initialiser, which the executable does not run.
 cat > "$scratch/src/AxiomProbeProofInit.lean" <<'LEAN'
 import AxiomProbe

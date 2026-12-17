@@ -3,7 +3,7 @@
 # of the expect: line (those marked R, a continued command at its first
 # line, and the one whose exemption gives no reason). Not a script: the
 # lint is given this file by name.
-# expect: 7 8 9 10 11 12 13 15 17 18 19 20 21 23 26 28 29 30 31 32 33 34 36 37 38 39 40 41 42 43 44 45 46 47 48 52 55 57 58 59 60 61 62 63 64 65 66 67 69 70 71 72
+# expect: 7 8 9 10 11 12 13 15 17 18 19 20 21 23 26 28 29 30 31 32 33 34 36 37 38 39 40 41 42 43 44 45 46 47 48 52 55 57 58 59 60 61 62 63 64 65 66 67 69 70 71 72 73 75 76 77 81
 producer | grep -q pat                  # R: -q
 producer | grep -F -q pat               # R: -q after another option
 producer | grep -Fxq pat                # R: q in an option group
@@ -70,3 +70,12 @@ producer | env -i CACHE=/opt/grep-cache grep -q pat   # R: env's options and ass
 producer | env --un LC_ALL grep -q pat  # R: env --un (--unset) takes a value (#104)
 producer | env --ch /tmp grep -q pat     # R: env --ch (--chdir) takes a value (#104)
 producer | grep -q x; producer | grep -q y; # pipefail-ok: exempts only the pipeline just ended
+if producer | grep -q x; # pipefail-ok: the condition reads a short pipe (exempts only that pipeline)
+then :; fi | { grep -q pat; }           # R at 73: another pipeline of the frame (#104)
+producer | env -ufoou grep -q pat       # R: env -u with an attached value (#104)
+producer | env -uS grep -q pat          # R: an S in an attached value is no -S (#104)
+producer | env -u foo grep -q pat       # R: env -u with a separate value (#104)
+cat <<$'EO\'F'
+producer | grep -q inside
+EO'F
+producer | grep -q pat                  # R: after an ANSI-C quoted delimiter with an escape (#104)

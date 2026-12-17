@@ -107,7 +107,9 @@ run_lean() { "$bin/leanchecker" --silent --from-export "$1"; }
 run_paranoid() { "$bin/leanchecker-paranoid" --silent --from-export "$1"; }
 
 # --- The main theorems.
-LAKE_ARTIFACT_CACHE=false lake build "${mt_mods[@]}" >/dev/null 2>&1 || { echo "kernel-check: the main theorems' modules do not build" >&2; exit 2; }
+# As modules (`+M`), not targets that might share a name (as check-axioms.sh;
+# Codex round 3 on PR #206).
+LAKE_ARTIFACT_CACHE=false lake build "${mt_mods[@]/#/+}" >/dev/null 2>&1 || { echo "kernel-check: the main theorems' modules do not build" >&2; exit 2; }
 exp="$scratch/main.ndjson"
 t0=$(now)
 do_export "$exp" "$mt_modules" "${mt_names[@]}" || { echo "FAIL kernel-check: export"; exit 1; }

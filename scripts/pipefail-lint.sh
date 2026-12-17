@@ -114,7 +114,13 @@ function pushcode(t, piped,   o) { o = owner(); push(t); PF[d] = piped
   if (piped) PST[d] = PST[o] ? PST[o] : (PS[o] ? PS[o] : (pstart(o) ? pstart(o) : (CL[o] ? CL[o] : FNR))) }
 function closeframe(   k) { k = d; endword(); endcmd(k); d-- }
 function pop() { if (code(T[d])) closeframe(); else d-- }
-function finding(l, e, kind) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = kind; FD[nf] = owner(); FP[nf] = PLN[owner()] }
+# A finding, with the pipeline each frame around it was in (FPS, and FPC
+# that of a piped compound it is in, which the separators inside the
+# compound do not change), so an exemption in an outer frame exempts it
+# only when it follows the pipeline of that frame the finding is inside
+# (#104).
+function finding(l, e, kind,   x) { nf++; FL[nf] = l; FE[nf] = e; FK[nf] = kind; FD[nf] = owner(); FP[nf] = PLN[owner()]
+  for (x = 0; x <= FD[nf]; x++) { FPS[nf, x] = PLN[x]; FPC[nf, x] = (KPL[x] && KW[x] >= KPL[x]) ? KPN[x] : -2 } }
 function isgrep(w) { return w ~ /(^|\/)(e|f)?grep$/ }
 function base(w) { sub(/.*\//, "", w); return w }
 # GNU grep 3 long option a word names, resolving an unambiguous
@@ -161,13 +167,25 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
 # Does the env option w take the next word as its value: a short group
 # ending in -u, -C or -a, or a long option without = that GNU env resolves
 # to --unset, --chdir or --argv0 (any unambiguous abbreviation, --un).
-function envval(w,    nm) {
-  if (w ~ /^-[A-Za-z]*[uCa]$/) return 1
-  if (w !~ /^--[a-z0-9-]+$/) return 0
-  nm = substr(w, 3)
-  return index("unset", nm) == 1 || index("chdir", nm) == 1 || index("argv0", nm) == 1
+function envopt(w,    nm, c, ch) {
+  # How an option word of GNU env reads: 0 flags only, 1 its value is the
+  # next word, 2 its value is attached, 3 a string split by -S. Short
+  # options are read up to the first that takes a value (-ufoou unsets
+  # foou; an S inside that value is no -S).
+  if (w ~ /^--/) {
+    if (w ~ /^--s[a-z-]*(=|$)/) return 3
+    if (w !~ /^--[a-z0-9-]+$/) return 0
+    nm = substr(w, 3)
+    return (index("unset", nm) == 1 || index("chdir", nm) == 1 || index("argv0", nm) == 1) ? 1 : 0
+  }
+  for (c = 2; c <= length(w); c++) {
+    ch = substr(w, c, 1)
+    if (ch == "S") return 3
+    if (ch ~ /[uCa]/) return c < length(w) ? 2 : 1
+  }
+  return 0
 }
-function check(k, direct,    i, w, n, j, l, e, wrap, b) {
+function check(k, direct,    i, w, n, j, l, e, wrap, b, r) {
   l = direct ? PS[k] : (pstart(k) ? pstart(k) : CL[k]); e = FNR; n = NW[k]; i = 1
   while (i <= n && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
   if (base(WD[k, i]) == "command") {
@@ -180,11 +198,12 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b) {
     i++
     while (i <= n && WD[k, i] ~ /^-/) {
       if (WD[k, i] == "--") { i++; break }
-      if (WD[k, i] ~ /^(-[A-Za-z]*S|--s[a-z-]*(=|$))/) {
+      r = envopt(WD[k, i])
+      if (r == 3) {
         for (j = i; j <= n; j++) if (WD[k, j] ~ /grep/) { finding(l, e, "unsupported (grep in a string split by env -S)"); return }
         return
       }
-      if (envval(WD[k, i])) i++
+      if (r == 1) i++
       i++
     }
     while (i <= n && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*=/) i++
@@ -243,7 +262,7 @@ function endword(   k, w, r, q, st) {
       # The first line of the incoming pipeline, which the separators inside the
       # compound do not reset: a finding inside it is reported, and
       # exempted, from there.
-      if (PIPED[k] && KPL[k] == KW[k]) KPS[k] = PS[k]
+      if (PIPED[k] && KPL[k] == KW[k]) { KPS[k] = PS[k]; KPN[k] = PLN[k] }
       PIPED[k] = 0; CL[k] = 0; return
     }
     if (w ~ /^(fi|done)$/ || (w == "esac" && CASE[k] == 0)) { closekw(k); return }
@@ -278,6 +297,16 @@ function comment(s,   k) { if (s ~ /^#[ \t]*pipefail-ok:[ \t]*[^ \t]/) { k = own
 function addq() { addc(""); QW[owner()] = 1 }
 function oddbs(line,   n) { n = 0; while (n < length(line) && substr(line, length(line) - n, 1) == "\\") n++; return n % 2 }
 function hexv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
+# The ANSI-C escape at i of line (a backslash, not the last character),
+# decoded as Bash decodes it: sets AV and returns the index after it.
+function ansiesc(line, i,   x, v, m) {
+  x = substr(line, i + 1, 1); i += 2
+  if (x == "x") { v = 0; m = 0; while (m < 2 && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } AV = m ? sprintf("%c", v) : "\\x"; return i }
+  if (x ~ /[0-7]/) { v = x + 0; m = 1; while (m < 3 && substr(line, i, 1) ~ /[0-7]/) { v = v * 8 + substr(line, i, 1); i++; m++ } AV = sprintf("%c", v); return i }
+  if (x == "n") AV = "\n"; else if (x == "t") AV = "\t"; else if (x == "e" || x == "E") AV = "\033"
+  else if (index("\\\047\"?", x)) AV = x; else AV = "\\" x
+  return i
+}
 # The here-document delimiter word at i of line, as Bash reads it: quote
 # removal only, no expansion (`<<${END}` ends at the line ${END}; #104).
 # Sets HDW, HDQW (whether it was quoted) and returns the index after it.
@@ -286,8 +315,11 @@ function hdword(line, i,   n, c, q) {
   while (i <= n && index(" \t", substr(line, i, 1))) i++
   while (i <= n) {
     c = substr(line, i, 1)
+    # $\047...\047 with its escapes decoded (`<<$\047EO\\\047F\047` ends at EO\047F).
+    if (q == "$") { if (c == "\047") q = ""; else if (c == "\\" && i < n) { i = ansiesc(line, i); HDW = HDW AV; continue } else HDW = HDW c; i++; continue }
     if (q != "") { if (c == q) q = ""; else if (q == "\"" && c == "\\" && i < n) { i++; HDW = HDW substr(line, i, 1) } else HDW = HDW c; i++; continue }
-    if (c == "$" && i < n && index("\047\"", substr(line, i + 1, 1))) { i++; continue }
+    if (c == "$" && i < n && substr(line, i + 1, 1) == "\047") { q = "$"; HDQW = 1; i += 2; continue }
+    if (c == "$" && i < n && substr(line, i + 1, 1) == "\"") { i++; continue }
     if (c == "\047" || c == "\"") { q = c; HDQW = 1; i++; continue }
     if (c == "\\" && i == n) { HDCONT = 1; i++; continue }
     if (c == "\\" && i < n) { HDQW = 1; HDW = HDW substr(line, i + 1, 1); i += 2; continue }
@@ -315,11 +347,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # ANSI-C escapes decoded as Bash does: $\047\\x2dq\047 is -q (#104).
       if (c == "\\") {
         if (i == n) { join = 1; i++; continue }
-        x = substr(line, i + 1, 1); i += 2
-        if (x == "x") { v = 0; m = 0; while (m < 2 && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } addc(m ? sprintf("%c", v) : "\\x"); continue }
-        if (x ~ /[0-7]/) { v = x + 0; m = 1; while (m < 3 && substr(line, i, 1) ~ /[0-7]/) { v = v * 8 + substr(line, i, 1); i++; m++ } addc(sprintf("%c", v)); continue }
-        if (x == "n") addc("\n"); else if (x == "t") addc("\t"); else if (x == "e" || x == "E") addc("\033")
-        else if (index("\\\047\"?", x)) addc(x); else addc("\\" x)
+        i = ansiesc(line, i); addc(AV)
         continue
       }
       if (c == "\047") d--; else addc(c); i++; continue
@@ -398,7 +426,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # A descriptor prefix (2>, 3<, {fd}<) is no word of the command, and
       # input to another descriptor than 0 leaves stdin on the pipe (#104).
       fd = ""
-      if (INW[k] && !QW[k] && (W[k] ~ /^[0-9]+$/ || W[k] ~ /^\{[A-Za-z_][A-Za-z_0-9]*\}$/)) { fd = W[k]; W[k] = ""; INW[k] = 0 }
+      # Not the operand of a redirection before it (2>&1</dev/null).
+      if (RED[k] == "" && INW[k] && !QW[k] && (W[k] ~ /^[0-9]+$/ || W[k] ~ /^\{[A-Za-z_][A-Za-z_0-9]*\}$/)) { fd = W[k]; W[k] = ""; INW[k] = 0 }
       endword()
       toin = (fd == "" || fd ~ /^0+$/)
       if (three == "<<<") { RED[k] = "skip"; if (toin) SIN[k] = 1; i += 3; continue }
@@ -433,7 +462,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
 function beginfile() {
   fname = FILENAME; sub(/^\.\//, "", fname)
   d = 0; T[0] = "top"; reset(0); nf = 0; nh = 0; inhd = 0
-  split("", EX); split("", EXP); split("", src)
+  split("", EX); split("", EXP); split("", src); split("", FPS); split("", FPC)
 }
 function endfile(   i, l, ex) {
   if (fname == "") return
@@ -442,7 +471,7 @@ function endfile(   i, l, ex) {
   if (d > 0 || inhd) { printf "pipefail-lint: %s: cannot scan: an unterminated %s at the end of the file\n", fname, inhd ? "here-document" : "quote or substitution" > "/dev/stderr"; bad = 1 }
   for (i = 1; i <= nf; i++) {
     ex = 0
-    for (l = FL[i]; l <= FE[i]; l++) if ((l in EX) && (EX[l] < FD[i] || (EX[l] == FD[i] && (EXP[l] == FP[i] || EXQ[l] == FP[i])))) ex = 1
+    for (l = FL[i]; l <= FE[i]; l++) if ((l in EX) && EX[l] <= FD[i] && (EXP[l] == FPS[i, EX[l]] || EXQ[l] == FPS[i, EX[l]] || EXP[l] == FPC[i, EX[l]] || EXQ[l] == FPC[i, EX[l]])) ex = 1
     if (!ex) { printf "%s:%d: %s%s\n", fname, FL[i], (FK[i] != "" ? FK[i] ": " : ""), src[FL[i]]; found = 1 }
   }
   fname = ""

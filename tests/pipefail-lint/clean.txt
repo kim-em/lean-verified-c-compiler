@@ -73,3 +73,4 @@ cat <<-EOF
 \
 	EOF
 producer | has pat   # the joined line's tabs stripped under <<-, the document ended (#104)
+producer | { grep -q pat 2>&1</dev/null; }   # the 1 is the operand of 2>&, stdin is /dev/null (#104)

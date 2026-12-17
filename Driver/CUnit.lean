@@ -122,8 +122,9 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
-pipeline, with the text the driver prints for it (`emitText`, as `-S`
-and `-c` print it; issue #110), or say why it cannot be. -/
+pipeline, with its assembly as the driver emits it before the unit
+record's note (`emitText`, the text `-S` writes and `-c` assembles, each
+then with the note appended; issue #110), or say why it cannot be. -/
 def compileC (path : String) : IO (Except String (Backend.X64.Obj × String)) := do
   let fo ← match frontendOptions {} with
     | .ok fo => pure fo
