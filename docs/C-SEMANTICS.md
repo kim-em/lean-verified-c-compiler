@@ -10867,10 +10867,11 @@ checked for compatibility (*Type compatibility*).
   form not listed in *Byte accesses through a member*, and a member
   reached through a converted pointer even when the conversion is back
   to the enclosing union (`((union u *)&g.i)->c`, which 6.7.2.1p16 makes
-  designate `g.c`; the intake refuses such conversions, of a pointer
-  into a member to a structure or union pointer, through any chain,
-  `Slice.checkBackCast`, decision 72, until subobject provenance, ledger
-  decision 52, lifts the refusal): any pointer
+  designate `g.c`; the intake accepts a conversion to a structure or
+  union pointer only in recognised forms, a round trip or a conversion of
+  a pointer read from an object or returned by a call, and refuses this
+  one, `Slice.checkBackCast`, decision 72, until subobject provenance,
+  ledger decision 52, widens the list): any pointer
   spelling other than the listed ones (conditional arms, pointer
   arithmetic, and the rest) is classified conservatively, pending
   pointer provenance. With an unsequenced access to a wider member these

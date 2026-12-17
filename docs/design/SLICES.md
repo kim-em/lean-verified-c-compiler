@@ -734,44 +734,48 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   different types (`*(k ? &g.c : q)`, in before the void-pointer intake)
   stay in. Subobject
   provenance (ledger decision 52) lifts the refusal.
-* `Slice.checkBackCast` (interim, Codex round 13 on #221; decision 72):
-  a conversion to a pointer to a structure or union of a pointer into a
-  member of another type (`&e.m`, `&p->m`, a member array's decay, these
-  plus an index), through any chain of conversions (`void *` hops,
-  comma expressions, assignments, conditionals, `&*q`, `q + 0`), is
-  refused (`slice.conv`): `((union u *)&g.i)->c`, `((union u *)(void
-  *)&g.i)->c`, `((struct s *)g.b)->x`. C17 6.7.2.1p15 and p16 make the
-  back-cast to an enclosing object point to it, so the member access
-  designates a declared member, which the semantics classifies by syntax
-  as a possible representation access (`C.ptrCast`): a spurious
-  unsequenced conflict. The refusal covers every structure or union
-  destination reached from a member address, not only an enclosing type
-  at offset 0 (the simpler rule). A conversion from a pointer that is not
-  a member's address (`(struct s *)malloc(n)`, `(struct s *)v`, `(union u
-  *)(void *)&g`) or to a member's own type (`(struct s *)(void
-  *)&o.in`) stays in. Subobject provenance (ledger decision 52) lifts
-  the refusal.
-* `slice.pun` (interim, Codex round 14 on #221; decision 72;
-  `Slice.punConv`, checked with `Slice.checkCondArms`): an access (`*q`,
-  `q[i]`, a member of `*q`) that the semantics classifies as one that may
-  be to a representation because of a type-changing pointer conversion
-  written inline, of a pointer the classifier does not flag by itself,
-  is refused ("a type-changing pointer conversion used inline for an
-  access"): `*(unsigned char *)&g.i`, `((unsigned char *)&x)[1]` and
-  `((unsigned char *)&g.c)[0 + 0]` (under an index the start is judged by
-  `C.elemRepr`, as `C.arrRepr` flags every non-array address),
-  `((union U *)&h)->c` (6.7.2.1p15, `h` a structure whose first member is
-  a `union U`), `((union U *)((unsigned char *)&g + 1 - 1))->c`,
-  `((struct s *)v)->a`, `((struct s *)malloc(n))->a`. C17 makes many of
-  these designate a declared member, which the syntactic classification
-  cannot tell from a representation access, so an unsequenced store to an
-  overlapping member would be a spurious conflict. In: a round trip to
-  the start's type (`*(int *)(void *)p`, `((union u *)(void *)&g)->c`),
-  a conversion of a pointer the classifier flags already (`*(int *)p`
-  with `p` a `void *`, flagged as `*p` is; `((unsigned char *)p)[i]`),
-  and the same access through a variable
-  (`struct s *p = (struct s *)malloc(n); p->a`). Subobject provenance
-  (ledger decision 52) lifts the refusal.
+* `Slice.checkBackCast` (interim, Codex rounds 13 to 16 on #221;
+  decision 72): a conversion to a pointer to a structure or union is
+  accepted only in recognised forms, and refused (`slice.conv`)
+  otherwise. Recognised: a round trip, every start of its chain of that
+  type up to qualifiers (`Slice.startsTC`: `(union u *)(void *)&g`,
+  `(struct s *)(void *)&o.in`); a chain of conversions applied directly
+  to a pointer read from an object or returned by a call
+  (`Slice.directBase`: `(struct s *)malloc(n)`, `(struct s *)v`,
+  `(struct node *)n->next`). Refused: everything else, such as the address of
+  a member or of an object of another type and pointer arithmetic
+  between the conversions (`(union u *)&g.i`, `(union u *)(void
+  *)&g.i`, `(struct s *)g.b`, `(union u *)((unsigned char *)&g.i + 1 -
+  1)`, `((union u *)&h)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make
+  many of these point to an enclosing or first-member object, so a
+  member access through them designates a declared member, which the
+  semantics classifies by syntax as a possible representation access
+  (`C.ptrCast`): a spurious unsequenced conflict. The list is
+  conservative; subobject provenance (ledger decision 52) widens it.
+* `slice.pun` (interim, Codex rounds 14 to 16 on #221; decision 72;
+  `Slice.tcIn`, `Slice.goodPun`, checked with `Slice.checkCondArms`): an
+  access (`*q`, `q[i]`, a member of `*q`) through a pointer conversion
+  that is not a round trip (`tcIn`) is accepted only in a recognised
+  form, and refused ("a type-changing pointer conversion used inline for
+  an access") otherwise. Recognised: `*q` or `q[i]` (not a member of
+  `*q`) with `q` a chain of conversions applied directly to a pointer
+  read from an object or returned by a call (`*(int *)p`,
+  `((unsigned char *)p)[i]`, `*((int *)v + 1)`), which the semantics
+  classifies as it does `*p`. Round trips (`*(int *)(void *)p`,
+  `((union u *)(void *)&g)->c`, `*(int *const *)&p`, qualifiers only, as
+  main admitted) are no type change. Refused: everything else, such as
+  type-punned accesses written inline (`*(unsigned char *)&g.i`,
+  `((unsigned char *)&x)[1]`), arithmetic or computed offsets between
+  or below the conversions (`((union u *)((unsigned char *)&g + 1 -
+  1))->c`, `*(unsigned char *)(void *)(&g.s + (0 + 0))`), conditionals,
+  and any member access through a type-changing conversion
+  (`((struct s *)v)->a`, `((struct s *)malloc(n))->a`; through a
+  variable it is in: `struct s *p = (struct s *)malloc(n); p->a`). C17
+  makes many of these designate a declared member, which the syntactic
+  classification cannot tell from a representation access, so an
+  unsequenced store to an overlapping member would be a spurious
+  conflict. The list is conservative; subobject provenance (ledger
+  decision 52) widens it.
 * `Slice.checkNoVoidArith`: `p + i`, `p - i`, `++p`, `p += i` on a
   `void *` are refused (`slice.expr`, `tests/intake/reject/voidptr.c`):
   C17 6.5.6p2 asks a pointer to a complete object type; GCC's arithmetic
