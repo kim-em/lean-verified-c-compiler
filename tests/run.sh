@@ -957,7 +957,8 @@ for l in O0 O1 O2 O3 Os Og; do
   else mac_ok=0; fail "level: the macro fixture does not compile at -$l"; fi
 done
 "$cc" -O2 -D__OPTIMIZE__ "$lv/mac.c" -o "$lv/mac-d" && { timeout 60 "$lv/mac-d"; r=$?; [ $r = 5 ]; } || { mac_ok=0; fail "level: -D__OPTIMIZE__ does not override the default"; }
-[ $mac_ok = 1 ] && pass "level: __OPTIMIZE__ and __OPTIMIZE_SIZE__ undefined and __NO_INLINE__ defined at every level (-O0 … -Og), and -D overrides"
+"$cc" -O2 -U__NO_INLINE__ "$lv/mac.c" -o "$lv/mac-u" && { timeout 60 "$lv/mac-u"; r=$?; [ $r = 0 ]; } || { mac_ok=0; fail "level: -U__NO_INLINE__ does not override the default"; }
+[ $mac_ok = 1 ] && pass "level: __OPTIMIZE__ and __OPTIMIZE_SIZE__ undefined and __NO_INLINE__ defined at every level (-O0 … -Og), and -D and -U override"
 lv_link() {  # NAME OUT ARGS...: the link of ARGS is checked (the check runs) and its program exits 0
   local name=$1 o=$2; shift 2
   if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err"; then
@@ -1015,6 +1016,24 @@ if "$cc" -O1 -fPIE -c "$lv/pa.c" -o "$lv/pa.o" 2>"$out/stage.err" && "$cc" -O0 -
   lv_link "a at -O1 -fPIE and b at -O0 -fpie, replayed from their records at each unit's level and PIE level" "$lv/appp" "$lv/pa.o" "$lv/pb.o"
   check_lv "--check-image replays a at -O1, PIE level 2 and b at -O0, PIE level 1" ok "$lv/appp"
 else fail "level: the compiles at -O1 -fPIE and -O0 -fpie: $(head -3 "$out/stage.err")"; fi
+#     Level 0 and a nonzero PIE level (the .nonPic and .pie code models)
+#     with different levels: a at -O1 -fno-pie, b at -O0 -fpie, linked
+#     -no-pie (a's absolute addresses), checked from the records.
+printf '#ifndef __PIE__\nlong at_a(long *p, long i) { return p[i]; }\n#else\nlong at_a(long *p, long i) { return p[i] + 100; }\n#endif\n' > "$lv/na.c"
+if "$cc" -O1 -fno-pie -c "$lv/na.c" -o "$lv/na.o" 2>"$out/stage.err" && "$cc" -O1 -fno-pie -S "$lv/na.c" -o "$lv/na.s" && lvl_s "$lv/na.s" O1; then
+  lv_link "a at -O1 -fno-pie (non-PIC) and b at -O0 -fpie (PIE), linked -no-pie, replayed at each unit's level and PIE level" "$lv/appn" -no-pie "$lv/na.o" "$lv/pb.o"
+  check_lv "--check-image replays a at -O1, PIE level 0 and b at -O0, PIE level 1" ok "$lv/appn"
+else fail "level: the compile at -O1 -fno-pie: $(head -3 "$out/stage.err")"; fi
+#     A foreign call-in across the levels: b (-O1) calls a foreign shim
+#     (gcc), which calls a's level-sensitive function (-O0) while b is
+#     suspended; b resumes after the foreign return. (Indirect calls are
+#     outside the C slice: it has no function pointers.)
+printf 'long at_a(long *p, long i) { return p[i]; }\n' > "$lv/fa.c"
+printf 'long shim(long *p, long i);\nlong at_b(long *p, long i) { return p[i] * 10; }\nlong v[3] = { 1, 2, 3 };\nint main(void) {\n  long r = at_b(v, 2);\n  r = r + shim(v, 1);\n  return r == 32 ? 0 : 1;\n}\n' > "$lv/fb.c"
+printf 'long at_a(long *p, long i);\nlong shim(long *p, long i) { return at_a(p, i); }\n' > "$lv/shim.c"
+if "$cc" -O0 -c "$lv/fa.c" -o "$lv/fa.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/fb.c" -o "$lv/fb.o" 2>>"$out/stage.err" && gcc -c "$lv/shim.c" -o "$lv/shim.o" 2>>"$out/stage.err"; then
+  lv_link "a foreign call-in to -O0 while an -O1 caller is suspended, which resumes after the foreign return" "$lv/appf" "$lv/fa.o" "$lv/fb.o" "$lv/shim.o"
+else fail "level: the foreign call-in fixture: $(head -3 "$out/stage.err")"; fi
 #     The micro suite (bench/micro, docs/OPTIMISATIONS.md): each program
 #     compiles at -O0 and -O1 and prints what gcc -O0's build prints,
 #     each run within a deadline and its output kept to one byte more
@@ -1127,6 +1146,26 @@ else fail "separate link: unused archive: $(head -3 "$out/stage.err")"; fi
   && grep -q "check was not run: the link included none of the lean-cc units" "$out/stage.err" \
   && pass "separate link: without the flag, that link gets a note that nothing was checked" \
   || fail "separate link: unused archive without the flag: $(head -3 "$out/stage.err")"
+#     A unit record of the previous format (`vcc-unit-3`, which has no
+#     level; made here by rewriting the format word of a current note):
+#     an object given to the link, or an archive member it takes, is
+#     refused by name (rebuild it) and nothing is published; a member the
+#     link does not take has its notes scanned but is not replayed, so the
+#     link is checked and runs.
+v3() { python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); n = b.count(b"vcc-unit-4"); assert n == 1, n; open(sys.argv[2], "wb").write(b.replace(b"vcc-unit-4", b"vcc-unit-3"))' "$1" "$2"; }
+v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-4' (rebuild"
+if v3 "$sl/b.o" "$sl/b3.o" && v3 "$sl/unused.o" "$sl/unused3.o" \
+   && rm -f "$sl/libb3.a" "$sl/libunused3.a" && ar rcs "$sl/libb3.a" "$sl/b3.o" && ar rcs "$sl/libunused3.a" "$sl/unused3.o"; then
+  rm -f "$sl/app-v3"
+  if "$cc" "$sl/a.o" "$sl/b3.o" -o "$sl/app-v3" 2>"$out/stage.err"; then fail "separate link: an object with a vcc-unit-3 record must be refused"
+  elif grep -qF "$v3msg" "$out/stage.err" && [ ! -e "$sl/app-v3" ]; then pass "separate link: an object with a vcc-unit-3 record is refused by name (rebuild it), nothing published"
+  else fail "separate link: vcc-unit-3 object: $(head -3 "$out/stage.err")"; fi
+  rm -f "$sl/app-v3m"
+  if "$cc" "$sl/a.o" -L"$sl" -lb3 -o "$sl/app-v3m" 2>"$out/stage.err"; then fail "separate link: a taken archive member with a vcc-unit-3 record must be refused"
+  elif grep -qF "$v3msg" "$out/stage.err" && [ ! -e "$sl/app-v3m" ]; then pass "separate link: an archive member the link takes with a vcc-unit-3 record is refused by name, nothing published"
+  else fail "separate link: vcc-unit-3 member: $(head -3 "$out/stage.err")"; fi
+  sep_checked "a link with an untaken vcc-unit-3 archive member" "$sl/app-v3u" "$sl/a.o" "$sl/b.o" -L"$sl" -lunused3
+else fail "separate link: the vcc-unit-3 objects"; fi
 #     A linker script that discards one included unit's note: refused,
 #     not taken for foreign code.
 printf 'SECTIONS { /DISCARD/ : { *b.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$sl/drop-note.ld"

@@ -25,8 +25,12 @@ output; output longer than the reference is cut off there, as a
 mismatch, so a runaway workload cannot exhaust memory. Each execution
 runs in its own process group, which is killed on a timeout or an
 interruption (SIGINT or SIGTERM; one arriving while a child is being
-started is held until its cleanup is in place), and its direct child
-reaped (`perf`'s workload, a grandchild, is killed with the group). The
+started is held until its cleanup is in place; the first signal the
+script handles decides the exit status and later ones are ignored, and
+of SIGINT and SIGTERM pending together SIGINT is handled first, as
+Python handles pending signals in signal-number order), and its direct
+child reaped (its descendants, such as `waitstatus` and the workload
+under `perf`, are killed with the group). The
 profiled run is under `waitstatus` (bench/micro/waitstatus.c, built
 with gcc, without the C library: it adds about 130 instructions), which
 records the workload's own wait status, since `perf stat` exits 0 for a
@@ -40,11 +44,12 @@ workload killed by a signal. A row's status is the first failure:
   events, `instructions:uD,cycles:uD`: perf refuses the events, cannot
   be started, or reports a count not of the whole run; the events are
   pinned, so a count is of the whole run or not given, never
-  multiplexed and scaled, and the 100 % running figure is read back as
-  a safeguard; on a hybrid host the events may be named by their PMU,
-  `cpu_core/instructions:uD/` say, and are taken from one PMU: counts
-  from two PMUs, a workload that moved between core types, are
-  `no-counters`);
+  multiplexed, perf is asked for raw counts (`--no-scale`), and the
+  100 % running figure is read back as a safeguard; on a hybrid host
+  the events may be named by their PMU, `cpu_core/instructions:uD/`
+  say, and are taken from one PMU: a positive count on a second PMU, at
+  any running figure, means the workload moved between core types, and
+  is `no-counters`);
 * `no-size` (`size` cannot be run, fails, does not finish within
   `--timeout`, or gives no report with a `.text` row).
 A profiled run cut off by the deadline or the output bound is
@@ -174,6 +179,11 @@ def _raise_held():
 
 
 def _spawn(argv, env):
+    hook = os.environ.get("MICRO_TEST_LAUNCH_DELAY", "").rpartition(":")
+    if hook[0] and argv[0].endswith(hook[0]):
+        # Test only (tests/bench-smoke.sh): a launch of an executable
+        # named …SUFFIX descheduled for SECONDS before it starts.
+        time.sleep(float(hook[2]))
     p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          start_new_session=True, env=env)
     hook = os.environ.get("MICRO_TEST_SIGNAL_AFTER_SPAWN")
@@ -195,8 +205,9 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
     is kept, for the diagnostic, with no bound. On a timeout, an overflow
     or a signal (SIGINT, SIGTERM), kill the whole group (whether or not
     its leader has exited: a descendant may hold the output) and reap the
-    direct child (a grandchild, such as perf's workload, is killed with
-    the group and reaped by whichever process inherits it)."""
+    direct child (its descendants, such as `waitstatus` and the workload
+    under perf, are killed with the group and reaped by their parents or
+    whichever process inherits them)."""
     deadline = time.monotonic() + timeout
     _starting[0] = True
     try:
@@ -204,6 +215,8 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
     except OSError as e:
         _starting[0] = False
         _raise_held()
+        if time.monotonic() > deadline:  # a failure observed after the deadline is late
+            raise Failed(timeout_status, f"no result in {timeout} s")
         raise Failed(launch_status, f"cannot run {argv[0]}: {e}")
     _active[0] = p.pid
     _starting[0] = False
@@ -303,30 +316,32 @@ def perf(exe, ref, timeout, d, waiter):
         if os.path.exists(f):
             os.remove(f)
     env = dict(os.environ, LC_ALL="C")  # perf's number format
-    rc, out, err = run_group([TOOLS["perf"], "stat", "-x,", "-o", csv, "-e", ",".join(EVENTS), waiter, st, exe], timeout,
-                             launch_status="no-counters", cap=len(ref), env=env)
-    # The counts by PMU: `instructions:uD`, or on a hybrid host
-    # `cpu_core/instructions:uD/` (None for the bare spelling).
+    # Raw counts (`--no-scale`): a count is never extrapolated.
+    rc, out, err = run_group([TOOLS["perf"], "stat", "--no-scale", "-x,", "-o", csv, "-e", ",".join(EVENTS), waiter, st, exe],
+                             timeout, launch_status="no-counters", cap=len(ref), env=env)
+    # Every positive count, by PMU (`instructions:uD`, or on a hybrid
+    # host `cpu_core/instructions:uD/`; None for the bare spelling), with
+    # whether it is of the whole run: the running percentage, read back
+    # as a safeguard (the events are pinned, `:D`).
     vals = {}
     if os.path.exists(csv):
         with open(csv) as f:
             for line in f:
                 # value,unit,event,running time,running percentage,...
-                # The events are pinned (`:D`), so a count is of the whole
-                # run; the percentage is read back as a safeguard.
                 fs = line.strip().split(",")
-                if len(fs) > 4 and fs[0].isdigit() and fs[4] == "100.00" and int(fs[0]) > 0:
+                if len(fs) > 4 and fs[0].isdigit() and int(fs[0]) > 0:
                     m = re.fullmatch(r"([A-Za-z0-9_]+)/(.+)/", fs[2])
                     pmu, ev = (m.group(1), m.group(2)) if m else (None, fs[2])
                     if ev in EVENTS:
-                        vals.setdefault(pmu, {})[ev] = int(fs[0])
-    # One PMU counted the run: a workload split over two (a hybrid
-    # host's core and atom PMUs) has no whole-run count of either.
-    full = [v for v in vals.values() if all(e in v for e in EVENTS)]
+                        vals.setdefault(pmu, {})[ev] = (int(fs[0]), fs[4] == "100.00")
+    # One PMU counted the run, and it counted all of it: any positive
+    # count on a second PMU (a workload that moved between a hybrid
+    # host's core types, however briefly) means neither PMU's is whole.
     if len(vals) > 1:
         raise Failed("no-counters", f"perf exit {rc}; counts from {len(vals)} PMUs ("
                      + ", ".join(sorted(k or "unqualified" for k in vals)) + "), no one whole-run count")
-    i, c = (full[0][EVENTS[0]], full[0][EVENTS[1]]) if full else (None, None)
+    one = next(iter(vals.values()), {})
+    i, c = (one[e][0] if e in one and one[e][1] else None for e in EVENTS)
     if i is None or c is None:
         # perf itself failed (the events refused, say) or gave no full
         # count: its exit and diagnostic, not the workload's.
@@ -410,19 +425,25 @@ def main():
     ap.add_argument("programs", nargs="*")
     a = ap.parse_args()
 
-    signal.signal(signal.SIGINT, _on_signal)
-    signal.signal(signal.SIGTERM, _on_signal)
-    # Wait statuses need SIGCHLD's default action: an inherited SIG_IGN
-    # makes the kernel reap children unasked, and their statuses read as
-    # 0. It is inherited by the children too (perf waits for its own).
-    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     try:
+        # The handlers are installed inside the `try`, so that a signal
+        # right after either is handled.
+        signal.signal(signal.SIGINT, _on_signal)
+        signal.signal(signal.SIGTERM, _on_signal)
+        if os.environ.get("MICRO_TEST_SIGNAL_AT_START"):
+            # Test only (tests/bench-smoke.sh): a SIGINT as soon as its
+            # handler is installed.
+            os.kill(os.getpid(), signal.SIGINT)
+        # Wait statuses need SIGCHLD's default action: an inherited SIG_IGN
+        # makes the kernel reap children unasked, and their statuses read as
+        # 0. It is inherited by the children too (perf waits for its own).
+        signal.signal(signal.SIGCHLD, signal.SIG_DFL)
         run(a, ap)
     except Interrupted as e:
         if os.environ.get("MICRO_TEST_SIGNAL_WHILE_STOPPING"):
-            # Test only (tests/bench-smoke.sh): a second signal while the
+            # Test only (tests/bench-smoke.sh): the other signal while the
             # first is reported, which must not change the exit status.
-            os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGTERM if e.signum == signal.SIGINT else signal.SIGINT)
         print(f"measure: stopped by signal {e.signum}", file=sys.stderr)
         sys.exit(128 + e.signum)
 
@@ -449,9 +470,12 @@ def run(a, ap):
     # one that cannot be started fails as such, and is not passed over
     # for another of the same name later on PATH.
     for tool in ("gcc", "perf", "size"):
-        TOOLS[tool] = shutil.which(tool)
-        if TOOLS[tool] is None:
+        found = shutil.which(tool)
+        if found is None:
             sys.exit(f"measure: '{tool}' is not on PATH")
+        # Absolute (an empty PATH entry gives a bare name, which Popen
+        # would look up on PATH again).
+        TOOLS[tool] = os.path.abspath(found)
     gcc = TOOLS["gcc"]
     builds = [(f"lean-cc-{l}", [a.cc, f"-{l}"]) for l in levels]
     builds += [("gcc-O0", [gcc, "-O0", "-w"]), ("gcc-O1", [gcc, "-O1", "-w"])]

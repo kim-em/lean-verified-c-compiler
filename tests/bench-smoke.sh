@@ -1109,7 +1109,7 @@ gcc -O0 -w "${args[@]}" -o "$out.real" || exit 1
 chmod +x "$out"; exit 0
 BODY
 )"
-# perf stat -x, -o FILE -e EVENTS WAITER STATUS EXE: refuses (exit 99,
+# perf stat --no-scale -x, -o FILE -e EVENTS WAITER STATUS EXE: refuses (exit 99,
 # running nothing) any other events or format than measure.py's pinned
 # ones; runs WAITER STATUS EXE and writes the counts: instructions from
 # the first line of $mm/counts whose glob matches EXE's name
@@ -1123,11 +1123,12 @@ BODY
 # MPERF_EXECFAIL gives the wrapper an executable that cannot be started.
 # MPERF_PMU=NAME names the events by that PMU (a hybrid host's
 # `cpu_core/instructions:uD/`), with cpu_atom's rows not counted;
-# MPERF_PMU=split gives counts from both cpu_core and cpu_atom.
+# MPERF_PMU=split gives cpu_core's counts at 100.00 % (rounded) and
+# small positive counts on cpu_atom at 0.00 %: a brief migration.
 cat > "$mm/bin/perf" <<'PERF'
 #!/usr/bin/env bash
-[ "$1 $2 $3" = "stat -x, -o" ] && [ "$5 $6" = "-e instructions:uD,cycles:uD" ] && [ $# -eq 9 ] || { echo "perf stub: unexpected arguments: $*" >&2; exit 99; }
-o=$4; shift 6
+[ "$1 $2 $3 $4" = "stat --no-scale -x, -o" ] && [ "$6 $7" = "-e instructions:uD,cycles:uD" ] && [ $# -eq 10 ] || { echo "perf stub: unexpected arguments: $*" >&2; exit 99; }
+o=$5; shift 7
 [ -n "${MPERF_FAIL:-}" ] && { echo "Error: access to performance monitoring and observability operations is limited." >&2; exit 255; }
 [ -n "${MPERF_EXECFAIL:-}" ] && set -- "$1" "$2" /nonexistent/workload
 "$@"; rc=$?
@@ -1138,7 +1139,7 @@ line() {  # EVENT VALUE
   case "${MPERF_BAD:-}" in "$1:nc") v='<not counted>' ;; "$1:zero") v=0 ;; "$1:pct") p=50.00 ;; "$1:missing") return ;; esac
   case "${MPERF_PMU:-}" in
     '') printf '%s,,%s,100,%s,,\n' "$v" "$1" "$p" ;;
-    split) printf '%s,,cpu_core/%s/,100,%s,,\n%s,,cpu_atom/%s/,100,%s,,\n' "$v" "$1" "$p" 5 "$1" "$p" ;;
+    split) printf '%s,,cpu_core/%s/,100000,%s,,\n%s,,cpu_atom/%s/,1,0.00,,\n' "$v" "$1" "$p" 5 "$1" ;;
     *) printf '%s,,%s/%s/,100,%s,,\n<not counted>,,cpu_atom/%s/,0,0.00,,\n' "$v" "$MPERF_PMU" "$1" "$p" "$1" ;;
   esac
 }
@@ -1277,6 +1278,11 @@ mstub noexec 'gcc -O0 -w "${args[@]}" -o "$out" && chmod -x "$out"; exit $?'
 mrun noexec --cc "$mm/cc-noexec" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: launch-failed" "$mm/noexec.err" && [ "$(grep -c $'\tok\t' "$mm/noexec.tsv")" -eq 2 ] \
   && pass "micro measure: an executable that cannot be started is 'launch-failed'" || fail "micro measure: launch failure (rc=$mrc): $(tail -n 2 "$mm/noexec.err")"
+# The same failure observed after the deadline (the test hook delays the
+# launch past it) is a timeout.
+mrc=0; MICRO_TEST_LAUNCH_DELAY=fib-lean-cc-O1:2.5 PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 1 --cc "$mm/cc-noexec" --levels O1 --out "$mm/noexecl.tsv" fib 2> "$mm/noexecl.err" || mrc=$?
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: timeout" "$mm/noexecl.err" \
+  && pass "micro measure: a launch failure observed after the deadline is a timeout" || fail "micro measure: late launch failure (rc=$mrc): $(grep 'fib lean-cc-O1' "$mm/noexecl.err")"
 mstub slow 'echo $$ > "$MM/slowcc.pid"; exec sleep 1000'
 mrc=0; PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --build-timeout 2 --cc "$mm/cc-slow" --levels O1 --out "$mm/slow.tsv" fib 2> "$mm/slow.err" || mrc=$?
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: build-timeout" "$mm/slow.err" && [ -s "$mm/slowcc.pid" ] && gone "$(cat "$mm/slowcc.pid")" \
@@ -1344,6 +1350,30 @@ for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
 kill -INT "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
 [ $mrc -eq 130 ] && grep -q "stopped by signal 2" "$mm/int3.err" && ! grep -q Traceback "$mm/int3.err" && [ ! -e "$mm/int3.tsv" ] \
   && pass "micro measure: a second signal while the first is reported keeps the first's exit (130), with no traceback" || fail "micro measure: signal while stopping (rc=$mrc): $(tail -n 2 "$mm/int3.err")"
+# The other order: SIGTERM first, then SIGINT (from the hook) while it is
+# reported: exit 143.
+rm -f "$mm/hang.pid"
+MICRO_TEST_SIGNAL_WHILE_STOPPING=1 MPHASE_K=1 MPHASE_MODE=hang PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 60 --cc "$mm/cc-phase" --levels O1 --out "$mm/int4.tsv" fib 2> "$mm/int4.err" &
+ipid=$!
+for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
+kill -TERM "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
+[ $mrc -eq 143 ] && grep -q "stopped by signal 15" "$mm/int4.err" && ! grep -q Traceback "$mm/int4.err" && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" \
+  && pass "micro measure: SIGTERM first, then SIGINT while it is reported: exit 143" || fail "micro measure: SIGTERM then SIGINT (rc=$mrc): $(tail -n 2 "$mm/int4.err")"
+# SIGTERM and SIGINT pending together (sent while the script is stopped):
+# SIGINT is handled first, exit 130, and the program is killed.
+rm -f "$mm/hang.pid"
+MPHASE_K=1 MPHASE_MODE=hang PATH="$mm/bin:$PATH" python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
+  "$root/bench/micro/measure.sh" --reps 1 --timeout 60 --cc "$mm/cc-phase" --levels O1 --out "$mm/int5.tsv" fib 2> "$mm/int5.err" &
+ipid=$!
+for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
+kill -STOP "$ipid"; kill -TERM "$ipid"; kill -INT "$ipid"; kill -CONT "$ipid"; mrc=0; wait "$ipid" || mrc=$?
+[ $mrc -eq 130 ] && ! grep -q Traceback "$mm/int5.err" && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ ! -e "$mm/int5.tsv" ] \
+  && pass "micro measure: SIGTERM and SIGINT pending together: SIGINT is handled first (exit 130)" || fail "micro measure: pending signals (rc=$mrc): $(tail -n 2 "$mm/int5.err")"
+# A SIGINT as soon as its handler is installed (the test hook) is handled:
+# exit 130, no traceback.
+mrc=0; MICRO_TEST_SIGNAL_AT_START=1 PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --cc "$mm/cc-good" --levels O1 --out "$mm/int6.tsv" fib 2> "$mm/int6.err" || mrc=$?
+[ $mrc -eq 130 ] && ! grep -q Traceback "$mm/int6.err" && [ ! -e "$mm/int6.tsv" ] \
+  && pass "micro measure: a SIGINT right after its handler is installed exits 130" || fail "micro measure: signal at start (rc=$mrc): $(tail -n 2 "$mm/int6.err")"
 # Bytes read after the deadline are late: with every read of the
 # workload delayed past it (the test hook), its endless output is a
 # timeout, not an overflow.
@@ -1412,9 +1442,10 @@ MPERF_RCX=5 mrun perfrc --cc "$mm/cc-good" --levels O1 fib
 MPERF_PMU=cpu_core mrun pmu --cc "$mm/cc-good" --levels O1 fib
 [ $mrc -eq 0 ] && grep -q $'^fib\tlean-cc-O1\tok\t[1-9][0-9]*\t[1-9]' "$mm/pmu.tsv" \
   && pass "micro measure: PMU-qualified event names (cpu_core/instructions:uD/) are read, the other PMU's uncounted rows ignored" || fail "micro measure: PMU names (rc=$mrc): $(tail -n 2 "$mm/pmu.err")"
-MPERF_PMU=split mrun pmusplit --cc "$mm/cc-good" --levels O1 fib
+MPERF_PMU=split mrun pmusplit --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-counters (perf exit 0; counts from 2 PMUs (cpu_atom, cpu_core), no one whole-run count)" "$mm/pmusplit.err" \
-  && grep -q $'^fib\tlean-cc-O1\tno-counters\t\t\t\t$' "$mm/pmusplit.tsv" \
+  && grep -q $'^fib\tlean-cc-O1\tno-counters\t\t\t\t$' "$mm/pmusplit.tsv" && grep -q $'^fib\tbase-O1\tno-counters\t\t\t\t$' "$mm/pmusplit.tsv" \
+  && grep -q "O1: candidate / base instructions: inconclusive (no programs measured by both)" "$mm/pmusplit.err" \
   && pass "micro measure: counts split over two PMUs are 'no-counters'" || fail "micro measure: PMU split (rc=$mrc): $(tail -n 2 "$mm/pmusplit.err")"
 # The GCC headlines: each build over gcc -O1, per program (2 and 4 for
 # the candidate, 6 and 12 for gcc -O0), not over gcc -O0 (1/3).
@@ -1458,6 +1489,12 @@ mkdir -p "$mm/badperf"; printf '#!/nonexistent/interpreter\n' > "$mm/badperf/per
 mrc=0; PATH="$mm/badperf:$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --cc "$mm/cc-good" --levels O1 --out "$mm/noperf.tsv" fib 2> "$mm/noperf.err" || mrc=$?
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-counters (cannot run .*/badperf/perf" "$mm/noperf.err" && ! grep -q "launch-failed" "$mm/noperf.err" \
   && pass "micro measure: a perf that cannot be started is 'no-counters'" || fail "micro measure: perf not startable (rc=$mrc): $(tail -n 2 "$mm/noperf.err")"
+# The same perf found through an empty PATH entry (the current
+# directory): taken by its absolute path, not looked up on PATH again
+# (which would pass over it for the stub after it).
+mrc=0; (cd "$mm/badperf" && PATH=":$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --cc "$mm/cc-good" --levels O1 --out "$mm/noperf2.tsv" fib 2> "$mm/noperf2.err") || mrc=$?
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-counters (cannot run $mm/badperf/perf" "$mm/noperf2.err" \
+  && pass "micro measure: a perf found through an empty PATH entry is run by its absolute path" || fail "micro measure: empty PATH entry (rc=$mrc): $(grep 'fib lean-cc-O1' "$mm/noperf2.err")"
 # A workload killed by a signal after printing the reference, under a
 # perf that exits 0 for it, is a mismatch: its own wait status decides.
 MPHASE_K=2 MPHASE_MODE=sig MPERF_RC0=1 mrun sig --cc "$mm/cc-phase" --levels O1 fib
@@ -1516,7 +1553,7 @@ rm -f "$mm/exec.log"
 MSIZE_REAL=1 MPHASE_SLEEP="4:6 5:0.6 6:0.05 7:4 8:0.1" mrun reps --cc "$mm/cc-phase" --levels O1 --reps 5 fib
 w=$(awk -F'\t' '$2 == "lean-cc-O1" { print $6 }' "$mm/reps.tsv")
 [ "$(grep -c $'\tlean-cc-O1\tok\t' "$mm/reps.tsv")" -eq 1 ] && [ "$(tail -n 1 "$mm/exec.log")" = 8 ] && [ "${w:-0}" -ge 550000000 ] && [ "$w" -lt 2000000000 ] \
-  && pass "micro measure: the wall time is the median of the --reps timed runs" || fail "micro measure: median of 3 (wall $w ns, log $(tr '\n' ' ' < "$mm/exec.log"))"
+  && pass "micro measure: the wall time is the median of the --reps timed runs" || fail "micro measure: median of 5 (wall $w ns, log $(tr '\n' ' ' < "$mm/exec.log"))"
 rm -f "$mm/exec.log"
 MPHASE_K=5 MPHASE_MODE=rc mrun reps5 --cc "$mm/cc-phase" --levels O1 --reps 3 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (exit 3)" "$mm/reps5.err" && [ "$(tail -n 1 "$mm/exec.log")" = 5 ] \

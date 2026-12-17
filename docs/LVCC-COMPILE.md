@@ -233,13 +233,14 @@ naming the first check that failed (`AstRecord.checkWith`):
    `config.codegen.optLevel` (`CUnit.compileProgram`, the driver's
    compile function) prints assembly whose digest is `object.asmSha256`;
 7. the object's bytes (the same bytes as check 3) carry exactly one
-   lean-cc unit record. Its tag is the record's, its assembly hash
-   (`fnv1a64`) is that of the replayed assembly, and its provenance is
-   the record's: the source path, `canonical` (also
-   `config.unitTag.path`) and directory, `-std=`, `-w`, the PIE level
-   (also `config.codegen.pie`), the preprocessor arguments and the
-   include-path variables, and the optimisation level (also
-   `config.codegen.optLevel`). The tag is the one lean-cc derives from the
+   lean-cc unit record. Its tag is the record's, its optimisation level
+   is `config.codegen.optLevel` (the note's level is compared with it
+   directly; `source` has no level), its assembly hash (`fnv1a64`) is
+   that of the replayed assembly, and its provenance is the record's
+   `source`: the source path, `canonical` (also `config.unitTag.path`)
+   and directory, `-std=`, `-w`, the PIE level (also
+   `config.codegen.pie`), the preprocessor arguments and the
+   include-path variables. The tag is the one lean-cc derives from the
    resolved path (`CUnit.tagOf`), and `config.unitTag.namespace` and
    `root` are null. The other `codegen` settings (`visibility`, the section flags) are
    informational: they change no compiled code, and the note does not
