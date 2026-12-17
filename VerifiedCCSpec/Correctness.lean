@@ -122,9 +122,12 @@ and ABI facts). It does not retarget a unit: the units must already be
 elaborated for `T`, which `C.Linked.WF` asks (`target`, by the target's
 name). The name determines the profile only among the frontend's
 profiles (`Target.all`), so the refinement statements, which take `T` as
-a parameter (`RefinesAt`, `SafeAt`), ask `T ∈ Target.all`: then the
-values the frontend computed for the units (`sizeof`, the layouts) are
-`T`'s. The main theorems are about the x86-64
+a parameter (`RefinesAt`, `SafeAt`), ask `T ∈ Target.all`. That the
+values the frontend recorded in a unit (`sizeof`, the layouts) are
+`T`'s is not a premise: the statements are about the units' ASTs as
+given, whatever they record, and a unit agrees with `T` when the
+frontend elaborated it at the profile `T` (as the driver does), not
+merely under its name. The main theorems are about the x86-64
 instance, `Target.x86_64_linux` (docs/TRUST.md, *Target genericity*). -/
 def srcOf (T : Target) (units : List (Opts × Ast.Program)) : C.Linked :=
   { target := T, units := units.map (·.2) }
@@ -297,9 +300,9 @@ activity at the top level is related only as the operations of its next
 call in, `exit` or `abort`. The source units are read for the C-level
 target `T`, one of the frontend's profiles (`Target.all`, whose names
 are distinct), for which `(srcOf T units).WF` asks them to have been
-elaborated (`srcOf`; it compares the names, so with `T` a profile the
-frontend's values in the units, `sizeof` and the layouts, are `T`'s);
-the machine is the x86-64 instance (docs/TRUST.md,
+elaborated (`srcOf`: by the name, which among the profiles names `T`;
+the values the units record, `sizeof` and the layouts, are taken as
+given); the machine is the x86-64 instance (docs/TRUST.md,
 *Target genericity*), and the main theorem is about
 `Target.x86_64_linux` (`RefinesStatement`). -/
 def RefinesAt (T : Target) (compile : Compiler) : Prop :=

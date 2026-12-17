@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Correctness
 import VerifiedCC.Compile.LinkPipelineTests
 import VerifiedCC.Proof.Emit.SimCall
+import Driver.CLinkCheck
 
 /-!
 # A compiled unit meets both premises, with a call/return trace (PR 21's seventh review)
@@ -189,7 +190,8 @@ declared `long double` object `ld` has no size (the C semantics gives
 the x87 format none, `C.fltFmt`), so the environment is asked only its
 alignment, 16 (`objAligns`); for the `-mlong-double-64` profile
 (`Target.x86_64_linux_ldbl64`) it is an 8-byte object of alignment 8
-(`objs`). -/
+(`objs`); and only the latter pair passes the statements' link premise
+`(srcOf T units).WF`. -/
 theorem iface_reads_target : True := by
   run_tac do
     let ofE {α} : Except String α → Lean.Elab.Tactic.TacticM α
@@ -202,6 +204,14 @@ theorem iface_reads_target : True := by
     let F' := Main.ifaceOf .x86_64_linux_ldbl64 [(opts, p')]
     expectEq (F.objs, F.objAligns) ([], [("ld", 16, 1)])
     expectEq (F'.objs, F'.objAligns) ([("ld", 8, 8)], [])
+    -- The statements' `(srcOf T units).WF` (by the link check,
+    -- `Driver.CLinkCheck.wfCheck_sound`): the unit elaborated for ldbl64
+    -- links at ldbl64, not at x86-64 Linux (the name), and the unit
+    -- elaborated for x86-64 Linux does not link there either (`ld` is
+    -- used and has no size, `C.Linked.WF.objTypes`).
+    expectEq (Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux_ldbl64 [(opts, p')]),
+        Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux [(opts, p')]),
+        Driver.CLinkCheck.wfCheck (Main.srcOf .x86_64_linux [(opts, p)])) (true, false, false)
   trivial
 
 /-- The frontend's profiles have distinct names, so a unit's recorded

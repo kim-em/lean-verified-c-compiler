@@ -206,8 +206,13 @@ must already be elaborated for it, as `C.Linked.WF` asks by the
 target's name; `srcOf` does not retarget them), and the refinement
 statements are stated for it (`RefinesAt`, `SafeAt`), which must be one
 of the frontend's profiles (`T ∈ Target.all`, whose names are
-distinct), so that the name determines the layouts the units were
-elaborated with. The main theorems are about the x86-64
+distinct), so that the name a unit records names one profile. That a
+unit's recorded values (`sizeof`, the layouts) are that profile's is
+not a premise: the statements are about the ASTs as given, and the
+values agree when the frontend elaborated the unit at the profile
+itself, as the driver does (an AST elaborated with another layout under
+the same name, by a modified frontend configuration or by hand, is read
+with the values it records). The main theorems are about the x86-64
 instance: `RefinesStatement` and `SafeStatement` are those at
 `Target.x86_64_linux`, and the proved theorems' types are checked to be
 exactly them (`scripts/CheckStatementType.lean`). Nothing else is
