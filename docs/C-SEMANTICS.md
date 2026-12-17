@@ -327,10 +327,43 @@ execution: it cannot make `(long)&x` undefined by putting `x` at `2 ^ 63`
 (`long_ptrToInt_defined`; `RedUB.ptrToIntRange` still applies to
 narrower types, as `(int)&x` at `2 ^ 32`). An address that is never observed never
 constrains the layout, which is what lets the compiler keep objects in
-registers, merge slots, or remove allocations. An object that no
-placement can hold is undefined at its allocation, as an explicit
-restriction ("object too large to place"; the standard has no clause for
-it, 5.2.4.1 only bounds what an implementation must support).
+registers, merge slots, or remove allocations. So the bound applies
+to revealed blocks only (`Mem.Consistent`, `Block.Fits`; issue #309,
+docs/design/RESOURCE-FAULT.md): a block whose address is never revealed
+may be placed at any aligned position, provided it fits the address
+space on its own. The live automatic objects of an execution are thus not
+bounded in total. A recursion as deep as C17's abstract machine allows
+(`unsigned f(unsigned n) { return f(n + 1u); }`) runs for ever in the
+source, with no event and no undefined step, from any activation at any
+depth (`SemTestsRecursion.recursion_diverges`), and a terminating one has
+every allocation defined (`SemTestsDeep.deep_places`,
+`deep_recursion_places`: a stack of `2 ^ 50` frames has a placement). The target's stack exhaustion is the target's
+permitted fault (`Open.Step.guard`), after a prefix of the source's
+trace. Only two cases are undefined, as explicit restrictions
+(*Restrictions*, 1): an object that does not fit the address space on its
+own, and a reveal for which no address is left below the bound.
+
+**While any bounded placement exists, only bounded placements count**
+(`Mem.Placement`): the placements that `Mem.ValidAddr` (a reveal's
+address, an environment allocation's), `Mem.PlaceWith` (a comparison,
+so `Mem.MayAlias` and `Mem.PtrEq`) and `Mem.Aligned` read are the
+consistent ones that keep every block below the bound, when there is one,
+and any consistent one otherwise (`placement_of_consistent`: one always
+counts when one is consistent). So a memory whose blocks fit below the
+bound together behaves exactly as before issue #309, a conservative
+extension: a reveal of `x` cannot take the only hole `y` needs, leaving
+`(long)&y` undefined (`SemTestsPlacement.two_holes_reveal`);
+`&x == (char *)(2 ^ 47 + 1)` is false, and `(long)&x` is defined after it
+(`cmp_high_false`, `cmp_high_then_reveal`); an environment allocation
+cannot take the hole an unrevealed local needs (`env_alloc_hole_invalid`);
+and an access that every bounded placement aligns is aligned, as before
+(`forced_aligned`), although an unbounded placement could misalign it.
+`Mem.Aligned` is the only rule that asks something of every placement,
+so only it could become less defined with more placements; with the
+bounded ones alone counting, it cannot (decision 72's alignment argument
+stands). Placements above the bound count only in a memory whose
+blocks cannot all be placed below it, where the source ran deeper than
+any target could, and the target has already faulted.
 
 **Placements are not angelic.** The placement is the implementation's
 choice (TS 6010, PNVI-ae-udi), so a step must be defined for every
@@ -3686,9 +3719,10 @@ integers.
   and continues at the labelled statement (`gotoS`). Splitting the jump
   changes no behaviour (both steps are silent, and the second only
   allocates), and lets the compiled code free and then allocate in two
-  instructions. Entering blocks whose objects cannot be placed is
-  undefined, as for a block entered in order (`gotoUB`,
-  `switchEnterUB`; *Restrictions*, 1).
+  instructions. Entering blocks whose objects cannot be placed (an
+  object that does not fit the address space on its own) is undefined,
+  as for a block entered in order (`gotoUB`, `switchEnterUB`;
+  *Restrictions*, 1).
 * **A declaration reached again** (6.8p3). Each time a declaration is
   reached in the order of execution, its initialiser runs again, and the
   value of an object declared without one becomes indeterminate. Only a
@@ -3894,8 +3928,9 @@ typedef that sets no bound (*Excluded* below).
   unrepresentable (6.5.3.4p2, 6.5p5) and the arithmetic undefined, so
   this is more defined than C. A pointer difference divides by the same
   wrapped stride (`vmPtrDiff`). <a id="c17-120"></a>*More defined than C17 (6.5.3.4p2, 6.5p5): forbids* assuming that the element size of pointer arithmetic on a pointer to a VLA type is representable (deducing `p + 1 != p`).
-* **Too large** (`Step.vlaAllocUB`). A size that no placement can hold
-  is undefined, as for any automatic object (*Restrictions*, 1;
+* **Too large** (`Step.vlaAllocUB`). A size that does not fit the
+  address space on its own is undefined, as for any automatic object
+  (*Restrictions*, 1;
   `vla_alloc_unplaceable_ub`). Nothing else bounds the stack on the C
   side. A target that runs out of stack faults, which the refinement
   theorem allows as a machine-side behaviour after a prefix of a source
@@ -4016,8 +4051,8 @@ typedef that sets no bound (*Excluded* below).
   `alloca(0)` calls in a row; lean-cc reserves the byte. The byte is
   indeterminate, and an access to it is defined, more than GCC
   promises.
-* **Too large** (`Step.allocaUB`). An `alloca` that no placement can hold
-  is undefined (*Restrictions*, 1; `alloca_huge_ub`), as is one of an
+* **Too large** (`Step.allocaUB`). An `alloca` that does not fit the
+  address space on its own is undefined (*Restrictions*, 1; `alloca_huge_ub`), as is one of an
   indeterminate size (`alloca_indet_ub`). As for VLAs, the C side has no
   other stack bound, and stack exhaustion is the target's permitted
   fault.
@@ -4618,8 +4653,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
 
 * **Entry.** A statement expression `({ ... })` at an evaluable
   position starts when no conflict is pending (`Step.stmtExprS`). Its
-  objects are allocated as a block's are (`AllocLocals`; objects that
-  cannot be placed are undefined, `Step.stmtExprUB`, restriction 1;
+  objects are allocated as a block's are (`AllocLocals`; an object that
+  does not fit the address space on its own is undefined,
+  `Step.stmtExprUB`, restriction 1;
   `stmt_expr_alloc_ub`). Its statements run in the same activation, and
   the enclosing full expression waits in the continuation
   `Cont.stmtExpr bs value body e c k` with a hole for the value, as it
@@ -4834,7 +4870,8 @@ pointer that is not to a live function (6.5.2.2p1, 6.3.2.3p8), through an
 incompatible type or with arguments that do not agree (6.5.2.2p6, p9),
 with an indeterminate argument or a dangling pointer (restriction),
 violating the callee's contract precondition (the library's clause), or
-with parameters that cannot be placed (restriction).
+with a parameter that does not fit the address space on its own
+(restriction 1).
 
 Returning into a caller of the units fills its hole (`retInternal`).
 Returning to the environment converts the value to an ABI value while
@@ -6516,8 +6553,11 @@ choice; `Tls.lean`):
   instance changed). `ThreadStart L m m' t τ` is the relational form a
   semantics steps by: it is `Mem.threadStart` with a witness that the
   new memory still has a consistent placement, so a start that leaves no
-  room for its instances is not a step (`threadStart_placed`,
-  `threadStart_no_room`), and it needs the tick unused: no block of `m`
+  room for its instances is not a step (`threadStart_placed`). Since
+  unrevealed blocks may be placed above `Mem.addrBound` (issue #309), that
+  happens only for an instance that does not fit the address space on its
+  own; a full address space below the bound does not stop a start
+  (`threadStart_room_beyond`). It needs the tick unused: no block of `m`
   is born at `m.clock`. Every other allocation advances the clock
   (`Mem.alloc`), so this fails only after an instance allocated outside
   a thread's start (`Mem.allocTls` alone), and then the start is not a
@@ -6833,7 +6873,8 @@ environment has control (`State.wait`), it may:
   read with the types it receives (the promoted ones, `Param.incoming`),
   which is how a caller with a matching prototype passes them (a foreign
   `int f(void);` calling `int f() { ... }`, `callIn_knr_ok`). A callback
-  whose parameters cannot be placed is undefined after its event
+  with a parameter that does not fit the address space on its own is
+  undefined after its event
   (`Step.callInUB`, restriction 1): the callback was made, so the trace
   prefix before the undefined behaviour includes it (PLAN.md, *The
   correctness theorems*; `callIn_ub_has_event`);
@@ -9701,10 +9742,12 @@ numbers here are C17's (unchanged from C11).
   to `argc` and to a pointer to `argv[0]` (`mainArgs`; `BindParams`, as
   for any call: the parameters are automatic objects of `main`, freed
   when it returns; `boot_argv`). `int main(void)` receives nothing, the
-  arguments still being in memory. Parameters that cannot be placed are
-  undefined at startup, the explicit restriction "object too large to
-  place" (`CStep.bootParamsUB`, as `Step.callInUB` for a callback;
-  `void_main_boot_defined`: never for `int main(void)`).
+  arguments still being in memory. A parameter that does not fit the
+  address space on its own is undefined at startup (restriction 1;
+  `CStep.bootParamsUB`, as `Step.callInUB` for a callback;
+  `void_main_boot_defined`: never for `int main(void)`). Arguments that
+  fill the address space leave room for the parameters, which are not
+  revealed (`params_place_beyond`).
 * **Returning.** Unchanged: a `return` from the `main` the runtime called
   is a call of `exit` with the value (5.1.2.2.3; `CStep.mainRet`, which
   needs an empty call stack, so a recursive call of `main` returns as any
@@ -10118,12 +10161,32 @@ Each is undefined behaviour in the semantics without a clause of the
 standard, listed here as PLAN.md requires (*Undefined behaviour must be
 justified*):
 
-1. **An object that no placement can hold** (block-scope object,
-   compound literal or object of a statement expression, parameter,
-   variable length array, `alloca` storage): "object too large to place"
-   (the spike's rule; `Step.vlaAllocUB`, `Step.allocaUB`). Nothing else
-   bounds the stack on the C side. Kept: such
-   an object has no address in any execution, and 5.2.4.1 only bounds
+1. **An object that does not fit the address space, or a revealed
+   address that does not** (issue #309; docs/design/RESOURCE-FAULT.md).
+   The bound `Mem.addrBound` applies only to the blocks whose addresses
+   are revealed (`Block.Fits`), so the live automatic objects are not
+   bounded in total, and deep or unbounded recursion is defined
+   (*Lazy addresses, exposure, placements*). Two cases remain undefined.
+   (a) A single object (block-scope object, compound literal or object of
+   a statement expression, parameter, variable length array, `alloca`
+   storage) that does not fit the address space on its own, one past its
+   end included, at any nonzero multiple of its alignment: `char
+   big[2^47]` (`stmt_expr_alloc_ub`), a VLA (`vla_alloc_unplaceable_ub`)
+   or an `alloca` (`alloca_huge_ub`) of `2 ^ 47` bytes. No loaded image
+   can hold it. (b) A reveal for which no address is left: the revealed
+   blocks whose lifetimes overlap the new one fill the space below the
+   bound, so `Mem.Reveal` has no step and the conversion or call that
+   reveals is undefined (`reveal_full_none`; `Step.exprUB` through
+   `RedUB.placed`, `Step.callUB`, `Step.retOutShareUB`,
+   `Step.asmPlaceUB`, `Step.asmS0PlaceUB`, and `Step.initZeroVolUB` for
+   the zero initialisation of a volatile object,
+   `init_zero_vol_full_ub`). It arises only in a memory with no
+   bounded placement: while one exists, the reveal takes a bounded
+   placement's address (`Mem.Placement`). A target never reaches
+   this along a matched execution, since revealed objects lie in its
+   memory, but a source execution whose reveals fragment the space can
+   (follow-up: a matched resource fault, #313). Kept: such an
+   object or address is none of any execution, and 5.2.4.1 only bounds
    what an implementation must support, so no clause covers it.
 2. **Passing or returning an indeterminate value** (`undef`, `mixed`) or
    a pointer to an object whose lifetime has ended (`Step.Passable`),

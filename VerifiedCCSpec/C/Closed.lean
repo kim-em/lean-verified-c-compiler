@@ -105,7 +105,10 @@ inductive CStep (L : Linked) (E : EnvSpec) : CState → Option Event → CState 
         (.run (.stmt (if hasVolParam body then volEntry body else body.body) (.endBlock bs .stop) a [] m₂) [])
   /-- The parameters of `main` cannot be placed once the arguments are
   in memory (explicit restriction, "object too large to place", as for a
-  callback, `Step.callInUB`): undefined from startup. -/
+  callback, `Step.callInUB`): undefined from startup. Unrevealed blocks
+  may be placed above `Mem.addrBound` (issue #309), so this needs a
+  parameter that does not fit the address space on its own, which
+  `argc` and `argv` never are (SemTestsDeep `params_place_beyond`). -/
   | bootParamsUB {m args u d body m₁ argv} : ArgsMem m args m₁ argv → StartupOK L m₁ → MainDef L m u d body →
       (¬ ∃ a m₂ bs, BindParams L (Act.start u d body) m₁ body.params.toList (mainArgs body args argv) a m₂ bs) →
       CStep L E (.start m args) none (.run .wrong [])

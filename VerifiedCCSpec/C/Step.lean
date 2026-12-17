@@ -531,7 +531,11 @@ def initPre (ty : QualType) (steps : Array InitStep) : List InitStep :=
 entry creates new instances, with indeterminate values, 6.7.9p10). An
 object that no placement can hold is undefined, as an explicit
 restriction of the supported domain ("object too large to place", the
-spike's rule). A `const` object's block is read-only (`localKind`), and
+spike's rule). An unrevealed block may be placed at any address, above
+`Mem.addrBound` too (`Mem.Consistent`, issue #309), so this happens only
+for an object that does not fit the address space on its own
+(`Block.Fits`; docs/C-SEMANTICS.md, *Restrictions*, 1 (a)), never because
+of the other live objects. A `const` object's block is read-only (`localKind`), and
 records the bytes of its volatile-qualified subobjects (`volRanges`,
 `Mem.Block.volatile`); its alignment is `localAlign`'s. -/
 inductive AllocLocals : Act → Mem → List String → Act → Mem → List BlockId → Prop
@@ -1386,6 +1390,17 @@ inductive Step : State → Option Event → State → Prop
       (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base → sty.ty ≠ .nullptr →
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) (some (.vol true (base + off) (.mk w 0)))
         (.stmt .null (.initRest b ty rest k) a (recordEv stk (.vol true (base + off) (.mk w 0))) m₁)
+  /-- The zero initialisation of a volatile scalar subobject whose object
+  cannot be revealed, no address being left below `Mem.addrBound` for it
+  (explicit restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b);
+  issue #309): undefined. Before #309 every live block had an address
+  below the bound, so this state was unreachable. -/
+  | initZeroVolUB {b ty path rest k a stk m off sty n blk w} :
+      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
+      ¬ IsCplx L.target sty.ty → objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk →
+      blk.alive → off + n ≤ blk.size → (scalarSize L.target sty.ty).map (8 * ·) = some w → sty.ty ≠ .nullptr →
+      (¬ ∃ m₁ base, (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base) →
+      Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none .wrong
   /-- Zero initialisation of an array with volatile parts (`volatile int
   a[2] = {}`): the zero initialisation of each element in turn, in its
   place (6.7.9p10 zeroes each element; each volatile scalar's is then
@@ -1563,7 +1578,8 @@ inductive Step : State → Option Event → State → Prop
   (the `size_t` product wrapped) or exceeds `PTRDIFF_MAX` is undefined
   (`VlaSizeOk`), and so is one that no placement can hold, as for any
   automatic object (explicit restriction: docs/C-SEMANTICS.md,
-  *Restrictions*, 1). One whose exact size is not known (`VlaSizeKnown`:
+  *Restrictions*, 1 (a): one that does not fit the address space on its
+  own, `Block.Fits`). One whose exact size is not known (`VlaSizeKnown`:
   an element type the frontend does not size) is stuck, outside the
   slice. The semantics has no other bound on the stack: the
   target's stack exhaustion is its own behaviour (PLAN.md, *Finite
@@ -1611,7 +1627,8 @@ inductive Step : State → Option Event → State → Prop
       Step (.expr e c k a stk m) none (.expr e' c (k.addBase (m.alloc (vlaBytes n) allocaAlign []).2) a stk
         (m.alloc (vlaBytes n) allocaAlign []).1)
   /-- An `alloca` that no placement can hold is undefined (explicit
-  restriction, as `vlaAllocUB`; the C side has no stack bound), as is one
+  restriction, as `vlaAllocUB`: one that does not fit the address space
+  on its own; the C side has no stack bound), as is one
   of an indeterminate size. -/
   | allocaUB {e args nm fe ty kids r' e' c k a stk m P} : L.units[a.unit]? = some P → IsAlloca P nm →
       Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' → (∀ k ∈ kids, k.done.isSome) →
@@ -1882,6 +1899,17 @@ inductive Step : State → Option Event → State → Prop
   | retOutUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       (noAbiTy L.target a.fn.type.ret.ty = false ∨ ¬ Passable m v) → AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty] →
       (¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) → Step (.ret v k a stk m) none .wrong
+  /-- Returning to the environment when what the value reaches cannot all
+  be shared: some block it reaches cannot be revealed, no address being
+  left below the bound for it (explicit restriction: docs/C-SEMANTICS.md,
+  *Restrictions*, 1 (b); issue #309). Unrevealed blocks are not bounded
+  in total (`Block.Fits`), so a reveal can find the revealed blocks
+  filling the address space. A result type with no ABI value is outside
+  the domain, as for `retOutUB`. -/
+  | retOutShareUB {v k a stk m m₁ r} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
+      noAbiTy L.target a.fn.type.ret.ty = false →
+      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r →
+      (¬ ∃ m₃, (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong
   -- The environment.
   /-- The innermost external call returns, after the environment's
   operations, as its contract allows. The call's operands are settled,
@@ -2126,6 +2154,18 @@ inductive Step : State → Option Event → State → Prop
   `Mem.AllPlaced`, as for `asmUB`). -/
   | asmS0UB {info outs ins k a stk m m₀} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →
       m₀.AllPlaced → (¬ ∃ m₂, AsmShare (asmMemory info) [] m₀ m₂ ∧ (E.asm info).pre log [] m₂.envView) →
+      Step (.stmt (.asm info outs ins) k a stk m) none .wrong
+  /-- An `asm` block whose start needs every live block placed (`asmEnter`,
+  `asmS0`, `Mem.AllPlaced`) when no reveal can place them all below the
+  bound: the live objects do not fit the address space together (explicit
+  restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309).
+  The block may read any address, so every live object needs one. -/
+  | asmPlaceUB {r fp info outs ins res i k a stk m} {rs : List RExpr} : r.done = some fp →
+      res.set i (some r) = rs.map some → (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
+      Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
+  /-- The same for an `asm` statement without operands (`asmS0`). -/
+  | asmS0PlaceUB {info outs ins k a stk m} : outs.size + ins.size = 0 →
+      (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
       Step (.stmt (.asm info outs ins) k a stk m) none .wrong
   /-- The block ends, after its operations, within its memory
   permissions (`Mem.AsmOps`), as its contract allows, falling through:

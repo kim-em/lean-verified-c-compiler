@@ -1110,6 +1110,27 @@ its boundary assumes of the other code in the process:
 - **Address space**: the environment's private bytes are below `2 ^ 47`,
   the canonical lower half (`X64.Canonical`), which is the C semantics'
   `Mem.addrBound` too.
+- **Objects that cannot all be placed below the bound** (issue #309,
+  docs/design/RESOURCE-FAULT.md; `VerifiedCCSpec/C/Mem.lean`): an
+  unrevealed block may be placed at any address, above `Mem.addrBound`
+  too, provided it fits the address space on its own (`Block.Fits`);
+  only a revealed block must lie below the bound (`Mem.Consistent`). So
+  an allocation of a block that fits is always defined (a recursion of
+  any depth; `main`'s parameters beside any arguments), where it was
+  undefined before. While any bounded placement exists, only bounded
+  placements count (`Mem.Placement`, read by `ValidAddr`, `PlaceWith`
+  and `Aligned`), so a memory whose blocks fit below the bound behaves
+  exactly as before: a conservative extension. The trust is that this is
+  the C17 meaning: C17 sets no limit on the number of objects, and an
+  implementation that cannot create one is exhausted, not undefined. What
+  stays undefined is a reveal with no address left below the bound, in a
+  memory with no bounded placement (docs/C-SEMANTICS.md,
+  *Restrictions*, 1 (b); issue #313), with the rules `Step.retOutShareUB`,
+  `Step.asmPlaceUB`, `Step.asmS0PlaceUB` and `Step.initZeroVolUB` for
+  the steps that need such a reveal. The compiler's proofs need no
+  change of statement: the target's addresses are a bounded consistent
+  placement (`Bridge.MemInv.placement`), and `Correctness.lean` is
+  unchanged.
 - **Volatile accesses at the target** (milestone 4, volatile part (b);
   docs/TARGET-SEMANTICS.md, *Volatile accesses*): the compiled program's
   table of volatile accesses says which instructions make them, and the
