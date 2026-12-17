@@ -642,7 +642,10 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   `--` or compound assignment not at its root that the copy may reach is
   refused (`slice.builtin-rmw`); and the copy counts as a call for
   `slice.call-order`, which refuses a call with a write not at the root
-  and another access unsequenced with it that may be to the same object,
+  and another access unsequenced with it that may be to the same object
+  (pairs the call or a sequence point orders are exempt only for the
+  root's store and read, so a nested `x += ten(x = 4)` is refused,
+  conservatively),
   and any call with a write not at the root in a full expression past
   its cap of more than 64 distinct accesses or 64 such writes at any
   merge of two summaries (an operator's operands and its own access, or

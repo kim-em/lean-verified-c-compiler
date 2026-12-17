@@ -1,8 +1,10 @@
 /* Outside the slice (original work, Apache-2.0; decision 72): GCC's
    <stdatomic.h> expansion of atomic_load, a statement expression, in a
    compound assignment whose right operand writes the left one before
-   it. The semantics does not settle that write before the compound's
-   read, as an actual call would (C17 6.5.2.2p10); the driver's
+   it. Around a value-form node the semantics does not settle that
+   write before the compound's read, as an actual call would (C17
+   6.5.2.2p10); here the expansion's __atomic_load is the buffer form,
+   which has no rule yet, so the program is stuck before that point; the driver's
    frontend profile refuses the expansion's __atomic_load during
    elaboration, before the slice check (docs/C-SEMANTICS.md, spurious
    undefined behaviour through <stdatomic.h>'s statement expressions).

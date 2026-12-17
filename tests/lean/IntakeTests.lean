@@ -1325,13 +1325,21 @@ of their mutation checks. -/
 private def ulQ : QualType := .mk (.int .ulong) {} none
 private def ex (n : ExprNode) (q : QualType) : Expr := .mk n q .rvalue (at_ "t.c")
 
+/-- `p`, an lvalue of type `int (*)[n]`, a pointer to a variable length array. -/
+private def vlaPtrLv : Expr :=
+  .mk (.var (.local "p")) (.mk (.pointer (.mk (.array (.mk (.int .int) {} none) (.variable "__vla_bound.0")) {} none)) {} none)
+    .lvalue (at_ "t.c")
+
 /-- The frontend's three VLA nodes are refused by their own rule
-(`slice.vla`), not only by their operands' types. -/
+(`slice.vla`), not only by their operands' types; the updates on a
+modifiable pointer-to-VLA lvalue, as the frontend builds them. The
+decision-72 traversals (`Slice.ExprNode.facts`) do not count these nodes'
+own writes, which is sound only while this refusal stands. -/
 theorem vla_nodes_forbidden :
     ((ExprNode.forbidden? (.vlaBoundExpr "__vla_bound.0" (ex (.intConst 1) ulQ) (ex (.intConst 1) ulQ))).map (·.1),
-      (ExprNode.forbidden? (.vmPtrCompoundAssign (ex (.intConst 1) ulQ) (ex (.intConst 1) ulQ)
+      (ExprNode.forbidden? (.vmPtrCompoundAssign vlaPtrLv (ex (.intConst 1) ulQ)
         (ex (.intConst 1) ulQ) false)).map (·.1),
-      (ExprNode.forbidden? (.vmPtrIncDec true true (ex (.intConst 1) ulQ) (ex (.intConst 1) ulQ))).map (·.1)) =
+      (ExprNode.forbidden? (.vmPtrIncDec true true vlaPtrLv (ex (.intConst 1) ulQ))).map (·.1)) =
     (some "slice.vla", some "slice.vla", some "slice.vla") := by
   decide +kernel
 

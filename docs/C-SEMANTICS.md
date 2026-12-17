@@ -6053,9 +6053,11 @@ one through `AtomicVolStep`), and an exchange or compare-exchange that
 A volatile object's exchange or compare-exchange, and a lock-free
 structure or union (no `accessOf`), had no step on main either; the theorems cover the same ones, as the intake refuses every
 atomic node (`slice.atomic`). Rules for the buffer forms are to be
-added, leaving those of the value forms as they are. *Less defined than
-C17 (7.17.7.1 to 7.17.7.4, and 7.17.2.2 for GCC's `atomic_init`, a buffer store): kept out by* `slice.atomic` (and, in the
-driver, `profile.atomics`): a buffer-form load, store, exchange or
+added, leaving those of the value forms as they are. A coverage
+restriction (a stuck program is outside decision 72), against C17
+7.17.7.1 to 7.17.7.4 (and 7.17.2.2 for GCC's `atomic_init`, a buffer
+store), refused by `slice.atomic` (and, in the driver,
+`profile.atomics`): a buffer-form load, store, exchange or
 compare-exchange (GCC's `atomic_load` and the others on a lock-free
 object with a constant order and a matching non-volatile buffer, the
 cases that elaborate to `buffer = true`) is stuck where C17 defines it;
@@ -6415,10 +6417,15 @@ atomic_load(&x))` is defined (`atomic_comma_before_call_ok`,
 `atomicVol_comma_before_call`), with the atomic node written directly
 (`__c11_atomic_load`, `__atomic_load_n`). Through GCC 11's
 `<stdatomic.h>`, whose `atomic_load` is a statement expression around
-the node (*Outside, and why*), it is not: the statement expression's
-value fills its place by `Plug` (`Step.stmtExprVal`), not `PlugRet`, so
-the write to `i` is not settled as by a call and `CompoundNoConflict`
-makes the update undefined (*Known imprecisions*). As for a call, no
+the node (*Outside, and why*), it is not: around a value-form node
+(`({ __atomic_load_n(&x, 5); })`), the statement expression's value
+fills its place by `Plug` (`Step.stmtExprVal`), not `PlugRet`, so the
+write to `i` is not settled as by a call and `CompoundNoConflict` makes
+the update undefined (*Known imprecisions*); the header's own
+`atomic_load(&x)` on a lock-free object with a constant order now
+elaborates to the buffer form (`atomicLoad ... true`), which has no
+rule, so through the header the program is stuck before that point
+(*Buffer and write-back forms*). As for a call, no
 atomic operation runs while a read-modify-write is in progress
 (`RExpr.rmwOpen`; *Deferred stores and early reads*). The operation's own
 accesses are not in the value's footprint, so they never conflict with
@@ -10315,13 +10322,13 @@ that direction are under *Restrictions of the supported domain* and
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Structures and unions | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
-| Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`: `a + k` and `&a[k]` with a literal `k` (`constIdx?`) up to one past the end, 6.5.3.2p3, a converted one only in 0..127, 6.3.1.3p1; tests/intake/reject/init-hoisted.c, init-hoisted-read.c, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
+| Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`: `a + k` and `&a[k]` with a literal `k` (`constIdx?`) up to one past the end, 6.5.3.2p3, a converted one only in 0..127, 6.3.1.3p1; tests/intake/reject/init-hoisted-read.c, and init-hoisted.c against GCC's order, decision 43, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
 | Atomics | 7.17.7, 6.7.3p6 | `profile.atomics` (the frontend's profile; tests/intake/reject/atomic-call-cast-away-volatile.c) |
-| Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer; GCC's `atomic_init` among them) | 7.17.7.1–7.17.7.4, 7.17.2.2 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
+| Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer; GCC's `atomic_init` among them; stuck, a coverage restriction listed here for the refusal, not a decision-72 case) | 7.17.7.1–7.17.7.4, 7.17.2.2 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
 | Atomics (a volatile byte exchange of an indeterminate byte, `__atomic_test_and_set`, `__atomic_exchange_n` or `__sync_lock_test_and_set`, `Step.atomicVolUB`: a GNU builtins' loss against main) | none (GNU) | `slice.atomic`, a **blocker** of lifting it for these builtins until [#387](https://github.com/kim-em/lean-verified-c-compiler/issues/387) (and #281's N1) |
 | Atomics | 6.5.2.2p4, 7.17.5.1, 7.1.4p1 (the library form; a call argument GCC drops too) | `profile.atomics` (the driver's frontend profile: the error is recorded during elaboration, before the fold, and the driver rejects the result; tests/intake/reject/atomic-lock-free.c) |
-| [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; five cases have no dedicated refusal (the list in *Lifting `slice.vla`*): a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), the non-volatile `sizeof *p` elision (lean-c-frontend #219), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand) |
+| [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; of the cases with no dedicated refusal (the list in *Lifting `slice.vla`*), these are less defined: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand); the non-volatile `sizeof *p` elision (lean-c-frontend #219), also in that list, is more defined, not listed here |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
@@ -10777,7 +10784,10 @@ over-approximation, and refuses more than the programs it is for:
   different variables, one is through a pointer and the other names an
   automatic object whose address the function never takes, or their
   sizes cannot alias. `buf[n++] = getc(fp)`, `q += *idp(q++)`, `x +=
-  ten(x = 4)`, `if ((p = strchr(s, c)) && p[1])` and `(c = getc(fp)) !=
+  ten(x = 4)` (at the root: the exemptions for writes in a call's
+  arguments and before a sequence point apply to the root's store and
+  read only, so `return (x += ten(x = 4)) + 1;` is refused,
+  conservatively), `if ((p = strchr(s, c)) && p[1])` and `(c = getc(fp)) !=
   EOF && n < max` stay in (`n` an automatic object whose address is
   never taken; a global `n` may meet the store through `buf`). The check counts at most 64 distinct accesses
   and 64 writes not at the root (tested at every merge of two summaries:
@@ -11692,7 +11702,7 @@ checked for compatibility (*Type compatibility*).
   GCC (decision 43); main, before the frontend hoisted, admitted
   `{1, a[0]}` and the trap example, so this refusal is new. It
   goes when the frontend keeps such a value in place or marks the
-  hoisting (kim-em/lean-c-frontend#233). *Less defined than C17 (6.7.9p23, 6.7.9p10): kept out by* `slice.init-order` (`Slice.checkHoisted`, `Slice.Expr.hoistSafe`; tests/intake/reject/init-hoisted.c, init-hoisted-read.c, `init_hoisted_rejected`, `hoisted_unsafe_rejected`): the hoisted order reads an indeterminate value, loses a side effect to a later store, or makes an undefined operation before an initialiser that ends the execution (a call that traps), where C17 also allows the order with the value evaluated in place. <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`). The order is the frontend's steps', which is initialiser-list order
+  hoisting (kim-em/lean-c-frontend#233). *Less defined than C17 (6.7.9p23, 6.7.9p10): kept out by* `slice.init-order` (`Slice.checkHoisted`, `Slice.Expr.hoistSafe`; tests/intake/reject/init-hoisted-read.c, `init_hoisted_rejected`, `hoisted_unsafe_rejected`): the hoisted order reads an indeterminate value, or makes an undefined operation before an initialiser that ends the execution (a call that traps), where C17 also allows the order with the value evaluated in place. Where it loses a side effect to a later store (tests/intake/reject/init-hoisted.c: `a[1] = 9` zeroed again, where GCC 11.5's layout order keeps 9), the baseline is GCC's order (decision 43), not C17, which leaves the zero's placement open (6.7.9p19, p23); the same refusal keeps it out. <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`). The order is the frontend's steps', which is initialiser-list order
   (C17 6.7.9p19) since lean-c-frontend 63fa194 (kim-em/lean-c-frontend#166):
   each explicit step at its initialiser's place in the flattened list
   (an explicit `{}`, GNU and C23, and a string included), the elements
@@ -12327,8 +12337,12 @@ checked for compatibility (*Type compatibility*).
   the same (*Lock-freedom*). The memory model is milestone 10.
 * **GCC's buffer forms have no rule (frontend fixed, semantics owed).**
   The frontend before lean-c-frontend 1c6036c lowered `__atomic_load(&x,
-  &out, 0)` as `out = load(x)`, a typed load, so a pointer buffer lost
-  byte provenance, where GCC copies the bytes. The
+  &out, 0)` as `out = load(x)`, a typed load, which differs from GCC's
+  byte copy where the bytes are no value of the type: a pointer buffer
+  whose bytes do not encode one whole pointer (integer bytes spelling an
+  address, or fragments of two pointers) lost their provenance, and a
+  `_Bool` byte 2 was undefined to load (6.2.6.1p4–5); a whole pointer
+  (`int *x = &a` into a matching `int *out`) kept it (`Decode.ptrWhole`). The
   buffer forms are now nodes of their own (`buffer`,
   kim-em/lean-c-frontend#154,
   `SemTestsAtomicsFrontend.frontend_buffer_forms`), with no rule yet
@@ -12344,17 +12358,23 @@ checked for compatibility (*Type compatibility*).
   admits and an exchange or compare-exchange that `atomicAccessNV`
   admits, so only those are newly stuck; a
   volatile object's exchange or compare-exchange, and a lock-free
-  structure or union, were stuck on main too. *Less defined than C17
-  (7.17.7.1 to 7.17.7.4): kept out by* `profile.atomics`
-  (tests/intake/reject/atomic-buffer.c, a `_Bool` buffer load) and
+  structure or union, were stuck on main too. A coverage restriction
+  (stuck, outside decision 72), refused by `profile.atomics`
+  (tests/intake/reject/atomic-buffer.c, GCC's `_Bool` buffer load) and
   `slice.atomic` (`tests/lean/IntakeTests.lean`, the `__atomic_load(&x,
   &out, 0)` guard), so none of this reaches the compiler.
 * **Spurious undefined behaviour through `<stdatomic.h>`'s statement
   expressions.** GCC 11's `atomic_load` and the other generic functions
   with a pointer argument are statement expressions around the atomic
   node, and a statement expression's value is not sequenced as a call's
-  return (`Step.stmtExprVal` fills it by `Plug`), so `i += (i = 1,
-  atomic_load(&x))` is undefined here. Three rules meet here. ISO C:
+  return (`Step.stmtExprVal` fills it by `Plug`), so `i += (i = 1, ({
+  __atomic_load_n(&x, 5); }))`, a statement expression around the value
+  form, is undefined here. Through the pinned header, `atomic_load(&x)`
+  on a lock-free object with a constant order elaborates to the buffer
+  form (`atomicLoad ... true`), which has no rule (the entry above), so
+  `i += (i = 1, atomic_load(&x))` is stuck before the conflict; the
+  header's expansion keeps the statement expression all the same, and
+  the conflict is the one a rule for the buffer form would meet. Three rules meet here. ISO C:
   the generic function as an actual call defines it (6.5.2.2p10), and
   7.17.1 and 7.1.4p1 let it be a macro, which may omit the call's
   sequence points or keep them (by expanding to a call of a helper), so

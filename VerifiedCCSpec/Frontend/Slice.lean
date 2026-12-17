@@ -2682,10 +2682,12 @@ For `slice.call-order`: whether it
 has a call or a builtin (`call`), whether one is evaluated whenever the
 expression is (`sureCall`: not only in an operand of `&&`, `||` or `?:`
 that may be skipped), its accesses (`accs`, only when counting, `track`; past 64 distinct
-ones, or 64 writes other than at the root (`nWrites`), it keeps none
-and sets `manyAccs`, which the check refuses; the cap is tested on the
-two operands' sets before they are merged, so it is conservative: two
-operands with the same 40 accesses set it too), the root's store and, for a
+ones a merge drops `accs`, and past 64 writes other than at the root
+(`nWrites`) it drops `nestedWrites`, each keeping the other set, and
+either sets `manyAccs`, which the check refuses for a full expression
+with a call and a nested write; the cap is tested on the two summaries'
+sets before they are merged, so it is conservative: two operands with
+the same 40 accesses set it too), the root's store and, for a
 read-modify-write, read (`rootWrite`, `rootRead`), and its writes other
 than at its root (`nestedWrites`). -/
 structure FullFacts where
@@ -2795,8 +2797,10 @@ def ExprNode.facts (cs : Array Composite) (addr : List String) (track : Bool) : 
   | .arith _ _ a b _, _ | .cmp _ _ a b _, _ | .ptrAdd a b _ _, _ | .ptrDiff a b _, _
   | .intPtrAddAssign a b _ _, _ | .atomicStore a b _ _, _
   | .atomicExchange a b _ _, _ | .atomicRMW _ a b _ _, _
-  -- The VLA nodes are refused (`slice.vla`); their own writes are not
-  -- counted here, and lifting that refusal must count them.
+  -- The VLA nodes are refused (`slice.vla`; IntakeTests
+  -- `vla_nodes_forbidden`, mutants `s1-vla-bound-expr`, `s1-vla-ptr-rmw`);
+  -- their own writes are not counted here, and lifting that refusal must
+  -- count them.
   | .vlaBoundExpr _ a b, _ | .vmPtrIncDec _ _ a b, _ => Expr.facts cs addr track a ++ Expr.facts cs addr track b
   | .vmPtrAdd c t e _, _ | .vmPtrDiff c t e, _ | .atomicCompareExchange c t e _ _ _ _ _, _
   | .vmPtrCompoundAssign c t e _, _ =>
