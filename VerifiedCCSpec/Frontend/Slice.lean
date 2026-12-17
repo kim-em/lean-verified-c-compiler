@@ -1003,8 +1003,10 @@ the list order (lean-c-frontend#166), when a value may have a side
 effect or read an object (`Expr.readsNothing`) and either
 
 * the stores' values are out of layout order (`layoutDescentAt?`), or
-* a value with a side effect names `x` (`Expr.namesLocal`: the only way
-  to reach `x` during its initialiser) and there is a zero step or a
+* a value that may read or modify an object (conservatively: a read
+  counts too, as for the first case) names `x` (`Expr.namesLocal`: the
+  only way to reach `x` during its initialiser) and there is a zero step
+  or a
   string step, which carry no position, so their place in the list is
   not known: `struct S s = {.b = (s.a.x = 9, 2), .a = {}};` (GNU, C23)
   zeroes `s.a` last in list order, first in layout order, and
@@ -1026,7 +1028,7 @@ def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
     | some pos =>
       if steps.toList.any (fun | .zero _ | .string _ _ _ => true | _ => false) then
         reject "slice.init-order" pos
-          "an initialiser with a side effect names the object it initialises, and the initialisation has a zero or string step, whose place in the initialiser list lean-c-frontend does not yet give (lean-c-frontend#166): C17 initialises in list order"
+          "an initialiser that names the object it initialises may read or modify it, and the initialisation has a zero or string step, whose place in the initialiser list lean-c-frontend does not yet give (lean-c-frontend#166): C17 initialises in list order"
       else ok
     | none => ok
 

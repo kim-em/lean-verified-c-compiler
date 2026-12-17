@@ -1235,6 +1235,32 @@ theorem bf_init_store (E : EnvSpec) (log : List Event) (k : Cont) :
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl), bfRead_ints rfl rfl (by decide),
     bfRead_ints rfl rfl (by decide)⟩
 
+/-- **Bit-field steps are taken first pending step first** (6.7.9p19):
+with the store of `b` pending before the zero step of `a`, the store's
+initialiser is the only step; with them the other way round, the zero
+step is (its write, `Step.initZeroBF`, settled before the store's
+initialiser runs). -/
+theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Option Event) (s : State) :
+    (Step X.L E log (.stmt .null (.initRest 0 s1Ty [.store #[.member 0 1] eB, .zero #[.member 0 0]] k) actS []
+        (memB [7])) l s →
+      s = .expr (.src eB) (.initBF 0 0 bfB false) (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] (memB [7])) ∧
+    (Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0], .store #[.member 0 1] eB] k) actS []
+        (memB [7])) l s →
+      ∃ m', s = .stmt .null (.initRest 0 s1Ty [.store #[.member 0 1] eB] k) actS [] m') := by
+  have hb : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 1] = none := by decide
+  have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
+  constructor
+  · intro h
+    cases h with
+    | initStoreBF hbf => cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 1] = _); rfl
+    | initStore hsub => rw [hb] at hsub; cases hsub
+  · intro h
+    cases h with
+    | initZeroBF => exact ⟨_, rfl⟩
+    | initZero hsub => rw [ha] at hsub; cases hsub
+    | initZeroVol hsub => rw [ha] at hsub; cases hsub
+    | initZeroSplit hsub => rw [ha] at hsub; cases hsub
+
 def outerTy : QualType := .mk (.composite 2) {} none
 
 /-- A `struct Outer` object holding the bytes `bs` (then zeros). -/
