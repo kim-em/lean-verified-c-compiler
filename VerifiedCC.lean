@@ -268,6 +268,7 @@ import VerifiedCC.Proof.Lower.MatchSeqEq
 import VerifiedCC.Proof.Lower.MatchTests
 import VerifiedCC.Proof.Lower.TInvTests
 import VerifiedCC.Proof.Lower.MatchAtTests
+import VerifiedCC.Proof.Lower.StepAtTests
 import VerifiedCC.Proof.Lower.CatchUp
 import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
@@ -392,6 +393,8 @@ import VerifiedCC.C.SemTestsEnumFloat
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitFoot
 import VerifiedCC.C.SemTestsBitfields
+import VerifiedCC.C.SemTestsVla
+import VerifiedCC.C.SemTestsVlaFrontend
 import VerifiedCC.C.SemTestsEnumAbi
 import VerifiedCC.C.SemTestsEnumAbiFrontend
 import VerifiedCC.C.SemTestsAtomics

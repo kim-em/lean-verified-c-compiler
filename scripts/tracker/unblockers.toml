@@ -44,13 +44,24 @@ issues = []
 note = "const and restrict are in with #222; a type quoting const is refused for its other part (volatile, void, float), so no rule maps to this"
 
 [[unblocker]]
-id = "strings"
-title = "String literals in the intake"
+id = "string-init"
+title = "Arrays initialised from string literals (char buf[] = \"ok\")"
 order = 11
+plan = "milestones"
+milestone = "4 (language slices)"
+prs = [226]
+issues = []
+note = "#226 takes arrays initialised from string literals only; a string literal as an expression is the strings unblocker"
+
+[[unblocker]]
+id = "strings"
+title = "String literals as expressions (char *p = \"hi\", f(\"hi\"))"
+order = 15
 plan = "milestones"
 milestone = "4 (language slices)"
 prs = []
 issues = []
+note = "after ledger decision 49 (statics in the image memory); #226 leaves these refused"
 
 [[unblocker]]
 id = "void-ptr"
@@ -199,6 +210,15 @@ prs = []
 issues = []
 
 [[unblocker]]
+id = "driver"
+title = "Constructs the driver refuses before the intake (folded %, constant overflow, _Bool initialisers)"
+order = 32
+plan = "the-compiler"
+milestone = ""
+prs = []
+issues = [54]
+
+[[unblocker]]
 id = "bounds"
 title = "Size, alignment and parameter bounds of the intake"
 order = 31
@@ -233,7 +253,7 @@ title = "Thread-local storage"
 order = 51
 plan = "milestones"
 milestone = "9 (TLS)"
-prs = [156]
+prs = []
 issues = []
 
 [[unblocker]]
@@ -378,6 +398,11 @@ unblocker = "aggregates"
 
 [[rule]]
 code = "slice.expr"
+match = "string literals"
+unblocker = "strings"
+
+[[rule]]
+code = "slice.expr"
 match = "varargs builtins|\\bva_(arg|start|end|copy)\\b"
 unblocker = "varargs-defs"
 
@@ -413,7 +438,7 @@ unblocker = "aggregates"
 [[rule]]
 code = "slice.init"
 match = "string initialisers"
-unblocker = "strings"
+unblocker = "string-init"
 
 [[rule]]
 code = "slice.init"
@@ -536,6 +561,10 @@ unblocker = "asm"
 [[rule]]
 code = "slice.target"
 unblocker = "unsupported"
+
+[[rule]]
+code = "driver.refusal"
+unblocker = "driver"
 
 [[rule]]
 code = "names.*"

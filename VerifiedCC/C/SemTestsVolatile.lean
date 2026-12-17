@@ -610,7 +610,7 @@ theorem plug_touched_le {e n ty kids r' e'} (h : Plug e (.op n ty kids) r' e') :
 conflict. -/
 theorem noConflict_le1 (e : RExpr) (h : e.touched.length ≤ 1) : ¬ ExprConflict e := by
   rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hij, hi, hj, x, hx, y, hy, -⟩
-  have h1 := touched_two_le kids i j ki kj hij hi hj
+  have h1 := touched_two_le kids i j ki kj hij (unseqKids_getElem? hi) (unseqKids_getElem? hj)
   have h2 := plug_touched_le hp
   have := List.length_pos_of_mem hx
   have := List.length_pos_of_mem hy
