@@ -5069,6 +5069,7 @@ test.
 | `m50-touches-hi` | Target/X64/Abi | Touches: an access must start below the range's start, not its end | Target/AbiTests `not_accsMatch_unmatched_vol` | not measured |
 | `m50-touches-lo` | Target/X64/Abi | Touches: an access straddling a range's start does not touch it | Target/AbiTests `not_accsMatch_unmatched_straddle` | not measured |
 | `m50-accs-skip` | Target/X64/Abi | AccsMatch: an unmatched access may touch a volatile range | Target/AbiTests `not_accsMatch_unmatched_vol` | not measured |
+| `c1-accs-unread` | Target/X64/Abi | AccsMatch: a volatile event's value may be unread | Target/AbiTests `not_accsMatch_vol_unread` | not measured |
 | `m50-accs-bytes` | Target/X64/Abi | AccsMatch: a volatile access need not have the value's bytes | Target/AbiTests `not_accsMatch_vol_value` | not measured |
 | `m50-accs-kind` | Target/X64/Abi | AccsMatch: a read may be a volatile write | Target/AbiTests `not_accsMatch_kind` | not measured |
 | `m50-sig-ret` | C/AbiDomain | RetCovered: any result type is covered | Target/AbiTests `not_sigCovered_struct_ret` | not measured |
@@ -5175,7 +5176,9 @@ narrowing of InSlice, `slice.abi`) added `c1-slice-abi` and
 function may be called, a call in with any arguments is a violation
 until C2 (a call in at a non-exported entry); `c1-callinshape-no-target`
 and `c1-callinshape-any` replace the two mutants of the canonical
-`callIn fa []` that rule had.
+`callIn fa []` that rule had. `c1-accs-unread` drops `AccsMatch.vol`'s
+refusal of an `unread` value, which an empty access would otherwise
+match.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|

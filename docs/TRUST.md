@@ -941,7 +941,9 @@ its boundary assumes of the other code in the process:
   read), with the slot's shape; register slots are always readable. No
   C step makes one and `OfAbi` reads none, so a call in that passes one
   is the environment's violation, whether or not the callee uses the
-  parameter; a return or an `asm` block's end carrying one is impossible.
+  parameter; a return or an `asm` block's end carrying one is impossible,
+  and `AccsMatch.vol` matches no volatile event of an `unread` value
+  (mutant `c1-accs-unread`).
   `Event.forbidden` is never produced by a C step. Both are C-side
   vocabulary for the trusted `AbiMatch` relation (PR C2), so they are
   trusted text.

@@ -217,11 +217,15 @@ def Touches (rs : List (Nat × Nat)) (a : Access) : Prop :=
 /-- **One instruction's accesses perform the volatile events `cs`**, in
 order: each access is the next volatile event, of the same kind, address
 and bytes (as many as the value's width, and its little-endian bytes,
-`valBytes`), or performs none and touches no volatile range of `X`. -/
+`valBytes`), or performs none and touches no volatile range of `X`. A
+volatile event's value is never `unread`: only a call in's arguments may
+be (`AbiVal.unread`), and an `unread` of width 0 would otherwise match an
+empty access. -/
 inductive AccsMatch (X : Ctx) : List Access → List C.Event → Prop
   | nil : AccsMatch X [] []
   | skip {a as cs} : ¬ Touches X.volRanges a → AccsMatch X as cs → AccsMatch X (a :: as) cs
-  | vol {a as cs v} : AccsMatch X as cs → a.bytes.length * 8 = valWidth v → a.bytes = valBytes v →
+  | vol {a as cs v} : AccsMatch X as cs → v.isUnread = false → a.bytes.length * 8 = valWidth v →
+      a.bytes = valBytes v →
       AccsMatch X (a :: as) (.vol a.isWrite a.addr v :: cs)
 
 /-- **A machine event against a block of C events** (the relation of

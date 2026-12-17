@@ -52,8 +52,8 @@ structure RetState where
   xmm0 xmm1 : BitVec 128
 
 inductive Access where
-  | read  (addr width : Nat) (bytes : Option (List (BitVec 8)))   -- the bytes this access read, when it was made
-  | write (addr width : Nat) (bytes : Option (List (BitVec 8)))   -- the bytes this access wrote
+  | read  (addr width : Nat) (bytes : Option (List UInt8))   -- the bytes this access read, when it was made
+  | write (addr width : Nat) (bytes : Option (List UInt8))   -- the bytes this access wrote
 
 inductive X64Event where
   | callOut (pc : Nat) (a : ArgState) (top : Nat)  -- our code reaches pc outside our .text; top: the stack's end
@@ -357,7 +357,7 @@ inductive EvMatch (X : Ctx) : X64Event → List C.Event → Prop
 inductive AccsMatch (X : Ctx) : List Access → List C.Event → Prop
   | nil : AccsMatch X [] []
   | skip {a as vs} : ¬ Touches X.volRanges a → AccsMatch X as vs → AccsMatch X (a :: as) vs
-  | vol {a as vs w addr v bs} : a.isWrite = w → a.addr = addr → a.bytes = some bs →
+  | vol {a as vs w addr v bs} : a.isWrite = w → a.addr = addr → a.bytes = some bs → v.isUnread = false →
       a.width * 8 = v.width → bs.length = a.width → leValue bs = v.bits → AccsMatch X as vs →
       AccsMatch X (a :: as) (.vol w addr v :: vs)
   | forbidden {a as} : Touches X.volRanges a → AccsMatch X (a :: as) [.forbidden]
@@ -522,9 +522,12 @@ Notes:
   by C2 via AbiMatch"). It is excused, but explicit in the violation
   list. The lower languages do the same where no function is, and call
   in at any function of the units. C2 must turn this violation back
-  into a real guarantee: with `AbiMatch` the target has no entry list,
-  and the canonical `callIn fa [] ops` of §3 replaces the any-arguments
-  arm. Narrowing `Open.entriesOf` to exported functions instead was
+  into a real guarantee. §3's canonical `callIn fa [] ops` does not do
+  that by itself: it is still the environment's violation, which excuses
+  the rest of the trace. So C2's design must say how a machine call in at
+  a static function's address is matched, for example by the target
+  model offering no entry there. This item stays open until it does.
+  Narrowing `Open.entriesOf` to exported functions instead was
   ruled out: it shrinks the trusted target model, so the theorem would
   quantify over fewer environments without the statement showing it.
 

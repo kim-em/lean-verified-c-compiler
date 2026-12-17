@@ -1046,8 +1046,8 @@ response is not (no pending call to return from, the contract forbids
 it, an ill-formed value, no such function to call). No such function
 includes a call in at a non-exported entry, the address of a function
 the environment cannot call (a static one it never saw), with any
-arguments; removed by C2 via AbiMatch, which relates such a machine call
-in to no event. A call in to a
+arguments: a call-in at a non-exported entry; removed by C2 via
+AbiMatch (docs/design/ABI-MATCH.md, *Open for PR C*). A call in to a
 definition outside the ABI relation's domain (not `DefCovered`) has its
 own event, `callInUncovered`, which is always a violation. A response
 whose values do not have the shapes of the pending call's result
