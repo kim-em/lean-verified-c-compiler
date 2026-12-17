@@ -707,10 +707,19 @@ requires.
   `atomic_flag_clear` or `atomic_flag_test_and_set` (and their
   `_explicit` forms) goes `wrong` (R11, 4.2), though C17 defines it
   (7.17.8.1, 7.17.8.2 take `volatile atomic_flag *`). It is spurious
-  undefined behaviour, reachable only through the concurrent machine's
-  inline atomic step, pending kim-em/lean-c-frontend#177 (the inline
-  lowering must use the parameter's qualified type); C4c records it in
-  `docs/C-SEMANTICS.md`, *Known imprecisions*, when it adds the check.
+  undefined behaviour, reachable here only through the concurrent
+  machine's inline atomic step (the macro forms' inline lowering),
+  pending kim-em/lean-c-frontend#177 (the inline lowering must use the
+  parameter's qualified type); C4c records it in `docs/C-SEMANTICS.md`,
+  *Known imprecisions*, when it adds the check.
+- **The out-of-line flag calls on a `volatile` flag**, such as
+  `(atomic_flag_clear)((void *)&f)` with `f` a `volatile atomic_flag`,
+  go `wrong` through the resolved-object check of the `libatomic`
+  contracts (6.2), though C17 defines them. This is a separate
+  restriction, which #177 does not remove: the call reaches the
+  pinned `libatomic` function, which makes no `volatile` event, so it
+  stays until the helper interface carries the `volatile` access (C4c
+  records it with the entry above).
 - **A `volatile` union member reached through `void *`** by an atomic
   operation, when the union also has a non-`volatile` member of the
   same size at that offset (`union { volatile _Atomic int v; _Atomic
@@ -2665,7 +2674,17 @@ gives:
   the steps; the pinned glibc closes the old descriptor when reopening
   on a nonexistent path fails, returning null, observed); a test makes
   that failed `freopen` and checks that a later `fflush(NULL)` neither
-  visits the old stream nor acquires its channel. **A successful
+  visits the old stream nor acquires its channel. **A failure before
+  the close retires nothing**: the pinned `freopen` can return null
+  without closing or unlinking the stream, as for a foreign component's
+  `open_memstream` stream (observed: after the failed reopen, `fputs`
+  and `fflush` on it still append to its buffer). So the contract
+  retires the stream at the close step, not at the null result: a
+  failure that comes before the close leaves the stream open, with its
+  generation, lock, locking mode and buffer. A regression makes that
+  failed reopen of an `open_memstream` stream and checks that a later
+  write and flush reach its buffer and that `fflush(NULL)` still visits
+  it. **A successful
   `freopen` keeps the lock.** It reuses the same `FILE` object
   (observed: it returns its argument), so the lock is a property of the
   `FILE` object, not of the file association: its key, its releases so
@@ -2681,8 +2700,10 @@ gives:
   clearing when it reaches zero. When the caller holds it (through
   `flockfile`), that ends one level of the caller's hold. When nobody
   holds it, the count goes to −1 with the lock free (1.2.26), so the
-  next thread to take it (count 0) keeps it through its matching
-  release, and every other thread's acquisition then blocks for good
+  next thread to take it by `flockfile` or a stream function (count 0)
+  keeps it through its matching release, and every other thread's
+  acquisition then blocks for good (a `ftrylockfile` instead sets the
+  count to 1, so its `funlockfile` releases the lock)
   (observed: held at depth one, a peer's `ftrylockfile` fails before the
   reopen and succeeds after it, with no `funlockfile`; held at depth
   two, it still fails after the reopen and succeeds after one
@@ -2711,8 +2732,8 @@ gives:
   unheld caller-managed stream reopened, whose next `fwrite` takes the
   lock; and the same unheld reopen followed by a balanced
   `flockfile`/`funlockfile` pair, after which a peer's `ftrylockfile`
-  returns nonzero, with a default-mode control that returns 0. The lock ends with the `FILE` object, at `fclose` or a
-  failed `freopen`; a later stream at the same `FILE *`
+  returns nonzero, with a default-mode control that returns 0. The lock ends with the `FILE` object, at `fclose` or at
+  the close step of a failed `freopen`; a later stream at the same `FILE *`
   address starts a new generation, with a fresh key and the default
   locking mode, and inherits neither the old releases nor a
   caller-managed mode. A test closes a caller-managed stream and opens
@@ -4831,6 +4852,34 @@ The statements add to the trusted base `C.Conc.*`, `Tso.*`, the new
 `EnvOp` and `Event` constructors, and `ConcImageStart`.
 `scripts/main-statements.txt` gains the three statements, and
 `scripts/statement-deps.sh` tracks them like the others.
+
+**The C17 corollary, with its scope.** Besides the three statements,
+the validation theorem (3.1) has a C17 corollary: every execution of
+the source machine is a consistent C17 execution (`C17Exec.Consistent`
+of 3.1's transcription), and its race verdicts are C17's. It covers an
+execution only under these hypotheses, each stated in 3.1:
+- the program is the **normalised** one of 1.2 (items 1, 8, 12, 14
+  and 18), and 7.17.3p13 is read for acyclicity (1.2.2, D15);
+- **memory locations are bytes** and runs of bit-fields (1.2.11), so
+  no two accesses of different threads touch different bytes of one
+  scalar object, or of one bit-field run through representation
+  accesses;
+- every synchronisation it relies on has a **C17 witness**: the
+  channels of `thrd_create`, `thrd_join`, mutexes, condition variables,
+  once flags and the allocator, but not stream channels, the
+  stream-list and exit-handler channels (1.2.22, 1.2.27),
+  `pthread_create`, foreign components' channels, or the split edges of
+  a lock-path helper RMW;
+- it makes no access to a zero-size allocation's result (1.2.19), and
+  no strong compare-exchange in it fails only through resolved
+  undefined bytes (2.6);
+- lifetime-end verdicts are lifetime violations, not races (1.2.10).
+
+Executions outside those hypotheses are covered only by the
+refinement statements against the pinned runtime and the documented
+environment (`ConcRefinesStatement`, `ConcSafeStatement`,
+`ConcNoStuckStatement`), not by the C17
+claim.
 
 ## 7. The compiler's obligations and the proof strategy
 
