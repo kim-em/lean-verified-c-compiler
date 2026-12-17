@@ -712,6 +712,17 @@ def run(d):
           ("static int a[2] = (int[2]){3, 4};\n", ()),
           ("int f(void) { char b[2]; char a[sizeof b]; return sizeof a; }\n", ("strinit",)),
           ("int g(int x, int y) { return x + y; } int f(int *p, int i) { int a[2]; a[i] = p[i]; return g(1, a[i]) * a[i]; }\n", ()))))
+    t("lexical slice check: later variable-length declarators, qualified and block-scope static compound initialisers, statement expressions refused (round 20)",
+      all(bool(check_slice.check(x, a)) for x, a in (
+          ("int f(int n) { char a[] = \"a\", b[n]; return a[0]; }\n", ("strinit",)),
+          ("int f(int n) { int x, b[n]; return x; }\n", ()),
+          ("char a[2] = (const char[2]){65, 0};\n", ("strinit", "const")),
+          ("int f(void) { static char a[2] = (char[2]){65, 0}; return a[0]; }\n", ("strinit",)),
+          ("int f(void) { return ({ char a[] = \"a\"; a[0]; }); }\n", ("strinit",))))
+      and not any(check_slice.check(x, a) for x, a in (
+          ("const char a[2] = (const char[2]){65, 0};\n", ("strinit", "const")),
+          ("static char a[2] = (char[2]){65, 0};\n", ("strinit",)),
+          ("int g(int x, int y) { return x; } int f(int *a, int i) { return g(1, a[i]); }\n", ()))))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",

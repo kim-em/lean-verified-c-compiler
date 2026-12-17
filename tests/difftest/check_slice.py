@@ -420,6 +420,15 @@ def literal_is_zero(val):
     return set(digits[2:] if digits[:2] in ("0x", "0X") else digits) == {"0"}
 
 
+def decl_comma(toks, d, starts, block):
+    """Whether the `,` at `d` separates declarators of one declaration
+    (`char a[] = "a", b[n];`), not operands: its declaration, found as
+    `char_decl` finds it, starts with a declaration keyword."""
+    char_decl(toks, d, starts, block)
+    k = starts.get(d)
+    return k is not None and k + 1 < d and toks[k + 1][2] in DECL_KEYWORDS | {"extern"}
+
+
 def vla_bound(toks, i):
     """Whether the bound of the declarator's `[` at `i` (after a
     declaration keyword: `char a[n]`, `int f(int n, int a[n])`; not after
@@ -517,7 +526,12 @@ def check(text, allow=()):
         elif kind == "punct":
             if val in ("...", "->", ".", "#") or val in DIGRAPHS:
                 errs.append((ln, f"punctuator outside the slice: {val}"))
-            elif val == "[" and i >= 2 and is_name(toks[i - 1]) and toks[i - 2][2] in DECL_KEYWORDS \
+            elif val == "(" and i + 1 < len(toks) and toks[i + 1][2] == "{":
+                # A GNU statement expression `({ ... })`: the real intake
+                # refuses it (slice.expr), declarations inside included.
+                errs.append((ln, "statement expression"))
+            elif val == "[" and i >= 2 and is_name(toks[i - 1]) and (
+                    toks[i - 2][2] in DECL_KEYWORDS or toks[i - 2][2] == "," and decl_comma(toks, i - 2, starts, block)) \
                     and vla_bound(toks, i):
                 errs.append((ln, "variable-length array declarator"))
             elif val == "(" and "fnptr" not in allow and [t[2] for t in toks[i + 1:i + 2]] == ["*"] \
@@ -645,15 +659,21 @@ def check(text, allow=()):
                             and is_name(toks[lb - 1]) and toks[lb - 2][2] in DECL_KEYWORDS
                         # And the types must agree (GNU C asks compatible
                         # array types; `char a[2] = (unsigned char[2]){1, 2};`
-                        # is init.array): the same type keywords, and the
-                        # same bound or none in the declarator.
+                        # is init.array): the same type keywords and
+                        # qualifiers (`(const char[2])` initialises only a
+                        # `const char` array), and the same bound or none in
+                        # the declarator.
                         if decl:
                             sp = lb - 2
                             while sp >= 0 and toks[sp][2] in DECL_KEYWORDS | {"extern"}:
                                 sp -= 1
-                            kinds = sorted(t[2] for t in toks[sp + 1:lb - 1] if t[2] not in ("static", "extern", "const"))
+                            specs = [t[2] for t in toks[sp + 1:lb - 1]]
+                            kinds = sorted(v for v in specs if v not in ("static", "extern"))
                             suffix = [t[2] for t in toks[i + 1 + len(base):j]]
-                            decl = kinds == sorted(b for b in base if b != "const") \
+                            # A block-scope static or extern array is refused
+                            # however it is initialised (names.symbol).
+                            decl = kinds == sorted(base) \
+                                and not (block[i] > 0 and ("static" in specs or "extern" in specs)) \
                                 and suffix in (["["] + [t[2] for t in toks[lb + 1:rb]] + ["]"],) + \
                                 ((["[", "]"],) if lb == rb - 1 else ())
                         if not (whole and decl):
