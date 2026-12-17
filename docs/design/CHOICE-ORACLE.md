@@ -121,7 +121,7 @@ C17's freedom.
 | `atomic.weakCas` | 7.17.7.4 (the comparison is of memory contents, p3; a weak compare-exchange may fail spuriously) | when the representations compare equal (`AtomicSame`, bit patterns for floating types, so `+0.0` and `-0.0` differ), a weak operation succeeds or fails and a strong one succeeds; when they differ, both fail | all of them (`AtomicStep.casOk`, `AtomicStep.casFail`) | `AtomicStep.casOk`, `AtomicStep.casFail`, and the failure write-back's undefined behaviour (`AtomicUBSome.casFailBack`, through `Step.atomicUBSome`) |
 | `padding.static` | 6.7.9p10 (padding of an object, or a subobject, initialised implicitly: zero), p19 and p21 (omitted subobjects initialised implicitly, as for static storage), 6.2.6.1p6 (padding of an explicitly initialised structure or union: unspecified), 6.7.9p9 (unnamed members indeterminate), 6.2.6.1p7 (the bytes of a union's other members that are not padding: in `static union { unsigned char a; unsigned char b[2]; } u = { .a = 1 };`, `b[1]`) | per subobject: zero where p10 applies, any value where the subobject is explicitly initialised; any value for the other members' bytes of an initialised union | **fixed**: zero, as the frontend's data gives it | `InitBlock`, `InitMem` |
 | `indet.charRead` | 3.19.3 with 6.2.6.1p4, p5 (an `unsigned char` has no trap representation, so an indeterminate one is unspecified) | any byte value for a character read of a never-written byte (`unsigned char a[1]; return a[0];`), and repeated reads with no write between may differ (DR 260, DR 451) | **partly fixed**: any byte, chosen at the first read and then kept, once the pre-PR-3 fix lands (today such a read is undefined: *Known imprecisions*) | `Mem.Load` of a character type, `Mem.intByte` |
-| `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays), 6.5.2.5p7 (const-qualified compound literals may share storage, with each other and with string literals: `(const char []){"abc"} == "abc"` may be true) | distinct, or storage shared by literals whose overlapping elements agree, suffixes included; each literal keeps its own array, just long enough for its elements (6.4.5p6), so sharing storage never shares bounds (`"b" - 1` stays undefined when `"b"` sits inside `"ab"`). Each literal keeps its own block and extent, and the widening relaxes `Mem.Consistent`'s disjointness for read-only literal blocks whose overlapping bytes agree, so that they can coincide in storage. Provenance recovery comes with that: with both `"ab" + 1` and `"b"` exposed at one address, `Mem.IntToPtr`'s `one` rule (a unique candidate) and `two` rule (adjacency) have no case for overlap, so the widening adds one, and tests the integer round trip alongside the separate-bounds check | **fixed**: distinct (`Mem.PtrEq.unknownNe`), for string literals and const compound literals alike (docs/C-SEMANTICS.md, *Compound literals*), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock`; for block-scope const compound literals, which are automatic objects (`&(const int){n} == &(const int){n}`), `AllocLocals` and the literal's start rule. Two kinds of sharing are distinct. **Same-object sharing**: two const literals with the same type and value may designate one object (6.5.2.5p7), so `&(const int){1} - &(const int){1}` is defined and 0 (6.5.6p7, p9). That needs one block for both, not two blocks at one address, since `Mem.SameObj` asks for one object. **Suffix overlap**: a string literal inside a longer one keeps its own block and bounds. For automatic literals the sharing rule must account for later initialisation writes: a shared object that a backward jump re-initialises with a different value cannot stay shared with a literal whose value did not change. Tests: the subtraction for same-object sharing, the separate-bounds check for overlap, and an address observed before a re-evaluation |
+| `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays), 6.5.2.5p7 (const-qualified compound literals may share storage, with each other and with string literals: `(const char []){"abc"} == "abc"` may be true) | distinct, or storage shared by literals whose overlapping elements agree, suffixes included; each literal keeps its own array, just long enough for its elements (6.4.5p6), so sharing storage never shares bounds (`"b" - 1` stays undefined when `"b"` sits inside `"ab"`). Each literal keeps its own block and extent, and the widening relaxes `Mem.Consistent`'s disjointness for read-only literal blocks whose overlapping bytes agree, so that they can coincide in storage. Provenance recovery comes with that: with both `"ab" + 1` and `"b"` exposed at one address, `Mem.IntToPtr`'s `one` rule (a unique candidate) and `two` rule (adjacency) have no case for overlap, so the widening adds one, and tests the integer round trip alongside the separate-bounds check | **fixed**: distinct (`Mem.PtrEq.unknownNe`), for string literals and const compound literals alike (docs/C-SEMANTICS.md, *Compound literals*), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock`; for block-scope const compound literals, which are automatic objects (`&(const int){n} == &(const int){n}`), `AllocLocals` and the literal's start rule. Two kinds of sharing are distinct. **Same-object sharing**: identical string literals may designate one array (6.4.5p7), so `"x" - "x"` may be 0, and two const literals with the same type and value may designate one object (6.5.2.5p7), so `&(const int){1} - &(const int){1}` is defined and 0 (6.5.6p7, p9). That needs one block for both, not two blocks at one address, since `Mem.SameObj` asks for one object. **Suffix overlap**: a string literal inside a longer one keeps its own block and bounds. For automatic literals the sharing rule must account for later initialisation writes: a shared object that a backward jump re-initialises with a different value cannot stay shared with a literal whose value did not change. Tests: the subtraction for same-object sharing, of string literals and of const compound literals, the separate-bounds check for overlap, and an address observed before a re-evaluation |
 | `placement` | 6.2.4p2 (an object's address is constant over its lifetime, nothing more), 6.5.9p6 (one past an object may equal the next object) | any consistent placement of the blocks no premise pins | all of them (`Mem.Consistent`); revealed blocks at their load addresses (`ImageMem`) | `Mem.Consistent`, `Mem.PtrEq.unknownMay`, `Mem.RevealMore`, `RedUB.placed` |
 | `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced quiet NaN's payload to IEC 60559, which leaves it open (§6.2.3) | the sign and payload of a quiet NaN that an operation produces, as IEC 60559 permits; a copy keeps both, and `fabs` and unary `-` keep the payload and compute the sign exactly (clear it, flip it), without consulting σ | all of them: the sign and payload freedom of `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules, and the atomic floating read-modify-write (`AtomicRMWNew.farith`, `AtomicStep.rmw`), and parameter binding, where a K&R function's `float` parameter narrows the promoted `double` argument (`BindParams.consFlt`), with a test that the callee receives a permitted encoding, not the excluded one; at startup, a static initialiser's NaN (`static double x = 0.0/0.0;`) is a **fixed** startup choice, the encoding the frontend's flattened data holds (`InitBlock.objUnit`), and the widening admits the others through `InitMem` with the startup fields |
 | `vaEnd` | 7.16.1.3p2 (`va_end` may modify its argument) | the argument's bytes kept, or modified in any way: made indeterminate, or changed to concrete bytes (cleared, say), which a program may inspect through an `unsigned char` lvalue; the ended state is tracked apart from the bytes | **fixed**: made indeterminate (`Red.vaEnd`), lvcc's choice; GCC keeps them. Either way, a later unmatched varargs operation stays undefined. The widening's kept-bytes outcome needs an ended state distinct from an untracked list, since `Red.vaArgReg`, `Red.vaArgOvf` and the `VaListGet`/`VaStarted` fallback do not check `vaLive`; `Red.vaCopy` reads its source through `VaListGet` the same way, so the ended-state check covers the source of `va_copy` too, while an ended destination may still be initialised from a live source; its tests are that `va_arg`, a second `va_end` and a `va_copy` from an ended list stay undefined with the bytes kept (7.16.1.1p2, 7.16.1.3p2) | `Red.vaEnd` |
@@ -381,8 +381,8 @@ The source semantics is read at the choice record `C.Choice.gcc`
 docs/design/CHOICE-ORACLE.md): the choices lvcc makes within C17's
 unspecified behaviour (3.4.4), one field per choice, each citing the
 clause whose freedom it resolves. `GccChoiceStatement` states that the
-record stays within that freedom for every edition a unit may select
-(`C.Allowed`, `C.Std`). The statements say nothing about the other
+record stays within that freedom for every assignment of editions to
+units (`C.Allowed`, `C.Std`). The statements say nothing about the other
 allowed records; widening them to every allowed record is a later
 milestone (PLAN.md).
 -/
@@ -392,9 +392,13 @@ The statements:
 
 ```lean
 /-- **The choice record lvcc implements stays within C17's freedom**, for
-every edition (`C.Allowed`: each choice it permits is one the edition
-allows, and wherever the edition allows a choice it permits one). -/
-def GccChoiceStatement : Prop := ∀ std, C.Allowed std C.Choice.gcc
+every assignment of editions to units (`C.Allowed`). Each choice it
+permits at a point is one that the point's unit's edition allows. From
+every state reachable at it, it has a successor wherever the semantics
+with every implemented outcome permitted (`C.Choice.top`) can step, at
+startup too. That successor need not be the same transition, and C17
+alternatives that have no rules yet are not covered. -/
+def GccChoiceStatement : Prop := ∀ stdOf : Nat → C.Std, C.Allowed stdOf C.Choice.gcc
 
 /-- **Theorem 2 (refinement, …), for a C-level target and a choice
 record.** … The source semantics is read at the choice record `σ`
@@ -490,9 +494,11 @@ The rest of the file is unchanged:
   closed. Committing one ghost placement per run at startup is the
   alternative (section 11).
 
-  An allocation keeps a permitted placement. A rule that allocates a
-  block (`AllocLocals.cons`, the allocation steps) is guarded by a
-  permitted placement consistent with the successor memory. Otherwise
+  An allocation keeps a permitted placement. The guard sits on the
+  positive transitions that allocate: the `Step` rules that use
+  `AllocLocals` or `Enter`. Each checks that the successor memory has a
+  permitted placement. `AllocLocals` itself is unchanged, since the UB
+  checks negate it. Otherwise
   an oracle could require the new block to overlap a live static, and
   the run would continue with no permitted placement, making the
   quantified tests vacuously true. `Step.blockUB`'s negated allocation
@@ -874,15 +880,29 @@ Its tests are:
   environment's reads go through the same stable byte interpretation.
   So do inline assembly's memory reads (`AsmOps.read`,
   `AsmBadOps.read`), which repeat the fallback; a test checks that an
-  asm memory operand rejects a mismatched byte;
+  asm memory operand rejects a mismatched byte. So does a structure
+  passed by value to the environment (`ToAbi.agg`, `AbiBytes.cons`).
+  The test copies a live pointer into a structure's `unsigned char` array
+  by `memcpy`, passes the structure after the pointee dies, and checks the
+  argument's bytes;
 * two reads of a dead pointer's bytes, both after its block dies, with
   no earlier reveal: they agree;
 * an equivalence test at σ_gcc: a character read of a live pointer's
   bytes has the same result, reveal and exposure as today's read;
-* after a character read of a dead pointer's address bytes, an access
-  through an integer-to-pointer conversion of that address is still
-  undefined. With it, σ_gcc's "kept"
-outcome for `padding.member` and `padding.memberEnclosing` reads as an
+* after a character read of a dead pointer's address bytes, the dead
+  block is not exposed and no new provenance candidate is created. With
+  no live object at that address, an access through an
+  integer-to-pointer conversion of it stays undefined. The fixture rules
+  out a live candidate, since a live object that reused the address and
+  was exposed independently could make the access valid
+  (`Mem.Cand`, `Mem.IntToPtr.one`);
+* an uninitialised `unsigned char` scalar whose address is taken (`&x`
+  is evaluated, though not exposed to the environment) and is then used
+  in arithmetic. The use is defined: the 6.3.2.1p2 exception depends on
+  whether the address was taken, not on the object being a scalar or on
+  its address escaping.
+
+With the fix, σ_gcc's "kept" outcome for `padding.member` and `padding.memberEnclosing` reads as an
 unspecified value, which C17 allows. The fix comes before PR 3, whose
 sound-half proof for σ_gcc needs it.
 
@@ -931,7 +951,10 @@ to keep.
    edition (section 7). A semantic test has units of two editions call
    the same symbol under distinguishable contracts. It includes a
    response after a callback into a unit of the other edition, which
-   must keep the original caller's contract. `INT_MIN % -1` is undefined in both
+   must keep the original caller's contract. A closed-semantics test
+   also has distinguishable `exit` contracts, for the implicit call to
+   `exit` on return from `main` (`CStep.mainRet`, `CStep.mainRetUB` look
+   up `exit` themselves). `INT_MIN % -1` is undefined in both
    editions already. The statements' text is unchanged, since `srcOf`
    takes the profile from `Opts.profile`. Their dependencies do change:
    `Profile.mk` and `Profile.base` are fingerprinted in the
@@ -975,7 +998,10 @@ to keep.
    * gives each choosing rule its `σ.f p o` premise;
    * updates every proof at σ_gcc, `C.progress_units` included;
    * adds the live half of `Allowed`, and `C.Allowed` as sound ∧ live,
-     with the proof of `gcc_allowed` (section 5);
+     with the proof of `gcc_allowed` (section 5). A direct test shows
+     that `Allowed` rejects a field-sound oracle that gets stuck: the
+     startup-incompatible test oracle has a reachable state where
+     `Choice.top` steps and it cannot;
    * proves two lemmas for each placement-quantified test that reads σ
      (section 2). The first is antitonicity: if σ ⊆ σ' and the test
      holds at σ', it holds at σ, so restricting σ never adds a
