@@ -527,11 +527,16 @@ def macroOperandName (v : String) : String :=
       | cs' => cs'
   let cs := go v.length v.toList
   let id := ident cs
-  -- A name that an invalid universal character name ends
+  -- A name that a complete but invalid universal character name ends
   -- (`__PIE__\u00A0`) names no macro: gcc refuses it (#187's fifteenth
-  -- review).
+  -- review). An incomplete one (`__PIE__\u00`, fewer hexadecimal digits
+  -- than 6.4.3 requires) is no UCN: the name ends before it, as gcc
+  -- reads it (#187's sixteenth review).
   match cs.drop id.length with
-  | '\\' :: 'u' :: _ | '\\' :: 'U' :: _ => ""
+  | '\\' :: 'u' :: a :: b :: c :: d :: _ =>
+    if [a, b, c, d].all Char.isHexDigit then "" else String.ofList id
+  | '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: _ =>
+    if [a, b, c, d, e, f, g, h].all Char.isHexDigit then "" else String.ofList id
   | _ => String.ofList id
 where
   /-- The identifier at the start, C17 6.4.2.1: letters, digits, `_`,

@@ -525,13 +525,16 @@ Then:
   pass gets no code-model flag but the user's, so it has the same
   default, `Driver.hostBaseline`). The default is read with the target
   baseline alone. A `specs` file that selects the code model by another
-  option (`-pthread`, a `-D`, `-include`, a dependency option, the alias
-  scan's `-M`) is an unsupported toolchain setup: two more probes with
-  the invocation's options, as the host preprocessing step and as the
-  alias scan get them, must give the same level, or the invocation
-  is refused (`Driver.pieLevelOf`; the coordinator, on #187's twelfth
-  review, after rounds five to eleven had passed each such option to
-  the probe in turn). They change nothing else: for the same
+  option (`-pthread`, a `-D`, `-include`, a dependency option, `-H`,
+  the alias scan's `-M`) is an unsupported toolchain setup: two more
+  probes with the invocation's options, as the host preprocessing step
+  and as the alias scan get them, must give the same level, or the
+  invocation is refused (`Driver.pieLevelOf`; the coordinator, on
+  #187's twelfth review, after rounds five to eleven had passed each
+  such option to the probe in turn). Both omit a `-D` or `-U` naming a
+  PIE macro itself (the user's definitions apply over gcc's level), so
+  a `specs` file selecting by one is not detected (docs/DRIVER.md,
+  *Known restriction*; #187's sixteenth review). The flags change nothing else: for the same
   preprocessed translation unit the code is the same (section 1), though
   a source that branches on these macros compiles the branch its level
   selects. `-fpic`/`-fPIC` and `-shared` stay refused until the PIC

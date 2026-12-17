@@ -634,8 +634,12 @@ def hostPieLevel? (args : Array String := #[]) (predef : Bool := false) : IO (Ex
   let args := args ++ (if predef then #[] else #["-Xpreprocessor", "-nostdinc"]) ++ #["-E", "-dM", "-x", "c", "/dev/null"]
   let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
   if out.exitCode != 0 then return .error (out.stderr.splitOn "\n").head!
+  -- A function-like definition (`#define __PIE__(x) 1`, from a header)
+  -- is present but no level (#187's sixteenth review).
   let val (m : String) : Option String :=
-    (out.stdout.splitOn "\n").findSome? fun l => (l.dropPrefix? s!"#define {m} ").map (·.toString.trimAscii.toString)
+    (out.stdout.splitOn "\n").findSome? fun l =>
+      if l.startsWith s!"#define {m}(" then some "(" else
+      (l.dropPrefix? s!"#define {m} ").map (·.toString.trimAscii.toString)
   -- All four macros, as `Frontend.pieMacros` defines them: the level
   -- in each, or none of them (#187's fifteenth review).
   let vs := ["__pie__", "__PIE__", "__pic__", "__PIC__"].map val
@@ -2040,7 +2044,8 @@ def pieMacroName (v : String) : Bool :=
 checks that this invocation's options do not change the host gcc's
 compile default: those of its host preprocessing step of C (`hostCpp`:
 `hostBaseline`, the profile's macros, `profileCppArgs`, the user's
-preprocessing flags and arguments, `-std=`), and either the dependency
+preprocessing flags and arguments, its output options `-H`, `-P`, `-C`
+and `-CC` (`cppOutForCompile`; not given to the scan, which reads none), `-std=`), and either the dependency
 options that step gets (but `-MG`, which gcc takes only with `-M` or
 `-MM`) or, with `scan`, the alias scan's `-M` instead (`inputReads`,
 which gets no dependency option of the user's), each set probed apart
@@ -2079,9 +2084,12 @@ def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) : A
   -- `-MP`, `-MF`, `-MT` and `-MQ` are not forwarded (#187's fifteenth
   -- review).
   let mode := (depArgsParsed o).any fun a => ["-M", "-MM", "-MD", "-MMD"].contains (a.name?.getD "")
+  -- The preprocessing step's output options (`cppOutForCompile`: `-H`,
+  -- `-P`, `-C`, `-CC`), which a `specs` file may select by too (#187's
+  -- sixteenth review); the scan gets none.
   let deps := if scan then #["-w", "-M", "-MF", "/dev/null", "-MT", "lean-cc-reads"]
-    else if !mode then #[]
-    else deps ++ #["-MF", "/dev/null"] ++
+    else if !mode then cppOutForCompile o
+    else cppOutForCompile o ++ deps ++ #["-MF", "/dev/null"] ++
       (if userDepOpt o "-MT" || userDepOpt o "-MQ" then #[] else #["-MQ", "lean-cc-probe"])
   return hostBaseline o ++ profileCppArgs ++ (if flags then o.cppFlags else #[]) ++ out ++
     deps ++ (match o.std with

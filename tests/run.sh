@@ -327,8 +327,8 @@ else fail "code model: the probes run ('$pl', want '$want')"; fi
 #     selects the code model by another option of the invocation is not
 #     supported, and the options probe refuses it (the coordinator, on
 #     #187's twelfth review): faked here by FAKE_SEL_PIE, -fpie under
-#     -pthread, a -D, -include, -MD, the profile's -D__STDC_NO_THREADS__=1
-#     or the alias scan's -M. Each is refused, with nothing written, and
+#     -pthread, a -D, -include, -MD, the profile's -D__STDC_NO_THREADS__=1,
+#     the alias scan's -M or the preprocessing step's -H. Each is refused, with nothing written, and
 #     the same build without the selecting option compiles at the
 #     default (status 6, zero.h).
 mkdir -p "$out/fakepie/pt"
@@ -336,7 +336,7 @@ printf '#if __PIE__ == 1\n#include "one.h"\n#else\n#include "zero.h"\n#endif\nin
 printf '#define V 5\n' > "$out/fakepie/pt/one.h"; printf '#define V 6\n' > "$out/fakepie/pt/zero.h"
 cp "$out/fakepie/pt/one.h" "$out/fakepie/pt/one.keep"
 specs_ok=1
-for k in 0 1 2 3 4 5 6 7; do
+for k in 0 1 2 3 4 5 6 7 8; do
   case $k in
     0) word=-pthread opts=(-pthread) ;;
     1) word=-DSELECT_PIE=__PIE__ opts=(-DSELECT_PIE=__PIE__) ;;
@@ -346,6 +346,7 @@ for k in 0 1 2 3 4 5 6 7; do
     5) word=-M opts=() ;;
     6) word=-MQ opts=(-MD -MF "$out/fakepie/pt/sp.d") ;;  # the driver's own -MQ (#187's fifteenth review)
     7) word=-MT opts=() ;;  # the alias scan's -MT
+    8) word=-H opts=(-H) ;;  # the preprocessing step's -H (#187's sixteenth review)
   esac
   rm -f "$out/fakepie/pt/sp.o" "$out/fakepie/pt/sp.d" "$out/fakepie/pt/sp.json"
   if FAKE_SEL_PIE=$word fp -no-pie "$cc" "${opts[@]}" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/sp.o" \
@@ -360,7 +361,7 @@ if [ $specs_ok = 1 ] && FAKE_SEL_PIE=-pthread fp -no-pie "$cc" -c "$out/fakepie/
    && { "$out/fakepie/pt/sp"; [ $? = 6 ]; } && grep -q 'zero\.h' "$out/fakepie/pt/sp.d" && ! grep -q 'one\.h' "$out/fakepie/pt/sp.d" \
    && ! FAKE_SEL_PIE=-pthread fp -no-pie "$cc" --check-image="$out/fakepie/pt/sp" --c-unit="$out/fakepie/pt/pt.c" -pthread 2>"$out/fakepie/err" \
    && has 'depends on this invocation.s options' < "$out/fakepie/err"; then
-  pass "code model: a specs file selecting the code model by an option (-pthread, -D, -include, -MD, the profile's macros, -M) is refused, nothing written; without it the default applies"
+  pass "code model: a specs file selecting the code model by an option (-pthread, -D, -include, -MD, the profile's macros, -M, -H) is refused, nothing written; without it the default applies"
 else fail "code model: specs selecting by an option: $(head -3 "$out/fakepie/err")"; fi
 #     A -D__PIE__ of the user's is not read as gcc's level: under a
 #     non-PIE default, -D__PIE__=2 defines __PIE__ alone, as in gcc, and
@@ -419,9 +420,11 @@ if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2
    && ! "$cc" -fPIE -U '__PIE__\u00A0' -fsyntax-only "$out/fakepie/pt/ucn.c" -DLOCAL 2>"$out/fakepie/err2" \
    && has 'macro names must be identifiers' < "$out/fakepie/err2" \
    && ! gcc -fPIE -U '__PIE__\u00A0' -fsyntax-only "$out/fakepie/pt/ucn.c" -DLOCAL 2>/dev/null \
+   && "$cc" -std=c17 -fPIE -U '__PIE__\u00' -fsyntax-only "$out/fakepie/pt/up.c" 2>>"$out/fakepie/err" \
+   && gcc -std=c17 -fPIE -U '__PIE__\u00' -fsyntax-only "$out/fakepie/pt/up.c" 2>>"$out/fakepie/err" \
    && ! "$cc" -U ' /**/__STDC_NO_THREADS__' -fsyntax-only "$out/fakepie/pt/ucn.c" -DLOCAL 2>"$out/fakepie/err2" \
    && has "is not supported with C input: '__STDC_NO_THREADS__'" < "$out/fakepie/err2"; then
-  pass "code model: -U reads the whole identifier (a UCN, UTF-8), -U 'LOCAL\\u00E9' undefines LOCALé, and a spelled-out -U of a profile macro is refused"
+  pass "code model: -U reads the whole identifier (a UCN, UTF-8), -U 'LOCAL\\u00E9' undefines LOCALé, -U '__PIE__\\u00' (no UCN) undefines __PIE__, and a spelled-out -U of a profile macro is refused"
 else fail "code model: -U names: $(head -3 "$out/fakepie/err") $(head -2 "$out/fakepie/err2")"; fi
 #     A probe that fails is the build's failure (#187's eighth review);
 #     the files the build reads are then not known, so no time report
@@ -452,7 +455,8 @@ printf '#define __PIE__ 9\n' > "$out/fakepie/inc/stdc-predef.h"
 #     The baseline probe reads no header; the options probes read
 #     stdc-predef.h as the host preprocessing pass does, so one from
 #     CPATH or C_INCLUDE_PATH that redefines __PIE__ is refused, an
-#     unsupported setup (#187's fourteenth review).
+#     unsupported setup (#187's fourteenth review), and so is a
+#     function-like definition (#187's sixteenth review).
 if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/err" \
    && ! CPATH="$out/fakepie/inc" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2" \
@@ -460,8 +464,11 @@ if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/e
    && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2" \
    && mkdir -p "$out/fakepie/incpic" && printf '#undef __PIC__\n#define __PIC__ 1\n' > "$out/fakepie/incpic/stdc-predef.h" \
    && ! CPATH="$out/fakepie/incpic" fp -pie "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
+   && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2" \
+   && mkdir -p "$out/fakepie/incfn" && printf '#define __PIE__(x) 1\n' > "$out/fakepie/incfn/stdc-predef.h" \
+   && ! CPATH="$out/fakepie/incfn" fp -no-pie "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2"; then
-  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__, or __PIC__ alone, is refused"
+  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ (function-like too), or __PIC__ alone, is refused"
   mkdir -p "$out/fakepie/-Dinc"
   #   -I -Dinc is a directory (#187's seventh review): kept with its
   #   option, so no -I is left to take the probe's -nostdinc.

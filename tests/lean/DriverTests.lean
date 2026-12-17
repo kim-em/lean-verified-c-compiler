@@ -1101,7 +1101,11 @@ theorem macro_names : True := by
   run_tac expectEq (macroOperandName "LOCAL\\u00E9") "LOCAL\\u00E9"
   run_tac expectEq (macroOperandName "LOCAL\\U000000E9=1") "LOCAL\\U000000E9"
   run_tac expectEq (macroOperandName "LOCALé(x)") "LOCALé"
-  run_tac expectEq (macroOperandName "LOCAL\\u00") ""
+  -- An incomplete UCN is none: the name ends before it (#187's
+  -- sixteenth review).
+  run_tac expectEq (macroOperandName "LOCAL\\u00") "LOCAL"
+  run_tac expectEq (macroOperandName "__PIE__\\U0000=1") "__PIE__"
+  run_tac expectEq (macroOperandName "__PIE__\\u00g0") "__PIE__"
   run_tac expectEq (macroName " /**/__STDC_NO_THREADS__") "__STDC_NO_THREADS__"
   run_tac expectEq (macroName "1x") "1x"
   -- Annex D bounds an identifier: U+00A0 is not in it (#187's fourteenth
@@ -1155,6 +1159,13 @@ theorem pie_probes : True := by
     (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-MD", "-MF", "/dev/null", "-MQ", "lean-cc-probe"])))
   run_tac (expectEq ((ok ["-c", "-MP", "x.c"]).map pieLevelArgs)
     (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs)))
+  -- The step's output options, not the scan's (#187's sixteenth review).
+  run_tac (expectEq ((ok ["-c", "-H", "x.c"]).map pieLevelArgs)
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-H"])))
+  run_tac (expectEq ((ok ["-c", "-H", "-MD", "x.c"]).map pieLevelArgs)
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-H", "-MD", "-MF", "/dev/null", "-MQ", "lean-cc-probe"])))
+  run_tac (expectEq ((ok ["-c", "-H", "-MD", "x.c"]).map (pieLevelArgs · true true))
+    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))
   trivial
 
 theorem pthread_reentrant : True := by
