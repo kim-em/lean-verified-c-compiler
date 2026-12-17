@@ -209,7 +209,10 @@ library that `-l` finds and that is a linker script, and a
 `-R`/`--just-symbols` operand that is no object (ld reads it as a
 script), are not scanned.
 
-**Preprocessor.** `-I`, `-D`, `-U` (joined or separate), `-include`,
+**Preprocessor.** `-I`, `-D`, `-U` (joined or separate; with C input,
+an operand with a newline or carriage return is refused, since gcc's
+preprocessor ends the operand's line there and lean-c-frontend does not:
+the coordinator, on #187's twenty-fourth review), `-include`,
 `-imacros`, `-isystem`, `-iquote`, `-idirafter`, `-iprefix`,
 `-iwithprefix`, `-iwithprefixbefore`, `-isysroot`, `-imultilib`,
 `-nostdinc`, `-undef`, `-trigraphs`, `-Wp,…`, `-Xpreprocessor` (read as
@@ -818,10 +821,14 @@ as in the frontend (`Driver.pieRefArgs`, all through `-Xpreprocessor`;
 #187's eighteenth to twentieth reviews), so a function-like and an
 object-like definition differ, and so do two token sequences. The
 reference run is gcc's reading of the user's `-D` and `-U`, not
-lean-c-frontend's, which reads them itself: an operand the two read
-differently (a carriage return in a definition, which gcc reads as the
-end of the line) is not detected, a known restriction (#187's
-twenty-fourth review). Otherwise the invocation is refused ("the host
+lean-c-frontend's, which reads them itself; an operand with a newline or
+carriage return, which the two would read differently, is refused
+(*Preprocessor* above). A known restriction, and a follow-up: the checks
+of a `-U` operand's line (an unterminated comment, a forbidden universal
+character name) take C23's digit separators from the dialect, `-std=c23`
+or `-std=gnu23`, not from the host gcc, though GCC 11 under `-std=c2x`
+does not lex them, so a contrived operand such as `-U "X 1'a /*"` can
+be judged otherwise than gcc judges it (#187's twenty-ninth review). Otherwise the invocation is refused ("the host
 gcc's compile default depends on this invocation's options"); give
 `-fpie`, `-fPIE` or `-fno-pie`. On a stock GCC none of those options
 changes the level. The headers the probes read (listed by a dependency
