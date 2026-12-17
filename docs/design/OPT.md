@@ -721,10 +721,12 @@ The same contract on `Mx`: `Mx.Ok` and `NamesOk'` at the unit's own
 (placeability is derived after allocation and emission, as for a `Cfg`
 pass), the body-dependent emission checks kept (return widths, call
 checks, as `refs` does for a `Cfg` pass) and a reference to every
-foreign symbol (as `imports` does), an `Opt.MxBSim` on `Mx.lts` for any choice of units (F4: no `SilentBad`
+foreign symbol (as `imports` does), an `Opt.MxBSim` on `Mx.lts` for any choice of units, at the same
+admissible `FlatLayout` and initial flat memory on both sides, including
+the layout the emission of the actual mixed-level output derives (F4: no `SilentBad`
 escape)
-(below the bridge every failure, a reserved frame byte or an integer
-zero divisor, is matched, not exploited), and the unit's
+(below the bridge every failure, including a reserved frame byte or an
+integer division fault, is matched, not exploited), and the unit's
 headers kept: the target, the globals with their initialisers (the symbol
 order derives from globals, declarations and functions), the declarations, and for each function its name, parameter widths,
 signature and slot layout (what `IfaceMx`, the data image and emission
@@ -740,7 +742,7 @@ candidates (section 3) each choose their stage when taken up.
 
 The six programs of the micro suite (section 4.1) compile with `lean-cc`
 today and give the same output under `gcc -O0`, `gcc -O1` and `lean-cc
--O1`. Measured on origin/main `892236cc0`, on the shared development host
+-O1`. Measured on commit `892236cc0`, on the shared development host
 (AMD EPYC 9R14, as the pinned machine, GCC 11.5.0, load average 45–95 on
 192 CPUs, unpinned; median of five runs after a warm-up; **not
 protocol-grade**):
@@ -1288,7 +1290,7 @@ a change's estimate assumes another (B3 after B2) or several are
 enabled together, the change is also measured against the intended
 combined pipeline without it, and that comparison decides its
 disablement (section 7). A first enablement is decided on the pipeline
-of the day (B1 and B3 before B2; M5 with M3 if M3 has landed, and
+of the day (B1 and B3 before B2 if B2 has yet to land; M5 with M3 if M3 has landed, and
 without it otherwise); the later PR it depends on or interacts with
 (B2, M3, M9) remeasures it in the combined pipeline, and it stays enabled
 only if it passes the same gate there.
