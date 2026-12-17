@@ -11413,7 +11413,7 @@ MUTATIONS += [
     dict(id="vp-condarms-addrderef",
          what="Slice.mixedConv: &*q is not looked through",
          file=SLICE,
-         hunks=[("""  | c, m, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv c m q
+         hunks=[("""  | c, .arr, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv c .arr q
 """, "")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-condarms-arrmode",
@@ -11436,6 +11436,24 @@ MUTATIONS += [
          what="Slice.checkCondArms: a conditional above every conversion is judged too, so *(k ? &g.c : q) is refused",
          file=SLICE,
          hunks=[("""  if mixedConv false m q then""", """  if mixedConv true m q then""")],
+         test=(VOIDPTR_TESTS, "voidptr_outside")),
+    dict(id="vp-condarms-memberaddr",
+         what="Slice.mixedStarts: the address of a member is not looked through to its structure or union",
+         file=SLICE,
+         hunks=[("""  | m, .mk (.addrOf a) .. => mixedLv true (m matches .base) a
+""", "")],
+         test=(VOIDPTR_TESTS, "voidptr_outside")),
+    dict(id="vp-condarms-memberdecay",
+         what="Slice.mixedStarts: the decay of a member array is not looked through to its structure or union",
+         file=SLICE,
+         hunks=[("""  | m, .mk (.conv .arrayDecay a _ _) .. => mixedLv true (m matches .base) a
+""", "")],
+         test=(VOIDPTR_TESTS, "voidptr_outside")),
+    dict(id="vp-condarms-lvmember",
+         what="Slice.mixedLv: a member access is not followed to its structure or union",
+         file=SLICE,
+         hunks=[("""  | c, _, .mk (.member e ..) .. => mixedLv c true e
+""", "")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-condarms-member",
          what="Slice.checkMemberCondArms: a member access is not checked by C.ptrCast",

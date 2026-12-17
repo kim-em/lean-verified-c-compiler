@@ -169,6 +169,12 @@ theorem voidptr_outside : True := by
   -- classified differently; alike, it stays in.
   run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(int k) { return *(unsigned char *)(void *)((k ? &g.c : (unsigned char *)&g.i) + 0); }") ["slice.expr"]
   run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(int k) { return *(unsigned char *)(void *)((k ? &g.c : &g.c) + 0); }") []
+  -- A conditional reached through the address or decay of a member, below
+  -- a conversion (the classifiers follow a member to its structure or
+  -- union, `C.memberBaseCast`).
+  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g, h; char f(int k) { return *(char *)(void *)&(k ? &g : (union u *)&h.i)->c; }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g, h; unsigned char f(int k) { return ((unsigned char *)(void *)(k ? &g : (union u *)&h.i)->b)[1]; }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g, h; char f(int k) { return *(char *)(void *)&(k ? &g : &h)->c; }") []
   -- A mixed conversion below the start of another (through `&*`): refused at
   -- both dereferences.
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int j) { return *(char *)(void *)&*(char *)(j ? (void *)&g.c : (void *)&g.i); }") ["slice.expr", "slice.expr"]

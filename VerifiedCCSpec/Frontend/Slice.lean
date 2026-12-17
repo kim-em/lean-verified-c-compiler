@@ -747,7 +747,8 @@ reached past a start, through pointer arithmetic or `&*`, as in
 `(void *)((k ? &g.c : (unsigned char *)&g.i) + 0)`). The walk follows `q`
 as the classifier does (conditionals, both arms; comma expressions and
 assignments, the right operand; pointer arithmetic, the pointer, an index
-other than 0 turning `C.elemRepr` into `C.arrRepr`; `&*q`, `q`) and,
+other than 0 turning `C.elemRepr` into `C.arrRepr`; `&*q`, `q`; the
+address or decay of a member, its structure or union, `mixedLv`) and,
 below a conversion, the starts of its chain (`mixedStarts`). Each
 conversion and conditional is judged on its own, so a sibling arm cannot
 mask a mixed one (`k ? (char *)(j ? (void *)&g.c : (void *)&g.i) :
@@ -762,7 +763,10 @@ def mixedConv : Bool → ReprMode → Expr → Bool
   | c, .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedConv c .elem q
   | c, .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv c .arr q
   | c, m, .mk (.ptrAdd q _ _ _) .. => mixedConv c m q
-  | c, m, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv c m q
+  | c, .arr, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv c .arr q
+  | _, .arr, .mk (.addrOf _) .. => false
+  | c, m, .mk (.addrOf a) .. => mixedLv c (m matches .base) a
+  | c, m, .mk (.conv .arrayDecay a _ _) .. => mixedLv c (m matches .base) a
   | _, _, _ => false
 termination_by structural _ _ e => e
 /-- `mixedConv` below a conversion of each start of the chain `x` (as
@@ -774,13 +778,28 @@ def mixedStarts : ReprMode → Expr → Bool
   | m, .mk (.assign _ r) .. => mixedStarts m r
   | m, .mk (.cond _ t e) .. => mixedStarts m t || mixedStarts m e
   -- A start: a pointer that is none of the above, so only pointer
-  -- arithmetic and `&*` lead further (as for `mixedConv`).
+  -- arithmetic, `&` and decay lead further (as for `mixedConv`).
   | .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedConv true .elem q
   | .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv true .arr q
   | m, .mk (.ptrAdd q _ _ _) .. => mixedConv true m q
-  | m, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv true m q
+  | .arr, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv true .arr q
+  | .arr, .mk (.addrOf _) .. => false
+  | m, .mk (.addrOf a) .. => mixedLv true (m matches .base) a
+  | m, .mk (.conv .arrayDecay a _ _) .. => mixedLv true (m matches .base) a
   | _, _ => false
 termination_by structural _ e => e
+/-- `mixedConv` through the lvalue `a` whose address or decay the
+classifier looks at, as `C.lvRepr` (`mb` false) and `C.memberBaseCast`
+(`mb` true) do: a member access, through its structure or union
+(`C.memberBaseCast`); `*q`, through `q`, as `C.elemRepr` (for `C.lvRepr`)
+or `C.ptrCast` (for `C.memberBaseCast`) judges it. `C.arrRepr` looks at
+no lvalue but an array's (its decay; `&*q` is `q`). -/
+def mixedLv : Bool → Bool → Expr → Bool
+  | c, _, .mk (.member e ..) .. => mixedLv c true e
+  | c, false, .mk (.deref q _) .. => mixedConv c .elem q
+  | c, true, .mk (.deref q _) .. => mixedConv c .base q
+  | _, _, _ => false
+termination_by structural _ _ e => e
 end
 
 /-- Interim refusal (#221, Codex rounds 5 to 8): an access through the

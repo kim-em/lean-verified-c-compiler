@@ -295,14 +295,21 @@ def check(text, allow=()):
                             and cast_operand_ok(toks, j + 1):
                         pass
                     elif "voidptr" in allow and stars == 1 and base in (["int"], ["void"]) and toks[j - 1][2] == "*":
-                        # Any operand but an integer literal other than 0
-                        # (under parentheses and signs): an integer-to-
-                        # pointer conversion, outside the intake. A lexical
-                        # check cannot type other operands.
+                        # Any operand but a standalone integer literal other
+                        # than 0 (under parentheses and signs, the operand
+                        # ending at it): an integer-to-pointer conversion,
+                        # outside the intake. A lexical check cannot type
+                        # other operands (`(void *)(1 + &a[0])` is pointer
+                        # arithmetic).
                         k = j + 1
+                        opened = 0
                         while k < len(toks) and toks[k][2] in ("(", "-", "+"):
+                            opened += toks[k][2] == "("
                             k += 1
-                        if k < len(toks) and toks[k][1] == "num" and literal_is_zero(toks[k][2]) is not True:
+                        e = k + 1 + opened
+                        if k < len(toks) and toks[k][1] == "num" and literal_is_zero(toks[k][2]) is not True \
+                                and [t[2] for t in toks[k + 1:e]] == [")"] * opened \
+                                and (e >= len(toks) or toks[e][2] not in ("(", "[", ".", "->", "++", "--")):
                             errs.append((ln, "cast of a nonzero integer constant to a pointer type"))
                     elif not ints:
                         errs.append((ln, "cast"))
