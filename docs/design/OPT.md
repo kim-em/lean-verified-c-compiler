@@ -96,12 +96,9 @@ with its own kind of proof:
    selection case of compare-and-branch (B3's substitution of the
    comparison into its branch is a `Cfg` pass, with its own link), strength reduction, addressing modes and direct
    branches live here.
-4. **A change to an existing back-end stage** (allocation, destruction):
-   no new link. It is proved inside that stage's existing link
-   (`Alloc.correct`, `Destruct.correct`), as milestone 7's allocator
-   was. B6's allocation changes and B7's tail calls (a change to
-   selection, the `Mx` representation of calls, allocation and emission,
-   not an `Mx → Mx` pass) live here.
+4. **A change to an existing back-end stage**: no new link; proved
+   inside that stage's link (`Alloc.correct`, …). B6, and B7's tail calls
+   (selection, `Mx` calls, allocation, emission; not an `Mx` pass).
 
 Below the bridge there are no indeterminate values (`Cfg.flatLTS`
 evaluates on bit vectors, and an integer conversion between equal types
