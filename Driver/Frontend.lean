@@ -586,6 +586,15 @@ def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
     if (← getEnv v).isSome then return some v
   return none
 
+/-- What the intake of a C file gives (`frontendSliceFull`): the program
+the frontend elaborated, the files its preprocessor flagged as system
+headers, and the unit without their unused definitions
+(`Slice.prune`), the one checked against the slice and compiled. -/
+structure Intake where
+  elaborated : Ast.Program
+  systemFiles : Std.HashSet String
+  unit : Ast.Program
+
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the elaborated program
 when it is in the slice, and an error otherwise. Refused while a
@@ -595,10 +604,11 @@ asked for. The driver refuses such a build before any step runs
 (`checkDepEnv`, with its own message); this guard covers every other
 caller, `--check-image --c-unit` and `--emit-c-unit` among them (PR 21's
 eleventh review). `getEnv` reads the environment (the tests give
-another). -/
-def frontendSlice (fo : CFrontend.Options) (path : String)
+another). The result names every stage (`Intake`); `frontendSlice` is its
+unit. -/
+def frontendSliceFull (fo : CFrontend.Options) (path : String)
     (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
-    IO (Except String Ast.Program) := do
+    IO (Except String Intake) := do
   if let some m := macroMaps.head? then
     return .error s!"lean-cc: {path}: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
   if let some v ← depEnvSet getEnv then
@@ -698,7 +708,15 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     let rs := match r.tu with
       | some tu => alignedMemberRejections r.systemFiles.contains tu
       | none => #[]
-    if rs.isEmpty then return .ok q else return .error (intakeMessage path (.rejected rs))
+    if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q }
+    else return .error (intakeMessage path (.rejected rs))
   | .error e => return .error (intakeMessage path e)
+
+/-- Elaborate the C file `path` and check it against the first slice
+(`frontendSliceFull`): the unit compiled, or why there is none. -/
+def frontendSlice (fo : CFrontend.Options) (path : String)
+    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
+    IO (Except String Ast.Program) :=
+  return (← frontendSliceFull fo path getEnv macroMaps).map (·.unit)
 
 end Driver

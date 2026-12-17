@@ -9,6 +9,7 @@ import Driver.Build
 import Driver.CheckImage
 import Driver.CLinkCheck
 import Driver.UnitRecord
+import Driver.AstRecord
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.ImageTests
 
@@ -3201,3 +3202,32 @@ def timingThroughHandle : IO (List Bool) := do
 theorem timing_through_handle : True := by
   run_tac do expectEq (← timingThroughHandle) [true, true, true, true, true, true, true, true, true]
   trivial
+
+/-! ## SHA-256 (`Driver.Sha256`): the examples of FIPS 180-4 and NIST's
+test vectors, and the AST record's refusals (`Driver.AstRecord`) -/
+
+#guard Driver.Sha256.hashString "" = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+#guard Driver.Sha256.hashString "abc" = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+#guard Driver.Sha256.hashString "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq" =
+  "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+-- 55, 56 and 64 bytes: the padding's boundary cases.
+#guard Driver.Sha256.hashString (String.ofList (List.replicate 55 'a')) =
+  "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"
+#guard Driver.Sha256.hashString (String.ofList (List.replicate 56 'a')) =
+  "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"
+#guard Driver.Sha256.hashString (String.ofList (List.replicate 64 'a')) =
+  "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"
+
+-- `--check-ast-record=` refuses what is not a record of its format.
+#guard (Driver.AstRecord.checkWith "[]" ByteArray.empty [] "" "" none).toOption.isNone
+#guard (Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2}" ByteArray.empty [] "" "" none).toOption.isNone
+-- The proof identity leaves out the producer, the intake inputs and the object.
+-- (and `config` beyond the tag and the profile).
+#guard (do
+    let a ← CFrontend.Json.parse "{\"producer\":1,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{}},\"object\":1}"
+    let b ← CFrontend.Json.parse "{\"producer\":2,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{\"kind\":\"x\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{}},\"object\":2}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some true
+#guard (do
+    let a ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"intakeInputs\":{},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{}}}"
+    let b ← CFrontend.Json.parse "{\"unit\":{\"document\":\"e\"},\"intakeInputs\":{},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{}}}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false

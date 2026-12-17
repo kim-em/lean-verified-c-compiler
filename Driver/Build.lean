@@ -1845,8 +1845,8 @@ def checkAuxNotFinal (o : Options) (p : Plan) (staged final : String) (deferred 
         die s!"lean-cc: {final}: the build also writes '{w}' there (an auxiliary output aliasing the output: a linker map, a dependency file, the time report); it would be written outside the linked-image check, so it is refused"
 
 /-- Refuse a planned write of `p` that is one of the files the driver
-writes after the build (`deferred`, the user's linker map, and the time
-report), or two of those that are one file: either would be written
+writes after the build (`deferred`, the user's linker map and the AST
+record of `-fvcc-ast-record=`, and the time report), or two of those that are one file: either would be written
 before, or over, what the other's checks protect (PR 61's fourth
 review). The time report is then not written either (`Timing.readsKnown`):
 what it would replace is not known to be safe. -/
@@ -1867,7 +1867,7 @@ def checkDeferredAliases (ref : IO.Ref Timing) (o : Options) (p : Plan) (deferre
     for w in writes do
       if w != "/dev/null" && (← samePath w d) then
         ref.modify fun t => { t with readsKnown := false }
-        die s!"lean-cc: '{w}' is written by this build and also, after it, as '{d}' (the linker map or the time report); not supported"
+        die s!"lean-cc: '{w}' is written by this build and also, after it, as '{d}' (the linker map, the time report or the AST record); not supported"
   for (d, i) in late.zipIdx do
     for e in late.drop (i + 1) do
       if d != "/dev/null" && (← samePath d e) then

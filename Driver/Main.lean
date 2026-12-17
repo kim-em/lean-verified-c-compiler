@@ -8,6 +8,7 @@ import Driver.Frontend
 import Driver.CheckImage
 import Driver.CLinkCheck
 import Driver.UnitRecord
+import Driver.AstRecord
 import VerifiedCC
 
 /-!
@@ -87,20 +88,26 @@ partial def expandResponse (args : List String) (active : List String := []) : I
 /-- Elaborate a C input and check it against the first slice, or fail
 with the frontend's diagnostics and the slice's rejections. -/
 def checkC (ref : IO.Ref Timing) (fo : CFrontend.Options) (i : Input) (macroMaps : List String := []) :
-    IO CFrontend.Ast.Program := do
-  match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroMaps)) with
+    IO Intake := do
+  match ← timed ref s!"frontend+slice:{i.path}" (frontendSliceFull fo i.path (macroMaps := macroMaps)) with
   | .ok p => pure p
   | .error e => die e
 
 /-- A C unit compiled in this invocation, or recompiled from the record
 of an object being linked (docs/DRIVER.md, *Checking separate links*):
 its source, its program, the compiled unit and its record's descriptor
-(`UnitRecord.Record.encode`), for the linked-image check after the link. -/
+(`UnitRecord.Record.encode`), for the linked-image check after the link;
+of a unit compiled here, also its intake and printed assembly, for its
+AST record (`-fvcc-ast-record=`). -/
 structure Compiled where
   path : String
   prog : CFrontend.Ast.Program
   obj : Backend.X64.Obj
   record : String
+  intake : Option Intake := none
+  asm : String := ""
+  /-- The profile it was compiled under (`Codegen.profile`). -/
+  profile : VerifiedCC.C.Profile := VerifiedCC.C.Profile.base
 
 /-- Compile one compilable input to assembly text. `fo` are the
 frontend's options for C inputs, or the reason they cannot be had (an
@@ -122,14 +129,15 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let fo ← match fo with
       | .ok f => pure f
       | .error e => die e
-    let p ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
+    let ik ← checkC ref fo i (macroPrefixMaps o.codegen.prefixMaps)
+    let p := ik.unit
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
     match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile p) with
     | .ok (obj, asm) =>
       let r := (← CUnit.recordOf i.path o tag asm).encode
-      units.modify (·.push { path := i.path, prog := p, obj, record := r })
+      units.modify (·.push { path := i.path, prog := p, obj, record := r, intake := some ik, asm, profile := settings.profile })
       return asm ++ UnitRecord.noteAsm r
     | .error e => die e
   | .cpp_output =>
@@ -191,6 +199,50 @@ def recordedReads (r : UnitRecord.Record) : IO (Except String (List String)) := 
       unless ← System.FilePath.pathExists f do
         return .error s!"its preprocessing reads '{f}', which is no file the driver can find (a name the dependency output cannot spell), so it cannot be checked not to be a write of this build; not supported"
     return .ok fs
+
+/-- Why `-fvcc-ast-record=FILE` cannot be given with the options `o`, if
+it cannot: it records one unit compiled to an object, so it needs `-c`
+of exactly one C file with `-o` naming the object, and it refuses the
+options that would make the invocation write other outputs or none
+(`-###`, `-fsyntax-only`, dependency files, `-save-temps`, the time
+report, queries). docs/LVCC-COMPILE.md, *The invocation*. -/
+def astRecordRefusal? (o : Options) : Option String := do
+  let f ← o.astRecord
+  let no (why : String) : Option String := some s!"lean-cc: -fvcc-ast-record={f}: {why}"
+  if f.isEmpty || f == "-" then no "the record needs a file name" else
+  if o.mode != .compile then no "only with -c (the record names an object)" else
+  match o.inputs.toList with
+  | [i] =>
+    if i.lang != .c || i.path == "-" then no s!"{i.path}: the input must be a C file" else
+    if o.output.isNone || o.output == some "-" then no "the object must be named with -o" else
+    if o.dryRun then no "not supported with -### (nothing is compiled)" else
+    if o.syntaxOnly then no "not supported with -fsyntax-only" else
+    if !o.queries.isEmpty then no "not supported with an informational query" else
+    if o.depsOnly || !o.depArgs.isEmpty then no "not supported with dependency output (-M…)" else
+    if o.saveTemps.isSome then no "not supported with -save-temps" else
+    if o.timeReport.isSome then no "not supported with --time-report" else none
+  | _ => no "only with exactly one input, a C file"
+
+/-- Write the AST record (`AstRecord.encode`) of the one unit `us` holds,
+compiled to the object `o.output`, to `f`; fail if it cannot be. -/
+def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit := do
+  let #[u] := us | die s!"lean-cc: -fvcc-ast-record={f}: the invocation compiled {us.size} units, not one"
+  let some ik := u.intake | die s!"lean-cc: -fvcc-ast-record={f}: the unit has no intake"
+  let some out := o.output | die s!"lean-cc: -fvcc-ast-record={f}: no object"
+  let doc ← match CFrontend.Ast.JsonCodec.encodeChecked ik.unit with
+    | .ok d => pure d
+    | .error e => die s!"lean-cc: -fvcc-ast-record={f}: the unit cannot be encoded: {e}"
+  let note ← match UnitRecord.decode u.record with
+    | .ok n => pure n
+    | .error e => die s!"lean-cc: -fvcc-ast-record={f}: {e}"
+  let src : AstRecord.Source := {
+    version := versionString, executableSha256 := ← AstRecord.executableSha256, intake := ik,
+    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile },
+    tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel,
+    object := ← IO.FS.readBinFile out, asm := u.asm, note }
+  match AstRecord.encode src with
+  | .ok text => IO.FS.writeFile f text
+  | .error e => die s!"lean-cc: -fvcc-ast-record={f}: {e}"
 
 def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- Informational queries are answered and nothing is compiled, as in GCC.
@@ -411,7 +463,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- (`checkStagedLink`) do not apply to it (PR 21's eleventh review).
     build ref o (compileToAsm ref units o fo) verifiedRefusal (preflight := cPreflight o fo)
       (stage := staged)
-      (extraReads := replayReads) (auxWrites := auxWrites) (deferred := userMapDest.toList)
+      -- The AST record is written after the build too (`writeAstRecord`).
+      (extraReads := replayReads) (auxWrites := auxWrites) (deferred := userMapDest.toList ++ o.astRecord.toList)
       -- The members' headers are found only after the link: until then
       -- the reads are not all known (PR 61's fifth review).
       (readsAfterLink := memberRecords)
@@ -567,6 +620,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         IO.eprintln (uncheckedNote (o.output.getD "a.out") why)
       else if uncheckedFinalLink o && scanned.isEmpty then
         IO.eprintln (uncheckedFinalNote (o.output.getD "a.out"))
+    -- The AST record, after the object it names (`astRecordRefusal?`
+    -- admitted only `-c` of one C file to a named object).
+    if let some f := o.astRecord then
+      writeAstRecord o f (← units.get)
   finally
     if let some d := startDir then IO.FS.removeDirAll d
     if let some d := mapDir then IO.FS.removeDirAll d
@@ -577,9 +634,12 @@ def main (args : List String) : IO UInt32 := do
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
     if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf isOneOf args
+    -- `--check-ast-record=REC OBJ` (Driver/AstRecord.lean), likewise.
+    if args.head?.any (·.startsWith "--check-ast-record=") then return ← AstRecord.main versionString args
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
+      if let some e := astRecordRefusal? o then IO.eprintln e; return 1
       -- The host gcc's compile default, which lean-cc follows, read only
       -- when the invocation uses it (`Options.needsPieLevel`): for C the
       -- frontend compiles or checks without a code-model flag (#187's

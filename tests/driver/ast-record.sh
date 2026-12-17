@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# lean-cc -c with -fvcc-ast-record= and --check-ast-record= (docs/LVCC-COMPILE.md,
+# issue #290): the record of a small scalar unit (FNV-1a of a word) is
+# written, is deterministic, and checks against its object; a mismatched
+# object, a tampered record, a stale record and another AST are refused;
+# and the invocations the record does not support are refused before
+# anything is written.
+#
+# Usage: tests/driver/ast-record.sh LEAN-CC OUTDIR
+set -uo pipefail
+cc=$1; out=$2
+rm -rf "$out"; mkdir -p "$out"
+passes=0; fails=0
+pass() { passes=$((passes+1)); echo "PASS $1"; }
+fail() { fails=$((fails+1)); echo "FAIL $1"; }
+# has GREP-ARGS: grep -q of standard input that reads all of it (#58).
+has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
+# py SCRIPT ARGS: an isolated python3 (no site, no current directory).
+py() { python3 -I -c "$@"; }
+
+cd "$out" || exit 2
+cat > fnv1a.c <<'C'
+/* FNV-1a (64-bit) of the eight bytes of w, least significant first. */
+unsigned long long fnv1a_word(unsigned long long w) {
+  unsigned long long h = 0xcbf29ce484222325ULL;
+  for (int i = 0; i < 8; i++) {
+    h ^= (w >> (8 * i)) & 0xff;
+    h *= 0x100000001b3ULL;
+  }
+  return h;
+}
+C
+cat > fnv1a_std.c <<'C'
+#include <stdint.h>
+uint64_t fnv1a_word(uint64_t w) {
+  uint64_t h = 0xcbf29ce484222325ULL;
+  for (int i = 0; i < 8; i++) {
+    h ^= (w >> (8 * i)) & 0xff;
+    h *= 0x100000001b3ULL;
+  }
+  return h;
+}
+C
+cat > other.c <<'C'
+unsigned long long other_word(unsigned long long w) { return w ^ 0x5555ULL; }
+C
+
+# --- The record is written, and is deterministic.
+if "$cc" -c fnv1a.c -o fnv1a.o -fvcc-ast-record=fnv1a.rec > c1.log 2>&1 && [ -s fnv1a.o ] && [ -s fnv1a.rec ]; then
+  pass "record: -c writes the object and the record"
+else fail "record: -c with -fvcc-ast-record= ($(tail -3 c1.log))"; fi
+cp fnv1a.o fnv1a.o.1; cp fnv1a.rec fnv1a.rec.1
+"$cc" -c fnv1a.c -o fnv1a.o -fvcc-ast-record=fnv1a.rec > c2.log 2>&1
+cmp -s fnv1a.o fnv1a.o.1 && cmp -s fnv1a.rec fnv1a.rec.1 \
+  && pass "record: a second compile writes the same object and record bytes" \
+  || fail "record: not deterministic"
+# Its members, in order, with digests that sha256sum recomputes.
+if py '
+import json, sys, hashlib
+r = json.load(open("fnv1a.rec"))
+keys = ["format","version","producer","toolchain","pins","ast","intakeInputs","unit","config","object","source"]
+assert list(r) == keys, list(r)
+assert r["format"] == "vcc-ast-record" and r["version"] == 1
+assert r["producer"]["input"] == "c-source" and r["ast"]["encoding"] == "cfrontend/ast"
+assert r["unit"]["sha256"] == hashlib.sha256(r["unit"]["document"].encode()).hexdigest()
+assert r["object"]["sha256"] == hashlib.sha256(open("fnv1a.o","rb").read()).hexdigest()
+assert r["object"]["size"] == len(open("fnv1a.o","rb").read())
+assert set(r["config"]["unitTag"]) == {"tag","namespace","root","path"}
+assert r["config"]["profile"]["overflow"] == "undefined"
+assert "CFrontend" in r["pins"]
+# Nothing is pruned from a unit with no header: the AST is the unit.
+assert r["ast"]["sha256"] == r["unit"]["sha256"]
+'; then pass "record: members, order and digests"; else fail "record: members or digests"; fi
+[ "$(py 'import json; print(json.load(open("fnv1a.rec"))["producer"]["executableSha256"])')" = \
+  "$(sha256sum < "$(command -v "$cc" || echo "$cc")" | cut -c1-64)" ] \
+  && pass "record: producer.executableSha256 is the lean-cc executable's" \
+  || fail "record: executable digest"
+
+# --- The check accepts the record with its object.
+"$cc" --check-ast-record=fnv1a.rec fnv1a.o > k1.log 2>&1 && has "matches fnv1a.o" < k1.log \
+  && pass "check: the record matches its object" || fail "check: rejects its own object ($(tail -2 k1.log))"
+# With the AST given: the unit's own document (nothing pruned).
+py 'import json; open("fnv1a.ast.json","w").write(json.load(open("fnv1a.rec"))["unit"]["document"])'
+"$cc" --check-ast-record=fnv1a.rec fnv1a.o --ast=fnv1a.ast.json > k2.log 2>&1 && has "and the AST given" < k2.log \
+  && pass "check: the record matches the AST given" || fail "check: rejects its AST ($(tail -2 k2.log))"
+# A unit with a system header: intakeInputs lists it, and the check passes.
+if "$cc" -c fnv1a_std.c -o fnv1a_std.o -fvcc-ast-record=fnv1a_std.rec > c3.log 2>&1 \
+   && "$cc" --check-ast-record=fnv1a_std.rec fnv1a_std.o > k3.log 2>&1 \
+   && py 'import json; r = json.load(open("fnv1a_std.rec")); assert any(f.endswith("stdint.h") for f in r["intakeInputs"]["systemFiles"])'; then
+  pass "check: a unit including <stdint.h>, with its system files recorded"
+else fail "check: unit with <stdint.h> ($(tail -2 c3.log k3.log))"; fi
+
+# --- Mismatches are refused.
+"$cc" -c other.c -o other.o -fvcc-ast-record=other.rec > c4.log 2>&1
+expect_refused() {  # NAME PATTERN CHECK-ARGS...
+  local name=$1 pat=$2; shift 2
+  if "$cc" "$@" > r.log 2>&1; then fail "mismatch: $name accepted"
+  elif has -- "$pat" < r.log; then pass "mismatch: $name refused"
+  else fail "mismatch: $name refused for another reason: $(tail -2 r.log)"; fi
+}
+expect_refused "another unit's object" "the object is not the one the record names" \
+  --check-ast-record=fnv1a.rec other.o
+expect_refused "another unit's AST" "the AST given is not the one the record names" \
+  --check-ast-record=fnv1a.rec fnv1a.o --ast=<(py 'import json; print(json.load(open("other.rec"))["unit"]["document"], end="")')
+# A record whose unit is another unit's, with every digest made consistent:
+# the replayed compilation is not the object's.
+py '
+import json, hashlib
+r = json.load(open("fnv1a.rec")); o = json.load(open("other.rec"))
+r["unit"] = o["unit"]; r["ast"] = o["ast"]
+open("swapped.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "a record naming another unit (digests consistent)" "compiles to other assembly" \
+  --check-ast-record=swapped.rec fnv1a.o
+# A unit document whose digest is not the record's.
+py '
+import json
+r = json.load(open("fnv1a.rec")); r["unit"]["sha256"] = "0" * 64
+open("baddigest.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "a unit digest that is not the document's" "does not have the record's unit SHA-256" \
+  --check-ast-record=baddigest.rec fnv1a.o
+# Another lean-cc, as the record says.
+py '
+import json
+r = json.load(open("fnv1a.rec")); r["producer"]["executableSha256"] = "0" * 64
+open("otherexe.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "a record of another lean-cc" "another lean-cc executable" \
+  --check-ast-record=otherexe.rec fnv1a.o
+# A stale record: the source changed and the object was rebuilt without it.
+cp fnv1a.rec stale.rec
+sed 's/0xff/0x7f/' fnv1a.c > fnv1a2.c
+"$cc" -c fnv1a2.c -o fnv1a2.o > c5.log 2>&1
+expect_refused "a stale record" "the object is not the one the record names" \
+  --check-ast-record=stale.rec fnv1a2.o
+expect_refused "a file that is not a record" "not JSON" --check-ast-record=fnv1a.c fnv1a.o
+expect_refused "another format version" "another version" \
+  --check-ast-record=<(sed 's/"version":1,/"version":2,/' fnv1a.rec) fnv1a.o
+
+# --- Invocations the record does not support are refused, writing nothing.
+refused_inv() {  # NAME PATTERN ARGS...
+  local name=$1 pat=$2; shift 2
+  rm -f inv.rec
+  if "$cc" "$@" > r.log 2>&1; then fail "invocation: $name accepted"
+  elif has -- "$pat" < r.log && [ ! -e inv.rec ]; then pass "invocation: $name refused, nothing written"
+  else fail "invocation: $name: $(tail -2 r.log)"; fi
+}
+refused_inv "-S" "only with -c" -S fnv1a.c -o inv.s -fvcc-ast-record=inv.rec
+refused_inv "a link" "only with -c" fnv1a.c -o inv.out -fvcc-ast-record=inv.rec
+refused_inv "two inputs" "exactly one input" -c fnv1a.c other.c -fvcc-ast-record=inv.rec
+refused_inv "no -o" "must be named with -o" -c fnv1a.c -fvcc-ast-record=inv.rec
+refused_inv "-###" "-###" -### -c fnv1a.c -o inv.o -fvcc-ast-record=inv.rec
+refused_inv "-MD" "dependency output" -c fnv1a.c -o inv.o -MD -fvcc-ast-record=inv.rec
+refused_inv "-save-temps" "-save-temps" -c fnv1a.c -o inv.o -save-temps -fvcc-ast-record=inv.rec
+refused_inv "an empty name" "needs a file name" -c fnv1a.c -o inv.o -fvcc-ast-record=
+# Aliasing a file the build reads or writes: refused, the file intact.
+cp fnv1a.c alias.c
+alias_refused() {  # NAME FILE ARGS...
+  local name=$1 f=$2; shift 2
+  cp "$f" "$f.keep"
+  if "$cc" "$@" > r.log 2>&1; then fail "alias: $name accepted"
+  elif cmp -s "$f" "$f.keep"; then pass "alias: $name refused, intact"
+  else fail "alias: $name changed the file"; fi
+}
+alias_refused "the record over the source" alias.c -c alias.c -o alias.o -fvcc-ast-record=alias.c
+echo '#define UNUSED 1' > hdr.h
+alias_refused "the record over an included header" hdr.h -c fnv1a.c -include hdr.h -o hdr.o -fvcc-ast-record=hdr.h
+cp fnv1a.o same.o
+if "$cc" -c fnv1a.c -o same.o -fvcc-ast-record=same.o > r.log 2>&1; then fail "alias: the record over the object accepted"
+else pass "alias: the record over the object refused"; fi
+
+echo "ast-record: $passes passed, $fails failed"
+[ "$fails" -eq 0 ]

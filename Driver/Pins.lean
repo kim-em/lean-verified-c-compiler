@@ -1,0 +1,31 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+
+/-!
+# The pins lean-cc was built against
+
+The toolchain (`lean-toolchain`) and the revision of every package of
+`lake-manifest.json`, which the AST records of `-fvcc-ast-record=` carry
+(docs/LVCC-COMPILE.md). They are written out here, not read from those
+files when the driver is built: Lake does not rebuild a module when a
+file it reads at elaboration changes (`include_str`), so a value read
+that way could be stale. `scripts/check-pins.sh` (run by
+`scripts/audit.sh`) checks that these are the files' values.
+-/
+
+namespace Driver.Pins
+
+/-- The contents of `lean-toolchain`, without the newline. -/
+def toolchain : String := "leanprover/lean4:v4.38.0-rc1"
+
+/-- Each package of `lake-manifest.json` with its `rev`, in the
+manifest's order. -/
+def packages : List (String × String) := [
+  ("lean-verified-asm", "888f030884110a448f0f740ef33a18e50688334f"),
+  ("hardwarefloat", "030807f8bd929ce34eda7fadeb0fca2bf5cbc990"),
+  ("CFrontend", "82abe900dff77c27191d3d404ca105791384f6fa"),
+  ("Kraken", "35c1bf141c01885dcd01135abf90a5be1a7cf003")]
+
+end Driver.Pins

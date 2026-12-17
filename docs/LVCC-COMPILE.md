@@ -1,0 +1,358 @@
+# `lvcc-compile`: compiling one C unit with an AST record
+
+verified_extern's `lvcc-compile` level compiles a bound C unit with
+`lean-cc` instead of clang (issue #290, item 1). This document gives that
+level three things:
+
+- the invocation, which writes the object and a sidecar *AST record*
+  tying it to the AST it was compiled from;
+- the record's format, and how to check it;
+- exactly what the main theorems, `compile_refines` and
+  `compile_no_stuck`, give for such a unit, in the C semantics that
+  `C.CImplements` (#239) is to be stated in, with every hypothesis.
+
+The frozen-AST compile API of #293 (section 5, *The frozen-AST compile
+API*) will emit the same record format, with `producer.input`
+`"frozen-ast"`, and it replaces this CLI path once it lands (*Fields
+that depend on the producer*).
+
+## The invocation
+
+```sh
+lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -D… -U… -include …] [-O…]
+```
+
+- `-c` of exactly one C file, with `-o` naming the object. The object is
+  an ordinary `lean-cc -c` object: the verified pipeline's output
+  (`Compile.compileUnit`), printed by the asm library, assembled by the
+  host `gcc`, with its unit record note `.note.vcc.unit`
+  (docs/DRIVER.md, *Checking separate links*).
+- `-fvcc-ast-record=FILE` writes the record to `FILE` after the object.
+  It is refused, before anything runs, without `-c`, with more than one
+  input or one that is not a C file, without `-o` or with `-o -`, and
+  together with `-###`, `-fsyntax-only`, a query, dependency output
+  (`-M…`), `-save-temps` or `--time-report` (`astRecordRefusal?`,
+  `Driver/Main.lean`). Like the driver's other late writes (the user's
+  linker map), `FILE` may not be an input, a file the compilation reads
+  (a header), or the object (`build`'s `deferred` writes).
+- Every other flag is as for any `lean-cc -c` (docs/DRIVER.md). The flags
+  that would change the semantics are refused there. The unit is
+  compiled under `C.Profile.base`, the one profile there is
+  (docs/DRIVER.md, *The profile*).
+
+The record is written only if the compile succeeds, and the exit status
+is non-zero if either the object or the record cannot be made. If the
+compile fails, an existing `FILE` is left as it was. The check (below)
+refuses a stale record, because its object digest no longer matches.
+
+**Determinism.** The same invocation, in the same directory, on the same
+files, with the same `lean-cc`, writes byte-identical objects and
+records (`tests/driver/ast-record.sh` checks this). The record holds
+host-dependent data: the resolved source path, the paths of the headers
+the preprocessor read (in the AST's `files` table and in
+`intakeInputs`), and the source path as given, which the AST's
+locations carry. So the AST digest changes with the spelling of the
+source path and with the host's headers. Compile from the same
+directory with the same relative path to reproduce it.
+
+## The record
+
+The record is one line of JSON and a newline. Its members are in this
+order, and its rendering is compact (`Driver/AstRecord.lean`,
+`AstRecord.toJson`). Every digest is SHA-256, written as 64 lowercase
+hexadecimal digits, of the bytes named. Any SHA-256 implementation,
+`sha256sum` for instance, can recompute it.
+
+| Member | Contents |
+|---|---|
+| `format`, `version` | `"vcc-ast-record"`, `1`. A change of meaning bumps the version, and the check refuses any other version. |
+| `producer` | `tool` `"lean-cc"`; `version` (lean-cc's version string); `input` `"c-source"` (this path) or `"frozen-ast"` (#293); `executableSha256`, the digest of the `lean-cc` executable that wrote the record (`IO.appPath`, hashed by the host's `sha256sum`). |
+| `toolchain` | `pinned`, the contents of `lean-toolchain`; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
+| `pins` | Every package of `lake-manifest.json` with its revision, in the manifest's order: `CFrontend` (lean-c-frontend) among them. They are written out in `Driver/Pins.lean`, and `scripts/check-pins.sh` (run by `scripts/audit.sh`) checks that they match the manifest. |
+| `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`CFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program the frontend elaborated, before the intake. |
+| `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted list of files the preprocessor flagged as system headers, which the intake's `Slice.prune` takes. `"pinned-record"` (the interim classification of #293) and `"origins"` (per-definition origins, lean-c-frontend#200) are reserved for the frozen path. |
+| `unit` | The post-intake unit, the one `compileUnit` compiled and the theorems are about (below): `sha256` of its encoding, and `document`, that encoding itself (a JSON string), so that a check can compare it exactly and replay its compilation. Here `unit = Slice.prune (· ∈ systemFiles) ast`. |
+| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` the resolved source path (`CUnit.tagOf`); `namespace` and `root` are `null` for `c-source` (#293's frozen path uses the package name with the manifest's digest, and the logical root). `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel`, `pie` (the PIE level of the predefined macros), `visibility`, `functionSections`, `dataSections`. Today `Opts` is the tag and the profile, and these settings do not change the compiled code (docs/DRIVER.md, *Code-generation settings*). |
+| `object` | `sha256` and `size` of the object file's bytes; `asmSha256`, the digest of the printed assembly it was assembled from, without the unit record note. |
+| `source` | `c-source` only: the object's unit record note, field by field (`noteFormat` `"vcc-unit-3"`, `path` as given, `canonical`, `cwd`, `std`, `noWarnings`, `pie`, `cppArgs`, `cpath`, `cIncludePath`; docs/DRIVER.md, *Checking separate links*). |
+
+**The proof identity** (`AstRecord.identity`, for #293's image check):
+the compact rendering of `{unit: <unit.document>, opts: {unitTag:
+<config.unitTag.tag>, profile: <config.profile>}}`, the theorems' own
+inputs for the unit: the post-intake unit and its `Compile.Opts`.
+Provenance is left out: the pre-intake AST and `intakeInputs`, which the
+check replays (check 7), what the tag is derived from, the other
+`codegen` settings, how the record was produced (`producer`,
+`toolchain`, `pins`), and the object. Two records name the same theorem
+input exactly when their identities are equal strings (`sameIdentity`).
+The comparison is of the encodings, not of their digests. A link's
+identity is the ordered list of its units' identities.
+
+**Fields that depend on the producer.** `producer.input`, the `kind` of
+`intakeInputs` and its other members, `config.unitTag`'s `namespace`
+and `root`, and `source`. A frozen record carries `{manifestSha256,
+main}` (the logical primary file) instead of `source`. The other members
+mean the same in both producers.
+
+## Checking a record
+
+```sh
+lean-cc --check-ast-record=UNIT.o.vcc.json UNIT.o [--ast=AST.json]
+```
+
+This mode is selected by the first argument (as `--check-image` is). It
+exits 0 and prints the unit's digest if every check passes; otherwise it
+exits 1, naming the first check that failed (`AstRecord.checkWith`):
+
+1. the record is of this format and version;
+2. it was written by this `lean-cc`: the same `producer.version`,
+   `executableSha256`, `toolchain` and `pins`;
+3. the object's bytes have the record's `object.sha256` and `size`;
+4. `unit.document` has the digest `unit.sha256`. It decodes, it is the
+   canonical encoding of the AST it decodes to, that AST passes the
+   frontend's `WellTyped` checker and the intake's decision
+   (`Compile.sourceCheck`), and `intakeInputs` is of the kind `system-files`;
+5. compiling that unit with `config.unitTag.tag` and `config.profile`
+   (`CUnit.compileProgram`, the driver's compile function) prints
+   assembly whose digest is `object.asmSha256`;
+6. the object carries exactly one lean-cc unit record. Its tag is the
+   record's, its assembly hash (`fnv1a64`) is that of the replayed
+   assembly, and its source path, resolved path and directory are the
+   record's `source`;
+7. with `--ast=FILE` (an AST in the frontend's encoding, for instance
+   the consumer's own elaboration of the unit): its canonical encoding
+   has the digest `ast.sha256`, and pruning it with `intakeInputs`
+   gives exactly `unit.document`.
+
+What this does and does not establish:
+
+- Checks 3, 5 and 6 tie the object to `unit.document`. The object is the
+  file named, and the unit the record embeds recompiles to the assembly
+  whose hash the object's own note carries. Check 6 compares 64-bit FNV
+  hashes, as the linked-image check's stale-object test does. That the
+  object's bytes are those of the assembly rests on the host assembler,
+  as for every `lean-cc -c` object (docs/TRUST.md). The linked-image
+  check (`--check-image`, docs/DRIVER.md) compares the linked bytes with
+  the compiled model directly.
+- The record is not trusted for soundness: everything the check
+  accepts, it recomputed. A consumer that wants the guarantee about its
+  own AST compares that AST with the record, by check 7, or its
+  post-intake unit and options with the record's `identity`. It should not rely on the record's digests alone.
+
+## What the theorems give for the unit
+
+The theorems are in `VerifiedCCSpec/Correctness.lean` and are proved in
+`Main/Theorems.lean` for the compiler `Compile.compileObj`:
+
+```lean
+theorem compile_refines : RefinesStatement Compile.compileObj
+theorem compile_no_stuck : NoStuckStatement Compile.compileObj
+```
+
+`Compile.compileObj o p` is `(compileUnit o p).map X64.Obj.toObject`, and
+the driver's compile function returns `compileUnit`'s object unchanged
+(`Driver.CUnit.compileProgram_eq`, checked by `scripts/check-axioms.sh`;
+docs/TRUST.md, *The compiler the theorems are about*). So for the unit
+of a record, the pair the statements quantify over is
+
+```lean
+(⟨tag, C.Profile.base⟩ : Opts, q)  -- q: the AST that `unit.document` encodes; tag: `config.unitTag.tag`
+```
+
+and `compileObj ⟨tag, C.Profile.base⟩ q = .ok obj` holds for the object
+model `obj` the driver printed and assembled.
+
+### The statements, quoted
+
+```lean
+def RefinesAt (T : Target) (compile : Compiler) : Prop :=
+  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
+    (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compile units bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ →
+    (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
+    ∃ c₀, ImageStart T units L s₀ c₀ ∧
+      Refines (Open.lts (Open.image L st (ifaceOf T units))) (Open.init s₀) (C.openLTS (srcOf T units) E) c₀
+
+def RefinesStatement (compile : Compiler) : Prop := RefinesAt Target.x86_64_linux compile
+
+def NoStuckStatement (compile : Compiler) : Prop :=
+  ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
+    (envRet : Label) (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState),
+    LinkedFrom compile units bases foreign envRet L → (srcOf Target.x86_64_linux units).WF →
+    Open.LinkLoaded L st (ifaceOf Target.x86_64_linux units) s₀ →
+    (∀ x, Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea x) →
+    (∀ u ∈ units, Intake u.2) →
+    ∃ c₀, ImageStart Target.x86_64_linux units L s₀ c₀ ∧
+      ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))) (Open.init s₀) bt →
+        ∃ bs, Behaves (C.openLTS (srcOf Target.x86_64_linux units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
+```
+
+Their conclusions use `Sem.Refines` and `Sem.Beh.Improves`
+(`VerifiedCCSpec/Sem/Behaviour.lean`):
+
+```lean
+def Beh.Improves (bt bs : Beh ε) : Prop :=
+  bt = bs ∨ (∃ tr, (bs = .ub tr ∨ bs = .envBad tr) ∧ bt.HasPrefix tr) ∨
+  -- A target fault is permitted after a trace the source can also produce.
+  (∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
+
+def Refines (T : LTS τ ε) (t : τ) (S : LTS σ ε) (s : σ) : Prop :=
+  ∀ bt, Behaves T t bt → ∃ bs, Behaves S s bs ∧ bt.Improves bs
+```
+
+### The C semantics they are stated in
+
+The source side of both statements is `C.openLTS (srcOf T units) E` from
+`c₀` (`VerifiedCCSpec/C/Step.lean`): the open small-step semantics
+`C.Step` of the linked C units `srcOf T units`, in the environment
+`E : C.EnvSpec`. Its states are a `C.State` and the trace so far, which
+the contracts see. Undefined behaviour is the state `.wrong`, reported
+as `Beh.ub`. A contract violation by the environment is the state
+`.envWrong`, reported as `Beh.envBad`. A process end is `.halted`, and a
+modelled trap is `.trapped`.
+
+```lean
+def srcOf (T : Target) (units : List (Opts × Ast.Program)) : C.Linked :=
+  { target := T, units := units.map (·.2),
+    profile := fun u => (units[u]?.map (·.1.profile)).getD C.Profile.base }
+```
+
+`C.CImplements units E sym spec` (#239, milestone 14's first exit; not
+yet in this repository) is planned in the same `VerifiedCCSpec`, about
+the same `C.Step`/`C.openLTS` of the same `C.Linked` and the same
+`C.EnvSpec` (#293, section 3). A proof about the unit `q` above, in that
+semantics, is about the source side of these statements, provided that
+it is about the post-intake `q` (`unit.document`), at the profile
+`C.Profile.base`, linked with the same other units.
+
+### The hypotheses, one by one
+
+For a link `L` whose `units` include the record's pair:
+
+1. **The link of the compiled units**: `LinkedFrom compileObj units bases
+   foreign envRet L`. Every unit compiles (for this unit, by the
+   compile the record names), and the objects, placed at `bases`, link
+   with the foreign components `foreign` into `L` by the link model
+   (`Link.link`). That the real linker's output is this `L` is not
+   proved. The linked-image check (`lean-cc --check-image`, or the
+   driver's own check of the links it makes) compares the image with
+   the model, and the Lake link used by verified_extern is outside it
+   until #293's AST-only image check (docs/TRUST.md, *Linked programs*,
+   *The linked-image check in the driver*).
+2. **The source units link**: `(srcOf Target.x86_64_linux units).WF`
+   (`C.Linked.WF`). The units were elaborated for x86-64 Linux, and their
+   declarations are compatible across units. The driver checks it of
+   the links it makes (`CLinkCheck.wfCheck`); for another link it is
+   the consumer's premise.
+3. **The loader**: `Open.LinkLoaded L st (ifaceOf … units) s₀`. The
+   initial machine state `s₀` is `L`'s image loaded, with the boundary's
+   addresses, a guard of at least a page below the stack `st`, and the
+   foreign objects fitting their declarations (`Link.LinkLoaded`,
+   `Open.Boundary`, `objsFit`, `declsFit`, `volsFit`). This is trusted
+   (the loader assumption, docs/TRUST.md, section 3).
+4. **Footprint coverage**: `∀ x, Open.footprint L st (ifaceOf … units) x →
+   E.imageArea x`. The environment never allocates over the stack, the
+   `.text` hull, the units' pieces or the symbol table's objects. A file
+   check cannot establish this for an arbitrary `E`, so it stays a
+   premise about `E`.
+5. **Intake** (`compile_no_stuck` only): `∀ u ∈ units, Intake u.2`, where
+
+   ```lean
+   def Intake (p : Ast.Program) : Prop :=
+     Frontend.Slice.InSlice p ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p
+   ```
+
+   For the record's unit this follows from its compile:
+   `Main.intake_of_compileObj` (`Main/Total.lean`) proves
+   `compileObj o p = .ok obj → Intake p ∧ Frontend.Bounds p ∧ Frontend.Names p`,
+   because `compileObj` lowers first and the lowering refuses what
+   `sourceCheck` does not accept. A consumer that holds `q` as a Lean
+   term can also discharge it through `Main.sourceCheck_ok_iff`, or from
+   the frontend's `WellTyped` with `InSlice` (`Proof.WellTyped.typed_of`,
+   `Proof.WellTyped.scoped_of_wt`). Every other unit of `units` needs it
+   too.
+
+`E` is universally quantified. The statements hold for every environment
+`E : C.EnvSpec`: its external-call contracts (`E.contract`), its
+assembly contracts (`E.asm`), its top-level caller's contract
+(`E.topLevel`) and its `imageArea`.
+
+### What they conclude
+
+There is a source start `c₀` with `ImageStart Target.x86_64_linux units
+L s₀ c₀`: an initial state of `C.openInit` (the linked units, the empty
+trace, the environment in control with a startup memory `C.InitMem`, or
+`.wrong` if a static initialiser is undefined, `C.StartupOK`) whose
+startup memory matches the loaded image (`ImageMem`). From `c₀`:
+
+- **`compile_refines`**: every behaviour `bt` of the machine
+  (`Open.lts` of the loaded image, from `Open.init s₀`) is permitted by a
+  behaviour `bs` of `C.openLTS (srcOf … units) E` from `c₀`
+  (`bt.Improves bs`). Either `bt = bs`, or `bs` reaches undefined
+  behaviour (`Beh.ub tr`) or an environment contract violation
+  (`Beh.envBad tr`) after a prefix `tr` of `bt`'s trace, and any `bt`
+  extending `tr` is then allowed, or `bt` is a stack-exhaustion fault
+  (`Beh.fault tr`) after a trace `tr` that `bs` also produces.
+- **`compile_no_stuck`**, with hypothesis 5: the same, with a `bs` that
+  is not stuck (`∀ tr, bs ≠ .stuck tr`). A stuck machine is then
+  possible only after a prefix at which the source reaches undefined
+  behaviour or the environment breaks its contract.
+
+**The excusals, explicitly.** Neither theorem says anything about the
+machine after a trace prefix at which some source execution reaches
+`Beh.ub` or `Beh.envBad`, that is, the semantics' `.wrong` or
+`.envWrong`. `Beh.envBad` covers a response the environment's
+contracts forbid: a forbidden top-level `callIn` (`E.topLevel`), a
+forbidden response during an external call (`Contract.allowed`), an
+allocation in `E.imageArea`, or an assembly contract's violation
+(`AsmViolation`). A stack-exhaustion `fault` is allowed after any
+source trace prefix. If some source execution reaches undefined
+behaviour with the empty trace (at startup, say), the guarantee is
+vacuous for that environment (PLAN.md).
+
+### What they do not give
+
+- **No per-call statement.** Both theorems are about whole executions of
+  the loaded image from `ImageStart`. They do not say that a call into
+  `sym`, made at some point in an execution, behaves as the source call
+  does, separately from the rest of the execution. And a
+  `C.CImplements` proof about `sym` is not by itself a premise of
+  either theorem. Carrying a call-level proof to the image is
+  `CImplements.toImage` (#293, section 4: it needs startup safety,
+  admission of every call by `E`, and a contract-valid prefix), which
+  is not yet available.
+- **No absence of undefined behaviour.** `compile_safe` (the safe-program
+  corollary, `SafeStatement`) is the theorem whose conclusion excludes
+  `Beh.ub`, and it takes as a premise that no source execution from any
+  matching start reaches it: `∀ c₀, ImageStart … c₀ → Safe (C.openLTS …
+  E) c₀`. That premise is about all of `units` and every behaviour of
+  `E`, not about one function.
+- **No claim about the C text.** The theorems are about the AST `q`.
+  That `q` is what the C source means is the frontend's elaboration,
+  which is trusted (docs/TRUST.md, *Trusted base*). The record ties the
+  object to `q`; it does not tie `q` to the consumer's AST unless check
+  7 or the identity comparison is made.
+- **Nothing outside the traces.** Top-level environment activity with no
+  later `callIn`, `exit` or `abort`, a foreign function handing out the
+  address of an undeclared foreign global, execution past the first
+  access below the initial stack mapping, and allocation in an unmapped
+  gap of the read-only hull are not covered
+  (`VerifiedCCSpec/Correctness.lean`, *What the traces cover*;
+  docs/C-SEMANTICS.md, *Restrictions of the supported domain*).
+- **No position-independent shared-object or Lake PIE link guarantee.**
+  Lake's links are PIE (#266, milestone 6), and the Lean runtime brings
+  a `PT_TLS` segment that the image check's reader does not yet accept
+  (#290, item 2). The theorems apply to such an image only once its
+  link is shown to be `L` and its loading `Open.LinkLoaded`.
+
+### What a consumer trusts at `lvcc-compile`
+
+With the record checked and the consumer's AST compared with it
+(check 7, or `identity`), the object is the compiled model of the AST
+the consumer's proof is about, except for what the trusted base lists
+for every `lean-cc -c` object (docs/TRUST.md): Lean and the semantics as
+stated, the driver (including the record writer and this check), the
+host assembler, and, for a link, the link and loader premises 1–4
+above. The proof's C semantics and the compiler's are the same
+definitions: `C.openLTS` of `VerifiedCCSpec`, at the revision of this
+repository the consumer pins.
