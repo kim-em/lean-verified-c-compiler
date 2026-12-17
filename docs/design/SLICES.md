@@ -607,7 +607,8 @@ place the literal's block at its label, which the main statements'
   elements. The IR is unchanged. In the back end, `Select.funcTemps` (the
 temporaries a function mentions, each zeroed on entry) removes
 duplicates by a table of `length + 1` buckets indexed by the
-temporary's number modulo the size (`hashDedup`), instead of the
+temporary's number, mixed by Fibonacci hashing (`mixT`, so that SSA's
+evenly spaced numbers spread out), modulo the size (`hashDedup`), instead of the
 quadratic `List.eraseDups`: a long string initialiser has a temporary
 per piece, and the table is sized by the mentions, not by the numbers,
 which may be sparse (SSA numbers a definition by its position). A

@@ -360,13 +360,19 @@ def blockTemps (b : Cfg.Block) : List (Nat × Sty) :=
 section Dedup
 variable {β : Type} [BEq β] [LawfulBEq β]
 
-/-- Record `p` in bucket `p.1 % m` of the table, once. -/
+/-- The bucket key of a temporary's number: Fibonacci hashing (the
+number times 2⁶⁴/φ modulo 2⁶⁴, its high bits), so that numbers in an
+arithmetic progression (as SSA's numbering of consecutive definitions
+gives) spread over the buckets instead of sharing one. -/
+def mixT (x : Nat) : Nat := (x * 0x9E3779B97F4A7C15 % 2 ^ 64) / 2 ^ 24
+
+/-- Record `p` in bucket `mixT p.1 % m` of the table, once. -/
 def addH (m : Nat) (t : Array (List (Nat × β))) (p : Nat × β) : Array (List (Nat × β)) :=
-  t.modify (p.1 % m) fun ss => if ss.contains p then ss else p :: ss
+  t.modify (mixT p.1 % m) fun ss => if ss.contains p then ss else p :: ss
 
 /-- The list without duplicates, in linear expected time (`List.eraseDups`
 is quadratic): each element is recorded once in a table of `length + 1`
-buckets, by its number modulo the size, and the buckets are read in
+buckets, by its mixed number (`mixT`) modulo the size, and the buckets are read in
 order. The numbers may be sparse (SSA numbers a definition by its
 position), so the table is sized by the mentions, not the numbers. -/
 def hashDedup (l : List (Nat × β)) : List (Nat × β) :=
@@ -375,31 +381,31 @@ def hashDedup (l : List (Nat × β)) : List (Nat × β) :=
   (List.range m).flatMap fun i => t.getD i []
 
 theorem mem_foldl_addH (m : Nat) : ∀ (l : List (Nat × β)) (t : Array (List (Nat × β))), t.size = m → 0 < m →
-    ∀ i x, x ∈ (l.foldl (addH m) t).getD i [] ↔ (x ∈ t.getD i [] ∨ (x ∈ l ∧ x.1 % m = i))
+    ∀ i x, x ∈ (l.foldl (addH m) t).getD i [] ↔ (x ∈ t.getD i [] ∨ (x ∈ l ∧ mixT x.1 % m = i))
   | [], _, _, _, i, x => by simp
   | p :: l, t, hs, hm, i, x => by
     simp only [List.foldl_cons]
     rw [mem_foldl_addH m l (addH m t p) (by simp [addH, hs]) hm i x]
     simp only [Array.getD_eq_getD_getElem?, addH, Array.getElem?_modify, List.mem_cons]
-    by_cases hi : p.1 % m = i
+    by_cases hi : mixT p.1 % m = i
     · subst hi
-      have hlt : p.1 % m < t.size := by rw [hs]; exact Nat.mod_lt _ hm
+      have hlt : mixT p.1 % m < t.size := by rw [hs]; exact Nat.mod_lt _ hm
       simp only [ite_true, Array.getElem?_eq_getElem hlt, Option.map_some, Option.getD_some]
       split
       · rename_i hc
-        have hp : p ∈ t[p.1 % m] := by simpa using hc
+        have hp : p ∈ t[mixT p.1 % m] := by simpa using hc
         constructor
         · rintro (h1 | ⟨h1, h2⟩)
           · exact .inl h1
           · exact .inr ⟨.inr h1, h2⟩
         · rintro (h1 | ⟨h1 | h1, h2⟩)
           · exact .inl h1
-          · exact .inl (h1 ▸ hp)
+          · subst h1; exact .inl hp
           · exact .inr ⟨h1, h2⟩
       · simp only [List.mem_cons]
         constructor
         · rintro ((h1 | h1) | ⟨h1, h2⟩)
-          · exact .inr ⟨.inl h1, h1 ▸ rfl⟩
+          · subst h1; exact .inr ⟨.inl rfl, rfl⟩
           · exact .inl h1
           · exact .inr ⟨.inr h1, h2⟩
         · rintro (h1 | ⟨h1 | h1, h2⟩)
@@ -413,7 +419,7 @@ theorem mem_foldl_addH (m : Nat) : ∀ (l : List (Nat × β)) (t : Array (List (
         · exact .inr ⟨.inr h1, h2⟩
       · rintro (h1 | ⟨h1 | h1, h2⟩)
         · exact .inl h1
-        · exact absurd (h1 ▸ h2) hi
+        · subst h1; exact absurd h2 hi
         · exact .inr ⟨h1, h2⟩
 
 theorem mem_hashDedup {l : List (Nat × β)} {x : Nat × β} : x ∈ hashDedup l ↔ x ∈ l := by
@@ -428,7 +434,7 @@ theorem mem_hashDedup {l : List (Nat × β)} {x : Nat × β} : x ∈ hashDedup l
     · rw [h0] at h; exact absurd h List.not_mem_nil
     · exact h.1
   · intro hx
-    exact ⟨x.1 % (l.length + 1), Nat.mod_lt _ hm, (mem_foldl_addH _ l _ (by simp) hm _ x).mpr (.inr ⟨hx, rfl⟩)⟩
+    exact ⟨mixT x.1 % (l.length + 1), Nat.mod_lt _ hm, (mem_foldl_addH _ l _ (by simp) hm _ x).mpr (.inr ⟨hx, rfl⟩)⟩
 
 end Dedup
 

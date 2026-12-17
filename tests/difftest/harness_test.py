@@ -563,8 +563,28 @@ def run(d):
           "char a[] = \"\\u0041\";\n", "char a[0] = \"\";\n", "char a[" + "9" * 5000 + "] = \"a\";\n"))
       and not any(check_slice.check(x, ("strinit",)) for x in (
           "char a[] = \"\\377\\xff\\u0024\";\n", "char a[2] = \"a\\\\\nn\";\n")))
-    t("generator: +strinit prints every local string array's bytes after its declaration",
-      all(re.search(r"char (s[0-9]+)\[[0-9]*\] = .*;\n *dt_out\(\1\[0\]\);", x) for x in strs if re.search(r"^  +(unsigned )?char s", x, re.M)))
+    def str_obs_ok(x):
+        lines = x.splitlines()
+        for k, ln in enumerate(lines):
+            m = re.match(r"^( +)(?:unsigned )?char (s[0-9]+)\[[0-9]*\] = ", ln)
+            if not m:
+                continue
+            units = sum(check_slice.str_units(v) for _, kd, v in check_slice.tokens(ln.split("=", 1)[1]) if kd == "str")
+            dim = re.search(r"\[([0-9]*)\]", ln).group(1)
+            n = int(dim) if dim else units + 1
+            want = list(range(n)) if n <= 16 else list(range(8)) + list(range(n - 8, n))
+            got = lines[k + 1:k + 1 + len(want)]
+            if got != [f"{m.group(1)}dt_out({m.group(2)}[{j}]);" for j in want]:
+                return False
+        return True
+    t("generator: +strinit prints every local string array's elements (units, null, zero fill) after its declaration",
+      all(str_obs_ok(x) for x in strs) and sum(len(re.findall(r"^ +(?:unsigned )?char s", x, re.M)) for x in strs) > 40)
+    t("lexical slice check: --allow strinit checks bounds by value, later declarators, physical lines",
+      bool(check_slice.check("char a[4611686018427387904] = \"a\";\n", ("strinit",)))
+      and not check_slice.check("char a[0x00000000000000000000002] = \"a\";\n", ("strinit",))
+      and not check_slice.check("char a[] = \"a\", b[] = \"b\"; char *p, c[] = \"c\";\n", ("strinit",))
+      and bool(check_slice.check("int x, b[] = \"b\";\n", ("strinit",)))
+      and [ln for ln, _ in check_slice.check("char a[] =\\\n\"\\q\";\n", ("strinit",))] == [2])
     t("lexical slice check: a run of adjacent literals is checked in linear time",
       not check_slice.check("char a[] = " + " ".join(["\"a\""] * 20000) + ";\n", ("strinit",)))
     t("lexical slice check: --allow strinit still refuses character literals",

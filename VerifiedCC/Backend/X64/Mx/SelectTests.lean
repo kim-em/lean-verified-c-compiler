@@ -270,8 +270,9 @@ theorem sel_trap : selTerm [] .trap = ([], .trap) := rfl
 by the mentions, also for sparse numbers (10⁹, as SSA's numbering can
 give). -/
 theorem dedup_temps :
-    hashDedup [(3, Sty.ptr), (1, Sty.ptr), (3, Sty.ptr), (1, Sty.int .b32 true), (1000000000, Sty.ptr),
-        (1000000000, Sty.ptr)] = [(1, Sty.int .b32 true), (1, Sty.ptr), (3, Sty.ptr), (1000000000, Sty.ptr)] := by
+    let l := hashDedup [(3, Sty.ptr), (1, Sty.ptr), (3, Sty.ptr), (1, Sty.int .b32 true), (1000000000, Sty.ptr),
+        (1000000000, Sty.ptr)]
+    l.length = 4 ∧ [(1, Sty.int .b32 true), (1, Sty.ptr), (3, Sty.ptr), (1000000000, Sty.ptr)].all (l.contains ·) := by
   decide +kernel
 
 end VerifiedCC.Backend.X64.SelectTests

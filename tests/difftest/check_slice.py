@@ -66,36 +66,41 @@ INT_LIT_SUFFIX = re.compile(r"^(0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)([uU](l|L|
 
 
 def tokens(text):
-    # Translation phase 2 (C17 5.1.1.2): a backslash-newline is spliced
-    # away before tokenization. Each splice keeps its newline counted, so
-    # the line numbers stay those of the source.
-    pending = 0
+    """The tokens of `text`, each with the physical line it starts on.
+    Translation phase 2 (C17 5.1.1.2) comes first: a backslash-newline is
+    spliced away before tokenization. Phase 1's trigraphs are not
+    modelled (the harness's programs are GNU C, where they are off)."""
+    lines = []
     if "\\\n" in text:
-        out, k = [], 0
+        out, k, ln = [], 0, 1
         while k < len(text):
             if text.startswith("\\\n", k):
-                pending += 1
                 k += 2
+                ln += 1
             else:
-                if text[k] == "\n" and pending:
-                    out.append("\n" * pending)
-                    pending = 0
                 out.append(text[k])
+                lines.append(ln)
+                if text[k] == "\n":
+                    ln += 1
                 k += 1
         text = "".join(out)
+    else:
+        ln = 1
+        for c in text:
+            lines.append(ln)
+            if c == "\n":
+                ln += 1
     pos = 0
-    line = 1
     while pos < len(text):
         m = TOKEN.match(text, pos)
         if not m:
-            yield line, "bad", text[pos]
+            yield lines[pos], "bad", text[pos]
             pos += 1
             continue
         kind = m.lastgroup
         val = m.group()
         if kind not in ("ws", "comment"):
-            yield line, kind, val
-        line += val.count("\n")
+            yield lines[pos], kind, val
         pos = m.end()
 
 
@@ -152,6 +157,36 @@ def str_units(lit):
     return n
 
 
+def char_decl(toks, d):
+    """Whether token `d`, just before a declarator's name, ends `char` (or
+    `unsigned char`, `signed char`, possibly `static`) declaration
+    specifiers, directly or as a later declarator after `,` of such a
+    declaration (`char a[] = "a", b[] = "b";`, also after `char *p,`):
+    the name directly follows, so the declarator has no `*`."""
+    if toks[d][2] == "char":
+        return True
+    if toks[d][2] != ",":
+        return False
+    k, depth = d - 1, 0
+    while k >= 0:
+        v = toks[k][2]
+        if v in (")", "]", "}"):
+            depth += 1
+        elif v in ("(", "["):
+            depth -= 1
+        elif v == "{":
+            if depth == 0:
+                break
+            depth -= 1
+        elif v == ";" and depth == 0:
+            break
+        k -= 1
+    spec = [t[2] for t in toks[k + 1:d]]
+    while spec and spec[0] in ("static", "unsigned", "signed"):
+        spec = spec[1:]
+    return spec[:1] == ["char"]
+
+
 def str_context_ok(toks, i):
     """With strinit: a string literal (or a run of adjacent ones) is in the
     slice only as an array's initialiser, `] = "..."` or `] = {"..."`, or
@@ -182,7 +217,7 @@ def str_context_ok(toks, i):
     # an assignment `p[0] = "hi"`.
     while k >= 0 and toks[k][2] != "[":
         k -= 1
-    if not (k >= 2 and toks[k - 1][1] == "id" and toks[k - 2][2] == "char"):
+    if not (k >= 2 and toks[k - 1][1] == "id" and char_decl(toks, k - 2)):
         return False
     # A literal longer than the array by more than its null is a
     # constraint violation (C17 6.7.9p2), which lean-cc rejects
@@ -199,12 +234,16 @@ def str_context_ok(toks, i):
     if not m:
         return False
     v = m.group(1)
-    if len(v) > 20:
+    base, digits = (16, v[2:]) if v[:2] in ("0x", "0X") else (8, v[1:]) if v[0] == "0" else (10, v)
+    digits = digits.lstrip("0") or "0"
+    if len(digits) > 20:
         # Beyond any object size (and Python's default int conversion).
         return False
-    n = int(v, 16) if v[:2] in ("0x", "0X") else int(v, 8) if len(v) > 1 and v[0] == "0" else int(v)
-    # A positive bound (6.7.6.2p1; lean-cc refuses `[0]`, slice.type).
-    return 0 < n and sum(us) <= n
+    n = int(digits, base)
+    # A positive bound (6.7.6.2p1; lean-cc refuses `[0]`, slice.type) below
+    # the slice's object-size limit, 2^62 bytes (Frontend/Bounds.lean,
+    # bounds.size; one-byte elements).
+    return 0 < n < 2 ** 62 and sum(us) <= n
 
 
 def check(text, allow=()):
