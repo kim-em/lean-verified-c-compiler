@@ -286,7 +286,13 @@ anyway; section 5.3 and 7.2 give the argument.
    reachable only through a cast that removes the qualifier, since the
    generic functions take a pointer to non-`const` (7.17.7.4p1). Making
    it undefined on failure too is an explicit restriction. The
-   sequential atomics PR applies it (section 4).
+   sequential atomics PR applies it (section 4). Writability is the
+   inherited block-level check (`Mem.WritableAt`, `docs/C-SEMANTICS.md`,
+   *Writability*): a `const` subobject of a writable block (a foreign
+   structure's `const` member reached through a cast) passes it, so a
+   compare-exchange there, or a failed write-back into such an
+   `expected`, is defined in the semantics where C17 makes it undefined
+   (6.7.3p6), which only adds executions the compiler must keep.
 8. **The operators on `_Atomic` objects are sequenced like calls.**
    Lvalue conversion, simple and compound assignment and `++`/`--` on
    an `_Atomic` object are atomic operations (6.3.2.1p2, 6.5.16.1,
@@ -526,7 +532,8 @@ anyway; section 5.3 and 7.2 give the argument.
     happens-before edges (7.17.4p2–4) and also constraints on S and on
     coherence (7.17.3p6, p9–11: in relaxed store buffering with both
     intervening fences promoted, two zero reads are ruled out by the
-    frontier even with no fence-to-fence synchronizes-with); both only
+    frontier even with no fence-to-fence synchronizes-with; a constant
+    order whose fold overflows is refused, 1.4); both only
     remove executions, so this finds fewer races and is more defined
     than C17, and it restricts only the compiler, which emits the
     `seq_cst` code. The frontend replaces the order **before** checking
@@ -570,7 +577,8 @@ anyway; section 5.3 and 7.2 give the argument.
     argument reads no object, has no side effect, commits no provenance
     and, its identifier in scope, is never undefined, so the fold erases
     nothing C17 or the semantics observes and the C17 corollary needs no
-    hypothesis for it. The refusal is a completeness gap; an emitted
+    hypothesis for it; a size or null-pointer argument whose fold
+    overflows is refused too (1.4). The refusal is a completeness gap; an emitted
     (unfolded) query is refused alike, for simplicity.
 16. **`atomic_fetch_add` and `atomic_fetch_sub` on an atomic pointer add
     bytes (implementation choice).** 7.17.7.5p1 makes these operations
@@ -802,7 +810,9 @@ outside the fragment, not given a different meaning.
     whatever its buffers' types: the pinned frontend emits a `buffer =
     true` node, which the sequential rules do not step (`AtomicNodeIn`
     covers the value forms only), until the byte-copy rules and their
-    journal are specified (kim-em/lean-c-frontend#154);
+    journal are specified (kim-em/lean-c-frontend#154); the AST check
+    also refuses the four `buffer = true` node forms, whatever their
+    producer;
   - GCC's fetch builtins on a pointer object, whatever the operand
     (#146: the operand becomes `(long)(T *)n`, undefined for a negative
     `n`); the scaled operators (`++`, `--`, `+=`, `-=`) on an `_Atomic`
@@ -824,6 +834,15 @@ outside the fragment, not given a different meaning.
   - `__atomic_always_lock_free` whose pointer argument is not a null
     pointer constant (GCC 11.5 gives 0 for `(n, &x)` with a file-scope `_Atomic int x`,
     where the frontend's fold from the pointee type gives 1);
+  - an order, size or `weak` argument, or a pointer argument taken as a
+    null pointer constant, that the frontend folds as an integer
+    constant although its evaluation overflows (`atomic_thread_fence((INT_MAX
+    + 1) ? memory_order_release : memory_order_relaxed)`): the pinned
+    classifiers (`memOrderArg`, `weakOf`, the lock-free size fold,
+    `isNullPointerConstant`) drop `evalIntConst`'s overflow flag, so the
+    fold erases an undefined evaluation (6.5p5; no such argument is an
+    integer constant expression, 6.6p4), refused before folding when the
+    flag is set;
   - a non-constant or side-effecting `weak` argument of
     `__atomic_compare_exchange` or `__atomic_compare_exchange_n`,
     whatever path the call lowers to (#160: outside sizes 1, 2, 4, 8
@@ -3589,7 +3608,8 @@ choices:
   7.17.7.4p3 describes the update of `expected`. The concurrent machine splits the
   label into its accesses (4.1).
 - **R6** (`consume`): the labels record `consume` as `acquire` (1.2.1).
-  The validity checks of constant orders are the frontend's; runtime
+  The validity checks of constant orders are the frontend's, and an
+  order whose constant fold overflows is refused (1.4); runtime
   orders that reach a named helper are checked by its precondition
   (2.6), and inline operations' runtime orders are normalised by the
   frontend (1.2.14).
