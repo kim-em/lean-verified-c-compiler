@@ -103,6 +103,15 @@ prs = []
 issues = []
 
 [[unblocker]]
+id = "abi-domain"
+title = "Definitions with parameters or results outside the ABI relation's domain"
+order = 20
+plan = "milestones"
+milestone = "4 (language slices)"
+prs = []
+issues = []
+
+[[unblocker]]
 id = "aggregates"
 title = "Structures, unions and arrays as values, and their initialisers"
 order = 21
@@ -447,10 +456,17 @@ match = "varargs builtins|\\bva_(arg|start|end|copy)\\b"
 unblocker = "varargs-defs"
 
 # A definition outside the ABI relation's domain (Slice.checkCovered,
-# decision 50): a variadic definition, or a va_list parameter.
+# decision 50): a variadic definition is varargs-defs; any other (a
+# parameter or result outside the domain: enumerated, aggregate, long
+# double, va_list) is abi-domain.
 [[rule]]
 code = "slice.abi"
+match = "is variadic"
 unblocker = "varargs-defs"
+
+[[rule]]
+code = "slice.abi"
+unblocker = "abi-domain"
 
 [[rule]]
 code = "slice.expr"

@@ -394,7 +394,7 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
 `return-void-expr` (`stmt.return-value`). A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
-`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain (a variadic definition or a `va_list` parameter), goes to `varargs-defs`.
+`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (a parameter or result outside the domain: enumerated, aggregate, `long double` or `va_list`). A known double count: a variadic definition also gets `slice.function`'s "is variadic", the message a variadic call gets too, so it counts under `varargs-calls` as well and is neither unblocker's only blocker, until the intake tells the two apart (#335).
 A unit the frontend refuses shows only the frontend's reasons: lean-cc's
 own intake reasons for it appear once the frontend accepts it, and the
 index says so.

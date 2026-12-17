@@ -272,12 +272,14 @@ check("classify: va_arg and the varargs builtins are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")
 # A definition outside the ABI relation's domain (slice.abi,
-# Slice.checkCovered): variadic, or with a va_list parameter.
-check("classify: a definition outside the ABI relation's domain (slice.abi) is varargs-defs",
+# Slice.checkCovered): a variadic one is varargs-defs, any other
+# abi-domain.
+check("classify: a variadic definition outside the ABI relation's domain (slice.abi) is varargs-defs",
       gen.classify("slice.abi", "the function 'f' is variadic, and a variadic definition is outside the ABI "
-                   "relation's domain, outside the slice", rules) == "varargs-defs"
-      and gen.classify("slice.abi", "the function 'g' has a parameter or result outside the ABI relation's "
-                       "domain (such as a va_list parameter), outside the slice", rules) == "varargs-defs")
+                   "relation's domain, outside the slice", rules) == "varargs-defs")
+check("classify: any other definition outside the ABI relation's domain (slice.abi) is abi-domain",
+      gen.classify("slice.abi", "the function 'g' has a parameter or result outside the ABI relation's "
+                   "domain (such as a va_list parameter), outside the slice", rules) == "abi-domain")
 check("norm: identifiers masked, quoted types kept",
       gen.norm("a parameter of 'printf' has type 'pointer to const char'")
       == "a parameter of '…' has type 'pointer to const char'")
