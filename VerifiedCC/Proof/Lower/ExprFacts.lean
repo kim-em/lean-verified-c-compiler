@@ -257,9 +257,10 @@ structure ExprFacts where
     NotCall S → Lc.Step us E log (.stmt S K a' stk' m') l t' →
     Reach (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
       Handoff (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
-  /-- The first statement of the code an expression match runs has a
-  step in `Lc` (`CodeOK`: an `exit` leaves an enclosing construct, a
-  `scope`'s slots are declared), for the target's progress. -/
+  /-- The first statement of the code an expression match runs, if
+  any, is `StOK` (`CodeOK`: an `exit` leaves an enclosing construct, a
+  `scope`'s slots are declared), for the target's progress
+  (`rel_progress`). -/
   codeOK : ∀ {ps us}, Setting ps us → ∀ {P X e c k a m mL code B a'}, ActR ps us P a a' →
     X.E = (funcCtx Target.x86_64_linux P a.body).E → (EM ps us).cur X e c k a m mL code B a' → CodeOK a'.fn code B
   /-- A call instruction's operands are ready in C, or the call is the

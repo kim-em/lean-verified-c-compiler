@@ -1744,8 +1744,9 @@ format has no rule). -/
   the result converted back to `l`'s type (`fc`, or `toBool` to `_Bool`:
   `fltBack`) and stored; the value is
   the stored value (6.5.16p3). Converting back to an integer type other
-  than `_Bool` is undefined if the truncated result is out of range, a NaN
-  or an infinity (6.3.1.4p1, `Conv.fltToInt`): `int i = 0; i += 3e9;`; to
+  than `_Bool` is undefined if the truncated result is out of range
+  (6.3.1.4p1), or if it is a NaN or an infinity (outside 6.3.1.4p1's
+  finite values; C17 4p2) (`Conv.fltToInt`): `int i = 0; i += 3e9;`; to
   `_Bool` it is a comparison with 0, always defined (6.3.1.2). Where `FltArith`
   permits several results and some of them do not convert back, the step
   is undefined although others take it (`RedUB.fcompoundBack`). The read
@@ -3173,7 +3174,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   (`Red.convEnumFlt`) whose conversion on the compatible integer type is
   of the slice (`ConvInSlice`, on the types `enumFltConvTys` gives) and
   has no step is undefined: `(enum E)-1.0` for an `enum E` compatible
-  with `unsigned int`, `(enum E)NAN` (C17 6.3.1.4p1). Other kinds and
+  with `unsigned int`, `(enum E)NAN` (C17 6.3.1.4p1, 4p2). Other kinds and
   types, as `_Bool`'s (a C23 `enum E : bool`, whose conversion from a
   floating type is `toBool`'s), are outside the slice: stuck. The kinds
   are `Red.convEnumFlt`'s. -/

@@ -388,8 +388,8 @@ theorem StRAt.allOK {fn G ρ X i s k m S K m'} (h : StRAt false G ρ X i s k m S
     | done hc _ _ => left; rw [hc]; exact (lowIs_allOK hi).append (lowK_allOK hk hs)
     | step _ hex _ _ => right; exact hex
 
-/-- **The expression match's code has a next step** (the `codeOK` of
-`ExprFacts`). -/
+/-- **The expression match's code is `CodeOK`** (the `codeOK` of
+`ExprFacts`): its first statement, if any, is `StOK`. -/
 theorem exprMatch_codeOK {ps us P X e c k a m mL code B a'} (hA : ActR ps us P a a')
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (h : (exprMatch us).cur X e c k a m mL code B a') :
     CodeOK a'.fn code B := by

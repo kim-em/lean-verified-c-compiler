@@ -2242,18 +2242,14 @@ flag-testing functions in the intake is planned (the intake PR of this
 slice). Until then a call of `fetestexcept(FE_INVALID)` with
 `FENV_ACCESS` off, undefined under 7.6.1p2, is an ordinary external call
 that `CallStep.external` admits under `Contract.any`. <a id="c17-32"></a>*More defined than C17 (7.6.1p2): forbids* discarding a path because it tests status flags or sets control modes with `FENV_ACCESS` off (reading the rounding mode, `fegetround`, or clearing flags, `feclearexcept`, is not undefined on that ground), and treating as undefined a function of a unit whose `FENV_ACCESS` state is off, entered from a foreign caller under a non-default mode (`Step.callIn` does not check the mode, and `FltArith` evaluates in the default one; docs/PROFILE.md's concrete-execution premise keeps that callback out of the theorem, not out of the source relation).
-`__STDC_IEC_559__` is still defined on both preprocessing paths,
-although the profile claims no Annex F conformance (docs/PROFILE.md):
-the pinned frontend predefines it until its repin, and `lean-cc -E` and
-the dependency modes (`-M`...) run the host GCC, whose `stdc-predef.h`
-defines it from `__GCC_IEC_559`. The repin alone would leave the two
-paths on different `#ifdef` branches. So a separate change to the
-trusted driver, planned and not part of this one, is to pass
-`-U__GCC_IEC_559 -D__GCC_IEC_559=0 -U__GCC_IEC_559_COMPLEX
--D__GCC_IEC_559_COMPLEX=0` to the host preprocessor (each built-in
-undefined first, so that `-Werror` does not reject the redefinition),
-with a test that checks the two paths' macros together
-(docs/design/FLOATS.md, section 3).
+`__STDC_IEC_559__` is defined on neither preprocessing path, as the
+profile claims no Annex F conformance (docs/PROFILE.md): the driver
+selects the frontend's profile without Annex F
+(`Driver.Frontend.frontendProfile`), and passes `-U__GCC_IEC_559
+-D__GCC_IEC_559=0 -U__GCC_IEC_559_COMPLEX -D__GCC_IEC_559_COMPLEX=0` to
+the host preprocessor of `lean-cc -E` and the dependency modes
+(`Driver.Args.profileCppArgs`), so that its `stdc-predef.h` does not
+define it either (docs/design/FLOATS.md, section 3).
 
 ## Complex types (`Complex.lean`, milestone 4)
 
@@ -3583,8 +3579,9 @@ object.
   indeterminate value or a dead pointer is undefined (`Step.condUB`). An
   omitted `for` condition is true (6.8.5.3p2). An iteration statement
   that does not terminate diverges, also one 6.8.5p6 lets an
-  implementation assume terminates. <a id="c17-40"></a>*More defined than C17 (6.8.5p6): forbids* deleting such a loop, or hoisting code past it on the assumption that it terminates (the profile's `loops`, *The profile and its costs*). `break` and `continue`
-  leave the innermost loop (6.8.6.2, 6.8.6.3).
+  implementation assume terminates. <a id="c17-40"></a>*More defined than C17 (6.8.5p6): forbids* deleting such a loop, or hoisting code past it on the assumption that it terminates (the profile's `loops`, *The profile and its costs*). `break` leaves
+  the innermost loop, and `continue` goes to its continuation (a
+  `for`'s step first, 6.8.5.3p1; 6.8.6.2, 6.8.6.3; `switch`, below).
 * **`return`** (6.8.6.4): the value (already converted by the frontend)
   is returned after the activation's objects are freed. Reaching the `}`
   of a function returns no value (`.void`, `Step.nullStop`), also from a
@@ -6162,7 +6159,8 @@ integer-to-pointer conversion of it does (TS 6010; `rmw_ptr_address`).
 An indeterminate old value has no conversion, so no step (`rmw_indet_ub`).
 A floating operation may permit several results (`FltArith`: a NaN
 operand, F.3), and some of them may have no conversion back to an
-integer object (a NaN, an infinity, an out-of-range value, 6.3.1.4p1):
+integer object (an out-of-range value, 6.3.1.4p1; a NaN or an infinity,
+4p2):
 then the operation is undefined although other results have a step
 (`AtomicUBSome.farithBack`, `Step.atomicUBSome`; `rmw_snan_ub`), as
 `RedUB.fcompoundBack` has it for the non-atomic operator; the result of

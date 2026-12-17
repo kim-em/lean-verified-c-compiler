@@ -1221,10 +1221,11 @@ its boundary assumes of the other code in the process:
     the code was translated with `FENV_ACCESS` off (C17 7.6.1p2, the
     default state being implementation-defined; GCC does not implement
     the pragma and treats it as off). Under `FENV_ACCESS ON` the test is
-    defined by C17 but not by the model, which has no status flags. The
-    intake accepts the pragma only where no floating operation is in
-    its scope (`slice.fenv`), so such a unit tests the flags only
-    through a foreign call (`fetestexcept`), whose result may not depend
+    defined by C17 but not by the model, which has no status flags. With
+    floating types the intake refuses every `FENV_ACCESS` pragma
+    (`slice.fenv` at file scope, `slice.pragma` in a function body), so
+    such a unit tests the flags only through a foreign call
+    (`fetestexcept`), whose result may not depend
     on them by this premise: an execution where it does is outside what
     the theorems cover (a restriction of the model, as for a foreign
     component that reads flags the unit raised).
