@@ -4221,6 +4221,52 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `extdef-ret-complete` | C/Step | ExtDefOK: a structure or union result need not be complete | C/SemTestsExtDef `ext_def_incomplete_ret` | not measured |
 | `extdef-enum-complete` | C/Step | byValComplete: an enumerated type need not be complete | C/SemTestsExtDef `ext_def_incomplete_enum` | not measured |
 
+## Deferred stores and early reads
+
+`Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd`,
+`Red.compoundRead`, `Red.compoundHeld`, `Red.compoundDrop`, `RedUB.held`,
+`RedUB.earlyRead`, `heldRead` and the `pend` arm of
+`RedInSlice`, and `litSlotsEarlyOk` (`C/Expr.lean`), `Plug2.pend` (`C/VolRMW.lean`), the
+`RExpr.rmwOpen` premises of `Step.call`, `Step.callUB`, `Step.stmtExprS`,
+`Step.stmtExprUB` and the atomic steps (`C/Step.lean`), with `liftThrough`, `liftSeqd`,
+`seqRestEarlyOk` and `rmwNode` (`C/EvalOrder.lean`); checked by `C/SemTestsEvalOrder.lean`,
+`C/SemTestsAtomics.lean` and `C/SemTestsVolRMW.lean`
+(docs/C-SEMANTICS.md, *Deferred stores and early reads*). Each mutant
+was run once (`scripts/mutation_check.py`) and killed by the named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `eo-defer-store` | C/Expr | Red.defer: the deferred store is made at once (the old bytes are not put back) | C/SemTestsEvalOrder `inc_defer` | not measured |
+| `eo-pendfire-dead` | C/Expr | Red.pendFire: a pending store is made into a dead object | C/SemTestsEvalOrder `pend_fire_dead_ub` | not measured |
+| `eo-pendlift-conv` | C/EvalOrder | liftThrough: a pending store is not lifted out of a conversion's operand, so a load waits for it | C/SemTestsEvalOrder `pend_lift_load` | not measured |
+| `eo-pendliftseqd-comma` | C/EvalOrder | liftSeqd: a pending store is not lifted out of the comma's last operand | C/SemTestsEvalOrder `pend_lift_seqd` | not measured |
+| `eo-compoundread-call` | C/Expr | Red.compoundRead: the early-read eligibility check (`RExpr.earlyOk true`) is bypassed, so a compound may read before a builtin in its right operand (the ready-call check stays) | C/SemTestsCompoundCall `popcount_after_seq_no_unmarked_step` | not measured |
+| `eo-earlyok-src` | C/Expr | RExpr.earlyOk: an unevaluated operand counts as builtin- and call-free | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
+| `eo-compoundheld-mem` | C/Expr | Red.compoundHeld: the compound's step is made on the current object, not the bytes read early | C/SemTestsEvalOrder `order_compound_early` | not measured |
+| `eo-held-ub-mem` | C/Expr | RedUB.held: a compound with its read held is undefined as it would be on the current object | C/SemTestsEvalOrder `held_placement_ub` | not measured |
+| `eo-inslice-pend` | C/Expr | RedInSlice: a pending store with no step is not a redex of the slice, so one to a dead object is stuck | C/SemTestsEvalOrder `pend_fire_dead_ub` | not measured |
+| `eo-compoundread-noexpose` | C/Expr | Red.compoundRead: a read that would expose an object is made early, its exposure left to the compound | C/SemTestsEvalOrder `compound_read_expose_refused` | not measured |
+| `eo-compoundread-wholeptr` | C/Expr | heldBytes: bytes read as a pointer are held early when they are an integer's | C/SemTestsEvalOrder `compound_read_ptr_ints_refused` | not measured |
+| `eo-earlyok-lit` | C/EvalOrder | exprEarlyOk: a compound literal holds an early read back | C/SemTestsEvalOrder `compound_read_lit` | not measured |
+| `eo-compounddrop` | C/Expr | Red.compoundDrop: giving up a held read keeps it | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
+| `eo-compoundread-ready` | C/Expr | Red.compoundRead: a read is made with a call ready in the right operand, so it may alternate with compoundDrop | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
+| `eo-stmtexpr-rmw` | C/Step | Step.stmtExprS: a statement expression starts while a read-modify-write is in progress | C/SemTestsCompLit `stmt_expr_rmw_blocked` | not measured |
+| `eo-early-read-ub` | C/Expr | RedUB.earlyRead: an early read with no result is not undefined | C/SemTestsEvalOrder `early_read_dead_ub` | not measured |
+| `eo-seqrest-earlyok` | C/EvalOrder | seqRestEarlyOk: a builtin or call in a sequenced operator's later operand is not counted | C/SemTestsEvalOrder `seq_rest_call` | not measured |
+| `eo-rmwnode-incdec` | C/EvalOrder | rmwNode: `++`/`--` is no read-modify-write, so a call may start with its store pending | C/SemTestsEvalOrder `inc_defer` | not measured |
+| `eo-call-rmw` | C/Step | Step.call: a call starts while a read-modify-write is in progress | C/SemTestsEvalOrder `order_call_rmw_blocked` | not measured |
+| `eo-atomic-rmw` | C/Step | Step.atomic: an atomic operation runs while a read-modify-write is in progress | C/SemTestsAtomics `atomic_rmw_blocked` | not measured |
+| `eo-atomicvol-rmw` | C/Step | Step.atomicVol: a volatile atomic access runs while a read-modify-write is in progress | C/SemTestsAtomics `atomic_vol_rmw_blocked` | not measured |
+| `eo-atomicub-rmw` | C/Step | Step.atomicUB: an atomic operation with no step is undefined while a read-modify-write is in progress | C/SemTestsAtomics `atomic_ub_rmw_blocked` | not measured |
+| `eo-atomicvolub-rmw` | C/Step | Step.atomicVolUB: a volatile atomic access with no step is undefined while a read-modify-write is in progress | C/SemTestsAtomics `atomic_vol_ub_rmw_blocked` | not measured |
+| `eo-atomicubsome-rmw` | C/Step | Step.atomicUBSome: an undefined atomic operation is undefined while a read-modify-write is in progress | C/SemTestsAtomics `atomic_ub_some_rmw_blocked` | not measured |
+| `eo-callub-rmw` | C/Step | Step.callUB: a call with no step is undefined while a read-modify-write is in progress | C/SemTestsAtomics `call_ub_rmw_blocked` | not measured |
+| `eo-stmtexprub-rmw` | C/Step | Step.stmtExprUB: a statement expression that cannot start is undefined while a read-modify-write is in progress | C/SemTestsAtomics `stmt_expr_ub_rmw_blocked` | not measured |
+| `eo-defer-commit` | C/Expr | Red.defer: a store through an unresolved ambiguous pointer is deferred, its choice made at once | C/SemTestsEvalOrder `defer_amb_refused` | not measured |
+| `eo-litslots-held` | C/Expr | litSlotsEarlyOk: a held initialiser is looked into, so a read held over a literal waits for its done call | C/SemTestsEvalOrder `compound_read_lit_held` | not measured |
+| `eo-plug2-pend` | C/VolRMW | Plug2.pend: a volatile read-modify-write steps under a pending store only if that store is a read-modify-write's | C/SemTestsVolRMW `vol_add_under_pend` | not measured |
+| `eo-heldread` | C/Expr | heldRead: a held read is no read-modify-write in progress, so a call may start with it held | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
+
 ### Initialiser store order (C17 6.7.9p19, p23)
 
 Every `Step.init*` rule of a declared object now takes the first
@@ -4422,6 +4468,25 @@ unprototyped call compared; `cbkm_knr_mixed_ub`) and
 `cbk_noproto_signed`), run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
 both killed.
 
+After #220 made `Linked.CompatTy` relate an enumerated type to its
+compatible integer type (`Linked.enumRel`'s `enumInt`), `EnumCompatTy`,
+`alignEnums` and `eraseEnums` were redundant and are removed:
+`IntEnumCall` asks `Linked.CompatTy` itself. Their mutations
+(`ea-enumcompatty`, `ea-erase-incomplete`, `ea-align-kept`,
+`ea-align-pointer`, `ea-align-function`, `ea-align-noproto`,
+`ea-align-array`, `ea-align-atomic`) are retired, as the tests they
+named (`enum_compat_ty`, `enum_fun_compat`, `enum_compat_array_atomic`)
+now test `Linked.CompatTy`, whose mutations are #220's.
+`ea-intenumcall-compat`, `ea-intenumcall-args`, `ea-intenumcall-atomic`
+and `ea-intenumcall-argtype` re-anchored, and they and
+`ea-intenumcall-knr-atomic`, `ea-intenumcall-knr-all` and
+`ea-intenumcall-argexc` (their definition's text changed), run once
+with `LAKE_ARTIFACT_CACHE=false -j 4`: all seven killed. After Codex
+round 1 on that PR, `ea-intenumcall-fun-unit` and
+`ea-intenumcall-arg-unit` (the callee's types read in the caller's
+tables; `cb_cross_unit_not_ub`, a call from unit 0 into unit 1), run
+once the same way: both killed.
+
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `ea-ofabi-compatible` | C/Value | OfAbi.enum: read as an `int`, whatever the compatible type | C/SemTestsEnumAbi `ofAbi_enum_compatible` | not measured |
@@ -4436,12 +4501,6 @@ both killed.
 | `ea-intenumcall-compat` | C/Step | IntEnumCall: a call through an incompatible type into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_incompat_ub` | not measured |
 | `ea-intenumcall-args` | C/Step | IntEnumCall: a call with too few arguments into such a definition is stuck | C/SemTestsEnumAbi `int_enum_arity_ub` | not measured |
 | `ea-intenumcall-pass` | C/Step | IntEnumCall: a call passing the missing value into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_param_missing_ub` | not measured |
-| `ea-enumcompatty` | C/Step | eraseEnums: an enumerated type erases to `int`, whatever its compatible type | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
-| `ea-erase-incomplete` | C/Step | eraseEnums: an incomplete enumerated type erased to its placeholder | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
-| `ea-align-kept` | C/Step | alignEnums: an enumerated type facing another erased too | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
-| `ea-align-pointer` | C/Step | alignEnums: a pointer's pointed-to type not aligned | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
-| `ea-align-function` | C/Step | alignEnums: a function type not aligned | C/SemTestsEnumAbi `enum_fun_compat` | not measured |
-| `ea-align-noproto` | C/Step | alignEnumsL: a parameter facing no prototype not erased | C/SemTestsEnumAbi `enum_fun_compat` | not measured |
 | `ea-intenumcall-passable` | C/Step | IntEnumCall: an indeterminate or dangling argument into such a definition is stuck | C/SemTestsEnumAbi `int_enum_param_unpassable_ub` | not measured |
 | `ea-callin-violation-enums` | C/Step | EnvViolation.callIn: a callback's arguments checked with unit 0's enum table | C/SemTestsEnumAbi `callIn_enum_unit_table` | not measured |
 | `ea-callinub-enumparam` | C/Step | Step.callInUB: a callback with an enumerated parameter is undefined | C/SemTestsEnumAbi `callIn_enum_param_no_ub` | not measured |
@@ -4450,9 +4509,9 @@ both killed.
 | `ea-intenumcall-knr-atomic` | C/Step | IntEnumCall: an old-style atomic parameter checked against its unpromoted type | C/SemTestsEnumAbi `cbka_knr_atomic_not_ub` | not measured |
 | `ea-intenumcall-knr-all` | C/Step | IntEnumCall: no argument of an old-style unprototyped call compared | C/SemTestsEnumAbi `cbkm_knr_mixed_ub` | not measured |
 | `ea-intenumcall-argexc` | C/Step | IntEnumCall: the 6.5.2.2p6 exceptions refused | C/SemTestsEnumAbi `cbk_noproto_signed` | not measured |
+| `ea-intenumcall-fun-unit` | C/Step | IntEnumCall: the callee's function type read in the caller's tables | C/SemTestsEnumAbi `cb_cross_unit_not_ub` | not measured |
+| `ea-intenumcall-arg-unit` | C/Step | IntEnumCall: a parameter type read in the caller's tables | C/SemTestsEnumAbi `cb_cross_unit_not_ub` | not measured |
 | `ea-intenumcall-argtype` | C/Step | IntEnumCall: arguments of any type accepted, only their number checked | C/SemTestsEnumAbi `cb_noproto_double_ub` | not measured |
-| `ea-align-array` | C/Step | alignEnums: an array's element type not aligned | C/SemTestsEnumAbi `enum_compat_array_atomic` | not measured |
-| `ea-align-atomic` | C/Step | alignEnums: an atomic type's base not aligned | C/SemTestsEnumAbi `enum_compat_array_atomic` | not measured |
 
 ## Decision 53, item 3: the model is the program's
 
@@ -4499,3 +4558,50 @@ killed by the named test of `VerifiedCC/Target/ObjModelsTests.lean`.
 | `m53-obj-secs-order` | Target/X64/Obj | Object.Models: the model sections are matched to the program sections in reverse order | Target/ObjModelsTests `swapped_sections_rejected` | not measured |
 | `m53-zero-data` | Target/X64/Obj | itemDir: zero fill is zero bytes of data, not blank | Target/ObjModelsTests `fill_is_blank` | not measured |
 | `m53-sym-until-count` | Target/X64/Obj | SymDef.Models: a size up to an end label counts the directives between the labels | Target/ObjModelsTests `until_span_models` | not measured |
+
+## Refinement through an event relation (decision 50, PR A)
+
+The definitions of `Sem/Match.lean` (`Chop`, `Beh.HasPrefixBy`,
+`Beh.SameBy`, `Beh.ImprovesBy`; docs/design/ABI-MATCH.md, section 5),
+tested directly by `VerifiedCC/Sem/MatchTests.lean`, which imports only
+them (the simulation proofs are in `Sem/MatchSim.lean`, so that a mutant
+reaches the tests). Each mutant was run once (`scripts/mutation_check.py
+-j 4`, without the artifact cache) and killed by the named test; the three
+`m50-sameby-react-*` mutants were rerun after Codex's first review of PR
+#230 replaced the infinite clauses by one block assignment; the last
+fifteen rows were added after its second to fourth reviews. `BSimBy` is
+untrusted proof machinery, sound because `BSimBy.refines` is proved from
+it; the `m50-bsimby-*` rows named after a `Sem/MatchSim` theorem are
+pinned by that proof, which a weakened obligation breaks. These rows, and
+the `m50-lblby-*` and `m50-bsimby-*` rows killed by direct tests, are an
+explicit exception to *Scope* above: `BSimBy` and `LblBy` are untrusted,
+but they sit in the trusted file `VerifiedCCSpec/Sem/Match.lean` beside
+the definitions they serve. Their mutants are kept as a cheap check that
+the proof machinery's obligations are load-bearing, and nothing depends
+on them.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `m50-chop-block` | Sem/Match | Chop: a target event's block need not match it | Sem/MatchTests `chop_nil_zero` | not measured |
+| `m50-prefixby-exact` | Sem/Match | HasPrefixBy: the prefix must chop to exactly the source's trace | Sem/MatchTests `improvesBy_ub_block` | not measured |
+| `m50-sameby-finite` | Sem/Match | SameBy: finite behaviours of one kind are the same whatever their traces | Sem/MatchTests `not_sameBy_term` | not measured |
+| `m50-sameby-react-source` | Sem/Match | SameBy: an infinite source trace need not be matched beyond its start | Sem/MatchTests `not_sameBy_zeros_react` | not measured |
+| `m50-sameby-react-diverge` | Sem/Match | SameBy: an infinite target trace matches a silent divergence whatever its later blocks | Sem/MatchTests `not_sameBy_ones_diverge` | not measured |
+| `m50-sameby-react-prefix` | Sem/Match | SameBy: the blocks of an infinite target trace need not make the source's trace | Sem/MatchTests `not_sameBy_incoherent` | not measured |
+| `m50-improvesby-envbad` | Sem/Match | ImprovesBy: an environment violation permits nothing | Sem/MatchTests `improvesBy_envBad_nil` | not measured |
+| `m50-improvesby-fault` | Sem/Match | ImprovesBy: a fault is permitted after a trace the source cannot make | Sem/MatchTests `not_improvesBy_fault` | not measured |
+| `m50-sameby-diverge-trace` | Sem/Match | SameBy: a silent divergence's trace is not the blocks before it | Sem/MatchTests `sameBy_once_diverge` | not measured |
+| `m50-prefixby-whole` | Sem/Match | HasPrefixBy: every prefix of the target's trace must be chopped | Sem/MatchTests `improvesBy_envBad_unmatched_tail` | not measured |
+| `m50-refinesby-witness` | Sem/Match | RefinesBy: the permitting source behaviour need not be the source's | Sem/MatchTests `not_refinesBy_stuck` | not measured |
+| `m50-lblby-none` | Sem/Match | LblBy: a silent target step matches any block | Sem/MatchTests `not_lblBy_none` | not measured |
+| `m50-lblby-some` | Sem/Match | LblBy: a visible target step matches any block | Sem/MatchTests `not_lblBy_some` | not measured |
+| `m50-refinesby-all` | Sem/Match | RefinesBy: only the target's terminations are checked | Sem/MatchTests `not_refinesBy_stuck_target` | not measured |
+| `m50-bsimby-bad-prefix` | Sem/Match | BSimBy: a step's block may be matched by a source going wrong after any trace | Sem/MatchTests `not_bsimBy_ub_after_6` | not measured |
+| `m50-bsimby-stutter` | Sem/Match | BSimBy: the target may stutter against the source for ever | Sem/MatchTests `not_bsimBy_stutter` | not measured |
+| `m50-refinesby-em` | Sem/Match | RefinesBy: behaviours compared through no relation, not the given one | Sem/MatchTests `refinesBy_block` | not measured |
+| `m50-bsimby-final` | Sem/Match | BSimBy: a target termination needs no source termination | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-ub` | Sem/Match | BSimBy: target UB needs no source UB | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-envbad` | Sem/Match | BSimBy: a target environment violation needs no source one | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-trap` | Sem/Match | BSimBy: a target trap needs no source trap | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-progress-stuck` | Sem/Match | BSimBy: a stuck target needs no stuck source | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-successor` | Sem/Match | BSimBy: a matched step relates the old target state | Sem/MatchSim `BSimBy.star` | not measured |

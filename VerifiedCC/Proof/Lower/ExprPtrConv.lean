@@ -41,6 +41,7 @@ theorem ptrAdd_wrongs_of {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType
   rintro ⟨r', m', hr⟩
   cases hr with
   | ptrAdd => rcases h with h | h <;> exact h _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | _ => simp_all
 
 /-- Pointer arithmetic by an index that does not fit `ptrdiff_t`, at a
@@ -53,6 +54,7 @@ theorem ptrAdd_wrongs_big {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualTyp
   rintro ⟨r', m', hr⟩
   cases hr with
   | ptrAdd _ h => exact ptrAdd_none_of_not_offFits hw sub hz hsz h
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | _ => simp_all
 
 /-- The value of the integer conversion of a value. -/

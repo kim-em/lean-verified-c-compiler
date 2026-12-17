@@ -47,7 +47,7 @@ def owner : String := "VCC"
 def noteType : Nat := 1
 
 /-- The first field of a record: its format. -/
-def version : String := "vcc-unit-2"
+def version : String := "vcc-unit-3"
 
 /-- How a unit was compiled (the `--c-unit` data of the unit). -/
 structure Record where
@@ -66,6 +66,10 @@ structure Record where
   std : String
   /-- `-w` was given. -/
   noWarnings : Bool
+  /-- The PIE level the compile predefined (`Options.pieLevel`: 0, 1 or
+  2), resolved from the flags and the host gcc's default then, which the
+  replay predefines again (#187's first review). -/
+  pie : Nat := 0
   /-- The preprocessor arguments (`Options.cppArgs`), in order. -/
   cppArgs : List String
   /-- The values of `CPATH` and `C_INCLUDE_PATH` at the compile (empty
@@ -89,7 +93,7 @@ def hex16 (n : UInt64) : String :=
 field contains one: they are paths and command-line words). -/
 def Record.encode (r : Record) : String :=
   String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
-    r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
+    toString r.pie, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
 
 /-- A descriptor read back (`Record.encode`), or why it is not one. -/
 def decode (s : String) : Except String Record := do
@@ -97,15 +101,21 @@ def decode (s : String) : Except String Record := do
   -- Every field is terminated, so the last piece is empty.
   let some fs := (if fs.getLast? == some "" then some fs.dropLast else none)
     | throw "a unit record that does not end with a NUL byte"
+  -- The format word first, whatever the layout after it (#187's second
+  -- review): a record of an older lean-cc is named as one.
+  if let some v := fs.head? then
+    if v != version then
+      throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives an older lean-cc compiled)"
   match fs with
-  | v :: path :: canonical :: cwd :: tag :: hash :: std :: w :: cpath :: cIncludePath :: n :: args =>
-    if v != version then throw s!"a unit record of an unknown format '{v}'"
+  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: cpath :: cIncludePath :: n :: args =>
     let some k := n.toNat? | throw "a unit record whose argument count is not a number"
     if k != args.length then throw "a unit record whose argument count does not match"
     if w != "" && w != "w" then throw "a unit record with an unknown -w field"
+    let some pie := (if pie == "0" || pie == "1" || pie == "2" then pie.toNat? else none)
+      | throw "a unit record whose PIE level is not 0, 1 or 2"
     if path.isEmpty || canonical.isEmpty || cwd.isEmpty || tag.isEmpty then
       throw "a unit record with an empty path, directory or tag"
-    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", cppArgs := args, cpath, cIncludePath }
+    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, cppArgs := args, cpath, cIncludePath }
   | _ => throw "a unit record with too few fields"
 
 /-- The bytes of `s`, as `as` source (`.byte`, 16 to a line). -/

@@ -245,7 +245,7 @@ theorem funBack_vaInstall (R O : BlockId) :
 
 /-- **The redex steps** make no new non-object block. -/
 theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : FunBack m m' := by
-  cases h with
+  induction h with
   | load _ _ hl => exact funBack_load hl
   | conv hc => exact funBack_conv hc
   | convEnumFlt _ _ hc => exact funBack_conv hc
@@ -299,6 +299,10 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | loadAgg _ _ _ _ _ hl => exact funBack_loadAgg hl
   | assignAgg _ _ _ _ _ _ _ hs _ _ => exact funBack_storeAgg hs
   | memberVal _ _ _ _ hd => exact funBack_decode hd
+  | defer _ _ _ _ _ _ hb₂ _ ih => exact ih.trans (funBack_update_of hb₂ rfl)
+  | pendFire hb => exact funBack_update_of hb rfl
+  | @compoundHeld _ _ _ _ _ _ bs _ _ _ _ _ off blk _ _ _ _ _ _ hb _ ih =>
+    exact (funBack_update_of (blk := Mem.setBytes blk off bs) hb rfl).trans ih
   | _ => first | exact .refl _ | exact .of_blocks rfl
 
 theorem funBack_toAbi {T : Target} {cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) : FunBack m m' := by

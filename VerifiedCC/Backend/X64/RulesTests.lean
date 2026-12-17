@@ -217,19 +217,19 @@ def ti (i : Nat) : Temp .cint := ⟨i⟩
 def g : SymRef := { name := "g" }
 
 theorem load_sym :
-    selInstr [] (.load (ti 0) (.sym g) 4) = [.mov .b32 (tempReg (ti 0)) (.mem { base := .sym g })] := by
+    (selInstr [] (.load (ti 0) (.sym g) 4) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .sym g })] := by
   decide +kernel
 
 theorem load_slot :
-    selInstr [] (.load (ti 0) (.slot 3) 4) = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
+    (selInstr [] (.load (ti 0) (.slot 3) 4) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
   decide +kernel
 
 theorem store_sym :
-    selInstr [] (.store (.sym g) (.temp (ti 0)) 4) = [.store .b32 { base := .sym g } (.reg (tempReg (ti 0)))] := by
+    (selInstr [] (.store (.sym g) (.temp (ti 0)) 4) 0).1 = [.store .b32 { base := .sym g } (.reg (tempReg (ti 0)))] := by
   decide +kernel
 
 theorem store_slot :
-    selInstr [] (.store (.slot 3) (.temp (ti 0)) 4) = [.store .b32 { base := .slot 3 } (.reg (tempReg (ti 0)))] := by
+    (selInstr [] (.store (.slot 3) (.temp (ti 0)) 4) 0).1 = [.store .b32 { base := .slot 3 } (.reg (tempReg (ti 0)))] := by
   decide +kernel
 
 /-! ### Copies -/
@@ -238,7 +238,7 @@ def pd : Temp .ptr := ⟨0⟩
 def ps : Temp .ptr := ⟨1⟩
 
 /-- The tile of `*pd := *ps` for `n` bytes. -/
-def copyOf (n : Nat) : List Mx.Instr := selInstr [] (.copy (.temp pd) (.temp ps) n)
+def copyOf (n : Nat) : List Mx.Instr := (selInstr [] (.copy (.temp pd) (.temp ps) n) 0).1
 
 /-- One piece of width `w` at offset `o`, through scratch register `j`. -/
 def piece (w : Bits) (o j : Nat) : List Mx.Instr :=
@@ -329,8 +329,8 @@ theorem refused_expr_selected (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat)
   | _ => rw [hs] at h; cases h
 
 /-- A refused instruction is selected to no code. -/
-theorem refused_instr_selected (opt : List Rule) (i : IR.Instr) (h : (sigOf i).isRefused = true) :
-    selInstr opt i = [] := by
+theorem refused_instr_selected (opt : List Rule) (i : IR.Instr) (h : (sigOf i).isRefused = true) (k : Nat) :
+    selInstr opt i k = ([], k) := by
   cases i with
   | call d c sig args =>
     apply selInstr_call_flt
@@ -339,12 +339,12 @@ theorem refused_instr_selected (opt : List Rule) (i : IR.Instr) (h : (sigOf i).i
   | _ => simp [sigOf] at h
 
 /-- A refused return is selected to the placeholder `trap`. -/
-theorem refused_term_selected (opt : List Rule) (t : Cfg.Term) (h : (sigOf t).isRefused = true) :
-    selTerm opt t = ([], .trap) := by
+theorem refused_term_selected (opt : List Rule) (t : Cfg.Term) (h : (sigOf t).isRefused = true) (k : Nat) :
+    selTerm opt t k = ([], .trap) := by
   cases t with
   | ret v =>
     rcases v with _ | ⟨⟨w, s⟩ | _ | f, e⟩ <;>
-      first | exact selTerm_ret_flt opt e rfl | (simp [sigOf] at h)
+      first | exact selTerm_ret_flt opt e rfl k | (simp [sigOf] at h)
   | _ => simp [sigOf] at h
 
 /-! ### Optional rules: maximal munch
