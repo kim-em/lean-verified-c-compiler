@@ -1789,11 +1789,12 @@ inductive Step : State → Option Event → State → Prop
       e.rmwOpen = false →
       Step (.expr e c k a stk m) none (.stmt .null (.seq body.toList (.stmtExpr bs v body.toList e' c k)) a' stk m')
   /-- A statement expression whose objects cannot be placed (explicit
-  restriction, as `blockUB`). -/
+  restriction, as `blockUB`). As its start, this waits for a
+  read-modify-write in progress (`RExpr.rmwOpen`, `stmtExprS`). -/
   | stmtExprUB {e xs body v ty cat loc e' c k a stk m} : ¬ ExprConflict e →
       Plug e (.src (.mk (.stmtExpr xs body v) ty cat loc)) (.hole []) e' →
       (∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv ∧ (objSize L.target (L.comps a.unit) lv.type.ty).isSome) →
-      (¬ ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs) → Step (.expr e c k a stk m) none .wrong
+      (¬ ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs) → e.rmwOpen = false → Step (.expr e c k a stk m) none .wrong
   /-- After its statements, the value of a statement expression, its last
   expression statement, is evaluated, a full expression (6.8p4), while
   its objects are alive. -/

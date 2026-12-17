@@ -4226,9 +4226,11 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 `Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd`,
 `Red.compoundRead`, `Red.compoundHeld`, `Red.compoundDrop`, `RedUB.held`,
 `RedUB.earlyRead`, `heldRead` and the `pend` arm of
-`RedInSlice` (`C/Expr.lean`), the `RExpr.rmwOpen` premises of `Step.call`
-and `Step.stmtExprS` (`C/Step.lean`), with `liftThrough`, `liftSeqd`, `seqRestEarlyOk` and
-`rmwNode` (`C/EvalOrder.lean`); checked by `C/SemTestsEvalOrder.lean`
+`RedInSlice`, and `litSlotsEarlyOk` (`C/Expr.lean`), `Plug2.pend` (`C/VolRMW.lean`), the
+`RExpr.rmwOpen` premises of `Step.call`, `Step.callUB`, `Step.stmtExprS`,
+`Step.stmtExprUB` and the atomic steps (`C/Step.lean`), with `liftThrough`, `liftSeqd`,
+`seqRestEarlyOk` and `rmwNode` (`C/EvalOrder.lean`); checked by `C/SemTestsEvalOrder.lean`,
+`C/SemTestsAtomics.lean` and `C/SemTestsVolRMW.lean`
 (docs/C-SEMANTICS.md, *Deferred stores and early reads*). Each mutant
 was run once (`scripts/mutation_check.py`) and killed by the named test.
 
@@ -4259,6 +4261,7 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `eo-atomicvolub-rmw` | C/Step | Step.atomicVolUB: a volatile atomic access with no step is undefined while a read-modify-write is in progress | C/SemTestsAtomics `atomic_vol_ub_rmw_blocked` | not measured |
 | `eo-atomicubsome-rmw` | C/Step | Step.atomicUBSome: an undefined atomic operation is undefined while a read-modify-write is in progress | C/SemTestsAtomics `atomic_ub_some_rmw_blocked` | not measured |
 | `eo-callub-rmw` | C/Step | Step.callUB: a call with no step is undefined while a read-modify-write is in progress | C/SemTestsAtomics `call_ub_rmw_blocked` | not measured |
+| `eo-stmtexprub-rmw` | C/Step | Step.stmtExprUB: a statement expression that cannot start is undefined while a read-modify-write is in progress | C/SemTestsAtomics `stmt_expr_ub_rmw_blocked` | not measured |
 | `eo-litslots-held` | C/Expr | litSlotsEarlyOk: a held initialiser is looked into, so a read held over a literal waits for its done call | C/SemTestsEvalOrder `compound_read_lit_held` | not measured |
 | `eo-plug2-pend` | C/VolRMW | Plug2.pend: a volatile read-modify-write steps under a pending store only if that store is a read-modify-write's | C/SemTestsVolRMW `vol_add_under_pend` | not measured |
 | `eo-heldread` | C/Expr | heldRead: a held read is no read-modify-write in progress, so a call may start with it held | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |

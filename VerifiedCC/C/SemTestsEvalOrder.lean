@@ -879,7 +879,8 @@ read-modify-write in progress (`RExpr.rmwOpen`) does not hold it back:
 with `i++`'s store pending (from 0), the builtin stores 5 and the store
 then makes `i` 1. With the store made first the builtin leaves 5; with
 the builtin first, `i++` then reads 5 and leaves 6. 1 is more than the
-call model intends; none is undefined. -/
+call model intends; none is undefined in this expression, though a later
+use of the extra outcome can be (docs/C-SEMANTICS.md). -/
 theorem rmw_builtin_outcomes (fp : Footprint) :
     RExpr.rmwOpen (.op SemTests.plusNode intTy [.pend stI (.val (.int 0) fp), SemTestsOverflow.ovfR .add 5 0 (.blk 0 0)])
       = true ∧

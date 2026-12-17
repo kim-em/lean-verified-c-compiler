@@ -13,6 +13,7 @@ import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.SemTestsStructAbi
 import VerifiedCC.C.SemTestsExtDef
 import VerifiedCC.C.SemTestsCompat
+import VerifiedCC.C.SemTestsCompLit
 
 /-!
 # Regression tests of the C semantics: atomics
@@ -1821,6 +1822,76 @@ theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (
     | exact h4 ‹_› ‹_› ‹_›
     | exact h5 ‹_›
     | exact h6 ‹_› ‹_›
+
+/-- `({ char big[2^47]; })`, whose object cannot be placed
+(`SemTestsCompLit.stmt_expr_alloc_ub`). -/
+def bigSE : Ast.Expr := .mk (.stmtExpr #["big"] #[] none) intTy .rvalue default
+
+/-- **Nor of a statement expression whose objects cannot be placed**
+(`Step.stmtExprUB`): in `x++ + ({ char big[2^47]; })` with `x++`'s store
+pending, the statement expression, which cannot start, does not make
+the expression undefined until the store is made; nothing else does
+either. -/
+theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) (m : Mem)
+    (hm : ∃ blk, m.blocks 0 = some blk ∧ blk.alive = true) :
+    ¬ Step SemTestsCompLit.LS E log (.expr (.op plusNode intTy [.pend stInc (.val v []), .src bigSE]) .discard k
+      SemTestsCompLit.actBig [] m) none .wrong := by
+  have hrw : (RExpr.op plusNode intTy [.pend stInc (.val v []), .src bigSE]).rmwOpen = true := by
+    simp [RExpr.rmwOpen, rmwOpenList, heldRead, stInc]
+  have hpos : ∀ {r r' e'}, Plug (.op plusNode intTy [.pend stInc (.val v []), .src bigSE]) r r' e' →
+      r = .op plusNode intTy [.pend stInc (.val v []), .src bigSE] ∨ r = .pend stInc (.val v []) ∨
+        r = .val v [] ∨ r = .src bigSE := by
+    intro r r' e' hp
+    cases hp with
+    | here => exact .inl rfl
+    | @kid _ _ _ i _ _ _ _ hi hp =>
+      rcases i with _ | _ | i <;> simp at hi <;> subst hi
+      · cases hp with
+        | here => exact .inr (.inl rfl)
+        | pend hp' => cases hp' with | here => exact .inr (.inr (.inl rfl))
+      · cases hp with | here => exact .inr (.inr (.inr rfl))
+  have halive : ∀ m₁, Mem.RevealMore m m₁ → ∃ blk, m₁.blocks stInc.blk = some blk ∧ blk.alive = true :=
+    fun _ h => let ⟨_, hb, ha⟩ := hm; reveal_alive h hb ha
+  intro h
+  cases h
+  case call | callUB | atomicUB | atomicVolUB | atomicUBSome | stmtExprUB =>
+    exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
+  case exprUB =>
+    have hp := ‹Plug _ _ _ _›; have hin := ‹RedInSlice _ _›; have hno := ‹¬ ∃ _ _, Red _ _ _ _ _›
+    rcases hpos hp with rfl | rfl | rfl | rfl
+    · simp [RedInSlice, RExpr.done] at hin
+    · obtain ⟨_, hb, ha⟩ := halive m .refl; exact hno ⟨_, _, .pendFire hb ha⟩
+    · exact hin
+    · exact hin
+  case exprUBSome =>
+    have hp := ‹Plug _ _ _ _›; have hu := ‹RedUB _ _ _›
+    rcases hpos hp with rfl | rfl | rfl | rfl
+    · cases hu
+      all_goals first
+        | (cases ‹BFRedex _ _›; done)
+        | simp_all [RedInSlice, RExpr.done, NullptrRedex]
+    · cases hu
+      all_goals first
+        | (have hrev := ‹Mem.RevealMore _ _›; have hno := ‹¬ ∃ _ _, Red _ (.pend _ _) _ _ _›
+           obtain ⟨_, hb, ha⟩ := halive _ hrev
+           exact hno ⟨_, _, .pendFire hb ha⟩)
+        | (cases ‹BFRedex _ _›; done)
+        | simp_all [NullptrRedex]
+    · cases hu <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NullptrRedex]
+    · cases hu <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NullptrRedex]
+  case exprConflictUB =>
+    have hp := ‹Plug _ _ _ _›; have hc := ‹KidsConflict _›
+    rcases hpos hp with h | h | h | h <;> cases h
+    obtain ⟨i, j, ki, kj, hij, hi, hj, hc⟩ := hc
+    rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hij <;> subst hi hj <;>
+      simp [RExpr.touched, Conflict] at hc
+  case exprAggUB =>
+    have hp := ‹Plug _ _ _ _›; have hd := ‹∀ k ∈ _, RExpr.done k |>.isSome›
+    rcases hpos hp with h | h | h | h <;> cases h
+    simp [RExpr.done] at hd
+  case volUB =>
+    have hp := ‹Plug _ _ _ _›; have hv := ‹VolRedex _ _›
+    rcases hpos hp with rfl | rfl | rfl | rfl <;> simp [VolRedex, plusNode] at hv
 
 def LG : Linked := { target := T, units := [unitG] }
 

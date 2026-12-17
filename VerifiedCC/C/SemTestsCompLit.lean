@@ -1721,7 +1721,7 @@ theorem stmt_expr_alloc_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : 
     Step LS E log (.expr (.op plusNode intTy [.src (.mk (.stmtExpr #["big"] #[] none) intTy .rvalue default),
         .val (.int 1) []]) c k actBig stk m) none .wrong :=
   .stmtExprUB (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here)
-    (fun x hx => ⟨bigLv, by simp at hx; subst hx; rfl, rfl⟩) (big_no_alloc m)
+    (fun x hx => ⟨bigLv, by simp at hx; subst hx; rfl, rfl⟩) (big_no_alloc m) rfl
 
 /-- `({ { char big[2^47]; L: s; } goto L; })`: the `goto` to the label
 inside the statement expression enters the block of `big`, which cannot

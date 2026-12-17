@@ -2566,7 +2566,10 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   no call or statement expression starts while one is in progress
   (`RExpr.rmwOpen`, a premise of `Step.call` and `Step.stmtExprS`): a
   pending store of one (`g.i++ + f()`), or a compound with its read
-  held. The store is made first, or the compound steps
+  held. Nor is one that cannot start undefined then (`Step.callUB`,
+  `Step.stmtExprUB`; `call_ub_rmw_blocked`,
+  `stmt_expr_ub_rmw_blocked`): it waits for the read-modify-write as
+  its start does. The store is made first, or the compound steps
   (`order_call_rmw_blocked`); after the call returns, the pending store
   of an assignment is still in the suspended expression and is made then
   (`order_call_resume`, and through a store lifted past the `+`,
@@ -2576,7 +2579,10 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   operation match the rule for calls): no atomic operation runs while a
   read-modify-write is in progress (`RExpr.rmwOpen`, a premise of
   `Step.atomic` and `Step.atomicVol`; `atomic_rmw_blocked`,
-  `atomic_vol_rmw_blocked`), while an assignment's pending store may
+  `atomic_vol_rmw_blocked`; and of their undefined cases,
+  `Step.atomicUB`, `Step.atomicVolUB`, `Step.atomicUBSome`;
+  `atomic_ub_rmw_blocked`, `atomic_vol_ub_rmw_blocked`,
+  `atomic_ub_some_rmw_blocked`), while an assignment's pending store may
   straddle it, `(x = 1) + atomic_load(&a)` making the store after the
   load (`atomic_straddle`). Builtins that act as callees
   (`__builtin_memcpy`, the overflow builtins) are one step, so nothing
@@ -7621,8 +7627,13 @@ checked for compatibility (*Type compatibility*).
   from `i == 0` may leave `i` 1, as well as 5 or 6
   (`rmw_builtin_outcomes`, `rmw_builtin_steps`). The semantics allows more outcomes here than
   the call model intends, so the guarantee is weaker for these
-  programs. None is undefined, and the compiler's order (no store
-  deferred) is among the allowed ones. The fix, a premise of
+  programs. None of the three is undefined in this expression, and the
+  compiler's order (no store deferred) is among the allowed ones. But
+  the extra outcome can make a later part of the program undefined where
+  the call model's would not: followed by `return 10 / (i - 1);`, the
+  outcome 1 divides by zero, while 5 and 6 do not. The semantics then
+  has an undefined execution that the call model does not, and after
+  its prefix the refinement guarantees nothing for that program. The fix, a premise of
   `Step.exprStep` for such builtins, is queued.
 * **Stores made when the node reduces.** The store of a volatile
   object (`VolStep.store`, `VolRMW`), of a bit-field (`Red.bfAssign` and
@@ -7672,6 +7683,19 @@ checked for compatibility (*Type compatibility*).
   their value is not held (`litSlotsEarlyOk`); the one being evaluated
   counts as written, so a call it has already made still holds the read
   back, conservatively.
+* **Conflicts of a held read found when the compound steps.** A read
+  held by `Red.compoundRead` has no footprint until the compound steps
+  (`Red.compoundHeld`), so `ExprConflict` does not see it before then.
+  In `(x += v) + (x = 2)` with `volatile int v`, the order that reads `x`
+  early and then makes `x = 2` is undefined in C17 at once. The
+  semantics finds the conflict only when the compound steps, after the
+  read of `v`. The undefined behaviour is still found in that order, but
+  after a longer prefix (ruling of 2026-12-17). A later report is the
+  safe direction: the source is more defined, and the compiler must
+  produce the events of the longer prefix first, so its obligation is
+  stricter, never weaker. The compiler's order (the compound read last)
+  is among the allowed ones. Giving the held operand the read's access
+  once no call is left in the right operand is queued after this change.
 * **Exposures of an early read.** An early read must leave the memory
   as it is (`Red.compoundRead`): a read into an integer of a pointer's
   bytes, which exposes the pointer's object (`Mem.ExposeFrags`), is made
