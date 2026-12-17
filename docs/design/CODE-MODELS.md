@@ -1018,6 +1018,11 @@ names another, and that PR may refine, merge or replace them.
   writable block, and the access that C17 6.7.3p6 leaves undefined (a
   volatile object through a non-volatile lvalue) would pass unseen,
   defeating the qualifier checks that docs/design/C17-PROFILE.md plans.
+  The restriction covers the whole announced range, not only the
+  object the announcement names: no `const`- or `volatile`-qualified
+  subobject may lie anywhere in it. An unqualified
+  `struct S { volatile int v; }` whose `&s.v` reaches an export as an
+  `int *` is excluded with the rest.
   Carrying source-level qualifiers in the announcement is the later
   alternative, through Kim's review with the D4 text. Once announced,
   a stack buffer is a shared object. It must keep its contents between
@@ -1263,8 +1268,11 @@ exception or keeps the old interception rule alive.
   such identifier. Binding our external names locally is therefore the
   faithful reading of the source semantics' single binding.
   `-Bsymbolic-functions` also binds locally an address `&f` taken in
-  the library. A non-PIE consumer takes `&f` as its canonical PLT
-  entry, so the two compare unequal (tested with GCC 11 and GNU ld),
+  the library. A non-PIE consumer can take `&f` as its canonical PLT
+  entry. GCC 11's `-fno-pie -no-pie` build does, while a `-fPIC
+  -no-pie` consumer goes through the GOT and gets the address that
+  `dlsym` returns. In the canonical case the two compare unequal
+  (tested with GCC 11 and GNU ld),
   although C17 6.5.9p6 makes pointers to the same function equal. The
   first slice therefore refuses, in a `-shared` build, taking the
   address of a function the library exports. Calls are unaffected.
@@ -1607,8 +1615,17 @@ Each PR is reported before it starts.
    bytes of a read-only `.dynsym` outside RELRO, which
    `Elf.File.rawSections` omits and `Image.readOnly` does not reserve,
    and pass them to an export as writable storage. Then the source
-   would have writable storage where the real page is read-only. This changes the contract's statement, and it goes to
-   Kim with the D4 text.
+   would have writable storage where the real page is read-only.
+
+   The compiled image itself is covered the same way. Throughout the
+   run, our pieces and the active stack keep the access permissions
+   that the model assumes for them (`X64.Image.perms`: code executable,
+   writable data writable, read-only data readable), as well as their
+   bytes and mappings. A host that made a page with a private writable
+   counter read-only between calls would otherwise let the model
+   increment the counter on the next export call while the real store
+   faults. This changes the contract's statement, and it goes to Kim
+   with the D4 text.
    
    It comes with `tests/link-image.sh` fixtures and one mutant per new
    rule. Among the fixtures is a run-time one for a genuine import: a
