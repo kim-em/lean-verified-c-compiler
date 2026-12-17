@@ -1235,15 +1235,6 @@ open; its branch has `tests/intake/reject/atomic-lock-free.c`).
   say whether the overwritten object still represents one, 7.1.4p1),
   as is a call on a byte copy of one before an initialisation (7.26.1p4);
   blocking, on #414, which relaxes it only if a real program needs it.
-- planned (milestone 10, #149): a stream call's accesses to caller
-  objects are not ordered by the stream's lock, though the pinned glibc
-  makes some of them under it (7.21.2p7–8; CONCURRENCY.md 2.6);
-  blocking, on #420.
-- planned (milestone 10, #149): the stream reads and writes the pinned
-  glibc completes without the stream lock (a zero-size `fread` or
-  `fwrite`, `fgets` with `n` at most 1, `ungetc(EOF, s)`,
-  `perror` on its temporary-stream path) give no 7.21.2p8 edge
-  (CONCURRENCY.md 2.2); blocking, on #422.
 - planned (milestone 10, #149): a successful `free`'s `errno` restore
   follows its allocator release, as in the pinned glibc, so the 7.22.3p2
   edge does not order it (CONCURRENCY.md 2.2); blocking, on #428.

@@ -641,12 +641,8 @@ anyway; section 5.3 and 7.2 give the argument.
     semantics follows it (2.1): such a use is undefined here. Programs
     that return from their start function are unaffected, since their
     locals have already ended in C17 too.
-22. **(Removed by the 2026-12-17 stdio ruling.)** The stdio contracts
-   give their POSIX and C17 results; each stream's lock is Part B 2.2's
-   `stream s` key (the round-131 ruling), and the lock's internals (the
-   stream-list lock, `freopen`; the units' `flockfile` family is refused
-   at intake, 2.6) are a runtime-internal premise in `docs/TRUST.md`
-   (Part B), not modelled.
+22. **(Removed by the 2026-12-17 stdio ruling.)** Units make no stream
+   call (Part B 2.6); the stream model is docs/design/CONCURRENCY-STDIO.md's.
 23. **A compare-exchange whose `expected` is `const` storage and whose
    comparison succeeds is defined (strengthening).** 7.1.4p1 makes the
    public `atomic_compare_exchange_*` call undefined as soon as
@@ -684,11 +680,7 @@ anyway; section 5.3 and 7.2 give the argument.
    reaches `thrd_join` of the original thread, the handler then returns
    and the process exits with status 0, and the join never returns).
    The design follows it (2.2). It binds only the runtime.
-26. **(Removed by the 2026-12-17 stdio ruling.)** `freopen`'s effect on
-   a stream's lock count is runtime-internal: the stdio contracts give
-   their POSIX and C17 results, and the stream lock's internals (the
-   stream-list lock, `freopen`; the units' `flockfile` family is refused at intake, 2.6) are a runtime-internal premise in `docs/TRUST.md`
-   (Part B), not modelled.
+26. **(Removed by the 2026-12-17 stdio ruling.)** As item 22.
 27. **Registering an exit handler orders memory before the handler
    (strengthening).** C17 7.22.4.2 and 7.22.4.3 say when a handler
    runs, not that the registrar's earlier writes are visible to it. The
@@ -776,9 +768,8 @@ anyway; section 5.3 and 7.2 give the argument.
    C-SEMANTICS anchor `c17-134`.
 37. Removed by the round-125 ruling: not a departure (7.5p3 lets a
    library call set `errno`; `free`'s read and restore of it is 2.2's).
-38. Removed by the round-136 ruling: wide-oriented stream I/O is refused
-   at intake (2.6), so a unit byte-orients streams only, by byte I/O, and never requests or queries orientation; anchor
-   `c17-136` is retired.
+38. Removed by the round-136 ruling; units make no stream call (2.6);
+   anchor `c17-136` is retired.
 
 Tests for this section: deferred to PR C4a, except item 13's (C4c) and
 Part B's departures (items 29 to 36), whose contract tests are C4c's and whose corollary
@@ -1177,7 +1168,7 @@ environment, during the call, start a new thread whose first action, for a compi
      closed** (7.22.4.4p4), by environment steps that other threads'
      steps may interleave with, attempting to write out each stream's
      pending bytes, its output events what the host accepts, and the files that `tmpfile` created are removed (7.22.4.4p4); the runtime's stream walk
-     and locking are a premise in `docs/TRUST.md` (the 2026-12-17 scope
+     is a premise in `docs/TRUST.md` (the 2026-12-17 scope
      ruling). **Only after that cleanup** does the environment perform
      `Event.exit 0 ops` (an `exit` call or a return from `main` carries
      its own status, 5.2). The handler order is a **live list**
@@ -1508,34 +1499,6 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
 - `exitFuncs`, one per process, for the exit-handler list (2.1). It
   is a constructor of its own in C2e's `Key`, so it cannot coincide
   with another key;
-- `stream s`, for one opening of a stream (the round-131 stdio ruling):
-  the generation `s` is fresh at each successful opening (the standard
-  streams' at startup), a successful `freopen` keeps it, and `fclose`,
-  or a `freopen` that fails and leaves the stream closed, retires it, so
-  a `FILE` address that a later opening reuses inherits nothing. Every
-  admitted call on a stream (every function that references a `FILE *`
-  object, POSIX.1-2017 `flockfile`, so `clearerr` and `feof` too) takes
-  the stream's lock exactly where the pinned glibc does (7.21.2p7–8,
-  decision 43): it performs `syncAcq` on
-  the key at entry, selecting every release on it, and `syncRel` at
-  exit, and holds the stream in between, as a lock holds its mutex, so
-  another thread's acquire on that key waits for the release. The lock
-  is recursive (7.21.2p7): a call by the thread that already holds the
-  stream (a foreign `flockfile` around a call into a unit) neither waits
-  nor acquires or releases; the outermost holder's operations do. **The
-  calls the pinned glibc completes without the lock perform neither**:
-  `fileno`, a zero-size
-  `fread` or `fwrite`, `fgets` with `n` at most 1,
-  `ungetc(EOF, s)`, and `perror` on its temporary-stream path (with
-  `stderr` unoriented it writes through its own temporary stream; with
-  `stderr` oriented, or that stream's setup failed, it writes to
-  `stderr` and takes its lock). *Less defined than C17 (7.21.2p8), for
-  those that read or write the stream (all but `fileno`,
-  which 7.21.2p8 does not cover): blocking* #422
-  (`docs/C-SEMANTICS.md`'s less-defined table). Its
-  accesses to caller objects are not ordered by the key (2.6). A foreign component's own calls on a stream a unit uses
-  perform the same operations where the pinned runtime takes or releases the lock (a foreign `fwide` query takes none), as its allocation calls do (below). The
-  lock's internals are a `docs/TRUST.md` premise, not modelled;
 - `byte a g`, for the allocator, by address and **deallocation
   generation** (below). Ordering across lifetimes is the allocator's
   purpose (7.22.3p2), so these keys survive the objects. Each
@@ -1950,12 +1913,11 @@ thread is started". So:
   race is the program's (`wrong`), not the environment's. **Writes made
   before the slot is shared keep their race records**: sharing the
   address supplies no happens-before edge. **The library's accesses to a
-  private slot are recorded where they happen** (a stream call's take 2.6's clock and recording rule for caller-object accesses, #420, private or shared), by an operation of
+  private slot are recorded where they happen**, by an operation of
   their own, `EnvOp.tlsPriv a n rw` (C2e). **The slot has one checked identity on both machines**: the `sizeof(int)` bytes at the thread-pointer-relative offset of glibc's TLS `errno`, which the loaded image fixes; startup and `spawn` seed that span, and `tlsPriv` and `tlsShare` accept only it: a read or write of a private
   slot of the acting thread, **with its bytes** (for a write, the bytes
   written, so `rw` is `.read bs` or `.write bs`, a read carrying the bytes
-  it returned, so that a later output that depends on `errno`, such as
-  `perror`'s, is constrained by it). **The operation itself fixes the
+  it returned, so that a later response that depends on `errno` is constrained by it). **The operation itself fixes the
   payload**: a read's `bs` must equal the slot's current bytes as the
   acting thread sees them (its own buffered stores first, on the
   target), and a write updates them; the contract checks only the rest. So after an overflowing `strtol` a target write of the wrong value has a different label from the source's write of `ERANGE`. The operation is placed in the
@@ -1984,9 +1946,9 @@ thread is started". So:
   happens-before path orders them (with a release/acquire hand-off, or
   when A created B afterwards, it does not). The read records matter in the
   other direction: if A's earlier `errno` write is ordered before B by a
-  release flag, A's `perror` then reads the still-private slot, and A
+  release flag, A's `free` then reads the still-private slot (2.2), and A
   finally publishes `&errno` with a relaxed store, B's write through the
-  pointer races with `perror`'s read. And a new worker that publishes
+  pointer races with `free`'s read. And a new worker that publishes
   `&errno` at once with a relaxed store, before any library call, races
   with another thread's write through it (the seeded record). Tests:
   deferred to PR C4a.
@@ -2236,8 +2198,7 @@ and every concurrent-only operation (`syncRel`, `syncAcq`, the atomic
 not written for; only the concurrent contracts (C4c) permit them. **The lift reuses a
 sequential contract only where the call needs none of those
 operations**: a function whose concurrent contract must perform one
-(`free`'s release, `malloc`'s acquire, `__errno_location`'s `tlsShare`,
-a locking stream call's `stream s` operations)
+(`free`'s release, `malloc`'s acquire, `__errno_location`'s `tlsShare`)
 takes its C4c contract in place of the lifted one, even in a one-thread
 run, and the lift covers the rest. **A lifted access takes 2.6's
 origin**, which a sequential label does not carry: `C.EnvSpec.toConc`
@@ -2466,23 +2427,30 @@ gives:
   account (origin `env`), and any step with several findings, take
   3.3's attribution rule's verdict. Tests:
   deferred to PR C4c;
-- **streams.** The stdio contracts give their POSIX/C17 results, and
-  the lock is 2.2's `stream s` key, its internals a premise in
-  `docs/TRUST.md`. **`Intake` refuses a unit that calls `flockfile`, `ftrylockfile` or `funlockfile`, or a stdio function whose name ends in `_unlocked` (`getc_unlocked`, `putc_unlocked` and the like), or GNU `__fsetlocking`, which can turn a stream's locking off, or takes their address** (the 2026-12-17 narrowing ruling), a completeness gap. **`Intake` also refuses a unit that calls, or takes the address of, `fwide` or a wide-oriented stream function: `fgetwc`, `getwc`, `fgetws`, `fputwc`, `putwc`, `fputws`, `fwprintf`, `fwscanf`, `vfwprintf`, `vfwscanf`, `getwchar`, `putwchar`, `wprintf`, `wscanf`, `vwprintf`, `vwscanf` and `ungetwc`** (the round-136 ruling), so a unit byte-orients streams only, by byte I/O, and never requests or queries orientation (the pinned glibc's tracking differs from 7.21.2p4–5; `perror` keeps its orientation-dependent path, 2.2); a completeness gap; so every stream call a unit makes takes the stream's lock where the pinned glibc does (7.21.2p7–8), 2.2's `stream s` key with its exceptions (#422); `fflush(NULL)` takes the streams' keys one at a time, acquiring, flushing and releasing each (7.21.5.2p3). **`Intake` also refuses a unit that calls `setbuf`, or `setvbuf` with a buffer argument that is not a null pointer constant, or the POSIX and GNU functions that put a stream over or buffer it in caller storage (`fmemopen`, `setbuffer`) or publish its own growing buffer through caller objects on a flush or close (`open_memstream`, `open_wmemstream`), or takes their address** (the same ruling's principle, rounds 121 and 124), so no stream buffer is program storage the race check sees; a completeness gap. **`Intake` also refuses a unit that forms an lvalue of type `FILE` or converts a `FILE *` to another object pointer type, `void *` included** (round 134), so no unit reads or writes a stream's control object, which is the runtime's (7.21.3p6); a completeness gap. **A stream a foreign component creates over storage a unit can reach** (`fmemopen` on a unit's buffer, say), or whose flush or close writes, through a destination installed in the stream, objects a unit can reach (a foreign `open_memstream` given a unit's size slot; the calling thread's `errno` is no such destination), is outside that premise, and so is one whose locking a foreign component turned off (`__fsetlocking`): a unit's stream call on it is `envBad` (`docs/TRUST.md`).
-  **A stream call's accesses to caller objects are not ordered by the
-  key**: the string `fputs` or `puts` reads, `fread`'s buffer and the
-  `int` of `%n` race as ordinary accesses with any access not otherwise
-  ordered with the call, since the pinned glibc makes some of them
-  outside the lock (`fputs` reads its string before it locks). A stream call's access to the calling thread's `errno` is one of them, its slot private or shared (2.3). They
-  are recorded when they occur, on the calling thread's clock without
-  the key's acquire, whose import takes effect at the call's exit, and
-  the key's release publishes the thread's clock at the call's entry, so
-  neither orders them; the code after the call is ordered after them by
-  program order. This is
-  sound wherever glibc makes them, and which side of the lock each
-  function's accesses fall on is not modelled. *Less defined than C17
-  (7.21.2p7–8): blocking* #420 (`docs/C-SEMANTICS.md`'s less-defined
-  table).
+- **streams.** **Under the concurrency profile, `Intake` refuses every
+  stream operation of a unit** (the round-139 ruling), a completeness
+  gap: a call to, or the address of, any function, wherever declared,
+  with a parameter or result of type pointer to `FILE` (glibc's `struct
+  _IO_FILE`, however qualified: the 7.21 stream functions, `fwide` and
+  the 7.29 wide-stream functions, `tmpfile`, and the POSIX and GNU ones
+  such as `fileno`, `flockfile`, `getline`, `fmemopen`,
+  `open_memstream` and `__fsetlocking`); a call to, or the address of,
+  a function that reads or writes a standard stream it is not passed:
+  `printf`, `scanf`, `vprintf`, `vscanf`, `getchar`, `putchar`, `puts`,
+  `perror`, `wprintf`, `wscanf`, `vwprintf`, `vwscanf`, `getwchar`,
+  `putwchar`, POSIX `getchar_unlocked`, `putchar_unlocked`, `psignal`
+  and `psiginfo`, GNU `fcloseall`, `_flushlbf`, `error` and
+  `error_at_line`, and the `<err.h>` family, each with its `__builtin_`
+  spelling and fortified `__*_chk` form; any use of `stdin`, `stdout`
+  or `stderr` (glibc's `_IO_2_1_stdin_` and the like included); and an
+  lvalue of type `FILE`. So a unit makes no stream call and touches no
+  stream's state. A foreign component's stream use is its own (its
+  channels are outside the C17 corollary, 3.1), and the exit-time flush
+  is 2.1's. `assert`'s failure path is not refused: `__assert_fail`
+  writes its message to `stderr` and aborts (7.2.1.1p2), and nothing of
+  the unit follows it. The planned next increment,
+  docs/design/CONCURRENCY-STDIO.md, lifts the refusal with a model of
+  the stream locks. Tests: deferred to PR C6.
 - **the exceptions of the function descriptions** (7.1.4p5 defers to
   them): `strtok` "is not required to avoid data races with other calls
   to the `strtok` function" (7.24.5.8p6), and likewise `rand` and
@@ -2609,10 +2577,7 @@ write before one read are each redundant alone, but removing both
 exposes the race. A witnessed edge is one where the release and the
 acquire are performed by contracts of C4c for C17 library functions, and
 the pair is one of the edges C17 gives (7.26.5.1p2, 7.26.5.6p2,
-7.26.4.3p2–7.26.4.5p2, 7.26.2.1p2, 7.22.3p2, and the stream lock's
-release at one locking call's exit before its acquire in the next, when
-that call obtains the lock, 7.21.2p7–8, which orders the accesses
-before and after the calls, not the calls' own caller-object accesses,
+7.26.4.3p2–7.26.4.5p2, 7.26.2.1p2, 7.22.3p2; units make no stream call,
 Part B 2.6). **The witness is over the
 releases the acquire selects**: `syncAcq k R` takes only the releases in
 `R` (2.2), and the rule is stated over that set. **It may be
@@ -2623,8 +2588,7 @@ contract whose acquire selects all releases on the key so far, such as a
 mutex lock, whose unlocks are ordered by the lock chain, or a once
 flag's single completion, meets this with `R` the whole key; a contract
 that selects one of two unordered releases to a key does not import the
-other. A stream call's acquire selects every release on its `stream s`
-key, as a mutex lock does (Part B 2.2). **`spawn` needs the same witness**, since
+other. **`spawn` needs the same witness**, since
 it copies the creator's snapshot into the child (2.2): it must be
 performed by C4c's `thrd_create` contract, which is C17's thread-start
 edge (7.26.5.1p2). Units make no `pthread_*` call (Part B 2.2's intake refusal), so
@@ -2958,8 +2922,8 @@ and the attribution rule (below) combines them with the failure. Each applies it
 now, one after another, with the race checks, the history updates for
 the atomic operations of 2.6 and the channel updates of 2.2. So the
 operations an `exit` lists are race-checked against live workers before
-the machine halts (stream flushing is not among them: it is under the
-stdio premise of 1.2.22), and an
+the machine halts (stream flushing is not among them: it is a premise in
+`docs/TRUST.md`), and an
 assembly `armw` (7.2) updates
 the object's history before `asmRet` returns. Each event permits the
 operations the sequential rule permits, plus `spawn` where 3.3 allows
@@ -4189,7 +4153,7 @@ SDM 11.2.2).
   the target: the call stays pending on its thread while the handlers
   run, the other threads keep their steps, and `Event.exit` halts them
   all. Only when every handler has returned, and the runtime's stream
-  cleanup has completed (a premise, 1.2.22), does the environment
+  cleanup has completed (a premise, `docs/TRUST.md`), does the environment
   perform `Event.exit s ops`, which halts, with `s` **the requested
   status**: the argument of `exit`, the value `main` returned
   (5.1.2.2.3, 7.22.4.4p5), or 0 when the last thread ended (7.26.5.5p5:
@@ -4541,7 +4505,7 @@ the set of named calls it constrains is computed from the units and
 the link: `E`'s contracts
 for the `libatomic` entry points **that the linked units can reach by a
 named call** are those of PR C4c (an image whose units name none, one
-calling only `puts` say, meets it with any contracts), with their order
+calling only `malloc` say, meets it with any contracts), with their order
 and alignment preconditions (2.6). **They include the out-of-line
 fences** (7.1.4p1 lets a program suppress the macro): the pinned
 `libatomic` exports `atomic_thread_fence` (a drain for every order) and
@@ -4889,8 +4853,7 @@ execution only under these hypotheses, each stated in 3.1:
   functions, forming an edge C17 gives: `thrd_create`'s completion
   before the new thread starts (7.26.5.1p2), a thread's end before
   `thrd_join`'s return (7.26.5.6p2), a `mtx_unlock` before the next lock
-  of that mutex (7.26.4), a locking stream call's `syncRel` on its
-`stream s` key before the next call's `syncAcq` on it, both calls ones that read, write, position or query the position of the stream (7.21.2p7–8: not a `fileno`, which takes no lock and has no 7.21.2p8 edge; not for their caller-object accesses, 2.6, and not `fflush(NULL)`'s phase on a stream 7.21.5.2p2 does not require it to flush, which is unwitnessed), `call_once`'s completion before the other
+  of that mutex (7.26.4), `call_once`'s completion before the other
   calls return (7.26.2.1p2), and a deallocation before a reallocation
   of its storage (7.22.3p2), when both the allocation that returned the
   freed storage and the reallocation are calls that C17 lets succeed. The
@@ -4971,8 +4934,7 @@ execution only under these hypotheses, each stated in 3.1:
   (a non-self `thrd_join` of a thread another join is waiting on, and a
   call on a mutex or condition variable whose bytes the program
   overwrote while live, or a pending call's later phase on it, or one on
-  a byte copy of one before an initialisation, #414; a race on a stream
-  call's caller-object access that the stream's lock would order, #420; one in which restoring the 7.21.2p8 edges of the calls 2.2 lists as taking no lock would change its set of violating pairs or their classification, an atomic read's eligible writes, or the coherence of a modification order, #422; a race on a published `errno` slot with `free`'s late restore that the allocator edge would order, #428),
+  a byte copy of one before an initialisation, #414; a race on a published `errno` slot with `free`'s late restore that the allocator edge would order, #428),
   where C17 may define what the model makes `wrong`, or forbid a value the model lets an atomic read return;
 - no atomic history action in it, a foreign contract's included, has a
   span that is not exactly one C17 atomic object (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1);
@@ -5430,7 +5392,7 @@ base. Arrows show what each depends on.
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions; the checked TLS link template (6.2): the static TLS resolver in `Target/X64/Link.lean`, each thread-local symbol's thread-pointer offset, layout and initial image, foreign definitions included, which C6 uses to build the initial source instances | yes | C1, C2e (parallel with C4) |
 | **C5c** | the grouped `libatomic` operations: covered by the one-step premise (TRUST.md); the grouped library operation lists (5.2) against their contracts | no | C4c, C5 |
 | **C5b** | TSO litmus tests (the SDM's examples); hardware litmus harness, nightly | no | C5 |
-| **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`, the driver transition that enables the concurrency profile together with its `Intake` gates (1.2.13, 1.4, 2.2, 2.6, refused before lowering where they must be; the round-124 refusals among them, which the profile's enabling depends on, together with a tested refusal or semantic fix for every decision-72 blocker that 12 lists (2.2's stated restrictions, #414's, #422's and #428's included, 2.6's #420, and 1.2.21's early unwind among them); the admissions of atomic operations are enabled only once milestone 9's lowering of them has landed, so `Intake` admits nothing the compiler cannot lower; under the profile only, it also lifts the slice's refusal of thread-local globals, admitting static TLS (2.4), and stops the driver predefining `__STDC_NO_THREADS__`, 6.10.8.3), and, once decision 50:b's switch (ABI-MATCH PR C) has landed, the thread-aware lift `Abi.TEvMatch` with `RefinesBy`/`ImprovesBy`/`SameBy` (6.2); statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4b, C4c (its first stage: no generic-helper sites, `sites = []`, and no sized direct spelling or post-switch dispatch, 6.2), C4e (the corollary's hypothesis predicate, which C6's exclusion checks use), C5 (C4b so that the goldens fingerprint the fence and `seq_cst` rules); ABI-MATCH's PR C if it lands first |
+| **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`, the driver transition that enables the concurrency profile together with its `Intake` gates (1.2.13, 1.4, 2.2, 2.6, refused before lowering where they must be; the round-124 refusals among them, which the profile's enabling depends on, together with a tested refusal or semantic fix for every decision-72 blocker that 12 lists (2.2's stated restrictions, #414's and #428's included, and 1.2.21's early unwind among them); the admissions of atomic operations are enabled only once milestone 9's lowering of them has landed, so `Intake` admits nothing the compiler cannot lower; under the profile only, it also lifts the slice's refusal of thread-local globals, admitting static TLS (2.4), and stops the driver predefining `__STDC_NO_THREADS__`, 6.10.8.3), and, once decision 50:b's switch (ABI-MATCH PR C) has landed, the thread-aware lift `Abi.TEvMatch` with `RefinesBy`/`ImprovesBy`/`SameBy` (6.2); statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4b, C4c (its first stage: no generic-helper sites, `sites = []`, and no sized direct spelling or post-switch dispatch, 6.2), C4e (the corollary's hypothesis predicate, which C6's exclusion checks use), C5 (C4b so that the goldens fingerprint the fence and `seq_cst` rules); ABI-MATCH's PR C if it lands first |
 | **C7a** | thread-local semantics with sync events, both sides, and their relation to the machines | no | C6 |
 | **C7b** | the footprint-preservation simulation notion (7.2, step 2), and the sequential theorems' passes proved in it | no | C7a |
 | **C7c** | the mapping theorem: TSO executions of mapped sync events are allowed by the C machine (7.2, 3(b)) | no | C7a, building-block access sequences (section 11) |
@@ -5488,8 +5450,8 @@ states it; the rejected options are in the history of #281. "Kim 43" and
   (6.2.4p4–5): an ordinary access while the object lives, with a
   `docs/PROFILE.md` entry. (a), Kim 43; 2.3, 2.4.
 - **D9.** The library's own synchronisation (thread creation and join,
-  mutexes, `call_once`, the allocator, stream locks as Part B 2.2's
-  `stream s` key, 1.2.22): abstract environment channels, barriers separate
+  mutexes, `call_once`, the allocator; stream locks are
+  docs/design/CONCURRENCY-STDIO.md's): abstract environment channels, barriers separate
   (`EnvOp.drain`), with the opaque-but-readable sub-ruling (D14).
   (a), Kim 44; 2.2.
 - **D10.** Source for the `pthread_*` synchronisation rules:
@@ -5689,7 +5651,7 @@ the pinned runtime, writes the contract and adds the regression.
   (decision 72; `docs/C-SEMANTICS.md`'s less-defined table): a join
   contract that defines a non-self `thrd_join` of a thread another join is
   waiting on (2.2); one that defines a call on a mutex or condition
-  variable whose bytes the program overwrote while live, a pending call's later phase on it, and a call on a byte copy of one (#414, 2.2); the 7.21.2p8 edge for the stream calls the pinned glibc completes without the lock (#422, 2.2); `free`'s `errno` restore ordered before a later allocation (#428, 2.2); stream-call caller-object accesses ordered by the stream's lock where glibc makes them under it (#420, 2.6), which lifts the restriction only for those: an access glibc makes before it locks (`fputs`'s string read) stays unordered, so #420's blocker needs, for that remainder, a tested refusal or the semantic fix; a source model that keeps the automatic objects still
+  variable whose bytes the program overwrote while live, a pending call's later phase on it, and a call on a byte copy of one (#414, 2.2); `free`'s `errno` restore ordered before a later allocation (#428, 2.2); a source model that keeps the automatic objects still
   live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its
   thread terminates (1.2.21). Each lifts its restriction and its 6.2
   exclusion; an intake refusal in its place would discharge the
@@ -5770,7 +5732,7 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 134, part 1 #8: 2.2's `call_once` refusal excludes inline-only definitions (6.7.4p7), not `static inline` ones with a retained definition.
 - Round 134, part 1 #9: 2.2's by-value refusal covers copying an aggregate containing an `mtx_t` or `cnd_t` at any depth, as `docs/COMPLETENESS.md` words it.
 - Round 134, part 2 #8: §8's `lean-cc` mixed-compiler litmus runs need C6 and milestone 9's lowering, not C5 alone; C5b keeps the TSO model and native runs.
-- Round 134, part 2 #9: 2.3's `errno` examples: model tests in C4a, the named-call (`strtol`, `perror`, `__errno_location`) regressions in C4c.
+- Round 134, part 2 #9: 2.3's `errno` examples: model tests in C4a, the named-call (`strtol`, `__errno_location`) regressions in C4c.
 - Round 134, part 2 #10: §7.2 step 3(c)'s intervening unordered write is one where at least one of the two accesses is non-atomic.
 - Round 134, part 2 #11: `docs/SOURCES.md`'s POSIX row should cite XBD 4.12 for #371 directly, not through D10.
 - Round 135, part 1 #5: 2.1's exit cleanup: the pinned `_IO_cleanup` flushes and unbuffers, and the streams' closure takes effect at the terminal event (7.22.4.4p4–5).
@@ -5779,16 +5741,14 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 135, part 2 #9: 2.6's `weakOf` reference points to 1.2.13 and 1.4, where the refusal is recorded.
 - Round 135, part 2 #10: 6.2's `Tso.PageMapped` guard check adds the page layout to `Open.LinkLoaded`'s existing `guardMin` width check.
 - Round 135, part 2 #11: §7.2's publication obligation uses 3.4's full view, entries the thread has read included (5.1.2.4p27).
-- Round 135, part 2 #12: `threads_tls.c`'s seven-argument `printf` needs stack-passed arguments; split it or assign it to the PR that admits them.
+- Round 135, part 2 #12: `threads_tls.c` calls `printf`, which 2.6's stdio refusal refuses; C6 adapts it to report by exit status.
 - Round 135, part 2 #13: if D13 is reopened, the `atomic_init` test requires the dedicated node with its object and value.
 - Round 136, part 1 #1: the 1.2.30 regression adds a truncation case: two keys with non-null values, the first destructor calls `thrd_exit(9)` without re-arming, the second is skipped (C4c), excluded by C6.
 - Round 136, part 2 #1: 2.3's repeated `__errno_location` returns the same block during the thread's lifetime; the retained actor's case is 5.2's.
-- Round 136, part 2 #4: 2.6's `fflush(NULL)` phases are the pinned runtime's; C17 7.21.5.2p2–3 requires only the output and update streams' flush.
 - Round 136, part 2 #8: §8's `threads_tls.c` checks TLS instances and the atomic lowering path, not overlapping RMWs; the adaptation starts both workers before either join.
 - Round 136, part 2 #9: §9's C4c row admits generated calls at the accepted recorded sites, not every call to the four generic symbols.
 - Round 136, part 2 #10: §11's negative site fixture calls the assembler alias with the helper's signature and asserts no generated site.
-- Round 136, part 2 #13: `docs/COMPLETENESS.md`'s `_unlocked` census names POSIX's four (`getc_unlocked`, `getchar_unlocked`, `putc_unlocked`, `putchar_unlocked`) and the glibc extensions as such.
-- C6: intake test plus mutant for the wide-stream refusal (2.6).
+- C6: intake test plus mutant for the stdio refusal (2.6), one case per refused form.
 - Round 137, part 1 #4: 2.1's and 2.4's displayed `spawn` constructor carries the optional reservation `r` that 2.2 and C2e give it.
 - Round 137, part 2 #8: 6.2's guard text credits `Open.LinkLoaded`'s existing `guardMin` width check; `Tso.PageMapped` adds only the page layout.
 - Round 137, part 2 #9: §3.1 supplies the replay and witness criteria; §6.2 enumerates the corollary's hypotheses.
@@ -5800,4 +5760,3 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 138, part 1 #5: the hosted-main paragraph cites `CStep.mainRet` for the conversion to `exit`, `C.MainDef` for the shape.
 - Round 138, part 1 #10: 2.2's `readRep`/`writeRep` are the abstract byte transfer of a moved `realloc` (7.22.3.5p2); the `mremap` path is C4c/C5c's.
 - Round 138, part 2 #12: §10's aggregate-helper fixture item names the admitted widths and §9's recorded-site gate.
-- Round 138, part 2 #13: `docs/SOURCES.md`'s glibc row lists `fileno`, `fread`/`fwrite`, `fgets`, `ungetc` and `perror` among the sections used, for #422.

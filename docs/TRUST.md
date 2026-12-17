@@ -1368,25 +1368,8 @@ with the concurrency statements.
   (CONCURRENCY.md, 2.1, 2.6; the 2026-12-17 scope ruling). Part B
   specifies threads, TLS and termination for C17 programs whose foreign
   code respects those contracts. Assumed, not modelled:
-  - **stdio internals**: no stream a unit operates on is backed by storage a
-    unit can reach, or writes objects a unit can reach on a flush or close through a
-    destination installed in the stream (a foreign `fmemopen` on a unit's buffer, or `open_memstream` given a
-    unit's size slot, is `envBad`; the calling thread's `errno` is no such destination);
-    each stream's internal lock is the acquire and release on its
-    `stream s` key, which a stream call performs exactly where the pinned
-    glibc locks (the calls that complete without the lock are listed at
-    CONCURRENCY.md 2.2's `stream s` key, #422)
-    (the units call no `_unlocked` one and install no buffer of their own,
-    CONCURRENCY.md 2.6), and makes those calls' accesses to the stream's
-    own state race-free with each other (7.21.2p7–8), except that `perror`
-    reads `stderr`'s orientation without the lock, and its temporary-stream path sets `stderr`'s error indicator without it; their accesses to
-    caller objects are not ordered by it (CONCURRENCY.md 2.6, #420); a foreign
-    component's own calls on a stream a unit uses take the same lock
-    exactly where the pinned glibc does, recursively (a foreign `flockfile` held across a call into a unit
-    is the outermost hold, CONCURRENCY.md 2.2);
-    every stream a unit operates on keeps that locking, a foreign-supplied
-    one included (a foreign `__fsetlocking` that turns it off is `envBad`); no foreign component wide-orients a stream a unit operates on or reports its orientation to a unit (CONCURRENCY.md 2.6's wide-stream refusal; doing so is `envBad`); the lock's
-    internals (the stream-list lock, `freopen`) are the runtime's own;
+  - **stdio at exit**: units make no stream call (CONCURRENCY.md 2.6;
+    the stream model is docs/design/CONCURRENCY-STDIO.md's);
     exit-time flushing and closing attempts to write out each stream's pending
     bytes, the output being what the host accepts, and removes the files that `tmpfile` created (7.22.4.4p4; a runtime that unlinks such a file when creating it meets this);
   - **C++ runtimes**: foreign C++ code makes no callback into the units

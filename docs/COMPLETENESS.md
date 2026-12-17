@@ -137,17 +137,12 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   rule accepts for simplicity;
   Lifting the POSIX part needs the POSIX contracts (#371); the GNU
   `_np` names stay refused unless a later ruling admits them;
-* calls to `flockfile`, `ftrylockfile` and `funlockfile` and to the
-  stdio functions whose names end in `_unlocked`, and taking their
-  addresses: the `flockfile` family and the unlocked character I/O
-  (`getc_unlocked`, `putc_unlocked` and the like) are POSIX.1-2017's,
-  and the others (`fread_unlocked`, `fwrite_unlocked` and the like) GNU
-  extensions (CONCURRENCY.md, 2.6; the 2026-12-17 narrowing ruling);
-  likewise GNU `__fsetlocking`, which can turn a stream's locking off;
-  the stream lock is a modelled key, its internals a runtime premise;
-* calls to, and the address of, `fwide` and the wide-oriented stream
-  functions (CONCURRENCY.md, 2.6, which lists them; the round-136
-  ruling), which C17 defines;
+* every stream operation of a unit (CONCURRENCY.md, 2.6, which lists
+  the refused forms; the round-139 ruling): calls to, and the address
+  of, every function with a `FILE *` parameter or result and every
+  function that reads or writes a standard stream it is not passed,
+  and any use of `stdin`, `stdout` or `stderr`, which C17 defines;
+  docs/design/CONCURRENCY-STDIO.md plans the model that lifts it;
 * the round-124 refusals (CONCURRENCY.md, 2.2): calls to, and the
   address of, `mtx_timedlock`, `cnd_timedwait`, `thrd_sleep` and
   `thrd_detach`, and the round-133 refusal of `tss_delete`; an `mtx_init` whose type is not an integer constant
@@ -171,19 +166,6 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   return), which C17 defines (6.3.2.1p2, 6.5.16.1, 7.26.1p4); pointers
   to them, including an array of them converted to a pointer
   (6.3.2.1p3), are not restricted;
-* calls to `setbuf`, and to `setvbuf` with a buffer argument that is
-  not a null pointer constant, and taking their addresses, which C17
-  defines (7.21.5.5, 7.21.5.6) (CONCURRENCY.md, 2.6): a buffer the
-  program installs would be storage the race check sees while the
-  stream functions access it under the stream lock; and, for the same
-  reason, calls to POSIX `fmemopen` and GNU `setbuffer`, and to POSIX
-  `open_memstream` and `open_wmemstream`, which publish their own
-  growing buffer through caller objects on a flush or close, and taking
-  their addresses;
-* forming an lvalue of type `FILE`, or converting a `FILE *` to another
-  object pointer type (`void *` included) (CONCURRENCY.md, 2.6, round
-  134), which C17 permits for reading an object's bytes (6.2.6.1p4):
-  a stream's control object is the runtime's;
 * taking the address of the `<stdatomic.h>` fence and flag functions
   (`atomic_thread_fence`, `atomic_signal_fence`, `atomic_flag_*`), which
   C17 allows for library functions (7.1.4p1) (CONCURRENCY.md, 6.2).
