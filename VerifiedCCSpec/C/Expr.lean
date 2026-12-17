@@ -1787,6 +1787,12 @@ def ptrToChar : QualType → Bool
   | .mk (.pointer (.mk (.int .uchar) _ _)) _ _ => true
   | _ => false
 
+/-- `q` is a pointer to a structure or union: converted, it points to
+its initial member (C17 6.7.2.1p15), or, for a union, to each member
+(6.7.2.1p16), so still into the object. -/
+def ptrToComp : QualType → Bool
+  | .mk (.pointer (.mk (.composite _) _ _)) _ _ => true
+  | _ => false
 
 /-- A pending conversion to `pd`, if any, of a pointer of type `src`
 keeps the object it points to (`addrObjP`): one to a pointer to the
@@ -1807,8 +1813,11 @@ through a round trip through `void *` back to the operand's type
 versions of `void *` in between, `(const int *)(const void *)(void *)&u.i`),
 which point to the same object (C17 6.3.2.3p1, p2, p7); not through one to a pointer to another type
 (`(int *)(union U *)&u.i` may point to another member of `u`,
-6.7.2.1p16), nor through an integer;
-for `p + k`, `&p[k]` and `&*p` (6.5.6p8, 6.5.3.2p3), the object `p`
+6.7.2.1p16), nor through an integer, but for `&s` of a structure or
+union `s`, through a conversion to any pointer type: `s` itself, which
+the pointer still points into (its initial member, 6.7.2.1p15, or a
+member of the union, p16), and whose own volatile parts `VolTouch` then
+judges; for `p + k`, `&p[k]` and `&*p` (6.5.6p8, 6.5.3.2p3), the object `p`
 points to, as for `p`, so the array for `a + k`, `&a[k]` and
 `&(&a[j])[k]`: a copy from a pointer to an element may cover the
 elements after it (6.5.6p8), and the access is judged against the
@@ -1826,7 +1835,7 @@ def addrObjP (pd : Option QualType) : Ast.Expr → Option Ast.Expr
   | .mk (.addrOf e@(.mk (.deref p _) _ _ _)) ty _ _ =>
     if pd.isSome && (ptrToVoid ty || ptrToChar ty) then addrObjP pd p
     else if pendKeeps pd ty then (addrObjP none p).orElse fun _ => some e else none
-  | .mk (.addrOf e) ty _ _ => if pendKeeps pd ty then some e else none
+  | .mk (.addrOf e) ty _ _ => if pendKeeps pd ty || ptrToComp ty then some e else none
   | .mk (.conv .arrayDecay e _ _) ty _ _ => if pendKeeps pd ty then some e else none
   | .mk (.ptrAdd p _ _ _) ty _ _ =>
     if pd.isSome && (ptrToVoid ty || ptrToChar ty) then addrObjP pd p
@@ -2073,9 +2082,15 @@ the object the operand points to whatever the index (`*(unsigned char
 6.3.2.3p7): such an index counts bytes, not the object's elements, and
 `VolTouch` places the access by its offset, judging one past the
 object's bytes by the bytes.
-`none` for any other pointer: a pointer object's
-value, a conversion to a pointer to another type (`(int *)(union U *)&u.i`,
-which may point to another member, 6.7.2.1p16). `pd` is the type of the
+For `&s` of a structure or union `s`, through a
+conversion to a pointer to another type with index 0, `s` itself: the
+pointer points to its initial member (6.7.2.1p15) or, for a union, to
+each member (p16), so `*(int *)&u.s` for `union { struct { int x; } s;
+volatile int v; } u` is `u.s`, whose bytes hold no volatile object, as
+`u.s.x` is. `none` for any other pointer: a pointer object's
+value, a conversion to a pointer to another type of a pointer to a
+scalar (`(int *)(union U *)&u.i`, which may point to another member,
+6.7.2.1p16). `pd` is the type of the
 conversion applied to `p` when there is one, judged (`pendAcc`) once it
 is known whether it closes a round trip through `void *` or a character
 pointer; it passes through `&*` and `+ 0` at a `void *` or character
@@ -2093,9 +2108,12 @@ def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
   | .mk (.addrOf (.mk (.deref p _) _ _ _)) ty _ _ =>
     if pd.isSome && (ptrToVoid ty || ptrToChar ty) then ptrObj X acc pd p
     else (pendAcc pd ty acc).bind fun acc => ptrObj X acc none p
-  | .mk (.addrOf e) ty _ _ => (pendAcc pd ty acc).bind fun acc =>
+  | .mk (.addrOf e) ty _ _ =>
+    match pendAcc pd ty acc with
+    | some acc =>
       subscriptObj X (natIdx acc)
         ((namedObj X e).map fun (t, v, picked, loc) => (.mk (.array t (.fixed 1)) {} none, v, picked, loc))
+    | none => if ptrToComp ty && acc == some 0 then namedObj X e else none
   | .mk (.conv _ p _ _) ty _ _ =>
     if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && samePointee p.ty T then ptrObj X acc none p
     else if pd.isSome && (ptrToVoid ty || ptrToChar ty) && (ptrToVoid p.ty || ptrToChar p.ty) then ptrObj X acc pd p

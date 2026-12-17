@@ -126,13 +126,17 @@ def aggCopyGo (T : Target) (cs : Array Composite) : Nat → Nat → List (Nat ×
   | fuel + 1, c => match cs[c]? with
     | some d =>
       if d.isUnion then
-        (d.members.toList.map fun m => match m.bitField with
+        let own := d.members.toList.map fun m => match m.bitField with
           | some bf =>
             if m.name.isNone then []
             else [(bf.unitOffset + bf.bitPos / 8, bf.unitOffset + (bf.bitPos + bf.width + 7) / 8)]
           | none => match m.type with
-            | .mk (.composite c') _ _ => aggCopyGo T cs fuel c'
-            | t => wholeRange ((typeSize T cs t).getD d.size)).foldl
+            | .mk (.composite _) _ _ => []
+            | t => wholeRange ((typeSize T cs t).getD d.size)
+        let subs := (d.members.toList.filterMap fun m => match m.bitField, m.type with
+          | none, .mk (.composite c') _ _ => some c'
+          | _, _ => none).eraseDups
+        (own ++ subs.map (aggCopyGo T cs fuel)).foldl
           (fun acc rs => mergeRanges (acc.length + rs.length + 1) acc rs) []
       else if d.hasFlexibleArray then wholeRange ((d.members.back?.map (·.offset)).getD d.size)
       else wholeRange d.size
@@ -148,9 +152,13 @@ leaves out that member's bytes), a bit-field the bytes its bits are in
 (its storage unit's layout, from the frontend; an unnamed one none, it
 is padding, 6.7.2.1p12), any other member all its bytes
 (`typeSize`; all the union's when it has no size here, an enumerated
-type). A union holds no union by value that holds it, so `cs.size`
-levels reach every member; a table that did would be judged by all the
-bytes past them. -/
+type); each structure or union type of a union's members is looked at
+once, however many members have it. A union holds no union by
+value that holds it, so `cs.size` levels reach every member; a table that did would be judged by all the
+bytes past them. These are the bytes `RedUB.volAgg` judges, not the
+bytes the copy reads or writes: `Mem.LoadAgg` and `Mem.StoreAgg` copy
+all `sizeof` bytes, a flexible array member's within them too
+(6.7.2.1p25). -/
 def aggCopyRanges (T : Target) (cs : Array Composite) (c : Nat) : List (Nat × Nat) :=
   aggCopyGo T cs cs.size c
 

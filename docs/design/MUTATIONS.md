@@ -4352,6 +4352,8 @@ was run once and killed by its named test.
 | `m4vc1-aggcopy-union` | C/Volatile | aggCopyRanges: a union's structure member gives all its bytes, its flexible array member's too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
 | `m4vc1-aggcopy-unnamed` | C/Volatile | aggCopyRanges: an unnamed bit-field of a union gives all its type's bytes | C/SemTestsVolCases `aggCopy_unnamed_bitfield` | not measured |
 | `m4vc1-atomic-volexpected` | C/Atomic | AtomicUBSome.volExpected: a compare-exchange's `*expected` read through a non-volatile lvalue of a volatile object is not undefined | C/SemTestsVolCases `atomic_vol_expected_ub` | not measured |
+| `m4vc1-ptrobj-first-member` | C/Expr | ptrObj: `*(int *)&u.s` loses the designation of `u.s` | C/SemTestsVolCases `first_member_designation` | not measured |
+| `m4vc1-addrobj-first-member` | C/Expr | addrObjP: `(int *)&u.s` names no object | C/SemTestsVolCases `first_member_designation` | not measured |
 | `m4vc1-volbitfield-slice` | C/Expr | RedUB.volBitField: a bit-field access outside the slice (`(*p).f += 1.0L`) is undefined, not a refusal | C/SemTestsVolCases `bf_vol_ld_not_ub` | not measured |
 | `m4vc1-aggcopy-named-bf` | C/Volatile | aggCopyRanges: a named bit-field of a union gives all its type's bytes, not its bits' | C/SemTestsVolCases `aggCopy_named_bitfield` | not measured |
 | `m4vc1-constval-wide` | C/Expr | constVal: a floating constant cast to an integer type of more than 64 bits is not a constant | C/SemTestsVolatile `constVal_float_cast` | not measured |

@@ -28,7 +28,7 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   round trip through a character pointer), also with `+ 0` or `&*` at the
   character pointer; `char_trip_arith_bytes`: with `+ 1 - 1` it is judged
   by the bytes (stricter than C17); `comma_designation`: `*(0, &u.i)`
-  is `u.i` too;
+  is `u.i` too; `first_member_designation`: `*(int *)&u.s` is in `u.s`;
 * `array_compat_designation`: `(int (*)[])&uw.a` keeps designating
   `uw.a` (compatible array types, `sameObjTy`), so a copy from it
   touches no volatile object;
@@ -198,6 +198,50 @@ theorem comma_designation :
       ¬ VolTouch XU (some (.mk (.deref addrUi true) intTy .lvalue default)) { blk 16 with volatile := [(0, 4)] } 0 4 ∧
       addrObj commaUi = some ui ∧ addrObj commaUi = addrObj addrUi := by
   refine ⟨fun h => ?_, fun h => ?_, rfl, rfl⟩ <;>
+  · rcases h with h | h
+    · cases h
+    · exact absurd h (by decide)
+
+/-- `struct fs { int x; }` and `union fsu { struct fs s; volatile int v; }`. -/
+def fsComps : Array Composite :=
+  #[{ tag := some "fs", isUnion := false, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false, members := #[{ name := some "x", type := intTy, offset := 0, align := 4 }] },
+    { tag := some "fsu", isUnion := true, size := 4, align := 4, complete := true, hasFlexibleArray := false,
+      packed := false,
+      members := #[{ name := some "s", type := .mk (.composite 0) {} none, offset := 0, align := 4 },
+        { name := some "v", type := .mk (.int .int) { volatile := true } none, offset := 0, align := 4 }] }]
+
+def fsTy : QualType := .mk (.composite 0) {} none
+def fsuTy : QualType := .mk (.composite 1) {} none
+
+def fsP : Program where
+  target := "x86_64-linux"
+  composites := fsComps
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[]
+
+def Xfs : Ctx :=
+  ⟨{ target := T, units := [fsP] },
+    { unit := 0, fn := default, va := none, locals := fun x => if x = "u" then some 0 else none,
+      body := { params := #[], body := .block #[] #[], locals := #[{ name := "u", type := fsuTy, align := 4, loc := default }] } }⟩
+
+/-- `u.s` and `u.s.x`. -/
+def uS : Ast.Expr := .mk (.member (.mk (.var (.local "u")) fsuTy .lvalue default) 1 0) fsTy .lvalue default
+def uSx : Ast.Expr := .mk (.member uS 0 0) intTy .lvalue default
+
+/-- `(int *)&u.s`. -/
+def intOfUS : Ast.Expr := conv (.mk (.addrOf uS) (.mk (.pointer fsTy) {} none) .rvalue default) ptrTy
+
+/-- **A pointer to a structure, converted, keeps the designation**
+(C17 6.7.2.1p15: it points to the initial member): `*(int *)&u.s` is in
+`u.s`, whose bytes hold no volatile object, as `u.s.x` is, though `u.v`
+shares them; a copy from `(int *)&u.s` copies from `u.s` too. -/
+theorem first_member_designation :
+    ¬ VolTouch Xfs (some (.mk (.deref intOfUS true) intTy .lvalue default)) { blk 4 with volatile := [(0, 4)] } 0 4 ∧
+      ¬ VolTouch Xfs (some uSx) { blk 4 with volatile := [(0, 4)] } 0 4 ∧ addrObj intOfUS = some uS := by
+  refine ⟨fun h => ?_, fun h => ?_, rfl⟩ <;>
   · rcases h with h | h
     · cases h
     · exact absurd h (by decide)
@@ -918,6 +962,20 @@ theorem union_ptr_copy_flex_bytes : VolTouchAgg Xuf (some starPuf) { blk 4 with 
 6.7.2.1p12; `aggCopyRanges`): `union ub`'s are `s`'s, bytes 0 to 2,
 the unnamed `unsigned : 24` none. -/
 theorem aggCopy_unnamed_bitfield : aggCopyRanges T #[sfComp, ufComp, ubComp, pbComp, spbComp] 2 = [(0, 2)] := by decide
+
+/-- A chain of unions: entry 0 is `union { int i; }`, and entry `k + 1`
+is `union { U_k a; U_k b; }`, each 4 bytes. -/
+def chainComps (n : Nat) : Array Composite :=
+  (List.range (n + 1)).toArray.map fun k =>
+    { tag := none, isUnion := true, size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false,
+      members := if k = 0 then #[{ name := some "i", type := .mk (.int .int) {} none, offset := 0, align := 4 }]
+        else #[{ name := some "a", type := .mk (.composite (k - 1)) {} none, offset := 0, align := 4 },
+          { name := some "b", type := .mk (.composite (k - 1)) {} none, offset := 0, align := 4 }] }
+
+/-- **Members of the same union type are looked at once**
+(`aggCopyRanges`): the copy ranges of the 40th union of the chain, which
+holds `2 ^ 40` paths to `int i`, are its 4 bytes, by evaluation. -/
+theorem aggCopy_shared_members : aggCopyRanges T (chainComps 40) 40 = [(0, 4)] := by decide +kernel
 
 /-- **A named bit-field gives a union's copy the bytes its bits are in**,
 not its type's: `union pb`'s are byte 0, though `unsigned` has four, so

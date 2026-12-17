@@ -817,8 +817,12 @@ its boundary assumes of the other code in the process:
   through a non-volatile lvalue is not undefined here, as 6.7.3p6 makes
   it (docs/C-SEMANTICS.md, *Volatile accesses*). The environment's
   allocations (`EnvOp.alloc`) have no volatile bytes for another reason,
-  which loses nothing: allocated storage has no declared type (6.5p6),
-  so it holds no object defined `volatile`. A lvalue that names its object
+  which loses nothing for a genuine allocation: allocated storage has no
+  declared type (6.5p6), so it holds no object defined `volatile`. An
+  `EnvOp.alloc` that announces an existing foreign static
+  (docs/C-SEMANTICS.md, *Foreign static storage exposed through a call*) gets no volatile
+  bytes either, so an access to one defined `volatile` through a
+  non-volatile lvalue is not undefined here, as for `EnvStatic`. A lvalue that names its object
   (`u.i`, `(&u)->i`) is judged by the member it designates, so `u.i = 1`
   is defined beside a volatile `u.v`; one through any other pointer is
   judged by the bytes it touches, so `int *p = &u.i; *p = 1;` is

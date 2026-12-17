@@ -7,7 +7,7 @@
    slice keeps flexible array members and volatile members out
    (Slice.memberOk).
    expect: slice.type */
-struct sf { char a; char b; volatile unsigned char tail[]; };
+struct sf { _Alignas(4) char a; char b; volatile unsigned char tail[]; };
 union uf { struct sf s; unsigned i; };
 unsigned f(void) {
   union uf u = {0};

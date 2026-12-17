@@ -3690,7 +3690,10 @@ its compatible type's size, `nameSize`, so `*(unsigned char *)&u.e` for
 `union { enum E e; volatile long v; } u` is a byte of `u.e`,
 `enum_member_designation`; not `extern struct S s;` with `S` incomplete
 there, whose bytes another unit's definition may make volatile, so that
-an access through it is judged by the bytes, `memcpy_incomplete_global`),
+an access through it is judged by the bytes, `memcpy_incomplete_global`,
+a test of the predicate on a block it is given: `Linked.WF.objTypes`
+refuses a unit that uses such a declaration, `DeclTypeOK`, so no linked
+program starts with one),
 and the access lies in the
 bytes of the instance of that object it falls in,
 that is decided by designation: the object,
@@ -3742,8 +3745,10 @@ union whose ordinary member shares bytes with another member's volatile
 flexible array member, `v = *p` with `p = &u`, which leaves that member
 out (6.7.2.1p18; `union_ptr_copy_flex_bytes`; reject test
 `tests/intake/reject/union-flex-volatile-copy.c`); the designation follows a pointer only
-through conversions, `&*`, `+ 0` at a `void *` or character pointer and
-the right operand of a comma expression (`comma_designation`),
+through conversions, `&*`, `+ 0` at a `void *` or character pointer,
+the right operand of a comma expression (`comma_designation`) and a
+conversion of `&s`, for a structure or union `s`, to another pointer
+type, which points into `s` (6.7.2.1p15, p16; `first_member_designation`),
 so `*(int *)((unsigned char *)&u.i + 1 - 1)` is judged by the bytes too
 (`char_trip_arith_bytes`; reject test
 `tests/intake/reject/union-volatile-char-arith.c`); so is such an access through a subscript
@@ -3793,7 +3798,11 @@ qualifiers, 6.7.3p10; a function's block and a string literal's,
 `TlsInstance`, a copy of the startup block's, also for the environment's
 objects); the environment's
 own static storage (`EnvStatic`) and its allocations (`EnvOp.alloc`),
-which have no declared type in the units, have none. Of the objects
+which have no declared type in the units, have none; so has an
+`EnvOp.alloc` that announces a foreign static (*Foreign static storage
+exposed through a call*), even one defined `volatile`, whose access
+through a non-volatile lvalue is then not undefined here, as 6.7.3p6
+makes it. Of the objects
 of static storage, the bytes are recorded for those with a startup
 block of ours: a linked symbol (`Linked.syms`: those our units define,
 or declare and use by name; the bytes are those the declarations' types
