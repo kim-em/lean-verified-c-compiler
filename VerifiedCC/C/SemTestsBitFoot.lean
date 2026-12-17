@@ -103,8 +103,6 @@ theorem frontend_layouts : True := by
     expectEq "U2 size" u2.size 4
   trivial
 
-instance (x y : Touch) : Decidable (x.Same y) := by unfold Touch.Same; infer_instance
-instance (f g : Footprint) : Decidable (Conflict f g) := by unfold Conflict; infer_instance
 instance (fp : Footprint) (t : Touch) : Decidable (WriteClash fp t) := by unfold WriteClash; infer_instance
 
 /-! ### The same bit-field, and whole accesses -/

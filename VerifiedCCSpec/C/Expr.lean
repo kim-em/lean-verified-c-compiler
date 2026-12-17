@@ -218,6 +218,9 @@ object in the other (C11 6.5p2). Settled or not: a sequence point inside
 one operand does not order it with another operand. -/
 def Conflict (f g : Footprint) : Prop := ∃ x ∈ f, ∃ y ∈ g, x.Same y ∧ (x.write ∨ y.write)
 
+instance (x y : Touch) : Decidable (x.Same y) := by unfold Touch.Same; infer_instance
+instance (f g : Footprint) : Decidable (Conflict f g) := by unfold Conflict; infer_instance
+
 /-- The footprints of unsequenced operands do not conflict. -/
 def NoConflict (fs : List Footprint) : Prop :=
   ∀ (i j : Nat) (f g : Footprint), i ≠ j → fs[i]? = some f → fs[j]? = some g → ¬ Conflict f g
@@ -366,10 +369,30 @@ def heldBytes (c : Chunk) (raw : List AByte) : Option (List AByte) :=
   | .ptr | .fnPtr => (Mem.wholePtr raw).map fun _ => raw
   | _ => some raw
 
+/-- The footprint of a compound assignment's read `t` made early
+(`Red.compoundRead`), with `f₁` the footprint of the left operand and
+`r` the right operand as it is then: `[t]` when no call or builtin is
+left in `r` (`RExpr.earlyOk false`), so that the read is not given up
+(`Red.compoundDrop`) and is a value computation of the compound already
+made, and `t` meets no access made so far in `f₁` or `r` (`Conflict`).
+The read is then seen by `ExprConflict` at once: in `(x += v) + (x = 2)`
+the order that reads `x` early and then stores 2 is undefined before
+`v` is read (C17 6.5p2). The accesses of `r` that come after the read
+are unsequenced with it and none is settled by a call (none is left), so
+the conflicts it meets in the compound are those of `CompoundNoConflict`.
+Otherwise `[]`, and the read enters the footprint when the compound
+steps: with a call left the read may be given up and made after the
+call, and an access already made that it meets is one the compound's own
+check exempts (a settled write in `f₁`, `*(x = 5, &x) += v`; a write in
+`r` settled by a call, `x += f(x = 4) + v`), or one that makes the
+compound undefined when it steps. -/
+def heldFoot (t : Touch) (f₁ : Footprint) (r : RExpr) : Footprint :=
+  if r.earlyOk false = true ∧ ¬ Conflict [t] (f₁ ++ r.touched) then [t] else []
+
 /-- A compound assignment's read held (`Red.compoundRead`): the node's
 third operand. -/
 def heldRead (n : ExprNode) : List RExpr → Bool
-  | [.loc _ _, _, .val (.agg _) []] => (compoundLhs n).isSome
+  | [.loc _ _, _, .val (.agg _) _] => (compoundLhs n).isSome
   | _ => false
 
 /-- A read-modify-write in progress at the root of `e`: a pending store
@@ -1857,29 +1880,33 @@ has a volatile member. -/
   read that would change it is made when the compound steps, so no
   order joins an early read's value to a late read's effects. Bytes read as a pointer are held only
   when they are a pointer copied whole (`heldBytes`): the conversion of
-  an integer's bytes to a pointer depends on when it is made. -/
+  an integer's bytes to a pointer depends on when it is made. The held
+  operand's footprint is the read once no call is left in `r`
+  (`heldFoot`), so that its conflicts are found as soon as they are
+  made. -/
   | compoundRead {n ty p f₁ r m l c al b off m₁ x blk bs} : compoundLhs n = some l →
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
       r.done = none → r.earlyOk true = true → ¬ CallReadyIn r → m.Load c al p b off m₁ x → m₁ = m →
       m.blocks b = some blk →
       heldBytes c (Mem.getBytes blk off c.size) = some bs →
-      Red X (.op n ty [.loc p f₁, r]) m (.op n ty [.loc p f₁, r, .val (.agg bs) []]) m
+      Red X (.op n ty [.loc p f₁, r]) m
+        (.op n ty [.loc p f₁, r, .val (.agg bs) (heldFoot ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₁ r)]) m
   /-- A compound assignment with its read held (`compoundRead`): its step,
   as if the object held the bytes read. The step stores to those same
   bytes, so the result is that of the compound with the earlier read.
   The step must make its store (a value: its store may still be
   deferred, by `defer` of this step, which puts back the bytes the
   object holds now). -/
-  | compoundHeld {n ty p f₁ y f₂ bs m l c al b off blk v fp m'} : compoundLhs n = some l →
+  | compoundHeld {n ty p f₁ y f₂ bs m l c al b off blk v fp m' fh} : compoundLhs n = some l →
       accessOf X.L.target l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
       Red X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) (.val v fp) m' →
-      Red X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m (.val v fp) m'
+      Red X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) fh]) m (.val v fp) m'
   /-- A held read is given up (it had no effect) when the right operand
   has a call ready (`CallReadyIn`): the read comes after the call, and
   is made again then, or when the compound steps. Only then:
   `compoundRead` needs no call ready, so the two do not alternate. -/
-  | compoundDrop {n ty k₀ r bs m l} : compoundLhs n = some l → CallReadyIn r →
-      Red X (.op n ty [k₀, r, .val (.agg bs) []]) m (.op n ty [k₀, r]) m
+  | compoundDrop {n ty k₀ r bs m l fh} : compoundLhs n = some l → CallReadyIn r →
+      Red X (.op n ty [k₀, r, .val (.agg bs) fh]) m (.op n ty [k₀, r]) m
   -- Enumerated types and the floating types (docs/C-SEMANTICS.md,
   -- *Enumerated types and the floating types*).
   /-- A conversion between an enumerated type and a floating type (C17
@@ -2067,10 +2094,10 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   /-- A compound assignment with its read held (`Red.compoundHeld`) is
   undefined when it would be with the object holding the bytes read
   (`fcompoundBack`, `placed`). -/
-  | held {n ty p f₁ y f₂ bs m l c al b off blk} : compoundLhs n = some l →
+  | held {n ty p f₁ y f₂ bs m l c al b off blk fh} : compoundLhs n = some l →
       accessOf X.L.target l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
       RedUB X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) →
-      RedUB X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m
+      RedUB X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) fh]) m
   /-- A compound assignment whose early read (`Red.compoundRead`) would
   fail: its right operand still being evaluated, with no call or builtin
   left in it (`RExpr.earlyOk false`: with one, the read comes after it,

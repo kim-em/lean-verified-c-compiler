@@ -4429,7 +4429,7 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 
 `Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd`,
 `Red.compoundRead`, `Red.compoundHeld`, `Red.compoundDrop`, `RedUB.held`,
-`RedUB.earlyRead`, `heldRead` and the `pend` arm of
+`RedUB.earlyRead`, `heldRead`, `heldFoot` and the `pend` arm of
 `RedInSlice`, and `litSlotsEarlyOk` (`C/Expr.lean`), `Plug2.pend` (`C/VolRMW.lean`), the
 `RExpr.rmwOpen` premises of `Step.call`, `Step.callUB`, `Step.stmtExprS`,
 `Step.stmtExprUB` and the atomic steps (`C/Step.lean`), with `liftThrough`, `liftSeqd`,
@@ -4470,6 +4470,16 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `eo-litslots-held` | C/Expr | litSlotsEarlyOk: a held initialiser is looked into, so a read held over a literal waits for its done call | C/SemTestsEvalOrder `compound_read_lit_held` | not measured |
 | `eo-plug2-pend` | C/VolRMW | Plug2.pend: a volatile read-modify-write steps under a pending store only if that store is a read-modify-write's | C/SemTestsVolRMW `vol_add_under_pend` | not measured |
 | `eo-heldread` | C/Expr | heldRead: a held read is no read-modify-write in progress, so a call may start with it held | C/SemTestsEvalOrder `compound_read_call_drop` | not measured |
+| `eo-heldfoot-none` | C/Expr | heldFoot: a held read has no access, so its conflicts are found only when the compound steps | C/SemTestsEvalOrder `held_read_touch` | not measured |
+| `eo-heldfoot-calls` | C/Expr | heldFoot: a held read has its access with a call left in the right operand, where it may be given up | C/SemTestsEvalOrder `held_foot_call_left` | not measured |
+| `eo-heldfoot-met` | C/Expr | heldFoot: a held read has its access when it meets one already made, so a write its compound's check exempts conflicts | C/SemTestsEvalOrder `held_foot_met` | not measured |
+| `eo-heldfoot-lhs` | C/Expr | heldFoot: a settled write in the left operand does not withhold the held read's access | C/SemTestsEvalOrder `held_foot_met` | not measured |
+| `eo-heldfoot-rhs` | C/Expr | heldFoot: a write in the right operand settled by a call does not withhold the held read's access | C/SemTestsEvalOrder `held_foot_met` | not measured |
+| `eo-compoundread-foot` | C/Expr | Red.compoundRead: the held operand has no access | C/SemTestsEvalOrder `held_read_touch` | not measured |
+| `eo-compoundread-repr` | C/Expr | Red.compoundRead: the held access is never a representation access, so `*q`'s byte read does not meet an overlapping write | C/SemTestsEvalOrder `held_foot_repr` | not measured |
+| `eo-compoundheld-foot` | C/Expr | Red.compoundHeld: a held read with an access cannot step | C/SemTestsEvalOrder `order_compound_early` | not measured |
+| `eo-held-ub-foot` | C/Expr | RedUB.held: a held read with an access is not undefined as its compound would be | C/SemTestsEvalOrder `held_placement_ub` | not measured |
+| `eo-heldread-foot` | C/Expr | heldRead: a held read with an access is no read-modify-write in progress, so a call may start with it held | C/SemTestsEvalOrder `held_read_touch` | not measured |
 
 ### Initialiser store order (C17 6.7.9p19, p23)
 

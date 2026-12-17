@@ -45,6 +45,12 @@ before the side effects of its right operand (`Red.compoundRead`,
   undefined when it would be with the bytes read (`held_placement_ub`,
   `RedUB.held`), or would have no step (`held_no_step_ub`); an early
   read that would fail is undefined (`early_read_dead_ub`);
+* with no call left, the held read has its access (`held_read_touch`,
+  `heldFoot`), so `(g.i += v) + (g.i = 1)` is undefined before `v` is
+  read (`held_conflict_at_read`); with a call left it has none
+  (`held_foot_call_left`), nor when it meets an access the compound's own
+  check exempts (`held_foot_met`); the access is a member's or a
+  representation byte's as the lvalue is (`held_foot_repr`);
 * a pending store to a dead object is undefined (`pend_fire_dead_ub`),
   and an expression with a pending store is not done, so no full
   expression ends with one (`pend_not_done`, `pend_no_completion`);
@@ -61,7 +67,7 @@ open CFrontend CFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTests (T intTy)
 open VerifiedCC.C.SemTestsStructs (X ex uTy charTy)
 open VerifiedCC.C.SemTestsCharMember (uBlk uMem uMem_low_byte gB1 gMemberC kInt rv)
-open VerifiedCC.C.SemTestsCompoundCall (aligned_of exposeInts noConflict_nil_left)
+open VerifiedCC.C.SemTestsCompoundCall (aligned_of exposeInts noConflict_nil_left noConflict_le1)
 
 /-! ### Fixtures -/
 
@@ -251,6 +257,12 @@ theorem order_postfix_member_conflict_ub (E : EnvSpec) (log : List Event) (v₁ 
 /-- `g.i = 1` with its operands evaluated. -/
 def asgR : RExpr := .op (.assign gI (rv (.intConst 1) intTy)) intTy [.loc (.blk 0 0) [], .val (.int 1) []]
 
+/-- `g.i = 1`'s step from `g.i` zero (`Red.assign`), its store made. -/
+theorem asg_step : Red X asgR (uMem 0) (.val (.int 1) [wI]) incMem :=
+  .assign (c := .int 4 true) (al := 4) rfl rfl (noConflict_nil_left _)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl)
+    (by simp [WriteClash])
+
 /-- **`a[g.b[(g.i = 1) - 1]]++ + a[0]` is undefined**: the store of the
 assignment is deferred as `g.i++`'s is (`Red.defer`), the same bytes put
 back, so `g.b[0]` reads 0 in `deferMem`, and the increment of `a[0]`
@@ -259,11 +271,7 @@ theorem order_assign_member_ub :
     Red X asgR (uMem 0) (.pend st1a (.val (.int 1) [wI])) deferMem ∧
       Red X (loadB [wI]) deferMem (.val (.int 0) [wI, rB]) (deferMem.commit (.blk 0 0) true) ∧
       Conflict (incA [wI, rB] 0) (readA 0) := by
-  have hs : Red X asgR (uMem 0) (.val (.int 1) [wI]) incMem :=
-    .assign (c := .int 4 true) (al := 4) rfl rfl (noConflict_nil_left _)
-      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl)
-      (by simp [WriteClash])
-  exact ⟨.defer rfl (fun _ h => by cases h) hs rfl rfl rfl rfl rfl,
+  exact ⟨.defer rfl (fun _ h => by cases h) asg_step rfl rfl rfl rfl rfl,
     load_b0 0 _ rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) (by decide)
       (by unfold WriteClash Touch.Same; decide),
     by unfold incA readA Conflict Touch.Same wI rB; decide⟩
@@ -301,8 +309,8 @@ theorem cN_held_inner :
     (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl)
     (by unfold WriteClash Touch.Same; decide)
 
-theorem cN_held_step :
-    Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
+theorem cN_held_step (fh : Footprint) :
+    Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) fh]) (uMem 2)
       (.val (.int 1) [wIs, rB, wB]) heldM :=
   .compoundHeld rfl rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl cN_held_inner
 
@@ -314,21 +322,23 @@ made `g.i` 2, the compound's step is that on the held byte
 (`SemTestsCharMember.compound_member_over_wide_step`'s shape). -/
 theorem order_compound_early :
     Red X (.op cN charTy [.loc (.blk 0 0) [], .src rhsE]) (uMem 0)
-      (.op cN charTy [.loc (.blk 0 0) [], .src rhsE, .val (.agg heldB) []]) (uMem 0) ∧
-    ∃ m', Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
+      (.op cN charTy [.loc (.blk 0 0) [], .src rhsE, .val (.agg heldB) [rB]]) (uMem 0) ∧
+    ∃ m', Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) [rB]]) (uMem 2)
       (.val (.int 1) [wIs, rB, wB]) m' :=
-  ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp)
-      (uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl rfl, _, cN_held_step⟩
+  ⟨by
+    rw [show [rB] = heldFoot ⟨false, 0, 0, 1, false, false, lvRepr gMemberC⟩ [] (.src rhsE) by decide]
+    exact .compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp)
+      (uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl rfl, _, cN_held_step _⟩
 
 /-- **...and its store may be deferred** (`Red.defer` of the step on the
 held byte): the value is 1, from the byte read early, while the object
 keeps the byte it holds now, 2 (`g.i = 2`'s), not the byte read, until
 `Red.pendFire` writes the pending 1. -/
 theorem order_compound_early_defer :
-    ∃ st m₂ blk, Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
+    ∃ st m₂ blk, Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) [rB]]) (uMem 2)
         (.pend st (.val (.int 1) [wIs, rB, wB])) m₂ ∧
       m₂.blocks 0 = some blk ∧ Mem.getBytes blk 0 1 = [.int 2] ∧ st.bytes = [.int 1] :=
-  ⟨_, _, _, .defer rfl (fun _ h => by cases h) cN_held_step rfl rfl rfl rfl rfl, rfl, by decide, by decide⟩
+  ⟨_, _, _, .defer rfl (fun _ h => by cases h) (cN_held_step _) rfl rfl rfl rfl rfl, rfl, by decide, by decide⟩
 
 /-- **`a[g.c += (g.i = 2, 1)]++ + a[1]` is undefined** (C17 6.5p2): in
 the order of `order_compound_early` the increment is of `a[1]`,
@@ -354,23 +364,23 @@ the two do not alternate. A failing early read is undefined only with
 no call left (`RExpr.earlyOk false`, `RedUB.earlyRead`). A held read is
 a read-modify-write in progress (`RExpr.rmwOpen`): no call starts until
 it is given up or the compound steps. -/
-theorem compound_read_call_drop (m m' : Mem) (x : Val) :
+theorem compound_read_call_drop (m m' : Mem) (x : Val) (fh : Footprint) :
     RExpr.earlyOk true (.src (rv SemTestsR1.callNodeI intTy)) = true ∧
       RExpr.earlyOk false (.src (rv SemTestsR1.callNodeI intTy)) = false ∧
     Red X (.op cN charTy [.loc (.blk 0 0) [], readyAdd, .val (.agg heldB) []]) m
       (.op cN charTy [.loc (.blk 0 0) [], readyAdd]) m ∧
     RExpr.rmwOpen (.op cN charTy [.loc (.blk 0 0) [], readyAdd, .val (.agg heldB) []]) = true ∧
     ¬ Red X (.op cN charTy [.loc (.blk 0 0) [], readyAdd]) m
-      (.op cN charTy [.loc (.blk 0 0) [], readyAdd, .val x []]) m' := by
+      (.op cN charTy [.loc (.blk 0 0) [], readyAdd, .val x fh]) m' := by
   refine ⟨rfl, rfl, .compoundDrop rfl readyAdd_ready, rfl, fun h => ?_⟩
   cases h with
   | compoundRead _ _ _ _ _ hnr => exact hnr readyAdd_ready
 
 /-- **Nor while a builtin is left**: `g.c += __builtin_popcount(x)`
 reads after the builtin, which acts as a callee (`RExpr.earlyOk`). -/
-theorem compound_read_builtin_refused (x : Val) (m' : Mem) :
+theorem compound_read_builtin_refused (x : Val) (fh : Footprint) (m' : Mem) :
     ¬ Red X (.op cN charTy [.loc (.blk 0 0) [], .src (rv SemTestsCompoundCall.popNode intTy)]) (uMem 0)
-        (.op cN charTy [.loc (.blk 0 0) [], .src (rv SemTestsCompoundCall.popNode intTy), .val x []]) m' := by
+        (.op cN charTy [.loc (.blk 0 0) [], .src (rv SemTestsCompoundCall.popNode intTy), .val x fh]) m' := by
   intro h
   cases h with
   | compoundRead _ _ _ _ hcf => cases hcf
@@ -396,9 +406,9 @@ it is made (the objects exposed, the placement it reveals, the ambiguity
 identifier it takes), so `p += (g.i = 2, 1)` reads `p` when the compound
 steps. A pointer copied whole is held as its bytes, which decode to it
 whatever the memory. -/
-theorem compound_read_ptr_ints_refused (r : RExpr) (bs : List AByte) (m' : Mem) (b : BlockId) :
+theorem compound_read_ptr_ints_refused (r : RExpr) (bs : List AByte) (fh : Footprint) (m' : Mem) (b : BlockId) :
     ¬ Red X (.op pN ptrTy [.loc (.blk 0 0) [], r]) pMem
-      (.op pN ptrTy [.loc (.blk 0 0) [], r, .val (.agg bs) []]) m' ∧
+      (.op pN ptrTy [.loc (.blk 0 0) [], r, .val (.agg bs) fh]) m' ∧
     heldBytes .ptr ((List.range 8).map fun i => .frag (.blk b 0) i) =
       some ((List.range 8).map fun i => .frag (.blk b 0) i) := by
   refine ⟨fun h => ?_, by simp [heldBytes, Mem.wholePtr, List.range, List.range.loop]⟩
@@ -475,10 +485,10 @@ theorem dN_no_step (m : Mem) : ∀ r' m', ¬ Red X (.op dN charTy [.loc (.blk 0 
 bytes read put back the compound has no step (`dN_no_step`), so neither
 has the node with its read held (`Red.compoundHeld`), which is of the
 slice: the order with the earlier read is undefined. -/
-theorem held_no_step_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    Step X.L E log (.expr (.op dN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) c k X.act
+theorem held_no_step_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) (fh : Footprint) :
+    Step X.L E log (.expr (.op dN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) fh]) c k X.act
       stk (uMem 2)) none .wrong := by
-  have hno : ∀ r' m', Red X (.op dN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
+  have hno : ∀ r' m', Red X (.op dN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) fh]) (uMem 2)
       r' m' → (∀ st e, r' ≠ .pend st e) → False := by
     intro r' m' h hnp
     cases h with
@@ -893,9 +903,9 @@ theorem frag_expose_changes (m₁ : Mem)
 steps, exposing block 1 then. An early read with the exposure left to
 the compound would join the early value to a late exposure, an order C17
 does not have. -/
-theorem compound_read_expose_refused (r : RExpr) (bs : List AByte) (m' : Mem) :
+theorem compound_read_expose_refused (r : RExpr) (bs : List AByte) (fh : Footprint) (m' : Mem) :
     ¬ Red SemTests.ctxA (.op SemTestsR2.compNode intTy [.loc (.blk 0 0) [], r]) SemTestsR3.fragMem
-      (.op SemTestsR2.compNode intTy [.loc (.blk 0 0) [], r, .val (.agg bs) []]) m' := by
+      (.op SemTestsR2.compNode intTy [.loc (.blk 0 0) [], r, .val (.agg bs) fh]) m' := by
   intro h
   cases h with
   | compoundRead hl _ ha _ _ _ hld he _ _ =>
@@ -913,12 +923,125 @@ theorem compound_read_expose_refused (r : RExpr) (bs : List AByte) (m' : Mem) :
 /-- **`x += 4` with `x` read early is undefined when it would be with the
 bytes read** (`RedUB.held`): the bytes held are `SemTestsR3.fragBlk`'s,
 in whose placements at `0x7ffffffc` the sum is out of `int`'s range
-(`SemTestsR3.compound_placement_ub`), whatever `x` holds now. -/
-theorem held_placement_ub :
+(`SemTestsR3.compound_placement_ub`), whatever `x` holds now, and
+whatever the held read's footprint (`heldFoot`). -/
+theorem held_placement_ub (fh : Footprint) :
     RedUB SemTests.ctxA (.op SemTestsR2.compNode intTy
-      [.loc (.blk 0 0) [], .val (.int 4) [], .val (.agg (Mem.getBytes SemTestsR3.fragBlk 0 4)) []]) heldMem :=
+      [.loc (.blk 0 0) [], .val (.int 4) [], .val (.agg (Mem.getBytes SemTestsR3.fragBlk 0 4)) fh]) heldMem :=
   .held rfl rfl (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
     (held_restore ▸ SemTestsR3.compound_placement_ub)
+
+/-! ### A held read's conflicts, found at the read (`heldFoot`)
+
+`(g.i += v) + (g.i = 1)`, with `v` a `volatile int`: in the order that
+reads `g.i` early and then stores 1 to it, the read and the store are
+unsequenced (C17 6.5p2), and the execution is undefined as soon as both
+are made, before `v` is read. -/
+
+/-- `g.i += _`. -/
+def cIN : ExprNode := .compoundAssign .add kInt gI (rv (.intConst 1) intTy) intTy .intPromotion .assign false
+
+/-- `v`, a `volatile int`, read: an event (`VolStep.load`). -/
+def vRead : Ast.Expr :=
+  rv (.conv .lvalue (ex (.var (.global "v")) (.mk (.int .int) { volatile := true } none)) false false) intTy
+
+/-- `g.i`'s bytes, zero. -/
+def heldI : List AByte := Mem.getBytes (uBlk 0) 0 4
+
+/-- `g.i += v` with `g.i` read early, its read in the held operand's
+footprint (no call is left in `v`). -/
+def heldIR : RExpr := .op cIN intTy [.loc (.blk 0 0) [], .src vRead, .val (.agg heldI) [rI]]
+
+/-- **The held operand has the read's access** (`Red.compoundRead`,
+`heldFoot`): no call or builtin is left in `v`, and the read meets no
+access made so far. The read is a read-modify-write in progress
+(`RExpr.rmwOpen`): no call starts while it is held. -/
+theorem held_read_touch :
+    Red X (.op cIN intTy [.loc (.blk 0 0) [], .src vRead]) (uMem 0) heldIR (uMem 0) ∧ heldIR.rmwOpen = true := by
+  refine ⟨?_, rfl⟩
+  rw [heldIR, show [rI] = heldFoot ⟨false, 0, 0, 4, false, false, lvRepr gI⟩ [] (.src vRead) by decide]
+  exact .compoundRead (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
+    (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp)
+    (.mk (blk := uBlk 0) (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
+      rfl (decode_ints [0, 0, 0, 0] (by decide))) rfl rfl rfl
+
+/-- **`(g.i += v) + (g.i = 1)` is undefined before `v` is read**
+(`Step.exprConflictUB`): the compound reads `g.i` early (no conflict
+yet), `g.i = 1` makes its store (none yet: the held read alone has
+touched `g.i`), and the `+` then has two operands whose accesses
+conflict, with `v` still unread, so its read's event never comes. -/
+theorem held_conflict_at_read (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step X.L E log (.expr (.op SemTests.plusNode intTy [.op cIN intTy [.loc (.blk 0 0) [], .src vRead], asgR]) c k
+        X.act stk (uMem 0)) none (.expr (.op SemTests.plusNode intTy [heldIR, asgR]) c k X.act stk (uMem 0)) ∧
+      Step X.L E log (.expr (.op SemTests.plusNode intTy [heldIR, asgR]) c k X.act stk (uMem 0)) none
+        (.expr (.op SemTests.plusNode intTy [heldIR, .val (.int 1) [wI]]) c k X.act stk incMem) ∧
+      Step X.L E log (.expr (.op SemTests.plusNode intTy [heldIR, .val (.int 1) [wI]]) c k X.act stk incMem) none
+        .wrong :=
+  ⟨.exprStep (noConflict_le1 _ (by decide)) (PlugRed.of_plug rfl (.kid (i := 0) rfl .here)) held_read_touch.1,
+   .exprStep (noConflict_le1 _ (by decide)) (PlugRed.of_plug rfl (.kid (i := 1) rfl .here)) asg_step,
+   .exprConflictUB (r' := .hole []) .here ⟨0, 1, _, _, by decide, rfl, rfl, by
+     simp only [heldIR, RExpr.touched, touchedList]; unfold Conflict Touch.Same rI wI; decide⟩⟩
+
+/-- A call: `add(40, 2)`, unevaluated. -/
+def addE : Ast.Expr := rv SemTestsR1.callNodeI intTy
+
+/-- **With a call left, the held operand has no access** (`heldFoot`):
+in `g.i += ((g.i = 2, 0) ? add(40, 2) : 1)`, a read made early is given
+up if the call is made (`Red.compoundDrop`), and then comes after it, so
+it is in no conflict yet. -/
+theorem held_foot_call_left :
+    heldFoot rI [] (.src (rv (.cond (rv (.comma (rv (.assign gI (rv (.intConst 2) intTy)) intTy)
+      (rv (.intConst 0) intTy)) intTy) addE (rv (.intConst 1) intTy)) intTy)) = [] := by decide
+
+/-- A settled write of `g.i`: the comma's, or one settled by a call. -/
+def wIc : Touch := ⟨true, 0, 0, 4, true, true, false⟩
+
+/-- **A held read that meets an access already made has no access**
+(`heldFoot`), as the compound's own check would not count every such
+meeting (`CompoundNoConflict`): in `*(g.i = 5, &g.i) += v` the settled
+write is in the left operand, which the read comes after; in
+`g.i += add(g.i = 4, 0) + v`, after `add` returns, the write is settled
+by the call, which the compound's operation comes after (C17 6.5.16.2p3,
+6.5.2.2p10). Both are defined, and an access in the held operand would
+make `KidsConflict` find them undefined. -/
+theorem held_foot_met :
+    heldFoot rI [wIs] (.src vRead) = [] ∧ CompoundNoConflict [wIs] rI [] ∧ Conflict [rI] [wIs] ∧
+      heldFoot rI [] (.op SemTests.plusNode intTy [.val (.int 4) [wIc], .src vRead]) = [] ∧
+      CompoundNoConflict [] rI [wIc] ∧ Conflict [rI] [wIc] := by
+  refine ⟨by decide, ⟨?_, by decide⟩, by decide, by decide, ⟨?_, by decide⟩, by decide⟩
+  · exact fun i j f g hij hi hj => by
+      rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj <;> subst hi hj <;> first
+        | exact absurd rfl hij | decide
+  · exact noConflict_nil_left _
+
+/-- The read of `*q` (`q` a `char *` to `g`): a byte that may be another
+object's representation (`lvRepr`, `Touch.repr`). -/
+def rBr : Touch := ⟨false, 0, 0, 1, false, false, true⟩
+
+/-- **The held access has the lvalue's representation flag** (PR #192,
+`Touch.Same`): `(g.c += v) + (g.i = 1)` reads `g.c`, a member, another
+object than `g.i` that overlaps it (C17 6.2.5p20), so the held read does
+not conflict with the store; `(*q += v) + (g.i = 1)` reads a byte of
+`g.i`'s representation through `q`, which does (6.5p2). -/
+theorem held_foot_repr :
+    Red X (.op cN charTy [.loc (.blk 0 0) [], .src vRead]) (uMem 0)
+        (.op cN charTy [.loc (.blk 0 0) [], .src vRead, .val (.agg heldB) [rB]]) (uMem 0) ∧
+      Red X (.op dN charTy [.loc (.blk 0 0) [], .src vRead]) (uMem 0)
+        (.op dN charTy [.loc (.blk 0 0) [], .src vRead, .val (.agg heldB) [rBr]]) (uMem 0) ∧
+      ¬ KidsConflict [.op cN charTy [.loc (.blk 0 0) [], .src vRead, .val (.agg heldB) [rB]], .val (.int 1) [wI]] ∧
+      KidsConflict [.op dN charTy [.loc (.blk 0 0) [], .src vRead, .val (.agg heldB) [rBr]], .val (.int 1) [wI]] := by
+  refine ⟨?_, ?_, ?_, ⟨0, 1, _, _, by decide, rfl, rfl, by
+    simp only [RExpr.touched, touchedList]; unfold Conflict Touch.Same rBr wI; decide⟩⟩
+  · rw [show [rB] = heldFoot ⟨false, 0, 0, 1, false, false, lvRepr gMemberC⟩ [] (.src vRead) by decide]
+    exact .compoundRead (c := .int 1 true) (al := 1) rfl rfl rfl rfl rfl
+      (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp) (uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl rfl
+  · rw [show [rBr] = heldFoot ⟨false, 0, 0, 1, false, false, lvRepr SemTestsCharMember.derefQ⟩ [] (.src vRead) by
+      decide]
+    exact .compoundRead (c := .int 1 true) (al := 1) rfl rfl rfl rfl rfl
+      (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp) (uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl rfl
+  · rintro ⟨i, j, ki, kj, hij, hi, hj, hc⟩
+    rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj <;> subst hi hj <;>
+      first | exact hij rfl | (revert hc; simp only [RExpr.touched, touchedList]; unfold Conflict Touch.Same rB wI; decide)
 
 /-! ### A builtin that acts as a callee: `i++ + __builtin_add_overflow(5, 0, &i)` -/
 

@@ -301,7 +301,7 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | memberVal _ _ _ _ hd => exact funBack_decode hd
   | defer _ _ _ _ _ _ hb₂ _ ih => exact ih.trans (funBack_update_of hb₂ rfl)
   | pendFire hb => exact funBack_update_of hb rfl
-  | @compoundHeld _ _ _ _ _ _ bs _ _ _ _ _ off blk _ _ _ _ _ _ hb _ ih =>
+  | @compoundHeld _ _ _ _ _ _ bs _ _ _ _ _ off blk _ _ _ _ _ _ _ hb _ ih =>
     exact (funBack_update_of (blk := Mem.setBytes blk off bs) hb rfl).trans ih
   | _ => first | exact .refl _ | exact .of_blocks rfl
 

@@ -2652,6 +2652,33 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   accesses after an early read are all unsequenced with it (a call in
   it gives the read up, and none in another operand starts while the
   read is held).
+* **A held read's conflicts are found at the read** (`heldFoot`). Once
+  no call or builtin is left in the right operand (`RExpr.earlyOk
+  false`), the held read is sure to be made where it is (it is not
+  given up, `Red.compoundDrop`), and it is a value computation of the
+  compound already made. The held operand then has the read's access
+  (the compound's read touch, with the lvalue's representation flag,
+  `lvRepr`), so `ExprConflict` sees it as soon as an unsequenced access
+  meets it: in `(x += v) + (x = 2)`, with `volatile int v`, the order
+  that reads `x` early and then stores 2 is undefined there (6.5p2),
+  before the read of `v` and its event (`held_conflict_at_read`). The
+  accesses of the right operand after the read are unsequenced with it
+  and none is settled by a call (none is left), so the conflicts the
+  read meets in the compound are those `CompoundNoConflict` finds when
+  it steps; outside it, those the compound's footprint, which has the
+  read, meets when it is done. An access in another operand that meets
+  the read is unsequenced with the compound, as no call starts while the
+  read is held. The read gets no access when it meets one already made
+  in either operand (`held_foot_met`): its own check exempts a
+  settled write in the left operand (`*(x = 5, &x) += v`, the read comes
+  after the left operand's evaluation) and a write in the right operand
+  settled by a call (`x += f(x = 4) + v`, the compound's operation comes
+  after the call), and any other such access makes the compound undefined
+  when it steps. Nor with a call left (`held_foot_call_left`), as the
+  read may be given up and made after the call. A member's byte is
+  another object than an overlapping member (PR #192): `(g.c += v) +
+  (g.i = 1)` is defined, `(*q += v) + (g.i = 1)`, `q` a `char *` to
+  `g`, undefined (`held_foot_repr`).
 
 So `g.c += (g.i = 2, 1)`, with `g` a union of `int i` and `char c`
 and `g.i` zero, gives 3 (the read after the store to `g.i`) or 1 (the
@@ -8884,19 +8911,28 @@ checked for compatibility (*Type compatibility*).
   their value is not held (`litSlotsEarlyOk`); the one being evaluated
   counts as written, so a call it has already made still holds the read
   back, conservatively.
-* **Conflicts of a held read found when the compound steps.** A read
-  held by `Red.compoundRead` has no footprint until the compound steps
-  (`Red.compoundHeld`), so `ExprConflict` does not see it before then.
-  In `(x += v) + (x = 2)` with `volatile int v`, the order that reads `x`
-  early and then makes `x = 2` is undefined in C17 at once. The
-  semantics finds the conflict only when the compound steps, after the
-  read of `v`. The undefined behaviour is still found in that order, but
+* **Conflicts of some held reads found when the compound steps.** A
+  read held by `Red.compoundRead` has an access in the held operand only
+  when no call is left in the right operand and the read meets no access
+  already made in either operand (`heldFoot`, *A held read's conflicts
+  are found at the read*). Otherwise it has none until the compound steps
+  (`Red.compoundHeld`), and `ExprConflict` does not see it before then:
+  a read made with a call left in an arm of `?:` that is then not taken,
+  as in `(x += (c ? f() : v)) + (x = 2)` with `c` zero, or one that meets
+  a write already made, the compound's own check exempting it (a settled
+  write in the left operand, a write settled by a call), whose sibling
+  then writes the object (that write is in the compound's footprint too,
+  so the sibling's access meets it, and the conflict is found at once,
+  when the two are to the same bytes, but not when they overlap otherwise,
+  through a byte of the representation). In those orders C17 makes the
+  execution undefined at the sibling's access, and the semantics finds it
+  only when the compound steps, or at the node that combines the
+  compound with that sibling. The undefined behaviour is still found in that order, but
   after a longer prefix (ruling of 2026-12-17). A later report is the
   safe direction: the source is more defined, and the compiler must
   produce the events of the longer prefix first, so its obligation is
   stricter, never weaker. The compiler's order (the compound read last)
-  is among the allowed ones. Giving the held operand the read's access
-  once no call is left in the right operand is queued after this change.
+  is among the allowed ones.
 * **Exposures of an early read.** An early read must leave the memory
   as it is (`Red.compoundRead`): a read into an integer of a pointer's
   bytes, which exposes the pointer's object (`Mem.ExposeFrags`), is made

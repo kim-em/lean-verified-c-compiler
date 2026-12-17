@@ -261,7 +261,7 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | memberVal _ _ _ _ hd => exact decode_pres hd
   | defer _ _ _ _ _ hb hb₂ _ ih => exact ih.trans (pres_update hb₂ ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
   | pendFire hb => exact pres_update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
-  | @compoundHeld _ _ _ _ _ _ bs _ _ _ _ _ off blk _ _ _ _ _ _ hb _ ih =>
+  | @compoundHeld _ _ _ _ _ _ bs _ _ _ _ _ off blk _ _ _ _ _ _ _ hb _ ih =>
     exact (pres_update (blk' := Mem.setBytes blk off bs) hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl).trans ih
   | _ => exact Pres.refl _
 
@@ -561,7 +561,7 @@ theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
   | op n ty kids =>
     simp only [RExpr.rmwHere, heldRead] at hr
     split at hr
-    · rename_i p f₁ r bs
+    · rename_i p f₁ r bs fh
       obtain ⟨l, hl⟩ := Option.isSome_iff_exists.1 hr
       cases hgN with
       | op hn _ hkids _ =>
@@ -572,7 +572,7 @@ theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
         obtain ⟨r₁, hr₁, hn₁⟩ := decomp m hgr hhr hrd
         have hlift : ∀ r', ∃ e', Plug e r₁ r' e' := fun r' => by
           obtain ⟨k', hk'⟩ := hr₁ r'
-          obtain ⟨e', he'⟩ := hN (.op n ty [.loc p f₁, k', .val (.agg bs) []])
+          obtain ⟨e', he'⟩ := hN (.op n ty [.loc p f₁, k', .val (.agg bs) fh])
           exact ⟨e', CStep.Plug.trans he' (.kid (i := 1) rfl hk')⟩
         rcases hn₁ with hs | hin | ⟨fn, args, fty, ty₁, kids₁, rfl, -, -, -, hall⟩ | ht
         · exact ⟨r₁, hlift, .inl hs⟩
