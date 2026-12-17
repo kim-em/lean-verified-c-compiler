@@ -78,7 +78,7 @@ def StartBlocksPiece : Prop :=
   ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀ m₀,
     StartPremises units lcs objs bases foreign envRet L st s₀ → C.InitMem (srcOf units) m₀ →
     StartShape (srcOf units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) m₀ →
-    Bridge.StartMem (lcs.map linearise) (X64.Emit.layout L objs st) m₀
+    Bridge.StartMem (lcs.map middle) (X64.Emit.layout L objs st) m₀
 
 /-- **Piece 3**: if its static initialisers are defined, the loaded flat
 memory holds its bytes (`Bridge.DataImage`). -/
@@ -86,7 +86,7 @@ def DataImagePiece : Prop :=
   ∀ (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀ m₀,
     StartPremises units lcs objs bases foreign envRet L st s₀ → C.InitMem (srcOf units) m₀ →
     StartShape (srcOf units) (X64.Emit.layout L objs st) (Proof.Emit.flatOf s₀) m₀ → C.StartupOK (srcOf units) m₀ →
-    Bridge.DataImage (lcs.map linearise) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀)
+    Bridge.DataImage (lcs.map middle) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀)
 
 /-- The loader maps the stack (`X64.Loaded.stack`), which is the layout's. -/
 theorem stack_of_loaded {L : Link.Linked} {objs : List X64.Obj} {st : Link.Linked.Stack} {F : Open.Iface}
@@ -163,7 +163,7 @@ theorem bridgeInit_of_pieces (h1 : StartMemPiece) (h2 : StartBlocksPiece) (h3 : 
       (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
       ∃ m₀, C.InitMem (srcOf units) m₀ ∧ ImageMem units L s₀ m₀ ∧
         (C.StartupOK (srcOf units) m₀ →
-          InitRel (lcs.map linearise) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀)) := by
+          InitRel (lcs.map middle) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀)) := by
   intro units lcs objs bases foreign envRet L st s₀ hp hb hbs hal hf hl hwf hld
   have hP : StartPremises units lcs objs bases foreign envRet L st s₀ := ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩
   obtain ⟨m₀, hm₀, hsh⟩ := h1 units lcs objs bases foreign envRet L st s₀ hP

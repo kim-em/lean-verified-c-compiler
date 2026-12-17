@@ -5,13 +5,13 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Bridge.State
-import VerifiedCC.Compile.Linearise
+import VerifiedCC.Compile.Ssa
 
 /-!
-# The functions' symbols of the linearised units are distinct
+# The functions' symbols of the middle end's units are distinct
 
 `Bridge.FuncSymsUnique` (a premise of `Bridge.correct`) of the
-linearised lowerings of linked C units: the function symbols are those
+middle end's output (`Compile.middle`) for the lowerings of linked C units: the function symbols are those
 of the C definitions (`funcSyms_lower`), and a symbol with two of them
 would have two definitions, against `C.Linked.WF.oneDef`
 (`defSyms_nodup`, by counting each symbol's occurrences).
@@ -140,7 +140,7 @@ theorem funcsOf_syms {T : Target} {P : Program} (u : Nat) :
 
 theorem funcSyms_lower :
     ∀ {ps : List Program} {us : List Lc.Unit}, Pw (fun p U => lower p = .ok U) ps us → ∀ n,
-      ((us.map linearise).zipIdx n).flatMap (fun (g, u) => g.funcs.map fun f => Cfg.symOfRef u f.name) =
+      ((us.map middle).zipIdx n).flatMap (fun (g, u) => g.funcs.map fun f => Cfg.symOfRef u f.name) =
         defSyms ps n
   | [], [], .nil, _ => rfl
   | p :: ps, U :: us, .cons h hs, n => by
@@ -148,7 +148,7 @@ theorem funcSyms_lower :
     unfold defSyms at ih ⊢
     rw [List.map_cons, List.zipIdx_cons, List.flatMap_cons, ih, List.zipIdx_cons, List.flatMap_cons]
     congr 1
-    simp only [linearise, List.map_map, Function.comp_def, lineariseFunc, cfg_symOfRef]
+    simp only [middle_eq, List.map_map, Function.comp_def, middleFunc_name, cfg_symOfRef]
     exact funcsOf_syms n (unit_funcs (lower_ok h).2.2)
 
 theorem flatMap_funcsOf_map (gs : List Cfg.Unit) :
@@ -158,12 +158,12 @@ theorem flatMap_funcsOf_map (gs : List Cfg.Unit) :
   rw [List.map_flatMap]
   simp [List.map_map, Function.comp_def]
 
-/-- **`Bridge.FuncSymsUnique` of the linearised lowerings of well-formed
+/-- **`Bridge.FuncSymsUnique` of the middle end's outputs for the lowerings of well-formed
 linked units.** -/
 theorem funcSymsUnique {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us)
-    (hwf : (srcL ps).WF) : Bridge.FuncSymsUnique (us.map linearise) := by
+    (hwf : (srcL ps).WF) : Bridge.FuncSymsUnique (us.map middle) := by
   unfold Bridge.FuncSymsUnique
-  have := flatMap_funcsOf_map (us.map linearise)
+  have := flatMap_funcsOf_map (us.map middle)
   rw [this, funcSyms_lower (forall₂_of_mapM h) 0]
   exact defSyms_nodup hwf
 

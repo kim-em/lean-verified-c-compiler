@@ -4,16 +4,18 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.EmitFacts
 import VerifiedCC.Proof.Emit.TotalText
+import VerifiedCC.Proof.Ssa.Preserve
 
 /-!
 # Emission's premises, from the source
 
-`Emit.total'` takes, of the selected unit `m = select (linearise q)` of a
+`Emit.total'` takes, of the selected unit `m = select (middle q)` of a
 lowered unit `q`, `NamesOk'` and emission's checks `unitChecks`. This
 file proves the instruction-level parts from the lowering's facts
-(`EmitFacts.lean`, `LinChecks.lean`): selection keeps the symbols of the
-`Cfg` code (`selInstr_syms`) and its calls' callees, widths and argument
-counts (`selInstr_call`).
+(`EmitFacts.lean`, `LinChecks.lean`): SSA construction keeps them
+(`BlockGood.rw`), and selection keeps the symbols of the `Cfg` code
+(`selInstr_syms`) and its calls' callees, widths and argument counts
+(`selInstr_call`).
 
 Owner: lane T (totality).
 -/
@@ -203,6 +205,119 @@ theorem lin_good (hq : lower p = .ok q) (hok : Lc.Ok q) {fn : Lc.Func} (h : fn �
     simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn h
   exact Linearise.every_blocks ⟨RGood.none, fun _ h => nomatch h⟩ (body_good (lower_ok hq).2.1 hf hb hfn hck)
 
+/-- Edge arguments naming only the unit's symbols, by their linkage. -/
+def ArgsGood (p : Ast.Program) (args : List AExpr) : Prop := ∀ a ∈ args, ESyms (SymGood p (C.usedSyms p)) a.2
+
+/-- What every terminator of the middle end's output satisfies: as
+`Linearise.TermEvery`, with edge arguments (SSA construction's block
+arguments) that name only the unit's symbols. -/
+def TermGood (p : Ast.Program) (ret : Option Sty) : Cfg.Term → Prop
+  | .jump e => ArgsGood p e.args
+  | .branch c t f => BC p c ∧ ArgsGood p t.args ∧ ArgsGood p f.args
+  | .ret v => BR p ret v
+  | .trap => True
+
+/-- What every block of the middle end's output satisfies. -/
+def BlockGood (p : Ast.Program) (ret : Option Sty) (b : Cfg.Block) : Prop :=
+  (∀ i ∈ b.body, Linearise.InstEvery (BI p) i) ∧ TermGood p ret b.term
+
+theorem BlockGood.of_every {ret : Option Sty} {b : Cfg.Block} (h : Linearise.BlockEvery (BI p) (BC p) (BR p ret) b) :
+    BlockGood p ret b := by
+  obtain ⟨-, hi, ht⟩ := h
+  refine ⟨hi, ?_⟩
+  revert ht
+  cases b.term with
+  | jump e => intro h; simp [TermGood, ArgsGood, show e.args = [] from h]
+  | branch c t f =>
+    rintro ⟨hc, ht, hf⟩
+    exact ⟨hc, by simp [ArgsGood, ht], by simp [ArgsGood, hf]⟩
+  | ret v => exact id
+  | trap => exact id
+
+end
+
+/-! ### SSA construction keeps them -/
+
+section
+open CFrontend CFrontend.Ast Proof.Lower Compile.Ssa
+variable {G : SymRef → Prop} {p : Ast.Program}
+
+theorem esyms_renE (r : ATemp → Nat) : ∀ {t : Sty} (e : Expr t), ESyms G (renE r e) ↔ ESyms G e
+  | _, .temp _ | _, .const _ | _, .sym _ | _, .slot _ | _, .null | _, .fconst _ => Iff.rfl
+  | _, .bin _ a b | _, .shift _ a b | _, .cmp _ a b | _, .fcmp _ a b => by
+      simp only [renE, ESyms, esyms_renE r a, esyms_renE r b]
+  | _, .un _ a | _, .lnot a | _, .conv a | _, .fneg a | _, .ftruth a | _, .itof a | _, .ftoi a => by
+      simp only [renE, ESyms, esyms_renE r a]
+
+theorem isyms_renI (u d : ATemp → Nat) (i : IR.Instr) : ISyms G (renI u d i) ↔ ISyms G i := by
+  cases i with
+  | call dst f sig args =>
+    cases f <;> simp [renI, renCallee, ISyms, esyms_renE, renA]
+  | _ => simp only [renI, ISyms, esyms_renE]
+
+theorem callGood_renI {P : Ast.Program} {S : List String} (u d : ATemp → Nat) {i : IR.Instr}
+    (h : CallGood P S i) : CallGood P S (renI u d i) := by
+  cases i with
+  | call dst f sig args =>
+    obtain ⟨s, ln, dd, fty, rfl, h1, h2, h3, h4, h5, h6, h7⟩ := h
+    refine ⟨s, ln, dd, fty, rfl, h1, h2, h3, h4, h5, h6, ?_⟩
+    rw [← h7]; cases dst <;> rfl
+  | _ => trivial
+
+theorem instEvery_rwInst (N : Nat) (σ : Env) (n : Nat) {i : Cfg.Inst} (h : Linearise.InstEvery (BI p) i) :
+    Linearise.InstEvery (BI p) (rwInst N σ n i) := by
+  cases i with
+  | op i =>
+    obtain ⟨⟨hs, hc⟩, hk⟩ := h
+    exact ⟨⟨(isyms_renI _ _ i).2 hs, callGood_renI _ _ hc⟩, by rw [Proof.Ssa.sigOk_renI]; exact hk⟩
+  | alloc _ | free _ => trivial
+
+theorem argsGood_rwEdge (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) {e : Cfg.Edge}
+    (h : ArgsGood p e.args) : ArgsGood p (rwEdge N phi σ e).args := by
+  intro a ha
+  simp only [rwEdge, List.mem_append, List.mem_map] at ha
+  rcases ha with ⟨a, ha, rfl⟩ | ⟨x, _, rfl⟩
+  · exact (esyms_renE _ a.2).2 (h a ha)
+  · trivial
+
+theorem termGood_rwTerm {ret : Option Sty} (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) {t : Cfg.Term}
+    (h : TermGood p ret t) : TermGood p ret (rwTerm N phi σ t) := by
+  cases t with
+  | jump e => exact argsGood_rwEdge N phi σ (e := e) h
+  | branch c a b =>
+    obtain ⟨hc, ha, hb⟩ := h
+    exact ⟨(esyms_renE _ c).2 hc, argsGood_rwEdge N phi σ ha, argsGood_rwEdge N phi σ hb⟩
+  | ret v =>
+    obtain ⟨hg, ht⟩ := h
+    refine ⟨fun e he => ?_, fun e he => ?_⟩
+    · cases v with
+      | none => cases he
+      | some v =>
+        simp only [Option.map_some, Option.some.injEq] at he
+        subst he
+        exact (esyms_renE _ v.2).2 (hg v rfl)
+    · cases v with
+      | none => cases he
+      | some v =>
+        simp only [Option.map_some, Option.some.injEq] at he
+        subst he
+        exact ht v rfl
+  | trap => trivial
+
+/-- **SSA construction keeps `BlockGood`.** -/
+theorem BlockGood.rw {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b) (c : Cert) (l : IR.Label) :
+    BlockGood p ret (rwBlock c l b) := by
+  obtain ⟨hi, ht⟩ := h
+  refine ⟨fun i hi' => ?_, termGood_rwTerm _ _ _ ht⟩
+  obtain ⟨i, hi'', σ, n, rfl⟩ := Proof.Ssa.mem_rwBody hi'
+  exact instEvery_rwInst _ _ _ (hi i hi'')
+
+/-- The blocks of the middle end's output for a lowered function. -/
+theorem middle_good {q : Lc.Unit} (hq : Compile.lower p = .ok q) (hok : Lc.Ok q) {fn : Lc.Func} (h : fn ∈ q.funcs) :
+    ∀ lb ∈ (Compile.middleFunc fn).blocks, BlockGood p fn.sig.ret lb.2 :=
+  Proof.Ssa.func_blocks (P := BlockGood p fn.sig.ret) (fun lb hlb => BlockGood.of_every (lin_good hq hok h lb hlb))
+    ⟨fun _ h => (nomatch h), fun _ h => (nomatch h)⟩ (fun _ _ _ h => h.rw _ _)
+
 end
 
 /-! ### Selection keeps what the lowered bodies satisfy -/
@@ -241,7 +356,10 @@ theorem selInst_good {i : Cfg.Inst} (h : Linearise.InstEvery (BI p) i) :
 theorem selEdge_nil (T : Rules.ETiler) {e : Cfg.Edge} (h : e.args = []) (k : Nat) : (selEdge T e k).1 = [] := by
   simp [selEdge, h, selArgs]
 
-theorem selTerm_good {ret : Option Sty} {t : Cfg.Term} (h : Linearise.TermEvery (BC p) (BR p ret) t) :
+theorem selEdge_fst (T : Rules.ETiler) (e : Cfg.Edge) (k : Nat) : (selEdge T e k).1 = (selArgs T e.args k).1 := by
+  unfold selEdge; split; rename_i h; rw [h]
+
+theorem selTerm_good {ret : Option Sty} {t : Cfg.Term} (h : TermGood p ret t) :
     (∀ x ∈ (selTerm opt t).1, MGood p (C.usedSyms p) x) ∧
       (∀ g ∈ termSyms (selTerm opt t).2, SymGood p (C.usedSyms p) g) ∧
       (∀ w r, (selTerm opt t).2 = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
@@ -249,14 +367,14 @@ theorem selTerm_good {ret : Option Sty} {t : Cfg.Term} (h : Linearise.TermEvery 
   | jump e =>
     rw [selTerm_jump]
     refine ⟨?_, by simp [termSyms], by simp⟩
-    rw [selEdge_nil _ h]; intro x hx; exact nomatch hx
+    rw [selEdge_fst]; exact mGood_of_syms (selArgs_syms opt _ _ h)
   | branch c t f =>
     obtain ⟨hc, ht, hf⟩ := h
     have he := selExpr_syms (G := SymGood p (C.usedSyms p)) opt c 0 hc
     rw [selTerm_branch]
     refine ⟨?_, by simp [termSyms, opndSyms], by simp⟩
-    rw [selEdge_nil _ ht, selEdge_nil _ hf, List.append_nil, List.append_nil]
-    exact mGood_of_syms (toReg_syms he.1 he.2)
+    rw [selEdge_fst, selEdge_fst]
+    exact mGood_of_syms (((toReg_syms he.1 he.2).append (selArgs_syms opt _ _ ht)).append (selArgs_syms opt _ _ hf))
   | ret v =>
     cases v with
     | none => rw [selTerm_retNone]; exact ⟨by simp, by simp [termSyms], by simp⟩
@@ -287,11 +405,11 @@ theorem entryBlock_good (f : Cfg.Func) : ∀ x ∈ (entryBlock f).body, MGood p 
   · exact ⟨by simp [instrSyms, opndSyms], trivial⟩
   · exact ⟨by simp [instrSyms, opndSyms, addrSyms], trivial⟩
 
-theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : Linearise.BlockEvery (BI p) (BC p) (BR p ret) b) :
+theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b) :
     (∀ x ∈ (selBlock opt b).body, MGood p (C.usedSyms p) x) ∧
       (∀ g ∈ termSyms (selBlock opt b).term, SymGood p (C.usedSyms p) g) ∧
       (∀ w r, (selBlock opt b).term = .ret (some (w, r)) → ret.map (fun t => (Mx.width t).n) = some w.n) := by
-  obtain ⟨-, hi, ht⟩ := h
+  obtain ⟨hi, ht⟩ := h
   have := selTerm_good (opt := opt) ht
   refine ⟨?_, this.2.1, this.2.2⟩
   show ∀ x ∈ b.body.flatMap (selInst opt) ++ (selTerm opt b.term).1, _
@@ -304,13 +422,13 @@ theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : Linearise.BlockEve
 /-- **The blocks of the selected unit of a lowered unit**: their
 instructions are `MGood`, their terminators name the unit's symbols, and
 return values of their function's result width. -/
-theorem select_good (hq : lower p = .ok q) {f : Mx.Func} (hf : f ∈ (Backend.X64.select (Compile.linearise q)).funcs) :
+theorem select_good (hq : lower p = .ok q) {f : Mx.Func} (hf : f ∈ (Backend.X64.select (Compile.middle q)).funcs) :
     ∀ lb ∈ f.blocks, (∀ x ∈ lb.2.body, MGood p (C.usedSyms p) x) ∧
       (∀ g ∈ termSyms lb.2.term, SymGood p (C.usedSyms p) g) ∧ Backend.X64.retWidthOk f lb.2.term = true := by
   have hok := lower_lcOk hq
-  simp only [Backend.X64.select, Backend.X64.selectWith, Compile.linearise, List.map_map, List.mem_map, Function.comp_def] at hf
+  simp only [Backend.X64.select, Backend.X64.selectWith, Compile.middle_eq, List.map_map, List.mem_map, Function.comp_def] at hf
   obtain ⟨fn, hfn, rfl⟩ := hf
-  have hb := lin_good hq hok hfn
+  have hb := middle_good hq hok hfn
   intro lb hlb
   simp only [selFunc, List.mem_cons, List.mem_map] at hlb
   rcases hlb with rfl | ⟨lb', hlb', rfl⟩

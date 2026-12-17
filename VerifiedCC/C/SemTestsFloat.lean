@@ -557,14 +557,14 @@ theorem vol_double_bits (m m' : Mem) (av : AbiVal) (h : VolAbi T m (.float .doub
 `volatile double a[2] = {1.0};`) is a volatile write of 64 zero bits at
 the element's address (`Step.initZeroVol`, 6.7.9p10). -/
 theorem initZeroVol_double (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
-    {b ty steps i path k a stk m off sty n blk m₁ base} (hs : steps[i]? = some (.zero path))
+    {b ty path rest k a stk m off sty n blk m₁ base}
     (hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty)) (hd : sty.ty = .float .double)
-    (hv : sty.quals.volatile = true) (hall : ∀ st ∈ steps.take i, ¬ VolWrite L.target (L.comps a.unit) ty st)
+    (hv : sty.quals.volatile = true)
     (hn : objSize L.target (L.comps a.unit) sty.ty = some n) (hb : m.blocks b = some blk) (ha : blk.alive)
     (hle : off + n ≤ blk.size) (hr : (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base) :
-    Step L E log (.stmt .null (.initRest b ty steps k) a stk m) (some (.vol true (base + off) (.mk 64 0)))
-      (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a (recordEv stk (.vol true (base + off) (.mk 64 0))) m₁) :=
-  .initZeroVol hs hsub hv hall hn hb ha hle (by rw [hd, hT]; rfl) hr (by rw [hd]; nofun)
+    Step L E log (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) (some (.vol true (base + off) (.mk 64 0)))
+      (.stmt .null (.initRest b ty rest k) a (recordEv stk (.vol true (base + off) (.mk 64 0))) m₁) :=
+  .initZeroVol hsub hv hn hb ha hle (by rw [hd, hT]; rfl) hr (by rw [hd]; nofun)
 
 /-- The calls and returns outside the domain are those passing a type
 with no ABI value, `long double` (`noAbiTy`; `Step.callUB`,

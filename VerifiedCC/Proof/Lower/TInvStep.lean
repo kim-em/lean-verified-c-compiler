@@ -335,10 +335,10 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     simp only [Typed.stmt, hv, List.all_eq_true] at h₁
     exact fun st hst => h₁ st (List.mem_append_right _ hst)
   | initNil => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, h.2⟩, hs.2⟩
-  | @initStore b ty steps i path e k a stk m off sty hi hsub =>
+  | @initStore b ty path e rest k a stk m off sty hsub =>
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
-    refine ⟨⟨P, hP, .src (.inl ?_), trivial, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hf⟩
-    have := h.1 _ (List.mem_of_getElem? hi)
+    refine ⟨⟨P, hP, .src (.inl ?_), trivial, fun st hst => h.1 st (List.mem_cons_of_mem _ hst), h.2⟩, hf⟩
+    have := h.1 _ (List.mem_cons_self ..)
     simp only [Typed.initStep] at this
     have hT' : (actY P a).T = Target.x86_64_linux := rfl
     have hP' : (actY P a).P = P := rfl
@@ -348,10 +348,10 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     rw [hsub] at this
     simp only [Bool.and_eq_true] at this
     exact this.1.1.2
-  | @initStoreBF b ty steps i path e k a stk m off bf hi hbf =>
+  | @initStoreBF b ty path e rest k a stk m off bf hbf =>
     -- No store step of the slice is to a bit-field (`Typed.initStep`).
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
-    have := h.1 _ (List.mem_of_getElem? hi)
+    have := h.1 _ (List.mem_cons_self ..)
     simp only [Typed.initStep] at this
     have hT' : (actY P a).T = Target.x86_64_linux := rfl
     have hP' : (actY P a).P = P := rfl
@@ -360,17 +360,17 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     simp only [srcL] at hbf
     rw [Progress.bfSubobject_subobject hbf] at this
     cases this
-  | initZeroBF hi _ _ _ =>
-    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hs.2⟩
-  | initZero hi _ _ _ _ _ _ =>
-    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hs.2⟩
+  | initZeroBF =>
+    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_cons_of_mem _ hst), h.2⟩, hs.2⟩
+  | initZero =>
+    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_cons_of_mem _ hst), h.2⟩, hs.2⟩
   | initZeroVol =>
-    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩,
+    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_cons_of_mem _ hst), h.2⟩,
       typedF_recordEv hs.2 _⟩
-  | @initZeroSplit b ty steps i path k a stk m off sty q n hi hsub _ hv =>
+  | @initZeroSplit b ty path rest k a stk m off sty q n hsub _ hv =>
     -- No zero step of the slice has a volatile part (`Typed.initStep`).
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
-    have := h.1 _ (List.mem_of_getElem? hi)
+    have := h.1 _ (List.mem_cons_self ..)
     simp only [Typed.initStep] at this
     have hT' : (actY P a).T = Target.x86_64_linux := rfl
     have hP' : (actY P a).P = P := rfl
@@ -379,10 +379,10 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     simp only [srcL] at hsub
     rw [hsub] at this; simp only [hv] at this
     simp at this
-  | initString hi =>
+  | initString =>
     -- No string step is in the slice (`Typed.initStep`).
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
-    have := h.1 _ (List.mem_of_getElem? hi)
+    have := h.1 _ (List.mem_cons_self ..)
     simp [Typed.initStep] at this
   | iteS =>
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => have h' := stmt_ite h₁; ⟨.src (.inl h'.1), ⟨h'.2.1, h'.2.2⟩, h⟩, hs.2⟩

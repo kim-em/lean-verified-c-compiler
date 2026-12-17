@@ -140,6 +140,7 @@ theorem step_intToPtr_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C
       rw [hty] at hty'; cases hty'
       exact hq _ hf'
     | _ => simp_all
+  | convEnumFlt hk' => rcases hk' with h | h | h <;> cases h
 
 /-- **An assignment with no lowered step**: C's `Red.assign` would give
 it one. -/

@@ -388,8 +388,8 @@ theorem init_string_rows (E : EnvSpec) (k : Cont) :
       (.stmt .null (.initRest 0 cmat2 [] k) actA0 [] ((memC.update 0 blkC1).update 0 blkC2)) ∧
     (List.range 8).map blkC2.contents =
       [.int 97, .int 98, .int 0, .int 0, .int 99, .int 100, .int 0, .int 0] :=
-  ⟨.initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide),
-    .initString (i := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide),
+  ⟨.initString rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide),
+    .initString rfl rfl rfl rfl rfl rfl (by decide) rfl rfl (by decide),
     by decide⟩
 
 /-- **A store at `[1][2]` of `int a[2][3]`** evaluates its initialiser
@@ -397,7 +397,7 @@ into the `int` 20 bytes in (`Step.initStore`, `subobject`). -/
 theorem init_store_path (E : EnvSpec) (e : Ast.Expr) (k : Cont) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest 0 mat [.store #[.element 1, .element 2] e] k) actA0 [] m) none
       (.expr (.src e) (.init 0 20 intTy) (.initRest 0 mat [] k) actA0 [] m) :=
-  .initStore (i := 0) rfl rfl (fun _ h => nomatch h) (fun _ _ h => by simp at h) (fun _ h => by simp at h)
+  .initStore rfl (fun _ h => nomatch h)
 
 /-- **A zero step of the row `[1]`** zeroes its 12 bytes, 12 to 23
 (`Step.initZero`, C11 6.7.9p10, p21). -/
@@ -405,7 +405,7 @@ theorem init_zero_row (E : EnvSpec) (k : Cont) :
     Step L2 E log (.stmt .null (.initRest 0 mat [.zero #[.element 1]] k) actA0 [] matObj) none
       (.stmt .null (.initRest 0 mat [] k) actA0 []
         (matObj.update 0 (Mem.setBytes (blk0 24 16 (.object true) .unit none false) 12 (List.replicate 12 (.int 0))))) :=
-  .initZero (i := 0) rfl rfl rfl rfl rfl rfl (by decide)
+  .initZero rfl rfl rfl rfl rfl (by decide)
 
 
 def parse (src : String) : Except (List String) Ast.Program :=
@@ -484,17 +484,14 @@ theorem init_zero_split (E : EnvSpec) (k : Cont) (m : Mem) :
         actA0 [] m) none
       (.stmt .null (.initRest 0 vcube [.zero #[.element 1, .element 0, .element 0],
         .zero #[.element 1, .element 0, .element 1], .zero #[.element 1, .element 1]] k) actA0 [] m) :=
-  ⟨.initZeroSplit (i := 0) (steps := [.zero #[.element 1]]) (path := #[.element 1]) (n := 2) rfl rfl rfl rfl,
-    .initZeroSplit (i := 0) (steps := [.zero #[.element 1, .element 0], .zero #[.element 1, .element 1]])
-      (path := #[.element 1, .element 0]) (n := 2) rfl rfl rfl rfl⟩
+  ⟨.initZeroSplit (rest := []) (path := #[.element 1]) (n := 2) rfl rfl rfl,
+    .initZeroSplit (rest := [.zero #[.element 1, .element 1]])
+      (path := #[.element 1, .element 0]) (n := 2) rfl rfl rfl⟩
 
-/-- The elements the split reaches are the volatile `int`s at 16 and 20,
-each a volatile write (`volStep`), so the second waits for the first
-(`Step.initZeroVol`: no step before it writes anything volatile). -/
+/-- The elements the split reaches are the volatile `int`s at 16 and 20. -/
 theorem split_elements :
     subobject T #[] vcube [.element 1, .element 0, .element 0] = some (16, vintTy) ∧
-      subobject T #[] vcube [.element 1, .element 0, .element 1] = some (20, vintTy) ∧
-      volStep T #[] vcube (.zero #[.element 1, .element 0, .element 0]) = true := ⟨rfl, rfl, rfl⟩
+      subobject T #[] vcube [.element 1, .element 0, .element 1] = some (20, vintTy) := ⟨rfl, rfl⟩
 
 /-- The steps after both splits. -/
 def splitSteps : List InitStep :=
@@ -511,12 +508,12 @@ def vObj1 : Mem := vObj.update 0 (Mem.setBytes (blk0 32 16 (.object true) .unit 
 theorem split_vol_write (E : EnvSpec) (k : Cont) :
     Step L2 E log (.stmt .null (.initRest 0 vcube splitSteps k) actA0 [] vObj) (some (.vol true 80 (.mk 32 0)))
       (.stmt .null (.initRest 0 vcube (splitSteps.eraseIdx 0) k) actA0 [] vObj1) :=
-  .initZeroVol (i := 0) (path := #[.element 1, .element 0, .element 0]) (off := 16) (n := 4)
-    (blk := blk0 32 16 (.object true) .unit (some 64) true) rfl rfl rfl (by simp) rfl rfl rfl
+  .initZeroVol (path := #[.element 1, .element 0, .element 0]) (off := 16) (n := 4)
+    (blk := blk0 32 16 (.object true) .unit (some 64) true) rfl rfl rfl rfl rfl
     (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)
 
-/-- **And the second only after it** (C11 6.7.9p19, `Step.initZeroVol`
-asks that no step before it write anything volatile): from the split
+/-- **And the second only after it** (C11 6.7.9p19; every initialisation rule takes
+only the first step): from the split
 steps, the only event any step makes is the write at 80 (`a[1][0][0]`),
 never the one at 84 (`a[1][0][1]`); once the first is made, the write at
 84 is. -/
@@ -528,33 +525,24 @@ theorem split_vol_order (E : EnvSpec) (k : Cont) (ev : Event) (s' : State)
         (.stmt .null (.initRest 0 vcube ((splitSteps.eraseIdx 0).eraseIdx 0) k) actA0 []
           (vObj1.update 0 (Mem.setBytes (Mem.setBytes (blk0 32 16 (.object true) .unit (some 64) true) 16
             (List.replicate 4 (.int 0))) 20 (List.replicate 4 (.int 0))))) := by
-  refine ⟨?_, .initZeroVol (i := 0) (path := #[.element 1, .element 0, .element 1]) (off := 20) (n := 4)
+  refine ⟨?_, .initZeroVol (path := #[.element 1, .element 0, .element 1]) (off := 20) (n := 4)
     (blk := Mem.setBytes (blk0 32 16 (.object true) .unit (some 64) true) 16 (List.replicate 4 (.int 0)))
-    rfl rfl rfl (by simp) rfl rfl rfl (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)⟩
+    rfl rfl rfl rfl rfl (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)⟩
+  unfold splitSteps at h
   cases h with
-  | @initZeroVol _ _ _ i _ _ _ _ _ _ _ _ _ _ _ _ hs hsub hvol hord _ hb _ _ hw hrev _ =>
-    rcases i with _ | _ | _ | i
-    · simp only [splitSteps, List.getElem?_cons_zero, Option.some.injEq, InitStep.zero.injEq] at hs
-      subst hs
-      have e : subobject L2.target (L2.comps actA0.unit) vcube [.element 1, .element 0, .element 0] =
-        some (16, vintTy) := rfl
-      rw [e] at hsub; cases hsub
-      cases hw
-      simp only [vObj, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      cases hrev with
-      | known hb' _ ha =>
-        simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb'; subst hb'
-        simp only [Mem.setBytes, blk0, Option.some.injEq] at ha; subst ha; rfl
-      | fresh hb' _ ha _ =>
-        simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb'; subst hb'
-        simp [Mem.setBytes, blk0] at ha
-    · exact (hord _ (List.mem_singleton_self _) (.inl rfl)).elim
-    · simp only [splitSteps] at hs
-      simp at hs; subst hs
-      have e : subobject L2.target (L2.comps actA0.unit) vcube [.element 1, .element 1] =
-        some (24, .mk (.array vintTy (.fixed 2)) {} none) := rfl
-      rw [e] at hsub; cases hsub; cases hvol
-    · simp [splitSteps] at hs
+  | initZeroVol hsub _ _ hb _ _ hw hrev _ =>
+    have e : subobject L2.target (L2.comps actA0.unit) vcube [.element 1, .element 0, .element 0] =
+      some (16, vintTy) := rfl
+    rw [e] at hsub; cases hsub
+    cases hw
+    simp only [vObj, mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
+    cases hrev with
+    | known hb' _ ha =>
+      simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb'; subst hb'
+      simp only [Mem.setBytes, blk0, Option.some.injEq] at ha; subst ha; rfl
+    | fresh hb' _ ha _ =>
+      simp only [Mem.update, ↓reduceIte, Option.some.injEq] at hb'; subst hb'
+      simp [Mem.setBytes, blk0] at ha
 
 /-! ### At the frontend boundary
 
