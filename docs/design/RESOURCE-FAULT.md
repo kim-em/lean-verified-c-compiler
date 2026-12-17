@@ -161,10 +161,8 @@ has two consequences:
   undefined behaviour at a failed allocation in several branches, all at
   the Cfg-to-flat boundary: `SlotStep.allocSim` (`Bridge/StepSlot.lean`),
   `callIn_case` and `callInFault_case` (`Bridge/StepWait.lean`), and the
-  `¬ ∃ CallStep` branch of `callSim` (`Bridge/StepCall.lean`). Each
-  decides whether the source allocation exists (`by_cases`), and takes
-  the UB rule (`callInUB` in both callback cases) when it does not. Their
-  target-side premises differ:
+  `¬ ∃ CallStep` branch of `callSim` (`Bridge/StepCall.lean`); see each
+  for its test. Their target-side premises differ:
   * `SlotStep.allocSim` starts from a flat allocation step;
   * `callIn_case` already has the flat parameter stores (`hbp`) when it
     tests for a Cfg `BindParams` witness;
@@ -301,10 +299,8 @@ Notes on the definitions:
   (`ValidAddr`'s `∃ pl, Placement m pl ∧ pl b = a`), a comparison whose
   outcome depends on the placement (for its premises see `PtrEq`,
   `MayAlias` and `PlaceWith`) and an alignment check
-  (`Aligned`'s `∀ pl, Placement m pl → …`) all do. Through `ValidAddr`,
-  so do `RevealMore` and therefore `RedUB.placed`, `volUB`, `atomicUB`,
-  `atomicVolUB`, `volRMWUB`, `exprAggUB`, the asm rules,
-  `EnvOps.alloc`/`allocBad` and `StartupOK`.
+  (`Aligned`'s `∀ pl, Placement m pl → …`) all do; for which rules read
+  them, see `ValidAddr`, `PlaceWith` and `Aligned`'s uses.
 * **The allocation premises still ask `∃ pl, Consistent m' pl`.** A
   placement that counts exists exactly when a consistent one does
   (`placement_of_consistent`). So no memory that `Consistent` admits is
@@ -525,10 +521,8 @@ Each reveal site was checked for an undefined fallback:
     undefined, see `EnvPlaceFail.readExpose` and `Step.envPlaceUB`. `Mem.EnvPlaceFail` describes
     operations permitted up to such a read, which fails in one of two
     ways:
-    * `readExpose`: `Mem.FragsInBlock` and `Mem.ByteMayRead` of the byte
-      (see those definitions; the second keeps a reported byte that no
-      consistent placement gives impossible, as `readClosure`'s byte
-      check does), and no `ExposeFrags` of it exists;
+    * `readExpose`: see `Mem.FragsInBlock`, `Mem.ByteMayRead` and that
+      constructor;
     * `readClosure`: an `ExposeFrags` of the byte, which need not be a
       fragment, to `m₁` exists, the byte read
       agrees with it as `ReadOK` asks (`intByte m₁ c = some v` or
@@ -582,7 +576,7 @@ call of `main`:
   separate premise: a source progress result excludes stuck behaviours;
   for what `NoStuckStatement` gives, see that statement.
 * **B.** The intended source outcome is that `main` returns 0 to the
-  environment (C17 5.1.2.2.3p1), the event `.retOut` of 0 ending the
+  environment, the event `.retOut` of 0 ending the
   trace through that first return; no witness of it is proved yet
   (#350). Suppose no
   compatible `.ub` or `.envBad` prefix of a source witness releases the
@@ -600,7 +594,7 @@ behaviour by some source behaviour. It does not promise that a
 particular source divergence is realised.
 
 In the closed semantics, B's `main` returning is the call `exit(0)`
-(`mainRet`), subject to that contract.
+(`CStep.mainRet`, C17 5.1.2.2.3p1), subject to that contract.
 
 `SafeAt` applies to A and B only under its premise: `Safe` at every
 `ImageStart` of the image, for the same `E`. That is every allowed
@@ -828,16 +822,16 @@ Option (iii), as a conservative extension:
   `Behaviour.lean` nor `Correctness.lean`.
 * **It is never less defined than before (decision 72).**
 * **It follows the *Lazy addresses* principle.** Concrete addresses are
-  chosen lazily, so an address that is never observed has no bound
-  beyond fitting alone, while no bounded placement exists. The
-  hypothetical placements still constrain what can be observed.
+  chosen lazily; for where a block may lie, see `Block.Fits` and
+  `Mem.Placement`.
 
 ## 5. Follow-ups (not in the phase-2 PR)
 
 * **R1b as a matched fault (#313).** This needs four things:
   * a counterfactual reveal with no bound, defined explicitly;
   * fault transitions at the consuming steps (conversion, call, return,
-    and every other R1b constructor of `SemTestsRestriction1.table`), explicit initialisers and zero steps included), and a
+    and the other sites, explicit initialisers and zero steps included;
+    see `SemTestsRestriction1.table`), and a
     decision for the startup cases (see `openInit` and `CStep.bootUB`;
     #313 must say whether it covers them), keeping the events already made and the
     other, non-resource failures (for today's events, see each
@@ -905,9 +899,7 @@ with proof work between them. The steps are:
    of `RefinesStatement`, `NoStuckStatement` and `SafeStatement`
    (`tests/statement-deps`).
 5. Witness tests, in `VerifiedCC/C/SemTestsDeep.lean` unless another
-   module is named (`SemTestsPlacement`, `SemTestsRecursion`,
-   `SemTestsR3`, `SemTestsVla`, `SemTestsMainArgv`, `SemTestsCompLit`,
-   `SemTestsTls`):
+   module is named:
    * **Any depth.** `Proof.CStep.alloc_consistent`; `deep_places` and
      `deep_recursion_places` (`2 ^ 50` live four-byte objects have a
      placement); `params_place_beyond`.
@@ -1023,4 +1015,4 @@ declarations govern:
 * the baseline allocation and callback inventory of section 1 (see the
   allocation relations, `CallInShape`, `EnvViolation`, `Step.callInUB`);
 * the target-stack premises of section 1.1 (see `Open.Step.guard`);
-* the fixture descriptions in sections 3, 4 and 6 (see each test).
+* the fixture descriptions in section 6 (see each test).
