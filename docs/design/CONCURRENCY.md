@@ -445,80 +445,39 @@ anyway; section 5.3 and 7.2 give the argument.
     and a later use of the value, in arithmetic or a comparison, goes
     `wrong`, as for any indeterminate value. Treating it as a non-atomic
     store instead is decision D13 (b), which needs R10.
-13. **Atomic operations on a type that needs a helper word are refused
-   (restriction, fail-closed at compile time).** On the pinned runtime
-   an atomic object takes one indivisible family of paths only in two
-   cases (5.2). One is the **exact-width path**, taken when its type
-   has size 1, 2, 4, 8 or 16 and alignment at least its size, inline or
-   through `__atomic_*_N`. The other is the **lock path**, for a size
-   over 16, since no aligned 16-byte word can contain the object. Any
-   other type can reach a different path, depending on the address it is given at run time. Such types are those of size 3,
-   5, 6, 7 or 9 to 15, and those of a power-of-two size up to 16 with
-   smaller alignment, such as a structure of two `char`s or an
-   `_Atomic` aggregate that GCC 11 leaves at its base type's alignment.
-   They reach the **partial-word** paths, which load and update a
-   containing word that may hold other storage, or the **mixed** paths,
-   whose load and compare-exchange are not indivisible with respect to
-   each other. Making those accesses `wrong` would give a program that
-   C17 defines undefined behaviour, and the semantics must never do that
-   (decision 72's direction principle). So **`Intake` refuses** every
-   atomic operation whose object type is one of these, taking the type
-   as written at the operation after any cast. That covers the operators
-   and generic functions on an `_Atomic` object, `atomic_init`, and the
-   GNU `__atomic` builtins. The refusal is static, because the type
-   decides it. **Raw references to the generic helper symbols are
-   refused too**: a declaration or call that names `__atomic_load`,
-   `__atomic_store`, `__atomic_exchange` or `__atomic_compare_exchange`
-   directly, through an `asm` label or through an alias, passes a byte
-   count and a `void *`. It could reach a mixed path, such as size 4 at
-   offset 7 of a 16-byte-aligned buffer, with no atomic operand type for
-   intake to check. The frontend's own lowering of the builtins is the
-   only accepted route to them. The pinned frontend lowers a builtin
-   to an ordinary external `.call` (`libatomicCall`,
+13. **Atomic operations beyond the word path are refused
+   (restriction, fail-closed at compile time).** 1.4's N5 refuses every
+   atomic operation on an object that is not lock-free and every
+   `libatomic` call for an object that is not naturally aligned and of
+   1, 2, 4 or 8 bytes, taking the type as written at the operation after
+   any cast; the accepted operations are on the word path (5.2), which
+   accesses exactly the object. **Raw references to the generic helper
+   symbols are refused too**: a declaration or call that names
+   `__atomic_load`, `__atomic_store`, `__atomic_exchange` or
+   `__atomic_compare_exchange` directly, through an `asm` label or
+   through an alias, passes a byte count and a `void *` with no atomic
+   operand type for intake to check. The pinned frontend lowers a
+   builtin to an ordinary external `.call` (`libatomicCall`,
    `CFrontend/Elab/Expr.lean`), which can reuse an existing declaration
-   of the symbol. So the call's shape cannot tell a generated call from
-   a handwritten one, and the check runs **on the unit before
-   lowering**: a declaration whose name or `asm` label is one of those
-   symbols, or an `alias` attribute that targets one, is refused there.
-   The calls that lowering then generates are the only references left.
-   **Assembly is covered too.** Intake refuses an inline or
-   top-level `asm` template that names a generic helper symbol, or that
-   defines a symbol alias (`.set`, `.equ`, `.weakref`). The
-   linked-image check also rejects any reference from a verified unit's code to those symbols other
-   than the call sites that the compiler records for its own lowered
-   calls. It checks the loader's binding of each symbol (its
-   `R_X86_64_JUMP_SLOT` in `.rela.plt`) separately, as a validated PLT binding and not as a call site. The exact relocation
-   forms are for C4c (section 12). Whether an access goes to a whole, dedicated block cannot
-   be decided at intake, so these types are refused outright. An
-   accepted program therefore never reaches a partial-word or mixed
-   helper **through a generated helper call or a reference that intake
-   can identify**. An indirect call through an environment-supplied
-   pointer can reach either path, under the ordinary foreign-call
-   contract (2.6). **No generated path touches a byte outside its object**, so
-   generated code needs no race exemption for neighbouring bytes:
-   every inline atomic instruction of 7.1 (`mov`, `xchg`, the `lock`
-   forms, the `cmpxchg` loops, `cmpxchg16b`, the flag's byte `xchg`)
-   has the object's width, at an address aligned to it (1.1: sizes 1,
-   2, 4, 8 and 16, aligned to their size; 1.4 refuses the rest); the
-   accepted sized and generic helper paths (exact-width, and the lock
-   path's copy of exactly `size` bytes, 5.2) access exactly the object;
-   and the paths that touch neighbouring bytes (partial-word and mixed)
-   are reached only by the types this item refuses. An exact-width type's alignment keeps every
-   address the program can form without undefined behaviour
-   (6.3.2.3p7) on the exact-width path. **The semantics does not check
-   that conversion** (an `int *` formed through `void *` from offset 7
-   of a byte buffer is unchecked, `docs/C-SEMANTICS.md`, *Alignment*),
-   so the check is made at the call, fail-closed: a generated helper
-   call of an exact-width type whose address is not aligned to the size
-   is `wrong`, since its pointer came from a conversion that 6.3.2.3p7
-   makes undefined. A larger
-   object is always on the lock path. **Every generated call to the four generic symbols, whatever its size** (the lock path, and the exact-width
-   generic calls such as a runtime-order load of an aligned `_Atomic
-   int`, 1.2.9), stays refused at intake until
-   kim-em/lean-c-frontend#228 reports the lowering's call sites (6.2);
-   the raw-reference refusal above is permanent, and the sized entry points and the lock-free query do not wait. Each type-based refusal's message names the type's size and alignment, and a raw-reference refusal names the symbol. 1.4 lists the
-   refusal, and supporting odd-size atomics without a dedicated block is
-   open (section 12). Tests: deferred to PR C4c.
+   of the symbol, so the check runs **on the unit before lowering**: a
+   declaration whose name or `asm` label is one of those symbols, or an
+   `alias` attribute that targets one, is refused there, as is an inline
+   or top-level `asm` template that names one or defines a symbol alias
+   (`.set`, `.equ`, `.weakref`). The linked-image check rejects any other
+   reference from a verified unit's code to those symbols than the call
+   sites the compiler records for its own lowered calls, and checks
+   each symbol's `R_X86_64_JUMP_SLOT` binding separately (relocation
+   forms: C4c, section 12). **The semantics does not check the pointer
+   conversion** (`docs/C-SEMANTICS.md`, *Alignment*), so a generated
+   helper call whose address is not aligned to the size is `wrong`,
+   since its pointer came from a conversion that 6.3.2.3p7 makes
+   undefined. **Every generated call to the four generic symbols** (such
+   as a runtime-order load of an aligned `_Atomic int`, 1.2.9) stays
+   refused at intake until kim-em/lean-c-frontend#228 reports the
+   lowering's call sites (6.2); the raw-reference refusal is permanent,
+   and the sized entry points and the lock-free query do not wait. A
+   type-based refusal's message names the type's size and alignment, and
+   a raw-reference refusal names the symbol. Tests: deferred to PR C4c.
 14. **Runtime orders that the frontend makes `seq_cst`
     (strengthening).** At the reviewed frontend revision, an order that
     is not a constant does not always reach `libatomic`: `memOrderOf`
@@ -1981,24 +1940,17 @@ its whole location:
   the whole object, a read or an update;
 - **copy-register forms for the `libatomic` helpers**: `EnvOp.aloadR a n
   r o`, `EnvOp.astoreR a n r o` and `EnvOp.armwR a n rOld rNew o (ret :
-  Option Addr) (val : Option Addr)`, whose labels carry the address, the
-  length, the register numbers, the order, the result buffer and the
-  desired buffer, and no bytes. The exact-width form has `val = none`,
-  its `rNew` coming from the register. With `ret = some r` the RMW
-  writes the old value to `*r` (an ordinary write, origin `prog`)
-  **inside the operation: on the lock path before its release snapshot, on the exact-width path after it** (5.2). The
+  Option Addr)`, whose labels carry the address, the length, the
+  register numbers, the order and the result buffer, and no bytes;
+  `rNew` comes from the register. With `ret = some r` the RMW writes
+  the old value to `*r` (an ordinary write, origin `prog`) **inside the
+  operation, after its release snapshot** (5.2). The
   call is one step (the `docs/TRUST.md` premise of the 2026-12-17 scope
   ruling: each `libatomic` helper call is one atomic step for
   C-observable effects, and an `_Exit` inside a helper is outside the
-  model); the order of its accesses still decides which clock each is checked with. On the lock path the acquiring read of the object fixes the entry the RMW follows, then the `*ret` copy, then the `*val` read, and the install with its release comes last; on the exact-width path the locked instruction reads and installs, and the `*ret` copy follows, outside its release snapshot. The lock-path form also takes the
-  desired buffer, `val = some v`, and **fills `rNew` by reading `*v`
-  inside the operation, after the acquire and the `*ret` write**. The
-  order is the pinned 24-byte lock-path `__atomic_exchange`'s: read the
-  old object (the acquire), copy it to `*ret`, read `*val`, install the
-  replacement (the release). So a peer that acquires the replacement
-  reads `*ret` without a race, and a producer that initialises `*val`
-  and release-stores the old value is ordered before the helper's `*val`
-  read by an acquire exchange that reads that store. The atomic part of
+  model); the order of its accesses still decides which clock each is
+  checked with: the locked instruction reads and installs, and the
+  `*ret` copy follows, outside its release snapshot. The atomic part of
   a helper reads into or writes from a copy register, as its buffer
   accesses do (`readRep`, `writeRep`), so the label exposes nothing and
   a pointer stored through the helper keeps its fragments. The
@@ -2013,9 +1965,7 @@ its whole location:
   register-based. Tests: deferred to PR C4c.
 
 Here `o` is one of the C orders, and `n` is the size of the object: 1,
-2, 4 or 8 for a lock-free object, as for the units' atomics, and
-otherwise the object's size, whatever it is (16 for `__int128` or
-`_Atomic double _Complex`, or a structure's size). The location is the
+2, 4 or 8, as for the units' atomics (N5). The location is the
 whole object, with one modification order (3.2), so a `libatomic`
 operation never tears. **The generic compare-exchange is one
 operation**, `EnvOp.acas a n pe pd s f ok`, which keeps both inputs and
@@ -2059,24 +2009,15 @@ before elaboration, where it is still visible, whatever path the call
 lowers to, until the frontend preserves or rejects the read; fixing
 #160 alone does not lift it (1.4), and the generic compare-exchange
 stays refused at intake until kim-em/lean-c-frontend#228 (1.2.13).
-**Which buffers are read depends on the path**, the helper's dispatch
-(5.2); accepted programs reach only two (1.2.13), and the contract
-allows exactly the taken path's access sequences. The **exact-width
-path** (an object of 1, 2, 4, 8 or 16 bytes at a multiple of its size)
-loads `*pd` before the locked instruction whatever the outcome, reading
-`*pe` first for 1, 2, 4 and 8 bytes and `*pd` first for 16. The **lock
-path** (an object over 16 bytes) makes the object's read first, as the
-acquiring read (with the success or failure order's acquire), then
-`*pe`, then, on a match, `*pd`, both checked with the joined clock
-(3.2). Neither path retries. The partial-word paths are not reached by
-accepted programs; their two-step contract is the open item of section
-12, and `EnvOp.aobserve` (C2e) is reserved for it. On success the call
+**Which buffers are read**: accepted programs reach only the word
+path (N5, 5.2), which loads `*pe` and then `*pd` before the locked
+instruction whatever the outcome, and does not retry. On success the call
 writes the `*pd` register as an RMW with order `s`; on failure it reads
 with order `f` and writes the entry's bytes to `*pe` with `writeRep`.
 Copy registers are numbered, so reading `*pd` does not overwrite the
 saved `*pe`. The call is one step (the `docs/TRUST.md` one-step premise
 of the 2026-12-17 scope ruling), so the write-back is part of it; the
-path order decides only which clock each access is checked with. A
+access order decides only which clock each access is checked with. A
 lock-free failed compare-exchange is `EnvOp.acasFail a n old o`: in the
 source a read with the failure order, on the target a locked
 instruction, which needs the buffer empty (5.2, 7.1), so failed
@@ -2094,28 +2035,21 @@ a writable object**, whatever the outcome, as 1.2.7 requires of the
 inline one; the check is the step's, and 3.3's precedence orders it with
 the step's buffer-access verdicts (a foreign race on the `*expected`
 read gives `envWrong` only if no program-side failure, a `prog`-with-`prog` violation or an invalid operand such as a non-writable object, is
-found). **The caller's buffers are checked on the path that accesses
-them**, with the program charged: a `writeRep` to a non-writable `*pe`
+found). **The caller's buffers are checked as they are accessed**, with the
+program charged: a `writeRep` to a non-writable `*pe`
 after a mismatch is `wrong` (6.7.3p7), not `EnvBadOps.writeBad`, and so
 is a read of `*pe`, `*pd` or `*val` through an invalid pointer; a match
 writes nothing to `*pe` and needs no write permission there. **For the
 public C17 functions this is a strengthening** (1.2 item 23): 7.1.4p1
 makes such a pointer undefined whatever the comparison gives, but GCC
 11's `<stdatomic.h>` expands to the GNU builtin, so the semantics gives
-both the GNU helper's path-sensitive reading.
-On the target such an operation is indivisible too; whether it drains
-the buffer depends on the path (5.2), a premise about the pinned
-`libatomic`. For an object that is not lock-free, the premise holds as
-long as every **atomic** access to it goes through `libatomic` **by the
-path its placement selects**, which the frontend guarantees for the
-units; any other atomic access is a mixed-size access (1.2.6). The
-**path family is a property of the location** (exact-width or lock),
-for every party. The sized entry points require natural alignment at
+both the GNU helper's reading.
+On the target such an operation is a locked instruction, which drains
+the buffer (5.2), a premise about the pinned `libatomic`. The sized entry points require natural alignment at
 their size, and a misaligned sized call by the units is `wrong`; it is
 a GNU entry point outside C17. `__atomic_test_and_set` on byte storage
 follows what GCC 11 emits for it (decision 43), and is refused at intake
-where that is not obvious. An environment atomic access to a lock-path
-location that does not take its locks is `envBad`. Non-atomic accesses
+where that is not obvious. Non-atomic accesses
 are constrained only by 3.2's rules. A lock-free object may be reached
 both inline and through the helper at the same width (1.2.9), sharing
 one modification order. Tests: deferred to PR C4c.
@@ -3999,10 +3933,9 @@ buffered (a buffered clear would allow an outcome the pinned runtime
 forbids). **The clears check their own order rule** (7.17.8.2p2):
 `acquire` and `acq_rel` are `wrong`, and `consume` is taken as
 `relaxed`; as a store, the clear does not continue another thread's
-release sequence (5.1.2.4p10). **The volatile policy of R11 applies to
-them too**: `Intake` refuses a call whose argument, before conversion,
-points to a `volatile`-qualified `atomic_flag`, and **their address may
-not be taken** (any use other than as a direct callee is refused).
+release sequence (5.1.2.4p10). **N1 covers them too** (a call whose
+argument, before conversion, points to a `volatile`-qualified
+`atomic_flag` is refused), and **their address may not be taken** (any use other than as a direct callee is refused).
 **A pointer that the environment supplies** to one of these functions,
 or to any other `libatomic` entry point (a foreign factory's return
 value, or `dlsym`'s), is outside these checks and contracts: a call
@@ -4019,9 +3952,9 @@ the unit's buffers (`*out`, `*val`, `*ret`, `*expected`) have origin
 `prog`. So a race between two such calls' object accesses is the
 environment's (`envWrong`), never the program's undefined behaviour
 (6.2), while a race on a caller buffer is still the program's (`wrong`,
-3.3). 1.2.13's checks and the volatile policy do not apply, since the
-unit performs no atomic; a `volatile` flag passed to such a call gets no
-`Event.vol` (1.4). These are the coordinator's rulings.
+3.3). 1.2.13's checks do not apply, since the unit performs no
+atomic; a foreign `volatile` flag passed to such a call gets no
+`Event.vol` (N1). These are the coordinator's rulings.
 Tests: deferred to PR C6.
 
 **Dispatch for generated calls sees the site on both sides**: the call
@@ -4060,43 +3993,40 @@ and the fences select their contracts by symbol, at a recorded site or
 not, so a direct `(atomic_thread_fence)(memory_order_release)` keeps its
 release edge. The site does not choose a history: the key is the span
 (block, offset, width; 1.2.6), which the arguments give. `AbiMatch`
-compares the site like any other argument. **What the static check
-cannot see is treated as non-`volatile`**: a `volatile` object reached
-through a cast (`(atomic_flag_clear)((void *)&f)`, which C17 allows) at
-any `libatomic` entry point is an ordinary atomic access with no
-`Event.vol` (1.4). Tests: deferred to PR C6.
+compares the site like any other argument. **A `volatile` atomic
+object defined only in a foreign component** and reached at a
+`libatomic` entry point is an ordinary atomic access with no
+`Event.vol` (N1). Tests: deferred to PR C6.
 - `(atomic_flag_clear)(&f)` and `(atomic_flag_test_and_set)(&f)` on a
-  visible `volatile atomic_flag f` are refused by `Intake`;
-- the same calls through a `void *` round trip are defined, with no
-  `Event.vol`;
-- `union { volatile _Atomic int v; _Atomic int x; }` is refused by
-  `Intake`, as every union with overlapping `_Atomic` members is (1.2.6);
-- a generic helper load of a `volatile _Atomic int` member of a
-  non-volatile structure through `void *` is defined, with no
-  `Event.vol`. That includes the **lock-free query**,
-  `__atomic_is_lock_free(size, ptr)`, which the frontend emits when it
-  cannot fold the question. Its contract makes no memory operation and
-  returns the pinned runtime's answer, a function of the size and of the address (its offset within an aligned helper word, not only its alignment), so repeated queries agree; it never dereferences
-  the pointer, so a typed null is a valid argument (7.17.5.1, footnote
-  260). The query makes no access, so it is not refused, though intake refuses every atomic operation on a type that can reach a partial-word or mixed path, and every generated call to the four generic symbols until kim-em/lean-c-frontend#228 (1.2.13). **Three departures from 7.17.5.1p3** ("consistent for
-  all pointers of the same type"), all recorded in `docs/TRUST.md` by C6, as
-  the semantics follows the runtime: (1) for sizes up to 8 other than 1,
-  2, 4 and 8 the answer is address-sensitive (above 8 the pinned query
-  returns false unconditionally); (2) for an aligned 16-byte object on
-  the resolved AVX/CX16 path (5.2) the operations are machine atomics
-  but the query returns false, consistent for the type but not
-  describing the implementation selected, so a program that relies on
-  it to tell whether those operations lock is outside what the runtime
-  gives; (3) an `_Atomic` aggregate formed before its base type was
-  complete keeps the base alignment in GCC 11 (and the pinned frontend),
-  so it is address-sensitive too. Otherwise, for sizes 1, 2, 4, 8 and
-  16, GCC raises the `_Atomic` type's alignment to its size and every
-  object gets the same answer. The raw GNU builtin on a pointer that is
-  not naturally aligned is address-sensitive as well; such a pointer
-  cannot point to an `_Atomic` object (6.3.2.3p7), so this is a GNU
-  contract outside C17, and the contract returns the runtime's answer.
-  Without `LibatomicOK`, `E` could give those entry points
-  `Contract.any`. Tests: deferred to PR C6.
+  `volatile atomic_flag f` of a unit are refused by `Intake` (N1);
+- the same calls on a foreign `volatile atomic_flag` reached through a
+  `void *` are defined, with no `Event.vol`;
+- `union { _Atomic int x; int i; }` in a unit is refused by `Intake`
+  (N2).
+
+**The lock-free query**, `__atomic_is_lock_free(size, ptr)`, which the
+frontend emits when it cannot fold the question, makes no memory
+operation and returns the pinned runtime's answer, a function of the
+size and of the address (its offset within an aligned helper word, not
+only its alignment), so repeated queries agree; it never dereferences
+the pointer, so a typed null is a valid argument (7.17.5.1, footnote
+260). The query makes no access, so it is not refused, though N5
+refuses every atomic operation on an object it reports not lock-free.
+**Two departures from 7.17.5.1p3** ("consistent for all pointers of
+the same type"), both recorded in `docs/TRUST.md` by C6, as the
+semantics follows the runtime: (1) for sizes up to 8 other than 1, 2,
+4 and 8 the answer is address-sensitive (above 8 the pinned query
+returns false unconditionally); (2) an `_Atomic` aggregate formed
+before its base type was complete keeps the base alignment in GCC 11
+(and the pinned frontend),
+so it is address-sensitive too. Otherwise, for sizes 1, 2, 4 and
+8, GCC raises the `_Atomic` type's alignment to its size and every
+object gets the same answer. The raw GNU builtin on a pointer that is
+not naturally aligned is address-sensitive as well; such a pointer
+cannot point to an `_Atomic` object (6.3.2.3p7), so this is a GNU
+contract outside C17, and the contract returns the runtime's answer.
+Without `LibatomicOK`, `E` could give those entry points
+`Contract.any`. Tests: deferred to PR C6.
 
 **`Tso.MainTls L st s₀ tls`** is the initial thread's counterpart of the
 `spawn` checks (2.4), which `Open.LinkLoaded` does not give: the initial
@@ -4190,22 +4120,11 @@ statements are stated the same way, over thread-tagged events:
   may erase an access to a volatile range only at a PC in that table.
   **The table is checked, not trusted to be harmless**: `compile`'s
   check admits a PC only if it is an instruction the lowering emitted
-  for an inline atomic node whose lvalue type is not `volatile` (the
-  cast-hidden forms of 1.4), and the statements take the table through
+  for an inline atomic node (never `volatile`, N1), and the statements take the table through
   that check; unrecorded PCs keep the live-range rejection. Because
   `live` depends on the prefix, C6 adds prefix-indexed forms of `Chop`,
   `SameBy` and `HasPrefixBy`, trusted text for Kim's review.
   Tests: deferred to PR C6.
-- **C2's `xchg` case carries over, keyed by the instruction**:
-  `X64Event.mem` alone carries only addresses, access kinds and bytes,
-  and a `lock xadd` or `lock cmpxchg` can have the same footprint as an
-  `xchg`. So the machine's `mem` event also carries a checked
-  instruction-kind tag, a machine fact set from the decoded instruction,
-  and only an access list tagged `xchg` that reads and then writes the
-  same volatile span matches one C volatile write event and no read
-  (5.2). This is a requirement on ABI-MATCH's `X64Event` and `AccsMatch`
-  (its PRs B and C). Tests: deferred to PR C6.
-
 `ConcRefinesAt` becomes `RefinesBy (Abi.TEvMatch …)`. `ConcNoStuckAt`
 uses `ImprovesBy`. In `ConcSafeAt`, `bt = bs` becomes
 `SameBy (Abi.TEvMatch …) bt bs`. The environment-failure case becomes
@@ -4305,10 +4224,10 @@ execution only under these hypotheses, each stated in 3.1:
   refuses side effects and atomic operations in the argument, and the
   rest cannot be seen statically);
 - lifetime-end verdicts are lifetime violations, not races (1.2.10);
-- it has no overlap verdict (1.2.6: an atomic access overlapping a
-  history at another offset or width without being ordered after it,
-  undefined by omission for C17's atomics and a restriction for the GNU
-  builtins);
+- it reaches no narrowing verdict of 1.4 (N3 or N4: a mixed-size or
+  overlapping access to atomic storage, or in-place reallocation or
+  unmapping of it, while another thread is live), which C17 defines and
+  the model leaves out;
 - every library call's **memory accesses are the ones C17 gives it**.
   An execution that takes a documented runtime departure that changes
   a call's accesses is outside the corollary, because a race that C17
@@ -4337,17 +4256,11 @@ execution only under these hypotheses, each stated in 3.1:
   (7.22.3.1p2), so it has no object for the access, whether or not any
   allocator edge is used; and, as above, it relies on no allocator edge
   such a call enabled. Tests: deferred to PR C6.
-- **no two distinct overlapping `_Atomic` members of one foreign
-  union are both accessed atomically in it** (1.2.6 and 3.1, the same
-  predicate): a union defined only in a foreign component, whose
-  members' histories the span key would merge. A union with one `_Atomic`
-  member and an overlapping ordinary member stays in (the 1.2.11
-  reading). Tests: deferred to PR C6.
 - the corollary is about **memory-model consistency**, not about the
   library's results: an execution that uses a documented runtime
   departure's answer (the `aligned_alloc` success for an unsupported
   alignment, 2.2, within the two exclusions above, or the
-  address-sensitive, under-aligned-aggregate and 16-byte lock-free query
+  address-sensitive and under-aligned-aggregate lock-free query
   answers, 6.2) is covered by it only as a memory-model execution, as
   3.1 says, not as evidence that those answers conform.
 
@@ -4560,7 +4473,7 @@ once, which the per-thread proofs plug into:
      position given by its drain order. **S is built from the
      linearisation points of the source's `seq_cst` operations**, not
      from locked instructions as such: a `seq_cst` store or RMW at its
-     `xchg` or locked instruction (a `libatomic` helper call, the 16-byte exact-width store included, at its one environment step, which the one-step premise of `docs/TRUST.md` makes atomic for C-observable effects; a failed helper compare-exchange with `seq_cst` failure order is a read in S at that step), a
+     `xchg` or locked instruction (a `libatomic` helper call, at its one environment step, which the one-step premise of `docs/TRUST.md` makes atomic for C-observable effects; a failed helper compare-exchange with `seq_cst` failure order is a read in S at that step), a
      `seq_cst` load at the `mov` that reads (from `mem` or from its own
      buffer), **a compare-exchange that fails with `seq_cst` failure
      order at its locked instruction** (the failed `lock cmpxchg`,
@@ -4697,15 +4610,15 @@ base. Arrows show what each depends on.
 | **C0** | this note | review | — |
 | **C1** | `docs/PROFILE.md`: the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire` | docs | C0 |
 | (merged) | sequential atomics (#165, `e53fc60b7`: `AtomicStep` and its labels, 4.1–4.2); TLS (#156, `0f69aad87`: `TlsMap`, `resolveIn`, `mainTls`, 4.3); "atomics" and "tls" below name these merged slices | yes | — |
-| **C2** | `Open.Step.vol`: the same-span read and write case for `xchg`, emitting one volatile write event (5.2); its test with the `seq_cst` `volatile _Atomic` store | yes | atomics |
-| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `tlsPriv`, `threadReserve` and `threadCancel` (with `spawn` naming the reservation it consumes), `exitEnter`, `mallocBlock`, `astore` (with a `locked` flag for a store the target performs as a locked instruction), `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
+| **C2** | removed by the 2026-12-17 narrowing ruling (N1 refuses `volatile` atomics, so no `xchg` writes a volatile span) | | |
+| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `tlsPriv`, `threadReserve` and `threadCancel` (with `spawn` naming the reservation it consumes), `exitEnter`, `mallocBlock`, `astore` (with a `locked` flag for a store the target performs as a locked instruction), `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (the widths 1.2.13 accepts for `libatomic`: exact-width and over 16 bytes) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, every call to the four generic symbols, exact-width ones included, and so the lock path (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions*; `thrd_sleep`'s contract reads `*duration` (7.26.5.7p2) before the suspension as an access of the caller's buffer, with origin `prog`, writes `*remaining` only when it reports an interruption and `remaining` is not null, and allows `remaining` to alias `duration`, with contract tests for success (no write), interruption with a null `remaining` and interruption with shared storage, and with a regression in which a peer's unordered write of the `timespec` races with the call | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the lock path and the generic forms; ABI-MATCH's PR C (decision 50:b's switch) for the address-matched foreign call (6.2), a post-switch stage of C4c that C6's pre-switch statements do not use |
-| **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) and runtime-order helpers (R11) | no | C4b, C4c, the frontend request of section 11 for R11 (and R10 under D13 (b)) |
+| **C4c** | the environment's atomic operations (the widths N5 accepts for `libatomic`: 1, 2, 4 and 8 bytes, naturally aligned) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, every call to the four generic symbols (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions*; `thrd_sleep`'s contract reads `*duration` (7.26.5.7p2) before the suspension as an access of the caller's buffer, with origin `prog`, writes `*remaining` only when it reports an interruption and `remaining` is not null, and allows `remaining` to alias `duration`, with contract tests for success (no write), interruption with a null `remaining` and interruption with shared storage, and with a regression in which a peer's unordered write of the `timespec` races with the call | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the generic forms; ABI-MATCH's PR C (decision 50:b's switch) for the address-matched foreign call (6.2), a post-switch stage of C4c that C6's pre-switch statements do not use |
+| **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) | no | C4b, C4c, the frontend request of section 11 for R10 under D13 (b) |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
-| **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |
+| **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4) |
 | **C5c** | the grouped `libatomic` operations: covered by the one-step premise (TRUST.md); the grouped library operation lists (5.2) against their contracts | no | C4c, C5 |
 | **C5b** | TSO litmus tests (the SDM's examples); hardware litmus harness, nightly | no | C5 |
 | **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`, and, once decision 50:b's switch (ABI-MATCH PR C) has landed, the thread-aware lift `Abi.TEvMatch` with `RefinesBy`/`ImprovesBy`/`SameBy` (6.2); statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements) | statements | C4b, C4c, C5 (C4b so that the goldens fingerprint the fence and `seq_cst` rules); ABI-MATCH's PR C if it lands first |
@@ -4863,24 +4776,11 @@ To `kim-em/lean-verified-asm`, label `cross-repo`:
 
 A second request, to `kim-em/lean-c-frontend`, label `cross-repo`:
 
-> **[from lean-verified-c-compiler] Two atomics questions: `volatile`
-> through runtime-order helpers, and `atomic_init`**
+> **[from lean-verified-c-compiler] Two atomics questions: `atomic_init`,
+> and generic-helper call sites**
 >
-> 1. An atomic operation on a `volatile` object that lowers to a
-> `libatomic` call (a non-constant order, or an object that is not
-> lock-free) goes through `genLoad` (and the store and RMW
-> counterparts), which pass the address as `void *`, so the `volatile`
-> qualifier is lost. The same happens to a `volatile` buffer argument
-> (`out`, `val`, `ret`, `expected`, `desired`), which `typedBuf` refuses
-> inline but the fallback passes as `void *`. Could the elaborator
-> reject both (diagnostic `atomic.volatile-helper`, say)? Tests: a
-> runtime-order load of a `volatile _Atomic int`, a constant-order load
-> of a `volatile _Atomic` 16-byte structure, and a generic load from an
-> ordinary object into a `volatile` buffer, are refused. The same
-> question for `atomic_flag_clear` and `atomic_flag_test_and_set` on a
-> `volatile atomic_flag`: the inline lowering through
-> `derefAs p ucharT` drops the qualifier. Keeping it, or refusing, both
-> work for us.
+> 1. (Withdrawn by the 2026-12-17 narrowing ruling: our intake now
+> refuses every `volatile` atomic before lowering.)
 >
 > 2. (Only if we decide to treat initialisation as non-atomic; our
 > current proposal treats it as a relaxed store, as GCC does.)
@@ -4908,12 +4808,11 @@ A second request, to `kim-em/lean-c-frontend`, label `cross-repo`:
 > the function and the call's position in the AST? A handwritten call
 > to the same symbol has the same AST, so only the lowering can say
 > which calls it made. A test: a unit with one builtin `__atomic_load`
-> on a 24-byte structure reports one site, and a unit declaring the
+> of an `_Atomic int` with a runtime order reports one site, and a unit declaring the
 > symbol through an `asm` label reports none.
 >
-> Item 1 blocks requirement R11 of `lean-verified-c-compiler`'s
-> `docs/design/CONCURRENCY.md` (milestone 10); item 2 is conditional
-> on its decision D13; item 3 blocks the generic helpers' provenance
+> Item 2 is conditional on decision D13 of `lean-verified-c-compiler`'s
+> `docs/design/CONCURRENCY.md` (milestone 10); item 3 blocks the generic helpers' provenance
 > premise (6.2).
 
 ## 12. Open for implementing PRs
@@ -4934,18 +4833,6 @@ the pinned runtime, writes the contract and adds the regression.
   back to `clone` on `ENOSYS`, even when creation succeeds. The
   `thrd_create` contract should make these accesses by 2.3's rule, and
   a regression should check the value and the race on a shared `errno`.
-- **Supporting odd-size atomics without a dedicated block.** Intake
-  refuses every atomic operation on a type that needs a partial-word or
-  mixed `libatomic` path (1.2.13, 1.4). Lifting that refusal needs one
-  of two things. Either the helper word must be dedicated storage, with
-  a compiler placement rule, an allocator premise (including the
-  allocator's buffered stores at the hand-off) and a link layout
-  premise. Or every neighbour's writes must be visible to the source,
-  so that they justify helper retries. It also needs the partial-word
-  contracts: a two-step compare-exchange with its snapshot
-  (`EnvOp.aobserve`), and the retry rule for store, exchange and
-  compare-exchange. Findings about helper-word sharing (rounds 79 to 82)
-  are answered by this item.
 - **Round 89, finding 1: the relocation forms of the helper-symbol
   link check.** The call-site relocations of lowered helper calls
   (`R_X86_64_PLT32`) and the loader's binding (`R_X86_64_JUMP_SLOT` in
