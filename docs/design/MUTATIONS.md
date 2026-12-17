@@ -4554,8 +4554,8 @@ The definitions of `Target/X64/Abi.lean` (`InWindow`, `ArgsAt`, `AlOk`,
 (`abiInt`, `abiScalar`, `SigCovered`; docs/design/ABI-MATCH.md, section 4), tested
 directly by `VerifiedCC/Target/AbiTests.lean`, which imports only them.
 Each mutant was run once (`scripts/mutation_check.py -j 4`, without the
-artifact cache) and killed by the named test. The last twenty-nine rows
-were added after Codex's first to fifth reviews of PR #260;
+artifact cache) and killed by the named test. The last thirty-five rows
+were added after Codex's first to sixth reviews of PR #260;
 `m50-inwindow` was retargeted after the second, and `m50-sig-variadic`
 rewritten after the third (when `SigCovered` began to require a
 prototype for a call in).
@@ -4617,3 +4617,9 @@ prototype for a call in).
 | `m50-sig-atomic` | C/AbiDomain | abiScalar: an atomic type is not its non-atomic type | Target/AbiTests `sigCovered_atomic` | not measured |
 | `m50-callin-top` | Target/X64/Abi | AbiMatch: a call in's stack window ends above the event's top | Target/AbiTests `not_abiMatch_callIn_stack_top` | not measured |
 | `m50-membytes-zero` | Target/X64/Abi | memBytes: an unmapped byte reads as zero | Target/AbiTests `not_argsAt_hole` | not measured |
+| `m50-sig-enum-in` | C/AbiDomain | SigCovered: a call in may take an enumerated parameter | Target/AbiTests `not_sigCovered_enum_param_in` | not measured |
+| `m50-sig-valist-atomic` | C/AbiDomain | SigCovered: an atomic va_list parameter is not a va_list parameter | Target/AbiTests `not_sigCovered_atomic_vaList_in` | not measured |
+| `m50-callout-top` | Target/X64/Abi | AbiMatch: a call out's stack window ends above the event's top | Target/AbiTests `not_abiMatch_callOut_top` | not measured |
+| `m50-callout-al-state` | Target/X64/Abi | AbiMatch: a call out's %al is read from a state with %rax cleared | Target/AbiTests `abiMatch_callOut_sse` | not measured |
+| `m50-retout-state` | Target/X64/Abi | AbiMatch: a return out's result is read from no registers | Target/AbiTests `abiMatch_retOut` | not measured |
+| `m50-extret-state` | Target/X64/Abi | AbiMatch: an environment return's result is read from no registers | Target/AbiTests `abiMatch_extRet` | not measured |

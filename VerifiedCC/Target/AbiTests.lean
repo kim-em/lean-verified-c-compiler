@@ -455,6 +455,24 @@ theorem not_abiMatch_callOut_stack_byte :
   change memBytes stk 0x1018 8 = _ at this
   rw [stack9] at this; revert this; decide
 
+/-- A call out's stack window ends at its own `top`: the seventh `long`,
+mapped correctly at `top`, is not an argument. -/
+theorem not_abiMatch_callOut_top :
+    ¬ AbiMatch X (.extCall "f" ((eightB.take 6) ++ [.mk 64 0x1817161514131211])) (.callOut 0x2000 callMd 0x1010) := by
+  rintro ⟨-, ⟨tys, htys, -, h⟩, -⟩
+  cases htys
+  have := (h 6 _ _ rfl rfl).1
+  dsimp only [InWindow] at this; revert this; decide
+
+/-- A call out passing a `double` in `%xmm0` with `%al = 1`. -/
+theorem abiMatch_callOut_sse :
+    AbiMatch X (.extCall "f" [.sse 64 0x4000000000000000]) (.callOut 0x2000 (md 0 0 1 0x1008 0x4000000000000000) 0x2000) := by
+  refine ⟨rfl, ⟨_, rfl, by decide, ?_⟩, ⟨_, rfl, by decide, by decide⟩, rfl, by decide⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha => cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | _ + 1, hv, _ => simp at hv
+
 /-- A call out passing a `double` with `%al = 0` does not match. -/
 theorem not_abiMatch_callOut_al :
     ¬ AbiMatch X (.extCall "f" [.sse 64 0]) (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) := by
@@ -491,6 +509,17 @@ theorem not_abiMatch_retOut : ¬ AbiMatch X (.retOut (some (.mk 64 1))) (.retOut
   cases hty
   rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide] at h
   revert h; decide
+
+/-- Both returns match a nonzero result in `%rax`. -/
+theorem abiMatch_extRet : AbiMatch X (.extRet (some (.mk 64 1)) []) (.extRet { regs := { rax := 1 } } []) := by
+  refine ⟨rfl, _, rfl, ?_⟩
+  rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide]
+  decide
+
+theorem abiMatch_retOut : AbiMatch X (.retOut (some (.mk 64 1))) (.retOut { regs := { rax := 1 } }) := by
+  refine ⟨_, rfl, ?_⟩
+  rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide]
+  decide
 
 /-- The environment's operations must be the same. -/
 theorem not_abiMatch_callIn_ops :
@@ -740,5 +769,25 @@ open CFrontend.Ast in
 /-- `int cb(_Atomic int)` is covered, as its non-atomic type. -/
 theorem sigCovered_atomic : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[]
     (.mk (.ofType (.int .int)) [.ofType (.atomic (.int .int) 4 4)] false true) = true := by decide
+
+open CFrontend.Ast in
+/-- `void cb(enum E)`: a call out may pass an enumeration; a call in to
+such a definition is not covered, as no rule binds the parameter. -/
+def enumParamTy : FunType := .mk (.ofType .void) [.ofType (.atomic (.enum 0) 4 4)] false true
+
+theorem sigCovered_enum_param_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] es enumParamTy = true := by
+  decide
+theorem not_sigCovered_enum_param_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] es enumParamTy = false := by
+  decide
+
+open CFrontend.Ast in
+/-- An atomic `va_list` pointer parameter is a `va_list` parameter too. -/
+def atomicVfTy : FunType :=
+  .mk (.ofType .void) [.ofType (.atomic (.pointer (.ofType (.composite 0))) 8 8)] false true
+
+theorem sigCovered_atomic_vaList_out : SigCovered .outbound CFrontend.Target.x86_64_linux vaCs #[] atomicVfTy = true := by
+  decide
+theorem not_sigCovered_atomic_vaList_in :
+    SigCovered .inbound CFrontend.Target.x86_64_linux vaCs #[] atomicVfTy = false := by decide
 
 end VerifiedCC.Target.AbiTests

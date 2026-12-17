@@ -72,15 +72,24 @@ def isVaListParam (cs : Array Composite) : CType → Bool
     | _ => false
   | _ => false
 
+/-- An enumerated type. -/
+def isEnum : CType → Bool
+  | .enum _ => true
+  | _ => false
+
 /-- **The calls `AbiMatch` covers** in direction `d`. Every parameter is a
 scalar of the slice (`abiScalar`), and so is the result unless it is
-`void`. A call in takes no `va_list` parameter, is not variadic, and is to
-a definition whose type has a prototype: without one, `params` does not
-list the parameters it takes (a K&R definition's are its body's). -/
+`void`. A call in is not variadic, and is to a definition whose type has
+a prototype: without one, `params` does not list the parameters it takes
+(a K&R definition's are its body's). Its parameters, atomic or not, are
+no `va_list` and no enumerated type: no rule binds an enumerated
+parameter (`EnumParams`), though its value crosses the boundary, so a
+call out may pass one. -/
 def SigCovered (d : Dir) (T : Target) (cs : Array Composite) (es : Array EnumInfo) : FunType → Bool
   | .mk r ps v p =>
     (match r.ty with | .void => true | t => abiScalar T es t) &&
-    ps.all (fun p => abiScalar T es p.ty && (d == .outbound || !isVaListParam cs p.ty)) &&
+    ps.all (fun p => abiScalar T es p.ty &&
+      (d == .outbound || (!isVaListParam cs p.ty.nonAtomic && !isEnum p.ty.nonAtomic))) &&
     (d == .outbound || (p && !v))
 
 end VerifiedCC.C
