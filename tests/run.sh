@@ -102,6 +102,7 @@ has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 # which would move (and git clean) a checkout to its pin first.
 if ! pins=$(cd "$root" && python3 -I scripts/dep_pins.py 2>&1); then
   echo "$pins"; echo "the dependency checkouts are not the pinned ones (scripts/dep_pins.py): fix what it reports (lake build moves a checkout at another revision and runs git clean -xf there, which deletes untracked and ignored files but leaves untracked directories, and its checkout can overwrite tracked edits: save any local work first)"; exit 1; fi
+case $pins in *"note:"*) echo "$pins" ;; esac  # a check it skipped
 if command -v lake > /dev/null && ! (cd "$root" && lake --no-build build lean-cc > /dev/null 2>&1); then
   echo "lean-cc is not up to date with the sources (lake --no-build build lean-cc fails); run lake build"; exit 1; fi
 
@@ -2080,7 +2081,8 @@ if [ "$r" -eq 0 ]; then pass "spec-imports: VerifiedCCSpec imports nothing from 
 else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-imports.log")"; fi
 # --- The dependency-pin check fails on each kind of drift (its self-test).
 python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log" 2>&1; r=$?
-if [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of checkout drift it covers"
+if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "dep-pins: the check fails on each kind of checkout drift it covers ($(grep -m1 '^SKIP' "$out/dep-pins-selftest.log"))"
+elif [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of checkout drift it covers"
 else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftest.log" || tail -n 3 "$out/dep-pins-selftest.log")"; fi
 fi # scripts
 

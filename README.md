@@ -66,7 +66,7 @@ python3 -I tests/abi/abi.py run --seeds 0:200              # ABI interop, all fo
 scripts/audit.sh           # no sorry, axiom, @[extern] or @[implemented_by] in this repository
 scripts/audit-selftest.sh  # the audit catches each forbidden construct
 scripts/spec-imports.sh    # the specification (VerifiedCCSpec) imports nothing from the compiler
-python3 -I scripts/dep_pins.py  # after lake build: each lake-manifest.json package's checkout is at its rev, clean, from its URL
+python3 -I scripts/dep_pins.py  # after lake build: each lake-manifest.json package's checkout is at its rev, clean, with origin configured as its URL
 scripts/check-axioms.sh    # #print axioms of the main theorems (scripts/main-theorems.txt)
 scripts/statement-deps.sh  # what the main theorems' statements depend on is unchanged
 scripts/kernel-check.sh    # the main theorems' closure, rechecked by nanoda, lean4lean and Lean
@@ -80,9 +80,10 @@ is crafting a hostile .lake/packages or git config. For each package of
 `lake-manifest.json` it checks five things:
 - the package directory exists;
 - `git rev-parse HEAD` is the pinned rev;
-- origin is the manifest's URL;
+- origin is configured as the manifest's URL;
 - `git status --porcelain` is empty, ignoring `.lake/build`;
-- the package's own requirements are locked in the manifest.
+- the package's own requirements are locked in the manifest (skipped, with a
+  note, for a Lean configuration or on Python older than 3.11).
 
 Whether a build used stale outputs is out of scope: only a clean build settles that. When Lake's artifact cache is on
 (`LAKE_ARTIFACT_CACHE`), it keys each output by its inputs, which already guards
