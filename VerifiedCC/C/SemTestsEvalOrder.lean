@@ -525,8 +525,69 @@ undefined before any of its events. -/
 theorem early_read_vol_ub : RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rhsE]) volU :=
   .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)] }) rfl rfl rfl
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
-    (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
+    (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
+      (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl
     (show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩)
+
+/-- `SemTestsR3`'s `x`, whose low byte is a fragment of a pointer to the
+unexposed block 1, with its bytes volatile, and both blocks placed. -/
+def vfragBlk : Block := { SemTestsR3.fragBlk with volatile := [(0, 4)], addr := some 16 }
+def vtgtBlk : Block := { SemTestsR3.tgtBlk with addr := some 0x7FFFFFFC }
+def vfragMem : Mem := (SemTestsR3.fragMem.update 0 vfragBlk).update 1 vtgtBlk
+
+/-- Reading `vfragBlk`'s first byte as an integer exposes block 1: the
+memory read from is changed. -/
+theorem vfrag_expose_changes (m₁ : Mem)
+    (h : Mem.ExposeFrags (vfragMem.commit (.blk 0 0) true) (Mem.getBytes vfragBlk 0 1) m₁) : m₁ ≠ vfragMem := by
+  cases h with
+  | fragDead hd _ => exact absurd ⟨_, rfl, rfl⟩ hd
+  | other hne _ => exact absurd rfl (hne _ _)
+  | fragLive _ hp hr =>
+    cases hp with
+    | blk hb _ he =>
+      cases he with
+      | mk hrev hb' =>
+        cases hr
+        intro heq
+        have h1 := congrArg (fun m : Mem => (m.blocks 1).map Block.exposed) heq
+        cases hrev with
+        | fresh hb₁ _ hn _ => cases hb₁; exact absurd hn (by decide)
+        | known hb₁ _ _ =>
+          cases hb'
+          simp [vfragMem, vtgtBlk, SemTestsR3.tgtBlk, SemTests.blk0, Mem.update] at h1
+
+/-- **No early volatility judgement where the early read would expose**
+(`RedUB.earlyVolObj`, as `Red.compoundRead`): `*(char *)q += (g.i = 2,
+1)` with `q` pointing to the volatile `vfragBlk`, whose first byte is a
+fragment of a pointer to the unexposed block 1. The read touches a
+volatile byte, but reading it as an integer exposes block 1, so the read
+is made only when the compound steps, after the right operand's events:
+no undefined behaviour before them. -/
+theorem early_read_vol_expose_not_ub :
+    VolTouch X (compoundLhs cNq) vfragBlk 0 1 ∧
+    ¬ RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rhsE]) vfragMem := by
+  refine ⟨show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩, ?_⟩
+  intro h
+  cases h <;> (try (cases ‹BFRedex _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, vaAccessed, cNq]; done)
+  case earlyRead m₁ l c al _ ha hl _ hnl _ _ hrm =>
+    simp only [compoundLhs, cNq, Option.some.injEq] at hl; subst hl
+    cases ha
+    have h0 := SemTestsAsm.revealMore_keep hrm (b := 0) (blk := vfragBlk) rfl rfl
+    have h1 := SemTestsAsm.revealMore_keep hrm (b := 1) (blk := vtgtBlk) rfl rfl
+    exact hnl ⟨0, 0, _, _, .mk (.blk h0 rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) h0
+      (.int (.fragLive ⟨_, h1, rfl⟩
+        (.blk h1 (by decide) (.mk (.known h1 rfl rfl) h1)) .nil) rfl)⟩
+  case earlyVolObj =>
+    have hl : compoundLhs cNq = some _ := ‹_›
+    simp only [compoundLhs, cNq, Option.some.injEq] at hl; subst hl
+    cases (‹volAccessOf _ _ = _› : volAccessOf _ _ = _)
+    cases (‹Mem.Load _ _ _ _ _ _ _ _› : Mem.Load _ _ _ _ _ _ _ _) with
+    | mk hres hb hd =>
+      cases hres
+      cases hb
+      cases hd with
+      | int hx _ => exact vfrag_expose_changes _ hx rfl
+      | indet _ _ hx _ => exact vfrag_expose_changes _ hx rfl
 
 /-- **With a call left in the right operand, no early read is judged**
 (`RExpr.earlyOk false`): `*(char *)q += add(40, 2)` with `g` volatile

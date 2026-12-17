@@ -4547,7 +4547,13 @@ order*), made while its right operand is still being evaluated, is judged
 the same way at that point (`RedUB.earlyVolObj`, with `RedUB.earlyRead`'s
 guard against calls left in the operand): `*(char *)q += (g.i = 2, 1)`
 with `q` pointing into a volatile `g` is undefined before the right
-operand's events (`SemTestsEvalOrder.early_read_vol_ub`).
+operand's events (`SemTestsEvalOrder.early_read_vol_ub`). It is judged
+only where `Red.compoundRead` makes the read early, a load that leaves
+the memory as it is: a read into an integer of bytes holding a fragment
+of a pointer to an unexposed object exposes it, so that read is made
+only when the compound steps (*Exposures of an early read*), and is
+judged by `RedUB.volObj` then, after the right operand's events
+(`early_read_vol_expose_not_ub`).
 Compound assignment and `++`/`--` of a volatile lvalue are a read and a
 write, so two events in one step (*Multi-event steps*, *Volatile
 read-modify-write* below). Accesses to volatile bit-fields have no

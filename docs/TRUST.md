@@ -1116,7 +1116,9 @@ its boundary assumes of the other code in the process:
   undefined (C17 6.7.3p6, `C.RedUB.volObj`), so a program that makes one,
   `*(int *)&v` say, gets no guarantee. The check covers the storage the
   semantics tracks: the units' objects, automatic and static (those with
-  a startup block, a linked symbol). The environment's own static
+  a startup block), and an object foreign code defines that a unit
+  declares and names, whose linked symbol carries the volatile bytes the
+  unit's declarations give it (`InitBlock.objEnv`). The environment's own static
   storage (`EnvStatic`: the private statics of foreign code, and an
   object a unit declares but reaches only through a pointer foreign code
   passes, so that it has no symbol in the link) has no volatile bytes,

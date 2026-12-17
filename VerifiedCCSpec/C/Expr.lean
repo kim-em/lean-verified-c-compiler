@@ -2787,10 +2787,15 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   builtin left in it) through a non-volatile lvalue of an object defined
   `volatile` (`VolTouch`) is undefined in the order with the early read
   (C17 6.7.3p6), before the right operand's events: `*(int *)&v += w`
-  for `volatile int v, w`. -/
-  | earlyVolObj {n ty p f₁ r m l c al b off blk} : compoundLhs n = some l → l.ty.quals.volatile = false →
+  for `volatile int v, w`. Only where `Red.compoundRead` can make the
+  read early: the load leaves the memory as it is (a read into an
+  integer of a pointer's bytes, which exposes the pointer's object, is
+  made only when the compound steps; bytes read as a pointer that are not
+  a pointer copied whole change the memory too, `Mem.Decode.ptrInts`, so
+  the bytes are ones `heldBytes` holds). -/
+  | earlyVolObj {n ty p f₁ r m l c al b off blk x} : compoundLhs n = some l → l.ty.quals.volatile = false →
       volAccessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none →
-      r.earlyOk false = true → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
+      r.earlyOk false = true → m.Load c al p b off m x → m.blocks b = some blk →
       VolTouch X (some l) blk off c.size → RedUB X (.op n ty [.loc p f₁, r]) m
   /-- `__builtin_memcpy(d, s, n)` with `n > 0` is undefined when the
   bytes it would read at `s` or write at `d` (`Mem.Resolve`, as
