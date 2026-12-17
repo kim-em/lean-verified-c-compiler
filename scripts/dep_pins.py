@@ -81,13 +81,35 @@ def git(path, *args, input=None, raw=False):
                 "GIT_ALLOW_PROTOCOL": ""})
     # No filesystem monitor (status would trust its change list, and could
     # start a daemon) and no untracked cache.
-    r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-C", path, *args],
+    # core.ignoreCase=false: on a case-sensitive filesystem a file that
+    # differs from a tracked one only in case is a different file.
+    r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+                        "-c", "core.ignoreCase=false", "-C", path, *args],
                        capture_output=True, input=input, env=env)
     # Only the record terminator is removed: a path may end in spaces.
     return r.returncode, (r.stdout if raw else r.stdout.decode("utf-8", "replace").rstrip("\n"))
 
 
-IDENT = re.compile(r"[^\W\d][\w'!?]*")
+def _letter_like(o):
+    # Lean's isLetterLike.
+    return ((0x3b1 <= o <= 0x3c9 and o != 0x3bb) or (0x391 <= o <= 0x3a9 and o not in (0x3a0, 0x3a3))
+            or 0x3ca <= o <= 0x3fb or 0x1f00 <= o <= 0x1ffe or 0x2100 <= o <= 0x214f or 0x1d49c <= o <= 0x1d59f)
+
+
+def _id_begin(c):
+    # Lean's isIdFirst: an ASCII letter, `_`, or a letter-like character.
+    return ("a" <= c <= "z") or ("A" <= c <= "Z") or c == "_" or _letter_like(ord(c))
+
+
+def _id_rest(c):
+    # Lean's isIdRest: also digits, `'`, `!`, `?` and subscripts.
+    o = ord(c)
+    return (_id_begin(c) or "0" <= c <= "9" or c in "'!?"
+            or 0x2080 <= o <= 0x2089 or 0x2090 <= o <= 0x209c or 0x1d62 <= o <= 0x1d6a)
+
+
+def is_ident(t):
+    return bool(t) and _id_begin(t[0]) and all(_id_rest(c) for c in t[1:])
 
 
 def lean_name(s):
@@ -107,7 +129,7 @@ def lean_name(s):
             j = len(s) if j < 0 else j
             if re.fullmatch(r"[0-9]+", s[i:j]):
                 comps.append(int(s[i:j]))  # a numeric component
-            elif IDENT.fullmatch(s[i:j]):
+            elif is_ident(s[i:j]):
                 comps.append(s[i:j])
             else:
                 return None
@@ -273,7 +295,7 @@ def check_checkout(name, d, rev, url):
     if rc != 0:
         return [f"{name}: the checkout has no HEAD commit"]
     problems = []
-    if head != rev:
+    if head.lower() != rev.lower():
         problems.append(f"{name}: the checkout is at {head}, lake-manifest.json pins {rev}")
     # The URL git would fetch from, after any url.*.insteadOf rewrite.
     rc, origin = git(d, "remote", "get-url", "origin")
@@ -314,7 +336,7 @@ def check(root):
             mapped = url_map
         if mapped != {}:
             problems.append("LAKE_PKG_URL_MAP maps packages to other URLs: Lake would fetch them from there")
-    if os.path.lexists(os.path.join(root, "lakefile.lean")):
+    if os.path.exists(os.path.join(root, "lakefile.lean")):  # Lake skips a dangling one
         problems.append("lakefile.lean exists: Lake would load it instead of lakefile.toml")
     for p in pkgs:
         key = lean_name(p["name"])
@@ -354,10 +376,12 @@ def check(root):
             problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not inside the checkout")
         else:
             # It must be a file of the pinned commit, not an ignored local one.
+            # The path itself, with no symlink on the way (tracked links are
+            # refused, so a link here is a local one).
             tracked = tree_entries(d) or {}
-            real = os.path.realpath(os.path.join(d, sel))
-            if not os.path.lexists(os.path.join(d, sel)) or \
-                    os.fsencode(os.path.relpath(real, os.path.realpath(d))) not in tracked:
+            rel = os.path.normpath(sel)
+            real = os.path.relpath(os.path.realpath(os.path.join(d, sel)), os.path.realpath(d))
+            if not os.path.isfile(os.path.join(d, sel)) or real != rel or os.fsencode(rel) not in tracked:
                 problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
         problems += check_checkout(name, d, rev, url)
     for req in requires or []:
@@ -561,9 +585,35 @@ def selftest_cases():
         # lakefile.lean: selecting it would fail the check.
         write(git(pkg, "rev-parse", "HEAD")[1], extra={"configFile": "lakefile"})
         expect("an extensionless configFile selects a tracked NAME.lean over an ignored NAME.toml", root, None)
-        os.remove(os.path.join(pkg, "lakefile.lean"))
+        g("reset", "-q", "--hard", new)
+        with open(os.path.join(pkg, ".gitignore"), "a") as fh:
+            fh.write("/lakefile.lean\n/local.toml\n")
+        g("commit", "-qam", "ignore a local lakefile.lean")
+        pinned = git(pkg, "rev-parse", "HEAD")[1]
         os.symlink("no-such-file", os.path.join(pkg, "lakefile.lean"))
-        expect("a dangling NAME.lean selects NAME.toml", root, "configFile 'lakefile' is not a file of the pinned commit")
+        write(pinned, extra={"configFile": "lakefile"})
+        expect("a dangling ignored NAME.lean falls back to the tracked NAME.toml", root, None)
+        os.remove(os.path.join(pkg, "lakefile.lean"))
+        os.symlink("lakefile.toml", os.path.join(pkg, "local.toml"))
+        write(pinned, extra={"configFile": "local.toml"})
+        expect("a configFile that is an ignored link to a tracked file fails", root, "configFile 'local.toml' is not a file of the pinned commit")
+        os.remove(os.path.join(pkg, "local.toml"))
+        os.makedirs(os.path.join(pkg, ".lake", "x"), exist_ok=True)
+        with open(os.path.join(pkg, ".lake", "lakefile.toml"), "w") as fh:
+            fh.write('name = "local"\n')
+        os.symlink(".lake/x", os.path.join(pkg, "local.toml"))
+        write(pinned, extra={"configFile": "local.toml/../lakefile.toml"})
+        expect("a configFile whose path goes through a local link fails", root, "is not a file of the pinned commit")
+        os.remove(os.path.join(pkg, "local.toml"))
+        write(pinned.upper())
+        expect("an upper-case locked rev of the checked-out commit passes", root, None)
+        g("config", "core.ignoreCase", "true")
+        with open(os.path.join(pkg, "a.lean"), "w") as fh:
+            fh.write("def b := 1\n")
+        write(pinned)
+        expect("an untracked a.lean beside a tracked A.lean fails under core.ignoreCase", root, "untracked files (1, first: 'a.lean')")
+        os.remove(os.path.join(pkg, "a.lean"))
+        g("config", "--unset", "core.ignoreCase")
         g("reset", "-q", "--hard", new)
         write(new)
         with open(os.path.join(pkg, "B C .lean"), "w") as fh:
@@ -651,7 +701,8 @@ def selftest_cases():
         expect("a requirement A-B.Dep (one component) does not match «A-B».Dep", root,
                "A-B.Dep: lakefile.toml requires it, but lake-manifest.json has no such package", toml=True)
         ok = (lean_name("«A«B»") == ("A«B",) and dir_name(lean_name("«A«B»")) == "A«B"
-              and lean_name("A.1") == ("A", 1) and require_name("A.1") != lean_name("«A.1»"))
+              and lean_name("A.1") == ("A", 1) and require_name("A.1") != lean_name("«A.1»")
+              and lean_name("A.℘") == ("A", "℘") and require_name("A.中") == ("A.中",))
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: Lean names: a literal « in a quoted component, numeric components")
         fails += not ok
         with open(os.path.join(qd, "A.lean"), "w") as fh:
@@ -722,7 +773,7 @@ def selftest_cases():
             fh.write("def a := 7\n")
         os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
         r = subprocess.run(["git", "-C", pkg, "status", "--porcelain", "--untracked-files=no"], capture_output=True, env=env)
-        ok = r.stdout == b""
+        ok = r.returncode == 0 and r.stdout == b""
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: git status calls the same-size, same-mtime edit clean (the fixture's premise)")
         fails += not ok
         expect("a same-size edit that keeps the mtime fails", root, "has local changes")
