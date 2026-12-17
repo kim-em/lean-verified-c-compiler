@@ -16,9 +16,7 @@ Declarations are cited by name. Section 1 describes the semantics before
 
 Before #309, an automatic object that no placement can hold is undefined
 (docs/C-SEMANTICS.md, *Restrictions of the supported domain*, 1). The
-units' allocations ask for a placement of the memory with its new
-blocks, `∃ pl, Mem.Consistent m' pl`; an environment allocation asks
-`ValidAddr`. The relations are:
+allocating relations are:
 
 * `C.AllocLocals.cons` (used by `Step.block`, `Enter`, `Step.stmtExprS`);
 * `C.BindParams.cons`, `consFlt` and `consAgg` (used by
@@ -40,14 +38,11 @@ When the placement fails, the outcome depends on the site:
 
 * **An undefined-behaviour transition** for an otherwise-valid
   allocation: `Step.blockUB`, `gotoUB`, `switchEnterUB`, `stmtExprUB`,
-  `gotoInUB`, `vlaAllocUB`, `allocaUB`, `callUB` (through
-  `¬ ∃ CallStep`), `callInUB` and `CStep.bootParamsUB`. Some also fire
-  for causes unrelated to placement (see each rule; for a callback its
-  contract refuses, see `EnvViolation`). Only the placement component is
+  `gotoInUB`, `vlaAllocUB`, `allocaUB`, `callUB`, `callInUB` and
+  `CStep.bootParamsUB` (see each rule). Only the placement component is
   at issue here.
-* **No startup memory.** A candidate startup memory whose statics
-  cannot be placed together fails `InitMem.placed`, so it is no initial
-  state (see `openInit`, `closedInit`); other layouts may still be.
+* **No startup memory.** See `InitMem.placed`, `openInit` and
+  `closedInit`.
 * **An inadmissible start.** See `closedInit`, `CStep.boot` and
   `CStep.bootUB`.
 * **An unavailable judgment.** There is no multithreaded semantics yet,
@@ -58,8 +53,8 @@ When the placement fails, the outcome depends on the site:
 So the live objects of an execution may total at most about `2 ^ 47`
 bytes.
 
-The issue's first example, `int f(int n) { return f(n + 1); }`, overflows
-`n` (C17 6.5p5), from `f(0)` after `2 ^ 31` calls with a 32-bit `int`. This note uses an unsigned counter instead. On x86-64 LP64, the
+In the issue's first example, `int f(int n) { return f(n + 1); }`,
+`n + 1` overflows (C17 6.5p5). This note uses an unsigned counter instead. On x86-64 LP64, the
 target, `unsigned long` has 64 bits.
 
 ```c
@@ -191,7 +186,8 @@ Rejected because:
 
 * **It does not reject what it is meant to.** The existential can pick
   `B = 2 ^ 47`, where the source witness `.ub tr₀` (the existing
-  allocation UB) already improves a diverging target.
+  allocation UB) already permits a diverging target (`.diverge tr₀`
+  improves `.ub tr₀`).
 * **It changes the statement text of `RefinesAt`, `NoStuckStatement`
   and `SafeAt`.** `B` would have to be quantified, together with the
   image start's `StartupOK`.
@@ -208,11 +204,9 @@ Rejected because:
   stuck, a source `.fault tr` is a witness only for a target guard fault
   at `tr` or a prefix, not for a target `.stuck tr`.
 
-### 2.3 Option (iii): no bound on where an unrevealed block is placed
+### 2.3 Option (iii): see `Mem.Consistent` and `Mem.Placement`
 
-Nothing requires an address that is never revealed to be below
-`2 ^ 47`. But an
-unrevealed block still constrains what can be observed. It can occupy
+An unrevealed block constrains what can be observed. It can occupy
 the only aligned hole that another object's reveal or an alignment check
 needs, and a pointer to it can take part in a recorded comparison. That
 is why option (iii) needs the conservative extension below.
@@ -247,10 +241,9 @@ What this means:
   so a reveal (`ValidAddr`), a comparison (`PlaceWith`) and an alignment
   check (`Aligned`) mean what they meant before #309 in that memory.
   Every memory the semantics reached before #309 had a bounded
-  placement. Allocations are not observations: an allocation of a
-  fitting block that a bounded memory cannot hold below the bound used
-  to fail its placement premise, which now succeeds; the step then
-  depends on its other premises. In a call `v(1, 1.0)` to an internal
+  placement. Allocations are not observations: for when an allocation's
+  placement premise now holds, see `Proof.CStep.alloc_consistent` and its
+  premises; the step then depends on its other premises. In a call `v(1, 1.0)` to an internal
   variadic definition, binding used to fail and the call was `callUB`;
   now binding succeeds, `VaCallOut` holds for the floating argument, and
   the call is a refusal (stuck), as it is in a bounded memory. An environment allocation and
@@ -283,8 +276,8 @@ placement that counts:
 * else any consistent one.
 
 The hypothesis about comparisons is a freshness fact. A comparison names
-only blocks that exist when it is made. The reachable states keep it,
-but no invariant states it yet. The lemma is used only by the witness
+only blocks that exist when it is made; an invariant for source-only
+reachability that states it is still to do. The lemma is used only by the witness
 tests, whose memories have no comparisons.
 
 The bridge does not use it. Where the bridge matches a source
@@ -311,15 +304,8 @@ placement. With none, a reveal can fail.
 reveals does so inside one atomic relation (`CallStep`, `ToAbiRet` with
 its closure, `RevealMore`, `EnvOps`, `BFWrite`). A choice of addresses
 that fails part way is not a state. These fallbacks fire only when no
-choice succeeds; for the other checks of the steps, see `Step.call`,
-`Step.callUB` and each fallback's constructor.
-For `envPlaceUB` that is two predicates: some choice reaches the failure
-(`EnvPlaceFail`), and none completes (`¬ ∃ EnvOps`); the same response
-can then also be `envBad`, by another choice.
-`callUB` (through `¬ ∃ CallStep`; see `CallStep.external`) already has
-this form. Each new rule
-has it too: `retOutShareUB`, `asmPlaceUB`, `asmS0PlaceUB`, `envPlaceUB`,
-`initZeroVolUB`, `initZeroBFUB` and `litZeroBFUB`.
+choice succeeds: see `Step.callUB`, `Step.envPlaceUB`, `EnvPlaceFail`
+and, for the new rules, `SemTestsRestriction1.table`.
 
 The legacy per-placement rules are different, and stay so (the
 coordinator's ruling): the UB rules that take a `RevealMore` choice (see
@@ -340,13 +326,10 @@ Each reveal site was checked for an undefined fallback:
 
 * **Startup.** See `StaticExprUB`, `StartupOK`, `openInit` and
   `CStep.bootUB`.
-* **Sites that already have one.** Conversions have `exprUB` (no `Red`
-  step at all) and `RedUB.placed`, which reaches `.wrong` through
-  `exprUBSome`: a cast to `int` can have a `Red` result at a low address
-  and a `RedUB.placed` witness at one too high for `int` (C17
-  6.3.2.3p6). `RedUB.ptrToIntRange` is the dedicated rule for a result
-  of `PtrToInt` (a reveal that succeeds, or a known or raw address) out
-  of the type's range; `RedUB.placed` covers the reveal choices. An
+* **Sites that already have one.** Conversions have `exprUB` and
+  `RedUB.placed` (through `exprUBSome`): a cast to `int` can have a
+  `Red` result at a low address and a `RedUB.placed` witness at one too
+  high for `int` (C17 6.3.2.3p6); see also `RedUB.ptrToIntRange`. An
   external call's `ToAbi` and sharing closure have `callUB`, and a
   return's `ToAbiRet` has `retOutUB`, each under its own guards (see
   `Step.callUB`, `Step.retOutUB`). Volatile and atomic
@@ -370,9 +353,8 @@ Each reveal site was checked for an undefined fallback:
   follows, see `AllPlaced`, `AsmArgs` and `AsmOps`.
 * **Seven sites without a fallback**, each with a new rule (for its
   premises, see the constructor):
-  * `Step.retOutShareUB`. The sharing closure starts from the value,
-    from exposed blocks and from pointers stored whole in shared memory,
-    so it can fail with `return 0`. In a reachable memory with a bounded
+  * `Step.retOutShareUB` (see `Mem.ExposeClosure`): it can fire with
+    `return 0`. In a reachable memory with a bounded
     placement every closure exists, so this matters only where the old
     semantics was undefined or had no initial state.
   * `Step.asmPlaceUB` (every operand evaluated) and
@@ -394,8 +376,8 @@ Each reveal site was checked for an undefined fallback:
     field's storage through a saved pointer (6.5.2.5p15, 6.7.9p21).
   * `Step.envPlaceUB`. An environment read of a shared byte that holds
     one fragment of a pointer to a live block (copied there by `memcpy`,
-    C17 6.2.6.1p4, 7.24.2.1) must expose that fragment's block, then
-    share the closure (`ReadOK`); the block may be unrevealed. See
+    C17 6.2.6.1p4, 7.24.2.1) can fail at its exposure or at its closure
+    (see `Mem.ReadOK`); the block may be unrevealed. See
     `Mem.EnvPlaceFail`, `EnvRespOK` and `envRespOps`, and the rule's
     `ContractOK` premise. The rule's
     label is the whole response `ev`, with the operations after the
@@ -514,10 +496,7 @@ not refute it). Its conclusion keeps the `envBad` release.
   *Restrictions*, 1, is rewritten for this, and no text is left saying
   that statics which fit alone but not together have no startup
   memory.
-* **`ArgsMem` keeps the bound.** The argument strings and `argv` are
-  placed only where a bounded memory stays bounded (`KeepsBound`), so
-  from a bounded start no `ArgsMem` moves a private static above the
-  bound, and `bootUB` cannot use such a placement.
+* **`ArgsMem` keeps the bound**: see `ArgsMem.mk` and `CStep.bootUB`.
 * **Witnesses of cumulative exhaustion, flipped.**
   * `params_unplaceable_ub` becomes `params_place_beyond`, in
     `SemTestsDeep`. It tests the first placement premise only (one
@@ -553,14 +532,11 @@ bounded. Tests pin these cases (section 6):
 `FragsInBlock` keeps `envPlaceUB` (through `readExpose`),
 `initZeroBFUB` and `litZeroBFUB` from a live fragment beyond its block's
 end, whose exposure fails at `PtrToInt`'s offset check on main as here
-(see `Mem.FragsInBlock`). An allocation of the units' own
-fitting objects that a bounded memory cannot hold failed its placement
-premise, and now satisfies it. Executions that go on through a memory with no bounded
+(see `Mem.FragsInBlock`). For the units' own allocations, see
+`alloc_consistent` and its premises. Executions that go on through a memory with no bounded
 placement were undefined before, or had no initial state (abstract
-startup), so they are more defined now. In such a memory each #309
-fallback fires only when no choice of addresses succeeds (for
-`envPlaceUB`, as *One quantifier* states it); the legacy
-per-placement rules keep their form (see *One quantifier*; #375).
+startup), so they are more defined now. For the fallbacks there, see
+*One quantifier* (#375 for the legacy per-placement rules).
 
 There, `Aligned` ranges over every consistent placement. This is the
 model's way of checking a placement that C17 leaves unspecified: C17
