@@ -241,7 +241,7 @@ order = 31
 plan = "the-compiler"
 milestone = ""
 prs = []
-issues = []
+issues = [361]
 
 # --- Code models and later language slices ----------------------------------
 

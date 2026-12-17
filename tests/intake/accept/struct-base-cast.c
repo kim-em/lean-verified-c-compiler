@@ -1,10 +1,12 @@
 /* In the slice (original work, Apache-2.0): a pointer to a structure
    converted to a pointer to its first member's structure type, whose
    alignment is not stricter (C17 6.7.2.1p15, 6.3.2.3p7;
-   Slice.checkCompCast admits it), and a pointer to an incomplete
-   structure converted to a complete one through char *: the C semantics
-   takes an incomplete structure's alignment as 1 (docs/C-SEMANTICS.md,
-   "More defined than C17"), and so does the intake. */
+   Slice.checkCompCast admits it), and a round trip of a structure
+   pointer through void * to a pointer to an incomplete structure, then to
+   char * and back from char * to the incomplete structure: the C
+   semantics takes an incomplete structure's alignment as 1
+   (docs/C-SEMANTICS.md, "Incomplete pointees", more defined than C17),
+   and so does the intake. */
 int putchar(int c);
 
 struct base { int tag; };

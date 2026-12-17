@@ -29,8 +29,6 @@ driver's link check of such globals is in `tests/lean/DriverTests.lean`
 
 namespace VerifiedCC.C.SemTestsMultidim
 
-variable {P : LeanCFrontend.Ast.Program}
-
 open Lean Elab Tactic
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1

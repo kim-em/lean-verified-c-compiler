@@ -29,8 +29,14 @@ caller may pass (`OfAbi.ptr` checks no alignment; SemTestsR4
   `vla_enum_conv_ub`;
 * a structure incomplete in its unit asks nothing (more defined than
   C17; docs/C-SEMANTICS.md, *Alignment*): `incomplete_conv_ok`;
-* the redex rule passes the activation's unit: `red_struct_conv_no_step`,
-  `red_struct_conv_step`.
+* a structure whose size is not its alignment (`struct_size_conv_ok`), a
+  null pointer (`null_conv_ok`), arrays of rows (`struct_rows_conv_ub`,
+  `aligned_rows_conv`), an enumerated type of another compatible type
+  (`enum_wide_conv`), types only the frontend lays out
+  (`atomic_struct_conv`, `complex_ld_conv`);
+* the redex rule passes the activation's unit, unit 1 after a decoy unit
+  0 whose entry 0 has alignment 1: `red_struct_conv_no_step`,
+  `red_struct_conv_ub`, `red_struct_conv_step`.
 -/
 
 namespace VerifiedCC.C.SemTestsConvAlign
@@ -57,27 +63,52 @@ def compU : Composite :=
 def compI : Composite :=
   { tag := some "I", isUnion := false, size := 0, align := 1, complete := false,
     hasFlexibleArray := false, packed := false, members := #[] }
+/-- `struct S2 { int x, y; }`: 8 bytes, aligned to 4 (its size is not its
+alignment). -/
+def compS2 : Composite :=
+  { tag := some "S2", isUnion := false, size := 8, align := 4, complete := true,
+    hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "x", type := intTy, offset := 0, align := 4 },
+      { name := some "y", type := intTy, offset := 4, align := 4 }] }
+/-- `struct C { char c; }`: 1 byte, aligned to 1. -/
+def compC : Composite :=
+  { tag := some "C", isUnion := false, size := 1, align := 1, complete := true,
+    hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "c", type := charQT, offset := 0, align := 1 }] }
 /-- `enum E { A, B }`, compatible with `unsigned int`. -/
 def enumE : EnumInfo :=
   { tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0), ("B", 1)],
     complete := true }
+/-- `enum F : unsigned long { Z }` (a fixed underlying type): aligned to 8,
+not the 4 of `enum E`. -/
+def enumF : EnumInfo :=
+  { tag := some "F", compatible := .ulong, fixedUnderlying := true, enumerators := #[("Z", 0)],
+    complete := true }
 
-/-- The unit: `struct S` is entry 0, `union U` 1, `struct I` 2; `enum E` is entry 0. -/
+/-- The unit: `struct S` is entry 0, `union U` 1, `struct I` 2, `struct
+S2` 3; `enum E` is entry 0, `enum F` 1. -/
 def unitCA : Program where
   target := "x86_64-linux"
-  composites := #[compS, compU, compI]
-  enums := #[enumE]
+  composites := #[compS, compU, compI, compS2]
+  enums := #[enumE, enumF]
   strings := #[]
   globals := #[]
   functions := #[]
 
-def LCA : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitCA] }
-def ctxCA : Ctx := ⟨LCA, Act.start 0 default default⟩
+/-- A decoy unit whose entry 0 is `struct C`, of alignment 1. -/
+def unitDecoy : Program := { unitCA with composites := #[compC] }
+
+/-- `unitCA` is unit 1, after the decoy: a rule that read unit 0's table,
+not the activation's, would give entry 0 alignment 1. -/
+def LCA : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitDecoy, unitCA] }
+def ctxCA : Ctx := ⟨LCA, Act.start 1 default default⟩
 
 def sQT : QualType := .mk (.composite 0) {} none
 def uQT : QualType := .mk (.composite 1) {} none
 def iQT : QualType := .mk (.composite 2) {} none
 def eQT : QualType := .mk (.enum 0) {} none
+def fQT : QualType := .mk (.enum 1) {} none
+def s2QT : QualType := .mk (.composite 3) {} none
 /-- `A` for `typedef int A __attribute__((aligned(16)))`. -/
 def a16QT : QualType := .mk (.int .int) { align := 16 } none
 def vla (e : QualType) : QualType := .mk (.array e (.variable "n")) {} none
@@ -106,6 +137,15 @@ theorem struct_conv_ok : CharTo sQT 4 Mem.empty.bumpAmb (.ptr (.addr 4)) :=
 
 theorem struct_conv_ub (m' : Mem) (v : Val) : ¬ CharTo sQT 2 m' v := by no_conv
 
+/-- `struct S2` asks its alignment, 4, not its size, 8. -/
+theorem struct_size_conv_ok : CharTo s2QT 4 Mem.empty.bumpAmb (.ptr (.addr 4)) :=
+  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
+
+/-- A null pointer converts to a null pointer of any pointer type (C17
+6.3.2.3p4): address 0 is aligned for everything. -/
+theorem null_conv_ok : CharTo sQT 0 Mem.empty.bumpAmb (.ptr (.addr 0)) :=
+  .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
+
 theorem union_conv_ok : CharTo uQT 8 Mem.empty.bumpAmb (.ptr (.addr 8)) :=
   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
 
@@ -115,14 +155,46 @@ theorem union_conv_ub (m' : Mem) (v : Val) : ¬ CharTo uQT 4 m' v := by no_conv
 theorem struct_arr_conv_ub (m' : Mem) (v : Val) :
     ¬ CharTo (.mk (.array sQT (.fixed 2)) {} none) 2 m' v := by no_conv
 
+/-- `struct S (*)[][2]`, `struct S (*)[n][2]`: the innermost element's,
+through an unknown and a run-time length. -/
+theorem struct_rows_conv_ub (m' : Mem) (v : Val) :
+    ¬ CharTo (.mk (.array (.mk (.array sQT (.fixed 2)) {} none) .incomplete) {} none) 2 m' v ∧
+      ¬ CharTo (.mk (.array (.mk (.array sQT (.fixed 2)) {} none) (.variable "n")) {} none) 2 m' v :=
+  ⟨by no_conv, by no_conv⟩
+
+/-- `typedef int Row[8] __attribute__((aligned(32))); Row (*)[2]`: the row
+typedef's alignment, 32, at a fixed length, so 16 does not do. -/
+def rowA : QualType := .mk (.array intTy (.fixed 8)) { align := 32 } none
+theorem aligned_rows_conv (m' : Mem) (v : Val) : ¬ CharTo (.mk (.array rowA (.fixed 2)) {} none) 16 m' v ∧
+    CharTo (.mk (.array rowA (.fixed 2)) {} none) 32 Mem.empty.bumpAmb (.ptr (.addr 32)) :=
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+
 theorem enum_conv_ok : CharTo eQT 4 Mem.empty.bumpAmb (.ptr (.addr 4)) :=
   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
 
 theorem enum_conv_ub (m' : Mem) (v : Val) : ¬ CharTo eQT 2 m' v := by no_conv
 
+/-- `enum F` asks its compatible type's alignment, 8. -/
+theorem enum_wide_conv (m' : Mem) (v : Val) : ¬ CharTo fQT 4 m' v ∧ CharTo fQT 8 Mem.empty.bumpAmb (.ptr (.addr 8)) :=
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+
+/-! ### Types laid out only by the frontend: an atomic structure, `_Complex long double` -/
+
+/-- `_Atomic(struct S2)`, recorded at alignment 8 (C17 6.2.5p27 lets it
+differ from `struct S2`'s 4). -/
+def atS2 : QualType := .mk (.atomic (.composite 3) 8 8) {} none
+theorem atomic_struct_conv (m' : Mem) (v : Val) : ¬ CharTo atS2 4 m' v ∧ CharTo atS2 8 Mem.empty.bumpAmb (.ptr (.addr 8)) :=
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+
+/-- `_Complex long double`: 16. -/
+def cldQT : QualType := .mk (.complex .longDouble) {} none
+theorem complex_ld_conv (m' : Mem) (v : Val) : ¬ CharTo cldQT 8 m' v ∧ CharTo cldQT 16 Mem.empty.bumpAmb (.ptr (.addr 16)) :=
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+
 /-! ### An `aligned` typedef (#418) -/
 
-theorem aligned_typedef_conv_ub (m' : Mem) (v : Val) : ¬ CharTo a16QT 4 m' v := by no_conv
+theorem aligned_typedef_conv_ub (m' : Mem) (v : Val) : ¬ CharTo a16QT 4 m' v ∧ ¬ CharTo a16QT 8 m' v :=
+  ⟨by no_conv, by no_conv⟩
 
 theorem aligned_typedef_conv_ok : CharTo a16QT 16 Mem.empty.bumpAmb (.ptr (.addr 16)) :=
   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
@@ -156,6 +228,12 @@ theorem red_struct_conv_no_step : ¬ ∃ r' m', Red ctxCA (castS 2) Mem.empty.bu
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => exact struct_conv_ub _ _ hc
   | convEnumFlt _ hs => cases hs
+
+/-- The misaligned cast is undefined (C17 6.3.2.3p7), not merely stuck: a
+redex of the slice with no step (`RedWrong`, so `Step.exprUB`), even if
+its result is discarded. -/
+theorem red_struct_conv_ub : RedWrong ctxCA (castS 2) Mem.empty.bumpAmb :=
+  .inl ⟨⟨by simp [RExpr.done], by simp only [castS, RedInSlice, NodeInSlice, ConvInSlice]; exact ⟨⟨_, rfl⟩, _, rfl⟩⟩, red_struct_conv_no_step⟩
 
 theorem red_struct_conv_step : Red ctxCA (castS 4) Mem.empty.bumpAmb (.val (.ptr (.addr 4)) []) Mem.empty.bumpAmb :=
   .conv struct_conv_ok

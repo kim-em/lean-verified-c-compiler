@@ -578,10 +578,11 @@ def runtimeArray : CType → Bool
   termination_by structural t => t
 
 /-- The alignment of the innermost element of an array type, which is
-the array's (C11 6.2.5p20, 6.7.6.2): the slice's (`objAlign`), or the
-frontend's layout of the unit `P` for an element the slice has no values
-of (`alignOfTy`: `long double`, complex and enumerated types), and at
-least the alignment the frontend keeps on an element type at any depth
+the array's (C17 6.5.3.4p3): `objAlign`'s with the unit's composite
+table, or, where that gives none, the frontend's layout of the unit `P`
+(`alignOfTy`: enumerated, atomic and x87 `long double` types, and the
+complex types `scalarAlign` does not cover). Separately, at least the
+alignment the frontend keeps on an element type at any depth
 (`Quals.align`, from an `aligned` attribute on a typedef, a GCC
 extension). -/
 def rowAlign (T : Target) (P : Program) : CType → Nat

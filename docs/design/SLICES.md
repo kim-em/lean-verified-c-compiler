@@ -791,11 +791,15 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   alignment (`C.ptrAlign`), so a round trip through a less aligned
   pointer type, which C17 6.3.2.3p7 defines for a suitably aligned
   pointer, would be undefined for a pointer of the destination type not
-  aligned for it (a foreign caller's), and the intake cannot tell; through
-  `void *` it is in. Refused although C17 defines it for an aligned
+  aligned for it (a foreign caller's), and the intake cannot tell; going
+  through `void *` removes this refusal, though the conversion must still
+  pass `Slice.checkBackCast` (`(struct S *)(void *)&x` for an `int x` is
+  refused there). Refused although C17 defines it for an aligned
   pointer (issue #361). An incomplete destination counts as alignment 1
   (as in `C.ptrAlign`: admitted), an incomplete source pointee as 1
-  (conservative: refused); `(struct base *)dp` for a `struct derived *dp`
+  (conservative: refused when the destination's alignment exceeds 1;
+  `(struct B *)p` for a `struct O *p` and a `struct B { char c; }` is
+  in); `(struct base *)dp` for a `struct derived *dp`
   whose first member is a `struct base` is in
   (tests/intake/accept/struct-base-cast.c).
 * `slice.pun` (interim, Codex rounds 14 to 16 on #221; decision 72;

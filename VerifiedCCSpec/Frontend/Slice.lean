@@ -2428,14 +2428,6 @@ def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
       reject "slice.type" loc "pointer arithmetic on a pointer to a structure or union outside the slice"
   | _ => ok
 
-/-- The structure or union an array type's innermost element is, or the
-type itself is (`struct S`, `struct S [2][3]`). -/
-def compBase : CType → Option Nat
-  | .composite c => some c
-  | .array (.mk t _ _) _ => compBase t
-  | _ => none
-  termination_by structural t => t
-
 /-- The alignment the intake gives a pointer conversion's source pointee:
 its object alignment with the unit's table (`C.objAlign`), and its kept
 `Quals.align`; 1 for an incomplete structure or union, an array of
@@ -2453,14 +2445,17 @@ refused (decision 72, as `checkBackCast` does for the scalars).
 `struct S` not aligned for it (from a foreign caller) converted to
 `unsigned char *` and back would be undefined at the conversion back,
 where C17 6.3.2.3p7 defines it (`(struct S *)(char *)sp`). A conversion
-between pointers of a source at least as aligned is in (`(struct base
-*)dp`), and so is one from `void *`, which checks no alignment
-(`fromVoidPtr`). -/
+from a source at least as aligned (`(struct base *)dp`), or from `void
+*`, which `C.Conv.ptrToPtr` checks for no alignment (`fromVoidPtr`),
+passes this check; it may still be refused by `checkBackCast` (`(union
+u *)&g.i`, `(struct S *)(void *)&x` for an `int x`: subobject
+provenance). The innermost element type is found by `CType.heldComp?`
+(`struct S`, `struct S [2][3]`). -/
 def checkCompCast (cs : Array Composite) (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .conv .pointerToPointer e _ _ =>
     match e.ty.ty, ty.ty with
     | .pointer s, .pointer d =>
-      match compBase d.ty with
+      match CType.heldComp? d.ty with
       | some c =>
         if s.ty != .void && srcAlign cs s < ((VerifiedCC.C.compAlign cs c).getD 1) then
           reject "slice.conv" loc
