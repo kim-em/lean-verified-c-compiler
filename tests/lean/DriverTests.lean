@@ -1119,7 +1119,7 @@ theorem macro_names : True := by
   -- An unterminated comment, outside literals and `//` comments
   -- (#187's eighteenth review).
   run_tac (expectEq (["__PIE__ /*", "__PIE__ /* x */", "__PIE__ \"/*\"", "__PIE__ // /*", "__PIE__ /* */ /*", "__PIE__",
-      "LOCAL\n/*", "LOCAL /*\n*/", "LOCAL\r/*", "LOCAL \"x\\\n\" /*", "LOCAL 'x\\\r' /*"].map openComment)
+      "LOCAL\n/*", "LOCAL /*\n*/", "LOCAL\r/*", "LOCAL \"x\\\n\" /*", "LOCAL 'x\\\r' /*"].map (openComment false))
     [true, false, false, false, true, false, false, false, false, false, false])
   run_tac expectEq (macroOperandName "a\\u0301") "a\\u0301"
   run_tac expectEq (macroOperandName "1x") ""
@@ -1188,7 +1188,7 @@ theorem pie_probes : True := by
     ["-D__PIE__=7", "-U__pic__", "-D __PIC__ =1"])
   run_tac (expectEq ((ok ["-c", "-U__PIE__", "-D__PIE__(x)=x", "-std=c17", "x.c"]).map (pieRefArgs · 2))
     (some (#["-undef", "-D__pie__=2", "-D__PIE__=2", "-D__pic__=2", "-D__PIC__=2", "-U__PIE__", "-D__PIE__(x)=x"].flatMap
-      (#["-Xpreprocessor", ·]) ++ #["-std=c17"])))
+      (#["-Xpreprocessor", ·]) ++ #["-Xpreprocessor", "-std=c17"])))
   run_tac (expectEq ((ok ["-c", "x.c"]).map (pieRefArgs · 0)) (some #["-Xpreprocessor", "-undef"]))
   -- The first rule of a dependency file, not `-MP`'s phony ones, and a
   -- dump's definitions one line each (#187's twenty-second review).
@@ -1207,11 +1207,19 @@ theorem pie_probes : True := by
   -- A separator only before a digit or nondigit (#187's twenty-sixth
   -- review).
   run_tac expectEq (dumpCanon true " 1'/*' /**/ + 2") " 1'/*' + 2"
+  -- A `.` begins a number after an identifier too; a C23 `-U` line's
+  -- separators; Annex D.2 at an identifier's start; Make's delimiters
+  -- matched (#187's twenty-seventh review).
+  run_tac expectEq (dumpCanon true " name.1'000/**/") " name.1'000"
+  run_tac expectEq ([openComment true "LOCAL 1'000 /*", openComment false "LOCAL 1'000 /*"]) [true, false]
+  run_tac (expectEq (["LOCAL \\u0301", "LOCAL a\\u0301", "LOCAL 1\\u0301", "LOCAL\\u0301"].map (badUcn false))
+    [true, false, false, false])
+  run_tac expectEq (probePrereqs "$(if yes,app.o,}: /dev/null fallback): /dev/null a.h") (some " /dev/null a.h")
   -- Before C23 a `'` after a number begins a character constant (#187's
   -- twenty-fifth review).
   run_tac expectEq (dumpCanon false " 1'/*' /**/ + 2") " 1'/*' + 2"
   run_tac (expectEq (["FLAG \\u0041", "FLAG \\u0024", "LOCAL\\u00E9", "FLAG \"\\u0041\"", "FLAG /* \\u0041 */",
-      "FLAG \\uD800", "FLAG \\u00", "LOCAL\\u00\\u0041", "LOCAL \"x\n\" \\u0041", "LOCAL \\u00A0", "LOCAL \\u00E9x"].map badUcn)
+      "FLAG \\uD800", "FLAG \\u00", "LOCAL\\u00\\u0041", "LOCAL \"x\n\" \\u0041", "LOCAL \\u00A0", "LOCAL \\u00E9x"].map (badUcn false))
     [true, false, false, false, false, true, false, true, false, true, false])
   -- Compared without comments and runs of white space, literals kept
   -- (#187's twenty-first review).

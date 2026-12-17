@@ -636,37 +636,23 @@ def probePrereqs (r : String) : Option String :=
     cs.take 9 == "/dev/null".toList && (match cs.drop 9 with
       | [] | ' ' :: _ | '\t' :: _ | '\n' :: _ | '\\' :: '\n' :: _ => true
       | _ => false)
-  -- `depth`: the `$(`/`${` references open (a Make expression, whose
-  -- colons are its own; #187's twenty-sixth review).
-  let rec go : Nat → List Char → Option (List Char)
-    | d, '\\' :: _ :: cs => go d cs
-    | d, '$' :: '$' :: cs => go d cs
-    | d, '$' :: '(' :: cs | d, '$' :: '{' :: cs => go (d + 1) cs
-    | d + 1, ')' :: cs | d + 1, '}' :: cs => go d cs
-    | 0, ':' :: cs => if isDevNull (blank cs) then some cs else go 0 cs
-    | d, _ :: cs => go d cs
+  -- `open`: the closers of the `$(`/`${` references open, innermost
+  -- first (a Make expression, whose colons are its own; a `(` or `{`
+  -- within one nests as Make counts it; #187's twenty-sixth and
+  -- twenty-seventh reviews).
+  let rec go : List Char → List Char → Option (List Char)
+    | o, '\\' :: _ :: cs => go o cs
+    | o, '$' :: '$' :: cs => go o cs
+    | o, '$' :: '(' :: cs => go (')' :: o) cs
+    | o, '$' :: '{' :: cs => go ('}' :: o) cs
+    | c :: o, d :: cs =>
+      if d == c then go o cs
+      else if (c == ')' && d == '(') || (c == '}' && d == '{') then go (c :: c :: o) cs
+      else go (c :: o) cs
+    | [], ':' :: cs => if isDevNull (blank cs) then some cs else go [] cs
+    | [], _ :: cs => go [] cs
     | _, [] => none
-  (go 0 r.toList).map String.ofList
-
-/-- One step of the literal scan of `joinCommentLines` and `dumpCanon`
-in text: the state after `c` when `c` is not white space nor starts a
-comment (2 for a string literal, 3 for a character literal, else 0), and
-whether a preprocessing number continues (`num`) and an identifier or
-number character was last (`idc`). With `c23`, a `'` in a number is
-C23's digit separator, not a character literal (6.4.8; #187's
-twenty-third review); before C23 it begins one (#187's twenty-fifth
-review). -/
-def litStep (c23 num idc : Bool) (c : Char) (next : Option Char) : Nat × Bool × Bool :=
-  if c == '"' then (2, false, false)
-  else if c == '\'' then
-    -- A separator only before a digit or a nondigit (C23 6.4.8: `pp-number
-    -- ' digit`, `pp-number ' nondigit`): `1'/*'` is a number and a
-    -- character constant (#187's twenty-sixth review).
-    if c23 && num && next.any (fun d => d.isAlphanum || d == '_') then (0, true, true) else (3, false, false)
-  else if c.isDigit then (0, num || !idc, true)
-  else if c.isAlphanum || c == '_' then (0, num, true)
-  else if c == '.' then (0, num || !idc, true)
-  else (0, false, false)
+  (go [] r.toList).map String.ofList
 
 /-- gcc's `-dM` dump with the line breaks inside its comments (kept by
 `-CC`; a carriage return too) made spaces, so that each definition is
@@ -2200,7 +2186,10 @@ to the preprocessor itself (`-Xpreprocessor`), so that no `specs`
 condition of the driver's sees them. -/
 def pieRefArgs (o : Options) (level : Nat) : Array String :=
   let defs := if level == 0 then [] else pieMacroList.map (s!"-D{·}={level}")
-  (["-undef"] ++ defs ++ pieUserArgs o.cppArgs.toList).toArray.flatMap (#["-Xpreprocessor", ·]) ++ probeStd o
+  -- The dialect too: a `specs` rule keyed on `-std=` (a `-D` of a PIE
+  -- macro, which `-undef` keeps) would run in the probes and here alike
+  -- (#187's twenty-seventh review).
+  (["-undef"] ++ defs ++ pieUserArgs o.cppArgs.toList ++ (probeStd o).toList).toArray.flatMap (#["-Xpreprocessor", ·])
 
 /-- The arguments of the **options probe** (`pieLevelOf`), which only
 checks that this invocation's options do not change the host gcc's

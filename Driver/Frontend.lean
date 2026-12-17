@@ -259,11 +259,13 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
     throw (badUndef v)
   -- An unterminated comment after the name, which gcc refuses (#187's
   -- eighteenth review).
-  if let some v := (undefOperands o.cppArgs.toList).find? openComment then
+  -- C23's digit separators by the dialect (#187's twenty-seventh review).
+  let c23 := match dialect.std with | .c23 => true | _ => false
+  if let some v := (undefOperands o.cppArgs.toList).find? (openComment c23) then
     throw s!"lean-cc: -U '{v}': unterminated comment, which gcc refuses"
   -- An invalid universal character name on the line (#187's
   -- twenty-third and twenty-sixth reviews).
-  if let some v := (undefOperands o.cppArgs.toList).find? badUcn then
+  if let some v := (undefOperands o.cppArgs.toList).find? (badUcn c23) then
     throw s!"lean-cc: -U '{v}': a universal character name no identifier may hold (C17 6.4.3p2 forbids it, or Annex D does not list it), which gcc refuses"
 
   if let some (a, n) := reservedMacroArg? o.cppArgs.toList then

@@ -515,77 +515,89 @@ def decodeUcns : List Char → List Char
   | c :: rest => c :: decodeUcns rest
   | [] => []
 
-/-- Whether `v` has a `/*` comment that it does not close, outside
-string and character literals and `//` comments: gcc refuses such a
-`-U` operand ("unterminated comment"), whatever comes before it (#187's
-eighteenth review). `st` is the state: 0 in text, 1 in a comment, 2 in a
-string literal, 3 in a character literal. The `-U` line ends at a
-newline or a carriage return outside a comment (#187's nineteenth and
-twentieth reviews). -/
-def openComment (v : String) : Bool := go 0 v.toList
-where
-  go : Nat → List Char → Bool
-  | 0, '/' :: '*' :: rest => go 1 rest
-  | 0, '/' :: '/' :: _ => false
-  -- The directive ends at a newline outside a comment (#187's
-  -- nineteenth review).
-  | 0, '\n' :: _ | 2, '\n' :: _ | 3, '\n' :: _ => false
-  | 0, '\r' :: _ | 2, '\r' :: _ | 3, '\r' :: _ => false
-  | 0, '"' :: rest => go 2 rest
-  | 0, '\'' :: rest => go 3 rest
-  | 1, '*' :: '/' :: rest => go 0 rest
-  | 2, '\\' :: '\n' :: _ | 3, '\\' :: '\n' :: _ | 2, '\\' :: '\r' :: _ | 3, '\\' :: '\r' :: _ => false
-  | 2, '\\' :: _ :: rest => go 2 rest
-  | 3, '\\' :: _ :: rest => go 3 rest
-  | 2, '"' :: rest => go 0 rest
-  | 3, '\'' :: rest => go 0 rest
-  | st, _ :: rest => go st rest
-  | st, [] => st == 1
+/-- One step of a literal-aware scan in text (`scanLine`, and the
+`-dM` dump's `joinCommentLines` and `dumpCanon`): the state after `c`
+when `c` is not white space nor starts a comment (2 for a string
+literal, 3 for a character literal, else 0), whether a preprocessing
+number continues (`num`), and whether an identifier or number character
+was last (`idc`); `next` is the character after `c`. With `c23`, a `'`
+in a number before a digit or a nondigit is C23's digit separator (6.4.8:
+`pp-number ' digit`, `pp-number ' nondigit`), not a character constant;
+before C23 it begins one (#187's twenty-third, twenty-fifth and
+twenty-sixth reviews). A `.` begins a number before a digit, after an
+identifier too (`name.1`; #187's twenty-seventh review). -/
+def litStep (c23 num idc : Bool) (c : Char) (next : Option Char) : Nat × Bool × Bool :=
+  if c == '"' then (2, false, false)
+  else if c == '\'' then
+    if c23 && num && next.any (fun d => d.isAlphanum || d == '_') then (0, true, true) else (3, false, false)
+  else if c.isDigit then (0, num || !idc, true)
+  else if c.isAlphanum || c == '_' || c == '$' || c.toNat ≥ 0x80 then (0, num, true)
+  else if c == '.' then
+    if num || next.any Char.isDigit then (0, true, true) else (0, false, false)
+  else (0, false, false)
 
-/-- Whether `v` holds, outside comments and literals, a complete
-universal character name that no identifier may hold: one C17 6.4.3p2
-forbids, or one outside Annex D (6.4.2.1p3): gcc refuses such a `-U`
-operand, wherever on the line (#187's twenty-third and twenty-sixth
-reviews). `st` as in `openComment`. -/
-def badUcn (v : String) : Bool := go (v.length + 1) 0 v.toList
+/-- What `scanLine` finds on a `-U` line. -/
+structure LineScan where
+  /-- A `/*` comment it does not close. -/
+  openComment : Bool := false
+  /-- A complete universal character name no identifier may hold. -/
+  badUcn : Bool := false
+
+/-- **A literal-aware scan of a `-U` operand**, as gcc reads its
+`#undef` line: up to a newline or carriage return outside a comment (in
+a literal too, escaped or not; #187's nineteenth, twentieth and
+twenty-fourth reviews), and outside `//` comments and string and
+character literals (`litStep`, C23's digit separators with `c23`;
+#187's twenty-seventh review):
+
+* a `/*` comment it does not close, which gcc refuses ("unterminated
+  comment"; #187's eighteenth review);
+* a complete universal character name that no identifier may hold
+  (outside a literal a UCN can only be in one): one 6.4.3p2 forbids,
+  one outside Annex D but `$` (6.4.2.1p3), or one of Annex D.2 that
+  starts an identifier (#187's twenty-third, twenty-sixth and
+  twenty-seventh reviews). An incomplete UCN is read on character by
+  character (`LOCAL\u00\u0041`; #187's twenty-fourth review).
+
+`st` is the state: 0 in text, 1 in a comment, 2 in a string literal, 3
+in a character literal. Fuel: the text's length, one character or more
+a step. -/
+def scanLine (c23 : Bool) (v : String) : LineScan := go (v.length + 1) 0 false false v.toList
 where
-  /-- The digits of a complete UCN of `k` digits at the start, and the
-  rest; none if fewer are hexadecimal (an incomplete UCN, whose
-  characters are read on: `LOCAL\u00\u0041`; #187's twenty-fourth
-  review). -/
   digits (k : Nat) (cs : List Char) : Option (Nat × List Char) :=
     let ds := cs.take k
     if ds.length == k && ds.all Char.isHexDigit then some (hexValue ds, cs.drop k) else none
-  /-- Outside a literal a UCN can only be in an identifier, so it must be
-  of Annex D (or `$`; 6.4.2.1p3, `macroOperandName.ucnOk`; #187's
-  twenty-sixth review), which also excludes those 6.4.3p2 forbids. -/
-  bad (n : Nat) : Bool := !(annexD n || n == 0x24)
-  /-- Fuel: the text's length, one character or more a step. `st` as in
-  `openComment`; the line ends at a newline or carriage return outside a
-  comment, in a literal too. -/
-  go : Nat → Nat → List Char → Bool
-  | 0, _, _ => false
-  | _, _, [] => false
-  | k + 1, 0, '\\' :: u :: rest =>
+  d2 (n : Nat) : Bool := annexD2Ranges.any fun (lo, hi) => lo ≤ n && n ≤ hi
+  go : Nat → Nat → Bool → Bool → List Char → LineScan
+  | 0, _, _, _, _ => {}
+  | _ + 1, st, _, _, [] => { openComment := st == 1 }
+  | k + 1, 0, num, idc, '\\' :: u :: rest =>
     if u == 'u' || u == 'U' then
       match digits (if u == 'u' then 4 else 8) rest with
-      | some (n, r) => bad n || go k 0 r
-      | none => go k 0 rest
-    else go k 0 (u :: rest)
-  | k + 1, 0, '/' :: '*' :: rest => go k 1 rest
-  | _ + 1, 0, '/' :: '/' :: _ => false
-  | _ + 1, 0, '\n' :: _ | _ + 1, 0, '\r' :: _ | _ + 1, 2, '\n' :: _ | _ + 1, 2, '\r' :: _
-  | _ + 1, 3, '\n' :: _ | _ + 1, 3, '\r' :: _ => false
-  | _ + 1, 2, '\\' :: '\n' :: _ | _ + 1, 2, '\\' :: '\r' :: _
-  | _ + 1, 3, '\\' :: '\n' :: _ | _ + 1, 3, '\\' :: '\r' :: _ => false
-  | k + 1, 0, '"' :: rest => go k 2 rest
-  | k + 1, 0, '\'' :: rest => go k 3 rest
-  | k + 1, 1, '*' :: '/' :: rest => go k 0 rest
-  | k + 1, 2, '\\' :: _ :: rest => go k 2 rest
-  | k + 1, 3, '\\' :: _ :: rest => go k 3 rest
-  | k + 1, 2, '"' :: rest => go k 0 rest
-  | k + 1, 3, '\'' :: rest => go k 0 rest
-  | k + 1, st, _ :: rest => go k st rest
+      | some (n, r) =>
+        if !(annexD n || n == 0x24) || (!idc && d2 n) then { badUcn := true }
+        else go k 0 num true r
+      | none => go k 0 false false (u :: rest)
+    else go k 0 false false (u :: rest)
+  | k + 1, 0, _, _, '/' :: '*' :: rest => go k 1 false false rest
+  | _ + 1, 0, _, _, '/' :: '/' :: _ => {}
+  | _ + 1, 0, _, _, '\n' :: _ | _ + 1, 0, _, _, '\r' :: _ => {}
+  | k + 1, 0, num, idc, c :: rest =>
+    if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then go k 0 false false rest
+    else let (st, n, i) := litStep c23 num idc c rest.head?; go k st n i rest
+  | k + 1, 1, _, _, '*' :: '/' :: rest => go k 0 false false rest
+  | k + 1, 1, _, _, _ :: rest => go k 1 false false rest
+  | _ + 1, _, _, _, '\\' :: '\n' :: _ | _ + 1, _, _, _, '\\' :: '\r' :: _ => {}
+  | _ + 1, _, _, _, '\n' :: _ | _ + 1, _, _, _, '\r' :: _ => {}
+  | k + 1, st, _, _, '\\' :: _ :: rest => go k st false false rest
+  | k + 1, st, _, _, c :: rest =>
+    go k (if (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) false false rest
+
+/-- `scanLine`'s unterminated comment. -/
+def openComment (c23 : Bool) (v : String) : Bool := (scanLine c23 v).openComment
+
+/-- `scanLine`'s universal character name no identifier may hold. -/
+def badUcn (c23 : Bool) (v : String) : Bool := (scanLine c23 v).badUcn
 
 /-- The text of `v` after its leading white space (blanks, tabs, form
 feeds, vertical tabs) and `/* */` comments, which are white space too
