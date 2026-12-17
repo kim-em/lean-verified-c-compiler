@@ -45,7 +45,8 @@
 #            --check-witnesses exits 3, and the index names the demo,
 #            when its row is in the results file, unless lean-cc -O1 compiles it or refuses it for its witness
 #            alone with no diagnostics capped (MAX_DIAGS; docs/TRACKER.md,
-#            Unblockers)
+#            Unblockers); a malformed demo row in the results is a data
+#            error (exit 1, no page written)
 
 [[program]]
 name = "coremark"

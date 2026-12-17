@@ -946,10 +946,13 @@ try:
     with contextlib.redirect_stderr(derr_):
         drc_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d"), "--check-witnesses"])
     didx_ = open(os.path.join(work, "site-d", "index.html"), encoding="utf-8").read()
-    check("generate --check-witnesses: an off-target demo exits 3 with one summary line, and the index names it",
+    check("generate --check-witnesses: an off-target demo exits 3 with one summary line, and the index names it, "
+          "every program page it links written",
           drc_ == 3 and derr_.getvalue() == "generate: 1 only-blocker demo is off target (named on the page)\n"
           and 'Only-blocker demos off target' in didx_
-          and '<a href="p/d-off.html">d-off</a> (strings): strings, functions' in didx_)
+          and '<a href="p/d-off.html">d-off</a> (strings): strings, functions' in didx_
+          and all(os.path.isfile(os.path.join(work, "site-d", h_))
+                  for h_ in set(re.findall(r'href="(p/[a-z0-9-]+\.html)"', didx_)) | {"p/d-off.html"}))
     with open(dpath_, "w") as f:
         json.dump(dict(results, programs=[demo_("d-on", "strings", "slice.string"),
                                           demo_("d-ok", "varargs-calls", status="ok")]), f)
@@ -970,10 +973,13 @@ try:
     with contextlib.redirect_stderr(derr6_):
         drc6_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d6"), "--check-witnesses"])
     didx6_ = open(os.path.join(work, "site-d6", "index.html"), encoding="utf-8").read()
-    check("generate --check-witnesses: two off-target demos are both named, with a plural count, and exit 3",
+    check("generate --check-witnesses: two off-target demos are both named, with a plural count, and exit 3, "
+          "every program page linked written",
           drc6_ == 3 and derr6_.getvalue() == "generate: 2 only-blocker demos are off target (named on the page)\n"
           and '<a href="p/d-off.html">d-off</a> (strings): strings, functions' in didx6_
-          and '<a href="p/d-off2.html">d-off2</a> (vla): functions' in didx6_)
+          and '<a href="p/d-off2.html">d-off2</a> (vla): functions' in didx6_
+          and all(os.path.isfile(os.path.join(work, "site-d6", h_))
+                  for h_ in set(re.findall(r'href="(p/[a-z0-9-]+\.html)"', didx6_)) | {"p/d-off.html", "p/d-off2.html"}))
     # Unblockers with the same order and title are listed by id.
     tie_ubs_ = {u_: dict(order=1, title="t") for u_ in ("b", "a", "w")}
     tie_r_ = dict(results, programs=[demo_("d-tie", "w")])
@@ -1058,6 +1064,8 @@ try:
         whole_ = demo_("d-whole", "strings")
         whole_["results"]["lean-cc"]["-O1"] = rec_
         bad_rows_.append(whole_)
+    for res_ in (dict(results=None), dict(results={"lean-cc": None}), dict(results={"lean-cc": []})):
+        bad_rows_.append(dict(demo_("d-map", "strings", missing=["scripts/tracker/classics/d-map.c"]), **res_))
     nostat_ = demo_("d-nostat", "strings")
     del nostat_["results"]["lean-cc"]["-O1"]["status"]
     bad_rows_.append(nostat_)
@@ -1072,8 +1080,9 @@ try:
             bad_rcs_.append(type(e_).__name__)
     check("generate: a compiled demo with a witness that is not an unblocker, and a demo whose lean-cc -O1 "
           "status is null, a number, a list beside missing inputs, empty, not a collector verdict or absent "
-          "from its record, or whose -O1 record is null, a string or a list, exit 1 and leave the earlier site exactly as it was",
-          bad_rcs_ == [1] * 10 and site_files_(os.path.join(work, "site-d4")) == before_site_)
+          "from its record, or whose -O1 record is null, a string or a list, or whose results or lean-cc entry "
+          "is not an object, exit 1 and leave the earlier site exactly as it was",
+          bad_rcs_ == [1] * 13 and site_files_(os.path.join(work, "site-d4")) == before_site_)
     # Both causes at once: each has its own summary line.
     with open(dpath_, "w") as f:
         json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function")]), f)

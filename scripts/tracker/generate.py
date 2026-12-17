@@ -538,11 +538,13 @@ COMPILE_STATUSES = ("ok", "refused", "error", "link-failed")
 
 def check_witness_rows(results, ubs):
     """A DataError unless every demo row (a row with `witness`) names an
-    unblocker that can be witnessed and, if its lean-cc -O1 key is
-    present, has a record with one of the collector's verdicts
-    (collect.py), even beside missing inputs, which take precedence over
-    it in the verdict but not on the program page. Run before the rows
-    are analysed and before any page is written."""
+    unblocker that can be witnessed, its results and their lean-cc entry
+    are objects where present and, if its lean-cc -O1 key is present, it
+    has a record with one of the collector's verdicts (collect.py). That
+    holds beside missing inputs too: they take precedence in the verdict
+    (the index's and the program page's headline), but the page's compile
+    table still shows the record. Run before the rows are analysed and
+    before any page is written."""
     for p in results.get("programs", []):
         if "witness" not in p:
             continue
@@ -551,7 +553,10 @@ def check_witness_rows(results, ubs):
         # (docs/TRACKER.md), so it is no demo's witness.
         if not isinstance(w, str) or w not in ubs or w == "unclassified":
             raise DataError(f"{p['name']}: witness {w!r} is not an unblocker id that can be witnessed")
-        lean = p.get("results", {}).get("lean-cc", {})
+        res = p.get("results", {})
+        lean = res.get("lean-cc", {}) if isinstance(res, dict) else None
+        if not isinstance(lean, dict):
+            raise DataError(f"{p['name']}: its results, or their lean-cc entry, are not an object")
         if "-O1" in lean:
             r1 = lean["-O1"]
             if not isinstance(r1, dict) or r1.get("status") not in COMPILE_STATUSES:
@@ -563,8 +568,9 @@ def check_witness_rows(results, ubs):
 def off_target(results, per_prog, ubs):
     """The only-blocker demos (a row with `witness`, programs.toml) in
     RESULTS that do not show it (a row left out of the collection is not
-    checked): [(name, witness, what is observed)]. As everywhere on the
-    index, the verdict is lean-cc -O1's (program_status). A demo is on
+    checked): [(name, witness, what is observed)]. A demo row that is
+    malformed (check_witness_rows) is a DataError instead. As everywhere
+    on the index, the verdict is lean-cc -O1's (program_status). A demo is on
     target when lean-cc -O1 compiles it, whatever its diagnostics. A
     refused one is on target when it is refused for its witness alone with
     no diagnostics dropped (`truncated`), and off target otherwise; one
