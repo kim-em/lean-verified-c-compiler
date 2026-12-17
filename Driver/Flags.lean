@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCCSpec.C.Profile
 
 /-!
 # The catalogue of code-generation, warning and machine flags
@@ -94,6 +95,13 @@ structure Codegen where
   a program, and this compiler's optimiser does not read them; they are
   recorded so that nothing is dropped unseen. -/
   tuning : Array String := #[]
+  /-- The profile of C17's choices the unit is compiled under
+  (`VerifiedCC.C.Profile`, `Compile.Opts.profile`): what the flags of
+  `profileVerdict` select. Every field has one value today, so a flag
+  either selects it, or asks for less defined semantics that it refines
+  (`-fstrict-aliasing`, `-ffp-contract=fast`, `-ffinite-loops`), or
+  needs a value that does not exist yet and is rejected (`-fwrapv`). -/
+  profile : VerifiedCC.C.Profile := VerifiedCC.C.Profile.base
   deriving Repr, BEq, Inhabited
 
 /-- How the driver treats one flag. -/
@@ -211,12 +219,27 @@ def classifyF (a body : String) : Verdict :=
   -- `-fno-builtin-NAME` exclusions stay.
   | "hosted" => acc fun c => { c with freestanding := false, noBuiltin := false }
   -- Defaults of this compiler, accepted because they state what it does.
-  | "no-common" | "strict-aliasing" | "no-strict-aliasing" | "strict-overflow" | "no-wrapv"
-  | "no-wrapv-pointer" | "no-trapv" | "signed-char" | "no-unsigned-char" | "signed-bitfields"
+  -- The profile (`Codegen.profile`, docs/DRIVER.md, *The profile*). With
+  -- one value per field, each of these selects it: the flag's own choice
+  -- (`-fno-strict-aliasing`: effective types not enforced), or a less
+  -- defined one that it refines, so that the output is one of the
+  -- behaviours the requested semantics allows (`-fstrict-aliasing`
+  -- permits type-based alias analysis, which the compiler does not do;
+  -- `-ffp-contract=on`/`fast` permit contraction, `-ffinite-loops` lets
+  -- loops be assumed to terminate).
+  | "strict-aliasing" | "no-strict-aliasing" =>
+    acc fun c => { c with profile := { c.profile with aliasing := .unchecked } }
+  | "fp-contract=off" | "fp-contract=on" | "fp-contract=fast" =>
+    acc fun c => { c with profile := { c.profile with fpContract := .off } }
+  | "finite-loops" | "no-finite-loops" =>
+    acc fun c => { c with profile := { c.profile with loops := .preserved } }
+  | "strict-overflow" | "no-wrapv" | "no-trapv" =>
+    acc fun c => { c with profile := { c.profile with overflow := .undefined } }
+  | "no-common" | "no-wrapv-pointer" | "signed-char" | "no-unsigned-char" | "signed-bitfields"
   | "no-unsigned-bitfields" | "math-errno" | "trapping-math" | "no-rounding-math"
   | "no-signaling-nans" | "no-fast-math" | "no-unsafe-math-optimizations"
   | "no-finite-math-only" | "signed-zeros" | "no-associative-math" | "no-reciprocal-math"
-  | "no-cx-limited-range" | "no-cx-fortran-rules" | "fp-contract=off" | "fp-contract=on"
+  | "no-cx-limited-range" | "no-cx-fortran-rules"
   | "excess-precision=standard" | "excess-precision=fast" | "no-allow-store-data-races"
   | "delete-null-pointer-checks" | "aggressive-loop-optimizations" | "no-gnu89-inline"
   | "no-merge-all-constants" | "no-stack-protector" | "cf-protection=none"
@@ -232,7 +255,10 @@ def classifyF (a body : String) : Verdict :=
   | "visibility=protected" => acc fun c => { c with visibility := .«protected» }
   -- Changes the meaning of programs.
   | "common" => rej "tentative definitions become common symbols, which changes linkage (GCC's default since GCC 10 is -fno-common, as here)"
-  | "wrapv" | "wrapv-pointer" | "trapv" | "no-strict-overflow" => rej "it defines signed or pointer overflow, which the C semantics leaves undefined"
+  | "wrapv" => rej "it makes signed addition, subtraction and multiplication wrap, which the C semantics leaves undefined on overflow (the profile's `overflow` has no `wraps` value yet)"
+  | "wrapv-pointer" => rej "it makes pointer addition and subtraction wrap around the address space, which the C semantics leaves undefined (no profile field covers it)"
+  | "no-strict-overflow" => rej "it implies -fwrapv and -fwrapv-pointer: signed addition, subtraction and multiplication wrap, and pointer addition and subtraction wrap around the address space, which the C semantics leaves undefined (no profile value covers either yet)"
+  | "trapv" => rej "it traps on overflow of signed addition, subtraction and multiplication, which the C semantics leaves undefined (no value of the profile's `overflow` traps)"
   | "no-delete-null-pointer-checks" | "no-aggressive-loop-optimizations" => rej whySemantics
   | "allow-store-data-races" => rej "it permits data races the C11 memory model forbids"
   | "merge-all-constants" => rej "distinct objects could share an address"
@@ -242,7 +268,7 @@ def classifyF (a body : String) : Verdict :=
   | "fast-math" | "unsafe-math-optimizations" | "finite-math-only" | "no-signed-zeros"
   | "associative-math" | "reciprocal-math" | "cx-limited-range" | "cx-fortran-rules"
   | "no-trapping-math" | "rounding-math" | "signaling-nans" | "single-precision-constant"
-  | "no-math-errno" | "fp-contract=fast" => rej whyFloat
+  | "no-math-errno" => rej whyFloat
   | "unsigned-char" | "no-signed-char" | "unsigned-bitfields" | "no-signed-bitfields"
   | "short-enums" | "short-wchar" | "pcc-struct-return" | "reg-struct-return"
   | "leading-underscore" | "strict-volatile-bitfields" | "no-strict-volatile-bitfields" => rej whyAbi

@@ -45,15 +45,15 @@ def splitProgRev : Ast.Program := { splitProg with globals := #[xInternal, declI
 /-- The label `p`'s address word refers to, in the emitted unit. -/
 def wordLabel (P : Ast.Program) : String :=
   match Lower.unit Target.x86_64_linux P with
-  | .ok u => refLabel { unitTag := "u0" } (select (linearise u)) "x"
+  | .ok u => refLabel { unitTag := "u0", profile := VerifiedCC.C.Profile.base } (select (linearise u)) "x"
   | .error _ => "error"
 
 /-- The C semantics resolves `x` by the first entry. -/
 theorem resolve_first :
-    (⟨Target.x86_64_linux, [splitProg]⟩ : C.Linked).resolve 0 "x" =
-      (⟨Target.x86_64_linux, [splitProg]⟩ : C.Linked).blockOf ⟨none, "x"⟩ ∧
-    (⟨Target.x86_64_linux, [splitProgRev]⟩ : C.Linked).resolve 0 "x" =
-      (⟨Target.x86_64_linux, [splitProgRev]⟩ : C.Linked).blockOf ⟨some 0, "x"⟩ := by
+    (⟨Target.x86_64_linux, [splitProg], fun _ => C.Profile.base⟩ : C.Linked).resolve 0 "x" =
+      (⟨Target.x86_64_linux, [splitProg], fun _ => C.Profile.base⟩ : C.Linked).blockOf ⟨none, "x"⟩ ∧
+    (⟨Target.x86_64_linux, [splitProgRev], fun _ => C.Profile.base⟩ : C.Linked).resolve 0 "x" =
+      (⟨Target.x86_64_linux, [splitProgRev], fun _ => C.Profile.base⟩ : C.Linked).blockOf ⟨some 0, "x"⟩ := by
   decide
 
 /-- The address word's label agrees: the external `x` in the first unit,

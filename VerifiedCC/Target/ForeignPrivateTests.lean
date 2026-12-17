@@ -137,7 +137,7 @@ theorem unlisted_not_envBad :
       (some (.extRet (some (.mk 32 1)) [])) s') ∧
     ∀ s', C.Step L2 EnvSpec.any [.extCall "next" []] (.wait [nextFrame] Mem.empty)
       (some (.extRet (some (.mk 32 1)) [])) s' → s' ≠ .envWrong := by
-  have hof : OfAbiRet L2 (L2.comps 0) Mem.empty (.int .int) (some (.mk 32 1)) Mem.empty (.int 1) :=
+  have hof : OfAbiRet L2 (L2.comps 0) (L2.enums 0) Mem.empty (.int .int) (some (.mk 32 1)) Mem.empty (.int 1) :=
     .val (OfAbi.int (n := 4) (v := 1) (by decide) rfl rfl)
   refine ⟨⟨_, .extRet (by trivial) .nil hof .here⟩, fun s' h => ?_⟩
   cases h with

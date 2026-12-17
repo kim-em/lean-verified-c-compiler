@@ -131,9 +131,13 @@ values the frontend recorded in a unit (`sizeof`, the layouts) are
 given, whatever they record, and a unit agrees with `T` when the
 frontend elaborated it at the profile `T` (as the driver does), not
 merely under its name. The main theorems are about the x86-64
-instance, `Target.x86_64_linux` (docs/TRUST.md, *Target genericity*). -/
+instance, `Target.x86_64_linux` (docs/TRUST.md, *Target genericity*).
+Each unit is under the semantic profile its options select
+(`Opts.profile`, a `C.Profile`; a unit index past the list has none,
+and is given `C.Profile.base`). -/
 def srcOf (T : Target) (units : List (Opts × Ast.Program)) : C.Linked :=
-  { target := T, units := units.map (·.2) }
+  { target := T, units := units.map (·.2),
+    profile := fun u => (units[u]?.map (·.1.profile)).getD C.Profile.base }
 
 /-- The interface of the units with the environment, at the target: the
 foreign functions they call (with the signature of their prototyped
