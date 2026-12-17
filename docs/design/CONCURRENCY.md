@@ -349,7 +349,7 @@ anyway; section 5.3 and 7.2 give the argument.
    fences, flag operations and lock-free RMWs are made `seq_cst`
    instead, item 14). The reviewed frontend revision (`82abe900d`, 3.2)
    emits the generic entry point, `__atomic_load(size, ptr, out, order)`
-   (`CFrontend/Elab/Body.lean`, `genLoad`), and reads the result from a
+   (`LeanCFrontend/Elab/Body.lean`, `genLoad`), and reads the result from a
    temporary; such calls stay refused at intake until
    kim-em/lean-c-frontend#228 (1.1), so what follows is the contract for
    generated calls after that gate. (For a generic compare-exchange the
@@ -1083,7 +1083,7 @@ channel-free core is the special case with no channels and no `spawn`
 but those. Channels of foreign components' contracts are outside it:
 they model synchronisation that the foreign code implements, whose C17
 justification is that code's own. The validation theorem plays the role
-the interpreter-soundness theorem plays for `CFrontend.Interp`: it ties
+the interpreter-soundness theorem plays for `LeanCFrontend.Interp`: it ties
 the trusted definition to the standard's own formulation. Decision D1.
 
 The machine allows a subset of C17's executions (section 1.2). **Under
