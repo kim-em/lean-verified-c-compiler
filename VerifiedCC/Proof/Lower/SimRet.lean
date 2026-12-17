@@ -45,19 +45,20 @@ theorem objPos_freeAll : ∀ (bs : List Spike.BlockId) {m : C.Mem}, ObjPos m →
     · exact objPos_freeAll bs (objPos_free hp)
     · exact objPos_freeAll bs hp
 
-theorem objPos_toAbi {T : Target} {cs} {m m' : C.Mem} {t v a} (h : C.ToAbi T cs m t v m' a) (hp : ObjPos m) : ObjPos m' := by
-  cases h with
+theorem objPos_toAbi {T : Target} {cs es} {m m' : C.Mem} {t v a} (h : C.ToAbi T cs es m t v m' a) (hp : ObjPos m) : ObjPos m' := by
+  induction h with
   | int | f32 | f64 => exact hp
   | ptr _ h => exact objPos_ptrToInt h hp
   | agg _ _ h _ => exact objPos_exposeFrags h hp
+  | enum _ _ _ ih => exact ih
 
-theorem objPos_toAbiRet {L : C.Linked} {cs} {m m' : C.Mem} {t v r} (h : C.ToAbiRet L cs m t v m' r) (hp : ObjPos m) :
+theorem objPos_toAbiRet {L : C.Linked} {cs es} {m m' : C.Mem} {t v r} (h : C.ToAbiRet L cs es m t v m' r) (hp : ObjPos m) :
     ObjPos m' := by
   cases h with
   | void => exact hp
   | val h => exact objPos_toAbi h hp
   | missing | missingFlt => exact hp
-  | missingAgg => exact hp
+  | missingAgg | missingEnum => exact hp
 
 /-! ### Hypotheses -/
 
@@ -143,8 +144,8 @@ theorem retOut_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) {i v k a st
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
-    have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) m a.fn.type.ret.ty v (m₁.withExt m.extDefs) r := by
-      rw [hm.eq_withExt]; exact toAbiRet_lc hrt (hr.ext _)
+    have hr' : C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic v (m₁.withExt m.extDefs) r := by
+      rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRet_lc hrt (hr.ext _)
     have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
       rw [hk, ← freeAll_ext]; exact hx.ext _
     have hst := C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hr' hx'
@@ -165,6 +166,7 @@ theorem retOutUB_step (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
     refine ⟨_, .retOutUB (hs.notInternal hn) (.inl (CStep.noAbiTy_false hinv.1.2.1)) (fun t ht c hc => by
       simp at ht; subst ht; exact absurd hc (hinv.1.2.2 c)) ?_, .inl rfl⟩
     rintro ⟨m₁, r, h⟩
+    rw [retTyR_nonAtomic hrt] at h
     have := (toAbiRet_c hrt h).ext m'.extDefs
     rw [hm] at this
     exact hno ⟨_, r, this⟩

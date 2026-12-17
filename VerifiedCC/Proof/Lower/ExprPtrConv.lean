@@ -7,18 +7,18 @@ import VerifiedCC.Proof.Lower.ExprIte
 /-!
 # The offset conversion and negation of pointer arithmetic
 
-`StepParts.ptrConv : HeadSteps PtrConvHead`, as `ptrConv_heads`.
+`StepParts.ptrConv`, at either flag, as `ptrConv_headsAt`.
 
-* The conversion of the index to `ptrdiff_t` (`PtrConvHead.conv`): C
+* The conversion of the index to `ptrdiff_t` (`PtrConvHeadAt.conv`): C
   catches up on both operands. The index has any integer type (`Typed`,
   the index's `ValOk`). If it or its negation does not fit `ptrdiff_t`
   (only a 64-bit index can fail to), C goes wrong: at the
   positive element size `Typed` asks for, `Mem.PtrAdd` has no result
   (`ptrAdd_wrongs_big`). Otherwise the conversion keeps it: the node is
-  at its tail (`MR.ptrAddTail`), the negation or the `ptrAdd` next. With
+  at its tail (`MRAt.ptrAddTail`), the negation or the `ptrAdd` next. With
   no lowered step the index is no integer, and C's `Red.ptrAdd` has no
   rule.
-* The negation (`PtrConvHead.neg`) of an index whose negation fits: the
+* The negation (`PtrConvHeadAt.neg`) of an index whose negation fits: the
   `ptrAdd` is next, C does not step.
 
 Owner: lane A (`Lower.correct`).
@@ -41,6 +41,7 @@ theorem ptrAdd_wrongs_of {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType
   rintro ⟨r', m', hr⟩
   cases hr with
   | ptrAdd => rcases h with h | h <;> exact h _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | _ => simp_all
 
 /-- Pointer arithmetic by an index that does not fit `ptrdiff_t`, at a
@@ -53,6 +54,7 @@ theorem ptrAdd_wrongs_big {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualTyp
   rintro ⟨r', m', hr⟩
   cases hr with
   | ptrAdd _ h => exact ptrAdd_none_of_not_offFits hw sub hz hsz h
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | _ => simp_all
 
 /-- The value of the integer conversion of a value. -/
@@ -72,15 +74,15 @@ theorem eval_conv_inv {w s w' s'} {e : Expr (.int w s)} {v : C.Val}
   · cases h
 
 /-- **The offset conversion.** -/
-theorem ptrConv_conv {Y : Typed.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType}
+theorem ptrConv_conv {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType}
     {kp ki : C.RExpr} {n n₁ n₂ n₃ : Nat} {vp : Expr .ptr} {vi : AExpr} {cx : List St} {x : Expr .ptr}
     {s : St} {rest : List St}
     (henv : NodeEnv X G L a m) (hg : GR L a (.op (.ptrAdd p i sz sub) ty [kp, ki]))
-    (ht : TR Y (.op (.ptrAdd p i sz sub) ty [kp, ki]))
-    (hmp : MR X G ρ m kp n [] (some ⟨.ptr, vp⟩) n₁) (hmi : MR X G ρ m ki n₁ [] (some vi) n₂)
+    (ht : TRAt Y fl (.op (.ptrAdd p i sz sub) ty [kp, ki]))
+    (hmp : MRAt X G ρ m fl kp n [] (some ⟨.ptr, vp⟩) n₁) (hmi : MRAt X G ρ m fl ki n₁ [] (some vi) n₂)
     (hx : PtrAddR vp sz vi sub n₂ cx x n₃) (hvi : ValOk i.ty (some vi)) (hc : s :: rest = cx) :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
-      Adv X L a G ρ' (.op (.ptrAdd p i sz sub) ty [kp, ki]) m m' n (flatS s' ++ rest) (some ⟨.ptr, x⟩) n₃) ∧
+      AdvAt X L a G fl ρ' (.op (.ptrAdd p i sz sub) ty [kp, ki]) m m' n (flatS s' ++ rest) (some ⟨.ptr, x⟩) n₃) ∧
     (CodeStuck G ρ m s → Wrongs L a (.op (.ptrAdd p i sz sub) ty [kp, ki]) m) := by
   have hgp := (gr_op hg).2.2 kp (by simp)
   have hgi := (gr_op hg).2.2 ki (by simp)
@@ -88,10 +90,10 @@ theorem ptrConv_conv {Y : Typed.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {t
   have hti := (tr_op ht).2 ki (by simp)
   obtain ⟨c, l, hsrc⟩ := (tr_op ht).1
 
-  have hcp : CU L a G ρ kp m (some ⟨.ptr, vp⟩) := MR.catchUp henv.atom hmp rfl hgp htp
-  have hci : CU L a G ρ ki m (some vi) := MR.catchUp henv.atom hmi rfl hgi hti
-  obtain ⟨hn₁, -, hrp⟩ := MR.bounds hmp
-  obtain ⟨hn₂, -, hri⟩ := MR.bounds hmi
+  have hcp : CU L a G ρ kp m (some ⟨.ptr, vp⟩) := MRAt.catchUp henv.atom hmp rfl hgp htp
+  have hci : CU L a G ρ ki m (some vi) := MRAt.catchUp henv.atom hmi rfl hgi hti
+  obtain ⟨hn₁, -, hrp⟩ := MRAt.bounds hmp
+  obtain ⟨hn₂, -, hri⟩ := MRAt.bounds hmi
   have hrp' : ReadsBelow n₁ vp := hrp _ rfl
   obtain ⟨w, sg, ek, rfl⟩ : ∃ w sg ek, vi = ⟨.int w sg, ek⟩ := by cases hx <;> exact ⟨_, _, _, rfl⟩
   have hri' : ReadsBelow n₂ ek := hri _ rfl
@@ -152,7 +154,7 @@ theorem ptrConv_conv {Y : Typed.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {t
     exact hno ⟨_, _, .set (v := .int (convTo .b64 true z)) (by simp [Expr.eval, hv₂.1, IR.asInt])⟩
 
 /-- **The negation of the offset.** -/
-theorem ptrConv_neg {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType} {q : C.Ptr} {f₁ f₂ : C.Footprint}
+theorem ptrConv_neg {fl : Bool} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType} {q : C.Ptr} {f₁ f₂ : C.Footprint}
     {j : Int} {n n₀ n₃ o x : Nat} {vp : Expr .ptr} {s : St} {rest : List St}
     (hv : vp.eval G ρ = some (.ptr q)) (h₀ : n ≤ n₀) (hr : ReadsBelow n₀ vp) (hsub : sub = true)
     (ho : (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j)) (hf : C.FitsSigned 64 (-j)) (hn : n₀ ≤ n₃)
@@ -162,7 +164,7 @@ theorem ptrConv_neg {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType} {q 
     (hc : s :: rest = [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
         .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz none)]) :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
-      Adv X L a G ρ' (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) m m' n
+      AdvAt X L a G fl ρ' (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) m m' n
         (flatS s' ++ rest) (some ⟨.ptr, .temp ⟨x⟩⟩) n₃) ∧
     (CodeStuck G ρ m s → Wrongs L a (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) m) := by
   simp only [List.cons.injEq] at hc
@@ -189,8 +191,9 @@ theorem ptrConv_neg {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType} {q 
 
 end
 
-/-- **The offset conversion and negation of pointer arithmetic.** -/
-theorem ptrConv_heads : HeadSteps PtrConvHead := by
+/-- **The offset conversion and negation of pointer arithmetic**, at
+either flag. -/
+theorem ptrConv_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => PtrConvHeadAt X G ρ m fl) := by
   intro L a X G Y ρ m k n s rest r n' henv hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with

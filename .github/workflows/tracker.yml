@@ -91,19 +91,23 @@ jobs:
       # The key is ci.yml's, on the same commit, so this restores the cache
       # CI's build saved; or else this workflow's own cache of the commit
       # (below); or else the newest cache of the same toolchain and
-      # manifest, CI's first; or none.
-      - name: Restore CI's elan and Lake cache
+      # manifest, CI's first; or none. ci.yml caches .lake on its own (and
+      # elan apart, which this runner installs itself), so the path list
+      # matches its cache's (a cache's version includes its path list).
+      - name: Restore CI's Lake cache
         id: cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: |
-            ~/.elan
-            .lake
-          key: lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
+          path: .lake
+          # ci.yml builds in the pinned ubuntu:24.04 container (docs/TOOLCHAIN.md),
+          # whose digest is in its key. Lake links lean-cc against the Lean
+          # release's bundled glibc; the image (or this runner) supplies
+          # glibc at run time, so the cached lean-cc runs here.
+          key: lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
           restore-keys: |
-            tracker-lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
-            lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
-            tracker-lean-${{ runner.os }}-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+            tracker-lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
+            lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
+            tracker-lean-${{ runner.os }}-ubuntu-24.04-b70dd3c4c010-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-
 
       - name: Install elan (toolchain from lean-toolchain)
         run: |
@@ -126,15 +130,13 @@ jobs:
       # is immutable and would then stop CI from saving its full build.
       # CI's restore-keys (`lean-...`) never match it. Skipped when the
       # restore hit CI's key or this one (cache keys are immutable).
-      - name: Save the elan and Lake cache (lean-cc's build only)
+      - name: Save the Lake cache (lean-cc's build only)
         if: >-
           steps.cache.outputs.cache-hit != 'true' &&
           steps.cache.outputs.cache-matched-key != format('tracker-{0}', steps.cache.outputs.cache-primary-key)
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: |
-            ~/.elan
-            .lake
+          path: .lake
           key: tracker-${{ steps.cache.outputs.cache-primary-key }}
 
       # gcc 11, the pinned baseline (docs/BENCHMARKS.md), and the runner's

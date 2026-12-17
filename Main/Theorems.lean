@@ -42,16 +42,19 @@ theorem compile_safe : SafeStatement Compile.compileObj := safe_of_refines compi
 
 /-- **Theorem 1 (totality) for the intake**: every unit of the intake
 within the first slice's implementation limits (`Bounds`, `Names`)
-compiles, for every unit tag the asm library accepts. -/
+compiles, for every unit tag the asm library accepts; the objects of
+linked such units link with any foreign components fit for them. -/
 theorem compile_total : TotalIntakeStatement Compile.compileObj := total_intake
 
 /-- **Theorem 1 (totality) against the frontend's judgement**: every unit
 that the pinned frontend's `WellTyped` judgement admits for x86-64
 Linux, in the first slice and within its implementation limits
 (`Bounds`, `Names`), compiles, for every unit tag the asm library
-accepts. `WellTyped` and `InSlice` give the intake's `Typed` and
-`Scoped` (`Proof.WellTyped.typed_of`, `scoped_of_wt`, issue #28). -/
-theorem compile_total_wt : TotalWTStatement Compile.compileObj := fun o p ht ⟨hw, hs, hb, hn⟩ =>
-  compile_total o p ht ⟨⟨hs, Proof.WellTyped.typed_of hw hs, Proof.WellTyped.scoped_of_wt hw hs⟩, hb, hn⟩
+accepts, and the objects of linked such units link. `WellTyped` and
+`InSlice` give the intake's `Typed` and `Scoped`
+(`Proof.WellTyped.typed_of`, `scoped_of_wt`, issue #28). -/
+theorem compile_total_wt : TotalWTStatement Compile.compileObj :=
+  Links.TotalStatement.mono (fun _ ⟨hw, hs, hb, hn⟩ =>
+    ⟨⟨hs, Proof.WellTyped.typed_of hw hs, Proof.WellTyped.scoped_of_wt hw hs⟩, hb, hn⟩) compile_total
 
 end VerifiedCC.Main

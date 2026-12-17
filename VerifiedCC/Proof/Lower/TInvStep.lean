@@ -117,12 +117,12 @@ theorem typedF_cons {f : C.Frame} {stk : List C.Frame} (h : TypedF ps f) (hs : �
 /-- Filling a typed expression's hole keeps it typed. -/
 theorem ExprT.plug {e e' r r' : C.RExpr} {c k a} (h : ExprT ps e c k a) (hp : C.Plug e r r' e') 
     (hr : ∀ Y, TR Y r') (hn : NotSrc r') : ExprT ps e' c k a :=
-  h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plug_TR hp ht).2 (hr _), hc.notSrc (plug_notSrc hp hn), hk⟩
+  h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plug_TR hp ht).2 (hr _) hn, hc.notSrc (plug_notSrc hp hn), hk⟩
 
 /-- `ExprT.plug` for the value of a returning call (`PlugRet`). -/
 theorem ExprT.plugRet {e e' r r' : C.RExpr} {c k a} (h : ExprT ps e c k a) (hp : C.PlugRet e r r' e')
     (hr : ∀ Y, TR Y r') (hn : NotSrc r') : ExprT ps e' c k a :=
-  h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plugRet_TR hp ht).2 (hr _), hc.notSrc (plugRet_notSrc hp hn), hk⟩
+  h.mono fun _ _ ⟨ht, hc, hk⟩ => ⟨(plugRet_TR hp ht).2 (hr _) hn, hc.notSrc (plugRet_notSrc hp hn), hk⟩
 
 theorem stmt_ite {Y ret} {c : Ast.Expr} {t e : Stmt} (h : Typed.stmt Y ret (.ite c t e) = true) :
     Typed.expr Y c = true ∧ Typed.stmt Y ret t = true ∧ Typed.stmt Y ret e = true := by
@@ -324,10 +324,10 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     simp only [Typed.stmt, hv, List.all_eq_true] at h₁
     exact fun st hst => h₁ st (List.mem_append_right _ hst)
   | initNil => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, h.2⟩, hs.2⟩
-  | @initStore b ty steps i path e k a stk m off sty hi hsub =>
+  | @initStore b ty path e rest k a stk m off sty hsub =>
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
-    refine ⟨⟨P, hP, .src (.inl ?_), trivial, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hf⟩
-    have := h.1 _ (List.mem_of_getElem? hi)
+    refine ⟨⟨P, hP, .src (.inl ?_), trivial, fun st hst => h.1 st (List.mem_cons_of_mem _ hst), h.2⟩, hf⟩
+    have := h.1 _ (List.mem_cons_self ..)
     simp only [Typed.initStep] at this
     have hT' : (actY P a).T = Target.x86_64_linux := rfl
     have hP' : (actY P a).P = P := rfl
@@ -337,10 +337,10 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     rw [hsub] at this
     simp only [Bool.and_eq_true] at this
     exact this.1.1.2
-  | @initStoreBF b ty steps i path e k a stk m off bf hi hbf =>
+  | @initStoreBF b ty path e rest k a stk m off bf hbf =>
     -- No store step of the slice is to a bit-field (`Typed.initStep`).
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
-    have := h.1 _ (List.mem_of_getElem? hi)
+    have := h.1 _ (List.mem_cons_self ..)
     simp only [Typed.initStep] at this
     have hT' : (actY P a).T = Target.x86_64_linux := rfl
     have hP' : (actY P a).P = P := rfl
@@ -349,17 +349,17 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     simp only [srcL] at hbf
     rw [Progress.bfSubobject_subobject hbf] at this
     cases this
-  | initZeroBF hi _ _ _ =>
-    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hs.2⟩
-  | initZero hi _ _ _ _ _ _ =>
-    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩, hs.2⟩
+  | initZeroBF =>
+    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_cons_of_mem _ hst), h.2⟩, hs.2⟩
+  | initZero =>
+    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_cons_of_mem _ hst), h.2⟩, hs.2⟩
   | initZeroVol =>
-    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_of_mem_eraseIdx hst), h.2⟩,
+    exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_cons_of_mem _ hst), h.2⟩,
       typedF_recordEv hs.2 _⟩
-  | @initZeroSplit b ty steps i path k a stk m off sty q n hi hsub _ hv =>
+  | @initZeroSplit b ty path rest k a stk m off sty q n hsub _ hv =>
     -- No zero step of the slice has a volatile part (`Typed.initStep`).
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
-    have := h.1 _ (List.mem_of_getElem? hi)
+    have := h.1 _ (List.mem_cons_self ..)
     simp only [Typed.initStep] at this
     have hT' : (actY P a).T = Target.x86_64_linux := rfl
     have hP' : (actY P a).P = P := rfl
@@ -368,10 +368,10 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     simp only [srcL] at hsub
     rw [hsub] at this; simp only [hv] at this
     simp at this
-  | initString hi =>
+  | initString =>
     -- No string step is in the slice (`Typed.initStep`).
     obtain ⟨⟨P, hP, h₁, h⟩, hf⟩ := hs
-    have := h.1 _ (List.mem_of_getElem? hi)
+    have := h.1 _ (List.mem_cons_self ..)
     simp [Typed.initStep] at this
   | iteS =>
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => have h' := stmt_ite h₁; ⟨.src (.inl h'.1), ⟨h'.2.1, h'.2.2⟩, h⟩, hs.2⟩
@@ -441,7 +441,7 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     obtain ⟨v, fp, hv'⟩ := hval
     subst hv'
     obtain ⟨⟨P, hP, hr, hc, hk⟩, hf⟩ := hs
-    exact ⟨⟨P, hP, (plug_TR hp hr).2 .val, hc.notSrc (plug_notSrc hp (fun _ h => by cases h)), hk⟩,
+    exact ⟨⟨P, hP, (plug_TR hp hr).2 .val (fun _ h => by cases h), hc.notSrc (plug_notSrc hp (fun _ h => by cases h)), hk⟩,
       typedF_recordEv hf _⟩
   | volUB => trivial
   | volRMW _ hp hv =>
@@ -449,6 +449,13 @@ theorem TInv.cstep (hT : ∀ P ∈ ps, Typed P) {E : C.EnvSpec} {log : List C.Ev
     obtain ⟨-, -, -, -, -, he, -⟩ := hsi
     exact ((Progress.plug_GR hp.plug he).1.not_volRMW hv).elim
   | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
+  | atomic _ hp _ ha =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hsi
+    exact ((Progress.plug_GR hp.plug.choose_spec.1 he).1.not_atomicStep ha).elim
+  | atomicVol _ hp hv =>
+    obtain ⟨-, -, -, -, -, he, -⟩ := hsi
+    exact ((Progress.plug_GR hp.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+  | atomicUB | atomicVolUB | atomicUBSome => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB => trivial
   | call _ hc =>
     cases hc with

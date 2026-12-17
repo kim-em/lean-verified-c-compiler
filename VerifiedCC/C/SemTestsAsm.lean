@@ -30,7 +30,7 @@ open CFrontend CFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 
-def L : Linked := { target := T, units := [] }
+def L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [] }
 
 def intTy : QualType := .mk (.int .int) {} none
 def boolTy : QualType := .mk (.int .bool) {} none
@@ -119,8 +119,8 @@ theorem disj_le1 {ws : List Touch} (h : ws.length ≤ 1) : AsmDisjoint ws := by
   omega
 
 /-- A block stores at most once per output. -/
-theorem asmArgs_ws_len {T cs m items m' ins vals rs ds xs ws roots}
-    (h : AsmArgs T cs m items m' ins vals rs ds xs ws roots) : ws.length ≤ (items.filter (·.output)).length := by
+theorem asmArgs_ws_len {T cs es m items m' ins vals rs ds xs ws roots}
+    (h : AsmArgs T cs es m items m' ins vals rs ds xs ws roots) : ws.length ≤ (items.filter (·.output)).length := by
   induction h with
   | nil => simp
   | @outW _ it items _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr _ _ _ _ _ _ ih
@@ -133,8 +133,8 @@ theorem asmArgs_ws_len {T cs m items m' ins vals rs ds xs ws roots}
     simp only [List.filter_cons, List.length_cons]; split <;> (try simp only [List.length_cons]) <;> omega
 
 /-- Blocks with at most one output have no overlapping outputs. -/
-theorem disj_one {T cs m items} (h : (items.filter (·.output)).length ≤ 1) :
-    ∀ m₁ args vals regs ds xs ws roots, AsmArgs T cs m items m₁ args vals regs ds xs ws roots → AsmDisjoint ws :=
+theorem disj_one {T cs es m items} (h : (items.filter (·.output)).length ≤ 1) :
+    ∀ m₁ args vals regs ds xs ws roots, AsmArgs T cs es m items m₁ args vals regs ds xs ws roots → AsmDisjoint ws :=
   fun _ _ _ _ _ _ _ _ ha => disj_le1 (Nat.le_trans (asmArgs_ws_len ha) h)
 
 theorem disj_single (t : Touch) : AsmDisjoint [t] := by
@@ -267,18 +267,18 @@ theorem asm_bool_out_bad (log : List Event) (k : Cont) (a : Act) :
       (some (.asmRet [.mk 8 2] [] none)) .envWrong ∧
     ∀ s', Step L .any log (.wait [.asm boolInfo [none] [] [] [(.blk 0 0, boolTy)] k a] mem)
       (some (.asmRet [.mk 8 2] [] none)) s' → s' = .envWrong := by
-  have hno : ∀ cs m m₂ vs, ¬ OfAbiList T cs m [boolTy.ty] [.mk 8 2] m₂ vs := by
-    intro cs m m₂ vs h
+  have hno : ∀ cs es m m₂ vs, ¬ OfAbiList T cs es m [boolTy.ty] [.mk 8 2] m₂ vs := by
+    intro cs es m m₂ vs h
     cases h with
     | cons h _ =>
       generalize hav : AbiVal.mk 8 2 = av at h
       cases h with
       | int hk => exact hk rfl
       | bool hv => cases hav; exact absurd hv (by decide)
-  refine ⟨.asmBad (.inr ⟨_, .nil, .inr (.inr fun ⟨m₂, vs, h⟩ => hno _ _ m₂ vs h)⟩), fun s' h => ?_⟩
+  refine ⟨.asmBad (.inr ⟨_, .nil, .inr (.inr fun ⟨m₂, vs, h⟩ => hno _ _ _ m₂ vs h)⟩), fun s' h => ?_⟩
   cases h with
-  | asmRet _ _ hv => exact (hno _ _ _ _ hv).elim
-  | asmStoreUB _ _ hv => exact (hno _ _ _ _ hv).elim
+  | asmRet _ _ hv => exact (hno _ _ _ _ _ hv).elim
+  | asmStoreUB _ _ hv => exact (hno _ _ _ _ _ hv).elim
   | asmBad => rfl
   | envBad h => exact h.elim
 
@@ -465,6 +465,10 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
   | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
   | asmEnter _ hrs hok => exact hbad hrs hok
   | asmUB _ hrs hok => exact hbad hrs hok
+  | atomic _ hp _ ha => cases hp; cases ha
+  | atomicVol _ hp hv => cases hp; cases hv
+  | atomicUB hp har | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
 
 /-- **An output whose object is dead** (C11 6.2.4p2, 6.3.2.1p1) is
 undefined when the block would start. -/
@@ -849,6 +853,11 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl⟩ := hh; rfl
   cases h with
+  | atomic _ hp _ ha => cases hp; cases ha
+  | atomicVol _ hp hv => cases hp; cases hv
+  | atomicUB hp har => cases hp; cases har
+  | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
@@ -910,6 +919,9 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | _⟩⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl, rfl⟩ := hh; rfl
   cases h with
+  | atomicUB hp har => cases hp; cases har
+  | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
@@ -1096,7 +1108,9 @@ theorem asm_bitfield_output_stuck (X : Ctx) (e : Ast.Expr) (c : CompositeId) (i 
       ¬ Red X (.op (.bitField e c i) ty [.loc p fp]) m r m' := by
   refine ⟨rfl, fun h => by simp [RedInSlice, NodeInSlice] at h, ?_⟩
   intro h
-  cases h
+  cases h with
+  | defer hs => cases hs
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
 
 /-- **An array of arrays is a memory operand**: `"m"(*p)` for
 `int (*p)[2][2]` has a layout (16 bytes), so the block's operands have
@@ -1377,6 +1391,9 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   have h0 : asmMemory immInfo = false := by simp [asmMemory, immInfo, mkInfo]
   intro h
   cases h with
+  | atomicUB hp har => cases hp; cases har
+  | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
   | exprConflictUB hp => cases hp
@@ -1406,6 +1423,7 @@ theorem asm_operand_entry_places (log : List Event) (k : Cont) (a : Act) (ev : E
   have h0 : asmMemory immInfo = false := by simp [asmMemory, immInfo, mkInfo]
   intro h
   cases h with
+  | atomicVol _ hp hv => cases hp; cases hv
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
   | vol _ hp hr => cases hp; cases hr
   | asmEnter _ hrs _ hrm hpl ha _ _ hsh hpre =>
@@ -1676,6 +1694,11 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
     have := (hok _ (List.mem_singleton_self _)).1 (by decide)
     exact absurd this.1 (by decide)
   cases h with
+  | atomic _ hp _ ha => cases hp; cases ha
+  | atomicVol _ hp hv => cases hp; cases hv
+  | atomicUB hp har => cases hp; cases har
+  | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
   | exprStep _ hp hr => obtain ⟨_, hp⟩ := hp.plug; cases hp; cases hr
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;> simp [RedInSlice, NullptrRedex] at *
@@ -1710,7 +1733,7 @@ def cP : Composite :=
 def unitP : Program :=
   { target := "x86_64-linux", composites := #[cP], enums := #[], strings := #[], globals := #[], functions := #[] }
 
-def LP : Linked := { target := T, units := [unitP] }
+def LP : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitP] }
 
 def pTy : QualType := .mk (.composite 0) {} none
 

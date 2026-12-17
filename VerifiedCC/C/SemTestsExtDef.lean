@@ -24,8 +24,9 @@ tables (`Linked.CompatTy d.1 h`), and so is each call
   declaration is compared within its own unit's table
   (`ext_def_struct_own_tables`).
 * `int f(enum e *)` declared in two units whose tables give `enum e`
-  different entries: the same (`ext_def_enum_two_units`,
-  `ext_def_enum_own_tables`).
+  different entries: the same (`ext_def_enum_two_units`); within their
+  own tables, only a type naming `enum e`'s compatible type instead,
+  `int f(unsigned *)`, matches both (`ext_def_enum_own_tables`).
 * `int f();` in two units, called as `f(s)` with a `struct pt` from
   unit 0 and then as `f(v)` with a `union u` from unit 1, both entry 0
   of their units' tables. The first call is defined and fixes the
@@ -73,7 +74,7 @@ def unitS0 : Program where
 def unitS1 : Program := { unitS0 with composites := #[uComp, ptComp], functions :=
   #[{ fd "send" .external .none none with type := sendTy 1 }] }
 
-def LS : Linked := { target := T, units := [unitS0, unitS1] }
+def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitS0, unitS1] }
 
 theorem ls_decls : LS.funDecls ⟨none, "send"⟩ =
     [(0, { fd "send" .external .none none with type := sendTy 0 }),
@@ -81,9 +82,9 @@ theorem ls_decls : LS.funDecls ⟨none, "send"⟩ =
 
 /-- `struct pt` matches itself (`CompMatch`), under any relation of
 enumerated types. -/
-theorem ptMatch {E : Nat → Nat → Bool} {a b : Nat} :
+theorem ptMatch {E : EnumCmp} {a b : Nat} :
     CompMatch (fun x y => x == a && y == b) E ptComp ptComp :=
-  ⟨rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; exact ⟨rfl, by simp [ptComp, memberMatch]; exact ⟨rfl, rfl, rfl⟩⟩⟩⟩
+  ⟨rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; exact ⟨rfl, by simp [ptComp, memberMatch]; exact ⟨rfl, rfl, rfl⟩⟩⟩⟩
 
 /-- Entry `a` of unit `u₁`'s table and entry `b` of unit `u₂`'s, both
 `struct pt`, are compatible. -/
@@ -179,7 +180,7 @@ def unitE0 : Program where
 def unitE1 : Program := { unitE0 with enums := #[enumD, enumAB], functions :=
   #[{ fd "f" .external .none none with type := fETy 1 }] }
 
-def LE : Linked := { target := T, units := [unitE0, unitE1] }
+def LE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitE0, unitE1] }
 
 /-- **The same for an enumerated type** (C17 6.2.7p1: compatible across
 units by tag and constants): `int f(enum e *)` read in unit 0's table,
@@ -196,20 +197,18 @@ theorem ext_def_enum_two_units (p : Ptr) :
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hd
   rcases hd with rfl | rfl <;> exact Linked.compatTy_none (by decide +kernel)
 
-/-- **No type matches both within their own tables**: within one unit,
-an enumerated type is compatible only with its own entry
-(`Linked.enumRel`). -/
-theorem ext_def_enum_own_tables (t : FunType) (hp : t.prototyped = true) :
-    ¬ (LE.CompatTy 0 0 (.function (fETy 0)) (.function t) ∧ LE.CompatTy 1 1 (.function (fETy 1)) (.function t)) := by
+/-- **No enumerated type matches both within their own tables**: within
+one unit, an enumerated type is compatible only with its own entry
+(`Linked.enumRel`), so no `int f(enum e *)` matches both declarations,
+each read in its own unit's table; `int f(unsigned *)` does, through
+`enum e`'s compatible type in each (C17 6.7.2.2p4). -/
+theorem ext_def_enum_own_tables (k : Nat) :
+    ¬ (LE.CompatTy 0 0 (.function (fETy 0)) (.function (fETy k)) ∧ LE.CompatTy 1 1 (.function (fETy 1)) (.function (fETy k))) ∧
+      LE.CompatTy 0 0 (.function (fETy 0)) (.function (.mk intTy [.mk (.pointer (.mk (.int .uint) {} none)) {} none] false true)) ∧
+      LE.CompatTy 1 1 (.function (fETy 1)) (.function (.mk intTy [.mk (.pointer (.mk (.int .uint) {} none)) {} none] false true)) := by
+  refine ⟨?_, Linked.compatTy_none (by decide +kernel), Linked.compatTy_none (by decide +kernel)⟩
   rintro ⟨⟨R₀, -, -, h₀⟩, ⟨R₁, -, -, h₁⟩⟩
-  obtain ⟨r, ps, v, pr⟩ := t
-  simp only [FunType.prototyped] at hp; subst hp
-  rcases ps with _ | ⟨⟨q, qs, nm⟩, _ | _⟩ <;>
-    simp [tyCompatIn, funCompatIn, paramsCompatIn, fETy, enumPtr] at h₀ h₁
-  cases q <;> simp [tyCompatIn] at h₀ h₁
-  rename_i pt
-  obtain ⟨pq, pqs, pn⟩ := pt
-  cases pq <;> simp [tyCompatIn, qtCompatIn, Linked.enumRel] at h₀ h₁
+  simp [tyCompatIn, funCompatIn, paramsCompatIn, qtCompatIn, fETy, enumPtr, Linked.enumRel] at h₀ h₁
   omega
 
 /-! ### `int f();` in two units: one definition, fixed by the first call -/
@@ -228,7 +227,7 @@ def unitB0 : Program where
 
 def unitB1 : Program := { unitB0 with composites := #[uComp] }
 
-def LB : Linked := { target := T, units := [unitB0, unitB1] }
+def LB : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitB0, unitB1] }
 
 /-- The definition the first call finds: `int f(struct pt)`. -/
 def fPt : FunType := .mk intTy [.mk (.composite 0) {} none] false true
@@ -274,7 +273,7 @@ theorem union_not_pt (bs : List AByte) : ¬ ExtTypeOK LB 1 0 noProto [.composite
   cases hargs rfl with
   | cons hc _ =>
     rcases hc with ⟨R, hR, -, hr⟩ | ⟨hx, -⟩
-    · have hr' : R 0 0 = true := by simpa [tyCompatIn, QualType.ty] using hr
+    · have hr' : R 0 0 = true := by simpa [tyCompatIn, QualType.ty, CType.nonAtomic] using hr
       obtain ⟨c, c', hc, hc', hm⟩ := hR 0 0 hr'
       have e₁ : (LB.comps 1)[0]? = some uComp := rfl
       have e₂ : (LB.comps 0)[0]? = some ptComp := rfl
@@ -319,7 +318,7 @@ theorem ext_contract_home (bs : List AByte) (h : Nat) (t : FunType) (knr : Bool)
 /-- `int f();` in a unit that only declares `struct fwd`. -/
 def unitI : Program := { unitB0 with composites := #[fwdComp] }
 
-def LI : Linked := { target := T, units := [unitI] }
+def LI : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitI] }
 
 /-- **A definition's by-value parameter is complete in its home's table**
 (C17 6.7.6.3p4): `int f(struct fwd)`, with home the unit that only
@@ -339,7 +338,7 @@ theorem ext_def_incomplete_ret (knr : Bool) :
 declaration (incomplete). -/
 def unitIE : Program := { unitB0 with composites := #[], enums := #[{ enumAB with enumerators := #[], complete := false }] }
 
-def LIE : Linked := { target := T, units := [unitIE] }
+def LIE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitIE] }
 
 /-- **A definition's enumerated result is complete in its home's table**
 (C17 6.9.1p3): `enum e f(void)` with that home is no definition. -/
@@ -355,7 +354,7 @@ theorem ext_bind_second_own_table (bs : List AByte) :
   have hc : LB.CompatTy 1 1 (.composite 0) (.composite 0) :=
     ⟨fun x y => x == 0 && y == 0, fun x y hr => by
         simp only [Bool.and_eq_true, beq_iff_eq] at hr; obtain ⟨rfl, rfl⟩ := hr
-        exact ⟨uComp, uComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, ⟨uComp.members.toList, .refl _, rfl, by decide⟩⟩⟩,
+        exact ⟨uComp, uComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ⟨uComp.members.toList, .refl _, rfl, by decide⟩⟩⟩,
       fun _ x y hr => by simp only [Bool.and_eq_true, beq_iff_eq] at hr; omega, by decide⟩
   exact ⟨Linked.compatTy_none (by decide), fun _ => .cons (.inl hc) .nil⟩
 

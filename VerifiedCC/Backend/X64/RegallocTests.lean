@@ -6,6 +6,7 @@ import VerifiedCC.Backend.X64.Regalloc
 import VerifiedCC.Backend.X64.Mx.SelectTests
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.IR.Lc.LowerTests
+import VerifiedCC.IR.Cfg.Ssa
 
 /-!
 # Tests of the register allocator (`Backend/X64/Regalloc.lean`)
@@ -14,8 +15,10 @@ Independent of the proofs (`Proof/Alloc`), which say that renaming by any
 colouring that respects liveness refines; these check what the colouring
 is.
 
-* `inc_alloc`: the allocated `inc` of `SelectTests` uses two registers,
-  in the exact code given;
+* `inc_alloc`: the allocated `inc` of `SelectTests` uses one register,
+  in the exact code given (its entry block zeroes nothing, as no
+  temporary is live at the entry, so the argument's register dies at its
+  store);
 * `all_alloc_check`: the allocated unit of `SelectTests.allU` (every
   instruction and expression former) passes `Mx.Unit.check`, with fewer
   registers;
@@ -43,8 +46,8 @@ is.
   shared prefix collects the registers of many exits (`sharedPrefix`);
 * the corpus (`checkCorpus`, run by tests/regalloc-corpus.sh): every
   program of `tests/intake/accept` and `tests/regalloc`, through the
-  driver's preprocessing and intake, selects to
-  units whose allocation passes `Mx.Unit.check` and emits, uses no more
+  driver's preprocessing and intake, is in SSA form after the middle
+  end (`Cfg.Ssa.checkUnit`), and selects to units whose allocation passes `Mx.Unit.check` and emits, uses no more
   registers than the selected code in every function, and fewer in at
   least one (tests/regalloc/pp-gnu.c and tests/regalloc/iso/pp-iso.c
   need the preprocessor: a predefined macro, and a `//` comment spliced
@@ -94,18 +97,18 @@ def σ (f : Mx.Func) : VReg → VReg := Regalloc.colour f
 
 def incAlloc : List (IR.Label × Mx.Block) :=
   [(1, { params := [],
-         body := [.mov .b32 (r 1) (.imm 0), .mov .b32 (r 1) (.imm 0), .store .b32 { base := .slot 0 } (.reg (r 0))],
+         body := [.store .b32 { base := .slot 0 } (.reg (r 0))],
          term := .jmp ⟨0, []⟩ }),
    (0, { params := [],
-         body := [.mov .b32 (r 1) (.mem { base := .slot 0 }), .alu .add .b32 (r 0) (r 1) (.imm 1),
-           .mov .b32 (r 1) (.reg (r 0))],
-         term := .ret (some (.b32, r 1)) })]
+         body := [.mov .b32 (r 0) (.mem { base := .slot 0 }), .alu .add .b32 (r 0) (r 0) (.imm 1),
+           .mov .b32 (r 0) (.reg (r 0))],
+         term := .ret (some (.b32, r 0)) })]
 
 #guard (Regalloc.func SelectTests.incMx).blocks == incAlloc
-#guard regCount SelectTests.incMx = 4 && regCount (Regalloc.func SelectTests.incMx) = 2
+#guard regCount SelectTests.incMx = 4 && regCount (Regalloc.func SelectTests.incMx) = 1
 
 #guard (Regalloc.unit (select SelectTests.allU)).check
-#guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(20, 7), (4, 2)]
+#guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(38, 6), (4, 1)]
 
 /-! ## Small functions -/
 
@@ -686,7 +689,9 @@ def countTotals (cs : List FuncCounts) : String :=
 tests/regalloc, whose host-compiled drivers are in tests/regalloc/host),
 loaded by `load` (tests/regalloc-corpus.sh passes the
 driver's own preprocessing and intake, `Driver.frontendSlice`), is
-lowered, selected and allocated; the allocated unit must pass
+lowered and put through the middle end, whose output must pass
+`Cfg.Ssa.check` (SSA form, docs/design/SSA.md section 2), selected and
+allocated; the allocated unit must pass
 `Mx.Unit.check`, and so must the allocated, destructed one (`prepare`,
 which `compileUnit` emits), which must emit; no function may use more
 registers than before, and the allocator must save some. Returns the sources checked
@@ -710,14 +715,17 @@ def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Prog
         match Compile.lower p with
         | .error e => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
         | .ok lc =>
-          let m := select (Compile.linearise lc)
+          let g := Compile.middle lc
+          -- The middle end's output is in SSA form (SSA.md section 2).
+          unless IR.Cfg.Ssa.checkUnit g do throw (IO.userError s!"{f.path}: the middle end's unit fails Ssa.check")
+          let m := select g
           let m' := Regalloc.unit m
           unless m'.check do throw (IO.userError s!"{f.path}: the allocated unit fails Mx.Unit.check")
           -- What `compileUnit` emits: the allocated unit, destructed
           -- (`prepare m`, by `prepare_eq`, without allocating again).
           let m'' := Destruct.unit m'
           unless m''.check do throw (IO.userError s!"{f.path}: the destructed unit fails Mx.Unit.check")
-          unless (emit { unitTag := "u1" } m'' place).isOk do
+          unless (emit { unitTag := "u1", profile := VerifiedCC.C.Profile.base } m'' place).isOk do
             throw (IO.userError s!"{f.path}: the allocated, destructed unit does not emit")
           for (fn, fn') in m.funcs.zip m'.funcs do
             let n := regCount fn
@@ -743,7 +751,7 @@ emission), as assembly: tests/regalloc-corpus.sh assembles it, links it
 with a C driver and compares the run with the host compiler's build of
 the same program. -/
 def allocAsm (p : CFrontend.Ast.Program) : Except String String := do
-  match Compile.compileUnit { unitTag := "ra" } p with
+  match Compile.compileUnit { unitTag := "ra", profile := VerifiedCC.C.Profile.base } p with
   | .error e => throw s!"compileUnit rejects the program: {reprStr e}"
   | .ok o => return o.asm.print
 
@@ -787,7 +795,7 @@ fixture keeps a register live across its two calls, so the run tests
 that the allocation preserves it. -/
 def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
   let lc ← (Compile.lower p).mapError reprStr
-  let m0 := select (Compile.linearise lc)
+  let m0 := select (Compile.middle lc)
   let m := prepare m0
   -- Checked on the unit that is emitted below, not on a second allocation.
   let some f := m.funcs.find? (·.name.name == "use") | throw "no function use"
@@ -797,7 +805,7 @@ def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
   unless regCount f < regCount f0 do
     throw s!"use: the allocation reuses no register ({regCount f0} before, {regCount f} after)"
   unless m.check do throw "the allocated, destructed unit fails Mx.Unit.check"
-  match emit { unitTag := "ra" } m place with
+  match emit { unitTag := "ra", profile := VerifiedCC.C.Profile.base } m place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o =>
     -- The production path compiles to the same assembly.
@@ -828,10 +836,10 @@ def frameTables (src : String) : Except String
     (List (String × Nat × List (Option Nat)) × List (String × Nat × List (Option Nat)) ×
       List (String × Nat × List (Option Nat)) × Bool) := do
   let p ← VerifiedCC.IR.Lc.LowerTests.parse src
-  let o : Compile.Opts := { unitTag := "fs" }
+  let o : Compile.Opts := { unitTag := "fs", profile := VerifiedCC.C.Profile.base }
   let lc ← (Compile.lower p).mapError reprStr
   let a ← (Compile.compileUnit o p).mapError reprStr
-  let m := select (Compile.linearise lc)
+  let m := select (Compile.middle lc)
   let r ← (emit o (prepare m) place).mapError reprStr
   let b ← (emit o m spillAll).mapError reprStr
   return (frameView a.frames m, frameView r.frames m, frameView b.frames m, a.asm.print == r.asm.print)
@@ -862,7 +870,7 @@ it), as assembly, for tests/regalloc-corpus.sh. -/
 def mxAsm : Except String String := do
   let m := prepare mxUnit
   unless m.check do throw "the allocated, destructed unit fails Mx.Unit.check"
-  match emit { unitTag := "mx" } m place with
+  match emit { unitTag := "mx", profile := VerifiedCC.C.Profile.base } m place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
 

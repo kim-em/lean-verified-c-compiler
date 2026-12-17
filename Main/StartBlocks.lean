@@ -40,7 +40,7 @@ theorem const_of_quals_beq {qa qb : Quals} (h : (qa == qb) = true) : qa.const = 
 /-- Compatible types under qualifiers that are `const` together are
 `const` together, through arrays of arrays at any depth (C11 6.7.3p9: an
 array's qualifiers are its elements'; `C.qtCompatIn` compares them). -/
-theorem constObj_compat_ty {R E : Nat → Nat → Bool} :
+theorem constObj_compat_ty {R : Nat → Nat → Bool} {E : VerifiedCC.C.EnumCmp} :
     ∀ (t t' : CType) (q q' : Quals) (w w' : Option String), q.const = q'.const →
       C.tyCompatIn R E t t' = true → C.constObj (.mk t q w) = C.constObj (.mk t' q' w')
   | .array (.mk ta qa wa) n, t', q, q', w, w', hq, hc => by
@@ -49,7 +49,7 @@ theorem constObj_compat_ty {R E : Nat → Nat → Bool} :
       obtain ⟨tb, qb, wb⟩ := e'
       simp only [C.tyCompatIn, C.qtCompatIn, Bool.and_eq_true] at hc
       simp only [C.constObj, hq,
-        constObj_compat_ty ta tb qa qb wa wb (const_of_quals_beq hc.1.1) hc.1.2]
+        constObj_compat_ty ta tb qa qb wa wb (const_of_quals_beq (qa := qa.cvr) (qb := qb.cvr) hc.1.1 : qa.const = qb.const) hc.1.2]
     | _ => simp [C.tyCompatIn] at hc
   | .void, t', q, q', w, w', hq, hc | .int _, t', q, q', w, w', hq, hc
   | .enum _, t', q, q', w, w', hq, hc | .float _, t', q, q', w, w', hq, hc
@@ -58,15 +58,14 @@ theorem constObj_compat_ty {R E : Nat → Nat → Bool} :
   | .nullptr, t', q, q', w, w', hq, hc | .atomic .., t', q, q', w, w', hq, hc => by
     cases t' <;> simp_all [C.tyCompatIn, C.constObj]
 
-/-- Compatible types with the same qualifiers are `const` together. -/
-theorem constObj_compat {R E : Nat → Nat → Bool} {a b : QualType} (hq : a.quals = b.quals)
+/-- Compatible types with the same C qualifiers are `const` together. -/
+theorem constObj_compat {R : Nat → Nat → Bool} {E : VerifiedCC.C.EnumCmp} {a b : QualType} (hq : a.quals.cvr = b.quals.cvr)
     (hc : C.tyCompatIn R E a.ty b.ty = true) :
     C.constObj a = C.constObj b := by
   obtain ⟨t, q, w⟩ := a
   obtain ⟨t', q', w'⟩ := b
-  simp only [QualType.quals] at hq
-  subst hq
-  exact constObj_compat_ty t t' q q w w' rfl hc
+  have hc' : q.cvr.const = q'.cvr.const := congrArg Quals.const hq
+  exact constObj_compat_ty t t' q q' w w' hc' hc
 
 theorem global_readOnly {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global} (h : Lower.global T cs g = .ok y) :
     y.readOnly = (C.constObj g.type && (g.readOnly || g.status == .declaration)) := by
@@ -78,8 +77,8 @@ theorem global_readOnly {T : Target} {cs : Array Composite} {g : GlobalVar} {y :
 section
 variable {ps : List Ast.Program} {lcs : List Lc.Unit}
 
-theorem gs_get_inv {u : Nat} {G : Cfg.Unit} (h : (lcs.map linearise)[u]? = some G) :
-    ∃ U, lcs[u]? = some U ∧ G = linearise U := by
+theorem gs_get_inv {u : Nat} {G : Cfg.Unit} (h : (lcs.map middle)[u]? = some G) :
+    ∃ U, lcs[u]? = some U ∧ G = middle U := by
   rw [List.getElem?_map, Option.map_eq_some_iff] at h
   obtain ⟨U, hU, rfl⟩ := h
   exact ⟨U, hU, rfl⟩
@@ -87,16 +86,16 @@ theorem gs_get_inv {u : Nat} {G : Cfg.Unit} (h : (lcs.map linearise)[u]? = some 
 /-- A kept object of a unit is a global of its lowering. -/
 theorem global_low (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {g : GlobalVar} (hg : g ∈ P.globals.toList) (hk : kept P g = true) :
-    ∃ G y, (lcs.map linearise)[u]? = some G ∧ y ∈ G.globals ∧
+    ∃ G y, (lcs.map middle)[u]? = some G ∧ y ∈ G.globals ∧
       Cfg.symOfRef u y.name = C.symOf u g.symbol g.linkage ∧ y.align = g.align ∧
       (y.init.isSome = true ↔ g.status ≠ .declaration) := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hk
   obtain ⟨hname, -, hal, hini⟩ := global_ok hgy
-  exact ⟨linearise U, y, gs_get hU, hy, by rw [hname, cfg_symOfRef_refOf], hal, hini⟩
+  exact ⟨middle U, y, gs_get hU, hy, by rw [hname, cfg_symOfRef_refOf], hal, hini⟩
 
 /-- A global of the lowered units is the lowering of an object of the unit. -/
-theorem global_src (hl : ps.mapM lower = .ok lcs) {u : Nat} {G : Cfg.Unit} (hG : (lcs.map linearise)[u]? = some G)
+theorem global_src (hl : ps.mapM lower = .ok lcs) {u : Nat} {G : Cfg.Unit} (hG : (lcs.map middle)[u]? = some G)
     {y : Lc.Global} (hy : y ∈ G.globals) :
     ∃ P g, ps[u]? = some P ∧ g ∈ P.globals.toList ∧ Lower.global Target.x86_64_linux P.composites g = .ok y := by
   obtain ⟨U, hU, rfl⟩ := gs_get_inv hG
@@ -104,23 +103,23 @@ theorem global_src (hl : ps.mapM lower = .ok lcs) {u : Nat} {G : Cfg.Unit} (hG :
   obtain ⟨g, hg, -, hgy⟩ := global_of_mem (lower_ok hlow).2.2 (y := y) hy
   exact ⟨P, g, hP, hg, hgy⟩
 
-theorem mem_funcsOf_of {u : Nat} {G : Cfg.Unit} (hG : (lcs.map linearise)[u]? = some G) {F : Cfg.Func}
-    (hF : F ∈ G.funcs) : (u, F) ∈ Bridge.funcsOf (lcs.map linearise) := by
+theorem mem_funcsOf_of {u : Nat} {G : Cfg.Unit} (hG : (lcs.map middle)[u]? = some G) {F : Cfg.Func}
+    (hF : F ∈ G.funcs) : (u, F) ∈ Bridge.funcsOf (lcs.map middle) := by
   unfold Bridge.funcsOf
   exact List.mem_flatMap.2 ⟨(G, u), List.mk_mem_zipIdx_iff_getElem?.2 hG, List.mem_map_of_mem hF⟩
 
 /-- A defined function of a unit is a function of its lowering. -/
 theorem func_low (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {f : FunctionDecl} (hf : f ∈ P.functions.toList) {b : FunctionBody} (hb : f.body = some b) :
-    ∃ G F, (lcs.map linearise)[u]? = some G ∧ F ∈ G.funcs ∧ Cfg.symOfRef u F.name = C.symOf u f.symbol f.linkage := by
+    ∃ G F, (lcs.map middle)[u]? = some G ∧ F ∈ G.funcs ∧ Cfg.symOfRef u F.name = C.symOf u f.symbol f.linkage := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs (lower_ok hlow).2.2) f hf b hb
-  exact ⟨linearise U, lineariseFunc fn, gs_get hU, List.mem_map_of_mem hfn,
-    by simp only [lineariseFunc, func_name hfb, cfg_symOfRef_refOf]⟩
+  exact ⟨middle U, middleFunc fn, gs_get hU, mem_middle_of hfn,
+    by simp only [middleFunc_name, func_name hfb, cfg_symOfRef_refOf]⟩
 
 /-- A function of the lowered units is the lowering of a definition of the unit. -/
 theorem funcsOf_src (hl : ps.mapM lower = .ok lcs) {u : Nat} {F : Cfg.Func}
-    (h : (u, F) ∈ Bridge.funcsOf (lcs.map linearise)) :
+    (h : (u, F) ∈ Bridge.funcsOf (lcs.map middle)) :
     ∃ P f b, ps[u]? = some P ∧ f ∈ P.functions.toList ∧ f.body = some b ∧
       Cfg.symOfRef u F.name = C.symOf u f.symbol f.linkage := by
   simp only [Bridge.funcsOf, List.mem_flatMap, List.mem_map, Prod.mk.injEq] at h
@@ -128,15 +127,15 @@ theorem funcsOf_src (hl : ps.mapM lower = .ok lcs) {u : Nat} {F : Cfg.Func}
   have hG := List.mk_mem_zipIdx_iff_getElem?.1 hG
   obtain ⟨U, hU, rfl⟩ := gs_get_inv hG
   obtain ⟨P, hP, hlow⟩ := lower_get_right hl hU
-  obtain ⟨fn, hfn, rfl⟩ := List.mem_map.1 hF
+  obtain ⟨fn, hfn, rfl⟩ := mem_middle_funcs.1 hF
   obtain ⟨f, hf, b, hb, hfb⟩ := funcsOf_mem_right (unit_funcs (lower_ok hlow).2.2) fn hfn
-  exact ⟨P, f, b, hP, hf, hb, by simp only [lineariseFunc, func_name hfb, cfg_symOfRef_refOf]⟩
+  exact ⟨P, f, b, hP, hf, hb, by simp only [middleFunc_name, func_name hfb, cfg_symOfRef_refOf]⟩
 
 /-- A used declaration of a `Typed` unit is a declaration of its lowering. -/
 theorem decl_low (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {f : FunctionDecl} (hf : f ∈ P.functions.toList) (hb : f.body = none)
     (hu : (C.usedSyms P).contains f.symbol = true) :
-    ∃ G d, (lcs.map linearise)[u]? = some G ∧ d ∈ G.decls ∧ Cfg.symOfRef u d.name = C.symOf u f.symbol f.linkage := by
+    ∃ G d, (lcs.map middle)[u]? = some G ∧ d ∈ G.decls ∧ Cfg.symOfRef u d.name = C.symOf u f.symbol f.linkage := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨-, ht, hunit⟩ := lower_ok hlow
   have hok : Frontend.Typed.usedDeclsOk P = true := ht.usedDecls
@@ -148,11 +147,11 @@ theorem decl_low (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP 
   have hd : ({ name := refOf f.symbol f.linkage, sig } : Lc.FuncDecl) ∈ U.decls := by
     rw [unit_decls hunit, List.mem_filterMap]
     exact ⟨f, hf, by simp [hb, List.contains_iff_mem.1 hu, hsig]⟩
-  exact ⟨linearise U, _, gs_get hU, hd, by simp only [cfg_symOfRef_refOf]⟩
+  exact ⟨middle U, _, gs_get hU, hd, by simp only [cfg_symOfRef_refOf]⟩
 
-theorem isFuncSym_of {u : Nat} {G : Cfg.Unit} (hG : (lcs.map linearise)[u]? = some G) {s : C.Sym}
+theorem isFuncSym_of {u : Nat} {G : Cfg.Unit} (hG : (lcs.map middle)[u]? = some G) {s : C.Sym}
     (h : (∃ d ∈ G.decls, Cfg.symOfRef u d.name = s) ∨ (∃ F ∈ G.funcs, Cfg.symOfRef u F.name = s)) :
-    Cfg.isFuncSym (lcs.map linearise) s = true := by
+    Cfg.isFuncSym (lcs.map middle) s = true := by
   unfold Cfg.isFuncSym
   refine List.any_eq_true.2 ⟨(G, u), List.mk_mem_zipIdx_iff_getElem?.2 hG, ?_⟩
   rcases h with ⟨d, hd, e⟩ | ⟨F, hF, e⟩
@@ -206,8 +205,8 @@ theorem symOf_name (u : Nat) (n : String) (l : Linkage) : (C.symOf u n l).name =
 /-- **The startup block of a symbol** is as `Bridge.StartBlock` describes. -/
 theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     (hT : ∀ P ∈ ps, Frontend.Typed P ∧ Proof.Progress.Scoped P)
-    (hU' : Bridge.FuncSymsUnique (lcs.map linearise)) {FL : Bridge.FlatLayout}
-    (halign : ∀ u G (y : Lc.Global), (lcs.map linearise)[u]? = some G → y ∈ G.globals → ∀ a,
+    (hU' : Bridge.FuncSymsUnique (lcs.map middle)) {FL : Bridge.FlatLayout}
+    (halign : ∀ u G (y : Lc.Global), (lcs.map middle)[u]? = some G → y ∈ G.globals → ∀ a,
       FL.symAddr (Cfg.symOfRef u y.name) = some a → 0 < y.align ∧ a % y.align = 0)
     {m₀ : C.Mem} (hm : C.InitMem (srcL ps) m₀)
     (hrev : ∀ b s blk a, (srcL ps).syms[b]? = some s → m₀.blocks b = some blk → blk.addr = some a →
@@ -215,7 +214,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     {b : C.BlockId} {s : C.Sym} (hbs : (srcL ps).syms[b]? = some s) {blk : C.Block}
     (hb : m₀.blocks b = some blk) (hib : C.InitBlock (srcL ps) s blk) (halive : blk.alive = true)
     (hborn : blk.born = 0) (hdied : blk.died = none) :
-    Bridge.StartBlock (lcs.map linearise) FL s blk := by
+    Bridge.StartBlock (lcs.map middle) FL s blk := by
   have hs : s ∈ (srcL ps).syms := List.mem_of_getElem? hbs
   have hsize := startSize_of hl hwf s hs blk hib
   have hrevealed : ∀ a, blk.addr = some a → FL.symAddr s = some a := fun a ha => hrev b s blk a hbs hb ha
@@ -236,7 +235,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     exact Option.isSome_iff_exists.1 hsh
   -- The type of every lowered global of `s` is `const` as a declaration of `s` is.
   have hwrite : ∀ (u' : Nat) (g : GlobalVar), (u', g) ∈ (srcL ps).objDecls s → blk.kind = C.objKind g.type →
-      blk.kind = .object true → ∀ u G (y : Lc.Global), (lcs.map linearise)[u]? = some G → y ∈ G.globals →
+      blk.kind = .object true → ∀ u G (y : Lc.Global), (lcs.map middle)[u]? = some G → y ∈ G.globals →
       Cfg.symOfRef u y.name = s → y.readOnly = false := by
     intro u' g hg hk hkw u G y hG hy hys
     obtain ⟨P, g', hP, hg', hgy⟩ := global_src hl hG hy
@@ -261,24 +260,24 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     obtain ⟨P', fn', hP', hfi, hlf⟩ := Proof.Lower.funcIn_of_funDefIn hl (funDefIn_of_def hl hP hf hfb)
     rw [hP] at hP'; cases hP'
     rw [hfb'] at hlf; cases hlf
-    have hF : lineariseFunc fn ∈ (linearise U).funcs := List.mem_map_of_mem hfn
-    have hFs : Cfg.symOfRef u (lineariseFunc fn).name = C.symOf u f.symbol f.linkage := by
-      simp only [lineariseFunc, func_name hfb', cfg_symOfRef_refOf]
+    have hF : middleFunc fn ∈ (middle U).funcs := mem_middle_of hfn
+    have hFs : Cfg.symOfRef u (middleFunc fn).name = C.symOf u f.symbol f.linkage := by
+      simp only [middleFunc_name, func_name hfb', cfg_symOfRef_refOf]
     refine ⟨halive, hborn, hdied, hsize, (by rw [hsz]; exact Nat.one_pos), (fun a _ => by rw [hal]; exact Nat.mod_one a),
       hrevealed, hexposed, fun _ => ho, fun _ => .inr ⟨u, _, mem_funcsOf_of (gs_get hU) hF, hFs⟩,
       (fun hkw => by rw [hk] at hkw; cases hkw), ?_, (by rw [ho]; decide), (fun w hk' => by rw [hk] at hk'; cases hk')⟩
     intro uo x hk'
     rw [hk] at hk'; cases hk'
-    refine ⟨(by rw [ho]; decide), isFuncSym_of (gs_get hU) (.inr ⟨_, hF, hFs⟩), ⟨lineariseFunc fn,
+    refine ⟨(by rw [ho]; decide), isFuncSym_of (gs_get hU) (.inr ⟨_, hF, hFs⟩), ⟨middleFunc fn,
       findDef_of hU' (mem_funcsOf_of (gs_get hU) hF) hFs, ?_⟩⟩
-    rw [symOf_name, Linearise.funcIn_linearise, hfi]; rfl
+    rw [symOf_name, funcIn_middle, hfi]; rfl
   | fnEnv hdecl hdefs hk ho hsz hal =>
-    have hnoDef : ∀ u' F, (u', F) ∈ Bridge.funcsOf (lcs.map linearise) → Cfg.symOfRef u' F.name ≠ s := by
+    have hnoDef : ∀ u' F, (u', F) ∈ Bridge.funcsOf (lcs.map middle) → Cfg.symOfRef u' F.name ≠ s := by
       intro u' F hF hFs
       obtain ⟨P, f, b', hP, hf, hb', hfs⟩ := funcsOf_src hl hF
       have := mem_funDefs (mem_funDecls hP hf) hb'
       rw [← hfs, hFs, hdefs] at this; cases this
-    have hfs : Cfg.isFuncSym (lcs.map linearise) s = true := by
+    have hfs : Cfg.isFuncSym (lcs.map middle) s = true := by
       obtain ⟨u, P, hP, ⟨g, hg, -, hgs⟩ | ⟨f, hf, hkf, hfs⟩⟩ := sym_source hs
       · exfalso
         rcases hwf.oneKind _ hs with h | h
@@ -301,7 +300,7 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     intro uo x hk'
     rw [hk] at hk'; cases hk'
     refine ⟨(by rw [ho]; decide), hfs, ?_, ?_, rfl⟩
-    · cases hd : Cfg.findDef (lcs.map linearise) s with
+    · cases hd : Cfg.findDef (lcs.map middle) s with
       | none => rfl
       | some p =>
         exfalso
@@ -357,13 +356,13 @@ theorem startBlock_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
 /-- **The startup memory** is a `Bridge.StartMem` of the linearised units. -/
 theorem startMem_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
     (hT : ∀ P ∈ ps, Frontend.Typed P ∧ Proof.Progress.Scoped P)
-    (hU' : Bridge.FuncSymsUnique (lcs.map linearise)) {FL : Bridge.FlatLayout}
-    (halign : ∀ u G (y : Lc.Global), (lcs.map linearise)[u]? = some G → y ∈ G.globals → ∀ a,
+    (hU' : Bridge.FuncSymsUnique (lcs.map middle)) {FL : Bridge.FlatLayout}
+    (halign : ∀ u G (y : Lc.Global), (lcs.map middle)[u]? = some G → y ∈ G.globals → ∀ a,
       FL.symAddr (Cfg.symOfRef u y.name) = some a → 0 < y.align ∧ a % y.align = 0)
     {m₀ : C.Mem} (hm : C.InitMem (srcL ps) m₀) (hnext : m₀.next = (srcL ps).syms.length)
     (hrev : ∀ b s blk a, (srcL ps).syms[b]? = some s → m₀.blocks b = some blk → blk.addr = some a →
       FL.symAddr s = some a) :
-    Bridge.StartMem (lcs.map linearise) FL m₀ where
+    Bridge.StartMem (lcs.map middle) FL m₀ where
   next := by rw [syms_eq hl]; exact hnext
   clock := hm.clock
   constraints := hm.constraints

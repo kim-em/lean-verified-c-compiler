@@ -268,6 +268,7 @@ theorem fneg_zero (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m m' : Mem) (r
   have e₂ : arithFltOf X.L.target .double = some .f64 := by rw [hX]; rfl
   refine ⟨.fneg e₁ (by decide +kernel), .fneg e₂ (by decide +kernel), fun h => ?_⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | fneg hk hn =>
     rw [e₂] at hk; cases hk
     have : fltNeg .f64 (.f64 zero64) = some (.f64 negZero64) := by decide +kernel
@@ -280,6 +281,7 @@ theorem fneg_mismatch (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m m' : Mem
   intro h
   have e₁ : arithFltOf X.L.target .float = some .f32 := by rw [hX]; rfl
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | fneg hk hn =>
     rw [e₁] at hk; cases hk
     simp [fltNeg] at hn
@@ -340,6 +342,7 @@ theorem farith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
       [.val (.f64 one64) [⟨true, 0, 0, 8, false, false, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false, false⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | farith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
 
@@ -355,6 +358,7 @@ theorem farith_float_rounds (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m 
   have href : IEEEFloat.C.BinOp.ref .binary32 .add two24 one32 = two24 :=
     BitVec.eq_of_toNat_eq (by decide +kernel)
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | farith hk _ ha =>
     rw [hX] at hk
     have e : arithFltOf T .float = some .f32 := rfl
@@ -439,6 +443,7 @@ theorem cmpFlt_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
       [.val (.f64 one64) [⟨true, 0, 0, 8, false, false, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false, false⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | cmpFlt _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
 
@@ -552,14 +557,14 @@ theorem vol_double_bits (m m' : Mem) (av : AbiVal) (h : VolAbi T m (.float .doub
 `volatile double a[2] = {1.0};`) is a volatile write of 64 zero bits at
 the element's address (`Step.initZeroVol`, 6.7.9p10). -/
 theorem initZeroVol_double (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.target = T)
-    {b ty steps i path k a stk m off sty n blk m₁ base} (hs : steps[i]? = some (.zero path))
+    {b ty path rest k a stk m off sty n blk m₁ base}
     (hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty)) (hd : sty.ty = .float .double)
-    (hv : sty.quals.volatile = true) (hall : ∀ st ∈ steps.take i, ¬ VolWrite L.target (L.comps a.unit) ty st)
+    (hv : sty.quals.volatile = true)
     (hn : objSize L.target (L.comps a.unit) sty.ty = some n) (hb : m.blocks b = some blk) (ha : blk.alive)
     (hle : off + n ≤ blk.size) (hr : (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base) :
-    Step L E log (.stmt .null (.initRest b ty steps k) a stk m) (some (.vol true (base + off) (.mk 64 0)))
-      (.stmt .null (.initRest b ty (steps.eraseIdx i) k) a (recordEv stk (.vol true (base + off) (.mk 64 0))) m₁) :=
-  .initZeroVol hs hsub hv hall hn hb ha hle (by rw [hd, hT]; rfl) hr (by rw [hd]; nofun)
+    Step L E log (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) (some (.vol true (base + off) (.mk 64 0)))
+      (.stmt .null (.initRest b ty rest k) a (recordEv stk (.vol true (base + off) (.mk 64 0))) m₁) :=
+  .initZeroVol hsub hv hn hb ha hle (by rw [hd, hT]; rfl) hr (by rw [hd]; nofun)
 
 /-- The calls and returns outside the domain are those passing a type
 with no ABI value, `long double` (`noAbiTy`; `Step.callUB`,
@@ -575,10 +580,11 @@ theorem callUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {e fn args f
     (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hv : ¬ VaCallOut L a.unit m args fty kids)
     (hl : AggsLaidOut L.target (L.comps a.unit) (args.toList.map (·.ty.ty)))
-    (hx : ¬ ExtVarAggs L E a.unit m args fty kids) (hi : ¬ IntVolAgg L m kids)
-    (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s) :
+    (hx : ¬ ExtVarAggs L E a.unit m args fty kids) (hi : ¬ IntVolAgg L m kids) (hn : ¬ IntEnumCall L a.unit m args fty kids)
+    (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
+    (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong :=
-  .callUB hp ho hv (Or.inl ⟨hl, hx, hi⟩) hk hc
+  .callUB hp ho hv ⟨Or.inl ⟨hl, hx, hi⟩, hn⟩ hk hc (by simp [hrw])
 
 /-- A call to a function of the environment with a `long double`
 argument, which the call could make but for it, is outside the domain. -/
@@ -705,7 +711,8 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
     (hagg : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ AggNodeIn L.target (L.comps a.unit) n ty kids)
     (hout : ∀ fn args fty ty kids r' e', Plug e (.op (.call fn args fty) ty kids) r' e' →
       FltCallOut L E log a.unit m args fty kids)
-    (hse : ∀ xs body v ty cat loc r' e', ¬ Plug e (.src (.mk (.stmtExpr xs body v) ty cat loc)) r' e') :
+    (hse : ∀ xs body v ty cat loc r' e', ¬ Plug e (.src (.mk (.stmtExpr xs body v) ty cat loc)) r' e')
+    (hat : ∀ r r' e', Plug e r r' e' → ¬ AtomicRedex L.target r ∧ ¬ AtomicUBSome ⟨L, a⟩ r m) :
     ¬ Step L E log (.expr e c k a stk m) none .wrong := by
   intro h
   generalize hs : State.expr e c k a stk m = s at h
@@ -717,6 +724,8 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
   | volUB hp hvr _ _ => cases hs; exact (hr _ _ _ hp).2.2 hvr
   | callUB hp ho _ _ => cases hs; exact ho (hout _ _ _ _ _ _ _ hp)
   | stmtExprUB _ hp => cases hs; exact hse _ _ _ _ _ _ _ _ hp
+  | atomicUB hp har | atomicVolUB hp har => cases hs; exact (hat _ _ _ hp).1 har
+  | atomicUBSome hp hu => cases hs; exact (hat _ _ _ hp).2 hu
   | call _ hcs => subst hw; cases hcs
   | asmConflictUB | asmUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
   | exprAggUB hp _ hn _ _ => cases hs; exact hagg _ _ _ _ _ hp hn
@@ -775,7 +784,7 @@ theorem callIn_flt_not_bad (L : Linked) (E : EnvSpec) (log : List Event) {stk m 
     (hnb : ¬ m.EnvBadOps E.imageArea ops) (hc : ContractOK E log stk (.callIn f args ops))
     (ht : CallInTarget L m f u d body)
     (huniq : ∀ u' d' body', CallInTarget L m f u' d' body' → u' = u ∧ body' = body)
-    (hr : ∀ m₁, m.EnvOps E.imageArea ops m₁ → ArgsReadable L.target (L.comps u) m₁ (body.params.toList.map (·.incoming.ty)) args) :
+    (hr : ∀ m₁, m.EnvOps E.imageArea ops m₁ → ArgsReadable L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args) :
     ¬ EnvViolation L E log stk m (.callIn f args ops) := by
   rintro (hbad | ⟨m₁, hops, hnc | hnt | ⟨u', d', body', ht', hnr⟩⟩)
   · exact hnb hbad
@@ -790,8 +799,8 @@ with `i` any 32-bit value, and the empty list is not (the number of
 arguments is checked), so that call is the environment's violation. -/
 theorem callIn_flt_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {stk m f ops u d body m₁} (i : BitVec 32) (x : AbiVal) (hops : m.EnvOps E.imageArea ops m₁)
-    (ht : CallInTarget L m f u d body) (hp : body.params.toList.map (·.incoming.ty) = [.int .int, .float .longDouble]) :
-    ArgsReadable L.target (L.comps u) m₁ [.int .int, .float .longDouble] [.mk 32 i, x] ∧
+    (ht : CallInTarget L m f u d body) (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.int .int, .float .longDouble]) :
+    ArgsReadable L.target (L.comps u) (L.enums u) m₁ [.int .int, .float .longDouble] [.mk 32 i, x] ∧
       EnvViolation L E log stk m (.callIn f [] ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inr (.inr ⟨u, d, body, ht, by rw [hp]; simp [ArgsReadable]⟩)⟩⟩
   have hi : noAbiTy L.target (.int .int) = false := rfl
@@ -804,9 +813,9 @@ theorem callIn_flt_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log 
 INTEGER value where an SSE one is due, is the environment's violation. -/
 theorem callIn_dbl_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {stk m f ops u d body m₁} (i : BitVec 32) (x : BitVec 64) (hops : m.EnvOps E.imageArea ops m₁)
-    (ht : CallInTarget L m f u d body) (hp : body.params.toList.map (·.incoming.ty) = [.int .int, .float .double]) :
-    OfAbiList L.target (L.comps u) m₁ [.int .int, .float .double] [.mk 32 i, .sse 64 x] m₁ [.int i.toInt, .f64 x] ∧
-      ArgsReadable L.target (L.comps u) m₁ [.int .int, .float .double] [.mk 32 i, .sse 64 x] ∧
+    (ht : CallInTarget L m f u d body) (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.int .int, .float .double]) :
+    OfAbiList L.target (L.comps u) (L.enums u) m₁ [.int .int, .float .double] [.mk 32 i, .sse 64 x] m₁ [.int i.toInt, .f64 x] ∧
+      ArgsReadable L.target (L.comps u) (L.enums u) m₁ [.int .int, .float .double] [.mk 32 i, .sse 64 x] ∧
       EnvViolation L E log stk m (.callIn f [.mk 32 i, .mk 64 x] ops) := by
   have hi : noAbiTy L.target (.int .int) = false := rfl
   have hd : noAbiTy L.target (.float .double) = false := by rw [hT]; decide
@@ -826,7 +835,7 @@ arguments are not readable is the environment's violation,
 `EnvViolation.callIn`). -/
 theorem callIn_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {stk m f args ops}
     (hno : ∀ u d body m₁, CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
-      ¬ ∃ m₂ vs, OfAbiList L.target (L.comps u) m₁ (body.params.toList.map (·.incoming.ty)) args m₂ vs) :
+      ¬ ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs) :
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   intro h
   cases h with
@@ -868,7 +877,7 @@ the promoted `double` argument is read from SSE and bound rounded
 theorem callIn_knr_float (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {stk m f ops u d body m₁ a' m₃ bs} (x : BitVec 64) (hc : ContractOK E log stk (.callIn f [.sse 64 x] ops))
     (ht : CallInTarget L m f u d body) (hops : m.EnvOps E.imageArea ops m₁)
-    (hp : body.params.toList.map (·.incoming.ty) = [.float .double]) (hvol : hasVolParam body = false)
+    (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double]) (hvol : hasVolParam body = false)
     (hb : BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops))
       (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f [.sse 64 x] ops)) m₃) := by
@@ -884,20 +893,21 @@ is the other side, a placeable callback with no such step. -/
 theorem callIn_knr_float_unplaceable_ub (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {stk m f ops u d body m₁} (x : BitVec 64) (hc : ContractOK E log stk (.callIn f [.sse 64 x] ops))
     (ht : CallInTarget L m f u d body) (hops : m.EnvOps E.imageArea ops m₁)
-    (hp : body.params.toList.map (·.incoming.ty) = [.float .double])
+    (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double]) (he : ¬ EnumParams body)
     (hno : ¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops)) .wrong := by
-  refine .callInUB hc ht hops ?_ ?_ ?_ hno
+  refine .callInUB hc ht hops ?_ ?_ ?_ he hno
   · rw [hp]
     exact .cons (.f64 (by rw [hT]; rfl)) .nil
-  · rw [hp]
-    intro t ht c hc
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at ht
-    subst ht; cases hc
-  · rintro ⟨q, hq, -, ⟨c, hc⟩, -⟩
-    have hm : q.incoming.ty ∈ body.params.toList.map (·.incoming.ty) := List.mem_map_of_mem hq
+  · intro t ht c hc
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.1 ht
+    have hm : q.incoming.ty.nonAtomic ∈ body.params.toList.map (·.incoming.ty.nonAtomic) := List.mem_map_of_mem hq
     rw [hp, hc] at hm
-    simp at hm
+    simp [CType.nonAtomic] at hm
+  · rintro ⟨q, hq, -, ⟨c, hc⟩, -⟩
+    have hm : q.incoming.ty.nonAtomic ∈ body.params.toList.map (·.incoming.ty.nonAtomic) := List.mem_map_of_mem hq
+    rw [hp, hc] at hm
+    simp [CType.nonAtomic] at hm
 
 def ldQT : QualType := .mk (.float .longDouble) {} none
 
@@ -947,7 +957,7 @@ theorem external_notFlt (L : Linked) (E : EnvSpec) (log : List Event)
     (hb : m.blocks b = some blk) (ha : blk.alive) (hkd : blk.kind = .function none sym)
     (hx : ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr) (hr : noAbiTy L.target fty.ret.ty = false)
     (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty))) (hpre : (E.contract sym).pre log vs m.envView)
-    (hta : ToAbiList L.target (L.comps a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis) (hl : abis.length = vs.length)
+    (hta : ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis) (hl : abis.length = vs.length)
     (hcl : m₁.ExposeClosure vs m₂) :
     CallStep L E log e c k a stk m (some (.extCall sym abis))
       (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr)) :=
@@ -959,7 +969,7 @@ exclusion) and the value cannot be passed ... -/
 theorem retOutUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {v k a stk m}
     (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (ht : noAbiTy L.target a.fn.type.ret.ty = false)
     (hl : AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty])
-    (hr : ¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) m a.fn.type.ret.ty v m₁ r) : Step L E log (.ret v k a stk m) none .wrong :=
+    (hr : ¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) : Step L E log (.ret v k a stk m) none .wrong :=
   .retOutUB hn (.inl ht) hl hr
 
 /-- ... and, whatever the result type, when the value cannot be passed:
@@ -968,7 +978,7 @@ undefined. -/
 theorem retOutUB_indet (L : Linked) (E : EnvSpec) (log : List Event) {v k a stk m}
     (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (hi : ¬ Passable m v)
     (hl : AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty])
-    (hr : ¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) m a.fn.type.ret.ty v m₁ r) : Step L E log (.ret v k a stk m) none .wrong :=
+    (hr : ¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) : Step L E log (.ret v k a stk m) none .wrong :=
   .retOutUB hn (.inr hi) hl hr
 
 /-! ### Floating values at the boundary (the C side of the ABI) -/
@@ -976,14 +986,14 @@ theorem retOutUB_indet (L : Linked) (E : EnvSpec) (log : List Event) {v k a stk 
 /-- A `float` or `double` becomes an SSE value of its bit pattern,
 unchanged: a negative NaN with a payload keeps both (`ToAbi`). -/
 theorem toAbi_flt (m : Mem) :
-    ToAbi T #[] m (.float .double) (.f64 0xFFF8000000000001) m (.sse 64 0xFFF8000000000001) ∧
-      ToAbi T #[] m (.float .float) (.f32 0x80000000) m (.sse 32 0x80000000) :=
+    ToAbi T #[] #[] m (.float .double) (.f64 0xFFF8000000000001) m (.sse 64 0xFFF8000000000001) ∧
+      ToAbi T #[] #[] m (.float .float) (.f32 0x80000000) m (.sse 32 0x80000000) :=
   ⟨.f64 rfl, .f32 rfl⟩
 
 /-- The SSE value of a `double` is its bit pattern only: not an INTEGER
 value of the same bits, not another pattern, and a `float` value is not
 a `double` one. -/
-theorem toAbi_flt_only (m m' : Mem) (a : AbiVal) (h : ToAbi T #[] m (.float .double) (.f64 one64) m' a) :
+theorem toAbi_flt_only (m m' : Mem) (a : AbiVal) (h : ToAbi T #[] #[] m (.float .double) (.f64 one64) m' a) :
     a = .sse 64 one64 ∧ m' = m := by
   cases h with
   | f64 => exact ⟨rfl, rfl⟩
@@ -991,7 +1001,7 @@ theorem toAbi_flt_only (m m' : Mem) (a : AbiVal) (h : ToAbi T #[] m (.float .dou
 /-- A `float` value is not passed as a `double`, nor a `double` value as
 a `float`: the value's format must be its type's. -/
 theorem toAbi_flt_width (m m' : Mem) (a : AbiVal) (b32 : BitVec 32) (b64 : BitVec 64) :
-    ¬ ToAbi T #[] m (.float .double) (.f32 b32) m' a ∧ ¬ ToAbi T #[] m (.float .float) (.f64 b64) m' a := by
+    ¬ ToAbi T #[] #[] m (.float .double) (.f32 b32) m' a ∧ ¬ ToAbi T #[] #[] m (.float .float) (.f64 b64) m' a := by
   refine ⟨fun h => ?_, fun h => ?_⟩
   · cases h with
     | f32 h => cases h
@@ -999,7 +1009,7 @@ theorem toAbi_flt_width (m m' : Mem) (a : AbiVal) (b32 : BitVec 32) (b64 : BitVe
     | f64 h => cases h
 
 /-- A `long double` has no ABI value (`noAbiTy`). -/
-theorem toAbi_ldouble (m m' : Mem) (v : Val) (a : AbiVal) : ¬ ToAbi T #[] m (.float .longDouble) v m' a := by
+theorem toAbi_ldouble (m m' : Mem) (v : Val) (a : AbiVal) : ¬ ToAbi T #[] #[] m (.float .longDouble) v m' a := by
   intro h
   cases h with
   | f32 h => cases h
@@ -1011,8 +1021,8 @@ distinct type of class X87 (`abiFmt`), as the target's slots have it
 (`Target.Open.abiSlot`). -/
 theorem toAbi_ldouble_ldbl64 (m m' : Mem) (v : Val) (a : AbiVal) (b : BitVec 64) :
     fltFmt CFrontend.Target.x86_64_linux_ldbl64 .longDouble = some .f64 ∧
-      ¬ ToAbi CFrontend.Target.x86_64_linux_ldbl64 #[] m (.float .longDouble) v m' a ∧
-      (∀ v', ¬ OfAbi CFrontend.Target.x86_64_linux_ldbl64 #[] m (.float .longDouble) (.sse 64 b) m' v') ∧
+      ¬ ToAbi CFrontend.Target.x86_64_linux_ldbl64 #[] #[] m (.float .longDouble) v m' a ∧
+      (∀ v', ¬ OfAbi CFrontend.Target.x86_64_linux_ldbl64 #[] #[] m (.float .longDouble) (.sse 64 b) m' v') ∧
       noAbiTy CFrontend.Target.x86_64_linux_ldbl64 (.float .longDouble) = true := by
   refine ⟨by decide, ?_, ?_, by decide⟩
   · intro h; cases h with
@@ -1026,16 +1036,16 @@ any pattern (a signalling NaN included, unchanged: the dialect's
 choice, docs/PROFILE.md, *NaN results*, not F.2's); a `float`
 reads 32 bits. -/
 theorem ofAbi_flt (m : Mem) :
-    OfAbi T #[] m (.float .double) (.sse 64 snan64) m (.f64 snan64) ∧
-      OfAbi T #[] m (.float .float) (.sse 32 negQnan32) m (.f32 negQnan32) :=
+    OfAbi T #[] #[] m (.float .double) (.sse 64 snan64) m (.f64 snan64) ∧
+      OfAbi T #[] #[] m (.float .float) (.sse 32 negQnan32) m (.f32 negQnan32) :=
   ⟨.f64 rfl, .f32 rfl⟩
 
 /-- An INTEGER value is no `double`, an SSE value no `int` or pointer,
 and an SSE value of the other width no `float`. -/
 theorem ofAbi_class_mismatch (m m' : Mem) (v : Val) (x : BitVec 64) (y : BitVec 32) :
-    ¬ OfAbi T #[] m (.float .double) (.mk 64 x) m' v ∧ ¬ OfAbi T #[] m (.int .long) (.sse 64 x) m' v ∧
-      ¬ OfAbi T #[] m (.pointer ⟨.void, {}, none⟩) (.sse 64 x) m' v ∧ ¬ OfAbi T #[] m (.float .float) (.sse 64 x) m' v ∧
-      ¬ OfAbi T #[] m (.float .double) (.sse 32 y) m' v := by
+    ¬ OfAbi T #[] #[] m (.float .double) (.mk 64 x) m' v ∧ ¬ OfAbi T #[] #[] m (.int .long) (.sse 64 x) m' v ∧
+      ¬ OfAbi T #[] #[] m (.pointer ⟨.void, {}, none⟩) (.sse 64 x) m' v ∧ ¬ OfAbi T #[] #[] m (.float .float) (.sse 64 x) m' v ∧
+      ¬ OfAbi T #[] #[] m (.float .double) (.sse 32 y) m' v := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩ <;> cases h <;>
     first | (rename_i h; cases h) | skip
 
@@ -1044,8 +1054,8 @@ returns any SSE bits of its width to the environment
 (`ToAbiRet.missingFlt`, C17 6.9.1p12: only a use of the value is
 undefined). -/
 theorem toAbiRet_missing_dbl (L : Linked) (hT : L.target = T) (m : Mem) (x : BitVec 64) (y : BitVec 32) :
-    ToAbiRet L #[] m (.float .double) .void m (some (.sse 64 x)) ∧
-      ToAbiRet L #[] m (.float .float) .void m (some (.sse 32 y)) :=
+    ToAbiRet L #[] #[] m (.float .double) .void m (some (.sse 64 x)) ∧
+      ToAbiRet L #[] #[] m (.float .float) .void m (some (.sse 32 y)) :=
   ⟨.missingFlt (f := .f64) (by rw [hT]; rfl), .missingFlt (f := .f32) (by rw [hT]; rfl)⟩
 
 /-- **A call to the environment with a `double` argument and result is
@@ -1095,7 +1105,7 @@ theorem extRet_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
 theorem callIn_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {stk m f ops u d body m₁ a' m₃ bs} (x : BitVec 64) (hc : ContractOK E log stk (.callIn f [.sse 64 x] ops))
     (ht : CallInTarget L m f u d body) (hops : m.EnvOps E.imageArea ops m₁)
-    (hp : body.params.toList.map (·.incoming.ty) = [.float .double]) (hvol : hasVolParam body = false)
+    (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double]) (hvol : hasVolParam body = false)
     (hb : BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops))
       (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f [.sse 64 x] ops)) m₃) := by

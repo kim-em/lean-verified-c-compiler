@@ -22,7 +22,7 @@ Rejections have one of these reasons, each with its own message:
 | Reason | Examples |
 |---|---|
 | changes the meaning of programs | `-fwrapv`, `-ftrapv`, `-fno-strict-overflow`, `-fcommon`, `-fno-delete-null-pointer-checks`, `-fgnu89-inline`, `-fms-extensions`, `-fopenmp`, `-fmerge-all-constants` |
-| changes floating-point semantics (Annex F, default MXCSR) | `-ffast-math` and its parts, `-Ofast`, `-fno-math-errno`, `-ffp-contract=fast`, `-frounding-math`, `-fsignaling-nans` |
+| changes floating-point semantics (Annex F, default MXCSR) | `-ffast-math` and its parts, `-Ofast`, `-fno-math-errno`, `-frounding-math`, `-fsignaling-nans` |
 | changes the ABI or type representation | `-funsigned-char`, `-fshort-enums`, `-fshort-wchar`, `-fpack-struct`, `-m32`, `-mx32`, `-mno-red-zone`, `-mabi=ms`, `-mcmodel=large`, `-mlong-double-64` |
 | beyond the baseline x86-64 target (`docs/PROFILE.md`, *CPU features*) | `-march=` other than `x86-64`, `-mavx2`, `-msse4.2`, `-mpopcnt` |
 | arrives in a later milestone | `-fpic`, `-fPIC`, `-shared`, `-static-pie`, `-Wl,-shared`, `-Xlinker -shared` (milestone 6); `-fstack-protector*`, `-fstack-clash-protection`, `-fcf-protection`, `-mshstk` (milestone 11: accepting a hardening option now would silently drop the protection); `-ftls-model=` (milestone 9); `-gsplit-dwarf` |
@@ -34,6 +34,44 @@ The requests for what the compiler already does are accepted: for
 example `-fno-common`, `-fno-strict-aliasing` (the compiler never exploits
 type-based aliasing), `-fno-stack-protector`, `-fcf-protection=none`,
 `-fsigned-char`, `-ffp-contract=off`, `-mno-avx`, `-march=x86-64`.
+
+### The profile
+
+Each unit is compiled under a profile of the choices C17 leaves to the
+implementation that GCC makes selectable by flags (`C.Profile`,
+`Compile.Opts.profile`, set from `Codegen.profile`; docs/C-SEMANTICS.md,
+*Linking*, *The profile of each unit*). The main theorems relate each unit to its
+source semantics under that profile (`Main.srcOf`). Each field has one
+value today, the most defined one the semantics supports, so a flag
+either selects it or requests a less defined semantics, which the
+compiler meets by refinement: the output is one of the behaviours the
+requested semantics allows.
+
+| Flags | Field | Requested | Compiled under |
+|---|---|---|---|
+| `-fno-strict-aliasing` | `aliasing` | effective types not enforced | the same (`unchecked`) |
+| `-fstrict-aliasing` (GCC's default from `-O2`) | `aliasing` | 6.5p7 may be assumed | the stricter `unchecked`, sound by refinement |
+| `-ffp-contract=off` | `fpContract` | no contraction | the same (`off`) |
+| `-ffp-contract=on` | `fpContract` | contraction within an expression (6.5p8) from GCC 14; GCC 11 to 13, the baseline's 11.5 among them, treat `on` as `off` | `off`: the same as GCC 11 to 13, the stricter choice for GCC 14 on, sound by refinement |
+| `-ffp-contract=fast` | `fpContract` | contraction also across statements (more than 6.5p8 allows) | the stricter `off`, sound by refinement |
+| `-fno-finite-loops` | `loops` | loops kept | the same (`preserved`) |
+| `-ffinite-loops` | `loops` | a loop with an exit may be assumed to take it, whatever its controlling expression (more than 6.8.5p6 allows) | the stricter `preserved`, sound by refinement |
+| `-fno-wrapv`, `-fno-trapv`, `-fstrict-overflow` | `overflow` | signed overflow undefined | the same (`undefined`) |
+| `-fwrapv` | `overflow` | signed `+`, `-`, `*` wrap | rejected: `overflow` has no `wraps` value yet |
+| `-ftrapv` | `overflow` | signed `+`, `-`, `*` trap on overflow | rejected: no value of `overflow` traps |
+| `-fwrapv-pointer` | none | pointer addition and subtraction wrap around the address space | rejected: no profile field covers it |
+| `-fno-strict-overflow` | `overflow` and pointers | both `-fwrapv` and `-fwrapv-pointer` | rejected, as both are |
+
+`-fno-wrapv-pointer` is accepted as a default: it keeps GCC's assumption
+that pointer addition and subtraction do not wrap around the address
+space, which holds in the semantics (an address past the address space
+has no object); it selects no profile field.
+
+`restrict` has no flag: GCC always exploits it, and the semantics
+ignores it (`Restrict.ignored`), which is more defined. The standalone
+check and the replay of a unit record compile under `C.Profile.base`,
+the one profile there is; the unit record will carry the profile once a
+field has a second value.
 
 The catalogue of single-word flags is `Driver/Flags.lean` (`classify`);
 the rest of the command line is parsed in `Driver/Args.lean` (`parse`).
@@ -86,7 +124,10 @@ link). This is checked before any step runs, in every mode (`-c`, `-S`,
 What a build *reads* is protected the same way, not only its positional
 inputs: the files named by the words forwarded to the assembler and the
 linker (an assembler source given with `-Xassembler`, a version script,
-a linker script given with `-T`), `-include` and `-imacros` files, and,
+a linker script given with `-T`; only the operands of the options that
+read a file, so the symbol of `-Wl,-e,main` is no file read, issue #19;
+as named; the linker restrictions are below),
+`-include` and `-imacros` files, and,
 when some file the build writes exists already (as in a rebuild), the
 files the host tools read for each input, found by running the reading
 part of each step on its own in a private directory: a `-M` pass of the
@@ -101,8 +142,10 @@ escapes it (`makeWords`, PR 61's fourth review: a space or tab after
 name with N; `\#` is `#`; `$$` is `$`). A listed file that does not
 exist (a name the dependency syntax cannot spell back) refuses the
 build, but a missing header that `-MG` accepts. Known restrictions: standard input can be
-read only once, so the headers it includes are not listed; nor are
-gcc's own start files and libraries, which no input names. The libraries
+read only once, so the headers it includes are not listed. Of gcc's own
+link inputs, the files its link plan names (`gcc -###`: the start files,
+the plugin) are listed for a link that replaces an existing file
+(`ldPlanReads`), the libraries its `-l` options find are not. The libraries
 `-l` finds and the members of thin archives are listed for a link the
 pre-scan reads (a final link: `UnitRecord.prescan`'s `files`, PR 61's
 fifth review); in other builds they are not. `-` is standard output where the tool reads it
@@ -120,6 +163,52 @@ back. A link map with `%` is read with GNU ld's (BFD's) substitution
 only: with another linker (`-fuse-ld=gold`, which takes `%` literally,
 or any program whose `--version` is not GNU ld's) such a map is refused.
 
+**Linker scripts and ld's reads.** When the build links and replaces an existing file, every
+linker script the user gives ld is refused, whatever it holds ("ld reads
+the linker script 'X', whose reads lean-cc does not follow"): the
+operand of `-T`, `-dT` or `--default-script`, a section-ordering file,
+an MRI script (`-c`, `--mri-script`), and an input reaching ld that is
+no ELF file, archive (ordinary or thin), x86-64 COFF object (classic or
+BigObj) nor PE file (a C or assembly source reaches it as its object;
+an input that is not a regular file, such as a FIFO, counts as a script
+and is not opened by this guard; a final link's unit-record pre-scan,
+which runs first, reads the inputs as ld does, and so waits on a FIFO
+as ld would). A script's grammar names files in more ways than
+lean-cc follows (`INCLUDE`, `INPUT`, `GROUP`, `SEARCH_DIR`, `INSERT`
+with the default script, `OUTPUT`, a file name as an input-section
+selector). This guard lets a first build with `-o`, which replaces
+nothing, link with them as gcc does (the restrictions of *Checking
+separate links* and the linked-image check still apply); a link without `-o` and with such a script is refused,
+a first build too, as the script's `OUTPUT` may name the output, and
+so is such a link whose ld words bind otherwise than lean-cc reads them,
+or that remaps its inputs or names one relative to the sysroot. A
+rebuild (a build that replaces an existing file) is also refused if ld would search its
+directories (the `-L` ones, gcc's) for another file it reads that is
+not readable as named (a relative name in the current directory, where
+ld looks first; also an absolute one): the version, dynamic-list and
+symbol-list files; if it chooses an input format (`-b`, `--format`);
+and if gcc's plan for ld has a word collect2 removes (below) as an
+option's separate operand, the operand of the driver's `-T` included (a
+standalone driver flag gcc passes collect2, such as `-fuse-ld=bfd`, is
+not refused), or a one-dash abbreviation of a long option (`-entr`,
+which a first build with `-o` accepts, as the table reads it, but ld
+reads as `-entry`). A link with an option
+after which ld exits without linking (`-Wl,--version`, `--help`,
+`--target-help`, `--print-sysroot`) is checked as any other: gcc's
+`collect2` may drop a word of the plan (`-flto`), so which word ld reads
+as the query, and so what it reads before it, cannot be told from the
+plan. A file ld reads named relative to its sysroot (`=/x.ld`,
+`$SYSROOT/x.ld`) is refused. Remapped inputs
+(`--remap-inputs`, `--remap-inputs-file`) are refused, and a forwarded
+operand is scanned even when it names a source the driver compiles,
+and each word binds to the option ld binds it to over the whole link
+line (in `-Wl,-e f.o`, `f.o` is the entry symbol, not an input). The
+check that no output names a file the build reads counts every named
+`--default-script`. Known gaps: a
+library that `-l` finds and that is a linker script, and a
+`-R`/`--just-symbols` operand that is no object (ld reads it as a
+script), are not scanned.
+
 **Preprocessor.** `-I`, `-D`, `-U` (joined or separate), `-include`,
 `-imacros`, `-isystem`, `-iquote`, `-idirafter`, `-iprefix`,
 `-iwithprefix`, `-iwithprefixbefore`, `-isysroot`, `-imultilib`,
@@ -134,8 +223,11 @@ compiling, do not.
 
 **Dependency files.** `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`,
 `-MP`, `-MG`, with escaping as GCC's (spaces, `$`, `#`). Names follow
-GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (suffix
-replaced), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
+GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (the suffix
+from the last `.` of its file name replaced; when that is the output
+itself, as in `-MD x.c -o .d`, a checked link is refused, as GCC writes
+the file and then links over it; as GCC does, `-c` keeps the object
+and `-S` the dependency file), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
 target is `OUT` (with `-c`, `-S` or linking), else `STEM.o`; with `-M` or
 `-MM`, which select dependency output whatever else is asked
 (`-MM -c -MD x.c -o all.d`), the target is `STEM.o`, as GCC's. When
@@ -189,7 +281,9 @@ one is refused: ld takes long options with one dash or two and any
 unambiguous abbreviation, so every abbreviation of `--shared` from `-sh`
 on (`--share`, …), of `-Bshareable` from `-Bsh` on, and `-G` without a
 numeric small-data size (decimal or `0x` hexadecimal, as `strtoul`
-reads it; `-G 0x10` is a size).
+reads it; `-G 0x10` is a size). As measured, ld takes a sign only in the
+joined form: `-G+8` is a size, but `-G +8` is a shared request followed
+by an input `+8`, so it is refused.
 
 **Forwarded options.** The words given to the host preprocessor
 (`-Wp,…`, `-Xpreprocessor`), assembler (`-Wa,…`, `-Xassembler`) and linker
@@ -211,9 +305,15 @@ refuses in every link lean-cc allows, or ignores (`-EB`, a change of
 target, which ld 2.42 ignores with a warning; `-f`/`--auxiliary`,
 `-F`/`--filter` and `--no-define-common`, which need `-shared`;
 `--architecture`, which ld 2.41 refuses as ambiguous, while `-A` works);
-`-K`, which this assembler does not take; and abbreviations of long
+`-K`, which this assembler does not take; abbreviations of long
 options, which both tools accept (`--noexec` for `--noexecstack`) but the
-tables do not list. A forwarded word the model cannot classify is
+tables do not list (a one-dash spelling the table reads as a short option
+with a joined operand, `-entr`, is accepted, and refused only on a
+rebuild or a link without `-o`: below); and, in every link, the forwarded linker words gcc's
+collect2 removes before it runs ld (those starting `-flto` or `-fno-lto`,
+`-fuse-ld=X`, and `-debug`), after which the words would reach ld
+otherwise than they are read. The driver option `-fuse-ld=X` itself is
+not forwarded and is not refused. A forwarded word the model cannot classify is
 refused, not guessed; so is a forwarded response file (`-Wa,@file`,
 `-Wl,@file`, `-Xpreprocessor @file`, …), which the tool would expand after
 lean-cc's checks. Words forwarded to the preprocessor are also judged as on
@@ -254,7 +354,7 @@ asks of the backend:
 |---|---|
 | `optLevel` | run no optional pass at `O0` |
 | `debugLevel`, `dwarfVersion` | emit line information and CFI from level 1 (milestone 11 for variable locations) |
-| `pie` | produce PIE-compatible code when `some true` (milestone 6) |
+| `pie` | nothing: the level (`some 0`, `1` or `2`, from `-fno-pie`, `-fpie`, `-fPIE`; `none` for the host's default, `Options.pieLevel`) selects only the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, as the backend's code is position-independent at every level (milestone 6) |
 | `visibility` | give definitions that default visibility (matters for shared objects, milestone 6) |
 | `functionSections`, `dataSections` | place each function / object in its own section |
 | `omitFramePointer`, `unwindTables`, `asyncUnwindTables`, `exceptions` | keep or omit the frame pointer; emit (asynchronous) unwind tables |
@@ -284,7 +384,7 @@ function its library semantics. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; the prefix maps; `-f[no-]ident`; tuning flags | `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
+| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
 
 (`-ffreestanding` is refused with C input for another reason, below.)
 
@@ -330,24 +430,55 @@ otherwise `lean-cc` fails listing every problem:
   (`docs/design/LINKING.md`). The user supplies every other foreign
   function as an object (there is no C library); `-pie` is refused;
 * otherwise the link is gcc's, with the host C library, dynamically
-  linked, and the driver puts `-no-pie -Wl,-z,now -Wl,--emit-relocs`
+  linked, and the driver puts `-Wl,-z,now -Wl,--emit-relocs`
   (`Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`) before the user's
-  arguments: a non-PIE, eagerly bound executable with its relocations,
-  which the check reads (*Dynamically linked executables* in
-  `docs/design/LINKING.md`; the environment's return label is glibc's
-  `_start`, `CheckImage.envRetFor`).
+  arguments, and no `-pie` or `-no-pie`. The code model is **the host
+  gcc's default, so it depends on the host**: a position-independent
+  executable where gcc links PIEs by default (`--enable-default-pie`,
+  as on Debian and Ubuntu), else not (as on Amazon Linux and RHEL).
+  The driver does not read it: the check starts from the ELF type of the
+  image gcc produced (`ET_DYN` or `ET_EXEC`) and decides whether it is a
+  PIE by its marker, `DF_1_PIE` (an `ET_DYN` image without one, a shared
+  object, is refused, and so is a fixed-address `-pie` link, `ET_EXEC`
+  with it, with a note to link it with `-no-pie`; `docs/design/CODE-MODELS.md`, section 6,
+  #187's sixth and twenty-eighth reviews). The
+  check supports an `ET_DYN` image only as GNU ld links a PIE: with
+  `DF_1_PIE` in `DT_FLAGS_1`, the psABI's program interpreter
+  `/lib64/ld-linux-x86-64.so.2` (`PT_INTERP`), and its first loadable
+  segment at 0 (CODE-MODELS.md, section 4). An `ET_DYN` image without
+  them (a shared object, a static PIE, one another linker made) is
+  refused, even if it runs (#187's eleventh review). The image is
+  eagerly bound, with its relocations, which the check reads (*Dynamically
+  linked executables* in `docs/design/LINKING.md`; the environment's
+  return label is glibc's `_start`, `CheckImage.envRetFor`). The user's
+  `-pie` or `-no-pie` selects the kind, and that kind is checked too.
+  A PIE linked at a fixed address (`-Wl,-Ttext-segment=`, which GNU ld
+  then makes an `ET_EXEC` that still has `DF_1_PIE`) is refused with a
+  note to link it with `-no-pie` (#187's eighth review). A PIE is checked
+  under stricter rules than a non-PIE executable for symbolic
+  relocations into our data (`docs/design/CODE-MODELS.md`, section 2):
+  an address word naming an object that the C library defines weak,
+  such as `char ***p = &environ;` in a unit that also reads `environ`,
+  is refused in a PIE, where the loader would bind it at run time, and
+  passes in a `-no-pie` link, where `ld` resolves it to the copy. On a
+  PIE-default host such a program links checked with `-no-pie`.
 
 Only a link the user asks to be outside the check's scope is not
-checked (`Driver.uncheckedReason`): their `-pie`, `-static` (a static
-glibc) or `-z lazy` (`-Wl,-z,lazy`, `-Xlinker`), which win over the
-driver's flags. Each is decided on the effective options, in link order:
-the last of `-pie` and `-no-pie`, and the last of the linker's `-z lazy`
-and `-z now` (`-pie -no-pie` and `-Wl,-z,lazy,-z,now` are checked; the
-driver's `-z lazy` reaches the linker before every `-Wl,` word, so the
-driver's own `-Wl,-z,now` wins over it). `-static` has no negation. The driver says so on standard error
+checked (`Driver.uncheckedReason`): their `-static` (a static glibc; it
+also overrides `-pie`, as in GCC) or `-z lazy` (`-Wl,-z,lazy`,
+`-Xlinker`), which win over the driver's flags. Each is decided on the
+effective options, in link order: the last of the linker's `-z lazy` and
+`-z now` (`-Wl,-z,lazy,-z,now` is checked; the driver's `-z lazy`
+reaches the linker before every `-Wl,` word, so the driver's own
+`-Wl,-z,now` wins over it). `-static` has no negation. A PIE and a
+non-PIE (the last of `-pie` and `-no-pie`) are both checked. The driver says so on standard error
 (`lean-cc: note: OUT: the linked-image check was not run: …`), and
-`-fvcc-require-image-check` refuses such a link before anything runs,
-instead of noting it. This is a temporary deviation from PLAN.md
+`-fvcc-require-image-check` refuses such a link before any step of the
+build runs, instead of noting it (under the compile default, after the
+code-model probes, `gcc -E -dM`, which write no output of the build
+(only their dependency files, in the driver's scratch directory): so without a host
+gcc the probe's failure is reported instead; #187's seventeenth and
+eighteenth reviews). This is a temporary deviation from PLAN.md
 (*Testing*, item 6), recorded in `docs/TRUST.md`. A final link of an executable for which
 the build plan compiles no C in the invocation (objects compiled earlier
 by `lean-cc -c`, a partial link `lean-cc -r`, archives, `-l` libraries,
@@ -378,9 +509,15 @@ conservative: `-Wl,-v` and `-Wl,-V` print the version and then link
 treated as links; so are `--target-help` and the other options that
 print something; `lean-cc --check-image=FILE --c-unit=FILE.c...` checks it,
 with the frontend options the units were compiled with (`-D`, `-U`,
-`-I`, `-include`, `-std=`, `-w`, `-pthread`, given to `--check-image`, which replays
+`-I`, `-include`, `-std=`, `-w`, `-pthread`, and `-fpie`, `-fPIE` or
+`-fno-pie`, given to `--check-image`, which replays
 them for every `--c-unit`: a unit compiled with `-DVAL=2` is checked with
-`-DVAL=2`), and with the foreign functions the units call declared with
+`-DVAL=2`; without a code-model flag the units are elaborated with the
+host gcc's default's PIE macros, as the driver compiles them, and
+`--emit-c-unit=FILE.c [-o OUT]` too, whose `-fpie`, `-fPIE` or
+`-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`) overrides the
+default, so that a unit compiled at another PIE level gives its
+assembly; #187's first and tenth reviews), and with the foreign functions the units call declared with
 their prototypes' arities, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:ARITY` that disagrees
 with the prototype is refused; PR 21's eleventh review). Like
@@ -547,7 +684,7 @@ the check reads, and a header that only the link shows the replay to
 read cannot be overwritten before the check knows it (PR 61's third
 review). A map on standard output (`-Wl,-M`, `--print-map`, `-Map=-`,
 which replaces the file), or with `%` in its name, is refused for a
-checked link; a link outside the check's scope (a user's `-pie`, say)
+checked link; a link outside the check's scope (a user's `-z lazy`, say)
 reads no map, so it gets the user's as asked. The time report is
 checked against the files the check reads too, after the link as well
 as before, and is not written when it is one of them, the build's
@@ -564,7 +701,7 @@ many of these checks read it (`GccPlans`; PR 61's fifth review). The link runs w
 `LC_ALL=C`, and so does `gcc -print-search-dirs` for the pre-scan, as
 the driver reads their output (ld's map, the `libraries:` line); no
 other variable is changed. A link outside the check's
-scope (`-pie`, `-static`, `-z lazy`: noted, or refused under
+scope (`-static`, `-z lazy`: noted, or refused under
 `-fvcc-require-image-check`) is not staged (`Driver.stagedLink`), so
 these restrictions do not apply to it (PR 21's eleventh review). A checked link to `/dev/null` is staged in the private scratch
 directory, checked and discarded; one to another existing file that is
@@ -620,14 +757,101 @@ compiler, not the host gcc's under the same flags. `-ffreestanding`
 changes a standard macro (`__STDC_HOSTED__`, C17 6.10.8.1) that the
 frontend predefines as `1`, so it is refused with C input wherever the
 slice is checked (`-fsyntax-only`, `-c`, `-S`, linking); `-E` and
-assembly inputs keep it, through the host preprocessor. The GCC-specific
+assembly inputs keep it, through the host preprocessor. The frontend's
+preprocessor does not apply `-fmacro-prefix-map=` (nor that part of
+`-ffile-prefix-map=`) either, so C input that lean-cc compiles or checks
+(`-fsyntax-only`, `-c`, `-S`, linking) is refused under either, before
+any step runs, whatever the map: whether a map changes a name the unit
+expands cannot be told reliably from the preprocessed text (`#include
+__FILE__` leaves no name in the code, GCC maps `__FILE_NAME__`'s base
+name on its own, and decodes a `#line` name by its own rules; issue
+#19). `-E`, `-M` and `-MM` keep the maps, through the host preprocessor,
+and `-fdebug-prefix-map=` is accepted. `-H` is refused under `-fsyntax-only`, which prints no
+include tree, and so is `--time-report`: the files the check reads,
+which the report must not replace, would be known only from a second
+preprocessing pass (which a source or header on a FIFO would not
+survive). An assembler option that prints and exits without
+assembling (`-Wa,--version`, `--help`, `--target-help`,
+`--dump-config`) is refused when the build assembles (`-c`, linking),
+not with `-S` or `-E`. The GCC-specific
 macros that reflect the host compiler's own code-generation state
 (`__OPTIMIZE__`, `__OPTIMIZE_SIZE__` and `__NO_INLINE__` under `-O…`,
-`__pie__`/`__PIE__` under `-fpie`, `__EXCEPTIONS` under `-fexceptions`,
-the `__tune_…__` macros of `-mtune=`) are, in the checked translation
-unit, the frontend's own (`__NO_INLINE__` defined, the others not), the
-macros of what this compiler compiles: a known restriction, kept so that
-common build flags stay accepted.
+`__EXCEPTIONS` under `-fexceptions`, the `__tune_…__` macros of
+`-mtune=`) are, in the checked translation unit, the frontend's own
+(`__NO_INLINE__` defined, the others not), the macros of what this
+compiler compiles: a known restriction, kept so that common build flags
+stay accepted. The code model's macros are GCC's (milestone 6,
+`Frontend.pieMacros`): `__pic__`, `__PIC__`, `__pie__` and `__PIE__`
+are 2 under `-fPIE`, 1 under `-fpie`, and undefined under `-fno-pie` or
+`-fno-pic`, the last of these flags winning. Without any of them they
+are the host gcc's compile default: its preprocessor's own `__PIE__`
+(`Options.hostPieLevel`, read with `gcc -Xpreprocessor -nostdinc -E -Xpreprocessor -dM` (both to the preprocessor, not the driver whose specs may select by them; #187's eighteenth review), so that
+no `stdc-predef.h` from `CPATH` or `C_INCLUDE_PATH` is read with it,
+given only the target baseline, `-march=x86-64 -mtune=generic`).
+**Known restriction: a `specs` file that selects the code model by any
+other option is not supported** (the coordinator, on #187's twelfth
+review). Two more probes (after the reference run below) give gcc the invocation's own preprocessing
+options (`-pthread`, `-D` and `-U`, `-include`, the profile's macros),
+one with the dependency options, the output options `-H`, `-P`,
+`-C` and `-CC`, an `-o`, and `-v` under `-v`, as the host preprocessing
+step gets them (#187's sixteenth, seventeenth and twenty-sixth reviews), one with the alias scan's
+`-M` (and its `-MG`) instead (#187's thirteenth review),
+but no file the user names for `-include` or `-imacros` (`/dev/null`
+instead) and no dependency output of the user's (their own, private
+dependency files list the headers they read, below); unlike the baseline
+probe they read `stdc-predef.h` as the host passes do, so one on the
+include path (`CPATH`, say) that redefines `__PIE__` or `__PIC__`
+(function-like too, or only under some condition) is refused too, when
+the default is probed (under an explicit `-fpie`, `-fPIE` or `-fno-pie`
+nothing is probed, and such a header is not detected; #187's fourteenth
+review). Each probe must give the four macros the frontend defines,
+exactly as gcc prints them in a reference run (`Driver.dumpVal`; the
+reference run gets the preprocessing step's `-C` or `-CC`, so that a
+comment `-CC` keeps in a definition is printed in both alike; #187's
+twenty-ninth review): gcc's preprocessor with
+none of gcc's own predefined macros, so none of the four code-model
+ones (`-undef`, which keeps only the standard ones, `__STDC__`,
+`__STDC_VERSION__` and the like; #187's twenty-fifth review), and no
+header (`-nostdinc`), given the
+baseline's level and the user's `-D` and `-U` of them over it, in order,
+as in the frontend (`Driver.pieRefArgs`, all through `-Xpreprocessor`;
+#187's eighteenth to twentieth reviews), so a function-like and an
+object-like definition differ, and so do two token sequences. The
+reference run is gcc's reading of the user's `-D` and `-U`, not
+lean-c-frontend's, which reads them itself: an operand the two read
+differently (a carriage return in a definition, which gcc reads as the
+end of the line) is not detected, a known restriction (#187's
+twenty-fourth review). Otherwise the invocation is refused ("the host
+gcc's compile default depends on this invocation's options"); give
+`-fpie`, `-fPIE` or `-fno-pie`. On a stock GCC none of those options
+changes the level. The headers the probes read (listed by a dependency
+file each one's preprocessor writes, in the driver's scratch directory)
+are reads of the build: no output, time report or `--emit-c-unit -o`
+may replace one (`Options.probeReads`; #187's nineteenth and twentieth
+reviews).
+If gcc refuses a code-generation, warning or machine flag that lean-cc
+accepts as having no effect, `-mno-ibt` on GCC 11 say, an options probe
+is run again without those, as an invocation with no host preprocessing
+step gives gcc none of them
+(`Driver.hostPieLevel`, `Driver.pieLevelArgs`, `Driver.pieLevelOf`), once per invocation
+whose frontend compiles or checks C without a code-model flag: not for
+`-###`, `-E` or `-M`/`-MM` alone, which run no frontend (#187's fourth
+and fifth reviews). The link's kind is not read: gcc's link default,
+which a `specs` file may set apart from the compile default (#187's
+third and sixth reviews), decides it, and the check reads the image's
+ELF type. Our own code compiled at level 0 links into a PIE and is
+checked under the PIE rules: the level selects only the macros. What
+can prevent a PIE link is a foreign object's relocation a PIE cannot
+hold (`R_X86_64_32S` from `gcc -fno-pie`, say), which fails the link,
+or one that reaches the image, which fails the check
+(`docs/design/CODE-MODELS.md`, section 6; #187's seventh review). A default of
+`-fpic` without PIE is refused. The host preprocessing and assembly
+steps get no code-model flag but the user's (`Driver.hostBaseline`), so
+they have gcc's own default, the one the probe read, and both passes
+agree. For the same preprocessed translation unit the
+code is the same under every level (docs/design/CODE-MODELS.md, section
+1); a source that branches on these macros compiles the branch its level
+selects.
 
 `-pthread` with C input (milestone 5: Meson's `dependency('threads')`,
 CMake's `Threads` and Autoconf's pthread checks pass it when compiling) is
@@ -698,7 +922,9 @@ appended to the assembly after the verified printer's output
 type 1; its descriptor is NUL-separated text (`Record.encode`,
 `decode`), the `--c-unit` data of the unit:
 
-* a format word (`vcc-unit-2`);
+* a format word (`vcc-unit-3`; a record of another format, such as an
+  older lean-cc's `vcc-unit-2`, is refused by name, and the objects and
+  archives holding it must be rebuilt: there is no migration);
 * the source path as given, its canonical path (`CUnit.canonical`), and
   the working directory of the compile (only when the source path, an
   `-I` directory, an `-include` file, or a directory of `CPATH` or
@@ -709,6 +935,10 @@ type 1; its descriptor is NUL-separated text (`Record.encode`,
 * the unit tag (`ob.tag`, which the anchors carry);
 * a 64-bit FNV-1a hash of the unit's printed assembly (`Obj.asm.print`);
 * `-std=`, `-w`;
+* the PIE level the compile predefined (`Options.pieLevel`: 0, 1 or 2,
+  from `-fpie`, `-fPIE` or `-fno-pie`, or else the host gcc's default
+  then), which the replay predefines again, whatever the host's default
+  at the check (#187's first review);
 * the values of `CPATH` and `C_INCLUDE_PATH` at the compile, empty when
   unset, which the frontend's preprocessing reads from the driver's
   environment: the replay sets them so, whatever the link's environment
@@ -726,8 +956,8 @@ taken for foreign code. The message names the source and says to
 rebuild the object.
 
 **The pre-scan** (`UnitRecord.prescan`). The check needs its link flags
-(`-no-pie -Wl,-z,now -Wl,--emit-relocs`, or the freestanding ones;
-`hostLinkArgs`). So before a final link, the driver reads the records in
+(`-Wl,-z,now -Wl,--emit-relocs`, `hostLinkArgs`, or the freestanding
+ones). So before a final link, the driver reads the records in
 the link's inputs, in the linker's order: each explicit object, archive
 (its members; thin archives too, including GNU `ar -T`'s references into
 a regular archive, `/NAMEOFFSET:MEMBEROFFSET`) and shared library, each
@@ -765,8 +995,7 @@ in another spelling than `--sysroot=DIR` (`-Wl,--sysroot,DIR`,
 `--sysroot=DIR` word that is another option's operand
 (`-Wl,-u,--sysroot=DIR`), which GNU ld still takes for its sysroot; a
 default script of the link's own (`-Wl,-dT`, with which ld still
-searches its built-in directories); a linker selector given to collect2
-(`-Wl,-fuse-ld=X`; `ldUnmodelled`); a `-T` script with an `INSERT AFTER`
+searches its built-in directories); a `-T` script with an `INSERT AFTER`
 or `INSERT BEFORE` command, which augments the default script instead of
 replacing it (`scriptInserts`), or with an `INCLUDE`, which the scan
 does not follow (commands are read outside parentheses:
@@ -824,10 +1053,9 @@ review: `-L. -lf -Wl,-Map=libf.a` is refused). Only a static input can carry rec
 refused: lean-cc makes no shared objects (milestone 6), so a link with
 one is outside the profile. A link whose inputs carry records is a link
 of C units: it gets the check's flags and the check, and is held to the
-check's scope (`linkRefusal o true`: a user's `-pie`, `-static` or
-`-z lazy` gets the note, or the refusal under
-`-fvcc-require-image-check`). A link of purely foreign objects is linked
-as before, with gcc's defaults (PIE).
+check's scope (`linkRefusal o true`: a user's `-static` or `-z lazy`
+gets the note, or the refusal under `-fvcc-require-image-check`). A
+link of purely foreign objects is linked as before, with gcc's defaults.
 
 **The check after the link** (`Driver/Main.lean`). The linker
 concatenates the notes of exactly the inputs it links, archive members
@@ -876,7 +1104,7 @@ of C compiled here, `-save-temps` files) cannot be checked against the
 headers of the archive members the link includes, which only the link
 shows: when its inputs have records in archive members, one that exists
 already is refused before anything runs. A link
-outside the check's scope (a user's `-pie`, `-static` or `-z lazy`)
+outside the check's scope (a user's `-static` or `-z lazy`)
 replays nothing: it gets the note, and `-fvcc-require-image-check`
 refused it before it ran. Each other record is replayed
 (`CUnit.compileRecorded`): the frontend runs with the recorded options,
@@ -973,8 +1201,9 @@ to compare). Code that no record names is foreign there too.
 **Paths in executables.** A record holds build paths (the source, its
 canonical path, the directory, the `-I` arguments), and the linked
 executable keeps the notes, outside its loaded image. This is accepted.
-`-ffile-prefix-map=OLD=NEW` is not applied to the recorded paths,
-because the replay needs the real ones. Rewriting them in the published
+No prefix map rewrites them: `-ffile-prefix-map=` is refused when
+compiling or checking C (issue #19), and `-fdebug-prefix-map=` maps only
+debug paths, of which none are emitted; the replay needs the real ones. Rewriting them in the published
 executable after the check is a follow-up.
 
 **Tests.** `tests/run.sh`, *Separate links*: separate
@@ -998,7 +1227,7 @@ nothing written) and in an unused archive member (nothing run); a
 discarded note of `0xb.o`; an output naming a header read only under
 the frontend's `__has_feature`; a relative `CPATH`; a 32-bit `-l`
 candidate skipped, and an archive of 32- and 64-bit members refused; two
-members of one name; a `-pie` link whose recorded source is gone; units
+members of one name; a `-Wl,-z,lazy` link whose recorded source is gone; units
 of declarations alone, linked and under `--check-image`; 3000 members of
 one archive in the map; `--check-image=FILE` from records on the
 fixtures linked by `ld`; and from PR 61's third review, a definition
@@ -1019,7 +1248,7 @@ script loads, an owner that is both an object and a member, checked
 links under `LC_ALL=fr_BE.utf8` (when installed) and the link's
 `LC_ALL=C`, a time report after a failed probe, a dependency file that
 is the time report, a header `a\ b.h`, a map that cannot be written
-(the existing output kept), and `-pie -Wl,-M`. The build-system harness
+(the existing output kept), and `-Wl,-z,lazy -Wl,-M`. The build-system harness
 asserts that the build's own link of each program ran the check (a
 `check-image` pass in its `--time-report`). In
 `tests/lean/DriverTests.lean`, `unit_records` covers the record's
@@ -1044,8 +1273,8 @@ then runs it (`execute`), or prints it for `-###`.
 | preprocess C (`-E`, `-M`, `-MM`, and the dependency file of compiled C) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |
-| link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-no-pie -Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`) |
-| check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those units (*Checking separate links*); a note instead for a user's `-pie`, `-static` or `-z lazy` link (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses. `lean-cc --check-image=FILE` and `--emit-unit=NAME`, as the first argument, run the check on its own |
+| link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`), and no `-pie` or `-no-pie` but the user's: gcc's own default, from its specs and the link's options, decides the kind, which the check reads from the image |
+| check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those units (*Checking separate links*); a note instead for a user's `-static` or `-z lazy` link (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses. `lean-cc --check-image=FILE` and `--emit-unit=NAME`, as the first argument, run the check on its own |
 
 Every host preprocessing and assembly step gets `-march=x86-64
 -mtune=generic` first, so that the predefined feature macros describe the

@@ -186,7 +186,8 @@ values, the callee's that of `f`, the arguments' those of `args` (of
 their lowered types: `AbiTyR`, `ArgFits`); it is the only call node at
 an evaluable position of `e₁` with evaluated operands (so a call C can
 make from `e₁`, or C's undefined call `C.Step.callUB`, is this one's;
-C's catch-up evaluates no operand the lowered code evaluates after the
+no read-modify-write is in progress in `e₁` (`C.RExpr.rmwOpen`, so the
+call may start); C's catch-up evaluates no operand the lowered code evaluates after the
 call); the call's type lowers to
 `sig` (`sigOf?`, so its result type to `sig.ret`), which the result's
 destination has (`DstTy`); and the expression
@@ -197,7 +198,7 @@ def CallReady (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSp
   SilentBad (C.openLTS (srcL ps) E) (.expr e c k a stk m, log) ∨
   ∃ e₁ m₁ fn cargs fty ty kids vp vs fps X,
     Star (C.openLTS (srcL ps) E) (.expr e c k a stk m, log) [] (.expr e₁ c k a stk m₁, log) ∧ MemEq m₁ m' ∧
-    ¬ C.ExprConflict e₁ ∧ (∀ x, ∃ e', C.Plug e₁ (.op (.call fn cargs fty) ty kids) x e') ∧
+    ¬ C.ExprConflict e₁ ∧ e₁.rmwOpen = false ∧ (∀ x, ∃ e', C.Plug e₁ (.op (.call fn cargs fty) ty kids) x e') ∧
     C.valsOf kids = some (vp :: vs, fps) ∧
     (∀ fn' cargs' fty' ty' kids' x e'', C.Plug e₁ (.op (.call fn' cargs' fty') ty' kids') x e'' →
       (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ ty' = ty ∧ kids' = kids) ∧

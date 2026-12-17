@@ -156,7 +156,7 @@ def compNamed (p : Ast.Program) (t : String) : TacticM Composite :=
 /-- The startup bytes of global `g` (`initBytes`), as numbers. -/
 def startBytes (p : Ast.Program) (g : String) : TacticM (List Nat) := do
   let some gv := p.globals.toList.find? (·.name == g) | throwError m!"no global {g}"
-  let L : Linked := { target := T, units := [p] }
+  let L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
   match initBytes L 0 gv 0 with
   | some bs => bs.mapM fun | .int v => pure v.toNat | _ => throwError m!"{g}: a byte that is no integer"
   | none => throwError m!"{g}: no initial bytes"
@@ -387,7 +387,7 @@ def P : Program where
   globals := #[]
   functions := #[]
 
-def X : Ctx := { L := { target := T, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
+def X : Ctx := { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 def ex (n : ExprNode) (ty : QualType) : Ast.Expr := .mk n ty .lvalue default
 def sE : Ast.Expr := ex (.var (.local "s")) s1Ty
@@ -663,6 +663,7 @@ theorem bf_fcompound_range_no_step :
     ¬ ∃ r' m', Red X (.op bfFC uintTy [bfL 0 1 uintTy (.blk 0 0), .val (.f64 onePt5) []]) (memB [248]) r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfFCompound _ hat _ _ _ hrd hc₁ hf ha hc₂ hw =>
     obtain ⟨mb, _, _, hm, hbf, _, _, hr⟩ := hat
     cases hr
@@ -787,6 +788,7 @@ theorem bf_assign_float :
   refine .bitField .refl (.assign rfl rfl) ?_
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfAssign _ hat _ _ hf =>
     obtain ⟨mb, _, _, hm, hbf, _, _, hr⟩ := hat
     cases hr
@@ -804,6 +806,7 @@ theorem bf_compound_read_conflict_ub :
   refine .bitField .refl (.compound rfl rfl rfl ⟨_, rfl⟩ ⟨_, rfl⟩) ?_
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfCompound _ hat _ _ hnc =>
     obtain ⟨mb, _, _, hm, hbf, _, _, hr⟩ := hat
     cases hr
@@ -883,6 +886,7 @@ theorem bf_null_ub (m : Mem) :
   refine .bitField .refl (bf_load_redex _) ?_
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfLoad _ hat _ _ =>
     obtain ⟨_, _, _, _, _, _, _, hr⟩ := hat
     cases hr
@@ -907,6 +911,7 @@ theorem bf_too_short_ub :
   refine .bitField .refl (bf_load_redex _) ?_
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfLoad _ hat _ _ =>
     obtain ⟨_, sz, _, _, _, _, hsz, hr⟩ := hat
     have e : compSize (X.L.comps X.act.unit) 0 = some 16 := rfl
@@ -922,6 +927,7 @@ theorem bf_readonly_ub :
   refine .bitField .refl (.assign rfl rfl) ?_
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfAssign _ hat hb hw =>
     obtain ⟨_, _, _, _, _, _, _, hr⟩ := hat
     cases hr
@@ -1089,10 +1095,10 @@ theorem bf_write_mixed_no_expose (m' : Mem) (h : Mem.BFWrite fragMem₁ bf12 0 0
 /-! ### Unsequenced accesses (C17 6.5p2)
 
 A bit-field is a scalar object of its own: its footprint is its bits
-(`bfTouch`) and a read of each byte holding them (`bfFoot`). Two accesses
-to the same bit-field conflict; accesses to two bit-fields, even of one
-byte or one memory location (3.14), do not; a write to a byte holding a
-bit-field (a character store) conflicts with an access to it. -/
+(`bfTouch`, `bfFoot`). Two accesses to the same bit-field conflict;
+accesses to two bit-fields, even of one byte or one memory location
+(3.14), do not; nor, a model choice, does a character access to a byte
+holding a bit-field (more in `SemTestsBitFoot`). -/
 
 /-- A character store to byte `j` of block 0, and a character read,
 through a pointer (`*(unsigned char *)&s`: `Touch.repr`). -/
@@ -1101,17 +1107,17 @@ def charR (j : Nat) : Touch := ⟨false, 0, j, 1, false, false, true⟩
 
 /-- **`(s.a = 1) + s.a` conflicts; `(s.a = 1) + (s.b = 2)` does not**,
 though `a` and `b` share a byte; nor do the one-bit `c` and its
-neighbour `d`. **A character store to the byte of `a` conflicts with a
-read or a store of `a`** (`(s.a = 1) + (*(unsigned char *)&s = 2)`),
-and one to the byte of `c` with a store of `c`, but not one to another
-byte; **a character read of the byte does not conflict with a store
-of `a`**: it reads it before or after the store. -/
+neighbour `d`. **Nor does a character access to the byte of `a`**, a
+store or a read, with a read or a store of `a` (`(s.a = 1) +
+(*(unsigned char *)&s = 2)`, `(s.a = 1) + *(unsigned char *)&s`): a
+model choice, more defined than C (docs/C-SEMANTICS.md, *Known
+imprecisions*, *Character accesses to a bit-field's bytes*). -/
 theorem bf_conflicts :
     Conflict (bfFoot bfA true 0 0) (bfFoot bfA false 0 0) ∧
       ¬ Conflict (bfFoot bfA true 0 0) (bfFoot bfB true 0 0) ∧
       ¬ Conflict (bfFoot bfC true 0 0) (bfFoot bfD true 0 0) ∧
-      Conflict (bfFoot bfA true 0 0) [charW 0] ∧ Conflict (bfFoot bfA false 0 0) [charW 0] ∧
-      Conflict (bfFoot bfC true 0 0) [charW 1] ∧ ¬ Conflict (bfFoot bfC true 0 0) [charW 2] ∧
+      ¬ Conflict (bfFoot bfA true 0 0) [charW 0] ∧ ¬ Conflict (bfFoot bfA false 0 0) [charW 0] ∧
+      ¬ Conflict (bfFoot bfC true 0 0) [charW 1] ∧ ¬ Conflict (bfFoot bfC true 0 0) [charW 2] ∧
       ¬ Conflict (bfFoot bfA true 0 0) [charR 0] := by
   decide
 
@@ -1122,10 +1128,11 @@ theorem bf_assign_other_incdec :
     ¬ BFClash (bfFoot bfB false 0 0 ++ bfFoot bfB true 0 0) bfA 0 0 := by decide
 
 /-- **`s.a = s.a++` is undefined**: the store clashes with the pending
-increment of the same bit-field; **so does `s.a = (*(unsigned char *)&s
-= 2)`**, a pending character store to its byte. -/
+increment of the same bit-field; **`s.a = (*(unsigned char *)&s = 2)`
+is defined**, a pending character store to its byte (the model choice of
+`bf_conflicts`). -/
 theorem bf_assign_same_incdec :
-    BFClash (bfFoot bfA false 0 0 ++ bfFoot bfA true 0 0) bfA 0 0 ∧ BFClash [charW 0] bfA 0 0 ∧
+    BFClash (bfFoot bfA false 0 0 ++ bfFoot bfA true 0 0) bfA 0 0 ∧ ¬ BFClash [charW 0] bfA 0 0 ∧
       ¬ BFClash [charW 1] bfA 0 0 := by decide
 
 /-- **The store of `s.a = s.a++` is undefined** (`Red.bfAssign` asks no
@@ -1137,6 +1144,7 @@ theorem bf_assign_clash_ub :
   refine .bitField .refl (.assign rfl rfl) ?_
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfAssign _ hat _ _ _ _ _ hc =>
     obtain ⟨mb, _, _, hm, hbf, _, _, hr⟩ := hat
     cases hr
@@ -1160,6 +1168,7 @@ theorem bf_load_clash :
     (bfAt 0 0 bfA s1Members[0]! .int gccS1 true rfl rfl rfl rfl) (by decide) (bfRead_ints rfl rfl (by decide))⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfLoad _ hat hc _ =>
     obtain ⟨mb, _, _, hm, hbf, _, _, hr⟩ := hat
     cases hr
@@ -1176,7 +1185,9 @@ theorem bf_volatile_stuck (m : Mem) (r' : RExpr) (m' : Mem) :
       ¬ Red X (.op (.conv .lvalue (fE 1 0 volIntTy) false false) volIntTy [bfL 1 0 volIntTy (.blk 0 0)]) m r' m' := by
   refine ⟨fun h => ?_, fun h => ?_⟩
   · cases h with | load hv => exact absurd hv (by decide)
-  · cases h with | bfLoad hv => exact absurd hv (by decide)
+  · cases h with
+    | bfLoad hv => exact absurd hv (by decide)
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
 
 /-- **Nor is a bit-field of an enumerated type** (outside the semantics,
 as an enumerated object is). -/
@@ -1228,12 +1239,38 @@ theorem bf_init_store (E : EnvSpec) (log : List Event) (k : Cont) :
       (.stmt .null (.initRest 0 s1Ty [] k) actS [] m') ∧ Mem.BFRead m' bfA 0 0 m' (.int 0) ∧
       Mem.BFRead m' bfB 0 0 m' (.int 2) := by
   refine ⟨?_, ?_, ?_, ?_⟩
-  · exact .initStoreBF (i := 0) rfl rfl
+  · exact .initStoreBF rfl
   · exact .initBFV ⟨blkB [7], rfl, rfl, rfl, by decide⟩ (by decide) (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl)
   · exact bfRead_ints rfl rfl (by decide)
-  exact ⟨_, .initZeroBF (i := 0) rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩
+  exact ⟨_, .initZeroBF rfl ⟨_, rfl, rfl, rfl, by decide⟩
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl), bfRead_ints rfl rfl (by decide),
     bfRead_ints rfl rfl (by decide)⟩
+
+/-- **Bit-field steps are taken first pending step first** (6.7.9p19):
+with the store of `b` pending before the zero step of `a`, the store's
+initialiser is the only step; with them the other way round, the zero
+step is (its write, `Step.initZeroBF`, settled before the store's
+initialiser runs). -/
+theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Option Event) (s : State) :
+    (Step X.L E log (.stmt .null (.initRest 0 s1Ty [.store #[.member 0 1] eB, .zero #[.member 0 0]] k) actS []
+        (memB [7])) l s →
+      s = .expr (.src eB) (.initBF 0 0 bfB false) (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] (memB [7])) ∧
+    (Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0], .store #[.member 0 1] eB] k) actS []
+        (memB [7])) l s →
+      ∃ m', s = .stmt .null (.initRest 0 s1Ty [.store #[.member 0 1] eB] k) actS [] m') := by
+  have hb : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 1] = none := by decide
+  have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
+  constructor
+  · intro h
+    cases h with
+    | initStoreBF hbf => cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 1] = _); rfl
+    | initStore hsub => rw [hb] at hsub; cases hsub
+  · intro h
+    cases h with
+    | initZeroBF => exact ⟨_, rfl⟩
+    | initZero hsub => rw [ha] at hsub; cases hsub
+    | initZeroVol hsub => rw [ha] at hsub; cases hsub
+    | initZeroSplit hsub => rw [ha] at hsub; cases hsub
 
 def outerTy : QualType := .mk (.composite 2) {} none
 
@@ -1255,7 +1292,7 @@ theorem bf_init_nested (E : EnvSpec) (log : List Event) (k : Cont) :
         (mem1 (blkO [120, 0, 0, 0, 0, 0, 0, 0, 7]))) none (.stmt .null (.initRest 0 outerTy [] k) actS [] m') ∧
       Mem.BFRead m' bfB 0 8 m' (.int 2) ∧ Mem.BFRead m' bfA 0 8 m' (.int (-1)) ∧
       (m'.blocks 0).map (·.contents 0) = some (.int 120) := by
-  refine ⟨by decide, .initStoreBF (i := 0) rfl rfl, _,
+  refine ⟨by decide, .initStoreBF rfl, _,
     .initBFV ⟨blkO [120, 0, 0, 0, 0, 0, 0, 0, 7], rfl, rfl, rfl, by decide⟩ (by decide)
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl),
     bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide), rfl⟩
@@ -1295,7 +1332,7 @@ theorem bf_init_zero (E : EnvSpec) (log : List Event) (k : Cont) :
       none (.stmt .null (.initRest 0 s1Ty [] k) actS [] (afterStore [7] bfA 0 [0])) ∧
     Mem.BFRead (afterStore [7] bfA 0 [0]) bfA 0 0 (afterStore [7] bfA 0 [0]) (.int 0) := by
   refine ⟨?_, ?_⟩
-  · exact .initZeroBF (i := 0) rfl rfl ⟨blkB [7], rfl, rfl, rfl, by decide⟩ (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl)
+  · exact .initZeroBF rfl ⟨blkB [7], rfl, rfl, rfl, by decide⟩ (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl)
   · exact bfRead_ints rfl rfl (by decide)
 
 /-- **An indeterminate initialiser of a bit-field is copied**

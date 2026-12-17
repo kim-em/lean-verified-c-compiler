@@ -117,8 +117,10 @@ theorem CUm.loadClash {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {q : C.Ptr} 
     CUm L a G ρ (.op (.conv .lvalue e cf fe) ty [.loc q fp]) m m' r := by
   refine CUm.wrong ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
     hv, by rw [hacc]; rfl⟩ ?_
-  rintro ⟨r', m'', hr⟩
+  refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m'' hr hnp => ?_)
   cases hr with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc' hl' hwc' =>
     rw [hacc] at hacc'; cases hacc'
     cases hl with
@@ -202,6 +204,7 @@ theorem step_builtin {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {ty 
       refine CUm.wrong (inSlice1 rfl hn) ?_
       rintro ⟨r', m'', hred⟩
       cases hred with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | builtin h' => rw [hbb] at h'; cases h'
 
 /-- A byte swap or bit count whose lowered `set` has no step: C's
@@ -215,9 +218,12 @@ theorem stuck_builtin {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {ty
   · refine ⟨fun x => x, _, m, IsCtx.id, hs.ctx (isCtx_one _ _), .inl ⟨inSlice1 rfl (nis_bitExpr hb), ?_⟩⟩
     rintro ⟨r', m', hred⟩
     cases hred with
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | builtin _ =>
       obtain ⟨z, -, -, -, hz, -, -⟩ := Proof.Lower.BitOps.eval_bitExpr hb hx.1
       exact hst ⟨_, _, .set hz⟩
+    | fltBuiltin hf _ =>
+      cases b <;> first | (simp [C.fltBuiltinOp] at hf; done) | (simp [Compile.BitOps.bitExpr?, Compile.BitOps.widthOf] at hb; done)
     | vaStart | vaEnd => simp [BitOps.bitExpr?, BitOps.widthOf] at hb
   · exact hw.ctx (isCtx_one _ _)
 
@@ -253,6 +259,7 @@ theorem step_cmpInt {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty
         · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
           rintro ⟨r', m'', hr⟩
           cases hr with
+          | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
           | cmpInt _ hnc' => exact hnc hnc'
           | cmpFlt hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpFltOf] at hf
           | cmpNullptr => simp [C.cmpIsInt] at hck
@@ -284,6 +291,7 @@ theorem step_ptrEq {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpFlt hf => simp [C.cmpFltOf] at hf
@@ -317,6 +325,7 @@ theorem step_ptrRel {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {k
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpFlt hf => simp [C.cmpFltOf] at hf
@@ -359,8 +368,11 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
     by_cases hc : C.NoConflict [fx, fy] ∧ ¬ C.WriteClash (fx ++ fy) ⟨true, b, off, c.size, false, false, C.lvRepr lv⟩
     · exact CUm.red (.assign hv hacc hc.1 (hcr.store_iff.2 hst) hc.2) ⟨he, hy.2⟩
     · refine CUm.wrong ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl, hn⟩ ?_
-      rintro ⟨r', m'', hr⟩
+      refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m'' hr hnp => ?_)
       cases hr with
+      | defer => exact hnp _ _ rfl
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+      | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
       | assign _ hacc' hnc' hst' hwc' =>
         rw [hacc] at hacc'; cases hacc'
         obtain ⟨rfl, rfl⟩ := store_resolve hst hst'
@@ -370,8 +382,8 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
 
 /-! ### The lowered `ite` of `&&`, `||` and `?:`
 
-From a ready state (`MR.logAndReady`, `MR.logOrReady`,
-`MR.condVoidReady`, `MR.condValReady`), the lowered `ite` branches on the
+From a ready state (`MRAt.logAndReady`, `MRAt.logOrReady`,
+`MRAt.condVoidReady`, `MRAt.condValReady`), the lowered `ite` branches on the
 truth value `b` of the condition (`Lc.Step.ite`), and C takes the node's
 first rule (`Red.logAndL`, `Red.logOrL`, `Red.condL`) with the same `b`,
 in the same memory; the match continues with the chosen branch. -/
@@ -384,16 +396,16 @@ theorem ready_truth {w : C.Val} {cv : (w : Bits) × (s : Bool) × Expr (.int w s
   exact hw
 
 section Ite
-variable {X : ECtx} {m₀ : C.Mem} {x y : Ast.Expr} {ty : QualType} {w : C.Val} {fp : C.Footprint} {n n₂ n₃ : Nat}
+variable {fl : Bool} {X : ECtx} {m₀ : C.Mem} {x y : Ast.Expr} {ty : QualType} {w : C.Val} {fp : C.Footprint} {n n₂ n₃ : Nat}
   {cv : (w : Bits) × (s : Bool) × Expr (.int w s)} {cb : List St} {vb : AExpr} {sb : St} {v : C.Val} {b : Bool}
 
 /-- **`a && b` from its ready state**: C's `Red.logAndL`; when true, the
-second operand runs (`MR.logRight`), when false the value 0 is set. -/
-theorem ite_logAnd (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n₂ + 1) cb (some vb) n₃)
-    (hsb : TruthR ⟨n₂⟩ vb sb) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
+second operand runs (`MRAt.logRight`), when false the value 0 is set. -/
+theorem ite_logAnd (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowRAt X fl y (n₂ + 1) cb (some vb) n₃)
+    (hsb : TruthRAt ⟨n₂⟩ fl vb sb) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
     C.Red ⟨L, a⟩ (.op (.logAnd x y) ty [.val w fp]) m
         (if b then .seqd (.logAnd x y) ty fp.settle (.src y) else .val (.int 0) fp.settle) m ∧
-      MR X G ρ m₀ (if b then .seqd (.logAnd x y) ty fp.settle (.src y) else .val (.int 0) fp.settle) n
+      MRAt X G ρ m₀ fl (if b then .seqd (.logAnd x y) ty fp.settle (.src y) else .val (.int 0) fp.settle) n
         (if b then cb ++ [sb] else [.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
   refine ⟨.logAndL (ready_truth hr hv hb), ?_⟩
@@ -404,11 +416,11 @@ theorem ite_logAnd (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n�
 
 /-- **`a || b` from its ready state**: C's `Red.logOrL`; when true the
 value 1 is set, when false the second operand runs. -/
-theorem ite_logOr (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n₂ + 1) cb (some vb) n₃)
-    (hsb : TruthR ⟨n₂⟩ vb sb) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
+theorem ite_logOr (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowRAt X fl y (n₂ + 1) cb (some vb) n₃)
+    (hsb : TruthRAt ⟨n₂⟩ fl vb sb) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
     C.Red ⟨L, a⟩ (.op (.logOr x y) ty [.val w fp]) m
         (if b then .val (.int 1) fp.settle else .seqd (.logOr x y) ty fp.settle (.src y)) m ∧
-      MR X G ρ m₀ (if b then .val (.int 1) fp.settle else .seqd (.logOr x y) ty fp.settle (.src y)) n
+      MRAt X G ρ m₀ fl (if b then .val (.int 1) fp.settle else .seqd (.logOr x y) ty fp.settle (.src y)) n
         (if b then [.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 1))] else cb ++ [sb])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
   refine ⟨.logOrL (ready_truth hr hv hb), ?_⟩
@@ -418,14 +430,14 @@ theorem ite_logOr (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hy : LowR X y (n�
   · exact .valSet rfl (TyOK.int (intFits_one _ _)) hn (by omega)
 
 /-- **A `void` `?:` from its ready state**: C's `Red.condL`; the chosen
-operand runs (`MR.condVoidRight`; it has no lowered result by `Typed`,
+operand runs (`MRAt.condVoidRight`; it has no lowered result by `Typed`,
 `condVoid_branch`). -/
 theorem ite_condVoid {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos} {ca cb' : List St}
-    {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcT Y (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
-    (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowR X x n₂ ca ra n₃) (hy : LowR X y n₃ cb' rb n₄)
+    {ra rb : Option AExpr} {n₄ : Nat} (hsrc : SrcTAt Y fl (.mk (.cond c x y) ty cc l)) (hvt : ty.ty = .void)
+    (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowRAt X fl x n₂ ca ra n₃) (hy : LowRAt X fl y n₃ cb' rb n₄)
     (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
     C.Red ⟨L, a⟩ (.op (.cond c x y) ty [.val w fp]) m (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) m ∧
-      MR X G ρ m₀ (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) n (if b then ca else cb') none n₄ := by
+      MRAt X G ρ m₀ fl (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) n (if b then ca else cb') none n₄ := by
   refine ⟨.condL (ready_truth hr hv hb), ?_⟩
   have h₃ := (lowR_temps hx).1
   have h₄ := (lowR_temps hy).1
@@ -437,12 +449,12 @@ theorem ite_condVoid {Y : Typed.Ctx} {c : Ast.Expr} {cc : ValueCat} {l : SrcPos}
 
 /-- **A `?:` with a value from its ready state**: C's `Red.condL`; the
 chosen operand runs and its result is copied into the node's temporary
-(`MR.condValRight`). -/
+(`MRAt.condValRight`). -/
 theorem ite_condVal {c : Ast.Expr} {t : Sty} {ca cb' : List St} {ea eb : Expr t} {n₄ : Nat} (hvt : ty.ty ≠ .void)
-    (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowR X x (n₂ + 1) ca (some ⟨t, ea⟩) n₃)
-    (hy : LowR X y n₃ cb' (some ⟨t, eb⟩) n₄) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
+    (hr : Ready G ρ m w cv) (hn : n ≤ n₂) (hx : LowRAt X fl x (n₂ + 1) ca (some ⟨t, ea⟩) n₃)
+    (hy : LowRAt X fl y n₃ cb' (some ⟨t, eb⟩) n₄) (hv : cv.2.2.eval G ρ = some v) (hb : C.truth m v = some b) :
     C.Red ⟨L, a⟩ (.op (.cond c x y) ty [.val w fp]) m (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) m ∧
-      MR X G ρ m₀ (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) n
+      MRAt X G ρ m₀ fl (.seqd (.cond c x y) ty fp.settle (.src (if b then x else y))) n
         (if b then ca ++ [.instr (.set (⟨n₂⟩ : Temp t) ea)] else cb' ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)])
         (some ⟨t, .temp ⟨n₂⟩⟩) n₄ := by
   refine ⟨.condL (ready_truth hr hv hb), ?_⟩
@@ -458,14 +470,14 @@ end Ite
 
 /-- A compound literal is not typed (the intake refuses it). -/
 theorem not_srcT_compoundLit {Y : Typed.Ctx} {x s ty c l} : ¬ SrcT Y (.mk (.compoundLit x s) ty c l) := by
-  simp [SrcT, Typed.expr, Typed.lvalue, Typed.callee, Typed.node']
+  simp [SrcT, SrcTAt, Typed.expr, Typed.lvalue, Typed.callee, Typed.node']
 
 /-- A redex step keeps `TR`: the operands of an unfolded node are typed
 (`srcT_kids`), and so are the operands a sequenced operator evaluates
 later (`srcT_seqRest`). -/
 theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
     (hr : TR Y r) : TR Y r' := by
-  cases h with
+  induction h with
   | @unfold n ty cat loc es _ hk =>
     have hs := tr_src hr
     exact .op ⟨cat, loc, hs⟩ fun k hk' => by
@@ -494,51 +506,118 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr =>
     exact .val
   | litStart | litStartAgg => exact absurd (tr_src hr) not_srcT_compoundLit
-  | litPick | litZero | litZeroSplit | litString | litDone => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
-  | litStore => exact .val
-  | litPickBF | litZeroBF => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
-  | litStoreBF | litBFIndet => exact .val
+  | litPick | litZero | litZeroAgg | litString | litDone | litHold | litStore =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
+  | litEval => cases hr with | seqd hs => obtain ⟨c, l, hs⟩ := hs; exact absurd hs not_srcT_compoundLit
+  | litPickBF | litZeroBF | litStoreBF | litBFIndet =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
   | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
+  | defer => exact .pend (fun _ h => by cases h) .val
+  | pendFire => cases hr with | pend _ h => exact h
+  | pendLift _ hi =>
+    obtain ⟨hn, hk⟩ := tr_op hr
+    cases hk _ (List.mem_of_getElem? hi) with
+    | pend _ h =>
+      refine .pend (fun _ h => by cases h) (.op hn fun x hx => ?_)
+      rcases List.mem_or_eq_of_mem_set hx with hx | rfl
+      · exact hk x hx
+      · exact h
+  | pendLiftSeqd =>
+    cases hr with | seqd hn h => cases h with | pend _ h => exact .pend (fun _ h => by cases h) (.seqd hn h)
+  | compoundRead =>
+    obtain ⟨hn, hk⟩ := tr_op hr
+    refine .op hn fun x hx => ?_
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | rfl | rfl
+    · exact .loc
+    · exact hk _ (by simp)
+    · exact .val
+  | compoundDrop =>
+    obtain ⟨hn, hk⟩ := tr_op hr
+    refine .op hn fun x hx => hk x ?_
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx ⊢
+    rcases hx with h | h <;> simp [h]
+  | compoundHeld _ _ _ _ _ ih =>
+    obtain ⟨hn, -⟩ := tr_op hr
+    exact ih (.op hn fun x hx => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+      rcases hx with rfl | rfl
+      · exact .loc
+      · exact .val)
+  | convEnumFlt => exact .val
+  | objectSize | overflowP | fltBuiltin => exact .val
+
+/-- A redex step of a typed redex never leaves an unevaluated
+expression: a pending store's expression, the result of `Red.pendFire`,
+is not one (`TR.pend`). -/
+theorem red_ne_src {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
+    (hr : TR Y r) : ∀ e₀, r' ≠ .src e₀ := by
+  induction h with
+  | pendFire => cases hr with | pend hn _ => exact hn
+  | compoundHeld _ _ _ _ _ ih =>
+    obtain ⟨hn, -⟩ := tr_op hr
+    exact ih (.op hn fun x hx => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+      rcases hx with rfl | rfl
+      · exact .loc
+      · exact .val)
+  | _ => intro e₀ he; (try split at he) <;> cases he
 
 /-- `TR` of an expression gives it of the redex at a position, and back
 for the expression with the redex replaced by one with `TR`. -/
 theorem plug_TR {Y : Typed.Ctx} {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : TR Y e) :
-    TR Y r ∧ (TR Y r' → TR Y e') := by
+    TR Y r ∧ (TR Y r' → (∀ e₀, r' ≠ .src e₀) → TR Y e') := by
   induction h with
-  | here => exact ⟨he, id⟩
+  | here => exact ⟨he, fun h _ => h⟩
   | kid hk _ ih =>
     cases he with
     | op hn hkids =>
       obtain ⟨h₁, h₂⟩ := ih (hkids _ (List.mem_of_getElem? hk))
-      refine ⟨h₁, fun h' => .op hn fun x hx => ?_⟩
+      refine ⟨h₁, fun h' hn' => .op hn fun x hx => ?_⟩
       rcases List.mem_or_eq_of_mem_set hx with hx | rfl
       · exact hkids x hx
-      · exact h₂ h'
+      · exact h₂ h' hn'
   | seqd _ ih =>
     cases he with
     | seqd hn hr =>
       obtain ⟨h₁, h₂⟩ := ih hr
-      exact ⟨h₁, fun h' => .seqd hn (h₂ h')⟩
+      exact ⟨h₁, fun h' hn' => .seqd hn (h₂ h' hn')⟩
+  | pend hp ih =>
+    cases he with
+    | pend _ hr =>
+      obtain ⟨h₁, h₂⟩ := ih hr
+      refine ⟨h₁, fun h' hn' => .pend ?_ (h₂ h' hn')⟩
+      cases hp with
+      | here => exact hn'
+      | _ => intro _ h; cases h
 
 theorem plugRet_TR {Y : Typed.Ctx} {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (he : TR Y e) :
-    TR Y r ∧ (TR Y r' → TR Y e') := by
+    TR Y r ∧ (TR Y r' → (∀ e₀, r' ≠ .src e₀) → TR Y e') := by
   induction h with
-  | here => exact ⟨he, id⟩
+  | here => exact ⟨he, fun h _ => h⟩
   | kid hk _ ih =>
     cases he with
     | op hn hkids =>
       obtain ⟨h₁, h₂⟩ := ih (hkids _ (List.mem_of_getElem? hk))
-      refine ⟨h₁, fun h' => .op hn fun x hx => ?_⟩
+      refine ⟨h₁, fun h' hn' => .op hn fun x hx => ?_⟩
       rcases List.mem_or_eq_of_mem_set hx with hx | rfl
       · exact hkids x hx
-      · exact h₂ h'
+      · exact h₂ h' hn'
   | seqd _ ih =>
     cases he with
     | seqd hn hr =>
       obtain ⟨h₁, h₂⟩ := ih hr
-      exact ⟨h₁, fun h' => .seqd hn (h₂ h')⟩
+      exact ⟨h₁, fun h' hn' => .seqd hn (h₂ h' hn')⟩
+  | pend hp ih =>
+    cases he with
+    | pend _ hr =>
+      obtain ⟨h₁, h₂⟩ := ih hr
+      refine ⟨h₁, fun h' hn' => .pend ?_ (h₂ h' hn')⟩
+      cases hp with
+      | here => exact hn'
+      | _ => intro _ h; cases h
 
 /-- **C's redex steps keep `TR`.** -/
 theorem RStepA.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStepA L a k m k' m') (hk : TR Y k) :
@@ -547,9 +626,9 @@ theorem RStepA.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStepA L 
   unfold C.PlugRed at hp
   split at hp
   · obtain ⟨h₁, h₂⟩ := plugRet_TR hp hk
-    exact h₂ (red_TR hr h₁)
+    exact h₂ (red_TR hr h₁) (red_ne_src hr h₁)
   · obtain ⟨h₁, h₂⟩ := plug_TR hp hk
-    exact h₂ (red_TR hr h₁)
+    exact h₂ (red_TR hr h₁) (red_ne_src hr h₁)
 
 theorem RStep.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStep L a k m k' m') (hk : TR Y k) :
     TR Y k' :=

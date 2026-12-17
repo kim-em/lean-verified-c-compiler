@@ -146,7 +146,8 @@ jobs:
           R="git+file://$src#$CERB_COMMIT"
           "$opam" pin add --switch=cerberus -n -k git cerberus-lib "$R"
           "$opam" pin add --switch=cerberus -n -k git cerberus "$R"
-          "$opam" install --switch=cerberus cerberus-lib cerberus $(grep -v '^#' tests/cerberus/opam-lock.txt)
+          mapfile -t locked < <(grep -v -e '^#' -e '^[[:space:]]*$' tests/cerberus/opam-lock.txt)
+          "$opam" install --switch=cerberus cerberus-lib cerberus "${locked[@]}"
           "$opam" clean --all-switches --download-cache --logs
       - name: Save opam root
         if: steps.opam-cache.outputs.cache-hit != 'true'
@@ -245,43 +246,43 @@ jobs:
           rc=0; python3 -I tests/difftest/difftest.py probe || rc=$?
           case $rc in
             0) echo "CC_UNDER_TEST=$PWD/.lake/build/bin/lean-cc" >> "$GITHUB_ENV"
-               echo "DT_SLICE=--slice on" >> "$GITHUB_ENV" ;;
+               echo "DT_SLICE=on" >> "$GITHUB_ENV" ;;
             3) echo "::notice::lean-cc does not compile C yet; the harnesses run against gcc (self-test)"
                echo "CC_UNDER_TEST=gcc" >> "$GITHUB_ENV"
-               echo "DT_SLICE=--slice auto" >> "$GITHUB_ENV" ;;
+               echo "DT_SLICE=auto" >> "$GITHUB_ENV" ;;
             4) echo "::notice::lean-cc checks the first slice but has no code generation yet; the harnesses run against gcc, with the real slice check"
                echo "CC_UNDER_TEST=gcc" >> "$GITHUB_ENV"
-               echo "DT_SLICE=--slice on" >> "$GITHUB_ENV" ;;
+               echo "DT_SLICE=on" >> "$GITHUB_ENV" ;;
             *) echo "lean-cc fails on a trivial C program" >&2; exit 1 ;;
           esac
           if [ -z "${INTERP_UNDER_TEST:-}" ]; then
             echo "::notice::the frontend interpreter is not connected; interpreter coverage is pending (no run counts as three-way)"
           fi
       - name: Real slice check of the generated programs
-        if: ${{ env.DT_SLICE == '--slice on' }}
+        if: ${{ env.DT_SLICE == 'on' }}
         run: |
           python3 -I tests/difftest/difftest.py slice --seeds 0:10000 -j 4
           python3 -I tests/difftest/difftest.py slice --seeds 0:2000 --size large -j 4
           python3 -I tests/abi/abi.py slice --seeds 0:2000 -j 4
       - name: Differential testing, fixed range (seeds 0-9999, medium)
-        run: python3 -I tests/difftest/difftest.py run --seeds 0:10000 -j 4 $DT_SLICE --reduce --out tests/out/nightly/difftest-medium
+        run: python3 -I tests/difftest/difftest.py run --seeds 0:10000 -j 4 --slice "${DT_SLICE:-auto}" --reduce --out tests/out/nightly/difftest-medium
       - name: Differential testing, fixed range (seeds 0-1999, large)
         if: ${{ !cancelled() }}
-        run: python3 -I tests/difftest/difftest.py run --seeds 0:2000 --size large -j 4 $DT_SLICE --reduce --out tests/out/nightly/difftest-large
+        run: python3 -I tests/difftest/difftest.py run --seeds 0:2000 --size large -j 4 --slice "${DT_SLICE:-auto}" --reduce --out tests/out/nightly/difftest-large
       - name: Differential testing, open-ended range (5000 seeds from the run number)
         if: ${{ !cancelled() }}
         run: |
           start=$((1000000 + GITHUB_RUN_NUMBER * 5000))
-          python3 -I tests/difftest/difftest.py run --seeds "$start:$((start + 5000))" -j 4 $DT_SLICE --reduce --out tests/out/nightly/difftest-open
+          python3 -I tests/difftest/difftest.py run --seeds "$start:$((start + 5000))" -j 4 --slice "${DT_SLICE:-auto}" --reduce --out tests/out/nightly/difftest-open
       - name: Differential testing, corpora (c-testsuite and the frontend corpus, in-slice cases)
         if: ${{ !cancelled() }}
         run: |
           bench/fetch.sh c-testsuite
-          fe=; [ -d .lake/packages/CFrontend/tests ] && fe=--frontend
-          python3 -I tests/difftest/difftest.py corpus --c-testsuite $fe -j 4 $DT_SLICE --out tests/out/nightly/difftest-corpus
+          fe=(); [ -d .lake/packages/CFrontend/tests ] && fe=(--frontend)
+          python3 -I tests/difftest/difftest.py corpus --c-testsuite "${fe[@]}" -j 4 --slice "${DT_SLICE:-auto}" --out tests/out/nightly/difftest-corpus
       - name: ABI interop (seeds 0-1999, all four combinations and the delivery path)
         if: ${{ !cancelled() }}
-        run: python3 -I tests/abi/abi.py run --seeds 0:2000 -j 4 $DT_SLICE --out tests/out/nightly/abi
+        run: python3 -I tests/abi/abi.py run --seeds 0:2000 -j 4 --slice "${DT_SLICE:-auto}" --out tests/out/nightly/abi
       - name: Upload summaries and failing cases
         if: ${{ always() }}
         uses: actions/upload-artifact@v4

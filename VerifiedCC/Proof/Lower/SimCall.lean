@@ -54,7 +54,7 @@ def CInt (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty : 
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
     L.CompatTy u a.unit (.function d.type) (.function fty) ∧
     C.ArgsOK L.target (L.CompatTy a.unit u) (!fty.prototyped && body.knr) d.type.variadic (cargs.toList.map (·.ty.ty))
-      (body.params.toList.map (·.incoming.ty)) vs ∧
+      (body.params.toList.map (·.incoming.ty.nonAtomic)) vs ∧
     (∀ v ∈ vs, C.Passable m v) ∧ C.BindParams L (C.Act.start u d body) m body.params.toList vs a'' m'' bs
 
 /-- A call to the environment, as C makes it at the call's node. -/
@@ -63,7 +63,7 @@ def CExt (L : C.Linked) (E : C.EnvSpec) (log : List C.Event) (a : C.Act) (m : C.
   ∃ p b blk sym h t knr m₁ abis m₂, vp = .ptr p ∧ C.NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive ∧ blk.kind = .function none sym ∧
     C.ExtCallOK L E m a.unit sym fty (cargs.toList.map (·.ty.ty)) vs h t knr ∧ (E.contract sym).pre log vs m.envView ∧
-    C.ToAbiList L.target (L.comps a.unit) m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
+    C.ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((cargs.toList.map (·.ty.ty)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
     m₁.ExposeClosure vs m₂
 
 /-- **A call C can make is at the call's node.** -/
@@ -147,7 +147,7 @@ theorem lc_of_c (hS : Setting ps us) {a : C.Act} {a' : Lc.Act} {K stk' m₁ m' d
   rcases h with ⟨p, b, blk, u, sym, d, body, a'', m'', bs, rfl, -, hn, hb, hal', hk, hdef, hcomp, hargs, hpass,
     hbind⟩ | ⟨p, b, blk, sym, hu, t, knr, m₂, abis, m₃, rfl, -, hn, hb, hal', hk, hext, hpre, hta, hlen, hx⟩
   · obtain ⟨P, fn, hP, hfi, hf, hok, htf⟩ := def_facts hS hdef
-    rw [hok.variadic] at hargs
+    rw [hok.variadic, hok.incoming_nonAtomic] at hargs
     have hpi := incoming_slice hS hdef
     have hsg := call_sig htf hf hpi hal hft hsig hcomp hargs (by
       simp only [Typed.funTypeOk, Bool.and_eq_true] at hft; simp [hft.1.1.2])
@@ -189,7 +189,7 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
     (hinv : Inv ps (.expr e c k a stk m)) (hR : CallReady EM ps us E log dst f sig args K a' m' e c k a stk m)
     (h : Lc.Step us E log (.stmt (.instr (.call dst f sig args)) K a' stk' m') l t') :
     Reach EM ps us E i (.expr e c k a stk m, log) l t' := by
-  rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hplug, hvals, huniq, hcv,
+  rcases hR with hbad | ⟨e₁, m₁, fn, cargs, fty, ty, kids, vp, vs, fps, X, hst, hm₁, hnc, hrmw, hplug, hvals, huniq, hcv,
     hev, habi, hfits, hsig, hdst, hXE, hXV, hsusp⟩
   · exact .inl hbad
   cases hms with
@@ -204,10 +204,11 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       (Progress.not_fltCallOut (Progress.argList_notFlt hal)
         (Progress.funType_notFlt hft))
       (Progress.not_vaCallOut fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic)
-      (Or.inl ⟨Progress.aggsLaidOut_args (Progress.argList_notComp hal),
+      ⟨Or.inl ⟨Progress.aggsLaidOut_args (Progress.argList_notComp hal),
           Progress.extVarAggs_args (Progress.argList_notComp hal),
-          Progress.intVolAgg_none (Progress.units_paramsNotComp hS.units)⟩)
-      (valsOf_done_kids hvals) hC,
+          Progress.intVolAgg_none (Progress.units_paramsNotComp hS.units)⟩,
+        Progress.intEnumCall_none (Progress.units_paramsNotEnum hS.units)⟩
+      (valsOf_done_kids hvals) hC hrmw,
       by simp⟩), .inl trivial⟩
   obtain ⟨_, _, hcs⟩ := hC
   have hinfo := cstep_at huniq hvals (fun hd => by obtain ⟨_, _, _, _, _, hok, _⟩ := def_facts hS hd; exact hok.variadic) hcs
@@ -226,14 +227,14 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       rw [hk] at hk'; cases hk'
       obtain ⟨P, fn₀, hP, hfi₀, hf, hok, htf⟩ := def_facts hS hdef
       rw [hfi] at hfi₀; cases hfi₀
-      rw [hok.variadic] at hargs
+      rw [hok.variadic, hok.incoming_nonAtomic] at hargs
       have hids := entryIds_call habi hfits hok.entry.params hargs (slice_params htf) (incoming_slice hS hdef)
         (params_not_bool htf)
       obtain ⟨a'', hbC, hA', hbody⟩ := actR_entry (us := us) hP hf hok.entry hids (hb.ext m₁.extDefs)
       rw [← hm₁.eq_withExt] at hbC
-      rw [← hok.variadic] at hargs
+      rw [← hok.variadic, ← hok.incoming_nonAtomic] at hargs
       have hstC := C.Step.call hnc (C.CallStep.internal (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef
-        hok.variadic hcomp hargs hpass (Typed.func_noVolParam htf) hbC)
+        hok.variadic hcomp hargs hpass (Typed.func_noVolParam htf) hbC) hrmw
       obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf
       exact .inr ⟨_, (_, log), .inl (plus_of_star_step hst ⟨hstC, by simp⟩), .inl <| .stmt (X := funcCtx Target.x86_64_linux P body) hA' (by rw [hbody]) (by rw [hbody]; rfl)
         (.run hS' (LowK.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _))
@@ -249,11 +250,11 @@ theorem call_reach (hS : Setting ps us) {i dst f sig args K a' stk' m' e c k a s
       rw [hk] at hk'; cases hk'
     · obtain ⟨rfl, hk'⟩ := calleeBlock_c hm₁ hn hbk hcb
       rw [hk] at hk'; cases hk'
-      have hta' := (toAbiList_lc (tb := (srcL ps).comps a.unit) habi hta).ext m₁.extDefs
+      have hta' := (toAbiList_lc (tb := (srcL ps).comps a.unit) (te := (srcL ps).enums a.unit) habi hta).ext m₁.extDefs
       rw [← hm₁.eq_withExt] at hta'
       have hstC := C.Step.call hnc (C.CallStep.external (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (stk := stk) hpe' hvals hncf hn hbk hal' hk hext
         (CStep.noAbiTy_false (Progress.funType_notFlt hft)) (Progress.varAggs_args (Progress.argList_notComp hal)) hpre hta'
-        hlen (hx.ext m₁.extDefs))
+        hlen (hx.ext m₁.extDefs)) hrmw
       exact .inr ⟨i, (_, log ++ [.extCall _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait (.cons (.pending hsusp' (retTyR_of_sig hft hsig)) hstk) (fun _ => ⟨hdst, hdc⟩)
         ((memEq_withExt _ _).bindExt _ _ _ _)⟩
 

@@ -8,10 +8,11 @@ import VerifiedCC.Proof.Select.Ok
 # Registers holding the temporaries a function mentions
 
 An `Mx` activation's registers hold anything at entry; the entry block
-zeroes the registers of the temporaries the function mentions
-(`funcTemps`), which is what the flat `Cfg` semantics' temporaries hold
-(`FTemps.zero`). So the simulation relates the registers to the flat
-temporaries on that set only (`RegsOn`). The tile lemmas, proved for a
+zeroes the registers of the temporaries live at the entry, and the
+simulation relates the registers to the temporaries of a flat activation
+that holds zero in those and the registers' values in the others
+(`Proof/Select/Live.lean`), on the temporaries the function mentions
+(`funcTemps`) only (`RegsOn`). The tile lemmas, proved for a
 relation on every temporary (`RegsHold`), apply to a flat activation whose
 temporaries outside the set are taken from the registers (`mergeT`): the
 flat semantics of code that mentions only temporaries of the set does not
@@ -299,10 +300,10 @@ theorem exprTile_on {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) {t : Sty} {e : 
   exprTile opt h.merged hef ((eval_congr (mergeT_agree S fa.temps a.regs) hS).trans he) k
 
 theorem selInstr_on {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) (i : IR.Instr) (hS : ∀ p ∈ i.temps, p ∈ S)
-    (hs : Rules.Legal i) {temps : FTemps} {m' : FMem} (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) :
-    ∃ ρ', execs P FL R a m (selInstr opt i) = .ok (ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
+    (hs : Rules.Legal i) {temps : FTemps} {m' : FMem} (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m'))
+    (k : Nat) : ∃ ρ', execs P FL R a m (selInstr opt i k).1 = .ok (ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
   obtain ⟨temps', hi', hA⟩ := instr_congr (mergeT_agree S fa.temps a.regs) hS hi
-  obtain ⟨ρ', he, hh⟩ := selInstr_flat opt h.merged i hs hi'
+  obtain ⟨ρ', he, hh⟩ := selInstr_flat opt h.merged i hs hi' k
   exact ⟨ρ', he, hh.regsOn_of_agree hA⟩
 
 end Tiles

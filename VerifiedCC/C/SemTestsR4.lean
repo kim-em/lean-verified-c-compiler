@@ -71,7 +71,7 @@ def unitFP : Program where
   globals := #[gFP]
   functions := #[{ fd "f" .external .external (some mainRet0) with type := voidFty }]
 
-def LFP : Linked := { target := T, units := [unitFP] }
+def LFP : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitFP] }
 
 /-- The foreign `p` (block 1; unused by the unit, so the environment's
 own storage) holds the eight fragments of a pointer to `f` (block 0). -/
@@ -154,7 +154,7 @@ def unitO : Program where
   globals := #[]
   functions := #[{ fd "f" .external .none none with type := voidFty }]
 
-def LO : Linked := { target := T, units := [unitO] }
+def LO : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitO] }
 
 /-- `f` may be called once (as `exit`, C11 7.22.4.4p2). -/
 def onceSpec : EnvSpec :=
@@ -235,6 +235,8 @@ theorem conflict_only_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fra
   | asmNext hd => cases hd
   | asmEnter hd => cases hd
   | volRMW hn | volRMWUB hn | volRMWReadConflictUB hn | asmVolRMWConflictUB hn => exact absurd hc hn
+  | atomic hn => exact absurd hc hn
+  | atomicVol hn => exact absurd hc hn
   | _ => rfl
 
 /-! ### Character aliases of a scalar: `(x = 1) + (*(unsigned char *)&x = 2)` -/
@@ -265,7 +267,7 @@ def unitTC : Program where
   globals := #[gTC]
   functions := #[]
 
-def LTC : Linked := { target := T, units := [unitTC] }
+def LTC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitTC] }
 
 /-- The tentative definition `const int x;` (which the frontend does not
 mark read-only) is a read-only block (C11 6.7.3p6). -/
@@ -293,7 +295,7 @@ def unitEC : Program where
   globals := #[gEC]
   functions := #[]
 
-def LEC : Linked := { target := T, units := [unitEC] }
+def LEC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitEC] }
 
 /-- The environment's `y`, declared (not defined) as `const int y`, is read-only. -/
 theorem extern_const_readonly (blk : Block) (h : InitBlock LEC ⟨none, "y"⟩ blk) : blk.isWritable = false := by
@@ -335,7 +337,7 @@ def unitX32 : Program where
 
 def unitX4 : Program := { unitX32 with globals := #[gv "x" .external .declaration] }
 
-def LX : Linked := { target := T, units := [unitX32, unitX4] }
+def LX : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitX32, unitX4] }
 
 /-- The environment's definition honours the alignment of every
 declaration (C11 6.7.5p7), whichever supplies the witness. -/
@@ -352,7 +354,7 @@ theorem env_obj_align_all_decls (blk : Block) (h : InitBlock LX ⟨none, "x"⟩ 
 
 def unitD : Program := { unitX32 with globals := #[gv "x" .external .tentative] }
 
-def LDA : Linked := { target := T, units := [unitD, unitX32] }
+def LDA : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitD, unitX32] }
 
 /-- A definition `int x;` with a declaration of `_Alignas(32) int x`
 in another unit (C11 6.7.5p7) does not link. -/
@@ -433,7 +435,7 @@ def unitS : Program where
   globals := #[]
   functions := #[sF]
 
-def LS : Linked := { target := T, units := [unitS, unitS] }
+def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitS, unitS] }
 
 /-- Unit 0's `f` at 64, unit 1's at 128, both escaped. -/
 def mS : Mem :=

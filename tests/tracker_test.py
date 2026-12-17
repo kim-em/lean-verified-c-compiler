@@ -215,9 +215,13 @@ check("classify: variadic slice.function is varargs-calls",
       == "varargs-calls")
 check("classify: other slice.function falls to its catch-all",
       gen.classify("slice.function", "function 'f' has no prototype", rules) == "functions")
-check("classify: const pointer type is const",
-      gen.classify("slice.type", "a parameter of 'f' has type 'pointer to const char', outside", rules)
-      == "const")
+# const and restrict are in the intake (#222): a refused type that quotes
+# const is refused for its other part.
+check("classify: a qualified type is refused for what is not const",
+      gen.classify("slice.type", "a parameter of 'f' has type 'pointer to const void', outside", rules)
+      == "void-ptr"
+      and gen.classify("slice.type", "'x' in 'f' has type 'const volatile int', outside", rules) == "volatile"
+      and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
 check("classify: a prefix rule (names.*)", gen.classify("names.symbol", "x", rules) == "names")
 check("classify: an unknown frontend code falls to '*'", gen.classify("expr.cast", "x", rules) == "frontend")
 check("classify: no code is unclassified", gen.classify(None, "x", rules) == "unclassified")
@@ -718,7 +722,7 @@ try:
         with open(os.path.join(work, out)) as f:
             return rc_, json.load(f)
 
-    diag = 'echo "$src:1:2: error: \'$PWD/secret/inc.h\' is a string literal [slice.string]" >&2\n'
+    diag = 'echo "$src:1:2: error: \'/nonexistent-lvcc-host/secret/inc.h\' is a string literal [slice.string]" >&2\n'
     crc, cj = run_collect(diag + diag + 'echo "lean-cc: DEPENDENCIES_OUTPUT is set" >&2\n'
                           'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c.json")
     wc = cj["programs"][0]
@@ -826,7 +830,9 @@ try:
           and c13["programs"][0]["results"]["lean-cc"]["-O1"]["run"] == "no reference")
     _, c14 = run_collect('echo "$src:1:2: error: \'x.h\' file not found [cpp.include-not-found]" >&2\n'
                          'exec ' + host_gcc + ' "$@"\n', "c14.json")
-    _, c21 = run_collect('echo "$src:1:10: error: $PWD/private build/sdk/internal.h: No such file or directory '
+    # A host path outside the checkout whatever TMPDIR is (inside it, a
+    # path is shown relative to the repository instead).
+    _, c21 = run_collect('echo "$src:1:10: error: /nonexistent-lvcc-host/private build/sdk/internal.h: No such file or directory '
                          '[cpp.include-not-found]" >&2\necho "lean-cc: $src: rejected by lean-c-frontend" >&2\nexit 1\n',
                          "c21.json")
     check("collect: a missing include's unquoted path with spaces is published as its file name only",
@@ -846,6 +852,30 @@ try:
     check("collect: an uncoded failure line is kept ahead of the message cap",
           any("uncaught exception: boom" in x for x in c16["programs"][0]["other_errors"])
           and len(c16["programs"][0]["other_errors"]) == collect.MAX_OTHER)
+    # A gcc -O1 run that exits non-zero is no reference: another build
+    # failing the same way (both exit 127, say) is no agreement.
+    fails_ = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+              'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
+              'printf "#!/bin/sh\\nexit 127\\n" > "$out"; chmod +x "$out"\n')
+    _, c47 = run_collect(fails_, "c47.json", gcc_body=fails_)
+    r47 = c47["programs"][0]["results"]
+    check("collect: a gcc -O1 run exiting non-zero is no reference; the same failure elsewhere is not 'same'",
+          r47["gcc"]["-O1"]["run"] == "exit status 127" and "runtime" not in r47["gcc"]["-O1"]
+          and r47["lean-cc"]["-O1"]["run"] == "no reference" and "runtime" not in r47["lean-cc"]["-O1"])
+    # A Clang whose config-free probe hangs: the probe times out, the
+    # plain banner (a Clang 18) is refused, and the collection goes on.
+    old_vt_ = collect.VERSION_TIMEOUT
+    collect.VERSION_TIMEOUT = 1
+    try:
+        _, c48 = run_collect(f'exec {host_gcc} "$@"\n', "c48.json",
+                             clang=("clang", 'case "$*" in "--no-default-config --version") sleep 5; exit 0;; '
+                                    '--version) echo "clang version 18.1.8"; exit 0;; esac\n' + f'exec {host_gcc} "$@"\n'))
+    finally:
+        collect.VERSION_TIMEOUT = old_vt_
+    check("collect: a Clang probe that times out is a failed probe; the other compilers are still collected",
+          c48["compilers"]["clang"]["available"] is False
+          and c48["programs"][0]["results"]["gcc"]["-O1"]["status"] == "ok"
+          and c48["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "ok")
     # The runtime's bounds-check panic: it prints its message, returns a
     # default value, and lean-cc may still exit 0.
     for tag_, msg_ in (("c41", "Error: index out of bounds"),
@@ -987,7 +1017,14 @@ try:
           and collect.join_refusals(["lean-cc: a", "uncaught exception: x", "lean-cc: b" + loc_])
           == ["lean-cc: a", "uncaught exception: x", "lean-cc: b" + loc_]
           and collect.join_refusals(["lean-cc: a: rejected by lean-c-frontend", "lean-cc: b" + loc_])
-          == ["lean-cc: a: rejected by lean-c-frontend", "lean-cc: b" + loc_])
+          == ["lean-cc: a: rejected by lean-c-frontend", "lean-cc: b" + loc_]
+          # A warning or a note from a file named `lean-cc: generated.h` is
+          # a record of its own, not the start of a refusal's name.
+          and collect.join_refusals(["lean-cc: generated.h:3:1: warning: ignoring #pragma [cpp.pragma]",
+                                     "lean-cc: b" + loc_])
+          == ["lean-cc: generated.h:3:1: warning: ignoring #pragma [cpp.pragma]", "lean-cc: b" + loc_]
+          and collect.join_refusals(["lean-cc: a", "lean-cc: generated.h:3:1: note: here", "lean-cc: b" + loc_])
+          == ["lean-cc: a", "lean-cc: generated.h:3:1: note: here", "lean-cc: b" + loc_])
     # Unmatched openings and incomplete lines, each a scan to the end of
     # the output if done naively.
     for what_, many_ in (("folded-constant openings", ["lean-cc: f.c: a constant expression overflows (C11 6.6p4) at a"]),

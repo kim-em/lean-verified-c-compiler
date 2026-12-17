@@ -156,7 +156,10 @@ def join_refusals(lines):
     n = len(lines)
     lcc = [x.startswith("lean-cc: ") for x in lines]
     rend = [bool(REJECTED_END.search(x)) for x in lines]
-    ldiag = [lcc[j] and bool(DIAG.match(lines[j])) for j in range(n)]
+    # A rendered diagnostic, an error or a warning or a note (DIAG,
+    # DIAGLINE), ends a record too: a `#line` name may begin `lean-cc: `.
+    rendered = [bool(DIAG.match(x)) or bool(DIAGLINE.search(x)) for x in lines]
+    ldiag = [lcc[j] and rendered[j] for j in range(n)]
     loc = [bool(LOCATED_REFUSAL_TAIL.search(x)) for x in lines]
     # A located refusal's last line (its known start and ending) is the end
     # of a refusal, not a failure, whatever its first part (a fragment of
@@ -179,7 +182,7 @@ def join_refusals(lines):
     while i < n:
         x, end = lines[i], None
         if lcc[i]:
-            complete = bool(REJECTED.search(x)) or bool(DIAG.match(x)) or fail[i]
+            complete = bool(REJECTED.search(x)) or rendered[i] or fail[i]
             if OPEN_REFUSAL.match(x) and not REJECTED.search(x):
                 end = last_open_end if last_open_end > i else None
             else:
@@ -378,10 +381,15 @@ def clang_config_flags(path, version):
                   "configuration file, which cannot be turned off")
 
 
+VERSION_TIMEOUT = 60
+
+
 def compiler_version(cc, flags=()):
+    """CC's first --version line, or None if the probe fails, exits
+    non-zero or times out."""
     try:
-        out = subprocess.run([cc, *flags, "--version"], capture_output=True, text=True, timeout=60)
-    except OSError:
+        out = subprocess.run([cc, *flags, "--version"], capture_output=True, text=True, timeout=VERSION_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
         return None
     first = out.stdout.splitlines()[:1]
     return first[0].strip() if out.returncode == 0 and first else None
@@ -733,8 +741,12 @@ def main(argv=None):
                     if prog.run and exe:
                         got = run_exe(exe, prog.args, bdir, prog.stdin)[:2]
                         if cname == "gcc" and lv == "-O1":
-                            ref_out = None if run_failure(got[0]) else got
-                            res["run"] = "reference" if ref_out else run_failure(got[0])
+                            # Only a run that exits 0 is a reference (every
+                            # program run exits 0 on success): two launches
+                            # that fail alike are no agreement.
+                            ref_out = None if run_failure(got[0]) or got[0] != 0 else got
+                            res["run"] = ("reference" if ref_out else
+                                          run_failure(got[0]) or f"exit status {got[0]}")
                         else:
                             res["run"] = run_verdict(ref_out, got)
                         if res["run"] in ("reference", "same") and a.run_reps > 0:

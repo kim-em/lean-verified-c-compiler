@@ -876,7 +876,11 @@ Not yet:
   Emission refuses a floating signature, because it passes everything
   in the INTEGER registers. `unitChecks` checks defined functions and
   declarations, and for defined functions `Mx.Func.Ok`'s `sigNoFlt`
-  states the same;
+  states the same. Emission's totality with the flag belongs to this
+  step too: `lowR_good` and `CallGood` (`Proof/Lower/EmitFacts.lean`,
+  used only by `Proof/Emit/TotalSource.lean`) take the typing without
+  the flag, and `CallGood` asks for `sigOf?` without it, as emission's
+  float-free signatures do (`sigOf?_fltFree`);
 - conversion to `_Bool` is `ftruth`, never `ftoi` at `.int .b8 false`
   (6.3.1.2p1). `ftruth` gives an `int`, which `conv` narrows to
   `.int .b8 false`. Lowering must choose this from the C type.
@@ -940,6 +944,127 @@ floating case. `rvalue_inv`, `lvalue_inv` and `list_inv` hold at either
 flag; so do the syntactic facts of the lowered code (`lowR_jf`,
 `lowR_atoms`, `lowR_temps`, `lowR_plain`; `lowR_good`, from the typing
 without the flag).
+
+**Status (floats PR 3b-2b, the result types with the flag on).**
+`lowR_valOkT` (`Proof/Lower/LowRTy.lean`) and `lowArgs_valOkT`: with the
+typing facts of `Typed` with the flag, a lowered expression's result has
+the lowered type of its slice type (`ValOk`) or of its floating type
+(`FltOk`, the type `styOf?` gives with the flag). `lowR_valOk` remains
+the instance without the flag.
+
+**Status (floats PR 3b-2c, the match with the flag on).** The match
+relation of expressions in mid-evaluation (`Proof/Lower/MatchExpr.lean`)
+is indexed by the flag: `MRAt`, `MLAt`, `MCalleeAt` and `MArgsAt`, with
+the floating nodes of `LowRAt` (`fltConv`, `fneg`, `farith`, `fcmp`,
+`fcompound`, `fincDec`) at `true` only, and `MR := MRAt … false` and the
+others for the simulation without the flag. A call's arguments are of
+their types with `FltOk` too at `true` (`ArgsTy`). The match's facts that
+do not step (`done`, `bounds`, `valSet_run`, `seqEq`, `good`, `src_any`,
+`mr_plain`, `LowArgs.toM`) hold at either flag; `catchUp` and `decomp`,
+which follow C's steps, are the next layer.
+
+**Status (floats PR 3b-2d, catching up and decomposing with the flag
+on).** The typing facts of runtime expressions are indexed by the flag
+(`SrcTAt`, `TRAt` in `Proof/Lower/CatchUp.lean`; `SrcT`, `TR` without
+it), and their operands' facts (`srcT_kids`, `srcT_seqRest`) hold at
+either flag, from `nodeF` for the floats slice's nodes. C catches up on a
+code-free operand at either flag (`LowRAt.catchUp`, `MRAt.catchUp`,
+`MCalleeAt.catchUp`, `MArgsAt.catchUp`); the new code-free operand is a
+floating constant, which C evaluates to its bit pattern, the lowered
+`fconst`'s value (`fconst_cu`, `Red.floatConst`). The heads of the
+decomposition (`Proof/Lower/ExprDecomp.lean`) are indexed by the flag
+(`OwnAt`, with the floating nodes' own instructions at `true`: `fltConv`,
+`fneg`, `farith`, `fcmp`, and the load of `fcompound` and `fincDec`; the
+head shapes of `Proof/Lower/StepParts.lean`), and so is the
+decomposition (`DecompAt`, `MCtxAt`). `MRAt.decomp` and `LowRAt.decomp`
+hold at either flag, and a head matches its own code at either flag
+(`OwnAt.toMR`). The steps of the floating heads (`HeadOK`), the combined
+floating redexes and the assembly are the rest of floats PR 3b-2.
+
+**Status (floats PR 3b-2e, the floating heads' own steps).** A head's
+steps are indexed by the flag (`HeadOKAt`, `AdvAt`, `HeadStepsAt`; the
+names without `At` are at `false`). Each floating head whose own code is
+one instruction steps as C does (`Proof/Lower/ExprFlt.lean`): `fneg` is
+`Red.fneg`; `farith` is `Red.farith` and `fcmp` is `Red.cmpFlt`, unless
+the operands' accesses conflict; `itof`, `ftoi` and `fconv` are
+`Red.conv` with `Conv.intToFlt`, `Conv.fltToInt` and `Conv.fltToFlt`.
+Where the lowered instruction has no step, C has no rule either (an
+indeterminate operand; `(unsigned char)300.0`, C17 6.3.1.4p1). The
+nondeterministic results (`FltArith`, `FltConv`) are the same choice in
+both semantics. `itof` takes the signedness of the operand's lowered
+type, so `MRAt.fltConv` and `OwnAt.fltConv` carry the operand's
+`ValOk ∧ FltOk` (as `MRAt.ptrAdd` carries its index's `ValOk`), from
+`lowR_valOkT` at the decomposition; with the typing (`conv_src_ty`) the
+operand is then an integer type of at most 64 bits of that signedness
+(`itof_src`). The truth value of a floating operand is its `ftruth`, no
+code (`CondRAt.flt`; `ready_ftruth`): `!e` and `(_Bool)e` take their
+steps at either flag (`head_logNot`, `head_toBool`), `&&`, `||` and
+`?:` their branch on the condition (`cond_headsAt`), and the second
+operand of `&&` and `||` its `ftruth` (`TruthRAt.flt`, `head_logRight`).
+A `void` expression has no lowered
+result at either flag (`lowR_void`, for the chosen operand of a `void`
+`?:`). The remaining heads went to the flag in floats PR 3b-2g (below).
+
+**Status (floats PR 3b-2f, the floating combined redexes).** A
+floating compound assignment (`Red.fcompound`) and a floating `++`/`--`
+(`Red.fincDec`) are simulated as the integer ones are
+(`Proof/Lower/CombinedFlt.lean`): between the lowered load and store
+only the lowered code advances, C staying at the redex, and at the store
+the simulation matches C's one combined step, or C's redex is
+undefined. The stages hold the
+values each lowered instruction chose. A compound assignment's
+(`FCompStage`) run the conversion to the computation type (`itof`,
+`fconv`), `farith`, and the conversion back (`ftoi`, `fconv`). A
+`++`/`--`'s (`FIncStage`) run only `farith`, of the loaded value and
+`1.0` already in the object's format (`fltOneE`). In both, the lowered
+`store` is C's step with the same choices (`C.FltConv`, `C.FltArith`;
+`conv_lcv`, `lcv_conv`), unless the store clashes with an operand's
+unsettled write: then the lowered store still succeeds, but C's redex is
+undefined (C17 6.5p2; `WriteClash`, `RedWrong`). An instruction with no
+step makes C's redex undefined: a result with no conversion back to the lvalue's type is
+`RedUB.fcompoundBack` (`int i = 0; i += 3e9;`, C17 6.3.1.4p1), and
+otherwise the load's result has no completion (`CombinedLoadUB`, now
+also for `Red.fcompound` and `Red.fincDec`, from `RedUB.placed`). The
+conversion kinds are `Typed`'s (`usualArith` to the computation type,
+`assign` back, `fcomp_kinds`). The mid-stage relations are indexed by
+the flag (`MidHAt`, `MidRAt`, with the floating redexes at `true`), and
+so are their steps (`MidHAt.step`) and the combined heads' loads
+(`own_enter`, `EnterOK`). The statements of the seams themselves
+(`MidEnter`, `MidStep`) and the expression match they serve (`MidM`,
+`exprMatch`) are still at `false`; they are the assembly, the rest of
+floats PR 3b-2.
+
+**Status (floats PR 3b-2g, the heads at the flag).** Every head's own
+steps hold at either flag (`HeadOKAt`): the integer heads of
+`Proof/Lower/ExprOwn.lean` (a value's `set`, the load, the integer and
+pointer conversions, `-`/`~`, the bit builtins, arithmetic, comparisons,
+pointer difference, assignment, the call), the `ptrAdd` of pointer
+arithmetic and the copy of a `?:`'s chosen value (`head_ptrAddLast`,
+`head_condValRight`), and the head parts of `StepParts` (`cond`,
+`ptrConv`, `ovf`, `copy`, each `∀ fl, HeadStepsAt fl …`; the stuck parts
+need no flag). `own_headOK` takes `OwnAt` at either flag and gives
+`HeadOKAt` for every head but two kinds: a combined redex
+(`CombinedHead`, the floating ones included), whose load enters the
+mid-stage (`own_enter`, `MidHAt`), and the `trap` of `__builtin_trap()`,
+which the expression step handles apart. The floating heads are
+`Proof/Lower/ExprFlt.lean`'s, and `OwnAt.headOf` covers `OwnAt.fltConv`. A load or an assignment of a
+floating object takes its access from the object's floating type
+(`flt_access`). At the flag an integer head can meet the floating typing
+(`Typed.nodeF`, `tr_nodeFl`): an integer conversion or comparison of a
+floating operand whose lowered operands are integers. There C goes
+wrong, since C converts or compares a floating operand only when its
+value is a floating one, and the operands' values have their lowered
+integer types (`conv_flt_wrongs`, `cmp_nonInt_wrongs`). Pointer
+conversions have no floating typing (`Slice.fltConvOk`). The statement
+relations and the expression match at the flag (`LowS`, `LowK`, `FullR`,
+`FullM`, `MidM`, `exprMatch`) and the seams (`MidEnter`, `MidStep`) are
+the rest of floats PR 3b-2.
+
+The progress invariant these take, `Progress.GE`/`GR`, does not yet
+admit the floats slice: it has no floating constant, and `NodeOK` no
+call with a floating argument or result. With the flag the theorems
+above hold, but only of expressions without either until the C
+invariant is extended.
 
 Not yet: `Lower.correct` and the lowering's totality with the flag on
 (the rest of floats PR 3b-2). The other proofs hold at `floats = false`
@@ -1300,11 +1425,17 @@ needs `gen_slice.py` features `+float` and `+double`, and a bump of
     `-fno-math-errno` matters: without it, GCC lowers a non-constant
     `__builtin_sqrt(x)` to a call of libm's `sqrt` (to set `errno` for
     negative inputs), and a test without `-lm` fails to link (checked
-    with GCC 11.5). The dialect's `__builtin_sqrt` is the pure `sqrtsd`
-    (the frontend's `Builtin.sqrt`), which does not set `errno`, so the
-    reference must be built the same way. `docs/C-SEMANTICS.md` says
-    so. Calls of the C library's `sqrt` are tested separately, as
-    external calls under their contract;
+    with GCC 11.5). The dialect's `__builtin_sqrt` (the frontend's
+    `Builtin.sqrt`, `Red.fltBuiltin`) gives the correctly rounded
+    result, as `sqrtsd` does, and leaves `errno` alone, for every
+    operand without a domain error. A domain error (a negative operand
+    other than `-0.0`) sets `errno` and is outside the semantics
+    (`docs/C-SEMANTICS.md`, *Floating builtins*). So the reference may
+    be built with `-fno-math-errno`, which agrees on every other
+    operand, and a program that takes `__builtin_sqrt` of a negative
+    operand is outside the comparison domain: its NaN is not a
+    required result. Calls of the C library's `sqrt` are tested
+    separately, as external calls under their contract;
   - the frontend interpreter, once repinned after #41.
 - **Corpora:**
   - c-testsuite's floating-point programs;

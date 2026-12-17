@@ -183,7 +183,7 @@ theorem done_init (hS : Setting ps us) {i S K a' stk' m' e k a stk m P X n t v n
   obtain ⟨c, hacc, hcr⟩ : ∃ c, C.accessOf (srcL ps).target ty = some (c, al) ∧ ChunkR c t :=
     accessOf_slice hsl (hA.T ▸ hst) (hA.T ▸ hal)
   have hw : MInv m := hinv.sinv.1.1
-  have hrv : ReadsBelow n' v := (MR.bounds hmr).2.2 _ rfl
+  have hrv : ReadsBelow n' v := (MRAt.bounds hmr).2.2 _ rfl
   rcases CU.run (E := E) (K := fun x => x) IsCtx.id (c := .init b off ty) (kk := .initRest b ty₀ rest k')
     (stk := stk) (log := log) (done_cuD hS hx hinv hmr) with ⟨x, fp, hv, hs⟩ | hbad
   rotate_left

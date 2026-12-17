@@ -276,10 +276,11 @@ unblocker, and a refusal with no code goes to `unclassified`.
 
 `.github/workflows/tracker.yml` runs when CI completes successfully on
 `main` (`workflow_run`), once a day on `main` (`schedule`, 05:23 UTC), and
-on demand (`workflow_dispatch`, on `main`). The daily run is there because
-CI on `main` is often cancelled by the next merge before it finishes, so
-a successful CI run, and with it the `workflow_run` trigger, can be days
-apart. It has no pull-request or other push trigger. A run for a failed
+on demand (`workflow_dispatch`, on `main`). The daily run is a backstop:
+`workflow_run` fires only when CI succeeds, and a run publishes nothing
+when `main` has moved on during its build, so without it a failing CI on
+`main`, or a run overtaken by the next merge, could leave the page behind
+until the next successful CI run. It has no pull-request or other push trigger. A run for a failed
 or cancelled CI run builds nothing. Otherwise a run publishes only its
 own revision, and only if that revision is `main`'s head when its final
 check runs (`main` may move on after that read, while `deploy-pages`
@@ -339,24 +340,29 @@ environment) that every deployment of an old run has settled (finished
 or cancelled), holding the new run (or re-running it after) until they
 have.
 
-It restores CI's Lake cache, under CI's key. When CI has saved the cache
-for that commit (after a successful CI run), `lake build lean-cc`
-rebuilds nothing. Otherwise (the daily or a manual run on a commit CI has
-not built, or after the cache was evicted) it restores the newest cache of
-the same toolchain and manifest, or none, and builds what that lacks on
-the hosted runner, up to the whole compiler; the build job's timeout (240
-minutes) leaves room for a cold build. It then saves what it built
-(`actions/cache/save`, straight after the build) under a key of its own,
-`tracker-` followed by CI's key for the commit: so the next tracker run on
-the commit starts warm. The restore tries, in order: CI's key for the
-commit; the tracker's key for the commit; the newest CI cache of the
-same toolchain and manifest; the newest tracker cache of those. So an
-older CI cache is taken ahead of a newer tracker cache of another commit
-(and the build then fills in what it lacks). It never
-saves under CI's key: that cache would hold lean-cc's build only, and,
-keys being immutable, CI could then not save its full build under it.
-CI's restore-keys (`lean-...`) never match the tracker's caches. The save
-is skipped when the restore hit CI's key or the tracker's own. It fetches the inputs, collects,
+It restores CI's Lake cache (`.lake` alone: ci.yml caches elan apart, and
+this runner installs elan itself), under CI's key, which names the pinned
+container image (`docs/TOOLCHAIN.md`). Lake links lean-cc against the
+pinned Lean release's own glibc (its `lib/glibc`), not the image's, so the
+cached lean-cc needs no newer glibc at run time than the runner's. When CI
+has saved the cache for that commit (after a successful CI run), `lake
+build lean-cc` rebuilds nothing. Otherwise (the daily or a manual run on a
+commit CI has not built, or after the cache was evicted) it restores the
+newest cache of the same image, toolchain and manifest, or none, and
+builds what that lacks on the hosted runner, up to the whole compiler; the
+build job's timeout (240 minutes) leaves room for a cold build. It then
+saves what it built (`actions/cache/save`, straight after the build, of
+`.lake` too) under a key of its own, `tracker-` followed by CI's key for
+the commit: so the next tracker run on the commit starts warm. The restore
+tries, in order: CI's key for the commit; the tracker's key for the
+commit; the newest CI cache of the same image, toolchain and manifest; the
+newest tracker cache of those. So an older CI cache is taken ahead of a
+newer tracker cache of another commit (and the build then fills in what it
+lacks). It never saves under CI's key: that cache would hold lean-cc's
+build only, and, keys being immutable, CI could then not save its full
+build under it. CI's restore-keys (`lean-...`) never match the tracker's
+caches. The save is skipped when the restore hit CI's key or the
+tracker's own. It fetches the inputs, collects,
 generates, and deploys with `actions/upload-pages-artifact` and
 `actions/deploy-pages`. There is no `gh-pages` branch: the results file
 is published with the page (`results.json`) and is never committed to

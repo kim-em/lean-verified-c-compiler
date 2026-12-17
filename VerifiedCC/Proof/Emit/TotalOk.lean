@@ -201,7 +201,7 @@ programs pass the checker, emission succeeds whenever its program is
 theorem Emit.total_of_spec (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment}
     (h : CheckOk (emitUnit o m al).asm) (hc : unitChecks m (emitUnit o m al).sections = true) :
     ∃ obj, emit o m al = .ok obj := by
-  rw [emit_ok_iff, hspec _ h]; exact ⟨rfl, hc⟩
+  rw [emit_ok_iff, hspec _ h]; exact ⟨rfl, hc, emitUnit_defNames o m al h.symbolsNodup⟩
 
 /-! ## Parts of the specification, against the checker's code -/
 
