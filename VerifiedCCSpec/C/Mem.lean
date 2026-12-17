@@ -408,8 +408,9 @@ def Consistent (m : Mem) (pl : BlockId → Nat) : Prop :=
 
 /-- Every block of `m` lies below the bound in the placement `pl`, the
 whole block (its base plus its size at most `addrBound`, so one past its
-end may be the bound itself): the placements before issue #309, when
-every block had to fit below `addrBound`. -/
+end may be the bound itself). With `Consistent`, these are the
+placements before issue #309, when every block had to fit below
+`addrBound`. -/
 def Bounded (m : Mem) (pl : BlockId → Nat) : Prop :=
   ∀ b blk, m.blocks b = some blk → pl b + blk.size ≤ addrBound
 
@@ -458,8 +459,8 @@ bounded, and so defined as before #309, unbounded (decision 72). -/
 def KeepsBound (m m' : Mem) : Prop :=
   (∃ pl, Consistent m pl ∧ Bounded m pl) → ∃ pl, Consistent m' pl ∧ Bounded m' pl
 
-/-- A memory with a bounded consistent placement is reached by a step
-that keeps the bound. -/
+/-- A bounded consistent placement of the result is enough for
+`KeepsBound` from any predecessor. -/
 theorem keepsBound_of_bounded {m m' : Mem} (h : ∃ pl, Consistent m' pl ∧ Bounded m' pl) :
     KeepsBound m m' :=
   fun _ => h
@@ -636,9 +637,8 @@ inductive SameObj (m : Mem) : Ptr → Ptr → Mem → BlockId → Nat → Nat �
 /-- `p` is aligned to `al` in every placement that counts (`Placement`:
 the bounded ones while any exists). An access
 through a pointer that some placement that counts misaligns is
-undefined: in that execution the conversion that produced the pointer
-was undefined (C11 6.3.2.3p7), and the placement is unspecified, so the
-program cannot rely on any one (docs/C-SEMANTICS.md, *Alignment*). A
+undefined (6.5.3.2p4): the placement is unspecified, so the program
+cannot rely on any one (docs/C-SEMANTICS.md, *Alignment*). A
 placement that does not count (an unbounded one, while a bounded one
 exists) does not make it undefined (`SemTestsPlacement.forced_aligned`). For a pointer into an
 object whose alignment is a multiple of `al`, this is `al ∣ off`. -/

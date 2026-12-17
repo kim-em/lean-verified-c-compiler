@@ -1190,8 +1190,9 @@ with the parameters' shapes, and its arguments are read as values of
 the parameters' types (`OfAbiList`, as for `Step.callIn`). The values
 are read in the memory before the operations, since only a pointer's
 provenance depends on memory (`IntToPtr`, `IntToFunPtr`). So a response
-with an `unread` argument or a `_Bool` of 2 is never undefined. It stays
-the environment's violation. A call in to a
+with an `unread` argument or a `_Bool` of 2 is never undefined here: it is
+the environment's violation when `EnvViolation` holds, and impossible
+otherwise. A call in to a
 definition outside the domain is `Event.callInUncovered`, which
 `envRespOps` leaves out. `exit` and `abort` are possible anywhere. -/
 def EnvRespOK (stk : List Frame) (m : Mem) : Event → Prop
@@ -2046,19 +2047,17 @@ inductive Step : State → Option Event → State → Prop
         (.wait (.pending f args (hist ++ [.envStep ops]) rt e c k a :: stk) m₁)
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
-  /-- A response the contract allows whose operations read a pointer
-  fragment whose block cannot be revealed (`EnvPlaceFail.readExpose`), or
-  whose exposure leaves a block the closure must share with no address
-  (`readClosure`: a lone fragment of `&x` exposes `x`, which holds a
-  pointer to `y`, and `y` has no room), no address being left below the
-  bound (explicit restriction: docs/C-SEMANTICS.md, *Restrictions*,
-  1 (b); issue #309): the units ran out of address space, so the response
-  is undefined, not the environment's violation. As for every resource
-  fallback, only when no choice of addresses makes the operations succeed
-  (`Mem.EnvOps`). The response must be possible where it happens, with
-  values of its types (`EnvRespOK`). A response the contract forbids is
-  not undefined here; it is the environment's violation when `EnvBadOps`
-  or `EnvOps` holds (`envBad`), and impossible otherwise. The operations
+  /-- A response the contract allows whose operations read a shared byte
+  whose pointer fragment's block cannot be revealed
+  (`EnvPlaceFail.readExpose`), or after whose exposure the sharing closure
+  has a block with no address (`readClosure`: a lone fragment of `&x`
+  exposes `x`, which holds a pointer to `y`, and `y` has no room), no
+  address being left below the bound (explicit restriction:
+  docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309): the units ran
+  out of address space, so the response is undefined. As for every
+  resource fallback, only when no choice of addresses makes the
+  operations succeed (`Mem.EnvOps`). The response must be possible where
+  it happens, with values of its types (`EnvRespOK`). The operations
   of an `asm` block are not among these: they come after every live
   block is placed (`Mem.AllPlaced`). -/
   | envPlaceUB {stk m ev ops} : envRespOps ev = some ops → ContractOK E log stk ev → EnvRespOK L stk m ev →

@@ -3051,8 +3051,9 @@ def EntryRead (X : Ctx) : RExpr → Prop
 
 /-- A redex that has a step, and is nevertheless undefined in some
 execution (`Step.exprUBSome`): converting a pointer to an integer type
-when some placement consistent with what has been observed puts the
-address out of the type's range (C11 6.3.2.3p6). The placement is
+when the conversion's reveal (`Mem.PtrToInt`, at an address valid for
+the block, `ValidAddr`) can give an address out of the type's range
+(C11 6.3.2.3p6). The placement is
 unspecified, so the execution in which it is out of range is undefined,
 even though `Conv.ptrToInt` gives a result in the others (an unrevealed
 `x` in `(int)&x`). -/
