@@ -1,8 +1,56 @@
 #!/usr/bin/env bash
-# Run the whole test suite. Assumes `lake build` has been run.
-# Usage: tests/run.sh
+# Run the test suite. Assumes `lake build` has been run.
+# Usage: tests/run.sh [--only AREA[,AREA...]]
+#        tests/run.sh --list
+# With no option it runs every area. --only runs just the named areas, in
+# this file's order, after the shared setup (the foreign components and
+# the two-unit fixture variables). --list prints the areas, one per line
+# with what each covers. A PR's gate runs the areas its change touches
+# (decision 57:b; the PR brief's TEST RULE); the full run, about 2.5 h
+# under load, is for main.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# The areas, in run order, with what each covers (for --list).
+area_list=(
+  "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image"
+  "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
+  "intake: tests/intake: accept/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
+  "driver: the driver's behaviour, reproducibility, the time report, tests/driver (flags, tooltables, probes)"
+  "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
+  "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
+  "scripts: scripts/spec-imports.sh, scripts/main-theorems.sh, tests/mutation_check_test.py"
+  "tracker: tests/tracker_test.py"
+  "link-image: tests/link-image.sh"
+  "emit: tests/emit/smoke.sh"
+  "regalloc: tests/regalloc-corpus.sh"
+  "bench: tests/bench-smoke.sh"
+  "workflows: tests/workflow_check.py on .github/workflows"
+  "difftest: tests/difftest/quick.sh"
+  "abi: tests/abi/quick.sh"
+)
+only=; only_set=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --list) printf '%s\n' "${area_list[@]}"; exit 0 ;;
+    --only) [ $# -ge 2 ] || { echo "run.sh: --only needs AREA[,AREA...]" >&2; exit 2; }; only=$2; only_set=1; shift 2 ;;
+    --only=*) only=${1#--only=}; only_set=1; shift ;;
+    *) echo "run.sh: unknown argument '$1' (usage: tests/run.sh [--only AREA[,AREA...]] | --list)" >&2; exit 2 ;;
+  esac
+done
+if [ "$only_set" = 1 ]; then
+  [ -n "$only" ] || { echo "run.sh: --only names no area" >&2; exit 2; }
+  IFS=, read -r -a only_areas <<< "$only"
+  for a in "${only_areas[@]}"; do
+    known=0; for e in "${area_list[@]}"; do [ "${e%%:*}" = "$a" ] && known=1; done
+    [ "$known" = 1 ] || { echo "run.sh: unknown area '$a' (tests/run.sh --list)" >&2; exit 2; }
+  done
+fi
+# area NAME: whether this run includes area NAME.
+area() {
+  [ "$only_set" = 0 ] && return 0
+  local a; for a in "${only_areas[@]}"; do [ "$a" = "$1" ] && return 0; done
+  return 1
+}
 cc="$root/.lake/build/bin/lean-cc"
 out="$root/tests/out"
 rm -rf "$out"; mkdir -p "$out"
@@ -27,6 +75,7 @@ fcc=(gcc -c -O2 -fno-pic -ffreestanding -fno-stack-protector -fno-asynchronous-u
 "${fcc[@]}" "$root/tests/freestanding/putchar.c" -o "$out/putchar.o" && as "$root/tests/link-image/start.s" -o "$out/start.o" \
   || fail "compile the freestanding foreign components"
 
+if area fixtures; then
 # --- The two-translation-unit fixtures, end to end through the verified
 #     pipeline (lean-cc compiles C with compileUnit), in all four
 #     combinations of lean-cc and gcc for the two units, linked with the
@@ -125,10 +174,12 @@ for dir in "$root"/tests/fixtures/*/; do
   "$cc" --check-image="$o/ld-free" 2>"$o/ld-free-rec.err" \
     && pass "$name: the ld-linked image passes the check from its own unit records" || fail "$name: --check-image from records: $(head -3 "$o/ld-free-rec.err")"
 done
+fi # fixtures
 # The remaining tests use the two-unit fixture.
 fx="$root/tests/fixtures/two-unit"
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 
+if area separate-link; then
 # --- A freestanding image that does not match the compiled program makes
 #     lean-cc fail: a linker wrapper corrupts one byte of main's code after
 #     linking. gcc runs the linker it finds on PATH (gcc -print-prog-name=ld
@@ -1181,7 +1232,9 @@ if [ -n "$loc" ]; then
     || fail "delivery: a checked link under LC_ALL=$loc: $(head -3 "$r11/err")"
 else echo "NOTE no German UTF-8 locale installed: the locale test is not run"; fi
 chmod 0700 "$r12/w"
+fi # separate-link
 
+if area intake; then
 # --- tests/intake/accept, end to end: each unit compiled by lean-cc and
 #     by gcc, linked with its foreign component (accept-env/NAME.c, by
 #     gcc), with the C library and freestanding (the check required on
@@ -1235,7 +1288,15 @@ for f in "$root"/tests/intake/accept/*.c; do
   fi
 done
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
+fi # intake
 
+if area driver; then
+# The driver's link-mode tests take the two-unit fixture's gcc objects,
+# which the fixtures area builds; build them when it did not run.
+mkdir -p "$out/two-unit"
+for u in a b; do
+  [ -e "$out/two-unit/gcc-$u.o" ] || gcc -O0 -c "$fx/$u.c" -o "$out/two-unit/gcc-$u.o" || fail "driver: gcc -c two-unit/$u.c"
+done
 # --- Reproducibility: identical inputs give identical bytes.
 "$cc" -S "$fx/a.c" -o "$out/r1.s"; (cd "$out" && "$cc" -S "$fx/a.c" -o r2.s)
 cmp -s "$out/r1.s" "$out/r2.s" && pass "reproducible assembly output" || fail "reproducible assembly output"
@@ -1330,7 +1391,9 @@ for t in flags tooltables probes; do
   if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/driver-$t.log"; then
     fail "tests/driver/$t.sh exited $trc: $(tail -3 "$out/driver-$t.log")"; fi
 done
+fi # driver
 
+if area build-systems; then
 # --- Real builds with CC=lean-cc (milestone 5; tests/build-systems/run.sh):
 #     the Autoconf, CMake and Meson toy projects, configured, built and
 #     tested, and the pinned real projects when their cache is present
@@ -1346,7 +1409,9 @@ for t in run selftest; do
   if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/build-systems-$t.log"; then
     fail "tests/build-systems/$t.sh exited $trc: $(tail -3 "$out/build-systems-$t.log")"; fi
 done
+fi # build-systems
 
+if area pipefail; then
 # --- #58: under pipefail, `PRODUCER | grep -q` fails with the producer's
 #     SIGPIPE (exit 141) when grep stops at a match while the producer
 #     still writes. The slice1 check of reject/fpclassify.c failed so under
@@ -1436,14 +1501,18 @@ if plt=$(mktemp -d); then
 else
   fail "#84: mktemp -d failed for the lint's scan tests"
 fi
+fi # pipefail
 
+if area scripts; then
 # --- The specification (VerifiedCCSpec) imports nothing from the compiler,
 #     directly or transitively, and the check fails on planted bad imports
 #     (scripts/spec-imports.sh, with its self-test).
 (cd "$root" && scripts/spec-imports.sh) > "$out/spec-imports.log" 2>&1; r=$?
 if [ "$r" -eq 0 ]; then pass "spec-imports: VerifiedCCSpec imports nothing from the compiler, and the check fails on planted imports"
 else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-imports.log")"; fi
+fi # scripts
 
+if area intake; then
 # --- C input: lean-c-frontend and the first-slice check (tests/intake).
 # Every file in accept/ (and every fixture source) is in the slice; every
 # file in reject/ is not, for the reason its `expect:` line names. An
@@ -1823,7 +1892,9 @@ done
 "$cc" -fsyntax-only "$s1/reject/fpclassify.c" 2>"$out/s1.err" && fail "intake: fpclassify must be rejected" \
   || { grep -q "'__lean_cfront_fpclassify' has type 'double'" "$out/s1.err" && pass "intake: a used <math.h> helper is checked" \
        || fail "intake: fpclassify helper: $(head -3 "$out/s1.err")"; }
+fi # intake
 
+if area scripts; then
 # --- The theorem-list parser (scripts/main-theorems.sh) reads a last line
 #     without a newline (PR 10's first review).
 mkdir -p "$out/mt/scripts"
@@ -1849,7 +1920,9 @@ passes=$((passes + $(grep -c '^PASS ' "$out/mutation-check-test.log")))
 fails=$((fails + $(grep -c '^FAIL ' "$out/mutation-check-test.log")))
 if [ "$mrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/mutation-check-test.log"; then
   fail "mutation-check unit tests exited $mrc: $(tail -3 "$out/mutation-check-test.log")"; fi
+fi # scripts
 
+if area tracker; then
 # --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
 python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
 grep -E '^(PASS|FAIL) ' "$out/tracker-test.log"
@@ -1857,7 +1930,9 @@ passes=$((passes + $(grep -c '^PASS ' "$out/tracker-test.log")))
 fails=$((fails + $(grep -c '^FAIL ' "$out/tracker-test.log")))
 if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/tracker-test.log"; then
   fail "tracker unit tests exited $trc: $(tail -3 "$out/tracker-test.log")"; fi
+fi # tracker
 
+if area link-image; then
 # --- The linked-image check end to end (tests/link-image.sh).
 "$root/tests/link-image.sh" > "$out/link-image.log" 2>&1; lrc=$?
 grep -E '^(PASS|FAIL) ' "$out/link-image.log"
@@ -1865,7 +1940,9 @@ passes=$((passes + $(grep -c '^PASS ' "$out/link-image.log")))
 fails=$((fails + $(grep -c '^FAIL ' "$out/link-image.log")))
 if [ "$lrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/link-image.log"; then
   fail "link-image tests exited $lrc: $(tail -3 "$out/link-image.log")"; fi
+fi # link-image
 
+if area emit; then
 # --- The emission smoke test (tests/emit/smoke.sh: the hand-built Mx
 #     unit printed, assembled by GNU as, its instruction boundaries
 #     compared with objdump's, linked with a C driver and run); skipped
@@ -1875,7 +1952,9 @@ if command -v as > /dev/null && as --version 2>/dev/null | has "GNU assembler" \
   if "$root/tests/emit/smoke.sh" > "$out/emit-smoke.log" 2>&1; then pass "emit smoke: $(tail -1 "$out/emit-smoke.log")"
   else fail "emit smoke (tests/emit/smoke.sh): $(tail -3 "$out/emit-smoke.log")"; fi
 else echo "SKIP emit smoke: needs GNU as, objdump and gcc"; fi
+fi # emit
 
+if area regalloc; then
 # --- The register allocator on the intake corpus as it is now, and a
 #     C program compiled with it, run (tests/regalloc-corpus.sh).
 if command -v as > /dev/null && command -v gcc > /dev/null; then
@@ -1883,7 +1962,9 @@ if command -v as > /dev/null && command -v gcc > /dev/null; then
     pass "$(tail -2 "$out/regalloc-corpus.log" | paste -sd ';' -)"
   else fail "regalloc corpus (tests/regalloc-corpus.sh): $(tail -3 "$out/regalloc-corpus.log")"; fi
 else echo "SKIP regalloc corpus: needs GNU as and gcc"; fi
+fi # regalloc
 
+if area bench; then
 # --- The benchmark scripts (offline; tests/bench-smoke.sh).
 "$root/tests/bench-smoke.sh" > "$out/bench-smoke.log" 2>&1; brc=$?
 grep -E '^(PASS|FAIL|SKIP) ' "$out/bench-smoke.log"
@@ -1891,7 +1972,9 @@ passes=$((passes + $(grep -c '^PASS ' "$out/bench-smoke.log")))
 fails=$((fails + $(grep -c '^FAIL ' "$out/bench-smoke.log")))
 if [ "$brc" -ne 0 ] && ! grep -q '^FAIL ' "$out/bench-smoke.log"; then
   fail "bench smoke tests exited $brc: $(tail -3 "$out/bench-smoke.log")"; fi
+fi # bench
 
+if area workflows; then
 # --- The workflows: no context GitHub rejects (which stops a workflow
 #     from starting any job), and actionlint if it is installed.
 python3 -I "$root/tests/workflow_check.py" "$root"/.github/workflows/*.yml \
@@ -1914,11 +1997,13 @@ else fail "workflows: per-scope env contexts: $wc_out"; fi
 wc_rc=0; ACTIONLINT= PATH=/nonexistent REQUIRE_ACTIONLINT=1 "$(command -v python3)" -I "$root/tests/workflow_check.py" "$root"/.github/workflows/ci.yml > /dev/null 2>&1 || wc_rc=$?
 if [ "$wc_rc" -eq 1 ]; then pass "workflows: REQUIRE_ACTIONLINT=1 without actionlint fails"
 else fail "workflows: REQUIRE_ACTIONLINT=1 without actionlint passes (exit $wc_rc)"; fi
+fi # workflows
 
 # --- The differential and ABI harnesses, quick modes (docs/TESTING.md):
 #     self-tests against gcc and injected faults, and the compiler under
 #     test once it compiles C.
 for h in difftest abi; do
+  area "$h" || continue
   "$root/tests/$h/quick.sh" > "$out/$h-quick.log" 2>&1; hrc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/$h-quick.log"
   passes=$((passes + $(grep -c '^PASS ' "$out/$h-quick.log")))
@@ -1927,5 +2012,5 @@ for h in difftest abi; do
     fail "$h quick mode exited $hrc: $(tail -3 "$out/$h-quick.log")"; fi
 done
 
-echo "---"; echo "$passes passed, $fails failed"
+echo "---"; echo "$passes passed, $fails failed${only:+ (areas: $only)}"
 [ "$fails" -eq 0 ]
