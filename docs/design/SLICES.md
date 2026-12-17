@@ -186,12 +186,19 @@ stays refused, and so does the alignment of an aligned typedef.
   violation is undefined, 6.7.3.1p4, so running the program as if the
   qualifier were absent is one of the behaviours C allows), and so by the
   lowering.
-* The qualification conversions (6.3.2.3p2: `char *` to `const char *`,
-  as an argument, by assignment, in `?:`, and casts adding or removing
-  `const` on the pointee) are the frontend's `pointerToPointer` between
-  types with one slice type, which `checkConv` already admitted
-  (`identityConv`); the semantics' `Conv.ptrToPtr` leaves the value
-  unchanged. An identity `cast` (to the same type, qualifiers
+* Two pointer conversions change only the pointee's qualifiers, and
+  both are the frontend's `pointerToPointer` between types with one
+  slice type, which `checkConv` already admitted (`identityConv`); the
+  semantics' `Conv.ptrToPtr` leaves the value unchanged:
+  * adding `const` to the pointee, the qualification conversion of
+    6.3.2.3p2 (`char *` to `const char *`): implicit, as an argument,
+    by assignment and in `?:`, or by a cast;
+  * removing it, only by an explicit cast (`(char *)p` for a
+    `const char *p`; 6.5.4p3 with 6.3.2.3p7). Assignment and argument
+    passing cannot discard a qualifier (6.5.16.1p1): the frontend
+    refuses `char *q = p;` (`[conv.discards-qualifiers]`). A write
+    through the cast pointer is defined when the object was not
+    defined `const` (6.7.3p6; `accept/const.c`). An identity `cast` (to the same type, qualifiers
   included) stays refused.
 * `Typed` compares slice types, so it is unchanged: the operands of an
   assignment, the arguments of a call and the parameters of a definition
@@ -203,8 +210,11 @@ stays refused, and so does the alignment of an aligned typedef.
   unqualified parameter types, so `int f(const int)` and `int f(int)`
   are compatible), from which `C.funCompat` follows.
 
-Still refused: a structure or union with a `const` member at any depth
-(`Slice.memberOk`, `tests/intake/reject/struct-const-member.c`). The
+Still refused: a use that needs the layout of a structure or union
+with a `const` member at any depth (`Slice.memberOk`: its members, an
+object of it; `tests/intake/reject/struct-const-member.c`). A pointer
+to one used opaquely is in (`struct S { const int x; };
+int f(const struct S *p) { return p != 0; }`). The
 semantics does not yet track `const` per member (docs/C-SEMANTICS.md,
 *Writability*): a store through a pointer to a `const` member would be
 defined there, though C17 6.7.3p6 makes it undefined. A semantics PR

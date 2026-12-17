@@ -87,8 +87,10 @@ def fnptr_name(toks, j):
     carry qualifiers, parentheses and array suffixes (`int (*const p)(void)`,
     `int (*const (p))(void)`, `int (*const p[1])(void)`, any array bound,
     `p[1 + 1]`, skipped balanced), and parentheses around it all
-    (`int ((*const p))(int n)`); it holds a name and only declarator
-    tokens."""
+    (`int ((*const p))(int n)`), and a parameter list after the name
+    (`int (*const factory(void))(void)`, skipped balanced); it holds a
+    name and only declarator tokens, or is abstract (`int (*const)(void)`,
+    a parameter's)."""
     wrap = 0
     while j - 3 - wrap >= 0 and toks[j - 3 - wrap][2] == "(":
         wrap += 1
@@ -103,6 +105,13 @@ def fnptr_name(toks, j):
                 nest += {"[": 1, "]": -1}.get(toks[j][2], 0)
             if nest:
                 return False
+        elif val == "(" and named:
+            nest = 1
+            while nest and j + 1 < len(toks):
+                j += 1
+                nest += {"(": 1, ")": -1}.get(toks[j][2], 0)
+            if nest:
+                return False
         elif val == "(":
             depth += 1
         elif val == ")":
@@ -111,7 +120,7 @@ def fnptr_name(toks, j):
                 k = j + 1
                 while k < len(toks) and toks[k][2] == ")" and k - j <= wrap:
                     k += 1
-                return named and [t[2] for t in toks[k:k + 1]] == ["("]
+                return [t[2] for t in toks[k:k + 1]] == ["("]
         elif kind == "id" and val not in C_KEYWORDS:
             named = True
         elif not (val in ("*", "const", "volatile", "restrict") or kind == "num"):
@@ -144,24 +153,31 @@ def cast_operand_ok(toks, j):
     syntactically integer-valued operands (`(!0)`, `(p != 0)`, `(0 + 1)`)
     included, and so, conservatively, are `(1 - 1)`, a null pointer
     constant the intake takes, and other pointer expressions."""
+    def ends(e):
+        # The operand ends at `e`: no postfix operator follows (`(0)[p]`
+        # is `p[0]`, an integer, C17 6.5.2.1p2).
+        return e >= len(toks) or toks[e][2] not in ("(", "[", ".", "->", "++", "--")
     k = j
     opened = 0
     while k < len(toks) and toks[k][2] in ("(", "-", "+"):
         opened += toks[k][2] == "("
         k += 1
     if k < len(toks) and toks[k][1] == "num":
-        return literal_is_zero(toks[k][2]) is True and [t[2] for t in toks[k + 1:k + 1 + opened]] == [")"] * opened
+        return literal_is_zero(toks[k][2]) is True and [t[2] for t in toks[k + 1:k + 1 + opened]] == [")"] * opened \
+            and ends(k + 1 + opened)
     t = toks[j:j + 6]
     vals = [x[2] for x in t]
     # `p`, not a call or a subscript (whose value is an integer).
     if t and is_name(t[0]):
-        return vals[1:2] not in (["("], ["["], ["."], ["->"])
+        return ends(j + 1)
     # `&x`, `&x[n]`.
     if vals[:1] == ["&"] and len(t) > 1 and is_name(t[1]):
-        return vals[2:3] != ["["] or (len(t) > 4 and t[3][1] in ("num", "id") and vals[4] == "]")
+        if vals[2:3] != ["["]:
+            return ends(j + 2)
+        return len(t) > 4 and t[3][1] in ("num", "id") and vals[4] == "]" and ends(j + 5)
     # `(a + n)`.
     return len(t) >= 5 and vals[0] == "(" and is_name(t[1]) and vals[2] == "+" and t[3][1] == "num" \
-        and vals[4] == ")"
+        and vals[4] == ")" and ends(j + 5)
 
 
 def check(text, allow=()):
@@ -242,9 +258,14 @@ def check(text, allow=()):
                 while j < len(toks) and (toks[j][2] in names or toks[j][2] in quals):
                     base.append(toks[j][2])
                     j += 1
+                # The abstract declarator: `*`s and qualifiers, under
+                # parentheses too (`(const void (*))p` is `(const void *)p`).
                 stars = 0
-                while any(b in names for b in base) and j < len(toks) and toks[j][2] in ("*",) + quals:
+                depth = 0
+                while any(b in names for b in base) and j < len(toks) and (
+                        toks[j][2] in ("*", "(") + quals or toks[j][2] == ")" and depth > 0):
                     stars += toks[j][2] == "*"
+                    depth += {"(": 1, ")": -1}.get(toks[j][2], 0)
                     j += 1
                 if any(b in names for b in base) and j < len(toks) and toks[j][2] == ")" and not (
                         prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"
