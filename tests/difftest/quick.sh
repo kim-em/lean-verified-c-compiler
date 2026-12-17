@@ -121,7 +121,10 @@ printf 'int f(int c) { if (c) (_Bool *)c; return c; }\n' > "$out/ptrcast3.c"
 printf 'int f(unsigned *p) { if (*p + 1) (int *)p; while (*p) (unsigned char)*p; return 0; }\n' > "$out/ptrcast4.c"
 printf 'int (f)(void);\nint (f)(void) { return 0; }\nint g(void) { return f(); }\n' > "$out/fdecl.c"
 printf 'int ((f))(void);\nint *(g)(void);\nint (f)(void) { return 0; }\nint h(void) { return f(); }\n' > "$out/fdecl2.c"
-printf 'int g(int *p, int a) { return a * (a)(int *)p; }\n' > "$out/ptrcast5.c"
+# A valid chained cast in a product, a typedef name's cast first (#54):
+# `(L)` after `a *` is no declarator name, as no declaration specifier
+# comes before the `*`.
+printf 'typedef long L;\nlong g(int *p, long a) { return a * (L)(int *)p; }\n' > "$out/ptrcast5.c"
 printf 'unsigned long f(int x) { return (long)x + (unsigned char)x + sizeof (int *) + sizeof(unsigned long); }\n' > "$out/intcast.c"
 if ! py "$here/check_slice.py" --allow ints "$out/ptrcast.c" > "$out/ptrcast.log" && grep -q "cast to a pointer or void type" "$out/ptrcast.log" \
    && ! py "$here/check_slice.py" --allow ints "$out/ptrcast2.c" > "$out/ptrcast2.log" && grep -q "cast to a pointer or void type" "$out/ptrcast2.log" \

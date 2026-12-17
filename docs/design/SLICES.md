@@ -117,9 +117,12 @@ prologue's extensions) were already width-general.
 * A conversion to `_Bool` (the frontend's `toBool` conversion: from an
   integer or pointer type, by assignment, cast, argument passing or
   return, C17 6.3.1.2) is in the intake when its source type is in the
-  slice (`Slice.QualType.slice?`: an unqualified integer type other
-  than `__int128`, or an unqualified pointer to a slice type; so not
-  from a floating type, a structure or a `void *`; issue #62)
+  slice (`Slice.QualType.slice?`: an unqualified integer type of the
+  supported kinds above, `_Bool` included (`Slice.intKindOk`: not
+  `__int128` or `unsigned __int128`), or an unqualified pointer to a
+  slice type; so not from an enumerated type, which C17 counts among the
+  integer types but the slice does not take, a floating type, a
+  structure or a `void *`; issues #54, #62)
   (`Slice.toBoolConv`,
   `Typed`'s `.conv .toBool` clause) and is lowered as the truth of its
   operand: `x != 0` (`Lower`'s `.conv .toBool` case, via `condOf`), so
