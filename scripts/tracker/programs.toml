@@ -255,8 +255,9 @@ repo_srcs = ["scripts/tracker/packages/linux/driver.c"]
 # lib/crc32.c's table, generated as the kernel's build does.
 gen = ["scripts/tracker/packages/linux/gen-crc32table.sh"]
 # -fno-strict-aliasing, as the kernel's own build gives it: inffast.c
-# reads and writes its byte buffers (the output, the window) through
-# unsigned short lvalues, which C17 6.5p7 does not allow; lean-cc accepts
+# copies within its output buffer (from bytes it already wrote) through
+# unsigned short lvalues, which C17 6.5p7 does not allow (its copies from
+# the history window are bytewise); lean-cc accepts
 # the option (it never exploits 6.5p7, docs/DRIVER.md). crc32.c's word
 # loads are not such a case here: the driver's CRC inputs are byte views
 # of declared u32 arrays, read through u32 lvalues. Beyond that, the row

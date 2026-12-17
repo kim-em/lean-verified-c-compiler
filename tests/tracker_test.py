@@ -17,6 +17,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1222,6 +1223,33 @@ try:
           rcla_ == 0 and pla_["gentest"]["missing"]
           == ["generated inputs (gen-badla.sh wrote a link-args that cannot be read (UnicodeDecodeError))"]
           and pla_["wc"]["results"]["gcc"]["-O1"]["status"] == "ok")
+    # A collection stopped by SIGTERM while a step runs kills the step's
+    # process group on the way out: nothing it started keeps writing.
+    tick_ = os.path.join(work, "gen-tick")
+    tickgen_ = os.path.join(work, "gen-tick.sh")
+    with open(tickgen_, "w") as f:
+        f.write(f'while :; do echo x >> "{tick_}"; sleep 0.1; done\n')
+    gen_programs(tickgen_)
+    stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
+             f'exec {host_gcc} "$@"\n')
+    stand_in("gcc", f'exec {host_gcc} "$@"\n')
+    tp_ = subprocess.Popen([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
+                            "--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                            "--programs", gprog_, "--out", "tick.json"],
+                           cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    t0_ = time.monotonic()
+    while not os.path.exists(tick_) and time.monotonic() - t0_ < 60:
+        time.sleep(0.1)
+    tp_.send_signal(signal.SIGTERM)
+    try:
+        trc_ = tp_.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        tp_.kill()
+        trc_ = None
+    tsz_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
+    time.sleep(1)
+    check("collect: SIGTERM during a generation step ends the collection and kills the step's process group",
+          trc_ == 128 + signal.SIGTERM and tsz_ > 0 and os.path.getsize(tick_) == tsz_)
     # A failing step's log is shown by its tail only (4000 bytes of each).
     loud_ = os.path.join(work, "gen-loud.sh")
     with open(loud_, "w") as f:
@@ -1235,6 +1263,15 @@ try:
           rcld_ == 0 and cld_["programs"][0]["missing"] == ["generated inputs (gen-loud.sh exited with status 3)"]
           and "line 19999 of the log" in lerr_.getvalue() and "line 0 of the log" not in lerr_.getvalue()
           and "the end of stderr" in lerr_.getvalue() and len(lerr_.getvalue()) < 9000)
+    # A link-args with a NUL byte (say, UTF-16 without a BOM, which decodes
+    # as UTF-8) fails its own row too.
+    nulla_ = os.path.join(work, "gen-nulla.sh")
+    with open(nulla_, "w") as f:
+        f.write(open(genscript_).read() + 'printf "%s" "-lm" | iconv -f UTF-8 -t UTF-16LE > "$gen/link-args"\n')
+    gen_programs(nulla_)
+    rcnl_, cnl_ = run_gen(f'exec {host_gcc} "$@"\n', "cnl.json")
+    check("collect: a link-args holding a NUL byte fails its own row, without aborting the collection",
+          rcnl_ == 0 and cnl_["programs"][0]["missing"] == ["generated inputs (gen-nulla.sh wrote a link-args with a NUL byte)"])
     # gen_srcs with no generation step is a configuration error, even beside
     # ordinary sources.
     with open(gprog_, "w") as f:
@@ -1365,12 +1402,27 @@ try:
           and collect.option_refusal(bkv_, ["-fvisibility=hidden"])
           and not collect.option_refusal(bkv_, ["-g"])
           and not collect.option_refusal(bk_.replace("verified backend", "other backend"), ["-g2"]))
-    _, c50 = run_collect("echo \"lean-cc: '-g' is not supported: the verified backend that compiles '$src' does not "
+    # The driver's other wording, for an option it does not know.
+    _, c51 = run_collect("echo \"lean-cc: unsupported option '-fstrict-flex-arrays=3' (rejected because it may "
+                         "change semantics)\" >&2\nexit 1\n", "c51.json", extra=wc_with_(["-fstrict-flex-arrays=3"]))
+    _, c52b = run_collect("echo \"lean-cc: '-fPIC' is not supported: position-independent code for shared libraries "
+                          "arrives in milestone 6 (code-model slices)\" >&2\nexit 1\n", "c52b.json",
+                          extra=wc_with_(["-fPIC"]))
+    check("collect: 'unsupported option' is a refusal too; -fPIC's refusal goes to the pic unblocker",
+          c51["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in c51["programs"][0]["diagnostics"]] == ["driver.option"]
+          and not collect.option_refusal("lean-cc: unsupported option '-fx' (rejected because it may change semantics)",
+                                         ["-fy"])
+          and c52b["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and gen.classify("driver.option", c52b["programs"][0]["diagnostics"][0]["message"], ru46_) == "pic"
+          and gen.classify("driver.option", "'-fpic' is not supported: x", ru46_) == "pic"
+          and gen.classify("driver.option", "'-fpie' is not supported: x", ru46_) == "unsupported")
+    _, c50g = run_collect("echo \"lean-cc: '-g' is not supported: the verified backend that compiles '$src' does not "
                          "implement it (docs/DRIVER.md, Code-generation settings)\" >&2\nexit 1\n", "c50.json",
                          extra=wc_with_(["-ggdb"]))
     check("collect: a row given -ggdb, refused as '-g' by the verified backend, is refused (driver.option)",
-          c50["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
-          and [d["code"] for d in c50["programs"][0]["diagnostics"]] == ["driver.option"])
+          c50g["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in c50g["programs"][0]["diagnostics"]] == ["driver.option"])
     # The runtime's bounds-check panic: it prints its message, returns a
     # default value, and lean-cc may still exit 0.
     for tag_, msg_ in (("c41", "Error: index out of bounds"),

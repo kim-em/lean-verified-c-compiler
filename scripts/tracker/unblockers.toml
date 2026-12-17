@@ -603,6 +603,13 @@ code = "driver.option"
 match = "^'-fcommon' "
 unblocker = "common"
 
+# -fpic and -fPIC: position-independent code arrives in milestone 6
+# (Driver/Flags.lean, whyPic), not refused by design.
+[[rule]]
+code = "driver.option"
+match = "^'-f(pic|PIC)' is not supported: "
+unblocker = "pic"
+
 [[rule]]
 code = "driver.option"
 unblocker = "unsupported"

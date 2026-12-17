@@ -455,6 +455,10 @@ def option_refusal(line, argv):
         head = f"lean-cc: '{a}' is not supported: "
         if a.startswith("-") and line.startswith(head) and line[len(head):].strip():
             return True
+        # The other form (Driver/Flags.lean, Driver/Args.lean), for an
+        # option the driver does not know to be harmless.
+        if a.startswith("-") and line == f"lean-cc: unsupported option '{a}' (rejected because it may change semantics)":
+            return True
     m = BACKEND_REFUSAL.fullmatch(line)
     if m:
         flag = m.group(1)
@@ -817,9 +821,14 @@ class Program:
             # row, not the collection.
             try:
                 with open(la, encoding="utf-8") as f:
-                    self.libs += [x for x in f.read().split("\n") if x]
+                    largs = [x for x in f.read().split("\n") if x]
             except (OSError, UnicodeDecodeError) as e:
                 return f"{shown} wrote a link-args that cannot be read ({type(e).__name__})"
+            # A NUL cannot be in an argument (it would end the linker's
+            # launch with a ValueError): this row fails, not the collection.
+            if any("\0" in x for x in largs):
+                return f"{shown} wrote a link-args with a NUL byte"
+            self.libs += largs
         self.roots.insert(0, (gendir, "generated"))
         return None
 
@@ -1186,5 +1195,14 @@ def cpu_model():
     return platform.processor() or None
 
 
+def _terminate(signum, _frame):
+    """SIGTERM or SIGHUP: unwind as an exit, so that every `finally` runs
+    (a generation step's process group, in its own session, is killed;
+    the scratch directory is removed)."""
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _terminate)
+    signal.signal(signal.SIGHUP, _terminate)
     sys.exit(main())
