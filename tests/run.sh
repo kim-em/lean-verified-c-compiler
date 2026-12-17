@@ -1003,14 +1003,28 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/
     || { grep -q "applies to the --c-unit options after it" "$out/stage.err" && pass "level: a level with no --c-unit after it is refused" \
       || fail "level: trailing level: $(head -3 "$out/stage.err")"; }
 else fail "level: the compiles at -O0 and -O1: $(head -3 "$out/stage.err")"; fi
+#     The level and the PIE level together: a at -O1 -fPIE (PIE level 2)
+#     and b at -O0 -fpie (level 1), each branching on __PIE__ (so a replay
+#     at another PIE level elaborates other code) and on its level (p[i]).
+#     The link is checked from the records, which replay each unit at its
+#     own level and PIE level.
+printf '#if __PIE__ == 2\nlong at_a(long *p, long i) { return p[i]; }\n#else\nlong at_a(long *p, long i) { return p[i] + 100; }\n#endif\n' > "$lv/pa.c"
+printf 'long at_a(long *p, long i);\n#if __PIE__ == 1\nlong at_b(long *p, long i) { return p[i]; }\n#else\nlong at_b(long *p, long i) { return p[i] + 100; }\n#endif\nlong v[3] = { 1, 2, 3 };\nint main(void) { return at_a(v, 1) + at_b(v, 2) == 5 ? 0 : 1; }\n' > "$lv/pb.c"
+if "$cc" -O1 -fPIE -c "$lv/pa.c" -o "$lv/pa.o" 2>"$out/stage.err" && "$cc" -O0 -fpie -c "$lv/pb.c" -o "$lv/pb.o" 2>>"$out/stage.err" \
+   && "$cc" -O1 -fPIE -S "$lv/pa.c" -o "$lv/pa.s" && lvl_s "$lv/pa.s" O1 && "$cc" -O0 -fpie -S "$lv/pb.c" -o "$lv/pb.s" && lvl_s "$lv/pb.s" O0; then
+  lv_link "a at -O1 -fPIE and b at -O0 -fpie, replayed from their records at each unit's level and PIE level" "$lv/appp" "$lv/pa.o" "$lv/pb.o"
+  check_lv "--check-image replays a at -O1, PIE level 2 and b at -O0, PIE level 1" ok "$lv/appp"
+else fail "level: the compiles at -O1 -fPIE and -O0 -fpie: $(head -3 "$out/stage.err")"; fi
 #     The micro suite (bench/micro, docs/OPTIMISATIONS.md): each program
 #     compiles at -O0 and -O1 and prints what gcc -O0's build prints,
-#     each run within a deadline.
+#     each run within a deadline and its output kept to one byte more
+#     than the reference's (more fails: the program dies of SIGPIPE).
 mok=1
 for p in fib sieve matmul collatz interp isort; do
   gcc -O0 -w "$root/bench/micro/$p.c" -o "$lv/$p-ref" && timeout 120 "$lv/$p-ref" > "$lv/$p.ref" || { mok=0; fail "micro suite: gcc -O0 of $p"; continue; }
+  n=$(( $(wc -c < "$lv/$p.ref") + 1 ))
   for l in -O0 -O1; do
-    "$cc" $l "$root/bench/micro/$p.c" -o "$lv/$p$l" 2>"$out/stage.err" && timeout 120 "$lv/$p$l" > "$lv/$p$l.out" && cmp -s "$lv/$p.ref" "$lv/$p$l.out" \
+    "$cc" $l "$root/bench/micro/$p.c" -o "$lv/$p$l" 2>"$out/stage.err" && timeout 120 "$lv/$p$l" | head -c "$n" > "$lv/$p$l.out" && cmp -s "$lv/$p.ref" "$lv/$p$l.out" \
       || { mok=0; fail "micro suite: $p at $l (or no output within 120 s): $(head -2 "$out/stage.err")"; }
   done
 done

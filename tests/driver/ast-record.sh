@@ -208,6 +208,17 @@ if "$cc" -O1 -c lvs.c -o lvs.o -fvcc-ast-record=lvs.rec > r.log 2>&1 && "$cc" -O
    && py 'import json; a = json.load(open("lvs.rec")); b = json.load(open("lvs0rec.rec")); assert b["config"]["codegen"]["optLevel"] == "O0"; assert a["object"]["asmSha256"] != b["object"]["asmSha256"]'; then
   pass "check: an -O1 record names its level and checks, and its assembly (before the note) differs from the -O0 one's"
 else fail "check: -O1 record ($(tail -2 r.log k.log))"; fi
+# The level and an explicit PIE level together: -O1 -fpie and -O1
+# -fno-pie records of the level-sensitive unit each name both, and check;
+# the -fpie one's PIE level edited to 0 is refused (the note records 1).
+if "$cc" -O1 -fpie -c lvs.c -o lvsp1.o -fvcc-ast-record=lvsp1.rec > r.log 2>&1 && "$cc" -O1 -fno-pie -c lvs.c -o lvsp0.o -fvcc-ast-record=lvsp0.rec >> r.log 2>&1 \
+   && py 'import json; a = json.load(open("lvsp1.rec"))["config"]["codegen"]; b = json.load(open("lvsp0.rec"))["config"]["codegen"]; assert (a["optLevel"], a["pie"], b["optLevel"], b["pie"]) == ("O1", 1, "O1", 0)' \
+   && "$cc" --check-ast-record=lvsp1.rec lvsp1.o > k.log 2>&1 && has "matches lvsp1.o" < k.log \
+   && "$cc" --check-ast-record=lvsp0.rec lvsp0.o > k.log 2>&1 && has "matches lvsp0.o" < k.log \
+   && py 'import json; r = json.load(open("lvsp1.rec")); r["config"]["codegen"]["pie"] = 0; json.dump(r, open("lvsp1x.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvsp1x.rec lvsp1.o > k.log 2>&1 && has "PIE level or preprocessing than the record" < k.log; then
+  pass "check: -O1 -fpie and -O1 -fno-pie records name the level and the PIE level and check; another PIE level is refused"
+else fail "check: -O1 with an explicit PIE level ($(tail -2 r.log k.log))"; fi
 # Every spelling records its own level (the writer's, and the note's, which
 # the check compares): -O is O1, the last level given wins.
 lvok=1

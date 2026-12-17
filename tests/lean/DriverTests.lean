@@ -3381,12 +3381,14 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
     Driver.AstRecord.identity a : Except String String).toOption.isNone
 -- A record's writer refuses a code model other than its PIE level's
 -- (`AstRecord.toJson`), and takes the PIE level's.
-def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord.Source := do
+def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (lvl : VerifiedCC.Compile.OptLevel := .O0) :
+    Option Driver.AstRecord.Source := do
   let p ← (VerifiedCC.IR.Lc.LowerTests.parse "int f(void) { return 0; }").toOption
   let ik : Driver.Intake := ⟨p, ∅, p, none⟩
-  let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm, .O0⟩
-  let cg : Driver.Codegen := {}
-  return Driver.AstRecord.Source.mk "" "" ik "" o "" cg pie .empty "" { (default : Driver.UnitRecord.Record) with pie }
+  let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm, lvl⟩
+  let cg : Driver.Codegen := { optLevel := lvl }
+  return Driver.AstRecord.Source.mk "" "" ik "" o "" cg pie .empty ""
+    { (default : Driver.UnitRecord.Record) with pie, level := lvl }
 #guard (match (recSource .nonPic 1).map Driver.AstRecord.encode with
   | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
 #guard (match (recSource .pic 2).map Driver.AstRecord.encode with
@@ -3429,6 +3431,27 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord
   | _ => false)
 -- The driver's code model of each PIE level.
 #guard Driver.CUnit.codeModelOf 0 == .nonPic && Driver.CUnit.codeModelOf 1 == .pie && Driver.CUnit.codeModelOf 2 == .pie
+-- The code model and the level together: PIE level 1 at O1 names both.
+#guard (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"pie\":1,\"optLevel\":\"O1\"}}}"
+    Driver.AstRecord.identity a : Except String String).toOption == some "{\"unit\":\"d\",\"opts\":{\"unitTag\":\"t\",\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codeModel\":\"pie\",\"optLevel\":\"O1\"}}"
+-- The writer at PIE level 2 and O1: the record names both, and so does its identity.
+#guard (match (recSource .pie 2 .O1).map Driver.AstRecord.encode with
+  | some (.ok r) => (do
+      let j ← LeanCFrontend.Json.parse r
+      let cg ← Driver.AstRecord.field j ["config", "codegen", "optLevel"]
+      let id ← Driver.AstRecord.identity j
+      return (cg.render, (id.splitOn "\"codeModel\":\"pie\",\"optLevel\":\"O1\"}}").length) : Except String _).toOption
+        == some ("\"O1\"", 2)
+  | _ => false)
+-- The writer refuses a unit record, or code-generation settings, of
+-- another level than the compile's (`opts`, which the record names).
+#guard (match (recSource .pie 2 .O1).map (fun s => Driver.AstRecord.encode { s with note := { s.note with level := .O0 } }) with
+  | some (.error e) => e == "the unit record's optimisation level is not the compile's" | _ => false)
+#guard (match (recSource .nonPic 0 .O0).map (fun s => Driver.AstRecord.encode { s with note := { s.note with level := .O2 } }) with
+  | some (.error e) => e == "the unit record's optimisation level is not the compile's" | _ => false)
+#guard (match (recSource .pie 1 .O1).map (fun s => Driver.AstRecord.encode { s with codegen := { s.codegen with optLevel := .O0 } }) with
+  | some (.error e) => e == "the code-generation settings' optimisation level is not the compile's" | _ => false)
 -- `Sha256.word` past the end of its bytes reads zeros (no panic).
 #guard Driver.Sha256.word (ByteArray.mk #[1]) 0 == 0x01000000
 #guard Driver.Sha256.word ByteArray.empty 0 == 0

@@ -26,7 +26,7 @@ Every error of `compileUnit` is a `CompileError`
   below).
 
 No other failure is representable (COMPILER-ARCH.md, decision D5):
-`linearise`, `ssa` and `select` are total functions with no error type, and the
+`linearise`, `ssa` and the selector (`selectFor o`) are total functions with no error type, and the
 `Backend` interface (`Backend/Target.lean`) gives only `emit` an error
 branch; between the passes, the pipeline's decidable checks (rows 6 to
 8) are internal errors, so that correctness may assume what they check

@@ -142,6 +142,13 @@ def toJson (s : Source) : Except String Json := do
     throw "the unit's code model is not the one of its PIE level"
   unless s.note.pie == s.pieLevel do
     throw "the unit record's PIE level is not the compile's"
+  -- The record names the level by `opts` (`identity`), which the note
+  -- and the code-generation settings must agree with (the check compares
+  -- the note's level with the record's).
+  unless s.note.level == s.opts.optLevel do
+    throw "the unit record's optimisation level is not the compile's"
+  unless s.codegen.optLevel == s.opts.optLevel do
+    throw "the code-generation settings' optimisation level is not the compile's"
   let elaborated ← (Ast.JsonCodec.encodeChecked s.intake.elaborated).mapError
     (s!"the elaborated program cannot be encoded: {·}")
   let n := s.note

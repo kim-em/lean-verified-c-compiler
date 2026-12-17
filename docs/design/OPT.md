@@ -1150,9 +1150,11 @@ recomputed when `sqlite3.c` compiles:
   allocation, rendering and assembly cheaper (live-entry zeroing,
   SSA.md PR 6b, cut `compileUnit` by 20 %), and the net figure is the
   one the target sees.
-* **Each pass** adds at most 5 % net (how the caps aggregate is PR 1's
-  measurement script's, section 3.3; since PR 1a, docs/OPTIMISATIONS.md,
-  *Compile-time caps*). That its validator take no longer
+* **Each pass** adds at most 5 % net. The caps are calculated as
+  docs/OPTIMISATIONS.md, *Compile-time caps*, says (since PR 1a), from
+  the per-file timings `scripts/codegen-baseline.sh` gives; the script
+  does not judge them, and its exit status says nothing about a cap.
+  That its validator take no longer
   than the transformation it checks is a design preference, not a gate,
   since validators are not timed separately.
 * **Complexity**: every checker is one pass over the function and its
@@ -1286,7 +1288,7 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
    own measured row. The base line of `docs/OPTIMISATIONS.md` predated
    #292 (the table at `892236cc0`, kept as historical), so PR 1a
-   re-measured it on its merge base `8a10ad341`, after #292, before
+   re-measured it on `8a10ad341`, the merge base of its measured revision `dce4b4aa9`, after #292, before
    M1's row.
 2. **Identity conversions (B1)** (2a) and **compare-and-branch (B3)**
    (2b), after 1.

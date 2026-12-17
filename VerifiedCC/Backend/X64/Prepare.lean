@@ -10,7 +10,7 @@ import VerifiedCC.Backend.X64.Destruct
 
 `prepare`: register allocation (`Regalloc.unit`, docs/design/SSA.md,
 section 5), then SSA destruction on the colours (`Destruct.unit`,
-section 4). The back end emits `prepare (select g)` (`Backend.x64`).
+section 4). The back end emits `prepare (selectFor o g)` (`Backend.x64`).
 -/
 
 namespace VerifiedCC.Backend.X64

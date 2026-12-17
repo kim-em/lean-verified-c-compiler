@@ -981,9 +981,12 @@ type 1; its descriptor is NUL-separated text (`Record.encode`,
 * a format word (`vcc-unit-4`; a record of another format, such as an
   older lean-cc's `vcc-unit-3`, which has no level, is refused by name
   wherever a checked link needs it, so an object given to that link, or
-  an archive member the link takes, must be rebuilt; an archive member
-  the link does not take is not read for the check; there is no
-  migration);
+  an archive member the link takes, must be rebuilt; the driver scans
+  every member's notes before the link (a member the link does not
+  take still has its notes read, and a valid one's source path is still
+  protected from the output), but only the members the link takes are
+  replayed, so an old-format member the link does not take need not be
+  rebuilt; there is no migration);
 * the source path as given, its canonical path (`CUnit.canonical`), and
   the working directory of the compile (only when the source path, an
   `-I` directory, an `-include` file, or a directory of `CPATH` or

@@ -791,8 +791,9 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
           let m := select g
           let m' := Regalloc.unit m
           unless m'.check do throw (IO.userError s!"{f.path}: the allocated unit fails Mx.Unit.check")
-          -- What `compileUnit` emits: the allocated unit, destructed
-          -- (`prepare m`, by `prepare_eq`, without allocating again).
+          -- What `compileUnit` emits at a nonzero level: the allocated
+          -- unit, destructed (`prepare m`, by `prepare_eq`, without
+          -- allocating again).
           let m'' := Destruct.unit m'
           unless m''.check do throw (IO.userError s!"{f.path}: the destructed unit fails Mx.Unit.check")
           unless (emit { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } m'' place).isOk do
@@ -815,13 +816,16 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
   unless !saves || after < before do throw (IO.userError s!"the allocator saved no register ({before} before, {after} after)")
   return (checked, counts)
 
+/-- The options the corpus fixtures compile with (the default level, `-O0`). -/
+def allocOpts : Compile.Opts := { unitTag := "ra", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+
 /-- A source compiled by `Compile.compileUnit`, the compiler the main
 theorems are about (which runs the allocator between selection and
 emission), as assembly: tests/regalloc-corpus.sh assembles it, links it
 with a C driver and compares the run with the host compiler's build of
 the same program. -/
 def allocAsm (p : LeanCFrontend.Ast.Program) : Except String String := do
-  match Compile.compileUnit { unitTag := "ra", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } p with
+  match Compile.compileUnit allocOpts p with
   | .error e => throw s!"compileUnit rejects the program: {reprStr e}"
   | .ok o => return o.asm.print
 
@@ -866,7 +870,7 @@ that the allocation preserves it. -/
 def allocUseAsm (p : LeanCFrontend.Ast.Program) : Except String String := do
   let lc ← (Compile.lower p).mapError reprStr
   -- At the options `allocAsm` compiles with (selection with that level's rules).
-  let m0 := selectFor { unitTag := "ra", profile := VerifiedCC.C.Profile.base } (Compile.middle lc)
+  let m0 := selectFor allocOpts (Compile.middle lc)
   let m := prepare m0
   -- Checked on the unit that is emitted below, not on a second allocation.
   let some f := m.funcs.find? (·.name.name == "use") | throw "no function use"
@@ -876,7 +880,7 @@ def allocUseAsm (p : LeanCFrontend.Ast.Program) : Except String String := do
   unless regCount f < regCount f0 do
     throw s!"use: the allocation reuses no register ({regCount f0} before, {regCount f} after)"
   unless m.check do throw "the allocated, destructed unit fails Mx.Unit.check"
-  match emit { unitTag := "ra", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } m place with
+  match emit allocOpts m place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o =>
     -- The production path compiles to the same assembly.

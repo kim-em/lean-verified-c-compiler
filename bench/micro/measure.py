@@ -41,7 +41,10 @@ workload killed by a signal. A row's status is the first failure:
   be started, or reports a count not of the whole run; the events are
   pinned, so a count is of the whole run or not given, never
   multiplexed and scaled, and the 100 % running figure is read back as
-  a safeguard);
+  a safeguard; on a hybrid host the events may be named by their PMU,
+  `cpu_core/instructions:uD/` say, and are taken from one PMU: counts
+  from two PMUs, a workload that moved between core types, are
+  `no-counters`);
 * `no-size` (`size` cannot be run, fails, does not finish within
   `--timeout`, or gives no report with a `.text` row).
 A profiled run cut off by the deadline or the output bound is
@@ -51,7 +54,8 @@ its diagnostic, not as the workload's), then the workload's wait status
 (a signal is `mismatch`; an executable the wrapper could not start is
 `launch-failed`), then perf's exit and the output. A deadline runs from
 before the launch and covers the output and the exit together: output
-or an exit observed after it is a timeout. If the report cannot be
+or an exit observed after it, or bytes read after it, are a timeout.
+An empty `--cc`, `--base-cc` or `--out` operand is refused. If the report cannot be
 written, no comparison is printed (exit 1).
 `gcc`, `perf` and `size` must be on PATH, and gcc must build
 waitstatus.c: otherwise the script stops before measuring (exit 1, no
@@ -89,12 +93,13 @@ the host's load. The suite is not part of the benchmark protocol
 (docs/BENCHMARKS.md).
 
 Output: TSV with a header, one row per (program, build): program, build,
-status, instructions, cycles, wall_ns_median (indicative), text_bytes.
+status, instructions, cycles, wall_ns_median_indicative, text_bytes.
 """
 
 import argparse
 import math
 import os
+import re
 import selectors
 import shutil
 import signal
@@ -142,9 +147,14 @@ class Interrupted(BaseException):
 _active = [None]
 _starting = [False]
 _held = []
+# Once a stop is under way (an `Interrupted` raised), later signals are
+# ignored: the first one decides the exit status.
+_stopping = [False]
 
 
 def _on_signal(signum, frame):
+    if _stopping[0]:
+        return
     _held.append(signum)
     pid = _active[0]
     if pid is not None:
@@ -153,11 +163,13 @@ def _on_signal(signum, frame):
         except ProcessLookupError:
             pass
     elif not _starting[0]:
+        _stopping[0] = True
         raise Interrupted(_held.pop(0))
 
 
 def _raise_held():
     if _held:
+        _stopping[0] = True
         raise Interrupted(_held.pop(0))
 
 
@@ -199,6 +211,11 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
     failure = None
     done = False
     late = Failed(timeout_status, f"no result in {timeout} s")
+    # Test only (tests/bench-smoke.sh): MICRO_TEST_READ_DELAY=SUFFIX:SECONDS
+    # delays each read of a run of an executable named …SUFFIX, a reader
+    # descheduled between readiness and its read.
+    hook = os.environ.get("MICRO_TEST_READ_DELAY", "").rpartition(":")
+    delay = float(hook[2]) if hook[0] and argv[0].endswith(hook[0]) else 0.0
     sel = selectors.DefaultSelector()
     try:
         if _held:  # a signal while it was being started
@@ -215,7 +232,12 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
                 failure = late
                 break
             for key, _ in ready:
+                if delay:
+                    time.sleep(delay)
                 data = os.read(key.fd, 65536)
+                if time.monotonic() > deadline:  # bytes read after the deadline are late
+                    failure = late
+                    break
                 if not data:
                     sel.unregister(key.fileobj)
                     continue
@@ -283,6 +305,8 @@ def perf(exe, ref, timeout, d, waiter):
     env = dict(os.environ, LC_ALL="C")  # perf's number format
     rc, out, err = run_group([TOOLS["perf"], "stat", "-x,", "-o", csv, "-e", ",".join(EVENTS), waiter, st, exe], timeout,
                              launch_status="no-counters", cap=len(ref), env=env)
+    # The counts by PMU: `instructions:uD`, or on a hybrid host
+    # `cpu_core/instructions:uD/` (None for the bare spelling).
     vals = {}
     if os.path.exists(csv):
         with open(csv) as f:
@@ -291,10 +315,19 @@ def perf(exe, ref, timeout, d, waiter):
                 # The events are pinned (`:D`), so a count is of the whole
                 # run; the percentage is read back as a safeguard.
                 fs = line.strip().split(",")
-                if len(fs) > 4 and fs[0].isdigit() and fs[4] == "100.00":
-                    vals[fs[2]] = int(fs[0])
-    i, c = vals.get(EVENTS[0]), vals.get(EVENTS[1])
-    if i is None or c is None or i <= 0 or c <= 0:
+                if len(fs) > 4 and fs[0].isdigit() and fs[4] == "100.00" and int(fs[0]) > 0:
+                    m = re.fullmatch(r"([A-Za-z0-9_]+)/(.+)/", fs[2])
+                    pmu, ev = (m.group(1), m.group(2)) if m else (None, fs[2])
+                    if ev in EVENTS:
+                        vals.setdefault(pmu, {})[ev] = int(fs[0])
+    # One PMU counted the run: a workload split over two (a hybrid
+    # host's core and atom PMUs) has no whole-run count of either.
+    full = [v for v in vals.values() if all(e in v for e in EVENTS)]
+    if len(vals) > 1:
+        raise Failed("no-counters", f"perf exit {rc}; counts from {len(vals)} PMUs ("
+                     + ", ".join(sorted(k or "unqualified" for k in vals)) + "), no one whole-run count")
+    i, c = (full[0][EVENTS[0]], full[0][EVENTS[1]]) if full else (None, None)
+    if i is None or c is None:
         # perf itself failed (the events refused, say) or gave no full
         # count: its exit and diagnostic, not the workload's.
         raise Failed("no-counters", f"perf exit {rc}" + (f": {tail(err)}" if tail(err) else "")
@@ -386,11 +419,18 @@ def main():
     try:
         run(a, ap)
     except Interrupted as e:
+        if os.environ.get("MICRO_TEST_SIGNAL_WHILE_STOPPING"):
+            # Test only (tests/bench-smoke.sh): a second signal while the
+            # first is reported, which must not change the exit status.
+            os.kill(os.getpid(), signal.SIGTERM)
         print(f"measure: stopped by signal {e.signum}", file=sys.stderr)
         sys.exit(128 + e.signum)
 
 
 def run(a, ap):
+    for name, v in (("--cc", a.cc), ("--base-cc", a.base_cc), ("--out", a.out)):
+        if v == "":
+            ap.error(f"{name} is given an empty operand")
     if not 1 <= a.reps <= 100:
         ap.error("--reps is from 1 to 100")
     for name, v in (("--timeout", a.timeout), ("--build-timeout", a.build_timeout)):

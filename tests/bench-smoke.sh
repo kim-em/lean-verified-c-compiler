@@ -1121,6 +1121,9 @@ BODY
 # workload did, as perf does for a workload killed by a signal.
 # MPERF_RCX exits with that status whatever the workload did.
 # MPERF_EXECFAIL gives the wrapper an executable that cannot be started.
+# MPERF_PMU=NAME names the events by that PMU (a hybrid host's
+# `cpu_core/instructions:uD/`), with cpu_atom's rows not counted;
+# MPERF_PMU=split gives counts from both cpu_core and cpu_atom.
 cat > "$mm/bin/perf" <<'PERF'
 #!/usr/bin/env bash
 [ "$1 $2 $3" = "stat -x, -o" ] && [ "$5 $6" = "-e instructions:uD,cycles:uD" ] && [ $# -eq 9 ] || { echo "perf stub: unexpected arguments: $*" >&2; exit 99; }
@@ -1133,7 +1136,11 @@ if [ -f "$MM/counts" ]; then while read -r g v; do case "$b" in $g) n=$v; break 
 line() {  # EVENT VALUE
   local v=$2 p=100.00
   case "${MPERF_BAD:-}" in "$1:nc") v='<not counted>' ;; "$1:zero") v=0 ;; "$1:pct") p=50.00 ;; "$1:missing") return ;; esac
-  printf '%s,,%s,100,%s,,\n' "$v" "$1" "$p"
+  case "${MPERF_PMU:-}" in
+    '') printf '%s,,%s,100,%s,,\n' "$v" "$1" "$p" ;;
+    split) printf '%s,,cpu_core/%s/,100,%s,,\n%s,,cpu_atom/%s/,100,%s,,\n' "$v" "$1" "$p" 5 "$1" "$p" ;;
+    *) printf '%s,,%s/%s/,100,%s,,\n<not counted>,,cpu_atom/%s/,0,0.00,,\n' "$v" "$MPERF_PMU" "$1" "$p" "$1" ;;
+  esac
 }
 { printf '# started on\n\n'; line instructions:uD "$n"; line cycles:uD "$((n+7))"; } > "$o"
 [ -n "${MPERF_RC0:-}" ] && exit 0
@@ -1326,6 +1333,31 @@ mrc=0; MICRO_TEST_SIGNAL_AFTER_SPAWN=cc-slowpid PATH="$mm/bin:$mm/gccbin:$PATH" 
 wpid=$(sed -n 's/^measure: test hook: SIGTERM after starting PID \([0-9]*\)$/\1/p' "$mm/window.err")
 [ $mrc -eq 143 ] && [ -n "$wpid" ] && gone "$wpid" && [ ! -e "$mm/window.tsv" ] \
   && pass "micro measure: a SIGTERM while a child is being started kills its group" || fail "micro measure: start-up window (rc=$mrc, pid ${wpid:-none})"
+# A second signal while the first is being reported (the test hook sends
+# SIGTERM from the handler of the SIGINT) changes nothing: exit 130, no
+# traceback.
+rm -f "$mm/hang.pid"
+MICRO_TEST_SIGNAL_WHILE_STOPPING=1 MPHASE_K=1 MPHASE_MODE=hang PATH="$mm/bin:$PATH" python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
+  "$root/bench/micro/measure.sh" --reps 1 --timeout 60 --cc "$mm/cc-phase" --levels O1 --out "$mm/int3.tsv" fib 2> "$mm/int3.err" &
+ipid=$!
+for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
+kill -INT "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
+[ $mrc -eq 130 ] && grep -q "stopped by signal 2" "$mm/int3.err" && ! grep -q Traceback "$mm/int3.err" && [ ! -e "$mm/int3.tsv" ] \
+  && pass "micro measure: a second signal while the first is reported keeps the first's exit (130), with no traceback" || fail "micro measure: signal while stopping (rc=$mrc): $(tail -n 2 "$mm/int3.err")"
+# Bytes read after the deadline are late: with every read of the
+# workload delayed past it (the test hook), its endless output is a
+# timeout, not an overflow.
+mrc=0
+MICRO_TEST_READ_DELAY=fib-lean-cc-O1:2.5 MPHASE_K=1 MPHASE_MODE=flood PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 1 --cc "$mm/cc-phase" --levels O1 --out "$mm/late.tsv" fib 2> "$mm/late.err" || mrc=$?
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: timeout" "$mm/late.err" \
+  && pass "micro measure: output read after the deadline is a timeout, not an overflow" || fail "micro measure: late read (rc=$mrc): $(grep 'fib lean-cc-O1' "$mm/late.err")"
+# An empty --cc, --base-cc or --out operand is refused (exit 2), nothing measured.
+eok=1
+for o in --cc --base-cc --out; do
+  mrc=0; PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 "$o" "" fib > "$mm/empty.out" 2> "$mm/empty.err" || mrc=$?
+  [ $mrc -eq 2 ] && grep -q -- "$o is given an empty operand" "$mm/empty.err" && [ ! -s "$mm/empty.out" ] || { eok=0; fail "micro measure: an empty $o (rc=$mrc): $(tail -n 1 "$mm/empty.err")"; }
+done
+[ $eok = 1 ] && pass "micro measure: an empty --cc, --base-cc or --out operand is refused, with no report"
 # A failing reference execution (exit 3 after printing, no end, endless
 # output) gives its program 'reference-failed' rows; the others are measured.
 for m in exit:30 hang:3 flood:30; do
@@ -1375,6 +1407,24 @@ mrc=0; PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 -
 MPERF_RCX=5 mrun perfrc --cc "$mm/cc-good" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (profiled run: the workload exited 0, perf exit 5)" "$mm/perfrc.err" \
   && pass "micro measure: perf exiting nonzero, with full counts and the workload's exit 0, is 'mismatch'" || fail "micro measure: perf exit (rc=$mrc): $(tail -n 2 "$mm/perfrc.err")"
+# Events named by their PMU (a hybrid host): one PMU's full counts are
+# taken; counts from two PMUs (a workload that moved) are 'no-counters'.
+MPERF_PMU=cpu_core mrun pmu --cc "$mm/cc-good" --levels O1 fib
+[ $mrc -eq 0 ] && grep -q $'^fib\tlean-cc-O1\tok\t[1-9][0-9]*\t[1-9]' "$mm/pmu.tsv" \
+  && pass "micro measure: PMU-qualified event names (cpu_core/instructions:uD/) are read, the other PMU's uncounted rows ignored" || fail "micro measure: PMU names (rc=$mrc): $(tail -n 2 "$mm/pmu.err")"
+MPERF_PMU=split mrun pmusplit --cc "$mm/cc-good" --levels O1 fib
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-counters (perf exit 0; counts from 2 PMUs (cpu_atom, cpu_core), no one whole-run count)" "$mm/pmusplit.err" \
+  && grep -q $'^fib\tlean-cc-O1\tno-counters\t\t\t\t$' "$mm/pmusplit.tsv" \
+  && pass "micro measure: counts split over two PMUs are 'no-counters'" || fail "micro measure: PMU split (rc=$mrc): $(tail -n 2 "$mm/pmusplit.err")"
+# The GCC headlines: each build over gcc -O1, per program (2 and 4 for
+# the candidate, 6 and 12 for gcc -O0), not over gcc -O0 (1/3).
+[ -e "$mm/counts" ] && cp "$mm/counts" "$mm/counts.save"
+counts 'fib-gcc-O1 500' 'sieve-gcc-O1 250' 'fib-gcc-O0 3000' 'sieve-gcc-O0 3000' '*-lean-cc-O1 1000'
+mrun hdr --cc "$mm/cc-good" --levels O1 fib sieve
+[ $mrc -eq 0 ] && grep -q "^measure: lean-cc-O1 instructions / gcc-O1, geometric mean: 2.828$" "$mm/hdr.err" \
+  && grep -q "^measure: gcc-O0 instructions / gcc-O1, geometric mean: 8.485$" "$mm/hdr.err" \
+  && pass "micro measure: the GCC headlines are each build's geometric mean over gcc -O1" || fail "micro measure: GCC headline (rc=$mrc): $(grep 'gcc-O1, geometric' "$mm/hdr.err" | tr '\n' ' ')"
+if [ -e "$mm/counts.save" ]; then mv "$mm/counts.save" "$mm/counts"; else rm -f "$mm/counts"; fi
 # size giving its report but exiting nonzero: 'no-size'.
 MSIZE_RC=1 mrun sizerc --cc "$mm/cc-good" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q $'^fib\tlean-cc-O1\tno-size\t\t\t\t$' "$mm/sizerc.tsv" \
@@ -1457,14 +1507,15 @@ mrc=0; MSIZE_HANG=1 PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.s
 MPHASE_K=1 MPHASE_MODE=flood mrun flood --cc "$mm/cc-phase" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (more than [0-9]* bytes of output)" "$mm/flood.err" \
   && pass "micro measure: a program printing without end is a mismatch at once, its output bounded" || fail "micro measure: flood (rc=$mrc): $(tail -n 2 "$mm/flood.err")"
-# The wall time is the median of the timed runs: with --reps 3 the timed
-# executions (4, 5, 6) take 6 s, 0.5 s and 0.1 s, so the median (0.5 s)
-# is neither the first, the last, the mean (2.2 s) nor the minimum; the
-# accepted range, 0.45 s to 2 s, leaves 1.5 s for the host's scheduling.
+# The wall time is the median of the timed runs: with --reps 5 the timed
+# executions (4 … 8) take 6 s, 0.6 s, 0.05 s, 4 s and 0.1 s, so the
+# median (0.6 s, execution 5) is neither the first, the middle execution
+# (0.05 s), the last, the mean (2.15 s) nor the minimum; the accepted
+# range, 0.55 s to 2 s, leaves 1.4 s for the host's scheduling.
 rm -f "$mm/exec.log"
-MSIZE_REAL=1 MPHASE_SLEEP="4:6 5:0.5 6:0.1" mrun reps --cc "$mm/cc-phase" --levels O1 --reps 3 fib
+MSIZE_REAL=1 MPHASE_SLEEP="4:6 5:0.6 6:0.05 7:4 8:0.1" mrun reps --cc "$mm/cc-phase" --levels O1 --reps 5 fib
 w=$(awk -F'\t' '$2 == "lean-cc-O1" { print $6 }' "$mm/reps.tsv")
-[ "$(grep -c $'\tlean-cc-O1\tok\t' "$mm/reps.tsv")" -eq 1 ] && [ "$(tail -n 1 "$mm/exec.log")" = 6 ] && [ "${w:-0}" -ge 450000000 ] && [ "$w" -lt 2000000000 ] \
+[ "$(grep -c $'\tlean-cc-O1\tok\t' "$mm/reps.tsv")" -eq 1 ] && [ "$(tail -n 1 "$mm/exec.log")" = 8 ] && [ "${w:-0}" -ge 550000000 ] && [ "$w" -lt 2000000000 ] \
   && pass "micro measure: the wall time is the median of the --reps timed runs" || fail "micro measure: median of 3 (wall $w ns, log $(tr '\n' ' ' < "$mm/exec.log"))"
 rm -f "$mm/exec.log"
 MPHASE_K=5 MPHASE_MODE=rc mrun reps5 --cc "$mm/cc-phase" --levels O1 --reps 3 fib
