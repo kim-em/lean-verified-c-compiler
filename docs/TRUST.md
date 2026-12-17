@@ -934,9 +934,13 @@ its boundary assumes of the other code in the process:
   C2 must turn it back into a real guarantee (follow-up on #248).
   Mutants `c1-callinshape-no-target` and `c1-callinshape-any`. A call in to a
   definition outside the covered domain (`DefCovered` false, e.g. a
-  `long double`, aggregate or enum parameter) is the event
-  `callInUncovered`, which is an environment violation; it carries no
-  arguments. `AbiVal.unread` is a covered callback's stack argument whose
+  `long double`, aggregate or enum parameter) at an address
+  `CallInTarget` accepts is the event `callInUncovered`, which carries no
+  arguments and is an environment violation unless a read in its
+  operations disagrees with memory (then, as for every response, it is
+  impossible). A definition `CallInTarget` refuses (a variadic one, or a
+  static one the environment never saw) is a no-target `callIn`
+  violation instead. `AbiVal.unread` is a covered callback's stack argument whose
   slot is not readable (unmapped, or outside the window the callee may
   read), with the slot's shape; register slots are always readable. No
   C step makes one and `OfAbi` reads none, so a call in that passes one

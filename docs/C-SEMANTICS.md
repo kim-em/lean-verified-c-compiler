@@ -6045,8 +6045,14 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   the relation does not cover (an aggregate or `long double` parameter
   or result, a parameter of enumerated type, a `va_list` parameter, a
   K&R parameter recorded with an atomic type the promotions change) has
-  its own event, `callInUncovered fa ops`, which carries no arguments and
-  is always the environment's violation. A `callIn` there is impossible,
+  its own event, `callInUncovered fa ops`, which carries no arguments. It
+  is the environment's violation when `fa` is a function the environment
+  may call (`CallInTarget`) whose definition is not covered, and the
+  operations do not have a read that disagrees with memory (as for every
+  response, such a read makes it impossible). A definition `CallInTarget`
+  refuses (a variadic one, or a static one the environment never saw)
+  takes no `callInUncovered`: a `callIn` there with any arguments is the
+  no-target violation above. A `callIn` at an uncovered definition is impossible,
   and the call-in steps (`Step.callIn`, `Step.callInVol`,
   `Step.callInUB`) need a covered definition. The theorems give such a
   call no guarantee, and no covered call can take an ill-shaped event
@@ -6066,8 +6072,11 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   conversion to an ABI value does (`ToAbi`, `VolAbi`), and
   `Proof/CStep/AbiEvents.lean` proves that no event carries one but in a
   call in's arguments (`Step.abiEvents`, `openLTS_abiEvents`). The
-  environment's other values come in registers, which are always
-  readable, so a return or an `asm` block's end with an `unread` value is
+  results `AbiMatch` covers come in registers, which are always readable;
+  the C semantics also models results it does not cover (an aggregate
+  `extRet`, which SysV may return through memory the caller provides),
+  but `unread` is reserved for a call in's arguments by construction, so
+  a return or an `asm` block's end with an `unread` value is
   impossible (`RetShape`, `AsmViolation`; `extRet_unread_impossible`,
   `asmRet_unread_impossible`).
 * **A forbidden access** (`Event.forbidden`). A machine access matched by

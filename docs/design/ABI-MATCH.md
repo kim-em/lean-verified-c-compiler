@@ -21,7 +21,9 @@ After this work:
 1. `Open.lts` is labelled by **machine events** (`X64Event`). A call leaving
    our code carries the target address, the argument registers, `%al`, `rsp`
    and the memory. A return carries `rax`, `rdx`, `xmm0` and `xmm1`. Every data
-   access by our code carries its address and bytes.
+   access by our code carries its address and width, and its bytes when they
+   are determined (not, for example, after a fault following a granted write,
+   or when a step writes a byte twice).
 2. **One trusted relation**, `Abi.EvMatch`, built on `Abi.AbiMatch : C.Event →
    X64Event → Prop`, says how C events appear on the machine: the psABI
    classification (the shared classifier `X86Asm.Call.classify`), the `%al`

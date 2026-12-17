@@ -13791,7 +13791,7 @@ MUTATIONS += [
     dict(id="m50-accs-width",
          what="AccsMatch: a volatile access may have fewer bytes than the value's width",
          file=ABI,
-         hunks=[('a.bytes.length * 8 = valWidth v → a.bytes', 'True → a.bytes')],
+         hunks=[('a.bytes.length * 8 = valWidth v →', 'True →')],
          test=(ABI_TESTS, "not_accsMatch_vol_width")),
     dict(id="m50-argbytes-ret",
          what="argBytes: a stack argument's offset is from %rsp, not above the return address",
