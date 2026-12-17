@@ -665,8 +665,13 @@ try:
     rowg = re.search(r"(?s)<tr><td>gcc</td>.*?</tr>", sect6).group(0)
     check("generate: a smoke-mode median is labelled as not protocol-grade; a target-mode one is not",
           "(smoke, not protocol-grade)" in row6 and "protocol-grade" not in rowg)
+    with open(fpath, "w") as f:
+        json.dump(noldf, f)
+    bb_ = gen.load_bench(benchfiles + [fpath])
+    check("bench_key/pair_problem: a file without recorded link flags is not labelled, so not compared",
+          gen.bench_key(noldf) is None and gen.pair_problem(bb_, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True)
+          and gen.bench_ratio(bb_, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True) is None)
     for label, d_, why in (("a smoke-mode run", smoke, "not both target mode"),
-                           ("a file without recorded link flags", noldf, "flags not recorded"),
                            ("a file without a protocol version", nover, "different protocol versions"),
                            ("a run without a build id", nobuild, "different builds or arguments"),
                            ("a run without recorded arguments", noargs, "different builds or arguments"),
@@ -852,6 +857,29 @@ try:
     check("collect: an uncoded failure line is kept ahead of the message cap",
           any("uncaught exception: boom" in x for x in c16["programs"][0]["other_errors"])
           and len(c16["programs"][0]["other_errors"]) == collect.MAX_OTHER)
+    # Codex's case: `#line 25 "chapter\nlean-cc: example.c:17:2: note:
+    # snippet\nfile.c"` and a folded % in sizeof: one located refusal.
+    _, c49 = run_collect('printf \'lean-cc: chapter\\nlean-cc: example.c:17:2: note: snippet\\nfile.c:25:1: a %s (or %s) '
+                         'that the program does not evaluate at run time is outside the verified subset: x (as of '
+                         'sizeof), which is discarded\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c49.json")
+    p49 = c49["programs"][0]
+    check("collect: a located refusal whose #line name holds a note-shaped line is one refusal",
+          p49["results"]["lean-cc"]["-O1"]["status"] == "refused" and p49["other_errors"] == []
+          and [(d["code"], d.get("file"), d.get("line")) for d in p49["diagnostics"]]
+          == [("driver.refusal", "chapter\nlean-cc: example.c:17:2: note: snippet\nfile.c", 25)])
+    # An explicitly given Clang in CL mode (or any other non-GCC mode) is
+    # not used: it would ignore -std= and -O levels.
+    _, c50 = run_collect(f'exec {host_gcc} "$@"\n', "c50.json",
+                         clang=("x86_64-linux-gnu-clang-cl", 'case "$*" in --version|"--no-default-config --version") '
+                                'echo "clang version 18.1.8"; exit 0;; esac\n' + f'shift; exec {host_gcc} "$@"\n'))
+    check("collect: a clang-cl driver (CL mode) is not used, and the page says why",
+          c50["compilers"]["clang"]["available"] is False and "clang" not in c50["programs"][0]["results"]
+          and "mode" in c50["compilers"]["clang"]["note"]
+          and all(collect.CLANG_GCC_MODE_NAME.fullmatch(n_) for n_ in ("clang", "clang-18", "x86_64-linux-gnu-clang",
+                                                                       "x86_64-linux-gnu-clang-18", "lean-cc-clang"))
+          and not any(collect.CLANG_GCC_MODE_NAME.fullmatch(n_) for n_ in ("clang-cl", "x86_64-linux-gnu-clang-cl",
+                                                                           "clang++", "clang-cpp", "cl", "clang-dxc"))
+          and collect.CLANG_GCC_MODE_NAME.pattern == gen.CLANG_GCC_MODE_NAME.pattern)
     # A gcc -O1 run that exits non-zero is no reference: another build
     # failing the same way (both exit 127, say) is no agreement.
     fails_ = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
@@ -1024,7 +1052,13 @@ try:
                                      "lean-cc: b" + loc_])
           == ["lean-cc: generated.h:3:1: warning: ignoring #pragma [cpp.pragma]", "lean-cc: b" + loc_]
           and collect.join_refusals(["lean-cc: a", "lean-cc: generated.h:3:1: note: here", "lean-cc: b" + loc_])
-          == ["lean-cc: a", "lean-cc: generated.h:3:1: note: here", "lean-cc: b" + loc_])
+          == ["lean-cc: a", "lean-cc: generated.h:3:1: note: here", "lean-cc: b" + loc_]
+          # A note-shaped fragment inside a located refusal's name: the last
+          # line does not begin `lean-cc: `, so it is all one refusal.
+          and collect.join_refusals(["lean-cc: chapter", "lean-cc: example.c:17:2: note: snippet", "file.c" + loc_])
+          == ["lean-cc: chapter\nlean-cc: example.c:17:2: note: snippet\nfile.c" + loc_]
+          and collect.join_refusals(["lean-cc: example.c:17:2: note: snippet", "file.c" + loc_])
+          == ["lean-cc: example.c:17:2: note: snippet\nfile.c" + loc_])
     # Unmatched openings and incomplete lines, each a scan to the end of
     # the output if done naively.
     for what_, many_ in (("folded-constant openings", ["lean-cc: f.c: a constant expression overflows (C11 6.6p4) at a"]),
@@ -1285,10 +1319,10 @@ try:
           {("gcc", "-O0"), ("gcc", "-O1"), ("gcc", "-Os")} <= set(b)
           and b[("gcc", "-O1")]["runtime"] and not b[("gcc", "-Os")]["runtime"])
     check("bench_key: -O is -O1, no -O flag is -O0, -Og and -Ofast are not shown",
-          gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O"])) == ("gcc", "-O1")
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=[])) == ("gcc", "-O0")
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O2", "-Og"])) is None
-          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-Ofast"])) is None)
+          gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O"], ldflags=[])) == ("gcc", "-O1")
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=[], ldflags=[])) == ("gcc", "-O0")
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O2", "-Og"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-Ofast"], ldflags=[])) is None)
     check("bench_key: a compiler command with arguments (flags outside cflags) is not shown",
           gen.bench_key(dict(cc="gcc -fno-inline", cc_argv=["gcc", "-fno-inline"], cflags=["-O1"])) is None
           and gen.bench_key(dict(cc="gcc", cflags=["-O1"])) is None)
@@ -1362,9 +1396,9 @@ try:
           gen.pair_problem(bb, lean_key, base_key, "coremark", True)
           == "inputs not recorded (no fingerprint of bench/lua/tables.lua)")
     check("bench_key: lean-cc and clang recognised",
-          gen.bench_key(dict(cc="/x/lean-cc", cc_argv=["/x/lean-cc"], cflags=["-O1"])) == ("lean-cc", "-O1")
+          gen.bench_key(dict(cc="/x/lean-cc", cc_argv=["/x/lean-cc"], cflags=["-O1"], ldflags=[])) == ("lean-cc", "-O1")
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=UE_, cc_version="clang version 18.1.8",
-                                 cflags=["--no-default-config", "-O2"])) == ("clang", "-O2"))
+                                 cflags=["--no-default-config", "-O2"], ldflags=[])) == ("clang", "-O2"))
     c18_, c15_ = "Ubuntu clang version 18.1.8", "clang version 15.0.7 (AWS 15.0.7-3.amzn2023.0.1)"
     check("bench_key: a Clang 16+ file without --no-default-config (an implicit clang.cfg may set -O3) is not labelled",
           gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=UE_, cc_version=c18_, cflags=[], ldflags=[])) is None
@@ -1385,6 +1419,18 @@ try:
     check("bench_key: Clang 15 is judged by the driver it ran (cc_argv), not the shell-quoted --cc string",
           gen.bench_key(dict(cc="'/opt/LLVM 15/bin/clang'", cc_argv=["/opt/LLVM 15/bin/clang"], protocol=UE_,
                              cc_version=c15_, cflags=["-O2"], ldflags=[])) == ("clang", "-O2"))
+    check("bench_key: a file that does not record its cflags or ldflags is not labelled (an empty list is)",
+          gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1"])) is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=None, ldflags=[])) is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=[], ldflags=[])) == ("gcc", "-O0"))
+    check("bench_key: a Clang file from a CL-mode (or other non-GCC-mode) driver is not labelled",
+          gen.bench_key(dict(cc="clang-cl", cc_argv=["/usr/bin/clang-cl"], protocol=UE_, cc_version=c18_,
+                             cflags=["--no-default-config", "-O2"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="clang++", cc_argv=["clang++"], protocol=UE_, cc_version=c18_,
+                                 cflags=["--no-default-config", "-O2"], ldflags=[])) is None
+          and gen.bench_key(dict(cc="x86_64-linux-gnu-clang-18", cc_argv=["x86_64-linux-gnu-clang-18"], protocol=UE_,
+                                 cc_version=c18_, cflags=["--no-default-config", "-O2"], ldflags=[])) == ("clang", "-O2"))
     check("bench_key: a Clang file from a run that did not clear CCC_OVERRIDE_OPTIONS, CL and _CL_ is not labelled",
           gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version=c15_, cflags=["-O2"], ldflags=[])) is None
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cc_version=c15_, cflags=["-O2"], ldflags=[],

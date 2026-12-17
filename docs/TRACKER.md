@@ -48,7 +48,10 @@ since a configuration file can change what `--version` prints; the plain
 `bench/run.py` probes a run's compiler with the run's
 `--no-default-config`. A Clang
 that cannot be run so (a target-prefixed Clang 15, an unreadable version)
-is not used, and the page says why. Then it compiles each source of each program separately
+is not used, and the page says why; nor is a Clang whose driver name
+selects another of its modes (`clang-cl`, whose CL mode ignores `-std=`
+and `-O` levels, `clang++`, `clang-cpp`): the name must be `clang`,
+maybe target-prefixed and versioned (`CLANG_GCC_MODE_NAME`). Then it compiles each source of each program separately
 with `-c`, with each compiler at each level, and times it (`--reps N`
 keeps the fastest of N; the default is 1). A program *compiles* with
 `lean-cc` when every unit compiles and, for programs that link (the
@@ -220,7 +223,10 @@ as an operand, except `-o`):
   driver name, so a Clang 15 file is labelled only if its driver is
   plain `clang` or `clang-N` (the driver it ran, `cc_argv`, not the
   shell-quoted `--cc` string); a Clang file whose `cc_version` gives no
-  version is not labelled. A Clang file is labelled only if `bench/run.py`
+  version is not labelled, nor is one whose driver name selects another
+  of Clang's modes (`clang-cl`, `clang++`: `CLANG_GCC_MODE_NAME`, as in
+  `collect.py`). A file that does not record its `cflags` and `ldflags`
+  (lists, possibly empty) is not labelled. A Clang file is labelled only if `bench/run.py`
   cleared every variable of its `UNSET_ENV` before running it
   (`protocol.unset_env`): `CCC_OVERRIDE_OPTIONS`, which can rewrite the
   recorded flags (`-O0` to `-O3`), and CL mode's `CL` and `_CL_`, which
@@ -277,8 +283,10 @@ unblocker, and a refusal with no code goes to `unclassified`.
 
 ## Deployment and security
 
-`.github/workflows/tracker.yml` runs when CI completes successfully on
-`main` (`workflow_run`), once a day on `main` (`schedule`, 05:23 UTC), and
+`.github/workflows/tracker.yml` is triggered whenever CI completes on
+`main` (`workflow_run`, which fires for failed and cancelled runs too: its
+`current` job then skips the build, so such a tracker run builds and
+deploys nothing), once a day on `main` (`schedule`, 05:23 UTC), and
 on demand (`workflow_dispatch`, on `main`). The daily run is a backstop:
 `workflow_run` fires only when CI succeeds, and a run publishes nothing
 when `main` has moved on during its build, so without it a failing CI on

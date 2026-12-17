@@ -177,6 +177,22 @@ def split_flags(flags):
 SHOWN_LEVELS = {"-O0", "-O1", "-O2", "-O3", "-Os"}
 
 
+# The Clang driver names that run it in its GCC-compatible mode, as every
+# label assumes: `clang`, maybe target-prefixed (`x86_64-linux-gnu-clang`)
+# and versioned (`clang-18`). Clang picks its mode from its name, so
+# `clang-cl` (CL mode, which ignores -std= and -O3 with a warning),
+# `clang++`, `clang-cpp` or `cl` would not compile what the label says.
+CLANG_GCC_MODE_NAME = re.compile(r"(?:[A-Za-z0-9_.+]+-)*clang(?:-[0-9]+(?:\.[0-9]+)*)?")
+
+
+def clang_gcc_mode(b):
+    """Whether the Clang run B's driver (its single cc_argv element) has
+    a GCC-compatible driver name (CLANG_GCC_MODE_NAME)."""
+    argv = b.get("cc_argv")
+    exe = argv[0] if isinstance(argv, list) and len(argv) == 1 and isinstance(argv[0], str) else ""
+    return CLANG_GCC_MODE_NAME.fullmatch(os.path.basename(exe)) is not None
+
+
 def clang_config_ruled_out(b, cflags):
     """Whether the Clang run B can have loaded no configuration file its
     command does not name. Clang 16 and later may load one (clang.cfg,
@@ -225,7 +241,9 @@ def bench_key(b):
     argv = b.get("cc_argv")
     if not isinstance(argv, list) or len(argv) != 1:
         return None  # flags given in --cc are not in cflags, so unchecked (compare.py: no verdict)
-    cflags, ldflags = b.get("cflags", []), b.get("ldflags", [])
+    cflags, ldflags = b.get("cflags"), b.get("ldflags")
+    if not (isinstance(cflags, list) and isinstance(ldflags, list)):
+        return None  # the flags used were not recorded: nothing to check them against
     if not (flags_allowed(cflags) and flags_allowed(ldflags)):
         return None  # an option off the allowlist: its effect on the level is not known
     if split_flags(ldflags)[0] is not None:
@@ -233,6 +251,8 @@ def bench_key(b):
     comp = compiler_of(b)
     if comp is None:
         return None
+    if comp == "clang" and not clang_gcc_mode(b):
+        return None  # a driver name that selects another mode (clang-cl, clang++)
     if comp == "clang" and not clang_config_ruled_out(b, cflags):
         return None
     if comp == "clang" and not set(bench_run().UNSET_ENV) <= set(b.get("protocol", {}).get("unset_env") or []):

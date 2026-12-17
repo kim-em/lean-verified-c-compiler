@@ -197,6 +197,19 @@ def join_refusals(lines):
                     e2 = last_rend[stop2 - 1] if stop2 - 1 > i else -1
                     if e2 > e and loc[e2]:
                         e = e2
+                    # Past rendered `lean-cc: ` diagnostics too, when the
+                    # located refusal's last line does not begin
+                    # `lean-cc: `: the driver begins every line it writes
+                    # so, so that line can only end a name split over
+                    # lines, which the apparent diagnostics are part of
+                    # (`chapter\nlean-cc: example.c:17:2: note: x\nfile.c`).
+                    stop3 = next_fail[i + 1]
+                    first = next_rend[i + 1]
+                    if first < stop3:
+                        stop3 = min(stop3, next_lcc[first + 1])
+                    e3 = last_rend[stop3 - 1] if stop3 - 1 > i else -1
+                    if e3 > e and loc[e3] and not lcc[e3]:
+                        e = e3
                 end = e if e > i else None
         if end is None:
             out.append(x)
@@ -362,6 +375,11 @@ def program_path(p):
     return shutil.which(p) or p
 
 
+# The Clang driver names of its GCC-compatible mode (generate.py's
+# CLANG_GCC_MODE_NAME, which labels bench results the same way).
+CLANG_GCC_MODE_NAME = re.compile(r"(?:[A-Za-z0-9_.+]+-)*clang(?:-[0-9]+(?:\.[0-9]+)*)?")
+
+
 def clang_config_flags(path, version):
     """(the flags that keep Clang at PATH from loading a configuration file
     its command does not name, which could set another -O level or
@@ -373,6 +391,9 @@ def clang_config_flags(path, version):
     m = re.search(r"\bclang version (\d+)\.", version or "")
     if not m:
         return None, "clang's version could not be read, so an implicit configuration file cannot be ruled out"
+    if not CLANG_GCC_MODE_NAME.fullmatch(os.path.basename(path)):
+        return None, (f"{os.path.basename(path)}: a driver name that selects another of Clang's modes "
+                      "(clang-cl's CL mode ignores -std= and -O levels), not its GCC-compatible one")
     if int(m.group(1)) >= 16:
         return ["--no-default-config"], None
     if re.fullmatch(r"clang(-[0-9]+)?", os.path.basename(path)):
