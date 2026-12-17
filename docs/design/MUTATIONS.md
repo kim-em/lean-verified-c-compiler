@@ -152,7 +152,7 @@ ends the span (twenty-third review: before it, such a line was read as a
 comment, a continuation, and an error in `other` was `KILLED`); a line
 that is only comments continues it.
 
-Five forms are refused rather than lexed (#411; no test file uses
+Four forms are refused rather than lexed (#411; no test file uses
 any). If a file holds one anywhere, every span in it is refused, naming
 the form and its line:
 
@@ -173,11 +173,6 @@ the form and its line:
   itself); inside one, `/--/` is a nested `/-` and its closer, as in
   Lean. A leading comment,
   alone on its lines, is judged as above;
-* a syntax command (`notation`, `infix`, `prefix`, `postfix`, `syntax`,
-  `macro`, `elab`, with its indented continuation lines) declaring a
-  token that holds a quote, an apostrophe or a comment delimiter
-  (`"@q\""`, `".--"`): where the token is used, the toggling would read
-  a string or a comment that is not there;
 * a `'"'` after anything but a space, an opening bracket (`(`, `[`, `{`,
   `⟨`), a comma, a semicolon or `=`: it is a
   character literal after a prefix operator or notation (`!'"'`,
@@ -196,10 +191,10 @@ A line beginning with `deriving`, in column 0 or indented, is judged
 alone: `deriving instance` and `deriving noncomputable instance`, with
 only spaces between the words, are commands and end the span. A
 clause `deriving C, ...` continues it in column 0 and is refused when
-indented, both as on main (an indented clause, a class list on several
-lines or a term after it is not decided; a column-0 class list continued
-on a column-0 line, `deriving Repr,` then `BEq`, ends the span there, as
-on main).
+indented, both as on main. The rule decides the `deriving` line only:
+the lines after it are judged by the rules above, as on main (so a
+class list continued on an indented line continues the span, and one
+continued in column 0, `deriving Repr,` then `BEq`, ends it there).
 A column-0 identifier such as `deriving.x` or `deriving'` continues the
 span, as before; a non-ASCII character next to `deriving` or
 `deriving instance` (`deriving℀`, `derivingα`, `deriving§`,

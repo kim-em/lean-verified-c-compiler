@@ -200,8 +200,9 @@ try:
         except mc.SpanError as e:
             return str(e)
         return None
-    # deriving: the two command spellings end the span; a whole simple
-    # class list on its line continues it; anything else is refused.
+    # deriving: the two command spellings end the span; a column-0 clause
+    # continues it and an indented one is refused, as on main (the lines
+    # after it follow the other rules); any other spelling is refused.
     pre = "structure S where\n  x : Nat\ntheorem t : True := trivial\n"
     for ind in ("", "  "):
         for cmd in ("deriving noncomputable instance Repr for S", "deriving noncomputable  instance Repr for S"):
@@ -336,19 +337,7 @@ try:
                     f'  trivial /- note\n-/ theorem u : True := trivial\ndef q := {sym}\'"\'\naxiom o : Nat\n')
         check(f"a `'\"'` after the symbol {sym!r} refuses the file at its line",
               e is not None and e.startswith("line 3 has a `'\"'`"))
-    # Round 17: a declared token holding a quote or a comment delimiter.
-    e = refusal('local prefix:max "@q\\"" => (fun (n : Nat) => n)\ndef t : Nat := @q"0 /- note\n-/ theorem u : True := trivial\n'
-                'def c : Char := \'"\'\naxiom o : Nat\n')
-    check('a declared token holding a quote refuses the file at its declaration',
-          e is not None and e.startswith('line 1 has a syntax command declaring a token'))
-    e = refusal('local postfix:max ".--" => Nat.pred\ndef t : Nat := (1 : Nat).-- /- note\n  -/ theorem u : True := trivial\naxiom o : Nat\n')
-    check('a declared token holding `--` refuses the file at its declaration',
-          e is not None and e.startswith('line 1 has a syntax command declaring a token'))
-    e = refusal('syntax (name := q)\n  "@q\\"" term : term\ntheorem t : True := trivial\naxiom o : Nat\n')
-    check("a token on a syntax command's continuation line refuses the file at that line",
-          e is not None and e.startswith('line 2 has a syntax command declaring a token'))
-    check('still: a declared token with no quote or comment delimiter is no trigger',
-          tryspan('local notation "St" => Nat\ntheorem t : True := trivial\naxiom o : Nat\n') == (2, 3))
+    # Round 17: the uncertain-quote message; character literals after `:=` and `,`.
     e = refusal('def oldx\' : Nat := 0\n@[deprecated oldx\'"\'" (since := "2026-01-01")] def t := 0\naxiom o : Nat\n')
     check("the uncertain-quote refusal names the character before it",
           e is not None and e.startswith("line 2 has a `'\"'` after 'x'"))

@@ -6357,15 +6357,6 @@ SYNTAX_WORD = re.compile(r"(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro
 RAW_TEXT = re.compile(r'r#+"')
 
 
-# A command that declares tokens (see refused_form).
-SYNTAX_COMMAND = re.compile(r"\s*(?:@\[[^\]]*\]\s*)*(?:(?:local|scoped|private|protected)\s+)*"
-                            r"(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro|elab)(?![\w'!?])")
-# A string atom, and the text in one that makes a declared token hold a
-# quote or a comment delimiter.
-ATOM = re.compile(r'"((?:\\.|[^"\\])*)"')
-ATOM_LEXEME = re.compile(r"""\\"|'|--|/-|-/""")
-
-
 def refused_form(lines):
     """The first form in LINES that the span parser refuses rather than
     lexes, as (line number, description), or None. The forms: a raw
@@ -6374,28 +6365,18 @@ def refused_form(lines):
     comment still open at the end of the line where it opened, after a
     token on that line or on a line that began inside a comment or string
     (at any depth; closed on a later line, it may hide or expose a
-    command: `trivial /- c` then `-/ theorem u`); a syntax command
-    declaring a token that holds a quote or comment delimiter (`"@q\""`,
-    `".--"`); a `'"'` whose reading as a character literal is uncertain
+    command: `trivial /- c` then `-/ theorem u`); a `'"'` whose reading as a character literal is uncertain
     (after anything but a space or an opening bracket, a comma, a
     semicolon or `=`); a `/-`, `--`, `r#` or non-identifier `r"` inside an
     interpolated string's `{...}` (a conservative text trigger, see
     lex_state; best effort, #417). The line is the earliest that holds
-    one; on that line the checks run in this order: the declared token,
-    the `r#"` text, a
+    one; on that line the checks run in this order: the `r#"` text, a
     raw opener in code, the uncertain `'"'`, the interpolation text, a
     comment left open. Under the
     accidental threat model a form refused is a loud setup error; no test
     file uses any (#411, ruling C)."""
-    depth, in_str, ev, decl = 0, False, {}, False
+    depth, in_str, ev = 0, False, {}
     for i, l in enumerate(lines):
-        # A syntax command (with its indented continuation lines) declaring
-        # a token that holds a quote or a comment delimiter (`"@q\""`,
-        # `".--"`): the toggling would misread its uses.
-        decl = bool(SYNTAX_COMMAND.match(l)) or (decl and l[:1] in (" ", "\t"))
-        if decl and any(ATOM_LEXEME.search(a) for a in ATOM.findall(l)):
-            return i + 1, ("a syntax command declaring a token that holds a quote or a comment "
-                           "delimiter, which the quote toggling would misread where it is used")
         m = RAW_TEXT.search(l)
         if m:
             return i + 1, f'the text `{m.group()}` (a raw string opener, whether in code, a comment or a string)'
@@ -6602,10 +6583,11 @@ def decl_span_lines(lines, name):
     the line where the comments began) does, indented otherwise.
 
     A file holding a form the scan refuses rather than lexes (see
-    refused_form: a raw string, a block comment still open at the end of
-    its line after a token or on a line that began inside a comment or
-    string, a `'"'` whose reading is uncertain, a comment or raw-string
-    opener in an interpolation's `{...}`) gives a SpanError for every name. Main's
+    refused_form, which lists them: a raw string, a block comment still
+    open at the end of its line after a token or on a line that began
+    inside a comment or string, a `'"'` whose reading is uncertain, a
+    comment or raw-string opener in an interpolation's `{...}`) gives a
+    SpanError for every name. Main's
     parser before #411 (`_main_decl_span_lines`) referees the rest: its
     refusal of a duplicate declaration stands, and in a file whose text
     the quote toggling may misplace, or with syntax the scan does not
