@@ -1607,6 +1607,15 @@ theorem member_row_decay_addr :
       decayExtent LVr2 actA mAp (derefRow (addRow (addrRow (derefRow sA2)) 1 false)) = (32, 1) ∧
       decayExtent LVr2 actA mAp (derefRow (commaRow (addrRow (dz rowR)))) = (32, 32) := ⟨rfl, rfl, rfl⟩
 
+/-- A row reached through a saved pointer (`R *p = s.a; (*p)`, the load
+of `p`) is no designator of the member, so its decay asks `R`'s kept 32
+(docs/C-SEMANTICS.md: a pointer to `R` claims `R`'s alignment, as GCC
+assumes). -/
+def loadP : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "p")) rowPtrR .lvalue default) false false) rowPtrR .rvalue default
+
+theorem member_row_decay_saved_ptr : decayExtent LVr2 actA mAp (derefRow loadP) = (32, 32) := rfl
+
 /-- A conversion to a pointer to a VLA of structures asks no alignment
 (`ptrAlign` 1: it has no composite table): `(struct S (*)[n])((char *)&a
 + 1)` for `struct S { int x; } a[n]` is not undefined at the conversion,

@@ -8041,7 +8041,10 @@ checked for compatibility (*Type compatibility*).
   `frontend_asm_goto_no_vla_exit`). The intake refuses VLAs. A conversion to a pointer to a VLA type checks
   the alignment of the innermost element (`ptrAlign`, `innerAlign`;
   `vm_ptr_conv_misaligned_ub`) when it is a scalar, of the slice or in
-  the frontend's layout (`long double`), and none when it is a
+  the frontend's layout (`long double`), unless it converts from `void *`,
+  which `Conv.ptrToPtr` never checks (the value may be a pointer of the
+  destination type converted to `void *`, 6.3.2.3p1; an access through
+  the result is still checked), and none when it is a
   structure, union or enumeration, as for a pointer to one of fixed size
   (*Structures and unions*, *Alignment checks*: `ptrAlign` has no unit,
   so no composite or enumeration table, and an access through a member
@@ -8088,7 +8091,13 @@ checked for compatibility (*Type compatibility*).
   offset 12 (`member_row_decay_align`; `(*(s.a + 1 + 0))` asks what
   `s.a[1]` asks, `member_row_decay_chain`, and so does `(*((void)0,
   s.a))`, through a comma expression, `member_row_decay_comma`, and
-  `(*(0, &s.a[0]))`, through an address, `member_row_decay_addr`). The intake refuses packed
+  `(*(0, &s.a[0]))`, through an address, `member_row_decay_addr`). A row reached through a
+  saved pointer is no designator of the member: with `R *p = s.a`,
+  `(*p)` asks `R`'s kept 32 (`member_row_decay_saved_ptr`), so `(*p)[0]`
+  is undefined here. **Model choice:** a pointer to `R` claims `R`'s
+  alignment, which GCC assumes of it too (it may emit accesses aligned
+  for `R`, and warns of taking a packed member's address,
+  `-Waddress-of-packed-member`). The intake refuses packed
   structures (tests/lean/StructsTests.lean, `struct
   __attribute__((packed)) s { char c; int a; } g;` is `slice.type`), as
   well as VLAs. A conversion to a
