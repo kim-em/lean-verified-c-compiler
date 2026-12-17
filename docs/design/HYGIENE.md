@@ -22,10 +22,10 @@ it can fail. Times are on the development machine, after `lake build`.
 `scripts/CheckAxioms.lean` imports the theorems' modules and runs Lean's
 `collectAxioms` on each: only `propext`, `Classical.choice` and
 `Quot.sound` are allowed, so `sorryAx` and the axiom `native_decide`
-asserts are refused (`Lean.ofReduceBool` through `v4.37.0`; from
-`v4.38.0-rc1` a generated axiom per use, such as
-`probeNative._native.native_decide.ax_1_1`, and only with the option
-`trustEvalAsAxioms`). The self-test uses a probe module with a
+asserts (generated per use, such as
+`probeNative._native.native_decide.ax_1_1`) are refused. From
+`v4.38.0-rc1`, `native_decide` is accepted only with the option
+`trustEvalAsAxioms`, which the probe sets. The self-test uses a probe module with a
 standard-axiom theorem, a theorem using a declared axiom, a `native_decide`
 theorem and a missing name. `scripts/audit.sh` checks the same over every
 tracked module, and `scripts/kernel-check.sh` (below) refuses any other
@@ -67,10 +67,11 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
    theorem missing from the export, a name that is a definition of it
    rather than a theorem, and a two-component name that prints like the
    one-component theorem `«probeDot.x»` of the export (names are compared
-   by components). Each refusal must have its expected exit code and
-   diagnostic (con-leche and con-ron: 1 and a type mismatch for the
-   tampered proof, 2 and "non-standard axiom" for the axiom), so a crash
-   does not pass for a refusal.
+   by components). Each refusal of the scan, con-leche, con-ron and Lean's
+   kernels must have its expected exit code and diagnostic (con-leche and
+   con-ron: 1 and a type mismatch for the tampered proof, 2 and
+   "non-standard axiom" for the axiom; Lean's kernels: 1 and a type
+   mismatch), so a crash does not pass for a refusal.
 
 Through `v4.37.0` the script ran nanoda (`nanoda_bin`, in Rust, permitting
 only the standard three axioms and printing each main theorem back from

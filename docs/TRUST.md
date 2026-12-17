@@ -422,8 +422,8 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   and `Quot.sound`. `#print axioms VerifiedCC.Spike.EndToEnd.spike_correct`
   lists exactly these. `scripts/audit.sh` checks every tracked module:
   no `sorry`, no declared axiom, transitive axioms only the standard
-  three, so no axiom from `native_decide` (`Lean.ofReduceBool` through
-  `v4.37.0`, a generated axiom per use from `v4.38.0-rc1`), and no native
+  three, so no axiom from `native_decide` (one generated per use, which
+  from `v4.38.0-rc1` also needs the option `trustEvalAsAxioms`), and no native
   implementation attributes. `scripts/check-axioms.sh` (CI) checks the
   main theorems listed in `scripts/main-theorems.txt` and
   `scripts/main-proved.txt`, and `scripts/kernel-check.sh` refuses any

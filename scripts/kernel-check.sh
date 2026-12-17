@@ -59,23 +59,25 @@ now() { date +%s; }
 # statement the kernels check is in the export). Prints the declaration
 # count and the axioms.
 scan_export() {
-  python3 -I - "$@" <<'PY'
+  python3 -I -X utf8 - "$@" <<'PY'
 import json, sys
 exp, want = sys.argv[1], sys.argv[2:]
 # Names are compared as tuples of typed components ("s", string) or
 # ("n", number), never as dotted text, so distinct Lean names that print
 # alike cannot stand in for each other; text is for messages only.
-def parse(text):  # a Lean identifier as written: dot-separated, «» quotes a part
-    parts, i, cur = [], 0, ""
+def parse(text):  # a Lean name as written: dot-separated, «» quotes a part,
+    parts, i, cur, quoted = [], 0, "", False  # an unquoted number is numeric
+    def part():
+        return ("n", int(cur)) if cur.isdigit() and cur.isascii() and not quoted else ("s", cur)
     while i < len(text):
         c = text[i]
         if c == "«":
-            j = text.index("»", i); cur += text[i + 1:j]; i = j + 1
+            j = text.index("»", i); cur += text[i + 1:j]; i = j + 1; quoted = True
         elif c == ".":
-            parts.append(("s", cur)); cur = ""; i += 1
+            parts.append(part()); cur = ""; quoted = False; i += 1
         else:
             cur += c; i += 1
-    parts.append(("s", cur))
+    parts.append(part())
     return tuple(parts)
 def show(n):
     return ".".join(v if k == "s" else str(v) for k, v in n)
@@ -157,12 +159,14 @@ cat > "$probe" <<'LEAN'
 def probeDef : Nat := 12345678901
 theorem probeGood : probeDef + 1 = 12345678902 := rfl
 theorem «probeDot.x» : True := trivial
+private theorem probePriv : True := trivial
 axiom probeAx : False
 theorem probeBad : False := probeAx
 LEAN
 LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.KernelProbe >/dev/null 2>&1 || { echo "FAIL kernel-check selftest: probe did not build"; exit 1; }
 pg="$scratch/good.ndjson"; pt="$scratch/tampered.ndjson"; pb="$scratch/bad.ndjson"
-do_export "$pg" VerifiedCC.KernelProbe probeGood '«probeDot.x»' && do_export "$pb" VerifiedCC.KernelProbe probeBad \
+priv=_private.VerifiedCC.KernelProbe.0.probePriv
+do_export "$pg" VerifiedCC.KernelProbe probeGood '«probeDot.x»' "$priv" && do_export "$pb" VerifiedCC.KernelProbe probeBad \
   || { echo "FAIL kernel-check selftest: probe export"; exit 1; }
 # Claim 12345678901 + 1 = 12345678903 instead, keeping the proof `rfl`.
 sed 's/"natVal":"12345678902"/"natVal":"12345678903"/' "$pg" > "$pt"
@@ -194,6 +198,10 @@ refuse "the export scan notices a name that is no theorem of the export" 1 "$so"
 expect "the export scan finds a theorem whose name has a dot in one component" accept run_scan "$pg" '«probeDot.x»'
 refuse "the export scan compares names by components, not text" 1 "$so" '^kernel-check: probeDot.x is not a theorem' \
   run_scan "$pg" probeDot.x
+# A private name has a numeric component (0); a quoted «0» is a string.
+expect "the export scan finds a theorem whose name has a numeric component" accept run_scan "$pg" "$priv"
+refuse "the export scan tells a numeric component from a quoted one" 1 "$so" 'is not a theorem' \
+  run_scan "$pg" _private.VerifiedCC.KernelProbe.«0».probePriv
 expect "con-leche accepts a good probe" accept run_conleche "$pg"
 refuse "con-leche rejects a tampered proof" 1 "$lo" 'invalid: type mismatch in theorem probeGood' run_conleche "$pt"
 refuse "con-leche rejects a non-standard axiom" 2 "$lo" 'non-standard axiom \(probeAx\)' run_conleche "$pb"
@@ -201,11 +209,15 @@ expect "con-ron accepts a good probe" accept run_conron "$pg"
 refuse "con-ron rejects a tampered proof" 1 "$ro" 'rejected: type mismatch in theorem' run_conron "$pt"
 refuse "con-ron rejects a non-standard axiom" 2 "$ro" 'non-standard axiom \(probeAx\)' run_conron "$pb"
 expect "Lean's kernel accepts a good probe" accept run_lean "$pg"
-expect "Lean's kernel rejects a tampered proof" reject run_lean "$pt"
+# Without --silent, so that the reason is seen.
+run_lean_v() { "$bin/leanchecker" --from-export "$1" > "$scratch/lean.out" 2>&1; }
+run_paranoid_v() { "$bin/leanchecker-paranoid" --from-export "$1" > "$scratch/paranoid.out" 2>&1; }
+refuse "Lean's kernel rejects a tampered proof" 1 "$scratch/lean.out" "declaration type mismatch, 'probeGood'" run_lean_v "$pt"
 # The paranoid checker gets the same probes when it checks the main theorems
 # (PR 10's third review).
 if [ $paranoid -eq 1 ]; then
   expect "Lean's paranoid checker accepts a good probe" accept run_paranoid "$pg"
-  expect "Lean's paranoid checker rejects a tampered proof" reject run_paranoid "$pt"
+  refuse "Lean's paranoid checker rejects a tampered proof" 1 "$scratch/paranoid.out" "declaration type mismatch, 'probeGood'" \
+    run_paranoid_v "$pt"
 fi
 exit $status

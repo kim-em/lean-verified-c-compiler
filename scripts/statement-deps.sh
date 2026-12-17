@@ -159,6 +159,14 @@ st "changed Nat literal (32-bit hash collision)" differs \
 st "changed byte-array literal (one byte)" differs \
   "$base"$'\n''def probeK : ByteArray := b"ab"'$'\n''theorem probeThm : probeK = probeK := rfl' \
   "$base"$'\n''def probeK : ByteArray := b"ac"'$'\n''theorem probeThm : probeK = probeK := rfl'
+# What a byte-array literal stands for (UInt8.ofNat, which the kernel
+# unfolds it through) is listed, as for the same bytes spelled out.
+printf '%s\n' "$base" 'def probeK : ByteArray := b"ab"' 'theorem probeThm : probeK.data.size = 2 := rfl' > "$probe"
+LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.StatementDepsProbe >/dev/null 2>&1 \
+  && lake env lean --run scripts/StatementDeps.lean "$scratch/BA" VerifiedCC.StatementDepsProbe probeThm >/dev/null \
+  && grep -q '^UInt8.ofNat def' "$scratch/BA/probeThm.txt" && grep -q '^ByteArray.mk ctor' "$scratch/BA/probeThm.txt" \
+  && echo "PASS statement-deps selftest: a byte-array literal's constants (UInt8.ofNat, ByteArray.mk) are listed" \
+  || { echo "FAIL statement-deps selftest: a byte-array literal's constants are not listed"; status=1; }
 st "changed binder info only" differs \
   "$base"$'\n''def probeK (n : Nat) : Nat := n'$'\n''theorem probeThm : probeK 1 = 1 := rfl' \
   "$base"$'\n''def probeK {n : Nat} : Nat := n'$'\n''theorem probeThm : @probeK 1 = 1 := rfl'

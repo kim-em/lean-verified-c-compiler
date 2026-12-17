@@ -288,17 +288,32 @@ def fingerprint (ci : ConstantInfo) : String := digestOf do
   | .quotInfo q => encByte (match q.kind with | .type => 0 | .ctor => 1 | .lift => 2 | .ind => 3)
   | .thmInfo _ => pure ()
 
+/-- The constants a literal in `e` stands for without naming them: what
+the kernel unfolds it to (a `Nat` literal is of `Nat`; a string literal is
+`String.ofList` of `Char.ofNat`s, and its bytes a byte array; a byte-array
+literal, from v4.38.0-rc1, is `ByteArray.mk` of `UInt8.ofNat`s), as
+`leanexport` adds them. -/
+def litConstants (e : Expr) : Array Name :=
+  let has (p : Literal → Bool) := (e.find? fun s => match s with | .lit l => p l | _ => false).isSome
+  let bytes := #[``ByteArray, ``ByteArray.mk, ``UInt8.ofNat]
+  (if has (· matches .natVal _) then #[``Nat] else #[]) ++
+  (if has (· matches .strVal _) then #[``String, ``String.ofList, ``Char.ofNat] ++ bytes else #[]) ++
+  (if has (· matches .byteArrayVal _) then bytes else #[])
+
+/-- The constants of `e`: those it names and those its literals stand for. -/
+def usedConstants (e : Expr) : Array Name := e.getUsedConstants ++ litConstants e
+
 /-- The constants that `ci` refers to, for the closure (empty for theorems). -/
 def successors (ci : ConstantInfo) : Array Name :=
   match ci with
   | .thmInfo _ => #[]
-  | .defnInfo d => d.type.getUsedConstants ++ d.value.getUsedConstants
-  | .opaqueInfo d => d.type.getUsedConstants ++ d.value.getUsedConstants
-  | .inductInfo i => i.type.getUsedConstants ++ i.ctors.toArray ++ i.all.toArray
-  | .ctorInfo c => c.type.getUsedConstants.push c.induct
-  | .recInfo r => r.type.getUsedConstants ++ r.all.toArray
-  | .axiomInfo a => a.type.getUsedConstants
-  | .quotInfo q => q.type.getUsedConstants
+  | .defnInfo d => usedConstants d.type ++ usedConstants d.value
+  | .opaqueInfo d => usedConstants d.type ++ usedConstants d.value
+  | .inductInfo i => usedConstants i.type ++ i.ctors.toArray ++ i.all.toArray
+  | .ctorInfo c => (usedConstants c.type).push c.induct
+  | .recInfo r => usedConstants r.type ++ r.all.toArray
+  | .axiomInfo a => usedConstants a.type
+  | .quotInfo q => usedConstants q.type
 
 /-- `e` under its `fun` binders and metadata. -/
 partial def lamBody : Expr → Expr
@@ -340,9 +355,9 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
   -- of its type (a theorem's, not its proof) or of the whole definition
   -- (its type and value).
   let (start, tfp) ← match env.find? thm with
-    | some ci@(.thmInfo t) => pure (t.type.getUsedConstants, typeFingerprint "statement" ci)
+    | some ci@(.thmInfo t) => pure (usedConstants t.type, typeFingerprint "statement" ci)
     | some ci@(.defnInfo d) =>
-      if (d.type.getForallBody).isProp then pure (d.type.getUsedConstants ++ d.value.getUsedConstants, fingerprint ci)
+      if (d.type.getForallBody).isProp then pure (usedConstants d.type ++ usedConstants d.value, fingerprint ci)
       else throw s!"{thm} is a definition, but not of a statement (its type does not end in Prop)"
     | _ => throw s!"{thm} is not a theorem, or the definition of a statement, in the imported modules"
   -- The statement wrappers (PR #43's first and second reviews): the
@@ -417,7 +432,7 @@ def depsOf (env : Environment) (elideAll : NameMap NameSet) (thm : Name) : Excep
       -- outside the wrapper path (PR #43's fourth review).
       if let some w := ci.type.getUsedConstants.find? wrappers.contains then
         throw s!"the statement wrapper {w} is used by the type of {n}, which is not a statement wrapper, so what {w} elides is part of the statement's meaning"
-      work := work ++ ci.type.getUsedConstants
+      work := work ++ usedConstants ci.type
     else
       out := out.push (toString n, s!"{n} {kindOf ci} {fingerprint ci} {mod}")
       let succ := successors ci
