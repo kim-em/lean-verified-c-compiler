@@ -83,7 +83,7 @@ J.2 is checked). Representative rows:
 |---|---|---|
 | effective types not enforced | 6.5p7 | type-based alias analysis (GCC's `-fstrict-aliasing`, on at `-O2`) |
 | `restrict` ignored | 6.7.3.1 | restrict-based alias analysis; vectorising copy loops; hoisting loads past stores |
-| no FP contraction | 6.5p8 | forming FMAs (GCC's default for GNU C is `-ffp-contract=fast`) |
+| no FP contraction | 6.5p8 | contraction that changes the separately rounded result, such as an FMA over an inexact product (GCC's default for GNU C is `-ffp-contract=fast`); a fused instruction proven to give that result stays allowed |
 | side-effect-free infinite loops kept | 6.8.5p6 | deleting such loops; hoisting that assumes termination |
 | uninitialised register-class read not undefined | 6.3.2.1p2 | treating such reads as `undef` in SSA |
 | padding and union tails zeroed at static and aggregate initialisation | 6.7.9p10, 6.2.6.1p6 | eliminating the zeroing stores; cheaper aggregate initialisation |
