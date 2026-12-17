@@ -88,6 +88,7 @@ theorem conv_toInt_ub (m m' : Mem) (v : Val) :
     rw [e] at hf; cases hf
     have e' : fltToInt T .int .f64 (.f64 two31) = none := by decide +kernel
     rw [e'] at hr; cases hr
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- The binary32 branch: `(int)-2.5f` is `-2` (toward zero), `(int)2^31f`
 has no value (out of range) and `(unsigned)2^31f` is `2147483648`. -/
@@ -111,6 +112,7 @@ theorem conv_float_toInt (m m' : Mem) (v : Val) :
     rw [e] at hf; cases hf
     have e' : fltToInt T .int .f32 (.f32 two31f) = none := by decide +kernel
     rw [e'] at hr; cases hr
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- `(unsigned)-0.9` converts, to `0`. -/
 theorem conv_toUnsigned_defined (m : Mem) :
@@ -126,6 +128,7 @@ theorem conv_toBool_not_trunc (m m' : Mem) :
   | fltToInt _ _ _ hd hb _ => cases hd; exact hb rfl
   | fltToFlt _ _ _ hd => cases hd
   | fltToWide _ _ _ hd hw => cases hd; exact absurd hw (by decide)
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- The `.toBool` conversion (the frontend's for `(_Bool)x`,
 `SemTestsFloatFrontend.frontend_toBool`) compares with zero (6.3.1.2):
@@ -147,11 +150,12 @@ theorem usualArith_not_toInt (m m' : Mem) (v : Val) :
   | fltToInt hk => rcases hk with h | h <;> cases h
   | fltToFlt _ _ _ hd => cases hd
   | fltToWide hk => rcases hk with h | h <;> cases h
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- A conversion of a floating value to `_Bool` is not in the slice as a
 truncating conversion (`toBool` is). -/
 theorem slice_toBool_not_trunc : ¬ ConvInSlice T .cast (.float .double) (.int .bool) := by
-  simp [ConvInSlice, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt]
+  simp [ConvInSlice, CplxConvInSlice, IsCplx, cplxFmt, IsFlt, IsInt64, IsWideInt, CastSame, fltFmt]
   decide
 
 /-! ### Conversions from integers (6.3.1.4p2) -/
@@ -176,6 +180,7 @@ theorem int128_toFlt_not_low64 (m m' : Mem) :
     cases hs; cases hd; cases hf
     exact absurd hr (by decide +kernel)
   | fltToFlt _ hs => cases hs
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-! ### Comparisons and truth values (6.5.8, 6.5.9, 6.3.1.2) -/
 
@@ -201,7 +206,7 @@ theorem truth_float (m : Mem) :
 /-- `%` has no floating form (a constraint, 6.5.5p2): a floating `%` is
 not a node of the slice. -/
 theorem slice_no_fmod (a b : Ast.Expr) (ty : QualType) : ¬ NodeInSlice T (.arith .rem .double a b false) ty := by
-  simp [NodeInSlice, arithIntOf, fltBinOp]
+  simp [NodeInSlice, arithIntOf, fltBinOp, cplxArithOf]
 
 /-- Where no operand is a signalling NaN, no `fmin`/`fmax` tie arises and
 the reference result is not a NaN, the C view permits exactly the
@@ -273,6 +278,7 @@ theorem fneg_zero (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m m' : Mem) (r
     rw [e₂] at hk; cases hk
     have : fltNeg .f64 (.f64 zero64) = some (.f64 negZero64) := by decide +kernel
     rw [this] at hn; cases hn; rfl
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- A `float` unary minus has no step on a binary64 operand: the format
 is the node's kind (`arithFltOf`), not the operand's. -/
@@ -285,6 +291,7 @@ theorem fneg_mismatch (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m m' : Mem
   | fneg hk hn =>
     rw [e₁] at hk; cases hk
     simp [fltNeg] at hn
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- A signalling-NaN operand permits any result (F.2.1, the C view's
 reading): `sNaN + 1.0` may be `0.0` or `1.0`, so both outcomes of
@@ -329,22 +336,26 @@ theorem floatConst_double (X : Ctx) (hX : X.L.target = T) (n : BitVec 64) (b : B
       cases hty
       rw [hX, e] at hf; cases hf; cases hv; rfl
     | unfold hk => simp [kidsOf] at hk
+    | vmUnfold hk => cases hk
   · cases h with
     | floatConst hty hf hv =>
       cases hty
       rw [hX, e] at hf; cases hf; cases hv
     | unfold hk => simp [kidsOf] at hk
+    | vmUnfold hk => cases hk
 
 /-- An unsequenced write and read of the same `double` object in the two
 operands of `+` are undefined (6.5p2), as for integers. -/
 theorem farith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
     ¬ ∃ r' m', Red X (.op (.arith .add .double a b false) dblTy
-      [.val (.f64 one64) [⟨true, 0, 0, 8, false, false, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false, false⟩]]) m r' m' := by
+      [.val (.f64 one64) [⟨true, 0, 0, 8, false, false, false, .plain⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false, false, .plain⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | vmStride hk => simp [vmStride] at hk
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | farith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 def fltQT : QualType := .mk (.float .float) {} none
 def one32 : BitVec 32 := 0x3F800000
@@ -358,6 +369,7 @@ theorem farith_float_rounds (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m 
   have href : IEEEFloat.C.BinOp.ref .binary32 .add two24 one32 = two24 :=
     BitVec.eq_of_toNat_eq (by decide +kernel)
   cases h with
+  | vmStride hk => simp [vmStride] at hk
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | farith hk _ ha =>
     rw [hX] at hk
@@ -375,6 +387,7 @@ theorem farith_float_rounds (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m 
           = false := by rw [href]; decide +kernel
       simp only [hs, hz, hx, Bool.false_eq_true, ↓reduceIte, forall_const] at hp
       rw [hp.1, href]; rfl
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- ... and the addition takes that step. -/
 theorem farith_float_steps (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Mem) :
@@ -440,12 +453,14 @@ theorem cmpFlt_float_eq (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m : Me
 /-- So are those in the operands of `<`. -/
 theorem cmpFlt_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
     ¬ ∃ r' m', Red X (.op (.cmp .lt .double a b false) intQT
-      [.val (.f64 one64) [⟨true, 0, 0, 8, false, false, false⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false, false⟩]]) m r' m' := by
+      [.val (.f64 one64) [⟨true, 0, 0, 8, false, false, false, .plain⟩], .val (.f64 one64) [⟨false, 0, 0, 8, false, false, false, .plain⟩]]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | vmStride hk => simp [vmStride] at hk
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | cmpFlt _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-! ### The frontend's mixed expressions
 
@@ -564,7 +579,9 @@ theorem initZeroVol_double (L : Linked) (E : EnvSpec) (log : List Event) (hT : L
     (hle : off + n ≤ blk.size) (hr : (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base) :
     Step L E log (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) (some (.vol true (base + off) (.mk 64 0)))
       (.stmt .null (.initRest b ty rest k) a (recordEv stk (.vol true (base + off) (.mk 64 0))) m₁) :=
-  .initZeroVol hsub hv hn hb ha hle (by rw [hd, hT]; rfl) hr (by rw [hd]; nofun)
+  by
+    apply Step.initZeroVol hsub hv <;>
+      first | exact hn | exact hb | exact ha | exact hle | exact hr | (rw [hd, hT]; rfl) | (rw [hd]; nofun) | (rw [hd]; exact id)
 
 /-- The calls and returns outside the domain are those passing a type
 with no ABI value, `long double` (`noAbiTy`; `Step.callUB`,
@@ -580,11 +597,12 @@ theorem callUB_notFlt (L : Linked) (E : EnvSpec) (log : List Event) {e fn args f
     (hp : Plug e (.op (.call fn args fty) ty kids) r' e') (ho : ¬ FltCallOut L E log a.unit m args fty kids)
     (hv : ¬ VaCallOut L a.unit m args fty kids)
     (hl : AggsLaidOut L.target (L.comps a.unit) (args.toList.map (·.ty.ty)))
-    (hx : ¬ ExtVarAggs L E a.unit m args fty kids) (hi : ¬ IntVolAgg L m kids) (hn : ¬ IntEnumCall L a.unit m args fty kids)
+    (hx : ¬ ExtVarAggs L E a.unit m args fty kids) (hi : ¬ IntVolAgg L m kids)
+    (hac : ¬ IntAtomicCplx L m kids) (hn : ¬ IntEnumCall L a.unit m args fty kids)
     (hk : ∀ k ∈ kids, k.done.isSome) (hc : ¬ ∃ l s, CallStep L E log e c k a stk m l s)
     (hrw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong :=
-  .callUB hp ho hv ⟨Or.inl ⟨hl, hx, hi⟩, hn⟩ hk hc (by simp [hrw])
+  .callUB hp ho hv ⟨Or.inl ⟨hl, hx, hi, by first | exact hac | trivial⟩, hn⟩ hk hc (by simp [hrw])
 
 /-- A call to a function of the environment with a `long double`
 argument, which the call could make but for it, is outside the domain. -/
@@ -699,11 +717,12 @@ theorem not_fltCallOut_unit (L : Linked) (E : EnvSpec) (log : List Event) (u₀ 
 
 /-- **No undefined behaviour at a call outside the domain**: an
 expression whose redexes are all calls outside the domain
-(`FltCallOut`), with no other undefined behaviour in it, no statement
-expression (whose objects might not be placed) and no node on structure
-values (`AggNodeIn`), has no step to
-`.wrong`; it is stuck. Not as an operand of an `asm` block, whose
-operands may be undefined together (`Step.asmConflictUB`, `Step.asmUB`). -/
+(`FltCallOut`), with no other undefined behaviour in it, no call of
+`__builtin_alloca` (`Step.allocaUB`), no statement expression (whose
+objects might not be placed) and no node on structure values
+(`AggNodeIn`), has no step to `.wrong`; it is stuck. Not as an operand
+of an `asm` block, whose operands may be undefined together
+(`Step.asmConflictUB`, `Step.asmUB`). -/
 theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a stk m}
     (hv : ∀ v fp, e ≠ .val v fp) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i)
     (hr : ∀ r r' e', Plug e r r' e' → ¬ RedInSlice L.target r ∧ ¬ RedUB ⟨L, a⟩ r m ∧ ¬ VolRedex L.target r)
@@ -711,6 +730,8 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
     (hagg : ∀ n ty kids r' e', Plug e (.op n ty kids) r' e' → ¬ AggNodeIn L.target (L.comps a.unit) n ty kids)
     (hout : ∀ fn args fty ty kids r' e', Plug e (.op (.call fn args fty) ty kids) r' e' →
       FltCallOut L E log a.unit m args fty kids)
+    (hal : ∀ args nm fe ty kids r' e', Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' →
+      ∀ P, L.units[a.unit]? = some P → ¬ IsAlloca P nm)
     (hse : ∀ xs body v ty cat loc r' e', ¬ Plug e (.src (.mk (.stmtExpr xs body v) ty cat loc)) r' e')
     (hat : ∀ r r' e', Plug e r r' e' → ¬ AtomicRedex L.target r ∧ ¬ AtomicUBSome ⟨L, a⟩ r m) :
     ¬ Step L E log (.expr e c k a stk m) none .wrong := by
@@ -720,14 +741,15 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
   cases h with
   | exprUB hp hin _ => cases hs; exact (hr _ _ _ hp).1 hin
   | exprUBSome hp hu => cases hs; exact (hr _ _ _ hp).2.1 hu
-  | exprConflictUB hp hk => cases hs; exact hc _ _ _ _ _ hp hk
+  | exprConflictUB hx => cases hs; obtain ⟨_, _, _, _, _, hp, hk⟩ := hx; exact hc _ _ _ _ _ hp hk.of_unseq
   | volUB hp hvr _ _ => cases hs; exact (hr _ _ _ hp).2.2 hvr
   | callUB hp ho _ _ => cases hs; exact ho (hout _ _ _ _ _ _ _ hp)
   | stmtExprUB _ hp => cases hs; exact hse _ _ _ _ _ _ _ _ hp
   | atomicUB hp har | atomicVolUB hp har => cases hs; exact (hat _ _ _ hp).1 har
   | atomicUBSome hp hu => cases hs; exact (hat _ _ _ hp).2 hu
   | call _ hcs => subst hw; cases hcs
-  | asmConflictUB | asmUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
+  | asmConflictUB | asmUB | asmVolUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
+  | allocaUB hu hi hp _ _ => cases hs; exact hal _ _ _ _ _ _ _ hp _ hu hi
   | exprAggUB hp _ hn _ _ => cases hs; exact hagg _ _ _ _ _ hp hn
   | _ => first | (cases hs; done) | (cases hw; done) | (cases hs; exact hv _ _ rfl)
 
@@ -775,58 +797,66 @@ theorem nan_round_trip (m : Mem) :
   rw [← hv]
   exact .flt (hx _) rfl
 
-/-- The environment calling a function of the units with a `long double`
-parameter is outside the domain, not its violation: arguments that can
-be read but for those (`ArgsReadable`) do not make the call
-`envBad` (`EnvViolation`), unless the contract or the operations are
-violated. -/
-theorem callIn_flt_not_bad (L : Linked) (E : EnvSpec) (log : List Event) {stk m f args ops u d body}
-    (hnb : ¬ m.EnvBadOps E.imageArea ops) (hc : ContractOK E log stk (.callIn f args ops))
-    (ht : CallInTarget L m f u d body)
+/-- **A call in to a function with a `long double` parameter is outside
+the ABI relation's domain** (`DefCovered`: a `long double` has no ABI
+value, `abiFmt`): its event is `callInUncovered`, the environment's
+violation, with operations it keeps; a `callIn` there is impossible, of
+any arguments (`CallInShape`), and no step takes one. -/
+theorem callIn_flt_uncovered (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
+    {stk m m₁ f ops u d body q} (hops : m.EnvOps E.imageArea ops m₁) (ht : CallInTarget L m f u d body)
     (huniq : ∀ u' d' body', CallInTarget L m f u' d' body' → u' = u ∧ body' = body)
-    (hr : ∀ m₁, m.EnvOps E.imageArea ops m₁ → ArgsReadable L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args) :
-    ¬ EnvViolation L E log stk m (.callIn f args ops) := by
-  rintro (hbad | ⟨m₁, hops, hnc | hnt | ⟨u', d', body', ht', hnr⟩⟩)
-  · exact hnb hbad
-  · exact hnc hc
-  · exact hnt ⟨u, d, body, ht⟩
-  · obtain ⟨rfl, rfl⟩ := huniq u' d' body' ht'
-    exact hnr (hr m₁ hops)
+    (hq : q ∈ body.params.toList) (hl : q.incoming.ty = .float .longDouble) (args : List AbiVal) :
+    EnvViolation L E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L E log stk m (.callIn f args ops) ∧
+      ∀ s, ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) s := by
+  have hnc : ∀ u' d' body', CallInTarget L m f u' d' body' →
+      DefCovered L.target (L.comps u') (L.enums u') d'.type body' = false := by
+    intro u' d' body' h
+    obtain ⟨rfl, rfl⟩ := huniq u' d' body' h
+    simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
+    exact .inr ⟨q, hq, by rw [hl, hT]; simp [show abiScalar T (L.enums u') (.float .longDouble) = false from rfl]⟩
+  have hns : ¬ CallInShape L m f args := by
+    rintro (hn | ⟨u', d', body', h, hc, -⟩)
+    · exact hn ⟨_, _, _, ht⟩
+    · rw [hnc _ _ _ h] at hc; cases hc
+  refine ⟨⟨⟨u, d, body, ht, hnc _ _ _ ht⟩, .inr ⟨m₁, hops⟩⟩, fun h => hns h.1, fun s h => ?_⟩
+  cases h with
+  | callIn _ h hc => rw [hnc _ _ _ h] at hc; cases hc
+  | callInVol _ h hc => rw [hnc _ _ _ h] at hc; cases hc
+  | callInUB _ h hc => rw [hnc _ _ _ h] at hc; cases hc
+  | envBad h => exact hns h.1
+  | asmBad h => cases h
 
-/-- So a `long double` argument is not read, but an `int` one is: for
-parameters `(int, long double)`, the argument list `[i, x]` is readable
-with `i` any 32-bit value, and the empty list is not (the number of
-arguments is checked), so that call is the environment's violation. -/
-theorem callIn_flt_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
-    {stk m f ops u d body m₁} (i : BitVec 32) (x : AbiVal) (hops : m.EnvOps E.imageArea ops m₁)
-    (ht : CallInTarget L m f u d body) (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.int .int, .float .longDouble]) :
-    ArgsReadable L.target (L.comps u) (L.enums u) m₁ [.int .int, .float .longDouble] [.mk 32 i, x] ∧
-      EnvViolation L E log stk m (.callIn f [] ops) := by
-  refine ⟨?_, .inr ⟨m₁, hops, .inr (.inr ⟨u, d, body, ht, by rw [hp]; simp [ArgsReadable]⟩)⟩⟩
-  have hi : noAbiTy L.target (.int .int) = false := rfl
-  have hl : noAbiTy L.target (.float .longDouble) = true := by rw [hT]; decide
-  simp only [ArgsReadable, hi, hl, Bool.false_eq_true, ↓reduceIte, and_true]
-  exact ⟨_, _, OfAbi.int (n := 4) (by decide) rfl (by rw [hT]; rfl)⟩
-
-/-- A `double` argument is read, from an SSE value only: for parameters
-`(int, double)`, `[i, .sse 64 x]` is readable, and `[i, .mk 64 x]`, an
-INTEGER value where an SSE one is due, is the environment's violation. -/
+/-- A `double` argument is read from an SSE value only: for parameters
+`(int, double)`, `[i, .sse 64 x]` is read. `[i, .mk 64 x]`, an INTEGER
+value where an SSE one is due, does not have the parameters' shapes
+(`CallInShape`): that call is impossible, not even the environment's
+violation. An SSE argument the environment did not pass
+(`AbiVal.unread true 64`) has the shape, and is its violation: no
+value is read from it (`OfAbi`). -/
 theorem callIn_dbl_readable (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {stk m f ops u d body m₁} (i : BitVec 32) (x : BitVec 64) (hops : m.EnvOps E.imageArea ops m₁)
-    (ht : CallInTarget L m f u d body) (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.int .int, .float .double]) :
+    (ht : CallInTarget L m f u d body)
+    (huniq : ∀ u' d' body', CallInTarget L m f u' d' body' → u' = u ∧ body' = body)
+    (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
+    {p₁ p₂ : Param} (hb : body.params.toList = [p₁, p₂]) (h₁ : p₁.incoming.ty = .int .int)
+    (h₂ : p₂.incoming.ty = .float .double) :
     OfAbiList L.target (L.comps u) (L.enums u) m₁ [.int .int, .float .double] [.mk 32 i, .sse 64 x] m₁ [.int i.toInt, .f64 x] ∧
-      ArgsReadable L.target (L.comps u) (L.enums u) m₁ [.int .int, .float .double] [.mk 32 i, .sse 64 x] ∧
-      EnvViolation L E log stk m (.callIn f [.mk 32 i, .mk 64 x] ops) := by
-  have hi : noAbiTy L.target (.int .int) = false := rfl
-  have hd : noAbiTy L.target (.float .double) = false := by rw [hT]; decide
+      ¬ EnvViolation L E log stk m (.callIn f [.mk 32 i, .mk 64 x] ops) ∧
+      EnvViolation L E log stk m (.callIn f [.mk 32 i, .unread true 64] ops) := by
   refine ⟨.cons (OfAbi.int (n := 4) (by decide) rfl (by rw [hT]; rfl)) (.cons (.f64 (by rw [hT]; rfl)) .nil),
-    ?_, .inr ⟨m₁, hops, .inr (.inr ⟨u, d, body, ht, ?_⟩)⟩⟩
-  · simp only [ArgsReadable, hi, hd, Bool.false_eq_true, ↓reduceIte]
-    exact ⟨m₁, _, OfAbi.int (n := 4) (by decide) rfl (by rw [hT]; rfl), m₁, _, .f64 (by rw [hT]; rfl), trivial⟩
-  rw [hp]
-  simp only [ArgsReadable, hi, hd, Bool.false_eq_true, ↓reduceIte, and_true, not_exists, not_and]
-  intro m₂ v _ m₃ v' h
-  cases h
+    ?_, ⟨.inr ⟨u, d, body, ht, hcov, by simp only [hb, List.map_cons, List.map_nil, h₁, h₂, hT]; rfl⟩,
+      .inr ⟨m₁, hops, .inr (.inr ⟨u, d, body, ht, ?_⟩)⟩⟩⟩
+  · rintro ⟨hn | ⟨u', d', body', h', -, hs⟩, -⟩
+    · exact hn ⟨_, _, _, ht⟩
+    · obtain ⟨rfl, rfl⟩ := huniq u' d' body' h'
+      simp only [hb, List.map_cons, List.map_nil, h₁, h₂, hT] at hs
+      cases hs
+  · simp only [hb, List.map_cons, List.map_nil, h₁, h₂]
+    rintro ⟨m₂, vs, h⟩
+    cases h with
+    | cons _ h =>
+      cases h with
+      | cons h _ => cases h
 
 /-- **A callback whose arguments cannot be read has no step to undefined
 behaviour**: `Step.callInUB` needs them read (a callback into a function
@@ -839,7 +869,7 @@ theorem callIn_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {stk m f 
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   intro h
   cases h with
-  | callInUB _ ht hops hv _ _ _ => exact hno _ _ _ _ ht hops ⟨_, _, hv⟩
+  | callInUB _ ht _ hops hv _ => exact hno _ _ _ _ ht hops ⟨_, _, hv⟩
 
 /-- **An old-style `float` parameter holds its promoted `double`
 argument rounded to `float`** (C17 6.9.1p10, 6.5.16.1p2, 6.3.1.5): any
@@ -850,9 +880,9 @@ theorem bindParams_knr_float (L : Linked) (hT : L.target = T) {a m q a' m' bs} (
     (hv : q.var.type.ty = .float .float) (hi : q.incoming.ty = .float .double)
     (h : BindParams L a m [q] [.f64 x] a' m' bs) :
     ∃ r al m₁, X86Float.C.Double.ToFloatPermitted x r ∧
-      (m.alloc 4 q.var.align (localKind q.var.type)).1.Initialise (.flt .f32) al
-        (.blk (m.alloc 4 q.var.align (localKind q.var.type)).2 0) (.f32 r)
-        (m.alloc 4 q.var.align (localKind q.var.type)).2 0 m₁ := by
+      (m.alloc 4 q.var.align (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type)).1.Initialise (.flt .f32) al
+        (.blk (m.alloc 4 q.var.align (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type)).2 0) (.f32 r)
+        (m.alloc 4 q.var.align (volRanges L.target (L.comps a.unit) 4 q.var.type) (localKind q.var.type)).2 0 m₁ := by
   cases h with
   | cons _ hacc _ hin _ =>
     simp only [hv, hi, entryVal] at hin
@@ -876,12 +906,13 @@ the promoted `double` argument is read from SSE and bound rounded
 (`BindParams.consFlt`), as for a call from the units. -/
 theorem callIn_knr_float (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {stk m f ops u d body m₁ a' m₃ bs} (x : BitVec 64) (hc : ContractOK E log stk (.callIn f [.sse 64 x] ops))
-    (ht : CallInTarget L m f u d body) (hops : m.EnvOps E.imageArea ops m₁)
+    (ht : CallInTarget L m f u d body) (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
+    (hops : m.EnvOps E.imageArea ops m₁)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double]) (hvol : hasVolParam body = false)
     (hb : BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops))
       (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f [.sse 64 x] ops)) m₃) := by
-  refine .callIn hc ht hops ?_ hvol hb
+  refine .callIn hc ht hcov hops ?_ hvol hb
   rw [hp]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
 
@@ -892,22 +923,14 @@ conversion adds no premise to the rule; `SemTestsVolatile.knr_float_callIn_linke
 is the other side, a placeable callback with no such step. -/
 theorem callIn_knr_float_unplaceable_ub (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {stk m f ops u d body m₁} (x : BitVec 64) (hc : ContractOK E log stk (.callIn f [.sse 64 x] ops))
-    (ht : CallInTarget L m f u d body) (hops : m.EnvOps E.imageArea ops m₁)
-    (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double]) (he : ¬ EnumParams body)
+    (ht : CallInTarget L m f u d body) (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
+    (hops : m.EnvOps E.imageArea ops m₁)
+    (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double])
     (hno : ¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops)) .wrong := by
-  refine .callInUB hc ht hops ?_ ?_ ?_ he hno
-  · rw [hp]
-    exact .cons (.f64 (by rw [hT]; rfl)) .nil
-  · intro t ht c hc
-    obtain ⟨q, hq, rfl⟩ := List.mem_map.1 ht
-    have hm : q.incoming.ty.nonAtomic ∈ body.params.toList.map (·.incoming.ty.nonAtomic) := List.mem_map_of_mem hq
-    rw [hp, hc] at hm
-    simp [CType.nonAtomic] at hm
-  · rintro ⟨q, hq, -, ⟨c, hc⟩, -⟩
-    have hm : q.incoming.ty.nonAtomic ∈ body.params.toList.map (·.incoming.ty.nonAtomic) := List.mem_map_of_mem hq
-    rw [hp, hc] at hm
-    simp [CType.nonAtomic] at hm
+  refine .callInUB hc ht hcov hops ?_ hno
+  rw [hp]
+  exact .cons (.f64 (by rw [hT]; rfl)) .nil
 
 def ldQT : QualType := .mk (.float .longDouble) {} none
 
@@ -920,7 +943,7 @@ theorem callIn_ldouble_no_ub (L : Linked) (hT : L.target = T) (E : EnvSpec) (log
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   intro h
   cases h with
-  | callInUB _ ht _ hv _ _ _ =>
+  | callInUB _ ht _ _ hv _ =>
     obtain ⟨q, hq, hi, -⟩ := hld _ _ _ ht
     rw [hq] at hv
     simp only [List.map_cons, List.map_nil, hi] at hv
@@ -1104,12 +1127,13 @@ theorem extRet_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
 (`Step.callIn`): the parameter is bound to the argument's bits. -/
 theorem callIn_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Event)
     {stk m f ops u d body m₁ a' m₃ bs} (x : BitVec 64) (hc : ContractOK E log stk (.callIn f [.sse 64 x] ops))
-    (ht : CallInTarget L m f u d body) (hops : m.EnvOps E.imageArea ops m₁)
+    (ht : CallInTarget L m f u d body) (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
+    (hops : m.EnvOps E.imageArea ops m₁)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .double]) (hvol : hasVolParam body = false)
     (hb : BindParams L (Act.start u d body) m₁ body.params.toList [.f64 x] a' m₃ bs) :
     Step L E log (.wait stk m) (some (.callIn f [.sse 64 x] ops))
       (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f [.sse 64 x] ops)) m₃) := by
-  refine .callIn hc ht hops ?_ hvol hb
+  refine .callIn hc ht hcov hops ?_ hvol hb
   rw [hp]
   exact .cons (.f64 (by rw [hT]; rfl)) .nil
 

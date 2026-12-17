@@ -259,52 +259,62 @@ def NoStutter (S : St) (K : Lc.Cont) : Prop :=
 
 /-- The parts of a matched expression state (`MS.expr` with
 `exprMatch`) other than the expression match itself, with the memories
-equal but for `extDefs`. -/
-structure ExprAt (ps : List Program) (us : List Lc.Unit) (i : Nat) (S : St) (K : Lc.Cont) (a' : Lc.Act)
+equal but for `extDefs`, at the flag `fl` (`ActRAt`, `StkRAt`,
+`exprMatchAt`). -/
+structure ExprAtAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (i : Nat) (S : St) (K : Lc.Cont) (a' : Lc.Act)
     (stk' : List Lc.Frame) (m' : C.Mem) (a : C.Act) (stk : List C.Frame) (m : C.Mem) (P : Program) (X : SCtx) :
     Prop where
-  act : ActR ps us P a a'
+  act : ActRAt fl ps us P a a'
   ctx : X.E = (funcCtx Target.x86_64_linux P a.body).E
   vars : X.vars = funcVars a.body
   meas : meas S K ≤ i
-  stk : StkR (exprMatch us) ps us stk stk'
+  stk : StkRAt (exprMatchAt fl us) ps us fl stk stk'
   dst : DstChain a'.fn.sig.ret stk'
   mem : MemEq m m'
 
-/-- The match of the state, from its parts and `FullM`. -/
-theorem ExprAt.ms {ps us i S K a' stk' m' a stk m P X} (h : ExprAt ps us i S K a' stk' m' a stk m P X)
-    {e c k} (hf : FullM us X e c k m (cfg S K).1 (cfg S K).2 a') :
-    MS (exprMatch us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m) :=
+/-- `ExprAtAt` without the floats slice. -/
+abbrev ExprAt := ExprAtAt false
+
+/-- The match of the state, from its parts and `FullMAt`. -/
+theorem ExprAtAt.ms {fl ps us i S K a' stk' m' a stk m P X} (h : ExprAtAt fl ps us i S K a' stk' m' a stk m P X)
+    {e c k} (hf : FullMAt fl us X e c k m (cfg S K).1 (cfg S K).2 a') :
+    MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m) :=
   .expr h.act h.ctx h.vars (.inl ⟨hf, h.mem⟩) h.meas h.stk h.dst
 
-/-- What a full-expression step concludes. -/
-abbrev StepOut (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat) (e : C.RExpr) (c : C.ExprCont)
+/-- What a full-expression step concludes, at the flag `fl`. -/
+abbrev StepOutAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat) (e : C.RExpr) (c : C.ExprCont)
     (k : C.Cont) (a : C.Act) (stk : List C.Frame) (m : C.Mem) (log : List C.Event) (S : St) (K : Lc.Cont)
     (a' : Lc.Act) (stk' : List Lc.Frame) (m' : C.Mem) (l : Option C.Event) (t' : Lc.State) : Prop :=
-  Reach (exprMatch us) ps us E i (.expr e c k a stk m, log) l t' ∨
-    Handoff (exprMatch us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
+  ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
+    HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
+
+/-- `StepOutAt` without the floats slice. -/
+abbrev StepOut := StepOutAt false
 
 /-! ### The parts -/
 
-/-- **The parts of the expression-step theorem proved apart** (lane A12). -/
-structure StepParts : Prop where
+/-- **The parts of the expression-step theorem proved apart** (lane A12),
+with the expression's own parts (`done`, `dec`, `ready`) at the flag
+`fl`. At `true` these are statements only: their proofs at `true` are
+floats PR 3b-2h4's (`FLOATS.md`). -/
+structure StepPartsAt (fl : Bool) : Prop where
   /-- The expression's lowered code has run: C catches up, then uses the
   value (`FullR`). -/
-  done : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
-    ExprAt ps us i S K a' stk' m' a stk m P X → Inv ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
-    MR X.E (a'.ctx us) a'.temps m e n [] r n' → FullR (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2 →
-    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOut ps us E i e c k a stk m log S K a' stk' m' l t'
+  done : ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n' → FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2 →
+    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A decided loop condition (`DecR`). -/
-  dec : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
-    ExprAt ps us i S K a' stk' m' a stk m P X → Inv ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
-    e = .val v fp → C.truth m v = some t → DecR X c k t (cfg S K).1 (cfg S K).2 →
-    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOut ps us E i e c k a stk m log S K a' stk' m' l t'
+  dec : ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    e = .val v fp → C.truth m v = some t → DecRAt fl X c k t (cfg S K).1 (cfg S K).2 →
+    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A condition whose truth value is ready (`FullM`'s third case). -/
-  ready : ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
-    ExprAt ps us i S K a' stk' m' a stk m P X → Inv ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
-    e = .val v fp → Ready (a'.ctx us) a'.temps m v cv → CondR r n cc cv n₁ → IsCond c →
-    FullR (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2 →
-    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOut ps us E i e c k a stk m log S K a' stk' m' l t'
+  ready : ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    e = .val v fp → Ready (a'.ctx us) a'.temps m v cv → CondRAt fl r n cc cv n₁ → IsCond c →
+    FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2 →
+    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- The own code of `&&`, `||`, `?:`. -/
   cond : ∀ fl, HeadStepsAt fl (fun X G ρ m => CondHeadAt X G ρ m fl)
   /-- The offset conversion and negation of pointer arithmetic. -/
@@ -355,17 +365,25 @@ structure StepParts : Prop where
     (¬ ∃ ρ' m', InstrStep G ρ (.store pa v al) m ρ' m') →
     Wrongs L a (.op (.assign lv rv) ty [kl, kr]) m
 
+/-- `StepPartsAt` without the floats slice. -/
+abbrev StepParts := StepPartsAt false
+
 /-! ### The mid-stage of a combined redex -/
 
 /-- **The step of a combined redex between its lowered load and store**
 (`MidM`, lane A21): the parts of a matched expression state
-(`MS.expr`) but for `MemEq`, the expression match being `MidM`. -/
-def MidStep : Prop :=
-  ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
-    ActR ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
-    meas S K ≤ i → StkR (exprMatch us) ps us stk stk' → DstChain a'.fn.sig.ret stk' →
-    Inv ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
-    MidM us X e c k m m' (cfg S K).1 (cfg S K).2 a' →
-    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOut ps us E i e c k a stk m log S K a' stk' m' l t'
+(`MS.expr`) but for `MemEq`, the expression match being `MidM`. At the
+flag `fl` (`MidMAt`); at `true` a statement only, proved in floats PR
+3b-2h4 (`StepPartsAt`). -/
+def MidStepAt (fl : Bool) : Prop :=
+  ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
+    ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
+    meas S K ≤ i → StkRAt (exprMatchAt fl us) ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
+    InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a' →
+    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
+
+/-- `MidStepAt` without the floats slice. -/
+abbrev MidStep := MidStepAt false
 
 end VerifiedCC.Proof.Lower

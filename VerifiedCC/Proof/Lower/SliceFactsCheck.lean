@@ -58,15 +58,43 @@ theorem foldl_empty' {α : Type} (st : Result → α → Result)
 theorem reject_ne (id : String) (loc : SrcPos) (msg : String) : (reject id loc msg).rejections.isEmpty = false :=
   rfl
 
-/-- The definitions of an accepted unit pass `checkFunction`. -/
-theorem check_function {p : Program} (h : (check p).isEmpty = true) {f : FunctionDecl}
-    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction f).rejections.isEmpty = true := by
+/-- A result ending in a rejection has a rejection. -/
+theorem append_reject_ne (a : Result) (id : String) (loc : SrcPos) (msg : String) :
+    (a ++ reject id loc msg).rejections.isEmpty = false := by
+  cases h : (a ++ reject id loc msg).rejections.isEmpty
+  · rfl
+  · rw [rej_append] at h
+    have := (isEmpty_append.1 h).2
+    rw [reject_ne] at this
+    cases this
+
+/-- The definitions of an accepted unit pass `checkFunction` and
+`checkCovered`. -/
+theorem check_function' {p : Program} (h : (check p).isEmpty = true) {f : FunctionDecl}
+    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
+    (checkFunction f).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true := by
   simp only [check, checkAt, rej_append, isEmpty_append] at h
   obtain ⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩ := h
   rw [← Array.foldl_toList] at hfs
-  refine (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then (checkFunction f).rejections
-    else #[]) (fun acc f => ?_) _ _ hfs).2 f hf |> fun h => by simpa [hb] using h
-  split <;> simp [rej_append]
+  have h₁ := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
+    (checkFunction f ++ checkCovered p f).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
+  simpa [hb, rej_append, isEmpty_append] using h₁
+
+/-- The definitions of an accepted unit pass `checkFunction`. -/
+theorem check_function {p : Program} (h : (check p).isEmpty = true) {f : FunctionDecl}
+    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction f).rejections.isEmpty = true :=
+  (check_function' h hf hb).1
+
+/-- **The definitions of an accepted unit are in the ABI relation's
+domain** (`slice.abi`): `C.DefCovered` holds of each. -/
+theorem check_covered {p : Program} (h : (check p).isEmpty = true) {f : FunctionDecl} {b : FunctionBody}
+    (hf : f ∈ p.functions.toList) (hb : f.body = some b) :
+    C.DefCovered Target.x86_64_linux p.composites p.enums f.type b = true := by
+  have h₁ := (check_function' h hf (by simp [hb])).2
+  simp only [checkCovered, hb] at h₁
+  split at h₁
+  · assumption
+  · exact absurd h₁ (by simp [reject_ne])
 
 /-- The facts of an object of the slice (`checkLocal`): an object of
 scalars of the slice with its alignment, or a structure or union (or an
@@ -114,7 +142,7 @@ theorem checkFunction_facts {f : FunctionDecl} {b : FunctionBody} (hb : f.body =
         QualType.slice? p.incoming = QualType.slice? p.var.type) ∧
       ∀ v ∈ b.locals.toList, (checkLocal f.name v).rejections.isEmpty = true := by
   simp only [checkFunction, hb, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨⟨hft, -⟩, -⟩, -⟩, -⟩, ⟨⟨⟨-, hps⟩, hls⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨hft, -⟩, -⟩, -⟩, -⟩, ⟨⟨⟨⟨-, hps⟩, hls⟩, -⟩, -⟩, -⟩ := h
   refine ⟨?_, ?_, ?_⟩
   · simp only [checkFunType, rej_append, isEmpty_append] at hft
     obtain ⟨⟨⟨-, hv⟩, -⟩, -⟩ := hft

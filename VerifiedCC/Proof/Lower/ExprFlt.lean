@@ -62,6 +62,7 @@ theorem step_fneg_stuck {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.R
   cases hr with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | unary => exact hv.2.2.1 _ rfl
+  | cneg hf => cases ak <;> simp [C.arithFltOf] at hka <;> simp [C.cplxArithOf] at hf
   | fneg hf hneg =>
     rw [hka] at hf; cases hf
     exact h ⟨_, _, .set (by simp only [Expr.eval, hv.1, Option.bind_some]; exact hneg)⟩
@@ -93,6 +94,8 @@ theorem step_farith {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr}
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | arith _ hnc' => exact hnc hnc'
       | farith _ hnc' => exact hnc hnc'
+      | vmStride hk => simp [C.vmStride] at hk
+      | carith hf => cases ak <;> simp [C.arithFltOf] at hka <;> simp [C.cplxArithOf] at hf
 
 /-- **Floating arithmetic with no lowered step**: the operands are not
 both of the format, and C's `Red.farith` has no rule either. -/
@@ -107,10 +110,12 @@ theorem step_farith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast
   cases hr with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arith => exact hx.2.2.1 _ rfl
+  | carith hf => cases ak <;> simp [C.arithFltOf] at hka <;> simp [C.cplxArithOf] at hf
   | farith hf _ hfa =>
     rw [hka] at hf; cases hf
     rw [← fbinOf_op ho] at hfa
     exact h ⟨_, _, .farith hx.1 hy.1 hfa⟩
+  | vmStride hk => simp [C.vmStride] at hk
 
 /-! ### Floating comparisons -/
 
@@ -143,6 +148,8 @@ theorem step_fcmp {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty :
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpNullptr _ _ _ _ _ _ hnc' => exact hnc hnc'
+      | vmStride hk => simp [C.vmStride] at hk
+      | cmpCplx _ hf => cases ck <;> simp [C.cmpFltOf] at hck <;> simp [C.cmpCplxOf] at hf
 
 /-- **A floating comparison with no lowered step**: the operands are not
 both of the format, and C's `Red.cmpFlt` has no rule either. -/
@@ -164,6 +171,8 @@ theorem step_fcmp_stuck {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr}
   | ptrRel => exact hx.2.1 _ rfl
   | cmpNullptr _ _ _ hx₀ =>
     cases xv <;> first | exact hx.2.2.1 _ rfl | exact hx.2.1 _ rfl | simp [C.NullVal] at hx₀
+  | vmStride hk => simp [C.vmStride] at hk
+  | cmpCplx _ hf => cases ck <;> simp [C.cmpFltOf] at hck <;> simp [C.cmpCplxOf] at hf
 
 /-! ### Conversions involving a floating type -/
 
@@ -267,7 +276,7 @@ theorem step_ftoi {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType} 
           exact CUm.red hred' (valR_set (TyOK.int (Bridge.fltToIntS_fits hz)))
         | fltToWide _ _ _ hdst hw' =>
           cases hdst; exact absurd (show L.target.intWidth k₂ > 64 from hw') (by have := bits_n_le w; omega)
-        | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | simp_all
+        | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
       | convEnumFlt _ hen => rw [hk₂] at hen; simp [C.enumFltConvTys] at hen
       | castAgg _ h₂ => rw [hk₂] at h₂; cases h₂
     · exact CUm.wrong (inSlice1 rfl hn) hc
@@ -303,7 +312,7 @@ theorem step_ftoi_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qual
       exact h ⟨_, _, .set (by simp only [Expr.eval, hv.1, hres]; rfl)⟩
     | fltToWide _ _ _ hdst hw' =>
       cases hdst; exact absurd (show L.target.intWidth k₂ > 64 from hw') (by have := bits_n_le w; omega)
-    | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | simp_all
+    | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
   | convEnumFlt _ hen => rw [hk₂] at hen; simp [C.enumFltConvTys] at hen
   | castAgg _ h₂ => rw [hk₂] at h₂; cases h₂
 
@@ -334,15 +343,14 @@ theorem step_fconv {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : QualType}
           cases fmt_eq hv.2 (fltConv_src hfc')
           rw [hfk] at hdst; cases hdst; rw [hff] at hf₂; cases hf₂
           exact CUm.red (.conv (.fltToFlt hk' hsrc hf₁ hfk hff hfc)) (valR_set (tyOK_fltConv hfc))
-        | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | simp_all
+        | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
       | convEnumFlt _ hen hc =>
         rw [hfk] at hen; simp only [C.enumFltConvTys] at hen
         split at hen
         · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hen
           obtain ⟨_, -, rfl, rfl⟩ := hen
           cases hc <;> first | exact (hv.2.2.1 _ rfl).elim | simp_all
-        · simp_all
-        · simp at hen
+        all_goals first | simp_all | simp at hen
       | castAgg _ h₂ => rw [hfk] at h₂; cases h₂
     · exact CUm.wrong (inSlice1 rfl hn) hc
 
@@ -367,15 +375,14 @@ theorem step_fconv_stuck {cf fe : Bool} {ck : ConvKind} {e : Ast.Expr} {ty : Qua
       cases fmt_eq hv.2 (fltConv_src hfc')
       rw [hfk] at hdst; cases hdst; rw [hff] at hf₂; cases hf₂
       exact h ⟨_, _, .fconv hv.1 hfc'⟩
-    | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | simp_all
+    | _ => first | exact (hv.2.2.1 _ rfl).elim | exact (hv.2.1 _ rfl).elim | exact (tyOK_flt_cplxRe hv.2 (by assumption)).elim | simp_all
   | convEnumFlt _ hen hc =>
     rw [hfk] at hen; simp only [C.enumFltConvTys] at hen
     split at hen
     · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hen
       obtain ⟨_, -, rfl, rfl⟩ := hen
       cases hc <;> first | exact hv.2.2.1 _ rfl | simp_all
-    · simp_all
-    · simp at hen
+    all_goals first | simp_all | simp at hen
   | castAgg _ h₂ => rw [hfk] at h₂; cases h₂
 
 /-! ### The operand types of the floating conversions -/

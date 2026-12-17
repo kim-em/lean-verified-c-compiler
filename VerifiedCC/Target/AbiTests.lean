@@ -1,0 +1,986 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.Target.X64.Abi
+import VerifiedCCSpec.C.AbiDomain
+
+/-!
+# Tests of the ABI relation (decision 50, PR B)
+
+Direct tests of `Abi.AbiMatch`, `Abi.AccsMatch` and `C.SigCovered`
+(docs/design/ABI-MATCH.md, section 4), against the System V placement the
+shared classifier gives. This file imports only those definitions, so a
+mutant of them reaches these tests (docs/design/MUTATIONS.md).
+-/
+
+namespace VerifiedCC.Target.AbiTests
+
+open VerifiedCC.Target.Abi
+open X86Asm.Call (retLocOf)
+open VerifiedCC.C (AbiVal Dir SigCovered DefCovered)
+
+/-- Machine data with the given argument registers, `%rax`, `%rsp`, and
+`%xmm0`'s low 64 bits. -/
+def md (rdi rsi rax rsp : UInt64) (x0 : BitVec 64 := 0) : MachineData :=
+  { regs := { rdi, rsi, rax, rsp }, zmms := { zmm0 := x0.setWidth 512 } }
+
+/-! ## Arguments in registers -/
+
+/-- Two INTEGER arguments are in `%rdi` and `%rsi`. -/
+theorem argsAt_two_ints : ArgsAt [.mk 64 5, .mk 32 7] (md 5 7 0 0x1000) 0x1008 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha => cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | 1, hv, ha => cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | _ + 2, hv, _ => simp at hv
+
+/-- ... and not swapped. -/
+theorem not_argsAt_swapped : ¬ ArgsAt [.mk 64 5, .mk 32 7] (md 7 5 0 0x1000) 0x1008 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  have := (h 0 _ _ rfl rfl).2
+  revert this; decide
+
+/-- A `char` and a `short` argument are the low 8 and 16 bits of `%rdi`
+and `%rsi`, whatever is above them. -/
+theorem argsAt_narrow : ArgsAt [.mk 8 0x34, .mk 16 0x1234] (md 0xFF34 0xABCD1234 0 0x1000) 0x1008 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha => cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | _ + 2, hv, _ => simp at hv
+
+/-- A `char` result is the low 8 bits of `%rax`. -/
+theorem retAt_char : RetAt (some (.mk 8 0x01)) { regs := { rax := 0xFF01 } } := by
+  refine ⟨_, rfl, ?_⟩
+  rw [show retLocOf (some (.scalar (.int .b1 false))) = .regs [⟨.gpr .rax, 0, 1⟩] from by decide]
+  decide
+
+/-- A `float` argument is the low 32 bits of `%xmm0`, whatever is above
+them. -/
+theorem argsAt_float : ArgsAt [.sse 32 0x3F800000] (md 0 0 0 0x1000 0xDEADBEEF3F800000) 0x1008 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha => cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | _ + 1, hv, _ => simp at hv
+
+theorem not_argsAt_float : ¬ ArgsAt [.sse 32 0x3F800000] (md 0 0 0 0x1000 0x3F80000000000000) 0x1008 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  have := (h 0 _ _ rfl rfl).2
+  revert this; decide
+
+/-- A `double` argument is in `%xmm0`, not in an INTEGER register. -/
+theorem argsAt_double : ArgsAt [.sse 64 0x4000000000000000] (md 0 0 0 0x1000 0x4000000000000000) 0x1008 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha => cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | _ + 1, hv, _ => simp at hv
+
+theorem not_argsAt_double_in_rdi : ¬ ArgsAt [.sse 64 0x4000000000000000] (md 0x4000000000000000 0 0 0x1000) 0x1008 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  have := (h 0 _ _ rfl rfl).2
+  revert this; decide
+
+/-! ## Stack arguments and the window -/
+
+/-- Seven `long`s: the seventh is on the stack, at offset 0 from `%rsp` at
+the call. -/
+theorem seventh_on_stack :
+    ((X86Asm.Call.classify ⟨none, List.replicate 7 (.scalar (.int .b8 false)), false⟩).args[6]?.map
+      (·.loc)) = some (.stack 0) := by decide
+
+/-- The seventh argument must lie in the stack window: with the window
+ending at the return slot's end, no memory can supply it. -/
+theorem not_argsAt_outside_window :
+    ¬ ArgsAt (List.replicate 7 (.mk 64 0)) (md 0 0 0 0x1000) 0x1008 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  have := (h 6 _ _ rfl rfl).1
+  dsimp only [InWindow] at this; revert this; decide
+
+/-- `m` with `[lo, lo + n)` mapped to the bytes `f`. -/
+def fill (f : Nat → BitVec 8) (m : DataMem) (lo : Nat) : Nat → DataMem
+  | 0 => m
+  | n + 1 => (fill f m lo n).insert (BitVec.ofNat 64 (lo + n)) (UInt8.ofBitVec (f (lo + n)))
+
+theorem ite_t' {α : Sort _} {c : Prop} [Decidable c] (h : c) (a b : α) : (if c then a else b) = a := by
+  simp [h]
+
+theorem ite_f' {α : Sort _} {c : Prop} [Decidable c] (h : ¬ c) (a b : α) : (if c then a else b) = b := by
+  simp [h]
+
+theorem byte_ins (m : DataMem) {a : Nat} (ha : a < 2 ^ 64) (v : BitVec 8) (b : Nat) :
+    X64.byte (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) b = if b = a then some v else X64.byte m b := by
+  unfold X64.byte
+  by_cases hb : b < 2 ^ 64
+  · rw [ite_t' hb, ite_t' hb, Std.ExtHashMap.get?_eq_getElem?, Std.ExtHashMap.getElem?_insert]
+    by_cases hab : b = a
+    · subst hab; simp
+    · have : (BitVec.ofNat 64 a == BitVec.ofNat 64 b) = false := by
+        simp only [beq_eq_false_iff_ne, ne_eq]
+        intro h; apply hab
+        have := congrArg BitVec.toNat h
+        simp only [BitVec.toNat_ofNat] at this
+        rw [Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb] at this; omega
+      simp [this, hab]
+  · rw [ite_f' hb, ite_f' hb, ite_f' (by omega)]
+
+theorem byte_fill (f : Nat → BitVec 8) (m : DataMem) (lo : Nat) :
+    ∀ n, lo + n ≤ 2 ^ 64 → ∀ b, X64.byte (fill f m lo n) b = if lo ≤ b ∧ b < lo + n then some (f b) else X64.byte m b
+  | 0, _, b => by rw [ite_f' (by omega)]; rfl
+  | n + 1, h, b => by
+    rw [fill, byte_ins _ (by omega), byte_fill f m lo n (by omega)]
+    by_cases e : b = lo + n
+    · subst e; rw [ite_t' rfl, ite_t' (by omega)]
+    · rw [ite_f' e]
+      by_cases h1 : lo ≤ b ∧ b < lo + n
+      · rw [ite_t' h1, ite_t' (by omega)]
+      · rw [ite_f' h1, ite_f' (by omega)]
+
+/-- The stack `[0x1000, 0x1030)`, each byte its offset plus one: the
+return slot holds bytes 1–8, the slots above it 9–16, 17–24, 25–32,
+33–40 and 41–48. -/
+def stk : DataMem := fill (fun a => BitVec.ofNat 8 (a - 0x1000 + 1)) ∅ 0x1000 48
+
+theorem byte_stk (a : Nat) :
+    X64.byte stk a = if 0x1000 ≤ a ∧ a < 0x1000 + 48 then some (BitVec.ofNat 8 (a - 0x1000 + 1)) else none := by
+  unfold stk; rw [byte_fill _ _ _ _ (by omega)]
+  have : X64.byte (∅ : DataMem) a = none := by unfold X64.byte; split <;> simp
+  rw [this]
+
+/-- Eight `long`s, the last two on the stack. -/
+def eight : List AbiVal := [.mk 64 5, .mk 64 7, .mk 64 3, .mk 64 4, .mk 64 6, .mk 64 8,
+  .mk 64 0x100F0E0D0C0B0A09, .mk 64 0x1817161514131211]
+
+def stkMd : MachineData :=
+  { regs := { rdi := 5, rsi := 7, rdx := 3, rcx := 4, r8 := 6, r9 := 8, rsp := 0x1000 }, dmem := stk }
+
+theorem stack_slot (a : Nat) (h : 0x1000 ≤ a ∧ a + 8 ≤ 0x1030) :
+    memBytes stk a 8 = some ((List.range 8).map fun i => BitVec.ofNat 8 (a + i - 0x1000 + 1)) := by
+  rw [memBytes, show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl]
+  simp only [List.mapM_cons, List.mapM_nil, byte_stk, List.map_cons, List.map_nil]
+  rw [ite_t' (by omega), ite_t' (by omega), ite_t' (by omega), ite_t' (by omega), ite_t' (by omega),
+    ite_t' (by omega), ite_t' (by omega), ite_t' (by omega)]
+  rfl
+
+theorem stack7 : memBytes stk 0x1008 8 = some (valBytes (.mk 64 0x100F0E0D0C0B0A09)) := by
+  rw [stack_slot _ (by omega)]; decide
+
+theorem stack8 : memBytes stk 0x1010 8 = some (valBytes (.mk 64 0x1817161514131211)) := by
+  rw [stack_slot _ (by omega)]; decide
+
+theorem stack9 : memBytes stk 0x1018 8 = some (valBytes (.mk 64 0x201F1E1D1C1B1A19)) := by
+  rw [stack_slot _ (by omega)]; decide
+
+theorem stack_slot16 (a : Nat) (h : 0x1000 ≤ a ∧ a + 16 ≤ 0x1030) :
+    memBytes stk a 16 = some ((List.range 16).map fun i => BitVec.ofNat 8 (a + i - 0x1000 + 1)) := by
+  rw [memBytes, show List.range 16 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] from rfl]
+  simp only [List.mapM_cons, List.mapM_nil, byte_stk, List.map_cons, List.map_nil]
+  repeat rw [ite_t' (by omega)]
+  rfl
+
+/-- An `__int128` in the slots at `0x1008` (bytes 9–24) and at `0x1018`
+(bytes 25–40). -/
+def i128a : BitVec 128 := 0x1817161514131211100F0E0D0C0B0A09
+def i128b : BitVec 128 := 0x2827262524232221201F1E1D1C1B1A19
+
+theorem stack16a : memBytes stk 0x1008 16 = some (valBytes (.mk 128 i128a)) := by
+  rw [stack_slot16 _ (by omega)]; decide
+
+theorem stack16b : memBytes stk 0x1018 16 = some (valBytes (.mk 128 i128b)) := by
+  rw [stack_slot16 _ (by omega)]; decide
+
+def i128c : BitVec 128 := 0x302F2E2D2C2B2A292827262524232221
+
+theorem stack16c : memBytes stk 0x1020 16 = some (valBytes (.mk 128 i128c)) := by
+  rw [stack_slot16 _ (by omega)]; decide
+
+/-- An `int` in the slot at `0x1010` is its 4 bytes, 17–20, not the
+slot's padding 21–24. -/
+theorem stack4 : memBytes stk 0x1010 4 = some (valBytes (.mk 32 0x14131211)) := by
+  rw [memBytes, show List.range 4 = [0, 1, 2, 3] from rfl]
+  simp only [List.mapM_cons, List.mapM_nil, byte_stk]
+  rw [ite_t' (by omega), ite_t' (by omega), ite_t' (by omega), ite_t' (by omega)]
+  decide
+
+/-- The seventh and eighth arguments are in the stack slots above the
+return address, inside the window. -/
+theorem argsAt_stack : ArgsAt eight stkMd 0x1018 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
+    cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | 6, hv, ha => 
+    cases hv; cases ha
+    refine ⟨by dsimp only [InWindow]; decide, ?_⟩
+    exact stack7
+  | 7, hv, ha =>
+    cases hv; cases ha
+    refine ⟨by dsimp only [InWindow]; decide, ?_⟩
+    exact stack8
+  | _ + 8, hv, _ => simp [eight] at hv
+
+/-- ... and not when the window ends below the eighth, though its bytes
+are mapped. -/
+theorem not_argsAt_stack_window : ¬ ArgsAt eight stkMd 0x1010 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  have := (h 7 _ _ rfl rfl).1
+  dsimp only [InWindow] at this; revert this; decide
+
+/-- ... nor when the window ends inside the eighth. -/
+theorem not_argsAt_stack_crossing : ¬ ArgsAt eight stkMd 0x1014 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  have := (h 7 _ _ rfl rfl).1
+  dsimp only [InWindow] at this; revert this; decide
+
+/-- Seven bytes `[0x1008, 0x100F)` mapped to zero, the eighth unmapped. -/
+def hole : DataMem := fill (fun _ => 0) ∅ 0x1008 7
+
+theorem byte_hole (a : Nat) : X64.byte hole a = if 0x1008 ≤ a ∧ a < 0x1008 + 7 then some 0 else none := by
+  unfold hole; rw [byte_fill _ _ _ _ (by omega)]
+  have : X64.byte (∅ : DataMem) a = none := by unfold X64.byte; split <;> simp
+  rw [this]
+
+/-- A stack argument with an unmapped byte inside the window is not
+there, though its value is zero. -/
+theorem not_argsAt_hole :
+    ¬ ArgsAt (List.replicate 7 (.mk 64 0)) { regs := { rsp := 0x1000 }, dmem := hole } 0x1028 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  have := (h 6 _ _ rfl rfl).2
+  change memBytes hole 0x1008 8 = _ at this
+  rw [memBytes, show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl] at this
+  simp only [List.mapM_cons, List.mapM_nil, byte_hole] at this
+  rw [ite_t' (by omega), ite_t' (by omega), ite_t' (by omega), ite_t' (by omega), ite_t' (by omega),
+    ite_t' (by omega), ite_t' (by omega), ite_f' (by omega)] at this
+  simp at this
+
+/-- An `__int128` argument with two INTEGER registers free takes `%rdi`
+(low half) and `%rsi` (high half) ... -/
+theorem argsAt_int128_regs : ArgsAt [.mk 128 i128a] (md 0x100F0E0D0C0B0A09 0x1817161514131211 0 0x1000) 0x1008 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha => cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | _ + 1, hv, _ => simp at hv
+
+/-- ... not the other way round. -/
+theorem not_argsAt_int128_regs_swapped :
+    ¬ ArgsAt [.mk 128 i128a] (md 0x1817161514131211 0x100F0E0D0C0B0A09 0 0x1000) 0x1008 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  have := (h 0 _ _ rfl rfl).2
+  revert this; decide
+
+/-- An `__int128` needs two INTEGER registers: with only `%r9` left it
+goes on the stack whole, and the next `long` still takes `%r9`. -/
+theorem argsAt_int128_spill :
+    ArgsAt [.mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .mk 128 i128a, .mk 64 9]
+      { regs := { rsp := 0x1000, r9 := 9 }, dmem := stk } 0x1028 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 6, hv, ha =>
+    cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | 5, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack16a⟩
+  | _ + 7, hv, _ => simp at hv
+
+/-- A stack `__int128` is 16-byte aligned: after one stack `long` (at
+offset 0) it is at offset 16, not 8. -/
+theorem argsAt_int128_aligned :
+    ArgsAt [.mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0x100F0E0D0C0B0A09, .mk 128 i128b]
+      { regs := { rsp := 0x1000 }, dmem := stk } 0x1028 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
+    cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | 6, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack7⟩
+  | 7, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack16b⟩
+  | _ + 8, hv, _ => simp at hv
+
+/-- Nine `double`s interleaved with `long`s: the doubles take `%xmm0`–`%xmm7`
+in order and the ninth goes on the stack; the longs take `%rdi`, `%rsi`. -/
+def mixed : List AbiVal :=
+  [.sse 64 10, .mk 64 1, .sse 64 11, .sse 64 12, .mk 64 2, .sse 64 13, .sse 64 14, .sse 64 15, .sse 64 16,
+   .sse 64 17, .sse 64 0x100F0E0D0C0B0A09]
+
+def mixedMd : MachineData :=
+  { regs := { rdi := 1, rsi := 2, rax := 8, rsp := 0x1000 }, dmem := stk,
+    zmms := { zmm0 := (10 : BitVec 64).setWidth 512, zmm1 := (11 : BitVec 64).setWidth 512,
+              zmm2 := (12 : BitVec 64).setWidth 512, zmm3 := (13 : BitVec 64).setWidth 512,
+              zmm4 := (14 : BitVec 64).setWidth 512, zmm5 := (15 : BitVec 64).setWidth 512,
+              zmm6 := (16 : BitVec 64).setWidth 512, zmm7 := (17 : BitVec 64).setWidth 512 } }
+
+theorem stack7_sse : memBytes stk 0x1008 8 = some (valBytes (.sse 64 0x100F0E0D0C0B0A09)) := stack7
+
+theorem argsAt_mixed : ArgsAt mixed mixedMd 0x1028 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha | 6, hv, ha | 7, hv, ha
+  | 8, hv, ha | 9, hv, ha =>
+    cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | 10, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack7_sse⟩
+  | _ + 11, hv, _ => simp [mixed] at hv
+
+/-- `%al = 8` bounds them: only eight are in vector registers. -/
+theorem alOk_mixed : AlOk mixed mixedMd := ⟨_, rfl, by decide, by decide⟩
+
+/-- `%al = 7` undercounts the eight vector registers they take. -/
+theorem not_alOk_mixed_seven : ¬ AlOk mixed { mixedMd with regs := { mixedMd.regs with rax := 7 } } := by
+  rintro ⟨tys, htys, h, -⟩
+  cases htys; revert h; decide
+
+/-! ## `%al` -/
+
+/-- `%al = 0` bounds the vector registers of an all-INTEGER call. -/
+theorem alOk_ints : AlOk [.mk 64 5] (md 5 0 0 0x1000) := ⟨_, rfl, by decide, by decide⟩
+
+/-- `%al` is an upper bound, not an exact count, and only its low byte
+counts: `%rax = 0x102` gives `%al = 2` for one `double`. -/
+theorem alOk_bound : AlOk [.sse 64 0] (md 0 0 0x102 0x1000) := ⟨_, rfl, by decide, by decide⟩
+
+/-- `%al` must count a `double` argument. -/
+theorem not_alOk_double : ¬ AlOk [.sse 64 0] (md 0 0 0 0x1000) := by
+  rintro ⟨tys, htys, h, -⟩
+  cases htys; revert h; decide
+
+/-- `%al` is at most 8. -/
+theorem not_alOk_nine : ¬ AlOk [] (md 0 0 9 0x1000) := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys; revert h; decide
+
+/-! ## Results -/
+
+/-- An `__int128` result is in `%rax` (low half) and `%rdx` (high half). -/
+theorem retAt_int128 :
+    RetAt (some (.mk 128 ((2 : BitVec 128) <<< 64 ||| 1))) { regs := { rax := 1, rdx := 2 } } :=
+  ⟨_, rfl, by rw [show retLocOf (some (.scalar (.int128 false))) =
+    .regs [⟨.gpr .rax, 0, 8⟩, ⟨.gpr .rdx, 8, 8⟩] from by decide]; decide⟩
+
+theorem not_retAt_int128_swapped :
+    ¬ RetAt (some (.mk 128 ((2 : BitVec 128) <<< 64 ||| 1))) { regs := { rax := 2, rdx := 1 } } := by
+  rintro ⟨ty, hty, h⟩
+  cases hty; rw [show retLocOf (some (.scalar (.int128 false))) =
+    .regs [⟨.gpr .rax, 0, 8⟩, ⟨.gpr .rdx, 8, 8⟩] from by decide] at h; revert h; decide
+
+/-- A `double` result is in `%xmm0`, not `%rax`. -/
+theorem not_retAt_double_in_rax : ¬ RetAt (some (.sse 64 1)) { regs := { rax := 1 } } := by
+  rintro ⟨ty, hty, h⟩
+  cases hty
+  rw [show retLocOf (some (.scalar .double)) = .regs [⟨.xmm 0, 0, 8⟩] from by decide] at h
+  simp [piecesBytes, regVal, valBytes, leBytes] at h
+  have := h 0 (by decide)
+  simp [zmmZero] at this
+
+/-- A `double` result in `%xmm0`. -/
+theorem retAt_double : RetAt (some (.sse 64 0x4000000000000000)) (md 0 0 1 0x1000 0x4000000000000000) := by
+  refine ⟨_, rfl, ?_⟩
+  rw [show retLocOf (some (.scalar .double)) = .regs [⟨.xmm 0, 0, 8⟩] from by decide]
+  decide
+
+/-- A `float` result is the low 32 bits of `%xmm0`. -/
+theorem retAt_float : RetAt (some (.sse 32 0x3F800000)) (md 0 0 1 0x1000 0xDEADBEEF3F800000) := by
+  refine ⟨_, rfl, ?_⟩
+  rw [show retLocOf (some (.scalar .float)) = .regs [⟨.xmm 0, 0, 4⟩] from by decide]
+  decide
+
+/-- An eight-byte aggregate is no INTEGER scalar: not an argument in
+`%rdi`, nor a result in `%rax`, though its bytes are there. -/
+theorem not_argsAt_agg8 : ¬ ArgsAt [.agg [1, 0, 0, 0, 0, 0, 0, 0]] (md 1 0 0 0x1000) 0x1008 := by
+  rintro ⟨tys, htys, -⟩; cases htys
+
+theorem not_retAt_agg8 : ¬ RetAt (some (.agg [1, 0, 0, 0, 0, 0, 0, 0])) { regs := { rax := 1 } } := by
+  rintro ⟨ty, hty, -⟩; cases hty
+
+/-- An aggregate result has no case. -/
+theorem not_retAt_agg : ¬ RetAt (some (.agg [0])) {} := by
+  rintro ⟨ty, hty, -⟩; cases hty
+
+/-- An argument the environment did not pass (`AbiVal.unread`) has no
+case yet: no machine state holds it as an argument, even one whose
+`%rdi` is anything at all. -/
+theorem not_argsAt_unread (x : UInt64) : ¬ ArgsAt [.unread false 64] (md x 0 0 0x1000) 0x1008 := by
+  rintro ⟨tys, htys, -⟩; cases htys
+
+/-! ## Calls out -/
+
+/-- A context where `f` is at `0x2000` and `[0x3000, 0x3004)` is a static
+volatile object. -/
+def X : Ctx := { addr := fun s => if s = "f" then some 0x2000 else none, volRanges := [(0x3000, 0x3004)] }
+
+/-- A call out to `f()`, aligned (`%rsp + 8` a multiple of 16), with the
+direction flag clear and `%al = 0`. -/
+theorem abiMatch_callOut : AbiMatch X (.extCall "f" []) (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) :=
+  ⟨rfl, ⟨_, rfl, by decide, fun i _ _ hv => by simp at hv⟩, ⟨_, rfl, by decide, by decide⟩, rfl, by decide⟩
+
+/-- A misaligned call out does not match. -/
+theorem not_abiMatch_misaligned : ¬ AbiMatch X (.extCall "f" []) (.callOut 0x2000 (md 0 0 0 0x1000) 0x2000) := by
+  rintro ⟨-, -, -, -, h⟩; revert h; decide
+
+/-- A call out with the direction flag set does not match. -/
+theorem not_abiMatch_df : ¬ AbiMatch X (.extCall "f" []) (.callOut 0x2000 { md 0 0 0 0x1008 with df := true } 0x2000) := by
+  rintro ⟨-, -, -, h, -⟩; cases h
+
+/-- A call out to another address does not match `f`. -/
+theorem not_abiMatch_callOut_addr : ¬ AbiMatch X (.extCall "f" []) (.callOut 0x2004 (md 0 0 0 0x1008) 0x2000) := by
+  rintro ⟨h, -⟩; cases h
+
+/-- A call out whose arguments are not where the psABI puts them does not
+match. -/
+theorem not_abiMatch_callOut_args : ¬ AbiMatch X (.extCall "f" [.mk 64 5]) (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) := by
+  rintro ⟨-, ⟨tys, htys, -, h⟩, -⟩
+  cases htys
+  have := (h 0 _ _ rfl rfl).2
+  revert this; decide
+
+/-- A call out with eight `long`s, the last two in the stack slots above
+the return address, `%rsp + 8` aligned. -/
+def eightB : List AbiVal := [.mk 64 5, .mk 64 7, .mk 64 3, .mk 64 4, .mk 64 6, .mk 64 8,
+  .mk 64 0x1817161514131211, .mk 64 0x201F1E1D1C1B1A19]
+
+def callMd : MachineData := { stkMd with regs := { stkMd.regs with rsp := 0x1008 } }
+
+theorem abiMatch_callOut_stack : AbiMatch X (.extCall "f" eightB) (.callOut 0x2000 callMd 0x1028) := by
+  refine ⟨rfl, ⟨_, rfl, by decide, ?_⟩, ⟨_, rfl, by decide, by decide⟩, rfl, by decide⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
+    cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | 6, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack8⟩
+  | 7, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack9⟩
+  | _ + 8, hv, _ => simp [eightB] at hv
+
+/-- ... and not if a spilled argument's byte differs. -/
+theorem not_abiMatch_callOut_stack_byte :
+    ¬ AbiMatch X (.extCall "f" (eightB.set 7 (.mk 64 0x201F1E1D1C1B1A18))) (.callOut 0x2000 callMd 0x1028) := by
+  rintro ⟨-, ⟨tys, htys, -, h⟩, -⟩
+  cases htys
+  have := (h 7 _ _ rfl rfl).2
+  change memBytes stk 0x1018 8 = _ at this
+  rw [stack9] at this; revert this; decide
+
+/-- A call out's stack window ends at its own `top`: the seventh `long`,
+mapped correctly at `top`, is not an argument. -/
+theorem not_abiMatch_callOut_top :
+    ¬ AbiMatch X (.extCall "f" ((eightB.take 6) ++ [.mk 64 0x1817161514131211])) (.callOut 0x2000 callMd 0x1010) := by
+  rintro ⟨-, ⟨tys, htys, -, h⟩, -⟩
+  cases htys
+  have := (h 6 _ _ rfl rfl).1
+  dsimp only [InWindow] at this; revert this; decide
+
+/-- A call out passing a `double` in `%xmm0` with `%al = 1`. -/
+theorem abiMatch_callOut_sse :
+    AbiMatch X (.extCall "f" [.sse 64 0x4000000000000000]) (.callOut 0x2000 (md 0 0 1 0x1008 0x4000000000000000) 0x2000) := by
+  refine ⟨rfl, ⟨_, rfl, by decide, ?_⟩, ⟨_, rfl, by decide, by decide⟩, rfl, by decide⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha => cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | _ + 1, hv, _ => simp at hv
+
+/-- A call out, `%rsp + 8` 16-byte aligned, spilling an `int` (its 4
+bytes; the slot's padding is not read) then an `__int128` at the next
+16-byte-aligned address, `0x1020`. -/
+theorem abiMatch_callOut_int_int128 :
+    AbiMatch X (.extCall "f" [.mk 64 5, .mk 64 7, .mk 64 3, .mk 64 4, .mk 64 6, .mk 64 8, .mk 32 0x14131211, .mk 128 i128c]) (.callOut 0x2000 callMd 0x1030) := by
+  refine ⟨rfl, ⟨_, rfl, by decide, ?_⟩, ⟨_, rfl, by decide, by decide⟩, rfl, by decide⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
+    cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | 6, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack4⟩
+  | 7, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack16c⟩
+  | _ + 8, hv, _ => simp at hv
+
+/-- A call out passing a `double` with `%al = 0` does not match. -/
+theorem not_abiMatch_callOut_al :
+    ¬ AbiMatch X (.extCall "f" [.sse 64 0]) (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) := by
+  rintro ⟨-, -, ⟨tys, htys, h, -⟩, -⟩
+  cases htys; revert h; decide
+
+/-- A call in at `fa` with its argument in `%rdi`. -/
+theorem abiMatch_callIn : AbiMatch X (.callIn 0x2000 [.mk 64 5] []) (.callIn 0x2000 (md 5 0 0 0x1000) 0x1008 []) := by
+  refine ⟨rfl, rfl, _, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha => cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | _ + 1, hv, _ => simp at hv
+
+theorem not_abiMatch_callIn_addr : ¬ AbiMatch X (.callIn 0x2000 [] []) (.callIn 0x2004 (md 0 0 0 0x1000) 0x1008 []) := by
+  rintro ⟨h, -⟩; cases h
+
+theorem not_abiMatch_callIn_args : ¬ AbiMatch X (.callIn 0x2000 [.mk 64 5] []) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 []) := by
+  rintro ⟨-, -, tys, htys, -, h⟩
+  cases htys
+  have := (h 0 _ _ rfl rfl).2
+  revert this; decide
+
+/-- A return from the environment, or out of our code, has its result in
+the psABI's registers. -/
+theorem not_abiMatch_extRet : ¬ AbiMatch X (.extRet (some (.mk 64 1)) []) (.extRet { regs := { rdx := 1 } } []) := by
+  rintro ⟨-, ty, hty, h⟩
+  cases hty
+  rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide] at h
+  revert h; decide
+
+theorem not_abiMatch_retOut : ¬ AbiMatch X (.retOut (some (.mk 64 1))) (.retOut { regs := { rdx := 1 } }) := by
+  rintro ⟨ty, hty, h⟩
+  cases hty
+  rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide] at h
+  revert h; decide
+
+/-- Both returns match a nonzero result in `%rax`. -/
+theorem abiMatch_extRet : AbiMatch X (.extRet (some (.mk 64 1)) []) (.extRet { regs := { rax := 1 } } []) := by
+  refine ⟨rfl, _, rfl, ?_⟩
+  rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide]
+  decide
+
+theorem abiMatch_retOut : AbiMatch X (.retOut (some (.mk 64 1))) (.retOut { regs := { rax := 1 } }) := by
+  refine ⟨_, rfl, ?_⟩
+  rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide]
+  decide
+
+/-- The environment's operations must be the same. -/
+theorem not_abiMatch_callIn_ops :
+    ¬ AbiMatch X (.callIn 0x2000 [] [.output 1 0x41]) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.output 1 0x42]) := by
+  rintro ⟨-, h, -⟩; simp at h
+
+theorem not_abiMatch_extRet_ops : ¬ AbiMatch X (.extRet none [.output 1 0x41]) (.extRet {} []) := by
+  rintro ⟨h, -⟩; simp at h
+
+theorem not_abiMatch_envStep_ops : ¬ AbiMatch X (.envStep [.output 1 0x41]) (.envStep [.output 2 0x41]) := by
+  intro h; simp [AbiMatch] at h
+
+theorem not_abiMatch_exit_status : ¬ AbiMatch X (.exit 3 []) (.exit 4 []) := by
+  rintro ⟨h, -⟩; simp at h
+
+theorem not_abiMatch_exit_ops : ¬ AbiMatch X (.exit 3 [.output 1 0x41]) (.exit 3 []) := by
+  rintro ⟨-, h⟩; simp at h
+
+theorem not_abiMatch_abort_ops : ¬ AbiMatch X (.abort [.output 1 0x41]) (.abort []) := by
+  intro h; simp [AbiMatch] at h
+
+/-- ... and equal nonempty operations match. -/
+theorem abiMatch_callIn_ops :
+    AbiMatch X (.callIn 0x2000 [] [.output 1 0x41]) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.output 1 0x41]) :=
+  ⟨rfl, rfl, _, rfl, by decide, fun i _ _ hv => by simp at hv⟩
+
+theorem abiMatch_extRet_ops : AbiMatch X (.extRet none [.output 1 0x41]) (.extRet {} [.output 1 0x41]) := ⟨rfl, trivial⟩
+
+theorem abiMatch_envStep_ops : AbiMatch X (.envStep [.write 0x5000 1]) (.envStep [.write 0x5000 1]) := rfl
+
+theorem abiMatch_exit_ops : AbiMatch X (.exit 3 [.output 1 0x41]) (.exit 3 [.output 1 0x41]) := ⟨rfl, rfl⟩
+
+theorem abiMatch_abort_ops : AbiMatch X (.abort [.output 1 0x41]) (.abort [.output 1 0x41]) := rfl
+
+/-- A call in reads a stack argument from the free stack: the window
+ends at the event's `top` ... -/
+theorem abiMatch_callIn_stack : AbiMatch X (.callIn 0x2000 eight []) (.callIn 0x2000 stkMd 0x1018 []) :=
+  ⟨rfl, rfl, argsAt_stack⟩
+
+/-- ... so the same mapped bytes do not match when the eighth reaches into
+the suspended caller's frame above `top`. -/
+theorem not_abiMatch_callIn_stack_top : ¬ AbiMatch X (.callIn 0x2000 eight []) (.callIn 0x2000 stkMd 0x1014 []) :=
+  fun ⟨_, _, h⟩ => not_argsAt_stack_crossing h
+
+/-- The closed model's return from `main` is `exit(status)`. -/
+theorem abiMatch_mainExit : AbiMatch X (.extCall "exit" [.mk 32 3]) (.mainExit 3) := ⟨rfl, rfl⟩
+
+theorem not_abiMatch_mainExit_status : ¬ AbiMatch X (.extCall "exit" [.mk 32 3]) (.mainExit 4) := by
+  rintro ⟨-, h⟩; simp at h
+
+theorem not_abiMatch_mainExit_name : ¬ AbiMatch X (.extCall "f" [.mk 32 3]) (.mainExit 3) := by
+  rintro ⟨h, -⟩; simp at h
+
+/-! ## Volatile accesses -/
+
+/-- A write of 4 bytes to the static volatile object is the source's
+volatile write of that value. -/
+theorem accsMatch_vol : AccsMatch X [.write 0x3000 [1, 0, 0, 0]] [.vol true 0x3000 (.mk 32 1)] :=
+  .vol .nil rfl (by decide) (by decide)
+
+/-- ... and not of another value. -/
+theorem not_accsMatch_vol_value : ¬ AccsMatch X [.write 0x3000 [1, 0, 0, 0]] [.vol true 0x3000 (.mk 32 2)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | vol _ _ _ hb => revert hb; decide
+
+/-- An access matched by no source event must not touch the static
+volatile object ... -/
+theorem not_accsMatch_unmatched_vol : ¬ AccsMatch X [.read 0x3002 [0]] [] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- ... nor straddle its start ... -/
+theorem not_accsMatch_unmatched_straddle : ¬ AccsMatch X [.read 0x2fff [0, 0]] [] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- ... and a read is not a volatile write ... -/
+theorem not_accsMatch_kind : ¬ AccsMatch X [.read 0x3000 [1, 0, 0, 0]] [.vol true 0x3000 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- ... nor has fewer bytes than the value's width ... -/
+theorem not_accsMatch_vol_width : ¬ AccsMatch X [.write 0x3000 [1]] [.vol true 0x3000 (.mk 9 0x101)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | vol _ _ hw _ => revert hw; decide
+
+/-- An extra access to the static volatile object after the matched one
+does not match. -/
+theorem not_accsMatch_extra_vol :
+    ¬ AccsMatch X [.write 0x3000 [1, 0, 0, 0], .read 0x3000 [0, 0, 0, 0]] [.vol true 0x3000 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | vol h _ _ _ =>
+    cases h with
+    | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- A source access the machine does not make does not match. -/
+theorem not_accsMatch_missing_vol :
+    ¬ AccsMatch X [.read 0x3000 [1, 0, 0, 0]] [.vol false 0x3000 (.mk 32 1), .vol true 0x3000 (.mk 32 2)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | vol h _ _ _ => cases h
+
+/-- An empty access is no volatile event of an `unread` value of width 0,
+though its bytes are that value's (none): only a call in's arguments may
+be `unread`. -/
+theorem not_accsMatch_vol_unread : ¬ AccsMatch X [.read 0x3000 []] [.vol false 0x3000 (.unread false 0)] := by
+  intro h
+  cases h with
+  | skip _ h => cases h
+  | vol _ hu _ _ => cases hu
+
+/-- An empty access touches nothing. -/
+theorem accsMatch_empty : AccsMatch X [.read 0x3002 []] [] := by
+  refine .skip ?_ .nil
+  rintro ⟨r, -, -, h, -⟩
+  revert h; decide
+
+/-- ... but may touch anything else. -/
+theorem accsMatch_unmatched_other : AccsMatch X [.read 0x3004 [0]] [] := by
+  refine .skip ?_ .nil
+  rintro ⟨r, hr, -, -, h1, h2⟩
+  simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
+
+/-- A block of two volatile events is one instruction's read and write,
+in order. -/
+theorem evMatch_rmw :
+    EvMatch X (.mem [.read 0x3000 [1, 0, 0, 0], .write 0x3000 [2, 0, 0, 0]])
+      [.vol false 0x3000 (.mk 32 1), .vol true 0x3000 (.mk 32 2)] :=
+  .mem (.vol (.vol .nil rfl (by decide) (by decide)) rfl (by decide) (by decide))
+
+/-- ... and not in the other order ... -/
+theorem not_evMatch_rmw_reordered :
+    ¬ EvMatch X (.mem [.read 0x3000 [1, 0, 0, 0], .write 0x3000 [2, 0, 0, 0]])
+      [.vol true 0x3000 (.mk 32 2), .vol false 0x3000 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | mem h =>
+    cases h with
+    | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- ... nor at another address. -/
+theorem not_evMatch_vol_addr :
+    ¬ EvMatch X (.mem [.write 0x3000 [1, 0, 0, 0]]) [.vol true 0x3004 (.mk 32 1)] := by
+  intro h
+  cases h with
+  | one h => exact (h : False).elim
+  | mem h =>
+    cases h with
+    | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- A machine event other than an access is one C event it matches. -/
+theorem evMatch_callOut : EvMatch X (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) [.extCall "f" []] :=
+  .one abiMatch_callOut
+
+theorem not_evMatch_callOut_addr : ¬ EvMatch X (.callOut 0x2004 (md 0 0 0 0x1008) 0x2000) [.extCall "f" []] := by
+  intro h
+  cases h with
+  | one h => exact not_abiMatch_callOut_addr h
+
+/-- One instruction may make an ordinary access, then a volatile one
+outside the static volatile ranges (to an automatic volatile object). -/
+theorem evMatch_skip_then_vol :
+    EvMatch X (.mem [.read 0x5000 [7], .write 0x4000 [1, 0, 0, 0]]) [.vol true 0x4000 (.mk 32 1)] := by
+  refine .mem (.skip ?_ (.vol .nil rfl (by decide) (by decide)))
+  rintro ⟨r, hr, -, -, h1, h2⟩
+  simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
+
+/-- An instruction's ordinary accesses are no C event; an observable
+machine event is never none. -/
+theorem evMatch_ordinary : EvMatch X (.mem [.read 0x5000 [7]]) [] := by
+  refine .mem (.skip ?_ .nil)
+  rintro ⟨r, hr, -, -, h1, h2⟩
+  simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
+
+theorem not_evMatch_callOut_empty : ¬ EvMatch X (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) [] := by
+  intro h; cases h
+
+/-! ## The domain -/
+
+open CFrontend.Ast in
+/-- `int printf(const char *, ...)`. -/
+def printfTy : CFrontend.Ast.FunType :=
+  .mk (.ofType (.int .int)) [.ofType (.pointer (.ofType (.int .char)))] true true
+
+/-- A variadic call out is covered, and a call in through the same type is
+not. -/
+theorem sigCovered_printf_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] printfTy = true := by decide
+theorem not_sigCovered_printf_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[] printfTy = false := by decide
+
+open CFrontend.Ast in
+/-- `int f(long double)` and `struct s f(void)` are not covered. -/
+theorem not_sigCovered_longDouble :
+    SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[]
+      (.mk (.ofType (.int .int)) [.ofType (.float .longDouble)] false true) = false := by decide
+
+open CFrontend.Ast in
+theorem not_sigCovered_struct_ret :
+    SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] (.mk (.ofType (.composite 0)) [] false true) = false := by
+  decide
+
+/-- The composites of a program declaring `__va_list_tag`. -/
+def vaCs : Array CFrontend.Ast.Composite :=
+  #[{ tag := some "__va_list_tag", isUnion := false, members := #[], size := 24, align := 8, complete := true,
+      hasFlexibleArray := false, packed := false }]
+
+open CFrontend.Ast in
+/-- `void vf(va_list)`: a call out may pass a `va_list`, a call in may not. -/
+def vfTy : FunType := .mk (.ofType .void) [.ofType (.pointer (.ofType (.composite 0)))] false true
+
+/-- A program's own `struct __va_list_tag` (composite 1) is an ordinary
+structure: a call in may take a pointer to it. -/
+def ownCs : Array CFrontend.Ast.Composite :=
+  vaCs.push
+    { tag := some "__va_list_tag", isUnion := false, members := #[], size := 4, align := 4, complete := true,
+      hasFlexibleArray := false, packed := false }
+
+open CFrontend.Ast in
+def ownTy : FunType := .mk (.ofType .void) [.ofType (.pointer (.ofType (.composite 1)))] false true
+
+theorem sigCovered_own_tag_in : SigCovered .inbound CFrontend.Target.x86_64_linux ownCs #[] ownTy = true := by decide
+theorem not_sigCovered_builtin_in : SigCovered .inbound CFrontend.Target.x86_64_linux ownCs #[] vfTy = false := by decide
+
+theorem sigCovered_vaList_out : SigCovered .outbound CFrontend.Target.x86_64_linux vaCs #[] vfTy = true := by decide
+theorem not_sigCovered_vaList_in : SigCovered .inbound CFrontend.Target.x86_64_linux vaCs #[] vfTy = false := by decide
+
+open CFrontend.Ast in
+/-- A type without a prototype lists no parameters: a call in to such a
+definition (`int f(ap) va_list ap; ...`) is not covered, nor is a call
+out through such a declaration (`int f();`, which may pass a structure). -/
+def knrTy : FunType := .mk (.ofType (.int .int)) [] false false
+
+theorem not_sigCovered_knr_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[] knrTy = false := by decide
+theorem not_sigCovered_knr_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] knrTy = false := by decide
+
+open CFrontend.Ast in
+/-- A bit-field width type is no parameter type of the slice. -/
+theorem not_sigCovered_bits :
+    SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[]
+      (.mk (.ofType .void) [.ofType (.int (.bits false 40))] false true) = false := by decide
+
+open CFrontend.Ast in
+/-- `double f(float)` is covered, both ways. -/
+def fdTy : FunType := .mk (.ofType (.float .double)) [.ofType (.float .float)] false true
+
+theorem sigCovered_float_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] fdTy = true := by decide
+theorem sigCovered_float_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[] fdTy = true := by decide
+
+/-- An enum table: a complete `enum E` compatible with `int`, and an
+incomplete one. -/
+def es : Array CFrontend.Ast.EnumInfo :=
+  #[{ tag := some "E", compatible := .int, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true },
+    { tag := some "P", compatible := .uint, fixedUnderlying := false, enumerators := #[], complete := false }]
+
+open CFrontend.Ast in
+/-- `enum E get(void)` is covered, as its compatible integer type; an
+incomplete enumeration is not. -/
+theorem sigCovered_enum : SigCovered .outbound CFrontend.Target.x86_64_linux #[] es
+    (.mk (.ofType (.enum 0)) [] false true) = true := by decide
+
+open CFrontend.Ast in
+theorem not_sigCovered_enum_incomplete : SigCovered .outbound CFrontend.Target.x86_64_linux #[] es
+    (.mk (.ofType (.enum 1)) [] false true) = false := by decide
+
+open CFrontend.Ast in
+/-- `int cb(_Atomic int)` is covered, as its non-atomic type. -/
+theorem sigCovered_atomic : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[]
+    (.mk (.ofType (.int .int)) [.ofType (.atomic (.int .int) 4 4)] false true) = true := by decide
+
+open CFrontend.Ast in
+/-- `void cb(_Atomic enum E)`: a call out may pass an enumeration; a
+definition binding one is not covered (`not_defCovered_enum_param`). -/
+def enumParamTy : FunType := .mk (.ofType .void) [.ofType (.atomic (.enum 0) 4 4)] false true
+
+theorem sigCovered_enum_param_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] es enumParamTy = true := by
+  decide
+
+
+open CFrontend.Ast in
+/-- An atomic `va_list` pointer parameter is a `va_list` parameter too. -/
+def atomicVfTy : FunType :=
+  .mk (.ofType .void) [.ofType (.atomic (.pointer (.ofType (.composite 0))) 8 8)] false true
+
+theorem sigCovered_atomic_vaList_out : SigCovered .outbound CFrontend.Target.x86_64_linux vaCs #[] atomicVfTy = true := by
+  decide
+theorem not_sigCovered_atomic_vaList_in :
+    SigCovered .inbound CFrontend.Target.x86_64_linux vaCs #[] atomicVfTy = false := by decide
+
+open CFrontend.Ast in
+/-- `long double` is excluded as a type, not only by its format: on the
+target where it is binary64, it is still no scalar of the slice. -/
+theorem not_sigCovered_longDouble64 :
+    SigCovered .outbound CFrontend.Target.x86_64_linux_ldbl64 #[] #[]
+      (.mk (.ofType (.int .int)) [.ofType (.float .longDouble)] false true) = false := by decide
+
+open CFrontend.Ast in
+/-- A parameter as the body binds it: declared with `t`, passed as `t`. -/
+def param (t : CType) : Param :=
+  let v : LocalVar := { (default : LocalVar) with name := "p", type := .ofType t, align := 4 }
+  { (default : Param) with var := v, incoming := .ofType t }
+
+open CFrontend.Ast in
+/-- `int cb(int);` then `int cb(enum E e) { ... }`: the type records the
+declaration's `int`, the body binds an `enum E`, so a call in is not
+covered; with an `int` body it is. -/
+def cbTy : FunType := .mk (.ofType (.int .int)) [.ofType (.int .int)] false true
+
+open CFrontend.Ast in
+theorem not_defCovered_enum_body :
+    DefCovered CFrontend.Target.x86_64_linux #[] es cbTy { (default : FunctionBody) with params := #[param (.enum 0)] } =
+      false := by decide
+
+open CFrontend.Ast in
+theorem defCovered_int_body :
+    DefCovered CFrontend.Target.x86_64_linux #[] es cbTy { (default : FunctionBody) with params := #[param (.int .int)] } =
+      true := by decide
+
+open CFrontend.Ast in
+theorem not_defCovered_vaList_body :
+    DefCovered CFrontend.Target.x86_64_linux vaCs es cbTy
+      { (default : FunctionBody) with params := #[param (.pointer (.ofType (.composite 0)))] } = false := by decide
+
+open CFrontend.Ast in
+/-- A covered body does not cover a variadic type. -/
+theorem not_defCovered_variadic :
+    DefCovered CFrontend.Target.x86_64_linux #[] es printfTy
+      { (default : FunctionBody) with params := #[param (.pointer (.ofType (.int .char)))] } = false := by decide
+
+open CFrontend.Ast in
+/-- `int cb(int);` then `int cb(x) int x; { ... }`: a K&R definition, its
+parameter passed as its promoted type, is covered. -/
+theorem defCovered_knr_body :
+    DefCovered CFrontend.Target.x86_64_linux #[] es cbTy
+      { (default : FunctionBody) with params := #[param (.int .int)], knr := true } = true := by decide
+
+open CFrontend.Ast in
+/-- A definition binding an `_Atomic enum E` parameter is not covered. -/
+theorem not_defCovered_enum_param :
+    DefCovered CFrontend.Target.x86_64_linux #[] es enumParamTy
+      { (default : FunctionBody) with params := #[param (.atomic (.enum 0) 4 4)] } = false := by decide
+
+open CFrontend.Ast in
+/-- `int cb(enum E);` then `int cb(int x) { ... }` (`E` compatible with
+the parameter's type): the type keeps the enumeration, but the body binds
+an integer, so a call in is covered. -/
+theorem defCovered_enum_type_int_body :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [.ofType (.enum 0)] false true)
+      { (default : FunctionBody) with params := #[param (.int .int)] } = true := by decide
+
+open CFrontend.Ast in
+/-- An empty-list definition `int cb() { ... }` binds nothing: covered,
+with or without a prototype. -/
+theorem defCovered_empty_list :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false) default = true := by
+  decide
+
+open CFrontend.Ast in
+/-- A definition binding a structure, or returning one, is not covered. -/
+theorem not_defCovered_struct_param :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType .void) [.ofType (.composite 0)] false true)
+      { (default : FunctionBody) with params := #[param (.composite 0)] } = false := by decide
+
+open CFrontend.Ast in
+theorem not_defCovered_struct_ret :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.composite 0)) [] false true) default = false := by
+  decide
+
+open CFrontend.Ast in
+/-- A K&R `float` parameter, passed as a `double`. -/
+def knrFloat : Param := { param (.float .float) with incoming := .ofType (.float .double) }
+
+open CFrontend.Ast in
+/-- `int cb(x) float x; { ... }` with no prototype: the caller passes a
+`double`, which the body binds as a `float`; covered. -/
+theorem defCovered_knr_float :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false)
+      { (default : FunctionBody) with knr := true, params := #[knrFloat] } = true := by decide
+
+open CFrontend.Ast in
+/-- `float cb(x) _Atomic float x; { ... }`: the pinned frontend records
+`_Atomic float` as the passed type, not `double`, so it is not covered. -/
+theorem not_defCovered_knr_atomic :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.float .float)) [] false false)
+      { (default : FunctionBody) with knr := true, params := #[param (.atomic (.float .float) 4 4)] } = false := by
+  decide
+
+open CFrontend.Ast in
+/-- `int cb(x) _Atomic int x; { ... }`: the promotions leave `_Atomic int`
+alone, so it is covered. -/
+theorem defCovered_knr_atomic_int :
+    DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false)
+      { (default : FunctionBody) with knr := true, params := #[param (.atomic (.int .int) 4 4)] } = true := by
+  decide
+
+open CFrontend.Ast in
+/-- A definition binding an atomic `va_list` pointer is not covered. -/
+theorem not_defCovered_atomic_vaList_body :
+    DefCovered CFrontend.Target.x86_64_linux vaCs es cbTy
+      { (default : FunctionBody) with params := #[param (.atomic (.pointer (.ofType (.composite 0))) 8 8)] } = false := by
+  decide
+
+/-- An empty volatile range touches nothing. -/
+def Xe : Ctx := { addr := fun _ => none, volRanges := [(0x3001, 0x3001)] }
+
+theorem accsMatch_empty_range : AccsMatch Xe [.read 0x3000 [0, 0]] [] := by
+  refine .skip ?_ .nil
+  rintro ⟨r, hr, h, -⟩
+  simp [Xe] at hr; subst hr; revert h; decide
+
+end VerifiedCC.Target.AbiTests

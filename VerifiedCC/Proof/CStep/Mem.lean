@@ -39,17 +39,17 @@ theorem update_ne (m : Mem) {b b' : BlockId} (blk : Block) (h : b' ≠ b) : (m.u
   simp [h]
 
 /-- The block `alloc` creates. -/
-def newBlock (m : Mem) (size align : Nat) (kind : BlockKind) (owner : Owner) : Block :=
+def newBlock (m : Mem) (size align : Nat) (volatile : List (Nat × Nat)) (kind : BlockKind) (owner : Owner) : Block :=
   { size, align, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := m.clock,
-    died := none, kind, owner }
+    died := none, kind, owner, volatile }
 
-theorem alloc_blocks (m : Mem) (n al : Nat) (k : BlockKind) (o : Owner) (b : BlockId) :
-    (m.alloc n al k o).1.blocks b = if b = m.next then some (newBlock m n al k o) else m.blocks b := rfl
+theorem alloc_blocks (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) (b : BlockId) :
+    (m.alloc n al v k o).1.blocks b = if b = m.next then some (newBlock m n al v k o) else m.blocks b := rfl
 
-@[simp] theorem alloc_snd (m : Mem) (n al : Nat) (k : BlockKind) (o : Owner) : (m.alloc n al k o).2 = m.next := rfl
+@[simp] theorem alloc_snd (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) : (m.alloc n al v k o).2 = m.next := rfl
 
-@[simp] theorem alloc_next (m : Mem) (n al : Nat) (k : BlockKind) (o : Owner) :
-    (m.alloc n al k o).1.next = m.next + 1 := rfl
+@[simp] theorem alloc_next (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) :
+    (m.alloc n al v k o).1.next = m.next + 1 := rfl
 
 theorem free_blocks (m : Mem) (b : BlockId) (blk : Block) (b' : BlockId) :
     (m.free b blk).blocks b' = if b' = b then some { blk with alive := false, died := some m.clock } else m.blocks b' :=
@@ -306,6 +306,7 @@ theorem decode_pres {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} (h : De
   | int he _ => exact exposeFrags_pres he
   | bool he _ _ => exact exposeFrags_pres he
   | flt he _ => exact exposeFrags_pres he
+  | cplx he _ => exact exposeFrags_pres he
   | indet _ _ he _ => exact exposeFrags_pres he
   | ptrIndet _ he _ => exact revealFrags_pres he
   | fnWhole _ => exact Pres.refl m
@@ -446,8 +447,8 @@ theorem sameObj_pres {m m' : Mem} {p q : Ptr} {b : BlockId} {o₁ o₂ : Nat} (h
 
 /-- Allocating a block keeps the invariant if the result has a consistent
 placement. -/
-theorem alloc_pres {m : Mem} {n al : Nat} {k : BlockKind} {o : Owner}
-    (hc : ∃ pl, Consistent (m.alloc n al k o).1 pl) : Pres m (m.alloc n al k o).1 := by
+theorem alloc_pres {m : Mem} {n al : Nat} {v : List (Nat × Nat)} {k : BlockKind} {o : Owner}
+    (hc : ∃ pl, Consistent (m.alloc n al v k o).1 pl) : Pres m (m.alloc n al v k o).1 := by
   intro hw
   refine ⟨⟨fun b hb => ?_, fun b blk hb hal => ?_, hc⟩, fun b blk hb => ⟨blk, ?_, rfl, rfl, fun h _ => h⟩⟩
   · have hb' : m.next + 1 ≤ b := hb
@@ -459,8 +460,8 @@ theorem alloc_pres {m : Mem} {n al : Nat} {k : BlockKind} {o : Owner}
     · exact hw.died b blk hb hal
   · rw [alloc_blocks]; simp only [(Nat.ne_of_lt (hw.lt_next hb)), ↓reduceIte]; exact hb
 
-theorem alloc_new (m : Mem) (n al : Nat) (k : BlockKind) (o : Owner) :
-    (m.alloc n al k o).1.blocks m.next = some (newBlock m n al k o) := by
+theorem alloc_new (m : Mem) (n al : Nat) {v : List (Nat × Nat)} (k : BlockKind) (o : Owner) :
+    (m.alloc n al v k o).1.blocks m.next = some (newBlock m n al v k o) := by
   simp only [alloc_blocks, ↓reduceIte]
 
 /-- Freeing a live block keeps the invariant, and every other block. -/
@@ -544,8 +545,8 @@ theorem envOps_pres {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : EnvO
     intro hw
     obtain ⟨-, -, -, -, pl, hc, hpl⟩ := hv
     have hw₁ := (alloc_pres ⟨pl, hc⟩ hw)
-    have hS : Shape (m.alloc n 1 (.object true) .envHeap).1
-        ((m.alloc n 1 (.object true) .envHeap).1.update m.next { blk with addr := some a, exposed := true, shared := true }) :=
+    have hS : Shape (m.alloc n 1 [] (.object true) .envHeap).1
+        ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next { blk with addr := some a, exposed := true, shared := true }) :=
       Shape.update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
     refine ⟨hS.minv hw₁.1 ⟨pl, consistent_of hc (fun b' x hx => ?_) (fun b' x hx a' ha' => ?_) hc.2.2⟩,
       hw₁.2.trans hS.keep⟩

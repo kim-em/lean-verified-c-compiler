@@ -113,7 +113,7 @@ designator's footprint has no step (C17 6.5p2, `Red.load`): undefined.
 theorem CUm.loadClash {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp : C.Footprint}
     {c c' : C.Chunk} {al al' : Nat} {b : C.BlockId} {off : Nat} {m₁ : C.Mem} {v : C.Val} {r : Option AExpr}
     (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (c, al))
-    (hl : m.Load c' al' q b off m₁ v) (hc : C.WriteClash fp ⟨false, b, off, c.size, false, false, C.lvRepr e⟩) :
+    (hl : m.Load c' al' q b off m₁ v) (hc : C.WriteClash fp ⟨false, b, off, c.size, false, false, C.lvRepr e, C.touchKind c e⟩) :
     CUm L a G ρ (.op (.conv .lvalue e cf fe) ty [.loc q fp]) m m' r := by
   refine CUm.wrong ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; subst hk; rfl,
     hv, by rw [hacc]; rfl⟩ ?_
@@ -141,7 +141,7 @@ theorem step_load {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨t, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq
-    by_cases hc : C.WriteClash fp ⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.lvRepr e⟩
+    by_cases hc : C.WriteClash fp ⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.lvRepr e, C.touchKind (Cfg.chunkOf t) e⟩
     · exact CUm.loadClash hv hacc hl hc
     · exact CUm.red (.load hv hacc hl hc) (valR_set (load_tyOK hl))
 
@@ -259,9 +259,11 @@ theorem step_cmpInt {fe : Bool} {op : CmpOp} {ck : CmpKind} {x y : Ast.Expr} {ty
         · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
           rintro ⟨r', m'', hr⟩
           cases hr with
+          | vmStride hk => simp [C.vmStride] at hk
           | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
           | cmpInt _ hnc' => exact hnc hnc'
           | cmpFlt hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpFltOf] at hf
+          | cmpCplx _ hf => cases ck <;> simp [C.cmpIsInt] at hck <;> simp [C.cmpCplxOf] at hf
           | cmpNullptr => simp [C.cmpIsInt] at hck
       | _ => simp [IR.asInt] at he
     | _ => simp [IR.asInt] at he
@@ -291,10 +293,12 @@ theorem step_ptrEq {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {ka
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
+      | vmStride hk => simp [C.vmStride] at hk
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpFlt hf => simp [C.cmpFltOf] at hf
+      | cmpCplx _ hf => simp [C.cmpCplxOf] at hf
       | cmpNullptr _ _ _ _ _ _ hnc' => exact hnc hnc'
   | ptrRel hop' =>
     exfalso
@@ -325,10 +329,12 @@ theorem step_ptrRel {fe : Bool} {op : CmpOp} {x y : Ast.Expr} {ty : QualType} {k
     · refine CUm.wrong (inSlice2 rfl rfl hn) ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
+      | vmStride hk => simp [C.vmStride] at hk
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | ptrEq _ hnc' => exact hnc hnc'
       | ptrRel _ hnc' => exact hnc hnc'
       | cmpFlt hf => simp [C.cmpFltOf] at hf
+      | cmpCplx _ hf => simp [C.cmpCplxOf] at hf
       | cmpNullptr _ _ _ _ _ _ hnc' => exact hnc hnc'
 
 /-! ### Integer to pointer -/
@@ -365,7 +371,7 @@ theorem step_assign {lv rv : Ast.Expr} {ty : QualType} {kl kr : C.RExpr} {t : St
     have hy' := hy.1
     rw [he] at hy'; cases hy'
     have hn : C.NodeInSlice L.target (.assign lv rv) ty := ⟨hv, by rw [hacc]; rfl⟩
-    by_cases hc : C.NoConflict [fx, fy] ∧ ¬ C.WriteClash (fx ++ fy) ⟨true, b, off, c.size, false, false, C.lvRepr lv⟩
+    by_cases hc : C.NoConflict [fx, fy] ∧ ¬ C.WriteClash (fx ++ fy) ⟨true, b, off, c.size, false, false, C.lvRepr lv, C.touchKind c lv⟩
     · exact CUm.red (.assign hv hacc hc.1 (hcr.store_iff.2 hst) hc.2) ⟨he, hy.2⟩
     · refine CUm.wrong ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl <;> rfl, hn⟩ ?_
       refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m'' hr hnp => ?_)
@@ -469,20 +475,26 @@ end Ite
 /-! ### The typing facts of runtime expressions are kept by C's steps -/
 
 /-- A compound literal is not typed (the intake refuses it). -/
-theorem not_srcT_compoundLit {Y : Typed.Ctx} {x s ty c l} : ¬ SrcT Y (.mk (.compoundLit x s) ty c l) := by
-  simp [SrcT, SrcTAt, Typed.expr, Typed.lvalue, Typed.callee, Typed.node']
+theorem not_srcT_compoundLit {fl : Bool} {Y : Typed.Ctx} {x s ty c l} :
+    ¬ SrcTAt Y fl (.mk (.compoundLit x s) ty c l) := by
+  cases fl <;> simp [SrcTAt, Typed.expr, Typed.lvalue, Typed.callee, Typed.node', Typed.fltNode]
 
 /-- A redex step keeps `TR`: the operands of an unfolded node are typed
 (`srcT_kids`), and so are the operands a sequenced operator evaluates
 later (`srcT_seqRest`). -/
-theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
-    (hr : TR Y r) : TR Y r' := by
+theorem red_TR {fl : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
+    (hr : TRAt Y fl r) : TRAt Y fl r' := by
   induction h with
   | @unfold n ty cat loc es _ hk =>
     have hs := tr_src hr
     exact .op ⟨cat, loc, hs⟩ fun k hk' => by
       obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'
       exact .src (srcT_kids hs hk e he)
+  | vmUnfold hk => exact absurd (tr_src hr) (not_srcT_vm hk)
+  | @vmStride n _ _ _ _ _ _ _ hk =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
+    cases n <;> simp [C.vmStride] at hk <;> exact absurd hs (not_srcT_vm rfl)
+  | allocaUnfold => exact absurd (tr_src hr) not_srcT_embedder
   | logAndL =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     split
@@ -499,7 +511,8 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | commaL =>
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr
     exact .seqd ⟨c, l, hs⟩ (.src (srcT_seqRest hs _ (by simp [Progress.seqRest])))
-  | localVar | globalVar | stringLit | deref | member => exact .loc
+  | localVar | globalVar | stringLit | deref | member | complexPartLoc => exact .loc
+  | complexConst | complexPartVal | builtinComplex | carith | cneg | cmpCplx => exact .val
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | builtin | overflow
   | memcpy | memcpyZero | logNot | arith | farith | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd
   | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec | ptrIncDec | fcompound | fincDec
@@ -513,6 +526,7 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
     obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
+  | vlaSizeof | vmPtrAdd | vmPtrDiff => exact .val
   | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
   | defer => exact .pend (fun _ h => by cases h) .val
   | pendFire => cases hr with | pend _ h => exact h
@@ -552,8 +566,8 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
 /-- A redex step of a typed redex never leaves an unevaluated
 expression: a pending store's expression, the result of `Red.pendFire`,
 is not one (`TR.pend`). -/
-theorem red_ne_src {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
-    (hr : TR Y r) : ∀ e₀, r' ≠ .src e₀ := by
+theorem red_ne_src {fl : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
+    (hr : TRAt Y fl r) : ∀ e₀, r' ≠ .src e₀ := by
   induction h with
   | pendFire => cases hr with | pend hn _ => exact hn
   | compoundHeld _ _ _ _ _ ih =>
@@ -567,8 +581,8 @@ theorem red_ne_src {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (
 
 /-- `TR` of an expression gives it of the redex at a position, and back
 for the expression with the redex replaced by one with `TR`. -/
-theorem plug_TR {Y : Typed.Ctx} {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : TR Y e) :
-    TR Y r ∧ (TR Y r' → (∀ e₀, r' ≠ .src e₀) → TR Y e') := by
+theorem plug_TR {fl : Bool} {Y : Typed.Ctx} {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : TRAt Y fl e) :
+    TRAt Y fl r ∧ (TRAt Y fl r' → (∀ e₀, r' ≠ .src e₀) → TRAt Y fl e') := by
   induction h with
   | here => exact ⟨he, fun h _ => h⟩
   | kid hk _ ih =>
@@ -593,8 +607,8 @@ theorem plug_TR {Y : Typed.Ctx} {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he
       | here => exact hn'
       | _ => intro _ h; cases h
 
-theorem plugRet_TR {Y : Typed.Ctx} {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (he : TR Y e) :
-    TR Y r ∧ (TR Y r' → (∀ e₀, r' ≠ .src e₀) → TR Y e') := by
+theorem plugRet_TR {fl : Bool} {Y : Typed.Ctx} {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (he : TRAt Y fl e) :
+    TRAt Y fl r ∧ (TRAt Y fl r' → (∀ e₀, r' ≠ .src e₀) → TRAt Y fl e') := by
   induction h with
   | here => exact ⟨he, fun h _ => h⟩
   | kid hk _ ih =>
@@ -620,8 +634,9 @@ theorem plugRet_TR {Y : Typed.Ctx} {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e
       | _ => intro _ h; cases h
 
 /-- **C's redex steps keep `TR`.** -/
-theorem RStepA.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStepA L a k m k' m') (hk : TR Y k) :
-    TR Y k' := by
+theorem RStepA.tr {fl : Bool} {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStepA L a k m k' m')
+    (hk : TRAt Y fl k) :
+    TRAt Y fl k' := by
   obtain ⟨r, r', hp, hr⟩ := h
   unfold C.PlugRed at hp
   split at hp
@@ -630,18 +645,21 @@ theorem RStepA.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStepA L 
   · obtain ⟨h₁, h₂⟩ := plug_TR hp hk
     exact h₂ (red_TR hr h₁) (red_ne_src hr h₁)
 
-theorem RStep.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStep L a k m k' m') (hk : TR Y k) :
-    TR Y k' :=
+theorem RStep.tr {fl : Bool} {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStep L a k m k' m')
+    (hk : TRAt Y fl k) :
+    TRAt Y fl k' :=
   RStepA.tr (RStep.toA h) hk
 
-theorem RStar.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStar L a k m k' m') (hk : TR Y k) :
-    TR Y k' := by
+theorem RStar.tr {fl : Bool} {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStar L a k m k' m')
+    (hk : TRAt Y fl k) :
+    TRAt Y fl k' := by
   induction h with
   | refl => exact hk
   | step hs _ ih => exact ih (RStep.tr hs hk)
 
-theorem RStarB.tr {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStarB L a k m k' m') (hk : TR Y k) :
-    TR Y k' := by
+theorem RStarB.tr {fl : Bool} {Y : Typed.Ctx} {k k' : C.RExpr} {m m' : C.Mem} (h : RStarB L a k m k' m')
+    (hk : TRAt Y fl k) :
+    TRAt Y fl k' := by
   obtain ⟨_, _, hs, ⟨rfl, rfl⟩ | ht⟩ := h
   · exact RStar.tr hs hk
   · exact RStepA.tr ht (RStar.tr hs hk)
