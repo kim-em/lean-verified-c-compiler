@@ -497,11 +497,15 @@ while IFS= read -r f; do
     if grep -Fq "lean-cc: $rep: the time report is not written: " "$work/err"; then
       fail "lean-cc could not write the time report (exit $rc)"; grep -F -m 3 "lean-cc: $rep: the time report is not written: " "$work/err" >> "$work/failures"; break
     fi
-    if grep -Eq ': error: .*\[cpp\.include-not-found\]$' "$work/err"; then
+    # A missing include: the built-in preprocessor's error
+    # [cpp.include-not-found], or the host gcc -E's "No such file or
+    # directory" relayed as [cpp.error] (the driver's cpp := .external).
+    noinc=': error: (.*\[cpp\.include-not-found\]|.*: No such file or directory \[cpp\.error\])$'
+    if grep -Eq "$noinc" "$work/err"; then
       # A missing include is an error identified as such (the line's last
       # bracket), not a warning's text that mentions it; a failure even
       # if the compiler then exits 0.
-      fail "a missing include (exit $rc)"; grep -E -m 5 ': error: .*\[cpp\.include-not-found\]$' "$work/err" >> "$work/failures"; break
+      fail "a missing include (exit $rc)"; grep -E -m 5 "$noinc" "$work/err" >> "$work/failures"; break
     fi
     if [ "$rc" -ne 0 ]; then
       last=$(tail -n 1 "$work/err")

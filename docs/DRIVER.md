@@ -669,12 +669,20 @@ separate-link replay cannot use yet; issue #258). Its known limitations, besides
 C23 (above):
 * `_Pragma` with a prefixed string literal (`_Pragma(u8"pack(1)")`,
   whose prefix C17 6.10.9p1 deletes): GCC 11 does not recognise the
-  pragma, warns, and lays the structure out by default, so lean-cc
-  compiles the program as gcc does, with the default layout.
-* Feature probes are answered by the host GCC, not the frontend:
+  pragma, warns (silently under `-w`), and lays the structure out by
+  default, so lean-cc compiles the program as gcc does, with the default
+  layout (pinned by `tests/run.sh`), where `#pragma pack(1)` is refused.
+  A malformed `_Pragma(u8"STDC FENV_ACCESS ...")` is likewise ignored
+  rather than diagnosed.
+* Feature probes are answered by the host GCC, not the frontend.
   `__has_attribute(cleanup)` is 1 in the GNU dialects, and the frontend
   then refuses the attribute, so a program whose portable fallback the
-  probe would select is refused, not miscompiled.
+  probe would select is refused, not miscompiled. For an attribute the
+  frontend drops with a warning, the probe's 1 selects the branch that
+  uses it: `__has_attribute(noinit)` is 1, and the object goes in `.bss`
+  (zeroed at startup, as C requires of a static object without an
+  initialiser) instead of GCC's `.noinit`, so state a program keeps in
+  it across a reset is lost.
 
 
 **Queries**, answered without compiling (as in GCC, inputs are then

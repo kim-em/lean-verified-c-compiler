@@ -1949,6 +1949,24 @@ for d in c23 c2x gnu23 gnu2x; do
     else fail "intake: -std=$d $m message: $(head -3 "$out/s1.err")"; fi
   done
 done
+# -E alone still passes a C23 name to the host gcc -E for C input: the
+# same __STDC_VERSION__ as gcc's own -E (fresh output).
+printf 'long v = __STDC_VERSION__;\n' > "$out/c23v.c"
+rm -f "$out/c23v.i"
+if "$cc" -E -P -std=c2x "$out/c23v.c" -o "$out/c23v.i" 2>"$out/s1.err" \
+   && gcc -E -P -std=c2x "$out/c23v.c" > "$out/c23v-gcc.i" && grep -q '^long v = 2[0-9]*L;' "$out/c23v.i" \
+   && cmp -s "$out/c23v.i" "$out/c23v-gcc.i"; then
+  pass "intake: -E -std=c2x on C input reaches the host gcc -E (__STDC_VERSION__ as gcc's)"
+else fail "intake: -E -std=c2x: $(head -3 "$out/s1.err")"; fi
+# Known limitation of the host preprocessor (docs/DRIVER.md,
+# *Preprocessor*; issue #258): _Pragma with a prefixed string is not
+# recognised by GCC 11, so the structure gets the default layout, as with
+# gcc, also under -w. This pins that behaviour until #258.
+printf '_Pragma(u8"pack(1)")\nstruct s { char c; int i; };\nint main(void) { return sizeof(struct s); }\n' > "$out/upragma.c"
+"$cc" -w "$out/upragma.c" -o "$out/upragma" 2>/dev/null; "$out/upragma"; lrc=$?
+gcc -w "$out/upragma.c" -o "$out/upragma-gcc" 2>/dev/null; "$out/upragma-gcc"; grc=$?
+[ "$lrc" -eq "$grc" ] && pass "intake: _Pragma(u8\"pack(1)\") gives gcc's layout under -w (sizeof $lrc; known limitation, #258)" \
+  || fail "intake: _Pragma(u8\"pack(1)\") layout differs from gcc ($lrc vs $grc)"
 for d in iso9899:2024 c9x iso9899:199x gnu9x; do
   if "$cc" -fsyntax-only -std=$d "$s1/accept/control.c" 2>"$out/s1.err"; then fail "intake: -std=$d must be refused"
   elif grep -q "unsupported dialect '-std=$d'" "$out/s1.err"; then pass "intake: -std=$d refused by name"
