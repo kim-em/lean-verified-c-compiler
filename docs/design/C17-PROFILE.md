@@ -477,11 +477,15 @@ structure Block where
   copy is told apart from halves of two objects of the same type copied
   through character views. A store setting an effective type takes a
   fresh occurrence. A copy re-bases it: a byte tagged `(T, i, o)` copied
-  to offset `d` of block `b` gets the occurrence for the triple `(o, b,
-  d - i)` (the source occurrence, the destination block's identity and
-  where the copy's `T` starts in it, not an address, which a freed and
-  reused block could share), fresh on that triple's first use and the
-  same for every later byte of it. So a whole
+  to offset `d` of block `b` gets the occurrence for the key `(o, k, b,
+  d - i)`: the source occurrence, the source subobject the tag is
+  re-based to (its offset `k` in `o`'s object, with its type; the whole
+  object when the tag is not re-based), the destination block's identity
+  and where the copy's `T` starts in it (not an address, which a freed
+  and reused block could share), fresh on that key's first use and the
+  same for every later byte of it. So chunks of one subobject copied
+  separately reunite, while the first half of `x` and the second half
+  of `y` from one `struct O { struct I x, y; }` occurrence stay two. So a whole
   copy, by `memcpy` or byte by byte, is one occurrence; two copies of
   one `S` are two; and an object assembled from the first half of one
   copy and the second half of the other has two, so it takes the
@@ -869,9 +873,12 @@ unreachable, and decision 52 makes it exact.
   complex case): a member itself declared `volatile double _Complex`
   stays stuck, and one volatile only by inheritance (`volatile struct {
   int i; double _Complex z; } s = {1};`, where main's `subobject` gives
-  `z` its unqualified declared type) keeps main's plain zero write
-  rather than becoming stuck, a silent write named as an imprecision
-  until `VolAbi` has a complex case. Both are outside the intake already (main admits no
+  `z` its unqualified declared type) keeps main's plain writes, both the
+  zero of an omitted one and an explicit store (`Step.initV` of a
+  determinate `seed` in `volatile struct { double _Complex z; } s = {
+  seed };`), rather than becoming stuck: silent writes named as an
+  imprecision until `VolAbi` has a complex case, when PR 3's inherited
+  rule applies to them too. Both are outside the intake already (main admits no
   volatile object or member); an eventful rule for each is a later
   PR's.
   `Step.initAggV`, which today has no rule for a whole aggregate value
@@ -1448,7 +1455,13 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   one foreign load, so each such read is its own transfer: two foreign
   reads of one never-written byte may differ, as today's `Mem.ReadOK`
   lets each return any byte and as C17 allows (3.19.3: an unspecified
-  value need not be the same at two reads).
+  value need not be the same at two reads). Fresh valuations apply only
+  where the baseline allows independent observations: an `.indet`
+  identity whose value main's oracle commits for the run (a union tail
+  made unspecified by a member store under #267's rules, once a C read
+  has fixed it, say) is concretised at the boundary with the committed
+  value, as `.fill` bits are, so a C read of the tail and a foreign
+  read of the same byte agree where #267 makes them agree.
 - **Room for "unspecified".** 6.2.6.1p6 gives padding unspecified
   values after a member store or a structure assignment (an unspecified
   value is one kind of indeterminate value, 3.19.2, but a character type
@@ -1716,7 +1729,14 @@ After PR 4, with typed blocks and `ByteSame`:
   ordinary call; PR 5b keeps by-value atomic aggregates in foreign
   signatures (called external declarations and definitions the
   environment calls) refused until aggregate ABI matching exists, a
-  dependency of admitting them.
+  dependency of admitting them. Internal signatures need lowering too:
+  `Lower.sigOf?` takes each parameter and result type from the
+  scalar-only `styOf?`, and `Lower.func` binds the lowered parameters
+  from it, so even a `static` function taking `_Atomic(struct S)` by
+  value is not lowerable. PR 5b admits internal by-value atomic
+  aggregate parameters and returns only if it also lowers them (through
+  the non-atomic type, as the structure is passed), and otherwise keeps
+  them refused.
 - In PR 5 the intake keeps refusing atomic aggregates and
   `atomicScalarOk` stays; PR 5b relaxes it to the subset above.
 
