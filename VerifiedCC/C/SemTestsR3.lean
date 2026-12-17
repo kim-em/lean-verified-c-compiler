@@ -267,7 +267,7 @@ theorem const_local_readonly (m : Mem) (a' : Act) (m' : Mem) (bs : List BlockId)
         subst hb
         simp [localKind, constObj, constX, constInt, Block.isWritable] at hw
 
-def constParam : Param := ⟨constX, intTy, false⟩
+def constParam : Param := ⟨constX, intTy, false, none⟩
 
 /-- The same for a `const int x` parameter, after its argument is
 assigned on entry (C11 6.9.1p10). -/

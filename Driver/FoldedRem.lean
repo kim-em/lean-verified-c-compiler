@@ -75,12 +75,14 @@ def nodeRems : ExprNode → List SrcPos
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ => exprRems e
+  | .atomicLoad e _ _ => exprRems e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ | .atomicExchange a b _ | .atomicRMW _ a b _ _ =>
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
       exprRems a ++ exprRems b
-  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
       exprRems a ++ exprRems b ++ exprRems c
   | .call f args _ => exprRems f ++ exprArrRems args
   | .builtin _ args _ _ => exprArrRems args

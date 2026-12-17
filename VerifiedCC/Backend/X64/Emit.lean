@@ -522,7 +522,7 @@ theorem emitUnit_secs (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
   obtain ⟨k, es⟩ := x
   refine ⟨?_, ?_, ?_, ?_⟩
   · cases k <;> rfl
-  · simp [EItem.lower]; rfl
+  · simp [EItem.lower]
   · exact lower_model 0 _ hpl
   · simp only [Function.comp, alignOf_lower]
     simp only [EItem.alignOf]

@@ -209,10 +209,10 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
     unfold Slice.checkCallee at h1
     split at h1
     · rfl
-    · simp [reject_ne] at h1
+    all_goals simp [reject_ne] at h1
   | .builtin _ ⟨args⟩ _ _, _, _, _, _, hl, hc =>
     scN_builtin hc (by simpa [Typed.nodeLocals, Typed.exprArrLocals] using hl) (scMem_of args) (scInners args)
-  | .var (.global _), _, _, _, _, _, _ | .intConst _, _, _, _, _, _, _ | .floatConst _, _, _, _, _, _, _
+  | .var (.global _ _), _, _, _, _, _, _ | .intConst _, _, _, _, _, _, _ | .floatConst _, _, _, _, _, _, _
   | .complexConst .., _, _, _, _, _, _ | .stringLit _, _, _, _, _, _, _ | .sizeofType .., _, _, _, _, _, _
   | .alignofType .., _, _, _, _, _, _ | .vlaSizeof .., _, _, _, _, _, _ | .ptrDiff .., _, _, _, _, _, _
   | .vmPtrAdd .., _, _, _, _, _, _ | .vmPtrDiff .., _, _, _, _, _, _ | .bitField .., _, _, _, _, _, _
@@ -220,7 +220,8 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
   | .compoundLit .., _, _, _, _, _, _ | .stmtExpr .., _, _, _, _, _, _ | .atomicLoad .., _, _, _, _, _, _
   | .atomicStore .., _, _, _, _, _, _ | .atomicExchange .., _, _, _, _, _, _ | .atomicRMW .., _, _, _, _, _, _
   | .atomicCompareExchange .., _, _, _, _, _, _ | .atomicFence _, _, _, _, _, _, _
-  | .atomicSignalFence _, _, _, _, _, _, _ => by simp [scN]
+  | .atomicSignalFence _, _, _, _, _, _, _ | .vlaBoundExpr .., _, _, _, _, _, _
+  | .vmPtrCompoundAssign .., _, _, _, _, _, _ | .vmPtrIncDec .., _, _, _, _, _, _ => by simp [scN]
 
 theorem scMem_of : ∀ (es : List Expr) {B : List String}, ∀ a ∈ es, (∀ x ∈ Typed.exprLocals a, x ∈ B) →
     ∀ d, (checkExpr a d).rejections.isEmpty = true → scE B a = true

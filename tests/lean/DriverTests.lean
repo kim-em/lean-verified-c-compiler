@@ -2156,9 +2156,10 @@ so `3, 3, 4` matches `4, 3, 3` and not `3, 4, 4`. -/
 def compatBfs (ws : List Nat) (rest : String) : String :=
   "union u { int a; " ++ String.join (ws.map fun w => s!"unsigned : {w}; ") ++ "}; union u *get(void)" ++ rest
 /-- A prototype with an atomic parameter, and a K&R definition with the
-same parameter in the unit of `knrAtomic2`: refused (`knrProto`) when
-the promotions could change the type (`_Atomic short`), as the recorded
-incoming type is the atomic type, not the promoted one. -/
+same parameter in the unit of `knrAtomic2`: with `_Atomic short`, which
+the promotions change (the incoming type is `_Atomic int` since
+lean-c-frontend 1c6036c, #143), the frontend refuses that unit, as GCC
+does. -/
 def knrAtomic1 (t : String) : String := s!"int f({t}); int main(void) \{ return f(1); }"
 def knrAtomic2 (t : String) : String := s!"int f({t}); int f(x) {t} x; \{ return x; }"
 /-- Of the external function `f` in units `srcs`: whether its
@@ -2422,7 +2423,10 @@ theorem link_compat_c17 : True := by
   -- The function types agree (`long` promotes to itself), the promoted
   -- parameter (`int`) does not.
   run_tac expectEq (wfLinks? [knrAtomic1 "long", "int f(x) short x; { return x; }"]) (some (false, false))
-  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
+  -- The K&R definition's `_Atomic short` parameter comes in as `_Atomic
+  -- int`, its base promoted (lean-c-frontend 1c6036c, #143), which is the
+  -- prototype's type: compatible.
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic short x; { return x; }"]) (some (true, true))
   -- Anonymous structures, reordered, pointing into cycles of coprime
   -- lengths: they link, and the positional pass stops at the pair of
   -- anonymous structures that cannot match (`shallowOK`) rather than
@@ -2430,20 +2434,21 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [cycleUnion false "union u *get(void); int main(void) { return get() != 0; }", cycleUnion true "union u *get(void) { return 0; }"]) (some (true, true))
   run_tac expectEq ((positionalPairs? [cycleUnion false "union u *get(void); int main(void) { return get() != 0; }",
     cycleUnion true "union u *get(void) { return 0; }"]).map fun n => decide (n < 200)) (some true)
-  -- The frontend counts `_Atomic short` as unchanged by the promotions
-  -- (`selfPromoting`), so it merges `int f();` with `int f(_Atomic
-  -- short);` in one unit. The semantics follows GCC's reading, so the
-  -- same declarations in two units do not link (docs/C-SEMANTICS.md,
-  -- *Type compatibility*).
+  -- `int f();` and `int f(_Atomic short);` conflict in one unit: an
+  -- atomic parameter type is self-promoting exactly when its base is, as
+  -- GCC reads it (lean-c-frontend 83f9764, #159), so the frontend refuses
+  -- the unit; the same declarations in two units do not link either
+  -- (docs/C-SEMANTICS.md, *Type compatibility*).
   run_tac expectEq (wfLinks? ["int f(); int f(_Atomic short); int main(void) { return f(1); }",
-    "int f(_Atomic short x) { return x; }"]) (some (true, true))
+    "int f(_Atomic short x) { return x; }"]) none
   run_tac expectEq (wfLinks? ["int f(); int main(void) { return f(1); }",
     "int f(_Atomic short x) { return x; }"]) (some (false, false))
-  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) (some (false, false))
-  -- With the prototype in the defining unit, the function types and the
-  -- incoming parameters are compatible: only the atomic guard of
-  -- `knrProto` refuses.
-  run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) (some (true, true))
+  -- With the prototype in the defining unit, the K&R definition's
+  -- `_Atomic short`, which comes in as `_Atomic int` (lean-c-frontend
+  -- 1c6036c, #143), conflicts with it: the frontend refuses the unit, as
+  -- GCC does.
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) none
+  run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) none
   -- `_Atomic int` and `_Atomic(int *)` promote to themselves: compared
   -- as recorded, they link.
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", knrAtomic2 "_Atomic int"]) (some (true, true))
@@ -2452,9 +2457,11 @@ theorem link_compat_c17 : True := by
     "int f(p) _Atomic(int *) p; { return p != 0; }"]) (some (true, true))
   -- No prototype in the defining unit: the definition's type is
   -- unprototyped, and the promotions change `_Atomic short`, so the
-  -- function types are not compatible (6.7.6.3p15), whatever the guard.
+  -- function types are not compatible (6.7.6.3p15), whatever the guard;
+  -- nor is the incoming parameter, `_Atomic int` (its base promoted,
+  -- lean-c-frontend 1c6036c, #143), the prototype's `_Atomic short`.
   run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short",
-    "int f(x) _Atomic short x; { return x; }"]) (some (false, true))
+    "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
   -- Unnamed bit-fields of two enumerated types, in anonymous structures
   -- declared in another order: told apart by their tags (`scalarKey`),

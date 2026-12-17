@@ -237,7 +237,7 @@ at 32 bits, not 8. -/
 def cbTy : FunType := .mk (.mk .void {} none) [eTy 0] false true
 
 def cbBody : FunctionBody :=
-  { params := #[⟨{ name := "x", type := eTy 0, align := 4, loc := default }, eTy 0, false⟩], locals := #[],
+  { params := #[⟨{ name := "x", type := eTy 0, align := 4, loc := default }, eTy 0, false, none⟩], locals := #[],
     body := .ret none }
 
 def cbDecl : FunctionDecl := { fd "cb" .external .external (some cbBody) with type := cbTy }
@@ -258,7 +258,7 @@ def stopDecl : FunctionDecl := { fd "stop" .external .none none with type := get
 prototype, its parameter declared `enum u` and passed as its promoted
 type, `unsigned int` (6.5.2.2p6). -/
 def cbkBody : FunctionBody :=
-  { params := #[⟨{ name := "x", type := eTy 0, align := 4, loc := default }, .mk (.int .uint) {} none, false⟩],
+  { params := #[⟨{ name := "x", type := eTy 0, align := 4, loc := default }, .mk (.int .uint) {} none, false, none⟩],
     locals := #[], knr := true, body := .ret none }
 
 def cbkDecl : FunctionDecl :=
@@ -673,9 +673,9 @@ def cbaTy : FunType :=
 
 def cbaBody : FunctionBody :=
   { params := #[⟨{ name := "x", type := .mk (.atomic (.enum 0) 4 4) {} none, align := 4, loc := default },
-      .mk (.atomic (.enum 0) 4 4) {} none, false⟩,
+      .mk (.atomic (.enum 0) 4 4) {} none, false, none⟩,
       ⟨{ name := "y", type := .mk (.atomic (.int .int) 4 4) {} none, align := 4, loc := default },
-        .mk (.atomic (.int .int) 4 4) {} none, false⟩],
+        .mk (.atomic (.int .int) 4 4) {} none, false, none⟩],
     locals := #[], body := .ret none }
 
 def cbaDecl : FunctionDecl := { fd "cba" .external .external (some cbaBody) with type := cbaTy }
@@ -717,7 +717,7 @@ theorem cba_atomic_not_ub (E : EnvSpec) {m args kids p fps b blk}
 parameter unpromoted. -/
 def cbkaBody : FunctionBody :=
   { params := #[⟨{ name := "x", type := .mk (.atomic (.enum 2) 1 1) {} none, align := 1, loc := default },
-      .mk (.atomic (.enum 2) 1 1) {} none, false⟩],
+      .mk (.atomic (.enum 2) 1 1) {} none, false, none⟩],
     locals := #[], knr := true, body := .ret none }
 
 def cbkaDecl : FunctionDecl :=
@@ -727,8 +727,8 @@ def cbkaDecl : FunctionDecl :=
 of `L2b` too. -/
 def cbkmBody : FunctionBody :=
   { params := #[⟨{ name := "x", type := .mk (.atomic (.enum 2) 1 1) {} none, align := 1, loc := default },
-      .mk (.atomic (.enum 2) 1 1) {} none, false⟩,
-      ⟨{ name := "y", type := .mk (.int .int) {} none, align := 4, loc := default }, .mk (.int .int) {} none, false⟩],
+      .mk (.atomic (.enum 2) 1 1) {} none, false, none⟩,
+      ⟨{ name := "y", type := .mk (.int .int) {} none, align := 4, loc := default }, .mk (.int .int) {} none, false, none⟩],
     locals := #[], knr := true, body := .ret none }
 
 def cbkmDecl : FunctionDecl :=

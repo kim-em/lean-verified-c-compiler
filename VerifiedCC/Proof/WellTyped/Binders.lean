@@ -74,15 +74,16 @@ theorem grows_N : ∀ (n : ExprNode) (acc : List String × List String), Grows a
     simp only [bindersN]; exact Grows.refl acc
   | .vlaSizeof _ e, acc | .conv _ e _ _, acc | .unary _ _ e, acc | .logNot e, acc | .deref e _, acc
   | .addrOf e, acc | .member e _ _, acc | .bitField e _ _, acc | .complexPart _ e, acc
-  | .incDec _ _ e _ _ _, acc | .ptrIncDec _ _ e _, acc | .vaArg e, acc | .atomicLoad e _, acc => by
+  | .incDec _ _ e _ _ _, acc | .ptrIncDec _ _ e _, acc | .vaArg e, acc | .atomicLoad e _ _, acc => by
     simp only [bindersN]; exact grows_E e acc
   | .arith _ _ a b _, acc | .cmp _ _ a b _, acc | .ptrAdd a b _ _, acc | .ptrDiff a b _, acc
   | .logAnd a b, acc | .logOr a b, acc | .comma a b, acc | .assign a b, acc
   | .compoundAssign _ _ a b _ _ _ _, acc | .ptrCompoundAssign a b _ _, acc | .intPtrAddAssign a b _ _, acc
-  | .atomicStore a b _, acc | .atomicExchange a b _, acc | .atomicRMW _ a b _ _, acc => by
+  | .atomicStore a b _ _, acc | .atomicExchange a b _ _, acc | .atomicRMW _ a b _ _, acc
+  | .vlaBoundExpr _ a b, acc | .vmPtrIncDec _ _ a b, acc => by
     simp only [bindersN]; exact (grows_E a acc).trans0 (grows_E b _)
-  | .cond a b c, acc | .atomicCompareExchange a b c _ _ _, acc | .vmPtrAdd a b c _, acc
-  | .vmPtrDiff a b c, acc => by
+  | .cond a b c, acc | .atomicCompareExchange a b c _ _ _ _ _, acc | .vmPtrAdd a b c _, acc
+  | .vmPtrDiff a b c, acc | .vmPtrCompoundAssign a b c _, acc => by
     simp only [bindersN]; exact ((grows_E a acc).trans0 (grows_E b _)).trans0 (grows_E c _)
   | .call f ⟨args⟩ _, acc => by simp only [bindersN]; exact (grows_E f acc).trans0 (grows_Es args _)
   | .builtin _ ⟨args⟩ _ _, acc => by simp only [bindersN]; exact grows_Es args acc

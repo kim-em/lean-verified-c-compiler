@@ -129,11 +129,12 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? ("int f(int x) { int a[200] = {" ++ String.intercalate ", "
   ((List.range 199).map fun k => s!"[{k + 1}] = x") ++ ", [0] = x}; return a[0]; }") == some ["slice.init-order"]
 
--- Designators that put the list out of layout order (C17 6.7.9p19: list
--- order; the frontend gives layout order, lean-c-frontend#166), when a
--- value has a side effect or reads an object (`checkInitOrder`): the
--- comma's write of `a[0]` comes before the initialisation of `a[0]` in
--- list order (so `a[0] == 1`), after it in layout order.
+-- Designators that put the list out of layout order, when a value has a
+-- side effect or reads an object (`checkInitOrder`): the frontend gives
+-- the steps in list order (C17 6.7.9p19; lean-c-frontend#166), GCC
+-- initialises in layout order (decision 43): the comma's write of `a[0]`
+-- comes before the initialisation of `a[0]` in list order (so `a[0] ==
+-- 1`), after it in layout order (GCC's 9).
 #guard ids? "int f(void) { int a[2] = {[1] = (a[0] = 9, 2), [0] = 1}; return a[0]; }" == some ["slice.init-order"]
 #guard ids? "struct P { int x, y; }; int g(void); int f(void) { struct P p = {.y = g(), .x = 1}; return p.x; }" ==
   some ["slice.init-order"]
@@ -623,6 +624,24 @@ theorem init_order_rejected :
     (["slice.init-order"], [], [], ["slice.init-order"], []) := by
   decide +kernel
 
+/-- The steps come in initialiser-list order (lean-c-frontend#166), and
+the check compares the source order of the values with the layout order
+of their subobjects (`layoutStores`): `{[1] = …, [0] = …}`, written in
+that order, is out of layout order (refused); `{[0].y = …, [1].x = …}`
+and `{[0].x = …, [0].y = …}` are in it (an earlier element before a
+later one whatever their members, and members of one element in their
+order); `{[1].x = …, [0].y = …}` is not. -/
+theorem init_order_list_steps :
+    (idsOf (checkInitOrder "a" #[.store #[.element 1] (readAt 5), .store #[.element 0] (readAt 9)]).rejections,
+      idsOf (checkInitOrder "a" #[.store #[.element 0, .member 0 1] (readAt 5),
+        .store #[.element 1, .member 0 0] (readAt 9)]).rejections,
+      idsOf (checkInitOrder "a" #[.store #[.element 0, .member 0 0] (readAt 5),
+        .store #[.element 0, .member 0 1] (readAt 9)]).rejections,
+      idsOf (checkInitOrder "a" #[.store #[.element 1, .member 0 0] (readAt 5),
+        .store #[.element 0, .member 0 1] (readAt 9)]).rejections) =
+    (["slice.init-order"], [], [], ["slice.init-order"]) := by
+  decide +kernel
+
 /-- The floating constant 1.0 at byte offset `o`. -/
 private def oneAt (o : Nat) : Expr :=
   .mk (.floatConst (.binary64 0x3FF0000000000000)) dblQ .rvalue { file := "t.c", line := 1, col := o, offset := o }
@@ -899,6 +918,24 @@ private def has (id : String) (src : String) : Bool :=
 -- `sizeof` of one and pointer arithmetic on a pointer to one.
 #guard has "slice.vla" "int f(int n) { int a[n]; a[0] = 1; return a[0]; }"
 #guard has "slice.vla" "int f(int n) { return sizeof(int[n]); }"
+-- The frontend's dedicated VLA nodes (lean-c-frontend 2ea5ed2):
+-- `vlaBoundExpr` for a VLA type name in an expression, and the
+-- read-modify-writes `vmPtrCompoundAssign` and `vmPtrIncDec` of a pointer
+-- to a VLA type, refused under `slice.vla` (the semantics has no rule for
+-- them yet).
+#guard has "slice.vla" "int f(int n) { return (int)sizeof(int[n]) + 1; }"
+#guard has "slice.vla" "int f(int n, int (*p)[n]) { p += 1; return 0; }"
+#guard has "slice.vla" "int f(int n, int (*p)[n]) { p -= 1; return 0; }"
+#guard has "slice.vla" "int f(int n, int (*p)[n]) { ++p; return 0; }"
+#guard has "slice.vla" "int f(int n, int (*p)[n]) { p--; return 0; }"
+-- A reference through another name of a symbol that `__asm__` labels
+-- share (`VarRef.global s (some n)`, lean-c-frontend a66caf2): refused
+-- under `slice.asm-shared`, as an object and as a callee
+-- (docs/C-SEMANTICS.md, *Names sharing a symbol*).
+#guard has "slice.asm-shared" ("int x __asm__(\"s\") = 1; " ++ "ext" ++ "ern" ++
+  " int y __asm__(\"s\"); int f(void) { return y; }")
+#guard has "slice.asm-shared" ("int g(void) __asm__(\"t\"); int g(void) { return 1; } " ++
+  "int h(void) __asm__(\"t\"); int f(void) { return h(); }")
 -- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
 -- since the declaration of the pointer is refused already.)
 -- Complex constants, `__real__` and `__builtin_complex`.
@@ -920,9 +957,10 @@ private def has (id : String) (src : String) : Bool :=
 -- And a result of atomic structure type (`Step.retOutUB`, same entry).
 #guard has "slice.type" "struct S { int a; }; _Atomic(struct S) g(void) { struct S s = {1}; return s; }"
 -- A lock-free query the frontend folds to a constant leaves no atomic
--- node, so `check` alone accepts it, its dropped side effect included
--- (kim-em/lean-c-frontend#147); the driver's profile (`frontendProfile`,
--- without atomics) refuses the builtin before the fold.
+-- node, so `check` alone accepts it, its side effect kept as
+-- `((void)p, 1)` (kim-em/lean-c-frontend#147, fixed in 83f9764); the
+-- driver's profile (`frontendProfile`, without atomics) refuses the
+-- builtin before the fold.
 #guard ids? "int x, side; int f(void) { return __atomic_is_lock_free(4, (++side, &x)); }" == some []
 -- `asm`: a statement, at file scope, and an explicit register variable.
 #guard ids? "int f(void) { __asm__(\"nop\"); return 0; }" == some ["slice.asm"]
@@ -955,6 +993,28 @@ of their mutation checks. -/
 
 private def ulQ : QualType := .mk (.int .ulong) {} none
 private def ex (n : ExprNode) (q : QualType) : Expr := .mk n q .rvalue (at_ "t.c")
+
+/-- The frontend's three VLA nodes are refused by their own rule
+(`slice.vla`), not only by their operands' types. -/
+theorem vla_nodes_forbidden :
+    ((ExprNode.forbidden? (.vlaBoundExpr "__vla_bound.0" (ex (.intConst 1) ulQ) (ex (.intConst 1) ulQ))).map (·.1),
+      (ExprNode.forbidden? (.vmPtrCompoundAssign (ex (.intConst 1) ulQ) (ex (.intConst 1) ulQ)
+        (ex (.intConst 1) ulQ) false)).map (·.1),
+      (ExprNode.forbidden? (.vmPtrIncDec true true (ex (.intConst 1) ulQ) (ex (.intConst 1) ulQ))).map (·.1)) =
+    (some "slice.vla", some "slice.vla", some "slice.vla") := by
+  decide +kernel
+
+/-- A reference through another name of a symbol `__asm__` labels share is
+`slice.asm-shared`, as an object and as a callee; through the entry's own
+name it is not forbidden. -/
+theorem asm_shared_rejected :
+    ((ExprNode.forbidden? (.var (.global "s" (some "y")))).map (·.1),
+      (ExprNode.forbidden? (.var (.global "s" none))).map (·.1),
+      idsOf (checkNode (at_ "t.c") intQ (.var (.global "s" (some "y")))).rejections,
+      idsOf (checkCallee (at_ "t.c") (.mk (.conv .functionDecay (.mk (.var (.global "t" (some "h"))) intQ .lvalue
+        (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true)).rejections) =
+    (some "slice.asm-shared", none, ["slice.asm-shared"], ["slice.asm-shared"]) := by
+  decide +kernel
 private def ipQ : QualType := .mk (.pointer intQ) {} none
 private def pLv : Expr := .mk (.var (.local "p")) ipQ .lvalue (at_ "t.c")
 private def pV : Expr := ex (.conv .lvalue pLv false false) ipQ
@@ -1097,10 +1157,11 @@ theorem compound_bswap_return_restricted :
       ([], ["slice.expr", "slice.expr"], ["slice.expr"], [], ["slice.builtin"], ["slice.return-void"]) := by
   decide +kernel
 
-/- The frontend's checker accepts `void f(void) { return __builtin_trap(); }`
-(C17 6.8.6.4p1 makes it a constraint violation, but the judgement does not
-ask it), so the slice is what refuses it. -/
-#guard (Check.checkWellTyped Target.x86_64_linux voidRetTrap matches .ok ())
+/- The frontend's checker refuses `void f(void) { return __builtin_trap(); }`
+(C17 6.8.6.4p1 makes it a constraint violation; `StmtWT.retSome` asks a
+non-`void` return type since lean-c-frontend 521a0a90), as the slice does
+(`slice.return-void`). -/
+#guard !(Check.checkWellTyped Target.x86_64_linux voidRetTrap matches .ok ())
 
 /-! ### The small constructs the semantics has rules for (PR #176)
 

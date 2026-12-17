@@ -716,7 +716,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     pure (some ⟨.ptr, .temp (if pre then q' else q)⟩)
   | .call fn args fty, fl => do
     let callee ← match fn with
-      | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => do
+      | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ => do
         pure (Callee.direct (← symRef X f))
       | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn fl))))
     let vs ← rvalueArgs X args fl
@@ -779,7 +779,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
   | .var _, _ => fail "a designator used as a value"
   | .deref .., _ => fail "a dereference used as a value"
   | .floatConst _, false | .complexConst .., _ | .stringLit _, _ | .vlaSizeof .., _ | .vmPtrAdd .., _
-  | .vmPtrDiff .., _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
+  | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
   | .builtin .., _ | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _
   | .atomicStore .., _ | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _
   | .atomicFence _, _ | .atomicSignalFence _, _ =>
@@ -794,7 +794,7 @@ def lvalueNode (X : ECtx) : ExprNode → (floats : Bool := false) → LM (Expr .
     match X.slotOf x with
     | some s => pure (.slot s)
     | none => fail s!"the local '{x}' is not an object of the function"
-  | .var (.global s), _ => do pure (.sym (← symRef X s))
+  | .var (.global s none), _ => do pure (.sym (← symRef X s))
   | .deref e _, fl => do asTy .ptr (← needVal (← rvalue X e fl))
   | .member e c i, fl => do
     -- The member at its offset in the unit's composite table

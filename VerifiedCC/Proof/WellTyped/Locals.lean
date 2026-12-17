@@ -72,7 +72,7 @@ theorem locals_node {Γ : Env} (hvm : NoVLA Γ) : ∀ (n : ExprNode) (ty : QualT
     replace hw : ExprWT _ _ := hw.elim id id
     cases hw with
     | varLocal _ _ hs _ _ _ => exact hs.resolve_right (hvm.vm _)
-  | .var (.global _), _, _, _, _, _, hx | .intConst _, _, _, _, _, _, hx | .floatConst _, _, _, _, _, _, hx
+  | .var (.global _ _), _, _, _, _, _, hx | .intConst _, _, _, _, _, _, hx | .floatConst _, _, _, _, _, _, hx
   | .complexConst .., _, _, _, _, _, hx | .stringLit _, _, _, _, _, _, hx | .sizeofType .., _, _, _, _, _, hx
   | .alignofType .., _, _, _, _, _, hx | .atomicFence _, _, _, _, _, _, hx
   | .atomicSignalFence _, _, _, _, _, _, hx | .compoundLit .., _, _, _, _, _, hx
@@ -93,7 +93,7 @@ theorem locals_node {Γ : Env} (hvm : NoVLA Γ) : ∀ (n : ExprNode) (ty : QualT
   | .member e _ _, _, _, _, hw, x, hx | .bitField e _ _, _, _, _, hw, x, hx
   | .complexPart _ e, _, _, _, hw, x, hx | .incDec _ _ e _ _ _, _, _, _, hw, x, hx
   | .ptrIncDec _ _ e _, _, _, _, hw, x, hx | .vaArg e, _, _, _, hw, x, hx
-  | .atomicLoad e _, _, _, _, hw, x, hx => by
+  | .atomicLoad e _ _, _, _, _, hw, x, hx => by
     have ih := locals_expr hvm e
     simp only [Typed.nodeLocals] at hx
     replace hw : ExprWT _ _ := hw.elim id id
@@ -102,15 +102,17 @@ theorem locals_node {Γ : Env} (hvm : NoVLA Γ) : ∀ (n : ExprNode) (ty : QualT
   | .ptrAdd a b _ _, _, _, _, hw, x, hx | .ptrDiff a b _, _, _, _, hw, x, hx | .logAnd a b, _, _, _, hw, x, hx
   | .logOr a b, _, _, _, hw, x, hx | .comma a b, _, _, _, hw, x, hx | .assign a b, _, _, _, hw, x, hx
   | .compoundAssign _ _ a b _ _ _ _, _, _, _, hw, x, hx | .ptrCompoundAssign a b _ _, _, _, _, hw, x, hx
-  | .intPtrAddAssign a b _ _, _, _, _, hw, x, hx | .atomicStore a b _, _, _, _, hw, x, hx
-  | .atomicExchange a b _, _, _, _, hw, x, hx | .atomicRMW _ a b _ _, _, _, _, hw, x, hx => by
+  | .intPtrAddAssign a b _ _, _, _, _, hw, x, hx | .atomicStore a b _ _, _, _, _, hw, x, hx
+  | .atomicExchange a b _ _, _, _, _, hw, x, hx | .atomicRMW _ a b _ _, _, _, _, hw, x, hx
+  | .vlaBoundExpr _ a b, _, _, _, hw, x, hx | .vmPtrIncDec _ _ a b, _, _, _, hw, x, hx => by
     have iha := locals_expr hvm a
     have ihb := locals_expr hvm b
     simp only [Typed.nodeLocals, List.mem_append] at hx
     replace hw : ExprWT _ _ := hw.elim id id
     cases hw <;> exact hx.elim (iha (.inl ‹_›) x) (ihb (.inl ‹_›) x)
   | .cond a b d, _, _, _, hw, x, hx | .vmPtrAdd a b d _, _, _, _, hw, x, hx
-  | .vmPtrDiff a b d, _, _, _, hw, x, hx | .atomicCompareExchange a b d _ _ _, _, _, _, hw, x, hx => by
+  | .vmPtrDiff a b d, _, _, _, hw, x, hx | .atomicCompareExchange a b d _ _ _ _ _, _, _, _, hw, x, hx
+  | .vmPtrCompoundAssign a b d _, _, _, _, hw, x, hx => by
     have iha := locals_expr hvm a
     have ihb := locals_expr hvm b
     have ihd := locals_expr hvm d
@@ -164,7 +166,7 @@ theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List Str
     Typed.stmtScoped inScope s = true
   | .expr _, _, _, _, hw, hvm, hsc, _ => by
     cases hw with
-    | expr he => simp only [Typed.stmtScoped]; exact exprScoped_of hvm hsc he
+    | expr _ he => simp only [Typed.stmtScoped]; exact exprScoped_of hvm hsc he
   | .init x ⟨steps⟩, _, _, _, hw, hvm, hsc, _ => by
     cases hw with
     | init hx _ _ _ hst =>
@@ -236,7 +238,7 @@ theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List Str
     | label hb => simp only [Typed.stmtScoped]; exact (scoped_of b hb hvm hsc hc :)
   | .ret (some e), _, _, _, hw, hvm, hsc, _ => by
     cases hw with
-    | retSome _ _ _ he => simp only [Typed.stmtScoped]; exact exprScoped_of hvm hsc he
+    | retSome _ _ _ _ he => simp only [Typed.stmtScoped]; exact exprScoped_of hvm hsc he
   | .ret none, _, _, _, _, _, _, _ | .null, _, _, _, _, _, _, _ | .break, _, _, _, _, _, _, _
   | .continue, _, _, _, _, _, _, _ | .goto _, _, _, _, _, _, _, _ => by simp [Typed.stmtScoped]
   | .vlaBound .., _, _, _, _, _, _, hc | .vlaAlloc .., _, _, _, _, _, _, hc | .vlaFree _, _, _, _, _, _, _, hc

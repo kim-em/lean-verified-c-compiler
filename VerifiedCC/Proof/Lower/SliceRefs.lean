@@ -155,6 +155,10 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .vlaSizeof .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .vmPtrAdd .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .vmPtrDiff .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .vlaBoundExpr .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .vmPtrCompoundAssign .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .vmPtrIncDec .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .var (.global _ (some _)), _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .complexPart .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .intPtrAddAssign .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .atomicLoad .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
@@ -169,6 +173,7 @@ theorem callee_rc (loc : SrcPos) (fn : Expr) (fty : FunType) : RC (checkCallee l
   unfold checkCallee
   split
   · exact RC.skipR (RC.refer _)
+  · exact RC.reject _
   · exact RC.reject _
 
 theorem ptr_rc (loc : SrcPos) : ∀ e : Expr, RC (checkMemcpyPtr loc e) (C.exprRefs e)

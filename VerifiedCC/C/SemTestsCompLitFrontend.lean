@@ -42,10 +42,10 @@ representation:
   (`frontend_lit_same_type_init`);
 * `(union U){.i = 7}` is one store, `(int[2]){}` one zero step and
   `(char[4]){"ab"}` one string step (`frontend_lit_single_steps`);
-* the frontend's own compound literal, in `++*q` with `q` a pointer to a
-  pointer to a VLA (`frontend_lit_vla_incr`), and the statement
-  expression that a VLA type name in an expression becomes
-  (`frontend_stmt_expr_vla_sizeof`), have the shapes the semantics runs;
+* `++*q` with `q` a pointer to a pointer to a VLA is the dedicated node
+  `vmPtrIncDec` (`frontend_vm_ptr_incdec`), and a VLA type name in an
+  expression the node `vlaBoundExpr` (`frontend_vla_bound_expr`), no
+  longer a compound literal and a statement expression;
 * a statement expression is `stmtExpr locals body value`: its objects,
   its statements and its last expression statement
   (`frontend_stmt_expr_shape`), an lvalue when that is
@@ -58,7 +58,7 @@ representation:
   expression, by `goto` or `switch`, is refused
   (`frontend_stmt_expr_jump_into`);
 * the frontend folds `sizeof` of a statement expression with a labelled
-  final expression to `void`'s size, 1, where GCC gives 4
+  final expression to the size of its value's type, 4, as GCC does
   (`frontend_stmt_expr_labelled_sizeof`).
 
 The checks run in the interpreter when the file is elaborated
@@ -274,37 +274,43 @@ theorem frontend_lit_file_scope : True := by
       | _, _ => throwError "no global for the literal or for p"
   trivial
 
-/-- `++*q`, `q` a pointer to a pointer to a VLA: the frontend makes the
-compound literal `(T **){&*q}` and increments through it,
-`((void)(T **){&*q}, *t = *t + n)`, one expression statement: a `comma`
-whose first operand discards the lvalue conversion of a compound literal
-of one `store` step at the empty path. -/
-theorem frontend_lit_vla_incr : True := by
+/-- `++*q`, `q` a pointer to a pointer to a VLA: the frontend gives the
+dedicated node `vmPtrIncDec` (lean-c-frontend 2ea5ed2, #142), one
+read-modify-write of `*q` scaled by the element size, where it used to
+make a compound literal `(T **){&*q}` and increment through it. The
+intake refuses the node (`slice.vla`) and the semantics has no rule for it
+yet. -/
+theorem frontend_vm_ptr_incdec : True := by
   run_tac do
-    let shape : Stmt → Option (String × Nat)
-      | .expr ⟨.comma ⟨.conv .toVoid ⟨.conv .lvalue ⟨.compoundLit x steps, _, _, _⟩ _ _, _, _, _⟩ _ _, _, _, _⟩ _,
-          _, _, _⟩ => match steps.toList with
-        | [.store path _] => some (x, path.size)
-        | _ => none
+    let shape : Stmt → Option (Bool × Bool)
+      | .expr ⟨.conv _ ⟨.vmPtrIncDec pre inc _ _, _, _, _⟩ _ _, _, _, _⟩ => some (pre, inc)
+      | .expr ⟨.vmPtrIncDec pre inc _ _, _, _, _⟩ => some (pre, inc)
       | _ => none
     expectOk ((bodyOf "int f(int n, int (**q)[n]) { ++*q; return 0; }").map fun
         | .block _ ss => ss.toList.findSome? shape
-        | _ => none) (some ("__atomic_val.1", 0))
+        | _ => none) (some (true, true))
   trivial
 
-/-- A VLA type name in an expression, `sizeof(int[n])`, becomes
-`(({ __vla_bound.0 = n; }), sizeof)`: a `comma` whose first operand is a
-statement expression with no objects and no value (so `void`, whose value
-the comma discards, `Red.commaL`). -/
-theorem frontend_stmt_expr_vla_sizeof : True := by
+/-- The bound name of the `vlaBoundExpr` an expression is, under
+conversions. -/
+def vlaBoundOf : Ast.Expr → Option String
+  | ⟨.vlaBoundExpr b _ _, _, _, _⟩ => some b
+  | ⟨.conv _ e _ _, _, _, _⟩ => vlaBoundOf e
+  | _ => none
+
+/-- A VLA type name in an expression, `sizeof(int[n])`, becomes the
+dedicated node `vlaBoundExpr` (lean-c-frontend 2ea5ed2, #161), which
+saves the bound and yields its `rest`, where it used to be a `comma`
+whose first operand is a statement expression. The intake refuses the
+node (`slice.vla`) and the semantics has no rule for it yet. -/
+theorem frontend_vla_bound_expr : True := by
   run_tac do
-    let shape : Stmt → Option (Nat × Nat × Bool)
-      | .ret (some ⟨.conv _ ⟨.comma ⟨.stmtExpr xs body v, _, _, _⟩ _, _, _, _⟩ _ _, _, _, _⟩) =>
-          some (xs.size, body.size, v.isSome)
+    let shape : Stmt → Option String
+      | .ret (some e) => vlaBoundOf e
       | _ => none
     expectOk ((bodyOf "int f(int n) { return sizeof(int[n]); }").map fun
-        | .block _ ss => ss.toList.findSome? shape
-        | _ => none) (some (0, 1, false))
+        | .block _ ss => (ss.toList.findSome? shape).map (·.startsWith "__vla_bound.")
+        | _ => none) (some true)
   trivial
 
 /-- `({ int x = 1; x + 1; })`: its object `x`, the statement before the
@@ -441,18 +447,17 @@ partial def constOf : Ast.Expr → Option Int
   | .mk (.conv _ e _ _) _ _ _ => constOf e
   | _ => none
 
-/-- The frontend limitation of a labelled final expression is silent
-under `sizeof`: `sizeof(({ goto L; L: 42; }))` is folded by the frontend
-to `1` (GNU's size of `void`, the type it gives that statement
-expression), with no `stmtExpr` node left for the intake to refuse,
-while GCC gives `sizeof (int)`, 4 (docs/C-SEMANTICS.md, *Frontend
-limitation*; kim-em/lean-c-frontend#155). -/
+/-- A labelled final expression is the statement expression's value
+(lean-c-frontend 9a423d8, #155): `sizeof(({ goto L; L: 42; }))` folds to
+`sizeof (int)`, 4, as GCC gives, where the frontend used to give the
+statement expression no value and fold the `sizeof` to `void`'s size,
+1. -/
 theorem frontend_stmt_expr_labelled_sizeof : True := by
   run_tac do
     match bodyOf "int f(void) { return sizeof(({ goto L; L: 42; })); }" with
     | .error e => throwError m!"{e}"
     | .ok (.block _ ss) => match ss.toList with
-      | [.ret (some e)] => unless constOf e == some 1 do throwError "the sizeof is not folded to 1"
+      | [.ret (some e)] => unless constOf e == some 4 do throwError m!"the sizeof is folded to {constOf e}, not 4"
       | _ => throwError "not one return"
     | .ok _ => throwError "no block"
   trivial

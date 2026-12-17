@@ -250,7 +250,7 @@ namespace Rebase
 variable (β : Nat)
 
 theorem symValue_eq (L : Linked) (l : Label) : L.symValue l = (L.addr l).map Int64.toInt := by
-  simp only [Linked.symValue, X86Asm.Link.LinkModel.symValue, X86Asm.Link.LinkModel.bind, Linked.model]
+  simp only [Linked.symValue, X86Asm.Link.LinkModel.symValue, VerifiedAsm.Link.LinkCore.bind, Linked.model]
   cases L.addr l <;> rfl
 
 /-- The pieces of the moved program end by `2 ^ 47`. -/

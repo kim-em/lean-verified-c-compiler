@@ -336,7 +336,7 @@ def protoA : FunctionDecl :=
 /-- `int f(x) _Atomic short x; { return; }`, its incoming type recorded
 as `_Atomic short`. -/
 def knrBodyA : FunctionBody :=
-  { params := #[⟨{ name := "x", type := atomicShortQ, align := 2, loc := default }, atomicShortQ, false⟩],
+  { params := #[⟨{ name := "x", type := atomicShortQ, align := 2, loc := default }, atomicShortQ, false, none⟩],
     locals := #[], body := .ret none, knr := true }
 
 /-- The definition, with the prototyped type `int (_Atomic short)` (the

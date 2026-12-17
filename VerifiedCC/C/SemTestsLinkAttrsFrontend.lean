@@ -159,9 +159,12 @@ theorem frontend_inline_constraints_unchecked : True := by
     -- `sizeof s` is erased by the frontend: the reference is not seen.
     let p ← parseOk "static int s; inline unsigned long bad4(void) { return sizeof s; }"
     check "sizeof reference erased" (stmtRefs ((fun? p "bad4").bind (·.body)).get!.body == [])
-    -- So is a parameter's array bound: `n` is not seen.
+    -- A parameter's array bound is not erased (the frontend keeps it,
+    -- lean-c-frontend 205c176 and 9e5af26, `Param.outerBound`): `n` is
+    -- seen.
     let p ← parseOk "static int n = 2; inline int bad5(int a[static n]) { return a[0]; }"
-    check "parameter bound erased" (stmtRefs ((fun? p "bad5").bind (·.body)).get!.body == [])
+    check s!"parameter bound kept: {stmtRefs ((fun? p "bad5").bind (·.body)).get!.body}"
+      (stmtRefs ((fun? p "bad5").bind (·.body)).get!.body == ["n"])
   trivial
 
 theorem frontend_va_arg_pack_variadic : True := by
@@ -564,33 +567,34 @@ theorem frontend_asm_quoted : True := by
   trivial
 
 /-- Attributes on block-scope declarations, which GCC ignores (`alias`)
-or rejects (`section`): the frontend merges them into the entity, which
-has a block-scope declaration (`blockDecl`), so `ResolveOK.blockAttrs`
-refuses it. -/
+or rejects (`section`): the frontend merges an `alias` into the entity,
+which has a block-scope declaration (`blockDecl`), so
+`ResolveOK.blockAttrs` refuses it; a block-scope `section` the frontend
+rejects, as GCC does (`attr.section-not-allowed`, lean-c-frontend
+9a423d8). -/
 theorem frontend_block_attrs : True := by
   run_tac do
     let a ← parseOk ("int t(void) { return 4; }\nint main(void) { " ++ kE ++
       " int a(void) __attribute__((alias(\"t\"))); return a(); }")
     check "a: alias, block declaration" ((fun? a "a").any fun f =>
       f.attrs.aliasOf == some "t" && blockDecl f.declLocs)
-    let a ← parseOk ("int t = 3;\nint main(void) { " ++ kE ++
-      " int t __attribute__((section(\"us\"))); return t; }")
-    check "t: section, block declaration" ((glob? a "t").any fun g =>
-      g.attrs.sectionName == some "us" && blockDecl g.declLocs)
+    match parse ("int t = 3;\nint main(void) { " ++ kE ++
+      " int t __attribute__((section(\"us\"))); return t; }") with
+    | .error ids => check s!"t: section rejected: {ids}" (ids.contains "attr.section-not-allowed")
+    | .ok _ => check "t: block-scope section rejected" false
   trivial
 
-/-- The assembler-name merge loses the block scope: with `int a = 2;`
-and, in `main`, a declaration of `other` with `__asm__("a")` and
-`section("foo")` (which GCC rejects at block scope), the frontend puts
-the section on `a` and keeps no block-scope declaration, so
-`ResolveOK.blockAttrs` cannot see it (*Known imprecisions*;
-kim-em/lean-c-frontend#153). -/
+/-- A block-scope declaration with `__asm__("a")` and `section("foo")`
+(which GCC rejects at block scope) is rejected by the frontend
+(`attr.section-not-allowed`, lean-c-frontend 9a423d8), where it used to
+merge the section into `a` and keep no block-scope declaration
+(kim-em/lean-c-frontend#153). -/
 theorem frontend_asm_block_section_merge : True := by
   run_tac do
-    let a ← parseOk ("int a = 2;\nint main(void) { " ++ kE ++
-      " int other __asm__(\"a\") __attribute__((section(\"foo\"))); return other; }")
-    check "a: section foo, no block declaration" ((glob? a "a").any fun g =>
-      g.attrs.sectionName == some "foo" && !blockDecl g.declLocs)
+    match parse ("int a = 2;\nint main(void) { " ++ kE ++
+      " int other __asm__(\"a\") __attribute__((section(\"foo\"))); return other; }") with
+    | .error ids => check s!"other: section rejected: {ids}" (ids.contains "attr.section-not-allowed")
+    | .ok _ => check "other: block-scope section rejected" false
   trivial
 
 /-- `_Generic`'s controlling expression is erased too: no reference to

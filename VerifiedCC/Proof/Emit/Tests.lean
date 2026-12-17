@@ -136,9 +136,11 @@ def emitted1 := emitUnit opts1 unit1 spillAll
 #guard symLabel opts1 { name := "twice", internal := true } = "u1.twice"
 
 -- The label of an internal symbol carries the tag verbatim (lane G's
--- `Open.localLabel`), so a tag that is not a plain label makes the checker
--- reject a unit with internal symbols, and `emit` fail.
-#guard (emit { unitTag := "unit-1", profile := VerifiedCC.C.Profile.base } unit1 spillAll).toOption.isNone
+-- `Open.localLabel`). A tag that is not a plain label gives a name the
+-- printer quotes in instruction operands (lean-verified-asm 0c65452,
+-- `Arch.quotesInstrNames`), so the checker accepts the unit and `emit`
+-- succeeds.
+#guard (emit { unitTag := "unit-1", profile := VerifiedCC.C.Profile.base } unit1 spillAll).toOption.isSome
 #guard encTag "a_b" ≠ encTag "a.b"
 
 /-- The terminator `trap` is emitted as `ud2` (the invalid-opcode
@@ -184,11 +186,11 @@ theorem large_offsets_sweep : True := by
 #guard (shrink (2 ^ 31 + 7)).length = 3
 
 -- Data words with negative and positive offsets, symbols defined elsewhere,
--- and a function name the checker rejects (not plain: `-`; a `$` after the
--- first character is plain since lean-verified-asm 5982692), so `emit`
--- fails with its one internal error rather than producing a bad program:
--- a call to a name that is not plain (Kraken's printer does not quote names
--- in instructions; `emit_check` needs a predicate on names, see the report).
+-- and calls to names that are not plain (`-`, a leading `$`): the x86-64
+-- printer quotes them in instruction operands (lean-verified-asm 0c65452),
+-- so the checker accepts them; only a name ending in `\` is refused there
+-- (`backslashNameInInstr`), and then `emit` fails with its one internal
+-- error rather than producing a bad program.
 def callBlock (fname : String) : Mx.Block :=
   { params := [], body := [.call { name := fname } [] none], term := .ret none }
 
@@ -202,11 +204,12 @@ def unit2 (fname : String) : Mx.Unit where
               entry := 0, blocks := [(0, callBlock fname)] }]
 
 #guard (emitUnit opts1 (unit2 "g") spillAll).asm.check.isEmpty
-#guard !(emitUnit opts1 (unit2 "g-x") spillAll).asm.check.isEmpty
-#guard (emit opts1 (unit2 "g-x") spillAll).toOption.isNone
--- `$` is allowed after the first character (lean-verified-asm 076f3f98), not first.
+#guard (emitUnit opts1 (unit2 "g-x") spillAll).asm.check.isEmpty
+#guard (emit opts1 (unit2 "g-x") spillAll).toOption.isSome
 #guard (emitUnit opts1 (unit2 "g$x") spillAll).asm.check.isEmpty
-#guard !(emitUnit opts1 (unit2 "$gx") spillAll).asm.check.isEmpty
+#guard (emitUnit opts1 (unit2 "$gx") spillAll).asm.check.isEmpty
+#guard !(emitUnit opts1 (unit2 "g\\") spillAll).asm.check.isEmpty
+#guard (emit opts1 (unit2 "g\\") spillAll).toOption.isNone
 
 -- An indirect call through a parameter (lane D's `callInd`): the program
 -- checks and every instruction encodes.

@@ -95,7 +95,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
     simp only [Slice.compStmt] at hm
     cases hw with
-    | expr he => exact res_disc hS e he ⟨hc.2, hm, hr⟩ (discarded_rvalue hc.1)
+    | expr _ he => exact res_disc hS e he ⟨hc.2, hm, hr⟩ (discarded_rvalue hc.1)
   | .init x steps, _, loc, loc', hS, _, hw, hc, hm, hr => by
     cases hw
     case init v hv hn _ _ hst =>
@@ -236,7 +236,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     have hne : e.ty.ty ≠ .void := by
       intro h; have := hc.1; rw [h] at this; simp [reject_ne] at this
     cases hw with
-    | retSome hcat hte _ he =>
+    | retSome hcat hte _ _ he =>
       obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨hc.2, hm, hr⟩).1 hcat
       have hes := hvv.slice hne
       rw [hR] at hte

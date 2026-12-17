@@ -279,7 +279,7 @@ def fd (n : String) (l : Linkage) (d : FunctionDef) (b : Option FunctionBody) : 
   { name := n, symbol := n, type := addTy, linkage := l, definition := d, isInline := false, noreturn := false,
     body := b, loc := default }
 
-def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc := default }, intTy, false⟩
+def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc := default }, intTy, false, none⟩
 
 def addBody : FunctionBody := { params := #[param "a", param "b"], locals := #[], body := .ret none }
 

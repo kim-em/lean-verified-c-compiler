@@ -621,16 +621,18 @@ def initOffsets (src x : String) : Except String (List String) :=
 at the offsets C gives them: the designators are resolved into one step
 per scalar or per zeroed aggregate (C11 6.7.9p19, p21), and `subobject`
 places each, through every dimension and into the structure's members
-(the frontend's table: `struct S` is entry 1, `x` at 4). Every step
-therefore has a rule (`Step.initStore`, `Step.initZero`). -/
+(the frontend's table: `struct S` is entry 1, `x` at 4), in
+initialiser-list order (lean-c-frontend#166: `[1][2] = 5` first; a zero
+step right after the explicit step before it in layout, or first). Every
+step therefore has a rule (`Step.initStore`, `Step.initZero`). -/
 theorem frontend_init_paths : True := by
   run_tac do
     let check (x : String) (want : List String) : TacticM Unit :=
       match initOffsets src2 x with
       | .ok got => expectEq got want
       | .error e => throwError m!"{e}"
-    check "a" ["[0][0]=1@0:int", "[0][1]=2@4:int", "[0][2]=0@8:int", "[1][0]=0@12:int", "[1][1]=0@16:int",
-      "[1][2]=5@20:int"]
+    check "a" ["[1][2]=5@20:int", "[0][0]=1@0:int", "[0][1]=2@4:int", "[0][2]=0@8:int", "[1][0]=0@12:int",
+      "[1][1]=0@16:int"]
     check "b" ["[0][0][0]=1@0:int", "[0][0][1]=0@4:int", "[0][1]=0@8:[2]int", "[1][0]=0@16:[2]int",
       "[1][1][0]=7@24:int", "[1][1][1]=8@28:int"]
     -- Brace elision across a row (C11 6.7.9p20): `4` is `[1][0]`, at 12.
@@ -647,8 +649,8 @@ theorem frontend_init_paths : True := by
     match initOffsets "int f(void) { char a[2][4] = {\"ab\", \"cd\"}; return 0; }" "a" with
     | .ok got => expectEq got ["[0]=str@0:[4]char", "[1]=str@4:[4]char"]
     | .error e => throwError m!"{e}"
-    check "s" ["[0][0]=0@0:struct1", "[0][1].m0=assign(4):char@8:char", "[0][1].m1=0@12:int",
-      "[1][0].m0=0@16:char", "[1][0].m1=3@20:int", "[1][1]=0@24:struct1"]
+    check "s" ["[0][0]=0@0:struct1", "[1][0].m1=3@20:int", "[1][1]=0@24:struct1", "[0][1].m0=assign(4):char@8:char",
+      "[0][1].m1=0@12:int", "[1][0].m0=0@16:char"]
   trivial
 
 /-- Static objects of arrays of arrays: `g` with designators, a `const`

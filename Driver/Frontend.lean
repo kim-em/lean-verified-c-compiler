@@ -358,7 +358,7 @@ def declKind : Declarator → Nat
 where
   directKind : DirectDecl → Nat
     | .name .. | .abstract => 0
-    | .paren _ d => declKind d
+    | .paren _ _ d => declKind d
     | .array _ inner .. => let k := directKind inner; if k == 0 then 1 else k
     | .func _ inner .. => let k := directKind inner; if k == 0 then 2 else k
 
@@ -395,7 +395,7 @@ where
   directName? : DirectDecl → Option String
     | .name _ n _ => some n
     | .abstract => none
-    | .paren _ d => declName? d
+    | .paren _ _ d => declName? d
     | .array _ inner .. | .func _ inner .. => directName? inner
 
 /-- The `for` clause-1 declarators of the statement that may declare a

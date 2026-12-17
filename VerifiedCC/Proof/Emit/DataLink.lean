@@ -64,7 +64,7 @@ theorem ofInt_toInt_emod (i : Int) : (Int64.ofInt i).toInt % 2^64 = i % 2^64 := 
   simpa using this
 
 theorem symValue_eq (L : Link.Linked) (l : Kraken.Label) : L.symValue l = (L.addr l).map Int64.toInt := by
-  simp [Link.Linked.symValue, X86Asm.Link.LinkModel.symValue, X86Asm.Link.LinkModel.bind,
+  simp [Link.Linked.symValue, X86Asm.Link.LinkModel.symValue, VerifiedAsm.Link.LinkCore.bind,
     Link.Linked.model, Option.map_map]
   rfl
 

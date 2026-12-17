@@ -46,7 +46,7 @@ def alignStep (st : Nat × Option Nat) (x : PItem) : Nat × Option Nat :=
   let a := if fragOf x.1 != st.2 then 0 else st.1
   (match x.2.2 with
     | .align j _ => max a j
-    | .kraken (.label _) | .loc .. | .cfi _ | .comment _ | .zero 0 => a
+    | .kraken (.label _) | .loc .. | .cfi _ | .comment _ | .comm _ | .zero 0 => a
     | _ => 0, fragOf x.1)
 
 def alignState (xs : List PItem) : Nat × Option Nat := xs.foldl alignStep (0, none)
@@ -424,7 +424,23 @@ theorem symbolErrors_nil {p : Program x86_64} (h : CheckOk p) :
     VerifiedAsm.Check.symbolErrors p (VerifiedAsm.Check.labelDefs p).1 = [] := by
   unfold VerifiedAsm.Check.symbolErrors
   change (forIn (m := Id) (VerifiedAsm.Check.items p)
-    (forIn (m := Id) p.symbols.zipIdx ((#[] : Array VerifiedAsm.CheckError), (∅ : Std.HashMap String Symbol)) _).1 _).toList = []
+    ((forIn (m := Id) (VerifiedAsm.Check.items p)
+      (forIn (m := Id) p.symbols.zipIdx ((#[] : Array VerifiedAsm.CheckError), (∅ : Std.HashMap String Symbol)) _).1 _),
+      (∅ : Std.HashSet String)) _).1.toList = []
+  -- The `.comm` pass: emission makes no `.comm` item (`ItemOk`).
+  rw [forIn_id_fix (VerifiedAsm.Check.items p) (_, (∅ : Std.HashSet String))]
+  rotate_left
+  · intro x hx
+    obtain ⟨pos, sec, it⟩ := x
+    cases it with
+    | comm l =>
+      exfalso
+      simp only [VerifiedAsm.Check.items, List.mem_flatMap, List.mem_map] at hx
+      obtain ⟨⟨s, si⟩, hs, ⟨it, ii⟩, hii, he⟩ := hx
+      cases he
+      exact h.items s (List.fst_mem_of_mem_zipIdx hs) _ (List.fst_mem_of_mem_zipIdx hii)
+    | _ => rfl
+  dsimp only
   generalize hr : forIn (m := Id) p.symbols.zipIdx ((#[] : Array VerifiedAsm.CheckError), (∅ : Std.HashMap String Symbol)) _ = r
   have key : r.1 = #[] ∧ ∀ s ∈ p.symbols, r.2[s.name]? = some s := by
     rw [← hr]
@@ -680,7 +696,8 @@ theorem referenceErrors_nil {p : Program x86_64} (h : CheckOk p) :
       have e3 : x86_64.instrDiffs i = [] := hdiff
       have hrefs' : ∀ l ∈ x86_64.instrRefs i, VerifiedAsm.Names.isPlain l = true ∧ Known p l ∧
           l ∉ VerifiedAsm.Check.reservedNames := hrefs
-      simp only [e1, e2, e3, List.flatMap_nil, List.filterMap_nil, List.append_nil, List.append_eq_nil_iff]
+      simp only [e1, e2, e3, hmod, hplt, hdiff, List.flatMap_nil, List.filterMap_nil, List.append_nil,
+        List.append_eq_nil_iff]
       refine ⟨⟨?_, ?_⟩, ?_⟩
       · rw [List.flatMap_eq_nil_iff]
         intro l hl
@@ -691,11 +708,11 @@ theorem referenceErrors_nil {p : Program x86_64} (h : CheckOk p) :
         simp [htls l]
       · rw [List.filterMap_eq_nil_iff]
         intro l hl
-        simp [(hrefs' l hl).1]
+        simp [VerifiedAsm.Check.instrNameError, (hrefs' l hl).1]
     | word n e =>
       obtain ⟨-, l, a, hsh, hk, hr⟩ := hok
       have hsh' : x86_64.wordShape n e = some (.abs l a) := hsh
-      simp only [hsh', hknown l hk, hres l hr, htls l, List.flatMap_cons, List.flatMap_nil, List.filterMap_cons,
+      simp only [hsh, hsh', hknown l hk, hres l hr, htls l, List.flatMap_cons, List.flatMap_nil, List.filterMap_cons,
         List.filterMap_nil, ite_true, ite_false, Bool.false_eq_true, List.append_nil]
     | _ => rfl
   | _ => rfl

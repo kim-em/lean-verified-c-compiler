@@ -493,9 +493,9 @@ theorem frontend_enum_cast_flag : True := by
 open Lean Elab Tactic in
 /-- The compatible integer types and completeness the frontend gives:
 `unsigned int` for nonnegative constants, `int` with a negative one,
-`unsigned char` for a packed enumeration, and an incomplete `enum F`
-(a GNU forward declaration, which GCC refuses to convert to) whose cast
-from `double` the frontend accepts; in C23, `enum B : bool` and `enum W
+`unsigned char` for a packed enumeration; a cast to an incomplete `enum F`
+(a GNU forward declaration) the frontend refuses, as GCC does
+(`conv.incomplete`, lean-c-frontend 1fc0531, #176); in C23, `enum B : bool` and `enum W
 : __int128` with those compatible types, a `double` returned from an
 `enum B` function converted by `assign` (not `toBool`:
 `benum_from_double_stuck`). -/
@@ -509,15 +509,16 @@ theorem frontend_enum_compat : True := by
     check "enum U { A, B }; double f(enum U e) { return e; }" [(.uint, true)]
     check "enum S { M = -1, N }; double f(enum S e) { return e; }" [(.int, true)]
     check "enum __attribute__((packed)) P { PA }; enum P f(double d) { return d; }" [(.uchar, true)]
-    check "enum F; double f(double d) { return (enum F)d; }" [(.uint, false)]
-    -- Completed after the cast: GCC refuses the cast, the frontend records
-    -- `F` as complete (docs/C-SEMANTICS.md, *Known imprecisions*;
-    -- kim-em/lean-c-frontend#176).
-    check "enum F; double f(double d) { return (enum F)d; } enum F { A };" [(.uint, true)]
+    let rejects (src : String) : TacticM Unit :=
+      match SemTestsSmallGapsFrontend.parse "" src with
+      | .ok _ => throwError m!"accepted {src}"
+      | .error e => unless e.contains "conv.incomplete" do throwError m!"rejected {src} without conv.incomplete: {e}"
+    rejects "enum F; double f(double d) { return (enum F)d; }"
+    -- Completed after the cast: refused too, as GCC does.
+    rejects "enum F; double f(double d) { return (enum F)d; } enum F { A };"
     check "enum B : bool { BF, BT }; enum B f(double d) { return d; }" [(.bool, true)] "c23"
     expectConv "enum B : bool { BF, BT }; enum B f(double d) { return d; }" .assign (.float .double) (.enum 0) "c23"
     check "enum W : __int128 { X }; enum W f(double d) { return d; }" [(.int128, true)] "c23"
-    expectConv "enum F; double f(double d) { return (enum F)d; }" .assign (.enum 0) (.float .double)
   trivial
 
 end VerifiedCC.C.SemTestsEnumFloat

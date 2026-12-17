@@ -225,7 +225,7 @@ theorem addr_deref_null_ok (m : Mem) :
 
 def boolTy : QualType := .mk (.int .bool) {} none
 
-def boolParam : Param := ⟨{ name := "b", type := boolTy, align := 1, loc := default }, intTy, false⟩
+def boolParam : Param := ⟨{ name := "b", type := boolTy, align := 1, loc := default }, intTy, false, none⟩
 
 /-- The promoted argument 2 is converted to `_Bool` on entry (C11
 6.9.1p10, 6.3.1.2): `b` holds 1, a value its type can be read with. -/

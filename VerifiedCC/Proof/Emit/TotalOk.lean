@@ -56,7 +56,7 @@ def Known (p : Program x86_64) (l : String) : Prop :=
 /-- An item that establishes no data: it may lie between an alignment and
 the label it aligns. -/
 def Item.transparent : Item x86_64 → Bool
-  | .kraken (.label _) | .align .. | .zero 0 | .loc .. | .cfi _ | .comment _ => true
+  | .kraken (.label _) | .align .. | .zero 0 | .loc .. | .cfi _ | .comment _ | .comm _ => true
   | _ => false
 
 /-- Label `n` is defined in section `sec`, preceded in its section by an
@@ -89,7 +89,7 @@ def ItemOk (p : Program x86_64) (sec : SectionName) : Item x86_64 → Prop
       l ∉ VerifiedAsm.Check.reservedNames
   | .zero n => n < 2 ^ 63
   | .align k _ => k ≤ VerifiedAsm.maxLog2Align
-  | .loc .. | .cfi _ | .comment _ => False
+  | .loc .. | .cfi _ | .comment _ | .comm _ => False
 
 /-- The section names a label or symbol may not take. -/
 def sectionNames (p : Program x86_64) : List String :=
@@ -265,6 +265,7 @@ theorem itemErrors_nil (p : Program x86_64) (hs : ∀ s ∈ p.sections, StdSecti
       | loc => exact hit.elim
       | cfi => exact hit.elim
       | comment => exact hit.elim
+      | comm => exact hit.elim
       | zero n =>
         have : ¬ n ≥ 2 ^ 63 := Nat.not_le.mpr hit
         rcases hstd with rfl | rfl | rfl | rfl <;> (simp [this, SectionName.isNobits, SectionName.flags]; try rfl)

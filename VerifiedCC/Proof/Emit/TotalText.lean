@@ -1696,7 +1696,6 @@ theorem data_section {x : DTriple} (hx : x ∈ uDefined m) :
     refine ⟨(EItem.dir (.label (startLabel o x.2.2)) :: X).map EItem.toItem, (R ++ Y).map EItem.toItem, ?_⟩
     simp only [uSection, hD, hR, List.map_append, List.map_cons, List.cons_append, List.append_assoc,
       List.nil_append, EItem.toItem]
-    rfl
 
 theorem symType_ne {t : VerifiedAsm.SymType} (h : t = .function ∨ t = .object ∨ t = .notype) : t ≠ .tlsObject := by
   rcases h with rfl | rfl | rfl <;> nofun
