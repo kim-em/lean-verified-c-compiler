@@ -271,7 +271,7 @@ inductive Problem where
   /-- In a PIE: the piece at `base` ends past every loadable segment's
   pages, so the bias rule does not keep it below `2 ^ 47` (rule 4). -/
   | beyondLoads (base : Nat)
-  /-- A file the dynamic loader maps has `n` (more than one)
+  /-- A file whose RELRO the dynamic loader processes has `n` (more than one)
   `PT_GNU_RELRO` headers, of which glibc applies only the last
   (`relroCountProblems`). -/
   | relroMultiple (n : Nat)
@@ -490,14 +490,15 @@ def placements (units : List CompiledUnit) (ours : List Component) : List (Nat �
   (units.zip ours).flatMap fun (u, c) => (u.pieces.zip c.pieces).map fun (p, q) => (p.align, q.base)
 
 /-- **The candidate ranges the dynamic loader makes read-only after
-relocation**: each `PT_GNU_RELRO` header's, when a dynamic loader maps
-the file, from the page holding `p_vaddr` to the page holding its end,
-exclusive, empty ones included. The loader applies only the last
-header's, so callers require at most one (`relroCountProblems`) and
-skip the empty ones. The loader maps
-a file with a `PT_INTERP`, and a shared object (an `ET_DYN` file, which
-`ld.so` protects too, without a `PT_INTERP`; docs/design/CODE-MODELS.md,
-D5). A file with neither is static, and the trusted premise on static
+relocation**: each `PT_GNU_RELRO` header's, when the dynamic loader
+processes the file's RELRO, from the page holding `p_vaddr` to the page
+holding its end, exclusive, empty ones included. The loader applies only
+the last header's, so the count (`relroCountProblems`) includes every
+header, empty ones too, while the model and the overlap and mapping
+checks skip the empty ones. The dynamic loader processes the RELRO of
+the main executable, which the kernel maps with its `PT_INTERP`, and of
+each shared object, which it maps itself (an `ET_DYN` file, usually
+without a `PT_INTERP`; docs/design/CODE-MODELS.md, D5). A file with neither is static, and the trusted premise on static
 startup is that it applies no `PT_GNU_RELRO` (PR 21's fourth review,
 docs/TRUST.md; a static glibc, whose startup does, is refused by the
 reader). The `ET_DYN` case is this helper's classification: the reader
@@ -963,8 +964,8 @@ def relroCovered (f : Elf.File) (lo hi : Nat) : Bool :=
     (fun c (a, b) => if a ≤ c then max c b else c) lo
   hi ≤ c
 
-/-- **At most one `PT_GNU_RELRO` header** in a file the dynamic loader
-maps (docs/design/CODE-MODELS.md, D5): glibc 2.34 keeps one address and
+/-- **At most one `PT_GNU_RELRO` header** in a file whose RELRO the
+dynamic loader processes (docs/design/CODE-MODELS.md, D5): glibc 2.34 keeps one address and
 size, overwriting them as it walks the program headers (`dl-load.c` for a
 shared object, `rtld.c` for the main executable), so only the last header
 takes effect. With several, the model could mark read-only pages the
@@ -976,8 +977,9 @@ def relroCountProblems (f : Elf.File) : List Problem :=
 /-- **Every page the loader protects is mapped** (PR 21's sixth review):
 the loadable segments' pages (`Segment.pages`, as the kernel maps them),
 in order of their starts, cover each of `relroRanges` without a gap
-(`relroCovered`): glibc's `mprotect` of an unmapped page fails and the
-loader aborts before `e_entry`. It depends on the file alone, so the
+(`relroCovered`): glibc's `mprotect` of an unmapped page fails, and at
+startup the loader aborts before `e_entry` (for a shared object loaded
+later, its `dlopen` fails). It depends on the file alone, so the
 loader's view (`loaderProblems`, `--loader-only`) checks it too, as does
 `dynamicProblems` (PR 21's eighth review). The count of
 `PT_GNU_RELRO` headers (`relroCountProblems`) depends on the file alone
@@ -987,7 +989,8 @@ def relroMapProblems (f : Elf.File) : List Problem :=
 
 /-- The range `[lo, hi)` the loader makes read-only meets an executable
 loadable segment: glibc's `mprotect(PROT_READ)` takes execute permission
-away from its pages there before `e_entry` (PR 21's fifth review). An
+away from its pages there, at startup before `e_entry` (PR 21's fifth
+review). An
 empty segment (`p_memsz = 0`) maps nothing, so it meets nothing, as in
 `relroCovered` (PR 21's tenth review). -/
 def relroMeetsExec (f : Elf.File) (lo hi : Nat) : Bool :=
@@ -1023,7 +1026,7 @@ source and every fetch the check allows is executable (an empty range,
 both ends rounded to one page, protects nothing and is skipped; PR 21's
 eighth review); and every page of that range is mapped by a loadable
 segment (`relroMapProblems`: glibc's `mprotect` of an unmapped page
-fails and the loader aborts; PR 21's sixth review). Empty for a static
+fails and, at startup, the loader aborts; PR 21's sixth review). Empty for a static
 file. -/
 def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Linked) : List Problem :=
   let ours := L.pieces.filter (!·.foreign)

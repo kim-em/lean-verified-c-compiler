@@ -1097,6 +1097,16 @@ def relroTwoDynF (interp : Bool) : Elf.File :=
   let segs := if interp then relroTwoF.segments else relroTwoF.segments.filter (·.type != Elf.PT_INTERP)
   { relroTwoF with header := { relroTwoF.header with type := Elf.ET_DYN, phnum := segs.length }, segments := segs }
 
+/-- `relroF 0x1000` with a writable loadable segment mapping the page
+`0x401000` and a second `PT_GNU_RELRO` header protecting that whole
+page: two distinct, nonempty, mapped ranges, of which glibc would
+protect only the second. -/
+def relroDistinctF : Elf.File :=
+  let segs := (relroF 0x1000).segments ++
+    [{ index := 4, type := Elf.PT_LOAD, flags := 6, offset := 0x1000, vaddr := 0x401000, filesz := 0x1000, memsz := 0x1000, align := 0x1000 },
+      { index := 5, type := Elf.PT_GNU_RELRO, flags := 4, offset := 0x1000, vaddr := 0x401000, filesz := 0x1000, memsz := 0x1000, align := 1 }]
+  { relroF 0x1000 with header := { (relroF 0x1000).header with phnum := segs.length }, segments := segs }
+
 /-- `relroTwoF` without its `PT_GNU_RELRO` headers: a dynamically linked
 file with none. -/
 def relroNoneF : Elf.File :=
@@ -1125,6 +1135,11 @@ theorem relro_multiple : True := by
   run_tac expectEq ((ImageCheck.dynamicProblems relroTwoStaticF LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false
   run_tac expectEq (ImageCheck.loaderFileProblems relroTwoStaticF { sections := [], symbols := [] } none) []
   run_tac expectEq ((ImageCheck.dynamicProblems (relroTwoDynF true) LinkTests.fixtureL).contains (.relroMultiple 2)) true
+  -- Two distinct nonempty ranges, both mapped and eligible: refused on
+  -- both paths, though each alone would pass.
+  run_tac expectEq (ImageCheck.relroRanges relroDistinctF) [(0x400000, 0x401000), (0x401000, 0x402000)]
+  run_tac expectEq (ImageCheck.loaderFileProblems relroDistinctF { sections := [], symbols := [] } none) [.relroMultiple 2]
+  run_tac expectEq ((ImageCheck.dynamicProblems relroDistinctF LinkTests.fixtureL).contains (.relroMultiple 2)) true
   run_tac expectEq (ImageCheck.relroCountProblems relroNoneF) []
   run_tac expectEq (ImageCheck.loaderFileProblems relroNoneF { sections := [], symbols := [] } none) []
   run_tac expectEq ((ImageCheck.dynamicProblems relroNoneF LinkTests.fixtureL).any (match · with | .relroMultiple _ => true | _ => false)) false

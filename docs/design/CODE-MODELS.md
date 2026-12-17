@@ -663,11 +663,15 @@ announcement of writable storage (`EnvOp.alloc`, a positive span,
 `Open.Ops.alloc`), which the process's protection would contradict; a
 foreign function may still return a pointer into those pages, to a
 const object, which is no such announcement (docs/TRUST.md). In a
-checked executable the caller can test or compare such a pointer, but a
-covered dereference needs a source block for the object, which a
-foreign unit's local object does not have (docs/C-SEMANTICS.md,
-*Restrictions*, 8), and an object symbol there is refused even when our
-units only read it (`dynamicProblems`, settled on this PR). The link drops, rather
+checked executable the caller can test such a pointer against null and
+compare it for equality (C17 6.5.9p6), but ordering, subtraction and a
+covered dereference need a source block for the object, which a foreign
+unit's local object does not have (docs/C-SEMANTICS.md, *Restrictions*,
+8); and an object symbol of the model's symbol table (`L.symbols`,
+global and weak ones) whose recorded extent meets the range is refused
+even when our units only read it (`dynamicProblems`, settled on this
+PR; its full rule, with the `__dso_handle` exception and the size-0
+cases, is in docs/TRUST.md, *The dynamic loader*). The link drops, rather
 than refuses, a range that meets our storage: Theorem 1 proves that the
 link succeeds for every foreign set `ForeignFor` allows, given the
 premises on our units and their placement (`Placed`). The full
@@ -1470,9 +1474,10 @@ exception or keeps the old interception rule alive.
   bytes, so the lazily bound slots,
   which the loader writes later, stay writable; and `-z norelro` gives a
   library without one. PR 2 checks what a range covers (it meets none of
-  our pieces, no code and no object symbol's extent but a PIE's
-  unmentioned `__dso_handle`, docs/TRUST.md, *The dynamic loader*, and
-  every page is mapped) but requires no header and no inclusion: the shared-object
+  our pieces, no code, and no extent of an object symbol of `L.symbols`
+  under `dynamicProblemsWith`'s full predicate: size-0 symbols by their
+  address, a PIE's unmentioned 8-byte `__dso_handle` exempt,
+  docs/TRUST.md, *The dynamic loader*; and every page is mapped) but requires no header and no inclusion: the shared-object
   check (PR 4) is to require that the slots and metadata it relies on
   lie in a protected range. `Linked` carries
   the image's `PT_GNU_RELRO` ranges, and `readOnly` includes them. A

@@ -5273,7 +5273,8 @@ a `PT_INTERP` (a constructed-input test of that predicate, `d5-relro-shared`: th
 `Elf.File.toRawImage`, still refuses such a file until PIC PR 4). The anchors of
 `link-ro-none`, `img-relro-static`, `img-relro-dynamic` and
 `m4vb-link-foreign` moved with these definitions. The killing test of
-`img-relro-dynamic` and `r5-relro-round` is now ImageTests `model_relro`:
+`img-relro-static`, `img-relro-dynamic` and `r5-relro-round` is now
+ImageTests `model_relro`:
 ImageTests, which ElfTests imports, is built first and fails first.
 
 | id | file | mutation | killing test | trusted/untrusted |

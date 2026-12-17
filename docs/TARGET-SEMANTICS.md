@@ -690,7 +690,10 @@ defines or declares that are not read-only, `Obj.writable`) overlaps the
 `.rodata` hull (`readOnlyObject`, lane E6): a store the source permits to
 a non-`const` object (C17 6.7.3p6; a declaration and its definition have
 one type, 6.2.7p2) must not fault, so a non-`const` declaration that a
-foreign read-only definition satisfies does not link. A `const`
+foreign definition in the `.rodata` hull satisfies does not link. One
+that a kept `PT_GNU_RELRO` range would cover links, and the range is
+dropped (`Linked.relroKept`, `relro_over_writable_dropped`); the full
+image check then refuses the file (`Problem.relroDropped`). A `const`
 declaration is no entry (lowering marks it read-only, Integration A), so
 it links against foreign `.rodata`. Tests: `Target/LinkTests.lean`
 (`writable_outside_rodata`, `writable_in_rodata_rejected`,
@@ -1396,7 +1399,8 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   `Open.Ops.alloc` (the space between the hull and a RELRO range adds no
   read-only restriction: an allocation whose whole span lies there,
   once the environment has mapped it, is a step; one that reaches into
-  either range is not, `ImageTests.relro_page_alloc`), and such an execution is not
+  either range is not, `ImageTests.relro_gap_alloc`,
+  `relro_page_alloc`), and such an execution is not
   covered from that allocation on; the environment of such an image is
   to keep the gap free (docs/C-SEMANTICS.md, *Restrictions*, 12;
   FOLLOWUP-3).

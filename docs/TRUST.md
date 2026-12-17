@@ -1054,7 +1054,9 @@ its boundary assumes of the other code in the process:
   dynamic loader applies (`Component.relro`, the range
   `ImageCheck.relroRanges` reads, its ends rounded down to pages as
   glibc rounds them; none for a static file, whose headers are inert,
-  nor for a header that rounds to an empty range). `Link.link` keeps it in `Linked.relro`,
+  nor for a header that rounds to an empty range). In an image the check
+accepts, `Link.link` has kept it in `Linked.relro` (the second step
+below),
   and `Linked.toImage` makes it read-only besides the `.rodata` hull,
   so `Open.Ops.alloc` refuses an announcement touching it, as it
   refuses one in `.rodata`. That covers the foreign storage there
@@ -1615,7 +1617,7 @@ executables*) passes the linked-image check when the reader
     overwriting them as it walks the program headers (`dl-load.c` for a
     shared object, `rtld.c` for the main executable), so only the last
     `PT_GNU_RELRO` takes effect. The check refuses more than one in a
-    file the dynamic loader maps (`ImageCheck.relroCountProblems`),
+    file whose RELRO the dynamic loader processes (`ImageCheck.relroCountProblems`),
     rather than mark read-only pages the loader leaves writable.
     `ld.so` applies it to the executable it starts (a `PT_INTERP`) and
     to every shared object it loads (an `ET_DYN` file, with a

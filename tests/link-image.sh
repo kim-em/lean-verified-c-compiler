@@ -460,7 +460,9 @@ corrupt_from dyndemo dyndemo-rel relat .rela.dyn 0 counter \
 if ! readelf -lW "$out/dyndemo-norelro" > "$out/norelro.ph" 2>"$out/err"; then fail "dyndemo-norelro: readelf -l failed: $(head -3 "$out/err")"
 elif grep -q GNU_RELRO "$out/norelro.ph"; then fail "dyndemo-norelro: -z norelro left a PT_GNU_RELRO header"
 elif "$cc" --check-image="$out/dyndemo-norelro" --unit=demo --unit=aux --foreign=helper:1 2>"$out/err" \
-    && { "$out/dyndemo" 2>/dev/null; e=$?; "$out/dyndemo-norelro" 2>"$out/run.err"; [ $? -eq "$e" ] && [ "$e" -ne 127 ] && [ ! -s "$out/run.err" ]; }; then
+    && python3 -I -c 'import subprocess, sys
+a, b = (subprocess.run([p], capture_output=True) for p in sys.argv[1:])
+sys.exit(not (a.returncode >= 0 and a.returncode != 127 and b.returncode == a.returncode and not b.stderr))' "$out/dyndemo" "$out/dyndemo-norelro"; then
   pass "demo and aux linked with -z norelro (no PT_GNU_RELRO header) pass the full check (and run, with dyndemo's exit status)"
 else fail "the -z norelro dyndemo must pass the full check: $(head -3 "$out/err")"; fi
 corrupt_from dyndemo dyndemo-relro2 relrodup \

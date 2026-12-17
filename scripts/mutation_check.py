@@ -3263,7 +3263,8 @@ MUTATIONS += [
          what="relroRanges: a static file's PT_GNU_RELRO counts (in dynamicProblems, the loader's view and the model), though no dynamic loader applies it",
          file=IMGCHECK,
          hunks=[("(f.segments.any (·.type == Elf.PT_INTERP) || f.header.type == Elf.ET_DYN)", "true")],
-         test=(ELFTESTS, "dyn_relro_static")),
+         # ImageTests, which ElfTests imports, is built first.
+         test=(IMGTESTS, "model_relro")),
     dict(id="img-relro-dynamic",
          what="relroRanges: no file's PT_GNU_RELRO counts (in dynamicProblems, the loader's view and the model)",
          file=IMGCHECK,
@@ -15599,9 +15600,9 @@ MUTATIONS += [
 # (Linked.relroKept); toImage maps the kept ones read-only; the image
 # check refuses more than one PT_GNU_RELRO header in a dynamically loaded
 # file, and refuses a range the link dropped (modelWith); relroRanges
-# classifies an ET_DYN file without a PT_INTERP as a shared object (the
-# helper only, on a constructed Elf.File: the reader refuses such a file
-# until PIC PR 4).
+# treats an ET_DYN file without a PT_INTERP (a shared object, or a static
+# PIE) as dynamically loaded (the helper only, on a constructed Elf.File:
+# the reader refuses such a file; PIC PR 4 is to admit shared objects).
 MUTATIONS += [
     dict(id="d5-relro-ro",
          what="toImage: the kept RELRO ranges are not read-only",

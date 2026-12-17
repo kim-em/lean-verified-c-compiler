@@ -563,6 +563,25 @@ theorem relro_page_alloc (F : Open.Iface) (m : DataMem) (h : Open.Heap)
   · exact hw.2 0x415000 (Nat.le_refl _) (by decide)
       ⟨(0x415000, 0x416000), by rw [relroPageL_readOnly]; simp, by decide, by decide⟩
 
+/-- **Between the hull and the RELRO page** (`Open.Ops.alloc`), in
+`relroPageL` at the bias `0x10000`: an allocation over mapped bytes
+wholly in the gap `[0x412003, 0x415000)` is a step; one reaching from
+below into the `.rodata` hull is not. -/
+theorem relro_gap_alloc (F : Open.Iface) (m : DataMem) (h : Open.Heap)
+    (hm : ∀ x, 0x411ffc ≤ x → x < 0x415000 → (X64.byte m x).isSome) :
+    Open.Ops (Open.image relroPageL st F) m h [.alloc 0x413000 0x100] m ((0x413000, 0x413100) :: h) ∧
+      (∀ m' h', ¬ Open.Ops (Open.image relroPageL st F) m h [.alloc 0x411ffe 4] m' h') := by
+  have hro : (Open.image relroPageL st F).base.readOnly = [(0x412000, 0x412003), (0x415000, 0x416000)] :=
+    relroPageL_readOnly
+  refine ⟨.alloc (fun x h1 h2 => ⟨hm x (by omega) (by omega), ?_⟩) .nil, fun m' h' hs => ?_⟩
+  · rintro ⟨r, hr, h1, h2⟩
+    rw [hro] at hr
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+    rcases hr with rfl | rfl <;> simp at h1 h2 <;> omega
+  · cases hs with
+    | alloc hw _ =>
+      exact (hw 0x412000 (by omega) (by omega)).2 ⟨(0x412000, 0x412003), by rw [hro]; simp, by decide, by decide⟩
+
 /-- **The environment allocates in no rebased RELRO range**
 (`Open.Ops.alloc`), on a synthetic byte range (`libcD`'s
 `[0x403800, 0x403c00)`, no range a loader protects: for page
