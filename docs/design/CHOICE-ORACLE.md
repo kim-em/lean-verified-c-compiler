@@ -113,14 +113,14 @@ C17's freedom.
 | `order.init` | 6.7.9p23 (the initialiser expressions' evaluations indeterminately sequenced), with the footnote to p19 (an overridden initialiser need not be evaluated) | any order of the expressions' evaluations; an overridden initialiser evaluated or not | **fixed** for a declared object: each expression evaluated just before its store, in the frontend's step order; an overridden initialiser not evaluated (the frontend drops it, `Elab.Body.initList`, so the widening needs the frontend to keep it) | `Step.initV` and the initialiser walk |
 | `order.litInit` | 6.7.9p23 and the footnote to p19, for a compound literal's initialiser (6.5.2.5: 6.7.9's initialiser-list rules apply) | any order of the expressions' evaluations, each before its store; an overridden initialiser evaluated or not (in `(int[1]){[0] = ++i, [0] = 42}`, `i` may or may not change; the widening needs the frontend to keep it here too) | **partly fixed**: any pending initialiser that the frontend keeps may be evaluated and held before its write (`Red.litPick`, `lit_both_picks`); an overridden one, which the frontend drops, is never evaluated | `Red.litPick`, `Red.litEval`, `Red.litHold` |
 | `padding.store` | 6.2.6.1p6 (padding bytes take unspecified values when a structure or union is stored); actual padding only (`PadAt`), so a whole-union copy keeps a byte that some member covers, and p7's freedom stays in `padding.member` | any byte value | all of them: any integer byte | `PadStore` |
-| `padding.member` | 6.2.6.1p7 (a store to a union member: the bytes that are outside that member and correspond to another member take unspecified values) | any byte value for those bytes only; the union's tail bytes that no member covers are not freed by p7 (6.2.6.1p6 is about stores of a whole structure or union) | **fixed**: unchanged | `Mem.Store` of a member |
+| `padding.member` | 6.2.6.1p7 (a store to a union member: the bytes that are outside that member and correspond to another member take unspecified values) | any byte value for those bytes only; the union's tail bytes that no member covers are not freed by p7; they are padding, and may change on the same store through `padding.memberEnclosing` (6.2.6.1p6 covers a store into a member object too) | **fixed**: unchanged | `Mem.Store` of a member |
 | `padding.memberEnclosing` | 6.2.6.1p6 (as docs/C-SEMANTICS.md, *Padding*, reads it: a member store may change the padding of the enclosing structure or union) | any value for the enclosing object's padding bytes | **fixed**: kept (a member store writes only the member's bytes) | `Mem.Store` of a member |
 | `padding.autoInit` | 6.2.6.1p6, p7 (an automatic structure or union with an initialiser list: its padding and other union members' bytes take unspecified values) | any value for those bytes | **fixed**: for a declared object, zero (`Step.initAgg` zeroes the object first); for a compound literal, the indeterminate bytes no initialiser step covers are zeroed and determinate bytes from an earlier evaluation are kept (`Red.litStartAgg`) | `Step.initAgg`, `Red.litStartAgg` |
 | `atomic.weakCas` | 7.17.7.4 (the comparison is of memory contents, p3; a weak compare-exchange may fail spuriously) | when the representations compare equal (`AtomicSame`, bit patterns for floating types, so `+0.0` and `-0.0` differ), a weak operation succeeds or fails and a strong one succeeds; when they differ, both fail | all of them (`AtomicStep.casOk`, `AtomicStep.casFail`) | `AtomicStep.casOk`, `AtomicStep.casFail`, and the failure write-back's undefined behaviour (`AtomicUBSome.casFailBack`, through `Step.atomicUBSome`) |
 | `padding.static` | 6.7.9p10 (padding of an object, or a subobject, initialised implicitly: zero), p19 and p21 (omitted subobjects initialised implicitly, as for static storage), 6.2.6.1p6 (padding of an explicitly initialised structure or union: unspecified), 6.7.9p9 (unnamed members indeterminate), 6.2.6.1p7 (the bytes of a union's other members that are not padding: in `static union { unsigned char a; unsigned char b[2]; } u = { .a = 1 };`, `b[1]`) | per subobject: zero where p10 applies, any value where the subobject is explicitly initialised; any value for the other members' bytes of an initialised union | **fixed**: zero, as the frontend's data gives it | `InitBlock`, `InitMem` |
 | `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays) | distinct, or storage shared by literals whose overlapping elements agree, suffixes included; each literal keeps its own array, just long enough for its elements (6.4.5p6), so sharing storage never shares bounds (`"b" - 1` stays undefined when `"b"` sits inside `"ab"`) | **fixed**: distinct (`Mem.PtrEq.unknownNe`), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock` |
 | `placement` | 6.2.4p2 (an object's address is constant over its lifetime, nothing more), 6.5.9p6 (one past an object may equal the next object) | any consistent placement of the blocks no premise pins | all of them (`Mem.Consistent`); revealed blocks at their load addresses (`ImageMem`) | `Mem.Consistent`, `Mem.PtrEq.unknownMay`, `Mem.RevealMore`, `RedUB.placed` |
-| `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced quiet NaN's payload to IEC 60559, which leaves it open (§6.2.3) | the sign and payload of a quiet NaN that an operation produces, as IEC 60559 permits; a copy keeps both, and `fabs` and unary `-` keep the payload and compute the sign exactly (clear it, flip it), without consulting σ | all of them: the sign and payload freedom of `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules |
+| `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced quiet NaN's payload to IEC 60559, which leaves it open (§6.2.3) | the sign and payload of a quiet NaN that an operation produces, as IEC 60559 permits; a copy keeps both, and `fabs` and unary `-` keep the payload and compute the sign exactly (clear it, flip it), without consulting σ | all of them: the sign and payload freedom of `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules, and the atomic floating read-modify-write (`AtomicRMWNew.farith`, `AtomicStep.rmw`) |
 
 `Permitted` also lets an operation on a signalling NaN return any result.
 That is a separate rule of the dialect (signalling NaNs are outside
@@ -247,6 +247,14 @@ conjunct also covers initial states: wherever a startup memory exists at
 startup padding outcome, pass the step check, and leave a valid link
 with no initial state.
 
+The closed semantics needs the same checks. `closedLTS` starts with
+`CStep.boot`, which also places the argument strings and `argv`
+(`ArgsMem`). Its wrapper also leaves out some open steps
+(`VerifiedCCSpec/C/Closed.lean`). The live conjunct therefore covers
+`closedInit` with the same host arguments: wherever `Choice.top` has a
+startup extended by `ArgsMem`, σ has one. It also covers `CStep` from
+states reachable under σ, as it does `Step`.
+
 `Allowed std σ` for one edition is `Allowed (fun _ => std) σ`. A link's σ
 is allowed when `Allowed (fun u => (L.profile u).std) σ`.
 
@@ -302,9 +310,13 @@ Two inputs have a ruling for that PR:
   `strings` the outcome is lvcc's own, since GCC may merge literals.
 
 The refactor preserves behaviour: S(std, σ_gcc) has exactly today's
-steps. The implementing PR checks this mechanically. Every existing
-semantics test (`VerifiedCC/C/SemTests*.lean`) must hold unchanged at
-σ_gcc.
+steps. The implementing PR checks this mechanically, in both
+directions. Today's `Step`, `CStep` and initial-state definitions are
+copied into a test module (not the trusted base), and PR 4 proves that
+each new relation at σ_gcc is equivalent to its copy. Tests alone would
+pass if a guard dropped an untested transition or a rewrite added one.
+The existing semantics tests (`VerifiedCC/C/SemTests*.lean`) must still
+hold unchanged at σ_gcc, as regression coverage.
 
 The lemma is trusted in its statement. It covers every assignment of
 editions to units, which includes every single edition:
@@ -438,8 +450,20 @@ The rest of the file is unchanged:
   constraints. When a step relied on σ, a later step stays consistent
   with it. For example, a cast succeeds because every placement σ
   permits is aligned. A later conversion to an integer can then only
-  reveal an address from those placements, so the whole execution has a
-  placement consistent with 6.2.4p2.
+  reveal an address from those placements.
+
+  A fresh witness at each step does not by itself give one placement for
+  an infinite run. For example, a policy "some block is at address 0"
+  has a witness for every finite prefix, using a block not yet
+  allocated, but none for a run that allocates every block. `Allowed`
+  therefore requires the placement predicate to be closed: a placement
+  is permitted if each of its restrictions to finitely many blocks
+  extends to a permitted placement. Each block's address ranges over a
+  finite set, so a closed predicate turns the per-step witnesses into
+  one global witness, consistent with 6.2.4p2 over the whole run (by
+  König's lemma). σ_gcc permits every placement, so its predicate is
+  closed. Committing one ghost placement per run at startup is the
+  alternative (section 11).
 
   Alignment and the other quantified tests read σ only antitonically
   (section 2). At σ_gcc they are today's tests, so the steps are
@@ -596,6 +620,16 @@ semantics has more undefined behaviour or more outcomes than C17:
 * the spurious distinct-member conflict UB;
 * indeterminate `unsigned char` arithmetic being undefined.
 
+The widening of compound literals has one more prerequisite, an extra
+behaviour that no added outcome fixes. A literal's stores follow the
+frontend's layout order, not list order (6.7.9p19). When a literal is
+evaluated again through a pointer to its earlier instance, a member
+earlier in the layout can be observed new while a member earlier in the
+list is still old (`Red.litStore`; docs/C-SEMANTICS.md, *Known
+imprecisions*). Compound literals are outside the slice, so the compiler
+is unaffected. But the widening includes them only after the list-order
+fix (lean-c-frontend#166, the step's place in the list).
+
 The last of these also covers a case that came out of this design's
 review. A member store to an uninitialised structure or union keeps the
 other bytes' indeterminate state (`Mem.Store`), so its padding, and a
@@ -681,7 +715,10 @@ to keep.
    review gate (docs/design/HYGIENE.md).
 2a. **C99 units** (later, separately). It enables `-std=c99` and
    `gnu99` with `Profile.std = .c99` on the frontend's native C99
-   dialects, and refuses `<threads.h>` in C99 units. Its precondition is in section 11.
+   dialects, and refuses `<threads.h>` in C99 units. It adds driver tests
+   for that refusal under both `-std=c99` and `-std=gnu99`, on a host
+   that provides the header, so that a missing header cannot pass for
+   the rule. Its precondition is in section 11.
 3. **TRUSTED: the choice record.** It adds `C.Choice` with the fields of
    section 3, the `C17.*` freedoms, `C.Choice.gcc`, and the sound half of
    `Allowed` (`C.Allowed.Sound`) with its proof for σ_gcc. The live half
@@ -715,7 +752,9 @@ to keep.
      step remains possible, the early read-of-`v` UB transition is
      absent, and after `w` is read the read of `v` followed by undefined
      behaviour is possible. The last check catches a guard that
-     suppresses the overflow for ever;
+     suppresses the overflow for ever. A non-overflowing variant under the
+     same oracle has no early read of `v`, and has its read and write
+     after `w` is read;
    * a placement test with an aligned-only test oracle: a `char *` to
      `int *` conversion whose unrevealed address may be aligned or
      misaligned succeeds under that oracle and has no undefined-behaviour
@@ -729,13 +768,18 @@ to keep.
      read-only `*expected`) has no `casFailBack` undefined behaviour and
      a successful exchange. A variant with a writable `*expected` has
      no ordinary failure transition, which the read-only fixture cannot
-     show;
+     show. A writable mismatch case under the same oracle still has the
+     mandatory failure transition and its write-back;
+   * an atomic NaN test: `_Atomic double` zero divided by `0.0` under a
+     test oracle that forbids one NaN encoding produces a permitted one
+     and still performs the operation;
    * makes the change to `Correctness.lean` in section 6 and adds
      `GccChoiceStatement`;
    * regenerates the statement-dependency goldens.
 
-   The semantics tests stay unchanged at σ_gcc, which is the check that
-   the refactor preserves behaviour.
+   The two-way equivalence with a test-only copy of today's relations
+   (section 5) is the check that the refactor preserves behaviour. The
+   semantics tests stay unchanged at σ_gcc, as regression coverage.
 5. **The over-approximation fixes** (section 9), one PR each. The
    indeterminate-character-read fix, which covers the member-store
    bytes, comes before PR 3.
@@ -743,6 +787,11 @@ to keep.
    statement change), then the widening.
 
 ## 11. Open for implementing PRs
+
+* The placement predicate's closedness (section 6): whether `Allowed`
+  states it directly and proves that the per-step witnesses extend to a
+  global one, or whether the state instead carries one ghost placement
+  committed at startup.
 
 * Non-character reads of never-written objects, which the
   indeterminate-read fix (section 9) leaves as they are. This is the
