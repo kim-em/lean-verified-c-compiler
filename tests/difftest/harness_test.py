@@ -192,25 +192,34 @@ def run(d):
       st == harness.LAUNCH_ERROR and err)
 
     # --- A timeout kills the whole tree: a descendant in a session of its
-    # own (lean-cc's host gcc -E, #252) does not outlive it.
-    pidf = os.path.join(d, "sess.pid")
-    st, _, _ = harness.run(["bash", "-c", f"setsid bash -c 'echo $$ > \"$0\"; exec sleep 60' {pidf}"], timeout=2)
-    gone = False
-    if os.path.exists(pidf):
-        q = int(open(pidf).read())
+    # own (lean-cc's host gcc -E, #252) does not outlive it. The outer
+    # shell stays (`; true`), so the descendant is a process of its own.
+    def gone(q):
         for _ in range(100):
             try:
                 with open(f"/proc/{q}/stat") as f:
                     if f.read().rsplit(")", 1)[1].split()[0] == "Z":
-                        gone = True
-                        break
+                        return True
             except FileNotFoundError:
-                gone = True
-                break
+                return True
             time.sleep(0.05)
-        if not gone:
-            os.kill(q, 9)
-    t("a timeout kills the command's own-session descendant too", st == "timeout" and gone)
+        os.kill(q, 9)
+        return False
+    outf, inf = os.path.join(d, "sess-out.pid"), os.path.join(d, "sess-in.pid")
+    st, _, _ = harness.run(["bash", "-c", "echo $$ > \"$0\"; setsid bash -c 'echo $$ > \"$0\"; exec sleep 60' \"$1\"; true",
+                            outf, inf], timeout=2)
+    ok = os.path.exists(outf) and os.path.exists(inf)
+    o, n = (int(open(outf).read()), int(open(inf).read())) if ok else (0, 0)
+    t("a timeout kills the command's own-session descendant too (a process apart from the command)",
+      st == "timeout" and ok and o != n and gone(n))
+    # A descendant left running after the command exits, holding its output
+    # pipe, is killed: the run returns at once with the command's status.
+    lf = os.path.join(d, "left.pid")
+    t0 = time.monotonic()
+    st, _, _ = harness.run(["bash", "-c", "setsid -f bash -c 'echo $$ > \"$0\"; exec sleep 60' \"$1\"; "
+                            "for _ in $(seq 100); do [ -s \"$1\" ] && break; sleep 0.05; done", "x", lf], timeout=30)
+    t("a descendant left by a command that exits is killed, and holds no pipe open",
+      st == 0 and time.monotonic() - t0 < 10 and os.path.exists(lf) and gone(int(open(lf).read())))
 
     # --- The compiler-under-test probe: the two known refusals, and anything else.
     ms = script(d, "m1-cc", f'echo "lean-cc: x.c: {harness.NOT_YET_C}; milestone 1" >&2\nexit 1\n')

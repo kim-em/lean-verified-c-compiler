@@ -941,6 +941,17 @@ WZ
       && pass "codegen-baseline: a detached descendant with a zombie leader and a live thread is killed, not waited for" \
       || fail "codegen-baseline with a detached multithreaded descendant (rc=$rc, $((SECONDS - start)) s)"
   else fail "codegen-baseline: cannot build the multithreaded descendant (mt.c)"; fi
+  # A descendant that survives every cleanup round stops the run: no
+  # later file is compiled (one round here, which a live orphan exhausts:
+  # killed in it, it is not yet seen gone).
+  rm -f "$cb/stuck.pid" "$cb/stuck.count"
+  stub stuck "echo x >> '$cb/stuck.count'; setsid -f bash -c 'echo \$\$ > \"\$0\"; exec sleep 60' '$cb/stuck.pid'; for _ in \$(seq 100); do [ -s '$cb/stuck.pid' ] && break; sleep 0.05; done; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  rc=0; CODEGEN_BASELINE_CLEANUP_ROUNDS=1 cbrun stuck --seeds 0 --reps 1 --out "$cb/stuck.tsv" 2> "$cb/stuck.err" || rc=$?
+  [ -s "$cb/stuck.pid" ] && kill -KILL "$(cat "$cb/stuck.pid")" 2> /dev/null
+  [ $rc -eq 1 ] && has 'survived the runner.s cleanup; the measurement stops' < "$cb/stuck.err" \
+    && [ "$(wc -l < "$cb/stuck.count")" -eq 1 ] \
+    && pass "codegen-baseline: a descendant that survives the cleanup stops the run before the next file" \
+    || fail "codegen-baseline went on after an exhausted cleanup (rc=$rc, $(wc -l < "$cb/stuck.count" 2> /dev/null) compiles)"
   # The wall column: a compiler that takes 0.3 s with a 5 ns compileUnit
   # pass; each row's wall time reflects the delay, the total sums them.
   stub slow "sleep 0.3; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""

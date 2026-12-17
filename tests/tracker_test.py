@@ -803,6 +803,21 @@ try:
                         'echo "lean-cc: $src: rejected by lean-c-frontend" >&2\nexit 1\n', "c6.json")
     check("collect: a missing include ([cpp.include-not-found]) is an error, as in codegen-baseline.sh",
           c6["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error")
+    # The host preprocessor's diagnostics (cpp := .external, #252): a missing
+    # or unreadable file, its include-depth limit and its crash are errors;
+    # a source's own #error worded like a missing file stays a refusal.
+    for k, line, want in (
+            ("ext-missing", "$src:1:10: error: gone header.h: No such file or directory [cpp.error]", "error"),
+            ("ext-hash", "$src:1:10: error: #absent.h: No such file or directory [cpp.error]", "error"),
+            ("ext-unreadable", "lean-cfront: error: cc1: $src: Permission denied [cpp.error]", "error"),
+            ("ext-depth", "r.h:1:15: error: #include nested depth 200 exceeds maximum of 200 "
+             "(use -fmax-include-depth=DEPTH to increase the maximum) [cpp.error]", "error"),
+            ("ext-crash", "lean-cfront: error: gcc: Killed signal terminated program cc1 [cpp.error]", "error"),
+            ("ext-errormsg", "$src:1:2: error: #error config.h: No such file or directory [cpp.error]", "refused")):
+        _, ce = run_collect(f'echo "{line}" >&2\necho "lean-cc: $src: rejected by lean-c-frontend" >&2\nexit 1\n',
+                            f"{k}.json")
+        check(f"collect: the host preprocessor's '{line[:48]}...' is {'an error' if want == 'error' else 'a refusal'}, as in codegen-baseline.sh",
+              ce["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == want)
     _, c7 = run_collect('echo "$src:1:2: error: x [slice.string]" >&2\n'
                         'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\n'
                         'echo "lean-cc: something else went wrong" >&2\nexit 1\n', "c7.json")
@@ -1420,7 +1435,7 @@ try:
           and "runtime" in r18["-O1"] and "runtime" not in r18["-O0"])
     times_ = iter([0.5, 0.1, 0.4, 0.2, 0.3])
     real_run_timed = collect.run_timed
-    collect.run_timed = lambda cmd, cwd, stdin=None: (0, next(times_), b"ok", "")
+    collect.run_timed = lambda cmd, cwd, stdin=None, reap=True: (0, next(times_), b"ok", "")
     try:
         tr = collect.time_runs("x", [], work, None, 5, (0, b"ok"))
     finally:

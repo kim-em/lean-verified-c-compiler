@@ -341,7 +341,7 @@ cleaning = threading.Lock()
 def killrest():
     with cleaning:
         lead = procs[0] if procs else None
-        for _ in range(10000):
+        for _ in range(ROUNDS):
             done = lead is None or exited(lead)
             live, dead = children()
             dead = [q for q in dead if lead is None or q != lead.pid]
@@ -368,6 +368,9 @@ def killrest():
             # say) would overlap the next file: the run stops (`stuck`).
             stuck.append(True)
 stuck = []
+# The cleanup's rounds; fewer only for tests/bench-smoke.sh, which
+# exhausts them to check that the run then stops.
+ROUNDS = int(os.environ.get("CODEGEN_BASELINE_CLEANUP_ROUNDS", "10000"))
 def exited(p):  # without reaping it
     return os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 def die(n):
@@ -436,6 +439,9 @@ with open(err, "w") as e:
     if cancelled:
         die(cancelled[0])
     if stuck:
+        # MARK.stuck: the outer loop stops measuring (a survivor would
+        # overlap the next file).
+        open(mark + ".stuck", "w").close()
         sys.exit("run.py: a descendant of the compiler survived every cleanup round (SIGKILL did not end it); the measurement stops")
     p = procs.pop()
     r = p.wait()
@@ -559,6 +565,7 @@ diagline=':[0-9]+:[0-9]+: ((warning|error|fatal error): .*[[][^]]+[]]|note: .*)$
 # failure a rejection.
 rejected='^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|: violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|; the frontend folded it, so it is outside the verified subset( \(checked in system headers too\))?|\); outside the verified subset|\(as of sizeof\), which is discarded|no typedef name of _Bool\))$'
 fail() { status=failed; echo "== $f: $1" >> "$work/failures"; }
+abort=
 while IFS= read -r f; do
   case "$f" in
     gen/*) src="$gendir/${f#gen/}" ;;
@@ -574,7 +581,7 @@ while IFS= read -r f; do
     r=$((r + 1))
     rm -f "$obj" "$rep"
     rc=0
-    rm -f "$work/timedout"
+    rm -f "$work/timedout" "$work/timedout.stuck"
     # Fresh for each attempt: a runner that fails before opening it must
     # not leave the previous file's diagnostics, or none, to be scanned.
     : > "$work/err"
@@ -586,6 +593,11 @@ while IFS= read -r f; do
     if [ -n "$pending" ]; then cancel "$pending"; fi
     wait "$runner" || rc=$?
     runner=
+    if [ -e "$work/timedout.stuck" ]; then
+      # A descendant survived run.py's cleanup: it could overlap and skew
+      # every later measurement, so the run stops here.
+      fail "a descendant of lean-cc survived the runner's cleanup; the measurement stops"; tail -n 20 "$work/err" >> "$work/failures"; abort=1; break
+    fi
     D="$diagline" awk '/^((INTERNAL )?PANIC at |uncaught exception)/ && $0 !~ ENVIRON["D"] && n < 5 { print; n++ }' \
       "$work/err" > "$work/panics"
     if [ -s "$work/panics" ]; then
@@ -681,6 +693,7 @@ while IFS= read -r f; do
     ok) printf '%s\tok\t%s\t%s\t%s\n' "$f" "$text" "$cu" "$wall" >> "$rows" ;;
     *) printf '%s\t%s\t-\t-\t-\n' "$f" "$status" >> "$rows" ;;
   esac
+  [ -z "$abort" ] || break
 done < "$list"
 
 # Rendered in full first: a failure here leaves an existing --out as it was.

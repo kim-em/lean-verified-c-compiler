@@ -125,7 +125,28 @@ BUG_DRIVER = re.compile(
     r"|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$")
 BUG_LEAN_CC = "(a bug in lean-cc: "
 BUG_PROBE = re.compile(r"\[[a-z0-9.-]+\]$")
+# The host preprocessor's (cpp := .external, #252), relayed as
+# [cpp.error] (codegen-baseline.sh's `noinc` and `bug`): a file it cannot
+# read, "NAME: STRERROR" (a source's own #error so worded, "#error ...",
+# stays a refusal), its include-depth limit, and a crash of it.
+BUG_EXT_FILE = re.compile(
+    r": (No such file or directory|Permission denied|Is a directory|Not a directory|Input/output error|"
+    r"File name too long|Too many levels of symbolic links|Too many open files|No such device or address|"
+    r"Value too large for defined data type) \[cpp\.error\]$")
+BUG_EXT_DEPTH = re.compile(r": error: #include nested depth [0-9]+ exceeds maximum of [0-9]+ .*\[cpp\.error\]$")
+BUG_EXT_CRASH = re.compile(
+    r"^lean-cfront: error: [^ :]+: ([A-Za-z0-9 ]+ signal terminated program \S+|"
+    r"program \S+ got fatal signal [0-9]+|internal compiler error: .*) \[cpp\.error\]$")
 BUG_PROBE_TEXT = re.compile(r": the frontend.s preprocessor probe failed: ")
+
+
+def _external(one):
+    """Whether the one line ONE is a host-preprocessor failure (BUG_EXT_*)."""
+    if "\n" in one or not one.endswith(" [cpp.error]"):
+        return False
+    if BUG_EXT_FILE.search(one):
+        return ": error: " in one and ": error: #error " not in one
+    return bool(BUG_EXT_DEPTH.search(one) or BUG_EXT_CRASH.match(one))
 
 
 class _Bug:
@@ -145,7 +166,7 @@ class _Bug:
         m = BUG_CODE.search(x)
         if m and x.find(": error: ", x.rfind("\n", 0, m.start()) + 1, m.start()) >= 0:
             return True
-        return one.endswith(BUG_MEMBER)
+        return one.endswith(BUG_MEMBER) or _external(one)
 
     @staticmethod
     def search(x):
@@ -153,7 +174,7 @@ class _Bug:
         m = BUG_CODE.search(x)
         if m and x.find(": error: ", x.rfind("\n", 0, m.start()) + 1, m.start()) >= 0:
             return True
-        if one.endswith(BUG_MEMBER):
+        if one.endswith(BUG_MEMBER) or _external(one):
             return True
         if not one.startswith("lean-cc: "):
             return False
@@ -653,34 +674,38 @@ def clang_version(path):
 _harness = None
 
 
-def kill_tree(pid):
-    """tests/difftest/harness.py's `kill_tree`: PID and every descendant,
-    lean-cc's host gcc -E (in a session of its own, #252) included."""
+def harness():
+    """tests/difftest/harness.py, for its `run`."""
     global _harness
     if _harness is None:
         spec = importlib.util.spec_from_file_location("difftest_harness", os.path.join(REPO, "tests", "difftest", "harness.py"))
         _harness = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(_harness)
-    _harness.kill_tree(pid)
+    return _harness
 
 
-def run_timed(cmd, cwd, stdin=subprocess.DEVNULL):
+def run_timed(cmd, cwd, stdin=subprocess.DEVNULL, reap=True):
+    # A compiler runs through harness.run (under tests/difftest/reap.py, a
+    # child subreaper): the descendants it leaves, lean-cc's host gcc -E
+    # in a session of its own among them (#252), are killed when it exits
+    # or times out, so none outlives it or holds its pipes. The time
+    # includes reap.py's start, the same for every compiler. A benchmark
+    # program (`reap=False`) runs directly, its time its own.
+    if not reap:
+        t0 = time.perf_counter()
+        try:
+            p = subprocess.run(cmd, cwd=cwd, stdin=stdin, capture_output=True, timeout=TIMEOUT)
+            rc, out, err = p.returncode, p.stdout, p.stderr
+        except subprocess.TimeoutExpired as e:
+            rc, out, err = "timeout", e.stdout or b"", e.stderr or b""
+        return rc, time.perf_counter() - t0, out, err.decode("utf-8", "replace")
+    h = harness()
     t0 = time.perf_counter()
-    p = subprocess.Popen(cmd, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    try:
-        out, err = p.communicate(timeout=TIMEOUT)
-        rc = p.returncode
-    except subprocess.TimeoutExpired:
-        # The whole tree, not the command alone (a kill of lean-cc leaves
-        # its host preprocessor running).
-        kill_tree(p.pid)
-        out, err = p.communicate()
-        rc = "timeout"
-    except BaseException:
-        kill_tree(p.pid)
-        p.wait()
-        raise
-    return rc, time.perf_counter() - t0, out, (err or b"").decode("utf-8", "replace")
+    rc, out, err = h.run(cmd, timeout=TIMEOUT, cwd=cwd, stdin=stdin)
+    sec = time.perf_counter() - t0
+    if rc == h.LAUNCH_ERROR:
+        raise OSError(err.decode("utf-8", "replace"))
+    return rc, sec, out, err.decode("utf-8", "replace")
 
 
 class Program:
@@ -844,10 +869,10 @@ def run_exe(exe, args, cwd, stdin_path):
     is recorded as the run's verdict rather than ending the collection."""
     try:
         if stdin_path is None:
-            rc, sec, out, _ = run_timed([exe] + args, cwd)
+            rc, sec, out, _ = run_timed([exe] + args, cwd, reap=False)
         else:
             with open(stdin_path, "rb") as f:
-                rc, sec, out, _ = run_timed([exe] + args, cwd, stdin=f)
+                rc, sec, out, _ = run_timed([exe] + args, cwd, stdin=f, reap=False)
     except OSError:
         return "not started", b"", 0.0
     return rc, out, sec

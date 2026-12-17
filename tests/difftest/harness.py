@@ -11,6 +11,7 @@ import resource
 import shlex
 import signal
 import subprocess
+import sys
 import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -81,6 +82,9 @@ def stack_limit():
         resource.setrlimit(resource.RLIMIT_STACK, (want, hard))
 
 
+REAP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reap.py")
+
+
 def run(argv, timeout=None, cwd=None, stdin=subprocess.DEVNULL, env=None, merge=False, stack=False):
     """Run argv; return (status, stdout, stderr). status is the exit code,
     -N for death by signal N, "timeout", or LAUNCH_ERROR if the command
@@ -88,25 +92,51 @@ def run(argv, timeout=None, cwd=None, stdin=subprocess.DEVNULL, env=None, merge=
     With merge, stderr goes into the same stream as stdout (as a shell's
     `> out 2>&1`), and the returned stderr is empty. With stack, the
     command runs with the stack limit STACK_LIMIT (stack_limit)."""
+    # Under reap.py, a child subreaper: when the command exits, the
+    # descendants it leaves (lean-cc's host gcc -E, in a session of its
+    # own, #252) are killed, so none holds the output pipes open, and on a
+    # timeout the whole tree is still reap.py's to find (`kill_tree`).
+    rfd, wfd = os.pipe()
     try:
-        p = subprocess.Popen(argv, cwd=cwd, stdin=stdin, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT if merge else subprocess.PIPE, env=env,
-                             preexec_fn=stack_limit if stack else None)
-    except OSError as e:
-        return LAUNCH_ERROR, b"", str(e).encode()
-    try:
-        out, err = p.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        # The whole tree, not the command alone: lean-cc's host gcc -E
-        # (cpp := .external) runs in a session of its own, out of reach of
-        # a kill of the command or its group (#252).
-        kill_tree(p.pid)
-        out, err = p.communicate()
+        try:
+            p = subprocess.Popen([sys.executable, "-I", REAP, str(wfd)] + list(argv), cwd=cwd, stdin=stdin,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT if merge else subprocess.PIPE,
+                                 env=env, preexec_fn=stack_limit if stack else None, pass_fds=(wfd,))
+        except OSError as e:
+            return LAUNCH_ERROR, b"", str(e).encode()
+        finally:
+            os.close(wfd)
+        timed = False
+        try:
+            out, err = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed = True
+            kill_tree(p.pid)
+            # Bounded: every process of the tree is killed, so the pipes
+            # close at once; a pipe still held after that is given up.
+            try:
+                out, err = p.communicate(timeout=30)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                out, err = b"", b""
+        except BaseException:
+            kill_tree(p.pid)
+            p.wait()
+            raise
+        with os.fdopen(rfd, "rb") as f:
+            rfd = -1
+            note = f.read()
+    finally:
+        if rfd >= 0:
+            os.close(rfd)
+    if timed:
         return "timeout", out or b"", err or b""
-    except BaseException:
-        kill_tree(p.pid)
-        p.wait()
-        raise
+    if note:
+        # A launch failure; or a descendant that survived the cleanup, a
+        # failure of this host, reported as a timeout (no outcome).
+        if note.startswith(b"reap.py: a descendant"):
+            return "timeout", out or b"", (err or b"") + note
+        return LAUNCH_ERROR, b"", note
     return p.returncode, out, err or b""
 
 
