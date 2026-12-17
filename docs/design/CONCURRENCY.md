@@ -940,7 +940,8 @@ coordinator, after round 90.
   through the recovered unqualified pointer, undefined by 6.7.3p7. Both
   are non-`volatile` accesses, with no `Event.vol`, no resolved-object
   check and no `wrong` for the qualifier, so (a) gets no false `wrong`
-  and (b) is more defined than C17. On the target the union has no
+  and (b) is more defined than C17. The exception covers an inline
+  compare-exchange's `*expected` too (4.1). On the target the union has no
   volatile range (the ranges look at the object's type, not its
   members: `docs/TARGET-SEMANTICS.md`, *The volatile ranges*), so (a)'s
   plain `mov` is ordinary there, in the ABI match too. The concurrent wrapper reuses the
@@ -2640,17 +2641,22 @@ access to the location happens before the write, so the write is last in
 the modification order (5.1.2.4p25), and by write-read coherence every
 later read must read it or a later store (5.1.2.4p31). The implicit
 initial entry is exactly that, **and it keeps its writer**: it is a
-modification by the writing thread, with the head a relaxed store would
-have (the writer's last release-fence snapshot, 3.5), and when the
-removed history's last entry was the same thread's it continues that
-entry's release sequences (the same-writer clause of 5.1.2.4p10), so
-their heads are kept on it. Under 1.2.11's union reading this is what
+modification by the writing thread with **no head of its own**: it is
+not an atomic operation, so a release fence before it heads nothing
+(7.17.4p2–3 need an atomic operation after the fence). It continues
+every release sequence of the removed history whose head entry was
+written by the same thread and still qualifies at the removed last
+entry (3.5; the same-thread clause of 5.1.2.4p10 is about the head's
+thread, not the predecessor's), so those heads are kept on it. Under 1.2.11's union reading this is what
 makes a later acquire that reads the ordinary write synchronize with the
 writer's earlier release. Views that name a removed entry are then void. **Every ordinary
 write sets the implicit entry so**, with or without a history to remove
 (`u.b = 2` after `u.b = 1`), the previous implicit entry standing for
 the removed last entry: its bytes, writer and heads are the last
-ordinary write's, and only the startup memory's has no writer.
+ordinary write's. An implicit entry that stands for no ordinary write
+has no writer and no head: the startup memory, an object's
+indeterminate bytes before its first write (1.2.12), and the fresh
+location after a retirement (1.2.6).
 **The removal keeps the span's ordering record**: it is the same
 per-byte, per-origin record as a retirement's (1.2.6): the block keeps,
 for each byte of the removed history's span, one join of the clocks of
@@ -2733,7 +2739,12 @@ are taken by one thread and are tagged with it. **Every step that
 applies an operation list goes through the concurrent checks.** These
 are `extRet`, `envStep`, `callIn` and `threadEnd`, and also `exit`,
 `abort`, `asmStep` and `asmRet`, which apply operation lists in
-`VerifiedCCSpec/C/Step.lean` already. Each applies its operations as
+`VerifiedCCSpec/C/Step.lean` already, and every other rule that applies
+or inspects one (`callInVol`, `callInUB`, `extRetNoreturnUB`,
+`asmStoreUB`, `asmRetVolUB`, and the `EnvViolation` cases): the
+operations before the failing point are applied with the race checks,
+and the step's verdict combines theirs with the failure's under 3.3's
+precedence. Each applies its operations as
 now, one after another, with the race checks, the history updates for
 the atomic operations of 2.6 and the channel updates of 2.2. So the
 operations an `exit` lists are race-checked against live workers before
@@ -2864,8 +2875,8 @@ from identities in the current order.
   synchronizes with is the join of the `head` snapshots of the entries
   `h` at or before `e` such that every entry after `h`, up to and
   including `e`, was written by `h`'s writer or is an RMW (5.1.2.4p10).
-  The `head` of a modification that is not a release is the writer's
-  last release-fence snapshot, which is the hypothetical release
+  The `head` of an atomic modification that is not a release is the
+  writer's last release-fence snapshot, which is the hypothetical release
   sequence of 7.17.4p2–3. This applies to relaxed stores and to RMWs
   with relaxed or acquire order alike. The snapshot is computed from the
   current order when the read happens. **The synchronisation it gives is
@@ -3060,7 +3071,9 @@ below). The label `acc : AtomicAcc` is one of:
   dead pointee has no bits to recover, and the comparison with a null
   slot is a mismatch, while with a pointer into another block it is a
   mismatch when the two blocks were live together (distinct objects
-  have distinct addresses, 6.5.9p6), and otherwise may go either way (an
+  have distinct addresses, 6.5.9p6), except that a saved pointer one
+  past its block's end and a slot pointing at the other block's start
+  may compare equal (6.5.9p6 allows adjacency); otherwise it may go either way (an
   unspecified placement the source chooses, which constrains no live
   block). So every single-thread execution composes
   to `AtomicStep`, R14's reordering included, and the exception only
@@ -3092,7 +3105,9 @@ The concurrent machine refines `Step.atomic` by reading the label.
   failures of `*expected`, and `AtomicUBSome.volExpected` (origin/main,
   `VerifiedCCSpec/C/Atomic.lean`), a `*expected` that touches an object
   defined `volatile` through the non-volatile `C *` lvalue (6.7.3p7,
-  7.17.7.4p1), which needs no history entry (R12). (2) **The comparison
+  7.17.7.4p1), which needs no history entry (R12); at a union with a
+  `volatile` member it treats the bytes as non-volatile, with no `wrong`
+  (1.4's settled exception, both of its cases). (2) **The comparison
   phase** selects the history entry (3.4) and compares it with the saved
   operand, which decides the outcome: on success it is the atomic RMW,
   with its acquire, if any, joined before its head is taken (3.3), and
@@ -3381,7 +3396,9 @@ One requirement is new:
   `env` and is unordered with the access, the verdict is `envWrong`, as
   when the access comes first (3.3: the attribution does not depend on
   the order). If the end happens before the access, or has origin
-  `prog`, it is the program's use after the lifetime (`wrong`). **The
+  `prog`, it is a use after the lifetime, charged by the access's
+  origin: `wrong` for an access of origin `prog`, `envWrong` for one of
+  origin `env`. **The
   accesses that precede the failure are still made and race-checked
   first**, in 4.1's order: an inline compare-exchange reads `*expected`
   before its `lock cmpxchg`, so if a foreign thread wrote `*expected`
@@ -3759,8 +3776,10 @@ Steps:
     `mem`;
   - **`libatomic` operations follow the path the helper takes**, by size
     and alignment, under a premise recorded in `docs/TRUST.md`: **each
-    `libatomic` helper call is one atomic step for its C-observable
-    effects**, its access to the object and its copies to and from the
+    direct `libatomic` helper call is one atomic step for its C-observable
+    effects** (a call through an environment-supplied pointer is an
+    ordinary foreign call under the generic contract, with no such
+    promise), its access to the object and its copies to and from the
     caller's buffers together, applied by one `envStep` of the calling
     thread while the call is pending (as the condition wait's first step
     is, 2.2), with the call's `extRet` applying none; **an `_Exit`
@@ -3774,8 +3793,8 @@ Steps:
     which reads and writes one byte for every `N`, so its footprint and
     history key are the byte at its address. Where the store order
     matters, the note says so in one sentence per helper:
-    - **the sized store, exchange, RMW and compare-exchange are locked
-      whatever the order** (`__atomic_store_4` is an `xchg` even for a
+    - **the 1-, 2-, 4- and 8-byte store, exchange, RMW and
+      compare-exchange are locked whatever the order** (`__atomic_store_4` is an `xchg` even for a
       relaxed store), so they drain, unlike the units' inline relaxed
       and release stores (7.1). A load is a plain `mov` with no drain;
     - **the exact-width exchange writes `*ret` after its release**, so
@@ -3847,11 +3866,12 @@ Steps:
     acting thread's buffer. The acting thread's own releases in `R` need
     not have drained: they add nothing that program order does not
     already give, and its own buffer is forwarded to it. An in-place
-    `realloc` acquires only the releases of the bytes it obtains from
-    free storage (the tail by which it grows, 2.2) and publishes its own
-    releases last, so it never acquires its own new markers. When the
-    tail's previous deallocation was the same thread's, its markers may
-    still be pending, and the rule above lets the acquire proceed
+    `realloc` acquires, per byte of its new region, the last release not
+    yet consumed by an allocation (2.2), retained bytes included, so it
+    acquires an earlier in-place `realloc`'s release; it publishes its
+    own releases last, so it never acquires its own new markers. When
+    such a release was the same thread's, its markers may still be
+    pending, and the rule above lets the acquire proceed
     without a drain. Since buffers are FIFO, the stores a thread made
     before a release are in `mem` by the time any thread acquires it.
     The source's `R` is the target's, so the two agree. A library
@@ -3993,10 +4013,11 @@ The source never needs to place a store before a published entry.
   among them) on aligned operands. That last case is what makes the
   16-byte helper load of 5.2 indivisible. An access split across cache lines, or a wider plain access
   (SSE, `rep movs`), may be split on the hardware, and the split is observable only to a
-  concurrent conflicting access. For the units' accesses, such an access
-  corresponds to a source race, which is undefined, so the theorem
-  already permits anything there. For the environment's accesses, it is
-  the environment's race (2.6). The difference is recorded in
+  concurrent conflicting access. Such an access corresponds to a source race,
+  charged by the origins of the two accesses (3.3): `wrong` when both
+  have origin `prog` (a unit's access, or a library `memcpy` into a
+  caller's buffer, 2.6), so the theorem already permits anything there,
+  and `envWrong`, the environment's race, when either has origin `env`. The difference is recorded in
   `docs/TRUST.md` as a premise of the model. The alternative is to split
   such accesses into byte accesses in the model.
 - **Interrupts, signals and context switches** are not modelled. The
@@ -4067,7 +4088,11 @@ the target mapping are kept apart**:
   on the page (each range's last-free generation, 2.2), and only when no
   live allocation or reservation remains on the page, so by
   `Tso.hb_drained` every freeing thread's stores before its free have
-  drained. No pending store of a race-free program is discarded;
+  drained. It also requires, as target bookkeeping like Part B 2.4's
+  reuse check, that no other thread's buffer holds a store to the page
+  (the allocator's silent writes after a `free`, Part B 2.4, among
+  them); otherwise it is the environment's violation. No pending store
+  of a race-free program is discarded;
 - **another thread's pending stores** to the region do not happen
   before the deallocation: on x86-TSO a store that happens before an
   operation of another thread has reached memory by then (C7a,
@@ -4621,7 +4646,7 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | store, `relaxed` or `release` | `mov` | writes are not reordered with writes or older reads |
 | store, `seq_cst` | `xchg` (GCC and the asm library) | `xchg` with memory is locked: it drains the buffer, so a later load cannot pass it; the `xchg` leaves the old value in its register, but an assignment's value is the stored one (6.5.16p3): a regression runs `return (*p = 7);` on an `_Atomic int` holding 3 and checks that it returns 7 and leaves 7 |
 | exchange, any order | `xchg` | locked |
-| fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **other than `_Bool`, whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd` with the operand, **negated** for a subtraction (`atomic_fetch_sub(&x, 3)`, `x -= 3`, `x--`: `movl $-3`/`$-1`, then `lock xaddl`, observed); `xadd` returns the old value, which is the expression's value for the fetch operations and postfix `++`/`--`, while prefix `++`/`--` and compound assignment then add or subtract the operand to give the new value (`x -= 3`: `lock xaddl; subl $3, %eax`; `++x`: `lock xaddl; addl $1, %eax`, GCC 11.5.0 `-O2`, observed); `lock add`/`sub` when the result is unused | locked; regressions with the results used check both the stored value and the expression's value for `x -= 3`, `++x`, `x--` and `atomic_fetch_sub(&x, 3)`; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
+| fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **other than `_Bool`, whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd` with the operand, **negated** for a subtraction (`atomic_fetch_sub(&x, 3)`, `x -= 3`, `x--`: `movl $-3`/`$-1`, then `lock xaddl`, observed); `xadd` returns the old value, which is the expression's value for the fetch operations and postfix `++`/`--`, while prefix `++`/`--` and compound assignment then add or subtract the operand to give the new value (`x -= 3`: `lock xaddl; subl $3, %eax`; `++x`: `lock xaddl; addl $1, %eax`, GCC 11.5.0 `-O2`, observed); the reconstruction is at the object's width with its extension, since the value is the stored one (6.5.16p3: `x += 1` on an `_Atomic signed char` at 127 yields -128), and the negation is the machine's modular one, not a C negation (`x -= INT_MIN` is defined at `x == INT_MIN`); `lock add`/`sub` when the result is unused | locked; regressions with the results used check both the stored value and the expression's value for `x -= 3`, `++x`, `x--` and `atomic_fetch_sub(&x, 3)`; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
 | `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`/`__atomic_fetch_sub`: the operand in **bytes**, unscaled, 1.2.16) | add: `lock xaddq` with the operand `n`, `lock addq $n` when the result is unused; sub: the operand **negated**, `movq $-n` then `lock xaddq` (`atomic_fetch_sub(&p, 3)`: `movq $-3, %rax; lock xaddq`, observed), `lock subq $n` when unused; either returns the old value | locked |
 | `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer; the sign is applied after scaling) | `lock xaddq` with `k·size` for `+=` and `++`, with `-(k·size)` for `-=` and `--`; `xaddq` returns the old value, which is the expression's value for **postfix** `p++` and `p--` (6.5.2.4p2–3; `p--`: `movq $-4, %rax; lock xaddq`, observed), while **prefix** `++p`, `--p` and compound assignment then add or subtract `k·size` to give the new value (`--p`: `movq $-4, %rax; lock xaddq; subq $4, %rax`; `p -= 3` on an `_Atomic(int *)`: `movq $-12, %rax; lock xaddq; subq $12, %rax`); result unused: `lock addq`/`lock subq $k·size` (`lock subq $12`) (GCC 11.5.0 `-O2`, observed) | locked; regressions with the results used: `atomic_fetch_sub(&p, 3)` returns the old `p` and leaves `p` three bytes lower (after kim-em/lean-c-frontend#146 is fixed, since 1.4 refuses the GCC fetch builtins at intake until then; before it, as a lowering test that bypasses intake); and, end to end now, since the scaled operators stay accepted: `p -= 3` on an `_Atomic(int *)` yields and leaves `p` twelve bytes lower; `old = p--` yields the old `p` and leaves `p` four bytes lower; and `--p` yields the new `p` |
 | fetch-and/or/xor/nand, and `&=`, `\|=`, `^=` on an integer object other than `_Bool`, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |

@@ -1216,8 +1216,9 @@ with the concurrency statements.
 
 docs/design/CONCURRENCY.md, 5.2, specifies these; they bind once the
 concurrency PRs land.
-- **Each `libatomic` helper call is one atomic step for its
-  C-observable effects**: its access to the atomic object and its
+- **Each direct `libatomic` helper call is one atomic step for its
+  C-observable effects** (a call through an environment-supplied
+  pointer is an ordinary foreign call, CONCURRENCY.md 2.6): its access to the atomic object and its
   copies to and from the caller's buffers (`*val`, `*ret`, `*out`,
   `*expected`, `*desired`) take effect together, in one environment
   step of the calling thread while the call is pending, keeping the
@@ -1225,9 +1226,9 @@ concurrency PRs land.
   instruction sequences (their half-word copies, retry loops and
   internal samples) are not modelled. **An `_Exit` by another thread
   inside a helper call is outside the model.** The store orders the
-  design relies on are stated with it, one per helper: the sized
-  store, exchange, RMW and compare-exchange are locked whatever the
-  order; the exact-width exchange writes `*ret` after its release; the
+  design relies on are stated with it, one per helper: the 1-, 2-,
+  4- and 8-byte store, exchange, RMW and compare-exchange are locked
+  whatever the order; the exact-width exchange writes `*ret` after its release; the
   lock-path exchange writes `*ret` between its acquiring read and its
   releasing install; the lock path ends with a locked release; the
   16-byte store, on the resolved AVX path, is a vector store followed
