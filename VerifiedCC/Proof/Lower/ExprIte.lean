@@ -53,7 +53,7 @@ theorem seq_wrongsD {nd ty} {w : C.Val} {fp} (hnd : SeqNode nd) (ht : C.truth m 
     first | exact absurd (List.mem_of_getElem? ‹_ = some (C.RExpr.pend _ _)›) (by simp) | simp_all
 
 /-- **From a non-ready node to its ready state**: C catches up on the
-first operand; the `CondR` code runs, then the `ite`. -/
+first operand; the `CondRAt` code runs, then the `ite`. -/
 theorem head_of_readyD {fl : Bool} {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s : St} {rest : List St} (hnd : SeqNode nd)
     (hmr : MRAt X G ρ m fl ka n [] (some va) n₁) (hcr : CondRAt fl va n₁ cc cv n₂) (hcu : CU L a G ρ ka m (some va))
     (hc : s :: rest = cc ++ [ite])

@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Lower.ExprFlt
 /-!
 # One step of a head node's own code: the remaining heads
 
-`HeadOK` (`ExprOwn.lean`) for the heads not done there:
+`HeadOKAt` (`ExprOwn.lean`) for the heads not done there:
 
 * `!e` (`Own.logNot`, `Own.logNotReady`): the truth value's `CondRAt` code
   (a pointer's `ptrTruth` takes the node to its ready state; a floating
@@ -409,7 +409,7 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | fcompound hl hr h₁ h₂ hb hal hk ho hy hz => simpa using MRAt.fcompound hl hr (.inl rfl) h₁ h₂ hb hal hk ho hy hz
   | fincDec hl h₁ h₂ hal hk => simpa using MRAt.fincDec hl h₁ h₂ hal hk
 
-/-! ### Every head but a combined redex -/
+/-! ### Every head but a combined redex and `__builtin_trap()` -/
 
 /-- The combined redexes (`compoundAssign`, `incDec` and their pointer
 forms, floating ones included): their load enters the mid-stage

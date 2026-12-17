@@ -89,10 +89,9 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (m : C.Mem
   pos : ObjPos m
 
 /-- **The steps of a node's own code**, for the node shapes `H`: every
-step of the first statement gives an `Adv`, and a first statement with
-no step makes C go wrong. The node has a rule everywhere (`GR`) and is
-typed (`TR`). With `floats` (`fl`), typed and matched at the flag
-(`TRAt`, `AdvAt`). -/
+step of the first statement gives an `AdvAt`, and a first statement
+with no step makes C go wrong. The node has a rule everywhere (`GR`) and
+is typed and matched at the flag `fl` (`TRAt`, `AdvAt`). -/
 def HeadStepsAt (fl : Bool)
     (H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop) : Prop :=
   ∀ {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
@@ -109,7 +108,7 @@ variable (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) (fl : Bool)
 
 /-- **`&&`, `||`, `?:` at their own code**: the first operand's code has
 run (in `MRAt.logAnd`, `MRAt.logOr`, `MRAt.condVoid`, `MRAt.condVal`: the
-truth value's `CondR` code, then the `ite`), or the node is ready for
+truth value's `CondRAt` code, then the `ite`), or the node is ready for
 its `ite` (`MRAt.logAndReady`, …). -/
 inductive CondHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | logAnd {a b ty ka n va n₁ cc cv n₂ cb vb n₃ sb} : MRAt X G ρ m fl ka n [] (some va) n₁ → CondRAt fl va n₁ cc cv n₂ →
@@ -308,12 +307,12 @@ structure StepPartsAt (fl : Bool) : Prop where
     ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n' → FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
-  /-- A decided loop condition (`DecR`). -/
+  /-- A decided loop condition (`DecRAt`). -/
   dec : ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
     ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → C.truth m v = some t → DecRAt fl X c k t (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
-  /-- A condition whose truth value is ready (`FullM`'s third case). -/
+  /-- A condition whose truth value is ready (`FullMAt`'s third case). -/
   ready : ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
     ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → Ready (a'.ctx us) a'.temps m v cv → CondRAt fl r n cc cv n₁ → IsCond c →

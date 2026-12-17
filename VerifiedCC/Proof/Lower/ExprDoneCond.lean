@@ -75,8 +75,9 @@ section
 variable {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
 /-- **A floating condition is ready**: `ftruth x` is the C truth value
-of `x`'s value, 1 or 0 (C17 6.3.1.2, 6.8.4.1p2: a NaN is true, `-0.0`
-false). -/
+of `x`'s value, 1 or 0 (C17 6.3.1.2, 6.8.4.1p2: `-0.0` is false, and a
+quiet NaN true, Annex F.9.3; the dialect takes every NaN as true,
+`docs/PROFILE.md`). -/
 theorem eval_ftruth {f : C.FFmt} {x : Expr (.flt f)} {w : C.Val} {b : Bool}
     (hv : ValR G ρ w (some ⟨.flt f, x⟩)) (ht : C.truth m w = some b) :
     (Expr.ftruth x).eval G ρ = some (.int (if b then 1 else 0)) := by

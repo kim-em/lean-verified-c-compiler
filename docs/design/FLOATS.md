@@ -1035,9 +1035,12 @@ serve (`MidM`, `exprMatch`) were still at `false`. They have since been
 put at the flag (3b-2h2) and proved there (3b-2h4, below). What remains
 of floats PR 3b-2 is the assembly, listed below: the statement
 simulation, the calls' match (`exprMatch_call`), the target's progress
-(`exprMatch_codeOK`, `rel_progress`), the setting at the flag
-(`DefsOKAt`), `Lower.correct` and the lowering's totality
-(`Lower.total`), all still at `false`.
+(`exprMatch_codeOK`, `rel_progress`), the construction of `SettingAt`
+from a successful lowering at the flag (with its `DefsOKAt` field, as
+`sliceFacts_setting` is at `false`; `DefsOKAt` itself is at either flag,
+and `SInvAtTests.dblUnit_defsOKAt` proves a concrete `true` instance),
+`Lower.correct` and the lowering's totality (`Lower.total`), all still
+at `false` or open.
 
 **Status (floats PR 3b-2g, the heads at the flag).** Every head's own
 steps hold at either flag (`HeadOKAt`): the integer heads of
@@ -1163,8 +1166,10 @@ are open:
   (`exprMatch_codeOK`, `rel_progress`) are still at `false`. `StepPartsAt`' `done`, `dec`
   and `ready` (`ExprDone`, `ExprDoneCond`, `ExprRet`, `ExprInit`,
   `ExprSwitch`) hold at either flag (`stepPartsAt`), and so do the
-  seams (`midStep_holds`, `midEnter_holds`, `exprMatch_step_of`), with
-  the heads' typing at the flag from `TInvAt ps fl` (`InvAt.typed`).
+  seams (`midStep_holds`, `midEnter_holds`); `exprMatch_step_of`
+  combines the parts and the seams, its premises, which
+  `exprMatch_step_all` supplies, with the heads' typing at the flag from
+  `TInvAt ps fl` (`InvAt.typed`).
   Two cases are new at `true`: a floating condition, related with no
   code (`CondRAt.flt`), whose truth value is ready from the value's
   (`ready_ftruth`, in `done_cond`); and a floating subobject of an

@@ -14,7 +14,7 @@ target's step is the head's lowered load. C catches up on the operands
 (`CUL`, `CU`); the operands' values are those the lowered code has. The
 lowered load, in the lowered memory, is one in C's (`InstrStep.memEq`)
 and is C's load of the redex (`compound_load`, `load_inv`): the stage
-begins (`MidH`, with `CompStage.s₁`, `ptrCompound_start`,
+begins (`MidHAt`, with `CompStage.s₁`, `ptrCompound_start`,
 `ptrIncDec_start`), and the match is `MidMAt`: C has caught up on the
 operands (`RStar`) but has not yet taken the combined redex itself,
 which it takes at the lowered store (`midStep`). With

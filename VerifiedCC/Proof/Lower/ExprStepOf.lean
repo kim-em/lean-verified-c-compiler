@@ -179,7 +179,7 @@ theorem ptrAddCommit_member {cs : Array Ast.Composite} {c sz off : Nat} (hsz : C
 section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
-/-- **A member's `ptrAdd`** (the head of a designator, `OwnL`): C's
+/-- **A member's `ptrAdd`** (the head of a designator, `OwnLAt`): C's
 `Red.member`, unless it has no rule (the result is outside the object). -/
 theorem ownL_step {fl : Bool} (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P.composites)
     {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl h) :
@@ -250,7 +250,7 @@ end
 /-- **A combined redex's load** (lane A21): at a head that is a combined
 redex (`CombinedHead`), found by the decomposition of the operand, the
 target's step (the head's load) is matched, through the mid-stage
-`MidM`, or hands off. At the flag `fl` (`OwnAt`, `TRAt`, `MCtxAt`); it
+`MidMAt fl`, or hands off. At the flag `fl` (`OwnAt`, `TRAt`, `MCtxAt`); it
 holds at either flag (`midEnter_holds`). -/
 def MidEnterAt (fl : Bool) : Prop :=
   ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀'
@@ -272,8 +272,10 @@ abbrev MidEnter := MidEnterAt false
 section
 variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
-/-- **A step of an operand's lowered code**, other than at a combined
-redex's load: the head's `HeadOK`, lifted through the decomposition. -/
+/-- **A step of an operand's lowered code**: at a combined redex's load,
+`hEnter` (the mid-stage); at a member's `ptrAdd`, `ownL_step`; at
+`__builtin_trap()`, the trap; at every other head, its `HeadOKAt`
+(`own_headOK`), lifted through the decomposition. -/
 theorem exprCode_step (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt fl ps us)
     {i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail}
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e c k a stk m)) (hnc : NotCall S)

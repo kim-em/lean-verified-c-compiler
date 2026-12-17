@@ -69,7 +69,8 @@ theorem midStep {fl : Bool} {ps us} (hS : SettingAt fl ps us) {E log i S K a' st
   | call hc => cases hc <;> simp [Cfg.isCall] at hic
   | callUB hc => rw [hic] at hc; cases hc
 
-/-- **`StepParts`' `MidStepAt`**, at either flag. -/
+/-- **The seam `MidStepAt`**, proved at either flag (a premise of
+`exprMatch_step_of` apart from `StepPartsAt`). -/
 theorem midStep_holds (fl : Bool) : MidStepAt fl := fun hS => midStep hS
 
 end VerifiedCC.Proof.Lower
