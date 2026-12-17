@@ -64,6 +64,7 @@ def emptyAt (k : Link.SecKind) : Link.Piece := { foreign := true, kind := k, bas
 #guard decide (Apart (emptyAt .rodata) (emptyAt .text)) == false
 
 def helperComp (weak : Bool) (base : Nat) (arity : Nat := 0) : Link.Component where
+  relro := []
   foreign := true
   pieces := [{ foreign := true, kind := .text, base, dirs := [⟨.label "helper", 0⟩] }]
   defs := [{ name := "helper", weak, arity := some arity }]
@@ -80,7 +81,7 @@ def opts : Opts := { unitTag := "u", profile := VerifiedCC.C.Profile.base }
 environment's return label. -/
 def env : List Link.Component :=
   [helperComp true 0x402000,
-   { foreign := true, pieces := [Link.opaquePiece .text 0x403000 16 [("g", 0), ("__vcc_env_ret", 8)]],
+   { relro := [], foreign := true, pieces := [Link.opaquePiece .text 0x403000 16 [("g", 0), ("__vcc_env_ret", 8)]],
      defs := [{ name := "g", size := 8, arity := some 0 }, { name := "__vcc_env_ret" }] }]
 
 /-- Each section of object `i` at its own base, in the area of its kind
@@ -110,7 +111,7 @@ theorem preempted_by_unit : True := by
 return label. -/
 def pair : List Link.Component :=
   [helperComp true 0x1000 7, helperComp false 0x2000,
-   { foreign := true, pieces := [Link.opaquePiece .text 0x3000 16 [("g", 0), ("__vcc_env_ret", 8)]],
+   { relro := [], foreign := true, pieces := [Link.opaquePiece .text 0x3000 16 [("g", 0), ("__vcc_env_ret", 8)]],
      defs := [{ name := "g", size := 8, arity := some 0 }, { name := "__vcc_env_ret" }] }]
 
 theorem none_defined : definedNames [] = [] := by decide
@@ -322,9 +323,9 @@ def src2 : String := "int counter;\nstatic int s;\nint h(void) { s = 1; return s
 
 /-- `w` in foreign `.data`; the return label in foreign `.text`. -/
 def env2 : List Link.Component :=
-  [{ foreign := true, pieces := [Link.opaquePiece .data 0x680000 4 [("w", 0)]],
+  [{ relro := [], foreign := true, pieces := [Link.opaquePiece .data 0x680000 4 [("w", 0)]],
      defs := [{ name := "w", func := false, size := 4 }] },
-   { foreign := true, pieces := [Link.opaquePiece .text 0x480000 16 [("__vcc_env_ret", 0)]],
+   { relro := [], foreign := true, pieces := [Link.opaquePiece .text 0x480000 16 [("__vcc_env_ret", 0)]],
      defs := [{ name := "__vcc_env_ret" }] }]
 
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
@@ -355,7 +356,7 @@ theorem two_units : True := by
       -- Without `w`'s definition (`defines`), or with it in `.rodata` (`writable`), they are not fit.
       expectEq (decide (ForeignFor units (env2.drop 1) "__vcc_env_ret")) false
       let roW : Link.Component :=
-        ⟨true, [Link.opaquePiece .rodata 0x580000 4 [("w", 0)]], [{ name := "w", func := false, size := 4 }], [], []⟩
+        ⟨true, [Link.opaquePiece .rodata 0x580000 4 [("w", 0)]], [{ name := "w", func := false, size := 4 }], [], [], []⟩
       expectEq (decide (ForeignFor units (roW :: env2.drop 1) "__vcc_env_ret")) false
       expectEq (decide (Placed objs bases env2)) true
       match Link.link (placedComps objs bases ++ env2) "__vcc_env_ret" with

@@ -309,7 +309,7 @@ need nothing. `vfL sz pc` has `z` of symbol size `sz` (a function if
 `fn`), in a 16-byte piece at `0x1000` with `w` at offset 4 and `v` at
 offset 12 (no piece if `pc` is `none`). -/
 def vfL (sz : Nat) (pc : Option (Bool × Link.SecKind)) (fn : Bool := false) : Link.Linked :=
-  { pieces := match pc with
+  { relro := [], pieces := match pc with
       | some (foreign, kind) => [{ Link.opaquePiece kind 0x1000 16 [("z", 0), ("w", 4), ("v", 12)] with foreign }]
       | none => [],
     externs := [], exported := [], envRet := "",
@@ -388,7 +388,7 @@ def ovPiece : Link.Piece where
     ⟨.label ".Ls", 1⟩, ⟨.instr LinkTests.retI, 1⟩, ⟨.label ".Ld", 0⟩, ⟨.byteArray ⟨#[0x90]⟩, 1⟩, ⟨.label ".Lend", 0⟩]
 
 def ovComp : Link.Component :=
-  { foreign := false,
+  { relro := [], foreign := false,
     pieces := [ovPiece],
     defs := [{ name := "f" }],
     vols := [("f", ⟨true, 4⟩), (".Lv", ⟨false, 4⟩), (".Ls", ⟨false, 4⟩), ("g", ⟨true, 1⟩), (".Ld", ⟨true, 1⟩), (".Lend", ⟨true, 8⟩)] }
@@ -813,7 +813,8 @@ theorem vol_store_facts :
           L.addr "counter" == some (Int64.ofNat 0x403000) &&
           L.hull .text == (0x401000, 0x401020) &&
           L.hull .rodata == (0x402000, 0x402003) &&
-          L.vols == [(".Ls0", ⟨true, 8⟩)] && L.addr ".Ls0" == some (Int64.ofNat 0x401005)
+          L.vols == [(".Ls0", ⟨true, 8⟩)] && L.addr ".Ls0" == some (Int64.ofNat 0x401005) &&
+          L.relro == []
       | .error _ => false) = true := by
   decide +kernel
 
@@ -821,12 +822,12 @@ theorem vol_store_at (L : Link.Linked) (hL : volStoreLink = .ok L) :
     L.exe.directivesAtAddress (Int64.ofNat 0x401005) = [⟨.label ".Ls0", 0⟩, ⟨.instr storeI, 7⟩] ∧
       L.exe.labels.label? "counter" = some (Int64.ofNat 0x403000) ∧ L.hull .text = (0x401000, 0x401020) ∧
       L.hull .rodata = (0x402000, 0x402003) ∧ L.vols = [(".Ls0", ⟨true, 8⟩)] ∧
-      L.addr ".Ls0" = some (Int64.ofNat 0x401005) := by
+      L.addr ".Ls0" = some (Int64.ofNat 0x401005) ∧ L.relro = [] := by
   have h := vol_store_facts
   rw [hL] at h
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨hd, hn⟩, ha⟩, hh⟩, hr⟩, hv⟩, hla⟩ := h
-  refine ⟨?_, (L.addr_eq _).trans ha, hh, hr, hv, hla⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨hd, hn⟩, ha⟩, hh⟩, hr⟩, hv⟩, hla⟩, hre⟩ := h
+  refine ⟨?_, (L.addr_eq _).trans ha, hh, hr, hv, hla, hre⟩
   rw [LinkTests.dirsAt_eq, LinkTests.sized_eta (LinkTests.dirsAt L.exe _), hd, hn]; rfl
 
 /-- The successor of the store: `counter`'s eight bytes are `rax`'s. -/
@@ -852,7 +853,7 @@ theorem linked_vol_store_step (L : Link.Linked) (st : Link.Linked.Stack) (F : If
         (.run s' ctl h) ∧
       (List.range 8).map (fun i => byte s'.data.dmem (0x403000 + i)) =
         [some 0x88, some 0x77, some 0x66, some 0x55, some 0x44, some 0x33, some 0x22, some 0x11] := by
-  obtain ⟨hat, hl, hh, hr, hv, hla⟩ := vol_store_at L hL
+  obtain ⟨hat, hl, hh, hr, hv, hla, hre⟩ := vol_store_at L hL
   have he : (image L st F).base.exe = L.exe := rfl
   have hcode : (image L st F).base.codeLo = 0x401000 ∧ (image L st F).base.codeHi = 0x401020 := by
     constructor <;> simp [image, Link.Linked.toImage, hh]
@@ -886,7 +887,7 @@ theorem linked_vol_store_step (L : Link.Linked) (st : Link.Linked.Stack) (F : If
     rfl
   have hw : ((image L st F).base.perms s.data.dmem).write (sp 0x403000 0x403008) := by
     refine ⟨fun a h1 h2 => by rw [hm0 a h1 h2]; rfl, fun a h1 h2 ⟨r, hr', hr1, hr2⟩ => ?_⟩
-    simp only [image, Link.Linked.toImage, hh, hr] at hr'
+    simp only [image, Link.Linked.toImage, hh, hr, hre, List.append_nil] at hr'
     split at hr'
     · cases hr'
     · simp only [List.mem_singleton] at hr'

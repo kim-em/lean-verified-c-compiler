@@ -198,7 +198,7 @@ def abComp : Target.Link.Component :=
 def abL : Target.Link.Linked :=
   match Target.Link.link [abComp, Target.LinkTests.libc] Target.LinkTests.envRetL with
   | .ok L => L
-  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
 
 def unitAB : LeanCFrontend.Ast.Program := { unitU with globals := #[gv "a" .internal .definition, gv "b" .internal .definition] }
 

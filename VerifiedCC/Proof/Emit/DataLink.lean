@@ -13,8 +13,7 @@ import VerifiedCC.Proof.Emit.Run
 it): in a loaded linked program, the initial bytes of each defined global
 of an emitted unit, at the global's address in the flat layout
 (`Emit.layout`), are the encodings of its `DataItem`s, zero-padded to its
-size; a `.bss` global is zero; `.rodata` is read-only and `.data`/`.bss`
-writable.
+size; a `.bss` global is zero.
 
 The steps:
 
@@ -709,15 +708,20 @@ theorem rodata_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Linke
       simp only; omega
 
 /-- **Writable data**: in a well-formed linked program, no byte of a
-`.data` or `.bss` piece is read-only in its image. -/
+`.data` or `.bss` piece outside the kept ranges (`Linked.relro`) is
+read-only in its image. -/
 theorem data_not_readOnly {L : Link.Linked} (h : L.wfErrors = []) (st : Link.Linked.Stack) {p : Link.Piece}
-    (hp : p ∈ L.pieces) (hk : p.kind = .data ∨ p.kind = .bss) {a : Nat} (h1 : p.base ≤ a) :
+    (hp : p ∈ L.pieces) (hk : p.kind = .data ∨ p.kind = .bss) {a : Nat} (h1 : p.base ≤ a)
+    (hrel : ∀ r ∈ L.relro, a < r.1 ∨ r.2 ≤ a) :
     ¬ (L.toImage st).ReadOnlyAt a := by
   rintro ⟨r, hr, hr1, hr2⟩
+  simp only [Link.Linked.toImage, List.mem_append] at hr
+  rcases hr with hr | hr
+  case inr => rcases hrel r hr with h' | h' <;> omega
   have hs := wf_sorted h
   by_cases hne : L.ofKind .rodata = []
-  · simp [Link.Linked.toImage, hne] at hr
-  · simp only [Link.Linked.toImage, hne, ite_false, List.mem_singleton] at hr
+  · simp [hne] at hr
+  · simp only [hne, ite_false, List.mem_singleton] at hr
     subst hr
     unfold Link.Linked.hull at hr2
     revert hr2
@@ -1065,8 +1069,11 @@ machine memory from `A` is
   `globalBytes_isSome`);
 * in `.bss`, `max (initLen items) g.size` zero bytes.
 
-`.rodata` is read-only in the image and `.data`/`.bss` is not
-(`rodata_readOnly`, `data_not_readOnly`; `globalKind_rodata_iff`).
+Separately, `.rodata` is read-only in the image (`rodata_readOnly`),
+and an address of `.data`/`.bss` is not, given that it lies in no kept
+`PT_GNU_RELRO` range (`data_not_readOnly`, whose premise that is;
+`globalKind_rodata_iff`): these are lemmas beside this theorem, not
+among its conclusions.
 
 The one hypothesis beyond the pipeline's: for a symbol of internal
 linkage, no external symbol of the same unit is named as its label
