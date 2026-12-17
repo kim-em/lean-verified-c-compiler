@@ -609,10 +609,13 @@ for p in tests/a.c tests/sub/b.c tests/out/x.c tests/intake/reject/y.c tests/bui
   echo 'int main(void) { return 0; }' > "$fx/$p"
 done
 # The fixture's own generator, which marks its programs: the script must
-# use the corpus's generator, not this checkout's.
+# use the corpus's generator, not this checkout's. Its standard input is
+# empty (the script's own is not passed on).
 mkdir -p "$fx/tests/difftest"
 cat > "$fx/tests/difftest/gen_slice.py" <<'PY'
 import sys
+if sys.stdin.read():
+    sys.exit("the generator's standard input is not empty")
 print("/* FIXTURE_GEN %s */ int main(void) { return 0; }" % " ".join(sys.argv[1:]))
 PY
 cbrun() { # STUB ARGS...: runs the script with stub STUB on the small corpus
@@ -812,12 +815,14 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   # fires, not its precision: the margins are wide, for a loaded host.
   stub hang "echo \"start \${src##*/}\" >> '$cb/hang.log'
 case \$PWD in */tests) sleep 0.5 ;; */sub) [ -e '$cb/hang.once' ] && sleep 10; touch '$cb/hang.once' ;; esac
-echo \"end \${src##*/}\" >> '$cb/hang.log'; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\"; echo \"end \${src##*/}\" >> '$cb/hang.log'"
   rm -f "$cb/hang.log" "$cb/hang.once"
   rc=0; cbrun hang --seeds 1 --reps 2 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
   [ $rc -eq 1 ] \
     && [ "$(tr '\n' ' ' < "$cb/hang.log")" = "start a.c end a.c start a.c end a.c start b.c end b.c start b.c start slice-1.c end slice-1.c start slice-1.c end slice-1.c start ctl-1.c end ctl-1.c start ctl-1.c end ctl-1.c " ] \
-    && [ "$(sed 1d "$cb/hang.tsv" | cut -f1-3 | tr '\t\n' ': ')" = "gen/ctl-1.c:ok:1 gen/slice-1.c:ok:1 tests/a.c:ok:1 tests/sub/b.c:failed:- TOTAL(3 ok):-:3 " ] \
+    && [ "$(sed 1d "$cb/hang.tsv" | cut -f1-4 | tr '\t\n' ': ')" = "gen/ctl-1.c:ok:1:5 gen/slice-1.c:ok:1:5 tests/a.c:ok:1:5 tests/sub/b.c:failed:-:- TOTAL(3 ok):-:3:15 " ] \
+    && [ "$(grep $'^tests/sub/b.c\t' "$cb/hang.tsv")" = "$(printf 'tests/sub/b.c\tfailed\t-\t-\t-')" ] \
+    && awk -F'\t' '$2 == "ok" { w += $5 } /^TOTAL/ { t = $5 } END { exit !(w > 0 && t == w) }' "$cb/hang.tsv" \
     && [ "$(grep '^== ' "$cb/hang.err")" = "== tests/sub/b.c: lean-cc timed out (--timeout 2)" ] \
     && pass "codegen-baseline: a compilation past --timeout (a second repetition, after completed ones) times out, fails its row, and the run goes on" \
     || fail "codegen-baseline with --timeout 2 and a 10 s second repetition (rc=$rc): $(tr '\n' ' ' < "$cb/hang.log")"
@@ -826,7 +831,7 @@ echo \"end \${src##*/}\" >> '$cb/hang.log'; cp '$cb/tiny.o' \"\$o\"; echo '{\"pa
   for x in 124 137; do
     stub "exit$x" "exit $x"
     rc=0; cbrun "exit$x" --seeds 0 --reps 1 --out "$cb/exit$x.tsv" 2> "$cb/exit$x.err" || rc=$?
-    [ $rc -eq 1 ] && [ "$(sed '1d;$d' "$cb/exit$x.tsv" | cut -f1,2 | tr '\t\n' ': ')" = "tests/a.c:failed tests/sub/b.c:failed " ] \
+    [ $rc -eq 1 ] && [ "$(sed 1d "$cb/exit$x.tsv" | tr '\t\n' ': ')" = "tests/a.c:failed:-:-:- tests/sub/b.c:failed:-:-:- TOTAL(0 ok):-:0:0:0 " ] \
       && [ "$(grep '^== ' "$cb/exit$x.err")" = "$(printf '== tests/a.c: lean-cc exited %s\n== tests/sub/b.c: lean-cc exited %s' $x $x)" ] \
       && ! has 'timed out' < "$cb/exit$x.err" \
       && pass "codegen-baseline: a compiler exiting $x is a failure, not a timeout" \
@@ -873,9 +878,9 @@ PY
   */gen/*) exit 3 ;;
 esac
 cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
-  rc=0; cbrun genmark --seeds 1 --reps 1 --out "$cb/genmark.tsv" 2> /dev/null || rc=$?
+  rc=0; cbrun genmark --seeds 1 --reps 1 --out "$cb/genmark.tsv" 2> /dev/null <<< 'the script'"'"'s own input' || rc=$?
   [ $rc -eq 0 ] && [ "$(grep -c '^gen/.*	ok	' "$cb/genmark.tsv")" -eq 2 ] \
-    && pass "codegen-baseline: the generated programs come from the corpus's own generator, with each variant's arguments" \
+    && pass "codegen-baseline: the generated programs come from the corpus's own generator, with each variant's arguments and an empty stdin" \
     || fail "codegen-baseline did not use the corpus's generator (rc=$rc)"
   # A generator that fails (here for the control-flow variant, after
   # writing part of a program) stops the run, exit 2, no table: the
