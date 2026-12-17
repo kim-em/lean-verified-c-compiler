@@ -731,21 +731,26 @@ image as one.
   in the file). A shared object has neither. Dropping the lookup is not
   enough: `Link.link` requires `envRet` to label a foreign `.text`
   piece, and `Link.LinkLoaded` inherits `X64.Boundary`, which requires
-  the resolved `envRet` in the code range. The library profile
-  therefore adds a model-only foreign `.text` piece, labelled `envRet`,
-  which stands for the caller's code. It is outside every piece and
-  `PT_LOAD` of the image, and has no bytes in the file. It must stay out
-  of the image's code hull: `Linked.toImage` takes the hull of every
-  `.text` piece, and a hull stretched to a distant sentinel would cross
-  mapped data, failing `ImageCheck.segmentProblems` and
-  `X64.Loaded.code`. So the library profile leaves model-only pieces
-  out of the hull and states its boundary's requirement on `envRet` as
-  "in the environment's code", not "in the image's code range". That
-  is a change to the loading premises, part of the D4 statement, through
-  Kim's review. A plain `gcc -shared` link, with no custom entry or
-  return label, is among the fixtures. It is loaded and run: an
-  executable opens it, calls an export, and gets the result back, a
-  loaded call-and-return trace, not only the checker's acceptance.
+  the resolved `envRet` in the code range. A model-only foreign `.text`
+  piece standing for the caller's code does not work either. It would
+  stretch the image's code hull (`Linked.toImage` takes the hull of
+  every `.text` piece) across mapped data, failing
+  `ImageCheck.segmentProblems` and `X64.Loaded.code`. Left out of the
+  hull, it would still be in `Open.image`'s `foreignCode`, whose ranges
+  `Open.Boundary.foreignInCode` requires inside the hull. So the library
+  profile keeps the return label apart from the loaded pieces. Its
+  `envRet` is an address of the environment's code, a parameter of the
+  library's loading premise, not a piece of the link. `Link.link`'s
+  requirement that `envRet` label a foreign `.text` piece, and the
+  boundary's requirement that it lie in the code range, are replaced
+  for that profile by "outside every piece and `PT_LOAD` of the image,
+  in the environment's code". `foreignCode`, the hull and the
+  loaded-piece checks see only the real pieces. That changes the
+  loading premises, so it is part of the D4 statement, through Kim's
+  review. A plain `gcc -shared` link, with no custom entry or return
+  label, is among the fixtures. It is loaded and run: an executable
+  opens it, calls an export and gets the result back, a loaded
+  call-and-return trace, not only the checker's acceptance.
 * **The environment calls our entries.** The executable, the other
   libraries and `ld.so` are the environment. The existing statements
   already start with the environment in control (`ImageStart`,
@@ -768,6 +773,9 @@ image as one.
   state after relocation, before any initialiser runs, and every call
   an initialiser makes is an ordinary environment call in `Open.lts`
   from that state. Our units contribute no initialiser of their own.
+  A positive fixture tests that boundary: a foreign constructor calls a
+  checked export that updates a `static` object, and a call after
+  `dlopen` returns sees the update.
 * **Initialiser and finaliser targets.** GNU ld's `-init` and `-fini`
   can name one of our functions, which need not be in `.dynsym` (a
   version script can make it local), so the export check does not cover
@@ -777,14 +785,27 @@ image as one.
   the object `dlopen` opens directly), not with a dependency's
   initialisers. `DT_INIT_ARRAY` and `DT_FINI_ARRAY` name tables
   of pointers, which glibc calls after relocation, so the check reads
-  each table as the loader sees it: each entry's effective target after
-  its relocation, `R_X86_64_RELATIVE` (bias plus addend) or symbolic.
-  It refuses a target in our pieces, and every symbolic relocation of
+  each table as the loader sees it. First the tags: glibc reads
+  `DT_INIT_ARRAYSZ` whenever `DT_INIT_ARRAY` is present, and
+  `DT_FINI_ARRAYSZ` with `DT_FINI_ARRAY`, and it keeps the last of
+  duplicate tags, while `Elf.File.tag` takes the first. So each array
+  tag must come with its size tag, and each of `DT_INIT`, `DT_FINI`,
+  `DT_INIT_ARRAY`, `DT_INIT_ARRAYSZ`, `DT_FINI_ARRAY` and
+  `DT_FINI_ARRAYSZ` must occur at most once. A missing size, or a
+  conflicting duplicate, is refused, with a fixture. Then the slots.
+  glibc calls the pointer stored in a slot without adding the load bias,
+  so an unrelocated slot that looks outside our pieces at bias 0 could
+  point into them at another bias. Each slot must therefore have one
+  complete `R_X86_64_RELATIVE` relocation, and its target (bias plus
+  addend) must lie outside our pieces at every admitted bias. An
+  unrelocated slot is refused, and so is every symbolic relocation of
   an entry. A symbolic target is not fixed by the file even when the
   library defines the name: a preemptible symbol can bind elsewhere at
   run time, which the `JUMP_SLOT` rule does not cover. The tables and
-  the dynamic entries that name them must lie in the image's single
-  `PT_GNU_RELRO` range, so that no foreign constructor can change a
+  the whole `.dynamic` section (the array tags and sizes, and the direct
+  `DT_INIT` and `DT_FINI`, which glibc rereads when the library closes)
+  must lie on pages the loader actually protects, within the image's
+  single `PT_GNU_RELRO` range (`relroRanges`' page rounding), so that no foreign constructor can change a
   slot after relocation and before glibc uses it. A link with
   `-z norelro`, or a layout that leaves them writable, is refused.
   Fixtures link with `-Wl,-init,f`, and with an array entry that points
@@ -898,10 +919,16 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   program (6.9p5); a `static` function, with internal linkage, is no
   such identifier. Binding our external names locally is therefore the
   faithful reading of the source semantics' single binding.
-  `-Bsymbolic-functions` would also bind locally an address `&f` taken
-  in the library. Function addresses through the GOT are part of the
-  GOT slice, which settles pointer equality with the executable's
-  canonical address. Not chosen: modelling
+  `-Bsymbolic-functions` also binds locally an address `&f` taken in
+  the library. A non-PIE consumer takes `&f` as its canonical PLT
+  entry, so the two compare unequal (tested with GCC 11 and GNU ld),
+  although C17 6.5.9p6 makes pointers to the same function equal. The
+  first slice therefore refuses, in a `-shared` build, taking the
+  address of a function the library exports. Calls are unaffected. The
+  GOT slice must settle equality: either bind calls locally without
+  binding address references locally, or exclude canonical-PLT
+  consumers from the guarantee explicitly. Its test plan includes this
+  comparison. Not chosen: modelling
   interposition (the source call becomes possibly external, a semantics
   change and a premise in docs/TRUST.md), and a premise alone that no
   other module defines our names (unchecked, and `LD_PRELOAD` breaks
@@ -981,8 +1008,11 @@ Each PR is reported before it starts.
    location is not enough: glibc must also find it. The check requires
    each export to be found by the loader's lookup through the hash
    table (`Elf.File.lookupFinds`, as for a PIE's own objects), with
-   default visibility and its default version. An export it cannot
-   find so is not promised as one. Any other dynamic symbol there
+   default visibility, `STB_GLOBAL` binding and its default version.
+   The hash walk alone accepts an `STB_LOCAL` candidate, which glibc
+   ignores. An export it cannot find so is not promised as one, and a
+   negative lookup fixture (an `STB_LOCAL` entry) sits beside the
+   `SHN_ABS` one. Any other dynamic symbol there
    is refused: another name at an entry's address (a dynamic alias,
    which the duplicate-name check of `Elf.File.rawSymbols` does not
    catch), or an object. The library statement takes its exports from
@@ -996,7 +1026,13 @@ Each PR is reported before it starts.
    `-Wl,-z,now`, and the check requires `DF_BIND_NOW` (or `DF_1_NOW`),
    which makes `ld.so` bind the library's slots when it loads it, even
    under `dlopen`'s `RTLD_LAZY`. docs/TRUST.md's loader-environment
-   premises (`LD_PROFILE` unset, no `LD_AUDIT` module) carry over too. A first PLT
+   premises (`LD_PROFILE` unset, no active loader auditing) carry over
+   too. For a library, the premise is no active auditing however the
+   auditor was loaded: `LD_AUDIT`, or the host executable's `DT_AUDIT` or
+   a `DT_DEPAUDIT`. In glibc 2.34, an auditor with PLT hooks can keep
+   `_dl_relocate_object` from honouring `DT_BIND_NOW` under
+   `RTLD_LAZY`. Checking the library alone cannot rule out the host's
+   tags. A first PLT
    call therefore never enters the resolver.
    
    It comes with `tests/link-image.sh` fixtures and one mutant per new
@@ -1011,7 +1047,12 @@ Each PR is reported before it starts.
    undefined. A driver fixture tells the two PIC levels apart, and both
    from PIE. A `-shared` link (with `-Wl,-z,now` and
    `-Wl,-Bsymbolic-functions`, D1) is checked as a library. The D1
-   two-unit test lands here.
+   two-unit test lands here. A unit's record (`Driver/UnitRecord.lean`)
+   today holds only a numeric PIE level, which `Driver/CUnit.lean`
+   replays as a PIE setting. It gets a distinct code-model kind (PIC or
+   PIE, and the level), so that a `-fPIC` object replays with
+   `__pic__` and `__PIC__` and without `__PIE__`. A test compiles with
+   `-fPIC -c`, then makes a separate checked `-shared` link.
    The user's `-fvisibility=` and `-Bsymbolic` are refused for now. docs/DRIVER.md.
    
    A checked library also carries its units' records (`.note.vcc.unit`,
