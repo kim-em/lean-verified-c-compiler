@@ -49,8 +49,10 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
    - **con-leche** (`con-leche FILE.ndjson`, a checker written in Lean,
      independent of the C++ kernel, with a proof of consistency), in its
      default `--verified` mode; the script requires exit 0 and its
-     "accepted N declarations" line. It declines (exit 2) any non-standard
-     axiom (about 12 s);
+     "accepted N declarations" line. It declines (exit 2) a non-standard
+     axiom such as the probe's, but not every one (it accepts an unused
+     `sorryAx` declaration): the strict three-axiom allowlist is the
+     scan's (about 12 s);
    - **con-ron** (`con-ron FILE.ndjson`, con-leche's checker ported to
      Rust), with the same requirements. The two are separate
      implementations of one design, so they guard against implementation

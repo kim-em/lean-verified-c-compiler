@@ -7,7 +7,9 @@
 # beyond propext, Classical.choice and Quot.sound and to require each main
 # theorem to be a theorem of it, and checks the export with
 #   - con-leche (`con-leche`) and con-ron (`con-ron`), two independent
-#     kernels, which also decline any non-standard axiom;
+#     kernels, which also decline non-standard axioms, with exceptions
+#     (an unused `sorryAx` declaration is accepted), so the scan's
+#     allowlist is the strict one;
 #   - Lean's own kernel (`leanchecker --from-export`, replaying the export
 #     into a fresh environment);
 # then self-tests that the pipeline rejects a tampered export and a

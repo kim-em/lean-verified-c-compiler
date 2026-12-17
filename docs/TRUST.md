@@ -494,8 +494,10 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   implementation attributes. `scripts/check-axioms.sh` (CI) checks the
   main theorems listed in `scripts/main-theorems.txt` and
   `scripts/main-proved.txt`, and `scripts/kernel-check.sh` refuses any
-  other axiom in their exported closure (its own scan of the export, and
-  con-leche and con-ron decline non-standard axioms).
+  other axiom in their exported closure (its own scan of the export
+  enforces the three-axiom allowlist; con-leche and con-ron also decline
+  non-standard axioms, with exceptions such as an unused `sorryAx`
+  declaration).
 - **Which list each check reads.** `scripts/main-theorems.txt` (the
   spike's theorems) is read by `check-axioms.sh`, `kernel-check.sh` and
   `statement-deps.sh`. `scripts/main-proved.txt` (the proved milestone-3

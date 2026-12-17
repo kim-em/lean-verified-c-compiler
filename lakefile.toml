@@ -5,7 +5,7 @@ defaultTargets = ["VerifiedCCSpec", "VerifiedCC", "Main", "Driver", "lean-cc", "
 [[require]]
 name = "Kraken"
 git = "https://github.com/kim-em/kraken"
-rev = "6819b3fa6048d9e22afdb26e8289ff844c5da653"
+rev = "35c1bf141c01885dcd01135abf90a5be1a7cf003"
 
 [[require]]
 name = "CFrontend"
