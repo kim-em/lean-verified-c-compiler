@@ -693,56 +693,58 @@ def checkNoVoidArith (loc : SrcPos) (p : Expr) : Result :=
   | _ => ok
 
 /-- The pointers the chain `q` may evaluate to, one per choice of an arm
-of each conditional in it: `q` with each conditional replaced by one of
-its arms, through pointer conversions, identity casts, the right operands
-of comma expressions and assignments, and the pointer operand of pointer
-arithmetic (the forms `C.elemRepr` looks through). -/
-def armChoices : Expr → List Expr
-  | .mk (.conv .pointerToPointer x a b) ty c l =>
-    (armChoices x).map fun x => .mk (.conv .pointerToPointer x a b) ty c l
-  | .mk (.conv .cast x a b) ty c l => (armChoices x).map fun x => .mk (.conv .cast x a b) ty c l
-  | .mk (.comma y r) ty c l => (armChoices r).map fun r => .mk (.comma y r) ty c l
-  | .mk (.assign y r) ty c l => (armChoices r).map fun r => .mk (.assign y r) ty c l
-  | .mk (.ptrAdd q i a b) ty c l => (armChoices q).map fun q => .mk (.ptrAdd q i a b) ty c l
-  | .mk (.cond _ t e) .. => armChoices t ++ armChoices e
-  | e => [e]
+of each conditional under a pointer conversion in it (`inCast`: below
+one). The chain is followed through pointer conversions, identity casts,
+the right operands of comma expressions and assignments, and the pointer
+operand of pointer arithmetic (the forms `C.elemRepr` looks through). A
+conditional under a conversion is replaced by each of its arms; one not
+under a conversion is kept, with the choices of one arm at a time (the
+other kept as it is), so a conversion nested in an arm
+(`k ? (char *)(j ? (void *)&g.c : (void *)&g.i) : &g.c`) is found, and a
+conditional with no conversion under it gives a single pointer
+(`k ? &g.c : q`, twice). -/
+def armChoices : (inCast : Bool) → Expr → List Expr
+  | _, .mk (.conv .pointerToPointer x a b) ty c l =>
+    (armChoices true x).map fun x => .mk (.conv .pointerToPointer x a b) ty c l
+  | m, .mk (.conv .cast x a b) ty c l => (armChoices m x).map fun x => .mk (.conv .cast x a b) ty c l
+  | m, .mk (.comma y r) ty c l => (armChoices m r).map fun r => .mk (.comma y r) ty c l
+  | m, .mk (.assign y r) ty c l => (armChoices m r).map fun r => .mk (.assign y r) ty c l
+  | m, .mk (.ptrAdd q i a b) ty c l => (armChoices m q).map fun q => .mk (.ptrAdd q i a b) ty c l
+  | true, .mk (.cond _ t e) .. => armChoices true t ++ armChoices true e
+  | false, .mk (.cond k t e) ty c l =>
+    (armChoices false t).map (fun t => .mk (.cond k t e) ty c l) ++
+      (armChoices false e).map (fun e => .mk (.cond k t e) ty c l)
+  | _, e => [e]
 
-/-- Whether the chain `q` reaches a conditional, through the forms
-`armChoices` follows. -/
-def chainCond : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => chainCond x
-  | .mk (.comma _ r) .. | .mk (.assign _ r) .. => chainCond r
-  | .mk (.ptrAdd q _ _ _) .. => chainCond q
-  | .mk (.cond ..) .. => true
-  | _ => false
-
-/-- Whether the chain `q` converts a pointer chosen by a conditional
-(`(char *)(k ? (void *)&g.c : (void *)&g.i)`). -/
-def castOverCond : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. => chainCond x || castOverCond x
-  | .mk (.conv .cast x _ _) .. => castOverCond x
-  | .mk (.comma _ r) .. | .mk (.assign _ r) .. => castOverCond r
-  | .mk (.ptrAdd q _ _ _) .. => castOverCond q
-  | _ => false
-
-/-- Interim refusal (#221, Codex round 5): `*q`, where the chain `q`
-converts a pointer chosen by a conditional whose arms the semantics
-classifies differently (`C.elemRepr`, `Touch.repr`): one an access to a
+/-- Interim refusal (#221, Codex rounds 5 and 6): an access through the
+pointer `q`, where a conditional under a pointer conversion in `q`'s chain
+has arms the semantics classifies differently (`cls`: `C.elemRepr` for
+`*q`, `C.ptrCast` for a member of `*q`, `Touch.repr`): one an access to a
 declared object, the other one that may be to a representation
 (`*(char *)(k ? (void *)&g.c : (void *)&g.i)`). The semantics classifies
 the access syntactically, before an arm is chosen, so it would flag the
 access even when the arm chosen designates a member (C17 6.5.15p4
 evaluates only that arm): a spurious unsequenced conflict, kept out of
 the intake. Arms classified alike stay in (`*(char *)(k ? (void *)&g.c :
-(void *)&g.c)`). Subobject provenance (ledger decision 52) lifts this. -/
-def checkCondArms (loc : SrcPos) (q : Expr) : Result :=
-  if castOverCond q then
-    match (armChoices q).map C.elemRepr with
-    | b :: bs => if bs.all (· == b) then ok else
-        reject "slice.expr" loc
-          "a pointer conversion of a conditional whose arms point to objects of different kinds (a member and a representation) is outside the slice"
-    | [] => ok
-  else ok
+(void *)&g.c)`), and so does a conditional no conversion is applied to
+(`*(k ? &g.c : q)`). `*q` is checked with `C.elemRepr` also when it is
+the operand of a member access, where the semantics classifies by
+`C.ptrCast` (both are checked there): conservative, as the intake does
+not see the context of `*q`. Subobject provenance (ledger decision 52)
+lifts this. -/
+def checkCondArms (cls : Expr → Bool) (loc : SrcPos) (q : Expr) : Result :=
+  match (armChoices false q).map cls with
+  | b :: bs => if bs.all (· == b) then ok else
+      reject "slice.expr" loc
+        "a pointer conversion of a conditional whose arms point to objects of different kinds (a member and a representation) is outside the slice"
+  | [] => ok
+
+/-- `checkCondArms` for a member access `e.m`, with `e` the operand: when
+`e` is `*q`, the semantics classifies the access by `C.ptrCast q`
+(`C.memberBaseCast`). -/
+def checkMemberCondArms (loc : SrcPos) : Expr → Result
+  | .mk (.deref q _) .. => checkCondArms C.ptrCast loc q
+  | _ => ok
 
 mutual
 /-- Check an expression: its form is in the slice (`ExprNode.forbidden?`),
@@ -833,12 +835,12 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .logAnd a b, fl | .logOr a b, fl | .assign a b, fl => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   | .cond c a b, fl => checkExpr c (floats := fl) ++ checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   -- Whether `*e` is a subscript (its flag) does not change what it does.
-  | .deref e _, fl => checkCondArms loc e ++ checkExpr e (floats := fl)
+  | .deref e _, fl => checkCondArms C.elemRepr loc e ++ checkExpr e (floats := fl)
   | .addrOf e, fl => checkExpr e (floats := fl)
   -- The operand designates a structure or union (`Typed.lvalue`); the
   -- member exists, and its structure or union is in the slice
   -- (`checkComps`).
-  | .member e _ _, fl => checkExpr e (floats := fl)
+  | .member e _ _, fl => checkMemberCondArms loc e ++ checkExpr e (floats := fl)
   | .compoundAssign _ k a b ct c₁ c₂ _, false =>
     (if intKind k && isIntTy ct && compoundConvOk c₁ c₂ then ok else
       reject "slice.expr" loc "a compound assignment outside integer arithmetic") ++

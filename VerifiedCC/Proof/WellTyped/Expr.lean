@@ -232,12 +232,12 @@ theorem res_member (_hS : Setting Γ X) {x : Expr} {cc i : Nat} {ty : QualType} 
   have ho := ObjTy.of_mk hs.check trivial
   have hn := (checkExpr_mk hs.check).2.1
   have hc := hs.comp
-  simp only [checkNode] at hn
+  simp only [checkNode, rej_append, isEmpty_append] at hn
   simp only [compExpr, compNode, rej_append, isEmpty_append] at hc
   cases hw with
   | member hC hok hx =>
     obtain ⟨hcat, hxt, -⟩ := hok
-    have hr := ih hx (hs.child hn hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))
+    have hr := ih hx (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))
     cases c with
     | rvalue =>
       obtain ⟨-, hxv⟩ := hr.1 hcat.symm

@@ -133,7 +133,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .cond a b d, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.app (expr_rc a) (expr_rc b)) (expr_rc d)
   | .deref e _, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc e)
   | .addrOf e, _, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
-  | .member e _ _, _, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
+  | .member e _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc e)
   | .bitField _ _ _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .compoundAssign _ k a b _ _ _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .ptrCompoundAssign a b _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)

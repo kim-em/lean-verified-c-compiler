@@ -36,8 +36,8 @@ def parse (src : String) : Except String Ast.Program :=
 
 /-- The identifiers of the frontend's errors on a C source (no
 preprocessing), `[]` if it parses and elaborates. -/
-def frontendErrors (src : String) : List String :=
-  let opts : Options := {}
+def frontendErrors (src : String) (dialect : Dialect := Dialect.default) : List String :=
+  let opts : Options := { dialect }
   let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
   let errs := (ds.filter (·.severity == .error)).toList.map (·.id)
   if !errs.isEmpty then errs else
@@ -131,10 +131,30 @@ theorem voidptr_outside : True := by
   -- subobject provenance (`Slice.checkCondArms`); arms alike stay in, and
   -- so does a conditional no conversion is applied to.
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return *(char *)(k ? (void *)&g.c : (void *)&g.i); }") ["slice.expr"]
-  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; unsigned x; char f(int k) { return ((union u *)(k ? (void *)&g : (void *)&x))->c; }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; unsigned x; char f(int k) { return ((union u *)(k ? (void *)&g : (void *)&x))->c; }") ["slice.expr", "slice.expr"]
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return *(char *)(k ? (void *)&g.c : (void *)&g.c); }") []
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return ((union u *)(k ? (void *)&g : (void *)&g))->c; }") []
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, char *q) { return *(k ? &g.c : q); }") []
+  -- (Refused twice above: by `C.ptrCast` for the member, `C.elemRepr` for `*q`.)
+  -- A member access is classified by `C.ptrCast` (`checkMemberCondArms`):
+  -- arms `p` and `&g.i` are both possibly representations to `C.elemRepr`
+  -- but not to `C.ptrCast`.
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, union u *p) { return ((union u *)(k ? (void *)p : (void *)&g.i))->c; }") ["slice.expr"]
+  -- Conservative: `*q` is checked with `C.elemRepr` also as a member's
+  -- operand, so arms `p` and `&g`, alike to `C.ptrCast`, are refused.
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, union u *p) { return ((union u *)(k ? (void *)p : (void *)&g))->c; }") ["slice.expr"]
+  -- A converted conditional nested in an arm of one that is not converted,
+  -- in either arm; a conversion of no conditional in an arm stays in.
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, int j) { return *(k ? (char *)(j ? (void *)&g.c : (void *)&g.i) : &g.c); }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, int j) { return *(k ? &g.c : (char *)(j ? (void *)&g.c : (void *)&g.i)); }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, char *q) { return *(k ? (char *)(void *)&g.c : q); }") []
+  -- In the default GNU dialect, arithmetic on `void *` in an unevaluated
+  -- operand is folded away before the slice check (`sizeof(p + 1)` is 8,
+  -- the size of a `void *`); under `-std=c17` the frontend refuses it.
+  run_tac expectEq (rejections "unsigned long f(void *p) { return sizeof(p + 1); }") []
+  run_tac expectEq (bodyOps "unsigned long f(void *p) { return sizeof(p + 1); }" "f") (bodyOps "unsigned long f(void *p) { return 8UL; }" "f")
+  run_tac expectEq (frontendErrors "unsigned long f(void *p) { return sizeof(p + 1); }") []
+  run_tac expectEq (frontendErrors "unsigned long f(void *p) { return sizeof(p + 1); }" ⟨.c17, false⟩) ["expr.pointer-arith"]
   -- Arithmetic on other pointers is still in.
   run_tac expectEq (rejections "char *f(void *p) { return (char *)p + 1; }") []
   trivial

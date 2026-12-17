@@ -2273,7 +2273,8 @@ conditional: an access through `k ? a : b` is flagged if either arm's
 would be, though only one arm is evaluated (6.5.15p4). Under a pointer
 conversion, where the arms may classify differently
 (`*(char *)(k ? (void *)&g.c : (void *)&g.i)`, flagged even when `k`
-selects `g.c`), the intake refuses the access as an interim measure
+selects `g.c`; also nested in an arm of another conditional, and for a
+member access, by `ptrCast`), the intake refuses the access as an interim measure
 (`Slice.checkCondArms`, docs/design/SLICES.md, *`void *`*). Decision 52
 lifts the refusal. An index added to
 the address of a non-array member (`*(&g.c + 1)`) is flagged: the

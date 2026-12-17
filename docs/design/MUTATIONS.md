@@ -4232,8 +4232,10 @@ conversions between pointer types of the slice are in
 | `vp-void-arith` | Frontend/Slice | checkNoVoidArith: arithmetic on `void *` accepted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/voidptr.c (not measured) |
 | `vp-condarms-off` | Frontend/Slice | checkCondArms: a conversion of a conditional whose arms classify differently is accepted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/voidptr-cond.c (not measured) |
 | `vp-condarms-all` | Frontend/Slice | checkCondArms: every conversion of a conditional is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-condarms-nocast` | Frontend/Slice | checkCondArms: a conditional no conversion is applied to counts too | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-condarms-onearm` | Frontend/Slice | armChoices: only a conditional's first arm is a choice | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-nocast` | Frontend/Slice | armChoices: a conditional no conversion is applied to is split too | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-onearm` | Frontend/Slice | armChoices: only a converted conditional's first arm is a choice | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-nested` | Frontend/Slice | armChoices: a converted conditional in an unconverted one's second arm is missed | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-member` | Frontend/Slice | checkMemberCondArms: a member access is not checked by `C.ptrCast` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-ptrcast-chain` | C/Expr | ptrCast: a pointer conversion judged against its own operand, not the chain's start | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-elemrepr-chain` | C/Expr | elemRepr: the same, for `*(T *)(void *)&m` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-arrrepr-chain` | C/Expr | arrRepr: the same, for an index into `(T *)(void *)a` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |

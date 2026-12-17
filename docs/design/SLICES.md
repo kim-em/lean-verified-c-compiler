@@ -561,10 +561,15 @@ which changes which unsequenced accesses are undefined.
   drops the top-level `restrict` of their parameters).
 * `Slice.ptrToPtrConv`: a `pointerToPointer` conversion between any two
   pointer types of the slice, implicit (assignment, initialisation,
-  argument passing, return, the composite type of `?:` and of a
-  comparison) or cast (lean-c-frontend `docs/AST.md`, *Conversions*: a
+  argument passing, return, the composite type of `?:`, and the operands
+  of a comparison) or cast (lean-c-frontend `docs/AST.md`, *Conversions*: a
   cast between different pointer types is `pointerToPointer` with
-  `fromCast`). This is the slice's rule on the frontend's elaborated
+  `fromCast`). For an equality between `int *ip` and `void *vp`, C17
+  6.5.9p5 converts `ip` to `void *`, while the frontend (`comparison`)
+  converts the right operand to the left operand's type, so `vp == ip`
+  compares two `void *` and `ip == vp` two `int *`. In this model the
+  result is the same either way: a conversion keeps the pointer's value,
+  and one from `void *` checks no alignment (`fromVoidPtr`). This is the slice's rule on the frontend's elaborated
 node: an implicit conversion still has to satisfy C's constraints, which
 the frontend checks first (returning an `int *` from a `long *` function
 without a cast violates C17 6.5.16.1p1 and is refused there; the cast is
@@ -573,17 +578,24 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   own type, the frontend's identity `cast`, stays refused
   (`tests/intake/reject/ptrcast.c`), as do `pointerToInt` and
   `intToPointer` (`ptrtoint.c`, `staticcast.c`).
-* `Slice.checkCondArms` (interim, Codex round 5 on #221): `*q`, where
-  `q` converts a pointer chosen by a conditional whose arms the semantics
-  classifies differently (`C.elemRepr`: one a member, the other possibly
-  a representation), is refused (`slice.expr`,
-  `tests/intake/reject/voidptr-cond.c`):
+* `Slice.checkCondArms` (interim, Codex rounds 5 and 6 on #221): an
+  access through `q` is refused (`slice.expr`,
+  `tests/intake/reject/voidptr-cond.c`) when `q`'s chain has a
+  conditional under a pointer conversion, also nested in an arm of
+  another conditional, whose arms the semantics classifies differently
+  (one a member, the other possibly a representation):
   `*(char *)(k ? (void *)&g.c : (void *)&g.i)`. The semantics classifies
   the access before the arm is chosen, so it would flag it for either
-  choice, while C17 6.5.15p4 evaluates only one arm. Arms classified
-  alike (`*(char *)(k ? (void *)&g.c : (void *)&g.c)`) and a conditional
-  that no conversion is applied to (`*(k ? &g.c : q)`) stay in.
-  Subobject provenance (ledger decision 52) lifts the refusal.
+  choice, while C17 6.5.15p4 evaluates only one arm. `*q` is checked
+  with `C.elemRepr` and a member of `*q` with `C.ptrCast`
+  (`checkMemberCondArms`), as the semantics classifies them. Because the
+  intake does not see the context of `*q`, it checks `*q` with
+  `C.elemRepr` also as a member's operand, which is conservative:
+  `((union u *)(k ? (void *)p : (void *)&g))->c` is refused, though both
+  arms are member bases. Arms classified alike
+  (`*(char *)(k ? (void *)&g.c : (void *)&g.c)`) and a conditional that
+  no conversion is applied to (`*(k ? &g.c : q)`) stay in. Subobject
+  provenance (ledger decision 52) lifts the refusal.
 * `Slice.checkNoVoidArith`: `p + i`, `p - i`, `++p`, `p += i` on a
   `void *` are refused (`slice.expr`, `tests/intake/reject/voidptr.c`):
   C17 6.5.6p2 asks a pointer to a complete object type; GCC's arithmetic
