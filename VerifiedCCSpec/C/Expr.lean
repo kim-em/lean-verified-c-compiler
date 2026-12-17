@@ -1810,10 +1810,14 @@ has a volatile member. -/
   and the step's value and footprint are kept. The store is the last
   access in the footprint (its write: its object, offset and size). It
   is made by `pendFire`, at any point before the value is used past a
-  sequence point, a call or a builtin (`pendLift`). -/
+  sequence point, a call or a builtin (`pendLift`). The designator must
+  commit no ambiguous pointer (`m.commit p true = m`): the commitment is
+  part of the store, and one made now with the store made later would
+  let an access in between see the old bytes with the choice already
+  made, an order C17 does not have; such a store is made at once. -/
   | defer {n ty p f ks m v fp m₂ l t blk blk₂} : storeLhs n = some l → (∀ c, l.ty.ty ≠ .composite c) →
       Red X (.op n ty (.loc p f :: ks)) m (.val v fp) m₂ → fp.getLast? = some t → t.write = true →
-      m.blocks t.blk = some blk → m₂.blocks t.blk = some blk₂ →
+      m.blocks t.blk = some blk → m₂.blocks t.blk = some blk₂ → m.commit p true = m →
       Red X (.op n ty (.loc p f :: ks)) m (.pend ⟨t.blk, t.off, Mem.getBytes blk₂ t.off t.size, rmwNode n⟩ (.val v fp))
         (m₂.update t.blk (Mem.setBytes blk₂ t.off (Mem.getBytes blk t.off t.size)))
   /-- A pending store is made: its bytes are written into its object,

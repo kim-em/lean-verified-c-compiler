@@ -259,7 +259,7 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | loadAgg _ _ _ _ _ hl => exact loadAgg_pres hl
   | assignAgg _ _ _ _ _ _ _ hs _ _ => exact storeAgg_pres hs
   | memberVal _ _ _ _ hd => exact decode_pres hd
-  | defer _ _ _ _ _ hb hb₂ ih => exact ih.trans (pres_update hb₂ ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
+  | defer _ _ _ _ _ hb hb₂ _ ih => exact ih.trans (pres_update hb₂ ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
   | pendFire hb => exact pres_update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | @compoundHeld _ _ _ _ _ _ bs _ _ _ _ _ off blk _ _ _ _ _ _ hb _ ih =>
     exact (pres_update (blk' := Mem.setBytes blk off bs) hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl).trans ih

@@ -2527,6 +2527,13 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   step is a read-modify-write's (`PendStore.rmw`: `op=`, `++`, `--`,
   `rmwNode`) or an assignment's. The write is already in `fp`, so a
   conflict with it is found whether or not the store has been made.
+  A store through an ambiguous pointer whose choice is not yet made is
+  not deferred (`m.commit p true = m`, `defer_amb_refused`): the choice
+  is part of the store, and making it now with the store later would
+  let an access in between, a callee's in `(*p = 1) + f()`, see the old
+  bytes with the choice already made, an order C17 does not have. That
+  store is made at once, conservatively (fewer orders, which cannot
+  create undefined behaviour).
 * **Making it** (`Red.pendFire`): at any later step, the bytes are
   written into the object. It must still be alive (a callee may have
   freed it); otherwise the store is undefined (6.2.4p2: `RedInSlice` of
@@ -2588,9 +2595,12 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   (`__builtin_memcpy`, the overflow builtins) are one step, so nothing
   interleaves with them, but they are no call, and a read-modify-write
   in progress does not hold them back (*Known imprecisions*,
-  `rmw_builtin_steps`). With threads (PR #149), another thread has no right to
-  see the store before the call either: it is not sequenced before
-  anything in the call.
+  `rmw_builtin_steps`). With threads (PR #149), the store and the call
+  are indeterminately sequenced (5.1.2.3p3): the store is before the
+  call or after its return, one or the other. When it is before, it is
+  sequenced before the callee's actions, and another thread
+  synchronising with the callee may see it. What C17 does not guarantee
+  is that it is always before.
 * **An early read** (`Red.compoundRead`). A compound assignment
   (`compoundLhs`: `op=`, `+=` on a pointer, GNU `i += p`) whose right
   operand is still being evaluated may read its left operand's bytes

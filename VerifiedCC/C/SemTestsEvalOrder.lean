@@ -114,7 +114,22 @@ theorem inc_step : Red X incR (uMem 0) (.val (.int 0) [rI, wI]) incMem :=
 /-- **`g.i++`'s store, deferred** (`Red.defer`): the value 0, the
 footprint with the write, and `g.i`'s old bytes in memory. -/
 theorem inc_defer : Red X incR (uMem 0) (.pend st1 (.val (.int 0) [rI, wI])) deferMem :=
-  .defer rfl (fun _ h => by cases h) inc_step rfl rfl rfl rfl
+  .defer rfl (fun _ h => by cases h) inc_step rfl rfl rfl rfl rfl
+
+/-- **A store through an unresolved ambiguous pointer is not deferred**
+(`Red.defer`, `m.commit p true = m`): the step commits the pointer's
+choice, which is part of the store, so the store is made at once.
+Deferring it would leave the choice made with the old bytes in place, so
+an access in between (a callee's, in `(*p = 1) + f()`) would see the old
+value of the object chosen. -/
+theorem defer_amb_refused (m : Mem) (b₁ b₂ : BlockId) (i : Nat) (h0 : m.ambChoice i = none) (st : PendStore)
+    (r' : RExpr) (m' : Mem) : ¬ Red X (.op incNode intTy [.loc (.amb b₁ b₂ i) []]) m (.pend st r') m' := by
+  intro h
+  cases h with
+  | defer _ _ _ _ _ _ _ hc =>
+    have := congrArg (fun m : Mem => m.ambChoice i) hc
+    simp [Mem.commit, h0] at this
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
 
 /-- `g.b[0]` reads `k` where block 0's first byte is `k`. -/
 theorem load_b0 {m : Mem} {blk : Block} (k : BitVec 8) (fp : Footprint) (hb : m.blocks 0 = some blk)
@@ -248,7 +263,7 @@ theorem order_assign_member_ub :
     .assign (c := .int 4 true) (al := 4) rfl rfl (noConflict_nil_left _)
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl)
       (by simp [WriteClash])
-  exact ⟨.defer rfl (fun _ h => by cases h) hs rfl rfl rfl rfl,
+  exact ⟨.defer rfl (fun _ h => by cases h) hs rfl rfl rfl rfl rfl,
     load_b0 0 _ rfl (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) (by decide)
       (by unfold WriteClash Touch.Same; decide),
     by unfold incA readA Conflict Touch.Same wI rB; decide⟩
@@ -313,7 +328,7 @@ theorem order_compound_early_defer :
     ∃ st m₂ blk, Red X (.op cN charTy [.loc (.blk 0 0) [], .val (.int 1) [wIs], .val (.agg heldB) []]) (uMem 2)
         (.pend st (.val (.int 1) [wIs, rB, wB])) m₂ ∧
       m₂.blocks 0 = some blk ∧ Mem.getBytes blk 0 1 = [.int 2] ∧ st.bytes = [.int 1] :=
-  ⟨_, _, _, .defer rfl (fun _ h => by cases h) cN_held_step rfl rfl rfl rfl, rfl, by decide, by decide⟩
+  ⟨_, _, _, .defer rfl (fun _ h => by cases h) cN_held_step rfl rfl rfl rfl rfl, rfl, by decide, by decide⟩
 
 /-- **`a[g.c += (g.i = 2, 1)]++ + a[1]` is undefined** (C17 6.5p2): in
 the order of `order_compound_early` the increment is of `a[1]`,
@@ -674,6 +689,39 @@ theorem enter_add (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (xb
     (by simp [RExpr.rmwOpen, rmwOpenList, heldRead, hr, callE]), rfl⟩
   rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
 
+/-- `enter_add` under a pending store (`Plug.pend`): `add` is entered
+from `.pend st (k₀ + add(40, 2))` when `st` is an assignment's, the
+caller suspended with the store still pending around the hole. -/
+theorem enter_add_pend (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (xb : Block)
+    (hx : xb.size ≤ 16 ∧ xb.align ∣ 16 ∧ xb.addr = none) (k₀ : RExpr)
+    (hk₀ : ∀ n ty kids r' e', ¬ Plug k₀ (.op n ty kids) r' e') (hr : k₀.rmwOpen = false) (st : PendStore)
+    (hst : st.rmw = false) :
+    ∃ a' m' bs, Step L2 E log (.expr (.pend st (.op plusNode intTy [k₀, callE])) c k actA stk (mXA xb)) none
+      (.stmt addBody.body (.endBlock bs .stop) a'
+        (.internal (.pend st (.op plusNode intTy [k₀, .hole []])) c k actA :: stk) m') ∧ m'.blocks 0 = some xb := by
+  have h₁ := small_alloc (mXA xb) 4 4 (mXA_small hx) (by show 5 < 8; decide) (by decide) (by decide)
+  have hs₁ : Mem.Initialise ((mXA xb).alloc 4 4).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0
+      (m1X xb) :=
+    .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
+  have h₂ := small_alloc (m1X xb) 4 4 (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by show 6 < 8; decide) (by decide)
+    (by decide)
+  have hs₂ : Mem.Initialise ((m1X xb).alloc 4 4).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0
+      (m2X xb) :=
+    .mk (.blk rfl rfl rfl (by show 0 + 4 ≤ 4; decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
+  refine ⟨_, m2X xb, _, .call (fun ⟨_, _, _, _, _, hp, hc⟩ => by
+      cases hp with | pend hp => exact plus_call_no_conflict k₀ hk₀ ⟨_, _, _, _, _, hp, hc⟩) (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add")
+    (fty := addTyI) (ty := intTy)
+    (fn := SemTests.ex (.var (.global "add"))) (args := #[SemTests.ex (.intConst 40), SemTests.ex (.intConst 2)])
+    (kids := [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []])
+    (fps := [[], [], []])
+    (.pend (.kid (i := 1) (k := callE) rfl .here)) rfl ?_ rfl rfl rfl rfl rfl rfl
+    (Linked.compatTy_none (by decide))
+    (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl
+    (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁
+      (.cons (v := .int 2) rfl rfl ⟨_, small_consistent _ h₂⟩ hs₂ .nil)))
+    (by simp [RExpr.rmwOpen, rmwOpenList, heldRead, hr, hst, callE]), rfl⟩
+  rintro (_ | _ | _ | i) (_ | _ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
+
 theorem xB_ok (v : BitVec 8) : (xB v).size ≤ 16 ∧ (xB v).align ∣ 16 ∧ (xB v).addr = none :=
   ⟨by show 8 ≤ 16; decide, by show 4 ∣ 16; decide, rfl⟩
 
@@ -729,6 +777,24 @@ theorem order_call_resume_lifted (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : 
       (mXA (Mem.setBytes (xB 7) 0 stXa.bytes)) :=
   ⟨.pendLift (i := 0) rfl rfl, .retInternal hv (.pend (.kid (i := 1) rfl .here)),
     by rw [← mXA_update (xB 7) (Mem.setBytes (xB 7) 0 stXa.bytes)]; exact .pendFire rfl rfl⟩
+
+/-- **...and `add` is entered under the lifted store** (`Step.call`,
+`Plug.pend`): from `(x = 1) + add(40, 2)` with the store pending, the
+store is lifted past the `+` (`Step.exprStep` of `Red.pendLift`), and
+`add` is entered with the caller suspended under the store: the frame
+`order_call_resume_lifted` returns into, where the store is then made. -/
+theorem order_call_enter_lifted (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step L2 E log (.expr (.op plusNode intTy [.pend stXa (.val (.int 1) wX), callE]) c k actA stk (mXA (xB 0))) none
+      (.expr (.pend stXa (.op plusNode intTy [.val (.int 1) wX, callE])) c k actA stk (mXA (xB 0))) ∧
+    ∃ a' m' bs, Step L2 E log (.expr (.pend stXa (.op plusNode intTy [.val (.int 1) wX, callE])) c k actA stk
+        (mXA (xB 0))) none
+      (.stmt addBody.body (.endBlock bs .stop) a'
+        (.internal (.pend stXa (.op plusNode intTy [.val (.int 1) wX, .hole []])) c k actA :: stk) m') := by
+  refine ⟨.exprStep (plus_call_no_conflict _ (pend_no_op _ _ _)) (PlugRed.of_plug rfl .here)
+    (.pendLift (i := 0) rfl rfl), ?_⟩
+  obtain ⟨a', m', bs, h, -⟩ := enter_add_pend log E c k stk (xB 0) (xB_ok 0) (.val (.int 1) wX)
+    (fun _ _ _ _ _ h => by cases h) rfl stXa rfl
+  exact ⟨a', m', bs, h⟩
 
 /-- **`add` is not entered with `x++`'s store pending** (C17 6.5.2.4p2:
 the increment is a single evaluation with respect to the call, so the
