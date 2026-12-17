@@ -855,7 +855,15 @@ with checksums, and never commit it.
      callback entry (the emitted `main`'s `&run_main`), atomics, TLS,
      `<math.h>`), which must
      land before
-     it exits; it does not wait for milestone 14's other parts
+     it exits. The full Lean stage needs two more, both work in this
+     repo: ordinary string literals, whose intake and lowering the
+     compiler lacks (the intake refuses every retained literal,
+     `docs/C-SEMANTICS.md`; the generated `Driver/CheckImage.c` calls
+     `lean_cstr_to_nat("18446744073709551616")`), and floating-point
+     pointers (`lean_float_array_uget` and `lean_float_array_uset`
+     dereference `double *`, which the floats slice refuses,
+     `docs/design/FLOATS.md`); the small EmitC fixture does not wait for
+     them. The test does not wait for milestone 14's other parts
      (frozen-AST replay, Lake's shared-library checks).
    - From milestone 14, the emitted C of a pinned Lean package is a
      software-tracker target (`docs/TRACKER.md`), so what blocks it is
@@ -1633,7 +1641,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       milestone. `toImage` has an invariant-relative form too, for
       proofs by `CImplementsFrom`: from `StartupEstablishes` and every
       admitted entry's preservation of the common `Inv` (top-level and
-      nested entries alike), it derives the call-safety premise and the
+      nested entries alike), and from either the environment's
+      unreachability of the storage `Inv` depends on (no address of it
+      escapes) or a proof that the environment's memory operations
+      between entries (those of each `callIn` and of each callback
+      entry) preserve `Inv`, it derives the call-safety premise and the
       image guarantee, so a function whose safety depends on a private
       divisor set by an earlier call keeps its proof at the image. In
       `Main`: `CImplements.toImage`, proved from
@@ -2190,7 +2202,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         variant (only `isnan` and `signbit`, kim-em/lean-c-frontend#200),
         a prerequisite of the emitted-C and bootstrap fixtures when the
         elementwise builtins are not advertised, since the standard
-        overlay's helpers carry pragmas the intake rejects. The fallback, `isnan` and
+        overlay's helpers carry pragmas the intake rejects. Ordinary
+        `lean-cc -c` preprocesses with the host GCC preprocessor, which
+        cannot select a frontend virtual header, so these builds use the
+        pinned-environment built-in-preprocessor mode (#215 and the
+        frontend's `elaboratePinned`) with an Env manifest that enables
+        the overlay, a prerequisite of the same fixtures. The fallback, `isnan` and
         `signbit` from the floats slice, is tested. Advertising the
         builtins instead would need both the frontend's optional support
         (frontend milestone 16) and lowering here;
