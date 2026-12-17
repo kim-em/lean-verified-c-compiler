@@ -177,11 +177,15 @@ pending frames. It is established at every covered entry from
 assumed from the boundary relation alone.
 
 **Entry coverage.** `ImageGuarantee` is about target calls that have a
-related source entry, so the handoff also proves that every admitted
-target invocation reached from `ImageStart` has one: a reachable source
-entry related by the boundary relation, with its continuation-invariant
-witness, or a matched contract violation by the environment in its
-prefix. `SafeAt` supplies whole-behaviour witnesses, not this result, so
+related source entry, and admission is tested on the source side (#236's
+scalar gate reads the decoded source memory, private blocks included),
+so the handoff quantifies over every reachable modelled target `callIn`
+event from `ImageStart`, before any admission test, and proves that each
+has either a related source entry, reachable, admitted by `E` and
+related by the boundary relation, with its continuation-invariant
+witness, or a matched contract violation by the environment no later
+than that event. A target call with no source witness thus cannot fall
+outside both admission and the guarantee. `SafeAt` supplies whole-behaviour witnesses, not this result, so
 it is part of the call-local theorem's obligation (#240), proved from the
 whole-image simulation; without it the guarantee would say nothing about
 an admitted call with no matching source entry. The theorem also carries the
@@ -233,8 +237,14 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
 - **Interim classification**, on the published freeze
   (kim-em/lean-c-frontend#225: `Embed.Included`, its program and its
   `Pinned.Record`): a definition is a system definition when its
-  location's logical path is the canonical identity of a file the record
-  shows was read, under a system root of the manifest. The record keeps
+  location's file was read through a system root's search entry, by the
+  record's lookup observations. The pinned frontend takes a file's role
+  from the search entry it was found through, but its canonical identity
+  from the first root containing its real path, so a header found
+  through a system root nested in a user package root can have a
+  user-root identity; the role, not the identity's root, decides. A file
+  the record shows reached through both a system and a user lookup has
+  conflicting roles, and its definitions are kept, as user ones. The record keeps
   only the manifest's digest, not the roots' `system` flags, so the
   intake inputs carry the manifest itself (its canonical form, whose
   SHA-256 must equal the record's `manifest`), which replay validates
@@ -347,15 +357,20 @@ identity is the theorem's complete ordered unit list, `List (Opts ×
 Ast.Program)` as `LinkedFrom` takes it (`VerifiedCCSpec/Correctness.lean`),
 with each unit's effective options and tag, not a set of independently
 certified records. The check reads it from a certificate the consumer
-supplies (the bound theorem's units argument, as `verified_extern`'s
-image check extracts it); this repository exports the identity encoding
+supplies. The C proof is about the post-intake programs and the
+source-model settings (what `verified_extern`'s reader extracts from
+`LeanCImplements`), not the package-derived tags, so one C proof can
+serve builds with different namespaces: the checker forms the tagged
+list from the proof's programs and the records' `Compile.Opts`, checks
+that each record's semantic profile is the proof's source-model setting,
+and instantiates `toImage` with that list, using a lemma (PR 4) that the
+source model `srcOf` of the tagged list does not depend on the tags; this repository exports the identity encoding
 and the comparison from `VerifiedCC`, the cross-repo interface with
 `verified_extern` (its milestone 8). The check requires the replayed
 ordered list to equal the proof's exactly, by canonical encoding (a
 digest is only a lookup key); a record of an input outside that list,
-such as an ordinary source record, is refused, or treated as foreign
-code with the checked boundary conditions of any foreign component,
-since an extra unit could turn an external call governed by `E` into an
+such as an ordinary source record, is refused in the first version
+(modelling such an object as foreign code is later work), since an extra unit could turn an external call governed by `E` into an
 internal one. A mismatch is rejected even when the image bytes match.
 The pre-intake AST and intake inputs are provenance, checked by replay
 (`intake ast inputs` gives the recorded unit); two inputs that give the
@@ -393,7 +408,9 @@ fixed-address executable the link addresses are the run-time ones.
 Exit: the check accepts a frozen fixture's image and rejects, with a
 message naming the unit: a changed post-intake unit with identical
 bytes (an unused user declaration added), a replayed list with an extra
-or missing unit or a different order, a changed theorem option (the
+or missing unit or a different order, an extra linked object with a
+source record absent from the certificate (refused, not treated as
+foreign), a changed theorem option (the
 unit tag or the semantic profile, the whole of `Compile.Opts`), a
 digest collision simulated by a substituted record, and a duplicate
 tag.
@@ -463,6 +480,6 @@ PRs 1–4 and 5–6 are independent chains; 7 needs both.
 - PR 6: the certificate format the consumer's reader supplies.
 - PR 5: the `vcc-ast-record` field details shared with #290's CLI producer
   (agreed with that PR; one version for both producers).
-- PR 6: whether an input outside the proof's list is refused or treated
-  as foreign code in the first version.
+- PR 4: the proof that `srcOf` does not depend on unit tags, or the
+  checked instantiation that replaces it.
 - PR 7: the fixture's environment and contract.
