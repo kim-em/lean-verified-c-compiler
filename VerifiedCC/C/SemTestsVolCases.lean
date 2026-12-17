@@ -697,7 +697,7 @@ theorem asm_vol_out_entry_not_ub (log : List Event) (k : Cont) (a : Act) :
     intro rs hh; rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh; subst hh; rfl
   intro h
   cases h with
-  | asmPlaceUB _ _ hn => exact hn ⟨_, .refl, vx_placed⟩
+  | asmPlaceUB _ _ _ _ hn => exact hn ⟨_, .refl, vx_placed⟩
   | asmVolUB _ hr _ hit _ hrw =>
     obtain rfl := hrs hr
     have hm := List.mem_of_getElem? hit
@@ -766,7 +766,7 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
     simp [Chunk.size] at this; exact absurd this (by decide)
   intro h
   cases h with
-  | asmPlaceUB _ _ hn => exact hn ⟨_, .refl, vx_placed⟩
+  | asmPlaceUB _ _ _ _ hn => exact hn ⟨_, .refl, vx_placed⟩
   | asmVolUB _ hr _ _ _ _ _ _ _ _ _ _ hd _ hrm =>
     obtain rfl := hrs2 hr; exact hov (SemTestsAsm.revealMore_keep hrm (b := 0) rfl rfl) hd
   | exprUB hp hr => cases hp; cases hr
@@ -885,7 +885,7 @@ theorem asm_vol_overlap_placed_not_ub (log : List Event) (k : Cont) (a : Act) (s
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hh; rfl
   intro h
   cases h with
-  | asmPlaceUB _ _ hn => exact hn ovp_reveal
+  | asmPlaceUB _ _ _ _ hn => exact hn ovp_reveal
   | asmVolUB _ hr _ _ _ _ _ _ _ _ _ _ hd _ hrm hpl =>
     obtain rfl := hrs hr; exact ovp_overlap hrm hpl hd
   | exprUB hp hr => cases hp; cases hr
@@ -933,7 +933,7 @@ theorem asm_vol_mixed_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List
     obtain ⟨rfl, rfl⟩ := hh; rfl
   intro h
   cases h with
-  | asmPlaceUB _ _ hn => exact hn ⟨_, .refl, vx_placed⟩
+  | asmPlaceUB _ _ _ _ hn => exact hn ⟨_, .refl, vx_placed⟩
   | asmVolUB _ hr _ _ _ _ _ _ _ _ _ _ _ hok =>
     obtain rfl := hrs2 hr; exact mixV_not_ok hok
   | exprUB hp hr => cases hp; cases hr

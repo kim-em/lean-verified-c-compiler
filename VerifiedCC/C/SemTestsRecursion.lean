@@ -10,10 +10,9 @@ import VerifiedCC.C.SemTestsCompoundCall
 
 `unsigned f(unsigned n) { return f(n + 1u); }` (docs/design/RESOURCE-FAULT.md,
 example A). In C17's abstract machine it runs for ever.
-`recursion_diverges`: from any activation's start whose memory
-satisfies `Inv`, the source has an infinite silent execution
-(`Behaves … (.diverge [])`, one witness; for what #350 adds, see
-docs/design/RESOURCE-FAULT.md, section 5). `recursion_diverges_from_call` is that for one synthetic
+For the infinite silent execution, see `recursion_diverges` (one
+witness; for what #350 adds, see docs/design/RESOURCE-FAULT.md,
+section 5). `recursion_diverges_from_call` is that for one synthetic
 activation (`mCall`), not an accepted environment call (see
 `Step.callIn`'s `CallInTarget`: `mCall`'s `f` is not revealed).
 

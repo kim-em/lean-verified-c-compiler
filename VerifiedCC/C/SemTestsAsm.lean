@@ -475,7 +475,7 @@ theorem asm_bits_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : List F
     have := (hok _ (List.mem_singleton_self _)).1 (by decide)
     exact absurd this.2.2 (by decide)
   cases h with
-  | asmPlaceUB _ _ hn => exact hn ⟨_, .refl, mem_placed _ _⟩
+  | asmPlaceUB _ _ _ _ hn => exact hn ⟨_, .refl, mem_placed _ _⟩
   | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ _ hrm =>
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hrm hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hrm hb hv)
@@ -900,7 +900,7 @@ theorem asm_overlap_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) 
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl⟩ := hh; rfl
   cases h with
-  | asmPlaceUB _ _ hn => exact hn ⟨_, .refl, mem_placed _ _⟩
+  | asmPlaceUB _ _ _ _ hn => exact hn ⟨_, .refl, mem_placed _ _⟩
   | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ _ hrm =>
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hrm hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hrm hb hv)
@@ -972,7 +972,7 @@ theorem asm_overlap_indet_not_ub (E : EnvSpec) (log : List Event) (k : Cont) (a 
     intro rs hh; rcases rs with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | _⟩⟩⟩ <;> simp at hh
     obtain ⟨rfl, rfl, rfl⟩ := hh; rfl
   cases h with
-  | asmPlaceUB _ _ hn => exact hn ⟨_, .refl, mem_placed _ _⟩
+  | asmPlaceUB _ _ _ _ hn => exact hn ⟨_, .refl, mem_placed _ _⟩
   | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ _ hrm =>
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hrm hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hrm hb hv)
@@ -1465,7 +1465,7 @@ theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
   have h0 : asmMemory immInfo = false := by simp [asmMemory, immInfo, mkInfo]
   intro h
   cases h with
-  | asmPlaceUB _ _ hn => exact hn pmem_reveal
+  | asmPlaceUB _ _ _ _ hn => exact hn pmem_reveal
   | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ _ hrm =>
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hrm hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hrm hb hv)
@@ -1774,7 +1774,7 @@ theorem asm_volatile_out_stuck (log : List Event) (k : Cont) (a : Act) (stk : Li
     have := (hok _ (List.mem_singleton_self _)).1 (by decide)
     exact absurd this.1 (by decide)
   cases h with
-  | asmPlaceUB _ _ hn => exact hn ⟨_, .refl, mem_placed _ _⟩
+  | asmPlaceUB _ _ _ _ hn => exact hn ⟨_, .refl, mem_placed _ _⟩
   | asmVolUB _ _ he _ _ _ _ _ _ _ hb hv _ _ hrm =>
     have he' := Array.mem_of_getElem? he
     simp at he' <;> first | (subst he'; exact lv_no_touch hrm hb hv) | (rcases he' with rfl | rfl <;> exact lv_no_touch hrm hb hv)

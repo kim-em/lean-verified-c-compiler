@@ -19,25 +19,26 @@ namespace VerifiedCC.C.SemTestsRestriction1
 
 open Lean Meta
 
-/-- The class of a UB constructor under restriction 1. -/
+/-- The class of a UB constructor under restriction 1: the causes the
+rule can fire for, through any witness of its premises (for a rule that
+lifts another relation's UB, through any lifted constructor). It may
+fire for other causes too. -/
 inductive Class where
-  /-- 1(a): the rule fires when an allocation the step makes has no
-  placement. -/
+  /-- 1(a): an allocation the step makes has no placement. -/
   | alloc
-  /-- 1(b): not 1(a), and the rule fires when the step needs a reveal, an
-  exposure or a completed placement (`Asm.AllPlaced`) and finds no address
-  (`SemTestsDeep.reveal_full_none`). -/
+  /-- 1(b): the step needs a reveal, an exposure or a completed placement
+  (`Mem.AllPlaced`) and finds no address (`SemTestsDeep.reveal_full_none`).
+  A check over `Mem.Placement` (`Mem.Aligned`) is no such need. -/
   | reveal
-  /-- Neither: no premise of the rule is met because an address is
-  missing. -/
+  /-- 1(a) and 1(b). -/
+  | both
+  /-- Neither. -/
   | neither
   deriving DecidableEq, Repr
 
 open Class
 
-/-- Restriction 1's classification of the UB constructors. A rule that
-lifts another relation's UB (`Step.exprUBSome`, `Step.atomicUBSome`,
-`RedUB.held`) takes the class of the lifted constructors that reach it. -/
+/-- Restriction 1's classification of the UB constructors. -/
 def table : List (Name × Class) := [
   -- `Step`
   (``Step.blockUB, alloc),
@@ -55,7 +56,7 @@ def table : List (Name × Class) := [
   (``Step.atomicUB, reveal),
   (``Step.atomicVolUB, reveal),
   (``Step.atomicUBSome, neither),
-  (``Step.callUB, alloc),
+  (``Step.callUB, both),
   (``Step.switchEnterUB, alloc),
   (``Step.switchUB, neither),
   (``Step.condUB, neither),
@@ -119,8 +120,8 @@ def table : List (Name × Class) := [
   (``AtomicUBSome.casOkWBBack, neither),
   (``AtomicUBSome.volExpected, neither)]
 
-/-- The UB constructors: those of `Step` and `CStep` whose target state
-mentions `State.wrong`, and every constructor of `RedUB` and
+/-- The UB constructors: those of `Step` and `CStep` whose target state,
+reduced, mentions `State.wrong`, and every constructor of `RedUB` and
 `AtomicUBSome`. -/
 def ubCtors : MetaM (Array Name) := do
   let mut out := #[]
@@ -128,8 +129,9 @@ def ubCtors : MetaM (Array Name) := do
     let some (.inductInfo iv) := (← getEnv).find? ind | throwError "{ind} is not an inductive"
     for c in iv.ctors do
       let some ci := (← getEnv).find? c | throwError "no constructor {c}"
-      let wrong ← forallTelescope ci.type fun _ concl =>
-        pure (concl.getAppArgs.back!.find? (·.isConstOf ``State.wrong)).isSome
+      let wrong ← forallTelescope ci.type fun _ concl => do
+        let tgt ← reduce concl.getAppArgs.back!
+        pure (tgt.find? (·.isConstOf ``State.wrong)).isSome
       let ub := all || wrong
       if ub then out := out.push c
   return out

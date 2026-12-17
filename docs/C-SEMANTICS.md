@@ -453,9 +453,8 @@ no assumption that pointers to distinct structure types do not alias). <a id="c1
 For an access's alignment, see `Mem.Resolve` and `Mem.Aligned`. C makes a conversion to a
 pointer to a different object type that produces a misaligned pointer
 undefined (6.3.2.3p7), whatever is then done with the result (it may be
-discarded, or converted back): so the pointer-to-pointer conversion
-itself checks alignment (see `Conv.ptrToPtr` and `ptrAlign`;
-`ptr_conv_misaligned_ub`). A conversion **from** `void *` is not checked
+discarded, or converted back): for the conversion, see `Conv.ptrToPtr`
+and `ptrAlign` (`ptr_conv_misaligned_ub`). A conversion **from** `void *` is not checked
 (`fromVoidPtr`): the value may be a pointer to the destination type
 converted to `void *`, which converts back to a pointer equal to it
 (6.3.2.3p1) even when it is not aligned (an `int *` from the integer 1,
@@ -4892,8 +4891,8 @@ violating the callee's contract precondition (the library's clause); see
 `CallStep` and `Step.callUB` (and *Restrictions*, 1).
 
 For returns, see `retInternal`, `retOut` (as the spike's
-`retTop`/`retOut`), `retOutUB`, `retOutShareUB` and `retNoreturnUB`; the
-address of a local reaches the environment dangling (C17 6.2.4p2).
+`retTop`/`retOut`), `retOutUB`, `retOutShareUB` and `retNoreturnUB`
+(for a local's lifetime, C17 6.2.4p2).
 
 ## Variadic functions (`Varargs.lean`, `CallStep.internalVa`, `Red.vaStart` ... `Red.vaArgOvf`)
 
@@ -6652,9 +6651,7 @@ choice; `Tls.lean`):
   instance changed). `ThreadStart L m m' t τ` is the relational form a
   semantics steps by: see `ThreadStart` (`threadStart_placed`,
   `threadStart_huge_none`, `threadStart_room_beyond`,
-  `threadStart_tick_used`, `threadStart_cursor_used`), so that the
-  units' blocks born at `t` after startup are exactly that thread's
-  instances. The new instances are unshared
+  `threadStart_tick_used`, `threadStart_cursor_used`). The new instances are unshared
   and unrevealed, also those of objects with external linkage
   (`threadStart_exported_unshared`), although foreign code on the new
   thread may name such an object by its symbol: the environment reaches
@@ -7098,10 +7095,8 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   bits, a pointer's 64, a `float`'s or `double`'s SSE width, a structure
   or union's size, a complete enumerated type's compatible type), of the
   non-atomic type, with the callee's or the calling unit's tables. A `void`
-  call returns `none`. With no pending call, a return is a violation
-  whatever result it carries, except an `unread` one (for a read in its
-  operations that disagrees with memory, see `EnvViolation` and
-  `Step.envPlaceUB`).
+  call returns `none`. For a return with no pending call, see `RetShape`,
+  `EnvViolation` and `EnvRespOK`.
   At an address where no function may be called (`CallInTarget` fails:
   the middle of a function, a static function's address the environment
   never saw) there is no signature, so a call in with any arguments is
@@ -7117,11 +7112,8 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   the relation does not cover (an aggregate or `long double` parameter
   or result, a parameter of enumerated type, a `va_list` parameter, a
   K&R parameter recorded with an atomic type the promotions change) has
-  its own event, `callInUncovered fa ops`, which carries no arguments. It
-  is the environment's violation when `fa` is a function the environment
-  may call (`CallInTarget`) whose definition is not covered (for a read
-  in its operations that disagrees with memory, see `EnvViolation` and
-  `Step.envPlaceUB`). A definition `CallInTarget`
+  its own event, `callInUncovered fa ops`, which carries no arguments
+  (see `EnvViolation` and `envRespOps`). A definition `CallInTarget`
   refuses (a variadic one, or a static one the environment never saw)
   takes no `callInUncovered`: a `callIn` there with any arguments is the
   no-target violation above. A `callIn` at an uncovered definition is impossible,
@@ -7763,18 +7755,8 @@ for the outcome, see `Step.asmEnter`, `Step.asmUB` and
   as for any operator's operands).
 
 For the start and these undefined cases, see `asmEnter`, `asmS0`,
-`asmUB`, `asmS0UB`, `asmPlaceUB` and `asmS0PlaceUB` (`Mem.RevealMore`,
-`Mem.AllPlaced`). A precondition is checked in the execution's placement: one that holds there stays
-true, as no later reveal can move a block, and one that holds in every
-placement is never undefined because an address is not fixed yet
-(`asm_unplaced_not_ub`: a contract asking that `z` have an address). A
-contract whose precondition asks a memory operand's address to be
-16-byte aligned is undefined in the executions where the object,
-aligned to 4, is placed at another address, even if some placement
-would meet it (`asm_pre_placement`, for a block without operands, which
-also starts with `z` placed elsewhere), and the block starts in the
-executions with a placement that meets it, in the memory with that
-placement (`asm_pre_placement_enter`).
+`asmUB`, `asmS0UB`, `asmPlaceUB` and `asmS0PlaceUB` (`asm_unplaced_not_ub`,
+`asm_pre_placement`, `asm_pre_placement_enter`).
 
 **While the block runs** the environment has control (`State.wait` with
 a `Frame.asm`), and its responses are checked against the block's
@@ -10287,11 +10269,10 @@ justified*):
    classifies every UB constructor; at the open startup, see also
    `openInit`.
 
-   A target never reaches this along a matched
-   execution while the bridge's invariant gives every source block a
-   bounded target address, but a source execution whose reveals fragment
-   the space can (follow-up: a matched resource fault, #313; the legacy
-   per-placement rules, #375). Kept: C17
+   For what a matched target execution reaches, see
+   `Bridge.MemInv.placement` and docs/design/RESOURCE-FAULT.md
+   (follow-up: a matched resource fault, #313; the legacy per-placement
+   rules, #375). Kept: C17
    5.2.4.1p1 only bounds the translation and execution capabilities an
    implementation must have, so no clause covers running out of
    addresses; the outcome is the model's restriction.
@@ -10387,11 +10368,10 @@ justified*):
    the object symbol's extent; FOLLOWUP-6).
 9. **The placement of unrevealed internal blocks** (restricting the
    guarantee; PR 21's fourth review, deferred to issue #29). The
-   statements' startup memory (`Main.ImageStart`, `Main.ImageMem`)
-   fixes the addresses of the revealed blocks only (those the
-   environment can reach). A block of an internal-linkage object or
-   function stays unrevealed, and a placement that counts (see
-   `Mem.Placement`) may put it elsewhere than the image has it. So the source may take an outcome of an unspecified
+   statements' startup memory (see `Main.ImageStart`, `Main.ImageMem`,
+   `InitMem` and `ExportReach`) fixes the addresses of the revealed
+   blocks only, and a placement that counts (see `Mem.Placement`) may put
+   an unrevealed one elsewhere than the image has it. So the source may take an outcome of an unspecified
    comparison (`&a + 1 == &b` of two `static int`s,
    `Mem.PtrEq.unknownMay`) or reveal an address (a conversion to an
    integer) that the image cannot have, and reach undefined behaviour

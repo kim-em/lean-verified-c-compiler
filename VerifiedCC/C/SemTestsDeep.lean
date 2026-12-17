@@ -220,13 +220,59 @@ theorem asm_s0_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : Le
     Step L E log (.stmt (.asm info #[] #[]) k a stk mFullR) none .wrong :=
   .asmS0PlaceUB rfl full_not_placed
 
+/-- An `int` rvalue input, and a `void` one. -/
+def asmIntIn : LeanCFrontend.Ast.Expr := .mk (.intConst 0) SemTests.intTy .rvalue default
+def asmVoidIn : LeanCFrontend.Ast.Expr := .mk (.intConst 0) (.mk .void {} none) .rvalue default
+
 /-- **`Step.asmPlaceUB`'s witness**, in `mFullR` (restriction 1 (b)): a
-synthetic continuation with one finished slot. -/
+synthetic continuation with one finished `int` input. -/
 theorem asm_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : LeanCFrontend.Ast.AsmInfo)
-    (outs ins : Array LeanCFrontend.Ast.Expr) (k : Cont) (a : Act)
-    (stk : List Frame) :
-    Step L E log (.expr (.loc (.blk 0 0) []) (.asmOp info outs ins [none] 0) k a stk mFullR) none .wrong :=
-  .asmPlaceUB (rs := [.loc (.blk 0 0) []]) rfl rfl full_not_placed
+    (k : Cont) (a : Act) (stk : List Frame) :
+    Step L E log (.expr (.val (.int 0) []) (.asmOp info #[] #[asmIntIn] [none] 0) k a stk mFullR) none .wrong :=
+  .asmPlaceUB (rs := [.val (.int 0) []]) rfl rfl
+    (by intro it hit; simp [asmItems] at hit; subst hit
+        exact ⟨fun h => by simp [AsmItem.regOut] at h, fun _ => rfl,
+          fun ⟨_, h⟩ => by rcases h with h | ⟨_, _, h⟩ <;> cases h⟩)
+    (by intro i j it jt _ _ _ _ _ _ _ _ _ _ _ _ hne hi hj
+        rcases i with _ | _ <;> rcases j with _ | _ <;> simp_all [asmItems])
+    full_not_placed
+
+/-- `[some r] = rs.map some` gives `rs = [r]`. -/
+theorem rs_single {r : RExpr} {rs : List RExpr} (h : [some r] = rs.map some) : rs = [r] := by
+  rcases rs with _ | ⟨_, _ | _⟩ <;> simp at h; subst h; rfl
+
+/-- **With an operand `AsmItemsOK` refuses, the block is not
+`.wrong`** in `mFullR` (see `Step.asmPlaceUB`; mutant
+`rf-asmplace-itemsok`). -/
+theorem asm_place_refused_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : LeanCFrontend.Ast.AsmInfo)
+    (k : Cont) (a : Act) (stk : List Frame) :
+    ¬ Step L E log (.expr (.val (.int 0) []) (.asmOp info #[] #[asmVoidIn] [none] 0) k a stk mFullR) none .wrong := by
+  intro h
+  cases h with
+  | asmPlaceUB _ hrs hok =>
+    obtain rfl := rs_single hrs
+    have hl : asmItems info #[] #[asmVoidIn] [.val (.int 0) []] =
+        [⟨false, false, false, asmVoidIn.ty, .val (.int 0) [], lvRepr asmVoidIn⟩] := by simp [asmItems]
+    rw [hl] at hok
+    have := (hok _ (List.mem_singleton_self _)).2.1 ⟨rfl, _, _, rfl⟩
+    exact Bool.false_ne_true this
+  | asmUB _ _ _ hrm hpl => exact full_not_placed ⟨_, hrm, hpl⟩
+  | asmVolUB _ _ _ _ _ _ _ _ _ _ _ _ _ _ hrm hpl => exact full_not_placed ⟨_, hrm, hpl⟩
+  | allocaUB _ _ hp _ _ => cases hp
+  | atomicUB hp har => cases hp; cases har
+  | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
+  | exprUB hp hr => cases hp; cases hr
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
+      simp [RedInSlice, NullptrRedex, accessed, vaAccessed] at *
+  | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
+  | callUB hp => cases hp
+  | stmtExprUB _ hp => cases hp
+  | exprAggUB hp => cases hp
+  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
+  | condUB hc => rcases hc with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
+  | volUB hp hr => cases hp; cases hr
+  | asmConflictUB hj => have := List.mem_of_getElem? hj; simp at this
 
 /-- A revealed block filling `[1, 2 ^ 47 - 8)`, shared. -/
 def bigSh : Block :=
@@ -326,13 +372,12 @@ theorem byte0_toNat (n : Nat) : ((bytesOfInt 8 (n : Int)).getD 0 0).toNat = n % 
   simp [bytesOfInt]
 
 /-- `Mem.ByteMayRead` holds of `mFr`'s fragment for every `v`, with
-block 2 at `2 ^ 48 + v`. -/
+block 2 at `256 + v`. -/
 theorem mFr_may_read (v : BitVec 8) : Mem.ByteMayRead mFr (.frag (.blk 2 0) 0) v := by
-  refine ⟨fun b => if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else 2 ^ 48 + v.toNat,
-    ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [mFr] at hc⟩, ?_⟩
-  · rcases b with _ | _ | _ | b <;> simp [mFr] at hb <;> subst hb <;>
-      simp [bigSh, fragSh, ptrSh, oneBlk, Block.Fits, Mem.addrBound] <;> omega
-  · rcases b with _ | _ | _ | b <;> rcases b' with _ | _ | _ | b' <;> simp [mFr] at hb hb' hne <;> subst hb hb' <;>
+  refine ⟨fun b => if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else 256 + v.toNat,
+    fun b blk hb => ?_, ?_⟩
+  · have := v.isLt
+    rcases b with _ | _ | _ | b <;> simp [mFr] at hb <;> subst hb <;>
       simp [bigSh, fragSh, ptrSh, oneBlk, Mem.addrBound] <;> omega
   · apply BitVec.eq_of_toNat_eq
     simp only [Mem.norm, locOf, Nat.add_zero]
@@ -340,6 +385,17 @@ theorem mFr_may_read (v : BitVec 8) : Mem.ByteMayRead mFr (.frag (.blk 2 0) 0) v
     simp only [show (2 : BlockId) ≠ 0 by decide, show (2 : BlockId) ≠ 1 by decide, ite_false]
     have := v.isLt
     omega
+
+/-- **No `Mem.ByteMayRead` of 1 as byte 6 of a pointer into `mFr`'s
+block 2** (mutant `rf-bytemayread-bound`). -/
+theorem mFr_no_read_high : ¬ Mem.ByteMayRead mFr (.frag (.blk 2 0) 6) 1 := by
+  rintro ⟨pl, hpl, hv⟩
+  have h2 := (hpl 2 oneBlk rfl).2.2.1
+  have hv' := congrArg BitVec.toNat hv
+  simp only [Mem.norm, locOf, Nat.add_zero] at hv'
+  simp [oneBlk, Mem.addrBound] at h2
+  simp [bytesOfInt] at hv'
+  omega
 
 /-- A pending call of `g`, returning `int`. -/
 def gFrame (c : ExprCont) (k : Cont) (a : Act) : Frame := .pending "g" [] [] SemTests.intTy (.hole []) c k a
@@ -653,7 +709,7 @@ theorem mOob_no_expose : ¬ ∃ m₁, mOob.ExposeFrags [.frag (.blk 2 2) 0] m₁
   | fragDead hnl => exact hnl ⟨oneBlk, rfl, rfl⟩
   | other h => exact h _ _ rfl
 
-/-- The only shared byte at `2 ^ 47 - 8` is `fragOob`'s first. -/
+/-- A shared byte at `2 ^ 47 - 8` (see `Mem.SharedAt`) holds `fragOob`'s first. -/
 theorem oob_sharedAt {b : BlockId} {blk : Block} {base : Nat}
     (h : Mem.SharedAt mOob (Mem.addrBound - 8) b blk base) : blk.contents (Mem.addrBound - 8 - base) = .frag (.blk 2 2) 0 := by
   obtain ⟨hb, -, -, hsh, ha, hle, hlt⟩ := h
@@ -689,7 +745,7 @@ def mFr8 : Mem :=
   { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragSh else if b = 2 then some alBlk
       else none, next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 
-/-- The only shared byte at `2 ^ 47 - 8` of `mFr8` is `fragSh`'s first. -/
+/-- A shared byte at `2 ^ 47 - 8` of `mFr8` (see `Mem.SharedAt`) holds `fragSh`'s first. -/
 theorem fr8_sharedAt {b : BlockId} {blk : Block} {base : Nat}
     (h : Mem.SharedAt mFr8 (Mem.addrBound - 8) b blk base) : blk.contents (Mem.addrBound - 8 - base) = .frag (.blk 2 0) 0 := by
   obtain ⟨hb, -, -, hsh, ha, hle, hlt⟩ := h
@@ -730,7 +786,7 @@ theorem env_read_expose_wrong_byte (log : List Event) (c : ExprCont) (k : Cont) 
     cases hf with
     | readExpose hsa _ hmay _ =>
       rw [fr8_sharedAt hsa] at hmay
-      obtain ⟨pl, ⟨hpl, -, -⟩, hv⟩ := hmay
+      obtain ⟨pl, hpl, hv⟩ := hmay
       have h2 := (hpl 2 alBlk rfl).1
       have hv' := congrArg BitVec.toNat hv
       simp only [Mem.norm, locOf, Nat.add_zero] at hv'
