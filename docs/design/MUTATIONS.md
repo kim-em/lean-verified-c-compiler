@@ -4551,11 +4551,11 @@ on them.
 
 The definitions of `Target/X64/Abi.lean` (`InWindow`, `ArgsAt`, `AlOk`,
 `RetAt`, `AbiMatch`, `Touches`, `AccsMatch`) and `C/AbiDomain.lean`
-(`abiScalar`, `SigCovered`; docs/design/ABI-MATCH.md, section 4), tested
+(`abiInt`, `abiScalar`, `SigCovered`; docs/design/ABI-MATCH.md, section 4), tested
 directly by `VerifiedCC/Target/AbiTests.lean`, which imports only them.
 Each mutant was run once (`scripts/mutation_check.py -j 4`, without the
-artifact cache) and killed by the named test. The last twenty-four rows
-were added after Codex's first to fourth reviews of PR #260;
+artifact cache) and killed by the named test. The last twenty-nine rows
+were added after Codex's first to fifth reviews of PR #260;
 `m50-inwindow` was retargeted after the second, and `m50-sig-variadic`
 rewritten after the third (when `SigCovered` began to require a
 prototype for a call in).
@@ -4612,3 +4612,8 @@ prototype for a call in).
 | `m50-abity-8` | Target/X64/Abi | abiTy: an 8-bit value has no ABI type | Target/AbiTests `argsAt_narrow` | not measured |
 | `m50-abity-16` | Target/X64/Abi | abiTy: a 16-bit value has no ABI type | Target/AbiTests `argsAt_narrow` | not measured |
 | `m50-sig-float-none` | C/AbiDomain | abiScalar: no floating type is a scalar of the slice | Target/AbiTests `sigCovered_float_in` | not measured |
+| `m50-sig-enum-complete` | C/AbiDomain | abiScalar: an incomplete enumerated type is a scalar of the slice | Target/AbiTests `not_sigCovered_enum_incomplete` | not measured |
+| `m50-sig-enum-none` | C/AbiDomain | abiScalar: no enumerated type is a scalar of the slice | Target/AbiTests `sigCovered_enum` | not measured |
+| `m50-sig-atomic` | C/AbiDomain | abiScalar: an atomic type is not its non-atomic type | Target/AbiTests `sigCovered_atomic` | not measured |
+| `m50-callin-top` | Target/X64/Abi | AbiMatch: a call in's stack window ends above the event's top | Target/AbiTests `not_abiMatch_callIn_stack_top` | not measured |
+| `m50-membytes-zero` | Target/X64/Abi | memBytes: an unmapped byte reads as zero | Target/AbiTests `not_argsAt_hole` | not measured |

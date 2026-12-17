@@ -8,8 +8,8 @@ import VerifiedCCSpec.C.Value
 # The domain of the ABI relation (decision 50)
 
 `Abi.AbiMatch` (`Target/X64/Abi.lean`) covers calls whose parameters and
-result are scalars of the slice: integers and pointers (class INTEGER),
-and `float` and `double` (class SSE). `SigCovered` is the one place this
+result are scalars of the slice: integers, enumerations and pointers
+(class INTEGER), and `float` and `double` (class SSE), atomic or not. `SigCovered` is the one place this
 domain is stated (docs/design/ABI-MATCH.md, section 4). Each new case of
 `AbiMatch` widens it in the same change.
 
@@ -37,14 +37,26 @@ inductive Dir where
   | outbound
   deriving DecidableEq, Repr
 
-/-- A parameter or result type of the slice's ABI: an integer or pointer
-type with an INTEGER ABI value (`abiWidth`), or a floating type with an
-SSE format (`abiFmt`; `long double` has none). A bit-field width type
-(`IntKind.bits`) is none: no ABI value is read as one (`OfAbi`). -/
-def abiScalar (T : Target) : CType → Bool
-  | .int k => !k.isBits && (abiWidth T (.int k)).isSome
+/-- An integer type with an INTEGER ABI value (`abiWidth`). A bit-field
+width type (`IntKind.bits`) is none: no ABI value is read as one
+(`OfAbi`). -/
+def abiInt (T : Target) (k : IntKind) : Bool := !k.isBits && (abiWidth T (.int k)).isSome
+
+/-- A parameter or result type of the slice's ABI, as its value crosses
+the boundary (`ToAbi`, `OfAbi`): an integer type of `abiInt` or a
+pointer type (INTEGER), a floating type with an SSE format (`abiFmt`;
+`long double` has none), or a complete enumerated type of the enum table
+`es`, as its compatible integer type (`ToAbi.enum`). An atomic type is
+its non-atomic type, which the boundary converts (`CType.nonAtomic`). -/
+def abiScalar (T : Target) (es : Array EnumInfo) (t : CType) : Bool :=
+  match t.nonAtomic with
+  | .int k => abiInt T k
   | .pointer _ => true
   | .float k => (abiFmt T k).isSome
+  | .enum e =>
+    match es[e]? with
+    | some info => info.complete && abiInt T info.compatible
+    | none => false
   | _ => false
 
 /-- The type `__va_list_tag *`, which a `va_list` parameter has after
@@ -65,10 +77,10 @@ scalar of the slice (`abiScalar`), and so is the result unless it is
 `void`. A call in takes no `va_list` parameter, is not variadic, and is to
 a definition whose type has a prototype: without one, `params` does not
 list the parameters it takes (a K&R definition's are its body's). -/
-def SigCovered (d : Dir) (T : Target) (cs : Array Composite) : FunType → Bool
+def SigCovered (d : Dir) (T : Target) (cs : Array Composite) (es : Array EnumInfo) : FunType → Bool
   | .mk r ps v p =>
-    (match r.ty with | .void => true | t => abiScalar T t) &&
-    ps.all (fun p => abiScalar T p.ty && (d == .outbound || !isVaListParam cs p.ty)) &&
+    (match r.ty with | .void => true | t => abiScalar T es t) &&
+    ps.all (fun p => abiScalar T es p.ty && (d == .outbound || !isVaListParam cs p.ty)) &&
     (d == .outbound || (p && !v))
 
 end VerifiedCC.C

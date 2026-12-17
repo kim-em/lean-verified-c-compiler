@@ -229,6 +229,45 @@ theorem not_argsAt_stack_crossing : ¬ ArgsAt eight stkMd 0x1014 := by
   have := (h 7 _ _ rfl rfl).1
   dsimp only [InWindow] at this; revert this; decide
 
+/-- Seven bytes `[0x1008, 0x100F)` mapped to zero, the eighth unmapped. -/
+def hole : DataMem := fill (fun _ => 0) ∅ 0x1008 7
+
+theorem byte_hole (a : Nat) : X64.byte hole a = if 0x1008 ≤ a ∧ a < 0x1008 + 7 then some 0 else none := by
+  unfold hole; rw [byte_fill _ _ _ _ (by omega)]
+  have : X64.byte (∅ : DataMem) a = none := by unfold X64.byte; split <;> simp
+  rw [this]
+
+/-- A stack argument with an unmapped byte inside the window is not
+there, though its value is zero. -/
+theorem not_argsAt_hole :
+    ¬ ArgsAt (List.replicate 7 (.mk 64 0)) { regs := { rsp := 0x1000 }, dmem := hole } 0x1028 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  have := (h 6 _ _ rfl rfl).2
+  change memBytes hole 0x1008 8 = _ at this
+  rw [memBytes, show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl] at this
+  simp only [List.mapM_cons, List.mapM_nil, byte_hole] at this
+  rw [ite_t' (by omega), ite_t' (by omega), ite_t' (by omega), ite_t' (by omega), ite_t' (by omega),
+    ite_t' (by omega), ite_t' (by omega), ite_f' (by omega)] at this
+  simp at this
+
+/-- An `__int128` argument with two INTEGER registers free takes `%rdi`
+(low half) and `%rsi` (high half) ... -/
+theorem argsAt_int128_regs : ArgsAt [.mk 128 i128a] (md 0x100F0E0D0C0B0A09 0x1817161514131211 0 0x1000) 0x1008 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha => cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | _ + 1, hv, _ => simp at hv
+
+/-- ... not the other way round. -/
+theorem not_argsAt_int128_regs_swapped :
+    ¬ ArgsAt [.mk 128 i128a] (md 0x1817161514131211 0x100F0E0D0C0B0A09 0 0x1000) 0x1008 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  have := (h 0 _ _ rfl rfl).2
+  revert this; decide
+
 /-- An `__int128` needs two INTEGER registers: with only `%r9` left it
 goes on the stack whole, and the next `long` still takes `%r9`. -/
 theorem argsAt_int128_spill :
@@ -486,6 +525,16 @@ theorem abiMatch_exit_ops : AbiMatch X (.exit 3 [.output 1 0x41]) (.exit 3 [.out
 
 theorem abiMatch_abort_ops : AbiMatch X (.abort [.output 1 0x41]) (.abort [.output 1 0x41]) := rfl
 
+/-- A call in reads a stack argument from the free stack: the window
+ends at the event's `top` ... -/
+theorem abiMatch_callIn_stack : AbiMatch X (.callIn 0x2000 eight []) (.callIn 0x2000 stkMd 0x1018 []) :=
+  ⟨rfl, rfl, argsAt_stack⟩
+
+/-- ... so the same mapped bytes do not match when the eighth reaches into
+the suspended caller's frame above `top`. -/
+theorem not_abiMatch_callIn_stack_top : ¬ AbiMatch X (.callIn 0x2000 eight []) (.callIn 0x2000 stkMd 0x1014 []) :=
+  fun ⟨_, _, h⟩ => not_argsAt_stack_crossing h
+
 /-- The closed model's return from `main` is `exit(status)`. -/
 theorem abiMatch_mainExit : AbiMatch X (.extCall "exit" [.mk 32 3]) (.mainExit 3) := ⟨rfl, rfl⟩
 
@@ -610,18 +659,18 @@ def printfTy : CFrontend.Ast.FunType :=
 
 /-- A variadic call out is covered, and a call in through the same type is
 not. -/
-theorem sigCovered_printf_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] printfTy = true := by decide
-theorem not_sigCovered_printf_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] printfTy = false := by decide
+theorem sigCovered_printf_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] printfTy = true := by decide
+theorem not_sigCovered_printf_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[] printfTy = false := by decide
 
 open CFrontend.Ast in
 /-- `int f(long double)` and `struct s f(void)` are not covered. -/
 theorem not_sigCovered_longDouble :
-    SigCovered .outbound CFrontend.Target.x86_64_linux #[]
+    SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[]
       (.mk (.ofType (.int .int)) [.ofType (.float .longDouble)] false true) = false := by decide
 
 open CFrontend.Ast in
 theorem not_sigCovered_struct_ret :
-    SigCovered .outbound CFrontend.Target.x86_64_linux #[] (.mk (.ofType (.composite 0)) [] false true) = false := by
+    SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] (.mk (.ofType (.composite 0)) [] false true) = false := by
   decide
 
 /-- The composites of a program declaring `__va_list_tag`. -/
@@ -643,11 +692,11 @@ def ownCs : Array CFrontend.Ast.Composite :=
 open CFrontend.Ast in
 def ownTy : FunType := .mk (.ofType .void) [.ofType (.pointer (.ofType (.composite 1)))] false true
 
-theorem sigCovered_own_tag_in : SigCovered .inbound CFrontend.Target.x86_64_linux ownCs ownTy = true := by decide
-theorem not_sigCovered_builtin_in : SigCovered .inbound CFrontend.Target.x86_64_linux ownCs vfTy = false := by decide
+theorem sigCovered_own_tag_in : SigCovered .inbound CFrontend.Target.x86_64_linux ownCs #[] ownTy = true := by decide
+theorem not_sigCovered_builtin_in : SigCovered .inbound CFrontend.Target.x86_64_linux ownCs #[] vfTy = false := by decide
 
-theorem sigCovered_vaList_out : SigCovered .outbound CFrontend.Target.x86_64_linux vaCs vfTy = true := by decide
-theorem not_sigCovered_vaList_in : SigCovered .inbound CFrontend.Target.x86_64_linux vaCs vfTy = false := by decide
+theorem sigCovered_vaList_out : SigCovered .outbound CFrontend.Target.x86_64_linux vaCs #[] vfTy = true := by decide
+theorem not_sigCovered_vaList_in : SigCovered .inbound CFrontend.Target.x86_64_linux vaCs #[] vfTy = false := by decide
 
 open CFrontend.Ast in
 /-- A definition without a prototype (`int f(ap) va_list ap; ...`) lists
@@ -655,20 +704,41 @@ no parameters in its type, so a call in to it is not covered; a call out
 through such a declaration is. -/
 def knrTy : FunType := .mk (.ofType (.int .int)) [] false false
 
-theorem not_sigCovered_knr_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] knrTy = false := by decide
-theorem sigCovered_knr_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] knrTy = true := by decide
+theorem not_sigCovered_knr_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[] knrTy = false := by decide
+theorem sigCovered_knr_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] knrTy = true := by decide
 
 open CFrontend.Ast in
 /-- A bit-field width type is no parameter type of the slice. -/
 theorem not_sigCovered_bits :
-    SigCovered .outbound CFrontend.Target.x86_64_linux #[]
+    SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[]
       (.mk (.ofType .void) [.ofType (.int (.bits false 40))] false true) = false := by decide
 
 open CFrontend.Ast in
 /-- `double f(float)` is covered, both ways. -/
 def fdTy : FunType := .mk (.ofType (.float .double)) [.ofType (.float .float)] false true
 
-theorem sigCovered_float_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] fdTy = true := by decide
-theorem sigCovered_float_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] fdTy = true := by decide
+theorem sigCovered_float_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] #[] fdTy = true := by decide
+theorem sigCovered_float_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[] fdTy = true := by decide
+
+/-- An enum table: a complete `enum E` compatible with `unsigned int`, and
+an incomplete one. -/
+def es : Array CFrontend.Ast.EnumInfo :=
+  #[{ tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true },
+    { tag := some "P", compatible := .uint, fixedUnderlying := false, enumerators := #[], complete := false }]
+
+open CFrontend.Ast in
+/-- `enum E get(void)` is covered, as its compatible integer type; an
+incomplete enumeration is not. -/
+theorem sigCovered_enum : SigCovered .outbound CFrontend.Target.x86_64_linux #[] es
+    (.mk (.ofType (.enum 0)) [] false true) = true := by decide
+
+open CFrontend.Ast in
+theorem not_sigCovered_enum_incomplete : SigCovered .outbound CFrontend.Target.x86_64_linux #[] es
+    (.mk (.ofType (.enum 1)) [] false true) = false := by decide
+
+open CFrontend.Ast in
+/-- `int cb(_Atomic int)` is covered, as its non-atomic type. -/
+theorem sigCovered_atomic : SigCovered .inbound CFrontend.Target.x86_64_linux #[] #[]
+    (.mk (.ofType (.int .int)) [.ofType (.atomic (.int .int) 4 4)] false true) = true := by decide
 
 end VerifiedCC.Target.AbiTests
