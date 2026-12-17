@@ -388,36 +388,60 @@ def trivialVal (kp : Nat) (ws : List Nat) : Option Nat :=
 def kOutFast (c : Cert) (ld : Std.HashMap Label Env) (l : Label) (x : ATemp) : Nat :=
   ((ld.getD l {})[x]?).getD ((c.env l).get x)
 
-/-- Replace version `kp` of `x` by `v` in every environment, and drop
-`x` from the new parameters of `l`. -/
-def removeAt (c : Cert) (l : Label) (x : ATemp) (kp v : Nat) : Cert :=
-  { c with kIn := c.kIn.map (fun _ σ => if σ.get x = kp then σ.insert x v else σ),
-           phi := c.phi.insert l ((c.phiOf l).erase x) }
+/-- For a temporary and a version, the blocks whose environment may give
+the temporary that version (a superset: an entry is never removed). The
+removal of a parameter rewrites only the environments its version's entry
+names. -/
+abbrev Occ := Std.HashMap (ATemp × Nat) (List Label)
+
+/-- The blocks of each temporary's each version, from the environments. -/
+def occOf (kIn : Std.HashMap Label Env) : Occ :=
+  kIn.toList.foldl (fun o qσ => qσ.2.toList.foldl (fun o yk => o.insert yk (qσ.1 :: o.getD yk [])) o) {}
+
+/-- The substitution of `v` for version `kp` of `x`, on one environment. -/
+abbrev subE (x : ATemp) (kp v : Nat) (σ : Env) : Env := if σ.get x = kp then σ.insert x v else σ
+
+/-- Replace version `kp` of `x` by `v` in every environment (those `occ`
+names for it), and drop `x` from the new parameters of `l`. The
+certificate's fields are taken apart first, so that the environments are
+updated in place. -/
+def removeAt (c : Cert) (occ : Occ) (l : Label) (x : ATemp) (kp v : Nat) : Cert × Occ :=
+  let N := c.N
+  let base := c.base
+  let phi := c.phi
+  let kIn := c.kIn
+  let qs := occ.getD (x, kp) []
+  ({ N, base, phi := phi.insert l ((phi.getD l []).erase x),
+     kIn := qs.foldl (fun m q => m.modify q (subE x kp v)) kIn },
+   occ.insert (x, v) (qs ++ occ.getD (x, v) []))
 
 /-- Try to remove the new parameter for `x` of `l`. -/
-def tryRemove (pm : Std.HashMap Label (List Label)) (ld : Std.HashMap Label Env) (c : Cert) (l : Label)
-    (x : ATemp) : Cert :=
-  let kp := (c.env l).get x
-  if kp % 2 = 1 ∧ x ∈ c.phiOf l then
-    match trivialVal kp ((pm.getD l []).map fun p => kOutFast c ld p x) with
-    | some v => removeAt c l x kp v
-    | none => c
-  else c
+def tryRemove (pm : Std.HashMap Label (List Label)) (ld : Std.HashMap Label Env) (p : Cert × Occ) (l : Label)
+    (x : ATemp) : Cert × Occ :=
+  let kp := (p.1.env l).get x
+  if kp % 2 = 1 ∧ x ∈ p.1.phiOf l then
+    match trivialVal kp ((pm.getD l []).map fun q => kOutFast p.1 ld q x) with
+    | some v => removeAt p.1 p.2 l x kp v
+    | none => p
+  else p
 
 /-- One pass over every new parameter. -/
 def removePass (labels : List Label) (pm : Std.HashMap Label (List Label)) (ld : Std.HashMap Label Env)
-    (c : Cert) : Cert :=
-  labels.foldl (fun c l => (c.phiOf l).foldl (fun c x => tryRemove pm ld c l x) c) c
+    (p : Cert × Occ) : Cert × Occ :=
+  labels.foldl (fun p l => (p.1.phiOf l).foldl (fun p x => tryRemove pm ld p l x) p) p
 
 /-- The number of new parameters. -/
 def Cert.size (c : Cert) (labels : List Label) : Nat := (labels.map fun l => (c.phiOf l).length).sum
 
-/-- Passes until one removes nothing. -/
+/-- Passes until one removes nothing. (The size is taken before the pass,
+so that the pass owns the certificate.) -/
 def removeLoop (labels : List Label) (pm : Std.HashMap Label (List Label)) (ld : Std.HashMap Label Env)
-    (c : Cert) : Cert :=
-  let c' := removePass labels pm ld c
-  if c'.size labels < c.size labels then removeLoop labels pm ld c' else c'
-termination_by c.size labels
+    (p : Cert × Occ) : Cert × Occ :=
+  let n := p.1.size labels
+  let p' := removePass labels pm ld p
+  if _h : p'.1.size labels < n then removeLoop labels pm ld p' else p'
+termination_by p.1.size labels
+decreasing_by exact _h
 
 /-- **The certificate** of `f₀` (a function construction renames). -/
 def cert (f : Func) : Cert :=
@@ -427,7 +451,10 @@ def cert (f : Func) : Cert :=
   let pm := predsOf f
   let c := initCert f live pm
   let ld := defsOf f c.base
-  removeLoop (f.blocks.map (·.1)) pm ld c
+  -- In reverse postorder, a join's incoming versions are settled before
+  -- it is visited, except along back edges, so an acyclic function's
+  -- removals take one pass.
+  (removeLoop (blockOrder f f.index (index_mem f)).reverse pm ld (c, occOf c.kIn)).1
 
 /-! ### Construction -/
 

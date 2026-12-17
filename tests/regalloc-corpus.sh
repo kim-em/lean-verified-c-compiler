@@ -167,5 +167,5 @@ timeout 10 "$work/cond-div" > "$work/cond-div.out" || { echo "regalloc corpus: c
 .lake/build/bin/lean-cc -c tests/regalloc/zero-agg.c -o "$work/zero-agg.o"
 gcc -no-pie -o "$work/zero-agg" tests/regalloc/host/agg-main.c "$work/zero-agg.o"
 timeout 10 "$work/zero-agg" > "$work/zero-agg.out" || { echo "regalloc corpus: zero-agg failed or timed out (exit $?)" >&2; exit 1; }
-[ "$(cat "$work/zero-agg.out")" = "10 11 6" ] || { echo "regalloc corpus: zero-agg: expected '10 11 6', got '$(cat "$work/zero-agg.out")'" >&2; exit 1; }
-echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20) and zero-agg.c (10 11 6) through lean-cc"
+[ "$(cat "$work/zero-agg.out")" = "10 11 6 6" ] || { echo "regalloc corpus: zero-agg: expected '10 11 6 6', got '$(cat "$work/zero-agg.out")'" >&2; exit 1; }
+echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20) and zero-agg.c (10 11 6 6) through lean-cc"

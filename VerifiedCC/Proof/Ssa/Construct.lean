@@ -274,23 +274,122 @@ theorem initCert_ok (hpn : ∀ l b, f.block l = some b → b.params.Nodup)
 
 /-! ### Step 4 -/
 
-/-- The substitution of `v` for version `kp` of `x`, on one environment. -/
-abbrev subE (x : ATemp) (kp v : Nat) (σ : Env) : Env := if σ.get x = kp then σ.insert x v else σ
-
 abbrev subK (kp v k : Nat) : Nat := if k = kp then v else k
 
-theorem env_removeAt {c : Cert} {l : Label} {x : ATemp} {kp v : Nat} (hkp : kp % 2 = 1) (q : Label) :
-    (removeAt c l x kp v).env q = subE x kp v (c.env q) := by
-  simp only [removeAt, Cert.env, Std.HashMap.getD_map, Std.HashMap.getD_eq_getD_getElem? (m := c.kIn)]
-  cases c.kIn[q]? with
-  | some σ => rfl
+/-- The blocks `occ` names for each odd version of each temporary
+include every block whose environment gives it that version. -/
+def OccOk (c : Cert) (occ : Occ) : Prop :=
+  ∀ q y k, k % 2 = 1 → (c.env q).get y = k → q ∈ occ.getD (y, k) []
+
+theorem foldl_occ_mono {α : Type} (step : Occ → α → Occ)
+    (hs : ∀ o a key q, q ∈ o.getD key [] → q ∈ (step o a).getD key []) :
+    ∀ (L : List α) (o : Occ) key q, q ∈ o.getD key [] → q ∈ (L.foldl step o).getD key []
+  | [], _, _, _, h => h
+  | a :: L, o, key, q, h => foldl_occ_mono step hs L _ key q (hs o a key q h)
+
+theorem foldl_occ_mem {α : Type} (step : Occ → α → Occ)
+    (hs : ∀ o a key q, q ∈ o.getD key [] → q ∈ (step o a).getD key [])
+    {a : α} {key q} (ha : ∀ o, q ∈ (step o a).getD key []) :
+    ∀ (L : List α) (o : Occ), a ∈ L → q ∈ (L.foldl step o).getD key []
+  | [], _, h => by cases h
+  | b :: L, o, h => by
+    rcases List.mem_cons.1 h with rfl | h
+    · exact foldl_occ_mono step hs L _ key q (ha o)
+    · exact foldl_occ_mem step hs ha L _ h
+
+theorem occ_ins_mono (q₀ : Label) (o : Occ) (yk : ATemp × Nat) (key : ATemp × Nat) (q : Label)
+    (h : q ∈ o.getD key []) : q ∈ (o.insert yk (q₀ :: o.getD yk [])).getD key [] := by
+  rw [Std.HashMap.getD_insert]
+  split
+  · rename_i e
+    have e : yk = key := by simpa using e
+    subst e; exact List.mem_cons_of_mem _ h
+  · exact h
+
+theorem occ_inner_mono (q₀ : Label) (σ : Env) :
+    ∀ (o : Occ) key q, q ∈ o.getD key [] →
+      q ∈ (σ.toList.foldl (fun o yk => o.insert yk (q₀ :: o.getD yk [])) o).getD key [] :=
+  foldl_occ_mono _ (fun o yk key q h => occ_ins_mono q₀ o yk key q h) _
+
+/-- The index built from the environments is complete. -/
+theorem occOf_ok (c : Cert) : OccOk c (occOf c.kIn) := by
+  intro q y k hk h
+  unfold Cert.env at h
+  rw [Std.HashMap.getD_eq_getD_getElem?] at h
+  cases hq : c.kIn[q]? with
   | none =>
+    rw [hq] at h
+    simp only [Option.getD_none, Env.get, Std.HashMap.getD_empty] at h
+    split at h <;> omega
+  | some σ =>
+    rw [hq, Option.getD_some] at h
+    unfold Env.get at h
+    split at h
+    · omega
+    rw [Std.HashMap.getD_eq_getD_getElem?] at h
+    cases hy : σ[y]? with
+    | none => rw [hy] at h; simp at h; omega
+    | some k' =>
+      rw [hy, Option.getD_some] at h
+      subst h
+      have hmσ : (q, σ) ∈ c.kIn.toList := Std.HashMap.mem_toList_iff_getElem?_eq_some.2 hq
+      have hmy : (y, k') ∈ σ.toList := Std.HashMap.mem_toList_iff_getElem?_eq_some.2 hy
+      unfold occOf
+      refine foldl_occ_mem _ (fun o qσ key q' h => occ_inner_mono qσ.1 qσ.2 o key q' h) (a := (q, σ)) ?_ _ _ hmσ
+      intro o
+      exact foldl_occ_mem _ (fun o yk key q' h => occ_ins_mono q o yk key q' h) (a := (y, k'))
+        (fun o => by rw [Std.HashMap.getD_insert]; simp) _ _ hmy
+
+theorem subE_idem {x : ATemp} {kp v : Nat} (hkp : kp % 2 = 1) (hv : v ≠ kp) (σ : Env) :
+    subE x kp v (subE x kp v σ) = subE x kp v σ := by
+  unfold subE
+  by_cases h : σ.get x = kp
+  · rw [ite_eq_left h]
+    have : Env.get (σ.insert x v) x ≠ kp := by
+      rw [get_insert_self]
+      split
+      · rename_i hf; unfold Env.get at h; rw [ite_eq_left hf] at h; omega
+      · exact hv
+    rw [ite_eq_right this]
+  · rw [ite_eq_right h, ite_eq_right h]
+
+theorem foldl_modify {g : Env → Env} (hg : ∀ σ, g (g σ) = g σ) :
+    ∀ (qs : List Label) (m : Std.HashMap Label Env) (q : Label),
+      (qs.foldl (fun m q => m.modify q g) m)[q]? = if q ∈ qs then (m[q]?).map g else m[q]?
+  | [], m, q => by simp
+  | a :: qs, m, q => by
+    rw [List.foldl_cons, foldl_modify hg qs _ q, Std.HashMap.getElem?_modify]
+    by_cases hq : q ∈ qs
+    · simp only [hq, ↓reduceIte, List.mem_cons, or_true]
+      split
+      · rename_i e
+        have e : a = q := by simpa using e
+        subst e; rw [Option.map_map]; congr 1; funext σ; exact hg σ
+      · rfl
+    · by_cases ha : a = q
+      · subst ha; simp [hq]
+      · have : (a == q) = false := by simpa using ha
+        simp only [hq, ↓reduceIte, this, Bool.false_eq_true, List.mem_cons, Ne.symm ha, false_or]
+
+theorem env_removeAt {c : Cert} {occ : Occ} {l : Label} {x : ATemp} {kp v : Nat} (hkp : kp % 2 = 1)
+    (hv : v ≠ kp) (ho : OccOk c occ) (q : Label) :
+    (removeAt c occ l x kp v).1.env q = subE x kp v (c.env q) := by
+  have hempty : subE x kp v ({} : Env) = {} := by
     have : Env.get ({} : Env) x ≠ kp := by
       simp only [Env.get, Std.HashMap.getD_empty]; split <;> omega
     simp [subE, this]
+  have ho' := ho q x kp hkp
+  simp only [removeAt, Cert.env, Std.HashMap.getD_eq_getD_getElem?, foldl_modify (subE_idem hkp hv)] at ho' ⊢
+  split
+  · cases c.kIn[q]? with
+    | none => exact hempty.symm
+    | some σ => rfl
+  · rename_i hq
+    have hne : (c.kIn[q]?.getD ∅).get x ≠ kp := fun e => hq (ho' e)
+    simp only [subE, hne, ↓reduceIte]
 
-theorem phiOf_removeAt {c : Cert} {l : Label} {x : ATemp} {kp v : Nat} (q : Label) :
-    (removeAt c l x kp v).phiOf q = if q = l then (c.phiOf l).erase x else c.phiOf q := by
+theorem phiOf_removeAt {c : Cert} {occ : Occ} {l : Label} {x : ATemp} {kp v : Nat} (q : Label) :
+    (removeAt c occ l x kp v).1.phiOf q = if q = l then (c.phiOf l).erase x else c.phiOf q := by
   simp only [removeAt, Cert.phiOf, Std.HashMap.getD_insert]
   by_cases h : q = l
   · subst h; simp
@@ -346,9 +445,37 @@ theorem trivialVal_spec {kp v : Nat} {ws : List Nat} (h : trivialVal kp ws = som
         · exact .inr (by simpa using List.all_eq_true.mp hall w h)
     · cases h
 
+/-- Removal keeps the index complete. -/
+theorem occ_removeAt {c : Cert} {occ : Occ} {l : Label} {x : ATemp} {kp v : Nat} (hx : x.1.isFlt = false)
+    (hkp : kp % 2 = 1) (hv : v ≠ kp) (ho : OccOk c occ) :
+    OccOk (removeAt c occ l x kp v).1 (removeAt c occ l x kp v).2 := by
+  intro q y k hk h
+  rw [env_removeAt hkp hv ho, get_subE hx] at h
+  simp only [removeAt]
+  rw [Std.HashMap.getD_insert]
+  by_cases hyx : y = x
+  · subst hyx
+    simp only [↓reduceIte, subK] at h
+    split at h
+    · rename_i e
+      subst h
+      simp only [beq_self_eq_true, ↓reduceIte]
+      exact List.mem_append_left _ (ho q y kp hkp e)
+    · have hm := ho q y k hk h
+      split
+      · rename_i e
+        have e : v = k := by simpa using e
+        subst e; exact List.mem_append_right _ hm
+      · exact hm
+  · simp only [hyx, ↓reduceIte] at h
+    have hm := ho q y k hk h
+    have : ((x, v) == (y, k)) = false := by simp [Ne.symm hyx]
+    rw [this]; exact hm
+
 /-- **Removing a trivial parameter keeps the certificate consistent.** -/
-theorem tryRemove_ok {c : Cert} (hc : CertOk f bs c) (l : Label) (x : ATemp) :
-    CertOk f bs (tryRemove (predsOf f) (defsOf f bs) c l x) := by
+theorem tryRemove_ok {c : Cert} {occ : Occ} (hc : CertOk f bs c) (ho : OccOk c occ) (l : Label) (x : ATemp) :
+    CertOk f bs (tryRemove (predsOf f) (defsOf f bs) (c, occ) l x).1 ∧
+      OccOk (tryRemove (predsOf f) (defsOf f bs) (c, occ) l x).1 (tryRemove (predsOf f) (defsOf f bs) (c, occ) l x).2 := by
   unfold tryRemove
   dsimp only
   split
@@ -361,7 +488,7 @@ theorem tryRemove_ok {c : Cert} (hc : CertOk f bs c) (l : Label) (x : ATemp) :
         cases hb : f.block l with
         | none => rw [hc.nophi l hb] at hxl; cases hxl
         | some b => exact ((hc.params l b hb).2 x hxl).2
-      refine ⟨hc.base, hc.modN, ?_, ?_, ?_, ?_⟩
+      refine ⟨⟨hc.base, hc.modN, ?_, ?_, ?_, ?_⟩, occ_removeAt hxf hkp hvk ho⟩
       · intro q hq
         rw [phiOf_removeAt]
         split
@@ -380,8 +507,8 @@ theorem tryRemove_ok {c : Cert} (hc : CertOk f bs c) (l : Label) (x : ATemp) :
             fun y hy => h2 y (List.mem_of_mem_erase hy)⟩
         · exact hc.params q b hq
       · intro l₁ b₁ hb₁ e he cb hcb y hy hyp hyf
-        have hb' : (removeAt c l x (Env.get (c.env l) x) v).baseOf l₁ = c.baseOf l₁ := rfl
-        rw [hb', env_removeAt hkp, env_removeAt hkp, get_subE hxf, get_envAfter_subE hxf hkp]
+        have hb' : (removeAt c occ l x (Env.get (c.env l) x) v).1.baseOf l₁ = c.baseOf l₁ := rfl
+        rw [hb', env_removeAt hkp hvk ho, env_removeAt hkp hvk ho, get_subE hxf, get_envAfter_subE hxf hkp]
         rw [phiOf_removeAt] at hyf
         by_cases hyx : y = x
         · subst hyx
@@ -409,38 +536,46 @@ theorem tryRemove_ok {c : Cert} (hc : CertOk f bs c) (l : Label) (x : ATemp) :
             rw [htl]
             exact fun h => hyf (List.mem_erase_of_ne hyx |>.mpr h)
           · exact hyf
-    · exact hc
-  · exact hc
+    · exact ⟨hc, ho⟩
+  · exact ⟨hc, ho⟩
 
-theorem removePass_ok : ∀ (labels : List Label) {c : Cert}, CertOk f bs c →
-    CertOk f bs (removePass labels (predsOf f) (defsOf f bs) c) := by
+theorem removePass_ok : ∀ (labels : List Label) {p : Cert × Occ}, CertOk f bs p.1 → OccOk p.1 p.2 →
+    CertOk f bs (removePass labels (predsOf f) (defsOf f bs) p).1 ∧
+      OccOk (removePass labels (predsOf f) (defsOf f bs) p).1 (removePass labels (predsOf f) (defsOf f bs) p).2 := by
   intro labels
   induction labels with
-  | nil => intro c h; exact h
+  | nil => intro p h ho; exact ⟨h, ho⟩
   | cons l labels ih =>
-    intro c h
+    intro p h ho
     simp only [removePass, List.foldl_cons] at ih ⊢
-    apply ih
-    have : ∀ (xs : List ATemp) (c : Cert), CertOk f bs c →
-        CertOk f bs (xs.foldl (fun c x => tryRemove (predsOf f) (defsOf f bs) c l x) c) := by
+    have : ∀ (xs : List ATemp) (p : Cert × Occ), CertOk f bs p.1 → OccOk p.1 p.2 →
+        CertOk f bs (xs.foldl (fun p x => tryRemove (predsOf f) (defsOf f bs) p l x) p).1 ∧
+          OccOk (xs.foldl (fun p x => tryRemove (predsOf f) (defsOf f bs) p l x) p).1
+            (xs.foldl (fun p x => tryRemove (predsOf f) (defsOf f bs) p l x) p).2 := by
       intro xs
       induction xs with
-      | nil => intro c h; exact h
-      | cons x xs ih' => intro c h; exact ih' _ (tryRemove_ok h l x)
-    exact this _ _ h
+      | nil => intro p h ho; exact ⟨h, ho⟩
+      | cons x xs ih' =>
+        intro p h ho
+        obtain ⟨c, occ⟩ := p
+        have := tryRemove_ok h ho l x
+        exact ih' _ this.1 this.2
+    have h' := this (p.1.phiOf l) p h ho
+    exact ih h'.1 h'.2
 
-theorem removeLoop_ok (labels : List Label) : ∀ (n : Nat) (c : Cert), c.size labels = n → CertOk f bs c →
-    CertOk f bs (removeLoop labels (predsOf f) (defsOf f bs) c) := by
+theorem removeLoop_ok (labels : List Label) : ∀ (n : Nat) (p : Cert × Occ), p.1.size labels = n → CertOk f bs p.1 →
+    OccOk p.1 p.2 → CertOk f bs (removeLoop labels (predsOf f) (defsOf f bs) p).1 := by
   intro n
   induction n using Nat.strongRecOn with
   | ind n ih =>
-    intro c hn h
+    intro p hn h ho
     rw [removeLoop]
     dsimp only
+    have hp := removePass_ok labels h ho
     split
     · rename_i hlt
-      exact ih _ (hn ▸ hlt) _ rfl (removePass_ok labels h)
-    · exact removePass_ok labels h
+      exact ih _ (hn ▸ hlt) _ rfl hp.1 hp.2
+    · exact hp.1
 
 /-- What every certificate the construction builds satisfies, for a
 function with distinct block parameters and no edge to its entry. -/
@@ -452,7 +587,7 @@ theorem cert_ok (hpn : ∀ l b, f.block l = some b → b.params.Nodup)
   unfold cert
   dsimp only
   rw [h0.base]
-  exact removeLoop_ok _ _ _ rfl h0
+  exact removeLoop_ok _ _ _ rfl h0 (occOf_ok _)
 
 /-- **The certificate is consistent**, for a function with distinct block
 parameters and no edge to its entry. -/

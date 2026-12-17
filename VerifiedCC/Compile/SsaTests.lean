@@ -139,9 +139,12 @@ in that order. -/
 #guard edgeArgIdx (ssaOf bothParams) 1 == dests (ssaOf bothParams) 1 &&
   edgeArgIdx (ssaOf bothParams) 2 == dests (ssaOf bothParams) 2 &&
   (dests (ssaOf bothParams) 1).length == 2 && dests (ssaOf bothParams) 1 != dests (ssaOf bothParams) 2
-/- The join's first parameter is `p`'s version, its second `x`'s. -/
+/- The join's first parameter is a version of `p`, its second a version
+of `x` (version `k` of `y` has index `y.idx + N * k`), both new. -/
+def modOf (f : Func) : Nat := Compile.Ssa.modulus (Compile.Ssa.pre f)
 #guard match paramsOf (ssaOf bothParams) 3 with
-  | [p, q] => p.2.idx != q.2.idx && !(idxs [p, q]).contains x.idx && !(idxs [p, q]).contains pt.idx
+  | [p, q] => p.2.idx % modOf bothParams == pt.idx && q.2.idx % modOf bothParams == x.idx &&
+      p.2.idx != pt.idx && q.2.idx != x.idx
   | _ => false
 #guard Ssa.check (ssaOf bothParams)
 

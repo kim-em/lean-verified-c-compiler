@@ -361,18 +361,71 @@ theorem transfer_local (f : Func) :
     rw [show liveOutIn f.block L b.term = liveOutIn f.block L' b.term from
       liveOut_congr fun e he => h _ (Func.mem_preds (Func.block_mem hb) he)]
 
-/-- The initial worklist: the blocks in reverse storage order (liveness
-flows backward, and linearisation stores a block after the blocks it
-jumps to only for back edges). The order affects the number of visits
-only. -/
-def blockOrder (f : Func) : List Label := (f.blocks.map (·.1)).reverse
+/-- A step of the depth-first walk: enter a block, or leave it once
+its successors are done. -/
+inductive Visit where
+  | enter (l : Label)
+  | exit (l : Label)
+
+/-- The walk: `vis` the blocks entered, `st` the steps to do, `acc` the
+blocks left so far, the last first. It terminates because entering a
+block marks one more of the function's blocks (`all`), and every other
+step shortens `st`. -/
+def postGo (ix : Std.HashMap Label Block) (all : List Label)
+    (hall : ∀ {l b}, ix[l]? = some b → l ∈ all)
+    (vis : Std.HashSet Label) (st : List Visit) (acc : List Label) : List Label :=
+  match st with
+  | [] => acc
+  | .exit l :: st => postGo ix all hall vis st (l :: acc)
+  | .enter l :: st =>
+    match hv : vis.contains l, hb : ix[l]? with
+    | true, _ | false, none => postGo ix all hall vis st acc
+    | false, some b => postGo ix all hall (vis.insert l) (b.term.edges.map (fun e => .enter e.target) ++ .exit l :: st) acc
+termination_by ((all.filter fun x => !vis.contains x).length, st.length)
+decreasing_by
+  · exact Prod.Lex.right _ (by simp)
+  · exact Prod.Lex.right _ (by simp)
+  · exact Prod.Lex.right _ (by simp)
+  · refine Prod.Lex.left _ _ (Live.length_filter_lt_of (fun x _ hx => ?_) (hall hb) ?_ ?_)
+    · simp only [Std.HashSet.contains_insert, Bool.not_or, Bool.and_eq_true] at hx
+      exact hx.2
+    · simpa using hv
+    · simp [Std.HashSet.contains_insert]
+
+/-- The initial worklist: the blocks in postorder of a walk from the
+entry, then from each block not yet entered, in storage order, so that
+liveness, a backward problem, sees a block after its successors except
+along back edges (an acyclic function converges in one visit per
+block). Every block is entered; the blocks the walk missed, if any,
+would follow (`mem_blockOrder` needs no proof that there are none). The
+order affects the number of visits only. -/
+def blockOrder (f : Func) (ix : Std.HashMap Label Block)
+    (hall : ∀ {l b}, ix[l]? = some b → l ∈ f.blocks.map (·.1)) : List Label :=
+  let roots := .enter f.entry :: f.blocks.map fun lb => .enter lb.1
+  let po := (postGo ix (f.blocks.map (·.1)) hall {} roots []).reverse
+  let seen := Std.HashSet.ofList po
+  po ++ (f.blocks.map (·.1)).filter fun l => !seen.contains l
+
+theorem mem_blockOrder (f : Func) (ix : Std.HashMap Label Block)
+    (hall : ∀ {l b}, ix[l]? = some b → l ∈ f.blocks.map (·.1)) {l : Label}
+    (hl : l ∈ f.blocks.map (·.1)) : l ∈ blockOrder f ix hall := by
+  unfold blockOrder
+  simp only
+  by_cases h : (Std.HashSet.ofList (postGo ix (f.blocks.map (·.1)) hall {}
+    (.enter f.entry :: f.blocks.map fun lb => .enter lb.1) []).reverse).contains l
+  · rw [Std.HashSet.contains_ofList] at h
+    exact List.mem_append_left _ (List.elem_iff.mp h)
+  · exact List.mem_append_right _ (List.mem_filter.mpr ⟨hl, by simpa using h⟩)
+
+theorem index_mem (f : Func) {l : Label} {b : Block} (h : f.index[l]? = some b) : l ∈ f.blocks.map (·.1) :=
+  List.mem_map.mpr ⟨(l, b), Func.block_mem (f.index_get l ▸ h), rfl⟩
 
 /-- The live-in sets, by the shared solver over the function's
 temporaries, a grown set revisiting its block's predecessors. -/
 def liveSol (f : Func) : Live.Sol ATemp :=
   let ix := f.index
   let pm := f.preds
-  Live.solve (blockOrder f) f.vars (transferIn fun l => ix[l]?)
+  Live.solve (blockOrder f ix (index_mem f)) f.vars (transferIn fun l => ix[l]?)
     (by rw [show (fun l => ix[l]?) = f.block from f.index_lookup]; exact transfer_closed f)
     (fun s => pm.getD s []) {}
     (fun l _ hv => by rw [Live.get_empty] at hv; cases hv)
@@ -392,7 +445,7 @@ theorem liveIn_fix {f : Func} {l : Label} {b : Block} (hb : f.block l = some b) 
   have ht : v ∈ transferIn (fun l => f.index[l]?) (liveIn f) l := by
     rw [f.index_lookup, ← transfer, transfer_def, hb]; exact hv
   exact Live.solve_fix _ _ _ _ _ (transfer_local f) _ _
-    (List.mem_reverse.mpr (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩)) v ht
+    (mem_blockOrder f _ _ (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩)) v ht
 
 end Cfg
 

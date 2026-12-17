@@ -156,31 +156,34 @@ def beforeB : Option Nat → Nat → Bool
   | some j, i => decide (j < i)
 
 /-- A use of `x` at position `i` of block `l` is dominated by its
-definition site in `dm`, if it has one (`D` the dominator sets). -/
-def useOk (dm : Std.HashMap ATemp (Label × Option Nat)) (D : Label → List Label) (l : Label) (i : Nat)
+definition site in `dm`, if it has one (`inD l d`: `d` is in the
+dominator set of `l`). -/
+def useOk (dm : Std.HashMap ATemp (Label × Option Nat)) (inD : Label → Label → Bool) (l : Label) (i : Nat)
     (x : ATemp) : Bool :=
   match dm[x]? with
   | none => true
-  | some (l', pos) => (l' == l && beforeB pos i) || (l' != l && (D l).contains l')
+  | some (l', pos) => (l' == l && beforeB pos i) || (l' != l && inD l l')
 
 /-- The facts the checker verifies, for any successor function `sc`,
-reachable set `r`, dominator sets `D` and definition map `dm`: the
+reachable set `r`, dominator sets `D` (with a membership test `inD`,
+which need only be sound for `D`) and definition map `dm`: the
 soundness proof reads only these. -/
 def checkWith (f : Func) (sc : Label → List Label) (r : List Label) (D : Label → List Label)
-    (dm : Std.HashMap ATemp (Label × Option Nat)) : Bool :=
+    (inD : Label → Label → Bool) (dm : Std.HashMap ATemp (Label × Option Nat)) : Bool :=
   checkFunc f && decide ((defSites f).map (·.1)).Nodup &&
     r.contains f.entry && r.all (fun l => (sc l).all r.contains) &&
     (D f.entry).all (· == f.entry) &&
-    r.all (fun p => (sc p).all fun b => (D b).all fun d => d == b || (D p).contains d) &&
+    r.all (fun p => (sc p).all fun b => (D b).all fun d => d == b || inD p d) &&
     f.blocks.all fun lb => !r.contains lb.1 ||
-      (lb.2.body.zipIdx.all fun (ins, i) => ins.uses.all (useOk dm D lb.1 i)) &&
-        lb.2.term.uses.all (useOk dm D lb.1 lb.2.body.length)
+      (lb.2.body.zipIdx.all fun (ins, i) => ins.uses.all (useOk dm inD lb.1 i)) &&
+        lb.2.term.uses.all (useOk dm inD lb.1 lb.2.body.length)
 
 /-- **The SSA checker.** -/
 def check (f : Func) : Bool :=
   let r := reach f
   let D := doms f r
-  checkWith f (succsIn f.index) r (fun l => D.getD l []) (defMap f)
+  let DS : Std.HashMap Label (Std.HashSet Label) := D.map fun _ ds => .ofList ds
+  checkWith f (succsIn f.index) r (fun l => D.getD l []) (fun p d => (DS.getD p {}).contains d) (defMap f)
 
 /-- Decide SSA form of a unit. -/
 def checkUnit (g : Unit) : Bool := g.funcs.all check
@@ -288,14 +291,30 @@ theorem params_sub {l : Label} {b : Block} (hb : (l, b) ∈ f.blocks) :
   rw [List.flatMap_def]
   exact (List.sublist_append_left _ _).trans (List.sublist_flatten_of_mem (List.mem_map.2 ⟨(l, b), hb, rfl⟩))
 
+/-- The membership test `check` uses: a hash set per dominator set. -/
+theorem inD_sound (D : Std.HashMap Label (List Label)) (p d : Label)
+    (h : ((D.map fun _ ds => (Std.HashSet.ofList ds : Std.HashSet Label)).getD p {}).contains d = true) :
+    d ∈ D.getD p [] := by
+  rw [Std.HashMap.getD_eq_getD_getElem?, Std.HashMap.getElem?_map] at h
+  rw [Std.HashMap.getD_eq_getD_getElem?]
+  cases hp : D[p]? with
+  | none => rw [hp] at h; simp at h
+  | some ds =>
+    rw [hp] at h
+    simp only [Option.map_some, Option.getD_some, Std.HashSet.contains_ofList] at h
+    simpa using h
+
 /-- **The checks are sound**, whatever the reachable set and dominator
 sets they are given. -/
 theorem checkWith_sound {sc : Label → List Label} {r : List Label} {D : Label → List Label}
-    {dm : Std.HashMap ATemp (Label × Option Nat)} (hsc : ∀ l, sc l = succs f l)
-    (hdm : ∀ x, dm[x]? = (defSites f).lookup x) (h : checkWith f sc r D dm = true) : Cfg.Ssa f := by
+    {inD : Label → Label → Bool} {dm : Std.HashMap ATemp (Label × Option Nat)} (hsc : ∀ l, sc l = succs f l)
+    (hin : ∀ p d, inD p d = true → d ∈ D p)
+    (hdm : ∀ x, dm[x]? = (defSites f).lookup x) (h : checkWith f sc r D inD dm = true) : Cfg.Ssa f := by
   simp only [checkWith, hsc, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem, decide_eq_true_eq,
     beq_iff_eq, Bool.or_eq_true, Bool.not_eq_true'] at h
   obtain ⟨⟨⟨⟨⟨⟨hok, hnd⟩, he⟩, hc⟩, hde⟩, hdp⟩, huse⟩ := h
+  replace hdp : ∀ p ∈ r, ∀ b ∈ succs f p, ∀ d ∈ D b, d = b ∨ d ∈ D p :=
+    fun p hp b hb d hd => (hdp p hp b hb d hd).imp id (hin p d)
   have hf := (checkFunc_iff f).1 hok
   have hdef : ∀ {x l pos l' pos'}, DefAt f x l pos → DefAt f x l' pos' → l = l' ∧ pos = pos' := by
     intro x l pos l' pos' h₁ h₂
@@ -314,7 +333,7 @@ theorem checkWith_sound {sc : Label → List Label} {r : List Label} {D : Label 
     rcases hu' with hn | hu'
     · have : r.contains l = true := by simpa using hlr
       rw [this] at hn; cases hn
-    have hok' : useOk dm D l i x = true := by
+    have hok' : useOk dm inD l i x = true := by
       rcases hu with ⟨ins, hi, hx⟩ | ⟨rfl, hx⟩
       · exact hu'.1 (ins, i) (List.mk_mem_zipIdx_iff_getElem?.2 hi) x hx
       · exact hu'.2 x hx
@@ -329,17 +348,17 @@ theorem checkWith_sound {sc : Label → List Label} {r : List Label} {D : Label 
       have hm := mem_of_lookup hfd
       obtain ⟨rfl, rfl⟩ := hdef (defAt_of_mem hf.labels hm) hd
       rw [hfd] at hok'
-      simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, List.contains_iff_mem] at hok'
+      simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hok'
       rcases hok' with ⟨rfl, hbf⟩ | ⟨hne, hm'⟩
       · refine .inl ⟨rfl, ?_⟩
         cases pos' with
         | none => trivial
         | some j => exact (by simpa [beforeB] using hbf : j < i)
-      · exact .inr ⟨hne, fun ls hp => dom_path he hc hde hdp hp _ hm'⟩
+      · exact .inr ⟨hne, fun ls hp => dom_path he hc hde hdp hp _ (hin _ _ hm')⟩
 
 /-- **The checker is sound.** -/
 theorem check_sound (h : check f = true) : Cfg.Ssa f :=
-  checkWith_sound (succsIn_index f) (lookup_foldr _) h
+  checkWith_sound (succsIn_index f) (inD_sound _) (lookup_foldr _) h
 
 end
 

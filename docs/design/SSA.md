@@ -508,16 +508,29 @@ what the code does.
   for them, and no join gets a parameter for one): selection refuses a
   floating block parameter or edge argument (`FuncExtra.fltFree`), so
   renaming them would make the pipeline refuse units it accepts. A
-  floating temporary assigned twice therefore stays so, and a unit with
-  one is not `Cfg.Ssa`: `Ssa.construct_ssa` (PR 7) is stated for units
-  without them, or floats are renamed once selection takes them.
+  floating temporary keeps its definitions and uses as they are, so the
+  output is `Cfg.Ssa` only if each floating temporary already has at
+  most one definition and it dominates the temporary's uses (a float
+  assigned twice, or loaded in one arm and read after the join, stays
+  so): `Ssa.construct_ssa` (PR 7) is stated for units whose floating
+  temporaries satisfy that, or floats are renamed once selection takes
+  them.
 * **Trivial parameters** are removed on the certificate, not on the
   code: `removeAt` replaces the parameter's version by its one other
   incoming version `v` in every environment and drops the parameter
   (`tryRemove`, `removePass`, iterated by `removeLoop` while the number
   of new parameters falls). The incoming versions are each
   predecessor's environment at its end, computed from its body's
-  definitions (`defsOf`, `kOutFast`).
+  definitions (`defsOf`, `kOutFast`). For speed: the environments that
+  hold each version are indexed (`Occ`, `occOf`; `OccOk` says the index
+  is complete), so a removal rewrites only those, in place; the passes
+  visit the blocks in reverse postorder, so in an acyclic function a
+  join's incoming versions are settled before it is visited and one
+  pass suffices; and liveness's worklist starts in postorder
+  (`Cfg.blockOrder`). A function of 200 nested conditionals whose outer
+  operands stay live across the inner ones compiles in 0.27 s (it took
+  4.5 s with the removal over every environment and one level of
+  nesting settled per pass).
 * **The added entry** (`addEntry`, applied by `pre` when the entry has a
   predecessor) is not a separate refinement: the simulation relates the
   output's first state, at the new block's `jmp`, to the input's first
@@ -571,8 +584,9 @@ what the code does.
   `RegallocTests.checkCorpus` (run by `tests/regalloc-corpus.sh`, on
   the driver's preprocessed inputs) checks `Ssa.checkUnit` after the
   middle end for every program of its corpus, and the script runs
-  `tests/regalloc/cond-div.c` and `tests/regalloc/zero-agg.c` through
-  lean-cc.
+  `tests/regalloc/cond-div.c` and `tests/regalloc/zero-agg.c` (which
+  also checks that every omitted element is zero, in a reused frame)
+  through lean-cc.
 
 ## 4. Destruction
 
