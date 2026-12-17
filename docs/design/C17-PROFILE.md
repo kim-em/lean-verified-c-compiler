@@ -314,9 +314,13 @@ obligation a known access set up; it never sets one up. An obligation
 for `P` (an object accessed through an lvalue based on `P` and modified)
 needs a known access based on `P`; an unknown write still counts as the
 modification. The object `X` is the one the access through `P`
-designates, and an obligation is recorded over its bits (a bit-field's
-own bits, as `bfTouch` has them, a byte's eight bits for any other
-access): an access by the semantics in the same block execution,
+designates, and an obligation is recorded over its value bits (a
+bit-field's own bits, as `bfTouch` has them, the bits of `X`'s scalar
+leaves for any other access; padding is no part of the value, 6.2.6.1p6,
+so a write that touches only `X`'s padding does not modify `X`: after
+`struct S tmp = *p` with `p` pointing to `struct S { unsigned char c;
+int n; } g`, `((unsigned char *)&g)[1] = 42` writes padding byte 1 and
+is no violation, while a character write to a byte of `g.n` is one): an access by the semantics in the same block execution,
 earlier or later, whose bits overlap them accesses `X` too, whatever
 its lvalue type, character lvalues and the builtin `memcpy`'s reads and
 writes included (6.5p7 lets them access `X`). The check runs over the
@@ -1010,7 +1014,12 @@ unreachable, and decision 52 makes it exact.
   v; } u = {.v = 1};` writes `v` as one, though `i` covers the same
   bytes and `VolatileAt` is false there. `VolatileAt`, every leaf, is for
   the accesses whose subobject is not known (an lvalue of another type,
-  a byte copy), and
+  a byte copy whose operand's designation cannot be recovered); a byte
+  copy whose operand still names a member keeps #162's designation
+  check for both operands (`RedUB.volCopy` with `addrObj`: for `union {
+  int i; volatile int v; } u`, `__builtin_memcpy(&out, (const void
+  *)&u.v, sizeof out)` reads `u.v` non-volatilely and is undefined,
+  though `u.i` covers the same bytes), and
   an aggregate access through a non-volatile lvalue to an object
   defined volatile (`*(struct S *)&v = w` for `volatile struct S v;`) is
   undefined (6.7.3p6): the check is on the designated object's
@@ -1050,13 +1059,16 @@ unreachable, and decision 52 makes it exact.
   The check reads the qualifiers a designation's path inherits from the
   declared type, not `VolatileAt` of the bytes, since `a = b` for `struct S {
   volatile int x; } a, b;` strips no qualifier and is a copy of
-  aggregates with a volatile part (modelled, as today, by
-  `agg_vol_store_pending`'s rules or left out, as PLAN.md asks spurious
-  undefined behaviour to be accounted for, not made). The check is in
-  `Red.assignAgg` and the aggregate loads, which on main check only the lvalue's type and so
-  step as an ordinary copy (named in C-SEMANTICS, *Volatile accesses*,
-  under the convention); #162 closes that example with `RedUB.volAgg`
-  and `VolTouchAgg`, over its volatile ranges, and PR 3 replaces that
+  aggregates with a volatile part: on main it is outside the semantics
+  (`Red.loadAgg` and `Red.assignAgg` ask `¬ VolIn`, and `RedUB.volAgg`
+  excludes it too), and PR 3 keeps it so, as PLAN.md asks spurious
+  undefined behaviour to be accounted for, not made. The check is in
+  `Red.assignAgg` and the aggregate loads, for the other case, an
+  aggregate whose lvalue type has no volatile part reaching a volatile
+  object by a cast (`*(struct S *)&v = w` above), which main once
+  stepped as an ordinary copy (named in C-SEMANTICS, *Volatile
+  accesses*, under the convention); #162 closes that case with
+  `RedUB.volAgg` and `VolTouchAgg`, over its volatile ranges, and PR 3 replaces that
   range-based check by this one on the designated object's qualifiers; an access through a volatile-qualified
   aggregate lvalue is the volatile aggregate access above. The order of those
   writes is #212's (initialiser store order), which these rules follow.
@@ -1757,9 +1769,15 @@ After PR 4, with typed blocks and `ByteSame`:
   the inlined sizes and the libatomic-lowered ones, the under-aligned
   ones and `volatile` atomic aggregates still refused. PR 5's own
   coverage stops there too: its aggregate access descriptor in
-  `AtomicNodeIn` does not admit a volatile atomic aggregate, so
-  `atomic_load(&a)` for a `volatile _Atomic(struct S) a` has no step
-  (outside the semantics, not `Step.atomicVolUB`'s `wrong`), since
+  `AtomicNodeIn` does not admit a volatile atomic aggregate, judged by
+  the object, not only the operand's type: the descriptor also asks
+  that the object reached is not volatile (`VolatileAt` and the known
+  designation, as the volatility check reads them), so neither
+  `atomic_load(&a)` nor `atomic_load((_Atomic(struct S) *)(void *)&a)`
+  for a `volatile _Atomic(struct S) a` has a step (the aggregate
+  extension of c17-8's cast-away case is thereby outside the semantics
+  rather than a silent access, and the intake keeps refusing it),
+  which is outside the semantics, not `Step.atomicVolUB`'s `wrong`, since
   `AtomicVolStep` needs a `VolAbi` for the loaded `Val.agg` and `VolAbi`
   has no aggregate case; aggregate volatile events would lift it. A volatile
   atomic access is a `.vol` event (`AtomicVolStep`), and the helper
