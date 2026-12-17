@@ -811,14 +811,17 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   # repetition and would take 10 s on its second, which times out: its
   # row fails with no measurements, and the run goes on to the generated
   # programs, which are ok. The stub logs each compilation's start and
-  # end, so the order is checked too. Each source's two readings are 5
-  # and 7 ns (median 6), and b.c's completed one is 1000 ns, so that a
-  # reading carried over to the next file would move its median. This checks that the deadline
+  # end, so the order is checked too. Each ok source's two readings are
+  # 5 and 7 ns (median 6); b.c's first, completed, attempt alone reads
+  # 1000 ns, so that a reading carried over to the next file would move
+  # its median. b.c's second attempt writes a valid object and time
+  # report before it stalls: outputs on disk do not make it complete. This checks that the deadline
   # fires, not its precision: the margins are wide, for a loaded host.
   stub hang "echo \"start \${src##*/}\" >> '$cb/hang.log'
-case \$PWD in */tests) sleep 0.5 ;; */sub) [ -e '$cb/hang.once' ] && sleep 10; touch '$cb/hang.once' ;; esac
 k='$cb/hang.n-'\${src##*/}; if [ -e \"\$k\" ]; then v=7; else v=5; touch \"\$k\"; fi; case \$src in */sub/b.c) v=1000 ;; esac
-cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": '\$v'}]}' > \"\$r\"; echo \"end \${src##*/}\" >> '$cb/hang.log'"
+cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": '\$v'}]}' > \"\$r\"
+case \$PWD in */tests) sleep 0.5 ;; */sub) [ -e '$cb/hang.once' ] && sleep 10; touch '$cb/hang.once' ;; esac
+echo \"end \${src##*/}\" >> '$cb/hang.log'"
   rm -f "$cb/hang.log" "$cb/hang.once" "$cb"/hang.n-*
   rc=0; cbrun hang --seeds 1 --reps 2 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
   [ $rc -eq 1 ] \
@@ -830,7 +833,7 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
          END { exit !(!bad && w > 0 && t == w) }' "$cb/hang.tsv" \
     && [ "$(grep '^== ' "$cb/hang.err")" = "== tests/sub/b.c: lean-cc timed out (--timeout 2)" ] \
     && pass "codegen-baseline: a compilation past --timeout (a second repetition, after completed ones) times out, fails its row, and the run goes on" \
-    || fail "codegen-baseline with --timeout 2 and a 10 s second repetition (rc=$rc): $(tr '\n' ' ' < "$cb/hang.log")"
+    || fail "codegen-baseline with --timeout 2 and a 10 s second repetition (rc=$rc): $(tr '\n' ' ' < "$cb/hang.log") / $(tr '\t\n' '  ' < "$cb/hang.tsv") / $(grep '^== ' "$cb/hang.err" | tr '\n' ' ')"
   # A compiler that itself exits 124 or 137 (timeout's statuses) did not
   # time out: its row fails with its own exit status.
   for x in 124 137; do
