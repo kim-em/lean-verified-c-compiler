@@ -41,7 +41,9 @@
 #define USE_ROUND_BUILTIN 0
 #define USE_RINT_BUILTIN 0
 
-/* A branch hint: the condition itself. */
+/* A branch hint. glibc's own headers, included above, normally define
+ * __glibc_likely (as __builtin_expect), and that definition is kept; this
+ * plain condition is supplied only when it is absent. */
 #ifndef __glibc_likely
 #define __glibc_likely(cond) (cond)
 #endif

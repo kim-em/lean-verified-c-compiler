@@ -4,7 +4,11 @@
 # Every third-party input used by this repository's tests, benchmarks and
 # software tracker (programs, test suites, benchmarks, generators and their
 # runtime headers, and the tracker's package sources) has exactly one
-# record here. Nothing listed here is committed to this repository: it is
+# record here. The Lean rows of the tracker also use lean.h and the Lean
+# runtime archives, which come from the Lean toolchain that lean-toolchain
+# selects, not from a record here (their records give the pinned Lean
+# sources and the licence). Nothing listed here is committed to this
+# repository: it is
 # fetched at test time (or, for the tracker, at collection time), at the
 # pinned revision, and
 # checked against the sha256 checksums below. CI redistributes nothing.

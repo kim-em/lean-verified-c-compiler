@@ -283,6 +283,13 @@ check("classify: any other definition outside the ABI relation's domain (slice.a
 check("norm: identifiers masked, quoted types kept",
       gen.norm("a parameter of 'printf' has type 'pointer to const char'")
       == "a parameter of '…' has type 'pointer to const char'")
+# A quoted C keyword is part of the message, not an identifier: two
+# reasons that differ only in it stay apart.
+check("norm: quoted C keywords kept, so 'return' and 'double' reasons stay apart",
+      gen.norm("'return' with a value, in function 'f' returning void")
+      == "'return' with a value, in function '…' returning void"
+      and gen.norm("'x' has type 'double'") == "'…' has type 'double'"
+      and gen.norm("'x' has type 'double'") != gen.norm("'x' has type 'float_t'"))
 
 # Every intake diagnostic code of this repository has a rule without a
 # match (its catch-all), so no reason of ours is left unclassified.
@@ -485,12 +492,13 @@ try:
                     diagnostics=[dict(code=c, message="m", repeats=1)
                                  for c in codes], other_errors=[])
     wres_ = dict(results, programs=[refused_("w-fn", "slice.function"),
+                                    refused_("w-fn-b", "slice.function"),
                                     refused_("w-two", "slice.function", "slice.string"),
                                     refused_("w-three", "slice.string", "slice.vla")])
     wubs_, wrules_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
     _, wst_, _ = gen.analyse(wres_, wubs_, wrules_)
     check("analyse: a program's only blocker is the unblocker of all its reasons; others are flagged",
-          wst_["functions"]["only"] == {"w-fn"} and wst_["strings"]["only"] == set()
+          wst_["functions"]["only"] == {"w-fn", "w-fn-b"} and wst_["strings"]["only"] == set()
           and wst_["strings"]["programs"] == {"w-two", "w-three"}
           and gen.unwitnessed(wst_) == ["strings", "vla"])
     # Ruling 7, read narrowly: an unblocker that blocks no program is
@@ -510,8 +518,8 @@ try:
         json.dump(wres_, f)
     wout_ = os.path.join(work, "site-w")
     wrc_ = gen.main(["--results", wpath_, "--out", wout_])
-    werr_ = io.StringIO()
-    with contextlib.redirect_stderr(werr_):
+    werr_, wso_ = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stderr(werr_), contextlib.redirect_stdout(wso_):
         wrc2_ = gen.main(["--results", wpath_, "--out", wout_ + "2", "--check-witnesses"])
     widx_ = open(os.path.join(wout_, "index.html"), encoding="utf-8").read()
     # A missing row or page is a failed check, not an exception that stops
@@ -520,33 +528,39 @@ try:
              for u in ("functions", "strings", "vla")}
     check("generate: each unblocker's only-blocker programs are named and linked; one with none is flagged",
           wrc_ == 0 and wrc2_ == 3
-          and '1: <a href="p/w-fn.html">w-fn</a>' in wrow_["functions"]
+          and '2: <a href="p/w-fn.html">w-fn</a>, <a href="p/w-fn-b.html">w-fn-b</a></td>' in wrow_["functions"]
           and '<span class="tag bg-warning">none</span>' in wrow_["strings"]
           and '<span class="tag bg-warning">none</span>' in wrow_["vla"]
-          and "Flagged, the only blocker of no program" in widx_)
+          # The summary links exactly the flagged unblockers' rows, in order.
+          and '<p>Flagged, the only blocker of no program: <a href="#u-strings">strings</a>, '
+              '<a href="#u-vla">vla</a>.</p>' in widx_)
     # Warning mode (exit 3) still writes every page: the workflow goes on
     # to publish them.
     widx2_ = (open(os.path.join(wout_ + "2", "index.html"), encoding="utf-8").read()
               if os.path.isfile(os.path.join(wout_ + "2", "index.html")) else "")
     check("generate --check-witnesses: exit 3 still writes the flagged index and its linked program pages",
           wrc2_ == 3 and widx2_ == widx_ and "Flagged, the only blocker of no program" in widx2_
-          and all(os.path.isfile(os.path.join(wout_ + "2", "p", n + ".html")) for n in ("w-fn", "w-two", "w-three"))
+          and all(os.path.isfile(os.path.join(wout_ + "2", "p", n + ".html")) for n in ("w-fn", "w-fn-b", "w-two", "w-three"))
           and all(os.path.isfile(os.path.join(wout_ + "2", h)) for h in re.findall(r'href="(p/[a-z-]+\.html)"', widx2_)))
     check("generate: only the unblockers that block some program are listed, in order",
           re.findall(r'<tr id="u-([a-z0-9-]+)">', widx_) == ["strings", "functions", "vla"])
-    check("generate --check-witnesses: one summary line, with the count, not one per unblocker",
-          werr_.getvalue().count("\n") == 1
-          and "generate: 2 unblockers block programs but are the only blocker of none" in werr_.getvalue())
+    check("generate --check-witnesses: one summary line, with the count, not one per unblocker, "
+          "and only the usual line on stdout",
+          werr_.getvalue() == "generate: 2 unblockers block programs but are the only blocker of none "
+                              "(flagged on the page)\n"
+          and wso_.getvalue() == f"generate: wrote {wout_}2/index.html and 4 program pages\n")
     # One flagged unblocker: the summary is in the singular.
     wpath1_ = os.path.join(work, "w1.json")
     with open(wpath1_, "w") as f:
         json.dump(dict(wres_, programs=[refused_("w-fn", "slice.function"),
                                         refused_("w-two", "slice.function", "slice.string")]), f)
-    werr1_ = io.StringIO()
-    with contextlib.redirect_stderr(werr1_):
+    werr1_, wso1_ = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stderr(werr1_), contextlib.redirect_stdout(wso1_):
         wrc1_ = gen.main(["--results", wpath1_, "--out", wout_ + "1", "--check-witnesses"])
-    check("generate --check-witnesses: one flagged unblocker is reported in the singular",
-          wrc1_ == 3 and "generate: 1 unblocker blocks programs but is the only blocker of none" in werr1_.getvalue())
+    check("generate --check-witnesses: one flagged unblocker is reported in the singular, on one line",
+          wrc1_ == 3 and werr1_.getvalue() == "generate: 1 unblocker blocks programs but is the only blocker of none "
+                                              "(flagged on the page)\n"
+          and wso1_.getvalue() == f"generate: wrote {wout_}1/index.html and 2 program pages\n")
     # Once every blocking unblocker is some program's only blocker, the
     # check passes (the tracker's samples are written to make it so).
     wres2_ = dict(wres_, programs=wres_["programs"] + [refused_("w-s", "slice.string"), refused_("w-v", "slice.vla")])
@@ -589,11 +603,11 @@ try:
     # unblockers stay separate reason rows (rstats is keyed by unblocker).
     def refused_m_(name, code, message):
         return dict(refused_(name), diagnostics=[dict(code=code, message=message, repeats=1)])
-    wres3_ = dict(wres_, programs=[refused_m_("b-floor", "unsupported.builtin", "builtin '__builtin_floor' is not supported"),
-                                   refused_m_("b-trap", "unsupported.builtin", "builtin '__builtin_trap' is not supported")])
+    wres3_ = dict(wres_, programs=[refused_m_("b-floor", "unsupported.builtin", "the builtin '__builtin_floor' is not supported"),
+                                   refused_m_("b-trap", "unsupported.builtin", "the builtin '__builtin_trap' is not supported")])
     wpp3_, wst3_, wrs3_ = gen.analyse(wres3_, wubs_, wrules_)
     check("analyse: __builtin_floor and __builtin_trap mask alike but are separate reasons, each under its unblocker",
-          set(wpp3_["b-floor"]) == {"math-builtins"} and set(wpp3_["b-trap"]) != {"math-builtins"}
+          set(wpp3_["b-floor"]) == {"math-builtins"} and set(wpp3_["b-trap"]) == {"frontend"}
           and len(wrs3_) == 2
           and {r["unblocker"]: r["programs"] for r in wrs3_.values()}
           == {"math-builtins": {"b-floor"}, next(iter(wpp3_["b-trap"])): {"b-trap"}}
@@ -700,8 +714,8 @@ try:
     check("generate: the programs table's name cells and the unblockers table's code cells wrap (class name, codes)",
           '<td class="name"><a href="p/fib.html">' in idx and '<td class="codes"><code>' in idx)
     check("generate: the index notes that a frontend refusal hides the unit's later intake reasons",
-          "refuses shows only the frontend's reasons: lean-cc's own intake reasons for it appear once "
-          "the frontend accepts it." in idx)
+          "refuses shows only the frontend's reasons: lean-cc's own intake reasons for it are hidden, "
+          "and may appear once the frontend accepts it." in idx)
     check("generate: the Apache License is published and linked",
           os.path.isfile(os.path.join(outdir, "static", "LICENSE-Apache-2.0.txt"))
           and 'href="static/LICENSE-Apache-2.0.txt"' in idx)
@@ -961,6 +975,10 @@ try:
                           'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c.json")
     wc = cj["programs"][0]
     ctext = json.dumps(cj)
+    # The per-unit `coded` field is new in schema 2: a version-1 file has
+    # no such field, so the generator refuses it rather than misread it.
+    check("collect: writes the schema the generator reads (version 2)",
+          cj["schema"] == collect.SCHEMA == gen.RESULTS_SCHEMA == "lvcc-tracker-results/2")
     check("collect: runs with a relative --gcc and records gcc's run of the classic",
           crc == 0 and wc["results"]["gcc"]["-O1"]["status"] == "ok"
           and wc["results"]["gcc"]["-O1"]["run"] == "reference")
@@ -973,6 +991,25 @@ try:
           work not in ctext and "'inc.h' is a string literal" in wc["diagnostics"][0]["message"])
     check("collect: the standalone driver error kept, the summary dropped",
           wc["other_errors"] == ["scripts/tracker/classics/wc.c: lean-cc: DEPENDENCIES_OUTPUT is set"])
+
+    # The cap, through the collector: the total counts every diagnostic
+    # before the list is cut, so the program is no witness of the kind
+    # that was kept.
+    max_diags_ = collect.MAX_DIAGS
+    collect.MAX_DIAGS = 1
+    try:
+        _, ccap_ = run_collect('echo "$src:1:2: error: s [slice.string]" >&2\n'
+                               'echo "$src:2:2: error: v [slice.vla]" >&2\n'
+                               'echo "lean-cc: $src: outside the slice (2 reasons above)" >&2\nexit 1\n', "ccap.json")
+    finally:
+        collect.MAX_DIAGS = max_diags_
+    ccap_ = ccap_["programs"][0]
+    _, ccst_, _ = gen.analyse(dict(results, programs=[ccap_]), ubs, rules)
+    ckept_ = [u for u, s in ccst_.items() if s["programs"]]
+    check("collect: a capped program records the total before the cap and is no kind's only-blocker program",
+          len(ccap_["diagnostics"]) == 1 and ccap_["diagnostics_total"] == 2 and gen.truncated(ccap_)
+          and len(ckept_) == 1 and ckept_[0] in ("strings", "vla") and ccst_[ckept_[0]]["only"] == set()
+          and gen.unwitnessed(ccst_) == ckept_)
 
     _, c2 = run_collect('echo "lean-cc: internal error: something broke" >&2\nexit 1\n', "c2.json")
     c2 = c2["programs"][0]
@@ -1198,7 +1235,7 @@ try:
     # lean-cc: compiles, but records the include path it was given, and
     # refuses the generated unit with a located diagnostic.
     rcg_, cg_ = run_gen('for a; do case $a in -I*generated) echo "$a" > "' + work + '/gen-inc";; esac; done\n'
-                        'for a; do case $a in *gen.c) echo "$a:1:5: error: m [slice.type]" >&2; '
+                        'for a; do case $a in *gen.c) echo "$a:1:5: error: m in \'$a\' [slice.type]" >&2; '
                         'echo "lean-cc: $a: outside the slice (1 reason above)" >&2; exit 1;; esac; done\n'
                         f'exec {host_gcc} "$@"\n', "cg.json")
     pg_ = cg_["programs"][0]
@@ -1216,12 +1253,16 @@ try:
           rcl_ == 0 and pl_["status"] == "ok" and pl_["run"] == "same"
           and os.path.isfile(os.path.join(work, "gen-link")))
     # Through collection and generation: wc.c refused with a coded reason,
-    # hello.c with none (a summary line only). The program is unclassified
-    # too, so vla is not credited as its only blocker.
+    # a helper unit (no main of its own, so gcc links the two) with none
+    # (a summary line only). The program is unclassified too, so vla is
+    # not credited as its only blocker. The row links but does not run.
+    with open(os.path.join(work, "helper-unit.c"), "w") as f:
+        f.write("int lvcc_helper_value(void) { return 1; }\n")
     tu_ = os.path.join(work, "two-units.toml")
     with open(tu_, "w") as f:
-        f.write('[[program]]\nname = "two"\ntitle = "Two"\nkind = "classic"\nrecord = "repo"\n'
-                'root = "scripts/tracker/classics"\nsrcs = ["wc.c", "hello.c"]\nlink = true\n')
+        f.write('[[program]]\nname = "two"\ntitle = "Two"\nkind = "software"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\n'
+                f'repo_srcs = ["{os.path.join(work, "helper-unit.c")}"]\nlink = true\n')
     stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
              'for a; do case $a in *.c) src=$a;; esac; done\n'
              'case $src in *wc.c) echo "$src:1:2: error: a variable length array [slice.vla]" >&2;; esac\n'
@@ -1236,11 +1277,15 @@ try:
     with open(os.path.join(work, "two.json")) as f:
         tuj_ = json.load(f)
     tuu_ = tuj_["programs"][0]["results"]["lean-cc"]["-O1"]["units"]
+    tug_ = tuj_["programs"][0]["results"]["gcc"]["-O1"]
     _, tus_, _ = gen.analyse(tuj_, wubs_, wrules_)
     tur_ = gen.reasons(tuj_["programs"][0], wrules_)
     check("collect + analyse: a unit refused without a code, beside a coded one, keeps vla from being the only blocker",
           [u_["coded"] for u_ in tuu_.values()] == [True, False]
+          and tug_["status"] == "ok" and tug_["link"] == "ok"
           and set(tur_) == {"vla", "unclassified"} and tus_["vla"]["only"] == set())
+    check("collect: a row that links without run = true links and is never run (no run verdict)",
+          tug_["link"] == "ok" and "run" not in tug_ and "runtime" not in tug_)
     # One unit refused at the frontend, the other at the intake: each
     # unit's own first stage, and the program has both kinds.
     stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
@@ -1258,7 +1303,8 @@ try:
     with open(os.path.join(work, "two-stages.json")) as f:
         tsj_ = json.load(f)
     check("collect + analyse: a frontend refusal in one unit and an intake refusal in another both count",
-          set(gen.reasons(tsj_["programs"][0], wrules_)) == {"return-void-expr", "vla"})
+          tsj_["programs"][0]["results"]["gcc"]["-O1"]["link"] == "ok"
+          and set(gen.reasons(tsj_["programs"][0], wrules_)) == {"return-void-expr", "vla"})
     # A program refused only without a code: unclassified is its only kind
     # (and so listed as its only blocker), which credits no coded kind.
     uo_ = dict(name="w-uncoded", title="u", kind="software", record="zlib", bench=[], units=["a.c"],
@@ -1296,7 +1342,11 @@ try:
     check("collect: a diagnostic in a generated source is shown under generated/, with no host path",
           pg_["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [(d["code"], d["file"]) for d in pg_["diagnostics"]] == [("slice.type", "generated/gen.c")]
-          and work not in json.dumps(cg_))
+          # The generated path inside the message too: the collector's own
+          # scratch directory (lvcc-tracker-*, NAME-generated) is not shown.
+          and re.search(r"^m in '(generated/)?gen\.c'$", pg_["diagnostics"][0]["message"]) is not None
+          and work not in json.dumps(cg_) and not re.search(r"lvcc-tracker-(?!results/)", json.dumps(cg_))
+          and "gentest-generated" not in json.dumps(cg_))
     badgen_ = os.path.join(work, "gen-bad.sh")
     with open(badgen_, "w") as f:
         # Output that is not valid UTF-8 must not abort the collection.
@@ -1467,13 +1517,15 @@ try:
     lerr_ = io.StringIO()
     with contextlib.redirect_stderr(lerr_):
         rcld_, cld_ = run_gen(f'exec {host_gcc} "$@"\n', "cld.json")
-    # Each stream by its own last 4000 bytes (about 200 lines of each):
-    # the last lines are there, those 300 lines earlier are not.
-    check("collect: a failing step's log is shown by its tail, not whole, each stream's 4000 bytes",
+    # Each stream by exactly its own last 4000 bytes, stdout's then
+    # stderr's (about 200 lines of each).
+    lout_ = "".join(f"line {i} of the log\n" for i in range(20000))
+    lerrs_ = "".join(f"err {i} of the log\n" for i in range(20000)) + "the end of stderr\n"
+    check("collect: a failing step's log is shown by its tail, not whole, each stream's last 4000 bytes",
           rcld_ == 0 and cld_["programs"][0]["missing"] == ["generated inputs (gen-loud.sh exited with status 3)"]
-          and "line 19999 of the log" in lerr_.getvalue() and "line 19700 of the log" not in lerr_.getvalue()
-          and "err 19999 of the log" in lerr_.getvalue() and "err 19700 of the log" not in lerr_.getvalue()
-          and "the end of stderr" in lerr_.getvalue() and len(lerr_.getvalue()) <= 8000)
+          and lout_[-4000:] + lerrs_[-4000:] in lerr_.getvalue()
+          and "line 19700 of the log" not in lerr_.getvalue() and "err 19700 of the log" not in lerr_.getvalue()
+          and len(lerr_.getvalue()) <= 8000 + 200)
     # A link-args with a NUL byte (say, UTF-16 without a BOM, which decodes
     # as UTF-8) fails its own row too.
     nulla_ = os.path.join(work, "gen-nulla.sh")
@@ -1667,7 +1719,11 @@ try:
         finally:
             os.chdir(cwd)
     check("collect: an option spelling the driver rewrites (alias, separate operand) is refused in programs.toml",
-          len(rw_) == 5 and all(m_ and f"give '{k_}' joined" in m_ for k_, m_ in rw_.items()))
+          len(rw_) == 5
+          and all(m_ and f"give '{k_}' joined" in m_ for k_, m_ in rw_.items() if k_ != "--pedantic-errors")
+          # An alias is named with its canonical spelling, not told to join an operand.
+          and "give '-pedantic-errors', the spelling lean-cc quotes, not its alias '--pedantic-errors'"
+              in (rw_["--pedantic-errors"] or "") and "joined" not in (rw_["--pedantic-errors"] or ""))
     check("collect: the driver's -Werror refusal (with C input yet) is a driver.option refusal, the frontend unblocker",
           p57["results"]["lean-cc"]["-O1"]["status"] == "refused" and p57["other_errors"] == []
           and [d["code"] for d in p57["diagnostics"]] == ["driver.option"]
@@ -2726,10 +2782,35 @@ check("programs.toml: each package row has the sources, flags, inputs and run se
       and all(prow_[n_]["gen"] == ["scripts/tracker/packages/lean/emit.sh", s_]
               and prow_[n_]["gen_srcs"] == [s_ + ".c"] and prow_[n_]["run"] is True
               for n_, s_ in LEAN_ROWS.items()))
+QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
+              "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
+              "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",
+              "host.c", "host_cmd.c", "in_null.c", "keys.c", "mathlib.c", "menu.c", "model.c", "net_loop.c",
+              "net_main.c", "net_none.c", "nonintel.c", "pr_cmds.c", "pr_edict.c", "pr_exec.c", "r_aclip.c",
+              "r_alias.c", "r_bsp.c", "r_draw.c", "r_edge.c", "r_efrag.c", "r_light.c", "r_main.c", "r_misc.c",
+              "r_part.c", "r_sky.c", "r_sprite.c", "r_surf.c", "r_vars.c", "sbar.c", "screen.c", "snd_null.c",
+              "sv_main.c", "sv_move.c", "sv_phys.c", "sv_user.c", "sys_null.c", "vid_null.c", "view.c", "wad.c",
+              "world.c", "zone.c", "net_vcr.c"]
+# Each row reads the record docs/TRACKER.md's table gives it.
+check("programs.toml: each package row uses the record docs/TRACKER.md gives it",
+      {n_: prow_[n_].get("record") for n_ in ("nauty-geng", "quake", "glibc-libm", "sqlite3-shell", "linux-lib",
+                                               *LEAN_ROWS)}
+      == {"nauty-geng": "nauty", "quake": "quake", "glibc-libm": "glibc-libm", "sqlite3-shell": "sqlite",
+          "linux-lib": "linux-lib", **{n_: "lean4-compile-bench" for n_ in LEAN_ROWS}}
+      and manifest_.get("sqlite", {}).get("kind") == "bench")
+# Every repository file a package row names exists (its own sources,
+# include directories, generation script and input).
+prepo_ = [(n_, f_) for n_ in ("nauty-geng", "quake", "glibc-libm", "sqlite3-shell", "linux-lib", *LEAN_ROWS)
+          for f_ in (prow_[n_].get("repo_srcs", []) + prow_[n_].get("repo_incs", [])
+                     + prow_[n_].get("gen", [])[:1] + ([prow_[n_]["stdin"]] if prow_[n_].get("stdin") else []))]
+check("programs.toml: every repository input a package row names exists"
+      + "".join(f"; missing {n_}: {f_}" for n_, f_ in prepo_ if not os.path.exists(os.path.join(ROOT, f_))),
+      prepo_ and all(os.path.exists(os.path.join(ROOT, f_)) for _, f_ in prepo_))
 check("programs.toml: each package row has all its units, its own files, and links",
       prow_["nauty-geng"]["srcs"] == ["geng.c", "gtools.c", "nauty.c", "nautil.c", "naugraph.c", "schreier.c", "naurng.c"]
-      and all(n_ in prow_["quake"]["srcs"] for n_ in ("sys_null.c", "vid_null.c", "snd_null.c", "cd_null.c",
-                                                       "in_null.c", "net_none.c", "host.c", "world.c"))
+      and prow_["quake"]["srcs"] == QUAKE_SRCS
+      # Quake's sin and cos and the shell's math functions: both link libm.
+      and prow_["quake"].get("libs") == ["-lm"] and prow_["sqlite3-shell"].get("libs") == ["-lm"]
       and prow_["quake"]["repo_srcs"] == ["scripts/tracker/packages/quake/chase-unit.c",
                                           "scripts/tracker/packages/quake/glue.c"]
       and prow_["glibc-libm"]["repo_srcs"] == ["scripts/tracker/packages/glibc-libm/driver.c"]
@@ -2831,13 +2912,18 @@ for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "righ
         for a_ in ("libc++abi.a", "libgmp.a"):
             open(os.path.join(llib_, a_), "w").close()
         lall_ = {n_: emit_(s_) for n_, s_ in LEAN_ROWS.items()}
+        # Each row's whole link-args, in order: the runtime's archives, then
+        # every optional one shipped, then the system libraries.
+        lwant_ = ([llib_ + "/lean/" + a_ for a_ in ("libInit.a", "libleanrt.a", "libInit.a", "libleanrt.a",
+                                                     "libcadical.a")]
+                  + [llib_ + "/" + a_ for a_ in ("libc++.a", "libc++abi.a", "libgmp.a", "libuv.a")]
+                  + ["-lpthread", "-ldl", "-lm"])
         check("packages: emit.sh emits each Lean row's source, linking every optional archive shipped, in order",
               all(p_.returncode == 0 and open(os.path.join(g_, s_ + ".c")).read()
                   == f"/* emitted from {lfake_}/tests/compile_bench/{s_}.lean */\n"
-                  for (g_, p_), s_ in zip(lall_.values(), LEAN_ROWS.values()))
-              and open(os.path.join(lall_["lean-deriv"][0], "link-args")).read().splitlines()[5:]
-              == [llib_ + "/" + a_ for a_ in ("libc++.a", "libc++abi.a", "libgmp.a", "libuv.a")]
-              + ["-lpthread", "-ldl", "-lm"])
+                  and os.path.isfile(os.path.join(g_, "link-args"))
+                  and open(os.path.join(g_, "link-args")).read().splitlines() == lwant_
+                  for (g_, p_), s_ in zip(lall_.values(), LEAN_ROWS.values())))
         # Without any one of the runtime's archives emit.sh stops, rather
         # than leave the linker to find a library elsewhere.
         lmiss_ = {}

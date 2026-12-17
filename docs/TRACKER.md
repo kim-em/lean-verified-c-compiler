@@ -21,7 +21,7 @@ No other verified C compiler is run, read or shown (decision 47).
 | `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0); `wc.input` is the word count's standard input |
 | `scripts/tracker/tomlsubset.py` | reads the subset of TOML the two tables use (Python 3.9 and later; `tomllib` needs 3.11) |
 | `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule that fits wins. Update the `prs` and `issues` when PRs open or merge |
-| `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/1`) |
+| `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/2`; version 2 records, for each of lean-cc's units, whether one of its reasons has a code, and the generator reads no other version) |
 | `scripts/tracker/generate.py` | writes the static pages from that results file, the benchmark results files and the unblocker table |
 | `scripts/tracker/static/` | the stylesheets (see *Look*) |
 | `.github/workflows/tracker.yml` | collects, generates and deploys |
@@ -61,9 +61,10 @@ keeps the fastest of N; the default is 1). A program *compiles* with
 benchmarks, the classics and the package rows with `link`), the link succeeds: it exits 0, writes
 the executable and, for `lean-cc`, reports no failure (a panic) on the way. A classic, or a package row with `run`, is also run (with
 its `args` and `stdin` file, if any) at every level, and its standard output and exit
-status are compared with gcc `-O1`'s (gcc `-O1` runs first; a run killed
-by a signal is `crashed`, and one whose executable cannot be started
-`not started`: neither is ever a reference or a match, or timed; and
+status are compared with gcc `-O1`'s (gcc `-O1` runs first; a run's own
+failure comes first: one that times out is `timeout`, one killed
+by a signal `crashed`, and one whose executable cannot be started
+`not started`, whatever gcc's run did: none is ever a reference or a match, or timed; and
 only a gcc `-O1` run that exits 0 is a reference, every row that runs
 exiting 0 on success: one that exits with another status is shown as `exit
 status N`, and the other runs then have `no reference`). A run whose output matches is then
@@ -90,7 +91,8 @@ lean-cc rightly rejects, so such an override would show as a lean-cc
 refusal of the classic.
 Every compiler gets `-std=gnu17`, lean-cc's default dialect, which pins
 the language whatever a compiler's own default is (GCC 15 and later
-default to GNU C23).
+default to GNU C23); so does the host compiler that builds the
+`linux-lib` row's CRC table generator (`gen-crc32table.sh`).
 Options: `--gcc` (default `gcc`; CI uses Ubuntu's `gcc-11` package, a GCC
 11 reference for compile times, not the protocol's pinned GCC 11.5.0 build;
 a compiler given by a path is resolved against the caller's directory),
@@ -180,7 +182,9 @@ The refusal reasons are `lean-cc`'s diagnostics at `-O1` (lines
 MESSAGE [CODE]` and the frontend's `lean-cfront: error: MESSAGE [CODE]`).
 A diagnostic that recurs (a header's, in every unit that includes it) is
 listed once and counted once per distinct unit. Locations are shown
-relative to the program's `tests/MANIFEST` record or to this repository;
+relative to the program's `tests/MANIFEST` record, to this repository, or,
+for a source the row generates (a Lean row's emitted C), to the generation
+directory as `generated/FILE`;
 system headers keep their path, and any other path, also inside a
 message (quoted paths with spaces too, and a missing include's unquoted
 path with spaces or colons, up to its `: No such file or directory`), is reduced to its file name, so no host path is published. The
@@ -382,7 +386,10 @@ without codes has `unclassified` as its only kind);
 `generate.py --check-witnesses` exits 3 when any is; the tracker workflow
 turns that into a warning annotation, never a failure, since a failing
 step would stop the page from publishing. The rows keep their order. A reason is a diagnostic
-code with its message, with quoted identifiers masked (`function '…' is
+code with its message, or, for a unit refused without a code, the
+synthetic `refused without a diagnostic code` (under `unclassified`;
+it has no diagnostic, so its count is 0 and the programs it lists are
+what it records); with quoted identifiers masked (`function '…' is
 variadic`), so the same refusal in different functions is one row; two
 messages that mask alike but go to different unblockers (`__builtin_floor`
 and `__builtin_trap`) are separate rows.
@@ -397,10 +404,10 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
 `return-void-expr` (`stmt.return-value`). A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
-`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter whose type the default argument promotions change, such as `_Atomic short`; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A known double count: a variadic definition also gets `slice.function`'s "is variadic", the message a variadic call gets too, so it counts under `varargs-calls` as well and is neither unblocker's only blocker, until the intake tells the two apart (#335).
+`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A known double count: a variadic definition also gets `slice.function`'s "is variadic", the message a variadic call gets too, so it counts under `varargs-calls` as well and is neither unblocker's only blocker, until the intake tells the two apart (#335).
 A unit the frontend refuses shows only the frontend's reasons: lean-cc's
-own intake reasons for it appear once the frontend accepts it, and the
-index says so.
+own intake reasons for it are hidden, and may appear once the frontend
+accepts it, and the index says so.
 
 ## Deployment and security
 

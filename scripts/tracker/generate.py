@@ -30,7 +30,7 @@ import tomlsubset  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 REPO_URL = "https://github.com/kim-em/lean-verified-c-compiler"
-RESULTS_SCHEMA = "lvcc-tracker-results/1"
+RESULTS_SCHEMA = "lvcc-tracker-results/2"
 BENCH_SCHEMA = "lvcc-bench-results/1"
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 URL = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -46,6 +46,12 @@ STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt", "ban
 # the left.
 QUOTED = re.compile(r"'([^']*)'")
 QUOTED_IDENT = re.compile(r"'[A-Za-z_$][A-Za-z0-9_$.]*'")
+# C17 6.4.1's keywords: a quoted keyword names a type or construct, not an
+# identifier, and is kept (`'double'`, `'return'`).
+C_KEYWORDS = frozenset("""auto break case char const continue default do double else enum extern float for
+goto if inline int long register restrict return short signed sizeof static struct switch typedef union
+unsigned void volatile while _Alignas _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn
+_Static_assert _Thread_local""".split())
 
 
 def esc(x):
@@ -443,7 +449,9 @@ def provenance(b):
 # --- Analysis ------------------------------------------------------------
 
 def norm(message):
-    return QUOTED_IDENT.sub("'…'", message)
+    """MESSAGE with its quoted identifiers masked, so that one reason about
+    different names is one row; quoted keywords are kept."""
+    return QUOTED_IDENT.sub(lambda m: m.group(0) if m.group(0)[1:-1] in C_KEYWORDS else "'…'", message)
 
 
 def program_status(p):
@@ -667,9 +675,9 @@ KIND_ORDER = {"benchmark": 0, "software": 1, "classic": 2}
 
 def program_groups(progs, per_prog, ubs):
     """The rows of the programs table, in groups: the programs lean-cc
-    compiles first; then the refused ones, roughly in the order they will
-    compile (by the latest unblocker each waits for, then by how many it
-    waits for); then those not collected or failing otherwise. Within a
+    compiles first; then the refused ones, ordered by their observed
+    blockers (by the latest unblocker each waits for, then by how many it
+    waits for; later stages may refuse more); then those not collected or failing otherwise. Within a
     group, and for ties, the order of programs.toml by kind is kept."""
     pos = {p["name"]: (KIND_ORDER.get(p.get("kind"), 9), i) for i, p in enumerate(progs)}
     ok = [p for p in progs if program_status(p) == "ok"]
@@ -681,7 +689,7 @@ def program_groups(progs, per_prog, ubs):
         latest = max((ubs[u]["order"] for u in us), default=0)
         return (latest, len(us), pos[p["name"]])
     groups = [("Compiles", sorted(ok, key=lambda p: pos[p["name"]])),
-              ("Refused, roughly in the order they will compile", sorted(refused, key=when)),
+              ("Refused, ordered by observed blockers", sorted(refused, key=when)),
               ("Not collected, or failed otherwise", sorted(other, key=lambda p: pos[p["name"]]))]
     return [(label, g) for label, g in groups if g]
 
@@ -792,7 +800,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                "before any unit is read hides everything after it). A kind that blocks programs but is the only blocker of "
                "none is flagged: no collected program has it as its only observed blocker. A unit that lean-c-frontend "
                "refuses shows only the frontend's reasons: lean-cc's own intake reasons for it "
-               "appear once the frontend accepts it.</p>")
+               "are hidden, and may appear once the frontend accepts it.</p>")
     flagged = unwitnessed(ustats)
     if flagged:
         out.append("<p>Flagged, the only blocker of no program: "
