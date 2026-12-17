@@ -15882,6 +15882,14 @@ MUTATIONS += [
                  "      ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v\n",
                  "      stk = .pending f args hist rt e c k a :: stk'\n")],
          test=(C_TESTS_DEEP, "env_ret_bad_bool_not_ub")),
+    dict(id="rf-envresp-decode-callin",
+         what="EnvRespOK: a call in's arguments need not be values of the parameters' types (OfAbiList) to be undefined",
+         file=C_STEP,
+         hunks=[("        args.map (fun a => some a.shape) ∧\n"
+                 "      ∃ m₂ vs, OfAbiList L.target (L.comps u) (L.enums u) m (body.params.toList.map (·.incoming.ty.nonAtomic))\n"
+                 "        args m₂ vs\n",
+                 "        args.map (fun a => some a.shape)\n")],
+         test=(C_TESTS_SHAPE, "callIn_unread_not_respOK")),
 ]
 
 if __name__ == "__main__":

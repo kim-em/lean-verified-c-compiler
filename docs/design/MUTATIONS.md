@@ -5570,3 +5570,4 @@ in the memory model itself, so it has no row.
 | `rf-envplace-closure-byte` | C/Env | EnvPlaceFail.readClosure: the read's byte need not be the one exposure gives | C/SemTestsDeep `env_read_closure_wrong_byte` | not measured |
 | `rf-envresp-pending` | C/Step | EnvRespOK: a step of a call (envStep) need not have a pending call to be undefined | C/SemTestsDeep `env_read_no_pending` | not measured |
 | `rf-envresp-decode` | C/Step | EnvRespOK: a return need not be a value of the pending call's type (OfAbiRet) to be undefined | C/SemTestsDeep `env_ret_bad_bool_not_ub` | not measured |
+| `rf-envresp-decode-callin` | C/Step | EnvRespOK: a call in's arguments need not be values of the parameters' types (OfAbiList) to be undefined | C/SemTestsAbiShape `callIn_unread_not_respOK` | not measured |
