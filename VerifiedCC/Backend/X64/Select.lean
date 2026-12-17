@@ -385,7 +385,7 @@ def zeroTemps (f : Cfg.Func) : List Mx.Instr :=
 def paramStores (f : Cfg.Func) : List Mx.Instr :=
   f.params.zipIdx.map fun p => .store (Mx.width p.1.2) { base := .slot p.1.1 } (.reg (paramReg p.2))
 
-/-- The new entry block: zero the temporaries' registers, store each
+/-- The new entry block: zero the live temporaries' registers, store each
 argument into its parameter slot, then jump to `Cfg`'s entry. -/
 def entryBlock (f : Cfg.Func) : Mx.Block :=
   { params := [],

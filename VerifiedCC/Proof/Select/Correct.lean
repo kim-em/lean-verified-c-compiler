@@ -68,7 +68,7 @@ theorem run_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     SilentBad (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) ∨
       ((∃ l t', Step (gs.map (selectWith opt)) FL (.run { a with regs := ρ } rest term stk m') l t') ∧
         ∀ l t', Step (gs.map (selectWith opt)) FL (.run { a with regs := ρ } rest term stk m') l t' →
-          ∃ i' s', R gs opt FL i' t' s' ∧ (Plus (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) l.toList s' ∨
+          ∃ i' s', RS gs opt FL i' t' s' ∧ (Plus (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) l.toList s' ∨
             (Star (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) l.toList s' ∧ i' < rest.length))) := by
   rcases itemOK hgs hwf hB with hbad | ⟨ρs, ms, C, hc, hes, hprog, hmatch⟩
   · exact .inl hbad
@@ -87,7 +87,7 @@ theorem run_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     have hrest := List.append_cancel_left hcode; subst hrest
     refine .inr ⟨⟨_, _, Step.exec h1⟩, fun l t' hs => ?_⟩
     obtain ⟨rfl, rfl⟩ := step_exec_det h1 hs
-    refine ⟨_, _, R.run (a := a) (ρ := ρ₁) (m' := m₁) (done := done ++ [i]) (rest := more ++ C) hB (by rw [hc, ← htl]; simp)
+    refine ⟨_, _, R.rs <| R.run (a := a) (ρ := ρ₁) (m' := m₁) (done := done ++ [i]) (rest := more ++ C) hB (by rw [hc, ← htl]; simp)
       ⟨more, by rw [← htl]; simp⟩ (by rw [execs_append hex]; simp [execs, h1]), .inr ⟨Star.refl _, ?_⟩⟩
     simp
 
@@ -99,7 +99,7 @@ theorem entry_cases {a : Act} {rest : List Mx.Instr} {stk : List Mx.Frame} {m : 
     (hB : Bnd gs opt FL { a with regs := ρ' } (selBlock opt blk).body (selBlock opt blk).term stk m' fa blk.body blk.term fstk) :
     (∃ l t', Step (gs.map (selectWith opt)) FL (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t') ∧
       ∀ l t', Step (gs.map (selectWith opt)) FL (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t' →
-        ∃ i' s', R gs opt FL i' t' s' ∧ (Plus (Cfg.flatLTS gs FL) (.run fa blk.body blk.term fstk m') l.toList s' ∨
+        ∃ i' s', RS gs opt FL i' t' s' ∧ (Plus (Cfg.flatLTS gs FL) (.run fa blk.body blk.term fstk m') l.toList s' ∨
           (Star (Cfg.flatLTS gs FL) (.run fa blk.body blk.term fstk m') l.toList s' ∧
             i' < rest.length + 1 + (selBlock opt blk).body.length)) := by
   cases rest with
@@ -113,12 +113,12 @@ theorem entry_cases {a : Act} {rest : List Mx.Instr} {stk : List Mx.Frame} {m : 
     cases hs with
     | jmp htk' =>
       rw [htk] at htk'; cases htk'
-      exact ⟨_, _, R.bnd hB, .inr ⟨Star.refl _, by simp⟩⟩
+      exact ⟨_, _, (R.bnd hB).rs, .inr ⟨Star.refl _, by simp⟩⟩
   | cons i more =>
     obtain ⟨ρ₁, m₁, h1, h2⟩ := execs_cons_inv hex
     refine ⟨⟨_, _, Step.exec h1⟩, fun l t' hs => ?_⟩
     obtain ⟨rfl, rfl⟩ := step_exec_det h1 hs
-    exact ⟨_, _, R.entry (a := { a with regs := ρ₁ }) h2 hfn hblk hpar hB, .inr ⟨Star.refl _, by simp⟩⟩
+    exact ⟨_, _, (R.entry (a := { a with regs := ρ₁ }) h2 hfn hblk hpar hB).rs, .inr ⟨Star.refl _, by simp⟩⟩
 
 /-! ### The environment -/
 
@@ -239,7 +239,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     {fstk : List Cfg.FFrame} {m : FMem} {sp : Nat} {h : Flat.Heap} (hs : StkRel gs opt FL stk fstk) (hi : StkInv FL stk)
     (hn : Cfg.NotInternal fstk) (hnest : Nested (Mx.envTop stk sp) stk) (htop : sp ≤ FL.top) (hmap : Mapped FL m)
     {l : Option C.Event} {t' : Mx.State} (hst : Step (gs.map (selectWith opt)) FL (.wait stk m sp h) l t') :
-    ∃ i' s', R gs opt FL i' t' s' ∧ Plus (Cfg.flatLTS gs FL) (.wait fstk m sp h) l.toList s' := by
+    ∃ i' s', RS gs opt FL i' t' s' ∧ Plus (Cfg.flatLTS gs FL) (.wait fstk m sp h) l.toList s' := by
   cases hst with
   | @extRet a ret is t stk' m' sp' h v ops m'' ρ hfits hresp hρ =>
     cases hs with
@@ -249,15 +249,15 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
         rcases resp_widen (.cons (.pending hA hbody hdst hdf) hrest hout) hresp with hr | hr
         · cases hres : Cfg.ofAbiRet fret v with
           | none =>
-            exact ⟨0, _, R.envWrong, Plus.single' (l := some _)
+            exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
               (Cfg.FStep.envWrong ⟨_, _, _, _, _, _, _, rfl, .inr ⟨_, hr, hres⟩⟩)⟩
           | some res =>
             obtain ⟨temps, hset, hreg⟩ := ext_set (env := fa.temps) (ρ0 := a.regs) (S := funcTemps fa.fn) hdst hdf hres
-            refine ⟨_, _, R.bnd (a := { a with regs := ρ, heap := heapAfter h ops }) ?_,
+            refine ⟨_, _, R.rs <| R.bnd (a := { a with regs := ρ, heap := heapAfter h ops }) ?_,
               Plus.single' (l := some _) (Cfg.FStep.extRet hr hres hset)⟩
             exact { code := rfl, term := rfl, act := hA.updateH (hreg ρ hρ hA.on.regs) rfl, body := hbody,
                     srel := hrest, sinv := hi.2, ainv := hi.1, out := hout, mem := resp_mapped hmap hresp }
-        · exact ⟨0, _, R.envWrong, Plus.single' (l := some _)
+        · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
             (Cfg.FStep.envWrong ⟨_, _, _, _, _, _, _, rfl, .inl hr⟩)⟩
   | @callIn _ _ _ _ f args ops m' u fn' fr sp' b ρ hresp hfind hfit hfr hsp hlo hblk hin =>
     obtain ⟨fn, hfind', rfl⟩ := findByAddr_sel hfind
@@ -276,7 +276,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
         hainv (resp_mapped hmap hresp) htypes hin (fun _ => rfl) rfl
       exact ⟨_, _, hR _ rfl, Plus.single' (l := some _)
         (Cfg.FStep.callIn hn hfind' hr hvs hsp' hfr hlo hbp hblk')⟩
-    · exact ⟨0, _, R.envWrong, Plus.single' (l := some _) (Cfg.FStep.envWrong ⟨hn, .inl hr⟩)⟩
+    · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _) (Cfg.FStep.envWrong ⟨hn, .inl hr⟩)⟩
   | @callInFault _ _ _ _ f args ops m' u fn' fr sp' hresp hfind hfit hfr hsp hlt =>
     obtain ⟨fn, hfind', rfl⟩ := findByAddr_sel hfind
     rw [selFunc_params] at hfit
@@ -284,22 +284,22 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     have hsp' : Cfg.EnvSP FL fstk sp sp' := by
       obtain ⟨h1, h2, h3⟩ := hsp; exact ⟨h1, h2, hs.envTop sp ▸ h3⟩
     rcases resp_widen hs hresp with hr | hr
-    · exact ⟨0, _, R.fault, Plus.single' (l := some _) (Cfg.FStep.callInFault hn hfind' hr hvs hsp' hfr hlt)⟩
-    · exact ⟨0, _, R.envWrong, Plus.single' (l := some _) (Cfg.FStep.envWrong ⟨hn, .inl hr⟩)⟩
+    · exact ⟨0, _, R.fault.rs, Plus.single' (l := some _) (Cfg.FStep.callInFault hn hfind' hr hvs hsp' hfr hlt)⟩
+    · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _) (Cfg.FStep.envWrong ⟨hn, .inl hr⟩)⟩
   | exit hresp =>
     rcases resp_widen hs hresp with hr | hr
-    · exact ⟨0, _, R.halted, Plus.single' (l := some _) (Cfg.FStep.exit hr)⟩
-    · exact ⟨0, _, R.envWrong, Plus.single' (l := some _) (Cfg.FStep.envWrong hr)⟩
+    · exact ⟨0, _, R.halted.rs, Plus.single' (l := some _) (Cfg.FStep.exit hr)⟩
+    · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _) (Cfg.FStep.envWrong hr)⟩
   | abort hresp =>
     rcases resp_widen hs hresp with hr | hr
-    · exact ⟨0, _, R.halted, Plus.single' (l := some _) (Cfg.FStep.abort hr)⟩
-    · exact ⟨0, _, R.envWrong, Plus.single' (l := some _) (Cfg.FStep.envWrong hr)⟩
+    · exact ⟨0, _, R.halted.rs, Plus.single' (l := some _) (Cfg.FStep.abort hr)⟩
+    · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _) (Cfg.FStep.envWrong hr)⟩
   | envIdle =>
     cases hs with
     | cons hfr hrest hout =>
       cases hfr with
       | pending hA hbody hdst hdf =>
-        exact ⟨0, _, R.wait (.cons (.pending hA hbody hdst hdf) hrest hout) hi hn hnest htop hmap rfl,
+        exact ⟨0, _, R.rs <| R.wait (.cons (.pending hA hbody hdst hdf) hrest hout) hi hn hnest htop hmap rfl,
           Plus.single' (l := none) Cfg.FStep.envIdle⟩
   | envStep hresp =>
     cases hs with
@@ -308,12 +308,12 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       | pending hA hbody hdst hdf =>
         have hs' := StkRel.cons (.pending hA hbody hdst hdf) hrest hout
         rcases resp_widen hs' hresp with hr | hr
-        · exact ⟨0, _, R.wait hs' hi hn hnest htop (resp_mapped hmap hresp) rfl,
+        · exact ⟨0, _, R.rs <| R.wait hs' hi hn hnest htop (resp_mapped hmap hresp) rfl,
             Plus.single' (l := some _) (Cfg.FStep.envStep hr)⟩
-        · exact ⟨0, _, R.envWrong, Plus.single' (l := some _)
+        · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
             (Cfg.FStep.envWrong ⟨_, _, _, _, _, _, _, rfl, hr⟩)⟩
   | @envBad _ _ _ _ ev hw =>
-    refine ⟨0, _, R.envWrong, Plus.single' (l := some ev) (Cfg.FStep.envWrong ?_)⟩
+    refine ⟨0, _, R.envWrong.rs, Plus.single' (l := some ev) (Cfg.FStep.envWrong ?_)⟩
     match ev, hw with
     | .extRet v ops, ⟨a, r, rest, t, stk', hstk, hw⟩ =>
       subst hstk
@@ -355,6 +355,38 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
         | pending hA hbody hdst hdf =>
           exact ⟨_, _, _, _, _, _, _, rfl, respBad_widen (.cons (.pending hA hbody hdst hdf) hrest hout) hw⟩
 
+/-! ### Transport along `SEq` -/
+
+theorem sim_lift {s₀ s : Cfg.FState} (hE : SEq s₀ s) {P : Cfg.FState → Prop}
+    (hP : ∀ {x y}, SEq x y → P x → P y)
+    (h : SilentBad (Cfg.flatLTS gs FL) s₀ ∨ ∃ s', Star (Cfg.flatLTS gs FL) s₀ [] s' ∧ P s') :
+    SilentBad (Cfg.flatLTS gs FL) s ∨ ∃ s', Star (Cfg.flatLTS gs FL) s [] s' ∧ P s' := by
+  rcases h with h | ⟨s', hs, hp⟩
+  · exact .inl (silentBad_sim hE h)
+  · obtain ⟨u, hu, hEu⟩ := star_sim hE hs
+    exact .inr ⟨u, hu, hP hEu hp⟩
+
+theorem step_lift {s₀ s : Cfg.FState} (hE : SEq s₀ s) {t' : Mx.State} {l : Option C.Event} {i : Nat}
+    (h : SilentBad (Cfg.flatLTS gs FL) s₀ ∨ ∃ i' s', RS gs opt FL i' t' s' ∧
+      (Plus (Cfg.flatLTS gs FL) s₀ l.toList s' ∨ (Star (Cfg.flatLTS gs FL) s₀ l.toList s' ∧ i' < i))) :
+    SilentBad (Cfg.flatLTS gs FL) s ∨ ∃ i' s', RS gs opt FL i' t' s' ∧
+      (Plus (Cfg.flatLTS gs FL) s l.toList s' ∨ (Star (Cfg.flatLTS gs FL) s l.toList s' ∧ i' < i)) := by
+  rcases h with h | ⟨i', s', ⟨s'', hE', hR⟩, hp | ⟨hs, hlt⟩⟩
+  · exact .inl (silentBad_sim hE h)
+  · obtain ⟨u, hu, hEu⟩ := plus_sim hE hp
+    exact .inr ⟨i', u, ⟨s'', hE'.trans hEu, hR⟩, .inl hu⟩
+  · obtain ⟨u, hu, hEu⟩ := star_sim hE hs
+    exact .inr ⟨i', u, ⟨s'', hE'.trans hEu, hR⟩, .inr ⟨hu, hlt⟩⟩
+
+theorem progress_lift {s₀ s : Cfg.FState} (hE : SEq s₀ s) {Q : Prop}
+    (h : SilentBad (Cfg.flatLTS gs FL) s₀ ∨ (∃ s', Star (Cfg.flatLTS gs FL) s₀ [] s' ∧ (Cfg.flatLTS gs FL).Stuck s') ∨ Q) :
+    SilentBad (Cfg.flatLTS gs FL) s ∨ (∃ s', Star (Cfg.flatLTS gs FL) s [] s' ∧ (Cfg.flatLTS gs FL).Stuck s') ∨ Q := by
+  rcases h with h | ⟨s', hs, hst⟩ | h
+  · exact .inl (silentBad_sim hE h)
+  · obtain ⟨u, hu, hEu⟩ := star_sim hE hs
+    exact .inr (.inl ⟨u, hu, stuck_sim hEu hst⟩)
+  · exact .inr (.inr h)
+
 /-! ### The simulation -/
 
 theorem silentBad_of {s : Cfg.FState} (h : s = .wrong ∨ s = .envWrong) : SilentBad (Cfg.flatLTS gs FL) s := by
@@ -369,9 +401,10 @@ theorem StkRel.nil_iff {stk : List Mx.Frame} {fstk : List Cfg.FFrame} (h : StkRe
 /-- The backward simulation of selection. -/
 def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
     BSim (Mx.lts (gs.map (selectWith opt)) FL) (Cfg.flatLTS gs FL) where
-  R := R gs opt FL
+  R := RS gs opt FL
   final := by
-    intro i t s hR hf
+    rintro i t s ⟨s₀, hE, hR⟩ hf
+    refine sim_lift hE (fun h => h.final) ?_
     cases hR with
     | wrong => exact .inl (silentBad_of (.inl rfl))
     | envWrong => exact .inl (silentBad_of (.inr rfl))
@@ -385,26 +418,30 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
     | run => exact hf.elim
     | entry => exact hf.elim
   ub := by
-    intro i t s hR hu
+    rintro i t s ⟨s₀, hE, hR⟩ hu
+    refine silentBad_sim hE ?_
     cases hR with
     | wrong => exact silentBad_of (.inl rfl)
     | envWrong => exact silentBad_of (.inr rfl)
     | _ => exact hu.elim
   envBad := by
-    intro i t s hR hu
+    rintro i t s ⟨s₀, hE, hR⟩ hu
+    refine silentBad_sim hE ?_
     cases hR with
     | wrong => exact silentBad_of (.inl rfl)
     | envWrong => exact silentBad_of (.inr rfl)
     | _ => exact hu.elim
   trap := by
-    intro i t s hR ht
+    rintro i t s ⟨s₀, hE, hR⟩ ht
+    refine sim_lift hE (fun h => h.trap) ?_
     cases hR with
     | wrong => exact .inl (silentBad_of (.inl rfl))
     | envWrong => exact .inl (silentBad_of (.inr rfl))
     | trapped => exact .inr ⟨_, .refl _, trivial⟩
     | _ => exact ht.elim
   progress := by
-    intro i t s hR hf
+    rintro i t s ⟨s₀, hE, hR⟩ hf
+    refine progress_lift hE ?_
     cases hR with
     | wrong => exact .inl (silentBad_of (.inl rfl))
     | envWrong => exact .inl (silentBad_of (.inr rfl))
@@ -420,7 +457,8 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
       obtain ⟨⟨l, t', hst⟩, -⟩ := entry_cases hex hfn hblk hpar hB
       exact .inr (.inr (.inr (.inr ⟨l, t', hst⟩)))
   step := by
-    intro i t s l t' hR hst
+    rintro i t s l t' ⟨s₀, hE, hR⟩ hst
+    refine step_lift hE ?_
     cases hR with
     | wrong => exact .inl (silentBad_of (.inl rfl))
     | envWrong => exact .inl (silentBad_of (.inr rfl))
@@ -452,7 +490,7 @@ theorem correct_with (opt : List Rules.Rule) {gs : List Cfg.Unit} {FL : FlatLayo
     (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
     Refines (Mx.lts (gs.map (selectWith opt)) FL) (Mx.init FL f₀) (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) :=
   (bsim (opt := opt) hgs hwf).refines (i := 0)
-    (R.wait .nil trivial (fun _ _ _ _ _ h => by cases h) trivial (Nat.le_refl _) hmap rfl)
+    (R.wait .nil trivial (fun _ _ _ _ _ h => by cases h) trivial (Nat.le_refl _) hmap rfl).rs
 
 /-- **Instruction selection is correct**: `correct_with` for the
 selector the compiler runs, the baseline rules only. -/

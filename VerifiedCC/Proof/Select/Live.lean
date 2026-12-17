@@ -505,7 +505,7 @@ on what its target needs (its live-in set, but for its parameters). -/
 theorem edge_live {a : FAct} {t : FTemps} {S : List ATemp} (hA : LAgree S a.temps t) {e : Cfg.Edge}
     (hu : ∀ v ∈ e.uses, v ∈ S) (hL : ∀ v ∈ Cfg.liveIn a.fn e.target, v ∉ a.fn.paramsOf e.target → v ∈ S)
     {a₁ : FAct} {blk : Cfg.Block} (h : a.edge FL e = some (a₁, blk)) :
-    ∃ a₁', ({ a with temps := t } : FAct).edge FL e = some (a₁', blk) ∧ ActEq (liveAt a.fn blk.body blk.term) a₁ a₁' := by
+    ∃ a₁', ({ a with temps := t } : FAct).edge FL e = some (a₁', blk) ∧ ActEq (liveAt a₁.fn blk.body blk.term) a₁ a₁' := by
   simp only [FAct.edge, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq,
     Prod.mk.injEq] at h
   obtain ⟨b, hb, vs, hv, temps, hs, rfl, rfl⟩ := h
@@ -543,6 +543,278 @@ theorem callStep_live {a a' : FAct} {dst : Option ATemp} {f : Callee} {sig : Sig
   | fault h1 h2 h3 h4 h5 h6 => exact ⟨_, .fault (hr ▸ h1) h2 h3 (hl ▸ h4) h5 h6, .fault⟩
   | external h1 h2 h3 h4 h5 =>
     exact ⟨_, .external (hr ▸ h1) h2 h3 h4 (hl ▸ h5), .wait (.cons (hfp _ _) hS)⟩
+
+theorem slot_liveAt {f : Cfg.Func} {i : Cfg.Inst} {is : List Cfg.Inst} {t : Cfg.Term} (hi : i.defs = [])
+    {v : ATemp} (hv : v ∈ liveAt f is t) : v ∈ liveAt f (i :: is) t :=
+  mem_liveAt_cons.mpr (.inr ⟨hv, by simp [hi]⟩)
+
+theorem runReserved_eq {a : FAct} {t : FTemps} {stk stk' : List Cfg.FFrame} (hS : StkEq stk stk') :
+    Cfg.runReserved { a with temps := t } stk' = Cfg.runReserved a stk := by
+  funext x; simp only [Cfg.runReserved, hS.reserved]; rfl
+
+/-- The value a return delivers. -/
+theorem ret_live {a : FAct} {t : FTemps} {S : List ATemp} (hA : LAgree S a.temps t) {v : Option AExpr}
+    (hS : ∀ x ∈ (Cfg.Term.ret v).uses, x ∈ S) :
+    (v.map fun e => (({ a with temps := t } : FAct).eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) =
+      (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) := by
+  rcases v with _ | ⟨ty, e⟩
+  · rfl
+  · simp only [Option.map_some, eval_live hA (e := e) (fun x hx => hS x (by simpa [Cfg.Term.uses] using hx))]
+
+theorem StkEq.topSome {stk stk' : List Cfg.FFrame} (hS : StkEq stk stk') {r : Option FVal}
+    (H : ∀ c dst rest term s, stk' = .internal c dst rest term :: s → (setDst c.temps dst r).isSome) :
+    ∀ c dst rest term s, stk = .internal c dst rest term :: s → (setDst c.temps dst r).isSome := by
+  intro c dst rest term s he
+  subst he
+  cases hS with
+  | cons hf _ =>
+    cases hf with
+    | internal h => rw [setDst_isSome _ _]; exact H _ _ _ _ _ rfl
+
+/-- `SEq` is a simulation: related states have the same steps, to
+related states. -/
+theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s₁ s₂) (h : Cfg.FStep gs FL s₁ l s₁') :
+    ∃ s₂', Cfg.FStep gs FL s₂ l s₂' ∧ SEq s₁' s₂' := by
+  cases h with
+  | alloc =>
+    cases hS with
+    | run hA hk => exact ⟨_, .alloc, .run (hA.mono fun _ => slot_liveAt rfl) hk⟩
+  | free =>
+    cases hS with
+    | run hA hk => exact ⟨_, .free, .run (hA.mono fun _ => slot_liveAt rfl) hk⟩
+  | @instr a i body term stk m temps m' hi =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      obtain ⟨temps', hi', hA'⟩ := instr_live hAg (fun v hv => uses_liveAt (i := .op _) hv) hi
+      refine ⟨_, .instr ((runReserved_eq hk) ▸ hi'), .run ⟨temps', rfl, hA'.mono fun _ => liveAt_tail (i := .op i)⟩ hk⟩
+  | @instrWrong a i body term stk m hc hn =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      refine ⟨_, .instrWrong hc ?_, .wrong⟩
+      rw [runReserved_eq hk]
+      cases h' : ({ a with temps := t } : FAct).instr FL (Cfg.runReserved a stk)
+          (fun x => !Cfg.writableB gs FL a.heap x) m i with
+      | none => rfl
+      | some p =>
+        obtain ⟨_, hb, -⟩ := instr_live (fa := { a with temps := t }) (e₂ := a.temps) hAg.symm
+          (fun v hv => uses_liveAt (i := .op _) hv) h'
+        exact absurd (hn ▸ hb) (by simp)
+  | call hc =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨s', hc', hs'⟩ := callStep_live hA hk hc
+      exact ⟨s', .call hc', hs'⟩
+  | callWrong hn =>
+    cases hS with
+    | run hA hk =>
+      refine ⟨_, .callWrong fun ⟨l, s, hc⟩ => hn ?_, .wrong⟩
+      obtain ⟨s', hc', -⟩ := callStep_live (hA.fn ▸ hA.symm) hk.symm hc
+      exact ⟨l, s', hc'⟩
+  | @jump a e stk m a₁ blk he =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      obtain ⟨a₁', he', hA'⟩ := edge_live hAg (fun v hv => term_uses_liveAt (t := .jump e) hv)
+        (fun v hv hp => term_edge_liveAt (t := .jump _) (List.mem_singleton_self _) hv hp) he
+      exact ⟨_, .jump he', .run hA' hk⟩
+  | @jumpWrong a e stk m he =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      refine ⟨_, .jumpWrong ?_, .wrong⟩
+      cases h' : ({ a with temps := t } : FAct).edge FL e with
+      | none => rfl
+      | some p =>
+        obtain ⟨a₁, blk⟩ := p
+        obtain ⟨_, hb, -⟩ := edge_live (a := { a with temps := t }) (t := a.temps) hAg.symm
+          (fun v hv => term_uses_liveAt (t := .jump e) hv)
+          (fun v hv hp => term_edge_liveAt (t := .jump _) (List.mem_singleton_self _) hv hp) h'
+        exact absurd (he ▸ hb) (by simp)
+  | @branch a w sg c tt ff stk m v a₁ blk hc he =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      have hcu : ∀ x ∈ exprVars c, x ∈ liveAt a.fn [] (.branch c tt ff) :=
+        fun x hx => term_uses_liveAt (by simp [Cfg.Term.uses, hx])
+      obtain ⟨a₁', he', hA'⟩ := edge_live hAg
+        (fun v hv => term_uses_liveAt (by split at hv <;> simp [Cfg.Term.uses, hv]))
+        (fun v hv hp => term_edge_liveAt (t := .branch c tt ff) (by split <;> simp [Cfg.Term.edges]) hv hp) he
+      exact ⟨_, .branch ((eval_live hAg hcu).trans hc) he', .run hA' hk⟩
+  | @branchWrong a w sg c tt ff stk m hn =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      refine ⟨_, .branchWrong ?_, .wrong⟩
+      have hcu : ∀ x ∈ exprVars c, x ∈ liveAt a.fn [] (.branch c tt ff) :=
+        fun x hx => term_uses_liveAt (by simp [Cfg.Term.uses, hx])
+      rw [eval_live hAg hcu]
+      refine hn.imp id fun ⟨v, hv, hn'⟩ => ⟨v, hv, ?_⟩
+      cases h' : ({ a with temps := t } : FAct).edge FL (if v ≠ 0 then tt else ff) with
+      | none => rfl
+      | some p =>
+        obtain ⟨a₁, blk⟩ := p
+        obtain ⟨_, hb, -⟩ := edge_live (a := { a with temps := t }) (t := a.temps) hAg.symm
+          (fun x hx => term_uses_liveAt (by split at hx <;> simp [Cfg.Term.uses, hx]))
+          (fun x hx hp => term_edge_liveAt (t := .branch c tt ff) (by split <;> simp [Cfg.Term.edges]) hx hp) h'
+        exact absurd (hn' ▸ hb) (by simp)
+  | retInternal hv hr hm hd =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      cases hk with
+      | cons hf hk =>
+        cases hf with
+        | internal hc =>
+          obtain ⟨tc, rfl, hcg⟩ := hc
+          obtain ⟨temps', hd', hc'⟩ := setDst_live hcg hd
+          exact ⟨_, .retInternal ((ret_live hAg fun x hx => term_uses_liveAt hx).trans hv) hr hm hd',
+            .run ⟨temps', rfl, hc'.mono fun _ => liveAt_of_after⟩ hk⟩
+  | retOut hn hv hr hm =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      exact ⟨_, .retOut (hk.notInternal hn) ((ret_live hAg fun x hx => term_uses_liveAt hx).trans hv) hr hm,
+        .wait hk⟩
+  | retInternalMissing hr hm hd =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      cases hk with
+      | cons hf hk =>
+        cases hf with
+        | internal hc =>
+          obtain ⟨tc, rfl, hcg⟩ := hc
+          obtain ⟨temps', hd', hc'⟩ := setDst_live hcg hd
+          exact ⟨_, .retInternalMissing hr hm hd', .run ⟨temps', rfl, hc'.mono fun _ => liveAt_of_after⟩ hk⟩
+  | retOutMissing hn hr hm =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      exact ⟨_, .retOutMissing (hk.notInternal hn) hr hm, .wait hk⟩
+  | @retWrong a v stk m h1 h2 =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      have hrv := ret_live (FL := FL) hAg (v := v) fun x hx => term_uses_liveAt hx
+      refine ⟨_, .retWrong ?_ ?_, .wrong⟩
+      · rintro ⟨r, hv, hr, hs⟩
+        exact h1 ⟨r, hrv.symm.trans hv, hr, hk.topSome hs⟩
+      · rintro ⟨t', x, hv, hr, hs⟩
+        exact h2 ⟨t', x, hv, hr, hk.topSome hs⟩
+  | trap =>
+    cases hS with
+    | run _ _ => exact ⟨_, .trap, .trapped⟩
+  | extRet he hr hd =>
+    cases hS with
+    | wait hk =>
+      have hk0 := hk
+      cases hk with
+      | cons hf hk =>
+        cases hf with
+        | pending hc =>
+          obtain ⟨tc, rfl, hcg⟩ := hc
+          obtain ⟨temps', hd', hc'⟩ := setDst_live hcg hd
+          exact ⟨_, .extRet (hk0.envResp he) hr hd', .run ⟨temps', rfl, hc'.mono fun _ => liveAt_of_after⟩ hk⟩
+  | callIn hn hf he hv hsp hfl hlo hb hblk =>
+    cases hS with
+    | wait hk =>
+      exact ⟨_, .callIn (hk.notInternal hn) hf (hk.envResp he) hv (hk.envSP hsp) hfl hlo hb hblk,
+        .run (.refl _ _) hk⟩
+  | callInFault hn hf he hv hsp hfl hlo =>
+    cases hS with
+    | wait hk => exact ⟨_, .callInFault (hk.notInternal hn) hf (hk.envResp he) hv (hk.envSP hsp) hfl hlo, .fault⟩
+  | exit he =>
+    cases hS with
+    | wait hk => exact ⟨_, .exit (hk.envResp he), .halted⟩
+  | abort he =>
+    cases hS with
+    | wait hk => exact ⟨_, .abort (hk.envResp he), .halted⟩
+  | envIdle =>
+    cases hS with
+    | wait hk =>
+      cases hk with
+      | cons hf hk => cases hf with | pending hc => exact ⟨_, .envIdle, .wait (.cons (.pending hc) hk)⟩
+  | envStep he =>
+    cases hS with
+    | wait hk =>
+      have hk0 := hk
+      cases hk with
+      | cons hf hk =>
+        cases hf with
+        | pending hc => exact ⟨_, .envStep (hk0.envResp he), .wait (.cons (.pending hc) hk)⟩
+  | envWrong he =>
+    cases hS with
+    | wait hk => exact ⟨_, .envWrong (hk.envWrong he), .envWrong⟩
+
+/-- A new activation that holds zero in the temporaries live at the
+entry (`entryTemps`) and anything in the others is related to the flat
+semantics' new activation, every temporary zero. -/
+theorem entry_seq {u : Nat} {fn : Cfg.Func} {fr : FrameLayout} {B csp : Nat} {hp : Flat.Heap} {blk : Cfg.Block}
+    (hblk : fn.blocks.lookup fn.entry = some blk) (ρ : Regs) (stk : List Cfg.FFrame) (m : FMem) :
+    SEq (.run ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) FTemps.zero ρ, hp⟩ blk.body blk.term stk m)
+      (.run ⟨u, fn, fr, B, csp, FTemps.zero, hp⟩ blk.body blk.term stk m) := by
+  refine .run ⟨FTemps.zero, rfl, fun v hv => ?_⟩ (.refl _)
+  have hin : v ∈ Cfg.liveIn fn fn.entry := Cfg.liveIn_fix (l := fn.entry) hblk v hv
+  have he : (v.2.idx, v.1) ∈ entryTemps fn := List.mem_map_of_mem (Cfg.mem_dedup.mpr hin)
+  simp [mergeT, he, FTemps.zero]
+
+/-! ### Executions from related states -/
+
+theorem star_sim {s₁ s₂ s₁' : Cfg.FState} {tr : List C.Event} (hS : SEq s₁ s₂)
+    (h : Star (Cfg.flatLTS gs FL) s₁ tr s₁') : ∃ s₂', Star (Cfg.flatLTS gs FL) s₂ tr s₂' ∧ SEq s₁' s₂' := by
+  induction h generalizing s₂ with
+  | refl => exact ⟨s₂, .refl _, hS⟩
+  | step hs _ ih =>
+    obtain ⟨t, ht, hSt⟩ := step_sim hS hs
+    obtain ⟨u, hu, hSu⟩ := ih hSt
+    exact ⟨u, .step ht hu, hSu⟩
+
+theorem plus_sim {s₁ s₂ s₁' : Cfg.FState} {tr : List C.Event} (hS : SEq s₁ s₂)
+    (h : Plus (Cfg.flatLTS gs FL) s₁ tr s₁') : ∃ s₂', Plus (Cfg.flatLTS gs FL) s₂ tr s₂' ∧ SEq s₁' s₂' := by
+  cases h with
+  | step hs hr =>
+    obtain ⟨t, ht, hSt⟩ := step_sim hS hs
+    obtain ⟨u, hu, hSu⟩ := star_sim hSt hr
+    exact ⟨u, .step ht hu, hSu⟩
+
+theorem SEq.ub {s₁ s₂ : Cfg.FState} (hS : SEq s₁ s₂) (h : (Cfg.flatLTS gs FL).ub s₁) : (Cfg.flatLTS gs FL).ub s₂ := by
+  cases hS <;> first | exact h | exact h.elim
+
+theorem SEq.envBad {s₁ s₂ : Cfg.FState} (hS : SEq s₁ s₂) (h : (Cfg.flatLTS gs FL).envBad s₁) :
+    (Cfg.flatLTS gs FL).envBad s₂ := by
+  cases hS <;> first | exact h | exact h.elim
+
+theorem SEq.isFault {s₁ s₂ : Cfg.FState} (hS : SEq s₁ s₂) (h : (Cfg.flatLTS gs FL).fault s₁) :
+    (Cfg.flatLTS gs FL).fault s₂ := by
+  cases hS <;> first | exact h | exact h.elim
+
+theorem SEq.trap {s₁ s₂ : Cfg.FState} (hS : SEq s₁ s₂) (h : (Cfg.flatLTS gs FL).trap s₁) :
+    (Cfg.flatLTS gs FL).trap s₂ := by
+  cases hS <;> first | exact h | exact h.elim
+
+theorem SEq.final {s₁ s₂ : Cfg.FState} (hS : SEq s₁ s₂) (h : (Cfg.flatLTS gs FL).final s₁) :
+    (Cfg.flatLTS gs FL).final s₂ := by
+  cases hS with
+  | wait hk => cases hk with
+    | nil => exact h
+    | cons => exact h.elim
+  | halted => exact h
+  | _ => exact h.elim
+
+theorem silentBad_sim {s₁ s₂ : Cfg.FState} (hS : SEq s₁ s₂) (h : SilentBad (Cfg.flatLTS gs FL) s₁) :
+    SilentBad (Cfg.flatLTS gs FL) s₂ := by
+  obtain ⟨s', hs, hb⟩ := h
+  obtain ⟨u, hu, hSu⟩ := star_sim hS hs
+  exact ⟨u, hu, hb.imp hSu.ub hSu.envBad⟩
+
+theorem stuck_sim {s₁ s₂ : Cfg.FState} (hS : SEq s₁ s₂) (h : (Cfg.flatLTS gs FL).Stuck s₁) :
+    (Cfg.flatLTS gs FL).Stuck s₂ := by
+  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
+  exact ⟨fun h => h1 (hS.symm.final h), fun h => h2 (hS.symm.ub h), fun h => h3 (hS.symm.isFault h),
+    fun h => h4 (hS.symm.envBad h), fun h => h5 (hS.symm.trap h),
+    fun l s' hs => by obtain ⟨u, hu, -⟩ := step_sim hS.symm hs; exact h6 l u hu⟩
 
 end Steps
 
