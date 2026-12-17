@@ -473,6 +473,40 @@ theorem liveIn_fix {f : Func} {l : Label} {b : Block} (hb : f.block l = some b) 
   exact Live.solve_fix _ _ _ _ _ (transfer_local f) _ _
     (mem_blockOrder f _ _ (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩)) v ht
 
+theorem liveOut_mono {f : Func} {L L' : Label → List ATemp} (h : ∀ l, ∀ x ∈ L l, x ∈ L' l) {t : Term} {v : ATemp}
+    (hv : v ∈ liveOut f L t) : v ∈ liveOut f L' t := by
+  rw [mem_liveOut] at hv ⊢
+  refine hv.imp id fun hv => ?_
+  obtain ⟨e, he, hx⟩ := List.mem_flatMap.mp hv
+  obtain ⟨hx, hp⟩ := List.mem_filter.mp hx
+  exact List.mem_flatMap.mpr ⟨e, he, List.mem_filter.mpr ⟨h _ _ hx, hp⟩⟩
+
+theorem liveBefore_mono {f : Func} {L L' : Label → List ATemp} (h : ∀ l, ∀ x ∈ L l, x ∈ L' l) {t : Term} :
+    ∀ {is : List Inst} {v : ATemp}, v ∈ liveBefore f L is t → v ∈ liveBefore f L' is t
+  | [], _, hv => liveOut_mono h hv
+  | _ :: _, _, hv => by
+    rw [mem_liveBefore_cons] at hv ⊢
+    exact hv.imp id fun ⟨h1, h2⟩ => ⟨liveBefore_mono h h1, h2⟩
+
+/-- **The live-in sets are the least post-fixpoint**: they lie inside
+every solution `M` of the liveness equations. So a temporary is live at
+a block only if some path from the block reads it before writing it
+(`Live.solve_least`). -/
+theorem liveIn_least {f : Func} (M : Label → List ATemp)
+    (hM : ∀ l b, f.block l = some b → ∀ v ∈ liveBefore f M b.body b.term, v ∈ M l) :
+    ∀ l, ∀ v ∈ liveIn f l, v ∈ M l := by
+  refine Live.solve_least _ _ _ _ _ _ _ ?_ M ?_ (fun l v hv => by rw [Live.get_empty] at hv; cases hv)
+  · intro L L' h l v hv
+    rw [f.index_lookup, mem_transferFastIn, ← transfer, transfer_def] at hv ⊢
+    split at hv
+    · exact liveBefore_mono h hv
+    · cases hv
+  · intro l _ v hv
+    rw [f.index_lookup, mem_transferFastIn, ← transfer, transfer_def] at hv
+    split at hv
+    · rename_i b hb; exact hM l b hb v hv
+    · cases hv
+
 end Cfg
 
 end VerifiedCC.IR

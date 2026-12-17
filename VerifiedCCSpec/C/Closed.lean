@@ -41,8 +41,10 @@ open CFrontend CFrontend.Ast
 open VerifiedCC.Sem
 
 /-- Link two sets of translation units: the units of both, the first's
-first. -/
-def Linked.link (L₁ L₂ : Linked) : Linked := { target := L₁.target, units := L₁.units ++ L₂.units }
+first, each with its own profile. -/
+def Linked.link (L₁ L₂ : Linked) : Linked :=
+  { target := L₁.target, units := L₁.units ++ L₂.units,
+    profile := fun u => if u < L₁.units.length then L₁.profile u else L₂.profile (u - L₁.units.length) }
 
 /-- States of the whole program: before startup, with the startup
 memory and the program's arguments the host environment supplies

@@ -83,7 +83,7 @@ def unitAV (ps : Array Param := #[pArgc, pArgv]) : Program where
   globals := #[]
   functions := #[avMain ps]
 
-def LAV (ps : Array Param := #[pArgc, pArgv]) : Linked := { target := T, units := [unitAV ps] }
+def LAV (ps : Array Param := #[pArgc, pArgv]) : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAV ps] }
 
 def volIntTy : QualType := .mk (.int .int) { volatile := true } none
 

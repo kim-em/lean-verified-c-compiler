@@ -654,26 +654,33 @@ def Act.start (u : Nat) (d : FunctionDecl) (body : FunctionBody) : Act :=
 returns no value (`.void`, `Step.nullStop`): the environment receives
 bits of the right width that mean nothing, any of them (C11 6.9.1p12:
 only a use of the value by the caller is undefined). -/
-inductive ToAbiRet (cs : Array Composite) : Mem → CType → Val → Mem → Option AbiVal → Prop
-  | void {m v} : ToAbiRet cs m .void v m none
-  | val {m t v m' a} : ToAbi L.target cs m t v m' a → ToAbiRet cs m t v m' (some a)
+inductive ToAbiRet (cs : Array Composite) (es : Array EnumInfo) : Mem → CType → Val → Mem → Option AbiVal → Prop
+  | void {m v} : ToAbiRet cs es m .void v m none
+  | val {m t v m' a} : ToAbi L.target cs es m t v m' a → ToAbiRet cs es m t v m' (some a)
   | missing {m t w} {a : BitVec w} : isVoid t = false → abiWidth L.target t = some w →
-      ToAbiRet cs m t .void m (some (.mk w a))
+      ToAbiRet cs es m t .void m (some (.mk w a))
   /-- As `missing`, for a `float` or `double` function: any bits of the
   SSE class. -/
   | missingFlt {m k f} {a : BitVec (8 * f.bytes)} : abiFmt L.target k = some f →
-      ToAbiRet cs m (.float k) .void m (some (.sse (8 * f.bytes) a))
+      ToAbiRet cs es m (.float k) .void m (some (.sse (8 * f.bytes) a))
   /-- The missing value of a structure or union function (milestone 4,
   the ABI step): any bytes, as many as its size in the unit's table
   `cs`. -/
   | missingAgg {m c} {bs : List (BitVec 8)} : objSize L.target cs (.composite c) = some bs.length →
-      ToAbiRet cs m (.composite c) .void m (some (.agg bs))
+      ToAbiRet cs es m (.composite c) .void m (some (.agg bs))
+  -- Enumerated types at the boundary (enum-abi).
+  /-- As `missing`, for a function of the enumerated type of entry `e` of
+  the unit's enum table `es`: any bits of the width of its compatible
+  integer type (`ToAbi.enum`, C17 6.7.2.2p4), the entry complete. -/
+  | missingEnum {m e info w} {a : BitVec w} : es[e]? = some info → info.complete = true →
+      abiWidth L.target (.int info.compatible) = some w →
+      ToAbiRet cs es m (.enum e) .void m (some (.mk w a))
 
 /-- The value an external function returns, as a unit value (`cs`: the
 table of the calling unit). -/
-inductive OfAbiRet (cs : Array Composite) : Mem → CType → Option AbiVal → Mem → Val → Prop
-  | void {m} : OfAbiRet cs m .void none m .void
-  | val {m t a m' v} : OfAbi L.target cs m t a m' v → OfAbiRet cs m t (some a) m' v
+inductive OfAbiRet (cs : Array Composite) (es : Array EnumInfo) : Mem → CType → Option AbiVal → Mem → Val → Prop
+  | void {m} : OfAbiRet cs es m .void none m .void
+  | val {m t a m' v} : OfAbi L.target cs es m t a m' v → OfAbiRet cs es m t (some a) m' v
 
 /-- A call from unit `u` through the function type `fty`, with arguments
 of types `argTys` and values `vs`, to a function the environment defines,
@@ -867,17 +874,153 @@ def IntVolAgg (m : Mem) (kids : List RExpr) : Prop :=
     m.blocks b = some blk ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
     VolAggParams (L.comps u) body
 
+-- Enumerated types at the boundary (enum-abi): parameters no rule binds.
+/-- A function some parameter of which is declared with an enumerated
+type, or an atomic one (`_Atomic enum E`, its non-atomic type
+`CType.nonAtomic` enumerated): no rule binds it, as enumerated objects are outside the semantics
+(`accessOf` has none, so `BindParams` cannot store the argument). A call
+into one, by the units (`IntEnumCall`) or by the environment
+(`Step.callInUB`), is outside the domain, not undefined: a value of
+enumerated type can be passed (`ToAbi.enum`, `OfAbi.enum`), and
+C17 6.9.1p10 assigns it to the parameter. -/
+def EnumParams (body : FunctionBody) : Prop :=
+  ∃ q ∈ body.params.toList, ∃ e, q.var.type.ty.nonAtomic = .enum e
+
+mutual
+/-- `t` with every complete enumerated type of the enum table `es` it
+names, at any depth outside structures and unions (through pointers,
+arrays, functions and atomic types), replaced by its compatible integer
+type (C17 6.7.2.2p4, `EnumInfo.compatible`). An incomplete one (a GNU
+forward declaration, `enum P;`) is kept: its recorded compatible type is
+the frontend's placeholder until the type is completed. -/
+def eraseEnums (es : Array EnumInfo) : CType → CType
+  | .enum e => match es[e]? with
+    | some i => if i.complete then .int i.compatible else .enum e
+    | none => .enum e
+  | .pointer q => .pointer (eraseEnumsQ es q)
+  | .array q n => .array (eraseEnumsQ es q) n
+  | .function f => .function (eraseEnumsF es f)
+  | .atomic b sz al => .atomic (eraseEnums es b) sz al
+  | t => t
+  termination_by structural t => t
+
+/-- `eraseEnums` of a qualified type. -/
+def eraseEnumsQ (es : Array EnumInfo) : QualType → QualType
+  | .mk t q w => .mk (eraseEnums es t) q w
+  termination_by structural q => q
+
+/-- `eraseEnums` of a function type: its result and parameters. -/
+def eraseEnumsF (es : Array EnumInfo) : FunType → FunType
+  | .mk r ps v p => .mk (eraseEnumsQ es r) (eraseEnumsL es ps) v p
+  termination_by structural f => f
+
+/-- `eraseEnums` of a parameter list. -/
+def eraseEnumsL (es : Array EnumInfo) : List QualType → List QualType
+  | [] => []
+  | q :: qs => eraseEnumsQ es q :: eraseEnumsL es qs
+  termination_by structural qs => qs
+end
+
+mutual
+/-- `t`, compared position by position with `t'`, with each enumerated
+type of the enum table `es` that faces a type other than an enumerated
+one replaced by its compatible integer type (`eraseEnums`), and each
+that faces an enumerated type kept (so that `Linked.enumRel` compares
+the two): through pointers, arrays, functions and atomic types, not into
+structures and unions. The parameters of a prototype facing none (the
+other type has no prototype) are erased whole, so that the default
+argument promotions see their compatible types (6.7.6.3p15). -/
+def alignEnums (es : Array EnumInfo) : CType → CType → CType
+  | .enum e, .enum _ => .enum e
+  | .enum e, _ => eraseEnums es (.enum e)
+  | .pointer q, .pointer q' => .pointer (alignEnumsQ es q q')
+  | .array q n, .array q' _ => .array (alignEnumsQ es q q') n
+  | .function f, .function g => .function (alignEnumsF es f g)
+  | .atomic b sz al, .atomic b' _ _ => .atomic (alignEnums es b b') sz al
+  | t, _ => t
+  termination_by structural t => t
+
+/-- `alignEnums` of a qualified type. -/
+def alignEnumsQ (es : Array EnumInfo) : QualType → QualType → QualType
+  | .mk t q w, .mk t' _ _ => .mk (alignEnums es t t') q w
+  termination_by structural q => q
+
+/-- `alignEnums` of a function type: its result and parameters. -/
+def alignEnumsF (es : Array EnumInfo) : FunType → FunType → FunType
+  | .mk r ps v p, .mk r' ps' _ _ => .mk (alignEnumsQ es r r') (alignEnumsL es ps ps') v p
+  termination_by structural f => f
+
+/-- `alignEnums` of parameter lists, pairwise; a parameter facing none is
+erased (`eraseEnumsQ`). -/
+def alignEnumsL (es : Array EnumInfo) : List QualType → List QualType → List QualType
+  | [], _ => []
+  | q :: qs, q' :: qs' => alignEnumsQ es q q' :: alignEnumsL es qs qs'
+  | q :: qs, [] => eraseEnumsQ es q :: alignEnumsL es qs []
+  termination_by structural qs => qs
+end
+
+/-- Types `t₁`, as unit `u₁` writes it, and `t₂`, as unit `u₂` writes it,
+are compatible up to enumerated types (C17 6.7.2.2p4: an enumerated type
+is compatible with its compatible integer type, which `Linked.CompatTy`
+also sees since #220, so this is redundant with it until a follow-up
+removes it): compatible once each enumerated type facing a type other
+than an enumerated one is replaced by its compatible integer type, at
+every position (`alignEnums`), while two enumerated types facing each
+other are still compared by `Linked.enumRel`. So `enum E *` and
+`unsigned *`, for an `enum E` whose compatible type is `unsigned int`,
+are compatible, and with them `enum F *` and `enum F *` in another
+parameter, but `enum E` and another enumerated type with the same
+compatible type are not. Compatible types (`Linked.CompatTy`) are
+compatible up to enumerated types, so every call into a definition of
+the units with an enumerated parameter (`EnumParams`) that `CallReady`
+accepts is one `IntEnumCall` accepts. -/
+def EnumCompatTy (u₁ u₂ : Nat) (t₁ t₂ : CType) : Prop :=
+  L.CompatTy u₁ u₂ t₁ t₂ ∨ L.CompatTy u₁ u₂ (alignEnums (L.enums u₁) t₁ t₂) (alignEnums (L.enums u₂) t₂ t₁)
+
+/-- A call from unit `u₀` with operands `kids` into a definition of the
+units with a parameter of enumerated type (`EnumParams`), which no rule
+binds, that could be valid: what `CallReady` asks of a call into the
+units (the callee a live function, the operands not conflicting, every
+argument passable and not the missing value of a call, 6.9.1p12, the
+call's type compatible with the definition's, 6.5.2.2p9, and the
+arguments agreeing with the parameters in number and type, 6.5.2.2p6),
+with compatibility up to enumerated types (`EnumCompatTy`). Not
+undefined (`Step.callUB`): outside the domain. In a call without a
+prototype into an old-style definition, an argument for an atomic
+parameter is not compared with it (*(choice)*): the pinned frontend
+leaves such a parameter's incoming type unpromoted (`_Atomic enum E`,
+not the promoted type of `E`'s compatible type, 6.5.2.2p6), so the
+argument, which the default argument promotions have promoted, cannot
+be compared with it. The number of arguments, and those for the other
+parameters, are still checked. -/
+def IntEnumCall (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
+  ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
+    m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, v ≠ .void ∧ Passable m v) ∧
+    blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧ EnumParams body ∧
+    EnumCompatTy L u u₀ (.function d.type) (.function fty) ∧
+    ArgsOK L.target
+      (fun a t => EnumCompatTy L u₀ u a t.nonAtomic ∨ ((!fty.prototyped && body.knr) = true ∧ t.isAtomic = true))
+      (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+      (body.params.toList.map (·.incoming.ty)) vs
+
 /-- The calls `Step.callUB` may make undefined when they have no step:
 all but those that could be made but for a structure or union argument
 of unknown padding layout (`AggsLaidOut`, `CallReady`) or for a structure
 or union variadic argument to the environment (`ExtVarAggs`), or into a
 definition with a structure or union parameter with a volatile part
-(`IntVolAgg`), which are outside the domain. -/
+(`IntVolAgg`), which are outside the domain; and none that could be
+valid into a definition with a parameter of enumerated type
+(`IntEnumCall`), ready or not: a call through a function type whose
+parameter is the enumerated type's compatible integer type is compatible
+with it (C17 6.7.2.2p4, 6.7.6.3p15). One into such a definition that could
+not be valid (an incompatible type, `((void (*)(double))cb)(1.0)`, the
+wrong number of arguments, `((void (*)())cb)()`, or an argument undefined
+to pass) stays undefined. -/
 def CallUBGuard (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
     Prop :=
-  (AggsLaidOut L.target (L.comps u₀) (args.toList.map (·.ty.ty)) ∧ ¬ ExtVarAggs L E u₀ m args fty kids ∧
+  ((AggsLaidOut L.target (L.comps u₀) (args.toList.map (·.ty.ty)) ∧ ¬ ExtVarAggs L E u₀ m args fty kids ∧
       ¬ IntVolAgg L m kids) ∨
-    ¬ CallReady L E log u₀ m args fty kids
+    ¬ CallReady L E log u₀ m args fty kids) ∧ ¬ IntEnumCall L u₀ m args fty kids
 
 /-- A call node at an evaluable position of `e`, every operand
 evaluated, and the callee resolved: a step into a function of the units,
@@ -983,7 +1126,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
       (E.contract sym).pre log vs m.envView →
-      ToAbiList L.target (L.comps a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
+      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep log e c k a stk m (some (.extCall sym abis))
         (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr))
@@ -1007,10 +1150,10 @@ def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (d : FunctionDecl) (body : Funct
 types `ts`, can be read as `OfAbiList` reads them, but for the `long
 double` ones, which have no ABI value (`noAbiTy`): as many as the
 parameters, each other one an ABI value of its type. -/
-def ArgsReadable (T : Target) (cs : Array Composite) : Mem → List CType → List AbiVal → Prop
+def ArgsReadable (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Mem → List CType → List AbiVal → Prop
   | _, [], [] => True
   | m, t :: ts, a :: as =>
-    if noAbiTy T t then ArgsReadable T cs m ts as else ∃ m₁ v, OfAbi T cs m t a m₁ v ∧ ArgsReadable T cs m₁ ts as
+    if noAbiTy T t then ArgsReadable T cs es m ts as else ∃ m₁ v, OfAbi T cs es m t a m₁ v ∧ ArgsReadable T cs es m₁ ts as
   | _, _, _ => False
 
 /-- The environment broke its contract with event `ev`: its operations
@@ -1030,11 +1173,11 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
         ¬ ContractOK E log stk (.extRet r ops) ∨
         ∃ f args hist rt e c k a stk', stk = .pending f args hist rt e c k a :: stk' ∧
-          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) m₁ rt.ty.nonAtomic r m₂ v)
+          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v)
   | .callIn f args ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u d body, CallInTarget L m f u d body) ∨
         ∃ u d body, CallInTarget L m f u d body ∧
-          ¬ ArgsReadable L.target (L.comps u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args)
+          ¬ ArgsReadable L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args)
   | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log stk ev
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt e c k a stk', stk ≠ .pending f args hist rt e c k a :: stk') ∨
@@ -1062,7 +1205,7 @@ def AsmViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
     | .asm info ins hist rs ds _ a :: _ => m.AsmBadOps E.imageArea (asmMemory info) rs ops ∨
         ∃ m₁, m.AsmOps E.imageArea (asmMemory info) rs ops m₁ ∧
           (¬ (E.asm info).allowed log ins hist (.asmRet outs ops l) ∨ l ≠ none ∨
-            ¬ ∃ m₂ vs, OfAbiList L.target (L.comps a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs)
+            ¬ ∃ m₂ vs, OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs)
     | _ => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁
   | .asmStep ops => match stk with
     | .asm info ins hist rs _ _ _ :: _ => m.AsmBadOps E.imageArea (asmMemory info) rs ops ∨
@@ -1708,7 +1851,7 @@ inductive Step : State → Option Event → State → Prop
   the activation's objects are alive, then they die, and what the
   environment can reach is shared (the spike's `retTop` and `retOut`). -/
   | retOut {v k a stk m m₁ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
-      ToAbiRet L (L.comps a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
+      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
       Step (.ret v k a stk m) (some (.retOut r)) (.wait (recordEv stk (.retOut r)) m₃)
   /-- Returning an indeterminate value to the environment is undefined
   (explicit restriction), whatever its type. Returning any other
@@ -1716,7 +1859,7 @@ inductive Step : State → Option Event → State → Prop
   `callUB`). -/
   | retOutUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       (noAbiTy L.target a.fn.type.ret.ty = false ∨ ¬ Passable m v) → AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty] →
-      (¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) → Step (.ret v k a stk m) none .wrong
+      (¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) → Step (.ret v k a stk m) none .wrong
   -- The environment.
   /-- The innermost external call returns, after the environment's
   operations, as its contract allows. The call's operands are settled,
@@ -1724,13 +1867,13 @@ inductive Step : State → Option Event → State → Prop
   evaluated after (`PlugRet`), as for `retInternal`. -/
   | extRet {f args hist rt e c k a stk m r ops m₁ m₂ v fp e'} :
       (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →
-      OfAbiRet L (L.comps a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
+      OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call. -/
   | callIn {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK E log stk (.callIn f args ops) →
       CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
-      OfAbiList L.target (L.comps u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
+      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       hasVolParam body = false → BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
       Step (.wait stk m) (some (.callIn f args ops))
         (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops)) m₃)
@@ -1738,20 +1881,21 @@ inductive Step : State → Option Event → State → Prop
   writes them (`volEntry`, as `CallStep.internalVol`). -/
   | callInVol {stk m f args ops u d body m₁ m₂ vs a' m₃ bs} : ContractOK E log stk (.callIn f args ops) →
       CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
-      OfAbiList L.target (L.comps u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
+      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       hasVolParam body = true → BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
       Step (.wait stk m) (some (.callIn f args ops))
         (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops)) m₃)
-  /-- A callback whose parameters cannot be placed (explicit restriction).
-  The callback was made: its event, with the environment's operations
+  /-- A callback whose parameters cannot be placed (explicit restriction),
+  but for one into a function with a parameter of enumerated type, which
+  no rule binds (`EnumParams`: outside the domain). The callback was made: its event, with the environment's operations
   before it, is in the trace before the undefined behaviour (PLAN.md,
   *The correctness theorems*: the target may deviate only after a trace
   prefix that a source execution reaching undefined behaviour has). -/
   | callInUB {stk m f args ops u d body m₁ m₂ vs} : ContractOK E log stk (.callIn f args ops) →
       CallInTarget L m f u d body → m.EnvOps E.imageArea ops m₁ →
-      OfAbiList L.target (L.comps u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
+      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       AggsLaidOut L.target (L.comps u) (body.params.toList.map (·.incoming.ty)) →
-      ¬ VolAggParams (L.comps u) body →
+      ¬ VolAggParams (L.comps u) body → ¬ EnumParams body →
       (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →
       Step (.wait stk m) (some (.callIn f args ops)) .wrong
   /-- The environment terminates the process (`exit`, `abort`), after its
@@ -1895,7 +2039,7 @@ inductive Step : State → Option Event → State → Prop
   | asmEnter {r fp info outs ins res i k a stk m rs m₀ m₁ args vals regs ds xs ws roots m₂} : r.done = some fp →
       res.set i (some r) = rs.map some →
       AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
-      AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →
+      AsmArgs L.target (L.comps a.unit) (L.enums a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →
       NoConflict (asmFootprints (asmItems info outs ins rs) xs) → AsmDisjoint ws →
       AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ → (E.asm info).pre log vals m₂.envView →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) (some (.asm info args))
@@ -1942,7 +2086,7 @@ inductive Step : State → Option Event → State → Prop
       AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
       AsmOutsDisjoint L.target m₀ (asmItems info outs ins rs) →
       (¬ ∃ m₁ args vals regs ds xs ws roots m₂,
-        AsmArgs L.target (L.comps a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots ∧
+        AsmArgs L.target (L.comps a.unit) (L.enums a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots ∧
         NoConflict (asmFootprints (asmItems info outs ins rs) xs) ∧ AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ ∧
         (E.asm info).pre log vals m₂.envView) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
@@ -1960,7 +2104,7 @@ inductive Step : State → Option Event → State → Prop
   call below. -/
   | asmRet {info ins hist rs ds k a stk m outs ops m₁ m₂ vs m₃} :
       (E.asm info).allowed log ins hist (.asmRet outs ops none) → m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
-      OfAbiList L.target (L.comps a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → AsmStores L.target m₂ ds vs m₃ →
+      OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → AsmStores L.target m₂ ds vs m₃ →
       Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none))
         (.stmt .null k a (recordEv stk (.asmRet outs ops none)) m₃)
   /-- A register output cannot be stored after the block (its object
@@ -1969,7 +2113,7 @@ inductive Step : State → Option Event → State → Prop
   end. -/
   | asmStoreUB {info ins hist rs ds k a stk m outs ops m₁ m₂ vs} :
       (E.asm info).allowed log ins hist (.asmRet outs ops none) → m.AsmOps E.imageArea (asmMemory info) rs ops m₁ →
-      OfAbiList L.target (L.comps a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → (¬ ∃ m₃, AsmStores L.target m₂ ds vs m₃) →
+      OfAbiList L.target (L.comps a.unit) (L.enums a.unit) m₁ (ds.map (·.2.ty)) outs m₂ vs → (¬ ∃ m₃, AsmStores L.target m₂ ds vs m₃) →
       Step (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs ops none)) .wrong
   /-- During the block, the environment makes operations within the
   block's permissions and keeps control, as the contract allows. -/
@@ -2088,7 +2232,7 @@ inductive Step : State → Option Event → State → Prop
   return that is none of these is the environment's violation
   (`envBad`), not the program's undefined behaviour. -/
   | extRetNoreturnUB {f args hist rt e c k a stk m r ops m₁ m₂ v} :
-      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet L (L.comps a.unit) m₁ rt.ty.nonAtomic r m₂ v →
+      (E.contract f).allowed log args hist (.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →
       (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) .wrong
 

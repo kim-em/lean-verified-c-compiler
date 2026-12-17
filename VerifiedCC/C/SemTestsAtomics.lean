@@ -61,7 +61,7 @@ mutations. The frontend's side (which C gives which node) is in
   double` one between the units, on the binary64 target),
   `call_va_atomic_param`, `call_va_atomic_double_out`,
   `call_va_atomic_not_out` (a variadic definition with an atomic named
-  parameter), `atomic_enum_ret_unreadable` (a known imprecision),
+  parameter), `atomic_enum_ret_read` (an atomic enumerated result read as its base),
   `ext_atomic_struct_ret` (an atomic structure result read as its base),
   `atomic_flag_decl_not_ok` (an `atomic_flag` declaration
   does not link), `ext_def_incomplete_atomic` (an atomic incomplete
@@ -283,7 +283,7 @@ unit 1. -/
 def sInc : Composite := { SemTestsCompat.sX with tag := some "S", members := #[], size := 0, align := 1, complete := false }
 def sCom : Composite := { SemTestsCompat.sX with tag := some "S" }
 def LSI : Linked :=
-  { target := T, units := [{ SemTestsCompat.P with composites := #[sInc] }, { SemTestsCompat.P with composites := #[sCom] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ SemTestsCompat.P with composites := #[sInc] }, { SemTestsCompat.P with composites := #[sCom] }] }
 
 /-- Across the two units, `_Atomic(struct S) *` with the frontend's size
 0 for the incomplete structure is compatible with the completed one's
@@ -1535,7 +1535,7 @@ def unitG : Program where
   functions := #[{ fd "g" .external .external (some gBody) with type := gTy },
     fd "main" .external .external (some gMainBody)]
 
-def LG : Linked := { target := T, units := [unitG] }
+def LG : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitG] }
 
 def actG : Act := Act.start 0 (fd "main" .external .external (some gMainBody)) gMainBody
 
@@ -1579,7 +1579,7 @@ def unitLd : Program :=
   { unitG with functions := #[{ fd "h" .external .external (some ldBody) with type := ldFTy },
     fd "main" .external .external (some gMainBody)] }
 
-def LLd : Linked := { target := Target.x86_64_linux_ldbl64, units := [unitLd] }
+def LLd : Linked := { target := Target.x86_64_linux_ldbl64, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitLd] }
 
 def mLd : Mem := { mG with blocks := fun b => if b = 2 then some (blk0 1 1 (.function (some 0) "h") .unit none false) else none }
 
@@ -1611,18 +1611,23 @@ theorem call_atomic_ldbl64_param (E : EnvSpec) (log : List Event) (c : ExprCont)
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl) .nil)),
     rfl, rfl⟩
 
-/-- **An `_Atomic enum E` result of the environment cannot be read**
-(a known imprecision, docs/C-SEMANTICS.md, *Known imprecisions*): the
-call is not outside the domain (`noAbiTy` is `false`), but `OfAbiRet`
-of `enum E` has no case, so every return from it is the environment's
-violation, as for an `enum E` result. -/
-theorem atomic_enum_ret_unreadable (L' : Linked) (cs : Array Composite) (m : Mem) (r : Option AbiVal) :
+/-- A program on the default target, and an enum table whose entry 0
+is `enum E { A }`, of compatible type `unsigned int`. -/
+def LT0 : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [] }
+
+def esU : Array EnumInfo :=
+  #[{ tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true }]
+
+/-- **An `_Atomic enum E` result of the environment is read as an
+`enum E` one** (`OfAbiRet` of `CType.nonAtomic`, then `OfAbi.enum`: as
+its compatible type, docs/C-SEMANTICS.md, *Enumerated types at the
+boundary*): the call is not outside the domain (`noAbiTy` is `false`),
+and 32 bits are its value, so a return from an external `_Atomic enum E
+get(void)` is not the environment's violation. -/
+theorem atomic_enum_ret_read (m : Mem) :
     noAbiTy T (.atomic (.enum 0) 4 4) = false ∧
-      ¬ ∃ m₂ v, OfAbiRet L' cs m (CType.atomic (.enum 0) 4 4).nonAtomic r m₂ v := by
-  refine ⟨rfl, ?_⟩
-  rintro ⟨_, _, h⟩
-  cases h with
-  | val h => cases h
+      OfAbiRet LT0 #[] esU m (CType.atomic (.enum 0) 4 4).nonAtomic (some (.mk 32 7)) m (.int 7) :=
+  ⟨rfl, .val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl))⟩
 
 /-- **An `_Atomic struct S` result of the environment is read as a
 `struct S` one** (`OfAbiRet` of `CType.nonAtomic`, the structure ABI):
@@ -1630,7 +1635,8 @@ theorem atomic_enum_ret_unreadable (L' : Linked) (cs : Array Composite) (m : Mem
 its value, so a return from an external `_Atomic(struct S) get(void)` is
 not the environment's violation. -/
 theorem ext_atomic_struct_ret (m : Mem) :
-    OfAbiRet SemTestsStructAbi.L2u (SemTestsStructAbi.L2u.comps 1) m (CType.atomic (.composite 0) 4 4).nonAtomic
+    OfAbiRet SemTestsStructAbi.L2u (SemTestsStructAbi.L2u.comps 1) (SemTestsStructAbi.L2u.enums 1) m
+      (CType.atomic (.composite 0) 4 4).nonAtomic
       (some (.agg (List.replicate 4 0))) m (.agg ((List.replicate 4 0).map .int)) :=
   .val (.agg rfl)
 
@@ -1728,7 +1734,7 @@ def unitGv : Program := { unitG with
   functions := #[{ fd "g" .external .external (some gvBody) with type := gvTy },
     fd "main" .external .external (some gMainBody)] }
 
-def LGv : Linked := { target := T, units := [unitGv] }
+def LGv : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitGv] }
 
 /-- A callback into `int g(volatile _Atomic int x)` with a 32-bit `int`
 argument: `Step.callInVol` reads it as the unqualified base type
@@ -1801,7 +1807,7 @@ double` argument is read as a `double` one is, from an SSE value
 (`CType.nonAtomic` at the ABI sites). -/
 theorem atomic_flt_ty (m : Mem) (x : BitVec 64) :
     isFltTy (.atomic (.float .double) 8 8) = true ∧ isFltTy aIntTy.ty = false ∧
-      OfAbi T #[] m (CType.atomic (.float .double) 8 8).nonAtomic (.sse 64 x) m (.f64 x) :=
+      OfAbi T #[] #[] m (CType.atomic (.float .double) 8 8).nonAtomic (.sse 64 x) m (.f64 x) :=
   ⟨rfl, rfl, .f64 rfl⟩
 
 /-! ### Operands, and what is outside -/
@@ -1894,7 +1900,7 @@ def fVA : FunType := .mk intTy [aIntTy] true true
 def bodyVA : FunctionBody := { params := #[paramAN], locals := #[], body := .ret none }
 def fdVA : FunctionDecl := { SemTestsVarargs.fdV with type := fVA, body := some bodyVA }
 def unitAV : Program := { SemTestsVarargs.unitV with functions := #[fdVA] }
-def LAV : Linked := { target := T, units := [unitAV] }
+def LAV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitAV] }
 def callAF (a : Ast.Expr) : ExprNode :=
   .call (SemTestsVarargs.exI (.var (.global "f"))) #[SemTestsVarargs.exI (.intConst 1), a] fVA
 
@@ -1987,7 +1993,7 @@ atomic version of a 4-byte structure). -/
 def fSA : FunType := .mk (.mk (.atomic (.composite 0) 4 4) {} none) [intTy] true true
 def fdSA : FunctionDecl := { SemTestsVarargs.fdV with type := fSA }
 def LVSA : Linked :=
-  { target := T, units := [{ SemTestsVarargs.unitV with composites := #[SemTestsVarargs.compS (.enum 0)], functions := #[fdSA] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ SemTestsVarargs.unitV with composites := #[SemTestsVarargs.compS (.enum 0)], functions := #[fdSA] }] }
 
 theorem compat_fSA : LVSA.CompatTy 0 0 (.function fSA) (.function fSA) :=
   ⟨fun a b => a == 0 && b == 0, fun a b h => ⟨SemTestsVarargs.compS (.enum 0), SemTestsVarargs.compS (.enum 0), by
@@ -2023,7 +2029,7 @@ theorem call_va_atomic_struct_ret_out :
 
 /-- The unit that only declares `struct fwd`, with no declaration of `f`,
 so that completeness alone decides the result half. -/
-def LIA : Linked := { target := T, units := [{ SemTestsExtDef.unitI with functions := #[] }] }
+def LIA : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ SemTestsExtDef.unitI with functions := #[] }] }
 
 /-- **An atomic by-value parameter or result of the environment's
 definition is complete in its home's table** (C17 6.7.6.3p4, 6.9.1p3;

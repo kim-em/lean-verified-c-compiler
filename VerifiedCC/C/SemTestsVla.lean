@@ -124,8 +124,8 @@ def vb : FunctionBody :=
 def unitV (bs : Array BuiltinDecl) : Program := { unitU with builtins := bs }
 
 /-- The unit with `__builtin_alloca` declared, and one without. -/
-def LV : Linked := { target := T, units := [unitV #[allocaDecl]] }
-def LV0 : Linked := { target := T, units := [unitV #[]] }
+def LV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitV #[allocaDecl]] }
+def LV0 : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitV #[]] }
 
 /-- The activation: the bound in block 0, `a` in block 1 once allocated. -/
 def actV : Act := { unit := 0, fn := mainFd vb, body := vb, locals := fun v => if v = bnd then some 0 else none, va := none }
@@ -1465,7 +1465,7 @@ def packedComp : Composite :=
     hasFlexibleArray := false, packed := true,
     members := #[{ name := some "c", type := charQT, offset := 0, align := 1 },
       { name := some "a", type := .mk (.array intTy (.fixed 1)) {} none, offset := 1, align := 1 }] }
-def LVp : Linked := { target := T, units := [{ unitV #[allocaDecl] with composites := #[packedComp] }] }
+def LVp : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV #[allocaDecl] with composites := #[packedComp] }] }
 
 theorem member_decay_packed_layout :
     decayExtent LVp actA mAp (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1)
@@ -1487,7 +1487,7 @@ def outComp : Composite :=
     members := #[{ name := some "c", type := charQT, offset := 0, align := 1 },
       { name := some "in", type := .mk (.composite 0) {} none, offset := 1, align := 1 }] }
 def LVn : Linked :=
-  { target := T, units := [{ unitV #[allocaDecl] with composites := #[inComp, outComp] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV #[allocaDecl] with composites := #[inComp, outComp] }] }
 def oIn : Ast.Expr :=
   .mk (.member (dz (.mk (.composite 1) {} none)) 1 1) (.mk (.composite 0) {} none) .lvalue default
 def bytesOf (x : Ast.Expr) : Ast.Expr :=
@@ -1512,7 +1512,7 @@ def out2Comp : Composite :=
     members := #[{ name := some "c", type := charQT, offset := 0, align := 1 },
       { name := some "in", type := inArrTy, offset := 1, align := 1 }] }
 def LVn2 : Linked :=
-  { target := T, units := [{ unitV #[allocaDecl] with composites := #[inComp, outComp, out2Comp] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV #[allocaDecl] with composites := #[inComp, outComp, out2Comp] }] }
 def inPtrTy : QualType := .mk (.pointer (.mk (.composite 0) {} none)) {} none
 def elemOf (arr : Ast.Expr) (i : Int) : Ast.Expr :=
   .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay arr false false) inPtrTy .rvalue default)
@@ -1549,7 +1549,7 @@ def qComp : Composite :=
   { tag := none, isUnion := false, size := 64, align := 64, complete := true,
     hasFlexibleArray := false, packed := false,
     members := #[{ name := some "a", type := int23, offset := 0, align := 64 }] }
-def LVr : Linked := { target := T, units := [{ unitV #[allocaDecl] with composites := #[pRowComp, qComp] }] }
+def LVr : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV #[allocaDecl] with composites := #[pRowComp, qComp] }] }
 def rowAt (arr : Ast.Expr) (row : QualType) (sz : Nat) (i : Int) : Ast.Expr :=
   .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay arr false false) (.mk (.pointer row) {} none) .rvalue default)
     (.mk (.intConst i) intTy .rvalue default) sz false) (.mk (.pointer row) {} none) .rvalue default) true)
@@ -1572,7 +1572,7 @@ def pRow2Comp : Composite :=
     hasFlexibleArray := false, packed := true,
     members := #[{ name := some "c", type := charQT, offset := 0, align := 1 },
       { name := some "a", type := rowsR2, offset := 1, align := 1 }] }
-def LVr2 : Linked := { target := T, units := [{ unitV #[allocaDecl] with composites := #[pRow2Comp] }] }
+def LVr2 : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV #[allocaDecl] with composites := #[pRow2Comp] }] }
 def rowPtrR : QualType := .mk (.pointer rowR) {} none
 def addRow (p : Ast.Expr) (i : Int) (sub : Bool) : Ast.Expr :=
   .mk (.ptrAdd p (.mk (.intConst i) intTy .rvalue default) 32 sub) rowPtrR .rvalue default

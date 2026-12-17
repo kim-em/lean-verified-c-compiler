@@ -70,10 +70,11 @@ theorem callee_kid {cf fe fl : Bool} {Y : Typed.Ctx} {k e ty c l}
   · next heq => cases heq; simpa [Typed.lvalue] using h
   · cases h
 
-/-- A builtin that unfolds evaluates its arguments. -/
+/-- A builtin that unfolds evaluates its arguments, except an overflow
+predicate (builtins2), which does not evaluate its third. -/
 theorem builtinKids_eq {b : Builtin} {args : Array Ast.Expr} {es : List Ast.Expr}
-    (h : C.builtinKids b args = some es) : es = args.toList := by
-  cases b <;> simp [C.builtinKids] at h <;> first | exact h.symm | exact h.2.symm
+    (h : C.builtinKids b args = some es) : es = args.toList ∨ ∃ o s w, b = .overflowP o s w := by
+  cases b <;> simp [C.builtinKids] at h ⊢ <;> first | exact h.symm | exact h.2.symm
 
 /-- No node of a variably modified type is typed (they are outside the
 slice, `Red.vmUnfold`). -/
@@ -104,7 +105,9 @@ theorem node'_kids {fl : Bool} {Y : Typed.Ctx} {n ty es} (h : Typed.node' Y ty n
     unfold Typed.node' at h
     cases k <;> simp_all [SrcTAt]
   case builtin b args _ _ =>
-    obtain rfl := builtinKids_eq hk
+    rcases builtinKids_eq hk with rfl | ⟨o, sg, w, rfl⟩
+    case inr =>
+      rcases args with ⟨_ | ⟨_, _ | ⟨_, _ | ⟨_, _ | _⟩⟩⟩⟩ <;> simp_all [Typed.node', Typed.bitBuiltinOk, C.builtinKids]
     rcases args with ⟨_ | ⟨e, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩⟩
     · simp
     · simp only [Typed.node', Bool.and_eq_true] at h

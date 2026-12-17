@@ -145,7 +145,11 @@ rejected -Ofast
 rejected -ffast-math
 rejected -fno-math-errno
 rejected -funsafe-math-optimizations
-rejected -ffp-contract=fast
+# The profile: requested less defined semantics, compiled under the stricter
+# choice it refines (docs/DRIVER.md, *The profile*).
+for f in -fstrict-aliasing -ffp-contract=on -ffp-contract=fast -ffinite-loops -fno-finite-loops; do
+  macros_as_gcc "$f"
+done
 
 echo "# debug information"
 for f in -g -g0 -g1 -g3 -ggdb -gdwarf-4 -gdwarf-5 "-g -gno-column-info"; do

@@ -184,15 +184,15 @@ theorem unreachable_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (m
 theorem unreachable_inSlice (args : Array Ast.Expr) (ty : QualType) :
     RedInSlice T (.op (.builtin .unreachable args "" false) ty []) := ⟨by simp, trivial⟩
 
-/-- A builtin without a semantics (here `__builtin_fabs`) does not
+/-- A builtin without a semantics (here `__builtin_complex`) does not
 evaluate its operands: it has no `Red` step at all, so an execution that
 reaches it is stuck, even if an operand would be undefined
-(`__builtin_fabs(1 / n)` with `n` zero). The builtins with a semantics
+(`__builtin_complex((double)(1 / n), 0.0)` with `n` zero). The builtins with a semantics
 unfold to their operands. -/
 theorem unsupported_builtin_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : ValueCat)
     (loc : SrcPos) (m m' : Mem) (r : RExpr) :
-    kidsOf (.builtin .fabs args "" false) = none ∧ kidsOf (.builtin (.popcount 32) args "" false) = some args.toList ∧
-      ¬ Red X (.src (.mk (.builtin .fabs args "" false) ty cat loc)) m r m' := by
+    kidsOf (.builtin .complex args "" false) = none ∧ kidsOf (.builtin (.popcount 32) args "" false) = some args.toList ∧
+      ¬ Red X (.src (.mk (.builtin .complex args "" false) ty cat loc)) m r m' := by
   refine ⟨rfl, rfl, ?_⟩
   intro h
   cases h with
@@ -278,7 +278,7 @@ def unitB : Program where
   globals := #[gv "counter" .external .definition, gv "s" .internal .tentative]
   functions := #[fd "add" .external .external (some addBody)]
 
-def L2 : Linked := { target := T, units := [unitA, unitB] }
+def L2 : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitA, unitB] }
 
 /-- The symbols: `counter` and `add` once each, the two `s` apart. -/
 theorem L2_syms : L2.syms = [⟨none, "counter"⟩, ⟨some 0, "s"⟩, ⟨none, "add"⟩, ⟨none, "main"⟩, ⟨some 1, "s"⟩] := by

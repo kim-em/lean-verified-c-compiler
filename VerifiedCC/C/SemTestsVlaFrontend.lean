@@ -296,7 +296,7 @@ theorem frontend_flex_and_incomplete_rows : True := by
     let .member .. := x.node | .error "the decay's operand is no member"
     let .array _ .incomplete := x.ty.ty | .error "the member is not of incomplete array type"
     let a : Act := { unit := 0, fn := fd, body := b, locals := fun _ => none, va := none }
-    check (decayExtent { target := Target.x86_64_linux, units := [p] } a Mem.empty x == (0, 4))
+    check (decayExtent { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] } a Mem.empty x == (0, 4))
       "the flexible member's decay asks a size"
     let src2 := "struct S { int tag; int data[]; }; int *f(struct S *s) { return *(&s->data); }"
     let p2 ← match parseWith {} src2 with
@@ -309,7 +309,7 @@ theorem frontend_flex_and_incomplete_rows : True := by
     let .deref (.mk (.addrOf (.mk (.member ..) _ _ _)) _ _ _) _ := x2.node
       | .error "*&: the decay's operand is not a deref of the member's address"
     let a2 : Act := { unit := 0, fn := fd2, body := b2, locals := fun _ => none, va := none }
-    check (decayExtent { target := Target.x86_64_linux, units := [p2] } a2 Mem.empty x2 == (0, 4))
+    check (decayExtent { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [p2] } a2 Mem.empty x2 == (0, 4))
       "*(&s->data) asks a size"
     let (_, b) ← fnOf {} "g" "int g(int n) { typedef int Row[n]; Row (*p)[] = 0; return p == 0; }"
     let some lv := b.locals.find? (·.name == "p") | .error "no local p"
