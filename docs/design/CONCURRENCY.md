@@ -1103,8 +1103,8 @@ environment, during the call, start a new thread whose first action, for a compi
      that references `__cxa_thread_atexit_impl` or
      `__cxa_thread_atexit`, and `Intake` a unit that does, as a cheap
      enforcement; their callbacks are not modelled. A destructor that
-     uses a pointer to one of the thread's former locals uses a dead
-     object, which is undefined (6.2.4p2). **The keys are contract
+     uses a pointer to one of the thread's former locals uses an object
+     dead under 1.2.21's early-retirement restriction (6.2.4p2). **The keys are contract
      state**: `tss_create` adds a live key with its destructor, whose
      value is null in every existing and future thread (7.26.6.1p3),
      and, on success, writes the key to `*key` (7.26.6.1p6), an ordinary
@@ -2035,7 +2035,7 @@ the thread started. Modelling them needs a TLS map that the environment
 extends lazily, through that call's contract. That is decision D11. The
 environment provides the stack and the TLS area at spawn:
 the runtime's `pthread_create` maps them. **Both sides emit the same label,
-`EnvOp.spawn t base`**, since 2.5 and 6.2 compare traces exactly. Its
+`EnvOp.spawn t base`**, with the optional reservation `r` that 2.2's rule consumes (none for a foreign spawn that consumed none), since 2.5 and 6.2 compare traces exactly. Its
 `base` is the new thread's thread pointer (`fsBase`): the source chooses
 it, and the target's layout must use the same value, which pins the
 source's TLS addresses (2.3). The rest of the layout is a **target-only
@@ -2479,8 +2479,8 @@ gives:
   ordered with the call, since the pinned glibc makes some of them
   outside the lock (`fputs` reads its string before it locks). A stream call's access to the calling thread's `errno` is one of them, its slot private or shared (2.3). They
   carry the calling thread's clock at the call's entry, without the
-  key's acquire, and are recorded at the thread's epoch after the
-  release at its exit, so that release does not publish them; the
+  key's acquire, and are recorded at the call's own exit, after its
+  release when it has one, so that release does not publish them; the
   code after the call is ordered after them by program order. This is
   sound wherever glibc makes them, and which side of the lock each
   function's accesses fall on is not modelled. *Less defined than C17
@@ -4671,6 +4671,7 @@ stack and the guard, lies below `Mem.addrBound` and above the null page
 (the same address-range check as a spawned thread's, so no thread-local
 object is at address zero), holds each thread-local symbol's initial
 image at its offset from `s₀`'s `fsBase` with the symbol's alignment, holds zero in the private `errno` slot (2.3), aligned for an `int`,
+holds `fsBase` itself in the word at `fsBase` (`%fs:0`, 2.4; the spawn layout check requires the same),
 and is reserved for the thread's lifetime. **The TLS area is a concrete
 layout, `tls : Tso.TlsArea`**, passed both to the check and to
 `Tso.init s₀ st tls`, which also receives the checked stack `st`, so the
@@ -4968,7 +4969,7 @@ execution only under these hypotheses, each stated in 3.1:
   call on a mutex or condition variable whose bytes the program
   overwrote while live, or a pending call's later phase on it, or one on
   a byte copy of one before an initialisation, #414; a race on a stream
-  call's caller-object access that the stream's lock would order, #420; one that depends on a 7.21.2p8 edge from a call 2.2 lists as taking no lock, #422; a byte operation on a stream `ungetwc(WEOF, s)` wide-oriented, #423),
+  call's caller-object access that the stream's lock would order, #420; one whose race verdicts or atomic read eligibility a 7.21.2p8 edge from a call 2.2 lists as taking no lock would change, #422; a byte operation on a stream `ungetwc(WEOF, s)` wide-oriented, #423),
   where C17 may define what the model makes `wrong`;
 - no operation in it of one orientation is on a stream that `fgets` or
   `fgetws` with `n` of 1 left unoriented after an operation of the other
@@ -5746,3 +5747,10 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 135, part 2 #11: §7.2's publication obligation uses 3.4's full view, entries the thread has read included (5.1.2.4p27).
 - Round 135, part 2 #12: `threads_tls.c`'s seven-argument `printf` needs stack-passed arguments; split it or assign it to the PR that admits them.
 - Round 135, part 2 #13: if D13 is reopened, the `atomic_init` test requires the dedicated node with its object and value.
+- Round 136, part 1 #1: the 1.2.30 regression adds a truncation case: two keys with non-null values, the first destructor calls `thrd_exit(9)` without re-arming, the second is skipped (C4c), excluded by C6.
+- Round 136, part 2 #1: 2.3's repeated `__errno_location` returns the same block during the thread's lifetime; the retained actor's case is 5.2's.
+- Round 136, part 2 #4: 2.6's `fflush(NULL)` phases are the pinned runtime's; C17 7.21.5.2p2–3 requires only the output and update streams' flush.
+- Round 136, part 2 #8: §8's `threads_tls.c` checks TLS instances and the atomic lowering path, not overlapping RMWs; the adaptation starts both workers before either join.
+- Round 136, part 2 #9: §9's C4c row admits generated calls at the accepted recorded sites, not every call to the four generic symbols.
+- Round 136, part 2 #10: §11's negative site fixture calls the assembler alias with the helper's signature and asserts no generated site.
+- Round 136, part 2 #13: `docs/COMPLETENESS.md`'s `_unlocked` census names POSIX's four (`getc_unlocked`, `getchar_unlocked`, `putc_unlocked`, `putchar_unlocked`) and the glibc extensions as such.

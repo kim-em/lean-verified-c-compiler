@@ -1377,7 +1377,8 @@ with the concurrency statements.
     CONCURRENCY.md 2.2's `stream s` key, #422)
     (the units call no `_unlocked` one and install no buffer of their own,
     CONCURRENCY.md 2.6), and makes those calls' accesses to the stream's
-    own state race-free with each other (7.21.2p7–8); their accesses to
+    own state race-free with each other (7.21.2p7–8), except that `perror`'s
+    temporary-stream path sets `stderr`'s error indicator without the lock; their accesses to
     caller objects are not ordered by it (CONCURRENCY.md 2.6, #420); a foreign
     component's own calls on a stream a unit uses take the same lock,
     recursively (a foreign `flockfile` held across a call into a unit
