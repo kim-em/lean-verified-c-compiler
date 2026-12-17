@@ -488,10 +488,10 @@ theorem correct_with (opt : List Rules.Rule) {gs : List Cfg.Unit} {FL : FlatLayo
     (R.wait .nil trivial (fun _ _ _ _ _ h => by cases h) trivial (Nat.le_refl _) hmap rfl).rs
 
 /-- **Instruction selection is correct**: `correct_with` for the
-selector the compiler runs, the baseline rules only. -/
+selector the compiler runs, with the optional rules `Rules.opt`. -/
 theorem correct {gs : List Cfg.Unit} {FL : FlatLayout} {f₀ : FMem} (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g)
     (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
     Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀) (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) :=
-  correct_with [] hgs hwf hmap
+  correct_with Rules.opt hgs hwf hmap
 
 end VerifiedCC.Backend.X64.Select

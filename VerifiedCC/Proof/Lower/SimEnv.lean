@@ -36,8 +36,8 @@ contract violation (`Matched`).
 `wait_step` collects them: every step of a matching `Lc` state in which
 the environment has control is matched.
 
-The invariants of C's resulting state: `Progress.SInv` by its
-preservation (`SInv.step`); `ObjPos` by the operations' (`objPos_envOps`,
+The invariants of C's resulting state: `Progress.SInvAt` by its
+preservation (`SInvAt.step`); `ObjPos` by the operations' (`objPos_envOps`,
 `objPos_ofAbi`, `objPos_bindParams`, below).
 
 Owner: lane A (`Lower.correct`).
@@ -178,37 +178,43 @@ end
 /-! ### Hypotheses -/
 
 /-- What the environment's calls need of a definition of the units and
-its lowering (facts of the first slice): it is not variadic, the ABI
-types of its parameters (as the caller passes them) lower to the lowered
-parameters' types, its parameters are bound as the lowering binds them,
-and have positive sizes. -/
-structure DefOK (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
+its lowering (facts of the first slice), at the flag `fl` of the floats
+slice: it is not variadic, the ABI types of its parameters (as the
+caller passes them) lower to the lowered parameters' types
+(`AbiTyRAt fl`: at `true`, a floating type to its floating IR type), its
+parameters are bound as the lowering binds them (`ParamOK`), have
+positive sizes, and it is in the ABI relation's domain (`DefCovered`). -/
+structure DefOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
   variadic : d.type.variadic = false
-  abi : Pw (AbiTyR Target.x86_64_linux) (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
+  abi : Pw (AbiTyRAt fl Target.x86_64_linux) (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
   entry : EntryOK Target.x86_64_linux P d body fn
   pos : ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n
   /-- It is in the ABI relation's domain (`slice.abi`). -/
   covered : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true
 
-/-- Atomics: the types the lowering gives an ABI type are not atomic. -/
-theorem abiTyR_nonAtomic {T : Target} : ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts →
+/-- `DefOKAt` without the floats slice. -/
+abbrev DefOK := DefOKAt false
+
+/-- Atomics: at either flag, the types the lowering gives an ABI type
+are not atomic. -/
+theorem abiTyR_nonAtomic {T : Target} {fl : Bool} : ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt fl T) cs ts →
     cs.map CType.nonAtomic = cs
   | [], [], .nil => rfl
   | c :: cs, _ :: _, .cons h hs => by
     rw [List.map_cons, abiTyR_nonAtomic hs]
     obtain ⟨h, -⟩ := h
-    cases c <;> first | rfl | simp [styOf?] at h
+    cases fl <;> cases c <;> first | rfl | simp [styOf?] at h
 
 /-- Atomics: a result type the lowering accepts is not atomic. -/
-theorem retTyR_nonAtomic {T : Target} {rt : QualType} {rt' : Option Sty} (h : RetTyR T rt rt') :
+theorem retTyR_nonAtomic {T : Target} {fl : Bool} {rt : QualType} {rt' : Option Sty} (h : RetTyRAt fl T rt rt') :
     rt.ty.nonAtomic = rt.ty := by
   rcases h with ⟨h, -⟩ | ⟨t, -, h⟩
   · rw [h]; rfl
   · simpa using abiTyR_nonAtomic (T := T) (cs := [rt.ty]) (.cons h .nil)
 
 /-- Atomics: a definition the lowering accepts has no atomic incoming type. -/
-theorem DefOK.incoming_nonAtomic {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    (h : DefOK P d body fn) :
+theorem DefOKAt.incoming_nonAtomic {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    (h : DefOKAt fl P d body fn) :
     body.params.toList.map (·.incoming.ty.nonAtomic) = body.params.toList.map (·.incoming.ty) := by
   have := abiTyR_nonAtomic h.abi
   simp only [List.map_map] at this
@@ -299,10 +305,11 @@ theorem DefOK.shapes {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn 
   simp only [List.map_map] at h2
   exact h2
 
-/-- Every definition of the units is `DefOK` with its lowering. -/
+/-- Every definition of the units is `DefOKAt fl` with its lowering at
+`fl`. -/
 def DefsOKAt (fl : Bool) (ps : List Program) : Prop :=
   ∀ u sym P d body fn, ps[u]? = some P → (srcL ps).funDefIn u sym = some (d, body) →
-    Lower.func Target.x86_64_linux P d body fl = .ok fn → DefOK P d body fn
+    Lower.func Target.x86_64_linux P d body fl = .ok fn → DefOKAt fl P d body fn
 
 /-- `DefsOKAt` without the floats slice. -/
 abbrev DefsOK := DefsOKAt false
@@ -340,9 +347,9 @@ theorem memEq_withExt (m : C.Mem) (d) : MemEq (m.withExt d) m := rfl
 
 /-- The invariants after a C step, given the positive sizes of its
 memory's live objects. -/
-theorem Inv.step (hU : Progress.Units (srcL ps)) {s s' : C.State} {l} (hst : C.Step (srcL ps) E log s l s')
-    (hinv : Inv ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) : Inv ps s' :=
-  ⟨Progress.SInv.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts, TInv.cstep hU.typed hst hinv.1 hinv.typed,
+theorem InvAt.step {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) {s s' : C.State} {l} (hst : C.Step (srcL ps) E log s l s')
+    (hinv : InvAt fl ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) : InvAt fl ps s' :=
+  ⟨Progress.SInvAt.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts, TInvAt.cstep hU.typed hst hinv.1 hinv.typed,
     stateObjs_step hst hinv.objs⟩
 
 theorem wait_memOK {stk : List C.Frame} {m : C.Mem} (hinv : Inv ps (.wait stk m)) :
@@ -477,7 +484,7 @@ theorem envStep_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' f args his
     have hst := C.Step.envStep (L := srcL ps) (E := E) (log := log) (rt := rt₀) (e := e) (c := c) (k := k) (a := a)
       (stk := stk₀) ha (hm.envOps hops)
     refine ⟨_, hst, .inr (.inr ⟨0, .wait (.cons (.pending hf hr) hs₀) (fun r => hdc r) (memEq_withExt _ _), ?_⟩)⟩
-    exact Inv.step hU hst hinv fun m₂ h₂ => by
+    exact InvAt.step hU hst hinv fun m₂ h₂ => by
       cases h₂; exact objPos_envOps (hm.envOps hops) (wait_objPos hinv)
 
 /-- The environment terminates the process. -/
@@ -488,7 +495,7 @@ theorem exit_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' st ops m₁}
   cases hms with
   | wait hs hdc hm =>
     have hst := C.Step.exit (L := srcL ps) ((hs.contractOK _).1 hc) (hm.envOps hops)
-    exact ⟨_, hst, .inr (.inr ⟨0, .halted, Inv.step hU hst hinv fun _ h => by cases h⟩)⟩
+    exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hst hinv fun _ h => by cases h⟩)⟩
 
 theorem abort_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' ops m₁}
     (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
@@ -497,7 +504,7 @@ theorem abort_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' ops m₁}
   cases hms with
   | wait hs hdc hm =>
     have hst := C.Step.abort (L := srcL ps) ((hs.contractOK _).1 hc) (hm.envOps hops)
-    exact ⟨_, hst, .inr (.inr ⟨0, .halted, Inv.step hU hst hinv fun _ h => by cases h⟩)⟩
+    exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hst hinv fun _ h => by cases h⟩)⟩
 
 /-- A suspended frame of the progress invariant has its call hole. -/
 theorem pending_hole {L : C.Linked} {m : C.Mem} {f args hist rt e c k a stk}
@@ -532,7 +539,7 @@ theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
     refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v) hX hV
       (hres X e c k a dst _ _ a' rt' fp e' v _ _ hsusp hpl (retVal_ofAbiRet hv) (hdc none).1 (memEq_withExt _ _))
       (Nat.le_refl _) hs₀ ((hdc none).2.setDst dst v), ?_⟩)⟩
-    exact Inv.step hU hst hinv fun m₃ h₃ => by
+    exact InvAt.step hU hst hinv fun m₃ h₃ => by
         cases h₃; exact objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv))
 
 /-- The arguments of a call read from the ABI need no conversion at
@@ -581,7 +588,7 @@ theorem callIn_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us
     refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
       (by rw [hbody]) (by rw [hbody]; rfl) (.run hS (LowK.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)
       (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩
-    exact Inv.step hU hst hinv fun m₄ h₄ => by
+    exact InvAt.step hU hst hinv fun m₄ h₄ => by
       cases h₄
       exact objPos_bindParams hb' hok.pos (objPos_ofAbiList hv' (objPos_envOps hops' (wait_objPos hinv)))
 

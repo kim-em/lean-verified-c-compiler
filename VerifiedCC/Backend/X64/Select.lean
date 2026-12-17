@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64.Rules.Baseline
+import VerifiedCC.Backend.X64.Rules.Opt
 import VerifiedCC.IR.Cfg.Live
 
 /-!
@@ -29,8 +30,9 @@ holes' operands from the scratch index after them. A match binds strict
 subterms (`matchTop_size`), so the tiler is well-founded on the
 expression's size, with no fuel. An instruction is tiled the same way
 (no instruction pattern is a hole, so every match is at the top), with
-its destination temporary's register as the rule's destination. `select` has no optional rules: its code is the
-baseline's, today's tiles.
+its destination temporary's register as the rule's destination. `select` runs the
+optional rules `Rules.opt` (`Backend/X64/Rules/Opt.lean`) before the
+baseline.
 
 **Registers.** Each temporary of `Cfg` becomes one virtual register
 (`tempReg`, injective in the temporary's type and index), block
@@ -538,8 +540,9 @@ returning a floating value, a floating return). -/
 def selectWith (opt : List Rules.Rule) (u : Cfg.Unit) : Mx.Unit :=
   { target := u.target, globals := u.globals, decls := u.decls, funcs := u.funcs.map (Select.selFunc opt) }
 
-/-- Select one unit: the baseline rules only (see `selectWith` for the
-premises of its correctness). -/
-def select (u : Cfg.Unit) : Mx.Unit := selectWith [] u
+/-- Select one unit: with the optional rules `Rules.opt`
+(`Backend/X64/Rules/Opt.lean`; see `selectWith` for the premises of its
+correctness). -/
+def select (u : Cfg.Unit) : Mx.Unit := selectWith Rules.opt u
 
 end VerifiedCC.Backend.X64

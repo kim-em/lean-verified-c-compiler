@@ -85,6 +85,7 @@ import VerifiedCC.Backend.X64.Mx
 import VerifiedCC.Backend.X64.Rules
 import VerifiedCC.Backend.X64.Rules.Code
 import VerifiedCC.Backend.X64.Rules.Baseline
+import VerifiedCC.Backend.X64.Rules.Opt
 import VerifiedCC.Backend.X64.Select
 import VerifiedCC.Backend.X64.Alloc
 import VerifiedCC.IR.Live
@@ -187,6 +188,7 @@ import VerifiedCC.Proof.Emit.DataLink
 import VerifiedCC.Proof.Select.Match
 import VerifiedCC.Proof.Select.Sound
 import VerifiedCC.Proof.Select.Scratch
+import VerifiedCC.Proof.Select.OptSound
 import VerifiedCC.Proof.Select.Tiler
 import VerifiedCC.Proof.Select.Refs
 import VerifiedCC.Proof.Emit.OpenRun
@@ -267,6 +269,7 @@ import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.MatchSeqEq
 import VerifiedCC.Proof.Lower.MatchTests
 import VerifiedCC.Proof.Lower.TInvTests
+import VerifiedCC.Proof.Lower.SInvAtTests
 import VerifiedCC.Proof.Lower.MatchAtTests
 import VerifiedCC.Proof.Lower.StepAtTests
 import VerifiedCC.Proof.Lower.CatchUp

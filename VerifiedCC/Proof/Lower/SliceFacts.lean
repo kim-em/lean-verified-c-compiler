@@ -109,18 +109,18 @@ theorem find_id : ∀ {l : List SlotDecl} {k : Nat}, (∀ j d, l[j]? = some d �
 
 /-! ### The shape of a lowered function -/
 
-variable {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+variable {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
 
-theorem slots_length (h : func T P f body = .ok fn) : fn.slots.length = (funcVars body).length := by
+theorem slots_length (h : func T P f body fl = .ok fn) : fn.slots.length = (funcVars body).length := by
   obtain ⟨-, -, hs, -, -⟩ := func_inv h
   simpa using (pw_length (forall₂_of_mapM hs)).symm
 
-theorem params_length (h : func T P f body = .ok fn) : fn.params.length = body.params.toList.length := by
+theorem params_length (h : func T P f body fl = .ok fn) : fn.params.length = body.params.toList.length := by
   obtain ⟨-, -, -, hp, -⟩ := func_inv h
   simpa using (pw_length (forall₂_of_mapM hp)).symm
 
 /-- The slot declaration of object `i` of the function. -/
-theorem func_slot (h : func T P f body = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
+theorem func_slot (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
     ∃ d, fn.slots[i]? = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧ d.id = i ∧
       d.align = C.localAlign T P.composites v ∧
       d.writable = !C.constObj v.type := by
@@ -133,8 +133,8 @@ theorem func_slot (h : func T P f body = .ok fn) {i : Nat} {v : LocalVar} (hv : 
   exact ⟨_, hd, liftOpt_ok hsz, rfl, rfl, rfl⟩
 
 /-- The lowered parameter `i`. -/
-theorem func_param (h : func T P f body = .ok fn) {i : Nat} {p : Param} (hp : body.params.toList[i]? = some p) :
-    ∃ t, fn.params[i]? = some (i, t) ∧ styOf? T p.var.type.ty = some t := by
+theorem func_param (h : func T P f body fl = .ok fn) {i : Nat} {p : Param} (hp : body.params.toList[i]? = some p) :
+    ∃ t, fn.params[i]? = some (i, t) ∧ styOf? T p.var.type.ty fl = some t := by
   obtain ⟨-, -, -, hps, -⟩ := func_inv h
   obtain ⟨st, hst⟩ := some_of_length (params_length h).symm hp
   have := pw_index (forall₂_of_mapM hps) (zipIdx_some hp) hst
@@ -144,7 +144,7 @@ theorem func_param (h : func T P f body = .ok fn) {i : Nat} {p : Param} (hp : bo
   exact ⟨t, hst, liftOpt_ok ht⟩
 
 /-- The slot declaration of slot `i`. -/
-theorem func_slotDecl (h : func T P f body = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
+theorem func_slotDecl (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
     ∃ d, slotDecl fn.slots i = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧
       d.align = C.localAlign T P.composites v ∧
       d.writable = !C.constObj v.type := by
@@ -276,6 +276,24 @@ theorem defObjsPos {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM lower =
   rw [hn] at this
   simpa using this
 
+/-- The objects of an activation of a definition are described by its
+lowering's slot declarations, at either flag. -/
+theorem func_slotsOK {d : FunctionDecl} {body : FunctionBody} {fl : Bool}
+    (hf : func Target.x86_64_linux P d body fl = .ok fn) :
+    ∀ a : C.Act, a.body = body → SlotsOK Target.x86_64_linux P.composites
+      (funcCtx Target.x86_64_linux P body).E.slotOf fn.slots a := by
+  intro a ha
+  refine ⟨fun x y s hx hy => ?_, fun x s lv hx hlv => ?_⟩
+  · obtain ⟨_, hpx, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hx
+    obtain ⟨_, hpy, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hy
+    simp only [beq_iff_eq] at hpx hpy
+    exact hpx.symm.trans hpy
+  · have hlv' : (funcVars body).find? (·.name == x) = some lv := by
+      unfold C.Act.localVar at hlv; rw [ha] at hlv; exact hlv
+    have hv := find_findIdx hx hlv'
+    obtain ⟨dd, hdd, hsz, hdal, hw⟩ := func_slotDecl hf hv
+    exact ⟨dd, hdd, hsz, hdal, by rw [hw]; rfl⟩
+
 /-- **A definition and its lowering are `DefOK`.** -/
 theorem defOK {d : FunctionDecl} {body : FunctionBody} (hs : DefSlice d body)
     (hcov : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true)
@@ -296,7 +314,7 @@ theorem defOK {d : FunctionDecl} {body : FunctionBody} (hs : DefSlice d body)
     obtain ⟨st, hst, rfl⟩ := Option.map_eq_some_iff.1 ht
     obtain ⟨τ, t, hst', -, hinc, -, rfl⟩ := hpar i p hp
     rw [hst'] at hst; cases hst
-    exact ⟨styOf?_slice hinc, noFn_of_retFnPtr (retFnPtr_slice hinc)⟩
+    exact ⟨styOf?_slice hinc, noFn_of_retFnPtr (retFnPtr_slice hinc), noAbiTy_of_styOf (styOf?_slice hinc)⟩
   · refine pw_of_index hlen.symm fun i p st hp hst => ?_
     obtain ⟨τ, t, hst', hτ, hinc, hal, rfl⟩ := hpar i p hp
     rw [hst'] at hst; cases hst
@@ -309,23 +327,14 @@ theorem defOK {d : FunctionDecl} {body : FunctionBody} (hs : DefSlice d body)
     have hsz' : C.sizeOf Target.x86_64_linux p.var.type.ty = some dd.size := by
       have h1 := SliceCheck.slice_size hτ
       rw [CStep.objSize_of_sizeOf h1] at hsz; rw [h1, hsz]
-    refine ⟨?_, entryVal_slice hinc hτ, ⟨dd, hdd, hsz', hdal, ?_, ?_⟩, by cases τ <;> rfl⟩
+    refine ⟨?_, entryVal_slice hinc hτ, ⟨dd, hdd, hsz', hdal, ?_, ?_⟩,
+      fun _ _ _ h => absurd h (Progress.slice_notFltKind (by rw [hτ]; rfl) _)⟩
     · exact findIdx_name hs.names (funcVars_param hp)
     · have hnb : τ ≠ .int .bool := by
         rintro rfl; have := hs.nobool p (List.mem_of_getElem? hp); simp [Typed.qIsBool, hτ] at this
       rw [access_slice hτ hnb, hdal, hal]
     · rw [hw]; rfl
-  · intro a ha
-    refine ⟨fun x y s hx hy => ?_, fun x s lv hx hlv => ?_⟩
-    · obtain ⟨_, hpx, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hx
-      obtain ⟨_, hpy, -⟩ := List.findIdx?_eq_some_iff_getElem.1 hy
-      simp only [beq_iff_eq] at hpx hpy
-      exact hpx.symm.trans hpy
-    · have hlv' : (funcVars body).find? (·.name == x) = some lv := by
-        unfold C.Act.localVar at hlv; rw [ha] at hlv; exact hlv
-      have hv := find_findIdx hx hlv'
-      obtain ⟨dd, hdd, hsz, hdal, hw⟩ := func_slotDecl hf hv
-      exact ⟨dd, hdd, hsz, hdal, by rw [hw]; rfl⟩
+  · exact func_slotsOK hf
   · exact fun p hp => hs.objs p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
 
 end SF
