@@ -150,15 +150,15 @@ jobs:
 
       # Runtimes and sizes: the benchmark protocol's results files on main.
       # An unblocker that blocks at least one program but is the only
-      # blocker of none is flagged on the page and gets a warning
-      # annotation here, never a failure: a failing step would stop the
-      # page from publishing.
+      # blocker of none, and an only-blocker demo off target, are flagged
+      # on the page and get a warning annotation here, never a failure: a
+      # failing step would stop the page from publishing.
       - name: Generate the pages
         run: |
           rc=0
           python3 -I scripts/tracker/generate.py --results "$RUNNER_TEMP/tracker/results.json" --bench bench/results/*.json --out "$RUNNER_TEMP/site" --check-witnesses || rc=$?
           if [ "$rc" = 3 ]; then
-            echo "::warning::some unblockers are the only blocker of no program (flagged on the page)"
+            echo "::warning::some unblockers that block programs are the only blocker of none, or some only-blocker demos are off target (flagged on the page)"
           elif [ "$rc" != 0 ]; then
             exit "$rc"
           fi
