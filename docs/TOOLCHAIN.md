@@ -36,8 +36,9 @@ until Kraken switched to `hardwarefloat`; issue #60).
 | `lean-hardware-float` (formerly `lean-x86-float`) | `github.com/kim-em/lean-hardware-float`, Lake requirement `hardwarefloat` | `1863eea3c374c027fd20a667f13ca93f633c9198` (tag `v4.37.0`) | a direct requirement (`lakefile.toml`, `hardwarefloat`), at Kraken's revision: the C semantics' floating point is its C view (`VerifiedCCSpec/C/Float.lean`), and Kraken's SSE semantics uses the same library. as a package of `lake-manifest.json`, the specification may import it (`scripts/spec-imports.sh`) |
 | Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d`, FMA3, and the `hardwarefloat` requirement, then the toolchain bump to `v4.37.0` and the float library at its `v4.37.0` tag) | `775e797c4d493017d0f1531f4043db29f39527b1` | pinned in `lakefile.toml`, at the commit lean-verified-asm's v4.37.0 bump pins (lean-verified-asm#93; the pinned `lean-verified-asm` commit itself still pins `e250fa0bb`, and this repository's pin wins); only the modules the compiler imports are built (Kraken's test modules use relative paths) |
 
-Once upstream Kraken `main` (`github.com/AeneasVerif/kraken`) is on
-`v4.37.0-rc2` or later, switch back to upstream `main`.
+Switch back to upstream Kraken `main` (`github.com/AeneasVerif/kraken`)
+only once it is on the current toolchain and has every change the
+consumers need (PLAN.md, *Ground rules*).
 
 No Mathlib.
 
