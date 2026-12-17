@@ -198,10 +198,13 @@ def lines_of(text):
     return text.split("\n")
 
 
-def parse_diagnostics(text):
-    """The diagnostics in lean-cc's stderr TEXT, and the other lines."""
+def parse_diagnostics(text, lean=False):
+    """The diagnostics in lean-cc's stderr TEXT, and the other lines: for
+    LEAN, with each refusal split over lines put back together first
+    (join_refusals, on the lines as written, blank ones too)."""
     diags, other = [], []
-    for line in lines_of(text):
+    lines = lines_of(text)
+    for line in (join_refusals(lines) if lean else lines):
         m = DIAG.match(line)
         if m:
             d = dict(code=m.group("code"), message=m.group("msg"))
@@ -277,6 +280,25 @@ def program_path(p):
     return shutil.which(p) or p
 
 
+def clang_config_flags(path, version):
+    """(the flags that keep Clang at PATH from loading a configuration file
+    its command does not name, which could set another -O level or
+    dialect, or None; why it cannot be used, or None). Clang 16 and later
+    load one under any driver name unless given --no-default-config;
+    Clang 15 and earlier (which reject that option) only for a
+    target-prefixed driver name, so there the plain name `clang` or
+    `clang-N` is required (generate.py's clang_config_ruled_out)."""
+    m = re.search(r"\bclang version (\d+)\.", version or "")
+    if not m:
+        return None, "clang's version could not be read, so an implicit configuration file cannot be ruled out"
+    if int(m.group(1)) >= 16:
+        return ["--no-default-config"], None
+    if re.fullmatch(r"clang(-[0-9]+)?", os.path.basename(path)):
+        return [], None
+    return None, (f"{os.path.basename(path)}: a target-prefixed Clang 15 or earlier may load an implicit "
+                  "configuration file, which cannot be turned off")
+
+
 def compiler_version(cc):
     try:
         out = subprocess.run([cc, "--version"], capture_output=True, text=True, timeout=60)
@@ -331,14 +353,14 @@ class Program:
             self.roots = ([(REPO, "")] if self.record == "repo" else
                           [(root, self.record), (REPO, "")])
 
-    def compile_cmd(self, cc, level, src, obj):
-        cmd = [cc, level, STD] + ["-I" + i for i in self.incs] + self.defs
+    def compile_cmd(self, cc, level, src, obj, cc_flags=()):
+        cmd = [cc, *cc_flags, level, STD] + ["-I" + i for i in self.incs] + self.defs
         if self.flags_str:
             cmd.append(f'-DFLAGS_STR="{level}"')
         return cmd + ["-c", "-x", "c", src, "-o", obj]
 
 
-def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
+def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
     """Compile (and link) PROG with CC at LEVEL in BDIR."""
     res = dict(units={}, compile_seconds=0.0)
     objs, diags, other, ok = [], [], [], True
@@ -351,7 +373,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
         # (scripts/codegen-baseline.sh).
         failed, fail_err = False, None
         for _ in range(max(1, reps)):
-            rc, sec, _, err = run_timed(prog.compile_cmd(cc, level, src, obj), bdir)
+            rc, sec, _, err = run_timed(prog.compile_cmd(cc, level, src, obj, cc_flags), bdir)
             best = sec if best is None else min(best, sec)
             if lean and failure_in(lines_of(err)):
                 failed = True
@@ -360,10 +382,8 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
                 break
         if fail_err is not None and not failure_in(lines_of(err)):
             err = fail_err  # publish the attempt that failed, not a later clean one
-        d, o = parse_diagnostics(err)
-        lines = lines_of(err)
-        if lean:
-            lines, o = join_refusals(lines), join_refusals(o)
+        d, o = parse_diagnostics(err, lean)
+        lines = join_refusals(lines_of(err)) if lean else lines_of(err)
         # A refusal is lean-cc's exit status 1 whose last line is one of the
         # driver's rejections, with no failure; anything else that fails is
         # an error.
@@ -403,7 +423,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
     exe = None
     if ok and prog.link:
         exe = os.path.join(bdir, prog.name)
-        rc, sec, _, err = run_timed([cc, level, STD] + objs + ["-o", exe] + prog.libs, bdir)
+        rc, sec, _, err = run_timed([cc, *cc_flags, level, STD] + objs + ["-o", exe] + prog.libs, bdir)
         # A link that exits 0 but writes no executable has not linked, and
         # nor has a lean-cc link that reports a failure (a panic) on the way.
         written = rc == 0 and os.path.isfile(exe)
@@ -540,6 +560,12 @@ def main(argv=None):
         compilers["clang"]["available"] = False
     if not compilers["clang"]["available"]:
         compilers["clang"]["note"] = "no clang on the host that collected these results"
+    else:
+        flags, why = clang_config_flags(clang, compilers["clang"]["version"])
+        if why:
+            compilers["clang"].update(available=False, note=why)
+        else:
+            compilers["clang"]["flags"] = flags
 
     git = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
     out = dict(schema=SCHEMA,
@@ -581,7 +607,7 @@ def main(argv=None):
                     os.makedirs(bdir)
                     keep = cname == "lean-cc" and lv == DIAG_LEVEL
                     res, exe, diags, other = build(prog, c["path"], lv, bdir, a.reps, keep,
-                                                   lean=cname == "lean-cc")
+                                                   lean=cname == "lean-cc", cc_flags=c.get("flags", ()))
                     if keep:
                         entry["diagnostics"] = dedupe(diags)
                         entry["diagnostics_total"] = sum(x["repeats"] for x in entry["diagnostics"])

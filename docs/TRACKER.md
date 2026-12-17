@@ -37,7 +37,12 @@ python3 -I scripts/tracker/generate.py --results results.json --bench bench/resu
 `collect.py` first verifies the cached inputs it uses (`bench/fetch.sh
 --verify-only`), and removes from its environment the variables that
 change a compiler's options behind its command line, as `bench/run.py`
-does (`UNSET_ENV`: Clang's `CCC_OVERRIDE_OPTIONS`). Then it compiles each source of each program separately
+does (`UNSET_ENV`: Clang's `CCC_OVERRIDE_OPTIONS`). Clang is run so
+that no configuration file its command does not name can change the
+level or dialect: Clang 16 and later with `--no-default-config`, Clang 15
+and earlier only under a plain driver name (`clang`, `clang-N`); a Clang
+that cannot be run so (a target-prefixed Clang 15, an unreadable version)
+is not used, and the page says why. Then it compiles each source of each program separately
 with `-c`, with each compiler at each level, and times it (`--reps N`
 keeps the fastest of N; the default is 1). A program *compiles* with
 `lean-cc` when every unit compiles and, for programs that link (the
@@ -82,7 +87,8 @@ A unit is *refused* when lean-cc exits with status 1, the last line of
 its output is one of the driver's rejections (a summary such as
 `outside the slice (N reasons above)`, or one of its own rejection
 lines; one that a newline in a `#line` name splits over lines is put
-back together first (over any number of lines), if no line in between starts another `lean-cc: `
+back together first, from the lines as written (over any number of
+lines, blank ones too), if no line in between starts another `lean-cc: `
 line or shows a failure: here `collect.py` is more lenient than
 `scripts/codegen-baseline.sh`, which reads lines one at a time), and no
 line shows a failure. The two are told apart as
@@ -250,8 +256,10 @@ GitHub's own records rather than from the page (the Pages CDN may serve a
 stale `results.json` whatever the query string): the newest `github-pages`
 deployment, over the whole history, whose latest status is a success and
 whose job's `deploy-pages` step (named `Deploy to GitHub Pages`) ran and
-succeeded (a deploy job that skipped it, not being newer, still records a
-successful deployment, which published nothing); the workflow run that
+succeeded, whatever the deployment's status says (a deploy job that
+skipped the step, not being newer, still records a successful deployment,
+which published nothing, and GitHub may then mark the real one before it
+inactive); the workflow run that
 made it (from the status's log URL), and that run's title, which names the
 revision it collected (`run-name: Software tracker <sha>`; a run titled
 otherwise, from before `run-name`, counts as the deployment's own

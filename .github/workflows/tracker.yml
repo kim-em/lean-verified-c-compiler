@@ -69,10 +69,11 @@ jobs:
         run: |
           # The published revision, from GitHub's own records (not the page,
           # which the Pages CDN may serve stale): the newest github-pages
-          # deployment, over the whole history, whose latest status is a
-          # success and whose job's deploy-pages step ran and succeeded (a
-          # deploy job that skipped it, not being newer, still records a
-          # successful deployment, which published nothing); then the run
+          # deployment, over the whole history, whose job's deploy-pages
+          # step ran and succeeded, whatever the deployment's status says (a
+          # deploy job that skipped the step, not being newer, still records
+          # a successful deployment, which published nothing, and may mark
+          # the real one before it inactive); then the run
           # that made it (its log URL), and that run's title, which names
           # the revision it collected (run-name). A run titled otherwise
           # (one from before run-name) counts as the deployment's own commit.
@@ -81,10 +82,10 @@ jobs:
           if [ -z "$err" ]; then
             while read -r id dsha; do
               [ -n "$id" ] || continue
-              st=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0] | "\(.state) \(.log_url)"') || { err="deployment $id's status could not be read"; break; }
-              [ "${st%% *}" = success ] || continue
+              url=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0].log_url // ""') || { err="deployment $id's status could not be read"; break; }
+              [ -n "$url" ] || continue  # no status yet: no job has run for it
               # (dsha first: each [[ =~ ]] resets BASH_REMATCH.)
-              if ! [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] || ! [[ "${st#* }" =~ /actions/runs/([0-9]+)/job/([0-9]+)(/|$) ]]; then
+              if ! [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$url" =~ /actions/runs/([0-9]+)/job/([0-9]+)(/|$) ]]; then
                 err="deployment $id names no run, job or commit"; break
               fi
               run=${BASH_REMATCH[1]}; job=${BASH_REMATCH[2]}
@@ -209,10 +210,11 @@ jobs:
         run: |
           # The published revision, from GitHub's own records (not the page,
           # which the Pages CDN may serve stale): the newest github-pages
-          # deployment, over the whole history, whose latest status is a
-          # success and whose job's deploy-pages step ran and succeeded (a
-          # deploy job that skipped it, not being newer, still records a
-          # successful deployment, which published nothing); then the run
+          # deployment, over the whole history, whose job's deploy-pages
+          # step ran and succeeded, whatever the deployment's status says (a
+          # deploy job that skipped the step, not being newer, still records
+          # a successful deployment, which published nothing, and may mark
+          # the real one before it inactive); then the run
           # that made it (its log URL), and that run's title, which names
           # the revision it collected (run-name). A run titled otherwise
           # (one from before run-name) counts as the deployment's own commit.
@@ -221,10 +223,10 @@ jobs:
           if [ -z "$err" ]; then
             while read -r id dsha; do
               [ -n "$id" ] || continue
-              st=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0] | "\(.state) \(.log_url)"') || { err="deployment $id's status could not be read"; break; }
-              [ "${st%% *}" = success ] || continue
+              url=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0].log_url // ""') || { err="deployment $id's status could not be read"; break; }
+              [ -n "$url" ] || continue  # no status yet: no job has run for it
               # (dsha first: each [[ =~ ]] resets BASH_REMATCH.)
-              if ! [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] || ! [[ "${st#* }" =~ /actions/runs/([0-9]+)/job/([0-9]+)(/|$) ]]; then
+              if ! [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$url" =~ /actions/runs/([0-9]+)/job/([0-9]+)(/|$) ]]; then
                 err="deployment $id names no run, job or commit"; break
               fi
               run=${BASH_REMATCH[1]}; job=${BASH_REMATCH[2]}
@@ -288,10 +290,11 @@ jobs:
         run: |
           # The published revision, from GitHub's own records (not the page,
           # which the Pages CDN may serve stale): the newest github-pages
-          # deployment, over the whole history, whose latest status is a
-          # success and whose job's deploy-pages step ran and succeeded (a
-          # deploy job that skipped it, not being newer, still records a
-          # successful deployment, which published nothing); then the run
+          # deployment, over the whole history, whose job's deploy-pages
+          # step ran and succeeded, whatever the deployment's status says (a
+          # deploy job that skipped the step, not being newer, still records
+          # a successful deployment, which published nothing, and may mark
+          # the real one before it inactive); then the run
           # that made it (its log URL), and that run's title, which names
           # the revision it collected (run-name). A run titled otherwise
           # (one from before run-name) counts as the deployment's own commit.
@@ -300,10 +303,10 @@ jobs:
           if [ -z "$err" ]; then
             while read -r id dsha; do
               [ -n "$id" ] || continue
-              st=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0] | "\(.state) \(.log_url)"') || { err="deployment $id's status could not be read"; break; }
-              [ "${st%% *}" = success ] || continue
+              url=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0].log_url // ""') || { err="deployment $id's status could not be read"; break; }
+              [ -n "$url" ] || continue  # no status yet: no job has run for it
               # (dsha first: each [[ =~ ]] resets BASH_REMATCH.)
-              if ! [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] || ! [[ "${st#* }" =~ /actions/runs/([0-9]+)/job/([0-9]+)(/|$) ]]; then
+              if ! [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$url" =~ /actions/runs/([0-9]+)/job/([0-9]+)(/|$) ]]; then
                 err="deployment $id names no run, job or commit"; break
               fi
               run=${BASH_REMATCH[1]}; job=${BASH_REMATCH[2]}

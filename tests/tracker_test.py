@@ -685,13 +685,16 @@ try:
             f.write("#!/bin/sh\n" + body)
         os.chmod(path, 0o755)
 
-    def run_collect(lean_body, out, gcc_body=None, extra=("--levels=-O1",)):
+    def run_collect(lean_body, out, gcc_body=None, extra=("--levels=-O1",), clang=None):
         stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
                  'for a; do case $a in *.c) src=$a;; esac; done\n' + lean_body)
         stand_in("gcc", gcc_body or f'exec {host_gcc} "$@"\n')
+        if clang:  # (driver name, body)
+            stand_in(clang[0], clang[1])
         os.chdir(work)
         try:
-            rc_ = collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none",
+            rc_ = collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc",
+                                "--clang", f"bin/{clang[0]}" if clang else "none",
                                 *extra, "--only", "wc", "--out", out])
         finally:
             os.chdir(cwd)
@@ -869,6 +872,35 @@ try:
     long_ = ["lean-cc: p"] + [f"q{i}" for i in range(60)] + ["r.c:1:2: outside the slice (1 reason above)"]
     check("join_refusals: no limit on the lines a #line name's newlines split a refusal over (62 here)",
           collect.join_refusals(long_) == ["\n".join(long_)])
+    # A refusal whose #line name holds two newlines in a row (`a\n\nb.c`):
+    # the blank line is part of it.
+    _, c29 = run_collect('printf \'lean-cc: a\\n\\nb.c:10:31: a %s (or %s) that the program does not evaluate '
+                         'at run time is outside the verified subset: x (as of sizeof), which is discarded\\n\' '
+                         '"\'%\'" "\'%=\'" >&2\nexit 1\n', "c29.json")
+    check("collect: a refusal split over a blank line (a #line name `a\\n\\nb.c`) keeps the whole name",
+          c29["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [(d.get("file"), d.get("line")) for d in c29["programs"][0]["diagnostics"]] == [("a\n\nb.c", 10)])
+    # Clang is run so that no implicit configuration file applies.
+    v18_ = 'if [ "$1" = --version ]; then echo "clang version 18.1.8"; exit 0; fi\n'
+    want_ = ('case " $* " in *" --no-default-config "*) ;; *) echo "no --no-default-config" >&2; exit 1;; esac\n'
+             f'shift; exec {host_gcc} "$@"\n')
+    _, c30 = run_collect(f'exec {host_gcc} "$@"\n', "c30.json", clang=("clang", v18_ + want_))
+    r30 = c30["programs"][0]["results"].get("clang", {}).get("-O1", {})
+    check("collect: Clang 16+ is run with --no-default-config, compile and link",
+          r30.get("status") == "ok" and r30.get("run") == "same"
+          and c30["compilers"]["clang"].get("flags") == ["--no-default-config"])
+    v15_ = 'if [ "$1" = --version ]; then echo "clang version 15.0.7"; exit 0; fi\n'
+    _, c31 = run_collect(f'exec {host_gcc} "$@"\n', "c31.json",
+                         clang=("x86_64-linux-gnu-clang", v15_ + f'exec {host_gcc} "$@"\n'))
+    check("collect: a target-prefixed Clang 15 (an implicit configuration it cannot turn off) is not used",
+          c31["compilers"]["clang"]["available"] is False and "clang" not in c31["programs"][0]["results"]
+          and "implicit" in c31["compilers"]["clang"]["note"])
+    check("clang_config_flags: --no-default-config for 16+, nothing for a plain 15, refused otherwise",
+          collect.clang_config_flags("/usr/bin/clang-18", "Ubuntu clang version 18.1.8") == (["--no-default-config"], None)
+          and collect.clang_config_flags("/usr/bin/clang", "clang version 15.0.7") == ([], None)
+          and collect.clang_config_flags("/usr/bin/clang-15", "clang version 15.0.7") == ([], None)
+          and collect.clang_config_flags("/x/aarch64-linux-gnu-clang", "clang version 15.0.7")[0] is None
+          and collect.clang_config_flags("/usr/bin/clang", "Apple LLVM")[0] is None)
     # CCC_OVERRIDE_OPTIONS set by the caller never reaches a compiler.
     seen_ = 'if [ -n "${CCC_OVERRIDE_OPTIONS+x}" ]; then echo "PANIC at X.y X:1:2: override seen" >&2; exit 3; fi\n'
     os.environ["CCC_OVERRIDE_OPTIONS"] = "O3"
@@ -1307,49 +1339,60 @@ try:
         with open(out_) as f:
             return f.read().strip() if r_.returncode == 0 else f"exit {r_.returncode}: {r_.stderr[-300:]!r}"
 
+    def url(run, job):
+        return f"https://github.com/o/r/actions/runs/{run}/job/{job}"
+
+    def failed_(i):
+        # Deployment I, whose job (100 + I) failed before deploy-pages.
+        return {f"status_{i}": url(1000 + i, 100 + i), f"job_{100 + i}": "skipped"}
+
     def live(compare, title=f"Software tracker {A_}", extra=None):
-        # The newest deployment (7) succeeded, made by run 42's job 9,
-        # whose deploy-pages step ran.
-        fs = {"deps": f"7 {C_}", "status_7": "success https://github.com/o/r/actions/runs/42/job/9",
-              "job_9": "success", "run_42": title}
+        # The newest deployment (7) was made by run 42's job 9, whose
+        # deploy-pages step ran and succeeded. (The stand-in statuses give
+        # the latest status's log URL only: the state is not read.)
+        fs = {"deps": f"7 {C_}", "status_7": url(42, 9), "job_9": "success", "run_42": title}
         if compare is not None:
             fs[f"compare_{A_ if title.endswith(A_) else C_}...{B_}"] = compare
         fs.update(extra or {})
         return fs
-    got_ = [newer({"deps": ""}), newer({"deps": f"7 {C_}\n6 {C_}", "status_7": "failure x", "status_6": "error y"}),
-            newer({"deps": f"7 {C_}", "status_7": "success https://github.com/o/r/actions/runs/42/job/9",
-                   "job_9": "skipped"})]
+    got_ = [newer({"deps": ""}), newer({"deps": f"7 {C_}\n6 {C_}", **failed_(7), **failed_(6)}),
+            newer({"deps": f"7 {C_}", "status_7": url(42, 9), "job_9": "skipped"}),
+            newer({"deps": f"7 {C_}", "status_7": ""})]
     check("tracker.yml newer: no deployment that ran deploy-pages yet publishes"
-          + ("" if got_ == ["publish=true"] * 3 else f": {got_}"), got_ == ["publish=true"] * 3)
-    ok7_ = {"deps": f"7 {C_}", "status_7": "success https://github.com/o/r/actions/runs/42/job/9"}
-    got_ = [newer({}), newer({"deps": f"7 {C_}"}), newer({"deps": f"7 {C_}", "status_7": "success no-run-url"}),
-            newer({"deps": f"7 {C_}", "status_7": "success https://github.com/o/r/actions/runs/42"}),
-            newer(ok7_), newer(dict(ok7_, job_9="success"))]
-    check("tracker.yml newer: an unreadable published revision (any API error, no run or job) fails closed"
-          + ("" if got_ == ["publish=false"] * 6 else f": {got_}"), got_ == ["publish=false"] * 6)
+          + ("" if got_ == ["publish=true"] * 4 else f": {got_}"), got_ == ["publish=true"] * 4)
+    ok7_ = {"deps": f"7 {C_}", "status_7": url(42, 9)}
+    got_ = [newer({}), newer({"deps": f"7 {C_}"}), newer({"deps": f"7 {C_}", "status_7": "no-run-url"}),
+            newer({"deps": f"7 {C_}", "status_7": "https://github.com/o/r/actions/runs/42"}),
+            newer(ok7_), newer(dict(ok7_, job_9="success")), newer({"deps": f"7 x{C_[1:]}", "status_7": url(42, 9)})]
+    check("tracker.yml newer: an unreadable published revision (any API error, no run, job or commit) fails closed"
+          + ("" if got_ == ["publish=false"] * 7 else f": {got_}"), got_ == ["publish=false"] * 7)
     many_ = {"deps": "\n".join(f"{i} {C_}" for i in range(150, 0, -1)),
-             **{f"status_{i}": "failure x" for i in range(2, 151)},
-             "status_1": "success https://github.com/o/r/actions/runs/42/job/9", "job_9": "success",
-             "run_42": f"Software tracker {A_}"}
+             **{k: v for i in range(2, 151) for k, v in failed_(i).items()},
+             "status_1": url(42, 9), "job_9": "success", "run_42": f"Software tracker {A_}"}
     check("tracker.yml newer: the whole deployment history is searched (--paginate), past 149 failed records",
           newer(dict(many_, **{f"compare_{A_}...{B_}": "behind"})) == "publish=false"
           and newer(dict(many_, **{f"compare_{A_}...{B_}": "ahead"})) == "publish=true"
-          and newer({k: v for k, v in many_.items() if k not in ("status_1", "job_9", "run_42")}
-                    | {"status_1": "failure x"}) == "publish=true")
-    noop_ = {"deps": f"8 {C_}\n7 {C_}", "status_8": "success https://github.com/o/r/actions/runs/43/job/10",
-             "job_10": "skipped", "run_43": f"Software tracker {B_}"}
-    check("tracker.yml newer: a successful deploy job that skipped deploy-pages is no publication; the one before "
-          "it is the live one",
+          and newer(dict(many_, job_9="failure")) == "publish=true")
+    # A stale deploy job (8) skipped deploy-pages and recorded a successful
+    # deployment; GitHub then marked the real one (7) inactive. 7 is still
+    # the live one, whatever its status.
+    noop_ = {"deps": f"8 {C_}\n7 {C_}", "status_8": url(43, 10), "job_10": "skipped",
+             "run_43": f"Software tracker {B_}"}
+    check("tracker.yml newer: a deploy job that skipped deploy-pages is no publication, and the real one before it "
+          "(now inactive) is still the live one",
           newer(live("behind", extra=noop_)) == "publish=false" and newer(live("ahead", extra=noop_)) == "publish=true"
-          and newer(live("ahead", extra=dict(noop_, job_10=""))) == "publish=true")
+          and newer(live("behind", extra=dict(noop_, job_10=""))) == "publish=false"
+          and newer(live("behind", extra=dict(noop_, status_8=""))) == "publish=false")
+    check("tracker.yml newer: the deployment status's state is not read (inactive, failure: only the step counts)",
+          ".state" not in script_ and "inactive" not in re.sub(r"(?m)^\s*#.*$", "", script_))
     check("tracker.yml newer: the published revision (the deploying run's title) or a descendant publishes",
           newer(live("identical")) == "publish=true" and newer(live("ahead")) == "publish=true")
     check("tracker.yml newer: an older or diverged revision, or a failed comparison, does not publish",
           newer(live("behind")) == "publish=false" and newer(live("diverged")) == "publish=false"
           and newer(live(None)) == "publish=false")
     check("tracker.yml newer: a failed newer deployment is passed over for the live one before it",
-          newer(live("behind", extra={"deps": f"8 {C_}\n7 {C_}", "status_8": "failure x"})) == "publish=false"
-          and newer(live("ahead", extra={"deps": f"8 {C_}\n7 {C_}", "status_8": "failure x"})) == "publish=true")
+          newer(live("behind", extra={"deps": f"8 {C_}\n7 {C_}", **failed_(8)})) == "publish=false"
+          and newer(live("ahead", extra={"deps": f"8 {C_}\n7 {C_}", **failed_(8)})) == "publish=true")
     check("tracker.yml newer: a run titled without a revision counts as the deployment's commit",
           newer(live("ahead", title="Software tracker")) == "publish=true"
           and newer(live("behind", title="Software tracker")) == "publish=false")
