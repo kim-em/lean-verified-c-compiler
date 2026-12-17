@@ -3840,6 +3840,13 @@ names a real callback), run once with `LAKE_ARTIFACT_CACHE=false -j 4`:
 all eight killed.
 After merging main (#203's home unit, `∃ sym h t knr` in `CallReady`),
 `m4sv-callready-void` re-anchored and run once: killed.
+After round 4, `EnumCompatTy` erases enumerated types at any depth
+(`eraseEnums`) and `IntEnumCall` asks `CallReady`'s compatibility and
+`ArgsOK` up to it (`EnumFunCompat` dropped, with
+`ea-enumfuncompat-params`): `ea-intenumcall-compat`, `ea-enumcompatty`
+and `ea-intenumcall-pass` changed or moved, and the new
+`ea-intenumcall-args`, `ea-erase-pointer` and `ea-erase-function`, run
+once with `LAKE_ARTIFACT_CACHE=false -j 4`: all six killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3848,8 +3855,10 @@ After merging main (#203's home unit, `∃ sym h t knr` in `CallReady`),
 | `ea-missingenum-width` | C/Step | ToAbiRet.missingEnum: any width | C/SemTestsEnumAbi `toAbiRet_missing_enum` | not measured |
 | `ea-callub-enumparam` | C/Step | Step.callUB: a call into a definition with an enumerated parameter is undefined | C/SemTestsEnumAbi `int_enum_param_not_ub` | not measured |
 | `ea-intenumcall-compat` | C/Step | IntEnumCall: a call through an incompatible type into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_incompat_ub` | not measured |
+| `ea-intenumcall-args` | C/Step | IntEnumCall: a call with too few arguments into such a definition is stuck | C/SemTestsEnumAbi `int_enum_arity_ub` | not measured |
 | `ea-intenumcall-pass` | C/Step | IntEnumCall: a call passing the missing value into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_param_missing_ub` | not measured |
-| `ea-enumcompatty` | C/Step | EnumCompatTy: an enumerated type is compatible with `int`, whatever its compatible type | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
-| `ea-enumfuncompat-params` | C/Step | EnumFunCompat: parameter types not compared | C/SemTestsEnumAbi `enum_fun_compat` | not measured |
+| `ea-enumcompatty` | C/Step | eraseEnums: an enumerated type erases to `int`, whatever its compatible type | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
+| `ea-erase-pointer` | C/Step | eraseEnums: a pointer's pointed-to type not erased | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
+| `ea-erase-function` | C/Step | eraseEnums: a function type not erased | C/SemTestsEnumAbi `enum_fun_compat` | not measured |
 | `ea-callin-violation-enums` | C/Step | EnvViolation.callIn: a callback's arguments checked with unit 0's enum table | C/SemTestsEnumAbi `callIn_enum_unit_table` | not measured |
 | `ea-callinub-enumparam` | C/Step | Step.callInUB: a callback with an enumerated parameter is undefined | C/SemTestsEnumAbi `callIn_enum_param_no_ub` | not measured |

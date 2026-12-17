@@ -3919,17 +3919,27 @@ cb(enum u)`, is compatible (6.7.2.2p4, 6.7.6.3p15), which
 outside the domain rather than undefined. `IntEnumCall` asks what
 `CallReady` asks of a call into the units (a live callee, operands
 that do not conflict, every argument passable and not the missing value
-of a call, compatible types, agreeing arguments), with an enumerated
-type and its compatible integer type counted compatible (`EnumCompatTy`,
-`EnumFunCompat`; `enum_compat_ty`, `enum_fun_compat`). A call that
-could not be valid stays undefined: through an incompatible prototyped
-type, `((void (*)(double))cb)(1.0)` (6.5.2.2p9; `int_enum_incompat_ub`),
-or passing the missing value of a call, an indeterminate value or a
-dangling pointer (6.9.1p12, *Restrictions*; `int_enum_param_missing_ub`).
-A call through a type without a prototype into such a definition is
-outside the domain whatever its arguments *(choice)*: the promotions of
-enumerated types are not modelled (`promoChanges` counts every
-enumerated type as changed). An enumerated result can be
+of a call, compatible types, agreeing arguments in number and type),
+with each enumerated type, at any depth outside structures and unions,
+replaced by its compatible integer type (`EnumCompatTy`, `eraseEnums`;
+`enum_compat_ty`, `enum_fun_compat`). So `((void (*)(unsigned, unsigned
+*))cb2)(1u, 0)` for `void cb2(enum u, enum u *)` is outside the domain
+too (6.7.6.1p2), a call through `void (*)()` into `void cb(enum u)` is
+when `unsigned int`, the compatible type, is unchanged by the default
+argument promotions (6.7.6.3p15), and an old-style definition with an
+`enum u` parameter (whose incoming type is its promoted type) is compared
+as `CallReady` compares it. Two distinct enumerated types with one
+compatible integer type count compatible here *(choice)*: the relation
+only leaves calls out of `Step.callUB`, so it errs towards outside the
+domain. A call that could not be valid stays undefined: through an
+incompatible type, `((void (*)(double))cb)(1.0)` (6.5.2.2p9;
+`int_enum_incompat_ub`), with the wrong number of arguments,
+`((void (*)())cb)()` (6.5.2.2p6; `int_enum_arity_ub`), or passing the
+missing value of a call, an indeterminate value or a dangling pointer
+(6.9.1p12, *Restrictions*; `int_enum_param_missing_ub`). A call to the
+environment's function with an enumerated parameter is checked as any
+other (`ExtCallOK`; `take_ext_call_ok`, `take_enum_step`: `take(x)` for
+`void take(enum u)` makes the event `extCall "take" [.mk 32 7]`). An enumerated result can be
 discarded (`get();`, `(void)get()`), converted to `_Bool`
 (`Conv.toBool` compares the value with 0 whatever its type, 6.3.1.2:
 `_Bool f(void) { return get(); }`), and cast to a pointer type (the
@@ -6387,8 +6397,8 @@ checked for compatibility (*Type compatibility*).
 * Calls with enum parameters are outside the domain until enum objects
   get an `accessOf`: a call into a definition with a parameter of
   enumerated type, by the units (`IntEnumCall` in `CallUBGuard`: one
-  that could be valid, an enumerated type and its compatible integer
-  type counted compatible) or by
+  that could be valid, each enumerated type counted as its compatible
+  integer type) or by
   the environment (`Step.callInUB`'s `EnumParams`), has no step, where C
   defines it (6.9.1p10), as `BindParams` cannot store the argument.
   Enumerated values themselves cross the boundary (*Enumerated types at

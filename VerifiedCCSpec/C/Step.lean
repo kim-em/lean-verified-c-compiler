@@ -829,43 +829,67 @@ C17 6.9.1p10 assigns it to the parameter. -/
 def EnumParams (body : FunctionBody) : Prop :=
   ∃ q ∈ body.params.toList, ∃ e, q.var.type.ty = .enum e
 
-/-- Types `t₁`, as unit `u₁` writes it, and `t₂`, as unit `u₂` writes it,
-are compatible (`Linked.CompatTy`), or one is an enumerated type and the
-other its compatible integer type (C17 6.7.2.2p4), which
-`Linked.CompatTy` does not see. -/
-def EnumCompatTy (u₁ u₂ : Nat) (t₁ t₂ : CType) : Prop :=
-  L.CompatTy u₁ u₂ t₁ t₂ ∨ (∃ e i, t₁ = .enum e ∧ (L.enums u₁)[e]? = some i ∧ t₂ = .int i.compatible) ∨
-    ∃ e i, t₂ = .enum e ∧ (L.enums u₂)[e]? = some i ∧ t₁ = .int i.compatible
+mutual
+/-- `t` with every enumerated type of the enum table `es` it names, at
+any depth outside structures and unions (through pointers, arrays,
+functions and atomic types), replaced by its compatible integer type
+(C17 6.7.2.2p4, `EnumInfo.compatible`). -/
+def eraseEnums (es : Array EnumInfo) : CType → CType
+  | .enum e => match es[e]? with
+    | some i => .int i.compatible
+    | none => .enum e
+  | .pointer q => .pointer (eraseEnumsQ es q)
+  | .array q n => .array (eraseEnumsQ es q) n
+  | .function f => .function (eraseEnumsF es f)
+  | .atomic b sz al => .atomic (eraseEnums es b) sz al
+  | t => t
+  termination_by structural t => t
 
-/-- Function types `f` (of unit `u₁`) and `g` (of unit `u₂`), both
-prototyped, compatible but for parameters and results of enumerated type
-and their compatible integer types (`EnumCompatTy`; 6.7.6.3p15: the
-results compatible, as many parameters, pairwise compatible as
-unqualified types, and the same use of the ellipsis). -/
-def EnumFunCompat (u₁ u₂ : Nat) (f g : FunType) : Prop :=
-  match f, g with
-  | .mk r ps v _, .mk r' ps' v' _ =>
-    r.quals = r'.quals ∧ EnumCompatTy L u₁ u₂ r.ty r'.ty ∧ v = v' ∧ ps.length = ps'.length ∧
-      ∀ qq ∈ ps.zip ps', EnumCompatTy L u₁ u₂ qq.1.ty qq.2.ty
+/-- `eraseEnums` of a qualified type. -/
+def eraseEnumsQ (es : Array EnumInfo) : QualType → QualType
+  | .mk t q w => .mk (eraseEnums es t) q w
+  termination_by structural q => q
+
+/-- `eraseEnums` of a function type: its result and parameters. -/
+def eraseEnumsF (es : Array EnumInfo) : FunType → FunType
+  | .mk r ps v p => .mk (eraseEnumsQ es r) (eraseEnumsL es ps) v p
+  termination_by structural f => f
+
+/-- `eraseEnums` of a parameter list. -/
+def eraseEnumsL (es : Array EnumInfo) : List QualType → List QualType
+  | [] => []
+  | q :: qs => eraseEnumsQ es q :: eraseEnumsL es qs
+  termination_by structural qs => qs
+end
+
+/-- Types `t₁`, as unit `u₁` writes it, and `t₂`, as unit `u₂` writes it,
+are compatible (`Linked.CompatTy`), or are once their enumerated types
+are replaced by their compatible integer types (`eraseEnums`: C17
+6.7.2.2p4 makes the two compatible, which `Linked.CompatTy` does not
+see; so `enum E *` and `unsigned *` for an `enum E` whose compatible type
+is `unsigned int`). Two enumerated types with one compatible integer
+type count compatible too *(choice)*: this relation serves only to
+leave calls out of `Step.callUB` (`IntEnumCall`), so it errs towards
+outside the domain. -/
+def EnumCompatTy (u₁ u₂ : Nat) (t₁ t₂ : CType) : Prop :=
+  L.CompatTy u₁ u₂ t₁ t₂ ∨ L.CompatTy u₁ u₂ (eraseEnums (L.enums u₁) t₁) (eraseEnums (L.enums u₂) t₂)
 
 /-- A call from unit `u₀` with operands `kids` into a definition of the
 units with a parameter of enumerated type (`EnumParams`), which no rule
-binds, that could be valid: the callee is a live function, the operands
-do not conflict, every argument is passable and not the missing value of
-a call (6.9.1p12), and either the call has no prototype *(choice: the
-promotions of enumerated types are not modelled, `promoChanges`)* or its
-type is compatible with the definition's and the arguments agree with
-its parameters, an enumerated type and its compatible integer type
-counted compatible (`EnumFunCompat`, `EnumCompatTy`). Not undefined
-(`Step.callUB`): outside the domain. -/
+binds, that could be valid: what `CallReady` asks of a call into the
+units (the callee a live function, the operands not conflicting, every
+argument passable and not the missing value of a call, 6.9.1p12, the
+call's type compatible with the definition's, 6.5.2.2p9, and the
+arguments agreeing with the parameters in number and type, 6.5.2.2p6),
+with compatibility up to enumerated types (`EnumCompatTy`). Not
+undefined (`Step.callUB`): outside the domain. -/
 def IntEnumCall (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) : Prop :=
   ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, v ≠ .void ∧ Passable m v) ∧
     blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧ EnumParams body ∧
-    (fty.prototyped = false ∨
-      d.type.prototyped = true ∧ EnumFunCompat L u u₀ d.type fty ∧
-        ArgsOK L.target (EnumCompatTy L u₀ u) false d.type.variadic (args.toList.map (·.ty.ty))
-          (body.params.toList.map (·.incoming.ty)) vs)
+    EnumCompatTy L u u₀ (.function d.type) (.function fty) ∧
+    ArgsOK L.target (EnumCompatTy L u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
+      (body.params.toList.map (·.incoming.ty)) vs
 
 /-- The calls `Step.callUB` may make undefined when they have no step:
 all but those that could be made but for a structure or union argument
@@ -878,8 +902,9 @@ valid into a definition with a parameter of enumerated type
 parameter is the enumerated type's compatible integer type is compatible
 with it (C17 6.7.2.2p4, 6.7.6.3p15), which `CallReady`'s
 `Linked.CompatTy` does not see. One into such a definition that could
-not be valid (an incompatible type, `((void (*)(double))cb)(1.0)`, or an
-argument undefined to pass) stays undefined. -/
+not be valid (an incompatible type, `((void (*)(double))cb)(1.0)`, the
+wrong number of arguments, `((void (*)())cb)()`, or an argument undefined
+to pass) stays undefined. -/
 def CallUBGuard (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
     Prop :=
   ((AggsLaidOut L.target (L.comps u₀) (args.toList.map (·.ty.ty)) ∧ ¬ ExtVarAggs L E u₀ m args fty kids ∧
