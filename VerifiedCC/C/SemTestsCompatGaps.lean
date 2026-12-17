@@ -79,7 +79,7 @@ theorem not_compatIn {L : Linked} {u u' : Nat} {t t' : CType} (h : ∀ R, tyComp
 /-- Unit 0: `enum e { A, B }` (compatible type `unsigned int`), a GNU
 forward reference `enum e;` (incomplete), and `enum e` packed (`unsigned
 char`). Unit 1 has no enumerated types. -/
-def LEI : Linked := { target := T, units := [{ P with enums := #[enumAB, enumFwd, enumPacked] }, P] }
+def LEI : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with enums := #[enumAB, enumFwd, enumPacked] }, P] }
 
 /-- `enum e` is compatible with `unsigned int` (C17 6.7.2.2p4: GCC's
 choice), in either order, across units and within one; not with `int`;
@@ -128,7 +128,7 @@ def intFn : FunType := .mk voidTy [intTy] false true
 def takeDecl : FunctionDecl := { fd "take" .external .none none with type := takeTy }
 
 /-- One unit: `enum e { A, B }` and the declaration `void take(enum e);`. -/
-def LT : Linked := { target := T, units := [{ P with enums := #[enumAB], functions := #[takeDecl] }] }
+def LT : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with enums := #[enumAB], functions := #[takeDecl] }] }
 
 theorem lt_decls : LT.funDecls ⟨none, "take"⟩ = [(0, takeDecl)] := rfl
 
@@ -169,7 +169,7 @@ def cbTy : FunType := .mk voidTy [.mk (.enum 0) {} none, .mk (ptrTo (.composite 
 def callTy : FunType := .mk voidTy [uintTy, .mk (ptrTo (.composite 0)) {} none] false true
 
 def LCB : Linked :=
-  { target := T, units := [{ P with composites := #[compS (.int .uint)] },
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := #[compS (.int .uint)] },
     { P with composites := #[compS (.enum 0)], enums := #[enumAB] }, { P with composites := #[compS (.int .int)] }] }
 
 /-- The relation of entry 0 of two units' tables. -/
@@ -244,8 +244,8 @@ and as `const int` in unit 2. -/
 def gAI : GlobalVar := { SemTests.gv "g" .external .tentative with type := aiTy, align := 8 }
 def gInt (q : Quals) : GlobalVar := { SemTests.gv "g" .external .declaration with type := .mk (.int .int) q none }
 
-def LG : Linked := { target := T, units := [{ P with globals := #[gAI] }, { P with globals := #[gInt {}] }] }
-def LGc : Linked := { target := T, units := [{ P with globals := #[gAI] }, { P with globals := #[gInt { const := true }] }] }
+def LG : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with globals := #[gAI] }, { P with globals := #[gInt {}] }] }
+def LGc : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with globals := #[gAI] }, { P with globals := #[gInt { const := true }] }] }
 
 /-- **`AI g;` and a declaration of `g` as `int` link** (`Linked.WF.sameObjType`
 compares the C qualifiers, `Quals.cvr`; `alignDef` the alignments), as

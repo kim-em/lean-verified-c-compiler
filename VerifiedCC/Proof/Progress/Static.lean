@@ -93,6 +93,13 @@ theorem slice_notComp {q : QualType} (h : (Slice.QualType.slice? q).isSome = tru
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
   rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> intro c hc <;> cases hc
 
+/-- Nor of enumerated type. -/
+theorem slice_notEnum {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) :
+    ∀ e, q.ty.nonAtomic ≠ .enum e := by
+  obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
+  rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨q', τ', rfl, -⟩ <;> intro e he <;> cases he
+
 /-- Nor are the arguments of a typed call. -/
 theorem argList_notComp {X : Typed.Ctx} :
     ∀ {es : List Ast.Expr} {qs : List QualType}, Typed.argList X es qs = true → ∀ x ∈ es, ∀ c, x.ty.ty ≠ .composite c
