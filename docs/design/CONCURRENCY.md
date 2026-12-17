@@ -1400,7 +1400,7 @@ passed to the start routine, and `tss_set`'s value), which any value
 passes. **A later access through a checked pointer keeps the call's block and
 offset** (`thrd_create`'s handle write, `thrd_join`'s `*res` store after
 its wait, a condition wait's relock): it is an access of that block,
-with R12's lifetime and attribution checks at the access, so a block
+journalled with its lifetime record under 3.3's attribution rule, so a block
 that died during the wait gives the lifetime verdict and never binds to
 a new object at the same address (6.2.4p2, 7.1.4p1).
 
@@ -2276,7 +2276,7 @@ its success order (7.17.7.4p2); an argument that is no memory order is
 the same. A failed precondition is the program's undefined behaviour
 (`wrong`, `Contract.pre`). **A compare-exchange through the helper needs
 a writable object**, whatever the outcome, as 1.2.7 requires of the
-inline one; the check is the step's, and 3.3's precedence orders it with
+inline one; the check is the step's, and 3.3's attribution rule orders it with
 the step's buffer-access verdicts (a foreign race on the `*expected`
 read gives `envWrong` only if no program-side failure, a `prog`-with-`prog` violation or an invalid operand such as a non-writable object, is
 found). **The caller's buffers are checked as they are accessed**, with the
@@ -2334,7 +2334,7 @@ gives:
   `memset(p, …)` on one thread and an unsynchronised read of `*p` on
   another race. A race between it and a foreign thread's access on its
   own account (origin `env`) is `envWrong` (3.3), and a step that
-  conflicts with both kinds is `wrong`, by 3.3's precedence. Tests:
+  conflicts with both kinds is `wrong`, by 3.3's attribution rule. Tests:
   deferred to PR C4c;
 - **streams.** The stdio contracts give their POSIX/C17 results, and
   locking is a premise in `docs/TRUST.md` (the 2026-12-17 scope
@@ -4918,9 +4918,8 @@ once, which the per-thread proofs plug into:
    modification, and if the loop never succeeds without faulting, the
    source thread takes no further step; **a sample whose value makes
    the operation undefined** (an `INT_MIN /= -1` loop that faults before
-   its first `cmpxchg`) is instead matched by the source's R12 verdict
-   at that sample, `wrong` or `envWrong` by R12's attribution and 3.3's
-   precedence (an unordered foreign write of the sampled value gives
+   its first `cmpxchg`) is instead matched by the verdict 3.3's attribution
+   rule gives at that sample (an unordered foreign write of the sampled value gives
    `envWrong`), under 7.1's R12 obligation (6.5.5p5). **One narrow exception: a failed locked
    compare-exchange's write-back** (the SDM's write cycle on failure) is
    covered by the source's atomic read of the same location (`casFail`,
@@ -4989,7 +4988,7 @@ once, which the per-thread proofs plug into:
      read and the last sync event, footprint preservation puts a
      conflicting source access there, and the clocks show that it does
      not happen before. That is a race, and the source's verdict is the
-     step's whole verdict with 3.3's precedence, not the first
+     step's whole verdict by 3.3's attribution rule, not the first
      conflicting pair the proof finds: `wrong` when the step has a
      conflict between two `prog` accesses, even if another of its
      conflicts involves the environment, and `envWrong` only when every
