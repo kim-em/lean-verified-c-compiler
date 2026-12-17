@@ -569,33 +569,52 @@ def markerName (cs : List Char) : String := Id.run do
     else out := out.push c
   return out
 
-/-- The files the line markers of a preprocessed text name (`# N "FILE"
-...`), once each, but GCC's pseudo-files (`<built-in>`). GCC marks the
-entry to every file it reads with its name as it opened it; a marker the
-source writes (`#line`) can name anything, so a name that is no file is
-skipped. -/
+/-- The files the line markers of a preprocessed text name as files GCC
+opened (`# N "FILE" ...`), once each: the first marker's (the main file)
+and those with flag 1 (entering a file; Codex round 9 on PR #213). A
+`#line` directive's marker carries no flag 1, and names only a presumed
+location (C17 6.10.4), so it is not read; GCC's pseudo-files
+(`<built-in>`, `<command-line>`) are not either. -/
 def markerFiles (text : String) : List String :=
-  ((text.splitOn "\n").filterMap fun l =>
+  let marks := (text.splitOn "\n").filterMap fun l =>
     if l.startsWith "# " then
       match l.toList.dropWhile (· != '"') with
-      | _ :: rest => let f := markerName rest; if f.startsWith "<" || f.isEmpty then none else some f
+      | _ :: rest =>
+        let f := markerName rest
+        -- The flags after the closing quote of the name, the line's last
+        -- `"` (GCC writes one in the name as `\"`).
+        some (f, (((l.splitOn "\"").getLast?.getD "").splitOn " ").contains "1")
       | [] => none
-    else none).eraseDups
+    else none
+  let files := (marks.head?.toList.map (·.1)) ++ (marks.filter (·.2)).map (·.1)
+  (files.filter fun f => !f.isEmpty && f != "<built-in>" && f != "<command-line>").eraseDups
+
+/-- Whether `c` can continue a C identifier. -/
+def identChar (c : Char) : Bool := c.isAlphanum || c == '_'
 
 /-- A use in the source text `src` of what the host preprocessor does not
 take as lean-c-frontend's own did in every dialect lean-cc accepts (Codex
 round 8 on PR #213): `#elifdef` and `#elifndef`, which GCC 11 skips
 outside C23 (so `#if 0` … `#elifdef D` … `#else` takes the `#else` arm),
-and `__has_embed`, whose result macros lean-c-frontend's command removes.
-Read as text, in comments and skipped lines too (conservatively). -/
-def gnuDirectiveUse? (src : String) : Option String :=
-  let dir := (src.splitOn "\n").findSome? fun l =>
-    let t := l.trimAsciiStart.toString
-    if t.startsWith "#" then
-      let r := (t.drop 1).trimAsciiStart.toString
-      if r.startsWith "elifndef" then some "#elifndef" else if r.startsWith "elifdef" then some "#elifdef" else none
-    else none
-  dir.orElse fun _ => if (src.splitOn "__has_embed").length > 1 then some "__has_embed" else none
+and `__has_embed` and `#embed`'s result macros (`__STDC_EMBED_…`), which
+lean-c-frontend's command removes. Any occurrence of one of those names
+as a whole identifier counts, after line splices are removed: in
+comments, skipped lines and strings too, and whatever spells the `#`
+(`#/**/elifdef`, `%:elifdef`; Codex round 9), conservatively. -/
+def gnuDirectiveUse? (src : String) : Option String := Id.run do
+  let cs := ((src.replace "\\\r\n" "").replace "\\\n" "").toList.toArray
+  let mut i := 0
+  while i < cs.size do
+    if identChar cs[i]! && (i == 0 || !identChar cs[i - 1]!) then
+      let mut j := i
+      while j < cs.size && identChar cs[j]! do j := j + 1
+      let w := String.ofList (cs.extract i j).toList
+      if w == "elifdef" then return some "#elifdef"
+      if w == "elifndef" then return some "#elifndef"
+      if w == "__has_embed" || w.startsWith "__STDC_EMBED_" then return some w
+      i := j
+    else i := i + 1
+  return none
 
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the elaborated program
@@ -608,7 +627,7 @@ caller, `--check-image --c-unit` and `--emit-c-unit` among them (PR 21's
 eleventh review). `getEnv` reads the environment (the tests give
 another). -/
 def frontendSlice (fo : CFrontend.Options) (path : String)
-    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
+    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (markerDir : String := "") :
     IO (Except String Ast.Program) := do
   if let some v ← depEnvSet getEnv then
     return .error s!"lean-cc: {path}: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which this invocation does not ask for; unset it"
@@ -636,7 +655,10 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     let own := checked.env.frontendIncludeDir
     for f in markerFiles text do
       unless !own.isEmpty && f.startsWith (own ++ "/") do
-        match ← (try some <$> IO.FS.readBinFile f catch _ => pure none) with
+        -- A relative name is the preprocessor's, which ran in `markerDir`
+        -- for a replay (Codex round 9 on PR #213).
+        let rf := if markerDir.isEmpty || f.startsWith "/" then f else markerDir ++ "/" ++ f
+        match ← (try some <$> IO.FS.readBinFile rf catch _ => pure none) with
         | some b =>
           if let some w := gnuDirectiveUse? (String.ofList (b.toList.map fun c => Char.ofNat c.toNat)) then
             return .error s!"lean-cc: {path}: {f} uses {w}, which the host preprocessor does not take in every dialect as lean-c-frontend's own preprocessor did (GCC 11 skips #elifdef and #elifndef outside C23, and lean-c-frontend's command removes #embed's result macros); not supported"

@@ -313,9 +313,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- exit with the report still on (Codex round 8 on PR #213: `-C -pie
   -- --time-report=x.c x.c`), and the C23 host check of the recorded units
   -- the link names, before the link runs and their headers are probed.
+  -- (Only for a link that replays its units: one outside the check's
+  -- scope, `uncheckedReason`, preprocesses no C; Codex round 9.)
+  let replays := isFreestanding o || (uncheckedReason o).isNone
   withoutReport ref do
     cPreflight o fo
-    unless o.dryRun do
+    unless o.dryRun || !replays do
       for f in scanned.eraseDups do
         unless f.member do
           if let .ok d := UnitRecord.decode f.record then
@@ -624,7 +627,11 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.eprintln e; return 1
     | .ok o =>
       if o.verbose || o.dryRun then verboseBanner versionString
-      let ref ← IO.mkRef ({} : Timing)
+      -- With inputs, no report until the build has found its reads
+      -- (`build`, after the alias checks): a refusal before then may name
+      -- a file the build reads, a header too (Codex round 9 on PR #213:
+      -- `-C -c x.c -o x.c --time-report=h.h`). A query reads no input.
+      let ref ← IO.mkRef ({ readsKnown := o.inputs.isEmpty } : Timing)
       -- The time report is written after the build, whatever its outcome:
       -- at the output, it would change the output after a failed check
       -- (PR 21's sixth review), so it is refused before anything runs.

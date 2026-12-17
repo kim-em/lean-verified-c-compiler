@@ -684,8 +684,11 @@ frontend's own headers (from its cache directory), but the published
 dependency file leaves them out, so a cleared cache does not break an
 incremental build; the rule's targets are kept as written. When C is
 compiled, `-C` and `-CC` are refused (`-E -C` and `-fsyntax-only -C`
-are not). So are `#elifdef`, `#elifndef` and `__has_embed` anywhere in a
-file the unit reads (read as text, comments and skipped lines too): GCC
+are not). So is a file the unit reads (one its line markers enter, not a
+`#line` name) that has the identifier `elifdef`, `elifndef`,
+`__has_embed` or one starting `__STDC_EMBED_` anywhere (read as text
+after line splices, so in comments, strings and skipped lines too, and
+however the `#` is spelled): GCC
 11 skips the first two outside C23, so `#if 0` … `#elifdef D` … `#else`
 would take the `#else` arm, and lean-c-frontend's command removes
 `#embed`'s result macros, which lean-c-frontend's own preprocessor
@@ -1095,9 +1098,11 @@ then runs it (`execute`), or prints it for `-###`.
 | link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-no-pie -Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`) |
 | check the linked image | the driver, after a successful link (not under `-###`): the `postLink` hook of `build`, `CheckImage.postLink` (`Driver/CheckImage.lean`, `docs/design/LINKING.md`), on every link of C compiled in the invocation or of objects with unit records (freestanding or with the C library), against those units (*Checking separate links*); a note instead for a user's `-pie`, `-static` or `-z lazy` link (above), for a link that included none of its inputs' recorded units (an archive of which it took no member), and for one whose units have no code or data (declarations alone), each of which `-fvcc-require-image-check` refuses. `lean-cc --check-image=FILE` and `--emit-unit=NAME`, as the first argument, run the check on its own |
 
-Every host preprocessing and assembly step gets `-march=x86-64
--mtune=generic` first, so that the predefined feature macros describe the
-baseline target whatever the host gcc's own default `-march` is.
+The host preprocessing of `hostCpp` (C alone, the user's `.S`) and every
+assembly step get `-march=x86-64 -mtune=generic` first, so that the
+predefined feature macros describe the baseline target whatever the host
+gcc's own default `-march` is. Compiled C's preprocessing uses
+lean-c-frontend's own command (`ExternalCpp.cppArgs`), unchanged.
 
 **The backend.** The verified backend is the `compile` function; nothing
 else in the driver depends on it. Compiled C is preprocessed by

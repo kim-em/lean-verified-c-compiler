@@ -270,7 +270,7 @@ changed since the compile: a diagnostic only, the image decides). -/
 def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
     IO (Except String (CFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
   withReplayCpp scratch r fun fo => do
-    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) with
+    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) (markerDir := r.cwd) with
     | .error e => return .error e
     | .ok p =>
       return (compileProgram r.path r.tag p).map fun ob =>

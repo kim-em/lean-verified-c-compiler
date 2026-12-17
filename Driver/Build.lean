@@ -265,6 +265,15 @@ def dropContinuation (l : String) : String := Id.run do
     rest := r
   return String.ofList rest.reverse
 
+/-- The index of the colon of `: ` in a rule line `l` that no backslash
+escapes, if there is one. -/
+def ruleColon? (l : String) : Option Nat := Id.run do
+  let cs := l.toList.toArray
+  for k in [0:cs.size] do
+    if cs[k]! == ':' && k + 1 < cs.size && cs[k + 1]! == ' ' && (k == 0 || cs[k - 1]! != '\\') then
+      return some k
+  return none
+
 /-- The dependency rules `s` without the files under the directory `dir`
 (lean-c-frontend's own headers, `Options.ownHeaders`): as prerequisites,
 and as the targets of `-MP`'s rules. The first rule's targets are kept
@@ -272,7 +281,13 @@ as written, over as many lines as they take (Codex rounds 7 and 8 on PR
 #213: `-MT` targets under the directory). A continuation line left empty
 is dropped, and the line before it ends the rule when it was its last. -/
 def dropPrereqsUnder (dir : String) (s : String) : String := Id.run do
+  -- GCC drops a leading `./` (Codex round 9 on PR #213: XDG_CACHE_HOME=./cache).
+  let rec bare (d : String) (fuel : Nat) : String :=
+    match fuel with
+    | 0 => d
+    | f + 1 => if d.startsWith "./" then bare ((d.drop 2).toString) f else d
   let pre := makeEscape (dir ++ "/")
+  let pre' := makeEscape (bare dir dir.length ++ "/")
   let mut out : Array String := #[]
   let mut inTargets := true
   for l in s.splitOn "\n" do
@@ -281,16 +296,19 @@ def dropPrereqsUnder (dir : String) (s : String) : String := Id.run do
     let mut keep := ""
     let mut body := body
     if inTargets then
-      match body.splitOn ": " with
-      | t :: rest@(_ :: _) =>
-        keep := t ++ ": "
-        body := ": ".intercalate rest
+      -- The rule's colon, not one a backslash escapes (`a\:`; Codex round
+      -- 9 on PR #213).
+      match ruleColon? body with
+      | some k =>
+        keep := String.ofList (body.toList.take (k + 2))
+        body := String.ofList (body.toList.drop (k + 2))
         inTargets := false
-      | _ =>
-        if (body.trimAsciiEnd.toString).endsWith ":" then inTargets := false
+      | none =>
+        let t := body.trimAsciiEnd.toString
+        if t.endsWith ":" && !t.endsWith "\\:" then inTargets := false
         keep := body
         body := ""
-    let nb := keep ++ dropWordsStarting pre body
+    let nb := keep ++ dropWordsStarting pre' (dropWordsStarting pre body)
     let whole := keep ++ body
     if nb.trimAscii.isEmpty && !whole.trimAscii.isEmpty then
       if !cont then

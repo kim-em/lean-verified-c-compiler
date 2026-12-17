@@ -1099,7 +1099,20 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 #guard gnuDirectiveUse? "#if 0\n  #  elifdef X\n#endif\n" == some "#elifdef"
 #guard gnuDirectiveUse? "#elifndef X\n" == some "#elifndef"
 #guard gnuDirectiveUse? "#if defined(__has_embed)\n" == some "__has_embed"
-#guard gnuDirectiveUse? "#elif defined(X)\nint elifdef;\n" == none
+-- Any whole identifier counts, however the `#` is spelled and across a
+-- line splice (Codex round 9 on PR #213); a longer name does not.
+#guard gnuDirectiveUse? "#elif defined(X)\nint elifdef;\n" == some "#elifdef"
+#guard gnuDirectiveUse? "#/**/elifdef X\n" == some "#elifdef"
+#guard gnuDirectiveUse? "%:elifndef X\n" == some "#elifndef"
+#guard gnuDirectiveUse? "#elif\\\ndef X\n" == some "#elifdef"
+#guard gnuDirectiveUse? "#ifdef __STDC_EMBED_FOUND__\n" == some "__STDC_EMBED_FOUND__"
+#guard gnuDirectiveUse? "#elif defined(X)\nint my_elifdef, elifdefx;\n" == none
+-- Only the main file and the files a marker enters (flag 1) are read,
+-- not a #line name; a quoted name starting `<` is a file.
+#guard markerFiles "# 1 \"m.c\"\n# 1 \"<built-in>\"\n# 1 \"<command-line>\"\n# 1 \"m.c\"\n# 1 \"<real.h>\" 1\n# 17 \"unrelated.h\"\n# 3 \"m.c\" 2\n" == ["m.c", "<real.h>"]
+-- An escaped colon is in a target; GCC's spelling without `./`.
+#guard dropPrereqsUnder "/c" "a\\: /c/t.o: x.c /c/f.h\n" == "a\\: /c/t.o: x.c\n"
+#guard dropPrereqsUnder "./cache" "x.o: x.c cache/f.h\n" == "x.o: x.c\n"
 
 /-- The frontend is told `__STDC_NO_COMPLEX__` and `__STDC_NO_THREADS__`
 (`frontendMacros`) before the user's macros, and a user's `-D` or `-U`

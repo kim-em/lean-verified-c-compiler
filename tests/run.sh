@@ -1666,11 +1666,36 @@ printf '#define ENABLE 1\n#if 0\nint main(void) { return 1; }\n#elifdef ENABLE\n
 printf 'int main(void) { return 0; }\n' > "$out/elifh.c"; printf '#if 0\n#elifndef X\n#endif\n' > "$out/elifh.h"
 printf '#include "elifh.h"\nint main(void) { return 0; }\n' > "$out/elifi.c"
 printf '#ifdef __has_embed\n#endif\nint main(void) { return 0; }\n' > "$out/hasemb.c"
-for f in elifd:elifdef elifi:elifndef hasemb:__has_embed; do
+# Also however the # is spelled, and the embed result macros by name
+# (Codex round 9 on PR #213).
+printf '#define ENABLE 1\n#if 0\nint main(void) { return 1; }\n#/**/elifdef ENABLE\nint main(void) { return 17; }\n#else\nint main(void) { return 19; }\n#endif\n' > "$out/elifc.c"
+printf '#ifdef __STDC_EMBED_FOUND__\n#endif\nint main(void) { return 0; }\n' > "$out/embm.c"
+for f in elifd:elifdef elifi:elifndef hasemb:__has_embed elifc:elifdef embm:__STDC_EMBED_FOUND__; do
   if "$cc" -c "$out/${f%%:*}.c" -o "$out/${f%%:*}.o" 2>"$out/s1.err"; then fail "intake: ${f%%:*}.c (${f#*:}) must be refused"
   else grep -q "uses #\?${f#*:}, which the host preprocessor does not take" "$out/s1.err" && [ ! -e "$out/${f%%:*}.o" ] \
     && pass "intake: ${f%%:*}.c (${f#*:} in a file it reads) refused" || fail "intake: ${f%%:*}.c: $(head -2 "$out/s1.err")"; fi
 done
+# A #line name is a presumed location, not a file the unit reads: an
+# unrelated file it names is not scanned (Codex round 9 on PR #213).
+printf '#if 0\n#elifndef X\n#endif\n' > "$out/unrel.h"
+printf '#line 17 "%s"\nint main(void) { return 0; }\n' "$out/unrel.h" > "$out/lineu.c"
+"$cc" -c "$out/lineu.c" -o "$out/lineu.o" 2>"$out/s1.err" && pass "intake: a #line naming a file with #elifndef is not refused" \
+  || fail "intake: lineu.c: $(head -2 "$out/s1.err")"
+# A replayed unit's relative line-marker names are the recorded
+# directory's, not the linking directory's (Codex round 9 on PR #213).
+mkdir -p "$out/rrel/src" "$out/rrel/link"
+printf 'int main(void) { return 0; }\n' > "$out/rrel/src/m.c"
+printf '#if 0\n#elifndef X\n#endif\nint main(void) { return 0; }\n' > "$out/rrel/link/m.c"
+if (cd "$out/rrel/src" && "$cc" -c m.c -o m.o 2>"$out/s1.err") && (cd "$out/rrel/link" && "$cc" ../src/m.o -o app 2>"$out/s1.err"); then
+  pass "separate link: a replay reads its unit's files in the recorded directory"
+else fail "separate link of src/m.o from link/: $(head -2 "$out/s1.err")"; fi
+# A refusal before the build has found its reads writes no time report,
+# over a header the unit includes either (Codex round 9 on PR #213).
+mkdir -p "$out/trh"; printf 'int v;\n' > "$out/trh/h.h"; cp "$out/trh/h.h" "$out/trh/h.keep"
+printf '#include "h.h"\nint main(void) { return 0; }\n' > "$out/trh/x.c"
+if (cd "$out/trh" && "$cc" -C -c x.c -o x.c --time-report=h.h 2>"$out/s1.err"); then fail "-C -c x.c -o x.c --time-report=h.h must be refused"
+else cmp -s "$out/trh/h.h" "$out/trh/h.keep" && pass "a refused -C build with --time-report naming an included header leaves it" \
+  || fail "a refused build changed h.h: $(head -c 80 "$out/trh/h.h")"; fi
 # Compiled C is preprocessed by the frontend's own command only: a header
 # included only under its feature answers (gcc has __builtin_apply, the
 # frontend does not) is in the dependency file and protected from the
