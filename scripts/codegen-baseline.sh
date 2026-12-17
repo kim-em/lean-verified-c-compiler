@@ -504,7 +504,7 @@ while IFS= read -r f; do
     # directory" relayed as [cpp.error] (the driver's cpp := .external),
     # whose message starts with the file name; a source's own #error
     # (message "#error ...") stays a rejection.
-    noinc=': error: (.*\[cpp\.include-not-found\]|[^#][^ ]*: No such file or directory \[cpp\.error\])$'
+    noinc=': error: (.*\[cpp\.include-not-found\]|[^#].*: No such file or directory \[cpp\.error\])$'
     if grep -Eq "$noinc" "$work/err"; then
       # A missing include is an error identified as such (the line's last
       # bracket), not a warning's text that mentions it; a failure even

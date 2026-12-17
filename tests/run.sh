@@ -1844,7 +1844,7 @@ else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser 
 # case is kept and unit-tested (DriverTests, issue #62).
 printf 'int x = (typeof(true))((int *)0 + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
 if "$cc" -std=c23 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to typeof(true) in a static initialiser (booltypeof.c, -std=c23) must be refused"
-else grep -q "'-std=c23' (C23) is not supported with C input" "$out/s1.err" \
+else grep -q "'-std=c23' is not supported with C input (a C23 dialect)" "$out/s1.err" \
   && pass "intake: booltypeof.c (-std=c23) refused, by the C23 dialect refusal" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
 # The same through a static structure's member (its initialiser is folded
 # member by member, Driver/BoolInit.lean, compInitBad).
@@ -1927,7 +1927,7 @@ for d in c99 gnu99 iso9899:1999; do
   for m in -fsyntax-only -c; do
     rm -f "$out/c99.o"
     if "$cc" $m -std=$d "$s1/accept/control.c" -o "$out/c99.o" 2>"$out/s1.err"; then fail "intake: -std=$d $m must be refused"
-    elif grep -q "'-std=$d' (C99) is not supported with C input" "$out/s1.err" && [ ! -e "$out/c99.o" ]; then
+    elif grep -q "'-std=$d' is not supported with C input (a C99 dialect)" "$out/s1.err" && [ ! -e "$out/c99.o" ]; then
       pass "intake: -std=$d (C99) refused with C input ($m)"
     else fail "intake: -std=$d $m message: $(head -3 "$out/s1.err")"; fi
   done
@@ -1944,7 +1944,7 @@ for d in c23 c2x gnu23 gnu2x; do
   for m in -fsyntax-only -c; do
     rm -f "$out/c23.o"
     if "$cc" $m -std=$d "$out/elifdef.c" -o "$out/c23.o" 2>"$out/s1.err"; then fail "intake: -std=$d $m must be refused"
-    elif grep -q "'-std=$d' (C23) is not supported with C input" "$out/s1.err" && [ ! -e "$out/c23.o" ]; then
+    elif grep -q "'-std=$d' is not supported with C input (a C23 dialect)" "$out/s1.err" && [ ! -e "$out/c23.o" ]; then
       pass "intake: -std=$d (C23) refused with C input ($m)"
     else fail "intake: -std=$d $m message: $(head -3 "$out/s1.err")"; fi
   done
@@ -1958,29 +1958,43 @@ if "$cc" -E -P -std=c2x "$out/c23v.c" -o "$out/c23v.i" 2>"$out/s1.err" \
    && cmp -s "$out/c23v.i" "$out/c23v-gcc.i"; then
   pass "intake: -E -std=c2x on C input reaches the host gcc -E (__STDC_VERSION__ as gcc's)"
 else fail "intake: -E -std=c2x: $(head -3 "$out/s1.err")"; fi
-# Known limitation of the host preprocessor (docs/DRIVER.md,
-# *Preprocessor*; issue #258): _Pragma with a prefixed string is not
-# recognised by GCC 11, so the structure gets the default layout, as with
-# gcc, also under -w. This pins that behaviour until #258.
-printf '_Pragma(u8"pack(1)")\nstruct s { char c; int i; };\nint main(void) { return sizeof(struct s); }\n' > "$out/upragma.c"
-rm -f "$out/upragma" "$out/upragma-gcc"
-if "$cc" -w "$out/upragma.c" -o "$out/upragma" 2>"$out/s1.err" && gcc -w "$out/upragma.c" -o "$out/upragma-gcc"; then
-  "$out/upragma"; lrc=$?; "$out/upragma-gcc"; grc=$?
-  [ "$lrc" -eq 8 ] && [ "$grc" -eq 8 ] && pass "intake: _Pragma(u8\"pack(1)\") gives gcc's default layout under -w (sizeof 8; known limitation, #258)" \
-    || fail "intake: _Pragma(u8\"pack(1)\") layout: lean-cc $lrc, gcc $grc (expected 8)"
-else fail "intake: _Pragma(u8\"pack(1)\") under -w did not compile: $(head -3 "$out/s1.err")"; fi
-# C23 directives are not directives in C17 or gnu17: in a skipped group a
-# line '#elifdef X' is skipped (C17 6.10.1p6, 6.10p4), so this program's
-# C17 meaning returns 2, as with the pinned gcc 11 (decision 43), under
-# the default dialect and -std=gnu17. (The frontend's built-in
-# preprocessor takes #elifdef as an extension in C17 mode: #258.)
+# A _Pragma operand with an encoding prefix: C17 6.10.9p1 deletes the
+# prefix, the host gcc -E does not (it emits #pragma 8"... or #pragma "...),
+# so the pragma would be ignored, also under -w: lean-cc refuses the unit
+# (Frontend.mangledPragma). push_macro/pop_macro would change the program's
+# value, pack its layout. An L prefix the host deletes.
+printf '#define X 1\n_Pragma(u8"push_macro(\\"X\\")")\n#undef X\n#define X 2\n_Pragma(u8"pop_macro(\\"X\\")")\nint main(void) { return X; }\n' > "$out/upragma1.c"
+printf '_Pragma(u8"pack(1)")\nstruct s { char c; int i; };\nint main(void) { return sizeof(struct s); }\n' > "$out/upragma2.c"
+printf '_Pragma(u"pack(1)")\nstruct s { char c; int i; };\nint main(void) { return sizeof(struct s); }\n' > "$out/upragma3.c"
+for f in upragma1 upragma2 upragma3; do
+  rm -f "$out/$f"
+  if "$cc" -w -std=c17 "$out/$f.c" -o "$out/$f" 2>"$out/s1.err"; then fail "intake: $f.c (a prefixed _Pragma operand) must be refused, also under -w"
+  elif grep -q "^lean-cc: $out/$f.c:[0-9]*:1: a _Pragma operand with an encoding prefix (u8, u or U) is outside the verified subset" "$out/s1.err" && [ ! -e "$out/$f" ]; then
+    pass "intake: a prefixed _Pragma operand ($f.c) is refused under -w"
+  else fail "intake: $f.c: $(head -3 "$out/s1.err")"; fi
+done
+printf '_Pragma(L"GCC diagnostic push")\nint main(void) { return 0; }\n' > "$out/lpragma.c"
+"$cc" -std=c17 "$out/lpragma.c" -o "$out/lpragma" 2>"$out/s1.err" && "$out/lpragma" \
+  && pass "intake: an L-prefixed _Pragma operand, which the host preprocessor deletes, is accepted" || fail "intake: lpragma.c: $(head -3 "$out/s1.err")"
+# C23 directives are not directives in C17: in a skipped group a line
+# '#elifdef X' is skipped (C17 6.10.1p6, 6.10p4), so under -std=c17 this
+# program returns 2, with lean-cc and gcc. In the GNU dialects (the
+# default gnu17) it is the host gcc's: GCC 11 skips it, GCC 12 and later
+# take it as an extension; lean-cc agrees with the host gcc. (The
+# frontend's built-in preprocessor takes #elifdef as an extension in C17
+# mode: #258.)
 printf '#if 0\nint main(void) { return 1; }\n#elifdef __STDC__\nint main(void) { return 0; }\n#else\nint main(void) { return 2; }\n#endif\n' > "$out/elifdef17.c"
-for s in "" -std=gnu17; do
+for s in -std=c17 "" -std=gnu17; do
   rm -f "$out/elifdef17" "$out/elifdef17-gcc"
-  if "$cc" $s "$out/elifdef17.c" -o "$out/elifdef17" 2>"$out/s1.err" && gcc $s "$out/elifdef17.c" -o "$out/elifdef17-gcc"; then
+  if "$cc" $s "$out/elifdef17.c" -o "$out/elifdef17" 2>"$out/s1.err" && gcc $s "$out/elifdef17.c" -o "$out/elifdef17-gcc" 2>/dev/null; then
     "$out/elifdef17"; lrc=$?; "$out/elifdef17-gcc"; grc=$?
-    [ "$lrc" -eq 2 ] && [ "$grc" -eq 2 ] && pass "intake: #elifdef in a skipped group is skipped as in C17 (${s:-default dialect}; lean-cc = gcc = 2)" \
-      || fail "intake: #elifdef in a skipped group (${s:-default}): lean-cc $lrc, gcc $grc (expected 2)"
+    if [ "$s" = -std=c17 ]; then
+      [ "$lrc" -eq 2 ] && [ "$grc" -eq 2 ] && pass "intake: #elifdef in a skipped group is skipped under -std=c17 (lean-cc = gcc = 2)" \
+        || fail "intake: #elifdef in a skipped group (-std=c17): lean-cc $lrc, gcc $grc (expected 2)"
+    else
+      [ "$lrc" -eq "$grc" ] && { [ "$lrc" -eq 0 ] || [ "$lrc" -eq 2 ]; } && pass "intake: #elifdef in a skipped group as the host gcc has it (${s:-default dialect}; $lrc)" \
+        || fail "intake: #elifdef in a skipped group (${s:-default}): lean-cc $lrc, gcc $grc"
+    fi
   else fail "intake: elifdef17.c ${s:-default} did not compile: $(head -3 "$out/s1.err")"; fi
 done
 for d in iso9899:2024 c9x iso9899:199x gnu9x; do

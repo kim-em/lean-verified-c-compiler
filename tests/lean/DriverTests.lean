@@ -167,6 +167,13 @@ private def feOk (args : List String) : Bool :=
   | some o => match frontendOptions o with | .ok f => f.cpp == .external | .error _ => false
   | none => false)
 
+-- A pragma the host preprocessor mangled from a prefixed `_Pragma`
+-- operand (`u8"`, `u"`, `U"`) is recognised; an ordinary ignored one is not.
+#guard mangledPragma { id := "pragma.ignored", severity := .warning, message := "#pragma 8\"pack(1) ignored" }
+#guard mangledPragma { id := "pragma.ignored", severity := .warning, message := "#pragma \"pack(1) ignored" }
+#guard !mangledPragma { id := "pragma.ignored", severity := .warning, message := "#pragma weird ignored" }
+#guard !mangledPragma { id := "cpp.warning", severity := .warning, message := "#pragma 8\"x ignored" }
+
 -- The C99 dialects stay refused with C input, though the pinned frontend
 -- parses them (#147): the semantics is referenced to C17 (decision 70 open).
 #guard !feOk ["-std=c99", "x.c"] && !feOk ["-std=gnu99", "x.c"] && !feOk ["-std=iso9899:1999", "x.c"]

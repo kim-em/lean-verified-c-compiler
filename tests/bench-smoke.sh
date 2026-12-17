@@ -647,6 +647,7 @@ stub other 'echo "lean-cc: as: cannot write the object" >&2; exit 1'
 stub noinclude 'echo "x.c:3:10: error: config.h: No such file or directory [cpp.include-not-found]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 # The host gcc -E's form, which the driver relays (cpp := .external).
 stub noincext 'echo "x.c:3:10: error: config.h: No such file or directory [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
+stub noincspace 'echo "x.c:3:10: error: gone header.h: No such file or directory [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 stub incdepthext 'echo "r.h:1:15: error: #include nested depth 200 exceeds maximum of 200 (use -fmax-include-depth=DEPTH to increase the maximum) [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
 # A source's own #error naming a missing file is the source's rejection.
 stub errormsg 'echo "x.c:1:2: error: #error config.h: No such file or directory [cpp.error]" >&2; echo "lean-cc: x.c: rejected by lean-c-frontend" >&2; exit 1'
@@ -1200,7 +1201,7 @@ for k in reject refusal overflow forcon warnincl errormsg; do
     && pass "codegen-baseline: the driver's rejections ($k) are rows 'rejected', and the run succeeds" \
     || fail "codegen-baseline with a rejecting stub ($k, rc=$rc)"
 done
-for k in crash other noinclude noincext incdepthext panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth initdepth typesize initsize reprej ice icelc checker corrupt $fstubs; do
+for k in crash other noinclude noincext noincspace incdepthext panicrej hostgcc uncaught filenf rejword rejword2 cppfail expdepth explimit incdepth ifdepth parsedepth initdepth typesize initsize reprej ice icelc checker corrupt $fstubs; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/$k.tsv" 2> "$cb/$k.err" || rc=$?
   [ $rc -eq 1 ] && [ "$(cut -f2 "$cb/$k.tsv" | sed '1d;$d' | sort -u)" = failed ] \
     && has 'file(s) failed' < "$cb/$k.err" \

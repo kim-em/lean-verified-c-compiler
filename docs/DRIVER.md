@@ -657,10 +657,12 @@ forms (`Args.knownStd`). C input that is checked or compiled
   host's `gcc -E` (`cpp := .external`, below) and the pinned GCC 11 has
   no reliable C23 preprocessing: under its `-std=c2x` an `#elifdef` after
   a false `#if` is skipped without a diagnostic, so the wrong branch
-  would be compiled (`Frontend.c23Msg`). In the accepted dialects, C23
-  directives such as `#elifdef` are not directives: in a skipped group
-  they are skipped, as C17 6.10.1p6 has it (as with gcc; pinned by
-  `tests/run.sh`). Preprocessing alone (`-E`) passes a name in
+  would be compiled (`Frontend.c23Msg`). Under `-std=c11` and
+  `-std=c17`, C23 directives such as `#elifdef` are not directives: in a
+  skipped group they are skipped, as C17 6.10.1p6 has it (pinned by
+  `tests/run.sh`). In the GNU dialects, the default `gnu17` included,
+  they are what the host GCC makes of them: GCC 11 skips them, GCC 12
+  and later take them as an extension. Preprocessing alone (`-E`) passes a name in
 `knownStd`, C99 ones included, unchanged to the host's `gcc -E`, so
 whether it works depends on the installed GCC (GCC 11 refuses
 `-std=c23` and suggests `-std=c2x`).
@@ -670,13 +672,13 @@ whether it works depends on the installed GCC (GCC 11 refuses
 default since the #147 repin is its built-in preprocessor, which the
 separate-link replay cannot use yet; issue #258). Its known limitations, besides
 C23 (above):
-* `_Pragma` with a prefixed string literal (`_Pragma(u8"pack(1)")`,
-  whose prefix C17 6.10.9p1 deletes): GCC 11 does not recognise the
-  pragma, warns (silently under `-w`), and lays the structure out by
-  default, so lean-cc compiles the program as gcc does, with the default
-  layout (pinned by `tests/run.sh`), where `#pragma pack(1)` is refused.
-  A malformed `_Pragma(u8"STDC FENV_ACCESS ...")` is likewise ignored
-  rather than diagnosed.
+* `_Pragma` with a `u8`, `u` or `U` prefixed string literal, whose
+  prefix C17 6.10.9p1 deletes: GCC 11 keeps part of it (`#pragma
+  8"pack(1)`), so the frontend would ignore the pragma, silently under
+  `-w`, and its meaning (`push_macro`/`pop_macro`, `pack`, `STDC`) would
+  be lost. lean-cc refuses such a unit instead (`Frontend.mangledPragma`,
+  "outside the verified subset"). An `L` prefix, which GCC deletes, is
+  accepted.
 * `__has_attribute` is answered by the host GCC, not the frontend
   (`__has_builtin`, `__has_feature` and `__has_extension` are the
   frontend's: the preprocessing command force-includes its

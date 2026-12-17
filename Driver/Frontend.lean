@@ -188,13 +188,19 @@ def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX
 /-- The refusal of a C99 dialect (`-std=c99`, `c9x`, `iso9899:1999`,
 `iso9899:199x`, `gnu99`, `gnu9x`) for C input. -/
 def c99Msg (s : String) : String :=
-  s!"lean-cc: '-std={s}' (C99) is not supported with C input: the C semantics is referenced to C17, so lean-cc accepts c11, c17 and their gnu forms"
+  s!"lean-cc: '-std={s}' is not supported with C input (a C99 dialect): the C semantics is referenced to C17, so lean-cc accepts c11, c17 and their gnu forms"
+
+/-- A pragma the host preprocessor mangled from a `_Pragma` operand with
+an encoding prefix: the frontend's `pragma.ignored` for a pragma whose
+text starts with `8"` (from `u8"`) or `"` (from `u"`, `U"`). -/
+def mangledPragma (d : Diagnostic) : Bool :=
+  d.id == "pragma.ignored" && (d.message.startsWith "#pragma 8\"" || d.message.startsWith "#pragma \"")
 
 /-- The refusal of a C23 dialect (`-std=c23`, `c2x`, `gnu23`, `gnu2x`) for
 C input: the host preprocessor lean-cc uses (`gcc -E`) does not preprocess
 C23 reliably. -/
 def c23Msg (s : String) : String :=
-  s!"lean-cc: '-std={s}' (C23) is not supported with C input: lean-cc preprocesses it with the host's gcc -E, which has no reliable C23 preprocessing (an #elifdef can be skipped without a diagnostic), so lean-cc accepts c11, c17 and their gnu forms"
+  s!"lean-cc: '-std={s}' is not supported with C input (a C23 dialect): lean-cc preprocesses it with the host's gcc -E, which has no reliable C23 preprocessing (an #elifdef can be skipped without a diagnostic), so lean-cc accepts c11, c17 and their gnu forms"
 
 def frontendOptions (o : Options) : Except String CFrontend.Options := do
   let dialect ← match o.std with
@@ -556,6 +562,14 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   for d in shownDiagnostics fo.noWarnings ds do IO.eprintln d.render
   let some p := p? | return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
   if ds.any (·.severity == .error) then return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
+  -- C17 6.10.9p1 deletes a `_Pragma` operand's encoding prefix; the host
+  -- gcc -E (cpp := .external) keeps part of a `u8`, `u` or `U` one, so the
+  -- pragma reaches the frontend as `#pragma 8"...` or `#pragma "...`,
+  -- which it ignores (even under -w). Its meaning (push_macro, pack, STDC)
+  -- would be lost, so the unit is refused.
+  if let some d := ds.find? mangledPragma then
+    let loc := (d.render.splitOn ": warning: ").headD path
+    return .error s!"lean-cc: {loc}: a _Pragma operand with an encoding prefix (u8, u or U) is outside the verified subset: the host preprocessor does not delete the prefix (C17 6.10.9p1), so the pragma would be ignored"
   -- C17 6.8.5p3, which elaboration erases for function declarators.
   let fds := match r.tu with
     | some tu => forDeclFunctions tu
