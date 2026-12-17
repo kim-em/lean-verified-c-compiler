@@ -182,6 +182,14 @@ inductive AsmBadOps (A : Nat → Prop) (mem : Bool) (rs : List AsmRegion) : Mem 
       AsmBadOps A mem rs m (.free a :: ops)
   | output {m fd v ops} : AsmBadOps A mem rs m ops → AsmBadOps A mem rs m (.output fd v :: ops)
   | input {m fd v ops} : AsmBadOps A mem rs m ops → AsmBadOps A mem rs m (.input fd v :: ops)
+  -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
+  /-- Starting a thread (`EnvOp.threadStart`) is never permitted in an
+  `asm` block, as in an external call (`EnvBadOps.threadStart`):
+  `AsmOps` has no rule for it. -/
+  | threadStart {m ops} : AsmBadOps A mem rs m (.threadStart :: ops)
+  /-- Nor is ending the main thread (`EnvOp.threadExit`,
+  `EnvBadOps.threadExit`). -/
+  | threadExit {m ops} : AsmBadOps A mem rs m (.threadExit :: ops)
 
 end Mem
 

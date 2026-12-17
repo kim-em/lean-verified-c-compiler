@@ -146,6 +146,8 @@ theorem EnvBadOps.ext {A} {m : Mem} {ops} (h : EnvBadOps A m ops) : EnvBadOps A 
   | free h1 h2 h3 h4 _ ih => exact .free h1 h2 h3 h4 ih
   | output _ ih => exact .output ih
   | input _ ih => exact .input ih
+  | threadStart => exact .threadStart
+  | threadExit => exact .threadExit
 
 theorem IntToPtr.ext {m : Mem} {v p} (h : IntToPtr m v p) : IntToPtr (m.withExt d) v p := by
   cases h with
