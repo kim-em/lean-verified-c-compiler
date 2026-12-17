@@ -3242,3 +3242,6 @@ test vectors, and the AST record's refusals (`Driver.AstRecord`) -/
 #guard (do
     let a ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
+-- `Sha256.word` past the end of its bytes reads zeros (no panic).
+#guard Driver.Sha256.word (ByteArray.mk #[1]) 0 == 0x01000000
+#guard Driver.Sha256.word ByteArray.empty 0 == 0

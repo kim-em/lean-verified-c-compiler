@@ -239,7 +239,7 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   ensure ((← strField j ["producer", "tool"]) == "lean-cc" && (← strField j ["producer", "input"]) == "c-source")
     "an AST record of another producer than lean-cc's -c"
   ensure ((← strField j ["producer", "version"]) == version && (← strField j ["producer", "executableSha256"]) == exe)
-    "the record was written by another lean-cc executable than this one; recompile the unit with this one"
+    "the record's producer values (lean-cc version, executable SHA-256) are not this lean-cc's; recompile the unit with this one"
   ensure (sameMembers (← field j ["toolchain"]) (Json.obj #[("pinned", .str Pins.toolchain),
       ("leanVersion", .str Lean.versionString), ("leanGithash", .str Lean.githash)]) &&
     sameMembers (← field j ["pins"]) (Json.obj (Pins.packages.toArray.map fun (k, v) => (k, .str v))))
@@ -272,6 +272,10 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
     "the record's AST document does not have the record's AST SHA-256"
   let p ← (Ast.JsonCodec.decodeString adoc).mapError fun e => s!"the record's AST document does not decode: {e.msg}"
   ensure ((Ast.JsonCodec.encodeChecked p).toOption == some adoc) "the record's AST document is not the canonical encoding of its AST"
+  -- The frontend's checker of the elaborated program, as the driver runs
+  -- it before the pruning (`frontendSliceFull`).
+  if let .error e := Check.checkWellTyped Target.x86_64_linux p then
+    throw s!"the record's AST is not well typed ({e.msg})"
   ensure ((Ast.JsonCodec.encodeChecked (Frontend.Slice.prune sys.contains p)).toOption == some doc)
     "the record's unit is not the intake of its AST (pruned by its system files)"
   let tag ← strField j ["config", "unitTag", "tag"]

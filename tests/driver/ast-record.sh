@@ -9,6 +9,8 @@
 # Usage: tests/driver/ast-record.sh LEAN-CC OUTDIR
 set -uo pipefail
 cc=$1; out=$2
+# The compiler by an absolute path (the fixtures run in OUTDIR).
+case $cc in */*) cc=$(cd "$(dirname "$cc")" && pwd)/$(basename "$cc") ;; esac
 rm -rf "$out"; mkdir -p "$out"
 passes=0; fails=0
 pass() { passes=$((passes+1)); echo "PASS $1"; }
@@ -68,9 +70,19 @@ assert r["object"]["size"] == len(open("fnv1a.o","rb").read())
 assert set(r["config"]["unitTag"]) == {"tag","namespace","root","path"}
 assert r["config"]["profile"]["overflow"] == "undefined"
 assert "CFrontend" in r["pins"]
+assert r["ast"]["sha256"] == hashlib.sha256(r["ast"]["document"].encode()).hexdigest()
 # Nothing is pruned from a unit with no header: the AST is the unit.
 assert r["ast"]["sha256"] == r["unit"]["sha256"]
 '; then pass "record: members, order and digests"; else fail "record: members or digests"; fi
+# The assembly digest, against the assembly lean-cc -S prints, without
+# the unit record note it appends.
+if "$cc" -S fnv1a.c -o fnv1a.s > s.log 2>&1 && py '
+import json, hashlib
+s = open("fnv1a.s").read(); i = s.find("\n\t.section .note.vcc.unit,")
+assert i > 0
+assert json.load(open("fnv1a.rec"))["object"]["asmSha256"] == hashlib.sha256(s[:i].encode()).hexdigest()
+'; then pass "record: object.asmSha256 is that of the -S assembly before the note"
+else fail "record: asmSha256 ($(tail -2 s.log))"; fi
 [ "$(py 'import json; print(json.load(open("fnv1a.rec"))["producer"]["executableSha256"])')" = \
   "$(sha256sum < "$(command -v "$cc" || echo "$cc")" | cut -c1-64)" ] \
   && pass "record: producer.executableSha256 is the lean-cc executable's" \
@@ -120,7 +132,7 @@ cat > bswap.c <<'C'
 unsigned long long twice(unsigned long long w) { return w * 2; }
 C
 if "$cc" -c bswap.c -o bswap.o -fvcc-ast-record=bswap.rec > c6.log 2>&1 \
-   && py 'import json; r = json.load(open("bswap.rec")); assert r["ast"]["sha256"] != r["unit"]["sha256"]; open("bswap.ast.json","w").write(r["ast"]["document"]); open("bswap.unit.json","w").write(r["unit"]["document"])' \
+   && py 'import json, hashlib; r = json.load(open("bswap.rec")); assert r["ast"]["sha256"] != r["unit"]["sha256"]; assert r["ast"]["sha256"] == hashlib.sha256(r["ast"]["document"].encode()).hexdigest(); assert r["unit"]["sha256"] == hashlib.sha256(r["unit"]["document"].encode()).hexdigest(); open("bswap.ast.json","w").write(r["ast"]["document"]); open("bswap.unit.json","w").write(r["unit"]["document"])' \
    && "$cc" --check-ast-record=bswap.rec bswap.o --ast=bswap.ast.json > k6.log 2>&1 && has "and the AST given" < k6.log; then
   pass "check: a unit whose header definitions are pruned, with its elaborated AST given"
 else fail "check: pruned header unit ($(tail -2 c6.log k6.log))"; fi
@@ -170,6 +182,43 @@ r = json.load(open("fnv1a.rec")); r["source"]["std"] = "c89"
 open("otherstd.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 expect_refused "a record naming another dialect" "another source, directory, dialect" \
   --check-ast-record=otherstd.rec fnv1a.o
+# Each producer gate on its own: the kind, the toolchain, a pin.
+for g in 'r["producer"]["input"] = "frozen-ast"' 'r["toolchain"]["pinned"] = "leanprover/lean4:v0"' 'r["pins"]["CFrontend"] = "0" * 40'; do
+  py "
+import json
+r = json.load(open('fnv1a.rec')); $g
+open('gate.rec','w').write(json.dumps(r, separators=(',',':'), ensure_ascii=False) + '\n')"
+  case $g in *producer*) pat="another producer" ;; *) pat="another toolchain or other pins" ;; esac
+  expect_refused "a record with $g" "$pat" --check-ast-record=gate.rec fnv1a.o
+done
+# The ELF header, with the object's digest made to match: another machine,
+# another type.
+for t in "18 3e00 b700:another machine" "16 0100 0200:another type"; do
+  py "
+import json, hashlib
+off, old, new = '${t%%:*}'.split()
+b = bytearray(open('fnv1a.o','rb').read()); off = int(off)
+assert b[off:off+len(bytes.fromhex(old))] == bytes.fromhex(old)
+b[off:off+len(bytes.fromhex(new))] = bytes.fromhex(new)
+open('hdr.o','wb').write(b)
+r = json.load(open('fnv1a.rec')); r['object']['sha256'] = hashlib.sha256(b).hexdigest(); r['object']['size'] = len(b)
+open('hdr.rec','w').write(json.dumps(r, separators=(',',':'), ensure_ascii=False) + '\n')"
+  expect_refused "an object with ${t#*:} (digest matching)" "not an ELF64 x86-64 relocatable object" --check-ast-record=hdr.rec hdr.o
+done
+# An embedded AST with its digest right but not in canonical form.
+py '
+import json, hashlib
+r = json.load(open("fnv1a.rec")); d = json.dumps(json.loads(r["ast"]["document"]), indent=1)
+r["ast"]["document"] = d; r["ast"]["sha256"] = hashlib.sha256(d.encode()).hexdigest()
+open("noncanon.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "an embedded AST not in canonical form (digest right)" "not the canonical encoding of its AST" \
+  --check-ast-record=noncanon.rec fnv1a.o
+py '
+import json
+r = json.load(open("fnv1a.rec")); r["ast"]["sha256"] = "0" * 64
+open("astdigest.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "an AST digest that is not the document's" "does not have the record's AST SHA-256" \
+  --check-ast-record=astdigest.rec fnv1a.o
 # Repeated members: JSON readers differ on which they take.
 py '
 r = open("fnv1a.rec").read()
@@ -222,7 +271,7 @@ py '
 import json
 r = json.load(open("fnv1a.rec")); r["producer"]["executableSha256"] = "0" * 64
 open("otherexe.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
-expect_refused "a record of another lean-cc" "another lean-cc executable" \
+expect_refused "a record of another lean-cc" "producer values" \
   --check-ast-record=otherexe.rec fnv1a.o
 # A stale record: the source edited in place and the object rebuilt at
 # the same path without the record.
@@ -260,6 +309,12 @@ refused_inv "-###" "-###" -### -c fnv1a.c -o inv.o -fvcc-ast-record=inv.rec
 refused_inv "-MD" "dependency output" -c fnv1a.c -o inv.o -MD -fvcc-ast-record=inv.rec
 refused_inv "-save-temps" "-save-temps" -c fnv1a.c -o inv.o -save-temps -fvcc-ast-record=inv.rec
 refused_inv "an empty name" "needs a file name" -c fnv1a.c -o inv.o -fvcc-ast-record=
+refused_inv "-fsyntax-only" "-fsyntax-only" -fsyntax-only -c fnv1a.c -o inv.o -fvcc-ast-record=inv.rec
+refused_inv "a query" "query" -print-search-dirs -c fnv1a.c -o inv.o -fvcc-ast-record=inv.rec
+refused_inv "--time-report" "--time-report" -c fnv1a.c -o inv.o --time-report=inv.d -fvcc-ast-record=inv.rec
+refused_inv "-o -" "must be named with -o" -c fnv1a.c -o - -fvcc-ast-record=inv.rec
+printf '\t.text\n' > inv.asm.s
+refused_inv "an assembly input" "a C file" -c inv.asm.s -o inv.o -fvcc-ast-record=inv.rec
 refused_inv "the object to a device" "not a regular file" -c fnv1a.c -o /dev/null -fvcc-ast-record=inv.rec
 if "$cc" -c fnv1a.c -o inv.o -fvcc-ast-record=/dev/null > r.log 2>&1; then fail "invocation: the record to a device accepted"
 elif has -- "not a regular file" < r.log; then pass "invocation: the record to a device refused"
@@ -268,10 +323,12 @@ else fail "invocation: the record to a device: $(tail -2 r.log)"; fi
 cp fnv1a.c alias.c
 alias_refused() {  # NAME FILE ARGS...
   local name=$1 f=$2; shift 2
-  cp "$f" "$f.keep"
+  local obj="" prev="" a
+  for a in "$@"; do [ "$prev" = -o ] && obj=$a; prev=$a; done
+  cp "$f" "$f.keep"; rm -f "$obj"
   if "$cc" "$@" > r.log 2>&1; then fail "alias: $name accepted"
-  elif cmp -s "$f" "$f.keep"; then pass "alias: $name refused, intact"
-  else fail "alias: $name changed the file"; fi
+  elif cmp -s "$f" "$f.keep" && [ ! -e "$obj" ]; then pass "alias: $name refused, intact, no object written"
+  else fail "alias: $name changed the file or wrote $obj"; fi
 }
 alias_refused "the record over the source" alias.c -c alias.c -o alias.o -fvcc-ast-record=alias.c
 echo '#define UNUSED 1' > hdr.h
@@ -287,18 +344,21 @@ elif [ "$(cat target.txt)" = target ] && [ -L link.o ] && [ ! -e lk.rec ] && has
 else fail "alias: the object to a symbolic link: $(tail -2 r.log)"; fi
 # A replaced record is a new file, with a new file's mode (as GNU ld's
 # output), and no private directory is left.
-cp fnv1a.rec perm.rec; chmod 640 perm.rec
-if (umask 077; "$cc" -c fnv1a.c -o perm.o -fvcc-ast-record=perm.rec) > r.log 2>&1 && [ "$(stat -c %a perm.rec)" = 600 ] \
-   && "$cc" --check-ast-record=perm.rec perm.o > /dev/null 2>&1 && ! ls -d .lean-cc-* > /dev/null 2>&1; then
+# In a directory with no default ACL (removed if there is one), so the
+# mode is the umask's.
+mkdir -p noacl; chmod 700 noacl; command -v setfacl > /dev/null && setfacl -k noacl 2> /dev/null
+cp fnv1a.rec noacl/perm.rec; chmod 640 noacl/perm.rec
+if (umask 077; "$cc" -c fnv1a.c -o perm.o -fvcc-ast-record=noacl/perm.rec) > r.log 2>&1 && [ "$(stat -c %a noacl/perm.rec)" = 600 ] \
+   && "$cc" --check-ast-record=noacl/perm.rec perm.o > /dev/null 2>&1 && ! ls -d noacl/.lean-cc-* > /dev/null 2>&1; then
   pass "record: a replaced record has a new file's mode (umask 077: 0600), no private directory left"
-else fail "record: mode $(stat -c %a perm.rec) ($(tail -2 r.log))"; fi
+else fail "record: mode $(stat -c %a noacl/perm.rec) ($(tail -2 r.log))"; fi
 # A record that cannot be written in full (a file size limit below its
 # size, above the assembly's): the compile fails, the old record intact.
 cp fnv1a.rec lim.rec
 lim=$(( ($(stat -c %s fnv1a.rec) - 1) / 1024 ))
 if (trap '' XFSZ; ulimit -f "$lim"; "$cc" -c fnv1a.c -o lim.o -fvcc-ast-record=lim.rec) > r.log 2>&1; then
   fail "record: a short write accepted"
-elif cmp -s lim.rec fnv1a.rec && has -- "-fvcc-ast-record=lim.rec: the record cannot be written" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1; then
+elif cmp -s lim.rec fnv1a.rec && has -- "lim.rec: the record cannot be written" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1; then
   pass "record: a short write fails, the old record intact, no staging file left"
 else fail "record: short write: $(tail -2 r.log)"; fi
 # Only the record left from an earlier compile: the host's dependency
@@ -324,7 +384,7 @@ elif [ ! -e gw/x.rec ] && has "no other user can change" < r.log && ! ls -d gw/.
 else fail "record: group-writable directory: $(tail -2 r.log)"; fi
 # A directory's default access control list is the published record's.
 if command -v setfacl > /dev/null && mkdir -p acl && chmod 700 acl && setfacl -d -m u:65534:r acl 2> /dev/null; then
-  if "$cc" -c fnv1a.c -o acl.o -fvcc-ast-record=acl/x.rec > r.log 2>&1 && getfacl -cn acl/x.rec 2> /dev/null | has "^user:65534:r"; then
+  if "$cc" -c fnv1a.c -o acl.o -fvcc-ast-record=acl/x.rec > r.log 2>&1 && getfacl -cne acl/x.rec 2> /dev/null | has -E "^user:65534:r--[[:space:]]+#effective:r"; then
     pass "record: the directory's default ACL is the published record's"
   else fail "record: default ACL ($(getfacl -c acl/x.rec 2>&1 | tr '\n' ' '); $(tail -2 r.log))"; fi
 else echo "SKIP record: default ACL (no setfacl, or ACLs unsupported here)"; fi

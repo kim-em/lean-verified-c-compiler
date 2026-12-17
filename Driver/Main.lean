@@ -237,9 +237,10 @@ def astRecordDestRefusal? (f : String) (isRecord : Bool) : IO (Option String) :=
   if md.type != .file then
     return some s!"lean-cc: -fvcc-ast-record: '{f}' exists and is not a regular file (a symbolic link, a directory or a device); the object and the record must be regular files"
   if isRecord then
-    let h ← IO.FS.withFile f .read fun h => h.read 64
-    let pre := "{\"format\":\"" ++ AstRecord.formatName ++ "\""
-    unless (String.fromUTF8? h).any (·.startsWith pre) do
+    -- Exactly the prefix's bytes, compared as bytes.
+    let pre := ("{\"format\":\"" ++ AstRecord.formatName ++ "\"").toUTF8
+    let h ← IO.FS.withFile f .read fun h => h.read pre.size.toUSize
+    unless h == pre do
       return some s!"lean-cc: -fvcc-ast-record={f}: the file exists and is not an AST record; it is not replaced"
   return none
 
@@ -317,11 +318,18 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   let note ← match UnitRecord.decode u.record with
     | .ok n => pure n
     | .error e => die s!"lean-cc: -fvcc-ast-record={f}: {e}"
+  -- The object, read once: its one unit record must be this compile's
+  -- (another build may have written `out` since), and the digests are of
+  -- these bytes.
+  let bytes ← IO.FS.readBinFile out
+  unless (UnitRecord.notesOfElf bytes).toOption == some [u.record] do
+    die s!"lean-cc: -fvcc-ast-record={f}: the object {out} is not the one this compile wrote (it changed during the build); no record is written"
+  let exe ← AstRecord.executableSha256
   let src : AstRecord.Source := {
-    version := versionString, executableSha256 := ← AstRecord.executableSha256, intake := ik,
+    version := versionString, executableSha256 := exe, intake := ik,
     unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile },
     tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel,
-    object := ← IO.FS.readBinFile out, asm := u.asm, note }
+    object := bytes, asm := u.asm, note }
   let text ← match AstRecord.encode src with
     | .ok text => pure text
     | .error e => die s!"lean-cc: -fvcc-ast-record={f}: {e}"

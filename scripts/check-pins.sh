@@ -15,7 +15,10 @@ if not tc or not body:
     print("check-pins: Driver/Pins.lean: cannot find `toolchain` or `packages`", file=sys.stderr); sys.exit(2)
 got = re.findall(r'\("([^"]*)", "([^"]*)"\)', body.group(1))
 # A name Lean escapes (`«lean-verified-asm»`) is given without the guillemets.
-want = [(p["name"].removeprefix("«").removesuffix("»"), p["rev"]) for p in json.load(open(manifest, encoding="utf-8"))["packages"]]
+# (Python 3.8: no str.removeprefix.)
+def bare(n):
+    return n[1:-1] if n.startswith("«") and n.endswith("»") else n
+want = [(bare(p["name"]), p["rev"]) for p in json.load(open(manifest, encoding="utf-8"))["packages"]]
 want_tc = open(toolchain, encoding="utf-8").read().strip()
 ok = True
 if tc.group(1) != want_tc:

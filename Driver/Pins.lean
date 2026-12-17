@@ -4,11 +4,13 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 
 /-!
-# The pins lean-cc was built against
+# The pins lean-cc declares
 
 The toolchain (`lean-toolchain`) and the revision of every package of
-`lake-manifest.json`, which the AST records of `-fvcc-ast-record=` carry
-(docs/LVCC-COMPILE.md). They are written out here, not read from those
+`lake-manifest.json`, as those files declare them, which the AST records
+of `-fvcc-ast-record=` carry (docs/LVCC-COMPILE.md). They do not show
+that the build used unmodified checkouts of those revisions: the
+executable's digest identifies the binary. They are written out here, not read from those
 files when the driver is built: Lake does not rebuild a module when a
 file it reads at elaboration changes (`include_str`), so a value read
 that way could be stale. `scripts/check-pins.sh` (run by

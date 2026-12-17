@@ -46,8 +46,8 @@ def pad (msg : ByteArray) : ByteArray := Id.run do
 
 /-- The big-endian 32-bit word at byte `i` of `b` (zero past its end). -/
 @[inline] def word (b : ByteArray) (i : Nat) : UInt32 :=
-  (b.get! i).toUInt32 <<< 24 ||| (b.get! (i + 1)).toUInt32 <<< 16 ||| (b.get! (i + 2)).toUInt32 <<< 8 |||
-    (b.get! (i + 3)).toUInt32
+  let at_ (k : Nat) : UInt32 := (b[k]?.getD 0).toUInt32
+  at_ i <<< 24 ||| at_ (i + 1) <<< 16 ||| at_ (i + 2) <<< 8 ||| at_ (i + 3)
 
 /-- The working variables `a` to `h` (FIPS 180-4, 6.2.2). -/
 structure Vars where
