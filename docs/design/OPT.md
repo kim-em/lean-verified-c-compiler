@@ -176,9 +176,11 @@ a use the standard defines of an indeterminate `unsigned char`
   `O0` is the driver's default, every test that is meant to exercise the
   passes passes an enabling level, initially `-O1`, explicitly (section 6).
 * **F4. Backward simulations throughout** (COMPILER-ARCH.md, D6). Every
-  `Cfg` and `Mx` pass is proved by a `Sem.BSim` from the output to the
-  input, then `BSim.refines`: that is the framework's chosen proof
-  form. The generic conversion of a forward simulation into the backward
+  `Cfg` pass is proved by a backward simulation from the output to the
+  input whose failure cases are restricted as `Opt.Refines` is
+  (`Opt.BSim`, giving `Opt.Refines`; section 2.1), and every `Mx` pass by
+  a `Sem.BSim` that uses no `SilentBad` escape at all (section 2.5): that
+  is the framework's chosen proof form. The generic conversion of a forward simulation into the backward
   refinement needs determinism of the target, and `Cfg.lts` is not deterministic: the environment's steps and the
   memory model's placement choices are choices. (A `Cfg` block runs its
   instructions in list order; the source's evaluation-order choices are
@@ -297,10 +299,12 @@ restricted as section 1 says: a source failure licenses a different
 output continuation only if it is genuine undefined behaviour of the
 admitted source semantics (`Opt.GenuineBad`) or an environment contract
 violation; a model-only failure is matched by the output's own failure
-at the corresponding operation. It implies `Sem.Refines`, so the chain
-is unchanged, and it composes by its own `trans`, so `Opt.run_refines`
-keeps the restriction. The validated route's generic lifting
-concludes the same relation.
+at the corresponding operation, and such a matched failure stays
+ineligible as an escape for every later pass. It implies `Sem.Refines`
+and composes by its own `trans`: `Opt.run_refines` keeps `Opt.Refines`
+through the whole schedule, and `Main/Compose.lean` converts it to
+`Sem.Refines` where the chain consumes it. The validated route's
+generic lifting concludes the same relation.
 
 **Mixed levels.** The statements take an `Opts` for each unit
 (`RefinesAt`'s `units : List (Opts × Ast.Program)`), so in one link some
@@ -311,7 +315,7 @@ an activation of an untransformed unit is related to itself, so this is
 no harder than the uniform case. `Opt.run o` runs, in one global order,
 the passes of `o.optLevel` (`[]` at `O0`). A unit at a level that skips a
 pass is one that `Some` leaves as it is. `Opt.run_refines` *(to prove,
-PR 1)* composes the links over the global order by `Sem.Refines.trans`,
+PR 1)* composes the links over the global order by `Opt.Refines.trans`,
 for the units' own levels, and so covers every mixture. A later PR adds
 a pass that keeps the header contract by adding it to the order and to
 the levels' lists, with no change to `Main/Compose.lean` (M9: F7).
@@ -570,8 +574,9 @@ internal-error result, so a malformed certificate is never hidden as
 `noChange` or `fallback`.
 
 `check_sound : check f f' c = true → Opt.LocalSim f f' c` *(to prove,
-per pass)*, and one generic theorem gives the `BSim` from `LocalSim`,
-over mixed units. The first validated pass's PR (M5) states `LocalSim`
+per pass)*, and one generic theorem gives `Opt.BSim`, and so
+`Opt.Refines`, from `LocalSim`, over mixed units; `LocalSim` supplies
+the restricted failure matching (section 2.1). The first validated pass's PR (M5) states `LocalSim`
 and that lifting theorem exactly (section 3.3): what each `LocalSim`
 supplies (a backward step with a stuttering index, matching outcomes,
 progress) and what the lifting derives from the link's invariants
@@ -683,7 +688,9 @@ The same contract on `Mx`: `Mx.Ok` and `NamesOk'` at the unit's own
 (placeability is derived after allocation and emission, as for a `Cfg`
 pass), the body-dependent emission checks kept (return widths, call
 checks, as `refs` does for a `Cfg` pass) and a reference to every
-foreign symbol (as `imports` does), a `BSim` on `Mx.lts` for any choice of units, and the unit's
+foreign symbol (as `imports` does), a `BSim` on `Mx.lts` for any choice of units using no `SilentBad` escape
+(below the bridge every failure, a reserved frame byte or a zero
+divisor, is matched, not exploited), and the unit's
 headers kept: the target, the globals with their initialisers (the symbol
 order derives from globals, declarations and functions), the declarations, and for each function its name, parameter widths,
 signature and slot layout (what `IfaceMx`, the data image and emission
@@ -718,7 +725,8 @@ are counted with direct branches already substituted (below), so they
 show the instructions that remain.
 
 Even with direct branches, `lean-cc` executes 5 to 20 times the
-instructions of `gcc -O1`. In its static code, 42 % of
+instructions of `gcc -O1`. In its original emitted code (before the
+substitution), 42 % of
 instructions are register-to-register moves, 8 % compute a slot's
 address with `lea`, 7 % are 32-bit zero-extensions (`movl %eax, %eax`),
 7 % load a constant into a register, and every jump is `lea r11; jmp
@@ -857,8 +865,10 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 * **PR 1, its framework code**: contract details only an implementation
   settles (report-record uniqueness, the reachability of certificate
   results).
-* **PR 1, `Opt.Refines`**: the exact definition of `Opt.GenuineBad`; the
-  proofs that `Opt.Refines` implies `Sem.Refines` and is transitive.
+* **PR 1, `Opt.Refines`**: the exact definitions of `Opt.GenuineBad`,
+  of how a matched model-only failure stays ineligible, and of
+  `Opt.BSim`; the proofs that `Opt.BSim` gives `Opt.Refines`, that it
+  implies `Sem.Refines`, and that it is transitive.
 * **PR 1, the framework**, its tests:
   * the driver test observes in the emitted code a `Rules.opt` tile
     absent at `-O0` (in 1a if PR 1 splits) and an M1 fold, and checks two
