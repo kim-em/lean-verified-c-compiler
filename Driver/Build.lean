@@ -656,87 +656,24 @@ def entryInfo (p : String) : IO (Option EntryInfo) := do
   if r.exitCode != 0 then return none
   return parseEntryInfo r.stdout
 
-/-- The effective user ID (`id -u`). -/
-def effectiveUid : IO Nat := do
-  let r ← IO.Process.output { cmd := "id", args := #["-u"], env := #[("LC_ALL", some "C")] }
-  match r.stdout.trimAscii.toString.toNat? with
-  | some u => if r.exitCode == 0 then pure u else die "lean-cc: cannot determine the effective user ID"
-  | none => die "lean-cc: cannot determine the effective user ID"
-
-/-- The mode is a directory's. -/
-def isDirMode (m : Nat) : Bool := m &&& 0o170000 == 0o040000
-
-/-- Why no user but `euid` (and root) is kept from renaming or removing
-entries of a directory with metadata `e`, if one is not (PR #43's second
-review): it must be a directory (not a symbolic link: an `lstat`), owned
-by `euid` or root, and writable by neither others nor its group, unless
-it is sticky (then only an entry's owner, the directory's owner or root
-may rename or remove it, as in `/tmp`). The group bits of a directory
-with an access control list are its mask, which bounds every entry of the
-list: a list granting another user write access shows as group-writable. -/
-def unstableReason (euid : Nat) (e : EntryInfo) : Option String :=
-  if !isDirMode e.mode then some "is not a directory"
-  else if e.uid != euid && e.uid != 0 then some s!"is owned by another user (uid {e.uid})"
-  else if e.mode &&& 0o1000 != 0 then none
-  else if e.mode &&& 0o002 != 0 then some "is writable by other users and not sticky"
-  else if e.mode &&& 0o020 != 0 then some s!"is writable by its group (gid {e.gid}) and not sticky"
-  else none
-
-/-- The directories a path to an entry of the absolute, symbolic-link
-free directory `real` passes through: `/`, and each of `real`'s
-prefixes, `real` itself last. -/
-def dirChain (real : String) : List String :=
-  let parts := (real.splitOn "/").filter (· ≠ "")
-  "/" :: (parts.foldl (fun (acc : List String × String) c =>
-    let q := acc.2 ++ "/" ++ c
-    (acc.1 ++ [q], q)) ([], "")).1
-
-/-- The directory `dir` by its real path, if it is stable; else why not
-(PR #43's second review): every directory on its real path, `/` to it,
-is one no other user can rename or remove entries of (`unstableReason`),
-looked at with `lstat`, numerically. Once they all are, none can be
-changed by another user (but root) before or after the check, so the real
-path names the same directory for the whole build. -/
-def stableDir (dir : String) : IO (Except String String) := do
-  let real ← match ← (IO.FS.realPath dir).toBaseIO with
-    | .ok r => pure r.toString
-    | .error e => return .error s!"{dir} cannot be resolved: {e}"
-  let euid ← effectiveUid
-  for d in dirChain real do
-    match ← entryInfo d with
-    | none => return .error s!"{d} cannot be examined"
-    | some e =>
-      if let some why := unstableReason euid e then
-        return .error s!"{d} {why}"
-  return .ok real
-
-/-- The root the staging directory is made in (PR #43's third review):
-`TMPDIR` if it is set and stable (`stableDir`), else `/tmp` if it is;
-else why neither is. -/
-def stagingRoot (tmpdir : Option String) : IO (Except String String) := do
-  let cands := (match tmpdir with | some t => if t.isEmpty then [] else [t] | none => []) ++ ["/tmp"]
-  let mut why : List String := []
-  for c in cands do
-    match ← stableDir c with
-    | .ok r => return .ok r
-    | .error w => why := why ++ [w]
-  return .error ("; ".intercalate why)
-
-/-- The build's scratch directory (`lean-cc.XXXXXX`, by `mktemp -d`, mode
-0700), in the stable root (`stagingRoot`, as the staging is; PR #43's
-third review), so that its recursive removal after the build happens
-only in a directory no other user can change; no stable root refuses the
-build. `tmpdir` overrides `TMPDIR` (for the tests). -/
-def mkTempDir (tmpdir : Option String := none) : IO String := do
+/-- A fresh private directory (`mktemp -d`: mode 0700, an unpredictable
+name `PREFIXXXXXXX`) in `TMPDIR`, else `/tmp`; `tmpdir` overrides
+`TMPDIR` (for the tests). Only `mktemp`'s terminating newline is
+stripped from its output. -/
+def freshTempDir (pre : String) (tmpdir : Option String := none) : IO (Except String String) := do
   let t ← match tmpdir with
     | some t => pure (some t)
     | none => IO.getEnv "TMPDIR"
-  let root ← match ← stagingRoot t with
-    | .ok r => pure r
-    | .error why => die s!"lean-cc: a scratch directory is made only in a directory no other user can change, and neither TMPDIR nor /tmp is one: {why}; refused (docs/DRIVER.md, *Staging*)"
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, "lean-cc.XXXXXX"] }
-  if out.exitCode != 0 then die "lean-cc: cannot create a temporary directory"
-  return out.stdout.trimAscii.toString
+  let root := match t with | some t => if t.isEmpty then "/tmp" else t | none => "/tmp"
+  let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, pre ++ "XXXXXX"] }
+  if r.exitCode != 0 then return .error s!"cannot create a private directory in {root}: {r.stderr.trimAscii}"
+  return .ok (if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout)
+
+/-- The build's scratch directory (`freshTempDir`, `lean-cc.XXXXXX`). -/
+def mkTempDir (tmpdir : Option String := none) : IO String := do
+  match ← freshTempDir "lean-cc." tmpdir with
+  | .ok d => return d
+  | .error e => die s!"lean-cc: {e}"
 
 /-- Every input file must exist, as GCC checks before running anything. -/
 def checkInputsExist (o : Options) : IO Unit := do
@@ -763,8 +700,8 @@ near the file system's name-length limit would not fit with a suffix). -/
 def stagedName : String := "image"
 
 /-- A private staging directory (`stagingPath`): its path; and the
-output's directory by its real path, checked stable once before the
-staging (`outDir`), with the output's name in it (`outName`; PR #43's
+output's directory by its real path, resolved once before the staging
+(`outDir`), with the output's name in it (`outName`; PR #43's
 fourth review). -/
 structure Staging where
   dir : String
@@ -822,8 +759,7 @@ def chmodFile (f : String) (m : Nat) : IO Unit := do
 /-- Publish the checked image at the output (PR #43's third to fifth
 reviews). One path, on
 every file system layout (PR #43's fifth review). In the output's
-directory (`Staging.outDir`: its real path, checked stable before the
-staging, so no other user can rename or remove entries there) a private
+directory (`Staging.outDir`: its real path) a private
 directory is made, under a fresh name, by `mkdir -m 0700`, which creates
 it or fails, never following or reusing an entry there (a name taken by
 anything, a FIFO or a symbolic link included, is passed over for
@@ -878,53 +814,27 @@ def Staging.publish (s : Staging) (shown : String := s.out) (fresh : IO String :
     die s!"lean-cc: {shown}: the checked image could not be published: {msg}"
   try IO.FS.removeDir pd catch _ => pure ()
 
-/-- The refusal of a checked link to `out` whose directory is not stable
-(`why`). -/
-def unstableOutputMessage (out why : String) : String :=
-  s!"lean-cc: {out}: a checked link is published only into a directory no other user can change, and {why}; refused (docs/DRIVER.md, *The threat model*)"
-
 /-- The output of a checked link, resolved once (PR #43's fourth review;
-issue #65): its directory's real path, which must be stable
-(`stableDir`), else the build is refused before anything is staged, as
-the checked image could not be kept the published one there, and its
-name. `build` resolves it before any check of the output, and the
-check `publishMode`, the staging (`stagingPath`) and the publication (`Staging.publish`) use
-that one path, so a symbolic link on the way to the output that changes
-during the build cannot make them name different files. -/
+issue #65): its directory's real path and its name, which the
+classification (`publishMode`), the staging (`stagingPath`) and the
+publication (`Staging.publish`) use. -/
 def resolveOutput (out : String) : IO (String × String) := do
-  let fp := System.FilePath.mk out
-  let some base := fp.fileName | die s!"lean-cc: {out}: the output names no file"
-  let odir := (fp.parent.map (·.toString)).getD ""
-  let odir := if odir.isEmpty then "." else odir
-  match ← stableDir odir with
-    | .ok r => pure (r, base)
-    | .error why => die (unstableOutputMessage out why)
-
-/-- The output `out` pinned by its directory's real path and its name,
-the directory not required to be stable (`resolveOutput` requires it):
-for the classification (`outputTarget`), which needs no stable directory
-for a link to `/dev/null` (issue #82). -/
-def pinOutput (out : String) : IO (String × String) := do
   let fp := System.FilePath.mk out
   let some base := fp.fileName | die s!"lean-cc: {out}: the output names no file"
   let odir := (fp.parent.map (·.toString)).getD ""
   let odir := if odir.isEmpty then "." else odir
   match ← (IO.FS.realPath odir).toBaseIO with
     | .ok r => pure (r.toString, base)
-    | .error e => die (unstableOutputMessage out s!"{odir} cannot be resolved: {e}")
+    | .error e => die s!"lean-cc: {out}: the output's directory {odir} cannot be resolved: {e}"
 
 /-- The staging of a link to `out`, reserved and private (PR 21's
 eleventh review; PR #43's third and fourth reviews). The output is
 `resolved` (by `resolveOutput`, which it is resolved with if not
-given). Then a
-fresh directory `.lean-cc-XXXXXX` in a stable root (`stagingRoot`:
-`TMPDIR`, else `/tmp`; neither stable refuses the build), made by
-`mktemp -d`, which creates it with mode 0700, so no other user can
-create, replace or change an entry in it; in
-it the file `stagedName`, created exclusively (`O_EXCL`, `.writeNew`, by
+given). Then a fresh private directory `.lean-cc-XXXXXX`
+(`freshTempDir`: `mktemp -d`, mode 0700, in `TMPDIR` or `/tmp`); in it
+the file `stagedName`, created exclusively (`O_EXCL`, `.writeNew`, by
 `reserve`), which the linker then writes and the check reads, and which
-is then published (`Staging.publish`). Only `mktemp`'s terminating
-newline is stripped from its output. If reserving the file fails, the
+is then published (`Staging.publish`). If reserving the file fails, the
 directory is removed (`Staging.cleanup`); otherwise `build` removes what
 is left after the build. `tmpdir` overrides `TMPDIR` (for the tests). -/
 def stagingPath (out : String)
@@ -933,16 +843,9 @@ def stagingPath (out : String)
   let (outDir, base) ← match resolved with
     | some r => pure r
     | none => resolveOutput out
-  let t ← match tmpdir with
-    | some t => pure (some t)
-    | none => IO.getEnv "TMPDIR"
-  let root ← match ← stagingRoot t with
-    | .ok r => pure r
-    | .error why => die s!"lean-cc: {out}: a checked link is staged only in a directory no other user can change, and neither TMPDIR nor /tmp is one: {why}; refused (docs/DRIVER.md, *Staging*)"
-  let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, ".lean-cc-XXXXXX"] }
-  if r.exitCode != 0 then
-    die s!"lean-cc: {out}: cannot create a private staging directory in {root}: {r.stderr.trimAscii}"
-  let d := if r.stdout.endsWith "\n" then String.ofList r.stdout.toList.dropLast else r.stdout
+  let d ← match ← freshTempDir ".lean-cc-" tmpdir with
+    | .ok d => pure d
+    | .error e => die s!"lean-cc: {out}: {e}"
   let s : Staging := { dir := d, outDir, outName := base }
   -- Reserved: created here, failing if anything is at that name.
   try reserve s.path
@@ -1020,30 +923,14 @@ change, so a link there counts as written (Codex round 6 on PR 61:
 def linkProduced (staged discard query «exists» : Bool) (before after : Option String) : Bool :=
   if staged then «exists» else if discard then !query else after.isSome && after != before
 
-/-- The destination of a staged link to `final` (issue #65; PR #74's
-first review): the output resolved once (`resolveOutput`), its path in
-the resolved directory (`target`), and how it is published, decided on
-that pinned path (`publishMode target`), not on `final` as spelled, so a
-symbolic link on the way that changes after the resolution cannot make
-the build discard an output it would publish, or the reverse. The
-output's directory is pinned by its real path (`pinOutput`), and must be
-stable (`stableDir`) only when the output is published (`.file`): a link
-to `/dev/null`, from a directory other users can write too, is discarded,
-not refused (issue #82). `afterResolve` runs between the resolution and the classification (for
-the tests). -/
-def outputTarget (final : String) (afterResolve : IO Unit := pure ()) :
-    IO ((String × String) × String × Publish) := do
-  let r ← pinOutput final
-  afterResolve
+/-- The destination of a staged link to `final` (issue #65): the output
+resolved once (`resolveOutput`), its path in the resolved directory
+(`target`), and how it is published, decided on that path
+(`publishMode target`). -/
+def outputTarget (final : String) : IO ((String × String) × String × Publish) := do
+  let r ← resolveOutput final
   let target := (System.FilePath.mk r.1 / r.2).toString
-  let m ← publishMode target
-  -- Only an output that is published needs a stable directory; a link to
-  -- `/dev/null` (through a link in any directory) is discarded (issue #82).
-  if m == .file then
-    match ← stableDir r.1 with
-    | .ok d => unless d == r.1 do die (unstableOutputMessage final s!"{r.1} changed during the build")
-    | .error why => die (unstableOutputMessage final why)
-  return (r, target, m)
+  return (r, target, ← publishMode target)
 
 /-- `-S`, `-c` and linking, with `compile` as the backend. The backend gets
 the effective code-generation settings with each input; `refusal` says,
@@ -1057,8 +944,8 @@ linked-image check (`Driver/CheckImage.lean`). It gets the path of the
 file to check and the output's name (for diagnostics).
 
 With `stage`, the link writes to a staging path in a private directory
-of a stable root (`stagingPath`: `TMPDIR` or `/tmp`, reserved and mode
-0700, so the file `postLink` checks is the file published), `postLink`
+(`stagingPath`: in `TMPDIR` or `/tmp`, reserved, mode 0700, so the file
+`postLink` checks is the file published), `postLink`
 checks that file, and only then are its bytes published at the output
 (`Staging.publish`: copied into a private directory made in the output's
 directory and renamed from there onto it): an image the check rejects (or a link or check

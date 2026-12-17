@@ -1173,18 +1173,6 @@ PATH="$sl/cnt:$PATH" "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/cnt/u.map" --time-r
 [ "$rc" -eq 0 ] && [ -x "$sl/cnt/app" ] && has "^LOAD " < "$sl/cnt/u.map" && [ -s "$sl/cnt/t.json" ] && [ "$n" -eq 0 ] && [ "$probes" -eq 0 ] \
   && pass "separate link: a checked link with a map and a time report asks gcc for no plan and runs no code-model probe" \
   || fail "separate link: a checked link with a map and a time report: exit $rc, gcc -### asked $n times (probe $probes): $(head -3 "$out/stage.err")"
-#     A recorded unit's replay makes its private directory in the stable
-#     root, as every scratch directory (PR #43's fourth review): with
-#     TMPDIR a directory other users can write (not sticky), nothing of
-#     lean-cc's is made in it; a gcc shim lists it while the replay runs.
-mkdir -p "$sl/opentmp" "$sl/lsgcc"; chmod 0777 "$sl/opentmp"
-printf '#!/bin/sh\n{ echo ran; ls -A "%s"; } >> "%s"\nexec %s "$@"\n' "$sl/opentmp" "$sl/lsgcc/log" "$(command -v gcc)" > "$sl/lsgcc/gcc"
-chmod +x "$sl/lsgcc/gcc"; rm -f "$sl/lsgcc/log"
-TMPDIR="$sl/opentmp" PATH="$sl/lsgcc:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o "$sl/app-opentmp" 2>"$out/stage.err" \
-  && "$sl/app-opentmp" > /dev/null; rc=$?
-if [ "$rc" == "$exp_rc" ] && [ -s "$sl/lsgcc/log" ] && ! has lean-cc < "$sl/lsgcc/log"; then
-  pass "separate link: the replay's scratch directory is in the stable root, not an unstable TMPDIR"
-else fail "separate link: replay scratch with an unstable TMPDIR: exit $rc, $(head -3 "$sl/lsgcc/log" 2>&1) $(head -3 "$out/stage.err")"; fi
 #     A link outside the check's scope (-z lazy) is not staged, so whether it
 #     wrote its output is judged by the output's stamp: a linker query
 #     with an earlier output there is no output of this link.
@@ -1333,14 +1321,12 @@ printf 'int main(int argc, int **argv) { return argc; }\n' > "$r5/argm.c"
 # --- Issue #82 (Codex round 1 on PR #81).
 r82="$out/r82"; rm -rf "$r82"; mkdir -p "$r82/wrap" "$r82/a" "$r82/b" "$r82/gw"
 #     A checked link to a symbolic link to /dev/null in a directory its
-#     group can write (not sticky) is discarded, not refused: only a
-#     published output needs a stable directory. A new name there is
-#     still refused.
+#     group can write (not sticky) is discarded; a new name there is
+#     published (issue #324: no check of the directory for other users).
 chmod 0775 "$r82/gw"; ln -s /dev/null "$r82/gw/app"
 if "$cc" "$fx/a.c" "$fx/b.c" -o "$r82/gw/app" 2>"$r82/err" && [ -c /dev/null ] && [ -L "$r82/gw/app" ]; then
-  if "$cc" "$fx/a.c" "$fx/b.c" -o "$r82/gw/new" 2>"$r82/err"; then fail "delivery: a checked link published into a group-writable directory must be refused"
-  elif grep -q "published only into a directory no other user can change" "$r82/err" && [ ! -e "$r82/gw/new" ]; then
-    pass "delivery: a link to /dev/null in a group-writable directory is discarded; a new name there refused"
+  if "$cc" "$fx/a.c" "$fx/b.c" -o "$r82/gw/new" 2>"$r82/err" && [ -f "$r82/gw/new" ] && [ ! -L "$r82/gw/new" ]; then
+    check_run "delivery: a link to /dev/null in a group-writable directory is discarded; a new name there is published" "$r82/gw/new"
   else fail "delivery: a new name in a group-writable directory: $(head -3 "$r82/err")"; fi
 else fail "delivery: a link to /dev/null in a group-writable directory: $(head -3 "$r82/err")"; fi
 #     PR 21's sixth review: the startup's main must be a checked int
@@ -1494,27 +1480,27 @@ mkdir -p "$r11/probe"
   && fail "a pure linker query with C input must be refused" \
   || { grep -q "a pure linker query" "$r11/err" && [ -z "$(ls -A "$r11/probe")" ] \
        && pass "a pure linker query with C input is refused, nothing written" || fail "C with -Wl,--version: $(head -3 "$r11/err")"; }
-# PR #43's third and fourth reviews: the image is staged and checked in a
-# private directory of a stable root, and published only into an output
-# directory no other user can change: one writable by others (0777) or by
-# its group (0775) is refused before anything is staged, and nothing is
-# written there; a sticky one (as /tmp) is fine; an unstable TMPDIR is
-# passed over for /tmp; the staging's checks are numeric (a German
-# locale links).
+# PR #43's third and fourth reviews, and issue #324: the image is staged
+# and checked in a fresh private directory (mktemp -d) in TMPDIR, and
+# published by the output directory's real path, whatever its mode (0777,
+# 0775, sticky); nothing else is left there or in TMPDIR. A TMPDIR that
+# does not exist refuses the build, nothing written. The staging's checks
+# are numeric (a German locale links).
 r12="$r11/stable"; rm -rf "$r12"; mkdir -p "$r12/w" "$r12/s" "$r12/g"; chmod 0777 "$r12/w"; chmod 1777 "$r12/s"; chmod 0775 "$r12/g"
-for x in w g; do
-  "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/$x/app" 2>"$r11/err" \
-    && fail "delivery: an output directory of mode $(stat -c %a "$r12/$x"): linked" \
-    || { grep -q "a checked link is published only into a directory no other user can change" "$r11/err" && [ -z "$(ls -A "$r12/$x")" ] \
-         && pass "delivery: an output directory of mode $(stat -c %a "$r12/$x") is refused, nothing written there" \
-         || fail "delivery: an output directory of mode $(stat -c %a "$r12/$x"): $(head -3 "$r11/err"); $(ls -A "$r12/$x")"; }
+for x in w g s; do
+  "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/$x/app" 2>"$r11/err" && [ "$(ls -A "$r12/$x")" = app ] \
+    && check_run "delivery: an output directory of mode $(stat -c %a "$r12/$x") gets the checked image, nothing else left there" "$r12/$x/app" \
+    || fail "delivery: an output directory of mode $(stat -c %a "$r12/$x"): $(head -3 "$r11/err"); $(ls -A "$r12/$x")"
 done
-"$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/s/app" 2>"$r11/err" && [ "$(ls -A "$r12/s")" = app ] \
-  && check_run "delivery: a sticky output directory (as /tmp) gets the checked image, nothing else left there" "$r12/s/app" \
-  || fail "delivery: a sticky output directory: $(head -3 "$r11/err"); $(ls -A "$r12/s")"
-TMPDIR="$r12/w" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tw" 2>"$r11/err" && [ -z "$(ls -A "$r12/w")" ] \
-  && check_run "delivery: an unstable TMPDIR is passed over for /tmp, nothing staged in it" "$r12/tw" \
-  || fail "delivery: an unstable TMPDIR: $(head -3 "$r11/err"); $(ls -A "$r12/w")"
+mkdir -p "$r12/t"
+TMPDIR="$r12/t" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tw" 2>"$r11/err" && [ -z "$(ls -A "$r12/t")" ] \
+  && check_run "delivery: the staging is made in TMPDIR and removed" "$r12/tw" \
+  || fail "delivery: TMPDIR staging: $(head -3 "$r11/err"); $(ls -A "$r12/t")"
+TMPDIR="$r12/none" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tn" 2>"$r11/err" \
+  && fail "delivery: a TMPDIR that does not exist: linked" \
+  || { grep -q "cannot create a private directory in $r12/none" "$r11/err" && [ ! -e "$r12/tn" ] && [ ! -e "$r12/none" ] \
+       && pass "delivery: a TMPDIR that does not exist refuses the build, nothing written" \
+       || fail "delivery: a TMPDIR that does not exist: $(head -3 "$r11/err")"; }
 # PR #43's fifth review: the checked bytes are copied into a private
 # directory made in the output's directory and renamed from there, so the
 # output has the group and mode a link by gcc there gives it: under umask

@@ -307,10 +307,8 @@ leaves running are its own, issue #318), and no path relative to the caller's
 directory is resolved within the call (a relative path the caller keeps,
 such as the output or `--check-image`'s image, is read before or after
 it, in the caller's directory, never within it: `withRecordedCwd`). The driver's `scratch`
-is `Driver.mkTempDir`, which makes it in the stable root as every scratch
-directory of the build (PR #43's fourth review), so that neither the
-script run nor the recursive removal is in a directory another user can
-change. -/
+is `Driver.mkTempDir`, a fresh private directory as every scratch
+directory of the build (PR #43's fourth review). -/
 def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
     (k : CFrontend.Options → IO (Except String α)) : IO (Except String α) := do
   let fo ← match replayOptions r with

@@ -548,18 +548,14 @@ theorem staged_link_derived : True := by
   run_tac expectEq stagedProblems [true, true, true, true, true, false, false, false]
   trivial
 
-/-- A scratch directory (`mktemp -d`, the user's, mode 0700), in a stable
-root (`stagingRoot`: `TMPDIR` if stable, else `/tmp`; issue #65: a test
-of the staging needs its fixtures under a stable ancestor), of the
-user's effective group and not set-group-ID (issue #65: fixtures in it
-start from the user's group, whatever `TMPDIR`'s). The tests that need
-an unstable directory make it in there. -/
+/-- A scratch directory (`freshTempDir`: the user's, mode 0700, in
+`TMPDIR` or `/tmp`), of the user's effective group and not set-group-ID
+(issue #65: fixtures in it start from the user's group, whatever
+`TMPDIR`'s). -/
 def scratchDir (tag : String) : IO String := do
-  let root ← match ← stagingRoot (← IO.getEnv "TMPDIR") with
-    | .ok r => pure r
-    | .error why => throw (IO.userError s!"no stable root for the test fixtures: {why}")
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, s!"lean-cc-{tag}.XXXXXX"] }
-  let d := out.stdout.trimAscii.toString
+  let d ← match ← freshTempDir s!"lean-cc-{tag}." with
+    | .ok d => pure d
+    | .error e => throw (IO.userError e)
   let gid := (← IO.Process.output { cmd := "id", args := #["-g"] }).stdout.trimAscii.toString
   discard <| IO.Process.output { cmd := "chgrp", args := #[gid, "--", d] }
   discard <| IO.Process.output { cmd := "chmod", args := #["g-s", "--", d] }
@@ -573,7 +569,7 @@ def leanCcEntries (dir : String) : IO (List String) := do
 independent of the output's name, reserved and private. For an output
 named by 244 bytes (a valid name, too long for a suffix), with a scratch
 directory as the staging root (PR #43's third review: the staging is in
-a stable root, not the output's directory), where an earlier staging
+`TMPDIR`, not the output's directory), where an earlier staging
 name is taken: whether the staged file's directory is a new directory of
 the root, of mode 0700, named `.lean-cc-…`; whether the staged file
 exists (created exclusively) and is empty; whether the path is shorter
@@ -654,94 +650,39 @@ theorem staging_cleanup : True := by
 /-- An entry's metadata, for the rule's cases. -/
 def ei (uid mode : Nat) : EntryInfo := { dev := 1, ino := 2, uid, gid := 1000, mode }
 
-/-- Directories kept stable for user 1000: its own, root's, sticky ones. -/
-def stableOk : List EntryInfo := [ei 1000 0o40755, ei 0 0o40755, ei 0 0o41777, ei 1000 0o41777, ei 1000 0o40700]
-
-/-- Not kept stable: another user's, group- or other-writable and not
-sticky, another user's sticky one, a symbolic link, a file. -/
-def stableBad : List EntryInfo :=
-  [ei 1001 0o40755, ei 1000 0o40775, ei 1000 0o40757, ei 1001 0o41777, ei 1000 0o120777, ei 1000 0o100644]
-
-/-- PR #43's second review: a directory no other user can rename or
-remove entries of (`unstableReason`, for the effective user 1000): a
-directory of the user's or root's, not writable by group or others, or
-sticky; not another user's, not a group- or other-writable one that is
-not sticky, not a symbolic link or a file. `stat`'s numeric
-line (`%f` is hexadecimal), and the directories a real path passes. -/
-theorem staging_stable_rule : True := by
-  run_tac expectEq (stableOk.map (unstableReason 1000 · |>.isNone)) [true, true, true, true, true]
-  run_tac expectEq (stableBad.map (unstableReason 1000 · |>.isNone)) [false, false, false, false, false, false]
+/-- `stat`'s numeric line (`%f` is hexadecimal), read by `parseEntryInfo`. -/
+theorem entry_info_parse : True := by
   run_tac expectEq (parseEntryInfo "64768 123 1000 1000 41c0\n") (some { dev := 64768, ino := 123, uid := 1000, gid := 1000, mode := 0o40700 })
   run_tac expectEq (parseEntryInfo "64768 123 1000 1000 Verzeichnis") none
-  run_tac expectEq (dirChain "/a/b c/d") ["/", "/a", "/a/b c", "/a/b c/d"]
-  run_tac expectEq (dirChain "/") ["/"]
   trivial
 
-/-- PR #43's second and third reviews: which directories are stable
-(`stableDir`), and the staging root (`stagingRoot`). In a scratch
-directory (the user's, 0700): `w` (0777) is not stable, `s` (1777) is,
-`p/c` (0755 under `p`, 0777) is not, `l` (a symbolic link to `w`) is
-not; the root is `TMPDIR` when it is stable (`s`, also through `ls`, a
-symbolic link to it: judged by its real path), and `/tmp` when it is
-not (`w`, `p/c`), if `/tmp` is stable. -/
-def stagingStable : IO (List Bool) := do
-  let d ← scratchDir "stable"
-  let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
-  let isOk : Except String String → Bool := fun | .ok _ => true | .error _ => false
-  try
-    for x in ["w", "s", "p", "p/c"] do IO.FS.createDirAll (d ++ "/" ++ x)
-    chmod "0777" (d ++ "/w"); chmod "1777" (d ++ "/s"); chmod "0777" (d ++ "/p"); chmod "0755" (d ++ "/p/c")
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/w", d ++ "/l"] }
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/s", d ++ "/ls"] }
-    let real := (← IO.FS.realPath d).toString
-    let tmpOk := isOk (← stableDir "/tmp")
-    let root (t : String) : IO (Option String) := do
-      match ← stagingRoot (some t) with | .ok r => pure (some r) | .error _ => pure none
-    return [!isOk (← stableDir (d ++ "/w")), isOk (← stableDir (d ++ "/s")), !isOk (← stableDir (d ++ "/p/c")),
-      !isOk (← stableDir (d ++ "/l")), (← root (d ++ "/s")) == some (real ++ "/s"),
-      !tmpOk || (← root (d ++ "/w")) == some (← IO.FS.realPath "/tmp").toString,
-      !tmpOk || (← root (d ++ "/p/c")) == some (← IO.FS.realPath "/tmp").toString,
-      (← root (d ++ "/ls")) == some (real ++ "/s")]
-  finally
-    chmod "0700" (d ++ "/w"); chmod "0700" (d ++ "/p")
-    IO.FS.removeDirAll d
-
-theorem staging_stable : True := by
-  run_tac do expectEq (← stagingStable) [true, true, true, true, true, true, true, true]
-  trivial
-
-/-- PR #43's third review (follow-up): the build's scratch directory is
-made in the stable root too (`mkTempDir`): in `TMPDIR` when it is stable
-(`s`, 1777), in `/tmp` when it is not (`w`, 0777), if `/tmp` is stable. -/
-def scratchRoot : IO (List Bool) := do
+/-- The build's scratch directory (`mkTempDir`, `freshTempDir`): a fresh
+directory of mode 0700 in the `TMPDIR` given, two calls giving two
+directories; in a `TMPDIR` that does not exist, none is made, and the
+build is refused. -/
+def scratchTemp : IO (List Bool) := do
   let d ← scratchDir "scratch"
-  let chmod (m p : String) : IO Unit := discard <| IO.Process.output { cmd := "chmod", args := #[m, "--", p] }
   try
-    IO.FS.createDirAll (d ++ "/w"); IO.FS.createDirAll (d ++ "/s")
-    chmod "0777" (d ++ "/w"); chmod "1777" (d ++ "/s")
     let real := (← IO.FS.realPath d).toString
     let parentOf (p : String) : Option String := (System.FilePath.mk p).parent.map (·.toString)
-    let inS ← mkTempDir (tmpdir := some (d ++ "/s"))
-    let okS := parentOf inS == some (real ++ "/s")
-    IO.FS.removeDir inS
-    let tmpOk := match ← stableDir "/tmp" with | .ok _ => true | .error _ => false
-    let inW ← mkTempDir (tmpdir := some (d ++ "/w"))
-    let okW := !tmpOk || parentOf inW == some (← IO.FS.realPath "/tmp").toString
-    IO.FS.removeDir inW
-    return [okS, okW, (← System.FilePath.readDir (d ++ "/w")).isEmpty]
+    let a ← mkTempDir (tmpdir := some d)
+    let b ← mkTempDir (tmpdir := some d)
+    let mode := ((← entryInfo a).map (·.mode &&& 0o7777)).getD 0
+    let ok := a != b && parentOf ((← IO.FS.realPath a).toString) == some real && mode == 0o700
+    let refused ← try discard <| mkTempDir (tmpdir := some (d ++ "/none")); pure false catch _ => pure true
+    return [ok, refused && !(← System.FilePath.pathExists (d ++ "/none"))]
   finally
-    chmod "0700" (d ++ "/w")
     IO.FS.removeDirAll d
 
-theorem scratch_root : True := by
-  run_tac do expectEq (← scratchRoot) [true, true, true]
+theorem scratch_temp : True := by
+  run_tac do expectEq (← scratchTemp) [true, true]
   trivial
 
 /-- PR #43's fourth and fifth reviews, in a scratch directory `d`, with
-the staged file of mode 0751: (1) an output directory writable by others
-(0777) is refused before anything is staged (nothing in `d`'s staging
-root, nothing in it); (2) an output directory named through a symbolic
-link (`ls → s`, 1777) is used by its real path; (3) the checked bytes
+the staged file of mode 0751: (1) an output directory that does not
+exist is refused before anything is staged (nothing in `d`'s staging
+root); (2) an output directory named through a symbolic link (`ls → s`,
+1777) is used by its real path; (3) the checked bytes
 and mode are published, the staged file itself left in the staging (a
 copy: another inode), nothing else left in the output's directory; (4)
 fresh names taken by a symbolic link to `victim` and by a FIFO are
@@ -784,9 +725,8 @@ def stagingPublish : IO (List Bool) := do
     pure (do match ← r.get with | n :: t => r.set t; pure n | [] => freshName, r)
   try
     let real := (← IO.FS.realPath d).toString
-    IO.FS.createDirAll (d ++ "/w"); chmod "0777" (d ++ "/w")
-    let refused ← try discard <| stagingPath (d ++ "/w/app") (tmpdir := some d); pure false catch _ => pure true
-    let one := refused && (← leanCcEntries d).isEmpty && (← System.FilePath.readDir (d ++ "/w")).isEmpty
+    let refused ← try discard <| stagingPath (d ++ "/none/app") (tmpdir := some d); pure false catch _ => pure true
+    let one := refused && (← leanCcEntries d).isEmpty
     IO.FS.createDirAll (d ++ "/s"); chmod "1777" (d ++ "/s")
     discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/s", d ++ "/ls"] }
     let g ← stage (d ++ "/ls/app")
@@ -849,7 +789,6 @@ def stagingPublish : IO (List Bool) := do
     let eight := failed && (← ls (d ++ "/m")) == []
     return [one, two, three, four, five, six, seven, eight]
   finally
-    chmod "0700" (d ++ "/w")
     IO.FS.removeDirAll d
 
 theorem staging_publish : True := by
@@ -889,9 +828,8 @@ theorem staging_resolved : True := by
 
 /-- PR #74's first review: the output is classified on the path as
 resolved (`outputTarget`), not as spelled. `ls → n`, where `n/app` is a
-link to `/dev/null`, is resolved; then `ls` is pointed at `a` (no `app`
-there): the output is the pinned `n/app`, discarded. And the other way:
-`ls → a` resolved, then pointed at `n`: published, at `a/app`. -/
+link to `/dev/null`: the output is `n/app`, discarded; `ls → a` (no
+`app` there): published, at `a/app`. -/
 def outputTargets : IO (List Bool) := do
   let d ← scratchDir "target"
   try
@@ -902,9 +840,9 @@ def outputTargets : IO (List Bool) := do
       discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/" ++ t, d ++ "/ls"] }
     let real := (← IO.FS.realPath d).toString
     point "n"
-    let (_, t1, m1) ← outputTarget (d ++ "/ls/app") (afterResolve := point "a")
+    let (_, t1, m1) ← outputTarget (d ++ "/ls/app")
     point "a"
-    let (_, t2, m2) ← outputTarget (d ++ "/ls/app") (afterResolve := point "n")
+    let (_, t2, m2) ← outputTarget (d ++ "/ls/app")
     return [t1 == real ++ "/n/app" && m1 == .discard, t2 == real ++ "/a/app" && m2 == .file]
   finally
     IO.FS.removeDirAll d
@@ -2910,11 +2848,10 @@ theorem prescan_refusals : True := by
   run_tac do expectEq (← refusalCases) (List.replicate 32 true)
   trivial
 
-/-- Issue #82: the output is pinned and classified before its directory
-must be stable, and only a published output needs one. In a directory
-other users can write (0777, not sticky), a link to `/dev/null` is
-discarded, not refused, and a new name there is refused; a FIFO is
-refused (`publishMode`). -/
+/-- Issue #82 and #324: the output's directory is not checked for other
+users (DRIVER.md, limits). In a directory other users can write (0777,
+not sticky), a link to `/dev/null` is discarded and a new name there is
+published; a FIFO is refused (`publishMode`). -/
 def outputTargetUnstable : IO (List Bool) := do
   let d ← scratchDir "unstable"
   try
@@ -2922,11 +2859,11 @@ def outputTargetUnstable : IO (List Bool) := do
     discard <| IO.Process.output { cmd := "chmod", args := #["0777", d ++ "/open"] }
     discard <| IO.Process.output { cmd := "ln", args := #["-s", "/dev/null", d ++ "/open/app"] }
     let (_, _, m) ← outputTarget (d ++ "/open/app")
-    let refused ← try discard <| outputTarget (d ++ "/open/new"); pure false catch _ => pure true
+    let (_, _, mn) ← outputTarget (d ++ "/open/new")
     discard <| IO.Process.output { cmd := "mkfifo", args := #[d ++ "/fifo"] }
     let fifoRefused ← try discard <| outputTarget (d ++ "/fifo"); pure false
       catch _ => pure true
-    return [m == .discard, refused, fifoRefused]
+    return [m == .discard, mn == .file, fifoRefused]
   finally
     IO.FS.removeDirAll d
 

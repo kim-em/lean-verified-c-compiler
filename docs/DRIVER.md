@@ -447,46 +447,24 @@ checked there, and only then published at the output; when the link or
 the check fails, nothing is published (an existing output is left as it
 was), so no rejected image is ever at the output.
 
-*Staging* (PR #43's third review). No file operation of the driver is
-relative to a directory descriptor, so the staging is made where the
-build can keep it to itself: a directory `.lean-cc-XXXXXX` (made by
-`mktemp -d`, mode 0700, the file `image` created exclusively in it
-before the link; `Driver.stagingPath`) in a stable root
-(`Driver.stagingRoot`): `TMPDIR` if every directory on its real path,
-from `/`, is one no other user can rename or remove entries of, else
-`/tmp` if it is, else the build is refused (`Driver.stableDir`,
-`unstableReason`: a directory, examined with `lstat` numerically, so in
-any locale, owned by the user or root and writable by neither its group
-nor others, or sticky, as `/tmp` is; in a directory that is not sticky,
-an access control list granting another user write shows as
-group-writable, its mask, and is refused; a sticky directory of the user
-or root is accepted whatever its group bits, and so whatever its access
-control list, as the sticky bit keeps other users from renaming or
-removing the entries they do not own).
-Root is trusted. Every check of the image and every removal happen in
-that directory, which no other user can change; the cleanup removes only the file it made and the directory, by
+*Staging* (PR #43's third review). The staging is a directory
+`.lean-cc-XXXXXX` made by `mktemp -d` in `TMPDIR`, or `/tmp` if it is
+unset or empty (a fresh, unpredictable name, mode 0700; the file `image`
+created exclusively in it before the link; `Driver.stagingPath`,
+`Driver.freshTempDir`); if it cannot be made, the build is refused.
+Every check of the image and every removal happen in
+that directory; the cleanup removes only the file it made and the directory, by
 `unlink` and `rmdir`, never recursively and never through a symbolic
 link. The path is short and independent of the output's name, so an
 output name near the file system's length limit still fits (PR 21's
 ninth and eleventh reviews).
 
 *Publication* (`Driver.Staging.publish`; PR #43's fourth and fifth
-reviews). A checked link is published only into an output directory no
-other user can change: before anything is staged, the output's directory
-is resolved once to its real path and must be stable by the same rule
-(`Driver.stagingPath`, `stableDir`); otherwise the build is refused (a
-directory writable by others or by its group, without the sticky bit,
-whoever its group's members are). Every name used afterwards is in that
-validated real directory, and `Driver.build` resolves it once, before
-any check of the output: the staging and the publication use that one
-resolved path (`Driver.resolveOutput`; issue #65), and whether the
+reviews). Before anything is staged, the output's directory is resolved
+once to its real path (`Driver.resolveOutput`; issue #65), and the
+staging and the publication use that one resolved path; whether the
 output is published or, for `/dev/null`, discarded is decided on that
-path too (`Driver.outputTarget`; PR #74's first review), so a symbolic
-link on the way to the output that changes during the build cannot make
-them name different files. The path is pinned and classified first, and
-only an output that is published must be in a stable directory: a link
-to `/dev/null` in a directory its group can write is discarded, not
-refused, as nothing is written there (issue #82). There is one path, whatever the file systems
+path too (`Driver.outputTarget`; PR #74's first review). There is one path, whatever the file systems
 of the staging and the output: a private directory is made in the
 output's directory under a fresh name, `.lean-cc-` and 16 random digits
 (`mkdir -m 0700`, which never follows or reuses an entry: a name taken by
@@ -508,22 +486,22 @@ removed and the build is refused.
 The copy is not synced to disk (`fsync`), as a linker's output is not.
 
 *The threat model.* The guarantees are these: the bytes published are
-exactly the bytes checked (the staging directory and the publication's
-private directory are the user's, mode 0700, in directories no other
-user can change, so neither the staged file nor the copy can be opened,
-changed or replaced by another user before the rename);
-nothing outside the private staging directory, the build's scratch
-directories and the publication's private directory is removed (the
-scratch directories, of the build, of the freestanding startup object,
-of the private linker map and of a recorded
-unit's replay (`CUnit.withReplayCpp`), are made in the stable root by
-`Driver.mkTempDir`, so their recursive removal is in a directory no other
-user can change; no stable root refuses the build); and a refused build
-stages and publishes nothing (the refusal comes before the staging and
-the publication, not before every write: a freestanding link has
-already assembled its startup object, and a requested time report is
-still written). Root is trusted; another user who can change a
-directory above the output's is excluded by the rule.
+the bytes checked (the staging directory and the publication's private
+directory are the user's, made fresh with mode 0700, so no other user
+can open the staged file or the copy before the rename); nothing outside
+the private staging directory, the build's scratch directories and the
+publication's private directory is removed (the scratch directories, of
+the build, of the freestanding startup object, of the private linker map
+and of a recorded unit's replay (`CUnit.withReplayCpp`), are made by
+`Driver.mkTempDir`, as the staging is); and a refused build stages and
+publishes nothing (the refusal comes before the staging and the
+publication, not before every write: a freestanding link has already
+assembled its startup object, and a requested time report is still
+written). **Limit** (issue #324): the driver does not defend against
+other users who can change a directory on the way to `TMPDIR` or the
+output, or against a file system changed during the build; its private
+directories are standard secure temporary directories (`mktemp -d`,
+`mkdir -m 0700`), and nothing is layered on top.
 
 The check also requires the compiled C units to link as C
 (`C.Linked.WF`: one definition per symbol, compatible declarations
@@ -980,8 +958,8 @@ directory for the replay and returns afterwards (`CUnit.withRecordedCwd`;
 a directory that cannot be entered is refused). The frontend's external
 preprocessor, its probe of the host compiler and the dependency listing
 of the replay, runs there too: it is a script in a private directory
-(`CUnit.replayCppScript`; the directory made in the stable root, as every
-scratch directory, `Driver.mkTempDir`) that inherits that directory,
+(`CUnit.replayCppScript`; the directory made by `Driver.mkTempDir`, as
+every scratch directory) that inherits that directory,
 clears `DEPENDENCIES_OUTPUT` and `SUNPRO_DEPENDENCIES` (so that the replay
 writes no dependency file, in a link and under `--check-image=FILE`), and
 runs gcc. A relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes

@@ -1790,16 +1790,15 @@ loader* and *Position-independent executables* above).
 
 The check is on the delivery path in time, too (PR 21's fourth review):
 the driver links to a staging path in a private directory (mode 0700)
-of a stable root, `TMPDIR` or else `/tmp` (`Driver.stagingPath`,
-`Driver.stagingRoot`; PR 21's eleventh review and PR #43's third: so the
+in `TMPDIR` or else `/tmp` (`Driver.stagingPath`,
+`Driver.freshTempDir`; PR 21's eleventh review and PR #43's third: so the
 file published is the file checked, and every check and removal is in
 that directory; the cleanup by `unlink` and `rmdir` only, PR #43's
 first review), runs the check on
 it, and only then publishes its bytes at the output (copied
 into a private directory, mode 0700, made in the output's directory,
-and renamed from there onto it; only into an output directory no other user can
-change, by its real path, else the build is refused; docs/DRIVER.md,
-*The threat model*); a link or check that fails removes the staged file, so a
+and renamed from there onto it, by the output directory's real path;
+docs/DRIVER.md, *The threat model*); a link or check that fails removes the staged file, so a
 rejected image is never published (and an existing output is left as
 it was). The post-link gate also checks that the compiled C units link
 as C (`C.Linked.WF`, the refinement theorem's premise), with a decision
