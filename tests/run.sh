@@ -2486,6 +2486,18 @@ if plt=$(mktemp -d); then
   printf 'yes x | mapfile -n 1 -C \047grep -q x; :\047 -c 1\n' > "$plt/mapcb.sh"
   printf 'echo one >\n' > "$plt/rednotgt.sh"
   for f in printfopt.sh mapcb.sh rednotgt.sh; do outside_cannot "$f"; done
+  # Codex round 42 on PR #206 (a group's redirection with and without a
+  # blank after the }).
+  printf 'seq 100000 | { POSIXLY_CORRECT=1 grep -q "^1$" --label /dev/./stdin /dev/null; }\n' > "$plt/posdev.sh"
+  printf 'setter=declare; "$setter" -i n\n' > "$plt/declexp2.sh"
+  printf 'printf x | { :; }</dev/zero\n' > "$plt/grpred.sh"
+  printf 'printf x | { :; } </dev/zero\n' > "$plt/grpred2.sh"
+  printf ': >&2<(true)\n' > "$plt/dupps.sh"
+  printf 'printf x | env X="$value" cat\n' > "$plt/envval.sh"
+  for f in posdev.sh declexp2.sh grpred.sh grpred2.sh dupps.sh envval.sh; do outside_cannot "$f"; done
+  printf ': >&2 </dev/null\n' > "$plt/dupok.sh"
+  if bash "$root/scripts/pipefail-lint.sh" "$plt/dupok.sh" > "$out/plt.out" 2>&1; then pass "pipefail-lint: >&2 then a separate redirection is in the subset"
+  else fail "pipefail-lint: dupok.sh: $(head -2 "$out/plt.out")"; fi
   printf 'case x in x) : ;; y) : ; esac\n' > "$plt/caseesac.sh"
   if bash "$root/scripts/pipefail-lint.sh" "$plt/caseesac.sh" > "$out/plt.out" 2>&1; then pass "pipefail-lint: a last case arm ending at esac is in the subset"
   else fail "pipefail-lint: caseesac.sh: $(head -2 "$out/plt.out")"; fi

@@ -47,9 +47,10 @@
 # something the lint tries to parse: rewrite the script into the subset.
 # The only lint bug is a false acceptance: a script that the lint scans
 # without a refusal (exit 0 or 1) although it is outside the subset, or a
-# script in the subset whose pipe into a quiet grep is not reported, but
-# a pipe into a function that calls grep -q (see the limitations below:
-# the lint does not follow calls).
+# script in the subset whose pipe into a quiet grep is not reported. A
+# pipe into a function that calls grep -q is excluded: the lint does not
+# follow calls, so it is not reported and is no lint bug (see the
+# limitations below).
 #
 # THE GRAMMAR (the coordinator on PR #206: refuse unless recognised).
 # The scanner tags each construct it meets (`use`) and accepts only these,
@@ -108,7 +109,10 @@
 # ${!x} an indirection); $[...] (in arithmetic too); in a frame that
 # reads a pipe, a quote in arithmetic; an apostrophe in a double-quoted
 # parameter expansion but in the WORD of ${NAME:-WORD} and the like (in
-# a trimming pattern Bash honours it); a redirection with no target; a
+# a trimming pattern Bash honours it); a redirection with no target, or
+# a >& whose target word goes on (>&2<(...)); an env assignment with an
+# expansion; a command named by an expansion with a declare option that
+# may make a nameref or integer variable ("$setter" -i); a
 # file that ends inside a
 # pipeline, list, compound command or function definition; a tilde as a
 # redirection target; ${ command; } and ${| command; } (Bash 5.3); for NAME
@@ -333,7 +337,7 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
   # Under POSIXLY_CORRECT, which the environment may set, every word after
   # the first operand is an operand (grep -q x -e - reads -; Codex round
   # 41 on PR #206).
-  if (FOP) for (x = FOP + 1; x <= NW[k]; x++) if (WD[k, x] == "-" || isstdin(WD[k, x]) || maystdin(WD[k, x])) std = 1
+  if (FOP) for (x = FOP + 1; x <= NW[k]; x++) { if (devname(WD[k, x])) outside("a grep operand " WD[k, x]); if (WD[k, x] == "-" || isstdin(WD[k, x]) || maystdin(WD[k, x])) std = 1 }
   # Before --, a word that starts with an expansion may be an option, GNU
   # grep taking options after operands too ("$prefix"-F; Codex round 22).
   # (So may a glob, a file named -q matching ?q: Codex round 27.)
@@ -431,7 +435,8 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
     # assignment (x-y=1, =x; Codex round 5 on PR #206).
     if (i <= n && WD[k, i] == "-") i++
     # (By a literal =, not one in an expansion: ${x:=y}; Codex round 30.)
-    while (i <= n && WD[k, i] ~ /^[^\001\005]*=/) i++
+    # (And a literal value: env X="$v" cat; Codex round 42.)
+    while (i <= n && WD[k, i] ~ /^[^\001\005]*=/) { if (WD[k, i] ~ /[\001\005]/) { outside("an env assignment with an expansion"); return } i++ }
     # (Anywhere in it: "X$tail" may be an assignment; Codex round 33.)
     if (i <= n && WD[k, i] ~ /[\001\005]/) { outside("a word after env with an expansion in it"); return }
     # An unquoted expansion may vanish or split, so the option boundary is
@@ -520,6 +525,9 @@ function endcmd(k,   i, j, m) {
     # declare that may be one (Codex round 36 on PR #206).
     # (And the integer attribute, -i, which makes a later n=v arithmetic:
     # Codex round 37.)
+    # (Or a command named by an expansion, which may be declare: "$setter"
+    # -i n; Codex round 42 on PR #206.)
+    if (WD[k, i] ~ /[\001\005]/) for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /^[-+][aAfFgiIlnprtux]*[in][aAfFgiIlnprtux]*$/) { outside("a nameref or integer variable, or a declare option that may make one"); break }
     if (WD[k, i] ~ /^(declare|typeset|local)$/) for (j = i + 1; j <= NW[k] && WD[k, j] ~ /^([-+]|[\001\005])/; j++)
       if (WD[k, j] ~ /[\001\005]/ || WD[k, j] ~ /^[-+][A-Za-z]*[ni]/) { outside("a nameref or integer variable, or a declare option that may make one"); break }
     # test -v and [ -v evaluate a subscript too (Codex round 37).
@@ -1001,7 +1009,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       fd = ""
       # Not the operand of a redirection before it (2>&1</dev/null).
       if (RED[k] == "" && INW[k] && !QW[k] && (W[k] ~ /^[0-9]+$/ || W[k] ~ /^\{[A-Za-z_][A-Za-z_0-9]*\}$/)) { fd = W[k]; W[k] = ""; INW[k] = 0 }
-      endword()
+      # (The word may close a group, `{ :; }</dev/zero`: the redirection
+      # belongs to the enclosing frame; Codex round 42 on PR #206.)
+      endword(); k = owner()
       # The subset: 2>, >&2, 2>&1, and input from a file, a word or a
       # here-document to stdin; no other descriptor, copy or close (1> and
       # 1>&2 are refused below as "a 1> redirection": Codex round 31).
@@ -1009,6 +1019,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (two == "<&" || two == "<>") outside("a " two " redirection")
       # Only the pairs >&2 and 2>&1 (Codex round 25 on PR #206).
       if (two == ">&" && !(((fd == "" || fd == "1") && match(substr(line, i + 2), /^2([ \t;|&<>()]|$)/)) || (fd == "2" && match(substr(line, i + 2), /^1([ \t;|&<>()]|$)/)))) outside("a >& redirection other than >&2 and 2>&1")
+      # (A process substitution attached to it is part of its word, >&2<(x)
+      # a file name: Codex round 42.)
+      if (two == ">&" && substr(line, i + 3, 2) ~ /^[<>]\(/) outside("a >& redirection whose target word goes on")
       toin = (fd == "" || fd ~ /^0+$/)
       # A descriptor the command itself opens on other input than the pipe
       # (3<<<x, 3<file, 3<<EOF), which a later 0>&3 may make stdin.
