@@ -4647,6 +4647,11 @@ conversions between pointer types of the slice are in
 | `vp-backcast-decay` | Frontend/Slice | memberAddr: a member array's decay not a member address | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-backcast-index` | Frontend/Slice | memberAddr: an index into a member array not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-backcast-sametype` | Frontend/Slice | memberStart: a conversion to a member's own type refused too | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-pun-off` | Frontend/Slice | checkCondArms: an access through a type-changing conversion written inline accepted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-pun-flagged` | Frontend/Slice | startsPun: a start the classifier flags counts | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-pun-roundtrip` | Frontend/Slice | startsPun: a round trip to the start's type counts | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-pun-arrmode` | Frontend/Slice | punConv: an index other than 0 keeps `C.elemRepr` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-pun-paststart` | Frontend/Slice | punStarts: pointer arithmetic past a start not walked | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-convin-null` | Frontend/Slice | convIn: a `void *` null pointer constant converted to another pointer type does not count | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-startsaddzero` | Frontend/Slice | startsCls: a chain stops at `q + 0` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-mixedaddzero` | Frontend/Slice | mixedStarts: `q + 0` taken for a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |

@@ -832,6 +832,65 @@ def mixedLv : Bool → Bool → Expr → Bool
 termination_by structural _ _ e => e
 end
 
+/-- Whether a start of the chain of pointer conversions `x` to `dst` (as
+`startsCls` walks it) is a pointer the classifier of `m` does not flag
+(a declared object, a member, a variable or call as a member base)
+whose type the chain changes (`C.qualOnlyPtrConv` false): the chain's
+conversion, not its start, is what makes the classifier flag it. -/
+def startsPun (m : ReprMode) (dst : QualType) : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsPun m dst x
+  | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsPun m dst r
+  | .mk (.cond _ t e) .. => startsPun m dst t || startsPun m dst e
+  | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsPun m dst q
+  | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => startsPun m dst q
+  | x => !C.qualOnlyPtrConv x.ty dst && !m.cls x
+
+mutual
+/-- Whether an access through `q`, judged by the classifier of `m`, goes
+through a type-changing pointer conversion of a pointer the classifier
+does not flag (`startsPun`), at any conversion the classifier reaches
+(the walk of `mixedConv`). -/
+def punConv : ReprMode → Expr → Bool
+  | m, .mk (.conv .pointerToPointer x _ _) dst .. => startsPun m dst x || punStarts m x
+  | m, .mk (.conv .cast x _ _) .. => punConv m x
+  | m, .mk (.comma _ r) .. => punConv m r
+  | m, .mk (.assign _ r) .. => punConv m r
+  | m, .mk (.cond _ t e) .. => punConv m t || punConv m e
+  | .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => punConv .elem q
+  | .elem, .mk (.ptrAdd q _ _ _) .. => punConv .arr q
+  | m, .mk (.ptrAdd q _ _ _) .. => punConv m q
+  | .arr, .mk (.addrOf (.mk (.deref q _) ..)) .. => punConv .arr q
+  | .arr, .mk (.addrOf _) .. => false
+  | m, .mk (.addrOf a) .. => punLv (m matches .base) a
+  | m, .mk (.conv .arrayDecay a _ _) .. => punLv (m matches .base) a
+  | _, _ => false
+termination_by structural _ e => e
+/-- `punConv` below a conversion of each start of the chain `x` (as
+`mixedStarts`). -/
+def punStarts : ReprMode → Expr → Bool
+  | m, .mk (.conv .pointerToPointer x _ _) .. => punStarts m x
+  | m, .mk (.conv .cast x _ _) .. => punStarts m x
+  | m, .mk (.comma _ r) .. => punStarts m r
+  | m, .mk (.assign _ r) .. => punStarts m r
+  | m, .mk (.cond _ t e) .. => punStarts m t || punStarts m e
+  | m, .mk (.addrOf (.mk (.deref q _) ..)) .. => punStarts m q
+  | m, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => punStarts m q
+  | .elem, .mk (.ptrAdd q _ _ _) .. => punConv .arr q
+  | m, .mk (.ptrAdd q _ _ _) .. => punConv m q
+  | .arr, .mk (.addrOf _) .. => false
+  | m, .mk (.addrOf a) .. => punLv (m matches .base) a
+  | m, .mk (.conv .arrayDecay a _ _) .. => punLv (m matches .base) a
+  | _, _ => false
+termination_by structural _ e => e
+/-- `punConv` through an lvalue, as `mixedLv`. -/
+def punLv : Bool → Expr → Bool
+  | _, .mk (.member e ..) .. => punLv true e
+  | false, .mk (.deref q _) .. => punConv .elem q
+  | true, .mk (.deref q _) .. => punConv .base q
+  | _, _ => false
+termination_by structural _ e => e
+end
+
 /-- Interim refusal (#221, Codex rounds 5 to 8): an access through the
 pointer `q` (`*q`: `ReprMode.elem`; a member of `*q`: `ReprMode.base`)
 that goes through a pointer conversion whose starts, through the arms of
@@ -848,12 +907,32 @@ between different types (`convIn`: `*(k ? &g.c : (char *)&g.i)` is
 refused, `*(k ? &g.c : q)` stays in, as before the void-pointer intake). `*q` is checked as
 `ReprMode.elem` also when it is the operand of a member access, where
 the semantics classifies by `C.ptrCast` (both are checked there):
-conservative, as the intake does not see the context of `*q`. Subobject
-provenance (ledger decision 52) lifts this. -/
+conservative, as the intake does not see the context of `*q`.
+
+Also refused (`slice.pun`, Codex round 14; decision 72): an access the
+semantics classifies as one that may be to a representation (`m.cls q`)
+when `q` goes through a type-changing pointer conversion of a pointer
+the classifier does not flag itself (`punConv`), so that the conversion
+is what makes it flag the access: a
+type-punned access written inline, `*(unsigned char *)&g.i`,
+`((unsigned char *)&x)[0]`, `((union U *)&h)->c` (6.7.2.1p15),
+`((union U *)((unsigned char *)&g + 1 - 1))->c`, `((struct s
+*)v)->a`. C17 makes many of these designate a declared member, which the
+semantics' syntactic classification cannot tell from a representation
+access, so an unsequenced store to an overlapping member would be a
+spurious conflict. Round trips (`*(int *)(void *)p`, `((union u *)(void
+*)&g)->c`), conversions of pointers the classifier flags already
+(`*(int *)p`, `p` a `void *`, flagged as `*p` is), and the same access
+through a variable (`p[1]` after `unsigned char *p = (unsigned char
+*)&x;`) stay in. Subobject provenance
+(ledger decision 52) lifts both refusals. -/
 def checkCondArms (m : ReprMode) (loc : SrcPos) (q : Expr) : Result :=
   if mixedConv false m q then
     reject "slice.expr" loc
       "a pointer conversion of a conditional whose arms point to objects of different kinds (a member and a representation) is outside the slice"
+  else if punConv m q && m.cls q then
+    reject "slice.pun" loc
+      "a type-changing pointer conversion used inline for an access (one the semantics would take as a representation access) is outside the slice until subobject provenance"
   else ok
 
 /-- `checkCondArms` for a member access `e.m`, with `e` the operand: when

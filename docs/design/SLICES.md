@@ -750,6 +750,25 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   *)(void *)&g`) or to a member's own type (`(struct s *)(void
   *)&o.in`) stays in. Subobject provenance (ledger decision 52) lifts
   the refusal.
+* `slice.pun` (interim, Codex round 14 on #221; decision 72;
+  `Slice.punConv`, checked with `Slice.checkCondArms`): an access (`*q`,
+  `q[i]`, a member of `*q`) that the semantics classifies as one that may
+  be to a representation because of a type-changing pointer conversion
+  written inline, of a pointer the classifier does not flag by itself,
+  is refused ("a type-changing pointer conversion used inline for an
+  access"): `*(unsigned char *)&g.i`, `((unsigned char *)&x)[0]`,
+  `((union U *)&h)->c` (6.7.2.1p15, `h` a structure whose first member is
+  a `union U`), `((union U *)((unsigned char *)&g + 1 - 1))->c`,
+  `((struct s *)v)->a`, `((struct s *)malloc(n))->a`. C17 makes many of
+  these designate a declared member, which the syntactic classification
+  cannot tell from a representation access, so an unsequenced store to an
+  overlapping member would be a spurious conflict. In: a round trip to
+  the start's type (`*(int *)(void *)p`, `((union u *)(void *)&g)->c`),
+  a conversion of a pointer the classifier flags already (`*(int *)p`
+  with `p` a `void *`, flagged as `*p` is; `((unsigned char *)&x)[1]`,
+  an index past a non-array), and the same access through a variable
+  (`struct s *p = (struct s *)malloc(n); p->a`). Subobject provenance
+  (ledger decision 52) lifts the refusal.
 * `Slice.checkNoVoidArith`: `p + i`, `p - i`, `++p`, `p += i` on a
   `void *` are refused (`slice.expr`, `tests/intake/reject/voidptr.c`):
   C17 6.5.6p2 asks a pointer to a complete object type; GCC's arithmetic

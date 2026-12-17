@@ -569,7 +569,9 @@ hold:
   under test: so the reduction of a `cut-compile-fail` cannot drift to a
   program the compiler rightly rejects for being outside the slice (a
   `+voidptr` case is reduced only under the real check: the lexical one
-  admits a cast to `int *` whatever its operand, so the identity cast
+  cannot tell an identity pointer cast from a permitted pointer
+  conversion, as it does not know the operand's type (it refuses only a
+  standalone nonzero integer literal, `(int *)1`), so the identity cast
   `*(int *)&x`, which the intake refuses, would pass it);
 - the reference still compiles under the `-Werror` set;
 - the reference terminates;

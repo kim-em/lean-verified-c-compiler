@@ -62,6 +62,15 @@ prs = [221]
 issues = []
 
 [[unblocker]]
+id = "provenance"
+title = "Subobject provenance (type-punned accesses written inline, back-casts to an enclosing object)"
+order = 32
+plan = "the-compiler"
+milestone = ""
+prs = []
+issues = []
+
+[[unblocker]]
 id = "varargs-calls"
 title = "Calls of variadic functions (printf and friends)"
 order = 13
@@ -338,6 +347,20 @@ unblocker = "enums-abi"
 [[rule]]
 code = "slice.type"
 unblocker = "aggregates"
+
+[[rule]]
+code = "slice.pun"
+unblocker = "provenance"
+
+[[rule]]
+code = "slice.conv"
+match = "pointer into a member"
+unblocker = "provenance"
+
+[[rule]]
+code = "slice.expr"
+match = "arms point to objects of different kinds"
+unblocker = "provenance"
 
 [[rule]]
 code = "slice.conv"

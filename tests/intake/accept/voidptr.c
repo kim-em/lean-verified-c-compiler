@@ -47,7 +47,8 @@ static void digit(int d) { putchar('0' + d % 10); }
 int main(void) {
   /* The static initialisers, before any assignment. */
   if (gpa != &ga || gpi != &ga || *(int *)gpa != 6 || *gpi != 6) return 10;
-  if (((struct node *)gpn)->v != 2 || gpn != (void *)&gn) return 11;
+  struct node *gp = gpn;
+  if (gp->v != 2 || gpn != (void *)&gn) return 11;
   struct node *h = 0;
   for (int i = 1; i <= 5; i++) h = push(h, i);
   if (!h) return 1;
