@@ -2665,10 +2665,12 @@ a[1]` are undefined (6.5p2), each in the order that reads 0 or 1
 (`order_postfix_member_ub`, `order_assign_member_ub`,
 `order_compound_member_ub`): the pending store is lifted along the whole
 path to the `+` (`pend_lift_path`), where `Step.exprConflictUB` finds
-the conflict (`order_postfix_member_conflict_ub`). For the first, the
-steps of that order from the frontend's expression, each a
-`Step.exprStep` with no conflict yet, end in `.wrong` when `a[0]` is read
-(`deferred_order_wrong`).
+the conflict (`order_postfix_member_conflict_ub`). For the first, a
+trace from the frontend's expression reads `g.b[0]` under the pending
+store, then makes the store (`Red.pendFire`) before the increment of
+`a[0]`, which is no less an order that reads 0. Its steps are each a
+`Step.exprStep` with no conflict yet, until the read of `a[0]`, after
+which `Step.exprConflictUB` gives `.wrong` (`deferred_order_wrong`).
 
 Not reordered (fewer orders than C17, and undefined executions are
 missed: *Known imprecisions*, *Stores made when the node reduces* and
