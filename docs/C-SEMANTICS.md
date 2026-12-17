@@ -3974,9 +3974,10 @@ typedef that sets no bound (*Excluded* below).
   (`vm_ptr_add`, `vm_ptr_inc`): the same bounds on the result
   (6.5.6p8), and the same conflict checks, the index's accesses against
   the read of `p` (`CompoundNoConflict`) and the operands' against the
-  write (`WriteClash`). The update is one evaluation, so a call in the
-  full expression runs before or after it, not between its read and its
-  write (6.5.2.2p10). As for `vmPtrAdd`, the element size is evaluated
+  write (`WriteClash`). The update is one evaluation, so a call
+  (`Step.call`) in the full expression runs before or after it, not
+  between its read and its write (6.5.2.2p10); a builtin can
+  ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319)). As for `vmPtrAdd`, the element size is evaluated
   after the operands (`vm_rmw_stride`): the lvalue may save a bound
   that the size reads (`*(int (**)[n])q += 1`). As for `ptrCompound`,
   `p += i` may read `p` early, while `i` is being evaluated
@@ -4231,7 +4232,13 @@ too large for `size_t` has no step (`Red.vlaBoundL`, *Bounds in type
 names* above), where C17 asks only a positive value (6.7.6.2p5), so a
 positive extended-integer bound above `SIZE_MAX` in a cast to a
 pointer to a VLA is undefined in the semantics. Lifting `slice.vla`
-requires a refusal of such a bound or a wider hidden bound.
+requires a refusal of such a bound or a wider hidden bound. A
+parameter's adjusted-away outer bound has the same restriction
+(`Param.outerBound`, `Step.vlaBoundUB`: `int a[(unsigned __int128)n + 1]`
+with `n == SIZE_MAX` is undefined, where main dropped the bound). An
+outer bound that reads an enumerated object (`int a[*p]`, `p` an
+`enum E *`) has no step, where main reached the body: objects of
+enumerated type have no access ([#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416)).
 (The pointer-update refusals `ExprNode.vmRmwUnsafe`, `Stmt.vmRmwCall`
 and `ExprNode.vmAtomicPtrAdd`, and the entries for the `asm` jump, the
 `void` statement expression and the `volatile` pointer update, went with
@@ -6144,8 +6151,8 @@ expression with side effects, or a volatile one, is still evaluated, and
 so is a plain one (a read of a variable), its value discarded: before
 a fence, which has no other operand (`seqBefore`), and otherwise
 unsequenced with the other operands (`bindUnseq`, `unseqCas`): the read of `p` in `__c11_atomic_fetch_add(&y,
-++p, p)` is there, so the semantics sees the unsequenced read and write
-that make the C17 call undefined (6.5p2) (kim-em/lean-c-frontend#152,
+++p, p)` (a Clang builtin) is there, so the semantics sees the unsequenced
+read and write, undefined by 6.5p2 (kim-em/lean-c-frontend#152,
 fixed in lean-c-frontend 83f9764; `frontend_runtime_order_evaluated`).
 The same holds of a non-constant `weak` argument (an operand of the GNU
 builtins, not of C17's functions) of a sized compare-exchange
@@ -8211,10 +8218,11 @@ own objects, which linking concatenates and never merges.
 **Names sharing a symbol (design note).** Since lean-c-frontend 521a0a90
 (decision 39e, kim-em/lean-c-frontend#153) a reference to a file-scope
 object or function is `VarRef.global symbol name`: `symbol` is the
-symbol (`Sym`) and `name : Option String` the C name it is made through,
+symbol's spelling (`symOf` makes the linked `Sym` from it and the
+entry's linkage) and `name : Option String` the C name it is made through,
 `none` for the name of the symbol's own entry, `some n` for another C name
-that an `__asm__` label makes share the symbol (`int g __asm__("f");`
-beside `int f;`, an entry of `Program.sharedGlobals` or
+that an `__asm__` label makes share the symbol (`extern int g __asm__("f");`
+after `int f;`, an entry of `Program.sharedGlobals` or
 `Program.sharedFunctions`). The design: the identity of the referenced
 entity is the symbol, and its linkage comes from the symbol's entry
 (`declLinkage P s`), never from the name the reference goes through.
@@ -8223,7 +8231,8 @@ declaration, for example) is left to the follow-up that admits `some n`. The
 runtime expression and direct-callee rules take `name = none` only
 (`Red.globalVar`; the callee resolution and the renaming of symbol
 resolution in `LinkAttrs.lean`, `directCallee`, `mapExpr`), and the
-intake refuses a reference through another name (`slice.asm-shared`,
+intake refuses a unit with a reference through another name (with
+`slice.asm-shared` where its node's check reaches it,
 `ExprNode.forbidden?`, `checkCallee`, `checkStaticInit`). A typed static
 initialiser through another name is not resolved by the rules; lifting
 the refusal needs [#407](https://github.com/kim-em/lean-verified-c-compiler/issues/407).
@@ -10266,9 +10275,9 @@ that direction are under *Restrictions of the supported domain* and
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
 | Atomics | 7.17.7, 6.7.3p6 | `profile.atomics` (the frontend's profile; tests/intake/reject/atomic-call-cast-away-volatile.c) |
 | Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer) | 7.17.7.1–7.17.7.4 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
-| Atomics (a volatile `__atomic_test_and_set` of an indeterminate byte, `AtomicVolStep.exchange`: a loss against main) | 7.17.8.1 | `slice.atomic`, a **blocker** of lifting it for `__atomic_test_and_set` until [#387](https://github.com/kim-em/lean-verified-c-compiler/issues/387) (and #281's N1) |
+| Atomics (a volatile `__atomic_test_and_set` of an indeterminate byte, `AtomicVolStep.exchange`: a GNU builtin's loss against main) | none (GNU) | `slice.atomic`, a **blocker** of lifting it for `__atomic_test_and_set` until [#387](https://github.com/kim-em/lean-verified-c-compiler/issues/387) (and #281's N1) |
 | Atomics | 6.5.2.2p4, 7.17.5.1 | blocking: the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items |
-| [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.3.2.3p6, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; five cases have no dedicated refusal (the list in *Lifting `slice.vla`*): a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), the non-volatile `sizeof *p` elision (lean-c-frontend #219), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's bound to `size_t` (`Red.vlaBoundL`) |
+| [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.3.2.3p6, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; five cases have no dedicated refusal (the list in *Lifting `slice.vla`*): a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), the non-volatile `sizeof *p` elision (lean-c-frontend #219), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and an outer bound's enumerated read ([#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416)) |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |

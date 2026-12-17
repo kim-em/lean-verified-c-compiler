@@ -428,8 +428,8 @@ structure Linked.WF (L : Linked) : Prop where
   (`unsigned int`), which the frontend keeps as it is (its promotion would
   only replace `E` by that type) and `promoChanges` counts as changed, so
   such a definition agrees with no prototype, a matching one included. A
-  packed enumeration's compatible type (`unsigned char`) promotes, and it
-  comes in as `_Atomic int`, as GCC has it, so the guard does not fire on
+  packed enumeration whose compatible type is `unsigned char` promotes,
+  and it comes in as `_Atomic int`, as GCC has it, so the guard does not fire on
   it. `int f(_Atomic int);` against `int f(x)
   _Atomic short x; ...` agrees (GCC 11 accepts it, Clang 15 does not),
   and `int f(_Atomic short);` against it does not (the incoming `_Atomic
