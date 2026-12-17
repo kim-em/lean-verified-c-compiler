@@ -197,19 +197,32 @@ left as it is or transformed. -/
 def Opt.Pass.Some (P : Opt.Pass) (gs gs' : List Cfg.Unit) : Prop :=
   List.Forall₂ (fun g g' => g' = g ∨ g' = P.unit g) gs gs'
 
+-- `P.func g f := (P.run g f).body`, and `P.unit g` maps `P.func g` over
+-- the functions: defined outside the structure, so the body the compiler
+-- uses and the outcome the report counts come from one `run`.
+
+/-- A pass's result on one function (F6). Only `changed` carries a
+function, so "no change" and "fallback" return the input by
+construction. -/
+inductive Opt.Result (f : Cfg.Func) where
+  | changed (f' : Cfg.Func)
+  | noChange
+  | fallback
+
+def Opt.Result.body {f} : Opt.Result f → Cfg.Func
+  | .changed f' => f' | .noChange => f | .fallback => f
+
 structure Opt.Pass where
   name   : String
-  /-- The function, and the outcome (F6) that the counts report. -/
-  run    : Cfg.Unit → Cfg.Func → Cfg.Func × Opt.Outcome
-  func   : Cfg.Unit → Cfg.Func → Cfg.Func := fun g f => (run g f).1
+  run    : Cfg.Unit → (f : Cfg.Func) → Opt.Result f
   /-- F7: the header of every function is kept. -/
-  header : ∀ g f, Opt.Header (func g f) = Opt.Header f
+  header : ∀ g f, Opt.Header (run g f).body = Opt.Header f
   pre    : ∀ g, Opt.Pre g → Opt.Pre (unit g)
   /-- Emission's checks read only references the input already had. -/
   refs   : ∀ g, Opt.Refs (unit g) ⊆ Opt.Refs g
-  /-- The new link of the chain, for every mixture of levels. -/
   /-- Whether `correct` may assume SSA of the non-floating temporaries. -/
   needsSsa : Bool
+  /-- The new link of the chain, for every mixture of levels. -/
   correct : ∀ gs gs' E m₀, (∀ g ∈ gs, Opt.Pre g ∧ (needsSsa → Cfg.SsaInt g)) →
     Opt.Start gs m₀ → Some gs gs' →
     Sem.Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
@@ -232,20 +245,23 @@ change to `Main/Compose.lean`.
 **Startup facts.** `Opt.Start gs m₀` collects the facts about the
 startup memory that `Main/Compose.lean` already has from `C.InitMem`:
 each symbol's block is the one symbol resolution gives, and a function
-block's kind names its unit and function, every symbol's block is
+block's kind names its unit and function, and every symbol's block is
 below `m₀.next` (the symbol-range bound of `C.InitMem`), so no `alloc`
-can reuse a block that `.sym g` names, and every pointer fragment in
+can reuse a block that `.sym g` names. PR 1 derives `Opt.Start` from
+`C.InitMem` in `Main/Compose.lean`, and it contains only facts that are
+derivable now. Most passes do not use it.
+
+Slot promotion (M3) needs one more fact, which is its own PR's
+obligation, not part of `Opt.Start` in PR 1: every pointer fragment in
 the bytes that `Cfg` can read at startup (the in-bounds bytes of object
 blocks, not function blocks' contents or a foreign object's bytes out of
-its bounds) names a block below `m₀.next`, so no readable stored pointer
-can alias a slot allocated later. `C.InitMem` constrains only some
-startup bytes, so PR 5 derives this from what it does constrain. If it
-cannot, M3 narrows promotion to what can be derived; no premise is added
-to the statements. Most
-passes do not use it. Slot promotion (M3) uses the last: without it, a
-global could hold a pointer to the block that the first `alloc` will
-create, and an indirect access through it would read the slot's bytes
-before write-back.
+its bounds) names a block below `m₀.next`. Without it, a global could
+hold a pointer to the block that the first `alloc` will create, and an
+indirect access through it would read the slot's bytes before
+write-back. `C.InitMem` constrains only some startup bytes, so PR 5
+derives the fact from what it does constrain and adds it to
+`Opt.Start`. If it cannot, M3 narrows promotion to what can be derived;
+no premise is added to the statements.
 Inlining (M9) does: `Cfg.CallStep.internal` finds the callee through the
 function block in memory, so without this fact a direct call could run
 another body than the one inlined.
@@ -750,7 +766,15 @@ conversion, a call, a copy, or a stored value. Then no pointer to the
 current instance exists anywhere, by provenance (the address is never
 revealed), and no other function and no environment operation can reach
 it. Each access becomes a temporary's definition or use. A parameter's
-slot is read once at the entry. Construction then reruns, putting the
+slot is promoted only when every access to it is at the parameter's own
+type, the one `Cfg.BindParams` binds it at, and it is then read once at
+the entry. A load is not free of effects in general: loading pointer
+bytes at an integer type exposes the pointee (`Mem.Decode.int`,
+`ExposeFrags`), which a later contract can see. So the promoted loads,
+including the one moved to the entry, must leave all of memory
+unchanged, not only produce the right value; PR 5 proves that a load at
+the type the bytes were written at (by a store, an `init` or the
+binding) has no effect, and declines any other slot. Construction then reruns, putting the
 new temporaries in SSA form (SSA.md 3.2, written for this client).
 
 Two side conditions make the change unobservable:
@@ -779,7 +803,11 @@ Two side conditions make the change unobservable:
   A freed instance keeps its block and its bytes (`Mem.free`), so
   a contract can see them after the slot's lifetime ends too. So the
   promoted value is **stored back to its slot before every call**,
-  internal or external (an internal callee may make an external call),
+  internal or external (an internal callee may make an external call;
+  when milestone 9 admits inline assembly, an `asm` statement is an
+  external event whose contract sees `Mem.envView` too, so the `asm`
+  slice makes it a write-back point, or disables promotion in functions
+  that contain one),
   **and before every free of the slot**, explicit or at return, so that
   the bytes of every dead instance are the source's. A write-back is made
   only where the current instance has been stored on every path from its
