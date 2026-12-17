@@ -723,6 +723,16 @@ anyway; section 5.3 and 7.2 give the argument.
    counter on each invocation therefore makes memory accesses C17 does
    not have. The design follows the runtime (2.1). It binds only the
    runtime. An execution in which such a `thrd_exit` restarts the passes is outside the C17 corollary (6.2).
+31. **The destructor passes clear a null-destructor key's value (follows
+   the pinned runtime, decision 43).** 7.26.5.5p2 describes the passes
+   for keys with non-null destructors only, so a key created with a null
+   destructor keeps its value. On the pinned glibc each pass sets every
+   key's non-null value to null, null-destructor keys included, in the
+   pass's order, so a `tss_get` of such a key from another key's
+   destructor may return null. The design follows the runtime (2.1); an
+   execution in which such a `tss_get` returns null after the key's value
+   was non-null is outside the C17 corollary (6.2). C-SEMANTICS anchor
+   `c17-129`.
 
 Tests for this section: deferred to PR C4a.
 
@@ -1014,7 +1024,10 @@ environment, during the call, start a new thread whose first action, for a compi
      unspecified), and the contract allows both. For each key with a non-null destructor and a non-null
      value, it first sets the value to null and then calls the
      destructor with the old value (7.26.5.5p2), in an unspecified
-     order. If keys with non-null destructors and values remain, it
+     order; **each pass also sets a null-destructor key's non-null value to
+     null, in the same unspecified order** (departure 1.2.31, so a
+     `tss_get` of it from a destructor may return null; tests: deferred
+     to PR C4c). If keys with non-null destructors and values remain, it
      repeats the pass, **at most `TSS_DTOR_ITERATIONS` passes in all,
      the first one counted** (7.26.5.5p3, 7.26.1p3: the maximum number
      of invocations; 4 on the pinned glibc). **A `thrd_exit` from inside a destructor restarts the passes** on the pinned glibc (observed). The cap therefore applies per
@@ -4352,6 +4365,9 @@ execution only under these hypotheses, each stated in 3.1:
 - it takes no restart of the destructor passes (departure 1.2.30, 2.1) by a `thrd_exit` called from inside a TSS destructor, which can
   invoke a re-arming destructor more than `TSS_DTOR_ITERATIONS` times in
   one thread's termination, against 7.26.1p3 and 7.26.5.5p3;
+- in it no `tss_get` from a TSS destructor returns null for a
+  null-destructor key whose value was non-null (departure 1.2.31, 2.1),
+  against 7.26.5.5p2;
 - it takes **neither reset path of 1.2.29**, whether or not a later
   `call_once` reruns the function, since a finite prefix can take a
   reset and stop before the next call: (a) a program write of
