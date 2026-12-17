@@ -44,8 +44,8 @@ except ImportError:  # Python < 3.11: check 5 is skipped
     tomllib = None
 
 # Inherited variables that would make git read another repository (from a
-# git hook, say) or read pathspecs another way.
-DROPPED = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
+# git hook, say), another configuration file, or pathspecs another way.
+DROPPED = ("GIT_CONFIG", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
            "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
 
 
@@ -54,7 +54,10 @@ def git(path, *args):
     only the record terminator removed from stdout (paths keep their
     bytes, as surrogate escapes)."""
     env = {k: v for k, v in os.environ.items() if k not in DROPPED}
-    r = subprocess.run(["git", "-C", path, *args], capture_output=True, env=env)
+    try:
+        r = subprocess.run(["git", "-C", path, *args], capture_output=True, env=env)
+    except OSError as e:  # no git to run
+        return 127, "", str(e)
     out = os.fsdecode(r.stdout)
     return r.returncode, out[:-1] if out.endswith("\n") else out, os.fsdecode(r.stderr).strip()
 
@@ -68,11 +71,16 @@ class Unreadable(Exception):
     pass
 
 
+def no_constant(c):
+    """NaN and Infinity are not JSON (Python's decoder would take them)."""
+    raise ValueError(f"{c} is not JSON")
+
+
 def load(root):
     """The manifest's packages and packages directory."""
     try:
         with open(os.path.join(root, "lake-manifest.json"), encoding="utf-8") as f:
-            m = json.load(f)
+            m = json.load(f, parse_constant=no_constant)
         pkgs = m["packages"]
         if not isinstance(pkgs, list) or not all(isinstance(p, dict) and isinstance(p.get("name"), str) for p in pkgs):
             raise ValueError("packages is not a list of entries with names")
@@ -123,8 +131,8 @@ def check(root):
     pkgs, pkgs_dir = load(root)
     known = {plain(p["name"]) for p in pkgs}
     problems, notes = [], []
-    rebuild = ("(save any local work first, then run lake build: its checkout of the pin stops at a conflicting tracked edit, "
-               "and its git clean -xf deletes untracked and ignored files)")
+    rebuild = ("(save any local work first, then run lake build: moving the checkout to the pin, it stops at a conflicting "
+               "tracked edit, and its git clean -xf deletes untracked and ignored files)")
     for p in pkgs:
         name = plain(p["name"])
         rel = os.path.join(pkgs_dir, name)
@@ -147,15 +155,19 @@ def check(root):
             problems.append(f"{name}: the checkout has no HEAD commit ({err})")
         elif head != p.get("rev"):
             problems.append(f"{name}: the checkout is at {head}, lake-manifest.json pins {p.get('rev')} {rebuild}")
-        # As configured, before any url.*.insteadOf rewrite.
-        rc, url, err = git(d, "config", "--get", "remote.origin.url")
+        # As configured, before any url.*.insteadOf rewrite; git fetches
+        # from the first of several.
+        rc, urls, err = git(d, "config", "--get-all", "remote.origin.url")
+        url = urls.split("\n")[0]
         if rc != 0:
             problems.append(f"{name}: the checkout has no origin remote" + (f" ({err})" if err else ""))
+        elif "\n" in urls:
+            problems.append(f"{name}: the checkout's origin has {len(urls.split(chr(10)))} URLs configured; keep only {p.get('url')}")
         elif url != p.get("url"):
             problems.append(f"{name}: the checkout's origin is configured as {url}, lake-manifest.json's url is {p.get('url')}")
         # Lake's build output, under the package directory (its subDir).
         build = os.path.join(p.get("subDir") or "", ".lake", "build")
-        rc, status, err = git(d, "status", "--porcelain", "--untracked-files=all", "--", ".", f":(exclude){build}")
+        rc, status, err = git(d, "status", "--porcelain", "--untracked-files=all", "--", ".", f":(exclude,literal){build}")
         if rc != 0:
             problems.append(f"{name}: git status failed in the checkout ({err})")
         elif status:
@@ -205,19 +217,21 @@ def selftest():
     try:
         for k in saved:
             del os.environ[k]
-        os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
-        return selftest_cases()
+        saved.update({k: os.environ[k] for k in ("HOME", "XDG_CONFIG_HOME") if k in os.environ})
+        with tempfile.TemporaryDirectory() as home:
+            # No user or system configuration, ignore or attributes files.
+            os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1",
+                               "HOME": home, "XDG_CONFIG_HOME": home})
+            return selftest_cases()
     finally:
-        for k in [k for k in os.environ if k.startswith("GIT_")]:
+        for k in [k for k in os.environ if k.startswith("GIT_") or k in ("HOME", "XDG_CONFIG_HOME")]:
             del os.environ[k]
         os.environ.update(saved)
 
 
 def selftest_cases():
     fails = 0
-    env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
-           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
-           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 
     def report(desc, ok, got):
         nonlocal fails
@@ -304,6 +318,23 @@ def selftest_cases():
         g("config", "url.https://example.com/mirror.insteadOf", url)
         expect("an origin configured as the manifest's URL passes, whatever a rewrite makes of it", root)
         g("config", "--remove-section", "url.https://example.com/mirror")
+        os.environ["GIT_CONFIG"] = os.devnull
+        try:
+            expect("origin is read from the checkout's own configuration under an inherited GIT_CONFIG", root)
+        finally:
+            del os.environ["GIT_CONFIG"]
+        for first, second in ((url, "https://github.com/t/old"), ("https://github.com/t/old", url)):
+            g("config", "remote.origin.url", first)
+            g("config", "--add", "remote.origin.url", second)
+            expect(f"an origin with two URLs ({first.rsplit('/', 1)[1]} first) fails", root, "origin has 2 URLs configured")
+            g("config", "--unset-all", "remote.origin.url")
+        g("config", "remote.origin.url", url)
+        path = os.environ["PATH"]
+        os.environ["PATH"] = ""
+        try:
+            expect("with no git to run, each package reports it", root, "Dep: git cannot read .lake/packages/Dep")
+        finally:
+            os.environ["PATH"] = path
         g("remote", "set-url", "origin", url + " ")
         write()
         expect("an origin with a trailing space fails", root, f"origin is configured as {url} ,")
@@ -393,15 +424,24 @@ def selftest_cases():
             g("checkout", "-q", "-f", new)
             write()
         # The exit statuses, of the script run as its callers run it.
-        def status(*argv):
-            return subprocess.run([sys.executable, "-I", os.path.abspath(__file__), *argv], capture_output=True, cwd=root).returncode
-        statuses = [status(), status("--root", root)]
+        def status(*argv, cwd=root):
+            return subprocess.run([sys.executable, "-I", os.path.abspath(__file__), *argv], capture_output=True, cwd=cwd).returncode
+        statuses = [status(), status("--root", root, cwd=tmp)]
         write(rev=old)
-        statuses += [status(), status("--root", root), status("--bogus"), status("--root", "")]
+        statuses += [status(), status("--root", root, cwd=tmp), status("--bogus"), status("--root", "")]
         for k in ("rev", "url"):
-            with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
-                json.dump({"packages": [{"name": "Dep", "rev": new, "url": url, k: None}]}, fh)
-            statuses.append(status())
+            for absent in (True, False):
+                entry = {"name": "Dep", "rev": new, "url": url}
+                if absent:
+                    del entry[k]
+                else:
+                    entry[k] = None
+                with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
+                    json.dump({"packages": [entry]}, fh)
+                statuses.append(status())
+        with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
+            fh.write('{"packages": [{"name": "Dep", "rev": "%s", "url": "%s", "inputRev": NaN}]}' % (new, url))
+        statuses.append(status())
         with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
             json.dump({"packagesDir": 42, "packages": []}, fh)
         statuses.append(status("--root", root))
@@ -409,8 +449,8 @@ def selftest_cases():
             fh.write("{")
         statuses.append(status("--root", root))
         report("exit 0 when clean and 1 on a problem (as the callers run it, and with --root), 2 on a usage error "
-               "(an empty --root too), a missing rev or url, a bad packagesDir or an unreadable manifest",
-               statuses == [0, 0, 1, 1, 2, 2, 2, 2, 2, 2], statuses)
+               "(an empty --root too), a missing or null rev or url, NaN, a bad packagesDir or an unreadable manifest",
+               statuses == [0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2], statuses)
         # One line per problem, whatever git's messages hold.
         real_check = globals()["check"]
         globals()["check"] = lambda r: (["P: git says:\nline two"], [])
