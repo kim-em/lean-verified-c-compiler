@@ -16,8 +16,9 @@ literals, or varargs. (The opt-in feature `fnptr` adds function pointers,
 which are outside the slice, for later slices; `loops` adds `do`,
 `for`, `break` and `continue`, `switch` adds `switch` statements,
 `goto` adds labels and `goto`, `bits` GCC's byte swaps and bit
-counts, and `memcpy` `__builtin_memcpy` of a literal size, all in the
-first slice since milestone 4.)
+counts, `memcpy` `__builtin_memcpy` of a literal size, and `const`
+`const` and `restrict` qualifiers, all in the first slice since
+milestone 4.)
 
 Every program is free of undefined behaviour and has a unique
 observation (its standard output and exit status), by construction:
@@ -88,6 +89,7 @@ FEATURES = {
     "goto": (False, "labels and goto: a backward goto that counts down its own counter, its label on a block, and a forward goto out of a block into the start of a sibling block, also with locals in the shared outer block and on both sides (no jump passes an initialised declaration or goes back over one in a block it stays in)"),
     "bits": (False, "GCC's byte swaps and bit counts (__builtin_bswap16/32/64, clz, ctz, popcount and their l and ll forms) on int operands, a clz or ctz operand made nonzero by an | (in the first slice since milestone 4)"),
     "memcpy": (False, "__builtin_memcpy of a literal size between distinct int variables (4 bytes), distinct int arrays (a multiple of 4 within both), or any two pointers (0 bytes), as a statement or the left operand of a comma (in the first slice since milestone 4)"),
+    "const": (False, "const and restrict: const int globals, locals and parameters (read only), pointers to const int and int *const locals, reads through const int * and const int *restrict parameters, and the qualification conversion of int * to const int * (C17 6.3.2.3p2; in the slice since milestone 4, qualifiers)"),
     "ints": (False, "functions over every integer type but _Bool (gen_ints.py): promotions, conversions, suffixed constants, sizeof, narrow parameters and results, pointer arithmetic with any index type"),
 }
 
@@ -145,11 +147,14 @@ class Var:
 
 
 class Func:
-    def __init__(self, name, params, ret, static):
+    def __init__(self, name, params, ret, static, cparams=None):
         self.name = name
         self.params = params        # list of "int" / "ptr"
         self.ret = ret              # "int", "void", "ptr"
         self.static = static
+        # With const: which parameters are declared const (an int
+        # parameter `const int`, a pointer one `int *const`).
+        self.cparams = cparams or [False] * len(params)
 
     def is_cb(self):
         return self.ret == "int" and self.params == ["int", "int"]
@@ -225,6 +230,15 @@ static int dt_shr(int a, int b) {{
   if (b < 0 || b > 31) {{ return a; }}
   return a >> b;
 }}
+"""
+
+HELPERS_CONST = """\
+static int dt_cread(const int *p) {
+  return *p;
+}
+static int dt_csum(const int *restrict a, const int *restrict b) {
+  return dt_add(*a, *b);
+}
 """
 
 HELPERS_ARRAYS = """\
@@ -331,6 +345,8 @@ class Gen:
             choices += ["peq"]
         if self.has("arrays") and self.visible("arr"):
             choices += ["index", "index"]
+        if self.has("const") and (self.ptr_sources(None) or self.visible("cptr")):
+            choices += ["cread"]
         k = r.choice(choices)
         if k == "helper":
             h = r.choice(["dt_add", "dt_sub", "dt_mul", "dt_div", "dt_mod"])
@@ -396,6 +412,20 @@ class Gen:
             if c == 6:
                 return f"__builtin_bswap16({x})"
             return r.choice([f"(__builtin_bswap32({x}) >> 1)", f"(__builtin_bswap64({x}) >> 40)"])
+        if k == "cread":
+            # A read through a pointer to const int: a const int * local,
+            # or a pointer to int converted to one (C17 6.3.2.3p2) as an
+            # argument, a cast or both operands of dt_csum.
+            cps = self.visible("cptr")
+            srcs = self.ptr_sources(None)
+            c = r.randrange(4)
+            if cps and (c == 0 or not srcs):
+                return "*" + r.choice(cps).name
+            if c == 1:
+                return f"dt_cread({r.choice(srcs)[0]})"
+            if c == 2:
+                return f"(*(const int *){r.choice(srcs)[0]})"
+            return f"dt_csum({r.choice(srcs)[0]}, {r.choice(srcs)[0]})"
         if k == "peq":
             op = r.choice(["==", "!="])
             return f"({self.ptr_expr(None)[0]} {op} {self.ptr_expr(None)[0]})"
@@ -491,7 +521,7 @@ class Gen:
                 if f.ret == "int" and tgt and self.p(0.8):
                     return [f"{ind}{tgt} = {call};"]
                 if f.ret == "ptr":
-                    pvs = [v for v in self.visible("ptr")]
+                    pvs = [v for v in self.visible("ptr") if v.assignable]
                     if pvs and self.p(0.6):
                         return [f"{ind}{r.choice(pvs).name} = {call};"]
                     if tgt and self.p(0.6):
@@ -546,7 +576,28 @@ class Gen:
             opts.append("fnptr")
         if self.has("arrays"):
             opts.append("arr")
+        if self.has("const"):
+            opts += ["cint", "cptr", "ptrc"]
         k = r.choice(opts)
+        if k in ("cptr", "ptrc"):
+            pe = self.ptr_expr(depth)
+            if pe is None:
+                k = "int"
+            elif k == "cptr":
+                # A pointer to const int: read only through (`cread`).
+                name = self.fresh("q")
+                self.scopes[-1].append(Var(name, "cptr", depth, lifetime=depth))
+                return [f"{ind}const int *{name} = {pe[0]};"]
+            else:
+                # A const pointer to int: written through, never assigned.
+                name = self.fresh("p")
+                self.scopes[-1].append(Var(name, "ptr", depth, lifetime=depth, assignable=False))
+                return [f"{ind}int *const {name} = {pe[0]};"]
+        if k == "cint":
+            name = self.fresh("v")
+            line = f"{ind}const int {name} = {self.int_expr()};"
+            self.scopes[-1].append(Var(name, "int", depth, assignable=False, addressable=False))
+            return [line]
         if k == "ptr":
             pe = self.ptr_expr(depth)
             if pe is None:
@@ -608,7 +659,7 @@ class Gen:
             opts += ["if", "if", "while"]
             if self.has("nested"):
                 opts.append("block")
-        if self.visible("ptr"):
+        if [v for v in self.visible("ptr") if v.assignable]:
             opts.append("passign")
         if self.cur is not None and self.cur.name != "main" and depth > 0 and self.p(0.3):
             opts.append("ret")
@@ -646,7 +697,7 @@ class Gen:
                 return [f"{ind}{n} {op} {self.int_expr()};"]
             return self.stmt_call(ind)
         if k == "passign":
-            pv = r.choice(self.visible("ptr"))
+            pv = r.choice([v for v in self.visible("ptr") if v.assignable])
             pe = self.ptr_expr(pv.lifetime if pv.depth != GLOBAL else GLOBAL)
             if pe is None:
                 return self.stmt_call(ind)
@@ -826,6 +877,12 @@ class Gen:
         for _ in range(ng):
             name = self.fresh("g")
             st = "static " if self.has("static") and self.p(0.3) else ""
+            if self.has("const") and self.p(0.3):
+                # A const global: read only, in .rodata; not addressable,
+                # since the generator's pointers are int *.
+                out.append(f"{st}const int {name} = {self.literal()};")
+                self.globals.append(Var(name, "int", GLOBAL, assignable=False, addressable=False))
+                continue
             if self.p(0.3):
                 out.append(f"{st}int {name};")
             else:
@@ -868,12 +925,15 @@ class Gen:
                 elif self.has("ptrret") and self.p(0.15):
                     ret = "ptr"
             st = self.has("static") and self.p(0.3)
-            self.funcs.append(Func(name, params, ret, st))
+            cps = [self.p(0.3) for _ in params] if self.has("const") else None
+            self.funcs.append(Func(name, params, ret, st, cps))
 
     def sig(self, f):
         ps = []
         for j, t in enumerate(f.params):
-            ps.append(("int" if t == "int" else "int *") + f" x{j}")
+            c = f.cparams[j]
+            ps.append(("const int" if c else "int") + f" x{j}" if t == "int" else
+                      ("int *const" if c else "int *") + f" x{j}")
         plist = ", ".join(ps) if ps else "void"
         rt = {"int": "int ", "void": "void ", "ptr": "int *"}[f.ret]
         return f"{'static ' if f.static else ''}{rt}{f.name}({plist})"
@@ -882,10 +942,11 @@ class Gen:
         self.cur = f
         self.scopes = [[]]
         for j, t in enumerate(f.params):
+            c = f.cparams[j]
             if t == "int":
-                self.scopes[0].append(Var(f"x{j}", "int", 0))
+                self.scopes[0].append(Var(f"x{j}", "int", 0, assignable=not c, addressable=not c))
             else:
-                self.scopes[0].append(Var(f"x{j}", "ptr", 0, lifetime=CALLER, assignable=True))
+                self.scopes[0].append(Var(f"x{j}", "ptr", 0, lifetime=CALLER, assignable=not c))
         out = [self.sig(f) + " {"]
         early = "" if f.ret == "void" else " " + (self.literal() if f.ret == "int" else self.ptr_expr(GLOBAL)[0])
         out.append(f"  if (dt_budget <= 0) {{ return{early}; }}")
@@ -943,7 +1004,8 @@ class Gen:
         ]
         ext = EXTERNALS + (EXTERNALS_FNPTR if self.has("fnptr") else "")
         helpers = HELPERS + (HELPERS_SHIFT if self.has("shift") else "") + \
-            (HELPERS_ARRAYS if self.has("arrays") else "")
+            (HELPERS_ARRAYS if self.has("arrays") else "") + \
+            (HELPERS_CONST if self.has("const") else "")
         self.gen_signatures()
         globs = self.gen_globals()
         body = []

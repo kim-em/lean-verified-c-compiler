@@ -140,6 +140,79 @@ prologue's extensions) were already width-general.
   value is 0 or 1). A declaration with a `_Bool` parameter, a call of
   it and a `_Bool` result are in.
 
+## Qualifiers: `const` and `restrict` (milestone 4)
+
+The intake now accepts `const`- and `restrict`-qualified types at any
+level: `const int` objects and parameters, `const char *` and
+`char *const`, arrays of `const` elements, `const` structures and unions
+(whole objects; not a structure or union with a `const` member, below),
+pointers to `const` structures, and `restrict` pointers. `volatile`
+stays refused, and so does the alignment of an aligned typedef.
+
+* `Slice.sliceQuals`: no `volatile` and no alignment. `QualType.slice?`,
+  `object?` and `compObject?` admit these qualifiers at every level and
+  forget them: a `Slice.Ty` has none. `void`, the `void *` of
+  `__builtin_memcpy` and the floating types (behind their flag) stay
+  unqualified (`plainQuals`). The error messages say "const or not, not
+  volatile".
+* `const` changes no value, size, alignment or access (C17 6.2.5p26),
+  and the semantics already reads it from the declared type: an object
+  defined with a `const` type is read-only (`C.objKind`,
+  `C.localKind`), a store to it is undefined (6.7.3p6, `Mem.Store`), and
+  its initialiser is an initialisation (`Mem.Initialise`), which a
+  read-only object admits (docs/C-SEMANTICS.md, *Accesses*). The
+  lowering already followed it: a `const` global goes to `.rodata`
+  (`Lower.global`: `C.constObj` and the frontend's placement), a `const`
+  local's slot is read-only (`SlotDecl.writable`) and its initialiser an
+  `init`, not a `store`. Writing through a cast to a `const` object is
+  undefined; the compiler does not detect it.
+* `restrict` is ignored by the semantics (docs/C-SEMANTICS.md: a
+  violation is undefined, 6.7.3.1p4, so running the program as if the
+  qualifier were absent is one of the behaviours C allows), and so by the
+  lowering.
+* The qualification conversions (6.3.2.3p2: `char *` to `const char *`,
+  as an argument, by assignment, in `?:`, and casts adding or removing
+  `const` on the pointee) are the frontend's `pointerToPointer` between
+  types with one slice type, which `checkConv` already admitted
+  (`identityConv`); the semantics' `Conv.ptrToPtr` leaves the value
+  unchanged. An identity `cast` (to the same type, qualifiers
+  included) stays refused.
+* `Typed` compares slice types, so it is unchanged: the operands of an
+  assignment, the arguments of a call and the parameters of a definition
+  have one slice type whatever their qualifiers. The totality proof from
+  the frontend's `WellTyped` (`Proof/WellTyped`) now relates types with
+  the slice's qualifiers (`slice_eq_of_erase`, `quals_eq_of_cvr`). Two
+  compatible function types are the same up to typedef names and their
+  parameters' qualifiers (`sigErase`: 6.7.6.3p15 compares the
+  unqualified parameter types, so `int f(const int)` and `int f(int)`
+  are compatible), from which `C.funCompat` follows.
+
+Still refused: a structure or union with a `const` member at any depth
+(`Slice.memberOk`, `tests/intake/reject/struct-const-member.c`). The
+semantics does not yet track `const` per member (docs/C-SEMANTICS.md,
+*Writability*): a store through a pointer to a `const` member would be
+defined there, though C17 6.7.3p6 makes it undefined. A semantics PR
+for per-member `const` lifts the refusal. Also `volatile` at any level
+(`tests/intake/reject/volatile.c`), qualified floating types, and
+`const void *` and other qualified `void` pointers outside
+`__builtin_memcpy` (the `void *` slice).
+
+Tests: `tests/intake/accept/const.c` (replacing the rejection fixture
+`const.c`) and `tests/intake/accept/stringh.c` (glibc's `<string.h>`
+prototypes, defined by its foreign component), run end to end against
+gcc; `tests/lean/IntakeTests.lean`
+(`memcpy_size_const_type`); difftest feature `+const`
+(`tests/difftest/`).
+
+The glibc declarations of `<string.h>`, `<stdio.h>` and `<stdlib.h>`
+with `const` and `restrict` parameters are now in the intake when called
+(`strlen`, `strcpy`, `strcmp`, `strchr`, `strtol`, `puts`, `fputs`,
+`fopen`, `getenv`, ...). Those still refused fail for other reasons:
+`void *` parameters or results (`memcpy`, `memset`, `memcmp`, `malloc`,
+`free`, `fread`, `fwrite`), `double` results (`atof`, `strtod`),
+variadic functions (`printf`, `sprintf`, `snprintf`), `_Noreturn`
+(`abort`, `exit`).
+
 ## `do`, `for`, `break` and `continue` (milestone 4, lane B)
 
 The intake now accepts `do body while (c);`, `for (init; c; step) body`
@@ -479,7 +552,7 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   not constant folding, so the limit is syntactic: an operand the frontend
   gives as an `intConst` is accepted (a C17 enumeration constant `N` is
   one, of type `int`), if the constant under the conversion has an
-  unqualified integer type of the slice (issue #28; so not a C23
+  integer type of the slice, `const` or not but not `volatile` (issue #28; so not a C23
   enumeration constant of the enumerated type, docs/C-SEMANTICS.md,
   *Restrictions of the supported domain*), but other integer constant expressions, even of a value from 0
   to 4096 (`1 + 1`, `_Alignof(int)`, `(unsigned)4`, a cast under the

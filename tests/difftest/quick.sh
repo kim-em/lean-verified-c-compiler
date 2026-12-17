@@ -89,6 +89,10 @@ py "$here/gen_slice.py" --seed 3 --features +memcpy --size large > "$out/memcpy.
 if grep -q '__builtin_memcpy' "$out/memcpy.c" && ! py "$here/check_slice.py" "$out/memcpy.c" >/dev/null \
    && py "$here/check_slice.py" --allow memcpy "$out/memcpy.c" >/dev/null
 then pass "feature memcpy: __builtin_memcpy, admitted lexically only with --allow memcpy"; else fail "feature memcpy: generator or lexical check"; fi
+py "$here/gen_slice.py" --seed 3 --features +const --size large > "$out/const.c"
+if grep -q 'const int \*' "$out/const.c" && grep -q 'restrict' "$out/const.c" && ! py "$here/check_slice.py" "$out/const.c" >/dev/null \
+   && py "$here/check_slice.py" --allow const "$out/const.c" >/dev/null
+then pass "feature const: const and restrict, admitted lexically only with --allow const"; else fail "feature const: generator or lexical check"; fi
 # The integer types (feature ints): the rest of the program is unchanged
 # by the feature, the lexical check admits it only with --allow ints, and
 # the generator's model re-evaluates every expression it emits.
@@ -138,7 +142,8 @@ if [ "$real_slice" -eq 1 ]; then
   dt slice --seeds 0:120 --size large --features +goto,+switch,+loops > "$out/real-slice-goto.log" 2>&1 || ok=0
   dt slice --seeds 0:120 --size large --features +bits,+loops,+switch > "$out/real-slice-bits.log" 2>&1 || ok=0
   dt slice --seeds 0:120 --size large --features +memcpy,+loops,+switch > "$out/real-slice-memcpy.log" 2>&1 || ok=0
-  if [ "$ok" -eq 1 ]; then pass "960 generated programs (seeds 0-119, three sizes, and large with +loops, with +switch,+loops, with +goto,+switch,+loops, with +bits,+loops,+switch and with +memcpy,+loops,+switch) pass the real slice check (lean-cc -fsyntax-only)"
+  dt slice --seeds 0:120 --size large --features +const,+loops,+switch > "$out/real-slice-const.log" 2>&1 || ok=0
+  if [ "$ok" -eq 1 ]; then pass "1080 generated programs (seeds 0-119, three sizes, and large with +loops, with +switch,+loops, with +goto,+switch,+loops, with +bits,+loops,+switch, with +memcpy,+loops,+switch and with +const,+loops,+switch) pass the real slice check (lean-cc -fsyntax-only)"
   else fail "generated programs fail the real slice check: $(grep -h -E '^(FAIL|difftest)' "$out"/real-slice-*.log | head -3)"; fi
   # A rejection, not any failure: exit 1, and the program counted as
   # outside the slice with no checker error.
@@ -483,6 +488,10 @@ else
   if dtc run --seeds "$SEEDS" --features +memcpy,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
   then pass "$cut vs gcc -O0, __builtin_memcpy (+memcpy,+loops,+switch): $nseeds seeds, zero disagreements"
   else fail "$cut vs gcc -O0 (+memcpy,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
+  d="$out/cut-const"
+  if dtc run --seeds "$SEEDS" --features +const,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
+  then pass "$cut vs gcc -O0, const and restrict (+const,+loops,+switch): $nseeds seeds, zero disagreements"
+  else fail "$cut vs gcc -O0 (+const,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-corpus"
   if dtc corpus "${corpora[@]}" --cc "$cut" --out "$d" $SL > "$d.log" 2>&1; then pass "$cut on the corpora (${corpora[*]})"
   else fail "$cut on the corpora: $(grep -E '^(FAIL|difftest: corpus)' "$d.log" | head -3)"; fi

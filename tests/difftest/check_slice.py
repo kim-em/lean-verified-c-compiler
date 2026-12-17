@@ -15,12 +15,15 @@ lexical check cannot see (pointer subtraction, operand types, calls
 through function-typed values) is excluded by construction in the
 generators.
 
-Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy] FILE...
+Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const] FILE...
   ints allows the integer types, casts to them (not casts to pointer
   types or void), sizeof and integer suffixes (the integer-types slice,
   gen_ints.py). bits allows GCC's byte-swap and bit-count builtins
   (BIT_BUILTINS, in the first slice since milestone 4), memcpy
-  __builtin_memcpy (in the first slice since milestone 4).
+  __builtin_memcpy (in the first slice since milestone 4), const the
+  qualifiers const and restrict, and casts to a pointer to const int
+  (`(const int *)`, a qualification conversion; the qualifiers slice of
+  milestone 4).
 Exit status 0 iff every file passes; each violation is printed.
 """
 
@@ -83,7 +86,8 @@ def check(text, allow=()):
     errs = []
     ints = "ints" in allow
     allowed = ALLOWED_KEYWORDS | (INT_KEYWORDS if ints else set()) | (BIT_BUILTINS if "bits" in allow else set()) | \
-        ({"__builtin_memcpy"} if "memcpy" in allow else set())
+        ({"__builtin_memcpy"} if "memcpy" in allow else set()) | \
+        ({"const", "restrict"} if "const" in allow else set())
     lit = INT_LIT_SUFFIX if ints else INT_LIT
     toks = list(tokens(text))
     for i, (ln, kind, val) in enumerate(toks):

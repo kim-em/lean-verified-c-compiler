@@ -320,13 +320,14 @@ private def convOf (q : QualType) : Expr :=
   .mk (.conv .cast (.mk (.intConst 16) q .rvalue (at_ "t.c")) true false) sizeQ .rvalue (at_ "t.c")
 
 /-- A size of `__builtin_memcpy` that converts a constant has it of an
-unqualified integer type of the slice (issue #28: the judgement also
-admits an enumerated, `__int128` or `const` one, which `Typed` does not
-and the frontend never gives a literal). -/
+integer type of the slice, `const` or not (issue #28: the judgement also
+admits an enumerated, `__int128` or `volatile` one, which `Typed` does
+not and the frontend never gives a literal). -/
 theorem memcpy_size_const_type :
     [memcpyLen? (convOf intQ), memcpyLen? (convOf (.mk (.enum 0) {} none)),
-      memcpyLen? (convOf (.mk (.int .int128) {} none)), memcpyLen? (convOf (.mk (.int .int) { const := true } none))] =
-      [some 16, none, none, none] := by
+      memcpyLen? (convOf (.mk (.int .int128) {} none)), memcpyLen? (convOf (.mk (.int .int) { const := true } none)),
+      memcpyLen? (convOf (.mk (.int .int) { volatile := true } none))] =
+      [some 16, none, none, some 16, none] := by
   decide +kernel
 
 /-- `__builtin_memcpy` has type `void *` (issue #28: the judgement
@@ -885,6 +886,27 @@ theorem aligned_type_rejected :
     idsOf (check (unitG #[{ mkGlob "g" (.mk (.int .int) { align := 16 } none) with align := 16 }] #[])) =
       ["slice.type"] := by
   decide +kernel
+
+/-- The qualifiers slice (milestone 4): `const` and `restrict` at any
+level are in, `volatile` at any level is not (`Slice.sliceQuals`). -/
+theorem qualified_types :
+    (idsOf (check (unitG #[{ mkGlob "g" (.mk (.int .int) { const := true } none) with align := 4 },
+        { mkGlob "p" (.mk (.pointer (.mk (.int .char) { const := true } none)) { restrict := true } none)
+          with align := 8 }] #[])),
+      idsOf (check (unitG #[{ mkGlob "v" (.mk (.int .int) { volatile := true } none) with align := 4 }] #[])),
+      idsOf (check (unitG #[{ mkGlob "w" (.mk (.pointer (.mk (.int .int) { volatile := true } none)) {} none)
+          with align := 8 }] #[]))) =
+      ([], ["slice.type"], ["slice.type"]) := by
+  decide +kernel
+
+-- From C source: a `const` parameter, a pointer to `const` and the
+-- qualification conversion of an argument (C17 6.3.2.3p2), a `const`
+-- local and a `restrict` pointer.
+#guard ids? "static int len(const char *s) { int n = 0; while (*s) { s++; n++; } return n; }
+  int f(char *q, int *restrict r, const int k) { const int z = 3; char *const w = q; *r = z; return len(q) + len(w) + k; }" ==
+  some []
+-- `volatile` stays outside, and so does a structure with a `const` member.
+#guard ids? "int f(volatile int *p) { return *p; }" == some ["slice.type", "slice.type", "slice.type", "slice.type"]
 
 /-- The variable length array expression nodes, each alone in a body of
 the slice (operands an `int *` and integer constants), each refused for

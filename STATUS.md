@@ -67,6 +67,21 @@ waiting for the language slices.
   GCC's `-D_REENTRANT` (before the command line's `-D`/`-U`), no longer
   refused.
 
+- *(milestone 4, qualifiers)* The intake accepts `const` and `restrict`
+  at any level of a type (`Slice.sliceQuals`): `const` objects, static
+  (in `.rodata`) and automatic, `const` parameters, arrays of `const`
+  elements, `const` structures and unions, pointers to `const`, `const`
+  pointers, `restrict` pointers, and the qualification conversions
+  (`char *` to `const char *`, C17 6.3.2.3p2). Calls of glibc's
+  `<string.h>`, `<stdio.h>` and `<stdlib.h>` functions with `const` and
+  `restrict` parameters (`strlen`, `strcpy`, `strcmp`, `puts`, `fopen`,
+  ...) are in. Widened in place, so the four main theorems cover it with
+  unchanged statements. Still outside: `volatile`, a structure or union
+  with a `const` member (the semantics does not yet track `const` per
+  member), and qualified `void` (`const void *`) outside
+  `__builtin_memcpy` (docs/design/SLICES.md, *Qualifiers*). Tests:
+  `tests/intake/accept/const.c`, `tests/intake/accept/stringh.c`,
+  difftest feature `+const`.
 - *(milestone 4, integer types)* The intake (`Slice`, `Typed`) accepts
   every integer type but `__int128` and `unsigned __int128`: `_Bool`,
   `char`, `signed char`, `unsigned char`, `short`, `unsigned short`,
