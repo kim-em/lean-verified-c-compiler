@@ -68,7 +68,7 @@ theorem styOf_int_size {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : sty
       s = T.isSigned k := by
   have hnb := styOf_notBits h
   by_cases hk : k = .bool
-  · subst hk; unfold styOf? at h
+  · subst hk; unfold styOf? at h; dsimp only at h
     split at h
     · rename_i h1; cases h; exact ⟨rfl, by rw [h1]; rfl, rfl⟩
     · cases h
@@ -141,10 +141,10 @@ theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : 
       by_cases hk : k = .bool
       · subst hk
         have h1 : (T.intLayout .bool).size = 1 := by
-          unfold styOf? at hs; split at hs
+          unfold styOf? at hs; dsimp only at hs; split at hs
           · assumption
           · cases hs
-        unfold styOf? at hs; rw [if_pos h1] at hs; cases hs
+        unfold styOf? at hs; dsimp only at hs; rw [if_pos h1] at hs; cases hs
         by_cases hle : bv.toNat ≤ 1
         · exact .inl (C.OfAbi.bool hle)
         · refine .inr fun T' tb' m₀ m'' v' h' => ?_
@@ -172,7 +172,7 @@ theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C
     | ptr => obtain ⟨_, h⟩ := styOf_ptr hs; cases h
     | flt => exact (styOf_flt hs).elim
   | @bool bv _ =>
-    unfold styOf? at hs; split at hs
+    unfold styOf? at hs; dsimp only at hs; split at hs
     · cases hs; exact lc_ofAbi_int bv rfl
     · cases hs
   | ptr _ h1 =>

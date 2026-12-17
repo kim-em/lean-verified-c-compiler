@@ -123,12 +123,12 @@ theorem env_callback_bytes :
 /-- After a call of `f` found the definition `int f(void)`, a call `f(1)`
 is checked against the same definition, not a fresh one (C11 6.5.2.2p6):
 no definition matches it. -/
-theorem ext_def_fixed (t : FunType) (knr : Bool) :
-    ¬ ExtCallOK LNP EnvSpec.any (Mem.empty.bindExt "f" voidFty false) 0 "f" noProtoTy [intTy.ty] [.int 1] t knr := by
+theorem ext_def_fixed (h : Nat) (t : FunType) (knr : Bool) :
+    ¬ ExtCallOK LNP EnvSpec.any (Mem.empty.bindExt "f" 0 voidFty false) 0 "f" noProtoTy [intTy.ty] [.int 1] h t knr := by
   rintro ⟨-, hag, -, hargs⟩
-  have h := hag (voidFty, false) (by simp [Mem.bindExt])
+  have h := hag (0, voidFty, false) (by simp [Mem.bindExt])
   simp only [Prod.mk.injEq] at h
-  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨rfl, rfl, rfl⟩ := h
   cases hargs rfl with
   | extra hv => cases hv
 
@@ -238,14 +238,13 @@ theorem conflict_only_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Fra
 
 /-- The write of `int x` and a write of one of its bytes are to the same
 scalar object (C11 6.5p2). -/
-theorem char_alias_conflicts : Conflict [⟨true, 0, 0, 4, false, false⟩] [⟨true, 0, 1, 1, false, false⟩] :=
-  ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, ⟨rfl, .inr (.inr ⟨rfl, by decide, by decide⟩)⟩,
-    .inl rfl⟩
+theorem char_alias_conflicts : Conflict [⟨true, 0, 0, 4, false, false, false⟩] [⟨true, 0, 1, 1, false, false, true⟩] := by
+  unfold Conflict Touch.Same; decide
 
 /-- Distinct elements of an array, and a byte of another element, are
 not. -/
 theorem elements_independent :
-    ¬ Conflict [⟨true, 0, 0, 4, false, false⟩] [⟨true, 0, 4, 4, false, false⟩, ⟨true, 0, 5, 1, false, false⟩] := by
+    ¬ Conflict [⟨true, 0, 0, 4, false, false, false⟩] [⟨true, 0, 4, 4, false, false, false⟩, ⟨true, 0, 5, 1, false, false, true⟩] := by
   rintro ⟨x, hx, y, hy, hs, -⟩
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
   subst hx
@@ -593,7 +592,7 @@ def unboundSpec : EnvSpec :=
 /-- The view forgets the bookkeeping: changing `extDefs` does not change
 what any precondition sees. -/
 theorem env_view_ignores_extDefs (c : Contract) (vs : List Val) (m : Mem)
-    (d : String → Option (FunType × Bool)) :
+    (d : String → Option (Nat × FunType × Bool)) :
     c.pre log vs (Mem.envView { m with extDefs := d }) ↔ c.pre log vs m.envView := Iff.rfl
 
 /-- ... and has none: `boundSpec`'s precondition never holds, so no call
@@ -607,7 +606,7 @@ theorem ext_pre_blind (L : Linked) (e : RExpr) (c : ExprCont) (k : Cont) (a : Ac
   | external _ _ _ _ _ _ _ _ _ _ hpre => exact hpre rfl
 
 /-- The memory after a call bound `int f(void)`. -/
-def boundMem : Mem := Mem.empty.bindExt "f" voidFty false
+def boundMem : Mem := Mem.empty.bindExt "f" 0 voidFty false
 
 /-- Returning 0 from `main` after a call bound `f` calls `exit` under
 `unboundSpec`: its precondition sees no binding (`CStep.mainRet`). -/
