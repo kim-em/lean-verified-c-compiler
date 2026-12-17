@@ -417,9 +417,12 @@ theorem fcompound_load {ρ' : Cfg.Temps} (hT : L.target = T) (hty : FCompTy T k 
         rcases hk with rfl | rfl <;> rfl
       · subst hT
         exact ⟨hv, by rw [hacc]; rfl, .inr hty.slice⟩
-      · rintro ⟨r', m', hr⟩
-        subst hT
+      · subst hT
+        refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) fun r' m' hr hnp => ?_
         cases hr with
+        | defer => exact hnp _ _ rfl
+        | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+        | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
         | compound _ _ _ _ _ hk' => exact fcomp_not_int hty.slice hk'
         | fcompound _ hacc' hnc' hl' =>
           rw [hacc] at hacc'; cases hacc'

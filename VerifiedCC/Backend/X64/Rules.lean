@@ -1067,10 +1067,12 @@ def FSig.Code : FSig → Type
   | .callDirect _ | .callInd _ | .alloc | .free => List Mx.Instr
   | _ => List Mx.Instr × Mx.Term
 
-/-- A fixed rule of signature `s`. -/
+/-- A fixed rule of signature `s`. Its lowering numbers scratch registers
+from the index it is given and returns the next free index, so that the
+scratch registers are numbered per function (SSA.md 5.4). -/
 structure FixedRule (s : FSig) where
   name : String
-  lower : ETiler → s.Node → s.Code
+  lower : ETiler → s.Node → Nat → s.Code × Nat
 
 /-- A fixed rule with its signature. -/
 abbrev AFixed := Σ s : FSig, FixedRule s

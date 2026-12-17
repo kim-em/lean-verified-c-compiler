@@ -532,6 +532,7 @@ one directory on the shared development host:
 | Emission with registers (SSA.md 10, PR 3; its `lean-cc` at `67c6f407`) | `0105c58e` | 7 036 161 → 5 877 756 (−1 158 405, −16.46 %; of the 177 files with code, 149 smaller, 26 larger, 2 unchanged, and 5 with no `.text` in either run; `tests/` 252 903 → 214 491, generated 6 783 258 → 5 663 265) | 8.17 s → 7.43 s (−9 %) | none (182 ok, 28 rejected in both) |
 | SSA construction (SSA.md 10, PR 5; its `lean-cc` at `c15fedd4`, after a merge of `734782ae`) | `734782ae` | 5 877 756 → 6 051 566 (+173 810, +2.96 %; of the 177 files with code, 119 larger, 58 unchanged, none smaller, and 5 with no `.text` in either run; `tests/` 214 491 → 217 243, generated 5 663 265 → 5 834 323) | 7.34 s → 7.81 s (+6 %, host load average 45 to 70) | none (182 ok, 28 rejected in both) |
 | Entry zeroing of the live temporaries only (SSA.md 10, PR 6b; its `lean-cc` at `6c804b3a`, after a merge of `f82be9aa`) | `f82be9aa` | 6 051 566 → 4 156 676 (−1 894 890, −31.31 %; of the 177 files with code, 167 smaller, 10 unchanged, none larger, and 5 with no `.text` in either run; `tests/` 217 243 → 172 942, generated 5 834 323 → 3 983 734) | 8.58 s → 6.85 s (−20 %) | none (182 ok, 28 rejected in both) |
+| Per-function scratch registers (SSA.md 10, PR 7a; its `lean-cc` at `f5237a62`) | `e55aa1a0` | 4 156 734 → 4 091 951 (−64 783, −1.56 %; of the 178 files with code, 118 smaller, 60 unchanged, none larger, and 7 with no `.text` in either run; `tests/` 173 000 → 167 278, generated 3 983 734 → 3 924 673) | 6.46 s → 6.44 s (−0.2 %, within the host's noise) | none (185 ok, 25 rejected in both) |
 
 Destruction's saving is the 64-bit self-moves the coalescing leaves,
 which it drops; `Linearise` produces no block parameters yet, so no
@@ -563,6 +564,29 @@ live at the entry. Later commits of the PR change only documentation,
 docstrings and tests, not the code `lean-cc` emits. The host was
 heavily loaded during both runs (load average about 190 to 340 on 192
 cores), so the compile times are less precise than the sizes.
+
+Numbering scratch registers per function, rather than from 0 in every
+tile, gives each scratch value its own virtual register, so the
+allocator no longer sees one register reused, with interference, across
+unrelated tiles; the code is smaller where that had cost a spill slot or
+a move. The base is `e55aa1a0`, the branch point; later commits of the
+PR change the compiled traversal (tail-recursive, the same result),
+documentation and tests, not the code `lean-cc` emits. The host's load
+average was about 100 on 192 cores.
+
+The cost of fresh scratch registers is in the interference graph: each
+has its own edges to the virtual registers live across it, where a
+reused one shared them, so the graph grows with the live registers times
+the function's scratch registers (SSA.md 6.3). The corpus does not show
+it; an adversarial probe does. `unsigned long f(void)` returns
+`val() + (val() + ... (64 calls) ... + (__builtin_memcpy(&g[0], &h[0],
+4096), (... (__builtin_memcpy(&g[127], &h[127], 4096), 0UL))))`, with
+`struct B { char c[4096]; } g[128], h[128];` and `val` external, so 64
+call results (temporaries) stay live across 65 536 copy chunks.
+`compileUnit` goes from 2.5 s to 8.4 s and peak memory from 374 MB to
+638 MB, with the same `.text`. Local colouring of registers live over a
+single instruction would remove those edges; it is a follow-up (#262),
+for when real code hits this cost.
 
 ## CoreMark and its run rules
 

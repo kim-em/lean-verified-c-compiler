@@ -192,6 +192,7 @@ theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : 
             rintro ⟨r', m'', hr⟩
             cases hr with
             | overflow _ _ _ hnc' _ => exact hnc hnc'
+            | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
             | _ => simp_all
     · refine Wrongs.of_nored hin ?_
       rintro ⟨r', m'', hr⟩
@@ -204,6 +205,7 @@ theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : 
         simp only [Option.some.injEq, Prod.mk.injEq] at hacc₂
         obtain ⟨rfl, rfl⟩ := hacc₂
         exact h.2 ⟨_, _, .store hot.vp h7 (hcr.store_iff.1 hst')⟩
+      | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | _ => simp_all
 
 /-- **The start of an overflow-checking builtin**: C catches up on the
@@ -255,6 +257,8 @@ theorem ovf_start {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a
         · rintro ⟨r', m'', hr⟩
           cases hr with
           | overflow => exact hint ⟨_, _, _, rfl, rfl, rfl⟩
+          | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+          | compoundDrop hl => simp [C.compoundLhs] at hl
           | _ => simp_all
       have := hw.pre hst
       exact ⟨fun _ _ _ _ => .inl this, fun _ => this⟩

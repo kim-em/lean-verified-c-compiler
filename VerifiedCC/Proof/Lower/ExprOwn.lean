@@ -366,8 +366,10 @@ theorem step_loadBool {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
           exact CUm.red (.load hv hacc (.mk hres hb hd') hc) hok
         · obtain ⟨hmore, hdet⟩ := load_placed hw hpos hL
           refine .inr ⟨id, _, m, IsCtx.id, .refl .., .inr (.placed hmore hin ?_)⟩
-          rintro ⟨r', m₂, hred⟩
+          refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m₂ hred hnp => ?_)
           cases hred with
+          | defer => exact hnp _ _ rfl
+          | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
           | load _ hacc' hl₂ _ =>
             rw [hacc] at hacc'; cases hacc'
             obtain ⟨-, -, -, rfl⟩ := hdet _ _ _ _ (load_bool_int hl₂)

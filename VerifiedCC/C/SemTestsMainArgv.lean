@@ -494,8 +494,11 @@ has no step, and the redex is in the slice (`Step.exprUB`). -/
 theorem argv_str_oob_ub :
     RedInSlice T oobRead ∧ ¬ ∃ r' m', Red ⟨LAV, argvAct⟩ oobRead mA r' m' := by
   refine ⟨⟨by simp [RExpr.done], rfl, rfl⟩, ?_⟩
-  rintro ⟨r', m', h⟩
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc hl =>
     have h1 : accessOf T charLv.ty = some (.int 1 true, 1) := by decide
     rw [show (⟨LAV, argvAct⟩ : Ctx).L.target = T from rfl, h1] at hacc

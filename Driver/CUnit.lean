@@ -122,7 +122,7 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   let fo ← match frontendOptions o with
     | .ok fo => pure fo
     | .error e => return .error e
-  match ← frontendSlice fo path with
+  match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
   -- The one profile there is (`C.Profile.base`): every accepted flag
   -- selects it (`Codegen.profile`), so the standalone check needs no
@@ -131,9 +131,10 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) VerifiedCC.C.Profile.base p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
-pipeline, or say why it cannot be. -/
-def compileC (path : String) : IO (Except String Backend.X64.Obj) :=
-  return (← compileCSrc path).map (·.2)
+pipeline, with the driver options `o` (`compileCSrc`), or say why it
+cannot be. -/
+def compileC (path : String) (o : Options := {}) : IO (Except String Backend.X64.Obj) :=
+  return (← compileCSrc path o).map (·.2)
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
 
@@ -167,7 +168,8 @@ def relativeSearchPath (v : String) : Bool :=
 /-- The record of the unit compiled from `path` (as given) with the driver
 options `o`, tag `tag` and printed assembly `asm` (`UnitRecord`): the
 frontend options are those `frontendOptions` reads (`-std=`, `-w`, the
-preprocessor arguments). The working directory is recorded only when
+preprocessor arguments, and the PIE level, `Options.pieLevel`, as the
+flags and the host's default resolved it; #187's first review). The working directory is recorded only when
 a path the compile reads against it is relative: the source's, one of
 the options' (`relativeIn`), or a directory of an include-path variable
 (`includePathVars`, `relativeSearchPath`; PR 61's second review),
@@ -182,7 +184,7 @@ def recordOf (path : String) (o : Options) (tag asm : String) : IO UnitRecord.Re
       (·.toString) <$> IO.currentDir else pure "/"
   pure { path, canonical := ← canonical path, cwd, tag,
          hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
-         noWarnings := o.cppFlags.contains "-w", cppArgs := o.cppArgs.toList, cpath, cIncludePath }
+         noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
 
 /-- A path of a record, read against the record's working directory. -/
 def underCwd (cwd p : String) : String := if p.startsWith "/" then p else cwd ++ "/" ++ p
@@ -215,7 +217,8 @@ record reaches a subprocess but through these (PR 61's second review). -/
 def replayOptions (r : UnitRecord.Record) : Except String CFrontend.Options :=
   frontendOptions { cppArgs := r.cppArgs.toArray,
                     std := if r.std.isEmpty then none else some r.std,
-                    cppFlags := if r.noWarnings then #["-w"] else #[] }
+                    cppFlags := if r.noWarnings then #["-w"] else #[],
+                    codegen := { pie := some r.pie } }
 
 /-- Run `act` with `CPATH` and `C_INCLUDE_PATH` (`includePathVars`) set as
 the record `r` has them (unset when empty), which the frontend's probe

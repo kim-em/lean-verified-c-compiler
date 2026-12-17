@@ -234,8 +234,12 @@ theorem fcompound_int128_range_ub :
   refine ⟨⟨fun k hk => ?_, fcompound_int128_inSlice⟩, ?_⟩
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
     rcases hk with rfl | rfl <;> rfl
-  rintro ⟨r', m', h⟩
+  rintro ⟨_, _, h₀⟩
+  refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
   cases h with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | fcompound _ hacc _ hl hc₁ hk ha hc₂ =>
     rw [show accessOf ctxA.L.target (lvx i128QT).ty = some (.int 16 true, 16) from rfl] at hacc; cases hacc
     obtain ⟨rfl, rfl, rfl, rfl⟩ := load_x_det hl

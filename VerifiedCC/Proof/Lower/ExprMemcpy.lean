@@ -56,6 +56,7 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
         cases hr with
         | memcpy hnc' => exact hnc hnc'
         | memcpyZero hnc' => exact hnc hnc'
+        | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
         | _ => simp_all
     | copyZero hd' hs' hZd hZs hbd hwr =>
       rw [hd] at hd'; cases hd'
@@ -67,6 +68,7 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
         cases hr with
         | memcpy hnc' => exact hnc hnc'
         | memcpyZero hnc' => exact hnc hnc'
+        | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
         | _ => simp_all
   · refine Wrongs.of_nored hin ?_
     rintro ⟨r', m'', hr⟩
@@ -76,6 +78,7 @@ theorem copy_vals {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty :
     | memcpyZero _ hz hZd hZs hbd hwr =>
       rw [hN, hz] at h
       exact h ⟨_, _, .copyZero hd hs hZd hZs hbd hwr⟩
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | _ => simp_all
 
 /-- **The start of `__builtin_memcpy`**: C catches up on the operands,
@@ -115,6 +118,7 @@ theorem copy_start {fl : Bool} {nm : String} {fe : Bool} {d s k : Ast.Expr} {ty 
           cases hr with
           | memcpy => exact hptr ⟨_, _, rfl, rfl⟩
           | memcpyZero => exact hptr ⟨_, _, rfl, rfl⟩
+          | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
           | _ => simp_all
       have := hw.pre hst
       exact ⟨fun _ _ _ _ => .inl this, fun _ => this⟩

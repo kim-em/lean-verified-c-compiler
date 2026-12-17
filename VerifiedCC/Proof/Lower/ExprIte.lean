@@ -49,7 +49,8 @@ def SeqNode : ExprNode → Prop
 theorem seq_wrongsD {nd ty} {w : C.Val} {fp} (hnd : SeqNode nd) (ht : C.truth m w = none) :
     Wrongs L a (.op nd ty [.val w fp]) m := by
   cases nd <;> simp only [SeqNode] at hnd <;>
-    refine Wrongs.of_nored (inSlice1 rfl trivial) ?_ <;> rintro ⟨r', m', hr⟩ <;> cases hr <;> simp_all
+    refine Wrongs.of_nored (inSlice1 rfl trivial) ?_ <;> rintro ⟨r', m', hr⟩ <;> cases hr <;>
+    first | exact absurd (List.mem_of_getElem? ‹_ = some (C.RExpr.pend _ _)›) (by simp) | simp_all
 
 /-- **A floating condition is ready**: `ftruth x` is the C truth value
 of `x`'s value, 1 or 0 (C17 6.3.1.2, 6.8.4.1p2: a NaN is true, `-0.0`
