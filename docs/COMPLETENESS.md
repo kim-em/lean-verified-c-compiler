@@ -71,41 +71,42 @@ succeeds": each is a decidable predicate on the AST, stated without the
 compiler. A new predicate needs a stated reason here and in
 COMPILER-ARCH.md (*Open points*).
 
+**Planned rejections of the concurrency profile (milestone 10).** These
+will be reasons of the source check (row 1), added with the profile's
+intake check (docs/design/CONCURRENCY.md), and each is a completeness
+gap:
+
+* every union type, at any depth, in which two distinct members have
+  overlapping `_Atomic` subobjects (CONCURRENCY.md, 1.2.6). C17 defines
+  these programs (5.1.2.4p35: two atomic accesses do not race; 6.5.2.3,
+  footnote 97: reading another member is type punning), but 5.1.2.4p23
+  restricts an atomic load to the side effects on its own member, which
+  x86 store buffering cannot honour;
+* calls to `pthread_mutexattr_setrobust`,
+  `pthread_mutexattr_setprotocol`, `pthread_mutexattr_setprioceiling`
+  and `pthread_mutexattr_setpshared`, and taking their addresses, which
+  POSIX.1-2017 defines (CONCURRENCY.md, 2.2); the `pthread_mutex_*`
+  contracts cover only the remaining attributes;
+* taking the address of the `<stdatomic.h>` fence and flag functions
+  (`atomic_thread_fence`, `atomic_signal_fence`, `atomic_flag_*`), which
+  C17 allows for library functions (7.1.4p1) (CONCURRENCY.md, 6.2).
+  Taking the address of the generic functions, `atomic_is_lock_free`
+  among them, is not a gap: 7.17.1p6 makes suppressing their macros
+  undefined. The same refusal for the `libatomic` entry points is a
+  restriction on GNU symbols that C17 does not define. With it, every
+  call from the units to one of these entry points is direct; calls
+  through environment-supplied addresses remain, under the generic
+  foreign-call contract. Lifting the refusal needs a separate follow-up
+  that models a unit's own indirect calls by the pointer's provenance:
+  a pointer the unit took from a named entry point keeps that entry
+  point's contract through an indirect call, on both sides, while a
+  pointer the environment supplied stays an ordinary foreign call.
+
 ## Failures at their own boundaries
 
 These are not branches of `compileUnit` (PLAN.md, *Totality*):
 
 * driver I/O and the frontend's own errors (`Driver/`);
-* a completeness gap the concurrency profile adds (milestone 10,
-  docs/design/CONCURRENCY.md, 1.2.6): `Intake` will refuse every union
-  type, at any depth, in which two distinct members have overlapping
-  `_Atomic` subobjects. C17 defines these programs (5.1.2.4p4 and p35:
-  the accesses do not race; 6.5.2.3, footnote 97: reading another member
-  is type punning). But 5.1.2.4p23 restricts an atomic load to the side
-  effects on its own member, which x86 store buffering cannot honour.
-  The refusal is added with the profile's intake check;
-* a POSIX completeness gap of the concurrency profile (milestone 10,
-  docs/design/CONCURRENCY.md, 2.2): `Intake` will refuse calls to
-  `pthread_mutexattr_setrobust`, `pthread_mutexattr_setprotocol`,
-  `pthread_mutexattr_setprioceiling` and `pthread_mutexattr_setpshared`,
-  and taking their addresses, which POSIX.1-2017 defines; the
-  `pthread_mutex_*` contracts cover only the remaining attributes;
-* a completeness gap of the concurrency profile (milestone 10,
-  docs/design/CONCURRENCY.md, 6.2): `Intake` will refuse taking the
-  address of the `<stdatomic.h>` fence and flag functions
-  (`atomic_thread_fence`, `atomic_signal_fence`, `atomic_flag_*`), which
-  C17 allows for library functions (7.1.4p1). Taking the address of the
-  generic functions, `atomic_is_lock_free` among them, is not a gap:
-  7.17.1p6 makes suppressing their macros undefined. The same refusal
-  for the `libatomic` entry points is a restriction on GNU symbols that
-  C17 does not define. With it, every call from the units to one of
-  these entry points is direct; calls through environment-supplied
-  addresses remain, under the generic foreign-call contract. Lifting
-  the refusal needs a separate follow-up that models a unit's own
-  indirect calls by the pointer's provenance: a pointer the unit took
-  from a named entry point keeps that entry point's contract through an
-  indirect call, on both sides, while a pointer the environment supplied
-  stays an ordinary foreign call;
 * assembler rejection: ruled out by the asm library's checker (row 5);
 * unresolved foreign symbols, multiple definitions, duplicate labels,
   layout errors: `Link.link`'s `LinkError`s, a premise on the link
