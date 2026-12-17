@@ -490,8 +490,8 @@ theorem is proved for the semantics before the trace was added, at
 def ProgressUnits : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (m₀ : C.Mem),
     (∀ u ∈ units, Frontend.Typed u.2) → (∀ u ∈ units, Proof.Progress.Scoped u.2) →
-    C.InitMem { target := Target.x86_64_linux, units := units.map (·.2) } m₀ → ∀ tr,
-    ¬ Behaves (C.openLTS { target := Target.x86_64_linux, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr)
+    C.InitMem (srcOf units) m₀ → ∀ tr,
+    ¬ Behaves (C.openLTS (srcOf units) E) (.wait [] m₀, []) (.stuck tr)
 
 /-- The undefined state of the open semantics has no step. -/
 theorem wrong_no_step {S : C.Linked} {E : C.EnvSpec} {log : List C.Event} {l : Option C.Event} {s' : C.State} :

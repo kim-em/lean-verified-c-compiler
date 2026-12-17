@@ -508,6 +508,7 @@ unit 1 defines it; the type is entry 0 of each unit's table, of the
 tables `ca` and `cb`. -/
 def linked (ca cb : Array Composite) : C.Linked :=
   { target := Target.x86_64_linux,
+    profile := fun _ => VerifiedCC.C.Profile.base,
     units := [{ C.SemTests.unitA with composites := ca, globals := #[{ C.SemTests.gv "counter" .external .declaration with
         type := sQ }] },
       { C.SemTests.unitB with composites := cb, globals := #[{ C.SemTests.gv "counter" .external .definition with
@@ -524,6 +525,7 @@ theorem link_sizes_agree :
 of unit 1's. -/
 def linkedAt (ca cb : Array Composite) (ia ib : Nat) : C.Linked :=
   { target := Target.x86_64_linux,
+    profile := fun _ => VerifiedCC.C.Profile.base,
     units := [{ C.SemTests.unitA with composites := ca, globals := #[{ C.SemTests.gv "counter" .external .declaration with
         type := compTy ia }] },
       { C.SemTests.unitB with composites := cb, globals := #[{ C.SemTests.gv "counter" .external .definition with

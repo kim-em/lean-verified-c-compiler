@@ -123,7 +123,7 @@ theorem holdsComp_any_depth : holdsComp smat.ty = true ∧ holdsComp mat.ty = fa
 `struct S s[2][2]` in block 0, and its 32-byte block, every byte 7. -/
 def PS : Program :=
   { target := "x86_64-linux", composites := cs, enums := #[], strings := #[], globals := #[], functions := #[] }
-def LS : Linked := { target := T, units := [PS] }
+def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [PS] }
 def sLv : LocalVar := { name := "s", type := smat, align := 4, loc := default }
 def sAct : Act :=
   { unit := 0, fn := default, body := { params := #[], locals := #[sLv], body := .null },
@@ -676,7 +676,7 @@ theorem frontend_static : True := by
     match parse src3 with
     | .error ids => throwError m!"rejected: {ids}"
     | .ok p =>
-      let L : Linked := { target := T, units := [p] }
+      let L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
       let sizes := p.globals.toList.map fun (g : GlobalVar) => (objSize T p.composites g.type.ty).getD 0
       expectEq sizes [24, 16, 24]
       let lens := p.globals.toList.map fun (g : GlobalVar) =>
@@ -730,7 +730,7 @@ def qInit : GlobalInit := { typed := .scalar qExpr, flat := #[.addr "a" 24] }
 def gQ : GlobalVar := { gv "q" .external .definition with type := ptrTy, align := 8, init := some qInit }
 def unitQ : Program :=
   { target := "x86_64-linux", composites := #[], enums := #[], strings := #[], globals := #[gMat, gQ], functions := #[] }
-def LQ : Linked := { target := T, units := [unitQ] }
+def LQ : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitQ] }
 
 /-- **`int *q = &a[2][0];` is undefined at startup** (C17 6.6p9, 6.5.6p8):
 its typed initialiser evaluates `a + 2`, one past the last row, then

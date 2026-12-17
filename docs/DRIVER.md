@@ -22,7 +22,7 @@ Rejections have one of these reasons, each with its own message:
 | Reason | Examples |
 |---|---|
 | changes the meaning of programs | `-fwrapv`, `-ftrapv`, `-fno-strict-overflow`, `-fcommon`, `-fno-delete-null-pointer-checks`, `-fgnu89-inline`, `-fms-extensions`, `-fopenmp`, `-fmerge-all-constants` |
-| changes floating-point semantics (Annex F, default MXCSR) | `-ffast-math` and its parts, `-Ofast`, `-fno-math-errno`, `-ffp-contract=fast`, `-frounding-math`, `-fsignaling-nans` |
+| changes floating-point semantics (Annex F, default MXCSR) | `-ffast-math` and its parts, `-Ofast`, `-fno-math-errno`, `-frounding-math`, `-fsignaling-nans` |
 | changes the ABI or type representation | `-funsigned-char`, `-fshort-enums`, `-fshort-wchar`, `-fpack-struct`, `-m32`, `-mx32`, `-mno-red-zone`, `-mabi=ms`, `-mcmodel=large`, `-mlong-double-64` |
 | beyond the baseline x86-64 target (`docs/PROFILE.md`, *CPU features*) | `-march=` other than `x86-64`, `-mavx2`, `-msse4.2`, `-mpopcnt` |
 | arrives in a later milestone | `-fpic`, `-fPIC`, `-shared`, `-static-pie`, `-Wl,-shared`, `-Xlinker -shared` (milestone 6); `-fstack-protector*`, `-fstack-clash-protection`, `-fcf-protection`, `-mshstk` (milestone 11: accepting a hardening option now would silently drop the protection); `-ftls-model=` (milestone 9); `-gsplit-dwarf` |
@@ -34,6 +34,36 @@ The requests for what the compiler already does are accepted: for
 example `-fno-common`, `-fno-strict-aliasing` (the compiler never exploits
 type-based aliasing), `-fno-stack-protector`, `-fcf-protection=none`,
 `-fsigned-char`, `-ffp-contract=off`, `-mno-avx`, `-march=x86-64`.
+
+### The profile
+
+Each unit is compiled under a profile of the choices C17 leaves to the
+implementation that GCC makes selectable by flags (`C.Profile`,
+`Compile.Opts.profile`, set from `Codegen.profile`; docs/C-SEMANTICS.md,
+*The profile and its costs*). The main theorems relate each unit to its
+source semantics under that profile (`Main.srcOf`). Each field has one
+value today, the most defined one the semantics supports, so a flag
+either selects it or requests a less defined semantics, which the
+compiler meets by refinement: the output is one of the behaviours the
+requested semantics allows.
+
+| Flags | Field | Requested | Compiled under |
+|---|---|---|---|
+| `-fno-strict-aliasing` | `aliasing` | effective types not enforced | the same (`unchecked`) |
+| `-fstrict-aliasing` (GCC's default from `-O2`) | `aliasing` | 6.5p7 may be assumed | the stricter `unchecked`, sound by refinement |
+| `-ffp-contract=off` | `fpContract` | no contraction | the same (`off`) |
+| `-ffp-contract=on`, `-ffp-contract=fast` | `fpContract` | contraction allowed (6.5p8) | the stricter `off`, sound by refinement |
+| `-fno-finite-loops` | `loops` | loops kept | the same (`preserved`) |
+| `-ffinite-loops` | `loops` | 6.8.5p6 may be assumed | the stricter `preserved`, sound by refinement |
+| `-fno-wrapv`, `-fno-wrapv-pointer`, `-fno-trapv`, `-fstrict-overflow` | `overflow` | signed overflow undefined | the same (`undefined`) |
+| `-fwrapv`, `-fwrapv-pointer`, `-fno-strict-overflow` | `overflow` | overflow defined (wraps) | rejected: `overflow` has no `wraps` value yet |
+| `-ftrapv` | `overflow` | overflow traps | rejected: no value of `overflow` traps |
+
+`restrict` has no flag: GCC always exploits it, and the semantics
+ignores it (`Restrict.ignored`), which is more defined. The standalone
+check and the replay of a unit record compile under `C.Profile.base`,
+the one profile there is; the unit record will carry the profile once a
+field has a second value.
 
 The catalogue of single-word flags is `Driver/Flags.lean` (`classify`);
 the rest of the command line is parsed in `Driver/Args.lean` (`parse`).

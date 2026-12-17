@@ -111,7 +111,7 @@ def unit1 : Mx.Unit where
               sig := { params := [.int .b8 true, .int .b16 false, .int .b16 true, .int .b8 false], ret := none } }]
   funcs := [add3, twice, sumto, ops]
 
-def opts1 : Opts := { unitTag := "u1" }
+def opts1 : Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base }
 
 def emitted1 := emitUnit opts1 unit1 spillAll
 
@@ -137,7 +137,7 @@ def emitted1 := emitUnit opts1 unit1 spillAll
 -- The label of an internal symbol carries the tag verbatim (lane G's
 -- `Open.localLabel`), so a tag that is not a plain label makes the checker
 -- reject a unit with internal symbols, and `emit` fail.
-#guard (emit { unitTag := "unit-1" } unit1 spillAll).toOption.isNone
+#guard (emit { unitTag := "unit-1", profile := VerifiedCC.C.Profile.base } unit1 spillAll).toOption.isNone
 #guard encTag "a_b" ≠ encTag "a.b"
 
 /-- The terminator `trap` is emitted as `ud2` (the invalid-opcode
@@ -440,7 +440,7 @@ def namesUnit : Mx.Unit where
   funcs := []
 
 -- Emission labels `kept` and not `ghost`.
-#guard ((emit { unitTag := "t" } namesUnit spillAll).toOption.map Obj.labels).any
+#guard ((emit { unitTag := "t", profile := VerifiedCC.C.Profile.base } namesUnit spillAll).toOption.map Obj.labels).any
   fun ls => ls.contains "t.kept" && !ls.contains "t.ghost"
 
 /-- An object of tag `t` defining the label `t.kept` (as `namesUnit`'s
@@ -639,7 +639,7 @@ theorem regsAl_valid : ∀ f ∈ regsUnit.funcs, (regsAl f).Valid f := by
   · exact viaCbAl_valid
   · exact swapAl_valid
 
-def regsOpts : VerifiedCC.Compile.Opts := { unitTag := "regs" }
+def regsOpts : VerifiedCC.Compile.Opts := { unitTag := "regs", profile := VerifiedCC.C.Profile.base }
 
 def emittedRegs := emitUnit regsOpts regsUnit regsAl
 

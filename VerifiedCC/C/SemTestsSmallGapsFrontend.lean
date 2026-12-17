@@ -197,7 +197,7 @@ theorem frontend_noreturn_cross_unit : True := by
     let r : Except String (Bool × Bool × Bool × Bool) := do
       let p₁ ← (parse "" "_Noreturn void f(void); int main(void) { return 0; }").mapError toString
       let p₂ ← (parse "" "void f(void) { }").mapError toString
-      let L : Linked := { target := Target.x86_64_linux, units := [p₁, p₂] }
+      let L : Linked := { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [p₁, p₂] }
       match L.funDefs ⟨none, "f"⟩ with
       | [(_, d, _)] => return ((VerifiedCC.Frontend.Slice.check p₁).isEmpty,
           (VerifiedCC.Frontend.Slice.check p₂).isEmpty, d.noreturn, @decide (L.NoreturnFn d) (by unfold Linked.NoreturnFn; infer_instance))

@@ -31,7 +31,7 @@ open CFrontend CFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 
-def L : Linked := { target := T, units := [] }
+def L : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [] }
 
 def intTy : QualType := .mk (.int .int) {} none
 def uintTy : QualType := .mk (.int .uint) {} none
@@ -452,7 +452,7 @@ def compS (e : Nat) : Composite :=
 def unitS (e : Nat) : Program :=
   { target := "x86_64-linux", composites := #[compS e], enums := #[], strings := #[], globals := #[], functions := #[] }
 
-def LS : Linked := { target := T, units := [unitS 0, unitS 1] }
+def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitS 0, unitS 1] }
 
 /-- **Also through a structure's members:** `struct S *` from one unit
 read as `struct S *` in the other, whose `struct S` has the same
@@ -470,7 +470,7 @@ def compA : Composite :=
     members := #[{ name := some "x", type := .mk (.int .int) { align := 8 } (some "AI"), offset := 0 }],
     size := 8, align := 8, complete := true, hasFlexibleArray := false, packed := false }
 
-def LA : Linked := { target := T, units := [{ unitS 0 with composites := #[compA] }] }
+def LA : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitS 0 with composites := #[compA] }] }
 
 /-- **And a member of an aligned typedef's type:** `struct A *` read as
 itself in a unit whose other `struct A` spells the member `int` with
@@ -492,7 +492,7 @@ def compF (flex : Bool) : Composite :=
         offset := 9 }],
     size := 16, align := 8, complete := true, hasFlexibleArray := flex, packed := false }
 
-def LF : Linked := { target := T, units := [{ unitS 0 with composites := #[compF true] }, { unitS 0 with composites := #[compF false] }] }
+def LF : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitS 0 with composites := #[compF true] }, { unitS 0 with composites := #[compF false] }] }
 
 /-- **And a structure with a flexible array member:** `struct F *` from
 the unit whose `struct F` ends in `char data[]`, read in the one whose
@@ -511,7 +511,7 @@ def unionU (swap : Bool) : Composite :=
     complete := true, hasFlexibleArray := false, packed := false }
 
 def LU : Linked :=
-  { target := T, units := [{ unitS 0 with composites := #[unionU false] }, { unitS 0 with composites := #[unionU true] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitS 0 with composites := #[unionU false] }, { unitS 0 with composites := #[unionU true] }] }
 
 /-- **Pointers naming a union:** `union U *` from one unit read as
 `union U *` in the other, which declares the members in the other order:
@@ -537,7 +537,7 @@ def unionUC : Composite :=
       { name := some "c", type := longTy, offset := 0 }] }
 
 def LUC : Linked :=
-  { target := T, units := [{ unitS 0 with composites := #[unionU false] }, { unitS 0 with composites := #[unionUC] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitS 0 with composites := #[unionU false] }, { unitS 0 with composites := #[unionUC] }] }
 
 /-- **Pointers to incompatible unions are not read**: `union U *` read
 as a `union U *` whose second member has another name is undefined (C17
@@ -1598,7 +1598,7 @@ def unitV : Program where
   strings := #[]
   globals := #[]
   functions := #[fdV]
-def LV : Linked := { target := T, units := [unitV] }
+def LV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitV] }
 
 def exI (n : ExprNode) : Ast.Expr := .mk n intTy .rvalue default
 def callF (a : Ast.Expr) : ExprNode := .call (exI (.var (.global "f"))) #[exI (.intConst 1), a] fV
@@ -1721,7 +1721,7 @@ theorem call_va_double_out :
 /-- `struct S f(int n, ...)`, in a unit whose table has `struct S`. -/
 def fS : FunType := .mk (.mk (.composite 0) {} none) [intTy] true true
 def fdS : FunctionDecl := { fdV with type := fS }
-def LVS : Linked := { target := T, units := [{ unitV with composites := #[compS 0], functions := #[fdS] }] }
+def LVS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV with composites := #[compS 0], functions := #[fdS] }] }
 
 theorem compat_fS : LVS.CompatTy 0 0 (.function fS) (.function fS) :=
   ⟨fun a b => a == 0 && b == 0, fun a b h => ⟨compS 0, compS 0, by
@@ -1823,7 +1823,7 @@ theorem va_out_of_slice_aapcs64 (t : QualType) :
   refine ⟨?_, ?_⟩ <;> simp [NodeInSlice, Target.aarch64_linux, -vaWords]
 
 /-- `LV` (`int f(int n, ...)`) on AArch64. -/
-def LVA : Linked := { target := Target.aarch64_linux, units := [unitV] }
+def LVA : Linked := { target := Target.aarch64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitV] }
 
 theorem bind_nA : ∃ a' m' bs, BindParams LVA (Act.start 0 fdV bodyV) mF bodyV.params.toList [.int 1] a' m' bs := by
   have hout : ∀ b, 4 ≤ b → (mF.alloc 4 4 (localKind intTy)).1.blocks b = none := by

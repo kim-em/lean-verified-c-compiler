@@ -166,7 +166,7 @@ asks of its placement (`ImageCheck.placements`). -/
 `.data` object. -/
 def alignedPieces : Option (List (VerifiedCC.Target.Link.SecKind × Nat)) :=
   match VerifiedCC.IR.Lc.LowerTests.parse "int g = 7; int main(void) { return g; }" with
-  | .ok p => match VerifiedCC.Compile.compileUnit { unitTag := "al" } p with
+  | .ok p => match VerifiedCC.Compile.compileUnit { unitTag := "al", profile := VerifiedCC.C.Profile.base } p with
     | .ok o => some ((CUnit.unitOfObj "al" o).pieces.map fun q => (q.kind, q.align))
     | .error _ => none
   | .error _ => none
@@ -204,7 +204,7 @@ driver (`Driver/CUnit.lean`, `Driver/Build.lean`). -/
 the file name `path` (`CUnit.tagOf`). -/
 def compiledAs (path src : String) : Option VerifiedCC.Backend.X64.Obj :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
-  | .ok p => (CUnit.compileProgram path (CUnit.tagOf path) p).toOption
+  | .ok p => (CUnit.compileProgram path (CUnit.tagOf path) VerifiedCC.C.Profile.base p).toOption
   | .error _ => none
 
 /-- Unit tags are plain labels the asm library accepts (`Opts.TagOk`),
@@ -240,7 +240,7 @@ theorem unique_tag : True := by
 reason, rendered as the intake's, and the summary line. -/
 def rejectionMsg : String :=
   match VerifiedCC.IR.Lc.LowerTests.parse "int f(int a, int b, int c, int d, int e, int g, int h) { return a; }" with
-    | .ok p => match CUnit.compileProgram "s.c" "s" p with
+    | .ok p => match CUnit.compileProgram "s.c" "s" VerifiedCC.C.Profile.base p with
       | .error e => e
       | .ok _ => ""
     | .error _ => ""
@@ -430,7 +430,7 @@ def intakeAndCompile (src : String) : Option (Bool × String × Bool × String) 
   match VerifiedCC.IR.Lc.LowerTests.parse src with
   | .ok p =>
     let i := VerifiedCC.Compile.sourceCheck p
-    let c := CUnit.compileProgram "n.c" "n" p
+    let c := CUnit.compileProgram "n.c" "n" VerifiedCC.C.Profile.base p
     some (i.toBool, (match i with | .error e => intakeMessage "n.c" e | .ok _ => ""),
       c.toBool, (match c with | .error e => e | .ok _ => ""))
   | .error _ => none
@@ -1618,7 +1618,7 @@ one. -/
 theorem core_problem_target : True := by
   run_tac do
     let some p := elabUnit? "int main(void) { return 0; }" | throwError "the unit does not elaborate"
-    let L0 : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := [p] }
+    let L0 : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
     let L : VerifiedCC.C.Linked := { L0 with target := { L0.target with name := "t9" } }
     expectEq (CLinkCheck.coreProblem L) (some "a unit was not elaborated for t9")
   trivial
@@ -1646,7 +1646,7 @@ theorem link_enum_unused : True := by
   run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "gp"]) (some false)
   run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "other"]) (some true)
   run_tac expectEq ((([enumDecl, "struct in; struct out { struct in *p; }; void f(struct out *q) { }"].mapM elabUnit?).map
-    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := ps })) (some true)
+    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some true)
   run_tac expectEq (links? [enumDecl, "void g(void) { }"]) (some true)
   trivial
 
@@ -1664,9 +1664,9 @@ the compiler's slice has no thread-local storage), and `problem` says
 so rather than reporting a disagreement. -/
 theorem unused_tls_decl_links : True := by
   run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return 0; }"].mapM elabUnit?).map
-    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := ps })) (some true)
+    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some true)
   run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return x; }"].mapM elabUnit?).map
-    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := ps })) (some false)
+    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some false)
   run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return x; }"].mapM elabUnit?).map
     CLinkCheck.problem)) (some (some
     "'x' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"))
@@ -1737,8 +1737,8 @@ object** (`noTlsRef`, `C.Linked.WF.tlsNoRef`), where nothing else does:
 `symOK` never sees it; with `t` not thread-local, the same unit links.
 `problem` names the initialised object and the thread-local name. -/
 theorem typed_tls_ref_refused : True := by
-  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := [tlsRefUnit true] }) false
-  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := [tlsRefUnit false] }) true
+  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [tlsRefUnit true] }) false
+  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [tlsRefUnit false] }) true
   run_tac expectEq (CLinkCheck.problem [tlsRefUnit true]) (some
     "the initialiser of 'b' names the thread-local object 't', which no constant expression may designate (C11 6.6p7, p9: C.Linked.WF.tlsNoRef)")
   run_tac expectEq (CLinkCheck.problem [tlsRefUnit false]) none
@@ -1760,7 +1760,7 @@ enumerated members pass both. `problem` is `none` exactly when `wfCheck` holds
 (`problem_eq_none`). -/
 def wfLinks? (srcs : List String) : Option (Bool × Bool) :=
   (srcs.mapM elabUnit?).map fun ps =>
-    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := ps }
+    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
     (CLinkCheck.wfCore L, CLinkCheck.wfCheck L)
 
 theorem link_check_ast : True := by
@@ -1807,6 +1807,7 @@ def manyComps (k t : Nat) : VerifiedCC.C.Linked :=
     members := #[{ name := some "m", type := .mk (.int .int) {} none, offset := 0, align := 4 }],
     size := 4, align := 4, complete := true }
   { target := CFrontend.Target.x86_64_linux,
+    profile := fun _ => VerifiedCC.C.Profile.base,
     units := [{ (default : CFrontend.Ast.Program) with
       composites := Array.replicate t c,
       globals := (List.range k).toArray.map fun i => { (default : CFrontend.Ast.GlobalVar) with
@@ -1846,17 +1847,17 @@ theorem enum_second_unit : True := by
   run_tac expectEq (wfLinks? ["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl]) (some (true, false))
   run_tac expectEq (links? ["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl]) (some false)
   run_tac expectEq ((["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl].mapM elabUnit?).map
-    fun ps => (countedWalks { target := CFrontend.Target.x86_64_linux, units := ps }).1) (some false)
+    fun ps => (countedWalks { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).1) (some false)
   trivial
 
 /-- Issue #111: when the units pass `wfCore`, `problem` runs only the
 enumerated-type guard and its diagnosis (`enumProblem`), not `symOK`
 over every symbol again. -/
 theorem problem_core_once (progs : List CFrontend.Ast.Program)
-    (h : CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := progs } = true) :
+    (h : CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = true) :
     CLinkCheck.problem progs =
-      if CLinkCheck.enumUnitsOK { target := CFrontend.Target.x86_64_linux, units := progs } then none
-      else some (CLinkCheck.enumProblem { target := CFrontend.Target.x86_64_linux, units := progs }) := by
+      if CLinkCheck.enumUnitsOK { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } then none
+      else some (CLinkCheck.enumProblem { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }) := by
   simp [CLinkCheck.problem, CLinkCheck.wfCheckWith, h]
 
 /-- The intake's side of it (`Slice.checkLinkReach`): a function the unit
@@ -1946,7 +1947,7 @@ whether its K&R definition's incoming parameters are compatible with
 every prototype (`knrProto`'s comparison, without its atomic guard). -/
 def knrParts? (srcs : List String) : Option (Bool × Bool) :=
   (srcs.mapM elabUnit?).map fun ps =>
-    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := ps }
+    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
     let KC := CLinkCheck.keyCache L
     let s : VerifiedCC.C.Sym := ⟨none, "f"⟩
     ((L.funDecls s).all (fun d => (L.funDecls s).all fun d' =>
@@ -2013,7 +2014,7 @@ def cycleUnion (swap : Bool) (rest : String) : String :=
 has exactly two declarations, and the candidate is not empty. -/
 def positionalPairs? (srcs : List String) : Option Nat :=
   (srcs.mapM elabUnit?).bind fun ps =>
-    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := ps }
+    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
     let KC := CLinkCheck.keyCache L
     match L.funDecls ⟨none, "get"⟩ with
     | [d, d'] =>

@@ -107,9 +107,12 @@ namespace VerifiedCC.Main
 
 open CFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile
 
-/-- The linked C program of a list of units (each with its options). -/
+/-- The linked C program of a list of units (each with its options),
+each unit under the profile its options select (`Opts.profile`; a unit
+index past the list has none, and is given `C.Profile.base`). -/
 def srcOf (units : List (Opts × Ast.Program)) : C.Linked :=
-  { target := Target.x86_64_linux, units := units.map (·.2) }
+  { target := Target.x86_64_linux, units := units.map (·.2),
+    profile := fun u => (units[u]?.map (·.1.profile)).getD C.Profile.base }
 
 /-- The interface of the units with the environment, at the target: the
 foreign functions they call (with the signature of their prototyped

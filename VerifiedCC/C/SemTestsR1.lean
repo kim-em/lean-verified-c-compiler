@@ -228,7 +228,7 @@ def unitU : Program where
   globals := #[{ gv "unused" .external .declaration with type := .mk (.float .double) {} none, align := 8 }]
   functions := #[mainFd mainRet0]
 
-def LU : Linked := { target := T, units := [unitU] }
+def LU : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitU] }
 
 /-- The unused declaration is not a symbol of the program (as in the
 intake), so the units link. -/
@@ -271,7 +271,7 @@ def unitX2 : Program where
   globals := #[gx2]
   functions := #[]
 
-def LX : Linked := { target := T, units := [unitX1, unitX2] }
+def LX : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitX1, unitX2] }
 
 /-- The declarations' types are incompatible (C11 6.2.7p2), so the units
 do not link and the open semantics has no initial state. -/
@@ -302,7 +302,7 @@ def unitF : Program where
   functions := #[{ fd "f" .external .none none with type := fTy },
     mainFd { mainRet0 with body := .expr (ex callF) }]
 
-def LF : Linked := { target := T, units := [unitF] }
+def LF : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitF] }
 
 /-- The environment's `f`, at 16. -/
 def fMem : Mem := mem1 (blk0 1 1 (.function none "f") .env (some 16) true)
@@ -384,7 +384,7 @@ def unitP : Program where
   globals := #[gv "x" .external .tentative, gP]
   functions := #[]
 
-def LP : Linked := { target := T, units := [unitP] }
+def LP : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitP] }
 
 /-- `&x + 2` is not within `x` (C11 6.5.6p8): in every startup memory
 the address check fails, so the program is undefined from startup. -/
@@ -658,7 +658,7 @@ def unitE : Program where
   globals := #[gEP]
   functions := #[mainFd { mainRet0 with body := .expr (ex (.var (.global "p"))) }]
 
-def LE : Linked := { target := T, units := [unitE] }
+def LE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitE] }
 
 /-- `p`, the environment's, at 8192, holding the address 4096. -/
 def bp : Block :=

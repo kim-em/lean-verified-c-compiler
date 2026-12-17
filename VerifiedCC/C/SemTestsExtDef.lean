@@ -73,7 +73,7 @@ def unitS0 : Program where
 def unitS1 : Program := { unitS0 with composites := #[uComp, ptComp], functions :=
   #[{ fd "send" .external .none none with type := sendTy 1 }] }
 
-def LS : Linked := { target := T, units := [unitS0, unitS1] }
+def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitS0, unitS1] }
 
 theorem ls_decls : LS.funDecls ⟨none, "send"⟩ =
     [(0, { fd "send" .external .none none with type := sendTy 0 }),
@@ -179,7 +179,7 @@ def unitE0 : Program where
 def unitE1 : Program := { unitE0 with enums := #[enumD, enumAB], functions :=
   #[{ fd "f" .external .none none with type := fETy 1 }] }
 
-def LE : Linked := { target := T, units := [unitE0, unitE1] }
+def LE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitE0, unitE1] }
 
 /-- **The same for an enumerated type** (C17 6.2.7p1: compatible across
 units by tag and constants): `int f(enum e *)` read in unit 0's table,
@@ -228,7 +228,7 @@ def unitB0 : Program where
 
 def unitB1 : Program := { unitB0 with composites := #[uComp] }
 
-def LB : Linked := { target := T, units := [unitB0, unitB1] }
+def LB : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitB0, unitB1] }
 
 /-- The definition the first call finds: `int f(struct pt)`. -/
 def fPt : FunType := .mk intTy [.mk (.composite 0) {} none] false true
@@ -319,7 +319,7 @@ theorem ext_contract_home (bs : List AByte) (h : Nat) (t : FunType) (knr : Bool)
 /-- `int f();` in a unit that only declares `struct fwd`. -/
 def unitI : Program := { unitB0 with composites := #[fwdComp] }
 
-def LI : Linked := { target := T, units := [unitI] }
+def LI : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitI] }
 
 /-- **A definition's by-value parameter is complete in its home's table**
 (C17 6.7.6.3p4): `int f(struct fwd)`, with home the unit that only
@@ -339,7 +339,7 @@ theorem ext_def_incomplete_ret (knr : Bool) :
 declaration (incomplete). -/
 def unitIE : Program := { unitB0 with composites := #[], enums := #[{ enumAB with enumerators := #[], complete := false }] }
 
-def LIE : Linked := { target := T, units := [unitIE] }
+def LIE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitIE] }
 
 /-- **A definition's enumerated result is complete in its home's table**
 (C17 6.9.1p3): `enum e f(void)` with that home is no definition. -/
