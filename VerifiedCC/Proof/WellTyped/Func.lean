@@ -241,7 +241,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   have hft := funType_parts (funType_of_checkFunction hcf)
   unfold Slice.checkFunction at hcf
   simp only [rej_append, isEmpty_append, hb] at hcf
-  obtain ⟨⟨⟨⟨-, -⟩, -⟩, hinl⟩, ⟨⟨⟨⟨hknr, hps⟩, hls⟩, hst⟩, -⟩⟩ := hcf
+  obtain ⟨⟨⟨⟨-, -⟩, -⟩, hinl⟩, ⟨⟨⟨⟨⟨hknr, hps⟩, hls⟩, hst⟩, -⟩, -⟩⟩ := hcf
   have hknr := ite_not_ok hknr
   have hinl := ite_not_ok hinl
   rw [← Array.foldl_toList] at hps hls
