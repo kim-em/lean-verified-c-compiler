@@ -23,7 +23,7 @@ rev = "030807f8bd929ce34eda7fadeb0fca2bf5cbc990"
 [[require]]
 name = "lean-verified-asm"
 git = "https://github.com/kim-em/lean-verified-asm"
-rev = "888f030884110a448f0f740ef33a18e50688334f"
+rev = "d905d0e3c61994d2a693204e69b1d17f2bb3a4be"
 
 [leanOptions]
 autoImplicit = false
