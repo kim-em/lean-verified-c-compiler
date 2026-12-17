@@ -185,14 +185,14 @@ theorem decl_of_mem {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit
 /-- The selected linearisation of a unit: its globals and declarations,
 and the selection of the linearisation of each of its functions. -/
 theorem select_linearise (U : Lc.Unit) :
-    (select (linearise U)).globals = U.globals ∧ (select (linearise U)).decls = U.decls ∧
-      (select (linearise U)).funcs = U.funcs.map fun f => Select.selFunc [] (lineariseFunc f) := by
+    (select (middle U)).globals = U.globals ∧ (select (middle U)).decls = U.decls ∧
+      (select (middle U)).funcs = U.funcs.map fun f => Select.selFunc [] (middleFunc f) := by
   refine ⟨rfl, rfl, ?_⟩
-  simp [select, selectWith, linearise, List.map_map, Function.comp_def]
+  simp [select, selectWith, middle_eq, List.map_map, Function.comp_def]
 
 theorem selFunc_lin (f : Lc.Func) :
-    (Select.selFunc [] (lineariseFunc f)).name = f.name ∧ (Select.selFunc [] (lineariseFunc f)).sig = f.sig ∧
-      (Select.selFunc [] (lineariseFunc f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) :=
+    (Select.selFunc [] (middleFunc f)).name = f.name ∧ (Select.selFunc [] (middleFunc f)).sig = f.sig ∧
+      (Select.selFunc [] (middleFunc f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) :=
   ⟨rfl, rfl, rfl⟩
 
 /-- The allocated selection of a unit's linearisation: its globals and
@@ -201,31 +201,31 @@ each of its functions (`prepare`: allocation renames registers and
 destruction turns block parameters into moves, neither touches names or
 signatures). -/
 theorem unit_select_linearise (U : Lc.Unit) :
-    (prepare (select (linearise U))).globals = U.globals ∧
-      (prepare (select (linearise U))).decls = U.decls ∧
-      (prepare (select (linearise U))).funcs =
-        U.funcs.map fun f => prepareFunc (Select.selFunc [] (lineariseFunc f)) := by
+    (prepare (select (middle U))).globals = U.globals ∧
+      (prepare (select (middle U))).decls = U.decls ∧
+      (prepare (select (middle U))).funcs =
+        U.funcs.map fun f => prepareFunc (Select.selFunc [] (middleFunc f)) := by
   refine ⟨rfl, rfl, ?_⟩
-  simp [prepare, select, selectWith, linearise, List.map_map, Function.comp_def]
+  simp [prepare, select, selectWith, middle_eq, List.map_map, Function.comp_def]
 
 theorem funcA_lin (f : Lc.Func) :
-    (prepareFunc (Select.selFunc [] (lineariseFunc f))).name = f.name ∧
-      (prepareFunc (Select.selFunc [] (lineariseFunc f))).sig = f.sig ∧
-      (prepareFunc (Select.selFunc [] (lineariseFunc f))).params.map (·.1) =
+    (prepareFunc (Select.selFunc [] (middleFunc f))).name = f.name ∧
+      (prepareFunc (Select.selFunc [] (middleFunc f))).sig = f.sig ∧
+      (prepareFunc (Select.selFunc [] (middleFunc f))).params.map (·.1) =
         f.params.zipIdx.map fun p => Mx.width p.1.2 := by
   refine ⟨rfl, rfl, ?_⟩
   rw [Destruct.prepareFunc_params_fst, (selFunc_lin f).2.2, List.map_map]; rfl
 
 /-- Unit `u` of the allocated selected linearisations. -/
 theorem ms_get {lcs : List Lc.Unit} {u : Nat} {un : Mx.Unit}
-    (h : (((lcs.map linearise).map select).map prepare)[u]? = some un) :
-    ∃ U, lcs[u]? = some U ∧ un = prepare (select (linearise U)) := by
+    (h : (((lcs.map middle).map select).map prepare)[u]? = some un) :
+    ∃ U, lcs[u]? = some U ∧ un = prepare (select (middle U)) := by
   simp only [List.getElem?_map, Option.map_eq_some_iff] at h
   obtain ⟨m, ⟨g, ⟨U, hU, rfl⟩, rfl⟩, rfl⟩ := h
   exact ⟨U, hU, rfl⟩
 
 theorem ms_get_of {lcs : List Lc.Unit} {u : Nat} {U : Lc.Unit} (h : lcs[u]? = some U) :
-    (((lcs.map linearise).map select).map prepare)[u]? = some (prepare (select (linearise U))) := by
+    (((lcs.map middle).map select).map prepare)[u]? = some (prepare (select (middle U))) := by
   simp [List.getElem?_map, h]
 
 /-! ### Types of the slice -/

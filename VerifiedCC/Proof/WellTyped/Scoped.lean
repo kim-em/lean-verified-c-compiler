@@ -172,12 +172,13 @@ theorem scN_of : ∀ (n : ExprNode) (ty : QualType) (_c : ValueCat) (loc : SrcPo
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals] at hl
     simp only [scN]; exact scE_of e hl hc.2
-  | .logNot e, _, _, _, _, hl, hc | .deref e _, _, _, _, _, hl, hc | .addrOf e, _, _, _, _, hl, hc
+  | .logNot e, _, _, _, _, hl, hc | .addrOf e, _, _, _, _, hl, hc
   | .member e _ _, _, _, _, _, hl, hc => by
     simp only [checkNode] at hc
     simp only [Typed.nodeLocals] at hl
     simp only [scN]; exact scE_of e hl hc
-  | .incDec _ _ e _ _ _, _, _, _, _, hl, hc | .ptrIncDec _ _ e _, _, _, _, _, hl, hc => by
+  | .incDec _ _ e _ _ _, _, _, _, _, hl, hc | .ptrIncDec _ _ e _, _, _, _, _, hl, hc
+  | .deref e _, _, _, _, _, hl, hc => by
     simp only [checkNode, rej_append, isEmpty_append] at hc
     simp only [Typed.nodeLocals] at hl
     simp only [scN]; exact scE_of e hl hc.2
@@ -273,7 +274,7 @@ theorem scS_of : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtSc
   | .init x steps, _, _, loc, h, hAB, hc => by
     simp only [Typed.stmtScoped, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
-    replace hc := hc.1
+    replace hc := hc.1.1
     rw [← Array.foldl_toList] at hc
     have hcs := (Lower.SliceCheck.foldl_empty (fun acc st => acc ++ Slice.checkInitStep loc st)
       (fun st => (Slice.checkInitStep loc st).rejections) (fun _ _ => rej_append _ _) _ _ hc).2

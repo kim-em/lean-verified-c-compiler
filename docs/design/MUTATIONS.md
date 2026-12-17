@@ -947,7 +947,7 @@ new text of `WriteClash` and `CallStep.external`. `scripts/mutation-check.sh
 | `c-r1-conv-align` | C/Value | Conv.ptrToPtr: a conversion to a misaligned pointer is defined (only accesses check alignment) | C/SemTestsR1 `ptr_conv_misaligned_ub` | none |
 | `c-r1-fallthrough` | C/Step | Step.nullStop: falling off a non-void function returns an indeterminate value, so returning into the caller is undefined even if the value is discarded | C/SemTestsR1 `fallthrough_unused_ok` | none |
 | `c-r1-dangling-arg` | C/Step | CallStep.internal: a pointer to a dead object may be passed (only indeterminate values are checked) | C/SemTestsR1 `dangling_arg_ub` | none |
-| `c-r1-init-order` | C/Step | Step.initStore: initialisers are evaluated in layout order only | C/SemTestsR1 `init_any_order` | none |
+| `c-r1-init-order` | C/Step | Step.initStore: the last pending step is taken, not the first (6.7.9p19) | C/SemTestsR1 `init_list_order` | none |
 | `c-r1-env-static` | C/Program | InitMem: no block beyond the units' symbols, so the environment's own static storage cannot exist at startup | C/SemTestsR1 `env_static_startup` | none |
 | `c-r1-main-exit` | C/Closed | CStep.mainRet: returning from main terminates at once, with no exit processing | C/SemTestsR1 `main_return_calls_exit` | none |
 | `c-r1-exit-returns` | C/Closed | CStep.step: the closing environment may return from exit | C/SemTestsR1 `exit_never_returns` | none |
@@ -1735,7 +1735,7 @@ corrupted gcc-linked images (not measured as mutation kills).
 | `elf-dyn-symtab` | Elf | dynamicErrors: DT_SYMTAB unchecked | ElfTests `dyn_tables` | not measured |
 | `elf-dyn-jmprel` | Elf | dynamicErrors: DT_RELA/DT_JMPREL need name no section | ElfTests `dyn_tables` | not measured |
 | `elf-dyn-tags` | Elf | dynamicErrors: unknown tags accepted | ElfTests `dyn_tables` | not measured |
-| `elf-dynreloc-type` | Elf | dynRelocErrors: R_X86_64_RELATIVE accepted | ElfTests `dyn_relocs` | not measured |
+| `elf-dynreloc-type` | Elf | retired (milestone 6, PR 2): R_X86_64_RELATIVE is accepted in a PIE; `m6-relative-nonpie` mutates the non-PIE rule | — | — |
 | `elf-dynreloc-field` | Elf | dynRelocErrors: a field in a section that is not writable | ElfTests `dyn_relocs` | not measured |
 | `elf-plt-disp` | Elf | pltSlot: displacement from the jmp's start | ElfTests `plt_symbols` | tests/link-image.sh (not measured) |
 | `elf-plt-gotcheck` | Elf | pltSymbols: GOT slot not checked against the lazy stub | ElfTests `plt_got` | tests/link-image.sh (not measured) |
@@ -2441,8 +2441,7 @@ The intake is unchanged (closing is not in the main theorems).
 | `m4v-ptr-expose-load` | C/Step | VolStep.load: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_load_private` | not measured |
 | `m4v-ptr-expose-store` | C/Step | VolStep.store: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_store_private` | not measured |
 | `m4v-placed` | C/Step | Step.volUB: no `Mem.RevealMore`, so an access undefined for some placements only is defined | C/SemTestsVolatile `vol_bool_placement_ub` | not measured |
-| `m4v-init-order` | C/Step | Step.initStore: a volatile subobject's initialiser may be taken before an earlier one's | C/SemTestsVolatile `vol_init_list_order` | not measured |
-| `m4v-zero-order` | C/Step | Step.initZeroVol: a volatile element may be zeroed before an earlier one | C/SemTestsVolatile `vol_zero_all_in_order` | not measured |
+| `m4v-zero-order` | C/Step | Step.initZeroVol: the last pending step is taken, so a volatile element may be zeroed before an earlier one | C/SemTestsVolatile `vol_zero_all_in_order` | not measured |
 | `m4v-zero-split` | C/Step | Step.initZeroSplit: never applies, so `volatile int a[2] = {};` is stuck | C/SemTestsVolatile `vol_zero_all_split` | not measured |
 | `m4v-record-all` | C/Step | recordEv: the event is recorded for every pending external call, not only the nearest | C/SemTestsVolatile `vol_step_event_nearest` | not measured |
 | `m4v-param-unrevealed` | C/Step | Step.initVol: the block must already be revealed, so a fresh volatile parameter is never written | C/SemTestsVolatile `vol_param_entry_trace` | not measured |
@@ -2625,8 +2624,6 @@ order, and that `lean-cc` refuses those initialisers (issue #79).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `i123-mixed-store-order` | C/Step | initStore: no wait for earlier volatile steps | VerifiedCC/C/SemTestsVolatile `vol_mixed_zero_first` | `vol_init_list_order` (`m4v-init-order`) |
-| `i123-mixed-zero-order` | C/Step | initZeroVol: no wait for earlier volatile steps | VerifiedCC/C/SemTestsVolatile `vol_mixed_first` | `vol_zero_all_in_order` (`m4v-zero-order`) |
 
 ### Milestone 4, the floats slice: the C semantics
 
@@ -2875,19 +2872,12 @@ still refuses both. The bit-field rules of literals (`Red.litPickBF` to
 | `se-continue-at` | C/Step | Cont.continueAt: a continue does not end the statement expression's objects | VerifiedCC/C/SemTestsCompLit `stmt_expr_continue_outer` | not measured |
 | `se-base` | C/Step | Cont.base: a jump out of a statement expression keeps its continuation | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_out` | not measured |
 | `se-seek-in` | C/Step | Cont.seekIn: a label inside continues after the outer frames, not the statement expression | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_inside` | not measured |
-| `cl-zero-split` | C/Expr | Red.litZeroSplit: the padding of a split zero step's subobject keeps its old bytes | VerifiedCC/C/SemTestsCompLit `lit_zero_split` | not measured |
-| `cl-zero-parts` | C/Subobject | zeroParts: a union's zero step zeroes every named member, not the first | VerifiedCC/C/SemTestsCompLit `lit_zero_parts` | not measured |
-| `cl-start-fresh` | C/Expr | Red.litStart: a literal of several steps evaluated again in its object's lifetime starts | VerifiedCC/C/SemTestsCompLit `lit_reeval_multi_stuck` | not measured |
-| `cl-agg-fresh` | C/Expr | Red.litStartAgg: a structure literal evaluated again in its object's lifetime starts whatever its steps | VerifiedCC/C/SemTestsCompLit `lit_reeval_partial_stuck` | not measured |
-| `cl-one-step-cover` | C/Subobject | oneStep: a single step need not cover the whole object | VerifiedCC/C/SemTestsCompLit `lit_reeval_partial_stuck` | not measured |
-| `cl-zero-parts-fam` | C/Subobject | zeroParts: a flexible array member gets a zero step (which has no size, so the literal is stuck) | VerifiedCC/C/SemTestsCompLit `lit_zero_parts` | not measured |
+| `cl-zero-split` | C/Expr | Red.litZeroAgg: the zero step of a structure or union leaves its bytes unchanged | VerifiedCC/C/SemTestsCompLit `lit_zero_split` | not measured |
 | `cl-string-writes` | C/Expr | Red.litString: a string step's writes are not in the footprint | VerifiedCC/C/SemTestsCompLit `lit_string_runs` | not measured |
 | `cl-agg-const` | C/Expr | Red.litStartAgg: a writable literal with a const member starts | VerifiedCC/C/SemTestsCompLit `lit_const_member_stuck` | not measured |
-| `cl-one-step-string` | C/Subobject | oneStep: a single covering string step does not let a literal start again | VerifiedCC/C/SemTestsCompLit `lit_reeval_string_runs` | not measured |
 | `cl-zero-aligned` | C/Expr | litZero: a zero step need not be aligned for its subobject's type (a misaligned packed member is zeroed) | VerifiedCC/C/SemTestsCompLit `lit_packed_zero_stuck` | not measured |
 | `cl-string-aligned` | C/Expr | litString: a string step need not be aligned for its array's element type (a wide string into a misaligned packed member) | VerifiedCC/C/SemTestsCompLit `lit_packed_wstring_stuck` | not measured |
 | `cl-agg-misaligned` | C/Subobject | MisalignedPart: a structure or union's alignment below its member's is not a misplacement (a packed union's int member) | VerifiedCC/C/SemTestsCompLit `lit_packed_union_stuck` | not measured |
-| `cl-start-shared` | C/Subobject | SharedValue: two stores of the same value expression (a GNU range designator's) are not refused | VerifiedCC/C/SemTestsCompLit `lit_range_shared_stuck` | not measured |
 | `cl-start-range-temp` | C/Subobject | RangeTemp: a store assigning a GNU range temporary (`__range.N`) is not refused | VerifiedCC/C/SemTestsCompLit `lit_range_temp_stuck` | not measured |
 | `se-loc-volatile` | C/Step | stmtExprLoc: a volatile lvalue result, which GCC rejects, is passed on | VerifiedCC/C/SemTestsCompLit `stmt_expr_volatile_lvalue_stuck` | not measured |
 | `cl-agg-flex` | C/Subobject | FlexPart: a structure with a flexible array member is not refused | VerifiedCC/C/SemTestsCompLit `lit_flex_stuck` | not measured |
@@ -3263,7 +3253,6 @@ tests/lean/IntakeTests).
 | `str-init-vol-above` | C/Step | Step.initString: a member of a volatile structure is initialised silently | `init_string_volatile_member_stuck` | |
 | `str-prune-keep` | Frontend/Slice | prune: the removed definitions' literals are kept | tests/lean/IntakeTests `unused_helper_string_pruned` | the `#guard`s on `intake?` |
 | `str-prune-drop` | Frontend/Slice | prune: every literal is removed | tests/lean/IntakeTests `used_helper_string_kept` | |
-| `str-volstep-string` | C/Step | volStep: a string step is never volatile | `vol_string_step_pending` | |
 | `str-init-drop-siblings` | C/Step | Step.initString: the other pending steps are dropped | `init_string_keeps_siblings` | |
 
 `str-block-unit` to `str-prune-drop` come from Codex's first review of the PR: string symbols
@@ -3441,7 +3430,6 @@ The compiler's proofs were not run against the mutants.
 | `sg-slice-intptradd` | C/Expr | NodeInSlice: `i += p` into a `_Bool` outside the slice | C/SemTestsSmallGaps `intPtrAdd_dead_ub` | not measured |
 | `sg-pragma` | C/Step | Step.pragmaS: a pragma is a `break` | C/SemTestsSmallGaps `pragma_noop` | not measured |
 | `sg-init-indet` | C/Step | Step.initIndet: zeroes the object | C/SemTestsSmallGaps `init_indet` | not measured |
-| `sg-range-order` | C/Step | Step.initStore: no range temporary recognised for the order | C/SemTestsSmallGaps `range_temp_order` | not measured |
 | `sg-range-name` | C/SmallGaps | isRangeTempVar: the frontend's `__range.N` not recognised | C/SemTestsSmallGaps `rVar_temp` | not measured |
 | `sg-noreturn` | C/Step | Linked.NoreturnFn: the function's own declarations do not count | C/SemTestsSmallGaps `noreturn_ret_ub` | not measured |
 | `sg-noreturn-cross` | C/Step | Linked.NoreturnFn: another unit's `_Noreturn` declaration does not count | C/SemTestsSmallGaps `noreturn_cross_unit` | not measured |
@@ -3533,6 +3521,113 @@ initialisation steps), each killed by a test of
 | `bf-clash-bytes` | C/Expr | BFClash: only the field's own bits, so a pending character store to its byte does not clash | VerifiedCC/C/SemTestsBitfields `bf_assign_same_incdec` | not measured |
 | `bf-kept-index` | C/BitField | bfKept: each byte is judged by the next byte's mask, so a filled byte is read | VerifiedCC/C/SemTestsBitfields `bf_write_mixed_no_expose` | not measured |
 | `bf-desig-ub` | C/Expr | RedUB.bitFieldAt: a null designator is not undefined | VerifiedCC/C/SemTestsBitfields `bf_null_designator_ub` | not measured |
+
+## Milestone 6, PR 2 (PIEs)
+
+The rules that let the check read a position-independent executable
+(`docs/design/CODE-MODELS.md`, sections 3 to 5): the reader's PIE rules,
+the bias relocations and the loader's view at bias 0 in `Target/Elf`,
+and the check's four PIE rules (`absCode`, `relative`, `biasAlign`,
+`beyondLoads`) and the RELRO rule for objects of size 0 in
+`Target/ImageCheck`. `m6-rel-width` is also rejected by the proof of
+the transfer (`Target/PieTransfer/Data`), which needs every address word
+to be 8 bytes wide. tests/link-image.sh links PIEs with GCC's toolchain
+and checks their corruptions too. `m6-relro-unknown` and `m6-dyn-pfw`
+came with #169's first review, and `m6-tag-zero` and `m6-self-lookup`
+with its second, `m6-pie-span` with its third, and `m6-lookup-bloom`,
+`m6-lookup-gnu-hash`, `m6-lookup-sysv`, `m6-self-value`, `m6-pie-align`
+and `m6-bias-align-decl` with its fourth, which also moved
+`m6-self-lookup` to the lookup walk, and `m6-versym-gap`,
+`m6-vernaux-hash`, `m6-verdef-hash` and `m6-gnu-shift` with its fifth,
+which also moved `r7-dyn-versym-ndx` to the defined-index rule, and
+`m6-verdef-base`, `m6-load-order` and `m6-lookup-sysv-bucket` with its
+sixth, and `m6-versym-array` with its seventh, which also moved
+`m6-bias-nobits` to the array-taking test, and `m6-lookup-candidate`
+with its ninth, which also moved `m6-versym-gap`'s replacement to the
+highest index, and `m6-lookup-abs` with its tenth, which also moved
+`m6-verdef-hash` into the non-base branch, and `m6-nobits-empty` and
+`m6-sweep-fit` with its eleventh, and `m6-walk-cache` with its twelfth,
+which also moved `m6-lookup-sysv-bucket`, `m6-lookup-candidate`,
+`m6-lookup-bloom`, `m6-lookup-gnu-hash`, `m6-lookup-sysv` and
+`m6-self-lookup` to the walk split at its bucket (`lookupStart`,
+`lookupWalk`) and retired `m6-self-value`: the walk passes over an entry
+of `st_value` 0 (`lookupCandidate`), so `selfObjectIn`'s own test of it
+was redundant and is gone, and `m6-chains-sysv` and `m6-chains-gnu`
+with its thirteenth, and `m6-zero-hash-self` with its fourteenth, which
+allowed a zero version hash (a name's true hash, which GNU ld emits) and
+moved `m6-vernaux-hash` and `m6-verdef-hash` to `zeroHashVersions`,
+where such a version makes an object no bias relocation's target. Its
+seventeenth review moved `m6-bias-nobits` and `m6-nobits-empty` to the
+`@nobits` ranges built once, and its eighteenth added
+`m6-relro-dso-name` and moved `m6-relro-objects` to the exemption of
+`__dso_handle` alone, and its nineteenth added `m6-dso-size` (the model
+gives `__dso_handle` its 8 bytes) and `m6-bloom-wrap`, and its
+twenty-first `m6-bss-page`, and its twenty-second `m6-relro-dso-pie`
+(the exemption is a PIE's alone), and its twenty-fourth
+`m6-relro-dso-used`. The
+first review also moved the anchors of `img-dyn-reloc`, `img-dyn-relro`
+and `elf-relacount` to the PIE code, and retired `elf-dynreloc-type`.
+All 57, and those four, were run once locally: 61 KILLED.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m6-df1-pie` | Target/Elf | dynamicErrors: an ET_DYN without DF_1_PIE (a shared library) is read as a PIE | Target/ElfTests `pie_reader` | |
+| `m6-relative-nonpie` | Target/Elf | dynRelocErrors: R_X86_64_RELATIVE is allowed in a non-PIE | Target/ElfTests `pie_reader` | |
+| `m6-relative-sym` | Target/Elf | dynRelocErrors: R_X86_64_RELATIVE may name a symbol | Target/ElfTests `pie_reader` | |
+| `m6-relacount` | Target/Elf | relaCountOk: DT_RELACOUNT may count entries that are not R_X86_64_RELATIVE | Target/ElfTests `pie_relacount` | |
+| `m6-relacount-once` | Target/Elf | readTags: DT_RELACOUNT may occur more than once | Target/ElfTests `pie_loader` | |
+| `m6-static-pie` | Target/Elf | toRawImage: an ET_DYN without a program interpreter (a static PIE) is read | Target/ElfTests `pie_static` | |
+| `m6-vaddr0` | Target/Elf | pieLayoutErrors: a PIE's first loadable segment may be at a nonzero p_vaddr (a negative bias) | Target/ElfTests `pie_static` | |
+| `m6-pie-span` | Target/Elf | pieLayoutErrors: a PIE's loadable segment may end past pieSpan (beyond what the kernel's PIE base leaves room for) | Target/ElfTests `pie_span` | |
+| `m6-pie-align` | Target/Elf | pieLayoutErrors: a PIE may ask a loadAlign above pieAlignMax (which may round the kernel's base to 0) | Target/ElfTests `pie_span` | |
+| `m6-phdr-first` | Target/Elf | dynamicErrors: a PIE's PT_PHDR may be missing or follow another program header | Target/ElfTests `pie_loader` | |
+| `m6-dyn-writable` | Target/Elf | dynamicErrors: a PIE's dynamic section may be read-only (without DT_DEBUG) | Target/ElfTests `pie_loader` | |
+| `m6-dyn-pfw` | Target/Elf | dynamicErrors: a PIE's PT_DYNAMIC may lack PF_W (glibc then rebases on each read) | Target/ElfTests `pie_loader` | |
+| `m6-verdef-base` | Target/Elf | lookupTableErrors: a DT_VERDEF entry flagged VER_FLG_BASE defines its index (glibc skips it) | Target/ElfTests `dyn_versym_needed` | |
+| `m6-load-order` | Target/Elf | staticErrors: the PT_LOAD headers may be out of p_vaddr order (Linux zero-fills tails in header order) | Target/ElfTests `elf_load_order` | |
+| `m6-lookup-sysv-bucket` | Target/Elf | lookupStart: the DT_HASH walk starts at bucket 0 whatever the hash | Target/ElfTests `pie_bias_relocs` | |
+| `m6-versym-array` | Target/Elf | lookupTableErrors: DT_VERSYM is allowed when no entry names an index above 0 (glibc then has no version array) | Target/ElfTests `dyn_versym_needed` | |
+| `m6-lookup-candidate` | Target/Elf | lookupWalk: an entry of the name that glibc skips (st_value 0, or a type it does not look up) ends the walk | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-abs` | Target/Elf | lookupFinds: an absolute entry of value 0 (a match for glibc) is passed over | Target/ElfTests `pie_bias_relocs` | |
+| `m6-nobits-empty` | Target/Elf | dynRelocErrors: an empty @nobits section within a bias relocation's field refuses it | Target/ElfTests `pie_reader` | |
+| `m6-sweep-fit` | Target/Elf | relocsBySection: a bias relocation straddling its section's end is given to the section | Target/ElfTests `relocs_by_section` | |
+| `m6-walk-cache` | Target/Elf | selfObjects: every name is looked up in the walk of bucket 0, whatever its bucket | Target/ElfTests `pie_bias_relocs` | |
+| `m6-chains-sysv` | Target/Elf | lookupTableErrors: a PIE's DT_HASH buckets may share chain entries | Target/ElfTests `lookup_chains_disjoint` | |
+| `m6-chains-gnu` | Target/Elf | lookupTableErrors: a PIE's DT_GNU_HASH buckets may share chain entries | Target/ElfTests `lookup_chains_disjoint` | |
+| `m6-zero-hash-self` | Target/Elf | selfObjectIn: an R_X86_64_64 naming an object whose version has a zero hash (looked up unversioned) is a bias relocation | Target/ElfTests `pie_bias_relocs` | |
+| `m6-tag-zero` | Target/Elf | dynamicErrors: a PIE's table-pointer dynamic tag may be 0 (glibc reads a 0 DT_RELA as absent) | Target/ElfTests `pie_loader` | |
+| `m6-versym-gap` | Target/Elf | lookupTableErrors: a DT_VERSYM index below the largest defined one may name no version (glibc then looks its symbol up unversioned) | Target/ElfTests `dyn_lookup_walk` | |
+| `m6-vernaux-hash` | Target/Elf | zeroHashVersions: a DT_VERNEED auxiliary entry's zero version hash is not read as unversioned | Target/ElfTests `pie_bias_relocs` | |
+| `m6-verdef-hash` | Target/Elf | zeroHashVersions: a DT_VERDEF entry's zero version hash is not read as unversioned | Target/ElfTests `dyn_versym_needed` | |
+| `m6-bss-page` | Target/Elf | parseSegment: a segment with no file contents at an unaligned address may have its file page beyond the file | Target/ElfTests `seg_bss_unaligned` | |
+| `m6-bloom-wrap` | Target/Elf | lookupTableErrors: DT_GNU_HASH may have 2^31 Bloom words (glibc's 2 * nwords wraps in 32 bits) | Target/ElfTests `dyn_gnu_bloom_wrap` | |
+| `m6-gnu-shift` | Target/Elf | lookupTableErrors: DT_GNU_HASH's Bloom shift may be 32 to 63 (glibc shifts a 32-bit hash) | Target/ElfTests `dyn_lookup_walk` | |
+| `m6-self-lookup` | Target/Elf | selfObjectIn: a symbolic R_X86_64_64 binds to the executable's object whether or not glibc's lookup finds it | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-bloom` | Target/Elf | lookupStart: the DT_GNU_HASH walk ignores the Bloom filter | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-gnu-hash` | Target/Elf | lookupWalk: the DT_GNU_HASH walk matches a chain entry by name whatever its hash | Target/ElfTests `pie_bias_relocs` | |
+| `m6-lookup-sysv` | Target/Elf | lookupWalk: the DT_HASH walk follows bucket 0's chain, which reaches a symbol its own bucket's does not | Target/ElfTests `pie_bias_relocs` | |
+| `m6-bias-nobits` | Target/Elf | dynRelocErrors: a bias relocation's field may be in a @nobits section | Target/ElfTests `pie_reader` | |
+| `m6-self-global` | Target/Elf | selfObjectIn: an R_X86_64_64 naming a weak object is a bias relocation (LD_DYNAMIC_WEAK) | Target/ElfTests `pie_bias_relocs` | |
+| `m6-self-abs` | Target/Elf | selfObjectIn: an R_X86_64_64 naming an absolute (SHN_ABS) object is a bias relocation | Target/ElfTests `pie_bias_relocs` | |
+| `m6-bias-pie-only` | Target/Elf | biasRelocs: a non-PIE's relocations are bias relocations | Target/ElfTests `pie_bias_relocs` | |
+| `m6-symbolic-targets` | Target/Elf | symbolicTargets: an R_X86_64_64 that is not a bias relocation is left out | Target/ElfTests `pie_bias_relocs` | |
+| `m6-with-bias` | Target/Elf | RawSection.withBias: the view at bias 0 keeps the file's bytes in a bias relocation's field | Target/ElfTests `raw_with_bias` | |
+| `m6-abscode-instr` | Target/ImageCheck | absCodeProblems: an instruction of ours may have an absolute relocation | Target/ElfTests `pie_abs_code` | |
+| `m6-abscode-word` | Target/ImageCheck | absCodeProblems: an address word may be in our .text | Target/ElfTests `pie_abs_code` | |
+| `m6-rel-value` | Target/ImageCheck | relativeProblems: a bias relocation of our address word may have another value | Target/ElfTests `pie_relative` | |
+| `m6-rel-width` | Target/ImageCheck | relativeProblems: an address word of ours may be narrower than 8 bytes | Target/ElfTests `pie_relative` | Target/PieTransfer/Data (the transfer) |
+| `m6-rel-overlap` | Target/ImageCheck | relativeProblems: only the bias relocations at our address word count, not those meeting it | Target/ElfTests `pie_relative` | |
+| `m6-rel-elsewhere` | Target/ImageCheck | relativeProblems: a bias relocation may meet our pieces off our address words | Target/ElfTests `pie_relative` | |
+| `m6-bias-align` | Target/ImageCheck | biasAlignProblems: a piece of ours may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
+| `m6-bias-align-iface` | Target/ImageCheck | biasAlignProblems: a declared foreign object may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
+| `m6-bias-align-decl` | Target/ImageCheck | biasAlignProblems: an array of unknown size declared elsewhere may need an alignment above loadAlign | Target/ElfTests `pie_bias_align` | |
+| `m6-beyond-loads` | Target/ImageCheck | beyondLoadsProblems: a piece may end past every loadable segment | Target/ElfTests `pie_beyond_loads` | |
+| `m6-relro-objects` | Target/ImageCheck | dynamicProblems: PT_GNU_RELRO may not hold __dso_handle when our units do not mention it | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-unknown` | Target/ImageCheck | dynamicProblems: an object of size 0 that our units mention is treated as empty under PT_GNU_RELRO | Target/ElfTests `relro_unknown_extent` | |
+| `m6-dso-size` | Target/Elf | dsoHandleSize: __dso_handle keeps its st_size 0 (outside the footprint) | Target/ElfTests `dso_handle_size` | |
+| `m6-relro-dso-name` | Target/ImageCheck | dynamicProblems: every object of size 0 that our units do not mention is exempt under PT_GNU_RELRO, not only __dso_handle | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-dso-used` | Target/ImageCheck | dynamicProblems: a PIE's __dso_handle is exempt under PT_GNU_RELRO even when our units mention it | Target/ElfTests `relro_empty_object` | |
+| `m6-relro-dso-pie` | Target/ImageCheck | dynamicProblems: a non-PIE's __dso_handle is exempt under PT_GNU_RELRO too | Target/ElfTests `relro_empty_object` | |
 
 ## Milestone 9, atomics: the C semantics
 
@@ -3886,8 +3981,6 @@ still refuses them. The named tests are in
 | `m4sv-volin-unnamed` | C/Value | VolIn: an unnamed volatile bit-field counts | C/SemTestsStructAbi `unnamed_vol_novol` | not measured |
 | `m4sv-covers-unnamed` | C/Value | memberCovers: an unnamed bit-field covers the bytes of its bits | C/SemTestsStructAbi `pad_at_unnamed_bitfield` | not measured |
 | `m4sv-initaggub-void` | C/Step | Step.initAggUB: the missing value into an unlaid-out structure is stuck | C/SemTestsStructAbi `init_enum_missing_wrong` | not measured |
-| `m4sv-initstore-volwrite-self` | C/Step | Step.initStore: a structure store with a volatile member does not wait | C/SemTestsStructAbi `init_vol_inner_waits` | not measured |
-| `m4sv-volwrite-agg` | C/Step | VolWrite: a pending volatile structure store does not order later volatile stores | C/SemTestsStructAbi `agg_vol_store_pending` | not measured |
 | `m4sv-initstore-volabove` | C/Step | Step.initStore: a structure store under a volatile object has a rule | C/SemTestsStructAbi `init_vol_outer_member_stuck` | not measured |
 | `m4sv-extret-step-unit` | C/Step | Step.extRet: unit 0's table | C/SemTestsStructAbi `extRet_agg_step` | not measured |
 | `m4sv-callin-step-unit` | C/Step | Step.callIn: unit 0's table | C/SemTestsStructAbi `callIn_agg_step` | not measured |
@@ -4049,6 +4142,57 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `extdef-ret-complete` | C/Step | ExtDefOK: a structure or union result need not be complete | C/SemTestsExtDef `ext_def_incomplete_ret` | not measured |
 | `extdef-enum-complete` | C/Step | byValComplete: an enumerated type need not be complete | C/SemTestsExtDef `ext_def_incomplete_enum` | not measured |
 
+### Initialiser store order (C17 6.7.9p19, p23)
+
+Every `Step.init*` rule of a declared object now takes the first
+pending step only, so the order mutations make a rule take the last
+step instead (`c-r1-init-order`, `m4v-zero-order`, `io-string-order`);
+`m4v-zero-split`,
+`str-init-drop-siblings` and `bf-init-store` got new hunks. A compound
+literal's evaluations are split from its writes: its value is evaluated
+by `Red.litPick` (any pending store), kept by `Red.litEval` and held by
+`Red.litHold` (`litHold`: for every store of the same expression, a GNU
+range's), and written in list order by `Red.litStore` and the others.
+The literal mutations got hunks naming the slots, and `cl-agg-keep`,
+`cl-eval-fp`, `cl-hold-range`, `cl-store-ub` and `cl-store-bf-ub` were
+added. A compound literal's zero step over a structure or union is one step,
+`Red.litZeroAgg` (was `litZeroSplit`, which split it into its parts'
+steps through `zeroParts`, now gone): `cl-zero-split` got a new hunk,
+`cl-zero-agg-foot` was added, and `cl-zero-parts` and
+`cl-zero-parts-fam` were removed with `zeroParts`. The intake refuses designators that
+put the list out of layout order when a value may have a side effect or
+read an object (`Slice.checkInitOrder`, until lean-c-frontend#166):
+`s1-init-order`, `s1-init-order-pure`, `s1-init-order-adjacent`,
+`s1-init-order-steps`, `s1-names-local-var` and `s1-names-local-comma`,
+`s1-names-local-call` (`Expr.namesLocal`) and `s1-reads-nothing-float` were added. Removed with what they mutated: `m4v-init-order`,
+`i123-mixed-store-order`, `i123-mixed-zero-order`,
+`m4sv-initstore-volwrite-self` (the `VolWrite` premises), `m4sv-volwrite-agg`
+(`VolWrite`), `str-volstep-string` (`volStep`), `sg-range-order`
+(`stepsShareTemp`), `cl-start-fresh`, `cl-agg-fresh`, `cl-one-step-cover`,
+`cl-one-step-string` (`oneStep`, the re-evaluation refusal) and
+`cl-start-shared` (`SharedValue`). Run once with
+`LAKE_ARTIFACT_CACHE=false -j 4`, with `m4v-zero-silent` and
+`bf-init-zero` (whose rules changed, their hunks not): all killed in
+their named tests.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `io-string-order` | C/Step | Step.initString: the last pending step is taken, not the first (#175) | C/SemTestsStrings `init_string_before_store` | |
+| `cl-agg-keep` | C/Expr | Red.litStartAgg: a literal evaluated again zeroes the determinate bytes no step writes | C/SemTestsCompLit `lit_reeval_partial_starts` | |
+| `cl-eval-fp` | C/Expr | Red.litEval: the footprint before the evaluation is dropped | C/SemTestsCompLit `lit_inits_no_conflict` | C/SemTestsCompLitBF `lit_bf_store_keeps_fp` |
+| `cl-hold-range` | C/Expr | litHold: a value is held for no store | C/SemTestsCompLit `lit_range_once` | |
+| `cl-store-ub` | C/Expr | RedUB.litStoreUB: a held value that cannot be stored is not undefined | C/SemTestsCompLit `lit_void_store_ub` | |
+| `cl-store-bf-ub` | C/Expr | RedUB.litStoreBFUB: a held bit-field value that cannot be written is not undefined | C/SemTestsCompLitBF `lit_bf_void_ub` | |
+| `s1-init-order` | Frontend/Slice | Slice.checkInitOrder: designators that put the list out of layout order, with a value that has a side effect or reads an object, are in the slice | tests/lean/IntakeTests `init_order_rejected` | the `slice.init-order` guards |
+| `s1-init-order-pure` | Frontend/Slice | Slice.checkInitOrder: an out-of-order list of values that read nothing is refused | tests/lean/IntakeTests `init_order_rejected` | |
+| `s1-init-order-adjacent` | Frontend/Slice | Slice.descentAt?: a position equal to the one before it is out of order | tests/lean/IntakeTests `init_order_rejected` | |
+| `s1-init-order-steps` | Frontend/Slice | Slice.checkInitOrder: a value with a side effect naming the object, with a zero or string step, is in the slice | tests/lean/IntakeTests `init_order_names_rejected` | |
+| `s1-reads-nothing-float` | Frontend/Slice | Slice.ExprNode.readsNothing: a floating constant is taken to read memory | tests/lean/IntakeTests `init_order_float_consts` | the floats-slice guards |
+| `s1-names-local-var` | Frontend/Slice | Slice.ExprNode.namesLocal: a local's name is not taken for the object being initialised | tests/lean/IntakeTests `init_order_names_rejected` | |
+| `s1-names-local-call` | Frontend/Slice | Slice.ExprNode.namesLocal: a call's arguments are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | the `set(&s.a.x)` guard |
+| `s1-names-local-comma` | Frontend/Slice | Slice.ExprNode.namesLocal: the operands of a binary operator, a comma among them, are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | |
+| `cl-zero-agg-foot` | C/Expr | Red.litZeroAgg: the zero step of a structure or union leaves its writes out of the footprint | C/SemTestsCompLit `lit_zero_split` | |
+
 ## `void *` in the intake (milestone 4, decision 46)
 
 `void *` is a slice type (`Slice.Ty.void`, a pointer's target only), the
@@ -4062,11 +4206,17 @@ conversions between pointer types of the slice are in
 | `vp-void-qual` | Frontend/Slice | CType.slice?: a pointer to qualified `void` is `void *` | tests/lean/VoidPtrTests `voidptr_qualified` | not measured |
 | `vp-ptrconv-identity` | Frontend/Slice | ptrToPtrConv: only identical pointer types | tests/lean/VoidPtrTests `voidptr_conversions` | tests/intake/accept/voidptr.c (not measured) |
 | `vp-void-arith` | Frontend/Slice | checkNoVoidArith: arithmetic on `void *` accepted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/voidptr.c (not measured) |
+| `vp-condarms-off` | Frontend/Slice | checkCondArms: a conversion of a conditional whose arms classify differently is accepted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/voidptr-cond.c (not measured) |
+| `vp-condarms-all` | Frontend/Slice | checkCondArms: every conversion of a conditional is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-nocast` | Frontend/Slice | checkCondArms: a conditional no conversion is applied to counts too | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-onearm` | Frontend/Slice | armChoices: only a conditional's first arm is a choice | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-ptrcast-chain` | C/Expr | ptrCast: a pointer conversion judged against its own operand, not the chain's start | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-elemrepr-chain` | C/Expr | elemRepr: the same, for `*(T *)(void *)&m` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-arrrepr-chain` | C/Expr | arrRepr: the same, for an index into `(T *)(void *)a` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-convbase-keep` | C/Expr | ptrConvQualOnly: a chain is not followed past a pointer conversion | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-convbase-comma` | C/Expr | ptrConvQualOnly: a chain stops at a comma expression | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-convbase-assign` | C/Expr | ptrConvQualOnly: a chain stops at an assignment | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-elemrepr-assign` | C/Expr | elemRepr: an assignment is not looked through | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-convbase-cond` | C/Expr | ptrConvQualOnly: a chain stops at a conditional | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-convbase-cond-one` | C/Expr | ptrConvQualOnly: one arm of a conditional suffices | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-base-cond` | C/Expr | elemReprBase: a conditional's arms are not followed to their starts | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |

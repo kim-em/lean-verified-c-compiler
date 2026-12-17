@@ -72,6 +72,7 @@ partial def accs (e : Ast.Expr) : List String :=
 def src : String :=
   "union u { unsigned i; unsigned char b[4]; char c; }; union u g;\n" ++
   "struct s { union u m; }; struct t { union u a[1]; }; unsigned x;\n" ++
+  "void *v; char *cp;\n" ++
   "void f(union u *p, unsigned char *q, int k) {\n" ++
   "  ((g.i = 2) != 0) + g.c;\n" ++
   "  ((g.i = 2) != 0) + g.b[1];\n" ++
@@ -134,6 +135,11 @@ def src : String :=
   "  ((g.i = 2) != 0) + *(char *)(k ? (void *)&g.c : (void *)&g.i);\n" ++
   "  ((g.i = 2) != 0) + ((union u *)(k ? (void *)&g : (void *)&g))->c;\n" ++
   "  ((g.i = 2) != 0) + ((unsigned char *)(k ? (void *)g.b : (void *)g.b))[1];\n" ++
+  "  ((g.i = 2) != 0) + *(char *)(v = &g.c);\n" ++
+  "  ((g.i = 2) != 0) + *(cp = &g.c);\n" ++
+  "  ((g.i = 2) != 0) + ((unsigned char *)(v = g.b))[1];\n" ++
+  "  ((g.i = 2) != 0) + ((union u *)(v = &g))->c;\n" ++
+  "  ((g.i = 2) != 0) + *(unsigned char *)(v = &g.i);\n" ++
   "}\n"
 
 /-- The accesses of each expression statement of `f`. -/
@@ -244,12 +250,15 @@ operand's (6.5.17p2: `((union u *)(0, (void *)&g))->c`,
 `*(char *)(0, (void *)&g.c)`, `((unsigned char *)(0, (void *)g.b))[1]`),
 and through a conditional both of whose arms are such chains (6.5.15p4:
 `*(char *)(k ? (void *)&g.c : (void *)&g.c)`, and so for `&g` and
-`g.b`),
+`g.b`), and through an assignment, whose value is the pointer it stores
+(6.5.16p3: `*(char *)(v = &g.c)`, `*(cp = &g.c)`, and so for `g.b` and
+`&g`),
 as `g.c` and `g.b[1]` are (their reads do not conflict with the store to
 `g.i`: `member_byte_read_step`), while `*(unsigned char *)(void *)&g.i`
 (and `*(unsigned char *)(0, (void *)&g.i)`, and
 `*(char *)(k ? (void *)&g.c : (void *)&g.i)`, one of whose arms points
-into `g.i`) is still a character view of `g.i`, and `((union u *)(void *)&x)->c`
+into `g.i`, which the intake refuses, `Slice.checkCondArms`, and
+`*(unsigned char *)(v = &g.i)`) is still a character view of `g.i`, and `((union u *)(void *)&x)->c`
 reaches a union through a pointer converted from another type (both
 flagged: `repr_byte_read_ub`). -/
 theorem void_roundtrip_lvalues : True := by
@@ -269,6 +278,11 @@ theorem void_roundtrip_lvalues : True := by
     expectStmt 58 ["w", "r", "r*"]
     expectStmt 59 ["w", "r", "r"]
     expectStmt 60 ["w", "r", "r"]
+    expectStmt 61 ["w", "w", "r"]
+    expectStmt 62 ["w", "w", "r"]
+    expectStmt 63 ["w", "w", "r"]
+    expectStmt 64 ["w", "w", "r"]
+    expectStmt 65 ["w", "w", "r*"]
   trivial
 
 /-! ### Unsequenced accesses -/

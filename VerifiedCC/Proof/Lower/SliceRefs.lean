@@ -131,7 +131,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .comma a b, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .assign a b, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .cond a b d, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.app (expr_rc a) (expr_rc b)) (expr_rc d)
-  | .deref e _, _, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
+  | .deref e _, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc e)
   | .addrOf e, _, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
   | .member e _ _, _, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
   | .bitField _ _ _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
@@ -217,7 +217,7 @@ theorem steps_rc (loc : SrcPos) (steps : Array InitStep) :
 mutual
 theorem stmt_rc : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st) (C.stmtRefs st)
   | _, .expr e => RC.skip (expr_rc e)
-  | loc, .init _ steps => RC.skipR (steps_rc loc steps)
+  | loc, .init _ steps => RC.skipR (RC.skipR (steps_rc loc steps))
   | loc, .block _ ⟨body⟩ => stmtList_rc loc body
   | _, .ite c t e => RC.app (RC.app (expr_rc c) (stmt_rc _ t)) (stmt_rc _ e)
   | _, .while c b => RC.app (expr_rc c) (stmt_rc _ b)

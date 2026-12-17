@@ -34,10 +34,20 @@ static void *nothing(void) { return (void *)0; }
 
 static void *gv;
 static void **gvp = &gv;
+/* Static initialisers converting to and from void *: an address constant
+   (C17 6.6p9) of another type, converted, and a void * converted back. */
+static int ga = 6;
+static void *gpa = &ga;
+static int *gpi = (void *)&ga;
+static struct node gn = { 2, 0 };
+static void *gpn = &gn;
 
 static void digit(int d) { putchar('0' + d % 10); }
 
 int main(void) {
+  /* The static initialisers, before any assignment. */
+  if (gpa != &ga || gpi != &ga || *(int *)gpa != 6 || *gpi != 6) return 10;
+  if (((struct node *)gpn)->v != 2 || gpn != (void *)&gn) return 11;
   struct node *h = 0;
   for (int i = 1; i <= 5; i++) h = push(h, i);
   if (!h) return 1;

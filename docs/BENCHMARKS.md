@@ -530,6 +530,7 @@ one directory on the shared development host:
 |---|---|---|---|---|
 | SSA destruction (SSA.md 10, PR 4) | `58b175cd` | 7 043 287 → 7 036 161 (−7 126, −0.10 %; 117 files smaller, none larger; `tests/` 254 401 → 252 903, generated 6 788 886 → 6 783 258) | 8.26 s → 8.36 s (+1.2 %, within the host's noise) | none (182 ok, 28 rejected in both) |
 | Emission with registers (SSA.md 10, PR 3; its `lean-cc` at `67c6f407`) | `0105c58e` | 7 036 161 → 5 877 756 (−1 158 405, −16.46 %; of the 177 files with code, 149 smaller, 26 larger, 2 unchanged, and 5 with no `.text` in either run; `tests/` 252 903 → 214 491, generated 6 783 258 → 5 663 265) | 8.17 s → 7.43 s (−9 %) | none (182 ok, 28 rejected in both) |
+| SSA construction (SSA.md 10, PR 5; its `lean-cc` at `c15fedd4`, after a merge of `734782ae`) | `734782ae` | 5 877 756 → 6 051 566 (+173 810, +2.96 %; of the 177 files with code, 119 larger, 58 unchanged, none smaller, and 5 with no `.text` in either run; `tests/` 214 491 → 217 243, generated 5 663 265 → 5 834 323) | 7.34 s → 7.81 s (+6 %, host load average 45 to 70) | none (182 ok, 28 rejected in both) |
 
 Destruction's saving is the 64-bit self-moves the coalescing leaves,
 which it drops; `Linearise` produces no block parameters yet, so no
@@ -541,6 +542,14 @@ register moves rather than stack accesses. The files that grow are all
 small: by at most 12 bytes and at most 12.5 % (48 bytes to 54), where a
 register's save and restore cost more than the spill-slot accesses it
 replaces.
+
+SSA construction gives each definition of a temporary its own
+temporary, so a function has more of them, and selection still zeroes
+every temporary at the function's entry (SSA.md 5.4; only the live ones
+once PR 6b lands). The growth is those zeroing moves: on `gen/ctl-18.c`
+(+3 504 bytes) the PR's assembly has 296 more `movq $0` / `movl` / `movq`
+triples of 12 bytes and no other material change. Edge copies cost
+nothing measurable: the allocator coalesces them.
 
 ## CoreMark and its run rules
 

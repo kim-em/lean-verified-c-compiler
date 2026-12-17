@@ -243,7 +243,7 @@ step for each omitted element of a partly initialised array member
 bytes of the run (`zrun_cstar`), and the loop then reaches the same
 memory. A `char a[16384]` member initialised so is 2.7 KB of object
 code, not 1.9 MB. The proof's
-expression match gained `ML.member` and a third kind of decomposition
+expression match gained `MLAt.member` and a third kind of decomposition
 head, a designator with code of its own (`OwnL`, `ownL_step`).
 
 Still rejected, with fixtures in `tests/intake/reject`: assignment and
@@ -460,8 +460,8 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
   (`ovfVal_flag`), by `omega`; for a product, `hi_word` and `mul_words`
   give its words (with `grind` for the ring identities of the 32-bit
   split) and `mul_range` its range. The match has two new states: the
-  operands' code running (`MR.overflow`, with `MArgs`) and the `set`s
-  running on values (`MR.ovfTail`, `OvfTail`), and C steps at the store
+  operands' code running (`MRAt.overflow`, with `MArgs`) and the `set`s
+  running on values (`MRAt.ovfTail`, `OvfTail`), and C steps at the store
   (`Proof/Lower/ExprOverflow.lean`, `ovf_heads`). Operands that are not
   two integers and a pointer, or whose accesses conflict, and a store
   with no lowered step, make C go wrong.
@@ -518,7 +518,7 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   8-byte pieces, then `n % 8` 1-byte pieces, each through a fresh scratch
   register (`Rules.copyTile`); a copy of 0 bytes is one `mov`, so no tile
   is empty.
-* In the proofs, `MR.memcpy` (with `MArgs`) matches the operands' code
+* In the proofs, `MRAt.memcpy` (with `MArgs`) matches the operands' code
   running, and `CopyHead` the `copy` (`Proof/Lower/ExprMemcpy.lean`,
   `copy_heads`): C catches up on the operands, and the `copy`'s step is
   C's `Red.memcpy` or `Red.memcpyZero` (`copyLen_eq`: the lowered size is
@@ -573,6 +573,17 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   own type, the frontend's identity `cast`, stays refused
   (`tests/intake/reject/ptrcast.c`), as do `pointerToInt` and
   `intToPointer` (`ptrtoint.c`, `staticcast.c`).
+* `Slice.checkCondArms` (interim, Codex round 5 on #221): `*q`, where
+  `q` converts a pointer chosen by a conditional whose arms the semantics
+  classifies differently (`C.elemRepr`: one a member, the other possibly
+  a representation), is refused (`slice.expr`,
+  `tests/intake/reject/voidptr-cond.c`):
+  `*(char *)(k ? (void *)&g.c : (void *)&g.i)`. The semantics classifies
+  the access before the arm is chosen, so it would flag it for either
+  choice, while C17 6.5.15p4 evaluates only one arm. Arms classified
+  alike (`*(char *)(k ? (void *)&g.c : (void *)&g.c)`) and a conditional
+  that no conversion is applied to (`*(k ? &g.c : q)`) stay in.
+  Subobject provenance (ledger decision 52) lifts the refusal.
 * `Slice.checkNoVoidArith`: `p + i`, `p - i`, `++p`, `p += i` on a
   `void *` are refused (`slice.expr`, `tests/intake/reject/voidptr.c`):
   C17 6.5.6p2 asks a pointer to a complete object type; GCC's arithmetic
@@ -625,5 +636,6 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   through a member*; Codex round 2 on #221): `((union U *)(void *)&u)->c`
   is a member access, as `u.c` is, where before every conversion to
   another type, the round trip's included, was taken as a cast. The chain
-  is followed through comma expressions' right operands and both arms of
-  a conditional (Codex rounds 3 and 4).
+  is followed through comma expressions' right operands, assignments'
+  right operands (6.5.16p3) and both arms of a conditional (Codex rounds
+  3 to 5).

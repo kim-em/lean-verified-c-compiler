@@ -196,12 +196,12 @@ theorem res_deref (_hS : Setting Γ X) {x : Expr} {sb : Bool} {ty : QualType} {c
   have ho := ObjTy.of_mk hs.check trivial
   have hn := (checkExpr_mk hs.check).2.1
   have hc := hs.comp
-  simp only [checkNode] at hn
+  simp only [checkNode, rej_append, isEmpty_append] at hn
   simp only [compExpr, compNode] at hc
   cases hw with
   | deref hC hok hx =>
     obtain ⟨hcat, hxc, -, hm⟩ := hok
-    obtain ⟨hxe, hxv⟩ := (ih hx (hs.child hn hc (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hxc
+    obtain ⟨hxe, hxv⟩ := (ih hx (hs.child hn.2 hc (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hxc
     refine Res.lv hcat ?_ ho
     simp only [Typed.lvalue, Bool.and_eq_true]
     refine ⟨hxe, isPtr_of hxv ?_⟩

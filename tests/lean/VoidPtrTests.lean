@@ -126,6 +126,15 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "void *f(void *p) { return &*p; }") ["slice.type"]
   run_tac expectEq (rejections "unsigned long f(void *p) { return (unsigned long)p; }") ["slice.conv"]
   run_tac expectEq (rejections "void *f(unsigned long x) { return (void *)x; }") ["slice.conv"]
+  -- A pointer conversion of a conditional whose arms the semantics
+  -- classifies differently (a member, a representation) is refused until
+  -- subobject provenance (`Slice.checkCondArms`); arms alike stay in, and
+  -- so does a conditional no conversion is applied to.
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return *(char *)(k ? (void *)&g.c : (void *)&g.i); }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; unsigned x; char f(int k) { return ((union u *)(k ? (void *)&g : (void *)&x))->c; }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return *(char *)(k ? (void *)&g.c : (void *)&g.c); }") []
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return ((union u *)(k ? (void *)&g : (void *)&g))->c; }") []
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, char *q) { return *(k ? &g.c : q); }") []
   -- Arithmetic on other pointers is still in.
   run_tac expectEq (rejections "char *f(void *p) { return (char *)p + 1; }") []
   trivial
