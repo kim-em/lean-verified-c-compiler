@@ -3505,14 +3505,50 @@ element (6.5.2.1p2, 6.3.2.1p3, 6.5.6p8), `*&e` what `e` designates
 the address of such an element (`*(&g.b[0] + 1)`, `&*q` being `q`) and
 through pointer conversions that change only qualifiers
 between pointers to the same integer type (`*(const char *)&g.c`,
-6.3.2.3p2; `qualOnlyPtrConv`, `elemRepr`, `arrRepr`). An index added to
+6.3.2.3p2; `qualOnlyPtrConv`, `elemRepr`, `arrRepr`). A chain of pointer
+conversions and identity casts, through the right operands of comma
+expressions (whose value is that operand's, 6.5.17p2) and of assignments
+(whose value is the pointer stored, 6.5.16p3), both arms of
+conditionals (each judged on its own, 6.5.15p4), and the operand `q` of
+`&*q` (which is `q`, 6.5.3.2p3) and of a literal `q + 0` or `q - 0` (which is `q`
+when it is defined: its evaluation still needs `q` to point into an
+object or one past it, 6.5.6p8; the classifier looks through it
+regardless), is judged by the
+pointer it starts from
+(`ptrConvQualOnly`, `ptrCastBase`, `elemReprBase`, `arrReprBase`): a pointer
+converted to another type and back, where defined, compares equal to
+the original (6.3.2.3p1, p7), and in this model it is the same pointer
+(`Conv.ptrToPtr` and `Conv.castPtr` keep the value, provenance
+included), so `((union u *)(void *)&g)->c` and `*(char *)(void *)&g.c` are member
+accesses as `g.c` is, while `*(unsigned char *)(void *)&g.i` is a
+character view of `g.i` (`void_roundtrip_lvalues`). The void-pointer
+intake, #221, admits the round trips through `void *`, which access what
+their start designates (the first two; conservative: it may refuse other
+round trips, #361); it refuses the character view written inline
+(`slice.pun`, docs/design/SLICES.md, *`void *`*), as it refuses every
+byte access the classification flags only because of such a conversion. This syntactic classification is a
+model rule, to be replaced by subobject provenance (ledger decision 52,
+after the C17-profile redesign). It is also conservative for a
+conditional: an access through `k ? a : b` is flagged if either arm's
+would be, though only one arm is evaluated (6.5.15p4). Under a pointer
+conversion, where the arms may classify differently
+(`*(char *)(k ? (void *)&g.c : (void *)&g.i)`, flagged even when `k`
+selects `g.c`; also nested in an arm of another conditional, and for a
+member access, by `ptrCast`), and above every conversion when an arm
+goes through one between different slice types, qualifiers erased, and
+the arms classify differently (`*(k ? &g.c : (char *)&g.i)`; not
+`*(k ? (char *)(void *)&g.c : &g.c)`, whose arms are alike, nor
+`*(k ? (const char *)&g.c : q)`, whose conversion changes only
+qualifiers), the intake refuses the access as an interim measure
+(`Slice.checkCondArms`, docs/design/SLICES.md, *`void *`*). Decision 52
+lifts the refusal. An index added to
 the address of a non-array member (`*(&g.c + 1)`) is flagged: the
 pointer is past `g.c` (6.5.6p7, p8), so the semantics does not exempt
 it; the constant 0 is not (`*(&g.c + 0)` and `*((&g.c + 0) + 0)`
-designate `g.c`). Any other lvalue, a dereferenced
-pointer in particular (`*(unsigned char *)&x`, `*q`, `q[1]`), is
-flagged (every access rule records it, the register outputs of an
-inline assembly block included, through `AsmItem.repr`). Only a flagged
+designate `g.c`). Which other lvalues are flagged: see `C.lvRepr`,
+`C.elemRepr`, `C.arrRepr` (`*(unsigned char *)&x` and `*q` are; the
+access rules record the flag, the register outputs of an inline
+assembly block included, through `AsmItem.repr`). Only a flagged
 byte access is checked against
 the overlapping wider accesses. With `union u { unsigned i; unsigned
 char b[4]; char c; } g;`, `((g.i = 2) != 0) + g.c`,
@@ -10337,6 +10373,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issues #358, #406) |
+| Alignment | 6.3.2.3p2, 6.5.9p2 | blocking: #406, `p == q` for `void **p` and `void *const *q` (admitted since #221; see #406) |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 
 
@@ -11432,7 +11469,12 @@ checked for compatibility (*Type compatibility*).
   form not listed in *Byte accesses through a member*, and a member
   reached through a converted pointer even when the conversion is back
   to the enclosing union (`((union u *)&g.i)->c`, which 6.7.2.1p16 makes
-  designate `g.c`): any pointer
+  designate `g.c`; the intake accepts a conversion to a structure or
+  union pointer only in recognised forms, a round trip, a conversion of
+  a pointer read from an object or returned by a call, or a chain
+  starting at a null pointer constant, and refuses this
+  one, `Slice.checkBackCast`, decision 72, until subobject provenance,
+  ledger decision 52, widens the list): any pointer
   spelling other than the listed ones (conditional arms, pointer
   arithmetic, and the rest) is classified conservatively, pending
   pointer provenance. With an unsequenced access to a wider member these
@@ -11576,6 +11618,19 @@ checked for compatibility (*Type compatibility*).
   composite case and `Conv` no composite table. More defined than C. <a id="c17-106"></a>*More defined than C17 (6.3.2.3p7): forbids* inferring a structure's, union's, enumerated, atomic-aggregate, complex or x87 `long double` type's alignment from the conversion alone (folding a later test of the pointer's low bits, or a vector access the conversion alone would justify), and treating the conversion itself as undefined; a whole-aggregate load or store through the pointer still checks `objAlign` (`Red.loadAgg`, `Red.assignAgg`, `Mem.Resolve`), so alignment-based accesses at such an access stay allowed. The
   fix, queued as one trusted follow-up, gives `Conv` the unit's table so
   that `ptrAlign` uses the composite's alignment.
+  Since the `void *` slice (docs/design/SLICES.md, *`void *`*) the
+  intake accepts some conversions to a structure or union pointer (see
+  `Slice.checkBackCast`; `(struct S *)(void *)&s`, `(struct S *)malloc(n)`,
+  `(struct S *)(char *)(void *)0`); the
+  enumerated, atomic, complex and x87 pointees above, and pointers to
+  arrays of structures, stay outside the slice; the
+  compiled code keeps the pointer unchanged, as `Conv.ptrToPtr` does
+  where it is defined, so the gap only makes C more defined than it is
+  and does not affect what is compiled. The queued conv-align follow-up
+  closes this gap. It does not touch the other exemption, which stays a
+  model choice: a conversion **from** `void *` (`struct S *s = v`, `int
+  *p = v`) checks no alignment for any destination type (`fromVoidPtr`,
+  *Alignment*, and the entry on `void *` round trips below).
 * `Step.initAgg` zeroes an automatic structure or union declared
   without an initialiser (`struct S s;`, for which the frontend emits
   `init s #[]`), or an array (of arrays) of them (`struct S a[2][3];`),
@@ -11915,7 +11970,18 @@ checked for compatibility (*Type compatibility*).
   non-`void` type and back is undefined at the conversion back, although
   C17 6.3.2.3p7 defines that round trip when the intermediate pointer is
   aligned: the semantics does not record the type a pointer value came
-  from. *Less defined than C17 (6.3.2.3p7): kept out by* `slice.conv` (tests/intake/reject/ptrcast.c) and `slice.type` (tests/intake/reject/voidptr.c).
+  from. The intake keeps this out of reach (#221, decision 72): it
+  refuses a conversion from a pointer other than `void *` to a pointer
+  type of a stricter alignment (`Slice.checkBackCast`: `(int
+  *)(unsigned char *)p`), while `(int *)(void *)(unsigned char *)p`,
+  checked by no alignment, is in. Less defined than C17 (6.3.2.3p7),
+  kept out by `Slice.checkBackCast` (tests/lean/VoidPtrTests
+  `voidptr_outside`, the `slice.conv` assertions on `(int *)(unsigned
+  char *)p`). The alignment is approximated by `Ty.size`, in which a
+  structure or union counts as 1: `(int *)p` of a `struct s { int a; }
+  *p` is refused although the alignments are equal (C17 6.7.2.1p15
+  makes it point to `a`), and a structure or union destination is
+  judged by the separate back-cast check.
 * The target lifting (`Target/X64/Open.lean`, docs/TARGET-SEMANTICS.md)
   carries these events (lanes G2 and G3): the `EnvOp.alloc`/`EnvOp.free`
   annotations and the silent environment step, the callee address of

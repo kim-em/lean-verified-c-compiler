@@ -120,9 +120,11 @@ prologue's extensions) were already width-general.
   slice (`Slice.QualType.slice?`: an integer type of the supported
   kinds above, `const` or not but not `volatile` (`Slice.sliceQuals`),
   `_Bool` included (`Slice.intKindOk`: not `__int128` or
-  `unsigned __int128`), or such a pointer to a slice type; so not from an enumerated type, which C17 counts among the
-  integer types but the slice does not take, a floating type, a
-  structure or a `void *`; issues #54, #62)
+  `unsigned __int128`), or such a pointer to a slice type, a structure
+  or union, or `void` (since *`void *`*, below; `const void *` too); so
+  not from an enumerated type, which C17 counts among the integer types
+  but the slice does not take, a floating type, a structure, or a
+  `volatile void *`; issues #54, #62)
   (`Slice.toBoolConv`,
   `Typed`'s `.conv .toBool` clause) and is lowered as the truth of its
   operand: `x != 0` (`Lower`'s `.conv .toBool` case, via `condOf`), so
@@ -154,10 +156,12 @@ stays refused, and so does the alignment of an aligned typedef.
 
 * `Slice.sliceQuals`: no `volatile` and no alignment. `QualType.slice?`,
   `object?` and `compObject?` admit these qualifiers at every level and
-  forget them: a `Slice.Ty` has none. `void` and the floating types
-  (behind their flag) stay unqualified (`isVoidTy`, `QualType.flt?`):
-  `const void *` is no slice type. `__builtin_memcpy` is the one
-  exception, as before: its result is an unqualified `void *`
+  forget them: a `Slice.Ty` has none. The floating types (behind their
+  flag) stay unqualified (`QualType.flt?`), and so does `void` as a
+  type of its own (`isVoidTy`); as a pointer's target `void` takes the
+  slice's qualifiers too (`CType.slice?`, since *`void *`* below):
+  `const void *` is a slice type, `volatile void *` is not.
+  `__builtin_memcpy`'s result is an unqualified `void *`
   (`isPlainVoidPtrTy`), and its source operand is the frontend's
   conversion to `const void *` (C17 7.24.2.1p1; `Typed.qIsVoidPtr`, *the
   pointers* in *`__builtin_memcpy`* below). The error messages say
@@ -222,9 +226,8 @@ semantics does not yet track `const` per member (docs/C-SEMANTICS.md,
 *Writability*): a store through a pointer to a `const` member would be
 defined there, though C17 6.7.3p6 makes it undefined. A semantics PR
 for per-member `const` lifts the refusal. Also `volatile` at any level
-(`tests/intake/reject/volatile.c`), qualified floating types, and
-`const void *` and other qualified `void` pointers outside
-`__builtin_memcpy` (the `void *` slice).
+(`tests/intake/reject/volatile.c`; `volatile void *` and `const volatile
+void *`: VoidPtrTests `voidptr_qualified`) and qualified floating types.
 
 Tests: `tests/intake/accept/const.c` (replacing the rejection fixture
 `const.c`; with calls through prototypes whose parameters' qualifiers
@@ -237,13 +240,14 @@ and `<stdlib.h>` functions (hosted, so checked, not linked); `tests/lean/IntakeT
 The glibc declarations of `<string.h>`, `<stdio.h>` and `<stdlib.h>`
 with `const` and `restrict` parameters are now in the intake when called
 (`strlen`, `strcpy`, `strcmp`, `strchr`, `strtol`, `puts`, `fputs`,
-`fopen`, `getenv`, ...). A call site may still be refused for its
-arguments: glibc's `NULL` is `((void *)0)`, a null pointer constant (C17
-6.3.2.3p3) whose `void *` type the slice refuses, so `strtol(s, NULL,
-10)` is refused (`slice.type`) where `strtol(s, 0, 10)` is in, until the
-`void *` slice. Those still refused fail for other reasons:
-`void *` parameters or results (`memcpy`, `memset`, `memcmp`, `malloc`,
-`free`, `fread`, `fwrite`), `double` results (`atof`, `strtod`),
+`fopen`, `getenv`, ...). Since the `void *` slice (*`void *`*, below)
+the host headers' `NULL`, `((void *)0)`, a null pointer constant (C17 6.3.2.3p3), is
+in too, so `strtol(s, NULL, 10)` is (`tests/run.sh`'s qualifiers header
+test; it was refused, `slice.type`, before
+that slice), and so are the functions with `void *` and `const void *`
+parameters or results (`memcpy`, `memset`, `memcmp`, `malloc`, `free`,
+`fread`, `fwrite`). Those still refused fail for other reasons:
+`double` results (`atof`, `strtod`),
 variadic functions (`printf`, `sprintf`, `snprintf`), `_Noreturn`
 (`abort`, `exit`).
 
@@ -616,13 +620,18 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   (`slice.expr`, *the size of __builtin_memcpy must be an integer literal
   (possibly cast) or a sizeof, from 0 to 4096, ...*), and so is a negative
   constant or one above 4096 (`4097`, `4096 + 1`). A call of the
-  library's `memcpy` stays a call, of a function returning `void *`,
-  outside the slice (`slice.type`).
-* The pointers (`Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`): the
-  frontend converts each to `void *` or `const void *`
-  (`pointerToPointer`); the operand under that conversion must be a
-  pointer of the slice. `void *` itself is not a slice type, so a
-  `void *` variable is refused. `Typed`'s `pointerToPointer` rule admits
+  library's `memcpy` stays a call, of an external function (under
+  `Contract.any` by default), whose source parameter is a `const void *`: in the
+  slice since `const void *` is (*`void *`*, below;
+  `tests/intake/accept-libc/memcpy.c`).
+* The pointers: for the required shape and type, see
+  `Slice.checkMemcpyPtr` and `Typed.memcpyPtrOk`. A bare `void *` destination, and a bare
+  `const void *` source, are refused
+  (`slice.expr`), although `void *` is now a slice type (*`void *`*,
+  below), while a cast to `void *` from another pointer type
+  (`__builtin_memcpy((void *)&dst, s, sizeof dst)`) is accepted; a `void *`
+  source is converted to `const void *` and is accepted
+  (VoidPtrTests `voidptr_conversions`). `Typed`'s `pointerToPointer` rule admits
   an unqualified `void *` or `const void *` result for this.
 * The decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
   decision-72 refusals*): two rules, each refusing the copy
@@ -662,9 +671,12 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   `for (__builtin_memcpy(p, q, 4); 0;) ;` copies once, before the first
   test of the condition, though the body never runs. Any other use (`if
   (__builtin_memcpy(d, s, 4))`, one copy's value as another's source, a
-  `return` of it) is refused (`slice.expr`, *the value of __builtin_memcpy
-  is used*), as is a comma whose right operand is the copy (of type
-  `void *`, `slice.type`).
+  `return` of it, a comma whose right operand is the copy) is refused
+  (`slice.expr`, *the value of __builtin_memcpy is used*). The rule is
+  on the copy's immediate position in the tree: a comma whose right
+  operand is the copy is refused even when the comma's own value is
+  discarded (`(0, __builtin_memcpy(d, s, 4));`), though C17 6.5.17p2
+  and 6.8.3p2 discard the copy's value there too.
 * The lowering gives the pointers' code, then one `copy pd ps n`
   (`IR.Instr.copy`, `InstrStep.copy` and `copyZero`, the same conditions
   as `Red.memcpy` and `Red.memcpyZero`). Selection copies `n / 8`
@@ -688,3 +700,220 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
 Missing: a size that is not a constant (a loop of byte copies, or a call
 to the C library), sizes above 4096, other constant expressions as the
 size, and uses of the value.
+
+## `void *` (milestone 4, decision 46)
+
+The intake now accepts `void *` and the conversions between it and the
+other pointer types of the slice (C17 6.3.2.3p1), so that programs using
+the C library's allocation and memory functions compile. The conversion
+rule needed no change: `Conv.ptrToPtr` keeps a pointer value (its
+premises: see `Conv.ptrToPtr` and docs/C-SEMANTICS.md, *Alignment*), and `nullToPointer` gives the null pointer for
+`0` and keeps `(void *)0`. The semantics did change in one trusted rule,
+the access footprints (`VerifiedCCSpec/C/Expr.lean`): a chain of pointer
+conversions is judged by where it starts (`C.ptrConvQualOnly`, below),
+which changes which unsequenced accesses are undefined.
+
+* `Slice.Ty.void`, `void` as a pointer's target only (as `Ty.comp`):
+  `CType.slice?` gives `.ptr .void` for a pointer to `void` of the
+  slice's qualifiers (`sliceQuals`: `const` or not, not `volatile`), so
+  `void *` and `const void *` objects, parameters and results, `void **`,
+  calls passing and returning them, comparisons, truth values and
+  `toBool` are in through the existing rules, and so are calls of the
+  library's `malloc`, `free`, `memset` and `memcpy` (the frontend drops
+  the top-level `restrict` of their parameters). A pointer to `volatile
+  void` is not (the qualifiers slice refuses `volatile`).
+* `Slice.ptrToPtrConv`: a `pointerToPointer` conversion between any two
+  pointer types of the slice, implicit (assignment, initialisation,
+  argument passing, return, the result type of `?:` (C17 6.5.15p6), and
+  the operands of a comparison) or cast (lean-c-frontend `docs/AST.md`, *Conversions*: a
+  cast between different pointer types is `pointerToPointer` with
+  `fromCast`). For an equality between `int *ip` and `void *vp`, C17
+  6.5.9p5 converts `ip` to `void *`, while the frontend (`comparison`)
+  converts the right operand to the left operand's type, so `vp == ip`
+  compares two `void *` and `ip == vp` two `int *`. In this model the
+  result is the same either way: a conversion keeps the pointer's value,
+  and one from `void *` checks no alignment (`fromVoidPtr`). For a
+  structure or union pointer `p` the order matters to the intake:
+  `p == (0, v)` converts `v` to the structure pointer, a conversion
+  `Slice.checkBackCast` refuses (below), while `(0, v) == p` is in; a
+  null pointer constant (`p == NULL` with the host headers' `((void *)0)`) is in
+  in either order (`Slice.nullStart`). This is the slice's rule on the frontend's elaborated
+node: an implicit conversion still has to satisfy C's constraints, which
+the frontend checks first (`int *f(long *p) { return p; }`
+violates C17 6.8.6.4p3 and 6.5.16.1p1 and is refused
+there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
+`(long *)` of an `int *` is refused by the alignment rule below). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
+  `(int *)v` and `(unsigned char *)&x` are in. A conversion from a
+  pointer other than `void *` to a pointer type of a stricter alignment
+  (`(int *)cp` for a `char *cp`, `(long *)ip`) is refused
+  (`Slice.checkBackCast`, `slice.conv`; decision 72; the alignment is
+  approximated by `Ty.size`, in which a structure or union counts as 1,
+  so `(int *)p` of a `struct s { long a; } *p` is refused too, and a
+  structure or union destination is left to the back-cast check below): `Conv.ptrToPtr`
+  checks the destination's alignment, so the round trip of an `int *`
+  not aligned for `int` (a foreign caller's) through `unsigned char *`,
+  which C17 6.3.2.3p7 defines, would be undefined (docs/C-SEMANTICS.md,
+  *Known imprecisions*); through `void *` (`(int *)(void *)cp`) it is
+  in. A cast of a pointer to its
+  own type, the frontend's identity `cast`, stays refused
+  (`tests/intake/reject/ptrcast.c`), as do `pointerToInt` and
+  `intToPointer` (`ptrtoint.c`, `staticcast.c`).
+* `Slice.checkCondArms` (interim, Codex rounds 5 to 8 on #221): an
+  access through `q` is refused (`slice.expr`,
+  `tests/intake/reject/voidptr-cond.c`) when `q` goes through a pointer
+  conversion whose starts, through the arms of the conditionals of its
+  chain, the semantics classifies differently (see `Slice.checkCondArms`): `*(char *)(k ? (void *)&g.c : (void
+  *)&g.i)` (`Slice.mixedConv`), or past a start, below a conversion,
+  through a conditional whose arms differ
+  (`*(unsigned char *)(void *)((k ? g.b : (unsigned char *)&g.i) + 1)`), or through a
+  conditional above every conversion, its arms differing, one of them
+  going through a conversion between different slice types, qualifiers
+  erased (`Slice.convIn`: `*(k ? (const char *)&g.c : q)` has none;
+  `*(k ? &g.c : (char *)&g.i)`, and `*(k ? &g.c : (void *)0)`, the null
+  pointer constant `(void *)0` converted to `char *`; not `*(k ? &g.c :
+  0)`). The semantics classifies the access
+  before the arm is chosen, so it would flag it for either choice, while
+  C17 6.5.15p4 evaluates only one arm. A chain of conversions is judged
+  as a whole, against its final destination, as the semantics judges it
+  (`C.ptrConvQualOnly` follows the chain to its starts):
+  `*(unsigned char *)(void *)(char *)(k ? (void *)&g.c : (void *)&g.i)`
+  passes this check, both starts being flagged against `unsigned char *`
+  (a `char` member is no `unsigned char`), though `*(char *)` of the
+  inner chain alone would be refused (the access is still refused, as a
+  type-changing conversion used inline, `slice.pun`, below). A separate conversion reached below a chain's
+  start (through pointer arithmetic or the address or decay of a member;
+  the classifier looks through `&*q`, C17 6.5.3.2p3, and through a
+  literal `q + 0` or `q - 0`, whose evaluation still needs `q` to point
+  into an object or one past it, 6.5.6p8, as part of the chain) is judged on its own, so a sibling arm cannot mask it, and the
+  check is polynomial, not one classification per combination of arms. `*q` is
+  judged as `C.elemRepr` judges it (`C.arrRepr` below an index other
+  than the literal 0; `(&g.c)[0]` stays with `C.elemRepr`) and a
+  member of `*q` as `C.ptrCast` does (`checkMemberCondArms`). Because
+  the intake does not see the context of `*q`, it checks `*q` with
+  `C.elemRepr` also as a member's operand, which is conservative:
+  `((union u *)(k ? (void *)p : (void *)&g))->c` is refused, though both
+  arms are member bases. Starts classified alike
+  (`*(char *)(k ? (void *)&g.c : (void *)&g.c)`) and a conditional that
+  no conversion is applied to and whose arms go through none between
+  different types (`*(k ? &g.c : q)`, in before the void-pointer intake)
+  pass this check; the access may still be refused by `slice.pun`
+  (below: `*(char *)(k ? (void *)&g.i : (void *)&h.i)`, both arms
+  representations, is a conditional outside its recognised forms). Subobject
+  provenance (ledger decision 52) lifts the refusal.
+* `Slice.checkBackCast` (interim, Codex rounds 13 to 16 on #221;
+  decision 72): a conversion to a pointer to a structure or union is
+  accepted only in recognised forms, and refused (`slice.conv`)
+  otherwise. Recognised: a chain starting at a null pointer constant (`Slice.nullStart`:
+  `p == (void *)0`, whose right operand the frontend converts to the
+  type of `p`); a round trip, every start of its chain of that
+  type up to qualifiers (`Slice.startsTC`: `(union u *)(void *)&g`,
+  `(struct s *)(void *)&o.in`); a chain of conversions applied directly
+  to a pointer read from an object or returned by a call
+  (`Slice.directBase`: `(struct s *)malloc(n)`, `(struct s *)v`,
+  `(struct node *)n->next`). Refused: everything else, such as the address of
+  a member, or of an object, of another type, and pointer arithmetic
+  between the conversions that hides the chain's start (a literal `+ 0`
+  or `- 0` does not: `(struct s *)((char *)(void *)&g.in + 0)` is a
+  round trip) (`(union u *)&g.i`, `(union u *)(void
+  *)&g.i`, `(struct s *)g.b`, `(union u *)((unsigned char *)&g.i + 1 -
+  1)`, `((union u *)&h)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make
+  many of these point to an enclosing or first-member object, so a
+  member access through them designates a declared member, which the
+  semantics classifies by syntax as a possible representation access
+  (`C.ptrCast`): a spurious unsequenced conflict. The list is
+  conservative; subobject provenance (ledger decision 52) widens it.
+* `slice.pun` (interim, Codex rounds 14 to 16 on #221; decision 72;
+  `Slice.tcIn`, `Slice.goodPun`, checked with `Slice.checkCondArms`): an
+  access (`*q`, `q[i]`, a member of `*q`) through a pointer conversion
+  that is not a round trip (`tcIn`) is accepted only in a recognised
+  form, and refused ("a type-changing pointer conversion used inline for
+  an access") otherwise. Recognised: `*q` or `q[i]` (not a member of
+  `*q`) with `q` a chain of conversions applied directly to a pointer
+  read from an object or returned by a call (`*(int *)p`,
+  `((unsigned char *)p)[i]`, `*((int *)v + 1)`), which the semantics
+  classifies as it does `*p`. Round trips through `void *` alone
+  (`*(int *)(void *)p`, `((union u *)(void *)&g)->c`) and qualifier-only
+  conversions (`*(int *const *)&p`, as main admitted) are no type
+  change. Conservative: may refuse a round trip through an intermediate
+  object pointer type and an access whose `*` an `&` cancels (C17
+  6.5.3.2p3) (see `Slice.goodPun`); both are listed in #361.
+  Refused: everything else, such as
+  type-punned accesses written inline (`*(unsigned char *)&g.i`,
+  `((unsigned char *)&x)[1]`), arithmetic or computed offsets between
+  or below the conversions (`((union u *)((unsigned char *)&g + 1 -
+  1))->c`, `*(unsigned char *)(void *)(&g.s + (0 + 0))`), conditionals,
+  and any member access through a type-changing conversion
+  (`((struct s *)v)->a`, `((struct s *)malloc(n))->a`; through a
+  variable it is in: `struct s *p = (struct s *)malloc(n); p->a`). C17
+  makes many of these designate a declared member, which the syntactic
+  classification cannot tell from a representation access, so an
+  unsequenced store to an overlapping member would be a spurious
+  conflict. The list is conservative; subobject provenance (ledger
+  decision 52) widens it.
+* `Slice.checkNoVoidArith`: `p + i`, `p - i`, `++p`, `p += i` on a
+  `void *` are refused (`slice.expr`, `VoidPtrTests` `voidptr_outside`;
+  `tests/intake/reject/voidptr.c` for `p + i`):
+  C17 6.5.6p2 (`p + i`) and p3 (`p - i`), 6.5.3.1p2 (`++p`) and
+  6.5.16.2p1, p3 (`p += i`) ask a pointer to a complete object type; GCC's arithmetic
+  on `void *` is an extension. In the default GNU dialect the check sees
+  the elaborated program, so arithmetic in an unevaluated operand the
+  frontend folds away is not seen: `sizeof(p + 1)` is accepted, with
+  GCC's value 8 (the size of a `void *`). It is a constant, and no
+  arithmetic is evaluated. Under `-std=c17` the frontend refuses the
+  arithmetic itself, `sizeof` or not (`expr.pointer-arith`). `*p` of a `void *` has type `void`, no
+  object type of the slice (`slice.type`), and so is refused also as the
+  operand of `&`: `&*p`, which C17 6.5.3.2p3 makes `p` with neither
+  operator evaluated, is outside the slice (write `p`).
+* `Typed` needed no change: its `pointerToPointer` rule already asked a
+  pointer operand of the slice and a pointer or `void *` result (for
+  `__builtin_memcpy`), and `isPtr` and `qIsPtr` now include `void *`.
+* The lowering needed no change: a pointer conversion emits no code
+  (`Lower`'s `pointerToPointer` case, `cu_ptrPtr`), and `void *` lowers
+  to the pointer type. The proofs gained the `Ty.void` cases (`sty`,
+  `ptr_slice`, `slice_compat`: `void *` is compatible with no other slice
+  pointer type, `tyCompat`), and `voidPtr_slice` now says that a pointer
+  to `void` of the slice is `void *` (so the value of `__builtin_memcpy`,
+  the destination pointer, is a pointer value, `valOk_voidPtr`).
+* The library functions are external calls under their contracts
+  (docs/C-SEMANTICS.md, *External contracts*). None of `malloc`, `free`,
+  `memset` or `memcpy` has a specific contract in the repository: an
+  environment that gives none has the default `Contract.any`
+  (`EnvSpec.contract`); what refinement then covers, under its image and
+  environment premises: see `RefinesStatement` and *What the traces cover*
+  in `VerifiedCCSpec/Correctness.lean`. The safety corollary (`SafeStatement`) applies, as always, to
+  a program that is safe in the given environment; the repository
+  supplies no libc-specific environment whose contracts guarantee what
+  a caller relies on to be safe (for `malloc(n)` with `n > 0`, a
+  non-null result is a fresh, writable object of `n` bytes, while a
+  non-null result of `malloc(0)` may be copied, compared and passed to
+  `free` but not used to access an object, C17 7.22.3p1; `memset` writes only its range), and the default
+  `Contract.any` does not guarantee a dereferenceable result, even after
+  a null check.
+  A user may supply such an environment; the repository's libc
+  contracts are queued as their own item.
+* Tests: `tests/lean/VoidPtrTests.lean` (the forms accepted and refused,
+  and that a conversion lowers to no code; the named tests of the intake
+  mutations `vp-*`), `VerifiedCC/C/SemTestsCharMember.lean`
+  `void_roundtrip_lvalues` and `load_roundtrip_touch` (the footprint
+  flags of the chains; `void_roundtrip_lvalues` is the named test of the
+  `vp-*` mutations of `C/Expr.lean`), `tests/intake/accept/voidptr.c` (`void *` across
+  the ABI to a foreign allocator, end to end against gcc, linked with the
+  C library and freestanding), and `tests/intake/accept-libc/list.c` (a
+  linked list of `malloc`'d nodes, `memset` and `__builtin_memcpy` of a
+  structure, with the real headers, linked with the C library only:
+  `tests/run.sh`'s *accept-libc*), `tests/intake/accept-libc/memcpy.c`
+  (the library's `memcpy` of a structure, an array and a member, called
+  through the C library), the difftest generator's opt-in
+  feature `voidptr` (an `int` reached through `void *` and back,
+  implicitly and by casts; check_slice.py `--allow voidptr`), and the
+  Cerberus probe `p40_void_roundtrip` (outside the spike's overlap,
+  `Specified(7)`).
+* In the semantics, a chain of pointer conversions is now judged by the
+  pointer it starts from when deciding whether an access may be to a
+  representation (`C.ptrConvQualOnly`; docs/C-SEMANTICS.md, *Byte accesses
+  through a member*; Codex round 2 on #221): `((union U *)(void *)&u)->c`
+  is a member access, as `u.c` is, where before every conversion to
+  another type, the round trip's included, was taken as a cast. The chain
+  is followed through comma expressions' right operands, assignments'
+  right operands (6.5.16p3) and both arms of a conditional (Codex rounds
+  3 to 5).
