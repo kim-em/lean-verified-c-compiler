@@ -340,9 +340,8 @@ bounded in total. A recursion as deep as C17's abstract machine allows
 6.2.5p9) has an infinite silent execution with no undefined step from an
 activation of `f` satisfying `SemTestsRecursion.Inv`, at any depth
 (`SemTestsRecursion.recursion_diverges`, an existential suffix witness;
-that no execution is undefined is #350), and a placement exists for any
-number of allocations of objects that each fit alone
-(`SemTestsDeep.deep_places`, `deep_recursion_places`: `2 ^ 50` four-byte
+that no execution is undefined is #350), and a placement exists for
+any number of four-byte blocks (`SemTestsDeep.deep_places`, `deep_recursion_places`: `2 ^ 50` four-byte
 blocks, a synthetic placement witness, not an execution of a
 terminating recursion, which is #350 too). The target's stack exhaustion
 is the target's permitted fault (`Open.Step.guard`), after a prefix of
@@ -432,7 +431,8 @@ that block is at `0x7ffffffc` and is undefined, although other
 placements give it a result (`compound_placement_ub`).
 `RedUB.ptrToIntRange` is the instance for the conversion. Calls are not
 redexes: a call is taken when some choice of addresses completes it
-(`CallStep`), and otherwise undefined (`callUB`).
+(`CallStep`), and otherwise, within `callUB`'s domain guards, undefined
+(`callUB`).
 
 ### Bytes and the uninitialised-read rule
 
@@ -2138,8 +2138,8 @@ Each tagged conversion node of the frontend has one meaning:
   undefined for a dead pointer (6.2.4p2) or if not representable. For a
   block whose address is not yet revealed, the conversion reveals an
   address valid for it (`Mem.ValidAddr`, in a placement that counts,
-  `Mem.Placement`); if some valid address is one the type cannot
-  represent, that execution is undefined
+  `Mem.Placement`); if for some valid address the result (the address
+  plus the offset) is one the type cannot represent, that execution is undefined
   (`RedUB.ptrToIntRange`, `Step.exprUBSome`), even though the in-range
   placements give a result (`(int)&x`: `ptrToInt_high_placement_ub`);
 * `intToPointer`: to a pointer to an object type, `Mem.IntToPtr`
@@ -5416,7 +5416,8 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   (`vol_init_event`, `vol_ptr_init_event`; it is not silent,
   `vol_init_not_silent`). Zero initialisation of an element of a
   volatile array is a volatile write of zero (`vol_zero_event`,
-  `vol_zero_not_silent`). A zero step over an array with volatile parts
+  `vol_zero_not_silent`), when the object can be revealed (otherwise
+  `initZeroVolUB`, with no event). A zero step over an array with volatile parts
   (`hasVolatile`; `volatile int a[2] = {};`, an empty list, a GNU
   extension in C17 (C23's, 6.7.10) that strict C17 rejects
   (`frontend_strict_partial`), is one zero step over the whole array,
@@ -5556,7 +5557,7 @@ and its register outputs do not overlap (`AsmOutsDisjoint`). So GNU
 `v += &g` with `g` a function, `va_arg` of a `double`, `(*p).f += 1.0L`
 and an `asm` statement with an operand that has no meaning or with
 overlapping register outputs stay refusals (unless no complete placement
-exists, `asmPlaceUB`, `asmS0PlaceUB`, which come first) (`vol_fnptr_add_not_ub`,
+exists, `asmPlaceUB`, which comes first) (`vol_fnptr_add_not_ub`,
 `va_vol_double_not_ub`, `bf_vol_ld_not_ub`, `asm_vol_mixed_not_ub`,
 `asm_vol_overlap_not_ub`). When the lvalue names its object, a variable or a member
 of one (`s.a.b`; `(&s)->a`, since `*&s` designates `s`; `a[k].b`,
@@ -6616,10 +6617,11 @@ choice; `Tls.lean`):
   instance changed). `ThreadStart L m m' t τ` is the relational form a
   semantics steps by: it is `Mem.threadStart` with a witness that the
   new memory still has a consistent placement, so a start that leaves no
-  room for its instances is not a step (`threadStart_placed`). Since
-  unrevealed blocks may be placed above `Mem.addrBound` (issue #309), that
-  happens only for an instance that does not fit the address space on its
-  own; a full address space below the bound does not stop a start
+  room for its instances is not a step (`threadStart_placed` is a start,
+  `threadStart_huge_none` a refusal). Since
+  unrevealed blocks may be placed above `Mem.addrBound` (issue #309), an
+  instance that does not fit the address space on its own is one such
+  case; a full address space below the bound does not stop a start
   (`threadStart_room_beyond`). It needs the tick unused: no block of `m`
   is born at `m.clock`. Every other allocation advances the clock
   (`Mem.alloc`), so this fails only after an instance allocated outside
@@ -6981,20 +6983,19 @@ permitted, after operations that were, is a contract violation
 violation makes the response impossible (the spike's rule). A read of a
 shared byte that holds a fragment of a pointer (copied there byte by
 byte, C17 6.2.6.1p4, 7.24.2.1) must expose the fragment's block, then
-share what it reaches (`ReadOK`). If no address is left for the
-fragment's block (`EnvPlaceFail.readExpose`), or for a block the closure
-must share after it (`readClosure`: a lone fragment of `&x` exposes `x`,
-whose whole pointer to `y` must then be shared, and `y` has no room;
-the byte read must be one that exposure gives), the units ran out of
-address space. A response the contract allows that reaches such a read
-is then undefined (`Step.envPlaceUB`; *Restrictions*, 1 (b)), when no
+share what it reaches (`ReadOK`; a fragment of a dead block's pointer
+needs no exposure). If the byte cannot be exposed
+(`EnvPlaceFail.readExpose`), or, after the exposure and a byte value
+`ReadOK` accepts, the sharing closure cannot be taken (`readClosure`,
+for a read of any shared byte: a lone fragment of `&x` exposes `x`,
+whose whole pointer to `y` must then be shared, and `y` has no room),
+a response the contract allows that reaches such a read is undefined (`Step.envPlaceUB`; *Restrictions*, 1 (b)), when no
 choice of addresses lets the operations succeed. The response must be
 possible where it happens (`EnvRespOK`): a return or a step of a call
 needs a pending external call, a call in a covered definition, and what
 it passes must be a value of its type, so a response with an `unread`
 argument or a `_Bool` of 2 is not undefined here (it is the environment's
-violation when its operations are `EnvOps` or `EnvBadOps`, and impossible
-otherwise). An
+violation when `EnvViolation` holds, and impossible otherwise). An
 allocation at an address that overlaps a live block already placed
 there, an object of the units revealed at its address among them, is not
 permitted (`Mem.ValidAddr`), so it is a contract violation
@@ -7693,9 +7694,9 @@ Undefined behaviour at the start, `Step.asmUB`:
 
 These kinds of block are refused, that is, stuck rather than undefined
 (`AsmItemsOK`, `AsmDisjoint`, premises of `Step.asmEnter`). The
-placement comes first: a block whose finished operand list, or whose
-operand-free start, has no complete placement is undefined
-(`asmPlaceUB`, `asmS0PlaceUB`; *Restrictions*, 1 (b)) before any of
+placement comes first: a block whose finished operand list has no
+complete placement is undefined (`asmPlaceUB`; *Restrictions*, 1 (b))
+before any of
 these refusals:
 
 * a register output of a volatile type: its store after the block would
@@ -9843,9 +9844,10 @@ numbers here are C17's (unchanged from C11).
   (`initVolUB`) before the body runs (C17 5.1.2.2.1p1, 6.7.3p7). The
   arguments themselves are placed only where a bounded startup memory
   stays bounded (`ArgsMem`, `Mem.KeepsBound`).
-* **Returning.** Unchanged: a `return` from the `main` the runtime called
-  is a call of `exit` with the value (5.1.2.2.3; `CStep.mainRet`, which
-  needs an empty call stack, so a recursive call of `main` returns as any
+* **Returning.** A `return` from the `main` the runtime called is a call
+  of `exit` with the value (5.1.2.2.3; `CStep.mainRet`, which needs a
+  `retOut` step, which `retOutShareUB` replaces when no sharing closure
+  can be taken, and an empty call stack, so a recursive call of `main` returns as any
   call does), and reaching the `}` of `main` returns 0, since the frontend
   appends `return 0;` to the body of `main` with parameters as without
   (`frontend_main_returns_zero`).
@@ -10294,8 +10296,8 @@ justified*):
      initialisations, `Step.initBFUB` and `RedUB.litStoreBFUB`, whose
      write fails for the same reason;
    * `Step.asmPlaceUB` and `Step.asmS0PlaceUB`;
-   * `Step.envPlaceUB`, for an environment response whose read must
-     expose a pointer fragment's block, or must share what it reaches.
+   * `Step.envPlaceUB`, for an environment response with a read whose
+     exposure fails, or whose sharing closure fails after it.
 
    The resource fallbacks fire only when no choice succeeds; the
    per-placement rules stay per-placement (*Lazy addresses*, #375). It
@@ -10660,9 +10662,9 @@ frontend's elaboration erases: `lean-cc` rejects it from the syntax
 tree, `[stmt.for-decl]`, also through a `typedef` name or `typeof`);
 static objects
 that no placement fits below `2 ^ 47` together (`Mem.addrBound`: no image
-of them can be loaded; if each fits alone, the abstract startup memory
-`InitMem` exists, with no bounded placement, issue #309; if one does not,
-there is no
+of them can be loaded; if each fits alone and the revealed ones, those
+exports reach, fit together, the abstract startup memory `InitMem` can
+exist, with no bounded placement, issue #309; otherwise there is no
 startup memory); enumerated types of different units,
 when both are complete, only with the same compatible integer type and
 use of a fixed underlying type (an incomplete `enum e;` matches any

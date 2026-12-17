@@ -1450,14 +1450,14 @@ theorem allPlaced_kill {m : Mem} (rs : List AsmRegion) (h : m.AllPlaced) : (asmK
   | none => simp [hm] at hb
   | some blk' => simp only [hm, Option.map_some, Option.some.injEq] at hb; subst hb; exact h b blk' hm hal
 
-/-- `asm ("" :: "i"(0))`, whose operand names no object. -/
+/-- An `asm` block with one register input (`iR`) naming no object. -/
 def immInfo : AsmInfo := mkInfo #[] #[iR]
 
 theorem hrs1 : ∀ {rs : List RExpr}, [some (RExpr.val (.int 0) [])] = rs.map some → rs = [.val (.int 0) []] := by
   intro rs hh; rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh; subst hh; rfl
 
 /-- **Unrelated blocks are placed too, with operands**: with `z` not
-placed, `asm ("" :: "i"(0))` under a contract asking that `z` have an
+placed, an `asm` block with one register input (`immInfo`) under a contract asking that `z` have an
 address is not undefined: `asmUB` checks it in a complete placement. -/
 theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
     ¬ Step L placedSpec log (.expr (.val (.int 0) []) (.asmOp immInfo #[] #[rv intTy] [none] 0) k a [] pmem)

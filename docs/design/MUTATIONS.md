@@ -5530,7 +5530,7 @@ blocks of a memory fit below it together only the bounded placements
 count (`Mem.Placement`), at each of the three definitions that read a
 placement: `ValidAddr` (a reveal's address, and an environment
 allocation's), `PlaceWith` (a comparison) and `Aligned`. Each mutation
-drops that, asking a consistent placement only; the tests, in
+drops that `Placement`, as the table says for each; the tests, in
 VerifiedCC/C/SemTestsPlacement.lean, import the trusted `Env` and `Args`
 modules (and through them the memory model) and no compiler proof
 module, so that no proof rejects the mutant first. The zero initialisation of a

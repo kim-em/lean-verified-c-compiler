@@ -1141,8 +1141,8 @@ any satisfying `Block.Fits`, beside any arguments),
   #313), with the rules `Step.retOutShareUB`, `Step.asmPlaceUB`,
   `Step.asmS0PlaceUB`, `Step.initZeroVolUB`, `Step.initZeroBFUB`,
   `RedUB.litZeroBFUB` and `Step.envPlaceUB` (an environment response
-  whose read must expose a pointer fragment's block, or share what it
-  reaches, `Mem.EnvPlaceFail`) for the steps that had no fallback; each
+  with a read whose exposure fails, or whose sharing closure fails after
+  it, `Mem.EnvPlaceFail`) for the steps that had no fallback; each
   fires only when no choice succeeds. The older per-placement rules stay
   per-placement (#375). The main theorems' statements need no change:
   the target's addresses are a bounded consistent placement
