@@ -713,9 +713,13 @@ anyway; section 5.3 and 7.2 give the argument.
    public `atomic_compare_exchange_*` call undefined as soon as
    `expected` points to non-modifiable storage; the GNU builtins, to
    which the header expands the public forms, write `*expected` only on
-   a mismatch, and the semantics follows them (2.6), so only a mismatch
-   goes `wrong`. It binds only the compiler, whose lowering writes
-   `*expected` only on a mismatch too.
+   a failed attempt, and the semantics follows them (2.6), so only a
+   failed attempt goes `wrong`: a mismatch, or, for the inline weak
+   form, a spurious failure on matching representations (7.17.7.4p5),
+   which also writes back. The pinned generic helper does not fail
+   spuriously, so through it only a mismatch goes `wrong`. It binds only
+   the compiler, whose lowering writes `*expected` only on a failed
+   attempt too.
 24. **In exit processing that began at the last thread's end, the
    thread whose end would leave no thread never ends (follows the
    pinned runtime).** C17 says
@@ -871,6 +875,13 @@ model, completes: the target admits the access with no volatile event
   event is dropped. The fix is
   kim-em/lean-c-frontend#177: the inline lowering must use the
   parameter's qualified type.
+- **A `volatile` union member reached through a `void *`**: a union
+  whose member is `volatile`, accessed through a pointer cast to `void
+  *` and back to the member's unqualified type. The access is made as
+  a non-`volatile` one: no `Event.vol`, no resolved-object check, and no
+  `wrong` merely because the member is `volatile` (a settled ruling).
+  A regression makes that access and expects no `Event.vol` and no
+  `wrong`.
 - **The out-of-line flag calls on a cast-hidden `volatile` flag**, such
   as `(atomic_flag_clear)((void *)&f)` with `f` a `volatile
   atomic_flag`. The call reaches the pinned `libatomic` function, which
@@ -1753,8 +1764,18 @@ below). The label `acc : AtomicAcc` is one of:
   the `lock cmpxchg`. The expected-read phase is `AtomicStep`'s
   `*expected` premise alone (`Mem.Load (casChunk c) al'` at `pe`), with
   its own undefined behaviour (below); the comparison phase is the
-  atomic premises (`Mem.ACas` or `Mem.ACasFail` and `AtomicSame`
-  against the saved operand) on the memory the first phase left, with
+  atomic premises (`Mem.ACas` or `Mem.ACasFail`) on the memory the
+  first phase left, and **compares representations**: the entry's bytes
+  with the saved operand's bytes, as `lock cmpxchg` compares the bits
+  already loaded (7.17.7.4p3 and its NOTE, `memcmp`), not `AtomicSame`
+  on decoded values, whose pointer case (`Mem.PtrEq`) needs live
+  pointees: a peer may free the saved pointer's pointee between the
+  phases. With one thread nothing runs between the phases and the two
+  comparisons agree, so R14's reordering still composes to
+  `AtomicStep`. A fixed-schedule test has a null atomic slot and a
+  non-null saved `expected` whose pointee a peer frees between the
+  phases; the compare-exchange fails, does not go `wrong`, and writes
+  back null; with
   the atomic operand's access failures (`AtomicUB.access`, R12) checked
   only there; the write-back phase is as below. **The sequential rules
   are reordered to match** (R14): `AtomicStep.casOk` and
@@ -1783,7 +1804,7 @@ The concurrent machine refines `Step.atomic` by reading the label.
   behaviour is checked here, before any atomic access: the access
   failures of `*expected`, and `AtomicUBSome.volExpected` (origin/main,
   `VerifiedCCSpec/C/Atomic.lean`), a `*expected` that touches an object
-  defined `volatile` through the non-volatile `C *` lvalue (6.7.3p6,
+  defined `volatile` through the non-volatile `C *` lvalue (6.7.3p7,
   7.17.7.4p1), which needs no history entry (R12). (2) **The comparison
   phase** selects the history entry (3.4) and compares it with the
   saved operand, which decides the outcome: on success it is the atomic
@@ -1833,8 +1854,10 @@ The concurrent machine refines `Step.atomic` by reading the label.
   signal fence does nothing.
 
 So the concurrent machine's atomic rules are one rule per label shape,
-over `Step.atomic` taken unchanged; only the order in which the machine
-race-checks a compare-exchange's accesses is its own (above). This replaces requirements R1
+over `Step.atomic` taken unchanged **for every operation but
+compare-exchange**; a compare-exchange is phased (above), its phases
+reusing `AtomicStep`'s subrules, including where no whole `AtomicStep`
+exists (a readable `expected` and a null atomic operand). This replaces requirements R1
 and R4 of the first draft, and makes milestone 10 simpler: no atomic
 access has to be found in a journal. The history stores the entry's
 bytes (`List AByte`, with pointer fragments). A label's value is the
@@ -2194,7 +2217,17 @@ load. **The accesses
   of 4.1 compose to their memory transition, fresh ambiguity
   identifiers included. Their single-thread results are unchanged up to
   that order, which C17 does not fix. This goes to the coordinator for a
-  follow-up to the `atomics` PR.
+  follow-up to the `atomics` PR. **Ruled** (coordinator, 2026-12-17):
+  the sequential order changes, and no commuting lemma is added. C17
+  7.17.7.4 leaves the order open, and under decision 43 GCC 11 settles
+  it: it loads `*expected` into `rax` before `lock cmpxchg`, so the new
+  order is GCC's. Definedness does not narrow (decision 72): with one
+  thread the order is not observable, an invalid operand makes the step
+  `wrong` in either order, and the cross-check precedence (3.3) decides
+  which `wrong` comes first. A test runs a single-threaded
+  `atomic_compare_exchange_strong` with an invalid `*expected` and a
+  valid object, and checks that it is `wrong` under both the old and the
+  new order.
 
 ### 4.3 The TLS PR (slug `tls`), as it stands
 
@@ -2627,8 +2660,17 @@ Steps:
     order at the successful `lock cmpxchg16b` (not the byte-valued
     `armw`, which is for foreign code that observes the representation
     and fills no copy register), and `drain`; the generic wrapper's
-    write of `*ret` follows from `rOld`, buffered (`writeRep`), as for
-    the exact-width exchange. A regression exchanges two 16-byte
+    write of `*ret` follows from `rOld`, buffered, as for the
+    exact-width exchange, but **as two ordinary copy steps**, not one
+    `writeRep`: the pinned wrapper stores the low half with one `movq`
+    (`0x2e4e`) and the high half with another (`0x2e52`), so the source
+    list ends with `writeRep ret 8` of the low half and then
+    `writeRep (ret + 8) 8` of the high half, each its own pending-call
+    step and its own journal entry. The exchange itself stays one
+    indivisible step. A fixed-schedule regression lets a peer read
+    `*ret` after the low half has drained and before the high-half
+    store executes, and another lets a peer call `_Exit` there; each
+    checks that only the low half is written and journalled. A regression exchanges two 16-byte
     aggregates holding pointers and checks that the returned pointers
     stay usable and that their pointees are not exposed. Its peer
     installs the pointer-bearing old value after the helper's `extCall`
