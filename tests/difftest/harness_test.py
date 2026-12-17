@@ -980,6 +980,10 @@ def run(d):
       and not check_slice.check("int f(void) { return sizeof (char[]){1,2,3} + sizeof (char[2]){1}; }\n", ("strinit",)))
     t("lexical slice check: a bound of many sizeof terms is evaluated in linear time",
       not check_slice.check("int f(void) { int a[" + " + ".join(["sizeof(0,1)"] * 20000) + " + (0 && (1, 2))]; return 0; }\n", ("ints",)))
+    t("lexical slice check: a compound literal under sizeof with a pointer or group beside an array suffix is refused (round 36)",
+      all(bool(check_slice.check(f"int f(void) {{ return sizeof {c}; }}\n", ("strinit",)))
+          for c in ("(char *[2][2]){{0}}", "(char *[1]){0, 0}", "(char (*)[2]){0}", "(char *[2]){0, 0}"))
+      and not check_slice.check("int f(void) { return sizeof (char[2]){1, 2}; }\n", ("strinit",)))
     t("lexical slice check: a multidimensional array compound literal under sizeof is refused (round 35)",
       bool(check_slice.check("int f(void) { return sizeof (char[1][1]){{1}}; }\n", ("strinit",)))
       and not check_slice.check("int f(void) { return sizeof (char[2]){1, 2}; }\n", ("strinit",)))

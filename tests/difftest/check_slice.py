@@ -1003,6 +1003,8 @@ def check(text, allow=()):
                 # The array suffixes with no `*` before them: more than one
                 # makes a multidimensional array, outside the slice.
                 dims = 0
+                # Every array suffix, after a `*` or not.
+                brackets = 0
                 while any(b in names for b in base) and j < len(toks) and (
                         toks[j][2] in ("*", "(") + quals or toks[j][2] == ")" and depth > 0
                         or toks[j][2] == "["):
@@ -1010,6 +1012,7 @@ def check(text, allow=()):
                         grouped = True
                     if toks[j][2] == "[":
                         dims += not stars
+                        brackets += 1
                         if not arr and not stars:
                             # The array's own bound, for a compound literal:
                             # a constant, none (`[]`, completed by the list),
@@ -1043,6 +1046,13 @@ def check(text, allow=()):
                 if (vla or empty and not (j + 1 < len(toks) and toks[j + 1][2] == "{")) \
                         and prev and prev[2] == "sizeof" and j < len(toks) and toks[j][2] == ")":
                     errs.append((ln, "variable-length or incomplete array type"))
+                if brackets and (stars or grouped) and prev and prev[2] == "sizeof" and j + 1 < len(toks) \
+                        and toks[j][2] == ")" and toks[j + 1][2] == "{":
+                    # An array suffix with a `*` or a group in the type name
+                    # (`(char *[2][2]){{0}}`, `(char *[1]){0, 0}`, `(char
+                    # (*)[2]){0}`): not classified, so refused; none is a
+                    # generator form.
+                    errs.append((ln, "compound literal of an unclassified array type"))
                 if arr and prev and prev[2] == "sizeof" and j + 1 < len(toks) and toks[j][2] == ")" \
                         and toks[j + 1][2] == "{":
                     # An array compound literal under sizeof still meets the
