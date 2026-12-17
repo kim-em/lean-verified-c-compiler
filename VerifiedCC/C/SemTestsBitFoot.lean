@@ -19,7 +19,7 @@ conflicts with:
   (`bf_same_field_conflict`);
 * a whole access to the structure or union holding it, one of the two a
   write: `g(s, s.b = 1)` and `g(s = t, s.a)` (`agg_bf_conflict`), and
-  `s[(s[0] = t).i].a` through `Red.bfLoad` (`bf_load_agg_store_clash`);
+  `s[(s[0] = t).e - 120].a` through `Red.bfLoad` (`bf_load_agg_store_clash`);
 
 and with nothing else:
 
@@ -147,7 +147,8 @@ theorem agg_bf_conflict :
   decide
 
 set_option maxRecDepth 8000 in
-/-- **`s[(s[0] = t).i].a` with `t.i` zero is undefined**: the load of
+/-- **`s[(s[0] = t).e - 120].a` with `t.e` 120 (GCC's image) is
+undefined**: the load of
 `s[0].a` is unsequenced with the pending whole store to `s[0]` in its
 designator, which writes `a`'s bits (`aggBitWrites`), so `Red.bfLoad`'s
 `BFClash` holds and the load has no step (C17 6.5p2). Settled by a comma
@@ -209,6 +210,17 @@ as on main and as for ordinary members that coincide. -/
 theorem bf_union_same_layout_conflict :
     Conflict (bfFoot u2A true 0 0) (bfFoot { u2B with width := 3 } false 0 0) := by
   decide
+
+/-- **`u.a = u.b++` is defined** for `union { unsigned a:3; unsigned b:1;
+}`: the pending increment of `b` does not clash with the store to `a`
+(`BFClash`; distinct members, C17 6.5p2), unlike `u.a = u.a++`. That the
+stored value is read from an overlapping member is 6.5.16.1p3's
+restriction, which no scalar assignment checks (docs/C-SEMANTICS.md,
+*Known imprecisions*). -/
+theorem union_bf_assign_incdec_defined :
+    ¬ BFClash (bfFoot { u2A with width := 1 } false 0 0 ++ bfFoot { u2A with width := 1 } true 0 0) u2A 0 0 ∧
+      BFClash (bfFoot u2A false 0 0 ++ bfFoot u2A true 0 0) u2A 0 0 := by
+  unfold BFClash WriteClash; decide
 
 /-- **A member of a union overlapping a bit-field does not conflict with
 it**, in either direction, whatever the member: `((u.i = 2) != 0) + u.a`

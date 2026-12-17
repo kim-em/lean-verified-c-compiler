@@ -640,30 +640,6 @@ theorem assign_agg_stores :
   · decide
   · rfl
 
-/-- `t = s` with `t` at offset 8 of the object: the footprint's bit
-writes (`aggBitWrites`) and byte writes are at `t`'s offset, so `g(s[1] =
-t, s[1].a)`, a bit-field `a` of `t` read unsequenced with the store,
-conflicts (C17 6.5p2), and a read of a bit-field of the object at offset
-0 does not. -/
-theorem assign_agg_offset_bits :
-    (∃ m', Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 8) [], .val (.agg ones) []])
-      (mObj 24) (.val (.agg ones) ([] ++ [] ++ aggBitWrites 0 8 16 ++ aggTouches true 0 8 16)) m') ∧
-      Conflict (aggBitWrites 0 8 16) (bfFoot wBf false 0 8) ∧
-      ¬ Conflict (aggBitWrites 0 8 16) (bfFoot wBf false 0 0) := by
-  refine ⟨⟨_, .assignAgg (c := 0) (n := 16) (al := 8) rfl pt_novol rfl rfl rfl ?_ (padStore_refl (laidOut_flat rfl rfl) ones_def)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 8 8 rfl (Nat.dvd_refl 8) (Nat.dvd_refl 8))) rfl rfl rfl) ?_ ?_⟩, ?_, ?_⟩
-  · intro i j f g _ hf hg
-    rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp [Conflict]
-  · intro t _ ⟨x, hx, _⟩; simp at hx
-  · exact fun ⟨off', hdrop, _⟩ => by simp [aggTouches] at hdrop
-  · exact ⟨⟨true, 0, bfTouchBase + 64, 1, false, false, true⟩, List.mem_map.2 ⟨0, by simp, rfl⟩,
-      bfTouch wBf false 0 8, List.mem_singleton_self _, ⟨rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩, .inl rfl⟩
-  · rintro ⟨x, hx, y, hy, ⟨_, h⟩, _⟩
-    simp only [aggBitWrites, List.mem_map, List.mem_range] at hx
-    obtain ⟨j, hj, rfl⟩ := hx
-    simp only [bfFoot, List.mem_singleton] at hy; subst hy
-    simp [bfTouch, wBf] at h; omega
-
 /-- An assignment to a `const` (read-only) object has no step. -/
 theorem assign_agg_readonly_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 0) [], .val (.agg ones) []])
@@ -894,6 +870,43 @@ theorem assign_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
       cases hr
       exact hcl ⟨false, 0, bfTouchBase, 1, false, false, true⟩ (List.mem_append_left _ (List.mem_map.2 ⟨0, by simp, rfl⟩))
         ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
+
+/-- `struct w` has no volatile part. -/
+theorem w_novol : ¬ VolIn cs2 wTy := by
+  intro h
+  cases h with
+  | here h => exact absurd h (by decide)
+  | elem h => cases h
+  | member h hm hv _ =>
+    rename_i c i mb _
+    cases h
+    rcases i with _ | i <;> simp [memberOf, cs2, cs, wComp] at hm <;> subst hm <;>
+      exact novol_scalar rfl (fun _ h => by cases h) (fun _ _ h => by cases h) hv
+
+/-- `s[1] = t` for `struct w s[...]` (one-bit `b`, 4 bytes), `s[1]` at
+offset 4: `Red.assignAgg` emits the bit writes of `s[1]` (`aggBitWrites
+0 4 4`), which meet the read of `s[1].b` (`Red.bfLoad`'s `bfFoot wBf
+false 0 4`) and not that of `s[0].b`: `g(s[1] = t, s[1].b)` conflicts
+(C17 6.5p2), `g(s[1] = t, s[0].b)` does not. -/
+theorem assign_agg_offset_bits :
+    (∃ m', Red X (.op (.assign (lv wTy) (rd wTy)) wTy [.loc (.blk 0 4) [], .val (.agg (ones.take 4)) []])
+      (mObj 24) (.val (.agg (ones.take 4)) ([] ++ [] ++ aggBitWrites 0 4 4 ++ aggTouches true 0 4 4)) m') ∧
+      Conflict (aggBitWrites 0 4 4) (bfFoot wBf false 0 4) ∧
+      ¬ Conflict (aggBitWrites 0 4 4) (bfFoot wBf false 0 0) := by
+  refine ⟨⟨_, .assignAgg (c := 12) (n := 4) (al := 4) rfl w_novol rfl rfl rfl ?_
+    (padStore_refl (laidOut_flat rfl rfl) (fun b hb => ones_def b (List.mem_of_mem_take hb)))
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 4 4 rfl (by decide) (Nat.dvd_refl 4))) rfl rfl rfl) ?_ ?_⟩, ?_, ?_⟩
+  · intro i j f g _ hf hg
+    rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp [Conflict]
+  · intro t _ ⟨x, hx, _⟩; simp at hx
+  · exact fun ⟨off', hdrop, _⟩ => by simp [aggTouches] at hdrop
+  · exact ⟨⟨true, 0, bfTouchBase + 32, 1, false, false, true⟩, List.mem_map.2 ⟨0, by simp, rfl⟩,
+      bfTouch wBf false 0 4, List.mem_singleton_self _, ⟨rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩, .inl rfl⟩
+  · rintro ⟨x, hx, y, hy, ⟨_, h⟩, _⟩
+    simp only [aggBitWrites, List.mem_map, List.mem_range] at hx
+    obtain ⟨j, hj, rfl⟩ := hx
+    simp only [bfFoot, List.mem_singleton] at hy; subst hy
+    simp [bfTouch, wBf] at h; omega
 
 /-- The operands of `=` conflict (an unsettled store in one, a read of
 the same object in the other, both at offset 20 of the block, outside

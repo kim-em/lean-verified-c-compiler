@@ -6407,7 +6407,12 @@ checked for compatibility (*Type compatibility*).
   type, is undefined): `u.narrow = u.wide`, of two overlapping
   bit-fields of a union, or `u.s = u.i` of a `short` and an `int`, are
   defined, the stored value being the one read; more defined than C.
-  The compiled code, which reads before it stores, gives that value.
+  The compiled code, which reads before it stores, gives that value. So
+  is `u.a = u.b++` with `unsigned a:3; unsigned b:1;` of a union, whose
+  increment of `b` does not clash with the store to `a` (distinct
+  members, *Bit-fields*; `union_bf_assign_incdec_defined`): `a` takes
+  `b`'s old value, stored after the increment, as the semantics orders
+  them (*Overlapping members of a union*).
 * **Character accesses to a bit-field's bytes.** A character access to a
   byte holding a bit-field does not conflict with an unsequenced access
   to the field, in either direction (*Bit-fields*, *Unsequenced
@@ -6427,15 +6432,20 @@ checked for compatibility (*Type compatibility*).
   that of one of the semantics' orders of the two accesses. *Compiler
   obligation:* the compiled code must perform the bit-field's
   read-modify-write and the character access each as a whole, in an
-  order the semantics' reduction rules allow: either, where both
+  order the semantics' reduction rules allow, as far as the program can
+  observe: either, where both
   operands can step first; the semantics' fixed order where its rules
   fix one, which C17 may not (`*(unsigned char *)&s = s.a++` commits
   the increment, `Red.bfIncDec`, before the store, so with `a` one in
-  the low bits the byte ends at the stored old value, 1, never 2). The
-  optimisation this forbids is reordering
-  a bit-field read-modify-write past a character access to the same
-  byte, into the middle of it or against the sequencing, as a compiler
-  relying on 6.5p2 for a character view of the object might
+  the low bits the byte ends at the stored old value, 1, never 2).
+  Instructions may interleave when no result changes (a character read
+  between the load and the store of the read-modify-write sees the byte
+  as before it). The optimisation this forbids is reordering a
+  bit-field read-modify-write past a character access to the same byte
+  so that the result is none of those: a character store between its
+  load and its store, lost on the write-back, or an access moved against
+  the sequencing, as a compiler relying on 6.5p2 for a character view of
+  the object might
   (*Bit-fields*, *Storing*). This is revisited when pointer values carry
   the designated subobject (decision 52).
 * An indeterminate value copied into a bit-field (`Red.bfAssignIndet`,
