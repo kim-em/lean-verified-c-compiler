@@ -296,12 +296,12 @@ unblocker, and a refusal with no code goes to `unclassified`.
 `.github/workflows/tracker.yml` is triggered whenever CI completes on
 `main` (`workflow_run`, which fires for failed and cancelled runs too: its
 `current` job then skips the build, so such a tracker run builds and
-deploys nothing), once a day on `main` (`schedule`, 05:23 UTC), and
-on demand (`workflow_dispatch`, on `main`). The daily run is a backstop:
-the run that a failed or cancelled CI run triggers builds nothing, and a
-run publishes nothing when `main` has moved on during its build, so
-without it a failing CI on `main`, or a run overtaken by the next merge,
-could leave the page behind until the next successful CI run. It has no pull-request or other push trigger. A run for a failed
+deploys nothing) and on demand (`workflow_dispatch`, on `main`). It has
+no schedule (ledger decision 74): the run that a failed or cancelled CI
+run triggers builds nothing, and a run publishes nothing when `main` has
+moved on during its build, so after a failing CI on `main`, or a run
+overtaken by the next merge, the page stays behind until the next CI run
+on `main` that passes (or a manual run). It has no pull-request or other push trigger. A run for a failed
 or cancelled CI run builds nothing. Otherwise a run publishes only its
 own revision, and only if that revision is `main`'s head when its final
 check runs (`main` may move on after that read, while `deploy-pages`
@@ -314,7 +314,7 @@ with a stand-in for `gh`): in a first job, so that a run `main` has
 already passed builds nothing; after generating, before the upload; and
 last inside the deploy job, immediately before `deploy-pages`. A revision
 `main` has moved past, or an API error, publishes nothing; a run for the
-newer head (its CI run, or the daily run) publishes that. Builds are
+newer head (its CI run, or a manual run) publishes that. Builds are
 grouped by revision: a newer run of the same revision cancels an older
 one, and no run cancels another revision's build.
 
@@ -367,7 +367,7 @@ container image (`docs/TOOLCHAIN.md`). Lake links lean-cc against the
 pinned Lean release's own glibc (its `lib/glibc`), not the image's, so the
 cached lean-cc needs no newer glibc at run time than the runner's. When CI
 has saved the cache for that commit (after a successful CI run), `lake
-build lean-cc` rebuilds nothing. Otherwise (the daily or a manual run on a
+build lean-cc` rebuilds nothing. Otherwise (a manual run on a
 commit CI has not built, or after the cache was evicted) it restores the
 newest cache of the same image, toolchain and manifest, or none, and
 builds what that lacks on the hosted runner, up to the whole compiler; the

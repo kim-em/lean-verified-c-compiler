@@ -1550,9 +1550,9 @@ with open(wf_path, encoding="utf-8") as f:
     wf = f.read()
 on_block = re.search(r"(?ms)^on:\n(.*?)^\S", wf).group(1)
 triggers = re.findall(r"(?m)^  ([a-z_]+):", on_block)
-check("tracker.yml: triggered only by CI's completion on main, daily and by hand",
-      sorted(triggers) == ["schedule", "workflow_dispatch", "workflow_run"]
-      and re.search(r"(?m)^    - cron: '[0-9]+ [0-9]+ \* \* \*'$", on_block)
+check("tracker.yml: triggered only by CI's completion on main and by hand, on no schedule",
+      sorted(triggers) == ["workflow_dispatch", "workflow_run"] and "cron" not in wf
+      and "schedule" not in re.sub(r"(?m)#.*$", "", wf)
       and re.search(r"workflows: \[CI\]", on_block) and re.search(r"branches: \[main\]", on_block)
       and re.search(r"types: \[completed\]", on_block))
 job_text = {m.group(1): m.group(2) for m in re.finditer(r"(?ms)^  ([a-z]+):\n(.*?)(?=^  [a-z]+:\n|\Z)",
@@ -1568,7 +1568,7 @@ check("tracker.yml: one `newer` check, the same in the current, build and deploy
       and len({v[0] for k, v in newer_steps.items() if k in ("current", "build", "deploy")}) == 1)
 check("tracker.yml: only an eligible run newer than the published page builds",
       cond.startswith("github.repository == 'kim-em/lean-verified-c-compiler' && ((github.event_name == "
-                      "'workflow_dispatch' && github.ref == 'refs/heads/main') || github.event_name == 'schedule'"
+                      "'workflow_dispatch' && github.ref == 'refs/heads/main')"
                       " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == "
                       "'success'))")
       and "publish: ${{ steps.newer.outputs.publish }}" in job_text["current"]

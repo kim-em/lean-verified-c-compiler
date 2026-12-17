@@ -4,11 +4,10 @@ name: Software tracker
 # Pages with the Pages actions: there is no gh-pages branch, and the
 # collected data is published with the page, never committed to main.
 #
-# It runs after CI has passed on main, once a day on main (a backstop: CI
-# on main may fail, and a run publishes nothing once main has moved on
-# during its build, so the page could otherwise stay behind until the
-# next CI run that passes and is still main's head when it is
-# published), and on demand on main. It restores CI's Lake cache:
+# It runs after CI has passed on main and on demand on main, and on no
+# schedule (ledger decision 74): after a failed CI run, or a run that
+# main has moved past, the page waits for the next CI run on main that
+# passes, or a manual run. It restores CI's Lake cache:
 # on a commit CI built, `lake build lean-cc` is a no-op; otherwise it
 # builds what the restored cache lacks, up to the whole compiler, and
 # saves the result under a key of its own (`tracker-` and CI's key), so
@@ -20,28 +19,25 @@ on:
     workflows: [CI]
     types: [completed]
     branches: [main]
-  schedule:
-    - cron: '23 5 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  # An eligible run (a successful CI run on main, the daily run, or a
-  # manual run on main) builds and publishes only if its revision is
+  # An eligible run (a successful CI run on main, or a manual run on
+  # main) builds and publishes only if its revision is
   # main's current head, read through the API (step `newer`, the same
   # script in each job, tests/tracker_test.py): first here, so a run that
   # main has already passed does no work, then before the upload, and last
   # inside the deploy job, just before deploy-pages. A revision main has
   # moved past, or an API error, publishes nothing; a run for the newer
-  # head (its CI run, or the daily run) publishes that. The page may lag
+  # head (its CI run, or a manual run) publishes that. The page may lag
   # behind a busy main, but never goes back.
   current:
     if: >-
       github.repository == 'kim-em/lean-verified-c-compiler' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-       github.event_name == 'schedule' ||
        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
