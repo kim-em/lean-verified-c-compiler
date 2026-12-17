@@ -228,8 +228,11 @@ is compatible with exactly when its compatible type is one of these, and
 is unchanged above it, as with `unsigned long`), an atomic one as its non-atomic
 type is (`promoChanges`), and one with no known compatible type counts
 as changed. So with `E`'s compatible type `unsigned int`, `int f();`
-and `int f(enum E x) { ... }` are compatible, as GCC has them; with
-GCC's `packed` attribute (a character type), not. -/
+and `int f(enum E x) { ... }` are compatible, as GCC has them. GCC's
+`packed` attribute changes that only when it picks a type the
+promotions change: `enum __attribute__((packed)) E { A }` is
+`unsigned char`, so not compatible; with `A = 65536` it is still
+`unsigned int`, so compatible. -/
 def promoChangesIn (K : Nat → Option IntKind) : CType → Bool
   | .enum e => match K e with
     | some k => promoChanges (.int k)

@@ -2058,6 +2058,22 @@ theorem link_compat_c17 : True := by
     "union U { long b; unsigned : 0; int a; } u;"]) (some (true, false))
   run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; extern union U u;",
     "union U { long b; int : 0; int a; } u;"]) (some (false, false))
+  -- A remaining incompleteness of the sound check (docs/C-SEMANTICS.md,
+  -- *Type compatibility*): with `enum E : 0` and `enum F : 0` against
+  -- `unsigned : 0` and `enum E : 0` in another order, the tag keys
+  -- disagree and the greedy pass on the integer keys spends `unsigned :
+  -- 0` on `E`, so `wfCore` refuses though `E`-`E`, `F`-`unsigned`
+  -- correspond. The guard on enumerated members refuses these anyway.
+  run_tac expectEq (wfLinks? ["enum E { A }; enum F { B }; union U { int a; enum E : 0; enum F : 0; long b; }; extern union U u;",
+    "enum E { A }; union U { long b; unsigned : 0; enum E : 0; int a; } u;"]) (some (false, false))
+  -- `enum __attribute__((packed)) E { A }` is `unsigned char`, which the
+  -- promotions change, so `int f(enum E)` and `int f()` do not link; with
+  -- `A = 65536` it is `unsigned int`, unchanged, and they do
+  -- (`promoChangesIn`).
+  run_tac expectEq (wfLinks? ["enum __attribute__((packed)) E { A }; int f(enum E x) { return 0; }",
+    "int f(); int main(void) { return f(0); }"]) (some (false, false))
+  run_tac expectEq (wfLinks? ["enum __attribute__((packed)) E { A = 65536 }; int f(enum E x) { return 0; }",
+    "int f(); int main(void) { return f(0); }"]) (some (true, true))
   -- An aligned typedef's alignment is no qualifier for an object's
   -- declarations either: `AI g;` (aligned to 8) satisfies `extern int
   -- g;`; the reverse, `int g;` against `extern AI g;`, is refused, as the

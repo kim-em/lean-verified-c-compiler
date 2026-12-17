@@ -5313,9 +5313,10 @@ incompatible), and on one target compatible underlying types are the
 same type. The three: First, the layout `CompMatch` asks, above.
 Second, `Linked.WF.knrProto` refuses every
 old-style definition that a prototype declares with an atomic parameter
-the promotions could change (`promoChanges`: `_Atomic` of an integer
-type of rank below `int`, of `float` or of an enumerated type), whatever
-the prototype, so `int f(_Atomic short);` against `int f(x) _Atomic
+the promotions could change (`promoChanges`, which has no enum tables:
+`_Atomic` of an integer type of rank below `int`, of `float` or of any
+enumerated type, also one whose compatible type is `unsigned int`, which
+`promoChangesIn` counts as unchanged), whatever the prototype, so `int f(_Atomic short);` against `int f(x) _Atomic
 short x; { ... }` is refused. The frontend records the atomic type as
 the parameter's incoming type, not a promoted type, and compilers differ
 on these: GCC 11 accepts `int f(_Atomic int);` against `int f(x) _Atomic
