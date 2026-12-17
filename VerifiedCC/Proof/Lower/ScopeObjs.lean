@@ -248,6 +248,7 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   cases h with
   | load _ _ hl => exact funBack_load hl
   | conv hc => exact funBack_conv hc
+  | convEnumFlt _ _ hc => exact funBack_conv hc
   | ptrRel _ _ hs => exact funBack_sameObj hs
   | ptrAdd => exact funBack_commitAdd _ _ _
   | member => exact funBack_commitAdd _ _ _

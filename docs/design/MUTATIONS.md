@@ -4379,3 +4379,27 @@ their named tests.
 | `s1-names-local-call` | Frontend/Slice | Slice.ExprNode.namesLocal: a call's arguments are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | the `set(&s.a.x)` guard |
 | `s1-names-local-comma` | Frontend/Slice | Slice.ExprNode.namesLocal: the operands of a binary operator, a comma among them, are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | |
 | `cl-zero-agg-foot` | C/Expr | Red.litZeroAgg: the zero step of a structure or union leaves its writes out of the footprint | C/SemTestsCompLit `lit_zero_split` | |
+
+## Enumerated types and the floating types (semantics first)
+
+One mutation per new rule and helper of docs/C-SEMANTICS.md, *Enumerated
+types and the floating types* (`Red.convEnumFlt`, `RedUB.enumFlt`,
+`enumCompat`, `enumFltConvTys`), each killed by a definitions-only test
+of `VerifiedCC/C/SemTestsEnumFloat.lean`. Each was run once
+(`scripts/mutation_check.py -j 4`, without Lake's artifact cache) and
+killed in its named test (`ef-ub-kinds`, `ef-red-unit0` and
+`ef-ub-unit0` after Codex round 2 on PR #219). The compiler's proofs
+were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ef-compat-complete` | C/EnumFloat | enumCompat: an incomplete enumerated type has its recorded compatible type | C/SemTestsEnumFloat `incomplete_enum_stuck` | not measured |
+| `ef-tys-to` | C/EnumFloat | enumFltConvTys: to a floating type as an `unsigned int` | C/SemTestsEnumFloat `senum_to_double` | not measured |
+| `ef-tys-from` | C/EnumFloat | enumFltConvTys: from a floating type as to `int` | C/SemTestsEnumFloat `double_to_wenum` | not measured |
+| `ef-red-kinds` | C/Expr | Red.convEnumFlt: any conversion kind | C/SemTestsEnumFloat `convEnumFlt_kinds` | not measured |
+| `ef-red-table` | C/Expr | Red.convEnumFlt: the type read in another unit's enum table | C/SemTestsEnumFloat `enum_to_double` | not measured |
+| `ef-ub-slice` | C/Expr | RedUB.enumFlt: undefined whether or not the conversion on the compatible type is of the slice | C/SemTestsEnumFloat `benum_from_double_stuck` | not measured |
+| `ef-ub-nostep` | C/Expr | RedUB.enumFlt: undefined even when the conversion steps | C/SemTestsEnumFloat `enum_to_double_not_ub` | not measured |
+| `ef-ub-kinds` | C/Expr | RedUB.enumFlt: any conversion kind | C/SemTestsEnumFloat `enumFlt_ub_kinds` | not measured |
+| `ef-red-unit0` | C/Expr | Red.convEnumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum` | not measured |
+| `ef-ub-unit0` | C/Expr | RedUB.enumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum_ub` | not measured |

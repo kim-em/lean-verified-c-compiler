@@ -64,7 +64,7 @@ theorem headOf_setsFrom (n : Nat) (es : List AExpr) (i : Instr) : HeadOf (Overfl
 
 /-- **A head's own code starts with an instruction or an `ite`**, or is
 the `trap` of `__builtin_trap()`. -/
-theorem Own.headOf {k n c r n'} (ho : Own X G ρ m k n c r n') :
+theorem OwnAt.headOf {k n c r n'} (ho : Own X G ρ m k n c r n') :
     HeadOf c ∨ ∃ ty nm fe, k = .op (.builtin .trap ⟨[]⟩ nm fe) ty [] ∧ c = [.trap] := by
   cases ho with
   | cond h =>
