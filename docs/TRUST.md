@@ -1218,7 +1218,8 @@ concurrency PRs land.
   C-observable effects**: its access to the atomic object and its
   copies to and from the caller's buffers (`*val`, `*ret`, `*out`,
   `*expected`, `*desired`) take effect together, in one environment
-  step of the calling thread while the call is pending. The helpers'
+  step of the calling thread while the call is pending, keeping the
+  store order below and the buffering it permits. The helpers'
   instruction sequences (their half-word copies, retry loops and
   internal samples) are not modelled. **An `_Exit` by another thread
   inside a helper call is outside the model.** The store orders the
@@ -1227,7 +1228,8 @@ concurrency PRs land.
   order; the exact-width exchange writes `*ret` after its release; the
   lock-path exchange writes `*ret` between its acquiring read and its
   releasing install; the lock path ends with a locked release; the
-  16-byte store is a vector store followed by a fence.
+  16-byte store, on the resolved AVX path, is a vector store followed
+  by a fence.
 - **The pinned runtime**: `libatomic.so.1.2.0` from the package
   `libatomic-14.2.1-7.amzn2023.0.3.x86_64`, SHA-256
   `02fef229ee9bee4d3373d21857c92da7b90b054af70dcd3a87620031975f4ae8`,
