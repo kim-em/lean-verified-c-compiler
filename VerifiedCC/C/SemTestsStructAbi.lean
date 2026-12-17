@@ -1406,7 +1406,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
         (ContractOK E log stk (.callIn 64 [.agg (List.replicate 4 0)] []) →
           Step L2u E log (.wait stk gMem) (some (.callIn 64 [.agg (List.replicate 4 0)] []))
             (.stmt gBody.body (.endBlock bs .stop) a' (recordEv stk (.callIn 64 [.agg (List.replicate 4 0)] [])) m₃)) := by
-  have hcons : (gMem.alloc 4 4 (localKind uTy)).1.Consistent (fun b => if b = 0 then 64 else 4096) := by
+  have hcons : (gMem.alloc 4 4 [] (localKind uTy)).1.Consistent (fun b => if b = 0 then 64 else 4096) := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [Mem.alloc, Mem.update, gMem, mem1] at hc⟩
     · by_cases h0 : b = 0
@@ -1416,7 +1416,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
         · subst h1; simp [Mem.alloc, Mem.update, gMem, mem1] at hb; subst hb
           exact ⟨by decide, by decide, by decide, fun _ h => by cases h⟩
         · simp [Mem.alloc, Mem.update, gMem, mem1, h0, h1] at hb
-    · have hb01 : ∀ x, (gMem.alloc 4 4 (localKind uTy)).1.blocks x ≠ none → x = 0 ∨ x = 1 := by
+    · have hb01 : ∀ x, (gMem.alloc 4 4 [] (localKind uTy)).1.blocks x ≠ none → x = 0 ∨ x = 1 := by
         intro x hx; by_cases h0 : x = 0
         · exact .inl h0
         · by_cases h1 : x = 1
@@ -1615,7 +1615,7 @@ def ptParam : Param := { var := ptVar, incoming := ptTy }
 /-- The block `Mem.alloc` makes in the empty memory. -/
 def allocBlk (n al : Nat) (k : BlockKind) : Block :=
   { size := n, align := al, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := k, owner := .unit }
+    died := none, kind := k, owner := .unit, volatile := [] }
 
 /-- A `struct pt` parameter: its 16-byte object, block 0, holds the
 bytes the argument's store writes (`PadStore`). -/
@@ -1640,7 +1640,7 @@ theorem bind_agg_param (a' : Act) (m' : Mem) (bs : List BlockId) (h : BindParams
 
 /-- The placement at 4096 of one block allocated in the empty memory. -/
 theorem consistent_alloc (n al : Nat) (k : BlockKind) (hal : 4096 % al = 0) (hn : 4096 + n ≤ Mem.addrBound) :
-    (Mem.empty.alloc n al k).1.Consistent (fun _ => 4096) := by
+    (Mem.empty.alloc n al [] k).1.Consistent (fun _ => 4096) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
   · by_cases h0 : b = 0 <;> simp [Mem.alloc, Mem.update, Mem.empty, h0] at hb
     subst hb; exact ⟨hal, by show 0 < 4096; decide, hn, fun _ h => by cases h⟩

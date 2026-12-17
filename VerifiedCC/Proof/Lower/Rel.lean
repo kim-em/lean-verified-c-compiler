@@ -50,7 +50,7 @@ an internal caller's that of the activation above it; in the
 environment's states, whatever that is, as no internal caller is on
 top), and the memories are equal but for `extDefs` (`MemEq`; for statements and full expressions, as `StR` and `EM.cur` say). The trace logs are
 equal (`Rel`), which the environment's contracts see. The invariants
-(`Inv`): the C semantics' progress invariant (`Progress.SInv`, which
+(`Inv`): the C semantics' progress invariant (`Progress.SInvAt`, which
 includes `MInv`), live objects of positive size (`ObjPos`), activations running definitions
 of the units (`ActsOK`, `Acts.lean`), the typing facts of `Typed` of
 their code (`TInv`, `TInv.lean`), the blocks of the scopes being
@@ -164,20 +164,11 @@ def memOf : C.State → Option C.Mem
   | .emit _ s => memOf s
   | _ => none
 
-/-- The invariants of the C states the relation relates, with the typing
-invariant at the flag `fl` (`TInvAt`). The progress invariant
-(`Progress.SInv`) is still the one without the floats slice
-(`FLOATS.md`, deferred to floats PR 3b-2h3). By state: at `.stmt`, and
-in the continuations of `.expr`, the statements are `Typed` at `false`
-(`GoodS`, `GoodK`, `GoodC`); at `.expr` and in suspended frames, `GR`
-admits floating values but no floating constant, and `NodeOK` no call
-with a floating argument or result; at `.ret`, the activation's declared
-result type is not floating (`SInv` asks nothing of the returned value
-itself). So at `true`, `.expr (.val …) .ret` may hold a floating value,
-but when the function's declared result type is floating, the `.ret`
-state after it has no `SInv`. -/
+/-- The invariants of the C states the relation relates, with the
+progress invariant (`Progress.SInvAt`) and the typing invariant
+(`TInvAt`) at the flag `fl`. -/
 structure InvAt (fl : Bool) (ps : List Program) (s : C.State) : Prop where
-  sinv : Progress.SInv (srcL ps) s
+  sinv : Progress.SInvAt fl (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
   typed : TInvAt ps fl s

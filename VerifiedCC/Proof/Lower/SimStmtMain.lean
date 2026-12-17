@@ -138,7 +138,7 @@ theorem StmtIH.via_any {EM : EMatch} {n : Nat} (IH : StmtIH EM ps us E n) (hS : 
     (hst : C.Step (srcL ps) E log s₀ none (.stmt s k a stk m)) (hlt : CMeas (.stmt s k a stk m) < n)
     (hms : MS EM ps us i' (.stmt S K a' stk' m') (.stmt s k a stk m)) (hinv : Inv ps s₀)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') : Reach EM ps us E i (s₀, log) l t' :=
-  Reach.prepend_step hst (IH hlt hms (Inv.cstep hS.units hS.objs hst hinv) h)
+  Reach.prepend_step hst (IH hlt hms (InvAt.cstep hS.units hS.objs hst hinv) h)
 
 /-- The remaining initialisation steps, in the slot whose instance is the
 object's block. -/

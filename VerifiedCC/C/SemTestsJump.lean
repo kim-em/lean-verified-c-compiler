@@ -277,8 +277,8 @@ theorem switch_enters_scope (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Lis
     (h : Step LU E log (.expr (.val (.int 2) fp) (.switchCond sw2) k actF stk m) none s') :
     s' = .wrong ∨
       (s' = .stmt (.case 2 2 sx) (.seq [.null] (.endBlock [m.next] (.endSwitch k))) (actF.bind "y" m.next) stk
-          (m.alloc 4 4 (localKind intTy)).1 ∧
-        ∃ blk, (m.alloc 4 4 (localKind intTy)).1.blocks m.next = some blk ∧ blk.alive = true ∧ ∀ i, blk.contents i = .undef) := by
+          (m.alloc 4 4 [] (localKind intTy)).1 ∧
+        ∃ blk, (m.alloc 4 4 [] (localKind intTy)).1.blocks m.next = some blk ∧ blk.alive = true ∧ ∀ i, blk.contents i = .undef) := by
   cases h
   case switchV hsel hen =>
     rw [sw2_select] at hsel; cases hsel
@@ -311,7 +311,7 @@ theorem switch_enters_scope (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Lis
   case atomic => cases ‹PlugRet _ _ _ _›; cases ‹AtomicStep _ _ _ _ _ _›
 
 /-- The memory after `y`'s allocation in `switch_enters_scope`. -/
-def mY (m : Mem) : Mem := (m.alloc 4 4 (localKind intTy)).1
+def mY (m : Mem) : Mem := (m.alloc 4 4 [] (localKind intTy)).1
 
 /-- The jump of `switch_enters_scope` where `y` can be placed: then it
 is not also undefined. Its one step is the jump (`switchV`), not
@@ -349,6 +349,10 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
     | placed _ hr _ => simp [RedInSlice] at hr
     | nullptrAccess h _ _ => exact h.elim
     | bitField _ hr _ => cases hr
+    | volObj ha => simp [accessed] at ha
+    | volBitField ha => simp [bfAccessed] at ha
+    | volVa ha => cases ha
+    | volAgg ha _ _ hc => cases ha <;> cases hc
   case exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases plug_val hp
   case callUB => cases plug_val ‹Plug _ _ _ _›
   case volUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹VolRedex _ _› id

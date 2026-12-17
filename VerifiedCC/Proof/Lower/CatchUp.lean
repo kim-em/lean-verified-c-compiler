@@ -447,6 +447,7 @@ theorem ge_node {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd =
     NodeOK L.target nd ty ∧ (∀ e ∈ es, GE L a e) ∧ ∀ e ∈ seqRest nd, GE L a e := by
   cases hg with
   | localVar => simp [C.kidsOf] at hk
+  | floatConst => simp [C.kidsOf] at hk
   | globalVar => simp [C.kidsOf] at hk
   | intConst => simp [C.kidsOf] at hk
   | sizeofType => simp [C.kidsOf] at hk

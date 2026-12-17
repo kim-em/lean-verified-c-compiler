@@ -37,6 +37,13 @@
   [#39](https://github.com/kim-em/lean-verified-c-compiler/issues/39),
   [#40](https://github.com/kim-em/lean-verified-c-compiler/issues/40).
 
+- 7 (SSA and the proved allocator): SSA construction and destruction,
+  the proved SSA-based register allocator and rule-based instruction
+  selection with its coverage check, each proved and in the pipeline
+  (`docs/design/SSA.md`, section 10; the last, PR 6c, #292); closed by
+  #306. What it leaves open, and where each item lives, is in SSA.md's
+  *Status*.
+
 Milestone 4 (language slices) has started: *all the integer types* (lanes
 A and A2, below) is in the intake, `_Bool` included.
 
