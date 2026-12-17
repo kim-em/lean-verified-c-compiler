@@ -946,7 +946,18 @@ call into the units at `start` with argument `arg`. So:
      blocked no longer counts, so a second worker a handler creates
      after it can take the count to zero again and block too. In exit processing entered by
      an `exit` call the calling thread still counts, so such a thread
-     ends and its join returns as usual. A regression creates and joins
+     ends and its join returns as usual. **That entry's thread may
+     still end inside a handler**, by `thrd_exit`. If a later thread end
+     then takes the count to zero, 7.26.5.5p2 makes it an implicit
+     `exit` call while the first `exit` has not completed. That is a
+     second call, undefined by 7.22.4.4p2, and the repeated-exit check
+     below makes it `wrong`. On the pinned glibc the late thread blocks
+     at its end, because the ended thread still holds `__exit_lock`.
+     The design does not model that blocking, since the program is
+     already undefined. A regression returns from the hosted `main`
+     with a worker alive, has an `atexit` handler call `thrd_exit`, and
+     has the worker join the initial thread and return, and expects
+     `wrong`. A regression creates and joins
      a worker from a handler in both cases: after `exit(0)` the join
      returns (observed: the worker's output, then the handler's), and
      after the last thread's `thrd_exit` the worker's output appears and
@@ -1297,32 +1308,30 @@ harness checks it at startup.
   completed holds the bytes the environment last wrote, which differ
   from them in the pinned glibc's encoding. The contract's
   `Contract.allowed` therefore takes the bytes its `objAcc` read, and a
-  call whose **claim** reads the initial representation runs the
-  initialiser as the effective call, with no completion. **The claim
-  is a locked update that reads the latest bytes**, not a read
-  of whatever the caller's view allows. The pinned glibc's fast path
-  (`0x90584`) is a plain load that only tests for completion. Any other
-  value goes to the slow path, which claims the flag with
-  `lock cmpxchg` (`0x90419`) and retries on failure. The completion
-  store (`0x904bf`) is a plain `movl` that may still be buffered. So
-  the contract's call takes the effective call only through its claim,
-  an `objAcc` update that is atomic as a read-modify-write is:
-
-  - on the source, the claim reads the last bytes in the flag's
-    modification order (5.1.2.4p7, as for 7.17.7's operations);
-  - on the target, it is a locked update that drains the caller's
-    buffer and reads and writes memory (the `locked` form, 5.2).
-
-  Once one call has claimed the flag, no later call's claim reads
-  `ONCE_FLAG_INIT` from that live flag. A call made after the effective
-  call completed, while its completion store is still in that thread's
-  buffer, reads the in-progress representation. It then waits like any
-  call made during the effective call, and it acquires the completion
-  once the completion store drains. It never runs the initialiser a
-  second time. A fixed-schedule test makes the second call after the
-  first returns and before its buffer drains. It checks that the
-  initialiser runs once, and that the second call returns only after
-  the drain, with the completion acquired. **A reset is the other way
+  call whose **claim** reads a fresh object's initial representation
+  runs the initialiser as the effective call, with no completion.
+  **The claim is exclusive in the contract's state, not in the bytes**,
+  and its `objAcc` stays opaque and has no `drain` (D14). The pinned
+  glibc claims the flag with `lock cmpxchg` (`0x90419`) and completes
+  it with a plain `movl` (`0x904bf`) that may still be buffered. The
+  model gives neither a barrier, so another thread's call can read
+  `ONCE_FLAG_INIT`'s bytes from a live flag whose generation an
+  earlier call has already claimed. Those bytes are then stale: the
+  program write that put them there is earlier in the flag's
+  modification order than the environment's last update at that
+  address, which the reader does not yet see. Initial bytes mean a
+  fresh object only when the write that produced them follows that
+  update in the modification order (a new object's initialisation, or
+  the reset below). Otherwise the call continues the current
+  generation, which its history marks as claimed, and it cannot be
+  the effective call. So a call made after the effective call
+  returned, while the completion store is still buffered, waits like a
+  call made during the effective call. It acquires the completion
+  once its view includes the completion and never runs the
+  initialiser a second time. A fixed-schedule test makes the second
+  call after the first returns, before the first thread's buffer
+  drains, and checks that the initialiser runs once and that the
+  second call returns with the completion acquired. **A reset is the other way
   back to it**: an initialiser that ends its thread makes the
   environment restore the initial bytes in the same live block (the
   unwind rule below), with waiters pending on that generation. The
@@ -1366,10 +1375,7 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      (7.26.2.1p2). Updates make a history like any atomic object's. It
      implies no ordering, which is the channels', and no barrier
      (above). On the target, an update goes through the thread's
-     buffer, except where the pinned library performs it with a locked
-     instruction (a `call_once` claim, below). That update is
-     `locked`: it drains the buffer first and writes memory, as
-     `astore`'s `locked` flag does (C2e);
+     buffer;
   2. **a program read of the object's bytes** (through `unsigned
      char`) is defined and returns whatever the environment last
      wrote, an unspecified value, not undefined behaviour. A plain
@@ -1687,8 +1693,9 @@ The contracts use them like this:
   atomic action (7.26.3.6p2: "atomically unlocks the mutex … and
   blocks"). So the contract of `cnd_wait` has two steps. The first is
   one `envStep` that performs the waiter's initial whole-object
-  `objAcc` of the condition variable, **then** the mutex's `syncRel`
-  (the unlock), and registers the thread as a waiter in the contract's
+  `objAcc` of the condition variable, **then**, when the wait is
+  entered at depth one, the mutex's `syncRel` (the unlock; at a
+  greater depth there is no `syncRel`, above), and registers the thread as a waiter in the contract's
   history, with no step of another thread between them. The access
   comes before the release so that a broadcaster that later locks the
   mutex has it ordered before its destroy and `free`; recorded after
@@ -1715,7 +1722,9 @@ The contracts use them like this:
   after the broadcaster has locked the mutex and before it broadcasts,
   destroys and frees, and expects `wrong`, classified as a lifetime
   violation, with no data-race verdict for that pair. The second, after a wake-up, is
-  the `syncAcq` on the mutex (the lock) before the return. Both steps access the mutex too
+  the relock before the return: the `syncAcq` on the mutex for a wait
+  entered at depth one, and only the restored depth, with no
+  `syncAcq`, for one entered deeper (above). Both steps access the mutex too
   (the unlock's and the relock's `objAcc` updates), and the timed
   wait's timeout branch has the relock. A regression has a waiter lock the
   mutex, publish a release flag, and enter `cnd_wait`; a second thread
@@ -5135,6 +5144,14 @@ execution only under these hypotheses, each stated in 3.1:
   no strong compare-exchange in it fails only through resolved
   undefined bytes (2.6);
 - lifetime-end verdicts are lifetime violations, not races (1.2.10);
+- every library call's **memory accesses are the ones C17 gives it**.
+  An execution that takes a documented runtime departure that changes
+  a call's accesses is outside the corollary, because a race that C17
+  has there may be missing from the model, or the other way round.
+  Examples are `tss_create`'s failure leaving `*key` untouched where
+  C17 writes an indeterminate value (2.1), and the pinned allocator's
+  and stream functions' extra `errno` and lock accesses beyond C17's
+  (2.2, 2.6). Matching synchronisation edges is not enough;
 - the corollary is about **memory-model consistency**, not about the
   library's results: an execution that relies on a documented runtime
   departure (the `aligned_alloc` answer for an unsupported alignment,
