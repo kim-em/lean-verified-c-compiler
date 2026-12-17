@@ -15,7 +15,7 @@ lexical check cannot see (pointer subtraction, operand types, calls
 through function-typed values) is excluded by construction in the
 generators.
 
-Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] FILE...
+Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,voidptr,strinit] FILE...
   ints allows the integer types, casts to them (not casts to pointer
   types or void), sizeof and integer suffixes (the integer-types slice,
   gen_ints.py). bits allows GCC's byte-swap and bit-count builtins
@@ -23,7 +23,8 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   __builtin_memcpy (in the first slice since milestone 4), const the
   qualifiers const and restrict, and casts to a pointer to const int
   (`(const int *)`, a qualification conversion; the qualifiers slice of
-  milestone 4). strinit allows the forms gen_slice.py's `strinit`
+  milestone 4), voidptr the casts (int *) and
+  (void *) (the void-pointer step). strinit allows the forms gen_slice.py's `strinit`
   feature writes, matched trivially, token by token (`strinit_ok`): a
   declaration `[static] char NAME[] = LIT;` or `[static] char NAME[N] =
   LIT;` (`unsigned char` too in both) after `;`, `{` or `}` or at the file's start,
@@ -668,6 +669,25 @@ def check(text, allow=()):
                     if quals and stars == 1 and sorted(base) == ["const", "int"] and toks[j - 1][2] == "*" \
                             and cast_operand_ok(toks, j + 1):
                         pass
+                    elif "voidptr" in allow and stars == 1 and base in (["int"], ["void"]) and toks[j - 1][2] == "*":
+                        # Any operand but a standalone integer literal other
+                        # than 0 (under parentheses and signs, the operand
+                        # ending at it): an integer-to-pointer conversion,
+                        # outside the intake. A lexical check cannot type
+                        # other operands (`(void *)(1 + &a[0])` is pointer
+                        # arithmetic).
+                        k = j + 1
+                        opened = 0
+                        while k < len(toks) and toks[k][2] in ("(", "-", "+"):
+                            opened += toks[k][2] == "("
+                            k += 1
+                        e = k + 1 + opened
+                        # A malformed or floating token (`(void *)1.0`) is
+                        # reported by the token check, not as an integer.
+                        if k < len(toks) and toks[k][1] == "num" and literal_is_zero(toks[k][2]) is False \
+                                and [t[2] for t in toks[k + 1:e]] == [")"] * opened \
+                                and (e >= len(toks) or toks[e][2] not in ("(", "[", ".", "->", "++", "--")):
+                            errs.append((ln, "cast of a nonzero integer constant to a pointer type"))
                     elif not ints:
                         errs.append((ln, "cast"))
                     elif stars or "void" in base:

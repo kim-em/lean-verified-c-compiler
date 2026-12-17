@@ -43,11 +43,12 @@ docs/design/SLICES.md).
   of them (`QualType.compObject?`), complete, of positive size, not
   packed and without a flexible array member (`compOk`), with their
   table entry's alignment (or 16, at most: `checkCompObj`), and pointers
-  may point to structures and unions (`Ty.comp`).
+  may point to structures and unions (`Ty.comp`) and to `void`
+  (`Ty.void`: `void *` and `const void *`, qualified as the others are).
   Function types are prototyped, not variadic, take slice types and
   return a slice type or `void`. Nothing else: not `__int128`
   or `unsigned __int128`, no
-  `void *`, no multidimensional arrays or pointers to arrays, no
+  pointer to `volatile void`, no multidimensional arrays or pointers to arrays, no
   structure or union parameters or results, no enums, floating types or
   function pointers, no complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
@@ -101,7 +102,10 @@ docs/design/SLICES.md).
   integer promotions, the usual arithmetic conversions, conversion as if
   by assignment and casts, C17 6.3.1), conversion of an integer or a
   pointer to `_Bool` (`toBool`, 6.3.1.2) and conversions
-  between identical slice types; the integer operators in a promoted
+  between pointer types of the slice, `void *` included, implicit or cast
+  (`ptrToPtrConv`, 6.3.2.3p1, p7, the type check; `checkBackCast` and
+  `checkCondArms` restrict which such conversions and accesses through
+  them are in); the integer operators in a promoted
   type, signed or unsigned, of 32 or 64 bits (all arithmetic,
   bitwise and shift operators, negation, `~`, `!`, comparisons), pointer
   comparison, pointer plus or minus an integer (scaled by the element
@@ -119,6 +123,7 @@ docs/design/SLICES.md).
   Not: an assignment or lvalue conversion of a structure or union (a
   copy), floating, string or compound literals, bit-fields, pointer
   subtraction (its type is `ptrdiff_t`), pointer–integer conversions,
+  arithmetic on `void *` (`checkNoVoidArith`, a GNU extension),
   compound assignment or `++`/`--` of a `_Bool` (whose conversion back
   is to `_Bool`, not by `convInt` truncation; a later step), the other
   builtins, `va_arg`, statement expressions, complex constants,
@@ -201,16 +206,25 @@ def intKindOk : IntKind → Bool
   | _ => true
 
 /-- The slice's object types: the integer types of `intKindOk`, and
-pointers to slice types and to structures and unions. `comp c`, the
+pointers to slice types, to structures and unions and to `void`. `comp c`, the
 structure or union at entry `c` of the unit's composite table, of any
 qualifiers of the slice (`sliceQuals`),
 is only ever the type a pointer points to (`CType.slice?` gives no
 structure or union type: a structure or union is no scalar, and its
-objects are `QualType.compObject?`). -/
+objects are `QualType.compObject?`). So is `void`, of any qualifiers of
+the slice: `ptr void` is `void *` or `const void *` (C17 6.2.5p28), whose
+conversions to and from every other pointer type of the slice pass the
+type check (`checkConv`, 6.3.2.3p1; `checkBackCast` refuses some of
+them). `void` is an
+incomplete object type that cannot be completed (6.2.5p19): the slice has
+no objects, values or lvalues of type `void`, and `CType.slice?` never
+gives it. -/
 inductive Ty where
   | int (k : IntKind)
   | ptr (t : Ty)
   | comp (c : Nat)
+  -- `void *` (the void-pointer slice): `void` as a pointer's target only.
+  | void
   deriving DecidableEq, Repr
 
 /-- Size, and alignment, in bytes on x86-64 (the frontend's
@@ -221,6 +235,8 @@ def Ty.size : Ty → Nat
   | .int k => (Target.x86_64_linux.intLayout k).size
   | .ptr _ => 8
   | .comp _ => 1
+  -- A placeholder, as for `comp`: `void` has no size (C17 6.2.5p19).
+  | .void => 1
 
 def IntKind.show : IntKind → String
   | .bool => "_Bool" | .char => "char" | .schar => "signed char" | .uchar => "unsigned char"
@@ -281,6 +297,7 @@ mutual
 def CType.slice? : CType → Option Ty
   | .int k => if intKindOk k then some (.int k) else none
   | .pointer (.mk (.composite c) q _) => if sliceQuals q then some (.ptr (.comp c)) else none
+  | .pointer (.mk .void q _) => if sliceQuals q then some (.ptr .void) else none
   | .pointer q => (QualType.slice? q).map .ptr
   | _ => none
 
@@ -394,6 +411,19 @@ frontend makes a `toBool` conversion (`toBoolConv`). -/
 def intToIntConv (src dst : QualType) : Bool :=
   match QualType.slice? src, QualType.slice? dst with
   | some (.int _), some (.int k) => k != .bool
+  | _, _ => false
+
+/-- The type check of a conversion between two pointer types of the
+slice (C17 6.3.2.3p1, p7), as the frontend tags an implicit one or a
+cast (`pointerToPointer`; `checkBackCast` refuses some of them, a
+stricter alignment and structure or union destinations outside its
+recognised forms, and `checkCondArms` some accesses through them):
+between `void *` and a pointer to an object type of the slice, either
+way, and between two pointers to object types of the slice. Its value is
+the operand's, under the alignment premises of `C.Conv.ptrToPtr`. -/
+def ptrToPtrConv (src dst : QualType) : Bool :=
+  match QualType.slice? src, QualType.slice? dst with
+  | some (.ptr _), some (.ptr _) => true
   | _, _ => false
 
 /-- A conversion of a scalar of the slice, an integer or a pointer, to
@@ -540,8 +570,8 @@ def ExprNode.fenvAccess : ExprNode → Bool
 
 /-- The conversions of the slice, to type `dst`: lvalue conversion, null
 pointer constants, casts to `void`, conversions between integer types
-(not to `_Bool`) and between identical slice types, and conversions of a
-scalar to `_Bool`. A function designator decays only as a callee
+(not to `_Bool`), between pointer types of the slice (`ptrToPtrConv`,
+`void *` included), and conversions of a scalar to `_Bool`. A function designator decays only as a callee
 (`checkCallee`), so its decay is rejected here. -/
 def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false) : Result :=
   match k with
@@ -568,9 +598,9 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
         reject "slice.conv" loc
           s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only conversions between integer and floating types, not to _Bool)"
   | .pointerToPointer =>
-    if identityConv src dst && notBoolTy dst then ok else
+    if ptrToPtrConv src dst then ok else
       reject "slice.conv" loc
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between identical slice types)"
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
   | .arrayDecay =>
     -- The operand is a variable of array type (`checkExpr` checks it), and
     -- the result a pointer to its element.
@@ -830,6 +860,313 @@ def checkDiscarded (e : Expr) : Result :=
   | _ => reject "slice.discarded-lvalue" e.loc
       "an lvalue whose value is discarded, without its lvalue conversion, is outside the slice"
 
+/-- The pointer operand of pointer arithmetic (`p + i`, `p - i`, `p += i`,
+`++p`) does not have type `void *`: C17 6.5.6p2 (`p + i`), p3 (`p - i`),
+6.5.16.2p1 (`p += i`) and 6.5.3.1p2 (`++p`, as `p += 1`) ask a pointer to
+a complete object type, and GCC's arithmetic on `void *` (as on `char *`, GCC's
+manual, *Pointer Arith*) is an extension the slice refuses. -/
+def checkNoVoidArith (loc : SrcPos) (p : Expr) : Result :=
+  match QualType.slice? p.ty with
+  | some (.ptr .void) =>
+    reject "slice.expr" loc "arithmetic on a 'void *' (a GNU extension) is outside the slice"
+  | _ => ok
+
+/-- The classifier of the semantics an access through a pointer is judged
+by (`Touch.repr`): `elem`, `C.elemRepr` (`*q`); `arr`, `C.arrRepr` (an
+element at an index into `q`); `base`, `C.ptrCast` (a member of `*q`). -/
+inductive ReprMode where
+  | elem | arr | base
+
+/-- The classifier of a mode. -/
+def ReprMode.cls : ReprMode → Expr → Bool
+  | .elem => C.elemRepr
+  | .arr => C.arrRepr
+  | .base => C.ptrCast
+
+/-- How the classifier of `m` judges each pointer a chain of pointer
+conversions to `dst` may start from (as `C.ptrConvQualOnly` follows the
+chain: through pointer conversions, identity casts, the right operands of
+comma expressions and assignments, both arms of conditionals, and `&*q`
+and `q + 0` to `q`):
+`!C.qualOnlyPtrConv start dst || cls start`, the terms of the
+`pointerToPointer` arms of `C.elemRepr`, `C.arrRepr` and `C.ptrCast`. -/
+def startsCls (m : ReprMode) (dst : QualType) : Expr → List Bool
+  | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsCls m dst x
+  | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsCls m dst r
+  | .mk (.cond _ t e) .. => startsCls m dst t ++ startsCls m dst e
+  | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsCls m dst q
+  | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => startsCls m dst q
+  | x => [!C.qualOnlyPtrConv x.ty dst || m.cls x]
+
+/-- Whether the list holds two different values. -/
+def mixed : List Bool → Bool
+  | b :: bs => !bs.all (· == b)
+  | [] => false
+
+/-- Whether the pointer `q`, as the classifiers walk it (`mixedConv`), goes
+through a pointer conversion between different slice types
+(`identityConv`). A null
+pointer constant of pointer type converted to another (`(void *)0` as an
+arm of `k ? &g.c : (void *)0`, the frontend's `nullToPointer` of a
+`nullToPointer`) is one too; the integer constant `0` converted to a
+pointer is not. -/
+def convIn : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) dst .. => !identityConv x.ty dst || convIn x
+  | .mk (.conv .nullToPointer x _ _) dst .. =>
+    ((x.ty.ty matches .pointer _) && !identityConv x.ty dst) || convIn x
+  | .mk (.conv .cast x _ _) .. => convIn x
+  | .mk (.comma _ r) .. => convIn r
+  | .mk (.assign _ r) .. => convIn r
+  | .mk (.cond _ t e) .. => convIn t || convIn e
+  | .mk (.ptrAdd q _ _ _) .. => convIn q
+  | .mk (.addrOf a) .. => convIn a
+  | .mk (.conv .arrayDecay a _ _) .. => convIn a
+  | .mk (.member e ..) .. => convIn e
+  | .mk (.deref q _) .. => convIn q
+  | _ => false
+termination_by structural e => e
+
+mutual
+/-- Whether an access through `q`, judged by the classifier of `m`, goes
+through a pointer conversion whose starts classify differently
+(`startsCls`, `mixed`): one a declared object, another one that may be a
+representation; or, below a conversion (`conv`), through a conditional
+whose arms the classifier judges differently (`m.cls`: a conditional
+reached past a start, through pointer arithmetic other than a literal 0,
+as in `(void *)((k ? g.b : (unsigned char *)&g.i) + 1)`). The walk follows `q`
+as the classifier does (conditionals, both arms; comma expressions and
+assignments, the right operand; pointer arithmetic, the pointer, an index
+other than 0 turning `C.elemRepr` into `C.arrRepr`; `&*q`, `q`; the
+address or decay of a member, its structure or union, `mixedLv`) and,
+below a conversion, the starts of its chain (`mixedStarts`). Each
+conversion and conditional is judged on its own, so a sibling arm cannot
+mask a mixed one (`k ? (char *)(j ? (void *)&g.c : (void *)&g.i) :
+(char *)&x`), and the work is polynomial in the size of `q`. A
+conditional above every conversion is judged only when an arm goes
+through a conversion between different types (`convIn`:
+`*(k ? &g.c : (char *)&g.i)`, refused); `*(k ? &g.c : q)`, with none, is
+not. -/
+def mixedConv : Bool → ReprMode → Expr → Bool
+  | _, m, .mk (.conv .pointerToPointer x _ _) dst .. => mixed (startsCls m dst x) || mixedStarts m x
+  | c, m, .mk (.conv .cast x _ _) .. => mixedConv c m x
+  | c, m, .mk (.comma _ r) .. => mixedConv c m r
+  | c, m, .mk (.assign _ r) .. => mixedConv c m r
+  | c, m, .mk (.cond _ t e) .. =>
+    ((c || convIn t || convIn e) && m.cls t != m.cls e) || mixedConv c m t || mixedConv c m e
+  | c, .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedConv c .elem q
+  | c, .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv c .arr q
+  | c, m, .mk (.ptrAdd q _ _ _) .. => mixedConv c m q
+  | c, .arr, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv c .arr q
+  | _, .arr, .mk (.addrOf _) .. => false
+  | c, m, .mk (.addrOf a) .. => mixedLv c (m matches .base) a
+  | c, m, .mk (.conv .arrayDecay a _ _) .. => mixedLv c (m matches .base) a
+  | _, _, _ => false
+termination_by structural _ _ e => e
+/-- `mixedConv` below a conversion of each start of the chain `x` (as
+`startsCls`). -/
+def mixedStarts : ReprMode → Expr → Bool
+  | m, .mk (.conv .pointerToPointer x _ _) .. => mixedStarts m x
+  | m, .mk (.conv .cast x _ _) .. => mixedStarts m x
+  | m, .mk (.comma _ r) .. => mixedStarts m r
+  | m, .mk (.assign _ r) .. => mixedStarts m r
+  | m, .mk (.cond _ t e) .. => mixedStarts m t || mixedStarts m e
+  | m, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedStarts m q
+  | m, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedStarts m q
+  -- A start: a pointer that is none of the above, so only pointer
+  -- arithmetic, `&` and decay lead further (as for `mixedConv`).
+  | .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv true .arr q
+  | m, .mk (.ptrAdd q _ _ _) .. => mixedConv true m q
+  | .arr, .mk (.addrOf _) .. => false
+  | m, .mk (.addrOf a) .. => mixedLv true (m matches .base) a
+  | m, .mk (.conv .arrayDecay a _ _) .. => mixedLv true (m matches .base) a
+  | _, _ => false
+termination_by structural _ e => e
+/-- `mixedConv` through the lvalue `a` whose address or decay the
+classifier looks at, as `C.lvRepr` (`mb` false) and `C.memberBaseCast`
+(`mb` true) do: a member access, through its structure or union
+(`C.memberBaseCast`); `*q`, through `q`, as `C.elemRepr` (for `C.lvRepr`)
+or `C.ptrCast` (for `C.memberBaseCast`) judges it. `C.arrRepr` looks at
+no lvalue but an array's (its decay; `&*q` is `q`). -/
+def mixedLv : Bool → Bool → Expr → Bool
+  | c, _, .mk (.member e ..) .. => mixedLv c true e
+  | c, false, .mk (.deref q _) .. => mixedConv c .elem q
+  | c, true, .mk (.deref q _) .. => mixedConv c .base q
+  | _, _, _ => false
+termination_by structural _ _ e => e
+end
+
+/-- Whether the pointer `q` is a pointer value read from an object (an
+lvalue conversion: a variable, a member, an element, `*pp`) or returned
+by a call, possibly through a chain of pointer conversions and identity
+casts applied to it directly. `C.elemRepr` flags such a pointer whatever
+the conversions; `C.ptrCast` still judges its conversion chain. -/
+def directBase : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. => directBase x
+  | .mk (.conv .cast x _ _) .. => directBase x
+  | .mk (.conv .lvalue _ _ _) .. => true
+  | .mk (.call ..) .. => true
+  | _ => false
+termination_by structural q => q
+
+/-- Whether a start of the chain of pointer conversions `q` to `dst` (as
+`C.ptrConvQualOnly` follows it: pointer conversions, identity casts, the
+right operands of comma expressions and assignments, both arms of
+conditionals, `&*q` and `q + 0`) has a type other than `dst` other than
+in qualifiers (`identityConv` false, also of a pointer pointee): the
+chain is not a round trip. -/
+def startsTC (dst : QualType) : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsTC dst x
+  | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsTC dst r
+  | .mk (.cond _ t e) .. => startsTC dst t || startsTC dst e
+  | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsTC dst q
+  | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => startsTC dst q
+  | x => !identityConv x.ty dst
+termination_by structural q => q
+
+/-- Whether the pointer `q`, as the classifiers walk it (as `convIn`),
+goes through a pointer conversion to an object pointer type that is not
+a round trip (`startsTC`): one that changes the type the classification
+of the access is judged against. A conversion to `void *` is only a hop
+of a chain, judged at the conversion ending it. -/
+def tcIn : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) dst .. =>
+    ((!(dst.ty matches .pointer (.mk .void _ _))) && startsTC dst x) || tcIn x
+  | .mk (.conv .cast x _ _) .. => tcIn x
+  | .mk (.comma _ r) .. => tcIn r
+  | .mk (.assign _ r) .. => tcIn r
+  | .mk (.cond _ t e) .. => tcIn t || tcIn e
+  | .mk (.ptrAdd q _ _ _) .. => tcIn q
+  | .mk (.addrOf a) .. => tcIn a
+  | .mk (.conv .arrayDecay a _ _) .. => tcIn a
+  | .mk (.member e ..) .. => tcIn e
+  | .mk (.deref q _) .. => tcIn q
+  | _ => false
+termination_by structural e => e
+
+/-- The recognised forms of an access through a type-changing conversion
+(`tcIn`) the intake accepts: an element access (`*q`, `q[i]`; not a
+member of `*q`) through a chain of conversions applied directly to a
+pointer read from an object or returned by a call (`directBase`:
+`*(int *)p`, `((unsigned char *)p)[i]`, `*((int *)v + 1)`), which the
+semantics classifies as it does `*p`, whatever the conversion. -/
+def goodPun : ReprMode → Expr → Bool
+  | .base, _ => false
+  | _, .mk (.ptrAdd q _ _ _) .. => directBase q
+  | _, q => directBase q
+
+/-- Interim refusal (#221, Codex rounds 5 to 8): an access through the
+pointer `q` (`*q`: `ReprMode.elem`; a member of `*q`: `ReprMode.base`)
+that goes through a pointer conversion whose starts, through the arms of
+the conditionals of its chain, the semantics classifies differently
+(`mixedConv`): one an access to a declared object, the other one that may
+be to a representation (`*(char *)(k ? (void *)&g.c : (void *)&g.i)`).
+The semantics classifies the access syntactically, before an arm is
+chosen, so it would flag the access even when the arm chosen designates
+a member (C17 6.5.15p4 evaluates only that arm): a spurious unsequenced
+conflict, kept out of the intake. Starts classified alike pass this
+check (`*(char *)(k ? (void *)&g.c : (void *)&g.c)`), and so does a
+conditional no conversion is applied to, unless an arm goes through a
+conversion between different types (`convIn`: `*(k ? &g.c : (char *)&g.i)`
+is refused, `*(k ? &g.c : q)` stays in, as before the void-pointer
+intake); passing it, the access may still be refused by the `slice.pun`
+check below (`*(k ? (unsigned char *)v : (unsigned char *)w)`, a
+conditional outside `goodPun`). `*q` is checked as
+`ReprMode.elem` also when it is the operand of a member access, where
+the semantics classifies by `C.ptrCast` (both are checked there):
+conservative, as the intake does not see the context of `*q`.
+
+Also refused (`slice.pun`, Codex rounds 14 to 16; decision 72): an
+access through `q` when `q` goes through a type-changing pointer
+conversion (`tcIn`: not a round trip), unless it has a recognised form
+(`goodPun`): `*q` or `q[i]` with `q` a chain of conversions applied
+directly to a pointer read from an object or returned by a call.
+Everything else is refused, conservatively: a type-punned access written
+inline (`*(unsigned char *)&g.i`, `((unsigned char *)&x)[1]`), a forward
+cast to a first member (`((union U *)&h)->c`, 6.7.2.1p15), arithmetic
+between conversions (`((union U *)((unsigned char *)&g + 1 - 1))->c`),
+offsets between or below conversions, conditionals, and a member access through any
+type-changing conversion (`((struct s *)v)->a`). C17 makes many of these
+designate a declared member, which the semantics' syntactic
+classification cannot tell from a representation access, so an
+unsequenced store to an overlapping member would be a spurious conflict.
+Round trips through `void *` alone and qualifier-only conversions pass
+this check (see `tcIn`; `mixedConv` is checked first). Conservative: may refuse other spellings C17 defines (#361);
+subobject provenance (ledger decision 52) widens both lists. -/
+def checkCondArms (m : ReprMode) (loc : SrcPos) (q : Expr) : Result :=
+  if mixedConv false m q then
+    reject "slice.expr" loc
+      "a pointer conversion of a conditional whose arms the semantics classifies differently (one a member access, the other a possible representation access) is outside the slice"
+  else if tcIn q && !goodPun m q then
+    reject "slice.pun" loc
+      "a type-changing pointer conversion used inline for an access is outside the slice until subobject provenance (see Slice.checkCondArms)"
+  else ok
+
+/-- `checkCondArms` for a member access `e.m`, with `e` the operand: when
+`e` is `*q`, the semantics classifies the access by `C.ptrCast q`
+(`C.memberBaseCast`). -/
+def checkMemberCondArms (loc : SrcPos) : Expr → Result
+  | .mk (.deref q _) .. => checkCondArms .base loc q
+  | _ => ok
+
+/-- Whether `q` is a null pointer constant converted to a pointer
+(`(void *)0`, C17 6.3.2.3p3), possibly through a chain of pointer
+conversions and identity casts: a pointer that points to no object. -/
+def nullStart : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. => nullStart x
+  | .mk (.conv .cast x _ _) .. => nullStart x
+  | .mk (.conv .nullToPointer _ _ _) .. => true
+  | _ => false
+termination_by structural q => q
+
+/-- Interim refusal (#221, Codex rounds 13 to 16; decision 72): a
+conversion to a pointer to a structure or union (`dst`) is accepted only
+in recognised forms: a null pointer constant (`nullStart`: the frontend
+converts the right operand of `p == (void *)0` to the type of `p`, C17
+6.5.9p5), a round trip, every start of its chain (as
+`C.ptrConvQualOnly` follows it) of `dst`'s type up to qualifiers
+(`startsTC` false: `(union u *)(void *)&g`, `(struct s *)(void *)&o.in`),
+or a chain of conversions applied directly to a pointer read from an
+object or returned by a call (`directBase`: `(struct s *)malloc(n)`,
+`(struct s *)v`, `(struct node *)n->next`). Every other one is refused:
+the address of a member or of an object of another type, nonzero
+arithmetic between the conversions, and the rest (`(union U *)&g.i`,
+`(union U *)(void *)&g.i`, `(struct s *)g.b`, `(union U *)((unsigned char
+*)&g.i + 1 - 1)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make many of
+these point to an enclosing or first-member object, so a member access
+through them designates a declared member, which the semantics
+classifies by syntax as a possible representation access (`C.ptrCast`):
+a spurious unsequenced conflict. The list is conservative, refusing
+defined forms too; subobject provenance (ledger decision 52) widens it.
+
+Also (#221, Codex round 17; decision 72): a conversion from a pointer
+to an object type other than `void` to a pointer to an integer or
+pointer type of a stricter alignment (`Ty.size`, which is the alignment
+of a scalar of the slice; a structure or union, or `void`, counts as 1,
+so a structure or union destination is never stricter, and a structure
+or union source ties with any one-byte destination: `(char *)sp` and
+`(_Bool *)sp` are in) is refused. `C.Conv.ptrToPtr` checks the destination's alignment, so a
+pointer to `T` not aligned for `T` (from a foreign caller) converted to
+`unsigned char *` and back would be undefined at the conversion back,
+where C17 6.3.2.3p7 defines it (docs/C-SEMANTICS.md, *Known
+imprecisions*). A conversion from `void *` checks no alignment
+(`fromVoidPtr`). -/
+def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
+  match k, dst.ty with
+  | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>
+    if !directBase e && !nullStart e && startsTC dst e then
+      reject "slice.conv" loc
+        s!"a conversion to '{QualType.show dst}' of a pointer that is neither of that type nor a pointer read from an object or returned by a call (an address, pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance"
+    else ok
+  | .pointerToPointer, _ =>
+    match QualType.slice? e.ty, QualType.slice? dst with
+    | some (.ptr t), some (.ptr d) =>
+      if t != .void && t.size < d.size then
+        reject "slice.conv" loc
+          s!"a conversion from '{QualType.show e.ty}' to '{QualType.show dst}', from a pointer other than 'void *', to a pointee the intake's size check takes as larger, is outside the slice (see Slice.checkBackCast; convert through 'void *')"
+      else ok
+    | _, _ => ok
+  | _, _ => ok
+
 mutual
 /-- Check an expression: its form is in the slice (`ExprNode.forbidden?`),
 its type is a slice type or `void` (or, for a variable, an object type of
@@ -849,8 +1186,9 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
     | none =>
       match node with
       | .var _ | .deref .. | .member _ _ _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode loc ty node
-      -- Of type `void *`, outside the slice's types: its value can only be
-      -- discarded, as no conversion from `void *` is in the slice.
+      -- Its value (the destination, a `void *`) is admitted only where it is
+      -- discarded: an intake policy (the lowering gives it, as `Red.memcpy`
+      -- does), kept from before `void *` was a slice type.
       | .builtin .memcpy .. =>
         if discarded then checkNode loc ty node else
           reject "slice.expr" loc
@@ -888,7 +1226,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- whose operand is not evaluated, so its type is not checked.
   | .intConst _, _ | .sizeofType .., _ | .alignofType .., _ => ok
   | .conv .toVoid e _ _, fl => checkConv loc .toVoid e.ty ty fl ++ checkExpr e (discarded := true) (floats := fl)
-  | .conv k e _ _, fl => checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
+  | .conv k e _ _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr e
@@ -925,17 +1263,18 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     (if cmpKind k || fltCmpKind k then ok else
       reject "slice.expr" loc "a comparison outside integer, floating and pointer comparison") ++
       checkExpr a (floats := true) ++ checkExpr b (floats := true)
-  | .ptrAdd p i _ _, fl => checkExpr p (floats := fl) ++ checkExpr i (floats := fl)
+  | .ptrAdd p i _ _, fl => checkNoVoidArith loc p ++ checkExpr p (floats := fl) ++ checkExpr i (floats := fl)
   | .comma a b, fl =>
     checkDiscarded a ++ checkExpr a (discarded := true) (floats := fl) ++ checkExpr b (floats := fl)
   | .logAnd a b, fl | .logOr a b, fl | .assign a b, fl => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   | .cond c a b, fl => checkExpr c (floats := fl) ++ checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   -- Whether `*e` is a subscript (its flag) does not change what it does.
-  | .deref e _, fl | .addrOf e, fl => checkExpr e (floats := fl)
+  | .deref e _, fl => checkCondArms .elem loc e ++ checkExpr e (floats := fl)
+  | .addrOf e, fl => checkExpr e (floats := fl)
   -- The operand designates a structure or union (`Typed.lvalue`); the
   -- member exists, and its structure or union is in the slice
   -- (`checkComps`).
-  | .member e _ _, fl => checkExpr e (floats := fl)
+  | .member e _ _, fl => checkMemberCondArms loc e ++ checkExpr e (floats := fl)
   | .compoundAssign _ k a b ct c₁ c₂ _, false =>
     (if intKind k && isIntTy ct && compoundConvOk c₁ c₂ then ok else
       reject "slice.expr" loc "a compound assignment outside integer arithmetic") ++
@@ -952,7 +1291,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "a compound assignment to a _Bool is outside the slice") ++
       checkExpr a (floats := true) ++ checkExpr b (floats := true)
-  | .ptrCompoundAssign a i _ _, fl => checkExpr a (floats := fl) ++ checkExpr i (floats := fl)
+  | .ptrCompoundAssign a i _ _, fl => checkNoVoidArith loc a ++ checkExpr a (floats := fl) ++ checkExpr i (floats := fl)
   | .incDec _ _ a k ct _, false =>
     (if intKind k && isIntTy ct then ok else
       reject "slice.expr" loc "'++' or '--' outside integer arithmetic") ++
@@ -964,7 +1303,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
       reject "slice.expr" loc "'++' or '--' outside integer and floating arithmetic") ++
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr a (floats := true)
-  | .ptrIncDec _ _ a _, fl => checkExpr a (floats := fl)
+  | .ptrIncDec _ _ a _, fl => checkNoVoidArith loc a ++ checkExpr a (floats := fl)
   | .call fn args fty, fl => checkCallee loc fn fty fl ++ checkArgs args fl
   -- `__builtin_memcpy(d, s, n)`: two pointers converted to `void *` and
   -- `const void *` (the frontend's form), whose operands are checked, and

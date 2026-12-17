@@ -177,7 +177,7 @@ and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode applies it to 1200 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check, in its
+quick mode applies it to 1320 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+voidptr,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check, in its
 shell batches, to 240 (the default programs of 40 seeds at three sizes,
 and the 120 large `+strinit,+loops,+switch` programs, a batch the real
 check also takes, so both checks see the same sources; the feature
@@ -251,7 +251,11 @@ read through; and reads through a pointer to `int` converted to `const
 int *` (C17 6.3.2.3p2) as the argument of `dt_cread` and of `dt_csum`,
 whose parameters are `const int *restrict`, or by a cast. The lexical
 check admits the qualifiers only with `--allow const` (`difftest.py`
-passes it for `+const`). The opt-in
+passes it for `+const`). Feature `voidptr` reaches an `int` through
+`void *` and back, by casts, and, with nested declarations (the
+default), also implicitly through a `void *` local declared in a block
+of its own; with `-nested` only the cast forms are generated
+(`--allow voidptr`). The opt-in
 feature `+strinit` adds `char` and `unsigned char` arrays, local and
 global, initialised from string literals (in the first slice since
 milestone 4): `char s[] = "..."` (the size from the literal, its null
@@ -327,10 +331,10 @@ slice check)`, `not_in_slice` in summary.json), so a growing exclusion
 rate shows. The base check's known acceptances of out-of-slice
 programs, which predate `strinit`, are listed in #276. The lexical check is a conservative
 stand-in for the real slice check, not its equal.
-The quick mode runs the compiler under test on all seven (`+loops`,
+The quick mode runs the compiler under test on all eight (`+loops`,
 `+switch,+loops`, `+goto,+switch,+loops`, `+bits,+loops,+switch`,
-`+memcpy,+loops,+switch`, `+const,+loops,+switch` and
-`+strinit,+loops,+switch`). `gen_slice.py --seed 0 --list-features` lists all
+`+memcpy,+loops,+switch`, `+const,+loops,+switch`,
+`+voidptr,+loops,+switch` and `+strinit,+loops,+switch`). `gen_slice.py --seed 0 --list-features` lists all
 features.
 
 **No undefined behaviour, and a unique observation, by construction.**
@@ -652,7 +656,12 @@ hold:
 - it is still in the first slice, under the case's slice check (the real
   one whenever the run had it), checked independently of the compiler
   under test: so the reduction of a `cut-compile-fail` cannot drift to a
-  program the compiler rightly rejects for being outside the slice;
+  program the compiler rightly rejects for being outside the slice (a
+  `+voidptr` case is reduced only under the real check: the lexical one
+  cannot tell an identity pointer cast from a permitted pointer
+  conversion, as it does not know the operand's type (for the
+  operands of the casts `--allow voidptr` admits, see `check_slice.py`), so the identity cast
+  `*(int *)&x`, which the intake refuses, would pass it);
 - the reference still compiles under the `-Werror` set;
 - the reference terminates;
 - every sanitizer build runs without a report and with a permitted

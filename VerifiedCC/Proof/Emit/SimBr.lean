@@ -65,7 +65,7 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
   have hco : c.o = E.opts a.unit := by rw [← hcdef]; rfl
   have hcfi : c.fi = fidx E a := by rw [← hcdef]; rfl
   have hcpar : c.params e.target = b'.params := by
-    rw [← hcdef]; simp only [ectxOf, sctxOf, block_lookup _ _ _ hb']; rfl
+    rw [← hcdef]; simp only [ectxOf, sctxOf, SCtx.ofFunc, block_lookup _ _ _ hb']; rfl
   rw [edge_eq, sized_append] at hpl hrun
   have hplj := hpl
   have hrunj := hrun

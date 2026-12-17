@@ -17,7 +17,8 @@ which are outside the slice, for later slices; `loops` adds `do`,
 `for`, `break` and `continue`, `switch` adds `switch` statements,
 `goto` adds labels and `goto`, `bits` GCC's byte swaps and bit
 counts, `memcpy` `__builtin_memcpy` of a literal size, `const` `const`
-and `restrict` qualifiers, and `strinit` `char` and `unsigned char` arrays
+and `restrict` qualifiers, `voidptr` conversions through `void *` and
+casts to `int *`, and `strinit` `char` and `unsigned char` arrays
 initialised from string literals and `sizeof` of a literal, all in the first slice since
 milestone 4.)
 
@@ -91,6 +92,7 @@ FEATURES = {
     "bits": (False, "GCC's byte swaps and bit counts (__builtin_bswap16/32/64, clz, ctz, popcount and their l and ll forms) on int operands, a clz or ctz operand made nonzero by an | (in the first slice since milestone 4)"),
     "memcpy": (False, "__builtin_memcpy of a literal size between distinct int variables (4 bytes), distinct int arrays (a multiple of 4 within both), or any two pointers (0 bytes), as a statement or the left operand of a comma (in the first slice since milestone 4)"),
     "strinit": (False, "char and unsigned char arrays initialised from string literals (char s[] = \"ab\", char s[N] = \"ab\" with N from the literal's length: the null dropped, the null fitting exactly, or the rest zero-filled; octal and hex escapes), read through dt_idx in generated expressions and by constant subscripts in the observations, and sizeof of a string literal (in the first slice since milestone 4)"),
+    "voidptr": (False, "int objects reached through void *: a void * initialised with an int's address, converted back implicitly or by a cast to int *, read or stored through (in the first slice since milestone 4, the void-pointer step)"),
     "const": (False, "const and restrict: const int globals, locals and parameters (read only), pointers to const int and int *const locals, reads through const int * and const int *restrict parameters, and the qualification conversion of int * to const int * (C17 6.3.2.3p2; in the slice since milestone 4, qualifiers)"),
     "ints": (False, "functions over every integer type but _Bool (gen_ints.py): promotions, conversions, suffixed constants, sizeof, narrow parameters and results, pointer arithmetic with any index type"),
 }
@@ -726,6 +728,31 @@ class Gen:
             return [f"{ind}({call}, 0);"]
         return [f"{ind}{call};"]
 
+    def stmt_voidptr(self, ind):
+        """An int object read or stored through void *: its address
+        converted to void * (implicitly, or by a cast in the operand) and
+        back to int * (implicitly, or by a cast), each pointer pointing to
+        a live, correctly typed int (C17 6.3.2.3p1: the round trip compares
+        equal to the original). Without nested declarations (-nested), only
+        the variants that declare nothing."""
+        r = self.r
+        dsts = [v.name for v in self.visible("int") if v.assignable and v.addressable]
+        srcs = [v.name for v in self.visible("int") if v.addressable]
+        if not dsts or not srcs:
+            return self.stmt_call(ind)
+        d, s = r.choice(dsts), r.choice(srcs)
+        if not self.has("nested"):
+            if r.randrange(2) == 0:
+                return [f"{ind}{d} = *(int *)(void *)&{s};"]
+            return [f"{ind}*(int *)(void *)&{d} = {self.int_expr()};"]
+        vp, ip = self.fresh("vp"), self.fresh("ip")
+        c = r.randrange(3)
+        if c == 0:
+            return [f"{ind}{{ void *{vp} = &{s}; int *{ip} = {vp}; {d} = *{ip}; }}"]
+        if c == 1:
+            return [f"{ind}{d} = *(int *)(void *)&{s};"]
+        return [f"{ind}{{ void *{vp} = &{d}; *(int *){vp} = {self.int_expr()}; }}"]
+
     def stmt(self, ind, depth):
         r = self.r
         opts = ["assign", "assign", "assign", "call", "call", "call", "decl"]
@@ -747,9 +774,13 @@ class Gen:
             opts.append("goto")
         if self.has("memcpy"):
             opts.append("memcpy")
+        if self.has("voidptr"):
+            opts.append("voidptr")
         k = r.choice(opts)
         if k == "memcpy":
             return self.stmt_memcpy(ind)
+        if k == "voidptr":
+            return self.stmt_voidptr(ind)
         if k == "assign":
             lv = self.int_lvalues()
             if not lv:
