@@ -835,7 +835,7 @@ outside the fragment, not given a different meaning.
   - `__atomic_is_lock_free` and `atomic_is_lock_free` whose pointer
     argument has side effects (#147: a folded query drops them);
   - `__atomic_always_lock_free` whose pointer argument is not a null
-    pointer constant (GCC 11.5 gives 0 for `(n, &x)` with `_Atomic int x`,
+    pointer constant (GCC 11.5 gives 0 for `(n, &x)` with a file-scope `_Atomic int x`,
     where the frontend's fold from the pointee type gives 1);
   - a non-constant or side-effecting `weak` argument of
     `__atomic_compare_exchange` or `__atomic_compare_exchange_n`,
@@ -925,9 +925,8 @@ blocking* the follow-up that lifts the refusal.
 - **N6. Pointer compare-exchange across a pointee's death**, in an
   execution: an inline pointer compare-exchange in which either compared
   pointer, the saved `*expected` operand or the atomic object's selected
-  entry, points to a block whose lifetime ended after the expected-read
-  phase and before the comparison, whenever it began (only another thread
-  can end it, 4.1).
+  entry, points to a block whose lifetime has ended by the comparison,
+  before the first phase included.
 - **N7. Inline assembly while another thread is live**, in an
   execution: any step of any thread while an `asm` frame is pending on a
   thread's stack, a frame suspended below a callback included, and
@@ -2666,7 +2665,7 @@ executions in which a read takes an implicit initial entry that no C17
 side effect supplies (5.1.2.4p23): an automatic atomic's (1.2.12,
 7.17.2.1p2; 6.3.2.1p2 makes the read undefined when the address is never
 taken), or untouched bytes of a `malloc`, `aligned_alloc` or `realloc`
-(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), executions in which a
+(7.22.3.4p2, 7.22.3.5p2; `calloc`'s zeros are in scope), executions with an atomic action, a foreign contract's included, on an object that is not a C17 atomic object (a foreign GNU atomic on a declared plain `int`; 5.1.2.4p7, 6.5p6–7), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), executions in which a
 **folded lock-free query's argument** would, evaluated as C17 requires,
 race or be undefined (1.2.15), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
@@ -2915,7 +2914,10 @@ in the access journal (4.1). The concurrent rule then:
    contents (exposure, placement constraints, provenance picks from the
    decode). So only the contents of `ℓ`'s bytes are restored, and every
    other field of the output memory is kept. After a store inserted
-   before the end, the last entry is not the new one;
+   before the end, the last entry is not the new one. In a grouped
+   helper step the restoration covers the atomic operation alone: its
+   ordinary buffer writes (1.2.9, `*expected` on failure) are applied
+   after it, to the restored memory, and reset histories there (3.2);
 3. **updates `t`'s clock, view, `relFence` and `acqPend`** (3.5, 3.6).
 
    **Ticks.** A thread's own clock entry starts at 0, and it is
@@ -3296,7 +3298,7 @@ below). The label `acc : AtomicAcc` is one of:
   comparison is `AtomicSame`**, with its checks and its effects (the
   placement constraint it records for live pointers), exactly as the
   sequential rule makes it. A compared pointer, saved `*expected` or
-  the atomic entry, whose pointee's lifetime ended between the phases
+  the atomic entry, whose pointee's lifetime has ended by the comparison
   (`Mem.PtrEq` has no answer) is excluded (1.4, N6).
   So every single-thread execution of a **defined, completed**
   compare-exchange composes to `AtomicStep`, R14's reordering included;
@@ -5689,7 +5691,20 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
 - round 134 #12: the result-used bitwise row of 7.1's table carries the
   `_Bool` restriction;
 - round 134 #13: 7.1's executable mapping regressions go to C7c, or the
-  PR that first provides their prerequisites.
+  PR that first provides their prerequisites;
+- round 135 #1: where replay places a join's `*res` store relative to
+  join completion (7.26.5.6p2) in the 3.1 witness;
+- round 135 #2: "every concurrent step runs a sequential step" (3.1,
+  3.3) includes compare-exchange's separately scheduled phases;
+- round 135 #4: 2.2's drain summary points to 5.2's unmapping drain;
+- round 135 #5: how replay represents a non-atomic read's initial value
+  with no prior write (fresh `malloc` bytes; 5.1.2.4p20, 7.22.3.4p2);
+- round 135 #6: 3.2's inline flag-builtin pointer goes to the frontend's
+  flag-builtin elaboration, not 4.5;
+- round 135 #7: 5.2's page-granular mapping and primitive `afence`
+  rules sit at the environment-rule level, not under `libatomic`;
+- round 135 #8: 7.1's table is the proposed mapping, GCC's sequences
+  examples (GCC 11.5 uses `xchg` for some result-used fetch-ops).
 
 ### Deferred to implementation (Part B)
 
