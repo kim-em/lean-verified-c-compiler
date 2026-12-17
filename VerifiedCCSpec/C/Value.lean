@@ -653,8 +653,7 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
   (`Mem.IntToFunPtr`). -/
   | intToFunPtr {src dst q f v p} : dst = .pointer q → q.ty = .function f →
       m.IntToFunPtr (BitVec.ofInt 64 v) p → Conv T m .intToPointer src dst (.int v) m (.ptr p)
-  /-- Pointer to pointer (C11 6.3.2.3p1, p2, p7): the value is unchanged.
-  For the model's alignment check, see `fromVoidPtr`, `addsQuals`,
+  /-- Pointer to pointer (C11 6.3.2.3p1, p2, p7). For the model's alignment check, see `fromVoidPtr`, `addsQuals`,
   `ptrAlign` and `Mem.Aligned` (docs/C-SEMANTICS.md, *Alignment*). Why
   `fromVoidPtr` is exempt: a `void *` value may be a pointer to the
   destination type converted to `void *`, which converts back to a

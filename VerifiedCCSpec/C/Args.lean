@@ -85,9 +85,7 @@ inductive ArgStrs : Mem → ProgArgs → Mem → List BlockId → Prop
 
 /-- **The memory at program startup with the arguments `args` in place**:
 `m` (the startup memory, `InitMem`), then the objects of the strings
-(`ArgStrs`) and the array `argv`, of `argc + 1` pointers of eight bytes,
-aligned for them (`char *`), whose block is `argv` (for the addresses,
-see the premises; issue #309). Each
+(`ArgStrs`) and the array `argv` (see the constructor; issue #309). Each
 string is an object of its own, so reading past its null character is
 undefined although the host may store the strings contiguously (a model
 choice: the standard says nothing of their layout, so a program cannot

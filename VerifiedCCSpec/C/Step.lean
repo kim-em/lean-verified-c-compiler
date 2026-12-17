@@ -540,9 +540,8 @@ def initPre (ty : QualType) (steps : Array InitStep) : List InitStep :=
 /-- Allocate the automatic objects `xs` of a block (C11 6.2.4p6: each
 entry creates new instances, with indeterminate values, 6.7.9p10; for
 placement, see `Mem.Consistent`, `Proof.CStep.alloc_consistent` and
-`Step.blockUB`, issue #309). A `const` object's block is read-only (`localKind`), and
-records the bytes of its volatile-qualified subobjects (`volRanges`,
-`Mem.Block.volatile`); its alignment is `localAlign`'s. -/
+`Step.blockUB`, issue #309; for each block's kind, volatile bytes and
+alignment, see `localKind`, `volRanges` and `localAlign`). -/
 inductive AllocLocals : Act → Mem → List String → Act → Mem → List BlockId → Prop
   | nil {a m} : AllocLocals a m [] a m []
   | cons {a m x xs lv n a' m' bs} : a.localVar x = some lv → objSize L.target (L.comps a.unit) lv.type.ty = some n →
@@ -1612,11 +1611,8 @@ inductive Step : State → Option Event → State → Prop
         (.stmt .null k (a.bind x (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).2) stk
           (m.alloc (vlaBytes s) (vlaAlign al) (volRanges L.target (L.comps a.unit) s.toNat lv.type) (vlaKind lv.type)).1)
   /-- An undefined allocation of a variable length array (see the
-  premises and `VlaSizeOk`; explicit restriction: docs/C-SEMANTICS.md,
-  *Restrictions*, 1 (a); for when fitting alone suffices, see
-  `Proof.CStep.alloc_consistent`; for an unknown exact size, see
-  `VlaSizeKnown`). The semantics has no other bound on the stack: the
-  target's stack exhaustion is its own behaviour (PLAN.md, *Finite
+  premises, `VlaSizeOk` and `VlaSizeKnown`; explicit restriction:
+  docs/C-SEMANTICS.md, *Restrictions*, 1 (a); PLAN.md, *Finite
   stack*). -/
   | vlaAllocUB {v fp x al k a stk m lv} : a.localVar x = some lv → VlaSizeKnown L a m lv.type.ty →
       (¬ ∃ s, v = .int s ∧ VlaSizeOk L a m lv.type.ty s ∧
@@ -1661,7 +1657,7 @@ inductive Step : State → Option Event → State → Prop
       Step (.expr e c k a stk m) none (.expr e' c (k.addBase (m.alloc (vlaBytes n) allocaAlign []).2) a stk
         (m.alloc (vlaBytes n) allocaAlign []).1)
   /-- An undefined `alloca` (see the premises; explicit restriction, as
-  `vlaAllocUB`; the C side has no stack bound). -/
+  `vlaAllocUB`). -/
   | allocaUB {e args nm fe ty kids r' e' c k a stk m P} : L.units[a.unit]? = some P → IsAlloca P nm →
       Plug e (.op (.builtin .embedder args nm fe) ty kids) r' e' → (∀ k ∈ kids, k.done.isSome) →
       (¬ ∃ n fp, kids = [.val (.int n) fp] ∧ ∃ pl, Mem.Consistent (m.alloc (vlaBytes n) allocaAlign []).1 pl) →
@@ -2117,11 +2113,7 @@ inductive Step : State → Option Event → State → Prop
   /-- Every operand evaluated, the block starts (GCC manual, *Extended
   Asm*; lean-c-frontend `docs/AST.md`, *Sequencing*: the assembly is
   sequenced after the operands' evaluation; see the premises; C11 6.5p2
-  for the accesses). Its write-only memory outputs are killed first
-  (`asmKill`), so their dead values reach nothing. The placement is
-  completed first (`Mem.RevealMore`, `Mem.AllPlaced`), so the
-  precondition is judged in the execution's placement, which no later
-  reveal changes. -/
+  for the accesses; for the outputs' old values, see `asmKill`). -/
   | asmEnter {r fp info outs ins res i k a stk m rs m₀ m₁ args vals regs ds xs ws roots m₂} : r.done = some fp →
       res.set i (some r) = rs.map some →
       AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
@@ -2154,12 +2146,8 @@ inductive Step : State → Option Event → State → Prop
       (ExprCont.asmOp info outs ins res i).asmConflict eR.touched →
       Step (.expr e (.asmOp info outs ins res i) k a stk m) none (.emit (evs.take 1) .wrong)
   /-- Every operand evaluated, and the block cannot start (see the
-  premises, `AsmOutsDisjoint` and `asmPlaceUB`; C11 6.3.2.1p1, 6.5.3.2p4,
-  6.2.4p2, 6.7.3p6, 6.5p2; restriction 2; a register output's lvalue is
-  checked by its store, `asmStoreUB`). The placement is completed first
-  (`Mem.RevealMore`, `Mem.AllPlaced`), so a precondition is undefined
-  only where it fails in an execution's placement, not because an
-  address is not fixed yet. -/
+  premises, `AsmArgs`, `asmStoreUB` and `asmPlaceUB`; C11 6.3.2.1p1,
+  6.5.3.2p4, 6.2.4p2, 6.7.3p6, 6.5p2; restriction 2). -/
   | asmUB {r fp info outs ins res i k a stk m rs m₀} : r.done = some fp → res.set i (some r) = rs.map some →
       AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
       AsmOutsDisjoint L.target m₀ (asmItems info outs ins rs) →
@@ -2178,7 +2166,8 @@ inductive Step : State → Option Event → State → Prop
   `asmS0`; see `Mem.AllPlaced`; explicit restriction: docs/C-SEMANTICS.md,
   *Restrictions*, 1 (b); issue #309). -/
   | asmPlaceUB {r fp info outs ins res i k a stk m} {rs : List RExpr} : r.done = some fp →
-      res.set i (some r) = rs.map some → (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
+      res.set i (some r) = rs.map some → AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) →
+      AsmOutsDisjoint L.target m (asmItems info outs ins rs) → (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
   /-- The same for an `asm` statement without operands (`asmS0`). -/
   | asmS0PlaceUB {info outs ins k a stk m} : outs.size + ins.size = 0 →
@@ -2328,9 +2317,8 @@ inductive Step : State → Option Event → State → Prop
   non-volatile lvalue that touches an object defined `volatile`
   (`"+r"(*(int *)&v)` for `volatile int v`). The semantics reads it
   before the block (`AsmArgs.outRW`), so the program accesses the object
-  through a non-volatile lvalue (C17 6.7.3p6). A write-only one (`"=r"`)
-  is only stored to after the block (`asmRetVolUB`); a memory operand is
-  accessed by the block itself, not by the program's C code. -/
+  through a non-volatile lvalue (C17 6.7.3p6). For a write-only one, see
+  `asmRetVolUB`. -/
   | asmVolUB {r fp info outs ins res i k a stk m m₀ rs e p fq c al b off blk} {j : Nat} {it : AsmItem} : r.done = some fp →
       res.set i (some r) = rs.map some → outs[j]? = some e → (asmItems info outs ins rs)[j]? = some it →
       it.regOut L.target = true → it.rw = true → it.res = .loc p fq → it.ty.quals.volatile = false →

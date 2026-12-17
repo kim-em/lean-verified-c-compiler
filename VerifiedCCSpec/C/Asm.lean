@@ -249,9 +249,11 @@ def asmOutType (T : Target) : CType → Bool
 
 /-- The operands can be given a meaning (see `asmOutType` and
 `asmAbiType`). For other operands, see `Step.asmEnter`, `Step.asmUB` and
-`Step.asmPlaceUB`. Why they are not admitted: a register output of
-a volatile object would be a volatile store made by the block's end; a
-register operand of another type is refused by `asmOutType` and
+`Step.asmPlaceUB`; for an output that touches a volatile object, see
+`Step.asmVolUB` and `Step.asmRetVolUB`. Why the others are not
+admitted: a register output of a volatile-qualified type would be a
+volatile store made by the block's end; a register operand of another
+type is refused by `asmOutType` and
 `asmAbiType`: most such types have no ABI value in the semantics yet,
 and an enumerated one, which has (`ToAbi.enum`), is not yet admitted as
 an operand; a memory operand of an incomplete type

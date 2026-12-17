@@ -1750,9 +1750,8 @@ format has no rule). -/
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
         (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ bfInitFoot bf b off) :: hs)) m'
   /-- The first pending step, a zero step of a bit-field (6.7.9p10, p21:
-  a member not explicitly initialised), makes the field zero, as `Step.initZeroBF`, with the
-  field's store footprint, settled (see `BFInit` and
-  `RedUB.litZeroBFUB`). -/
+  a member not explicitly initialised), as `Step.initZeroBF` (see
+  `BFInit` and `RedUB.litZeroBFUB`). -/
   | litZeroBF {x steps rest ty fp h hs m b lv path off bf m'} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
       bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
@@ -3165,8 +3164,8 @@ def EntryRead (X : Ctx) : RExpr → Prop
 /-- A redex undefined in some execution (`Step.exprUBSome`); see the
 constructors. -/
 inductive RedUB (X : Ctx) : RExpr → Mem → Prop
-  /-- A pointer-to-integer conversion with a result (see `Mem.PtrToInt`)
-  out of the type's range (C11 6.3.2.3p6). -/
+  /-- The range check of a pointer-to-integer conversion (see
+  `Mem.PtrToInt`; C11 6.3.2.3p6). -/
   | ptrToIntRange {e cst fe ty p fp m k m' a} : ty.ty = .int k → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
       ¬ InRange X.L.target k a.toNat → RedUB X (.op (.conv .pointerToInt e cst fe) ty [.val (.ptr p) fp]) m
   /-- A redex of the slice that has no step once some addresses not yet
