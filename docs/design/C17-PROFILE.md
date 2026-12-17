@@ -326,13 +326,18 @@ modifies `q` too): with `int *restrict q = &g; int *restrict
 *restrict p = &q;`, a read of `*p` followed by `*q = 1` violates `p`'s
 association, since the write to `g` modifies `q` and `*q` reads `q`
 by name, not through `p`. And each association records the block
-execution it belongs to, so an assignment to a restrict pointer `P`
-of a value known to be based on another restrict pointer `P2` is
-undefined unless `P2`'s block began before `P`'s (an outer-to-inner
-transfer) or ended before the assignment: in the body of `f(int
-*restrict p)`, `int *restrict q; q = p; *q = 1;` is undefined (both
-belong to one execution of `f`'s block, as in p11's example), while
-`{ int *restrict q = p; *q = 1; }` in a nested block is not. A value of
+execution it belongs to, and the transfer condition is part of the
+obligation: when `P` has been assigned a value known to be based on
+another restrict pointer `P2`, and `P` is then used to access an object
+that is modified during `P`'s block execution (the obligation above),
+the behaviour is undefined unless `P2`'s block began before `P`'s (an
+outer-to-inner transfer) or ended before the assignment. So in the
+body of `f(int *restrict p)`, `int *restrict q; q = p; *q = 1;` is
+undefined (both belong to one execution of `f`'s block, as in p11's
+example, and `*q = 1` modifies the object it accesses), `int *restrict
+q; q = p; return *q;` is defined when nothing modifies `*p` during the
+call, and `{ int *restrict q = p; *q = 1; }` in a nested block is
+defined. A value of
 unknown relation (above) is no such transfer. The unknown accesses
 above are more defined than C17,
 named under the convention, until the boundary carries based-on
@@ -724,10 +729,18 @@ unreachable, and decision 52 makes it exact.
   same lifetime, in PR 3 it zeroes, before the initialiser's steps, only
   the bytes outside the mask that are indeterminate (below), and
   determinate bytes keep the previous pass's values: the member stores
-  keep the padding and a union's bytes beyond the stored member, as
+  keep the padding and a union's bytes beyond the stored member as
   every member store does (c17-9's choice; 6.2.6.1p6, p7 make them
-  unspecified, and keeping them is one allowed value), and no sweep
-  after the steps zeroes them. A backward `goto` keeps the object alive
+  unspecified) when this initialisation has written them, and zero them
+  otherwise: the store of a union member zeroes the bytes beyond it,
+  and the first store into a structure its padding, that no write since
+  the initialisation began has touched (the step tracks the bytes the
+  initialisation has written). That keeps c17-12's zero where main's
+  prefill gives it: after `union { unsigned char c, bytes[2]; } u = {
+  .c = 1 };`, a store of 42 to `u.bytes[1]` and a jump back to the
+  declaration, the second pass leaves byte 1 zero, as on main, so `1 /
+  (42 - u.bytes[1])` stays defined; c17-12's retirement is its own PR
+  (section 9). A backward `goto` keeps the object alive
   (6.2.4p6), so an initialiser sees the previous pass's bytes (for
   `union U { unsigned char a, bytes[2]; } u = { u.bytes[1] };`, after a
   pass that stored 42 in `u.bytes[1]`, the initialiser reads 42, and
@@ -1221,13 +1234,16 @@ correlation is lost (a later comparison matches the untouched bits with
 their copies, and the written ones with nothing but their own copies).
 The untouched bits follow today's fill, which happens at the store: an
 untouched bit that is `UndefSrc.indet` (from allocation, or a value
-copy of an indeterminate value) and that the baseline still treats as
-indeterminate at the write is filled there, getting a fresh `.fill`
-identity at that store, as `fillIndet` chooses it there today; an
-untouched `.indet` bit of a stable identity (section 5.2: a union tail
-#267 has already given a value, copied by `memcpy` into a byte two
-bit-fields share) keeps its identity and value, as the baseline keeps
-the chosen byte; and an untouched bit already `.fill` keeps its identity and so the value
+copy of an indeterminate value) is filled there, getting a fresh
+`.fill` identity at that store, as `fillIndet` chooses it there today,
+unless the baseline's partial write keeps that bit's value: only then
+(a byte the baseline's memory holds as determinate, as a union tail
+#267 has given a value and written into memory, copied by `memcpy`
+into a byte two bit-fields share) does it keep its identity and value.
+Whether an earlier character read could choose a stable value for the
+bit does not decide it: if the baseline's `Mem.BFWrite` still sees the
+byte as indeterminate, its `fillIndet` choice is fresh, and so is PR
+4's; and an untouched bit already `.fill` keeps its identity and so the value
 the run has chosen or will choose for it. So an indeterminate byte
 copied to two places and given a partial bit-field store in each gets
 two independent fills, as today, while a filled byte copied before the
@@ -1665,7 +1681,13 @@ After PR 4, with typed blocks and `ByteSame`:
   no accepted input reaches them yet. A follow-up, PR 5b, waits for that
   frontend change and admits the supported subset: atomic aggregates of
   the inlined sizes and the libatomic-lowered ones, the under-aligned
-  ones and `volatile` atomic aggregates still refused. A volatile
+  ones and `volatile` atomic aggregates still refused. PR 5's own
+  coverage stops there too: its aggregate access descriptor in
+  `AtomicNodeIn` does not admit a volatile atomic aggregate, so
+  `atomic_load(&a)` for a `volatile _Atomic(struct S) a` has no step
+  (outside the semantics, not `Step.atomicVolUB`'s `wrong`), since
+  `AtomicVolStep` needs a `VolAbi` for the loaded `Val.agg` and `VolAbi`
+  has no aggregate case; aggregate volatile events would lift it. A volatile
   atomic access is a `.vol` event (`AtomicVolStep`), and the helper
   transition is silent, so admitting volatile ones needs their events
   matched apart from the helper call; that is left to a later PR and
