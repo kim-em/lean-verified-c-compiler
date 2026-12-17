@@ -158,12 +158,13 @@ after the column-0 continuations: `trivial /- note` followed by
 `-/ theorem u` ends the span, `-/ termination_by n` does not. This holds
 for a comment that the lexer finds opened on a line that began outside
 comments and strings, the line's only one, after an identifier, a
-literal or a closing bracket. After `|` or a modifier the next token is
-a name (`| /- c -/ theorem` and `| private /- c -/ theorem` declare a
-constructor named `theorem`), and the line is not judged, as before.
-After anything else (a second comment on the line, a raw string's `#`,
-`»`, an operator), the next token is refused if it may start a command
-or declares the named test.
+literal or a closing bracket, where the identifier is no modifier. After
+`|` the next token is a constructor's name (`| /- c -/ theorem` declares
+a constructor named `theorem`), and the line is not judged, as before.
+After anything else (a modifier such as `private` or `public`, or a word
+such as `local` that may itself be a constructor's name; a second
+comment on the line; a raw string's `#`; `»`; an operator), the next
+token is refused if it may start a command or declares the named test.
 
 A line beginning with `deriving`, in column 0 or indented, is judged
 alone: `deriving instance` and `deriving noncomputable instance`, with
@@ -171,9 +172,12 @@ only spaces between the words, are commands and end the span. A clause
 `deriving C, ...` continues it if its whole class list is on the line:
 simple names, or escaped ones holding no quote, `-` or `/`, after an
 optional `@[...]` of plain words. If another line follows (comment lines
-aside), it must plainly start a command (a command keyword, `@[`, a doc
-comment, a `#` command or another `deriving`); else it may continue the
-class list (`, BEq`, `$ 0`, an argument, `open ... in`) and is refused.
+aside), it must plainly start a command (a command keyword, `@[`, a `#`
+command or another `deriving`); else it may continue the class list
+(`, BEq`, `$ 0`, an argument, `open ... in`, a `/--` comment that may
+document a constructor) and is refused. This check only screens for a
+continued class list: the line is then judged by the rules above, so an
+indented `@[...]` or `#guard` is still refused as ambiguous.
 A column-0 identifier such as `deriving.x` or `deriving'` continues the
 span, as before.
 Any other spelling (a comment or a line break after `deriving` or
@@ -200,8 +204,9 @@ an interpolation's `{...}` and in a syntax quotation `` `(...) ``. So
 main's parser before #411, kept verbatim in the script
 (`_main_decl_span_lines`), referees. Its refusal of a duplicate
 declaration always stands. In a file that holds a `«`, a `` `( `` or a
-`{` inside an ordinary string as the toggling reads it, anywhere and in
-comments too, or a raw-string opener whose boundary is not told, a span
+`{` inside an ordinary string as the toggling reads it (the `«` and
+`` `( `` also in comments, the `{` not), or a raw-string opener whose
+boundary is not told, a span
 other than main's is refused. Such a span may come from the rules above
 acting on misplaced text. So those rules give a span of their own only in
 files the toggling reads as Lean does, and elsewhere the result is
@@ -209,10 +214,15 @@ main's or a refusal.
 
 Once a raw string has been lexed, the lexer state may differ from the
 toggling's for the rest of the file. From then on, a span ends only at a
-line that plainly starts a command: a command keyword, a doc comment, an
-attribute or a `#` command, not `open ... in` or `set_option ... in`,
-which may be terms. A command keyword after a raw string's closer, on a
-later line than its opener, is refused inside a span.
+line that plainly starts a command: a command keyword, an attribute or a
+`#` command, not `open ... in` or `set_option ... in`, which may be
+terms, and not a `/--` comment, which may document a constructor. Inside
+a span, anything after a raw string's closer on its line other than
+closing brackets, commas and a `--` comment is refused, as it may start
+a command that the line-based scan does not see (this is conservative:
+`"#.length` and `"# ++ "more"` are refused too). Keywords end at a
+non-ASCII character as at any other identifier character
+(`deriving instance℀` names a class).
 
 A span that runs into a block comment (or string) never closed by the
 end of the file has no determinable end and is refused like an

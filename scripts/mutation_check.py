@@ -6185,15 +6185,15 @@ CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
 # `deriving C, ...`, with a class after spaces (possibly after `@[...]`), continues it; any
 # other (a comment or a line break after `deriving` or `noncomputable`)
 # is refused.
-DERIVING = re.compile(r"deriving(?![\w'!?.])")
-DERIVING_COMMAND = re.compile(r"deriving[ \t]+(noncomputable[ \t]+)?instance(?![\w'!?.])")
+DERIVING = re.compile(r"deriving(?![\w'!?.]|[^\x00-\x7f])")
+DERIVING_COMMAND = re.compile(r"deriving[ \t]+(noncomputable[ \t]+)?instance(?![\w'!?.]|[^\x00-\x7f])")
 # A clause is accepted only as a whole simple class list on its line,
 # possibly after one `@[...]` (`deriving Repr, BEq`); anything else (a
 # trailing comma, a comment, a parenthesised term) is refused, as is a
 # next line (comment lines aside) that does not plainly start a command
 # (`, BEq`, `$ 0`, an argument may continue the class list).
 _CLS = r"(?:[A-Za-z_][\w'.]*|«[^»\"/-]*»)"  # an escaped name holding no comment or string opener
-DERIVING_CLAUSE = re.compile(r"deriving[ \t]+(?!(?:noncomputable|instance)(?![\w'!?.]))(?:@\[[\w .,]*\][ \t]*)?"
+DERIVING_CLAUSE = re.compile(r"deriving[ \t]+(?!(?:noncomputable|instance)(?![\w'!?.]|[^\x00-\x7f]))(?:@\[[\w .,]*\][ \t]*)?"
                              + _CLS + r"(?:[ \t]*,[ \t]*" + _CLS + r")*[ \t]*$")
 MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
 NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
@@ -6204,7 +6204,7 @@ COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|p
                      r"example|namespace|section|end|mutual|universe|variable|omit|include|export|"
                      r"attribute|initialize|builtin_initialize|deriving\s+(?:noncomputable\s+)?instance|"
                      r"macro|macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|"
-                     r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.])")
+                     r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.]|[^\x00-\x7f])")
 AMBIGUOUS = re.compile(r"^\s+(?:(?:open|set_option|private|protected|noncomputable|partial|unsafe|"
                        r"nonrec|local|scoped)(?![\w'!?.])|/--|/-!|@\[|#[a-z_])")
 
@@ -6279,7 +6279,7 @@ def raw_opener(line, i):
     return None
 
 
-def lex_state(line, depth, in_str, murky=False, raw_seen=False, opens=None):
+def lex_state(line, depth, in_str, murky=False, raw_seen=False, opens=None, closes=None):
     """The (block-comment depth, string state, murky, raw_seen) after LINE, given
     those before it. The string state is False outside string literals,
     True in an ordinary one, or the closing delimiter of a raw one. Nested
@@ -6299,7 +6299,8 @@ def lex_state(line, depth, in_str, murky=False, raw_seen=False, opens=None):
     parser (see decl_span_lines). RAW_SEEN says whether a raw string has been lexed in
     the file so far: from there the lexer state may differ from main's.
     OPENS, if a list, gets the index of each block comment opened at
-    depth 0 on LINE."""
+    depth 0 on LINE; CLOSES, if a list, the index just after each raw
+    string's closer on LINE."""
     i, n = 0, len(line)
     while i < n:
         c = line[i]
@@ -6307,6 +6308,8 @@ def lex_state(line, depth, in_str, murky=False, raw_seen=False, opens=None):
             if line.startswith(in_str, i):
                 i += len(in_str)
                 in_str = False
+                if closes is not None:
+                    closes.append(i)
                 continue
         elif in_str:
             if c == "\\":
@@ -6391,23 +6394,11 @@ def unknown_word(eff):
 
 # Main's span parser before #411, verbatim but for the names (`_MAIN_`,
 # `_main_`): the referee for files whose text the quote toggling may
-# misplace (see decl_span_lines). #417 replaces both with Lean's parser.
+# misplace (see decl_span_lines). It shares MODIFIERS, NAMED, ATTRS,
+# AMBIGUOUS, FIRST_WORD, WORD_SHAPED, FOLLOW_INFIX, CONT_WORDS and
+# first_token, unchanged by #411. #417 replaces both with Lean's parser.
 _MAIN_CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
                           r"deriving\b(?!\s+instance\b)|with\b|by\b|:=|<;>|·|[)\]}⟩]|--|/-(?![-!]))")
-MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
-NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
-ATTRS = r"(?:@\[[^\]]*\]\s*)*"
-_MAIN_COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec|"
-                     r"local|scoped)\s+)*"
-                     r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class|"
-                     r"example|namespace|section|end|mutual|universe|variable|omit|include|export|"
-                     r"attribute|initialize|builtin_initialize|deriving\s+instance|"
-                     r"macro|macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|"
-                     r"elab|elab_rules|declare_syntax_cat)(?![\w'!?.])")
-AMBIGUOUS = re.compile(r"^\s+(?:(?:open|set_option|private|protected|noncomputable|partial|unsafe|"
-                       r"nonrec|local|scoped)(?![\w'!?.])|/--|/-!|@\[|#[a-z_])")
-
-
 _MAIN_COMMAND = re.compile(r"^\s+" + ATTRS + r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec|"
                      r"local|scoped)\s+)*"
                      r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class|"
@@ -6532,23 +6523,19 @@ def _main_decl_span_lines(lines, name):
 def definite_command(tok):
     """TOK (a line's first token onward) starts a command and continues no
     term or clause: a command keyword (COMMAND), a `deriving instance`
-    command, a doc comment, an attribute or a `#` command. (`open ... in`
-    and `set_option ... in` may be terms: not definite.)"""
+    command, an attribute or a `#` command. (`open ... in` and
+    `set_option ... in` may be terms, a `/--` comment may document a
+    constructor: not definite.)"""
     return bool(COMMAND.match(" " + tok) or DERIVING_COMMAND.match(tok)
-                or tok.startswith(("/--", "/-!", "@[")) or re.match(r"#[a-z_]", tok))
+                or tok.startswith("@[") or re.match(r"#[a-z_]", tok))
 
 
-# A command keyword anywhere in a text (after a raw string's closer).
-CMD_WORD = re.compile(r"(?<![\w'.!?])(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|"
-                      r"inductive|class|example|namespace|section|end|mutual|universe|variable|omit|"
-                      r"include|export|attribute|initialize|builtin_initialize|deriving|macro|"
-                      r"macro_rules|syntax|notation|infix|infixl|infixr|prefix|postfix|elab|"
-                      r"elab_rules|declare_syntax_cat|open|set_option|#[a-z_]+)(?![\w'!?.])")
-# Tokens after which a comment's next token is a name: `|` and a
-# constructor's modifiers (`| /- c -/ theorem` and `| private /- c -/
-# theorem` declare a constructor named `theorem`).
-NAME_BEFORE = re.compile(r"(?:\||(?<![\w'.!?])(?:private|protected|noncomputable|partial|unsafe|nonrec|"
-                         r"local|scoped))$")
+# After `|` a comment's next token is a constructor's name (`| /- c -/
+# theorem` declares a constructor named `theorem`); after a modifier it
+# may be (`| private /- c -/ theorem`, and `local`, `scoped` may be names).
+NAME_BEFORE = re.compile(r"\|$")
+MODIFIER_BEFORE = re.compile(r"(?<![\w'.!?])(?:private|protected|public|meta|noncomputable|partial|"
+                             r"unsafe|nonrec|local|scoped)$")
 
 
 def decl_span_lines(lines, name):
@@ -6676,10 +6663,10 @@ def _head_span_lines(lines, name):
                                 f"{unknown_word(eff)!r}, which may start a command and is not a "
                                 f"known term or tactic word (CONT_WORDS); cannot determine "
                                 f"where {name} ends")
-        d0, closer, opens = depth, (in_str if isinstance(in_str, str) else None), []
+        d0, opens, closes = depth, [], []
         line_start_code = depth == 0 and not in_str
         try:
-            depth, in_str, murky, raw_seen = lex_state(l, depth, in_str, murky, raw_seen, opens)
+            depth, in_str, murky, raw_seen = lex_state(l, depth, in_str, murky, raw_seen, opens, closes)
         except LexUncertain:
             # Main's parser referees the file (decl_span_lines): a span
             # already found stands if it is main's; the scan stops.
@@ -6688,27 +6675,28 @@ def _head_span_lines(lines, name):
                                 f"span parser does not tell (see raw_opener); the scan for {name} "
                                 f"cannot be completed")
             return True, span
-        # A raw string closing on this line, opened on an earlier one: a
-        # command keyword after its closer on the line is not judged as a
-        # line, so it is refused inside a span.
-        if closer is not None and start is not None and l.find(closer) >= 0 \
-                and CMD_WORD.search(l[l.find(closer) + len(closer):]):
-            raise SpanError(f"line {i + 1} ({l.strip()[:40]!r}) inside {name} may start a command "
-                            f"after a raw string's closer; cannot determine where {name} ends")
+        # A raw string closing on this line: what follows its closer on
+        # the line is not judged as a line, so inside a span anything but
+        # closing brackets, commas and a `--` comment is refused.
+        if closes and start is not None and not re.fullmatch(r"[\s)\]}⟩,]*(?:--.*)?", l[closes[-1]:]):
+            raise SpanError(f"line {i + 1} ({l[closes[-1]:].strip()[:40]!r}) inside {name} follows a "
+                            f"raw string's closer on its line and may start a command; cannot "
+                            f"determine where {name} ends")
         # A block comment opened after a token on a line that began in
         # code, still open at the end of the line: the first token after
         # it, on a later line, is judged as indented, after the clauses
         # CONTINUATION names (`trivial /- c` then `-/ theorem u` ends the
         # span; `-/ termination_by n` does not) if the comment is the
         # line's only one and follows an identifier, a literal or a
-        # closing bracket. After `|` or a modifier the token is a name and
-        # the line is not judged, as by main's parser; after anything else
-        # that token is refused if it may start a command or declares
-        # `name`.
+        # closing bracket that is no modifier. After `|` the token is a
+        # name and the line is not judged, as by main's parser; after
+        # anything else that token is refused if it may start a command
+        # or declares `name`.
         if depth > 0 and pending is None and line_start_code and d0 == 0 and opens:
             before = l[:opens[-1]].rstrip()
             if before and not (len(opens) == 1 and NAME_BEFORE.search(before)):
-                plain = len(opens) == 1 and (before[-1].isalnum() or before[-1] in "_'!?)]}⟩\"")
+                plain = (len(opens) == 1 and (before[-1].isalnum() or before[-1] in "_'!?)]}⟩\"")
+                         and not MODIFIER_BEFORE.search(before))
                 pending = "resume" if plain else "uncertain"
     if start is not None:
         if depth > 0 or in_str:
