@@ -295,6 +295,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- output's: which file that is cannot be told.
     if userMap.any (·.contains '%') then
       die "lean-cc: a checked link writes the linker's map where the user's -Map names it after the checks; a map name with '%' is not supported with it"
+  -- What compiling C is known to refuse, refused before the startup
+  -- object is assembled and before any scratch directory is made
+  -- (`cPreflight` runs again in `build`).
+  if free then cPreflight o fo
   let mapDir ← if readsMap then some <$> mkTempDir else pure none
   let mapFile := mapDir.map (· ++ "/link.map")
   -- Where the user's map goes (ld writes a map given a directory into
@@ -329,9 +333,6 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let notChecked ← IO.mkRef (none : Option String)
   -- A freestanding link gets the driver's startup object, assembled in a
   -- private directory (shown, not made, under `-###`).
-  -- What compiling C is known to refuse, refused before the startup
-  -- object is assembled too (`cPreflight` runs again in `build`).
-  if free then cPreflight o fo
   let startDir ← if free && !o.dryRun then some <$> mkTempDir else pure none
   try
     let o ← if free then do

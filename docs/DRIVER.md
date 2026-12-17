@@ -110,8 +110,14 @@ not opened by this check (a final link's unit-record pre-scan reads the
 inputs as ld does, so it waits on a FIFO as ld would). Under an option
 after which ld exits without linking (`-Wl,--version`, `--help`,
 `--target-help`, `--print-sysroot`) the default script and the inputs
-are not read and not checked, but the scripts and files its options name
-are, as ld may read them before it meets the query. With several `-T`
+are not read and not checked, nor the driver's `-T` (which GCC puts after
+the linker words), but the scripts and files the forwarded options name
+are, as ld may read them before it meets the query. Remapped inputs
+(`--remap-inputs`, `--remap-inputs-file`) are refused, and a forwarded
+operand is scanned even when it names a source the driver compiles. This
+search and scan skip a default script ld does not read; the check that
+no output names a file the build reads does not: every named
+`--default-script` counts there. With several `-T`
 scripts, the default script is read only if each uses `INSERT`. Known gaps: a
 library that `-l` finds and that is a linker script, and a
 `-R`/`--just-symbols` operand that is no object (ld reads it as a

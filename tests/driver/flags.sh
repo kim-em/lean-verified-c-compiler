@@ -758,6 +758,12 @@ refused_with "-fmacro-prefix-map with C input" "'-fmacro-prefix-map=$work=/src' 
 refused_with "-ffile-prefix-map with C input" "'-ffile-prefix-map=pm.c=pm.c' is not supported with C input" -c -ffile-prefix-map=pm.c=pm.c pm.c -o pm.o
 refused_with "-save-temps -fmacro-prefix-map with C input" "is not supported with C input" -c -save-temps -fmacro-prefix-map=/x=/y pm.c
 refused_with "-### -fsyntax-only -fmacro-prefix-map with C input" "is not supported with C input" -### -fsyntax-only -fmacro-prefix-map=/x=/y pm.c
+# A freestanding link refused for the map before any scratch directory
+# is made (Codex round 8 on PR #155).
+rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir -m 700 "$work/tmp"
+if (cd "$work" && TMPDIR="$work/tmp" "$cc" -nostdlib -fmacro-prefix-map=/x=/y pm.c -o fs 2>"$out/pmf.err"); then fail "-nostdlib -fmacro-prefix-map: accepted"
+elif grep -q "is not supported with C input" "$out/pmf.err" && [ -z "$(ls -A "$work/tmp")" ] && [ ! -e "$work/fs" ]; then pass "-nostdlib -fmacro-prefix-map: refused, no scratch directory left"
+else fail "-nostdlib -fmacro-prefix-map: $(head -1 "$out/pmf.err") $(ls -A "$work/tmp")"; fi
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -c -fdebug-prefix-map="$work"=/src pm.c -o pm.o) && pass "-fdebug-prefix-map with C input: compiled" \
   || fail "-fdebug-prefix-map with C input"
@@ -838,8 +844,27 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; touch "$work/q"
 (cd "$work" && "$cc" -Wl,--version -Wl,--default-script=absent.ld -o q > /dev/null) \
   && pass "-Wl,--version with a missing --default-script and an existing output: answered" || fail "-Wl,--version with an existing output"
 printf 'INCLUDE frag.ld\n' > "$tmpl/inc.ld"; printf '/* fragment */\n' > "$tmpl/frag.ld"
-refused_with "-T inc.ld (INCLUDE frag.ld) before -Wl,--version, -o frag.ld" "uses INCLUDE" -T inc.ld -Wl,--version -o frag.ld
+refused_with "-Wl,-T,inc.ld (INCLUDE frag.ld) before --version, -o frag.ld" "uses INCLUDE" -Wl,-T,inc.ld,--version -o frag.ld
 rm -f "$tmpl/inc.ld" "$tmpl/frag.ld"
+# The driver's -T, which GCC puts after the linker words, is not read
+# after a query (Codex round 8 on PR #155).
+rm -rf "$work"; cp -a "$tmpl" "$work"; touch "$work/q"
+(cd "$work" && "$cc" -Wl,--version -T absent.ld -o q > /dev/null) \
+  && pass "-Wl,--version with a driver -T of a missing script and an existing output: answered" || fail "-Wl,--version -T absent.ld with an existing output"
+# Remapped inputs are not followed.
+: > "$tmpl/old.out"
+refused_with "--remap-inputs, replacing a file" "inputs remapped" -nostdlib f.s -Wl,-e,f,--remap-inputs=f.o=g.o -o old.out
+# A forwarded operand naming a source the driver also compiles is still
+# scanned as ld reads it.
+printf '# INCLUDE frag.ld\n\t.text\n\t.globl f\nf:\n\tret\n' > "$tmpl/two.s"; printf '/* fragment */\n' > "$tmpl/frag.ld"
+refused_with "a source given to the driver and forwarded to ld (-Wl,two.s), replacing a file" "'two.s' uses INCLUDE" -nostdlib two.s -Wl,two.s -Wl,-e,f -o old.out
+rm -f "$tmpl/old.out" "$tmpl/two.s" "$tmpl/frag.ld"
+# INSERT only in a comment of a -T script: the script replaces the default
+# script, which ld does not read.
+rm -rf "$work"; cp -a "$tmpl" "$work"; printf '/* no INSERT AFTER here */\nSECTIONS { .text : { *(.text) } }\n' > "$work/lay.ld"
+(cd "$work" && "$cc" -nostdlib f.s -Wl,-e,f -T lay.ld -Wl,--default-script=absent.ld -o d4 \
+  && "$cc" -nostdlib f.s -Wl,-e,f -T lay.ld -Wl,--default-script=absent.ld -o d4) \
+  && pass "-T with INSERT only in a comment, a missing --default-script: rebuilt" || fail "-T with a commented INSERT rebuilt"
 # A positional input that is a FIFO is not opened by the guard (its bytes
 # would be consumed): a relocatable rebuild is refused, not hung. (A final
 # link's unit-record pre-scan reads its inputs as ld does, and so waits on

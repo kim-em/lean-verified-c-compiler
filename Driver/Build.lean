@@ -844,11 +844,17 @@ read as bytes, whatever their encoding; also in a comment, conservatively. -/
 def scriptWord? (words : List String) (b : ByteArray) : Option String :=
   let nameByte (c : UInt8) : Bool :=
     (c ≥ 0x30 && c ≤ 0x39) || (c ≥ 0x41 && c ≤ 0x5a) || (c ≥ 0x61 && c ≤ 0x7a) || c == 0x5f
-  words.find? fun w =>
+  words.find? fun w => Id.run do
+    -- By index, without a list of the offsets (Codex round 8 on PR #155).
     let ws := w.toUTF8
-    (List.range (b.size + 1 - min (b.size + 1) ws.size)).any fun i =>
-      (List.range ws.size).all (fun j => b[i + j]! == ws[j]!) &&
-        (i == 0 || !nameByte b[i - 1]!) && (i + ws.size ≥ b.size || !nameByte b[i + ws.size]!)
+    if ws.size > b.size then return false
+    for i in [0:b.size - ws.size + 1] do
+      let mut hit := true
+      for j in [0:ws.size] do
+        if b[i + j]! != ws[j]! then hit := false; break
+      if hit && (i == 0 || !nameByte b[i - 1]!) && (i + ws.size ≥ b.size || !nameByte b[i + ws.size]!) then
+        return true
+    return false
 
 /-- The first of `ldScriptReadWords` in the bytes `b` (`scriptWord?`). -/
 def scriptReadWord? (b : ByteArray) : Option String := scriptWord? ldScriptReadWords b
@@ -942,14 +948,22 @@ def refuseLinkSearch (o : Options) : IO Unit := do
   let ldArgs := (parseLdForwarded (linkerWords o.items)).toOption.getD []
   if ldArgs.any (fun a => a.name? == some "-b" || a.name? == some "--format") then
     die "lean-cc: this build replaces an existing file, and with an input format chosen (-b, --format) which inputs ld reads as linker scripts is not followed; not supported"
+  -- An input remapped (`--remap-inputs`, `--remap-inputs-file`) is another
+  -- file than the one named, which the check would not see.
+  if ldArgs.any (fun a => ["-remap-inputs", "--remap-inputs", "-remap-inputs-file", "--remap-inputs-file"].contains (a.name?.getD "")) then
+    die "lean-cc: this build replaces an existing file, and with ld's inputs remapped (--remap-inputs, --remap-inputs-file) which files ld reads is not followed; not supported"
   -- ld reads the last `--default-script` only, and only without a `-T`
-  -- script or when each one augments it (`INSERT`, read as bytes as
-  -- `scriptWord?` reads them; also a script it cannot read, conservatively).
-  let explicit := ldOperandsOf o ["-T", "-script", "--script"] true
+  -- script or when each one augments it (an `INSERT AFTER` or `INSERT
+  -- BEFORE` command, `UnitRecord.scriptInserts`; also a script it cannot
+  -- read or that is no UTF-8 text, conservatively). Under a query, the
+  -- driver's own `-T`, which GCC puts after the linker words, is not read.
+  let explicit := ldOperandsOf o ["-T", "-script", "--script"] (driverT := !query)
   let augments ← explicit.allM fun (f : String) => do
     try
       if (← System.FilePath.metadata f).type != .file then return true
-      return (scriptWord? ["INSERT"] (← IO.FS.readBinFile f)).isSome
+      match String.fromUTF8? (← IO.FS.readBinFile f) with
+      | some t => return UnitRecord.scriptInserts t
+      | none => return true
     catch _ => return true
   let defaults := if query then [] else if explicit.isEmpty || augments then
     (ldOperandsOf o ["-dT", "--dT", "-default-script", "--default-script"] false).getLast?.toList else []
@@ -958,11 +972,13 @@ def refuseLinkSearch (o : Options) : IO Unit := do
     unless ← readableFile f do
       die s!"lean-cc: this build replaces an existing file, and ld would search its directories for '{f}', which lean-cc does not follow; not supported (name it by a path to a readable file)"
   -- The inputs that reach ld: the linker inputs given to the driver and
-  -- the operands of the linker words that are not the driver's inputs
-  -- (a C or assembly source reaches ld as its object).
-  let given := o.inputs.toList.map (·.path)
+  -- every operand of the forwarded linker words (`-Wl,`, `-Xlinker`),
+  -- read without the driver's inputs, so that a forwarded word naming a
+  -- source the driver also compiles is still scanned (a C or assembly
+  -- input reaches ld as its object).
+  let fwdArgs := (parseLdForwarded ((linkerWords o.items).filter (·.2.startsWith "-"))).toOption.getD []
   let positional := (o.inputs.toList.filter fun i => i.lang == .object || i.lang == .archive || i.lang == .sharedObject).map (·.path) ++
-    ldArgs.filterMap fun | .operand w => if given.contains w then none else some w | _ => none
+    fwdArgs.filterMap fun | .operand w => some w | _ => none
   let scripts := explicit ++ defaults ++ (← if query then pure [] else positional.filterM notElfOrArchive)
   for f in scripts do
     unless ← System.FilePath.pathExists f do continue
