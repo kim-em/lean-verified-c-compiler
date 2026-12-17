@@ -103,7 +103,9 @@ theorem ext_enum_ret_step (m : Mem) :
 /-- The bits are read with the compatible type's signedness: all ones are
 4294967295 for `enum u` (`unsigned int`) and -1 for `enum s` (`int`);
 `0x7FFFFFFF` for `enum s` names no constant and is still its value
-(C17 6.7.2.2p4: the type holds every value of the compatible type). -/
+(GCC's representation, which `OfAbi.enum` models: an enumerated value is
+any value of the compatible type; C17 6.7.2.2p4 asks only that the
+compatible type represent every enumerator). -/
 theorem ofAbi_enum_compatible (m : Mem) :
     OfAbi T #[] enums m (.enum 0) (.mk 32 0xFFFFFFFF) m (.int 4294967295) ∧
       OfAbi T #[] enums m (.enum 1) (.mk 32 0xFFFFFFFF) m (.int (-1)) ∧
@@ -202,13 +204,20 @@ theorem toAbi_enum_compatible (m m' : Mem) (a : AbiVal) :
     | enum he hc _ => cases he; cases hc
 
 /-- The missing value of an `enum u` function (C17 6.9.1p12): any 32
-bits, and not 64 (`ToAbiRet.missingEnum`); of an incomplete `enum p`,
+bits, and not 64 (`ToAbiRet.missingEnum`); of a packed `enum c`
+(`unsigned char`), any 8 bits, and not 32; of an incomplete `enum p`,
 none. -/
-theorem toAbiRet_missing_enum (a : BitVec 32) (b : BitVec 64) (m m' : Mem) :
+theorem toAbiRet_missing_enum (a : BitVec 32) (b : BitVec 64) (c : BitVec 8) (m m' : Mem) :
     ToAbiRet LE #[] enums m (.enum 0) .void m (some (.mk 32 a)) ∧
       ¬ ToAbiRet LE #[] enums m (.enum 0) .void m' (some (.mk 64 b)) ∧
+      ToAbiRet LE #[] enums m (.enum 2) .void m (some (.mk 8 c)) ∧
+      ¬ ToAbiRet LE #[] enums m (.enum 2) .void m' (some (.mk 32 a)) ∧
       ¬ ToAbiRet LE #[] enums m (.enum 4) .void m' (some (.mk 32 a)) := by
-  refine ⟨.missingEnum rfl rfl rfl, fun h => ?_, fun h => ?_⟩
+  refine ⟨.missingEnum rfl rfl rfl, fun h => ?_, .missingEnum rfl rfl rfl, fun h => ?_, fun h => ?_⟩
+  · cases h with
+    | val h => cases h with | enum he _ h => cases he; cases h
+    | missing _ hw => cases hw
+    | missingEnum he _ hw => cases he; cases hw
   · cases h with
     | val h => cases h with | enum he _ h => cases he; cases h
     | missing _ hw => cases hw
@@ -269,14 +278,25 @@ def act1 : Act :=
 def getFrame1 : Frame := .pending "get" [] [] (eTy 0) (.hole []) .discard .stop act1
 
 /-- **A return to unit 1 from `enum u get(void)` is read with unit 1's
-table** (`Step.extRet`): 32 bits are its value; 8 bits, the width of
-unit 0's enum 0, are the environment's violation. -/
+table** (`Step.extRet`): 32 bits are its value, and no violation of the
+environment's; 8 bits, the width of unit 0's enum 0, are the
+environment's violation. -/
 theorem extRet_enum_unit_table (m : Mem) :
     Step L2e EnvSpec.any log (.wait [getFrame1] m) (some (.extRet (some (.mk 32 7)) []))
         (.expr (.val (.int 7) (Footprint.settleCall [])) .discard .stop act1 [] m) ∧
+      ¬ EnvViolation L2e EnvSpec.any log [getFrame1] m (.extRet (some (.mk 32 7)) []) ∧
       EnvViolation L2e EnvSpec.any log [getFrame1] m (.extRet (some (.mk 8 7)) []) := by
-  refine ⟨.extRet trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl))) .here,
+  have hv : OfAbiRet L2e (L2e.comps 1) (L2e.enums 1) m (eTy 0).ty.nonAtomic (some (.mk 32 7)) m (.int 7) :=
+    .val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl))
+  refine ⟨.extRet trivial .nil hv .here, ?_,
     .inr ⟨m, .nil, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, ?_⟩)⟩⟩
+  · rintro (hbad | ⟨m₁, hops, hnp | hnc | ⟨_, _, _, _, _, _, _, _, _, hst, hnr⟩⟩)
+    · cases hbad
+    · exact hnp _ _ _ _ _ _ _ _ _ rfl
+    · exact hnc trivial
+    · cases hops
+      cases hst
+      exact hnr ⟨_, _, hv⟩
   rintro ⟨m₂, v, h⟩
   cases h with
   | val h =>
@@ -485,7 +505,7 @@ theorem callIn_enum_unit_table (E : EnvSpec) (stk : List Frame) {m m₁ : Mem} {
     EnvViolation L2e E log stk m (.callIn f [.mk 8 5] ops) ∧
       ¬ EnvViolation L2e E log stk m (.callIn f [.mk 32 5] ops) := by
   have ht : CallInTarget L2e m f 1 cbDecl cbBody := ⟨b, blk, "cb", hb, ha, hs, hf, hk, rfl, rfl⟩
-  have hp : cbBody.params.toList.map (·.incoming.ty) = [.enum 0] := rfl
+  have hp : cbBody.params.toList.map (·.incoming.ty.nonAtomic) = [.enum 0] := rfl
   refine ⟨.inr ⟨m₁, hops, .inr (.inr ⟨1, cbDecl, cbBody, ht, ?_⟩)⟩, ?_⟩
   · rw [hp]
     simp only [ArgsReadable, show noAbiTy L2e.target (.enum 0) = false from rfl, Bool.false_eq_true, ↓reduceIte,

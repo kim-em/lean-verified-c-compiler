@@ -1617,7 +1617,8 @@ theorem atomic_enum_ret_read (m : Mem) :
 its value, so a return from an external `_Atomic(struct S) get(void)` is
 not the environment's violation. -/
 theorem ext_atomic_struct_ret (m : Mem) :
-    OfAbiRet SemTestsStructAbi.L2u (SemTestsStructAbi.L2u.comps 1) m (CType.atomic (.composite 0) 4 4).nonAtomic
+    OfAbiRet SemTestsStructAbi.L2u (SemTestsStructAbi.L2u.comps 1) (SemTestsStructAbi.L2u.enums 1) m
+      (CType.atomic (.composite 0) 4 4).nonAtomic
       (some (.agg (List.replicate 4 0))) m (.agg ((List.replicate 4 0).map .int)) :=
   .val (.agg rfl)
 
@@ -1788,7 +1789,7 @@ double` argument is read as a `double` one is, from an SSE value
 (`CType.nonAtomic` at the ABI sites). -/
 theorem atomic_flt_ty (m : Mem) (x : BitVec 64) :
     isFltTy (.atomic (.float .double) 8 8) = true ∧ isFltTy aIntTy.ty = false ∧
-      OfAbi T #[] m (CType.atomic (.float .double) 8 8).nonAtomic (.sse 64 x) m (.f64 x) :=
+      OfAbi T #[] #[] m (CType.atomic (.float .double) 8 8).nonAtomic (.sse 64 x) m (.f64 x) :=
   ⟨rfl, rfl, .f64 rfl⟩
 
 /-! ### Operands, and what is outside -/
