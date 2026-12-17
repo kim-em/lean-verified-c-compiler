@@ -1068,8 +1068,10 @@ Csmith seeds with zero disagreements.
    - volatile;
    - the builtins, including the object-size builtins.
 5. **Driver for real builds:** the driver flag set that real builds
-   need (the flags Lake and `leanc` pass are milestone 14's), and the
-   Autoconf, CMake and Meson projects. This milestone comes early, so that
+   need, and the Autoconf, CMake and Meson projects. Each flag arrives
+   with the slice that implements it: `-fPIC` with milestone 6, for
+   example. Milestone 14 adds the remaining flags that Lake and `leanc`
+   pass, the combined Lake integration and its exit tests. This milestone comes early, so that
    real builds exercise every later slice.
 6. **Code-model slices:** PIE, then PIC shared libraries.
 7. **SSA and the proved allocator:** SSA construction and destruction, the
@@ -1140,10 +1142,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       `EnvSpec.topLevel` also receive memory, through a new projection
       onto the live shared blocks, which keeps the type information of
       exposed `va_list`s (`Mem.vaSlots`, which `vprintf`'s contract
-      needs). That information is not in the bytes, so AbiMatch's
-      boundary events carry it as ghost data, the same on both sides, and
-      a contract's verdict is then the same at the source and at the
-      target. `Mem.envView` erases only `extDefs` and still shows private
+      needs). The view is keyed by address, not by source block
+      identifiers, so it is invariant under renaming blocks: a contract
+      cannot tell whether an earlier private allocation was removed,
+      which keeps the compiler's freedom to remove allocations. The type
+      information is not in the bytes, so AbiMatch's boundary events
+      carry it as ghost data. AbiMatch proves that it preserves the whole
+      view, the typed variadic data included, so a contract's verdict is
+      the same at the source and at the target. `Mem.envView` erases only `extDefs` and still shows private
       blocks, so it is not that projection, and `Contract.pre` moves to
       the new projection too: no external-call or top-level contract sees
       private memory. Inline assembly's `AsmContract.pre` is unchanged.
@@ -1192,8 +1198,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       contract violation by the environment, where the call's entry
       state is related to the source call's by the boundary relation
       (AbiMatch). It takes the link premises that `SafeStatement` takes:
-      - `LinkedFrom` and footprint coverage, which the standalone image
-        check establishes against the unit records;
+      - `LinkedFrom`, which the standalone image check establishes
+        against the unit records;
+      - footprint coverage: the loaded footprint, the runtime stack and
+        relocated addresses included, lies in `E.imageArea`. A file check
+        cannot establish this for an arbitrary `E`, so it stays an
+        explicit premise, discharged by constructing `E.imageArea` from
+        the loaded layout and proving coverage separately;
       - the source link's well-formedness (`C.Linked.WF`), which the
         compiler checks on the units;
       - `Open.LinkLoaded`, the loader assumption, which stays trusted.
@@ -1258,7 +1269,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       give identical code. Exit: on
       the test corpus, its objects' code and data are byte-identical to
       `lean-cc -c` on the same source (the unit records differ, since
-      `-c` records the source path and working directory).
+      `-c` records the source path and working directory). Both sides
+      use identical preprocessing inputs and the same logical paths, since
+      a frozen AST's `__FILE__` is logical while `lean-cc -c` can embed
+      the physical path. The corpus includes a file that uses
+      `__FILE__`.
     - **Lean-toolchain interop:**
       - `lean-cc` as Lake's C compiler for `extern_lib` and
         `moreLinkObjs` targets, accepting `leanc`'s flags (*Driver*).
@@ -1295,7 +1310,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         the compile and archive jobs, of the objects `lean-cc` made. The
         wrapper reconciles it with the selected members and requires a
         record for each, as the driver-managed link does, and the
-        inventory is kept for checks on cache hits. The default link of a
+        inventory is kept for checks on cache hits. On a cache restore
+        no link runs, so there is no fresh map. The reconciled list of
+        selected members is therefore cached with the image, bound to it
+        and to its link inputs, and a restore without it is refused. The default link of a
         Lake executable
         includes the runtime's `PT_TLS` segment, so this needs the PIE
         reader to accept TLS from foreign code (milestone 9's TLS);
@@ -1394,6 +1412,14 @@ frontend, report it to `lean-c-frontend` as an issue.
         proof;
       - milestone 9's atomics, for C that includes `<stdatomic.h>`, and
         its TLS, for the runtime's `PT_TLS` in Lake's default link;
+      - `<math.h>` for C that includes `lean.h`. Unless all four Clang
+        elementwise min/max builtins are advertised, `lean.h` includes
+        it, and the toolchain's bundled sysroot lacks it. The fixtures
+        take it from a pinned external header root, the host's glibc
+        headers, hashed (decision 64). The fallback, `isnan` and
+        `signbit` from the floats slice, is tested. Advertising the
+        builtins instead would need both the frontend's optional support
+        (frontend milestone 16) and lowering here;
       - `-fstack-clash-protection` is accepted before milestone 11
         under the dated exception in *Hardening options* (decision 62).
     - A function-level compiler theorem (a C specification gives a
