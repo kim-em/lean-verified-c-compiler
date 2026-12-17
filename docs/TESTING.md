@@ -213,8 +213,12 @@ included), `char s[N]` with `N` the literal's length (the null dropped,
 C17 6.7.9p14) or larger (zero fill, 6.7.9p21), the literals made of
 letters, digits, spaces, three-digit octal escapes and two-digit hex
 escapes (each ended by an empty literal, `"\x41" ""`). The arrays are only
-read, through `dt_idx`, so every read is in bounds, and `sizeof` of a
-literal is an `int` operand of `dt_add`. The lexical check admits string
+read, through `dt_idx`, so every read is in bounds; each local array's
+elements (all of them up to 16, else the first and last eight) are
+printed right after its declaration, and each global one's at the end
+of `main`, so wrong initialiser bytes always show. `sizeof` of a literal
+is a `size_t` (6.5.3.4p5), converted to `int` by `dt_add`'s parameter
+(a small value, so the conversion keeps it). The lexical check admits string
 literals (never character literals) and `char`, `unsigned` and `sizeof`
 only with `--allow strinit` (`difftest.py` passes it for `+strinit`).
 The quick mode runs the compiler under test on all six (`+loops`,

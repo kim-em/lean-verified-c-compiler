@@ -66,6 +66,23 @@ INT_LIT_SUFFIX = re.compile(r"^(0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)([uU](l|L|
 
 
 def tokens(text):
+    # Translation phase 2 (C17 5.1.1.2): a backslash-newline is spliced
+    # away before tokenization. Each splice keeps its newline counted, so
+    # the line numbers stay those of the source.
+    pending = 0
+    if "\\\n" in text:
+        out, k = [], 0
+        while k < len(text):
+            if text.startswith("\\\n", k):
+                pending += 1
+                k += 2
+            else:
+                if text[k] == "\n" and pending:
+                    out.append("\n" * pending)
+                    pending = 0
+                out.append(text[k])
+                k += 1
+        text = "".join(out)
     pos = 0
     line = 1
     while pos < len(text):
@@ -85,25 +102,34 @@ def tokens(text):
 def str_units(lit):
     """The code units of a character string literal `"..."` without its
     null, in UTF-8 (the target's encoding): an octal escape (one to three
-    digits), a hex escape and a simple escape count one each, a universal
-    character name `\\u`/`\\U` and any other character the length of
-    its UTF-8 encoding. None for a malformed universal character name
-    (not exactly 4 or 8 hex digits, above U+10FFFF or a surrogate)."""
-    # Translation phase 2: a backslash-newline is spliced away first.
-    body, n, i = lit[1:-1].replace("\\\n", ""), 0, 0
+    digits) or a hex escape of a value up to 255 and a simple escape
+    (C17 6.4.4.4) count one each, a universal character name `\\u`/`\\U`
+    and any other character the length of its UTF-8 encoding. None for an
+    escape lean-cc rejects: a value above 255 (`const.escape-out-of-range`),
+    an unknown escape, or a malformed universal character name (not
+    exactly 4 or 8 hex digits, above U+10FFFF, a surrogate, or below
+    U+00A0 other than `$`, `@` and the grave accent, 6.4.3p2). The
+    literal comes from `tokens`, whose text is already spliced."""
+    body, n, i = lit[1:-1], 0, 0
     while i < len(body):
         if body[i] == "\\" and i + 1 < len(body):
             i += 1
             if body[i] in "01234567":
-                k = 0
+                k, v = 0, 0
                 while k < 3 and i < len(body) and body[i] in "01234567":
+                    v = 8 * v + int(body[i])
                     i += 1
                     k += 1
+                if v > 255:
+                    return None
                 n += 1
             elif body[i] == "x":
                 i += 1
+                h = i
                 while i < len(body) and body[i] in "0123456789abcdefABCDEF":
                     i += 1
+                if i == h or int(body[h:i].lstrip("0") or "0", 16) > 255:
+                    return None
                 n += 1
             elif body[i] in "uU":
                 d = 4 if body[i] == "u" else 8
@@ -111,13 +137,15 @@ def str_units(lit):
                 if len(hexd) != d or any(c not in "0123456789abcdefABCDEF" for c in hexd):
                     return None
                 cp = int(hexd, 16)
-                if cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
+                if cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF or (cp < 0xA0 and cp not in (0x24, 0x40, 0x60)):
                     return None
                 n += len(chr(cp).encode("utf-8"))
                 i += 1 + d
-            else:
+            elif body[i] in "'\"?\\abfnrtv":
                 i += 1
                 n += 1
+            else:
+                return None
         else:
             n += len(body[i].encode("utf-8", "surrogatepass"))
             i += 1
@@ -171,8 +199,12 @@ def str_context_ok(toks, i):
     if not m:
         return False
     v = m.group(1)
+    if len(v) > 20:
+        # Beyond any object size (and Python's default int conversion).
+        return False
     n = int(v, 16) if v[:2] in ("0x", "0X") else int(v, 8) if len(v) > 1 and v[0] == "0" else int(v)
-    return sum(us) <= n
+    # A positive bound (6.7.6.2p1; lean-cc refuses `[0]`, slice.type).
+    return 0 < n and sum(us) <= n
 
 
 def check(text, allow=()):

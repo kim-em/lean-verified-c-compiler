@@ -546,7 +546,7 @@ with `wchar_t` (`int` on x86-64), `char16_t` (`unsigned short`) or
 a[] = "ab"` is rejected by the frontend. So `char a[] = "ok";`, `char
 a[8] = "ab";` (zero fill, 6.7.9p21), `char a[2] = "ab";` (the null
 dropped), `unsigned char s[] = {u8"\u00e9"};`, `wchar_t w[4] = L"ab"`,
-`unsigned short u[] = u"..."`, `unsigned int U[2] = U"..."` and the member
+`unsigned short u[] = u"..."`, `unsigned int U[2] = U"\x10ffff"` and the member
 of a structure (`struct S { char s[4]; } x = { "ab" };`) are in. The
 intake's `strArrOk` is broader (any integer kind of the slice): it states
 the semantics' premises, not the language rule, which the frontend has

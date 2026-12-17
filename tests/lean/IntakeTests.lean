@@ -189,6 +189,14 @@ private def intake? (src : String) : Option (List String × List String) :=
   let (q, rs) := intake sys.contains p
   some (rs.toList.map (·.id), q.functions.toList.map (·.symbol))
 
+-- Brace elision through a nested structure: the frontend records an
+-- unreferenced literal while probing the enclosing structure, which
+-- `prune` removes (docs/design/SLICES.md), automatic and static: the
+-- raw unit is refused (`slice.string`), the pruned one accepted.
+#guard (intake? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.1) == some []
+#guard (intake? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.1) == some []
+#guard (ids? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.contains "slice.string") == some true
+
 /-- A header with a helper outside the slice (a `double` parameter), one
 calling it, and a static object outside the slice. -/
 private def sysHdr : String :=

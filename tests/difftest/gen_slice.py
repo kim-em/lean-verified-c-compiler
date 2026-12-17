@@ -561,7 +561,11 @@ class Gen:
             opts.append("str")
         k = r.choice(opts)
         if k == "str":
-            return [ind + self.str_decl(depth)]
+            # Observed at once, the copied units, the null and the zero
+            # fill, so that wrong initialiser bytes always show.
+            d = self.str_decl(depth)
+            v = self.scopes[-1][-1]
+            return [ind + d] + [f"{ind}dt_out({v.name}[{j}]);" for j in self.observed(v)]
         if k == "ptr":
             pe = self.ptr_expr(depth)
             if pe is None:
@@ -588,6 +592,11 @@ class Gen:
         line = f"{ind}int {name} = {self.int_expr()};"
         self.scopes[-1].append(Var(name, "int", depth))
         return [line]
+
+    def observed(self, v):
+        """The elements of array `v` the final observations print: all of
+        them up to 16, else the first and last eight."""
+        return list(range(v.size)) if v.size <= 16 else list(range(8)) + list(range(v.size - 8, v.size))
 
     def str_lit(self):
         """A string literal and its units without the null: letters,
@@ -988,8 +997,8 @@ class Gen:
                 out.append(f"  dt_out({v.name});")
             elif v.kind == "ptr":
                 out.append(f"  dt_out(*{v.name});")
-            elif v.kind == "arr":
-                for j in range(v.size):
+            elif v.kind in ("arr", "str"):
+                for j in self.observed(v):
                     out.append(f"  dt_out({v.name}[{j}]);")
         for sc in self.scopes:
             for v in sc:

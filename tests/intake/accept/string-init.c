@@ -19,6 +19,9 @@ static unsigned short gw[4] = u"\x1234\xabcd";
 unsigned int gW[3] = U"\x10ffff";
 
 struct rec { int n; char name[6]; unsigned char tag[3]; };
+/* Brace elision through a nested structure (6.7.9p20). */
+struct nest { struct { char a[3]; } inner; int n; };
+struct nest gn = { "x", 4 };
 /* A static member at a nonzero offset, between two other fields. */
 struct srec { int x; char s[6]; short y; };
 static struct srec gsr = { 7, "abc", -3 };
@@ -104,6 +107,9 @@ int main(void) {
   if (gu[0] != 255 || gu[2] != 0) return 14;
   if (gw[0] != 0x1234 || gw[1] != 0xabcd || gw[2] != 0 || gw[3] != 0) return 20;
   if (gW[0] != 0x10ffff || gW[1] != 0 || gW[2] != 0) return 21;
+  struct nest ln = { "yz", 5 };
+  if (ln.inner.a[0] != 'y' || ln.inner.a[1] != 'z' || ln.inner.a[2] != 0 || ln.n != 5) return 27;
+  if (gn.inner.a[0] != 'x' || gn.inner.a[1] != 0 || gn.inner.a[2] != 0 || gn.n != 4) return 27;
   if (gsr.x != 7 || gsr.s[0] != 'a' || gsr.s[2] != 'c' || gsr.s[3] != 0 || gsr.s[5] != 0 || gsr.y != -3) return 23;
   if (ext_sum(a, 2) != sum(a, 2)) return 15;
   if (ext_sum(d, 22) != sum(d, 22)) return 16;

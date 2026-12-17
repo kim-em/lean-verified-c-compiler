@@ -557,6 +557,14 @@ def run(d):
           "char s[8] = \"\\uZ\";\n", "char s[8] = \"\\U00110000\";\n", "char s[8] = \"\\u123\";\n",
           "char s[8] = \"\\ud800\";\n", "char s[1 + 0] = \"ab\";\n"))
       and not check_slice.check("char s[2] = \"a\\\nb\";\n", ("strinit",)))
+    t("lexical slice check: --allow strinit refuses escapes lean-cc rejects, [0] and huge bounds; splices before tokenizing",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "char a[] = \"\\x100\";\n", "char a[] = \"\\400\";\n", "char a[] = \"\\q\";\n",
+          "char a[] = \"\\u0041\";\n", "char a[0] = \"\";\n", "char a[" + "9" * 5000 + "] = \"a\";\n"))
+      and not any(check_slice.check(x, ("strinit",)) for x in (
+          "char a[] = \"\\377\\xff\\u0024\";\n", "char a[2] = \"a\\\\\nn\";\n")))
+    t("generator: +strinit prints every local string array's bytes after its declaration",
+      all(re.search(r"char (s[0-9]+)\[[0-9]*\] = .*;\n *dt_out\(\1\[0\]\);", x) for x in strs if re.search(r"^  +(unsigned )?char s", x, re.M)))
     t("lexical slice check: a run of adjacent literals is checked in linear time",
       not check_slice.check("char a[] = " + " ".join(["\"a\""] * 20000) + ";\n", ("strinit",)))
     t("lexical slice check: --allow strinit still refuses character literals",
