@@ -1333,7 +1333,7 @@ with the concurrency statements.
   foreign wait on or signal of a condition variable a unit waits on, a
   foreign lock of a unit's mutex, a unit's call on a mutex, condition
   variable or attribute object that a foreign component set up, a
-  foreign join or detach of a thread a unit created, or a thread-ending
+  foreign join or detach of a thread a unit created, a foreign component handing a unit a thread handle it created other than through the unit's `thrd_current`, or a thread-ending
   operation that foreign code issues from inside a unit's TSS destructor), that is
   `envBad`: it excuses the guarantee from that point, and is never the
   program's undefined behaviour. **Process-level steps are not such
@@ -1342,6 +1342,7 @@ with the concurrency statements.
   the thread count, and the runtime calling a unit's registered start
   routine, destructor or exit handler are modelled (CONCURRENCY.md, 2.1);
   only foreign registration into the units' handler lists stays `envBad`.
+- **The named library contracts describe the pinned glibc** (CONCURRENCY.md 6.2): a unit's call to a function that has a C4c contract (the `<threads.h>` calls, the allocator, `__errno_location`, the exit functions) binds to the pinned glibc's definition, not to an interposed one, as the `libatomic` link premise binds the helpers; the statements do not check it, and 7.2 uses it where it maps a real execution.
 - **Foreign components register an allocation before granting its
   deallocation** (CONCURRENCY.md 2.2; the round-129 ruling): a foreign
   component whose contract lets a unit free or reallocate a
@@ -1400,7 +1401,8 @@ with the concurrency statements.
   (7.22.3.1p2), and above that bound returns null with `EINVAL`; an
   `atexit` registration can fail for lack of memory before 32 have
   succeeded (7.22.4.2p3; the `at_quick_exit` list starts empty and
-  takes 32 without allocating).
+  takes 32 without allocating), and once either exit processing has
+  closed registration, a registration with the other API fails.
   The pinned glibc behaves so (observed). The predicate is 6.2's: the
   `tss_create` path changes a call's accesses, so an execution that
   takes it is outside the C17 corollary; the `tss_set`, `thrd_create`
