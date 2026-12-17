@@ -98,16 +98,16 @@ C17's freedom.
 | `order.interleave` | 6.5p2, p3 (unsequenced subexpressions), 5.1.2.3p3 | any interleaving of unsequenced operands' steps | all of them: any position steps (`Plug`) | `Step.expr`, `Plug`, `PlugRed` |
 | `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2 (a side effect after its operands' value computations, before the next sequence point), 5.1.2.3p3 | the store made at once or deferred to any point before the sequence point | **partly fixed**: a scalar non-volatile store may be deferred (#229); an aggregate assignment and a simple volatile store are made at once (`Red.defer` excludes them) | `Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd` |
 | `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 (the read after the left operand's evaluation and after any call in the right operand) | the read made early, at its operation, or given up before a call | **partly fixed**: the early reads `Red.compoundRead` allows (#229); the others, among them a read of a pointer fragment, are made at the operation (docs/C-SEMANTICS.md, *Known imprecisions*) | `Red.compoundRead`, `Red.compoundHeld`, `Red.compoundDrop`, `RedUB.earlyRead` |
-| `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2 with 5.1.2.3p6 (the volatile accesses observable) | the right operand's evaluation before or after the volatile read, except that a call in it comes before the read (6.5.16.2p3, 6.5.2.2p10: the call does not split the operation, whose value needs its result); an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first; read and write consecutive | `Step.volRMW`, `Step.volRMWUB`, `Step.volRMWReadConflictUB` |
+| `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2 with 5.1.2.3p6 (the volatile accesses observable) | the volatile read at any point of the right operand's evaluation, between its sequenced subexpressions too (in `v += (a, b)` the read of `v` may come between those of `a` and `b`), except that a call in the right operand comes before the read (6.5.16.2p3, 6.5.2.2p10: the call does not split the operation, whose value needs its result); an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first; read and write consecutive | `Step.volRMW`, `Step.volRMWUB`, `Step.volRMWReadConflictUB` |
 | `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 (a bit-field store's side effect and a compound assignment's read, like any other) | the store deferred as an ordinary store is; a compound assignment's read early or late, as `order.compoundRead` allows (so `u.a += (u.c = 1, 1)` on an overlapping union may give 1 or 2) | **fixed**: made at once, and a compound assignment reads last | `Red.bfAssign`, `Red.bfIncDec`, `Red.bfCompound` |
 | `order.init` | 6.7.9p23 (the initialiser expressions' evaluations indeterminately sequenced), with the footnote to p19 (an overridden initialiser need not be evaluated) | any order of the expressions' evaluations; an overridden initialiser evaluated or not | **fixed**: each expression evaluated just before its store, in the frontend's step order; an overridden initialiser not evaluated (the frontend drops it, `Elab.Body.initList`, so the widening needs the frontend to keep it) | `Step.initV` and the initialiser walk |
 | `padding.store` | 6.2.6.1p6 (padding bytes take unspecified values when a structure or union is stored), p7 (bytes of other union members) | any byte value | all of them: any integer byte | `PadStore` |
 | `padding.member` | 6.2.6.1p7 (a store to a union member: the bytes that are outside that member and correspond to another member take unspecified values) | any byte value for those bytes only; the union's tail bytes that no member covers are not freed by p7 (6.2.6.1p6 is about stores of a whole structure or union) | **fixed**: unchanged | `Mem.Store` of a member |
-| `atomic.weakCas` | 7.17.7.4p4 (a weak compare-exchange may fail spuriously) | at matching values, a weak operation succeeds or fails; a strong one succeeds | all of them (`AtomicStep.casOk`, `AtomicStep.casFail`) | `AtomicStep.casOk`, `AtomicStep.casFail` |
-| `padding.static` | 6.7.9p10 (static objects without an initialiser: padding zero), 6.2.6.1p6 (with one: unspecified), 6.7.9p9 (unnamed members indeterminate) | zero, or for an initialised object any value | **fixed**: zero, as the frontend's data gives it | `InitBlock`, `InitMem` |
-| `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays) | distinct, or one array shared by literals whose overlapping elements agree, suffixes included | **fixed**: distinct (`Mem.PtrEq.unknownNe`), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock` |
+| `atomic.weakCas` | 7.17.7.4 (the comparison is of memory contents, p3; a weak compare-exchange may fail spuriously) | when the representations compare equal (`AtomicSame`, bit patterns for floating types, so `+0.0` and `-0.0` differ), a weak operation succeeds or fails and a strong one succeeds; when they differ, both fail | all of them (`AtomicStep.casOk`, `AtomicStep.casFail`) | `AtomicStep.casOk`, `AtomicStep.casFail` |
+| `padding.static` | 6.7.9p10 (padding of an object, or a subobject, initialised implicitly: zero), p19 and p21 (omitted subobjects initialised implicitly, as for static storage), 6.2.6.1p6 (padding of an explicitly initialised structure or union: unspecified), 6.7.9p9 (unnamed members indeterminate) | per subobject: zero where p10 applies, any value where the subobject is explicitly initialised | **fixed**: zero, as the frontend's data gives it | `InitBlock`, `InitMem` |
+| `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays) | distinct, or storage shared by literals whose overlapping elements agree, suffixes included; each literal keeps its own array, just long enough for its elements (6.4.5p6), so sharing storage never shares bounds (`"b" - 1` stays undefined when `"b"` sits inside `"ab"`) | **fixed**: distinct (`Mem.PtrEq.unknownNe`), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock` |
 | `placement` | 6.2.4p2 (an object's address is constant over its lifetime, nothing more), 6.5.9p6 (one past an object may equal the next object) | any consistent placement of the blocks no premise pins | all of them (`Mem.Consistent`); revealed blocks at their load addresses (`ImageMem`) | `Mem.Consistent`, `Mem.PtrEq.unknownMay`, `Mem.RevealMore`, `RedUB.placed` |
-| `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced quiet NaN's payload to IEC 60559, which leaves it open (§6.2.3) | the sign and payload of a quiet NaN that an operation produces, as IEC 60559 permits; an exact operation (`fabs`, `-x`, a copy) keeps both | all of them: the sign and payload freedom of `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules |
+| `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced quiet NaN's payload to IEC 60559, which leaves it open (§6.2.3) | the sign and payload of a quiet NaN that an operation produces, as IEC 60559 permits; a copy keeps both, and `fabs` and unary `-` keep the payload and compute the sign exactly (clear it, flip it), without consulting σ | all of them: the sign and payload freedom of `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules |
 
 `Permitted` also lets an operation on a signalling NaN return any result.
 That is a separate rule of the dialect (signalling NaNs are outside
@@ -213,6 +213,12 @@ under which an expression is undefined if some order reaches the
 conflict, is S_std's: it is the union over allowed σ once the widening
 adds the missing outcomes' rules (section 9).
 
+**Startup.** Once `InitMem` reads σ (the #29 PR, section 6), the live
+conjunct also covers initial states: wherever a startup memory exists at
+`Choice.top`, one exists at σ. Otherwise an oracle could permit no
+startup padding outcome, pass the step check, and leave a valid link
+with no initial state.
+
 `Allowed std σ` for one edition is `Allowed (fun _ => std) σ`. A link's σ
 is allowed when `Allowed (fun u => (L.profile u).std) σ`.
 
@@ -247,8 +253,12 @@ Two inputs have a ruling for that PR:
   `knownStd`). PR 2 refuses them at the driver. Reading them as C17
   would quietly give C23-only constructs C17's meaning, and C23 is
   deferred (decision 70's option d).
-* **C99 modes.** PR 2 adds `Std` and threads it, but C99 stays refused
-  at the driver, as #252 does now. Enabling C99 is a separate, later PR
+* **C99 modes.** PR 2 adds `Std` and threads it, and refuses C99 at the
+  driver. Today the driver accepts `c99`, `gnu99` and `iso9899:1999` and
+  passes them to the pinned frontend, which accepts them. The intake
+  test that expects `-std=c99` to be refused (`tests/run.sh`, "dialect
+  the frontend lacks refused") assumes an older frontend, so PR 2's
+  explicit refusal is what makes it hold. Enabling C99 is a separate, later PR
   (section 11).
 
 ## 5. σ_gcc and its lemma
@@ -374,8 +384,13 @@ The rest of the file is unchanged:
   `Opts.profile`, and its docstring names it.
 * `ImageStart` and `ImageMem` are unchanged. `C.InitMem` takes no σ
   until placement pinning (section 9). The startup fields (`strings`,
-  `padding.static` and `placement`) are therefore consulted by no rule
-  in PR 4. `InitMem` gives today's outcomes, which are σ_gcc's. A σ that
+  `padding.static`, and `placement`'s startup constraints) are
+  therefore consulted by no rule in PR 4. `placement`'s runtime choices
+  are gated in PR 4: the outcome of an unspecified pointer comparison
+  (`Mem.PtrEq.unknownMay`) and a revealed address (`Mem.RevealMore`).
+  Each takes the premise that some placement σ permits is consistent
+  with it, so a σ cannot forbid a placement and still observe its
+  equality or address result. `InitMem` gives today's outcomes, which are σ_gcc's. A σ that
   picks a different startup outcome is one at which no theorem is
   stated. The #29 PR, which changes `InitMem` in any case, makes
   `InitMem` and `Linked.strBlock` read these fields.
@@ -525,7 +540,11 @@ to keep.
      spellings) mapped to `.c17`; C99 and C23 modes refused (section 4),
      with the driver's stale error text in `Driver/Frontend.lean`
      corrected (it says the frontend accepts only c11, c17 and c23; the
-     frontend also has c99 and gnu99);
+     frontend also has c99 and gnu99); driver-level refusal tests for
+     each C23 spelling (`c2x`, `c23`, `gnu2x`, `gnu23`) and for C99; and
+     issue #62's `-std=c23` intake regression in `tests/run.sh` (a
+     pointer converted to `typeof(true)`) moved below the mode check, so
+     it is kept for the C23 edition rather than failing on the refusal;
    * the C99 citation mapping table in docs/C-SEMANTICS.md;
    * edition-indexed library contracts.
 
@@ -542,7 +561,10 @@ to keep.
    them directly. For each fixed field, σ_gcc permits its outcome, and
    `C17.f` permits the alternatives. For example, the volatile RMW's
    right-operand-first order is in σ_gcc, and the other order is in the
-   C17 relation. These tests are the mutation targets of the new trusted
+   C17 relation. Each fixed field also gets a negative test: σ_gcc
+   rejects every excluded alternative, such as the volatile RMW's read
+   before the right operand. Without it, a σ_gcc that permitted every
+   outcome would pass. These tests are the mutation targets of the new trusted
    definitions.
 4. **TRUSTED: the semantics at σ** (waits for Kim). It does the
    following:
