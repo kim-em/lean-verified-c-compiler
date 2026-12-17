@@ -1279,9 +1279,9 @@ to keep.
      the driver's stale error texts corrected: the early rejection of
      `-ansi`, `-traditional` and `-traditional-cpp` in `Driver/Args.lean`
      (it advertises "the C11, C17 and C23 dialects and their GNU forms",
-     and #252 leaves it unchanged), and the one in `Driver/Frontend.lean`,
-     unless #252 already does (it says the frontend accepts only c11, c17
-     and c23; the frontend also has c99 and gnu99); and
+     and #252 leaves it unchanged), and the one in `Driver/Frontend.lean`
+     unless #252 has already corrected it (it says the frontend accepts
+     only c11, c17 and c23; the frontend also has c99 and gnu99); and
      an inventory of every test that runs a C23 mode on C input (for
      instance issue #62's intake regression in `tests/run.sh`). Each test's coverage of the
      scanner, preprocessing or intake is either kept at the helper level
