@@ -483,15 +483,17 @@ otherwise `lean-cc` fails listing every problem:
   them all; docs/TRUST.md): one `PT_TLS`, its `p_align` a power of two
   at most 4096 that `p_vaddr` and `p_offset` are congruent modulo, its
   `p_memsz` at most `2 ^ 32`; its initialization image, if not empty,
-  bytes of one readable loadable segment sharing no byte (by address or
-  by file offset) with another section, the loader's metadata or the
-  file's headers; every thread-local section data inside `PT_TLS`, none
+  bytes of one readable, not executable, loadable segment sharing no
+  byte (by address or by file offset) with another section, the
+  loader's relocation-time metadata (the ranges `loaderMetaWith` lists),
+  other program headers' bytes or the file's headers; every thread-local section data inside `PT_TLS`, none
   without one; and no symbol of the view, and no piece of our units, in
   a thread-local section or its image. Each refusal names its program or
   section header, or its symbol. Thread-local dynamic symbols and TLS
   dynamic relocations (a TLS block a shared library defines or binds
-  to) stay refused, and so does `_Thread_local` in a unit lean-cc
-  compiles (`slice.global`; milestone 9). A known limit: the driver's
+  to) stay refused, and so do a thread-local definition and every use of
+  a thread-local object in a unit lean-cc compiles (`slice.global`; an
+  unused `extern _Thread_local` declaration passes; milestone 9). A known limit: the driver's
   freestanding startup (`-nostdlib`, `Driver.startupAsm`) sets up no
   TLS block, so a foreign object there that uses its thread-local
   storage would fault, and the check, which does not model the startup's

@@ -53,7 +53,7 @@ usage: corrupt.py IN OUT KIND ARG...
   gnuhashmiss SYM   in .gnu.hash, flip bit 1 of the chain hash of the dynamic symbol
                     SYM (its chain-end bit kept), so that a lookup of SYM misses
   tls FIELD D       add D to FIELD (offset, vaddr, filesz, memsz or align) of PT_TLS
-  tlsat SECTION     set PT_TLS's p_offset, p_vaddr and p_filesz to SECTION's, and
+  tlsat SECTION     set PT_TLS's p_offset, p_vaddr (and p_paddr) and p_filesz to SECTION's, and
                     p_memsz to its p_filesz plus the old tail
   tlsdup            turn PT_GNU_STACK into a copy of PT_TLS (a second PT_TLS)
 """

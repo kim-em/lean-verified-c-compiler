@@ -804,9 +804,10 @@ allocated non-executable sections as `RawImage.dataByte` says. Tests:
 a static non-PIC x86-64 `ET_EXEC` (no interpreter, dynamic section or
 indirect functions; thread-local storage only another object's, *Foreign
 thread-local storage* in `Target/Elf.lean`), its `PT_LOAD` segments disjoint at page
-granularity; each allocated section in one segment, its bytes the file
-bytes that segment loads at its address (`SHT_NOBITS` in the zero-filled
-part); with its segment's permissions, which grant what its flags ask
+granularity; each allocated section of the loader's view in one
+segment, its bytes the file bytes that segment loads at its address
+(`SHT_NOBITS` in the zero-filled part; a `.tbss` is not in the view and
+needs no segment: its link addresses only place it in the TLS block); with its segment's permissions, which grant what its flags ask
 for; the entry point executable;
 read-only notes left out (loader metadata); the defined global and weak
 symbols. **The model** (`Target/ImageCheck.lean`, `model`): our units'

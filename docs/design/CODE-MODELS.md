@@ -333,9 +333,10 @@ of these hold:
   metadata, and overlapping no other field. A bias relocation's field
   (a `RELATIVE` one, or a symbolic one that resolves to the PIE itself)
   must also hold file bytes, not lie in a nonempty `SHT_NOBITS` section,
-  ours or foreign (a `.tbss` is not one: it is no memory of the image,
-  and `ld` gives its link addresses to the sections after it; *Foreign
-  thread-local storage* in `Target/Elf.lean`): the reader's view at bias 0 writes its link-time
+  ours or foreign (a nonempty `.tbss`, though `SHT_NOBITS`, is not
+  among these ranges: it is no memory of the image, and `ld` gives its
+  link addresses to the sections after it; *Foreign thread-local
+  storage* in `Target/Elf.lean`): the reader's view at bias 0 writes its link-time
   value into the section's bytes (`RawSection.withBias`), which a
   `@nobits` section has none of. The restriction follows the check's
   classification (`isBiasRelocIn`), which is conservative, not where

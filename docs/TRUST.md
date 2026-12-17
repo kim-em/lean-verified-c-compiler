@@ -1748,14 +1748,19 @@ at its link addresses, together with the reader's PIE rules
 
 ### Foreign thread-local storage (issue #290, item 2)
 
-Our units have no thread-local storage: lean-cc refuses `_Thread_local`
-at intake (`slice.global`; milestone 9). Another object of the link may
+Our units have no thread-local storage: lean-cc refuses a thread-local
+definition, and every use of a thread-local object, at intake
+(`slice.global`; an unused `extern _Thread_local` declaration, which
+needs no object, passes; milestone 9). Another object of the link may
 have it, and a Lake executable always does (the Lean runtime's), so the
 image has a `PT_TLS` segment and thread-local sections: its
 initialization image `.tdata` and its zero-filled tail `.tbss`, either
-of which may be absent or empty. Such an image passes the check when the
-reader accepts it (`Elf.File.tlsErrors`; *Foreign thread-local storage*
-in `Target/Elf.lean`, which lists the rules):
+of which may be absent or empty. The reader refuses such an image unless
+it meets these rules (`Elf.File.tlsErrors`; *Foreign thread-local
+storage* in `Target/Elf.lean`, which lists them); meeting them removes
+only the TLS-specific refusal, and the image's other checks (its pieces
+against the model, its sections, symbols and relocations) still decide
+whether it passes:
 
 - at most one `PT_TLS`, with `p_filesz ≤ p_memsz`, `p_align` a power of
   two (not 0, which the gABI allows) at most the page, `p_vaddr` and
@@ -1766,9 +1771,11 @@ in `Target/Elf.lean`, which lists the rules):
   empty, mapped from the file, readable, at `p_vaddr` by one loadable
   segment, not at address 0 (glibc takes a null image for none), and
   sharing no byte the reader or the loader reads: by address, none of
-  the loader's metadata (`Elf.File.loaderMetaWith` with `PT_INTERP`'s
-  `p_filesz` bytes, the interpreter's name the loader reads; the
-  program-header table included), no other allocated section, and no
+  the loader's metadata (`Elf.File.loaderMetaWith`: the ranges the loader
+  reads while it applies the relocations, which it lists, with
+  `PT_INTERP`'s `p_filesz` bytes, the interpreter's name; the
+  program-header table included; ranges read later, such as
+  `DT_INIT_ARRAY`'s, are ordinary sections'), no other allocated section, and no
   program header's bytes but a loadable one's, `PT_GNU_STACK`'s or
   `PT_GNU_RELRO`'s; by file offset, not the file header, the program-
   or section-header table, another section's contents or such a program
@@ -1802,8 +1809,8 @@ its contents. Trusted, beyond the cases above:
 
 - **The kernel** ignores `PT_TLS`: it maps the loadable segments only.
 - **The dynamic loader** reads `PT_TLS` to lay out the static TLS of
-  each thread, which it allocates outside the image (as it allocates the
-  thread control block of every process, `PT_TLS` or not), each block
+  the main thread, which it allocates outside the image (as it allocates
+  the thread control block of every process, `PT_TLS` or not), the block
   placed congruent to `p_vaddr` modulo `p_align` (`l_tls_firstbyte_offset`),
   so a thread-local section's alignment, met at its link address, is met
   in every copy; before
@@ -1811,9 +1818,12 @@ its contents. Trusted, beyond the cases above:
   `.tdata` (checked as every other: foreign, outside our pieces), and
   then copies the initialization image from the image's memory into the
   main thread's block, zero-filling the tail. It reads the image's
-  bytes there and writes none of them; nor does any later thread
-  creation. `%fs` and the TLS blocks are the environment's: our code
-  never uses them.
+  bytes there and writes none of them. A later thread's block, and its
+  thread control block, are the thread library's, placed as the
+  environment's contract for foreign code allows (possibly in storage a
+  foreign component supplies, such as a thread stack it allocates in the
+  image's writable data, which is then the environment's to write). `%fs`
+  and the TLS blocks are the environment's: our code never uses them.
 - **Restrictions** (refused, not assumed): a thread-local dynamic symbol
   (`Elf.File.dynamicErrors`) and the TLS dynamic relocations
   (`R_X86_64_DTPMOD64`, `DTPOFF64`, `TPOFF64`: `Elf.File.dynRelocErrors`

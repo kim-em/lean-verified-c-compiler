@@ -1,8 +1,8 @@
 /* A foreign object whose .tdata needs 4-byte alignment and whose .tbss
-   needs 64 (issue #290, item 2, the PR's fourth review): GNU ld may
-   give its PT_TLS a p_vaddr that is not a multiple of p_align (only
-   congruent to p_offset), which the loader keeps in each thread's
-   block. Its constructor exits with status 95 unless the main thread's
+   needs 64 (issue #290, item 2, the PR's fourth review): its PT_TLS has
+   p_align 64, and GNU ld aligns the block, padding inside it between
+   .tdata and .tbss (the linked p_vaddr is a multiple of 64). Its
+   constructor exits with status 95 unless the main thread's
    copy has its values and alignment, and then writes "ok" to the file
    VCC_TLS_MARK names. Original work, Apache-2.0. */
 #include <fcntl.h>

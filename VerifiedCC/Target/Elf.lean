@@ -871,19 +871,23 @@ def loaderMeta : List (Nat × Nat) := f.loaderMetaWith fun g => g.vaddr + g.mems
 
 /-! ### Foreign thread-local storage
 
-Our units have no thread-local objects: lean-cc refuses `_Thread_local`
-at intake (`slice.global`; TLS in our units is milestone 9). Another
+Our units have no thread-local objects: lean-cc refuses a thread-local
+definition, and every use of a thread-local object, at intake
+(`slice.global`; an unused `extern _Thread_local` declaration, which
+needs no object, passes; TLS in our units is milestone 9). Another
 object of the link may have them, and a Lake executable always does
 (the Lean runtime's), so the file has a `PT_TLS` segment and its
 thread-local sections (gABI, *Thread-Local Storage*; docs/TRUST.md,
 *Foreign thread-local storage*): its initialization image `.tdata`
 and its zero-filled tail `.tbss`, either of which may be absent or
 empty. The kernel ignores `PT_TLS`. The dynamic loader reads it to lay
-out each thread's TLS block, which it allocates outside the image, as it
-allocates the thread control block of every process, and copies the
-initialization image `[p_vaddr, p_vaddr + p_filesz)` into each block,
-reading the image's memory there and writing nothing in the image
-(trusted). So `PT_TLS` maps nothing: the initialization image is bytes
+out the main thread's TLS block, which it allocates outside the image, as
+it allocates the thread control block of every process, and copies the
+initialization image `[p_vaddr, p_vaddr + p_filesz)` into it, reading
+the image's memory there and writing nothing in the image (trusted).
+A later thread's block is the thread library's, under the environment's
+contract for foreign code (it may be in storage a foreign component
+supplies, such as a thread stack it allocates). So `PT_TLS` maps nothing: the initialization image is bytes
 of a loadable segment, and `.tdata` is a foreign section like any other,
 its contents opaque (`ImageCheck.foreignPieces`), while `.tbss` is no
 memory of the image and is left out: its link addresses, which `ld`
@@ -896,9 +900,8 @@ each refusal names its program or section header, or its symbol):
 * at most one `PT_TLS`;
 * `p_filesz ≤ p_memsz`, and `p_align` a power of two (1 included; the
   gABI also allows 0 for none, which this profile refuses) modulo which
-  `p_vaddr` and `p_offset` are congruent (the gABI's rule: GNU ld may
-  give `p_vaddr` a nonzero residue, which the loader keeps in every
-  thread's block); a conservative profile of sizes, so that the loader's
+  `p_vaddr` and `p_offset` are congruent (the gABI's rule, which admits
+  a nonzero residue; glibc keeps it in every thread's block); a conservative profile of sizes, so that the loader's
   layout arithmetic cannot overflow: `p_align` at most the page
   (`tlsAlignMax`), `p_memsz` at most `2 ^ 32` (`tlsSizeMax`);
 * the initialization image, if not empty, mapped from the file, readable,
@@ -906,9 +909,12 @@ each refusal names its program or section header, or its symbol):
   segment maps there), so its bytes are the image's, not at address 0
   (glibc takes a null image for none, so a PIE's would be copied from 0),
   and sharing no byte the reader or the loader reads: by address, none
-  of the loader's metadata (`loaderMetaWith`, which includes the
-  program-header table at `AT_PHDR`, and the interpreter's name,
-  `p_filesz` bytes at `PT_INTERP`'s address) and no program header's
+  of the loader's metadata (`loaderMetaWith`: the ranges it reads while
+  it applies the relocations, which it lists, among them the
+  program-header table at `AT_PHDR` and the interpreter's name,
+  `p_filesz` bytes at `PT_INTERP`'s address; not, say, the
+  `DT_INIT_ARRAY` range the environment's startup reads later, which
+  is an ordinary section's), no other allocated section, and no program header's
   bytes but a loadable one's, `PT_GNU_STACK`'s or `PT_GNU_RELRO`'s (a
   note, `PT_GNU_PROPERTY`, `PT_DYNAMIC`, ...); by file offset, not the
   file header, the program-header or section-header table, another
@@ -923,10 +929,10 @@ each refusal names its program or section header, or its symbol):
   met by its address, so met in every thread's copy, and no two of them
   sharing bytes of the block; no thread-local section without a
   `PT_TLS`;
-* if the initialization image is not empty, no other allocated section
-  meeting it, so that no byte the check relies on (our pieces, which
-  `ImageCheck.place` refuses in a thread-local section, the loader's
-  metadata, the other sections) is a byte of it;
+* (the other allocated sections, above: so that no byte the check relies
+  on, our pieces, which `ImageCheck.place` refuses in a thread-local
+  section, the loader's metadata or the other sections, is a byte of
+  the image);
 * every defined thread-local symbol in a thread-local section, or at
   `SHN_ABS` (GNU ld's absolute alias of one, also a TLS offset); no
   other symbol (but a section or file symbol of the symbol table) in a
@@ -984,8 +990,8 @@ def tlsErrors : R Unit := do
       throw (.badSegment g.index s!"PT_TLS: p_align {g.align} is above {tlsAlignMax}")
     if g.memsz > tlsSizeMax then
       throw (.badSegment g.index s!"PT_TLS: p_memsz {hex g.memsz} is above {hex tlsSizeMax}")
-    -- The gABI's rule; GNU ld may give `p_vaddr` a nonzero residue,
-    -- which glibc keeps in every thread's block (`l_tls_firstbyte_offset`).
+    -- The gABI's rule, which admits a nonzero residue; glibc keeps it in
+    -- every thread's block (`l_tls_firstbyte_offset`).
     if g.vaddr % g.align != g.offset % g.align then
       throw (.badSegment g.index s!"PT_TLS: p_vaddr {hex g.vaddr} and p_offset {hex g.offset} are not congruent modulo p_align {g.align}")
     let lo := g.vaddr
@@ -999,6 +1005,10 @@ def tlsErrors : R Unit := do
       unless f.loads.any (fun l => l.read && l.vaddr ≤ lo && mid ≤ l.vaddr + l.filesz &&
           g.offset == l.offset + (lo - l.vaddr)) do
         throw (.badSegment g.index s!"PT_TLS: its initialization image [{hex lo}, {hex mid}) is not mapped from the file, readable, at p_vaddr by one loadable segment")
+      -- Data only: no loadable segment that maps it is executable (the
+      -- loader's view takes a section's permissions from its segment).
+      if let some l := f.loads.find? fun l => l.exec && l.vaddr < mid && lo < l.vaddr + l.memsz then
+        throw (.badSegment g.index s!"PT_TLS: its initialization image [{hex lo}, {hex mid}) is in the executable loadable segment {l.index} (PF_X)")
       -- The interpreter's name as the loader reads it, `p_filesz` bytes
       -- (`dynamicErrors`), not `loaderMeta`'s `p_memsz` range.
       let ranges := f.loaderMetaWith fun i => i.vaddr + i.filesz
@@ -1049,8 +1059,9 @@ def tlsErrors : R Unit := do
   -- A defined thread-local symbol, which the view leaves out
   -- (`definedSymbols`), names a thread-local section or is `SHN_ABS`
   -- (GNU ld's absolute alias of one, a TLS offset). Every symbol the
-  -- view keeps is outside the thread-local sections, which have no
-  -- storage in the image.
+  -- view keeps is outside the thread-local sections: `.tdata`'s bytes
+  -- are the initialization image, opaque to the model, and `.tbss` is no
+  -- storage of the image.
   let secs := f.sections.toArray
   for y in f.symbols do
     if y.defined && y.index != 0 then
@@ -1409,7 +1420,8 @@ def dynRelocErrors : R Unit := do
   let selves := f.selfObjects
   -- The nonempty allocated `@nobits` ranges, once (#169's seventeenth
   -- review). A `.tbss` takes no address in the image (*Foreign
-  -- thread-local storage*): its range is another section's.
+  -- thread-local storage*): its link addresses only place it in the TLS
+  -- block, and `ld` may give them to the sections after it.
   let nobits := (f.sections.filter fun s => s.alloc && s.nobits && s.size > 0 && !s.tbss).map fun s => (s.addr, s.addr + s.size)
   for rs in f.dynRelocs do
     for (r, i) in rs.relocs.zip (List.range rs.relocs.length) do

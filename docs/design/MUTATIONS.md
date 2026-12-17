@@ -5272,7 +5272,9 @@ review of the PR: the first added `elf-tls-empty-meets` to
 eighth `elf-tls-sym-abs` and `elf-tls-sym-object`; the ninth
 `elf-tls-dynsym-object` and `elf-tls-readaddr`; the tenth the rows from
 `elf-tls-sec-type` to `elf-tls-dynsym-section`, and `elf-tbss-dso`'s
-hunk became the thread-local sections'. `m6-nobits-empty` and
+hunk became the thread-local sections'; the eleventh split
+`elf-tls-file-tables` (now the section-header table's) into
+`elf-tls-file-ehdr` and `elf-tls-file-phdrs`, and added `elf-tls-exec`. `m6-nobits-empty` and
 `m6-dso-size` gained the `.tbss` (and, for `m6-dso-size`, thread-local)
 exclusion in their hunks.
 
@@ -5315,7 +5317,10 @@ exclusion in their hunks.
 | `elf-tls-sec-exec` | Elf | File.tlsErrors: a thread-local section may be executable | ElfTests `tls_sections` | none |
 | `elf-tls-sec-meet` | Elf | File.tlsErrors: two thread-local sections may share bytes of the TLS block | ElfTests `tls_sections` | none |
 | `elf-tls-sec-meet-adjacent` | Elf | File.tlsErrors: adjacent thread-local sections are taken to meet | ElfTests `tls_sections` | none |
-| `elf-tls-file-tables` | Elf | File.tlsErrors: the initialization image's file bytes may be the file header or a header table | ElfTests `tls_meets` | none |
+| `elf-tls-file-tables` | Elf | File.tlsErrors: the initialization image's file bytes may be the section-header table | ElfTests `tls_meets` | none |
+| `elf-tls-file-ehdr` | Elf | File.tlsErrors: the initialization image's file bytes may be the ELF header | ElfTests `tls_meets` | none |
+| `elf-tls-file-phdrs` | Elf | File.tlsErrors: the initialization image's file bytes may be the program-header table | ElfTests `tls_meets` | none |
+| `elf-tls-exec` | Elf | File.tlsErrors: the initialization image may be in an executable loadable segment | ElfTests `tls_mapped` | none |
 | `elf-tls-file-section` | Elf | File.tlsErrors: another section's contents may be the initialization image's file bytes | ElfTests `tls_meets` | none |
 | `elf-tls-file-segment` | Elf | File.tlsErrors: a program header's bytes (a note) may meet the initialization image by file offset | ElfTests `tls_meets` | none |
 | `elf-tls-addr-segment` | Elf | File.tlsErrors: a program header's bytes (PT_GNU_PROPERTY) may meet the initialization image by address | ElfTests `tls_meets` | none |
