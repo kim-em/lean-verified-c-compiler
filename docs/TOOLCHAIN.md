@@ -26,11 +26,14 @@ and only to commits on the producer's `main` with green CI. (Until its
 milestones 3 and 4 reached its `main`, `lean-c-frontend` was pinned, at the
 human's request, to its pull-request branch `m4-expr`; it is now on `main`.)
 The `v4.38.0-rc1` bump is a temporary exception, approved by the
-coordinator: `lean-verified-asm` is pinned to a compatibility branch, the
-previous pin plus its rc1 fix, and Kraken to its `integration` branch,
-until a separate TRUSTED PR adopts `lean-verified-asm` `main` together
-with `lean-c-frontend` `main` (both change interfaces the specification
-uses). `lean-hardware-float` is at its `v4.38.0-rc1` tag, the revision
+coordinator, with two parts that end separately. `lean-verified-asm` is
+pinned to a compatibility branch, the previous pin plus its rc1 fix,
+until a separate TRUSTED PR (the CFrontend repin) adopts
+`lean-verified-asm` `main` together with `lean-c-frontend` `main` (both
+change interfaces the specification uses). Kraken is pinned to its
+`integration` branch, and stays there after that repin, until a
+compatible revision off `integration` exists; moving Kraken is a later,
+separate PR (PLAN.md, *Coordination*). `lean-hardware-float` is at its `v4.38.0-rc1` tag, the revision
 Kraken pins too. Some of those commits still name an older toolchain in
 their own `lean-toolchain` (for a standalone build); in this workspace
 Lake builds them all with this repository's.
