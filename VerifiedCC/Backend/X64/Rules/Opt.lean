@@ -8,8 +8,11 @@ import VerifiedCC.Proof.Select.OptSound
 # The optional rules
 
 docs/design/SSA.md 6.3, PR 6c. The rules the tiler tries before the
-baseline (`Select.selExpr`, largest pattern first, the first of the
-largest in list order): each needs nothing but one expression tree.
+baseline (`Select.pick` at an expression, `Select.ipick` at a
+straight-line instruction; largest pattern first, the first of the
+largest in list order). Each matches one instruction (the `ptrAdd`
+rules) or one expression tree (the swap rules), never across
+instructions.
 
 * `ptrAddImm`: `x := p + c * scale` with a literal constant offset `c`
   (an `Expr.const` operand of the IR `ptrAdd`, as lowering gives for a
@@ -23,10 +26,10 @@ largest in list order): each needs nothing but one expression tree.
   `lea` with `n` as the scaled index (the baseline: `imul` and `add`).
   Its side condition (`leaScale`) is the scale. A constant offset takes
   `ptrAddImm`, first in the list, of the same size.
-* `binSwap`: `c op b` for a commutative `op` (`+`, `*`, `&`, `|`, `^`) and
-  a constant `c` is `b op c`, with `c` as the immediate (the baseline puts
+* `binSwap`: `c op b` at an integer type, for a commutative `op` (`+`,
+  `*`, `&`, `|`, `^`) and a literal constant `c` (`Expr.const`), is `b op c`, with `c` as the immediate (the baseline puts
   `c` in a register first).
-* `cmpSwap`: `c op b` for a constant `c` is `b op' c`, with `op'` the
+* `cmpSwap`: the integer comparison `c op b` for a literal constant `c` is `b op' c`, with `op'` the
   mirrored comparison (`cmpMirror`) and `c` as the immediate.
 
 Their proofs are in `Proof/Select/OptSound.lean`; `Select.correct_with`

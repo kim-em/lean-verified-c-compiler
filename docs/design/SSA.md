@@ -1750,20 +1750,27 @@ optional rules, in list order:
   (the baseline: `imul` and `add`). It has the size of `ptrAddImm`'s
   pattern, so a constant offset takes `ptrAddImm`, the first in the
   list.
-* `binSwap`, `c op b` for a commutative `op` (`+`, `*`, `&`, `|`, `^`),
-  a constant `c` and any type: `b op c`, with `c` as the immediate (the
+* `binSwap`, `c op b` for a commutative `op` (`+`, `*`, `&`, `|`, `^`)
+  and a literal constant `c` (`Expr.const`), at every integer type
+  (`Rules.ints`): `b op c`, with `c` as the immediate (the
   baseline: `c` into a register first). Subtraction, division,
   remainder and the shifts keep the baseline.
-* `cmpSwap`, `c op b` for a constant `c`: `b op' c` with `op'` the
+* `cmpSwap`, the integer comparison `c op b` (`Expr.cmp`, at every
+  integer type) for a literal constant `c`: `b op' c` with `op'` the
   mirrored comparison (`cmpMirror`: `<` and `>` exchanged, `<=` and
-  `>=`, `==` and `!=` kept), `c` as the immediate.
+  `>=`, `==` and `!=` kept), `c` as the immediate. Pointer comparisons
+  (`ptrCmp`) and floating operations (refused before selection) match
+  neither swap rule.
 
 The holes are evaluated in the same order as the baseline's, and only
 the final instruction's operands are exchanged. On the corpus
 (BENCHMARKS.md), `.text` shrinks by 4.0 %: 124 files smaller, none
 larger; `compileUnit` time is 3.9 % higher, not separable from the
 host's noise. The tiler tries all 90 rules (`ptrAddImm`, `ptrAddLea`, and
-`binSwap` and `cmpSwap` at each integer type) at every node.
+`binSwap` and `cmpSwap` at each integer type) at every expression node
+other than a temporary (a leaf, `Select.pick`) and at every
+straight-line instruction (`Select.ipick`); calls and terminators keep
+their fixed lowerings and try none.
 
 ## 7. Liveness: one solver, two languages
 

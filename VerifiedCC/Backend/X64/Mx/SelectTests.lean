@@ -37,7 +37,8 @@ function.
   `ptrAdd_lea_scales` (`lea` at scales 1, 2, 4 and 8 only),
   `bin_const_left_all` and `cmp_const_left_all` (every integer type,
   every operator and every comparison, against tables written out in
-  the tests);
+  the tests); `optU` (`#guard`s): the pipeline's `select` itself picks
+  the `lea`, the swapped `add` and the mirrored `setcc`;
 * `all_select_ok` (a `#guard`): a function using every instruction and every
   expression former selects to a unit `Mx.Unit.check` accepts;
 * `call_args_signedness`: call arguments carry their widths and
@@ -403,6 +404,41 @@ def cmpSwapOk (w : Bits) (s : Bool) (op : Cmp) : Bool :=
 /-- Every integer type and every comparison. -/
 theorem cmp_const_left_all : Rules.ints.all (fun p => Rules.Cmp.all.all (cmpSwapOk p.1 p.2)) = true := by
   decide +kernel
+
+/-- Through the pipeline's `select` (not `selectWith Rules.opt`): a
+function with a `ptrAdd` at scale 8, `5 + a` and `5 < a`. -/
+def optB : Cfg.Block :=
+  { params := [],
+    body := [.op (.load (ti 0) (.slot 0) 4), .op (.load pt (.slot 1) 8), .op (.load ot (.slot 2) 8),
+      .op (.ptrAdd pt (.temp pt) (.temp ot) 8 none),
+      .op (.set (ti 1) (.bin .add (.const 5) (.temp (ti 0)))),
+      .op (.set (ti 2) (.cmp .lt (.const 5) (.temp (ti 1))))],
+    term := .ret (some ⟨.cint, .temp (ti 2)⟩) }
+
+def optF : Cfg.Func :=
+  { name := { name := "opt" }, sig := { params := [.cint, .ptr, .offset], ret := some .cint },
+    slots := [{ id := 0, size := 4, align := 4 }, { id := 1, size := 8, align := 8 }, { id := 2, size := 8, align := 8 }],
+    params := [(0, .cint), (1, .ptr), (2, .offset)], entry := 0, blocks := [(0, optB)] }
+
+def optU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [optF] }
+
+def optCode : List Mx.Instr := (select optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)
+
+#guard (select optU).check
+#guard optCode.any fun
+  | .lea d { base := .reg b, index := some (i, .s8), disp := 0 } => d == tempReg pt && b == tempReg pt && i == tempReg ot
+  | _ => false
+#guard optCode.any fun
+  | .alu .add .b32 _ a (.imm 5) => a == tempReg (ti 0)
+  | _ => false
+#guard optCode.any fun
+  | .setcc .b32 .g _ a (.imm 5) => a == tempReg (ti 1)
+  | _ => false
+-- No `imul` and no `mov` of the constant 5: the baseline tiles are gone.
+#guard !optCode.any fun
+  | .alu .imul .. => true
+  | .mov _ _ (.imm 5) => true
+  | _ => false
 
 /-- Without the optional rules, the baseline: the constant in a register. -/
 theorem ptrAdd_imm_baseline : (selInstr [] (.ptrAdd pt (.temp pt) (.const 3) 4 none) 0).1 =
