@@ -5278,7 +5278,8 @@ hunk became the thread-local sections'; the eleventh split
 the twelfth moved `elf-tls-sec-type` to `parse` and added the rows from
 `elf-tls-mapped-once` to `elf-tls-align-zero`; the thirteenth the rows
 from `elf-tls-bound` to `elf-tls-dynsym-tls-scan`; the fifteenth
-`elf-tls-bound-start-value`. `m6-nobits-empty` and
+`elf-tls-bound-start-value`; the seventeenth `elf-tls-tdata-start` and
+`elf-tls-tdata-start-value`. `m6-nobits-empty` and
 `m6-dso-size` gained the `.tbss` (and, for `m6-dso-size`, thread-local)
 exclusion in their hunks. "Elsewhere" is "not measured" where the run
 was of the named test only (no `--full` build). Several named tests
@@ -5349,6 +5350,8 @@ changes, a test of the rules' precedence.
 | `elf-tls-bound` | Elf | File.tlsErrors: GNU ld's __start_S/__stop_S bounds of a thread-local section are refused as ordinary symbols | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-bound-value` | Elf | File.tlsBound: a __stop_S anywhere in the thread-local section counts as its bound | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-bound-start-value` | Elf | File.tlsBound: a __start_S anywhere in the thread-local section counts as its bound | ElfTests `tls_sym_value` | not measured |
+| `elf-tls-tdata-start` | Elf | File.tlsBound: GNU ld's __tdata_start marker is not a bound, so it is refused as an ordinary symbol | ElfTests `tls_sym_value` | tests/link-image.sh (not measured) |
+| `elf-tls-tdata-start-value` | Elf | File.tlsBound: a __tdata_start anywhere in .tdata counts as its bound | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-bound-view` | Elf | File.definedSymbols: a thread-local section's bounds are symbols of the view | ElfTests `tls_sym_value` | not measured |
 | `elf-tls-dynsym-tls-scan` | Elf | File.tlsErrors: a thread-local dynamic definition's value (an offset) is taken as an address | ElfTests `tls_sym_value` | not measured |
 | `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | not measured (the reader refuses such an anchor first) |

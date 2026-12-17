@@ -567,7 +567,8 @@ def parse (b : ByteArray) : R File := do
   let segments ← (List.range h.phnum).mapM (parseSegment b h)
   let sections ← parseSections b h
   -- A thread-local section is data (*Foreign thread-local storage*):
-  -- refused here, before any section is read as a table by its type.
+  -- refused here, after the section names are decoded and before the
+  -- symbol, relocation and dynamic tables are read by their types.
   for s in sections do
     if s.flags &&& SHF_TLS != 0 && s.type != SHT_PROGBITS && s.type != SHT_NOBITS then
       throw (.badSection s.index s!"thread-local section {s.name}: type {s.type} is not SHT_PROGBITS or SHT_NOBITS")
@@ -899,9 +900,10 @@ holds the `.tdata` sections, and its zero-filled tail, which holds
 the `.tbss` ones, each possibly with padding, and either of which may
 be absent or empty. The kernel ignores `PT_TLS`. The dynamic loader reads it to lay
 out the main thread's TLS block, which it allocates outside the image, as
-glibc's loader allocates the thread control block of every hosted
-process (the driver's freestanding startup sets up neither,
-docs/DRIVER.md), and copies the
+glibc's dynamic loader allocates the thread control block of every
+dynamically linked executable, `PT_TLS` or not (a static glibc's
+startup sets up its own; the driver's freestanding startup sets up
+neither, docs/DRIVER.md), and copies the
 initialization image `[p_vaddr, p_vaddr + p_filesz)` into it, reading
 the image's memory there and writing nothing in the image (trusted).
 A later thread's block would be the thread library's (possibly in
@@ -915,9 +917,14 @@ which the target's `Open.Ops` has no rule for (and a thread-creating
 function's contract is to require the announcement in its success
 responses); a failed `pthread_create` starts no thread, and a foreign
 thread with no observable activity that can affect a response to the
-units or their termination (no I/O, volatile access, write to memory
+units or their termination (no I/O, volatile access, access to memory
 they can see, or call into them, directly or indirectly) need not be
-announced (docs/C-SEMANTICS.md, *Restrictions*, 16). So `PT_TLS` maps nothing: the initialization image is bytes
+announced (docs/C-SEMANTICS.md, *Restrictions*, 16). The end of the
+main thread before the process (`thrd_exit` or `pthread_exit` on the
+only thread, after which the `atexit` handlers run with its
+thread-local objects dead) is likewise to be announced, as
+`EnvOp.threadExit`, which has no rule either: such an execution is not
+covered from the exit on. So `PT_TLS` maps nothing: the initialization image is bytes
 of a loadable segment, and `.tdata` is a foreign section like any other,
 its contents opaque (`ImageCheck.foreignPieces`), while `.tbss` is no
 memory of the image and is left out: its link addresses, which `ld`
@@ -962,8 +969,9 @@ each refusal names its program or section header, or its symbol):
   `PT_TLS`'s own), another section's contents (allocated or not, an
   allocated `SHT_NULL` entry included) or such a described range;
 * every thread-local section (`SHF_TLS`) allocated, data
-  (`SHT_PROGBITS` or `SHT_NOBITS`, which `parse` checks before reading
-  any section as a table by its type; not executable) and inside
+  (`SHT_PROGBITS` or `SHT_NOBITS`, which `parse` checks once the
+  section names are decoded, before it reads the symbol, relocation and
+  dynamic tables by their types; not executable) and inside
   `PT_TLS`: one with contents (a `.tdata`; there may be several) within
   the initialization image, at the file offset `PT_TLS` maps there, a
   `SHT_NOBITS` one (a `.tbss`) within the zero-filled range
@@ -995,14 +1003,17 @@ defines or binds to is not covered. -/
 
 /-- GNU ld's bounds of a thread-local section `S` (named like a C
 identifier): `__start_S` and `__stop_S`, of size 0 and `STT_NOTYPE`, at
-its first address and at its end. Foreign code takes their addresses;
+its first address and at its end; and its default script's
+`__tdata_start` (`PROVIDE_HIDDEN`, so local once linked), likewise, at
+`.tdata`'s first address. Foreign code takes their addresses;
 they label no byte the model uses, and are left out of the view like
 the thread-local symbols (*Foreign thread-local storage*). -/
 def tlsBound (y : Symbol) : Bool :=
   y.size == 0 && y.type == STT_NOTYPE && y.shndx < SHN_LORESERVE &&
     match f.sections[y.shndx]? with
     | some s => s.tls && ((y.name == "__start_" ++ s.name && y.value == s.addr) ||
-        (y.name == "__stop_" ++ s.name && y.value == s.addr + s.size))
+        (y.name == "__stop_" ++ s.name && y.value == s.addr + s.size) ||
+        (y.name == "__tdata_start" && s.name == ".tdata" && y.value == s.addr))
     | none => false
 
 /-- Every defined symbol, local ones included, except section and file

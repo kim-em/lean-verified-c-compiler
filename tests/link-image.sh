@@ -667,12 +667,14 @@ if gcc -c -O2 -fpie "$src/tls-align.c" -o "$out/tls-align.o" \
   pass "a PIE with a foreign object's 64-byte-aligned TLS passes (and runs)"
 else fail "the 64-byte-aligned foreign-TLS PIE must pass and run: $(head -5 "$out/err")"; fi
 # GNU ld's bounds of a thread-local section named like a C identifier
-# (__start_my_tls, __stop_my_tls: STT_NOTYPE, size 0) pass.
+# (__start_my_tls, __stop_my_tls: STT_NOTYPE, size 0), and its default
+# script's __tdata_start marker, pass: the linked bound symbols are
+# accepted and addr-data's program runs (its main calls no accessor).
 if gcc -c -O2 -fpie "$src/tls-bound.c" -o "$out/tls-bound.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-bound.o" -o "$out/tlsbound" \
-  && LC_ALL=C readelf -sW "$out/tlsbound" | awk '($8 == "__start_my_tls" || $8 == "__stop_my_tls") && $4 == "NOTYPE" && $3 == 0 { n++ } END { exit n != 2 }' \
+  && LC_ALL=C readelf -sW "$out/tlsbound" | awk '($8 == "__start_my_tls" || $8 == "__stop_my_tls" || $8 == "__tdata_start") && $4 == "NOTYPE" && $3 == 0 { n++ } END { exit n != 3 }' \
   && checka "$out/tlsbound" 2>"$out/err" && runad "$out/tlsbound"; then
-  pass "a PIE whose foreign object takes a thread-local section's __start/__stop bounds passes (and runs)"
+  pass "a PIE whose foreign object refers to TLS section bounds (__start/__stop, __tdata_start) passes, and addr-data runs"
 else fail "the TLS-bounds PIE must pass and run: $(head -5 "$out/err")"; fi
 # GNU ld's absolute alias of a thread-local symbol (STT_TLS at SHN_ABS,
 # its value a TLS offset) passes.

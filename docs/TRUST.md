@@ -1832,8 +1832,9 @@ its contents. Trusted, beyond the cases above:
 - **The kernel** ignores `PT_TLS`: it maps the loadable segments only.
 - **The dynamic loader** reads `PT_TLS` to lay out the static TLS of
   the main thread, which it allocates outside the image (as it allocates
-  the thread control block of every hosted process, `PT_TLS` or not; the
-  driver's freestanding startup sets up neither, docs/DRIVER.md), the block
+  the thread control block of every dynamically linked executable,
+  `PT_TLS` or not; a static glibc's startup sets up its own, the
+  driver's freestanding startup neither, docs/DRIVER.md), the block
   placed congruent to `p_vaddr` modulo `p_align` (`l_tls_firstbyte_offset`),
   so a thread-local section's alignment, met at its link address, is met
   in every copy; before
@@ -1854,9 +1855,14 @@ its contents. Trusted, beyond the cases above:
   `pthread_create` is to require the announcement in its success
   responses); a failed `pthread_create` starts no thread, and a foreign
   thread with no observable activity that can affect a response to the
-  units or their termination (no I/O, volatile access, write to memory
+  units or their termination (no I/O, volatile access, access to memory
   they can see, or call into them, directly or indirectly) need not be
-  announced (docs/C-SEMANTICS.md, *Restrictions*, 16). `%fs` and the TLS blocks are the
+  announced (docs/C-SEMANTICS.md, *Restrictions*, 16). The end of the
+  main thread before the process (`thrd_exit` or `pthread_exit` on the
+  only thread, after which the `atexit` handlers run with its
+  thread-local objects dead) is likewise to be announced, as
+  `EnvOp.threadExit`, which has no rule either: such an execution is
+  not covered from the exit on. `%fs` and the TLS blocks are the
   environment's: our units have no thread-local symbol reference and
   no compiler-generated TLS access; an access of ours through a pointer
   foreign code supplies (`&x` of its own `_Thread_local int x`, which
