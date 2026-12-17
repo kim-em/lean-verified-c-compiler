@@ -322,9 +322,10 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   address of a union's member or a subobject of one other than where it
   is only dereferenced (`slice.union-addr`; under pointer arithmetic,
   only an array's elements are exempt, also through `&*`, so
-  `*(&g.c + (1 - 1))` is refused), and a union member access in
-  a full expression with a possibly overlapping write not at its root
-  (`slice.union-unseq`);
+  `*(&g.c + (1 - 1))` is refused), and, in a full expression with a
+  write not at its root, two union member accesses with the write
+  through a union member, or a union member access and a dereference
+  with the write through either (`slice.union-unseq`);
 * `sizeof`, `_Alignof` and `offsetof` (the frontend folds them);
 * initialisers: the frontend's store and zero steps at any path of
   elements and members (`C.subobject`, recursive, `Typed.fits`), and
@@ -626,7 +627,7 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   decision-72 refusals*): when either pointer's target holds a pointer
   at some depth (an incomplete structure or union counts as one), both
   must point to the same type up to qualifiers at every level (the same
-  slice type; at deeper levels by the x86-64 pointer representation) and
+  slice type, or the same structure or union; at deeper levels by the x86-64 pointer representation) and
   `n` be a multiple of its size, and an operand that is the address of
   a subobject `e` of a structure or union holding a pointer, as the
   operand computes it (`&e`, `e` decayed, also through `&*`, `->`,
@@ -639,7 +640,8 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   `slice.call-order`, which refuses a call with a write not at the root
   and another access unsequenced with it that may be to the same object,
   and any call with a write not at the root in a full expression past
-  its cap of 64 distinct accesses or 64 such writes in an operand
+  its cap of more than 64 distinct accesses or 64 such writes across the
+  two operands of one operator
   (counted before the operands' sets are merged, so conservatively).
 * The value (a `void *`): `Slice.checkExpr` admits the builtin only where
   its value is discarded (its `discarded` flag): as an expression

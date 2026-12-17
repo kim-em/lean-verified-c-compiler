@@ -1225,9 +1225,10 @@ for c17-69's folded lock-free query landed with the decision-72 audit
 
 **Open, not yet kept out** (decision 72: cases no syntactic refusal
 short of refusing common programs keeps out, each waiting for a ruling;
-docs/C-SEMANTICS.md, *Not yet kept out*, and the last row of *The
-profile and its costs*' less-defined table): among them a
-`__builtin_memcpy` through a pointer variable aimed past a member of a
+docs/C-SEMANTICS.md, *Not yet kept out*, and the *Not yet kept out* row of
+*The profile and its costs*' less-defined table): among them a
+`__builtin_memcpy` through a pointer read from an object or returned by
+a call, aimed past a member of a
 structure or union holding a pointer (the direct forms are
 `slice.ptr-bytes`) and `__builtin_expect`'s erased sequencing (#358).
 

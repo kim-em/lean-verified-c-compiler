@@ -508,7 +508,8 @@ def checkSlice : IO PUnit := do
       -- Nor one the driver's frontend profile refuses during elaboration,
       -- before the slice check (`Driver/Frontend.lean`, `frontendProfile`: a folded
       -- `__atomic_is_lock_free` is in the slice once elaborated).
-      if !accept && (src.splitOn "expect: profile.").length > 1 then continue
+      -- The fixture's own marker is the last `expect:` in its comment.
+      if !accept && ((src.splitOn "expect: ").getLast?.map (·.startsWith "profile.")) == some true then continue
       match parse src with
       | .error e =>
         -- A program the frontend rejects is not a test of the lowering.

@@ -148,9 +148,10 @@ docs/design/SLICES.md).
     not at the root, that it may reach;
   - `slice.call-order`: a call or builtin, and a write not at the root
     with another access unsequenced with it that may be to the same
-    object; also any call with a write not at the root once an
-    operand has more than 64 distinct accesses or 64 such writes (counted
-    before the operands' sets are merged, so conservatively).
+    object; also any call with a write not at the root once the two
+    operands of one operator have more than 64 distinct accesses or 64
+    such writes between them (counted before their sets are merged, so
+    conservatively).
 
 * **The floats slice, behind a flag** (`checkAt true`, floats PR 3b-1;
   docs/design/FLOATS.md). Also the floating scalars: unqualified `float`
@@ -1457,7 +1458,10 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   -- Lifting this refusal: keep the dedicated refusals of the VLA cases
   -- the semantics makes more undefined than C17 (docs/C-SEMANTICS.md,
   -- *Intake refusals for VLAs*: `vlaExitRetStmtExpr`, `vmRmwUnsafe`, `Stmt.vmRmwCall`,
-  -- `vmPtrDiffFixed`, `vmAtomicPtrAdd`, and `compShallowOk`'s).
+  -- `vmPtrDiffFixed`, `vmAtomicPtrAdd`, and `compShallowOk`'s), and
+  -- teach the decision-72 pass (`d72Stmt`, `Stmt.addrLocals`) the VLA
+  -- statements' expressions (`vlaBound`, `vlaAlloc`, the `ret` of a
+  -- `vlaExit`), which it skips while this refusal stands.
   | st@(.vlaExit ..), _ =>
     (if vlaExitRetStmtExpr st then
       reject "slice.vla" loc "a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope"
@@ -2312,8 +2316,10 @@ def memcpyPtrOk (cs : Array Composite) (d s n : Expr) : Bool :=
     else true
   | _, _ => true
 
-/-- An integer constant, possibly converted (an index the frontend
-converts to `ptrdiff_t`). -/
+/-- An integer constant under at most one conversion (an index the
+frontend converts to `ptrdiff_t`): the literal's own value is used, not
+the converted one, which for the offsets `copyWithin` computes errs
+towards refusal. -/
 def Expr.intLit? : Expr → Option Int
   | .mk (.intConst v) _ _ _ => some v
   | .mk (.conv _ (.mk (.intConst v) _ _ _) _ _) _ _ _ => some v
@@ -2353,6 +2359,10 @@ within each lvalue inside a structure or union holding a pointer
 (`Expr.ptrIntoHolder`'s forms): `0 ≤ o` and `o + k` at most its size.
 An offset that is not a constant makes it fail for such an lvalue. -/
 def copyWithin (cs : Array Composite) (k : Option Int) : Expr → Option Int → Bool
+  -- `&*p` is `p` (6.5.3.2p3), and an array `*p` decays to `p`'s address:
+  -- the offset is measured on through `p` (`&s.tags[2]`, `&(&s.tag)[1]`).
+  | .mk (.addrOf (.mk (.deref p _) _ _ _)) _ _ _, o
+  | .mk (.conv .arrayDecay (.mk (.deref p _) _ _ _) _ _) _ _ _, o => copyWithin cs k p o
   | .mk (.addrOf e) _ _ _, o | .mk (.conv .arrayDecay e _ _) _ _ _, o =>
     if Expr.inPtrHolder cs e then
       match o, k, VerifiedCC.C.objSize Target.x86_64_linux cs e.ty.ty with
@@ -2378,9 +2388,10 @@ object, the whole-object reading of C17 7.24.2.1p2 this project takes
 `memcpy` passes `__glibc_objsize0`, GCC's object-size mode 0, the whole
 object), so a copy past `e` can reach a pointer with an integer's bytes
 though the two pointee types agree (`__builtin_memcpy(&s.tag, words,
-sizeof s)`). Conservative: an element (`&s.a[k]`) copied past itself, or
-an offset that is not a constant, is refused too (issue #369); a pointer
-read from a variable aimed at the subobject is not seen
+sizeof s)`). `&*p`, and so `&s.a[k]` and `&(&s.tag)[1]`, are measured on
+through `p` (`&*` cancels, 6.5.3.2p3). Conservative: an offset that is
+not a constant is refused (issue #369). A pointer read from an object,
+or returned by a call, aimed at the subobject is not seen
 (docs/C-SEMANTICS.md, *Not yet kept out*). -/
 def memcpyRangeOk (cs : Array Composite) (x n : Expr) : Bool :=
   copyWithin cs (memcpyLen? n) x (some 0)
@@ -2680,7 +2691,7 @@ initialiser's value).
   order it took: with `x = y = flag = 0`, `*pick() += (x = 1, v, 1)` (`pick`
   returning `x ? &x : &y`), `(x = 1) + (peek() && x)`, `((x = 1) +
   mark()) + (flag && x)` (`mark` doing `flag = x` and returning 0), `(x =
-  1, y = 1) + (x = get())` (`get` looping unless `y`) and `(n = 1, set())
+  1, y = 1) + (x = get())` (`get` looping unless `y`, a `volatile`, so that 6.8.5p6 does not apply) and `(n = 1, set())
   + (flag && n)` (`set` doing `flag = 1` and returning 0) are defined in
   C17. The
   semantics checks sibling operands' footprints against each other
@@ -2723,7 +2734,7 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
            (if w.beforeRoot then 0 else (f.rootWrite.filter (mayMeet w.access)).toList.length) +
            (if w.byCall || 0 < w.condCalls && w.condCalls == f.calls then 0 else (f.rootRead.filter (mayMeet w.access)).toList.length)))) then
     reject "slice.call-order" e.loc
-      "an expression with a call, and a write inside it with another access that may be to the same object (or, past the check's cap of 64 accesses or 64 writes in an operand, counted conservatively, any write inside it): the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a call, and a write inside it with another access that may be to the same object (or, past the check's cap of 64 accesses or 64 writes across one operator's operands, counted conservatively, any write inside it): the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
   else ok)
 
 

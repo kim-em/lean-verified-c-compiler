@@ -15,5 +15,5 @@ int f(int n, ...) {
   va_end(ap);
   va_list copy;
   __builtin_memcpy(&copy, &ap, sizeof ap);
-  return n + ((unsigned char *)&copy)[0];
+  return ((unsigned char *)&copy)[0];
 }

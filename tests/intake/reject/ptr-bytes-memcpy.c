@@ -4,7 +4,9 @@
    (ptr-bytes-union.c; docs/C-SEMANTICS.md, Restrictions, 3; decision
    72). The slice refuses a copy to or from an object holding a pointer
    other than between objects of the same type (up to qualifiers, the
-   same slice type) in a multiple of its size. This checks the refusal
+   same slice type) in a multiple of its size, and one past a member of
+   a structure or union holding a pointer (the whole-object reading of
+   7.24.2.1p2: &s.p with sizeof of a two-pointer source). This checks the refusal
    path only; ptr-bytes-union.c has a relational witness.
    expect: slice.ptr-bytes */
 int a;

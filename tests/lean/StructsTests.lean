@@ -644,6 +644,16 @@ hand-made expressions over the table `cs` (entry 11 the union
     __builtin_memcpy(s.tags, w, 24); __builtin_memcpy(s.tags + 0, w, 24); __builtin_memcpy(0 + s.tags, w, 24);
     __builtin_memcpy(s.tags + 1, w, 16); }" ==
   some (List.replicate 10 "slice.ptr-bytes")
+-- Through `&*` or `&[]`, one past the end of the member, the offset is
+-- measured on (Claude review, round 15): refused; an element within the
+-- array stays in.
+#guard ids? "struct S { unsigned long tag; int *p; } s; unsigned long w;
+  void f(void) { __builtin_memcpy(&(&s.tag)[1], &w, sizeof w); }" == some ["slice.ptr-bytes"]
+#guard ids? "struct S { unsigned long tags[2]; int *p; } s; unsigned long w;
+  void f(int n) { __builtin_memcpy(&s.tags[2], &w, 8); __builtin_memcpy(&s.tags[n], &w, 8); }" ==
+  some ["slice.ptr-bytes", "slice.ptr-bytes"]
+#guard ids? "struct S { unsigned long tags[2]; int *p; } s; unsigned long w;
+  void f(void) { __builtin_memcpy(&s.tags[1], &w, 8); __builtin_memcpy(&s.tags[0], &w, 16); }" == some []
 -- Within the member, at a constant offset, it stays in.
 #guard ids? "struct S { unsigned long tag; int *p; unsigned long tags[2]; } s; unsigned long w[2];
   void f(void) { __builtin_memcpy(s.tags, w, 16); __builtin_memcpy(s.tags + 1, w, 8); __builtin_memcpy(w, &*(&s.tag), 8); }" ==
@@ -798,7 +808,8 @@ theorem d72_builtin_rmw :
 def ipTy : QualType := .mk (.pointer intTy) {} none
 /-- 0: `union { int *p; long n; }`; 1: `union { int *p; }`; 2: an
 incomplete `struct O`; 3: `struct { int *p[2]; }`; 4: `union { struct 3 s;
-long n; }`; 5: `struct { long tag; int *p; }`. -/
+long n; }`; 5: `struct { long tag; int *p; }`; 6: `struct H { long tag; }`;
+7: `struct { struct H head; int *p; }`. -/
 def ptrCs : Array Composite :=
   #[{ comp #[{ name := some "p", type := ipTy, offset := 0, align := 8 },
       { name := some "n", type := longTy, offset := 0, align := 8 }] 8 8 with isUnion := true },
@@ -808,6 +819,9 @@ def ptrCs : Array Composite :=
     { comp #[{ name := some "s", type := compTy 3, offset := 0, align := 8 },
       { name := some "n", type := longTy, offset := 0, align := 8 }] 16 8 with isUnion := true },
     comp #[{ name := some "tag", type := longTy, offset := 0, align := 8 },
+      { name := some "p", type := ipTy, offset := 8, align := 8 }] 16 8,
+    comp #[{ name := some "tag", type := longTy, offset := 0, align := 8 }] 8 8,
+    comp #[{ name := some "head", type := compTy 6, offset := 0, align := 8 },
       { name := some "p", type := ipTy, offset := 8, align := 8 }] 16 8]
 def voidPtr : QualType := .mk (.pointer (.mk .void {} none)) {} none
 def toVoid (t : QualType) (n : String) : Expr :=
@@ -830,6 +844,18 @@ def gTag : Expr := .mk (.member gP5 5 0) longTy .lvalue pos0
 /-- `(void *)&g.tag`, for `g` a `struct { long tag; int *p; }`. -/
 def addrGN : Expr :=
   .mk (.conv .pointerToPointer (.mk (.addrOf gTag) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
+/-- `(void *)&(&g.head)->tag`, for `g` a `struct { struct H head; int *p; }`. -/
+def addrHeadTag : Expr :=
+  let g7 : Expr := .mk (.var (.global "g")) (compTy 7) .lvalue pos0
+  let head : Expr := .mk (.member g7 7 0) (compTy 6) .lvalue pos0
+  let hp : QualType := .mk (.pointer (compTy 6)) {} none
+  .mk (.conv .pointerToPointer (.mk (.addrOf (.mk (.member (.mk (.deref (.mk (.addrOf head) hp .rvalue pos0) false)
+    (compTy 6) .lvalue pos0) 6 0) longTy .lvalue pos0)) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
+/-- `(void *)&*(&g.tag + 1)`, one past `g.tag`. -/
+def addrDerefGN1 : Expr :=
+  .mk (.conv .pointerToPointer (.mk (.addrOf (.mk (.deref (.mk (.ptrAdd (.mk (.addrOf gTag) lpTy .rvalue pos0)
+    (.mk (.intConst 1) longTy .rvalue pos0) 8 false) lpTy .rvalue pos0) false) longTy
+    .lvalue pos0)) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
 /-- `(void *)&*(&g.tag)`. -/
 def addrDerefGN : Expr :=
   .mk (.conv .pointerToPointer (.mk (.addrOf (.mk (.deref (.mk (.addrOf gTag) lpTy .rvalue pos0) false) longTy
@@ -838,18 +864,24 @@ def n16 : Expr := .mk (.intConst 16) (.mk (.int .ulong) {} none) .rvalue pos0
 
 /-- A copy through a member's address in a structure holding a pointer is
 refused past the member (`Slice.memcpyRangeOk`), not within it, also
-through `&*`. -/
+through `&*`, whose offset is measured on (`&*(&g.tag + 1)` with 8 bytes
+is past it). -/
 theorem d72_ptr_bytes_range :
     Slice.memcpyRangeOk ptrCs addrGN n16 = false ∧ Slice.memcpyRangeOk ptrCs addrGN n8 = true ∧
-      Slice.memcpyRangeOk ptrCs addrDerefGN n16 = false ∧ Slice.memcpyRangeOk ptrCs addrDerefGN n8 = true := by
+      Slice.memcpyRangeOk ptrCs addrDerefGN n16 = false ∧ Slice.memcpyRangeOk ptrCs addrDerefGN n8 = true ∧
+      Slice.memcpyRangeOk ptrCs addrDerefGN1 n8 = false ∧
+      Slice.memcpyRangeOk ptrCs addrHeadTag n16 = false ∧ Slice.memcpyRangeOk ptrCs addrHeadTag n8 = true := by
   decide +kernel
 
 /-- `__builtin_memcpy` onto a pointer from a `long` is refused
-(`Slice.memcpyPtrOk`), between two `int *`, or two `long`, not. -/
+(`Slice.memcpyPtrOk`), between two `int *`, or two `long`, not; half a
+pointer between two `int *` is. -/
 theorem d72_ptr_bytes_memcpy :
       Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid longTy "n") n8 = false ∧
       Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid ipTy "r") n8 = true ∧
-      Slice.memcpyPtrOk cs (toVoid longTy "q") (toVoid longTy "r") n8 = true := by
+      Slice.memcpyPtrOk cs (toVoid longTy "q") (toVoid longTy "r") n8 = true ∧
+      Slice.memcpyPtrOk cs (toVoid ipTy "q") (toVoid ipTy "r") (.mk (.intConst 4) (.mk (.int .ulong) {} none) .rvalue pos0) =
+        false := by
   decide +kernel
 
 def uL : Expr := .mk (.var (.local "u")) (compTy 11) .lvalue pos0
