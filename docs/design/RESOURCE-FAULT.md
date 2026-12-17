@@ -306,8 +306,8 @@ Notes on the definitions:
   conjuncts together with the bound.
 * **The observations range over `Placement`.** A fresh reveal
   (`ValidAddr`'s `∃ pl, Placement m pl ∧ pl b = a`), a comparison whose
-  outcome depends on the placement (`PtrEq` asks `MayAlias` and a
-  `PlaceWith` witness of the result) and an alignment check
+  outcome depends on the placement (for its premises see `PtrEq`,
+  `MayAlias` and `PlaceWith`) and an alignment check
   (`Aligned`'s `∀ pl, Placement m pl → …`) all do. Through `ValidAddr`,
   so do `RevealMore` and therefore `RedUB.placed`, `volUB`, `atomicUB`,
   `atomicVolUB`, `volRMWUB`, `exprAggUB`, the asm rules,
@@ -348,9 +348,9 @@ What this means:
   `ArgsMem` instead keep a bounded memory bounded (`KeepsBound`).
 * **The rest is new, not lost.** A memory with no bounded placement is
   reached only by an allocation of the units' own objects that used to be
-  undefined, or at abstract startup: private statics that each fit but
-  not together make `InitMem.placed` hold where before there was no
-  initial state at all. The test is a bounded consistent placement of all the
+  undefined, or at abstract startup, where `InitMem.placed` (see that
+  definition: a consistent placement of the whole memory) can now hold
+  where before there was no initial state at all. The test is a bounded consistent placement of all the
   recorded blocks and comparisons, not of the live bytes alone: blocks
   that have died keep their records and their lifetime intervals, and a
   recorded equality can force an unrevealed block high. (`asm`'s
@@ -421,14 +421,15 @@ placement. With none, a reveal can fail.
 **One quantifier for the placement fallbacks of #309.** A step that
 reveals does so inside one atomic relation (`CallStep`, `ToAbiRet` with
 its closure, `RevealMore`, `EnvOps`, `BFWrite`). A choice of addresses
-that fails part way is not a state. So the step is taken whenever some
-choice succeeds, and these fallbacks fire only when no choice succeeds.
+that fails part way is not a state. These fallbacks fire only when no
+choice succeeds; for the other checks of the steps, see `Step.call`,
+`Step.callUB` and each fallback's constructor.
 For `envPlaceUB` that is two predicates: some choice reaches the failure
 (`EnvPlaceFail`), and none completes (`¬ ∃ EnvOps`); the same response
 can then also be `envBad`, by another choice.
 `callUB` (through `¬ ∃ CallStep`) already has this form: in
 `sink(&x, &y)`, revealing `x` at an address that leaves `y` no room is no
-step, and the call is taken with a choice that leaves room. Each new rule
+`CallStep`, and a choice that leaves room is one. Each new rule
 has it too: `retOutShareUB`, `asmPlaceUB`, `asmS0PlaceUB`, `envPlaceUB`,
 `initZeroVolUB`, `initZeroBFUB` and `litZeroBFUB`.
 
@@ -518,11 +519,8 @@ Each reveal site was checked for an undefined fallback:
     flag : 1; }`, an initialiser of `seed` that `__builtin_memcpy`s a
     pointer byte into `flag`'s storage (C17 6.2.4p6, 7.24.2.1). The new
     rule has `bfSubobject`, `BFInit` and `Mem.FragsInBlock` of the kept
-    bytes (each live fragment's pointer within its block, `PtrToInt`'s
-    offset check), and fires when no `BFWrite` exists. A live fragment
-    beyond its block's end (a foreign `va_arg` cursor can leave one,
-    #401) fails the offset check, which is no exhaustion, so this rule
-    does not take it; a dead fragment needs no exposure. A unit beyond the object (no `BFInit`) stays
+    bytes (see that definition; #401 is the fragment it excludes), and
+    fires when no `BFWrite` exists. A unit beyond the object (no `BFInit`) stays
     stuck, as before.
   * `RedUB.litZeroBFUB`, the same for a compound literal's pending zero
     step of a bit-field (`Red.litZeroBF`), which a re-evaluated literal
@@ -540,9 +538,10 @@ Each reveal site was checked for an undefined fallback:
     `envPlaceUB` gives it a transition. `Mem.EnvPlaceFail` describes
     operations permitted up to such a read, which fails in one of two
     ways:
-    * `readExpose`: the byte's fragment is within its block
-      (`FragsInBlock`), and no `ExposeFrags` of it exists, so the
-      exposure fails at the reveal;
+    * `readExpose`: `Mem.FragsInBlock` and `Mem.ByteMayRead` of the byte
+      (see those definitions; the second keeps a reported byte that no
+      consistent placement gives impossible, as `readClosure`'s byte
+      check does), and no `ExposeFrags` of it exists;
     * `readClosure`: an `ExposeFrags` of the byte, which need not be a
       fragment, to `m₁` exists, the byte read
       agrees with it as `ReadOK` asks (`intByte m₁ c = some v` or
@@ -550,8 +549,8 @@ Each reveal site was checked for an undefined fallback:
       closure, exists. The byte is checked against that exposure
       witness; another exposure may disagree.
 
-    The rule fires for a response that carries `EnvOps` operations
-    (`envRespOps`: `extRet`, `callIn`, `exit`, `abort`, `envStep`), that
+    The rule fires for a response with an operation list (see
+    `envRespOps` and `Step.envPlaceUB`), that
     its contract allows (`ContractOK`), that is possible where it happens
     (`EnvRespOK`), whose operations reach the failure, and for which no
     `EnvOps` succeeds. `EnvRespOK` asks:
@@ -630,7 +629,8 @@ not refute it). Its conclusion keeps the `envBad` release.
   its entry points (block, jump, statement expression, VLA, `alloca`, a
   parameter, a variadic call's backing areas).
 * **(R1b)** A step that needs a legal reveal, or a completed placement,
-  for which none exists. Free bytes need not be missing: alignment,
+  and finds no address (which rules need every choice to fail, see *One
+  quantifier*). Free bytes need not be missing: alignment,
   fragmentation, a recorded comparison, or the need to place several
   blocks at once (`asm`) can rule out every address. In a reachable
   memory this happens only in one with no bounded placement, which the old semantics never
@@ -652,9 +652,8 @@ not refute it). Its conclusion keeps the `envBad` release.
     `RedUB.litStoreBFUB`) or its zero step, of a declared object
     (`initZeroBFUB`) or of a compound literal (`RedUB.litZeroBFUB`);
   * an `asm` start (`asmPlaceUB`, `asmS0PlaceUB`);
-  * an environment response whose read needs one (`envPlaceUB`, whose
-    `readExpose` premise asks the fragment within its block,
-    `FragsInBlock`);
+  * an environment response whose read needs one (`envPlaceUB`; for
+    `readExpose`'s premises see that constructor);
   * an ordinary read or read-modify-write, and a bit-field access
     (`BFRead`, `BFWrite`), through the legacy rules of *One quantifier*
     (`RedUB.placed`, `bitField`, `earlyRead`, `held`).
@@ -707,8 +706,8 @@ not refute it). Its conclusion keeps the `envBad` release.
   shape and coverage premises (`EnvRespOK`).
 * **The startup's `InitMem.placed`** (`Main/StartMem.lean`).
 
-  Startup keeps `∃ pl, Consistent`. An abstract startup memory of
-  individually fitting private statics that do not fit together is now
+  Startup keeps `∃ pl, Consistent` (see `InitMem.placed`). An abstract
+  startup memory with a consistent placement but no bounded one is now
   admitted. Before, that memory was no initial state (other layouts of
   the program could be; see `openInit`, `closedInit`). Now it is an open
   initial state (`openInit`,
@@ -850,7 +849,7 @@ address is part of that work, not all of it.
 | new source state | yes | yes | no; seven UB rules for a failed reveal, and `KeepsBound` for two allocations |
 | `Behaviour.lean` | changes, and `Improves` stops composing | unchanged | unchanged |
 | `Correctness.lean` statement text | would change (`SafeAt`, to carry the release) | unchanged | unchanged |
-| decision 72 | more defined | more defined | conservative: observations unchanged in bounded memories, environment allocation and `argv` keep them bounded; the units' fresh unrevealed allocations, and startup layouts whose unrevealed blocks fit above the bound, pass their placement premise (see `InitMem.placed`) |
+| decision 72 | more defined | more defined | conservative: observations unchanged in bounded memories, environment allocation and `argv` keep them bounded; for the units' fresh allocations see `alloc_consistent` and its hypotheses, and for startup `InitMem.placed` |
 | milestone 8 | composition unresolved | a source fault justifies no target behaviour but a matching or earlier fault | removes the cumulative-allocation obstacle; comparison, reveal and lifetime obligations remain |
 | left undefined | placement-unrelated failures | placement-unrelated failures | the same, plus R1a (`¬ Block.Fits`) and R1b (no address left, only beyond a bounded memory) |
 
@@ -921,7 +920,8 @@ with proof work between them. The steps are:
      `placement_of_bounded`, `placement_of_consistent` and `KeepsBound`;
    * `Placement` in `ValidAddr`, `PlaceWith` and `Aligned`;
    * `PtrInBlock` and `FragsInBlock`, asked by `EnvPlaceFail.readExpose`,
-     `initZeroBFUB` and `litZeroBFUB`;
+     `initZeroBFUB` and `litZeroBFUB`, and `ByteMayRead`, asked by
+     `readExpose`;
    * the docstrings of `addrBound`, `Consistent` and `ValidAddr`.
 
    `VerifiedCCSpec/C/Env.lean`: `KeepsBound` in `EnvOps.alloc`,
@@ -954,8 +954,8 @@ with proof work between them. The steps are:
    * **Any depth.** `Proof.CStep.alloc_consistent`; `deep_places` and
      `deep_recursion_places` (`2 ^ 50` live four-byte objects have a
      placement); `params_place_beyond`.
-   * **A diverges.** Program A, on the open semantics
-     (`SemTestsRecursion.recursion_diverges`): from `atBody` with
+   * **A diverges.** See `SemTestsRecursion.recursion_diverges` (on the
+     open semantics, for its own linked program): from `atBody` with
      `SemTestsRecursion.Inv` (`MInv`, no comparison, `f`'s exact block,
      and `n`'s block a live writable four-byte object of alignment 4
      holding an integer), at any depth, one call
@@ -1018,6 +1018,8 @@ with proof work between them. The steps are:
        `bf_zero_oob_not_ub` (`rf-initzerobf-inblock`),
        `lit_bf_zero_oob_not_ub` (`rf-litzerobf-inblock`) and
        `env_read_oob_not_ub` (`rf-envplace-inblock`);
+     * for a reported byte no consistent placement gives:
+       `env_read_expose_wrong_byte` (`rf-envplace-expose-byte`);
      * `asm_s0_place_ub`, `asm_place_ub` (`rf-asms0place-ub`,
        `rf-asmplace-ub`), whose negatives are the existing
        `asm_unplaced_not_ub` and `asm_unplaced_operand_not_ub`
