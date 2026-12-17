@@ -209,8 +209,10 @@ that designate what their operand does: an lvalue statement expression
 whose value is one (a GNU extension, which `Step.stmtExprLoc` leaves
 for the enclosing expression to access), `*p` of such a pointer, and as
 pointers `&e`, `p + 0` (C11 6.5.3.2p4 and its footnote: `*&E` is `E`;
-6.5.6p8), and a cast that changes only the pointed-to type's qualifiers
-or nothing (6.3.2.3p2). A pointer read from an object, or converted to
+6.5.6p8), a cast that changes only the pointed-to type's qualifiers
+or nothing (6.3.2.3p2), a comma expression whose right operand is such a
+pointer (6.5.17p2), and a conditional both of whose arms are (6.5.15p4:
+the result is one of them). A pointer read from an object, or converted to
 another pointed-to type, is not followed (`isPartLv`, `isMemberLv`). -/
 def lvThrough (base : Ast.Expr → Bool) : Bool → Ast.Expr → Bool
   | false, .mk (.stmtExpr _ _ (some v)) _ _ _ => lvThrough base false v
@@ -220,6 +222,8 @@ def lvThrough (base : Ast.Expr → Bool) : Bool → Ast.Expr → Bool
   | true, .mk (.ptrAdd q (.mk (.intConst 0) _ _ _) _ _) _ _ _ => lvThrough base true q
   | true, .mk (.conv .pointerToPointer x _ _) ty _ _ => ptrQualOnly x.ty ty && lvThrough base true x
   | true, .mk (.conv .cast x _ _) _ _ _ => lvThrough base true x
+  | true, .mk (.comma _ r) _ _ _ => lvThrough base true r
+  | true, .mk (.cond _ t e) _ _ _ => lvThrough base true t && lvThrough base true e
   | true, _ => false
 
 /-- Whether the lvalue `e` designates a part of a complex object:

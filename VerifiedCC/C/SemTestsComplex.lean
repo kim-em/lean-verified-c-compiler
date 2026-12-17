@@ -2050,8 +2050,11 @@ _Complex z` at offset 1, the operand of `&__imag__ s.z`, `&__imag__
 `&__imag__` of `s.z`'s address cast to its own type, `const` or not, is
 a member (`complexPart_packed_member`), and the lvalue read by the same
 forms of `__real__ z`, and by `(&__real__ z)[0]`, is a part (6.5.3.2p4,
-6.5.6p8, 6.3.2.3p2: each designates what `s.z` or `__real__ z` does).
-Through a pointer object (`*p`), or a conversion to another pointed-to
+6.5.6p8, 6.3.2.3p2: each designates what `s.z` or `__real__ z` does), as
+is `*` of a comma expression whose right operand is such an address and
+of a conditional both of whose arms are (`*(c ? &__real__ z : &__imag__
+z)`). Through a pointer object (`*p`), a conditional with one arm that is
+not (`*(c ? &__real__ z : q)`), or a conversion to another pointed-to
 type (`*(long *)&__real__ z`), neither is. -/
 theorem frontend_member_part_forms : True := by
   run_tac do
@@ -2066,8 +2069,9 @@ theorem frontend_member_part_forms : True := by
       | .error err => throwError m!"{body}: {err}"
     for (body, want) in [("__real__ z", true), ("*&__real__ z", true), ("*(&__real__ z + 0)", true),
         ("*((&__real__ z + 0) + 0)", true), ("*(const double *)&__real__ z", true), ("*(double *)&__real__ z", true),
-        ("(&__real__ z)[0]", true), ("*(long *)&__real__ z", false), ("*q", false)] do
-      match retExpr s!"double f(double _Complex z, double *q) \{ return {body}; }" with
+        ("(&__real__ z)[0]", true), ("*((void)0, &__real__ z)", true), ("*(c ? &__real__ z : &__imag__ z)", true),
+        ("*(c ? &__real__ z : q)", false), ("*(long *)&__real__ z", false), ("*q", false)] do
+      match retExpr s!"double f(double _Complex z, double *q, int c) \{ return {body}; }" with
       | .ok e => match readLv e with
         | some x => unless isPartLv x == want do throwError m!"{body}: isPartLv {!want}"
         | none => throwError m!"{body}: no read"
@@ -2163,6 +2167,20 @@ def mF : Mem :=
 
 def callC : ExprNode :=
   .call (ex (.var (.global "cid")) (.mk (.function cdFnTy) {} none)) #[ex (.var (.local "w")) cdTy] cdFnTy
+
+/-- **Variadic definitions of the units** (`CallStep.internalVa`): a
+complex result is allowed (its premise excludes only structure and union
+results, and `vaLayout` places an empty list of variadic arguments), so
+`double _Complex f(int n, ...)` called as `f(0)` enters and returns as a
+non-variadic call does on x86-64; a complex argument is not, named or
+variadic: `isFltTy` holds of it, so `VaCallOut` (outside the domain, not
+`Step.callUB`) covers `f(0, z)` whether or not `f` reads it, and
+`vaLayout` has no place for it (`vaWords`), so `CallStep.internalVa`
+does not step. -/
+theorem cplx_va_paths (u gp o : Nat) (v : Val) :
+    (∀ c, (CType.complex .double) ≠ .composite c) ∧ vaLayout T gp o (vaArgsOf u [] []) = some ([], o) ∧
+      isFltTy (.complex .double) = true ∧ vaLayout T gp o (vaArgsOf u [.complex .double] [v]) = none :=
+  ⟨(fun _ h => nomatch h), rfl, rfl, rfl⟩
 
 /-- **An internal call with a complex signature**: `cid(w)`, with `w`
 equal to `1 + 2i`, steps silently into `cid`'s body (`CallStep.internal`):

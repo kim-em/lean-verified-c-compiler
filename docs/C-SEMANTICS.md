@@ -6967,10 +6967,15 @@ checked for compatibility (*Type compatibility*).
   (C17 6.2.5p13, 6.5p2). This leaves out undefined
   behaviour; it adds none. The fix is for the pointer to carry the
   fact that it designates a part. The same holds for a part given to an
-  `asm` statement as a register output (`"=r"(__real__ z)`): the
-  block's store of it, and the read of a read-write one, are `plain`
-  accesses (`AsmArgs`), as the operand's item does not record that it
-  designates a part.
+  `asm` statement as a register output, as the operand's item does not
+  record that it designates a part (`AsmArgs`). For a read-write one
+  (`"+r"(__real__ z)`) that matters: its read is among the operands'
+  accesses that `asmFootprints` checks against each other, so in `asm
+  ("" : "+r"(__real__ z) : "r"((z = 2.0) != 0))` its conflict with the
+  input's write of the whole `z` (6.5p2) is not seen. For a write-only
+  one (`"=r"(__real__ z)`) it does not: the block's store is after the
+  operands' evaluation, in no conflict check, so only the store's own
+  touch is `plain`.
 * A compound literal's zero step over a scalar that is not complex
   (`Red.litZero`) writes its bytes one by one (`byteWrites`), while an
   explicit store of the same member writes it as one scalar

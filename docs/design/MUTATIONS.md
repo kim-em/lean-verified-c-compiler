@@ -2786,6 +2786,9 @@ member are different objects. `cx-same-overlap` and `cx-same-any` moved
 | `cx-through-qualconv` | C/Expr | lvThrough: a qualifier-only pointer conversion is not followed | C/SemTestsComplex `qualcast_part_conflict` | not measured |
 | `cx-through-anyconv` | C/Expr | lvThrough: a pointer conversion to another pointed-to type is followed | C/SemTestsComplex `frontend_member_part_forms` | not measured |
 | `cx-through-cast` | C/Expr | lvThrough: an identity cast of a pointer is not followed | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-through-comma` | C/Expr | lvThrough: a comma expression is not followed to its right operand | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-through-cond` | C/Expr | lvThrough: a conditional is not followed to its arms | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-through-cond-one` | C/Expr | lvThrough: a conditional with one arm a part is a part | C/SemTestsComplex `frontend_member_part_forms` | not measured |
 plain; `cx-volub-indet` and `cx-volub-indet-store` drop the new
 determinate-value premises of `RedUB.volCplxLoad` and `volCplxStore`.
 These, the footprint hunks again, `cx-volub-load`, `cx-volub-store`
