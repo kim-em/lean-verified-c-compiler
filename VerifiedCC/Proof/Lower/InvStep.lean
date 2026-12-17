@@ -137,11 +137,11 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | ptrIncDec _ _ hl _ hs _ => exact objPos_store hs (objPos_commitAdd (objPos_load hl hp) _ _)
   | litStartAgg _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
   | litZero _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
-  | litZeroSplit _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
+  | litZeroAgg _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
   | litString _ _ _ _ _ _ _ _ _ hb => exact objPos_setBytes hp hb _ _
-  | litStore _ _ _ _ _ hi => exact objPos_initialise hi hp
-  | litStoreBF _ _ _ _ _ hw => exact objPos_bfWrite hw hp
-  | litBFIndet _ _ _ _ _ _ hw => exact objPos_bfWrite hw hp
+  | litStore _ _ _ _ _ _ hi => exact objPos_initialise hi hp
+  | litStoreBF _ _ _ _ _ _ hw => exact objPos_bfWrite hw hp
+  | litBFIndet _ _ _ _ _ _ _ hw => exact objPos_bfWrite hw hp
   | litZeroBF _ _ _ _ _ hw => exact objPos_bfWrite hw hp
   | vaStart => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit hp _ _) _ _ _)
   | vaEnd => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit hp _ _) _ _ _)
@@ -208,12 +208,12 @@ theorem objPos_step (hO : ObjsPos ps)
   cases h with
   | nullEnd => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | block hal => cases hm'; exact objPos_allocLocals hal (hO.locals hinv.acts.1) (hp _ rfl)
-  | initZero _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
-  | initString _ _ _ _ _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
-  | initZeroBF _ _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
+  | initZero _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
+  | initString _ _ _ _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
+  | initZeroBF _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
   | initBFV _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
   | initBFIndet _ _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
-  | initZeroVol _ _ _ _ _ hb _ _ _ hr => cases hm'; exact objPos_reveal hr (objPos_setBytes (hp _ rfl) hb _ _)
+  | initZeroVol _ _ _ hb _ _ _ hr => cases hm'; exact objPos_reveal hr (objPos_setBytes (hp _ rfl) hb _ _)
   | initAgg _ _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
   | breakS => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | continueS => cases hm'; exact objPos_freeAll _ (hp _ rfl)

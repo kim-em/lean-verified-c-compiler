@@ -265,11 +265,11 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | ptrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
   | litStartAgg _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litZero _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
-  | litZeroSplit _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
+  | litZeroAgg _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litString _ _ _ _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
-  | litStore _ _ _ _ _ hi => exact funBack_initialise hi
-  | litStoreBF _ _ _ _ _ hw => exact funBack_bfWrite hw
-  | litBFIndet _ _ _ _ _ _ hw => exact funBack_bfWrite hw
+  | litStore _ _ _ _ _ _ hi => exact funBack_initialise hi
+  | litStoreBF _ _ _ _ _ _ hw => exact funBack_bfWrite hw
+  | litBFIndet _ _ _ _ _ _ _ hw => exact funBack_bfWrite hw
   | litZeroBF _ _ _ _ _ hw => exact funBack_bfWrite hw
   | vaStart => exact ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl)
   | vaEnd => exact ((funBack_commit _ _ _).trans (funBack_setAt _ _ _ _)).trans (.of_blocks rfl)
@@ -606,14 +606,14 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | block hal =>
     obtain ⟨hk, hn⟩ := allocLocals_objs hal
     simpa [StateObjs, Cont.scopes, List.append_assoc] using hn.append (ScopeObjs.back hs hk)
-  | initZero _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
-  | initString _ _ _ _ _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
-  | initZeroVol _ _ _ _ _ hb _ _ _ hr =>
+  | initZero _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
+  | initString _ _ _ _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
+  | initZeroVol _ _ _ hb _ _ _ hr =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
     exact ScopeObjs.back hs ((funBack_update_of hb (by rfl)).trans (funBack_reveal hr))
   | initAgg _ _ _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))
   | initZeroSplit => exact hs
-  | initZeroBF _ _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
+  | initZeroBF _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
   | initBFV _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
   | initBFIndet _ _ _ hw => exact ScopeObjs.back hs (funBack_bfWrite hw)
   | breakS hb =>
