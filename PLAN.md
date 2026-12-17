@@ -143,9 +143,11 @@ repository:
     checkout and the revisions of the other three repositories it pins
     (`lean-c-frontend`, `lean-verified-asm`, `lean-hardware-float`)
     and Kraken use this same toolchain, so everything builds in one
-    process; consuming frontend milestone 16 waits for the CFrontend
-    repin, since #253 kept the old `CFrontend` pin
-    (`docs/TOOLCHAIN.md`).
+    process; #253 kept the old `CFrontend` pin, so consuming the
+    frontend's published `main` waits for the CFrontend repin, and
+    consuming its outstanding milestone 16 API (`elaboratePinned`, the
+    occurrence origins) waits for the later repin to the frontend commit
+    that completes milestone 16 (`docs/TOOLCHAIN.md`).
     - Upstream Kraken `main` is on an older nightly. Until it moves, take
       Kraken from the `integration` branch of `kim-em/kraken`, at the
       commit `docs/TOOLCHAIN.md` pins. That branch grew from the
@@ -1143,7 +1145,11 @@ Csmith seeds with zero disagreements.
    `ini_parse_string` passes `&ctx` to a `void *` parameter, which
    `Slice.checkConv` refuses independently of type admission), so the
    gate switches to success only when all eight, with that
-   cast's lowering, have landed; passing inih's file-based tests does not claim theorem
+   cast's lowering, have landed. Linking `(ini_reader)fgets` takes a
+   shared-library function's address, which a PIE cannot link without
+   the PIC slice's GOT (`docs/design/CODE-MODELS.md`), so until that
+   slice lands the inih test executables are pinned to the non-PIE
+   profile (`-no-pie`, through the canonical PLT entry); passing inih's file-based tests does not claim theorem
    coverage of the call through the cast, which the external-call
    compatibility rule leaves undefined until it is discharged. This milestone comes early, so that
    real builds exercise every later slice.
@@ -1905,9 +1911,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       - objects that link under `lld` with the toolchain's sysroot, and
         a standalone image check of an image linked by another driver,
         against unit records. The checked link profile is Lake's default
-        link with two changes:
+        link with three changes:
         - `-Wl,-z,now` is added, since the PIE check refuses lazy
           binding;
+        - `-Wl,--emit-relocs` is added, since the image check reads the
+          retained static relocation records (`docs/DRIVER.md`), which
+          Lake's link does not keep;
         - section garbage collection is turned off, because the
           theorem's linking premise (`LinkedFrom`) places every modelled
           section of the compiler's output (code and data; `.eh_frame` is
