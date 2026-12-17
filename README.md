@@ -67,6 +67,7 @@ scripts/audit.sh           # no sorry, axiom, @[extern] or @[implemented_by] in 
 scripts/audit-selftest.sh  # the audit catches each forbidden construct
 scripts/spec-imports.sh    # the specification (VerifiedCCSpec) imports nothing from the compiler
 python3 -I scripts/dep_pins.py  # after lake build: each .lake/packages checkout is at its lake-manifest.json rev
+python3 -I scripts/dep_pins.py --source-only  # before it: sources (public GitHub) and pins of the committed manifest
 scripts/check-axioms.sh    # #print axioms of the main theorems (scripts/main-theorems.txt)
 scripts/statement-deps.sh  # what the main theorems' statements depend on is unchanged
 scripts/kernel-check.sh    # the main theorems' closure, rechecked by nanoda, lean4lean and Lean

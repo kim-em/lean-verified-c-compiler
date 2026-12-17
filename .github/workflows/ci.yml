@@ -133,6 +133,12 @@ jobs:
           fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
+      # The manifest's sources and pins (scripts/dep_pins.py) before Lake
+      # fetches or builds anything: dependencies come from public GitHub
+      # repositories at the committed pins, never local paths (PLAN.md).
+      - name: Check the dependency sources and pins
+        run: python3 -I scripts/dep_pins.py --source-only
+
       - name: Build
         run: lake build
 

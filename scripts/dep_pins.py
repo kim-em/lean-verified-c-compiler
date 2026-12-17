@@ -163,8 +163,10 @@ def dir_name(comps):
 
 
 def redact(u):
-    """U with any user information (a token, a password) hidden."""
-    return re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@", r"\1***@", str(u))
+    """U with any user information, query and fragment (where a token or
+    password could be) hidden."""
+    u = re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@", r"\1***@", str(u))
+    return re.sub(r"[?#].*", "?***", u, flags=re.S)
 
 
 def lean_ext(path):
@@ -216,11 +218,14 @@ def load(root):
             raise ValueError("not a JSON object")
         ver = manifest.get("version")
         # Lake reads any 1.x.y, with an optional non-empty -suffix.
-        if not (isinstance(ver, str) and re.fullmatch(r"1\.[0-9]+\.[0-9]+(-.+)?", ver)):
+        if not (isinstance(ver, str) and re.fullmatch(r"1\.[0-9]+\.[0-9]+(-\S+)?", ver)):
             raise ValueError(f"version {ver!r} is not a 1.x.y manifest version")
         for k, t in (("fixedToolchain", bool), ("name", str), ("lakeDir", str)):
             if k in manifest and manifest[k] is not None and not isinstance(manifest[k], t):
                 raise ValueError(f"{k} is not a {t.__name__}")
+        nm = manifest.get("name")
+        if isinstance(nm, str) and nm != "[anonymous]" and lean_name(nm) is None:
+            raise ValueError("name is not a Lean name (Lake writes one with «…» quotes where needed)")
         pkgs = manifest["packages"]
         pkgs_dir = manifest.get("packagesDir")
         if not isinstance(pkgs, list) or not (pkgs_dir is None or isinstance(pkgs_dir, str)):
@@ -233,10 +238,10 @@ def load(root):
             if not isinstance(p.get("inherited"), bool):
                 raise ValueError(f"a package has no boolean inherited field, which Lake requires: {p.get('name')!r}")
             # The other fields Lake decodes, with the types it requires.
-            for k in ("scope", "type", "url"):
+            for k in ("type", "url"):
                 if k in p and not isinstance(p[k], str):
                     raise ValueError(f"package {p.get('name')!r}: {k} is not a string")
-            for k in ("manifestFile", "configFile", "subDir", "inputRev", "rev"):
+            for k in ("scope", "manifestFile", "configFile", "subDir", "inputRev", "rev"):
                 if p.get(k) is not None and not isinstance(p[k], str):
                     raise ValueError(f"package {p.get('name')!r}: {k} is neither a string nor null")
     except (OSError, ValueError, KeyError) as e:
@@ -381,15 +386,20 @@ def check_checkout(name, d, rev, url):
     return problems
 
 
-def check(root):
-    """The list of problems (empty when every check passes)."""
+def check(root, checkouts=True):
+    """The list of problems (empty when every check passes). Without
+    CHECKOUTS, only the manifest and lakefile are checked (the source
+    policy and pins), as before the first build, when there are none."""
     pkgs, pkgs_dir, requires = load(root)
     problems = []
     by_name = {}
     # In a git checkout, the lockfile must be the committed one: a build
     # could otherwise have resolved a fresh manifest.
     rc, top = git(root, "rev-parse", "--show-toplevel")
-    if rc == 0 and os.path.realpath(top) == os.path.realpath(root):
+    if rc != 0 and os.path.lexists(os.path.join(root, ".git")):
+        problems.append("git cannot read this checkout (dubious ownership?), so lake-manifest.json cannot be "
+                        "checked against the commit")
+    elif rc == 0 and os.path.realpath(top) == os.path.realpath(root):
         entries = tree_entries(root) or {}
         ent = entries.get(b"lake-manifest.json")
         rc, h = git(root, "hash-object", "--no-filters", "--", "lake-manifest.json")
@@ -400,7 +410,7 @@ def check(root):
     if os.path.lexists(os.path.join(root, ".lake", "package-overrides.json")):
         problems.append(".lake/package-overrides.json exists: Lake builds the overriding directories, not the pinned checkouts")
     url_map = os.environ.get("LAKE_PKG_URL_MAP")
-    if url_map:  # `lake env` exports an empty map, {}
+    if url_map is not None:  # `lake env` exports an empty map, {}; Lake parses any set value
         try:
             mapped = json.loads(url_map)
         except ValueError:
@@ -434,6 +444,8 @@ def check(root):
             continue
         if p.get("subDir") is not None:
             problems.append(f"{name}: lake-manifest.json gives a subDir ({p.get('subDir')!r}); this repository's dependencies have none")
+        if not checkouts:
+            continue
         d = os.path.join(root, pkgs_dir, name)
         if not os.path.isdir(d):
             problems.append(f"{name}: {os.path.join(pkgs_dir, name)} is absent (run lake build)")
@@ -508,13 +520,16 @@ def main(argv):
     args = list(argv)
     if args == ["--selftest"]:
         return selftest()
+    source_only = bool(args) and args[0] == "--source-only"
+    if source_only:
+        args = args[1:]
     if len(args) == 2 and args[0] == "--root":
         root = args[1]
     elif args:
-        print("usage: dep_pins.py [--root DIR] | dep_pins.py --selftest", file=sys.stderr)
+        print("usage: dep_pins.py [--source-only] [--root DIR] | dep_pins.py --selftest", file=sys.stderr)
         return 2
     try:
-        problems = check(root)
+        problems = check(root, checkouts=not source_only)
     except Unreadable as e:
         print(f"dep-pins: {e}", file=sys.stderr)
         return 2
@@ -524,7 +539,8 @@ def main(argv):
         return 1
     if tomllib is None:
         print("dep-pins: note: lakefile.toml was not compared with the manifest (needs Python 3.11 tomllib)")
-    print("dep-pins: every dependency checkout is at its pinned revision")
+    print("dep-pins: the manifest's sources and pins pass (checkouts not checked)" if source_only
+          else "dep-pins: every dependency checkout is at its pinned revision")
     return 0
 
 
@@ -799,6 +815,28 @@ def selftest_cases():
         for c in ("", "sub/.", "sub/.."):
             write(new, extra={"configFile": c})
             expect(f"a configFile {c!r} with no file name fails", root, "is not a NAME.lean or NAME.toml")
+        write(new, extra={"scope": None})
+        expect("a null scope (Lake's default) passes", root, None)
+        os.environ["LAKE_PKG_URL_MAP"] = ""
+        try:
+            expect("a set but empty LAKE_PKG_URL_MAP fails", root, "LAKE_PKG_URL_MAP")
+        finally:
+            del os.environ["LAKE_PKG_URL_MAP"]
+        write(new, url="https://github.com/t/dep?token=s3cret", lake_url="https://github.com/t/dep?token=s3cret")
+        got = check(root)
+        ok = bool(got) and not any("s3cret" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a token in a rejected URL's query is redacted" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        write(new, extra={"subDir": None})
+        subprocess.run(["mv", pkg, pkg + ".away"], check=True)
+        ok = check(root, checkouts=False) == [] and any("is absent" in x for x in check(root))
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only passes with no checkouts, the full check does not")
+        fails += not ok
+        write(new, url="/var/tmp/dep", lake_url="/var/tmp/dep")
+        ok = any("not a public GitHub repository" in x for x in check(root, checkouts=False))
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a local-path source")
+        fails += not ok
+        subprocess.run(["mv", pkg + ".away", pkg], check=True)
         write(new, extra={"scope": 3})
         expect("a manifest with a numeric scope is reported", root, "unreadable: cannot read lake-manifest.json")
         write(new, extra={"manifestFile": 1})
@@ -1034,10 +1072,11 @@ def selftest_cases():
         expect("in a git root, an uncommitted lake-manifest.json fails", root, "lake-manifest.json is not committed")
         subprocess.run(["git", "-C", root, "add", "lake-manifest.json"], check=True, env=env)
         subprocess.run(["git", "-C", root, "commit", "-qm", "m"], check=True, env=env)
-        got = check(root)
-        ok = not any("lake-manifest.json is not committed" in x or "differs from the committed" in x for x in got)
-        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a committed lake-manifest.json is accepted" + ("" if ok else f" (got {got})"))
-        fails += not ok
+        write(new)
+        subprocess.run(["rm", "-rf", os.path.join(root, ".lake", "packages", "Other")], check=True)
+        subprocess.run(["git", "-C", root, "add", "lake-manifest.json"], check=True, env=env)
+        subprocess.run(["git", "-C", root, "commit", "-qm", "valid"], check=True, env=env)
+        expect("in a git root, a valid committed lake-manifest.json passes", root, None)
         with open(os.path.join(root, "lake-manifest.json"), "a") as fh:
             fh.write(" ")
         expect("in a git root, a lake-manifest.json differing from the commit fails", root, "differs from the committed one")
@@ -1049,6 +1088,8 @@ def selftest_cases():
         expect("an unreadable manifest is reported", root, "unreadable: cannot read lake-manifest.json")
         for desc, m in [("no version", {"packages": []}), ("version 2.0.0", {"version": "2.0.0", "packages": []}),
                         ("an empty version suffix", {"version": "1.3.0-", "packages": []}),
+                        ("a version suffix with a space", {"version": "1.3.0-release candidate", "packages": []}),
+                        ("a root name that is not a Lean name", {"version": "1.3.0", "packages": [], "name": "verified-c-compiler"}),
                         ("a string fixedToolchain", {"version": "1.3.0", "packages": [], "fixedToolchain": "false"}),
                         ("a null package list", {"version": "1.3.0", "packages": None}), ("a non-string packagesDir", {"version": "1.3.0", "packages": [], "packagesDir": 3}),
                         ("a package with no name", {"version": "1.3.0", "packages": [{"rev": "x", "inherited": False}]}),

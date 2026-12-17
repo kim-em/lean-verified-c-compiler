@@ -12,6 +12,10 @@
 # under load, is for main.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# No inherited git repository selection: every Lake and git command here
+# works on this checkout and its dependencies, not on what GIT_DIR and the
+# like would point them at.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE
 # The areas, in the order each first appears in this file, with what each
 # covers (for --list). An area can have several blocks; the selected
 # blocks run in file order.
@@ -100,14 +104,10 @@ has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 # a lean-cc built against another revision of a dependency would be
 # tested in place of the pinned one. Checked before any Lake command,
 # which would move (and git clean) a checkout to its pin first.
-# Both run without inherited git repository selection (GIT_DIR and the
-# like), which would point Lake's git at another repository.
-nogitrepo=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY
-  -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE)
-if ! pins=$(cd "$root" && "${nogitrepo[@]}" python3 -I scripts/dep_pins.py 2>&1); then
+if ! pins=$(cd "$root" && python3 -I scripts/dep_pins.py 2>&1); then
   echo "$pins"; echo "the dependency checkouts are not the pinned ones (scripts/dep_pins.py): fix what it reports (lake build moves a checkout at another revision, but leaves local changes)"; exit 1; fi
 case $pins in *"note:"*) echo "$pins" ;; esac
-if command -v lake > /dev/null && ! (cd "$root" && "${nogitrepo[@]}" lake --no-build build lean-cc > /dev/null 2>&1); then
+if command -v lake > /dev/null && ! (cd "$root" && lake --no-build build lean-cc > /dev/null 2>&1); then
   echo "lean-cc is not up to date with the sources (lake --no-build build lean-cc fails); run lake build"; exit 1; fi
 
 # --- The foreign components of the freestanding links: putchar by a
