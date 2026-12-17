@@ -5294,21 +5294,17 @@ covers every such call that could be valid, not only one otherwise
 ready (`CallReady`): a call through a function type whose parameter is
 the compatible integer type, `((void (*)(unsigned))cb)(1u)` for `void
 cb(enum u)`, is compatible (6.7.2.2p4, 6.7.6.3p15), so it too is
-outside the domain rather than undefined. (`Linked.CompatTy` sees that
-compatibility itself since #220, so `EnumCompatTy` and `alignEnums`
-below are now redundant with it; a follow-up removes them.) `IntEnumCall` asks what
+outside the domain rather than undefined. `IntEnumCall` asks what
 `CallReady` asks of a call into the units (a live callee, operands
 that do not conflict, every argument passable and not the missing value
 of a call, compatible types, agreeing arguments in number and type),
-with an enumerated type compatible with its compatible integer type
-at every position outside structures and unions (`EnumCompatTy`,
-`alignEnums`: a complete enumerated type facing a type other than an
-enumerated one is replaced by its compatible integer type, and two
-facing each other are still compared by `Linked.enumRel`, so each
-position may match either way; an incomplete one, a GNU forward
-declaration `enum P;` whose recorded compatible type is the frontend's
-placeholder, is not replaced, so `enum P *` and `unsigned *` stay
-incompatible; `enum_compat_ty`, `enum_fun_compat`). So `((void (*)(unsigned, unsigned
+with the same compatibility, `Linked.CompatTy`, under which a complete
+enumerated type is compatible with its compatible integer type at every
+position (*Type compatibility*, `Linked.enumRel`; an incomplete one, a
+GNU forward declaration `enum P;` whose recorded compatible type is the
+frontend's placeholder, is not, so `enum P *` and `unsigned *` stay
+incompatible; `enum_compat_ty`, `enum_fun_compat`,
+`enum_compat_array_atomic`). So `((void (*)(unsigned, unsigned
 *))cb2)(1u, 0)` for `void cb2(enum u, enum u *)` is outside the domain
 too (6.7.6.1p2), a call through `void (*)()` into `void cb(enum u)` is
 when `unsigned int`, the compatible type, is unchanged by the default

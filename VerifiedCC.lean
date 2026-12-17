@@ -269,6 +269,7 @@ import VerifiedCC.Proof.Lower.SimVal
 import VerifiedCC.Proof.Lower.SimVoid
 import VerifiedCC.Proof.Lower.Combined
 import VerifiedCC.Proof.Lower.CombinedPtr
+import VerifiedCC.Proof.Lower.CombinedFlt
 import VerifiedCC.Proof.Lower.MidStage
 import VerifiedCC.Proof.Lower.MatchFull
 import VerifiedCC.Proof.Lower.ExprStep
@@ -390,6 +391,7 @@ import VerifiedCC.C.SemTestsEnumAbiFrontend
 import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsAtomicsFrontend
 import VerifiedCC.C.SemTestsTls
+import VerifiedCC.Sem.MatchTests
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests
 import VerifiedCC.Proof.Alloc.Lookup
