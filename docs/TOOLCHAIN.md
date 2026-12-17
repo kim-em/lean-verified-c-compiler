@@ -79,11 +79,17 @@ Docker Hub `ubuntu:22.04` image, pinned by its index digest
 (the build of 2026-12-14, read from the registry on 2026-12-17). Its
 system `gcc` is GCC 11.4, with binutils 2.38 and glibc 2.35, all from
 its apt archive (with Python 3.11, the archive's `python3.11`, as
-`python3`: the scripts use `tomllib`, and the image's own `python3` is
-3.10), and the job logs `gcc --version`, `as --version`, `ldd --version`,
-`clang --version` and `python3 --version`. This pin is part of decision 43: a change of the pinned
-GCC, or a new digest, is a change of this record. The runner's own
-image (`ubuntu-latest`: GCC 15 and binutils 2.45 at 26.04) failed on
-toolchain drift, not on lean-cc, and GitHub retires its `ubuntu-22.04`
-runner image in April 2027. The nightly jobs (`nightly.yml`) still run on
-`ubuntu-latest` itself.
+`python3`: `scripts/check-axioms.sh` reads `lakefile.toml` with
+`tomllib`, and `tests/tracker_test.py` compares the tracker's TOML reader
+with it, while the image's own `python3` is 3.10; and `tzdata`, for the
+`/etc/localtime` that lean-c-frontend's built-in preprocessor reads for
+`__DATE__` and `__TIME__`), and the job logs `gcc --version`, `as --version`, `ldd --version`,
+`clang --version` and `python3 --version`. This pin is part of decision
+43: a change of the pinned GCC, or a new digest, is a change of this
+record. On the runner's own image (`ubuntu-latest`: GCC 15 and binutils
+2.45 at 26.04), part of the failures were toolchain drift (`as -s`, CMake
+4's `ctest` summary, the C library's declarations), which this pin
+removes; and GitHub retires its `ubuntu-22.04` runner image in April
+2027. The hosted nightly jobs (`nightly.yml`) still run on `ubuntu-latest`
+itself; its `pinned` job runs on the self-hosted benchmark machine
+(`docs/BENCHMARKS.md`).

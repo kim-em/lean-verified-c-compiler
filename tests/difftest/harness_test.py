@@ -161,7 +161,7 @@ def run(d):
              "exit 1 with a diagnostic is a rejection"),
             ("kill -SEGV $$\n", "error", "a death by signal is a checker error"),
             ("exit 1\n", "error", "exit 1 without a diagnostic is a checker error"),
-            ('echo "lean-cc: $2:2:12: this token ... outside the verified subset (...)" >&2\n'
+            ('echo "lean-cc: $2:2:12: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, ...; outside the verified subset (...)" >&2\n'
              'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
              "lean-cc's own refusal (a reason line, then its summary) is a rejection"),
             ('echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
@@ -175,24 +175,33 @@ def run(d):
             ('echo "lean-cc: $2: internal compiler error: x (a bug in lean-cc)" >&2\n'
              'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
              "an internal compiler error is a checker error"),
-            ('echo "lean-cc: $2:1:1: a \'%\' ... is outside the verified subset" >&2\n'
+            ('echo "lean-cc: $2:1:1: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset" >&2\n'
              'echo "lean-cc: $2: the frontend\'s preprocessor probe failed: x" >&2\n'
              'echo "lean-cc: 2 of 2 C inputs rejected" >&2\nexit 1\n', "error",
              "a subset refusal next to a tool failure is a checker error"),
-            ('echo "lean-cc: $2:2:12: this token ... outside the verified subset (...)" >&2\n'
+            ('echo "lean-cc: $2:2:12: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, ...; outside the verified subset (...)" >&2\n'
              'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 2\n', "error",
              "a subset refusal with another exit status is a checker error"),
             ('echo "$2:1:1: warning: ignoring #pragma foo [pragma.unknown]" >&2\n'
-             'echo "lean-cc: $2:2:12: a \'%\' ... is outside the verified subset: ..." >&2\n'
+             'echo "lean-cc: $2:2:12: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
              'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
              "a subset refusal after the frontend's warnings is a rejection"),
             ('echo "$2:1:9: warning: cannot run until input is ready [pragma.message]" >&2\n'
-             'echo "lean-cc: $2:2:12: a \'%\' ... is outside the verified subset: ..." >&2\n'
+             'echo "lean-cc: $2:2:12: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
              'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
              "a failure phrase in a warning does not stop a subset refusal"),
             ('echo "lean-cc: /x/outside the verified subset/a.c: the frontend\'s preprocessor probe failed: x" >&2\n'
              'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
              "a tool failure whose path holds the subset phrase is a checker error"),
+            ('echo "lean-cc: cannot run.c:42:15: a \'%\' (or \'%=\') that the program does not evaluate at run time is outside the verified subset: ..." >&2\n'
+             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
+             "a subset refusal located by a #line name holding a failure phrase is a rejection"),
+            ('echo "lean-cc: $2: the frontend\'s preprocessor probe failed: x: a constant expression overflows (C11 6.6p4); outside the verified subset" >&2\n'
+             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "error",
+             "a tool failure whose text holds a refusal is a checker error"),
+            ('echo "lean-cc: $2: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset" >&2\n'
+             'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n', "out",
+             "an overflow refusal located by the input's path is a rejection"),
             ('echo "$2:1:1: error: x" >&2\nexit 2\n', "error", "another exit status is a checker error"),
             ("sleep 30\n", "error", "a timeout is a checker error")):
         chk = script(d, "chk-" + want + str(len(body)), body)

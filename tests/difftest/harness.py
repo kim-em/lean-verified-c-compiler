@@ -232,38 +232,56 @@ def rejection_ids(text):
 # lean-cc's own refusals of a C input that lean-c-frontend accepted (a
 # constant it folded that could hide undefined behaviour, a pointer
 # converted to _Bool in a static initialiser, a folded '%'; Driver/
-# Frontend.lean, frontendSlice) are `lean-cc: ...` lines, not
-# `file:line:col: error:` diagnostics, and -fsyntax-only ends them with
-# this summary line. Each such refusal says that the input is outside
-# the verified subset; the driver's other errors (a failed preprocessor
-# probe, a checker that rejects the frontend's output, an internal
-# error) do not, and stay checker errors.
+# Frontend.lean, frontendSlice) are `lean-cc: LOCATION: MESSAGE` lines,
+# not `file:line:col: error:` diagnostics, and -fsyntax-only ends them
+# with this summary line. Only these messages are subset refusals; the
+# driver's other errors (a failed preprocessor probe, a checker that
+# rejects the frontend's output, an internal error) stay checker errors.
+# The message is matched after its location, so no path or #line name
+# can change the verdict.
 DRIVER_REFUSED = re.compile(r"^lean-cc: \d+ of \d+ C inputs rejected$")
 SUBSET_REFUSAL = "outside the verified subset"
-# The driver's own failures, refused whatever else a line says: a line
-# naming one is never a subset refusal, even if its path holds the
-# phrase above (so a path can only make a refusal fail closed).
-DRIVER_FAILURE = ("preprocessor probe failed", "internal compiler error", "a bug in",
-                  "could not be started", "cannot run")
+SUBSET_STEMS = (
+    "a constant expression overflows (C11 6.6p4)",
+    "the check for overflowing constant expressions (C11 6.6p4) could not be completed",
+    "a '%' (or '%=') that the program does not evaluate at run time",
+    "this token of the initialiser of an integer, structure or union object with static storage "
+    "could convert a pointer to _Bool",
+)
 # Diagnostics the frontend prints and still accepts the unit: warnings and
-# notes, before the driver's refusal.
-NONFATAL = re.compile(r"^.+?:\d+:\d+: (warning|note): ")
+# notes, before the driver's refusal (never a `lean-cc: ` line).
+NONFATAL = re.compile(r"^(?!lean-cc: ).+?:\d+:\d+: (warning|note): ")
 
 
-def is_driver_refusal(st, err):
+def subset_reason(line, path):
+    """Is LINE one of lean-cc's subset refusals of the input PATH? Its
+    location is PATH, PATH:L:C, or (a position in an included file or a
+    #line name) another FILE:L:C; the message after it must start with a
+    known refusal and say that it is outside the verified subset."""
+    if not line.startswith("lean-cc: "):
+        return False
+    rest = line[len("lean-cc: "):]
+    if path and rest.startswith(path):
+        m = re.match(r"(?::\d+:\d+)?: ", rest[len(path):])
+        msg = rest[len(path) + m.end():] if m else ""
+    else:
+        m = re.match(r".+?:\d+:\d+: ", rest)
+        msg = rest[m.end():] if m else ""
+    return msg.startswith(SUBSET_STEMS) and SUBSET_REFUSAL in msg
+
+
+def is_driver_refusal(st, err, path=None):
     """Exit 1, a last line that is the driver's summary of rejected C
-    inputs, and before it `lean-cc: ` reason lines (at least one), each
-    saying that its input is outside the verified subset, besides the
-    frontend's warnings and notes: lean-cc refused the input on purpose,
-    not on a failure of its own or of a tool it runs (no line names one)."""
+    inputs, and before it, besides the frontend's warnings and notes, at
+    least one line, each a subset refusal (`subset_reason`) of PATH:
+    lean-cc refused the input on purpose, not on a failure of its own or
+    of a tool it runs."""
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
     lines = [l for l in text.splitlines() if l.strip()]
     if st != 1 or len(lines) < 2 or not DRIVER_REFUSED.match(lines[-1]):
         return False
     reasons = [l for l in lines[:-1] if not NONFATAL.match(l)]
-    if any(f in l for l in reasons for f in DRIVER_FAILURE):
-        return False
-    return bool(reasons) and all(l.startswith("lean-cc: ") and SUBSET_REFUSAL in l for l in reasons)
+    return bool(reasons) and all(subset_reason(l, path) for l in reasons)
 
 
 def slice_check(argv, path, timeout=120, exempt=()):
@@ -288,7 +306,7 @@ def slice_check(argv, path, timeout=120, exempt=()):
         if exempt and tagged and ids and ids <= set(exempt):
             return "in", msg
         return "out", msg
-    if is_driver_refusal(st, err):
+    if is_driver_refusal(st, err, path):
         return "out", msg
     return "error", f"slice checker failed (status {st}): {msg}"
 

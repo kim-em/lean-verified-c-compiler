@@ -24,8 +24,9 @@ jobs:
     # ld and the C library. The job runs in the official ubuntu:22.04
     # image, pinned by digest (GCC 11.4, binutils 2.38, glibc 2.35 as its
     # system tools, so every test sees them under their plain names), on
-    # a current runner: the runner's own image (ubuntu-latest, 26.04: GCC
-    # 15, binutils 2.45) failed on toolchain drift, not on lean-cc, and
+    # a current runner. On the runner's own image (ubuntu-latest, 26.04:
+    # GCC 15, binutils 2.45) part of the failures were toolchain drift
+    # (as -s, CMake 4's ctest summary, the C library's declarations), and
     # GitHub retires its ubuntu-22.04 runner image in April 2027.
     runs-on: ubuntu-latest
     container:
@@ -50,17 +51,21 @@ jobs:
       # requires under REQUIRE_ACTIONLINT; and clang, which gives the
       # differential harness's corpus guard -ftrivial-auto-var-init and
       # MemorySanitizer (GCC 11 has neither), and a second ASan/UBSan
-      # build after GCC's; gcc stays the reference. The versions are
-      # logged, so that drift is visible.
+      # build after GCC's; gcc stays the reference; and tzdata, for
+      # /etc/localtime (Etc/UTC), which lean-c-frontend's built-in
+      # preprocessor reads for __DATE__ and __TIME__ and which the bare
+      # image lacks. The versions are logged, so that drift is visible.
       - name: Install the toolchain and tools, and the user ci
         shell: bash --noprofile --norc -eo pipefail {0}
         run: |
           apt-get update -q
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates curl git gcc libc6-dev binutils make python3.11 file unzip xz-utils zstd \
-            autoconf automake cmake meson ninja-build pkg-config shellcheck clang
-          # The scripts need Python 3.11 or later (tomllib); 22.04's own
-          # python3 is 3.10, so python3 on PATH is the archive's 3.11.
+            autoconf automake cmake meson ninja-build pkg-config shellcheck clang tzdata
+          # scripts/check-axioms.sh reads lakefile.toml with tomllib
+          # (Python 3.11 or later), and tests/tracker_test.py compares the
+          # tracker's TOML reader with it; 22.04's own python3 is 3.10, so
+          # python3 on PATH is the archive's 3.11.
           ln -s /usr/bin/python3.11 /usr/local/bin/python3
           # The user that runs the steps owns the workspace and HOME
           # (/github/home, where elan goes).
