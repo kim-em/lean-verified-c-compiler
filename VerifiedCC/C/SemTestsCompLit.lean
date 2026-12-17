@@ -845,7 +845,7 @@ theorem lit_packed_stuck (e : Ast.Expr) :
     have e2 : accessOf (XV pkTy).L.target intTy = some (.int 4 true, 4) := rfl
     rw [e2] at hacc; cases hacc
     have ha := ha (fun _ => 8)
-      (SemTests.consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
+      (SemTests.placement_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
     simp [Mem.locOf] at ha
   | litZero _ _ hs => simp at hs
   | litZeroAgg _ _ hs => simp at hs
@@ -885,7 +885,7 @@ theorem lit_packed_zero_stuck :
     have e2 : objAlign (XV pkTy).L.target ((XV pkTy).L.comps (XV pkTy).act.unit) intTy.ty = some 4 := rfl
     rw [e2] at hal; cases hal
     have ha := ha (fun _ => 8)
-      (SemTests.consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
+      (SemTests.placement_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
     simp [Mem.locOf] at ha
   | litZeroAgg _ hl hs hsub _ _ _ _ _ hc =>
     rw [el] at hl; cases hl
@@ -929,7 +929,7 @@ theorem lit_packed_wstring_stuck :
     have e2 : objAlign (XV pkwTy).L.target ((XV pkwTy).L.comps (XV pkwTy).act.unit) int2Ty.ty = some 4 := rfl
     rw [e2] at hal; cases hal
     have ha := ha (fun _ => 8)
-      (SemTests.consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
+      (SemTests.placement_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
     simp [Mem.locOf] at ha
   | @litPickBF x steps hs ty fp m lv path e' off bf i _ hst => rcases i with _ | i <;> simp at hst
   | litZeroBF _ _ hs => simp at hs
@@ -1723,8 +1723,8 @@ theorem big_no_alloc (m : Mem) : ¬ ∃ a' m' bs, AllocLocals LS actBig m ["big"
     have e' : objSize LS.target (LS.comps actBig.unit) bigLv.type.ty = some (2 ^ 47) := rfl
     rw [e'] at hn; cases hn
     obtain ⟨pl, hc⟩ := hp
-    obtain ⟨-, h0, hle, -⟩ := hc.1 m.next _ (by simp [Mem.alloc, Mem.update] <;> rfl)
-    simp [Mem.addrBound] at hle
+    obtain ⟨-, -, ⟨hal, hle, -⟩, -⟩ := hc.1 m.next _ (by simp [Mem.alloc, Mem.update] <;> rfl)
+    simp only [Mem.addrBound] at hal hle
     omega
 
 /-- A statement expression whose objects cannot be placed is undefined

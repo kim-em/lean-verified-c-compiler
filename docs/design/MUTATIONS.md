@@ -2453,7 +2453,7 @@ The intake is unchanged (closing is not in the main theorems).
 | `ma-mainargs-argv` | C/Closed | mainArgs: argv points to argv[1], not argv[0] | C/SemTestsMainArgv `boot_argv` | not measured |
 | `ma-maindef-argv` | C/Closed | MainDef: int main(int argc, char *argv[]) is not booted | C/SemTestsMainArgv `argv_main_booted` | not measured |
 | `ma-boot-params-ub` | C/Closed | CStep.bootParamsUB: startup is undefined even when the parameters of main can be placed | C/SemTestsMainArgv `void_main_boot_defined` | not measured |
-| `ma-boot-params-ub-fires` | C/Closed | CStep.bootParamsUB: startup is never undefined, even when the parameters of main cannot be placed | C/SemTestsMainArgv `params_unplaceable_ub` | not measured |
+| `ma-boot-params-ub-fires` | C/Closed | CStep.bootParamsUB: startup is never undefined, even when the parameters of main cannot be placed | C/SemTestsMainArgv `params_unfit_ub` | not measured |
 | `ma-boot-ub` | C/Closed | CStep.bootUB: undefined static initialisers never make the startup undefined | C/SemTestsMainArgv `static_init_ub_at_boot` | not measured |
 | `ma-init-ok` | C/Closed | closedInit: the arguments need not be strings a host can supply | C/SemTestsMainArgv `nul_arg_not_initial` | not measured |
 | `ma-init-fit` | C/Closed | closedInit: the arguments need not fit in memory | C/SemTestsMainArgv `huge_arg_not_initial` | not measured |
@@ -4474,7 +4474,7 @@ that its named test fails on the meaning (Codex round 14).
 | `m4t-exit-which` | C/Tls | TlsExit: the end of a thread kills the units' blocks after startup whatever their birth time, not exactly its instances | C/SemTestsTls `tls_exit_dead` | not measured |
 | `m4t-alloc-clock` | C/Tls | Mem.threadStart: the clock does not advance, so a later allocation is born with the thread's instances | C/SemTestsTls `threadStart_LV` | not measured |
 | `m4t-start-all` | C/Tls | Linked.tlsSyms: a thread's start allocates no instances | C/SemTestsTls `threadStart_LV` | not measured |
-| `m4t-start-placed` | C/Tls | ThreadStart: the placement is checked on the memory before the instances, so a start no placement can hold is a step | C/SemTestsTls `threadStart_no_room` | not measured |
+| `m4t-start-placed` | C/Tls | ThreadStart: the placement is checked on the memory before the instances, so a start no placement can hold is a step | C/SemTestsTls `threadStart_huge_none` | not measured |
 | `m4t-start-fresh` | C/Tls | ThreadStart: a thread may start in a tick in which a block was already born | C/SemTestsTls `threadStart_tick_used` | not measured |
 | `m4t-start-next` | C/Tls | ThreadStart: a thread's instances may be allocated among the startup blocks | C/SemTestsTls `threadStart_below_startup` | not measured |
 | `m4t-start-zero` | C/Tls | ThreadStart: a thread may start at time zero, the main thread's start | C/SemTestsTls `threadStart_not_at_zero` | not measured |
@@ -5522,3 +5522,24 @@ was run once and killed by its named test.
 | `m4vc1-early-volobj-held` | C/Expr | RedUB.earlyVolObj: the early read is judged where its bytes cannot be held (an indeterminate pointer), an order Red.compoundRead does not take | C/SemTestsEvalOrder `early_read_vol_indet_ptr_not_ub` | not measured |
 | `m4vc1-early-volobj-expose` | C/Expr | RedUB.earlyVolObj: the early read is judged where the load would expose an object, an order Red.compoundRead does not take | C/SemTestsEvalOrder `early_read_vol_expose_not_ub` | not measured |
 | `m4vc1-addrobj-qual-conv` | C/Expr | addrObjP: a qualification conversion drops a pending conversion | C/SemTestsVolCases `first_member_deref_back` | not measured |
+
+## Objects that cannot be placed below the bound (issue #309)
+
+An unrevealed block may be placed above `Mem.addrBound`, but while the
+blocks of a memory fit below it together only the bounded placements
+count (`Mem.Placement`), at each of the three definitions that read a
+placement: `ValidAddr` (a reveal's address, and an environment
+allocation's), `PlaceWith` (a comparison) and `Aligned`. Each mutation
+drops that, asking a consistent placement only; the tests, in
+VerifiedCC/C/SemTestsPlacement.lean, import the memory model only, so
+that no proof rejects the mutant first. The zero initialisation of a
+volatile object with no address left is undefined
+(`Step.initZeroVolUB`; SemTestsDeep.lean). Not yet run.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `rf-validaddr-placement` | C/Mem | ValidAddr: any consistent placement gives a reveal its address, an unbounded one too | C/SemTestsPlacement `two_holes_reveal` | not measured |
+| `rf-validaddr-placement-env` | C/Mem | ValidAddr: any consistent placement gives an environment allocation its address, an unbounded one too | C/SemTestsPlacement `env_alloc_hole_invalid` | not measured |
+| `rf-placewith-placement` | C/Mem | PlaceWith: any consistent placement decides a comparison, an unbounded one too | C/SemTestsPlacement `cmp_high_false` | not measured |
+| `rf-aligned-placement` | C/Mem | Aligned: every consistent placement must align the pointer, the unbounded ones too | C/SemTestsPlacement `forced_aligned` | not measured |
+| `rf-initzerovol-ub` | C/Step | Step.initZeroVolUB: the zero initialisation of a volatile object with no address left is never undefined | C/SemTestsDeep `init_zero_vol_full_ub` | not measured |

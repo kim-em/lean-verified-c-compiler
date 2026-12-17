@@ -92,7 +92,7 @@ theorem tgt_pos (hI : MemInv ta m f) {b : BlockId} {off t : Nat} (hp : PtrTgt ta
 /-- The target placement gives `p == q` the outcome of comparing target addresses. -/
 theorem placeWith (hI : MemInv ta m f) {p q : Ptr} {t₁ t₂ : Nat}
     (hp : PtrTgt ta m p t₁) (hq : PtrTgt ta m q t₂) : Mem.PlaceWith m p q (decide (t₁ = t₂)) :=
-  ⟨taTot ta, hI.consistent, by rw [hp.locOf, hq.locOf]⟩
+  ⟨taTot ta, hI.placement, by rw [hp.locOf, hq.locOf]⟩
 
 theorem tgt_ne_of_not_mayAlias (hI : MemInv ta m f) {p q : Ptr} {t₁ t₂ : Nat}
     (hp : PtrTgt ta m p t₁) (hq : PtrTgt ta m q t₂) (hna : ¬ Mem.MayAlias m p q) : t₁ ≠ t₂ := by

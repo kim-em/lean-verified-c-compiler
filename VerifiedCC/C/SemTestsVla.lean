@@ -178,13 +178,22 @@ theorem consistent_spread (m : Mem) (hc : m.constraints = []) (h : Spread m) :
     Mem.Consistent m (fun b => 1048576 * (b + 1)) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [hc]⟩ <;> dsimp only
   · obtain ⟨h₁, h₂, h₃, h₄⟩ := h b blk hb
-    refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₂ (Nat.dvd_mul_right _ _)), by omega, ?_, by simp [h₄]⟩
+    refine Block.placed_of_le (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₂ (Nat.dvd_mul_right _ _))) (by omega) ?_ (by simp [h₄])
     exact Nat.le_trans (Nat.add_le_add (Nat.mul_le_mul_left 1048576 (h₃ : b + 1 ≤ 1048576)) h₁) (by decide)
   · obtain ⟨h₁, -, -, -⟩ := h b blk hb
     obtain ⟨h₁', -, -, -⟩ := h b' blk' hb'
     rcases Nat.lt_or_gt_of_ne hne with hlt | hlt
     · left; omega
     · right; omega
+
+/-- `consistent_spread`'s placement is bounded (below `2 ^ 41`), so it
+counts. -/
+theorem placement_spread (m : Mem) (hc : m.constraints = []) (h : Spread m) :
+    Mem.Placement m (fun b => 1048576 * (b + 1)) :=
+  Mem.placement_of_bounded (consistent_spread m hc h) fun b blk hb => by
+    obtain ⟨h₁, -, h₃, -⟩ := h b blk hb
+    have h3 : b + 1 ≤ 1048576 := h₃
+    exact Nat.le_trans (Nat.add_le_add (Nat.mul_le_mul_left 1048576 h3) h₁) (by decide)
 
 theorem spread_set (m : Mem) (b : BlockId) (blk : Block) (bs : List AByte) (h : Spread m)
     (hb : m.blocks b = some blk) : Spread ((m.commit (.blk b 0) true).update b (Mem.setBytes blk 0 bs)) := by
@@ -519,7 +528,7 @@ theorem vla_alloc_unplaceable_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (stk 
   rintro ⟨s, hs, -, pl, hc⟩
   cases hs
   have := hc.1 (stored (2 ^ 45)).next
-  simp [Mem.alloc, Mem.update, Mem.addrBound, vlaBytes] at this
+  simp [Mem.alloc, Mem.update, Mem.addrBound, vlaBytes, Block.Fits] at this
   omega
 
 /-- An array of 0 bytes (of elements of no size, a GNU extension,
@@ -1686,7 +1695,7 @@ theorem vm_ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
     cases hdst
     rcases hal with hv | hal
     · cases hv
-    have := hal _ (consistent_spread _ rfl
+    have := hal _ (placement_spread _ rfl
       (spread_alloc _ 48 16 _ _ (fun _ _ h => by cases h) (by decide) (by decide) (by decide)))
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
@@ -1854,7 +1863,7 @@ theorem alloca_huge_ub (E : EnvSpec) (fp : Footprint) (c : ExprCont) (k : Cont) 
   rintro ⟨n, fp', hk, pl, hc⟩
   cases hk
   have := hc.1 m.next
-  simp [Mem.alloc, Mem.update, Mem.addrBound, vlaBytes] at this
+  simp [Mem.alloc, Mem.update, Mem.addrBound, vlaBytes, Block.Fits] at this
   omega
 
 /-- An indeterminate size is undefined. -/

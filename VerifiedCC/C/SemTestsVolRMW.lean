@@ -613,7 +613,7 @@ theorem vol_add_misaligned_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Co
     cases hl with
     | mk hres =>
       cases hres with
-      | blk _ _ _ _ hal => exact absurd (hal _ consistent16) (by decide)
+      | blk _ _ _ _ hal => exact absurd (hal _ placement16) (by decide)
   refine .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here
     ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ .refl (.inr ⟨?_, rfl⟩) ?_
   · rintro ⟨ev, hr⟩
@@ -944,11 +944,11 @@ theorem vol_rmw_lvalue_once (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
       (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref,
     .volRMW (onceE_no_conflict _ (fun _ _ _ _ _ h => nomatch h)) .here
       (.compound (c := .int 4 true) (al := 4) (b := 1) (off := 0) (base := 32) rfl rfl (compoundNC_of (noConflict_nil_right _))
-        (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc])) rfl
+        (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc.1])) rfl
           (.int (exposeInts _ [0, 0, 0, 0]) rfl))
         (.known rfl rfl rfl) (.int rfl)
         (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-        (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc])) rfl rfl rfl)
+        (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc.1])) rfl rfl rfl)
         (by rintro ⟨x, hx, -, -, hs⟩; simp only [pTouches, List.append_nil, List.mem_cons, List.mem_nil_iff, or_false] at hx
             rcases hx with rfl | rfl <;> exact absurd hs.1 (by decide))
         (.int rfl))

@@ -128,7 +128,10 @@ theorem announce_source :
     simp only [mA, xAfter]; congr 1
   refine ⟨_, ?_, by simp [Mem.update], cand_x, fun _ _ => .ptr (fun f h => by cases h) cand_x⟩
   refine .alloc (by decide) (fun _ _ h => h) (by rw [alloc_x]; rfl)
-    ⟨Nat.mod_one _, by decide, by decide, ?_, ⟨_, by rw [alloc_x]; exact hcons, rfl⟩⟩ ?_
+    ⟨Nat.mod_one _, by decide, by decide, ?_, ⟨_, by rw [alloc_x]; exact Mem.placement_of_bounded hcons (fun b blk hb => by
+      by_cases h : b = 0
+      · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; decide
+      · simp [mem1, h] at hb), rfl⟩⟩ ?_
   · intro b' blk' a' hne hb' _
     rw [alloc_x] at hb'
     by_cases h : b' = 0

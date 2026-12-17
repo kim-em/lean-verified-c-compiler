@@ -987,12 +987,12 @@ MUTATIONS += [
     dict(id="c-align-none",
          what="Mem.Aligned: accesses need no alignment",
          file=C_MEM,
-         hunks=[("∀ pl, Consistent m pl → locOf pl p % al = 0", "∀ pl, Consistent m pl → locOf pl p % 1 = 0")],
+         hunks=[("∀ pl, Placement m pl → locOf pl p % al = 0", "∀ pl, Placement m pl → locOf pl p % 1 = 0")],
          test=(C_TESTS, "misaligned_int_ub")),
     dict(id="c-align-word",
          what="Mem.Aligned: every access must be 8-aligned, so a byte access at offset 1 is undefined",
          file=C_MEM,
-         hunks=[("∀ pl, Consistent m pl → locOf pl p % al = 0", "∀ pl, Consistent m pl → locOf pl p % 8 = 0")],
+         hunks=[("∀ pl, Placement m pl → locOf pl p % al = 0", "∀ pl, Placement m pl → locOf pl p % 8 = 0")],
          test=(C_TESTS, "byte_access_unaligned_ok")),
     dict(id="c-store-readonly",
          what="Mem.Store: a read-only (const) object may be written",
@@ -5604,7 +5604,7 @@ MUTATIONS += [
          what="CStep.bootParamsUB: startup is never undefined, even when the parameters of main cannot be placed",
          file=C_CLOSED,
          hunks=[("      (¬ ∃ a m₂ bs, BindParams L (Act.start u d body) m₁ body.params.toList (mainArgs body args argv) a m₂ bs) →\n", "      False →\n")],
-         test=(C_TESTS_MA, "params_unplaceable_ub")),
+         test=(C_TESTS_MA, "params_unfit_ub")),
     dict(id="ma-boot-ub",
          what="CStep.bootUB: undefined static initialisers never make the startup undefined",
          file=C_CLOSED,
@@ -14980,7 +14980,7 @@ MUTATIONS += [
          file=C_TLS,
          hunks=[("      (∃ pl, Mem.Consistent (m.threadStart L).1 pl) →",
                  "      (∃ pl, Mem.Consistent m pl) →")],
-         test=(TLS_TESTS, "threadStart_no_room")),
+         test=(TLS_TESTS, "threadStart_huge_none")),
     dict(id="m4t-start-fresh",
          what="ThreadStart: a thread may start in a tick in which a block was already born",
          file=C_TLS,
@@ -15746,6 +15746,41 @@ MUTATIONS += [
          file=C_TLS,
          hunks=[("blk.contents = blk₀.contents ∧ blk.volatile = blk₀.volatile", "blk.contents = blk₀.contents ∧ True")],
          test=(TLS_TESTS, "allocTls_instance")),
+]
+
+
+# --- Issue #309: an object that cannot be placed below the bound. Only the
+# bounded placements count while any exists (Mem.Placement), at each of the
+# three sites that read a placement; the zero initialisation of a volatile
+# object with no address left is undefined.
+C_TESTS_PLACE = "VerifiedCC/C/SemTestsPlacement.lean"
+C_TESTS_DEEP = "VerifiedCC/C/SemTestsDeep.lean"
+MUTATIONS += [
+    dict(id="rf-validaddr-placement",
+         what="ValidAddr: any consistent placement gives a reveal its address, an unbounded one too",
+         file=C_MEM,
+         hunks=[("  ∃ pl, Placement m pl ∧ pl b = a\n", "  ∃ pl, Consistent m pl ∧ pl b = a\n")],
+         test=(C_TESTS_PLACE, "two_holes_reveal")),
+    dict(id="rf-validaddr-placement-env",
+         what="ValidAddr: any consistent placement gives an environment allocation its address, an unbounded one too",
+         file=C_MEM,
+         hunks=[("  ∃ pl, Placement m pl ∧ pl b = a\n", "  ∃ pl, Consistent m pl ∧ pl b = a\n")],
+         test=(C_TESTS_PLACE, "env_alloc_hole_invalid")),
+    dict(id="rf-placewith-placement",
+         what="PlaceWith: any consistent placement decides a comparison, an unbounded one too",
+         file=C_MEM,
+         hunks=[("  ∃ pl, Placement m pl ∧ decide (locOf pl p = locOf pl q) = r", "  ∃ pl, Consistent m pl ∧ decide (locOf pl p = locOf pl q) = r")],
+         test=(C_TESTS_PLACE, "cmp_high_false")),
+    dict(id="rf-aligned-placement",
+         what="Aligned: every consistent placement must align the pointer, the unbounded ones too",
+         file=C_MEM,
+         hunks=[("  ∀ pl, Placement m pl → locOf pl p % al = 0", "  ∀ pl, Consistent m pl → locOf pl p % al = 0")],
+         test=(C_TESTS_PLACE, "forced_aligned")),
+    dict(id="rf-initzerovol-ub",
+         what="Step.initZeroVolUB: the zero initialisation of a volatile object with no address left is never undefined",
+         file=C_STEP,
+         hunks=[("      (¬ ∃ m₁ base, (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base) →\n", "      False →\n")],
+         test=(C_TESTS_DEEP, "init_zero_vol_full_ub")),
 ]
 
 if __name__ == "__main__":

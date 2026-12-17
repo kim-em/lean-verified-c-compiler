@@ -481,7 +481,7 @@ theorem distinct_blocks : LD.strBlock 0 ".str.0" = some 0 ∧ LD.strBlock 0 ".st
   have hd : ∀ b o₁ o₂, ¬ ((.blk 0 0 : Ptr) = .blk b o₁ ∧ (.blk 1 0 : Ptr) = .blk b o₂) := by
     intro b o₁ o₂ ⟨h₁, h₂⟩; cases h₁; cases h₂
   have hna : ¬ mD.MayAlias (.blk 0 0) (.blk 1 0) := by
-    rintro ⟨pl, hc, he⟩
+    rintro ⟨pl, ⟨hc, -⟩, he⟩
     have := hc.2.1 0 1 bX bX (by decide) rfl rfl trivial trivial
     have he' : pl 0 + 0 = pl 1 + 0 := of_decide_eq_true he
     have h2 : pl 0 + 2 ≤ pl 1 ∨ pl 1 + 2 ≤ pl 0 := this

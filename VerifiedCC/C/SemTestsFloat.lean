@@ -748,7 +748,7 @@ theorem fltCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a 
   | atomicUB hp har | atomicVolUB hp har => cases hs; exact (hat _ _ _ hp).1 har
   | atomicUBSome hp hu => cases hs; exact (hat _ _ _ hp).2 hu
   | call _ hcs => subst hw; cases hcs
-  | asmConflictUB | asmUB | asmVolUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
+  | asmConflictUB | asmUB | asmVolUB | asmPlaceUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)
   | allocaUB hu hi hp _ _ => cases hs; exact hal _ _ _ _ _ _ _ hp _ hu hi
   | exprAggUB hp _ hn _ _ => cases hs; exact hagg _ _ _ _ _ hp hn
   | _ => first | (cases hs; done) | (cases hw; done) | (cases hs; exact hv _ _ rfl)
@@ -778,6 +778,7 @@ theorem retOut_flt_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {v k a m}
     rcases hg with hg | hg
     · rw [hf] at hg; cases hg
     · exact hg hp
+  | retOutShareUB _ hg _ _ => rw [hf] at hg; cases hg
 
 /-- A store of a negative NaN with a payload, loaded back: its bytes
 (`Mem.encode`) decode (`Decode.flt`) to the same value. -/

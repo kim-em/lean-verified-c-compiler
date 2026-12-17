@@ -394,12 +394,21 @@ theorem consistent_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ 
     (h₄ : ∀ x, blk.addr = some x → a = x) : Mem.Consistent (mem1 blk) (fun _ => a) := by
   refine ⟨fun b blk' hb => ?_, fun b b' blk₁ blk₂ hne hb hb' _ _ => ?_, fun c hc => by simp [mem1] at hc⟩
   · by_cases h : b = 0
-    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; exact ⟨h₁, h₂, h₃, h₄⟩
+    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; exact ⟨h₁, h₂, Block.fits_of_le h₁ h₂ h₃ h₄, h₄⟩
     · simp [mem1, h] at hb
   · by_cases h : b = 0
     · by_cases h' : b' = 0
       · exact absurd (h.trans h'.symm) hne
       · simp [mem1, h'] at hb'
+    · simp [mem1, h] at hb
+
+/-- The placement of `consistent_one` is bounded, so it counts
+(`Mem.Placement`). -/
+theorem placement_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ : 0 < a) (h₃ : a + blk.size ≤ Mem.addrBound)
+    (h₄ : ∀ x, blk.addr = some x → a = x) : Mem.Placement (mem1 blk) (fun _ => a) :=
+  Mem.placement_of_bounded (consistent_one blk a h₁ h₂ h₃ h₄) fun b blk' hb => by
+    by_cases h : b = 0
+    · subst h; simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb; exact h₃
     · simp [mem1, h] at hb
 
 /-- An unrevealed 8-byte `int` pair object, aligned to 4. -/
@@ -411,7 +420,7 @@ theorem misaligned_int_ub (b off : Nat) : ¬ Mem.Resolve intObj (.blk 0 1) 4 4 b
   intro h
   cases h with
   | blk _ _ _ _ hal =>
-    have := hal (fun _ => 8) (consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
+    have := hal (fun _ => 8) (placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
     simp [Mem.locOf] at this
 
 /-- A byte access at offset 1 is aligned in every placement. -/

@@ -62,7 +62,7 @@ theorem big_of_not_offFits {y : Int} (h : ¬ OffFits y) : 2 ^ 63 ≤ y ∨ y ≤
 theorem block_size_le {M : C.Mem} (hw : MInv M) {b : C.BlockId} {blk : C.Block} (hb : M.blocks b = some blk) :
     blk.size ≤ C.Mem.addrBound := by
   obtain ⟨pl, hc⟩ := hw.consistent
-  have := (hc.1 b blk hb).2.2.1
+  have := (hc.1 b blk hb).2.2.1.2.1
   omega
 
 /-- **Pointer arithmetic by more than the address space** has no result. -/

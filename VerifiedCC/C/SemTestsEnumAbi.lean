@@ -364,6 +364,12 @@ theorem retOut_enum_own_table (E : EnvSpec) {k : Cont} {m m₃ : Mem}
   cases h with
   | retOutUB _ _ _ hno => exact hno ⟨_, _, hr⟩
   | retNoreturnUB hn => exact hnr hn
+  | retOutShareUB _ _ hto hno =>
+    apply hno
+    cases hto with
+    | val h => cases h with
+      | enum _ _ h' => cases h'; exact ⟨_, hcl⟩
+    | _ => simp_all
 
 /-- **An external call from unit 1 passes its enum 0 argument as 32 bits**
 (`CallStep.external`, `take(get())` with unit 1's table): the event is

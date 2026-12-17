@@ -652,6 +652,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
     exact hm₃.recordEv _
   | retOutUB => trivial
+  | retOutShareUB => trivial
   | trap => trivial
   -- The environment.
   | extRet _ hops hof hp =>
@@ -691,6 +692,9 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | asmUB => trivial
   | asmVolUB => trivial
   | asmS0UB => trivial
+  | asmPlaceUB => trivial
+  | asmS0PlaceUB => trivial
+  | initZeroVolUB => trivial
   | asmRet => exact (hs.2.2 _ (List.mem_cons_self ..)).elim
   | asmStoreUB => trivial
   | asmRetVolUB => trivial

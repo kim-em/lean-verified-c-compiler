@@ -84,7 +84,7 @@ consistent placement. -/
 theorem aligned_of (m : Mem) (b : BlockId) (blk : Block) (off al : Nat) (hb : m.blocks b = some blk)
     (h₁ : al ∣ blk.align) (h₂ : al ∣ off) : Mem.Aligned m (.blk b off) al := by
   intro pl hc
-  have h := (hc.1 b blk hb).1
+  have h := (hc.1.1 b blk hb).1
   simp only [Mem.locOf]
   exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans h₁ (Nat.dvd_of_mod_eq_zero h)) h₂)
 
@@ -446,7 +446,7 @@ theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
     cases hdst
     rcases hal with hv | hal
     · cases hv
-    have := hal (fun _ => 8) (consistent_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
+    have := hal (fun _ => 8) (placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc
   | fltToFlt _ hsrc => cases hsrc
@@ -589,9 +589,10 @@ theorem small_consistent (m : Mem) (h : Small m) : Mem.Consistent m (fun b => 16
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [h.2]⟩
   · obtain ⟨h₁, h₂, h₃, h₄⟩ := h.1 b blk hb
     have hb8 : (b : Nat) < 8 := h₁
-    refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 _)), ?_, ?_, by simp [h₄]⟩
-    · exact (fun x : Nat => show 0 < 16 * (x + 1) by omega) b
-    · exact (fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂
+    have h0 := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 (b + 1)))
+    have hpos := (fun x : Nat => show 0 < 16 * (x + 1) by omega) b
+    have hle := (fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂
+    exact ⟨h0, hpos, Block.fits_of_le h0 hpos hle (by simp [h₄]), by simp [h₄]⟩
   · obtain ⟨-, h₂, -⟩ := h.1 b blk hb
     obtain ⟨-, h₂', -⟩ := h.1 b' blk' hb'
     have key : ∀ x y s s' : Nat, x ≠ y → s ≤ 16 → s' ≤ 16 →

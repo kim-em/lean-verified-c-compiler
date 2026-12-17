@@ -117,6 +117,14 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
   -- Returning from a `_Noreturn` function is undefined (`Step.retNoreturnUB`).
   by_cases hnr : (srcL ps).NoreturnFn a.fn
   · exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retNoreturnUB hnr, by simp⟩, .inl trivial⟩
+  -- Returning to the environment a value whose closure cannot be shared
+  -- is undefined (`Step.retOutShareUB`, issue #309).
+  by_cases hbad : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') ∧
+      C.noAbiTy (srcL ps).target a.fn.type.ret.ty = false ∧
+      ∃ m₁ r, C.ToAbiRet (srcL ps) ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) m a.fn.type.ret.ty.nonAtomic
+        v m₁ r ∧ ¬ ∃ m₃, (m₁.freeAll k.scopes).ExposeClosure [v] m₃
+  · obtain ⟨hne, hna, m₁, r, hto, hcl⟩ := hbad
+    exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retOutShareUB hne hna hto hcl, by simp⟩, .inl trivial⟩
   refine .inr ?_
   by_cases hin : ∃ dst k' a'' stk₀, stk' = .internal dst k' a'' :: stk₀
   · obtain ⟨dst, k', a'', stk₀, rfl⟩ := hin
@@ -147,6 +155,7 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
           rw [freeAll_ext, hk] at h₂'
           exact hx ⟨_, _, _, h₁', h₂'⟩
         | retNoreturnUB h => exact hnr h
+        | retOutShareUB hne' hna h₁ hcl => exact hbad ⟨hne', hna, _, _, h₁, hcl⟩
         | retOutUB _ _ _ hno =>
           obtain ⟨m₁, r, h⟩ := hr
           refine hno ⟨m₁.withExt m.extDefs, r, ?_⟩

@@ -501,7 +501,7 @@ theorem load_agg_oob_ub (r : RExpr) (m' : Mem) :
 /-- At offset 1 of the 24-byte block, aligned to 8, a `struct pt` fits
 but is misaligned in every placement. -/
 theorem mObj_misaligned : ¬ Mem.Aligned (mObj 24) (.blk 0 1) 8 := fun h => by
-  have hc := VerifiedCC.C.SemTests.consistent_one (objWith 24 (.object true) (.int 7)) 8 (by decide) (by decide)
+  have hc := VerifiedCC.C.SemTests.placement_one (objWith 24 (.object true) (.int 7)) 8 (by decide) (by decide)
     (by decide) (fun x hx => by simp [objWith, blk0] at hx)
   have := h _ hc
   simp [Mem.locOf] at this
@@ -1436,7 +1436,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
     .consAgg (c := 0) (n := 4) rfl (novol_flat rfl rfl rfl rfl) rfl (by decide) ⟨_, hcons⟩
       (padStore_refl (laidOut_flat rfl rfl) (by simp))
       (.mk (.blk rfl rfl rfl (by decide) fun pl hc => by
-        have := (hc.1 1 _ rfl).1; simpa [Mem.locOf, Mem.alloc, gMem, mem1] using this) rfl rfl) .nil
+        have := (hc.1.1 1 _ rfl).1; simpa [Mem.locOf, Mem.alloc, gMem, mem1] using this) rfl rfl) .nil
   have huniq : ∀ u d body, CallInTarget L2u gMem 64 u d body → u = 1 ∧ d = gF ∧ body = gBody := by
     rintro u d body ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩
     by_cases h0 : b = 0
@@ -1670,7 +1670,7 @@ theorem consistent_alloc (n al : Nat) (k : BlockKind) (hal : 4096 % al = 0) (hn 
     (Mem.empty.alloc n al [] k).1.Consistent (fun _ => 4096) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [Mem.alloc, Mem.update, Mem.empty] at hc⟩
   · by_cases h0 : b = 0 <;> simp [Mem.alloc, Mem.update, Mem.empty, h0] at hb
-    subst hb; exact ⟨hal, by show 0 < 4096; decide, hn, fun _ h => by cases h⟩
+    subst hb; exact Block.placed_of_le hal (by show 0 < 4096; decide) hn fun _ h => by cases h
   · by_cases h0 : b = 0 <;> by_cases h1 : b' = 0 <;> simp [Mem.alloc, Mem.update, Mem.empty, h0, h1] at hb hb'
     subst h0; subst h1; exact absurd rfl hne
 
@@ -1679,7 +1679,7 @@ parameter is allocated (block 0) and holds the argument's bytes. -/
 theorem bind_agg_param_ok : ∃ a' m', BindParams L X.act Mem.empty [ptParam] [.agg ones] a' m' [0] :=
   ⟨_, _, .consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, consistent_alloc 16 8 _ rfl (by decide)⟩
     (padStore_refl (laidOut_flat rfl rfl) ones_def) (.mk (.blk rfl rfl rfl (by decide) fun pl hc => by
-      have := (hc.1 0 _ rfl).1; simpa [Mem.locOf, Mem.alloc, Mem.empty] using this) rfl rfl) .nil⟩
+      have := (hc.1.1 0 _ rfl).1; simpa [Mem.locOf, Mem.alloc, Mem.empty] using this) rfl rfl) .nil⟩
 
 def vsVar : LocalVar := { name := "v", type := vsTy, align := 4, loc := default }
 def vsParam : Param := { var := vsVar, incoming := vsTy }

@@ -2115,10 +2115,10 @@ theorem smallAt_consistent (m : Mem) (h : SmallAt m) : Mem.Consistent m (fun b =
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [h.2]⟩
   · obtain ⟨h₁, h₂, h₃, h₄⟩ := h.1 b blk hb
     have hb8 : (b : Nat) < 8 := h₁
-    refine ⟨Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 _)), ?_, ?_, ?_⟩
-    · exact (fun x : Nat => show 0 < 16 * (x + 1) by omega) b
-    · exact (fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from
-        Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂
+    refine Block.placed_of_le (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 _)))
+      ((fun x : Nat => show 0 < 16 * (x + 1) by omega) b)
+      ((fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from
+        Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂) ?_
     · intro a ha; rcases h₄ with h₄ | h₄ <;> rw [h₄] at ha <;> cases ha; rfl
   · obtain ⟨-, h₂, -⟩ := h.1 b blk hb
     obtain ⟨-, h₂', -⟩ := h.1 b' blk' hb'
@@ -2318,7 +2318,7 @@ theorem knr_atomic_bool_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody) 
       ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 1 = [.int 1] := by
   refine ⟨_, _, .cons rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
-  case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
+  case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
   refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by vdecide) rfl
   by_cases h0 : b = 0
   · subst h0; cases h; exact ⟨by vdecide, by vdecide, by vdecide, by vdecide, by vdecide, fun a ha => by cases ha⟩
@@ -2338,7 +2338,7 @@ theorem knr_atomic_float_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody)
   refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 r) rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ rfl rfl
     (by vdecide) rfl rfl (.f64f32 hr) (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl) .nil,
     fun bk h => by injection h with h; subst h; rfl⟩
-  case al1 => intro pl hc; exact (hc.1 0 _ rfl).1
+  case al1 => intro pl hc; exact (hc.1.1 0 _ rfl).1
   refine SemTestsVolatile.consistent2 (fun b bk h => ?_) (by vdecide) rfl
   by_cases h0 : b = 0
   · subst h0; cases h; exact ⟨by vdecide, by vdecide, by vdecide, by vdecide, by vdecide, fun a ha => by cases ha⟩

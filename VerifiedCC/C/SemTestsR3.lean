@@ -364,6 +364,15 @@ theorem fragMem_consistent : Mem.Consistent fragMem (fun b => if b = 1 then 0x7F
     · simp [fragMem] at hb hb'; subst hb; subst hb'; simp [fragBlk, tgtBlk, blk0]
     · exact absurd rfl hne
 
+/-- `fragMem_consistent`'s placement is bounded, so it counts. -/
+theorem fragMem_placement : Mem.Placement fragMem (fun b => if b = 1 then 0x7FFFFFFC else 16) :=
+  Mem.placement_of_bounded fragMem_consistent fun b blk hb => by
+    by_cases h0 : b = 0
+    · subst h0; simp [fragMem] at hb; subst hb; simp [fragBlk, blk0, Mem.addrBound]
+    · by_cases h1 : b = 1
+      · subst h1; simp [fragMem] at hb; subst hb; simp [tgtBlk, blk0, Mem.addrBound]
+      · simp [fragMem, h0, h1] at hb
+
 /-- After the read of `x` exposes block 1. -/
 def fragMem₂ : Mem := fragMem₁.update 1 { tgtBlk with addr := some 0x7FFFFFFC, exposed := true }
 
@@ -397,7 +406,7 @@ placement is the implementation's choice, not angelic (`RedUB.placed`). -/
 theorem compound_placement_ub :
     RedUB ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) []]) fragMem := by
   refine .placed (.step (b := 1) (a := 0x7FFFFFFC) (.fresh (blk := tgtBlk) (by simp [fragMem]) rfl rfl
-    ⟨by decide, by decide, by decide, fun b' blk' a' hne hb _ _ => ?_, _, fragMem_consistent, rfl⟩) .refl)
+    ⟨by decide, by decide, by decide, fun b' blk' a' hne hb _ _ => ?_, _, fragMem_placement, rfl⟩) .refl)
     ⟨by simp [RExpr.done], rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, _, rfl⟩⟩ ?_
   · by_cases h0 : b' = 0
     · subst h0; simp [fragMem] at hb; subst hb; simp [fragBlk, blk0] at *

@@ -1275,6 +1275,7 @@ theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Optio
     | initZeroBF => exact ⟨_, rfl⟩
     | initZero hsub => rw [ha] at hsub; cases hsub
     | initZeroVol hsub => rw [ha] at hsub; cases hsub
+    | initZeroVolUB hsub => rw [ha] at hsub; cases hsub
     | initZeroSplit hsub => rw [ha] at hsub; cases hsub
 
 def outerTy : QualType := .mk (.composite 2) {} none

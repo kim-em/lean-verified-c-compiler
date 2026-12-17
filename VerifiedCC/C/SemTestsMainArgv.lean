@@ -38,8 +38,11 @@ and the array `argv` at `0x2000`, `0x3000` and `0x4000`:
   strings or do not fit in the address space), `args2_mem` (the objects of
   `"a"` and `"xy"` and the array, of 2, 3 and 24 bytes), `argStrs_shared` (the strings are the environment's, shared,
   exposed and at their addresses: `Mem.allocArg`);
-* parameters that cannot be placed: `params_unplaceable_ub` (an argument
-  filling the address space: startup is undefined, `CStep.bootParamsUB`);
+* a parameter that does not fit the address space on its own:
+  `params_unfit_ub` (startup is undefined, `CStep.bootParamsUB`);
+* an argument filling the address space below `Mem.addrBound`: `mFill`,
+  beside which `SemTestsDeep.params_place_beyond` still places `main`'s
+  parameters, above the bound (issue #309);
 * `volatile int argc`: `vol_argc_booted` (booted, the parameter written
   by a volatile write first, `volEntry`);
 * no arguments: `boot_no_args` (from an initial state of the closed
@@ -120,8 +123,9 @@ theorem consistent_grid (m : Mem)
     (hc : m.constraints = []) : Mem.Consistent m (fun b => 4096 * (b + 1)) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [hc]⟩ <;> simp only []
   · obtain ⟨h1, h2, h3, h4⟩ := h b blk hb
-    refine ⟨?_, Nat.mul_pos (by decide) (Nat.succ_pos _), grid_bound b _ h1 h2, fun a ha => (h4 a ha).symm⟩
-    exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h3) (Nat.dvd_mul_right _ _))
+    exact Block.placed_of_le
+      (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h3) (Nat.dvd_mul_right _ _)))
+      (Nat.mul_pos (by decide) (Nat.succ_pos _)) (grid_bound b _ h1 h2) fun a ha => (h4 a ha).symm
   · exact grid_disj b b' _ _ hne (h b blk hb).2.1 (h b' blk' hb').2.1
 
 /-! ### Startup -/
@@ -345,7 +349,10 @@ the closed program (`startup_mem`, `LAV_wf`). -/
 theorem args2_initial : closedInit (LAV) (.start m₀ args2) :=
   ⟨LAV_wf, m₀, args2, startup_mem, by unfold ProgArgs.OK args2; decide, ⟨_, _, args2_mem⟩, rfl⟩
 
-/-! ### Parameters that cannot be placed -/
+/-! ### Arguments that fill the address space
+
+`SemTestsDeep.params_place_beyond` places `main`'s parameters beside
+them (issue #309). -/
 
 /-- `main`'s block at address 1. -/
 def mainBlk1 : Block := { mainBlk with addr := some 1 }
@@ -364,7 +371,7 @@ theorem mFill_consistent (s : List (BitVec 8)) (hs : s.length = 2 ^ 47 - 19) :
     Mem.Consistent (mFill s) plFill := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [mFill, Mem.allocArg, Mem.update, mF0]⟩
   · rcases b with _ | _ | _ | b <;> simp [mFill, Mem.allocArg, Mem.update, mF0, mainBlk1, mainBlk] at hb <;>
-      subst hb <;> simp [plFill, hs, Mem.addrBound]
+      subst hb <;> simp [plFill, hs, Mem.addrBound, Block.Fits]
   · rcases b with _ | _ | _ | b <;> rcases b' with _ | _ | _ | b' <;>
       simp [mFill, Mem.allocArg, Mem.update, mF0, mainBlk1, mainBlk] at hb hb' hne <;>
       subst hb hb' <;> simp [plFill, hs]
@@ -385,34 +392,29 @@ arguments, `mPZ`. -/
 theorem static_init_ub_at_boot (E : EnvSpec) : CStep SemTestsR2.LPA E (.start mPA []) none (.run .wrong []) :=
   .bootUB (.mk .nil ⟨_, consistent_grid _ mPZ_grid rfl⟩) (fun h => SemTestsR2.static_init_ops_ub mPZ rfl h.2)
 
-/-- **Startup is undefined when the parameters of `main` cannot be
-placed** (`CStep.bootParamsUB`, "object too large to place"): the
-argument fills the address space, so no placement holds `argc`. -/
-theorem params_unplaceable_ub (E : EnvSpec) (s : List (BitVec 8)) (hs : s.length = 2 ^ 47 - 19) :
-    CStep (LAV) E (.start mF0 [s]) none (.run .wrong []) := by
-  have hm : ArgsMem mF0 [s] (mFill s) 2 := .mk (.cons .nil) ⟨_, mFill_consistent s hs⟩
-  have hd : MainDef (LAV) mF0 0 (avMain) (avBody) :=
+/-- `int argc` with the alignment 0, which no object has
+(`Block.Fits`): a parameter no placement holds. -/
+def pArgc0 : Param := ⟨{ name := "argc", type := intTy, align := 0, loc := default }, intTy, false⟩
+
+/-- **Startup is undefined when a parameter of `main` does not fit the
+address space on its own** (`CStep.bootParamsUB`): `argc` of alignment
+0 has no placement, so it cannot be bound. A parameter that fits is
+always placed, beside any arguments (`SemTestsDeep.params_place_beyond`,
+issue #309). -/
+theorem params_unfit_ub (E : EnvSpec) : CStep (LAV #[pArgc0, pArgv]) E (.start m₀ args2) none (.run .wrong []) := by
+  have hd : MainDef (LAV #[pArgc0, pArgv]) m₀ 0 (avMain #[pArgc0, pArgv]) (avBody #[pArgc0, pArgv]) :=
     ⟨0, _, blockOf_main _, rfl, rfl, rfl, .inr ⟨_, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
-  refine .bootParamsUB hm (startupOK_LAV _ _) hd ?_
+  refine .bootParamsUB args2_mem (startupOK_LAV _ _) hd ?_
   rintro ⟨a, m₂, bs, h⟩
-  have ha : mainArgs (avBody) [s] 2 = [.int 1, .ptr (.blk 2 0)] := rfl
-  rw [ha] at h
   cases h with
-  | consFlt _ _ _ _ hty => cases hty
-  | cons hsz _ hpl =>
-    rw [show sizeOf (LAV).target pArgc.var.type.ty = some 4 from rfl] at hsz
-    cases hsz
+  | cons _ _ hpl =>
     obtain ⟨pl, hc⟩ := hpl
-    have h0 := hc.1 0
-    have h1 := hc.1 1
-    have h2 := hc.1 2
-    have h3 := hc.1 3
-    have d0 := hc.2.1 3 0
-    have d1 := hc.2.1 3 1
-    have d2 := hc.2.1 3 2
-    simp [mFill, Mem.allocArg, Mem.update, Mem.alloc, mF0, mainBlk1, mainBlk, hs, Mem.addrBound,
-      Mem.lifetimesOverlap] at h0 h1 h2 h3 d0 d1 d2
-    omega
+    have := (hc.1 mA.next _ (by simp only [Mem.alloc, Mem.update, ↓reduceIte]; rfl)).2.2.1.1
+    exact absurd this (by simp [pArgc0])
+  | consFlt _ _ hpl =>
+    obtain ⟨pl, hc⟩ := hpl
+    have := (hc.1 mA.next _ (by simp only [Mem.alloc, Mem.update, ↓reduceIte]; rfl)).2.2.1.1
+    exact absurd this (by simp [pArgc0])
 
 /-! ### Reads -/
 
@@ -551,7 +553,7 @@ theorem huge_arg_not_initial (L : Linked) (m : Mem) (s : List (BitVec 8)) (hs : 
   rcases hs' with _ | ⟨hs'⟩
   cases hs'
   have h := hc.1 m.next
-  simp [Mem.allocArg, Mem.update, Mem.addrBound] at h
+  simp [Mem.allocArg, Mem.update, Mem.addrBound, Block.Fits] at h
   omega
 
 /-- The strings and the array are the environment's storage, shared with
