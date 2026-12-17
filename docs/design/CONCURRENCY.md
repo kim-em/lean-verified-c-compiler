@@ -663,7 +663,7 @@ anyway; section 5.3 and 7.2 give the argument.
    after it blocks too: with two such workers, the one that ends first ends and is
    joined as usual (observed). The design follows it (2.1). It binds only the runtime.
 25. **The last thread cannot be joined while its exit processing runs
-   (follows the pinned runtime).** 7.26.5.5p2 ends the program "after
+   (follows the pinned runtime).** 7.26.5.5p5 ends the program "after
    the last thread has been terminated", so the thread has ended before
    the `atexit` handlers run, and a join of it by a thread a handler
    creates would return at once by 7.26.5.6p2. On the pinned glibc the
@@ -744,7 +744,9 @@ a defined program undefined, because decision 72 forbids a spurious
 treated as a non-`volatile` access. **The volatile access is not in
 the trace**, and the theorems do not promise it. Each has a regression
 showing that the program does not go `wrong` and makes no `Event.vol`
-for that access. Ruled by the coordinator, after round 90.
+for that access, and that the compiled program, run on the target
+model, completes: the target admits the access with no volatile event
+(5.2). Ruled by the coordinator, after round 90.
 
 - **A `volatile atomic_flag` reached through a `void *`** by
   `atomic_flag_clear` or `atomic_flag_test_and_set` (and their
@@ -3744,12 +3746,16 @@ offset, size, read or write). That is `Mem.Load`, `Mem.Store` and
 `Mem.Initialise`, and also the rules that read and write bytes directly:
 `Red.memcpy` uses `Mem.getBytes` and `Mem.setBytes` on blocks
 (`VerifiedCCSpec/C/Expr.lean`), and does not go through the scalar
-operations. PR C3 therefore routes every direct use of a block's
+operations, and the aggregate operations `Mem.LoadAgg`, `Mem.StoreAgg`
+and `Mem.InitAgg` (`VerifiedCCSpec/C/Mem.lean`) access bytes directly
+too, so they journal their whole ranges. PR C3 therefore routes every direct use of a block's
 contents in `Expr.lean` and `Step.lean` through two journalled
 operations, `Mem.ReadBytes` and `Mem.WriteBytes`, or journals the range
 in the rule. A check in its tests lists the uses of `Block.contents`,
-`getBytes` and `setBytes` outside `Mem.lean`, and fails on an unjournalled
-one. A regression test journals both ranges of a `memcpy` that leaves
+`getBytes` and `setBytes` everywhere, `Mem.lean` included, and fails on
+one outside the journalled operations. A litmus test copies a shared
+structure as a whole (`dst = shared`) while a peer writes one member
+with no ordering, and expects the race. A regression test journals both ranges of a `memcpy` that leaves
 memory unchanged (copying an object onto an equal one), whose read would
 otherwise leave no trace. The sequential semantics ignores the journal,
 and its rules do not change, with one exception. `Red.compoundRead`
@@ -4206,22 +4212,25 @@ Steps:
   `Tso.MainTls`) and removed at `threadEnd`, and the check covers them
   too; a negative test has an unmarked instruction of a spawned thread
   access its instance of a `volatile _Thread_local` object and checks
-  that the image is rejected. **An inline atomic operation that the
-  source treats as non-volatile is the exception** (1.4, decision 72):
-  a volatile flag or `_Atomic` object reached through `void *` gets an
-  atomic label with no `Event.vol`, though its target access touches a
-  volatile range. The image records the instructions that lower inline
-  atomic operations, in a table like `vol`, and such an instruction may
-  touch a volatile range with no volatile event. It is matched to the
-  source step's atomic label at that address, neither erased nor matched
-  as a volatile event. The source decides the match: a recorded
-  instruction whose source step makes a volatile event has no match, so
-  recording a genuine volatile access only makes the theorem
-  unprovable. Unrecorded instructions keep the check. A TLS regression
-  passes a spawned thread's `volatile _Thread_local atomic_flag` through
-  `void *` to an inline `atomic_flag_clear` on a peer, and checks that
-  the image is accepted, that the trace has no volatile event for the
-  clear, and that the flag is clear afterwards.
+  that the image is rejected. **An access that the source treats as
+  non-volatile is the exception** (1.4, decision 72): a volatile flag or
+  `_Atomic` object reached through `void *` gets no `Event.vol`, though
+  its target access touches a volatile range, fixed or live TLS. The
+  image records the instructions that lower inline atomic operations,
+  the inline flag operations among them, in a table like `vol`. Such an
+  instruction may touch a volatile range with no volatile event, and it
+  is matched to the source step's access at that address (its atomic
+  label, or the journalled byte access of the inline flag lowering),
+  neither erased nor matched as a volatile event. The source decides
+  the match: a recorded instruction whose source step makes a volatile
+  event has no match, so recording a genuine volatile access only makes
+  the theorem unprovable. Unrecorded instructions keep the check.
+  Regressions pass a static `volatile atomic_flag`, and a spawned
+  thread's `volatile _Thread_local atomic_flag`, through `void *` to an
+  inline `atomic_flag_clear` on a peer. Each checks that the image is
+  accepted, that the compiled program completes on the target model,
+  that the trace has no volatile event for the clear, and that the flag
+  is clear afterwards.
   `Open.Step.vol` today needs exactly one data access (`OutA … [a]`),
   so a read-modify-write instruction has no `vol` step. The `seq_cst`
   store to a `volatile _Atomic` object is an `xchg` with memory (7.1),
@@ -4390,7 +4399,19 @@ Steps:
     it takes the target trace, builds the matching source execution
     through the simulation, and checks that this execution's S places
     the helper's store before the peer's load, so a simulation that
-    linearised the store at the fence's retirement would fail it. The other
+    linearised the store at the fence's retirement would fail it.
+    **The store's effect does not wait for the return.** A peer can read
+    the committed value and end the process (`_Exit`) before the storing
+    thread's `mfence` retires or its call returns, so the target trace
+    has the effect and no `extRet` for it. So a helper's memory
+    operations are applied by an `envStep` of the calling thread while
+    its call is pending (as the condition wait's first step is, 2.2),
+    and its `extRet` applies none. The simulation maps the commit to
+    that `envStep`, and the return, if it comes, to the `extRet`. A
+    fixed-schedule test lets the peer read the new value after the
+    commit and call `_Exit` before the `mfence`, and checks that the
+    matching source execution has the store's `envStep` and no `extRet`
+    for the storing thread. The other
     dispatch paths are outside the theorem, and the premise keeps out
     two faults they have on supported programs: without AVX the load
     is a `lock cmpxchg16b`, which needs writable memory and so faults on
@@ -5565,8 +5586,9 @@ simulation proof, not of a particular pass:
   other in the first version, even where C would allow it (two adjacent
   relaxed loads of one location).
 - Register promotion, GVN of loads, LICM and dead-store elimination of
-  **non-atomic** shared accesses within a region between sync events are
-  allowed. They are exactly the transformations DRF justifies (5.1.2.4
+  **non-atomic, non-`volatile`** shared accesses within a region between
+  sync events are allowed. `volatile` accesses keep their events, as
+  under the sequential theorems. They are exactly the transformations DRF justifies (5.1.2.4
   NOTE 18, p36).
 
 ## 8. Validation
