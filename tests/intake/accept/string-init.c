@@ -5,9 +5,10 @@
    (6.7.9p21); a static array holds the same bytes from startup. The
    literal of `sizeof "abc"` is never evaluated. Wide and UTF-16/32
    literals initialise arrays of their element types. The checksums are
-   reduced modulo a prime, so no signed arithmetic overflows. At the end
-   every element of every array outside the loop is printed (the `dump`
-   helpers), so each copied unit and each zero-filled element is compared
+   reduced modulo a prime after each step, so the previous remainder is
+   below 1000003 and `t * 31 + c` fits an int: no signed arithmetic
+   overflows. At the end every element of every array outside the loop
+   is printed (the hexadecimal helpers dc, du, ds, dw and di), so each copied unit and each zero-filled element is compared
    with gcc's; the loop's arrays, rewritten on each pass, are checked
    element by element in place on each pass. */
 int putchar(int c);
@@ -92,7 +93,7 @@ int main(void) {
   char c[3] = "abc";
   if (c[2] != 'c') return 3;
   if (sizeof "abc" != 4) return 4;
-  /* sizeof of wide literals: the code units and the null, each of the
+  /* sizeof of wide and UTF-8 literals: the code units and the null, each of the
      element's size (6.4.5p6, 6.5.3.4p4): a surrogate pair is two UTF-16
      units, U+00E9 two UTF-8 units. */
   if (sizeof L"ab" != 12 || sizeof u"\U0001F600" != 6 || sizeof U"ab" != 12 || sizeof u8"\u00e9" != 3) return 36;
@@ -119,7 +120,7 @@ int main(void) {
   unsigned char hi[] = "\xff\x80\x7f";
   if (hi[0] != 255 || hi[1] != 128 || hi[2] != 127 || hi[3] != 0) return 7;
   signed char sc[] = "\xff";
-  if (sc[0] != -1) return 8;
+  if (sizeof sc != 2 || sc[0] != -1) return 8;
   int w[4] = L"ab";
   if (w[0] != 'a' || w[1] != 'b' || w[2] != 0 || w[3] != 0) return 9;
   unsigned short u16[] = u"\x1234z";
@@ -164,6 +165,7 @@ int main(void) {
   }
   if (t != 3 * ('p' + 'q')) return 13;
   /* Statics, and arrays passed to a function compiled by gcc. */
+  if (sizeof g != 7 || sizeof ls != 12) return 45;
   puts_n(g); puts_n(gs); puts_n(ls);
   if (gu[0] != 255 || gu[2] != 0) return 14;
   if (gw[0] != 0x1234 || gw[1] != 0xabcd || gw[2] != 0 || gw[3] != 0) return 20;

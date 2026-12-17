@@ -442,7 +442,8 @@ theorem string_unit_rejected :
 /-! Arrays initialised from string literals (the strings slice, C17
 6.7.9p14, p15) are in: a string step of an automatic array
 (`InitStep.string`, checked by `compInitStep` and `strArrOk`) and the
-flattened string initialiser of a static one (`StaticInit.string`). Such
+typed string initialiser of a static one (`StaticInit.string`, its code
+units; the startup bytes are `GlobalInit.flat`). Such
 an initialiser carries the code units and references no literal object;
 an unreferenced `Program.strings` entry the elaboration may still record
 (brace elision into a nested member) is removed by `prune`, so the unit
@@ -540,8 +541,9 @@ theorem string_arr_kind :
   decide +kernel
 
 /-- A string step whose path names no subobject (a member of `char[3]`),
-or a member that does not fit in its object (a synthetic structure of 2
-bytes with a `char[3]` member, C17 6.7.9p2's containment), is refused,
+or a member that does not fit in its object (an `initFits` test on a
+synthetic layout: a structure of 2 bytes with a `char[3]` member, which
+no C layout gives, C17 6.7.2.1p15, 6.5.3.4p4), is refused,
 each with its own reason, though its units and count are valid. -/
 private def shortS : Composite :=
   { tag := none, isUnion := false,

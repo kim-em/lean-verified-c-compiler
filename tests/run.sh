@@ -2184,8 +2184,9 @@ if [ -e "$so" ] && LC_ALL=C objdump -t "$so" > "$out/strinit.syms"; then
   # of `TAG.s`, TAG the unit's tag (`CUnit.tagOf`: the stem, `_`, the
   # path's hash in hexadecimal).
   sym() { awk -v s="$1" -v q="${2:-}" '(q == "" && $NF == s) || (q != "" && $NF ~ ("^string_init_[0-9a-f]+[.]" s "$")) { print $(NF-2) ":" $2 }' "$out/strinit.syms"; }
-  # The tags of the two qualified symbols: one, the unit's, which its
-  # static function `sum` (a text label, `Open.localLabel`) carries too.
+  # The tags of the two qualified symbols: one shared tag of the expected
+  # shape, which the unit's static function `sum` (a text label,
+  # `Open.localLabel`) carries too.
   tags=$(awk '$NF ~ /^string_init_[0-9a-f]+[.](gs|gcw|sum)$/ { sub(/[.][^.]*$/, "", $NF); print $NF }' "$out/strinit.syms" | sort -u | wc -l)
   nsym=$(awk '$NF ~ /^string_init_[0-9a-f]+[.](gs|gcw|sum)$/' "$out/strinit.syms" | wc -l)
   [ "$nsym" = 3 ] || tags=0
@@ -2193,7 +2194,8 @@ if [ -e "$so" ] && LC_ALL=C objdump -t "$so" > "$out/strinit.syms"; then
      && [ "$(sym gs q)" == .data:l ] && [ -z "$(sym gs)" ] && [ -z "$(sym gcw)" ] && [ "$tags" = 1 ]; then
     pass "intake: string-initialised arrays: const ones in .rodata, writable ones in .data, external ones global, internal ones local"
   else fail "intake: string array placement: gc $(sym gc), g $(sym g), gcw $(sym gcw q) $(sym gcw), gs $(sym gs q) $(sym gs)"; fi
-else fail "intake: string array placement: no object from the accept loop ($so)"; fi
+elif [ ! -e "$so" ]; then fail "intake: string array placement: no object from the accept loop ($so)"
+else fail "intake: string array placement: objdump -t failed on $so"; fi
 # glibc's <string.h>, <stdio.h> and <stdlib.h> declarations with const and
 # restrict parameters are in the slice when called (the qualifiers slice,
 # docs/design/SLICES.md, *Qualifiers*); hosted, so this one is checked,
@@ -2269,7 +2271,8 @@ done
 # the driver's summary last), each [slice.init] at line 8.
 e="$out/reject-string-init-volatile.c.err"
 if [ -f "$e" ] && grep -F -- "[slice.init]" "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
-   && ! grep -v -F -- "/string-init-volatile.c:8:" "$out/s2.err" > /dev/null \
+   && ! PRE="$root/tests/intake/reject/string-init-volatile.c:8:" awk 'BEGIN { pre = ENVIRON["PRE"] }
+        !(index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+: error: /) { bad = 1 } END { exit !bad }' "$out/s2.err" \
    && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
   pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
 else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
@@ -2283,7 +2286,8 @@ for n in init-order-string string-init-order string-init-utf16-long string-init-
   else fail "intake: $n.c: status $(cat "$e.st" 2>/dev/null), $(tail -1 "$e" 2>/dev/null)"; fi
 done
 e="$out/reject-string-init-volatile-designator.c.err"
-if [ -f "$e" ] && has -F "outside the slice (1 reason above)" < "$e" && ! grep -q -F -- "[slice.init]" "$e"; then
+if [ -f "$e" ] && has -F "outside the slice (1 reason above)" < "$e" && [ "$(grep -c ': error: ' "$e")" = 1 ] \
+   && grep ': error: ' "$e" | has -E '\[slice\.volatile-designator\]$'; then
   pass "intake: a designated volatile string initialiser is refused by the driver alone"
 else fail "intake: string-init-volatile-designator.c: $(head -3 "$e" 2>/dev/null)"; fi
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)

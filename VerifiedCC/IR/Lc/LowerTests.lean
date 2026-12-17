@@ -1733,24 +1733,29 @@ def initAligns : Lc.Stmt → List Nat
   | .block b | .loop b | .scope _ b | .label _ b | .switch _ b | .case _ _ _ b | .dflt _ b => initAligns b
   | _ => []
 
-/-- The slot of a pointer and its offset there, from the `ptrAdd`s of
-a constant offset seen so far (`env`, by temporary). -/
-def slotOff (env : List (Nat × (Nat × Int))) : IR.Expr .ptr → Option (Nat × Int)
-  | .slot s => some (s, 0)
+/-- The slot of a pointer, its offset there, and whether a variable
+index was added to it, from the `ptrAdd`s seen so far (`env`, by
+temporary). -/
+def slotOff (env : List (Nat × (Nat × Int × Bool))) : IR.Expr .ptr → Option (Nat × Int × Bool)
+  | .slot s => some (s, 0, false)
   | .temp x => env.lookup x.idx
   | _ => none
 
 /-- The destinations of a statement's stores, in order: `init s:o` for
-an `init` at offset `o` of slot `s` (`init ?` when the address is not a
-constant offset, as in a loop), and `base s:o` for the base, at offset
-`o` of slot `s`, of a `ptrAdd` by a variable index (a zero loop's). -/
-def initDests : Lc.Stmt → List (Nat × (Nat × Int)) → List String × List (Nat × (Nat × Int))
+an `init` at offset `o` of slot `s`, `init s:o+i` for one through the
+pointer a `ptrAdd` of a variable index made from offset `o` of slot `s`
+(a zero loop's store), `init ?` for any other address; and `base s:o`
+for each such `ptrAdd`. -/
+def initDests : Lc.Stmt → List (Nat × (Nat × Int × Bool)) → List String × List (Nat × (Nat × Int × Bool))
   | .instr (.ptrAdd x p k sc _), env => match slotOff env p, UnionZero.cInt? k with
-    | some (s, o), some c => ([], (x.idx, (s, o + c * sc)) :: env)
-    | some (s, o), none => ([s!"base {s}:{o}"], env)
-    | none, _ => ([], env)
+    | some (s, o, false), some c => ([], (x.idx, (s, o + c * sc, false)) :: env)
+    | some (s, o, false), none => ([s!"base {s}:{o}"], (x.idx, (s, o, true)) :: env)
+    | _, _ => ([], env)
   | .instr (.init a _ _), env =>
-    ([match slotOff env a with | some (s, o) => s!"init {s}:{o}" | none => "init ?"], env)
+    ([match slotOff env a with
+      | some (s, o, false) => s!"init {s}:{o}"
+      | some (s, o, true) => s!"init {s}:{o}+i"
+      | none => "init ?"], env)
   | .seq a b, env => let (l, e) := initDests a env; let (l', e') := initDests b e; (l ++ l', e')
   | .ite _ a b, env => let (l, e) := initDests a env; let (l', e') := initDests b e; (l ++ l', e')
   | .block b, env | .loop b, env | .scope _ b, env | .label _ b, env | .switch _ b, env
@@ -1781,13 +1786,14 @@ def strSrc2 : String :=
 -- 0:9, `w` at 1:0, `v` at 2:0 and its tail at 2:4 (the last three bases
 -- are the `return`'s element reads).
 #guard (bodyOf strSrc2 "g").map (initDests · [] |>.1) =
-  some ["base 0:0", "init ?", "init 0:0", "init 0:1", "init 0:9", "init 1:0", "init 2:0", "init 2:4",
+  some ["base 0:0", "init 0:0+i", "init 0:0", "init 0:1", "init 0:9", "init 1:0", "init 2:0", "init 2:4",
     "base 0:1", "base 1:0", "base 2:0"]
 -- For `strSrc` (`s` slot 0, `t` 1, `u` 2, `w` 3): `s`'s pieces at 0, 8,
--- 16, 20 and 22, its zero loop from 0:23; `t` at 1:0; `u` at 2:0, its
+-- 16, 20 and 22, its zero loop from 0:23 storing through the loop's pointer
+-- (`0:23+i`); `t` at 1:0; `u` at 2:0, its
 -- one-element tail at 2:2; `w` at 3:0 (then the `return`'s reads).
 #guard (bodyOf strSrc "f").map (initDests · [] |>.1) =
-  some ["init 0:0", "init 0:8", "init 0:16", "init 0:20", "init 0:22", "base 0:23", "init ?", "init 1:0", "init 2:0",
+  some ["init 0:0", "init 0:8", "init 0:16", "init 0:20", "init 0:22", "base 0:23", "init 0:23+i", "init 1:0", "init 2:0",
     "init 2:2", "init 3:0", "base 0:0", "base 1:0", "base 2:0", "base 3:0"]
 #guard (bodyOf strSrc2 "g").map (UnionZero.consts · |>.2) = some [0, 0x6867666564636261, 0, 0x10ffff, 0x1234, 0]
 end VerifiedCC.IR.Lc.LowerTests

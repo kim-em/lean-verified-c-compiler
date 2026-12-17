@@ -632,8 +632,11 @@ adds what `C.Step.initString` asks beyond them (`Slice.strArrOk`:
 `count = min n units.size`, `units.size ≤ n + 1`, no volatile part or
 enclosing volatile object, a non-enumerated `.int` element type) and
 restrictions of its own, an integer kind of the slice (`intKindOk`) and
-no row of an array of arrays (`rowsOnPath`); `Typed.initStep` states them for the
-proofs (`Typed.strStep_facts`). `Scoped` follows from `Typed` and `InSlice`
+no row of an array of arrays (`rowsOnPath`). `Typed.initStep` states
+the subobject, its fit, the kind, the volatility and the counts for the
+proofs (`Typed.strStep_facts`); the row restriction is
+`Slice.compInitStep`'s alone (a step into a row of `char a[2][3]`
+passes `Typed.initStep`). `Scoped` follows from `Typed` and `InSlice`
 (`Proof.WellTyped.scoped_of_typed`, so `scoped_of_wt` from `WellTyped`):
 its scoping is `Typed.func`'s `stmtScoped`, and the slice admits an
 integer conversion kind only between integer types (`Slice.checkConv`),

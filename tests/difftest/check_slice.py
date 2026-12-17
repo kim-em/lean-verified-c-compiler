@@ -26,16 +26,16 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   milestone 4). strinit allows the forms gen_slice.py's `strinit`
   feature writes, matched trivially, token by token (`strinit_ok`): a
   declaration `[static] char NAME[] = LIT;` or `NAME[N] = LIT;` (`char`
-  or `unsigned char`) starting a statement of a block or a file-scope
-  declaration (after `;`, `{` or `}` of a block, outside parentheses and
-  an initialiser's braces),
+  or `unsigned char`) after `;`, `{` or `}` or at the file's start,
   N a positive decimal constant of at most four digits, no leading zero,
   at least the literal's number of decoded code units (explicit zero
   units included, the appended null not), `static` only at file scope;
   and `sizeof LIT` as the first of at least two arguments of a call in a
-  function body (after a header `int NAME (...)`, `void NAME (...)` or
-  `int * NAME (...)`), followed by a comma, in a complete call (its `)`
-  before any `;` or brace, an argument after each comma at its level) (`dt_add(sizeof LIT, ...)`). LIT is
+  function body (after a whole header `[static] int NAME (...)`,
+  `[static] void NAME (...)` or `[static] int * NAME (...)`), followed by
+  a comma (`dt_add(sizeof LIT, ...)`). The check does not parse: a
+  sequence of these tokens gcc rejects may pass it, and difftest's gcc
+  compile then classifies the program invalid. LIT is
   a run of adjacent literals, each of letters, digits, spaces and
   three-digit octal escapes up to `\377`, and an optional final
   two-digit hex escape. Any other
@@ -216,68 +216,37 @@ def lit_run(toks, i):
     return i, units
 
 
+def match_open(toks, k):
+    """The index of the `(` matching the `)` at toks[k], or -1."""
+    n = 0
+    while k >= 0:
+        n += {")": 1, "(": -1}.get(toks[k][2], 0)
+        if n == 0:
+            return k
+        k -= 1
+    return -1
+
+
 def fn_header(toks, k):
-    """Whether the `{` at toks[k] opens a function body: it follows `)`,
-    whose `(` follows a name, after `int`, `void` or `int *`."""
+    """Whether the `{` at toks[k] opens a function body: it follows a whole
+    header of the generator's forms, `[static] int NAME (...)`, `[static]
+    void NAME (...)` or `[static] int * NAME (...)`, which starts the file
+    or follows `;` or `}`."""
     if k == 0 or toks[k - 1][2] != ")":
         return False
-    o, n = k - 1, 0
-    while o >= 0:
-        n += {")": 1, "(": -1}.get(toks[o][2], 0)
-        if n == 0:
-            break
-        o -= 1
+    o = match_open(toks, k - 1)
     if o < 2 or not is_name(toks[o - 1]):
         return False
-    r = toks[o - 2][2]
-    return r in ("int", "void") or (r == "*" and o >= 3 and toks[o - 3][2] == "int")
-
-
-def call_ok(toks, o):
-    """Whether the `(` at toks[o] opens a complete argument list: its
-    matching `)` comes before any `;`, `{` or `}`, and every comma at its
-    level is followed by an argument (not by `,` or `)`)."""
-    n = 0
-    for k in range(o, len(toks)):
-        v = toks[k][2]
-        if v in (";", "{", "}"):
+    j = o - 2
+    if toks[j][2] == "*":
+        j -= 1
+        if j < 0 or toks[j][2] != "int":
             return False
-        if v == "(":
-            n += 1
-        elif v == ")":
-            n -= 1
-            if n == 0:
-                return True
-        elif v == "," and n == 1 and (k + 1 >= len(toks) or toks[k + 1][2] in (",", ")")):
-            return False
-    return False
-
-
-def decl_ctx(toks):
-    """For each token, whether a declaration may start there: outside
-    parentheses, at file scope or directly in a block (not in an
-    initialiser's braces), and after `;`, `{` or `}` of a block (or the
-    file's start)."""
-    ok, stack, paren, last = [], [], 0, None
-    for k, t in enumerate(toks):
-        v = t[2]
-        top = stack[-1] if stack else "file"
-        ok.append(paren == 0 and top in ("file", "block") and (k == 0 or last in (";", "{", "}")))
-        if v == "(":
-            paren += 1
-        elif v == ")":
-            paren = max(0, paren - 1)
-        elif v == "{":
-            prev = toks[k - 1][2] if k else ""
-            init = prev == "=" or (top == "init" and prev in (",", "{"))
-            stack.append("init" if init else "block")
-        elif v == "}" and stack:
-            kind = stack.pop()
-            # A `}` ends a statement only when it closes a block.
-            last = "}" if kind == "block" else "init}"
-            continue
-        last = v
-    return ok
+    elif toks[j][2] not in ("int", "void"):
+        return False
+    if j >= 1 and toks[j - 1][2] == "static":
+        j -= 1
+    return j == 0 or toks[j - 1][2] in (";", "}")
 
 
 def strinit_ok(toks, depth, body):
@@ -285,7 +254,6 @@ def strinit_ok(toks, depth, body):
     docstring), matched token by token; every other literal, and every
     other `char`, `unsigned` or `sizeof`, stays refused."""
     ok = set()
-    dctx = decl_ctx(toks)
     i = 0
     while i < len(toks):
         if toks[i][1] != "strlit":
@@ -296,7 +264,7 @@ def strinit_ok(toks, depth, body):
         # brace list included): the first argument of a call
         # (`dt_add(sizeof "ab", e)`).
         if i >= 3 and body[i] and toks[i - 1][2] == "sizeof" and toks[i - 2][2] == "(" and is_name(toks[i - 3]) \
-                and e < len(toks) and toks[e][2] == "," and call_ok(toks, i - 2):
+                and e < len(toks) and toks[e][2] == ",":
             ok.update(range(i - 1, e))
             i = e
             continue
@@ -310,7 +278,8 @@ def strinit_ok(toks, depth, body):
         if k is not None and k >= 1 and is_name(toks[k]) and e < len(toks) and toks[e][2] == ";" \
                 and (n is None or n >= units):
             # The specifiers: `char` or `unsigned char`, after `static`
-            # at file scope only, starting a statement or declaration.
+            # at file scope only, at the start of a block item or a
+            # file-scope declaration.
             j = k - 1
             spec = [j]
             if toks[j][2] == "char" and j >= 1 and toks[j - 1][2] == "unsigned":
@@ -319,7 +288,7 @@ def strinit_ok(toks, depth, body):
             if toks[k - 1][2] == "char":
                 if j >= 1 and toks[j - 1][2] == "static" and depth[j - 1] == 0:
                     j -= 1
-                if dctx[j]:
+                if j == 0 or toks[j - 1][2] in (";", "{", "}"):
                     ok.update(spec)
                     ok.update(range(i, e))
         i = e

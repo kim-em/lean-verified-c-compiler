@@ -281,26 +281,27 @@ token patterns below, which cover the generator's output (and some
 sources it never writes, `char a[9999] = "\000";` say), matched token by
 token (`check_slice.strinit_ok`), and nothing it would have to parse:
 - `char NAME[] = LIT;` or `char NAME[N] = LIT;` (`unsigned char` too)
-  starting a statement of a block or a file-scope declaration (after
-  `;`, `{` or `}` of a block, outside parentheses and an initialiser's
-  braces), `static` before it
+  after `;`, `{` or `}` or at the file's start, `static` before it
   at file scope only, with `N` a positive decimal constant of at most
   four digits, no leading zero, at least the literal's number of
   decoded code units (explicit zero units included, the appended null
   not);
 - `sizeof LIT` as the first of at least two arguments of a call in a
-  function body (after a header `int NAME (...)`, `void NAME (...)` or
-  `int * NAME (...)`, not a compound literal's braces), followed by a
-  comma, in a complete call: its `)` comes before any `;` or brace, and
-  an argument follows each comma at its level (`dt_add(sizeof LIT,
-  ...)`; `f(sizeof LIT)` and `f(sizeof LIT,)` are refused);
+  function body (after a whole header `[static] int NAME (...)`,
+  `[static] void NAME (...)` or `[static] int * NAME (...)` at the start
+  of the file or after `;` or `}`, not a compound literal's braces),
+  followed by a comma (`dt_add(sizeof LIT, ...)`; `f(sizeof LIT)` is
+  refused);
 where `LIT` is a run of adjacent unprefixed literals, each of letters,
 digits, spaces and three-digit octal escapes up to `\377`, and an
 optional final two-digit hex escape. Every other string or character literal, and every
 other `char`, `unsigned` or `sizeof` (without `--allow ints`), is
 refused, including many forms the real intake accepts (`signed char`,
 `const`, braces, later declarators, other escapes, prefixed literals):
-the check over-refuses rather than parse C. Corpus mode
+the check over-refuses rather than parse C. Not parsing, it may also
+take a sequence of these tokens that is not C (`g(sizeof "ab",)`, say):
+difftest compiles every program with gcc first, which rejects it, so it
+is classified `invalid`, never a pass. Corpus mode
 (`difftest.py corpus`) passes no feature allowances, so its lexical
 fallback is the base check and excludes even `char a[] = "ok";`, which
 the real check admits. Such a program is excluded

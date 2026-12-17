@@ -8111,8 +8111,9 @@ startup memory holds them like any other static initialiser.
   `Program.strings` entries that survive `prune`. The automatic
   initialisation of the rows of an array of arrays from literals stays
   refused (`Slice.rowsOnPath`, also through a structure member); the definition
-  of a static structure with such a member is accepted, its bytes
-  flattened (`StaticInit.string`), though indexing the rows is outside
+  of a static structure with such a member is accepted, each row a typed
+  `StaticInit.string` and its startup bytes the enclosing initialiser's
+  flattened `GlobalInit.flat` (`C.initBytes`), though indexing the rows is outside
   the slice. The check is
   on the unit's `strings`, after `prune` has removed the literals that no
   definition it keeps designates (`Slice.funStrs`, `Slice.globalStrs`):

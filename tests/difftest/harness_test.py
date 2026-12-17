@@ -742,19 +742,16 @@ def run(d):
     sd = "int g(int a, int b); char a[] = \"ok\"; int f(void) { return g(sizeof \"ab\", 1); }\n"
     t("lexical slice check: --allow ints alone refuses the strinit forms, ints,strinit takes them",
       bool(check_slice.check(sd, ("ints",))) and not check_slice.check(sd, ("ints", "strinit")))
-    # Incomplete calls and declarations where none can start (an
-    # initialiser's braces, a `for` clause, after an initialiser's `}`):
-    # refused, as gcc refuses them.
-    t("lexical slice check: --allow strinit refuses a sizeof in an incomplete call and a declaration outside a block",
-      all(bool(check_slice.check(x, ("strinit",))) for x in (
-          "int g(int, int); int f(void) { return g(sizeof \"ab\",); }\n",
-          "int g(int a, int b); int f(void) { return g(sizeof \"ab\",, 1); }\n",
-          "int g(int a, int b); int f(void) { return g(sizeof \"ab\", 1; }\n",
-          "int a[] = { char s[] = \"x\"; };\n", "int a[] = {1} char s[] = \"x\";\n",
-          "int f(void) { for (int i = 0; char a[] = \"x\"; ) {} return 0; }\n"))
-      and not any(check_slice.check(x, ("strinit",)) for x in (
-          "int f(void) { if (1) { char a[] = \"x\"; } char b[] = \"y\"; return 0; }\n",
-          "int g(int a, int b); int f(void) { return g(sizeof \"ab\", g(1, 2)); }\n")))
+    # Headers beyond the generator's give no function body (valid C, so
+    # counted: the sizeof form there is refused).
+    g2 = "int g(int a, int b); "
+    t("lexical slice check: --allow strinit takes sizeof LIT only after the generator's whole headers",
+      all(bool(check_slice.check(x, ("ints", "const", "strinit"))) for x in (
+          g2 + "unsigned int f(void) { return g(sizeof \"ab\", 1); }\n",
+          g2 + "long int *f(long int *p) { g(sizeof \"ab\", 1); return p; }\n",
+          g2 + "const int f(void) { return g(sizeof \"ab\", 1); }\n"))
+      and not check_slice.check("static int f(void) { return 0; }\n" + g2
+                                + "int *h(int *p) { g(sizeof \"ab\", 1); return p; }\n", ("strinit",)))
     # Explicit null units count; the largest bound; the keyword refusals
     # each without a literal.
     t("lexical slice check: --allow strinit counts explicit null units, takes a four-digit bound, and refuses "

@@ -2089,8 +2089,12 @@ exempt from the subobject's type check once its path resolves, but a
 zero step checks only its path and fit (an element of an `enum E a[2]`
 has no size, so it gets `slice.init` too; the zero element of `volatile
 char a[2] = {'x'}` fits, and the object's volatility is refused by
-`checkObjTy`, `slice.type`, which `Typed.initStep` also asks), and a string step is checked
-too (`strArrOk`), so a
+`checkObjTy`, `slice.type`; `Typed.initStep`'s zero case asks only that
+the resolved subobject has no volatile part, `C.hasVolatile sty`, so a
+zero step into an unqualified member of a `volatile struct` passes it,
+and only the object-level refusal keeps it out), and a string step is
+checked too (`strArrOk`, with `C.volAbove` for an enclosing volatile
+object), so a
 `volatile char a[3] = "ab"` or an automatic `enum E a[] = U"ab"` also
 gets `slice.init`. -/
 def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
