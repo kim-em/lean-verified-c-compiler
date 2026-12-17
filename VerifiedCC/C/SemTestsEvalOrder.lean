@@ -527,7 +527,7 @@ theorem early_read_vol_ub : RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rh
   .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)] }) rfl rfl rfl
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
     (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
-      (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl
+      (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl rfl
     (show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩)
 
 /-- `SemTestsR3`'s `x`, whose low byte is a fragment of a pointer to the
@@ -589,6 +589,50 @@ theorem early_read_vol_expose_not_ub :
       cases hd with
       | int hx _ => exact vfrag_expose_changes _ hx rfl
       | indet _ _ hx _ => exact vfrag_expose_changes _ hx rfl
+
+/-- `*(int **)q += _`, through a pointer, on an `int *` object. -/
+def cNp : ExprNode :=
+  .ptrCompoundAssign (ex (.deref (rv (.var (.global "q")) (.mk (.pointer ptrTy) {} none)) true) ptrTy)
+    (rv (.intConst 1) intTy) 4 false
+
+/-- An uninitialised `int *volatile p`: eight indeterminate bytes, all
+volatile, placed. -/
+def vuBlk : Block := { SemTests.blk0 8 8 (.object true) .unit (some 16) false .undef with volatile := [(0, 8)] }
+def vuMem : Mem := SemTests.mem1 vuBlk
+
+theorem revealFrags_undef (m : Mem) : ∀ n, Mem.RevealFrags m (List.replicate n .undef) m
+  | 0 => .nil
+  | n + 1 => .other (fun _ _ h => nomatch h) (revealFrags_undef m n)
+
+/-- **No early volatility judgement of a read that cannot be held**
+(`RedUB.earlyVolObj`, `heldBytes`, as `Red.compoundRead`): `*(int **)q
++= (g.i = 2, 1)` with `q` pointing to the volatile `vuBlk`, whose bytes
+are indeterminate. The read touches volatile bytes and leaves the memory
+as it is (`Mem.Decode.ptrIndet`), but indeterminate pointer bytes are not
+held, so the read is made only when the compound steps, after the right
+operand's events: no undefined behaviour before them. -/
+theorem early_read_vol_indet_ptr_not_ub :
+    VolTouch X (compoundLhs cNp) vuBlk 0 8 ∧
+    ¬ RedUB X (.op cNp ptrTy [.loc (.blk 0 0) [], .src rhsE]) vuMem := by
+  refine ⟨show VolHit _ _ _ from ⟨by decide, (0, 8), List.mem_singleton_self _, by decide, by decide, by decide⟩, ?_⟩
+  intro h
+  cases h <;> (try (cases ‹BFRedex _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, vaAccessed, cNp]; done)
+  case earlyRead m₁ l c al _ ha hl _ hnl _ _ hrm =>
+    simp only [compoundLhs, cNp, Option.some.injEq] at hl; subst hl
+    cases ha
+    have h0 := SemTestsAsm.revealMore_keep hrm (b := 0) (blk := vuBlk) rfl rfl
+    exact hnl ⟨0, 0, _, _, .mk (.blk h0 rfl rfl (by decide) (aligned_of _ _ _ 0 8 h0 (by decide) (by decide))) h0
+      (.ptrIndet rfl (revealFrags_undef _ 8) rfl)⟩
+  case earlyVolObj =>
+    have hl : compoundLhs cNp = some _ := ‹_›
+    simp only [compoundLhs, cNp, Option.some.injEq] at hl; subst hl
+    cases (‹volAccessOf _ _ = _› : volAccessOf _ _ = _)
+    cases (‹Mem.Load _ _ _ _ _ _ _ _› : Mem.Load _ _ _ _ _ _ _ _) with
+    | mk hres _ _ =>
+      cases hres
+      simp only [vuMem, SemTests.mem1, ↓reduceIte, Option.some.injEq] at *
+      subst_vars
+      exact absurd ‹(heldBytes _ _).isSome = true› (by decide)
 
 /-- **With a call left in the right operand, no early read is judged**
 (`RExpr.earlyOk false`): `*(char *)q += add(40, 2)` with `g` volatile

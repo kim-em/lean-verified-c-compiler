@@ -2989,12 +2989,14 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   for `volatile int v, w`. Only where `Red.compoundRead` can make the
   read early: the load leaves the memory as it is (a read into an
   integer of a pointer's bytes, which exposes the pointer's object, is
-  made only when the compound steps; bytes read as a pointer that are not
-  a pointer copied whole change the memory too, `Mem.Decode.ptrInts`, so
-  the bytes are ones `heldBytes` holds). -/
+  made only when the compound steps) and its bytes can be held
+  (`heldBytes`: an indeterminate pointer's bytes, which a load reads
+  without changing the memory, `Mem.Decode.ptrIndet`, are not, so that
+  read too is made only when the compound steps). -/
   | earlyVolObj {n ty p f₁ r m l c al b off blk x} : compoundLhs n = some l → l.ty.quals.volatile = false →
       volAccessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none →
       r.earlyOk false = true → m.Load c al p b off m x → m.blocks b = some blk →
+      (heldBytes c (Mem.getBytes blk off c.size)).isSome →
       VolTouch X (some l) blk off c.size → RedUB X (.op n ty [.loc p f₁, r]) m
   /-- `__builtin_memcpy(d, s, n)` with `n > 0` is undefined when the
   bytes it would read at `s` or write at `d` (`Mem.Resolve`, as

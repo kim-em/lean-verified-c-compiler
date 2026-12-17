@@ -5059,7 +5059,10 @@ the memory as it is: a read into an integer of bytes holding a fragment
 of a pointer to an unexposed object exposes it, so that read is made
 only when the compound steps (*Exposures of an early read*), and is
 judged by `RedUB.volObj` then, after the right operand's events
-(`early_read_vol_expose_not_ub`).
+(`early_read_vol_expose_not_ub`); so is a read of bytes the early read
+cannot hold (`heldBytes`: an indeterminate pointer's, read by
+`Mem.Decode.ptrIndet` without changing the memory,
+`early_read_vol_indet_ptr_not_ub`).
 Compound assignment and `++`/`--` of a volatile lvalue are a read and a
 write, so two events in one step (*Multi-event steps*, *Volatile
 read-modify-write* below). Accesses to volatile bit-fields have no
