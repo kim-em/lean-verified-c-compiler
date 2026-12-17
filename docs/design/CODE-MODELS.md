@@ -720,7 +720,11 @@ image as one.
   It checks directly that every alignment a compiled piece requires
   (the alignments `ImageCheck.biasAlignProblems` reads) divides 4096,
   and the transfer uses that fact with a page-aligned bias. A fixture
-  with an over-aligned object (`_Alignas(8192)`) is refused.
+  with an over-aligned object (`_Alignas(8192)`) is refused. Separately,
+  the check requires each `PT_LOAD`'s `p_align` to be a multiple of the
+  page size, as glibc 2.34's `dl-load.c` does before it maps a shared
+  object. `Elf.parseSegment` allows `p_align = 1` when the address and
+  offset are page-congruent, but glibc refuses such a library.
 * **The environment's return label.** The check of an executable takes
   the environment's return label from the file (`CheckImage.envRetFor`:
   `__vcc_env_ret`, else `_start`, which `ImageCheck.modelWith` requires
@@ -730,11 +734,18 @@ image as one.
   the resolved `envRet` in the code range. The library profile
   therefore adds a model-only foreign `.text` piece, labelled `envRet`,
   which stands for the caller's code. It is outside every piece and
-  `PT_LOAD` of the image, and has no bytes in the file. The code range
-  of the library profile's boundary covers it. If the existing
-  premises cannot take such a piece unchanged, the change to them is
-  part of the D4 statement, through Kim's review. A plain `gcc -shared`
-  link, with no custom entry or return label, is among the fixtures.
+  `PT_LOAD` of the image, and has no bytes in the file. It must stay out
+  of the image's code hull: `Linked.toImage` takes the hull of every
+  `.text` piece, and a hull stretched to a distant sentinel would cross
+  mapped data, failing `ImageCheck.segmentProblems` and
+  `X64.Loaded.code`. So the library profile leaves model-only pieces
+  out of the hull and states its boundary's requirement on `envRet` as
+  "in the environment's code", not "in the image's code range". That
+  is a change to the loading premises, part of the D4 statement, through
+  Kim's review. A plain `gcc -shared` link, with no custom entry or
+  return label, is among the fixtures. It is loaded and run: an
+  executable opens it, calls an export, and gets the result back, a
+  loaded call-and-return trace, not only the checker's acceptance.
 * **The environment calls our entries.** The executable, the other
   libraries and `ld.so` are the environment. The existing statements
   already start with the environment in control (`ImageStart`,
@@ -761,14 +772,23 @@ image as one.
   can name one of our functions, which need not be in `.dynsym` (a
   version script can make it local), so the export check does not cover
   it. The check refuses a `DT_INIT` or `DT_FINI` address in our pieces.
-  `DT_INIT_ARRAY`, `DT_FINI_ARRAY` and `DT_PREINIT_ARRAY` name tables
+  `DT_PREINIT_ARRAY` stays refused in a shared object, as today: glibc
+  2.34's `_dl_init` runs it only for the root map (the executable, or
+  the object `dlopen` opens directly), not with a dependency's
+  initialisers. `DT_INIT_ARRAY` and `DT_FINI_ARRAY` name tables
   of pointers, which glibc calls after relocation, so the check reads
   each table as the loader sees it: each entry's effective target after
   its relocation, `R_X86_64_RELATIVE` (bias plus addend) or symbolic.
-  It refuses a target in our pieces, and a target it cannot determine
-  from the file (a symbolic relocation to a name the library does not
-  define). Fixtures link with `-Wl,-init,f`, and with an array entry
-  that points at one of our functions.
+  It refuses a target in our pieces, and every symbolic relocation of
+  an entry. A symbolic target is not fixed by the file even when the
+  library defines the name: a preemptible symbol can bind elsewhere at
+  run time, which the `JUMP_SLOT` rule does not cover. The tables and
+  the dynamic entries that name them must lie in the image's single
+  `PT_GNU_RELRO` range, so that no foreign constructor can change a
+  slot after relocation and before glibc uses it. A link with
+  `-z norelro`, or a layout that leaves them writable, is refused.
+  Fixtures link with `-Wl,-init,f`, and with an array entry that points
+  at one of our functions.
 * **No call into our units before relocation ends.** While `ld.so`
   relocates the library, it may run a dependency's IFUNC resolver to
   fill one of our import slots, even when the library itself has no
@@ -786,8 +806,12 @@ image as one.
   where `Open.lts` sees a call out, and `Open.ForeignRet` cannot
   represent it. The check's rule (no `R_X86_64_JUMP_SLOT` for a name the
   library defines) does not exclude this. So another premise in
-  docs/TRUST.md says that every import slot the loader fills resolves
-  outside our pieces, to the environment's code.
+  docs/TRUST.md, stated at the boundary, says that each import slot a
+  modelled call from our units uses resolves to callable environment
+  code outside our pieces. Other slots are not constrained: GCC's CRT
+  has weak `GLOB_DAT` imports such as `__gmon_start__` and
+  `_ITM_registerTMCloneTable`, which glibc may resolve to zero, and a
+  plain `gcc -shared` link must satisfy the premise.
 * **One loaded instance.** The guarantee covers one load of the
   library, from the start above until a `dlclose` unloads it.
   `Open.lts` has no unload or reinitialisation transition. A later load,
@@ -920,11 +944,13 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   too, so the protection check (`ImageCheck.relroRanges`, which today
   reads the ranges only with `PT_INTERP`) applies to the shared-object
   case, which has no `PT_INTERP`. `relroRanges` collects every
-  `PT_GNU_RELRO` header, but glibc 2.34's loader keeps one address and
-  size for a shared object, overwritten as it walks the headers, so it
-  applies only the last. The shared-object profile therefore refuses
-  more than one `PT_GNU_RELRO` header, rather than mark pages read-only
-  that the loader leaves writable. It is a trusted PR.
+  `PT_GNU_RELRO` header, but glibc 2.34 keeps one address and size, and
+  overwrites them as it walks the headers: in `dl-load.c` for a shared
+  object, and in `rtld.c` for the main executable. Only the last header
+  takes effect. The check therefore refuses more than one
+  `PT_GNU_RELRO` header in every dynamically loaded image, executable
+  or shared object, rather than mark pages read-only that the loader
+  leaves writable. It is a trusted PR.
 
 ### Constraints
 
@@ -951,7 +977,12 @@ Each PR is reported before it starts.
    `STT_FUNC` definition in our `.text` piece, so that `ld.so` adds the
    load bias to it as to the entry. An `SHN_ABS` symbol, whose value
    glibc does not rebase, is refused even if its value equals the
-   entry's link-time address, and a negative fixture covers it. Any other dynamic symbol there
+   entry's link-time address, and a negative fixture covers it. Its
+   location is not enough: glibc must also find it. The check requires
+   each export to be found by the loader's lookup through the hash
+   table (`Elf.File.lookupFinds`, as for a PIE's own objects), with
+   default visibility and its default version. An export it cannot
+   find so is not promised as one. Any other dynamic symbol there
    is refused: another name at an entry's address (a dynamic alias,
    which the duplicate-name check of `Elf.File.rawSymbols` does not
    catch), or an object. The library statement takes its exports from
@@ -982,6 +1013,19 @@ Each PR is reported before it starts.
    `-Wl,-Bsymbolic-functions`, D1) is checked as a library. The D1
    two-unit test lands here.
    The user's `-fvisibility=` and `-Bsymbolic` are refused for now. docs/DRIVER.md.
+   
+   A checked library also carries its units' records (`.note.vcc.unit`,
+   which GNU ld keeps in a shared object). Today a link that loads a
+   shared library with records is refused, both when it is named
+   (`Driver/UnitRecord.lean`, the refusal of a shared library with
+   lean-cc's units) and when it is loaded through a linker script
+   (`Driver/Main.lean`, after the map). A consumer link against a checked
+   library treats it as a separate image: its records are not replayed
+   as part of the consumer. Those refusals are relaxed for a shared
+   library that the record identifies as checked, and the consumer's
+   check sees the library's code as foreign. Fixtures link a checked
+   consumer against a checked library, directly and through a linker
+   script.
 
 Later: the GOT slice (D2's GOT access, D3's foreign objects), which also
 covers function addresses through the GOT (section 2's deferred cases).
