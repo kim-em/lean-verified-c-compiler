@@ -937,7 +937,16 @@ call into the units at `start` with argument `arg`. So:
      default mode and, between them, for an oriented buffered stream
      only, the output event of its pending bytes and the switch to
      unbuffered output, after which a write by a thread still running is
-     written at once. A stream unoriented when the pass visits it stays
+     written at once. **The switch can fail**: the pinned
+     `_IO_default_setbuf` first syncs the stream and returns before
+     marking it unbuffered when that sync fails (a seek error on an
+     input stream, say), so the contract has a failure branch in which
+     the stream keeps its buffer and later writes stay buffered.
+     Observed with two `fopencookie` input streams whose seek fails: the
+     first still had its 8192-byte buffer when the pass visited the
+     second, while a successful switch leaves a one-byte buffer. A
+     regression makes that failing sync and checks that a later write to
+     the stream is not written at once. A stream unoriented when the pass visits it stays
      buffered, so a first write to it after the visit stays in its
      buffer, and is lost at `Event.exit` unless the writer flushes it;
      the pass **makes every stream it visits byte-oriented** (`_mode =
@@ -1104,8 +1113,11 @@ call into the units at `start` with argument `arg`. So:
   foreign worker can publish a release, let a compiled worker observe it
   and respond, and read the response, all before its next call-in or
   its `threadEnd`. **The environment may also run such a thread
-  silently**: `envTop` has a silent form, a step with no event (by
-  `E.diverge`, as for a blocked call), so a foreign worker that loops
+  silently**: `envTop` has a silent form, a step with no event that
+  needs no permission from the contract, as the sequential
+  `Step.envIdle` does for a pending call (computing for a while is never
+  a contract violation), and `Tso.lts`, which does not take `E`, has
+  the same unguarded rule, so a foreign worker that loops
   forever (`for (;;) {}`) with nothing pending is a silent divergence,
   not a trace with invented `envStep` events. The target has the same
   rule (5.2), so the run in which `main` starts such a worker and calls
@@ -3280,7 +3292,7 @@ one follows from the rules above and the paragraphs cited.
 | one event `write p; syncRel k; write q`, another thread acquires `k` and reads `p` and `q` | channel | race on `q` only | 3.3 |
 | a freed region, a subrange of it allocated at another base on another thread | `free`, `malloc` | no race on memory written before `free` | 7.22.3p2, 2.2 |
 | a runtime-order load (the frontend's `__atomic_load(4, p, &tmp, o)`) and a constant-order inline release store on one `_Atomic int`, from frontend-generated ASTs | generic helper, release / acquire | one modification order; message passing synchronizes; `tmp` holds the value read, written by an ordinary access | 1.2.9 |
-| another thread's write to a thread's automatic object, not ordered before the function returns | plain | race with the end of the lifetime | 1.2.10 |
+| another thread's write to a thread's automatic object, not ordered before the function returns | plain | `wrong` as a **lifetime violation** with the end of the lifetime, and no data-race verdict for that pair (3.1, 6.2) | 1.2.10 |
 
 ## 4. How the sequential atomics and TLS PRs fit
 
@@ -3685,8 +3697,13 @@ which is a trusted change:
   goes `wrong` when **the bytes it accesses are `volatile` for the
   accessed subobject** and the access's lvalue type is not, since the
   compiled byte access makes no `Event.vol`. "For the accessed
-  subobject" means that no subobject of the resolved object at that
-  offset, of the access's type, is non-`volatile`: in
+  subobject" means that no **alternative** subobject of the resolved
+  object at that offset, of the access's type, is non-`volatile`; an
+  alternative is a subobject that neither contains the `volatile` one
+  nor is contained in it (another member of a union along the path),
+  so an enclosing structure does not count (in `struct { volatile
+  _Atomic int v; } inner`, `inner` has `v`'s offset and size but
+  contains it, so `inner.v`'s bytes stay `volatile`): in
   `union U { volatile _Atomic int v; _Atomic int x; }`, a relaxed store
   through `&u.x` accesses `x` (6.7.3p6), and `x`'s bytes are not
   `volatile` for it, although they are `v`'s too, so the store is
@@ -4175,12 +4192,12 @@ Steps:
   thread (below).
 
   **Exit processing on the target.** When the last thread ends, the
-  state keeps it as an **exiting** thread: its identifier, its
-  **memory-model state** (its clock, views, `acqPend` and frontier,
-  which `threadEnd` does not reset, so a handler's reads are ordered
-  after everything the last thread had acquired), its stack
+  state keeps it as an **exiting** thread: its identifier, its stack
   region, an empty buffer, nothing pending, and **only the
-  library-private part of its TLS area** (2.4): the C thread-local
+  library-private part of its TLS area** (2.4) (its memory-model state,
+  the clock, views, `acqPend` and frontier, belongs to the source machine,
+  which keeps it across `threadEnd`, 2.1; the simulation carries it
+  forward, and the TSO state has none): the C thread-local
   objects have ended, but a handler can call a library function that
   writes the runtime's private TLS (`strtol` setting `errno` on
   overflow) without naming any dead object, so that part stays mapped
@@ -4562,7 +4579,12 @@ non-volatile structure). The helper contracts and these flag contracts
 consult it, and a call on such a range goes `wrong`, a
 restriction, with the same **per-subobject reading** as R11's inline
 check (4.2): the bytes count as `volatile` only when no non-`volatile`
-subobject of the access's size sits at that offset. A runtime-order
+**alternative** subobject (one that neither contains the `volatile` one
+nor is contained in it, as another union member) of the access's size
+sits at that offset; an enclosing non-`volatile` structure of the same
+size does not count, so a runtime-order load of `inner.v`, `inner` a
+structure whose only member is `volatile _Atomic int v`, through
+`void *` still goes `wrong`. A runtime-order
 `atomic_load_explicit(&u.x, o)` on `union { volatile _Atomic int v;
 _Atomic int x; }` therefore reaches the helper and is defined. The
 helper sees only an address and a size, so it cannot tell `&u.v` from
@@ -4571,8 +4593,9 @@ access to `u.v` is treated as one to `u.x`, and loses its `volatile`
 event (1.4, *Known imprecisions*); a visible `&u.v` is refused
 statically by R11. Regressions: a runtime-order load of `u.x`, direct
 and through `void *`, is defined; one of `u.v` is refused by `Intake`;
-and one of `u.v` through `void *` is defined with no `Event.vol`, which
-pins the imprecision (4.2's refusal of `volatile` atomic RMWs
+one of `u.v` through `void *` is defined with no `Event.vol`, which
+pins the imprecision; and one of the nested `inner.v` through `void *`
+goes `wrong` (4.2's refusal of `volatile` atomic RMWs
 covers it; a clear, a store, would need its event too, and is refused
 alike for now). Driver tests check `(atomic_flag_clear)(&f)` and
 `(atomic_flag_test_and_set)(&f)` on a `volatile atomic_flag f`
