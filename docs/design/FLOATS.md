@@ -1010,8 +1010,11 @@ combined floating redexes and the assembly are the rest of floats PR
 
 **Status (floats PR 3b-2f, the floating combined redexes).** A
 floating compound assignment (`Red.fcompound`) and a floating `++`/`--`
-(`Red.fincDec`) step between their lowered load and store as the
-integer ones do (`Proof/Lower/CombinedFlt.lean`). The stages hold the
+(`Red.fincDec`) are simulated as the integer ones are
+(`Proof/Lower/CombinedFlt.lean`): between the lowered load and store
+only the lowered code advances, C staying at the redex, and at the store
+the simulation matches C's one combined step, or C's redex is
+undefined. The stages hold the
 values each lowered instruction chose. A compound assignment's
 (`FCompStage`) run the conversion to the computation type (`itof`,
 `fconv`), `farith`, and the conversion back (`ftoi`, `fconv`). A
