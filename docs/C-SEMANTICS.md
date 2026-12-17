@@ -322,15 +322,15 @@ below `2 ^ 47`, its base plus its size at most `2 ^ 47`, so one past its
 end may be `2 ^ 47` itself; the lower canonical half, which is the only
 memory a loaded x86-64 image maps, `Target.X64.Canonical`), disjoint from every revealed block with an
 overlapping lifetime, and consistent with every comparison observed so
-far. A placement no loaded image can have is so no placement of any
-execution: a successful reveal gives an address of at most `2 ^ 47`,
+far. A successful reveal gives an address of at most `2 ^ 47`,
 which a `long` represents (C17 6.3.2.3p6), so `RedUB.ptrToIntRange`
 cannot make `(long)&x` undefined (`long_ptrToInt_defined`; it still
 applies to narrower types, as `(int)&x` at `2 ^ 32`). The conversion can
-still fail for want of an address (*Restrictions*, 1 (b)). An address that is never observed never
-constrains the layout, which is what lets the compiler keep objects in
-registers, merge slots, or remove allocations. So the bound applies
-to revealed blocks only (`Mem.Consistent`, `Block.Fits`; issue #309,
+still fail for want of an address (*Restrictions*, 1 (b)). An address
+that is never observed is never recorded, which is what lets the
+compiler keep objects in registers, merge slots, or remove allocations
+(an unrecorded block still takes room other placements need, and can
+constrain `Aligned`). So the bound applies to revealed blocks only (`Mem.Consistent`, `Block.Fits`; issue #309,
 docs/design/RESOURCE-FAULT.md): a block whose address is never revealed
 has no upper bound on its position. It may be placed at any aligned
 position its lifetime and the recorded comparisons allow, provided it
@@ -360,8 +360,10 @@ and any consistent one otherwise (`placement_of_consistent`: one always
 counts when one is consistent). "Every block" is every block the memory
 records, dead ones included, with its recorded comparisons: freed blocks
 keep their lifetime intervals, and a recorded equality can force an
-unrevealed block high. So a memory with a bounded placement behaves
-exactly as before issue #309, a conservative extension: a reveal of `x`
+unrevealed block high. So in a memory with a bounded placement the three
+observations mean what they meant before issue #309, a conservative
+extension (an allocation that used to be undefined for want of room can
+now step): a reveal of `x`
 cannot take the only hole `y` needs, leaving `(long)&y` undefined
 (`SemTestsPlacement.two_holes_reveal`);
 `&x == (char *)((1UL << 47) + 1UL)` is false, and `(long)&x` is defined
@@ -411,8 +413,9 @@ angelic, below. The per-placement rules below (`RedUB.placed`, `volUB`,
 `nullptrAccess`, `bitField`, `earlyRead`, `held`) stay so in a memory with
 no bounded placement, running out of addresses included: an earlier
 reveal of an unrelated block can take the address an operation needs.
-Such a memory is reachable only after an allocation that was undefined
-before issue #309, so this is not a regression (decision 72); making
+Such a memory is reached only after an allocation that was undefined
+before issue #309, or at an abstract startup that had no initial state
+before (above), so this is not a regression (decision 72); making
 those rules existential for exhaustion is #375.
 
 **Placements are not angelic.** The placement is the implementation's
@@ -428,8 +431,8 @@ byte of a pointer to an unrevealed block and `ff ff 7f`, overflows when
 that block is at `0x7ffffffc` and is undefined, although other
 placements give it a result (`compound_placement_ub`).
 `RedUB.ptrToIntRange` is the instance for the conversion. Calls are not
-redexes: their placement choices (`ToAbi`, the sharing closure) are
-followed by no computation that can fail in the same step.
+redexes: a call is taken when some choice of addresses completes it
+(`CallStep`), and otherwise undefined (`callUB`).
 
 ### Bytes and the uninitialised-read rule
 
@@ -506,9 +509,9 @@ no assumption that pointers to distinct structure types do not alias). <a id="c1
 An access of `n` bytes through an lvalue whose type has alignment `al`
 needs `al` to divide the address in **every** placement that counts
 (`Mem.Aligned`, `Mem.Placement`: the placements consistent with what has
-been observed, and only the bounded ones while any exists). C makes the conversion that
-produces a misaligned pointer undefined (6.3.2.3p7), whatever is then
-done with the result (it may be discarded, or converted back): so the
+been observed, and only the bounded ones while any exists). C makes a
+conversion between pointers to object types that produces a misaligned
+pointer undefined (6.3.2.3p7), whatever is then done with the result (it may be discarded, or converted back): so the
 pointer-to-pointer conversion itself checks the alignment of the
 referenced type (`Conv.ptrToPtr`, `ptrAlign`: 1, no requirement, for
 `void`, function types and types without an alignment here;
@@ -5552,7 +5555,8 @@ node is of `AtomicNodeIn`; and an `asm` register output (`Step.asmVolUB`,
 and its register outputs do not overlap (`AsmOutsDisjoint`). So GNU
 `v += &g` with `g` a function, `va_arg` of a `double`, `(*p).f += 1.0L`
 and an `asm` statement with an operand that has no meaning or with
-overlapping register outputs stay refusals (`vol_fnptr_add_not_ub`,
+overlapping register outputs stay refusals (unless no complete placement
+exists, `asmPlaceUB`, `asmS0PlaceUB`, which come first) (`vol_fnptr_add_not_ub`,
 `va_vol_double_not_ub`, `bf_vol_ld_not_ub`, `asm_vol_mixed_not_ub`,
 `asm_vol_overlap_not_ub`). When the lvalue names its object, a variable or a member
 of one (`s.a.b`; `(&s)->a`, since `*&s` designates `s`; `a[k].b`,
@@ -6987,8 +6991,10 @@ is then undefined (`Step.envPlaceUB`; *Restrictions*, 1 (b)), when no
 choice of addresses lets the operations succeed. The response must be
 possible where it happens (`EnvRespOK`): a return or a step of a call
 needs a pending external call, a call in a covered definition, and what
-it passes must be a value of its type, so an `unread` argument or a
-`_Bool` of 2 stays the environment's violation. An
+it passes must be a value of its type, so a response with an `unread`
+argument or a `_Bool` of 2 is not undefined here (it is the environment's
+violation when its operations are `EnvOps` or `EnvBadOps`, and impossible
+otherwise). An
 allocation at an address that overlaps a live block already placed
 there, an object of the units revealed at its address among them, is not
 permitted (`Mem.ValidAddr`), so it is a contract violation
@@ -9664,8 +9670,9 @@ The blocks the environment can reach (`ExportReach`: symbols with
 external linkage, the environment's own blocks, and everything reachable
 from them through pointers stored whole) are shared, exposed and at their load addresses; the others
 are unrevealed and unexposed. Some placement of all of them is
-consistent (so all of them fit below `Mem.addrBound`, as they must in a
-loaded image). The open semantics starts in `wait []` with the
+consistent. A loaded image also needs them all below `Mem.addrBound`
+together, a bounded placement, which since issue #309 the abstract
+startup memory need not have (*Lazy addresses*). The open semantics starts in `wait []` with the
 environment in control and the empty trace.
 
 ## Closing: the whole-program semantics (`closedLTS`)
@@ -9831,8 +9838,8 @@ numbers here are C17's (unchanged from C11).
   revealed: `params_place_beyond` establishes the first placement
   premise of the binding, one four-byte allocation beside them (a full
   boot witness is #350). Binding is not the end of startup: a
-  `volatile int argc` bound above the bound is then written by
-  `volEntry`, whose reveal can find no address and is undefined
+  `volatile int argc` is then written by `volEntry`, which reveals it;
+  if the arguments leave it no valid address, that write is undefined
   (`initVolUB`) before the body runs (C17 5.1.2.2.1p1, 6.7.3p7). The
   arguments themselves are placed only where a bounded startup memory
   stays bounded (`ArgsMem`, `Mem.KeepsBound`).
@@ -10283,7 +10290,9 @@ justified*):
    * the zero initialisations that must reveal: `Step.initZeroVolUB`, of
      a volatile object (`init_zero_vol_full_ub`), and `Step.initZeroBFUB`
      and `RedUB.litZeroBFUB`, of a bit-field whose write keeps bits of a
-     byte holding a pointer fragment;
+     byte holding a pointer fragment; and the explicit bit-field
+     initialisations, `Step.initBFUB` and `RedUB.litStoreBFUB`, whose
+     write fails for the same reason;
    * `Step.asmPlaceUB` and `Step.asmS0PlaceUB`;
    * `Step.envPlaceUB`, for an environment response whose read must
      expose a pointer fragment's block, or must share what it reaches.

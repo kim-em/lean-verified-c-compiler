@@ -1112,19 +1112,18 @@ its boundary assumes of the other code in the process:
   `Mem.addrBound` too.
 - **Objects that cannot all be placed below the bound** (issue #309,
   docs/design/RESOURCE-FAULT.md; `VerifiedCCSpec/C/Mem.lean`,
-  `Env.lean`, `Args.lean`, `Step.lean`): an unrevealed block may be
-  placed at any address, above `Mem.addrBound` too, provided it fits the
-  address space on its own (`Block.Fits`); only a revealed block must lie
-  below the bound (`Mem.Consistent`). So the placement premise of an
+  `Env.lean`, `Args.lean`, `Step.lean`): `Mem.Consistent` no longer
+  bounds unrevealed blocks by the address space, only by fitting it on
+  their own (`Block.Fits`); only a revealed block must end at or below
+  `Mem.addrBound`. So the placement premise of an
   allocation of a fresh unrevealed block that fits alone always holds (a
   recursion of any depth; `main`'s parameters of the ordinary layouts, or
 any satisfying `Block.Fits`, beside any arguments),
-  where it used to fail once the live blocks filled the space; the
-  allocation's other premises (an environment allocation's prescribed
-  address, a VLA's size) are as before. While any bounded placement
-  exists, only bounded placements count (`Mem.Placement`, read by
-  `ValidAddr`, `PlaceWith` and `Aligned`), so a memory with one behaves
-  exactly as before: a conservative extension. An environment allocation
+  where it used to fail once the live blocks filled the space. While any
+  bounded placement exists, only bounded placements count
+  (`Mem.Placement`, read by `ValidAddr`, `PlaceWith` and `Aligned`), so in
+  a memory with one these three observations mean what they did: a
+  conservative extension. An environment allocation
   keeps that property, judged in the memory before it (`Mem.KeepsBound`
   in `EnvOps.alloc` and `allocBad`): it never takes the only bounded room
   an unrevealed local needs. The placement of the program's arguments
