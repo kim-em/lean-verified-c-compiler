@@ -1101,9 +1101,13 @@ Deferred too, for the assembly: the rest of the progress invariant,
 `Progress.SInv`, is at `false`. Its statements and initialisation steps
 are checked by `Typed` without the flag (`GoodS`, `GoodStep`), and its
 returning state excludes a floating result type (`SInv`'s `.ret` case).
-So `double f(double x) { return x; }`, which has `TypedAt true`, has no
-`SInv` state yet. `TInvAt.cstep` takes `SInv`, so at `true` it applies
-only to the states `SInv` admits until that is extended. The redex steps
+So in `double f(double x) { return x; }`, which has `TypedAt true`, the
+statement state of the body's start and the returning state after
+`return` have no `SInv`. Its expression states do: once `x` is a value,
+`.expr (.val …) .ret` has `SInv`, since `GR` admits floating values and
+`GoodC` asks nothing of `.ret`'s result type. `TInvAt.cstep` takes
+`SInv` of the source state only, so at `true` it covers the steps from
+the states `SInv` admits until that is extended. The redex steps
 (`red_TR`, `RStepA.tr`, `TInvAt.rstep`) do not take it.
 
 Not yet: `Lower.correct` and the lowering's totality with the flag on

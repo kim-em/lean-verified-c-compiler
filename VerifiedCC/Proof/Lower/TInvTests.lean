@@ -21,7 +21,10 @@ Regressions for `TInvAt` with the floats slice (`fl = true`):
   its body the typing at `true` (`tinv_entry`);
 - a state of the full expression `-1.0` has `TInvAt true` but not
   `TInv`, and its unfolding (`Red.unfold`) keeps `TInvAt true`
-  (`TInvAt.rstep`), with the operand `1.0` typed at the flag.
+  (`TInvAt.rstep`), with the operand `1.0` typed at the flag;
+- every C step from the waiting state of that unit, a call in from the
+  environment among them, keeps `TInvAt true` (`TInvAt.cstep`), and the
+  body state the call enters has no `TInv`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -55,18 +58,20 @@ example : TypedCAt ctxPv dblTy true (.src oneD) .ret := by
 
 example : Typed.stmt ctxPv dblTy (.ret (some oneD)) = false := by decide
 
+/-- `dblUnit` has the typing facts at `true`. -/
+theorem dblUnit_typedAt : ∀ P ∈ [dblUnit], TypedAt true P := by
+  intro P hP
+  simp only [List.mem_singleton] at hP; subst hP
+  exact congrArg Prod.snd typed_check_pin
+
 /-- Entering `double f(void) { return 1.0; }`: its unit has the typing
 facts at `true` only, and its body is typed at `true`. -/
 example {a : C.Act} (hu : a.unit = 0) (hf : a.fn = dblFn) (hb : a.body = jumpBody (.block #[] #[.ret (some oneD)])) :
     ActT [dblUnit] a fun Y ret => Typed.stmt Y ret (.block #[] #[.ret (some oneD)]) true = true ∧
       TypedKAt Y ret true (.endBlock [] .stop) := by
-  have hT : ∀ P ∈ [dblUnit], TypedAt true P := by
-    intro P hP
-    simp only [List.mem_singleton] at hP; subst hP
-    exact congrArg Prod.snd typed_check_pin
   have hd : (srcL [dblUnit]).funDefIn 0 dblFn.symbol = some (dblFn, jumpBody (.block #[] #[.ret (some oneD)])) := by
     simp [C.Linked.funDefIn, dblUnit, dblFn]
-  exact tinv_entry hT hd hu hf hb []
+  exact tinv_entry dblUnit_typedAt hd hu hf hb []
 
 /-- The same unit has no `Typed` (`Typed.check` is `checkAt false`). -/
 example : ¬ Typed dblUnit := fun h => by
@@ -102,5 +107,25 @@ example {L : C.Linked} (m : C.Mem) :
     .unfold rfl
   refine TInvAt.rstep (negOne_tinv m) (L := L) ⟨_, _, ?_, hr⟩
   unfold C.PlugRed; split <;> exact .here
+
+/-! ### A call in from the environment, through `TInvAt.cstep` -/
+
+/-- Every C step from the waiting state of `dblUnit`, a call in from the
+environment among them (`Step.callIn`), keeps the invariant at `true`
+(`TInvAt.cstep`), for a source state with `SInv`. -/
+example {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
+    (hsi : Progress.SInv (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
+    TInvAt [dblUnit] true s' :=
+  TInvAt.cstep dblUnit_typedAt h hsi fun _ h => nomatch h
+
+/-- The state a call in to `f` enters, its body at the start, has the
+invariant only at `true`: without the flag `return 1.0;` is untyped. -/
+example {a' : C.Act} (hu : a'.unit = 0) (hf : a'.fn = dblFn)
+    (hb : a'.body = jumpBody (.block #[] #[.ret (some oneD)])) {bs stk m} :
+    ¬ TInv [dblUnit] (.stmt (.block #[] #[.ret (some oneD)]) (.endBlock bs .stop) a' stk m) := by
+  rintro ⟨⟨P, hP, h, -⟩, -⟩
+  rw [hu] at hP; cases hP
+  have he : actY dblUnit a' = actY dblUnit dblAct := by simp [actY, hb, dblAct]
+  rw [he, hf] at h; revert h; decide
 
 end VerifiedCC.Proof.Lower.TInvTests
