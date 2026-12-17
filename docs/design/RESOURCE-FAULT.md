@@ -508,6 +508,10 @@ Option (iii), as a conservative extension:
     address computation without revealing it.
 * **R1a.** An object that does not fit alone could fault too, at each
   of its entry points. This is deferred until a program needs it.
+* **Every execution of A is UB-free (#350).** A proof by inversion of
+  `C.Step` over A's reachable states, with further witnesses for B (its
+  open `retOut` of 0) and for a callback with an oversized aggregate
+  parameter.
 * **The freshness invariant.** Recorded comparisons name only blocks
   below `next`. It is needed only if a proof, not a test, uses
   `alloc_consistent`.
@@ -549,7 +553,7 @@ Semantics first, in one `TRUSTED:` commit, then the proofs:
      `Behaves.diverge_of_cycle` gives `.diverge []`. The test exhibits a
      UB-free infinite execution, which before #309 did not exist: every
      execution was undefined at about `2 ^ 45` frames. It does not show
-     that *no* execution is undefined.
+     that *no* execution is undefined; that is #350.
    * **Revealed addresses keep the bound.** `reveal_below_bound` and
      `ptrToInt_below_bound`, the bound with `≤` and the whole block, plus
      `long_ptrToInt_defined`.
