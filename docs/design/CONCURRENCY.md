@@ -437,9 +437,12 @@ anyway; section 5.3 and 7.2 give the argument.
    symbol. **Assembly is covered too.** Intake refuses an inline or
    top-level `asm` template that names a generic helper symbol, or that
    defines a symbol alias (`.set`, `.equ`, `.weakref`). The
-   linked-image check also rejects any relocation against those
-   symbols outside the call sites that the compiler records for its
-   own lowered calls. A negative fixture has a supported builtin bring
+   linked-image check also rejects any reference to those symbols other
+   than the call sites that the compiler records for its own lowered
+   calls. It checks the loader's binding of each symbol (its
+   `R_X86_64_JUMP_SLOT` in `.rela.plt`) separately, as a validated PLT
+   binding and not as a call site. The positive fixture runs through
+   the final link. The exact relocation forms are for C4c (section 12). A negative fixture has a supported builtin bring
    in the link reference to `__atomic_load`, and an `asm` template call
    it with size 4 at offset 7 of an aligned buffer, and expects the
    refusal. Whether an access goes to a whole, dedicated block cannot
@@ -1335,7 +1338,25 @@ harness checks it at startup.
   update in the modification order (a new object's initialisation, or
   the reset below). Otherwise the call continues the current
   generation, which its history marks as claimed, and it cannot be
-  the effective call. So a call made after the effective call
+  the effective call. **The response check identifies the write that
+  supplied the bytes**, not only their values, and needs no drain for
+  it. Bytes alone cannot do this, so the label of a `call_once`'s
+  `objAcc` carries a flag, `fresh : Bool`, which each machine's rule
+  computes from its own state. The flag says whether the write that
+  supplied the bytes follows, in the flag's modification order, the
+  environment's last update at that address in the contract's history.
+  On the source, the supplying write is the history entry read. On the
+  target, it is the thread's own buffered store or the write in memory.
+  Writes in memory are ordered by when they reached it, and an update
+  still in some thread's buffer follows every write in memory.
+  `Contract.allowed` reads the flag from the operation, and both
+  machines compute the same flag for matching executions, so the labels
+  agree. A fresh object at a reused slot always gets `fresh = true`:
+  the old generation's updates happen before the old block's end and
+  before the new `ONCE_FLAG_INIT` write (otherwise the later access is a
+  lifetime violation), so by write-write coherence (5.1.2.4p23) they
+  precede it. Stale bytes always get `fresh = false`, because their
+  write precedes an update that the reader does not see yet. So a call made after the effective call
   returned, while the completion store is still buffered, waits like a
   call made during the effective call. It acquires the completion
   once its view includes the completion and never runs the
@@ -1346,10 +1367,10 @@ harness checks it at startup.
   back to it**: an initialiser that ends its thread makes the
   environment restore the initial bytes in the same live block (the
   unwind rule below), with waiters pending on that generation. The
-  contract tells the two apart by its own history: bytes equal to the
-  environment's last write at that address continue that generation
-  (completed, or reset with its waiters, who retry in it), and initial
-  bytes that differ from its last write are a fresh object, a new
+  contract tells the two apart by the `fresh` flag. With `fresh =
+  false` the call continues that generation, whether it is completed,
+  claimed, or reset with its waiters, who retry in it. With
+  `fresh = true` the initial bytes are a fresh object, a new
   generation. A fresh object after a reset holds the same bytes as the
   reset; the two differ only in the waiters, which cannot outlive the
   old block without using a dead object (undefined), so both readings
@@ -1685,13 +1706,22 @@ The contracts use them like this:
   the waiters **during `thrd_exit`'s unwind, before the TSS destructors
   run** (phase 1 of 2.1), so `thrd_exit` makes an `objAcc` update of the
   flag, and no `syncRel` on its key, before it calls in the
-  destructors, and a waiter retries from the
+  destructors. **The reset also comes before the frame that holds the
+  flag is retired.** The unwind reaches `call_once`'s cleanup handler
+  before it leaves the frames outside it, and an automatic flag of an
+  outer frame is still live then. So in phase 1, the reset precedes the
+  retirement of every automatic block of frames that enclose the
+  `call_once`, and a waiter retries from the
   start, possibly as the effective caller, with no completion acquire.
   A test has the first thread exit inside its initialiser, joins it,
   and checks that a second `call_once` runs the initialiser; another
   has a TSS destructor of the exiting thread wait for an atomic
   acknowledgement that a second thread sends after its own `call_once`
-  on the flag returns, which must complete. A
+  on the flag returns, which must complete. An automatic-flag variant
+  has a worker pass its local `once_flag` to `call_once` and its
+  initialiser call `thrd_exit`. It checks that the reset makes no
+  dead-object access, and that the joiner receives the worker's
+  result. A
   scheduled test has the second
   caller enter before the initialiser finishes, and read the
   initialiser's non-atomic payload after it returns, without a race;
@@ -3701,12 +3731,21 @@ ready, the read is discarded, because in C17 it is sequenced after a
 call that was never made. A fixed-schedule regression has thread A
 take the early read of `g += y * 2`, and thread B write `g` without
 ordering and then call `_Exit` before A's compound store, and expects
-the race. Otherwise, `compoundHeld` commits the read, and each noted conflict then gets
+the race. **The replayed load is not a second read.** `Red.compoundHeld` runs
+the ordinary compound rule on memory patched with the held bytes, so
+a journalled `Mem.Load` would record a read at the compound step. The
+wrapper keeps the original record from `compoundRead`, with its tick,
+and filters out that replayed load. A test checks that a retained
+early read gives exactly one read record followed by one store.
+Otherwise, `compoundHeld` commits the read, and each noted conflict then gets
 3.3's verdict for its origins: `wrong` for a race between two
 accesses of origin `prog`, and `envWrong` for one in which the
-environment's access takes part. A regression has a foreign worker
-write `g` on its own account while compiled code holds the early read
-of `g += y * 2`. Committing the read gives `envWrong`, not `wrong`. `compoundDrop` discards the read
+environment's access takes part. A regression uses
+`g += c ? f() : y * 2`, with the early read taken while the branch is
+not yet chosen, so a call may still follow and the read is tentative.
+A foreign worker writes `g` on its own account, and then `c` selects
+the call-free branch. Committing the read gives `envWrong`, not
+`wrong`. `compoundDrop` discards the read
 and its notes. Deferred stores are likewise committed when the store
 is made, not when it is deferred. Regressions: `g += y * 2`, whose
 early read is retained because its operand has no call, and which races
@@ -4738,7 +4777,7 @@ def ConcRefinesAt (T : Target) (compile : Compiler) : Prop :=
     Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK →
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
-      Refines (Tso.lts (Tso.image (Open.image L st (ifaceOf T units)))) (Tso.init s₀ st tls)
+      Refines (Tso.lts (Tso.image L.tlsTemplate (Open.image L st (ifaceOf T units)))) (Tso.init s₀ st tls)
         (C.Conc.lts (srcOf T units) E) c₀
 
 /-- **No unexpected stuck states, concurrent.** As `NoStuckStatement`. -/
@@ -4749,7 +4788,7 @@ def ConcNoStuckAt (T : Target) (compile : Compiler) : Prop :=
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     (∀ u ∈ units, Intake u.2) →
     ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
-      ∀ bt, Behaves (Tso.lts (Tso.image (Open.image L st (ifaceOf T units)))) (Tso.init s₀ st tls) bt →
+      ∀ bt, Behaves (Tso.lts (Tso.image L.tlsTemplate (Open.image L st (ifaceOf T units)))) (Tso.init s₀ st tls) bt →
         ∃ bs, Behaves (C.Conc.lts (srcOf T units) E) c₀ bs ∧ bt.Improves bs ∧ ∀ tr, bs ≠ .stuck tr
 
 /-- **The theorem for data-race-free programs** (PLAN.md, *Concurrency*).
@@ -4766,7 +4805,7 @@ def ConcSafeAt (T : Target) (compile : Compiler) : Prop :=
     (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) →
     (∀ c₀, ConcImageStart T units L s₀ c₀ → Safe (C.Conc.lts (srcOf T units) E) c₀) →
     ∃ c₀, ConcImageStart T units L s₀ c₀ ∧
-      ∀ bt, Behaves (Tso.lts (Tso.image (Open.image L st (ifaceOf T units)))) (Tso.init s₀ st tls) bt →
+      ∀ bt, Behaves (Tso.lts (Tso.image L.tlsTemplate (Open.image L st (ifaceOf T units)))) (Tso.init s₀ st tls) bt →
         ∃ bs, Behaves (C.Conc.lts (srcOf T units) E) c₀ bs ∧
           (bt = bs ∨ (∃ tr, bs = .envBad tr ∧ bt.HasPrefix tr) ∨
             ∃ tr, bt = .fault tr ∧ bs.HasPrefix tr)
@@ -5053,6 +5092,17 @@ sit in a page that is only partly mapped. The target's `alloc`, `free`
 and `mprotect`-like environment operations preserve it (5.2). It is a
 loader assumption (the kernel maps whole pages), listed in
 `docs/TRUST.md` with `Open.LinkLoaded`.
+
+**The TLS template is passed to the TSO machine.** `Open.image` keeps
+no TLS initialiser and no per-symbol TLS offsets or alignments. So the
+statements give `Tso.image` the linker's checked template,
+`L.tlsTemplate`: each TLS symbol's offset, size, alignment,
+initialiser bytes (`.tdata` or zeros for `.tbss`) and volatile ranges.
+`Tso.MainTls` checks the initial thread against the same template, the
+`spawn` rule checks each child's area against it (2.4), and the
+post-switch matcher derives a child's volatile ranges from its base and
+that template (`live`, below). A test spawns a child whose `.tdata`
+bytes differ from the template and expects no `spawn` transition.
 
 `E` is the thread-aware environment specification of 2.5. The
 sequential statements' `C.EnvSpec` lifts to it (`C.EnvSpec.toConc`), so
@@ -6021,3 +6071,9 @@ the pinned runtime, writes the contract and adds the regression.
   (`EnvOp.aobserve`), and the retry rule for store, exchange and
   compare-exchange. Findings about helper-word sharing (rounds 79 to 82)
   are answered by this item.
+- **Round 89, finding 1: the relocation forms of the helper-symbol
+  link check.** The call-site relocations of lowered helper calls
+  (`R_X86_64_PLT32`) and the loader's binding (`R_X86_64_JUMP_SLOT` in
+  `.rela.plt`, with the driver's eager-binding and retained-relocation
+  flags) are checked separately, and the positive fixture runs through
+  the final link (1.2.13).
