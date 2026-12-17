@@ -139,10 +139,13 @@ repository:
   from one, and agent context from other projects are never inputs.
 - **Language and dependencies:** Lean 4 and Lake, with Lean core, `Std`
   and the four libraries above. No Mathlib.
-  - **Toolchain: `leanprover/lean4:v4.37.0`.** All four repositories
-    (`lean-c-frontend`, `lean-verified-asm`, `lean-hardware-float`,
-    `lean-verified-c-compiler`) and Kraken use this same toolchain, so
-    everything builds in one process.
+  - **Toolchain: `leanprover/lean4:v4.37.0`.** This checkout and the
+    revisions of the other three repositories it pins
+    (`lean-c-frontend`, `lean-verified-asm`, `lean-hardware-float`)
+    and Kraken use this same toolchain, so everything builds in one
+    process; frontend `main` has moved to `v4.38.0-rc1`, and consuming
+    its milestone 16 waits for #253 and the CFrontend repin
+    (`docs/TOOLCHAIN.md`).
     - Upstream Kraken `main` is on an older nightly. Until it moves, take
       Kraken from the `integration` branch of `kim-em/kraken`, at the
       commit `docs/TOOLCHAIN.md` pins. That branch grew from the
@@ -855,11 +858,15 @@ with checksums, and never commit it.
      callback entry (the emitted `main`'s `&run_main`), atomics, TLS,
      `<math.h>`), which must
      land before
-     it exits. The full Lean stage needs two more, both work in this
-     repo: ordinary string literals, whose intake and lowering the
+     it exits. Both stages (the `lean-cc` rebuild and the Lean stage)
+     also need ordinary string literals, whose intake and lowering the
      compiler lacks (the intake refuses every retained literal,
-     `docs/C-SEMANTICS.md`; the generated `Driver/CheckImage.c` calls
-     `lean_cstr_to_nat("18446744073709551616")`), and floating-point
+     `docs/C-SEMANTICS.md`; the generated `Driver/CheckImage.c`, part of
+     the `lean-cc` rebuild, calls
+     `lean_cstr_to_nat("18446744073709551616")`; `lean-ffi-proofs`
+     milestone 3's ByteArray map requests it earlier, through
+     `lean_alloc_sarray`'s panic branch), and the full Lean stage also
+     needs floating-point
      pointers (`lean_float_array_uget` and `lean_float_array_uset`
      dereference `double *`, which the floats slice refuses,
      `docs/design/FLOATS.md`); the small EmitC fixture does not wait for
@@ -1107,9 +1114,11 @@ Csmith seeds with zero disagreements.
    intake and indirect-call lowering as well as visibility (pinned inih
    r58 calls through its `reader` and `handler` parameters, which the
    intake refuses today, and `ini_parse_file` passes `(ini_reader)fgets`,
-   a function-pointer cast the intake also refuses), so the gate
-   switches to success only when all three, with that cast's lowering,
-   have landed; passing inih's file-based tests does not claim theorem
+   a function-pointer cast the intake also refuses), and ordinary
+   string-literal intake and lowering (`ini.c` keeps literals such as
+   the mode in `fopen(filename, "r")`, which the intake refuses today),
+   so the gate switches to success only when all four, with that
+   cast's lowering, have landed; passing inih's file-based tests does not claim theorem
    coverage of the call through the cast, which the external-call
    compatibility rule leaves undefined until it is discharged. This milestone comes early, so that
    real builds exercise every later slice.
@@ -1643,9 +1652,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       admitted entry's preservation of the common `Inv` (top-level and
       nested entries alike), and from either the environment's
       unreachability of the storage `Inv` depends on (no address of it
-      escapes) or a proof that the environment's memory operations
-      between entries (those of each `callIn` and of each callback
-      entry) preserve `Inv`, it derives the call-safety premise and the
+      escapes) or a proof that every environment transition between
+      entries preserves or re-establishes `Inv` (the top-level
+      `envStep` turns after a call returns, FOLLOWUP-7's included, the
+      pending-call steps before a callback, and the memory operations
+      each `callIn` and callback entry carries), it derives the call-safety premise and the
       image guarantee, so a function whose safety depends on a private
       divisor set by an earlier call keeps its proof at the image. In
       `Main`: `CImplements.toImage`, proved from
@@ -2095,7 +2106,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         repository to v4.38.0-rc1 but keeps its `CFrontend` pin at
         `82abe900`, and Lake loads one revision of a package, so a
         separate PR moves the pin to the milestone 16 frontend API, after
-        #253 merges and frontend milestone 16 exists; the exits that
+        #253 merges and frontend milestone 16 exists. It also migrates
+        this repository to the frontend's renamed `LeanCFrontend`
+        package, modules and AST namespace (kim-em/lean-c-frontend#221:
+        a milestone 16 frozen AST has type `LeanCFrontend.Ast.Program`),
+        and its acceptance includes the same resolved `hardwarefloat`
+        revision as the frontend revision it consumes; the exits that
         consume frontend 16 interfaces (frozen-AST compilation, pinned
         replay) and the consumers' workspaces need it;
       - AbiMatch (decision 50:b): more than six arguments, stack
