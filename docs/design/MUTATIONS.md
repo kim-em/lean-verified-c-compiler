@@ -5530,8 +5530,8 @@ An unrevealed block may be placed above `Mem.addrBound`, but while the
 blocks of a memory fit below it together only the bounded placements
 count (`Mem.Placement`), at each of the three definitions that read a
 placement: `ValidAddr` (a reveal's address, and an environment
-allocation's), `PlaceWith` (a comparison) and `Aligned`. Each mutation
-drops that `Placement`, as the table says for each; the tests, in
+allocation's), `PlaceWith` (a comparison) and `Aligned`. What each
+mutation changes is in its row; the tests, in
 VerifiedCC/C/SemTestsPlacement.lean, import the trusted `Env` and `Args`
 modules (and through them the memory model) and no compiler proof
 module, so that no proof rejects the mutant first. The zero initialisation of a
@@ -5542,9 +5542,8 @@ the program's arguments keep a bounded placement if there was one
 `asmS0PlaceUB`, `retOutShareUB` and `envPlaceUB` are undefined only when
 no choice of addresses succeeds, and
 `Step.retOutShareUB` is existential over the conversions
-(SemTestsDeep.lean); a block fits at the least nonzero multiple of its
-alignment, one past its end at the bound included (`Block.Fits`;
-SemTestsPlacement.lean, since the proofs in VerifiedCC/Proof reject the
+(SemTestsDeep.lean); for the fit check see `Block.Fits` and
+`fits_exact` (SemTestsPlacement.lean, since the proofs in VerifiedCC/Proof reject the
 mutant before SemTestsVla.lean's `alloca_fits_exactly`). Requiring one
 past the end strictly below the bound is rejected by `Block.fits_of_le`
 in the memory model itself, so it has no row.
@@ -5570,6 +5569,7 @@ in the memory model itself, so it has no row.
 | `rf-initzerobf-inblock` | C/Step | Step.initZeroBFUB without FragsInBlock: a bit-field zero step whose kept fragment is beyond its block is undefined | C/SemTestsBitfields `bf_zero_oob_not_ub` | not measured |
 | `rf-litzerobf-inblock` | C/Expr | RedUB.litZeroBFUB without FragsInBlock: a literal's bit-field zero step whose kept fragment is beyond its block is undefined | C/SemTestsCompLitBF `lit_bf_zero_oob_not_ub` | not measured |
 | `rf-envplace-inblock` | C/Env | EnvPlaceFail.readExpose without FragsInBlock: a read whose fragment is beyond its block is undefined | C/SemTestsDeep `env_read_oob_not_ub` | not measured |
+| `rf-envplace-expose-byte` | C/Env | EnvPlaceFail.readExpose without ByteMayRead: a read of a byte no placement gives is undefined | C/SemTestsDeep `env_read_expose_wrong_byte` | not measured |
 | `rf-envplace-expose` | C/Env | EnvPlaceFail.readExpose dropped: a read whose fragment's block has no address left is never undefined | C/SemTestsDeep `env_read_place_ub` | not measured |
 | `rf-envplace-closure` | C/Env | EnvPlaceFail.readClosure dropped: a read whose closure has no address left is never undefined | C/SemTestsDeep `env_read_closure_ub` | not measured |
 | `rf-envplace-closure-byte` | C/Env | EnvPlaceFail.readClosure: the read's byte need not be the one exposure gives | C/SemTestsDeep `env_read_closure_wrong_byte` | not measured |

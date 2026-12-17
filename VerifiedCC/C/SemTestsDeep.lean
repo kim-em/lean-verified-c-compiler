@@ -14,7 +14,7 @@ revealed block must lie below the bound, one past its end at most the
 bound (`Mem.Consistent`,
 docs/C-SEMANTICS.md, *Lazy addresses* and *Restrictions*, 1).
 
-* allocation never runs out: `Proof.CStep.alloc_consistent` (from any
+* `Proof.CStep.alloc_consistent` (from any
   memory with a consistent placement whose blocks all lie below `next`,
   of any block that fits alone, provided no recorded comparison reads
   the new block's identifier); `deep_places`: a synthetic memory of
@@ -33,8 +33,9 @@ docs/C-SEMANTICS.md, *Lazy addresses* and *Restrictions*, 1).
   block (`asm_s0_place_ub`, `asm_place_ub`), a return to the environment
   (`ret_out_share_ub`) and environment responses (`env_read_place_ub`,
   `env_ret_place_ub`) that need such a reveal are undefined;
-* only when no choice of addresses succeeds: a response that needs no
-  address is not undefined (`env_read_no_place_ub`), and a return that
+* only when no choice of addresses succeeds: a read for which an
+  `EnvOps` succeeds is not `Step.envPlaceUB`'s undefined behaviour
+  (`env_read_no_place_ub`), and a return that
   one conversion completes though another does not is not
   `retOutShareUB` (`ret_choice_not_ub`).
 
@@ -367,6 +368,27 @@ theorem mFr_no_expose (i : Nat) : ¬ ∃ m₁, Mem.ExposeFrags mFr [.frag (.blk 
 theorem mFr_shared_at : Mem.SharedAt mFr (Mem.addrBound - 8) 1 fragSh (Mem.addrBound - 8) :=
   ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by simp [fragSh, ptrSh, Mem.addrBound]⟩
 
+/-- The first byte of `n` is `n % 256`. -/
+theorem byte0_toNat (n : Nat) : ((bytesOfInt 8 (n : Int)).getD 0 0).toNat = n % 256 := by
+  simp [bytesOfInt]
+
+/-- Every byte is one the fragment of `mFr` can read as: block 2 may
+be placed at `2 ^ 48 + v` (above the bound, `Consistent` asks nothing of
+an unrevealed block's position there). -/
+theorem mFr_may_read (v : BitVec 8) : Mem.ByteMayRead mFr (.frag (.blk 2 0) 0) v := by
+  refine ⟨fun b => if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else 2 ^ 48 + v.toNat,
+    ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [mFr] at hc⟩, ?_⟩
+  · rcases b with _ | _ | _ | b <;> simp [mFr] at hb <;> subst hb <;>
+      simp [bigSh, fragSh, ptrSh, oneBlk, Block.Fits, Mem.addrBound] <;> omega
+  · rcases b with _ | _ | _ | b <;> rcases b' with _ | _ | _ | b' <;> simp [mFr] at hb hb' hne <;> subst hb hb' <;>
+      simp [bigSh, fragSh, ptrSh, oneBlk, Mem.addrBound] <;> omega
+  · apply BitVec.eq_of_toNat_eq
+    simp only [Mem.norm, locOf, Nat.add_zero]
+    rw [byte0_toNat]
+    simp only [show (2 : BlockId) ≠ 0 by decide, show (2 : BlockId) ≠ 1 by decide, ite_false]
+    have := v.isLt
+    omega
+
 /-- A pending call of `g`, returning `int`. -/
 def gFrame (c : ExprCont) (k : Cont) (a : Act) : Frame := .pending "g" [] [] SemTests.intTy (.hole []) c k a
 
@@ -380,8 +402,8 @@ theorem env_read_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act)
     Step SemTests.L2 {} log (.wait [gFrame c k a] mFr) (some (.envStep [.read (Mem.addrBound - 8) v])) .wrong := by
   refine .envPlaceUB rfl trivial ⟨_, _, _, _, _, _, _, _, _, rfl⟩ (.readExpose mFr_shared_at
     (fun p i hm _ => by
-      simp only [fragSh, ↓reduceIte, List.mem_singleton] at hm; cases hm; exact ⟨oneBlk, rfl, by decide⟩)
-    fun ⟨m₁, he⟩ => ?_)
+      simp only [fragSh, List.mem_singleton] at hm; cases hm; exact ⟨oneBlk, rfl, by decide⟩)
+    (mFr_may_read v) fun ⟨m₁, he⟩ => ?_)
     fun ⟨m', h⟩ => ?_
   · exact mFr_no_expose _ ⟨m₁, by simpa [fragSh] using he⟩
   · cases h with
@@ -461,8 +483,8 @@ theorem env_ret_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) 
   .envPlaceUB rfl trivial ⟨rfl, _, _, _, _, _, _, _, _, _, rfl, _, _, .val (.bool (by decide))⟩
     (.readExpose mFr_shared_at
       (fun p i hm _ => by
-        simp only [fragSh, ↓reduceIte, List.mem_singleton] at hm; cases hm; exact ⟨oneBlk, rfl, by decide⟩)
-      fun ⟨m₁, he⟩ => mFr_no_expose _ ⟨m₁, by simpa [fragSh] using he⟩)
+        simp only [fragSh, List.mem_singleton] at hm; cases hm; exact ⟨oneBlk, rfl, by decide⟩)
+      (mFr_may_read v) fun ⟨m₁, he⟩ => mFr_no_expose _ ⟨m₁, by simpa [fragSh] using he⟩)
     (mFr_no_envOps v)
 
 /-! ### A read whose closure has no address left (`EnvPlaceFail.readClosure`)
@@ -671,7 +693,7 @@ theorem env_read_closure_wrong_byte (log : List Event) (c : ExprCont) (k : Cont)
   | envPlaceUB he _ _ hf _ =>
     simp only [envRespOps, Option.some.injEq] at he; subst he
     cases hf with
-    | readExpose hsa _ hne =>
+    | readExpose hsa _ _ hne =>
       obtain ⟨rfl, rfl, rfl⟩ := rc_sharedAt hsa
       exact hne ⟨_, rc_expose_ok⟩
     | readClosure hsa hex hb _ =>
@@ -696,7 +718,7 @@ theorem mOob_no_expose : ¬ ∃ m₁, mOob.ExposeFrags [.frag (.blk 2 2) 0] m₁
   cases h with
   | fragLive _ hp _ =>
     cases hp with
-    | blk hb hle _ => simp [mOob, Mem.norm] at hb; subst hb; simp [oneBlk] at hle
+    | blk hb hle _ => simp [mOob] at hb; subst hb; simp [oneBlk] at hle
   | fragDead hnl => exact hnl ⟨oneBlk, rfl, rfl⟩
   | other h => exact h _ _ rfl
 
@@ -721,14 +743,80 @@ theorem env_read_oob_not_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Ac
   | envPlaceUB he _ _ hf _ =>
     simp only [envRespOps, Option.some.injEq] at he; subst he
     cases hf with
-    | readExpose hsa hfr _ =>
+    | readExpose hsa hfr _ _ =>
       rw [oob_sharedAt hsa] at hfr
       obtain ⟨blk, hb, hle⟩ := hfr (.blk 2 2) 0 (List.mem_singleton_self _) ⟨oneBlk, rfl, rfl⟩
-      simp [mOob, Mem.norm] at hb; subst hb; simp [oneBlk] at hle
+      simp [mOob] at hb; subst hb; simp [oneBlk] at hle
     | readClosure hsa hex _ _ => rw [oob_sharedAt hsa] at hex; exact mOob_no_expose ⟨_, hex⟩
     | read hr _ =>
       obtain ⟨b, blk, base, m₁, hsa, hex, -⟩ := hr
       rw [oob_sharedAt hsa] at hex; exact mOob_no_expose ⟨_, hex⟩
+
+/-- `oneBlk` grown to eight bytes aligned to 8: every address it can
+take is a multiple of 8. -/
+def alBlk : Block := { oneBlk with size := 8, align := 8 }
+
+/-- `mFr` with `alBlk` as block 2: still no address left below the
+bound for it. -/
+def mFr8 : Mem :=
+  { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragSh else if b = 2 then some alBlk
+      else none, next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- The only shared byte at `2 ^ 47 - 8` of `mFr8` is `fragSh`'s first. -/
+theorem fr8_sharedAt {b : BlockId} {blk : Block} {base : Nat}
+    (h : Mem.SharedAt mFr8 (Mem.addrBound - 8) b blk base) : blk.contents (Mem.addrBound - 8 - base) = .frag (.blk 2 0) 0 := by
+  obtain ⟨hb, -, -, hsh, ha, hle, hlt⟩ := h
+  rcases b with _ | _ | _ | b
+  · simp [mFr8] at hb; subst hb; simp [bigSh] at ha; subst ha; simp [bigSh, Mem.addrBound] at hlt
+  · simp [mFr8] at hb; subst hb; simp [fragSh, ptrSh] at ha; subst ha; simp [fragSh]
+  · simp [mFr8] at hb; subst hb; simp [alBlk, oneBlk] at hsh
+  · simp [mFr8] at hb
+
+theorem mFr8_no_expose : ¬ ∃ m₁, mFr8.ExposeFrags [.frag (.blk 2 0) 0] m₁ := by
+  rintro ⟨m₁, h⟩
+  cases h with
+  | fragLive _ hp _ =>
+    cases hp with
+    | blk _ _ he =>
+      cases he with
+      | mk hr _ =>
+        cases hr with
+        | known hb _ ha => simp [mFr8] at hb; subst hb; cases ha
+        | fresh hb _ _ hv =>
+          simp [mFr8] at hb; subst hb
+          obtain ⟨-, h0, h1, hd, -⟩ := hv
+          have e0 := hd 0 bigSh 1 (by decide) rfl rfl trivial
+          have e1 := hd 1 fragSh (Mem.addrBound - 8) (by decide) rfl rfl trivial
+          simp [bigSh, fragSh, ptrSh, alBlk, oneBlk, Mem.addrBound] at h1 e0 e1
+          omega
+  | fragDead hnl => exact hnl ⟨alBlk, rfl, rfl⟩
+  | other h => exact h _ _ rfl
+
+/-- **A read of a byte no placement gives is not undefined**
+(`EnvPlaceFail.readExpose` asks `ByteMayRead`, issue #309): block 2 of
+`mFr8` is aligned to 8, so the first byte of its address is a multiple
+of 8 in every consistent placement, and a read reporting 1 there is
+impossible, not `envPlaceUB` (mutant `rf-envplace-expose-byte`). -/
+theorem env_read_expose_wrong_byte (log : List Event) (c : ExprCont) (k : Cont) (a : Act) :
+    ¬ Step SemTests.L2 {} log (.wait [gFrame c k a] mFr8) (some (.envStep [.read (Mem.addrBound - 8) 1])) .wrong := by
+  intro h
+  cases h with
+  | envPlaceUB he _ _ hf _ =>
+    simp only [envRespOps, Option.some.injEq] at he; subst he
+    cases hf with
+    | readExpose hsa _ hmay _ =>
+      rw [fr8_sharedAt hsa] at hmay
+      obtain ⟨pl, ⟨hpl, -, -⟩, hv⟩ := hmay
+      have h2 := (hpl 2 alBlk rfl).1
+      have hv' := congrArg BitVec.toNat hv
+      simp only [Mem.norm, locOf, Nat.add_zero] at hv'
+      rw [byte0_toNat] at hv'
+      simp [alBlk] at h2 hv'
+      omega
+    | readClosure hsa hex _ _ => rw [fr8_sharedAt hsa] at hex; exact mFr8_no_expose ⟨_, hex⟩
+    | read hr _ =>
+      obtain ⟨b, blk, base, m₁, hsa, hex, -⟩ := hr
+      rw [fr8_sharedAt hsa] at hex; exact mFr8_no_expose ⟨_, hex⟩
 
 /-- A shared byte holding the integer 7, at 1. -/
 def intSh : Block :=
@@ -739,9 +827,9 @@ def mInt : Mem :=
   { blocks := fun b => if b = 0 then some intSh else none, next := 1, clock := 1, vaSlots := fun _ _ => none,
     vaLive := fun _ _ => false }
 
-/-- **A read that needs no address is not undefined** (`Step.envPlaceUB`
-asks that no `EnvOps` succeed, issue #309): the byte at 1 is an integer,
-so the read is permitted and the response is no undefined behaviour. -/
+/-- **A read for which an `EnvOps` succeeds steps to no `.wrong`**
+(`Step.envPlaceUB` asks that no `EnvOps` succeed, issue #309): the proof
+gives the `EnvOps` witness for `mInt` (see `Mem.ReadOK`). -/
 theorem env_read_no_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) :
     ¬ Step SemTests.L2 {} log (.wait [gFrame c k a] mInt) (some (.envStep [.read 1 7])) .wrong := by
   intro h

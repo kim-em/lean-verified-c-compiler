@@ -334,9 +334,8 @@ compiler keep objects in registers, merge slots, or remove allocations
 (an unrecorded block still takes room other placements need, and can
 constrain `Aligned`). So the bound applies to revealed blocks only (`Mem.Consistent`, `Block.Fits`; issue #309,
 docs/design/RESOURCE-FAULT.md): a block whose address is never revealed
-has no upper bound on its position. It may be placed at any aligned
-position its lifetime and the recorded comparisons allow, provided it
-fits the address space on its own at its alignment. The live automatic objects of an execution are thus not
+is not bounded by `Mem.addrBound`; for where it may be placed, see
+`Mem.Consistent`. The live automatic objects of an execution are thus not
 bounded in total. A recursion as deep as C17's abstract machine allows
 (`unsigned f(unsigned n) { return f(n + 1u); }`, C17 6.5.2.2p11, 6.2.4p6,
 6.2.5p9) has an infinite silent execution with no undefined step from an
@@ -4947,9 +4946,10 @@ succeeds (*Lazy addresses*).
 Returning into a caller of the units fills its hole (`retInternal`).
 Returning to the environment converts the value to an ABI value while
 the activation's objects are alive, then frees them, then takes the
-sharing closure (`retOut`, as the spike's `retTop`/`retOut`): returning
-the address of a local is defined, once its conversion and the sharing
-succeed, and the environment receives a dangling address. A return
+sharing closure (`retOut`, as the spike's `retTop`/`retOut`): when its
+conversion and the sharing succeed, `retOut`'s event carries the
+address of a local as a dangling address (for the other rules that
+apply to a return, such as `retNoreturnUB`, see `Step`). A return
 whose value converts but whose closure no choice can share is undefined
 (`retOutShareUB`, restriction 1 (b)).
 
@@ -6998,8 +6998,10 @@ violation makes the response impossible (the spike's rule). A read of a
 shared byte that holds a fragment of a pointer (copied there byte by
 byte, C17 6.2.6.1p4, 7.24.2.1) must expose the fragment's block, then
 share what it reaches (`ReadOK`; a fragment of a dead block's pointer
-needs no exposure). If the byte, a fragment within its block
-(`Mem.FragsInBlock`), cannot be exposed (`EnvPlaceFail.readExpose`), or, after the exposure and a byte value
+needs no exposure). If the byte cannot be exposed
+(`EnvPlaceFail.readExpose`, under its `Mem.FragsInBlock` and
+`Mem.ByteMayRead` premises, see those definitions: a reported byte that
+no consistent placement gives stays impossible), or, after the exposure and a byte value
 `ReadOK` accepts, the sharing closure cannot be taken (`readClosure`,
 for a read of any shared byte: a lone fragment of `&x` exposes `x`,
 whose whole pointer to `y` must then be shared, and `y` has no room),
@@ -9860,8 +9862,8 @@ numbers here are C17's (unchanged from C11).
   stays bounded (`ArgsMem`, `Mem.KeepsBound`).
 * **Returning.** A `return` from the `main` the runtime called is a call
   of `exit` with the value (5.1.2.2.3; `CStep.mainRet`, which needs a
-  `retOut` step, which `retOutShareUB` replaces when no sharing closure
-  can be taken, and an empty call stack, so a recursive call of `main` returns as any
+  `retOut` step (for when it is undefined instead, see `retOutUB` and
+  `retOutShareUB`), and an empty call stack, so a recursive call of `main` returns as any
   call does), and reaching the `}` of `main` returns 0, since the frontend
   appends `return 0;` to the body of `main` with parameters as without
   (`frontend_main_returns_zero`).
@@ -10277,10 +10279,9 @@ justified*):
    address that does not** (issue #309; docs/design/RESOURCE-FAULT.md).
    The bound `Mem.addrBound` applies only to the blocks whose addresses
    are revealed (`Block.Fits`), so the live automatic objects are not
-   bounded in total, and recursion deeper than the bound allows is not
-   undefined for want of room (*Lazy addresses, exposure, placements*:
-   what the tests show and what is left to #350). Two cases remain
-   undefined.
+   bounded in total (for what is shown of deep recursion, see
+   `SemTestsRecursion.recursion_diverges` and *Lazy addresses, exposure,
+   placements*; #350). Two cases remain undefined.
    (a) A single object (block-scope object, compound literal or object of
    a statement expression, parameter, variadic call's backing area,
    variable length array, `alloca` storage) that does not fit the address
@@ -10289,7 +10290,9 @@ justified*):
    (`vla_alloc_unplaceable_ub`) or an `alloca` (`alloca_huge_ub`) of
    `2 ^ 47` bytes, or a parameter of alignment 0 (`params_unfit_ub`). No
    loaded image can hold it. (b) A step that needs a legal reveal, or a
-   completed placement, for which no choice of addresses exists. Free
+   completed placement, and finds no address: which rules below take
+   one failing choice and which need every choice to fail, see the
+   paragraph after the list. Free
    bytes need not be missing: alignment, fragmentation, a recorded
    comparison (in a memory whose history rules out a bounded placement,
    `observe` can record an equality that puts an unrevealed `char` at
@@ -10310,15 +10313,13 @@ justified*):
      `atomicVolUB`, `initVolUB`), and `exprAggUB`;
    * the zero initialisations that must reveal: `Step.initZeroVolUB`, of
      a volatile object (`init_zero_vol_full_ub`), and `Step.initZeroBFUB`
-     and `RedUB.litZeroBFUB`, of a bit-field whose write keeps bits of a
-     byte holding a pointer fragment within its block (`FragsInBlock`;
-     a fragment beyond its block's end fails at `PtrToInt`'s offset
-     check, which is no exhaustion, and these rules do not take it); and the explicit bit-field
+     and `RedUB.litZeroBFUB`, of a bit-field whose write fails, under
+     their `Mem.FragsInBlock` premise (see that definition); and the explicit bit-field
      initialisations, `Step.initBFUB` and `RedUB.litStoreBFUB`, whose
      write fails for the same reason;
    * `Step.asmPlaceUB` and `Step.asmS0PlaceUB`;
    * `Step.envPlaceUB`, for an environment response with a read whose
-     exposure of a fragment within its block fails, or whose sharing
+     exposure fails (under `EnvPlaceFail.readExpose`'s premises, see that rule), or whose sharing
      closure fails after it.
 
    The resource fallbacks fire only when no choice succeeds; the

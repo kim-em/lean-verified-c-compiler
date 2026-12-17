@@ -1342,10 +1342,10 @@ theorem memFr_frags : ∀ blk, memFr.blocks 0 = some blk →
   cases hm
   exact ⟨tgtBlk, rfl, by decide⟩
 
-/-- **The zero step of a bit-field whose write cannot expose a kept
-fragment's block is undefined** (`Step.initZeroBFUB`, restriction 1 (b),
-issue #309): no address is left below the bound for block 2. With
-`memB [7]` instead, the step is the write (`bf_init_head_only`). -/
+/-- **A zero step of a bit-field taken by `Step.initZeroBFUB`**
+(restriction 1 (b), issue #309; for its premises see that rule): in
+`memFr`, no address is left below the bound for block 2. The negative is
+`bf_zero_not_ub`. -/
 theorem bf_zero_place_ub (E : EnvSpec) (log : List Event) (k : Cont) :
     Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] memFr) none .wrong :=
   .initZeroBFUB rfl ⟨blkFr, rfl, rfl, rfl, by decide⟩ memFr_frags memFr_no_bfwrite

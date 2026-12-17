@@ -27,8 +27,7 @@ count (`Mem.Placement`):
   memory with no bounded placement, any consistent placement counts;
 * `forced_aligned`: an access the bounded placements align is aligned
   (`Aligned`);
-* `fits_exact`: a block fits at the least nonzero multiple of its
-  alignment, one past its end at the bound included (`Block.Fits`).
+* `fits_exact`: the exact bound for unrevealed blocks (`Block.Fits`).
 
 The module imports the memory model, the environment's operations and
 the arguments only, so that a mutant of these definitions reaches the
@@ -444,8 +443,7 @@ theorem forced_aligned : mAl.Aligned (.blk 2 0) 8 := by
 
 /-! ### The bound is exact (`Block.Fits`) -/
 
-/-- **A block fits at the least nonzero multiple of its alignment**
-(`Block.Fits`, issue #309): aligned to 16, `2 ^ 47 - 16` bytes fit, at
+/-- **The exact bound** (`Block.Fits`, issue #309): aligned to 16, `2 ^ 47 - 16` bytes fit, at
 16, one past the end at the bound, and `2 ^ 47 - 15` do not (mutant
 `rf-fits-align`; through `alloca`, `SemTestsVla.alloca_fits_exactly`). -/
 theorem fits_exact : (ublk (2 ^ 47 - 16) 16).Fits ∧ ¬ (ublk (2 ^ 47 - 15) 16).Fits := by
