@@ -137,7 +137,8 @@ class Config:
     def lexical_unreducible(self):
         """Why a case of this run cannot be reduced under the lexical
         check, or None. Under voidptr the lexical check admits a cast to
-        `int *` or `void *` of any operand but a nonzero integer constant:
+        `int *` or `void *` of any operand but a standalone nonzero integer
+        literal:
         it cannot tell an identity pointer cast from the permitted
         conversions, so a reducer could
         turn `*(int *)(void *)&x` into `*(int *)&x`, an identity cast the

@@ -568,6 +568,21 @@ def run(d):
         json.dump({"config": cfgvr.to_json(), "result": {"class": "cut-compile-fail"}}, f)
     t("reducer: a saved +voidptr case under the real slice check has an interestingness test",
       callable(difftest.make_checker(os.path.join(cdr, "meta.json"), d)))
+    # Its test judges each candidate with the saved real check: a stub
+    # classify records the checker it is given and keeps the failure only
+    # for the round trip, so the identity cast is not interesting.
+    seen = []
+    saved_classify = difftest.classify
+    try:
+        difftest.classify = lambda path, cfg, work, want=None: (
+            seen.append(list(cfg.slice_argv or [])) or
+            {"class": "outside" if "*(int *)&x" in open(path).read() else want})
+        chk = difftest.make_checker(os.path.join(cdr, "meta.json"), d)
+        rt = wfile("rt.c", "int x;\nint main(void) { return *(int *)(void *)&x; }\n")
+        t("reducer: the saved +voidptr case's test uses the real check and tells the identity cast from a round trip",
+          chk(idc) is False and chk(rt) is True and seen == [["lean-cc"], ["lean-cc"]])
+    finally:
+        difftest.classify = saved_classify
     # `run --reduce` under the lexical check skips the reduction of a
     # +voidptr failure (a stub reducer records any call) and still writes
     # its summary.
@@ -711,9 +726,12 @@ def run(d):
     # The feature combination the real-intake and differential sweeps of
     # quick.sh submit (+voidptr,+loops,+switch) keeps its conversions.
     gvc = {z: [gen_slice.generate(s, gen_slice.parse_features("+voidptr,+loops,+switch"), z) for s in range(20)]
-           for z in ("small", "large")}
-    t("generator: +voidptr,+loops,+switch programs convert through void * (small and large)",
-      sum("(void *)" in x for x in gvc["small"]) >= 5 and all("(void *)" in x for x in gvc["large"]))
+           for z in ("small", "medium", "large")}
+    t("generator: +voidptr,+loops,+switch programs convert through void * (small, medium and large)",
+      sum("(void *)" in x for x in gvc["small"]) >= 5
+      and all("(void *)" in x for z in ("medium", "large") for x in gvc[z]))
+    t("generator: +voidptr,-nested reads through a converted pointer",
+      any(re.search(r"^\s*\w+ = \*\(int \*\)\(void \*\)&\w+;", x, re.M) for x in gvn))
     t("generator: with nested declarations, a void-pointer local, its conversion back and its use share a block of their own",
       any(re.search(r"^\s*\{ void \*(vp\d+) = &\w+; int \*(ip\d+) = \1; \w+ = \*\2; \}$", x, re.M) for x in gvy))
     # Issue #123: with +fnptr, the function-pointer locals stay at the top

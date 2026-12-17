@@ -3504,10 +3504,10 @@ lifts the refusal. An index added to
 the address of a non-array member (`*(&g.c + 1)`) is flagged: the
 pointer is past `g.c` (6.5.6p7, p8), so the semantics does not exempt
 it; the constant 0 is not (`*(&g.c + 0)` and `*((&g.c + 0) + 0)`
-designate `g.c`). Any other lvalue (the exact forms: see `C.lvRepr`,
-`C.elemRepr`, `C.arrRepr`), a dereferenced pointer in particular
-(`*(unsigned char *)&x`, `*q`, `q[1]`), is flagged (every access rule records it, the register outputs of an
-inline assembly block included, through `AsmItem.repr`). Only a flagged
+designate `g.c`). Which other lvalues are flagged: see `C.lvRepr`,
+`C.elemRepr`, `C.arrRepr` (`*(unsigned char *)&x` and `*q` are; the
+access rules record the flag, the register outputs of an inline
+assembly block included, through `AsmItem.repr`). Only a flagged
 byte access is checked against
 the overlapping wider accesses. With `union u { unsigned i; unsigned
 char b[4]; char c; } g;`, `((g.i = 2) != 0) + g.c`,

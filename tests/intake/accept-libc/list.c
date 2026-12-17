@@ -6,7 +6,7 @@
    constants, 0 and (void *)0. A linked list is built from malloc'd nodes,
    summed and freed; a structure is cleared by memset and copied by
    __builtin_memcpy (the C library's memcpy: memcpy.c).
-   calls (one name per call site): malloc free memset memset */
+   calls (one name per call site): malloc free free memset memset */
 #include <stdlib.h>
 #include <string.h>
 int putchar(int c);
@@ -48,6 +48,7 @@ int main(void) {
     free(n);
   }
   if (s != 54321 || len != 5) return 2;
+  free((void *)0); /* a no-op, C17 7.22.3.3p2 */
 
   /* Null pointers: 0, (void *)0, a void * result, and their comparisons. */
   void *v = nothing();

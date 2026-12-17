@@ -33,10 +33,10 @@ int main(void) {
   if (dst.x != 3 || dst.y != 10 || dst.c != 11) return 4;
   /* A member copy followed directly by another member, from a source
      whose next member differs from it: an overlong copy overwrites it. */
-  struct two w = { 9, 10 }, v = { 3, 99 };
+  struct two w = { 9, 10 }, v = { 6, 99 };
   const void *vv = &v;
   memcpy(&w.a, vv, sizeof w.a);
-  if (w.a != 3 || w.b != 10) return 5;
+  if (w.a != 6 || w.b != 10) return 5;
   /* A run-time length: three of the four ints, the fourth kept. */
   int c[4] = { 0, 0, 0, 8 };
   unsigned long n = 3 * sizeof c[0];

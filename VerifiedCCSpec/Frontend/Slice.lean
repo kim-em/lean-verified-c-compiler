@@ -1117,10 +1117,8 @@ type-changing conversion (`((struct s *)v)->a`). C17 makes many of these
 designate a declared member, which the semantics' syntactic
 classification cannot tell from a representation access, so an
 unsequenced store to an overlapping member would be a spurious conflict.
-Round trips through `void *` alone (`*(int *)(void *)p`,
-`((union u *)(void *)&g)->c`) and qualifier-only conversions
-(`*(int *const *)&p`) stay in, and so do the same accesses through a
-variable. Conservative: may refuse other spellings C17 defines (#361);
+Round trips through `void *` alone and qualifier-only conversions pass
+this check (see `tcIn`; `mixedConv` is checked first). Conservative: may refuse other spellings C17 defines (#361);
 subobject provenance (ledger decision 52) widens both lists. -/
 def checkCondArms (m : ReprMode) (loc : SrcPos) (q : Expr) : Result :=
   if mixedConv false m q then
@@ -1179,7 +1177,7 @@ pointer to `T` not aligned for `T` (from a foreign caller) converted to
 `unsigned char *` and back would be undefined at the conversion back,
 where C17 6.3.2.3p7 defines it (docs/C-SEMANTICS.md, *Known
 imprecisions*). A conversion from `void *` checks no alignment
-(`fromVoidPtr`) and stays in. -/
+(`fromVoidPtr`). -/
 def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
   match k, dst.ty with
   | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>

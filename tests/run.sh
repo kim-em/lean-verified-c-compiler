@@ -1891,7 +1891,9 @@ run_as_gcc() { # name exe: as gcc's program, or for trap.c killed by SIGILL
 for f in "$root"/tests/intake/accept/*.c; do
   n=$(basename "$f" .c); o="$out/accept-$n"; mkdir -p "$o"; env=()
   if [ -e "$root/tests/intake/accept-env/$n.c" ]; then
-    "${fcc[@]}" "$root/tests/intake/accept-env/$n.c" -o "$o/env.o" || { fail "accept $n: compile its foreign component"; continue; }
+    # -fPIE: position-independent code, so that gcc's default PIE link
+    # (as on CI's toolchain) takes it too.
+    "${fcc[@]}" -fPIE "$root/tests/intake/accept-env/$n.c" -o "$o/env.o" || { fail "accept $n: compile its foreign component"; continue; }
     env=("$o/env.o")
   fi
   gcc -O0 -c "$f" -o "$o/gcc.o" || { fail "accept $n: gcc -c"; continue; }
