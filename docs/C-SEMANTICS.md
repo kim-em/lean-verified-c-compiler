@@ -5606,7 +5606,7 @@ literals' blocks follow (*String literals*): each unit's literals are its
 own objects, which linking concatenates and never merges.
 
 **The profile of each unit** (`Profile.lean`, `Linked.profile`; decision
-51, docs/design/C17-PROFILE.md). Each unit has a profile: the choices
+51; the design is docs/design/C17-PROFILE.md, PR #228). Each unit has a profile: the choices
 C17 leaves to the implementation that GCC makes selectable by flags,
 one field each for effective types (6.5p7, `Aliasing.unchecked`: not
 enforced, *Effective types*), `restrict` (6.7.3.1, `Restrict.ignored`),

@@ -7,8 +7,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 # The profile of a translation unit
 
 The C semantics is exactly as defined as C17 within an explicit profile
-(decision 51; docs/design/C17-PROFILE.md, section 3; docs/C-SEMANTICS.md,
-*The profile and its costs*). The profile names the choices C17 leaves
+(decision 51; docs/C-SEMANTICS.md, *Linking*, *The profile of each
+unit*; the design is docs/design/C17-PROFILE.md, section 3, PR #228). The profile names the choices C17 leaves
 to the implementation that GCC makes selectable by flags: effective
 types, `restrict`, contraction of floating expressions, the termination
 of iteration statements, and signed overflow.

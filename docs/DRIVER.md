@@ -40,7 +40,7 @@ type-based aliasing), `-fno-stack-protector`, `-fcf-protection=none`,
 Each unit is compiled under a profile of the choices C17 leaves to the
 implementation that GCC makes selectable by flags (`C.Profile`,
 `Compile.Opts.profile`, set from `Codegen.profile`; docs/C-SEMANTICS.md,
-*The profile and its costs*). The main theorems relate each unit to its
+*Linking*, *The profile of each unit*). The main theorems relate each unit to its
 source semantics under that profile (`Main.srcOf`). Each field has one
 value today, the most defined one the semantics supports, so a flag
 either selects it or requests a less defined semantics, which the
@@ -62,8 +62,10 @@ requested semantics allows.
 | `-fwrapv-pointer` | none | pointer addition and subtraction wrap around the address space | rejected: no profile field covers it |
 | `-fno-strict-overflow` | `overflow` and pointers | both `-fwrapv` and `-fwrapv-pointer` | rejected, as both are |
 
-`-fno-wrapv-pointer` is accepted as a default (pointer arithmetic past its
-object is undefined, as C17 has it); it selects no profile field.
+`-fno-wrapv-pointer` is accepted as a default: it keeps GCC's assumption
+that pointer addition and subtraction do not wrap around the address
+space, which holds in the semantics (an address past the address space
+has no object); it selects no profile field.
 
 `restrict` has no flag: GCC always exploits it, and the semantics
 ignores it (`Restrict.ignored`), which is more defined. The standalone

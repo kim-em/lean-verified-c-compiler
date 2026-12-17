@@ -33,8 +33,8 @@ open CFrontend CFrontend.Ast
 structure Linked where
   target : Target
   units : List Program
-  /-- The profile of unit `u` (`Profile`, docs/C-SEMANTICS.md, *The
-  profile and its costs*): the choices its options select (GCC's flags
+  /-- The profile of unit `u` (`Profile`, docs/C-SEMANTICS.md,
+  *Linking*, *The profile of each unit*): the choices its options select (GCC's flags
   are per translation unit, and one link may mix them). No rule reads it
   yet: each field of `Profile` has one value. -/
   profile : Nat → Profile
