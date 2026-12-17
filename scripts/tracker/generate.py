@@ -532,6 +532,74 @@ def unwitnessed(ustats):
     return sorted(u for u, s in ustats.items() if s["programs"] and not s["only"])
 
 
+# The verdicts collect.py gives a compile (its compile result's "status").
+COMPILE_STATUSES = ("ok", "refused", "error", "link-failed")
+
+
+def check_witness_rows(results, ubs):
+    """A DataError unless every demo row (a row with `witness`) names an
+    unblocker that can be witnessed, its results and their lean-cc entry
+    are objects where present and, if its lean-cc -O1 key is present, it
+    has a record with one of the collector's verdicts (collect.py). That
+    holds beside missing inputs too: they take precedence in the verdict
+    (the index's and the program page's headline), but the page's compile
+    table still shows the record. Run before the rows are analysed and
+    before any page is written."""
+    for p in results.get("programs", []):
+        if "witness" not in p:
+            continue
+        w = p["witness"]
+        # `unclassified` is not an unblocker a demo can be written for
+        # (docs/TRACKER.md), so it is no demo's witness.
+        if not isinstance(w, str) or w not in ubs or w == "unclassified":
+            raise DataError(f"{p['name']}: witness {w!r} is not an unblocker id that can be witnessed")
+        res = p.get("results", {})
+        lean = res.get("lean-cc", {}) if isinstance(res, dict) else None
+        if not isinstance(lean, dict):
+            raise DataError(f"{p['name']}: its results, or their lean-cc entry, are not an object")
+        if "-O1" in lean:
+            r1 = lean["-O1"]
+            if not isinstance(r1, dict) or r1.get("status") not in COMPILE_STATUSES:
+                raise DataError(f"{p['name']}: lean-cc -O1 record "
+                                f"{(r1.get('status') if isinstance(r1, dict) else r1)!r} has none of the "
+                                "verdicts " + ", ".join(COMPILE_STATUSES))
+
+
+def off_target(results, per_prog, ubs):
+    """The only-blocker demos (a row with `witness`, programs.toml) in
+    RESULTS that do not show it (a row left out of the collection is not
+    checked): [(name, witness, what is observed)]. A demo row that is
+    malformed (check_witness_rows) is a DataError instead. As everywhere
+    on the index, the verdict is lean-cc -O1's (program_status). A demo is on
+    target when lean-cc -O1 compiles it, whatever its diagnostics. A
+    refused one is on target when it is refused for its witness alone with
+    no diagnostics dropped (`truncated`), and off target otherwise; one
+    neither refused nor compiled (an error, a failed link, missing inputs,
+    no lean-cc -O1 result collected) is off target."""
+    check_witness_rows(results, ubs)
+    out = []
+    for p in results.get("programs", []):
+        if "witness" not in p:
+            continue
+        w = p["witness"]
+        st, rs = program_status(p), set(per_prog.get(p["name"], {}))
+        if st == "ok" or (st == "refused" and rs == {w} and not truncated(p)):
+            continue
+        if st == "refused":
+            # The id last, so that equal orders still give one order.
+            got = (sorted(rs, key=lambda u: (ub_order(ubs, u), u))
+                   + (["capped diagnostics"] if truncated(p) else []))
+        elif st == "missing":
+            # program_status's "missing" is either: inputs not found, or no
+            # lean-cc -O1 result in the results file (collect.py always
+            # collects -O1, so only a partial or hand-made file lacks it).
+            got = ["inputs missing" if p.get("missing") else "lean-cc -O1 not collected"]
+        else:
+            got = [st]
+        out.append((p["name"], w, got))
+    return out
+
+
 def only_cell(only):
     """The only-blocker cell: how many, and which (linked), or the flag."""
     if not only:
@@ -810,6 +878,13 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
         out.append("<p>Flagged, the only blocker of no program: "
                    + ", ".join(f'<a href="#u-{esc(u)}">{esc(u)}</a>' for u in sorted(flagged, key=lambda u: ub_order(ubs, u)))
                    + ".</p>")
+    off = off_target(results, per_prog, ubs)
+    if off:
+        out.append("<p>Only-blocker demos off target (the demo, the unblocker it is written for, "
+                   "and what is observed): "
+                   + "; ".join(f'<a href="p/{esc(n)}.html">{esc(n)}</a> ({esc(w)}): {esc(", ".join(got))}'
+                               for n, w, got in off)
+                   + ".</p>")
     out.append('<div class="sticky-table"><table class="striped"><thead><tr>'
                "<th>Unblocker</th><th class=\"num\">Programs</th><th>Only blocker</th>"
                "<th class=\"num\">Diagnostics</th>"
@@ -1060,6 +1135,10 @@ def program_html(p, results, bench, ubs, rs, repo):
 def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL):
     if not URL.fullmatch(repo):
         raise DataError(f"bad --repo-url {repo!r}")
+    # Every demo row is checked (a DataError) before it is analysed and
+    # before any page is written, so a bad one leaves an earlier site as
+    # it was.
+    check_witness_rows(results, ubs)
     per_prog, ustats, rstats = analyse(results, ubs, rules)
     os.makedirs(os.path.join(out_dir, "p"), exist_ok=True)
     os.makedirs(os.path.join(out_dir, "static"), exist_ok=True)
@@ -1086,7 +1165,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--check-witnesses", action="store_true",
                     help="exit 3 (after writing the pages) if an unblocker that blocks some program "
-                         "is the only blocker of none")
+                         "is the only blocker of none, or an only-blocker demo in the results is off target")
     a = ap.parse_args(argv)
     try:
         results = load_results(a.results)
@@ -1098,12 +1177,17 @@ def main(argv=None):
         return 1
     print(f"generate: wrote {a.out}/index.html and {len(results.get('programs', []))} program pages")
     if a.check_witnesses:
-        flagged = unwitnessed(analyse(results, ubs, rules)[1])
+        per_prog, ustats, _ = analyse(results, ubs, rules)
+        flagged, off = unwitnessed(ustats), off_target(results, per_prog, ubs)
         if flagged:
             # One summary line; the page names them.
             one = len(flagged) == 1
             print(f"generate: {len(flagged)} unblocker{'' if one else 's'} {'blocks' if one else 'block'} programs "
                   f"but {'is' if one else 'are'} the only blocker of none (flagged on the page)", file=sys.stderr)
+        if off:
+            print(f"generate: {len(off)} only-blocker demo{'s are' if len(off) != 1 else ' is'} off target "
+                  "(named on the page)", file=sys.stderr)
+        if flagged or off:
             return 3
     return 0
 

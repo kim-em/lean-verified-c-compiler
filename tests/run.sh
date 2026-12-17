@@ -19,7 +19,7 @@ area_list=(
   "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image"
   "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
   "intake: tests/intake: accept/ and accept-libc/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
-  "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes)"
+  "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
   "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py"
@@ -2101,9 +2101,10 @@ cp "$out/k.S" "$out/alias.S"
 
 # --- The driver against the host gcc, flag family by flag family
 #     (tests/driver/flags.sh), the assembler and linker tables against the
-#     host tools (tests/driver/tooltables.sh), and the configure-time compiler detection of
-#     Autoconf, CMake and Meson (tests/driver/probes.sh).
-for t in flags tooltables probes; do
+#     host tools (tests/driver/tooltables.sh), the configure-time compiler detection of
+#     Autoconf, CMake and Meson (tests/driver/probes.sh), and the AST records of
+#     -fvcc-ast-record= with their check (tests/driver/ast-record.sh, docs/LVCC-COMPILE.md).
+for t in flags tooltables probes ast-record; do
   "$root/tests/driver/$t.sh" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/driver-$t.log" | sed "s/^\(PASS\|FAIL\|SKIP\) /\1 driver-$t: /"
   passes=$((passes + $(grep -c '^PASS ' "$out/driver-$t.log")))
