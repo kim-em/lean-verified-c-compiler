@@ -2467,16 +2467,20 @@ import re, sys
 ls = open(sys.argv[1]).read().split("\n")
 head = ["", "\t.section .note.vcc.unit,\"\",@note", "\t.balign 4", "\t.long 4"]
 assert ls[:4] == head, ls[:4]
-m = re.fullmatch(r"\t\.long ([0-9]+)", ls[4]); assert m, ls[4]
+# Decimal numbers as the printer writes them, no leading zero (which as
+# reads as octal; Codex round 48 on PR #206).
+m = re.fullmatch(r"\t\.long (0|[1-9][0-9]*)", ls[4]); assert m, ls[4]
 assert ls[5:7] == ["\t.long 1", "\t.byte 86, 67, 67, 0"], ls[5:7]
 assert ls[-2:] == ["\t.balign 4", ""], ls[-2:]
 body = ls[7:-2]
-assert body and all(re.fullmatch(r"\t\.byte [0-9]+(, [0-9]+)*", l) for l in body), body
+dec = r"(0|[1-9][0-9]*)"
+assert body and all(re.fullmatch(r"\t\.byte " + dec + "(, " + dec + ")*", l) for l in body), body
 assert sum(l.count(",") + 1 for l in body) == int(m.group(1))
 # The description is the unit record of the fixture (Codex rounds 9 and
 # 10 on PR #206): NUL-terminated fields (Record.encode), the version
 # first, then the source path, and the count of the trailing cpp words.
 desc = bytes(int(b) for l in body for b in l.split(" ", 1)[1].split(", "))
+desc.decode("utf-8")  # as UnitRecord.notesOfSection reads it (Codex round 48)
 fs = desc.split(b"\0")
 assert fs[-1] == b"", desc[-16:]
 fs = fs[:-1]
@@ -2517,6 +2521,10 @@ else fail "-S / --emit-c-unit of control.c"; fi
 if "$cc" --emit-c-unit="$s1/accept/control.c" > "$out/emitO.s" 2>"$out/emitO.err" && [ -s "$out/emitO.s" ] \
    && cmp -s "$out/emitO.s" "$out/emitU.s"; then pass "--emit-c-unit without -o prints the text it writes with -o"
 else fail "--emit-c-unit without -o: $(cmp "$out/emitO.s" "$out/emitU.s" 2>&1 | head -1)"; fi
+# And with -o -, the same (Codex round 48 on PR #206).
+if "$cc" --emit-c-unit="$s1/accept/control.c" -o - > "$out/emitD.s" 2>"$out/emitO.err" && [ -s "$out/emitD.s" ] \
+   && cmp -s "$out/emitD.s" "$out/emitU.s"; then pass "--emit-c-unit -o - prints the text it writes with -o FILE"
+else fail "--emit-c-unit -o -: $(cmp "$out/emitD.s" "$out/emitU.s" 2>&1 | head -1)"; fi
 # Settings the verified backend does not carry out are refused for C input.
 for f in -g -fno-omit-frame-pointer -ffunction-sections -fasynchronous-unwind-tables -fno-plt; do
   "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err" && fail "compile: $f must be refused with C input" \

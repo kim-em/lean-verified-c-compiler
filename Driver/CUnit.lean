@@ -131,10 +131,11 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) VerifiedCC.C.Profile.base p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
-pipeline, with the driver options `o` (`compileCSrc`): on success, the
-object and its assembly text as `emitText` returns it, which the driver
-emits before the unit record's note (issue #110); otherwise why it
-cannot be. It is the text `-S` writes and `-c`
+pipeline, with the driver options `o` (`frontendOptions`,
+`frontendSlice`, then `emitText`, as `compileCSrc` but for its text): on
+success, the object and its assembly text as `emitText` returns it,
+which the driver emits before the unit record's note (issue #110);
+otherwise why it cannot be. It is the text `-S` writes and `-c`
 assembles (each then with the note appended) for a compile of the one
 unit with the options `o`, and the unit's own tag, not one `uniqueTag`
 gives a repeated input (Codex round 9 on PR #206), for the same
