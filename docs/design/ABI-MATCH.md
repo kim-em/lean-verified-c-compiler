@@ -179,9 +179,12 @@ because `AbiMatch` uses the classifier directly.
 The closed LTS (`CStep`) boots at `L.addr "main"`. The `int main(void)`
 restriction, which `Open.CStep.boot` checks today through `mainEntry`'s
 signature, moves to the closed theorem's applicability condition. That is
-`C.MainDef`, which already accepts only that signature, so
-`int main(int x)` is outside the theorem rather than booted with an
-arbitrary `%edi` (Codex's eleventh review of PR #230). The frame `exitCtl`
+`C.MainDef` together with an empty parameter list. `C.MainDef` alone also
+accepts `int main(int argc, char *argv[])` (`ArgvParams`), and the target's
+startup does not set up `argc` and `argv`. So until it does, the closed
+theorem requires `main` to take no parameters, rather than booting
+`main(int x)` or `main(argc, argv)` with arbitrary argument registers
+(Codex's eleventh and twelfth reviews of PR #230). The frame `exitCtl`
 pushes for the return from `main` has an explicit no-return marker in
 place of a destination (`Ctl.ext`'s `dest` is `.noReturn` or `.at pc`).
 So an image with no `exit` symbol, such as `int main(void) { return 0; }`,
@@ -515,175 +518,102 @@ label is a `mem` event".
 
 ## 8. `va_list` as an abstract cursor (C semantics)
 
-- **Activation.** A variadic activation records its abstract arguments
-  `List VaArg`, which already exists: unit, promoted type, value. The
+This section records the decisions and the requirements PR F must meet.
+The detailed matching rules are settled against real code in PR F's own
+review ("Open for PR F", below; coordinator's ruling during PR #230's
+review).
+
+**Decisions.**
+
+- **Activation.** A variadic activation records its abstract arguments,
+  `List VaArg` (unit, promoted type, value), which already exists. The
   `internalVa` rule loses `vaLayout`, `vaFixed`, the 176-byte register save
   area and the overflow-area blocks.
-- **Cursors.** One Mem field replaces `vaSlots` and `vaLive`:
-  `vaCursors : BlockId → Nat → Option VaCur`, keyed by the location of the
-  `va_list` object, with
-  `VaCur := { token : Nat, args : List VaArg, spent : Bool }`. If
-  c17-profile introduces a generic ghost component of `Mem`/`State`, the
-  table goes there instead and Mem loses both va fields (to coordinate).
-- `va_start(ap)` resolves `ap`'s object (24 bytes, aligned 8, as now). It
-  writes a fresh token as the object's bytes, an unspecified value (model
-  choice), and records the cursor with the activation's arguments.
-- `va_arg(ap, T)` needs a cursor at the location whose token the bytes still
-  hold. It pops the head and type-checks it (`VaArgOK`, unchanged). The value
-  is the argument's `Val`, converted for the signed/unsigned and
-  `void*`/`char*` exceptions. No cursor, a stale token, or no argument left is
-  undefined behaviour (C17 7.16.1.1p2).
-- `va_copy(d, s)` needs a live cursor at `s`. It installs, together, a new
-  cursor at `d` with `s`'s remaining arguments and a fresh token as `d`'s
-  bytes, so a `va_arg(d, T)` right after it passes the token check (Codex's
-  ninth review of PR #230).
-  `va_end(ap)` needs a cursor at the location, live or spent, and removes
-  it. A cursor passed to the environment (`vprintf`) becomes *spent* when
-  the call returns, whether or not the callee applied `va_arg` to it, so
-  `va_arg` on it after that is UB. C17 7.16p3 makes the list
-  indeterminate only if the callee did apply `va_arg`, and the model
-  cannot see that. This is a documented restriction, "less defined than
-  C17": outbound calls that receive a `va_list` are taken to consume it,
-  as `vprintf` and its family do (Codex's eighth review of PR #230). It still needs
-  `va_end`, whatever the environment wrote over its bytes. C17 7.16p3
-  requires the caller to pass it to `va_end`, and the current semantics
-  supports that sequence (Codex's seventh review of PR #230). Whether a
-  list can supply another argument and whether it still needs `va_end`
-  are tracked separately.
-- **Bytes.** Reading a `va_list` object's bytes (through `unsigned char *`,
-  `memcpy`, or any lvalue other than the `va_list` itself) is undefined
-  behaviour in the model. On a System V machine the bytes change as
-  `va_arg` advances `gp_offset`, but the token does not, so a program
-  comparing them before and after would observe a difference that no
-  token model could match. This is a documented restriction: C17 7.16
-  makes `va_list` opaque and gives its representation no meaning (Codex's
-  ninth review of PR #230). The environment's reads are matched by
-  projection, below. Writing them, or a `memcpy` copy, leaves no *live* cursor at the destination, so
-  a later `va_arg` there is UB. A write invalidates the token but does not
-  clear the outstanding `va_end` obligation: the record stays, spent. So
-  `vprintf`'s write to `gp_offset` keeps what the following `va_end`
-  needs. Copying bytes never creates a record, or an obligation, at a new
-  location (Codex's eighth review of PR #230). C17 7.16 makes `va_list` an opaque object type, and
-  only `va_copy` copies one. GCC tolerates `memcpy`: a documented "less
-  defined than GCC" point.
-- **Passing `ap` to our own function:** `void f(va_list ap)` receives a
-  pointer, and the cursor is shared. C17 7.16p3 makes the caller's `ap`
-  indeterminate after `f` uses `va_arg`. Here it is the advanced cursor: more
-  defined than C. The optimisation this forbids is none that the compiler
-  plans.
-- **Passing `ap` to the environment (`vprintf`):** `ToAbi` at a parameter of
-  type `__va_list_tag *` whose pointee holds a live cursor gives a new
-  `AbiVal.vaList (p : BitVec 64) (rest : List AbiVal)`. That is the pointer
-  and the remaining arguments as ABI values, so the contract of `vprintf`
-  sees them, and the object is exposed as pointer arguments already are.
-  `abiTy` classifies `vaList p rest` as a 64-bit INTEGER, a pointer. So
-  `ArgsAt` checks that `p` itself is in that argument's register or stack
-  slot, and only then checks the pointee with `VaListAt a.mem p rest`.
-  Passing the wrong one of two lists fails the first check (Codex's ninth
-  review of PR #230). `VaListAt`: the 24 bytes at `p` read as
-  `gp_offset`, `fp_offset`, `overflow_arg_area` and `reg_save_area`, and
-  psABI §3.5.7's `va_arg` algorithm, run over `rest`'s classes, reads
-  `rest`'s values from `mem`. `vaNext` and `roundUp16` move there from
-  Varargs.lean. The environment's `va_arg` writes to the caller's `va_list`
-  are listed operations on an exposed object. They overwrite the token, so
-  the cursor is dead afterwards, as 7.16p3 asks.
-- **The environment's accesses to the `va_list` and its areas** (Codex's
-  sixth review of PR #230). While `vprintf` runs, it reads `gp_offset`
-  and the other fields, and the register save and overflow areas. It
-  writes the fields back. On the machine these are ABI bytes; in C the
-  object holds a token, and the areas are no C object at all. If they were
-  compared as ordinary `ops`, a correct `vprintf` would be unmatchable, or
-  would look like a violation. So, while a call that passed `vaList p rest`
-  is pending, `AbiMatch` compares the environment's `ops` *modulo the
-  `va_list`'s footprint*. Only the machine list is projected. The machine
-  `ops` with their reads in the footprint dropped must equal the C `ops`
-  unchanged. Otherwise a source response could invent a read of a private
-  save-area byte, which makes it `envBad` (`readBad`). If that read were
-  projected out, it would match a conforming machine response, and
-  everything after would be excused (Codex's ninth review of PR #230). The footprint is the 24 bytes at `p`, and the
-  save-area and overflow-area bytes `VaListAt` located. This applies to
-  every event that reports environment operations during the call:
-  `envStep`, a `callIn` (a callback), `exit`, `abort`, and the `extRet`
-  that ends it. An early read of `gp_offset` reported in an `envStep` must
-  match too (Codex's seventh review of PR #230). Only *reads* in the
-  footprint are dropped: those are what decoding the arguments needs.
-  Writes are compared as they are (Codex's seventh review of PR #230).
-  - A write to the 24 bytes at `p`, such as `va_arg` updating
-    `gp_offset`, is a write to an exposed C object. It matches, and it
-    overwrites the token.
-  - A write to the save or overflow area is to bytes that are no C shared
-    object, so the C side's `EnvBadOps` makes it a violation (`writeBad`).
-    A retained `va_copy`, whose machine cursor may share those slots, is
-    therefore never silently changed under C.
+- **Cursors.** One own Mem field replaces `vaSlots` and `vaLive`. It holds
+  a cursor table keyed by the location of the `va_list` object. Each
+  cursor has a token, the remaining arguments, and whether it is *spent*.
+  c17-profile adds no ghost component, so the field is ours.
+- **`va_start`** writes a fresh token as the object's bytes and records a
+  live cursor with the activation's arguments. **`va_arg`** needs a live
+  cursor whose token the bytes still hold. It pops and type-checks the head
+  (`VaArgOK`, unchanged). **`va_copy(d, s)`** needs a live cursor at `s`
+  and installs a cursor and a fresh token at `d` together. **`va_end`**
+  needs a cursor, live or spent, and removes it. No cursor, a stale token,
+  a spent cursor, or no argument left is UB for `va_arg` (C17 7.16.1.1p2).
+- **Two separate facts.** Whether a list can supply another argument and
+  whether it still needs `va_end` are tracked separately. A write over the
+  bytes, the environment's included, invalidates the token but keeps the
+  record, spent, so the `va_end` that C17 7.16p3 requires still works.
+  Copying bytes never creates a record at a new location.
+- **Restriction: outbound calls consume.** A cursor passed to the
+  environment (`vprintf`) is spent when the call returns, whether or not
+  the callee applied `va_arg`. This is "less defined than C17", which makes
+  the list indeterminate only if it did. The `vprintf` family always does.
+- **Restriction: a lent cursor is unusable.** While a call that received
+  the list is pending, `va_arg`, `va_copy` and `va_end` on its cursor are
+  UB in the source. That includes a callback that reaches `ap` through a
+  global (Codex's twelfth review of PR #230). The environment owns the list
+  until it returns.
+- **Restriction: the representation is opaque.** Reading a `va_list`
+  object's bytes through anything but the `va_list` lvalue is UB in the
+  model. C17 7.16 gives the representation no meaning, and on the machine
+  it changes as `gp_offset` advances while the token does not. GCC
+  tolerates `memcpy` of a `va_list`; here it leaves no live cursor, a
+  documented "less defined than GCC" point.
+- **Passing `ap` to our own function** (`void f(va_list ap)`) shares the
+  cursor, so the caller sees it advanced. That is more defined than C
+  (7.16p3), and it forbids no optimisation the compiler plans.
+- **Passing `ap` to the environment** gives a new
+  `AbiVal.vaList (p : BitVec 64) (rest : List AbiVal)`: the pointer, and
+  the remaining arguments as ABI values. It is a pointer for the
+  classifier (INTEGER, 64 bits). The `VaListAt` case of `AbiMatch` checks
+  `p` in its slot, then the pointee by psABI §3.5.7's algorithm over
+  `rest`. `vaNext` and `roundUp16` move there from Varargs.lean.
+- **Restriction: inbound `va_list`s (Q4 a).** A call in to a definition
+  with a `va_list` parameter is `callInUncovered`. The source goes `envBad`
+  at the boundary and the body never runs, so this is not program UB.
+  Coverage has a direction (`SigCovered : Dir → …`, `Dir := in | out`).
+  `.in` excludes `va_list` parameters, and `.out` admits them through
+  `vaList`, so a call out to `vprintf` is covered while an exported
+  `myvprintf` of the same type is not. A later `AbiMatch` case can lift
+  this, with a queued follow-up.
+- **Removed:** from Varargs.lean, `vaRegSaveSize`, `vaGpEnd`, `VaFrame`,
+  `vaWords`, `VaPlace`, `vaNext`, `vaFixed`, `VaSlot`, `vaLayout`,
+  `Mem.setAt`, `Mem.vaInstall`, `vaListBytes`, `VaCursor`, `VaRegOK`,
+  `vaOvfOff`, `VaPtrField`, `VaStarted`, `VaListGet` and `VaEnvArea`. Also
+  the `Target.vaList` gating and `VaCallOut`'s layout clause.
 
-  `AbiMatch` relates one event at a time, so the events carry what it
-  needs:
-  - the C events carry the arguments of *every* pending external call,
-    which the C semantics has;
-  - the machine events carry the machine data at each of those calls,
-    which the target keeps in its pending `Ctl.ext` frames. That is a
-    machine fact.
+**Requirements on PR F's matching rules.**
 
-  From these, `VaListAt` recomputes each call's footprint, and the
-  projection uses their union. A foreign function that saves `ap`, calls
-  back into our units, and whose callback calls a helper that consumes the
-  saved list still matches. The helper's response is projected by the
-  outer call's footprint (Codex's eighth review of PR #230). The C object is
-  indeterminate after the call (7.16p3), and its token is gone (the cursor
-  is dead), so nothing C does later depends on those bytes. PR F's tests
-  include a `vprintf` whose every read and write matches.
-- **The footprint must stay put while it is projected** (Codex's tenth
-  review of PR #230). `VaListAt` checks the bytes at the call, but the
-  projection hides the environment's reads of them for as long as the call
-  is pending. So `VaListAt` also requires the save and overflow areas to
-  lie wholly in our pending frames, at or above `rsp + 8` at the call.
-  Those bytes are not the environment's free stack, so `Scribble` cannot
-  change them, and while the call is pending they change only by the
-  environment's listed writes, which are compared (above). A miscompiled
-  `reg_save_area` pointing into the free stack fails `VaListAt`, even if
-  it holds the right value at the call. The 24 bytes at `p` are an exposed
-  C object, and change only by listed writes too.
-  Being above `rsp + 8` does not protect the areas from our own
-  callbacks, which run while the call is pending. A miscompiled
-  `reg_save_area` could alias a live local array that a callback changes
-  (Codex's eleventh review of PR #230). An unprojected read of such a byte
-  would not blame the compiler either: the source could list it as a
-  `readBad` violation of the same address and bytes, and be excused. So
-  the footprint is made invariant on our side. A data access of ours (a
-  `mem` event) that writes into the footprint of a pending call matches
-  nothing (`AccsMatch`). Like the environment's events, `mem` events carry
-  the pending calls' data for this. A callback that changes a backing
-  byte, or a backing pointer that aliases live storage a callback writes,
-  is then the target's failure to match, and the compiler is blamed. The
-  footprint changes only by the environment's own listed writes, and those
-  are compared. After such a write to a field of the 24 bytes at `p`, C's
-  memory holds the written bytes, so later reads of that field match as
-  ordinary operations.
-- **Restriction (new):** a `va_list` that the environment started and passed
-  in (a callback or exported `myvprintf(const char *, va_list)`) is
-  outside the domain, *at the boundary*. Today `VaEnvArea` admits it. A
-  call in to a definition with a `va_list` parameter is `callInUncovered`,
-  so the source goes `envBad` and the body never runs. `Safe` counts UB,
-  not `envBad`, so this is not program UB. The missing-cursor UB of
-  `va_arg` is reached only by our own code: `va_arg` on a list never
-  started, one ended, a spent one, or one whose bytes were overwritten
-  (Codex's eleventh review of PR #230). The restriction is inbound only. `myvprintf(const char *, va_list)` has
-  exactly `vprintf`'s signature, and a call *out* to `vprintf` must stay
-  covered. So coverage has a direction:
-  `Abi.SigCovered : Dir → Target → composites → FunType → Bool`, with
-  `Dir := in | out`. `SigCovered .in` excludes a `va_list` parameter,
-  which makes calls in to such definitions `callInUncovered` (envBad).
-  `SigCovered .out` admits it through `vaList`. The compiler's outbound
-  gate (§4) uses `.out` (Codex's seventh review of PR #230). The
-  restriction is documented. A later case of `AbiMatch` can lift it
-  (Q4).
-- **Removed:**
-  - from Varargs.lean: `vaRegSaveSize`, `vaGpEnd`, `VaFrame`, `vaWords`,
-    `VaPlace`, `vaNext`, `vaFixed`, `VaSlot`, `vaLayout`, `Mem.setAt`,
-    `Mem.vaInstall`, `vaListBytes`, `VaCursor`, `VaRegOK`, `vaOvfOff`,
-    `VaPtrField`, `VaStarted`, `VaListGet` and `VaEnvArea`;
-  - `Target.vaList` gating, which is not needed for an abstract object;
-  - `VaCallOut`'s layout clause.
+1. A correct `vprintf` is matchable. Every one of its reads and writes of
+   the `va_list` and of the save and overflow areas, in any event reported
+   while the call is pending, matches the C side. That includes nested
+   pending calls and callbacks.
+2. Nothing is excused that should not be. A source response cannot invent
+   or hide an operation to reach `envBad` against a conforming machine
+   response. Only the machine side is ever projected.
+3. The footprint cannot be changed under the projection. Our code's
+   writes into a pending call's footprint match nothing, so a miscompiled
+   backing pointer is the compiler's failure.
+4. The backing areas are disjoint from C storage the environment may
+   access, so no contract-required read is hidden.
+5. TRUST.md documents what is projected and the restrictions above
+   (coordinator).
+
+**Open for PR F** (from Codex's sixth to twelfth reviews of PR #230;
+settled against the code there):
+
+- the projection's exact form: which machine reads are dropped, on which
+  events (`envStep`, `callIn`, `exit`, `abort`, `extRet`), and whether
+  bytes the environment has written stop being projected;
+- how events carry the pending calls' data (C: their arguments; machine:
+  the data at each call from the `Ctl.ext` frames), for nested calls too;
+- where the backing areas must lie (our pending frames, at or above
+  `rsp + 8` at the call), and how disjointness from exposed C storage is
+  stated;
+- the `AccsMatch` clause that rejects our writes into a pending footprint;
+- writes to the save and overflow areas: matched as `writeBad`, or
+  rejected.
 
 ## 9. Varargs calls (`printf`): the first consumer of `AbiMatch`
 
