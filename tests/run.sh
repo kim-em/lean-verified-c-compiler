@@ -1546,8 +1546,9 @@ for flags in "-Wl,-Map=$r6/maps" "-Wl,--dependency-file=$r6/app.d"; do
 done
 #     A -Map whose lookup fails (below a directory that cannot be
 #     searched) counts as no directory, as on main: overridden by a later
-#     one, which ld writes, the link is checked and published, its map
-#     written at the later name (#378's fifteenth and sixteenth reviews).
+#     one, the link is checked and published, and the driver copies the
+#     private map ld wrote to the later name (#378's fifteenth, sixteenth
+#     and nineteenth reviews).
 mkdir -p "$r6/hid/maps"; chmod 0000 "$r6/hid"
 rm -f "$r6/app" "$r6/last.map"
 rm -f "$r6/ov.json"

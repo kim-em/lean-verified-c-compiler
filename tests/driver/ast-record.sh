@@ -551,6 +551,7 @@ else echo "SKIP alias: /proc/self/cwd (no procfs)"; fi
 # not as naming the object (#378's seventh to ninth reviews).
 mkdir -p dd; long=$(printf 'x%.0s' $(seq 256))
 for t in "fresh.o|fresh.o/|-fvcc-ast-record=fresh.o/: the name names no file" \
+         "fresh.o/|fresh.o|can't create fresh.o/" \
          "fresh.o|notes.txt/../fresh.o|the directory notes.txt/.. cannot be resolved" \
          "fresh.o|missing/../notes.txt/../fresh.o|the directory missing/../notes.txt/.. cannot be resolved" \
          "missing/../notes.txt/../fresh.o|fresh.o|can't create missing/../notes.txt/../fresh.o" \

@@ -702,8 +702,9 @@ open:
 is docs/DRIVER.md's default-output rule). The user's `-pie` or `-no-pie` selects the kind
    it names, and both kinds are checked, for a hosted link within the
    check's scope: `-static` overrides `-pie` and stays outside the
-   check, as does an effective `-z lazy` (section 6). Freestanding links stay static and
-   non-PIE (section 6).
+   check, as does an effective `-z lazy` (section 6). A freestanding executable link of the driver's
+   units is static and non-PIE (section 6); a foreign-only one keeps
+   GCC's kind.
 2. **The GOT is deferred to the PIC slice.** Our code makes no GOT
    accesses: calls go through the PLT, and an object's address comes
    from a copy relocation (section 2). The resulting refusals are

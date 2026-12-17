@@ -1931,10 +1931,8 @@ in `TMPDIR` or else `/tmp` (`Driver.stagingPath`,
 `Driver.freshTempDir`; PR 21's eleventh review and PR #43's third: so the
 bytes published are the bytes the gate after the link passed, and every check of the image is in
 that directory; its cleanup removes the staged image and the directory,
-by `unlink` and `rmdir` only, PR #43's first review; a link to
-`/dev/null` discards its executable (the user's map is copied as for any
-checked link: docs/DRIVER.md, on a map named by a file) and is staged in the build's scratch
-directory, `lean-cc.XXXXXX`, removed recursively), runs the gate after the link on it (docs/DRIVER.md, *The check after
+by `unlink` and `rmdir` only, PR #43's first review; a staged link to
+`/dev/null`: docs/DRIVER.md, *Staging*), runs the gate after the link on it (docs/DRIVER.md, *The check after
 the link*, says when that publishes an image it did not check), and only then publishes its bytes at the output (copied
 into a private (owner-only) directory made in the output's directory,
 and renamed from there onto it, by the output directory's real path;
@@ -1985,9 +1983,8 @@ check, which runs when the object is linked into an executable. A
 checked link is staged in a private file and published only once the
 check has passed (or found nothing to check, with a note, as above), so
 the output holds the image that passed or is left as it was (a separately requested output of the same name, a map say, is
-the user's to avoid; docs/DRIVER.md, *Inputs*), and a link to
-`/dev/null` is staged in a private file, put through the same gate, and
-discarded (PR 21's fifth review).
+the user's to avoid; docs/DRIVER.md, *Inputs*); a link to `/dev/null`
+is as docs/DRIVER.md, *Staging*, says (PR 21's fifth review).
 
 The deviation is limited to the links the user explicitly asks to be
 outside the check's scope (`Driver.uncheckedReason`): a **static

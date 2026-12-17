@@ -97,11 +97,8 @@ an earlier `=cwd` or `=obj`, as in GCC).
 any number, in link order. An input that does not exist is an error
 before the build's plan runs (the PIE probe and a link's record pre-scan
 may come first; `-###` reads no input), and an output named by `-o`
-that is also an input by real path is refused (`input file 'X' is the
-same as output file`; `Driver.checkOutputNotInput`, which follows no hard
-link) (the comparison is of `-o` alone: an output
-the driver derives, as `-c -x c generated.o` does, and
-`--emit-c-unit`'s file are not compared). Beyond that a
+that is also an input is refused (`input file 'X' is the same as output
+file`; `Driver.checkOutputNotInput` has the comparison). Beyond that a
 build does what its command line says, as GCC does (but for the AST
 record of `-fvcc-ast-record=`, whose destination has its own rules,
 docs/LVCC-COMPILE.md: it replaces only a file that begins with the
@@ -741,8 +738,9 @@ hold (`R_X86_64_32S` from `gcc -fno-pie`, say), which fails the link,
 or one that reaches the image, which fails the check
 (`docs/design/CODE-MODELS.md`, section 6; #187's seventh review). The host preprocessing and assembly
 steps get no code-model flag but the user's (`Driver.hostBaseline`), so
-they start from gcc's own default, the one the probe read: both passes
-have the same initial predefined PIE macros, but for the known
+they start from the user's level when one is given and otherwise from
+gcc's own default, the one the probe read: both passes have the same
+initial predefined PIE macros, but for the known
 restriction above (a `specs` file keyed to another option, or a header
 gcc alone includes, `stdc-predef.h` on `CPATH` say, that changes the
 value or the definedness of one of the macros). What a unit does with
