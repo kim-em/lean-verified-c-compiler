@@ -333,11 +333,11 @@ def atomicShortQ : QualType := .mk (.atomic (.int .short) 2 2) {} none
 def protoA : FunctionDecl :=
   { SemTests.fd "f" .external .none none with type := .mk intTy [atomicShortQ] false true }
 
-/-- `int f(x) _Atomic short x; { return; }`, hand-built with the incoming
+/-- `int f(x) _Atomic short x; { return 0; }`, hand-built with the incoming
 type `_Atomic short` (the pinned frontend records `_Atomic int`). -/
 def knrBodyA : FunctionBody :=
   { params := #[⟨{ name := "x", type := atomicShortQ, align := 2, loc := default }, atomicShortQ, false, none⟩],
-    locals := #[], body := .ret none, knr := true }
+    locals := #[], body := .ret (some (SemTests.ex (.intConst 0))), knr := true }
 
 /-- The definition, with the prototyped type `int (_Atomic short)` (the
 body still old-style, `knr`), so that the function types are compatible

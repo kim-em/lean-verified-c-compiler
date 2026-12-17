@@ -115,7 +115,7 @@ while keeping the unit well typed (#368).
   `Slice.checkInitOrder`). Since lean-c-frontend 63fa194
   (lean-c-frontend#166) a local's initialisation steps come in
   initialiser-list order (C17 6.7.9p19), and the semantics writes in step
-  order. The pinned GCC 11 initialises in layout order at `-O0`
+  order. The pinned GCC 11's order at `-O0` can differ
   (`tests/intake/reject/init-order.c`: GCC's `a[0]` is 9, list order's
   1; `init-order-struct.c`: GCC calls `h` before `g`). C17 orders the
   initialisations by the list (6.7.9p19) and leaves the evaluations of
@@ -124,8 +124,8 @@ while keeping the unit well typed (#368).
   ordered with the other subobjects' initialisations. Where the choice
   is open the pinned GCC is authoritative (decision 43,
   `docs/TOOLCHAIN.md`), so the intake
-  refuses a list whose step order differs from layout order, by a
-  conservative test, not a check of an observable difference: some value may read or modify memory
+  refuses, by a conservative test, not a check of an observable
+  difference, a list where some value may read or modify memory
   (`Slice.Expr.initPure`), and either the stores are out of layout order
   (`layoutDescentAt?`) or such a value names the object and there is a
   zero or string step (`Slice.checkInitOrder`). So `struct P p = {.y = n, .x = 0};`
@@ -139,8 +139,8 @@ while keeping the unit well typed (#368).
   `int a[2] = { [1] = a[0] };` hoists its only explicit initialiser, and
   a GNU range's one written value gives several stores). The frontend
   evaluates such a value into a temporary before every store of the
-  object (lean-c-frontend 63fa194, `hoistSelfReads`); GCC 11 evaluates it
-  in layout order among the stores (`tests/intake/reject/init-hoisted.c`:
+  object (lean-c-frontend 63fa194, `hoistSelfReads`); GCC 11's order
+  among the stores can differ (`tests/intake/reject/init-hoisted.c`:
   GCC's `a[1]` is 9, the frontend's order's 0; `init-hoisted-read.c`:
   GCC reads `a[0]` after its store, the frontend's order before it). The
   hoisting also puts the value before the initialisers before it: in
@@ -148,8 +148,8 @@ while keeping the unit well typed (#368).
   out-of-bounds addition comes before `first()`, which GCC calls first
   (if it traps, GCC's execution is defined). So the intake refuses such a
   value unless it is an address whose evaluation cannot be undefined
-  (`Slice.Expr.hoistSafe`: names, members, `&`, decays, and a constant
-  index into a fixed-length array within its bounds, `&a[k]` and `a + k`
+  (`Slice.Expr.hoistSafe`: names, members, `&`, decays, and a literal
+  index (`constIdx?`) into a fixed-length array within its bounds, `&a[k]` and `a + k`
   up to one past the end (6.5.3.2p3); a converted index only when the
   constant is in 0..127, which conversions to the slice's integer types
   keep (6.3.1.3p1),

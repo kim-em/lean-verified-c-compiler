@@ -4970,6 +4970,13 @@ killed in their named tests.
 | `s1-asm-shared-callee` | Frontend/Slice | Slice.checkCallee: a call through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
 | `s1-vla-bound-expr` | Frontend/Slice | Slice.ExprNode.forbidden?: a variable length array bound in a type name is not forbidden | tests/lean/IntakeTests `vla_nodes_forbidden` | |
 | `s1-vla-ptr-rmw` | Frontend/Slice | Slice.ExprNode.forbidden?: a compound assignment, '++' or '--' on a pointer to a variable length array is not forbidden | tests/lean/IntakeTests `vla_nodes_forbidden` | |
+| `vlab-ptrcast` | C/Expr | ptrCast: a pointer conversion under a VLA type name's bound (`vlaBoundExpr`) is not seen | C/SemTestsCharMember `vla_bound_transparent` | |
+| `vlab-elemrepr` | C/Expr | elemRepr: a member's address under the bound is taken for a representation access | C/SemTestsCharMember `vla_bound_transparent` | |
+| `vlab-arrrepr` | C/Expr | arrRepr: a pointer into a member array under the bound is taken for one into a representation | C/SemTestsCharMember `vla_bound_transparent` | |
+| `vlab-lvthrough` | C/Expr | lvThrough: an address under the bound is not followed | C/SemTestsCharMember `vla_bound_transparent` | |
+| `vlab-addrtarget` | C/Expr | addrTarget: the designator of an address under the bound is lost | C/SemTestsCharMember `vla_bound_addr` | |
+| `vlab-addrobj` | C/Expr | addrObjP: a copy through the bound designates nothing (Codex round 14) | C/SemTestsCharMember `vla_bound_addr` | |
+| `vlab-ptrobj` | C/Expr | ptrObj: the object a pointer under the bound designates is lost | C/SemTestsCharMember `vla_bound_ptrObj` | |
 
 ## Bit-level footprints
 

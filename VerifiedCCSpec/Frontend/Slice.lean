@@ -1235,7 +1235,7 @@ end
 and the frontend gives a local's initialisation steps in that order
 (lean-c-frontend#166, since lean-c-frontend 63fa194), which the semantics
 follows (`Step.initStore`: the first pending step). GCC 11 (`-O0`)
-initialises in layout order: in `int a[2] = {[1] = (a[0] = 9, 2), [0] =
+can use another order: in `int a[2] = {[1] = (a[0] = 9, 2), [0] =
 1};` list order gives `a[0] == 1` and GCC 9, and in `struct P p = {.y =
 g(), .x = h()};` GCC calls `h` first. C17 6.7.9p19 fixes the order of
 the explicit initialisations; 6.7.9p23 leaves the evaluations of the
@@ -1268,7 +1268,7 @@ def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
   if steps.toList.all (fun | .store _ v => Expr.initPure v | _ => true) then ok else
   match layoutDescentAt? steps.toList with
   | some pos => reject "slice.init-order" pos
-      "the designators put the initialiser list out of the subobjects' layout order, and an initialiser may have a side effect or read an object: the semantics initialises in list order (C17 6.7.9p19), GCC in layout order"
+      "the designators put the initialiser list out of the subobjects' layout order, and an initialiser may have a side effect or read an object: the semantics initialises in list order (C17 6.7.9p19), and the pinned GCC's order can differ"
   | none =>
     match steps.toList.findSome? (fun
         | .store _ v => if !Expr.initPure v && Expr.namesLocal x v then some v.loc else none
@@ -1313,7 +1313,7 @@ undefined, so that evaluating it early cannot make undefined an
 execution that one of those initialisers ends first (a call of a
 function that traps, C17 5.1.2.3p4). An address: names, members, `&`,
 the decay of an array or function designator, and a subscript or
-pointer addition of a constant index within a decayed array of a fixed
+pointer addition of a literal index (`constIdx?`) within a decayed array of a fixed
 length (up to one past its end for the addition and for `&` of a
 subscript, before it for a subscript otherwise, 6.5.6p8, 6.5.3.2p3), the
 index's conversions keeping its value. Any other operation (arithmetic,
@@ -1349,7 +1349,7 @@ several steps): no initialiser can name an object before its
 declaration (C17 6.2.1p7, the
 frontend's local names are unique), so only such a hoisting puts the
 name there. The frontend evaluates the value before every store of `x`;
-GCC (`-O0`) evaluates it in layout order, after the stores before it:
+GCC (`-O0`) can evaluate it later:
 `int a[3] = {[0] = 1, [2] = (a[1] = 9, 2)};` gives `a[1] == 0` in the
 frontend's order (the zero step of `a[1]` follows the write) and 9 in
 GCC's, and in `int a[2] = {1, a[0]};` the frontend reads `a[0]` before
@@ -1386,7 +1386,7 @@ the object it names (`hoistedSelfRef?`). -/
 def checkHoisted (ss : Array Stmt) : Result :=
   match hoistedSelfRef? ss.toList with
   | some pos => reject "slice.init-order" pos
-      "an initialiser that names the object it initialises, after its first initialisation step, may read or modify an object or be undefined: the frontend evaluates it before the object's stores and the initialisers before it, GCC in layout order among them"
+      "an initialiser that names the object it initialises, after its first initialisation step, may read or modify an object or be undefined: the frontend evaluates it before the object's stores and the initialisers before it, and the pinned GCC's order can differ"
   | none => ok
 
 /-- The position of a statement's first expression, if it has one at its

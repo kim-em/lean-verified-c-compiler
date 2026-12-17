@@ -6018,7 +6018,7 @@ A volatile object's exchange or compare-exchange, and a lock-free
 structure or union (no `accessOf`), had no step on main either; the theorems cover the same ones, as the intake refuses every
 atomic node (`slice.atomic`). Rules for the buffer forms are to be
 added, leaving those of the value forms as they are. *Less defined than
-C17 (7.17.7.1 to 7.17.7.4): kept out by* `slice.atomic` (and, in the
+C17 (7.17.7.1 to 7.17.7.4, and 7.17.2.2 for GCC's `atomic_init`, a buffer store): kept out by* `slice.atomic` (and, in the
 driver, `profile.atomics`): a buffer-form load, store, exchange or
 compare-exchange (GCC's `atomic_load` and the others on a lock-free
 object with a constant order and a matching non-volatile buffer, the
@@ -10271,10 +10271,10 @@ that direction are under *Restrictions of the supported domain* and
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Structures and unions | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
-| Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`: `a + k` and `&a[k]` up to one past the end, 6.5.3.2p3, a converted constant index only in 0..127, 6.3.1.3p1; tests/intake/reject/init-hoisted.c, init-hoisted-read.c, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
+| Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`: `a + k` and `&a[k]` with a literal `k` (`constIdx?`) up to one past the end, 6.5.3.2p3, a converted one only in 0..127, 6.3.1.3p1; tests/intake/reject/init-hoisted.c, init-hoisted-read.c, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
 | Atomics | 7.17.7, 6.7.3p6 | `profile.atomics` (the frontend's profile; tests/intake/reject/atomic-call-cast-away-volatile.c) |
-| Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer) | 7.17.7.1–7.17.7.4 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
+| Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer; GCC's `atomic_init` among them) | 7.17.7.1–7.17.7.4, 7.17.2.2 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
 | Atomics (a volatile `__atomic_test_and_set` of an indeterminate byte, `AtomicVolStep.exchange`: a GNU builtin's loss against main) | none (GNU) | `slice.atomic`, a **blocker** of lifting it for `__atomic_test_and_set` until [#387](https://github.com/kim-em/lean-verified-c-compiler/issues/387) (and #281's N1) |
 | Atomics | 6.5.2.2p4, 7.17.5.1 | blocking: the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.3.2.3p6, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; five cases have no dedicated refusal (the list in *Lifting `slice.vla`*): a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), the non-volatile `sizeof *p` elision (lean-c-frontend #219), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and an outer bound's enumerated read ([#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416)) |
@@ -11124,7 +11124,7 @@ checked for compatibility (*Type compatibility*).
   (`hoistSelfReads`), so it is evaluated at its temporary's
   initialisation, before every store of the object (in `int a[2] = {1,
   a[0]};`, `a[0]` is read before the store of 1). GCC 11 at `-O0`
-  initialises in layout order instead. The intake refuses a list whose
+  can use another order. The intake refuses a list whose
   order may differ from layout order, conservatively (`Slice.checkInitOrder`,
   `slice.init-order`), and, separately, a hoisted value unless it is an
   address that cannot be undefined (`Slice.checkHoisted`,
@@ -11311,7 +11311,7 @@ checked for compatibility (*Type compatibility*).
   defined in GCC's order and undefined in the hoisted one. The intake
   refuses a hoisted value unless it is an address whose evaluation
   cannot be undefined (`Slice.Expr.hoistSafe`: names, members, `&`, the
-  decay of an array or function designator, and a constant index into a
+  decay of an array or function designator, and a literal index (`constIdx?`) into a
   decayed array of a fixed length, up to one past its end for an
   addition and for `&a[k]` (6.5.3.2p3), and before it for a subscript
   that is read; a converted index only when the constant is in 0..127,
@@ -11330,8 +11330,8 @@ checked for compatibility (*Type compatibility*).
   of a GNU range at the range's place in layout order, an implicit zero
   step right after the explicit step that precedes it in layout (first
   if none does), equal places in layout order. The frontend before it
-  gave layout order. GCC 11 at `-O0` initialises in layout order,
-  evaluating each value just before its store. C17 orders the
+  gave layout order. GCC 11 at `-O0` can use
+  another order. C17 orders the
   initialisations by the list (6.7.9p19) and leaves the evaluations of
   the initialiser expressions indeterminately sequenced with each other
   (6.7.9p23); it does not settle how a side effect of one evaluation is

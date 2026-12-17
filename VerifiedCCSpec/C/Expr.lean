@@ -72,7 +72,8 @@ another type (`(union U *)&x`): a pointer-to-pointer conversion that
 changes more than qualifiers (`qualOnlyPtrConv`) or one from an integer
 (`(union U *)(unsigned long)&x`), through identity casts
 (`.cast`: a cast of a pointer to its own type), conditionals,
-comma expressions, pointer arithmetic and assignments (whose value is the
+comma expressions (and a VLA type name's `vlaBoundExpr`, whose value is
+its `rest`'s), pointer arithmetic and assignments (whose value is the
 stored one, 6.5.16p3), or the address or decay of an
 lvalue whose structure or union is reached through one
 (`memberBaseCast`: `&*q` is `q`, 6.5.3.2p3; `&((struct S *)&x)->m`,
@@ -83,6 +84,7 @@ def ptrCast : Ast.Expr → Bool
   | .mk (.conv .intToPointer _ _ _) .. => true
   | .mk (.cond _ t e) .. => ptrCast t || ptrCast e
   | .mk (.comma _ r) .. => ptrCast r
+  | .mk (.vlaBoundExpr _ _ r) .. => ptrCast r
   | .mk (.ptrAdd q _ _ _) .. => ptrCast q
   | .mk (.assign _ r) .. => ptrCast r
   | .mk (.addrOf a) .. => memberBaseCast a
@@ -136,6 +138,7 @@ def elemRepr : Ast.Expr → Bool
   | .mk (.addrOf a) .. => lvRepr a
   | .mk (.cond _ t e) .. => elemRepr t || elemRepr e
   | .mk (.comma _ r) .. => elemRepr r
+  | .mk (.vlaBoundExpr _ _ r) .. => elemRepr r
   | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || elemRepr x
   | .mk (.conv .cast x _ _) .. => elemRepr x
   | .mk (.conv .arrayDecay a _ _) .. => lvRepr a
@@ -155,6 +158,7 @@ def arrRepr : Ast.Expr → Bool
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => arrRepr q
   | .mk (.cond _ t e) .. => arrRepr t || arrRepr e
   | .mk (.comma _ r) .. => arrRepr r
+  | .mk (.vlaBoundExpr _ _ r) .. => arrRepr r
   | .mk (.conv .pointerToPointer x _ _) ty .. => !qualOnlyPtrConv x.ty ty || arrRepr x
   | .mk (.conv .cast x _ _) .. => arrRepr x
   | _ => true
@@ -236,6 +240,7 @@ def lvThrough (base : Ast.Expr → Bool) : Bool → Ast.Expr → Bool
   | true, .mk (.conv .pointerToPointer x _ _) ty _ _ => ptrQualOnly x.ty ty && lvThrough base true x
   | true, .mk (.conv .cast x _ _) _ _ _ => lvThrough base true x
   | true, .mk (.comma _ r) _ _ _ => lvThrough base true r
+  | true, .mk (.vlaBoundExpr _ _ r) _ _ _ => lvThrough base true r
   | true, .mk (.assign _ r) _ _ _ => lvThrough base true r
   | true, .mk (.cond _ t e) _ _ _ => lvThrough base true t && lvThrough base true e
   | true, _ => false
@@ -936,6 +941,7 @@ operand's. -/
 def addrTarget : Expr → Option Expr
   | .mk (.addrOf x) .. => some (derefAddr x)
   | .mk (.comma _ r) .. => addrTarget r
+  | .mk (.vlaBoundExpr _ _ r) .. => addrTarget r
   | _ => none
 end
 
@@ -2630,7 +2636,8 @@ pointer (`(int *)(unsigned char *)&u.i`, 6.3.2.3p7); a pending
 conversion passes through `&*` and `+ k` at a `void *` or character
 pointer, `(int *)((unsigned char *)&u.i + 0)`, and an access out of the
 object's bytes is then judged by the bytes (`VolTouch`). A comma
-expression `(a, p)` points where `p` does (its value, C17 6.5.17p2).
+expression `(a, p)` points where `p` does (its value, C17 6.5.17p2), as
+a `vlaBoundExpr` points where its `rest` does.
 `&*p` is where `p` is (6.5.3.2p3), and a qualification conversion keeps
 a pending one (6.3.2.3p2). `&m` of a member, converted to a pointer to
 the structure or union it is in, names nothing, with no composite table
@@ -2656,6 +2663,7 @@ def addrObjP (pd : Option QualType) : Ast.Expr → Option Ast.Expr
     else if pd.isSome && samePointee e.ty ty then addrObjP pd e
     else if pendKeeps pd ty then addrObjP (some ty) e else none
   | .mk (.comma _ b) _ _ _ => addrObjP pd b
+  | .mk (.vlaBoundExpr _ _ b) _ _ _ => addrObjP pd b
   | _ => none
 
 /-- `addrObjP` with no pending conversion. -/
@@ -3000,7 +3008,7 @@ is known whether it closes a round trip through `void *` or a character
 pointer; it passes through `&*` and `+ 0` at a `void *` or character
 pointer, `*(int *)((unsigned char *)&u.i + 0)`. A comma expression
 `(a, p)` points where `p` does (its value, C17 6.5.17p2), so
-`*(0, &u.i)` is `u.i`. -/
+`*(0, &u.i)` is `u.i`, and a `vlaBoundExpr` where its `rest` does. -/
 def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
     Ast.Expr → Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
   | .mk (.conv .arrayDecay a _ _) ty _ _ =>
@@ -3041,6 +3049,7 @@ def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
     else if pd.isSome && samePointee p.ty ty then ptrObj X acc pd p
     else (pendAcc pd ty acc).bind fun acc => ptrObj X acc (some ty) p
   | .mk (.comma _ b) _ _ _ => ptrObj X acc pd b
+  | .mk (.vlaBoundExpr _ _ b) _ _ _ => ptrObj X acc pd b
   | _ => none
 
 /-- The object a pointer to the member `e` designates, converted to the

@@ -12608,6 +12608,46 @@ MUTATIONS += [
          test=(C_TESTS_CM, "bf_union_overlap_members_defined")),
 ]
 
+# A VLA type name's bound (`vlaBoundExpr`) is followed as a comma's right
+# operand is (the CFrontend repin, round 14 of #294).
+MUTATIONS += [
+    dict(id="vlab-ptrcast",
+         what="ptrCast: a pointer conversion under a VLA type name's bound is not seen",
+         file=C_EXPR,
+         hunks=[('  | .mk (.vlaBoundExpr _ _ r) .. => ptrCast r\n', "")],
+         test=(C_TESTS_CM, "vla_bound_transparent")),
+    dict(id="vlab-elemrepr",
+         what="elemRepr: a member's address under a VLA type name's bound is taken for a representation access",
+         file=C_EXPR,
+         hunks=[('  | .mk (.vlaBoundExpr _ _ r) .. => elemRepr r\n', "")],
+         test=(C_TESTS_CM, "vla_bound_transparent")),
+    dict(id="vlab-arrrepr",
+         what="arrRepr: a pointer into a member array under a VLA type name's bound is taken for one into a representation",
+         file=C_EXPR,
+         hunks=[('  | .mk (.vlaBoundExpr _ _ r) .. => arrRepr r\n', "")],
+         test=(C_TESTS_CM, "vla_bound_transparent")),
+    dict(id="vlab-lvthrough",
+         what="lvThrough: an address under a VLA type name's bound is not followed",
+         file=C_EXPR,
+         hunks=[('  | true, .mk (.vlaBoundExpr _ _ r) _ _ _ => lvThrough base true r\n', "")],
+         test=(C_TESTS_CM, "vla_bound_transparent")),
+    dict(id="vlab-addrtarget",
+         what="addrTarget: the designator of an address under a VLA type name's bound is lost",
+         file=C_EXPR,
+         hunks=[('  | .mk (.vlaBoundExpr _ _ r) .. => addrTarget r\n', "")],
+         test=(C_TESTS_CM, "vla_bound_addr")),
+    dict(id="vlab-addrobj",
+         what="addrObjP: a copy through a VLA type name's bound designates nothing, so a copy of a union's non-volatile member is judged by the union's bytes",
+         file=C_EXPR,
+         hunks=[('  | .mk (.vlaBoundExpr _ _ b) _ _ _ => addrObjP pd b\n', "")],
+         test=(C_TESTS_CM, "vla_bound_addr")),
+    dict(id="vlab-ptrobj",
+         what="ptrObj: the object a pointer under a VLA type name's bound designates is lost",
+         file=C_EXPR,
+         hunks=[('  | .mk (.vlaBoundExpr _ _ b) _ _ _ => ptrObj X acc pd b\n', "")],
+         test=(C_TESTS_CM, "vla_bound_ptrObj")),
+]
+
 # Deferred stores and early reads (docs/design/MUTATIONS.md, *Deferred
 # stores and early reads*): `Red.defer`, `Red.pendFire`, `Red.pendLift`,
 # `Red.pendLiftSeqd`, `Red.compoundRead`, `Red.compoundHeld`,

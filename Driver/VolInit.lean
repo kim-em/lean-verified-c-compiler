@@ -11,11 +11,11 @@ import VerifiedCCSpec.Frontend.Slice
 The initialisation of an automatic object makes its explicit
 initialisations in initialiser list order (C17 6.7.9p19; the frontend
 places the implicit zeros among them; `C.Step`'s `initStore` and
-`initZeroVol`, each taking only the first step). The write of a
-subobject whose own type is volatile-qualified (a volatile scalar object
-or element, a member declared `volatile`, not a bit-field: a volatile
-one has no step, `bfSubobject`) is a volatile event when the model has an
-ABI value for it (`Step.initVol`, `VolAbi`). A compound literal with a
+`initZeroVol`, each taking only the first step). A step whose own
+subobject's type is volatile-qualified (a volatile scalar object or
+element, a member declared `volatile`, not a bit-field: a volatile one
+has no step, `bfSubobject`) is a volatile event when the model has an
+ABI value for it (`Step.initVol`, `Step.initZeroVol`, `VolAbi`). A compound literal with a
 volatile part is not started (`Red.litStart`).
 The pinned lean-c-frontend emits the initialisation
 steps in list order since 63fa194 (lean-c-frontend#166; before, in
@@ -108,7 +108,7 @@ def initTokens (toks : Array Token) (i : Nat) (compound : Bool) : Option (Option
     | none => some none
     | some j => some (some (toks.extract j (initEnd toks j 0 0)).toList)
 
-/-- For each automatic object of `p` whose type has a volatile part
+/-- For each automatic object, in the bodies of `p.functions`, whose type has a volatile part
 (`Slice.QualType.volatileHeld`: a volatile-qualified type or an array of
 one; a member's qualifier does not count) and
 whose initialiser (in `toks`) has a designator: the designator's
