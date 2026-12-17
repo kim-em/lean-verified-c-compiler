@@ -1140,7 +1140,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       `EnvSpec.topLevel` also receive memory, through a new projection
       onto the live shared blocks, which keeps the type information of
       exposed `va_list`s (`Mem.vaSlots`, which `vprintf`'s contract
-      needs). `Mem.envView` erases only `extDefs` and still shows private
+      needs). That information is not in the bytes, so AbiMatch's
+      boundary events carry it as ghost data, the same on both sides, and
+      a contract's verdict is then the same at the source and at the
+      target. `Mem.envView` erases only `extDefs` and still shows private
       blocks, so it is not that projection, and `Contract.pre` moves to
       the new projection too: no external-call or top-level contract sees
       private memory. Inline assembly's `AsmContract.pre` is unchanged.
@@ -1188,7 +1191,15 @@ frontend, report it to `lean-c-frontend` as an issue.
       from a matching startup (`ImageStart`) through a prefix with no
       contract violation by the environment, where the call's entry
       state is related to the source call's by the boundary relation
-      (AbiMatch). Its premise is the one `compile_safe` needs: every
+      (AbiMatch). It takes the link premises that `SafeStatement` takes:
+      - `LinkedFrom` and footprint coverage, which the standalone image
+        check establishes against the unit records;
+      - the source link's well-formedness (`C.Linked.WF`), which the
+        compiler checks on the units;
+      - `Open.LinkLoaded`, the loader assumption, which stays trusted.
+
+      These tie the image's instructions to the units that `CImplements`
+      is about. Its safety premise is the one `compile_safe` needs: every
       source execution from every matching start is free of undefined
       behaviour. That has two parts:
       - startup: `StartupOK` for every matching startup, since a static
@@ -1197,7 +1208,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         evaluation on the units' initialisers;
       - calls: when `E`'s top-level contract admits calls only to
         symbols with a `CImplements` proof, `toImage` derives the
-        premise for calls from those proofs. For such a call, under the same
+        premise for calls from those proofs. Each proof covers the call
+        from the waiting state, including parameter binding, since an
+        admitted call with decodable arguments can still go wrong
+        (`callInUB`) before its body starts. For such a call, under the same
       environment-progress premise, the image does one of four things:
       - returns as specified;
       - ends the process as the specification permits;
@@ -1236,7 +1250,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       a frozen AST names the AST by its hash and records the effective
       code-generation settings (code model, visibility, per-function and
       per-data sections and the optimisation level), and the image check replays compilation from that AST,
-      supplied with its hash, never by re-elaborating source. Exit: on
+      supplied with its hash, never by re-elaborating source. The checker
+      recomputes the digest from a versioned encoding of the exact AST it
+      replays, and compares it with the unit record and with the identity
+      the proof names. A mismatch is rejected even when the image bytes
+      match, since two ASTs can differ in an unused declaration and still
+      give identical code. Exit: on
       the test corpus, its objects' code and data are byte-identical to
       `lean-cc -c` on the same source (the unit records differ, since
       `-c` records the source path and working directory).
@@ -1255,20 +1274,28 @@ frontend, report it to `lean-c-frontend` as an issue.
         link with two changes:
         - `-Wl,-z,now` is added, since the PIE check refuses lazy
           binding;
-        - section garbage collection is turned off
-          (`-Wl,--no-gc-sections`), because the theorem's linking premise
-          (`LinkedFrom`) places every section of the compiler's output,
-          and there is no discard-aware link model. A discard-aware
-          model, with its refinement proof, is later work.
+        - section garbage collection is turned off, because the
+          theorem's linking premise (`LinkedFrom`) places every section
+          of the compiler's output, and there is no discard-aware link
+          model. Lake appends the toolchain's `--gc-sections` after the
+          lakefile's arguments, so the wrapper removes it from the
+          actual `lld` invocation, or puts `--no-gc-sections` last. The
+          exit test checks that an unreferenced compiled section
+          survives. A discard-aware model, with its refinement proof, is
+          later work.
 
         Source unit records, like frozen-AST ones, record the effective
         code-generation settings, which replay uses. Records in the
         output can be dropped, and `lld` chooses which archive members
         an `extern_lib` contributes. So the wrapper takes the link's
         actual input inventory, archive members included, from the link
-        map (`-Wl,-Map`), independently of the output's notes, and
-        requires a record for every selected input that `lean-cc`
-        compiled, as the driver-managed link does. The default link of a
+        map (`-Wl,-Map`). A map does not say which compiler made an
+        input, and an object that lost its note would look foreign. So
+        the lakefile pattern also keeps an independent inventory, from
+        the compile and archive jobs, of the objects `lean-cc` made. The
+        wrapper reconciles it with the selected members and requires a
+        record for each, as the driver-managed link does, and the
+        inventory is kept for checks on cache hits. The default link of a
         Lake executable
         includes the runtime's `PT_TLS` segment, so this needs the PIE
         reader to accept TLS from foreign code (milestone 9's TLS);
@@ -1285,12 +1312,23 @@ frontend, report it to `lean-c-frontend` as an issue.
         interface rules, so the two sides agree about an unannotated
         definition compiled with `-fvisibility=hidden`;
       - shared objects (`-shared` with PIC), with dynamic symbol
-        resolution in the link model;
+        resolution in the link model. The standalone check must accept
+        a Lake `.so`. Today's reader requires a program interpreter and
+        `DF_1_PIE` for `ET_DYN`, and the checker falls back to executable
+        startup as its boundary label. So this needs a shared-object
+        reader and a checked dynamic-load model, with the RELRO
+        follow-up (`docs/design/CODE-MODELS.md`), as part of milestone
+        6's PIC slice or of this one;
       - unwind information: `.eh_frame` for every function, with and
         without `-g`, so that unwinders, `gdb` and `perf` pass through
         compiled frames. This becomes the default. Turning off both
         unwind-table modes (`-fno-unwind-tables
-        -fno-asynchronous-unwind-tables`) still omits it. CFI is metadata outside the theorem (decision
+        -fno-asynchronous-unwind-tables`) still omits it. The unwind
+        test needs `-g` to compile, which the driver refuses today,
+        planned for milestone 11. So this milestone takes the part of
+        that work that `-g` needs, line tables and CFI (*Debug
+        information*), and leaves variable locations to milestone 11.
+        CFI is metadata outside the theorem (decision
         63): `docs/TRUST.md` lists it as unverified, and an unwind test
         unwinds through every compiled frame of the test corpus, with
         and without `-g`;
@@ -1302,12 +1340,26 @@ frontend, report it to `lean-c-frontend` as an issue.
         that the environment's event announcing the pointer makes. This is
         designed with AbiMatch's callback case.
 
+      The fixture's entry point is marked `visibility("default")`
+      explicitly, or compiled with `-DLEAN_EXPORTING`: under
+      `-fvisibility=hidden`, `LEAN_EXPORT` expands to nothing without
+      that define, and a custom object job does not inherit it.
+
       Exit: a pinned Lake package whose `extern_lib` C file is compiled
       by `lean-cc` under an unmodified Lake links as a PIE with `lld`,
       passes its tests and the standalone image check; `gdb bt` unwinds
       through its frames; with `precompileModules` its shared library
-      loads. Lake links outside `lean-cc`, so the documented lakefile
-      links through a checking wrapper. The wrapper runs the standalone
+      loads, and the precompiled module calls the C entry point. Lake
+      links outside `lean-cc`, so the documented lakefile links through
+      a checking wrapper. With `precompileModules`, Lake fetches the
+      extern library's shared library through its built-in `dynlib`
+      facet, which runs the toolchain's C driver itself. So the pattern
+      does not use that facet: the package declares the shared library
+      as its own target, whose job links through the wrapper and
+      verifies the artifact, fresh or restored, before returning it to
+      any consumer. If the pinned Lake has no supported way to make
+      `precompileModules` use that target, the exit is narrowed to
+      executables, and a Lake change is drafted for the human. The wrapper runs the standalone
       check on the executable or shared library before Lake sees the
       artifact, so a mismatch fails the link and nothing loads the
       library (Testing item 6). Lake can also restore an artifact from
