@@ -60,7 +60,8 @@ structure Source where
   unitDocument : String
   /-- The options the unit was compiled with (`Compile.Opts`). -/
   opts : Compile.Opts
-  /-- The resolved path the tag is derived from (`CUnit.tagOf`). -/
+  /-- The path the tag is derived from (`CUnit.tagOf`): `CUnit.canonical`
+  of the source, its real path, or the path as given when it has none. -/
   tagPath : String
   /-- The driver's code-generation settings and its PIE level. -/
   codegen : Codegen
@@ -117,8 +118,8 @@ def natOf? : Json → Option Nat
 
 /-- The `config` member: the unit tag (`{tag, namespace, root, path}`:
 the tag `compileProgram` takes, and what it is derived from; a C
-source's has no namespace or root, and its path is the resolved source
-path), the profile, and the effective code-generation settings. -/
+source's has no namespace or root, and its path is `source.canonical`:
+the resolved source path, or the path as given when it has none), the profile, and the effective code-generation settings. -/
 def configJson (s : Source) : Json :=
   .obj #[("unitTag", .obj #[("tag", .str s.opts.unitTag), ("namespace", .null), ("root", .null),
                              ("path", .str s.tagPath)]),
@@ -172,12 +173,12 @@ the record names the compiler, and the check compares it with its own. -/
 def executableSha256 : IO String := do
   let procSelf : Option System.FilePath ←
     try pure (some (← IO.FS.realPath (System.FilePath.mk "/proc/self"))) catch _ => pure none
-  let app := (← IO.appPath).toString
+  -- `IO.appPath` only as the fallback (on Linux it reads /proc too).
   let exe : String ← match procSelf with
     | some d =>
       let e : System.FilePath := d / "exe"
-      if ← e.pathExists then pure e.toString else pure app
-    | none => pure app
+      if ← e.pathExists then pure e.toString else pure (← IO.appPath).toString
+    | none => pure (← IO.appPath).toString
   let out ← IO.Process.output { cmd := "sha256sum", args := #["--", exe], env := #[("LC_ALL", some "C")] }
   -- GNU sha256sum escapes a name with a backslash or newline, and then
   -- starts its line with a backslash.

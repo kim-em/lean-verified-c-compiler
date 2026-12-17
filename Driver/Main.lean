@@ -251,7 +251,8 @@ object, or the record) cannot be written, if it cannot: it must be absent
 or a regular file, not a symbolic link or a device (`-o /dev/null` would
 leave a record of no object); and an existing record destination must
 begin with the record prefix (`{"format":"vcc-ast-record"`, `AstRecord.formatName`), so that a
-record replaces only a file that already is one. An earlier record the
+record replaces only a file with the record prefix (a truncated record
+with it too). An earlier record the
 frontend read (an `#embed` of it) passes this test; `writeAstRecord`'s
 check of `Intake.reads` keeps it. -/
 def astRecordDestRefusal? (f : String) (isRecord : Bool) : IO (Option String) := do
@@ -298,7 +299,7 @@ def publishAstRecord (f text : String) : IO Unit := do
   -- remove entries on the way to the private directory (`stableDir`).
   let dir ← match ← stableDir dir with
     | .ok r => pure r
-    | .error why => die s!"lean-cc: -fvcc-ast-record={f}: an AST record is published only into a directory no other user can change, and {why}; refused (docs/DRIVER.md, *The threat model*)"
+    | .error why => die s!"lean-cc: -fvcc-ast-record={f}: an AST record is published only into a directory along whose real path no other user can rename or remove entries, and {why}; refused (docs/DRIVER.md, *The threat model*)"
   let some base := fp.fileName | die s!"lean-cc: -fvcc-ast-record={f}: the name names no file"
   let dest := (System.FilePath.mk dir / base).toString
   let euid ← effectiveUid
@@ -783,6 +784,11 @@ def main (args : List String) : IO UInt32 := do
     | .ok o =>
       if let some e := astRecordRefusal? o then IO.eprintln e; return 1
       if let some f := o.astRecord then
+        -- The executable's digest is read through /proc/self (Linux): without
+        -- it, refused before the compile, not after the object is written.
+        unless ← System.FilePath.pathExists "/proc/self/exe" do
+          IO.eprintln s!"lean-cc: -fvcc-ast-record={f}: /proc/self/exe is not available (no procfs mounted), so the record cannot name this lean-cc's executable digest; refused"
+          return 1
         for (d, isRec) in [(o.output.getD "", false), (f, true)] do
           if let some e ← astRecordDestRefusal? d isRec then IO.eprintln e; return 1
       -- The host gcc's compile default, which lean-cc follows, read only

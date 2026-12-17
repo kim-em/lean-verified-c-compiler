@@ -17,8 +17,10 @@ pass() { passes=$((passes+1)); echo "PASS $1"; }
 fail() { fails=$((fails+1)); echo "FAIL $1"; }
 # has GREP-ARGS: grep -q of standard input that reads all of it (#58).
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
-# py SCRIPT ARGS: an isolated python3 (no site, no current directory).
-py() { python3 -I -c "$@"; }
+# py SCRIPT ARGS: python3 in isolated mode (no user site directory, no
+# current directory on the path, no PYTHON* variables), in UTF-8 mode
+# whatever the locale.
+py() { python3 -I -X utf8 -c "$@"; }
 
 cd "$out" || exit 2
 cat > fnv1a.c <<'C'
@@ -442,9 +444,10 @@ else fail "alias: the object to a symbolic link: $(tail -2 r.log)"; fi
 # the old record has another mode.
 mkdir -p noacl; chmod 700 noacl
 rm -f noacl/ref; (umask 077; : > noacl/ref); want=$(stat -c %a noacl/ref)
-cp fnv1a.rec noacl/perm.rec; chmod 644 noacl/perm.rec
+old=644; [ "$want" = 644 ] && old=400
+cp fnv1a.rec noacl/perm.rec; chmod "$old" noacl/perm.rec
 if (umask 077; "$cc" -c fnv1a.c -o perm.o -fvcc-ast-record=noacl/perm.rec) > r.log 2>&1 && [ "$(stat -c %a noacl/perm.rec)" = "$want" ] \
-   && [ "$want" != 644 ] && "$cc" --check-ast-record=noacl/perm.rec perm.o > /dev/null 2>&1 && ! ls -d noacl/.lean-cc-* > /dev/null 2>&1; then
+   && "$cc" --check-ast-record=noacl/perm.rec perm.o > /dev/null 2>&1 && ! ls -d noacl/.lean-cc-* > /dev/null 2>&1; then
   pass "record: a replaced record has a new file's mode (umask 077: $want, as a new file there), no private directory left"
 else fail "record: mode $(stat -c %a noacl/perm.rec) ($(tail -2 r.log))"; fi
 # A record that cannot be written in full (a file size limit below its
@@ -476,14 +479,15 @@ else fail "record: rebuild with the record left ($(tail -2 r.log r2.log))"; fi
 mkdir -p gw; chmod 775 gw
 rm -f gw.o
 if "$cc" -c fnv1a.c -o gw.o -fvcc-ast-record=gw/x.rec > r.log 2>&1; then fail "record: into a group-writable directory accepted"
-elif [ ! -e gw/x.rec ] && has "no other user can change" < r.log && ! ls -d gw/.lean-cc-* > /dev/null 2>&1 && [ -s gw.o ]; then
+elif [ ! -e gw/x.rec ] && has "no other user can rename or remove entries" < r.log && ! ls -d gw/.lean-cc-* > /dev/null 2>&1 && [ -s gw.o ]; then
   pass "record: into a group-writable directory refused, nothing left there, the object written"
 else fail "record: group-writable directory: $(tail -2 r.log)"; fi
 # A directory's default access control list is the published record's.
-if command -v setfacl > /dev/null && mkdir -p acl && chmod 700 acl && setfacl -d -m u:65534:r acl 2> /dev/null; then
-  if "$cc" -c fnv1a.c -o acl.o -fvcc-ast-record=acl/x.rec > r.log 2>&1 && getfacl -cne acl/x.rec 2> /dev/null | has -E "^user:65534:r--[[:space:]]+#effective:r"; then
+# (The ACL tools run without POSIXLY_CORRECT, under which getfacl takes no -c.)
+if command -v setfacl > /dev/null && mkdir -p acl && chmod 700 acl && env -u POSIXLY_CORRECT setfacl -d -m u:65534:r acl 2> /dev/null; then
+  if "$cc" -c fnv1a.c -o acl.o -fvcc-ast-record=acl/x.rec > r.log 2>&1 && env -u POSIXLY_CORRECT getfacl -cne acl/x.rec 2> /dev/null | has -E "^user:65534:r--[[:space:]]+#effective:r"; then
     pass "record: the directory's default ACL is the published record's"
-  else fail "record: default ACL ($(getfacl -c acl/x.rec 2>&1 | tr '\n' ' '); $(tail -2 r.log))"; fi
+  else fail "record: default ACL ($(env -u POSIXLY_CORRECT getfacl -c acl/x.rec 2>&1 | tr '\n' ' '); $(tail -2 r.log))"; fi
 else echo "SKIP record: default ACL (no setfacl, or ACLs unsupported here)"; fi
 echo 'not a record' > notes.txt
 alias_refused "the record over a file that is not a record" notes.txt -c fnv1a.c -o notes.o -fvcc-ast-record=notes.txt
