@@ -1198,7 +1198,16 @@ replay (another device or inode on return), lean-cc stops at once, exit
 status 1, so that no later relative path (the output, a `-Wl,-Map` file,
 a time report, `--check-image`'s image) is read or written in another
 directory. A record's working directory must be absolute
-(`UnitRecord.decode`). The replays run one after the other. The frontend's guard against those two variables
+(`UnitRecord.decode`). The replays run one after the other. A limit: a
+caller's directory replaced during the replay is detected only on the
+return, so until then a relative `XDG_CACHE_HOME`, `HOME` or `TZDIR`
+(read as a path under the caller's directory) can reach the replacement
+(the frontend may write its bundled headers there); whoever can rename
+and replace that directory controls its parent, and every
+caller-relative path is outside lean-cc's threat model, which promises
+only that the replacement is detected and nothing is published (the XDG
+Base Directory specification already calls a relative `XDG_CACHE_HOME`
+invalid, to be ignored). The frontend's guard against those two variables
 (`frontendSlice`, which refuses a compile and `--check-image --c-unit`
 while either is set) sees them unset in a replay (`CUnit.replayGetEnv`),
 as its preprocessor does, so a replay is not refused for them.
