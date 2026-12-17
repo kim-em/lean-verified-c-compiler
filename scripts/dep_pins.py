@@ -10,7 +10,11 @@ checkout whose HEAD is the manifest's `rev`, and have no change to a
 tracked file and no untracked file that its .gitignore does not cover.
 Each `[[require]]` of lakefile.toml that gives a `rev` must also be the
 manifest's `inputRev` for that package, so an edited pin with no
-`lake update` is caught.
+`lake update` is caught. A `.lake/package-overrides.json` fails the
+check: Lake would build an override's directory, not the pinned
+checkout (PLAN.md, *Consuming another repository*: never a local path).
+Index entries marked assume-unchanged or skip-worktree fail too, since
+git status does not look at those files.
 
 Run it after `lake build`: Lake moves a checkout to the manifest's
 revision when it loads the workspace, so before the first build a
@@ -19,20 +23,31 @@ other tree's revisions. A mismatch after a build means the build used
 sources other than the pinned ones.
 
 It runs no Lake command, reads no build output and writes nothing (git
-reads only). Exit status: 0 when every check passes, 1 when one fails,
+reads only, with optional locks off so that status does not refresh the
+index). It needs Python 3.9 or later: lakefile.toml is read with tomllib
+where it exists (3.11) and otherwise with a small reader of the
+`[[require]]` tables' `key = "string"` lines. Exit status: 0 when every check passes, 1 when one fails,
 2 when the manifest or lakefile cannot be read.
 """
 import json
 import os
 import subprocess
 import sys
+import re
 import tempfile
-import tomllib
+
+try:
+    import tomllib
+except ImportError:  # Python < 3.11
+    tomllib = None
+
+
+GIT_ENV = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
 
 
 def git(path, *args):
-    """Run git in PATH. Returns (status, stdout)."""
-    r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True)
+    """Run git in PATH, read-only. Returns (status, stdout)."""
+    r = subprocess.run(["git", "-C", path, *args], capture_output=True, text=True, env=GIT_ENV)
     return r.returncode, r.stdout.strip()
 
 
@@ -45,6 +60,35 @@ class Unreadable(Exception):
     pass
 
 
+def requires_of(text, use_tomllib=True):
+    """The `[[require]]` tables of a lakefile.toml, as dicts of their
+    string values. tomllib where there is one; otherwise only the lines
+    `key = "string"` (a basic string without escapes) inside a
+    `[[require]]` table are read, and any other line there that sets
+    `name` or `rev` is refused, so that a pin is never silently missed."""
+    if tomllib is not None and use_tomllib:
+        reqs = tomllib.loads(text).get("require", [])
+        if not isinstance(reqs, list):
+            raise ValueError("require is not an array of tables")
+        return reqs
+    reqs, cur = [], None
+    for n, line in enumerate(text.splitlines(), 1):
+        t = line.strip()
+        if t.startswith("["):
+            cur = {} if re.fullmatch(r"\[\[\s*require\s*\]\](\s*#.*)?", t) else None
+            if cur is not None:
+                reqs.append(cur)
+            continue
+        if cur is None or not t or t.startswith("#"):
+            continue
+        m = re.fullmatch(r'([A-Za-z0-9_-]+)\s*=\s*"([^"\\]*)"\s*(#.*)?', t)
+        if m:
+            cur[m.group(1)] = m.group(2)
+        elif re.match(r'"?(name|rev)"?\s*=', t):
+            raise ValueError(f"line {n}: a require's {t.split('=')[0].strip()} this reader cannot read (needs Python 3.11 tomllib)")
+    return reqs
+
+
 def load(root):
     try:
         with open(os.path.join(root, "lake-manifest.json"), encoding="utf-8") as f:
@@ -55,8 +99,8 @@ def load(root):
         raise Unreadable(f"cannot read lake-manifest.json: {e}")
     try:
         with open(os.path.join(root, "lakefile.toml"), "rb") as f:
-            requires = tomllib.load(f).get("require", [])
-    except (OSError, tomllib.TOMLDecodeError) as e:
+            requires = requires_of(f.read().decode("utf-8"))
+    except (OSError, ValueError) as e:  # TOMLDecodeError and UnicodeDecodeError are ValueErrors
         raise Unreadable(f"cannot read lakefile.toml: {e}")
     return pkgs, pkgs_dir, requires
 
@@ -66,6 +110,9 @@ def check(root):
     pkgs, pkgs_dir, requires = load(root)
     problems = []
     by_name = {}
+    overrides = os.path.join(root, ".lake", "package-overrides.json")
+    if os.path.lexists(overrides):
+        problems.append(".lake/package-overrides.json exists: Lake builds the overriding directories, not the pinned checkouts")
     for p in pkgs:
         try:
             name, rev = strip_name(p["name"]), p["rev"]
@@ -88,12 +135,22 @@ def check(root):
             continue
         if head != rev:
             problems.append(f"{name}: the checkout is at {head}, lake-manifest.json pins {rev}")
-        rc, status = git(d, "status", "--porcelain")
+        rc, status = git(d, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
         if rc != 0:
             problems.append(f"{name}: git status failed in the checkout")
         elif status:
             first = status.splitlines()[0]
             problems.append(f"{name}: the checkout has local changes ({len(status.splitlines())}, first: {first!r})")
+        # git status does not compare files marked assume-unchanged (a
+        # lower-case tag in `ls-files -v`) or skip-worktree (`S`).
+        rc, listing = git(d, "ls-files", "-v")
+        if rc != 0:
+            problems.append(f"{name}: git ls-files failed in the checkout")
+        else:
+            hidden = [l[2:] for l in listing.splitlines() if l[:1].islower() or l[:1] == "S"]
+            if hidden:
+                problems.append(f"{name}: the checkout's index hides {len(hidden)} file(s) from git status "
+                                f"(assume-unchanged or skip-worktree, first: {hidden[0]!r})")
     for req in requires:
         name, rev = req.get("name"), req.get("rev")
         if name is None or rev is None:
@@ -191,7 +248,48 @@ def selftest():
         with open(os.path.join(pkg, "B.lean"), "w") as f:
             f.write("def b := 1\n")
         expect("an untracked source in the checkout fails", root, "has local changes")
+        g("config", "status.showUntrackedFiles", "no")
+        expect("an untracked source fails under status.showUntrackedFiles=no", root, "has local changes")
+        g("config", "--unset", "status.showUntrackedFiles")
         os.remove(os.path.join(pkg, "B.lean"))
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            g("update-index", flag, "A.lean")
+            with open(os.path.join(pkg, "A.lean"), "w") as f:
+                f.write("def a := 4\n")
+            expect(f"an edit hidden by update-index {flag} fails", root, "index hides 1 file(s)")
+            g("update-index", flag.replace("--", "--no-"), "A.lean")
+            g("checkout", "-q", "--", "A.lean")
+        index = os.path.join(pkg, ".git", "index")
+        before = os.stat(index).st_mtime_ns
+        os.utime(os.path.join(pkg, "A.lean"), (0, 0))
+        expect("a touched but unchanged file passes", root, None)
+        ok = os.stat(index).st_mtime_ns == before
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the check does not rewrite the checkout's index")
+        fails += not ok
+        with open(os.path.join(root, ".lake", "package-overrides.json"), "w") as f:
+            f.write('{"packages": []}')
+        expect("a package-overrides.json fails", root, "package-overrides.json exists")
+        os.remove(os.path.join(root, ".lake", "package-overrides.json"))
+        with open(os.path.join(root, "lakefile.toml"), "wb") as f:
+            f.write(b'name = "t\xff"\n')
+        expect("a lakefile.toml that is not UTF-8 is reported", root, "unreadable: cannot read lakefile.toml")
+        # The reader for Python < 3.11: the same pins as tomllib on this
+        # repository's lakefile.toml, and a refusal of a form it cannot read.
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lakefile.toml")
+        with open(here, encoding="utf-8") as f:
+            text = f.read()
+        pins = lambda rs: [(r.get("name"), r.get("rev")) for r in rs]
+        small = pins(requires_of(text, use_tomllib=False))
+        ok = bool(small) and all(n and r for n, r in small) and (tomllib is None or small == pins(requires_of(text)))
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the small lakefile reader finds the repository's pins" + ("" if ok else f" (got {small})"))
+        fails += not ok
+        try:
+            requires_of('[[require]]\nname = "Dep"\nrev = \'abc\'\n', use_tomllib=False)
+            ok = False
+        except ValueError:
+            ok = True
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the small lakefile reader refuses a rev it cannot read")
+        fails += not ok
         write(new, name="Other")
         expect("a manifest package with no checkout fails", root, "Other: .lake/packages/Other is absent")
         os.makedirs(os.path.join(root, ".lake", "packages", "Other"))
