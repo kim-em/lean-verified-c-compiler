@@ -39,7 +39,7 @@ title = "const-qualified types in the intake"
 order = 10
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = []
+prs = [222]
 issues = []
 
 [[unblocker]]
@@ -48,7 +48,7 @@ title = "String literals in the intake"
 order = 11
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = []
+prs = [226]
 issues = []
 
 [[unblocker]]
@@ -187,6 +187,15 @@ plan = "the-compiler"
 milestone = "4 (language slices)"
 prs = []
 issues = []
+
+[[unblocker]]
+id = "driver"
+title = "Constructs the driver refuses before the intake (folded %, constant overflow, _Bool initialisers)"
+order = 32
+plan = "the-compiler"
+milestone = ""
+prs = []
+issues = [54]
 
 [[unblocker]]
 id = "bounds"
@@ -511,6 +520,10 @@ unblocker = "asm"
 [[rule]]
 code = "slice.target"
 unblocker = "unsupported"
+
+[[rule]]
+code = "driver.refusal"
+unblocker = "driver"
 
 [[rule]]
 code = "names.*"

@@ -42,8 +42,9 @@ keeps the fastest of N; the default is 1). A program *compiles* with
 benchmarks and the classics), the link succeeds. A classic is also run (with its
 `stdin` file, if any), and its standard output and exit status are
 compared with gcc `-O1`'s.
-Every compiler gets `-std=gnu17`, lean-cc's default dialect, so that a
-newer gcc or clang (GNU C23 by default) compiles the same language.
+Every compiler gets `-std=gnu17`, lean-cc's default dialect, which pins
+the language whatever a compiler's own default is (GCC 15 and later
+default to GNU C23).
 Options: `--gcc` (default `gcc`; CI uses Ubuntu's `gcc-11` package, a GCC
 11 reference for compile times, not the protocol's pinned GCC 11.5.0 build;
 a compiler given by a path is resolved against the caller's directory),
@@ -51,10 +52,17 @@ a compiler given by a path is resolved against the caller's directory),
 any; without one the clang columns are empty and the page says so),
 `--levels`, `--only a,b`.
 
-A unit is *refused* when lean-cc exits with status 1 and reports at least
-one coded diagnostic; a failure without one (an internal error, a host
-tool's failure) is an *error*, shown as such and not counted as a
-refusal. A classic whose run times out is `timeout`, never `same`.
+A unit is *refused* when lean-cc exits with status 1 with a rejection (a
+coded diagnostic, or one of the driver's own rejection lines) and no sign
+of a failure. The two are told apart as `scripts/codegen-baseline.sh`
+tells them apart (its `bug` and `rejected` patterns, which `collect.py`'s
+`BUG` and `REJECTED` follow): a bug report, a failure of the host
+preprocessor or a probe, or an implementation limit (C17 5.2.4.1) makes
+the unit an *error*, and so does any other failure. An error is shown as
+such on the page, with its messages, and adds nothing to the refusal and
+unblocker tables. The driver's rejection lines that carry no code (a
+folded `%`, an overflowing constant expression) are recorded with the code
+`driver.refusal`. A classic whose run times out is `timeout`, never `same`.
 
 The refusal reasons are `lean-cc`'s diagnostics at `-O1` (lines
 `FILE:LINE:COL: error: MESSAGE [CODE]`, or without a location `error:
@@ -90,8 +98,11 @@ mode, the workload's same arguments, and the same recorded host (machine
 identity, CPU, kernel, pinned CPU). A field that is not recorded matches
 nothing. A file whose optimisation mode is not one of the page's levels
 (`-Og`, `-Ofast`) is ignored. Each workload is read from the last file
-given that measured it, so partial runs (`bench/run.py --workloads`)
-combine.
+given that attempted it, so partial runs (`bench/run.py --workloads`)
+combine; when that file records the workload as failed, there is no
+measurement (an older success does not stand in for it). A file whose
+compiler command has arguments (`cc_argv`, from `--cc 'gcc -f...'`) is
+ignored, since those flags are not in `cflags`, as `compare.py` refuses it.
 
 `protocol.inputs` includes the sha256 of `tests/MANIFEST`, so any change
 to the manifest separates new results from the baselines measured before
@@ -120,14 +131,22 @@ unblocker, and a refusal with no code goes to `unclassified`.
 ## Deployment and security
 
 `.github/workflows/tracker.yml` runs when CI completes successfully on
-`main` (`workflow_run`), and on demand (`workflow_dispatch`, on `main`).
-It has no pull-request or other push trigger. A newer run that publishes
-cancels an older one; a run for a failed or cancelled CI run publishes
-nothing and is in a concurrency group of its own, so it cancels nothing. It restores CI's Lake cache and never saves one. When CI has saved the
-cache for that commit (the usual case after a successful CI run), `lake
-build lean-cc` rebuilds nothing. A manual run before CI has finished, or
-after the cache was evicted, restores an older cache (or none) and
-rebuilds what changed on the hosted runner. It fetches the inputs, collects,
+`main` (`workflow_run`), once a day on `main` (`schedule`, 05:23 UTC), and
+on demand (`workflow_dispatch`, on `main`). The daily run is there because
+CI on `main` is often cancelled by the next merge before it finishes, so
+a successful CI run, and with it the `workflow_run` trigger, can be days
+apart. It has no pull-request or other push trigger. A newer run that
+publishes cancels an older one; a run for a failed or cancelled CI run
+publishes nothing and is in a concurrency group of its own, so it cancels
+nothing.
+
+It restores CI's Lake cache and never saves one. When CI has saved the
+cache for that commit (after a successful CI run), `lake build lean-cc`
+rebuilds nothing. Otherwise (the daily or a manual run on a commit CI has
+not built, or after the cache was evicted) it restores the newest cache of
+the same toolchain and manifest, or none, and builds what that lacks on
+the hosted runner, up to the whole compiler; the build job's timeout (240
+minutes) leaves room for a cold build. It fetches the inputs, collects,
 generates, and deploys with `actions/upload-pages-artifact` and
 `actions/deploy-pages`. There is no `gh-pages` branch: the results file
 is published with the page (`results.json`) and is never committed to

@@ -47,10 +47,34 @@ STD = "-std=gnu17"
 DIAG = re.compile(r"^(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): |[A-Za-z][\w-]*: )?error: "
                   r"(?P<msg>.*?)\s*\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
 MAX_DIAGS = 50000
-# The driver's summary after the diagnostics it counts (Driver/Frontend.lean);
-# every other "lean-cc: ..." line is a message of its own and is kept.
-SUMMARY = re.compile(r"^lean-cc: .*: outside the slice \(\d+ reasons? above\)$")
+# The driver's summaries after the diagnostics they count
+# (Driver/Frontend.lean); every other "lean-cc: ..." line is a message of
+# its own and is kept.
+SUMMARY = re.compile(r"^lean-cc: .*(: outside the slice \(\d+ reasons? above\)|: rejected by lean-c-frontend)$")
 MAX_OTHER = 20
+# How the driver reports a failure and a rejection, as
+# scripts/codegen-baseline.sh reads them (its `bug` and `rejected`
+# patterns; keep the three in step). A failure is a bug of lean-cc, a
+# failure of its infrastructure (the host preprocessor, a probe) or one of
+# its implementation limits (C17 5.2.4.1): never a refusal, whatever else
+# the output says. A rejection is the driver's own refusal of the program.
+BUG = re.compile(
+    r": error: .*\[(cpp\.(failed|probe|target|compiler|dialect|external-unavailable|file-not-found|"
+    r"diagnostic-limit|output-limit|expansion-limit|expansion-depth|include-depth|if-depth)|"
+    r"parse\.too-deeply-nested|init\.too-deep|unsupported\.(init-size|json-depth)|"
+    r"decl\.(array-too-large|type-too-large)|bounds\.size|internal\.[a-z0-9.-]+)\]$"
+    r"|^lean-cc: .*(\(a bug in lean-cc: [^)]*\)|; this is a bug in lean-c-frontend|; this is a bug in lean-cc.s intake)$"
+    r"|^lean-cc: .*: the frontend.s preprocessor probe failed: .*\[[a-z0-9.-]+\]$"
+    r"|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$"
+    r"|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$")
+REJECTED = re.compile(
+    r"^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|"
+    r": violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|"
+    r"; the frontend folded it, so it is outside the verified subset( \(checked in system headers too\))?|"
+    r"\); outside the verified subset|\(as of sizeof\), which is discarded|no typedef name of _Bool\))$")
+# The driver's own refusals without a diagnostic code are recorded with
+# this code, so that they are classified like the others.
+DRIVER_CODE = "driver.refusal"
 
 
 def load_bench_run():
@@ -77,6 +101,21 @@ def parse_manifest(path):
             if m and cur is not None and m.group(1) in ("kind", "upstream", "revision", "licence"):
                 cur.setdefault(m.group(1), m.group(2))
     return recs
+
+
+DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>[^:]+?)(?::(?P<line>\d+):(?P<col>\d+))?: (?P<msg>.*)$")
+
+
+def driver_refusal(line):
+    """A diagnostic for one of the driver's rejection lines (REJECTED),
+    "lean-cc: FILE[:LINE:COL]: MESSAGE", with the code DRIVER_CODE."""
+    m = DRIVER_LINE.match(line)
+    if not m:
+        return dict(code=DRIVER_CODE, message=line)
+    d = dict(code=DRIVER_CODE, message=m.group("msg"), file=m.group("file"))
+    if m.group("line"):
+        d.update(line=int(m.group("line")), col=int(m.group("col")))
+    return d
 
 
 def parse_diagnostics(text):
@@ -125,7 +164,7 @@ def sanitise(line, roots):
 def strip_paths(text, roots):
     """TEXT with every absolute path in it shown as display_path shows it:
     first quoted ones, which may contain spaces, then the rest."""
-    text = re.sub(r"(['\"])(/[^'\"\n]*)\1",
+    text = re.sub(r"(['\"])(/(?:(?!\1)[^\n])*)\1",
                   lambda t: t.group(1) + display_path(t.group(2), roots) + t.group(1), text)
     return re.sub(r"(?<![\w.])/[^\s:'\"]+", lambda t: display_path(t.group(0), roots), text)
 
@@ -214,10 +253,18 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
             if rc != 0:
                 break
         d, o = parse_diagnostics(err)
-        # A refusal is lean-cc's exit status 1 with the coded diagnostics
-        # of a rejection; status 1 without one (an internal error, a host
-        # tool's failure) is an error.
-        refused_unit = lean and rc == 1 and bool(d)
+        lines = err.splitlines()
+        # A refusal is lean-cc's exit status 1 with a rejection (a coded
+        # diagnostic, or one of the driver's rejection lines) and no sign
+        # of a failure (BUG); anything else that fails is an error.
+        failed = any(BUG.search(x) for x in lines)
+        rejected = bool(d) or any(REJECTED.search(x) for x in lines)
+        refused_unit = lean and rc == 1 and rejected and not failed
+        if lean:
+            for x in o:
+                if REJECTED.search(x) and not SUMMARY.match(x):
+                    d.append(driver_refusal(x))
+            o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit)
         res["compile_seconds"] += best
         if rc != 0:
@@ -374,8 +421,9 @@ def main(argv=None):
                     res, exe, diags, other = build(prog, c["path"], lv, bdir, a.reps, keep,
                                                    lean=cname == "lean-cc")
                     if keep:
-                        entry["diagnostics"] = dedupe(diags)[:MAX_DIAGS]
-                        entry["diagnostics_total"] = len(diags)
+                        entry["diagnostics"] = dedupe(diags)
+                        entry["diagnostics_total"] = sum(x["repeats"] for x in entry["diagnostics"])
+                        entry["diagnostics"] = entry["diagnostics"][:MAX_DIAGS]
                         entry["other_errors"] = other[:MAX_OTHER]
                     if prog.run and exe and lv == "-O1":
                         got = run_exe(exe, prog.args, bdir, prog.stdin)

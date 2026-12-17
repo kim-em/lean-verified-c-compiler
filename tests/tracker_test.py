@@ -98,6 +98,8 @@ check("parse_diagnostics: the frontend's location-less form",
       [x["code"] for x in d] == ["cpp.output-limit"] and d[0]["message"] == "output limit reached" and not o)
 check("strip_paths: a quoted path with spaces",
       collect.strip_paths("'/home/u/my work/inc dir/a b.h' file not found", roots) == "'a b.h' file not found")
+check("strip_paths: a double-quoted path containing a single quote",
+      collect.strip_paths('"/home/u/my work/O\'Brien/x y.h" not found', roots) == '"x y.h" not found')
 check("run_verdict: a timeout is never agreement, and needs a completed reference",
       collect.run_verdict((0, b"x"), ("timeout", b"x")) == "timeout"
       and collect.run_verdict(None, (0, b"x")) == "no reference"
@@ -334,32 +336,37 @@ try:
         json.dump(dict(results, schema="other"), f)
     check("load_results: another schema is refused", raises(lambda: gen.load_results(rpath)))
 
-    # collect.py end to end, with stand-in compilers: a lean-cc that refuses
-    # with a host path in its message and a standalone driver error, and a
-    # gcc given by a relative path (resolved before the builds change
-    # directory), which is the host gcc.
+    # collect.py end to end, with stand-in compilers: lean-cc stand-ins
+    # (refusals, failures), and a gcc given by a relative path (resolved
+    # before the builds change directory), which is the host gcc, or makes
+    # a program that hangs.
     fake = os.path.join(work, "bin")
     os.makedirs(fake)
-    with open(os.path.join(fake, "lean-cc"), "w") as f:
-        f.write('#!/bin/sh\nif [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
-                'for a; do case $a in *.c) src=$a;; esac; done\n'
-                'echo "$src:1:2: error: \'$PWD/secret/inc.h\' not found [cpp.include-not-found]" >&2\n'
-                'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\n'
-                'echo "lean-cc: DEPENDENCIES_OUTPUT is set" >&2\nexit 1\n')
     host_gcc = shutil.which("gcc")
-    with open(os.path.join(fake, "gcc"), "w") as f:
-        f.write(f'#!/bin/sh\nexec {host_gcc} "$@"\n')
-    for x in ("lean-cc", "gcc"):
-        os.chmod(os.path.join(fake, x), 0o755)
     cwd = os.getcwd()
-    os.chdir(work)
-    try:
-        crc = collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none",
-                            "--levels=-O1", "--only", "wc", "--out", "c.json"])
-    finally:
-        os.chdir(cwd)
-    with open(os.path.join(work, "c.json")) as f:
-        cj = json.load(f)
+
+    def stand_in(name, body):
+        path = os.path.join(fake, name)
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + body)
+        os.chmod(path, 0o755)
+
+    def run_collect(lean_body, out, gcc_body=None):
+        stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
+                 'for a; do case $a in *.c) src=$a;; esac; done\n' + lean_body)
+        stand_in("gcc", gcc_body or f'exec {host_gcc} "$@"\n')
+        os.chdir(work)
+        try:
+            rc_ = collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none",
+                                "--levels=-O1", "--only", "wc", "--out", out])
+        finally:
+            os.chdir(cwd)
+        with open(os.path.join(work, out)) as f:
+            return rc_, json.load(f)
+
+    diag = 'echo "$src:1:2: error: \'$PWD/secret/inc.h\' not found [cpp.include-not-found]" >&2\n'
+    crc, cj = run_collect(diag + diag + 'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\n'
+                          'echo "lean-cc: DEPENDENCIES_OUTPUT is set" >&2\nexit 1\n', "c.json")
     wc = cj["programs"][0]
     ctext = json.dumps(cj)
     check("collect: runs with a relative --gcc and records gcc's run of the classic",
@@ -368,24 +375,60 @@ try:
     check("collect: a stand-in lean-cc's refusal recorded, with its code",
           wc["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [d["code"] for d in wc["diagnostics"]] == ["cpp.include-not-found"])
+    check("collect: the total counts the deduplicated diagnostics (one unit, reported twice: 1)",
+          wc["diagnostics_total"] == 1 and wc["diagnostics"][0]["repeats"] == 1)
     check("collect: no host path in the results (message paths reduced)",
           work not in ctext and "'inc.h' not found" in wc["diagnostics"][0]["message"])
     check("collect: the standalone driver error kept, the summary dropped",
           wc["other_errors"] == ["scripts/tracker/classics/wc.c: lean-cc: DEPENDENCIES_OUTPUT is set"])
-    with open(os.path.join(fake, "lean-cc"), "w") as f:
-        f.write('#!/bin/sh\nif [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
-                'echo "lean-cc: internal error: something broke" >&2\nexit 1\n')
-    os.chdir(work)
-    try:
-        collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none",
-                      "--levels=-O1", "--only", "wc", "--out", "c2.json"])
-    finally:
-        os.chdir(cwd)
-    with open(os.path.join(work, "c2.json")) as f:
-        c2 = json.load(f)["programs"][0]
-    check("collect: exit status 1 without a coded diagnostic is an error, not a refusal",
+
+    _, c2 = run_collect('echo "lean-cc: internal error: something broke" >&2\nexit 1\n', "c2.json")
+    c2 = c2["programs"][0]
+    check("collect: exit status 1 without a rejection is an error, not a refusal",
           c2["results"]["lean-cc"]["-O1"]["status"] == "error"
           and c2["other_errors"] == ["scripts/tracker/classics/wc.c: lean-cc: internal error: something broke"])
+    _, c3 = run_collect('echo "lean-cfront: error: the host preprocessor failed (exit status 4) [cpp.failed]" >&2\n'
+                        'echo "lean-cc: $src: rejected by lean-c-frontend" >&2\nexit 1\n', "c3.json")
+    c3 = c3["programs"][0]
+    check("collect: a coded failure of the host preprocessor ([cpp.failed]) is an error",
+          c3["results"]["lean-cc"]["-O1"]["status"] == "error")
+    _, c4 = run_collect('echo "lean-cc: $src:3:9: a \'%\' (or \'%=\') that the program does not evaluate at run time '
+                        'is outside the verified subset: ... (as of sizeof), which is discarded" >&2\nexit 1\n',
+                        "c4.json")
+    c4 = c4["programs"][0]
+    check("collect: the driver's uncoded rejection is a refusal, recorded as driver.refusal",
+          c4["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [(d["code"], d["file"], d["line"]) for d in c4["diagnostics"]]
+          == [("driver.refusal", "scripts/tracker/classics/wc.c", 3)]
+          and c4["other_errors"] == []
+          and gen.classify("driver.refusal", c4["diagnostics"][0]["message"], rules) == "driver")
+    # gcc's program hangs: its run times out, so there is no reference.
+    old_timeout = collect.TIMEOUT
+    collect.TIMEOUT = 3
+    try:
+        _, c5 = run_collect(f'exec {host_gcc} "$@"\n', "c5.json",
+                            gcc_body='case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+                            'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
+                            'printf "#!/bin/sh\\nexec sleep 30\\n" > "$out"; chmod +x "$out"\n')
+    finally:
+        collect.TIMEOUT = old_timeout
+    c5 = c5["programs"][0]["results"]
+    check("collect: a gcc run that times out is no reference, and the completed lean-cc run is not 'same'",
+          c5["gcc"]["-O1"]["run"] == "timeout" and c5["lean-cc"]["-O1"]["run"] == "no reference")
+
+    # A program lean-cc fails on (an error) adds nothing to the refusal tables.
+    r_err = dict(results, programs=[dict(results["programs"][1], name="broken", title="Broken",
+                                         results={"lean-cc": {"-O1": dict(status="error", units={})}},
+                                         diagnostics=[], other_errors=["lean-cc: internal error: x"])])
+    with open(rpath, "w") as f:
+        json.dump(r_err, f)
+    out3 = os.path.join(work, "site3")
+    gen.main(["--results", rpath, "--out", out3])
+    idx3 = open(os.path.join(out3, "index.html"), encoding="utf-8").read()
+    pg3 = open(os.path.join(out3, "p", "broken.html"), encoding="utf-8").read()
+    check("generate: an error is shown as such and is not a refusal reason",
+          ">0 refused<" in idx3 and ">1 other<" in idx3 and "u-unclassified" not in idx3
+          and "Why lean-cc refuses it" not in pg3 and "internal error: x" in pg3)
     check("collect: the clang columns marked unavailable with a note",
           cj["compilers"]["clang"]["available"] is False and cj["compilers"]["clang"].get("note"))
 
@@ -395,10 +438,13 @@ try:
           {("gcc", "-O0"), ("gcc", "-O1"), ("gcc", "-Os")} <= set(b)
           and b[("gcc", "-O1")]["runtime"] and not b[("gcc", "-Os")]["runtime"])
     check("bench_key: -O is -O1, no -O flag is -O0, -Og and -Ofast are not shown",
-          gen.bench_key(dict(cc="gcc", cflags=["-O"])) == ("gcc", "-O1")
-          and gen.bench_key(dict(cc="gcc", cflags=[])) == ("gcc", "-O0")
-          and gen.bench_key(dict(cc="gcc", cflags=["-O2", "-Og"])) is None
-          and gen.bench_key(dict(cc="gcc", cflags=["-Ofast"])) is None)
+          gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O"])) == ("gcc", "-O1")
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=[])) == ("gcc", "-O0")
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O2", "-Og"])) is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-Ofast"])) is None)
+    check("bench_key: a compiler command with arguments (flags outside cflags) is not shown",
+          gen.bench_key(dict(cc="gcc -fno-inline", cc_argv=["gcc", "-fno-inline"], cflags=["-O1"])) is None
+          and gen.bench_key(dict(cc="gcc", cflags=["-O1"])) is None)
     with open(os.path.join(ROOT, "bench", "results", "gcc-O1.json")) as f:
         g1 = json.load(f)
 
@@ -437,12 +483,19 @@ try:
     check("load_bench: two partial runs of one configuration combine",
           gen.bench_ratio(bb, lean_key, base_key, "coremark", True) == 1.0
           and gen.bench_ratio(bb, lean_key, base_key, "bg-nbody", True) == 1.0)
+    failed = variant(workloads={}, failures={"coremark": "WRONG OUTPUT"})
+    bb = bset_of(variant(), failed)
+    check("bench_file: a later recorded failure supersedes an older success",
+          gen.median(bb, lean_key, "coremark") is None
+          and gen.bench_ratio(bb, lean_key, base_key, "coremark", True) is None
+          and gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "the latest run of the workload failed"
+          and gen.bench_ratio(bb, lean_key, base_key, "bg-nbody", True) == 1.0)
     bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=dict(g1["protocol"]["inputs"], manifest_sha256="0" * 64))))
     check("pair_problem: another tests/MANIFEST is other inputs",
           gen.pair_problem(bb, lean_key, base_key, "coremark", True).startswith("different inputs"))
     check("bench_key: lean-cc and clang recognised",
-          gen.bench_key(dict(cc="/x/lean-cc", cflags=["-O1"])) == ("lean-cc", "-O1")
-          and gen.bench_key(dict(cc="clang", cflags=["-O2"])) == ("clang", "-O2"))
+          gen.bench_key(dict(cc="/x/lean-cc", cc_argv=["/x/lean-cc"], cflags=["-O1"])) == ("lean-cc", "-O1")
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O2"])) == ("clang", "-O2"))
 finally:
     shutil.rmtree(work, ignore_errors=True)
 
@@ -472,14 +525,20 @@ for f in gen.STATIC:
         check(f"static/{f}: no @import and no remote url()",
               "@import" not in css and not re.search(r"url\(\s*['\"]?(https?:)?//", css))
 
+with open(os.path.join(ROOT, "scripts", "tracker", "static", "tracker.css"), encoding="utf-8") as f:
+    tcss = f.read()
+check("tracker.css: the second header row's first cell is unstuck by a rule more specific than style.css's",
+      ".sticky-table thead tr:not(:first-child) th:first-child" in tcss)
+
 # --- The workflow ------------------------------------------------------------------
 wf_path = os.path.join(ROOT, ".github", "workflows", "tracker.yml")
 with open(wf_path, encoding="utf-8") as f:
     wf = f.read()
 on_block = re.search(r"(?ms)^on:\n(.*?)^\S", wf).group(1)
 triggers = re.findall(r"(?m)^  ([a-z_]+):", on_block)
-check("tracker.yml: triggered only by CI's completion on main and by hand",
-      sorted(triggers) == ["workflow_dispatch", "workflow_run"]
+check("tracker.yml: triggered only by CI's completion on main, daily and by hand",
+      sorted(triggers) == ["schedule", "workflow_dispatch", "workflow_run"]
+      and re.search(r"(?m)^    - cron: '[0-9]+ [0-9]+ \* \* \*'$", on_block)
       and re.search(r"workflows: \[CI\]", on_block) and re.search(r"branches: \[main\]", on_block)
       and re.search(r"types: \[completed\]", on_block))
 group = re.search(r"(?m)^  group: (.*)$", wf).group(1)

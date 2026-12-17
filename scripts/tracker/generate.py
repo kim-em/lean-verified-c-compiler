@@ -119,9 +119,13 @@ SHOWN_LEVELS = {"-O0", "-O1", "-O2", "-O3", "-Os"}
 
 def bench_key(b):
     """(compiler, level) of a bench/run.py results file, or None if the
-    compiler is not one the page shows, or the optimisation mode is not
-    one of its levels (-Og, -Ofast, -Oz). No -O flag is -O0, and -O is -O1,
+    compiler is not one the page shows, its command is not a single program
+    (cc_argv), or the optimisation mode is not one of its levels (-Og,
+    -Ofast, -Oz). No -O flag is -O0, and -O is -O1,
     as in GCC; the last -O flag wins."""
+    argv = b.get("cc_argv")
+    if not isinstance(argv, list) or len(argv) != 1:
+        return None  # flags given in --cc are not in cflags, so unchecked (compare.py refuses these too)
     cc = os.path.basename(str(b.get("cc", "")))
     ver = str(b.get("cc_version", ""))
     if "lean-cc" in cc or ver.startswith("lean-cc"):
@@ -159,22 +163,30 @@ def load_bench(paths):
 
 
 def bench_file(bench, key, kind, workload):
-    """The last KIND ("runtime" or "size") file of KEY that measured WORKLOAD."""
+    """The last KIND ("runtime" or "size") file of KEY that attempted
+    WORKLOAD: measured it, or recorded it as failed (then there is no
+    measurement; an older success does not stand in for it)."""
     for b in reversed(bench.get(key, {}).get(kind, [])):
-        if isinstance(b.get("workloads", {}).get(workload), dict):
+        if isinstance(b.get("workloads", {}).get(workload), dict) or workload in (b.get("failures") or {}):
             return b
     return None
 
 
+def measured(b, workload):
+    """WORKLOAD's entry in B, or None if B recorded it as failed."""
+    w = b.get("workloads", {}).get(workload) if b else None
+    return w if isinstance(w, dict) else None
+
+
 def median(bench, key, workload):
-    b = bench_file(bench, key, "runtime", workload)
-    v = b and b["workloads"][workload].get("runtime", {}).get("median")
+    w = measured(bench_file(bench, key, "runtime", workload), workload)
+    v = w and w.get("runtime", {}).get("median")
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
 
 
 def size(bench, key, workload, metric=("exe", "load_memsz")):
-    b = bench_file(bench, key, "size", workload)
-    v = b and b["workloads"][workload].get("size", {}).get(metric[0], {}).get(metric[1])
+    w = measured(bench_file(bench, key, "size", workload), workload)
+    v = w and w.get("size", {}).get(metric[0], {}).get(metric[1])
     return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
 
 
@@ -203,6 +215,8 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     a, b = bench_file(bench, new_key, kind, workload), bench_file(bench, base_key, kind, workload)
     if not a or not b:
         return "no results"
+    if measured(a, workload) is None or measured(b, workload) is None:
+        return "the latest run of the workload failed"
     pa, pb = a.get("protocol", {}), b.get("protocol", {})
     if pa.get("version") != pb.get("version"):
         return "different protocol versions"
@@ -218,10 +232,16 @@ def pair_problem(bench, new_key, base_key, workload, timed):
         return "host not fully recorded"
     if any(ha.get(k) != hb.get(k) for k in keys):
         return "different hosts"
-    wa, wb = a["workloads"][workload], b["workloads"][workload]
+    wa, wb = measured(a, workload), measured(b, workload)
     if wa.get("build_id") != wb.get("build_id") or (timed and wa.get("args") != wb.get("args")):
         return "different builds or arguments"
     return None
+
+
+def offered_pairs():
+    """The (baseline, timed) comparisons the programs table shows."""
+    return ([((comp, lv), True) for comp in ("gcc", "clang") for lv in RUN_LEVELS]
+            + [(("gcc", lv), False) for lv in ("-O1", "-Os")])
 
 
 def bench_ratio(bench, new_key, base_key, workload, timed):
@@ -257,7 +277,11 @@ def reasons(p, rules):
     for d in p.get("diagnostics", []):
         u = classify(d.get("code"), d.get("message", ""), rules)
         out.setdefault(u, {}).setdefault((d.get("code"), norm(d.get("message", ""))), []).append(d)
-    if program_status(p) in ("refused", "error") and not out:
+    if program_status(p) != "refused":
+        # An error or a failed link is not a refusal: its messages are shown
+        # on its page, and it adds nothing to the refusal tables.
+        return {}
+    if not out:
         out["unclassified"] = {(None, "refused without a diagnostic code"): []}
     return out
 
@@ -475,12 +499,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                      f"<td class=\"text-right\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
             if perf:
                 w = bench_workload(p)
-                for comp in ("gcc", "clang"):
-                    for lv in RUN_LEVELS:
-                        r = bench_ratio(bench, ("lean-cc", "-O1"), (comp, lv), w, True)
-                        cells.append(f'<td class="text-right">{fmt_ratio(r)}</td>')
-                for lv in ("-O1", "-Os"):
-                    r = bench_ratio(bench, ("lean-cc", "-O1"), ("gcc", lv), w, False)
+                for base, timed in offered_pairs():
+                    r = bench_ratio(bench, ("lean-cc", "-O1"), base, w, timed)
                     cells.append(f'<td class="text-right">{fmt_ratio(r)}</td>')
             cells.append('<td class="spacer-col"></td>')
             out.append("<tr>" + "".join(cells) + "</tr>")
@@ -614,8 +634,8 @@ def program_html(p, results, bench, ubs, rs, repo):
         if any(k[0] == "lean-cc" for k in bench):
             probs = []
             for wl in p.get("bench", []):
-                for base in sorted(k for k in bench if k[0] != "lean-cc"):
-                    for timed in (True, False):
+                for base, timed in offered_pairs():
+                    if base in bench:
                         why = pair_problem(bench, ("lean-cc", "-O1"), base, wl, timed)
                         if why and why != "no results":
                             probs.append(f"<li>{esc(wl)}: lean-cc -O1 against {esc(base[0])} {esc(base[1])} "

@@ -32,6 +32,11 @@ pre { white-space: pre-wrap; word-break: break-word; }
 .sticky-table thead th {
   position: static;
 }
+/* style.css's `.sticky-table th:first-child` would stick the first cell of
+   the second row too; this selector is more specific. */
+.sticky-table thead tr:not(:first-child) th:first-child {
+  position: static;
+}
 .sticky-table thead tr:first-child th:first-child {
   position: sticky;
   left: 0;
