@@ -244,8 +244,11 @@ another body than the one inlined.
 **Emission's facts.** Totality needs more than `Pre`: emission checks
 every selected call against the unit's declarations (`Emit.callDeclared`)
 and the names (`NamesOk`), on the bodies. `Opt.Refs g` is the set of
-references a unit's bodies make: each direct callee with the call's
-signature, and each symbol and slot named. A pass's output refers to
+references a unit's bodies make: every call, direct or indirect, with
+its signature (argument count and types, which `Emit.callArgsOk` bounds),
+and each symbol and slot named. So a pass cannot introduce a call, even
+an indirect one through an existing temporary, that its input did not
+make. A pass's output refers to
 nothing its input did not (`refs`), so every body-dependent fact that
 emission's totality takes of the selected unit carries over through
 lemmas about `Refs` *(to prove, PR 1)*. The one planned exception is inlining (M9): the
@@ -293,8 +296,20 @@ driver audit is not unaffected, though: `scripts/CheckStatementType.lean`
 also checks the pinned `compileProgram_eq` and `emitText_eq` equations in
 `scripts/main-compiler.txt` (docs/TRUST.md), which forward the unit tag
 and profile into `Compile.Opts`. PR 1 extends both equations, and the
-pinned text, to forward the driver's selected level, so the audit checks
-that the level reaching `compileUnit` is the one the command line chose.
+pinned text, to forward the level they receive into `Compile.Opts`. The
+equations do not show that the driver passes the level the command line
+chose: that choice, in `compileToAsm`, is trusted driver behaviour like
+the tag's, and docs/TRUST.md says so. PR 1 adds a driver test that
+distinguishes the levels (at `-O1` the object's report has every pass's
+record, at `-O0` none, and the emitted code of a fixture differs).
+
+**Separate links replay the level.** The driver checks a separate link
+by recompiling each unit from its unit record (`CUnit.compileRecorded`,
+docs/DRIVER.md, *Checking separate links*) and publishes the image only
+if it matches. Once `-O1` changes the code, a unit replayed at another
+level would not match. So PR 1 adds the level to the unit record,
+replays each unit at its recorded level, and tests a checked separate
+link of an `-O0` object with an `-O1` object.
 The statement-deps goldens move with `Opts`, as they move with every
 trusted change.
 
@@ -370,14 +385,15 @@ completeness is at stake, and that is tested, not proved (section 6).
 **Reporting.** `X64.Obj` gains a compiler-side field with each pass's
 counts of the three outcomes (F6), which `Obj.toObject` forgets as it
 forgets the frames. The counts therefore come from the audited path
-(`compileProgram`, docs/TRUST.md) and the object that is written. The
-passes run inside the pure `CUnit.emitText` call, which the driver can
-time only as a whole, so per-pass times (`opt:<name>` in
-`--time-report`) come from a diagnostic re-run: under `--time-report`,
-the driver also runs the middle end pass by pass in IO on the same unit,
-times each pass, and discards the results. The object is always the
-audited path's. The diagnostic run's own cost is excluded from the
-whole-invocation figures of section 5.
+(`compileProgram`, docs/TRUST.md) and the object that is written, and
+`--time-report` prints them. The passes run inside the pure
+`CUnit.emitText` call, which the driver times only as a whole, and no
+second path from `lean-cc` to the compiler is added (the reachability
+audit forbids one). Per-pass times come from a separate tool, not
+`lean-cc` (`lake exe opt-timer`), which runs the middle end pass by pass
+on a unit, in its own runs. So `lean-cc`'s timed compiles, including the
+protocol's (which add `--time-report`), do only the work of the audited
+path, and the compile-time verdict compares equivalent stages.
 
 **Which to choose.** A validator is cheaper to prove where the analysis
 is a fixpoint computation (SCCP, available copies, value numbering, loop
@@ -857,8 +873,11 @@ recovered in part by M3 on the scalars that lowering already splits out,
 and by a later pass below the bridge if measurement shows it pays.
 
 **M9. Inlining.** The callee's body is copied into the caller, with the
-callee's slots renamed into fresh caller slots and its parameters passed
-through stores to their slots (then promoted by M3). The relation maps a
+callee's slots renamed into fresh caller slots, with the same sizes,
+alignments and writability, and its parameters bound to their slots by
+`init`, as `Cfg.BindParams` does, so that a `const` parameter's
+read-only slot is initialised legally and its block looks the same to a
+later contract (then promoted by M3 where it is writable). The relation maps a
 source activation pair, caller and callee, to one target activation, and
 the internal call to silent steps (calls between our units have no event,
 COMPILER-ARCH.md D1). It uses `Opt.Start` (section 2.1): only with the
@@ -1005,10 +1024,11 @@ that is the budget:
   height, with the bound stated in its PR. A stress test of large
   generated functions (deep loop nests, many live temporaries, as SSA.md
   3.4 tested construction) records each pass's growth.
-* **Per pass, reported**: each pass gets its own record in
-  `--time-report` (`opt:<name>`), so the protocol's per-pass report on
-  `sqlite3.c` (docs/BENCHMARKS.md, *Compile time*) covers it once
-  `sqlite3.c` compiles.
+* **Per pass, reported**: `opt-timer` (section 2.3) reports each pass's
+  time on a unit, in runs separate from the timed compiles, and is run
+  on `sqlite3.c` alongside the protocol once `sqlite3.c` compiles.
+  `lean-cc --time-report` keeps reporting the whole middle end and back
+  end as today, plus the outcome counts.
 
 When `sqlite3.c` first compiles, the budget is recomputed from its
 measured base pipeline on the pinned machine. If the base already
@@ -1091,8 +1111,9 @@ and `Proof/Emit/*` or `Proof/Select/*`.
    checker and `SlotDisc → FreshAllocs'`. The new link in
    `Main/Compose.lean` and the generalised `middle` lemmas. Selection per unit
    (`Select.correct_per`), with the tiler's optional rules off at
-   `O0`. Per-pass time records, the outcome counts
-   and the `-O1` test runs that check them. The micro suite and its
+   `O0`. The level in the unit record and its replay, the driver
+   test that distinguishes levels, the audit equations, the outcome
+   counts, `opt-timer`, and the `-O1` test runs that check the counts. The micro suite and its
    script. Then M1 with its tests and its measured row. The PR may split
    into 1a (framework, with an empty pass list and no code change) and
    1b (M1) if the first grows past review size.
