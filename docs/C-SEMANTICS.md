@@ -2551,8 +2551,8 @@ the intake and the semantics. Strict C17 rejects it at file scope
   alignment is asked. A byte that the field holds only some bits of is
   zeroed by the literal's start (`Red.litStartAgg`) when no other step
   covers it (`stepsCover`), as `Step.initAgg` does for a declared object,
-  or by the zero step of a structure holding the field
-  (`Red.litZeroSplit`). A byte every bit of which is the field's is
+  or, when indeterminate, by the zero step of a structure holding the
+  field (`Red.litZeroSplit`). A byte every bit of which is the field's is
   covered by the field's step, which writes all of it (`stepsCover`,
   `bfByteMask`; `lit_bf_cover`), so the start leaves it alone. The writes are in the
   footprint as a bit-field store's (`bfFoot`: the field's bits and a
@@ -2611,8 +2611,17 @@ the intake and the semantics. Strict C17 rejects it at file scope
   the first instance, starts and zeroes it with those writes
   (`lit_reeval_zero_runs`), and the read of `p[1]` conflicts, as for
   `lit_zero_conflicts_alias`'s shape on a re-evaluation. A zero step over a subobject that holds a
-  structure or union first sets all its bytes to zero. Its padding is no
-  scalar, so these writes are not in the footprint. The step is then
+  structure or union first sets to zero its padding, the bytes none of
+  its parts' steps writes any bit of (`stepsTouch`), and its
+  indeterminate bytes (zero being a value a read of one may give). Its
+  padding is no scalar, so these writes are not in the footprint. The
+  parts' determinate bytes keep their values until the parts' own
+  steps, so that each part is zeroed once (6.7.9p10, p21): on a
+  re-evaluation, an initialiser evaluated between the split and a
+  part's step, through a pointer to the earlier instance, does not see
+  the part zeroed and then zeroed again after it writes it
+  (`lit_bf_nested_zero`: `b`, in the byte of the bit-field `a` zeroed
+  before it, keeps its old value until its step). The step is then
   replaced by the zero steps of its parts (`Red.litZeroSplit`,
   `zeroParts`; `lit_zero_split`, `lit_zero_parts`): an array's elements,
   a structure's members except its unnamed bit-fields (6.7.9p9) and a
@@ -2630,7 +2639,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   zeroes those bytes and no others of the field (a field of 12 bits from
   bit 0 keeps its first byte, which it fills, and has its second
   zeroed), unless a zero step of a structure holding the field covers
-  them, which zeroes them later (`Red.litZeroSplit`). The other members,
+  them, which zeroes them later if indeterminate (`Red.litZeroSplit`;
+  otherwise the field's step keeps the old bits of the bytes, padding
+  bits taking unspecified values, 6.2.6.1p6). The other members,
   and the bytes a bit-field fills, are not touched before their own steps
   (`lit_agg_zeroes`, `lit_agg_keeps_members`, `lit_bf_cover`).
 * **Sequencing with the enclosing expression.** A literal's initialisers

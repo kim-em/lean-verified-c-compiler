@@ -3766,7 +3766,10 @@ by `Red.litPick` (any pending store), kept by `Red.litEval` and held by
 range's), and written in list order by `Red.litStore` and the others.
 The literal mutations got hunks naming the slots, and `cl-agg-keep`,
 `cl-eval-fp`, `cl-hold-range`, `cl-store-ub` and `cl-store-bf-ub` were
-added. Removed with what they mutated: `m4v-init-order`,
+added. `Red.litZeroSplit` zeroes only its subobject's padding and
+indeterminate bytes, so that each part is zeroed once: `cl-zero-split`
+got a new hunk, and `cl-zero-split-keep` and `cl-touch-partial`
+(`stepsTouch`) were added. Removed with what they mutated: `m4v-init-order`,
 `i123-mixed-store-order`, `i123-mixed-zero-order`,
 `m4sv-initstore-volwrite-self` (the `VolWrite` premises), `m4sv-volwrite-agg`
 (`VolWrite`), `str-volstep-string` (`volStep`), `sg-range-order`
@@ -3785,3 +3788,5 @@ their named tests.
 | `cl-hold-range` | C/Expr | litHold: a value is held for no store | C/SemTestsCompLit `lit_range_once` | |
 | `cl-store-ub` | C/Expr | RedUB.litStoreUB: a held value that cannot be stored is not undefined | C/SemTestsCompLit `lit_void_store_ub` | |
 | `cl-store-bf-ub` | C/Expr | RedUB.litStoreBFUB: a held bit-field value that cannot be written is not undefined | C/SemTestsCompLitBF `lit_bf_void_ub` | |
+| `cl-zero-split-keep` | C/Expr | Red.litZeroSplit: the parts' determinate bytes are zeroed at the split, before their own steps | C/SemTestsCompLitBF `lit_bf_nested_zero` | |
+| `cl-touch-partial` | C/Subobject | stepsTouch: a byte a bit-field holds only some bits of is not touched | C/SemTestsCompLitBF `lit_bf_nested_zero` | |

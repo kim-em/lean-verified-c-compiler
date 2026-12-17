@@ -27,6 +27,7 @@ Compound literals:
 * `lit_any_order`, `lit_both_picks` (the stores' values evaluated in any
   order, 6.7.9p23), `lit_write_waits`, `lit_write_first` (the writes in
   list order, 6.7.9p19, each once its value is held),
+  `lit_separate_not_shared` (two `i++` written separately: each evaluated),
   `lit_range_once` (a GNU range's value evaluated once and held for each
   of its elements, as GCC does);
 * `lit_reeval_multi_starts`, `lit_reeval_keeps_later`,
@@ -44,7 +45,9 @@ Compound literals:
 * `lit_agg_zeroes` (a structure literal's start zeroes the bytes no
   step initialises, and only so), `lit_agg_keeps_members` (its members
   keep their old bytes until their steps), `lit_zero_step` (a zero step
-  zeroes its subobject), `lit_zero_split`, `lit_zero_parts` (a zero step
+  zeroes its subobject), `lit_zero_split` (over a structure, its
+  padding and indeterminate bytes at once, the rest by each member's
+  step), `lit_zero_parts` (a zero step
   over a structure is split into its members', a union's into its first
   named member's);
 * `lit_string_runs` (`((char[4]){"ab"})[1]`: a string step),
@@ -413,6 +416,30 @@ theorem lit_range_once (v : Val) (fp : Footprint) :
       [.val v [], .val v [], op1 int3Ty] := by simp [litHold, rngSteps, hne]
   rw [e] at h; exact h
 
+/-- `i++` written at byte offset `o` of the source (as the frontend
+gives each occurrence its token's offset, `SrcPos.offset`). -/
+def incAt (o : Nat) : Ast.Expr :=
+  .mk (.incDec false true (.mk (.var (.local "i")) intTy .lvalue default) (.signed 32) intTy false) intTy .rvalue
+    { file := "t.c", line := 1, col := o, offset := o }
+def sepSteps : Array InitStep := #[.store #[.element 0] (incAt 20), .store #[.element 1] (incAt 25)]
+
+/-- **Initialisers written separately are evaluated separately**: in
+`(int[2]){i++, i++}`, the two `i++` are the same expression but for
+their positions, so the value of the first, held for element 0, is not
+held for element 1 (`litHold` compares positions too), whose slot stays
+open for its own evaluation (6.7.9p23). -/
+theorem lit_separate_not_shared (v : Val) (fp : Footprint) :
+    Red (XL int2Ty) (.op (litN sepSteps) int2Ty
+        [.op (litN ⟨[.store #[.element 0] (incAt 20)]⟩) int2Ty [.val v fp], op1 int2Ty, op1 int2Ty]) litMem
+      (.op (litN sepSteps) int2Ty [.val .void fp, .val v [], op1 int2Ty]) litMem := by
+  have h := Red.litHold (X := XL int2Ty) (x := litName) (ty := int2Ty) (steps := sepSteps) (path := #[.element 0])
+    (e := incAt 20) (v := v) (fp := fp) (m := litMem) (hs := [op1 int2Ty, op1 int2Ty])
+    (slots_open (slots_open slots_nil))
+  have hne : incAt 25 ≠ incAt 20 := by simp [incAt]
+  have e : litHold v (incAt 20) sepSteps.toList [op1 int2Ty, op1 int2Ty] = [.val v [], op1 int2Ty] := by
+    simp [litHold, sepSteps, hne]
+  rw [e] at h; exact h
+
 def ptTy : QualType := SemTestsStructs.ptTy
 
 /-- The bytes of `struct pt` (`c` at 0, `x` at 4 to 7, `y` at 8 to 15)
@@ -489,11 +516,13 @@ theorem lit_zero_conflicts_alias (E : EnvSpec) (log : List Event) (c : ExprCont)
       ⟨rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inl rfl⟩⟩
 
 /-- A zero step over a subobject that holds a structure, here the whole
-`struct pt` (`(struct pt){}`), sets its 16 bytes to zero with no write
-in the footprint (its padding is no scalar) and is replaced by the zero
-steps of its members (`zeroParts`), so that the zero step of `x` then
-writes bytes 4 to 7 in the footprint (6.5p2: they meet an access to `x`
-unsequenced with the literal). -/
+`struct pt` (`(struct pt){}`), first evaluated (its bytes indeterminate),
+sets its 16 bytes to zero with no write in the footprint (its padding is
+no scalar) and is replaced by the zero steps of its members
+(`zeroParts`), so that the zero step of `x` then writes bytes 4 to 7 in
+the footprint (6.5p2: they meet an access to `x` unsequenced with the
+literal). A member's determinate bytes are kept until its own step
+(`lit_bf_nested_zero`). -/
 theorem lit_zero_split :
     Red (XL ptTy) (.op (litN #[.zero #[]]) ptTy [.val .void [], op1 ptTy]) (litMem)
         (.op (litN ⟨[.zero #[.member 0 0], .zero #[.member 0 1], .zero #[.member 0 2]]⟩) ptTy
@@ -503,7 +532,14 @@ theorem lit_zero_split :
         (litMem)
         (.op (litN ⟨[.zero #[.member 0 2]]⟩) ptTy [.val .void (byteWrites 0 4 4), op1 ptTy])
         ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 4 (List.replicate 4 (.int 0)))) :=
-  ⟨.litZeroSplit (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := obj16 (fun _ => .undef)) (rest := [])
+  ⟨by
+    have e : (List.range 16).map (fun j => if stepsTouch T SemTestsStructs.cs ptTy
+        (zeroParts SemTestsStructs.cs #[] ptTy.ty) (0 + j) && (obj16 (fun _ => .undef)).contents (0 + j) != .undef
+        then (obj16 (fun _ => .undef)).contents (0 + j) else .int 0) = List.replicate 16 (.int 0) := by
+      simp [obj16, List.range, List.range.loop]
+    rw [← e]
+    exact .litZeroSplit (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := obj16 (fun _ => .undef)) (rest := [])
+      (lv := lvOf ptTy) (path := #[]) (x := litName) (m := litMem) (fp := []) (ty := ptTy)
       rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl slots_nil,
     .litZero (n := 4) (off := 4) (sty := intTy) (fp := []) (b := 0) (blk := obj16 (fun _ => .undef))
       rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl ⟨4, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩
@@ -1100,7 +1136,7 @@ theorem noMis_u : ¬ MisalignedPart XU.L.target (XU.L.comps XU.act.unit) ulTy :=
 
 /-- A union literal evaluated again whose one store does not cover the
 object, `(union U){.i = 7}` (the frontend's one 4-byte store into an
-8-byte object, `frontend_lit_union_one_store`), starts over the earlier
+8-byte object, `frontend_lit_single_steps`), starts over the earlier
 instance's bytes: the bytes of `l` beyond `i`, determinate, keep their
 values (unspecified values, 6.2.6.1p7), and only indeterminate bytes no
 step initialises are set to zero. -/

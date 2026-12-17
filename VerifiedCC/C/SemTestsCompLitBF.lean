@@ -274,12 +274,14 @@ def innerParts : List InitStep :=
     .zero #[.member 2 1, .member 0 3], .zero #[.member 2 1, .member 0 5], .zero #[.member 2 1, .member 0 6]]
 
 /-- **Nested zero-filled bit-fields**, `(struct Outer){.c = 'x'}`: the
-zero step of `inner` (a structure) zeroes its bytes and splits into its
-named members' zero steps (`Red.litZeroSplit`), and the first of them,
-the bit-field `inner.a`, is taken by `Red.litZeroBF` at offset 8, with
-its footprint there. Here `inner` held GCC's `g1` bytes (`a` −1, `b` 7)
-before the split; the split makes them zero, and the zero step of `a`
-keeps `b` (in the same byte) zero. -/
+zero step of `inner` (a structure) zeroes its padding and splits into
+its named members' zero steps (`Red.litZeroSplit`), and the first of
+them, the bit-field `inner.a`, is taken by `Red.litZeroBF` at offset 8,
+with its footprint there. Here `inner` held GCC's `g1` bytes (`a` −1,
+`b` 7) before the split, as on a re-evaluation; the split keeps its
+members' determinate bytes (each member is zeroed once, by its own step,
+6.7.9p10, p21), so the zero step of `a` makes it zero and keeps `b` (in
+the same byte) 7 until `b`'s step. -/
 theorem lit_bf_nested_zero :
     zeroParts SemTestsBitfields.cs #[.member 2 1] s1Ty.ty = innerParts ∧
     ∃ m₁, Red (XB outerTy) (.op (litN #[.zero #[.member 2 1]]) outerTy [.val .void [], litOpen litName outerTy])
@@ -288,7 +290,7 @@ theorem lit_bf_nested_zero :
     ∃ m', Red (XB outerTy) (.op (litN ⟨innerParts⟩) outerTy (.val .void [] :: litSlots litName outerTy innerParts)) m₁
         (.op (litN ⟨innerParts.drop 1⟩) outerTy
           (.val .void (bfInitFoot bfA 0 8) :: litSlots litName outerTy (innerParts.drop 1))) m' ∧
-      Mem.BFRead m' bfA 0 8 m' (.int 0) ∧ Mem.BFRead m' bfB 0 8 m' (.int 0) ∧
+      Mem.BFRead m' bfA 0 8 m' (.int 0) ∧ Mem.BFRead m' bfB 0 8 m' (.int 7) ∧
       (m'.blocks 0).map (·.contents 0) = some (.int 120) :=
   ⟨rfl, _,
     .litZeroSplit (n := 16) (off := 8) (sty := s1Ty) (b := 0) (rest := []) rfl rfl rfl rfl rfl rfl rfl rfl
