@@ -1128,8 +1128,13 @@ Csmith seeds with zero disagreements.
    passing build is part of milestone 14's exit, and needs function-pointer
    intake and indirect-call lowering as well as visibility (pinned inih
    r58 calls through its `reader` and `handler` parameters, which the
-   intake refuses today, and `ini_parse_file` passes `(ini_reader)fgets`,
-   a function-pointer cast the intake also refuses), and ordinary
+   intake refuses today; `ini_parse_file` passes `(ini_reader)fgets`,
+   a function-pointer cast the intake also refuses, and
+   `ini_parse_string` passes `(ini_reader)ini_reader_string`, a
+   same-type cast that the frontend emits as `.cast`, not
+   `.pointerToPointer`, and that `Slice.checkConv` refuses separately;
+   both cast forms are part of this item, since `ini_parse_string` is
+   compiled even when only file parsing is tested), and ordinary
    string-literal intake and lowering (`ini.c` keeps literals such as
    the mode in `fopen(filename, "r")`, which the intake refuses today),
    and `void *` values in parameters, locals and results
@@ -2081,6 +2086,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       `-fvisibility=hidden`, `LEAN_EXPORT` expands to nothing without
       that define, and a custom object job does not inherit it.
 
+      Ordinary unpinned `lean-cc -c` already preprocesses with the
+      frontend's built-in preprocessor, which does not go through the
+      replay's recorded-directory wrapper (`docs/DRIVER.md`, *The working
+      directory of the replay*), so a unit compiled with relative paths
+      could fail replay from another directory: #215 (built-in
+      preprocessing with the replay run in the recorded directory) is a
+      prerequisite of this exit too, not only of the pinned mode.
       Exit: a pinned Lake package whose C file is compiled
       by `lean-cc` under an unmodified Lake links as a PIE with `lld`,
       passes its tests and the standalone image check; `gdb bt` unwinds
