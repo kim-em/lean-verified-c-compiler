@@ -1778,6 +1778,24 @@ theorem link_check_ast : True := by
   run_tac do expectEq (wfLinks? [← alignDecl "", alignDef "_Alignas(8)"]) (some (true, true))
   trivial
 
+/-- Qualifiers across units (the qualifiers slice, milestone 4): a
+function's declarations are compatible when only their parameters'
+top-level qualifiers differ (C17 6.7.6.3p15: each parameter is taken as
+having the unqualified version of its type), `const` or `restrict`; not
+when a pointee's qualifiers do (6.7.6.1p2: pointers to compatible types
+are compatible only if identically qualified), nor when an object's own
+qualifiers do (6.7.3p10, 6.2.7p2). -/
+theorem link_check_quals : True := by
+  run_tac do
+    let user := "int f(int *p, int k); int h(int *p); int g(int *q) { return f(q, 1) + h(q); }"
+    expectEq (wfLinks? ["int f(int *const p, const int k) { return *p + k; } int h(int *restrict p) { return *p; }",
+      user]) (some (true, true))
+    expectEq (wfLinks? ["int f(const int *p, int k) { return *p + k; } int h(int *p) { return *p; }", user])
+      (some (false, false))
+    expectEq (wfLinks? ["const int k = 1;", declKw ++ " int k; int g(void) { return k; }"]) (some (false, false))
+    expectEq (wfLinks? ["const int k = 1;", declKw ++ " const int k; int g(void) { return k; }"]) (some (true, true))
+  trivial
+
 /-- Arrays of arrays link (`C.Linked.WF.defTypes`, `sameSize`, `initOK`:
 `objSize` through every dimension): a definition of `int g[2][3]` with
 a nested initialiser and a unit declaring and using it pass both

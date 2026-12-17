@@ -14,6 +14,9 @@ char g[] = "global";
 static char gs[10] = "st";
 unsigned char gu[4] = "\xff\x80";
 static char ls[] = "file static";
+/* const arrays (the qualifiers slice): at file scope in .rodata. */
+const char gc[] = "constant";
+static const unsigned short gcw[3] = u"\x4321";
 /* Static arrays of wider elements: each code unit at its width. */
 static unsigned short gw[4] = u"\x1234\xabcd";
 unsigned int gW[3] = U"\x10ffff";
@@ -116,6 +119,9 @@ int main(void) {
   struct nest ln = { "yz", 5 };
   if (ln.inner.a[0] != 'y' || ln.inner.a[1] != 'z' || ln.inner.a[2] != 0 || ln.n != 5) return 27;
   if (gn.inner.a[0] != 'x' || gn.inner.a[1] != 0 || gn.inner.a[2] != 0 || gn.n != 4) return 27;
+  const char lcs[6] = "con";
+  if (sizeof gc != 9 || gc[7] != 't' || gc[8] != 0 || gcw[0] != 0x4321 || gcw[1] != 0 || gcw[2] != 0) return 29;
+  if (lcs[2] != 'n' || lcs[3] != 0 || lcs[5] != 0) return 29;
   if (gsr.x != 7 || gsr.s[0] != 'a' || gsr.s[2] != 'c' || gsr.s[3] != 0 || gsr.s[5] != 0 || gsr.y != -3) return 23;
   if (ext_sum(a, 2) != sum(a, 2)) return 15;
   if (ext_sum(d, 22) != sum(d, 22)) return 16;

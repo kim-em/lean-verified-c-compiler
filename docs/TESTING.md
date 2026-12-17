@@ -145,7 +145,7 @@ and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode applies it to 1080 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check to
+quick mode applies it to 1200 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check to
 120. Pointer subtraction is excluded by construction: every `-` the
 generator writes has `int` operands.
 
@@ -206,6 +206,16 @@ within both of two distinct `int` arrays, or 0 bytes between any two
 pointers to live `int` objects. Its value is discarded, as a statement
 or the left operand of a comma. The lexical check admits it only with
 `--allow memcpy` (`difftest.py` passes it for `+memcpy`). The opt-in
+feature `+const` adds `const` and `restrict` (in the slice since
+milestone 4, docs/design/SLICES.md, *Qualifiers*): `const int` globals
+(in `.rodata`: their initialisers are literals), locals and parameters, read only and never addressed,
+since the generator's pointers are `int *`; `int *const` locals and
+parameters, written through but never assigned; `const int *` locals,
+read through; and reads through a pointer to `int` converted to `const
+int *` (C17 6.3.2.3p2) as the argument of `dt_cread` and of `dt_csum`,
+whose parameters are `const int *restrict`, or by a cast. The lexical
+check admits the qualifiers only with `--allow const` (`difftest.py`
+passes it for `+const`). The opt-in
 feature `+strinit` adds `char` and `unsigned char` arrays, local and
 global, initialised from string literals (in the first slice since
 milestone 4): `char s[] = "..."` (the size from the literal, its null
@@ -231,9 +241,10 @@ It does not admit character literals, prefixed literals (`u8`, `L`, `u`,
 lean-cc rejects, and it does not model trigraphs (they are off in GNU
 C). The lexical check is a conservative stand-in for the real slice
 check, not its equal.
-The quick mode runs the compiler under test on all six (`+loops`,
+The quick mode runs the compiler under test on all seven (`+loops`,
 `+switch,+loops`, `+goto,+switch,+loops`, `+bits,+loops,+switch`,
-`+memcpy,+loops,+switch` and `+strinit,+loops,+switch`). `gen_slice.py --list-features` lists all
+`+memcpy,+loops,+switch`, `+const,+loops,+switch` and
+`+strinit,+loops,+switch`). `gen_slice.py --list-features` lists all
 features.
 
 **No undefined behaviour, and a unique observation, by construction.**

@@ -82,6 +82,23 @@ waiting for the language slices.
   `tests/intake/reject/string-init-volatile.c`, `string-init-order.c`, intake tests in
   `tests/lean/IntakeTests.lean` with their mutations, difftest feature
   `+strinit`.
+- *(milestone 4, qualifiers)* The intake accepts `const` and `restrict`
+  at any level of a type (`Slice.sliceQuals`): `const` objects at file
+  scope (in `.rodata` unless the initialiser holds an address) and
+  automatic locals (block-scope statics, `const` or not, stay refused:
+  `names.symbol`), `const` parameters, arrays of `const`
+  elements, `const` structures and unions, pointers to `const`, `const`
+  pointers, `restrict` pointers, and the qualification conversions
+  (`char *` to `const char *`, C17 6.3.2.3p2). Calls of glibc's
+  `<string.h>`, `<stdio.h>` and `<stdlib.h>` functions with `const` and
+  `restrict` parameters (`strlen`, `strcpy`, `strcmp`, `puts`, `fopen`,
+  ...) are in. Widened in place, so the four main theorems cover it with
+  unchanged statements. Still outside: `volatile`, a structure or union
+  with a `const` member (the semantics does not yet track `const` per
+  member), and qualified `void` (`const void *`) outside
+  `__builtin_memcpy` (docs/design/SLICES.md, *Qualifiers*). Tests:
+  `tests/intake/accept/const.c`, the glibc header check in
+  `tests/run.sh`, difftest feature `+const`.
 - *(milestone 4, integer types)* The intake (`Slice`, `Typed`) accepts
   every integer type but `__int128` and `unsigned __int128`: `_Bool`,
   `char`, `signed char`, `unsigned char`, `short`, `unsigned short`,
