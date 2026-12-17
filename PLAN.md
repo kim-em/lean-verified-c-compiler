@@ -1188,7 +1188,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       `StartupEstablishes units Inv`, that source startup establishes it.
       Both are C-level statements. The trace-aware form (`ends` as a
       predicate on the invocation's trace, carried by `CallInTotal`) is
-      part of it too (`lean-ffi-proofs`' requests), and so is
+      part of it too, and so is the trace on successful return: the
+      call's allocator events, allocation-complete, on a normal return as
+      well as for `ends`, which a `reuses` proof needs (`lean-ffi-proofs`'
+      and `verified_extern`'s requests), and so is
       occurrence-aware slice intake: `Slice.intake` taking the
       occurrence-keyed `systemFiles` (*Compiling a frozen AST*), since the
       current slice classifies by file path and a header included as both
