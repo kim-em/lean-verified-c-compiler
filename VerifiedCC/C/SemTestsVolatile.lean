@@ -20,7 +20,7 @@ the event is the block's plus the offset.
 
 namespace VerifiedCC.C.SemTestsVolatile
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- `decide` by evaluation, for a goal whose free variables (an
 activation's, say) its value does not depend on. -/

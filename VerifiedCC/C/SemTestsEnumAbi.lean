@@ -62,7 +62,7 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
 
 namespace VerifiedCC.C.SemTestsEnumAbi
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests
 
 variable (log : List Event)
@@ -239,7 +239,7 @@ at 32 bits, not 8. -/
 def cbTy : FunType := .mk (.mk .void {} none) [eTy 0] false true
 
 def cbBody : FunctionBody :=
-  { params := #[⟨{ name := "x", type := eTy 0, align := 4, loc := default }, eTy 0, false⟩], locals := #[],
+  { params := #[⟨{ name := "x", type := eTy 0, align := 4, loc := default }, eTy 0, false, none⟩], locals := #[],
     body := .ret none }
 
 def cbDecl : FunctionDecl := { fd "cb" .external .external (some cbBody) with type := cbTy }
@@ -260,7 +260,7 @@ def stopDecl : FunctionDecl := { fd "stop" .external .none none with type := get
 prototype, its parameter declared `enum u` and passed as its promoted
 type, `unsigned int` (6.5.2.2p6). -/
 def cbkBody : FunctionBody :=
-  { params := #[⟨{ name := "x", type := eTy 0, align := 4, loc := default }, .mk (.int .uint) {} none, false⟩],
+  { params := #[⟨{ name := "x", type := eTy 0, align := 4, loc := default }, .mk (.int .uint) {} none, false, none⟩],
     locals := #[], knr := true, body := .ret none }
 
 def cbkDecl : FunctionDecl :=
@@ -665,9 +665,9 @@ def cbaTy : FunType :=
 
 def cbaBody : FunctionBody :=
   { params := #[⟨{ name := "x", type := .mk (.atomic (.enum 0) 4 4) {} none, align := 4, loc := default },
-      .mk (.atomic (.enum 0) 4 4) {} none, false⟩,
+      .mk (.atomic (.enum 0) 4 4) {} none, false, none⟩,
       ⟨{ name := "y", type := .mk (.atomic (.int .int) 4 4) {} none, align := 4, loc := default },
-        .mk (.atomic (.int .int) 4 4) {} none, false⟩],
+        .mk (.atomic (.int .int) 4 4) {} none, false, none⟩],
     locals := #[], body := .ret none }
 
 def cbaDecl : FunctionDecl := { fd "cba" .external .external (some cbaBody) with type := cbaTy }
@@ -705,11 +705,14 @@ theorem cba_atomic_not_ub (E : EnvSpec) {m args kids p fps b blk}
 
 /-- `void cbka(x) _Atomic enum c x; {}`, old-style, of unit 1 of `L2b`:
 `enum c` is entry 2 of `enums`, a packed enumeration of compatible type
-`unsigned char`, and the frontend leaves the incoming type of an atomic
-parameter unpromoted. -/
+`unsigned char`. Hand-built: its incoming type is the unpromoted
+`_Atomic enum c` that the frontend gave before lean-c-frontend 1c6036c
+(#143); the pinned frontend gives `_Atomic int` for this packed
+enumeration (its compatible type promotes), so these fixtures test the
+rule (`IntEnumCall`) on a shape the pinned frontend no longer emits. -/
 def cbkaBody : FunctionBody :=
   { params := #[⟨{ name := "x", type := .mk (.atomic (.enum 2) 1 1) {} none, align := 1, loc := default },
-      .mk (.atomic (.enum 2) 1 1) {} none, false⟩],
+      .mk (.atomic (.enum 2) 1 1) {} none, false, none⟩],
     locals := #[], knr := true, body := .ret none }
 
 def cbkaDecl : FunctionDecl :=
@@ -719,8 +722,8 @@ def cbkaDecl : FunctionDecl :=
 of `L2b` too. -/
 def cbkmBody : FunctionBody :=
   { params := #[⟨{ name := "x", type := .mk (.atomic (.enum 2) 1 1) {} none, align := 1, loc := default },
-      .mk (.atomic (.enum 2) 1 1) {} none, false⟩,
-      ⟨{ name := "y", type := .mk (.int .int) {} none, align := 4, loc := default }, .mk (.int .int) {} none, false⟩],
+      .mk (.atomic (.enum 2) 1 1) {} none, false, none⟩,
+      ⟨{ name := "y", type := .mk (.int .int) {} none, align := 4, loc := default }, .mk (.int .int) {} none, false, none⟩],
     locals := #[], knr := true, body := .ret none }
 
 def cbkmDecl : FunctionDecl :=

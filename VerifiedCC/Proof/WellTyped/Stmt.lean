@@ -21,7 +21,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast CFrontend.Check VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast LeanCFrontend.Check VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy checkExpr compExpr)
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne foldl_empty)
 
@@ -95,7 +95,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
     simp only [Slice.compStmt] at hm
     cases hw with
-    | expr he => exact res_disc hS e he ⟨hc.2, hm, hr⟩ (discarded_rvalue hc.1)
+    | expr _ he => exact res_disc hS e he ⟨hc.2, hm, hr⟩ (discarded_rvalue hc.1)
   | .init x steps, _, loc, loc', hS, _, hw, hc, hm, hr => by
     cases hw
     case init v hv hn _ _ hst =>
@@ -124,7 +124,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
         have harr : C.stepArrRefs steps = C.stepListRefs steps.toList := by cases steps; rfl
         exact hr s (by simp only [C.stmtRefs, harr]; exact stepListRefs_mem h s hs)
   | .block xs ⟨ss⟩, Γ, _, _, hS, hR, hw, hc, hm, hr => by
-    simp only [Slice.checkStmt, Slice.checkStmts] at hc
+    simp only [Slice.checkStmt, Slice.checkStmts, rej_append, isEmpty_append] at hc; replace hc := hc.1
     simp only [Slice.compStmt, Slice.compStmts] at hm
     simp only [C.stmtRefs, C.stmtArrRefs] at hr
     cases hw with
@@ -236,7 +236,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
     have hne : e.ty.ty ≠ .void := by
       intro h; have := hc.1; rw [h] at this; simp [reject_ne] at this
     cases hw with
-    | retSome hcat hte _ he =>
+    | retSome hcat hte _ _ he =>
       obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨hc.2, hm, hr⟩).1 hcat
       have hes := hvv.slice hne
       rw [hR] at hte

@@ -26,7 +26,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
 
 /-- The blocks `bs` are objects (where they exist). -/
 def ScopeObjs (m : Mem) (bs : List BlockId) : Prop := ∀ b ∈ bs, ∀ blk, m.blocks b = some blk → blk.isObject = true
@@ -267,6 +267,9 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | ptrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
   | incDec _ _ _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)
   | ptrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
+  | vmPtrCompound _ _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
+  | vmPtrIncDec _ _ hl _ hs _ => exact (funBack_load hl).trans ((funBack_commitAdd _ _ _).trans (funBack_store hs))
+  | vlaBoundL _ _ _ _ _ _ hi => exact funBack_initialise hi
   | litStartAgg _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litZero _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
   | litZeroAgg _ _ _ _ _ _ hb => exact funBack_update_of hb (by rfl)
@@ -306,6 +309,8 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
   | defer _ _ _ _ _ _ hb₂ _ ih => exact ih.trans (funBack_update_of hb₂ rfl)
   | pendFire hb => exact funBack_update_of hb rfl
   | @compoundHeld _ _ _ _ _ _ bs _ _ _ _ _ off blk _ _ _ _ _ _ hb _ ih =>
+    exact (funBack_update_of (blk := Mem.setBytes blk off bs) hb rfl).trans ih
+  | @vmCompoundHeld _ _ _ _ _ _ _ _ _ bs _ _ _ _ _ _ off blk _ _ _ _ _ hb _ ih =>
     exact (funBack_update_of (blk := Mem.setBytes blk off bs) hb rfl).trans ih
   | _ => first | exact .refl _ | exact .of_blocks rfl
 
@@ -351,7 +356,8 @@ theorem funBack_volRMW {T : Target} {r r' : RExpr} {m m' : Mem} {evs : List Even
   | compound _ _ _ hl hr ha hc₁ _ _ hc₂ hs _ hb =>
     exact (funBack_load hl).trans ((funBack_reveal hr).trans ((funBack_volAbi ha).trans ((funBack_conv hc₁).trans
       ((funBack_conv hc₂).trans ((funBack_store hs).trans (funBack_volAbi hb))))))
-  | ptrCompound _ _ _ hl hr ha _ hs _ hb | ptrIncDec _ _ hl hr ha _ hs _ hb =>
+  | ptrCompound _ _ _ hl hr ha _ hs _ hb | ptrIncDec _ _ hl hr ha _ hs _ hb
+  | vmPtrCompound _ _ _ hl hr ha _ hs _ hb | vmPtrIncDec _ _ hl hr ha _ hs _ hb =>
     exact (funBack_load hl).trans ((funBack_reveal hr).trans ((funBack_volAbi ha).trans
       ((funBack_commitAdd _ _ _).trans ((funBack_store hs).trans (funBack_volAbi hb)))))
   | incDec _ _ _ _ _ hl hr ha _ hs _ hb =>
@@ -385,6 +391,10 @@ theorem funBack_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc} (h : Atom
   | rmw _ _ hn h => exact (funBack_load h.1).trans ((funBack_atomicRMWNew hn).trans (funBack_store h.2))
   | casOk _ _ _ _ _ hl' he h =>
     exact (funBack_load h.1).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans (funBack_store h.2)))
+  | casOkWB _ _ _ _ _ hl' he hw h =>
+    obtain ⟨_, _, _, hb, _, rfl⟩ := hw
+    exact (funBack_load h.1).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans
+      ((funBack_update_of hb (by rfl)).trans (funBack_store h.2))))
   | casFail _ _ _ _ _ hl _ hl' he _ _ hs =>
     obtain ⟨_, _, _, hb, _, rfl⟩ := hs
     exact (funBack_load hl).trans ((funBack_load hl').trans ((funBack_atomicSame he).trans
@@ -398,6 +408,8 @@ theorem funBack_atomicVolStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem}
   cases h with
   | load _ ha hr ht => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
   | store _ ha hr ht => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
+  | exchange _ ha hr ht₁ ht₂ =>
+    exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans ((funBack_volAbi ht₁).trans (funBack_volAbi ht₂)))
 
 theorem funBack_ofAbiList {T : Target} {cs es} {m m' : Mem} {ts as vs} (h : OfAbiList T cs es m ts as m' vs) : FunBack m m' := by
   induction h with

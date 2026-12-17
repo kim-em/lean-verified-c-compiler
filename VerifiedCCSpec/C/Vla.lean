@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import CFrontend.Ast.Program
+import LeanCFrontend.Ast.Program
 
 /-!
 # Variable length arrays and `alloca`: helper definitions
@@ -16,7 +16,7 @@ block, and the embedder declaration of `__builtin_alloca`.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- An array length that is not an integer constant: a variable length
 array (`variable b`, its length held by the hidden object `b`) or one of
@@ -29,25 +29,30 @@ def lenRuntime : ArrayLen → Bool
 
 /-- The operands of the expression nodes of variably modified types, in
 order, all evaluated before the node: the run-time size of `sizeof`
-(`vlaSizeof`), and the two operands of pointer arithmetic on a pointer to
+(`vlaSizeof`); the two operands of pointer arithmetic on a pointer to
 a variable length array (`vmPtrAdd`, `vmPtrDiff`), which are unsequenced
-(C17 6.5p2, 6.5p3). The element size of the latter is evaluated after
-them (`vmStride`). `none` for every other node (`kidsOf` has those). -/
+(C17 6.5p2, 6.5p3); and the left operand of `+=`, `-=` (with the right
+one, unsequenced, 6.5.16p3), `++` or `--` on such a pointer
+(`vmPtrCompoundAssign`, `vmPtrIncDec`). The element size of all but
+`vlaSizeof` is evaluated after them (`vmStride`). `none` for every other
+node (`kidsOf` has those). -/
 def vmKids : ExprNode → Option (List Expr)
   | .vlaSizeof _ e => some [e]
-  | .vmPtrAdd a b _ _ | .vmPtrDiff a b _ => some [a, b]
+  | .vmPtrAdd a b _ _ | .vmPtrDiff a b _ | .vmPtrCompoundAssign a b _ _ => some [a, b]
+  | .vmPtrIncDec _ _ l _ => some [l]
   | _ => none
 
 /-- The run-time element size of pointer arithmetic on a pointer to a
-variable length array (`vmPtrAdd`, `vmPtrDiff`): the frontend's
-canonical size expression, which reads the saved bounds of the pointee
-type. It is evaluated once both operands are (`Red.vmStride`): an operand
-may save a bound the size reads (`((int (*)[n])a)[1]`: the cast's type
-name saves a fresh bound inside the pointer operand), and the size is a
-property of the operands' types, which C17 6.5.6p8 applies to their
-values, not an operand of its own. -/
+variable length array (`vmPtrAdd`, `vmPtrDiff`, and the arithmetic of
+`vmPtrCompoundAssign` and `vmPtrIncDec`): the frontend's canonical size
+expression, which reads the saved bounds of the pointee type. It is
+evaluated once all the operands (`vmKids`) are (`Red.vmStride`,
+`Red.vmCompoundStride`, `Red.vmIncDecStride`): an operand may save a bound the size reads
+(`((int (*)[n])a)[1]`: the cast's type name saves a fresh bound inside
+the pointer operand), and the size is a property of the operands' types,
+which C17 6.5.6p8 applies to their values, not an operand of its own. -/
 def vmStride : ExprNode → Option Expr
-  | .vmPtrAdd _ _ sz _ | .vmPtrDiff _ _ sz => some sz
+  | .vmPtrAdd _ _ sz _ | .vmPtrDiff _ _ sz | .vmPtrCompoundAssign _ _ sz _ | .vmPtrIncDec _ _ _ sz => some sz
   | _ => none
 
 /-- The alignment of the block of a variable length array whose

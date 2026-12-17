@@ -52,7 +52,7 @@ and the array `argv` at `0x2000`, `0x3000` and `0x4000`:
 
 namespace VerifiedCC.C.SemTestsMainArgv
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 /-! ### The fixture -/
@@ -62,8 +62,8 @@ def charPtrTy : QualType := .mk (.pointer charTy) {} none
 def argvTy : QualType := .mk (.pointer charPtrTy) {} none
 def avTy : FunType := .mk intTy [intTy, argvTy] false true
 
-def pArgc (t : QualType := intTy) : Param := ⟨{ name := "argc", type := t, align := 4, loc := default }, t, false⟩
-def pArgv (t : QualType := argvTy) : Param := ⟨{ name := "argv", type := t, align := 8, loc := default }, t, false⟩
+def pArgc (t : QualType := intTy) : Param := ⟨{ name := "argc", type := t, align := 4, loc := default }, t, false, none⟩
+def pArgv (t : QualType := argvTy) : Param := ⟨{ name := "argv", type := t, align := 8, loc := default }, t, false, none⟩
 
 /-- `int main(int argc, char **argv) { return 0; }`, with the parameters
 `ps`. -/
@@ -563,7 +563,7 @@ theorem argStrs_shared : ∃ blk, mA.blocks 1 = some blk ∧ blk.owner = .env �
 
 /-! ### Refused forms of `main` -/
 
-def envpParam : Param := ⟨{ name := "envp", type := argvTy, align := 8, loc := default }, argvTy, false⟩
+def envpParam : Param := ⟨{ name := "envp", type := argvTy, align := 8, loc := default }, argvTy, false, none⟩
 def constCharPtrTy : QualType := .mk (.pointer (.mk (.int .char) { const := true } none)) {} none
 def constArgvTy : QualType := .mk (.pointer constCharPtrTy) {} none
 def longTy : QualType := .mk (.int .long) {} none

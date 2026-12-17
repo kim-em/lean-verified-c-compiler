@@ -392,7 +392,7 @@ Requirements:
   The contract format is shared with the frontend interpreter's libc
   model.
 - **The reference interpreter is the frontend's.** The frontend provides
-  `CFrontend.Interp`, which has bounded all-orders exploration and UB
+  `LeanCFrontend.Interp`, which has bounded all-orders exploration and UB
   detection. Prove two results in this repository:
   - **Soundness.** Every termination or UB witness it reports is permitted
     by the relational semantics. `unsupported` and `out-of-fuel` are

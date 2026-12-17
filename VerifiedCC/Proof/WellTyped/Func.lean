@@ -27,7 +27,7 @@ Owner: lane T (totality).
 
 namespace VerifiedCC.Proof.WellTyped
 
-open CFrontend CFrontend.Ast CFrontend.Check VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast LeanCFrontend.Check VerifiedCC.Frontend
 open VerifiedCC.Frontend.Slice (Ty plainQuals isVoidTy)
 open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne foldl_empty foldl_empty' object_size
   ty_size_pos)
@@ -241,7 +241,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   have hft := funType_parts (funType_of_checkFunction hcf)
   unfold Slice.checkFunction at hcf
   simp only [rej_append, isEmpty_append, hb] at hcf
-  obtain ⟨⟨⟨⟨-, -⟩, -⟩, hinl⟩, ⟨⟨⟨⟨⟨hknr, hps⟩, hls⟩, hst⟩, -⟩, -⟩⟩ := hcf
+  obtain ⟨⟨⟨⟨-, -⟩, -⟩, hinl⟩, ⟨⟨⟨⟨hknr, hps⟩, hls⟩, hst⟩, -⟩⟩ := hcf
   have hknr := ite_not_ok hknr
   have hinl := ite_not_ok hinl
   rw [← Array.foldl_toList] at hps hls
@@ -292,7 +292,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   have hpar := hFW.params
   obtain ⟨hlen, hcompat⟩ := hpar.1 hft.1
   have herase : ∀ pa ∈ b.params.toList, pa.incoming.ty.erase = pa.var.type.ty.erase := fun pa h => by
-    have := (hpar.2 pa h).2; rw [hknr] at this; exact this
+    have := (hpar.2 pa h).2; rw [hknr] at this; exact this.1
   have hsig := hft.2.2
   simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at hsig
   have hmap := params_slice b.params.toList f.type.params (by simpa using hlen) hcompat herase
