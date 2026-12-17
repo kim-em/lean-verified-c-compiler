@@ -913,6 +913,18 @@ def run(d):
           ("int a[1 ? (1, 1) : 2];\n", ()),
           ("int a[1 && (1, 1)];\n", ()),
           ("int a[2] = (int[]){0 ? 3, 4 : 5};\n", ()))))
+    t("lexical slice check: short-circuit results, values beyond int unknown, deep nesting gives a verdict, adjacent literals under sizeof, equivalent type spellings (round 25)",
+      all(bool(check_slice.check(x, a)) for x, a in (
+          ("int f(void) { int a[1 || 0 ? (1, 2) : 3]; return 0; }\n", ()),
+          ("int f(void) { int a[0xffffffffu + 1u ? 2 : (1, 3)]; return 0; }\n", ("ints",)),
+          ("int a[7 / 2 ? 2 : (1, 1)];\n", ()),
+          ("int a[" + "(" * 400 + "1 ? 2 : (1, 1)" + ")" * 400 + "];\n", ()),
+          ("signed char a[2] = (char[2]){1, 2};\n", ("ints", "strinit"))))
+      and not any(check_slice.check(x, a) for x, a in (
+          ("int a[1 || 0 || (1, 2)];\n", ()),
+          ("int a[sizeof \"a\" \"b\" + (0 && (1, 2))];\n", ("strinit",)),
+          ("int a[2] = (signed int[2]){1, 2};\n", ("ints",)),
+          ("long int a[2] = (long[2]){1, 2};\n", ("ints",)))))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",

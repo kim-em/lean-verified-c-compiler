@@ -443,6 +443,22 @@ def decl_comma(toks, d, starts, block):
     return k is not None and k + 1 < d and toks[k + 1][2] in DECL_KEYWORDS | {"extern"}
 
 
+def type_key(words):
+    """The type and qualifiers that type-specifier keywords spell, in any
+    order and spelling (C17 6.7.2p2): `signed int`, `int signed` and `int`
+    are one type, `long int` is `long`; `char`, `signed char` and
+    `unsigned char` stay three."""
+    quals = sorted(w for w in words if w in ("const", "volatile", "restrict"))
+    t = [w for w in words if w not in ("const", "volatile", "restrict")]
+    if "char" not in t:
+        t = [w for w in t if w != "signed"]
+        if any(w in ("short", "long", "unsigned") for w in t):
+            t = [w for w in t if w != "int"]
+        if not t:
+            t = ["int"]
+    return tuple(sorted(t)), tuple(quals)
+
+
 def decl_specs(toks, d, starts, block):
     """The declaration specifiers before a declarator whose name follows
     token `d`: the run of keywords ending at `d`, or, when `d` is a `,`
@@ -560,6 +576,10 @@ def skip_unary(toks, k):
         if k < len(toks) and toks[k][2] == "{":
             # A compound literal `(int){n}`.
             k = skip_group(toks, k)
+    elif k < len(toks) and toks[k][1] == "str":
+        # Adjacent literals are one (translation phase 6).
+        while k < len(toks) and toks[k][1] == "str":
+            k += 1
     else:
         k += 1
     while k < len(toks) and toks[k][2] in ("[", "(", "++", "--"):
@@ -599,7 +619,9 @@ def vla_bound(toks, i):
     # evaluated (`[1 ? 2 : (1, 1)]`): evaluate the bound to find out.
     try:
         ConstExpr(bound).parse()
-    except NotConstant:
+    except (NotConstant, RecursionError):
+        # Deeply nested beyond the parser's recursion: a variable bound,
+        # conservatively, rather than an aborted check.
         return True
     return False
 
@@ -680,23 +702,32 @@ class ConstExpr:
         v = self.binary(level + 1, ev)
         while self.peek() in self.BINARY[level]:
             op = self.take()
-            rev = ev and not (op == "&&" and v == 0 or op == "||" and v not in (0, None))
-            w = self.binary(level + 1, rev)
-            v = self.apply(op, v, w, rev)
+            short = op == "&&" and v == 0 or op == "||" and v not in (0, None)
+            w = self.binary(level + 1, ev and not short)
+            # A short-circuited `&&` is 0, `||` 1, whatever its right.
+            v = (0 if op == "&&" else 1) if short else self.small(self.apply(op, v, w, ev))
         return v
+
+    @staticmethod
+    def small(v):
+        """`v`, or unknown (None) outside `int`'s range: the types and
+        conversions of C arithmetic (unsigned wrapping, `long`) are not
+        modelled, so such a value may not be the program's."""
+        return v if v is None or -2 ** 31 <= v < 2 ** 31 else None
 
     @staticmethod
     def apply(op, v, w, ev):
         if v is None or w is None or not ev:
             return None if ev else 0
-        if op in ("/", "%") and w == 0:
-            raise NotConstant()
+        if op in ("/", "%"):
+            # Not modelled (C truncates, and may overflow): unknown.
+            return None
         return {"||": lambda: int(bool(v or w)), "&&": lambda: int(bool(v and w)), "|": lambda: v | w,
                 "^": lambda: v ^ w, "&": lambda: v & w, "==": lambda: int(v == w), "!=": lambda: int(v != w),
                 "<": lambda: int(v < w), ">": lambda: int(v > w), "<=": lambda: int(v <= w),
                 ">=": lambda: int(v >= w), "<<": lambda: v << min(w, 64) if w >= 0 else 0,
                 ">>": lambda: v >> min(w, 64) if w >= 0 else 0, "+": lambda: v + w, "-": lambda: v - w,
-                "*": lambda: v * w, "/": lambda: int(v / w), "%": lambda: v - w * int(v / w)}[op]()
+                "*": lambda: v * w}[op]()
 
     def unary(self, ev):
         v = self.peek()
@@ -710,7 +741,7 @@ class ConstExpr:
             x = self.unary(ev)
             if x is None:
                 return None
-            return {"+": x, "-": -x, "!": int(not x), "~": ~x}[v]
+            return self.small({"+": x, "-": -x, "!": int(not x), "~": ~x}[v])
         if v == "sizeof":
             self.k = skip_unary([(0, kd, t) for kd, t in zip(self.kinds, self.t)], self.k + 1)
             return None
@@ -724,7 +755,8 @@ class ConstExpr:
             x = int_value(v)
             if x is None:
                 raise NotConstant()
-            return self.postfix(x, ev)
+            # A suffixed or out-of-range constant has another type: unknown.
+            return self.postfix(self.small(x) if INT_LIT.match(v) else None, ev)
         raise NotConstant()
 
     def postfix(self, x, ev):
@@ -967,7 +999,7 @@ def check(text, allow=()):
                             suffix = toks[i + 1 + len(base):j]
                             # A block-scope static or extern array is refused
                             # however it is initialised (names.symbol).
-                            decl = kinds == sorted(base) \
+                            decl = type_key(kinds) == type_key(base) \
                                 and not (block[i] > 0 and ("static" in specs or "extern" in specs)) \
                                 and same_bound(toks, lb, rb, suffix, j + 1)
                         if not (whole and decl):
