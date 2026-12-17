@@ -131,6 +131,9 @@ OPERAND_OPTS = {"-o", "-x", "-I", "-D", "-U", "-L", "-l", "-B", "--sysroot", "-i
                 "--prefix", "--dump", "--assert", "-A", "-F", "-iframework", "-iframeworkwithsysroot",
                 "-target", "-arch", "-ivfsoverlay", "-include-pch", "-MJ", "-serialize-diagnostics",
                 "-Xopenmp-target", "-Xcuda-ptxas", "-Xcuda-fatbinary", "-u", "-z", "-e", "--param"}
+# Options spelt with a joined qualifier that still take the next argument
+# (Clang's -Xopenmp-target=TRIPLE ARG, -Xarch_ARCH ARG).
+OPERAND_PREFIXES = ("-Xopenmp-target=", "-Xarch_")
 
 
 def response_file(flags):
@@ -151,7 +154,7 @@ def split_flags(flags):
         elif skip:
             rest.append(f)
             skip = False
-        elif f in OPERAND_OPTS:
+        elif f in OPERAND_OPTS or f.startswith(OPERAND_PREFIXES):
             rest.append(f)
             skip = True
         elif OPT.match(f):
@@ -715,6 +718,9 @@ def program_html(p, results, bench, ubs, rs, repo):
                     txt = "—"
                 elif r["run"] in ("same", "reference") and isinstance(r.get("runtime"), dict):
                     txt = f"timed run {r['runtime'].get('failed') or 'failed'}"
+                elif r["run"] == "unstable" and isinstance(r.get("runtime"), dict):
+                    # gcc -O1, whose timed run failed: why it is no reference.
+                    txt = f"unstable (timed run {r['runtime'].get('failed') or 'failed'})"
                 else:
                     txt = r["run"]
                 cells.append(f'<td class="num">{esc(txt)}</td>')

@@ -168,13 +168,30 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # The last check, inside the deployment slot: main may have moved on
+      # while the pages were uploaded or this waited for an earlier
+      # deployment, and an older revision must not replace a newer page.
+      - id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          tip=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if [ "$tip" = "$SHA" ]; then echo "head=true" >> "$GITHUB_OUTPUT"; else
+            echo "head=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$SHA was superseded by $tip before it deployed: nothing to publish"
+          fi
       # Here rather than in build, which runs with read-only permissions.
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - if: steps.head.outputs.head == 'true'
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - id: deployment
+        if: steps.head.outputs.head == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

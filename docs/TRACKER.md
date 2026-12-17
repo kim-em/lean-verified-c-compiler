@@ -183,7 +183,9 @@ revision: a newer run of the same revision cancels an older one, and no
 run cancels another revision's build. After generating, the build checks
 main's head again and uploads its pages only if its revision still is,
 so a revision superseded while it built publishes nothing. Deployments
-run one at a time and are never cancelled midway.
+run one at a time and are never cancelled midway, and the deploy job
+checks once more, inside its slot, just before `deploy-pages`, so an
+older revision that waited behind a newer deployment never replaces it.
 
 It restores CI's Lake cache, under CI's key. When CI has saved the cache
 for that commit (after a successful CI run), `lake build lean-cc`
@@ -193,8 +195,12 @@ the same toolchain and manifest, or none, and builds what that lacks on
 the hosted runner, up to the whole compiler; the build job's timeout (240
 minutes) leaves room for a cold build. It then saves what it built
 (`actions/cache/save`, straight after the build) under a key of its own,
-`tracker-` followed by CI's key for the commit, which it restores ahead of
-older caches: so the next tracker run on the commit starts warm. It never
+`tracker-` followed by CI's key for the commit: so the next tracker run on
+the commit starts warm. The restore tries, in order: CI's key for the
+commit; the tracker's key for the commit; the newest CI cache of the
+same toolchain and manifest; the newest tracker cache of those. So an
+older CI cache is taken ahead of a newer tracker cache of another commit
+(and the build then fills in what it lacks). It never
 saves under CI's key: that cache would hold lean-cc's build only, and,
 keys being immutable, CI could then not save its full build under it.
 CI's restore-keys (`lean-...`) never match the tracker's caches. The save

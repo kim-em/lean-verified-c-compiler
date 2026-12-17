@@ -184,6 +184,10 @@ check("strip_paths: a quoted path with spaces",
       collect.strip_paths("'/home/u/my work/inc dir/a b.h' file not found", roots) == "'a b.h' file not found")
 check("strip_paths: a double-quoted path containing a single quote",
       collect.strip_paths('"/home/u/my work/O\'Brien/x y.h" not found', roots) == '"x y.h" not found')
+check("strip_paths: the frontend's unquoted missing-include path, spaces and all, reduced to its file name",
+      collect.strip_paths("/var/tmp/private build/sdk/internal.h: No such file or directory", roots)
+      == "internal.h: No such file or directory"
+      and collect.strip_paths("/home/u/a b/c.h: cannot read the file", roots) == "c.h: cannot read the file")
 check("run_verdict: a timeout is never agreement, and needs a completed reference",
       collect.run_verdict((0, b"x"), ("timeout", b"x")) == "timeout"
       and collect.run_verdict(None, (0, b"x")) == "no reference"
@@ -297,7 +301,13 @@ try:
                                   capture_output=True).returncode == 0
         check("classics: FIB_MAX and DISCS out of range (also as conditional expressions) are rejected",
               compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=36")
+              and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=0")
+              and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=46")
+              and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=-1")
               and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=47")
+              and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=0")
+              and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=40")
+              and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=41")
               and not compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=0 ? 0 : 47")
               and compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=26")
               and not compiles("scripts/tracker/classics/hanoi.c", "-DDISCS=-1")
@@ -383,6 +393,12 @@ try:
           and "<h2>Host runtime</h2>" in text["p/fib.html"] and "300 ms" in text["p/fib.html"]
           and all(gen.HOST_NOTE in text[k] for k in ("index.html", "p/fib.html"))
           and "<h2>Host runtime</h2>" not in text["p/evil.html"])
+    check("generate: an unstable gcc reference shows why",
+          "unstable (timed run crashed)" in gen.program_html(
+              dict(name="u", title="U", kind="classic", record="repo", units=[], diagnostics=[], other_errors=[],
+                   results={"gcc": {"-O1": dict(status="ok", run="unstable",
+                                                runtime=dict(median=None, samples=[], failed="crashed"))}}),
+              dict(results, levels=["-O1"]), {}, ubs, {}, "https://github.com/x/y"))
     check("generate: a run's verdict shown at a level other than -O1 (lean-cc -O0 differs)",
           re.search(r'<tr><td>lean-cc</td><td class="num">differs</td><td class="num">300 ms</td>',
                     text["p/fib.html"]) is not None)
@@ -445,6 +461,10 @@ try:
           and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "--include-directory", "-Og"]))
           == ("gcc", "-O1")
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-F", "-Og"])) == ("clang", "-O1")
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"],
+                                 cflags=["-O1", "-Xopenmp-target=x86_64-unknown-linux-gnu", "-Og"])) == ("clang", "-O1")
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-Xarch_x86_64", "-O3"]))
+          == ("clang", "-O1")
           and gen.split_flags(["-O0", "-Xclang", "-main-file-name", "-Xclang", "-O"])
           == ("-O0", ["-Xclang", "-main-file-name", "-Xclang", "-O"])
           and gen.split_flags(["-O0", "--sysroot", "-O2", "-iwithprefix", "-O3"])
@@ -638,6 +658,12 @@ try:
           and c13["programs"][0]["results"]["lean-cc"]["-O1"]["run"] == "no reference")
     _, c14 = run_collect('echo "$src:1:2: error: \'x.h\' file not found [cpp.include-not-found]" >&2\n'
                          'exec ' + host_gcc + ' "$@"\n', "c14.json")
+    _, c21 = run_collect('echo "$src:1:10: error: $PWD/private build/sdk/internal.h: No such file or directory '
+                         '[cpp.include-not-found]" >&2\necho "lean-cc: $src: rejected by lean-c-frontend" >&2\nexit 1\n',
+                         "c21.json")
+    check("collect: a missing include's unquoted path with spaces is published as its file name only",
+          [d["message"] for d in c21["programs"][0]["diagnostics"]] == ["internal.h: No such file or directory"]
+          and "private build" not in json.dumps(c21))
     check("collect: a failure diagnostic makes an error even when lean-cc exits 0",
           c14["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error")
     # Each attempt runs in the same build directory: the first panics, the second does not.
@@ -867,6 +893,13 @@ check("tracker.yml: the build checks main's head again after generating, and upl
                     build_steps)
       and "publish: ${{ steps.still.outputs.head }}" in build_steps
       and "    needs: build\n    if: needs.build.outputs.publish == 'true'\n" in job_text.get("deploy", ""))
+deploy_steps = job_text.get("deploy", "")
+check("tracker.yml: the deploy job checks main's head inside its slot, before configure-pages and deploy-pages",
+      0 <= deploy_steps.find('gh api "repos/$REPO/commits/main" --jq .sha')
+      < deploy_steps.find("actions/configure-pages@") < deploy_steps.find("actions/deploy-pages@")
+      and len(re.findall(r"if: steps\.head\.outputs\.head == 'true'\n\s+(?:uses: actions/configure-pages@|"
+                         r"uses: actions/deploy-pages@)", deploy_steps)) == 2
+      and re.search(r"permissions:\n\s+contents: read\n\s+pages: write\n\s+id-token: write\n", deploy_steps))
 check("tracker.yml: no workflow-level concurrency; builds are grouped by revision (no run cancels another "
       "revision's), and deployments are never cancelled",
       not re.search(r"(?m)^concurrency:", wf)

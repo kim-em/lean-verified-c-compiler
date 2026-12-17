@@ -183,7 +183,11 @@ def sanitise(line, roots):
 
 def strip_paths(text, roots):
     """TEXT with every absolute path in it shown as display_path shows it:
-    first quoted ones, which may contain spaces, then the rest."""
+    first a path that begins the message, up to its `: ` (the frontend's
+    `PATH: No such file or directory [cpp.include-not-found]` gives it
+    unquoted, spaces and all), then quoted ones, which may contain spaces,
+    then the rest."""
+    text = re.sub(r"^(/[^:\n]+)(?=: )", lambda t: display_path(t.group(1), roots), text)
     text = re.sub(r"(['\"])(/(?:(?!\1)[^\n])*)\1",
                   lambda t: t.group(1) + display_path(t.group(2), roots) + t.group(1), text)
     return re.sub(r"(?<![\w.])/[^\s:'\"]+", lambda t: display_path(t.group(0), roots), text)
