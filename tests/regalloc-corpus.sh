@@ -168,11 +168,13 @@ timeout 10 "$work/cond-div" > "$work/cond-div.out" || { echo "regalloc corpus: c
 gcc -no-pie -o "$work/zero-agg" tests/regalloc/host/agg-main.c "$work/zero-agg.o"
 timeout 10 "$work/zero-agg" > "$work/zero-agg.out" || { echo "regalloc corpus: zero-agg failed or timed out (exit $?)" >&2; exit 1; }
 [ "$(cat "$work/zero-agg.out")" = "10 11 6 6" ] || { echo "regalloc corpus: zero-agg: expected '10 11 6 6', got '$(cat "$work/zero-agg.out")'" >&2; exit 1; }
-# A pointer-valued conditional, its result a pointer-typed block
-# parameter, written through at both outcomes (cond-ptr.c; C17 6.5.15p3),
-# through the lean-cc executable.
-.lake/build/bin/lean-cc -c tests/regalloc/cond-ptr.c -o "$work/cond-ptr.o"
+# Pointer-valued conditionals, their results pointer-typed block
+# parameters: one written through at both outcomes, one with a null
+# pointer constant arm, both outcomes (cond-ptr.c; C17 6.5.15p3 and p6),
+# strict C17, through the lean-cc executable.
+gcc -std=c17 -pedantic-errors -fsyntax-only tests/regalloc/cond-ptr.c || { echo "regalloc corpus: cond-ptr.c is not strict C17" >&2; exit 1; }
+.lake/build/bin/lean-cc -std=c17 -c tests/regalloc/cond-ptr.c -o "$work/cond-ptr.o"
 gcc -no-pie -o "$work/cond-ptr" tests/regalloc/host/condptr-main.c "$work/cond-ptr.o"
 timeout 10 "$work/cond-ptr" > "$work/cond-ptr.out" || { echo "regalloc corpus: cond-ptr failed or timed out (exit $?)" >&2; exit 1; }
-[ "$(cat "$work/cond-ptr.out")" = "42 41" ] || { echo "regalloc corpus: cond-ptr: expected '42 41', got '$(cat "$work/cond-ptr.out")'" >&2; exit 1; }
-echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20), zero-agg.c (10 11 6 6) and cond-ptr.c (42 41) through lean-cc"
+[ "$(cat "$work/cond-ptr.out")" = "42 41 7 -1" ] || { echo "regalloc corpus: cond-ptr: expected '42 41 7 -1', got '$(cat "$work/cond-ptr.out")'" >&2; exit 1; }
+echo "regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20), zero-agg.c (10 11 6 6) and cond-ptr.c (42 41 7 -1, -std=c17) through lean-cc"

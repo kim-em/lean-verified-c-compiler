@@ -496,8 +496,10 @@ what the code does.
 * **Versions.** A parameter (original or new) gets an odd version, from
   a counter over the visit (`addParam`); the definition at body position
   `n` (counted over the whole function, `bases`) gets `2n + 2`
-  (`defK`). So every definition site has its own version, and version 0
-  is never assigned.
+  (`defK`). So every definition site of a non-floating temporary has
+  its own version, and version 0 of one is never assigned. A floating
+  temporary is not renamed (`dRen` keeps version 0 for its
+  definitions), so its definitions still write the one temporary.
 * **Joins are decided during the visit.** The visiting order (`order`)
   starts from the entry and every block with a number of predecessors
   other than one, visits each single-predecessor block after its
@@ -584,18 +586,25 @@ what the code does.
   return, added entry, dominators over a dead predecessor and of a
   self-loop, a join with an original and an added parameter), the
   checker's refusals (including a block listing a parameter twice,
-  which construction returns unchanged), and `?:` (integer and
-  pointer-valued) and `int a[100] = {1};` from C.
+  which construction returns unchanged), a join where an integer and a
+  floating temporary are live (only the integer gets a parameter, and
+  `ShapeExtra` holds), and `?:` (integer, pointer-valued, and with a
+  null pointer constant arm) and `int a[100] = {1};` from C.
   `RegallocTests.checkCorpus` (run by `tests/regalloc-corpus.sh`, on
   the driver's preprocessed inputs) checks `Ssa.checkUnit` after the
   middle end for every program of its corpus, and the script runs
   `tests/regalloc/cond-div.c` and `tests/regalloc/zero-agg.c` (which
   also checks that every omitted element is zero, in a reused frame)
-  and `tests/regalloc/cond-ptr.c` (a pointer-valued `?:` written
-  through, both outcomes) through lean-cc. The body rewrite is tail
+  and `tests/regalloc/cond-ptr.c` (pointer-valued `?:`, one written
+  through and one with a null pointer constant arm, both outcomes, in
+  strict C17) through lean-cc. The body rewrite is tail
   recursive in compiled code (`rwBodyTR`, a proved `@[csimp]`
   replacement of `rwBody`), so a long straight-line block does not grow
-  the native stack.
+  the native stack, and it rewrites each instruction before updating
+  the environment, so the update is in place. The liveness solver runs
+  `Cfg.transferFastIn`, one forward pass per block with hash-set tests
+  (the same members as `transferIn`, `mem_transferFastIn`), so a block
+  with many live temporaries is not quadratic.
 
 ## 4. Destruction
 

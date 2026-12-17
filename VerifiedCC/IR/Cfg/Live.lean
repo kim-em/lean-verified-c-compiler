@@ -185,6 +185,54 @@ def transferIn (bk : Blocks) (L : Label → List ATemp) (l : Label) : List ATemp
   | some b => liveBeforeIn bk L b.body b.term
   | none => []
 
+/-- `liveBeforeIn`, computed forwards in one pass for the solver: `K`
+the temporaries defined so far, `G` the uses read before any definition
+of theirs (the last instruction's first). Each instruction costs its own
+uses and definitions, with hash-set tests, so a block with many live
+temporaries is not quadratic; the result has the same members
+(`mem_liveFastGo`), in another order. -/
+def liveFastGo (K : Std.HashSet ATemp) (G : List ATemp) : List Inst → List ATemp → List ATemp
+  | [], out => G ++ out.filter fun v => !K.contains v
+  | i :: is, out =>
+    -- The uses are read before `K` is extended, so that the extension
+    -- owns `K` and is in place, not a copy.
+    let G := i.uses.filter (fun u => !K.contains u) ++ G
+    liveFastGo (K.insertMany i.defs) G is out
+
+theorem mem_liveFastGo (bk : Blocks) (L : Label → List ATemp) (t : Term) {v : ATemp} :
+    ∀ (is : List Inst) (K : Std.HashSet ATemp) (G : List ATemp),
+      v ∈ liveFastGo K G is (liveOutIn bk L t) ↔
+        v ∈ G ∨ (K.contains v = false ∧ v ∈ liveBeforeIn bk L is t)
+  | [], K, G => by
+    simp only [liveFastGo, liveBeforeIn, List.foldr_nil, List.mem_append, List.mem_filter,
+      Bool.not_eq_true']
+    exact or_congr_right and_comm
+  | i :: is, K, G => by
+    rw [liveFastGo, mem_liveFastGo bk L t is,
+      show liveBeforeIn bk L (i :: is) t = insAll i.uses ((liveBeforeIn bk L is t).filter (· ∉ i.defs)) from rfl,
+      mem_insAll, List.mem_filter, Std.HashSet.contains_insertMany_list]
+    simp only [List.mem_append, List.mem_filter, Bool.not_eq_true', Bool.or_eq_false_iff,
+      List.contains_iff_mem, decide_eq_true_eq, Bool.eq_false_iff]
+    by_cases hK : K.contains v = true <;> by_cases hu : v ∈ i.uses <;> by_cases hd : v ∈ i.defs <;>
+      simp [hK, hu, hd]
+
+/-- The transfer the solver runs: `transferIn` by `liveFastGo`, with
+the same members (`mem_transferFastIn`). -/
+def transferFastIn (bk : Blocks) (L : Label → List ATemp) (l : Label) : List ATemp :=
+  match bk l with
+  | some b => dedup (liveFastGo {} [] b.body (liveOutIn bk L b.term))
+  | none => []
+
+theorem mem_transferFastIn {bk : Blocks} {L : Label → List ATemp} {l : Label} {v : ATemp} :
+    v ∈ transferFastIn bk L l ↔ v ∈ transferIn bk L l := by
+  unfold transferFastIn transferIn
+  cases bk l with
+  | none => exact Iff.rfl
+  | some b =>
+    simp only
+    rw [mem_dedup, mem_liveFastGo]
+    simp
+
 /-- The parameters of block `l` of `f`. -/
 def Func.paramsOf (f : Func) : Label → List ATemp := paramsIn f.block
 
@@ -326,16 +374,14 @@ theorem liveOut_congr {f : Func} {L L' : Label → List ATemp} {t : Term}
     rw [h e List.mem_cons_self, ih fun e' he' => h e' (List.mem_cons_of_mem _ he')]
 
 theorem transfer_local (f : Func) :
-    Live.Local (fun s => f.preds.getD s []) (transferIn fun l => f.index[l]?) := by
+    Live.Local (fun s => f.preds.getD s []) (transferFastIn fun l => f.index[l]?) := by
   intro l L L' h
   rw [f.index_lookup]
-  show transfer f L l = transfer f L' l
-  rw [transfer_def, transfer_def]
+  unfold transferFastIn
   cases hb : f.block l with
   | none => rfl
   | some b =>
     simp only
-    unfold liveBefore liveBeforeIn
     rw [show liveOutIn f.block L b.term = liveOutIn f.block L' b.term from
       liveOut_congr fun e he => h _ (Func.mem_preds (Func.block_mem hb) he)]
 
@@ -403,8 +449,10 @@ temporaries, a grown set revisiting its block's predecessors. -/
 def liveSol (f : Func) : Live.Sol ATemp :=
   let ix := f.index
   let pm := f.preds
-  Live.solve (blockOrder f ix (index_mem f)) f.vars (transferIn fun l => ix[l]?)
-    (by rw [show (fun l => ix[l]?) = f.block from f.index_lookup]; exact transfer_closed f)
+  Live.solve (blockOrder f ix (index_mem f)) f.vars (transferFastIn fun l => ix[l]?)
+    (by
+      rw [show (fun l => ix[l]?) = f.block from f.index_lookup]
+      exact fun L hL l v hv => transfer_closed f L hL l v (mem_transferFastIn.mp hv))
     (fun s => pm.getD s []) {}
     (fun l _ hv => by rw [Live.get_empty] at hv; cases hv)
 
@@ -420,8 +468,8 @@ everything live at the start of a block's body is in its live-in set. -/
 theorem liveIn_fix {f : Func} {l : Label} {b : Block} (hb : f.block l = some b) :
     ∀ v ∈ liveBefore f (liveIn f) b.body b.term, v ∈ liveIn f l := by
   intro v hv
-  have ht : v ∈ transferIn (fun l => f.index[l]?) (liveIn f) l := by
-    rw [f.index_lookup, ← transfer, transfer_def, hb]; exact hv
+  have ht : v ∈ transferFastIn (fun l => f.index[l]?) (liveIn f) l := by
+    rw [f.index_lookup, mem_transferFastIn, ← transfer, transfer_def, hb]; exact hv
   exact Live.solve_fix _ _ _ _ _ (transfer_local f) _ _
     (mem_blockOrder f _ _ (List.mem_map.mpr ⟨(l, b), Func.block_mem hb, rfl⟩)) v ht
 

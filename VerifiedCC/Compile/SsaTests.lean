@@ -43,9 +43,13 @@ Independent of the proofs (`Proof/Ssa`). Direct `Cfg` tests
 * `bothParams`: a join with an original parameter and an added one; each
   incoming edge passes its renamed original argument first and its own
   version of the added one after it;
+* `mixed`: at a join where an integer and a floating temporary are
+  both live, only the integer gets a parameter; the floating one keeps
+  its identity, and `ShapeExtra` still holds;
 * C programs: `?:` gets a parameter for its result (`cond`), and so does
   the counter of the loop that zeroes `int a[100] = {1};` (`agg`); a
-  pointer-valued `?:` gets a pointer-typed parameter (`condPtr`); every
+  pointer-valued `?:`, one arm a null pointer constant or not, gets a
+  pointer-typed parameter (`condPtr`); every
   program of `RegallocTests.checkCorpus` passes `Ssa.checkUnit` after the
   middle end (run by tests/regalloc-corpus.sh, on the driver's
   preprocessed inputs).
@@ -282,6 +286,36 @@ def dupParam : Func := fn 0
 #guard !Ssa.check dupParam
 #guard reprStr (ssaOf dupParam) == reprStr dupParam
 
+/-! ### Floating temporaries -/
+
+/-- A floating temporary, loaded from slot 0 before a diamond and stored
+after it, live at the join with `x`, which one arm assigns. -/
+def fx : Temp (.flt .f64) := ⟨2⟩
+
+def mixed : Func :=
+  { fn 0
+      [(0, blk [] [.op (.load fx (.slot 0) 8), .op (.set x (c 1))] (.branch (.temp y) ⟨1, []⟩ ⟨2, []⟩)),
+       (1, blk [] [.op (.set x (c 2))] (go 3)),
+       (2, blk [] [] (go 3)),
+       (3, blk [] [.op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, tx⟩)))]
+    with slots := [{ id := 0, size := 8, align := 8 }] }
+
+def unitOf (f : Func) : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [f] }
+
+/-- The join gets one parameter, for `x`, an integer; the store still
+reads `fx` itself (not renamed); selection's premise holds. -/
+def storedIdx (f : Func) (l : IR.Label) : List Nat :=
+  match f.block l with
+  | some b => b.body.filterMap fun
+    | .op (.store _ (.temp t) _) => some t.idx
+    | _ => none
+  | none => []
+
+#guard Cfg.checkFunc mixed && Backend.X64.Select.ShapeExtra.check (unitOf mixed)
+#guard (paramsOf (ssaOf mixed) 3).map (·.1) == [.cint]
+#guard storedIdx (ssaOf mixed) 3 == [fx.idx]
+#guard Backend.X64.Select.ShapeExtra.check (unitOf (ssaOf mixed))
+
 /-! ### C programs -/
 
 def middleOf (src : String) : Except String Cfg.Unit := do
@@ -308,12 +342,14 @@ def agg : String := "int agg(int k) { int a[100] = {1}; a[k] = 5; return a[0] + 
 def ptrParamCount (g : Cfg.Unit) : Nat :=
   (g.funcs.map fun f => (f.blocks.map fun lb => (lb.2.params.filter (·.1 == .ptr)).length).sum).sum
 
-/-- tests/regalloc/cond-ptr.c: the conditional's result is a pointer. -/
+/-- tests/regalloc/cond-ptr.c: each conditional's result is a pointer,
+in `nul` with a null pointer constant arm. -/
 def condPtr : String :=
-  "int sel(int d) { int a = 1, b = 2; int *p = d ? &a : &b; *p = 40; return a + b; }"
+  "int sel(int d) { int a = 1, b = 2; int *p = d ? &a : &b; *p = 40; return a + b; }
+   int nul(int d) { int a = 7; int *p = d ? &a : 0; return p ? *p : -1; }"
 
 #guard match middleOf condPtr with
-  | .ok g => Ssa.checkUnit g && ptrParamCount g == 1
+  | .ok g => Ssa.checkUnit g && ptrParamCount g == 2
   | .error _ => false
 
 

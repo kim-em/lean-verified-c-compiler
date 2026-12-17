@@ -205,7 +205,11 @@ def rwBody (N : Nat) : Env → Nat → List Inst → List Inst
 grow the native stack. -/
 def rwBodyTR (N : Nat) : Env → Nat → List Inst → Array Inst → List Inst
   | _, _, [], acc => acc.toList
-  | σ, n, i :: is, acc => rwBodyTR N (updEnv σ n i) (n + 1) is (acc.push (rwInst N σ n i))
+  | σ, n, i :: is, acc =>
+    -- The instruction is rewritten before `σ` is updated, so that the
+    -- update owns `σ` and is in place, not a copy.
+    let acc := acc.push (rwInst N σ n i)
+    rwBodyTR N (updEnv σ n i) (n + 1) is acc
 
 theorem rwBodyTR_eq (N : Nat) (σ : Env) (n : Nat) (is : List Inst) (acc : Array Inst) :
     rwBodyTR N σ n is acc = acc.toList ++ rwBody N σ n is := by
