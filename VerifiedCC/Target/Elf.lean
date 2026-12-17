@@ -874,8 +874,8 @@ reference that needs a thread-local symbol, after elaboration and
 pruning (`sizeof own` needs none; a `static _Thread_local`
 definition in a system header with no symbol attribute (no `used`,
 `section`, ...), like such a header helper that alone refers to one,
-is pruned unless a retained definition reaches it, `Slice.prune`; an unused `extern _Thread_local`
-declaration, which needs no object, passes; TLS in our units is
+is pruned unless a retained definition reaches it, `Slice.prune`; an unused
+thread-local declaration, which needs no object, passes; TLS in our units is
 milestone 9). Another
 object of the link may have them, and a Lake executable always does
 (the Lean runtime's), so the file has a `PT_TLS` segment and its

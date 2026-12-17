@@ -773,7 +773,7 @@ phidx() { awk -v t="$1" '/^Program Headers:/ { p = 1; next } p && /^ *$/ { exit 
 reject_at() {
   local name=$1 want=$2 also=$3; shift 3
   if "$@" 2>"$out/err" >/dev/null; then fail "$name: accepted"
-  elif grep -F -- "$want" "$out/err" | grep -qF -- "$also"; then pass "$name: rejected ($want ... $also)"
+  elif grep -F -- "$want" "$out/err" | grep -F -- "$also" >/dev/null; then pass "$name: rejected ($want ... $also)"
   else fail "$name: wrong reason: $(head -3 "$out/err")"; fi
 }
 shidx() { LC_ALL=C readelf -SW "$out/tlspie" | sed -n "s/^ *\[ *\([0-9]*\)\] $1 .*/\1/p"; }
