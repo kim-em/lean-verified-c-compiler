@@ -2079,7 +2079,7 @@ if [ "$r" -eq 0 ]; then pass "spec-imports: VerifiedCCSpec imports nothing from 
 else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-imports.log")"; fi
 # --- The dependency-pin check fails on each kind of drift (its self-test).
 python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log" 2>&1; r=$?
-if [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on a checkout at another revision, a lakefile pin not in the manifest, local changes and absent checkouts"
+if [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of source, pin and checkout drift it covers"
 else fail "dep-pins selftest: exit $r: $(grep -m3 -E 'FAIL|dep-pins' "$out/dep-pins-selftest.log")"; fi
 fi # scripts
 
