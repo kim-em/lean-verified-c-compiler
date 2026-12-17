@@ -145,6 +145,13 @@ def checkDepEnv : IO Unit := do
   if let some v ← depEnvSet then
     die s!"lean-cc: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which lean-cc does not plan or check; it is not supported with C input (unset it, or use -MD/-MF)"
 
+/-- Issue #19: a file-name map the frontend's preprocessor does not
+apply, which C input refuses (`cPreflight`, and before the code-model
+probes). -/
+def macroMapRefusal? (o : Options) : Option String :=
+  (macroPrefixMaps o.codegen.prefixMaps).head?.map fun m =>
+    s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
+
 /-- What compiling C is known to refuse, checked before any step runs
 (`build`'s `preflight`), so that no host step writes a file for an
 invocation that cannot succeed: options the frontend cannot take
@@ -173,10 +180,8 @@ def cPreflight (o : Options) (fo : Except String CFrontend.Options) : IO Unit :=
   -- (`-###` still shows how standard input would be read.)
   if cs.any (·.path == "-") && !o.dryRun then
     die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
-  -- Issue #19: a file-name map the frontend's preprocessor does not
-  -- apply, refused before any step runs.
-  if let some m := (macroPrefixMaps o.codegen.prefixMaps).head? then
-    die s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
+  if let some m := macroMapRefusal? o then die m
+
 
 /-- Run `act` with the time report suppressed (`Timing.readsKnown`): a
 refusal there comes before the alias checks have found the build's
@@ -294,16 +299,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       die s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
     -- The files the check reads (a header too) are not known without a
     -- second preprocessing pass, so a time report could be written over
-    -- one (Codex rounds 11 and 12 on PR #155).
-    if o.timeReport.isSome then
-      die "lean-cc: '--time-report' is not supported with -fsyntax-only (the files the check reads, which the report must not replace, are not known)"
-    -- `-###` shows the check and runs nothing (no input need exist).
-    -- The files the check reads (a header too) are not known without a
-    -- second preprocessing pass, so a time report could be written over
-    -- one (Codex round 6 on PR #213; as in PR #155).
+    -- one (Codex rounds 11 and 12 on PR #155; with no report written,
+    -- Codex round 6 on PR #213).
     if o.timeReport.isSome then
       withoutReport ref do
         die "lean-cc: '--time-report' is not supported with -fsyntax-only (the files the check reads, which the report must not replace, are not known)"
+    -- `-###` shows the check and runs nothing (no input need exist).
     if o.dryRun then
       for i in cs do
         IO.eprintln (" " ++ " ".intercalate (["lean-cc", "-cc1", "-fsyntax-only", i.path].map quoteWord))
@@ -687,6 +688,26 @@ def main (args : List String) : IO UInt32 := do
           if let some e := linkRefusal o true then
             ref.modify fun t => { t with readsKnown := false }
             die e
+        -- What C input refuses (an option the frontend cannot take, a
+        -- macro prefix map) is refused before the probes, which run gcc
+        -- and need a scratch directory: the build would refuse it anyway
+        -- (an unwritable TMPDIR is then no failure of its own,
+        -- `tests/driver/flags.sh`). No reads are known then.
+        -- A planning refusal first, as in `build`, whose planning
+        -- refusals come before its preflight (`-c -o one.o a.c b.c`; a
+        -- forwarded dependency output, `compileSteps`). `-fsyntax-only`
+        -- plans no compile or link, so only its frontend refusals.
+        if o.queries.isEmpty && o.needsPieLevel then
+          let planErr := if o.syntaxOnly then none else
+            match planBuild o hostCpp dryRunScratch with
+            | .error e => some e
+            | .ok _ => none
+          let refusal := planErr <|> (match frontendOptions o with
+            | .error r => some r
+            | .ok _ => macroMapRefusal? o)
+          if let some r := refusal then
+            ref.modify fun t => { t with readsKnown := false }
+            die r
         let o ← if o.queries.isEmpty && o.needsPieLevel then
             try
               let (n, rs) ← pieLevelOf o
