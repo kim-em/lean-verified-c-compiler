@@ -6040,7 +6040,7 @@ CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
 # A line beginning with `deriving` (in column 0 or indented) is judged
 # alone: the commands `deriving instance` and `deriving noncomputable
 # instance`, with only spaces between the words, end the span; a clause
-# `deriving C, ...`, with a class (or `@[...]`) after spaces, continues it; any
+# `deriving C, ...`, with a class after spaces (possibly after `@[...]`), continues it; any
 # other (a comment or a line break after `deriving` or `noncomputable`)
 # is refused.
 DERIVING = re.compile(r"deriving(?![\w'!?.])")
@@ -6049,7 +6049,7 @@ DERIVING_CLAUSE = re.compile(r"deriving[ \t]+(?!(?:noncomputable|instance)(?![\w
 # A clause that may continue on the next line (a trailing `,` or a bare
 # `@[...]`, or a comment) is refused, as is a line beginning with `,`
 # after a clause.
-DERIVING_OPEN = re.compile(r"(?:,|@\[[^\]]*\]|/-.*|--.*)\s*$")
+DERIVING_OPEN = re.compile(r"(?:,|@\[[^\]]*\]|/-.*|--.*)\s*$|@\[[^\]]*$")
 MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
 NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
 ATTRS = r"(?:@\[[^\]]*\]\s*)*"
@@ -6110,7 +6110,8 @@ def raw_opener(line, i):
     j = i
     while j > 0 and (line[j - 1].isalnum() or line[j - 1] in "_'!?."):
         j -= 1
-    if (j > 0 and (line[j - 1] in "`\u00bb" or ord(line[j - 1]) > 127)) or any(ord(ch) > 127 for ch in line[j:i]):
+    if (j > 0 and (line[j - 1] in "`\u00bb" or ord(line[j - 1]) > 127)) or any(ord(ch) > 127 for ch in line[j:i]) \
+            or (j < i and line[j] == "."):  # `(x).r"`, `.r"`: a projection or not
         raise LexUncertain()
     if j < i and (line[j].isalpha() or line[j] == "_"):
         return None
@@ -6128,7 +6129,7 @@ def raw_opener(line, i):
 # that the two readings would lex differently occurs while one of its `{`
 # is open.
 INTERP = re.compile(r"(?<![\w'!?.`])[smf]!$")
-MAYBE_INTERP = re.compile(r"(?:(?<![\w'!?.`])(?:[A-Za-z_][\w'?.]*!|throwError|dbg_trace)|\]|"
+MAYBE_INTERP = re.compile(r"(?:(?<![\w'!?.`])(?:[A-Za-z_][\w'?.]*!|throwError|dbg_trace)|(?<=!)[A-Za-z_][\w'?.]*!|\]|"
                           r"(?<![\w'!?.`])(?:throwErrorAt|throwNamedError|logNamedError|logNamedWarning|"
                           r"throwNamedErrorAt|logNamedErrorAt|logNamedWarningAt)(?:\s+\S+){1,2})"
                           r"\s*(?:/-.*-/\s*)?$")
@@ -6209,7 +6210,7 @@ def lex_state(line, depth, in_str, prev=""):
                 continue
             i += 1
             continue
-        if line.startswith(("--", "/-"), i) and top is not None and top[0] == "e":
+        if line.startswith(("--", "/-"), i) and any(f[0] == "e" for f in stack):
             raise LexUncertain()
         if line.startswith("--", i):
             break
@@ -6218,9 +6219,7 @@ def lex_state(line, depth, in_str, prev=""):
             i += 2
             continue
         if c == '"':
-            if top is not None:  # in an interpolated term: only `s!"` and the like
-                kind = "yes" if INTERP.search(line[:i]) else "no"
-            elif line[:i].strip():
+            if line[:i].strip():
                 kind = interp_kind(line[:i])
             else:
                 kind = interp_kind(prev.rstrip())
@@ -6249,7 +6248,8 @@ def lex_state(line, depth, in_str, prev=""):
                 raise LexUncertain()
             i = k + 1
             continue
-        elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")):
+        elif c == "'" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] in "_'!?")
+                           or (line[i - 1] in "!?" and (i < 2 or not (line[i - 2].isalnum() or line[i - 2] in "_'!?")))):
             m = re.match(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'])'", line[i:])
             if m:
                 i += m.end()
@@ -6381,7 +6381,7 @@ def decl_span_lines(lines, name):
         except LexUncertain:
             raise SpanError(f"line {i + 1} has a string literal, interpolated term, escaped "
                             f"identifier or syntax quotation the span parser does not lex (see "
-                            f"lex_state); cannot determine where {name} ends")
+                            f"lex_state); the scan for {name} cannot be completed")
         # A block comment opened after a token and still open at the end of
         # the line: the first token after it, on a later line, is judged
         # as indented, after the clauses CONTINUATION names (`trivial /- c`
@@ -6390,7 +6390,7 @@ def decl_span_lines(lines, name):
             pending = "resume"
     if start is not None:
         if depth > 0 or in_str:
-            raise SpanError(f"{name} runs into an unterminated block comment or string at the "
+            raise SpanError(f"{name} runs into an unterminated block comment, string or syntax quotation at the "
                             f"end of the file; cannot determine where {name} ends")
         span = (start + 1, len(lines) + 1)
     return span

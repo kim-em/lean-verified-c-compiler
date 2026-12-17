@@ -158,8 +158,9 @@ after the column-0 continuations: `trivial /- note` followed by
 A line beginning with `deriving`, in column 0 or indented, is judged
 alone: `deriving instance` and `deriving noncomputable instance`, with
 only spaces between the words, are commands and end the span; a clause
-`deriving C, ...`, with a class (or `@[...]`) after spaces on the line,
-continues it; any
+`deriving C, ...`, with a class after spaces on the line (possibly after
+an `@[...]`; an attribute alone, an unclosed one or a trailing comma is
+refused, as is a next line beginning with a comma), continues it; any
 other spelling (a comment or a line break after `deriving` or
 `noncomputable`) is refused.
 
@@ -173,19 +174,22 @@ quote followed by the opener's number of `#` (none for `r"`; a further
 `#` begins the next token). An escaped identifier `«...»` is one token;
 one not closed on its line is refused, as is a raw-string opener after a
 backtick, `»` or a non-ASCII character (`` `r"``, `«X».r"`), where the
-identifier around it is not told apart, and a syntax quotation (`` `( ``)
-not closed on its line. Only `s!"`, `m!"` and `f!"` are read as
+identifier around it is not told apart, or after a `.` that begins a
+projection (`(x).r"`). A syntax quotation `` `(...) `` may span lines:
+it is lexed as code up to its `)`, and a line that begins inside one is
+not judged, as inside a string (a command in a quotation is a term of
+the declaration around it); one still open at the end of the file is
+refused. Only `s!"`, `m!"` and `f!"` are read as
 interpolated, with the quote directly after the `!` (or the `!` ending
 the line before a string that begins its line; a line comment there is
 refused): a `{` there
-opens a term, lexed as code up to its `}`, and a comment in the term is
-refused; a string inside the term is read as plain unless it is itself
-`s!"` or the like. A string directly after other syntax that may or may
+opens a term, lexed as code up to its `}`, and a comment in the term
+(or in a quotation inside it) is refused. A string directly after other syntax that may or may
 not interpolate it (a `word!` macro, interpolating or not: `panic!` does
-not; `throwError`,
-`throwErrorAt r`, `trace[c]`, `dbg_trace`, ..., or `s!` with a comment
-between; for a string that begins its line, at the end of the line
-before) is read as plain, and refused if a quote, backslash, apostrophe, `«` or comment
+not; `throwError`, `throwErrorAt r`, `trace[c]`, `dbg_trace`, ..., `s!`
+with a comment between, or `s!` after the operator `!`; for a string
+that begins its line, at the end of the line before), at top level, in
+an interpolated term or in a quotation, is read as plain, and refused if a quote, backslash, apostrophe, `«` or comment
 opener occurs in it while one of its `{` is open, where the two readings
 would differ. A span that runs into a block
 comment (or string) never closed by the end of the file has no
