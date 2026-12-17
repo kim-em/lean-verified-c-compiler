@@ -59,8 +59,7 @@ When the placement fails, the outcome depends on the site:
   `stmtExprUB`, `gotoInUB`, `vlaAllocUB`, `allocaUB`, `callUB` (through
   `¬ ∃ CallStep`), `callInUB` and `CStep.bootParamsUB`. Some of them
   also fire for failures that have nothing to do with placement:
-  * `vlaAllocUB`, for a size that fails its size check (`VlaSizeOk`);
-    an invalid bound is `vlaBoundUB`, earlier;
+  * `vlaAllocUB` (see it, and `vlaBoundUB`);
   * `allocaUB`, for an indeterminate size. A wrapped argument is just a
     smaller size: `__builtin_alloca(ULONG_MAX + 1UL)` receives 0 by
     unsigned arithmetic (C17 6.2.5p9), and the model requests a one-byte
@@ -80,10 +79,8 @@ When the placement fails, the outcome depends on the site:
 * **No startup memory.** A candidate startup memory whose statics
   cannot be placed together fails `InitMem.placed`, so it is no initial
   state (see `openInit`, `closedInit`); other layouts may still be.
-* **An inadmissible start.** Given a startup memory, an `ArgsMem` that
-  cannot be placed is not an initial state (`closedInit`). A start that
-  exists can still be undefined at once, when `StartupOK` fails
-  (`CStep.bootUB`).
+* **An inadmissible start.** See `closedInit`, `CStep.boot` and
+  `CStep.bootUB`.
 * **An unavailable judgment.** There is no multithreaded semantics yet,
   and the open semantics refuses a thread-start event. So a failed
   `ThreadStart` is a relation that does not hold, not a transition.
@@ -425,9 +422,8 @@ choice succeeds; for the other checks of the steps, see `Step.call`,
 For `envPlaceUB` that is two predicates: some choice reaches the failure
 (`EnvPlaceFail`), and none completes (`¬ ∃ EnvOps`); the same response
 can then also be `envBad`, by another choice.
-`callUB` (through `¬ ∃ CallStep`) already has this form: in
-`sink(&x, &y)`, revealing `x` at an address that leaves `y` no room is no
-`CallStep`, and a choice that leaves room is one. Each new rule
+`callUB` (through `¬ ∃ CallStep`; see `CallStep.external`) already has
+this form. Each new rule
 has it too: `retOutShareUB`, `asmPlaceUB`, `asmS0PlaceUB`, `envPlaceUB`,
 `initZeroVolUB`, `initZeroBFUB` and `litZeroBFUB`.
 
@@ -532,8 +528,8 @@ Each reveal site was checked for an undefined fallback:
     one fragment of a pointer to a live block (copied there by `memcpy`,
     C17 6.2.6.1p4, 7.24.2.1) must expose that fragment's block, then
     share the closure
-    (`ReadOK`). The call's sharing closure follows only whole pointers,
-    so the block may be unrevealed. For when such a response is
+    (`ReadOK`). For what the call's sharing closure reaches, see
+    `Mem.Reachable` (`WordReach`); the block may be unrevealed. For when such a response is
     undefined, see `EnvPlaceFail.readExpose` and `Step.envPlaceUB`. `Mem.EnvPlaceFail` describes
     operations permitted up to such a read, which fails in one of two
     ways:
@@ -587,7 +583,9 @@ call of `main`:
   `.envBad` prefix of a source witness, at `tr₀` or any prefix of it,
   releases the target, and every remaining compatible witness is that
   divergence (not stuck). Then the refinement theorem gives every target
-  behaviour as `diverge tr₀`, or a fault after a prefix of `tr₀`. #350
+  behaviour with prefix `tr₀`, from the source start `RefinesAt`
+  supplies, as `diverge tr₀`; a guard fault before `tr₀` is the
+  separate early-fault case of `Beh.Improves`. #350
   is the proof that no execution is undefined. Not being stuck is a
   separate premise: a source progress result excludes stuck behaviours;
   `NoStuckStatement`, under its intake premises, gives only a non-stuck
@@ -849,8 +847,8 @@ address is part of that work, not all of it.
 
 | | (i) release | (ii) matched fault | (iii) with `Placement` |
 |---|---|---|---|
-| A (unsigned), after `tr₀`, for a matched invocation | target released | target must fault (or did earlier) | target diverges, or faults after a prefix, given no compatible `.ub` or `.envBad` release and every remaining witness the divergence (#350; not stuck) |
-| B, matched | target released | target must fault (or did earlier) | target's trace has the `.retOut` of 0, or faults after a prefix, given no compatible release and every remaining witness reaching it |
+| A (unsigned), after `tr₀`, for a matched invocation | target released | target must fault (or did earlier), unless a compatible `.ub` or `.envBad` witness releases it (section 2) | target diverges, or faults after a prefix, given no compatible `.ub` or `.envBad` release and every remaining witness the divergence (#350; not stuck) |
+| B, matched | target released | target must fault (or did earlier), unless a compatible `.ub` or `.envBad` witness releases it (section 2) | target's trace has the `.retOut` of 0, or faults after a prefix, given no compatible release and every remaining witness reaching it |
 | new source state | yes | yes | no; seven UB rules for a failed reveal, and `KeepsBound` for two allocations |
 | `Behaviour.lean` | changes, and `Improves` stops composing | unchanged | unchanged |
 | `Correctness.lean` statement text | would change (`SafeAt`, to carry the release) | unchanged | unchanged |
@@ -885,8 +883,8 @@ Option (iii), as a conservative extension:
   * fault transitions at the consuming steps (conversion, call, return,
     and every other site of the R1b inventory (section 2.3, *What stays
     undefined*), explicit initialisers and zero steps included), and a
-    decision for the startup case, which `StartupOK` classifies before
-    any step (#313 must say whether it covers it), keeping the events already made and the
+    decision for the startup cases (see `openInit` and `CStep.bootUB`;
+    #313 must say whether it covers them), keeping the events already made and the
     other, non-resource failures. A failed attempt emits no event of its
     own: `initZeroVolUB` no `.vol`, `retOutShareUB` no `.retOut`, while
     a volatile read-modify-write may have emitted its read. The fault
