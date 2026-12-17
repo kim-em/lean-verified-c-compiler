@@ -11,7 +11,7 @@ import VerifiedCC.Proof.Lower.CatchUp
 operands, a `void` comma a `void` right operand, and every other node
 whose typing facts hold at type `void` is a cast to `void` or a call of
 a `void` function. Its lowering has no result (`lowR_void`). This
-discharges the premise of `MR.condVoidRight` (the chosen operand of a
+discharges the premise of `MRAt.condVoidRight` (the chosen operand of a
 `void` `?:` has no lowered result, `condVoid_branch`) and gives the same
 for the right operand of a `void` comma (`commaVoid_right`).
 
@@ -132,7 +132,7 @@ theorem condVoid_kids {Y : Typed.Ctx} {c a b ty cc l} (h : SrcT Y (.mk (.cond c 
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
 
-/-- **The premise of `MR.condVoidRight`**: the chosen operand of a typed
+/-- **The premise of `MRAt.condVoidRight`**: the chosen operand of a typed
 `void` `?:` has no lowered result. -/
 theorem condVoid_branch {X : ECtx} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcT Y (.mk (.cond c a b) ty cc l))
     (hv : ty.ty = .void) (br : Bool) {n code r n'} (hl : LowR X (if br then a else b) n code r n') : r = none := by
