@@ -2547,11 +2547,12 @@ Steps:
     acting thread's buffer. The acting thread's own releases in `R` need
     not have drained: they add nothing that program order does not
     already give, and its own buffer is forwarded to it. An in-place
-    `realloc` acquires only the releases of the bytes it obtains from
-    free storage (the tail by which it grows, 2.2) and publishes its own
-    releases last, so it never acquires its own new markers. When the
-    tail's previous deallocation was the same thread's, its markers may
-    still be pending, and the rule above lets the acquire proceed
+    `realloc` acquires, per byte of its new region, the last release not
+    yet consumed by an allocation (2.2), retained bytes included, so it
+    acquires an earlier in-place `realloc`'s release; it publishes its
+    own releases last, so it never acquires its own new markers. When
+    such a release was the same thread's, its markers may still be
+    pending, and the rule above lets the acquire proceed
     without a drain. Since buffers are FIFO, the stores a thread made
     before a release are in `mem` by the time any thread acquires it.
     The source's `R` is the target's, so the two agree. A library
