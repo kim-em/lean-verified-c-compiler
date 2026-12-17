@@ -997,6 +997,23 @@ def makePrereqs (s : String) : List String :=
   | _ :: rest => rest
   | [] => []
 
+/-- The prerequisites of the first rule of a dependency file whose targets
+are the user's (`-MT '$(if a,b,: c)'`): after the rule's colon as
+`ruleColon?` finds it, a Make expression's colon not taken for it (Codex
+round 16 on PR #213). -/
+def depPrereqs (s : String) : List String := Id.run do
+  let mut acc := ""
+  let mut found := false
+  for l in s.splitOn "\n" do
+    if found then
+      acc := acc ++ "\n" ++ l
+    else
+      match ruleColon? l with
+      | some k => found := true; acc := String.ofList (l.toList.drop (k + 2))
+      | none => pure ()
+    if found && !l.endsWith "\\" then break
+  return makeWords acc
+
 /-- A file the preprocessing pass of compiled C read, listed in the
 dependency file `d` it wrote (`-MF`), that is no regular file (a FIFO), if
 any: the frontend opens the files of its unit again after the pass, and
@@ -1005,7 +1022,7 @@ The dependency file lists the files the pass opened, by their names, and
 no `#line` name. -/
 def nonRegularRead? (d : String) : IO (Option String) := do
   let some t ← (try some <$> IO.FS.readFile d catch _ => pure none) | return none
-  for f in makePrereqs t do
+  for f in depPrereqs t do
     if let some m ← (try some <$> (System.FilePath.mk f).metadata catch _ => pure none) then
       unless m.type == .file do return some f
   return none

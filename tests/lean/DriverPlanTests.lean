@@ -565,3 +565,10 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 #guard (ok ["-Wa,--version", "f.o", "-o", "app"]).isSome
 #guard rejected ["-Wa,--version", "a.c", "-o", "app"]
 #guard (msg ["-c", "-Wa,--target-help", "a.s"]).startsWith "lean-cc: '-Wa,--target-help' is not supported"
+
+-- The files a preprocessing pass read, from a dependency file whose
+-- target is a Make expression with a colon in it (Codex round 16 on PR
+-- #213), across continuation lines, and not the -MP rules after it.
+#guard depPrereqs "$(if yes,x.o,: /dev/null fallback): a.c h.h\n" == ["a.c", "h.h"]
+#guard depPrereqs "x.o: a.c \\\n h.h\n\nh.h:\n" == ["a.c", "h.h"]
+#guard depPrereqs "x \\\n y.o: a.c\n" == ["a.c"]
