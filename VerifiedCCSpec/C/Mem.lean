@@ -635,12 +635,15 @@ def PtrInBlock (m : Mem) : Ptr → Prop
 def FragsInBlock (m : Mem) (bs : List AByte) : Prop :=
   ∀ p i, (.frag p i : AByte) ∈ bs → LivePtr m (m.norm p) → PtrInBlock m (m.norm p)
 
-/-- A premise of `EnvPlaceFail.readExpose` (issue #309): one placement,
-with only the blocks' overlap relaxed, gives the byte. -/
+/-- A premise of `EnvPlaceFail.readExpose` (issue #309; pinned by
+`SemTestsDeep.read_frag_covered`, `SemTestsDeep.byteMayRead_of_bounded`
+and `SemTestsDeep.mFrC_no_read`). -/
 def ByteMayRead (m : Mem) : AByte → BitVec 8 → Prop
   | .frag p i, v => ∃ pl, (∀ b blk, m.blocks b = some blk → pl b % blk.align = 0 ∧ 0 < pl b ∧
-        pl b + blk.size ≤ addrBound ∧ ∀ a, blk.addr = some a → pl b = a) ∧
+        blk.Fits ∧ ∀ a, blk.addr = some a → pl b = a) ∧
       (∀ c ∈ m.constraints, decide (locOf pl c.p = locOf pl c.q) = c.eq) ∧
+      (∀ b blk, m.blocks b = some blk → ((∃ off, m.norm p = .blk b off) ∨ ∃ b₁ j, m.norm p = .amb b₁ b j) →
+        pl b + blk.size ≤ addrBound) ∧
       (bytesOfInt 8 (locOf pl (m.norm p))).getD i 0 = v
   | _, _ => True
 
