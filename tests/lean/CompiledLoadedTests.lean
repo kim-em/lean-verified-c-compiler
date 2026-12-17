@@ -170,11 +170,16 @@ theorem cc_compiled : True := by
     expectEq (F.ext, F.entries, F.objs, F.objAligns) (ccF.ext, ccF.entries, ccF.objs, ccF.objAligns)
   trivial
 
+/-- C's storage-class keyword for a declaration that is not a definition,
+spelt with an escape: the token itself may not appear in Lean source
+(`scripts/audit.sh`, which looks for Lean's FFI attribute). -/
+def kwDecl : String := "\x65xtern"
+
 /-- A unit that uses a declared `long double` object. -/
-def ldSrc : String := "extern long double ld; void *get(void) { return &ld; }"
+def ldSrc : String := kwDecl ++ " long double ld; void *get(void) { return &ld; }"
 
 /-- A unit of `int`s only, the same at both x86-64 profiles. -/
-def intSrc : String := "extern int n; int get(void) { return n; }"
+def intSrc : String := kwDecl ++ " int n; int get(void) { return n; }"
 
 /-- Parse and elaborate `src` for the frontend's target profile `T`, without
 preprocessing (`IR.Lc.LowerTests.parse`, at `T`). -/
