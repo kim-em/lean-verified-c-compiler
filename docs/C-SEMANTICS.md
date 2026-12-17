@@ -8113,7 +8113,9 @@ startup memory holds them like any other static initialiser.
   definition it keeps designates (`Slice.funStrs`, `Slice.globalStrs`):
   those of the unused header definitions it removes, and those the
   frontend records but folds away (`sizeof "abc"`), so such units are
-  accepted (`unused_helper_string_pruned` in tests/lean/IntakeTests). The compiler's proofs therefore see units with no
+  accepted (`unused_helper_string_pruned` in tests/lean/IntakeTests for
+  the header definitions; the `intake?` guard on `sizeof "abc"` there
+  for the folded operand). The compiler's proofs therefore see units with no
   literals (`Linked.strs = []`, `Proof.Lower.strs_nil_of_lower`); the
   semantics, which is larger than the intake, has the rules above.
 * `__func__` (6.4.2.2) is a `StringData` like any other literal, of the

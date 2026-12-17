@@ -158,9 +158,9 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- step, whose place in the list is unknown (Codex round 3): refused.
 #guard ids? "struct A { int x; }; struct S { struct A a; int b; }; int f(void) { struct S s = {.b = (s.a.x = 9, 2), .a = {}}; return s.a.x; }" ==
   some ["slice.init-order"]
--- (String initialisers are outside the slice too, `slice.init`.)
-#guard (ids? "struct S { char s[4]; int b; }; int f(void) { struct S s = {.b = (s.s[0] = 'z', 1), .s = \"ab\"}; return s.s[0]; }").map
-  (·.contains "slice.init-order") == some true
+-- (The string step itself is in the slice; only the order is refused.)
+#guard ids? "struct S { char s[4]; int b; }; int f(void) { struct S s = {.b = (s.s[0] = 'z', 1), .s = \"ab\"}; return s.s[0]; }" ==
+  some ["slice.init-order"]
 -- The object's address passed to a call, which may write through it.
 #guard ids? "struct A { int x; }; struct S { struct A a; int b; }; int set(int *p); int f(void) { struct S s = {.b = set(&s.a.x), .a = {}}; return s.a.x; }" ==
   some ["slice.init-order"]

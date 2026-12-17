@@ -72,7 +72,8 @@ docs/design/SLICES.md).
   explicit register variable. No file-scope `asm`; a file-scope `#pragma`
   has no effect on the unit's code and is ignored.
 * **Statements.** Expression statements, initialisations of locals
-  (stores and zero initialisation, of the whole object or of a subobject,
+  (stores, zero initialisation and string steps, an array initialised
+  from a literal's code units, `strArrOk`; of the whole object or of a subobject,
   an array element or a member at any depth, not a bit-field; not a GNU range designator whose value has side effects,
   which the frontend holds in a `__range.N` temporary: see `checkLocal`;
   nor one whose value reads an object and is stored into two or more
@@ -2075,8 +2076,10 @@ of arrays (`rowsOnPath`): not a fact `Typed.initStep` needs (a zero step
 over a member `int m[2][3]` would type and lower), but a restriction of
 the intake, which keeps the slice as it was before `C.subobject` had
 paths through arrays of arrays. An object whose type is outside
-the slice is refused for its type (`checkObjTy`), not for its
-initialisers. -/
+the slice is refused for its type (`checkObjTy`), not for its stores and
+zero steps; a string step into it is checked too (`strArrOk`), so a
+`volatile char a[3] = "ab"` or an automatic `enum E a[] = U"ab"` also
+gets `slice.init`. -/
 def compInitStep (cs : Array Composite) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
   | .store path v, fl =>
     (if rowsOnPath cs ty path.toList then
@@ -2334,8 +2337,9 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- which the compiler does not emit yet, so a unit with any is refused,
   -- also when no definition it keeps evaluates one (`sizeof "abc"`, whose
   -- literal the frontend records though it folds the `sizeof`; `prune`
-  -- removes the literals of the header definitions it removes). A use of
-  -- a literal is refused where it is too (`slice.expr`, `slice.init`).
+  -- removes the literals of the header definitions it removes). A literal
+  -- as an expression is refused where it is too (`slice.expr`); an array
+  -- initialised from one is a string step, with no literal object.
   let strs : Array Rejection := if p.strings.isEmpty then #[] else
     #[{ id := "slice.string", message := "string literals are outside the slice" }]
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++

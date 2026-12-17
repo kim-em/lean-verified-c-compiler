@@ -123,7 +123,7 @@ py "$here/gen_slice.py" --seed 3 --features +strinit --size large > "$out/strini
 py "$here/check_slice.py" "$out/strinit.c" > "$out/strinit-base.log" 2>&1; brc=$?
 py "$here/check_slice.py" --allow strinit "$out/strinit.c" > "$out/strinit-allow.log" 2>&1; arc=$?
 if [ "$grc" -eq 0 ] && grep -q 'char s[0-9]*\[[0-9]*\] = "' "$out/strinit.c" && grep -q 'sizeof "' "$out/strinit.c" \
-   && [ "$brc" -eq 1 ] && grep -q 'string literal' "$out/strinit-base.log" && ! grep -q Traceback "$out/strinit-base.log" \
+   && [ "$brc" -eq 1 ] && grep -q 'string or character literal' "$out/strinit-base.log" && ! grep -q Traceback "$out/strinit-base.log" \
    && [ "$arc" -eq 0 ]
 then pass "feature strinit: char arrays initialised from string literals, admitted lexically only with --allow strinit"; else fail "feature strinit: generator or lexical check"; fi
 # The lexical check on the programs the real slice check sees below
