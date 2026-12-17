@@ -800,9 +800,6 @@ def main (args : List String) : IO UInt32 := do
         unless ← System.FilePath.pathExists "/proc/self/exe" do
           IO.eprintln s!"lean-cc: -fvcc-ast-record={f}: /proc/self/exe is not available (no procfs mounted), so the record cannot name this lean-cc's executable digest; refused"
           return 1
-        if let .error e ← AstRecord.executablePath then
-          IO.eprintln s!"lean-cc: -fvcc-ast-record={f}: {e}; refused"
-          return 1
         for (d, isRec) in [(o.output.getD "", false), (f, true)] do
           if let some e ← astRecordDestRefusal? d isRec then IO.eprintln e; return 1
       -- The host gcc's compile default, which lean-cc follows, read only

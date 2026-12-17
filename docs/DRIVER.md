@@ -625,7 +625,10 @@ same user's that replaced it is not the driver's to remove; PR #74's
 first review, issue #82) and the build is refused.
 The copy is not synced to disk (`fsync`), as a linker's output is not.
 
-*The threat model.* The guarantees are these: the bytes published are
+*The threat model.* lean-cc must be run directly: started through the
+dynamic loader (`ld-linux-x86-64.so.2 lean-cc …`), the process's executable
+is the loader, and that launch is outside the threat model (an AST record
+would then name the loader's digest). The guarantees are these: the bytes published are
 exactly the bytes checked (the staging directory and the publication's
 private directory are the user's, mode 0700, in directories no other
 user can change, so neither the staged file nor the copy can be opened,
