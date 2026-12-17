@@ -61,8 +61,9 @@ relocations that rules it out.) The model then maps it writable,
 which is less protection than GCC's RELRO gives but sound. The C
 semantics makes a store to a `const` object undefined, and the units
 never make one. Lowering keeps it read-only (`Lc.Global.readOnly`), so
-`Component.writable` still leaves it out. The model maps the checked
-file's foreign RELRO pages read-only (`Linked.relro`, D5, PIC PR 2);
+`Component.writable` still leaves it out. The model adds the checked
+file's foreign RELRO pages to `Image.readOnly` (`Linked.relro`, D5, PIC
+PR 2);
 what stays deferred is emitting our own objects into `.data.rel.ro`
 (a fifth section kind), which would also move the RELRO check, which
 keeps our pieces out of RELRO (`ImageCheck.dynamicProblems`).
@@ -722,8 +723,8 @@ open:
    nothing). Emitting our own objects into `.data.rel.ro`, which adds a
    section kind to the link model, stays deferred (`const` pointer
    initialisers are in the intake already, section 1). The trusted loader fact
-   (the `mprotect` after relocation) and the read-only mapping of the
-   checked file's `PT_GNU_RELRO` pages are in already (`Linked.relro`,
+   (the `mprotect` after relocation) and the checked file's
+   `PT_GNU_RELRO` pages in `Image.readOnly` are in already (`Linked.relro`,
    D5, PIC PR 2); our own objects are not yet emitted there.
 
 ## 10. PIC shared libraries
@@ -1475,11 +1476,16 @@ exception or keeps the old interception rule alive.
   which the loader writes later, stay writable; and `-z norelro` gives a
   library without one. PR 2 checks what a range covers (it meets none of
   our pieces, no code, and no extent of an object symbol of `L.symbols`
-  under `dynamicProblemsWith`'s full predicate: size-0 symbols by their
-  address, a PIE's unmentioned 8-byte `__dso_handle` exempt,
-  docs/TRUST.md, *The dynamic loader*; and every page is mapped) but requires no header and no inclusion: the shared-object
-  check (PR 4) is to require that the slots and metadata it relies on
-  lie in a protected range. `Linked` carries
+  under `dynamicProblemsWith`'s full predicate: an unmentioned size-0
+  symbol by its address in the range, a mentioned one, of unknown
+  extent, whenever it starts below the range's end, and a PIE's
+  unmentioned 8-byte `__dso_handle` exempt; docs/TRUST.md, *The
+  dynamic loader*; and every page is mapped) but requires no header and
+  no inclusion: the shared-object check (PR 4) is to require the
+  protection its rules ask for, the `JUMP_SLOT` slots a modelled call
+  uses wholly on `PT_GNU_RELRO` pages, and the lookup metadata on
+  protected or initially read-only pages (section 10, *The PR
+  series*). `Linked` carries
   the image's `PT_GNU_RELRO` ranges, and `readOnly` includes them. A
   range that meets another component's piece or an object our units may
   modify is dropped by the link (`Linked.relroKept`; the coordinator's

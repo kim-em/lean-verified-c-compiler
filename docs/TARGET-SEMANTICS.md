@@ -690,10 +690,13 @@ defines or declares that are not read-only, `Obj.writable`) overlaps the
 `.rodata` hull (`readOnlyObject`, lane E6): a store the source permits to
 a non-`const` object (C17 6.7.3p6; a declaration and its definition have
 one type, 6.2.7p2) must not fault, so a non-`const` declaration that a
-foreign definition in the `.rodata` hull satisfies does not link. One
-that a kept `PT_GNU_RELRO` range would cover links, and the range is
-dropped (`Linked.relroKept`, `relro_over_writable_dropped`); the full
-image check then refuses the file (`Problem.relroDropped`). A `const`
+foreign definition in the `.rodata` hull satisfies does not link (this
+check comes first, whatever `PT_GNU_RELRO` ranges cover the same bytes).
+A `PT_GNU_RELRO` range alone leaves an otherwise successful link
+successful: a candidate range meeting a byte of the resolved, nonempty
+extent of such a declaration is dropped (`Linked.relroKept`,
+`relro_over_writable_dropped`), and the full image check then refuses
+the file (`Problem.relroDropped`). A `const`
 declaration is no entry (lowering marks it read-only, Integration A), so
 it links against foreign `.rodata`. Tests: `Target/LinkTests.lean`
 (`writable_outside_rodata`, `writable_in_rodata_rejected`,
@@ -1352,8 +1355,9 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   them in an eagerly bound executable: a PLT entry is a foreign call
   target, the environment's (docs/design/LINKING.md, *Dynamically linked
   executables*), and `PT_GNU_RELRO` is checked to meet none of our
-  pieces and none of the other intersections the check forbids (it may
-  cover mapped padding no piece holds), and modeled as read-only ranges
+  pieces, no code and no object symbol's extent under the dynamic
+  check's rules (docs/TRUST.md, *The dynamic loader*; it may cover
+  mapped padding no piece holds), and modeled as read-only ranges
   (`Linked.relro`), not as its own section kind (#169's fourteenth
   review; D5). Reading `.text` as data is refused
   (stricter than the hardware; compiled code never does it). The
@@ -1400,8 +1404,9 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   read-only restriction: an allocation whose whole span lies there,
   once the environment has mapped it, is a step; one that reaches into
   either range is not, `ImageTests.relro_gap_alloc`,
-  `relro_page_alloc`), and such an execution is not
-  covered from that allocation on; the environment of such an image is
+  `relro_page_alloc`). An execution with an allocation into a hole
+  inside the `.rodata` hull, or with any positive span meeting a
+  read-only range, is not covered from that allocation on; the environment of such an image is
   to keep the gap free (docs/C-SEMANTICS.md, *Restrictions*, 12;
   FOLLOWUP-3).
 - The driver's post-link check has no units to check until the verified

@@ -445,9 +445,11 @@ from our pieces is in the model's `Linked.relro` and read-only in its
 image; a page over our `.data` is dropped by the link and refused
 (`Problem.relroDropped`). So is a page no piece of ours meets but that
 our declaration of a foreign object reaches, though the file's symbol
-for it ends before the page (in `--unit`, which checks no
-`Open.objsFit`, and `dynamicProblems` reads the symbol's size, only this
-refuses it); with no such declaration the page is kept. -/
+for it ends before the page; `dynamicProblems` reads the symbol's size,
+so its object-overlap check does not refuse it (this fixture maps no
+page, so it does report the page unmapped: for the model as the sole
+refusal see `model_relro_only`); with no such declaration the page is
+kept. -/
 theorem model_relro : True := by
   run_tac expectEq (relroModel 0x405000) ([], [(0x405000, 0x406000)], [(0x405000, 0x406000)])
   run_tac expectEq (relroModel 0x403000) ([.relroDropped 0x403000 0x404000], [], [])

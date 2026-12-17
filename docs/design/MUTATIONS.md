@@ -5261,7 +5261,7 @@ test.
 
 `Link.link` keeps a component's `PT_GNU_RELRO` ranges only where they
 meet no other component's piece and no object our units may modify
-(`Linked.relroKept`), and `Linked.toImage` maps the kept ones read-only;
+(`Linked.relroKept`), and `Linked.toImage` adds the kept ones to `Image.readOnly`;
 the image check refuses a file the helpers classify as dynamically
 loaded (`relroRanges`' predicate: a `PT_INTERP`, or ELF type `ET_DYN`)
 with more than one `PT_GNU_RELRO` header, counting a header
@@ -5277,7 +5277,7 @@ a `PT_INTERP` (a constructed-input test of that predicate, `d5-relro-shared`: th
 ImageTests `model_relro`:
 ImageTests, which ElfTests imports, is built first and fails first.
 
-| id | file | mutation | killing test | trusted/untrusted |
+| id | file | mutation | killing test | result |
 |---|---|---|---|---|
 | `d5-relro-ro` | Target/X64/Link | toImage: the kept RELRO ranges are not read-only | LinkTests `relro_kept` | not measured |
 | `d5-relro-none` | Target/X64/Link | link: no RELRO range is kept | LinkTests `relro_kept` | not measured |

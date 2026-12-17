@@ -1581,8 +1581,8 @@ executables*) passes the linked-image check when the reader
   - makes `PT_GNU_RELRO` read-only after relocation, from the page
     holding its start to the page holding its end, exclusive (glibc's
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
-    stays writable; PR 21's fifth review). The model maps it
-    read-only (`Linked.relro`, above), and the check keeps our pieces,
+    stays writable; PR 21's fifth review). The model adds it
+    to its read-only ranges (`Image.readOnly`, `Linked.relro`, above), and the check keeps our pieces,
     every object the model has a symbol for (`L.symbols`: ours, and the
     foreign definitions the image's global and weak symbols give; a
     foreign unit's local objects, such as `.data.rel.ro.local`, may lie

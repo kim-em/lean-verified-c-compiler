@@ -494,14 +494,19 @@ relocation**: each `PT_GNU_RELRO` header's, when the dynamic loader
 processes the file's RELRO, from the page holding `p_vaddr` to the page
 holding its end, exclusive, empty ones included. The loader applies only
 the last header's, so the count (`relroCountProblems`) includes every
-header, empty ones too, while the model and the overlap and mapping
-checks skip the empty ones. The dynamic loader processes the RELRO of
-the main executable, which the kernel maps with its `PT_INTERP`, and of
-each shared object, which it maps itself (an `ET_DYN` file, usually
-without a `PT_INTERP`; docs/design/CODE-MODELS.md, D5). A file with neither is static, and the trusted premise on static
+header, empty ones too, while the model and the overlap checks skip the
+empty ones (and the mapping check finds an empty range covered). The
+dynamic loader processes the RELRO of the main executable, which the
+kernel maps with its `PT_INTERP`, and of each shared object, which it
+maps itself (an `ET_DYN` file, usually without a `PT_INTERP`;
+docs/design/CODE-MODELS.md, D5). The helper's predicate is exactly
+that: a `PT_INTERP` header, or ELF type `ET_DYN`. A file with neither
+gives no range; for a supported static executable (an `ET_EXEC` the
+reader accepts with no dynamic metadata) the trusted premise on static
 startup is that it applies no `PT_GNU_RELRO` (PR 21's fourth review,
 docs/TRUST.md; a static glibc, whose startup does, is refused by the
-reader). The `ET_DYN` case is this helper's classification: the reader
+reader), and an `ET_EXEC` with dynamic metadata but no `PT_INTERP` is
+refused by the reader. The `ET_DYN` case is this helper's classification: the reader
 (`Elf.File.toRawImage`) refuses every `ET_DYN` file without a
 `PT_INTERP`, a static PIE or a shared object; PIC PR 4 is to admit
 shared objects. -/
