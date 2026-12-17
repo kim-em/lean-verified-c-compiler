@@ -1083,11 +1083,10 @@ certify that the result conforms. Departures that change a call's
 channel) is an unwitnessed edge, under the redundancy rule above. The `aligned_alloc` success for an
 unsupported alignment (2.2) is of both kinds. Its result is not
 certified, and when it reuses freed storage its allocator acquire has no
-C17 witness, because C17 makes the call fail. So an execution that
-relies on that acquire is outside the corollary, and so is one that
-accesses the storage the call returned, since C17 requires a null result
-(7.22.3.1p2) and has no object for the access; one that does neither is
-covered as a memory-model execution. Both claims are about the program
+C17 witness, because C17 makes the call fail (7.22.3.1p2 requires a
+null result). Its live block has no C17 counterpart either, so every
+execution in which such a call succeeds is outside the corollary, even
+one that discards the result (Part B 1.2.35, 6.2). Both claims are about the program
 **after the normalisations of 1.2**: `consume` read as `acquire`
 (1.2.1), the atomic operators sequenced like calls (1.2.8),
 `atomic_init` as a relaxed store (1.2.12), and the runtime orders the
@@ -1315,7 +1314,9 @@ in the access journal (4.1). The concurrent rule then:
    non-atomic. **The checking clock depends on the access and its place
    in the step.** For the step's ordinary accesses that come before its
    atomic access (the journal, 4.1, such as a helper's buffer read before
-   its atomic access, 2.6), it is `t`'s clock before the step. For those
+   its atomic access, 2.6), it is `t`'s clock before the step, joined
+   with every acquire earlier in its operation list (a channel `syncAcq`
+   included), since the list's operations apply in order. For those
    that come after an acquire in the same step (a `libatomic`
    compare-exchange's write-back of `*expected` after a failure read with
    acquire order, one step by premise, 5.2), it is the joined clock. An
@@ -1438,13 +1439,19 @@ an access, a lifetime end (`Access.kill`, 1.2.10), or the access's **own
 failure** (it resolves to no block, live or dead; it is outside the object, misaligned or
 not permitted by the block's recorded extent and permissions, live or
 dead; it follows an end that happens before it, 6.2.4p2; it reaches a
-narrowing verdict, 1.4; its operation is undefined). An access to a
+narrowing verdict, 1.4; its operation is undefined). An access, or a
+**liveness check** with no access (a pointer calculation, an
+address-only designator, a call's argument or return check, the
+external ABI path's included, and an atomic pointer update's
+`ptrAdd`, R12), on a
 block whose end is unordered with it, and that the block would have
 permitted while live, is not an own failure (the block is the one the
 access would have resolved to before that end, so an ambiguous pointer
 at the boundary of two blocks keeps its candidate when one of them
 ends): it is journalled against
-that end, and the pair below decides; one outside the object,
+that end, and the pair below decides, a liveness check as a
+**lifetime-only** record with no footprint, which conflicts only with
+that end (5.1.2.4p4: it reads or modifies no object); one outside the object,
 misaligned or not permitted even then is its own failure as well. Then:
 - a **pair** is an access of the step and another thread's record that
   conflict (one writes or is a lifetime end) and are not ordered by
@@ -1873,16 +1880,10 @@ byte `2`, which `Mem.Decode.bool` rejects) still leaves its read. **A designator
 journalled too**: `Red.member` and subscripting check liveness
 (`Mem.PtrAdd`) before any load, so C3 journals, on the block the
 pointer would have resolved to before its end, the span the access
-would have used (the member's or element's; for a pointer operation
-with no access, the byte the pointer designates, or the block's last
-byte for a one-past pointer) as an attempted access, which 3.3 pairs
-with that end; a null, bounds or alignment failure stays its own
-failure. **The record of a failed pointer calculation or address-only
-designator, and the one-past byte, is lifetime-only**: it pairs only
-with its block's end (`kill`, or 3.3's ended-block candidate), never
-with an ordinary or atomic access, since the calculation reads or
-modifies no object (5.1.2.4p4); a designator whose access would load
-or store keeps its span for both. **A
+would have used (the member's or element's) as an attempted access,
+which 3.3 pairs with that end, and a pointer operation with no access
+as 3.3's lifetime-only record; a null, bounds or alignment failure
+stays its own failure. **A
 `volatile` load goes through `Step.volUB`**, which returns `wrong` with
 no output memory, so C3 carries the resolved span through that rule as
 well. **The undefined-behaviour rules keep the accesses made before the
@@ -2133,7 +2134,9 @@ One requirement is new:
   the order 4.1 gives them (on the inline compare-exchange path the
   ordinary read of `*expected`, then the atomic read), each journalled
   with its footprint and origin, and only then journals the operation's
-  undefined behaviour for that entry as a value-dependent own failure,
+  undefined behaviour for that entry as a value-dependent own failure
+  (a pointer update whose `ptrAdd` fails only because its pointee's
+  block ended unordered with it is 3.3's lifetime-only record instead),
   which 3.3's attribution rule charges (an entry a foreign atomic store
   supplied, `INT_MIN` for a `/= -1`, gives `wrong`: atomic accesses do
   not race, 5.1.2.4p35, so no environment pair excuses it). Since
@@ -2154,7 +2157,11 @@ One requirement is new:
   ordinary flag's operations a non-volatile atomic byte access: the
   pinned frontend synthesises a volatile byte lvalue for both
   (`atomic_flag_test_and_set`, `atomic_flag_clear`), which reaches
-  `Step.atomicVol`, a step the concurrent machine does not take (R8). **Lock-free aggregates are inline where the
+  `Step.atomicVol`, a step the concurrent machine does not take (R8). The public
+  `atomic_flag_test_and_set` macros expand to `__atomic_test_and_set`
+  (GCC 11.5), so they stay under 1.4's refusal of that builtin until
+  R13 also lifts it for an `atomic_flag` operand, which the pinned
+  frontend distinguishes by type; the wider old-byte case stays refused. **Lock-free aggregates are inline where the
   frontend selects an inline lowering.** R13 is the interim form of
   `docs/design/C17-PROFILE.md` 7 (PRs 5 and 5b), which supersedes it
   where they differ: there every size and order keeps a typed atomic
@@ -3187,10 +3194,21 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
 - round 139 P3: the state sketches of 2.2, 3.2 and 5.2 show where a
   channel release's identity, writer, key and drain status live,
   reconciled with 2.2's channel rule when the types are written;
-- round 141 #1: the regression for 4.1's lifetime-only record: a foreign
-  free ordered after A's writes, B's unordered `p + 1` on the freed
-  block gives `envWrong`, and stays `wrong` when B's step also makes a
-  racing program access;
+- round 141 #1, round 142 #9: the regression for 3.3's lifetime-only
+  record: a foreign free ordered after A's writes, B's unordered `p + 1`
+  on the freed block gives `envWrong`; for the precedence case, one
+  reduction makes both checks (`slot += 1` with a ready right operand,
+  an unordered program write to `slot` and an unordered foreign free of
+  the pointee), which stays `wrong`;
+- round 142 #6: 1.1's same-span rationale admits qualified access to
+  one atomic object (`_Atomic int *` and `const _Atomic int *`, 6.5p7),
+  both on the same history;
+- round 142 #7: 5.2's same-thread reuse paragraph: later writes to a
+  reused region follow the pending stores in FIFO order (`calloc`
+  supplying its zeroing writes); allocation writes no bytes
+  (7.22.3.4p2);
+- round 142 #8: `docs/SOURCES.md`'s sized-symbol row records that
+  `__atomic_test_and_set_4` touches one byte (`xchg %al`), as 5.2 does;
 - round 140 #6: 1.2.2's and 3.7's dependent IRIW example hands the
   readers' results to the fifth thread by join or atomic slots;
 - round 140 #7: the rejected-step replay keeps an acquire's selected
