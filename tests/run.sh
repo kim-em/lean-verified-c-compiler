@@ -1497,6 +1497,14 @@ if plt=$(mktemp -d); then
   lint_cannot "$plt/inext.sh"
   printf 'x="$\\\n(seq 100000 | grep -q 1)"\n' > "$plt/dqcont.sh"
   lint_cannot "$plt/dqcont.sh"
+  # Codex round 13 on PR #206: the same split in arithmetic fails
+  # closed, and 3<&0 after 3<<<x makes descriptor 3 a copy of the pipe.
+  printf 'x=$(( 1 + $\\\n(seq 100000 | grep -q 1; echo 1) ))\n' > "$plt/arcont.sh"
+  lint_cannot "$plt/arcont.sh"
+  printf 'seq 100000 | { grep -q 1 3<<<file 3<&0 0<&3; }\n' > "$plt/fdrebind.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/fdrebind.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||')
+  [ "$got" = "fdrebind.sh:1" ] && pass "#104: the lint follows a descriptor rebound to the pipe (3<&0)" \
+    || fail "#104: the lint reports '$got' for fdrebind.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \
@@ -1839,6 +1847,11 @@ assert len(fs) >= 11 and len(fs) == 11 + int(fs[10]), fs
     pass "-S writes --emit-c-unit's text (emitText) and the unit's note"
   else fail "-S and --emit-c-unit differ: $(cmp "$out/emitS.s" "$out/emitU.s" 2>&1 | head -1)"; fi
 else fail "-S / --emit-c-unit of control.c"; fi
+# Without -o, --emit-c-unit prints the same text, and only it, on
+# standard output (Codex round 13 on PR #206).
+if "$cc" --emit-c-unit="$s1/accept/control.c" > "$out/emitO.s" 2>"$out/emitO.err" && [ -s "$out/emitO.s" ] \
+   && cmp -s "$out/emitO.s" "$out/emitU.s"; then pass "--emit-c-unit without -o prints the text it writes with -o"
+else fail "--emit-c-unit without -o: $(cmp "$out/emitO.s" "$out/emitU.s" 2>&1 | head -1)"; fi
 # Settings the verified backend does not carry out are refused for C input.
 for f in -g -fno-omit-frame-pointer -ffunction-sections -fasynchronous-unwind-tables -fno-plt; do
   "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err" && fail "compile: $f must be refused with C input" \

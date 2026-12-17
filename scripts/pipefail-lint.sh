@@ -435,6 +435,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       }
       if (c == "\047") { ANUL[d] = 0; d-- } else if (!ANUL[d]) addc(c); i++; continue
     }
+    # A $ split from what follows by a continued line, in quotes or
+    # arithmetic too, is not followed (Codex rounds 12 and 13 on PR #206).
+    if ((t == "dq" || t == "param" || t == "arith") && c == "\\" && i == n && i > 1 && substr(line, i - 1, 1) == "$") { printf "pipefail-lint: %s:%d: cannot scan: an operator split by a continued line (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
     if (t == "arith") {
       # Substitutions and quotes inside arithmetic (#104).
       if (three == "$((") { push("arith"); AP[d] = 2; i += 3; continue }
@@ -445,9 +448,6 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (c == "\"") { push("dq"); i++; continue }
       if (c == "(") AP[d]++; else if (c == ")" && --AP[d] == 0) d--; i++; continue
     }
-    # A $ split from what follows by a continued line, in quotes or
-    # arithmetic too, is not followed (Codex round 12 on PR #206).
-    if ((t == "dq" || t == "param" || t == "arith") && c == "\\" && i == n && i > 1 && substr(line, i - 1, 1) == "$") { printf "pipefail-lint: %s:%d: cannot scan: an operator split by a continued line (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
     if (t == "dq" || t == "param") {
       # In double quotes a backslash escapes only $ ` " \\ and newline:
       # "\\-q" is the word \\-q (#104).
@@ -536,6 +536,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       toin = (fd == "" || fd ~ /^0+$/)
       # A descriptor the command itself opens on other input than the pipe
       # (3<<<x, 3<file, 3<<EOF), which a later 0>&3 may make stdin.
+      # Any later redirection of that descriptor rebinds it (3<&0 makes it a
+      # copy of the pipe; Codex round 13 on PR #206).
+      if (fd ~ /^[0-9]+$/) gsub(" " (fd + 0) " ", " ", DFD[k])
       if (c == "<" && !toin && fd ~ /^[0-9]+$/ && two != "<&" && two != "<(") DFD[k] = DFD[k] " " (fd + 0) " "
       if (three == "<<<") { RED[k] = "skip"; if (toin) SIN[k] = 1; i += 3; continue }
       if (two == "<<") {
