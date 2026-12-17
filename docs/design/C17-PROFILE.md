@@ -1207,6 +1207,12 @@ where designation is known.
   effects), consistent with PLAN.md's link rules;
 - the frontend change keeping typed atomic nodes.
 
+**Open for the inventory** (docs/C-SEMANTICS.md's annotations and
+cost table): complete the inventory with a mechanical check where
+possible. Review cannot make it complete; cases found later where the
+semantics is more defined than C17 are added in batches, without a
+review cycle of their own (coordinator, 2026-12-17).
+
 ### Other in-flight work on `Mem`
 
 The abi-match task (decision 50:b) removes `Mem.vaSlots`, `Mem.vaLive`
