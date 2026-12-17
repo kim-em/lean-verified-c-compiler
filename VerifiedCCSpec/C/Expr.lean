@@ -413,6 +413,17 @@ def litSlotsEarlyOk (calls : Bool) : List InitStep → List RExpr → Bool
   | _ :: sts, _ :: hs => litSlotsEarlyOk calls sts hs
   | _, _ => true
 
+/-- A compound assignment's read held (`Red.compoundRead`): the node's
+third operand, followed, for `+=` on a pointer to a variable length
+array, by its element size once that is started
+(`Red.vmCompoundStrideHeld`). -/
+def heldRead (n : ExprNode) : List RExpr → Bool
+  | [.loc _ _, _, .val (.agg _) []] => (compoundLhs n).isSome
+  | [.loc _ _, .val _ _, .val (.agg _) [], _] => match n with
+    | .vmPtrCompoundAssign .. => true
+    | _ => false
+  | _ => false
+
 mutual
 /-- What remains of the evaluation of `e` evaluates no builtin, and makes
 no call unless `calls` (`exprEarlyOk`): no call in progress (`hole`), no
@@ -435,7 +446,8 @@ def RExpr.earlyOk (calls : Bool) : RExpr → Bool
   | .op (.compoundLit _ ⟨steps⟩) _ (k :: hs) => k.earlyOk calls && litSlotsEarlyOk calls steps hs
   | .op (.compoundLit _ _) _ [] => true
   | .op n _ kids => (liftThrough n || (vmKids n).isSome || (liftSeqd n && seqRestEarlyOk calls n)) &&
-      earlyOkList calls kids && (vmStride n).all (fun sz => kids.length != ((vmKids n).getD []).length || exprEarlyOk calls sz)
+      earlyOkList calls kids && (vmStride n).all (fun sz =>
+        (kids.length != ((vmKids n).getD []).length && !heldRead n kids) || exprEarlyOk calls sz)
   | .seqd _ _ _ rest => rest.earlyOk calls
   | .pend _ e => e.earlyOk calls
 
@@ -458,12 +470,6 @@ def heldBytes (c : Chunk) (raw : List AByte) : Option (List AByte) :=
   match c with
   | .ptr | .fnPtr => (Mem.wholePtr raw).map fun _ => raw
   | _ => some raw
-
-/-- A compound assignment's read held (`Red.compoundRead`): the node's
-third operand. -/
-def heldRead (n : ExprNode) : List RExpr → Bool
-  | [.loc _ _, _, .val (.agg _) []] => (compoundLhs n).isSome
-  | _ => false
 
 /-- A read-modify-write in progress at the root of `e`: a pending store
 of one (`PendStore.rmw`), or a compound assignment with its read held. -/
@@ -2293,6 +2299,27 @@ has a volatile member. -/
   /-- As `vmCompoundStride`, for `++` and `--`. -/
   | vmIncDecStride {pre inc l e ty k m} : k.done.isSome →
       Red X (.op (.vmPtrIncDec pre inc l e) ty [k]) m (.op (.vmPtrIncDec pre inc l e) ty [k, .src e]) m
+  /-- As `vmCompoundStride`, with the read of `l` held (`compoundRead`):
+  the element size comes after it, as the fourth operand. -/
+  | vmCompoundStrideHeld {l i e sub ty p f₁ y f₂ bs m} :
+      Red X (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m
+        (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val y f₂, .val (.agg bs) [], .src e]) m
+  /-- As `compoundDrop`, with the element size started: the held read is
+  given up when the size has a call ready, and is made again when the
+  update steps (`vmPtrCompound`). -/
+  | vmCompoundDrop {l i e sub ty k₀ k₁ bs s m} : CallReadyIn s →
+      Red X (.op (.vmPtrCompoundAssign l i e sub) ty [k₀, k₁, .val (.agg bs) [], s]) m
+        (.op (.vmPtrCompoundAssign l i e sub) ty [k₀, k₁, s]) m
+  /-- `+=` on a pointer to a variable length array with its read held
+  (`compoundRead`) and its element size computed: its step
+  (`vmPtrCompound`) as if the object held the bytes read, as
+  `compoundHeld` has it for `ptrCompound`. -/
+  | vmCompoundHeld {l i e sub ty p f₁ y f₂ bs sz f₃ m c al b off blk v fp m'} :
+      accessOf X.L.target l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
+      Red X (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val y f₂, .val (.int sz) f₃])
+        (m.update b (Mem.setBytes blk off bs)) (.val v fp) m' →
+      Red X (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val y f₂, .val (.agg bs) [], .val (.int sz) f₃]) m
+        (.val v fp) m'
   /-- The size of a variable length array in a type name inside an
   expression (`vlaBoundExpr x size rest`, C11 6.7.6.2p5; lean-c-frontend
   `docs/AST.md`, *Variably modified types*): a positive value of `size`
@@ -2309,13 +2336,12 @@ has a volatile member. -/
       Red X (.op (.vlaBoundExpr x size rest) ty [.val (.int n) fp]) m
         (.seqd (.vlaBoundExpr x size rest) ty fp.settle (.src rest)) m'
   /-- The value of a `vlaBoundExpr`: that of its `rest`, as for the second
-  operand of a comma (`valR`). -/
+  operand of a comma (`valR`). `rest` is an rvalue (lean-c-frontend
+  `VlaBoundExprOK`): a compound literal of a pointer-to-VLA type is `*` of
+  a `vlaBoundExpr` whose `rest` is the literal's address
+  (`frontend_vla_lit_shape`). -/
   | vlaBoundR {x size rest ty fp v fp' m g} : TmpFp (X.L.comps X.act.unit) ty.ty g →
       Red X (.seqd (.vlaBoundExpr x size rest) ty fp (.val v fp')) m (.val v (fp ++ fp' ++ g)) m
-  /-- A `vlaBoundExpr` whose `rest` is an lvalue (a compound literal of a
-  pointer-to-VLA type, `&(int (*)[n]){ 0 }`) designates its object. -/
-  | vlaBoundLoc {x size rest ty fp p fp' m} :
-      Red X (.seqd (.vlaBoundExpr x size rest) ty fp (.loc p fp')) m (.loc p (fp ++ fp')) m
   /-- Start evaluating a call of `__builtin_alloca` in a unit elaborated
   with its declaration (`IsAlloca`): its argument, the size, is
   evaluated; the allocation is `Step.alloca`. -/

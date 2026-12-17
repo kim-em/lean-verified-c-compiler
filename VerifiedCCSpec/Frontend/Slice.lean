@@ -1202,8 +1202,9 @@ def Expr.listNamesLocal (x : String) : List Expr → Bool
 end
 
 /-- A read of a temporary the frontend evaluated a value into before the
-initialisation that names it (`hoistSelfReads`: a local `__initv.N`, a
-name no C identifier spells, of the value's unqualified type): the lvalue
+initialisation that names it (`hoistSelfReads`: a local `__initv.N`, of
+the value's unqualified type; a C local the frontend renames to that form,
+a shadowing `__initv`, is refused by `checkLocal`, `isUserInitvName`): the lvalue
 conversion of the temporary. `checkHoisted` refuses every such value
 that may read or modify an object, so in a unit it accepts the value read
 reads nothing, as the original in its place did; `checkInitOrder` takes
@@ -1643,6 +1644,15 @@ no object the program declares is taken for one (a user's shadowed
 def isRangeTemp (v : LocalVar) : Bool :=
   v.source.isEmpty && v.name.startsWith "__range."
 
+/-- A local of the program whose internal name is that of a hoisted
+temporary (`__initv.N`, `Expr.hoistedRead`): a C local named `__initv`
+that shadows another, which the frontend renames `__initv.N`. Its reads
+would pass for a hoisted temporary's in `checkInitOrder`, so it is
+refused; the identifier is reserved (C17 7.1.3p1: it begins with two
+underscores), and declaring it is undefined (7.1.3p2). -/
+def isUserInitvName (v : LocalVar) : Bool :=
+  !v.source.isEmpty && v.name.startsWith "__initv."
+
 def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
   let what := s!"'{if v.source.isEmpty then v.name else v.source}' in '{fn}'"
   -- The first store of the range assigns the temporary and the later ones
@@ -1654,6 +1664,10 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
   (if isRangeTemp v then
     reject "slice.range" v.loc
       s!"a GNU range designator whose value has side effects (held in '{v.name}' in '{fn}') is outside the slice"
+   else ok) ++
+  (if isUserInitvName v then
+    reject "slice.init-order" v.loc
+      s!"{what} is named like the frontend's hoisted initialiser temporaries ('{v.name}'): a reserved identifier, outside the slice"
    else ok) ++
   (match v.asmRegister with
     | some r => reject "slice.asm" v.loc s!"{what} is an explicit register variable (register {r}), outside the slice"

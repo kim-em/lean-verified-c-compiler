@@ -1197,7 +1197,7 @@ inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
       VolStep (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.vol true (base + off) av)
         (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₃
 
-/-- Atomics: an atomic load or store of a volatile object (docs/C-SEMANTICS.md,
+/-- Atomics: an atomic load, store or exchange of a volatile object (docs/C-SEMANTICS.md,
 *Atomics*): the atomic access (`AtomicStep`), which is also a volatile
 access, so one step makes both, with the event of `VolStep` (the object's
 address, revealed, and the value read or written as an ABI value). An
@@ -1212,6 +1212,15 @@ inductive AtomicVolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem �
       AtomicStep ⟨L, a⟩ (.op (.atomicStore obj val o false) ty kids) m (.access o' b off sz none (some v)) r' m₁ →
       m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic v m₃ av →
       AtomicVolStep a (.op (.atomicStore obj val o false) ty kids) m (.vol true (base + off) av) r' m₃
+  /-- An atomic exchange of a volatile object (`__atomic_test_and_set`
+  through a `volatile unsigned char`, lean-c-frontend#177): one
+  indivisible read-modify-write, so one event with the value read and the
+  value written (`Event.volRMW`, C17 7.17.7.3). -/
+  | exchange {obj val o ty kids m o' b off sz x v r' m₁ base m₂ m₃ av₁ m₄ av₂} : obj.ty.quals.volatile = true →
+      AtomicStep ⟨L, a⟩ (.op (.atomicExchange obj val o false) ty kids) m (.access o' b off sz (some x) (some v)) r' m₁ →
+      m₁.Reveal b m₂ base → VolAbi L.target m₂ obj.ty.ty.nonAtomic x m₃ av₁ →
+      VolAbi L.target m₃ obj.ty.ty.nonAtomic v m₄ av₂ →
+      AtomicVolStep a (.op (.atomicExchange obj val o false) ty kids) m (.volRMW (base + off) av₁ av₂) r' m₄
 
 variable (log : List Event)
 

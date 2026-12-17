@@ -96,6 +96,14 @@ inductive Event where
   object's bytes in the modelled memory: changes outside the modelled
   steps (6.7.3p7) are outside the model (docs/PROFILE.md, *Volatile*). -/
   | vol (write : Bool) (addr : Nat) (v : AbiVal)
+  /-- A volatile atomic read-modify-write by the units (C17 7.17.7.3,
+  5.1.2.3p6): one indivisible access to the object at address `addr`,
+  which reads `old` and writes `new`, as ABI values (`VolAbi`). It is one
+  event, not a read and a write, since no other access can come between
+  the two (GCC emits one locked `xchg`; `Step.atomicVol`,
+  `AtomicVolStep.exchange`). The target relation (`Target.Abi.AccsMatch`)
+  has no case for it yet: the intake refuses every atomic operation. -/
+  | volRMW (addr : Nat) (old new : AbiVal)
   -- GNU inline assembly (docs/C-SEMANTICS.md, *Inline assembly*): an
   -- `asm` statement is foreign code, an interaction with the environment.
   /-- An `asm` statement of the units starts (GCC manual, *Extended

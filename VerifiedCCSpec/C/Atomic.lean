@@ -94,9 +94,9 @@ if the object is lock-free on the target (`Target.isLockFreeObj`: 1, 2,
 4 or 8 bytes, aligned to its size; docs/PROFILE.md, *Atomics and TLS*).
 The frontend gives an atomic node only for a lock-free object; the others
 are calls of `libatomic`. Whether the object is volatile is decided by
-the rules: a volatile load or store also makes a volatile event
-(`Step.atomicVol`), and the other operations on a volatile object are
-outside the semantics. -/
+the rules: a volatile load, store or exchange also makes a volatile
+event (`Step.atomicVol`), and the other operations on a volatile object
+are outside the semantics. -/
 def atomicAccessOf (T : Target) (t : QualType) : Option (Chunk × Nat) :=
   match accessOf T t with
   | some (c, al) => if T.isLockFreeObj c.size al then some (c, al) else none
@@ -286,7 +286,7 @@ inductive AtomicStep (X : Ctx) : RExpr → Mem → AtomicAcc → RExpr → Mem �
   /-- An atomic exchange (7.17.7.3): stores the operand and yields the old
   value, in one indivisible access. Every order is allowed. -/
   | exchange {obj val o ty p v f₁ f₂ m c al b off m₁ x m₂} :
-      atomicAccessNV X.L.target obj.ty = some (c, al) → NoConflict [f₁, f₂] → Mem.ARmw o m c al p b off m₁ x m₁ v m₂ →
+      atomicAccessOf X.L.target obj.ty = some (c, al) → NoConflict [f₁, f₂] → Mem.ARmw o m c al p b off m₁ x m₁ v m₂ →
       AtomicStep X (.op (.atomicExchange obj val o false) ty [.loc p f₁, .val v f₂]) m
         (.access (labelOrder o) b off c.size (some x) (some v)) (.val x (f₁ ++ f₂).settleCall) m₂
   /-- An atomic read-modify-write (7.17.7.5, 6.5.16.2p3, 6.5.2.4p2): the
@@ -363,22 +363,24 @@ inductive AtomicStep (X : Ctx) : RExpr → Mem → AtomicAcc → RExpr → Mem �
 false`; GCC's generic byte-copy forms are not covered), with the types it
 covers: an
 object with a lock-free scalar access (`atomicAccessOf`), volatile only
-for a load or a store; for a compare-exchange an `expected` lvalue of the
+for a load, a store or an exchange; for a compare-exchange an `expected` lvalue of the
 same chunk, not volatile; the read-modify-write operations of
 `AtomicRMWOpIn`; the fences. -/
 def AtomicNodeIn (T : Target) : ExprNode → Prop
   | .atomicLoad obj _ false | .atomicStore obj _ _ false => (atomicAccessOf T obj.ty).isSome
-  | .atomicExchange obj _ _ false => (atomicAccessNV T obj.ty).isSome
+  | .atomicExchange obj _ _ false => (atomicAccessOf T obj.ty).isSome
   | .atomicRMW op obj _ _ _ => (atomicAccessNV T obj.ty).isSome ∧ AtomicRMWOpIn T obj.ty.ty.nonAtomic op
   | .atomicCompareExchange obj ex _ _ _ _ false _ =>
       ∃ c al al', atomicAccessNV T obj.ty = some (c, al) ∧ ex.ty.quals.volatile = false ∧ accessOf T ex.ty = some (c, al')
   | .atomicFence _ | .atomicSignalFence _ => True
   | _ => False
 
-/-- An atomic load or store of a volatile object: its step also makes a
-volatile event (`Step.atomicVol`). -/
+/-- An atomic load, store or exchange of a volatile object: its step also
+makes a volatile event (`Step.atomicVol`; an exchange's is one
+read-modify-write event, `Event.volRMW`). -/
 def AtomicVolRedex : RExpr → Prop
-  | .op (.atomicLoad obj _ false) _ _ | .op (.atomicStore obj _ _ false) _ _ => obj.ty.quals.volatile = true
+  | .op (.atomicLoad obj _ false) _ _ | .op (.atomicStore obj _ _ false) _ _
+  | .op (.atomicExchange obj _ _ false) _ _ => obj.ty.quals.volatile = true
   | _ => False
 
 /-- An atomic operation of the semantics with its operands evaluated. If

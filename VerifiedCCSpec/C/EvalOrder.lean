@@ -81,15 +81,15 @@ def storeLhs : ExprNode → Option Ast.Expr
   | _ => none
 
 /-- The designator of a compound assignment, whose step reads it
-(`Red.compoundRead`): `l op= r`, `l += n` on a pointer, GNU `i += p`.
-Not `+=` on a pointer to a variable length array (`vmPtrCompoundAssign`),
-whose third operand is its element size, not a held read: its read is
-made when it steps, after its right operand and any call in it, the
-order 6.5.16.2p3 and 6.5.2.2p10 give that read in every case; an earlier
-read of a non-volatile object could differ only where the right operand
-writes the object, which is undefined (`CompoundNoConflict`). -/
+(`Red.compoundRead`): `l op= r`, `l += n` on a pointer, GNU `i += p`,
+and `l += n` on a pointer to a variable length array, whose held read
+comes before its element size (`Red.vmCompoundStrideHeld`,
+`Red.vmCompoundHeld`): the right operand may store to a union member
+overlapping `l` of another size, which is no conflict (docs/C-SEMANTICS.md,
+*Structures and unions*), so the early read can see other bytes. -/
 def compoundLhs : ExprNode → Option Ast.Expr
-  | .compoundAssign _ _ l _ _ _ _ _ | .ptrCompoundAssign l _ _ _ | .intPtrAddAssign l _ _ _ => some l
+  | .compoundAssign _ _ l _ _ _ _ _ | .ptrCompoundAssign l _ _ _ | .intPtrAddAssign l _ _ _
+  | .vmPtrCompoundAssign l _ _ _ => some l
   | _ => none
 
 /-- A node a pending store may be lifted out of (`Red.pendLift`): one
