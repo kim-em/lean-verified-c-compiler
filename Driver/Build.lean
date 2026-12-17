@@ -203,6 +203,11 @@ def bareDepOption (o : Options) : Option String :=
     ((depArgsParsed o).find? fun a => ["-MF", "-MT", "-MQ", "-MP", "-MG"].contains (a.name?.getD "")).map
       fun a => " ".intercalate a.words
 
+/-- The refusal of `bareDepOption`'s option `w`. Not under `-###`, which
+runs no preprocessor (as with GCC). -/
+def bareDepMsg (w : String) : String :=
+  s!"lean-cc: '{w}': to generate dependencies you must specify either -M or -MM (as GCC's preprocessor refuses it)"
+
 /-- Did the user give the dependency option `flag` (`-MF`, `-MT`, `-MQ`),
 directly or through `-Wp,`/`-Xpreprocessor`? -/
 def userDepOpt (o : Options) (flag : String) : Bool :=
@@ -371,7 +376,8 @@ else the command line says (Codex round 2 on PR #128): the pure queries
 dash), which ld answers and then exits without linking, as measured with
 the host's ld (`-v`, `-V`, `--verbose`, `--print-output-format`,
 `--print-memory-usage` and `--print-map` print and link). For deciding whether a link to `/dev/null` wrote its
-output (`linkerNoOutput`, `linkProduced`), where no stamp can tell, and
+output, or a staged link to its reserved staging file (`linkerNoOutput`,
+`linkProduced`; #385, a4), where no stamp or existence can tell, and
 whether an unstaged link's dependency file named after its output is
 written (`depNamesLinkOutput`). -/
 def ldNoOutputNames : List String :=
@@ -426,7 +432,7 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
     if let some w := forwardedDepOutput o then
       throw (forwardedDepMsg w)
     if let some w := bareDepOption o then
-      throw s!"lean-cc: '{w}': to generate dependencies you must specify either -M or -MM (as GCC's preprocessor refuses it)"
+      unless o.dryRun do throw (bareDepMsg w)
   if i.lang == .c && (hasDepFile o || o.saveTemps.isSome || o.cppOutArgs.contains "-H") then
     let pp := if o.saveTemps.isSome then auxBase o i ++ ".i" else scratch ++ ".i"
     if hasDepFile o then
@@ -654,9 +660,9 @@ def runOrDie (cmd : String) (args : Array String) (env : Array (String × Option
   if rc != 0 then die s!"lean-cc: '{cmd}' failed with exit status {rc}"
 
 /-- Write assembly to a file (`CUnit.writeFileChecked`), or to standard
-output for `-o -`. -/
+output for `-o -` (`CUnit.writeStdoutChecked`). -/
 def writeOut (path : String) (s : String) : IO Unit :=
-  if path == "-" then IO.print s else CUnit.writeFileChecked path s.toUTF8
+  if path == "-" then CUnit.writeStdoutChecked s.toUTF8 else CUnit.writeFileChecked path s.toUTF8
 
 /-- Run a plan, or print it under `-###`. Under `-v` each step is printed
 before it runs, and the host steps get `-v` too, so that their own
@@ -673,7 +679,7 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
     | .compile _ out source => writeOut out (← compile source)
     | .copy src dst =>
       let b ← IO.FS.readBinFile src
-      if dst == "-" then (← IO.getStdout).write b else CUnit.writeFileChecked dst b
+      if dst == "-" then CUnit.writeStdoutChecked b else CUnit.writeFileChecked dst b
     | .host stage cmd args side =>
       let args := if o.verbose && cmd == "gcc" then #["-v"] ++ args else args
       -- The link's messages and map in the C locale, which the driver
@@ -973,6 +979,14 @@ def stagingPath (out : String)
   catch e => s.cleanup; throw e
   return s
 
+/-- The map ld writes of the user's `-Map` operands, the last one (ld
+writes the last `-Map` alone), the driver's own private map (`ours`)
+left out (#385, a5). -/
+def userLastMap (o : Options) (ours : Option String := none) : Option String :=
+  ((parseLdForwarded (linkerWords o.items)).toOption.getD [] |>.filterMap fun
+    | .opt s (some v) _ => if s.slotName == "map" && some v != ours then some v else none
+    | _ => none).getLast?
+
 /-- Why a link staged under a temporary name (`stagingPath`) cannot be
 carried out as asked (PR 21's sixth review), given which names are
 directories (`isDir`): the linker derives some of its auxiliary outputs
@@ -988,9 +1002,7 @@ is not judged, nor is the driver's own private map (`ours`), given last
 (`linkerWords`, with their operands). -/
 def stagedLinkProblem (o : Options) (isDir : String → Bool) (ours : Option String := none) : Option String :=
   let as := (parseLdForwarded (linkerWords o.items)).toOption.getD []
-  let lastMap := (as.filterMap fun
-    | .opt s (some v) _ => if s.slotName == "map" && some v != ours then some v else none
-    | _ => none).getLast?
+  let lastMap := userLastMap o ours
   as.findSome? fun
     | .opt s (some v) ws =>
       let src := " ".intercalate ws
@@ -1007,11 +1019,10 @@ def stagedLinkProblem (o : Options) (isDir : String → Bool) (ours : Option Str
 
 /-- `stagedLinkProblem`, with the file system's directories. -/
 def checkStagedLink (o : Options) (ours : Option String := none) : IO Unit := do
-  let as := (parseLdForwarded (linkerWords o.items)).toOption.getD []
-  let mut dirs : List String := []
-  for a in as do
-    if let .opt s (some v) _ := a then
-      if s.slotName == "map" && (← System.FilePath.isDir v) then dirs := v :: dirs
+  -- Only the map ld writes is looked up (`userLastMap`).
+  let dirs ← match userLastMap o ours with
+    | some v => do pure (if ← System.FilePath.isDir v then [v] else [])
+    | none => pure []
   if let some e := stagedLinkProblem o (dirs.contains ·) ours then die e
 
 /-- How a staged link publishes its output `final` (PR 21's fifth

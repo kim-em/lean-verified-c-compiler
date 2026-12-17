@@ -122,9 +122,15 @@ file the driver reads: an unstaged link is given `-o a.out` explicitly
 `a.out`), and `-###` shows `-o a.out`. To a pure linker query
 (`-Wl,--version`) `defaultLinkOut` adds no `-o a.out` (a user's `-o` is
 kept): a query of foreign objects alone, such as Meson's probe, runs
-gcc's own line; one with recorded units is a link the check takes,
-and as ld writes no output it fails after the link (`the linker wrote no
-output`; `Driver.linkProduced`), an existing output left as it was. When `DEPENDENCIES_OUTPUT` or
+gcc's own line. A second deliberate difference: a final link the check
+takes (one with recorded units, in the check's scope) that is such a
+query fails once ld has answered (`the linker wrote no output`;
+`Driver.linkProduced`), an existing output left as it was, where GCC
+exits 0: a query is not a link, and nothing it would publish has been
+checked. A link the check does not take is refused or not as any other
+(a partial link, `-r`, is not checked; under
+`-fvcc-require-image-check` one outside the scope is refused before ld
+runs). When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
 lean-c-frontend (`-c`, `-S`, linking, `-fsyntax-only`, `--emit-c-unit`,
 `--check-image --c-unit`) is refused while either is set, to any value
@@ -466,8 +472,9 @@ writes an output; they get no note either. The exemption is for links
 with no C compiled in the invocation and no recorded unit among the
 inputs only: with a `.c` input the driver would compile it and then have
 no image to check, so such a final link is refused before anything
-runs, with or without the flag (PR #43's first review), and one of
-recorded objects fails after the link, which wrote no output. A partial link (`-r`) is not checked in any case (see
+runs, with or without the flag (PR #43's first review), and a final
+link of recorded objects the check takes fails once ld has answered,
+having written no output (*Inputs*). A partial link (`-r`) is not checked in any case (see
 below), so `-r -Wl,--version` with a `.c` input is not refused: the
 linker prints its version and writes no object (issue #65). The exempt set is kept
 conservative: `-Wl,-v` and `-Wl,-V` print the version and then link
@@ -1092,10 +1099,11 @@ is.
 * its recompiled assembly hashes differently from its record (the
   source, a header or an option changed since it was compiled): rebuild
   the object. A known limit: the record does not hold the translation
-  time, so a unit that uses `__DATE__` or `__TIME__` (or was compiled
-  under another `SOURCE_DATE_EPOCH`) recompiles with the link's and fails
-  this way unless the two agree (a refusal, never an unchecked image;
-  #385);
+  time, so the replay expands `__DATE__` and `__TIME__` with its own
+  (or that of the `SOURCE_DATE_EPOCH` in effect), and a unit whose
+  assembly then differs from its record's fails this way (a refusal,
+  never an unchecked image; #385). The standalone `--check-image` of a
+  recorded image has the same limit;
 * two units carry one tag (the same file compiled twice, for example
   with different `-D`), so their anchors would be ambiguous;
 * the link put a unit into the output that the pre-scan did not find,

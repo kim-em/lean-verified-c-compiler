@@ -322,22 +322,48 @@ same_as_gcc "-M -MF t.c -Wp,-MF,dep.d t.c: only dep.d is written" -M -MF t.c -Wp
 same_as_gcc "-M -MF main.S -Xpreprocessor -MF -Xpreprocessor dep.d main.S" -M -MF main.S -Xpreprocessor -MF -Xpreprocessor dep.d main.S
 same_as_gcc "-c -Wa,--MD=f.s,--MD=dep.d: only the last --MD is written" -c -Wa,--MD=f.s,--MD=dep.d main.S f.s
 # A dependency option without a dependency mode is refused for C, as by
-# GCC's preprocessor; with -MD it is taken (#385, a8).
+# GCC's preprocessor (#385, a8), though not by -###, which runs none.
+# -MF, -MT, -MQ and -MP are taken with -MD or -MMD; -MG only with -M or
+# -MM (GCC refuses -MD -MG itself).
 for f in "-MF x.d" "-MT tgt" "-MQ tgt" "-MP" "-MG"; do
   # shellcheck disable=SC2086
   same_as_gcc "-c $f t.c, no -MD: refused" -c $f t.c -o t.o
 done
-rm -rf "$work"; cp -a "$tmpl" "$work"
-(cd "$work" && "$cc" -c -MD -MF x.d -MT tgt t.c -o t.o) && has '^tgt: t\.c' < "$work/x.d" && pass "-c -MD -MF x.d -MT tgt t.c: written" || fail "-c -MD -MF -MT of C"
+same_as_gcc "-### -S -MP t.c: a plan, accepted" -### -S -MP t.c
+same_as_gcc "-c -MD -MG t.c: refused" -c -MD -MG t.c -o t.o
+same_as_gcc "-M -MG t.c: accepted" -M -MG t.c
+same_as_gcc "-MM -MG t.c: accepted" -MM -MG t.c
+for f in "-MD -MF x.d -MT tgt" "-MMD -MF x.d -MQ a\$b" "-MD -MF x.d -MP"; do
+  rm -rf "$work" "$out/gdep"; cp -a "$tmpl" "$work"
+  # shellcheck disable=SC2086
+  (cd "$work" && gcc "${base[@]}" -c $f t.c -o t.o) && cp "$work/x.d" "$out/gdep"
+  rm -rf "$work"; cp -a "$tmpl" "$work"
+  # shellcheck disable=SC2086
+  if (cd "$work" && "$cc" -c $f t.c -o t.o) && [ -s "$out/gdep" ] && cmp -s "$out/gdep" "$work/x.d"; then
+    pass "-c $f t.c: the dependency file GCC writes"
+  else fail "-c $f t.c: the dependency file differs from GCC's"; fi
+done
 # -MF - is standard output, never the object's file ./- (#385, a6).
 rm -rf "$work"; cp -a "$tmpl" "$work"
 if (cd "$work" && "$cc" -c -MD -MF - -o ./- t.c > "$out/mfstdout" 2>"$out/mf.err") && has 't\.c' < "$out/mfstdout" && file -b "$work/-" | has '^ELF'; then
   pass "-c -MD -MF - -o ./- t.c: the dependencies on standard output, the object at ./-"
 else fail "-c -MD -MF - -o ./-: $(head -1 "$out/mf.err"); stdout: $(head -1 "$out/mfstdout")"; fi
+# The control: -MF ./- names the object's file, so no rule is printed and
+# the object is kept (the default .d collision rule).
+rm -rf "$work"; cp -a "$tmpl" "$work"
+if (cd "$work" && "$cc" -c -MD -MF ./- -o ./- t.c > "$out/mfstdout" 2>"$out/mf.err") && [ ! -s "$out/mfstdout" ] && file -b "$work/-" | has '^ELF'; then
+  pass "-c -MD -MF ./- -o ./- t.c: nothing on standard output, the object at ./-"
+else fail "-c -MD -MF ./- -o ./-: $(head -1 "$out/mf.err"); stdout: $(head -1 "$out/mfstdout")"; fi
 # The same-file guard as GCC's: /dev/null as both is no collision, and an
 # absent input named as the output is (#385, a7).
 same_as_gcc "-E -x c /dev/null -o /dev/null" -E -x c /dev/null -o /dev/null
 same_as_gcc "-### -S missing.c -o missing.c: refused" -### -S missing.c -o missing.c
+# By real path: an output that is a symlink to the input is the input.
+rm -rf "$work"; cp -a "$tmpl" "$work"; ln -s t.c "$work/ln.c"
+(cd "$work" && gcc "${base[@]}" -### -S t.c -o ln.c >/dev/null 2>&1); rg=$?
+if (cd "$work" && ! "$cc" -### -S t.c -o ln.c > /dev/null 2>"$out/ln.err") && [ "$rg" -ne 0 ] && has 'same as output' < "$out/ln.err"; then
+  pass "-### -S t.c -o ln.c, ln.c a symlink to t.c: refused, as by GCC"
+else fail "-### -S t.c -o ln.c (gcc exit $rg): $(head -1 "$out/ln.err")"; fi
 
 echo "# -save-temps"
 same_as_gcc "-c -save-temps" -c -save-temps main.S f.s

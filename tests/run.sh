@@ -92,6 +92,8 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
+# sq WORD: WORD quoted for sh (a path written into a generated script).
+sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 # after PREFIX: the rest of each line of standard input that begins with
 # the literal string PREFIX (a path, which may hold regex characters), so
 # that only the rest is matched as a pattern.
@@ -709,7 +711,7 @@ else fail "freestanding: corrupted image: wrong diagnostic: $(head -3 "$out/badi
 #     that makes one directory, then refuses): the build fails and leaves
 #     no directory in TMPDIR (#385, a3).
 rm -rf "$out/mkt"; mkdir -p "$out/mkt/bin" "$out/mkt/tmp"
-printf '#!/bin/sh\nif [ -e "%s" ]; then echo "mktemp: refused" >&2; exit 1; fi\n: > "%s"\nexec %s "$@"\n' "$out/mkt/once" "$out/mkt/once" "$(command -v mktemp)" > "$out/mkt/bin/mktemp"; chmod +x "$out/mkt/bin/mktemp"
+printf '#!/bin/sh\nif [ -e %s ]; then echo "mktemp: refused" >&2; exit 1; fi\n: > %s\nexec %s "$@"\n' "$(sq "$out/mkt/once")" "$(sq "$out/mkt/once")" "$(sq "$(command -v mktemp)")" > "$out/mkt/bin/mktemp"; chmod +x "$out/mkt/bin/mktemp"
 if TMPDIR="$out/mkt/tmp" PATH="$out/mkt/bin:$PATH" "$cc" -nostdlib -fvcc-require-image-check "$fx/a.c" "$fx/b.c" "$out/putchar.o" -o "$out/mkt/free" 2>"$out/mkt/err"; then
   fail "freestanding: a failing second scratch allocation must fail the build"
 elif [ -e "$out/mkt/once" ] && grep -q "mktemp: refused" "$out/mkt/err" && [ -z "$(ls -A "$out/mkt/tmp")" ] && [ ! -e "$out/mkt/free" ]; then
@@ -970,13 +972,26 @@ else fail "separate link: a relative TMPDIR: $(head -3 "$out/stage.err"); $(ls -
 #     recorded directory fails; the caller's logs its runs from there.
 rm -rf "$sl/rp" "$sl/src/tools"; mkdir -p "$sl/rp/tools/bin" "$sl/src/tools/bin"
 printf '#!/bin/sh\necho "decoy gcc" >&2\nexit 1\n' > "$sl/src/tools/bin/gcc"; chmod +x "$sl/src/tools/bin/gcc"
-printf '#!/bin/sh\n[ "$(pwd -P)" = "%s" ] && echo replay >> "%s"\nexec %s "$@"\n' "$(cd "$sl/src" && pwd -P)" "$sl/rp/log" "$(command -v gcc)" > "$sl/rp/tools/bin/gcc"; chmod +x "$sl/rp/tools/bin/gcc"
+printf '#!/bin/sh\n[ "$(pwd -P)" = %s ] && echo replay >> %s\nexec %s "$@"\n' "$(sq "$(cd "$sl/src" && pwd -P)")" "$(sq "$sl/rp/log")" "$(sq "$(command -v gcc)")" > "$sl/rp/tools/bin/gcc"; chmod +x "$sl/rp/tools/bin/gcc"
 if (cd "$sl/rp" && PATH="tools/bin:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") \
    && [ -s "$sl/rp/log" ] && : > "$sl/rp/log" \
    && (cd "$sl/rp" && PATH="tools/bin:$PATH" "$cc" --check-image=app 2>>"$out/stage.err") && [ -s "$sl/rp/log" ]; then
   check_run "separate link: a relative PATH entry: the link and --check-image replay with the caller's gcc" "$sl/rp/app"
 else fail "separate link: a relative PATH entry: $(head -3 "$out/stage.err")"; fi
-rm -rf "$sl/src/tools"
+#     The control: with no gcc on the caller's PATH, the check fails before
+#     it enters the recorded directory, where the same relative entry names
+#     a gcc (here one that works and logs its runs).
+printf '#!/bin/sh\necho decoy >> %s\nexec %s "$@"\n' "$(sq "$sl/rp/decoy")" "$(sq "$(command -v gcc)")" > "$sl/src/tools/bin/gcc"
+rm -rf "$sl/rp/tools/bin/gcc" "$sl/rp/nogcc" "$sl/rp/decoy"; mkdir -p "$sl/rp/nogcc"
+(IFS=:; for d in $PATH; do for f in "$d"/*; do
+  case ${f##*/} in *gcc*|cc|c89|c99) ;; *) [ -x "$f" ] && [ ! -e "$sl/rp/nogcc/${f##*/}" ] && ln -s "$f" "$sl/rp/nogcc/${f##*/}" ;; esac
+done; done) 2>/dev/null
+if (cd "$sl/rp" && PATH="tools/bin:$sl/rp/nogcc" "$cc" --check-image=app 2>"$out/stage.err"); then
+  fail "separate link: no gcc on the caller's PATH: --check-image must fail"
+elif grep -q "is not found on PATH" "$out/stage.err" && [ ! -e "$sl/rp/decoy" ]; then
+  pass "separate link: no gcc on the caller's PATH: --check-image fails, the recorded directory's gcc not run"
+else fail "separate link: no gcc on the caller's PATH: $(head -3 "$out/stage.err"); decoy: $(cat "$sl/rp/decoy" 2>/dev/null)"; fi
+rm -rf "$sl/src/tools" "$sl/rp/nogcc"
 #     One source compiled twice (one tag): refused, its anchors would be
 #     ambiguous.
 printf 'int NAME(void) { return 1; }\n' > "$sl/src/twice.c"
@@ -1025,11 +1040,15 @@ else fail "separate link: discarded record: $(head -3 "$out/stage.err")"; fi
 #     A linker query writes no output: an existing output is neither read
 #     nor removed, and the staged link of recorded objects says so (the
 #     reserved staging file is no output of ld's; #385, a4).
-for q in --version --target-help; do
+#     ld answers each (its answer on standard output) before the driver
+#     fails; --print-sysroot may print an empty line.
+for q in --version --target-help --print-sysroot; do
+  case $q in --version) ans='GNU ld' ;; --target-help) ans='elf_x86_64' ;; *) ans='' ;; esac
   cp "$sl/app" "$sl/keep" && cp "$sl/app" "$sl/keep.orig"
-  if "$cc" "$sl/a.o" "$sl/b.o" -Wl,$q -o "$sl/keep" > /dev/null 2>"$out/stage.err"; then
+  if "$cc" "$sl/a.o" "$sl/b.o" -Wl,$q -o "$sl/keep" > "$out/stage.out" 2>"$out/stage.err"; then
     fail "separate link: a linker query ($q) of recorded objects must fail (no output)"
-  elif grep -q "the linker wrote no output" "$out/stage.err" && cmp -s "$sl/keep" "$sl/keep.orig"; then
+  elif grep -q "the linker wrote no output" "$out/stage.err" && cmp -s "$sl/keep" "$sl/keep.orig" \
+       && { [ -z "$ans" ] || grep -q "$ans" "$out/stage.out"; }; then
     pass "separate link: a linker query ($q) of recorded objects is no output, the existing checked output left alone"
   else fail "separate link: -Wl,$q of recorded objects: $(tail -2 "$out/stage.err")"; fi
 done
@@ -1683,17 +1702,28 @@ rm -f "$r11/pie2" "$r11/pie2.d"
 #     an error, not a short file reported as written: assembly, the
 #     dependency copy, --emit-c-unit, --emit-unit and the user's map copy
 #     (#385, a2). The map's failure publishes no image.
+# full_case NAME ARGS...: lean-cc ARGS, standard output to /dev/full,
+# fails with the device's error and publishes no new image at full-app.
+full_case() {
+  local name=$1; shift
+  if "$cc" "$@" > /dev/full 2>"$r11/err"; then fail "output to /dev/full ($name) reported as written"
+  elif grep -q "No space left on device\|resource exhausted" "$r11/err" && cmp -s "$r11/full-app" "$r11/full-app.orig"; then
+    pass "output to /dev/full ($name) is an error"
+  else fail "output to /dev/full ($name): $(head -3 "$r11/err")"; fi
+}
 if [ -c /dev/full ]; then
-  rm -f "$r11/full.o" "$r11/full-app"
-  for args in "-S $fx/a.c -o /dev/full" "-c -MD -MF /dev/full $fx/a.c -o $r11/full.o" \
-              "--emit-c-unit=$fx/a.c -o /dev/full" "--emit-unit=demo -o /dev/full" \
-              "-Wl,-Map=/dev/full $fx/a.c $fx/b.c -o $r11/full-app"; do
-    # shellcheck disable=SC2086
-    if "$cc" $args 2>"$r11/err"; then fail "output to /dev/full ($args) reported as written"
-    elif grep -q "No space left on device\|resource exhausted" "$r11/err" && [ ! -e "$r11/full-app" ]; then
-      pass "output to /dev/full (${args%% *} ...) is an error"
-    else fail "output to /dev/full ($args): $(head -3 "$r11/err")"; fi
-  done
+  rm -f "$r11/full.o"; printf 'old\n' > "$r11/full-app"; cp "$r11/full-app" "$r11/full-app.orig"
+  full_case "-S -o /dev/full" -S "$fx/a.c" -o /dev/full
+  full_case "-S -o -" -S "$fx/a.c" -o -
+  full_case "-c -MD -MF /dev/full" -c -MD -MF /dev/full "$fx/a.c" -o "$r11/full.o"
+  full_case "-MD -MF - link" -MD -MF - "$fx/a.c" "$fx/b.c" -o "$r11/full-app"
+  full_case "--emit-c-unit -o /dev/full" --emit-c-unit="$fx/a.c" -o /dev/full
+  full_case "--emit-c-unit" --emit-c-unit="$fx/a.c"
+  full_case "--emit-c-unit -o -" --emit-c-unit="$fx/a.c" -o -
+  full_case "--emit-unit -o /dev/full" --emit-unit=demo -o /dev/full
+  full_case "--emit-unit" --emit-unit=demo
+  full_case "-Wl,-Map=/dev/full" -Wl,-Map=/dev/full "$fx/a.c" "$fx/b.c" -o "$r11/full-app"
+  rm -f "$r11/full.o" "$r11/full-app" "$r11/full-app.orig"
 fi
 #     The replay and --emit-c-unit refuse to run the frontend's host
 #     preprocessor while DEPENDENCIES_OUTPUT or SUNPRO_DEPENDENCIES is set

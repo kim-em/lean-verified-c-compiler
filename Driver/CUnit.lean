@@ -204,6 +204,14 @@ handle's finaliser, which drops its result (#385, a2). -/
 def writeFileChecked (path : String) (bytes : ByteArray) : IO Unit :=
   IO.FS.withFile path .write fun h => do h.write bytes; h.flush
 
+/-- `bytes` written to standard output and flushed, so that a write error
+(`>/dev/full`) fails the command, as `writeFileChecked` does for a file
+(#442's first review). -/
+def writeStdoutChecked (bytes : ByteArray) : IO Unit := do
+  let h ← IO.getStdout
+  h.write bytes
+  h.flush
+
 /-- `s` quoted for the POSIX shell. -/
 def shQuote (s : String) : String := "'" ++ s.replace "'" "'\\''" ++ "'"
 
@@ -230,16 +238,18 @@ def replayCppScript (cc : String) : String :=
 caller's directory (`command -v`, as `exec` would search), made absolute:
 the replay runs it after entering the recorded directory
 (`withRecordedCwd`), where a relative `PATH` entry (`PATH=tools/bin:$PATH`)
-would name another directory (#385, a1). A name `PATH` does not find is
-kept as it is, and the run then fails as the link's would have. -/
+would name another directory (#385, a1). A name `PATH` does not find as
+a file fails here, before the recorded directory is entered, where the
+same search could find another compiler (#442's first review). -/
 def resolveHostCC (cc : String) : IO String := do
-  let r ← IO.Process.output { cmd := "sh", args := #["-c", "command -v -- \"$1\"", "sh", cc] }
+  let r ← IO.Process.output { cmd := "/bin/sh", args := #["-c", "command -v -- \"$1\"", "sh", cc] }
   let p := r.stdout.trimAscii.toString
-  if r.exitCode != 0 || p.isEmpty || p.contains '\n' then return cc
+  let missing := IO.userError s!"lean-cc: the host compiler '{cc}' is not found on PATH from {← IO.currentDir}, so the recorded unit cannot be recompiled"
+  if r.exitCode != 0 || p.isEmpty || p.contains '\n' then throw missing
   if p.startsWith "/" then return p
   -- A name with no `/` that `command -v` prints as it is is a builtin or
   -- function of `sh`, not a file; else relative to this directory.
-  if !p.contains '/' then return cc
+  if !p.contains '/' then throw missing
   return ((← IO.currentDir) / p).toString
 
 /-- The frontend's options for the record `r`: its options decoded and

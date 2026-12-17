@@ -299,8 +299,8 @@ def emitC (hostPieLevel : Options → IO Nat)
   | .ok o =>
     -- `-o -` is standard output, as the driver's (#187's twenty-first
     -- review).
-    (match out with | some f => if f == "-" then IO.print o.asm.print else CUnit.writeFileChecked f o.asm.print.toUTF8
-                    | none => IO.print o.asm.print)
+    (match out with | some f => if f == "-" then CUnit.writeStdoutChecked o.asm.print.toUTF8 else CUnit.writeFileChecked f o.asm.print.toUTF8
+                    | none => CUnit.writeStdoutChecked o.asm.print.toUTF8)
     return 0
   | .error e => fail e
 
@@ -446,7 +446,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
     return 1
   | none, some n =>
     match lookupUnit n >>= CompiledUnit.asm with
-    | .ok s => (match out with | some f => CUnit.writeFileChecked f s.toUTF8 | none => IO.print s); return 0
+    | .ok s => (match out with | some f => CUnit.writeFileChecked f s.toUTF8 | none => CUnit.writeStdoutChecked s.toUTF8); return 0
     | .error e => fail e
   | _, _ => fail "lean-cc: give exactly one of --check-image=FILE and --emit-unit=NAME"
 

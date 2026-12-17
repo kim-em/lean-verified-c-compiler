@@ -178,6 +178,9 @@ def cPreflight (o : Options) (fo : Except String LeanCFrontend.Options) : IO Uni
   if cs.any (·.path == "-") && !o.dryRun then
     die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
   if let some m := macroMapRefusal? o then die m
+  -- Before the freestanding startup is assembled (#442's first review).
+  if let some w := bareDepOption o then
+    unless o.dryRun do die (bareDepMsg w)
 
 
 /-- The identity of the file at `path` (device, inode, size and
@@ -511,14 +514,19 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- ld (2.40 and later) reads a `%` in a map's name as the output's
     -- name, so the private map's directory has none: in `/tmp` if
     -- `TMPDIR`'s path has one (#378's seventeenth review).
+    -- Each directory is registered as soon as it is made (#442's first
+    -- review: the one with `%` too, until it is removed).
     let mapDir ← if readsMap then do
         let d ← mkTempDir
+        scratchDirs.modify (·.push d)
         if d.contains '%' then
           IO.FS.removeDir d
-          some <$> mkTempDir (tmpdir := some "/tmp")
+          scratchDirs.modify (·.pop)
+          let d ← mkTempDir (tmpdir := some "/tmp")
+          scratchDirs.modify (·.push d)
+          pure (some d)
         else pure (some d)
       else pure none
-    if let some d := mapDir then scratchDirs.modify (·.push d)
     let mapFile := mapDir.map (· ++ "/link.map")
     -- Where the driver copies the private map to, for a link whose map it
     -- reads (`mapFile`): the user's `-Map` operand. Only a staged link
