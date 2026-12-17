@@ -698,6 +698,7 @@ class ConstExpr:
               ("<<", ">>"), ("+", "-"), ("*", "/", "%")]
 
     def __init__(self, toks):
+        self.toks = toks
         self.t = [x[2] for x in toks]
         self.kinds = [x[1] for x in toks]
         self.k = 0
@@ -792,7 +793,7 @@ class ConstExpr:
                 return None
             return self.small({"+": x, "-": -x, "!": int(not x), "~": ~x}[v])
         if v == "sizeof":
-            self.k = skip_unary([(0, kd, t) for kd, t in zip(self.kinds, self.t)], self.k + 1)
+            self.k = skip_unary(self.toks, self.k + 1)
             return None
         if v == "(":
             self.take()
@@ -978,7 +979,7 @@ def check(text, allow=()):
                 # (`sizeof(char[])`), both refused.
                 vla = empty = False
                 grouped = False
-                arr_bound = None
+                arr_bound, arr_unknown = None, False
                 while any(b in names for b in base) and j < len(toks) and (
                         toks[j][2] in ("*", "(") + quals or toks[j][2] == ")" and depth > 0
                         or toks[j][2] == "["):
@@ -986,9 +987,16 @@ def check(text, allow=()):
                         grouped = True
                     if toks[j][2] == "[":
                         if not arr and not stars:
-                            # The array's own bound, for a compound literal.
-                            arr_bound = int_value(toks[j + 1][2]) if j + 2 < len(toks) and toks[j + 1][1] == "num" \
-                                and toks[j + 2][2] == "]" else None
+                            # The array's own bound, for a compound literal:
+                            # a constant, none (`[]`, completed by the list),
+                            # or one this check cannot evaluate (`[1+1]`).
+                            if j + 1 < len(toks) and toks[j + 1][2] == "]":
+                                arr_bound = None
+                            elif j + 2 < len(toks) and toks[j + 1][1] == "num" and toks[j + 2][2] == "]":
+                                arr_bound = int_value(toks[j + 1][2])
+                                arr_unknown = arr_bound is None
+                            else:
+                                arr_unknown = True
                         arr = arr or not stars
                         # A bound naming a variable, or an empty one of the
                         # operand's own array type (`char[]`; not `int
@@ -1017,7 +1025,7 @@ def check(text, allow=()):
                     # initialiser constraints (`sizeof (char[2]){1, 2, 3}`,
                     # init.excess): a list that fits, without designators.
                     elems = list_elements(toks, j + 1)
-                    if elems is None or arr_bound is not None and elems > arr_bound:
+                    if elems is None or arr_unknown or arr_bound is not None and elems > arr_bound:
                         errs.append((ln, "compound literal list beyond its array"))
                 if any(b in names for b in base) and j < len(toks) and toks[j][2] == ")" and not (
                         prev and (prev[1] == "id" and prev[2] not in C_KEYWORDS or prev[2] == ")"

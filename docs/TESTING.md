@@ -178,7 +178,8 @@ none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
 quick mode applies it to 1200 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check to
-120. Pointer subtraction is excluded by construction: every `-` the
+240 (the 120 default programs, and the 120 large `+strinit,+loops,+switch`
+programs the real check also takes, so both checks see the same sources). Pointer subtraction is excluded by construction: every `-` the
 generator writes has `int` operands.
 
 The operators covered are `+ - * / %`, the comparisons, `&& || !`,

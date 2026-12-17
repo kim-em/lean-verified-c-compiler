@@ -36,6 +36,12 @@ def t(name, cond):
         fails += 1
 
 
+def write(p, text):
+    with open(p, "w") as f:
+        f.write(text)
+    return p
+
+
 def script(d, name, body):
     p = os.path.join(d, name)
     with open(p, "w") as f:
@@ -964,6 +970,16 @@ def run(d):
           ("int f(void) { return sizeof \"x\"[0]++; }\n", ("strinit",)),
           ("int f(void) { return sizeof (char[2]){1, 2}; }\n", ("strinit",)),
           ("int f(void) { return sizeof (int[]){1, 2}; }\n", ("ints",)))))
+    noarr = [gen_slice.generate(s, gen_slice.parse_features("-arrays,+strinit"), "medium") for s in range(10)]
+    t("generator: -arrays,+strinit still defines dt_idx for string subscripts, and gcc accepts the programs",
+      all("dt_idx(" in x and "int dt_idx(" in x for x in noarr)
+      and all(harness.run(["gcc", "-std=gnu17", "-fsyntax-only", "-w", write(os.path.join(d, f"noarr{k}.c"), x)])[0] == 0
+              for k, x in enumerate(noarr)))
+    t("lexical slice check: array compound literals under sizeof with a bound it cannot evaluate refused (round 31)",
+      bool(check_slice.check("int f(void) { return sizeof (char[1+1]){1,2,3}; }\n", ("strinit",)))
+      and not check_slice.check("int f(void) { return sizeof (char[]){1,2,3} + sizeof (char[2]){1}; }\n", ("strinit",)))
+    t("lexical slice check: a bound of many sizeof terms is evaluated in linear time",
+      not check_slice.check("int f(void) { int a[" + " + ".join(["sizeof(0,1)"] * 20000) + " + (0 && (1, 2))]; return 0; }\n", ("ints",)))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",
