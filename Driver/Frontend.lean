@@ -636,10 +636,11 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
   for d in shownDiagnostics fo.noWarnings ds do IO.eprintln d.render
   let some p := p? | return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
   if ds.any (·.severity == .error) then return .error s!"lean-cc: {path}: rejected by lean-c-frontend"
-  -- C17 6.8.5p3, which elaboration erases for function declarators. A
-  -- backstop: the pinned frontend rejects these itself ([stmt.for-decl]),
-  -- so no source reaches it through the current frontend; it is tested on
-  -- syntax trees (tests/lean/DriverTests.lean, for_decl_functions).
+  -- C17 6.8.5p3, which elaboration erases for function declarators. The
+  -- pinned frontend rejects a clause 1 that declares no object itself
+  -- ([stmt.for-decl]); a function declarator beside an object
+  -- (`for (int x = 0, g(void); ...)`) reaches this check (tests/run.sh,
+  -- forfnmix.c; tests/lean/DriverTests.lean, for_decl_functions).
   let fds := match r.tu with
     | some tu => forDeclFunctions tu
     | none => #[]

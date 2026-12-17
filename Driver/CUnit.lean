@@ -240,24 +240,60 @@ def withRecordedSearchPaths {α : Type} (r : UnitRecord.Record) (act : IO α) : 
   finally
     for (v, val) in saved do set v val
 
+/-- The device and inode of the working directory (`stat -L -c %d:%i .`),
+or none if `stat` cannot say. -/
+def cwdId : IO (Option String) := do
+  let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", "."],
+                                env := #[("LC_ALL", some "C")] }
+  let id := out.stdout.trimAscii.toString
+  return if out.exitCode == 0 && !id.isEmpty then some id else none
+
+/-- The variables naming the directory of the frontend's own headers
+(`CFrontend.Headers.directory`: `XDG_CACHE_HOME`, else `HOME`). -/
+def cacheDirVars : List String := ["XDG_CACHE_HOME", "HOME"]
+
 /-- Run `act` in the record `r`'s working directory, and return to the
-driver's afterwards, or say why that directory cannot be entered. The
-frontend's built-in preprocessor (its default, `CFrontend.Options.cpp`)
-reads the source, the `-include` files and the relative directories of
-`-I` and of the include-path variables against the process's working
-directory, and the frontend's options have none, so the replay runs in
-the recorded one: the paths are read as spelled, as at the compile, and
-`__FILE__` is spelled as given. The replays run one after the other, and
-every path the driver keeps across one is absolute (the scratch
-directory, `Driver.mkTempDir`; the output). -/
+driver's afterwards, or say why that directory cannot be entered or the
+driver's cannot be returned to. The frontend's built-in preprocessor (its
+default, `CFrontend.Options.cpp`) reads the source, the `-include` files
+and the relative directories of `-I` and of the include-path variables
+against the process's working directory, and the frontend's options have
+none, so the replay runs in the recorded one: the paths are read as
+spelled, as at the compile, and `__FILE__` is spelled as given.
+
+What is the caller's stays the caller's: a relative `XDG_CACHE_HOME` or
+`HOME` (`cacheDirVars`, where the frontend writes its own headers) is
+read against the driver's directory for the replay, and set back
+afterwards; and the directory returned to must be the one left (its
+device and inode, `cwdId`): a directory replaced at its path meanwhile
+is refused, so no later relative path of the caller's is read in another
+directory. Within `act`, no path relative to the caller's directory may
+be resolved. -/
 def withRecordedCwd {α : Type} (r : UnitRecord.Record) (act : IO (Except String α)) :
     IO (Except String α) := do
   let saved ← IO.currentDir
+  let some id ← cwdId | return .error s!"the driver's working directory {saved} cannot be identified"
+  let vars ← cacheDirVars.mapM fun v => return (v, ← IO.getEnv v)
+  let set (v : String) (val : Option String) : IO Unit :=
+    match val with
+    | some x => Std.Async.System.setEnvVar v x
+    | none => Std.Async.System.unsetEnvVar v
   match ← (IO.Process.setCurrentDir r.cwd).toBaseIO with
   | .error e => return .error s!"its working directory {r.cwd} cannot be entered: {e}"
   | .ok () => pure ()
-  try act
-  finally IO.Process.setCurrentDir saved
+  for (v, val) in vars do
+    if let some x := val then
+      if !x.isEmpty && !x.startsWith "/" then set v (some (saved / x).toString)
+  let res ← act.toBaseIO
+  for (v, val) in vars do set v val
+  match ← (IO.Process.setCurrentDir saved).toBaseIO with
+  | .error e => return .error s!"the driver's working directory {saved} cannot be returned to: {e}"
+  | .ok () => pure ()
+  if (← cwdId) != some id then
+    return .error s!"the driver's working directory {saved} was replaced during the replay"
+  match res with
+  | .ok x => return x
+  | .error e => throw e
 
 /-- Run `k` with the frontend's options for the record `r` (`replayOptions`),
 its preprocessor the replay's (`replayCppScript`, written in a private
@@ -266,8 +302,10 @@ variables the record's (`withRecordedSearchPaths`), in the record's
 working directory (`withRecordedCwd`), or say why the record's options are
 not ones the frontend takes, or its directory cannot be entered.
 Invariant of the working-directory change: no replay runs concurrently
-with another task of the driver, and every path the caller holds across
-the call is absolute. The driver's `scratch`
+with another task of the driver, and no path relative to the caller's
+directory is resolved within the call (a relative path the caller keeps,
+such as the output or `--check-image`'s image, is read only after it,
+back in the caller's directory, `withRecordedCwd`). The driver's `scratch`
 is `Driver.mkTempDir`, which makes it in the stable root as every scratch
 directory of the build (PR #43's fourth review), so that neither the
 script run nor the recursive removal is in a directory another user can

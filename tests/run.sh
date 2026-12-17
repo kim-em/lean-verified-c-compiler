@@ -888,7 +888,10 @@ mkdir -p "$sl/third"
 (cd "$sl" && "$cc" -fvcc-require-image-check a.o b.o -o app-rel) 2>"$out/stage.err" \
   && { "$sl/app-rel" > /dev/null; [ $? = "$exp_rc" ]; } \
   && (cd "$sl/third" && "$cc" --check-image=../app-rel) 2>>"$out/stage.err" \
-  && pass "separate link: a link with a relative -o, and --check-image of it from a third directory by a relative path" \
+  && rm -rf "$sl/third/xdg" "$sl/src/xdg" \
+  && (cd "$sl/third" && XDG_CACHE_HOME=xdg "$cc" --check-image=../app-rel) 2>>"$out/stage.err" \
+  && [ -d "$sl/third/xdg/cfrontend" ] && [ ! -e "$sl/src/xdg" ] \
+  && pass "separate link: a link with a relative -o, and --check-image of it from a third directory by a relative path (a relative XDG_CACHE_HOME is the caller's)" \
   || fail "separate link: relative -o and --check-image from a third directory: $(head -3 "$out/stage.err")"
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
@@ -2222,15 +2225,23 @@ done
 # A for clause 1 declares only auto or register objects (C17 6.8.5p3):
 # a function declarator there is rejected by lean-c-frontend itself
 # ([stmt.for-decl], "declares no object"), under -fsyntax-only and -c, as
-# by gcc; a valid clause 1 with a typedef name is accepted. The driver's
-# own check of the syntax tree (forDeclFunctions, "violates a constraint
-# (C17 6.8.5p3)") stays behind it, and is tested on syntax trees in
-# tests/lean/DriverTests.lean (for_decl_functions).
+# by gcc; a valid clause 1 with a typedef name is accepted. A function
+# declarator beside an object (forfnmix.c), which the frontend's check
+# does not see, is rejected by the driver's own check of the syntax tree
+# (forDeclFunctions, "violates a constraint (C17 6.8.5p3)"; also tested
+# on syntax trees in tests/lean/DriverTests.lean, for_decl_functions).
 printf 'typedef int F(void);\nint main(void) { for (int x = 0; x < 1; x++) for (F g; 0;) ; return 0; }\n' > "$out/forfn.c"
 for m in -fsyntax-only -c; do
   if "$cc" -std=c17 $m "$out/forfn.c" -o "$out/forfn.o" 2>"$out/s1.err" || gcc -std=c17 -fsyntax-only "$out/forfn.c" 2>/dev/null; then fail "intake: forfn.c must be rejected by lean-cc $m and gcc"
   else grep -q "^$out/forfn.c:2:.*\[stmt\.for-decl\]" "$out/s1.err" && grep -q "for' loop initial declaration declares no object" "$out/s1.err" && grep -q "^lean-cc: $out/forfn.c: rejected by lean-c-frontend$" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
     && pass "intake: a function declared in a for clause 1 is rejected by the frontend ($m), as by gcc" || fail "intake: forfn.c $m: $(head -3 "$out/s1.err")"; fi
+done
+printf 'int main(void) { for (int x = 0, g(void); x < 1; ++x) ; return 0; }\n' > "$out/forfnmix.c"
+for m in -fsyntax-only -c; do
+  if "$cc" -std=c17 $m "$out/forfnmix.c" -o "$out/forfnmix.o" 2>"$out/s1.err" || gcc -std=c17 -fsyntax-only "$out/forfnmix.c" 2>/dev/null; then fail "intake: forfnmix.c must be rejected by lean-cc $m and gcc"
+  else grep -q "^$out/forfnmix.c:1:34: error: .*(C17 6.8.5p3).*\[stmt\.for-decl\]" "$out/s1.err" \
+      && grep -q "^lean-cc: $out/forfnmix.c: violates a constraint (C17 6.8.5p3) that the elaborated program no longer shows$" "$out/s1.err" && [ ! -e "$out/forfnmix.o" ] \
+    && pass "intake: a function declared beside an object in a for clause 1 is rejected by the driver's check ($m), as by gcc" || fail "intake: forfnmix.c $m: $(head -3 "$out/s1.err")"; fi
 done
 printf 'typedef int I;\nint main(void) { int s = 0; for (register I i = 0, j = 2; i < j; i++) s += i; return s; }\n' > "$out/forobj.c"
 "$cc" -std=c17 -fsyntax-only "$out/forobj.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] && gcc -std=c17 -fsyntax-only "$out/forobj.c" \

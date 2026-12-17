@@ -11,6 +11,7 @@
 # Run by scripts/audit.sh.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
+python3 -I -c 'import tomllib' 2>/dev/null || { echo "exe-imports: python3 has no tomllib (Python 3.11 or later is needed to read lakefile.toml; docs/TOOLCHAIN.md)" >&2; exit 2; }
 exe_root=$(python3 -I -c 'import tomllib
 exes = [e for e in tomllib.load(open("lakefile.toml", "rb")).get("lean_exe", []) if e.get("name") == "lean-cc"]
 if len(exes) != 1 or "root" not in exes[0]: raise SystemExit(1)
@@ -20,7 +21,7 @@ LAKE_RESTORE_ARTIFACTS=true lake build "$exe_root" >/dev/null 2>&1 || { echo "ex
 lake env lean --run scripts/ExeImports.lean "$exe_root" || status=1
 
 # Self-test: probe modules compiled in the scratch directory with `lean -o`.
-scratch=$(mktemp -d)
+scratch=$(mktemp -d) && [ -n "$scratch" ] && [ -d "$scratch" ] || { echo "FAIL exe-imports selftest: cannot make a scratch directory"; exit 1; }
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/src/ExeProbe" "$scratch/lib/ExeProbe"
 printf 'import Driver.UnitRecord\n' > "$scratch/src/ExeProbe/Ok.lean"

@@ -1184,8 +1184,18 @@ directory, so the program it runs is a script in a private directory
 scratch directory, `Driver.mkTempDir`) that changes to the recorded
 directory, clears `DEPENDENCIES_OUTPUT` and `SUNPRO_DEPENDENCIES` (so that
 the replay writes no dependency file, in a link and under
-`--check-image=FILE`), and runs gcc; the driver's own directory does not
-change. The frontend's guard against those two variables
+`--check-image=FILE`), and runs gcc: the frontend's probe of the host
+compiler and the dependency listing of the replay run through it. The
+frontend's built-in preprocessor, its default, which elaborates the
+replay, reads against the process's own directory, so the driver enters
+the recorded directory for the replay and returns afterwards
+(`CUnit.withRecordedCwd`): a directory that cannot be entered is refused;
+a relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes its own
+headers) is read against the driver's directory meanwhile; and a
+driver's directory replaced at its path during the replay (another
+device or inode on return) is refused, so that no later relative path
+(the output, a `-Wl,-Map` file, `--check-image`'s image) is read in
+another directory. The replays run one after the other. The frontend's guard against those two variables
 (`frontendSlice`, which refuses a compile and `--check-image --c-unit`
 while either is set) sees them unset in a replay (`CUnit.replayGetEnv`),
 as its preprocessor does, so a replay is not refused for them.
