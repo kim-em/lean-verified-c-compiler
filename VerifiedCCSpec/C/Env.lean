@@ -155,7 +155,9 @@ program occupies, at which the environment never allocates):
 * a write hits a byte of a live, shared, writable object;
 * an allocation creates an object owned by the environment (`.envHeap`),
   of positive size, outside the image's area, at an address valid for it,
-  shared and exposed from the start: the units can reach it only through
+  that leaves the units' unrevealed objects room below the bound while
+  they had it (`KeepsBound`, issue #309), shared and exposed from the
+  start: the units can reach it only through
   the addresses the environment gives them; not volatile (allocated
   storage has no declared type, so it is no object defined with a
   volatile type, C17 6.7.3p6, 6.5p6);
@@ -169,6 +171,8 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | alloc {m m' a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
       (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
       ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) →
       EnvOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops m' →
       EnvOps A m (.alloc a n :: ops) m'
@@ -180,7 +184,7 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
 /-- The environment's operations break its contract: the first operation
 that is not permitted (a read or write outside live shared memory, a
 write to a read-only object, an allocation that meets the image's area
-or has no valid address, a free of something that is not a live object
+or has no valid address that keeps the bound, a free of something that is not a live object
 it allocated) comes after operations that were. As in the spike, a read that disagrees with the
 memory before any violation makes the response impossible: it is neither
 accepted nor a violation. -/
@@ -193,10 +197,15 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
       EnvBadOps A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvBadOps A m (.write a v :: ops)
   | allocBad {m a n ops} : (n = 0 ∨ (∃ i, i < n ∧ A (a + i)) ∨
       ∀ blk, (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
-      ¬ ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a) → EnvBadOps A m (.alloc a n :: ops)
+      ¬ (ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a ∧
+        KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+          { blk with addr := some a, exposed := true, shared := true }))) →
+      EnvBadOps A m (.alloc a n :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
       (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
       ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) →
       EnvBadOps A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops →
       EnvBadOps A m (.alloc a n :: ops)
@@ -215,6 +224,37 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   /-- Ending the main thread before the process (`EnvOp.threadExit`) is
   never permitted either. -/
   | threadExit {m ops} : EnvBadOps A m (.threadExit :: ops)
+
+/-- **The environment's operations need an address the units have no
+room for** (issue #309, R1b; docs/design/RESOURCE-FAULT.md): the
+operations before it are permitted, and a read of a live shared byte
+needs its pointer fragment exposed (`ReadOK`: `ExposeFrags`, then the
+closure), which no reveal can do, because the fragment's block can no
+longer be placed below the bound. Only a memory with no bounded
+placement reaches this: in one with a bounded placement every live
+block can be revealed. The units, not the environment, ran out of
+address space, so a permitted response that reaches it is undefined
+(`Step.envPlaceUB`), not a violation. As for `EnvBadOps`, a read that
+disagrees with memory before it makes the response impossible. -/
+inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
+  | readPlace {m a v ops b blk base} : SharedAt m a b blk base →
+      (¬ ∃ m₁ m', ExposeFrags m [blk.contents (a - base)] m₁ ∧ ExposeClosure [] m₁ m') →
+      EnvPlaceFail A m (.read a v :: ops)
+  | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvPlaceFail A m₁ ops → EnvPlaceFail A m (.read a v :: ops)
+  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
+      EnvPlaceFail A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvPlaceFail A m (.write a v :: ops)
+  | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
+      (m.alloc n 1 [] (.object true) .envHeap).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 [] (.object true) .envHeap).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) →
+      EnvPlaceFail A ((m.alloc n 1 [] (.object true) .envHeap).1.update m.next
+        { blk with addr := some a, exposed := true, shared := true }) ops →
+      EnvPlaceFail A m (.alloc a n :: ops)
+  | free {m a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
+      EnvPlaceFail A (m.free b blk) ops → EnvPlaceFail A m (.free a :: ops)
+  | output {m fd v ops} : EnvPlaceFail A m ops → EnvPlaceFail A m (.output fd v :: ops)
+  | input {m fd v ops} : EnvPlaceFail A m ops → EnvPlaceFail A m (.input fd v :: ops)
 
 /-- **The memory as the environment sees it**: `m` with the definitions
 the execution's external calls fixed (`Mem.extDefs`) erased. They are

@@ -371,6 +371,16 @@ def recordEv : List Frame → Event → List Frame
   | .asm info ins hist rs ds k a :: stk, ev => .asm info ins (hist ++ [ev]) rs ds k a :: stk
   | [], _ => []
 
+/-- The environment's operations of a response that `Mem.EnvOps`
+checks, and that the units' running out of address space can make
+undefined (`Step.envPlaceUB`): every such response but an `asm` block's
+(`Mem.AsmOps`) and a call in to a definition outside the ABI relation's
+domain, which is the environment's violation whatever it carries
+(`Event.callInUncovered`). -/
+def envRespOps : Event → Option (List EnvOp)
+  | .extRet _ ops | .callIn _ _ ops | .exit _ ops | .abort ops | .envStep ops => some ops
+  | _ => none
+
 /-- The response `ev`, after the trace `log`, is allowed by the contract
 of the innermost pending external call or `asm` block (`EnvSpec.asm`;
 for a block, also by its permissions, `asmRespOK`), or, when nothing is
@@ -1168,6 +1178,20 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
         ¬ ContractOK E log stk (.envStep ops))
   | _ => False
 
+/-- **The response `ev` is one the units could be undefined at**
+(`Step.envPlaceUB`): it has the shapes a response must have to be
+possible (`RetShape`, `CallInShape`, as for `EnvViolation`), and a call
+in is to a definition in the ABI relation's domain (as for `Step.callIn`;
+a call in to any other address is the environment's violation whatever
+it carries). -/
+def EnvRespOK (stk : List Frame) (m : Mem) : Event → Prop
+  | .extRet r _ => RetShape L stk r
+  | .callIn f args _ => ∃ u d body, CallInTarget L m f u d body ∧
+      DefCovered L.target (L.comps u) (L.enums u) d.type body = true ∧
+      body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic) =
+        args.map (fun a => some a.shape)
+  | _ => True
+
 /-- The environment broke the contract of the innermost pending `asm`
 block with `ev` (docs/C-SEMANTICS.md, *Inline assembly*): an `asmRet` or
 `asmStep` when no block is pending; operations outside the block's
@@ -1904,12 +1928,17 @@ inductive Step : State → Option Event → State → Prop
   left below the bound for it (explicit restriction: docs/C-SEMANTICS.md,
   *Restrictions*, 1 (b); issue #309). Unrevealed blocks are not bounded
   in total (`Block.Fits`), so a reveal can find the revealed blocks
-  filling the address space. A result type with no ABI value is outside
-  the domain, as for `retOutUB`. -/
-  | retOutShareUB {v k a stk m m₁ r} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
+  filling the address space. The value converts, but no conversion is
+  followed by a closure: as for every placement fallback, only when no
+  choice of addresses succeeds (docs/C-SEMANTICS.md, *Lazy addresses*),
+  so a return that one choice completes is never undefined because
+  another fails. A result type with no ABI value is outside the domain,
+  as for `retOutUB`. -/
+  | retOutShareUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       noAbiTy L.target a.fn.type.ret.ty = false →
-      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r →
-      (¬ ∃ m₃, (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong
+      (∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) →
+      (¬ ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+        (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong
   -- The environment.
   /-- The innermost external call returns, after the environment's
   operations, as its contract allows. The call's operands are settled,
@@ -1984,6 +2013,22 @@ inductive Step : State → Option Event → State → Prop
         (.wait (.pending f args (hist ++ [.envStep ops]) rt e c k a :: stk) m₁)
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
+  /-- A response the contract allows whose operations read a pointer
+  fragment of a block that cannot be revealed, no address being left
+  below the bound for it (explicit restriction: docs/C-SEMANTICS.md,
+  *Restrictions*, 1 (b); issue #309): the units ran out of address space,
+  so the response is undefined, not the environment's violation
+  (`Mem.EnvPlaceFail`). As for every placement fallback, only when no
+  choice of addresses makes the operations succeed (`Mem.EnvOps`). The
+  response has the shapes of a possible one, and a call in is to a
+  covered definition (`EnvRespOK`). A response the contract forbids, or
+  any other, is then impossible, as one whose read disagrees with memory
+  is. The operations
+  of an `asm` block are not among these: they come after every live
+  block is placed (`Mem.AllPlaced`). -/
+  | envPlaceUB {stk m ev ops} : envRespOps ev = some ops → ContractOK E log stk ev → EnvRespOK L stk m ev →
+      m.EnvPlaceFail E.imageArea ops → (¬ ∃ m₁, m.EnvOps E.imageArea ops m₁) →
+      Step (.wait stk m) (some ev) .wrong
   -- Statement expressions (GNU; docs/C-SEMANTICS.md, *Statement expressions*).
   /-- A statement expression `({ ... })` at an evaluable position (GCC's
   manual, *Statement Exprs*): as with a function call, its evaluation is

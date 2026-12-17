@@ -433,6 +433,23 @@ theorem placement_of_consistent {m : Mem} (h : ∃ pl, Consistent m pl) : ∃ pl
   · obtain ⟨pl, hc, hbd⟩ := hb; exact ⟨pl, placement_of_bounded hc hbd⟩
   · obtain ⟨pl, hc⟩ := h; exact ⟨pl, hc, fun h' => absurd h' hb⟩
 
+/-- **A step from `m` to `m'` keeps the bound** (issue #309): if `m` has
+a bounded consistent placement, so does `m'`. The rules whose result is
+not an allocation of the units' own objects ask this of the memory
+before them: an environment allocation (`EnvOps.alloc`) and the
+placement of the program's arguments (`ArgsMem`). Without it such a step
+could take the only bounded room an unrevealed object of the units
+needs and push that object above the bound, making a memory that was
+bounded, and so defined as before #309, unbounded (decision 72). -/
+def KeepsBound (m m' : Mem) : Prop :=
+  (∃ pl, Consistent m pl ∧ Bounded m pl) → ∃ pl, Consistent m' pl ∧ Bounded m' pl
+
+/-- A memory with a bounded consistent placement is reached by a step
+that keeps the bound. -/
+theorem keepsBound_of_bounded {m m' : Mem} (h : ∃ pl, Consistent m' pl ∧ Bounded m' pl) :
+    KeepsBound m m' :=
+  fun _ => h
+
 /-- A valid address for block `b`: a nonzero multiple of its alignment,
 below the bound of the address space (`addrBound`), disjoint from every
 revealed block whose lifetime overlaps, and its address in some
