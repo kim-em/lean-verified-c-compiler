@@ -165,7 +165,7 @@ but a rewrite that is exact only below it is simplest to prove there.
   tail calls) is optional, and is switched by the level where it is
   chosen, so `-O0` gets none of it. Because
   `O0` is the driver's default, every test that is meant to exercise the
-  passes passes `-O1` (or higher) explicitly (section 6).
+  passes passes an enabling level, initially `-O1`, explicitly (section 6).
 * **F4. Backward simulations throughout** (COMPILER-ARCH.md, D6). Every
   `Cfg` and `Mx` pass is proved by a `Sem.BSim` from the output to the
   input, then `BSim.refines`: that is the framework's chosen proof
@@ -260,7 +260,7 @@ def Opt.Result.body {f} : Opt.Result f → Cfg.Func
   | .changed f' _ => f' | .noChange => f | .fallback => f
 
 structure Opt.Pass where
-  name   : String
+  name   : String   -- unique within a pipeline: the report's key
   /-- Unit-wide inputs (the unit itself, for passes that read callees,
   and the witness plan of the kept imports), computed once per unit. -/
   prep   : Cfg.Unit → Opt.UnitCtx
@@ -540,7 +540,9 @@ is not affected. `P.x64 g` is that application: for a pass that proves
 `X64Keeps` outright it is `P.unit g`, with no runtime check; for a pass
 that needs one it is `P.unit g` if that keeps `ShapeExtra` and
 `progExtra`, and `g` otherwise. `checkLinearised` still runs once after
-the last pass (F1). A residual shape check, where a
+the last pass (F1). A runtime check added for this is linear like the
+checkers (section 5), with indexed lookups, not `ShapeExtra.check`'s
+list scans. A residual shape check, where a
 certificate's type leaves one (F6), comes first and yields the
 internal-error result, so a malformed certificate is never hidden as
 `noChange` or `fallback`.
@@ -562,7 +564,9 @@ dataflow certificate is the analysis's fact at the start of each block.
 The checker verifies, in **one pass over the blocks**, that these facts
 are a post-fixpoint of the transfer functions and that each rewritten
 instruction is justified by the fact at its point. It never iterates.
-The analysis, which iterates, is native unverified code. Only its
+The analysis, which iterates, is native unverified code. The checker
+discharges semantic soundness; the producer still owes that no
+malformed-certificate result is reachable (F6), and otherwise only its
 completeness is at stake, and that is observed and measured, not proved (section 6).
 
 **Reporting.** `X64.Obj` gains a compiler-side field with each pass's
@@ -775,7 +779,7 @@ pass owes (section 6).
 | 5 | M3 | Keep scalar locals whose address does not escape in temporaries | proved | the largest middle-end item (proxy: volatile locals cost `gcc -O1` 1.59×) | high | open: enabled with threads only once write-backs are shown to cover every observation by another thread or its contracts |
 | 6 | M4b, M4a | Remove dead pure instructions; substitute single-use pure temporaries | proved | small to medium after M3 | low, medium | none |
 | 7 | M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | validated | small before M3, medium after it | medium | none |
-| 8 | B4a–c | Strength reduction: multiplication by powers of two, division and remainder by constants | rule | B4a small; B4b, B4c large on division-heavy code, none elsewhere | low to medium | none |
+| 8 | B4a–c | Strength reduction: multiplication by powers of two, division and remainder by constants | rule (B4c also an `Mx` operation, proved inside `Emit.correct`) | B4a small; B4b, B4c large on division-heavy code, none elsewhere | low to medium | none |
 | 9 | B5 | Operands in place; redundant zero-extensions dropped | emission | large: most of the 42 % moves and 7 % zero-extensions | high | none |
 | 10 | M6 | Global value numbering | validated | medium: repeated pure arithmetic | medium | none |
 | 11 | M7a, M7b | Loop-invariant code motion of pure expressions; induction-variable simplification of addresses | validated | medium on loops, after M3 | medium | none |
@@ -865,11 +869,12 @@ states and proves it, or answers it; none changes the framework.
   one live instance per loop, indices that do not wrap.
 * **M8**: only direct `.slot s` stores.
 * **M9**: fresh temporaries and slots, bound and freed as the call
-  did; `refs` stated modulo the function; no inlining of non-void
+  did; slot references following the remapping, symbol and call
+  obligations unit-wide (section 2.1); no inlining of non-void
   callees that can fall off the end or of functions with address-taken
   labels.
 * **B4**: 64-bit division by constants needs a new high-half `Mx`
-  multiply.
+  multiply, whose emission is proved inside `Emit.correct`.
 * **B7**: the caller's live objects stay alive (C17 6.2.4p6, p7 for
   VLAs) and at
   constant addresses (6.2.4p2).
@@ -1076,7 +1081,8 @@ removed to pay for it without a measurement.
   run covers it; once they diverge, the gate runs at an enabling level
   for each distinct shipped pipeline. So the nightly workflow's direct
   invocations are covered as well. They fail
-  unless every unit's report has a record for every pass of the level,
+  unless every unit's report has exactly one record for each scheduled
+  pass of the level (pass names are unique in a pipeline),
   each pass's three counts sum to the number of functions it was
   scheduled to process in that unit (so a pass skipped on some functions
   is caught, not only one that did not run at all), and the fallback
@@ -1134,7 +1140,10 @@ failed comparison. The decision is subject
 to the compile-time caps of section 5 and the milestone targets; a pass
 that wins on its metric but breaks a cap is negative. A timing within
 the host's run-to-run spread is inconclusive: it is repeated, on the
-pinned instance if need be, and does not decide on its own. A negative
+pinned instance if need be, and does not decide on its own. A
+discretionary optimisation is enabled only on a positive result on its
+declared metric; a tie or an inconclusive result leaves it disabled
+(M2's proofs and PR 1's `-O0` change are not discretionary). A negative
 optimisation stays disabled until it pays for itself: a pass stays out
 of the pass list, an optional rule out of the level's rules, an optional
 stage mode (B3, B6, B7) off at every level, and a baseline sequence
@@ -1143,9 +1152,10 @@ change (B2, B5) is not merged.
 ## 8. The pull requests, in dependency order
 
 Two tracks, which can proceed in parallel. Within a track the order is
-the dependency order. M-track PRs touch `Compile/Opt/*`, `Proof/Opt/*`,
-`Compile/Pipeline.lean` and `Main/*`. B-track PRs touch `Backend/X64/*`
-and `Proof/Emit/*` or `Proof/Select/*`.
+the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
+`Proof/Opt/*`, `Compile/Pipeline.lean` and `Main/*`; B-track PRs
+`Backend/X64/*` and `Proof/Emit/*`, `Proof/Select/*` or (B6)
+`Proof/Alloc/*`. B3 crosses into the middle end.
 
 0. **This design** (`docs/design/OPT.md`, `docs/OPTIMISATIONS.md`,
    `docs/SOURCES.md`). No compiler change.
