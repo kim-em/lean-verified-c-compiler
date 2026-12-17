@@ -19,8 +19,9 @@ values*):
   bytes, an indeterminate padding byte included), `load_agg_oob_ub` (the
   whole structure must be in the object), `load_agg_touches` (one
   access per byte), `load_agg_clash` (a pending store in the designator
-  to the object, `WriteClash`), `load_agg_bitfield_conflict` (and one read per bit,
-  `aggBits`, so it conflicts with a bit-field store);
+  to the object, `WriteClash`), `load_agg_bitfield_conflict` (its byte
+  reads meet a bit-field's bits, `Touch.BitsMeet`, so it conflicts with a
+  bit-field store);
 * assignment: `assign_agg_stores` (`Red.assignAgg` writes the value's
   bytes), `assign_agg_readonly_ub`, `assign_agg_overlap_ub`,
   `assign_agg_exact_ok` and `assign_agg_overlap_comma` (C17 6.5.16.1p3,
@@ -469,7 +470,7 @@ included (C17 6.2.6.1p6: a structure value is never a trap
 representation), with one read per byte in the footprint. -/
 theorem load_agg_bytes :
     Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 0) []]) (mObj 24)
-      (.val (.agg ptBytes) ([] ++ aggBits 0 0 16 ++ aggTouches false 0 0 16)) (mObj 24) :=
+      (.val (.agg ptBytes) ([] ++ aggTouches false 0 0 16)) (mObj 24) :=
   .loadAgg (c := 0) (n := 16) (al := 8) rfl pt_novol rfl rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (al8 24 _ 8 (Nat.dvd_refl 8))) rfl) (fun _ _ ⟨_, hx, _⟩ => by cases hx)
 
@@ -560,8 +561,8 @@ theorem load_agg_clash (r : RExpr) (m' : Mem) :
     | mk hr _ =>
       cases hr with
       | blk =>
-        exact hc ⟨false, 0, 4, 1, false, false, true⟩ (List.mem_append_right _ (List.mem_map.2 ⟨4, by simp, rfl⟩))
-          ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, .inr (.inr ⟨rfl, rfl, by decide, by decide⟩)⟩
+        exact hc ⟨false, 0, 4, 1, false, false, true⟩ (List.mem_map.2 ⟨4, by simp, rfl⟩)
+          ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, rfl, by decide, by decide⟩))⟩
 
 /-- A whole access touches every byte: it conflicts (C17 6.5p2) with an
 unsequenced store to a member, `x` at offset 4. -/
@@ -575,9 +576,9 @@ def wTy : QualType := .mk (.composite 12) {} none
 def wBf : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 0, width := 1, «signed» := false }
 
 /-- `g(s, s.b = 1)` with `s` a `struct w`: the whole read of `s`
-(`Red.loadAgg`) reads `b`'s bit (`aggBits`), so it conflicts (C17 6.5p2)
-with the unsequenced store to the bit-field (`bfFoot`, whose byte
-entries are reads, so the byte reads alone would not). -/
+(`Red.loadAgg`) reads the byte holding `b`'s bit (`Touch.BitsMeet`), so
+it conflicts (C17 6.5p2) with the unsequenced store to the bit-field
+(`bfFoot`). -/
 theorem load_agg_bitfield_conflict {v : Val} {f : Footprint} {m' : Mem}
     (h : Red X (.op (.conv .lvalue (lv wTy) false false) wTy [.loc (.blk 0 0) []]) (mObj 24) (.val v f) m') :
     Conflict f (bfFoot wBf true 0 0) := by
@@ -593,11 +594,10 @@ theorem load_agg_bitfield_conflict {v : Val} {f : Footprint} {m' : Mem}
     | mk hr _ =>
       cases hr with
       | blk =>
-        refine ⟨⟨false, 0, bfTouchBase, 1, false, false, true⟩, ?_, bfTouch wBf true 0 0, ?_, ?_, .inr rfl⟩
-        · simp only [List.nil_append, List.mem_append, aggBits]
-          exact .inl (List.mem_map.2 ⟨0, by simp, rfl⟩)
-        · simp [bfFoot]
-        · exact ⟨rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
+        refine ⟨⟨false, 0, 0, 1, false, false, true⟩, ?_, bfTouch wBf true 0 0, by simp [bfFoot], ?_, .inr rfl⟩
+        · simp only [List.nil_append]
+          exact List.mem_map.2 ⟨0, by simp, rfl⟩
+        · unfold Touch.Same Touch.BitSame Touch.BitsMeet; decide
 
 /-! ### Assignment -/
 
@@ -768,9 +768,9 @@ whole read of `s`) is the assignment's right operand's, an exact
 overlap, so the store is made (`Red.assignAgg`) and the bytes are kept. -/
 theorem assign_agg_self :
     Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 0) []]) m7
-        (.val (.agg sevens) ([] ++ aggBits 0 0 16 ++ aggTouches false 0 0 16)) m7 ∧
-      ∃ m', Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 0) [], .val (.agg sevens) ([] ++ aggBits 0 0 16 ++ aggTouches false 0 0 16)])
-        m7 (.val (.agg sevens) ([] ++ ([] ++ aggBits 0 0 16 ++ aggTouches false 0 0 16) ++ aggTouches true 0 0 16)) m' ∧
+        (.val (.agg sevens) ([] ++ aggTouches false 0 0 16)) m7 ∧
+      ∃ m', Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 0) [], .val (.agg sevens) ([] ++ aggTouches false 0 0 16)])
+        m7 (.val (.agg sevens) ([] ++ ([] ++ aggTouches false 0 0 16) ++ aggTouches true 0 0 16)) m' ∧
         ∃ blk, m'.blocks 0 = some blk ∧ Mem.getBytes blk 0 16 = sevens := by
   have hal : Mem.Aligned m7 (.blk 0 0) 8 :=
     VerifiedCC.C.SemTestsR1.aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)
@@ -784,8 +784,9 @@ theorem assign_agg_self :
         simp [aggTouches] at this
         exact hne this.symm), _, rfl, by decide⟩
   intro t _ ⟨x, hx, hw, _⟩
-  simp [aggTouches, aggBits] at hx
-  rcases hx with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hw
+  simp [aggTouches] at hx
+  obtain ⟨_, _, rfl⟩ := hx
+  cases hw
 
 /-- `s = s` (an exact overlap) is no overlap that 6.5.16.1p3 makes
 undefined. -/
@@ -822,12 +823,12 @@ theorem assign_agg_clash_ub (r : RExpr) (m' : Mem) :
     | mk hr _ _ _ =>
       cases hr
       exact hcl ⟨true, 0, 4, 1, false, false, true⟩ (by decide)
-        ⟨⟨true, 0, 4, 4, false, false, false⟩, by simp, rfl, rfl, rfl, .inr (.inr ⟨rfl, rfl, by decide, by decide⟩)⟩
+        ⟨⟨true, 0, 4, 4, false, false, false⟩, by simp, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, rfl, by decide, by decide⟩))⟩
 
 /-- `a[a[0].b++] = t` for `struct w a[...]`: the assignment's store to
 `a[0]` is unsequenced with the pending store to its bit-field `b`
-(C17 6.5p2), undefined (`WriteClash` with the store's bits, `aggBits`:
-the bit-field store's byte entries are reads). -/
+(C17 6.5p2), undefined (`WriteClash`: the store's byte writes meet the
+field's bit, `Touch.BitsMeet`). -/
 theorem assign_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.assign (lv wTy) (rd wTy)) wTy [.loc (.blk 0 0) [bfTouch wBf true 0 0], .val (.agg (ones.take 4)) []])
       (mObj 24) r m' := by
@@ -843,8 +844,9 @@ theorem assign_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
     cases hs with
     | mk hr _ _ _ =>
       cases hr
-      exact hcl ⟨false, 0, bfTouchBase, 1, false, false, true⟩ (List.mem_append_left _ (List.mem_map.2 ⟨0, by simp, rfl⟩))
-        ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
+      exact hcl ⟨true, 0, 0, 1, false, false, true⟩ (List.mem_map.2 ⟨0, by simp, rfl⟩)
+        ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl,
+          by unfold Touch.Same Touch.BitSame Touch.BitsMeet; decide⟩
 
 /-- The operands of `=` conflict (an unsettled store in one, a read of
 the same object in the other, both at offset 20 of the block, outside
@@ -2210,8 +2212,8 @@ theorem echo_body (E : EnvSpec) (log : List Event) (F : Frame) (stk : List Frame
     Step Lh E log (.expr (.op (.conv .lvalue pLv false false) ptTy [.src pLv]) .ret k a' (F :: stk) m') none
       (.expr (.op (.conv .lvalue pLv false false) ptTy [.loc (.blk 1 0) []]) .ret k a' (F :: stk) m') ∧
     Step Lh E log (.expr (.op (.conv .lvalue pLv false false) ptTy [.loc (.blk 1 0) []]) .ret k a' (F :: stk) m') none
-      (.expr (.val (.agg bs) ([] ++ aggBits 1 0 16 ++ aggTouches false 1 0 16)) .ret k a' (F :: stk) m'') ∧
-    Step Lh E log (.expr (.val (.agg bs) ([] ++ aggBits 1 0 16 ++ aggTouches false 1 0 16)) .ret k a' (F :: stk) m'') none
+      (.expr (.val (.agg bs) ([] ++ aggTouches false 1 0 16)) .ret k a' (F :: stk) m'') ∧
+    Step Lh E log (.expr (.val (.agg bs) ([] ++ aggTouches false 1 0 16)) .ret k a' (F :: stk) m'') none
       (.ret (.agg bs) k a' (F :: stk) m'') := by
   have hc : Lh.comps a'.unit = cs2 := by rw [hu]; rfl
   have hsrc : ∀ (x : Ast.Expr) n' ty' kids' r' e', ¬ Plug (.src x) (.op n' ty' kids') r' e' :=
@@ -2314,8 +2316,8 @@ theorem echo_round_trip (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Con
       Step Lh E log (.expr (.op (.conv .lvalue pLv false false) ptTy [.src pLv]) .ret kb a' (F :: stk) m') none
         (.expr (.op (.conv .lvalue pLv false false) ptTy [.loc (.blk 1 0) []]) .ret kb a' (F :: stk) m') ∧
       Step Lh E log (.expr (.op (.conv .lvalue pLv false false) ptTy [.loc (.blk 1 0) []]) .ret kb a' (F :: stk) m')
-        none (.expr (.val (.agg t123) ([] ++ aggBits 1 0 16 ++ aggTouches false 1 0 16)) .ret kb a' (F :: stk) m'') ∧
-      Step Lh E log (.expr (.val (.agg t123) ([] ++ aggBits 1 0 16 ++ aggTouches false 1 0 16)) .ret kb a' (F :: stk) m'')
+        none (.expr (.val (.agg t123) ([] ++ aggTouches false 1 0 16)) .ret kb a' (F :: stk) m'') ∧
+      Step Lh E log (.expr (.val (.agg t123) ([] ++ aggTouches false 1 0 16)) .ret kb a' (F :: stk) m'')
         none (.ret (.agg t123) kb a' (F :: stk) m'') ∧
       Step Lh E log (.ret (.agg t123) kb a' (F :: stk) m'') none
         (.expr (.val (.agg t123) []) c k X.act stk (m''.freeAll kb.scopes)) ∧

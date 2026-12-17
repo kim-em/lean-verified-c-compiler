@@ -52,8 +52,8 @@ fixtures of `SemTestsCompLit` and `SemTestsBitfields`.
 * `lit_bf_store_bounds_ub`, `lit_bf_zero_bounds_stuck` (a unit beyond the
   object: a store undefined, a zero step stuck, as for a declared object);
 * `lit_bf_volatile_stuck` (a volatile bit-field: outside the domain);
-* `lit_bf_full_byte_conflict` (a byte the field fills is written, so a
-  character read of it conflicts), `frontend_lit_bf_float` (the frontend's
+* `lit_bf_full_byte_conflict` (a character read of a byte holding a bit
+  of the field conflicts with its initialisation), `frontend_lit_bf_float` (the frontend's
   floating initialisers, implicit and cast), `frontend_lit_bf_union_array`
   (a union literal's steps under its initialised array member);
 * `lit_bf_settled` (the initialisation's writes do not clash with an
@@ -608,11 +608,11 @@ theorem lit_bf_reeval_full :
 initialisation** (6.5p2): `(p ? *(unsigned char *)p : 0) + (q = &(struct
 F){++n})->a`, evaluated again with `p` pointing to the earlier instance,
 reads byte 0 unsequenced with the store of `a`, which writes all of it
-(`bfInitFoot`). Not so for `struct bfs`'s `a`, which shares its byte
-with padding: a store's byte entries are reads (*Known imprecisions*). -/
+(`bfInitFoot`). So for `struct bfs`'s `a`, which shares its byte with
+padding: the byte holds bits of the field (`Touch.BitsMeet`). -/
 theorem lit_bf_full_byte_conflict :
     Conflict (bfInitFoot bfF32 0 0) [⟨false, 0, 0, 1, false, false, true⟩] ∧
-      ¬ Conflict (bfInitFoot bfA 0 0) [⟨false, 0, 0, 1, false, false, true⟩] := by
+      Conflict (bfInitFoot bfA 0 0) [⟨false, 0, 0, 1, false, false, true⟩] := by
   decide
 
 /-! ### Floating initialisers at the frontend boundary -/
@@ -746,15 +746,17 @@ theorem lit_bf_pick_after_start :
     .litPickBF (pre := [.store #[.member 2 0] SemTestsCompLit.seven]) rfl rfl rfl⟩
 
 /-- **A field with bytes it fills and bytes it shares**, `struct M`'s
-`a`: only byte 1 is covered by its step (`stepsCover`), and its
-initialisation writes only byte 1 (`bfInitFoot`), so a character read of
-byte 1 conflicts with it and one of byte 0 does not. -/
+`a`: only byte 1 is covered by its step (`stepsCover`), and a character
+read of any of bytes 0 to 2, which hold its bits 4 to 19, conflicts with
+its initialisation (`bfInitFoot`, `Touch.BitsMeet`), and one of byte 3
+does not. -/
 theorem lit_bf_mixed_bytes :
     (List.range 4).map (stepsCover T #[fComp, gComp, hComp, mComp] (.mk (.composite 3) {} none)
         [.store #[.member 3 0] one]) = [false, true, false, false] ∧
       Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 1, 1, false, false, true⟩] ∧
-      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 0, 1, false, false, true⟩] ∧
-      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 2, 1, false, false, true⟩] := by
+      Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 0, 1, false, false, true⟩] ∧
+      Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 2, 1, false, false, true⟩] ∧
+      ¬ Conflict (bfInitFoot bfM 0 0) [⟨false, 0, 3, 1, false, false, true⟩] := by
   decide
 
 /-- **On a re-evaluation, a character read of the field's byte through the

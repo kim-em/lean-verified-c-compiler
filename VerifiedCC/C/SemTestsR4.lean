@@ -248,7 +248,7 @@ theorem elements_independent :
   rintro ⟨x, hx, y, hy, hs, -⟩
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
   subst hx
-  rcases hy with rfl | rfl <;> simp [Touch.Same] at hs
+  rcases hy with rfl | rfl <;> simp [Touch.Same, Touch.BitSame, Touch.BitsMeet, bfTouchBase] at hs
 
 /-! ### Writability from qualifiers: `const int x;` and a declared `const int y` -/
 

@@ -661,11 +661,10 @@ theorem vol_incdec_repr_pending_wide_ub : ¬ ∃ evs r' m', VolRMW SemTestsVolat
       | blk => exact hc (by unfold WriteClash Touch.Same; decide)
 
 /-- A whole read of `g` (4 bytes) against a store to a 3-bit field at
-the start: the read's one-bit entries are within the field's bits, so
-they conflict through `Touch.repr` (`aggBits`), not only by equal
-ranges. -/
-theorem agg_bits_wide_field_conflict : Conflict (aggBits 0 0 4) (bfFoot SemTestsBitfields.bfA true 0 0) := by
-  unfold Conflict Touch.Same; decide
+the start: the read's byte 0 holds the field's bits, so they conflict
+(`Touch.BitsMeet`). -/
+theorem agg_bits_wide_field_conflict : Conflict (aggTouches false 0 0 4) (bfFoot SemTestsBitfields.bfA true 0 0) := by
+  unfold Conflict Touch.Same Touch.BitSame Touch.BitsMeet; decide
 
 /-- Volatile updates of a byte member, `gv.c += 1` with a settled store to
 a wider member in the right operand (`gv.c += (gv.i = 2, 1)`) and
@@ -898,25 +897,25 @@ theorem asm_rw_byte_member_enter (log : List Event) (k : Cont) (a : Act) (stk : 
 
 /-! ### Bit-fields
 
-A bit-field's own bits and the bytes its access reads are recorded as
-representation accesses (`bfTouch`, `bfFoot`), so the conflicts of
-bit-fields with overlapping members of a union are as before byte members
-were told apart. -/
+A bit-field's footprint is its bits (`bfTouch`, `bfFoot`), compared with
+a byte access by bit (`Touch.BitsMeet`) whatever its lvalue, so a
+bit-field conflicts with an overlapping member of a union of any width
+(`SemTestsBitFoot` has more cases). -/
 
 open VerifiedCC.C.SemTestsBitfields (bfA) in
 /-- `union { unsigned a:3; unsigned e:1; unsigned i; } g;`:
 `(g.a = 1) + g.e`, a one-bit field inside the wider one, and
-`((g.i = 2) != 0) + g.a`, a wider store over the bytes the read of `g.a`
-reads, conflict. -/
+`((g.i = 2) != 0) + g.a`, a wider store over the byte holding `g.a`'s
+bits, conflict. -/
 theorem bf_union_overlap_conflicts :
     Conflict (bfFoot bfA true 0 0)
       (bfFoot { unitOffset := 0, unitSize := 4, bitPos := 0, width := 1, «signed» := false } false 0 0) ∧
     Conflict [⟨true, 0, 0, 4, false, false, false⟩] (bfFoot bfA false 0 0) := by
   decide
 
-/-- A compound literal's initialisation of a 32-bit field writes the bytes
-it fills as representation writes (`bfInitFoot`), so a wider read of an
-overlapping union member at the same place conflicts with them. -/
+/-- A compound literal's initialisation of a 32-bit field (`bfInitFoot`)
+conflicts with a wider read of an overlapping union member at the same
+place, whose bytes hold its bits. -/
 theorem bf_init_wide_conflict :
     Conflict (bfInitFoot { unitOffset := 0, unitSize := 4, bitPos := 0, width := 32, «signed» := false } 0 0)
       [⟨false, 0, 0, 4, false, false, false⟩] := by
