@@ -30,7 +30,7 @@ exists, and otherwise the names the owning lane must use.
    │  ssa                  ─────────  Compile/Ssa.lean            (milestone 7)
    ▼
  Cfg.Unit  (block memory, SSA form)   the same unit, temporaries renamed, new block parameters;
-   │                                  proved: the same behaviour (Ssa.correct). SSA form is
+   │                                  proved: refines the input (Ssa.correct). SSA form is
    │                                  checked in tests, not proved (construct_ssa, PR 7); floating
    │                                  temporaries are not renamed, so it needs each to have at most
    │                                  one definition, dominating its uses, already (SSA.md 3.4)

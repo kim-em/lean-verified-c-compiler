@@ -44,7 +44,9 @@ Independent of the proofs (`Proof/Ssa`). Direct `Cfg` tests
   incoming edge passes its renamed original argument first and its own
   version of the added one after it;
 * `sameTarget`: a branch whose two edges target one block keeps each
-  edge's own argument for the original parameter;
+  edge's own argument for the original parameter; `branchDef`: a branch
+  edge straight to a join passes the branch block's definition to the
+  join's new parameter;
 * `mixed`: at a join where an integer and a floating temporary are
   both live, only the integer gets a parameter; the floating one keeps
   its identity, and `ShapeExtra` still holds;
@@ -295,6 +297,21 @@ def notDominated : Func := fn 0
 
 #guard !Ssa.check notDominated
 #guard Ssa.check (ssaOf notDominated)
+
+/-- `x` defined in the branch block, redefined on one arm, and returned
+at the join: the join's new parameter receives, on the direct edge, the
+branch block's definition of `x`, and on the other the arm's. -/
+def branchDef : Func := fn 0
+  [(0, blk [] [.op (.set x (c 1))] (.branch (.temp y) ⟨1, []⟩ ⟨2, []⟩)),
+   (1, blk [] [.op (.set x (c 2))] (go 2)),
+   (2, blk [] [] (.ret (some ⟨.cint, tx⟩)))]
+
+#guard match dests (ssaOf branchDef) 0, dests (ssaOf branchDef) 1 with
+  | [d0], [d1] => branchArgIdx (ssaOf branchDef) 0 == ([], [d0]) && edgeArgIdx (ssaOf branchDef) 1 == [d1] &&
+      d0 != d1 && d0 != x.idx
+  | _, _ => false
+#guard (paramsOf (ssaOf branchDef) 2).length == 1
+#guard Ssa.check (ssaOf branchDef)
 
 /-- A use before its definition in the same block. -/
 def useBefore : Func := fn 0

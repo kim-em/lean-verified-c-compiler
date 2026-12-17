@@ -544,15 +544,23 @@ what the code does.
   4.5 s with the removal over every environment and one level of
   nesting settled per pass). Loops are different: a loop header's
   parameter is settled only once the loops nested in it are, so a pass
-  settles one level of loop nesting and the removal costs the nesting
-  depth times the function's size (1000 nested loops with two live
-  temporaries take 20 s in the interpreter, 250 take 1.2 s; C17 5.2.4.1
-  asks for 127 levels of nested blocks). Braun et al.'s recursive
-  re-examination of a removed parameter's users would make this one
-  pass, at the price of a worklist whose termination and invariant the
-  proof would have to carry; it is left for when a real input needs it.
-  `Ssa.check` is quadratic in the same way (its dominator sets are as
-  deep as the nesting), which as a test aid it can afford.
+  settles one level of loop nesting, and each removal moves every
+  environment holding the removed version, the loops inside included.
+  Both make the removal cost the nesting depth times the function's size
+  (1000 nested loops with two live temporaries take 20 s in the
+  interpreter, 250 take 1.2 s; C17 5.2.4.1 asks for 127 levels of
+  nested blocks). Visiting in postorder as well settles the nesting in
+  one pass but leaves the moves quadratic; a replacement map from
+  version to version, resolved at the end, in place of rewriting the
+  environments, would remove both, at the price of a certificate the
+  proof would have to read through it. It is left for when a real
+  input needs it.
+  `Ssa.check` is quadratic in the number of reachable blocks whatever
+  the nesting: `doms` runs one search, and one scan of the reachable
+  blocks, per reachable block, and its sets hold every dominator (block
+  `i` of a chain has `i + 1`). A test aid can afford that; it runs
+  `checkFunc` and the one-definition test first, so a malformed function
+  is refused in linear time.
 * **The added entry** (`addEntry`, applied by `pre` when the entry has a
   predecessor) is not a separate refinement: the simulation relates the
   output's first state, at the new block's `jmp`, to the input's first

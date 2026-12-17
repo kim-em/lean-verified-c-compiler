@@ -182,12 +182,15 @@ def checkWith (f : Func) (sc : Label → List Label) (r : List Label) (D : Label
       (lb.2.body.zipIdx.all fun (ins, i) => ins.uses.all (useOk dm inD lb.1 i)) &&
         lb.2.term.uses.all (useOk dm inD lb.1 lb.2.body.length)
 
-/-- **The SSA checker.** -/
+/-- **The SSA checker.** The linear checks (`checkFunc`, one definition
+per temporary) run first, so a malformed function is refused before the
+dominators are computed. -/
 def check (f : Func) : Bool :=
-  let r := reach f
-  let D := doms f r
-  let DS : Std.HashMap Label (Std.HashSet Label) := D.map fun _ ds => .ofList ds
-  checkWith f (succsIn f.index) r (fun l => D.getD l []) (fun p d => (DS.getD p {}).contains d) (defMap f)
+  checkFunc f && nodupB {} ((defSites f).map (·.1)) &&
+    let r := reach f
+    let D := doms f r
+    let DS : Std.HashMap Label (Std.HashSet Label) := D.map fun _ ds => .ofList ds
+    checkWith f (succsIn f.index) r (fun l => D.getD l []) (fun p d => (DS.getD p {}).contains d) (defMap f)
 
 /-- Decide SSA form of a unit. -/
 def checkUnit (g : Unit) : Bool := g.funcs.all check
@@ -361,8 +364,9 @@ theorem checkWith_sound {sc : Label → List Label} {r : List Label} {D : Label 
       · exact .inr ⟨hne, fun ls hp => dom_path he hc hde hdp hp _ (hin _ _ hm')⟩
 
 /-- **The checker is sound.** -/
-theorem check_sound (h : check f = true) : Cfg.Ssa f :=
-  checkWith_sound (succsIn_index f) (inD_sound _) (lookup_foldr _) h
+theorem check_sound (h : check f = true) : Cfg.Ssa f := by
+  simp only [check, Bool.and_eq_true] at h
+  exact checkWith_sound (succsIn_index f) (inD_sound _) (lookup_foldr _) h.2
 
 end
 
