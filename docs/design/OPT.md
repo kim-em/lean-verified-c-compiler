@@ -1061,62 +1061,22 @@ removed to pay for it without a measurement.
   check, so every enablement has a positive observation that fails
   unless it fires (section 3.3). That observation, with the corpus counts of `changed`, is evidence
   that the analysis fires and a measurement that can reveal regressions.
-* **Concurrency (milestone 10).** PLAN.md asks that the concurrency
-  theorem be preserved by every optimisation, so every enabled pass
-  owes a concurrent refinement argument, or an applicable generic
-  lifting theorem, in milestone 10. The milestone-10 column of section
-  3.2 and `docs/OPTIMISATIONS.md` names only the obligations beyond
-  that; `none` means no extra one, not that the pass is exempt. Until
-  milestone 10 states the theorem, each memory-touching pass keeps a
-  rule that its PR records: no pass moves, merges or removes a memory
-  access across an atomic operation, a fence or a call. A pass with an
-  open obligation is enabled with threads only once it is discharged. In
-  milestone 8 the theorem is sequential, and M3, M8 and B7 ship enabled
-  under it if they pass the enablement gate (section 7). When milestone 10 admits threads, a pass whose obligation is
-  still open is disabled in every unit, since a unit cannot know whether
-  it will be linked with code that starts threads. That is interim:
-  milestone 10's exit needs every shipped optimisation proved under the
-  concurrent theorem (PLAN.md, milestone 10), so one still open there
-  is removed from every shipped configuration: the pass lists, the
-  levels' optional rules and the stages' modes (B3, B6, B7), and a
-  baseline sequence (B2, B5) is reverted or replaced by a proved one;
-  keeping it disabled permanently
-  instead would be a PLAN.md amendment.
-* **Volatile.** Once the volatile slice gives a volatile access its own
-  `Cfg` instruction, with its event (COMPILER-ARCH.md, section 6), the
-  passes keep it, and the checked correspondence of each access to its
-  instruction and its PC after relocation (PLAN.md) follows the actual
-  selection, emission and relocation of every variant, since a change to
-  the code before an access can move its PC. Each target execution's
-  volatile trace is that of a permitted source execution. No pass changes the volatile accesses
-  an execution performs or their order (C17 5.1.2.3p6, 6.7.3), up to
-  the refinement's escapes (`Beh.Improves`): after a prefix on which the
-  input has undefined behaviour (a removed dead `1/x` with `x == 0`), or
-  on which the environment violated a contract, the output may do
-  anything, and after a matching prefix the target may stop at a
-  witnessed stack fault (PLAN.md); otherwise the accesses are exact, a volatile access included (F4, section 2.2). A pass
-  may still remove a volatile access in code no execution reaches, or
-  copy one into an inlined body, since neither changes an execution's
-  accesses.
-* **Debug information (milestone 11).** Optimised code makes variables
-  unavailable at some points, and PLAN.md's *Testing* item 5 measures
-  availability. Passes keep no debug mapping now. The DWARF-location
-  validator of milestone 11 will need, at each point, where each C
-  variable's value is. Every pass that changes where a variable's value
-  is held, or removes the temporary that holds it, or removes or moves a
-  point at which the `-O0` code can be observed (a call, a statement's
-  start), therefore records in its PR the location mapping and the
-  correspondence or loss of those points that it would hand on.
-  Milestone 11 designs the mapping from these records.
+* **Concurrency (milestone 10).** Every enabled optimisation owes PLAN.md's
+  concurrent preservation (milestone 10); section 3.2's column names only
+  obligations beyond that (`none` is not an exemption), and milestone 10
+  decides their discharge and disposition.
+* **Volatile.** No pass changes the volatile accesses an execution
+  performs or their order (PLAN.md, *Volatile accesses*); the volatile
+  slice states the obligation in detail.
+* **Debug information (milestone 11).** A pass that moves or removes
+  where a variable's value lives records it in its PR (PLAN.md, *Testing*
+  item 5); milestone 11 designs the mapping.
 * **Interposition.** Only definitions known to bind locally are inlined
   or assumed (M9). No pass assumes anything about a foreign function
   beyond its contract.
 * **Reproducibility** (F8).
-* **Stack bound (milestone 9).** When milestone 9's stack-bound
-  certificate exists, its bound is derived or rechecked against the
-  call graph, final frames and simultaneously live VLAs and `alloca`
-  objects of the configurations the link selects,
-  not reused from an earlier pipeline.
+* **Stack bound (milestone 9).** Milestone 9's stack-bound certificate
+  covers the optimised code (PLAN.md); milestone 9 states how.
 * **Cross-repository.** B2 needs the asm library to express and print a
   forced-near branch (section 3.3), requested upstream under PLAN.md's
   cross-repository process, and first the coordinated move of the asm
