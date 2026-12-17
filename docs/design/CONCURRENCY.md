@@ -1069,13 +1069,18 @@ redundant hand-offs out of it too. A witnessed
 edge is one where the release and the acquire are performed
 by contracts of C4c for C17 library functions, and the pair is one of
 the edges C17 gives (7.26.5.1p2, 7.26.5.6p2, 7.26.4.3p2–7.26.4.5p2,
-7.26.2.1p2, 7.22.3p2). **The witness may be transitive**: a channel
-acquire takes every release on its key so far (2.2), and only the
-latest of them need be a direct C17 edge; each earlier release it takes
-must happen before that one (in C17's happens-before), so taking it
-adds nothing C17 does not already order. That holds for a mutex's
-key, whose unlocks are ordered by the lock chain, and for a once flag's
-single completion; an allocator key has one release (its generation,
+7.26.2.1p2, 7.22.3p2). **The witness is over the releases the acquire
+selects**: `syncAcq k R` takes only the releases in `R` (2.2), and the
+rule is stated over that set. **It may be transitive**: only the latest
+selected release need be a direct C17 edge; each earlier one in `R`
+must happen before it (in C17's happens-before), so taking it adds
+nothing C17 does not already order. A contract whose acquire selects
+all releases on the key so far, such as a mutex lock, whose unlocks are
+ordered by the lock chain, or a once flag's single completion, meets
+this with `R` the whole key; a contract that selects one of two
+unordered releases to a key does not import the other. A test has two
+threads release to one key and an acquire select one, and checks that
+the other thread's payload read still races; an allocator key has one release (its generation,
 2.2), so its witness is always direct. A regression reuses one address
 three times across two threads and checks that the execution is in the
 corollary's scope. **The stream channel is not among them**:
@@ -1166,7 +1171,17 @@ corollary states. Accesses through distinct overlapping members of a
 union (an `_Atomic unsigned char a` and an `unsigned char b`, or an
 `int` and a `float`) conflict under 1.2.11's reading, and
 `C17Exec.Consistent`'s conflict relation is transcribed with that
-reading, so the corollary covers those executions as races. Outside
+reading, so the corollary covers those executions as races. **The same
+reading makes an ordinary member's write a side effect on the atomic
+member**: with `_Atomic unsigned char a` and `unsigned char b`
+overlapping, a thread that stores `0` to `a`, writes `1` to `b` and then
+relaxed-loads `a` gets `1` here (the write clears `a`'s history, 3.2).
+Under 1.2.11's reading the write to `b` modifies `a`'s storage, so the
+transcription counts it as a side effect on `a`, last in its
+modification order (the race check orders it after every earlier
+access), and 6.5.2.3's footnote 97 gives its value as the
+reinterpreted bytes; 5.1.2.4p23 is then met. A corollary regression
+runs that thread and checks the execution is consistent. Outside
 those cases the two conflict relations agree. For the original C17
 program the machine can miss a race that only the weaker ordering
 exposes: a `consume` load that reads a release store, followed by an
@@ -1435,7 +1450,16 @@ either way, and accesses to other memory commute with the remaining
 events. That fits a `volatile` read-modify-write of a non-atomic
 object, which the target performs as two instructions, a read and a
 write, each with its own event (5.2), with other threads free to run
-between them. **A `volatile` atomic RMW, exchange or compare-exchange
+between them. **The accesses are split with the events**: the wrapper
+applies and race-checks each access when its own event is emitted,
+not all at the silent step. For a `volatile` `v++` the read and its
+race check come with the read's event, and the write, with its race
+check and its effect on memory, with the write's event, deferred like
+`Red.defer`'s store (4.1). So if one thread reads `v`, another makes
+the load of `v++`, and the first then calls `_Exit` before the store,
+no write is recorded and there is no race, as in the target trace,
+which has two reads; a fixed-schedule regression exits between the
+load and the store and checks that. **A `volatile` atomic RMW, exchange or compare-exchange
 stays refused** in milestone 10, as the atomics PR refuses it (4.2) and
 C2's negative test checks (5.2): its lowering is one locked
 instruction, and a target step emits at most one event, so supporting
