@@ -293,21 +293,16 @@ a pass by adding it to the order and to the levels' lists, with no
 change to `Main/Compose.lean`.
 
 **Startup facts.** `Opt.Start gs m₀` collects the facts about the
-startup memory that `Main/Compose.lean` already has from `C.InitMem`:
-each symbol's block is the one symbol resolution gives, a function
-block's kind names its unit and function for a function the compiled
-units define (`some u`) and no unit for a foreign one (`none`), and
-every symbol's block is
-below `m₀.next` (the symbol-range bound of `C.InitMem`), so no `alloc`
-can reuse a block that `.sym g` names, and no block exists at or above
-`m₀.next` (`C.InitMem.noOther`), so no object the environment could
-hand back through a callback (`Cfg.OfAbi`) shares an identifier with a
-later allocation. PR 1 derives `Opt.Start` from
-`C.InitMem` in `Main/Compose.lean`, and it contains only facts that are
-derivable now. Most passes do not use it; inlining (M9) does, since
-`Cfg.CallStep.internal` finds the callee through the function block in
-memory. A pass that needs a further startup fact derives it from
-`C.InitMem` in its own PR (section 3.3); no premise is added to the
+startup memory that `Main/Compose.lean` already derives from
+`C.InitMem`: each symbol's block is the one symbol resolution gives; a
+function block's kind names its unit and function (`some u`), or no
+unit for a foreign function (`none`); every symbol's block is below
+`m₀.next`, and no block exists at or above it (`C.InitMem.noOther`), so
+no `alloc` reuses a symbol's block and no object handed back through a
+callback (`Cfg.OfAbi`) shares an identifier with a later allocation.
+Inlining (M9) uses it, since `Cfg.CallStep.internal` finds the callee
+through its function block. A pass needing a further startup fact
+derives it from `C.InitMem` in its own PR; no premise is added to the
 statements.
 
 **Emission's facts.** Totality needs more than `Pre`: emission checks
@@ -576,11 +571,8 @@ the selected options: lowering, linearisation, SSA construction, each
 middle-end pass, selection, each `Mx` pass, allocation, destruction
 and emission, each timed, each pass with its checks. Its results are
 reported apart from the protocol's `compile_time.<input>.per_pass`,
-which keeps the driver's aggregate stages from `--time-report`; PR 1
-says so in docs/BENCHMARKS.md. So `lean-cc`'s timed compiles do only the work of the
-audited path (the protocol's `sqlite3.c` compile-time runs, which add
-`--time-report`, and its workload builds, which report outcomes through
-the mechanism of section 4.2 instead), and the compile-time verdict compares equivalent stages.
+which keeps `--time-report`'s aggregate stages (docs/BENCHMARKS.md), so
+`lean-cc`'s timed compiles do only the audited path's work.
 
 **Which to choose.** A validator is cheaper to prove where the analysis
 is a fixpoint computation (SCCP, available copies, value numbering, loop
