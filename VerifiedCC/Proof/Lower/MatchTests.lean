@@ -2,13 +2,14 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Lower.MatchExpr
+import VerifiedCC.Proof.Lower.ExprOwnMore
 
 /-!
 # Tests of the match with the flag on
 
-Regressions for `MRAt`'s floating constructors and `ArgsTy`, which the
-executable tests of the lowering (`LowerTests.lean`) do not reach:
+Regressions for `MRAt`'s floating constructors and `ArgsTy`, and for
+catching up and decomposing with the flag, which the executable tests of
+the lowering (`LowerTests.lean`) do not reach:
 
 - a floating compound assignment's match has the result the lowering
   stores back, the temporary of the conversion to the object's type, not
@@ -21,7 +22,14 @@ executable tests of the lowering (`LowerTests.lean`) do not reach:
 - `x++` of a floating object has the value loaded, `++x` the value stored
   (C17 6.5.2.4p2, 6.5.3.1p2);
 - `x && y` of floating operands: the branch tests `ftruth x` (`CondRAt.flt`)
-  and the result is `ftruth y` (`TruthRAt.flt`), an `int` (C17 6.5.13).
+  and the result is `ftruth y` (`TruthRAt.flt`), an `int` (C17 6.5.13);
+- a `float` and a `double` constant, which the lowering gives no code,
+  are caught up on: C evaluates each to the lowered constant's bit
+  pattern, of its format (`fconst_cu`; C17 6.4.4.2p5);
+- `-x` of a floating operand whose code has run is a head whose own code
+  is the `fneg`, and it matches as the node (`OwnAt.toMR`);
+- `-x` of a floating object `x` whose load has not run decomposes at the
+  load, with the `fneg` after it (`dec_fneg`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -123,5 +131,46 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {a b ty ka n ca f 
         (.instr (.set (⟨n₁⟩ : Temp .cint) (constOf .b32 true 0)))])
       (some ⟨.cint, .temp ⟨n₁⟩⟩) n₃ :=
   .logAnd ha .flt hb .flt
+
+/-- An unqualified `float`. -/
+def fltQ : QualType := .mk (.float .float) {} none
+
+/-- A `double` constant, `1.0`: C evaluates it to its bit pattern, the
+value of the lowered `fconst`, a binary64 value of the lowered type. -/
+example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+    (hT : L.target = Target.x86_64_linux) :
+    CU L a G ρ (.src (.mk (.floatConst (.binary64 0x3FF0000000000000)) dblQ default default)) m
+      (some ⟨.flt .f64, .fconst (f := .f64) 0x3FF0000000000000⟩) :=
+  fconst_cu hT rfl (by decide) rfl
+
+/-- A `float` constant, `1.0f`: the same, a binary32 value. -/
+example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+    (hT : L.target = Target.x86_64_linux) :
+    CU L a G ρ (.src (.mk (.floatConst (.binary32 0x3F800000)) fltQ default default)) m
+      (some ⟨.flt .f32, .fconst (f := .f32) 0x3F800000⟩) :=
+  fconst_cu hT rfl (by decide) rfl
+
+/-- `-x` of a floating operand whose code has run: the head's own code is
+the `fneg` into the next temporary, and the head matches as the node. -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {ak e ty k n f x n₁}
+    (h : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁) (hk : C.arithFltOf X.T ak = some f) :
+    MRAt X G ρ m true (.op (.unary .neg ak e) ty [k]) n [.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))]
+      (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
+  OwnAt.toMR (.fneg h hk)
+
+/-- `-x` of a floating object `x` whose designator is evaluated but whose
+load has not run: the decomposition's head is the load, and the `fneg`
+follows it. -/
+example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+    {ak e ty x xty kl n p n₁ f al cf fe}
+    (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.T xty.ty true = some (.flt f))
+    (hal : C.alignOf X.T x.ty.ty = some al) (hk : C.arithFltOf X.T ak = some f)
+    (hg : Progress.GR L a (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]]))
+    (ht : TRAt Y true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]])) :
+    DecompAt L a X G Y ρ m true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]]) n
+      ([] ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al)] ++
+        [.instr (.set (⟨n₁ + 1⟩ : Temp (.flt f)) (.fneg (.temp ⟨n₁⟩)))])
+      (MRPAt X G true n (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2)) :=
+  dec_fneg (MRAt.load hl hs hal) hk (fun _ hg' ht' => DecompAt.own (.load hl hs hal) hg' ht') hg ht
 
 end VerifiedCC.Proof.Lower.MatchTests

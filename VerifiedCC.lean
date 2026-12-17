@@ -378,6 +378,7 @@ import VerifiedCC.C.SemTestsSmallGapsFrontend
 import VerifiedCC.C.SemTestsStructAbiFrontend
 import VerifiedCC.C.SemTestsExtDef
 import VerifiedCC.C.SemTestsInt128Float
+import VerifiedCC.C.SemTestsEnumFloat
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitfields
 import VerifiedCC.C.SemTestsAtomics
