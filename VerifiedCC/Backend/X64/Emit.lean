@@ -745,8 +745,8 @@ end Models
 
 /-- Emit one unit. The error branches: the asm library's checker
 rejects the program, the unit fails `unitChecks`, or a symbol
-definition is named twice (never when the checker accepts,
-`emitUnit_defNames`; `Object.Models` needs it). None is taken under
+definition is named twice (see `emitUnit_defNames`; `Object.Models`
+needs distinct names). None is taken under
 the premises of `Proof.Emit.Emit.total'` (see it). -/
 def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except CompileError Obj :=
   let e := emitUnit o u alloc

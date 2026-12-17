@@ -215,15 +215,7 @@ the target of its simulation).
   `Lower.Rel` and `Linearise.Rel` (see them). The bridge (lane C) and
   emission (lane E) map symbols to addresses by name, so they do not
   depend on the order.
-* **Relation** (the plan; the proof's relation is `Lower.Rel`,
-  `Proof/Lower/Rel.lean`: see it). `Lower.Match i (t : Lc.State) (s : C.State)`: equal
-  memories; the Lc continuation is the lowering of the C continuation's
-  remaining statements and of the part of the current full expression
-  not yet evaluated in the chosen order; the C runtime expression has
-  `val v fp` exactly at the subexpressions already evaluated, and the Lc
-  temporaries hold those `v`; slots ↔ the C activation's blocks (equal
-  block identifiers); index `i` = the number of Lc steps left before the
-  next C step (instructions with no C step of their own, such as exits).
+* **Relation.** `Lower.Rel` (`Proof/Lower/Rel.lean`): see it.
 * **Proof shape.** A `BSim` of `Lc.lts lcs E` against the C semantics
   (`Lower.bsim`, `Proof/Lower/Assemble.lean`; see its premises), from
   which `Lower.correct` (`Proof/Lower/Final.lean`) proves
@@ -269,8 +261,7 @@ the target of its simulation).
   an unsigned byte with no explicit check: in the C semantics' model a
   `_Bool` read of a determinate byte other than 0 or 1 has no value
   (`C.Mem.Decode.bool`; C17 6.2.6.1p5), and the Lc byte load refines
-  the C load: see `Proof.Lower.step_loadBool` (in the out-of-range
-  case the C load is undefined through `RedUB.placed`). *C steps that load and
+  the C load: see `Proof.Lower.step_loadBool`. *C steps that load and
   then compute in one step* (a compound assignment through a pointer
   with a signed overflow, and the like): the Lc instruction rules stay
   the shared `IR.instrSem` (lanes B to D use them unchanged), and
@@ -463,9 +454,9 @@ the target of its simulation).
   review; the call in at an address,
   `CallInTarget`, which the layout gives one function, `findByAddr`).
   `FreshAllocs'` holds of linearised units
-  (`Linearise.freshAllocs`) and is kept by SSA (`Ssa.freshAllocs`,
-  under `Cfg.Ok` and distinct block parameters, which linearisation
-  gives), so it is discharged at composition for the post-SSA units. Its
+  (`Linearise.freshAllocs`) and is kept by SSA (`Ssa.freshAllocs`, see
+  its premises), so it is discharged at composition for the post-SSA
+  units. Its
   invariant records the environment's live allocations in the flat
   heap, outside every symbol's extent, and keeps every other live object
   in the stack or a symbol's extent, every writable one writable in the
@@ -486,13 +477,7 @@ the target of its simulation).
   `Clear`, `Owned`). The startup relation of a loaded image is proved:
   `Main.bridgeInit_of_pieces` (`Main/Start.lean`; see its statement for
   its premises and result) from three pieces that `Main.chain`
-  supplies. As first planned (`Chain.bridge_init`): a loaded
-  linked image (`LinkLoaded L st s₀`) of
-  the emitted units, with linking well formed on the source
-  (`C.Linked.WF`), has some `m₀` with `C.InitMem (srcOf units) m₀` and,
-  if `C.StartupOK (srcOf units) m₀`, `InitRel gs FL m₀ (flatOf s₀)` (it
-  uses lane E's `Emit.data`: our data bytes are the encodings of the
-  `DataItem`s). The relation is asked only under `StartupOK`: an
+  supplies. The relation is asked only under `StartupOK`: an
   initialiser out of its object (`int a[2]; int *p = a + 3;`) has no flat
   counterpart and the program is undefined from startup.
 * **Totality.** Nothing to compute: the bridge changes no program.
@@ -975,8 +960,8 @@ first PR and agreed with lane G before its proof starts.
   before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
   with the shared classifier, varargs and stack arguments (planned to
-  remove `Bounds`'s parameter and argument limits, see `Bounds.check`;
-  its other checks stay).
+  remove `Bounds`'s six-parameter limits, see `Bounds.check`; its other
+  checks stay).
 
 ## 7. Work breakdown
 
@@ -1269,7 +1254,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Open.Boundary.guard`. The `FlatLayout.WF` conjunct is a separate field
     (`layout_wf`). Lane E's obligations need `RetW` at each call in: every
     return of the function the environment calls has the width
-    `entriesOf` gives the entry. Proved: see `RetW` and `emitCorrect`;
+    `entriesOf` gives the entry (as first stated). Proved: see `RetW`
+    and `emitCorrect`;
     as first planned, from the lowering's
     signature (`Lower.sigOf` of the C return type, whose width is
     `C.abiWidth`, as `Open.abiSig` takes it), `Lc.Ok`'s return check
@@ -1314,9 +1300,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     from C's check, for lane A), `Mx.callIndExt` asks `Mx.declFits`.
     `ExtIntercepted.indirect` then follows from `ExtDecl` (the units'
     declared foreign functions of at most six parameters are `F`'s at
-    their declared widths), the one gap it shares with `.direct`, proved
-    (`extDecl_of_iface`, see its premises, among them `IfaceMx`, which
-    the composition gets from `Main.iface_lower`). `ExtDecl` ranges over the unit's
+    their declared widths). Proved: see `emitGaps_of`, from `IfaceMx`,
+    which the composition gets from `Main.iface_lower`. `ExtDecl` ranges over the unit's
     declarations (see it), and lowering keeps only the used ones (`C.usedSyms`, as `C.unitSyms`;
     an unused declaration has no block, so no pointer to it is called),
     and `Open.extOf` filters likewise and to at most six arguments, so an
@@ -1354,8 +1339,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `ProgOk.rets` and selection's returns, `Proof/Emit/RetW.lean`; the
     entries' widths against `entriesOf`, `EmitGaps.entry`, are
     `entry_of_iface`).
-  - Totality of emission (lane E's `Emit.total'`) needs `CheckSpec` (the
-    asm library's checker accepts emission's fragment; first owed
+  - Totality of emission (lane E's `Emit.total'`) needs `CheckSpec` (see
+    it; first owed
     upstream, kim-em/lean-verified-asm#14, now proved here against the
     pinned checker, `Proof.Emit.checkSpec` in `Proof/Asm/CheckSpec.lean`, and passed to `Emit.total'`
     by `Main.total_intake`), and `Mx.Unit.Ok`, `NamesOk'` and

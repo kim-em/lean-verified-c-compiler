@@ -21,7 +21,7 @@ with `InitMem` (see it); `Main.progressUnits` states it as lane G's
 `Main.ProgressUnits`, the form with `Typed` and `Scoped`, and
 `ProgressStatement.of_units` lifts that to `ProgressStatement`.
 `progress_units` and `ProgressUnits` have the hypotheses `Typed` and
-`Scoped` of each unit in place of `InSlice`: `InSlice` does not require a variable to be used inside its
+`Scoped` of each unit (see them). `InSlice` alone does not require a variable to be used inside its
 scope (`ScopeTests.checkGap` checks such an AST), and the C semantics
 has no rule for such a use (`Red.localVar` needs the binding; see
 `Frontend/Scoped.lean`). `Typed` now checks
