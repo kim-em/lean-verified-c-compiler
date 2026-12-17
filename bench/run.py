@@ -823,7 +823,20 @@ def host_info(cpu):
     return info
 
 
+# Environment variables that change a compiler's options behind its
+# command line (Clang's CCC_OVERRIDE_OPTIONS can rewrite -O0 to -O3; in
+# its CL mode, as clang-cl, it also reads CL, whose options come first,
+# and _CL_, whose options come last, and either may select another driver
+# mode and level), so
+# that the recorded flags would not be the flags used: removed from the
+# environment before any compiler runs, and recorded as removed
+# (protocol.unset_env), so a results file shows the check was applied.
+UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]
+
+
 def main():
+    for v in UNSET_ENV:
+        os.environ.pop(v, None)
     ap = argparse.ArgumentParser(
         prog="bench/run.sh", allow_abbrev=False,
         description="Build, run and check the benchmark suite with one compiler. "
@@ -944,7 +957,12 @@ def main():
 
     b = Bench(a)
     try:
-        ver = subprocess.run(b.cc + ["--version"], capture_output=True, text=True).stdout.splitlines()
+        # With the run's --no-default-config, if it has one: Clang 16 and
+        # later load their default configuration file for --version too,
+        # and one that adds an option such as -dumpmachine would replace
+        # the version banner the results are labelled by.
+        probe = b.cc + [f for f in a.cflags if f == "--no-default-config"] + ["--version"]
+        ver = subprocess.run(probe, capture_output=True, text=True).stdout.splitlines()
     except OSError as e:
         print(f"run.sh: cannot run {a.cc}: {e}", file=sys.stderr)
         return 2
@@ -964,6 +982,7 @@ def main():
                       # (BENCH_MANIFEST overrides it only in the tests).
                       manifest=os.environ.get("BENCH_MANIFEST", "tests/MANIFEST"),
                       inputs=input_fingerprints(),
+                      unset_env=list(UNSET_ENV),
                       doc="docs/BENCHMARKS.md"),
         workloads={}, failures={})
     try:

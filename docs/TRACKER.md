@@ -35,27 +35,155 @@ python3 -I scripts/tracker/generate.py --results results.json --bench bench/resu
 ```
 
 `collect.py` first verifies the cached inputs it uses (`bench/fetch.sh
---verify-only`). Then it compiles each source of each program separately
+--verify-only`), and removes from its environment the variables that
+change a compiler's options behind its command line, as `bench/run.py`
+does (`UNSET_ENV`: Clang's `CCC_OVERRIDE_OPTIONS`, and `CL` and `_CL_`,
+which Clang reads in its CL mode, as `clang-cl`). Clang is run so
+that no configuration file its command does not name can change the
+level or dialect: Clang 16 and later with `--no-default-config`, Clang 15
+and earlier only under a plain driver name (`clang`, `clang-N`). Its
+version is probed the same way (`--no-default-config --version` first,
+since a configuration file can change what `--version` prints; the plain
+`--version` for a Clang 15 or earlier, which rejects that option), as
+`bench/run.py` probes a run's compiler with the run's
+`--no-default-config`. A Clang
+that cannot be run so (a target-prefixed Clang 15, an unreadable version)
+is not used, and the page says why; nor is a Clang whose driver name
+selects another of its modes (`clang-cl`, whose CL mode ignores `-std=`
+and `-O3` and reads `-O1` as CL's optimise-for-size, `clang++`,
+`clang-cpp`): the name must be `clang`,
+maybe target-prefixed and versioned (`CLANG_GCC_MODE_NAME`). Then it compiles each source of each program separately
 with `-c`, with each compiler at each level, and times it (`--reps N`
 keeps the fastest of N; the default is 1). A program *compiles* with
 `lean-cc` when every unit compiles and, for programs that link (the
-benchmarks and the classics), the link succeeds. A classic is also run (with its
-`stdin` file, if any), and its standard output and exit status are
-compared with gcc `-O1`'s.
-Options: `--gcc` (default `gcc`; CI uses `gcc-11`, the pinned baseline;
+benchmarks and the classics), the link succeeds: it exits 0, writes
+the executable and, for `lean-cc`, reports no failure (a panic) on the way. A classic is also run (with its
+`stdin` file, if any) at every level, and its standard output and exit
+status are compared with gcc `-O1`'s (gcc `-O1` runs first; a run killed
+by a signal is `crashed`, and one whose executable cannot be started
+`not started`: neither is ever a reference or a match, or timed; and
+only a gcc `-O1` run that exits 0 is a reference, every classic exiting
+0 on success: one that exits with another status is shown as `exit
+status N`, and the other runs then have `no reference`). A run whose output matches is then
+timed `--run-reps` more times (default 5; the checked run is the
+warm-up), each timed run's output and status checked again, and the
+median wall-clock time is recorded with the samples (none, and why, if a
+timed run differs, crashes, times out or cannot be started; if that happens to gcc `-O1`'s timed
+runs, its output is `unstable` and is no reference). The program page shows each level's
+verdict where there is no time.
+These *host runtimes* are measured on the collection host (a GitHub
+runner, or a local machine), not under the benchmark protocol: they are
+indicative only, and the page labels them so. The index shows lean-cc
+`-O1`'s against gcc `-O1` and clang `-O1`, and each program page all
+levels. The classics' inputs (`FIB_MAX`, `DISCS` in `programs.toml`)
+are sized for runs of about 0.2 s or more at gcc `-O1`; each source
+rejects a value outside its range with `_Static_assert`: the override is
+macro-replaced once (as a macro argument, C17 6.10.3.1), checked as a C
+constant expression in its own type (not with `#if`, whose signed and
+unsigned integers act as `intmax_t` and `uintmax_t`, C17 6.10.1p4), and
+only then made the `int` enumerator the program uses. An override must
+itself be a C17 integer constant expression (6.6p6): GCC and Clang also
+accept some that are not, such as `((1.0 + 2.0) == 3.0 ? 1 : 0)`, which
+lean-cc rightly rejects, so such an override would show as a lean-cc
+refusal of the classic.
+Every compiler gets `-std=gnu17`, lean-cc's default dialect, which pins
+the language whatever a compiler's own default is (GCC 15 and later
+default to GNU C23).
+Options: `--gcc` (default `gcc`; CI uses Ubuntu's `gcc-11` package, a GCC
+11 reference for compile times, not the protocol's pinned GCC 11.5.0 build;
 a compiler given by a path is resolved against the caller's directory),
 `--clang auto|none|PATH` (`auto`, the default, uses `clang` on `PATH` if
 any; without one the clang columns are empty and the page says so),
 `--levels`, `--only a,b`.
 
+A unit is *refused* when lean-cc exits with status 1, the last line of
+its output is one of the driver's rejections (a summary such as
+`outside the slice (N reasons above)`, or one of its own rejection
+lines; one that a newline in a `#line` name splits over lines is put
+back together first, from the lines as written (over any number of
+lines, blank ones too), if no line in between starts another `lean-cc: `
+line or shows a failure, except after the opening of the folded
+constant's refusal (`a constant expression overflows (C11 6.6p4) at `,
+which names its position after its known text): there every line up to
+its ending is the name's, whatever it holds; and except after a
+`lean-cc: ` line that is incomplete (no rejection, diagnostic or failure:
+perhaps the start of a name, `lean-cc: chapter` of
+`chapter\nlean-cc: part.c`), which runs on across `lean-cc: ` lines to
+one of the driver's located refusals (whose name is the presumed one),
+but not to a summary or a file-only refusal (which name the unit as
+given), so that a separate message such as
+`lean-cc: DEPENDENCIES_OUTPUT is set` stays separate. When that
+refusal's last line does not begin `lean-cc: ` (the driver begins every
+line it writes so, so the line can only continue a name), the lines
+after the record's last `lean-cc: ` line are the name's even if they look
+like a failure (`chapter\nPANIC: filename\nexample.c`); a failure
+before that line, such as a real panic, is not. So a name with a
+failure-shaped line before a line that begins `lean-cc: `
+(`chapter\nPANIC: filename\nlean-cc: part.c`) makes the unit an error:
+its output is exactly that of a real panic between two of the driver's
+messages, and the tracker reads it as the failure, not as a refusal. A
+`lean-cc: ` line that ends like one of the located refusals (`(as of
+sizeof), which is discarded`, `no typedef name of _Bool)`) but has no
+located start is not a refusal of its own but the start of a name
+(`part (as of sizeof), which is discarded\nlean-cc: other.c`), and is
+read as an incomplete line. Nor is a rejection with no located start
+that does not name the unit as `lean-cc` was given it: the driver's
+summaries and file-only refusals all begin `lean-cc: UNIT: ` on one line,
+so `lean-cc: chapter: rejected by lean-c-frontend` before a located
+refusal is the start of that refusal's name. And a rendered diagnostic's line may be a name's first part too: when
+the located refusal's last line does not begin `lean-cc: `, the record
+runs on from it as from an incomplete line
+(`report.c:2:3: note: section\nPANIC: label\nfile.c`). A line that looks like a coded failure (`a: error: b [cpp.failed]`) is
+a name's fragment, too, before a located refusal: lean-cc makes those
+refusals only once the frontend has accepted the unit, and a frontend or
+intake error ends its output, so a real one cannot come before them. A
+panic or a driver bug message stays a failure (settled ruling 11). Every record's end
+is found in constant time from tables of the lines, so the joining is
+linear in the output. Here `collect.py` is more
+lenient than `scripts/codegen-baseline.sh`, which reads lines one at a
+time), and no line shows a failure. Failures are looked for in the
+lines so put back together, so a fragment of a name in a refusal is not
+one. The two are told apart as
+`scripts/codegen-baseline.sh` tells them apart (its `bug` and `rejected`
+patterns, which `collect.py`'s `BUG` and `REJECTED` follow, and its
+check that a missing include, `[cpp.include-not-found]`, is a failure,
+which `BUG` includes): a bug
+report, a failure of the host preprocessor or a probe, a missing include,
+an implementation limit (C17 5.2.4.1), or a Lean panic or uncaught
+exception (Lean's formats in full, `PANIC at [DECL ]MODULE:LINE:COL: ` and
+`uncaught exception: `, and the runtime's own, `INTERNAL PANIC: `,
+`PANIC: ` and its bounds checks' whole lines `Error: index out of bounds`
+and ``Error: invalid `String.Pos` at `String.get!` ``, after which it
+returns a default value and lean-cc may still exit 0: these
+`scripts/codegen-baseline.sh` does not yet recognise; a rendered
+diagnostic whose file name begins so,
+or a fragment of one split over lines by a newline in a `#line` name, is
+not one, unless the fragment itself has the full format, as
+`uncaught exception: x.c` does: such a line cannot be told from a real
+exception, and is counted as one),
+in any of the `--reps` attempts and whatever lean-cc's exit status, makes
+the unit an *error*, and so does any other failure. Uncoded failure lines
+are kept ahead of the cap on other messages (20). Messages are kept
+for `lean-cc -O1` only (the diagnostic level): an error's coded
+diagnostics at `-O1` are listed on its page, under *Diagnostics*, the
+failures first and marked, so the display limit (50) never hides the
+cause; an error at another level shows its status only. An error is shown as
+such on the page, with its messages, and adds nothing to the refusal and
+unblocker tables. The driver's rejection lines that carry no code (a
+folded `%`, an overflowing constant expression) are recorded with the code
+`driver.refusal`. A classic whose run times out is `timeout`, never `same`.
+
 The refusal reasons are `lean-cc`'s diagnostics at `-O1` (lines
-`FILE:LINE:COL: error: MESSAGE [CODE]`). A header's diagnostic that recurs
-in several units is listed once and counted per unit. Locations are shown
+`FILE:LINE:COL: error: MESSAGE [CODE]`, or without a location `error:
+MESSAGE [CODE]` and the frontend's `lean-cfront: error: MESSAGE [CODE]`).
+A diagnostic that recurs (a header's, in every unit that includes it) is
+listed once and counted once per distinct unit. Locations are shown
 relative to the program's `tests/MANIFEST` record or to this repository;
 system headers keep their path, and any other path, also inside a
-message, is reduced to its file name, so no host path is published. The
-driver's summary line (`lean-cc: FILE: outside the slice (N reasons
-above)`) is dropped; every other message without a code is kept. The frontend and the intake check in
+message (quoted paths with spaces too, and a missing include's unquoted
+path with spaces or colons, up to its `: No such file or directory`), is reduced to its file name, so no host path is published. The
+driver's summary lines (`outside the slice (N reasons above)`, `rejected
+by lean-c-frontend`, and the C17 6.8.5p3 one) are dropped; every other message without a code is kept. The frontend and the intake check in
 stages, so a program shows only the reasons of the first stage that
 refuses it.
 
@@ -68,20 +196,108 @@ time*).
 
 These come from `bench/run.py` results files (`docs/BENCHMARKS.md`), given
 with `--bench`. Each file is keyed by its compiler (`lean-cc`, `gcc`,
-`clang`, from `cc` and `cc_version`) and its `-O` level. A timed file
+`clang`: from the version banner `cc_version` when it names one, else
+from the driver's name `cc`, if that names exactly one) and its `-O` level. A timed file
 gives runtimes and sizes, and a `--size-only` file gives sizes only. The
-page shows `lean-cc -O1`'s median against each baseline level, and its
-total loadable size (`exe.load_memsz`) against gcc `-O1` and `-Os`. A
+program page shows `lean-cc -O1`'s median against each baseline level
+from `-O0` to `-O3` (a timed `-Os` baseline's median is shown, but not
+compared: the committed `-Os` baseline is size-only), and its total loadable size (`exe.load_memsz`) against gcc `-O1` and
+`-Os`; the index shows only its median against gcc `-O1` and clang `-O1`,
+so that the programs table fits the page without sideways scrolling at
+1280 px and wider (settled ruling 12). A
 ratio is shown only between two files of the same protocol version, the
-same inputs (`protocol.inputs`) and the same build of the workload
-(`build_id`), with the same OS and C library release; a runtime ratio also
-needs both files in target mode, the workload's same arguments, and the
-same host (machine identity, CPU, kernel, pinned CPU). A pair that does
-not match shows no ratio, and each program page lists the files it read,
-with their mode and host. The runtime and size columns appear once a
-`lean-cc` results file is given. Until
-a `lean-cc` results file exists, these columns are empty and the program
-pages show the baselines.
+same inputs (`protocol.inputs`), the same flags apart from the `-O` level,
+and the same build of the workload (`build_id`), with the same recorded OS
+and C library release; a runtime ratio also needs both files in target
+mode, the workload's same arguments, and the same recorded host (machine
+identity, CPU, kernel, pinned CPU). A field that is not recorded matches
+nothing. A file whose optimisation mode is not one of the page's levels
+(`-Og`, `-Oz`, `-Ofast`) is ignored; the mode is the last `-O` option of
+`cflags` (none is `-O0`, and `-O` is `-O1`). A file gets a level only if
+its flags pass the allowlist below (see "Optimisation levels").
+Each workload's metric is read from the last file given that attempted it, chosen separately for each metric: for
+a runtime, the last timed file; for a size, the last file of either kind
+(a `--size-only` file has no runtimes, so it never replaces a timed
+file's runtime). So partial runs (`bench/run.py --workloads`) combine;
+when the chosen file records the workload as failed, that metric has no
+measurement (an older success does not stand in for it). A file whose
+compiler command has arguments (`cc_argv`, from `--cc 'gcc -f...'`) is
+ignored entirely, since those flags are not in `cflags` (stricter than
+`compare.py`, which still compares such a file informally and only
+withholds the protocol verdict of `--targets`). Both files must
+record `cflags` and `ldflags` (a missing list is not an empty one).
+
+### Optimisation levels
+
+The level is read from the recorded flags only, and fails closed: a file
+gets an `-O` label only if every argument of its `cflags` and `ldflags`
+is on this allowlist, each a single argument (no option takes the next
+as an operand, except `-o`):
+
+- the plain levels `-O`, `-O0`, `-O1`, `-O2`, `-O3`, `-Os`, `-Oz`, `-Og`,
+  `-Ofast` (in `cflags` only; an `-O` in `ldflags` means no label);
+- `-I`, `-D`, `-U`, `-L` and `-l`, joined to their value (`-Iinc`,
+  `-DN=10`, `-lm`; not `-lazy_...`, which Clang reads as `-lazy_library`
+  or `-lazy_framework`, options that take the next argument), and `-std=`;
+- warning options: `-W` and `-W` followed by a name (`-Wall`,
+  `-Werror=format`), which has no `,` (so not `-Wp,`, `-Wa,`, `-Wl,`),
+  and `-w`, `-pedantic`, `-pedantic-errors`;
+- `-o FILE`, `-c`, `-g`, `-g0` to `-g3`;
+- `-march=`, `-mtune=`, `-mcpu=`;
+- `-static`, `-pie`, `-no-pie`, `-pipe`;
+- `--no-default-config`, which a Clang 16 or later file must have to get
+  a label at all: without it, Clang may load a configuration file the
+  command does not name (`clang.cfg`, `<triple>-clang.cfg`), whose
+  options, an `-O` among them, are not recorded. Clang 15 and earlier
+  reject the option, and load such a file only for a target-prefixed
+  driver name, so a Clang 15 file is labelled only if its driver is
+  plain `clang` or `clang-N` (the driver it ran, `cc_argv`, not the
+  shell-quoted `--cc` string); a Clang file whose `cc_version` gives no
+  version is not labelled, nor is one whose driver name selects another
+  of Clang's modes (`clang-cl`, `clang++`: `CLANG_GCC_MODE_NAME`, as in
+  `collect.py`). A file that does not record its `cflags` and `ldflags`
+  (lists, possibly empty) is not labelled. A Clang file is labelled only if `bench/run.py`
+  cleared every variable of its `UNSET_ENV` before running it
+  (`protocol.unset_env`): `CCC_OVERRIDE_OPTIONS`, which can rewrite the
+  recorded flags (`-O0` to `-O3`), and CL mode's `CL` and `_CL_`, which
+  add options before and after them (and may select another driver mode
+  and level). A file from before `CL` and `_CL_` were cleared is not
+  labelled. The option is not counted as a flag
+  difference between Clang and the other compilers, in `cflags` or
+  `ldflags`. (GCC's installed specs are taken
+  as they are: a specs file that adds an `-O` would go unnoticed.)
+
+A value (of `-I`, `-D`, `-U`, `-L`, `-l`, `-std=`, `-m...=`, or `-o`'s
+FILE) is letters, digits and `_./+=-`, and does not begin with `-`. Any
+other argument means no label, whatever a compiler would make of it:
+every forwarding option (`-Wp,`, `-Wa,`, `-Wl,`, `-Xpreprocessor`,
+`-Xassembler`, `-Xlinker`, `-Xclang`, `-Xarch_*`), every response or
+option file (`@FILE`, `--config`), long spellings (`--optimize`), options
+given with a separate operand (`-I inc`), and any option the list does
+not name. Such a file is not read at all
+(`scripts/tracker/generate.py`, `ALLOWED_FLAGS`).
+
+`protocol.inputs` includes the sha256 of `tests/MANIFEST`, and of each
+repository-owned workload input (`bench/run.py`, `REPO_INPUTS`); a pair
+is compared only if both files record both as SHA-256 digests (64 hex
+digits; a placeholder such as `unknown` is no fingerprint), with a
+fingerprint of every input `bench/run.py` lists (else "inputs not
+recorded"),
+with the same manifest and the same repository inputs (the page names
+those that differ). So any change
+to the manifest separates new results from the baselines measured before
+it: the baselines (`bench/results/`) and the `lean-cc` results must be
+measured as a matched set, with the same manifest. Program pages list the
+pairs that were not compared, and why (including which side has no
+measurement, or whose latest attempt failed). A pair that does
+not match shows no ratio, and each program page lists the files it read
+(by file name), with their mode and host. A target-mode median is a
+protocol measurement, valid as far as its run met the protocol's
+conditions (`docs/BENCHMARKS.md`; the page does not check them); a median
+from a smoke-mode (or unrecorded-mode) file is labelled so next to its
+value, and the index never uses it in a ratio. The host runtimes above are not a substitute for either. The index's runtime columns, and the
+program pages' ratios, appear once a `lean-cc` results file is given;
+until then the index says so and the program pages show the baselines.
 
 ## Unblockers
 
@@ -98,32 +314,129 @@ unblocker, and a refusal with no code goes to `unclassified`.
 
 ## Deployment and security
 
-`.github/workflows/tracker.yml` runs when CI completes successfully on
-`main` (`workflow_run`), and on demand (`workflow_dispatch`, on `main`).
-It has no pull-request or other push trigger. A newer run that publishes
-cancels an older one; a run for a failed or cancelled CI run publishes
-nothing and is in a concurrency group of its own, so it cancels nothing. It restores CI's Lake cache (`.lake` alone; ci.yml caches elan apart)
-and never saves one, with ci.yml's key (which
-names the pinned container image, `docs/TOOLCHAIN.md`). Lake links
-lean-cc against the pinned Lean release's own glibc (its `lib/glibc`),
-not the image's, so the cached lean-cc needs no newer glibc at run time
-than the runner's. When CI has saved the
-cache for that commit (the usual case after a successful CI run), `lake
-build lean-cc` rebuilds nothing. A manual run before CI has finished, or
-after the cache was evicted, restores an older cache (or none) and
-rebuilds what changed on the hosted runner. It fetches the inputs, collects,
+`.github/workflows/tracker.yml` is triggered whenever CI completes on
+`main` (`workflow_run`, which fires for failed and cancelled runs too: its
+`current` job then skips the build, so such a tracker run builds and
+deploys nothing) and on demand (`workflow_dispatch`, on `main`). It has
+no schedule (ledger decision 74): the run that a failed or cancelled CI
+run triggers builds nothing, and a run publishes nothing when `main` has
+moved on during its build, so after a failing CI on `main`, or a run
+overtaken by the next merge, the page stays behind until the next CI run
+on `main` that passes (or a manual run). It has no pull-request or other push trigger. A run for a failed
+or cancelled CI run builds nothing. Otherwise a run publishes only its
+own revision, and only if that revision is `main`'s head when its final
+check runs (`main` may move on after that read, while `deploy-pages`
+publishes; the next run then publishes the newer head): the
+`newer` check reads the head through the API
+(`repos/{owner}/{repo}/git/ref/heads/main`, which needs only `contents:
+read`) and publishes only if it equals the collected revision. It runs
+four times, the same script in each job (`tests/tracker_test.py` runs it
+with a stand-in for `gh`): in a first job, so that a run `main` has
+already passed builds nothing; after generating, before the upload; in a
+`ready` job after the upload, outside the deploy group (below); and last
+inside the deploy job, immediately before `deploy-pages`. A revision
+`main` has moved past, or an API error, publishes nothing; a run for the
+newer head (its CI run, or a manual run) publishes that. Builds are
+grouped by revision: a newer run of the same revision cancels an older
+one, and no run cancels another revision's build.
+
+Why the page can only move forward. Deploy jobs are serialised: all of
+them are in one concurrency group (`pages`, `cancel-in-progress: false`),
+so at most one runs at a time, and none is cancelled midway. The last
+check runs inside the deploy job, and `deploy-pages` waits for its
+deployment to finish. So a job that passes the check, finding its
+revision R to be `main`'s head, has deployed R before any later deploy
+job starts and makes its own check. That later job deploys only if its
+own revision is `main`'s head at that later time, which is R or a
+descendant of R, because `main` only moves forward (it is never
+force-pushed). Each deployment is therefore `main`'s head at the time of
+its check, and later deployments are of later heads: the page never goes
+back. It may lag: if `main` moves on before a run's deploy job, that run
+publishes nothing, and the page waits for a run of the newer head. A
+pending deploy job may be replaced by a later one (GitHub's default for a
+concurrency group, whatever the revisions); the later one makes its own
+check, so this too can only delay the page, never move it back. It can
+cost the current head its deployment, though, which then waits for
+another run (a dispatched one, or the next merge's). The `ready` job
+makes that unlikely but cannot rule it out: it checks again after the
+upload, outside the group, so a build `main` has moved past (one whose
+upload was slow) does not reach the group; but a job delayed between
+`ready` and the group can still arrive after a newer head's deploy job
+(a dispatched run need not wait for CI) and replace it while it is
+pending. That job then publishes nothing at its own check. Re-running
+only a failed deploy job would reuse the `ready` verdict of an earlier
+attempt, made when `main` may have been another revision, so the deploy
+job runs only in the attempt in which `ready` ran (`ready` records
+`github.run_attempt`): re-running only a failed deploy job deploys
+nothing. A re-run that includes `ready` again (after a failed build, or
+"Re-run all jobs") makes a fresh check in the new attempt, and may deploy
+if the head checks pass. To retry a deploy, or to publish a head whose deployment was
+lost so, dispatch a new run (`workflow_dispatch` on `main`).
+
+The argument is about deployments `deploy-pages` saw finish. If it gives
+up instead (its polling times out, or the Pages API keeps failing), it
+fails the job and asks Pages to cancel the deployment, but if that request
+fails too, the slot is released while the deployment may still be pending
+on GitHub's side, and could in principle finish after a later one. Such a
+failed deploy job shows on the run. Before dispatching a new run for
+`main`'s head (the retry; above), confirm in the repository's Deployments (the
+`github-pages` environment) that the outstanding deployment has settled
+(finished or cancelled), since a retry that starts while it is pending may
+finish before it; after the retry, check that the live `results.json`
+names `main`'s head.
+
+The argument holds for runs of this workflow as it now is. A run of an
+earlier version (one in progress when this version reached `main`, or a
+re-run of an old run, which uses the workflow of its own commit) has
+neither the `pages` group nor the final check, and could publish an older
+revision. So when this version lands, cancel any tracker run still in
+progress, and do not re-run tracker runs from before it. Cancelling a run
+does not prove that Pages cancelled a deployment the run had already
+submitted (the cancellation request can fail), and the old runs are
+outside the `pages` group: so before the first run of this version
+publishes, confirm in the repository's Deployments (the `github-pages`
+environment) that every deployment of an old run has settled (finished
+or cancelled), holding the new run (or re-running it after) until they
+have.
+
+It restores CI's Lake cache (`.lake` alone: ci.yml caches elan apart, and
+this runner installs elan itself), under CI's key, which names the pinned
+container image (`docs/TOOLCHAIN.md`). Lake links lean-cc against the
+pinned Lean release's own glibc (its `lib/glibc`), not the image's, so the
+cached lean-cc needs no newer glibc at run time than the runner's. When CI
+has saved the cache for that commit (after a successful CI run), `lake
+build lean-cc` rebuilds nothing. Otherwise (a manual run on a
+commit CI has not built, or after the cache was evicted) it restores the
+newest cache of the same image, toolchain and manifest, or none, and
+builds what that lacks on the hosted runner, up to the whole compiler; the
+build job's timeout (240 minutes) leaves room for a cold build. It then
+saves what it built (`actions/cache/save`, straight after the build, of
+`.lake` too) under a key of its own, `tracker-` followed by CI's key for
+the commit: so the next tracker run on the commit starts warm. The restore
+tries, in order: CI's key for the commit; the tracker's key for the
+commit; the newest CI cache of the same image, toolchain and manifest; the
+newest tracker cache of those. So an older CI cache is taken ahead of a
+newer tracker cache of another commit (and the build then fills in what it
+lacks). It never saves under CI's key: that cache would hold lean-cc's
+build only, and, keys being immutable, CI could then not save its full
+build under it. CI's restore-keys (`lean-...`) never match the tracker's
+caches. The save is skipped when the restore hit CI's key or the
+tracker's own. It fetches the inputs, collects,
 generates, and deploys with `actions/upload-pages-artifact` and
 `actions/deploy-pages`. There is no `gh-pages` branch: the results file
 is published with the page (`results.json`) and is never committed to
 `main`.
 
-- The workflow's permissions are `contents: read`. Only the deploy job
+- The workflow's permissions are `contents: read`, which is all the
+  `newer` check needs. Only the deploy job
   has `pages: write` and `id-token: write`, which `deploy-pages` needs.
   Checkout keeps no credentials, no secret is used, and every action is
   pinned by its full commit SHA.
 - The pages are static HTML and CSS: no script, no form, no user input,
   nothing loaded from another site, and a content security policy
-  (`default-src 'none'; style-src 'self'`). Every string that comes from a
+  (`default-src 'none'; style-src 'self'; img-src 'self'; base-uri
+  'none'; form-action 'none'`: the stylesheets and the banner from the
+  site itself, nothing else). Every string that comes from a
   tool's output or a data file is HTML-escaped. Only `https:` upstream URLs
   become links. Program names, PR and issue numbers and PLAN anchors are
   validated before they are used in file names or links.
@@ -143,3 +456,8 @@ import removed, and the vendored chota.css v0.9.2 (MIT, its licence in
 `scripts/tracker/static/LICENSE-chota.txt`). Both are credited in every
 page's footer, which links the two licences; the site carries a copy of
 the Apache License 2.0 (`static/LICENSE-Apache-2.0.txt`, from `LICENSE`). `tracker.css` holds the tracker's own additions.
+The index is headed by the tracker's banner (`static/banner.webp`, a
+1200-pixel-wide WebP copy of the original artwork, about 80 KB); the
+program pages omit it, to keep their tables in view. Every table's
+headings share their column's alignment: numeric columns (class `num`)
+are right-aligned in both, text columns left-aligned in both.

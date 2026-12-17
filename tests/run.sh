@@ -543,9 +543,23 @@ if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2
    && ! gcc -std=c17 -fPIE -U '__PIE__ /*' -fsyntax-only "$out/fakepie/pt/up.c" 2>/dev/null \
    && "$cc" -std=c17 -fPIE -U '__PIE__ /* x */' -fsyntax-only "$out/fakepie/pt/up.c" 2>>"$out/fakepie/err" \
    && printf '#ifdef LOCAL\n#error LOCAL\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pt/nl.c" \
-   && "$cc" -std=c17 -fPIE -DLOCAL -U "$(printf 'LOCAL\n/*')" -fsyntax-only "$out/fakepie/pt/nl.c" 2>>"$out/fakepie/err" \
+   && ! "$cc" -std=c17 -fPIE -DLOCAL -U "$(printf 'LOCAL\n/*')" -fsyntax-only "$out/fakepie/pt/nl.c" 2>"$out/fakepie/err2" \
+   && has 'a newline or carriage return in a macro operand' < "$out/fakepie/err2" \
    && gcc -std=c17 -fPIE -DLOCAL -U "$(printf 'LOCAL\n/*')" -fsyntax-only "$out/fakepie/pt/nl.c" 2>>"$out/fakepie/err" \
-   && "$cc" -std=c17 -fPIE -DLOCAL -U "$(printf 'LOCAL\r/*')" -fsyntax-only "$out/fakepie/pt/nl.c" 2>>"$out/fakepie/err" \
+   && ! "$cc" -std=c17 -fPIE -DLOCAL -U "$(printf 'LOCAL\r/*')" -fsyntax-only "$out/fakepie/pt/nl.c" 2>"$out/fakepie/err2" \
+   && has 'a newline or carriage return in a macro operand' < "$out/fakepie/err2" \
+   && ! "$cc" -std=c17 -fPIE "-D$(printf 'LOCAL\nX')" -fsyntax-only "$out/fakepie/pt/up.c" 2>"$out/fakepie/err2" \
+   && has "D 'LOCAL.nX': a newline or carriage return" < "$out/fakepie/err2" \
+   && ! PATH=/nonexistent "$cc" --check-image="$out/fakepie/pm-no-pie" --c-unit="$out/fakepie/pm.c" -D "$(printf 'X\nY')" 2>"$out/fakepie/err2" \
+   && has 'a newline or carriage return in a macro operand' < "$out/fakepie/err2" \
+   && printf '#if CRV != 2\n#error CRV\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pt/cr.c" \
+   && "$cc" -E -D "$(printf 'CRV=2\r3')" "$out/fakepie/pt/cr.c" >/dev/null 2>>"$out/fakepie/err" \
+   && ! "$cc" -E -D "$(printf 'CRV=3\r2')" "$out/fakepie/pt/cr.c" >/dev/null 2>/dev/null \
+   && "$cc" -M -D "$(printf 'CRV=2\r3')" "$out/fakepie/pt/cr.c" >/dev/null 2>>"$out/fakepie/err" \
+   && ! "$cc" -std=c17 -fPIE -U "$(printf 'A\rB')" -D "$(printf 'C\nD')" -fsyntax-only "$out/fakepie/pt/nl.c" 2>"$out/fakepie/err2" \
+   && has "U 'A.rB': a newline or carriage return" < "$out/fakepie/err2" \
+   && ! "$cc" -c -Xpreprocessor -I -Xpreprocessor "$(printf -- '-DX\nY')" "$out/fakepie/pt/up.c" -o "$out/fakepie/xp.o" 2>"$out/fakepie/err2" \
+   && ! has 'a newline or carriage return in a macro operand' < "$out/fakepie/err2" \
    && ! "$cc" -std=c17 -fPIE -DLOCAL -U 'LOCAL \u0041' -fsyntax-only "$out/fakepie/pt/nl.c" 2>"$out/fakepie/err2" \
    && has 'C17 6.4.3p2 forbids' < "$out/fakepie/err2" \
    && ! gcc -std=c17 -fPIE -DLOCAL -U 'LOCAL \u0041' -fsyntax-only "$out/fakepie/pt/nl.c" 2>/dev/null \
@@ -569,7 +583,7 @@ if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2
    && gcc -std=c17 -fPIE -U '__PIE__\u00' -fsyntax-only "$out/fakepie/pt/up.c" 2>>"$out/fakepie/err" \
    && ! "$cc" -U ' /**/__STDC_NO_THREADS__' -fsyntax-only "$out/fakepie/pt/ucn.c" -DLOCAL 2>"$out/fakepie/err2" \
    && has "is not supported with C input: '__STDC_NO_THREADS__'" < "$out/fakepie/err2"; then
-  pass "code model: -U reads the whole identifier (a UCN, UTF-8), -U 'LOCAL\\u00E9' undefines LOCALé, -U '__PIE__\\u00' (no UCN) undefines __PIE__, an initial combining mark, an unterminated comment (after a C23 digit separator too) and a forbidden UCN on the line (Annex D.2 at an identifier's start, UTF-8 too; not after an exponent's sign) are refused (not past the -U line's newline or carriage return), an include directory named '-D __STDC_NO_THREADS__' is no -D, and a spelled-out -U of a profile macro is refused"
+  pass "code model: -U reads the whole identifier (a UCN, UTF-8), -U 'LOCAL\\u00E9' undefines LOCALé, -U '__PIE__\\u00' (no UCN) undefines __PIE__, an initial combining mark, an unterminated comment (after a C23 digit separator too) and a forbidden UCN on the line (Annex D.2 at an identifier's start, UTF-8 too; not after an exponent's sign) are refused, a newline or carriage return in a -D or -U operand is refused (passed to gcc under -E and -M; not read in an -Xpreprocessor word), an include directory named '-D __STDC_NO_THREADS__' is no -D, and a spelled-out -U of a profile macro is refused"
 else fail "code model: -U names: $(head -3 "$out/fakepie/err") $(head -2 "$out/fakepie/err2")"; fi
 #     A probe that fails is the build's failure (#187's eighth review);
 #     the files the build reads are then not known, so no time report
@@ -646,6 +660,8 @@ if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/e
    && (cd "$out/fakepie" && "$cc" -std=c17 -E -CC -D '__PIE__=1/**/' s.c -o cc.i) 2>"$out/fakepie/err2" \
    && ! (cd "$out/fakepie" && "$cc" -std=c17 -CC -save-temps -D "$(printf '__PIE__=1/* x\r y */ + 2')" -c s.c -o cc.o) 2>"$out/fakepie/err2" && has "'-CC' is not supported when compiling C" < "$out/fakepie/err2" \
    && (cd "$out/fakepie" && "$cc" -std=c17 -E -CC -D "$(printf '__PIE__=1/* x\r y */ + 2')" s.c -o cc.i) 2>"$out/fakepie/err2" \
+   && ! (cd "$out/fakepie" && "$cc" -std=c17 -save-temps -D "$(printf '__PIE__=1/* x\r y */ + 2')" -c s.c -o cc.o) 2>"$out/fakepie/err2" \
+   && has 'a newline or carriage return in a macro operand' < "$out/fakepie/err2" \
    && "$cc" -c -MMD -MP "$out/fakepie/s.c" -o "$out/fakepie/mp.o" 2>"$out/fakepie/err2" && [ -s "$out/fakepie/mp.d" ] \
    && ! PATH=/nonexistent "$cc" -Wl,--version "$out/fakepie/s.c" 2>"$out/fakepie/err2" && has 'a pure linker query' < "$out/fakepie/err2" \
    && mkdir -p "$out/fakepie/nl
@@ -680,7 +696,7 @@ dir" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && ! "$cc" -std=c2x -CC -save-temps -D "__PIE__=1'000/* note */" -c "$out/fakepie/s.c" -o "$out/fakepie/sep.o" 2>"$out/fakepie/err2" && has -e "'-CC' is not supported when compiling C" -e "'-std=c23' is not supported with C input on this host" < "$out/fakepie/err2" \
    && "$cc" -std=c2x -E -CC -D "__PIE__=1'000/* note */" "$out/fakepie/s.c" -o "$out/fakepie/sep.i" 2>"$out/fakepie/err2" \
    && "$cc" --emit-c-unit="$out/fakepie/s.c" -o - 2>"$out/fakepie/err2" | has 'globl f' && [ ! -e ./- ]; then
-  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ (function-like too, or under a -D of the user's), or __PIC__ alone, is refused; the user's -D of one is compared as gcc prints it (object- or function-like, digraphs); neither a time report, -S -o nor --emit-c-unit -o replaces a header the probes read, and one it cannot name (even with an existing prefix) is refused; an escaped colon, a substitution reference or a /dev/null-prefixed target or a Make expression (delimiters matched, one-character references) in -MT, a carriage return in a directory (refused) and --emit-unit's -o are handled; -CC -save-temps -c of C is refused (settled), and the comment and token cases are preprocessed (-E -CC) instead, Make parses the rules with Make expressions (Codex round 12 on PR #213); -MMD -MP compiles; a pure linker query with C is refused before the probes; --emit-c-unit -o - is standard output; an empty TMPDIR is no failure"
+  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ (function-like too, or under a -D of the user's), or __PIC__ alone, is refused; the user's -D of one is compared as gcc prints it (object- or function-like, digraphs); neither a time report, -S -o nor --emit-c-unit -o replaces a header the probes read, and one it cannot name (even with an existing prefix) is refused; an escaped colon, a substitution reference or a /dev/null-prefixed target or a Make expression (delimiters matched, one-character references) in -MT, a carriage return in a directory (refused) and --emit-unit's -o are handled; -CC -save-temps -c of C is refused (settled), and the comment and token cases are preprocessed (-E -CC) instead, Make parses the rules with Make expressions (Codex round 12 on PR #213), and a carriage return in a -D (in a comment too) is refused; -MMD -MP compiles; a pure linker query with C is refused before the probes; --emit-c-unit -o - is standard output; an empty TMPDIR is no failure"
   mkdir -p "$out/fakepie/-Dinc"
   #   -I -Dinc is a directory (#187's seventh review): kept with its
   #   option, so no -I is left to take the probe's -nostdinc.
