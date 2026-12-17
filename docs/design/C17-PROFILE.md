@@ -304,9 +304,16 @@ stacked design PR, #280.
 entry less defined than C17 with no tested intake refusal): none. The
 driver test for c17-69's folded lock-free query landed with the
 decision-72 audit (PR #279: tests/intake/reject/atomic-lock-free.c,
-refused by `profile.atomics` during elaboration, before the fold). The
-cases no syntactic refusal short of refusing common programs keeps out
-are listed in docs/C-SEMANTICS.md, *Not yet kept out*.
+refused by `profile.atomics` during elaboration, before the fold).
+
+**Open, not yet kept out** (decision 72: cases no syntactic refusal
+short of refusing common programs keeps out, each waiting for a ruling;
+docs/C-SEMANTICS.md, *Not yet kept out*, and the last row of *The
+profile and its costs*' less-defined table): among them a
+`__builtin_memcpy` through a pointer variable aimed past a member of a
+structure or union holding a pointer (the direct forms are
+`slice.ptr-bytes`), `__builtin_expect`'s erased sequencing (#358) and
+qualification-only conversions of misaligned foreign pointers (#359).
 
 **Open for the inventory** (docs/C-SEMANTICS.md's annotations and
 cost table): complete the inventory with a mechanical check where

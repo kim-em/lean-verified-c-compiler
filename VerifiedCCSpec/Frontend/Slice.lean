@@ -2282,7 +2282,9 @@ def memcpyPointee : Expr → Option QualType
 side holds a pointer, both point to the same type up to qualifiers (the
 same slice type, `QualType.slice?`, which drops qualifiers, as pointers
 to qualified and unqualified versions of a type have one representation,
-C17 6.2.5p28; or the same structure or union, `QualType.compObject?`)
+C17 6.2.5p28; at deeper levels, `int **` against `const int **`, by the
+pinned x86-64 representation, one 8-byte form for every object pointer;
+or the same structure or union, `QualType.compObject?`)
 and `n` is a multiple of its size, so that every pointer copied is copied whole, onto a
 pointer. Otherwise the bytes of a pointer can come from an integer's, as
 for `unionPtrBad`. An operand of another form is refused by
@@ -2299,36 +2301,78 @@ def memcpyPtrOk (cs : Array Composite) (d s n : Expr) : Bool :=
     else true
   | _, _ => true
 
-/-- The lvalue is a member, at some depth (through members and the
-elements of member arrays), of a structure or union holding a pointer
-(`compHoldsPtr`). -/
+/-- An integer constant, possibly converted (an index the frontend
+converts to `ptrdiff_t`). -/
+def Expr.intLit? : Expr → Option Int
+  | .mk (.intConst v) _ _ _ => some v
+  | .mk (.conv _ (.mk (.intConst v) _ _ _) _ _) _ _ _ => some v
+  | _ => none
+
+mutual
+/-- The lvalue is inside a structure or union holding a pointer
+(`compHoldsPtr`): a member of one at some depth, also through a
+dereference of a pointer the expression itself computes from such an
+lvalue (`Expr.ptrIntoHolder`: `&*(&s.tag)`, `(&s.head)->tag`,
+`s.heads[0].tag`). -/
 def Expr.inPtrHolder (cs : Array Composite) : Expr → Bool
   | .mk (.member e c _) _ _ _ => compHoldsPtr cs c || Expr.inPtrHolder cs e
-  | .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay e _ _) _ _ _) _ _ _) _ _ _) _) _ _ _ =>
-    Expr.inPtrHolder cs e
+  | .mk (.deref p _) _ _ _ => Expr.ptrIntoHolder cs p
   | _ => false
+  termination_by structural x => x
+
+/-- The pointer is computed, visibly in the expression, from the address
+of an lvalue inside a structure or union holding a pointer
+(`Expr.inPtrHolder`): through `&`, decay, pointer conversions and
+identity casts, pointer arithmetic, the right operand of a comma or an
+assignment, and either arm of a conditional. A pointer read from an
+object is not followed. -/
+def Expr.ptrIntoHolder (cs : Array Composite) : Expr → Bool
+  | .mk (.addrOf e) _ _ _ | .mk (.conv .arrayDecay e _ _) _ _ _ => Expr.inPtrHolder cs e
+  | .mk (.conv .pointerToPointer e _ _) _ _ _ | .mk (.conv .cast e _ _) _ _ _ => Expr.ptrIntoHolder cs e
+  | .mk (.ptrAdd q _ _ _) _ _ _ | .mk (.comma _ q) _ _ _ | .mk (.assign _ q) _ _ _ => Expr.ptrIntoHolder cs q
+  | .mk (.cond _ t f) _ _ _ => Expr.ptrIntoHolder cs t || Expr.ptrIntoHolder cs f
+  | _ => false
+  termination_by structural x => x
+end
+
+/-- A copy of `k` bytes (`none`: not a constant) through the pointer `x`,
+at the byte offset `o` (`none`: unknown) from where `x` points, stays
+within each lvalue inside a structure or union holding a pointer
+(`Expr.inPtrHolder`) whose address `x` is visibly computed from
+(`Expr.ptrIntoHolder`'s forms): `0 ≤ o` and `o + k` at most its size.
+An offset that is not a constant makes it fail for such an lvalue. -/
+def copyWithin (cs : Array Composite) (k : Option Int) : Expr → Option Int → Bool
+  | .mk (.addrOf e) _ _ _, o | .mk (.conv .arrayDecay e _ _) _ _ _, o =>
+    if Expr.inPtrHolder cs e then
+      match o, k, VerifiedCC.C.objSize Target.x86_64_linux cs e.ty.ty with
+      | some o, some k, some sz => decide (0 ≤ o) && decide (o + k ≤ (sz : Int))
+      | _, _, _ => false
+    else true
+  | .mk (.conv .pointerToPointer e _ _) _ _ _, o | .mk (.conv .cast e _ _) _ _ _, o => copyWithin cs k e o
+  | .mk (.ptrAdd q i sz sub) _ _ _, o =>
+    copyWithin cs k q (match o, Expr.intLit? i with
+      | some o, some v => some (if sub then o - v * sz else o + v * sz)
+      | _, _ => none)
+  | .mk (.comma _ q) _ _ _, o | .mk (.assign _ q) _ _ _, o => copyWithin cs k q o
+  | .mk (.cond _ t f) _ _ _, o => copyWithin cs k t o && copyWithin cs k f o
+  | _, _ => true
 
 /-- `[slice.ptr-bytes]`, for an operand of `__builtin_memcpy(d, s, n)`:
-the address of a subobject `e` of a structure or union holding a
-pointer (`&e`, or `e` decayed) is copied through only within `e`, `n`
-at most its size. `Red.memcpy` bounds a copy by the complete object
-(the whole-object reading of 7.24.2.1p2, as for character views, and
-GCC's `_FORTIFY_SOURCE` object-size mode 0), so a copy past `e` can
-reach a pointer with an integer's bytes though the two pointee types
-agree (`__builtin_memcpy(&s.tag, words, sizeof s)`). Conservative: an
-element (`&s.a[k]`) copied past itself is refused too; a pointer
-variable aimed at the subobject is not seen (docs/C-SEMANTICS.md, *Not
-yet kept out*). -/
+a copy through the address of a subobject `e` of a structure or union
+holding a pointer, visibly computed in the operand (`&e`, `e` decayed,
+`&*(&s.tag)`, `&s.tag + 0`, `(q = &s.tag)`, `flag ? &s.tag : w`), stays
+within `e` (`copyWithin`). `Red.memcpy` bounds a copy by the complete
+object, the whole-object reading of C17 7.24.2.1p2 this project takes
+(as for character views; for the destination, glibc's fortified
+`memcpy` passes `__glibc_objsize0`, GCC's object-size mode 0, the whole
+object), so a copy past `e` can reach a pointer with an integer's bytes
+though the two pointee types agree (`__builtin_memcpy(&s.tag, words,
+sizeof s)`). Conservative: an element (`&s.a[k]`) copied past itself, or
+an offset that is not a constant, is refused too (issue #369); a pointer
+read from a variable aimed at the subobject is not seen
+(docs/C-SEMANTICS.md, *Not yet kept out*). -/
 def memcpyRangeOk (cs : Array Composite) (x n : Expr) : Bool :=
-  match x with
-  | .mk (.conv .pointerToPointer (.mk (.addrOf e) _ _ _) _ _) _ _ _
-  | .mk (.conv .pointerToPointer (.mk (.conv .arrayDecay e _ _) _ _ _) _ _) _ _ _ =>
-    if Expr.inPtrHolder cs e then
-      match VerifiedCC.C.objSize Target.x86_64_linux cs e.ty.ty, memcpyLen? n with
-      | some sz, some k => decide (k ≤ (sz : Int))
-      | _, _ => false
-    else true
-  | _ => true
+  copyWithin cs (memcpyLen? n) x (some 0)
 
 /-- The lvalue is reached through a dereference (`*q`, `p->x`, `a[i]`),
 whatever it then selects. -/
@@ -2618,7 +2662,9 @@ initialiser's value).
 * `[slice.call-order]`: a call (or a builtin), and a write other than
   at the root with another access unsequenced with it that may be to the
   same object (`mayMeet`). The body of a call is indeterminately
-  sequenced with every other evaluation of the expression (6.5.2.2p10),
+  sequenced with every evaluation of the expression not otherwise
+  sequenced with it (6.5.2.2p10: its arguments and designator precede
+  it),
   so it can order any two of them, and the program can depend on which
   order it took: with `x = y = flag = 0`, `*pick() += (x = 1, v, 1)` (`pick`
   returning `x ? &x : &y`), `(x = 1) + (peek() && x)`, `((x = 1) +

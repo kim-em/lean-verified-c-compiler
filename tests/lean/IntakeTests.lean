@@ -933,6 +933,12 @@ frontend folds to a constant (`C.Red.sizeofType`, `C.Red.alignofType`). -/
 private def sig? (src : String) : Option (List String) :=
   (elab? src).map fun p => ((check p).toList.filter (·.id == "slice.type")).map (·.message)
 
+/-- The `slice.type` messages of `check` with their lines, or `none` if
+elaboration failed. -/
+private def sigAt? (src : String) : Option (List (String × Nat)) :=
+  (elab? src).map fun p => ((check p).toList.filter (·.id == "slice.type")).map fun r =>
+    (r.message, (r.loc.map (·.line)).getD 0)
+
 /-- The rejection identifiers contain `id`. -/
 private def has (id : String) (src : String) : Bool :=
   (ids? src).map (·.contains id) == some true
@@ -997,9 +1003,9 @@ private def has (id : String) (src : String) : Bool :=
 -- Each by the signature check itself (its message names the role): a
 -- called declaration (its call needs an atomic argument, refused too), and
 -- a definition with nothing else refused.
-#guard (sig? ("struct S { int a; }; " ++ "ext" ++ "ern" ++
-    " int g(_Atomic(struct S) arg); int f(void) { _Atomic(struct S) s; return g(s); }")).map
-  (·.any (·.startsWith "a parameter of 'g'")) == some true
+#guard (sigAt? ("struct S { int a; };\n" ++ "ext" ++ "ern" ++
+    " int g(_Atomic(struct S) arg);\nint f(void) { _Atomic(struct S) s; return g(s); }")).map
+  (·.any fun (m, l) => m.startsWith "a parameter of 'g'" && l == 2) == some true
 #guard (sig? "struct S { int a; }; _Atomic(struct S) g(void) { for (;;) ; }").map
   (·.any (·.startsWith "the result of 'g'")) == some true
 -- A lock-free query the frontend folds to a constant leaves no atomic

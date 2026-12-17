@@ -625,10 +625,13 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
 * The decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
   decision-72 refusals*): when either pointer's target holds a pointer
   at some depth (an incomplete structure or union counts as one), both
-  must point to the same type up to qualifiers (the same slice type) and
+  must point to the same type up to qualifiers at every level (the same
+  slice type; at deeper levels by the x86-64 pointer representation) and
   `n` be a multiple of its size, and an operand that is the address of
-  a subobject `e` of a structure or union holding a pointer (`&e`, or
-  `e` decayed) may copy at most `sizeof e` bytes, or the
+  a subobject `e` of a structure or union holding a pointer, as the
+  operand computes it (`&e`, `e` decayed, also through `&*`, `->`,
+  constant pointer arithmetic, comma, assignment and conditional
+  operands), stays within `e` from its offset, or the
   copy is refused (`slice.ptr-bytes`: `__builtin_memcpy(&q, &n, 8)` with
   `int *q` and `long n`); a full expression with the copy and a `++`,
   `--` or compound assignment not at its root that the copy may reach is

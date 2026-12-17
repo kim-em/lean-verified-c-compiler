@@ -8726,7 +8726,7 @@ meets.
   (`xs`, `*&xs`, `*(T (*)[])&xs`). Through a pointer object holding its
   null address (`int (*p)[2] = &xs; ... *p != 0`), `*p` is the
   indirection of a null pointer, undefined (6.5.3.2p4), although GCC
-  folds the comparison to false (**model restriction**). *Less defined than the GCC image (GNU `weak`): kept out by* `slice.attribute` (tests/intake/reject/attribute.c).
+  folds the comparison to false (**model restriction**). *Less defined than the GCC image (GNU `weak`): kept out by* `slice.attribute` (tests/intake/reject/weak-array-addr.c, `&xs[0]` of a used unresolved weak array; attribute.c, the generic gate on a weak definition).
 
 **`alias("t")`** (GCC: the alias denotes the same definition as its
 target, which must be defined in the same unit). The alias `a` and its
@@ -8808,7 +8808,7 @@ target that its unit declares `_Noreturn` too (`ResolveOK.aliasNoreturn`,
 to the target, so their `_Noreturn` would reach every call of the target
 (`Linked.NoreturnFn`), a direct one too. GCC keeps the promise only on
 calls through the alias, so a returning direct call of the target would
-be spuriously undefined (**model restriction**). *Less defined than the GCC image (GNU `alias`, 6.7.4p8): kept out by* `slice.attribute` (tests/intake/reject/attribute.c) and `slice.function` (tests/intake/reject/noreturn.c). A `_Noreturn` target
+be spuriously undefined (**model restriction**). *Less defined than the GCC image (GNU `alias`, 6.7.4p8): kept out by* `slice.attribute` and `slice.function` (tests/intake/reject/noreturn-alias.c, a `_Noreturn` alias of a returning target; attribute.c and noreturn.c, the generic gates; the semantic witness is `alias_noreturn_refused`). A `_Noreturn` target
 with a plain alias is fine: the function is declared `_Noreturn`
 (6.7.4p8), whichever name a call uses.
 
@@ -10155,6 +10155,12 @@ that direction are under *Restrictions of the supported domain* and
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.3.2.3p6, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.init-order` (tests/intake/reject/init-order.c, init-order-struct.c) |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
+| [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
+| [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
+| [The decision-72 refusals](#the-decision-72-refusals) | 6.3.2.3p5–6 (TS 6010), 7.24.2.1p2 | `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, ptr-bytes-memcpy.c, ptr-bytes-incomplete.c; `d72_ptr_bytes`, `d72_ptr_bytes_memcpy`, `d72_ptr_bytes_range`); a copy through a pointer variable aimed past a member is *Not yet kept out* |
+| [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
+| [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
+| [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling (*The decision-72 refusals*, *Not yet kept out*; issues #358, #359) |
 
 
 ## Restrictions of the supported domain
@@ -10188,7 +10194,7 @@ justified*):
 3. **A relational comparison or subtraction of two different unresolved
    ambiguous pointers** (`Mem.SameObj`). Kept: TS 6010's user
    disambiguation resolves an ambiguous value by its use, and a use that
-   does not tell the candidates apart resolves neither. *Less defined than TS 6010's user disambiguation (C17 6.3.2.3p5–6 leaves the mapping implementation-defined): kept out by* `slice.conv` (tests/intake/reject/inttoptr.c, which checks the refusal of the integer-to-pointer conversion only) and `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, with a relational witness; ptr-bytes-memcpy.c, which checks the refusal path only) for the pointers the units make from integers; for subtraction, of any two pointers, by `slice.expr` (`Slice.checkExpr` refuses every pointer subtraction); not yet kept out for relational comparisons of the pointers from the environment: those read from bytes it writes, those its calls return, and those its character writes through a pointer it was handed reshape (*The decision-72 refusals*, *Not yet kept out*, the second entry).
+   does not tell the candidates apart resolves neither. *Less defined than TS 6010's user disambiguation (C17 6.3.2.3p5–6 leaves the mapping implementation-defined): kept out by* `slice.conv` (tests/intake/reject/inttoptr.c, which checks the refusal of the integer-to-pointer conversion only) and `slice.ptr-bytes` (tests/intake/reject/ptr-bytes-union.c, with a relational witness; ptr-bytes-memcpy.c, which checks the refusal path only) for the pointers the units make from integers; for subtraction, of any two pointers, by `slice.expr` (`Slice.checkExpr` refuses every pointer subtraction); not yet kept out for relational comparisons of the pointers from the environment: those read from bytes it writes, those its calls return, and those the units' own character writes reshape through a character pointer the environment handed over (*The decision-72 refusals*, *Not yet kept out*, the second entry).
 4. **Calling a function pointer with empty provenance**: one read from
    bytes through an object pointer type (`Mem.Decode.ptrInts` never
    yields a function block; through a function pointer type,
@@ -10491,7 +10497,9 @@ over-approximation, and refuses more than the programs it is for:
   `*(&g.c + (1 - 1))` and `*(&*(&g.c) + (1 - 1))` with a scalar byte
   member `c` are a representation access in the semantics (`C.elemRepr`), and
   is refused. A character access through
-  a pointer is a representation access in the semantics (`lvRepr`), so
+  a pointer whose syntax no longer identifies the member (`*p` for `p =
+  &g.c`; `*&g.c` is recognised as the member, `lvRepr`) is a
+  representation access in the semantics, so
   through a pointer to a declared byte member it conflicts with an
   unsequenced access to an overlapping wider member, where C17 defines
   it (*Known imprecisions*, *A byte member reached through a pointer*,
@@ -10515,18 +10523,27 @@ over-approximation, and refuses more than the programs it is for:
   to or from an object holding a pointer other than between objects of
   the same type up to qualifiers (the same slice type: pointers to
   qualified and unqualified versions of a type have one representation,
-  6.2.5p28; `const int *p` from `int *q` is admitted), in a multiple of
-  its size; and a copy through the address of a subobject `e` of a
-  structure or union holding a pointer (`&e`, or `e` decayed) past `e`
-  (`n` above `sizeof e`: `__builtin_memcpy(&s.tag, words, sizeof s)`
+  6.2.5p28; `const int *p` from `int *q` is admitted; the comparison
+  drops qualifiers at every level, so `int **` against `const int **`
+  passes too, by the pinned x86-64 representation, where every object
+  pointer has one 8-byte representation, not by 6.2.5p28), in a multiple
+  of its size; and a copy through the address of a subobject `e` of a
+  structure or union holding a pointer, as the operand itself computes
+  it (`&e`, `e` decayed, and through `&*`, `->`, pointer arithmetic by a
+  constant, comma, assignment and conditional operands: `&*(&s.tag)`,
+  `&s.tag + 0`, `(q = &s.tag)`, `flag ? &s.tag : w`, `(&s.head)->tag`,
+  `s.tags + 1`; `Slice.copyWithin`), past `e` (beyond `sizeof e` from
+  the computed offset: `__builtin_memcpy(&s.tag, words, sizeof s)`
   with `struct S { unsigned long tag; int *p; } s`). `Red.memcpy`
   bounds a copy by the complete object, the whole-object reading of
   7.24.2.1p2 this document takes for character views (*The bound is the
-  whole object*), as GCC's `_FORTIFY_SOURCE` does (object-size mode 0),
-  so such a copy reaches the pointer though the pointee types agree.
-  An element copied past itself (`&s.a[k]`) is refused too,
-  conservatively (issue #369); a pointer variable aimed at the subobject is not
-  seen (*Not yet kept out*). Either could make a pointer
+  whole object*), for both operands; glibc's fortified `memcpy` takes it
+  for the destination (it passes `__glibc_objsize0`, GCC's object-size
+  mode 0, the whole object). So such a copy reaches the pointer though the pointee types agree.
+  An element copied past itself (`&s.a[k]`), or an offset that is not a
+  constant, is refused too, conservatively (issue #369); a pointer read
+  from a variable aimed at the subobject is not seen (*Not yet kept
+  out*). Either could make a pointer
   from bytes that are not one pointer's, with the provenance of an
   integer-to-pointer conversion, possibly ambiguous (restriction 3).
   An incomplete structure or union counts as holding a pointer, since
@@ -10542,8 +10559,9 @@ over-approximation, and refuses more than the programs it is for:
 * `[slice.call-order]`: a full expression with a call or a builtin, and
   a write other than at its root with another access unsequenced with it
   that may be to the same object. A call's body is indeterminately
-  sequenced with every other evaluation of the full expression
-  (6.5.2.2p10), so it can order any two of them, and what the program
+  sequenced with every evaluation of the full expression not otherwise
+  sequenced with it (6.5.2.2p10: in `h(x = 1)` the argument precedes the
+  body), so it can order any two of them, and what the program
   then does can depend on the order it took: with `x = y = flag = 0`,
   `*pick() += (x = 1, 1)` (`pick` returning `x ? &x : &y`), `(x = 1) +
   (peek() && x)`, `((x = 1) + mark()) + (flag && x)` (`mark` doing `flag
@@ -10562,8 +10580,8 @@ over-approximation, and refuses more than the programs it is for:
   its arguments, or before a sequence point with a call after it that
   runs whenever the write does; or one that may be skipped, when it has
   all the calls of the full expression, since a run that skips it has
-  nothing to order the pair in C17 either: `x += (x = 3) &&
-  __builtin_popcount(15u)` stays in, `*pick() += (x = 1, skip && noop(),
+  nothing to order the pair in C17 either: `x += (x = 3, skip &&
+  __builtin_popcount(15u))` stays in, `*pick() += (x = 1, skip && noop(),
   1)` does not). Two
   accesses may be to one object (`Slice.mayMeet`) unless they name two
   different variables, one is through a pointer and the other names an
@@ -10580,8 +10598,10 @@ The regression tests are in tests/lean/StructsTests.lean (the
 decision-72 section), and the mutations `m72-*` of
 scripts/mutation_check.py (docs/design/MUTATIONS.md).
 
-**Not yet kept out.** These entries are less defined than C17 for
-programs the intake accepts, and no syntactic refusal short of refusing
+**Not yet kept out.** These entries are less defined than their
+baseline for programs the intake accepts (C17, unless the entry names
+another: TS 6010's disambiguation, GCC's builtins, the loaded image, or
+the environment's contract), and no syntactic refusal short of refusing
 common programs keeps them out; each waits for a ruling (decision 72):
 
 * *Pointers the environment hands over* (*A byte member reached through
@@ -10629,12 +10649,16 @@ common programs keeps them out; each waits for a ruling (decision 72):
   applies. Keeping it out means refusing every read of an object that
   may be uninitialised.
 * *The placement of unrevealed internal blocks* (restriction 9, issue
-  #29): the source may take an outcome of an unspecified comparison that
+  #29; baseline: the loaded image's placement, a claim distinct from
+  C17's pointer equality, 6.5.9p6): the source may take an outcome of an unspecified comparison that
   the loaded image cannot have. Keeping it out means refusing pointer
   comparisons, or internal-linkage objects.
-* *Restrictions on the environment* (restrictions 6, 7, 8, 15 and 16):
-  undefined behaviour or an end of the guarantee caused by what a
-  foreign component does, which no refusal of the units can see.
+* *Restrictions on the environment* (restrictions 6, 7, 8, 15 and 16;
+  baseline: the environment's contract, whose violation ends the
+  guarantee, PLAN.md *Refinement*, rather than adding undefined
+  behaviour to C17's): undefined behaviour or an end of the guarantee
+  caused by what a foreign component does, which no refusal of the
+  units can see.
 * *A qualification-only conversion of a misaligned foreign pointer*
   (issue #359). `int *raw(void); int f(void) { const int *p = raw();
   return p != 0; }` is undefined here when the environment returns a
@@ -11666,7 +11690,7 @@ checked for compatibility (*Type compatibility*).
   `goto` past it, or a pragma at file scope, which is no statement,
   reaches flagged operations without it. The intake refuses every
   flagged operation (`slice.fenv`), so no compiled program meets it; a
-  model of the floating-point environment (docs/PROFILE.md) lifts it. *Less defined than C17 (7.6.1): kept out by* `slice.fenv` (tests/lean/IntakeTests.lean, `fenv_rejected`).
+  model of the floating-point environment (docs/PROFILE.md) lifts it. *Less defined than C17 (7.6.1): kept out by* `slice.fenv` for a flagged operation (tests/lean/IntakeTests.lean, the source guard `#pragma STDC FENV_ACCESS ON` with `x > 1.0`; `fenv_rejected` checks a hand-built flagged node) and, with floats, for the file-scope pragma itself, in any state (`fenvPragmas`; the `!x` guards, since the frontend does not flag an implicit truth test); a floating builtin such as `__builtin_sqrt` in its scope is refused by the builtin's own gate (`slice.expr`, with `slice.type` for `double` outside the floats slice), not by `slice.fenv`.
 * The decidable slice predicate of the theorems (`InSlice`) lives with
   the compiler; the semantics does not depend on it. It holds of the
   unit the intake returns (`Slice.intake`): the elaborated unit without
