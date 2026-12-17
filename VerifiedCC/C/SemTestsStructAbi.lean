@@ -19,7 +19,8 @@ values*):
   bytes, an indeterminate padding byte included), `load_agg_oob_ub` (the
   whole structure must be in the object), `load_agg_touches` (one
   access per byte), `load_agg_clash` (a pending store in the designator
-  to the object, `WriteClash`), `load_agg_bitfield_conflict` (its byte
+  to the object, `WriteClash`; a pending bit-field store,
+  `load_agg_bf_clash_ub`), `load_agg_bitfield_conflict` (its byte
   reads meet a bit-field's bits, `Touch.BitsMeet`, so it conflicts with a
   bit-field store);
 * assignment: `assign_agg_stores` (`Red.assignAgg` writes the value's
@@ -598,6 +599,30 @@ theorem load_agg_bitfield_conflict {v : Val} {f : Footprint} {m' : Mem}
         · simp only [List.nil_append]
           exact List.mem_map.2 ⟨0, by simp, rfl⟩
         · unfold Touch.Same Touch.BitSame Touch.BitsMeet; decide
+
+/-- `s[s[0].b++]` for `struct w s[...]`, `s[0].b` zero, read whole: the
+read of every byte of `s[0]` is a value computation unsequenced with the
+pending store to its bit-field `b` in the designator (C17 6.5p2),
+undefined (`Red.loadAgg`'s `WriteClash`: the byte reads meet the field's
+bit, `Touch.BitsMeet`). -/
+theorem load_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
+    ¬ Red X (.op (.conv .lvalue (lv wTy) false false) wTy [.loc (.blk 0 0) [bfTouch wBf true 0 0]]) (mObj 24) r m' := by
+  intro h
+  cases h with
+  | load _ hacc =>
+    have e : accessOf X.L.target (lv wTy).ty = none := rfl
+    rw [e] at hacc; cases hacc
+  | loadNullptr _ ht => cases ht
+  | loadAgg _ _ _ hn _ hl hc =>
+    have e : objSize X.L.target (X.L.comps X.act.unit) (lv wTy).ty.ty = some 4 := rfl
+    rw [e] at hn; cases hn
+    cases hl with
+    | mk hr _ =>
+      cases hr with
+      | blk =>
+        exact hc ⟨false, 0, 0, 1, false, false, true⟩ (List.mem_map.2 ⟨0, by simp, rfl⟩)
+          ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl,
+            by unfold Touch.Same Touch.BitSame Touch.BitsMeet; decide⟩
 
 /-! ### Assignment -/
 

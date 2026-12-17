@@ -1466,8 +1466,11 @@ is at `bfTouchBase + n`), and `Touch.Same` relates it to:
 * an access to the same bit-field, or to a bit-field of a union whose
   bits overlap its bits (`Touch.Same`'s overlap of bit ranges): `s.a =
   s.a++` is undefined (`bf_assign_same_incdec`, `bf_assign_clash_ub`),
-  and so is `(u.a = 1) + u.b` for `union { unsigned a:3; unsigned b:5;
-  }` (`bf_union_wide_overlap_conflicts`);
+  and so, as a model restriction, is `(u.a = 1) + u.b` for `union {
+  unsigned a:3; unsigned b:5; }` (`bf_union_wide_overlap_conflicts`):
+  C17 does not make two declared members the same scalar object, so this
+  may be a spurious undefined behaviour (*Known imprecisions*, *Bit-fields
+  overlapping other members of a union*);
 * a byte access whose bytes hold any bit of the field (`Touch.BitsMeet`):
   bit `j` of the object is in byte `j / 8`. That is a character access
   (`(s.a = 1) + *(unsigned char *)&s`, `(s.a = 1) + (*(unsigned char
@@ -2587,11 +2590,17 @@ the intake and the semantics. Strict C17 rejects it at file scope
   covered by the field's step, which writes all of it (`stepsCover`,
   `bfByteMask`; `lit_bf_cover`), so the start leaves it alone. The writes are in the
   footprint as a bit-field store's (`bfFoot`: the field's bits;
-  `bfInitFoot`), settled as `Red.litStore`'s write is. A character read
-  of a byte holding one of its bits, unsequenced with a literal
-  evaluated again, conflicts (6.5p2, `Touch.BitsMeet`;
-  `lit_bf_full_byte_conflict`), whether the field fills the byte or
-  shares it. So
+  `bfInitFoot`), settled as `Red.litStore`'s write is. Its footprint
+  meets a character read of any byte holding one of its bits, whether
+  the field fills the byte or shares it (6.5p2, `Touch.BitsMeet`;
+  `lit_bf_full_byte_conflict`). Such a read can be unsequenced with the
+  initialisation only on a re-evaluation of the literal, through a
+  pointer to the earlier instance, and a literal whose earlier instance
+  holds determinate bytes is evaluated again only if its steps cover the
+  whole object (`Red.litStartAgg`, `stepsCover`), so with a field that
+  shares a byte the conflict is a property of the footprint, not one an
+  execution reaches; with a field that fills its bytes it is reached
+  (`lit_bf_reeval_alias_ub`). So
   `++((struct S){.a = 1}).a` is defined, and an unsequenced read of the
   field through a pointer to an earlier instance conflicts
   (`lit_bf_settled`). An indeterminate value, which the frontend gives
