@@ -297,16 +297,20 @@ inductive BlockKind where
   /-- Mergeable read-only storage (decision 49:d): a string literal
   (6.4.5p7) or a file-scope compound literal of `const` type (6.5.2.5p7),
   both initialised once, before the program starts. Writing
-  it is undefined because of the kind. Two occurrences of one literal
-  value (same type, same bytes) may be one block: the startup relation
-  maps each occurrence to a block, not each to its own, so `p == q` and
-  `p - q == 0` both hold for two `"x"`s that are merged (`Mem.SameObj` asks
-  one block, and `IntToPtr` sees one block at the address). Suffix
-  merging is different: two blocks, the shorter placed at the tail of
-  the longer where their bytes agree, so the addresses may compare equal
-  but the arrays stay distinct (subtraction across them is undefined, as
-  6.4.5p7 with 6.5.6p9 has it); `IntToPtr` at a shared address chooses
-  between the two exposed blocks as for any two adjacent blocks. Its type stays as declared (`char[N]`, or the wide
+  it is undefined because of the kind. How such blocks are merged is
+  strings PR-A's design (decision 49:d), not this note's: this note
+  gives the storage kind only. What merging needs, found in this note's
+  review: (1) one occurrence-to-block map, chosen at startup and kept in
+  the state, read both by the startup image's relocations
+  (`initItemBytes` through `Linked.resolve`, today pure, from
+  `Linked.strBlock`'s occurrence index) and by `Red.stringLit`, so that
+  two merged `"x"` are one block everywhere (`p == q`, `p - q == 0`);
+  (2) for suffix merging, a byte-agreement exception in `Mem.Consistent`
+  and `ValidAddr` for overlapping mergeable blocks, and a rule in
+  `Mem.IntToPtr` for an address that several exposed literals cover (a
+  start inside another block, not the one-past case of `IntToPtr.two`),
+  with the arrays distinct (subtraction across them undefined, 6.4.5p7
+  with 6.5.6p9). Its type stays as declared (`char[N]`, or the wide
   literal's element type). -/
   | mergeable
   | function (unit : Option Nat) (sym : String)
@@ -456,7 +460,14 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   byte at the pointer's offset is `ConstAt` (for a pointer one past the
   object, the last byte's), with today's one-past and ambiguous-pointer
   cases. So `memcpy((void *)&x, src, 0)` for a `const int x` stays
-  undefined.
+  undefined. With a block and an offset only, a pointer one past a
+  writable subobject and a pointer to a `const` one after it are the same
+  pointer (`memcpy(s.a + 1, src, 0)` for `struct S { int a[1]; const int
+  b; } s;`), so the interim check accepts the copy when either reading
+  allows it: the byte at the offset is writable, or the byte before it
+  is (the pointer may be one past a writable subobject). That is more
+  defined than C17 for a pointer to `b` itself, named under the
+  convention; decision 52's designated subobject makes it exact.
   `Initialise`/`InitAgg` still ask nothing (6.7.9: initialisation is not
   modification). `objKind`, `localKind` and `constObj` go: the block's
   type says it. **const-members**: `struct { const int k; int x; } s;
@@ -491,14 +502,28 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   volatile structure assignment would make), not one event per leaf. A
   `Val.agg` carries bytes, not an active union member, so visiting
   leaves would write both of two overlapping volatile union members;
-  one aggregate event does not. So `volatile struct Outer o = {.inner = seed, .flag = 1}`
+  one aggregate event does not. An implicit zeroing whose path ends at
+  an aggregate with volatile members (`struct O { int tag; struct I
+  inner; } o = {1};`, `I` with a volatile member, `inner` itself
+  unqualified) is split by `initZeroSplit`, extended from arrays to
+  structures and unions: each member zeroed in layout order, a scalar
+  whose inherited qualifiers are volatile by a volatile write, the rest
+  plainly, and for a union only the member that zero initialisation
+  initialises (its first named member, 6.7.9p10), not its alternatives.
+  Here a structure's members are a real decomposition, not alternative
+  readings, so the leaves are visited; a union's are not. So `volatile struct Outer o = {.inner = seed, .flag = 1}`
   writes `flag` as a volatile store, and `union U { int i; volatile int
   v; } u = {.v = 1};` writes `v` as one, though `i` covers the same
   bytes and `VolatileAt` is false there. `VolatileAt`, every leaf, is for
   the accesses whose subobject is not known (an lvalue of another type,
   a byte copy), and
-  a store reaching a volatile object through a non-volatile structure
-  lvalue becomes a rule (today: outside the domain). The order of those
+  an aggregate access through a non-volatile lvalue to bytes that are
+  `VolatileAt` (`*(struct S *)&v = w` for `volatile struct S v;`) is
+  undefined (6.7.3p6) by the typed-block check in `Red.assignAgg` and
+  the aggregate loads, which today check only the lvalue's type and so
+  step as an ordinary copy (named in C-SEMANTICS, *Volatile accesses*,
+  under the convention); an access through a volatile-qualified
+  aggregate lvalue is the volatile aggregate access above. The order of those
   writes is #212's (initialiser store order), which these rules follow.
 - **Atomicity** (`Block.AtomicAt`) and **memory locations**
   (`Block.MemLoc`): used by nothing in the sequential semantics except
@@ -528,17 +553,24 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   untyped source byte passes its tag on. The check reads a tag `(O, i)`
   through `Sub`, a relation of every subobject of `O` (aggregates and
   their members included, of which `Leaf` is the leaves). The check is of
-  the access as a whole, loads and stores alike: an access of type `T` to
-  `[off, off + size T)` matches when one `Sub` witness covers it, a
-  subobject of type `t` at offset `o` with `o ≤ off`, `off + size T ≤ o
-  + size t`, and `t` a type 6.5p7 allows for `T` (compatible, its signed
-  or unsigned variant, or an aggregate or union containing such a member
-  at that offset); for untyped storage every byte of the range must carry
-  a tag of one object `O`, at consecutive offsets, and the same check is
-  made in `O`. So `memcpy` from a declared `struct S` into allocated
-  storage, then a load through `struct S *`, is defined, and so is a load
-  of one of its `int` members, while a `struct T *` access to it is not,
-  though `T` also has an `int` at offset 0. A character-wise copy loop
+  the access as a whole, loads and stores alike, and first selects the
+  object accessed, then applies 6.5p7 to it: a scalar lvalue of type `T`
+  accesses the scalar leaf at its offset (of `T`'s size), and an
+  aggregate lvalue the outermost subobject at its offset whose range
+  contains the access (for a whole-object access, the object itself).
+  The access matches when 6.5p7 allows `T` for that object's type
+  (compatible, its signed or unsigned variant, a character type, or an
+  aggregate or union containing such a member). So after `memcpy` from a
+  declared `struct S { int x; }` into allocated storage, a load through
+  `struct S *` and one through `int *` are defined, and an access
+  through `struct T *` (`struct T { int x; }`) is not: it accesses the
+  `S` object, which `T` neither is nor contains, although both have an
+  `int` at offset 0. Decision 52's designated subobject replaces the
+  selection. In untyped storage, a byte with no tag accepts any access
+  (6.5p6's last sentence: the lvalue's type is the effective type for
+  that access, so `memset` to zero, then an `int` read, is defined); the
+  tagged bytes of the range must carry tags of one object `O` at
+  consecutive offsets, and the same check is made in `O`. A character-wise copy loop
   cannot carry the tags: the character load yields a `Val.int` and the
   store sees no source (6.5p6's "copied as an array of character type").
   The enforcing PR either makes a character lvalue's value carry its
@@ -636,11 +668,16 @@ neither turns a known bit into an unknown one. `Ptr` stays in
   address once placed (as `Mem.intByte` reads it), so a fragment and an
   integer byte with the same bits are the same, and two fragments of one
   pointer at different indices compare by those bytes, not by pointer
-  equality. A fragment of a pointer whose block is dead has the bits of
-  the address the block was given if it was placed (`blk.addr`, which the
-  block keeps after death; `Mem.ptrAddr`, which is `none` for a dead
-  block, is not used), and unknown bits, as a fresh identity, if it never
-  was. The representation comparison reads only bits, so it makes no
+  equality. Two equal fragments always have equal bits, so a
+  representation copied by a write-back compares equal to its source. A
+  fragment's bits come from its block's address: a live block not yet
+  placed is placed by the comparison (revealed without exposure, as
+  `Mem.RevealMore` places blocks), since the machine's comparison reads
+  its actual address; a dead block's fragments use the address it was
+  given if it was placed (`blk.addr`, kept after death; not
+  `Mem.ptrAddr`, which is `none` for a dead block), and if it never was,
+  the valuation `ν` also chooses one address for that block, the same
+  for every fragment of it. The representation comparison reads only bits, so it makes no
   scalar use of a dangling pointer valid: scalar compare-exchange keeps
   #165's `AtomicSame`, under which a dead pointer is not compared. Tests cover a fragment against
   an integer byte with its bits, two fragments of one pointer, and a
@@ -748,7 +785,25 @@ After PR 4, with typed blocks and `ByteSame`:
   request to lean-c-frontend, a dependency of PR 5), and until it lands
   non-lock-free atomic aggregates stay outside the semantics and the
   intake. PR 5's estimate includes that change's lowering and the helper
-  calls the lowering then emits itself.
+  calls the lowering then emits itself. The target needs its own
+  mechanism too: an ordinary call is an `extCall` event in the target
+  semantics (`Open.Step.extCall`), compared with the source trace by
+  `RefinesStatement`, and its ABI boundary has one integer result slot
+  in `rax`, so it can express neither a silent source operation nor
+  `__atomic_load_16`'s `rdx:rax` result. The plan is a private target
+  transition for calls to libatomic's entry points: no event, the
+  helper's specified effect on memory and registers (both ABIs), an
+  assumption about libatomic recorded with the target's (docs/PROFILE.md).
+  Whether that fits PLAN.md's rule that external calls are matched by
+  their events is Q6, below.
+- The source layout and the redex coverage change with the rules, apart
+  from the compiler's intake: `objSize` and `objAlign` of an
+  `.atomic _ size align` type take the frontend's size and alignment
+  (as `layoutSize` does), so an atomic aggregate's block is allocated,
+  and `AtomicNodeIn` takes an aggregate access descriptor (size,
+  alignment, the non-atomic type) for both the atomic object and the
+  non-atomic `expected` buffer, in place of its scalar access checks.
+  `atomicScalarOk` stays the compiler intake's restriction.
 - A member access of an atomic structure or union is undefined
   (6.5.2.3p5), a `RedUB` rule on the lvalue's type.
 - `AggsLaidOut` checks the non-atomic type (`t.nonAtomic = .composite c →
@@ -839,6 +894,16 @@ constructor, literal types kept faithful (section 4.2); Q3 (b), the
   but a field that is never right until then).
 - **Q4. Profile granularity.** Per unit (recommended, as GCC's flags are)
   or one per link.
+- **Q6 (open, for PR 5; Kim's, as PLAN.md is).** Are calls to
+  libatomic's entry points that the compiler emits for non-lock-free
+  atomics "external calls" in PLAN.md's sense (matched by `extCall`
+  events)? (a) No: they are the implementation of source atomic
+  operations, so the target gets a private, silent transition for them,
+  with libatomic's behaviour a target assumption (recommended: the source
+  operation has no event, and C17 gives these operations no observable
+  call). (b) Yes: the source semantics gets an event for each atomic
+  aggregate operation, so the traces match, at the cost of events C17
+  does not have. Not needed before PR 5.
 - **Q5. Flags that a supported profile refines.** `-ffp-contract=fast` and
   `-ffinite-loops` request less defined semantics than the one lean-cc
   implements, so accepting them would be sound. (a) Keep today's

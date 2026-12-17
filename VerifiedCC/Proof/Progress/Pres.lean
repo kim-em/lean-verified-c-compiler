@@ -285,55 +285,55 @@ theorem SInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
     exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk.2.2⟩
-  | @initStore b ty steps i path e k a stk m off sty hi hsub =>
+  | @initStore b ty path e rest k a stk m off sty hsub =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
-    have hst := hsteps _ (List.mem_of_getElem? hi)
+    have hst := hsteps _ (List.mem_cons_self ..)
     rw [hU.target, comps_of_unit hP] at hsub
     obtain ⟨hsl, he⟩ := hst.store hsub
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk he
-    refine ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ?_, fun st h => hsteps st (List.mem_of_mem_eraseIdx h), hb, hk⟩
+    refine ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ?_, fun st h => hsteps st (List.mem_cons_of_mem _ h), hb, hk⟩
     show (accessOf L.target sty).isSome = true ∧ sty.quals.volatile = false
     rw [hU.target]; exact ⟨(scalar_access hsl).2, (scalar_access hsl).1⟩
-  | @initZero b ty steps i path k a stk m off sty n blk hi hsub _ hn hblk hal hoff =>
+  | @initZero b ty path rest k a stk m off sty n blk hsub _ hn hblk hal hoff =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
     obtain ⟨hm', hkp⟩ := hm.pres (pres_update (blk' := Mem.setBytes blk off (List.replicate n (.int 0))) hblk
       ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl)
     exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null,
-      .inl ⟨fun st h => hsteps st (List.mem_of_mem_eraseIdx h), hb, hk⟩⟩
-  | initZeroVol hi hsub hv =>
+      .inl ⟨fun st h => hsteps st (List.mem_cons_of_mem _ h), hb, hk⟩⟩
+  | initZeroVol hsub hv =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
     rw [hU.target, comps_of_unit hP] at hsub
-    have := (hsteps _ (List.mem_of_getElem? hi)).zero hsub
+    have := (hsteps _ (List.mem_cons_self ..)).zero hsub
     rw [hasVolatile_of_volatile hv] at this; cases this
-  | initZeroSplit hi hsub _ hv =>
+  | initZeroSplit hsub _ hv =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
     rw [hU.target, comps_of_unit hP] at hsub
-    have := (hsteps _ (List.mem_of_getElem? hi)).zero hsub
+    have := (hsteps _ (List.mem_cons_self ..)).zero hsub
     rw [hv] at this; cases this
-  | initString hi =>
+  | initString =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
-    obtain ⟨h₁, -, -⟩ := hsteps _ (List.mem_of_getElem? hi)
+    obtain ⟨h₁, -, -⟩ := hsteps _ (List.mem_cons_self ..)
     simp [Typed.initStep] at h₁
-  | @initStoreBF _ _ _ _ _ _ _ a _ _ _ _ hi hbf =>
+  | @initStoreBF _ _ _ _ _ _ a _ _ _ _ hbf =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
     rw [hU.target, comps_of_unit hP] at hbf
-    have h₁ := (hsteps _ (List.mem_of_getElem? hi)).1
+    have h₁ := (hsteps _ (List.mem_cons_self ..)).1
     have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
     have hPc : (ctxOf P a).P = P := rfl
     simp only [Typed.initStep] at h₁
     rw [hT, hPc, bfSubobject_subobject hbf] at h₁
     cases h₁
-  | @initZeroBF _ _ _ _ _ _ a _ _ _ _ _ hi hbf _ _ =>
+  | @initZeroBF _ _ _ _ _ a _ _ _ _ _ hbf _ _ =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
     rw [hU.target, comps_of_unit hP] at hbf
-    have h₁ := (hsteps _ (List.mem_of_getElem? hi)).1
+    have h₁ := (hsteps _ (List.mem_cons_self ..)).1
     have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
     have hPc : (ctxOf P a).P = P := rfl
     simp only [Typed.initStep] at h₁

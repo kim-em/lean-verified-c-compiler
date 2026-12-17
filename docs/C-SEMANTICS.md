@@ -1169,14 +1169,13 @@ destination's padding through a character type is defined. Indeterminate member 
   qualifiers (6.5.2.3p3), so a structure member of a volatile object
   initialised by a value has no step either, even if its declared type
   is unqualified (`volAbove` in `Step.initStore`,
-  `init_vol_outer_member_stuck`). A store of a structure or union
-  subobject with a volatile part, or inside a volatile object, counts as
-  writing something volatile, so a later step whose subobject's type has
-  a volatile part waits for it (`VolWrite`, `agg_vol_store_pending`).
-  The implicit zeroing of an omitted structure or union member with a
-  volatile part does not: it is one plain store of zeros
-  (`Step.initZero`, with no event), as in *Arrays of arrays* above, so it holds
-  up no later volatile step and is not ordered with them. A
+  `init_vol_outer_member_stuck`). The steps are taken in list order
+  (*Volatile accesses*), so a later step whose subobject's type has a
+  volatile part comes after such a store, which has no rule itself: the
+  initialisation is stuck there (`init_vol_inner_waits`). The implicit
+  zeroing of an omitted structure or union member with a volatile part
+  is one plain store of zeros (`Step.initZero`, with no event), as in
+  *Arrays of arrays* above, taken in its place among the steps. A
   scalar member of a volatile object does not yet inherit the qualifier
   (*Known imprecisions*). A parameter is assigned its argument
   (6.5.2.2p4), a whole store, so a structure or union parameter with a
@@ -1428,7 +1427,7 @@ indeterminate, its bits outside the field take arbitrary values
 (`bf_store_indet_fill`). C leaves those bits' representation as it was
 (indeterminate), so this is more defined than C, and holds of the
 compiler, whose read-modify-write of the unit writes some value into
-them. *More defined than C17 (6.2.6.1p1, 6.3.2.1p2): forbids* treating a later use of the never-written neighbouring bits as a use of an indeterminate value (deleting a branch on them, say); per-bit determinacy (docs/design/C17-PROFILE.md, section 6) removes the choice. Objects without an initialiser have their bits settled in this way
+them. *More defined than C17 (6.2.6.1p1): forbids* giving the never-written neighbouring bits different values at different uses: the model fixes them at the store, where C17 leaves them indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy (docs/design/C17-PROFILE.md, section 6) removes the choice. Objects without an initialiser have their bits settled in this way
 too: when a `goto` jumps past the declaration of an automatic structure,
 its bytes stay indeterminate (6.2.4p6, 6.8p3), as they are after
 `Step.initIndet`. A store to `s.a` then gives
@@ -1447,7 +1446,7 @@ defined (`Red.bfAssignIndet`, `Step.initBFIndet`): the field's bits take
 an arbitrary value of its width, as the neighbouring bits do above, and
 the assignment's value is indeterminate (`bf_store_indet_copy`,
 `bf_init_indet`). C leaves the field indeterminate, so this is more
-defined than C, and holds of the compiler, which copies some bits. *More defined than C17 (6.2.6.1p1): forbids* treating a later use of the field as a use of an indeterminate value (deleting a branch on it, say): the field holds determinate bits in the model. With
+defined than C, and holds of the compiler, which copies some bits. *More defined than C17 (6.2.6.1p1): forbids* giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies): the field holds determinate bits in the model. With
 a conversion (`s.a = u` for `int a:3`), the conversion has no rule for an
 indeterminate operand, so the use is undefined.
 
@@ -1527,9 +1526,9 @@ for other members, which gives none for a bit-field) evaluates its
 initialiser for the field (`Step.initStoreBF`, then `Step.initBFV`
 stores it as `Mem.BFWrite` does, `bf_init_store`), or zeroes it
 (`Step.initZeroBF`, `bf_init_zero`), the other steps kept for later
-(`bf_init_store`), in any order among those remaining as `Step.initStore`
-takes them, a bit-field step never being volatile (6.7.9p23;
-*Known imprecisions*); the frontend gives no step for an unnamed bit-field
+(`bf_init_store`), the first pending step only, as `Step.initStore`
+takes them (in the frontend's order, layout order; *Known
+imprecisions*); the frontend gives no step for an unnamed bit-field
 (6.7.9p9; `frontend_init_steps`). An initialiser of indeterminate
 value is copied (`Step.initBFIndet`, `bf_init_indet`: the field takes an
 arbitrary value of its width, the model choice above); the missing value
@@ -1678,7 +1677,7 @@ undefined:
   NaN (`0.0 / 0.0` is either sign's, `zero_div_zero`), and an operation
   with a signalling-NaN operand may give any result (F.2.1, the library's
   reading; `snan_any`). Where there is no NaN or signalling operand the
-  result is the correctly rounded one (`permitted_det`). `%` has no
+  result is the correctly rounded one (`permitted_det`). *More defined than C17 (6.5p5, 6.5.5p5): forbids* treating a floating division by zero, an overflow or an invalid operation as unreachable. `%` has no
   floating form (6.5.5p2: a constraint), so it is no node of the slice
   (`slice_no_fmod`).
 * **Unary minus** (6.5.3.3p3, `fltNeg`): the sign bit flipped, NaNs
@@ -1711,7 +1710,7 @@ undefined:
   signalling NaNs included (6.5.4; IEEE 754-2019 §5.5.1); `float` to
   `double` is exact for numbers; `double` to `float` rounds to nearest
   and overflows to an infinity (F.3, replacing the undefined behaviour of
-  6.3.1.5p1 for values out of range: `(float)1e300` is `+∞`, `convert`).
+  6.3.1.5p1 for values out of range: `(float)1e300` is `+∞`, `convert`). *More defined than C17 (6.3.1.5p1): forbids* treating a `double` to `float` conversion out of range as unreachable.
 * **Conflicting unsequenced accesses** (a side effect and another access
   to the same object) in the operands of a floating operator or
   comparison are undefined, as for integers (6.5p2;
@@ -2261,10 +2260,12 @@ object.
   array element (6.7.9p11, p17), or zeroing a subobject (6.7.9p10, p21:
   all bytes zero, which is arithmetic zero and, on this target, the null
   pointer). The evaluations of an initialiser list are indeterminately
-  sequenced (6.7.9p23), so the remaining steps are taken in any order,
-  each value stored into its own subobject (`Step.initStore`,
-  `Step.initZero`, `init_any_order`); being indeterminately sequenced,
-  they do not interleave. An initialiser whose value cannot be stored is
+  sequenced (6.7.9p23), and the initialisation occurs in list order
+  (p19): the steps are taken in the frontend's order, the first first,
+  each initialiser evaluated just before its value is stored into its
+  own subobject (`Step.initStore`, `Step.initZero`, `init_list_order`,
+  `init_first_runs`). Evaluating in list order is one of the orders p23
+  allows (*Known imprecisions*). *More defined than C17 (6.7.9p23): forbids* evaluating initialisers out of list order, as under *Known imprecisions*. An initialiser whose value cannot be stored is
   undefined (`Step.initUB`).
 * **Selection and iteration** (6.8.4, 6.8.5): the controlling expression
   is a full expression compared with 0 (`truth`); branching on an
@@ -2418,15 +2419,14 @@ integers.
   separately, two things differ. What C fixes: 6.7.9p23 makes the
   evaluations of the initialiser list's expressions indeterminately
   sequenced, and says nothing about when the members with no
-  initialiser are zeroed (6.7.9p21, p10). For nonvolatile elements the
-  semantics leaves that open too: `Step.initZero` may take any remaining
-  nonvolatile zero step, before, between or after the stores
-  (`initStore`). A volatile element's zero write (`Step.initZeroVol`)
-  and a volatile store wait for every volatile step before them in the
-  list, so the volatile writes, explicit and implicit, happen in list
-  order (issue #113). What the compilers do: the
-  order lean-cc runs is its lowering's, the zero steps in member order
-  among the stores, while gcc may zero those members at another point,
+  initialiser are zeroed (6.7.9p21, p10). The semantics fixes one of
+  those orders: every step, a store, a zero step (`Step.initZero`,
+  `Step.initZeroVol`) or a string step, is taken when it is the first
+  pending one, in the frontend's (layout) order, so zero steps run among
+  the stores in member order and the volatile writes, explicit and
+  implicit, happen in that order (issue #113). What the compilers do: the
+  order lean-cc runs is its lowering's, the same, while gcc may zero
+  those members at another point,
   so an initialiser that reads the array could see either value under
   the two (issue #87).
   A scalar's initialiser is one store of a value computed first, so it
@@ -2489,78 +2489,60 @@ the intake and the semantics. Strict C17 rejects it at file scope
   with the frontend's steps, then designates it (`.loc`, an lvalue, p4;
   `lit_int_runs`). An rvalue use is the lvalue conversion the
   frontend puts around it, and `&(T){...}` is its address. The runtime
-  form is `.op (.compoundLit x pending) ty [k]`. Here `k` is
-  `.val .void fp` when no step is in progress (`fp` holds the
-  initialisation's accesses so far), or `.seqd (.compoundLit x [st]) ty
-  fp e` while the value of the store `st` is evaluated.
+  form is `.op (.compoundLit x pending) ty (k :: hs)`, with one slot in
+  `hs` per pending step: `litOpen x ty` while the value of a store is
+  not held (and for a zero or string step), `.val v []` once it is. Here
+  `k` is `.val .void fp` when no evaluation is in progress (`fp` holds
+  the initialisation's accesses so far), `.seqd (.compoundLit x [st]) ty
+  fp e` while the value of the store `st` is evaluated, and `.op
+  (.compoundLit x [st]) ty [.val v fp]` once it is evaluated
+  (`Red.litEval`), before it is held (`Red.litHold`).
 * **Order.** The initialisation is made in list order (6.7.9p19), and
-  the initialisers' evaluations are indeterminately sequenced (p23).
-  The frontend's steps are not in list order: it emits them in layout
-  order, so `(struct S){.y = a, .x = b}`, with `x` declared first, is the
-  store to `x` and then the store to `y`. The steps are taken one at a
-  time, the stores in any order, as for a declared object
-  (`Step.initStore`), each value evaluated and stored before the next
-  step (`Red.litPick`, `Red.litZero`; `lit_any_order`,
-  `lit_both_picks`). So `int i = 0; ((int[2]){i++, i++})[0]` is 0 or 1,
-  as p23 allows. The effects of the steps taken are settled before the
-  next one (they are sequenced before it), so with `int i = 0, j, a[2];`,
-  `*((int *[2]){&a[i++], i ? &i : &j}[1]) = 5` is defined in either
-  order. If `i++` comes first, the conditional sees 1 and picks `&i`,
-  and `i++`'s write is already settled. If the conditional comes first,
-  it picks `&j`. The order of
-  the stores can be seen only when the literal is evaluated
-  again in its object's lifetime (a backward `goto`, 6.5.2.5p15, or a
-  loop header, above), through a pointer to the earlier instance. It can
-  be seen by an initialiser, as in `(struct S){.y = p->x, .x = n++}` with
-  `x` declared first, where p19 has `.y` read the old `x` but the layout
-  order stores the new `x` first. It can also be seen by a call in a
-  sibling operand that runs between two steps (6.5.2.2p10). On a first
-  evaluation no pointer to the unnamed object exists before
-  `Red.litDone`, so nothing can see the order. *Refused:* a literal
-  evaluated again starts only if it has a single step that covers the
-  whole object (`oneStep`: one store, one string step
-  (`lit_reeval_string_runs`: `while (((char[2]){"a"})[0] && n < 2)`), or
-  one zero step over a scalar or
-  an array of them), which is taken at once. Otherwise it is stuck, not
-  undefined (`Red.litStart`, `Red.litStartAgg`;
-  `lit_reeval_multi_stuck`, `lit_reeval_partial_stuck`). The object is
-  taken as evaluated before when one of its bytes is no longer
-  indeterminate (`AllocLocals` leaves every byte indeterminate).
-  *Known imprecision* (listed under *Known imprecisions*, which the queued
-  store-order pull request resolves): copying indeterminate bytes over the whole of an
-  earlier instance (`__builtin_memcpy` from an uninitialised object)
-  makes it look fresh, so a multi-step literal evaluated again after
-  that starts, and its store order can be seen. Telling evaluations
-  apart exactly would need a per-block history of evaluations. 6.5.2.5p15's `(struct s){ j++ }` has one covering store, so it
-  runs (`lit_reeval_one_store`, `lit_goto_same_object`). The general fix
-  is the queued initialiser-store-order pull request (evaluate the
-  values, then store them in source list order), which will lift this
-  refusal. That pull request needs the list order, and the AST does not
-  keep it reliably. A store's value carries its source position
-  (`Expr.loc`), which orders stores written in one place. But a zero
-  step carries no position, a GNU range designator's stores share one
-  value, and positions from macro expansions need not follow the list.
-  So the frontend will have to record each step's place in the list. A
-  GNU range designator with side effects (`[0 ... 1] = ++i`), whose first
+  the initialisers' evaluations are indeterminately sequenced (p23). So
+  the evaluations and the writes are split. Any pending store whose
+  value is not held may be evaluated at any time before its write
+  (`Red.litPick`, `Red.litPickBF`; `lit_any_order`, `lit_both_picks`),
+  one at a time, and its value is then held in its slot. The writes are
+  made one at a time, the first pending step's first, each once its
+  value is held (`Red.litStore`, `Red.litZero`, `Red.litZeroAgg`,
+  `Red.litString`, `Red.litStoreBF`, `Red.litBFIndet`, `Red.litZeroBF`;
+  `lit_write_waits`, `lit_write_first`). So `int i = 0;
+  ((int[2]){i++, i++})[0]` is 0 or 1, as p23 allows. The effects of the
+  steps taken are settled before each evaluation (they are sequenced
+  before it), so with `int i = 0, j, a[2];`, `*((int *[2]){&a[i++], i ?
+  &i : &j}[1]) = 5` is defined in either order. If `i++` comes first,
+  the conditional sees 1 and picks `&i`, and `i++`'s write is already
+  settled. If the conditional comes first, it picks `&j`. The order of
+  the writes can be seen when the literal is evaluated again in its
+  object's lifetime (a backward `goto`, 6.5.2.5p15, or a loop header,
+  above), through a pointer to the earlier instance, by an initialiser
+  (`(struct S){.y = p->x, .x = n++}`, where `p->x` reads the earlier
+  instance's `x` if it is evaluated before the write of `x`, and the new
+  one after), or by a call in a sibling operand that runs between two
+  steps (6.5.2.2p10). Such a literal starts like any other (no
+  freshness is asked: `lit_reeval_multi_starts`,
+  `lit_reeval_keeps_later`, `lit_reeval_string_runs`,
+  `lit_reeval_zero_runs`, `lit_reeval_one_store`), and the earlier
+  instance's values are seen until each write. The frontend's steps are
+  in layout order, not list order, and the writes follow them (*Known
+  imprecisions*). A GNU range designator whose value has no side
+  effects is a store per element, each with the same value expression
+  (`frontend_lit_range_shared`). GCC evaluates the value once, so the
+  value evaluated for one of them is held for all (`litHold`;
+  `lit_range_once`): a sibling initialiser with a side effect cannot
+  fall between two reads (`(int[3]){[0 ... 1] = i, [2] = ++i}` has
+  `p[0] == p[1]`). Two expressions written separately differ in their
+  source positions (`Expr.loc`: its byte offset in the preprocessed
+  text tells apart two expansions of one macro), so only a range's
+  stores share a value. The shared expression is compared as a term
+  (the frontend's `BEq` on expressions is opaque to the logic). A GNU
+  range designator with side effects (`[0 ... 1] = ++i`), whose first
   store assigns a temporary that the later ones read, could have a later
-  store read the temporary before it is assigned, so the intake refuses
-  that temporary, as for a declared object (`slice.range`;
+  store evaluated before the temporary is assigned, so the intake
+  refuses that temporary, as for a declared object (`slice.range`;
   `frontend_lit_range_temp`), and the semantics refuses a literal with a
   store that assigns it (`RangeTemp`; `lit_range_temp_stuck`): stuck,
-  not undefined. A declared object's stores that share a temporary are
-  instead taken in list order (`Step.initStore`, `stepsShareTemp`;
-  *Small constructs*). A range whose value has no side effects is
-  a store per element, each with the same value expression, read again
-  by each (`frontend_lit_range_shared`). A sibling initialiser with a
-  side effect could then fall between two of those reads (`(int[3]){[0
-  ... 1] = i, [2] = ++i}`). GCC's single evaluation excludes that result,
-  and a later `1 / (p[0] == p[1])` would make it undefined. So a literal
-  with two stores of the same value expression has no start
-  (`SharedValue`; `lit_range_shared_stuck`): stuck, outside the domain.
-  Two equal expressions written separately differ in their source
-  positions, so only a range, or a macro expanded twice at one place,
-  is refused. Declared objects have no such refusal yet (*Known
-  imprecisions*).
+  not undefined.
 * **String steps** (6.5.2.5p6, 6.7.9p14). A character or wide array
   initialised by a string literal, `((char[4]){"ab"})[1]`, is the
   frontend's `.string` step. As `Step.initString` does for a declared
@@ -2584,16 +2566,16 @@ the intake and the semantics. Strict C17 rejects it at file scope
   assignment; `lit_bf_store_runs`, `lit_bf_int_wraps`), also into a
   `const` literal, as a store is. A zero step makes the field zero
   (`Red.litZeroBF`; `lit_bf_zero_runs`), the first pending step, as
-  `Red.litZero` takes it; that includes the zero steps of the named
-  bit-fields that `zeroParts` makes for a zeroed structure
-  (`lit_bf_nested_zero`, through `struct Outer`'s `inner` at offset 8;
+  `Red.litZero` takes it. A zero step of a structure holding bit-fields
+  zeroes them with it, in one step (`Red.litZeroAgg`;
+  `lit_bf_nested_zero`, through `struct Outer`'s `inner` at offset 8;
   `lit_bf_nested_store` stores through it). A bit-field is written byte
   by byte, keeping the other bits of its bytes, so no access or
   alignment is asked. A byte that the field holds only some bits of is
   zeroed by the literal's start (`Red.litStartAgg`) when no other step
   covers it (`stepsCover`), as `Step.initAgg` does for a declared object,
   or by the zero step of a structure holding the field
-  (`Red.litZeroSplit`). A byte every bit of which is the field's is
+  (`Red.litZeroAgg`). A byte every bit of which is the field's is
   covered by the field's step, which writes all of it (`stepsCover`,
   `bfByteMask`; `lit_bf_cover`), so the start leaves it alone. The writes are in the
   footprint as a bit-field store's (`bfFoot`: the field's bits and a
@@ -2610,25 +2592,19 @@ the intake and the semantics. Strict C17 rejects it at file scope
   without a conversion when it has the field's declared type, is copied,
   the field taking an arbitrary value of its width (`Red.litBFIndet`;
   `lit_bf_indet_copied`): the model choice of `Step.initBFIndet`, more
-  defined than C (*Known imprecisions*). *More defined than C17 (6.2.6.1p1): forbids* treating a later use of the field as a use of an indeterminate value (deleting a branch on it, say); per-bit determinacy removes the choice. Undefined, the redex being in
-  the slice with no step, as `Step.initBFUB`: the missing value of a call
+  defined than C (*Known imprecisions*). *More defined than C17 (6.2.6.1p1): forbids* giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy removes the choice. Undefined, a held value with no
+  write (`RedUB.litStoreBFUB`), as `Step.initBFUB`: the missing value of a call
   (6.9.1p12; `lit_bf_void_ub`), a floating initialiser whose value does
   not fit the field (6.3.1.4p1, `bfFromFloat`; `lit_bf_float_ub`), and a
   unit beyond the object (`BFInit`), which the frontend's layouts never
   give. A zero step whose unit is beyond the object is stuck, as
-  `Step.initZeroBF` is. A literal whose one store is at a bit-field that
-  fills every byte of the object (`struct F { unsigned a : 32; }`) is one
-  covering step (`oneStep`), so it may be evaluated again in its
-  object's lifetime: `while (((struct F){.a = ++n}).a < 2)` starts again,
-  the start keeping the earlier instance's bytes, and stores the new
-  value (`lit_bf_reeval_full`, 6.5.2.5p15). Any other literal with a
-  bit-field step evaluated again is refused (*Order*): stuck. That
-  includes one whose single store is at a narrow field, `(struct S){.a =
-  j++}` with `struct S { unsigned a : 3; }` reached again by a backward
-  `goto`, which C17 defines. Its start would zero the field's byte
-  before the initialiser is evaluated, which an alias to the earlier
-  instance could see. The general fix is the queued initialiser
-  store-order pull request (*Order*), which will lift this refusal. A volatile bit-field, or
+  `Step.initZeroBF` is. A literal with a bit-field step may be evaluated
+  again in its object's lifetime like any other (*Order*): `while
+  (((struct F){.a = ++n}).a < 2)`, with `struct F { unsigned a : 32; }`,
+  starts again, the start keeping the earlier instance's bytes, and
+  stores the new value (`lit_bf_reeval_full`, 6.5.2.5p15); the start
+  keeps every determinate byte, so a narrow field's byte is not zeroed
+  before its initialiser is evaluated. A volatile bit-field, or
   one in a volatile structure, gives no `bfSubobject` (its store would be
   a volatile access, *Volatile accesses*), and a literal with one has no
   start (`VolPart`): stuck (`lit_bf_volatile_stuck`). A bit-field of an
@@ -2642,8 +2618,8 @@ the intake and the semantics. Strict C17 rejects it at file scope
 * **Stores and zeroing.** A store converts nothing, because the frontend
   has already converted the value. It writes the value into its
   subobject as an initialisation (`Mem.Initialise`). A value that cannot
-  be stored (`.void`, for instance) is undefined, as `Step.initUB` is:
-  the redex is in the slice and has no step (`lit_void_store_ub`). A zero
+  be stored (`.void`, for instance) is undefined, as `Step.initUB` is
+  (`RedUB.litStoreUB`; `lit_void_store_ub`). A zero
   step over a scalar, or an array of them, zeroes its subobject
   (6.7.9p10, p21; `Red.litZero`, `lit_zero_step`). Its writes are
   recorded byte by byte (`byteWrites`), so that they meet an access to
@@ -2653,32 +2629,38 @@ the intake and the semantics. Strict C17 rejects it at file scope
   element. The second is reachable in GNU C (and C23; strict C17
   requires a non-empty initializer list, 6.5.2.5p1, 6.7.9p1):
   `(int[2]){}` is the single covering
-  zero step `.zero #[]`, which `oneStep` lets start again, so a backward
+  zero step `.zero #[]`, which starts again, so a backward
   `goto` to `p = (int[2]){} + (p ? p[1] : 0)`, with `p` still pointing to
   the first instance, starts and zeroes it with those writes
-  (`lit_reeval_zero_runs`), and the read of `p[1]` conflicts.
-  `lit_zero_conflicts_alias`'s shape, a multi-step literal, is refused on
-  re-evaluation (*Order*). A zero step over a subobject that holds a
-  structure or union first sets all its bytes to zero. Its padding is no
-  scalar, so these writes are not in the footprint. The step is then
-  replaced by the zero steps of its parts (`Red.litZeroSplit`,
-  `zeroParts`; `lit_zero_split`, `lit_zero_parts`): an array's elements,
-  a structure's members except its unnamed bit-fields (6.7.9p9) and a
-  flexible array member (no elements, 6.7.2.1p18; a literal holding one
-  is refused, below), and a union's first
-  named member (6.7.9p10). Every scalar it covers is thus
-  written in the footprint. A literal of structure or union type, or
-  an array of them, first zeroes the bytes that no step initialises
-  (`Red.litStartAgg`, `stepsCover`): its padding and the bytes of a
-  union's other members, which take unspecified values (6.2.6.1p6, p7);
-  zero is the model's choice, as for `Step.initAgg`. *More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them. These bytes are no
-  scalar's, so they are not in the footprint. The start also
-  zeroes the bytes a bit-field holds only some bits of (*Bit-fields*,
-  above), whose field bits the field's step then writes: the start
-  zeroes those bytes and no others of the field (a field of 12 bits from
-  bit 0 keeps its first byte, which it fills, and has its second
-  zeroed), unless a zero step of a structure holding the field covers
-  them, which zeroes them later (`Red.litZeroSplit`). The other members,
+  (`lit_reeval_zero_runs`), and the read of `p[1]` conflicts, as for
+  `lit_zero_conflicts_alias`'s shape on a re-evaluation. A zero step over a subobject that holds a
+  structure or union sets all its bytes to zero in one step, its members
+  (recursively, a union's first named member and the bytes beyond it)
+  and its padding (6.7.9p10, p21), with the writes in the footprint byte
+  by byte, so that every scalar or bit-field it covers is written there
+  (`Red.litZeroAgg`; `lit_zero_split`). No initialiser is evaluated
+  between those writes, so on a re-evaluation one reaching the earlier
+  instance through a pointer sees neither a member zeroed and then zeroed
+  again after it writes it, nor a union member zeroed in part
+  (`lit_zero_split_keeps`, `lit_bf_nested_zero`). This is one of the
+  orders C17 allows: fewer behaviours, none undefined that C17 defines
+  (a literal with a misaligned part, which could make a later access to
+  a zeroed member undefined, is refused at its start). *More defined than C17 (6.7.9p23): forbids* evaluating another initialiser between the writes of a zero step over a structure or union. A literal of structure or union type, or
+  an array of them, first zeroes the indeterminate bytes that no step
+  initialises (`Red.litStartAgg`, `stepsCover`): its padding and the
+  bytes of a union's other members, which take unspecified values
+  (6.2.6.1p6, p7); zero is the model's choice, as for `Step.initAgg`. *More defined than C17 (6.2.6.1p6, p7): forbids* leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them. On
+  a re-evaluation those bytes are determinate and keep their values. These
+  bytes are no scalar's, so they are not in the footprint. The start also
+  zeroes the indeterminate bytes a bit-field holds only some bits of
+  (*Bit-fields*, above), whose field bits the field's step then writes:
+  the start zeroes those bytes and no others of the field (a field of 12
+  bits from bit 0, on a first evaluation, keeps its first byte, which it
+  fills, and has its second zeroed), unless a zero step of a structure
+  holding the field covers them, which zeroes them later
+  (`Red.litZeroAgg`). A determinate byte keeps its other
+  bits through the field's step, padding bits taking unspecified values
+  (6.2.6.1p6). The other members,
   and the bytes a bit-field fills, are not touched before their own steps
   (`lit_agg_zeroes`, `lit_agg_keeps_members`, `lit_bf_cover`).
 * **Sequencing with the enclosing expression.** A literal's initialisers
@@ -2741,16 +2723,13 @@ the intake and the semantics. Strict C17 rejects it at file scope
     the domain, and refusing the zero step keeps a member left out of the
     list from turning the refusal into undefined behaviour at the later
     load.
-  * A literal evaluated again in its object's lifetime with more than
-    one step, or with one step that does not cover it (*Order*, above).
   * A literal of a type holding a structure with a flexible array member
     (`FlexPart`; `lit_flex_stuck`). C17 6.7.2.1p18 lets
     `((struct S){1}).a` form a pointer to the member although no element
     fits, but the semantics' array decay needs room for an element, so
     the literal is stuck rather than undefined at the decay.
-  * A literal with two stores of the same value expression, a GNU range
-    designator's (`SharedValue`; *Order*, above), or with a store that
-    assigns a range designator's temporary (`RangeTemp`;
+  * A literal with a store that assigns a range designator's temporary
+    (`RangeTemp`;
     `lit_range_temp_stuck`), which a later store reads.
   * A literal of a structure or union type, not `const` itself, with a
     `const` member at any depth (`ConstPart`; `lit_const_member_stuck`).
@@ -3246,7 +3225,7 @@ the case as unreachable, and some forbid more, as said:
   block (`VaCursor`), which a list whose arguments all fit in registers
   may leave at any address or unwritten (`va_arg_env_no_cursor`); the
   member is still decoded (`VaListGet`, as every read of the structure
-  is), which may reveal or expose blocks as any pointer read does. *More defined than C17 (7.16.1.1p2): forbids* treating a `va_arg` from the environment's list whose type does not match the argument as unreachable.
+  is), which may reveal or expose blocks as any pointer read does. *More defined than C17 (7.16.1.1p2): forbids* treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
 * `va_copy` asks no provenance of `src`'s pointers: an external variadic
   function with no variadic argument may leave both unwritten
   (`va_copy_env_empty`, `va_copy_env_twice`), or leave the null pointers
@@ -3465,14 +3444,10 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   `vol_zero_all_split`), each then its own volatile write
   (`vol_zero_all_events`). The initialisation occurs in initialiser list
   order (6.7.9p19), and the writes of volatile subobjects are
-  observable, so they are made in that order: a step (`initStore`,
-  `initZeroVol`) that writes something volatile (its subobject has a
-  volatile part, a structure's members at any depth included,
-  `init_vol_inner_waits`) is taken only once
-  the steps before it in the list write nothing volatile (`VolWrite`:
-  `volStep`, or the store of a structure or union subobject with a
-  volatile part or inside a volatile object, which has no rule itself,
-  `agg_vol_store_pending`;
+  observable, so they are made in that order: every initialisation rule
+  (`initStore`, `initZeroVol`, ...) takes only the first pending step
+  (a structure store with a volatile part has no rule itself, so the
+  steps after it wait, `init_vol_inner_waits`;
   `volatile int a[2] = {1, 2};` writes `a[0]`, then `a[1]`,
   `vol_init_list_order`, `frontend_init_list`; `vol_zero_all_in_order`;
   in strict C17, `volatile int a[2] = {1};` stores `a[0]`, then zeroes
@@ -3497,10 +3472,9 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   program reaches the difference (*Restrictions of the supported
   domain*, `Driver/VolInit.lean`, issues #79 and #123).
   The semantics evaluates each initialiser just before its store, so
-  this also evaluates the initialisers of volatile subobjects in list
-  order: a refinement of 6.7.9p23, which leaves the order of the
-  evaluations unspecified (list order is one of the orders it allows). *More defined than C17 (6.7.9p23): forbids* evaluating a later volatile subobject's initialiser, with its observable effects, before an earlier volatile subobject's store;
-  the other initialisers are still taken in any order. A zero step over
+  this also evaluates the initialisers in list order: a refinement of
+  6.7.9p23, which leaves the order of the evaluations unspecified (list
+  order is one of the orders it allows; *Known imprecisions*). *More defined than C17 (6.7.9p23): forbids* evaluating a later initialiser, with its side effects, before an earlier subobject's store, for volatile and other objects alike (`int a[2] = {1, a[0]};` always reads `a[0]` after its store). A zero step over
   a structure or union with volatile parts has no rule (the slice has no
   volatile member), and the zeroing of a whole structure or union by
   `Step.initAgg` makes no event: the events of a volatile structure or
@@ -5562,18 +5536,15 @@ identity cannot be observed, and the elaborated program leaves it out
 `N` elements of the (sub)object at `path` in one step, as `initZero`
 does: the first `count` units, then zeros to the end (6.7.9p21, the
 elements left over are initialised as for static storage, 6.7.9p10).
-Like `Step.initStore`, the step may be taken before or after the other
-steps of the declaration's list (*Statements*, the semantics' reading of
-6.7.9p23). An initialiser that itself writes into a later subobject
-(`{ (x.s[0] = 'X', 1), "ab" }`) can therefore have its write overwritten
-or not. That is the existing treatment of every initialisation step, not
-one particular to strings, and it admits more than C17 does. 6.7.9p19
-puts the initialisations in list order, and only the evaluations of the
-initialiser expressions are indeterminately sequenced (p23, footnote
-152). So
-`{ "A", "B", (x.b[0] = 'Y', x.a[0] = 'X', 0) }` for `char a[2], b[2];
-int i;` cannot end with `a[0] == 'A'` and `b[0] == 'Y'`, which the
-semantics allows (*Known imprecisions*).
+Like `Step.initStore`, the step is taken when it is the first pending
+step of the declaration's list (*Statements*), so before a later
+store's initialiser is evaluated (`init_string_before_store`): in
+`{ (x.s[0] = 'X', 1), "ab" }` the store comes first and the string then
+overwrites the write, as list order (6.7.9p19) has it. A string step
+carries no position, so where the designators could put it out of list
+order relative to a value with a side effect that names the object, the
+intake refuses the initialiser (`Slice.checkInitOrder`; *Known
+imprecisions*).
 `count` is `min N units.size`: all the units, null included
 (`init_string_full`, `char s[4] = "abc"`), or exactly `N` when the
 literal without its null fills the array, in which case the null is
@@ -5602,11 +5573,10 @@ startup memory holds them like any other static initialiser.
   has volatile type, 6.5.2.3p3), initialised from a literal
   (`volatile char s[3] = "ab"`) has no rule
   (`init_string_volatile_stuck`, `init_string_volatile_member_stuck`).
-  The pending step still counts as a volatile one (`volStep`,
-  `vol_string_step_pending`), so a volatile store after it among the
+  The steps are taken in order, so a volatile store after it among the
   frontend's steps cannot be made before it: in `struct { volatile char
   s[3]; volatile int n; } x = { "ab", 1 };` the write of `n` never
-  happens. The guard orders the elaborated steps, which are in layout
+  happens (`vol_string_step_pending`). The order is that of the elaborated steps, which are in layout
   order, not the source list's order (6.7.9p19): with designators
   (`{ .s = "ab", .n = 1 }` for `n` laid out first) the write of `n` comes
   first. This is the existing designator limitation of *Volatile
@@ -5614,16 +5584,16 @@ startup memory holds them like any other static initialiser.
   The refusal is because the elements' writes are volatile accesses
   (5.1.2.3p6), events of the trace in order, which one bulk write does
   not make, and `VolStep` has no case for a string step. Stuck, not
-  undefined. A non-volatile store of the same list may still be made
-  before the stuck step, including one to a member that is volatile only
-  through its enclosing object (`volatile struct { char s[3]; int n; } x
-  = { "ab", 1 };`: `Step.initStore` sees `n`'s declared type, as
-  everywhere in the semantics, where the events of a volatile structure
-  object are not modelled yet, *Volatile accesses*). That store itself
-  makes no event, and the list gets stuck at the string step whatever the
-  order. Evaluating the store's initialiser may still make events before
-  the declaration gets stuck (`{ "ab", external() }` calls `external`), as
-  it may for any refused construct reached after an effect.
+  undefined. The steps are taken first pending step first, so a later
+  store of the same list is not made, nor its initialiser evaluated,
+  before the stuck string step (`{ "ab", external() }` gets stuck before
+  calling `external`); a store laid out before the string step is made
+  first, including one to a member that is volatile only through its
+  enclosing object (`volatile struct { int n; char s[3]; } x = { 1, "ab"
+  };`: `Step.initStore` sees `n`'s declared type, as everywhere in the
+  semantics, where the events of a volatile structure object are not
+  modelled yet, *Volatile accesses*), and its initialiser's events are
+  made, as for any refused construct reached after an effect.
 * An array of an enumerated type initialised from a wide literal (C17
   6.7.9p15 allows one whose element type is compatible with `char32_t`,
   say, and the frontend gives its `InitStep.string`) has no rule:
@@ -5922,7 +5892,7 @@ static storage duration are initialised before program startup):
   as the frontend's items give them and the compiler emits them: one of
   the values C leaves unspecified (indeterminate for an unnamed
   bit-field, 6.7.9p9), so more defined than C (*Structures and unions*,
-  *Padding*); *More defined than C17 (6.7.9p9, 6.7.9p10): forbids no optimisation* (the image holds every byte, so there is nothing to save). the size is `objSize` with the defining unit's table;
+  *Padding*); the size is `objSize` with the defining unit's table. *More defined than C17 (6.7.9p9, 6.7.9p10, 6.2.6.1p6): forbids* emitting other values for those bytes, or folding a character read of one to a value other than zero;
 * an object no unit defines (`extern`), owned by the environment, of the
   size its declarations give (if all declare an incomplete array, the
   environment's choice of a positive multiple of the element size, as
@@ -6320,28 +6290,20 @@ undefined). Model choices are marked *(choice)*.
   (`isRangeTempVar`) that the first store of the range assigns and the
   later ones read (lean-c-frontend `docs/AST.md`, *Initialisers*). The
   evaluations of an initialiser's expressions are indeterminately
-  sequenced (6.7.9p23); the semantics takes the frontend's steps, each an
-  evaluation and its store, in any order *(choice: non-volatile stores of
-  different subobjects commute, and the order of initialisation that
-  6.7.9p19 sets matters for them only for a subobject stored twice,
-  which the frontend's steps already resolve)*. That reasoning misses an
-  initialiser that writes another subobject itself. In `int a[2] =
-  {(a[1] = 9, 1), 2};` C17 orders the store of 2 into `a[1]` after the
-  store into `a[0]`, which follows the comma's write of 9 (6.7.9p19), so
-  `a[1]` ends as 2. The semantics may take the second step first and
-  leave `a[1]` as 9, a behaviour C does not allow. This is a limitation of
-  reordering whole evaluation-and-store pairs (*Known imprecisions*),
-  not an order C17 permits. Two kinds of step are
-  ordered. Volatile writes are each an observable event, so their order
-  is not free; they are taken in the order of the frontend's steps
-  (`Step.initStore`, `Step.initZeroVol`). That is layout order, not the
-  source list's order that 6.7.9p19 sets: for `volatile int a[2] = {
-  [1] = 1, [0] = 2 };` the write of `a[0]` comes first. This is the
-  existing designator limitation of *Volatile accesses* (issues #79,
-  #123), which `lean-cc` refuses. Steps that share a temporary are also
-  taken in list order (`Step.initStore`, `stepsShareTemp`), so none reads the temporary before it is set, as
+  sequenced (6.7.9p23), and the initialisation occurs in list order
+  (p19). The semantics takes the frontend's steps in their order, each
+  an evaluation and its store, the first first (`Step.initStore` and the
+  other `Step.init*` rules take only the first pending step), so the
+  store of a range temporary comes before the stores that read it, as
   GCC evaluates `x` once before the range's stores (`range_temp_first`,
-  `range_temp_order`).
+  `range_temp_order`, `range_temps_in_order`), and in `int a[2] =
+  {(a[1] = 9, 1), 2};` the store of 2 into `a[1]` follows the comma's
+  write of 9, so `a[1]` ends as 2, as 6.7.9p19 requires. The frontend's
+  order is layout order, not the list's (*Known imprecisions*): for
+  `volatile int a[2] = { [1] = 1, [0] = 2 };` the write of `a[0]` comes
+  first. This is the existing designator limitation of *Volatile
+  accesses* (issues #79, #123), which `lean-cc` refuses for volatile
+  objects.
 * **`restrict`** (6.7.3.1) is ignored: a program with a `restrict`
   violation runs as one without the qualifier *(choice: a sound
   strengthening; 6.7.3.1p4 makes the violation undefined, so every
@@ -6404,16 +6366,20 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | *Structures and unions as values* | 6.2.4p2 | assuming that a pointer member received from the environment is dead after its object's lifetime ends (dead-pointer reasoning on such values) |
 | *Structures and unions as values* | 6.7.3p6 | assuming that a `const` member keeps its value across a whole store into it through a cast |
 | *Structures and unions as values* | 6.2.4p2, 6.5.6p9, 6.5.3.2p4 | the same lifetime assumption for pointers the environment stores in a structure, and carrying the provenance one use of such a pointer resolved to another use of it (each load resolves afresh, so `s.p - a` and `*s.p` are both defined) |
-| *Bit-fields* | 6.2.6.1p1, 6.3.2.1p2 | treating a later use of the never-written neighbouring bits as a use of an indeterminate value (deleting a branch on them, say); per-bit determinacy (docs/design/C17-PROFILE.md, section 6) removes the choice |
-| *Bit-fields* | 6.2.6.1p1 | treating a later use of the field as a use of an indeterminate value (deleting a branch on it, say): the field holds determinate bits in the model |
+| *Bit-fields* | 6.2.6.1p1 | giving the never-written neighbouring bits different values at different uses: the model fixes them at the store, where C17 leaves them indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy (docs/design/C17-PROFILE.md, section 6) removes the choice |
+| *Bit-fields* | 6.2.6.1p1 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies): the field holds determinate bits in the model |
 | *Bit-fields* | 6.3.2.3p7 | assuming a structure's alignment for a bit-field access through a misaligned structure pointer |
 | *Bit-fields* | 6.5p2 | treating the unsequenced character read as undefined; any schedule of it gives one of the two results (a read between the field's load and store sees the byte as before the field's update) |
 | *Bit-fields* | 6.5p2 | interleaving the read-modify-writes of two such fields, which loses a store |
+| *Floating point* | 6.5p5, 6.5.5p5 | treating a floating division by zero, an overflow or an invalid operation as unreachable |
+| *Floating point* | 6.3.1.5p1 | treating a `double` to `float` conversion out of range as unreachable |
 | *Unsequenced accesses (6.5p2)* | 6.5p2 | treating the character read as undefined; it may run anywhere around the field's read-modify-write, each schedule giving one of the model's results (*Bit-fields*) |
 | *Unsequenced accesses (6.5p2)* | 6.5p2 | interleaving the two accesses at byte granularity (splitting the wider one around the narrower) |
 | *Unsequenced accesses (6.5p2)* | 6.5p2, 6.5.2.3p3 | treating an unsequenced store to one union member and access to another of a different size or offset as undefined, or assuming that the two do not overlap; either order of the two stays allowed |
 | *Unsequenced accesses (6.5p2)* | 6.5.16.1p3 | assuming that the source and destination of a scalar assignment do not overlap inexactly (or treating such an assignment as undefined) |
-| *Compound literals* | 6.2.6.1p1 | treating a later use of the field as a use of an indeterminate value (deleting a branch on it, say); per-bit determinacy removes the choice |
+| *Statements* | 6.7.9p23 | evaluating initialisers out of list order, as under *Known imprecisions* |
+| *Compound literals* | 6.2.6.1p1 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy removes the choice |
+| *Compound literals* | 6.7.9p23 | evaluating another initialiser between the writes of a zero step over a structure or union |
 | *Compound literals* | 6.2.6.1p6, p7 | leaving out the zero stores to a compound literal's padding and to a union's bytes beyond its initialised member, when a later byte read can observe them |
 | *Compound literals* | 6.5.2.5p7 | sharing storage between `const` compound literals with equal values (decision 49:d's mergeable storage lifts it for file-scope ones only; *Known imprecisions*) |
 | *Calls* | 6.5.2.2p6, p9 | treating an external call without a contract type as undefined because the environment's definition might be incompatible with it, when a compatible one would make it defined (the call must keep the ABI of such a definition) |
@@ -6424,11 +6390,11 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | *Variadic functions* | 7.16.1.4p4 | treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable |
 | *Variadic functions* | 7.16.1.1p2 | treating `va_arg` on a byte copy as unreachable, and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so |
 | *Variadic functions* | 7.16p3 | keeping the caller's cursor in registers across a call that is given `ap` (the caller's next `va_arg` must see the callee's advance), and treating that `va_arg` as unreachable |
-| *Variadic functions* | 7.16.1.1p2 | treating a `va_arg` from the environment's list whose type does not match the argument as unreachable |
+| *Variadic functions* | 7.16.1.1p2 | treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
 | *Variadic functions* | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |
 | *Variadic functions* | 7.16.1.1p2 | treating a `va_arg` at a pointer type whose pointed-to type is not compatible with the argument's as unreachable |
 | *Volatile accesses* | 6.7.9p19 | moving the implicit zeroing of a volatile subobject away from its place in layout order among the explicit volatile stores |
-| *Volatile accesses* | 6.7.9p23 | evaluating a later volatile subobject's initialiser, with its observable effects, before an earlier volatile subobject's store |
+| *Volatile accesses* | 6.7.9p23 | evaluating a later initialiser, with its side effects, before an earlier subobject's store, for volatile and other objects alike (`int a[2] = {1, a[0]};` always reads `a[0]` after its store) |
 | *Volatile accesses* | 6.7.3p6 | treating a non-volatile access to a volatile object as unreachable (#162's `RedUB.volObj` makes it undefined) |
 | *Volatile read-modify-write* | 6.5.16p3 | re-reading the volatile object for the value (which GCC does not do either) |
 | *Volatile read-modify-write* | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |
@@ -6438,7 +6404,7 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | *Atomics* | 6.7.3p6 | assuming that a `const` atomic member keeps its value across an atomic operation through a pointer to it, as for an ordinary `const` member (*Writability*) |
 | *Atomics* | 6.5p2 | treating an unsequenced update of an `_Atomic` object by an operator, with another access to it, as undefined (`x = x++`) |
 | *String literals* | 6.4.5p7 | merging identical string literals and tail merging (`-fmerge-constants`, GCC's default when optimising); decision 49:d's mergeable storage lifts it |
-| *The startup state* | 6.7.9p9, 6.7.9p10 | nothing (the image holds every byte, so there is nothing to save) |
+| *The startup state* | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero |
 | *The program's arguments* | 5.1.2.2.1p2 | nothing (Linux gives the array writable memory, and the compiler never places it) |
 | *The program's arguments* | 6.7.6.3p7 | assuming that `argv` points to the `[static n]` minimum |
 | *The program's arguments* | 6.7.6.2p5, 6.9.1p10 | using the bound's evaluation as a fact (deleting a branch on `argc > 1` after `char *argv[argc - 1]`, say); the adjusted parameter promises no accessible elements, so no load is lost |
@@ -6456,16 +6422,17 @@ come next (docs/design/C17-PROFILE.md, section 3).
 | *Known imprecisions (TODO)* | 6.3.2.1p3, 6.5.6p8 | using row bounds (dependence analysis per row) |
 | *Known imprecisions (TODO)* | 6.7.5p7 | nothing (the link check uses the effective alignments, which the compiler emits) |
 | *Known imprecisions (TODO)* | 6.3.2.3p7 | assuming a structure's alignment for a converted pointer (alignment-based vector accesses) |
-| *Known imprecisions (TODO)* | 6.7.9p9, 6.7.9p10 | nothing (the image holds every byte, so there is nothing to save) |
+| *Known imprecisions (TODO)* | 6.7.9p23 | evaluating an initialiser before an earlier subobject's store (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value) |
+| *Known imprecisions (TODO)* | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one to a value other than zero |
 | *Known imprecisions (TODO)* | 6.2.7p1, p2 | treating a program that declares an object with both types as unreachable |
 | *Known imprecisions (TODO)* | 6.2.7p1, 6.7.5p7 | nothing (members that differ only in an alignment specifier have the same layout, which the compiler reads from the table) |
-| *Known imprecisions (TODO)* | 6.3.1.4p1 | nothing (the folded bytes are the frontend's, which the compiler emits) |
+| *Known imprecisions (TODO)* | 6.3.1.4p1 | exploiting the initialiser's undefined behaviour to discard the execution, or emitting a byte other than the frontend's folded one |
 | *Known imprecisions (TODO)* | TS 6010, 6.5.2.3, 6.5.16p3 | choosing the designator-first schedule and treating the execution as undefined before `f(p)`'s events (`RefinesStatement` keeps the trace up to the source's undefined behaviour); the intake refuses bit-field accesses, so no compiled program meets it |
 | *Known imprecisions (TODO)* | 6.5.16.1p3 | assuming that the source and destination of a bit-field or member assignment do not overlap inexactly |
 | *Known imprecisions (TODO)* | 6.5p2 | treating an unsequenced character read of a bit-field's byte as undefined, and interleaving the read-modify-writes of two overlapping fields, which loses a store |
 | *Known imprecisions (TODO)* | 6.5p2, 6.5.16p3 | interleaving the field's read-modify-write with the other store |
-| *Known imprecisions (TODO)* | 6.2.6.1p1 | treating a later use of the field as a use of an indeterminate value (deleting a branch on it, say); per-bit determinacy (docs/design/C17-PROFILE.md, section 6) removes the choice |
-| *Known imprecisions (TODO)* | 6.2.6.1p1, 6.3.2.1p2 | treating a branch on the never-written neighbour as undefined (deleting it as dead code) |
+| *Known imprecisions (TODO)* | 6.2.6.1p1 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy (docs/design/C17-PROFILE.md, section 6) removes the choice |
+| *Known imprecisions (TODO)* | 6.2.6.1p1 | giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined |
 
 ## Restrictions of the supported domain
 
@@ -6910,16 +6877,6 @@ checked for compatibility (*Type compatibility*).
   would need the merged blocks to stay byte-compatible for their shared
   lifetime. It keeps them distinct, which is more defined than C. *More defined than C17 (6.5.2.5p7): forbids* merging block-scope `const` compound literals with equal values.
 
-* A compound literal counts as evaluated before when one of its bytes
-  is no longer indeterminate (`Red.litStart`, `Red.litStartAgg`).
-  An earlier instance whose bytes are all indeterminate again looks
-  fresh. That happens when indeterminate bytes are copied over all of it
-  (`memcpy`), or when the literal itself initialised every byte from
-  indeterminate `unsigned char` values. So a multi-step literal evaluated again after that
-  starts, and the order of its stores, which may differ from 6.7.9p19's
-  list order, can be seen through a pointer to that instance (*Compound
-  literals and statement expressions*, *Order*). The queued
-  initialiser-store-order pull request is the general fix.
 * **A byte member reached through a pointer.** `Touch.repr` is decided
   by the lvalue's syntax (`lvRepr`; *Byte accesses through a member*),
   and a pointer value does not record which member it was taken from. So
@@ -7071,18 +7028,12 @@ checked for compatibility (*Type compatibility*).
 
 * **The order of an initialiser's writes.** The semantics takes a
   declaration's initialisation steps (`Step.initStore`, `initZero`,
-  `initString`, and for bit-fields `initStoreBF`, `initZeroBF`) in any
-  order among those remaining, except for volatile ones (a bit-field
-  step is never volatile: `bfSubobject`). C17 6.7.9p19 puts the initialisations in list order, and only the
-  evaluations of the initialiser expressions are indeterminately
-  sequenced (p23 and its footnote). An initialiser expression that writes
-  into another subobject of the object it initialises can therefore end
-  with values C17 excludes (*String literals*; for bit-fields, `struct S s
-  = { (s.b = 1, 0), 0 };` may store `b`'s initialiser before evaluating
-  `a`'s, leaving `s.b` 1). The fix is to order the
-  writes of all steps, while still evaluating the expressions in any
-  order. It changes the existing rules, so it is a follow-up for all of
-  them together.
+  `initString`, and for bit-fields `initStoreBF`, `initZeroBF`) first
+  pending step first, each initialiser evaluated just before its store:
+  the writes in the frontend's order, which is layout order (list order
+  but for designators; the entry on initialiser evaluation order above,
+  and the intake's `slice.init-order`), and the evaluations in that
+  order too, one of those 6.7.9p23 allows.
 
 * **`[static n]` array parameters** (6.7.6.3p7). The frontend adjusts
   `T a[static n]` to `T *a` and keeps no record of the minimum, so a
@@ -7173,18 +7124,74 @@ checked for compatibility (*Type compatibility*).
   is undefined in the semantics, as in C. The zeroing alternative
   remains, and it should go.)
 
-* An initialiser that writes another subobject of the object it
-  initialises (`int a[2] = {(a[1] = 9, 1), 2};`) may leave the other
-  subobject with its own write. The semantics takes the frontend's
-  evaluation-and-store steps in any order (`Step.initStore`), so the
-  store of 2 into `a[1]` may come before the comma's write of 9. C17
-  6.7.9p19 orders the initialisation of the subobjects in list order, so
-  `a[1]` ends as 2 in C and may end as 9 here. Bit-field steps
-  (`Step.initStoreBF`, `initZeroBF`) are taken in any order likewise:
-  `struct S s = { (s.b = 1, 0), 0 };` may store `b`'s initialiser first
-  and leave `s.b` 1. The fix is to order a step
-  after the earlier steps whose evaluations write the object, as the
-  range temporaries are ordered (*Small constructs*).
+* A declared object's initialisers are evaluated in list order only
+  (`Step.initStore` and the other `Step.init*` rules take only the first
+  pending step, each initialiser evaluated just before its store), one
+  of the orders 6.7.9p23 allows, so this is more defined than C17 where
+  another order would expose undefined behaviour: in `int a[2] = {1,
+  a[0]};` C17 may evaluate `a[0]` before `a[0]` is initialised (an
+  indeterminate read), while here it is always read after the store of
+  1. *More defined than C17 (6.7.9p23): forbids* evaluating an initialiser before an earlier subobject's store (and treating `int a[2] = {1, a[0]};` as reading an indeterminate value). The order is the frontend's steps', which is layout order, not
+  list order: with designators the two differ, and the semantics
+  follows the layout. In `int a[2] = {[1] = (a[0] = 9, 2), [0] = 1};`
+  C17 6.7.9p19 initialises `a[1]` (after the comma's write of 9 into
+  `a[0]`) and then `a[0]`, so `a[0]` ends as 1; here the store of 1 into
+  `a[0]` is first and the comma's write of 9 comes after it, so `a[0]`
+  would end as 9, a wrong answer for a valid program. Such an
+  initialiser is refused until lean-c-frontend#166 gives each step's
+  place in the initialiser list: the intake refuses a list whose
+  designators put it out of layout order when one of its values may have
+  a side effect or read an object (`Slice.checkInitOrder`,
+  `slice.init-order`; `init_order_rejected`,
+  tests/intake/reject/init-order.c, init-order-struct.c), and accepts
+  such a list of values that read nothing
+  (tests/intake/accept/init-order-const.c), for which the two orders give
+  the same object. Zero steps (for an explicit `{}`, GNU and C23, as for
+  a member left out) and string steps carry no position, so their place
+  in the list is not known: `struct S s = {.b = (s.a.x = 9, 2), .a =
+  {}};` zeroes `s.a` last in list order, first in layout order. The
+  intake refuses an initialiser of `x` with such a step and a value with
+  a side effect that names `x` (`Expr.namesLocal`;
+  `init_order_names_rejected`, tests/intake/reject/init-order-empty.c,
+  init-order-string.c). That is the only way to reach `x` during its
+  initialiser in the slice (the escape argument): its address cannot be
+  taken before its declarator, whose scope begins there (6.2.1p7); a jump
+  back to the declaration in its block, or into its scope past it, is
+  refused (`slice.goto-reinit`, `slice.jump-init`); statement
+  expressions and compound literals are outside the slice; and a pointer
+  to the instance of an earlier iteration of a loop around its block is
+  to an object whose lifetime has ended (6.2.4p2). So `int a[4] =
+  {f()};` and `struct S s = {.n = n};` are accepted
+  (tests/intake/accept/init-zero-call.c), as is a value writing a later
+  element in list order, `int a[2] = {(a[1] = 9, 1), 2};`
+  (tests/intake/accept/init-order-self.c). A read counts as reaching the
+  object too, conservatively, so `int a[3] = {1, a[0]};` (a zero step for
+  `a[2]`) is refused. A compound literal's writes
+  follow the same order; compound literals are outside the slice
+  (`slice.expr`). Their evaluation again reaches the earlier instance
+  through a pointer, so there the layout order is observable: in
+  `(struct S){.y = 2, .x = 1, .seen = p ? (p->x == 1 && p->y == 7) :
+  0}`, evaluated again with `p` pointing to the earlier instance (both
+  members 7, `x` laid out first), `Red.litStore` writes `x` before `y`,
+  so `seen` can be 1, which list order (`y` first) does not allow: an
+  extra behaviour, outside the slice. In the same way, a literal's zero step
+  of a structure or union (`Red.litZeroAgg`) puts every byte of it in
+  the footprint as a write, including its padding and the bytes of a
+  union's members other than the first named one, which 6.7.9p10 does
+  not initialise as scalars (padding is no scalar subobject; the other
+  members' bytes take unspecified values, 6.2.6.1p7): a read of a padding
+  byte as `unsigned char`, or of such a member's scalar disjoint from the
+  first member, through a pointer to an earlier instance and unsequenced
+  with the literal, conflicts here (`RedUB.exprConflictUB`) and is
+  defined in C17. Less defined than C17,
+  outside the slice (compound literals are refused, `slice.expr`); the
+  fix is a footprint of the initialised scalars only, with the same
+  follow-up. `lean-cc`
+  also refuses designators in initialisers of volatile objects
+  (*Volatile accesses*). Queued, as its own trusted follow-up once
+  lean-c-frontend#166 lands: the steps in list order (or their list
+  places in the steps), `Step.initStore` and `Red.litStore` writing in
+  that order (a compound literal's too), and `checkInitOrder` removed.
 * A structure or union declaration with an initialiser, reached again
   by a backward `goto`, is zeroed before its stores (`Step.initAgg`), so
   an initialiser that reads the object's earlier value reads 0: `struct
@@ -7264,9 +7271,8 @@ checked for compatibility (*Type compatibility*).
   `volatile struct o { struct a s; int n; } x = { .s = v, .n = 1 };`,
   the member `n` has volatile type (6.5.2.3p3), but `Step.initStore`
   and `Step.initZero` take the type `subobject` gives, its declared
-  `int`. Its store or zeroing is then an ordinary write with no event,
-  and it need not wait for earlier volatile steps (`VolWrite` looks at
-  the later step's type alone), where C17 6.7.9p19 and 5.1.2.3p6 make
+  `int`. Its store or zeroing is then an ordinary write with no event
+  (in its place among the steps), where C17 6.7.9p19 and 5.1.2.3p6 make
   it a volatile write in list order. This is not a refinement: the
   trace misses an event C17 requires, so it is an imprecision, which the
   intake keeps out of reach by refusing volatile structures (the typed
@@ -7304,7 +7310,7 @@ checked for compatibility (*Type compatibility*).
   frontend's flattened items alone, which give padding as zero (*The
   startup state*). For structures and unions that is more defined than
   C (padding unspecified, an unnamed bit-field indeterminate, 6.7.9p9);
-  the compiler emits the same bytes, so it only restricts the compiler. *More defined than C17 (6.7.9p9, 6.7.9p10): forbids no optimisation* (the image holds every byte, so there is nothing to save).
+  the compiler emits the same bytes, so it only restricts the compiler. *More defined than C17 (6.7.9p9, 6.7.9p10, 6.2.6.1p6): forbids* emitting other values for those bytes, or folding a character read of one to a value other than zero.
   A more precise semantics would make the bytes outside the frontend's
   defined-bit mask indeterminate; the mask is not in the AST
   (lean-c-frontend computes it for `--emit=data`, `Elab.definedMask`).
@@ -7390,14 +7396,15 @@ checked for compatibility (*Type compatibility*).
   That unit is also the one compiled, so the theorems' domain and the
   compiled unit are the same program.
 * **GNU range designators whose value has no side effects**
-  (`[lo ... hi] = x`): a store per element, each evaluating the same
-  value expression again, so for a declared array a sibling initialiser
-  with a side effect can come between two of them (`int a[3] = {[0 ...
-  1] = i, [2] = ++i};` may give `{0, 1, 1}`, which GCC's single
-  evaluation excludes). That result can then lead to undefined behaviour
-  that the program does not have under GCC (`1 / (a[0] == a[1])`).
-  Compound literals refuse such stores (`SharedValue`, `Red.litStart`).
-  The intake refuses such a declaration (`slice.range`,
+  (`[lo ... hi] = x`): a store per element, each with the same value
+  expression. A compound literal evaluates it once and holds the value
+  for each element (`Red.litHold`), as GCC does. A declared object's
+  stores each evaluate it again, in step order: a sibling store laid out
+  between two of them (`struct P a[2] = {[0 ... 1].x = i, [0].y = ++i};`,
+  `a[0].y` between `a[0].x` and `a[1].x`) is evaluated between the two
+  reads, a result GCC's single evaluation excludes, which can lead to
+  undefined behaviour the program does not have under GCC (`1 / (a[0].x
+  == a[1].x)`). The intake refuses such a declaration (`slice.range`,
   `Slice.checkReplicated`): two stores of one initialiser whose values
   have the same byte offset in the preprocessed text (the frontend's
   replication of a range value; distinct expressions differ in it even
@@ -7407,9 +7414,10 @@ checked for compatibility (*Type compatibility*).
   have no side effect (`Slice.Expr.readsNothing`: constants, addresses,
   the byte swap and bit counts, and operators over them, so that every
   evaluation gives the same value; a syntactic check, so `0 && i` is
-  refused too). A constant range value stays in the slice. The semantics
-  still evaluates such a declaration's value once per element; a later
-  slice is to keep a range's stores together.
+  refused too). A constant range value stays in the slice. Lifting that
+  refusal needs the declared-object follow-up of the initialiser-order
+  change (the value evaluated once and held for the range's stores, as
+  for a compound literal).
 * A static object's bit-field initialised from a floating constant out
   of the field's range (`struct { int a:3; } s = { 8.0 };`, undefined
   by 6.3.1.4p1) has the frontend's flattened bytes, which convert to
@@ -7422,7 +7430,7 @@ checked for compatibility (*Type compatibility*).
   `struct { int a:3; } s = { 8.0 };` (and a union of it with an
   `unsigned char raw` member read by `return u.raw;`). The folded bytes
   thus reach an accepted program, whose compiled image holds them: the
-  compiled code agrees with the semantics, both more defined than C. *More defined than C17 (6.3.1.4p1): forbids no optimisation* (the folded bytes are the frontend's, which the compiler emits).
+  compiled code agrees with the semantics, both more defined than C. *More defined than C17 (6.3.1.4p1): forbids* exploiting the initialiser's undefined behaviour to discard the execution, or emitting a byte other than the frontend's folded one.
 * A bit-field designator does not commit an ambiguous pointer (one past
   one object and the start of the next): the choice is made at the
   access (`m.commit p true` in the bit-field rules), not at designation
@@ -7461,13 +7469,13 @@ checked for compatibility (*Type compatibility*).
 * An indeterminate value copied into a bit-field (`Red.bfAssignIndet`,
   `Step.initBFIndet`, `Red.litBFIndet`) gives the field an arbitrary determinate value of
   its width, where C leaves it indeterminate: more defined than C, as
-  for the neighbouring bits below. *More defined than C17 (6.2.6.1p1): forbids* treating a later use of the field as a use of an indeterminate value (deleting a branch on it, say); per-bit determinacy (docs/design/C17-PROFILE.md, section 6) removes the choice.
+  for the neighbouring bits below. *More defined than C17 (6.2.6.1p1): forbids* giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); per-bit determinacy (docs/design/C17-PROFILE.md, section 6) removes the choice.
 * A bit-field store into indeterminate bytes gives the other bits of
   those bytes arbitrary determinate values (`fillIndet`; *Bit-fields*,
   *Model choice (indeterminate neighbours)*). After a `goto` past the
   declaration of `struct S s;`, a store to `s.a` makes `s.b` in the same
   byte determinate, so branching on `s.b` is defined, more defined than
-  C. *More defined than C17 (6.2.6.1p1, 6.3.2.1p2): forbids* treating a branch on the never-written neighbour as undefined (deleting it as dead code). Per-bit determinacy in `Mem` would make it undefined.
+  C. *More defined than C17 (6.2.6.1p1): forbids* giving the never-written neighbour different values at different uses, or, where 6.3.2.1p2 applies, treating a branch on it as undefined. Per-bit determinacy in `Mem` would make it undefined.
 * Bit-field accesses are value-level about indeterminacy, where the byte
   model would keep more. A read of a partly initialised field is wholly
   indeterminate (`bfVal` gives `undef`, not a `mixed` value): copying a
@@ -7674,11 +7682,11 @@ discarded volatile lvalues, and the initialisation steps it emits for
 volatile arrays (in strict C17 too, and in layout order for designators).
 `VerifiedCC/C/SemTestsCompLit.lean` covers compound literals and
 statement expressions (*Compound literals and statement expressions*):
-the initialisation of a literal with its stores in any order (as a
-declared object's), the refusal of a
-literal evaluated again with more than one step (and the single
-covering step it allows, as in 6.5.2.5p15), its aggregate zeroing and
-the splitting of a zero step into scalars, a new object for each
+the initialisation of a literal with its values evaluated in any
+order and written in the steps' order, a GNU range's value evaluated
+once, a literal evaluated again over its earlier instance's bytes (as
+in 6.5.2.5p15), its aggregate zeroing and the zero step of a structure
+in one step, a new object for each
 iteration of a loop body, a `const` literal, the initialisers' conflicts with the enclosing
 expression and their absence among themselves, refused volatile
 literals, the value, lvalue and `void` results of a statement
@@ -7688,7 +7696,7 @@ of both (the block a literal belongs to, file-scope literals, the
 frontend's own literals and statement expressions, refused jumps into
 a statement expression). `SemTestsCompLitBF.lean` covers the bit-fields
 of literals: the frontend's steps at a bit-field, a store and a zero
-step, through a member and from a split zero step, the copied
+step, through a member and within a zeroed structure, the copied
 indeterminate value, the undefined void and out-of-range floating
 values, the refused volatile bit-field, and the settled footprint.
 `VerifiedCC/C/SemTestsVarargs.lean` covers variadic functions (*Variadic
