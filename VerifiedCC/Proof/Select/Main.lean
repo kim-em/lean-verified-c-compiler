@@ -40,7 +40,11 @@ Proved:
   symbols, and contains no call (`Proof/Select/Refs.lean`), from each
   rule's `RefsOk`.
 
-* `Select.correct_with opt`, for any optional rules `opt`, and
+* `Select.correct_pairs ps`, each unit of a link selected with its own
+  optional rules (`ps : List (List Rules.Rule × Cfg.Unit)`, milestone 8's
+  per-unit optimisation levels; via `Select.correct_units` on
+  `selUnits`), its corollary `Select.correct_with opt`, for one list of
+  optional rules `opt` for every unit, and
   `Select.correct` (the pipeline's optional rules, `opt = Rules.opt`): for units `gs` with `∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g`,
   a layout with `FL.WF gs`, and an initial flat memory `f₀` that maps the
   stack `[FL.stackLo, FL.top)` (`Bridge.InitRel`'s `stackMapped` gives
