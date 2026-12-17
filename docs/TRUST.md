@@ -199,18 +199,60 @@ instance per target: x86-64's is `VerifiedCCSpec/Target/X64/` (the
 machine and its SysV boundary, the link model, the open semantics with
 its ABI uses, the object interface); an AArch64 instance would be
 `VerifiedCCSpec/Target/AArch64/` with the same roles. The C semantics
-takes the frontend's `Target` as a parameter. Nothing is generalised
-yet; these places hard-code x86-64 where a target parameter would fit:
-- the statements (`Correctness.lean`): `srcOf` fixes `target :=
-  Target.x86_64_linux`, `TotalWTStatement` fixes `WellTyped
-  Target.x86_64_linux`, and they name the x86-64 instance directly
-  (`Open.lts`, `Open.image`, `Open.LinkLoaded`, `Open.footprint`,
+takes the frontend's `Target` as a parameter, and so do the statements
+(`Correctness.lean`, decision 53): `srcOf`, `ifaceOf`, `ImageMem`,
+`ImageStart`, `pins` and `pin` take the C-level target `T` (the units
+must already be elaborated for it, as `C.Linked.WF` asks by the
+target's name; `srcOf` does not retarget them), and the refinement
+statements are stated for it (`RefinesAt`, `SafeAt`), meant at one of
+the frontend's profiles (`Target.all`, whose names are distinct, so
+that the name a unit records names one profile): they are only ever
+instantiated, at `Target.x86_64_linux` for the main theorems, so no
+premise restricts `T`. That a
+unit's recorded values (`sizeof`, the layouts) are that profile's is
+not a premise: the statements are about the ASTs as given, and the
+values agree when the frontend elaborated the unit at the profile
+itself, as the driver does (an AST elaborated with another layout under
+the same name, by a modified frontend configuration or by hand, is read
+with the values it records). The main theorems are about the x86-64
+instance: `RefinesStatement` and `SafeStatement` are those at
+`Target.x86_64_linux`, and the proved theorems' types are checked to be
+exactly them (`scripts/CheckStatementType.lean`). Nothing else is
+generalised yet; these places hard-code x86-64 where a target parameter
+would fit:
+- the statements whose premises include the first slice,
+  `NoStuckStatement` and `TotalIntakeStatement` (through `Intake`) and
+  `TotalWTStatement` (`WellTyped Target.x86_64_linux`): `InSlice` asks
+  x86-64 Linux
+  (`Slice.targetName`), so at a target of another name their premises
+  would contradict for every unit (Theorem 2' would speak only of
+  foreign-only links, with no unit of ours, and `TotalIntakeStatement`
+  says nothing of a unit elaborated for another profile); they get a target
+  parameter with the acceptance predicates (below);
+- the statements' machine side (`Correctness.lean`): they name the
+  x86-64 instance directly whatever `T` is (`Open.lts`, `Open.image`, `Open.LinkLoaded`, `Open.footprint`,
   `Open.ifaceOf`, `Link.Linked`, `Link.Component`, `MachineState`,
   `Label`, and `Object`, whose `asm` is a `VerifiedAsm.Program
   X86Asm.x86_64` and whose sections are Kraken directives);
 - the C memory: `C.Mem.addrBound := 2 ^ 47`, x86-64's lower canonical
   half (an AArch64 user address space is usually `2 ^ 48`), and the
   System V layouts assumed in `C/Value.lean`'s documentation;
+- the C semantics' System V rules, which take `T` but follow x86-64
+  whatever it is: `C.localAlign` gives an automatic array of 16 bytes or
+  more 16-byte alignment (the SysV x86-64 rule, GCC's behaviour there);
+  and a call to a variadic function one of our units defines
+  (`CallStep.internalVa`, in the same unit or another) asks the target's `va_list` to be System V's
+  (`Target.vaList = .sysvX86_64`, which both x86-64 profiles have), so
+  on a target with another layout (AAPCS64's) such a call, which C17
+  6.5.2.2 and 7.16.1.1 define, is outside the domain (no rule,
+  `C.VaCallOut`); calls to foreign functions (`CallStep.external`) do
+  not ask it; and `C.fltFmt` gives AArch64's binary128 `long double`
+  no format, so `C.scalarSize` none, and a unit that uses a `long
+  double` object (only its address, say, which C17 6.5.3.2 allows)
+  fails the link premise (`C.Linked.WF.objTypes`), as x86-64 Linux's x87
+  one does. A statement instantiated at
+  `Target.aarch64_linux` is not a claim of AArch64 conformance of the
+  source semantics;
 - the acceptance predicates: `Slice` (sizes from
   `x86_64_linux.intLayout`, `objSize`, `objAlign` and `subobject` at
   `x86_64_linux`, `targetName`), `Typed` (`T := x86_64_linux`, the
@@ -1450,9 +1492,11 @@ program's own type is compatible with it), and refuses any brace inside
 an attribute's arguments (`__attribute__((...))` or `[[...]]`), which
 could define a structure the scan would not see, with a message saying
 so (`Driver.AlignHit`, issue #91). `C.Linked.WF` compares enumerated
-types with each other, and atomic and complex types, as C17 6.2.7p1
-does, but not an enumerated type with its compatible integer type
-(6.7.2.2p4; docs/C-SEMANTICS.md, *Known imprecisions*), and the
+types (with each other and with their compatible integer types,
+6.7.2.2p4), and atomic and complex types, as C17 6.2.7p1 does, short of
+the restriction that two complete enumerated types of different units
+also share their compatible integer type (docs/C-SEMANTICS.md,
+*Type compatibility*, third departure), but the
 semantics has no values of them, so, as a restriction of the slice, the gate refuses any
 declaration of a linked symbol, used or not, whose type reaches a
 structure or union with such a member (`Driver.CLinkCheck.enumUnitsOK`,

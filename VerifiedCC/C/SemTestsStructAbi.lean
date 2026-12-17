@@ -19,7 +19,8 @@ values*):
   bytes, an indeterminate padding byte included), `load_agg_oob_ub` (the
   whole structure must be in the object), `load_agg_touches` (one
   access per byte), `load_agg_clash` (a pending store in the designator
-  to the object, `WriteClash`), `load_agg_bitfield_conflict` (and one read per bit,
+  to the object, `WriteClash`; a pending bit-field store,
+  `load_agg_bf_clash_ub`), `load_agg_bitfield_conflict` (and one read per bit,
   `aggBits`, so it conflicts with a bit-field store);
 * assignment: `assign_agg_stores` (`Red.assignAgg` writes the value's
   bytes), `assign_agg_readonly_ub`, `assign_agg_overlap_ub`,
@@ -576,8 +577,8 @@ def wBf : BitFieldLayout := { unitOffset := 0, unitSize := 4, bitPos := 0, width
 
 /-- `g(s, s.b = 1)` with `s` a `struct w`: the whole read of `s`
 (`Red.loadAgg`) reads `b`'s bit (`aggBits`), so it conflicts (C17 6.5p2)
-with the unsequenced store to the bit-field (`bfFoot`, whose byte
-entries are reads, so the byte reads alone would not). -/
+with the unsequenced store to the bit-field (`bfFoot`, which has no byte
+entries, so the byte reads alone would not). -/
 theorem load_agg_bitfield_conflict {v : Val} {f : Footprint} {m' : Mem}
     (h : Red X (.op (.conv .lvalue (lv wTy) false false) wTy [.loc (.blk 0 0) []]) (mObj 24) (.val v f) m') :
     Conflict f (bfFoot wBf true 0 0) := by
@@ -599,13 +600,36 @@ theorem load_agg_bitfield_conflict {v : Val} {f : Footprint} {m' : Mem}
         · simp [bfFoot]
         · exact ⟨rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
 
+/-- `s[s[0].b++]` for `struct w s[...]`, `s[0].b` zero, read whole: the
+read of `s[0]` is a value computation unsequenced with the pending store
+to its bit-field `b` in the designator (C17 6.5p2), undefined
+(`Red.loadAgg`'s `WriteClash`: its read of `b`'s bit, `aggBits`). -/
+theorem load_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
+    ¬ Red X (.op (.conv .lvalue (lv wTy) false false) wTy [.loc (.blk 0 0) [bfTouch wBf true 0 0]]) (mObj 24) r m' := by
+  intro h
+  cases h with
+  | load _ hacc =>
+    have e : accessOf X.L.target (lv wTy).ty = none := rfl
+    rw [e] at hacc; cases hacc
+  | loadNullptr _ ht => cases ht
+  | loadAgg _ _ _ hn _ hl hc =>
+    have e : objSize X.L.target (X.L.comps X.act.unit) (lv wTy).ty.ty = some 4 := rfl
+    rw [e] at hn; cases hn
+    cases hl with
+    | mk hr _ =>
+      cases hr with
+      | blk =>
+        exact hc ⟨false, 0, bfTouchBase, 1, false, false, true⟩ (List.mem_append_left _ (List.mem_map.2 ⟨0, by simp, rfl⟩))
+          ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl,
+            .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
+
 /-! ### Assignment -/
 
 /-- `t = s`, with `t` at offset 0 of an object and the value 16 bytes of
 1: the object's 16 bytes are the value's, the next byte unchanged. -/
 theorem assign_agg_stores :
     ∃ m', Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 0) [], .val (.agg ones) []])
-      (mObj 24) (.val (.agg ones) ([] ++ [] ++ aggTouches true 0 0 16)) m' ∧
+      (mObj 24) (.val (.agg ones) ([] ++ [] ++ aggBitWrites 0 0 16 ++ aggTouches true 0 0 16)) m' ∧
       ∃ blk, m'.blocks 0 = some blk ∧ Mem.getBytes blk 0 16 = ones ∧ blk.contents 16 = .int 7 := by
   refine ⟨_, .assignAgg (c := 0) (n := 16) (al := 8) rfl pt_novol rfl rfl rfl ?_ (padStore_refl (laidOut_flat rfl rfl) ones_def)
     (.mk (.blk rfl rfl rfl (by decide) (al8 24 _ 8 (Nat.dvd_refl 8))) rfl rfl rfl) ?_ ?_, _, rfl, ?_, ?_⟩
@@ -771,7 +795,8 @@ theorem assign_agg_self :
     Red X (.op (.conv .lvalue (lv ptTy) false false) ptTy [.loc (.blk 0 0) []]) m7
         (.val (.agg sevens) ([] ++ aggBits 0 0 16 ++ aggTouches false 0 0 16)) m7 ∧
       ∃ m', Red X (.op (.assign (lv ptTy) (rd ptTy)) ptTy [.loc (.blk 0 0) [], .val (.agg sevens) ([] ++ aggBits 0 0 16 ++ aggTouches false 0 0 16)])
-        m7 (.val (.agg sevens) ([] ++ ([] ++ aggBits 0 0 16 ++ aggTouches false 0 0 16) ++ aggTouches true 0 0 16)) m' ∧
+        m7 (.val (.agg sevens) ([] ++ ([] ++ aggBits 0 0 16 ++ aggTouches false 0 0 16) ++ aggBitWrites 0 0 16 ++
+          aggTouches true 0 0 16)) m' ∧
         ∃ blk, m'.blocks 0 = some blk ∧ Mem.getBytes blk 0 16 = sevens := by
   have hal : Mem.Aligned m7 (.blk 0 0) 8 :=
     VerifiedCC.C.SemTestsR1.aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8)
@@ -828,7 +853,7 @@ theorem assign_agg_clash_ub (r : RExpr) (m' : Mem) :
 /-- `a[a[0].b++] = t` for `struct w a[...]`: the assignment's store to
 `a[0]` is unsequenced with the pending store to its bit-field `b`
 (C17 6.5p2), undefined (`WriteClash` with the store's bits, `aggBits`:
-the bit-field store's byte entries are reads). -/
+the bit-field store has no byte entries). -/
 theorem assign_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
     ¬ Red X (.op (.assign (lv wTy) (rd wTy)) wTy [.loc (.blk 0 0) [bfTouch wBf true 0 0], .val (.agg (ones.take 4)) []])
       (mObj 24) r m' := by
@@ -846,6 +871,43 @@ theorem assign_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
       cases hr
       exact hcl ⟨false, 0, bfTouchBase, 1, false, false, true⟩ (List.mem_append_left _ (List.mem_map.2 ⟨0, by simp, rfl⟩))
         ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
+
+/-- `struct w` has no volatile part. -/
+theorem w_novol : ¬ VolIn cs2 wTy := by
+  intro h
+  cases h with
+  | here h => exact absurd h (by decide)
+  | elem h => cases h
+  | member h hm hv _ =>
+    rename_i c i mb _
+    cases h
+    rcases i with _ | i <;> simp [memberOf, cs2, cs, wComp] at hm <;> subst hm <;>
+      exact novol_scalar rfl (fun _ h => by cases h) (fun _ _ h => by cases h) hv
+
+/-- `s[1] = t` for `struct w s[...]` (one-bit `b`, 4 bytes), `s[1]` at
+offset 4: `Red.assignAgg` emits the bit writes of `s[1]` (`aggBitWrites
+0 4 4`), which meet the read of `s[1].b` (`Red.bfLoad`'s `bfFoot wBf
+false 0 4`) and not that of `s[0].b`: `g(s[1] = t, s[1].b)` conflicts
+(C17 6.5p2), `g(s[1] = t, s[0].b)` does not. -/
+theorem assign_agg_offset_bits :
+    (∃ m', Red X (.op (.assign (lv wTy) (rd wTy)) wTy [.loc (.blk 0 4) [], .val (.agg (ones.take 4)) []])
+      (mObj 24) (.val (.agg (ones.take 4)) ([] ++ [] ++ aggBitWrites 0 4 4 ++ aggTouches true 0 4 4)) m') ∧
+      Conflict (aggBitWrites 0 4 4) (bfFoot wBf false 0 4) ∧
+      ¬ Conflict (aggBitWrites 0 4 4) (bfFoot wBf false 0 0) := by
+  refine ⟨⟨_, .assignAgg (c := 12) (n := 4) (al := 4) rfl w_novol rfl rfl rfl ?_
+    (padStore_refl (laidOut_flat rfl rfl) (fun b hb => ones_def b (List.mem_of_mem_take hb)))
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 4 4 rfl (by decide) (Nat.dvd_refl 4))) rfl rfl rfl) ?_ ?_⟩, ?_, ?_⟩
+  · intro i j f g _ hf hg
+    rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp [Conflict]
+  · intro t _ ⟨x, hx, _⟩; simp at hx
+  · exact fun ⟨off', hdrop, _⟩ => by simp [aggTouches] at hdrop
+  · exact ⟨⟨true, 0, bfTouchBase + 32, 1, false, false, true⟩, List.mem_map.2 ⟨0, by simp, rfl⟩,
+      bfTouch wBf false 0 4, List.mem_singleton_self _, ⟨rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩, .inl rfl⟩
+  · rintro ⟨x, hx, y, hy, ⟨_, h⟩, _⟩
+    simp only [aggBitWrites, List.mem_map, List.mem_range] at hx
+    obtain ⟨j, hj, rfl⟩ := hx
+    simp only [bfFoot, List.mem_singleton] at hy; subst hy
+    simp [bfTouch, wBf] at h; omega
 
 /-- The operands of `=` conflict (an unsettled store in one, a read of
 the same object in the other, both at offset 20 of the block, outside
@@ -1881,7 +1943,7 @@ def r00 : Nat → Nat → Bool := fun a b => a == 0 && b == 0
 theorem lh_compat {t₁ t₂ : CType} (h : tyCompatIn r00 (Lh.enumRel 0 0) t₁ t₂ = true) : Lh.CompatTy 0 0 t₁ t₂ :=
   ⟨r00, fun a b hr => by
     simp [r00] at hr; obtain ⟨rfl, rfl⟩ := hr
-    exact ⟨ptComp, ptComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩,
+    exact ⟨ptComp, ptComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩,
    fun _ a b hr => by simp [r00] at hr; omega, h⟩
 
 /-- A call of `h` (`h(t)`) from unit 0 with a `struct pt` value steps into its
@@ -1918,7 +1980,7 @@ def Lv : Linked := { target := T, units := [{ P with functions := #[vgF] }] }
 theorem lv_compat {t₁ t₂ : CType} (h : tyCompatIn r00 (Lv.enumRel 0 0) t₁ t₂ = true) : Lv.CompatTy 0 0 t₁ t₂ :=
   ⟨r00, fun a b hr => by
     simp [r00] at hr; obtain ⟨rfl, rfl⟩ := hr
-    exact ⟨ptComp, ptComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩,
+    exact ⟨ptComp, ptComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩,
    fun _ a b hr => by simp [r00] at hr; omega, h⟩
 
 /-- **A named structure parameter of a variadic definition is outside the
