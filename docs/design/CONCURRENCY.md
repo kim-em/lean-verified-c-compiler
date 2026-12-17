@@ -3621,8 +3621,30 @@ in the rule. A check in its tests lists the uses of `Block.contents`,
 one. A regression test journals both ranges of a `memcpy` that leaves
 memory unchanged (copying an object onto an equal one), whose read would
 otherwise leave no trace. The sequential semantics ignores the journal,
-and its rules do not change. The concurrent step clears it before the step and reads
-it after. **Lifetime ends are journalled too.** A block exit or a
+and its rules do not change, with one exception. `Red.compoundRead`
+requires the early read to leave the memory as it is (`m₁ = m`), and a
+journalled `Mem.Load` changes the journal. C3 states that premise
+without the journal, comparing the memories with their journals
+cleared. A test in C3 lists every rule that compares `Mem` values for
+equality and fails on one that does not do so. The concurrent step
+clears the journal before the step and reads it after. **Held reads
+are tentative until the compound commits them.** A compound
+assignment's early read (`compoundRead`) is given up by
+`compoundDrop` when a call in its right operand becomes ready, and
+then made again after the call (6.5.16.2p3, 6.5.2.2p10). C17 has no
+read at the early point in that case, so the journal marks the
+early read as **held**. The concurrent wrapper records it at once in
+the race records, with the thread's clock at the read, but as
+tentative. A conflict that the held read takes part in, whether
+against an earlier write or a later one, is noted against it and is
+not yet a verdict. `compoundHeld` commits the read, and any conflict
+noted against it then goes `wrong`. `compoundDrop` discards the read
+and its notes. Deferred stores are likewise committed when the store
+is made, not when it is deferred. Regressions: `g += y * 2`, whose
+early read is retained because its operand has no call, and which races
+with an unordered peer write, goes `wrong` at the compound's step; and
+`g += join_worker()`, where the worker writes `g` and the early read
+is dropped before the join, has no race. **Lifetime ends are journalled too.** A block exit or a
 function return can end a block's lifetime without touching its
 contents, so the journal also records an entry `MemAccess.kill blk`
 for every block a step frees (`Mem.free`, which the scope exits, the
@@ -4977,23 +4999,35 @@ statements are stated the same way, over thread-tagged events:
   thread, as in the sequential relation;
 - **`live` is the set of volatile ranges of every TLS instance live at
   that point of the machine trace**, not only the acting thread's.
-  The machine's `spawn` event carries the new thread's `fsBase`, a
-  machine fact that `AbiMatch`'s identity case ignores, and
-  `threadEnd` ends the instance. `live` is computed from the trace
-  prefix, from those events, the initial thread's area
+  `spawn t` is an `EnvOp` inside the creator's `envStep`, and
+  `AbiMatch` compares the operation lists of the two `envStep`s for
+  equality. So the new thread's `fsBase` is not added to the
+  operation. It goes into a machine-only field of the machine's
+  `envStep` event, `tls : List (TId × Nat)`, which gives the base of
+  each thread that the step's operations spawn. `AbiMatch` ignores
+  that field and compares the operation lists unchanged. `threadEnd`
+  ends the instance. `live` is computed from the trace prefix, from
+  those fields and `threadEnd` events, the initial thread's area
   (`Tso.MainTls`) and the TLS template's volatile offsets. So an access
   by one thread to another thread's volatile TLS through a pointer is
   matched against that instance's ranges, and it cannot be erased as an
   ordinary access. That is the post-switch form of the live-TLS check
   that `Open.NoVolTouch` gives today. Because `live` depends on the
   prefix, C6 adds prefix-indexed forms of `Chop`, `SameBy` and
-  `HasPrefixBy`, which are trusted text for Kim's review;
-- **C2's `xchg` case carries over**: `Abi.AccsMatch` gains the case in
-  which one locked instruction reads and then writes the same volatile
-  span, as the `xchg` of a `seq_cst` store to a `volatile _Atomic`
-  object does. That case matches exactly one C volatile write event and
-  no read, as 5.2 requires. C2's volatile-store regression runs
-  against the post-switch matcher too.
+  `HasPrefixBy`, which are trusted text for Kim's review. A post-switch
+  regression matches a creation step, and then uses the base that step
+  recorded to match a peer's access to the new thread's volatile TLS;
+- **C2's `xchg` case carries over, keyed by the instruction**:
+  `X64Event.mem` alone carries only addresses, access kinds and bytes,
+  and a `lock xadd` or `lock cmpxchg` can have the same footprint as an
+  `xchg`. So the machine's `mem` event also carries a checked
+  instruction-kind tag, a machine fact set from the decoded
+  instruction, and only an access list tagged `xchg` that reads and
+  then writes the same volatile span matches one C volatile write
+  event and no read (5.2). This is a requirement on ABI-MATCH's
+  `X64Event` and `AccsMatch` (its PRs B and C). C2's positive `xchg`
+  regression and its negative tests for the other opcodes run against
+  the post-switch matcher too.
 
 `ConcRefinesAt` becomes `RefinesBy (Abi.TEvMatch …)`. `ConcNoStuckAt`
 uses `ImprovesBy`. In `ConcSafeAt`, `bt = bs` becomes
