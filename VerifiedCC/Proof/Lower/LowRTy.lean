@@ -20,14 +20,18 @@ With the flag (`LowRAt X true`, `Typed.expr Y e true`), `lowR_valOkT`
 adds `FltOk`: an expression of a floating type (`Slice.QualType.flt?`)
 has a result of its lowered floating type. Its proof follows `expr`'s
 choice between `nodeF` and `node'` (`fltNode`). Where the typing and
-the lowered operator disagree about an operand's type, the operand's
-`ValOk` or `FltOk` is contradicted: a floating operand of `-` or of `+ -
-* /` lowered as integer arithmetic, an integer one lowered as `fneg` or
-`farith`, and an integer `++`/`--` or compound assignment whose object
-or computation type is floating. Conversions (`itof` of `(double)1`) and
-a compound assignment with an integer object and a floating computation
-type (`i *= 2.5`) are not such cases: their lowering takes the types of
-the typing. `sigOfT_ret` is `sigOf?_ret` with the flag.
+the lowered operator disagree about an operand's type, there are two
+arguments. For `-` and `+ - * /`, the operand's `ValOk` or `FltOk` is
+contradicted: a floating operand lowered as integer arithmetic, or an
+integer one lowered as `fneg` or `farith`. For `++`/`--` and compound
+assignment, the `styOf?` premise of the constructor is contradicted
+directly: the object type (`incDec`, `fincDec`) or the computation type
+(`compound`, `fcompound`) that the typing gives is floating where the
+lowering's is an integer type, or the reverse. Conversions (`itof` of
+`(double)1`) and a compound assignment with an integer object and a
+floating computation type (`i *= 2.5`) are not such cases: their
+lowering takes the types of the typing. `sigOfT_ret` is `sigOf?_ret`
+with the flag.
 
 Owner: lane A (`Lower.correct`).
 -/
