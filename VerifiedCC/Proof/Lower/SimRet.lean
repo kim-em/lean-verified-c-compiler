@@ -82,22 +82,22 @@ theorem noFn_of_retFnPtr {q : QualType} (h : retFnPtr q = false) :
   simp only [QualType.ty] at hg; subst hg
   simp [retFnPtr, hq] at h
 
-/-- **A lowered function's result type**, at either flag. -/
-theorem retTyR_ofAt {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? T f fl = some sig)
-    (hr : retFnPtr f.ret = false) : RetTyRAt fl T f.ret sig.ret := by
+/-- **A lowered function's result type**, at either flag, on x86-64. -/
+theorem retTyR_ofAt {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? Target.x86_64_linux f fl = some sig)
+    (hr : retFnPtr f.ret = false) : RetTyRAt fl Target.x86_64_linux f.ret sig.ret := by
   unfold sigOf? at h
-  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
+  cases hm : f.params.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) with
   | none => rw [hm] at h; cases h
   | some ps =>
     rw [hm] at h
     simp only [Option.bind_eq_bind, Option.bind_some] at h
     split at h
     · rename_i hv; cases h; exact .inl ⟨hv, rfl⟩
-    · cases hs : styOf? T f.ret.ty fl with
+    · cases hs : styOf? Target.x86_64_linux f.ret.ty fl with
       | none => rw [hs] at h; cases h
       | some t =>
         rw [hs] at h; cases h
-        exact .inr ⟨t, rfl, hs, noFn_of_retFnPtr hr⟩
+        exact .inr ⟨t, rfl, hs, noFn_of_retFnPtr hr, noAbiTy_of_styOfAt hs⟩
 
 /-- **`RetsOKAt` holds**, at either flag. -/
 theorem retsOKAt (fl : Bool) (ps : List Program) : RetsOKAt fl ps :=

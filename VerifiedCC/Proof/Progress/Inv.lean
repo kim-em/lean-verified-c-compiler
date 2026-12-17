@@ -38,9 +38,12 @@ Every part takes the flag `fl` of the units' typing (`SInvAt fl`,
 the typing facts are `TypedAt true`'s, with floating expressions,
 controlling expressions, returns and initialisation stores; `GE` has
 the floating constants (`GE.floatConst`), `NodeOK` the calls whose
-arguments and result have an ABI value (`noAbiTy`), and a returning
-state's result type has one. The steps keep it at either flag
-(`SInvAt.step`), and every state with it has a step (`SInvAt.progress`).
+arguments and result are not excluded from the ABI boundary (`noAbiTy`
+is `false`), and a returning state's result type is not excluded
+either. The steps keep it at either flag (`SInvAt.step`); for units with
+`UnitsAt fl`, a state with it and the jump invariant (`JInv`) is final,
+undefined behaviour or an environment violation, or has a step
+(`SInvAt.progress`).
 
 Owner: lane A.
 -/

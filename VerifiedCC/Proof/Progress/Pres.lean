@@ -112,9 +112,9 @@ theorem def_noVolParam (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : Functio
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
   exact Typed.func_noVolParamAt (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
 
-/-- A function of the units returns a value with an ABI value
-(`noAbiTy`), at either flag: at `true` a floating one of a format of
-the target. -/
+/-- A function of the units has a result type `noAbiTy` does not
+exclude from the ABI boundary, at either flag: at `true` a floating
+one has an ABI format. -/
 theorem def_retNoAbi (hU : UnitsAt fl L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) : noAbiTy L.target d.type.ret.ty = false := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef

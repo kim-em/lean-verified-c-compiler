@@ -301,7 +301,7 @@ theorem defOK {d : FunctionDecl} {body : FunctionBody} (hs : DefSlice d body)
     obtain ⟨st, hst, rfl⟩ := Option.map_eq_some_iff.1 ht
     obtain ⟨τ, t, hst', -, hinc, -, rfl⟩ := hpar i p hp
     rw [hst'] at hst; cases hst
-    exact ⟨styOf?_slice hinc, noFn_of_retFnPtr (retFnPtr_slice hinc)⟩
+    exact ⟨styOf?_slice hinc, noFn_of_retFnPtr (retFnPtr_slice hinc), noAbiTy_of_styOf (styOf?_slice hinc)⟩
   · refine pw_of_index hlen.symm fun i p st hp hst => ?_
     obtain ⟨τ, t, hst', hτ, hinc, hal, rfl⟩ := hpar i p hp
     rw [hst'] at hst; cases hst

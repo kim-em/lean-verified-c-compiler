@@ -1069,13 +1069,14 @@ expression is `condTy fl`: one of the slice's integer and pointer types,
 and with the flag also unqualified `float` and `double`. All of these
 are C17 scalar types (6.2.5p21; 6.8.4.1p1, 6.8.5p2). A `switch` still
 takes an integer controlling expression (6.8.4.2p1). Every C step keeps it for units with `TypedAt fl`
-(`TInvAt.cstep`), as before. That covers entering a definition
+(`TInvAt.cstep`), from a source state with the progress invariant at
+the same flag (`Progress.SInvAt fl`, since floats PR 3b-2h3). That covers entering a definition
 (`tinv_entry`, `Typed.func … fl`), the statements and their
 continuations, the redex steps (`red_TR`, `plug_TR`, `RStepA.tr`, now
 at the flag), and calls and returns. The names without `At` are the
 `false` instances (`TInv`; `TInvAt.cstep` at `false`, for units with `Typed`), so the
-simulation and its source of the typing (`Progress.Units.typed`, of
-`Typed`) are unchanged.
+simulation and its source of the typing (`Progress.UnitsAt.typed`, of
+`Typed` at `false`) are unchanged.
 
 **Status (floats PR 3b-2h1, the relations at the flag).** The
 relations of the lowering of statements are indexed by the flag
@@ -1120,13 +1121,17 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
   take. At `true` its statements and initialisation steps are typed by
   `TypedAt true`; `GE` has the floating constants of a format of the
   target (`GE.floatConst`); `NodeOK` has the calls whose arguments and
-  result have an ABI value (`noAbiTy`: no complex type, and no floating
-  one without a format); and a returning state's result type has one.
-  The steps keep it at either flag (`SInvAt.step`), every state with it
-  has a step (`SInvAt.progress`), and `C.progress` holds of
-  `UnitsAt fl`. `TInvAt.cstep` takes `SInvAt fl`. The ABI facts are at
+  result are not excluded from the ABI boundary (`noAbiTy` is `false`:
+  no complex type, and no floating one without an ABI format); and a
+  returning state's result type is not excluded either. The steps keep
+  it at either flag (`SInvAt.step`). For units with `UnitsAt fl`, a
+  state with it and the jump invariant (`JInv`) is final, undefined
+  behaviour or an environment violation, or has a step
+  (`SInvAt.progress`), so `C.progress` holds of `UnitsAt fl`. `TInvAt.cstep` takes `SInvAt fl`. The ABI facts are at
   the flag too: `AbiTyRAt fl` and `RetTyRAt fl` (of `styOf?` at the
-  flag), in `DefOKAt fl` (`DefsOKAt fl`), in `FrameRAt.pending`, and in
+  flag, and of a type `noAbiTy` does not exclude: `long double` of the
+  format of a `double`, which `styOf?` lowers by its storage, does not
+  cross), in `DefOKAt fl` (`DefsOKAt fl`), in `FrameRAt.pending`, and in
   `RetsOKAt fl`, which holds at either flag (`retsOKAt`). `ParamOK`
   takes no flag: a floating parameter has the floating kind the caller
   passes, so not a K&R `float` passed as a `double`, which C converts at

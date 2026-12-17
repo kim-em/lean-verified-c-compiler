@@ -22,10 +22,11 @@ with the floats slice (`fl = true`), on `double f(void) { return 1.0; }`
 - the start of `f`'s body has the statement facts at `true`
   (`GoodSAt true`) and has no `SInv` at `false`;
 - the floating constant `1.0` has the expression facts (`GE.floatConst`),
-  and `f`'s returning state has `SInvAt`'s result type facts
-  (`noAbiTy` of `double` is `false`);
-- a `double` crosses the ABI boundary at `true` (`AbiTyRAt true`) and
-  not at `false`;
+  and `f`'s returning state has `SInvAt true`;
+- a `double` crosses the ABI boundary at `true` (`AbiTyRAt true`,
+  `RetTyRAt true`) and not at `false`, and a pending external call with
+  a `double` result is a frame at `true` (`FrameRAt.pending`); a
+  `long double` of the format of a `double` does not cross it;
 - `ParamOK` refuses a K&R `float` parameter passed as a `double`, which C
   converts at entry, and admits a `double` parameter passed as a
   `double`. The intake at the flag refuses a K&R definition with a
@@ -41,7 +42,7 @@ Owner: lane A (`Lower.correct`).
 namespace VerifiedCC.Proof.Lower.SInvAtTests
 
 open CFrontend CFrontend.Ast VerifiedCC.Frontend VerifiedCC.Proof.Lower VerifiedCC.Proof.Lower.TInvTests
-open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Sem
+open VerifiedCC.IR VerifiedCC.IR.Lc.LowerTests VerifiedCC.Sem
 
 /-- `dblUnit` has the progress invariant's facts of the units at `true`. -/
 theorem dblUnit_unitsAt : Progress.UnitsAt true (srcL [dblUnit]) where
@@ -99,10 +100,44 @@ example : C.noAbiTy (srcL [dblUnit]).target dblFn.type.ret.ty = false ∧
 type, and not at `false`. -/
 example {f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
     AbiTyRAt true Target.x86_64_linux (.float .double) (.flt f) :=
-  ⟨by simp [Compile.Lower.styOf?, hf], fun q h => by cases h⟩
+  ⟨by simp [Compile.Lower.styOf?, hf], (fun q h => by cases h), rfl⟩
 
 example {t : IR.Sty} : ¬ AbiTyR Target.x86_64_linux (.float .double) t := fun h => by
   simp [AbiTyRAt, Compile.Lower.styOf?] at h
+
+/-- On a target where `long double` has the format of a `double`, the
+lowering gives it the floating IR type of its storage (`styOf?`), but it
+does not cross the ABI boundary (`C.abiFmt`, `C.noAbiTy`): no IR type
+relates to it. -/
+example : Compile.Lower.styOf? Target.x86_64_linux_ldbl64 (.float .longDouble) true =
+    (C.fltFmt Target.x86_64_linux_ldbl64 .double).map IR.Sty.flt := rfl
+
+example {t : IR.Sty} : ¬ AbiTyRAt true Target.x86_64_linux_ldbl64 (.float .longDouble) t :=
+  fun h => absurd h.2.2 (by decide)
+
+/-- A `double` result relates to its floating IR type at `true`, not at
+`false`. -/
+example {f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
+    RetTyRAt true Target.x86_64_linux dblTy (some (.flt f)) :=
+  .inr ⟨_, rfl, by simp [Compile.Lower.styOf?, dblTy, QualType.ty, hf], (fun q h => by cases h), rfl⟩
+
+example {rt' : Option IR.Sty} : ¬ RetTyR Target.x86_64_linux dblTy rt' := by
+  rintro (⟨h, -⟩ | ⟨t, -, h, -⟩)
+  · cases h
+  · simp [Compile.Lower.styOf?, dblTy, QualType.ty] at h
+
+/-- **A pending external call with a floating result** is a frame at
+`true`, its result type related to the floating IR type. -/
+example {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {f args hist e c k a dst K a'} {fm : C.FFmt}
+    (hf : C.fltFmt Target.x86_64_linux .double = some fm) (hs : SuspRAt EM ps us true e c k a dst K a') :
+    FrameRAt EM ps us true (.pending f args hist dblTy e c k a) (.pending f args hist (some (.flt fm)) dst K a') :=
+  .pending hs (.inr ⟨_, rfl, by simp [Compile.Lower.styOf?, dblTy, QualType.ty, hf], (fun q h => by cases h), rfl⟩)
+
+/-- **The returning state of `f`** has `SInvAt true` with its memory's
+facts: its result type `double` passes the return clause. -/
+example {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true (srcL [dblUnit]) m [] []) :
+    Progress.SInvAt true (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
+  ⟨hm, rfl, fun c h => by cases h⟩
 
 /-- A parameter `x` of declared type `t`, passed as `inc`. -/
 def param (inc t : QualType) : Param := { incoming := inc, var := { name := "x", type := t, align := 8, loc := pos0 } }
@@ -112,12 +147,21 @@ example {T slotOf decls st} :
     ¬ ParamOK T slotOf decls (param dblTy (.mk (.float .float) {} none)) st :=
   fun h => by have := h.2.2.2 .double .float rfl rfl; cases this
 
-/-- And admits, of the floating kinds, a `double` passed as a `double`. -/
-example : ∀ fk₁ fk₂, (param dblTy dblTy).incoming.ty.nonAtomic = .float fk₁ →
-    (param dblTy dblTy).var.type.ty.nonAtomic = .float fk₂ → fk₁ = fk₂ := by
+/-- And admits a `double` parameter passed as a `double`, bound to a
+slot of the floating IR type: its slot, of the size, alignment and
+access of a `double`. -/
+example {fm : C.FFmt} (ha : C.accessOf Target.x86_64_linux dblTy = some (Cfg.chunkOf (.flt fm), 8)) :
+    ParamOK Target.x86_64_linux (fun n => if n = "x" then some 0 else none) [{ id := 0, size := 8, align := 8 }]
+      (param dblTy dblTy) (0, .flt fm) := by
+  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ha, rfl⟩, ?_⟩
   intro fk₁ fk₂ h₁ h₂
   simp only [param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
   cases h₁; cases h₂; rfl
+
+/-- Its access hypothesis holds: a `double` is read and written by the
+chunk of its floating IR type. -/
+example : ∃ fm, C.fltFmt Target.x86_64_linux .double = some fm ∧
+    C.accessOf Target.x86_64_linux dblTy = some (Cfg.chunkOf (.flt fm), 8) := ⟨_, rfl, rfl⟩
 
 /- The intake at the flag refuses a K&R definition with a floating
 parameter, whose argument C converts at entry (`C.BindParams.consFlt`),

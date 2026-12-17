@@ -252,8 +252,8 @@ theorem fltQ_notComp {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q =
     ∀ c, q.ty ≠ .composite c := by
   obtain ⟨ht, -, -⟩ := flt?_inv h; rw [ht]; intro c hc; cases hc
 
-/-- The arguments of a typed call, at either flag, have types with an
-ABI value, and none is a structure or union. -/
+/-- The arguments of a typed call, at either flag, have types `noAbiTy`
+does not exclude, and none is a structure or union. -/
 theorem argList_noAbiAt {X : Typed.Ctx} : ∀ {fl : Bool} {es : List Ast.Expr} {qs : List QualType},
     Typed.argList X es qs fl = true → ∀ x ∈ es, noAbiTy Target.x86_64_linux x.ty.ty = false ∧ ∀ c, x.ty.ty ≠ .composite c
   | _, [], [], _, x, hx => by cases hx
@@ -279,8 +279,8 @@ theorem argList_noAbiAt {X : Typed.Ctx} : ∀ {fl : Bool} {es : List Ast.Expr} {
   | fl, [], _ :: _, h, _, _ => by cases fl <;> simp [Typed.argList] at h
   | fl, _ :: _, [], h, _, _ => by cases fl <;> simp [Typed.argList] at h
 
-/-- The result type of a well-formed function type, at either flag, has
-an ABI value, and is no structure or union. -/
+/-- The result type of a well-formed function type, at either flag, is
+not excluded by `noAbiTy`, and is no structure or union. -/
 theorem funType_noAbiAt {f : FunType} {fl : Bool} (hf : Typed.funTypeOk f fl = true) :
     noAbiTy Target.x86_64_linux f.ret.ty = false ∧ ∀ c, f.ret.ty ≠ .composite c := by
   cases fl with

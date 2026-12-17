@@ -43,14 +43,38 @@ open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile
 
 /-- The C type `c` of a value crossing the ABI boundary lowers to the IR
 type `t` at the flag `fl` of the floats slice (`styOf?`: at `true`, a
-floating type with a format lowers to its floating IR type), and is not
-a pointer to a function (the first slice has no function pointers;
-`C.OfAbi.funPtr` reads one differently from `Lc`). -/
+floating type with a format lowers to its floating IR type), is not a
+pointer to a function (the first slice has no function pointers;
+`C.OfAbi.funPtr` reads one differently from `Lc`), and is not excluded
+from the ABI boundary (`C.noAbiTy`: `long double`, which `styOf?` lowers
+by its storage format on a target where it has the format of a
+`double`, has no ABI format, `C.abiFmt`). -/
 def AbiTyRAt (fl : Bool) (T : Target) (c : CType) (t : Sty) : Prop :=
-  styOf? T c fl = some t ∧ ∀ q, c = .pointer q → ∀ f, q.ty ≠ .function f
+  styOf? T c fl = some t ∧ (∀ q, c = .pointer q → ∀ f, q.ty ≠ .function f) ∧ C.noAbiTy T c = false
 
 /-- `AbiTyRAt` without the floats slice. -/
 abbrev AbiTyR := AbiTyRAt false
+
+/-- A type the lowering gives a scalar type without the floats slice is
+not excluded from the ABI boundary. -/
+theorem noAbiTy_of_styOf {T : Target} {c : CType} {t : Sty} (h : styOf? T c = some t) : C.noAbiTy T c = false := by
+  cases c <;> first | rfl | simp [styOf?] at h
+
+/-- On x86-64, at either flag, nor is one the lowering gives a scalar
+type: its `long double` has no format (`C.fltFmt`), so no IR type. -/
+theorem noAbiTy_of_styOfAt {c : CType} {t : Sty} {fl : Bool} (h : styOf? Target.x86_64_linux c fl = some t) :
+    C.noAbiTy Target.x86_64_linux c = false := by
+  cases fl with
+  | false => exact noAbiTy_of_styOf h
+  | true =>
+    cases c with
+    | float k =>
+      cases k
+      · rfl
+      · rfl
+      · obtain ⟨a, ha, -⟩ := by simpa [styOf?] using h
+        rw [show C.fltFmt Target.x86_64_linux .longDouble = none from rfl] at ha; cases ha
+    | _ => first | rfl | simp [styOf?] at h
 
 /-- A call's result type in C lowers to its result type in `Lc`, at the
 flag `fl`. -/
@@ -141,7 +165,7 @@ which C does not read at all (`C.OfAbi.bool`: the psABI's `_Bool` has
 bits 1 to 7 zero, so the environment broke its contract). -/
 theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
     (h : Cfg.OfAbi m t a m' v) : C.OfAbi T tb te m c a m' v ∨ NoRead c a := by
-  obtain ⟨hs, hf⟩ := ht
+  obtain ⟨hs, hf, -⟩ := ht
   cases h with
   | @int w s bv =>
     cases c with
@@ -170,7 +194,7 @@ theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : 
 /-- Conversely. -/
 theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
     (h : C.OfAbi T tb te m c a m' v) : Cfg.OfAbi m t a m' v := by
-  obtain ⟨hs, hf⟩ := ht
+  obtain ⟨hs, hf, -⟩ := ht
   cases h with
   | @int k n bv hk _ hsz =>
     cases t with
