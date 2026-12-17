@@ -1211,7 +1211,12 @@ are open:
   `switch`'s paths in C and in the lowering, and the seams' statements
   at `true` as types. The stage-level executions of a floating
   combined redex, from its lowered load to its store through `MidHAt
-  true`, are `MatchTests`'; no test runs a `ZeroRun`;
+  true`, are `MatchTests`'; no test runs a `ZeroRun`. Also deferred to that instance: step-level runs of
+  the floating loop continuations and of a `switch`'s own `ftoi`
+  selector, byte-level checks of a floating member's `init`, and
+  further fixtures (a `float` condition from source, a `for` with a
+  first clause and a floating test and step, a floating selector with
+  no match and no `default`);
 - **the pin flip** (after floats PR 3b-2 and selection), which makes
   `Typed.check` `Typed.checkAt true` (and `Slice.check` `checkAt true`).
   It is the PR that supplies `∀ P ∈ L.units, TypedAt true P`, from the
