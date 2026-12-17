@@ -17,8 +17,9 @@ C catches up on the operand (`MRAt.catchUp`), then:
   separate truth instruction runs: when the value has a truth value,
   the condition's is ready at once (`ready_step`; for a floating one
   `ready_ftruth`); when it has none (an indeterminate value, `.undef`
-  or `.mixed`), C's branch is undefined (`reach_condUBD`, the
-  repository's rule, `docs/C-SEMANTICS.md`). For a pointer, the lowered
+  or `.mixed`, the repository's rule, `docs/C-SEMANTICS.md`; or the
+  missing result `.void` of a call that reached the `}` of a non-`void`
+  function, C17 6.9.1p12), C's branch is undefined (`reach_condUBD`). For a pointer, the lowered
   `ptrTruth` leads to the ready state, and C waits (a smaller index).
 
 Owner: lane A (`Lower.correct`).

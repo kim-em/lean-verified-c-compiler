@@ -42,9 +42,9 @@ slice (`fl = true`):
   conditions, steps, bodies and remaining statements, and its loops
   against the source's own, whole; the lowered loops, `seq`
   continuations and scopes), and the lowered bodies whole;
-  a jump past an initialised declaration whose scope includes the
-  target is refused (`slice.jump-init`), and one whose scope ends
-  before it accepted;
+  a jump past the initialised declaration of an automatic object whose
+  scope includes the target is refused (`slice.jump-init`), and one
+  whose scope ends before it accepted;
 - a `switch` on `(int)(d + 1.0)` reads the `ftoi` of the floating sum,
   defined just before it (`done_switch`'s catch-up at the flag); each
   side's selector, computed on its own from every sum it permits (in C
@@ -150,19 +150,22 @@ example {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     ready_ftruth ⟨rfl, by simp [TyOK]⟩ h₂, ready_ftruth ⟨rfl, by simp [TyOK]⟩ h₃⟩
 
 /-- **Every class of floating value, in both formats**: both zeros are
-false; a signalling NaN, a quiet NaN, both infinities and the smallest
-positive subnormal are true (C17 6.8.4.1p2, 6.8.5p4: comparison with
+false; a signalling NaN, a quiet NaN, both infinities, normal values of
+both signs (`1.0`, `-1.0`) and the smallest positive subnormal are
+true (C17 6.8.4.1p2, 6.8.5p4: comparison with
 `0`; for the NaNs, Annex F.9.3 and the dialect, `docs/PROFILE.md`), in
 C (`C.truth`) and in the lowered `ftruth`, which is exactly `0` or
 `1`. -/
 example {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     [(0x0000000000000000, false), (0x8000000000000000, false), (0x7FF4000000000000, true),
       (0x7FF8000000000000, true), (0x7FF0000000000000, true), (0xFFF0000000000000, true),
-      (0x0000000000000001, true)].all (fun (p : BitVec 64 × Bool) =>
+      (0x0000000000000001, true), (0x3FF0000000000000, true), (0xBFF0000000000000, true)].all
+      (fun (p : BitVec 64 × Bool) =>
         C.truth m (.f64 p.1) == some p.2 &&
           (Expr.ftruth (.fconst (f := .f64) p.1)).eval G ρ == some (.int (if p.2 then 1 else 0))) ∧
     [(0x00000000, false), (0x80000000, false), (0x7FA00000, true), (0x7FC00000, true),
-      (0x7F800000, true), (0xFF800000, true), (0x00000001, true)].all (fun (p : BitVec 32 × Bool) =>
+      (0x7F800000, true), (0xFF800000, true), (0x00000001, true), (0x3F800000, true), (0xBF800000, true)].all
+      (fun (p : BitVec 32 × Bool) =>
         C.truth m (.f32 p.1) == some p.2 &&
           (Expr.ftruth (.fconst (f := .f32) p.1)).eval G ρ == some (.int (if p.2 then 1 else 0))) := by
   simp only [C.truth, Expr.eval]; decide +kernel
@@ -185,18 +188,22 @@ example {G : Cfg.Ctx} {m : C.Mem} (bs : List C.AByte) :
   ⟨rfl, rfl, rfl, by simp [Expr.eval, Cfg.Temps.set, VerifiedCC.IR.isFltOf], fun _ h => by cases h⟩
 
 /-- **Both sides go wrong on it**: C's `if` on an `.undef` or `.mixed`
-value steps to `.wrong` (`C.Step.condUB`), and so does the lowered `if`
-on the `ftruth` of a temporary holding one (`Lc.Step.iteUB`). -/
+value, or on the missing result `.void` of a floating call that reached
+its function's `}` (C17 6.9.1p12), steps to `.wrong` (`C.Step.condUB`),
+and so does the lowered `if` on the `ftruth` of a temporary holding one
+(`Lc.Step.iteUB`). -/
 example {L : C.Linked} {E : C.EnvSpec} {log : List C.Event} {fp t e k a stk m} (bs : List C.AByte) :
     C.Step L E log (.expr (.val .undef fp) (.ite t e) k a stk m) none .wrong ∧
-      C.Step L E log (.expr (.val (.mixed bs) fp) (.ite t e) k a stk m) none .wrong :=
-  ⟨.condUB (.inl ⟨_, _, rfl⟩) rfl, .condUB (.inl ⟨_, _, rfl⟩) rfl⟩
+      C.Step L E log (.expr (.val (.mixed bs) fp) (.ite t e) k a stk m) none .wrong ∧
+      C.Step L E log (.expr (.val .void fp) (.ite t e) k a stk m) none .wrong :=
+  ⟨.condUB (.inl ⟨_, _, rfl⟩) rfl, .condUB (.inl ⟨_, _, rfl⟩) rfl, .condUB (.inl ⟨_, _, rfl⟩) rfl⟩
 
 example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {A B : Lc.Stmt} {k stk m} (a : Lc.Act)
-    (bs : List C.AByte) (ha : a.temps = Cfg.Temps.init ∨ a.temps = Cfg.Temps.init.set ⟨.flt .f64, ⟨0⟩⟩ (.mixed bs)) :
+    (bs : List C.AByte) (ha : a.temps = Cfg.Temps.init ∨ a.temps = Cfg.Temps.init.set ⟨.flt .f64, ⟨0⟩⟩ (.mixed bs) ∨
+      a.temps = Cfg.Temps.init.set ⟨.flt .f64, ⟨0⟩⟩ .void) :
     Lc.Step us E log (.stmt (.ite (.ftruth (.temp (⟨0⟩ : Temp (.flt .f64)))) A B) k a stk m) none .wrong :=
   .iteUB fun v h => by
-    rcases ha with ha | ha <;> rw [ha] at h <;> simp [Expr.eval, Cfg.Temps.set, Cfg.Temps.init, VerifiedCC.IR.isFltOf] at h
+    rcases ha with ha | ha | ha <;> rw [ha] at h <;> simp [Expr.eval, Cfg.Temps.set, Cfg.Temps.init, VerifiedCC.IR.isFltOf] at h
 
 /-! ### A floating initialiser -/
 
@@ -323,10 +330,12 @@ def ppI : Instr → String
 /-- A braced statement. -/
 def br (s : String) : String := "{" ++ s ++ "}"
 
-/-- A lowered statement, every constructor and every field. A `seq`
-prints as its two parts joined by `;`, so the comparisons check the
-order of the statements and every transfer of control, but not how
-nested `seq`s associate (which does not change what runs). -/
+/-- A lowered statement, every constructor, with every field of the
+fixtures' statements (calls are printed as `ppI` says; the fixtures
+make none). A `seq` prints as its two parts joined by `;`, so the
+comparisons check the order of the statements and every transfer of
+control, but not how nested `seq`s associate (which does not change
+what runs). -/
 def ppS : Lc.Stmt → String
   | .skip => "skip"
   | .instr i => ppI i
@@ -611,8 +620,10 @@ def blockSlots (src : String) (v : Int) : Option (List (List String) × List (Li
 lowered scope's slot is that slot. -/
 #guard blockSlots blkSrc 1 = some ([[], ["t"]], [[], [some 3]], [[], [3]])
 
-/- A jump past the declaration of an initialised object whose scope
-includes the jump's target (`int t = 5;` before `case 1` in the same
+/- A jump past the declaration of an initialised automatic object (whose
+initialisation runs when the declaration is reached, C17 6.8p3; a
+`static` one's is before startup, 6.2.4p3) whose scope includes the
+jump's target (`int t = 5;` before `case 1` in the same
 block) is refused at the flag (`slice.jump-init`). A jump past an
 initialised object whose scope ends before the target (`{ int t = 5; }`
 in a nested block) is accepted, and skips the initialisation: no object
@@ -753,8 +764,9 @@ def ifSwBody : String :=
     nAdd 2 20 8 ++ "}}}"
 
 /- The dispatch is `pro`'s load of `x` then the `switch` on it, with
-`++d` only inside the `switch`'s body; the selected paths hold no frame
-but the arm's `scope`, and the targets are exactly `n += 10` and
+`++d` only inside the `switch`'s body; the selected paths hold only the
+`switch` body's `scope` and the arm's, with no frame of the condition's
+code or of the `ite`, and the targets are exactly `n += 10` and
 `n += 20`, so `++d` runs neither before the jump nor after it. -/
 #guard bodyP ifSwSrc = some ("scope [1, 2] {" ++ pro ++ "; switch t1:i32 {scope [] {" ++ ifSwBody ++
   "}}; t12:i32 := load slot 2 @4; ret t12:i32}")

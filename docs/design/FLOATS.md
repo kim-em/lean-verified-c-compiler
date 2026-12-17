@@ -1178,7 +1178,12 @@ are open:
   The relations of two cases were already at `true` (3b-2h1 and
   earlier); this PR proves their full-expression steps: a floating
   condition, related with no code (`CondRAt.flt`), whose truth value is
-  ready from the value's (`ready_ftruth`, in `done_cond`); and a
+  ready from the value's (`ready_ftruth`, in `done_cond`) once the
+  operand's own code has run (as `++d`'s load, `farith` and store in
+  `if (++d)`), `CondRAt.flt` adding no instruction of its own, and
+  whose `done_cond` takes the undefined branch when the value has no
+  truth value (an indeterminate one, or a call's missing result, C17
+  6.9.1p12); and a
   floating subobject of an initialiser (`initTy`), whose access is its
   format's chunk (`accessOf_initTy`, in `done_init`). The paths of a `switch`'s jumps are at the flag
   too (`PathRAt`, `SeekRAt`, `lowS_seek`, `enterR`). The statement
