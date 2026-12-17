@@ -6,9 +6,12 @@ Usage: python3 -I scripts/dep_pins.py [--source-only] [--public] [--root DIR]
 
 With no flag, the full check: every checkout is at its pin. With
 --source-only (before the first build): the manifest's sources and pins,
-and any checkouts already present clean, at whatever commit. With
---public: also fetch each locked commit anonymously into a scratch
-repository (network access). The workspace and its checkouts are not
+and any checkouts already present clean, at whatever commit. What a
+cached checkout's pin needs but the checkout lacks (its objects) is not
+read there: --public reads it. With --public: also fetch each locked
+commit anonymously into a scratch repository (network access), which
+checks the policy that the pins are public. It does not check the
+transport settings the build's own git uses. The workspace and its checkouts are not
 written: the checks write only to scratch directories (a new repository
 standing in for a checkout Lake has yet to create, --public's fetches,
 the self-test's fixtures).
@@ -62,17 +65,17 @@ its content), lazy fetching of a
 partial clone is off (GIT_NO_LAZY_FETCH, and an empty
 GIT_ALLOW_PROTOCOL for a git before 2.45: a missing object is
 reported, not fetched), and
-replacement refs are ignored. It needs Python 3.9 or later. lakefile.toml
-is read with tomllib (Python 3.11). Below 3.11 the lakefile checks are
-skipped, which the output says, and the rest still run; the gate's host
-and CI have 3.12.
+replacement refs are ignored. It needs Python 3.11 or later (tomllib
+reads lakefile.toml); below that it exits 2. The gate's host and CI
+have 3.12.
 Exit status: 0 when every check passes, 1 when one fails, 2 when the
-manifest or lakefile cannot be read.
+manifest or lakefile cannot be read, or Python is older than 3.11.
 """
 import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -80,7 +83,7 @@ import uuid
 
 try:
     import tomllib
-except ImportError:  # Python < 3.11
+except ImportError:  # Python < 3.11: refused (main)
     tomllib = None
 
 
@@ -156,6 +159,8 @@ def lean_name(s):
             j = s.find(".", i)
             j = len(s) if j < 0 else j
             if re.fullmatch(r"[0-9]+", s[i:j]):
+                if j - i > 4000:
+                    return None  # past Python's int conversion limit; no package has one
                 comps.append(int(s[i:j]))  # a numeric component
             elif is_ident(s[i:j]):
                 comps.append(s[i:j])
@@ -240,14 +245,43 @@ def no_constant(c):
     raise ValueError(f"{c} is not JSON")
 
 
+def no_surrogates(x):
+    """Whether every string in the JSON value X is valid Unicode (JSON
+    allows a lone surrogate escape, which no path or name can hold)."""
+    if isinstance(x, str):
+        try:
+            x.encode("utf-8")
+        except UnicodeEncodeError:
+            return False
+        return True
+    if isinstance(x, dict):
+        return all(no_surrogates(k) and no_surrogates(v) for k, v in x.items())
+    if isinstance(x, list):
+        return all(no_surrogates(v) for v in x)
+    return True
+
+
+def regular_file(path, what):
+    """Refuse PATH unless it is a regular file, not a link: a FIFO would
+    block the read, and a link would read a file the commit does not pin."""
+    if os.path.islink(path) or not os.path.isfile(path):
+        raise Unreadable(f"cannot read {what}: it is not a regular file (a link, a directory, a FIFO, or absent)")
+
+
 def load(root):
+    regular_file(os.path.join(root, "lake-manifest.json"), "lake-manifest.json")
+    regular_file(os.path.join(root, "lakefile.toml"), "lakefile.toml")
     try:
         with open(os.path.join(root, "lake-manifest.json"), encoding="utf-8") as f:
             manifest = json.load(f, object_pairs_hook=no_duplicate_keys, parse_constant=no_constant)
+        if not no_surrogates(manifest):
+            raise ValueError("a string is not valid Unicode (a lone surrogate escape)")
         if not isinstance(manifest, dict):
             raise ValueError("not a JSON object")
         ver = manifest.get("version")
-        # Lake reads any 1.x.y, with an optional non-empty -suffix.
+        # This repository's policy: the 1.x.y version string that Lake
+        # writes (with an optional non-empty -suffix, which Lake reads).
+        # Lake also reads older manifests; this check does not.
         if not (isinstance(ver, str) and re.fullmatch(r"1\.[0-9]+\.[0-9]+(-\S+)?", ver)):
             raise ValueError(f"version {ver!r} is not a 1.x.y manifest version")
         for k, t in (("fixedToolchain", bool), ("name", str), ("lakeDir", str)):
@@ -258,8 +292,10 @@ def load(root):
             raise ValueError("name is not a Lean name (Lake writes one with «…» quotes where needed)")
         pkgs = manifest["packages"]
         pkgs_dir = manifest.get("packagesDir")
-        if not isinstance(pkgs, list) or not (pkgs_dir is None or isinstance(pkgs_dir, str)):
-            raise ValueError("packages is not a list, or packagesDir is not a string")
+        if not isinstance(pkgs, list):
+            raise ValueError("packages is not a list")
+        if not (pkgs_dir is None or isinstance(pkgs_dir, str)):
+            raise ValueError("packagesDir is not a string")
         for i, p in enumerate(pkgs):
             if not isinstance(p, dict) or not isinstance(p.get("name"), str):
                 # (The entry's index only: the record could hold a URL with
@@ -276,15 +312,11 @@ def load(root):
                     raise ValueError(f"package {p.get('name')!r}: {k} is neither a string nor null")
     except (OSError, ValueError, KeyError) as e:
         raise Unreadable(f"cannot read lake-manifest.json: {e}")
-    requires, lake_pkgs_dir = None, None
-    if tomllib is not None:
-        try:
-            with open(os.path.join(root, "lakefile.toml"), "rb") as f:
-                requires, lake_pkgs_dir = requires_of(f.read().decode("utf-8"))
-        except (OSError, ValueError) as e:  # TOMLDecodeError and UnicodeDecodeError are ValueErrors
-            raise Unreadable(f"cannot read lakefile.toml: {e}")
-    elif pkgs_dir is None:
-        raise Unreadable("lake-manifest.json gives no packagesDir, and lakefile.toml's needs Python 3.11 (tomllib)")
+    try:
+        with open(os.path.join(root, "lakefile.toml"), "rb") as f:
+            requires, lake_pkgs_dir = requires_of(f.read().decode("utf-8"))
+    except (OSError, ValueError) as e:  # TOMLDecodeError and UnicodeDecodeError are ValueErrors
+        raise Unreadable(f"cannot read lakefile.toml: {e}")
     # Lake's order: the manifest's packagesDir when present, else the
     # lakefile's, else .lake/packages. An empty one is refused rather than
     # replaced by another directory.
@@ -395,6 +427,10 @@ def promisor_problems(name, d):
         key, _, val = line.partition(" ")
         if key != "remote.origin.promisor" and val != "false":
             return [f"{name}: the checkout fetches missing objects from a promisor remote other than origin ({key})"]
+    # A server could advertise its own promisor remotes (git 2.50).
+    rc, out = git(d, "config", "--get", "promisor.acceptFromServer")
+    if rc == 0 and out.lower() != "none" or rc not in (0, 1):
+        return [f"{name}: promisor.acceptFromServer is set, so git could fetch missing objects from remotes a server names"]
     rc, out = git(d, "config", "--get-all", "extensions.partialclone")
     if rc == 0 and any(v != "origin" for v in out.splitlines()) or rc not in (0, 1):
         return [f"{name}: the checkout fetches missing objects from a promisor remote other than origin (extensions.partialclone)"]
@@ -437,8 +473,14 @@ def gitdir_problems(name, d):
         if rc != 0 or os.path.realpath(os.path.join(d, path)) != own or not os.path.isdir(own):
             return [f"{name}: the checkout's repository is not its own .git directory ({what} is {path!r})"]
     rc, objs = git(d, "rev-parse", "--git-path", "objects")
-    if rc != 0 or os.path.realpath(os.path.join(d, objs)) != os.path.join(own, "objects"):
+    od = os.path.join(own, "objects")
+    if rc != 0 or os.path.realpath(os.path.join(d, objs)) != od:
         return [f"{name}: the checkout's objects are not in its own .git directory"]
+    # No link inside it either (objects/pack, say), to another repository's.
+    for sub in (od, os.path.join(od, "pack"), os.path.join(od, "info")):
+        for x in os.listdir(sub) if os.path.isdir(sub) and not os.path.islink(sub) else []:
+            if os.path.islink(os.path.join(sub, x)):
+                return [f"{name}: the checkout's object store has a link, {os.path.relpath(os.path.join(sub, x), d)!r}"]
     return []
 
 
@@ -464,30 +506,37 @@ def inside_dir(base, path):
 def checkout_config_problems(name, d):
     """What git's checkout of the pin would run or leave out in D: hooks
     (a post-checkout hook can rewrite sources) and sparse checkout."""
+    problems = []
     # The hooks directory git uses: core.hooksPath (git-path resolves it),
     # or .git/hooks. Not in the work tree, where the pin could bring one.
+    real_d, real_git = os.path.realpath(d), os.path.realpath(os.path.join(d, ".git"))
     rc, hp = git(d, "config", "--path", "--get", "core.hooksPath")
-    if rc == 0 and hp and (not os.path.isabs(hp) or inside_dir(os.path.realpath(d), os.path.realpath(hp))):
-        return [f"{name}: core.hooksPath {hp!r} is in the work tree, where checking out the pin could bring a hook"]
+    if rc == 0 and hp and (not os.path.isabs(hp) or inside_dir(real_d, os.path.realpath(hp))):
+        problems.append(f"{name}: core.hooksPath {hp!r} is in the work tree, where checking out the pin could bring a hook")
     rc, hooks = git(d, "rev-parse", "--git-path", "hooks")
     hd = os.path.join(d, hooks)
-    if rc == 0 and os.path.isdir(hd):
-        # The hooks git runs for Lake's init, fetch, checkout, clean and gc.
-        live = sorted(f for f in LAKE_HOOKS if os.path.isfile(os.path.join(hd, f)) and os.access(os.path.join(hd, f), os.X_OK))
+    if rc == 0 and os.path.lexists(hd):
+        rd = os.path.realpath(hd)
+        if os.path.islink(hd) or inside_dir(real_d, rd) and not inside_dir(real_git, rd):
+            problems.append(f"{name}: the hooks directory {hooks!r} is a link, or in the work tree, where checking out the pin could bring a hook")
+        # The hooks git runs for Lake's init, fetch, checkout, clean and
+        # gc; a link could point where the pin brings a file.
+        hs = [os.path.join(hd, f) for f in LAKE_HOOKS]
+        live = sorted(os.path.basename(h) for h in hs if os.path.islink(h) or os.path.isfile(h) and os.access(h, os.X_OK))
         if live:
-            return [f"{name}: the repository has an active hook, {live[0]!r}, which git would run while checking out the pin"]
+            problems.append(f"{name}: the repository has an active hook, {live[0]!r} (an executable or a link), which git would run while checking out the pin")
     # As git reads it: a boolean (a bare key is true), else a command,
     # which --type=bool refuses. (The last value is this check's own -c
     # core.fsmonitor=false.)
     rc, fsm = git(d, "config", "--type=bool", "--get-all", "core.fsmonitor")
     fsm = fsm.splitlines()[:-1][-1:] if rc == 0 else ["a command"]
     if fsm and fsm[0] != "false":
-        return [f"{name}: core.fsmonitor is set, so git would run a monitor while checking out the pin"]
+        problems.append(f"{name}: core.fsmonitor is set, so git would run a monitor while checking out the pin")
     rc, sparse = git(d, "config", "--type=bool", "--get", "core.sparseCheckout")
     rc2, sf = git(d, "rev-parse", "--git-path", "info/sparse-checkout")
     if rc == 0 and sparse == "true" or rc2 == 0 and os.path.lexists(os.path.join(d, sf)):
-        return [f"{name}: the repository is a sparse checkout, which would leave out files of the pin"]
-    return []
+        problems.append(f"{name}: the repository is a sparse checkout, which would leave out files of the pin")
+    return problems
 
 
 def cached_problems(name, d, url):
@@ -506,8 +555,10 @@ def check_checkout(name, d, rev, url, at_pin=True):
     rc, top = git(d, "rev-parse", "--show-toplevel")
     if rc != 0 or os.path.realpath(top) != os.path.realpath(d):
         return [f"{name}: the package directory is not a git checkout"]
-    rc, head = git(d, "rev-parse", "--verify", "HEAD^{commit}")
-    if rc != 0:
+    # HEAD as Lake reads it (rev-parse --verify HEAD, not peeled), and a
+    # commit.
+    rc, head = git(d, "rev-parse", "--verify", "HEAD")
+    if rc != 0 or git(d, "cat-file", "-t", head)[1] != "commit":
         return [f"{name}: the checkout has no HEAD commit"]
     problems = []
     # Exactly HEAD as git prints it: Lake compares the strings, and fetches
@@ -534,7 +585,7 @@ def check_checkout(name, d, rev, url, at_pin=True):
     # An untracked .gitignore could hide itself and new sources; the
     # tracked ones were compared with the tree above.
     rc, ignores = git(d, "ls-files", "--others", "-z", "--", ":(glob)**/.gitignore", raw=True)
-    ignores = [x for x in ignores.split(b"\0") if x]
+    ignores = [x for x in ignores.split(b"\0") if x and not x.startswith(b".lake/build/")]  # build output, as below
     if rc != 0 or ignores:
         problems.append(f"{name}: the checkout has an untracked .gitignore"
                         + (f" ({ignores[0].decode(errors='replace')!r})" if ignores else " (or git ls-files failed)"))
@@ -556,7 +607,7 @@ def check_checkout(name, d, rev, url, at_pin=True):
     if rc != 0:
         problems.append(f"{name}: git ls-files --ignored failed in the checkout")
     elif lean:
-        problems.append(f"{name}: the checkout has ignored Lean files outside .lake ({len(lean)}, first: {lean[0].decode(errors='replace')!r})")
+        problems.append(f"{name}: the checkout has ignored Lean files outside .lake/build ({len(lean)}, first: {lean[0].decode(errors='replace')!r})")
     # Links outside .git and .lake: tracked ones are refused above and
     # untracked ones below, but git does not list what an ignored
     # directory holds, and Lake's module globs follow links.
@@ -625,6 +676,8 @@ def check(root, checkouts=True, tests_dir=False):
         rc, h = git(root, "hash-object", "--no-filters", "--", "lake-manifest.json")
         if ent is None:
             problems.append("lake-manifest.json is not committed: the pins must be the commit's")
+        elif ent[0] not in ("100644", "100755"):
+            problems.append(f"the committed lake-manifest.json is not a regular file (mode {ent[0]})")
         elif rc != 0 or h != ent[1]:
             problems.append("lake-manifest.json differs from the committed one: commit it, or restore it")
     if os.path.lexists(os.path.join(root, ".lake", "package-overrides.json")):
@@ -660,6 +713,13 @@ def check(root, checkouts=True, tests_dir=False):
         if any(os.path.islink(os.path.join(root, *parts[:i + 1])) for i in range(len(parts))) or (os.path.lexists(dd) and os.path.realpath(dd) in real_seen):
             problems.append(f"{name}: {os.path.join(pkgs_dir, name)} is a link, or the checkout of another package too")
             continue
+        # Each existing parent a directory: Lake could not create the
+        # checkout under a file.
+        bad = next((os.path.join(*parts[:i]) for i in range(1, len(parts)) if os.path.lexists(os.path.join(root, *parts[:i]))
+                    and not os.path.isdir(os.path.join(root, *parts[:i]))), None)
+        if bad:
+            problems.append(f"{name}: {bad} is not a directory, so the checkout {os.path.join(pkgs_dir, name)} cannot be created")
+            continue
         if os.path.lexists(dd):
             real_seen.add(os.path.realpath(dd))
         url = p.get("url")
@@ -680,6 +740,11 @@ def check(root, checkouts=True, tests_dir=False):
             continue
         if p.get("subDir") is not None:
             problems.append(f"{name}: lake-manifest.json gives a subDir ({p.get('subDir')!r}); this repository's dependencies have none")
+        mf = p.get("manifestFile")
+        if isinstance(mf, str) and (mf == "" or os.path.isabs(mf) or ".." in mf.split("/") or "\\" in mf):
+            # Lake reads the dependency's manifest from this path in its checkout.
+            problems.append(f"{name}: lake-manifest.json's manifestFile {mf!r} leaves the checkout")
+            continue
         cfg = p.get("configFile")
         cfg = "lakefile" if cfg is None else cfg  # Lake's default for a missing or null one
         if isinstance(cfg, str) and (os.path.isabs(cfg) or ".." in cfg.split("/")):
@@ -710,7 +775,7 @@ def check(root, checkouts=True, tests_dir=False):
                     # candidate present must be HEAD's (a tracked one the
                     # pin lacks is removed).
                     tracked = tree_entries(d) or {}
-                    at_pin = git(d, "rev-parse", "--verify", "HEAD^{commit}")[1] == rev
+                    at_pin = git(d, "rev-parse", "--verify", "HEAD")[1] == rev
                     # The pin's tree, when the checkout has it (without a
                     # fetch; otherwise Lake fetches it, as for a fresh
                     # clone): what Lake will load after checking it out.
@@ -773,7 +838,7 @@ def check(root, checkouts=True, tests_dir=False):
                             problems.append(f"{name}: a new checkout's origin fetches from {redact(eff)}, not lake-manifest.json's {redact(url)}")
                     problems += rewrite_problems(name, fresh, url) + promisor_problems(name, fresh) + replace_problems(name, fresh) \
                         + vcs_problems(name, fresh) + alternates_problems(name, fresh) + attribute_source_problems(name, fresh) \
-                        + checkout_config_problems(name, fresh)
+                        + checkout_config_problems(name, fresh) + gitdir_problems(name, fresh)
                     # The template's config file, copied into the new
                     # repository: an include in it resolves from there.
                     rc, local_inc = git(fresh, "config", "--local", "--name-only", "--get-regexp", r"^include\.")
@@ -818,19 +883,23 @@ def check(root, checkouts=True, tests_dir=False):
             else:
                 problems += requires_problems(name, sel, blob_reader(d)(tracked[os.fsencode(rel)][1]), known)
         problems += check_checkout(name, d, rev, url)
-    if requires is not None:
-        # A direct entry of the manifest with no requirement left: Lake
-        # would keep its lock rather than the one a fresh update inherits.
-        wanted = {require_name(r["name"]) for r in requires if isinstance(r.get("name"), str)}
-        for key, p in by_name.items():
-            if not p.get("inherited") and key not in wanted:
-                problems.append(f"{dir_name(key)}: lake-manifest.json has it as a direct dependency, but lakefile.toml "
-                                f"no longer requires it (run lake update)")
-    for req in requires or []:
+    # A direct entry of the manifest with no requirement left: Lake
+    # would keep its lock rather than the one a fresh update inherits.
+    wanted = {require_name(r["name"]) for r in requires if isinstance(r.get("name"), str)}
+    for key, p in by_name.items():
+        if not p.get("inherited") and key not in wanted:
+            problems.append(f"{dir_name(key)}: lake-manifest.json has it as a direct dependency, but lakefile.toml "
+                            f"no longer requires it (run lake update)")
+    seen_reqs = set()
+    for i, req in enumerate(requires):
         name = req.get("name")
         if not isinstance(name, str):
-            problems.append(f"lakefile.toml has a requirement with no string name (requirement {requires.index(req)})")
+            problems.append(f"lakefile.toml has a requirement with no string name (requirement {i})")
             continue
+        if require_name(name) in seen_reqs:
+            problems.append(f"{name}: lakefile.toml requires it twice")
+            continue
+        seen_reqs.add(require_name(name))
         p = by_name.get(require_name(name))
         if p is None:
             problems.append(f"{name}: lakefile.toml requires it, but lake-manifest.json has no such package (run lake update {name})")
@@ -869,8 +938,6 @@ def requires_problems(name, sel, text, known=None):
         return [f"{name}: the pinned configuration {sel!r} cannot be read"]
     if lean_ext(sel) != ".toml":
         return [f"{name}: the pinned configuration {sel!r} is Lean, whose requirements this check cannot read (it reads TOML only)"]
-    if tomllib is None:
-        return []  # main notes that lakefile checks were skipped
     try:
         conf = tomllib.loads(text.decode("utf-8"))
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
@@ -900,17 +967,19 @@ def attributes_problems(name, tree):
 
 
 def git_true(v):
-    """V as git reads a boolean environment variable (unset or empty: false)."""
+    """V as git reads a boolean environment variable (unset or empty:
+    false): a word, or an integer as C's strtol reads it in base 0 (0x1,
+    010) with an optional k, m or g unit."""
     if not v:
         return False
     if v.lower() in ("true", "yes", "on"):
         return True
     if v.lower() in ("false", "no", "off"):
         return False
-    try:
-        return int(v) != 0
-    except ValueError:
-        return False  # git refuses the value; read the system file all the same
+    m = re.fullmatch(r"\s*([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)([kKmMgG]?)", v)
+    if m is None:
+        return False  # git refuses the value (and exits): no git run reads the system file
+    return int(m.group(2), 0 if not re.fullmatch(r"0[0-7]+", m.group(2)) else 8) != 0
 
 
 def local_attributes(d):
@@ -929,24 +998,28 @@ def local_attributes(d):
 def attribute_source_problems(name, d):
     """Attribute sources outside the tree, and conversion without any, in
     the git configuration Lake checks out with (in D)."""
+    problems = []
     rc, af = git(d, "config", "--path", "--get", "core.attributesFile")
     xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
     rc2, info = git(d, "rev-parse", "--git-path", "info/attributes")
-    # The system file, where git has one (git var knows it from 2.42).
+    # The system file: git var knows where it is (git 2.42 and later).
+    nosystem = git_true(os.environ.get("GIT_ATTR_NOSYSTEM"))
     rc3, system = git(d, "var", "GIT_ATTR_SYSTEM")
-    system = system if rc3 == 0 and system else "/etc/gitattributes"
+    if not nosystem and (rc3 != 0 or not system):
+        problems.append(f"{name}: this git does not say where its system gitattributes file is (git var GIT_ATTR_SYSTEM, "
+                        "git 2.42), so what a checkout writes cannot be checked; set GIT_ATTR_NOSYSTEM=1")
     if rc == 0 and af or os.path.lexists(os.path.join(xdg, "git", "attributes")) \
             or rc2 == 0 and os.path.lexists(os.path.join(d, info)) \
-            or not git_true(os.environ.get("GIT_ATTR_NOSYSTEM")) and os.path.lexists(system):
-        return [f"{name}: git has an attributes file outside the tree (core.attributesFile, git/attributes, info/attributes "
-                "or the system gitattributes), which could change the bytes a checkout writes"]
+            or not nosystem and rc3 == 0 and system and os.path.lexists(system):
+        problems.append(f"{name}: git has an attributes file outside the tree (core.attributesFile, git/attributes, info/attributes "
+                        "or the system gitattributes), which could change the bytes a checkout writes")
     rc, at = git(d, "config", "--get", "attr.tree")
     if rc == 0 and at or os.environ.get("GIT_ATTR_SOURCE"):
-        return [f"{name}: attr.tree or GIT_ATTR_SOURCE takes attributes from another tree, which could change the bytes a checkout writes"]
+        problems.append(f"{name}: attr.tree or GIT_ATTR_SOURCE takes attributes from another tree, which could change the bytes a checkout writes")
     rc, crlf = git(d, "config", "--type=bool", "--get", "core.autocrlf")
     if rc == 0 and crlf == "true":
-        return [f"{name}: core.autocrlf is true, so a checkout would convert line endings"]
-    return []
+        problems.append(f"{name}: core.autocrlf is true, so a checkout would convert line endings")
+    return problems
 
 
 def pin_tree_problems(name, tree, cfg, read=None, before_checkout=True, known=None):
@@ -1035,6 +1108,10 @@ def public_problems(root, protocols="https"):
 
 
 def main(argv):
+    if tomllib is None:
+        # Without it lakefile.toml cannot be read.
+        print("dep-pins: needs Python 3.11 or later (tomllib)", file=sys.stderr)
+        return 2
     root = "."
     args = list(argv)
     if args == ["--selftest"]:
@@ -1060,9 +1137,6 @@ def main(argv):
         print(f"FAIL dep-pins: {p}")
     if problems:
         return 1
-    if tomllib is None:
-        print("dep-pins: note: lakefile.toml was not compared with the manifest, nor the dependencies' requirements read "
-              "(needs Python 3.11 tomllib)")
     print("dep-pins: the manifest's sources and pins pass, and the existing checkouts are clean (revisions not checked)" if source_only
           else "dep-pins: every dependency checkout is at its pinned revision")
     return 0
@@ -1073,37 +1147,49 @@ def selftest():
     without the host's global and system git configuration."""
     isolated = ("LAKE_PKG_URL_MAP", "GIT_TEMPLATE_DIR", "GIT_REPLACE_REF_BASE", "GIT_DEFAULT_HASH", "GIT_ATTR_NOSYSTEM",
                 "GIT_ATTR_SOURCE") + ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE")
-    saved = {k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG") or k in isolated}
-    for k in saved:
-        del os.environ[k]
-    # No system attributes either (the dedicated case turns them back on).
-    os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1"})
-    # No user attributes file (XDG_CONFIG_HOME/git/attributes).
-    saved_xdg = os.environ.get("XDG_CONFIG_HOME")
-    xdg = tempfile.mkdtemp(prefix="dep-pins-xdg-")
-    os.environ["XDG_CONFIG_HOME"] = xdg
+    saved = {k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG") or k in isolated or k == "XDG_CONFIG_HOME"}
     try:
-        return selftest_cases()
+        for k in saved:
+            del os.environ[k]
+        # No system attributes either (the dedicated case turns them back on).
+        os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1"})
+        # No user attributes file (XDG_CONFIG_HOME/git/attributes).
+        with tempfile.TemporaryDirectory(prefix="dep-pins-xdg-") as xdg:
+            os.environ["XDG_CONFIG_HOME"] = xdg
+            return selftest_cases()
     finally:
-        os.rmdir(xdg)
-        if saved_xdg is None:
-            del os.environ["XDG_CONFIG_HOME"]
-        else:
-            os.environ["XDG_CONFIG_HOME"] = saved_xdg
-        for k in [k for k in os.environ if k.startswith("GIT_CONFIG") or k in isolated]:
+        for k in [k for k in os.environ if k.startswith("GIT_CONFIG") or k in isolated or k == "XDG_CONFIG_HOME"]:
             del os.environ[k]
         os.environ.update(saved)
+
+
+class Deadline(Exception):
+    pass
+
+
+class deadline:
+    """Raise Deadline if the block takes more than SECONDS (a check that
+    blocks, on a FIFO say, fails rather than hangs)."""
+    def __init__(self, seconds):
+        self.seconds = seconds
+
+    def __enter__(self):
+        def expire(signum, frame):
+            raise Deadline(f"blocked for {self.seconds} s")
+        self.old = signal.signal(signal.SIGALRM, expire)
+        signal.alarm(self.seconds)
+
+    def __exit__(self, *exc):
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, self.old)
+        return False
 
 
 def selftest_cases():
     fails = 0
 
-    def expect(desc, root, want, toml=False):
-        """TOML: the case needs lakefile.toml to be read (Python 3.11)."""
+    def expect(desc, root, want):
         nonlocal fails
-        if toml and tomllib is None:
-            print(f"SKIP dep-pins selftest: {desc} (needs Python 3.11 tomllib)")
-            return
         try:
             got = check(root)
         except Unreadable as e:
@@ -1123,8 +1209,12 @@ def selftest_cases():
                "GIT_ATTR_NOSYSTEM": "1", "HOME": os.path.join(root, "home"), "XDG_CONFIG_HOME": os.path.join(root, "home")}
         os.makedirs(os.path.join(root, "home"))
 
-        def g(*a):
-            subprocess.run(["git", "-C", pkg, *a], check=True, capture_output=True, env=env)
+        def g(*a, cwd=None):
+            """A fixture's git command in the package (or CWD); a failure
+            stops the self-test with git's own message."""
+            r = subprocess.run(["git", "-C", cwd or pkg, *a], capture_output=True, env=env)
+            if r.returncode != 0:
+                raise RuntimeError(f"fixture command git {' '.join(a)} failed: {r.stderr.decode(errors='replace').strip()}")
 
         g("init", "-q")
         with open(os.path.join(pkg, ".gitignore"), "w") as f:
@@ -1147,34 +1237,41 @@ def selftest_cases():
         def write(rev, input_rev=None, lake_rev=None, name="Dep", url=gh, lake_url=gh, extra=None,
                   pkgs_dir=".lake/packages", lake_head="", lake_extra=""):
             entry = {"name": f"«{name}»" if name != "Dep" else name, "rev": rev, "url": url,
-                     "inputRev": input_rev or rev, "type": "git", "subDir": None, "configFile": "lakefile.toml",
+                     "inputRev": rev if input_rev is None else input_rev, "type": "git", "subDir": None, "configFile": "lakefile.toml",
                      "inherited": False}
             entry.update(extra or {})
             with open(os.path.join(root, "lake-manifest.json"), "w") as f:
                 json.dump({"version": "1.3.0", "packagesDir": pkgs_dir, "packages": [entry]}, f)
             with open(os.path.join(root, "lakefile.toml"), "w") as f:
-                f.write(f'name = "t"\n{lake_head}\n[[require]]\nname = "Dep"\ngit = "{lake_url}"\nrev = "{lake_rev or rev}"\n{lake_extra}')
+                f.write(f'name = "t"\n{lake_head}\n[[require]]\nname = "{name}"\ngit = "{lake_url}"\nrev = "{rev if lake_rev is None else lake_rev}"\n{lake_extra}')
 
         write(new)
         expect("the pinned checkout passes", root, None)
         write(old)
         expect("a checkout at another revision than the manifest's fails", root, f"is at {new}, lake-manifest.json pins {old}")
         write(new, lake_rev=old, input_rev=new)
-        expect("a lakefile pin the manifest was not resolved from fails", root, f"lakefile.toml pins {old}", toml=True)
+        expect("a lakefile pin the manifest was not resolved from fails", root, f"lakefile.toml pins {old}")
         write(old, lake_rev=new, input_rev=new)
-        expect("a commit pin the manifest locks to another commit fails", root, f"pins the commit {new}, lake-manifest.json locks {old}", toml=True)
+        expect("a commit pin the manifest locks to another commit fails", root, f"pins the commit {new}, lake-manifest.json locks {old}")
+        write(new, input_rev="")
+        expect("an empty inputRev the lakefile's pin was not resolved to fails", root, f"lakefile.toml pins {new}, lake-manifest.json was resolved from ")
+        g("tag", "v1", new)
+        ok = git(pkg, "rev-parse", "v1^{commit}")[1] == new
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the tag v1 names the pinned commit (the next case's premise)")
+        fails += not ok
         write(new, lake_rev="v1", input_rev="v1")
-        expect("a tag pin resolved to a commit passes", root, None, toml=True)
+        expect("a tag input recorded with its commit lock passes", root, None)
+        g("tag", "-d", "v1")
         write(new, url="/var/tmp/dep", lake_url="/var/tmp/dep")
         expect("a dependency from a local path fails", root, "not a public GitHub repository")
         write(new, lake_url="https://github.com/t/other")
-        expect("a lakefile URL the manifest was not resolved from fails", root, "lakefile.toml takes it from https://github.com/t/other", toml=True)
+        expect("a lakefile URL the manifest was not resolved from fails", root, "lakefile.toml takes it from https://github.com/t/other")
         write(new, lake_url=gh + ".git")
-        expect("a lakefile URL differing only by .git fails (Lake would update from that spelling)", root, "lakefile.toml takes it from", toml=True)
+        expect("a lakefile URL differing only by .git fails (Lake would update from that spelling)", root, "lakefile.toml takes it from")
         write(new, lake_rev=new.upper(), input_rev=new.upper(), extra={"rev": old})
-        expect("an upper-case commit pin locked to another commit fails", root, f"lake-manifest.json locks {old}", toml=True)
+        expect("an upper-case commit pin locked to another commit fails", root, f"lake-manifest.json locks {old}")
         write(new, lake_rev=new.upper(), input_rev=new.upper())
-        expect("an upper-case commit pin locked to that commit passes", root, None, toml=True)
+        expect("an upper-case commit pin locked to that commit passes", root, None)
         write(new, extra={"subDir": "sub"})
         expect("a manifest subDir fails", root, "gives a subDir")
         write(new, extra={"configFile": "../../../lakefile.toml"})
@@ -1182,29 +1279,31 @@ def selftest_cases():
         write(new, extra={"configFile": "/etc/lakefile.toml"})
         expect("an absolute configFile fails", root, "configFile '/etc/lakefile.toml' leaves the checkout")
         write(new, lake_extra='path = "../dep"\n')
-        expect("a requirement with a local path as well as git fails", root, "requires it from a local path", toml=True)
+        expect("a requirement with a local path as well as git fails", root, "requires it from a local path")
         write(new, extra={"type": "path", "dir": "../dep", "rev": None})
         expect("a path entry in the manifest is a policy failure", root, "not a public GitHub repository")
         os.makedirs(os.path.join(root, "deps"))
         os.rename(os.path.join(root, ".lake", "packages", "Dep"), os.path.join(root, "deps", "Dep"))
         write(new, pkgs_dir=None, lake_head='packagesDir = "deps"\n')
-        expect("the lakefile's packagesDir is used when the manifest has none", root, None, toml=True)
-        if tomllib is not None:
-            got = check(root, tests_dir=True)
-            ok = any("the tests read the dependencies from .lake/packages" in x for x in got)
-            print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the gate refuses a packagesDir the tests do not read" + ("" if ok else f" (got {got})"))
-            fails += not ok
+        expect("the lakefile's packagesDir is used when the manifest has none", root, None)
+        got = check(root, tests_dir=True)
+        ok = any("the tests read the dependencies from .lake/packages" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the gate refuses a packagesDir the tests do not read" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        os.makedirs(os.path.join(root, ".lake", "anchor"))
         for pd, want in ((".lake/anchor/../packages", False), ("/.lake/packages", False), ("./.lake/packages/", True)):
             write(new, pkgs_dir=pd)
             got = check(root, checkouts=False, tests_dir=True)
-            ok = (not any("the tests read" in x for x in got)) == want
+            # Exactly that refusal, or nothing.
+            ok = got == [] if want else (got != [] and all("the tests read" in x for x in got))
             print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the gate {'accepts' if want else 'refuses'} the packagesDir {pd!r}" + ("" if ok else f" (got {got})"))
             fails += not ok
         write(new, pkgs_dir=None, lake_head='packagesDir = "deps"\n')
         with open(os.path.join(root, "deps", "Dep", "A.lean"), "w") as f:
             f.write("def a := 9\n")
-        expect("a change in the lakefile's packagesDir checkout fails", root, "has local changes", toml=True)
+        expect("a change in the lakefile's packagesDir checkout fails", root, "has local changes")
         os.rename(os.path.join(root, "deps", "Dep"), os.path.join(root, ".lake", "packages", "Dep"))
+        os.rmdir(os.path.join(root, ".lake", "anchor"))
         g("checkout", "-q", "--", "A.lean")
         write(new)
         os.environ["LAKE_PKG_URL_MAP"] = json.dumps({"Dep": "/var/tmp/dep"})
@@ -1224,6 +1323,9 @@ def selftest_cases():
         with open(os.path.join(pkg, ".lake", "local.toml"), "w") as fh:
             fh.write('name = "x"\n')
         write(new, extra={"configFile": ".lake/local.toml"})
+        ok = os.path.isfile(os.path.join(pkg, ".lake", "local.toml"))
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the ignored .lake/local.toml exists (the next case's premise)")
+        fails += not ok
         expect("a configFile that is an ignored local file fails", root, "is not a file of the pinned commit")
         write(new, extra={"configFile": "lakefile"})
         expect("an extensionless configFile with a tracked NAME.toml passes", root, None)
@@ -1257,8 +1359,8 @@ def selftest_cases():
         pinned = git(pkg, "rev-parse", "HEAD")[1]
         os.symlink("no-such-file", os.path.join(pkg, "lakefile.lean"))
         write(pinned, extra={"configFile": "lakefile"})
-        got = check(root)  # the ignored link itself is refused, as an ignored Lean file
-        ok = got != [] and not any("configFile" in x for x in got)
+        got = check(root)  # the ignored link itself is refused, as an ignored Lean file and a link
+        ok = got != [] and all("'lakefile.lean'" in x and ("ignored Lean files" in x or "has a symlink" in x) for x in got)
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a dangling ignored NAME.lean falls back to the tracked NAME.toml" + ("" if ok else f" (got {got})"))
         fails += not ok
         os.remove(os.path.join(pkg, "lakefile.lean"))
@@ -1270,9 +1372,11 @@ def selftest_cases():
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses an ignored NAME.lean that a cached checkout at its pin would load" + ("" if ok else f" (got {got})"))
         fails += not ok
         os.remove(os.path.join(pkg, "lakefile.lean"))
-        g("checkout", "-q", new)
         os.symlink("lakefile.toml", os.path.join(pkg, "local.toml"))
         write(pinned, extra={"configFile": "local.toml"})
+        ok = os.path.islink(os.path.join(pkg, "local.toml")) and os.path.isfile(os.path.join(pkg, "local.toml"))
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: local.toml is a link to a file (the next case's premise)")
+        fails += not ok
         expect("a configFile that is an ignored link to a tracked file fails", root, "configFile 'local.toml' is not a file of the pinned commit")
         os.remove(os.path.join(pkg, "local.toml"))
         os.makedirs(os.path.join(pkg, ".lake", "x"), exist_ok=True)
@@ -1280,10 +1384,14 @@ def selftest_cases():
             fh.write('name = "local"\n')
         os.symlink(".lake", os.path.join(pkg, "local"))
         write(pinned, extra={"configFile": "local/lakefile.toml"})
+        ok = os.path.islink(os.path.join(pkg, "local")) and os.path.isfile(os.path.join(pkg, "local", "lakefile.toml"))
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: local/lakefile.toml resolves through a link (the next case's premise)")
+        fails += not ok
         expect("a configFile whose path goes through a local link fails", root, "is not a file of the pinned commit")
         os.remove(os.path.join(pkg, "local"))
         write(pinned.upper())
-        expect("an upper-case locked rev of the checked-out commit fails (Lake would fetch)", root, "not a commit")
+        # This check's policy: lower case, as git prints a commit.
+        expect("an upper-case locked rev of the checked-out commit fails", root, f"locks {pinned.upper()!r}, not a commit")
         g("config", "core.ignoreCase", "true")
         with open(os.path.join(pkg, "a.lean"), "w") as fh:
             fh.write("def b := 1\n")
@@ -1325,7 +1433,7 @@ def selftest_cases():
         subprocess.run(["rm", "-rf", os.path.join(pkg, "Sub")], check=True)
         expect("the pinned checkout passes after the .gitignore case", root, None)
         write(new, lake_extra='subDir = "sub"\n')
-        expect("a requirement with a subDir fails", root, "requirement sets subDir", toml=True)
+        expect("a requirement with a subDir fails", root, "requirement sets subDir")
         os.symlink("/etc/hostname", os.path.join(pkg, "cfg.toml"))
         write(new, extra={"configFile": "cfg"})
         expect("an extensionless configFile whose .toml leaves the checkout fails", root, "configFile 'cfg' is not a NAME.lean or NAME.toml inside the checkout")
@@ -1355,7 +1463,7 @@ def selftest_cases():
         g("config", "--remove-section", "url.https://user:s3cret@example.com/")
         write(new, url="https://u:s3cret@github.com/t/dep", lake_url="https://u:s3cret@github.com/t/dep")
         got = check(root)
-        ok = bool(got) and not any("s3cret" in x for x in got)
+        ok = any("not a public GitHub repository" in x and "'https://***@github.com/t/dep'" in x for x in got) and not any("s3cret" in x for x in got)
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a rejected manifest URL with credentials is redacted" + ("" if ok else f" (got {got})"))
         fails += not ok
         write(new)
@@ -1394,7 +1502,7 @@ def selftest_cases():
         write(new, extra={"scope": None})
         expect("a null scope (Lake's default) passes", root, None)
         write(new, extra={"inherited": True})
-        expect("a direct requirement whose manifest entry is inherited fails", root, "marks it inherited", toml=True)
+        expect("a direct requirement whose manifest entry is inherited fails", root, "marks it inherited")
         ok = "s3cret" not in redact("foo::https://u:s3cret@example.com/x") and redact("https://github.com/t/dep") == "https://github.com/t/dep"
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: credentials in a HELPER::URL are redacted")
         fails += not ok
@@ -1410,7 +1518,7 @@ def selftest_cases():
             del os.environ["LAKE_PKG_URL_MAP"]
         write(new, url="https://github.com/t/dep?token=s3cret", lake_url="https://github.com/t/dep?token=s3cret")
         got = check(root)
-        ok = bool(got) and not any("s3cret" in x for x in got)
+        ok = any("not a public GitHub repository" in x and "'https://github.com/t/dep?***'" in x for x in got) and not any("s3cret" in x for x in got)
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a token in a rejected URL's query is redacted" + ("" if ok else f" (got {got})"))
         fails += not ok
         write(new, extra={"subDir": None})
@@ -1452,8 +1560,14 @@ def selftest_cases():
         os.environ["GIT_CONFIG_VALUE_0"] = "sha256"
         try:
             # Only where git honours the setting (2.43, CI's, does not).
+            # Probed with git itself, not this check's wrapper.
             with tempfile.TemporaryDirectory() as probe:
-                honoured = git(probe, "init", "-q")[0] == 0 and git(probe, "rev-parse", "--show-object-format")[1] == "sha256"
+                r = subprocess.run(["git", "init", "-q", probe], capture_output=True, env={**env, **{k: os.environ[k] for k in
+                                   ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")}})
+                if r.returncode != 0:
+                    raise RuntimeError(f"fixture git init failed: {r.stderr.decode(errors='replace')}")
+                honoured = subprocess.run(["git", "-C", probe, "rev-parse", "--show-object-format"], capture_output=True,
+                                          env=env).stdout.strip() == b"sha256"
             if honoured:
                 expect_source_only("refuses a SHA-256 default for a fresh checkout", "object format 'sha256'")
             else:
@@ -1624,14 +1738,15 @@ def selftest_cases():
         fails += not ok
         subprocess.run(["rm", "-rf", os.path.join(root, ".git")], check=True)
         write(new)
-        ok = check(root, checkouts=False) == []
-        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only passes again once those are gone")
+        got = check(root, checkouts=False)
+        ok = got == []
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only passes again once those are gone" + ("" if ok else f" (got {got})"))
         fails += not ok
         subprocess.run(["mv", pkg + ".away", pkg], check=True)
         write(new, extra={"scope": 3})
-        expect("a manifest with a numeric scope is reported", root, "unreadable: cannot read lake-manifest.json")
+        expect("a manifest with a numeric scope is reported", root, "scope is neither a string nor null")
         write(new, extra={"manifestFile": 1})
-        expect("a manifest with a numeric manifestFile is reported", root, "unreadable: cannot read lake-manifest.json")
+        expect("a manifest with a numeric manifestFile is reported", root, "manifestFile is neither a string nor null")
         write(new)
         with open(os.path.join(root, "lake-manifest.json")) as fh:
             m = json.load(fh)
@@ -1642,11 +1757,11 @@ def selftest_cases():
         write(new)
         with open(os.path.join(root, "lakefile.toml"), "w") as fh:
             fh.write('name = "t"\n')
-        expect("a direct manifest entry the lakefile no longer requires fails", root, "lakefile.toml no longer requires it", toml=True)
+        expect("a direct manifest entry the lakefile no longer requires fails", root, "lakefile.toml no longer requires it")
         write(new, extra={"inherited": True})
         with open(os.path.join(root, "lakefile.toml"), "w") as fh:
             fh.write('name = "t"\n')
-        expect("an inherited manifest entry needs no requirement", root, None, toml=True)
+        expect("an inherited manifest entry needs no direct requirement", root, None)
         write(new, url="https://github.com/", lake_url="https://github.com/")
         expect("a GitHub URL with no repository fails", root, "not a public GitHub repository")
         os.makedirs(os.path.join(pkg, "cfgdir"))
@@ -1750,20 +1865,31 @@ def selftest_cases():
                 fh.write(extra_toml)
             g("commit", "-qam", desc)
             write(git(pkg, "rev-parse", "HEAD")[1])
-            expect(f"{desc} fails", root, want, toml=True)
+            expect(f"{desc} fails", root, want)
         g("reset", "-q", "--hard", new)
         with open(os.path.join(pkg, "lakefile.toml"), "a") as fh:
-            fh.write('[[require]]\nname = "Dep"\ngit = "https://github.com/t/dep"\nrev = "main"\n')
+            fh.write('[[require]]\nname = "Other"\ngit = "https://github.com/t/other"\nrev = "main"\n')
         g("commit", "-qam", "a locked requirement")
-        write(git(pkg, "rev-parse", "HEAD")[1])
-        expect("a locked requirement of the pinned commit passes", root, None, toml=True)
+        req_rev = git(pkg, "rev-parse", "HEAD")[1]
+        write(req_rev)
+        expect("a requirement of another package the lockfile lacks fails", root, "requires 'Other', which lake-manifest.json does not lock")
+        with open(os.path.join(root, "lake-manifest.json")) as fh:
+            m = json.load(fh)
+        m["packages"].append(dict(m["packages"][0], name="Other", url="https://github.com/t/other", rev=old, inputRev="main", inherited=True))
+        with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
+            json.dump(m, fh)
+        got = check(root, checkouts=False)  # Other has no checkout yet: a fresh one
+        ok = got == []
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only passes a requirement of another package the lockfile locks" + ("" if ok else f" (got {got})"))
+        fails += not ok
         g("reset", "-q", "--hard", new)
         write(new)
         os.rename(os.path.join(pkg, "lakefile.toml"), os.path.join(root, "lakefile.toml.saved"))
         os.mkfifo(os.path.join(pkg, "lakefile.toml"))
-        expect("a FIFO in place of the tracked config is reported, without blocking", root, "is not a file of the pinned commit")
-        got = check(root, checkouts=False)
-        ok = bool(got)
+        with deadline(60):
+            expect("a FIFO in place of the tracked config is reported, without blocking", root, "is not a file of the pinned commit")
+            got = check(root, checkouts=False)
+        ok = any("has local changes" in x and "'lakefile.toml'" in x for x in got)
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only reports the FIFO config too, without blocking" + ("" if ok else f" (got {got})"))
         fails += not ok
         os.remove(os.path.join(pkg, "lakefile.toml"))
@@ -1828,7 +1954,7 @@ def selftest_cases():
         expect("a tracked .gitignore with nothing ignored passes", root, None)
         with open(os.path.join(pkg, "Deep", "__pycache__", "Extra.lean"), "w") as fh:
             fh.write("def extra := 1\n")
-        expect("an ignored Lean file outside .lake fails", root, "ignored Lean files outside .lake (1, first: 'Deep/__pycache__/Extra.lean')")
+        expect("an ignored Lean file outside .lake fails", root, "ignored Lean files outside .lake/build (1, first: 'Deep/__pycache__/Extra.lean')")
         os.remove(os.path.join(pkg, "Deep", "__pycache__", "Extra.lean"))
         with open(os.path.join(pkg, "Deep", "__pycache__", "lakefile.toml"), "w") as fh:
             fh.write('name = "local"\n')
@@ -1847,7 +1973,7 @@ def selftest_cases():
         expect("an ignored nested repository with no Lean files passes", root, None)
         with open(os.path.join(tool, "T.lean"), "w") as fh:
             fh.write("def t := 1\n")
-        expect("an ignored nested repository with a Lean file fails", root, "ignored Lean files outside .lake (1, first: 'Deep/__pycache__/tool/T.lean')")
+        expect("an ignored nested repository with a Lean file fails", root, "ignored Lean files outside .lake/build (1, first: 'Deep/__pycache__/tool/T.lean')")
         subprocess.run(["rm", "-rf", tool], check=True)
         os.makedirs(os.path.join(pkg, ".lake", "build", "out"))
         with open(os.path.join(pkg, ".lake", "build", "out", "Out.lean"), "w") as fh:
@@ -1887,13 +2013,27 @@ def selftest_cases():
         fails += not ok
         g("checkout", "-q", "--", "lakefile.toml")
         write(pinned)
-        ok = check(root, checkouts=False) == [] and any("pins" in x for x in check(root))
-        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only passes a clean cached checkout at another commit, the full check does not")
+        got, full = check(root, checkouts=False), check(root)
+        ok = got == [] and any("pins" in x for x in full)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only passes a clean cached checkout at another commit, the full check does not" + ("" if ok else f" (got {got}, {full})"))
         fails += not ok
+        write(new)
+        g("config", "uploadpack.allowFilter", "true")
+        pc = os.path.join(root, ".lake", "packages", "Pc")
+        r = subprocess.run(["git", "clone", "-q", "--filter=tree:0", "file://" + pkg, pc], capture_output=True, env=env)
+        if r.returncode != 0:
+            raise RuntimeError(f"fixture partial clone failed: {r.stderr.decode(errors='replace')}")
+        g("checkout", "-q", "--detach", new, cwd=pc)
+        g("remote", "set-url", "origin", "https://github.com/t/pc", cwd=pc)
+        write(new, name="Pc", url="https://github.com/t/pc", lake_url="https://github.com/t/pc")
+        got = check(root)
+        ok = got == [] and git(pc, "config", "--get", "remote.origin.promisor")[1] == "true"
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a filtered partial clone from origin (as Lake clones) passes" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        subprocess.run(["rm", "-rf", pc], check=True)
         write(new)
         g("config", "remote.origin.promisor", "true")
         g("config", "remote.origin.partialclonefilter", "tree:0")
-        expect("a partial clone from origin (as Lake clones) passes", root, None)
         g("config", "extensions.partialClone", "mirror")
         expect("extensions.partialClone naming another remote fails", root, "promisor remote other than origin")
         g("config", "--unset", "extensions.partialClone")
@@ -1936,26 +2076,25 @@ def selftest_cases():
         ok = any("cannot be fetched from" in x for x in got)
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --public refuses a locked commit the source does not serve" + ("" if ok else f" (got {got})"))
         fails += not ok
-        if tomllib is not None:
-            with open(os.path.join(pkg, "lakefile.toml"), "a") as fh:
-                fh.write('[[require]]\nname = "Gone"\ngit = "https://github.com/t/gone"\nrev = "main"\n')
-            g("commit", "-qam", "an unlocked requirement")
-            g("tag", "srcdir")
-            sdc = git(pkg, "rev-parse", "HEAD")[1]
-            g("reset", "-q", "--hard", new)
-            write(sdc, url=pkg, lake_url=pkg)
-            got = public_problems(root, protocols="file")
-            ok = any("requires 'Gone', which lake-manifest.json does not lock" in x for x in got)
-            print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --public reads the fetched config's requirements" + ("" if ok else f" (got {got})"))
-            fails += not ok
-            write(sdc)
-            g("checkout", "-q", sdc)
-            got = check(root, checkouts=False)
-            ok = any("requires 'Gone', which lake-manifest.json does not lock" in x for x in got)
-            print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only reads a cached checkout's requirements at its pin" + ("" if ok else f" (got {got})"))
-            fails += not ok
-            g("checkout", "-q", new)
-            g("tag", "-d", "srcdir")
+        with open(os.path.join(pkg, "lakefile.toml"), "a") as fh:
+            fh.write('[[require]]\nname = "Gone"\ngit = "https://github.com/t/gone"\nrev = "main"\n')
+        g("commit", "-qam", "an unlocked requirement")
+        g("tag", "srcdir")
+        sdc = git(pkg, "rev-parse", "HEAD")[1]
+        g("reset", "-q", "--hard", new)
+        write(sdc, url=pkg, lake_url=pkg)
+        got = public_problems(root, protocols="file")
+        ok = any("requires 'Gone', which lake-manifest.json does not lock" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --public reads the fetched config's requirements" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        write(sdc)
+        g("checkout", "-q", sdc)
+        got = check(root, checkouts=False)
+        ok = any("requires 'Gone', which lake-manifest.json does not lock" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only reads a cached checkout's requirements at its pin" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        g("checkout", "-q", new)
+        g("tag", "-d", "srcdir")
         # A .gitattributes in a pin Lake has yet to check out.
         with open(os.path.join(pkg, ".gitattributes"), "w") as fh:
             fh.write("*.lean filter=lfs\n")
@@ -2058,8 +2197,9 @@ def selftest_cases():
             with open(os.path.join(hooks_dir, hookname), "w") as fh:
                 fh.write("#!/bin/sh\n")
             os.chmod(os.path.join(hooks_dir, hookname), 0o755)
-        ok = not any("active hook" in x for x in check(root, checkouts=False))
-        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: hooks Lake's git never runs (pre-commit, pre-push) pass")
+        got = check(root, checkouts=False)
+        ok = got == []
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: hooks Lake's git never runs (pre-commit, pre-push) pass" + ("" if ok else f" (got {got})"))
         fails += not ok
         for hookname in ("pre-commit", "pre-push"):
             os.remove(os.path.join(hooks_dir, hookname))
@@ -2078,7 +2218,7 @@ def selftest_cases():
         with open(os.path.join(pkg, ".git", "config"), "a") as fh:
             fh.write("[core]\n\tfsmonitor =\n")
         got = check(root, checkouts=False)
-        ok = not any("core.fsmonitor" in x for x in got)
+        ok = got == []
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: an empty core.fsmonitor (false) passes" + ("" if ok else f" (got {got})"))
         fails += not ok
         g("config", "--unset", "core.fsmonitor")
@@ -2190,16 +2330,21 @@ def selftest_cases():
         with open(os.path.join(root, "lakefile.toml"), "w") as fh:
             fh.write(f'name = "t"\n\n[[require]]\nname = "A-B.Dep"\ngit = "{gh}"\nrev = "{new}"\n')
         expect("a requirement A-B.Dep (one component) does not match «A-B».Dep", root,
-               "A-B.Dep: lakefile.toml requires it, but lake-manifest.json has no such package", toml=True)
+               "A-B.Dep: lakefile.toml requires it, but lake-manifest.json has no such package")
         ok = (lean_name("«A«B»") == ("A«B",) and dir_name(lean_name("«A«B»")) == "A«B"
               and lean_name("A.1") == ("A", 1) and require_name("A.1") != lean_name("«A.1»")
               and lean_name("A.℘") == ("A", "℘") and require_name("A.中") == ("A.中",)
               and lean_name("A.café") == ("A", "café") and lean_name("A.mⱼ") == ("A", "mⱼ"))
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: Lean names: a literal « in a quoted component, numeric components")
         fails += not ok
+        with open(os.path.join(root, "lakefile.toml"), "w") as fh:
+            fh.write(f'name = "t"\n\n[[require]]\nname = "«A-B».Dep"\ngit = "{gh}"\nrev = "{new}"\n')
         with open(os.path.join(qd, "A.lean"), "w") as fh:
             fh.write("def a := 6\n")
-        expect("an edit in the quoted-name checkout fails", root, "A-B.Dep: the checkout has local changes")
+        got = check(root)
+        ok = len(got) == 1 and got[0].startswith("A-B.Dep: the checkout has local changes")
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: an edit in the quoted-name checkout fails, and only that" + ("" if ok else f" (got {got})"))
+        fails += not ok
         os.rename(qd, pkg)
         g("checkout", "-q", "-f", "--", "A.lean")
         write(new)
@@ -2207,16 +2352,23 @@ def selftest_cases():
         # from the promisor remote; the check must fail instead.
         g("config", "uploadpack.allowFilter", "true")
         lz = os.path.join(root, ".lake", "packages", "Lz")
-        subprocess.run(["git", "clone", "-q", "--filter=tree:0", "--no-checkout", "file://" + pkg, lz],
-                       check=True, capture_output=True, env=env)
-        count = lambda: sorted(os.listdir(os.path.join(lz, ".git", "objects", "pack")))
-        before_packs = count()
-        write(new, name="Lz", url="https://github.com/t/lz")
+        r = subprocess.run(["git", "clone", "-q", "--filter=tree:0", "--no-checkout", "file://" + pkg, lz], capture_output=True, env=env)
+        if r.returncode != 0:
+            raise RuntimeError(f"fixture partial clone failed: {r.stderr.decode(errors='replace')}")
+        # Any fetch from origin runs this upload-pack, which leaves a mark.
+        fetched = os.path.join(root, "lz-fetched")
+        g("config", "remote.origin.uploadpack", f"touch {shlex.quote(fetched)}; git-upload-pack", cwd=lz)
+        absent = lambda: subprocess.run(["git", "-C", lz, "cat-file", "-e", "HEAD^{tree}"], capture_output=True,
+                                        env={**env, "GIT_NO_LAZY_FETCH": "1"}).returncode != 0
+        ok = absent()
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the partial clone lacks HEAD's tree (the next cases' premise)")
+        fails += not ok
+        write(new, name="Lz", url="https://github.com/t/lz", lake_url="https://github.com/t/lz")
         expect("a partial clone with missing objects fails", root, "Lz: git ls-tree HEAD failed")
         subprocess.run(["git", "-C", lz, "config", "protocol.file.allow", "always"], check=True, env=env)
         expect("a partial clone with missing objects fails under protocol.file.allow=always", root, "Lz: git ls-tree HEAD failed")
-        ok = count() == before_packs
-        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the check fetches nothing into a partial clone")
+        ok = absent() and not os.path.exists(fetched)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the check fetches nothing into a partial clone (no upload-pack ran)")
         fails += not ok
         subprocess.run(["rm", "-rf", lz], check=True)
         write(new)
@@ -2291,10 +2443,11 @@ def selftest_cases():
         g("checkout", "-q", "-f", "--", "A.lean")
         expect("the pinned checkout passes after the filter case", root, None)
         index = os.path.join(pkg, ".git", "index")
-        before = os.stat(index).st_mtime_ns
+        snap = lambda: (os.stat(index).st_mtime_ns, os.stat(index).st_ino, open(index, "rb").read())
+        before = snap()
         os.utime(os.path.join(pkg, "A.lean"), (0, 0))
         expect("a touched but unchanged file passes", root, None)
-        ok = os.stat(index).st_mtime_ns == before
+        ok = snap() == before
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: the check does not rewrite the checkout's index")
         fails += not ok
         # A replacement ref that makes the pinned commit read as the old one,
@@ -2312,7 +2465,7 @@ def selftest_cases():
         os.remove(os.path.join(root, ".lake", "package-overrides.json"))
         with open(os.path.join(root, "lakefile.toml"), "wb") as f:
             f.write(b'name = "t\xff"\n')
-        expect("a lakefile.toml that is not UTF-8 is reported", root, "unreadable: cannot read lakefile.toml", toml=True)
+        expect("a lakefile.toml that is not UTF-8 is reported", root, "unreadable: cannot read lakefile.toml")
         write(new, name="Other")
         expect("a manifest package with no checkout fails", root, "Other: .lake/packages/Other is absent")
         os.makedirs(os.path.join(root, ".lake", "packages", "Other"))
@@ -2373,17 +2526,288 @@ def selftest_cases():
         with open(os.path.join(root, "lake-manifest.json"), "w") as f:
             f.write('{"version": "1.3.0", "packagesDir": ".lake/packages", "packages": [], "unused": NaN}')
         expect("a manifest with NaN in a field nothing reads is reported", root, "NaN is not JSON")
-        for desc, m in [("no version", {"packages": []}), ("version 2.0.0", {"version": "2.0.0", "packages": []}),
-                        ("an empty version suffix", {"version": "1.3.0-", "packages": []}),
-                        ("a version suffix with a space", {"version": "1.3.0-release candidate", "packages": []}),
-                        ("a root name that is not a Lean name", {"version": "1.3.0", "packages": [], "name": "verified-c-compiler"}),
-                        ("a string fixedToolchain", {"version": "1.3.0", "packages": [], "fixedToolchain": "false"}),
-                        ("a null package list", {"version": "1.3.0", "packages": None}), ("a non-string packagesDir", {"version": "1.3.0", "packages": [], "packagesDir": 3}),
-                        ("a package with no name", {"version": "1.3.0", "packages": [{"rev": "x", "inherited": False}]}),
-                        ("a package with no inherited field", {"version": "1.3.0", "packages": [{"name": "Dep", "rev": "x"}]})]:
+        # Each a valid manifest with one field changed, and that field's reason.
+        valid_pkg = {"name": "Dep", "rev": new, "url": gh, "inputRev": new, "type": "git", "inherited": False}
+        base = {"version": "1.3.0", "packagesDir": ".lake/packages", "packages": [valid_pkg]}
+        for desc, change, why in [("no version", {"version": None}, "version None is not"), ("version 2.0.0", {"version": "2.0.0"}, "version '2.0.0' is not"),
+                                  ("an empty version suffix", {"version": "1.3.0-"}, "version '1.3.0-' is not"),
+                                  ("a version suffix with a space", {"version": "1.3.0-release candidate"}, "version '1.3.0-release candidate' is not"),
+                                  ("a root name that is not a Lean name", {"name": "verified-c-compiler"}, "name is not a Lean name"),
+                                  ("a string fixedToolchain", {"fixedToolchain": "false"}, "fixedToolchain is not a bool"),
+                                  ("a null package list", {"packages": None}, "packages is not a list"),
+                                  ("a non-string packagesDir", {"packagesDir": 3}, "packagesDir is not a string"),
+                                  ("a package with no name", {"packages": [{k: v for k, v in valid_pkg.items() if k != "name"}]}, "package entry 0 has no string name"),
+                                  ("a package with no inherited field", {"packages": [{k: v for k, v in valid_pkg.items() if k != "inherited"}]}, "a package has no boolean inherited field")]:
+            m = {k: v for k, v in dict(base, **change).items() if v is not None or k == "packages"}
             with open(os.path.join(root, "lake-manifest.json"), "w") as f:
                 json.dump(m, f)
-            expect(f"a manifest with {desc} is reported", root, "unreadable: cannot read lake-manifest.json")
+            expect(f"a manifest with {desc} is reported", root, f"unreadable: cannot read lake-manifest.json: {why}")
+        # Round 40: checkouts, repositories and inputs not covered above.
+        g("checkout", "-q", "-f", "--detach", new)
+        write(new)
+        expect("the pinned checkout passes (round 40 cases)", root, None)
+
+        def case(desc, want, full=True):
+            """WANT: a substring of a reported problem, or None for none."""
+            nonlocal fails
+            try:
+                with deadline(60):
+                    got = check(root) if full else check(root, checkouts=False)
+            except (Unreadable, Deadline) as e:
+                got = [f"unreadable: {e}"]
+            ok = got == [] if want is None else any(want in x for x in got)
+            print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: {desc}" + ("" if ok else f" (got {got})"))
+            fails += not ok
+        ok = lean_name("A." + "1" * 5000) is None and lean_name("A.12") == ("A", 12)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a numeric name component past Python's int limit is not a name")
+        fails += not ok
+        write(new, extra={"configFile": "lake\ud800file.toml"})
+        case("a manifest string with a lone surrogate is reported", "not valid Unicode")
+        write(new)
+        for f in ("lake-manifest.json", "lakefile.toml"):
+            path = os.path.join(root, f)
+            os.rename(path, path + ".saved")
+            os.mkfifo(path)
+            case(f"a FIFO in place of the root {f} is reported, without blocking", f"cannot read {f}: it is not a regular file")
+            os.remove(path)
+            os.symlink(path + ".saved", path)
+            case(f"a link in place of the root {f} is reported", f"cannot read {f}: it is not a regular file")
+            os.remove(path)
+            os.rename(path + ".saved", path)
+        for mf, want in (("../outside.json", "manifestFile '../outside.json' leaves the checkout"),
+                         ("/etc/lake-manifest.json", "leaves the checkout"), ("lake-manifest.json", None)):
+            write(new, extra={"manifestFile": mf})
+            case(f"a manifestFile {mf!r} {'fails' if want else 'passes'}", want)
+        write(new)
+        pkgs = os.path.join(root, ".lake", "packages")
+        os.rename(pkgs, pkgs + ".d")
+        with open(pkgs, "w") as fh:
+            fh.write("")
+        case("--source-only refuses a file in place of the packages directory", ".lake/packages is not a directory", full=False)
+        os.remove(pkgs)
+        os.rename(pkgs + ".d", pkgs)
+        g("tag", "-a", "-m", "t", "headtag", new)
+        tag = git(pkg, "rev-parse", "headtag")[1]
+        with open(os.path.join(pkg, ".git", "HEAD"), "w") as fh:
+            fh.write(tag + "\n")
+        case("a HEAD that names a tag object, not a commit, fails", "has no HEAD commit")
+        g("checkout", "-q", "-f", "--detach", new)
+        g("tag", "-d", "headtag")
+        for v, want in (("all", "promisor.acceptFromServer is set"), ("None", None)):
+            g("config", "promisor.acceptFromServer", v)
+            case(f"promisor.acceptFromServer={v} {'fails' if want else 'passes'}", want)
+        g("config", "--unset", "promisor.acceptFromServer")
+        od = os.path.join(pkg, ".git", "objects")
+        os.rename(os.path.join(od, "pack"), os.path.join(root, "pack.away"))
+        os.symlink(os.path.join(root, "pack.away"), os.path.join(od, "pack"))
+        case("an object store with a linked pack directory fails", "object store has a link, '.git/objects/pack'")
+        os.remove(os.path.join(od, "pack"))
+        os.rename(os.path.join(root, "pack.away"), os.path.join(od, "pack"))
+        os.rename(od, os.path.join(root, "objects.away"))
+        os.symlink(os.path.join(root, "objects.away"), od)
+        case("a linked .git/objects fails", "objects are not in its own .git directory")
+        os.remove(od)
+        os.rename(os.path.join(root, "objects.away"), od)
+        with open(os.path.join(od, "info", "http-alternates"), "w") as fh:
+            fh.write("https://example.com/objects\n")
+        case("a non-empty http-alternates fails", "borrows objects from another repository (objects/info/http-alternates)")
+        os.remove(os.path.join(od, "info", "http-alternates"))
+        hooks = os.path.join(pkg, ".git", "hooks")
+        os.rename(hooks, os.path.join(root, "hooks.away"))
+        os.makedirs(os.path.join(pkg, "tree-hooks"))
+        os.symlink(os.path.join(pkg, "tree-hooks"), hooks)
+        case("a .git/hooks that is a link into the work tree fails", "the hooks directory '.git/hooks' is a link")
+        os.remove(hooks)
+        os.rmdir(os.path.join(pkg, "tree-hooks"))
+        os.rename(os.path.join(root, "hooks.away"), hooks)
+        for h in LAKE_HOOKS:
+            os.symlink(os.path.join(pkg, "no-such-hook"), os.path.join(hooks, h))
+            case(f"a {h} hook that is a link fails", f"active hook, {h!r}")
+            os.remove(os.path.join(hooks, h))
+            with open(os.path.join(hooks, h), "w") as fh:
+                fh.write("#!/bin/sh\n")
+            os.chmod(os.path.join(hooks, h), 0o755)
+            case(f"an executable {h} hook fails", f"active hook, {h!r}")
+            os.remove(os.path.join(hooks, h))
+        # A fresh checkout's init template: a hooks link is refused there too.
+        tmpl = os.path.join(root, "tmpl")
+        os.makedirs(tmpl)
+        os.symlink(os.path.join(root, "anywhere"), os.path.join(tmpl, "hooks"))
+        os.environ["GIT_TEMPLATE_DIR"] = tmpl
+        os.rename(pkg, pkg + ".away")
+        try:
+            case("--source-only refuses an init template whose hooks are a link", "the hooks directory", full=False)
+            os.remove(os.path.join(tmpl, "hooks"))
+            os.makedirs(os.path.join(tmpl, "objects"))
+            os.makedirs(os.path.join(root, "anywhere"), exist_ok=True)
+            os.symlink(os.path.join(root, "anywhere"), os.path.join(tmpl, "objects", "pack"))
+            case("--source-only refuses an init template that links the object store", "object store has a link, '.git/objects/pack'", full=False)
+        finally:
+            del os.environ["GIT_TEMPLATE_DIR"]
+            os.rename(pkg + ".away", pkg)
+            subprocess.run(["rm", "-rf", tmpl, os.path.join(root, "anywhere")], check=True)
+        sf = os.path.join(pkg, ".git", "info", "sparse-checkout")
+        with open(sf, "w") as fh:
+            fh.write("/*\n")
+        case("a sparse-checkout file without core.sparseCheckout fails", "sparse checkout")
+        os.remove(sf)
+        g("checkout", "-q", "--detach", old)
+        g("config", "core.attributesFile", os.path.join(root, "attrs"))
+        g("config", "core.autocrlf", "true")
+        got = check(root, checkouts=False)
+        ok = any("attributes file outside the tree" in x for x in got) and any("core.autocrlf is true" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only reports core.attributesFile and core.autocrlf together" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        g("config", "--unset", "core.attributesFile")
+        g("config", "--unset", "core.autocrlf")
+        real_git = globals()["git"]
+        globals()["git"] = lambda path, *a, **k: (1, "") if a == ("var", "GIT_ATTR_SYSTEM") else real_git(path, *a, **k)
+        try:
+            os.environ["GIT_ATTR_NOSYSTEM"] = "0"
+            got = check(root, checkouts=False)
+            ok = any("does not say where its system gitattributes file is" in x for x in got)
+            os.environ["GIT_ATTR_NOSYSTEM"] = "1"
+            got2 = check(root, checkouts=False)
+            ok = ok and got2 == []
+            print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a git that cannot say where its system attributes are fails, unless GIT_ATTR_NOSYSTEM" + ("" if ok else f" (got {got}, {got2})"))
+            fails += not ok
+        finally:
+            globals()["git"] = real_git
+            os.environ["GIT_ATTR_NOSYSTEM"] = "1"
+        g("checkout", "-q", "--detach", new)
+        ok = [git_true(v) for v in ("0x1", "1k", "010", "0x0", "00", "1_0", "off", "Yes")] == [True, True, True, False, False, False, False, True]
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: booleans as git reads them (0x1, 1k, 010 true; 0x0, 00, 1_0, off false)")
+        fails += not ok
+        # The tree comparison's other branches.
+        os.remove(os.path.join(pkg, "A.lean"))
+        case("a missing tracked file fails", "has local changes")
+        g("checkout", "-q", "--", "A.lean")
+        g("config", "core.fileMode", "false")
+        os.chmod(os.path.join(pkg, "A.lean"), 0o755)
+        case("an executable bit git ignores under core.fileMode=false fails", "has local changes")
+        os.chmod(os.path.join(pkg, "A.lean"), 0o644)
+        g("config", "--unset", "core.fileMode")
+        blob = git(pkg, "rev-parse", "HEAD:A.lean")[1]
+        r = subprocess.run(["git", "-C", pkg, "update-index", "--index-info"], capture_output=True, env=env,
+                           input=f"0 {'0' * 40}\tA.lean\n100644 {blob} 1\tA.lean\n100644 {blob} 2\tA.lean\n".encode())
+        if r.returncode != 0:
+            raise RuntimeError(f"fixture update-index failed: {r.stderr.decode(errors='replace')}")
+        case("an unmerged index entry fails", "index differs from HEAD")
+        g("reset", "-q", "--hard", new)
+        g("checkout", "-q", "--detach", new)
+        g("update-index", "--add", "--cacheinfo", f"160000,{new},sub")
+        g("commit", "-qm", "a gitlink")
+        gl = git(pkg, "rev-parse", "HEAD")[1]
+        write(gl)
+        case("a tracked gitlink fails", "has a submodule, 'sub'")
+        g("checkout", "-q", "-f", "--detach", new)
+        with open(os.path.join(pkg, "-x.lean"), "w") as fh:
+            fh.write("def x := 1\n")
+        g("add", "--", "-x.lean")
+        g("commit", "-qm", "a dash name")
+        dash = git(pkg, "rev-parse", "HEAD")[1]
+        write(dash)
+        case("a tracked file whose name starts with - compares clean", None)
+        with open(os.path.join(pkg, "-x.lean"), "w") as fh:
+            fh.write("def x := 2\n")
+        case("an edit to a file whose name starts with - fails", "first: '-x.lean'")
+        g("checkout", "-q", "--", "-x.lean")
+        globals()["git"] = lambda path, *a, **k: (1, b"") if a[:1] == ("hash-object",) else real_git(path, *a, **k)
+        try:
+            got = compare_tree("Dep", pkg)
+        finally:
+            globals()["git"] = real_git
+        ok = got == ["Dep: git hash-object failed in the checkout"]
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a failed git hash-object is reported as such, not as a change" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        g("checkout", "-q", "-f", "--detach", new)
+        subprocess.run(["rm", "-f", os.path.join(pkg, "-x.lean")], check=True)
+        write(new)
+        os.makedirs(os.path.join(pkg, ".lake", "build", "out"), exist_ok=True)
+        with open(os.path.join(pkg, ".lake", "build", "out", ".gitignore"), "w") as fh:
+            fh.write("*\n")
+        case("an untracked .gitignore under .lake/build (build output) passes", None)
+        subprocess.run(["rm", "-rf", os.path.join(pkg, ".lake", "build", "out")], check=True)
+        os.symlink("no-such-file", os.path.join(root, "lakefile.lean"))
+        case("a dangling root lakefile.lean is skipped, as Lake skips it", None)
+        os.remove(os.path.join(root, "lakefile.lean"))
+        # A cached checkout lacking its pin: deferred to Lake's fetch (and --public).
+        write("1" * 40)
+        case("--source-only defers a pin the cached checkout lacks", None, full=False)
+        write(new)
+        for desc, extra, want in (("twice", '[[require]]\nname = "Dep"\ngit = "https://github.com/t/dep"\nrev = "' + new + '"\n', "Dep: lakefile.toml requires it twice"),):
+            write(new, lake_extra=extra)
+            case(f"a root requirement {desc} fails", want)
+        with open(os.path.join(root, "lakefile.toml"), "w") as fh:
+            fh.write(f'name = "t"\n[[require]]\nname = "Dep"\nrev = "{new}"\n')
+        case("a root requirement with no git URL fails", "does not require it from a git URL")
+        with open(os.path.join(root, "lakefile.toml"), "w") as fh:
+            fh.write(f'name = "t"\n[[require]]\nname = "Dep"\ngit = "{gh}"\n')
+        case("a root requirement with no rev fails", "gives it no rev")
+        write(new, lake_rev="")
+        case("a root requirement with an empty rev fails", "lakefile.toml pins , lake-manifest.json was resolved from")
+        write(new)
+        # The workspace's own git: a failed query, and a committed manifest that is not a regular file.
+        subprocess.run(["git", "-C", root, "init", "-q"], check=True, capture_output=True, env=env)
+        globals()["git"] = lambda path, *a, **k: (128, "") if path == root and a == ("rev-parse", "--show-toplevel") else real_git(path, *a, **k)
+        try:
+            case("a git root git cannot read fails", "git cannot read this checkout")
+        finally:
+            globals()["git"] = real_git
+        mblob = subprocess.run(["git", "-C", root, "hash-object", "-w", "lake-manifest.json"], capture_output=True, env=env).stdout.decode().strip()
+        subprocess.run(["git", "-C", root, "update-index", "--add", "--cacheinfo", f"120000,{mblob},lake-manifest.json"], check=True, env=env)
+        subprocess.run(["git", "-C", root, "commit", "-qm", "m"], check=True, capture_output=True, env=env)
+        case("a committed lake-manifest.json that is a link fails", "is not a regular file (mode 120000)")
+        subprocess.run(["rm", "-rf", os.path.join(root, ".git")], check=True)
+        case("the pinned checkout passes after the round 40 cases", None)
+        # The command line: dispatch, flags and exit statuses.
+        real_check, real_public = globals()["check"], globals()["public_problems"]
+        calls = []
+
+        def fake_check(r, checkouts=True, tests_dir=False):
+            calls.append(("check", r, checkouts, tests_dir))
+            return list(fake_check.result)
+
+        def fake_public(r, protocols="https"):
+            calls.append(("public", r, protocols))
+            return list(fake_public.result)
+        globals().update(check=fake_check, public_problems=fake_public)
+        try:
+            for argv, cres, pres, want_rc, want_calls in (
+                    (["--root", root], [], [], 0, [("check", root, True, True)]),
+                    (["--source-only", "--public"], [], [], 0, [("check", ".", False, True), ("public", ".", "https")]),
+                    (["--source-only", "--public"], [], ["x"], 1, [("check", ".", False, True), ("public", ".", "https")]),
+                    (["--source-only", "--public"], ["y"], [], 1, [("check", ".", False, True)]),
+                    (["--public", "--root", root], [], [], 0, [("check", root, True, True), ("public", root, "https")]),
+                    (["--bogus"], [], [], 2, [])):
+                calls.clear()
+                fake_check.result, fake_public.result = cres, pres
+                with open(os.devnull, "w") as dn:
+                    so, se = sys.stdout, sys.stderr
+                    sys.stdout = sys.stderr = dn
+                    try:
+                        rc = main(argv)
+                    finally:
+                        sys.stdout, sys.stderr = so, se
+                ok = rc == want_rc and calls == want_calls
+                print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: dep_pins.py {' '.join(argv)} exits {want_rc} after {[c[0] for c in want_calls]}" + ("" if ok else f" (got {rc}, {calls})"))
+                fails += not ok
+
+            def unreadable(r, checkouts=True, tests_dir=False):
+                raise Unreadable("x")
+            globals()["check"] = unreadable
+            with open(os.devnull, "w") as dn:
+                so, se = sys.stdout, sys.stderr
+                sys.stdout = sys.stderr = dn
+                try:
+                    rc = main([])
+                finally:
+                    sys.stdout, sys.stderr = so, se
+            ok = rc == 2
+            print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: an unreadable manifest exits 2" + ("" if ok else f" (got {rc})"))
+            fails += not ok
+        finally:
+            globals().update(check=real_check, public_problems=real_public)
     if fails:
         return 1
     print("dep-pins selftest: clean")
