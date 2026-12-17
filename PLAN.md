@@ -1087,9 +1087,10 @@ Csmith seeds with zero disagreements.
    milestone's exit for it is a clean rejection naming the flag; its
    passing build is part of milestone 14's exit. This milestone comes early, so that
    real builds exercise every later slice.
-6. **Code-model slices:** PIE, then PIC shared libraries. The modelled
+6. **Code-model slices:** PIE, then PIC shared libraries. The
+   shared-object reader, the checked dynamic-load model and the modelled
    RELRO pages (`docs/design/CODE-MODELS.md`) are part of the PIC slice
-   and a prerequisite of its exit.
+   and prerequisites of its exit.
 7. **SSA and the proved allocator:** SSA construction and destruction, the
    proved SSA-based register allocator, and rule-based instruction
    selection with the coverage check.
@@ -1217,13 +1218,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       `AbiVal.vaList` value of a call that passes it), which is what
       `vprintf`'s contract needs. AbiMatch's `VaListAt` case matches that
       projection against the machine's `va_list` representation. The
-      projection covers lists the units create or pass on. A `va_list`
-      created by foreign code and passed into the units (a foreign
-      variadic function handing its list to a callback) keeps today's
-      byte-backed inbound case (`docs/C-SEMANTICS.md`): the source has no
-      record of its arguments' types, so it has no cursor and no ghost
-      data, and `va_arg` on it reads its backing bytes, which are shared
-      storage. The type
+      projection covers lists the units create or pass on. Inbound lists
+      stay out of scope, as AbiMatch's design restricts them
+      (`docs/design/ABI-MATCH.md`, Q4 a): a call in with a `va_list`
+      parameter is `callInUncovered`, and `va_arg`, `va_copy` or
+      `va_end` on a list foreign code started, reached by an indirect
+      handoff, is an observable `envBad` step. Lifting that is a later
+      AbiMatch case, not part of this milestone. The type
       information is not in the bytes, so AbiMatch's boundary events
       carry it as ghost data. AbiMatch proves that it preserves the whole
       normalised view and arguments, the cursor projections included, so
@@ -1285,7 +1286,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       follow-up.
       Exit: a glibc library (`malloc`, `calloc`, `free`, `memcpy`,
       `memset`, `strlen`, `puts`, `exit`) checked against the pinned
-      headers, and `SafeStatement` applied to a hello world under it.
+      headers, and `SafeStatement` applied to a hello world under it,
+      with a witness that hello world emits the expected bytes and
+      terminates with no contract violation (safety alone holds even if
+      `puts`' contract rejects every response, since the run then ends
+      in `envBad`).
     - **Function specifications.** In `VerifiedCCSpec`: `C.CallInTotal`,
       total correctness of one call into the units from the environment:
       no undefined behaviour, no stuck state, no divergence, and either
@@ -1398,9 +1403,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       `VerifiedCCSpec` only: function specifications for internal
       functions, reused across units when the body and its resolved
       dependencies are equal: the functions and objects it refers to,
-      with their types, and the composite types and layouts its type
-      references resolve to in the unit. Otherwise the proof is over
-      those dependencies as parameters;
+      with their types, the composite types and layouts its type
+      references resolve to in the unit, and the contracts and callee
+      specifications its proof assumes (a wrapper proved to return zero
+      under one `EnvSpec` need not under another). Otherwise the proof is
+      over those dependencies as parameters;
       and `c_exec`, a
       symbolic executor with loop invariants. Exit: `toImage` with the
       standard axioms only and the independent-kernel check; with
@@ -1476,7 +1483,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       match, since two ASTs can differ in an unused declaration and still
       give identical code. Exit: on
       the test corpus, its objects' code and data are byte-identical to
-      `lean-cc -c` on the same source (the unit records differ, since
+      `lean-cc -c` on the same source, and so are their relocations and
+      meaningful symbol entries, since two calls to different externals
+      can differ only in the relocation target (the unit records differ, since
       `-c` records the source path and working directory). Ordinary
       `lean-cc -c` preprocesses with the host GCC preprocessor
       (`docs/TOOLCHAIN.md`), while a frozen AST comes from the frontend's
@@ -1597,7 +1606,7 @@ frontend, report it to `lean-c-frontend` as an issue.
         (`docs/C-SEMANTICS.md`). A `callIn` identifies only an address,
         not the caller's image, so entry stays address-based; the by-name
         restriction (no other image resolves a hidden symbol by name)
-        lives in the checked link and load resolution; The source side changes too: `C.Linked.WF`, which
+        lives in the checked link and load resolution. The source side changes too: `C.Linked.WF`, which
         refuses visibility attributes today, accepts them, with the same
         rules for interposition and for which symbols the environment
         can reach, so that annotated files stay under the theorem. Each
@@ -1612,11 +1621,14 @@ frontend, report it to `lean-c-frontend` as an issue.
         `DF_1_PIE` for `ET_DYN`, and the checker falls back to executable
         startup as its boundary label. So this needs a shared-object
         reader and a checked dynamic-load model, with the RELRO
-        follow-up (`docs/design/CODE-MODELS.md`). That design requires
-        the RELRO model before or with PIC, so it lands in milestone 6's
-        PIC slice and is an explicit prerequisite of both PIC's exit and
-        this milestone's PIE exit; PIC cannot close waiting on this
-        milestone. The RELRO model is needed by the
+        follow-up (`docs/design/CODE-MODELS.md`). Milestone 6 already
+        promises PIC shared libraries as checked images, and that design
+        requires the RELRO model before or with PIC, so the baseline
+        `.so` reader, the dynamic-load model and RELRO land in milestone
+        6's PIC slice, prerequisites of both PIC's exit and this
+        milestone's exits; PIC cannot close waiting on this milestone.
+        This milestone adds only the Lake-specific integration and
+        compatibility. The RELRO model is needed by the
         executable exit too: the default Lake executable link puts the
         Lean runtime's vtables in `.data.rel.ro`, inside `PT_GNU_RELRO`,
         even with eager binding and section GC disabled, and
@@ -1720,17 +1732,22 @@ frontend, report it to `lean-c-frontend` as an issue.
       unmodified emitted C of the fixture and of milestone 12's
       bootstrap. Relaxing the intake is not enough when the definition is
       foreign (`lean_initialize_runtime_module` is the runtime's): no
-      compiled unit supplies a prototype, `Open.extOf` omits such a
-      declaration, and the image check takes its foreign-function
-      inventory from that interface (`docs/TRUST.md`). So the foreign
-      signature comes from a checked source, and is used in both the
-      target interface and the image check. The pinned `lean.h` does not
+      compiled unit supplies a prototype, so neither the call's C type
+      nor its IR call type is known. AbiMatch removes `Open.extOf` and
+      the target's signature inventory (`docs/design/ABI-MATCH.md`): the
+      image check inventories foreign functions by name (`Iface.extNames`,
+      from the source declarations), and call types come from the source.
+      So the foreign signature comes from a checked source and enters on
+      the source side: the checked prototype completes the declaration
+      the unit already has, which gives the call's C and IR call types,
+      and the name stays in `Iface.extNames`, so the image check needs
+      no signature. The pinned `lean.h` does not
       declare `lean_initialize_runtime_module`, and the Lean runtime's
       contracts belong downstream (*Components*), so the emitted-C
       fixture pins a small table of runtime entry prototypes as fixture
       data, kept with the fixture here and passed through the generic
-      interface for foreign signatures, which both the target interface
-      and the image check consume; nothing in the compiler itself knows
+      interface for foreign prototypes, which completes the unit's
+      declarations before intake; nothing in the compiler itself knows
       about Lean's runtime. Its source
       is the pinned Lean commit's runtime definitions (for
       `lean_initialize_runtime_module`, its `extern "C"` definition in
@@ -1755,7 +1772,8 @@ frontend, report it to `lean-c-frontend` as an issue.
         intake, and environment blocks with no declared type; C that
         reinterprets object bytes needs the profile without strict
         aliasing;
-      - milestone 6 (PIE, then PIC, with the modelled RELRO pages):
+      - milestone 6 (PIE, then PIC, with the shared-object reader, the
+        dynamic-load model and the modelled RELRO pages):
         Lake links PIE and compiles C with `-fPIC` (#150, #169, #187);
       - #36 (restriction 10), lifted with AbiMatch's memory snapshots
         at boundary events (decision 61), with no separate statement
