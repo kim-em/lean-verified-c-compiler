@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64.Select
 import VerifiedCC.Backend.X64.Mx.Sem
+import VerifiedCC.Backend.X64.Mx.Live
 
 /-!
 # Tests of baseline instruction selection
@@ -291,14 +292,14 @@ theorem rem_tile : (selExpr [] (.bin .rem u32 u32) 0).1 =
 def pt : Temp .ptr := ⟨5⟩
 def ot : Temp .offset := ⟨6⟩
 
-theorem ptrAdd_scales : selInstr [] (.ptrAdd pt (.temp pt) (.temp ot) 4 none) =
+theorem ptrAdd_scales : (selInstr [] (.ptrAdd pt (.temp pt) (.temp ot) 4 none) 0).1 =
     [.alu .imul .b64 (tmpReg 0) (tempReg ot) (.imm 4), .alu .add .b64 (tempReg pt) (tempReg pt) (.reg (tmpReg 0))] := by
   decide +kernel
 
-theorem ptrCmp_unsigned : selInstr [] (.ptrCmp (ti 0) .lt (.temp pt) .null) =
+theorem ptrCmp_unsigned : (selInstr [] (.ptrCmp (ti 0) .lt (.temp pt) .null) 0).1 =
     [.setcc .b64 .b (tempReg (ti 0)) (tempReg pt) (.imm 0)] := by decide +kernel
 
-theorem load_slot_direct : selInstr [] (.load (ti 0) (.slot 3) 4) = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
+theorem load_slot_direct : (selInstr [] (.load (ti 0) (.slot 3) 4) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
   decide +kernel
 
 /-! ### Every former -/
@@ -334,12 +335,26 @@ def allU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], f
 
 #guard (select allU).check
 
+/-- The ids of the scratch registers (`tmpReg`, ids `3k + 1`) a selected
+function's instructions write, in block order. -/
+def scratchDefs (f : Mx.Func) : List Nat :=
+  f.blocks.flatMap fun lb => lb.2.body.flatMap fun i => (i.defs.map (·.id)).filter (· % 3 == 1)
+
+/- Scratch registers are numbered per function (SSA.md 5.4, S3): each
+is written by one instruction of the function, across all its tiles and
+blocks. (Numbered per tile, `tmpReg 0` would be written by most of
+`allF`'s tiles.) -/
+#guard (scratchDefs (selFunc [] allF)).Nodup
+#guard (scratchDefs (selFunc [] incF)).Nodup
+-- `allF`'s tiles use several scratch registers between them.
+#guard (scratchDefs (selFunc [] allF)).length ≥ 2
+
 /-- The new entry block's label is above all of `allF`'s. -/
 theorem all_entry : (selFunc [] allF).entry = 4 := by decide +kernel
 
 theorem call_args_signedness :
     (selInstr [] (.call none (.direct { name := "f" }) { params := [.int .b8 true, .int .b8 false], ret := none }
-      [⟨.int .b8 true, .temp ⟨0⟩⟩, ⟨.int .b8 false, .temp ⟨1⟩⟩])).getLast? =
+      [⟨.int .b8 true, .temp ⟨0⟩⟩, ⟨.int .b8 false, .temp ⟨1⟩⟩]) 0).1.getLast? =
     some (.call { name := "f" } [⟨.b8, true, tempReg (⟨0⟩ : Temp (.int .b8 true))⟩, ⟨.b8, false, tempReg (⟨1⟩ : Temp (.int .b8 false))⟩]
       none) := by decide +kernel
 
@@ -372,7 +387,7 @@ def od : Temp .offset := ⟨2⟩
 /-- `(a - b) / scale` by the tile, with `a`, `b` in their registers. -/
 def ptrDiffRun (a b : BitVec 64) (scale : Nat) : Option (BitVec 64) :=
   (runCode (fun r => if r = tempReg ptA then a else if r = tempReg ptB then b else 0)
-    (selInstr [] (.ptrDiff od (.temp ptA) (.temp ptB) scale))).map (· (tempReg od))
+    ((selInstr [] (.ptrDiff od (.temp ptA) (.temp ptB) scale) 0).1)).map (· (tempReg od))
 
 /-- The distance is from the second operand to the first. -/
 theorem ptrDiff_tile_pos : ptrDiffRun 0x1008 0x1000 4 = some 2 := by decide +kernel
@@ -399,6 +414,6 @@ theorem undeclared_slot_wrong : execKind (.mov .b64 ⟨0⟩ (.mem { base := .slo
 theorem unaddressed_sym_wrong : execKind (.lea ⟨0⟩ { base := .sym { name := "g" } }) = 1 := by decide +kernel
 
 /-- The terminator `trap` is selected as `trap`, with no instruction. -/
-theorem sel_trap : selTerm [] .trap = ([], .trap) := rfl
+theorem sel_trap : selTerm [] .trap 0 = ([], .trap) := rfl
 
 end VerifiedCC.Backend.X64.SelectTests

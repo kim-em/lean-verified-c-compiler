@@ -108,7 +108,7 @@ def incAlloc : List (IR.Label × Mx.Block) :=
 #guard regCount SelectTests.incMx = 4 && regCount (Regalloc.func SelectTests.incMx) = 1
 
 #guard (Regalloc.unit (select SelectTests.allU)).check
-#guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(20, 6), (4, 1)]
+#guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(38, 6), (4, 1)]
 
 /-! ## Small functions -/
 

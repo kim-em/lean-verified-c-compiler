@@ -28,18 +28,20 @@ its register or immediate, with no code) and runs the rule's code on the
 holes' operands from the scratch index after them. A match binds strict
 subterms (`matchTop_size`), so the tiler is well-founded on the
 expression's size, with no fuel. An instruction is tiled the same way
-from scratch index 0 (no instruction pattern is a hole, so every match
-is at the top), with its destination temporary's register as the
-rule's destination. `select` has no optional rules: its code is the
+(no instruction pattern is a hole, so every match is at the top), with
+its destination temporary's register as the rule's destination. `select` has no optional rules: its code is the
 baseline's, today's tiles.
 
 **Registers.** Each temporary of `Cfg` becomes one virtual register
 (`tempReg`, injective in the temporary's type and index), block
 parameters become `Mx` block parameters, slots are kept. A tile's
-intermediate values go to scratch registers (`tmpReg k`), numbered from 0
-in each instruction's tile and threaded through it, so that a
-subexpression's tile never overwrites a value an enclosing tile still
-needs. The function's arguments arrive in parameter registers
+intermediate values go to scratch registers (`tmpReg k`), numbered per
+function: the scratch index is threaded through every tile of the
+function, block by block in the function's order (`selBody`,
+`selBlocks`), starting from 0. So a subexpression's tile never
+overwrites a value an enclosing tile still needs, and no two tiles of a
+function share a scratch register: each is defined once (machine SSA,
+SSA.md 5.4 and S3). The function's arguments arrive in parameter registers
 (`paramReg i`). The three families are disjoint (`id` modulo 3).
 
 **Functions.** A new entry block (label one above every label of the
@@ -233,113 +235,177 @@ theorem selExpr_temp (opt : List Rule) {t : Sty} (x : Temp t) (k : Nat) :
   rcases t with ⟨w, s⟩ | _ | f <;> (try cases w) <;> (try cases s) <;> (try cases f) <;> rfl
 
 /-- The tile of a straight-line instruction by its rule: the holes from
-scratch index 0, then the rule's code with the instruction's
-destination. -/
-def tileInstr (opt : List Rule) (i : IR.Instr) : List Mx.Instr :=
+scratch index `k`, then the rule's code with the instruction's
+destination; and the next free scratch index. -/
+def tileInstr (opt : List Rule) (i : IR.Instr) (k : Nat) : List Mx.Instr × Nat :=
   match hs : sigOf i with
   | .table s =>
     let p := ipick opt i s hs
-    let (ih, os, k₁) := tileHoles (ET opt) p.m.holes 0
-    ih ++ (p.rule.code p.m os (destOf i) k₁).1.map (·.val)
-  | .fixed _ => []
-  | .refused _ => []
+    let (ih, os, k₁) := tileHoles (ET opt) p.m.holes k
+    let c := p.rule.code p.m os (destOf i) k₁
+    (ih ++ c.1.map (·.val), c.2.2)
+  | .fixed _ => ([], k)
+  | .refused _ => ([], k)
 
-/-- The tile of an instruction: a call by its fixed rule, any other
-instruction by its rule. A call whose signature returns a floating value,
-and a floating instruction, are refused: no code (`tileInstr`). -/
-def selInstr (opt : List Rule) : IR.Instr → List Mx.Instr
-  | .call dst (.direct f) sig args => match sig.ret with
-    | some (.flt _) => []
-    | r => (fixedFor (.callDirect r)).lower (ET opt) (dst, f, args)
-  | .call dst (.indirect p) sig args => match sig.ret with
-    | some (.flt _) => []
-    | r => (fixedFor (.callInd r)).lower (ET opt) (dst, p, args)
-  | i => tileInstr opt i
+/-- The tile of an instruction from scratch index `k`, and the next free
+index: a call by its fixed rule, any other instruction by its rule. A
+call whose signature returns a floating value, and a floating
+instruction, are refused: no code (`tileInstr`). -/
+def selInstr (opt : List Rule) : IR.Instr → Nat → List Mx.Instr × Nat
+  | .call dst (.direct f) sig args, k => match sig.ret with
+    | some (.flt _) => ([], k)
+    | r => (fixedFor (.callDirect r)).lower (ET opt) (dst, f, args) k
+  | .call dst (.indirect p) sig args, k => match sig.ret with
+    | some (.flt _) => ([], k)
+    | r => (fixedFor (.callInd r)).lower (ET opt) (dst, p, args) k
+  | i, k => tileInstr opt i k
 
 /-- The tile of a block instruction: slot lifetimes by their fixed rules
 (no code). -/
-def selInst (opt : List Rule) : Cfg.Inst → List Mx.Instr
-  | .op i => selInstr opt i
-  | .alloc ss => (fixedFor .alloc).lower (ET opt) ss
-  | .free ss => (fixedFor .free).lower (ET opt) ss
+def selInst (opt : List Rule) : Cfg.Inst → Nat → List Mx.Instr × Nat
+  | .op i, k => selInstr opt i k
+  | .alloc ss, k => (fixedFor .alloc).lower (ET opt) ss k
+  | .free ss, k => (fixedFor .free).lower (ET opt) ss k
 
-/-- The code before a terminator, and the terminator, by its fixed rule.
-The return of a floating value is refused: a placeholder `trap`. -/
-def selTerm (opt : List Rule) : Cfg.Term → List Mx.Instr × Mx.Term
-  | .jump e => (fixedFor .jump).lower (ET opt) e
-  | .branch (w := w) (s := s) c t f => (fixedFor (.branch w s)).lower (ET opt) (c, t, f)
-  | .ret none => (fixedFor (.ret none)).lower (ET opt) ()
-  | .ret (some ⟨.flt _, _⟩) => ([], .trap)
-  | .ret (some ⟨t, e⟩) => (fixedFor (.ret (some t))).lower (ET opt) e
-  | .trap => (fixedFor .trap).lower (ET opt) ()
+/-- The code before a terminator, and the terminator, by its fixed rule,
+from scratch index `k`; and the next free index. The return of a
+floating value is refused: a placeholder `trap`. -/
+def selTermK (opt : List Rule) : Cfg.Term → Nat → (List Mx.Instr × Mx.Term) × Nat
+  | .jump e, k => (fixedFor .jump).lower (ET opt) e k
+  | .branch (w := w) (s := s) c t f, k => (fixedFor (.branch w s)).lower (ET opt) (c, t, f) k
+  | .ret none, k => (fixedFor (.ret none)).lower (ET opt) () k
+  | .ret (some ⟨.flt _, _⟩), k => (([], .trap), k)
+  | .ret (some ⟨t, e⟩), k => (fixedFor (.ret (some t))).lower (ET opt) e k
+  | .trap, k => (fixedFor .trap).lower (ET opt) () k
+
+/-- The code before a terminator, and the terminator. -/
+def selTerm (opt : List Rule) (t : Cfg.Term) (k : Nat) : List Mx.Instr × Mx.Term := (selTermK opt t k).1
+
+/-- A block body's tiles, the scratch index threaded through them. -/
+def selBody (opt : List Rule) : List Cfg.Inst → Nat → List Mx.Instr × Nat
+  | [], k => ([], k)
+  | i :: is, k =>
+    let (c, k₁) := selInst opt i k
+    let (c', k₂) := selBody opt is k₁
+    (c ++ c', k₂)
 
 /-! ### Equations -/
 
 theorem selInstr_direct (opt : List Rule) (dst : Option ATemp) (f : SymRef) (sig : Sig) (args : List AExpr)
-    (hr : sig.ret.all (!·.isFlt) = true) :
-    selInstr opt (.call dst (.direct f) sig args) =
-      (selArgs (ET opt) args 0).1 ++ [.call f (selArgs (ET opt) args 0).2.1 (selDst dst)] := by
+    (hr : sig.ret.all (!·.isFlt) = true) (k : Nat) :
+    selInstr opt (.call dst (.direct f) sig args) k =
+      ((selArgs (ET opt) args k).1 ++ [.call f (selArgs (ET opt) args k).2.1 (selDst dst)],
+        (selArgs (ET opt) args k).2.2) := by
   rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> first | rfl | cases hr
 
 theorem selInstr_indirect (opt : List Rule) (dst : Option ATemp) (p : Expr .ptr) (sig : Sig) (args : List AExpr)
-    (hr : sig.ret.all (!·.isFlt) = true) :
-    selInstr opt (.call dst (.indirect p) sig args) =
-      (toReg (ET opt _ p 0)).1 ++ (selArgs (ET opt) args (toReg (ET opt _ p 0)).2.2).1 ++
-        [.callInd (toReg (ET opt _ p 0)).2.1 (selArgs (ET opt) args (toReg (ET opt _ p 0)).2.2).2.1 (selDst dst)] := by
+    (hr : sig.ret.all (!·.isFlt) = true) (k : Nat) :
+    selInstr opt (.call dst (.indirect p) sig args) k =
+      ((toReg (ET opt _ p k)).1 ++ (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).1 ++
+        [.callInd (toReg (ET opt _ p k)).2.1 (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.1 (selDst dst)],
+        (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.2) := by
   rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> first | rfl | cases hr
 
 /-- A call whose signature returns a floating value is refused: no code. -/
 theorem selInstr_call_flt (opt : List Rule) (dst : Option ATemp) (c : Callee) (sig : Sig) (args : List AExpr)
-    (hr : sig.ret.all (!·.isFlt) = false) : selInstr opt (.call dst c sig args) = [] := by
+    (hr : sig.ret.all (!·.isFlt) = false) (k : Nat) : selInstr opt (.call dst c sig args) k = ([], k) := by
   rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> cases c <;> first | rfl | cases hr
 
 /-- The return of a floating value is refused: a placeholder `trap`. -/
-theorem selTerm_ret_flt (opt : List Rule) {t : Sty} (e : Expr t) (ht : t.isFlt = true) :
-    selTerm opt (.ret (some ⟨t, e⟩)) = ([], .trap) := by
+theorem selTerm_ret_flt (opt : List Rule) {t : Sty} (e : Expr t) (ht : t.isFlt = true) (k : Nat) :
+    selTerm opt (.ret (some ⟨t, e⟩)) k = ([], .trap) := by
   rcases t with ⟨w, s⟩ | _ | f
   · cases ht
   · cases ht
   · rfl
 
-theorem selTerm_jump (opt : List Rule) (e : Cfg.Edge) :
-    selTerm opt (.jump e) = ((selEdge (ET opt) e 0).1, .jmp (selEdge (ET opt) e 0).2.1) := rfl
+theorem selTerm_jump (opt : List Rule) (e : Cfg.Edge) (k : Nat) :
+    selTerm opt (.jump e) k = ((selEdge (ET opt) e k).1, .jmp (selEdge (ET opt) e k).2.1) := rfl
 
-theorem selTerm_branch (opt : List Rule) {w : Bits} {s : Bool} (c : Expr (.int w s)) (t f : Cfg.Edge) :
-    selTerm opt (.branch c t f) =
-      ((toReg (ET opt _ c 0)).1 ++ (selEdge (ET opt) t (toReg (ET opt _ c 0)).2.2).1 ++
-          (selEdge (ET opt) f (selEdge (ET opt) t (toReg (ET opt _ c 0)).2.2).2.2).1,
-        .br w .ne (toReg (ET opt _ c 0)).2.1 (.imm 0) (selEdge (ET opt) t (toReg (ET opt _ c 0)).2.2).2.1
-          (selEdge (ET opt) f (selEdge (ET opt) t (toReg (ET opt _ c 0)).2.2).2.2).2.1) := rfl
+theorem selTerm_branch (opt : List Rule) {w : Bits} {s : Bool} (c : Expr (.int w s)) (t f : Cfg.Edge) (k : Nat) :
+    selTerm opt (.branch c t f) k =
+      ((toReg (ET opt _ c k)).1 ++ (selEdge (ET opt) t (toReg (ET opt _ c k)).2.2).1 ++
+          (selEdge (ET opt) f (selEdge (ET opt) t (toReg (ET opt _ c k)).2.2).2.2).1,
+        .br w .ne (toReg (ET opt _ c k)).2.1 (.imm 0) (selEdge (ET opt) t (toReg (ET opt _ c k)).2.2).2.1
+          (selEdge (ET opt) f (selEdge (ET opt) t (toReg (ET opt _ c k)).2.2).2.2).2.1) := rfl
 
-theorem selTerm_retNone (opt : List Rule) : selTerm opt (.ret none) = ([], .ret none) := rfl
+theorem selTerm_retNone (opt : List Rule) (k : Nat) : selTerm opt (.ret none) k = ([], .ret none) := rfl
 
-theorem selTerm_ret (opt : List Rule) {t : Sty} (e : Expr t) (ht : t.isFlt = false) :
-    selTerm opt (.ret (some ⟨t, e⟩)) =
-      ((toReg (ET opt t e 0)).1, .ret (some (Mx.width t, (toReg (ET opt t e 0)).2.1))) := by
+theorem selTerm_ret (opt : List Rule) {t : Sty} (e : Expr t) (ht : t.isFlt = false) (k : Nat) :
+    selTerm opt (.ret (some ⟨t, e⟩)) k =
+      ((toReg (ET opt t e k)).1, .ret (some (Mx.width t, (toReg (ET opt t e k)).2.1))) := by
   rcases t with ⟨w, s⟩ | _ | f
   · rfl
   · rfl
   · cases ht
 
-theorem selTerm_trap (opt : List Rule) : selTerm opt .trap = ([], .trap) := rfl
+theorem selTerm_trap (opt : List Rule) (k : Nat) : selTerm opt .trap k = ([], .trap) := rfl
 
-theorem selInst_alloc (opt : List Rule) (ss : List SlotId) : selInst opt (.alloc ss) = [] := rfl
+theorem selInst_alloc (opt : List Rule) (ss : List SlotId) (k : Nat) : selInst opt (.alloc ss) k = ([], k) := rfl
 
-theorem selInst_free (opt : List Rule) (ss : List SlotId) : selInst opt (.free ss) = [] := rfl
+theorem selInst_free (opt : List Rule) (ss : List SlotId) (k : Nat) : selInst opt (.free ss) k = ([], k) := rfl
 
-theorem selInst_op (opt : List Rule) (i : IR.Instr) : selInst opt (.op i) = selInstr opt i := rfl
+theorem selInst_op (opt : List Rule) (i : IR.Instr) (k : Nat) : selInst opt (.op i) k = selInstr opt i k := rfl
 
 /-- Any instruction other than a call is tiled by its rule. -/
-theorem selInstr_tile (opt : List Rule) {i : IR.Instr} (hi : ∀ dst f sig args, i ≠ .call dst f sig args) :
-    selInstr opt i = tileInstr opt i := by
+theorem selInstr_tile (opt : List Rule) {i : IR.Instr} (hi : ∀ dst f sig args, i ≠ .call dst f sig args) (k : Nat) :
+    selInstr opt i k = tileInstr opt i k := by
   cases i with
   | call => exact absurd rfl (hi _ _ _ _)
   | _ => rfl
 
-def selBlock (opt : List Rule) (b : Cfg.Block) : Mx.Block :=
-  let (it, t) := selTerm opt b.term
-  { params := b.params.map (fun x => tempReg x.2), body := b.body.flatMap (selInst opt) ++ it, term := t }
+theorem selBody_nil (opt : List Rule) (k : Nat) : selBody opt [] k = ([], k) := rfl
 
+theorem selBody_cons (opt : List Rule) (i : Cfg.Inst) (is : List Cfg.Inst) (k : Nat) :
+    selBody opt (i :: is) k =
+      ((selInst opt i k).1 ++ (selBody opt is (selInst opt i k).2).1, (selBody opt is (selInst opt i k).2).2) := rfl
+
+/-- A block's `Mx` block, its body and terminator tiled from scratch
+index `k`, and the next free index. -/
+def selBlock (opt : List Rule) (b : Cfg.Block) (k : Nat) : Mx.Block × Nat :=
+  let bk := selBody opt b.body k
+  let tk := selTermK opt b.term bk.2
+  ({ params := b.params.map (fun x => tempReg x.2), body := bk.1 ++ tk.1.1, term := tk.1.2 }, tk.2)
+
+theorem selBlock_params (opt : List Rule) (b : Cfg.Block) (k : Nat) :
+    (selBlock opt b k).1.params = b.params.map (fun x => tempReg x.2) := rfl
+
+theorem selBlock_body (opt : List Rule) (b : Cfg.Block) (k : Nat) :
+    (selBlock opt b k).1.body = (selBody opt b.body k).1 ++ (selTerm opt b.term (selBody opt b.body k).2).1 := rfl
+
+theorem selBlock_term (opt : List Rule) (b : Cfg.Block) (k : Nat) :
+    (selBlock opt b k).1.term = (selTerm opt b.term (selBody opt b.body k).2).2 := rfl
+
+/-- A function's blocks, in order, the scratch index threaded from one
+block to the next: every tile of the function has its own scratch
+registers (SSA.md 5.4, S3). -/
+def selBlocks (opt : List Rule) : List (IR.Label × Cfg.Block) → Nat → List (IR.Label × Mx.Block)
+  | [], _ => []
+  | (l, b) :: bs, k =>
+    let r := selBlock opt b k
+    (l, r.1) :: selBlocks opt bs r.2
+
+/-- The scratch index block `l` is tiled from in `selBlocks opt bs k`
+(the first block of that label). -/
+def blockK (opt : List Rule) : List (IR.Label × Cfg.Block) → Nat → IR.Label → Nat
+  | [], k, _ => k
+  | (l', b) :: bs, k, l => if l' == l then k else blockK opt bs (selBlock opt b k).2 l
+
+theorem selBlocks_labels (opt : List Rule) : ∀ (bs : List (IR.Label × Cfg.Block)) (k : Nat),
+    (selBlocks opt bs k).map (·.1) = bs.map (·.1)
+  | [], _ => rfl
+  | (l, b) :: bs, k => by simp only [selBlocks, List.map_cons, selBlocks_labels opt bs]
+
+theorem mem_selBlocks (opt : List Rule) {l : IR.Label} {mb : Mx.Block} :
+    ∀ {bs : List (IR.Label × Cfg.Block)} {k : Nat}, (l, mb) ∈ selBlocks opt bs k →
+      ∃ b k', (l, b) ∈ bs ∧ mb = (selBlock opt b k').1
+  | [], _, h => by cases h
+  | (l', b) :: bs, k, h => by
+    simp only [selBlocks, List.mem_cons, Prod.mk.injEq] at h
+    rcases h with ⟨rfl, rfl⟩ | h
+    · exact ⟨b, k, List.mem_cons_self, rfl⟩
+    · obtain ⟨b', k', hb, rfl⟩ := mem_selBlocks opt h
+      exact ⟨b', k', List.mem_cons_of_mem _ hb, rfl⟩
 
 /-- The label of the new entry block: above every label of the function. -/
 def entryLabel (f : Cfg.Func) : IR.Label := (f.blocks.map (·.1)).foldl max 0 + 1
@@ -398,7 +464,7 @@ def selFunc (opt : List Rule) (f : Cfg.Func) : Mx.Func :=
   { name := f.name, sig := f.sig, slots := f.slots,
     params := f.params.zipIdx.map fun p => (Mx.width p.1.2, paramReg p.2),
     entry := entryLabel f,
-    blocks := (entryLabel f, entryBlock f) :: f.blocks.map fun lb => (lb.1, selBlock opt lb.2) }
+    blocks := (entryLabel f, entryBlock f) :: selBlocks opt f.blocks 0 }
 
 end Select
 
