@@ -23,8 +23,9 @@ The record is not trusted for soundness. `checkWith` (`lean-cc
 --check-ast-record=REC OBJ`) recomputes everything in it that the object
 and the embedded post-intake unit determine: the object's digest, the
 unit's digest and canonical encoding, the unit's compilation
-(`CUnit.compileProgram`, which returns `Compile.compileObj`'s object,
-the function the main theorems are about, `CUnit.compileProgram_eq`) and
+(`CUnit.compileProgram`, which returns `compileUnit`'s `Obj`; the main
+theorems' `Compile.compileObj` projects it to their `Object` with
+`X64.Obj.toObject`, `CUnit.compileProgram_eq`) and
 the printed assembly's digest, and the object's own unit record
 (`.note.vcc.unit`, `UnitRecord`), whose hash and tag must be those of the
 replayed compilation.

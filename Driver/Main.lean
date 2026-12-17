@@ -9,7 +9,6 @@ import Driver.CheckImage
 import Driver.CLinkCheck
 import Driver.UnitRecord
 import Driver.AstRecord
-import VerifiedCC
 
 /-!
 # `lean-cc`, the compiler driver

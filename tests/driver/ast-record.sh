@@ -440,7 +440,9 @@ else fail "alias: the object to a symbolic link: $(tail -2 r.log)"; fi
 # mode is the umask's.
 mkdir -p noacl; chmod 700 noacl; command -v setfacl > /dev/null && setfacl -k noacl 2> /dev/null
 cp fnv1a.rec noacl/perm.rec; chmod 640 noacl/perm.rec
-if (umask 077; "$cc" -c fnv1a.c -o perm.o -fvcc-ast-record=noacl/perm.rec) > r.log 2>&1 && [ "$(stat -c %a noacl/perm.rec)" = 600 ] \
+# Where a default ACL could not be removed, the mode is not asserted.
+want=600; if command -v getfacl > /dev/null && getfacl -cd noacl 2> /dev/null | grep -q .; then want=any; fi
+if (umask 077; "$cc" -c fnv1a.c -o perm.o -fvcc-ast-record=noacl/perm.rec) > r.log 2>&1 && { [ "$want" = any ] || [ "$(stat -c %a noacl/perm.rec)" = 600 ]; } \
    && "$cc" --check-ast-record=noacl/perm.rec perm.o > /dev/null 2>&1 && ! ls -d noacl/.lean-cc-* > /dev/null 2>&1; then
   pass "record: a replaced record has a new file's mode (umask 077: 0600), no private directory left"
 else fail "record: mode $(stat -c %a noacl/perm.rec) ($(tail -2 r.log))"; fi
@@ -561,7 +563,8 @@ else fail "record: 300 headers: $(tail -2 r.log)"; fi
 # record (a pipe is no file the record could be).
 printf 'unsigned char d3[] = {\n#embed "/dev/stdin"\n};\nint pip(void) { return d3[0]; }\n' > pipe.c
 # (The object is removed before each compile: with an existing object, the
-# host gcc's dependency scan, which has no #embed, would run.)
+# driver runs the host gcc's dependency prepass, which a gcc before 15
+# fails on, having no #embed.)
 rm -f pipe.o pipe.rec
 if printf 'x' | "$cc" -c pipe.c -o pipe.o -fvcc-ast-record=pipe.rec > r.log 2>&1 && rm -f pipe.o \
    && printf 'x' | "$cc" -c pipe.c -o pipe.o -fvcc-ast-record=pipe.rec > r.log 2>&1 \
