@@ -88,29 +88,25 @@ inputs: the files named by the words forwarded to the assembler and the
 linker (an assembler source given with `-Xassembler`, a version script,
 a linker script given with `-T`; only the operands of the options that
 read a file, so the symbol of `-Wl,-e,main` is no file read, issue #19;
-as named; a file ld would find by searching is not followed, so, when
-the build links and replaces an existing file, it is refused if ld would
-search its directories (the `-L` ones, gcc's, those of a script's
-`SEARCH_DIR`) for a file that is not readable as named (a relative
-name in the current directory, where ld looks first; also an absolute
-one): the
-operand of `-T` or of an ld option that searches (the scripts, the
-version, dynamic-list, symbol-list and section-ordering files; the
-last `--default-script` only, without a `-T` script, which overrides it,
-or with `-T` scripts that all use `INSERT`, which augment it; a control
-character, which ld skips, splits the words); if
-it names an MRI script (`-c`, `--mri-script`) or chooses an input format
-(`-b`, `--format`); if gcc's plan for ld has a word collect2 removes
-(below), the operand of the driver's `-T` too; and if a linker script it
-names (by `-T`, an ld option, a section-ordering file, which may
-`INCLUDE` one, or as an input reaching ld that is no ELF file, archive (ordinary
-or thin), x86-64 COFF object (classic or BigObj) nor PE file; a C or assembly source reaches it as its object) is
-not a regular file, or uses the word `INCLUDE`, `INPUT`, `GROUP`,
-`SEARCH_DIR` or `STARTUP` (read as bytes, also in a comment), whose
-files and directories are not followed. A name ld cannot open is
-searched for even when absolute. An input that is not a regular file is
-not opened by this check (a final link's unit-record pre-scan reads the
-inputs as ld does, so it waits on a FIFO as ld would). A link with an option
+as named). When the build links and replaces an existing file, every
+linker script the user gives ld is refused, whatever it holds ("ld reads
+the linker script 'X', whose reads lean-cc does not follow"): the
+operand of `-T`, `-dT` or `--default-script`, a section-ordering file,
+an MRI script (`-c`, `--mri-script`), and an input reaching ld that is
+no ELF file, archive (ordinary or thin), x86-64 COFF object (classic or
+BigObj) nor PE file (a C or assembly source reaches it as its object;
+an input that is not a regular file, such as a FIFO, counts as a script
+and is not opened). A script's grammar names files in more ways than
+lean-cc follows (`INCLUDE`, `INPUT`, `GROUP`, `SEARCH_DIR`, `INSERT`
+with the default script, `OUTPUT`, a file name as an input-section
+selector). A first build, which replaces nothing, links with them as
+gcc does. Such a build is also refused if ld would search its
+directories (the `-L` ones, gcc's) for another file it reads that is
+not readable as named (a relative name in the current directory, where
+ld looks first; also an absolute one): the version, dynamic-list and
+symbol-list files; if it chooses an input format (`-b`, `--format`);
+and if gcc's plan for ld has a word collect2 removes (below), the
+operand of the driver's `-T` too. A link with an option
 after which ld exits without linking (`-Wl,--version`, `--help`,
 `--target-help`, `--print-sysroot`) is checked as any other: gcc's
 `collect2` may drop a word of the plan (`-flto`), so which word ld reads
@@ -120,11 +116,9 @@ plan. A file ld reads named relative to its sysroot (`=/x.ld`,
 (`--remap-inputs`, `--remap-inputs-file`) are refused, and a forwarded
 operand is scanned even when it names a source the driver compiles,
 and each word binds to the option ld binds it to over the whole link
-line (in `-Wl,-e f.o`, `f.o` is the entry symbol, not an input). This
-search and scan skip a default script ld does not read; the check that
-no output names a file the build reads does not: every named
-`--default-script` counts there. With several `-T`
-scripts, the default script is read only if each uses `INSERT`. Known gaps: a
+line (in `-Wl,-e f.o`, `f.o` is the entry symbol, not an input). The
+check that no output names a file the build reads counts every named
+`--default-script`. Known gaps: a
 library that `-l` finds and that is a linker script, and a
 `-R`/`--just-symbols` operand that is no object (ld reads it as a
 script), are not scanned),

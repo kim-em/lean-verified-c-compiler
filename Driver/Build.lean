@@ -836,31 +836,6 @@ def ldOperandsOf (o : Options) (names : List String) (driverT : Bool) : List Str
       | .opt s (some v) _ => if names.contains s.name then some v else none
       | _ => none
 
-/-- Words of a linker script that make ld read further files or search
-further directories, which the driver does not follow. -/
-def ldScriptReadWords : List String := ["INCLUDE", "INPUT", "GROUP", "SEARCH_DIR", "STARTUP"]
-
-/-- The first of the words `words` the bytes `b` of a linker script hold
-as a word (not inside a longer name: `INPUT_SECTION_FLAGS` is none),
-read as bytes, whatever their encoding; also in a comment, conservatively. -/
-def scriptWord? (words : List String) (b : ByteArray) : Option String :=
-  let nameByte (c : UInt8) : Bool :=
-    (c ≥ 0x30 && c ≤ 0x39) || (c ≥ 0x41 && c ≤ 0x5a) || (c ≥ 0x61 && c ≤ 0x7a) || c == 0x5f
-  words.find? fun w => Id.run do
-    -- By index, without a list of the offsets (Codex round 8 on PR #155).
-    let ws := w.toUTF8
-    if ws.size > b.size then return false
-    for i in [0:b.size - ws.size + 1] do
-      let mut hit := true
-      for j in [0:ws.size] do
-        if b[i + j]! != ws[j]! then hit := false; break
-      if hit && (i == 0 || !nameByte b[i - 1]!) && (i + ws.size ≥ b.size || !nameByte b[i + ws.size]!) then
-        return true
-    return false
-
-/-- The first of `ldScriptReadWords` in the bytes `b` (`scriptWord?`). -/
-def scriptReadWord? (b : ByteArray) : Option String := scriptWord? ldScriptReadWords b
-
 /-- Is the file at `f` neither an ELF file, an archive (ordinary or thin)
 nor an x86-64 COFF object (`0x8664`, no optional header: two zero bytes
 at 16) or a PE file (`MZ`, and `PE\0\0` where its offset at `0x3c`
@@ -986,18 +961,16 @@ def ldPlanReads (as : List Arg) (made : List String) : List String :=
 /-- Issue #19: refuse a link that replaces an existing file when the
 linker may read a file the driver does not see as it reads it:
 * an MRI script (`-c`, `--mri-script`);
-* a file of `ldSearchNames` or of `-T` that is not a readable file as
-  named (`readableFile`; relative, in the current directory, where ld
-  looks first): ld would search its directories for it, also for an
-  absolute name it cannot open (the last `--default-script` only,
-  without a `-T` script or when every `-T` script uses `INSERT`, which
-  augments it rather than replacing it);
+* any linker script the user gives ld (the coordinator's ruling (b) on
+  PR #155): of `ldScriptNames` (`-T`, `--default-script`), a
+  section-ordering file, or an input reaching ld that is no ELF file,
+  archive (ordinary or thin), COFF object nor PE file;
+* another file of `ldSearchNames` that is not a readable file as named
+  (`readableFile`; relative, in the current directory, where ld looks
+  first): ld would search its directories for it, also for an absolute
+  name it cannot open;
 * an input format chosen (`-b`, `--format`);
-* a word gcc's collect2 removes (`collect2Drops`), wherever it is;
-* a linker script (of `ldScriptNames`, `-T`, a section-ordering file, or
-  an input reaching ld that is no ELF file nor archive, ordinary or thin) that is not a
-  regular file, or that uses a word of `ldScriptReadWords`
-  (`scriptReadWord?`).
+* a word gcc's collect2 removes (`collect2Drops`), wherever it is.
 A link with an option after which ld exits without linking
 (`linkerNoOutput`: `--version`, `--help`, …) is checked as any other
 (Codex round 14 on PR #155: gcc's `collect2` may drop a word of the
@@ -1051,39 +1024,24 @@ def refuseLinkSearch (o : Options) (p : Plan) (plan : Option (Except String (Lis
   -- file than the one named, which the check would not see.
   if ldArgs.any (fun a => ["-remap-inputs", "--remap-inputs", "-remap-inputs-file", "--remap-inputs-file"].contains (a.name?.getD "")) then
     die "lean-cc: this build replaces an existing file, and with ld's inputs remapped (--remap-inputs, --remap-inputs-file) which files ld reads is not followed; not supported"
-  -- ld reads the last `--default-script` only, and only without a `-T`
-  -- script or when each one augments it (an `INSERT AFTER` or `INSERT
-  -- BEFORE` command, `UnitRecord.scriptInserts`; also a script it cannot
-  -- read or that is no UTF-8 text, conservatively).
-  let explicit := opsOf ["-T", "-script", "--script"]
-  let augments ← explicit.allM fun (f : String) => do
-    try
-      if (← System.FilePath.metadata f).type != .file then return true
-      match String.fromUTF8? (← IO.FS.readBinFile f) with
-      -- ld skips a character its lexer does not take (a form feed
-      -- between INSERT and AFTER; Codex round 18 on PR #155): read as a
-      -- blank here, which only splits tokens.
-      | some t => return UnitRecord.scriptInserts (t.map fun c => if c.toNat < 0x20 || c.toNat >= 0x7f then ' ' else c)
-      | none => return true
-    catch _ => return true
-  let defaults := if explicit.isEmpty || augments then
-    (opsOf ["-dT", "--dT", "-default-script", "--default-script"]).getLast?.toList else []
-  let searched := opsOf (ldSearchNames.filter (!ldScriptNames.contains ·)) ++ explicit ++ defaults
-  for f in searched do
+  -- Every linker script the user gives ld is refused (the coordinator's
+  -- ruling (b) on PR #155): its grammar names files in more ways than
+  -- lean-cc follows (INCLUDE, INSERT with the default script, OUTPUT, a
+  -- file name as an input-section selector, an INCLUDE in a
+  -- section-ordering file; Codex rounds 17 to 19).
+  let named := opsOf (ldScriptNames ++ ["-section-ordering-file", "--section-ordering-file"])
+  -- The inputs that reach ld: every operand of those words; one that is
+  -- no ELF file, archive, COFF object nor PE file ld reads as a script.
+  let positional := ldArgs.filterMap fun | .operand w => if made.contains w then none else some w | _ => none
+  let inputs ← positional.filterM fun (f : String) => do
+    unless ← System.FilePath.pathExists f do return false
+    notElfOrArchive f
+  if let some f := (named ++ inputs).head? then
+    die s!"lean-cc: this build replaces an existing file, and ld reads the linker script '{f}', whose reads lean-cc does not follow; not supported"
+  -- The other files ld looks for in its search directories.
+  for f in opsOf (ldSearchNames.filter fun n => !ldScriptNames.contains n && !ldMriNames.contains n) do
     unless ← readableFile f do
       die s!"lean-cc: this build replaces an existing file, and ld would search its directories for '{f}', which lean-cc does not follow; not supported (name it by a path to a readable file)"
-  -- The inputs that reach ld: every operand of those words.
-  let positional := ldArgs.filterMap fun | .operand w => if made.contains w then none else some w | _ => none
-  -- A section-ordering file is read as a script fragment: ld takes an
-  -- INCLUDE in it (Codex round 18 on PR #155).
-  let scripts := explicit ++ defaults ++ opsOf ["-section-ordering-file", "--section-ordering-file"] ++
-    (← positional.filterM notElfOrArchive)
-  for f in scripts do
-    unless ← System.FilePath.pathExists f do continue
-    if (← System.FilePath.metadata f).type != .file then
-      die s!"lean-cc: this build replaces an existing file, and the linker script '{f}' is not a regular file; not supported"
-    if let some w := scriptReadWord? (← IO.FS.readBinFile f) then
-      die s!"lean-cc: this build replaces an existing file, and the linker script '{f}' uses {w}, whose files and directories lean-cc does not follow; not supported"
 
 /-- Run a pre-pass command, failing with its diagnostics. -/
 def runPrePass (what : String) (args : Array String) : IO Unit := do

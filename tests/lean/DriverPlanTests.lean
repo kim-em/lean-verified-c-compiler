@@ -528,11 +528,6 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 #guard (ok ["-Lscripts", "-T", "layout.ld", "a.o"]).map forwardedReads == some ["a.o", "layout.ld"]
 #guard (ok ["-Wl,--dynamic-list=d.lst,-R,syms.o,--library-path=q", "-Wl,-dT,x.ld", "a.o"]).map forwardedReads ==
   some ["d.lst", "syms.o", "x.ld", "a.o"]
-#guard scriptReadWord? "SEARCH_DIR(\"libs\")\n".toUTF8 == some "SEARCH_DIR"
-#guard scriptReadWord? "/* x */ INCLUDE frag.ld".toUTF8 == some "INCLUDE"
-#guard scriptReadWord? "SECTIONS { .t : { INPUT_SECTION_FLAGS (SHF_ALLOC) *(.text) } }".toUTF8 == none
-#guard scriptReadWord? (ByteArray.mk #[0x2f, 0x2a, 0xe9, 0x2a, 0x2f, 0x0a] ++ "GROUP(a.o)".toUTF8) == some "GROUP"
-#guard scriptReadWord? "".toUTF8 == none
 #guard (ok ["-c", "-T", "l.ld", "a.s"]).map (ldOperandsOf · ldSearchNames true) == some []
 #guard (ok ["-T", "l.ld", "-Wl,--version-script=v.map,--retain-symbols-file=k", "a.o"]).map (ldOperandsOf · ldSearchNames true) ==
   some ["l.ld", "v.map"]
