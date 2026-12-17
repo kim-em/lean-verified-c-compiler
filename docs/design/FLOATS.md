@@ -1175,8 +1175,10 @@ are open:
   the calls' match (`exprMatch_call`, which proves `CallReady`, a ready
   call or C's silent failure, or a handoff), the call step's simulation
   (`call_reach`, the call transition and its event), and the target's
-  progress are still at `false`: `exprMatch_codeOK` (a first statement
-  of the lowered code is `StOK`) and `rel_progress` (from a matched
+  progress are still at `false`: `exprMatch_codeOK` (if the residual
+  lowered code has a first statement, it is `StOK`; it can be empty, as
+  after a true `do` condition, where the target continues by
+  `skipLoop`) and `rel_progress` (from a matched
   state that is not final, C goes wrong or gets stuck, the target
   traps, or it has a step). The expression-step theorem itself takes the
   target's step (`Lc.Step`) as a premise. `StepPartsAt`' `done`, `dec`

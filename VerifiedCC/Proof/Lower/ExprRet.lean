@@ -15,11 +15,11 @@ lowered `ret` returns the same value (`Lc.Step.retSome`, `retNone`), and
 the returns match (`MSAt.ret`): both return states hold the same
 runtime value, which satisfies `RetVal` for the function's lowered
 result type (`RetR`, which `FullRAt.ret` keeps): `.void` for no result,
-and `TyOK` of the type otherwise. That is a weak fact: `TyOK` constrains
-only values of the type's own kinds, so an indeterminate representation
-(as from `double d; return d;`) and values of other constructors satisfy
-it too. The value's delivery to the
-caller is a separate, later transition, which checks it.
+and `TyOK` of the type otherwise, a representation check: for a
+floating type it excludes integers, pointers, complex values and a
+floating value of the other format, and admits `.undef`, `.mixed` (as
+from `double d; return d;`) and `.void`. The value's delivery to the
+caller is a separate, later transition, with its own checks.
 
 Owner: lane A (`Lower.correct`).
 -/
