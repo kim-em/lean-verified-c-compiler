@@ -8544,7 +8544,12 @@ justified*):
    such an execution is not covered past that use. A direct call from a
    template to a private function of the units whose address never
    escaped is likewise the environment's violation (`CallInTarget` asks
-   for a shared function block), and is not covered. *Kept out by* `slice.asm` (tests/lean/IntakeTests.lean, the `asm` guards).
+   for a shared function block), and is not covered. In the checked
+   units, inline assembly is kept out by `slice.asm`
+   (tests/lean/IntakeTests.lean, the `asm` guards); a foreign
+   component's own assembly is a restriction on the environment that no
+   refusal of the units can see (*The decision-72 refusals*, **Not yet
+   kept out**).
 16. **Threads of the environment** (restricting the environment and
    the guarantee). A thread start (`EnvOp.threadStart`: a successful
    `thrd_create` or `pthread_create`, or a foreign component's own
