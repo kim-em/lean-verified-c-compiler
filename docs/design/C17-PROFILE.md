@@ -109,26 +109,31 @@ inductive Aliasing where
   /-- Not enforced: an object may be accessed through an lvalue of any
   type (`-fno-strict-aliasing`). -/
   | unchecked
+  deriving DecidableEq, Repr, Inhabited
 
 /-- `restrict` (6.7.3.1). -/
 inductive Restrict where
   /-- Ignored: a `restrict`-qualified pointer is an ordinary pointer. -/
   | ignored
+  deriving DecidableEq, Repr, Inhabited
 
 /-- Contraction of floating expressions (6.5p8, 7.12.2). -/
 inductive FpContract where
   /-- None: every operation rounds (`-ffp-contract=off`). -/
   | off
+  deriving DecidableEq, Repr, Inhabited
 
 /-- Iteration statements that do not terminate (6.8.5p6). -/
 inductive LoopProgress where
   /-- Kept: a side-effect-free loop that does not terminate diverges. -/
   | preserved
+  deriving DecidableEq, Repr, Inhabited
 
 /-- Signed integer overflow (6.5p5). -/
 inductive SignedOverflow where
   /-- Undefined (GCC's default, `-fno-wrapv`). -/
   | undefined
+  deriving DecidableEq, Repr, Inhabited
 
 /-- The profile of a translation unit: the choices C17 leaves to the
 implementation that GCC makes selectable by flags. -/
@@ -138,8 +143,15 @@ structure Profile where
   fpContract : FpContract
   loops : LoopProgress
   overflow : SignedOverflow
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Today's only profile. -/
+def Profile.base : Profile := ⟨.unchecked, .ignored, .off, .preserved, .undefined⟩
 ```
+
+The field inductives derive `DecidableEq`, `Repr` and `Inhabited`, so
+`Profile` can derive them, and `Compile.Opts`, which derives `Repr` and
+`Inhabited`, keeps both with a `profile` field that has no default.
 
 Each field has one constructor: the profile supports exactly today's
 choices, and an unsupported choice cannot even be written. Each
@@ -159,20 +171,22 @@ link may mix units compiled with different flags):
 structure Linked where
   target : Target
   units : List Program
-  /-- The profile of each unit, in the order of `units`. -/
-  profiles : List Profile
+  /-- The profile of each unit, by its index in `units`. -/
+  profile : Nat → Profile
 ```
 
-with a new conjunct of `Linked.WF`: `profiles : L.profiles.length =
-L.units.length`, and `Linked.profile (L) (u) : Option Profile :=
-L.profiles[u]?`. No rule reads it yet: with one value per field there is
+A function rather than a list beside `units` needs no new conjunct of
+`Linked.WF` (a list would need its length to agree with `units`', and
+every proof of `WF`, the driver's link check among them, to show it),
+and `Linked.link` composes it by shifting the second program's indices
+by the first's length. `Correctness.lean` builds it from the `Opts` of
+each unit (`srcOf`: `fun u => (units[u]?.map (·.1.profile)).getD
+Profile.base`). No rule reads it yet: with one value per field there is
 nothing to decide. The rules that will read it get the current unit from
 the context (`Ctx.act.unit`), as they get its composite table now. The
 semantics stays one relation, parameterised by the program, so no
-`Red`/`Step` signature changes.
-
-A per-unit list rather than `units : List (Profile × Program)` keeps every
-existing `L.units[u]?` use as it is.
+`Red`/`Step` signature changes, and every existing `L.units[u]?` use
+stays as it is.
 
 ### 3.3 Options, driver and the statement
 
@@ -187,16 +201,24 @@ of the five families is classified by the profile it selects.
 | `-fstrict-aliasing`, `-O2` and above | `aliasing` | `unchecked`, which refines the requested profile (it defines more programs) | accepted (as now) |
 | `-ffp-contract=off`, `-ffp-contract=on` | `fpContract` | `off` (for `on`, a refinement: it allows fewer results) | accepted (as now) |
 | `-ffp-contract=fast` | `fpContract` | `off`: requested contraction, compiled under the stricter `off`, sound by refinement | accepted (newly; Q5) |
-| `-fno-wrapv`, `-fstrict-overflow`, `-fno-trapv` | `overflow` | `undefined` | accepted (as now) |
-| `-fwrapv`, `-ftrapv`, `-fno-strict-overflow` | `overflow` | unsupported (`wraps`) | rejected (as now), with the reason naming the profile field |
-| `-ffinite-loops`, `-fno-finite-loops` | `loops` | `preserved`: requested 6.8.5p6, compiled under the stricter `preserved`, sound by refinement | accepted (newly; Q5) |
+| `-fno-wrapv`, `-fno-wrapv-pointer`, `-fstrict-overflow`, `-fno-trapv` | `overflow` | `undefined` | accepted (as now) |
+| `-fwrapv`, `-fwrapv-pointer`, `-fno-strict-overflow` | `overflow` | unsupported (`wraps`) | rejected (as now), the reason naming the missing `wraps` |
+| `-ftrapv` | `overflow` | unsupported (a trap on overflow is no planned value) | rejected (as now), the reason saying so |
+| `-fno-finite-loops` | `loops` | `preserved`, the flag's own choice | accepted (newly) |
+| `-ffinite-loops` | `loops` | `preserved`: requested 6.8.5p6, compiled under the stricter `preserved`, sound by refinement | accepted (newly; Q5) |
 
-So two verdicts change (Q5): `-ffp-contract=fast` and `-ffinite-loops`
-are accepted, since the supported profile is more defined than what
-they ask for, so the output is one of the behaviours the requested
-semantics allows. The rejection messages for `-fwrapv` and its kin name
-the field and the missing constructor, and `docs/DRIVER.md` gets the
-table.
+So three verdicts change, all to accepted: `-fno-finite-loops` (which
+selects `preserved` itself, and which the driver did not know), and, by
+Q5, `-ffp-contract=fast` and `-ffinite-loops`, since the supported
+profile is more defined than what they ask for, so the output is one of
+the behaviours the requested semantics allows. The rejection messages
+for `-fwrapv` and its kin name the missing constructor, `-ftrapv`'s says
+that no value traps, and `docs/DRIVER.md` gets the table. The tests
+follow: `tests/lean/DriverPlanTests.lean` replaces its `-ffp-contract=fast`
+rejection with a check of the profile each of these flags selects, and
+`tests/driver/flags.sh` moves `-ffp-contract=fast` from the rejected
+flags to the accepted ones, with both loop flags, `-fstrict-aliasing`
+and `-ffp-contract=on`.
 
 **The statement change** (Correctness.lean, waits for Kim):
 
@@ -252,11 +274,15 @@ Carrying the tables makes every attribute a function of the block alone
 
 ```lean
 inductive BlockKind where
-  | object                                  -- was `object (writable : Bool)`
+  /-- An object. `writable` is `false` only for storage with no declared
+  type that is read-only all the same (`EnvStatic`'s read-only blocks):
+  a typed block's `const` comes from its type (`ConstAt`). -/
+  | object (writable : Bool)
   /-- Mergeable read-only storage (decision 49:d): a string literal
   (6.4.5p7) or a compound literal of `const` type (6.5.2.5p7). Writing
   it is undefined because of the kind; two such blocks may overlap where
-  their bytes agree. Its type stays as declared (`char[N]`). -/
+  their bytes agree. Its type stays as declared (`char[N]`, or the wide
+  literal's element type). -/
   | mergeable
   | function (unit : Option Nat) (sym : String)
 
@@ -336,7 +362,7 @@ and the block-level forms, with the untyped case:
 def Block.ConstAt (blk : Block) (j : Nat) : Prop :=
   match blk.ty with | some O => C.ConstAt O blk.size j | none => False
 def Block.WritableAt (blk : Block) (off n : Nat) : Prop :=
-  blk.kind = .object ∧ ∀ j, off ≤ j → j < off + n → ¬ blk.ConstAt j
+  blk.kind = .object true ∧ ∀ j, off ≤ j → j < off + n → ¬ blk.ConstAt j
 -- likewise Block.VolatileAt, Block.AtomicAt, Block.MemLoc
 ```
 
@@ -380,8 +406,15 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   **struct-inherited-volatility** and **init-inherited-vol**: `Leaf`
   carries the inherited qualifiers, so `Step.initStore`, `initZero`,
   `initZeroVol` and `initZeroSplit` make a volatile write exactly where
-  the initialised scalar's byte is `VolatileAt` (`volatile struct Outer
-  o = {.inner = seed, .flag = 1}` writes `flag` as a volatile store), and
+  the initialised subobject is volatile, judged by its path: the
+  frontend's designation of the subobject (the step's offset and type,
+  through `Leaf` with the qualifiers inherited along it), not by
+  `VolatileAt`. So `volatile struct Outer o = {.inner = seed, .flag = 1}`
+  writes `flag` as a volatile store, and `union U { int i; volatile int
+  v; } u = {.v = 1};` writes `v` as one, though `i` covers the same
+  bytes and `VolatileAt` is false there. `VolatileAt`, every leaf, is for
+  the accesses whose subobject is not known (an lvalue of another type,
+  a byte copy), and
   a store reaching a volatile object through a non-volatile structure
   lvalue becomes a rule (today: outside the domain). The order of those
   writes is #212's (initialiser store order), which these rules follow.
@@ -400,25 +433,33 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   declared `char` member needs the pointer's designated subobject, which
   `Leaf` will supply.
 - **Effective type** (`Block.eff`): the field only, `none` everywhere
-  (Q3 ruling). The PR that enforces 6.5p7 makes `Mem.Store` and
-  `Mem.StoreAgg` of a non-character lvalue into a block with `ty = none`
-  set the bytes written to `(T, i)`, and `memcpy` and `CasWriteBack` copy
-  the source's tags (6.5p6), with the `Load` premise that reads them.
+  (Q3 ruling). The PR that enforces 6.5p7 checks every access by a
+  non-character lvalue, stores as well as loads (6.5p7 speaks of
+  accesses, and 3.1 makes a modification one): against the declared
+  type, through `Leaf`, in a block with `ty = some _`, and against the
+  tags in one with `ty = none`. A store by a non-character lvalue into
+  storage with no declared type is no violation: it sets the bytes
+  written to `(T, i)` (6.5p6). `memcpy`, `memmove`, a character-wise
+  copy and `CasWriteBack` give the destination bytes the source's
+  effective type (6.5p6), read from the source's `ty` through `Leaf`
+  when it has one (`memcpy` from a declared `int` into allocated storage
+  makes those bytes `int`'s) and from its tags otherwise.
 
 ### 4.5 Allocation sites
 
 | Site | `ty` | `kind` |
 |---|---|---|
-| symbol defined by a unit (`InitBlock.objUnit`) | its definition's type | `object` |
-| object no unit defines (`InitBlock.objEnv`) | the declaration's type (all compatible, same qualifiers, 6.2.7p2) | `object` |
+| symbol defined by a unit (`InitBlock.objUnit`) | its definition's type | `object true` |
+| object no unit defines (`InitBlock.objEnv`) | the declaration's type (all compatible, same qualifiers, 6.2.7p2) | `object true` |
 | function (`fnUnit`, `fnEnv`) | `none` | `function` |
-| string literal (`StrBlock`) | `char[N]` (6.4.5p6) | `mergeable` |
-| automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object` |
-| compound literal (`Red.litStart*`) | its type | `mergeable` if its type is `const` (6.5.2.5p7), else `object` |
-| VLA (#157) | its type, the block's size giving the length | `object` |
-| `alloca` (#157), environment allocation (`EnvOps.alloc`), environment's private static storage (`EnvStatic`), argument strings (`Mem.allocArg`) | `none` | `object` |
-| TLS instances (#156) | their template's type | `object` |
-| IR slots (`AllocSlots`, both IRs) | the source object's type, copied by lowering (replaces `SlotDecl.writable`) | `object` |
+| string literal (`StrBlock`) | `T[N]`, `T` the literal's element type from `StringData` (`char`, `wchar_t`, `char16_t` or `char32_t`, 6.4.5p6) | `mergeable` |
+| automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object true` |
+| compound literal (`Red.litStart*`) | its type | `mergeable` if its type is `const` (6.5.2.5p7), else `object true` |
+| VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5: the size is fixed then), so `int a[m][n]` records both dimensions and with them the row stride; the block's size is their product | `object true` |
+| `alloca` (#157), environment allocation (`EnvOps.alloc`), argument strings (`Mem.allocArg`) | `none` | `object true` |
+| environment's private static storage (`EnvStatic`) | `none` | as `EnvStatic` admits today: `object true`, or `object false` for read-only storage (a foreign `static const int` reachable through an exported pointer) |
+| TLS instances (#156) | their template's type | `object true` |
+| IR slots (`AllocSlots`, both IRs) | the source object's type, copied by lowering (replaces `SlotDecl.writable`) | `object true` |
 
 ## 5. Part 4: one `AByte` redesign
 
@@ -456,17 +497,25 @@ inductive AByte where
 byte `j` of the new block `undef ⟨m.undefNext, j⟩` and advances it, and a
 store of an indeterminate or partly determinate value (`encode` of
 `undef`, `mixed`, `agg`) gives its indeterminate bytes fresh identities in
-the same way. `Ptr` stays in `Spike/Mem.lean` until decision 52 moves it.
+the same way (an aggregate's padding keeps `PadStore`'s integer bytes,
+section 5.2). `Ptr` stays in `Spike/Mem.lean` until decision 52 moves it.
 
 ### 5.2 What the identities and bits give
 
 - **Tagged undefined bytes and cas-padding.** A compare-exchange
   compares object representations (7.17.7.4p3, NOTE 1 in p4: `memcmp`).
-  Byte by byte (`ByteSame`): two integer bytes by value; two fragments as
-  `==` compares their pointers (as #165's `AtomicSame.ptr`); two
-  indeterminate bytes (or bits) with the same identity are the same; any
-  other pair with an indeterminate side has an unspecified outcome
-  (either). So a strong compare-exchange over never-written padding may
+  Bit by bit (`ByteSame`): a determinate bit by its value, where a
+  fragment `frag p i` has the bits of byte `i` of `p`'s address once
+  placed (as `Mem.intByte` reads it), so a fragment and an integer byte
+  with the same bits are the same, and two fragments of one pointer at
+  different indices compare by those bytes, not by pointer equality; two
+  indeterminate bits are the same when they have the same identity and
+  bit index; any other pair with an indeterminate bit has an unspecified
+  outcome (either). Determinate bits are compared on their own, so a
+  `bits` byte matches an integer byte that agrees on its determinate bits
+  only if its other bits may also match. Tests cover a fragment against
+  an integer byte with its bits, two fragments of one pointer, and a
+  copy followed by a partial bit-field write. So a strong compare-exchange over never-written padding may
   fail once, writes the object's bytes, identities included, into
   `*expected` (#165's `CasWriteBack` copies abstract bytes already), and
   the retry compares them the same: the one-time spurious failure that
@@ -484,10 +533,16 @@ the same way. `Ptr` stays in `Spike/Mem.lean` until decision 52 moves it.
   indeterminate where they were). An ordinary read of a byte with any
   indeterminate bit is indeterminate (`intByte` is `none`), as today.
 - **Room for "unspecified".** 6.2.6.1p6 gives padding unspecified, not
-  indeterminate, values after a member store or a structure assignment.
-  Today padding keeps its bytes (a "more defined" row). A later PR can
-  give those bytes fresh identities instead, making member-wise copies
-  legal, without changing `AByte`.
+  indeterminate, values after a member store or a structure assignment:
+  a character read of it is defined and sees some value. Today a
+  whole-value store gives the padding integer bytes of its choice
+  (`PadStore`), and a member store keeps the padding's bytes (a "more
+  defined" row). Fresh identities are not the way to free the latter:
+  they would make the padding indeterminate and its character read
+  undefined. The PR that frees it lets a member store give the padding
+  next to the member arbitrary integer bytes, as `PadStore` does for a
+  whole store, so the bytes stay readable; `AByte` needs no case for
+  it.
 
 Named costs (in the convention): a `memcpy` of indeterminate bytes, and a
 compare-exchange's write-back, may not be dropped or replaced by other
@@ -499,10 +554,15 @@ indeterminate value may (it gets a fresh identity).
 `Bridge.ByteRel` gains one case, `.bits v det _, w => w &&& det = v &&&
 det`; identities are not related to machine bytes. That is enough while
 no compiled code compares indeterminate bytes (atomic aggregates are not
-in the intake). When they are, the bridge invariant adds that bytes with
-one identity have equal machine bytes, which holds because the only
-operations that duplicate an identity are byte copies the machine makes
-too.
+in the intake). When they are, the bridge invariant adds, per bit, that
+two bits indeterminate in the semantics with the same identity and bit
+index have equal machine bits. It is per bit because a copy followed by
+a partial write keeps it, where a per-byte form does not: after copying
+an indeterminate byte and writing a bit-field in one copy, both bytes
+keep the identity for their untouched bits but differ in the machine in
+the written ones, which are determinate in the semantics. It holds
+because the only operations that duplicate an identity are byte copies
+the machine makes too.
 
 ## 6. Bit-fields under the new bytes
 
@@ -522,10 +582,13 @@ After PR 4, with typed blocks and `ByteSame`:
   `.atomic _ size align` type's size, not the base's scalar chunk), and
   load, store and exchange a `Val.agg`; compare-exchange compares with
   `ByteSame` over all its bytes, padding included.
-- Larger ones (16, 24, … bytes) are calls of `libatomic`'s generic
-  `__atomic_load`, `__atomic_store`, `__atomic_exchange` and
-  `__atomic_compare_exchange`: their contracts (`Env.lean`) state the same
-  byte semantics, so they need no rule of their own.
+- Every other one, of any other size or alignment (3 bytes, 16, 24, …),
+  is a call of `libatomic`'s generic `__atomic_load`, `__atomic_store`,
+  `__atomic_exchange` and `__atomic_compare_exchange`, as GCC emits for
+  them (`__atomic_load` with size 3 for `_Atomic struct { char a[3]; }`):
+  the helper path is the complement of the lock-free cases. Their
+  contracts (`Env.lean`) state the same byte semantics, so they need no
+  rule of their own. Tests cover a 3-byte and a 16-byte aggregate.
 - A member access of an atomic structure or union is undefined
   (6.5.2.3p5), a `RedUB` rule on the lvalue's type.
 - `AggsLaidOut` checks the non-atomic type (`t.nonAtomic = .composite c →
@@ -568,7 +631,7 @@ final head.
 |---|---|---|---|
 | 1 | the convention, applied to every entry; *The profile and its costs* table | approval | none (docs only) |
 | 2 | `C.Profile`, `Linked.profiles` and its `WF` conjunct, `Opts.profile`, the driver's classification, **the Correctness.lean `srcOf` change** under "Statement change (needs Kim)" at the top of its body | approval; Kim, for the statement | small: every `C.Linked` literal (about 10 test sites, `srcOf`), `WF` producers get a `length_map` conjunct; statement-deps goldens |
-| 3 | `Layout.lean` (moves, no renames); `ObjType`, `Block.ty`, `Block.eff`, `BlockKind` without `writable`; `Leaf` and the attributes; writability per byte; volatility per byte (replacing #162's ranges if it has landed); inherited qualifiers in initialisation; IR slots carry `ty` | approval; #165 merged; #162 settled (Q1) | medium: about 90 lines in 22 proof files that use `isWritable`, `BlockKind`, `localKind`, `objKind`, `.object true/false` (Bridge `Access`, `Lemmas`, `StepWait`, `SlotLemmas`, `LiveOwner`, `EnvLemmas`; Proof `Lower/ScopeObjs`, `SimAlloc`, `Activation`, `CStep/Mem`, `CStep/Alloc`; `Main/StartBlocks`, `StartMem`, `DataImage`), mostly replacing a Boolean by the per-byte predicate with the same proof; the two IR semantics and lowering (slot types copied, so the C/IR memory equality still holds); about 300 mechanical edits in the semantic tests (`Mem.alloc` arity, block literals). The risky spot is the lowering simulation of stores, which today matches `isWritable` of equal blocks; with equal `ty` it matches `WritableAt` the same way |
+| 3 | `Layout.lean` (moves, no renames); `ObjType`, `Block.ty`, `Block.eff`, `BlockKind` with `mergeable`; `Leaf` and the attributes; writability per byte; volatility per byte (replacing #162's ranges if it has landed); inherited qualifiers in initialisation; IR slots carry `ty` | approval; #165 merged; #162 settled (Q1) | medium: about 90 lines in 22 proof files that use `isWritable`, `BlockKind`, `localKind`, `objKind`, `.object true/false` (Bridge `Access`, `Lemmas`, `StepWait`, `SlotLemmas`, `LiveOwner`, `EnvLemmas`; Proof `Lower/ScopeObjs`, `SimAlloc`, `Activation`, `CStep/Mem`, `CStep/Alloc`; `Main/StartBlocks`, `StartMem`, `DataImage`), mostly replacing a Boolean by the per-byte predicate with the same proof; the two IR semantics and lowering (slot types copied, so the C/IR memory equality still holds); about 300 mechanical edits in the semantic tests (`Mem.alloc` arity, block literals). The risky spot is the lowering simulation of stores, which today matches `isWritable` of equal blocks; with equal `ty` it matches `WritableAt` the same way |
 | 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities on value stores; per-bit determinacy in `BitField.lean` and the bit-field initialisation rules; `ByteSame` | PR 3 | medium: `.undef` appears about 200 times (about 130 in tests; the rest in `CStep/Mem`, `Lower/ExprOwn`, `Linearise/Sim`, `Progress/Pres`, both IR semantics, `Bridge/Rel`, `Bridge/Lemmas`, `Main/StartMem`); `Bridge.ByteRel` one new case; the C/IR memory equality needs both to advance `undefNext` alike, which they do while every C store is one IR store (an optimisation that splits or drops stores will need the memory relation up to renaming of identities, which it needs anyway for placements). The spike is untouched |
 | 5 | atomic aggregates (section 7) and the CAS-over-padding corollary in CONCURRENCY.md | PR 4; #165 merged | small to medium: new rules only (refused by the intake), `AggsLaidOut` with `nonAtomic` and its progress lemma (`Proof/Progress/Expr.lean`) |
 
