@@ -149,7 +149,9 @@ theorem emit_fields (h : emit o m al = .ok obj) :
   simp only [] at h
   split at h
   · split at h
-    · cases h; exact ⟨rfl, rfl, rfl⟩
+    · split at h
+      · cases h; exact ⟨rfl, rfl, rfl⟩
+      · cases h
     · cases h
   · cases h
 
