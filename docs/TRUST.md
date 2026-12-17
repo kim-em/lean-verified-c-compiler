@@ -1220,7 +1220,9 @@ concurrency PRs land.
   page's mapping, no live allocation or reservation remains on it and
   no other thread's store buffer holds a store to it,
   the allocator's silent writes after a `free` included. The source
-  sees no such store, so it has no verdict to give.
+  sees no such store, so it has no verdict to give. The unmapping call
+  also drains the unmapping thread's whole store buffer, not only its
+  stores to the page (CONCURRENCY.md 5.2).
 - **The pinned runtime**: `libatomic.so.1.2.0` from the package
   `libatomic-14.2.1-7.amzn2023.0.3.x86_64`, SHA-256
   `02fef229ee9bee4d3373d21857c92da7b90b054af70dcd3a87620031975f4ae8`,
