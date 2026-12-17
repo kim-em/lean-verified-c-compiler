@@ -6,9 +6,9 @@ import VerifiedCCSpec.C.Mem
 import VerifiedCCSpec.C.Float
 import VerifiedCCSpec.C.Complex
 import VerifiedCCSpec.C.SmallGaps
-import CFrontend.Ast.Program
+import LeanCFrontend.Ast.Program
 import VerifiedCCSpec.C.Vla
-import CFrontend.Check.WellTyped
+import LeanCFrontend.Check.WellTyped
 
 /-!
 # Types, integer arithmetic, conversions and ABI values
@@ -25,7 +25,7 @@ environment (`docs/C-SEMANTICS.md`, *Values*, *Integers*, *Conversions*,
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### Scalar types -/
 
@@ -594,7 +594,7 @@ keeps on an element type at any depth (`Quals.align`, from an `aligned`
 attribute on a typedef, a GCC extension). -/
 def innerAlign (T : Target) : CType → Nat
   | .array (.mk t q _) _ => max q.align (innerAlign T t)
-  | t => ((scalarAlign T t).orElse fun _ => CFrontend.Check.alignOfTy T default t).getD 1
+  | t => ((scalarAlign T t).orElse fun _ => LeanCFrontend.Check.alignOfTy T default t).getD 1
   termination_by structural t => t
 
 /-- The alignment a pointer to `q` must have (C11 6.3.2.3p7): that of an
@@ -679,7 +679,8 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
   /-- A floating value to an integer type of at most 64 bits other than
   `_Bool` (C11 6.3.1.4p1, `fltToInt`; the wider types are `fltToWide`,
   as for `intToFlt` and `wideToFlt`): undefined when the truncated value is out of
-  range, and for a NaN or an infinity, so there is no rule for those.
+  range (6.3.1.4p1), and for a NaN or an infinity (outside its finite
+values; C11 4p2), so there is no rule for those.
   Conversion to `_Bool` is `toBool` (6.3.1.2). -/
   | fltToInt {k src dst fk f k₂ v r} : (k = .assign ∨ k = .cast) → src = .float fk → fltFmt T fk = some f →
       dst = .int k₂ → k₂ ≠ .bool → T.intWidth k₂ ≤ 64 → fltToInt T k₂ f v = some r →
@@ -762,7 +763,8 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
       Conv T m k src dst (.int v) m r
   /-- A floating value to an integer type of more than 64 bits (C11
   6.3.1.4p1, `fltToInt`, whose range is the type's): undefined when the
-  truncated value is out of range, and for a NaN or an infinity. -/
+  truncated value is out of range, and for a NaN or an infinity (outside
+  6.3.1.4p1's finite values; C11 4p2). -/
   | fltToWide {k src dst fk f k₂ v r} : (k = .assign ∨ k = .cast) → src = .float fk → fltFmt T fk = some f →
       dst = .int k₂ → 64 < T.intWidth k₂ → fltToInt T k₂ f v = some r →
       Conv T m k src dst v m (.int r)

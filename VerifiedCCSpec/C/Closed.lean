@@ -37,7 +37,7 @@ arguments*.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.Sem
 
 /-- Link two sets of translation units: the units of both, the first's

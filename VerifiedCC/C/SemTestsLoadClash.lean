@@ -47,7 +47,7 @@ same check as with the load's (`bfClash_read`), and
 
 namespace VerifiedCC.C.SemTestsLoadClash
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 /-! ### Fixtures -/

@@ -50,7 +50,7 @@ with at most two operands (no held read, `Red.compoundHeld`), has no
 step if it has none but `Red.defer`'s (docs/C-SEMANTICS.md, *Deferred
 stores and early reads*): that rule steps only where another steps to a
 value. -/
-theorem noStep_of_imm {X : Ctx} {n : CFrontend.Ast.ExprNode} {ty : CFrontend.Ast.QualType} {kids : List RExpr} {m : Mem}
+theorem noStep_of_imm {X : Ctx} {n : LeanCFrontend.Ast.ExprNode} {ty : LeanCFrontend.Ast.QualType} {kids : List RExpr} {m : Mem}
     (hk : ∀ k ∈ kids, k.done.isSome) (hl : kids.length ≤ 2)
     (h : ∀ r' m', Red X (.op n ty kids) m r' m' → (∀ st e, r' ≠ .pend st e) → False) :
     ∀ r' m', ¬ Red X (.op n ty kids) m r' m' := by
@@ -65,7 +65,7 @@ theorem noStep_of_imm {X : Ctx} {n : CFrontend.Ast.ExprNode} {ty : CFrontend.Ast
 
 /-- `noStep_of_imm`'s converse form: a step of such a redex gives one to
 no pending store. -/
-theorem nonPend_of_imm {X : Ctx} {n : CFrontend.Ast.ExprNode} {ty : CFrontend.Ast.QualType} {kids : List RExpr}
+theorem nonPend_of_imm {X : Ctx} {n : LeanCFrontend.Ast.ExprNode} {ty : LeanCFrontend.Ast.QualType} {kids : List RExpr}
     {m : Mem} {r' : RExpr} {m' : Mem} (hk : ∀ k ∈ kids, k.done.isSome) (hl : kids.length ≤ 2)
     (h : Red X (.op n ty kids) m r' m') :
     ∃ r'' m'', Red X (.op n ty kids) m r'' m'' ∧ ∀ st e, r'' ≠ .pend st e :=
@@ -85,7 +85,7 @@ end VerifiedCC.C
 
 namespace VerifiedCC.C.SemTests
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 abbrev T : Target := Target.x86_64_linux
 
@@ -282,7 +282,7 @@ def fd (n : String) (l : Linkage) (d : FunctionDef) (b : Option FunctionBody) : 
   { name := n, symbol := n, type := addTy, linkage := l, definition := d, isInline := false, noreturn := false,
     body := b, loc := default }
 
-def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc := default }, intTy, false⟩
+def param (x : String) : Param := ⟨{ name := x, type := intTy, align := 4, loc := default }, intTy, false, none⟩
 
 def addBody : FunctionBody := { params := #[param "a", param "b"], locals := #[], body := .ret none }
 

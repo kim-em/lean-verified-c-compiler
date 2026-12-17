@@ -81,7 +81,7 @@ reject their mutations. The frontend-parsed tests are in
 
 namespace VerifiedCC.C.SemTestsLinkAttrs
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1
 
 /-! ### Fixtures -/

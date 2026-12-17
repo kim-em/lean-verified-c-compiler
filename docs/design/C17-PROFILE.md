@@ -235,7 +235,7 @@ or not it adds a second value, makes `srcL` take the profile (as
 
 The attributes are needed by `Mem.Store` (writability), so the layout
 functions must sit below `Mem.lean`. A new module
-`VerifiedCCSpec/C/Layout.lean` (imports `CFrontend.Ast.Program` only)
+`VerifiedCCSpec/C/Layout.lean` (imports `LeanCFrontend.Ast.Program` only)
 takes the layout definitions now in `Value.lean`, `Float.lean`,
 `Complex.lean` and `Mem.lean` (`objSize`, `objAlign`, `layoutSize`,
 `memberCovers`, `PadAt`, `LaidOut`, `FFmt`, `fltFmt`, `cplxFmt` and

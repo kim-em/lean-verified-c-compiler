@@ -38,7 +38,7 @@ mutation (docs/design/MUTATIONS.md, *PR 10 review 3, C semantics*):
 
 namespace VerifiedCC.C.SemTestsR3
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests VerifiedCC.C.SemTestsR1 VerifiedCC.C.SemTestsR2
 
 -- The trace before a step: the tests hold after any.
@@ -267,7 +267,7 @@ theorem const_local_readonly (m : Mem) (a' : Act) (m' : Mem) (bs : List BlockId)
         subst hb
         simp [localKind, constObj, constX, constInt, Block.isWritable] at hw
 
-def constParam : Param := ⟨constX, intTy, false⟩
+def constParam : Param := ⟨constX, intTy, false, none⟩
 
 /-- The same for a `const int x` parameter, after its argument is
 assigned on entry (C11 6.9.1p10). -/
