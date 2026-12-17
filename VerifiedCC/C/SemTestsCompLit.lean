@@ -238,9 +238,9 @@ theorem lit_int_runs :
       Red (XL intTy) (.op (litN #[st7]) intTy [.op (litN ⟨[st7]⟩) intTy [.val (.int 7) []], op1 intTy]) litMem
         (.op (litN #[st7]) intTy [.val .void [], .val (.int 7) []]) litMem ∧
       (∃ m', Red (XL intTy) (.op (litN #[st7]) intTy [.val .void [], .val (.int 7) []]) litMem
-        (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false⟩]]) m') ∧
-      ∀ m, Red (XL intTy) (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false⟩]]) m
-        (.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false, false⟩]) m :=
+        (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m') ∧
+      ∀ m, Red (XL intTy) (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m
+        (.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false, false, .plain⟩]) m :=
   ⟨.litStart rfl rfl rfl (noVol_int _) (noRange1 _ fun _ _ h => by cases h; exact noAssign_seven),
     .litPick (i := 0) rfl rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl (slots_open slots_nil),
     .litEval,
@@ -262,9 +262,9 @@ footprint the literal designates its object with (`Red.litStore`), and
 the increment's store does not clash with it (`WriteClash`). -/
 theorem lit_incr_defined :
     Red (XL intTy) (.op (litN #[.store #[] (ex (.intConst 1))]) intTy [.val .void [], .val (.int 1) []]) (litMem)
-        (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false⟩]]) init1 ∧
-    ∃ m', Red (XL intTy) (.op incLit intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false, false⟩]]) init1
-      (.val (.int 2) [⟨true, 0, 0, 4, true, false, false⟩, ⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]) m' := by
+        (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) init1 ∧
+    ∃ m', Red (XL intTy) (.op incLit intTy [.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) init1
+      (.val (.int 2) [⟨true, 0, 0, 4, true, false, false, .plain⟩, ⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]) m' := by
   refine ⟨.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (al4 true)) rfl rfl) slots_nil, ?_⟩
   have hb : init1.blocks 0 = some (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) := by
@@ -284,9 +284,9 @@ theorem lit_incr_defined :
 pointer to a pointer to a VLA): the pointer value is stored, an 8-byte
 write. -/
 theorem lit_ptr_runs :
-    ∃ m', Red (XL ptrPtrTy) (.op (litN #[st7]) ptrPtrTy [.val .void [⟨false, 1, 0, 8, false, false, false⟩],
+    ∃ m', Red (XL ptrPtrTy) (.op (litN #[st7]) ptrPtrTy [.val .void [⟨false, 1, 0, 8, false, false, false, .plain⟩],
         .val (.ptr (.blk 1 0)) []]) (litMem)
-      (.op (litN ⟨[]⟩) ptrPtrTy [.val .void [⟨false, 1, 0, 8, false, false, false⟩, ⟨true, 0, 0, 8, true, false, false⟩]]) m' :=
+      (.op (litN ⟨[]⟩) ptrPtrTy [.val .void [⟨false, 1, 0, 8, false, false, false, .plain⟩, ⟨true, 0, 0, 8, true, false, false, .plain⟩]]) m' :=
   ⟨_, .litStore (c := .ptr) (al := 8) rfl rfl rfl rfl rfl rfl
     (.mk (.blk (blk := obj16 (fun _ => .undef)) rfl rfl rfl (by decide)
       (aligned_of _ 0 (obj16 (fun _ => .undef)) 0 8 rfl (by decide) (by decide))) rfl rfl) slots_nil⟩
@@ -364,7 +364,7 @@ held value of the first slot, and the second slot's value is kept for
 the next write. -/
 theorem lit_write_first (a b : Ast.Expr) (u v : Val) (fp : Footprint) (r' : RExpr) (m' : Mem)
     (h : Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void fp, .val u [], .val v []]) litMem r' m') :
-    r' = .op (litN ⟨[stB b]⟩) int2Ty [.val .void (fp ++ [⟨true, 0, 0, 4, true, false, false⟩]), .val v []] := by
+    r' = .op (litN ⟨[stB b]⟩) int2Ty [.val .void (fp ++ [⟨true, 0, 0, 4, true, false, false, .plain⟩]), .val v []] := by
   cases h with
   | pendLift hl => simp [liftThrough, litN] at hl
   | compoundDrop hl => simp [compoundLhs, litN] at hl
@@ -531,9 +531,9 @@ theorem lit_zero_conflicts_alias (E : EnvSpec) (log : List Event) (c : ExprCont)
         [.op (.conv .lvalue (yOf le) false false) SemTestsStructs.longTy
           [.op (.member le 0 2) SemTestsStructs.longTy [.op (litN #[.store #[.member 0 2] seven]) ptTy
             [.val .void (byteWrites 0 4 4), op1 ptTy]]],
-        .val (.int 0) [⟨false, 0, 4, 4, false, false, false⟩]]) c k (actOf ptTy) stk m) none .wrong :=
+        .val (.int 0) [⟨false, 0, 4, 4, false, false, false, .plain⟩]]) c k (actOf ptTy) stk m) none .wrong :=
   .exprConflictUB ⟨_, _, _, .val .void [], .val .void [], .here, 0, 1, _, _, by decide, rfl, rfl,
-    ⟨⟨true, 0, 4, 1, true, false, true⟩, by simp [RExpr.touched, touchedList, byteWrites, List.range, List.range.loop], _,
+    ⟨⟨true, 0, 4, 1, true, false, true, .plain⟩, by simp [RExpr.touched, touchedList, byteWrites, List.range, List.range.loop], _,
       List.mem_singleton_self _,
       ⟨rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inl rfl⟩⟩
 
@@ -593,9 +593,9 @@ in the footprint, byte by byte, so they meet the 4-byte read of element
 theorem lit_zero_array_alias (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame)
     (m : Mem) :
     Step LS E log (.expr (.op plusNode intTy [.op (litN ⟨[]⟩) int2Ty [.val .void (byteWrites 0 0 8)],
-        .val (.int 0) [⟨false, 0, 4, 4, false, false, false⟩]]) c k (actOf int2Ty) stk m) none .wrong :=
+        .val (.int 0) [⟨false, 0, 4, 4, false, false, false, .plain⟩]]) c k (actOf int2Ty) stk m) none .wrong :=
   .exprConflictUB ⟨_, _, _, .val .void [], .val .void [], .here, 0, 1, _, _, by decide, rfl, rfl,
-    ⟨⟨true, 0, 4, 1, true, false, true⟩, by simp [RExpr.touched, touchedList, byteWrites, List.range, List.range.loop], _,
+    ⟨⟨true, 0, 4, 1, true, false, true, .plain⟩, by simp [RExpr.touched, touchedList, byteWrites, List.range, List.range.loop], _,
       List.mem_singleton_self _,
       ⟨rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inl rfl⟩⟩
 
@@ -945,7 +945,7 @@ theorem lit_goto_same_object (E : EnvSpec) (log : List Event) (stk : List Frame)
     Step SemTestsR1.LU E log (.stmt (.goto "B") kOuter actF stk m) none
       (.stmt (.label "B" sx) (.seq [inner, .goto "L"] (.endBlock [0] (.endBlock [] .stop))) actF stk m) ∧
     (∃ m', Red ⟨SemTestsR1.LU, actF⟩ (.op (.compoundLit "x" #[.store #[] e]) intTy [.val .void [], .val (.int 2) []])
-        init1 (.op (.compoundLit "x" ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false⟩]]) m' ∧
+        init1 (.op (.compoundLit "x" ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m' ∧
       (m'.blocks 0).map (fun blk => Mem.getBytes blk 0 4) = some ((bytesOfInt 4 2).map .int)) ∧
     ∀ fp m, Red ⟨SemTestsR1.LU, actF⟩ (.op (.compoundLit "x" ⟨[]⟩) intTy [.val .void fp]) m (.loc (.blk 0 0) fp) m := by
   have hb : init1.blocks 0 = some (Mem.setBytes (obj16 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) := by
@@ -976,7 +976,7 @@ the same block and designates it again (`p`). So `p == q` (both
 theorem lit_p15_twice (E : EnvSpec) (log : List Event) (stk : List Frame) (e : Ast.Expr)
     (he : ∀ l r ty cat loc, e ≠ .mk (.assign l r) ty cat loc) :
     let X : Ctx := ⟨SemTestsR1.LU, actF⟩
-    let w : Touch := ⟨true, 0, 0, 4, true, false, false⟩
+    let w : Touch := ⟨true, 0, 0, 4, true, false, false, .plain⟩
     let o : RExpr := litOpen "x" intTy
     -- the first evaluation
     Red X (.src (.mk (p15Lit e) intTy .lvalue default)) litMem (.op (p15Lit e) intTy [.val .void [], o]) litMem ∧
@@ -1052,7 +1052,7 @@ theorem lit_reeval_multi_starts (a b : Ast.Expr) (ha : ∀ l r ty cat loc, a ≠
 leaves element 1 with the earlier instance's bytes until its own write. -/
 theorem lit_reeval_keeps_later (a b : Ast.Expr) :
     ∃ m', Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void [], .val (.int 5) [], op1 int2Ty]) oldMem
-        (.op (litN ⟨[stB b]⟩) int2Ty [.val .void [⟨true, 0, 0, 4, true, false, false⟩], op1 int2Ty]) m' ∧
+        (.op (litN ⟨[stB b]⟩) int2Ty [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩], op1 int2Ty]) m' ∧
       (m'.blocks 0).map (fun blk => Mem.getBytes blk 4 4) = some (List.replicate 4 (.int 1)) :=
   ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
       (.mk (.blk (blk := obj16 (fun _ => .int 1)) rfl rfl rfl (by decide)
@@ -1257,13 +1257,13 @@ theorem lit_p15_struct (e : Ast.Expr)
     ∃ m₁, Red XS (litSrc sTy #[.store #[.member 0 0] e]) (litMem)
         (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void [], litOpen litName sTy]) m₁ ∧
     ∃ m₂, Red XS (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void [], .val (.int 0) []]) m₁
-        (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true, false, false⟩]]) m₂ ∧
-      Red XS (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true, false, false⟩]]) m₂ (.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false, false⟩]) m₂ ∧
+        (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m₂ ∧
+      Red XS (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m₂ (.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false, false, .plain⟩]) m₂ ∧
     ∃ m₃, Red XS (litSrc sTy #[.store #[.member 0 0] e]) m₂
         (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void [], litOpen litName sTy]) m₃ ∧
     ∃ m₄, Red XS (.op (litN #[.store #[.member 0 0] e]) sTy [.val .void [], .val (.int 1) []]) m₃
-        (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true, false, false⟩]]) m₄ ∧
-      Red XS (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true, false, false⟩]]) m₄ (.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false, false⟩]) m₄ ∧
+        (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m₄ ∧
+      Red XS (.op (litN ⟨[]⟩) sTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m₄ (.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false, false, .plain⟩]) m₄ ∧
       (m₄.blocks 0).map (fun blk => Mem.getBytes blk 0 4) = some ((bytesOfInt 4 1).map .int) := by
   refine ⟨_, .litStartAgg (n := 4) (blk := obj16 (fun _ => .undef)) rfl rfl rfl noVol_s (.inr noConst_s) rfl rfl rfl
       (by simp [Mem.setBytes, obj16] <;> decide) noMis_s (noRange1 _ fun _ _ h => by cases h; exact he) noFlex_s, _,
@@ -1330,7 +1330,7 @@ store into it has no step (`Mem.Store` needs a writable block), so is
 undefined. -/
 theorem lit_const_init :
     Red (XL constIntTy) (.op (litN #[st7]) constIntTy [.val .void [], .val (.int 7) []]) (litMem false)
-        (.op (litN ⟨[]⟩) constIntTy [.val .void [⟨true, 0, 0, 4, true, false, false⟩]]) constInit ∧
+        (.op (litN ⟨[]⟩) constIntTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) constInit ∧
       ∀ v b off m'', ¬ Mem.Store constInit (.int 4 true) 4 (.blk 0 0) v b off m'' := by
   refine ⟨.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (al4 false)) rfl rfl) slots_nil, ?_⟩
@@ -1347,8 +1347,8 @@ literal's footprint, unsequenced with the read of `i` in the other
 operand (the initialiser is not a full expression, 6.8p4), so undefined
 (6.5p2). -/
 theorem lit_init_conflict_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem) :
-    Step LS E log (.expr (.op plusNode intTy [.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 1, 0, 4, false, false, false⟩]],
-        .val (.int 0) [⟨false, 1, 0, 4, false, false, false⟩]]) c k (actOf intTy) stk m) none .wrong :=
+    Step LS E log (.expr (.op plusNode intTy [.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 1, 0, 4, false, false, false, .plain⟩]],
+        .val (.int 0) [⟨false, 1, 0, 4, false, false, false, .plain⟩]]) c k (actOf intTy) stk m) none .wrong :=
   .exprConflictUB ⟨_, _, _, .val .void [], .val .void [], .here, 0, 1, _, _, by decide, rfl, rfl,
     by simp [Conflict, RExpr.touched, touchedList, Touch.Same]⟩
 
@@ -1358,13 +1358,13 @@ first is held and written (their footprints settled), conflicts with
 nothing, and its value is then held for the second write. -/
 theorem lit_inits_no_conflict (e : Ast.Expr) :
     ¬ ExprConflict (.op (litN ⟨[stB e]⟩) int2Ty [.seqd (litN ⟨[stB e]⟩) int2Ty
-        [⟨true, 1, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩]
-        (.val (.int 1) [⟨true, 1, 0, 4, false, false, false⟩]), op1 int2Ty]) ∧
+        [⟨true, 1, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩]
+        (.val (.int 1) [⟨true, 1, 0, 4, false, false, false, .plain⟩]), op1 int2Ty]) ∧
       Red (XL int2Ty) (.seqd (litN ⟨[stB e]⟩) int2Ty
-          [⟨true, 1, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩]
-          (.val (.int 1) [⟨true, 1, 0, 4, false, false, false⟩])) litMem
+          [⟨true, 1, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩]
+          (.val (.int 1) [⟨true, 1, 0, 4, false, false, false, .plain⟩])) litMem
         (.op (litN ⟨[stB e]⟩) int2Ty [.val (.int 1)
-          [⟨true, 1, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, true, false, false⟩, ⟨true, 1, 0, 4, false, false, false⟩]])
+          [⟨true, 1, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, false, .plain⟩]])
         litMem := by
   refine ⟨?_, .litEval⟩
   rintro ⟨n, ty, kids, r', e', hp, i, j, ki, kj, hne, hi, hj, hc⟩
@@ -1528,7 +1528,7 @@ theorem stmt_expr_value (E : EnvSpec) (log : List Event) (body : List Stmt) (c :
         (.stmtExpr [5] (some three) body (.op plusNode intTy [.hole [], .val (.int 1) []]) c k) a stk m) none
       (.expr (.src three) .stmtVal
         (.stmtExpr [5] (some three) body (.op plusNode intTy [.hole [], .val (.int 1) []]) c k) a stk m) ∧
-    Step LS E log (.expr (.val (.int 3) [⟨false, 1, 0, 4, false, false, false⟩]) .stmtVal
+    Step LS E log (.expr (.val (.int 3) [⟨false, 1, 0, 4, false, false, false, .plain⟩]) .stmtVal
         (.stmtExpr [5] (some three) body (.op plusNode intTy [.hole [], .val (.int 1) []]) c k) a stk m) none
       (.expr (.op plusNode intTy [.val (.int 3) [], .val (.int 1) []]) c k a stk (m.freeAll [5])) :=
   ⟨.stmtExprEnd, .stmtExprVal (.kid (i := 0) rfl .here)⟩
@@ -1538,11 +1538,11 @@ interleaved with the increment (GCC), and is in no footprint of the
 enclosing expression, so the addition is defined; `i++ + i` is not. -/
 theorem stmt_expr_no_leak (E : EnvSpec) (log : List Event) (body : List Stmt) (c : ExprCont) (k : Cont) (a : Act)
     (stk : List Frame) (m : Mem) :
-    Step LS E log (.expr (.val (.int 0) [⟨false, 1, 0, 4, false, false, false⟩]) .stmtVal
-        (.stmtExpr [] none body (.op plusNode intTy [.val (.int 0) [⟨true, 1, 0, 4, false, false, false⟩], .hole []]) c k) a stk m)
-      none (.expr (.op plusNode intTy [.val (.int 0) [⟨true, 1, 0, 4, false, false, false⟩], .val (.int 0) []]) c k a stk m) ∧
-    ¬ KidsConflict [.val (.int 0) [⟨true, 1, 0, 4, false, false, false⟩], .val (.int 0) []] ∧
-    KidsConflict [.val (.int 0) [⟨true, 1, 0, 4, false, false, false⟩], .val (.int 0) [⟨false, 1, 0, 4, false, false, false⟩]] := by
+    Step LS E log (.expr (.val (.int 0) [⟨false, 1, 0, 4, false, false, false, .plain⟩]) .stmtVal
+        (.stmtExpr [] none body (.op plusNode intTy [.val (.int 0) [⟨true, 1, 0, 4, false, false, false, .plain⟩], .hole []]) c k) a stk m)
+      none (.expr (.op plusNode intTy [.val (.int 0) [⟨true, 1, 0, 4, false, false, false, .plain⟩], .val (.int 0) []]) c k a stk m) ∧
+    ¬ KidsConflict [.val (.int 0) [⟨true, 1, 0, 4, false, false, false, .plain⟩], .val (.int 0) []] ∧
+    KidsConflict [.val (.int 0) [⟨true, 1, 0, 4, false, false, false, .plain⟩], .val (.int 0) [⟨false, 1, 0, 4, false, false, false, .plain⟩]] := by
   refine ⟨.stmtExprVal (.kid (i := 1) rfl .here), ?_,
     ⟨0, 1, _, _, by decide, rfl, rfl, by simp [Conflict, RExpr.touched, Touch.Same]⟩⟩
   rintro ⟨i, j, ki, kj, hne, hi, hj, x, hx, y, hy, -⟩

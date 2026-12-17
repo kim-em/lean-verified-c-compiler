@@ -130,8 +130,8 @@ def ovfpN (o : OverflowOp) (sg : Bool) (w : Nat) (c : Ast.Expr := ex (.intConst 
 /-- `__builtin_add_overflow_p(INT_MAX, 1, (int)0)`: 1, it does not fit;
 the operands' accesses are settled when the builtin returns. -/
 theorem ovfp_step (m : Mem) :
-    Red ctxA (.op (ovfpN .add true 32) boolTy [.val (.int 2147483647) [⟨false, 0, 0, 4, false, false, false⟩], .val (.int 1) []]) m
-      (.val (.int 1) [⟨false, 0, 0, 4, true, true, false⟩]) m :=
+    Red ctxA (.op (ovfpN .add true 32) boolTy [.val (.int 2147483647) [⟨false, 0, 0, 4, false, false, false, .plain⟩], .val (.int 1) []]) m
+      (.val (.int 1) [⟨false, 0, 0, 4, true, true, false, .plain⟩]) m :=
   .overflowP (noConflict_nil_right _)
 
 /-- `__builtin_mul_overflow_p(65535, 65537, (unsigned)0)`: 0, it fits. -/
@@ -153,7 +153,7 @@ theorem ovfp_no_store (m m' : Mem) (r : RExpr) :
 /-- `__builtin_add_overflow_p(i++, i, 0)` is undefined (C17 6.5p2): the
 operands are unsequenced, and the redex is in the slice. -/
 theorem ovfp_conflict_ub (m : Mem) :
-    let r : RExpr := .op (ovfpN .add true 32) boolTy [.val (.int 0) [⟨true, 0, 0, 4, false, false, false⟩], .val (.int 1) [⟨false, 0, 0, 4, false, false, false⟩]]
+    let r : RExpr := .op (ovfpN .add true 32) boolTy [.val (.int 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.int 1) [⟨false, 0, 0, 4, false, false, false, .plain⟩]]
     RedInSlice T r ∧ ¬ ∃ r' m', Red ctxA r m r' m' := by
   refine ⟨⟨by simp [RExpr.done], trivial⟩, ?_⟩
   rintro ⟨r', m', h⟩
@@ -619,8 +619,8 @@ theorem sqrt_values :
 /-- `__builtin_fabs(-0.0)` steps to `+0.0`, settling the operand's
 accesses, and to nothing else; the memory is unchanged. -/
 theorem fabs_step (m m' : Mem) (r : RExpr) :
-    Red ctxA (.op (fltbN .fabs) dblTy [.val (.f64 negZero64) [⟨false, 0, 0, 8, false, false, false⟩]]) m
-        (.val (.f64 zero64) [⟨false, 0, 0, 8, true, true, false⟩]) m ∧
+    Red ctxA (.op (fltbN .fabs) dblTy [.val (.f64 negZero64) [⟨false, 0, 0, 8, false, false, false, .plain⟩]]) m
+        (.val (.f64 zero64) [⟨false, 0, 0, 8, true, true, false, .plain⟩]) m ∧
       (Red ctxA (.op (fltbN .fabs) dblTy [.val (.f64 negZero64) []]) m r m' → r = .val (.f64 zero64) [] ∧ m' = m) := by
   refine ⟨.fltBuiltin rfl (fun h => by cases h) (by decide +kernel), fun h => ?_⟩
   cases h with

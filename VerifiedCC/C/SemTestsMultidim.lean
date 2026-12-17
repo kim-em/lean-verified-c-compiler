@@ -514,7 +514,7 @@ theorem split_vol_write (E : EnvSpec) (k : Cont) :
     Step L2 E log (.stmt .null (.initRest 0 vcube splitSteps k) actA0 [] vObj) (some (.vol true 80 (.mk 32 0)))
       (.stmt .null (.initRest 0 vcube (splitSteps.eraseIdx 0) k) actA0 [] vObj1) :=
   .initZeroVol (path := #[.element 1, .element 0, .element 0]) (off := 16) (n := 4)
-    (blk := blk0 32 16 (.object true) .unit (some 64) true) rfl rfl rfl rfl rfl
+    (blk := blk0 32 16 (.object true) .unit (some 64) true) rfl rfl id rfl rfl rfl
     (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)
 
 /-- **And the second only after it** (C11 6.7.9p19; every initialisation rule takes
@@ -532,10 +532,10 @@ theorem split_vol_order (E : EnvSpec) (k : Cont) (ev : Event) (s' : State)
             (List.replicate 4 (.int 0))) 20 (List.replicate 4 (.int 0))))) := by
   refine ⟨?_, .initZeroVol (path := #[.element 1, .element 0, .element 1]) (off := 20) (n := 4)
     (blk := Mem.setBytes (blk0 32 16 (.object true) .unit (some 64) true) 16 (List.replicate 4 (.int 0)))
-    rfl rfl rfl rfl rfl (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)⟩
+    rfl rfl id rfl rfl rfl (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)⟩
   unfold splitSteps at h
   cases h with
-  | initZeroVol hsub _ _ hb _ _ hw hrev _ =>
+  | initZeroVol hsub _ _ _ hb _ _ hw hrev _ =>
     have e : subobject L2.target (L2.comps actA0.unit) vcube [.element 1, .element 0, .element 0] =
       some (16, vintTy) := rfl
     rw [e] at hsub; cases hsub

@@ -214,15 +214,15 @@ theorem unreachable_no_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (m
 theorem unreachable_inSlice (args : Array Ast.Expr) (ty : QualType) :
     RedInSlice T (.op (.builtin .unreachable args "" false) ty []) := ⟨by simp, trivial⟩
 
-/-- A builtin without a semantics (here `__builtin_complex`) does not
+/-- A builtin without a semantics (here `__builtin_va_arg_pack`) does not
 evaluate its operands: it has no `Red` step at all, so an execution that
-reaches it is stuck, even if an operand would be undefined
-(`__builtin_complex((double)(1 / n), 0.0)` with `n` zero). The builtins with a semantics
-unfold to their operands. -/
+reaches it is stuck, even if an operand would be undefined. The builtins
+with a semantics unfold to their operands. -/
 theorem unsupported_builtin_stuck (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (cat : ValueCat)
     (loc : SrcPos) (m m' : Mem) (r : RExpr) :
-    kidsOf (.builtin .complex args "" false) = none ∧ kidsOf (.builtin (.popcount 32) args "" false) = some args.toList ∧
-      ¬ Red X (.src (.mk (.builtin .complex args "" false) ty cat loc)) m r m' := by
+    kidsOf (.builtin .vaArgPack args "" false) = none ∧
+      kidsOf (.builtin (.popcount 32) args "" false) = some args.toList ∧
+      ¬ Red X (.src (.mk (.builtin .vaArgPack args "" false) ty cat loc)) m r m' := by
   refine ⟨rfl, rfl, ?_⟩
   intro h
   cases h with
@@ -464,6 +464,7 @@ theorem ptrToInt_out_of_range_ub (m' : Mem) (v : Val) :
           simp [blk0] at ha
   | fltToInt _ hsrc => cases hsrc
   | fltToFlt _ hsrc => cases hsrc
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- Two live objects, 0 and 1. -/
 def twoObjs : Mem :=
@@ -492,8 +493,8 @@ def plusNode : ExprNode := .arith .add (.signed 32) (ex (.intConst 0)) (ex (.int
 /-- `(i = 1) + i`: a write and a read of the same `int`, unsequenced:
 no step, and the redex is in the slice, so it is undefined. -/
 theorem unseq_write_read_ub (m : Mem) :
-    RedInSlice T (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false⟩]]) ∧
-    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false⟩]])
+    RedInSlice T (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false, .plain⟩]]) ∧
+    ¬ ∃ r' m', Red ctxA (.op plusNode intTy [.val (.int 1) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false, .plain⟩]])
       m r' m' := by
   refine ⟨⟨by simp [RExpr.done], by simp [NodeInSlice, plusNode, arithIntOf]⟩, ?_⟩
   rintro ⟨r', m', h⟩
@@ -503,11 +504,12 @@ theorem unseq_write_read_ub (m : Mem) :
   | arith _ hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
   | farith hk => simp [arithFltOf] at hk
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- `i + i`: two reads do not conflict, and the sum is computed. -/
 theorem unseq_reads_step (m : Mem) :
-    Red ctxA (.op plusNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, false, false⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false⟩]]) m
-      (.val (.int 3) [⟨false, 0, 0, 4, false, false, false⟩, ⟨false, 0, 0, 4, false, false, false⟩]) m := by
+    Red ctxA (.op plusNode intTy [.val (.int 1) [⟨false, 0, 0, 4, false, false, false, .plain⟩], .val (.int 2) [⟨false, 0, 0, 4, false, false, false, .plain⟩]]) m
+      (.val (.int 3) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨false, 0, 0, 4, false, false, false, .plain⟩]) m := by
   refine .arith rfl ?_ (by decide)
   rintro i j f g - hf hg ⟨x, hx, y, hy, -, hw⟩
   have hf' := List.mem_of_getElem? hf
@@ -523,11 +525,11 @@ def assignNode : ExprNode := .assign (ex (.var (.local "i"))) (ex (.intConst 0))
 /-- `i = i++` (C11 6.5p2, 6.5.16p3): the store of the assignment and
 the side effect of `i++` on `i` are unsequenced, so there is no step. -/
 theorem assign_clash_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5) [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]])
+    ¬ Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]])
       intObj r' m' := by
   -- No step to a value; so none that defers the store (`Red.defer`).
   suffices H : ∀ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 5)
-      [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]]) intObj r' m' →
+      [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]]) intObj r' m' →
       (∀ st e, r' ≠ .pend st e) → False by
     intro h
     by_cases hp : ∃ st e, r' = .pend st e

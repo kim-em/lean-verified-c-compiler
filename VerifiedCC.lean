@@ -373,6 +373,7 @@ import VerifiedCC.C.SemTestsVolatileFrontend
 import VerifiedCC.C.SemTestsVolRMW
 import VerifiedCC.C.SemTestsVolRMWFrontend
 import VerifiedCC.C.SemTestsFloatFrontend
+import VerifiedCC.C.SemTestsComplex
 import VerifiedCC.C.SemTestsCompLit
 import VerifiedCC.C.SemTestsCompLitBF
 import VerifiedCC.C.SemTestsCompLitFrontend

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Mem
 import VerifiedCCSpec.C.Float
+import VerifiedCCSpec.C.Complex
 import VerifiedCCSpec.C.SmallGaps
 import CFrontend.Ast.Program
 import VerifiedCCSpec.C.Vla
@@ -51,6 +52,7 @@ def scalarSize (T : Target) : CType → Option Nat
   | .int k => some (T.intLayout k).size
   | .pointer _ => some T.pointer.size
   | .float k => (fltFmt T k).map fun _ => (T.floatLayout k).size
+  | .complex k => (cplxFmt T k).map fun _ => (T.complexLayout k).size
   -- C23 `nullptr_t`: the size of a pointer to a character type (C23 7.21.2).
   | .nullptr => some T.pointer.size
   -- Atomics: the atomic version of an integer or pointer type, of the
@@ -63,6 +65,7 @@ def scalarAlign (T : Target) : CType → Option Nat
   | .int k => some (T.intLayout k).align
   | .pointer _ => some T.pointer.align
   | .float k => (fltFmt T k).map fun _ => (T.floatLayout k).align
+  | .complex k => (cplxFmt T k).map fun _ => (T.complexLayout k).align
   -- C23 `nullptr_t`: the alignment of a pointer to a character type (C23 7.21.2).
   | .nullptr => some T.pointer.align
   -- Atomics: the frontend's alignment of the atomic type (`Target.atomicAlign`).
@@ -140,6 +143,7 @@ def chunkOf (T : Target) : CType → Option Chunk
   | .pointer (.mk (.function _) _ _) => some .fnPtr
   | .pointer _ => some .ptr
   | .float k => (fltFmt T k).map .flt
+  | .complex k => (cplxFmt T k).map .cplx
   -- Atomics: an atomic integer, pointer or floating object is accessed with
   -- its base's chunk.
   | .atomic (.int .bool) sz _ => if atomicScalarOk T (.int .bool) sz then some .bool else none
@@ -551,15 +555,19 @@ def truth (m : Mem) : Val → Option Bool
   | .int v => some (v != 0)
   | .ptr p => m.ptrTruth (m.norm p)
   | v@(.f32 _) | v@(.f64 _) => fltTruth v
+  | v@(.c32 _ _) | v@(.c64 _ _) => cplxTruth v
   | _ => none
 
 /-! ### Conversions (C11 6.3) -/
 
-/-- A scalar type of the slice: an integer type, a pointer type, or a
-floating type with values (`float`, `double`; not `long double`). -/
+/-- A scalar type of the slice: an integer type, a pointer type, a
+floating type with values (`float`, `double`; not `long double`), or a
+complex type with values (C11 6.2.5p21: the arithmetic types are scalar
+types). -/
 def IsScalar (T : Target) : CType → Prop
   | .int _ | .pointer _ => True
   | .float k => (fltFmt T k).isSome
+  | .complex k => (cplxFmt T k).isSome
   | _ => False
 
 /-- The element type of an array, through arrays of arrays at any depth
@@ -671,6 +679,55 @@ inductive Conv (T : Target) (m : Mem) : ConvKind → CType → CType → Val →
       (k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) → src = .float fk₁ →
       fltFmt T fk₁ = some f₁ → dst = .float fk₂ → fltFmt T fk₂ = some f₂ → FltConv f₁ f₂ v v' →
       Conv T m k src dst v m v'
+  -- The complex slice (C11 6.3.1.6, 6.3.1.7; docs/C-SEMANTICS.md,
+  -- *Complex types*). A complex value never converts by the integer
+  -- promotions or the default argument promotions (6.5.2.2p6 promotes
+  -- only `float`).
+  /-- An integer of at most 64 bits to a complex type (C11 6.3.1.7p1): the
+  real part is the integer converted to the corresponding real type
+  (`intToFlt`), the imaginary part `+0`. -/
+  | intToCplx {k src dst k₁ fk f v re r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → src = .int k₁ →
+      T.intWidth k₁ ≤ 64 → dst = .complex fk → cplxFmt T fk = some f → intToFlt T k₁ f v = re →
+      cplxOfParts re (f.val f.zero) = some r → Conv T m k src dst (.int v) m r
+  /-- A real floating value to a complex type (C11 6.3.1.7p1): the real
+  part converted to the corresponding real type (`FltConv`), the
+  imaginary part `+0`. -/
+  | fltToCplx {k src dst fk₁ fk₂ f₁ f₂ v re r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
+      src = .float fk₁ → fltFmt T fk₁ = some f₁ → dst = .complex fk₂ → cplxFmt T fk₂ = some f₂ →
+      FltConv f₁ f₂ v re → cplxOfParts re (f₂.val f₂.zero) = some r → Conv T m k src dst v m r
+  /-- Between the complex types (C11 6.3.1.6): each part converted
+  (`FltConv`). -/
+  | cplxToCplx {k src dst fk₁ fk₂ f₁ f₂ v re im re' im' r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
+      src = .complex fk₁ → cplxFmt T fk₁ = some f₁ → dst = .complex fk₂ → cplxFmt T fk₂ = some f₂ →
+      cplxRe v = some re → cplxIm v = some im → FltConv f₁ f₂ re re' → FltConv f₁ f₂ im im' →
+      cplxOfParts re' im' = some r → Conv T m k src dst v m r
+  /-- A complex value to a real floating type (C11 6.3.1.7p2): the
+  imaginary part is discarded and the real part converted (`FltConv`).
+  The usual arithmetic conversions never convert a complex operand to a
+  real type (6.3.1.8p1: the domain is kept). -/
+  | cplxToFlt {k src dst fk₁ fk₂ f₁ f₂ v re r} : (k = .assign ∨ k = .cast) →
+      src = .complex fk₁ → cplxFmt T fk₁ = some f₁ → dst = .float fk₂ → fltFmt T fk₂ = some f₂ →
+      cplxRe v = some re → FltConv f₁ f₂ re r → Conv T m k src dst v m r
+  /-- A complex value to an integer type of at most 64 bits other than
+  `_Bool` (C11 6.3.1.7p2, 6.3.1.4p1): the imaginary part is discarded and
+  the real part converted (`fltToInt`), undefined where that is. To
+  `_Bool` the conversion is `toBool` (6.3.1.2: either part nonzero). -/
+  | cplxToInt {k src dst fk f k₂ v re r} : (k = .assign ∨ k = .cast) → src = .complex fk →
+      cplxFmt T fk = some f → dst = .int k₂ → k₂ ≠ .bool → T.intWidth k₂ ≤ 64 → cplxRe v = some re →
+      fltToInt T k₂ f re = some r → Conv T m k src dst v m (.int r)
+  /-- An integer of more than 64 bits (`__int128`, `unsigned __int128`)
+  to a complex type (C11 6.3.1.7p1): the real part is the integer
+  converted to the corresponding real type (`wideIntToFlt`, as
+  `wideToFlt`), the imaginary part `+0`. -/
+  | wideToCplx {k src dst k₁ fk f v re r} : (k = .usualArith ∨ k = .assign ∨ k = .cast) → src = .int k₁ →
+      64 < T.intWidth k₁ → dst = .complex fk → cplxFmt T fk = some f → wideIntToFlt f v = re →
+      cplxOfParts re (f.val f.zero) = some r → Conv T m k src dst (.int v) m r
+  /-- A complex value to an integer type of more than 64 bits (C11
+  6.3.1.7p2, 6.3.1.4p1): the imaginary part is discarded and the real
+  part converted (`fltToInt`, as `fltToWide`), undefined where that is. -/
+  | cplxToWide {k src dst fk f k₂ v re r} : (k = .assign ∨ k = .cast) → src = .complex fk →
+      cplxFmt T fk = some f → dst = .int k₂ → 64 < T.intWidth k₂ → cplxRe v = some re →
+      fltToInt T k₂ f re = some r → Conv T m k src dst v m (.int r)
   -- Small constructs (docs/C-SEMANTICS.md, *Small constructs*): identity
   -- casts, and the integer types wider than 64 bits to and from the
   -- floating types.
@@ -704,6 +761,11 @@ def IsFlt (T : Target) : CType → Prop
   | .float k => (fltFmt T k).isSome
   | _ => False
 
+/-- A complex type with values on the target. -/
+def IsCplx (T : Target) : CType → Prop
+  | .complex k => (cplxFmt T k).isSome
+  | _ => False
+
 /-- An integer type of at most 64 bits (not `__int128`), the integer
 types the floating conversions cover. -/
 def IsInt64 (T : Target) : CType → Prop
@@ -714,6 +776,14 @@ def IsInt64 (T : Target) : CType → Prop
 def IsWideInt (T : Target) : CType → Prop
   | .int k => 64 < T.intWidth k
   | _ => False
+
+/-- The conversions to, from and between the complex types that the
+slice covers (`Conv.intToCplx`, `fltToCplx`, `cplxToCplx`, `cplxToFlt`,
+`cplxToInt`, `wideToCplx`, `cplxToWide`). -/
+def CplxConvInSlice (T : Target) (k : ConvKind) (src dst : CType) : Prop :=
+  ((k = .usualArith ∨ k = .assign ∨ k = .cast) ∧ (IsInt64 T src ∨ IsWideInt T src ∨ IsFlt T src ∨ IsCplx T src) ∧
+    IsCplx T dst) ∨
+  ((k = .assign ∨ k = .cast) ∧ IsCplx T src ∧ (IsFlt T dst ∨ (IsInt64 T dst ∧ dst ≠ .int .bool) ∨ IsWideInt T dst))
 
 /-- A cast to the operand's own type that is no arithmetic conversion: of
 a pointer (`Conv.castPtr`), or of a structure or union (`Red.castAgg`). -/
@@ -732,7 +802,8 @@ def ConvInSlice (T : Target) (k : ConvKind) (src dst : CType) : Prop :=
       ((k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion) ∧ IsFlt T src ∧ IsFlt T dst) ∨
       ((k = .usualArith ∨ k = .assign ∨ k = .cast) ∧ IsWideInt T src ∧ IsFlt T dst) ∨
       ((k = .assign ∨ k = .cast) ∧ IsFlt T src ∧ IsWideInt T dst) ∨
-      (k = .cast ∧ CastSame src dst)
+      (k = .cast ∧ CastSame src dst) ∨
+      CplxConvInSlice T k src dst
   -- C23 6.3.1.2, 6.3.2.4: `nullptr_t` converts to `_Bool` (false) and a
   -- null pointer constant to `nullptr_t` (`nullptr`); a missing value
   -- (`.void`) has no conversion, so using it is undefined (6.9.1p12).

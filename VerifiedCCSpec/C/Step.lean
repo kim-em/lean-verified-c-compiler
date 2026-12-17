@@ -461,10 +461,14 @@ def ExprConflict (e : RExpr) : Prop :=
 *Volatile accesses*): the lvalue conversion of a volatile-qualified
 lvalue, or a simple assignment to one, at a type with an access
 (`accessOf`). Its steps are `VolStep`, which make an event; one with no
-step is undefined (`Step.volUB`). -/
+step is undefined (`Step.volUB`). A volatile access of a complex object
+is not one: it has no event yet, so it is outside the domain (stuck), not
+undefined (docs/C-SEMANTICS.md, *Complex types*). -/
 def VolRedex (T : Target) : RExpr → Prop
-  | .op (.conv .lvalue e _ _) _ [.loc _ _] => e.ty.quals.volatile = true ∧ (accessOf T e.ty).isSome
-  | .op (.assign l _) _ [.loc _ _, .val _ _] => l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome
+  | .op (.conv .lvalue e _ _) _ [.loc _ _] =>
+      e.ty.quals.volatile = true ∧ (accessOf T e.ty).isSome ∧ ¬ IsCplx T e.ty.ty
+  | .op (.assign l _) _ [.loc _ _, .val _ _] =>
+      l.ty.quals.volatile = true ∧ (accessOf T l.ty).isSome ∧ ¬ IsCplx T l.ty.ty
   | _ => False
 
 /-- A function some parameter of which is a structure or union with a
@@ -874,6 +878,24 @@ def IntVolAgg (m : Mem) (kids : List RExpr) : Prop :=
     m.blocks b = some blk ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
     VolAggParams (L.comps u) body
 
+-- Atomic complex parameters (complex): parameters no rule binds.
+/-- A function some parameter of which is declared with an atomic
+complex type (`_Atomic double _Complex`): no rule binds it, as atomic
+complex objects are outside the semantics (`chunkOf`, so `accessOf`, has
+none, so `BindParams` cannot store the argument; docs/C-SEMANTICS.md,
+*Complex types*), though C17 6.9.1p10 assigns the argument to it. -/
+def AtomicCplxParams (body : FunctionBody) : Prop :=
+  ∃ q ∈ body.params.toList, ∃ fk sz al, q.var.type.ty = .atomic (.complex fk) sz al
+
+/-- A call with operands `kids` into a definition of the units with an
+atomic complex parameter (`AtomicCplxParams`), which no rule binds: not
+undefined (`Step.callUB`) when it could be made (`CallReady`), as for
+`IntVolAgg`. -/
+def IntAtomicCplx (m : Mem) (kids : List RExpr) : Prop :=
+  ∃ p vs fps b blk u sym d body, valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 ∧
+    m.blocks b = some blk ∧ blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
+    AtomicCplxParams body
+
 -- Enumerated types at the boundary (enum-abi): parameters no rule binds.
 /-- A function some parameter of which is declared with an enumerated
 type, or an atomic one (`_Atomic enum E`, its non-atomic type
@@ -918,7 +940,8 @@ all but those that could be made but for a structure or union argument
 of unknown padding layout (`AggsLaidOut`, `CallReady`) or for a structure
 or union variadic argument to the environment (`ExtVarAggs`), or into a
 definition with a structure or union parameter with a volatile part
-(`IntVolAgg`), which are outside the domain; and none that could be
+(`IntVolAgg`) or with an atomic complex parameter (`IntAtomicCplx`),
+which are outside the domain; and none that could be
 valid into a definition with a parameter of enumerated type
 (`IntEnumCall`), ready or not: a call through a function type whose
 parameter is the enumerated type's compatible integer type is compatible
@@ -929,7 +952,7 @@ to pass) stays undefined. -/
 def CallUBGuard (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids : List RExpr) :
     Prop :=
   ((AggsLaidOut L.target (L.comps u₀) (args.toList.map (·.ty.ty)) ∧ ¬ ExtVarAggs L E u₀ m args fty kids ∧
-      ¬ IntVolAgg L m kids) ∨
+      ¬ IntVolAgg L m kids ∧ ¬ IntAtomicCplx L m kids) ∨
     ¬ CallReady L E log u₀ m args fty kids) ∧ ¬ IntEnumCall L u₀ m args fty kids
 
 /-- A call node at an evaluable position of `e`, every operand
@@ -1156,16 +1179,16 @@ a read and a write (`VolRMW`, `Step.volRMW`). -/
 inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {e cst fe ty p fp m c al b off m₁ v base m₂ m₃ av} : e.ty.quals.volatile = true →
       accessOf L.target e.ty = some (c, al) → m.Load c al p b off m₁ v →
-      ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e⟩ → m₁.Reveal b m₂ base →
+      ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ e.ty.ty v m₃ av →
       VolStep (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.vol false (base + off) av)
-        (.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e⟩])) m₃
+        (.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩])) m₃
   | store {l r ty p v f₁ f₂ m c al b off m₁ base m₂ m₃ av} : l.ty.quals.volatile = true →
       accessOf L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m₁ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩ → m₁.Reveal b m₂ base →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ → m₁.Reveal b m₂ base →
       VolAbi L.target m₂ l.ty.ty v m₃ av →
       VolStep (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.vol true (base + off) av)
-        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, lvRepr l⟩])) m₃
+        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₃
 
 /-- Atomics: an atomic load or store of a volatile object (docs/C-SEMANTICS.md,
 *Atomics*): the atomic access (`AtomicStep`), which is also a volatile
@@ -1301,10 +1324,13 @@ inductive Step : State → Option Event → State → Prop
   /-- Zero initialisation of a volatile scalar subobject (an element of a
   volatile array with fewer initialisers): a volatile write of zero, with
   its event, at the subobject's address (revealed), in list order as every
-  step is. A volatile `nullptr_t` subobject has no rule, as its
-  explicit initialisation has none (`initNullptr`; *Small constructs*). -/
+  step is. Not of a complex subobject, whose volatile accesses have no
+  event yet (outside the domain, `VolRedex`). A volatile `nullptr_t`
+  subobject has no rule, as its explicit initialisation has none
+  (`initNullptr`; *Small constructs*). -/
   | initZeroVol {b ty path rest k a stk m off sty n blk m₁ base w} :
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
+      ¬ IsCplx L.target sty.ty →
       objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk → blk.alive → off + n ≤ blk.size →
       (scalarSize L.target sty.ty).map (8 * ·) = some w →
       (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base → sty.ty ≠ .nullptr →
@@ -1728,10 +1754,20 @@ inductive Step : State → Option Event → State → Prop
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
   /-- The initialisation of a volatile object with a value that has no
   ABI value (an indeterminate value, a pointer to a dead object) is
-  undefined, as storing it by assignment is (`VolStep.store`). -/
+  undefined, as storing it by assignment is (`VolStep.store`). A volatile
+  complex object has no event yet: its initialisation is outside the
+  domain (no rule), as its accesses are (`VolRedex`), ... -/
   | initVolUB {v fp b off ty k a stk m c al} : accessOf L.target ty = some (c, al) → ty.quals.volatile = true →
+      ¬ IsCplx L.target ty.ty →
       (¬ ∃ m₁ base m₂ m₃ av, m.Initialise c al (.blk b off) v b off m₁ ∧ m₁.Reveal b m₂ base ∧
         VolAbi L.target m₂ ty.ty.nonAtomic v m₃ av) →
+      Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
+  /-- ... except that initialising a volatile complex object with an
+  indeterminate value is undefined, as storing one by assignment is
+  (`RedUB.volCplxStore`; restriction 2, docs/C-SEMANTICS.md, *Volatile
+  accesses*): `double _Complex x; volatile double _Complex y = *&x;`. -/
+  | initVolCplxUB {v fp b off ty k a stk m c al} : accessOf L.target ty = some (c, al) →
+      ty.quals.volatile = true → IsCplx L.target ty.ty → v.Indet →
       Step (.expr (.val v fp) (.init b off ty) k a stk m) none .wrong
   -- Structures and unions as values (milestone 4, the ABI step).
   /-- The initialisation of a structure or union (sub)object by a value

@@ -154,6 +154,8 @@ theorem toBool_wrongs {cf fe : Bool} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice
     | intToFlt hk => rcases hk with h | h | h <;> cases h
     | fltToInt hk => rcases hk with h | h <;> cases h
     | fltToFlt hk => rcases hk with h | h | h | h <;> cases h
+    | intToCplx hk | fltToCplx hk | cplxToCplx hk | wideToCplx hk => rcases hk with h | h | h <;> cases h
+    | cplxToFlt hk | cplxToInt hk | cplxToWide hk => rcases hk with h | h <;> cases h
     | wideToFlt hk => rcases hk with h | h | h <;> cases h
     | fltToWide hk => rcases hk with h | h <;> cases h
   | convEnumFlt hk => rcases hk with h | h | h <;> cases h
@@ -265,7 +267,9 @@ theorem head_logRight {fl : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (
         have hv1 : e.eval G ρ = some v := hv.1
         rcases v with _ | z | _ <;> try rfl
         all_goals try exact (hv.2.2.2.1 _ rfl).elim
-        all_goals try exact (hv.2.2.2.2 _ rfl).elim
+        all_goals try exact (hv.2.2.2.2.1 _ rfl).elim
+        all_goals try exact (hv.2.2.2.2.2.1 _ _ rfl).elim
+        all_goals try exact (hv.2.2.2.2.2.2 _ _ rfl).elim
         · exact (h ⟨_, _, .set (by simp [Expr.eval, hv1, eval_constOf_zero, IR.asInt]; rfl)⟩).elim
         · exact (hv.2.notPtr _ rfl).elim
       · exact hw.ctx (IsCtx.seqd _ _ _)

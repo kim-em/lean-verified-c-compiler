@@ -154,6 +154,8 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["fib.c"]
+# Large enough for its run to be timed (about 0.2 s at gcc -O1).
+defs = ["-DFIB_MAX=36"]
 link = true
 run = true
 
@@ -164,6 +166,8 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["hanoi.c"]
+# Large enough for its run to be timed (about 0.2 s at gcc -O1).
+defs = ["-DDISCS=26"]
 link = true
 run = true
 

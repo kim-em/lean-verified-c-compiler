@@ -122,16 +122,16 @@ def memI (v : BitVec 8) : Mem :=
   mem1 { blk0 8 4 (.object true) .unit none false with contents := fun i => if i = 0 then .int v else .int 0 }
 
 /-- The accesses of `i++` on the `int` at block 0. -/
-def incFp : Footprint := [⟨false, 0, 0, 4, false, false, false⟩, ⟨true, 0, 0, 4, false, false, false⟩]
+def incFp : Footprint := [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]
 
 /-- They, settled by the call they are an argument of. -/
-def incFpCall : Footprint := [⟨false, 0, 0, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, true, false⟩]
+def incFpCall : Footprint := [⟨false, 0, 0, 4, true, true, false, .plain⟩, ⟨true, 0, 0, 4, true, true, false, .plain⟩]
 
 /-- The write of `x = 4` (or `x = 7`) to the `int` at block 0. -/
-def wrFp : Footprint := [⟨true, 0, 0, 4, false, false, false⟩]
+def wrFp : Footprint := [⟨true, 0, 0, 4, false, false, false, .plain⟩]
 
 /-- That write, settled by a call. -/
-def wrFpCall : Footprint := [⟨true, 0, 0, 4, true, true, false⟩]
+def wrFpCall : Footprint := [⟨true, 0, 0, 4, true, true, false, .plain⟩]
 
 /-- The compound assignment `x += y` with the right operand evaluated,
 `fp` its footprint. -/
@@ -227,7 +227,7 @@ the call, settled only by the comma, and stays unsequenced with the
 read of `x` (C17 6.5p2): undefined. A call in the right operand exempts
 only the accesses it settled. -/
 theorem write_after_call_ub (m m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (compR 4 [⟨true, 0, 4, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, false, false⟩]) m r' m' := by
+    ¬ Red ctxA (compR 4 [⟨true, 0, 4, 4, true, true, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩]) m r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -247,7 +247,7 @@ the call, the second, after the call, only by the comma, and it stays
 unsequenced with the read of `x` (C17 6.5p2): undefined. The exemption
 is of the accesses the call settled, not of their object. -/
 theorem same_object_write_after_call_ub (m m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (compR 4 [⟨true, 0, 0, 4, true, true, false⟩, ⟨true, 0, 0, 4, true, false, false⟩]) m r' m' := by
+    ¬ Red ctxA (compR 4 [⟨true, 0, 0, 4, true, true, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩]) m r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -264,7 +264,7 @@ theorem same_object_write_after_call_ub (m m' : Mem) (r' : RExpr) :
 
 /-- The write of `x = 3`, settled by a sequence point (the first operand
 of `,`, `&&`, `||` or `?:`), but not by a call. -/
-def wrFpSeq : Footprint := [⟨true, 0, 0, 4, true, false, false⟩]
+def wrFpSeq : Footprint := [⟨true, 0, 0, 4, true, false, false, .plain⟩]
 
 /-- `_ && _`, `_ || _` and `_ ? _ : _`. -/
 def andNode : ExprNode := .logAnd (ex (.intConst 0)) (ex (.intConst 0))
@@ -806,7 +806,7 @@ increment in the argument, which the call orders only before its body
 (C17 6.5p2, 6.5.2.2p10): undefined, although the call settled the
 increment. -/
 theorem lhs_read_call_write_ub (m m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 4) [⟨false, 0, 0, 4, false, false, false⟩], .val (.int 5) incFpCall]) m r' m' := by
+    ¬ Red ctxA (.op compNode intTy [.loc (.blk 0 4) [⟨false, 0, 0, 4, false, false, false, .plain⟩], .val (.int 5) incFpCall]) m r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -830,7 +830,7 @@ settled by the comma only, so it is unsequenced with the read of `p`
 (C17 6.5p2): no step, although the same redex with the write settled by
 a call steps (`ptr_call_compound_ok`). -/
 theorem ptr_comma_compound_ub (r' : RExpr) (m' : Mem) :
-    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false, false⟩]]) ptrMem
+    ¬ Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, false, false, .plain⟩]]) ptrMem
       r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
@@ -847,7 +847,7 @@ theorem ptr_comma_compound_ub (r' : RExpr) (m' : Mem) :
 assignment comes before the call, and the compound assignment after it,
 so `p` becomes `&a[1]` (`Red.ptrCompound`). -/
 theorem ptr_call_compound_ok :
-    ∃ fp m', Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, true, false⟩]]) ptrMem
+    ∃ fp m', Red ctxA (.op ptrCompNode ptrTy [.loc (.blk 0 0) [], .val (.int 1) [⟨true, 0, 0, 8, true, true, false, .plain⟩]]) ptrMem
       (.val (.ptr (.blk 1 4)) fp) m' := by
   refine ⟨_, _, .ptrCompound (al := 8) (b := 0) (off := 0) (m₁ := ptrMem.commit (.blk 0 0) true)
     (q := .blk 1 0) (q' := .blk 1 4) rfl rfl

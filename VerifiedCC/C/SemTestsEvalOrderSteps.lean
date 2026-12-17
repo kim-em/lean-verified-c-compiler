@@ -283,8 +283,8 @@ def e0 : RExpr :=
   .op plusN intTy [incAR (.op promoN intTy [loadGbR (.op incGiN intTy [.op (.member gV 1 0) intTy [gLoc]])]), load0R]
 
 /-- The touches of `a[0]`: read, and written by `a[0]++`. -/
-def rA : Touch := ⟨false, 1, 0, 4, false, false, false⟩
-def wA : Touch := ⟨true, 1, 0, 4, false, false, false⟩
+def rA : Touch := ⟨false, 1, 0, 4, false, false, false, .plain⟩
+def wA : Touch := ⟨true, 1, 0, 4, false, false, false, .plain⟩
 
 theorem resolveB {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (hl : blk.alive = true)
     (ho : blk.isObject = true) (n al off : Nat) (hs : off + n ≤ blk.size) (h₁ : al ∣ blk.align) (h₂ : al ∣ off) :

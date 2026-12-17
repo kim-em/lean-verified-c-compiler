@@ -59,6 +59,7 @@ theorem objPos_decode {m m' : Mem} {c bs v} (h : Decode m c bs m' v) (hp : ObjPo
   | int h => exact objPos_exposeFrags h hp
   | bool h => exact objPos_exposeFrags h hp
   | flt h => exact objPos_exposeFrags h hp
+  | cplx h => exact objPos_exposeFrags h hp
   | indet _ _ h => exact objPos_exposeFrags h hp
   | ptrIndet _ h => exact objPos_revealFrags h hp
   | fnWhole => exact hp
@@ -128,6 +129,7 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | ptrRel _ _ hs => exact objPos_sameObj hs hp
   | ptrAdd => exact objPos_commitAdd hp _ _
   | member => exact objPos_commitAdd hp _ _
+  | complexPartLoc => exact objPos_commitAdd hp _ _
   | ptrDiff _ hs => exact objPos_sameObj hs hp
   | assign _ _ _ hs _ => exact objPos_store hs hp
   | vmPtrAdd => exact objPos_commitAdd hp _ _
@@ -218,7 +220,7 @@ theorem objPos_step (hO : ObjsPos ps)
   | initZeroBF _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
   | initBFV _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
   | initBFIndet _ _ _ hw => cases hm'; exact objPos_bfWrite hw (hp _ rfl)
-  | initZeroVol _ _ _ hb _ _ _ hr => cases hm'; exact objPos_reveal hr (objPos_setBytes (hp _ rfl) hb _ _)
+  | initZeroVol _ _ _ _ hb _ _ _ hr => cases hm'; exact objPos_reveal hr (objPos_setBytes (hp _ rfl) hb _ _)
   | initAgg _ _ _ _ _ hb => cases hm'; exact objPos_setBytes (hp _ rfl) hb _ _
   | breakS => cases hm'; exact objPos_freeAll _ (hp _ rfl)
   | continueS => cases hm'; exact objPos_freeAll _ (hp _ rfl)

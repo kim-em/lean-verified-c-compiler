@@ -148,7 +148,7 @@ write clashes with. -/
 theorem loadE {X : Ctx} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {p : Spike.Ptr} {m : Mem} {c : Chunk}
     {al : Nat} {b : BlockId} {off : Nat} {m' : Mem} {v : Val} (h₁ : e.ty.quals.volatile = false)
     (h₂ : accessOf X.L.target e.ty = some (c, al)) (h₃ : m.Load c al p b off m' v) :
-    Red X (.op (.conv .lvalue e cst fe) ty [.loc p []]) m (.val v ([] ++ [⟨false, b, off, c.size, false, false, lvRepr e⟩])) m' :=
+    Red X (.op (.conv .lvalue e cst fe) ty [.loc p []]) m (.val v ([] ++ [⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩])) m' :=
   .load h₁ h₂ h₃ (by simp [WriteClash])
 
 /-- Every block is small, of an alignment dividing `2 ^ 20`, numbered
@@ -565,7 +565,7 @@ def aElem : Ast.Expr := .mk (.var (.local "a")) intTy .lvalue default
 def aRead : Ast.Expr := .mk (.conv .lvalue aElem false false) intTy .rvalue default
 def kBody : Cont := .endBlock [0] .stop
 def kRet : Cont := .endBlock [1] kBody
-def tA : Touch := ⟨false, 1, 0, 4, false, false, false⟩
+def tA : Touch := ⟨false, 1, 0, 4, false, false, false, .plain⟩
 
 theorem vla_return_reads_then_frees (E : EnvSpec) (e e' : RExpr) (c : ExprCont) (k' : Cont) (a' : Act)
     (stk : List Frame) (fp : Footprint) (hp : PlugRet e (.hole fp) (.val (.int 7) fp.settleCall) e') :
@@ -769,8 +769,8 @@ theorem vla_goto_back_reads_bound (E : EnvSpec) (stk : List Frame) :
         [.loc (.blk 0 0) []]) (.vlaBound 1 ulongTy) kB actN stk mN) ∧
     Step LV E log (.expr (.op (.conv .lvalue (.mk (.var (.local "n")) intTy .lvalue default) false false) intTy
         [.loc (.blk 0 0) []]) (.vlaBound 1 ulongTy) kB actN stk mN) none
-      (.expr (.val (.int 2) [⟨false, 0, 0, 4, false, false, false⟩]) (.vlaBound 1 ulongTy) kB actN stk mN) ∧
-    Step LV E log (.expr (.val (.int 2) [⟨false, 0, 0, 4, false, false, false⟩]) (.vlaBound 1 ulongTy) kB actN stk mN) none
+      (.expr (.val (.int 2) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) (.vlaBound 1 ulongTy) kB actN stk mN) ∧
+    Step LV E log (.expr (.val (.int 2) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) (.vlaBound 1 ulongTy) kB actN stk mN) none
       (.stmt .null kB actN stk mNB) ∧
     Step LV E log (.stmt .null kB actN stk mNB) none (.stmt (.vlaAlloc "a" szE 4) kA actN stk mNB) ∧
     -- `a`'s declaration: the size reads the bound (2) and is 8
@@ -791,15 +791,15 @@ theorem vla_goto_back_reads_bound (E : EnvSpec) (stk : List Frame) :
         [.op (.conv .lvalue (.mk (.var (.local bnd)) ulongTy .lvalue default) false false) ulongTy
           [.loc (.blk 1 0) []], .src fourE]) (.vlaAlloc "a" 4) kA actN stk mNB) none
       (.expr (.op (.arith .mul (.unsigned 64) cB fourE false) ulongTy
-        [.val (.int 2) [⟨false, 1, 0, 8, false, false, false⟩], .src fourE]) (.vlaAlloc "a" 4) kA actN stk mNB) ∧
+        [.val (.int 2) [⟨false, 1, 0, 8, false, false, false, .plain⟩], .src fourE]) (.vlaAlloc "a" 4) kA actN stk mNB) ∧
     Step LV E log (.expr (.op (.arith .mul (.unsigned 64) cB fourE false) ulongTy
-        [.val (.int 2) [⟨false, 1, 0, 8, false, false, false⟩], .src fourE]) (.vlaAlloc "a" 4) kA actN stk mNB) none
+        [.val (.int 2) [⟨false, 1, 0, 8, false, false, false, .plain⟩], .src fourE]) (.vlaAlloc "a" 4) kA actN stk mNB) none
       (.expr (.op (.arith .mul (.unsigned 64) cB fourE false) ulongTy
-        [.val (.int 2) [⟨false, 1, 0, 8, false, false, false⟩], .val (.int 4) []]) (.vlaAlloc "a" 4) kA actN stk mNB) ∧
+        [.val (.int 2) [⟨false, 1, 0, 8, false, false, false, .plain⟩], .val (.int 4) []]) (.vlaAlloc "a" 4) kA actN stk mNB) ∧
     Step LV E log (.expr (.op (.arith .mul (.unsigned 64) cB fourE false) ulongTy
-        [.val (.int 2) [⟨false, 1, 0, 8, false, false, false⟩], .val (.int 4) []]) (.vlaAlloc "a" 4) kA actN stk mNB) none
-      (.expr (.val (.int 8) [⟨false, 1, 0, 8, false, false, false⟩]) (.vlaAlloc "a" 4) kA actN stk mNB) ∧
-    Step LV E log (.expr (.val (.int 8) [⟨false, 1, 0, 8, false, false, false⟩]) (.vlaAlloc "a" 4) kA actN stk mNB) none
+        [.val (.int 2) [⟨false, 1, 0, 8, false, false, false, .plain⟩], .val (.int 4) []]) (.vlaAlloc "a" 4) kA actN stk mNB) none
+      (.expr (.val (.int 8) [⟨false, 1, 0, 8, false, false, false, .plain⟩]) (.vlaAlloc "a" 4) kA actN stk mNB) ∧
+    Step LV E log (.expr (.val (.int 8) [⟨false, 1, 0, 8, false, false, false, .plain⟩]) (.vlaAlloc "a" 4) kA actN stk mNB) none
       (.stmt .null kA (actN.bind "a" 2) stk (mNB.alloc 8 16).1) ∧
     (∃ blk, (mNB.alloc 8 16).1.blocks 2 = some blk ∧ blk.size = 8 ∧ blk.alive = true) := by
   have hsb : Spread mNB := spread_set _ _ _ _ spread_mN rfl
@@ -886,13 +886,13 @@ theorem vla_sizeof_saved_bound (E : EnvSpec) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (soOp (mulOp (bOp (.src (.mk (.var (.local bnd)) ulongTy .lvalue default))) (.src fourE))) .discard k actN stk mS) none
       (.expr (soOp (mulOp (bOp (.loc (.blk 1 0) [])) (.src fourE))) .discard k actN stk mS) ∧
     Step LV E log (.expr (soOp (mulOp (bOp (.loc (.blk 1 0) [])) (.src fourE))) .discard k actN stk mS) none
-      (.expr (soOp (mulOp (.val (.int 3) [⟨false, 1, 0, 8, false, false, false⟩]) (.src fourE))) .discard k actN stk mS) ∧
-    Step LV E log (.expr (soOp (mulOp (.val (.int 3) [⟨false, 1, 0, 8, false, false, false⟩]) (.src fourE))) .discard k actN stk mS) none
-      (.expr (soOp (mulOp (.val (.int 3) [⟨false, 1, 0, 8, false, false, false⟩]) (.val (.int 4) []))) .discard k actN stk mS) ∧
-    Step LV E log (.expr (soOp (mulOp (.val (.int 3) [⟨false, 1, 0, 8, false, false, false⟩]) (.val (.int 4) []))) .discard k actN stk mS) none
-      (.expr (soOp (.val (.int 12) [⟨false, 1, 0, 8, false, false, false⟩])) .discard k actN stk mS) ∧
-    Step LV E log (.expr (soOp (.val (.int 12) [⟨false, 1, 0, 8, false, false, false⟩])) .discard k actN stk mS) none
-      (.expr (.val (.int 12) [⟨false, 1, 0, 8, false, false, false⟩]) .discard k actN stk mS) :=
+      (.expr (soOp (mulOp (.val (.int 3) [⟨false, 1, 0, 8, false, false, false, .plain⟩]) (.src fourE))) .discard k actN stk mS) ∧
+    Step LV E log (.expr (soOp (mulOp (.val (.int 3) [⟨false, 1, 0, 8, false, false, false, .plain⟩]) (.src fourE))) .discard k actN stk mS) none
+      (.expr (soOp (mulOp (.val (.int 3) [⟨false, 1, 0, 8, false, false, false, .plain⟩]) (.val (.int 4) []))) .discard k actN stk mS) ∧
+    Step LV E log (.expr (soOp (mulOp (.val (.int 3) [⟨false, 1, 0, 8, false, false, false, .plain⟩]) (.val (.int 4) []))) .discard k actN stk mS) none
+      (.expr (soOp (.val (.int 12) [⟨false, 1, 0, 8, false, false, false, .plain⟩])) .discard k actN stk mS) ∧
+    Step LV E log (.expr (soOp (.val (.int 12) [⟨false, 1, 0, 8, false, false, false, .plain⟩])) .discard k actN stk mS) none
+      (.expr (.val (.int 12) [⟨false, 1, 0, 8, false, false, false, .plain⟩]) .discard k actN stk mS) :=
   ⟨.exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here) (.vmUnfold (es := [szE]) rfl),
     .exprStep (SemTestsVolatile.noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here))
       (.unfold (n := .arith .mul (.unsigned 64) cB fourE false) (ty := ulongTy) (cat := .rvalue) (loc := default)
@@ -1012,7 +1012,7 @@ theorem vm_ptr_add_oob_ub :
 /-- A write to `i` in two operands of `p + i` (`p[i++][i++]`-like): the
 operands conflict (C17 6.5p2), so the redex has no step and the
 expression is undefined as soon as both are made. -/
-def wI : Footprint := [{ write := true, blk := 1, off := 0, size := 4, byCall := false, repr := false }]
+def wI : Footprint := [{ write := true, blk := 1, off := 0, size := 4, byCall := false, repr := false, kind := .plain }]
 
 theorem vm_ptr_add_conflict_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) (m : Mem) :
     (¬ ∃ r m', Red ctxV (.op (.vmPtrAdd ptrE ptrE sizeE false) intTy
@@ -1020,7 +1020,7 @@ theorem vm_ptr_add_conflict_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : Li
       Step LV E log (.expr (.op (.vmPtrAdd ptrE ptrE sizeE false) intTy
         [.val (.ptr (.blk 0 0)) wI, .val (.int 1) wI, .val (.int 12) []]) c k actA stk m) none .wrong := by
   have hc : Conflict wI wI := ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _,
-    ⟨rfl, .inl ⟨rfl, rfl⟩⟩, .inl rfl⟩
+    by unfold Touch.Same; decide, .inl rfl⟩
   refine ⟨?_, .exprConflictUB ⟨_, _, _, .hole [], _, .here, 0, 1, _, _, by decide, rfl, rfl, hc⟩⟩
   rintro ⟨r, m', h⟩
   cases h with
@@ -1034,8 +1034,8 @@ of block 1, settled, as the frontend's synthesised statement expression
 does) that the element size then reads. The stride is sequenced after
 the operands, so the write and the read do not conflict, and the sum is
 computed. -/
-def wBound : Footprint := [{ write := true, blk := 1, off := 0, size := 8, settled := true, byCall := false, repr := false }]
-def rBound : Footprint := [{ write := false, blk := 1, off := 0, size := 8, byCall := false, repr := false }]
+def wBound : Footprint := [{ write := true, blk := 1, off := 0, size := 8, settled := true, byCall := false, repr := false, kind := .plain }]
+def rBound : Footprint := [{ write := false, blk := 1, off := 0, size := 8, byCall := false, repr := false, kind := .plain }]
 
 theorem vm_ptr_add_stride_after_operand :
     Red ctxV (.op (.vmPtrAdd ptrE ptrE sizeE false) intTy [.val (.ptr (.blk 0 0)) wBound, .val (.int 1) [],
@@ -1100,11 +1100,11 @@ theorem vla_std_example :
     Red ctxV (.op (.vmPtrAdd rowPE ptrE sizeE false) intTy [.val (.ptr (.blk 1 0)) [], .val (.int 1) [], .val (.int 12) []])
         mRowsB (.val (.ptr (.blk 1 12)) []) mRowsB ∧
       Red ctxV (.op (.assign a12E idxE) intTy [.loc (.blk 1 20) [], .val (.int 99) []]) mRowsB
-        (.val (.int 99) ([] ++ [] ++ [⟨true, 1, 20, 4, false, false, lvRepr a12E⟩])) mEx ∧
+        (.val (.int 99) ([] ++ [] ++ [⟨true, 1, 20, 4, false, false, lvRepr a12E, touchKind (.int 4 true) a12E⟩])) mEx ∧
       Red ctxV (.op (.vmPtrDiff rowPE rowPE sizeE) longTy [.val (.ptr (.blk 1 12)) [], .val (.ptr (.blk 1 0)) [],
         .val (.int 12) []]) mEx (.val (.int 1) []) mEx ∧
       Red ctxV (.op (.conv .lvalue a12E false false) intTy [.loc (.blk 1 20) []]) mEx
-        (.val (.int 99) ([] ++ [⟨false, 1, 20, 4, false, false, lvRepr a12E⟩])) mEx :=
+        (.val (.int 99) ([] ++ [⟨false, 1, 20, 4, false, false, lvRepr a12E, touchKind (.int 4 true) a12E⟩])) mEx :=
   ⟨.vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide)),
    .assign (f₁ := []) (f₂ := []) (c := .int 4 true) (al := 4) rfl rfl (noConflict_empty _ (by simp))
      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl rfl rfl)
@@ -1153,7 +1153,7 @@ theorem vla_std_example_writeback :
           [.val (.ptr (.blk 1 0)) [], .val (.int 1) [], .val (.int 12) []]) mRowsP
         (.val (.ptr (.blk 1 12)) []) mRowsP ∧
       Red ctxV (.op (.assign pLE rowPE) pTy [.loc (.blk 2 0) [], .val (.ptr (.blk 1 12)) []]) mRowsP
-        (.val (.ptr (.blk 1 12)) ([] ++ [] ++ [⟨true, 2, 0, 8, false, false, lvRepr pLE⟩])) m₁ ∧
+        (.val (.ptr (.blk 1 12)) ([] ++ [] ++ [⟨true, 2, 0, 8, false, false, lvRepr pLE, touchKind .ptr pLE⟩])) m₁ ∧
       Red ctxV (.op (.conv .lvalue pLE false false) pTy [.loc (.blk 2 0) []]) m₁ (.val (.ptr (.blk 1 12)) fs) m₂ ∧
       Red ctxV (.op (.vmPtrDiff rowPE rowPE sizeE) longTy [.val (.ptr (.blk 1 12)) [], .val (.ptr (.blk 1 0)) [],
         .val (.int 12) []]) m₂ (.val (.int 1) []) m₂ :=
@@ -1660,6 +1660,7 @@ theorem vm_ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
   | fltToInt _ hsrc => cases hsrc
   | fltToFlt _ hsrc => cases hsrc
   | fltToWide _ hsrc => cases hsrc
+  | fltToCplx _ hsrc | cplxToCplx _ hsrc | cplxToFlt _ hsrc | cplxToInt _ hsrc | cplxToWide _ hsrc => cases hsrc
 
 /-! ### Compatibility -/
 
@@ -1735,7 +1736,7 @@ call is a sequence point (C17 6.5.2.2p10), and a compound assignment
 whose right operand calls `alloca` does not conflict with the operand's
 settled accesses (`CompoundNoConflict`). -/
 theorem alloca_settles : Footprint.settleCall wI =
-    [{ write := true, blk := 1, off := 0, size := 4, settled := true, byCall := true, repr := false }] :=
+    [{ write := true, blk := 1, off := 0, size := 4, settled := true, byCall := true, repr := false, kind := .plain }] :=
   rfl
 
 /-- `(x = 3, __builtin_alloca(1))`: the comma's first operand, evaluated
