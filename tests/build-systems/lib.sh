@@ -180,12 +180,14 @@ diag_id='\[[a-z0-9]+\.[a-z0-9.-]+\]$'
 # so that an error: quoted in a message's text (after a warning: or a
 # note:) is not one: located, FILE:LINE:COL: error: or FILE:LINE: error:
 # (the file name as the presumed one is spelt, #line, C17 6.10.4p4, which
-# may hold colons and spaces: only the numeric suffix is parsed), or, with
+# may be empty or hold colons and spaces, but not ": ", which ends the
+# prefix: a location quoted in a warning's or a note's text is past it),
+# or, with
 # no location, the frontend's lean-cfront: error:. The intake's
 # diagnostics of the whole unit, which have no location ([slice.string]),
 # start with error: alone (intake_error_line); a bare error: is no
 # frontend's.
-loc='.+:[0-9]+(:[0-9]+)?'
+loc='([^:]|:[^ ])*:[0-9]+(:[0-9]+)?'
 error_line="^($loc|lean-cfront): error: .*"
 intake_error_line="^($loc: )?error: .*$intake_like\$"
 

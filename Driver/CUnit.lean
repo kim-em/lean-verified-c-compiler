@@ -206,8 +206,8 @@ cleared. It runs in the directory the replay has entered
 source path and the arguments, passed as they were spelled, read as they
 did at the compile (`-include` looking in the working directory first,
 `__FILE__` spelled as given; PR 61's first review), in the same directory
-as the built-in preprocessor, which elaborates the replay (no second
-entry by path). The external preprocessor is the frontend's probe of the
+as the built-in preprocessor, which supplies the text the replay
+elaborates (no second entry by path). The external preprocessor is the frontend's probe of the
 host compiler and the dependency listing (`replayDeps`). -/
 def replayCppScript (cc : String) : String :=
   "#!/bin/sh\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\n")) ++
@@ -305,8 +305,8 @@ not ones the frontend takes, or its directory cannot be entered.
 Invariant of the working-directory change: no replay runs concurrently
 with another task of the driver, and no path relative to the caller's
 directory is resolved within the call (a relative path the caller keeps,
-such as the output or `--check-image`'s image, is read only after it,
-back in the caller's directory, `withRecordedCwd`). The driver's `scratch`
+such as the output or `--check-image`'s image, is read before or after
+it, in the caller's directory, never within it: `withRecordedCwd`). The driver's `scratch`
 is `Driver.mkTempDir`, which makes it in the stable root as every scratch
 directory of the build (PR #43's fourth review), so that neither the
 script run nor the recursive removal is in a directory another user can

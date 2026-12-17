@@ -10,8 +10,9 @@
 # recognised. Then self-test (the probes' sources and compiled files in a
 # private scratch directory; the modules they import are built as usual,
 # under .lake/build) that the check fails on a test module imported
-# transitively, on a witness module, on a regression-example module and
-# on the umbrella, each for its reason, and passes a closure without them.
+# transitively, on each witness module, on a regression-example module, on
+# a compiled-run fixture and on the umbrella, each for its reason (a
+# refusal is exit status 1), and passes a closure without them.
 # Run by scripts/audit.sh.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -34,9 +35,11 @@ printf 'import Driver.UnitRecord\nimport ExeProbe.Mid\n' > "$scratch/src/ExeProb
 printf 'import VerifiedCC\n' > "$scratch/src/ExeProbe/Umbrella.lean"
 printf 'import VerifiedCC.Spike.WitnessProbes\n' > "$scratch/src/ExeProbe/Witness.lean"
 printf 'import Driver.UnitRecord\nimport VerifiedCC.Spike.FlatExamples\n' > "$scratch/src/ExeProbe/Ex.lean"
-LAKE_RESTORE_ARTIFACTS=true lake build Driver.UnitRecord VerifiedCC.C.SemTestsInts VerifiedCC.Spike.WitnessProbes VerifiedCC.Spike.FlatExamples VerifiedCC >/dev/null 2>&1 \
+printf 'import VerifiedCC.Spike.CodegenProof.NanFixture\n' > "$scratch/src/ExeProbe/Fix.lean"
+printf 'import VerifiedCC.Spike.WitnessCheck\n' > "$scratch/src/ExeProbe/WCheck.lean"
+LAKE_RESTORE_ARTIFACTS=true lake build Driver.UnitRecord VerifiedCC.C.SemTestsInts VerifiedCC.Spike.WitnessProbes VerifiedCC.Spike.FlatExamples VerifiedCC.Spike.CodegenProof.NanFixture VerifiedCC.Spike.WitnessCheck VerifiedCC >/dev/null 2>&1 \
   || { echo "FAIL exe-imports selftest: the probes' imports do not build"; exit 1; }
-for m in Ok Mid Trans Umbrella Witness Ex; do
+for m in Ok Mid Trans Umbrella Witness Ex Fix WCheck; do
   lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" exec lean --root="$4" -o "$2.olean" -i "$2.ilean" "$3"' sh \
     "$scratch/lib" "$scratch/lib/ExeProbe/$m" "$scratch/src/ExeProbe/$m.lean" "$scratch/src" >/dev/null 2>&1 \
     || { echo "FAIL exe-imports selftest: the probe ExeProbe.$m did not build"; exit 1; }
@@ -44,7 +47,9 @@ done
 selftest() { # description, expected (accept|reject), reason (regex, for a refusal), module
   local d=$1 want=$2 pat=$3 r out why=
   if out=$(lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH"; export LEAN_PATH; shift; exec lean --run "$@"' sh "$scratch/lib" \
-      scripts/ExeImports.lean "$4" 2>&1); then r=accept; else r=reject; why=$(grep -m1 -E -- "FAIL.*$pat" <<<"$out" || grep -m1 FAIL <<<"$out"); fi
+      scripts/ExeImports.lean "$4" 2>&1); then r=accept
+  elif [ $? = 1 ]; then r=reject; why=$(grep -m1 -E -- "FAIL.*$pat" <<<"$out" || grep -m1 FAIL <<<"$out")
+  else r=error; why=$(tail -1 <<<"$out"); fi
   if [ $r = "$want" ] && { [ $r = accept ] || grep -qE -- "$pat" <<<"$why"; }; then
     echo "PASS exe-imports selftest: $d${why:+ [$why]}"
   else echo "FAIL exe-imports selftest: $d (got $r, want $want${pat:+ for '$pat'})${why:+ [$why]}"; status=1; fi
@@ -53,5 +58,7 @@ selftest "a closure without test modules passes" accept "" ExeProbe.Ok
 selftest "a test module imported through another module is refused" reject "contains VerifiedCC\\.C\\.SemTestsInts: a test module" ExeProbe.Trans
 selftest "a witness test module, whose name has no Tests, is refused" reject "contains VerifiedCC\\.Spike\\.WitnessProbes: a test module \\(the witness" ExeProbe.Witness
 selftest "a regression-example module imported through another is refused" reject "contains VerifiedCC\\.Spike\\.(Flat)?Examples: a test module" ExeProbe.Ex
+selftest "a compiled-run fixture module is refused for its own name" reject "contains VerifiedCC\\.Spike\\.CodegenProof\\.NanFixture: a test module" ExeProbe.Fix
+selftest "the witness verdict module is refused for its own name" reject "contains VerifiedCC\\.Spike\\.WitnessCheck: a test module \\(the witness" ExeProbe.WCheck
 selftest "the umbrella VerifiedCC is refused" reject "contains VerifiedCC: the umbrella module" ExeProbe.Umbrella
 exit $status

@@ -240,6 +240,20 @@ inv lineloc; fake_rec "$I" 1 "generated:probe.c:1:2: error: string literals are 
 clean_failure "lineloc" "$I" 2; expect pass "clean_failure: a #line file name with a colon or a space, and a location without a column, are located diagnostics"
 inv linefe; fake_rec "$I" 1 "gen:x.c:4: error: bad input [parse.foo]\nlean-cc: y.c: rejected by lean-c-frontend\n"
 clean_failure "linefe" "$I" 2; expect pass "clean_failure: the frontend's error at a #line file name with a colon, without a column, is its error"
+# A location quoted after a warning's or a note's own prefix does not make
+# it an error, for the frontend's verdict, the intake's count or the tally.
+inv qlocfe; fake_rec "$I" 1 "probe.c:1:2: warning: #warning config.h:9: error: regenerate [cpp.warning]\nlean-cc: y.c: rejected by lean-c-frontend\n"
+clean_failure "qlocfe" "$I" 2; expect fail "clean_failure: a warning quoting FILE:LINE: error: is no frontend error"
+inv qlocsl; fake_rec "$I" 1 "y.c:5:18: error: string literals are outside the slice [slice.expr]\ny.c:1:1: note: see config.h:9: error: x [slice.string]\nlean-cc: y.c: outside the slice (2 reasons above)\n"
+clean_failure "qlocsl" "$I" 2; expect fail "clean_failure: a note quoting FILE:LINE: error: is no reason"
+inv qloctal; fake_rec "$I" 1 "y.c:3:4: error: variable length arrays are not supported yet [unsupported.vla]\nprobe.c:1:2: warning: #warning config.h:9: error: regenerate [cpp.warning]\nlean-cc: y.c: rejected by lean-c-frontend\n"
+notes=; note() { notes="$notes$1;"; }
+clean_failure "qloctal" "$I" 2; note() { :; }
+case "$verdict:$notes" in pass:*"errors: [unsupported.vla](1);"*) case $notes in *cpp.warning*) verdict="fail: $notes" ;; esac ;; *) verdict="fail: $notes" ;; esac
+expect pass "clean_failure: a warning quoting FILE:LINE: error: is not in the frontend's error tally"
+# An empty presumed file name (#line 12 ""), with or without a column.
+inv emptyloc; fake_rec "$I" 1 ":12:2: error: string literals are outside the slice [slice.expr]\n:12: error: a switch statement [slice.stmt]\nlean-cc: y.c: outside the slice (2 reasons above)\n"
+clean_failure "emptyloc" "$I" 2; expect pass "clean_failure: an empty #line file name, with or without a column, is a located diagnostic"
 inv cfrontfe; fake_rec "$I" 1 "lean-cfront: error: bad input [parse.foo]\nlean-cc: y.c: rejected by lean-c-frontend\n"
 clean_failure "cfrontfe" "$I" 2; expect pass "clean_failure: the frontend's lean-cfront: error: without a location is its error"
 inv crashcfg; LEANCC_REAL="$out/crashing/lean-cc" "$wrap" -c x.c 2>/dev/null

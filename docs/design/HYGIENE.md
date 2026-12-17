@@ -314,8 +314,9 @@ import closure of lean-cc's root module (lakefile.toml's `lean_exe`)
 contains no test module (a name component containing `Tests`, `Example`
 or `Fixture`, or the witness probes' `VerifiedCC.Spike.WitnessCheck` and
 `WitnessProbes`; a test module named otherwise is not recognised) and
-not the umbrella `VerifiedCC`, which imports the VerifiedCC library's test
-modules (the `Tests` library's roots, such as `DriverTests`, are separate).
+not the umbrella `VerifiedCC`, which imports the compiler library's test
+suites, `SemTestsComplex` among them (the `Tests` library's roots, such as
+`DriverTests`, and separately built smoke tests are not in it).
 At each start of the program Lean runs every module's initialisers, which
 compute its closed values (an elaboration-time `#guard` is not rerun):
 through `import VerifiedCC` in `Driver/Main.lean`, the closed values of the

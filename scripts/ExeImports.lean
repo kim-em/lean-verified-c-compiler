@@ -11,8 +11,8 @@ holds no test module (one with a name component containing `Tests`,
 `Example` or `Fixture`, `testWords`, or one of `witnessModules`, the
 witness probes' tests and their fixtures; a module named otherwise is not
 recognised as one),
-and not the umbrella module `VerifiedCC`, which imports every test module
-of the VerifiedCC library. When the program starts, Lean runs the
+and not the umbrella module `VerifiedCC`, which imports the compiler
+library's test suites (`SemTestsComplex` among them). When the program starts, Lean runs the
 initialisers of every module of the closure, which compute the module's
 closed values: with `import VerifiedCC` those of the complex-number
 semantics tests (VerifiedCC/C/SemTestsComplex.lean), their software-float
@@ -46,7 +46,7 @@ def witnessModules : List Name :=
 /-- Why the module `m` may not be in the executable's import closure, if
 it may not. -/
 def refusal (m : Name) : Option String :=
-  if m == `VerifiedCC then some "the umbrella module, which imports every test module of its library"
+  if m == `VerifiedCC then some "the umbrella module, which imports the compiler library's test suites"
   else if m.components.any (fun c => testWords.any (fun w => (c.toString.splitOn w).length > 1)) then
     some s!"a test module (a name component contains {", ".intercalate testWords})"
   else if witnessModules.contains m then some "a test module (the witness probes' tests)"

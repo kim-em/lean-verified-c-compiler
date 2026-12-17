@@ -1178,9 +1178,13 @@ records, it would get the check and its flags.
 recorded directory, with the source path and the arguments spelled as
 they were, so `-include config.h` finds the header as it did (GCC's
 `-include` looks in the working directory first, then along the
-quoted-include search chain: the `-I` directories, then the system ones) and `__FILE__` is the
+quoted-include search chain; but the frontend's own header cache is the
+caller's, so an `-I` naming the compile's cache can select another header,
+and the replay is then refused as stale if the assembly differs,
+`CUnit.callerDirVars`) and `__FILE__` is the
 same. `lean-c-frontend`'s options have no working directory, and its
-built-in preprocessor, its default, which elaborates the replay, reads
+built-in preprocessor, its default, which supplies the text the replay
+elaborates, reads
 against the process's own directory, so the driver enters the recorded
 directory for the replay and returns afterwards (`CUnit.withRecordedCwd`;
 a directory that cannot be entered is refused). The frontend's external
