@@ -704,9 +704,11 @@ image as one.
   same `R_X86_64_RELATIVE` relocations, view at bias 0, and relocation
   and encoding lemmas. The transfer itself does not carry over
   unchanged: `PieTransfer.checkFile_nil_at` goes through `AtBias.entry`,
-  which asks for executable bytes at `e_entry`, and a GNU ld shared
-  object has `e_entry = 0`. The library gets a transfer that does not
-  read the entry. Its bias premises (every `PT_LOAD` mapped at one
+  which asks for executable bytes at `e_entry`. A GNU ld shared object
+  has `e_entry = 0` by default, but not always: `gcc -shared -Wl,-e,f`
+  puts `f`'s address there. The library gets a transfer that does not
+  read the entry, whatever its value, and a fixture with a nonzero
+  entry shows that zero is not special-cased. Its bias premises (every `PT_LOAD` mapped at one
   page-aligned bias, the relative layout kept) come from `ld.so`'s
   mapping of a shared object, a loader fact in docs/TRUST.md, not from
   the kernel's loading of an executable that the PIE argument uses.
@@ -809,7 +811,13 @@ image as one.
   so an unrelocated slot that looks outside our pieces at bias 0 could
   point into them at another bias. Each slot must therefore have one
   complete `R_X86_64_RELATIVE` relocation, and its target (bias plus
-  addend) must lie outside our pieces at every admitted bias. An
+  addend) must lie outside our pieces at every admitted bias. A target
+  outside our pieces need not be executable either: GNU ld accepts
+  `-Wl,-init,__dso_handle`, a `DT_INIT` in CRT data, which faults when
+  glibc calls it. So each direct tag's address and each slot's target
+  must be a callable CRT entry: an `STT_FUNC` symbol's address in an
+  authenticated CRT object's code, in an executable `PT_LOAD`. A
+  refusal fixture's target is foreign data. An
   unrelocated slot is refused, and so is every symbolic relocation of
   an entry. A symbolic target is not fixed by the file even when the
   library defines the name: a preemptible symbol can bind elsewhere at
@@ -903,7 +911,14 @@ image as one.
   depend on the state. The open LTS tracks the active calls (each
   one's top and lowest frame) and the live announcements, and `alloc`
   and `Scribble` test that state, not a fixed set. This is a trace
-  invariant over the transitions, proposed for Kim with the D4 text. This is
+  invariant over the transitions, proposed for Kim with the D4 text.
+  The invariant also binds the library's own calls: when a call into
+  our units takes its stack range (`Open.Step.callIn`'s return slot) or
+  grows it (a prologue's reservation), that range must be disjoint from
+  every live announced buffer. An announcement valid when made could
+  otherwise overlap the next callback's frame. A boundary test tells an
+  overlap with a live buffer, refused, from reuse of the same addresses
+  after the buffer's lifetime ends, accepted. This is
   the proposed shape of the statement, not settled text: it changes the
   loading premises, and it goes to Kim with the D4 statement text. A
   fixture passes a buffer the caller owns to an export. A reentrant
@@ -1002,8 +1017,12 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   address of a function the library exports. Calls are unaffected.
   A `-fPIC -c` compile cannot know what a later `-shared` link exports.
   So in a PIC compile (`-fpic` or `-fPIC`), and at the `-shared` link,
-  the compiler refuses taking the address of any function with external
-  linkage, in its own unit or another. The address of a `static`
+  the compiler refuses forming the address of any function with
+  external linkage, in its own unit or another. That covers explicit
+  `&f` and the implicit conversion of a function designator to a
+  pointer (C17 6.3.2.1p4: `return f;`, an initialiser `= f`), but not
+  a direct call `f()`. Once function pointers enter the intake, tests
+  cover each implicit form separately from an allowed direct call. The address of a `static`
   function, which no link exports, is unaffected. A test compiles the
   cross-unit case separately and sees the refusal. The refusal does
   not apply to `-fpie`, `-fPIE` or the default PIE build (#187).
@@ -1029,11 +1048,18 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   `crtendS.o`, `crtn.o`). The lean-cc units are identified by their
   records. The CRT objects are authenticated, not merely recognised: a
   lookalike with the same section names and layout could carry other
-  code. Each included CRT input, by the path in the link map, must be
-  the file the configured toolchain names (`gcc -print-file-name=crti.o`
-  and the rest, resolved as gcc resolves them for this invocation), and
-  its contents must match that file's. A refusal fixture links a
-  rebuilt lookalike `crti.o` from another directory (`-B`). A record
+  code. The reference must not depend on the invocation's options:
+  gcc uses `-B` both to choose the `crti.o` it links and to answer
+  `-print-file-name=crti.o`, so a query with the user's options would
+  only compare a replacement with itself. The reference is therefore
+  resolved by the host gcc with no user options (`gcc
+  -print-file-name=crti.o`, and the same for the rest). In a `-shared`
+  link, the options that change the CRT inputs are refused: `-B`,
+  `--sysroot`, `-specs=`, `-nostartfiles` and `-nostdlib`. Each
+  included CRT input, by the path in the link map, must then be that
+  reference file, with matching contents. A refusal fixture links a
+  rebuilt lookalike `crti.o` through `-B`, and is refused for the
+  option. A record
   identifies a replayable unit, not the whole object that holds it: a
   partial link (`-r`) can merge a recorded PIC unit with an ordinary GCC
   object into one input. So each object the link includes must be
