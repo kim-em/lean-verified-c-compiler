@@ -76,6 +76,14 @@ COMPILER-ARCH.md (*Open points*).
 These are not branches of `compileUnit` (PLAN.md, *Totality*):
 
 * driver I/O and the frontend's own errors (`Driver/`);
+* a completeness gap the concurrency profile adds (milestone 10,
+  docs/design/CONCURRENCY.md, 1.2.6): `Intake` will refuse every union
+  type, at any depth, in which two distinct members have overlapping
+  `_Atomic` subobjects. C17 defines these programs (5.1.2.4p4 and p35:
+  the accesses do not race; 6.5.2.3, footnote 97: reading another member
+  is type punning). But 5.1.2.4p23 restricts an atomic load to the side
+  effects on its own member, which x86 store buffering cannot honour.
+  The refusal is added with the profile's intake check;
 * assembler rejection: ruled out by the asm library's checker (row 5);
 * unresolved foreign symbols, multiple definitions, duplicate labels,
   layout errors: `Link.link`'s `LinkError`s, a premise on the link

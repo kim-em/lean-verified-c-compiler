@@ -232,54 +232,75 @@ anyway; section 5.3 and 7.2 give the argument.
    thread's store and load has no `r1 == r2 == 0` outcome. That is a
    strengthening as far as C17's wording goes. `mfence` drains the
    store buffer, so x86-64 meets it.
-6. **Mixed-size atomic accesses are undefined (restriction).** In C17
-   an atomic object has one type, so all atomic accesses to it have one
-   size. GCC's `__atomic` builtins also apply to ordinary objects, so one
-   program can access the same bytes atomically with two sizes, or at
-   two offsets. The machine keeps one history per location (block,
-   offset, width). An atomic access that overlaps a location with a
-   history, with a different offset or width, is undefined. This is an
-   explicit restriction (no clause of C17 applies; GCC documents no
-   meaning for it). **C17's own case is different**: a non-atomic union
-   with `_Atomic` members of different sizes, such as `_Atomic unsigned`
-   and `_Atomic unsigned long`, changes its active member by a store to
-   the other member, which is defined. So for an access through an
-   lvalue of `_Atomic`-qualified type (the label records it, C4a, and so
-   does the operation of a helper call that lowering generated for such
-   an operand, at its recorded site, since the site knows the operand's
-   type), an overlapping location of another offset, width or **member
-   type** is another member's object: the access retires the overlapping histories and starts its
-   own location's history, with an initial entry of the current bytes,
-   when every access in the retired histories happens before it.
-   Otherwise the change is unordered, and the machine gives it a verdict
-   of its own, an **overlap verdict** (`wrong`, labelled as such and not
-   as a data race, since both accesses may be atomic), the same as for
-   the GNU case. An execution with an overlap verdict is outside the C17
-   corollary (6.2), like this item's restriction. The restriction stays for the GNU builtins on ordinary
-   storage. A test stores to each member in turn with `atomic_store` on
-   one thread and expects no `wrong`; another does the two stores on two
-   threads with no ordering and expects the overlap verdict, not a race.
-   A mixed variant stores to the small member with a constant order
-   (inline) and then to the large one with a runtime order (the
-   `libatomic` path), on one thread, and expects no `wrong`. **Members of
-   equal width are distinct objects too**: their locations differ in the
-   member type (`Loc.ty`, 3.2), so a release sequence never crosses a
-   change of member (5.1.2.4p10 keeps it on one atomic object). A test
-   has a thread write a payload, release-store an `_Atomic unsigned`
-   member, then relaxed-store the overlapping `_Atomic float` member,
-   and a peer acquire-load the float member and read the payload, and
-   expects the payload read to race. **Members whose types share a key
-   share one history (strengthening)**: two `_Atomic int` members at one
-   offset, or an `_Atomic int` and an `_Atomic unsigned`, have the same
-   `Loc`, since nothing in an access through a pointer tells them apart
-   (`&u.a == &u.b`). So a release sequence can cross from one such
-   member to the other, an edge C17 does not give (5.1.2.4p10 keeps it
-   on one object). x86-TSO orders the stores at one address the same
-   way, so the theorem against the target holds, and an execution that
-   accesses two such members of one union is outside the C17 corollary
-   (6.2). A same-type variant of the test above releases through one
-   `_Atomic int` member and relaxed-stores the other, and checks that
-   the source finds no race on the payload, as this item says.
+6. **Atomic locations are spans; overlapping atomic union members are
+   refused; mixed-size overlaps are undefined unless ordered.** These
+   are the coordinator's rulings under decision 44.
+   - **The key is the span.** The machine keeps one history, with one
+     modification order, per location (block, offset, width), whatever
+     the type of the access. This is at least as strict as C17, because
+     it fixes a choice rather than widening it. Two atomic accesses of
+     different types to one span arise only in two ways. In allocated
+     storage, a store sets the effective type (6.5p6), and the span is
+     still one scalar object, so one atomic object with one modification
+     order is C17's reading. Otherwise an access through a type the
+     object's effective type does not allow is undefined (6.5p7), so any
+     history is sound. A test reuses `malloc`ed storage that held an
+     `_Atomic unsigned` as an `_Atomic float` of the same span, with the
+     reuse ordered, and expects no `wrong` and the float's value.
+   - **Overlapping atomic union members are refused at intake
+     (completeness gap).** `Intake` refuses every union type, at any
+     depth, in which two distinct members have `_Atomic` subobjects
+     whose bytes overlap, whatever their types or widths. C17 defines
+     these programs. A store to one member and an unordered atomic load
+     of another do not race: 5.1.2.4p35 needs an access that is not
+     atomic, and the two are distinct memory locations (3.14), so they
+     do not conflict (5.1.2.4p4). Reading the other member is type
+     punning (6.5.2.3, footnote 97). And 5.1.2.4p23 lets the load return
+     only a value stored by a side effect on its own member (or its
+     initial value). On x86 a store to the first member can still be
+     buffered, so the load can return a value of that store, which C17
+     forbids. For example, take a zeroed union of `_Atomic unsigned u`
+     and `_Atomic float f`. A thread relaxed-stores the bits of `1.0f`
+     to `u` and then `2.0f` to `f`, and a peer relaxed-loads `f`. C17
+     allows `0.0f` or `2.0f`; x86 can also give `1.0f`. No source rule
+     can match both, so the shape is refused. It is listed in
+     `docs/COMPLETENESS.md`. Tests: intake refuses a union of
+     `_Atomic unsigned` and `_Atomic float`, one of `_Atomic int` and
+     `_Atomic unsigned`, and a structure member holding such a union.
+     It accepts a union with one `_Atomic` member and a non-atomic
+     member of another type.
+   - **Mixed-size overlaps elsewhere: ordered reuse is defined.** GCC's
+     `__atomic` builtins apply to ordinary objects, and allocated
+     storage can be reused at another atomic type of a different width
+     (6.5p6). So an atomic access can overlap a location with a history
+     at a different offset or width. When every access in the
+     overlapped histories happens before it, the access **retires**
+     them, and its location starts a fresh history from the current
+     bytes, with nothing inherited. The location keeps the join of the
+     retired accesses' clocks, and every later access to it must be
+     ordered after them; otherwise it is `wrong`. Then nothing older is
+     visible on x86 either: a store that happens before an access on
+     another thread has drained before that access. Tests reuse
+     `malloc`ed storage that held an `_Atomic unsigned` as an
+     `_Atomic unsigned char` at offset 0, with the reuse ordered once
+     by `thrd_join` and once by a release/acquire pair, and expect no
+     `wrong`.
+   - **The unordered remainder is undefined by omission (C17 4p2).** An
+     atomic access that overlaps a history at a different offset or
+     width, and is not ordered after all its accesses, is `wrong`. **No
+     explicit clause of C17 makes it undefined.** 5.1.2.4 defines the
+     modification order (p7) and the values read (p23) per atomic object
+     and says nothing about overlapping atomic objects of different
+     extents. 6.5p6 takes the effective type from "the last store",
+     which no order fixes here. So the only basis is 4p2, behaviour for
+     which the standard gives no definition. For the GNU builtins on
+     ordinary storage, which C17 does not define at all, the same
+     verdict is a restriction. The C-SEMANTICS entry that the
+     implementing PR writes for this verdict is tagged **"UB by omission
+     (4p2)"**. If a later reading finds an explicit clause that defines
+     the case, the entry is revisited. A test makes the two accesses on
+     two threads with no ordering and expects `wrong`, labelled as an
+     overlap verdict rather than a data race.
 7. **A compare-exchange needs a writable object even when it fails
    (restriction).** 7.17.7.4p3 calls compare-exchange an atomic
    read-modify-write operation whatever its outcome, and `lock cmpxchg`
@@ -887,16 +908,9 @@ model, completes: the target admits the access with no volatile event
   visibly `volatile atomic_flag`. `Intake` refuses taking these
   functions' addresses in the units (2.6), but it cannot see a
   pointer that a foreign component returns. The call is an ordinary
-  atomic access with no `Event.vol` (2.6). This stays until the helper
-  interface carries the `volatile` access.
-- **A `volatile` union member reached through `void *`** by an atomic
-  operation, when the union also has a non-`volatile` member of the
-  same size at that offset (`union { volatile _Atomic int v; _Atomic
-  int x; }`). It is treated as an access to the non-`volatile` member,
-  with no `Event.vol` (6.2), although C17 makes it a `volatile` access.
-  #177 fixes the inline lowering. The runtime-order helper case stays
-  after that, because a `void *` that holds `&u.v` or `&u.x` reaches
-  the helper as the same address and width.
+  foreign call under the generic foreign-call contract, with no promise
+  beyond it and no `Event.vol` (2.6). It stays: such a call is outside
+  `libatomic`'s contracts.
 - **A cast-hidden `volatile` object reached by an ordinary atomic
   helper call**, such as `atomic_load_explicit((const _Atomic int
   *)(void *)&v, o)` with a runtime `o` and `v` defined
@@ -3451,27 +3465,27 @@ abbrev TId := Nat
 happen before. -/
 abbrev Clock := TId → Nat
 
-/-- An atomic location: a block, an offset, a width and, for an access
-through an `_Atomic`-qualified lvalue, its type up to the variants that
-6.5p7 lets alias (a signed and an unsigned integer type of one width
-share it); `none` for the GNU builtins on ordinary storage. The width is
-1, 2, 4 or 8 for the units' atomics, and the object's size for an
-object accessed through `libatomic` (2.6). Equal-width union members
-of different types are different locations (1.2.6). A sized helper
-call (`__atomic_load_4` and the like) carries only an address and a
-width, so it **resolves its key from the histories present**: if one
-history has that block, offset and width, whatever its `ty`, the call
-uses it; if none does, it starts one with `ty := none`, which a later
-typed access of the same span joins; if two do (distinct union members
-in use), the call gets the overlap verdict (1.2.6). A message-passing
-regression has a thread write a payload and release-store an
-`_Atomic unsigned` flag inline, and a peer acquire-load it through the
-sized helper and read the payload, and expects no race. -/
+/-- An atomic location: a block, an offset and a width (1.2.6), with
+no type. The width is 1, 2, 4 or 8 for the units' atomics, and the
+object's size for an object accessed through `libatomic` (2.6). Every
+atomic access to a span uses that span's history: a typed access, a
+sized helper call (`__atomic_load_4` and the like, which carries only
+an address and a width), a GNU builtin on ordinary storage, and the
+byte access through `derefAs p ucharT` (4.5) that lowers
+`atomic_flag_test_and_set` and `atomic_flag_clear`. Regressions:
+- a thread writes a payload and release-`atomic_flag_test_and_set_explicit`s
+  a flag, and a peer `atomic_load_explicit`s the flag with acquire,
+  sees it set and reads the payload, with no race;
+- a GNU release `__atomic_store_n` of an ordinary byte, followed by a
+  peer's acquiring `__atomic_test_and_set` that sees it set and reads
+  the payload, with no race;
+- a thread release-stores an `_Atomic unsigned` flag inline, and a
+  peer acquire-loads it through the sized helper and reads the
+  payload, with no race. -/
 structure Loc where
   b : BlockId
   off : Nat
   size : Nat
-  ty : Option AtomTy
 
 /-- Entries have identities that never change, so that views, snapshots
 and the frontier stay attached to the same store when another is
@@ -4016,7 +4030,12 @@ the concurrent step race-checks those first, as R12 does for atomics
 (4.2). So if foreign code writes `INT_MAX` to a shared `int g` with no
 ordering and a unit then evaluates `g += 1`, the read of `g` races with
 the environment's write and the verdict is `envWrong`, not the
-overflow's `wrong`; a test runs that schedule. The sequential semantics ignores the journal,
+overflow's `wrong`; a test runs that schedule. **`Step.volRMWUB` is
+covered too**: it derives the `volatile` compound's read separately
+(`VolRMWReadEvs`), emits the read's event and discards the memory, so
+C3 gives it the journal of that read, and the concurrent step
+race-checks it before the `wrong`. A test runs the same schedule on a
+shared `volatile int g` and expects `envWrong`. The sequential semantics ignores the journal,
 and its rules do not change, with one exception. `Red.compoundRead`
 requires the early read to leave the memory as it is (`m₁ = m`), and a
 journalled `Mem.Load` changes the journal. It also returns `m`, not
@@ -4065,7 +4084,17 @@ A foreign worker writes `g` on its own account, and then `c` selects
 the call-free branch. Committing the read gives `envWrong`, not
 `wrong`. `compoundDrop` discards the read
 and its notes. Deferred stores are likewise committed when the store
-is made, not when it is deferred. Regressions: in `g += y * 2` the early
+is made, not when it is deferred. `Red.defer` derives a store step and
+then restores the original bytes, so the wrapper drops only the write
+records of that step's journal and records the write at `pendFire`.
+The step's reads stay where they happened: `g++` loads `g` for the
+expression's value before the store is deferred (`Red.incDec`). A
+fixed schedule has a peer read the location after `defer` and before
+`pendFire`, and expects no race. A variant then runs `pendFire` with
+no synchronisation after the peer's read, and expects the race at that
+step. Another has a peer write `g` with no ordering after a deferred
+`g++`'s load and the process exit before `pendFire`, and expects the
+race with the retained read. Regressions: in `g += y * 2` the early
 read is irrevocable at once, because its operand has no call. So an
 unordered peer write of `g` made after the read goes `wrong` at that
 write, and one made before the read goes `wrong` at the read, even
@@ -4767,14 +4796,22 @@ Steps:
     unobservable), and the helper never returns with its result copy
     buffered. A test checks the thread's buffer at the helper's return
     in a multi-threaded process.
-    **Mappings are page-granular.** `Open.Ops.alloc` maps byte ranges,
-    while the kernel maps and protects whole pages. So the target model keeps
-    an invariant that mappings and permissions are **page-granular**
-    (the environment maps and protects whole pages, as `mmap` and
-    `mprotect` do), recorded in `docs/TRUST.md` with the kernel
+    **Mappings are page-granular.** `Open.Ops.alloc` does not change
+    mappings: it requires the allocation's bytes to be mapped already and
+    updates only the heap (`VerifiedCCSpec/Target/X64/Open.lean`). What
+    maps or unmaps bytes is `Open.Scribble`, which can do so at
+    byte granularity, while the kernel maps whole pages. Permissions
+    are not state: write permission comes from the fixed image, so a
+    reprotection of bytes that stay mapped (`mprotect`) is outside the
+    model, recorded in `docs/TRUST.md` with the kernel premises. So
+    the target model keeps
+    an invariant that mappings are **page-granular**
+    (the environment maps whole pages, as `mmap` does), recorded in `docs/TRUST.md` with the kernel
     premises. The invariant holds initially
-    by the statements' premise `Tso.PageMapped s₀` (6.2) and is
-    preserved by the environment operations. A test checks that an
+    by the statements' premise `Tso.PageMapped s₀` (6.2), and the
+    preservation obligation falls on `Open.Scribble` steps, the only
+    environment transitions that change mappings;
+    allocation bookkeeping leaves them alone. A test checks that an
     initial state that satisfies `Open.LinkLoaded` with a mapped
     three-byte object and an unmapped rest of its page does not satisfy
     `Tso.PageMapped`, so the statements' premises exclude it.
@@ -5032,9 +5069,10 @@ mapped, in the written spans too. The theorem therefore says:
 For the view memory of 5.2, the overlay is defined on `mem`'s domain
 only: a buffered byte overrides `mem` where `mem` is mapped and is
 ignored elsewhere. So the view memory and `mem` have the same domain by
-definition. Mappings change only through the environment's allocations
-and deallocations, and the C lifetime and the target mapping are kept
-apart:
+definition. Mappings change only through `Open.Scribble`, the
+environment's mapping and unmapping (5.2). An allocation or
+deallocation is bookkeeping that leaves the mapped domain unchanged.
+The C lifetime and the target mapping are kept apart:
 - **a thread's own pending stores** to a region it frees stay in its
   buffer in FIFO order (5.2). While the region stays mapped they drain
   into it harmlessly: the source's object is dead, and no other
@@ -5733,7 +5771,10 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
   `_Bool` (6.3.1.2): with `b` true, `lock xaddb` would store the byte
   `2`, while C stores `1`. A regression checks that `b += 1` on an
   `_Atomic _Bool` holding true yields `1` and leaves the object's byte
-  `1`. (`atomic_fetch_add` does not apply to `atomic_bool`, 7.17.7.5p1.)
+  `1`. (`atomic_fetch_add` does not apply to `atomic_bool`: 7.17.7.5p1 says
+  none of the fetch-and-modify operations is applicable to it, and GCC's
+  builtin and the pinned frontend's `atomicObjArg` reject it
+  accordingly.)
 - **The floating computations covered** are those the sequential rules
   admit (`AtomicRMWOpIn`: `+ - * /` in `float` or `double`, with the
   conversions of the slice). **A complex computation is stuck in the
