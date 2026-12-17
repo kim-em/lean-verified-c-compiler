@@ -515,12 +515,16 @@ def decodeUcns : List Char → List Char
 string and character literals and `//` comments: gcc refuses such a
 `-U` operand ("unterminated comment"), whatever comes before it (#187's
 eighteenth review). `st` is the state: 0 in text, 1 in a comment, 2 in a
-string literal, 3 in a character literal. -/
+string literal, 3 in a character literal. The `-U` line ends at a
+newline outside a comment. -/
 def openComment (v : String) : Bool := go 0 v.toList
 where
   go : Nat → List Char → Bool
   | 0, '/' :: '*' :: rest => go 1 rest
   | 0, '/' :: '/' :: _ => false
+  -- The directive ends at a newline outside a comment (#187's
+  -- nineteenth review).
+  | 0, '\n' :: _ | 2, '\n' :: _ | 3, '\n' :: _ => false
   | 0, '"' :: rest => go 2 rest
   | 0, '\'' :: rest => go 3 rest
   | 1, '*' :: '/' :: rest => go 0 rest
@@ -531,6 +535,60 @@ where
   | st, _ :: rest => go st rest
   | st, [] => st == 1
 
+/-- The text of `v` after its leading white space (blanks, tabs, form
+feeds, vertical tabs) and `/* */` comments, which are white space too
+(C17 5.1.1.2p1, phase 3). -/
+def skipBlanks (v : String) : List Char := go v.length v.toList
+where
+  skip : Nat → List Char → List Char
+  | 0, cs => cs
+  | k + 1, c :: cs => if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then skip k cs else c :: cs
+  | _, [] => []
+  go : Nat → List Char → List Char
+  | 0, cs => cs
+  | k + 1, cs =>
+    match skip cs.length cs with
+    | '/' :: '*' :: rest => go k (comment rest)
+    | cs' => cs'
+  comment : List Char → List Char
+  | '*' :: '/' :: rest => rest
+  | _ :: rest => comment rest
+  | [] => []
+
+/-- The preprocessing tokens of `s`, roughly as C17 6.4 splits them, for
+comparing two replacement lists: identifiers and numbers (runs of
+letters, digits, `_`, `$`, `.`, `\`, and other than ASCII), string and
+character literals whole (their white space kept), and each other
+character alone; comments and white space separate tokens and are
+dropped (5.1.1.2p1, phase 3). Two lists that differ only in the white
+space between tokens compare equal. -/
+def ppTokens (s : String) : List String := go s.length s.toList
+where
+  word (c : Char) : Bool := c.isAlphanum || c == '_' || c == '$' || c == '.' || c == '\\' || c.toNat ≥ 0x80
+  literal (q : Char) : List Char → List Char × List Char
+  | '\\' :: d :: r => let (l, r') := literal q r; ('\\' :: d :: l, r')
+  | c :: r => if c == q then ([c], r) else let (l, r') := literal q r; (c :: l, r')
+  | [] => ([], [])
+  go : Nat → List Char → List String
+  | 0, _ => []
+  | _, [] => []
+  | k + 1, '/' :: '*' :: rest => go k (skipBlanks.comment rest)
+  | _ + 1, '/' :: '/' :: _ => []
+  | k + 1, c :: rest =>
+    if c == '"' || c == '\'' then
+      let (l, r) := literal c rest
+      String.ofList (c :: l) :: go k r
+    else if word c then
+      let w := rest.takeWhile word
+      String.ofList (c :: w) :: go k (rest.drop w.length)
+    else if c == ' ' || c == '\t' || c == '\n' || c == '\x0c' || c == '\x0b' then go k rest
+    else c.toString :: go k rest
+
+/-- A replacement list (or a function-like macro's parameters and
+replacement list) in a canonical form: its tokens (`ppTokens`), one
+space apart. -/
+def ppCanon (s : String) : String := " ".intercalate (ppTokens s)
+
 /-- The macro name of a `-D` or `-U` operand as GCC's `#define` or
 `#undef` line reads it: the identifier after any white space (blanks,
 tabs, form feeds, vertical tabs) and `/* */` comments, which are white
@@ -540,17 +598,7 @@ and ninth reviews); its replacement text is not read
 frontend undefines the name `-U` gives, as gcc does (#187's twelfth
 review). -/
 def macroOperandName (v : String) : String :=
-  let rec skip : Nat → List Char → List Char
-    | 0, cs => cs
-    | k + 1, c :: cs => if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then skip k cs else c :: cs
-    | _, [] => []
-  let rec go : Nat → List Char → List Char
-    | 0, cs => cs
-    | k + 1, cs =>
-      match skip cs.length cs with
-      | '/' :: '*' :: rest => go k (comment rest)
-      | cs' => cs'
-  let cs := go v.length v.toList
+  let cs := skipBlanks v
   let id := ident cs
   -- An identifier does not start with a digit, nor with a character of
   -- Annex D.2 (6.4.2.1p2 and p3; #187's seventeenth review): then the
@@ -590,9 +638,5 @@ where
   /-- A UCN in an identifier: of Annex D, or `\u0024`, GCC's `$` (6.4.3p2
   allows it; #187's fifteenth review). -/
   ucnOk (n : Nat) : Bool := annexD n || n == 0x24
-  comment : List Char → List Char
-  | '*' :: '/' :: rest => rest
-  | _ :: rest => comment rest
-  | [] => []
 
 end Driver

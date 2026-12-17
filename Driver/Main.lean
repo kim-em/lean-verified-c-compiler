@@ -536,7 +536,7 @@ def main (args : List String) : IO UInt32 := do
     let args ← expandResponse args
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
-    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf args
+    if CheckImage.wants args then return ← CheckImage.main mkTempDir (fun o => (·.1) <$> pieLevelOf o) args
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
@@ -560,7 +560,12 @@ def main (args : List String) : IO UInt32 := do
           return 1
       try
         let o ← if o.queries.isEmpty && o.needsPieLevel then
-            try pure { o with hostPieLevel := ← pieLevelOf o }
+            try
+              let (n, rs) ← pieLevelOf o
+              -- The headers the probes read are reads of the build
+              -- (#187's nineteenth review).
+              ref.modify fun t => { t with reads := t.reads ++ rs.toArray }
+              pure { o with hostPieLevel := n }
             catch e =>
               -- The build's reads are not known yet (its inputs'
               -- headers were not scanned), so the time report, which

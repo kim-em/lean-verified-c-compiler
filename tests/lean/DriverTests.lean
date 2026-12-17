@@ -1118,8 +1118,9 @@ theorem macro_names : True := by
   run_tac expectEq (macroOperandName "\\u0301foo") ""
   -- An unterminated comment, outside literals and `//` comments
   -- (#187's eighteenth review).
-  run_tac (expectEq (["__PIE__ /*", "__PIE__ /* x */", "__PIE__ \"/*\"", "__PIE__ // /*", "__PIE__ /* */ /*", "__PIE__"].map openComment)
-    [true, false, false, false, true, false])
+  run_tac (expectEq (["__PIE__ /*", "__PIE__ /* x */", "__PIE__ \"/*\"", "__PIE__ // /*", "__PIE__ /* */ /*", "__PIE__",
+      "LOCAL\n/*", "LOCAL /*\n*/"].map openComment)
+    [true, false, false, false, true, false, false, false])
   run_tac expectEq (macroOperandName "a\\u0301") "a\\u0301"
   run_tac expectEq (macroOperandName "1x") ""
   -- Another option's operand is not a macro option.
@@ -1184,7 +1185,9 @@ theorem pie_probes : True := by
   -- level, with the user's `-D` and `-U` of the PIE macros over it, in
   -- order, each as gcc reads it (#187's eighteenth review).
   run_tac (expectEq (["__PIE__=2", " __PIE__ =1", "__PIE__", "__PIC__(x)=1", "__pic__=", "__PIC__= a  /* c */\tb ",
-      "/**/__PIE__=1", "\x0c__pic__"].map pieDefValue) ["2", "1", "1", "(", "", "a b", "1", "1"])
+      "/**/__PIE__=1", "\x0c__pic__", "__PIE__=\"a  b\"", "/* __PIE__ */ __PIE__=1", "__PIE__( x,y )=x+ y"].map pieDefValue)
+    ["2", "1", "1", "( x ) 1", "", "a b", "1", "1", "\"a  b\"", "1", "( x , y ) x + y"])
+  run_tac expectEq (ppTokens "a+b /* c */ 'x y' \"s\\\" t\" // d") ["a", "+", "b", "'x y'", "\"s\\\" t\""]
   run_tac (expectEq ((ok ["-c", "-D__PIE__=7", "-U", "__pic__", "-I", "-D__PIC__", "x.c"]).map (pieExpected · 0))
     (some [none, some "7", none, none]))
   run_tac (expectEq ((ok ["-c", "-U__PIE__", "-D", "__PIE__", "-D__pic__=3", "-U__pic__", "x.c"]).map (pieExpected · 2))

@@ -120,14 +120,17 @@ check_run() { # name exe   (stdout compared byte for byte, and the exit status)
   if cmp -s "$out/stdout.txt" "$exp_out" && [ "$rc" == "$exp_rc" ]; then pass "$1"
   else fail "$1 (stdout/exit differ: rc=$rc)"; fi
 }
-# check_run and the host's code-model default are shared by every area,
-# so they stay outside the fixtures area.
+# check_run is shared by every area, so it stays outside the fixtures
+# area; so is the host's code-model default, read only for the areas
+# that use it (#187's nineteenth review).
 # The host gcc's code-model default, which lean-cc follows (the link
 # gets no -pie or -no-pie of the driver's, Driver.hostLinkArgs): the ELF type of a program gcc links given neither -pie nor -no-pie.
-printf 'int main(void) { return 0; }\n' > "$out/hostpie.c"
-gcc "$out/hostpie.c" -o "$out/hostpie" && LC_ALL=C readelf -h "$out/hostpie" > "$out/hostpie.h" \
-  || { echo "cannot link with the host gcc" >&2; exit 1; }
-if grep -q 'Type: *DYN' "$out/hostpie.h"; then host_pie=1 host_kind=DYN; else host_pie=0 host_kind=EXEC; fi
+if area fixtures || area driver || area separate-link; then
+  printf 'int main(void) { return 0; }\n' > "$out/hostpie.c"
+  gcc "$out/hostpie.c" -o "$out/hostpie" && LC_ALL=C readelf -h "$out/hostpie" > "$out/hostpie.h" \
+    || { echo "cannot link with the host gcc" >&2; exit 1; }
+  if grep -q 'Type: *DYN' "$out/hostpie.h"; then host_pie=1 host_kind=DYN; else host_pie=0 host_kind=EXEC; fi
+fi
 if area fixtures; then
 for dir in "$root"/tests/fixtures/*/; do
   name=$(basename "$dir"); fx="$dir"
@@ -517,12 +520,15 @@ if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2
    && has 'unterminated comment' < "$out/fakepie/err2" \
    && ! gcc -std=c17 -fPIE -U '__PIE__ /*' -fsyntax-only "$out/fakepie/pt/up.c" 2>/dev/null \
    && "$cc" -std=c17 -fPIE -U '__PIE__ /* x */' -fsyntax-only "$out/fakepie/pt/up.c" 2>>"$out/fakepie/err" \
+   && printf '#ifdef LOCAL\n#error LOCAL\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pt/nl.c" \
+   && "$cc" -std=c17 -fPIE -DLOCAL -U "$(printf 'LOCAL\n/*')" -fsyntax-only "$out/fakepie/pt/nl.c" 2>>"$out/fakepie/err" \
+   && gcc -std=c17 -fPIE -DLOCAL -U "$(printf 'LOCAL\n/*')" -fsyntax-only "$out/fakepie/pt/nl.c" 2>>"$out/fakepie/err" \
    && mkdir -p "$out/fakepie/pt/-D __STDC_NO_THREADS__" \
    && (cd "$out/fakepie/pt" && "$cc" -I '-D __STDC_NO_THREADS__' -DLOCAL -fsyntax-only ucn.c) 2>>"$out/fakepie/err" \
    && gcc -std=c17 -fPIE -U '__PIE__\u00' -fsyntax-only "$out/fakepie/pt/up.c" 2>>"$out/fakepie/err" \
    && ! "$cc" -U ' /**/__STDC_NO_THREADS__' -fsyntax-only "$out/fakepie/pt/ucn.c" -DLOCAL 2>"$out/fakepie/err2" \
    && has "is not supported with C input: '__STDC_NO_THREADS__'" < "$out/fakepie/err2"; then
-  pass "code model: -U reads the whole identifier (a UCN, UTF-8), -U 'LOCAL\\u00E9' undefines LOCALé, -U '__PIE__\\u00' (no UCN) undefines __PIE__, an initial combining mark and an unterminated comment are refused, an include directory named '-D __STDC_NO_THREADS__' is no -D, and a spelled-out -U of a profile macro is refused"
+  pass "code model: -U reads the whole identifier (a UCN, UTF-8), -U 'LOCAL\\u00E9' undefines LOCALé, -U '__PIE__\\u00' (no UCN) undefines __PIE__, an initial combining mark and an unterminated comment are refused (not past the -U line's newline), an include directory named '-D __STDC_NO_THREADS__' is no -D, and a spelled-out -U of a profile macro is refused"
 else fail "code model: -U names: $(head -3 "$out/fakepie/err") $(head -2 "$out/fakepie/err2")"; fi
 #     A probe that fails is the build's failure (#187's eighth review);
 #     the files the build reads are then not known, so no time report
@@ -571,8 +577,20 @@ if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/e
    && CPATH="$out/fakepie/inccond" fp -no-pie "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && fp -no-pie "$cc" -D__PIE__=7 -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && ! CPATH="$out/fakepie/inccond" fp -no-pie "$cc" -D__PIE__=7 -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
-   && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2"; then
-  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ (function-like too, or under a -D of the user's), or __PIC__ alone, is refused"
+   && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2" \
+   && mkdir -p "$out/fakepie/incfn2" && printf '#undef __PIE__\n#define __PIE__(x) 2\n' > "$out/fakepie/incfn2/stdc-predef.h" \
+   && fp -no-pie "$cc" -D '__PIE__(x)=1' -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
+   && ! CPATH="$out/fakepie/incfn2" fp -no-pie "$cc" -D '__PIE__(x)=1' -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
+   && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2" \
+   && "$cc" -D '__PIE__="a  b"' -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
+   && "$cc" -D '/* __PIE__ */ __PIE__=1' -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
+   && mkdir -p "$out/fakepie/incok" && printf '/* predef */\n' > "$out/fakepie/incok/stdc-predef.h" \
+   && cp "$out/fakepie/incok/stdc-predef.h" "$out/fakepie/incok/keep" \
+   && { CPATH="$out/fakepie/incok" "$cc" -fsyntax-only --time-report="$out/fakepie/incok/stdc-predef.h" "$out/fakepie/s.c" 2>/dev/null; true; } \
+   && { CPATH="$out/fakepie/incok" "$cc" -static -fvcc-require-image-check --time-report="$out/fakepie/incok/stdc-predef.h" \
+        "$out/fakepie/s.c" -o "$out/fakepie/incok/x" 2>/dev/null; true; } \
+   && cmp -s "$out/fakepie/incok/stdc-predef.h" "$out/fakepie/incok/keep"; then
+  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ (function-like too, or under a -D of the user's), or __PIC__ alone, is refused; the user's -D of one is compared token by token; a time report is not written over the header the probes read"
   mkdir -p "$out/fakepie/-Dinc"
   #   -I -Dinc is a directory (#187's seventh review): kept with its
   #   option, so no -I is left to take the probe's -nostdinc.

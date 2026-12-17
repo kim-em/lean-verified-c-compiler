@@ -622,8 +622,8 @@ def probeEnv : Array (String × Option String) := CUnit.replayClearedEnv.toArray
 def pieMacroList : List String := ["__pie__", "__PIE__", "__pic__", "__PIC__"]
 
 /-- **The definitions of the PIE macros in the host gcc's preprocessor**
-(`pieMacroList`, each its replacement text, `(` for a function-like
-definition, or none), given `args` (the bare baseline, or the options
+(`pieMacroList`, each its replacement text, after its parameters for a
+function-like definition, canonical (`ppCanon`), or none), given `args` (the bare baseline, or the options
 probe's `pieLevelArgs`; `pieLevelOf`), read from `gcc -E -dM`. The
 link's kind is not read: it is gcc's own link default, which a `specs`
 file may set apart from this one (`hostLinkArgs`; #187's third and sixth
@@ -640,12 +640,14 @@ def pieDump? (args : Array String) (predef : Bool) : IO (Except String (List (Op
     #["-E", "-Xpreprocessor", "-dM", "-x", "c", "/dev/null"]
   let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
   if out.exitCode != 0 then return .error (out.stderr.splitOn "\n").head!
-  -- A function-like definition (`#define __PIE__(x) 1`, from a header)
-  -- is `(` (#187's sixteenth review).
+  -- The text after the name, canonical (`ppCanon`): a function-like
+  -- definition (`#define __PIE__(x) 1`, from a header) with its
+  -- parameters (#187's sixteenth and nineteenth reviews).
   let val (m : String) : Option String :=
     (out.stdout.splitOn "\n").findSome? fun l =>
-      if l.startsWith s!"#define {m}(" then some "(" else
-      (l.dropPrefix? s!"#define {m} ").map (·.toString.trimAscii.toString)
+      (l.dropPrefix? s!"#define {m}").bind fun r =>
+        let r := r.toString
+        if r.isEmpty || r.startsWith " " || r.startsWith "(" then some (ppCanon r) else none
   return .ok (pieMacroList.map val)
 
 /-- The PIE level of the four macros' definitions: the level in each, or
@@ -2055,31 +2057,16 @@ def pieMacroName (v : String) : Bool := pieMacroList.contains (macroOperandName 
 
 /-- The replacement text gcc gives a PIE macro for the `-D` operand `v`
 (as `pieDump?` reads it): gcc reads `-D N=v` as `#define N v` and `-D N`
-as `#define N 1`; after the name, `(` for a function-like definition,
-else the text with its comments and white space each one space, trimmed
-(C17 6.10.3p7, 5.1.1.2p1 phase 3). -/
+as `#define N 1`; the text after the name (after the white space and
+comments before it, `skipBlanks`), with a function-like definition's
+parameters, canonical (`ppCanon`: tokens, the white space of string
+literals kept; #187's nineteenth review). -/
 def pieDefValue (v : String) : String :=
   let s := match v.splitOn "=" with
     | [_] => v ++ " 1"
     | n :: rest => n ++ " " ++ "=".intercalate rest
     | [] => v
-  let n := macroOperandName v
-  -- The text after the name's first occurrence (after the white space
-  -- and comments before it).
-  let cs := ((s.splitOn n).drop 1 |> n.intercalate).toList
-  if cs.head? == some '(' then "(" else
-    let rec norm : Nat → List Char → List Char
-      | 0, _ => []
-      | k + 1, '/' :: '*' :: rest => ' ' :: norm k (afterComment rest)
-      | k + 1, c :: rest => (if c == '\t' || c == '\x0c' || c == '\x0b' || c == '\n' then ' ' else c) :: norm k rest
-      | _, [] => []
-    let ws := (String.ofList (norm cs.length cs)).splitOn " " |>.filter (· != "")
-    " ".intercalate ws
-where
-  afterComment : List Char → List Char
-  | '*' :: '/' :: rest => rest
-  | _ :: rest => afterComment rest
-  | [] => []
+  ppCanon (String.ofList ((skipBlanks s).drop (macroOperandName v).length))
 
 /-- The `-D` and `-U` options of a PIE macro among the preprocessor
 arguments `args`, in order: the macro and its replacement text
@@ -2134,7 +2121,8 @@ and machine flags (`Options.cppFlags`; `pieLevelOf`). `-std=` as the
 frontend's host preprocessor gets it (`CFrontend.Dialect.hostStdFlags`,
 its last, most widely accepted spelling: GCC 11 and 13 take `c2x`, not
 `c23`). -/
-def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) : Array String := Id.run do
+def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) (mf : String := "/dev/null") :
+    Array String := Id.run do
   let mut out : Array String := #[]
   let mut i := 0
   let ws := o.cppArgs
@@ -2162,7 +2150,7 @@ def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) : A
   -- The scan's `-MG` when it takes one, and the step's `-o`, to
   -- standard output, which the probe reads (#187's seventeenth review).
   let deps := if scan then #["-w", "-M"] ++ (if scanMg o then #["-MG"] else #[]) ++
-      #["-MF", "/dev/null", "-MT", "lean-cc-reads"]
+      #["-MF", mf, "-MT", "lean-cc-reads"]
     else if !mode then cppOutForCompile o ++ #["-o", "-"]
     else cppOutForCompile o ++ deps ++ #["-MF", "/dev/null"] ++
       (if userDepOpt o "-MT" || userDepOpt o "-MQ" then #[] else #["-MQ", "lean-cc-probe"]) ++ #["-o", "-"]
@@ -2179,7 +2167,6 @@ the macros `vs` it defines with them. -/
 def pieSpecsMsg (base : Nat) (vs : List (Option String)) : String :=
   let shown := ", ".intercalate ((pieMacroList.zip vs).map fun
     | (m, none) => s!"{m} undefined"
-    | (m, some "(") => s!"{m} function-like"
     | (m, some v) => s!"{m} '{v}'")
   s!"lean-cc: the host gcc's compile default depends on this invocation's options or headers (its PIE level is {base} without them; with them gcc's preprocessor defines {shown}, not what lean-cc's frontend defines: a specs file selecting the code model by an option, or a stdc-predef.h on the include path redefining __PIE__ or __PIC__), which lean-cc does not support; give -fpie, -fPIE or -fno-pie"
 
@@ -2200,18 +2187,27 @@ machine flags (`pieLevelArgs o false`): lean-cc accepts some of those as
 having no effect that an older gcc does not know (`-mno-ibt` on GCC 11),
 and an invocation with no host preprocessing step (`-c` without
 dependency output, `-fsyntax-only`) gives gcc none of them (#187's
-seventh review). -/
-def pieLevelOf (o : Options) : IO Nat := do
+seventh review). With the level, the headers the probes read (#187's
+nineteenth review). -/
+def pieLevelOf (o : Options) : IO (Nat × List String) := do
   let n ← hostPieLevel (hostBaseline o)
   let want := pieExpected o n
-  for scan in [false, true] do
-    let vs ← match ← pieDump? (pieLevelArgs o (scan := scan)) true with
-      | .ok vs => pure vs
-      | .error _ => match ← pieDump? (pieLevelArgs o false scan) true with
+  -- The headers the probes read (`stdc-predef.h`, from the include path
+  -- too), from the scan probe's dependency output: reads of the build,
+  -- which a time report may not overwrite (#187's nineteenth review).
+  let (h, mf) ← IO.FS.createTempFile
+  h.flush
+  try
+    for scan in [false, true] do
+      let vs ← match ← pieDump? (pieLevelArgs o (scan := scan) (mf := mf.toString)) true with
         | .ok vs => pure vs
-        | .error e => die s!"lean-cc: cannot read the host gcc's compile default (gcc -E -dM failed: {e})"
-    if vs != want then die (pieSpecsMsg n vs)
-  return n
+        | .error _ => match ← pieDump? (pieLevelArgs o false scan mf.toString) true with
+          | .ok vs => pure vs
+          | .error e => die s!"lean-cc: cannot read the host gcc's compile default (gcc -E -dM failed: {e})"
+      if vs != want then die (pieSpecsMsg n vs)
+    return (n, (makePrereqs (← IO.FS.readFile mf)).filter (· != "/dev/null"))
+  finally
+    try IO.FS.removeFile mf catch _ => pure ()
 
 /-- The host gcc's answer to a query. Its diagnostics are passed on, and
 its failure is this driver's failure, so that a caller can tell an error

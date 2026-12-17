@@ -248,9 +248,9 @@ review).
 
 * non-PIC (`ET_EXEC`), static, or dynamically linked with eager binding
   (*Dynamically linked executables* below), or a PIE (`ET_DYN` with
-  `DF_1_PIE`, eagerly bound, read at its link addresses; `lean-cc
-  --check-image` reads one by hand, the driver's post-link check skips
-  `-pie` links until the driver PR; docs/design/CODE-MODELS.md); no `PT_TLS`, TLS
+  `DF_1_PIE`, eagerly bound, read at its link addresses, by the driver's
+  post-link check and by `lean-cc --check-image`;
+  docs/design/CODE-MODELS.md); no `PT_TLS`, TLS
   section or symbol, or `STT_GNU_IFUNC`;
 * a program-header table Linux loads: one to 73 entries. Linux reads the
   table into one buffer of at most 64 KiB and at most a page (4 KiB on
