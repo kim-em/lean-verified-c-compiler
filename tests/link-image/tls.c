@@ -4,9 +4,12 @@
    larger than what follows it in the image, so that ld gives the next
    sections .tbss's addresses. Before main, its constructor checks the
    main thread's copy (the relocated pointer, the initial value, the
-   zero-filled tail) and exits with status 97 if it is wrong, so a run
-   of the linked program observes the TLS. Original work, Apache-2.0. */
-void _exit(int status);
+   zero-filled tail) and exits with status 97 if it is wrong; when they
+   are right it writes "ok" to the file VCC_TLS_MARK names, so that a run
+   shows the check ran. Original work, Apache-2.0. */
+#include <fcntl.h>
+#include <stdlib.h>
+#include <unistd.h>
 int tls_global = 4;
 _Thread_local int tls_count = 3;
 _Thread_local int *tls_ptr = &tls_global;
@@ -22,4 +25,10 @@ int tls_bump(int x) {
 __attribute__((constructor)) static void tls_check(void) {
   if (*tls_ptr != 4 || tls_count != 3 || tls_big[8191] != 0 || tls_bump(100) != 4 + 3 + 1 + 102)
     _exit(97);
+  const char *mark = getenv("VCC_TLS_MARK");
+  if (mark) {
+    int fd = open(mark, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0 || write(fd, "ok", 2) != 2) _exit(96);
+    close(fd);
+  }
 }

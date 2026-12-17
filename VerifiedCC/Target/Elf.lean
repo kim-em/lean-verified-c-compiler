@@ -838,7 +838,9 @@ byte, and the program-header table at `AT_PHDR`). A relocation writing
 there could change an entry the loader has yet to consume, so that its
 actual writes would not be `dynTargets`. -/
 def loaderMeta : List (Nat × Nat) :=
-  let dynsymLink (s : Section) := (f.dynsymSection.map (·.link == s.index)).getD false
+  -- The dynamic symbol table found once, not once per section.
+  let dsym := f.dynsymSection
+  let dynsymLink (s : Section) := (dsym.map (·.link == s.index)).getD false
   ((f.sections.filter fun s => s.alloc &&
       ([SHT_DYNAMIC, SHT_HASH, SHT_GNU_HASH, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM].contains s.type ||
         s.type == SHT_RELA && f.dynRelocs.any (·.index == s.index) ||
@@ -876,14 +878,13 @@ asks (`tlsErrors`; each refusal names its program or section header):
 
 * at most one `PT_TLS`;
 * `p_filesz ≤ p_memsz`, and `p_align` a power of two (1 included) of
-  which `p_vaddr` is a multiple; a conservative profile of sizes, so
+  which `p_vaddr` and `p_offset` are multiples; a conservative profile of sizes, so
   that the loader's layout arithmetic cannot overflow: `p_align` at
   most the page (`tlsAlignMax`), `p_memsz` at most `2 ^ 32`
   (`tlsSizeMax`);
 * the initialization image, if not empty, mapped from the file, readable,
   at `p_vaddr` by one loadable segment (`p_offset` the file offset that
-  segment maps there, so congruent to `p_vaddr` modulo the page, and so
-  modulo `p_align`), so its
+  segment maps there), so its
   bytes are the image's, not at address 0 (glibc takes a null image for
   none, so a PIE's would be copied from 0), and meeting none of the loader's metadata
   (`loaderMeta`, which includes the program-header table at `AT_PHDR`);
@@ -896,7 +897,8 @@ asks (`tlsErrors`; each refusal names its program or section header):
 * if the initialization image is not empty, no other allocated section
   meeting it, so that no byte the check relies on (our pieces, which
   `ImageCheck.place` refuses in a thread-local section, the loader's
-  metadata, the other sections) is a byte of it.
+  metadata, the other sections) is a byte of it;
+* every defined thread-local symbol in a thread-local section.
 
 Thread-local dynamic symbols stay refused (`dynamicErrors`), and so do
 the TLS dynamic relocations (`dynRelocErrors`): a TLS block a shared
@@ -930,6 +932,8 @@ def tlsErrors : R Unit := do
       throw (.badSegment g.index s!"PT_TLS: p_memsz {hex g.memsz} is above {hex tlsSizeMax}")
     if g.vaddr % g.align != 0 then
       throw (.badSegment g.index s!"PT_TLS: p_vaddr {hex g.vaddr} is not a multiple of p_align {g.align}")
+    if g.offset % g.align != 0 then
+      throw (.badSegment g.index s!"PT_TLS: p_offset {hex g.offset} is not congruent to p_vaddr modulo p_align {g.align}")
     let lo := g.vaddr
     let mid := g.vaddr + g.filesz
     let hi := g.vaddr + g.memsz
@@ -941,7 +945,7 @@ def tlsErrors : R Unit := do
       unless f.loads.any (fun l => l.read && l.vaddr ≤ lo && mid ≤ l.vaddr + l.filesz &&
           g.offset == l.offset + (lo - l.vaddr)) do
         throw (.badSegment g.index s!"PT_TLS: its initialization image [{hex lo}, {hex mid}) is not mapped from the file, readable, at p_vaddr by one loadable segment")
-      if f.loaderMeta.any (fun (a, b) => lo < b && a < mid) then
+      if f.loaderMeta.any (fun (a, b) => a < b && lo < b && a < mid) then
         throw (.badSegment g.index s!"PT_TLS: its initialization image [{hex lo}, {hex mid}) meets the dynamic loader's metadata")
     for s in f.sections do
       if s.tls then
@@ -958,6 +962,11 @@ def tlsErrors : R Unit := do
       else if g.filesz > 0 && s.alloc && s.size > 0 && s.addr < mid && lo < s.addr + s.size then
         throw (.badSection s.index s!"section {s.name} meets PT_TLS's initialization image [{hex lo}, {hex mid})")
   | g :: h :: _ => throw (.badSegment h.index s!"a second PT_TLS (the first is program header {g.index})")
+  -- A defined thread-local symbol, which the view leaves out
+  -- (`definedSymbols`), names a thread-local section.
+  for y in f.symbols do
+    if y.type == STT_TLS && y.defined && !((f.sections[y.shndx]?.map (·.tls)).getD false) then
+      throw (.badSymbol y.index s!"thread-local symbol {y.name} is not defined in a thread-local section")
 
 /-! ### Position-independent executables (milestone 6)
 

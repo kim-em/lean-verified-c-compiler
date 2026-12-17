@@ -1878,8 +1878,8 @@ object's TLS: `.data` is `.tdata` (`SHF_TLS`), the initialization image
 of a `PT_TLS` (program header 2, `[0x401200, 0x401208)` from file offset
 `0x200`, `p_memsz` 16, `p_align` 8); `.tbss` (section 7, 8 bytes) at
 `0x401208` in its zero-filled tail, where `ld` also puts the next
-section, here `.bss`; `x` is a thread-local symbol (its value 4, an
-offset in the TLS block). -/
+section, here `.bss`; `x` is a thread-local symbol of `.tbss` (its value
+8, an offset in the TLS block). -/
 
 def tlsSeg : Elf.Segment :=
   { index := 2, type := 7, flags := 4, offset := 0x200, vaddr := 0x401200, filesz := 8, memsz := 16, align := 8 }
@@ -1896,7 +1896,7 @@ def tlsF (g : Elf.Segment := tlsSeg) (tdataFlags : Nat := 0x403) (extra : List E
       segments := f.segments ++ [g] ++ extra
       sections := f.sections.map (fun s => if s.index == 2 then { s with name := ".tdata", flags := tdataFlags } else s) ++
         [tbss tbssSec]
-      symbols := f.symbols.map fun y => if y.name == "x" then { y with type := 6, value := 4 } else y }
+      symbols := f.symbols.map fun y => if y.name == "x" then { y with type := 6, value := 8, shndx := 7 } else y }
   | .error _ => dynF
 
 def tlsView (f : Elf.File) : Except Elf.Error (List (String × Nat × Nat × Bool × Bool × Bool) × List RawSym) := do
@@ -1934,6 +1934,10 @@ theorem tls_align : True := by
   run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 24 })) (some (.badSegment 2 "PT_TLS: p_align 24 is not a power of two"))
   run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0 })) (some (.badSegment 2 "PT_TLS: p_align 0 is not a power of two"))
   run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0x1000 })) (some (.badSegment 2 "PT_TLS: p_vaddr 0x401200 is not a multiple of p_align 4096"))
+  -- `p_offset` not congruent to `p_vaddr`, with an empty image too.
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with offset := 0x204 })) (some (.badSegment 2 "PT_TLS: p_offset 0x204 is not congruent to p_vaddr modulo p_align 8"))
+  run_tac (expectEq (tlsErr (tlsF { tlsSeg with filesz := 0, memsz := 8, vaddr := 0x401208, offset := 0x20c } (tdataFlags := 3)))
+    (some (.badSegment 2 "PT_TLS: p_offset 0x20c is not congruent to p_vaddr modulo p_align 8")))
   -- Above the profile: `p_align` beyond the page, `p_memsz` beyond `2 ^ 32`.
   run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0x2000 })) (some (.badSegment 2 "PT_TLS: p_align 8192 is above 4096"))
   run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 32 + 16 })) (some (.badSegment 2 "PT_TLS: p_memsz 0x100000010 is above 0x100000000"))
@@ -1965,6 +1969,9 @@ theorem tls_inside : True := by
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with addr := 0x401200 }))) (some (.badSection 7 "thread-local SHT_NOBITS section .tbss is not inside PT_TLS's zero-filled tail [0x401208, 0x401210)"))
   run_tac (expectEq (tlsErr (let f := tlsF; { f with segments := f.segments.filter (·.type != 7), header := { f.header with phnum := 2 } }))
     (some (.badSection 2 "thread-local section .tdata without a PT_TLS segment")))
+  -- A thread-local symbol defined outside a thread-local section.
+  run_tac (expectEq (tlsErr { tlsF with symbols := tlsF.symbols.map fun y => if y.name == "x" then { y with shndx := 1 } else y })
+    (some (.badSymbol 3 "thread-local symbol x is not defined in a thread-local section")))
   -- `SHF_TLS` without `SHF_ALLOC`.
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with flags := 0x401 }))) (some (.badSection 7 "thread-local section .tbss is not allocated (SHF_ALLOC)"))
   trivial
@@ -1973,6 +1980,9 @@ theorem tls_inside : True := by
 `SHF_TLS`, or a section without it (`.tbss` with its flag cleared) at
 its last 4 bytes. -/
 theorem tls_meets : True := by
+  -- An empty metadata range (`DT_RELA` with `DT_RELASZ` 0) inside the
+  -- image meets nothing.
+  run_tac expectEq (tlsErr { tlsF with dynamic := [(7, 0x401204), (8, 0)] }) none
   -- The initialization image over the program-header table, which the
   -- loader reads at `AT_PHDR` (`File.loaderMeta`).
   run_tac (expectEq (tlsErr (tlsF { tlsSeg with vaddr := 0x400040, offset := 0x40, filesz := 8, memsz := 8 }))

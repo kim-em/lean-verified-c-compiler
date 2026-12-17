@@ -634,13 +634,20 @@ if [ "$(grep -c '^ *TLS ' "$out/tls.l")" -ne 1 ] || [ -z "$tba" ] || [ -z "$tna"
   fail "tls.c's PIE must have one PT_TLS and a .tbss overlapping the next section's addresses"
 elif checka "$out/tlspie" 2>"$out/err"; then pass "a PIE with a foreign object's thread-local storage passes"
 else fail "the foreign-TLS PIE must pass: $(head -5 "$out/err")"; fi
-pie_runs "the foreign-TLS PIE" "$out/tlspie" ad_ok
-if checka "$out/tlsnopie" 2>"$out/err" && runad "$out/tlsnopie"; then
+# Each run must also have run tls.c's constructor, which checked the
+# main thread's TLS (tls_ran: its mark, removed for the next run).
+export VCC_TLS_MARK="$out/tls.mark"
+rm -f "$VCC_TLS_MARK"
+tls_ran() { [ "$(cat "$VCC_TLS_MARK" 2>/dev/null)" == ok ] && rm -f "$VCC_TLS_MARK"; }
+tls_ok() { ad_ok && tls_ran; }
+pie_runs "the foreign-TLS PIE" "$out/tlspie" tls_ok
+if checka "$out/tlsnopie" 2>"$out/err" && runad "$out/tlsnopie" && tls_ran; then
   pass "a non-PIE with a foreign object's thread-local storage passes (and runs)"
 else fail "the foreign-TLS non-PIE must pass and run: $(head -5 "$out/err")"; fi
-if "$cc" -fvcc-require-image-check "$fxa/a.c" "$fxa/b.c" "$out/tls.o" -o "$out/tlsdrv" 2>"$out/err" && runad "$out/tlsdrv"; then
+if "$cc" -fvcc-require-image-check "$fxa/a.c" "$fxa/b.c" "$out/tls.o" -o "$out/tlsdrv" 2>"$out/err" && runad "$out/tlsdrv" && tls_ran; then
   pass "-fvcc-require-image-check: a link with a foreign object's thread-local storage is checked (and runs)"
 else fail "the driver's foreign-TLS link must be checked and run: $(head -5 "$out/err")"; fi
+unset VCC_TLS_MARK
 corrupt_from tlspie tls-dup tlsdup \
   && reject "a second PT_TLS" "a second PT_TLS (the first is program header" checka "$out/tls-dup"
 corrupt_from tlspie tls-pow2 tls align 1 \
@@ -660,7 +667,9 @@ tlsanc=$(nm "$out/tlspie" | awk '$3 ~ /^__vcc_data\.Lva/ { print $3; exit }')
 corrupt_from tlspie tls-anchor symsec "$tlsanc" .tdata \
   && reject "an anchor of ours in .tdata" "is in the thread-local section .tdata" checka "$out/tls-anchor"
 corrupt_from tlspie tls-sym symtype table 6 \
-  && reject "our symbol table made STT_TLS (an offset, not an address)" 'ImageError.symbol "table"' checka "$out/tls-sym"
+  && reject "our symbol table made STT_TLS, outside a thread-local section" "thread-local symbol table is not defined in a thread-local section" checka "$out/tls-sym"
+corrupt_from tls-sym tls-sym2 symsec table .tdata \
+  && reject "our symbol table made STT_TLS in .tdata (an offset, not an address)" 'ImageError.symbol "table"' checka "$out/tls-sym2"
 printf '_Thread_local int own;\nint main(void) { return own; }\n' > "$out/owntls.c"
 reject "_Thread_local in a unit of ours" "thread-local storage is a later slice" "$cc" -c "$out/owntls.c" -o "$out/owntls.o"
 # Without --emit-relocs (#169's third review): no retained relocations,
