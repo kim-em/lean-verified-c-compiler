@@ -6,8 +6,10 @@
 #     (scripts/Audit.lean): no axioms declared, transitive axioms only the
 #     standard three, no extern or implemented_by;
 # that the specification imports nothing from the compiler
-# (scripts/spec-imports.sh); and that the executable lean-cc imports no
-# test module and not the umbrella VerifiedCC (scripts/exe-imports.sh).
+# (scripts/spec-imports.sh); that the executable lean-cc imports no
+# test module and not the umbrella VerifiedCC (scripts/exe-imports.sh);
+# and that Driver/Pins.lean names the toolchain and the manifest's
+# revisions (scripts/check-pins.sh).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 mapfile -t files < <(git ls-files '*.lean') || { echo "audit: cannot list files" >&2; exit 2; }
@@ -31,5 +33,7 @@ lake env lean --run scripts/Audit.lean "${mods[@]}" || status=1
 scripts/spec-imports.sh || status=1
 # lean-cc links no test module (with its self-test).
 scripts/exe-imports.sh || status=1
+# The pins the AST records carry are the manifest's (Driver/Pins.lean).
+scripts/check-pins.sh || status=1
 [ $status -eq 0 ] && echo "audit: textual check clean"
 exit $status
