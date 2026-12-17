@@ -1206,7 +1206,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       reaches pointers stored in them, so the cursor's pointer-valued
       remaining arguments are sharing roots of the call (a local string
       passed only as a `%s` argument is shared, and `vprintf` can read
-      it), without exposing the cursor or its storage. So the view
+      it), and so are whole pointers inside aggregate remaining
+      arguments (a struct carrying a buffer pointer), as the old rule
+      followed whole pointers in shared storage, without exposing the
+      cursor or its storage. So the view
       presents the list through a typed cursor projection,
       the remaining arguments of the cursor its token names (the
       `AbiVal.vaList` value of a call that passes it), which is what
@@ -1224,7 +1227,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       external call's argument blocks. With the shared-only view, `pre`
       and `allowed` see memory after that exposure, in both the
       successful-call rule and the UB rule, so that a local buffer
-      passed to `strlen` is visible to its contract on the first call. Each check sees the memory when control passes to
+      passed to `strlen` is visible to its contract on the first call.
+      Exposure chooses placements, and `pre` can now reject some and
+      accept others (a contract requiring a 16-byte-aligned address for
+      a local with 4-byte alignment), so contract UB is checked for each
+      chosen placement, keeping the non-angelic placement rule
+      (`docs/C-SEMANTICS.md`), not only by the absence of a call step. Each check sees the memory when control passes to
       the environment, except that the check of a `callIn` sees it after
       the memory operations the event carries, where its arguments are
       decoded. A `docs/C-SEMANTICS.md` change, re-proved through every
@@ -1258,8 +1266,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       byte and definedness as integer data, so the contract view keeps a
       per-byte fragment tag (carried by AbiMatch as ghost data, like the
       definedness mask) that `pre` can test, until a provenance- and definedness-preserving copy
-      operation exists (a follow-up). Code that copies pointers or
-      padding uses the compiled `memcpy` builtin instead.
+      operation exists (a follow-up). The compiled `memcpy` builtin
+      covers only the uses its intake accepts (constant sizes up to 4096
+      bytes, result discarded); other copies of pointers or padding,
+      such as variable-length ones, have no path and wait for that
+      follow-up.
       Exit: a glibc library (`malloc`, `calloc`, `free`, `memcpy`,
       `memset`, `strlen`, `puts`, `exit`) checked against the pinned
       headers, and `SafeStatement` applied to a hello world under it.
@@ -1275,7 +1286,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       block with a `memory` clobber, makes finitely many callbacks into
       the units and takes finitely many environment turns in all (a
       contract may also rule out an unbounded callback sequence itself),
-      so that it reaches its return (`retOut` or `asmRet`) or a process
+      so that it reaches its return to the units (`extRet` for an
+      external call, `asmRet` for an assembly block; `retOut` is a
+      callback's return to foreign code and leaves the call pending) or a process
       end provided every callback returns. The premise asks nothing of a
       callback that does not return: that is divergence of compiled
       code. Without the bound, a pending operation could call back
@@ -1320,7 +1333,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         (`docs/C-SEMANTICS.md`). All are covered: the premise is that
         every contract, `AsmContract` included, that permits a callback
         into a proved symbol requires that proof's precondition, and that
-        none permits a callback into an unproved one. Each proof must therefore cover
+        none permits a callback into an unproved one. `AsmContract.allowed`
+        sees operands, history and the proposed event, not memory, so the
+        memory-aware change extends it with the same shared view, and a
+        callback's admission is checked after the memory operations it
+        carries, by one gate common to external calls and assembly
+        blocks. Each proof must therefore cover
         every entry that `E` admits, top-level or nested. Each proof covers the call
         from the waiting state, including parameter binding, since an
         admitted call with decodable arguments can still go wrong
@@ -1346,9 +1364,16 @@ frontend, report it to `lean-c-frontend` as an issue.
       from startup, not continuations from a particular call-entry pair,
       and two executions can share an ABI prefix and entry snapshot while
       differing in private state. The call-local theorem says that from
-      every entry pair the boundary relation relates, the image's
-      continuation refines the source's continuation from that entry,
-      and it carries the environment-progress premise to the source
+      every entry pair that the boundary relation relates and that a
+      continuation invariant relates, the image's continuation refines
+      the source's continuation from that entry. The boundary relation
+      covers the ABI prefix and the shared snapshot only; the
+      continuation invariant relates private state (statics) and pending
+      frames, which an earlier call can leave different behind identical
+      ABI events. It is established at every covered entry from
+      `ImageStart`, by the whole-image simulation up to that entry, not
+      assumed from AbiMatch alone. The theorem
+      also carries the environment-progress premise to the source
       side. A user's proof about the
       frozen AST then holds of the image without trusting the frontend's
       elaboration or the compiler. The C semantics stays trusted as the
@@ -1420,7 +1445,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       that describe no valid C program. The unit record of
       a frozen AST names the AST by its hash and records the effective
       code-generation settings (code model, visibility, per-function and
-      per-data sections and the optimisation level), and the image check replays compilation from that AST,
+      per-data sections and the optimisation level), and the unit tag:
+      `compileProgram` takes a tag that determines internal symbols and
+      placement anchors, which `-c` derives from the resolved physical
+      path today (`docs/DRIVER.md`). Both pinned compile paths (frozen and
+      pinned-environment `-c`) derive it from the logical root and path
+      instead, so a frozen artifact replays in another checkout. The image check replays compilation from that AST,
       supplied with its hash, never by re-elaborating source. The checker
       recomputes the digest from a versioned encoding of the exact AST it
       replays, and compares it with the unit record and with the identity
@@ -1469,8 +1499,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         - `-Wl,-z,now` is added, since the PIE check refuses lazy
           binding;
         - section garbage collection is turned off, because the
-          theorem's linking premise (`LinkedFrom`) places every section
-          of the compiler's output, and there is no discard-aware link
+          theorem's linking premise (`LinkedFrom`) places every modelled
+          section of the compiler's output (code and data; `.eh_frame` is
+          unwind metadata outside the theorem, decision 63, and `lld` may
+          coalesce its records, so it needs no intact placement and the
+          checker accounts for it separately, open for #247), and there is no discard-aware link
           model. Lake appends the toolchain's `--gc-sections` after the
           lakefile's arguments, so the wrapper removes it from the
           actual `lld` invocation, or puts `--no-gc-sections` last. The
@@ -1544,13 +1577,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         its cross-unit C linkage. Hidden is about dynamic export, not
         same-image reachability: a foreign object linked into the same
         executable or shared object can still call a hidden definition,
-        so the source startup and target entry rules keep such symbols
-        reachable from same-image foreign code, and unreachable by name
-        from other images. Name-based visibility is separate from
-        reachability through escaped pointers: another image that is
-        handed a hidden function's address can call it, as
-        `CallInTarget` already admits for escaped function addresses
-        (`docs/C-SEMANTICS.md`), and both rules keep that; The source side changes too: `C.Linked.WF`, which
+        and another image handed a hidden function's address can call it
+        too, as `CallInTarget` admits for escaped function addresses
+        (`docs/C-SEMANTICS.md`). A `callIn` identifies only an address,
+        not the caller's image, so entry stays address-based; the by-name
+        restriction (no other image resolves a hidden symbol by name)
+        lives in the checked link and load resolution; The source side changes too: `C.Linked.WF`, which
         refuses visibility attributes today, accepts them, with the same
         rules for interposition and for which symbols the environment
         can reach, so that annotated files stay under the theorem. Each
@@ -1676,9 +1708,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       signature comes from a checked source, and is used in both the
       target interface and the image check. The pinned `lean.h` does not
       declare `lean_initialize_runtime_module`, and the Lean runtime's
-      contracts belong downstream (*Components*), so this milestone pins
-      its own small table of runtime entry prototypes, owned here, which
-      both the target interface and the image check consume. Its source
+      contracts belong downstream (*Components*), so the emitted-C
+      fixture pins a small table of runtime entry prototypes as fixture
+      data, kept with the fixture here and passed through the generic
+      interface for foreign signatures, which both the target interface
+      and the image check consume; nothing in the compiler itself knows
+      about Lean's runtime. Its source
       is the pinned Lean commit's runtime definitions (for
       `lean_initialize_runtime_module`, its `extern "C"` definition in
       `src/runtime/init_module.cpp`), each entry citing file and line;
