@@ -9,8 +9,8 @@ import VerifiedCC.IR.Lc.LowerTests
 # Tests of the pipeline (`Compile/Pipeline.lean`)
 
 Every accepted first-slice program (`tests/intake/accept`) passes the
-checks after linearisation (`ShapeExtra`, `progExtra`) and compiles
-through `compileUnit`, with the lanes' passes; a linearised unit with a
+checks after the middle end (`ShapeExtra`, `progExtra`) and compiles
+through `compileUnit`, with the lanes' passes; a unit with a
 slot of size 0, or with a slot aligned to more than 16, fails
 `checkLinearised`. An exception fails the build.
 -/
@@ -43,10 +43,10 @@ def checkPipeline : IO PUnit := do
       match lower p with
       | .error e => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
       | .ok lc =>
-        let g := linearise lc
+        let g := middle lc
         unless Backend.X64.Select.ShapeExtra.check g do throw (IO.userError s!"{f.path}: not ShapeExtra")
         unless progExtra g do throw (IO.userError s!"{f.path}: fails progExtra")
-        unless (compileUnit { unitTag := "u1" } p).isOk do throw (IO.userError s!"{f.path}: compileUnit fails")
+        unless (compileUnit { unitTag := "u1", profile := VerifiedCC.C.Profile.base } p).isOk do throw (IO.userError s!"{f.path}: compileUnit fails")
         if g.funcs.any (!·.slots.isEmpty) then
           negatives := negatives + 1
           if (checkLinearised (zeroSlots g)).isOk then

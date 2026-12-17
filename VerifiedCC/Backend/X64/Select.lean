@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64.Rules.Baseline
+import VerifiedCC.IR.Cfg.Live
 
 /-!
 # Instruction selection: `Cfg` to `Mx`, by proved rules
@@ -42,8 +43,11 @@ needs. The function's arguments arrive in parameter registers
 (`paramReg i`). The three families are disjoint (`id` modulo 3).
 
 **Functions.** A new entry block (label one above every label of the
-function) zeroes the register of every temporary the function mentions
-(the flat `Cfg` semantics' temporaries start at zero), stores each
+function) zeroes the register of every temporary live at the start of
+the function's entry block (`entryTemps`, the least solution of `Cfg`
+liveness: the temporaries some path reads before writing; the flat
+`Cfg` semantics' temporaries start at zero, and a temporary not live
+there is written before it is read on every path), stores each
 argument into its parameter slot (the flat `Cfg` semantics' entry: the
 parameter slots hold the arguments) and jumps to `Cfg`'s entry.
 
@@ -360,17 +364,30 @@ def blockTemps (b : Cfg.Block) : List (Nat × Sty) :=
 /-- The temporaries a function mentions, each once. -/
 def funcTemps (f : Cfg.Func) : List (Nat × Sty) := (f.blocks.flatMap (blockTemps ·.2)).eraseDups
 
-/-- Set the register of every temporary of the function to zero: the flat
-`Cfg` semantics starts an activation with every temporary zero
-(`FTemps.zero`), and an `Mx` activation's registers hold anything. -/
+/-- The temporaries live at the start of the function's entry block, each
+once, with their types: those some path from the entry reads before
+writing (`Cfg.liveIn`, the solver's least solution, `Live.solve_least`). -/
+def entryTemps (f : Cfg.Func) : List (Nat × Sty) :=
+  (Cfg.dedup (Cfg.liveIn f f.entry)).map fun v => (v.2.idx, v.1)
+
+/-- Set the register of every temporary live at the entry to zero: the
+flat `Cfg` semantics starts an activation with every temporary zero
+(`FTemps.zero`), an `Mx` activation's registers hold anything, and only
+the live temporaries' initial values can be observed (the selection
+proof's relation holds on the live temporaries, `Proof/Select/Live.lean`).
+Zeroing no more than the least solution adds no second definition of a
+`Cfg` temporary (SSA.md 5.4): in strict SSA, no temporary live at the
+entry has a definition. (Machine SSA also needs per-function scratch
+registers, which PR 7 adds: until then two tiles can define the same
+scratch register.) -/
 def zeroTemps (f : Cfg.Func) : List Mx.Instr :=
-  (funcTemps f).map fun p => .mov (Mx.width p.2) (tempReg (⟨p.1⟩ : Temp p.2)) (.imm 0)
+  (entryTemps f).map fun p => .mov (Mx.width p.2) (tempReg (⟨p.1⟩ : Temp p.2)) (.imm 0)
 
 /-- Store each argument into its parameter slot. -/
 def paramStores (f : Cfg.Func) : List Mx.Instr :=
   f.params.zipIdx.map fun p => .store (Mx.width p.1.2) { base := .slot p.1.1 } (.reg (paramReg p.2))
 
-/-- The new entry block: zero the temporaries' registers, store each
+/-- The new entry block: zero the live temporaries' registers, store each
 argument into its parameter slot, then jump to `Cfg`'s entry. -/
 def entryBlock (f : Cfg.Func) : Mx.Block :=
   { params := [],

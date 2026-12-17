@@ -166,7 +166,7 @@ asks of its placement (`ImageCheck.placements`). -/
 `.data` object. -/
 def alignedPieces : Option (List (VerifiedCC.Target.Link.SecKind × Nat)) :=
   match VerifiedCC.IR.Lc.LowerTests.parse "int g = 7; int main(void) { return g; }" with
-  | .ok p => match VerifiedCC.Compile.compileUnit { unitTag := "al" } p with
+  | .ok p => match VerifiedCC.Compile.compileUnit { unitTag := "al", profile := VerifiedCC.C.Profile.base } p with
     | .ok o => some ((CUnit.unitOfObj "al" o).pieces.map fun q => (q.kind, q.align))
     | .error _ => none
   | .error _ => none
@@ -204,7 +204,7 @@ driver (`Driver/CUnit.lean`, `Driver/Build.lean`). -/
 the file name `path` (`CUnit.tagOf`). -/
 def compiledAs (path src : String) : Option VerifiedCC.Backend.X64.Obj :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
-  | .ok p => (CUnit.compileProgram path (CUnit.tagOf path) p).toOption
+  | .ok p => (CUnit.compileProgram path (CUnit.tagOf path) VerifiedCC.C.Profile.base p).toOption
   | .error _ => none
 
 /-- Unit tags are plain labels the asm library accepts (`Opts.TagOk`),
@@ -240,7 +240,7 @@ theorem unique_tag : True := by
 reason, rendered as the intake's, and the summary line. -/
 def rejectionMsg : String :=
   match VerifiedCC.IR.Lc.LowerTests.parse "int f(int a, int b, int c, int d, int e, int g, int h) { return a; }" with
-    | .ok p => match CUnit.compileProgram "s.c" "s" p with
+    | .ok p => match CUnit.compileProgram "s.c" "s" VerifiedCC.C.Profile.base p with
       | .error e => e
       | .ok _ => ""
     | .error _ => ""
@@ -430,7 +430,7 @@ def intakeAndCompile (src : String) : Option (Bool × String × Bool × String) 
   match VerifiedCC.IR.Lc.LowerTests.parse src with
   | .ok p =>
     let i := VerifiedCC.Compile.sourceCheck p
-    let c := CUnit.compileProgram "n.c" "n" p
+    let c := CUnit.compileProgram "n.c" "n" VerifiedCC.C.Profile.base p
     some (i.toBool, (match i with | .error e => intakeMessage "n.c" e | .ok _ => ""),
       c.toBool, (match c with | .error e => e | .ok _ => ""))
   | .error _ => none
@@ -1618,7 +1618,7 @@ one. -/
 theorem core_problem_target : True := by
   run_tac do
     let some p := elabUnit? "int main(void) { return 0; }" | throwError "the unit does not elaborate"
-    let L0 : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := [p] }
+    let L0 : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
     let L : VerifiedCC.C.Linked := { L0 with target := { L0.target with name := "t9" } }
     expectEq (CLinkCheck.coreProblem L) (some "a unit was not elaborated for t9")
   trivial
@@ -1646,7 +1646,7 @@ theorem link_enum_unused : True := by
   run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "gp"]) (some false)
   run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "other"]) (some true)
   run_tac expectEq ((([enumDecl, "struct in; struct out { struct in *p; }; void f(struct out *q) { }"].mapM elabUnit?).map
-    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := ps })) (some true)
+    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some true)
   run_tac expectEq (links? [enumDecl, "void g(void) { }"]) (some true)
   trivial
 
@@ -1664,9 +1664,9 @@ the compiler's slice has no thread-local storage), and `problem` says
 so rather than reporting a disagreement. -/
 theorem unused_tls_decl_links : True := by
   run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return 0; }"].mapM elabUnit?).map
-    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := ps })) (some true)
+    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some true)
   run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return x; }"].mapM elabUnit?).map
-    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := ps })) (some false)
+    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some false)
   run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return x; }"].mapM elabUnit?).map
     CLinkCheck.problem)) (some (some
     "'x' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"))
@@ -1737,8 +1737,8 @@ object** (`noTlsRef`, `C.Linked.WF.tlsNoRef`), where nothing else does:
 `symOK` never sees it; with `t` not thread-local, the same unit links.
 `problem` names the initialised object and the thread-local name. -/
 theorem typed_tls_ref_refused : True := by
-  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := [tlsRefUnit true] }) false
-  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := [tlsRefUnit false] }) true
+  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [tlsRefUnit true] }) false
+  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [tlsRefUnit false] }) true
   run_tac expectEq (CLinkCheck.problem [tlsRefUnit true]) (some
     "the initialiser of 'b' names the thread-local object 't', which no constant expression may designate (C11 6.6p7, p9: C.Linked.WF.tlsNoRef)")
   run_tac expectEq (CLinkCheck.problem [tlsRefUnit false]) none
@@ -1760,7 +1760,7 @@ enumerated members pass both. `problem` is `none` exactly when `wfCheck` holds
 (`problem_eq_none`). -/
 def wfLinks? (srcs : List String) : Option (Bool × Bool) :=
   (srcs.mapM elabUnit?).map fun ps =>
-    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := ps }
+    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
     (CLinkCheck.wfCore L, CLinkCheck.wfCheck L)
 
 theorem link_check_ast : True := by
@@ -1776,6 +1776,24 @@ theorem link_check_ast : True := by
     expectEq (wfLinks? [decl, "enum z { Z }; enum e { A }; struct in { enum e k; }; struct in g;"])
       (some (true, false))
   run_tac do expectEq (wfLinks? [← alignDecl "", alignDef "_Alignas(8)"]) (some (true, true))
+  trivial
+
+/-- Qualifiers across units (the qualifiers slice, milestone 4): a
+function's declarations are compatible when only their parameters'
+top-level qualifiers differ (C17 6.7.6.3p15: each parameter is taken as
+having the unqualified version of its type), `const` or `restrict`; not
+when a pointee's qualifiers do (6.7.6.1p2: pointers to compatible types
+are compatible only if identically qualified), nor when an object's own
+qualifiers do (6.7.3p10, 6.2.7p2). -/
+theorem link_check_quals : True := by
+  run_tac do
+    let user := "int f(int *p, int k); int h(int *p); int g(int *q) { return f(q, 1) + h(q); }"
+    expectEq (wfLinks? ["int f(int *const p, const int k) { return *p + k; } int h(int *restrict p) { return *p; }",
+      user]) (some (true, true))
+    expectEq (wfLinks? ["int f(const int *p, int k) { return *p + k; } int h(int *p) { return *p; }", user])
+      (some (false, false))
+    expectEq (wfLinks? ["const int k = 1;", declKw ++ " int k; int g(void) { return k; }"]) (some (false, false))
+    expectEq (wfLinks? ["const int k = 1;", declKw ++ " const int k; int g(void) { return k; }"]) (some (true, true))
   trivial
 
 /-- Arrays of arrays link (`C.Linked.WF.defTypes`, `sameSize`, `initOK`:
@@ -1807,6 +1825,7 @@ def manyComps (k t : Nat) : VerifiedCC.C.Linked :=
     members := #[{ name := some "m", type := .mk (.int .int) {} none, offset := 0, align := 4 }],
     size := 4, align := 4, complete := true }
   { target := CFrontend.Target.x86_64_linux,
+    profile := fun _ => VerifiedCC.C.Profile.base,
     units := [{ (default : CFrontend.Ast.Program) with
       composites := Array.replicate t c,
       globals := (List.range k).toArray.map fun i => { (default : CFrontend.Ast.GlobalVar) with
@@ -1846,17 +1865,17 @@ theorem enum_second_unit : True := by
   run_tac expectEq (wfLinks? ["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl]) (some (true, false))
   run_tac expectEq (links? ["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl]) (some false)
   run_tac expectEq ((["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl].mapM elabUnit?).map
-    fun ps => (countedWalks { target := CFrontend.Target.x86_64_linux, units := ps }).1) (some false)
+    fun ps => (countedWalks { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).1) (some false)
   trivial
 
 /-- Issue #111: when the units pass `wfCore`, `problem` runs only the
 enumerated-type guard and its diagnosis (`enumProblem`), not `symOK`
 over every symbol again. -/
 theorem problem_core_once (progs : List CFrontend.Ast.Program)
-    (h : CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, units := progs } = true) :
+    (h : CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = true) :
     CLinkCheck.problem progs =
-      if CLinkCheck.enumUnitsOK { target := CFrontend.Target.x86_64_linux, units := progs } then none
-      else some (CLinkCheck.enumProblem { target := CFrontend.Target.x86_64_linux, units := progs }) := by
+      if CLinkCheck.enumUnitsOK { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } then none
+      else some (CLinkCheck.enumProblem { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }) := by
   simp [CLinkCheck.problem, CLinkCheck.wfCheckWith, h]
 
 /-- The intake's side of it (`Slice.checkLinkReach`): a function the unit
@@ -1946,7 +1965,7 @@ whether its K&R definition's incoming parameters are compatible with
 every prototype (`knrProto`'s comparison, without its atomic guard). -/
 def knrParts? (srcs : List String) : Option (Bool × Bool) :=
   (srcs.mapM elabUnit?).map fun ps =>
-    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := ps }
+    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
     let KC := CLinkCheck.keyCache L
     let s : VerifiedCC.C.Sym := ⟨none, "f"⟩
     ((L.funDecls s).all (fun d => (L.funDecls s).all fun d' =>
@@ -2013,7 +2032,7 @@ def cycleUnion (swap : Bool) (rest : String) : String :=
 has exactly two declarations, and the candidate is not empty. -/
 def positionalPairs? (srcs : List String) : Option Nat :=
   (srcs.mapM elabUnit?).bind fun ps =>
-    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, units := ps }
+    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
     let KC := CLinkCheck.keyCache L
     match L.funDecls ⟨none, "get"⟩ with
     | [d, d'] =>
@@ -2038,8 +2057,69 @@ constant's value or name, or an array's constant length makes them not
 link. Unnamed bit-fields correspond one to one (widths `3, 3, 4` link
 with `4, 3, 3`, not with `3, 4, 4`), and an old-style definition with an
 `_Atomic short` parameter does not link with a prototype
-(`Linked.WF.knrProto`), one with `_Atomic int` or `_Atomic(int *)` does. -/
+(`Linked.WF.knrProto`), one with `_Atomic int` or `_Atomic(int *)` does.
+An unused `enum E f(void);` links with `unsigned f(void)` (6.7.2.2p4),
+not with `int f(void)`, and a union whose unnamed bit-field has an
+aligned typedef's type links with its members reordered. -/
 theorem link_compat_c17 : True := by
+  -- An enumerated type and its compatible integer type (C17 6.7.2.2p4,
+  -- `unsigned int` for `enum E { A }`): an unused `enum E f(void);`
+  -- links with `unsigned f(void)`, not with `int f(void)`.
+  run_tac expectEq (wfLinks? ["enum E { A }; enum E f(void);", "unsigned f(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["enum E { A }; enum E f(void);", "int f(void) { return 0; }"]) (some (false, false))
+  -- An unnamed bit-field of an enumerated type corresponds to one of its
+  -- compatible integer type in a union, reordered too (`scalarTyKey`
+  -- keys a complete enumerated type by that type): `wfCore` accepts
+  -- both orders; the full check still refuses the enumerated member.
+  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { int a; unsigned : 0; long b; }; union U *get(void) { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { long b; unsigned : 0; int a; }; union U *get(void) { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { long b; int : 0; int a; }; union U *get(void) { return 0; }"]) (some (false, false))
+  -- A remaining incompleteness of the sound check (docs/C-SEMANTICS.md,
+  -- *Type compatibility*): with `enum E : 0` and `enum F : 0` against
+  -- `unsigned : 0` and `enum E : 0` in another order, the tag keys
+  -- disagree and the greedy pass on the integer keys spends `unsigned :
+  -- 0` on `E`, so `wfCore` refuses though `E`-`E`, `F`-`unsigned`
+  -- correspond. The guard on enumerated members refuses these anyway.
+  run_tac expectEq (wfLinks? ["enum E { A }; enum F { B }; union U { int a; enum E : 0; enum F : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "enum E { A }; union U { long b; unsigned : 0; enum E : 0; int a; }; union U *get(void) { return 0; }"]) (some (false, false))
+  -- `enum __attribute__((packed)) E { A }` is `unsigned char`, which the
+  -- promotions change, so `int f(enum E)` and `int f()` do not link; with
+  -- `A = 65536` it is `unsigned int`, unchanged, and they do
+  -- (`promoChangesIn`; the call passes `0u`, an `unsigned int`, 6.5.2.2p6).
+  run_tac expectEq (wfLinks? ["enum __attribute__((packed)) E { A }; int f(enum E x) { return 0; }",
+    "int f(); int main(void) { return f(0); }"]) (some (false, false))
+  run_tac expectEq (wfLinks? ["enum __attribute__((packed)) E { A = 65536 }; int f(enum E x) { return 0; }",
+    "int f(); int main(void) { return f(0u); }"]) (some (true, true))
+  -- An aligned typedef's alignment is no qualifier for an object's
+  -- declarations either: the definition `AI g;` (aligned to 8) satisfies
+  -- a declaration of `g` as `int` (tests/link-units/int-g-decl.c); the
+  -- reverse, the definition `int g;` against a declaration as `AI`
+  -- (ai8-g-decl.c), is refused, as the definition is less aligned than
+  -- the declaration (`alignDef`).
+  run_tac do
+    let intDecl ← linkUnit "int-g-decl"
+    expectEq (wfLinks? ["typedef int AI __attribute__((aligned(8))); AI g;", intDecl]) (some (true, true))
+  run_tac do
+    let aiDecl ← linkUnit "ai8-g-decl"
+    expectEq (wfLinks? ["int g;", aiDecl]) (some (false, false))
+  -- A flexible array member and `char data[1]` (C17 6.7.6.2p6), passed by
+  -- pointer only: one layout (size 16) links; without `long n` the sizes
+  -- (1 and 2) differ, which the model's layout requirement refuses.
+  run_tac expectEq (wfLinks? [
+    "struct S { long n; char tag; char data[]; }; struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { long n; char tag; char data[1]; }; struct S *get(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? [
+    "struct S { char tag; char data[]; }; struct S *get(void); int main(void) { return get() != 0; }",
+    "struct S { char tag; char data[1]; }; struct S *get(void) { return 0; }"]) (some (false, false))
+  -- An aligned typedef's alignment is no qualifier, also in the keys the
+  -- check sorts a union's unnamed members by: the members in another
+  -- order still link.
+  run_tac expectEq (wfLinks? [
+    "typedef unsigned UI __attribute__((aligned(8))); union U { int a; UI : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { long b; int a; unsigned : 0; }; union U *get(void) { return 0; }"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatEnum1, "enum e { C = 1, A = 0 }; enum e *get(void) { return 0; }"]) (some (false, false))
   -- A GNU forward declaration `enum e;` matches a complete `enum e` of its
   -- tag, not one of another tag.

@@ -7,8 +7,9 @@ import VerifiedCC.Proof.CStep.Mem
 /-!
 # The C-side fact the combined load-and-compute steps need
 
-`Red.compound`, `Red.ptrCompound`, `Red.incDec` and `Red.ptrIncDec` load
-and compute in one step, choosing the load's reveal existentially; the
+`Red.compound`, `Red.ptrCompound`, `Red.incDec` and `Red.ptrIncDec`, and
+the floating `Red.fcompound` and `Red.fincDec`, load and compute in one
+step, choosing the load's reveal existentially; the
 lowered code loads first, choosing the placement then, and computes
 afterwards. `Lower.correct` needs: if *some* result of the load leaves
 the rest of the step impossible, the redex is undefined
@@ -56,6 +57,19 @@ def PtrIncDecTail (r : Bool) (inc : Bool) (sz : Nat) (p : Ptr) (fp : Footprint) 
     (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ ∧
     ¬ WriteClash fp ⟨true, b, off, 8, false, false, r⟩
 
+/-- The rest of `Red.fcompound` after the load of `x` into `m₁`. -/
+def FCompoundTail (X : Ctx) (o : ArithOp) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (p : Ptr)
+    (y : Val) (f₁ f₂ : Footprint) (c : Chunk) (al b off : Nat) (m₁ : Mem) (x : Val) : Prop :=
+  ∃ m₂ a f z m₃ z' m₄, Conv X.L.target m₁ tc l.ty.ty ct.ty x m₂ a ∧ arithFltOf X.L.target k = some f ∧
+    FltArith f o a y z ∧ Conv X.L.target m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' ∧
+    m₃.Store c al p z' b off m₄ ∧ ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l⟩
+
+/-- The rest of `Red.fincDec` after the load of `x` into `m₁`. -/
+def FIncDecTail (X : Ctx) (inc : Bool) (l : Ast.Expr) (k : ArithKind) (p : Ptr) (fp : Footprint) (c : Chunk)
+    (al b off : Nat) (m₁ : Mem) (x : Val) : Prop :=
+  ∃ f r m₂, arithFltOf X.L.target k = some f ∧ FltArith f (if inc then .add else .sub) x (fltOne f) r ∧
+    m₁.Store c al p r b off m₂ ∧ ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l⟩
+
 /-- Every live object has a positive size. Then an integer read as a
 pointer has one provenance (`Mem.IntToPtr`): with a zero-size object,
 three exposed objects may meet at one address, and `IntToPtr.two` may
@@ -86,5 +100,16 @@ structure CombinedLoadUB (X : Ctx) : Prop where
     accessOf X.L.target l.ty = some (.ptr, al) → m.Load .ptr al p b off m₁ x →
     ¬ PtrIncDecTail (lvRepr l) inc sz p fp al b off m₁ x →
     RedWrong X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
+  /-- The floating compound assignment (`Red.fcompound`). -/
+  fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
+    accessOf X.L.target l.ty = some (c, al) → FltCompoundInSlice X.L.target o k l.ty.ty ct.ty tc fc →
+    CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l⟩ f₂ →
+    m.Load c al p b off m₁ x → ¬ FCompoundTail X o k l ct tc fc p y f₁ f₂ c al b off m₁ x →
+    RedWrong X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
+  /-- Floating `++`/`--` (`Red.fincDec`). -/
+  fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
+    accessOf X.L.target l.ty = some (c, al) → FltIncDecInSlice X.L.target k l.ty.ty ct.ty →
+    m.Load c al p b off m₁ x → ¬ FIncDecTail X inc l k p fp c al b off m₁ x →
+    RedWrong X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
 
 end VerifiedCC.Proof.CStep

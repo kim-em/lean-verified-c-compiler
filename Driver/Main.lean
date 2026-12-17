@@ -16,7 +16,7 @@ import VerifiedCC
 A `.c` input goes through `lean-c-frontend` and the first-slice intake
 (`Driver.Frontend`), then through the verified pipeline
 (`Compile.compileUnit`, the function both main theorems are about:
-lower, linearise, select, emit), whose program the asm library prints
+lower, linearise, ssa, select, emit), whose program the asm library prints
 as GNU `as` source (`Driver/CUnit.lean`). A unit outside the slice, or one
 the compiler rejects (`CompileError.rejected`), gets its reasons and a
 non-zero exit; an internal error (`CompileError.internal`, unreachable on
@@ -108,7 +108,7 @@ it honours all the others as it is. Each compiled unit is recorded in
 record (`UnitRecord.noteAsm`, of `CUnit.recordOf` with the options `o`),
 which every object made of it carries into the links it goes into. -/
 def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Options)
-    (fo : Except String CFrontend.Options) (_settings : Codegen) (i : Input) : IO String := do
+    (fo : Except String CFrontend.Options) (settings : Codegen) (i : Input) : IO String := do
   match i.lang with
   | .c => do
     -- The frontend reads a file; standard input was consumed by the host
@@ -122,7 +122,7 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile p) with
     | .ok (obj, asm) =>
       let r := (← CUnit.recordOf i.path o tag asm).encode
       units.modify (·.push { path := i.path, prog := p, obj, record := r })

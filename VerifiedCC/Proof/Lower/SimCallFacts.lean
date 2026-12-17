@@ -167,6 +167,7 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
                     | int k =>
                       simp only [C.tyCompatIn] at hc
                       obtain rfl := IntKind.eq_of_beq' hc; rfl
+                    | enum e => exact absurd hab₁.1 (by simp [styOf?])
                     | _ => simp [C.tyCompatIn] at hc
                   subst hcint
                   have : t = sty (.int K) := by
@@ -186,18 +187,18 @@ theorem entryIds_call {slotOf : String → Option SlotId} {decls : List SlotDecl
               | _ => rfl
             · rw [hpi]; rfl
 
-theorem toAbiList_lc {T : Target} {tb : Array Composite} :
+theorem toAbiList_lc {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
     ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
-      Cfg.ToAbiList m (ts.zip vs) m' as → C.ToAbiList T tb m (cs.zip vs) m' as
+      Cfg.ToAbiList m (ts.zip vs) m' as → C.ToAbiList T tb te m (cs.zip vs) m' as
   | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons _ _, [], _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons ht hts, _ :: _, _, _, _, h => by
     cases h with
     | cons h1 h2 => exact .cons (toAbi_lc ht h1) (toAbiList_lc hts h2)
 
-theorem toAbiList_c {T : Target} {tb : Array Composite} :
+theorem toAbiList_c {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
     ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {vs : List C.Val} {m m' : C.Mem} {as},
-      C.ToAbiList T tb m (cs.zip vs) m' as → Cfg.ToAbiList m (ts.zip vs) m' as
+      C.ToAbiList T tb te m (cs.zip vs) m' as → Cfg.ToAbiList m (ts.zip vs) m' as
   | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons _ _, [], _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons ht hts, _ :: _, _, _, _, h => by

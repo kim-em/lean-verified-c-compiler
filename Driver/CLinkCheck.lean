@@ -203,22 +203,28 @@ theorem corr_of_perm {g : Member → Member → Bool} {ms a : List Member} (hp :
     obtain ⟨σ, hσ, hl', ha'⟩ := ih₁ hl₁ ha₁
     exact ⟨σ, hσ.trans hσ₁, hl', ha'⟩
 
-/-- The qualifiers of a member's type, which `C.memberMatch` compares. -/
+/-- The C qualifiers of a member's type, which `C.memberMatch` compares
+(`Quals.cvr`: an aligned typedef's alignment takes no part). -/
 def qualKey : QualType → String
-  | .mk _ q _ => s!"{q.const}:{q.volatile}:{q.restrict}:{q.align}"
+  | .mk _ q _ => s!"{q.const}:{q.volatile}:{q.restrict}"
 
 /-- The key of a type that is not a structure or union: the type, but of
 an enumerated type its tag, which compatible ones share, or for one
 without a tag its constants, which compatible ones share too (the
 tables' indices being the units' own), and of an atomic type its
 non-atomic type (the recorded size and alignment take no part in
-compatibility). -/
-def scalarTyKey (es : Array EnumInfo) : CType → String
-  | .enum i => "enum " ++ (match es[i]? with
-    | some { tag := some t, .. } => t
-    | some e => reprStr (e.enumerators.toList.mergeSort fun a b => decide (a.1 ≤ b.1))
-    | none => "")
-  | .atomic b _ _ => "_Atomic " ++ scalarTyKey es b
+compatibility). With `ik`, a complete enumerated type's key is its
+compatible integer type's instead (C17 6.7.2.2p4), which that integer
+type and every enumerated type compatible with it (`enumMatch`) share:
+the key then cannot tell two enumerated types apart, but matches one
+with its integer type (`compMatchB` tries both). -/
+def scalarTyKey (es : Array EnumInfo) (ik : Bool) : CType → String
+  | .enum i => match es[i]? with
+    | some e => if ik && e.complete then reprStr (CType.int e.compatible) else "enum " ++ (match e.tag with
+      | some t => t
+      | none => reprStr (e.enumerators.toList.mergeSort fun a b => decide (a.1 ≤ b.1)))
+    | none => "enum "
+  | .atomic b _ _ => "_Atomic " ++ scalarTyKey es ik b
   | t => reprStr t
 
 /-- The entry an unnamed member of structure or union type holds, and
@@ -232,12 +238,12 @@ def heldComp : CType → Option (Bool × Nat)
 union (an unnamed bit-field), with `es` its unit's enumerated types: its
 layout, which `C.memberMatch` compares (not its recorded alignment), its qualifiers and its type
 (`unsigned long` and `unsigned long long` share a layout and are not
-compatible; `scalarTyKey`). It starts with `#`. -/
-def scalarKey (es : Array EnumInfo) (m : Member) : String :=
+compatible; `scalarTyKey`, `ik` as there). It starts with `#`. -/
+def scalarKey (es : Array EnumInfo) (ik : Bool) (m : Member) : String :=
   let bf := match m.bitField with
     | some b => s!"{b.unitOffset}:{b.unitSize}:{b.bitPos}:{b.width}:{b.signed}"
     | none => ""
-  s!"#{m.offset}:{bf}:{scalarTyKey es m.type.ty}:{qualKey m.type}"
+  s!"#{m.offset}:{bf}:{scalarTyKey es ik m.type.ty}:{qualKey m.type}"
 
 /-- The shape key of entry `c` held as an unnamed member `m`: its kind,
 size and alignment (not whether `packed` was written, which
@@ -276,7 +282,7 @@ def canonKey (cs : Array Composite) (es : Array EnumInfo) :
             let k ← canonKey cs es depth j
             pure ((if isAt then "@" else "") ++ (match cs[j]? with | some d => shapeKey d m | none => "") ++
               "{" ++ toString (hash k) ++ "}")
-          | none, none => pure (scalarKey es m)
+          | none, none => pure (scalarKey es false m)
         let k := ",".intercalate (if c.isUnion then ks.mergeSort fun a b => decide (a ≤ b) else ks)
         modify (·.insert i k)
         pure k
@@ -313,27 +319,32 @@ def unitKeys (KC : Array UnitKeys) (L : Linked) (u : Nat) : UnitKeys :=
 
 /-- The key of an unnamed member: of one of structure or union type, its
 shape and canonical key (`shapeKey`, `canonKey`); of another, its
-`scalarKey`. Two members whose types are compatible have one key (their
-members correspond, by name or layout, recursively, unions' in any
-order). Two unnamed members of one union with one key make the same
+`scalarKey`. Two members whose types are compatible mostly have one key
+(their members correspond, by name or layout, recursively, unions' in
+any order), but not always: an unnamed bit-field of an enumerated type
+and one of its compatible integer type have one key only with `ik`, and
+inside an unnamed structure or union never (`canonKey` records the tag).
+Keys only guide the search: differing keys make it fail, so the check
+refuses, which proves no incompatibility. Two unnamed members of one union with one key make the same
 names accessible, so none (a union's member names are distinct): their
 keys then record every member down to the bit-fields (of an enumerated
 type, its tag only), and two with one key are alike, short of two
-enumerated types of one tag (declared in different scopes). -/
-def unnamedKey (K : UnitKeys) (m : Member) : String :=
+enumerated types of one tag (declared in different scopes), or with `ik`
+(`scalarTyKey`) of any two of one compatible integer type. -/
+def unnamedKey (K : UnitKeys) (ik : Bool) (m : Member) : String :=
   match heldComp m.type.ty with
   | some (isAt, j) =>
     (if isAt then "@" else "") ++ (match K.cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++
       K.tab.get.getD j "" ++ "}"
-  | none => scalarKey K.es m
+  | none => scalarKey K.es ik m
 
 /-- The key a member of a union is sorted by: its name, or for an
-unnamed one, its `unnamedKey`, the unnamed first. Members that can
-correspond have equal keys. -/
-def memberKey (K : UnitKeys) (m : Member) : Bool × String :=
+unnamed one, its `unnamedKey`, the unnamed first. Members that
+correspond mostly have equal keys (`unnamedKey` says when not). -/
+def memberKey (K : UnitKeys) (ik : Bool) (m : Member) : Bool × String :=
   match m.name with
   | some n => (true, n)
-  | none => (false, unnamedKey K m)
+  | none => (false, unnamedKey K ik m)
 
 def keyLE (a b : Bool × String) : Bool :=
   (!a.1 && b.1) || (a.1 == b.1 && decide (a.2 ≤ b.2))
@@ -354,17 +365,19 @@ theorem sortByKey_perm (k : Member → Bool × String) (ms : List Member) : (sor
 /-- `C.MembersCorrespond`, decided (soundly): the members in the order
 written, or else a greedy correspondence (`corr`) of the members of each
 sorted by key (`k`, `k'`: `memberKey`), when the sorted keys agree
-(members that correspond have one key, so otherwise there is none). A
+(otherwise it fails; as members that correspond can have different
+keys, `unnamedKey`, a failure does not show that there is none: the
+check then refuses, soundly). A
 member then meets the members of its key first in the pool, so the search
 costs no scan of other keys; and members of one union with one key are
 alike (`unnamedKey`), so taking the first loses no correspondence. -/
-def membersCorrB (R E : Nat → Nat → Bool) (k k' : Member → Bool × String) (ms ms' : List Member) : Bool :=
+def membersCorrB (R : Nat → Nat → Bool) (E : EnumCmp) (k k' : Member → Bool × String) (ms ms' : List Member) : Bool :=
   (ms.length == ms'.length && (ms.zip ms').all fun mm => memberMatch R E mm.1 mm.2) ||
     (let s := keyed k ms
      let s' := keyed k' ms'
      s.map (·.1) == s'.map (·.1) && (corr (memberMatch R E) (s.map (·.2)) (s'.map (·.2))).isSome)
 
-theorem membersCorrB_sound {R E : Nat → Nat → Bool} {k k' : Member → Bool × String} {ms ms' : List Member}
+theorem membersCorrB_sound {R : Nat → Nat → Bool} {E : EnumCmp} {k k' : Member → Bool × String} {ms ms' : List Member}
     (h : membersCorrB R E k k' ms ms' = true) : MembersCorrespond R E ms ms' := by
   simp only [membersCorrB, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at h
   rcases h with ⟨hl, ha⟩ | h
@@ -380,26 +393,28 @@ theorem membersCorrB_sound {R E : Nat → Nat → Bool} {k k' : Member → Bool 
 
 /-- `C.CompMatch`, decided (soundly), of entries of the tables `cs₁` and
 `cs₂`. -/
-def compMatchB (K₁ K₂ : UnitKeys) (R E : Nat → Nat → Bool) (c c' : Composite) : Bool :=
+def compMatchB (K₁ K₂ : UnitKeys) (R : Nat → Nat → Bool) (E : EnumCmp) (c c' : Composite) : Bool :=
   c.tag == c'.tag && c.isUnion == c'.isUnion &&
     (!(c.complete && c'.complete) ||
       (c.size == c'.size && c.align == c'.align &&
-        c.hasFlexibleArray == c'.hasFlexibleArray &&
-        if c.isUnion then membersCorrB R E (memberKey K₁) (memberKey K₂) c.members.toList c'.members.toList
+        if c.isUnion then
+          membersCorrB R E (memberKey K₁ false) (memberKey K₂ false) c.members.toList c'.members.toList ||
+            membersCorrB R E (memberKey K₁ true) (memberKey K₂ true) c.members.toList c'.members.toList
         else c.members.size == c'.members.size &&
           (c.members.toList.zip c'.members.toList).all fun mm => memberMatch R E mm.1 mm.2))
 
-theorem compMatchB_sound {K₁ K₂ : UnitKeys} {R E : Nat → Nat → Bool} {c c' : Composite}
+theorem compMatchB_sound {K₁ K₂ : UnitKeys} {R : Nat → Nat → Bool} {E : EnumCmp} {c c' : Composite}
     (h : compMatchB K₁ K₂ R E c c' = true) : CompMatch R E c c' := by
   simp only [compMatchB, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true'] at h
   obtain ⟨⟨ht, hu⟩, h⟩ := h
   refine ⟨ht, hu, fun hc => ?_⟩
   rcases h with h | h
   · rw [hc] at h; cases h
-  obtain ⟨⟨⟨hs, ha⟩, hf⟩, hm⟩ := h
-  refine ⟨hs, ha, hf, ?_⟩
+  obtain ⟨⟨hs, ha⟩, hm⟩ := h
+  refine ⟨hs, ha, ?_⟩
   split at hm
-  · rename_i hun; simp only [hun, ↓reduceIte]; exact membersCorrB_sound hm
+  · rename_i hun; simp only [hun, ↓reduceIte]
+    rcases Bool.or_eq_true _ _ ▸ hm with hm | hm <;> exact membersCorrB_sound hm
   · rename_i hun; simp only [Bool.not_eq_true] at hun; simp only [hun, Bool.false_eq_true, ↓reduceIte]
     simp only [Bool.and_eq_true, beq_iff_eq] at hm
     exact hm
@@ -461,7 +476,7 @@ def memberPairs (K₁ K₂ : UnitKeys) (full : Bool) (p : Nat × Nat) : List (Na
           let un := un.filter fun m => !(qtPairs m.type m.type).isEmpty
           let un' := un'.filter fun m => !(qtPairs m.type m.type).isEmpty
           let buckets (K : UnitKeys) (l : List Member) : Std.TreeMap String (List Member) compare :=
-            l.foldr (fun m acc => let k := unnamedKey K m; acc.insert k (m :: acc.getD k [])) ∅
+            l.foldr (fun m acc => let k := unnamedKey K false m; acc.insert k (m :: acc.getD k [])) ∅
           let byKey' := buckets K₂ un'
           (buckets K₁ un).foldl (fun acc k b => ((b.zip (byKey'.getD k [])).flatMap fun (m, m') =>
             if m.offset == m'.offset && m.bitField == m'.bitField then
@@ -513,7 +528,7 @@ theorem setRel_candSet_mem {cl : List (Nat × Nat)} {a b : Nat}
 
 /-- A pair of the candidate relation `R` matches (`C.CompMatch`, with
 the units' relation `E` of enumerated types). -/
-def pairOK (K₁ K₂ : UnitKeys) (R E : Nat → Nat → Bool) (p : Nat × Nat) : Bool :=
+def pairOK (K₁ K₂ : UnitKeys) (R : Nat → Nat → Bool) (E : EnumCmp) (p : Nat × Nat) : Bool :=
   match K₁.cs[p.1]?, K₂.cs[p.2]? with
   | some c, some c' => compMatchB K₁ K₂ R E c c'
   | _, _ => false
@@ -717,7 +732,7 @@ def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : B
   decide ((L.objDefs s).length + (L.funDefs s).length ≤ 1) &&
   ((L.objDecls s).isEmpty || (L.funDecls s).isEmpty) &&
   (L.objDecls s).all (fun d => (L.objDecls s).all fun d' =>
-    decide (d.2.type.quals = d'.2.type.quals) && compatTyB KC L d.1 d'.1 d.2.type.ty d'.2.type.ty) &&
+    decide (d.2.type.quals.cvr = d'.2.type.quals.cvr) && compatTyB KC L d.1 d'.1 d.2.type.ty d'.2.type.ty) &&
   (L.funDecls s).all (fun d => (L.funDecls s).all fun d' =>
     compatTyB KC L d.1 d'.1 (.function d.2.type) (.function d'.2.type)) &&
   (L.funDefs s).all (fun d => !(d.2.2.knr || !d.2.1.type.prototyped) ||
@@ -794,7 +809,7 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
     (L.objDefs s).length + (L.funDefs s).length ≤ 1 ∧
     (L.objDecls s = [] ∨ L.funDecls s = []) ∧
     (∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s,
-      d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty) ∧
+      d.2.type.quals.cvr = d'.2.type.quals.cvr ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty) ∧
     (∀ d ∈ L.funDecls s, ∀ d' ∈ L.funDecls s, L.CompatTy d.1 d'.1 (.function d.2.type) (.function d'.2.type)) ∧
     (∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) → ∀ d' ∈ L.funDecls s,
       d'.2.type.prototyped = true →
@@ -1014,7 +1029,7 @@ atomic member, outside the slice (`enumOK`); the message names the
 first symbol at fault. It is `none`
 exactly when `wfCheck` holds (`problem_eq_none`). -/
 def problem (progs : List Program) : Option String :=
-  let L : Linked := { target := Target.x86_64_linux, units := progs }
+  let L : Linked := { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }
   -- `wfCore` once (issue #111): its result decides which diagnosis runs,
   -- so that `symOK` is not run again when only the member-type guard
   -- (`enumUnitsOK`) fails.
@@ -1032,13 +1047,13 @@ theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none := by
     split at h <;> simp at h
 
 theorem problem_eq_none (progs : List Program) :
-    problem progs = none ↔ wfCheck { target := Target.x86_64_linux, units := progs } = true := by
+    problem progs = none ↔ wfCheck { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = true := by
   -- Through `wfCheckWith` unopened, so that `problem` follows any
   -- change to it.
   unfold problem
   simp only [wfCheck]
-  generalize wfCore { target := Target.x86_64_linux, units := progs } = c
-  cases h : wfCheckWith c { target := Target.x86_64_linux, units := progs } <;>
+  generalize wfCore { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = c
+  cases h : wfCheckWith c { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } <;>
     cases c <;> simp [coreProblem_ne_none] <;> split <;> simp
 
 /-- Why the `main` the freestanding startup calls is not a checked `int

@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Select.Rel
+import VerifiedCC.Proof.Select.Live
 
 /-!
 # The backward simulation of selection: relation and instruction steps
@@ -21,6 +21,16 @@ import VerifiedCC.Proof.Select.Rel
 * any `Mx` state to the flat `wrong` and `envWrong` (after a flat
   environment step that `Mx` permits but the flat semantics does not:
   an allocation over the units' memory).
+
+The simulation's relation is `RS`: `R` to a flat state that agrees with
+the flat semantics' own state on every activation's live temporaries
+(`SEq`, `Proof/Select/Live.lean`). A new activation's registers hold
+anything when it is entered. Once the selected entry block's code has
+run (`entry_ok`, at `R.entry`), the registers of the temporaries live at
+its entry (`entryTemps`) are zero, and the others are still
+unconstrained. So its `R` holds of a flat activation whose other
+temporaries are what the registers hold, not the zero of the flat
+semantics.
 
 `ItemOK` is what the step proof needs of a boundary: the stuttering code
 runs, and every step of the instruction that matches the flat step is
@@ -72,6 +82,10 @@ inductive R : Nat → Mx.State → Cfg.FState → Prop
       R (rest.length + 1 + (selBlock opt blk).body.length) (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m)
         (.run fa blk.body blk.term fstk m')
 
+/-- `R` up to flat states that agree on the live temporaries: the
+relation of the simulation. -/
+def RS (i : Nat) (t : Mx.State) (s : Cfg.FState) : Prop := ∃ s', SEq s' s ∧ R gs opt FL i t s'
+
 /-- What the step proof needs of a boundary. -/
 def ItemOK (a : Act) (code : List Mx.Instr) (term : Mx.Term) (stk : List Mx.Frame) (m : Mx.FMem) (fa : Cfg.FAct)
     (body : List Cfg.Inst) (fterm : Cfg.Term) (fstk : List Cfg.FFrame) : Prop :=
@@ -80,12 +94,15 @@ def ItemOK (a : Act) (code : List Mx.Instr) (term : Mx.Term) (stk : List Mx.Fram
     execs (gs.map (selectWith opt)) FL (rsv a stk) a m (stut opt body fterm) = .ok (ρs, ms) ∧
     (∃ l t', Step (gs.map (selectWith opt)) FL (.run { a with regs := ρs } C term stk ms) l t') ∧
     ∀ l t', Step (gs.map (selectWith opt)) FL (.run { a with regs := ρs } C term stk ms) l t' →
-      ∃ i s', Plus (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) l.toList s' ∧ R gs opt FL i t' s'
+      ∃ i s', Plus (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) l.toList s' ∧ RS gs opt FL i t' s'
 
 end
 
 theorem Plus.single' {σ ε : Type} {L : LTS σ ε} {a b : σ} {l : Option ε} (h : L.step a l b) : Plus L a l.toList b := by
   simpa using Plus.step h (Star.refl b)
+
+theorem R.rs {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {i : Nat} {t : Mx.State}
+    {s : Cfg.FState} (h : R gs opt FL i t s) : RS gs opt FL i t s := ⟨s, .refl s, h⟩
 
 theorem silentBad_wrong {gs : List Cfg.Unit} {FL : FlatLayout} {s : Cfg.FState}
     (h : (Cfg.flatLTS gs FL).step s none .wrong) : SilentBad (Cfg.flatLTS gs FL) s :=
@@ -235,7 +252,7 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
     obtain ⟨rfl, rfl⟩ := step_exec_det hlast hs
     exact ⟨_, _, Plus.single' (Cfg.FStep.instr hfi), R.bnd (a := { a with regs := ρ' })
       { code := rfl, term := hB.term, act := hB.act.update hρ, body := hB.body.tail, srel := hB.srel,
-        sinv := hB.sinv, ainv := hB.ainv, out := hB.out, mem := hB.mem.dom (instr_dom hfi) }⟩
+        sinv := hB.sinv, ainv := hB.ainv, out := hB.out, mem := hB.mem.dom (instr_dom hfi) } |>.rs⟩
 
 end Item
 

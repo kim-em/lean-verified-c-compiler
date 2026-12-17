@@ -12,7 +12,7 @@ import VerifiedCC.Proof.Lower.MatchSeqEq
 
 `midStep`: from a state whose expression match is `MidM` (a combined
 redex between its lowered load and store), the target's step is the next
-instruction of the redex's stage (`MidH.step`). A `set` or `ptrAdd`
+instruction of the redex's stage (`MidHAt.step`). A `set` or `ptrAdd`
 keeps C where it is, and the match is `MidM` again, at a smaller index.
 The `store` is C's combined step (`C.Red`, in the context of the redex),
 and the match is `FullM` again, with the memories equal but for
@@ -41,7 +41,7 @@ theorem midStep {ps us} (hS : Setting ps us) {E log i S K a' stk' m' e c k a stk
   obtain ⟨rfl, hkf⟩ := cfg_consD (by rw [hcode]; rfl) hns
   have hw : MInv m := hinv.sinv.1.1
   have hpos : ObjPos m := hinv.pos m rfl
-  have hstep := MidH.step (L := srcL ps) (A := a) hS.units.target hw hpos hH
+  have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos hH
   have hcfg : (cfg .skip K).1 = rest ++ tail₀ ++ tail := by simp [cfg, flatS, hkf]
   have hcfg2 : (cfg .skip K).2 = (cfg (.instr i₀) K).2 := rfl
   have hlt : meas .skip K < meas (.instr i₀) K := by simp [meas, stSize]
