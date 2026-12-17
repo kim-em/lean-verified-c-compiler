@@ -985,9 +985,11 @@ separate links*). The harness runs it again from the records alone
 host whose gcc does not default to PIE.
 
 Two tool defaults need what the slice or the backend does not have yet.
-The default is tried first, and must succeed or fail as an expected
-rejection; then the documented workaround is used (Autoconf's only if
-the default failed; Meson's workaround build always runs too):
+The defaults are tried first: Autoconf's configure must succeed or fail
+as an expected rejection, and the workaround is used if it failed;
+Meson's setup with its defaults must succeed, its build must succeed or
+fail on exactly the expected refusals, and the workaround tree is always
+set up, built and tested too:
 
 | Tool | Default that fails | Why | Workaround | Until |
 |---|---|---|---|---|

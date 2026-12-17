@@ -302,8 +302,9 @@ directory that `scratch` makes, removed after `k`) and the include-path
 variables the record's (`withRecordedSearchPaths`), in the record's
 working directory (`withRecordedCwd`), or say why the record's options are
 not ones the frontend takes, or its directory cannot be entered.
-Invariant of the working-directory change: no replay runs concurrently
-with another task of the driver, and no path relative to the caller's
+Invariant of the working-directory change: the driver runs the replays
+one after the other, with no other task of its own (tasks the frontend
+leaves running are its own, issue #318), and no path relative to the caller's
 directory is resolved within the call (a relative path the caller keeps,
 such as the output or `--check-image`'s image, is read before or after
 it, in the caller's directory, never within it: `withRecordedCwd`). The driver's `scratch`
