@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
-"""A lexical check that a C file stays inside the first slice
+r"""A lexical check that a C file stays inside the first slice
 (docs/TESTING.md, *Slice restriction*): the only keywords are int, void,
 if, else, while, do, for, break, continue, switch, case, default, goto, return,
 static and extern; there are no string,
@@ -27,9 +27,10 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   feature writes, matched trivially, token by token (`strinit_ok`): a
   declaration `[static] char NAME[] = LIT;` or `NAME[N] = LIT;` (`char`
   or `unsigned char`) starting a statement or a file-scope declaration,
-  N a decimal constant of at most four digits, at least the literal's
-  length, `static` only at file scope; and `sizeof LIT` as a call's
-  first argument in a function body (`dt_add(sizeof LIT, ...)`). LIT is
+  N a positive decimal constant of at most four digits, no leading zero,
+  at least the literal's length, `static` only at file scope; and
+  `sizeof LIT` as the first of at least two arguments of a call in a
+  function body, followed by a comma (`dt_add(sizeof LIT, ...)`). LIT is
   a run of adjacent literals, each of letters, digits, spaces and
   three-digit octal escapes up to `\377`, and an optional final
   two-digit hex escape. Any other

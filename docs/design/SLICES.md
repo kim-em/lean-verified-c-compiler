@@ -711,7 +711,7 @@ place the literal's block at its label, which the main statements'
 * The intake (`Slice.checkInitStep`, `checkStaticInit`, `compInitStep`,
   `strArrOk`; `Typed.initStep`): a static array's typed
   `StaticInit.string` (its code units) is accepted by `checkStaticInit`,
-  its startup bytes the frontend's flattened `GlobalInit.items`, as for
+  its startup bytes the frontend's flattened `GlobalInit.flat`, as for
   any static initialiser; `strArrOk` is not checked on it. An automatic
   `InitStep.string path units count` is accepted when its subobject
   exists within the object (`initFits`), its path meets no array of
@@ -741,7 +741,8 @@ place the literal's block at its label, which the main statements'
   `Lower.zeroLoop` (as for `Step.initZero`): one `init` of a zero
   element when one remains, otherwise a loop of `init` stores of zero
   elements (`zeroBody`), whose code does not grow with the array. The IR and the back end are unchanged: a long string
-  initialiser has a temporary per piece, none live at the function's
+  initialiser has an address temporary per piece at a nonzero offset
+  (the first piece's address is the slot's), none live at the function's
   entry, so entry zeroing (`Select.zeroTemps`, over `entryTemps`, #250)
   adds nothing for them. With the SSA pass (#210) and live-only entry
   zeroing, a 512 KiB automatic literal compiles in 6.1 s to assembly
@@ -760,7 +761,8 @@ place the literal's block at its label, which the main statements'
   re-initialisation in a loop, arrays passed as `char *` and `unsigned
   char *` to functions compiled by gcc, one of which writes a copied and
   a zero-filled byte through the pointer, `sizeof` of ordinary and wide
-  literals, and every element of every array printed and compared),
+  literals, and every element of every array outside the loop printed
+  and compared, the loop's checked in place on each pass),
   `tests/intake/reject/string-init-volatile.c`
   and `string-init-order.c` (an initialiser writing into string members
   designated out of order, refused by the initialiser-order check of

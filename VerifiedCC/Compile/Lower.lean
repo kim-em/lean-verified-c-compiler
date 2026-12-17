@@ -986,8 +986,9 @@ bytes, little-endian (`C.strInitBytes` without its zero fill). -/
 def strData (w : Nat) (units : Array Nat) (count : Nat) : List (BitVec 8) :=
   (List.range count).flatMap fun j => C.bytesOfInt w (units.getD j 0 : Nat)
 
-/-- The size of the next store of `n` bytes: 8, 4 or 2 bytes while that
-many are left, else 1. -/
+/-- The size of the next store when `n` bytes are left (`n > 0`): 8, 4
+or 2 bytes while that many are left, else 1. `strStores` emits no store
+when none are left, so `pieceLen 0` is never used. -/
 def pieceLen (n : Nat) : Nat := if 8 ≤ n then 8 else if 4 ≤ n then 4 else if 2 ≤ n then 2 else 1
 
 theorem pieceLen_pos (n : Nat) : 0 < pieceLen n := by unfold pieceLen; split <;> (try split) <;> (try split) <;> omega

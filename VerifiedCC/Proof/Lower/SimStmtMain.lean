@@ -88,7 +88,8 @@ def StrH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
 
 /-- The zero initialisations: of a subobject, of a whole structure or
 union before its steps, and of a run of adjacent subobjects; and the
-string steps, whose lowering ends in a zero fill. -/
+string steps, whose lowering ends in a zero fill when elements remain
+after the copied units (C17 6.7.9p21). -/
 def ZeroH (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ZeroSubH ps us E ∧ ZeroAggH ps us E ∧ ZeroRunH ps us E ∧ StrH ps us E
 

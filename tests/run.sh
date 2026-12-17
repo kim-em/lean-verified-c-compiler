@@ -2135,11 +2135,14 @@ else fail "intake: const placement: $(head -3 "$out/s1.err")"; fi
 # linkage, 6.2.2p3). Checked on the object the accept loop compiled.
 so="$out/accept-string-init/lean.o"
 if [ -e "$so" ] && LC_ALL=C objdump -t "$so" > "$out/strinit.syms"; then
-  # The section and binding of the symbol named exactly `s`, or of the
-  # unit-qualified `UNIT.s` with `q`.
-  sym() { awk -v s="$1" -v q="${2:-}" '(q == "" && $NF == s) || (q != "" && $NF != s && substr($NF, length($NF) - length(s)) == "." s) { print $(NF-2) ":" $2 }' "$out/strinit.syms"; }
+  # The section and binding of the symbol named exactly `s`, or with `q`
+  # of `TAG.s`, TAG the unit's tag (`CUnit.tagOf`: the stem, `_`, the
+  # path's hash in hexadecimal).
+  sym() { awk -v s="$1" -v q="${2:-}" '(q == "" && $NF == s) || (q != "" && $NF ~ ("^string_init_[0-9a-f]+[.]" s "$")) { print $(NF-2) ":" $2 }' "$out/strinit.syms"; }
+  # The tags of the two qualified symbols: one, the unit's.
+  tags=$(awk '$NF ~ /^string_init_[0-9a-f]+[.](gs|gcw)$/ { sub(/[.][^.]*$/, "", $NF); print $NF }' "$out/strinit.syms" | sort -u | wc -l)
   if [ "$(sym gc)" == .rodata:g ] && [ "$(sym g)" == .data:g ] && [ "$(sym gcw q)" == .rodata:l ] \
-     && [ "$(sym gs q)" == .data:l ] && [ -z "$(sym gs)" ] && [ -z "$(sym gcw)" ]; then
+     && [ "$(sym gs q)" == .data:l ] && [ -z "$(sym gs)" ] && [ -z "$(sym gcw)" ] && [ "$tags" = 1 ]; then
     pass "intake: string-initialised arrays: const ones in .rodata, writable ones in .data, external ones global, internal ones local"
   else fail "intake: string array placement: gc $(sym gc), g $(sym g), gcw $(sym gcw q) $(sym gcw), gs $(sym gs q) $(sym gs)"; fi
 else fail "intake: string array placement: no object from the accept loop ($so)"; fi
@@ -2194,6 +2197,13 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$out/s1.err"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$out/s1.err")"; fi
 done
+# The string step's refusal is at the declaration (line 8), not at the
+# statement before it (line 7).
+"$cc" -fsyntax-only "$root/tests/intake/reject/string-init-volatile.c" 2>"$out/s1.err"
+grep -F -- "[slice.init]" "$out/s1.err" > "$out/s2.err"
+if [ -s "$out/s2.err" ] && ! grep -v -F -- "/string-init-volatile.c:8:" "$out/s2.err" > /dev/null; then
+  pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
+else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$out/s1.err")"; fi
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)
 # has no Annex F, VLAs, atomics, complex types or threads, and says so (C17
 # 6.10.8.3): a program selects its fallbacks; the host preprocessing pass

@@ -77,7 +77,8 @@ inductive StrSt (s : SlotId) : Nat → List (BitVec 8) → Nat → List St → N
 
 /-- The zero fill of a string step whose array of `N` elements of `w`
 bytes has `count` units copied: none if they fill it; otherwise the
-address of the rest, at `o`, and its zero loop. -/
+address of the rest, at `o`, and its zeroing (`ZeroL`: one store for
+one element, a loop for more). -/
 inductive StrFill (s : SlotId) (o w count N : Nat) : Nat → List St → Nat → Prop
   | none {n} : ¬ count < N → StrFill s o w count N n [] n
   | some {n co base n₁ cs n₂} : count < N → OffR (.slot s) o n co base n₁ → ZeroL base w (N - count) n₁ cs n₂ →

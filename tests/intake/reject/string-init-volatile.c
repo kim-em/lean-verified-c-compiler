@@ -3,6 +3,8 @@
    (Step.initString asks hasVolatile false; Slice.strArrOk).
    expect: slice.init */
 int f(void) {
+  int n = 0;
+  n++;
   volatile char s[3] = "ab";
-  return s[0];
+  return s[0] + n;
 }

@@ -712,6 +712,11 @@ def run(d):
           "char a[2] = \"\\377\" \"\\x41\";\n", "char a[3] = \"\\101\\x42\"\"c\";\n", "char a[1] = \"\\x41\";\n"))
       and all(bool(check_slice.check(x, ("strinit",))) for x in (
           "char a[1] = \"\\377\" \"\\x41\";\n", "char a[2] = \"\\101\\x42\"\"c\";\n", "char a[1] = \"\\101b\";\n")))
+    # The hex escape's boundary: exactly two digits, then the literal's end
+    # (`"\x041"` is one escape in C, 6.4.4.4, outside the generator's form).
+    t("lexical slice check: --allow strinit takes a two-digit final hex escape and refuses a three-digit one",
+      not check_slice.check("char a[] = \"\\x41\"\"F\";\n", ("strinit",))
+      and bool(check_slice.check("char a[] = \"\\x041\";\n", ("strinit",))))
     t("lexical slice check: --allow strinit refuses every other use of a literal, char, unsigned and sizeof",
       all(bool(check_slice.check(x, ("strinit",))) for x in (
           "char a[1] = \"ok\";\n", "char a[] = \"\\400\";\n", "char a[] = \"\\x4\";\n", "char a[] = \"\\n\";\n",
@@ -722,6 +727,8 @@ def run(d):
           "int f(void) { for (char a[] = \"x\";;) break; return 0; }\n",
           "int f(void) { return \"hi\"[0]; }\n", "int f(void) { return sizeof \"ab\"; }\n",
           "int g(int a, int b); int f(void) { return g(sizeof \"ab\"[0], 1); }\n",
+          "int g(int a); int f(void) { return g(sizeof \"ab\"); }\n",
+          "int g(int a, int b, int c); int f(void) { return g(1, sizeof \"ab\", 2); }\n",
           "int g(int a, int b); int a[g(sizeof \"x\", 1)];\n",
           "int g(int a, int b) { return a + b; } int a[] = { 0 && g(sizeof \"x\", 1) };\n",
           "int f(int x) { return (unsigned char)x; }\n", "int f(void) { char c = 1; return c; }\n")))
@@ -776,7 +783,14 @@ def run(d):
     lsrc = write(os.path.join(d, "lexstr.c"), "char *p = \"x\";\nint main(void) { return p[0] != 120; }\n")
     t("classify: under +strinit the lexical fallback's refusal is out-of-slice, and uninteresting to the reducer",
       difftest.classify(lsrc, cfgs, os.path.join(d, "w-lexstr"))["class"] == "out-of-slice"
-      and difftest.classify(lsrc, cfgs, os.path.join(d, "w-lexstr2"), want="disagree")["class"] != "disagree")
+      and difftest.classify(lsrc, cfgs, os.path.join(d, "w-lexstr2"), want="disagree")["class"] == "out-of-slice")
+    # The generated run's membership forwards the feature's allowance: a
+    # +strinit program is in the slice under the lexical check with
+    # +strinit, out of it without.
+    gsrc = write(os.path.join(d, "genstr.c"), next(x for x in strs if '"' in x))
+    cfgd = difftest.Config(["gcc"], gen_slice.parse_features(""), "small", 10, [], None, d, deliver=False)
+    t("membership: the lexical check takes a +strinit program under +strinit and refuses it under the default features",
+      difftest.membership(gsrc, cfgs)[0] == "in" and difftest.membership(gsrc, cfgd)[0] == "out")
     by, ni = difftest.corpus_tally([{"corpus": "dir", "class": "not-in-slice"}, {"corpus": "dir", "class": "agree"},
                                     {"corpus": "dir", "class": "not-in-slice"},
                                     {"corpus": "frontend", "class": "agree"}, {"corpus": "frontend", "class": "slice-check-error"}])

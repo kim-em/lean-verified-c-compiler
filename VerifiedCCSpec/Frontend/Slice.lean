@@ -2016,8 +2016,10 @@ def rowsOnPath (cs : Array Composite) : QualType → List SubobjectStep → Bool
 
 /-- The array `sty` at `path` in an object of type `ty`, initialised
 from the code units `units` of a string literal, `count` of them copied
-(the frontend's `InitStep.string`), has a step of the semantics
-(`C.Step.initString`): an array of a known number `n` of elements of an
+(the frontend's `InitStep.string`), meets the static premises of
+`C.Step.initString` checked here (the subobject's fit is `initFits`,
+and the live block and the write are the run's): an array of a known
+number `n` of elements of an
 integer type of the slice (`intKindOk`), with no volatile part and not
 inside a volatile object (`C.volAbove`), and `count` and `units` as the
 rule asks: `count = min n units.size`, and at most one unit, the last,

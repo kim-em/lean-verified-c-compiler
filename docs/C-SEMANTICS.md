@@ -8037,10 +8037,10 @@ startup memory holds them like any other static initialiser.
 
 **Refusals.**
 
-* An array with a volatile part, or inside a volatile object (`volAbove`:
-  the member `s` of `volatile struct { char s[3]; } x = { "ab" };`, which
-  has volatile type, 6.5.2.3p3), initialised from a literal
-  (`volatile char s[3] = "ab"`) has no rule
+* An automatic array with a volatile part, or inside a volatile object
+  (`volAbove`: the member `s` of `volatile struct { char s[3]; } x = {
+  "ab" };`, which has volatile type, 6.5.2.3p3), initialised from a
+  literal (`volatile char s[3] = "ab"`) has no rule
   (`init_string_volatile_stuck`, `init_string_volatile_member_stuck`).
   The steps are taken in order, so a volatile store after it among the
   frontend's steps cannot be made before it: in `struct { volatile char
@@ -8067,7 +8067,10 @@ startup memory holds them like any other static initialiser.
   (`Slice.strArrOk`, with `C.volAbove` for the enclosing object;
   tests/intake/reject/string-init-volatile.c, and the member of a
   volatile structure in tests/lean/IntakeTests.lean), besides
-  `slice.type` for the volatile object itself.
+  `slice.type` for the volatile object itself. A static one (`static
+  volatile char a[3] = "ab";`, or a file-scope volatile structure with
+  such a member) takes no string step: its bytes are flattened startup
+  data, and only `slice.type` refuses it.
 * An array of an enumerated type initialised from a wide literal (C17
   6.7.9p15 allows one whose element type is compatible with `char32_t`,
   say, and the frontend gives its `InitStep.string`) has no rule:
@@ -8089,7 +8092,7 @@ startup memory holds them like any other static initialiser.
   units.size`, `units.size ≤ N + 1`; `slice.init` otherwise). A static
   one is a typed `StaticInit.string` of code units, which
   `checkStaticInit` admits; its startup bytes are the frontend's
-  flattened `GlobalInit.items`, as for every static initialiser, and
+  flattened `GlobalInit.flat`, as for every static initialiser, and
   `strArrOk` does not apply to it. `slice.string` refuses the
   `Program.strings` entries that survive `prune`. The automatic
   initialisation of the rows of an array of arrays from literals stays
@@ -10137,8 +10140,8 @@ that direction are under *Restrictions of the supported domain* and
 | Atomics | 6.5.2.2p4, 7.17.5.1 | blocking: the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.3.2.3p6, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.init-order` (tests/intake/reject/init-order.c, init-order-struct.c) |
-| Restrictions of the supported domain (string initialisers) | 6.7.9p14, 6.5.2.3p3 | `slice.init` (`Slice.strArrOk`, `C.volAbove`; tests/intake/reject/string-init-volatile.c, tests/lean/IntakeTests.lean) and `slice.type` |
-| Restrictions of the supported domain (string initialisers) | 6.7.9p15, 6.7.2.2p4 | `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
+| [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p14, 6.5.2.3p3 | automatic: `slice.init` (`Slice.strArrOk`, `C.volAbove`; tests/intake/reject/string-init-volatile.c, tests/lean/IntakeTests.lean) and `slice.type`; static: `slice.type` |
+| [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p15, 6.7.2.2p4 | `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 
 

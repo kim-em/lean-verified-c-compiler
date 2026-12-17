@@ -1723,5 +1723,29 @@ def bodyOf (src : String) (f : String) : Option Lc.Stmt :=
 #guard (bodyOf strSrc "f").map (UnionZero.consts · |>.2) =
   some [0x6867666564636261, 0x706f6e6d6c6b6a69, 0x74737271, 0x7675, 0, 0, 0x6261, 0x78, 0, 0x620061]
 
-end VerifiedCC.IR.Lc.LowerTests
+/-- The alignment each `init` of a statement claims. -/
+def initAligns : Lc.Stmt → List Nat
+  | .instr (.init _ _ al) => [al]
+  | .seq a b | .ite _ a b => initAligns a ++ initAligns b
+  | .block b | .loop b | .scope _ b => initAligns b
+  | _ => []
 
+/-! A member at an odd offset and a 32-bit exact fit: `struct P p =
+{'a', "abcdefgh"}` zeroes the structure (a loop of byte stores), stores
+`c` (converted, so no constant), then the 9 bytes of `m` at offset 1 in
+pieces of 8 and 1 bytes, each store claiming alignment 1 (a character array
+has no larger alignment, C17 6.7.9p14), and `unsigned int w[1] =
+U"\x10ffff"` is one 32-bit store, no terminator (C17 6.7.9p15). -/
+
+def strSrc2 : String :=
+  "struct P { char c; char m[9]; }; int g(void) { struct P p = {'a', \"abcdefgh\"}; " ++
+  "unsigned int w[1] = U\"\\x10ffff\"; return p.m[0] + (int)w[0]; }"
+
+#guard (bodyTags strSrc2 "g").filter (fun (t : String) => t.startsWith "init" || t == "loop") =
+  ["loop", "b8", "b8 true", "b64", "b8", "b32"].map fun w =>
+    if w == "loop" then w else if w == "b8 true" then "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b8) true"
+    else s!"init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.{w}) false"
+#guard (bodyOf strSrc2 "g").map initAligns = some [1, 1, 1, 1, 1]
+#guard (bodyOf strSrc2 "g").map (UnionZero.consts · |>.2) = some [0, 0x6867666564636261, 0, 0x10ffff]
+
+end VerifiedCC.IR.Lc.LowerTests

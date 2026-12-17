@@ -6,8 +6,10 @@
    literal of `sizeof "abc"` is never evaluated. Wide and UTF-16/32
    literals initialise arrays of their element types. The checksums are
    reduced modulo a prime, so no signed arithmetic overflows. At the end
-   every element of every array is printed (the `dump` helpers), so each
-   copied unit and each zero-filled element is compared with gcc's. */
+   every element of every array outside the loop is printed (the `dump`
+   helpers), so each copied unit and each zero-filled element is compared
+   with gcc's; the loop's arrays, rewritten on each pass, are checked
+   element by element in place on each pass. */
 int putchar(int c);
 int ext_sum(char *s, int n);
 int ext_ok(unsigned char *s);
@@ -90,7 +92,7 @@ int main(void) {
   if (sizeof d != 23 || d[21] != 'u' || d[22] != 0) return 5;
   puts_n(d);
   /* A long copy: 220 bytes with the null, 27 pieces of 8 bytes and one of
-     4, a temporary per piece; every byte checked, the last ones too. */
+     4, an address temporary per piece at a nonzero offset; every byte checked, the last ones too. */
   char lc[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
               "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
               "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -132,6 +134,7 @@ int main(void) {
   int t = 0;
   for (int k = 0; k < 3; k++) {
     char e[6] = "pq";
+    if (e[0] != 'p' || e[1] != 'q') return 39;
     t += e[0] + e[1];
     for (int j = 2; j < 6; j++) if (e[j] != 0) return 13;
     for (int j = 0; j < 6; j++) e[j] = 'z';
@@ -191,6 +194,7 @@ int main(void) {
   if (!ext_ok(hi)) return 17;
   /* Writes through the escaped pointer, by gcc's code: a copied byte and
      a zero-filled one (6.5.2.2p10). */
+  if (b[0] != 'h' || b[1] != 'i') return 40;
   ext_poke(b);
   if (b[0] != 'Q' || b[1] != 'i' || b[7] != 'R') return 38;
   puts_n(r.name);

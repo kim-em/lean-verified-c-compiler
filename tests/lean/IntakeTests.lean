@@ -463,6 +463,10 @@ volatile part and not inside a volatile object. -/
 #guard (ids? "struct S { char s[3]; }; int f(void) { volatile struct S x = {\"ab\"}; return 0; }").map
   (·.contains "slice.init") == some true
 #guard ids? "struct S { char s[3]; }; int f(void) { struct S x = {\"ab\"}; return x.s[0]; }" == some []
+-- The string step's refusal is reported at the declaration (its `loc`),
+-- not at the statement before it.
+#guard (elab? "int f(void) {\n  int n = 0;\n  n++;\n  volatile char s[3] = \"ab\";\n  return n;\n}").map
+  (fun p => ((check p).toList.filter (·.id == "slice.init")).map (·.loc.map (·.line))) == some [some 4]
 -- A compatible enumeration element type (C17 6.7.9p15, 6.7.2.2p4): no
 -- array of enumerations is in the slice (`slice.type`), at file scope or
 -- automatic, where the string step is refused too.
@@ -496,8 +500,11 @@ theorem string_init_counts :
   decide +kernel
 
 /-- `strArrOk` refuses an array with a volatile element type, and one
-inside a volatile array (`C.volAbove`: a row of `volatile char a[2][3]`,
-whose own type carries no qualifier). -/
+inside a volatile array (`C.volAbove`). The second is a synthetic AST
+that isolates `volAbove`: the qualifier on the outer array node, the row
+passed unqualified. The frontend elaborates C17's `volatile char
+a[2][3]` with the qualifier on the elements (C17 6.7.3p9); the source
+case is the volatile structure guard above. -/
 theorem string_arr_volatile :
     (strArrOk #[] (arrOf (.mk (.int .char) { volatile := true } none) 3) #[]
         (arrOf (.mk (.int .char) { volatile := true } none) 3) #[97, 0] 2,

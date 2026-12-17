@@ -126,8 +126,9 @@ variable {G : Cfg.Ctx} {tgt : List St × Lc.Cont} {mC : C.Mem}
 
 /-- **The stores of the pieces** of `bs` from offset `off` reach, from a
 memory `mL` equal to `mC₀` but for `extDefs`, the memory with `bs`
-written there, and then run on as the rest `L` does from there, with the
-same fuel. -/
+written there, and then run on as the rest `L` does from there. The
+fuel allowance above the measure is kept (`ZGood`): the start's
+measure is larger than the continuation's by the stores run. -/
 theorem zgood_strSt {F : Nat} {s : SlotId} {b : C.BlockId} (hs : G.slot s = some b) :
     ∀ {off bs n cs n'}, StrSt s off bs n cs n' →
     ∀ {L : List St} {B : Lc.Cont} {mC₀ : C.Mem} {blk : C.Block},
