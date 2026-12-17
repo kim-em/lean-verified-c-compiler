@@ -11,10 +11,10 @@ import VerifiedCC.Proof.Lower.ExprDecomp
 * `Own.callHead`: the only head (`Own`) whose own code starts with a call
   instruction is a call node whose operands' code has all run
   (`Own.call`).
-* `MCallee.catchUp`, `MArgs.catchUp`: C evaluates the call's code-less
+* `MCalleeAt.catchUp`, `MArgsAt.catchUp`: C evaluates the call's code-less
   operands, in memory it leaves unchanged, to the values of the lowered
   callee and arguments (or goes wrong); the operands then match as
-  values (`MCallee.val`, `MR.val`).
+  values (`MCalleeAt.val`, `MRAt.val`).
 * `abiTyR_of_valOk`: an argument of a slice type, lowered to its
   type, has that type at the ABI boundary.
 
@@ -96,13 +96,13 @@ theorem Own.callHead {h n₀ c₀ r₀ n₀'} (ho : Own X G ρ m h n₀ c₀ r�
          obtain ⟨rfl, -⟩ := he; simp [Cfg.isCall] at hi)
 
 /-- **C catches up on a code-less callee**, to its lowered value. -/
-theorem MCallee.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {kf n callee n₁} (h : MCallee X G ρ m₀ kf n [] callee n₁)
+theorem MCalleeAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {kf n callee n₁} (h : MCallee X G ρ m₀ kf n [] callee n₁)
     (hg : GR L a kf) (ht : TR Y kf) :
     (∃ v fp, RStar L a kf m (.val v fp) m ∧ Cfg.calleeVal instrSem G ρ callee = some v) ∨ Wrongs L a kf m := by
   cases h with
   | val hv _ _ => exact .inl ⟨_, _, .refl, hv⟩
   | indirect h =>
-    rcases MR.catchUp hA h rfl hg ht with ⟨v, fp, hs, hv⟩ | hw
+    rcases MRAt.catchUp hA h rfl hg ht with ⟨v, fp, hs, hv⟩ | hw
     · exact .inl ⟨v, fp, hs, hv.1⟩
     · exact .inr hw
   | src h =>
@@ -128,7 +128,7 @@ theorem MCallee.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} {kf n callee n₁} (
 
 /-- **C catches up on code-less arguments**, left to right, to their
 lowered values; they then match as values. -/
-theorem MArgs.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} :
+theorem MArgsAt.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} :
     ∀ {ks n code vs n'}, MArgs X G ρ m₀ ks n code vs n' → code = [] → (∀ k ∈ ks, GR L a k) → (∀ k ∈ ks, TR Y k) →
       ∀ (nd : ExprNode) (ty : QualType) (pre : List C.RExpr),
       Wrongs L a (.op nd ty (pre ++ ks)) m ∨
@@ -139,11 +139,11 @@ theorem MArgs.catchUp (hA : AtomR X G L a) {m₀ : C.Mem} :
   | _, _, _, _, _, .cons (k := k) (ks := ks) h hs _, hc, hg, ht, nd, ty, pre => by
     obtain ⟨h1, h2⟩ := nil_of_append_nil hc
     subst h1
-    obtain ⟨hn, -, hrb⟩ := MR.bounds h
-    have hn' := (MArgs.bounds hs).1
+    obtain ⟨hn, -, hrb⟩ := MRAt.bounds h
+    have hn' := (MArgsAt.bounds hs).1
     have hK := isCtx_mid nd ty pre ks
-    rcases MR.catchUp hA h rfl (hg k (by simp)) (ht k (by simp)) (m := m) with ⟨w, fp, hsw, hw⟩ | hw
-    · rcases MArgs.catchUp hA hs h2 (fun k hk => hg k (by simp [hk])) (fun k hk => ht k (by simp [hk])) nd ty
+    rcases MRAt.catchUp hA h rfl (hg k (by simp)) (ht k (by simp)) (m := m) with ⟨w, fp, hsw, hw⟩ | hw
+    · rcases MArgsAt.catchUp hA hs h2 (fun k hk => hg k (by simp [hk])) (fun k hk => ht k (by simp [hk])) nd ty
         (pre ++ [.val w fp]) with hw' | ⟨ks', ws, fps, hs', hv, hp, hm⟩
       · exact .inl (Wrongs.pre (hsw.ctx hK) (by simpa using hw'))
       · refine .inr ⟨.val w fp :: ks', w :: ws, fp :: fps, (hsw.ctx hK).trans (by simpa using hs'),
