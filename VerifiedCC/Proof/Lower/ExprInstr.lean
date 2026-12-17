@@ -458,7 +458,7 @@ end Ite
 
 /-- A compound literal is not typed (the intake refuses it). -/
 theorem not_srcT_compoundLit {Y : Typed.Ctx} {x s ty c l} : ¬ SrcT Y (.mk (.compoundLit x s) ty c l) := by
-  simp [SrcT, Typed.expr, Typed.lvalue, Typed.callee, Typed.node']
+  simp [SrcT, SrcTAt, Typed.expr, Typed.lvalue, Typed.callee, Typed.node']
 
 /-- A redex step keeps `TR`: the operands of an unfolded node are typed
 (`srcT_kids`), and so are the operands a sequenced operator evaluates

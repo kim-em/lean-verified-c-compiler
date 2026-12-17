@@ -20,7 +20,7 @@ import VerifiedCC.Proof.Lower.ExprIte
 * the copy of the chosen operand's value of a `?:` (`Own.condValRight`),
   C's `Red.valR`.
 
-Then `Own.toMR` (a head matches its own code) and `own_headOK`: every
+Then `OwnAt.toMR` (a head matches its own code, at either flag) and `own_headOK`: every
 head other than a combined redex (`CombinedHead`, whose load leads to
 the mid-stage `MidM`) has `HeadOK`.
 
@@ -299,7 +299,8 @@ theorem head_ptrAddLast {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} (hv : v
 
 /-! ### A head matches its own code -/
 
-theorem CondHead.toMR {k n c r n'} (h : CondHead X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
+theorem CondHeadAt.toMR {fl : Bool} {k n c r n'} (h : CondHeadAt X G ρ m fl k n c r n') :
+    MRAt X G ρ m fl k n c r n' := by
   cases h with
   | logAnd ha hc hy hs => simpa using MRAt.logAnd ha hc hy hs
   | logAndReady hr hn hy hs => exact .logAndReady hr hn hy hs
@@ -310,22 +311,25 @@ theorem CondHead.toMR {k n c r n'} (h : CondHead X G ρ m k n c r n') : MR X G �
   | condVal hv hk hc hs hx hy => simpa using MRAt.condVal hv hk hc hs hx hy
   | condValReady hv hr hn hs hx hy => exact .condValReady hv hr hn hs hx hy
 
-theorem PtrConvHead.toMR {k n c r n'} (h : PtrConvHead X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
+theorem PtrConvHeadAt.toMR {fl : Bool} {k n c r n'} (h : PtrConvHeadAt X G ρ m fl k n c r n') :
+    MRAt X G ρ m fl k n c r n' := by
   cases h with
   | conv ha hb hx hvi => simpa using MRAt.ptrAdd ha hb (.inl rfl) hx hvi
   | neg hv h₀ hr hsub ho hf hn hw hxr => exact .ptrAddTail hv h₀ hr (.neg hsub ho hf) hn hw hxr
 
-theorem OvfHead.toMR {k n c r n'} (h : OvfHead X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
+theorem OvfHeadAt.toMR {fl : Bool} {k n c r n'} (h : OvfHeadAt X G ρ m fl k n c r n') :
+    MRAt X G ρ m fl k n c r n' := by
   cases h with
   | start hk ha hs hal hes => simpa using MRAt.overflow hk ha hs hal hes
   | tail hk hs hal ht => exact .ovfTail hk hs hal ht
 
-theorem CopyHead.toMR {k n c r n'} (h : CopyHead X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
+theorem CopyHeadAt.toMR {fl : Bool} {k n c r n'} (h : CopyHeadAt X G ρ m fl k n c r n') :
+    MRAt X G ρ m fl k n c r n' := by
   cases h with
   | start hv ha => simpa using MRAt.memcpy hv ha
 
 /-- **A head matches its own code.** -/
-theorem Own.toMR {k n c r n'} (h : Own X G ρ m k n c r n') : MR X G ρ m k n c r n' := by
+theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') : MRAt X G ρ m fl k n c r n' := by
   cases h with
   | cond h => exact h.toMR
   | ptrConv h => exact h.toMR
@@ -336,7 +340,7 @@ theorem Own.toMR {k n c r n'} (h : Own X G ρ m k n c r n') : MR X G ρ m k n c 
   | ptrToInt h hs => simpa using MRAt.ptrToInt h hs
   | intToPtr h => simpa using MRAt.intToPtr h
   | convInt hck h hs => simpa using MRAt.convInt hck h hs
-  | @unary op _ _ _ _ _ _ _ _ _ h hk => cases op <;> simpa using MRAt.unary h hk
+  | @unary _ op _ _ _ _ _ _ _ _ _ h hk => cases op <;> simpa using MRAt.unary h hk
   | builtin h hb => simpa using MRAt.builtin h hb
   | trap => exact .trap
   | logNot h hc => simpa using MRAt.logNot h hc
@@ -359,6 +363,12 @@ theorem Own.toMR {k n c r n'} (h : Own X G ρ m k n c r n') : MR X G ρ m k n c 
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
     · simpa using MRAt.callVoid hcal hargs (.inl rfl) hsig hret hvo
     · simpa using MRAt.callVal hcal hargs (.inl rfl) hsig hret hvo
+  | fltConv hck h hs hb hst => simpa using MRAt.fltConv hck h hs hb hst
+  | fneg h hk => simpa using MRAt.fneg h hk
+  | farith ha hb hk ho => simpa using MRAt.farith ha hb (.inl rfl) hk ho
+  | fcmp hck ha hb hk => simpa using MRAt.fcmp hck ha hb (.inl rfl) hk
+  | fcompound hl hr h₁ h₂ hb hal hk ho hy hz => simpa using MRAt.fcompound hl hr (.inl rfl) h₁ h₂ hb hal hk ho hy hz
+  | fincDec hl h₁ h₂ hal hk => simpa using MRAt.fincDec hl h₁ h₂ hal hk
 
 /-! ### Every head but a combined redex -/
 
@@ -390,7 +400,7 @@ theorem own_headOK (hP : StepParts) {k n s rest r n'} (henv : NodeEnv X G L a m)
   | intToPtr => exact (tr_intToPtr hA ht).elim
   | convInt hck h hs =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_convInt hA hT hck hg ht h hs
-  | @unary op _ _ _ _ _ _ _ _ _ h hk =>
+  | @unary _ op _ _ _ _ _ _ _ _ _ h hk =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
     cases op <;> exact head_unary hA hP hg ht h hk
   | builtin h hb =>
