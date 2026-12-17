@@ -15,7 +15,7 @@ import VerifiedCC.Proof.Lower.ExprIte
   (only a 64-bit index can fail to), C goes wrong: at the
   positive element size `Typed` asks for, `Mem.PtrAdd` has no result
   (`ptrAdd_wrongs_big`). Otherwise the conversion keeps it: the node is
-  at its tail (`MR.ptrAddTail`), the negation or the `ptrAdd` next. With
+  at its tail (`MRAt.ptrAddTail`), the negation or the `ptrAdd` next. With
   no lowered step the index is no integer, and C's `Red.ptrAdd` has no
   rule.
 * The negation (`PtrConvHead.neg`) of an index whose negation fits: the
@@ -88,10 +88,10 @@ theorem ptrConv_conv {Y : Typed.Ctx} {p i : Ast.Expr} {sz : Nat} {sub : Bool} {t
   have hti := (tr_op ht).2 ki (by simp)
   obtain ⟨c, l, hsrc⟩ := (tr_op ht).1
 
-  have hcp : CU L a G ρ kp m (some ⟨.ptr, vp⟩) := MR.catchUp henv.atom hmp rfl hgp htp
-  have hci : CU L a G ρ ki m (some vi) := MR.catchUp henv.atom hmi rfl hgi hti
-  obtain ⟨hn₁, -, hrp⟩ := MR.bounds hmp
-  obtain ⟨hn₂, -, hri⟩ := MR.bounds hmi
+  have hcp : CU L a G ρ kp m (some ⟨.ptr, vp⟩) := MRAt.catchUp henv.atom hmp rfl hgp htp
+  have hci : CU L a G ρ ki m (some vi) := MRAt.catchUp henv.atom hmi rfl hgi hti
+  obtain ⟨hn₁, -, hrp⟩ := MRAt.bounds hmp
+  obtain ⟨hn₂, -, hri⟩ := MRAt.bounds hmi
   have hrp' : ReadsBelow n₁ vp := hrp _ rfl
   obtain ⟨w, sg, ek, rfl⟩ : ∃ w sg ek, vi = ⟨.int w sg, ek⟩ := by cases hx <;> exact ⟨_, _, _, rfl⟩
   have hri' : ReadsBelow n₂ ek := hri _ rfl
