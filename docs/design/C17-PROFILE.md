@@ -337,11 +337,12 @@ must make `srcL` take the profile (as `strs_nil_of_lower`, `lower_syms`,
 
 The attributes are needed by `Mem.Store` (writability), so the layout
 functions must sit below `Mem.lean`. Today `objSize` and its helpers live
-in `Value.lean`, `fltFmt` in `Float.lean` and `FFmt` in `Mem.lean`, and
-`Value` and `Float` import `Mem`. A new module
+in `Value.lean`, `fltFmt` in `Float.lean`, `cplxFmt` in `Complex.lean`
+(which `scalarSize` and `scalarAlign` call for complex types since #167)
+and `FFmt` in `Mem.lean`, and `Value`, `Float` and `Complex` import `Mem`. A new module
 `VerifiedCCSpec/C/Layout.lean` (imports `CFrontend.Ast.Program` only)
 takes, unrenamed: `atomicScalarOk` (which `scalarSize` and
-`scalarAlign` call), `FFmt`, `FFmt.bytes`, `fltFmt`, `scalarSize`,
+`scalarAlign` call), `FFmt`, `FFmt.bytes`, `fltFmt`, `cplxFmt`, `scalarSize`,
 `scalarAlign`, `compSize`, `compAlign`, `memberOf`, `objSize`, `objAlign`,
 `layoutSize`, `memberCovers`, `fmtBytes`, `PadAt`, `LaidOut`; and the new
 definitions below. `Mem.lean` imports it. Names and namespaces do not
@@ -1086,9 +1087,14 @@ structure whose bit-field was written, read whole or as a byte) is a
 byte holding a pointer fragment, in a union) keeps the untouched bits of
 the fragment: the byte becomes a `bits` byte whose untouched bits are
 the fragment's bits under its block's placement (placing a live block
-as the comparison does, a dead block's kept or chosen address), so a
+as the comparison does), so a
 later representation comparison sees the same untouched bits as before
-the write. Unlike the comparison, which only reveals, such a store also
+the write. A fragment of a dead block is different: its pointer is
+indeterminate (6.2.4p2) and today's `Mem.BFWrite` fills its untouched
+bits arbitrarily (`Mem.intByte` is `none` for it), so the partial write
+gives them fresh `.fill` identities, as for any filled bit, not the
+dead block's old address; the comparison's own treatment of dead
+fragments (below) is unchanged. Unlike the comparison, which only reveals, such a store also
 exposes the block, as `Mem.BFWrite` does today for the fragments whose
 bits it keeps: once a fragment becomes a `bits` byte, a later read of
 the pointer recovers its provenance through `Mem.Decode.ptrInts`, which
@@ -1214,7 +1220,10 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   text extended to name the value reads and copies it now fixes, so its
   retirement PR knows what it retires), and anything else is a stop; a compiler proof
   (the `Lower`/`Lc` simulations) that a dropped behaviour breaks is
-  fixed in PR 4, not avoided by weakening the lemma, and Correctness.lean's
+  fixed in PR 4, not avoided by weakening the lemma; that includes an
+  outcome dropped under a named entry that compiled code can still
+  produce: PR 4 fixes the proof or the code, never by weakening the
+  semantics back (coordinator, 2026-12-17), and Correctness.lean's
   statement text stays untouched (coordinator, 2026-12-17). The lemma
   composes with #267's PR 4 (the choice oracle), whose σ_gcc stability
   choice narrows today's choices the same way. The
@@ -1697,6 +1706,13 @@ where designation is known.
   depends on keeping a targeted refusal of that builtin before
   elaboration, or on the frontend preserving the operand's evaluation;
   a test of the blanket refusal does not protect the new intake;
+- the generic `__atomic_compare_exchange` at sizes other than 1, 2, 4,
+  8 and 16: the pinned frontend discards the evaluation of its `weak`
+  operand there (`CFrontend/Elab/Body.lean`), so admitting a 24-byte
+  aggregate's call with `weak = (n++, 0)` would leave `n` unchanged, and
+  no AST check after elaboration sees the dropped operand. PR 5b
+  depends on the frontend preserving that evaluation, or on a refusal of
+  the form before elaboration, as for the folded lock-free query;
 - the frontend's call fallbacks at lock-free sizes too: with a
   non-constant order, `__atomic_load(p, out, order)` on a naturally
   aligned four-byte aggregate becomes an ordinary `__atomic_load` call
