@@ -28,9 +28,9 @@ relates them:
   ABI values read the same way (`ofAbi_lc`, `ofAbi_c`).
 
 The stack relation `StkR` is pointwise. Related stacks have the same
-contracts' verdicts (`StkR.contractOK`), record events alike
-(`StkR.recordEv`), and have a pending call, or an internal caller, on
-top together (`StkR.pending`, `StkR.notPending`, `StkR.notInternal`).
+contracts' verdicts (`StkRAt.contractOK`), record events alike
+(`StkRAt.recordEv`), and have a pending call, or an internal caller, on
+top together (`StkRAt.pending`, `StkRAt.notPending`, `StkRAt.notInternal`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -455,27 +455,38 @@ variable (EM : EMatch) (ps : List Program) (us : List Lc.Unit)
 
 /-- A suspended caller, in C and in `Lc`: related activations; the `Lc`
 continuation runs the code still to run for the suspended expression,
-its use and the statement continuation (`EM.susp`). -/
-def SuspR (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (dst : Option ATemp) (K : Lc.Cont)
+its use and the statement continuation (`EM.susp`). At the flag `fl`,
+the function lowered at `fl` (`ActRAt`). -/
+def SuspRAt (fl : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (dst : Option ATemp) (K : Lc.Cont)
     (a' : Lc.Act) : Prop :=
-  ∃ P X, ActR ps us P a a' ∧ X.E = (funcCtx Target.x86_64_linux P a.body).E ∧ X.vars = funcVars a.body ∧
+  ∃ P X, ActRAt fl ps us P a a' ∧ X.E = (funcCtx Target.x86_64_linux P a.body).E ∧ X.vars = funcVars a.body ∧
     EM.susp X e c k a dst (kflat K).1 (kflat K).2 a'
 
-/-- Call-stack frames. -/
-inductive FrameR : C.Frame → Lc.Frame → Prop
-  | internal {e c k a dst K a'} : SuspR EM ps us e c k a dst K a' → FrameR (.internal e c k a) (.internal dst K a')
-  | pending {f args hist rt e c k a rt' dst K a'} : SuspR EM ps us e c k a dst K a' →
+/-- Call-stack frames, at the flag `fl`. A pending call's result type is
+related by `RetTyR`, of the scalar types without the floats slice, so
+at `true` no pending call of a floating result is related until floats
+PR 3b-2h3 (`FLOATS.md`). -/
+inductive FrameRAt (fl : Bool) : C.Frame → Lc.Frame → Prop
+  | internal {e c k a dst K a'} : SuspRAt EM ps us fl e c k a dst K a' → FrameRAt fl (.internal e c k a) (.internal dst K a')
+  | pending {f args hist rt e c k a rt' dst K a'} : SuspRAt EM ps us fl e c k a dst K a' →
       RetTyR Target.x86_64_linux rt rt' →
-      FrameR (.pending f args hist rt e c k a) (.pending f args hist rt' dst K a')
+      FrameRAt fl (.pending f args hist rt e c k a) (.pending f args hist rt' dst K a')
 
 /-- Call stacks, frame by frame. -/
-def StkR : List C.Frame → List Lc.Frame → Prop := Pw (FrameR EM ps us)
+def StkRAt (fl : Bool) : List C.Frame → List Lc.Frame → Prop := Pw (FrameRAt EM ps us fl)
+
+/-- `SuspRAt` without the floats slice. -/
+abbrev SuspR := SuspRAt EM ps us false
+/-- `FrameRAt` without the floats slice. -/
+abbrev FrameR := FrameRAt EM ps us false
+/-- `StkRAt` without the floats slice. -/
+abbrev StkR := StkRAt EM ps us false
 
 end
 
-variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit}
+variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {fl : Bool}
 
-theorem StkR.contractOK {E : C.EnvSpec} {log : List C.Event} {stk stk'} (h : StkR EM ps us stk stk') (ev : C.Event) :
+theorem StkRAt.contractOK {E : C.EnvSpec} {log : List C.Event} {stk stk'} (h : StkRAt EM ps us fl stk stk') (ev : C.Event) :
     Lc.ContractOK E log stk' ev ↔ C.ContractOK E log stk ev := by
   cases h with
   | nil => exact Iff.rfl
@@ -484,8 +495,8 @@ theorem StkR.contractOK {E : C.EnvSpec} {log : List C.Event} {stk stk'} (h : Stk
     | internal => exact Iff.rfl
     | pending => exact Iff.rfl
 
-theorem StkR.recordEv {stk stk'} (h : StkR EM ps us stk stk') (ev : C.Event) :
-    StkR EM ps us (C.recordEv stk ev) (Lc.recordEv stk' ev) := by
+theorem StkRAt.recordEv {stk stk'} (h : StkRAt EM ps us fl stk stk') (ev : C.Event) :
+    StkRAt EM ps us fl (C.recordEv stk ev) (Lc.recordEv stk' ev) := by
   induction h with
   | nil => exact .nil
   | cons hf hs ih =>
@@ -495,17 +506,17 @@ theorem StkR.recordEv {stk stk'} (h : StkR EM ps us stk stk') (ev : C.Event) :
 
 /-- A pending call on top of the `Lc` stack is one on top of the C
 stack. -/
-theorem StkR.pending {stk f args hist rt' dst K a' stk'}
-    (h : StkR EM ps us stk (.pending f args hist rt' dst K a' :: stk')) :
-    ∃ rt e c k a stk₀, stk = .pending f args hist rt e c k a :: stk₀ ∧ SuspR EM ps us e c k a dst K a' ∧
-      RetTyR Target.x86_64_linux rt rt' ∧ StkR EM ps us stk₀ stk' := by
+theorem StkRAt.pending {stk f args hist rt' dst K a' stk'}
+    (h : StkRAt EM ps us fl stk (.pending f args hist rt' dst K a' :: stk')) :
+    ∃ rt e c k a stk₀, stk = .pending f args hist rt e c k a :: stk₀ ∧ SuspRAt EM ps us fl e c k a dst K a' ∧
+      RetTyR Target.x86_64_linux rt rt' ∧ StkRAt EM ps us fl stk₀ stk' := by
   cases h with
   | cons hf hs =>
     cases hf with
     | pending h1 h2 => exact ⟨_, _, _, _, _, _, rfl, h1, h2, hs⟩
 
-theorem StkR.pending_c {stk' f args hist rt e c k a stk}
-    (h : StkR EM ps us (.pending f args hist rt e c k a :: stk) stk') :
+theorem StkRAt.pending_c {stk' f args hist rt e c k a stk}
+    (h : StkRAt EM ps us fl (.pending f args hist rt e c k a :: stk) stk') :
     ∃ rt' dst K a' stk₀, stk' = .pending f args hist rt' dst K a' :: stk₀ := by
   cases h with
   | cons hf _ =>
@@ -513,7 +524,7 @@ theorem StkR.pending_c {stk' f args hist rt e c k a stk}
     | pending => exact ⟨_, _, _, _, _, rfl⟩
 
 /-- No pending call on top of the `Lc` stack: none on top of the C one. -/
-theorem StkR.notPending {stk stk'} (h : StkR EM ps us stk stk')
+theorem StkRAt.notPending {stk stk'} (h : StkRAt EM ps us fl stk stk')
     (hn : ∀ f args hist rt dst k a stk₀, stk' ≠ .pending f args hist rt dst k a :: stk₀) :
     ∀ f args hist rt e c k a stk₀, stk ≠ .pending f args hist rt e c k a :: stk₀ := by
   rintro f args hist rt e c k a stk₀ rfl
@@ -522,7 +533,7 @@ theorem StkR.notPending {stk stk'} (h : StkR EM ps us stk stk')
 
 /-- No internal caller on top of the `Lc` stack: none on top of the C
 one. -/
-theorem StkR.notInternal {stk stk'} (h : StkR EM ps us stk stk')
+theorem StkRAt.notInternal {stk stk'} (h : StkRAt EM ps us fl stk stk')
     (hn : ∀ dst k a stk₀, stk' ≠ .internal dst k a :: stk₀) :
     ∀ e c k a stk₀, stk ≠ .internal e c k a :: stk₀ := by
   rintro e c k a stk₀ rfl
@@ -533,11 +544,13 @@ theorem StkR.notInternal {stk stk'} (h : StkR EM ps us stk stk')
 
 /-- An internal caller on top of the `Lc` stack is one on top of the C
 stack. -/
-theorem StkR.internal {stk dst K a' stk'} (h : StkR EM ps us stk (.internal dst K a' :: stk')) :
-    ∃ e c k a stk₀, stk = .internal e c k a :: stk₀ ∧ SuspR EM ps us e c k a dst K a' ∧ StkR EM ps us stk₀ stk' := by
+theorem StkRAt.internal {stk dst K a' stk'} (h : StkRAt EM ps us fl stk (.internal dst K a' :: stk')) :
+    ∃ e c k a stk₀, stk = .internal e c k a :: stk₀ ∧ SuspRAt EM ps us fl e c k a dst K a' ∧ StkRAt EM ps us fl stk₀ stk' := by
   cases h with
   | cons hf hs =>
     cases hf with
     | internal h1 => exact ⟨_, _, _, _, _, rfl, h1, hs⟩
+
+
 
 end VerifiedCC.Proof.Lower

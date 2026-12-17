@@ -240,18 +240,22 @@ end
 /-- **A combined redex's load** (lane A21): at a head that is a combined
 redex (`CombinedHead`), found by the decomposition of the operand, the
 target's step (the head's load) is matched, through the mid-stage
-`MidM`, or hands off. -/
-def MidEnter : Prop :=
-  ∀ {ps us}, Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀'
+`MidM`, or hands off. At the flag `fl` (`OwnAt`, `TRAt`, `MCtxAt`); at
+`true` a statement only, proved in floats PR 3b-2h4 (`StepPartsAt`). -/
+def MidEnterAt (fl : Bool) : Prop :=
+  ∀ {ps us}, SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail Kx h n₀ c₀ r₀ n₀'
       tail₀},
-    ExprAt ps us i S K a' stk' m' a stk m P X → Inv ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
-    MR X.E (a'.ctx us) a'.temps m e n code₀ r n' → (cfg S K).1 = code₀ ++ tail →
-    FullR (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2 →
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X → InvAt fl ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n' → (cfg S K).1 = code₀ ++ tail →
+    FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2 →
     IsCtx Kx → RStar (srcL ps) a e m (Kx h) m → code₀ = c₀ ++ tail₀ → n ≤ n₀ →
-    Own X.E (a'.ctx us) a'.temps m h n₀ c₀ r₀ n₀' → CombinedHead h →
-    GR (srcL ps) a h → TR (actY P a) h →
-    MCtx X.E (a'.ctx us) a'.temps Kx n₀ r₀ n₀' (fun ρ' m' e c => MR X.E (a'.ctx us) ρ' m' e n (c ++ tail₀) r n') →
-    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOut ps us E i e c k a stk m log S K a' stk' m' l t'
+    OwnAt X.E (a'.ctx us) a'.temps m fl h n₀ c₀ r₀ n₀' → CombinedHead h →
+    GR (srcL ps) a h → TRAt (actY P a) fl h →
+    MCtxAt X.E (a'.ctx us) a'.temps fl Kx n₀ r₀ n₀' (fun ρ' m' e c => MRAt X.E (a'.ctx us) ρ' m' fl e n (c ++ tail₀) r n') →
+    Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
+
+/-- `MidEnterAt` without the floats slice. -/
+abbrev MidEnter := MidEnterAt false
 
 /-! ### A step of an operand's code -/
 
