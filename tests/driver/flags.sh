@@ -393,9 +393,9 @@ if (cd "$work" && "$cc" -c -MD bad.c 2>"$out/bad.err"); then fail "-c -MD of a s
 elif ! grep -q 'parse.expected-expression' "$out/bad.err"; then fail "-c -MD of a syntax error: not the frontend's refusal: $(head -1 "$out/bad.err")"
 elif [ -e "$work/bad.d" ] || [ -e "$work/bad.o" ]; then fail "-c -MD of a syntax error: bad.d or bad.o written"
 else
-  echo 'seeded' > "$work/bad.d"
+  echo 'seeded' > "$work/bad.d"; cp "$work/bad.d" "$out/bad.d.seed"
   if (cd "$work" && "$cc" -c -MD bad.c 2>"$out/bad.err"); then fail "-c -MD of a syntax error, a .d seeded: accepted"
-  elif grep -q 'parse.expected-expression' "$out/bad.err" && [ "$(cat "$work/bad.d")" = seeded ] && [ ! -e "$work/bad.o" ]; then
+  elif grep -q 'parse.expected-expression' "$out/bad.err" && cmp -s "$work/bad.d" "$out/bad.d.seed" && [ ! -e "$work/bad.o" ]; then
     pass "-c -MD of a C source the frontend refuses publishes no dependency file, an earlier one kept"
   else fail "-c -MD of a syntax error, a .d seeded: $(head -1 "$out/bad.err"); $(head -1 "$work/bad.d")"; fi
 fi
@@ -899,15 +899,15 @@ for w in --version -r; do
   (cd "$work" && gcc -nostdlib f.s -Wl,-entr,$w -o f >/dev/null 2>&1) && file -b "$work/f" | has 'executable' \
     && pass "gcc: -Wl,-entr,$w links an executable (ld's -entry $w)" || fail "gcc: -Wl,-entr,$w: $(file -b "$work/f" 2>&1)"
 done
-refused_with "-Wl,-entr,--version (ld's -entry)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,--version -o f
-refused_with "-Wl,-entr,-r (ld's -entry)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,-r -o f
-refused_with "-Wl,-entr,-shared (the entry -shared, not a shared request)" "abbreviation of a long option" -nostdlib f.s -Wl,-entr,-shared -o f
-refused_with "-Wl,-entr=main (joined)" "'-Wl,-entr=main' is not supported: ld reads '-entr=main' as an abbreviation" -nostdlib f.s -Wl,-entr=main -o f
+refused_with "-Wl,-entr,--version (ld's -entry)" "is a prefix of a long option ld takes with one dash" -nostdlib f.s -Wl,-entr,--version -o f
+refused_with "-Wl,-entr,-r (ld's -entry)" "is a prefix of a long option ld takes with one dash" -nostdlib f.s -Wl,-entr,-r -o f
+refused_with "-Wl,-entr,-shared (the entry -shared, not a shared request)" "is a prefix of a long option ld takes with one dash" -nostdlib f.s -Wl,-entr,-shared -o f
+refused_with "-Wl,-entr=main (joined)" "'-Wl,-entr=main' is not supported: '-entr=main' is a prefix of a long option" -nostdlib f.s -Wl,-entr=main -o f
 # Read as ld reads it: after -entry, -entr is its operand, and the
 # -shared after it is the shared request.
 refused_with "-Wl,-entry,-entr,-shared (-shared a shared request)" "position-independent code for shared libraries" -nostdlib f.s -Wl,-entry,-entr,-shared -o f
 # The argument named is the one the abbreviation came from.
-refused_with "-Wl,-entry,-entr -Xlinker -entr -Xlinker m (names -Xlinker -entr)" "'-Xlinker -entr' is not supported: ld reads '-entr'" -nostdlib f.s -Wl,-entry,-entr -Xlinker -entr -Xlinker m -o f
+refused_with "-Wl,-entry,-entr -Xlinker -entr -Xlinker m (names -Xlinker -entr)" "'-Xlinker -entr' is not supported: '-entr' is a prefix of a long option" -nostdlib f.s -Wl,-entry,-entr -Xlinker -entr -Xlinker m -o f
 # At an operand position the word is the operand, not an abbreviation:
 # -Wl,-entry,-entr links, as with gcc.
 rm -rf "$work"; cp -a "$tmpl" "$work"
@@ -936,11 +936,11 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 printf 'int g(void);\nint main(void) { return g(); }\n' > "$tmpl/du.c"
 printf 'int g2(void) { return 0; }\n' > "$tmpl/du2.c"
 for src in du.c "main.S du2.c"; do
-  rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/.d"
+  rm -rf "$work"; cp -a "$tmpl" "$work"; echo old > "$work/.d"; cp "$work/.d" "$out/du.seed"
   # shellcheck disable=SC2086
   if (cd "$work" && "$cc" -MD $src -o .d 2>"$out/du.err"); then fail "-MD $src -o .d, an unresolved symbol: linked"
   elif ! grep -q 'undefined reference' "$out/du.err"; then fail "-MD $src -o .d: $(head -1 "$out/du.err")"
-  elif [ "$(cat "$work/.d")" = old ]; then pass "-MD $src -o .d, a link that fails: the earlier .d is left as it was"
+  elif cmp -s "$work/.d" "$out/du.seed"; then pass "-MD $src -o .d, a link that fails: the earlier .d is left as it was"
   else fail "-MD $src -o .d, a link that fails: .d replaced ($(head -1 "$work/.d"))"; fi
 done
 rm -f "$tmpl/du.c" "$tmpl/du2.c"

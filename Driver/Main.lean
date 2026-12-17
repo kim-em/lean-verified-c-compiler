@@ -283,7 +283,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let mapDir ← if readsMap then some <$> mkTempDir else pure none
   let mapFile := mapDir.map (· ++ "/link.map")
   -- Where the user's map goes (ld writes a map given a directory into
-  -- it, named after the output).
+  -- it, named after the output). A staged link refuses a directory map
+  -- (`checkStagedLink`), so only an unstaged one publishes there; a
+  -- staged link publishes a map named as a file (#378's sixth review).
   let userMapDest ← match userMap, mapFile with
     | some um, some _ =>
       if um.endsWith "/" || (← System.FilePath.isDir um) then

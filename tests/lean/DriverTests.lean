@@ -656,8 +656,9 @@ theorem entry_info_parse : True := by
 
 /-- The build's scratch directory (`mkTempDir`, `freshTempDir`): a fresh
 directory of mode 0700 in the `TMPDIR` given, two calls giving two
-directories; a `TMPDIR` that does not exist is passed over for `/tmp`,
-as GCC passes it over (#378's third review); in one that cannot be
+directories; a `TMPDIR` that does not exist, or lies below a regular
+file, is passed over for `/tmp`, as GCC passes it over (#378's third and
+sixth reviews); in one that cannot be
 written, or looked up (its parent not searchable), none is made, and the
 build is refused. -/
 def scratchTemp : IO (List Bool) := do
@@ -672,6 +673,12 @@ def scratchTemp : IO (List Bool) := do
     let fb ← mkTempDir (tmpdir := some (d ++ "/none"))
     let fellBack := parentOf fb == some (← IO.FS.realPath "/tmp").toString && !(← System.FilePath.pathExists (d ++ "/none"))
     IO.FS.removeDirAll fb
+    -- Below a regular file (`ENOTDIR`): no directory, so passed over too
+    -- (#378's sixth review).
+    IO.FS.writeFile (d ++ "/reg") "x"
+    let fr ← mkTempDir (tmpdir := some (d ++ "/reg/c"))
+    let fellBackReg := parentOf fr == some (← IO.FS.realPath "/tmp").toString && (← IO.FS.readFile (d ++ "/reg")) == "x"
+    IO.FS.removeDirAll fr
     IO.FS.createDirAll (d ++ "/ro")
     discard <| IO.Process.output { cmd := "chmod", args := #["0500", d ++ "/ro"] }
     let refused ← try discard <| mkTempDir (tmpdir := some (d ++ "/ro")); pure false catch _ => pure true
@@ -682,13 +689,13 @@ def scratchTemp : IO (List Bool) := do
     discard <| IO.Process.output { cmd := "chmod", args := #["0000", d ++ "/hid"] }
     let hidden ← try discard <| mkTempDir (tmpdir := some (d ++ "/hid/c")); pure false catch _ => pure true
     discard <| IO.Process.output { cmd := "chmod", args := #["0700", d ++ "/hid"] }
-    return [ok, fellBack, refused && (← System.FilePath.readDir (d ++ "/ro")).isEmpty,
+    return [ok, fellBack, fellBackReg, refused && (← System.FilePath.readDir (d ++ "/ro")).isEmpty,
       hidden && (← System.FilePath.readDir (d ++ "/hid/c")).isEmpty]
   finally
     IO.FS.removeDirAll d
 
 theorem scratch_temp : True := by
-  run_tac do expectEq (← scratchTemp) [true, true, true, true]
+  run_tac do expectEq (← scratchTemp) [true, true, true, true, true]
   trivial
 
 /-- PR #43's fourth and fifth reviews, in a scratch directory `d`, with
@@ -2875,7 +2882,8 @@ theorem output_target_unstable : True := by
 
 /-- The time report (`writeTiming`): appended to its file; through a
 dangling link it is written there (the target created, PR 21's eighth
-review); a line longer than an argument may be (128 KiB) is written;
+review); a line longer than an argument may be (128 KiB), of ASCII or
+of multibyte characters, is written whole;
 eight invocations appending at once to one report each write a whole
 line (Codex round 2 on PR #143); a report in a directory that does not
 exist is not written, and says why. -/
@@ -2890,10 +2898,19 @@ def timingAppends : IO (List Bool) := do
     writeTiming (d ++ "/dang") ["x"] {}
     let created := (← IO.FS.readFile (d ++ "/later")).startsWith "{\"args\":[\"x\"]"
     let big := "".pushn 'a' 200000
+    -- And one of multibyte characters (more bytes than characters, so a
+    -- count of characters would cut the line short; #378's sixth review):
+    -- each decoded in full, the line ended by its newline.
+    let wide := "".pushn 'a' 100000 ++ "".pushn 'é' 60000
     writeTiming (d ++ "/big.json") [big] {}
-    let bigWritten := match Lean.Json.parse (← IO.FS.readFile (d ++ "/big.json")).trimAscii.toString with
-      | .ok j => (j.getObjValAs? (List String) "args").toOption == some [big]
-      | .error _ => false
+    writeTiming (d ++ "/wide.json") [wide] {}
+    let decodes (f : String) (a : String) : IO Bool := do
+      let s ← IO.FS.readFile f
+      let one := s.endsWith "\n" && (s.splitOn "\n").length == 2
+      pure <| one && match Lean.Json.parse s.trimAscii.toString with
+        | .ok j => (j.getObjValAs? (List String) "args").toOption == some [a]
+        | .error _ => false
+    let bigWritten := (← decodes (d ++ "/big.json") big) && (← decodes (d ++ "/wide.json") wide)
     let tasks ← (List.range 8).mapM fun i =>
       IO.asTask (writeTiming (d ++ "/shared.json") [toString i, "".pushn 'z' 100000] {})
     let mut allOk := true

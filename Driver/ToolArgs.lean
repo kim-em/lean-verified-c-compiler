@@ -425,9 +425,11 @@ def ldTable : List Spec :=
   ldLongFlags.flatMap (long · .flag) ++
   long "force-exe-suffix" .flag
 
-/-- Whether ld reads the one-dash word `w` (up to an `=`) as an
-abbreviation of a long option of its table that it takes with one dash
-(`-entr` of `-entry`), when it is no option of the table as spelled. -/
+/-- Whether the one-dash word `w` (up to an `=`) is a prefix of a long
+option of ld's table that it takes with one dash (`-entr` of `-entry`),
+when it is no option of the table as spelled: ld reads such a prefix as
+that option when only one option has it, and refuses it as ambiguous
+otherwise (`-en`, #378's sixth review). -/
 def ldAbbreviates (w : String) : Bool :=
   let base := (w.splitOn "=").head!
   base.startsWith "-" && !base.startsWith "--" && base.length > 2 && !(ldTable.any (·.name == base)) &&
@@ -500,8 +502,8 @@ def parseLdForwarded (ws : List (String × String)) : Except String (List Arg) :
     else throw s!"lean-cc: unsupported linker option '{w}' in '{srcOf w}' (rejected because it may change semantics)"
 
 /-- Refuse, for a link, a forwarded one-dash word at an option position
-that abbreviates a long option ld takes with one dash (`ldAbbreviates`):
-ld reads it as that option (`getopt_long_only`: `-entr` is `-entry`),
+that is a prefix of a long option ld takes with one dash
+(`ldAbbreviates`): ld reads it as that option, or refuses it as ambiguous (`getopt_long_only`: `-entr` is `-entry`),
 not as the short option its first letter names, as the table reads it
 (`-e ntr`), so its operand would be another word (Codex round 13 on PR
 #155: `-Wl,-entr,--version` links, its entry `--version`, which the
@@ -518,7 +520,7 @@ def ldAbbreviationRefusal (ws : List (String × String)) : Except String Unit :=
     if let .opt s _ (w :: _) := a then
       if s.name.startsWith ldAbbrevPrefix then
         let src := (ws[i]?.map (·.2)).getD w
-        throw (rejectMsg src s!"ld reads '{w}' as an abbreviation of a long option, which lean-cc does not follow; spell the option in full")
+        throw (rejectMsg src s!"'{w}' is a prefix of a long option ld takes with one dash, which ld may read as that option (or refuse as ambiguous), not as lean-cc reads it; spell the option in full")
     i := i + n
 
 /-! ## The gcc driver -/

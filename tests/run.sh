@@ -553,10 +553,10 @@ if [ "$rc" -eq 1 ] && [ ! -e "$out/fakepie/pt/fail.o" ] \
 else fail "time report: exit $rc and $rc2: $(head -2 "$out/fakepie/err") $(head -2 "$out/fakepie/err2")"; fi
 #     A host gcc that cannot give its version fails -v, which still
 #     appends its time report (the banner is in the report's try).
-mkdir -p "$out/fakepie/nover"; rm -f "$out/fakepie/nv.json"
+mkdir -p "$out/fakepie/nover"; rm -f "$out/fakepie/nv.json" "$out/fakepie/nv.o"
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "no version here" >&2; exit 3; }\nexec %s "$@"\n' "$(command -v gcc)" > "$out/fakepie/nover/gcc"; chmod +x "$out/fakepie/nover/gcc"
 PATH="$out/fakepie/nover:$PATH" "$cc" -v -c "$out/fakepie/s.c" -o "$out/fakepie/nv.o" --time-report="$out/fakepie/nv.json" 2>"$out/fakepie/err"; rc=$?
-if [ "$rc" -eq 1 ] && [ "$(wc -l < "$out/fakepie/nv.json")" -eq 1 ] && python3 -I -c 'import json,sys; json.loads(open(sys.argv[1]).read())' "$out/fakepie/nv.json" 2>/dev/null; then
+if [ "$rc" -eq 1 ] && has 'no version here' < "$out/fakepie/err" && [ ! -e "$out/fakepie/nv.o" ] && [ "$(wc -l < "$out/fakepie/nv.json")" -eq 1 ] && python3 -I -c 'import json,sys; json.loads(open(sys.argv[1]).read())' "$out/fakepie/nv.json" 2>/dev/null; then
   pass "time report: -v with a host gcc that cannot give its version fails (exit 1) and appends one record"
 else fail "time report: -v and a failing gcc --version: exit $rc: $(tail -2 "$out/fakepie/err")"; fi
 #     -fsyntax-only with a time report: a check that passes appends one
@@ -865,9 +865,9 @@ else fail "separate link: stale source: $(head -3 "$out/stage.err")"; fi
 #     The user's map is copied only once the check has passed: a stale
 #     unit's refusal, after ld wrote the private map, leaves a seeded
 #     user map as it was.
-echo 'seeded map' > "$sl/user-stale.map"
+echo 'seeded map' > "$sl/user-stale.map"; cp "$sl/user-stale.map" "$out/user-stale.seed"
 if "$cc" "$sl/a.o" "$sl/b.o" -Wl,-Map="$sl/user-stale.map" -o "$sl/app-stale" 2>"$out/stage.err"; then fail "separate link: a stale unit with a map must fail"
-elif grep -q "recompiles to other assembly" "$out/stage.err" && [ "$(cat "$sl/user-stale.map")" = 'seeded map' ] && [ ! -e "$sl/app-stale" ]; then
+elif grep -q "recompiles to other assembly" "$out/stage.err" && cmp -s "$sl/user-stale.map" "$out/user-stale.seed" && [ ! -e "$sl/app-stale" ]; then
   pass "separate link: a check that fails leaves the user's map as it was (copied only after the check)"
 else fail "separate link: the map and a failed check: $(head -3 "$out/stage.err"); $(head -1 "$sl/user-stale.map")"; fi
 cp "$sl/b.c.orig" "$sl/src/b.c"
@@ -976,12 +976,12 @@ cmp -s "$sl/keep" "$sl/keep.orig" && pass "separate link: a linker query (-Wl,--
 #     left as it was, and the refusal is the replay's, of a.c.
 cp "$sl/src/inc/h.h" "$sl/h.h.keep"
 printf 'int extra_c(void) { return 0; }\n' > "$sl/c.c"
-echo old > "$sl/app-clob"
+echo old > "$sl/app-clob"; cp "$sl/app-clob" "$out/app-clob.seed"
 if ! "$cc" -fvcc-require-image-check -MD -MF "$sl/c.d" "$sl/c.c" "$sl/a.o" "$sl/b.o" -o "$sl/app-ctl" 2>"$out/stage.err" || [ ! -x "$sl/app-ctl" ]; then
   fail "separate link: the control link with the dependency file elsewhere: $(head -3 "$out/stage.err")"
 elif "$cc" -MD -MF "$sl/src/inc/h.h" "$sl/c.c" "$sl/a.o" "$sl/b.o" -o "$sl/app-clob" 2>"$out/stage.err"; then
   fail "separate link: a dependency file written over a recorded unit's header must fail the check"
-elif ! cmp -s "$sl/src/inc/h.h" "$sl/h.h.keep" && [ "$(cat "$sl/app-clob")" = old ] \
+elif ! cmp -s "$sl/src/inc/h.h" "$sl/h.h.keep" && cmp -s "$sl/app-clob" "$out/app-clob.seed" \
    && grep -q "the unit [^ ]*a\.c (compiled in [^)]*) \(cannot be recompiled\|recompiles to other assembly\)" "$out/stage.err"; then
   pass "separate link: a build write over a header the replay reads fails a.c's replay, the output left as it was; with the dependency file elsewhere it links checked"
 else fail "separate link: a write over a replayed header: $(head -3 "$out/stage.err")"; fi
@@ -1446,7 +1446,7 @@ printf 'int main(int argc, int **argv) { return argc; }\n' > "$r5/argm.c"
   || { grep -q "only 'int main(void)' is supported" "$r5/err" && [ ! -e "$r5/argm" ] && pass "freestanding: a main with parameters is refused" \
        || fail "freestanding: main(int, int **): $(head -3 "$r5/err")"; }
 # --- Issue #82 (Codex round 1 on PR #81).
-r82="$out/r82"; rm -rf "$r82"; mkdir -p "$r82/wrap" "$r82/a" "$r82/b" "$r82/gw"
+r82="$out/r82"; rm -rf "$r82"; mkdir -p "$r82/gw"
 #     A checked link to a symbolic link to /dev/null in a directory its
 #     group can write (not sticky) is discarded; a new name there is
 #     published (issue #324: no check of the directory for other users).
@@ -1527,7 +1527,9 @@ printf '#!/usr/bin/env bash\nreal=%s\nout=a.out; prev=\nfor a in "$@"; do [ "$pr
 if [ "$(gcc -print-prog-name=ld)" != ld ]; then echo "SKIP delivery: the staging directory's mode (gcc names its linker by path)"
 else
   rm -f "$r11/modes"
-  mkdir -p "$r11/root"; r11root=$(realpath "$r11/root")
+  # Group-writable and not sticky: still the staging root (no check of
+  # TMPDIR for other users, issue #324; #378's sixth review).
+  mkdir -p "$r11/root"; chmod 0775 "$r11/root"; r11root=$(realpath "$r11/root")
   TMPDIR="$r11/root" PATH="$r11/wrap:$PATH" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r11/app" 2>"$r11/err"
   if [ -x "$r11/app" ] && grep -q "^[0-7]\?700 $r11root/\.lean-cc-" "$r11/modes" && ! ls -a "$r11" | has "lean-cc" \
       && [ -z "$(ls -A "$r11/root" | grep lean-cc)" ]; then
@@ -1611,7 +1613,8 @@ mkdir -p "$r11/probe"
 # and checked in a fresh private directory (mktemp -d) in TMPDIR, and
 # published by the output directory's real path, whatever its mode (0777,
 # 0775, sticky); nothing else is left there. A TMPDIR that does not
-# exist is passed over for /tmp, as GCC passes it over; one that cannot
+# exist, or lies below a regular file, is passed over for /tmp, as GCC
+# passes it over; one that cannot
 # be written refuses the build, nothing written. The staging's checks
 # are numeric (a German locale links).
 r12="$r11/stable"; rm -rf "$r12"; mkdir -p "$r12/w" "$r12/s" "$r12/g"; chmod 0777 "$r12/w"; chmod 1777 "$r12/s"; chmod 0775 "$r12/g"
@@ -1625,6 +1628,10 @@ done
 TMPDIR="$r12/none" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tn" 2>"$r11/err" && [ ! -e "$r12/none" ] \
   && check_run "delivery: a TMPDIR that does not exist is passed over for /tmp, as by gcc" "$r12/tn" \
   || fail "delivery: a TMPDIR that does not exist: $(head -3 "$r11/err")"
+printf x > "$r12/reg"
+TMPDIR="$r12/reg/c" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tf" 2>"$r11/err" && [ "$(cat "$r12/reg")" = x ] \
+  && check_run "delivery: a TMPDIR below a regular file is passed over for /tmp, as by gcc" "$r12/tf" \
+  || fail "delivery: a TMPDIR below a regular file: $(head -3 "$r11/err")"
 mkdir -p "$r12/ro"; chmod 0500 "$r12/ro"
 TMPDIR="$r12/ro" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tr" 2>"$r11/err" \
   && fail "delivery: a TMPDIR that cannot be written: linked" \

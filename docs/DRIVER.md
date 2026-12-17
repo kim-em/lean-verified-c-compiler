@@ -96,18 +96,23 @@ an earlier `=cwd` or `=obj`, as in GCC).
 **Inputs.** `.c`, `.i`, `.s`, `.S`, objects, archives and shared objects,
 any number, in link order. An input that does not exist is an error
 before the build's plan runs (the PIE probe and a link's record pre-scan
-may come first; `-###` reads no input), and an output that is also an
-input is refused (`input file 'X' is the same as output file`), as GCC
-refuses it. Beyond that a
+may come first; `-###` reads no input), and an output named by `-o`
+that is also an input is refused (`input file 'X' is the same as output
+file`), as GCC refuses it (the comparison is of `-o` alone: an output
+the driver derives, as `-c -x c generated.o` does, and
+`--emit-c-unit`'s file are not compared). Beyond that a
 build does what its command line says, as GCC does: a write over another
 of its inputs (`-c -save-temps a.S a.s`, which GCC carries out by
 overwriting `a.s`), over a header an input includes, or over a file ld
 reads is not refused, and for that the driver does not follow which
 files a linker script makes ld read or write (an input a script brings
 in is still subject to the record checks after the link, *Checking
-separate links*: a unit the pre-scan did not see, whose note reaches the
-output, refuses the link, and a shared library with records refuses a
-checked link, whose private map the driver reads). When `DEPENDENCIES_OUTPUT` or
+separate links*, within their reach: a unit the pre-scan did not see,
+whose note reaches the output, refuses the final link, and a shared
+library with records refuses a checked link, whose private map the
+driver reads; a link the check does not take, a foreign-only one say,
+reads no map, so a recorded shared library a script brings in is not
+seen there). When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
 lean-c-frontend (`-c`, `-S`, linking, `-fsyntax-only`, `--emit-c-unit`,
 `--check-image --c-unit`) is refused while either is set, to any value
@@ -145,11 +150,11 @@ reads it as it does.
 GCC 11: with `-MD`/`-MMD` the file is `OUT.d` for `-o OUT` (the suffix
 from the last `.` of its file name replaced; when that is the output
 itself, as in `-MD x.c -o .d`, the result is GCC's: a link keeps the
-executable, `-c` the object and `-S` the dependency file; the driver
-does not write the dependency file there, `Driver.depNamesLinkOutput`,
-so a staged link that fails leaves an earlier file of that name as it
-was, while an unstaged one, outside the check's scope, is ld's, which
-may remove it, as with gcc), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
+executable, `-c` the object and `-S` the dependency file. In a link
+the driver does not write the dependency file there
+(`Driver.depNamesLinkOutput`), so a staged link that fails leaves an
+earlier file of that name as it was, while an unstaged one, outside the
+check's scope, is ld's, which may remove it, as with gcc), else `STEM.d`, or `a-STEM.d` when linking without `-o`; the
 target is `OUT` (with `-c`, `-S` or linking), else `STEM.o`; with `-M` or
 `-MM`, which select dependency output whatever else is asked
 (`-MM -c -MD x.c -o all.d`), the target is `STEM.o`, as GCC's. When
@@ -230,7 +235,8 @@ target, which ld 2.42 ignores with a warning; `-f`/`--auxiliary`,
 options, which both tools accept (`--noexec` for `--noexecstack`) but the
 tables do not list (in a link, a one-dash abbreviation of a long option
 ld takes with one dash, `-entr` for `-entry`, is refused, as ld reads it
-as that option and the table as `-e ntr`: spell it `-entry`;
+as that option, or refuses a prefix several options share, and the table
+as `-e ntr`: spell it `-entry`;
 `Driver.ldAbbreviationRefusal`); and, in every link, the forwarded linker words gcc's
 collect2 removes before it runs ld (those starting `-flto` or `-fno-lto`,
 `-fuse-ld=X`, and `-debug`), after which the words would reach ld
@@ -463,7 +469,8 @@ say, at the same path), so no rejected image is ever at the output.
 
 *Staging* (PR #43's third review). The staging is a directory
 `.lean-cc-XXXXXX` made by `mktemp -d` in `TMPDIR`, or in `/tmp` if
-`TMPDIR` is unset, empty, missing or no directory (the driver's own
+`TMPDIR` is unset, empty, missing or no directory, itself or a
+component of it (the driver's own
 fallback, `/tmp` alone; GCC also passes over a missing `TMPDIR`, for
 `TMP` and others; a `TMPDIR` that cannot be looked up or written refuses
 the build) (a
@@ -958,7 +965,8 @@ refuses the link, and nothing is published. The pre-scan reads the
 records of the inputs it resolves and can read, archive members
 included (with the exceptions of *The pre-scan*: a member not for the
 target, a thin member whose file is gone, an input a linker script
-brings in, which the checks after the link catch); only the units the
+brings in, which the checks after the link catch within the reach
+*Inputs* states); only the units the
 link included are replayed. The files the replay reads are not
 protected from the build's own writes: a write before the replay that
 clobbers one (a dependency file named over a recorded unit's header,
@@ -981,8 +989,10 @@ built-in preprocessor, its default, which supplies the text the replay
 elaborates, reads
 against the process's own directory, so the driver enters the recorded
 directory for the replay and returns afterwards (`CUnit.withRecordedCwd`;
-a directory that cannot be entered is refused). The frontend's external
-preprocessor and its probe of the host compiler run there too: it is a script in a private directory
+a directory that cannot be entered is refused). The frontend's host
+compiler, which it runs for its probe of the environment (and for its
+external preprocessor, which a replay does not use), runs there too: it
+is a script in a private directory
 (`CUnit.replayCppScript`; the directory made by `Driver.mkTempDir`, as
 every scratch directory) that inherits that directory,
 clears `DEPENDENCIES_OUTPUT` and `SUNPRO_DEPENDENCIES` (so that the replay

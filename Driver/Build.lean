@@ -704,8 +704,8 @@ def freshTempDir (pre : String) (tmpdir : Option String := none) : IO (Except St
   let t ← match tmpdir with
     | some t => pure (some t)
     | none => IO.getEnv "TMPDIR"
-  -- `/tmp` for a `TMPDIR` unset, empty, missing or no directory; one
-  -- that cannot be looked up (a parent that cannot be searched) is kept,
+  -- `/tmp` for a `TMPDIR` unset, empty, missing or no directory (itself
+  -- or a component, #378's sixth review); one that cannot be looked up (a parent that cannot be searched) is kept,
   -- and `mktemp` then refuses the build (#378's fifth review).
   let root ← match t with
     | some t =>
@@ -715,6 +715,8 @@ def freshTempDir (pre : String) (tmpdir : Option String := none) : IO (Except St
         pure (if m.type == .dir then t else "/tmp")
       catch
         | .noFileOrDirectory .. => pure "/tmp"
+        -- `ENOTDIR` (20): a component is no directory, so neither is it.
+        | .inappropriateType _ 20 _ => pure "/tmp"
         | _ => pure t
     | none => pure "/tmp"
   let r ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", root, pre ++ "XXXXXX"] }
