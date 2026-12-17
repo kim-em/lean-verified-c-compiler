@@ -4213,10 +4213,10 @@ restores main's early read:
    long)&a[0]` in a union with `p` and `unsigned w[2]`, `*(int
    (**)[n])&u.p += (u.w[0] = 0, u.w[1] = 0, 1)` only reads late, the
    null pointer, and is undefined, where main could read first),
-   kept out by `slice.vla` only (#320);
+   kept out by `slice.vla` (#320);
 5. **blocker:** the same early read barred by a builtin in `e`, an
    untaken `?:` arm included (`RExpr.earlyOk`; `flag ? __builtin_popcount(n)
-   : 1` with `flag` zero), kept out by `slice.vla` only (#320).
+   : 1` with `flag` zero), kept out by `slice.vla` (#320).
 
 A model restriction is behind `slice.vla` as well: a type name's bound
 too large for `size_t` has no step (`Red.vlaBoundL`, *Bounds in type
@@ -5917,7 +5917,7 @@ never silent (`vol_add_not_silent`).
   order of the right operand above, depart from PLAN.md's rule that
   unspecified evaluation order is nondeterministic: the semantics has a
   subset of C17's traces, those of GCC's orders, so it constrains the
-  compiler more, not less. <a id="c17-62"></a>*More defined than C17 (6.5p2, 5.1.2.3p3; decision 26): forbids* reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write. Allowing the others would need a runtime
+  compiler more, not less. A volatile pointer to a VLA's `p++` and `p += e` (`VolRMW.vmPtrIncDec`, `vmPtrCompound`) are made so too, where main's desugared `p = p + 1` let a sibling's access come between. <a id="c17-62"></a>*More defined than C17 (6.5p2, 5.1.2.3p3; decision 26): forbids* reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write. Allowing the others would need a runtime
   expression holding the value read until the write.
 * **The left operand is evaluated once** (6.5.16.2p3): it is an operand
   (`kidsOf`), evaluated once to a location that `VolRMW` reads and
@@ -5973,7 +5973,8 @@ lvalues, the values as rvalues (`kids_atomic`).
 on `atomicLoad`, `atomicStore`, `atomicExchange` and
 `atomicCompareExchange`) is GCC's generic `__atomic_load`,
 `__atomic_store`, `__atomic_exchange` or `__atomic_compare_exchange`
-with a buffer of the object's type and a constant order: its operand is
+on a lock-free object with a non-volatile buffer of its type and a
+constant order: its operand is
 the buffer `*v`, whose bytes GCC copies (kim-em/lean-c-frontend#154;
 `SemTestsAtomicsFrontend.frontend_buffer_forms`). GCC's `<stdatomic.h>`
 defines C17's generic functions (`atomic_load` and the others) through
@@ -6495,7 +6496,8 @@ both reach the rules through their compound literal. No test
 runs that whole sequence of steps; it is that of the two sets of rules,
 each tested on its own. The `__atomic_*_n`, `__c11_atomic_*` and the
 other `__sync_*` builtins reach the rules; the generic `__atomic_load`
-and friends are the buffer forms. `__atomic_test_and_set` and
+and friends are the buffer forms (on those conditions; otherwise
+`libatomic` calls). `__atomic_test_and_set` and
 `__atomic_clear` access their object through an `unsigned char` lvalue
 that keeps the object's `volatile` qualifier, and is volatile also on an
 `atomic_flag` or through a `void *` (kim-em/lean-c-frontend#144 and
@@ -10269,7 +10271,7 @@ that direction are under *Restrictions of the supported domain* and
 | Atomics | 6.5.2.2p4, 7.17.5.1 | blocking: the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.3.2.3p6, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; five cases have no dedicated refusal (the list in *Lifting `slice.vla`*): a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), the non-volatile `sizeof *p` elision (lean-c-frontend #219), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's bound to `size_t` (`Red.vlaBoundL`) |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
-| [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` only (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
+| [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 
 
@@ -10639,7 +10641,7 @@ int a[2] = { [1] = 2, [0] = 1 };` writes `a[1]` first), while GCC 11 at
 `-O0` can change the order, width and number of the writes (that `a` is
 one 8-byte store; `volatile int a[4] = { [0] = 1 }` is two 8-byte zero
 stores and then a 4-byte store back at offset 0), so its volatile
-accesses can differ from the semantics' in number, width and order; decision 43 follows GCC, so `lean-cc` refuses every designator there, in order or
+accesses can differ from the semantics' in number, width and order; decision 43 follows GCC, so `lean-cc` refuses every designator there in `Program.functions` (not a retained shared-name body), in order or
 not; a function declared
 in a `for` clause 1 (a constraint violation, 6.8.5p3): a clause 1 that
 declares no object, only a function (also through a `typedef` name or
@@ -10920,7 +10922,7 @@ checked for compatibility (*Type compatibility*).
   their value is not held (`litSlotsEarlyOk`); the one being evaluated
   counts as written, so a call it has already made still holds the read
   back, conservatively. *Less defined than main's form (6.5.16.2p3,
-  6.5.6p8): kept out by* `slice.vla` only, a **blocker** of lifting it
+  6.5.6p8): kept out by* `slice.vla`, a **blocker** of lifting it
   until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320):
   the update of a non-volatile pointer to a VLA, `p += e`
   (`vmPtrCompoundAssign`), has both limits, where main's desugared
@@ -11306,9 +11308,7 @@ checked for compatibility (*Type compatibility*).
   decayed array of a fixed length, up to one past its end for an
   addition and for `&a[k]` (6.5.3.2p3), and before it for a subscript
   that is read; a converted index only when the constant is in 0..127,
-  which the integer conversion kinds it accepts (integer promotion,
-  usual arithmetic conversion, cast and assignment to an integer type)
-  keep (6.3.1.3p1; a conversion to `_Bool` is `.toBool`, not accepted), so
+  which conversions to the slice's integer types keep (6.3.1.3p1), so
   `(unsigned int)(signed char)255` is refused), so `.x = &s.y`,
   `&s.a[1]` and `&s.a[2]` of an `int a[2]` stay accepted (`Slice.checkHoisted`, `slice.init-order`;
   `init_hoisted_rejected`, `hoisted_unsafe_rejected`,
@@ -11343,8 +11343,8 @@ checked for compatibility (*Type compatibility*).
   `init_order_rejected`, tests/intake/reject/init-order.c,
   init-order-struct.c), and accepts such a list of values that read
   nothing (tests/intake/accept/init-order-const.c), for which the two
-  orders give the same object. `checkInitOrder` refuses exactly the
-  lists it refused before 63fa194; the test now sorts the list-ordered
+  orders give the same object. For a list with no hoisted value,
+  `checkInitOrder` refuses exactly the lists it refused before 63fa194; the test now sorts the list-ordered
   stores into layout order before looking for the descent of source
   positions it looked for in the layout-ordered steps. Two further
   refusals stand beside it: a GNU range's value that reads an object
@@ -11388,8 +11388,7 @@ checked for compatibility (*Type compatibility*).
   pointing to the earlier instance (both members 7, `x` laid out first),
   the steps write `y` before `x`, as C17's list order has it, where GCC
   11's layout order writes `x` first. A schedule that evaluates `seen`
-  between the two stores (6.7.9p23 leaves the evaluations unsequenced
-  with them) gives 1 in layout order and 0 in list order; GCC 11 at
+  between the two stores gives 1 in layout order and 0 in list order; GCC 11 at
   `-O0` evaluates it after both stores and gives 0, so the difference is
   between possible schedules, not one GCC shows (the frontend before
   63fa194 gave layout order). A literal's zero step

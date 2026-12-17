@@ -699,17 +699,13 @@ def frontendSlice (fo : LeanCFrontend.Options) (path : String)
   -- (`Main.sourceCheck_ok_iff`).
   let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
   -- A designator in the initialiser of an automatic object with a volatile
-  -- part: the semantics orders the explicit initialisations by the list
-  -- (lean-c-frontend 63fa194), with volatile events (`Driver.VolInit`),
-  -- and GCC can
-  -- change the order, the width and the number of the writes (decision
-  -- 43; `Driver.VolInit`). Checked of the pruned unit's function
+  -- part: a restriction (decision 43; `Driver.VolInit`). Checked of the pruned unit's function
   -- bodies, so that a definition the pruning removes (an unused `static
   -- inline` helper of a system header) cannot refuse a unit that does not
   -- use it; one it keeps (`__attribute__((used))`, an explicit section) is
   -- checked, and a shared-name body (`sharedFunctions`) is not scanned.
   if let some pos := (VolInit.volDesignatorsIn fo'.dialect (displayName path) (text?.getD "") q).head? then
-    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the semantics orders the explicit initialisations by the initialiser list (C17 6.7.9p19), while the pinned GCC can write in another order, in wider stores or more of them, so the volatile accesses could differ [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
+    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the pinned GCC's volatile accesses there can differ in order, width and number from the initialiser's steps [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
   -- `WellTyped` is a premise of the theorems for the unit compiled: check
   -- it of the pruned unit too (removing unused definitions should keep it).
   if let .error e := Check.checkWellTyped fo.target q then

@@ -98,9 +98,9 @@ compiles; no internal error occurs across the test suite.
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
 frontend keeps such a body as a shared-name entry
 (`sharedFunctions`), and pruning keeps it with the symbol's entry, so
-the unit stays well typed; main's frontend discarded it. Its
-dependencies are then kept and checked although no expression uses the
-other name, and refused when outside the slice: a string literal in it
+the unit stays well typed; main's frontend discarded it. These of its
+dependencies are then kept and refused when outside the slice, although
+no expression uses the other name: a string literal in it
 (`slice.string`; IntakeTests `sharedStrSrc`, `prune_shared_names`), a
 system-header `static` function it alone calls (that function's own
 refusal, `slice.type` for a `double` one), and a system-header
@@ -125,8 +125,7 @@ while keeping the unit well typed (#368).
   is open the pinned GCC is authoritative (decision 43,
   `docs/TOOLCHAIN.md`), so the intake
   refuses a list whose step order differs from layout order when a value
-  may observe the difference, exactly the programs it refused while the
-  frontend gave layout order. The test is conservative, not a check of an
+  may observe the difference. The test is conservative, not a check of an
   observable difference: some value may read or modify memory
   (`Slice.Expr.initPure`), and either the stores are out of layout order
   (`layoutDescentAt?`) or such a value names the object and there is a
@@ -153,10 +152,8 @@ while keeping the unit well typed (#368).
   (`Slice.Expr.hoistSafe`: names, members, `&`, decays, and a constant
   index into a fixed-length array within its bounds, `&a[k]` and `a + k`
   up to one past the end (6.5.3.2p3); a converted index only when the
-  constant is in 0..127, which the integer conversion kinds it accepts
-  (integer promotion, usual arithmetic conversion, cast and assignment to
-  an integer type) keep, 6.3.1.3p1; a conversion to `_Bool` is
-  `.toBool`, not accepted,
+  constant is in 0..127, which conversions to the slice's integer types
+  keep (6.3.1.3p1),
   so `(unsigned int)(signed char)255` is refused; `.x = &s.y`, `&s.a[1]`
   and `&s.a[2]` on an `int a[2]` are accepted; `hoisted_unsafe_rejected`).
   This refuses programs main admitted before the frontend hoisted

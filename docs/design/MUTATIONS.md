@@ -4910,11 +4910,8 @@ evaluation cannot be undefined (`Expr.hoistSafe`, Codex round 6): `s1-hoisted-bl
 were added, killed by `init_hoisted_rejected`, and `s1-hoisted-unsafe-add`
 in round 6, killed by `hoisted_unsafe_rejected`. Round 7: `&a[k]` is
 accepted up to one past the end, as `a + k` is (6.5.3.2p3), and a
-converted index only when the constant is in 0..127, so its value is
-kept by the integer conversion kinds `constIdx?` accepts (integer
-promotion, usual arithmetic conversion, cast and assignment to an
-integer type; a conversion to `_Bool` is `.toBool`, not accepted;
-6.3.1.3p1;
+converted index only when the constant is in 0..127, which conversions
+to the slice's integer types keep (6.3.1.3p1;
 `(unsigned int)(signed char)255` is refused): `s1-hoisted-idx-conv` and
 `s1-hoisted-addr-one-past` were added, killed by
 `hoisted_unsafe_rejected`. `entryVal` converts from the frontend's `_Atomic int` incoming

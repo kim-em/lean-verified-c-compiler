@@ -148,8 +148,8 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(void) { int a[2] = {[1] = a[0]}; return a[1]; }" == some ["slice.init-order"]
 -- No hoisting: another local's compound literal or statement expression
 -- (which `Expr.namesLocal` counts as naming any object).
-#guard !((ids? "int f(void) { int *x = (int[2]){1, 2}; int y = 0; return y; }").getD []).contains "slice.init-order"
-#guard !((ids? "int f(void) { int x = ({ int t = 1; t; }); int y = 0; return x + y; }").getD []).contains "slice.init-order"
+#guard ids? "int f(void) { int *x = (int[2]){1, 2}; int y = 0; return y; }" == some ["slice.expr"]
+#guard ids? "int f(void) { int x = ({ int t = 1; t; }); int y = 0; return x + y; }" == some ["slice.expr"]
 -- The first value is evaluated in place, before every store, in both orders.
 #guard ids? "int f(void) { int a[2] = {(a[1] = 9, 1), 2}; return a[1]; }" == some []
 -- A hoisted value that only takes an address in the object, out of

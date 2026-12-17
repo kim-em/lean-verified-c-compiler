@@ -16,8 +16,7 @@ subobject whose own type is volatile-qualified (a volatile scalar object
 or element, a member declared `volatile`, not a bit-field: a volatile
 one has no step, `bfSubobject`) is a volatile event when the model has an
 ABI value for it (`Step.initVol`, `VolAbi`). A compound literal with a
-volatile part is not started (`Red.litStart`), and a structure or union
-member of a volatile structure has no store step (`volAbove`).
+volatile part is not started (`Red.litStart`).
 The pinned lean-c-frontend emits the initialisation
 steps in list order since 63fa194 (lean-c-frontend#166; before, in
 layout order, issue #79), so for `volatile int a[2] = { [1] = 2, [0] = 1

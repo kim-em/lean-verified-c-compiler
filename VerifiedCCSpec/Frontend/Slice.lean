@@ -1255,8 +1255,9 @@ may have a side effect or read an object (`Expr.readsNothing`) and either
   last in list order, first in layout order, and
   `{.b = (s.s[0] = 'z', 1), .s = "ab"}` initialises `s.s` last.
 
-These are the programs refused while the frontend gave layout order,
-re-expressed for list-order steps. An out-of-order list whose values read
+For lists with no hoisted value, these are the programs refused while
+the frontend gave layout order, re-expressed for list-order steps (a
+hoisted one is `checkHoisted`'s). An out-of-order list whose values read
 nothing is accepted: its values are fixed for the whole initialiser (a read of a
 value the frontend hoisted counts as the value, `Expr.initPure`); so is
 `int a[4] = {f()};`, whose zero steps no value can reach. A value at a
@@ -1289,8 +1290,8 @@ def initOf? : Stmt → Option (String × Array InitStep)
 /-- An integer constant, possibly converted by the conversion kinds
 accepted here (integer promotion, usual arithmetic conversion, cast,
 assignment; a conversion to `_Bool` is `.toBool`, not one of them): only
-if it is between 0 and 127, which every integer type but `_Bool`
-represents, so that these conversions keep its value (C17 6.3.1.3p1). -/
+if it is between 0 and 127, which the slice's integer types represent, so
+that these conversions keep its value (C17 6.3.1.3p1). -/
 def Expr.constIdx? : Expr → Option Int
   | .mk (.intConst k) _ _ _ => some k
   | .mk (.conv k e _ _) _ _ _ =>
