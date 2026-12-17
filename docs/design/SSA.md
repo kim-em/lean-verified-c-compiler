@@ -190,7 +190,7 @@ states its proof against `Cfg.lts` under `Cfg.Ssa`. Neither construction
 nor the allocator needs it for correctness (sections 3.3 and 5.5); the
 allocator needs it only for the optimality of its colouring. A
 milestone-8 pass obtains `Cfg.Ssa` from `ssa`'s output theorem,
-`Ssa.construct_ssa` *(to prove, PR 7)*; until that theorem exists it runs
+`Ssa.construct_ssa` *(to prove, PR 7c)*; until that theorem exists it runs
 `Ssa.check` and, if the check fails, takes its explicit "no change"
 decision (PLAN.md, *Verified optimisation*). That is a decision of the
 pass, not a malformed certificate.
@@ -467,7 +467,7 @@ passed `v` or `p`.
 no fallback: `Ssa.correct` with the consistency theorem gives the
 refinement for every input.
 
-**`Ssa.construct_ssa`** *(to prove, PR 7)*: `Cfg.Ok g → (∀ f ∈ g.funcs,
+**`Ssa.construct_ssa`** *(to prove, PR 7c)*: `Cfg.Ok g → (∀ f ∈ g.funcs,
 ∀ lb ∈ f.blocks, lb.2.params.Nodup) → FloatSsa g → Cfg.Unit.Ssa (ssa g)` (the
 distinct-parameter premise above: a function with a repeated block
 parameter is returned unchanged and keeps its two definitions; and,
@@ -523,7 +523,7 @@ what the code does.
   output is `Cfg.Ssa` only if each floating temporary already has at
   most one definition and it dominates the temporary's uses (a float
   assigned twice, or loaded in one arm and read after the join, stays
-  so): `Ssa.construct_ssa` (PR 7) is stated for units whose floating
+  so): `Ssa.construct_ssa` (PR 7c) is stated for units whose floating
   temporaries satisfy that, or floats are renamed once selection takes
   them.
 * **Trivial parameters** are removed on the certificate, not on the
@@ -840,8 +840,27 @@ totality would have to prove unreachable, which is the same proof again.
    does not depend on the visiting order (5.5), so the dominator tree
    needs no proof: an unproved approximation of it only costs colours.
    (PR 2's order is the function's registers in `f.vregs` order, then
-   every register of a pair, which covers the whole graph; PR 7 puts the
-   dominator-tree preorder first.)
+   every register of a pair, which covers the whole graph; PR 7b puts
+   a dominance order first.)
+
+   **As implemented** (PR 7b; `Regalloc.domOrder`). The order put first
+   is not a dominator-tree preorder but a reverse postorder of the
+   depth-first walk from the entry (`Mx.postGo`, the walk liveness
+   already uses), each block's parameters and then its instructions'
+   definitions in program order, after the function's parameters. What
+   the optimality argument needs of the order is only that every block
+   comes after the blocks that dominate it, and any reverse postorder
+   of a walk from the entry has that property (a dominator of a block
+   is an ancestor of it in the walk's tree), so no dominator tree is
+   computed: the walk is linear and already proved to terminate. Blocks
+   the walk does not reach and registers with no definition follow, in
+   `f.vregs` order and then the adjacency's keys, as before; `respects`
+   is unchanged, since it holds for any order. Tests
+   (`RegallocTests`, *Dominance order*): a diamond stored out of order
+   (`3, 1, 2, 0`) lists the parameter, then the entry's definition, then
+   the arms', then the join's. On the regalloc corpus the colour total is
+   unchanged (281 over 122 functions) and the corpus's `.text` shrinks by
+   0.03 % (BENCHMARKS.md).
 4. **Renaming**: the output is `f.rename σ`, every virtual register `v`
    replaced by `⟨σ v⟩` everywhere (operands, parameters, edges, call
    arguments and results). `rename` is a structural map that changes
@@ -1855,9 +1874,12 @@ generalisation is the largest proof, so the order is:
    as this PR's prerequisite: machine SSA needs them), then
    **`Ssa.construct_ssa`** and the dominance-order colouring, the
    prerequisites of milestone 8's SSA passes. Split as 7a (per-function
-   scratch numbering only; 6.3, *As implemented*) and 7b
-   (`Ssa.construct_ssa` and the dominance-order colouring), which
-   follows 7a. The colouring changes
+   scratch numbering only; 6.3, *As implemented*), 7b (the
+   dominance-order colouring alone; 5.2, *As implemented*) and 7c
+   (`Ssa.construct_ssa`, with the proof plan of 3.3: one definition per
+   version from the certificate's numbering, and dominance by induction
+   on paths from the proved consistency and liveness), in that order.
+   The colouring changes
    only the visiting order. Optimality is guaranteed for the full
    interference graph, but the allocator colours the copy-aware graph
    with a bias (5.3), so its colour count stays a measured quality
