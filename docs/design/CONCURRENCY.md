@@ -1629,8 +1629,7 @@ component set up fall under the foreign-state premise, 2),
 `pthread_attr_destroy`), recorded in `docs/SOURCES.md`. **Thread identity is
 `thrd_current` and `thrd_equal` only**: `Intake` refuses `pthread_self`
 and `pthread_equal`, and taking their addresses (the 2026-12-17
-narrowing ruling); C4c adds them
-with the contracts. **The supported mutex attributes are bounded**: the
+narrowing ruling). **The supported mutex attributes are bounded**: the
 `pthread_mutex_*` contracts cover a mutex with default attributes or
 with a type set by `pthread_mutexattr_settype` (normal, error-checking,
 recursive or default), not robust, with protocol `PTHREAD_PRIO_NONE`,
