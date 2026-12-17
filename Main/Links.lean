@@ -689,7 +689,7 @@ open VerifiedCC.IR hiding Label
 open VerifiedCC.Proof.Lower (srcL lower_ok)
 
 /-- The allocated selected linearisation of a lowered unit, as emitted. -/
-abbrev mOf (U : Lc.Unit) : Mx.Unit := prepare (select (linearise U))
+abbrev mOf (U : Lc.Unit) : Mx.Unit := prepare (select (middle U))
 
 /-- Units that compile to `objs`, placed at `bases`, under Theorem 1's
 link premises. -/
@@ -747,7 +747,7 @@ theorem Setting.at_of_lt (hS : Setting units lcs objs bases) {i : Nat} (hi : i <
   have hmem : lcs[i] ∈ lcs := List.getElem_mem hlc
   have htag : TagOk o.unitTag := hS.tags _ (List.mem_of_getElem? hu)
   refine ⟨o, P, lcs[i], obj, b, hu, hU, hlow, ho, hb, hS.bs i obj b ho hb, hem, ?_, ?_, htag⟩
-  · exact Proof.Destruct.prepare_ok (Select.Select.ok_of_cfgOk (Linearise.ok (hS.pipe.2.2.2.2.1 _ hmem))
+  · exact Proof.Destruct.prepare_ok (Select.Select.ok_of_cfgOk (middle_ok (hS.pipe.2.2.2.2.1 _ hmem))
       (hS.pipe.2.2.2.2.2 _ hmem).1)
   · exact Proof.Destruct.namesOk'_prepare (namesOk'_of hlow htag)
 
@@ -796,7 +796,7 @@ theorem Setting.at_of_ps (hS : Setting units lcs objs bases) {i : Nat} {P : Ast.
 theorem At.lowU {i o P U obj b} (hA : At units lcs objs bases i o P U obj b) :
     Lower.unit Target.x86_64_linux P = .ok U := (lower_ok hA.low).2.2
 
-theorem mOf_funcs (U : Lc.Unit) : (mOf U).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc [] (lineariseFunc f)) :=
+theorem mOf_funcs (U : Lc.Unit) : (mOf U).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc [] (middleFunc f)) :=
   (unit_select_linearise U).2.2
 
 theorem mOf_globals (U : Lc.Unit) : (mOf U).globals = U.globals := rfl
@@ -820,7 +820,7 @@ theorem Setting.ext_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA 
     have hname : fn.name = Lower.refOf fd.symbol fd.linkage := Proof.Lower.func_name hfb
     have hi' : (Lower.refOf fd.symbol fd.linkage).internal = false := by rw [← hname]; exact hi
     have hext := refOf_internal.mp hi'
-    have hsym : C.symOf i fd.symbol fd.linkage = ⟨none, (prepareFunc (Select.selFunc [] (lineariseFunc fn))).name.name⟩ := by
+    have hsym : C.symOf i fd.symbol fd.linkage = ⟨none, (prepareFunc (Select.selFunc [] (middleFunc fn))).name.name⟩ := by
       rw [(funcA_lin fn).1, hname]; simp [C.symOf, hext, Lower.refOf]
     refine ⟨hsym ▸ mem_syms hP (func_unitSyms hfd (by simp [hb])), .inl ⟨(i, fd, bd), ?_, rfl⟩⟩
     rw [← hsym]
@@ -868,7 +868,7 @@ theorem Setting.ext_of_defined (hS : Setting units lcs objs bases) {n : String} 
     obtain ⟨o, U, obj, b, hA⟩ := hS.at_of_ps hP
     obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (Proof.Lower.unit_funcs hA.lowU) f hf bd hb
     have hname : fn.name = Lower.refOf f.symbol f.linkage := Proof.Lower.func_name hffn
-    refine ⟨i, o, P, U, obj, b, hA, .inl ⟨prepareFunc (Select.selFunc [] (lineariseFunc fn)), ?_, ?_, ?_⟩⟩
+    refine ⟨i, o, P, U, obj, b, hA, .inl ⟨prepareFunc (Select.selFunc [] (middleFunc fn)), ?_, ?_, ?_⟩⟩
     · rw [mOf_funcs]; exact List.mem_map_of_mem hfn
     · rw [(funcA_lin fn).1, hname]; exact refOf_internal.mpr hext
     · rw [(funcA_lin fn).1, hname]; exact hsn.symm

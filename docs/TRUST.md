@@ -264,9 +264,21 @@ links (`Link.link (placedComps objs bases ++ foreign) envRet = .ok L`)
 with any foreign components fit for them (`ForeignFor units foreign
 envRet`), at any placement apart from them (`Placed objs bases
 foreign`). Its premises are statement text, trusted the way `Accepted`
-is: a stronger premise makes the conjunct weaker. They are stated of the
-source units and of the link model, never of the compiled objects, so
-that no compiler can make them unsatisfiable by its choice of labels:
+is: a stronger premise makes the conjunct weaker. `ForeignFor` is stated
+of the source units and of the link model, never of the compiled
+objects, so that no compiler can make it unsatisfiable by its choice of
+labels. `Placed` reads the compiled objects' sections (their number and
+sizes), and the theorem does not say that a placement exists (*Known
+weakness of the link conjunct*, below). The conjunct is about the
+model's resolution by name: it asks of a foreign definition its name,
+binding, a function's arity and a writable object's section, not a type
+compatible with the units' declarations (C17 6.2.7p2; a foreign data
+symbol `f` satisfies a unit's call of `int f(void)` here), which is the
+refinement theorem's boundary (`Open.Iface`). And the symbols it asks
+foreign definitions of are those the frontend's elaborated program uses
+(`C.usedSyms`): an operand that constant folding drops (`b` in
+`1 ? &a : &b`) asks none, though C17 6.9p5 asks the program for one.
+Both make the conjunct stronger, not weaker:
 - `Placed`: one base per object and per section, every two pieces of
   the link (the objects' sections and the foreign pieces) apart and in
   section order, all below `2 ^ 47` (`Link.Linked.wfErrors`' `layout`
@@ -304,10 +316,12 @@ that no compiler can make them unsatisfiable by its choice of labels:
   foreign definition preempts thus asks nothing.
 - `Reserved units l`: `l` starts with `.Lv`, with one of
   `__vcc_text.Lv`, `__vcc_rodata.Lv`, `__vcc_data.Lv`, `__vcc_bss.Lv`,
-  or with a unit's tag and a dot. Foreign code from another compiler
-  does not define such symbols (C17 7.1.3 reserves the double
-  underscore; `.L` labels are the assembler's local labels; the
-  driver's tags are `u1`, `u2`, …). The rest of `__vcc_` is not
+  or with a unit's tag and a dot. No C identifier of external linkage
+  is in it (C17 7.1.3 reserves the double underscore; `.L` labels are
+  the assembler's local labels), but avoiding it is a requirement on
+  the foreign components, not a consequence of C17: another compiler's
+  local symbols (GCC's `u1.0` for a block-scope `static int u1`) may
+  fall in it, and the components must leave them out. The rest of `__vcc_` is not
   reserved, so the driver's own startup code may define
   `__vcc_env_ret`. `Main.Links.Setting.label_in` proves that every
   label the compiled units emit is `Reserved` or a name the units

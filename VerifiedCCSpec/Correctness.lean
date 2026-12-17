@@ -234,9 +234,18 @@ conjunct) with any foreign components that define the symbols the units
 refer to and do not define, placed apart from them. The model's linker
 (`Link.link`) checks more than symbol resolution, so `ForeignFor` lists
 what each of its checks asks of foreign code, one field per check, and
-`Placed` what its layout checks ask of the placement. Each is stated in
-terms of the source units, never of the compiled objects, so that no
-compiler can make them unsatisfiable by its choice of labels. -/
+`Placed` what its layout checks ask of the placement. `ForeignFor` is
+stated in terms of the source units and the link model, never of the
+compiled objects, so that no compiler can make it unsatisfiable by its
+choice of labels. `Placed` reads the objects' sections (their number and
+sizes), so the statement does not say that a placement exists: objects
+too large for the address space would link at none (docs/TRUST.md,
+*Known weakness of the link conjunct*). The link is the model's symbol
+resolution by name: of a foreign definition of a symbol the units use it
+asks the name, the binding, a function's arity and the section of an
+object the units may modify, not a type compatible with the units'
+declarations (C17 6.2.7p2), which the refinement theorem's boundary
+(`Open.Iface`) is about. -/
 
 /-- The names of external linkage the units define: a function with a
 body, or an object (a tentative definition included, C17 6.9.2p2). -/
@@ -248,7 +257,11 @@ def definedNames (units : List (Opts × Ast.Program)) : List Label :=
 of external linkage of the linked units (`C.Linked.syms`: defined, or
 declared and used by some unit, `C.usedSyms`, so an unused declaration
 from a header is none) that no unit defines. The foreign components must
-define them (`ForeignFor.defines`). -/
+define them (`ForeignFor.defines`). The uses are those the frontend's
+elaborated program keeps (`C.usedSyms`): an operand that constant
+folding drops, as `b` in `1 ? &a : &b`, is none, though C17 6.9p5 still
+asks the program for a definition of it. Asking the foreign components
+for fewer definitions makes the conjunct stronger. -/
 def foreignSyms (units : List (Opts × Ast.Program)) : List Label :=
   ((srcOf units).syms.filter fun s =>
     s.unit.isNone && ((srcOf units).objDefs s).isEmpty && ((srcOf units).funDefs s).isEmpty).map (·.name)
@@ -270,11 +283,16 @@ with `__vcc_text.Lv`, `__vcc_rodata.Lv`, `__vcc_data.Lv` or `__vcc_bss.Lv`
 (`tag.name`, the labels of internal symbols, `Open.localLabel`). C17
 7.1.3 reserves the identifiers that begin with two underscores to the
 implementation, and a label starting with `.L` is the assembler's local
-label, which never reaches an object's symbol table, so the symbols of
-code from another compiler do not start with `.Lv` or `__vcc_`; the
-driver's tags (`u1`, `u2`, …) are no names of its symbols either. The
-namespace leaves out the rest of `__vcc_`, so the driver's own startup
-code may define `__vcc_env_ret` (`Driver.defaultEnvRet`). -/
+label, which never reaches an object's symbol table, so no C identifier
+of external linkage starts with `__vcc_`, and no global symbol of
+another compiler's object starts with `.Lv`. That the foreign labels
+avoid the namespace is still a requirement on the link's foreign
+components (`ForeignFor.labelsApart`), not a consequence of C17: another
+compiler's local labels (GCC names a block-scope `static int u1` the
+local symbol `u1.0`) may fall in it, and the components must leave them
+out. The namespace leaves out the
+rest of `__vcc_`, so the driver's own startup code may define
+`__vcc_env_ret` (`Driver.defaultEnvRet`). -/
 def Reserved (units : List (Opts × Ast.Program)) (l : Label) : Prop :=
   l.startsWith ".Lv" ∨ (∃ s ∈ ["text", "rodata", "data", "bss"], l.startsWith ("__vcc_" ++ s ++ ".Lv")) ∨
     ∃ u ∈ units, l.startsWith (u.1.unitTag ++ ".")
