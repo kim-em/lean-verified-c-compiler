@@ -41,7 +41,10 @@ carried by `Object.asm`, gains the forced-near branch form. The PR
 that first pins an asm-library commit containing that form records the
 effect on the trusted boundary in docs/TRUST.md: the coordinated
 migration (section 6) if the commit it adopts already has the form,
-otherwise a `TRUSTED` pin PR after it (section 3.3).
+otherwise a `TRUSTED` pin PR after it (section 3.3). B2's own PR
+updates docs/TRUST.md for the object model: the forms it admits, what
+establishes their reach and size, and what still relies on the printer
+and the assembler.
 
 The C semantics and the totality premises are unchanged. If a later step
 finds that it needs a change to statement text, it stops and asks first;
@@ -136,7 +139,8 @@ but a rewrite that is exact only below it is simplest to prove there.
   (section 2.1; settled ruling 3, and the same holds for the code-model
   field of PR #266). Until a level gets its own pass list, every level
   other than `O0` runs the same passes. `Opts.TagOk` does not mention the
-  level. The level does not change the predefined macros: they stay the
+  level. In the checked translation unit the level does not change the
+  predefined macros (`-E` already follows GCC's): they stay the
   frontend's own at every level (docs/DRIVER.md: `__NO_INLINE__`
   defined, `__OPTIMIZE__` and `__OPTIMIZE_SIZE__` not), so a source's
   elaborated input is the same for accepted invocations that differ only
@@ -285,8 +289,8 @@ the passes of `o.optLevel` (`[]` at `O0`). A unit at a level that skips a
 pass is one that `Some` leaves as it is. `Opt.run_refines` *(to prove,
 PR 1)* composes the links over the global order by `Sem.Refines.trans`,
 for the units' own levels, and so covers every mixture. A later PR adds
-a pass by adding it to the order and to the levels' lists, with no
-change to `Main/Compose.lean`.
+a pass that keeps the header contract by adding it to the order and to
+the levels' lists, with no change to `Main/Compose.lean` (M9: F7).
 
 **Startup facts.** `Opt.Start gs m₀` collects the facts about the
 startup memory that `Main/Compose.lean` already derives from
@@ -311,8 +315,8 @@ indirect, with its ABI signature, and each symbol and slot named.
 Selection takes the call's result width from the signature
 (`sig.ret`), not from the destination, so a pass may drop a dead
 result destination. Inclusion constrains reference keys, not call
-sites: a pass cannot introduce a call reference (callee or indirect
-signature) that its input did not have; a second call with an existing key is the refinement's to
+sites: the keys are `(direct callee, ABI signature)` and `(indirect, ABI
+signature)`, and a pass cannot introduce a key its input did not have; a second call with an existing key is the refinement's to
 justify. A pass's output refers to
 nothing its input did not (`refs`), so every reference-dependent fact
 that emission's totality takes of the selected unit carries over through
@@ -725,7 +729,8 @@ What remains after those is instruction overhead in selection and
 emission. Arithmetic and comparison operands are copied through `rax`
 or `rcx`, constants are materialised into registers, and results are
 copied back; those sequences use no immediate or memory operands (loads
-and frame setup do). The middle-end passes cannot remove it, and most of
+and frame setup do). The middle-end passes cannot remove that overhead
+for the operations that survive them, and most of
 the measured items are selection and emission changes. So the repertoire
 has a **back-end track** (B) next to the **middle-end track** (M). The
 two mostly touch different files and proofs and can proceed in
@@ -973,7 +978,8 @@ which only an amendment to PLAN.md can make.
 
 So milestone 8 is not closed by its own PRs alone: its exit criterion
 can first be met after milestone 9's VLA and atomics slices. Its passes
-land before then, each with its measured benefit on what compiles.
+land independently as their prerequisites allow, each with its measured
+benefit on what compiles.
 Question 1 in section 9 asks how this is to be recorded.
 
 ## 5. The compile-time budget
@@ -998,8 +1004,9 @@ and validators have about 10 % of the base pipeline's time, under 3 % at
 the upper extrapolation. The provisional local budget below is
 recomputed when `sqlite3.c` compiles:
 
-* **All passes together** (analyses, transformations and validators) add
-  at most 20 % to the whole `-O0` invocation's time (frontend,
+* **All passes together** (analyses, transformations and validators), in
+  each distinct shipped pipeline, add at most 20 % to the whole `-O0`
+  invocation's time (frontend,
   `compileUnit`, assembler) on the test corpus and on the generated
   programs. This is measured as the change in the whole invocation, not
   the passes alone: a pass that shrinks the code makes selection,
@@ -1101,8 +1108,13 @@ design or the PR's own estimate) and its measured benefit (instructions,
 time and `.text` on the micro suite, and the corpus row, with the commit
 and host). Once workloads compile, it also records the protocol ratios. A
 measured benefit that turns out negative is recorded too. Each
-enablement names its deciding metric before it is measured (instructions
-on the micro suite, wall time once protocol workloads compile), subject
+enablement declares its deciding metric, input set and aggregation
+before it is measured (by default the geometric mean of per-program
+instruction ratios on the micro suite, then of wall-time ratios on the
+protocol workloads once they compile). It needs complete, successful
+before-and-after pairs for every declared input, and the inputs the
+compile-time caps use must still be accepted; a failed pair is a
+failed comparison. The decision is subject
 to the compile-time caps of section 5 and the milestone targets; a pass
 that wins on its metric but breaks a cap is negative. A timing within
 the host's run-to-run spread is inconclusive: it is repeated, on the
