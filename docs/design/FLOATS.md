@@ -1132,9 +1132,11 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
     `.expr`, the statements are `Typed` at `false` (`GoodS`, `GoodK`,
     `GoodC`); at `.expr` and in suspended frames, `GR` admits floating
     values but no floating constant, and `NodeOK` no call with a
-    floating argument or result; at `.ret`, the result type is not
-    floating. So `.expr (.val …) .ret` may hold a floating value, while
-    the `.ret` state after it may not;
+    floating argument or result; at `.ret`, the activation's declared
+    result type is not floating (it asks nothing of the returned value
+    itself). So `.expr (.val …) .ret` may hold a floating value, while
+    the `.ret` state after it has no `SInv` when the function's declared
+    result type is floating;
   - `MSAt`'s `FrameRAt.pending` asks `RetTyR` (of `AbiTyR`, at `false`)
     of a pending external call's result type, which refuses a floating
     one.

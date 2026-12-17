@@ -171,9 +171,11 @@ invariant at the flag `fl` (`TInvAt`). The progress invariant
 in the continuations of `.expr`, the statements are `Typed` at `false`
 (`GoodS`, `GoodK`, `GoodC`); at `.expr` and in suspended frames, `GR`
 admits floating values but no floating constant, and `NodeOK` no call
-with a floating argument or result; at `.ret`, the result type is not
-floating. So at `true`, `.expr (.val …) .ret` may hold a floating value,
-but the `.ret` state after it may not. -/
+with a floating argument or result; at `.ret`, the activation's declared
+result type is not floating (`SInv` asks nothing of the returned value
+itself). So at `true`, `.expr (.val …) .ret` may hold a floating value,
+but when the function's declared result type is floating, the `.ret`
+state after it has no `SInv`. -/
 structure InvAt (fl : Bool) (ps : List Program) (s : C.State) : Prop where
   sinv : Progress.SInv (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m

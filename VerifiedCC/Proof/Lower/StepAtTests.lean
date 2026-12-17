@@ -22,7 +22,10 @@ Regressions for floats PR 3b-2h2's relations with the floats slice
 - `lowerAt true` keeps the intake's bounds (`bounds.params`);
 - what `Typed` at `false` admits at the flag (`SettingAt`'s docstring),
   and `SettingAt true` lowers with `lowerAt true`;
-- `RetsOKAt true` holds (`retsOKAt`);
+- `RetsOKAt true` holds (`retsOKAt`), and applies to `int f(double x)`,
+  which lowers at the flag only;
+- an expression state is matched at the flag through `ExprAtAt.ms` and
+  `StepOutAt`'s reach (`return 1.0;`, `FullMAt true`);
 - a suspended caller is matched at the flag (`StkRAt`, `FrameRAt`,
   `SuspRAt` at `true`);
 - the start of its body is matched at the flag (`MSAt … true`, through
@@ -141,6 +144,47 @@ example {us : List Lc.Unit} {fn : Lc.Func}
 /-- **The results' fact holds at the flag** (`retsOKAt`), so it does not
 restrict `SettingAt true`. -/
 example : RetsOKAt true [dblUnit] := retsOKAt true _
+
+/-- Whether a source's unit lowers at the flag and without it
+(`Lower.unit`). -/
+def unitLowersBoth (src : String) : Option (Bool × Bool) :=
+  match parse src with
+  | .ok p => some ((Lower.unit Target.x86_64_linux p true).isOk, (Lower.unit Target.x86_64_linux p false).isOk)
+  | .error _ => none
+
+/- `int f(double x) { return 0; }` lowers at the flag only, with an `int`
+result. -/
+#guard unitLowersBoth "int f(double x) { return 0; }" = some (true, false)
+
+/-- **The results' fact applies to a function that lowers at the flag
+only**: `int f(double x)`, whose result is not floating, has its result
+type related (`RetTyR`) through `RetsOKAt true`, which a pin of its
+lowering at `false` could not give (`f` does not lower without the
+flag). -/
+example {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    (hf : Lower.func Target.x86_64_linux P d body true = .ok fn) (hr : d.type.ret.ty = .int .int) :
+    RetTyR Target.x86_64_linux d.type.ret fn.sig.ret :=
+  retsOKAt true [P] 0 P d body fn rfl hf (by rw [hr]; rfl)
+
+/-- **An expression state is matched through `ExprAtAt` and `StepOutAt`
+at the flag**: `return 1.0;` at its start (`exprMatch_start`, `FullMAt
+true`), through `ExprAtAt.ms`, reached in no step at a smaller index
+(`ReachAt true`). The code still to run is that of the start, whatever
+statement and continuation lay it out (`cfg`). -/
+example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn)
+    {us : List Lc.Unit} {ρ : Cfg.Temps} {σ : Slots} {m : C.Mem} {n code r n₁}
+    (hl : LowRAt dblX.E true oneD n code r n₁) {S : St} {K : Lc.Cont}
+    (hcfg : cfg S K = (code ++ [.ret r], .stop)) {E : C.EnvSpec} {log : List C.Event} {i : Nat}
+    (hi : meas S K < i) :
+    StepOutAt true [dblUnit] us E i (.src oneD) .ret .stop dblAct [] m log S K
+      { unit := 0, fn, slots := σ, temps := ρ } [] m none (.stmt S K { unit := 0, fn, slots := σ, temps := ρ } [] m) := by
+  have hA := dbl_actR h us ρ σ
+  have hf : FullMAt true us dblX (.src oneD) .ret .stop m (cfg S K).1 (cfg S K).2
+      { unit := 0, fn, slots := σ, temps := ρ } := by
+    rw [hcfg]; exact exprMatch_start hA rfl (ret_tinv m) (.ret hl (.stop rfl rfl))
+  have hE : ExprAtAt true [dblUnit] us (meas S K) S K { unit := 0, fn, slots := σ, temps := ρ } [] m dblAct [] m
+      dblUnit dblX := ⟨hA, rfl, rfl, Nat.le_refl _, .nil, trivial, C.Mem.MemEq.refl m⟩
+  exact .inl (.inr ⟨meas S K, (.expr (.src oneD) .ret .stop dblAct [] m, log), .inr ⟨.refl _, hi⟩, .inl (hE.ms hf)⟩)
 
 /-- Without the flag no function of `dblUnit` lowers, so `MS` relates no
 activation of it (`ActR`). -/
