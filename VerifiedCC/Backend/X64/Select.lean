@@ -360,6 +360,36 @@ theorem selBody_cons (opt : List Rule) (i : Cfg.Inst) (is : List Cfg.Inst) (k : 
     selBody opt (i :: is) k =
       ((selInst opt i k).1 ++ (selBody opt is (selInst opt i k).2).1, (selBody opt is (selInst opt i k).2).2) := rfl
 
+/-! ### Tail-recursive versions for the compiled code
+
+`selBody` and `selBlocks` keep a native stack frame per instruction and
+per block; the compiled code runs accumulator versions instead
+(`@[csimp]`), so a long body or a function with many blocks does not
+grow the native stack. A `@[csimp]` lemma applies only to the code
+compiled after it, so each is registered before the first definition
+that calls its function (`selBlock`, `selFunc`). -/
+
+/-- `selBody` with an accumulator. -/
+def selBodyTR (opt : List Rule) : List Cfg.Inst → Nat → Array Mx.Instr → List Mx.Instr × Nat
+  | [], k, acc => (acc.toList, k)
+  | i :: is, k, acc =>
+    let r := selInst opt i k
+    selBodyTR opt is r.2 (acc.appendList r.1)
+
+theorem selBodyTR_eq (opt : List Rule) (is : List Cfg.Inst) (k : Nat) (acc : Array Mx.Instr) :
+    selBodyTR opt is k acc = (acc.toList ++ (selBody opt is k).1, (selBody opt is k).2) := by
+  induction is generalizing k acc with
+  | nil => simp [selBodyTR, selBody]
+  | cons i is ih => simp [selBodyTR, selBody_cons, ih]
+
+/-- `selBodyTR` from an empty accumulator. -/
+def selBodyImpl (opt : List Rule) (is : List Cfg.Inst) (k : Nat) : List Mx.Instr × Nat := selBodyTR opt is k #[]
+
+/-- The compiled code runs `selBodyTR`. -/
+@[csimp] theorem selBody_eq_selBodyImpl : @selBody = @selBodyImpl := by
+  funext opt is k
+  simp [selBodyImpl, selBodyTR_eq]
+
 /-- A block's `Mx` block, its body and terminator tiled from scratch
 index `k`, and the next free index. -/
 def selBlock (opt : List Rule) (b : Cfg.Block) (k : Nat) : Mx.Block × Nat :=
@@ -406,34 +436,6 @@ theorem mem_selBlocks (opt : List Rule) {l : IR.Label} {mb : Mx.Block} :
     · exact ⟨b, k, List.mem_cons_self, rfl⟩
     · obtain ⟨b', k', hb, rfl⟩ := mem_selBlocks opt h
       exact ⟨b', k', List.mem_cons_of_mem _ hb, rfl⟩
-
-/-! ### Tail-recursive versions for the compiled code
-
-`selBody` and `selBlocks` keep a native stack frame per instruction and
-per block; the compiled code runs these accumulator versions instead
-(`@[csimp]`), so a long body or a function with many blocks does not
-grow the native stack. -/
-
-/-- `selBody` with an accumulator. -/
-def selBodyTR (opt : List Rule) : List Cfg.Inst → Nat → Array Mx.Instr → List Mx.Instr × Nat
-  | [], k, acc => (acc.toList, k)
-  | i :: is, k, acc =>
-    let r := selInst opt i k
-    selBodyTR opt is r.2 (acc.appendList r.1)
-
-theorem selBodyTR_eq (opt : List Rule) (is : List Cfg.Inst) (k : Nat) (acc : Array Mx.Instr) :
-    selBodyTR opt is k acc = (acc.toList ++ (selBody opt is k).1, (selBody opt is k).2) := by
-  induction is generalizing k acc with
-  | nil => simp [selBodyTR, selBody]
-  | cons i is ih => simp [selBodyTR, selBody_cons, ih]
-
-/-- `selBodyTR` from an empty accumulator. -/
-def selBodyImpl (opt : List Rule) (is : List Cfg.Inst) (k : Nat) : List Mx.Instr × Nat := selBodyTR opt is k #[]
-
-/-- The compiled code runs `selBodyTR`. -/
-@[csimp] theorem selBody_eq_selBodyImpl : @selBody = @selBodyImpl := by
-  funext opt is k
-  simp [selBodyImpl, selBodyTR_eq]
 
 /-- `selBlocks` with an accumulator. -/
 def selBlocksTR (opt : List Rule) :

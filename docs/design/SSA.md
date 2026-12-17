@@ -1612,8 +1612,11 @@ settled details:
   register is written twice in a whole function is not a theorem. Tests
   check it on fixtures (`SelectTests.scratchDefs`): across a block
   boundary (`twoF`), through an indirect call and a jump (`callJumpF`),
-  and past a value return (`retF`). A test also checks that the
-  accumulator versions are registered for the compiled code.
+  past a value return (`retF`) and through both edges of a branch
+  (`branchF`). A test also checks, on the compiled code, that `selBlock`
+  calls the accumulator version of `selBody` and `selFunc` that of
+  `selBlocks` (a `@[csimp]` lemma applies only to code compiled after
+  it).
   Fresh scratch registers enlarge the interference graph where many
   values stay live across many tiles: each fresh register has its own
   edges to them, where a reused one shared them. On a probe of 64

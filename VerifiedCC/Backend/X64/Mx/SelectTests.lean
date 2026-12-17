@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Backend.X64.Select
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Mx.Live
-import Lean.Compiler.CSimpAttr
+import Lean.Compiler.IR
 
 /-!
 # Tests of baseline instruction selection
@@ -405,13 +405,36 @@ def retF : Cfg.Func :=
 #guard (scratchDefs (selFunc [] retF)).length = 2
 #guard (scratchDefs (selFunc [] retF)).Nodup
 
+/-- Scratch through both edges of a branch: each edge's constant
+argument is moved into a scratch register, and block 2, the false
+edge's target, writes scratch too. -/
+def branchF : Cfg.Func :=
+  { name := { name := "b" }, sig := { params := [.cint], ret := some .cint },
+    slots := [{ id := 0, size := 4, align := 4 }], params := [(0, .cint)], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4)],
+            term := .branch (.temp (ti 0)) ⟨1, [⟨.cint, .const 1⟩]⟩ ⟨2, [⟨.cint, .const 2⟩]⟩ }),
+      (1, { params := [⟨.cint, ti 2⟩], body := [], term := .ret (some ⟨.cint, .temp (ti 2)⟩) }),
+      (2, { params := [⟨.cint, ti 3⟩], body := [.op (.set (ti 4) (.bin .add (.temp (ti 3)) (.const 1)))],
+            term := .ret (some ⟨.cint, .temp (ti 4)⟩) })] }
+
+#guard (scratchDefs (selFunc [] branchF)).length = 3
+#guard (scratchDefs (selFunc [] branchF)).Nodup
+
 /- The compiled code runs the tail-recursive `selBody` and `selBlocks`
-(`@[csimp]`), so long bodies and many blocks do not grow the native
-stack. -/
+(their `@[csimp]` lemmas), so long bodies and many blocks do not grow the
+native stack: the compiled `selBlock` calls `selBodyImpl` and not
+`selBody`, and the compiled `selFunc` calls `selBlocksImpl` and not
+`selBlocks`. -/
 open Lean in
 #eval show CoreM _root_.Unit from do
-  for n in [``selBody_eq_selBodyImpl, ``selBlocks_eq_selBlocksImpl] do
-    unless Compiler.hasCSimpAttribute (← getEnv) n do throwError "{n} is not a csimp lemma"
+  let has (s p : String) : Bool := (s.splitOn p).length > 1
+  for (caller, impl, spec) in [(``selBlock, "Select.selBodyImpl ", "Select.selBody "),
+      (``selFunc, "Select.selBlocksImpl ", "Select.selBlocks ")] do
+    let some d := IR.findEnvDecl (← getEnv) caller | throwError "no compiled code for {caller}"
+    let code := toString (format d)
+    unless has code impl && !has code spec do
+      throwError "the compiled {caller} does not call {impl}only:\n{code}"
 
 /-- The new entry block's label is above all of `allF`'s. -/
 theorem all_entry : (selFunc [] allF).entry = 4 := by decide +kernel
