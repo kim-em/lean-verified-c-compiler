@@ -2331,7 +2331,7 @@ results are those of a GCC-compiled program in the profile's dialect.
   `complexPart_packed_stmtExpr`, `complexPart_packed_derefAddr`,
   `frontend_member_part_forms`). A conversion of the misaligned address
   that only adds qualifiers is defined (6.3.2.3p2, `Conv.ptrToPtr`;
-  `packed_qualcast_ok`; from `char *`, `packed_charcast_ub`), and
+  `packed_qualcast_ok`), and
   `isMemberLv` recognises the operand of `&__real__ *(const double
   _Complex *)&s.z`. The
   operand is recognised by its form: through a pointer object, as in
