@@ -4894,8 +4894,10 @@ their named tests.
 The frontend now gives an initialiser's steps in list order
 (lean-c-frontend#166), and GCC initialises in layout order (decision
 43), so `Slice.checkInitOrder` sorts the stores into layout order
-(`layoutStores`, by `pathLayoutLE`) before looking for a descent, and
-refuses exactly what it refused before: `s1-init-order-no-sort`,
+(`layoutStores`, by `pathLayoutLE`) before looking for a descent. On a
+list with no hoisted value it refuses exactly what it refused before. It
+no longer keeps `init-hoisted.c` refused on its own: `Slice.checkHoisted`
+does (below). `s1-init-order-no-sort`,
 `s1-path-layout-head` and `s1-path-layout-rest` were added, killed by
 `init_order_list_steps`, and `s1-init-order` and
 `s1-init-order-adjacent` (hunks unchanged) were run again
@@ -4905,7 +4907,13 @@ temporary before the object's stores (`hoistSelfReads`), so
 `Slice.checkHoisted` refuses such a value unless it is an address whose
 evaluation cannot be undefined (`Expr.hoistSafe`, Codex round 6): `s1-hoisted-block`, `s1-hoisted-reads` and `s1-hoisted-names`
 were added, killed by `init_hoisted_rejected`, and `s1-hoisted-unsafe-add`
-in round 6, killed by `hoisted_unsafe_rejected`. `entryVal` converts from the frontend's `_Atomic int` incoming
+in round 6, killed by `hoisted_unsafe_rejected`. Round 7: `&a[k]` is
+accepted up to one past the end, as `a + k` is (6.5.3.2p3), and a
+converted index only when the constant is in 0..127, so its value is
+kept by every integer conversion (6.3.1.3p1;
+`(unsigned int)(signed char)255` is refused): `s1-hoisted-idx-conv` and
+`s1-hoisted-addr-one-past` were added, killed by
+`hoisted_unsafe_rejected`. `entryVal` converts from the frontend's `_Atomic int` incoming
 type of a K&R `_Atomic _Bool` parameter too: `atom-entry-atomic-incoming`
 was added. Codex round 2: `layoutStores` is a natural merge sort
 (`storeRuns`, `mergeStores`), so `s1-init-order-no-sort` got a new hunk
@@ -4952,6 +4960,8 @@ killed in their named tests.
 | `s1-hoisted-block` | Frontend/Slice | Slice.checkStmt: a block's values evaluated before the stores of the object they name are not looked at | tests/lean/IntakeTests `init_hoisted_rejected` | the hoisted-value guards |
 | `s1-hoisted-reads` | Frontend/Slice | Slice.hoistedSelfRef?: a hoisted value that is an address that cannot be undefined (`Expr.hoistSafe`) is refused | tests/lean/IntakeTests `init_hoisted_rejected` | |
 | `s1-hoisted-unsafe-add` | Frontend/Slice | Slice.Expr.hoistSafe: a hoisted pointer addition of a constant is taken to be defined past one past the end | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
+| `s1-hoisted-idx-conv` | Frontend/Slice | Slice.Expr.constIdx?: a converted index is taken at its unconverted value | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
+| `s1-hoisted-addr-one-past` | Frontend/Slice | Slice.Expr.hoistSafe: `&` of a subscript one past the end is refused | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
 | `s1-hoisted-names` | Frontend/Slice | Slice.hoistedSelfRef?: a value naming the object the run after it initialises is not taken for a hoisted one | tests/lean/IntakeTests `init_hoisted_rejected` | |
 | `s1-asm-shared-forbidden` | Frontend/Slice | Slice.ExprNode.forbidden?: a reference through another name of a shared symbol is not forbidden | tests/lean/IntakeTests `asm_shared_rejected` | |
 | `s1-asm-shared-node` | Frontend/Slice | Slice.checkNode: a reference through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |

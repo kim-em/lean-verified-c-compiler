@@ -154,7 +154,8 @@ theorem OfAbiList.shapes {T cs es m ts as m' vs} (h : OfAbiList T cs es m ts as 
 
 /-- The ABI values an event carries, but a call in's arguments: the
 arguments of a call out, the result of a return to the environment, a
-volatile access's value, what an `asm` block receives, the result of a
+volatile access's value (both the old and the new value of a volatile
+atomic exchange, `volRMW`), what an `asm` block receives, the result of a
 return from the environment and an `asm` block's outputs. Only a call
 in's arguments may be `unread` (`AbiVal.isUnread`). -/
 def Event.abiVals : Event → List AbiVal

@@ -705,8 +705,11 @@ theorem cba_atomic_not_ub (E : EnvSpec) {m args kids p fps b blk}
 
 /-- `void cbka(x) _Atomic enum c x; {}`, old-style, of unit 1 of `L2b`:
 `enum c` is entry 2 of `enums`, a packed enumeration of compatible type
-`unsigned char`, and the frontend leaves the incoming type of an atomic
-parameter unpromoted. -/
+`unsigned char`. Hand-built: its incoming type is the unpromoted
+`_Atomic enum c` that the frontend gave before lean-c-frontend 1c6036c
+(#143); the pinned frontend gives `_Atomic int` for this packed
+enumeration (its compatible type promotes), so these fixtures test the
+rule (`IntEnumCall`) on a shape the pinned frontend no longer emits. -/
 def cbkaBody : FunctionBody :=
   { params := #[⟨{ name := "x", type := .mk (.atomic (.enum 2) 1 1) {} none, align := 1, loc := default },
       .mk (.atomic (.enum 2) 1 1) {} none, false, none⟩],

@@ -280,6 +280,26 @@ private def sharedCallSrc : String :=
   "# 1 \"/usr/include/h.h\" 1 3\nstatic int hh(void) { return 1; }\ninline int k2(void) __asm__(\"kk\");\n" ++
   "inline int k2(void) { return hh(); }\n# 2 \"t.c\" 2\nint f(void) { return k(); }\n"
 
+/-- The kept inline body's other dependencies: a header function returning
+`double` that only it calls, and a header object of type `double` that
+only it reads, are kept and refused (`slice.type`, newly refused: main
+discarded the body; #368). -/
+private def sharedDblFnSrc : String :=
+  "int k(void) __asm__(\"kk\");\nint k(void) { return 0; }\n" ++
+  "# 1 \"/usr/include/h.h\" 1 3\nstatic double hd(void) { return 1.0; }\ninline int k2(void) __asm__(\"kk\");\n" ++
+  "inline int k2(void) { return hd() != 0; }\n# 2 \"t.c\" 2\nint f(void) { return k(); }\n"
+
+private def sharedDblObjSrc : String :=
+  "int k(void) __asm__(\"kk\");\nint k(void) { return 0; }\n" ++
+  "# 1 \"/usr/include/h.h\" 1 3\nstatic double xd = 1.0;\ninline int k2(void) __asm__(\"kk\");\n" ++
+  "inline int k2(void) { return xd != 0; }\n# 2 \"t.c\" 2\nint f(void) { return k(); }\n"
+
+/-- An unused header function and an inline definition under another
+name of its symbol: both removed. -/
+private def sharedUnusedFnSrc : String :=
+  "# 1 \"/usr/include/h.h\" 1 3\nstatic int k(void) __asm__(\"kk\");\nstatic int k(void) { return 0; }\n" ++
+  "inline int k2(void) __asm__(\"kk\");\ninline int k2(void) { return 1; }\n# 2 \"t.c\" 2\nint f(void) { return 0; }\n"
+
 /-- `prune` keeps the other `__asm__` names of a symbol with their entry,
 and removes them with it, so the unit it keeps stays well typed (the
 frontend's `checkWellTyped`, which the driver runs on it). -/
@@ -295,6 +315,12 @@ theorem prune_shared_names : True := by
         some ((["k2"], []), (["k2"], []))] do
       throwError m!"got {repr n}"
     unless intakeWT? sharedObjUsedSrc == some ([], true) do throwError "the used object's unit"
+    let d := [sharedDblFnSrc, sharedDblObjSrc].map fun src =>
+      (intakeWT? src).map fun (ids, wt) => (ids.contains "slice.type", wt)
+    unless d == [some (true, true), some (true, true)] && intakeWT? sharedUnusedFnSrc == some ([], true) do
+      throwError m!"the body's dependencies: got {repr d}"
+    unless sharedNames? sharedUnusedFnSrc == some ((["k2"], []), ([], [])) do
+      throwError m!"the unused function's other name: got {repr (sharedNames? sharedUnusedFnSrc)}"
   trivial
 -- Used, directly or through another helper: kept and checked.
 #guard (intake? (sysHdr ++ "int f(double d) { return h_cls(d); }\n")).map (fun r =>
@@ -849,12 +875,12 @@ theorem range_hoisted_accepted :
     (none, true) := by
   have h₁ : replicatedAt? [.store #[.element 0] (tmpRead "__initv.0"), .store #[.element 1] (tmpRead "__initv.1")] = none := by
     unfold replicatedAt?
-    rw [show List.filterMap _ _ = [] by simp [Expr.initPure, Expr.hoistedRead, Expr.readsNothing, ExprNode.readsNothing, tmpRead, intQ] <;> decide]
+    rw [show List.filterMap _ _ = [] by simp [Expr.initPure, Expr.hoistedRead, tmpRead, intQ] <;> decide]
     dsimp only; rw [List.mergeSort_nil]; rfl
   have h₂ : (replicatedAt? [.store #[.element 0] (tmpRead "y"), .store #[.element 1] (tmpRead "y")]).isSome := by
     unfold replicatedAt?
     rw [show List.filterMap _ _ = [(tmpRead "y").loc, (tmpRead "y").loc] by
-      simp [Expr.initPure, Expr.hoistedRead, Expr.readsNothing, ExprNode.readsNothing, tmpRead, intQ] <;> decide]
+      simp [Expr.initPure, Expr.hoistedRead, tmpRead, intQ] <;> decide]
     dsimp only; rw [sort_two]; rfl
   rw [h₁, h₂]
 
@@ -872,16 +898,25 @@ theorem init_order_hoisted_read : True := by
     unless r == ([], ["slice.init-order"], ["slice.init-order"]) do throwError m!"got {repr r}"
   trivial
 
-/-- A hoisted address is refused when it may be undefined (an addition
-past one past the end, or a subscript at the end, of a fixed-length
-array) and accepted within the array (`Expr.hoistSafe`): the frontend
+/-- A hoisted address is refused when it may be undefined (an addition,
+or `&` of a subscript, past one past the end of a fixed-length array, or
+an index whose conversions change it: `(unsigned int)(signed char)255`
+is 4294967295) and accepted within the array, one past the end included
+(`Expr.hoistSafe`): the frontend
 evaluates it before the initialisers before it, which may end the
 execution (`first()` trapping), as GCC's order would before it. -/
 theorem hoisted_unsafe_rejected : True := by
   run_tac do
     let pre := "int first(void); struct S { int a[2]; int *p; }; int f(void) { struct S s = {{first(), 0}, "
-    let r := ["s.a + 3", "&s.a[2]", "s.a + 2", "&s.a[1]"].map fun v => ids? (pre ++ v ++ "}; return s.a[0]; }")
-    unless r == [some ["slice.init-order"], some ["slice.init-order"], some [], some []] do
+    -- 255 is within `int a[256]`; converted, it is not
+    let pre256 := "int first(void); struct S { int a[256]; int *p; }; int f(void) { struct S s = {{first(), 0}, "
+    let w := ["s.a + (unsigned int)(signed char)255", "&s.a[(unsigned int)(signed char)255]", "s.a + 255",
+      "&s.a[255]"].map fun v => ids? (pre256 ++ v ++ "}; return s.a[0]; }")
+    unless w == [some ["slice.init-order"], some ["slice.init-order"], some [], some []] do
+      throwError m!"conversions: got {repr w}"
+    let r := ["s.a + 3", "&s.a[3]", "s.a + 2", "&s.a[2]", "&s.a[1]",
+      "s.a + (long)1"].map fun v => ids? (pre ++ v ++ "}; return s.a[0]; }")
+    unless r == [some ["slice.init-order"], some ["slice.init-order"], some [], some [], some [], some []] do
       throwError m!"got {repr r}"
   trivial
 

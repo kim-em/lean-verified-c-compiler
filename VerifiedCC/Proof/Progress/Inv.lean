@@ -71,9 +71,11 @@ def NodeOK (T : Target) (n : ExprNode) (ty : QualType) : Prop :=
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false) ∨
     ∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe
 
-/-- The operands a sequenced operator evaluates after its first (for
+/-- The operands a sequenced operator evaluates after its first: for
 pointer arithmetic on a pointer to a variable length array, the element
-size, after both operands: `Red.vmStride`). -/
+size, after the pointer operands (both, or the one of `++`/`--`:
+`Red.vmStride`, `vmIncDecStride`); for a VLA type name, `rest`, after
+the bound is set (`Red.vlaBoundL`). -/
 def seqRest : ExprNode → List Ast.Expr
   | .logAnd _ b | .logOr _ b | .comma _ b => [b]
   | .cond _ t e => [t, e]

@@ -3997,9 +3997,12 @@ typedef that sets no bound (*Excluded* below).
   that `size_t` holds in the bound, as `Step.vlaBoundV` does at a
   declarator (`vla_bound_expr_stores`), and evaluates `rest`, sequenced
   after it as a comma's second operand is (6.7.6.2p5). A value that is 0
-  or negative, too large or indeterminate has no step, and the node is
-  a redex of the slice, so this is undefined (6.7.6.2p5;
-  `vla_bound_expr_zero_no_step`). The node's value is `rest`'s, an
+  or negative has no step, undefined by 6.7.6.2p5, which asks a positive
+  value; one too large for the hidden `size_t` bound (`InRange`) or
+  indeterminate has no step either, a restriction of the model (C17 asks
+  `size_t` to hold the result of `sizeof`, 6.5.3.4p4, not the bound).
+  The node is a redex of the slice, so each is undefined
+  (`vla_bound_expr_zero_no_step`, `vla_bound_expr_bad_ub`). The node's value is `rest`'s, an
   rvalue, with the size's accesses kept in its footprint
   (`vla_bound_expr_value`). For a type name the frontend emits the node
   exactly when the type name has a bound of its own to evaluate: for a
@@ -4173,15 +4176,21 @@ keep every refusal in this list, or fix its cause and drop the refusal
 with its entry here. The dedicated refusals are `vlaExitRetStmtExpr`
 and `ExprNode.vmPtrDiffFixed` (`Frontend/Slice.lean`), and the packed
 and flexible-member refusals of `Slice.compShallowOk`. Three VLA cases
-have none, and only `slice.vla` keeps them out; lifting it requires a
-fix or a new refusal for each: the builtin between a pointer update's
-read and its deferred store, below
-([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319);
-test `SemTestsVla.vm_rmw_builtin_steps`); the volatile VLA pointer's
-`p += e`, which reads last only and so loses the defined early-read
-execution (*Known imprecisions*, [c17-93](#c17-93);
-[#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320));
-and the `sizeof` operand below.
+have no dedicated refusal; lifting `slice.vla` requires a fix or a new
+refusal for each:
+1. the builtin between a pointer update's read and its deferred store,
+   below ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319);
+   test `SemTestsVla.vm_rmw_builtin_steps`), kept out by `slice.vla`
+   only;
+2. the volatile VLA pointer's `p += e`, which reads last only and so
+   loses the defined early-read execution (*Known imprecisions*,
+   [c17-93](#c17-93);
+   [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)),
+   kept out by `slice.vla` and, independently, by `slice.type`, which
+   refuses a volatile pointer to a VLA (tests/lean/IntakeTests.lean, the
+   `int (*volatile p)[n]` guard);
+3. the non-volatile `sizeof *p` elision below, kept out by `slice.vla`
+   only (lean-c-frontend #219).
 (The pointer-update refusals `ExprNode.vmRmwUnsafe`, `Stmt.vmRmwCall`
 and `ExprNode.vmAtomicPtrAdd`, and the entries for the `asm` jump, the
 `void` statement expression and the `volatile` pointer update, went with
@@ -5944,15 +5953,18 @@ own provenance either way (`cas_writeback_success`,
 gives no operands for them and every `AtomicStep` rule, `AtomicNodeIn`
 and `AtomicUBSome` ask `buffer = false`, so a program that reaches one
 is stuck.
-With the frontend before 1c6036c the same-typed generic builtins were
-value-form nodes with these rules, so the C semantics now covers fewer
-programs; the theorems cover the same ones, as the intake refuses every
+With the frontend before 1c6036c the same-typed generic builtins on a
+lock-free object, with a constant order and a non-volatile buffer, were
+value-form nodes with these rules (an `__int128` object, a run-time
+order or a volatile buffer gave a `libatomic` call then as now), so the
+C semantics now covers fewer programs, those cases only; the theorems cover the same ones, as the intake refuses every
 atomic node (`slice.atomic`). Rules for the buffer forms are to be
 added, leaving those of the value forms as they are. *Less defined than
 C17 (7.17.7.1 to 7.17.7.4): kept out by* `slice.atomic` (and, in the
 driver, `profile.atomics`): a buffer-form load, store, exchange or
-compare-exchange (GCC's `atomic_load` and the others on a matching
-object) is stuck where C17 defines it (IntakeTests `__atomic_load(&x,
+compare-exchange (GCC's `atomic_load` and the others on a lock-free
+object with a constant order and a matching non-volatile buffer, the
+cases that elaborate to `buffer = true`) is stuck where C17 defines it (IntakeTests `__atomic_load(&x,
 &out, 0)` refused as `slice.atomic`).
 
 **Types.** `_Atomic T` is `CType.atomic T size align`, with the
@@ -6086,7 +6098,9 @@ fixed in lean-c-frontend 83f9764; `frontend_runtime_order_evaluated`).
 The same holds of a non-constant `weak` argument (an operand of the GNU
 builtins, not of C17's functions) of a sized compare-exchange
 (`__atomic_compare_exchange_n`, and the generic `__atomic_compare_exchange`
-on a lock-free size): the frontend makes the operation strong (which C
+on a size of 1, 2, 4, 8 or 16 bytes, `__int128` included, which is not
+lock-free on the baseline target: GCC 11 evaluates `w++` and then calls
+`__atomic_compare_exchange_16`): the frontend makes the operation strong (which C
 allows, 7.17.7.4p5) and evaluates the argument, so in
 `__atomic_compare_exchange_n(&x, &e, w++, w, 5, 5)` the read of `w` is there and the call's undefined behaviour
 (6.5p2) is seen (kim-em/lean-c-frontend#158, fixed in 83f9764;
@@ -6095,8 +6109,8 @@ defined than C17 (6.5p2, 6.5.5p5):* the pinned frontend before 83f9764
 dropped a side-effect-free order expression and a plain order read, so
 that their undefined behaviour was not seen; since #152 and #158 they are
 evaluated, and the item is withdrawn. One case remains as GCC has it:
-the generic `__atomic_compare_exchange` on a size that is not lock-free
-(a three-byte structure) is a `libatomic` call that takes no `weak`, and
+the generic `__atomic_compare_exchange` on another size (a three-byte
+structure) is an unsized `libatomic` call that takes no `weak`, and
 the frontend drops that argument, `w++` included, as GCC 11 does
 (`Elab.Body`; no update of `w`). On a fetch of
 an object that is not lock-free it makes a compare-exchange loop of
@@ -8145,8 +8159,10 @@ symbol (`Sym`) and `name : Option String` the C name it is made through,
 that an `__asm__` label makes share the symbol (`int g __asm__("f");`
 beside `int f;`, an entry of `Program.sharedGlobals` or
 `Program.sharedFunctions`). The design: the identity of the referenced
-entity is the symbol, and its linkage and attributes come from the
-symbol's entry, never from the name the reference goes through. The rules
+entity is the symbol, and its linkage comes from the symbol's entry
+(`declLinkage P s`), never from the name the reference goes through.
+Declaration information specific to the other name (`_Noreturn` on its
+declaration, for example) is left to the follow-up that admits `some n`. The rules
 take `name = none` only (`Red.globalVar`; the callee resolution and the
 renaming of symbol resolution in `LinkAttrs.lean`, `directCallee`,
 `mapExpr`), and the intake refuses a reference through another name
@@ -10124,7 +10140,7 @@ that will read the fields, with their further values, come later
 | [Volatile accesses](#c17-124) | 6.7.3p6, 6.5.16p3 | cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object |
 | [Volatile read-modify-write](#c17-61) | 6.5.16p3 | re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either) |
 | [Volatile read-modify-write](#c17-62) | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |
-| [Atomics](#c17-63) | 6.5p2, 6.5.5p5 | (withdrawn: lean-c-frontend 83f9764 evaluates every non-constant order, and the GNU `weak` operand of a sized or lock-free compare-exchange, #152, #158; the generic non-lock-free `libatomic` path drops `weak`, as GCC does) |
+| [Atomics](#c17-63) | 6.5p2, 6.5.5p5 | (withdrawn: lean-c-frontend 83f9764 evaluates every non-constant order, and the GNU `weak` operand of a sized compare-exchange, `_n` or of 1, 2, 4, 8 or 16 bytes, `__int128` included, #152, #158; the unsized generic `libatomic` call, of another size, drops `weak`, as GCC does) |
 | [Atomics](#c17-64) | 7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2, 7.17.8.2p2 | treating an atomic operation as unreachable because its runtime order argument is one the operation does not allow, as the frontend's helper call reaches no order check, and likewise for `atomic_flag_clear_explicit(p, order)` with a runtime `memory_order_acquire` on an environment's `atomic_flag`, whose `__atomic_clear` the frontend's `memOrderOf` turns into a `seq_cst` store that `AtomicStep.store` accepts |
 | [Atomics](#c17-65) | 7.1.4p1 | treating an otherwise valid compare-exchange with a read-only `*expected` that cannot fail as unreachable (a weak one whose spurious failure would write `*expected` stays undefined, `AtomicUBSome.casFailBack`) |
 | [Atomics](#c17-66) | 7.1.4p1, 6.3.2.1p2 | treating a value operand of C17's by-value atomic functions (the value stored or exchanged, a compare-exchange's `desired`) whose evaluation or passing is undefined (an indeterminate value where 6.3.2.1p2 applies, a dangling pointer) as unreachable (an unspecified value, such as a byte read through `unsigned char *` from uninitialised allocated storage, is a valid operand and not this case); the pointers to `object` and `expected` must still resolve to live storage (`Mem.AStore`) |
@@ -10192,13 +10208,13 @@ that direction are under *Restrictions of the supported domain* and
 | Structures and unions | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | Volatile accesses | 6.7.9p19 | `slice.volatile-designator` (tests/intake/reject/volatile-designator.c, `vol_designators`) |
-| Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`; tests/intake/reject/init-hoisted.c, init-hoisted-read.c, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
+| Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`: `a + k` and `&a[k]` up to one past the end, 6.5.3.2p3, a converted constant index only in 0..127, 6.3.1.3p1; tests/intake/reject/init-hoisted.c, init-hoisted-read.c, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
 | Atomics | 7.17.7, 6.7.3p6 | `profile.atomics` (the frontend's profile; tests/intake/reject/atomic-call-cast-away-volatile.c) |
-| Atomics (buffer forms, no rule) | 7.17.7.1–7.17.7.4 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
+| Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer) | 7.17.7.1–7.17.7.4 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
 | Atomics | 6.5.2.2p4, 7.17.5.1 | blocking: the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items |
-| [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.3.2.3p6, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; one case has no dedicated refusal, so only `slice.vla` keeps it out: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`); the volatile early read is the next row |
-| [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
+| [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.3.2.3p6, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; three cases have no dedicated refusal (the list in *Lifting `slice.vla`*): a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)) and the non-volatile `sizeof *p` elision (lean-c-frontend #219) |
+| [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 
 
 ## Restrictions of the supported domain
@@ -10815,15 +10831,18 @@ checked for compatibility (*Type compatibility*).
   not only fewer defined outcomes: undefined executions are missed. The
   update of a volatile pointer to a variable length array, `p += e`
   (`VolRMW.vmPtrCompound`), reads last too, an order its earlier
-  frontend form `p = p + e` did not impose: with `u.p` such a pointer
-  overlaid by two `unsigned` words of a union, `*(int (*volatile *)[n])&u.p
-  += (u.w[0] = 0, u.w[1] = 0, 1)` reads the null pointer the writes leave
-  and is undefined (6.5.6p8), where C17 also allows the read of the
-  pointer before them, an execution with no conflict, which advances it
-  by a row and is defined. That defined execution is lost: the
+  frontend form `p = p + e` did not impose. A union member cannot have a
+  variably modified type (6.7.2.1p9; the frontend refuses it,
+  `decl.vm-member`), so take `union { int (*volatile p)[2]; unsigned
+  w[2]; } u` with `u.p` pointing to the first row of an `int[3][2]`
+  array, and `n == 2`: `*(int (*volatile *)[n])&u.p += (u.w[0] = 0,
+  u.w[1] = 0, 1)` updates `u.p` through a volatile pointer-to-VLA lvalue.
+  Read last, it reads the null pointer the writes leave and is undefined
+  (6.5.6p8); C17 also allows the read before the writes, an execution
+  with no conflict, which advances `u.p` by one row and is defined. That defined execution is lost: the
   semantics has only the undefined one (main's form had both). The fix
   is follow-up
-  [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320). <a id="c17-93"></a>*More defined than C17 (6.5.16.2p3, 6.5p2): forbids* treating as undefined an execution whose conflict arises only in the order that makes a volatile or bit-field compound assignment's read before its right operand's side effects, and returning that order's result: with `g.i` zero in a union of `int i` and a volatile byte `c`, `g.c += (g.i = 2, 1)` yields 3 (`VolRMW.compound` waits for the right operand), where C17 also allows 1. *Less defined than C17 (6.5.16.2p3, 6.5.6p8): kept out by* `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`), until #320: a volatile pointer to a VLA's `p += e` (`VolRMW.vmPtrCompound`) reads last only, so an execution defined only in the early order (the union example above) is undefined.
+  [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320). <a id="c17-93"></a>*More defined than C17 (6.5.16.2p3, 6.5p2): forbids* treating as undefined an execution whose conflict arises only in the order that makes a volatile or bit-field compound assignment's read before its right operand's side effects, and returning that order's result: with `g.i` zero in a union of `int i` and a volatile byte `c`, `g.c += (g.i = 2, 1)` yields 3 (`VolRMW.compound` waits for the right operand), where C17 also allows 1. *Less defined than C17 (6.5.16.2p3, 6.5.6p8): kept out by* `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`) and, independently, `slice.type` (the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until #320: a volatile pointer to a VLA's `p += e` (`VolRMW.vmPtrCompound`) reads last only, so an execution defined only in the early order (the union example above) is undefined.
 * **Early reads with a builtin or call left.** A compound assignment's
   read is made early only with no builtin, statement expression or
   atomic operation left in its right operand, counting both arms of `?:`
@@ -11198,8 +11217,11 @@ checked for compatibility (*Type compatibility*).
   cannot be undefined (`Slice.Expr.hoistSafe`: names, members, `&`, the
   decay of an array or function designator, and a constant index into a
   decayed array of a fixed length, up to one past its end for an
-  addition and before it for a subscript), so `.x = &s.y` and `&s.a[1]`
-  stay accepted (`Slice.checkHoisted`, `slice.init-order`;
+  addition and for `&a[k]` (6.5.3.2p3), and before it for a subscript
+  that is read; a converted index only when the constant is in 0..127,
+  which every integer conversion keeps (6.3.1.3p1), so
+  `(unsigned int)(signed char)255` is refused), so `.x = &s.y`,
+  `&s.a[1]` and `&s.a[2]` of an `int a[2]` stay accepted (`Slice.checkHoisted`, `slice.init-order`;
   `init_hoisted_rejected`, `hoisted_unsafe_rejected`,
   tests/intake/reject/init-hoisted.c, init-hoisted-read.c), following
   GCC (decision 43); main, before the frontend hoisted, admitted
@@ -11841,8 +11863,11 @@ checked for compatibility (*Type compatibility*).
   rules should copy bytes, as the failed compare-exchange's write-back
   does (`Mem.CasWriteBack`, `cas_ptr_writeback_bytes`). A
   matching-buffer `atomic_load` (and store, exchange and
-  compare-exchange) through GCC's `<stdatomic.h>`, which the value-form
-  rules covered before 1c6036c, is now stuck, less defined than C17
+  compare-exchange) through GCC's `<stdatomic.h>` on a lock-free object,
+  with a constant order and a non-volatile buffer (the cases that
+  elaborate to `buffer = true`; an `__int128` object, a run-time order or
+  a volatile buffer gives a `libatomic` call, as before 1c6036c), which
+  the value-form rules covered before 1c6036c, is now stuck, less defined than C17
   (7.17.7.1 to 7.17.7.4). The intake refuses atomics (`slice.atomic`;
   IntakeTests `__atomic_load(&x, &out, 0)`), so none of this reaches the
   compiler.

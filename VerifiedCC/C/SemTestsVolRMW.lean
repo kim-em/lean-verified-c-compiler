@@ -1317,13 +1317,16 @@ theorem vol_vm_ptr_add_oob_step (E : EnvSpec) (log : List Event) (a : Act) (k : 
   .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here ⟨rfl, rfl⟩ .refl
     (.inl ⟨_, .mk rfl rfl memR_load (.known rfl rfl rfl) memR_volAbi, rfl⟩) vol_vm_ptr_add_oob_no_step
 
-/-- **`p++` by a row of 36 bytes steps out of the 24-byte `x`** (C17
-6.5.6p8): no step, so undefined (`Step.exprUB`, `vm_rmw_inSlice`); of a
+/-- `int (*p)[9]`'s rows: 36 bytes, the element size as written. -/
+def szE36 : Ast.Expr := .mk (.intConst 36) (.mk (.int .ulong) {} none) .rvalue default
+
+/-- **`p++` by a row of 36 bytes steps out of the 24-byte `x`** (`p`
+pointing to rows of 9 `int`s, its element size `szE36`; C17 6.5.6p8): no step, so undefined (`Step.exprUB`, `vm_rmw_inSlice`); of a
 `volatile` pointer, no volatile step either, so the read's event, then
 `.wrong`, and no write (`Step.volRMWUB`). -/
 theorem vm_ptr_inc_oob (a : Act) (r' : RExpr) (m' : Mem) :
-    ¬ Red ⟨L, a⟩ (.op (vmIncN false (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []]) memR r' m' := by
-  suffices H : ∀ r' m', Red ⟨L, a⟩ (.op (vmIncN false (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []])
+    ¬ Red ⟨L, a⟩ (.op (.vmPtrIncDec false true (lv ptrTy) szE36) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []]) memR r' m' := by
+  suffices H : ∀ r' m', Red ⟨L, a⟩ (.op (.vmPtrIncDec false true (lv ptrTy) szE36) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []])
       memR r' m' → (∀ st e, r' ≠ .pend st e) → False by
     intro h
     by_cases hp : ∃ st e, r' = .pend st e
@@ -1354,7 +1357,7 @@ theorem vm_ptr_inc_oob (a : Act) (r' : RExpr) (m' : Mem) :
         | ptrInts hw => rw [memR_whole] at hw; cases hw
 
 theorem vol_vm_ptr_inc_oob_no_step :
-    ¬ ∃ evs r' m', VolRMW T (.op (vmIncN false (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []])
+    ¬ ∃ evs r' m', VolRMW T (.op (.vmPtrIncDec false true (lv vptrTy) szE36) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []])
       memR evs r' m' := by
   rintro ⟨evs, r', m', h⟩
   cases h with
@@ -1384,7 +1387,7 @@ theorem vol_vm_ptr_inc_oob_no_step :
         | ptrInts hw => rw [memR_whole] at hw; cases hw
 
 theorem vol_vm_ptr_inc_oob_step (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
-    Step L E log (.expr (.op (vmIncN false (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []])
+    Step L E log (.expr (.op (.vmPtrIncDec false true (lv vptrTy) szE36) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []])
       .discard k a [] memR) none (.emit [.vol false 16 (.mk 64 32)] .wrong) :=
   .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here ⟨rfl, rfl⟩ .refl
     (.inl ⟨_, .mk rfl rfl memR_load (.known rfl rfl rfl) memR_volAbi, rfl⟩) vol_vm_ptr_inc_oob_no_step

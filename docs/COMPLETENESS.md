@@ -107,7 +107,7 @@ refusal, `slice.type` for a `double` one), and a system-header
 `static` object it alone reads (`slice.type` for a `double` one).
 These refusals are new: main admitted the three. Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
-while keeping the unit well typed.
+while keeping the unit well typed (#368).
 
 ## Refusals kept for agreement with GCC
 
@@ -149,13 +149,16 @@ while keeping the unit well typed.
   (if it traps, GCC's execution is defined). So the intake refuses such a
   value unless it is an address whose evaluation cannot be undefined
   (`Slice.Expr.hoistSafe`: names, members, `&`, decays, and a constant
-  index into a fixed-length array within its bounds; `.x = &s.y` and
-  `&s.a[1]` are accepted; `hoisted_unsafe_rejected`).
+  index into a fixed-length array within its bounds, `&a[k]` and `a + k`
+  up to one past the end (6.5.3.2p3); a converted index only when the
+  constant is in 0..127, which every integer conversion keeps, 6.3.1.3p1,
+  so `(unsigned int)(signed char)255` is refused; `.x = &s.y`, `&s.a[1]`
+  and `&s.a[2]` on an `int a[2]` are accepted; `hoisted_unsafe_rejected`).
   This refuses programs main admitted before the frontend hoisted
   (`int a[2] = {1, a[0]};`, whose steps then evaluated `a[0]` in place,
   after the store of 1, and the trap example). Lifting it needs the frontend to keep the value
   in place or to mark the hoisting (kim-em/lean-c-frontend#233), or the
-  semantics to give GCC's order.
+  semantics to give GCC's order (#368).
   A C local named `__initv` that shadows another, which the frontend
   renames `__initv.N`, the temporaries' form, is refused with it
   (`Slice.isUserInitvName`, `user_initv_rejected`), so that its read does

@@ -437,7 +437,9 @@ among them as written, conservatively. A node of a variable length array
 (`vmKids`: `vlaSizeof`, `vmPtrAdd`, `vmPtrDiff`, `vmPtrCompoundAssign`,
 `vmPtrIncDec`) is checked on its operands, and, before its element size
 is started (`Red.vmStride`, `Red.vmCompoundStride`, `Red.vmIncDecStride`: as many
-operands as `vmKids` has), on that size, as written. -/
+operands as `vmKids` has), on that size, as written; with a held read
+(`heldRead`), on that size as written too, also once it is started,
+conservatively (the frontend's element sizes read only saved bounds). -/
 def RExpr.earlyOk (calls : Bool) : RExpr → Bool
   | .src e => exprEarlyOk calls e
   | .val .. | .loc .. => true
@@ -2326,8 +2328,9 @@ has a volatile member. -/
   after it as the second operand of a comma is (the node is an ordinary
   subexpression otherwise: `size` is unsequenced with its siblings, so
   `sizeof(int[i++]) + i` is undefined, 6.5p2). A size that is not
-  positive, that `size_t` cannot hold or that is indeterminate has no
-  step: undefined (6.7.6.2p5; `NodeInSlice`). -/
+  positive (6.7.6.2p5), that `size_t` cannot hold (a restriction of the
+  model: the bound object is a `size_t`) or that is indeterminate (the
+  model asks an integer value) has no step: undefined (`NodeInSlice`). -/
   | vlaBoundL {x size rest ty n fp m b lv kb c al m'} : X.act.locals x = some b → X.act.localVar x = some lv →
       0 < n → lv.type.ty = .int kb → InRange X.L.target kb n → accessOf X.L.target lv.type = some (c, al) →
       m.Initialise c al (.blk b 0) (.int (convInt X.L.target kb n)) b 0 m' →

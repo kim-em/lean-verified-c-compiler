@@ -1835,7 +1835,7 @@ Title: `[from lean-verified-c-compiler] Reject (or record) #pragma STDC FENV_ACC
 > **From:** `lean-verified-c-compiler`. The floats slice of its
 > milestone 4 can proceed with a trust assumption until this lands.
 >
-> **What:** `elabPragma` (`CFrontend/Elab/Types.lean` at the time; `LeanCFrontend/Elab/Types.lean` since 521a0a90) accepts every
+> **What:** `elabPragma` (`CFrontend/Elab/Types.lean`) accepted every
 > `#pragma STDC …` silently. `FP_CONTRACT` and `CX_LIMITED_RANGE` are
 > safe to ignore. `FENV_ACCESS ON` is not (C11 7.6.1): the program then
 > relies on the status flags and the dynamic rounding mode, which the
@@ -1850,6 +1850,10 @@ Title: `[from lean-verified-c-compiler] Reject (or record) #pragma STDC FENV_ACC
 > accepted program.
 >
 > This is AI-generated (Claude Code).
+
+Now (lean-c-frontend 521a0a90, `LeanCFrontend/Elab/Types.lean`): a
+misplaced `FENV_ACCESS` pragma is diagnosed, and a valid one is
+recorded in the AST.
 
 **R6, to `kim-em/lean-hardware-float`.**
 Title: `[from lean-verified-c-compiler] Confirm the floating-point entries of the shared target profile (docs/PROFILE.md v0)`

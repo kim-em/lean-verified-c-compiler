@@ -1249,8 +1249,10 @@ inductive VolStep : RExpr → Mem → Event → RExpr → Mem → Prop
 
 /-- Atomics: an atomic load, store or exchange of a volatile object (docs/C-SEMANTICS.md,
 *Atomics*): the atomic access (`AtomicStep`), which is also a volatile
-access, so one step makes both, with the event of `VolStep` (the object's
-address, revealed, and the value read or written as an ABI value). An
+access, so one step makes both, with one event: for a load or a store
+that of `VolStep` (the object's address, revealed, and the value read or
+written as an ABI value), for an exchange `Event.volRMW` (the address,
+the old value and the new). An
 indeterminate value, or a pointer to a dead object, has no ABI value: the
 access is undefined, as for `VolStep`. -/
 inductive AtomicVolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem → Prop

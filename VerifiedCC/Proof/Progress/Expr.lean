@@ -655,9 +655,10 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
 
 /-- **A read-modify-write in progress can go on**: at a pending store, a
 redex of the slice; at a compound with its read held, a position in its
-right operand (`decomp`), or the compound itself, which gives the read
-up when a call is ready there (`Red.compoundDrop`), or has all its
-operands evaluated. -/
+right operand (`decomp`) or, for `+=` or `-=` on a pointer to a VLA with
+its index ready, in its element size, or the compound itself, which
+gives the read up when a call is ready there (`Red.compoundDrop`,
+`Red.vmCompoundDrop`), or has all its operands evaluated. -/
 theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
     (hN : ∀ r', ∃ e', Plug e N r' e') (hr : N.rmwHere = true) :
     ∃ r₀, (∀ r', ∃ e', Plug e r₀ r' e') ∧

@@ -139,8 +139,9 @@ def emitted1 := emitUnit opts1 unit1 spillAll
 -- `Open.localLabel`). The tag `unit-1`, which is not a plain label, gives
 -- names the printer quotes in instruction operands (lean-verified-asm
 -- 0c65452, `Arch.quotesInstrNames`), so the checker accepts the unit and
--- `emit` succeeds. (A tag with a character no symbol name may have, such
--- as `@`, the checker refuses.)
+-- `emit` succeeds. (In a unit where the tag appears in an internal
+-- symbol's name, as here, a tag with a character no symbol name may have,
+-- such as `@`, the checker refuses.)
 #guard (emit { unitTag := "unit-1", profile := VerifiedCC.C.Profile.base } unit1 spillAll).toOption.isSome
 #guard (((emitUnit { unitTag := "unit-1", profile := VerifiedCC.C.Profile.base } unit1 spillAll).asm.print).splitOn "\n").contains
   "\tcall \"unit-1.twice\""
@@ -191,8 +192,9 @@ theorem large_offsets_sweep : True := by
 -- Data words with negative and positive offsets, symbols defined elsewhere,
 -- and calls to names that are not plain (`-`, a leading `$`): the x86-64
 -- printer quotes them in instruction operands (lean-verified-asm 0c65452),
--- so the checker accepts them; of otherwise valid names in a direct call,
--- only one ending in `\` is refused there (`backslashNameInInstr`), and
+-- so the checker accepts them; the remaining restriction on quoting a
+-- name in an instruction is a trailing `\` (`backslashNameInInstr`; the
+-- checker's other checks, of reserved symbols say, still apply), and
 -- then `emit` fails with its one internal error rather than producing a
 -- bad program.
 def callBlock (fname : String) : Mx.Block :=

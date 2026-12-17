@@ -221,7 +221,8 @@ def retNodeOf (src : String) : Except String String :=
 
 /-- The tree of an expression: its nodes (variables by name, constants
 by value, the nodes the tests look at by kind, the others `_`) with
-their operands, conversions skipped. -/
+their operands: an lvalue conversion as `rd(...)`, the other conversions
+skipped. -/
 partial def shape (e : Ast.Expr) : String :=
   match e.node with
   | .conv .lvalue e' _ _ => s!"rd({shape e'})"

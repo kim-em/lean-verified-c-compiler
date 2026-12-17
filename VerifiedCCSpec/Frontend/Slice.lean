@@ -1276,11 +1276,17 @@ def initOf? : Stmt → Option (String × Array InitStep)
   | _ => none
 
 /-- An integer constant, possibly converted (an index converted to
-`ptrdiff_t`). -/
+`ptrdiff_t`): converted only if it is between 0 and 127, which every
+integer type represents, so that the conversions keep its value (C17
+6.3.1.3p1). -/
 def Expr.constIdx? : Expr → Option Int
   | .mk (.intConst k) _ _ _ => some k
   | .mk (.conv k e _ _) _ _ _ =>
-    if k == .intPromotion || k == .usualArith || k == .cast || k == .assign then Expr.constIdx? e else none
+    if k == .intPromotion || k == .usualArith || k == .cast || k == .assign then
+      match Expr.constIdx? e with
+      | some v => if decide (0 ≤ v) && decide (v ≤ 127) then some v else none
+      | none => none
+    else none
   | _ => none
 
 /-- A designator of an array of a fixed length, decayed, and its length. -/
@@ -1295,13 +1301,19 @@ execution that one of those initialisers ends first (a call of a
 function that traps, C17 5.1.2.3p4). An address: names, members, `&`,
 the decay of an array or function designator, and a subscript or
 pointer addition of a constant index within a decayed array of a fixed
-length (up to one past its end for the addition, before it for the
-subscript, 6.5.6p8). Any other operation (arithmetic, a comparison, a
+length (up to one past its end for the addition and for `&` of a
+subscript, before it for a subscript otherwise, 6.5.6p8, 6.5.3.2p3), the
+index's conversions keeping its value. Any other operation (arithmetic, a comparison, a
 conversion between pointer types, which asks an alignment, or to an
 integer, which asks a range, 6.3.2.3p6 and p7) is taken to be possibly
 undefined. -/
 def Expr.hoistSafe : Expr → Bool
   | .mk (.var _) _ _ _ => true
+  -- `&a[n]` is `a + n` (6.5.3.2p3): one past the end too.
+  | .mk (.addrOf (.mk (.deref (.mk (.ptrAdd a i _ false) _ _ _) _) _ _ _)) _ _ _ =>
+    match Expr.decayedFixedLen? a, Expr.constIdx? i with
+    | some n, some k => decide (0 ≤ k) && decide (k ≤ n) && Expr.hoistSafe a
+    | _, _ => false
   | .mk (.addrOf e) _ _ _ | .mk (.member e _ _) _ _ _ => Expr.hoistSafe e
   | .mk (.conv k e _ _) _ _ _ => (k == .arrayDecay || k == .functionDecay) && Expr.hoistSafe e
   | .mk (.ptrAdd a i _ false) _ _ _ => match Expr.decayedFixedLen? a, Expr.constIdx? i with

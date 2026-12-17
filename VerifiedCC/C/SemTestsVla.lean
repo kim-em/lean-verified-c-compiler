@@ -2108,8 +2108,9 @@ theorem vm_rmw_builtin_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
     intro a ha; simp [ha, List.getElem?_range]
 
 /-- **A call waits for a VLA pointer update's deferred store** (C17
-6.5.2.4p2, 6.5.2.2p10): in `(p++, 0) + (put(&p), 0)` (with the comma's
-store kept pending past it), `p++`'s store pending is a
+6.5.2.4p2, 6.5.2.2p10): in `(p++, 0) + (put(&p), 0)`, before the
+comma's sequence point (the fixture leaves the commas out: `Red.commaL`
+makes the store before the comma goes on, 6.5.17p2), `p++`'s store pending is a
 read-modify-write in progress (`RExpr.rmwOpen`; `stP.rmw`, as
 `SemTestsVolRMW.vm_ptr_inc_defers` derives it), so `Step.call` does not
 apply though the call is ready; the store is made first, after which
