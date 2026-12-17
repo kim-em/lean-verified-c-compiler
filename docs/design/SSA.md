@@ -559,8 +559,10 @@ what the code does.
   allows the edge arguments construction adds.
 * **The bridge's premises on `gs'`**: `FreshAllocs'` by
   `Proof.Ssa.freshAllocs`, from the reachability lemma `Proof.Ssa.reach`
-  (every step of the output from a related state is a step of the input,
-  `step_back`, so no case needs the input to go wrong); `ProgOk`,
+  (every step of the output from a related state corresponds to zero or
+  one steps of the input, `step_back`: zero for the added entry's jump,
+  after which the input state is unchanged, one otherwise; so no case
+  needs the input to go wrong); `ProgOk`,
   `FuncSymsUnique`, `InitRel` and the layout's well-formedness are proved
   directly for the middle end's units, whose headers are the linearised
   ones (`middle_eq`).

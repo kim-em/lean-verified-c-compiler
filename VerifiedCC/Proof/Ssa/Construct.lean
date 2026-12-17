@@ -480,14 +480,10 @@ theorem tryRemove_ok {c : Cert} {occ : Occ} (hc : CertOk f bs c) (ho : OccOk c o
   dsimp only
   split
   · rename_i hg
-    obtain ⟨hkp, hxl⟩ := hg
+    obtain ⟨hkp, hxf⟩ := hg
     split
     · rename_i v hv
       obtain ⟨hvk, hws⟩ := trivialVal_spec hv
-      have hxf : x.1.isFlt = false := by
-        cases hb : f.block l with
-        | none => rw [hc.nophi l hb] at hxl; cases hxl
-        | some b => exact ((hc.params l b hb).2 x hxl).2
       refine ⟨⟨hc.base, hc.modN, ?_, ?_, ?_, ?_⟩, occ_removeAt hxf hkp hvk ho⟩
       · intro q hq
         rw [phiOf_removeAt]

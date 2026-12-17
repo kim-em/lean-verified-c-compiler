@@ -174,7 +174,7 @@ which need only be sound for `D`) and definition map `dm`: the
 soundness proof reads only these. -/
 def checkWith (f : Func) (sc : Label → List Label) (r : List Label) (D : Label → List Label)
     (inD : Label → Label → Bool) (dm : Std.HashMap ATemp (Label × Option Nat)) : Bool :=
-  checkFunc f && decide ((defSites f).map (·.1)).Nodup &&
+  checkFunc f && nodupB {} ((defSites f).map (·.1)) &&
     r.contains f.entry && r.all (fun l => (sc l).all r.contains) &&
     (D f.entry).all (· == f.entry) &&
     r.all (fun p => (sc p).all fun b => (D b).all fun d => d == b || inD p d) &&
@@ -314,8 +314,8 @@ theorem checkWith_sound {sc : Label → List Label} {r : List Label} {D : Label 
     {inD : Label → Label → Bool} {dm : Std.HashMap ATemp (Label × Option Nat)} (hsc : ∀ l, sc l = succs f l)
     (hin : ∀ p d, inD p d = true → d ∈ D p)
     (hdm : ∀ x, dm[x]? = (defSites f).lookup x) (h : checkWith f sc r D inD dm = true) : Cfg.Ssa f := by
-  simp only [checkWith, hsc, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem, decide_eq_true_eq,
-    beq_iff_eq, Bool.or_eq_true, Bool.not_eq_true'] at h
+  simp only [checkWith, hsc, nodupB_nil, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem,
+    decide_eq_true_eq, beq_iff_eq, Bool.or_eq_true, Bool.not_eq_true'] at h
   obtain ⟨⟨⟨⟨⟨⟨hok, hnd⟩, he⟩, hc⟩, hde⟩, hdp⟩, huse⟩ := h
   replace hdp : ∀ p ∈ r, ∀ b ∈ succs f p, ∀ d ∈ D b, d = b ∨ d ∈ D p :=
     fun p hp b hb d hd => (hdp p hp b hb d hd).imp id (hin p d)

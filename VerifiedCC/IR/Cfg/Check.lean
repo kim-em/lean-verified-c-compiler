@@ -91,11 +91,11 @@ theorem Func.index_lookup (f : Func) : (fun l => f.index[l]?) = f.block := funex
 
 /-- `xs` has no repetitions and no element of `seen`, by one pass with a
 hash set. -/
-def nodupB : Std.HashSet Nat → List Nat → Bool
+def nodupB {α : Type} [BEq α] [Hashable α] : Std.HashSet α → List α → Bool
   | _, [] => true
   | seen, x :: xs => !seen.contains x && nodupB (seen.insert x) xs
 
-theorem nodupB_iff : ∀ (seen : Std.HashSet Nat) (xs : List Nat),
+theorem nodupB_iff {α : Type} [BEq α] [LawfulBEq α] [Hashable α] : ∀ (seen : Std.HashSet α) (xs : List α),
     nodupB seen xs = true ↔ xs.Nodup ∧ ∀ x ∈ xs, seen.contains x = false
   | _, [] => by simp [nodupB]
   | seen, x :: xs => by
@@ -108,7 +108,8 @@ theorem nodupB_iff : ∀ (seen : Std.HashSet Nat) (xs : List Nat),
     · rintro ⟨⟨h1, h2⟩, h3, h4⟩
       exact ⟨h3, h2, fun y hy => ⟨fun e => h1 (e ▸ hy), h4 y hy⟩⟩
 
-theorem nodupB_nil (xs : List Nat) : nodupB {} xs = decide xs.Nodup := by
+theorem nodupB_nil {α : Type} [BEq α] [LawfulBEq α] [Hashable α] [DecidableEq α] (xs : List α) :
+    nodupB {} xs = decide xs.Nodup := by
   have := nodupB_iff {} xs
   simp only [Std.HashSet.contains_empty, implies_true, and_true] at this
   by_cases h : xs.Nodup

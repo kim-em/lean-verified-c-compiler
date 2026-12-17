@@ -443,11 +443,15 @@ def removeAt (c : Cert) (occ : Occ) (l : Label) (x : ATemp) (kp v : Nat) : Cert 
      kIn := qs.foldl (fun m q => m.modify q (subE x kp v)) kIn },
    occ.insert (x, v) (qs ++ occ.getD (x, v) []))
 
-/-- Try to remove the new parameter for `x` of `l`. -/
+/-- Try to remove the new parameter for `x` of `l`. `removePass` passes
+only the temporaries of new parameters of `l`, each once, and removing
+one leaves the others, so `x` is not looked up in `l`'s list (which
+would make a wide join quadratic); the test that `x` is not floating is
+what the proof needs of it. -/
 def tryRemove (pm : Std.HashMap Label (List Label)) (ld : Std.HashMap Label Env) (p : Cert × Occ) (l : Label)
     (x : ATemp) : Cert × Occ :=
   let kp := (p.1.env l).get x
-  if kp % 2 = 1 ∧ x ∈ p.1.phiOf l then
+  if kp % 2 = 1 ∧ x.1.isFlt = false then
     match trivialVal kp ((pm.getD l []).map fun q => kOutFast p.1 ld q x) with
     | some v => removeAt p.1 p.2 l x kp v
     | none => p
