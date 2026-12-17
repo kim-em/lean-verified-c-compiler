@@ -54,6 +54,7 @@ manifest or lakefile cannot be read.
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -151,7 +152,7 @@ def requires_of(text, use_tomllib=True):
         # Every other line must be a whole `key = value` statement: a value
         # whose brackets or braces do not close on its line, or a line with
         # no `=`, could be the continuation of a multi-line value.
-        bare = re.sub(r'"[^"\\]*"|\'[^\']*\'', '""', t)
+        bare = re.sub(r'"[^"\\]*"|\'[^\']*\'', '""', t).split("#", 1)[0]
         if "=" not in t or bare.count("[") != bare.count("]") or bare.count("{") != bare.count("}"):
             raise ValueError(f"line {n}: {cannot}: {t}")
         if top:
@@ -232,21 +233,25 @@ def compare_tree(name, d):
         if mode == "160000":
             problems.append(f"{name}: the checkout has a submodule, {path.decode(errors='replace')!r}")
         elif mode == "120000":
-            rc, target = git(d, "cat-file", "blob", oid, raw=True)
-            if rc != 0 or not os.path.islink(f) or os.readlink(f) != target:
-                changed.append(path)
-        elif os.path.islink(f) or not os.path.isfile(f) or b"\n" in path:
+            # What a link resolves to is not pinned by its text; none of
+            # this repository's dependencies has one, so refuse them.
+            problems.append(f"{name}: the checkout has a tracked symlink, {path.decode(errors='replace')!r}")
+        elif os.path.islink(f) or not os.path.isfile(f):
+            changed.append(path)
+        elif bool(os.stat(f).st_mode & 0o100) != (mode == "100755"):
             changed.append(path)
         else:
             blobs.append((path, oid))
-    if blobs:
-        rc, out = git(d, "hash-object", "--no-filters", "--stdin-paths",
-                      input=b"".join(p + b"\n" for p, _ in blobs), raw=True)
+    # Paths go to hash-object as literal arguments (no quoting, any byte
+    # but NUL), in batches.
+    for i in range(0, len(blobs), 500):
+        batch = blobs[i:i + 500]
+        rc, out = git(d, "hash-object", "--no-filters", "--", *[os.fsdecode(p) for p, _ in batch], raw=True)
         got = out.decode().split()
-        if rc != 0 or len(got) != len(blobs):
+        if rc != 0 or len(got) != len(batch):
             problems.append(f"{name}: git hash-object failed in the checkout")
-        else:
-            changed += [p for (p, oid), h in zip(blobs, got) if h != oid]
+            break
+        changed += [p for (p, oid), h in zip(batch, got) if h != oid]
     if changed:
         problems.append(f"{name}: the checkout has local changes ({len(changed)} file(s) differ from HEAD, "
                         f"first: {changed[0].decode(errors='replace')!r})")
@@ -278,6 +283,13 @@ def check_checkout(name, d, rev, url):
     elif norm_url(origin) != norm_url(url):
         problems.append(f"{name}: the checkout fetches from {origin}, lake-manifest.json from {url}")
     problems += compare_tree(name, d)
+    # An untracked .gitignore could hide itself and new sources; the
+    # tracked ones were compared with the tree above.
+    rc, ignores = git(d, "ls-files", "--others", "-z", "--", ":(glob)**/.gitignore", raw=True)
+    ignores = [x for x in ignores.split(b"\0") if x]
+    if rc != 0 or ignores:
+        problems.append(f"{name}: the checkout has an untracked .gitignore"
+                        + (f" ({ignores[0].decode(errors='replace')!r})" if ignores else " (or git ls-files failed)"))
     # Untracked files, filtered by the checkout's .gitignore files only.
     rc, others = git(d, "ls-files", "--others", "--exclude-per-directory=.gitignore")
     if rc != 0:
@@ -323,8 +335,10 @@ def check(root):
         # The configuration file Lake would load: the name as given, or
         # with no extension, NAME.lean and NAME.toml.
         cfg = p.get("configFile", "lakefile")
+        # Lake loads the name as given when it has an extension, and
+        # otherwise NAME.lean or NAME.toml.
         cands = [cfg] if isinstance(cfg, str) and os.path.splitext(cfg)[1] else \
-            ([cfg, cfg + ".lean", cfg + ".toml"] if isinstance(cfg, str) else [cfg])
+            ([cfg + ".lean", cfg + ".toml"] if isinstance(cfg, str) else [cfg])
         if not all(inside(d, c) for c in cands):
             problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not inside the checkout")
         else:
@@ -509,6 +523,43 @@ def selftest_cases():
             fh.write('name = "x"\n')
         write(new, extra={"configFile": ".lake/local.toml"})
         expect("a configFile that is an ignored local file fails", root, "is not a file of the pinned commit")
+        write(new, extra={"configFile": "lakefile"})
+        expect("an extensionless configFile with a tracked NAME.toml passes", root, None)
+        write(new, extra={"configFile": "A"})
+        os.remove(os.path.join(pkg, "A.lean"))
+        with open(os.path.join(pkg, "A"), "w") as fh:
+            fh.write("x")
+        expect("an extensionless configFile with neither NAME.lean nor NAME.toml fails", root, "is not a file of the pinned commit")
+        os.remove(os.path.join(pkg, "A"))
+        g("checkout", "-q", "-f", "--", "A.lean")
+        write(new)
+        os.symlink(".lake/local.toml", os.path.join(pkg, "L.toml"))
+        g("add", "L.toml")
+        g("commit", "-qm", "link")
+        write(git(pkg, "rev-parse", "HEAD")[1])
+        expect("a tracked symlink fails", root, "has a tracked symlink, 'L.toml'")
+        g("reset", "-q", "--hard", new)
+        for odd in ('"q".lean', 'n\nl.lean'):
+            with open(os.path.join(pkg, odd), "w") as fh:
+                fh.write("def q := 1\n")
+            g("add", "--", odd)
+            g("commit", "-qm", "odd name")
+            write(git(pkg, "rev-parse", "HEAD")[1])
+            expect(f"a clean checkout with a tracked file named {odd!r} passes", root, None)
+            g("reset", "-q", "--hard", new)
+        write(new)
+        expect("the pinned checkout passes after the symlink case", root, None)
+        os.chmod(os.path.join(pkg, "A.lean"), 0o755)
+        expect("a changed executable bit fails", root, "has local changes")
+        os.chmod(os.path.join(pkg, "A.lean"), 0o644)
+        os.makedirs(os.path.join(pkg, "Sub"))
+        with open(os.path.join(pkg, "Sub", ".gitignore"), "w") as fh:
+            fh.write("*\n")
+        with open(os.path.join(pkg, "Sub", "New.lean"), "w") as fh:
+            fh.write("def n := 1\n")
+        expect("an untracked .gitignore that hides itself and a new source fails", root, "has an untracked .gitignore ('Sub/.gitignore')")
+        subprocess.run(["rm", "-rf", os.path.join(pkg, "Sub")], check=True)
+        expect("the pinned checkout passes after the .gitignore case", root, None)
         write(new, lake_extra='subDir = "sub"\n')
         expect("a requirement with a subDir fails", root, "requirement sets subDir")
         os.symlink("/etc/hostname", os.path.join(pkg, "cfg.toml"))
@@ -592,7 +643,7 @@ def selftest_cases():
         g("config", "--unset", "core.trustctime")
         # A clean filter (as Git LFS has) is never run.
         mark = os.path.join(root, "filter-ran")
-        g("config", "filter.mark.clean", f"touch {mark}; cat")
+        g("config", "filter.mark.clean", f"touch {shlex.quote(mark)}; cat")
         with open(os.path.join(pkg, ".git", "info", "attributes"), "w") as fh:
             fh.write("*.lean filter=mark\n")
         with open(f, "w") as fh:
@@ -644,6 +695,7 @@ def selftest_cases():
                            ("an inline require array", 'require = [{name = "Dep", rev = "abc"}]\n'),
                            ("an escaped require header", '[[ "\\u0072equire" ]]\nname = "Dep"\nrev = "abc"\n'),
                            ("a quoted packagesDir", "packagesDir = 'deps'\n"),
+                           ("a comment closing a bracket", 'x = [ # ]\n  [[true]]\n]\nrequire = [{name = "Dep", path = "x"}]\n'),
                            ("a nested-array continuation", 'x = [\n  [1],\n]\nrequire = [{name = "Dep", path = "x"}]\n'),
                            ("a multi-line string", 'description = """\n[example]\n"""\nrequire = [{name = "Dep", path = "x"}]\n')]:
             try:
