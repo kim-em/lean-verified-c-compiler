@@ -35,7 +35,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
@@ -215,6 +215,7 @@ theorem logR_wrongs {nd ty fp} {w : C.Val} {fp'} (hnd : (∃ x y, nd = .logAnd x
   | valR h _ =>
     rcases hnd with ⟨x, y, rfl⟩ | ⟨x, y, rfl⟩ <;> rcases h with ⟨_, _, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | litEval => rcases hnd with ⟨x, y, h⟩ | ⟨x, y, h⟩ <;> cases h
+  | vlaBoundR => rcases hnd with ⟨x, y, h⟩ | ⟨x, y, h⟩ <;> cases h
 
 section
 variable (hA : AtomR X G L a)

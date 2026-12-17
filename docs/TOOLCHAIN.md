@@ -17,20 +17,20 @@ through local paths. Bumping a pin is an ordinary commit that CI checks,
 and only to commits on the producer's `main` with green CI. (Until its
 milestones 3 and 4 reached its `main`, `lean-c-frontend` was pinned, at the
 human's request, to its pull-request branch `m4-expr`; it is now on `main`.)
-The `v4.38.0-rc1` bump is a temporary exception, approved by the
-coordinator: `lean-verified-asm` is pinned to a compatibility branch, the
-previous pin plus its rc1 fix, and Kraken to its `integration` branch,
-until a separate TRUSTED PR adopts `lean-verified-asm` `main` together
-with `lean-c-frontend` `main` (both change interfaces the specification
-uses). `lean-hardware-float` is at its `v4.38.0-rc1` tag, the revision
+One temporary exception remains, approved by the coordinator: Kraken is
+pinned to its `integration` branch, the revision `lean-verified-asm`
+`main` pins too, until a compatible revision exists off it.
+(`lean-verified-asm` was on a compatibility branch for the `v4.38.0-rc1`
+bump until the TRUSTED repin that adopted its `main` together with
+`lean-c-frontend` `main`.) `lean-hardware-float` is at its `v4.38.0-rc1` tag, the revision
 Kraken pins too. Some of those commits still name an older toolchain in
 their own `lean-toolchain` (for a standalone build); in this workspace
 Lake builds them all with this repository's.
 
 A dependency's Lake package name is what `lakefile.toml` requires and what
-names its checkout under `.lake/packages/`: `CFrontend` for
+names its checkout under `.lake/packages/`: `LeanCFrontend` for
 `lean-c-frontend` (renamed from the repository's name; its library and
-namespace are `CFrontend` too), `lean-verified-asm` for
+namespace are `LeanCFrontend` too), `lean-verified-asm` for
 `lean-verified-asm` (renamed from `lean-x86-64-asm` in its milestone 13;
 its libraries are `VerifiedAsm`, the architecture-neutral core, and
 `X86Asm`, formerly `LeanX86Asm`), and `hardwarefloat` for
@@ -40,10 +40,10 @@ until Kraken switched to `hardwarefloat`; issue #60).
 | Dependency | Source | Pin | Status |
 |---|---|---|---|
 | Lean core and `Std` | the toolchain | `v4.38.0-rc1` | in use |
-| `lean-c-frontend` | `main` of `github.com/kim-em/lean-c-frontend` (Lake package `CFrontend`) | `82abe900dff77c27191d3d404ca105791384f6fa` | in use: the driver elaborates C input with it, and `VerifiedCCSpec/Frontend/Slice.lean` checks its AST against the first slice, after the frontend's own `WellTyped` checker (`CFrontend.Check.checkWellTyped`) accepts it. Its AST is not yet stable |
-| `lean-verified-asm` (formerly `lean-x86-64-asm`) | `main` of `github.com/kim-em/lean-verified-asm` (Lake package `lean-verified-asm`), after its milestone 13 split and its module files (#31), plus the v4.38.0-rc1 proof fix on branch `rc1-compat/076f3f98` (`FlagsAgree.merge_old` reproved per field) | `888f030884110a448f0f740ef33a18e50688334f` (parent `076f3f98`) | in use: emission builds `VerifiedAsm.Program X86Asm.x86_64` and the asm library checks and prints it; the encoder sizes instructions and the linking model resolves relocations. It pins Kraken `e250fa0bb`; this repository pins `35c1bf141` (the Kraken of lean-verified-asm's v4.37.0 bump, `775e797c4`, plus the v4.38.0-rc1 import fix and toolchain bump), and Lake takes one revision per package, so this repository's pin wins |
+| `lean-c-frontend` | `main` of `github.com/kim-em/lean-c-frontend` (Lake package `LeanCFrontend`) | `521a0a90e912e86dfec1cf7b816b022cd644eafc` (its milestone 16; the library and namespace `LeanCFrontend` since lean-c-frontend#221) | in use: the driver elaborates C input with it, and `VerifiedCCSpec/Frontend/Slice.lean` checks its AST against the first slice, after the frontend's own `WellTyped` checker (`LeanCFrontend.Check.checkWellTyped`) accepts it. Its AST is not yet stable |
+| `lean-verified-asm` (formerly `lean-x86-64-asm`) | `main` of `github.com/kim-em/lean-verified-asm` (Lake package `lean-verified-asm`), its v4.38.0-rc1 bump (lean-verified-asm#111) | `d905d0e3c61994d2a693204e69b1d17f2bb3a4be` | in use: emission builds `VerifiedAsm.Program X86Asm.x86_64` and the asm library checks and prints it; the encoder sizes instructions and the linking model resolves relocations. It pins Kraken `35c1bf141`, the revision this repository pins |
 | `lean-hardware-float` (formerly `lean-x86-float`) | `github.com/kim-em/lean-hardware-float`, Lake requirement `hardwarefloat` | `030807f8bd929ce34eda7fadeb0fca2bf5cbc990` (tag `v4.38.0-rc1`, lean-hardware-float#77's merge on its `main`) | a direct requirement (`lakefile.toml`, `hardwarefloat`), the revision Kraken pins too: the C semantics' floating point is its C view (`VerifiedCCSpec/C/Float.lean`), and Kraken's SSE semantics uses the same library. as a package of `lake-manifest.json`, the specification may import it (`scripts/spec-imports.sh`) |
-| Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d`, FMA3, and the `hardwarefloat` requirement, then the toolchain bump to `v4.37.0` and the float library at its `v4.37.0` tag, then the v4.38.0-rc1 import fix (`Lean.Elab.Deriving.ToExpr` moved to `Lean.Elab.Deriving.Meta.ToExpr`, `70202c2b7`) and the toolchain bump to `v4.38.0-rc1`, `6819b3fa6`, then its own `hardwarefloat` pin moved to `030807f8`, the same revision as this repository's) | `35c1bf141c01885dcd01135abf90a5be1a7cf003` | pinned in `lakefile.toml`, at the commit lean-verified-asm's v4.37.0 bump pins (lean-verified-asm#93) plus the three rc1 commits above (the dependency exception; the pinned `lean-verified-asm` commit itself still pins `e250fa0bb`, and this repository's pin wins); only the modules the compiler imports are built (Kraken's test modules use relative paths) |
+| Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d`, FMA3, and the `hardwarefloat` requirement, then the toolchain bump to `v4.37.0` and the float library at its `v4.37.0` tag, then the v4.38.0-rc1 import fix (`Lean.Elab.Deriving.ToExpr` moved to `Lean.Elab.Deriving.Meta.ToExpr`, `70202c2b7`) and the toolchain bump to `v4.38.0-rc1`, `6819b3fa6`, then its own `hardwarefloat` pin moved to `030807f8`, the same revision as this repository's) | `35c1bf141c01885dcd01135abf90a5be1a7cf003` | pinned in `lakefile.toml`, the revision the pinned `lean-verified-asm` `main` pins too (the dependency exception: Kraken stays on `integration`, as no revision off it is compatible yet; Kraken `main`, `7f5cad11`, lacks the 63 commits of `integration` up to `35c1bf14`); only the modules the compiler imports are built (Kraken's test modules use relative paths) |
 
 Once upstream Kraken `main` (`github.com/AeneasVerif/kraken`) is on
 `v4.37.0-rc2` or later, switch back to upstream `main`.
@@ -92,7 +92,7 @@ it `as` and `ld`), and explicit preprocessing (`-E`, `-M`, `-MM`) to the host
 scripts need more, 3.11, for `tomllib`: the axiom check
 `scripts/check-axioms.sh`, which CI runs on its own, and the executable
 import check `scripts/exe-imports.sh`, which `scripts/audit.sh` runs). For C intake, `lean-c-frontend`
-preprocesses with the preprocessor `CFrontend.Options.cpp` selects (its
+preprocesses with the preprocessor `LeanCFrontend.Options.cpp` selects (its
 built-in one by default at the pinned revision; `docs/PREPROCESSING.md`
 there), and probes the host compiler for its environment itself. The
 driver also runs the host `gcc`: once to read its compile default
@@ -121,7 +121,7 @@ container's default seccomp profile denies that call, so it fails at
 start-up in some runs; the pinned host keeps MSan), Python 3.12 (`scripts/check-axioms.sh`
 needs `tomllib`), and `tzdata`, for the `/etc/localtime` that
 lean-c-frontend's built-in preprocessor, its default at the pinned
-revision (`CFrontend.Options.cpp`), reads for `__DATE__` and `__TIME__`
+revision (`LeanCFrontend.Options.cpp`), reads for `__DATE__` and `__TIME__`
 (the host gcc's roles for C input are above). The
 job logs `gcc --version`, `as --version`, `ldd --version`, `clang
 --version` and `python3 --version`. The known deltas from the pin:

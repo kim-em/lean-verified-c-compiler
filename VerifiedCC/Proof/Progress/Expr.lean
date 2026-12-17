@@ -23,7 +23,7 @@ Owner: lane A.
 
 namespace VerifiedCC.Proof.Progress
 
-open CFrontend CFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
 variable {L : Linked} {a : Act}
 
@@ -83,6 +83,49 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
       · exact hks _ (by simp)
       · exact hks _ (by simp)
       · exact .src (hseq _ hsz)
+  | vmCompoundStride =>
+    cases hr with
+    | op hn hseq hks htr =>
+      refine .op hn hseq (fun k hk' => ?_) fun _ _ h => by cases h
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hk'
+      rcases hk' with rfl | rfl | rfl
+      · exact hks _ (by simp)
+      · exact hks _ (by simp)
+      · exact .src (hseq _ (by simp [seqRest]))
+  | vmCompoundStrideHeld =>
+    cases hr with
+    | op hn hseq hks htr =>
+      refine .op hn hseq (fun k hk' => ?_) fun _ _ h => by cases h
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hk'
+      rcases hk' with rfl | rfl | rfl | rfl
+      · exact .loc
+      · exact .val
+      · exact .val
+      · exact .src (hseq _ (by simp [seqRest]))
+  | vmCompoundDrop =>
+    cases hr with
+    | op hn hseq hkids _ =>
+      refine .op hn hseq (fun x hx => hkids x ?_) fun _ _ h => by cases h
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx ⊢
+      rcases hx with h | h | h <;> simp [h]
+  | vmCompoundHeld _ _ _ _ ih =>
+    cases hr with
+    | op hn hseq _ _ =>
+      exact ih (.op hn hseq (fun x hx => by
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+        rcases hx with rfl | rfl | rfl <;> first | exact .loc | exact .val) fun _ _ h => by cases h)
+  | vmIncDecStride =>
+    cases hr with
+    | op hn hseq hks htr =>
+      refine .op hn hseq (fun k hk' => ?_) fun _ _ h => by cases h
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hk'
+      rcases hk' with rfl | rfl
+      · exact hks _ (by simp)
+      · exact .src (hseq _ (by simp [seqRest]))
+  | vlaBoundL =>
+    cases hr with
+    | op _ hseq _ => exact .seqd (fun _ _ h => by cases h) (.src (hseq _ (by simp [seqRest])))
+  | vlaBoundR | vmPtrCompound | vmPtrIncDec => exact .val
   | logAndL =>
     cases hr with
     | op _ hseq _ =>
@@ -213,6 +256,10 @@ theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   | compoundRead => simpa [RExpr.holes, holesL] using hr
   | compoundDrop => simp only [RExpr.holes, holesL] at hr ⊢; omega
   | compoundHeld _ _ _ _ _ ih => exact ih (by simp [RExpr.holes, holesL])
+  | vmCompoundStride | vmIncDecStride => simpa [RExpr.holes, holesL] using hr
+  | vmCompoundStrideHeld => simp [RExpr.holes, holesL]
+  | vmCompoundDrop => simp only [RExpr.holes, holesL] at hr ⊢; omega
+  | vmCompoundHeld _ _ _ _ ih => exact ih (by simp [RExpr.holes, holesL])
   | _ => rfl
 
 theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hr : NotLv r) : NotLv r' := by
@@ -225,6 +272,7 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   | complexPartLoc => simp [NotLv] at hr
   | litStart | litStartAgg | litDone => simp [NotLv] at hr
   | litEval => simp [NotLv] at hr
+  | vlaBoundL => simp [NotLv] at hr
   | unfold => exact notLv_op_of_src hr
   | vmUnfold => exact notLv_op_of_src hr
   | @vmStride n _ _ _ _ _ _ _ hk => cases n <;> simp [vmStride] at hk <;> trivial
@@ -235,6 +283,8 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   | compoundRead => simpa [NotLv] using notLv_op_set hr
   | compoundDrop => simpa [NotLv] using notLv_op_set hr
   | compoundHeld _ _ _ _ _ ih => exact ih (notLv_op_set hr)
+  | vmCompoundStrideHeld | vmCompoundDrop => simp [NotLv]
+  | vmCompoundHeld _ _ _ _ ih => exact ih (notLv_op_set hr)
   | @pendLiftSeqd n _ _ _ _ _ hn => cases n <;> simp_all [NotLv, liftSeqd]
   | _ => trivial
 
@@ -259,6 +309,9 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | ptrCompound _ _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
   | incDec _ _ _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
   | ptrIncDec _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
+  | vmPtrCompound _ _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
+  | vmPtrIncDec _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
+  | vlaBoundL _ _ _ _ _ _ hi => exact initialise_pres hi
   | litStartAgg _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | litZero _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | litZeroAgg _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
@@ -297,6 +350,8 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | pendFire hb => exact pres_update hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | @compoundHeld _ _ _ _ _ _ bs _ _ _ _ _ off blk _ _ _ _ _ _ hb _ ih =>
     exact (pres_update (blk' := Mem.setBytes blk off bs) hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl).trans ih
+  | @vmCompoundHeld _ _ _ _ _ _ _ _ _ bs _ _ _ _ _ _ off blk _ _ _ _ _ hb _ ih =>
+    exact (pres_update (blk' := Mem.setBytes blk off bs) hb ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl).trans ih
   | _ => exact Pres.refl _
 
 /-! ### Volatile accesses
@@ -334,7 +389,7 @@ a compound assignment or `++`/`--` to be non-volatile. -/
 theorem GR.not_volRMW {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : GR L a r)
     (hv : VolRMW L.target r m evs r' m') : False := by
   cases hv with
-  | compound hv | ptrCompound hv | incDec hv | ptrIncDec hv =>
+  | compound hv | ptrCompound hv | incDec hv | ptrIncDec hv | vmPtrCompound hv | vmPtrIncDec hv =>
     cases h with
     | op hn =>
       rcases hn with hn | ⟨_, _, _, hn, -⟩ | ⟨_, _, hn⟩
@@ -375,6 +430,7 @@ theorem GR.not_atomicVolStep {a' : Act} {r r' : RExpr} {m m' : Mem} {ev : Event}
   cases hv with
   | load _ ha => exact h.not_atomicStep ha
   | store _ ha => exact h.not_atomicStep ha
+  | exchange _ ha => exact h.not_atomicStep ha
 
 theorem GR.not_atomicRedex {r : RExpr} (h : GR L a r) (hv : AtomicRedex L.target r) : False := by
   unfold AtomicRedex at hv
@@ -599,9 +655,10 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
 
 /-- **A read-modify-write in progress can go on**: at a pending store, a
 redex of the slice; at a compound with its read held, a position in its
-right operand (`decomp`), or the compound itself, which gives the read
-up when a call is ready there (`Red.compoundDrop`), or has all its
-operands evaluated. -/
+right operand (`decomp`) or, for `+=` or `-=` on a pointer to a VLA with
+its index ready, in its element size, or the compound itself, which
+gives the read up when a call is ready there (`Red.compoundDrop`,
+`Red.vmCompoundDrop`), or has all its operands evaluated. -/
 theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
     (hN : ∀ r', ∃ e', Plug e N r' e') (hr : N.rmwHere = true) :
     ∃ r₀, (∀ r', ∃ e', Plug e r₀ r' e') ∧
@@ -643,6 +700,34 @@ theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
           · exact hn
           · simp [compoundLhs] at hl
           · simp [compoundLhs] at hl
+    · rename_i p f₁ y f₂ bs s
+      cases n <;> simp at hr
+      cases hgN with
+      | op hn _ hkids _ =>
+      cases hsd : s.done with
+      | none =>
+        have hgs := hkids s (by simp)
+        have hhs : s.holes = 0 := by simp [RExpr.holes, holesL] at hhN; omega
+        obtain ⟨r₁, hr₁, hn₁⟩ := decomp m hgs hhs hsd
+        have hlift : ∀ r', ∃ e', Plug e r₁ r' e' := fun r' => by
+          obtain ⟨k', hk'⟩ := hr₁ r'
+          obtain ⟨e', he'⟩ := hN (.op _ ty [.loc p f₁, .val y f₂, .val (.agg bs) [], k'])
+          exact ⟨e', CStep.Plug.trans he' (.kid (i := 3) rfl hk')⟩
+        rcases hn₁ with hs | hin | ⟨fn, args, fty, ty₁, kids₁, rfl, -, -, -, hall⟩ | ht
+        · exact ⟨r₁, hlift, .inl hs⟩
+        · exact ⟨r₁, hlift, .inr (.inl hin)⟩
+        · obtain ⟨k', hk'⟩ := hr₁ (.hole [])
+          exact ⟨_, hN, .inl ⟨_, _, .vmCompoundDrop ⟨fn, args, fty, ty₁, kids₁, _, _, hk', hall⟩⟩⟩
+        · exact ⟨r₁, hlift, .inr (.inr ht)⟩
+      | some v =>
+        refine ⟨_, hN, .inr (.inl ⟨?_, ?_⟩)⟩
+        · intro k hk
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+          rcases hk with rfl | rfl | rfl | rfl <;> first | simp [hsd] | simp [RExpr.done]
+        · rcases hn with hn | ⟨f, args, fty, h, -⟩ | ⟨nm, fe, h⟩
+          · exact hn
+          · cases h
+          · cases h
     · cases hr
   | _ => simp [RExpr.rmwHere] at hr
 

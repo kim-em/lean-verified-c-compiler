@@ -267,7 +267,7 @@ parenthesised, returning a pointer, through a file- or block-scope
 `typedef`, or through `typeof`; none for objects, pointers to functions,
 arrays or object `typedef`s. -/
 def forDeclCount (src : String) : Nat :=
-  (forDeclFunctions (CFrontend.Syntax.parseText CFrontend.Dialect.default "t.c" src).1).size
+  (forDeclFunctions (LeanCFrontend.Syntax.parseText LeanCFrontend.Dialect.default "t.c" src).1).size
 
 theorem for_decl_functions : True := by
   run_tac expectEq ([
@@ -286,7 +286,7 @@ theorem for_decl_functions : True := by
 /-- The foreign functions of the units, with their contracts' arities
 (`CUnit.foreignOf`, from `Open.extOf`): `putchar` called with one
 argument; `bump`, defined by the other unit, is not foreign. -/
-def foreignUnits : List CFrontend.Ast.Program :=
+def foreignUnits : List LeanCFrontend.Ast.Program :=
   ["int putchar(int c);\nint bump(int x);\nint main(void) { return putchar(bump(64)); }",
              "int bump(int x) { return x + 1; }"].filterMap fun s =>
     (VerifiedCC.IR.Lc.LowerTests.parse s).toOption
@@ -498,7 +498,7 @@ declaring `int a[4]` does not link with one defining `int a[1]`, and does
 with one defining `int a[4]`. -/
 
 /-- The unit `src`, its objects made declarations. -/
-def declsOnly (src : String) : Option CFrontend.Ast.Program :=
+def declsOnly (src : String) : Option LeanCFrontend.Ast.Program :=
   (VerifiedCC.IR.Lc.LowerTests.parse src).toOption.map fun p =>
     { p with globals := p.globals.map ({ · with status := .declaration }) }
 
@@ -915,7 +915,7 @@ preprocessing (Meson's `dependency('threads')`, CMake's `Threads`), put
 before every `-D` and `-U` of the command line, as GCC's specs put it,
 whatever its position; an operand `-pthread` (`-include -pthread`, a file)
 is not the option. (The driver's own `frontendMacros` are left out.) -/
-def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
+def feMacros (args : List String) : Option (Array LeanCFrontend.MacroOption) :=
   (ok args).bind fun o => (frontendOptions o).toOption.map
     (·.macros.filter fun m => !frontendMacros.contains m && !(pieMacros 2).contains m)
 
@@ -924,7 +924,7 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 of a profile macro (`profileMacroNames`), joined or separate, is refused
 (Codex review of PR 147, round 2: the host's `stdc-predef.h` would
 derive `__STDC_IEC_559__` from an overridden `__GCC_IEC_559`). -/
-def allMacros (args : List String) (hostPie : Bool := true) : Option (Array CFrontend.MacroOption) :=
+def allMacros (args : List String) (hostPie : Bool := true) : Option (Array LeanCFrontend.MacroOption) :=
   (ok args).bind fun o => (frontendOptions { o with hostPieLevel := if hostPie then 2 else 0 }).toOption.map (·.macros)
 
 def macroRefused (args : List String) : Option Bool :=
@@ -1057,7 +1057,7 @@ checks of the quotient (C17 6.5.5p6; `Driver.FoldedRem`). -/
 keep as remainder nodes (`FoldedRem.foldedRemsIn`). -/
 def foldedRemLines (src : String) : Option (List Nat) :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
-  | .ok p => some ((FoldedRem.foldedRemsIn ({} : CFrontend.Options).dialect "test.c" src p).map (·.line))
+  | .ok p => some ((FoldedRem.foldedRemsIn ({} : LeanCFrontend.Options).dialect "test.c" src p).map (·.line))
   | .error _ => none
 
 /-- An array bound, a static initialiser and the operand of `sizeof` are
@@ -1079,6 +1079,18 @@ theorem folded_rems : True := by
   run_tac expectEq (foldedRemLines "unsigned long f(int x) { return sizeof (x % 3); }") (some [1])
   trivial
 
+/-- The remainders of the frontend's VLA nodes, evaluated at run time,
+are kept and found (`nodeRems`: `vmPtrCompoundAssign`, `vmPtrIncDec`,
+`vlaBoundExpr`), so a later VLA refusal is not preempted by a claim that
+they were folded (C17 6.5.5p6, 6.5.3.4p2); a folded one beside them is
+still found. -/
+theorem folded_rems_vla : True := by
+  run_tac expectEq (foldedRemLines "int f(int n, int i) { int (*p)[n] = 0; p += i % 2; return 0; }") (some [])
+  run_tac expectEq (foldedRemLines "int f(int n, int i, int (**pp)[n]) { pp[i % 2]++; return 0; }") (some [])
+  run_tac expectEq (foldedRemLines "unsigned long f(int i) { return sizeof (int[1 + (i % 2)]); }") (some [])
+  run_tac expectEq (foldedRemLines "int f(int n, int i) { int (*p)[n] = 0;\n long a[1 + (7 % 3)]; p += i % 2; return 0; }") (some [2])
+  trivial
+
 /-- PR #53, reviews 1 and 2: no `%` is exempt for being in a system header:
 one of a system header's macro expanded into user code (GCC flags those
 tokens as in a system header, `# 2 "m.c" 3`), one in a system header
@@ -1096,13 +1108,14 @@ theorem folded_rems_assign : True := by
   run_tac expectEq (foldedRemLines "unsigned long f(int x) {\n  return sizeof (x %= 3);\n}") (some [2])
   trivial
 
-/-! PR #69, Codex round 1: the frontend drops a GNU `case` range it finds
-empty before converting its endpoints (kim-em/lean-c-frontend#92), so
-every one is refused (`Driver.CaseRange`). -/
+/-! PR #69, Codex round 1: the frontend dropped a GNU `case` range it
+found empty before converting its endpoints (kim-em/lean-c-frontend#92,
+fixed in 9a423d8), so every one is refused (`Driver.CaseRange`), still,
+as a restriction (issue #72). -/
 
 /-- The lines of the `case` tokens of `src` whose label is a GNU range. -/
 def caseRangeLines (src : String) : List Nat :=
-  (CaseRange.caseRangesIn ({} : CFrontend.Options).dialect "test.c" src).map (·.line)
+  (CaseRange.caseRangesIn ({} : LeanCFrontend.Options).dialect "test.c" src).map (·.line)
 
 /-- A range is found, also with a conditional expression, a cast or a
 parenthesised `...`-free operand in its label; a plain `case`, a
@@ -1116,13 +1129,13 @@ theorem case_ranges : True := by
 
 /-- The diagnostics of the driver's first elaboration of `src` (with the
 frontend's system files). -/
-def firstPass (fo : CFrontend.Options) (src : String) : Array CFrontend.Diagnostic :=
-  let (tu, _, sys) := CFrontend.Syntax.parseTextFull fo.dialect "m.c" src
-  (CFrontend.Elab.elaborate fo sys tu).2
+def firstPass (fo : LeanCFrontend.Options) (src : String) : Array LeanCFrontend.Diagnostic :=
+  let (tu, _, sys) := LeanCFrontend.Syntax.parseTextFull fo.dialect "m.c" src
+  (LeanCFrontend.Elab.elaborate fo sys tu).2
 
 /-- The second elaboration's outcome as a number: 0 clean, 1 an overflow,
 2 incomplete (an error the first pass did not report). -/
-def ovf (fo : CFrontend.Options) (src : String) : Nat :=
+def ovf (fo : LeanCFrontend.Options) (src : String) : Nat :=
   match Overflow.overflowIn fo "m.c" src (firstPass fo src) with
   | .clean => 0
   | .overflow _ => 1
@@ -1141,7 +1154,7 @@ theorem overflow_anywhere : True := by
   trivial
 
 /-- Strict C17. -/
-def strictC17 : CFrontend.Options := { dialect := { std := .c17, gnu := false } }
+def strictC17 : LeanCFrontend.Options := { dialect := { std := .c17, gnu := false } }
 
 /-- `sizeof (void)` and an overflow in a header marked as a system header. -/
 def sysVoidSrc : String := "# 1 \"m.c\"\n# 1 \"sysh.h\" 1\n\n# 2 \"sysh.h\" 3\n_Bool flags[sizeof(void)] = {2147483647 + 1};\n# 2 \"m.c\" 2\nint main(void) { return flags[0]; }\n"
@@ -1172,17 +1185,17 @@ without checking its arithmetic (`Driver.BoolInit`). -/
 `src` that could form a pointer (`BoolInit.boolInitPtrsIn`). -/
 def boolInitCols (src : String) : Option (List (Nat × Nat)) :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
-  | .ok p => some ((BoolInit.boolInitPtrsIn ({} : CFrontend.Options).dialect "test.c" src p).map
+  | .ok p => some ((BoolInit.boolInitPtrsIn ({} : LeanCFrontend.Options).dialect "test.c" src p).map
       fun q => (q.line, q.col))
   | .error _ => none
 
 /-- `boolInitCols` in the dialect `d`: `none` if the frontend rejects
 `src` there. -/
-def boolInitColsIn (d : CFrontend.Dialect) (src : String) : Option (List (Nat × Nat)) :=
-  let opts : CFrontend.Options := { dialect := d }
-  let (tu, ds, sys) := CFrontend.Syntax.parseTextFull d "test.c" src
+def boolInitColsIn (d : LeanCFrontend.Dialect) (src : String) : Option (List (Nat × Nat)) :=
+  let opts : LeanCFrontend.Options := { dialect := d }
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull d "test.c" src
   if ds.any (·.severity == .error) then none else
-  let (p, ds) := CFrontend.Elab.elaborate opts sys tu
+  let (p, ds) := LeanCFrontend.Elab.elaborate opts sys tu
   if ds.any (·.severity == .error) then none else
   some ((BoolInit.boolInitPtrsIn d "test.c" src p).map fun q => (q.line, q.col))
 
@@ -1247,23 +1260,23 @@ theorem folded_rems_comp : True := by
   trivial
 
 /-- The tokens of `src` (lexed as the driver does). -/
-def lexToks (src : String) : List CFrontend.Syntax.Token :=
-  (CFrontend.Syntax.lex ({} : CFrontend.Options).dialect "t.c" src).1.toList
+def lexToks (src : String) : List LeanCFrontend.Syntax.Token :=
+  (LeanCFrontend.Syntax.lex ({} : LeanCFrontend.Options).dialect "t.c" src).1.toList
 
 /-- `intInitBad` is `intInitBadBy` with no counting (issue #125), so the
 steps counted below are the driver's scan's. -/
-theorem intInitBad_eq (ts : List CFrontend.Syntax.Token) (sd m : Nat) :
+theorem intInitBad_eq (ts : List LeanCFrontend.Syntax.Token) (sd m : Nat) :
     BoolInit.intInitBad ts sd m = Id.run (BoolInit.intInitBadBy (pure ()) ts sd m) :=
   rfl
 
 /-- `boolInitBad` is `boolInitBadBy` with no counting. -/
-theorem boolInitBad_eq (ts : List CFrontend.Syntax.Token) :
+theorem boolInitBad_eq (ts : List LeanCFrontend.Syntax.Token) :
     BoolInit.boolInitBad ts = Id.run (BoolInit.boolInitBadBy (pure ()) ts) :=
   rfl
 
 /-- The `_Bool` scan is the first token outside the allowlist, as
 `List.find?` gives it. -/
-theorem boolScan_find (l : List CFrontend.Syntax.Token) :
+theorem boolScan_find (l : List LeanCFrontend.Syntax.Token) :
     Id.run (BoolInit.boolScanBy (pure ()) l) = (l.find? fun t => !BoolInit.boolOk t.kind).map (·.pos) := by
   induction l with
   | nil => rfl
@@ -1272,11 +1285,11 @@ theorem boolScan_find (l : List CFrontend.Syntax.Token) :
     cases h : BoolInit.boolOk t.kind <;> simp_all [Id.run] <;> rfl
 
 /-- The scan of `ts` (from the start, mode 0), counting its steps. -/
-def countedScan (ts : List CFrontend.Syntax.Token) : Option CFrontend.SrcPos × Nat :=
+def countedScan (ts : List LeanCFrontend.Syntax.Token) : Option LeanCFrontend.SrcPos × Nat :=
   (BoolInit.intInitBadBy (M := StateM Nat) (modify (· + 1)) ts 0 0).run 0 |>.run
 
 /-- The `_Bool` scan of `ts`, counting its steps. -/
-def countedBoolScan (ts : List CFrontend.Syntax.Token) : Option CFrontend.SrcPos × Nat :=
+def countedBoolScan (ts : List LeanCFrontend.Syntax.Token) : Option LeanCFrontend.SrcPos × Nat :=
   (BoolInit.boolInitBadBy (M := StateM Nat) (modify (· + 1)) ts).run 0 |>.run
 
 /-- PR #53, review 3: the scan of a static initialiser visits each token
@@ -1294,7 +1307,7 @@ theorem bool_init_linear : True := by
   run_tac do
     -- The steps are exactly the tokens up to the `_Bool` keyword, which is
     -- found: no more (work redone), and no fewer (a tick skipped).
-    let upToBool (ts : List CFrontend.Syntax.Token) := ts.findIdx (·.kind == .kw .bool) + 1
+    let upToBool (ts : List LeanCFrontend.Syntax.Token) := ts.findIdx (·.kind == .kw .bool) + 1
     for n in (List.range 16).map (2 * · + 2) do
       let ts := lexToks (String.join ((List.range n).map fun _ => "sizeof (int) + ") ++ "(_Bool)g")
       let (r, c) := countedScan ts
@@ -1408,14 +1421,14 @@ effective alignment. Elsewhere (an object's) it is not, nor is GCC's
 
 /-- The positions (lines) `alignedMemberAt` reports in `src`, of the
 dialect `d`, with `sys` the system header. -/
-def alignedLines (src : String) (d : CFrontend.Dialect := .default) (sys : String := "") : List Nat :=
-  let (tu, _, _) := CFrontend.Syntax.parseTextFull d "t.c" src
+def alignedLines (src : String) (d : LeanCFrontend.Dialect := .default) (sys : String := "") : List Nat :=
+  let (tu, _, _) := LeanCFrontend.Syntax.parseTextFull d "t.c" src
   (Driver.alignedMemberAt (· == sys) tu).toList.map (·.1.line)
 
 /-- The reasons `alignedMemberAt` gives in `src`, and the messages of its
 rejections, in order. -/
-def alignedWhy (src : String) (d : CFrontend.Dialect := .default) : List (Driver.AlignHit × String) :=
-  let (tu, _, _) := CFrontend.Syntax.parseTextFull d "t.c" src
+def alignedWhy (src : String) (d : LeanCFrontend.Dialect := .default) : List (Driver.AlignHit × String) :=
+  let (tu, _, _) := LeanCFrontend.Syntax.parseTextFull d "t.c" src
   ((Driver.alignedMemberAt (fun _ => false) tu).toList.map (·.2)).zip
     ((Driver.alignedMemberRejections (fun _ => false) tu).toList.map (·.message))
 
@@ -1465,10 +1478,10 @@ theorem aligned_brace_reason : True := by
 of units elaborated by the frontend, each with its own composite table. -/
 
 /-- Elaborate preprocessed text (as `t.c`), or `none` on an error. -/
-def elabUnit? (src : String) : Option CFrontend.Ast.Program :=
-  let (tu, ds, sys) := CFrontend.Syntax.parseTextFull .default "t.c" src
+def elabUnit? (src : String) : Option LeanCFrontend.Ast.Program :=
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull .default "t.c" src
   if ds.any (·.severity == .error) then none else
-  let (p, ds') := CFrontend.Elab.elaborate {} sys tu
+  let (p, ds') := LeanCFrontend.Elab.elaborate {} sys tu
   if ds'.any (·.severity == .error) then none else some p
 
 /-- Whether the units link (`some true`), as `CLinkCheck.problem` decides,
@@ -1554,10 +1567,10 @@ theorem link_align_specifiers : True := by
   trivial
 
 /-- `elabUnit?` in the dialect `d`. -/
-def elabUnitIn? (d : CFrontend.Dialect) (src : String) : Option CFrontend.Ast.Program :=
-  let (tu, ds, sys) := CFrontend.Syntax.parseTextFull d "t.c" src
+def elabUnitIn? (d : LeanCFrontend.Dialect) (src : String) : Option LeanCFrontend.Ast.Program :=
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull d "t.c" src
   if ds.any (·.severity == .error) then none else
-  let (p, ds') := CFrontend.Elab.elaborate { dialect := d } sys tu
+  let (p, ds') := LeanCFrontend.Elab.elaborate { dialect := d } sys tu
   if ds'.any (·.severity == .error) then none else some p
 
 /-- Issue #111: the known gap, pinned. Under strict C17 (`-std=c17`),
@@ -1588,7 +1601,7 @@ one. -/
 theorem core_problem_target : True := by
   run_tac do
     let some p := elabUnit? "int main(void) { return 0; }" | throwError "the unit does not elaborate"
-    let L0 : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
+    let L0 : VerifiedCC.C.Linked := { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
     let L : VerifiedCC.C.Linked := { L0 with target := { L0.target with name := "t9" } }
     expectEq (CLinkCheck.coreProblem L) (some "a unit was not elaborated for t9")
   trivial
@@ -1616,7 +1629,7 @@ theorem link_enum_unused : True := by
   run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "gp"]) (some false)
   run_tac do expectEq (links? [← linkUnit "enum-obj-decl", outDef "other"]) (some true)
   run_tac expectEq ((([enumDecl, "struct in; struct out { struct in *p; }; void f(struct out *q) { }"].mapM elabUnit?).map
-    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some true)
+    fun ps => CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some true)
   run_tac expectEq (links? [enumDecl, "void g(void) { }"]) (some true)
   trivial
 
@@ -1634,9 +1647,9 @@ the compiler's slice has no thread-local storage), and `problem` says
 so rather than reporting a disagreement. -/
 theorem unused_tls_decl_links : True := by
   run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return 0; }"].mapM elabUnit?).map
-    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some true)
+    fun ps => CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some true)
   run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return x; }"].mapM elabUnit?).map
-    fun ps => CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some false)
+    fun ps => CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps })) (some false)
   run_tac expectEq ((([s!"{declKw} _Thread_local int x; int main(void) \{ return x; }"].mapM elabUnit?).map
     CLinkCheck.problem)) (some (some
     "'x' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"))
@@ -1654,20 +1667,20 @@ theorem unused_tls_decl_links : True := by
 source): `t` declared, thread-local if `tl`, and `_Bool b = (_Bool)&t;`,
 whose typed initialiser names `t` and whose flattened form is the byte
 `1`, with no relocation. -/
-def tlsRefUnit (tl : Bool) : CFrontend.Ast.Program :=
-  let intTy : CFrontend.Ast.QualType := .mk (.int .int) {} none
-  let boolTy : CFrontend.Ast.QualType := .mk (.int .bool) {} none
-  let tv : CFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
-  let addr : CFrontend.Ast.Expr := .mk (.addrOf tv) (.mk (.pointer intTy) {} none) .rvalue default
-  let bInit : CFrontend.Ast.GlobalInit :=
+def tlsRefUnit (tl : Bool) : LeanCFrontend.Ast.Program :=
+  let intTy : LeanCFrontend.Ast.QualType := .mk (.int .int) {} none
+  let boolTy : LeanCFrontend.Ast.QualType := .mk (.int .bool) {} none
+  let tv : LeanCFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
+  let addr : LeanCFrontend.Ast.Expr := .mk (.addrOf tv) (.mk (.pointer intTy) {} none) .rvalue default
+  let bInit : LeanCFrontend.Ast.GlobalInit :=
     { typed := .scalar (.mk (.conv .toBool addr false false) boolTy .rvalue default), flat := #[.int 1 1] }
-  { (default : CFrontend.Ast.Program) with
+  { (default : LeanCFrontend.Ast.Program) with
     target := "x86_64-linux",
     globals := #[
-      { (default : CFrontend.Ast.GlobalVar) with
+      { (default : LeanCFrontend.Ast.GlobalVar) with
         name := "t", symbol := "t", linkage := .external, status := .declaration, type := intTy,
         align := 4, threadLocal := tl },
-      { (default : CFrontend.Ast.GlobalVar) with
+      { (default : LeanCFrontend.Ast.GlobalVar) with
         name := "b", symbol := "b", linkage := .external, status := .definition, type := boolTy,
         align := 1, init := some bInit }] }
 
@@ -1676,30 +1689,30 @@ symbol of the program that the slice refuses (`symOK`). With
 `flatOnly`, `b` is an `int *` whose flattened initialiser is a
 relocation to `t` and whose typed form is a constant naming nothing (an
 AST the frontend does not produce: `tlsNoAddr` alone fails). -/
-def tlsRefDefUnit (flatOnly : Bool) : CFrontend.Ast.Program :=
-  let intTy : CFrontend.Ast.QualType := .mk (.int .int) {} none
-  let ptrTy : CFrontend.Ast.QualType := .mk (.pointer intTy) {} none
-  let tv : CFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
-  let boolTy : CFrontend.Ast.QualType := .mk (.int .bool) {} none
-  let addr : CFrontend.Ast.Expr := .mk (.addrOf tv) ptrTy .rvalue default
-  let tG : CFrontend.Ast.GlobalVar :=
-    { (default : CFrontend.Ast.GlobalVar) with
+def tlsRefDefUnit (flatOnly : Bool) : LeanCFrontend.Ast.Program :=
+  let intTy : LeanCFrontend.Ast.QualType := .mk (.int .int) {} none
+  let ptrTy : LeanCFrontend.Ast.QualType := .mk (.pointer intTy) {} none
+  let tv : LeanCFrontend.Ast.Expr := .mk (.var (.global "t")) intTy .lvalue default
+  let boolTy : LeanCFrontend.Ast.QualType := .mk (.int .bool) {} none
+  let addr : LeanCFrontend.Ast.Expr := .mk (.addrOf tv) ptrTy .rvalue default
+  let tG : LeanCFrontend.Ast.GlobalVar :=
+    { (default : LeanCFrontend.Ast.GlobalVar) with
       name := "t", symbol := "t", linkage := .external, status := .tentative, type := intTy,
       align := 4, threadLocal := true }
-  let pInit : CFrontend.Ast.GlobalInit :=
+  let pInit : LeanCFrontend.Ast.GlobalInit :=
     { typed := .scalar (.mk (.intConst 0) intTy .rvalue default), flat := #[.addr "t" 0] }
-  let bInit : CFrontend.Ast.GlobalInit :=
+  let bInit : LeanCFrontend.Ast.GlobalInit :=
     { typed := .scalar (.mk (.conv .toBool addr false false) boolTy .rvalue default), flat := #[.int 1 1] }
-  let bG : CFrontend.Ast.GlobalVar :=
+  let bG : LeanCFrontend.Ast.GlobalVar :=
     if flatOnly then
-      { (default : CFrontend.Ast.GlobalVar) with
+      { (default : LeanCFrontend.Ast.GlobalVar) with
         name := "b", symbol := "b", linkage := .external, status := .definition, type := ptrTy, align := 8,
         init := some pInit }
     else
-      { (default : CFrontend.Ast.GlobalVar) with
+      { (default : LeanCFrontend.Ast.GlobalVar) with
         name := "b", symbol := "b", linkage := .external, status := .definition, type := boolTy, align := 1,
         init := some bInit }
-  { (default : CFrontend.Ast.Program) with target := "x86_64-linux", globals := #[tG, bG] }
+  { (default : LeanCFrontend.Ast.Program) with target := "x86_64-linux", globals := #[tG, bG] }
 
 /-- **The link check refuses a typed initialiser naming a thread-local
 object** (`noTlsRef`, `C.Linked.WF.tlsNoRef`), where nothing else does:
@@ -1707,8 +1720,8 @@ object** (`noTlsRef`, `C.Linked.WF.tlsNoRef`), where nothing else does:
 `symOK` never sees it; with `t` not thread-local, the same unit links.
 `problem` names the initialised object and the thread-local name. -/
 theorem typed_tls_ref_refused : True := by
-  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [tlsRefUnit true] }) false
-  run_tac expectEq (CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [tlsRefUnit false] }) true
+  run_tac expectEq (CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [tlsRefUnit true] }) false
+  run_tac expectEq (CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [tlsRefUnit false] }) true
   run_tac expectEq (CLinkCheck.problem [tlsRefUnit true]) (some
     "the initialiser of 'b' names the thread-local object 't', which no constant expression may designate (C11 6.6p7, p9: C.Linked.WF.tlsNoRef)")
   run_tac expectEq (CLinkCheck.problem [tlsRefUnit false]) none
@@ -1730,7 +1743,7 @@ enumerated members pass both. `problem` is `none` exactly when `wfCheck` holds
 (`problem_eq_none`). -/
 def wfLinks? (srcs : List String) : Option (Bool × Bool) :=
   (srcs.mapM elabUnit?).map fun ps =>
-    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
+    let L : VerifiedCC.C.Linked := { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
     (CLinkCheck.wfCore L, CLinkCheck.wfCheck L)
 
 theorem link_check_ast : True := by
@@ -1791,14 +1804,14 @@ theorem link_check_multidim : True := by
 /-- A unit with `t` structures (an `int` member each) and `k` defined
 globals, global `i` of structure `i % t`. -/
 def manyComps (k t : Nat) : VerifiedCC.C.Linked :=
-  let c : CFrontend.Ast.Composite := { (default : CFrontend.Ast.Composite) with
+  let c : LeanCFrontend.Ast.Composite := { (default : LeanCFrontend.Ast.Composite) with
     members := #[{ name := some "m", type := .mk (.int .int) {} none, offset := 0, align := 4 }],
     size := 4, align := 4, complete := true }
-  { target := CFrontend.Target.x86_64_linux,
+  { target := LeanCFrontend.Target.x86_64_linux,
     profile := fun _ => VerifiedCC.C.Profile.base,
-    units := [{ (default : CFrontend.Ast.Program) with
+    units := [{ (default : LeanCFrontend.Ast.Program) with
       composites := Array.replicate t c,
-      globals := (List.range k).toArray.map fun i => { (default : CFrontend.Ast.GlobalVar) with
+      globals := (List.range k).toArray.map fun i => { (default : LeanCFrontend.Ast.GlobalVar) with
         name := s!"g{i}", symbol := s!"g{i}", linkage := .external, status := .definition,
         type := .mk (.composite (i % t)) {} none, align := 4 } }] }
 
@@ -1835,17 +1848,17 @@ theorem enum_second_unit : True := by
   run_tac expectEq (wfLinks? ["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl]) (some (true, false))
   run_tac expectEq (links? ["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl]) (some false)
   run_tac expectEq ((["struct in; struct out { struct in *p; }; void f(struct out *q) { }", enumDecl].mapM elabUnit?).map
-    fun ps => (countedWalks { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).1) (some false)
+    fun ps => (countedWalks { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).1) (some false)
   trivial
 
 /-- Issue #111: when the units pass `wfCore`, `problem` runs only the
 enumerated-type guard and its diagnosis (`enumProblem`), not `symOK`
 over every symbol again. -/
-theorem problem_core_once (progs : List CFrontend.Ast.Program)
-    (h : CLinkCheck.wfCore { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = true) :
+theorem problem_core_once (progs : List LeanCFrontend.Ast.Program)
+    (h : CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = true) :
     CLinkCheck.problem progs =
-      if CLinkCheck.enumUnitsOK { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } then none
-      else some (CLinkCheck.enumProblem { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }) := by
+      if CLinkCheck.enumUnitsOK { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } then none
+      else some (CLinkCheck.enumProblem { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }) := by
   simp [CLinkCheck.problem, CLinkCheck.wfCheckWith, h]
 
 /-- The intake's side of it (`Slice.checkLinkReach`): a function the unit
@@ -1960,9 +1973,11 @@ so `3, 3, 4` matches `4, 3, 3` and not `3, 4, 4`. -/
 def compatBfs (ws : List Nat) (rest : String) : String :=
   "union u { int a; " ++ String.join (ws.map fun w => s!"unsigned : {w}; ") ++ "}; union u *get(void)" ++ rest
 /-- A prototype with an atomic parameter, and a K&R definition with the
-same parameter in the unit of `knrAtomic2`: refused (`knrProto`) when
-the promotions could change the type (`_Atomic short`), as the recorded
-incoming type is the atomic type, not the promoted one. -/
+same parameter in the unit of `knrAtomic2`: with `_Atomic short`, which
+the promotions change (the incoming type is `_Atomic int` since
+lean-c-frontend 1c6036c, #143), the frontend refuses that unit, as GCC
+does with `-pedantic-errors` (GCC 11 in GNU17 mode accepts it, and
+`-Wpedantic` warns). -/
 def knrAtomic1 (t : String) : String := s!"int f({t}); int main(void) \{ return f(1); }"
 def knrAtomic2 (t : String) : String := s!"int f({t}); int f(x) {t} x; \{ return x; }"
 /-- Of the external function `f` in units `srcs`: whether its
@@ -1971,7 +1986,7 @@ whether its K&R definition's incoming parameters are compatible with
 every prototype (`knrProto`'s comparison, without its atomic guard). -/
 def knrParts? (srcs : List String) : Option (Bool × Bool) :=
   (srcs.mapM elabUnit?).map fun ps =>
-    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
+    let L : VerifiedCC.C.Linked := { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
     let KC := CLinkCheck.keyCache L
     let s : VerifiedCC.C.Sym := ⟨none, "f"⟩
     ((L.funDecls s).all (fun d => (L.funDecls s).all fun d' =>
@@ -2038,7 +2053,7 @@ def cycleUnion (swap : Bool) (rest : String) : String :=
 has exactly two declarations, and the candidate is not empty. -/
 def positionalPairs? (srcs : List String) : Option Nat :=
   (srcs.mapM elabUnit?).bind fun ps =>
-    let L : VerifiedCC.C.Linked := { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
+    let L : VerifiedCC.C.Linked := { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
     let KC := CLinkCheck.keyCache L
     match L.funDecls ⟨none, "get"⟩ with
     | [d, d'] =>
@@ -2226,7 +2241,10 @@ theorem link_compat_c17 : True := by
   -- The function types agree (`long` promotes to itself), the promoted
   -- parameter (`int`) does not.
   run_tac expectEq (wfLinks? [knrAtomic1 "long", "int f(x) short x; { return x; }"]) (some (false, false))
-  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
+  -- The K&R definition's `_Atomic short` parameter comes in as `_Atomic
+  -- int`, its base promoted (lean-c-frontend 1c6036c, #143), which is the
+  -- prototype's type: compatible.
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", "int f(x) _Atomic short x; { return x; }"]) (some (true, true))
   -- Anonymous structures, reordered, pointing into cycles of coprime
   -- lengths: they link, and the positional pass stops at the pair of
   -- anonymous structures that cannot match (`shallowOK`) rather than
@@ -2234,20 +2252,22 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? [cycleUnion false "union u *get(void); int main(void) { return get() != 0; }", cycleUnion true "union u *get(void) { return 0; }"]) (some (true, true))
   run_tac expectEq ((positionalPairs? [cycleUnion false "union u *get(void); int main(void) { return get() != 0; }",
     cycleUnion true "union u *get(void) { return 0; }"]).map fun n => decide (n < 200)) (some true)
-  -- The frontend counts `_Atomic short` as unchanged by the promotions
-  -- (`selfPromoting`), so it merges `int f();` with `int f(_Atomic
-  -- short);` in one unit. The semantics follows GCC's reading, so the
-  -- same declarations in two units do not link (docs/C-SEMANTICS.md,
-  -- *Type compatibility*).
+  -- `int f();` and `int f(_Atomic short);` conflict in one unit: an
+  -- atomic parameter type is self-promoting exactly when its base is, as
+  -- GCC reads it (lean-c-frontend 83f9764, #159), so the frontend refuses
+  -- the unit; the same declarations in two units do not link either
+  -- (docs/C-SEMANTICS.md, *Type compatibility*).
   run_tac expectEq (wfLinks? ["int f(); int f(_Atomic short); int main(void) { return f(1); }",
-    "int f(_Atomic short x) { return x; }"]) (some (true, true))
+    "int f(_Atomic short x) { return x; }"]) none
   run_tac expectEq (wfLinks? ["int f(); int main(void) { return f(1); }",
     "int f(_Atomic short x) { return x; }"]) (some (false, false))
-  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) (some (false, false))
-  -- With the prototype in the defining unit, the function types and the
-  -- incoming parameters are compatible: only the atomic guard of
-  -- `knrProto` refuses.
-  run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) (some (true, true))
+  -- With the prototype in the defining unit, the K&R definition's
+  -- `_Atomic short`, which comes in as `_Atomic int` (lean-c-frontend
+  -- 1c6036c, #143), conflicts with it: the frontend
+  -- refuses the unit, as GCC does with `-pedantic-errors` (in GNU17 mode
+  -- GCC 11 accepts it; `-Wpedantic` warns).
+  run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) none
+  run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short", knrAtomic2 "_Atomic short"]) none
   -- `_Atomic int` and `_Atomic(int *)` promote to themselves: compared
   -- as recorded, they link.
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic int", knrAtomic2 "_Atomic int"]) (some (true, true))
@@ -2256,9 +2276,11 @@ theorem link_compat_c17 : True := by
     "int f(p) _Atomic(int *) p; { return p != 0; }"]) (some (true, true))
   -- No prototype in the defining unit: the definition's type is
   -- unprototyped, and the promotions change `_Atomic short`, so the
-  -- function types are not compatible (6.7.6.3p15), whatever the guard.
+  -- function types are not compatible, whatever the guard;
+  -- nor is the incoming parameter, `_Atomic int` (its base promoted,
+  -- lean-c-frontend 1c6036c, #143), the prototype's `_Atomic short`.
   run_tac expectEq (knrParts? [knrAtomic1 "_Atomic short",
-    "int f(x) _Atomic short x; { return x; }"]) (some (false, true))
+    "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
   run_tac expectEq (wfLinks? [knrAtomic1 "_Atomic short", "int f(x) _Atomic short x; { return x; }"]) (some (false, false))
   -- Unnamed bit-fields of two enumerated types, in anonymous structures
   -- declared in another order: told apart by their tags (`scalarKey`),
@@ -2538,7 +2560,7 @@ is refused (`Driver.VolInit`). -/
 refuses in `src`. -/
 def volCols (src : String) : Option (List (Nat × Nat)) :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
-  | .ok p => some ((VolInit.volDesignatorsIn ({} : CFrontend.Options).dialect "test.c" src p).map
+  | .ok p => some ((VolInit.volDesignatorsIn ({} : LeanCFrontend.Options).dialect "test.c" src p).map
       fun q => (q.line, q.col))
   | .error _ => none
 
@@ -2998,22 +3020,22 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 -- (and `config` beyond the tag and the profile), and the order of the
 -- profile's members.
 #guard (do
-    let a ← CFrontend.Json.parse "{\"producer\":1,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}},\"object\":1}"
-    let b ← CFrontend.Json.parse "{\"producer\":2,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{\"kind\":\"x\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"overflow\":\"undefined\",\"loops\":\"preserved\",\"fpContract\":\"off\",\"restrict\":\"ignored\",\"aliasing\":\"unchecked\"}},\"object\":2}"
+    let a ← LeanCFrontend.Json.parse "{\"producer\":1,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}},\"object\":1}"
+    let b ← LeanCFrontend.Json.parse "{\"producer\":2,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{\"kind\":\"x\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"overflow\":\"undefined\",\"loops\":\"preserved\",\"fpContract\":\"off\",\"restrict\":\"ignored\",\"aliasing\":\"unchecked\"}},\"object\":2}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some true
 #guard (do
-    let a ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
-    let b ← CFrontend.Json.parse "{\"unit\":{\"document\":\"e\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"e\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
 -- The tag is a theorem input: another tag, the same unit and profile, is
 -- another identity.
 #guard (do
-    let a ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
-    let b ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"u\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
+    let b ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"u\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
     Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
 -- A profile this lean-cc does not know has no identity.
 #guard (do
-    let a ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{}}}"
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
 -- `Sha256.word` past the end of its bytes reads zeros (no panic).
 #guard Driver.Sha256.word (ByteArray.mk #[1]) 0 == 0x01000000

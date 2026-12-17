@@ -31,7 +31,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower.TInvTests
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend VerifiedCC.Proof.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.Proof.Lower
 open VerifiedCC.IR.Lc.LowerTests
 
 /-- A floating condition is a controlling expression only with the flag. -/

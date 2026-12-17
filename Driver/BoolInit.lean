@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 
 /-!
 # Pointers converted to `_Bool` in static initialisers
@@ -56,7 +56,7 @@ domain*). An overflow in the constants is reported by the fold
 
 namespace Driver.BoolInit
 
-open CFrontend CFrontend.Ast CFrontend.Syntax
+open LeanCFrontend LeanCFrontend.Ast LeanCFrontend.Syntax
 
 mutual
 /-- The type holds `_Bool` objects: a `_Bool`, or an array of them. -/

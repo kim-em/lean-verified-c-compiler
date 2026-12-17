@@ -97,7 +97,7 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
 
 namespace VerifiedCC.C.SemTestsVolCases
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTestsVolatile (T L intTy lv rv mem seven zeros resolve4 aligned0 ptrTy XU ui blk idxC ucharTy
   ucPtrTy vdPtrTy)
 
@@ -147,6 +147,36 @@ theorem nullptr_vol_read_ub (a : Act) : RedUB ⟨L, a⟩ nload (mem 8 zeros) :=
     (by vslice)
 
 theorem nullptr_vol_write_ub (a : Act) : RedUB ⟨L, a⟩ nstore (mem 8 zeros) :=
+  .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
+
+/-! ### Updates of a pointer to a VLA through a non-volatile lvalue -/
+
+def vmPtrTy : QualType := .mk (.pointer intTy) {} none
+
+/-- `(*(int (**)[n])&p) += i` for `int (*volatile p)[n]` (block 0), its
+index and element size evaluated: the update's load and store of `p`
+are through a non-volatile lvalue of an object defined `volatile`, so
+undefined (C17 6.7.3p6, `RedUB.volObj`, `accessed`), also when a call in
+the index rules out the early read's `RedUB.earlyVolObj`. -/
+theorem vm_ptr_compound_vol_obj_ub (a : Act) (i e : Ast.Expr) :
+    RedUB ⟨L, a⟩ (.op (.vmPtrCompoundAssign (lv vmPtrTy) i e false) vmPtrTy
+      [.loc (.blk 0 0) [], .val (.int 1) [], .val (.int 12) []]) (mem 8 zeros) :=
+  .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
+
+/-- ... and so with its read held (`Red.vmCompoundHeld`). -/
+theorem vm_ptr_compound_held_vol_obj_ub (a : Act) (i e : Ast.Expr) :
+    RedUB ⟨L, a⟩ (.op (.vmPtrCompoundAssign (lv vmPtrTy) i e false) vmPtrTy
+      [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg (List.replicate 8 (.int 0))) [], .val (.int 12) []])
+      (mem 8 zeros) :=
+  .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
+    (by vslice)
+
+/-- ... and so for `(*(int (**)[n])&p)++`. -/
+theorem vm_ptr_incdec_vol_obj_ub (a : Act) (e : Ast.Expr) :
+    RedUB ⟨L, a⟩ (.op (.vmPtrIncDec false true (lv vmPtrTy) e) vmPtrTy [.loc (.blk 0 0) [], .val (.int 12) []])
+      (mem 8 zeros) :=
   .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
     (by vslice)
 
@@ -1357,7 +1387,7 @@ def aIntTy : QualType := .mk (.atomic (.int .int) 4 4) {} none
 `_Atomic int a` (block 1) and a `volatile int v` (block 0, at 4): the
 `expected` lvalue, an `int`, reads `v`'s bytes. -/
 def avCas : RExpr :=
-  .op (.atomicCompareExchange (lv aIntTy) (lv intTy) (rv intTy) false .seqCst .seqCst) intTy
+  .op (.atomicCompareExchange (lv aIntTy) (lv intTy) (rv intTy) false .seqCst .seqCst false false) intTy
     [.loc (.blk 1 0) [], .loc (.blk 0 4) [], .val (.int 1) []]
 
 /-- Block 0, volatile, as `mem 8 seven`, and block 1, `a`, not. -/

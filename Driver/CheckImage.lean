@@ -341,7 +341,7 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (args : List 
   let mut start : Option String := some defaultStart
   let mut loaderOnly := false
   -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
-  let mut srcs : Array (CFrontend.Ast.Program × String) := #[]
+  let mut srcs : Array (LeanCFrontend.Ast.Program × String) := #[]
   let mut registryUnits := false
   let mut objdump ← defaultObjdump
   -- The C units, compiled after every option is read, with the frontend
