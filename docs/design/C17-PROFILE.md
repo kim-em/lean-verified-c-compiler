@@ -282,7 +282,13 @@ needs a known access based on `P`; an unknown write still counts as the
 modification. So when `f(int *restrict p)` is called with `&g`, never
 uses `p`, and foreign code independently obtains `&g` and passes it to
 a callback that writes through it before `f` writes `g` by name, there
-is no obligation for `p` and no violation, as in C17. That is more defined than C17,
+is no obligation for `p` and no violation, as in C17. The association
+also records, from `P`'s declaration, whether the type `P` points to is
+`const`-qualified: when it is, an object accessed through an lvalue
+based on `P` and modified in the block, by any means, is undefined
+(6.7.3.1p4), so `const int *restrict p = &g; *(int *)p = 1; return
+*p;` for a non-`const` `int g` is undefined though every access is
+based on `p`. The unknown accesses above are more defined than C17,
 named under the convention, until the boundary carries based-on
 information. The
 semantics stays one relation, parameterised by the program, so no
@@ -449,9 +455,11 @@ structure Block where
   copy is told apart from halves of two objects of the same type copied
   through character views. A store setting an effective type takes a
   fresh occurrence. A copy re-bases it: a byte tagged `(T, i, o)` copied
-  to address `d` gets the occurrence for the pair `(o, d - i)` (the
-  source occurrence and where the copy's `T` starts), fresh on that
-  pair's first use and the same for every later byte of it. So a whole
+  to offset `d` of block `b` gets the occurrence for the triple `(o, b,
+  d - i)` (the source occurrence, the destination block's identity and
+  where the copy's `T` starts in it, not an address, which a freed and
+  reused block could share), fresh on that triple's first use and the
+  same for every later byte of it. So a whole
   copy, by `memcpy` or byte by byte, is one occurrence; two copies of
   one `S` are two; and an object assembled from the first half of one
   copy and the second half of the other has two, so it takes the
@@ -956,7 +964,7 @@ unreachable, and decision 52 makes it exact.
   keeps it, and a later read of `p->a` matches it too. `memcpy`, `memmove`, a character-wise
   copy give the destination bytes the source's effective type (6.5p6;
   `CasWriteBack` keeps the representation's bits and identities but
-  gives `*expected` the non-atomic type of the operation, as 7.17.7.4p3
+  gives `*expected` the non-atomic type of the operation, as 7.17.7.4p2
   writes the value back through it, so a failed compare-exchange on an
   `_Atomic int` leaves an allocated `int *expected` readable as `int`): a source byte of a declared object is tagged
   with the copied object's type and its offset in it. The copied object
@@ -1055,7 +1063,7 @@ unreachable, and decision 52 makes it exact.
 | automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object true` |
 | compound literal at block scope (`Red.litStart*`) | its type | `object true` (a `const` one is read-only by `ConstAt`) |
 | compound literal at file scope (a synthetic static object of the frontend, `InitBlock.objUnit`) | its type | `mergeable` if its type is `const` or an array whose elements are `const`-qualified (6.5.2.5p7; 6.7.3p9 puts the qualifier on the element type, as `constObj` reads it, so `(const char[]){"abc"}` qualifies) and the frontend marks it as a literal, else `object true` |
-| VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5: the size is fixed then), so `int a[m][n]` records both dimensions and with them the row stride; the block's size is the instantiated layout's size in bytes (`m * n * sizeof (int)`: 24 bytes and a 12-byte row stride for `m = 2`, `n = 3`), the one indexing uses | `object true` |
+| VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5: the size is fixed then), so `int a[m][n]` records both dimensions and with them the row stride; the type's size is the instantiated layout's size in bytes (`m * n * sizeof (int)`: 24 bytes and a 12-byte row stride for `m = 2`, `n = 3`), the one indexing uses, and the block's extent stays `vlaBytes` of it, at least one byte, as on main: GNU's `int a[n][0]` keeps its writable reserved byte (`vla_alloc_empty_ok`), which lies beyond the type's layout and has an unqualified, non-volatile leaf of the block's own (an `unsigned char` view, as for untyped storage), so it is neither vacuously `const` nor volatile | `object true` |
 | `alloca` (#157), environment allocation (`EnvOps.alloc`), argument strings (`Mem.allocArg`) | `untyped` | `object true` |
 | environment's private static storage (`EnvStatic`) | `unknown` | as `EnvStatic` admits today: `object true`, or `object false` for read-only storage (a foreign `static const int` reachable through an exported pointer) |
 | TLS instances (#156) | their template's type | `object true` |
@@ -1195,7 +1203,7 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
 ### 5.2 What the identities and bits give
 
 - **Tagged undefined bytes and cas-padding.** A compare-exchange
-  compares object representations (7.17.7.4p3, NOTE 1 in p4: `memcmp`).
+  compares object representations (7.17.7.4p2; NOTE 1, in p3, gives `memcmp` as the example).
   The comparison (`ReprSame`) chooses one valuation `ν : UndefId → Fin 8
   → Bool` of every identity for the whole operation, extending the
   run's choices for `.fill` identities (a filled bit an earlier read
@@ -1323,7 +1331,14 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   `Red.bfAssignIndet` makes concrete today; an `UndefSrc.indet` bit,
   from allocation or from an ordinary copy of an indeterminate value,
   keeps the uninitialised-read rule, so `*q = *p; out = *q;` for an
-  uninitialised `unsigned *p` still has no volatile write, as today),
+  uninitialised `unsigned *p` still has no volatile write, as today;
+  "today" is main when PR 4 lands, so PR 4 lands after #267's character-
+  read fix if that fix is in main by then, and keeps it: a character
+  read of a byte with `.indet` bits then chooses them, per identity and
+  stable for the run through the same `Choice`, as #267's
+  `indet.charRead` chooses the byte at its first read and keeps it, so
+  `unsigned char a[1]; unsigned char *p = &a[0]; return 1 + *p - *p;`
+  returns 1 under PR 4 as there),
   chooses
   the unknown bits at the load, for every scalar type, consistently
   with the known ones and with the values the run has already chosen for
@@ -1349,7 +1364,7 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   unsigned char` against an `expected` copied from them) compares
   representations bit by bit, as `ReprSame` does: a known bit that
   differs makes the comparison fail and the failure writes back, as
-  7.17.7.4p3 asks. A bit-field read takes the same stable choice
+  7.17.7.4p2 asks. A bit-field read takes the same stable choice
 (section 6).
   Where `none` now means "any byte" at a boundary, it becomes "any byte
   agreeing with the determinate bits": `Mem.ReadOK` (the environment's
@@ -1761,6 +1776,9 @@ code, where its review can check them.
   direct reset;
 - PR 4's valuations are drawn through #267's `Choice`, read
   antitonically (#267, the choice oracle);
+- the order with #267's character-read fix (`indet.charRead`): PR 4
+  keeps whatever main's rule for a character read of an indeterminate
+  byte is when PR 4 lands (section 5.1);
 - the cases found in review where the planned rules would make a
   defined execution undefined, each a detail of the definedness
   preservation proof (the PR 4 checklist).
