@@ -231,6 +231,12 @@ def astRecordRefusal? (o : Options) : Option String := do
 with the rest of `p`'s components after it (so that two spellings of a
 directory not yet made compare equal). -/
 partial def resolveProspective (p : String) : IO String := do
+  -- Empty and `.` components dropped (a trailing or doubled `/`), `..`
+  -- kept for the real-path resolution of an existing ancestor.
+  let abs := p.startsWith "/"
+  let cs := (p.splitOn "/").filter fun c => c != "" && c != "."
+  let p := (if abs then "/" else "") ++ "/".intercalate cs
+  let p := if p.isEmpty then "." else p
   if ← System.FilePath.pathExists p then
     return (← IO.FS.realPath p).toString
   let fp := System.FilePath.mk p
@@ -352,6 +358,9 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
     match ik.reads with
     | none => die s!"lean-cc: -fvcc-ast-record={f}: the file exists, and the files the host preprocessor read are not known; it is not replaced"
     | some rs =>
+      -- Resolved in this process, so that a name such as `/dev/stdin`
+      -- means this process's file, not the `stat` child's.
+      let rs ← rs.mapM fun (r : String) => do try pure (← IO.FS.realPath (System.FilePath.mk r)).toString catch _ => pure r
       if ← isOneOf f rs then
         die s!"lean-cc: -fvcc-ast-record={f}: the compile read this file (lean-c-frontend's preprocessor read its contents: an #include, #embed or __has_embed of it); it is not replaced"
   -- The object, read once: its one unit record must be this compile's

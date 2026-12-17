@@ -52,10 +52,10 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   nor an earlier record the compile read. `FILE` may not be in the
   directory where the frontend manages its own headers (under
   `$XDG_CACHE_HOME/cfrontend`, or `$HOME/.cache/cfrontend` when
-  `XDG_CACHE_HOME` is unset), which the frontend creates and writes
-  headers into before the compile. A destination whose real path is within
-  a few dozen bytes of the host's `PATH_MAX` is refused (the record is
-  staged under a longer path), after the object is written. `FILE`'s directory must be one no other user can
+  `XDG_CACHE_HOME` is unset or empty), which the frontend creates and writes
+  headers into before the compile. Publication can fail after the object is
+  written if a path needed for staging the record (in `FILE`'s directory)
+  exceeds the host's `PATH_MAX`. `FILE`'s directory must be one no other user can
   change (`stableDir`: every directory on its real path owned by the
   user or root, and not writable by others unless sticky), as for a
   checked link's output; else the record is refused, after the object
@@ -198,7 +198,8 @@ naming the first check that failed (`AstRecord.checkWith`):
    attribute arguments, overflowing constant
    expressions, folded or discarded remainder operators (`sizeof (a % b)`), initialisers of static storage that
    could hide a folded pointer-to-`_Bool` conversion (through casts and
-   aggregate initialisers too), and designators of volatile automatic objects
+   aggregate initialisers too), and designators in initialisers of automatic objects with a volatile
+   part
    (`frontendSliceFull`, docs/DRIVER.md);
 6. compiling the unit with `config.unitTag.tag` and `config.profile`
    (`CUnit.compileProgram`, the driver's compile function) prints

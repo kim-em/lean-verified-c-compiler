@@ -505,6 +505,13 @@ printf 'unsigned char data[] = {\n#embed "earlier.rec"\n};\nint emb(void) { retu
 if "$cc" -c emb.c -o emb.o -fvcc-ast-record=earlier.rec > r.log 2>&1; then fail "alias: the record over a file the unit #embeds accepted"
 elif cmp -s earlier.rec earlier.keep && has "the compile read this file" < r.log; then pass "alias: the record over a file the unit #embeds refused, intact"
 else fail "alias: #embed of the record: $(tail -2 r.log)"; fi
+# The same read through /dev/stdin, a hard link of the destination on
+# standard input: refused, intact.
+cp fnv1a.rec in.rec; ln -f in.rec in2.rec; cp in.rec in.keep; rm -f stdin.o
+printf 'unsigned char d2[] = {\n#embed "/dev/stdin"\n};\nint sti(void) { return d2[0]; }\n' > stdin.c
+if "$cc" -c stdin.c -o stdin.o -fvcc-ast-record=in.rec < in2.rec > r.log 2>&1; then fail "alias: the record over a file read through /dev/stdin accepted"
+elif cmp -s in.rec in.keep && has "the compile read this file" < r.log; then pass "alias: the record over a file read through /dev/stdin refused, intact"
+else fail "alias: /dev/stdin: $(tail -2 r.log)"; fi
 # The directory the frontend writes its own headers into: a record there is
 # refused before the compile, and an ordinary directory beside it is not.
 mkdir -p xdg; rm -f xh.o
@@ -515,11 +522,11 @@ if [ -d "$hd" ] && ! XDG_CACHE_HOME=$PWD/xdg "$cc" -c fnv1a.c -o xh.o -fvcc-ast-
    && XDG_CACHE_HOME=$PWD/xdg "$cc" -c fnv1a.c -o xh.o -fvcc-ast-record=xdg/x.rec > /dev/null 2>&1; then
   pass "record: refused in the frontend's header directory, accepted beside it"
 else fail "record: the frontend's header directory: $(tail -2 r.log)"; fi
-# The same with a fresh cache, spelled absolutely in the environment and
-# relatively in the option: refused before the compile, no object written.
+# The same with a fresh cache, spelled absolutely in the environment (with a
+# trailing slash) and relatively in the option: refused before the compile, no object written.
 rm -rf xdg2 xh2.o; hn=$(basename "$hd")
-if ! XDG_CACHE_HOME=$PWD/xdg2 "$cc" -c fnv1a.c -o xh2.o -fvcc-ast-record="xdg2/cfrontend/$hn/stddef.h" > r.log 2>&1 \
-   && [ ! -e xh2.o ] && has "the frontend writes its own headers into" < r.log; then
+if ! XDG_CACHE_HOME=$PWD/xdg2/ "$cc" -c fnv1a.c -o xh2.o -fvcc-ast-record="xdg2/cfrontend/$hn/stddef.h" > r.log 2>&1 \
+   && [ ! -e xh2.o ] && [ ! -e xdg2 ] && has "the frontend writes its own headers into" < r.log; then
   pass "record: refused in a header directory not yet made, before the compile"
 else fail "record: a fresh header directory: $(tail -2 r.log)"; fi
 # Long header paths under a small argument limit (a 512 KiB stack gives
@@ -533,8 +540,7 @@ if "$cc" -c long.c -o long.o -fvcc-ast-record=long.rec > r.log 2>&1 \
    && "$cc" --check-ast-record=long.rec long.o > /dev/null 2>&1; then
   pass "record: 200 long header paths, rebuilt over the record under a small argument limit"
 else fail "record: long header paths: $(tail -2 r.log)"; fi
-# A unit with more headers than one identity batch (fileIds, 256 a call):
-# rebuilding over its earlier record replaces it.
+# A unit of 300 headers: rebuilding over its earlier record replaces it.
 rm -rf many; mkdir many; : > many.c
 for i in $(seq 1 300); do printf 'int h%d(void);\n' "$i" > "many/h$i.h"; printf '#include "many/h%d.h"\n' "$i" >> many.c; done
 printf 'int many(void) { return 1; }\n' >> many.c
