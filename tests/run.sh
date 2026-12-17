@@ -263,7 +263,7 @@ mkdir -p "$out/fakepie"
 #     argument WORD (-pthread, -DSELECT_PIE), as a specs file may (#187's
 #     fifth and seventh reviews); FAKE_LOG, if set, logs
 #     each probe.
-printf '#!/bin/sh\nm=-fno-PIE; [ "$FAKE_PIE" = -pie ] && m=-fPIE; [ -n "$FAKE_LEVEL" ] && m=$FAKE_LEVEL\n[ -n "$FAKE_SEL_PIE" ] && case " $* " in *" $FAKE_SEL_PIE "*) m=-fpie ;; esac\ncase "$*" in\n  *"-E -dM -x c /dev/null") [ -n "$FAKE_LOG" ] && echo level >> "$FAKE_LOG"; exec %s "$@" $m ;;\nesac\ncase " $* " in\n  *" -c "*|*" -S "*|*" -E "*|*" -M "*|*" -MM "*|*" -fsyntax-only "*) exec %s $m "$@" ;;\nesac\nexec %s $m $FAKE_PIE "$@"\n' \
+printf '#!/bin/sh\nm=-fno-PIE; [ "$FAKE_PIE" = -pie ] && m=-fPIE; [ -n "$FAKE_LEVEL" ] && m=$FAKE_LEVEL\n[ -n "$FAKE_SEL_PIE" ] && case " $* " in *" $FAKE_SEL_PIE "*) m=-fpie ;; esac\ncase "$*" in\n  *"-E -Xpreprocessor -dM -x c /dev/null") [ -n "$FAKE_LOG" ] && echo level >> "$FAKE_LOG"; exec %s "$@" $m ;;\nesac\ncase " $* " in\n  *" -c "*|*" -S "*|*" -E "*|*" -M "*|*" -MM "*|*" -fsyntax-only "*) exec %s $m "$@" ;;\nesac\nexec %s $m $FAKE_PIE "$@"\n' \
   "$(command -v gcc)" "$(command -v gcc)" "$(command -v gcc)" > "$out/fakepie/gcc"
 chmod +x "$out/fakepie/gcc"
 printf '#if !defined __PIE__ || __PIE__ != 2 || __pic__ != 2\n#error not PIE\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pie.c"
@@ -513,12 +513,16 @@ if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2
    && ! gcc -std=c17 -fPIE -U '\u0301foo' -fsyntax-only "$out/fakepie/pt/ucn.c" -DLOCAL 2>/dev/null \
    && "$cc" -std=c17 -fPIE -U 'LOCAL\u0301' -DLOCAL -fsyntax-only "$out/fakepie/pt/ucn.c" 2>>"$out/fakepie/err" \
    && gcc -std=c17 -fPIE -U 'LOCAL\u0301' -DLOCAL -fsyntax-only "$out/fakepie/pt/ucn.c" 2>>"$out/fakepie/err" \
+   && ! "$cc" -std=c17 -fPIE -U '__PIE__ /*' -fsyntax-only "$out/fakepie/pt/up.c" 2>"$out/fakepie/err2" \
+   && has 'unterminated comment' < "$out/fakepie/err2" \
+   && ! gcc -std=c17 -fPIE -U '__PIE__ /*' -fsyntax-only "$out/fakepie/pt/up.c" 2>/dev/null \
+   && "$cc" -std=c17 -fPIE -U '__PIE__ /* x */' -fsyntax-only "$out/fakepie/pt/up.c" 2>>"$out/fakepie/err" \
    && mkdir -p "$out/fakepie/pt/-D __STDC_NO_THREADS__" \
    && (cd "$out/fakepie/pt" && "$cc" -I '-D __STDC_NO_THREADS__' -DLOCAL -fsyntax-only ucn.c) 2>>"$out/fakepie/err" \
    && gcc -std=c17 -fPIE -U '__PIE__\u00' -fsyntax-only "$out/fakepie/pt/up.c" 2>>"$out/fakepie/err" \
    && ! "$cc" -U ' /**/__STDC_NO_THREADS__' -fsyntax-only "$out/fakepie/pt/ucn.c" -DLOCAL 2>"$out/fakepie/err2" \
    && has "is not supported with C input: '__STDC_NO_THREADS__'" < "$out/fakepie/err2"; then
-  pass "code model: -U reads the whole identifier (a UCN, UTF-8), -U 'LOCAL\\u00E9' undefines LOCALé, -U '__PIE__\\u00' (no UCN) undefines __PIE__, an initial combining mark is refused, an include directory named '-D __STDC_NO_THREADS__' is no -D, and a spelled-out -U of a profile macro is refused"
+  pass "code model: -U reads the whole identifier (a UCN, UTF-8), -U 'LOCAL\\u00E9' undefines LOCALé, -U '__PIE__\\u00' (no UCN) undefines __PIE__, an initial combining mark and an unterminated comment are refused, an include directory named '-D __STDC_NO_THREADS__' is no -D, and a spelled-out -U of a profile macro is refused"
 else fail "code model: -U names: $(head -3 "$out/fakepie/err") $(head -2 "$out/fakepie/err2")"; fi
 #     A probe that fails is the build's failure (#187's eighth review);
 #     the files the build reads are then not known, so no time report
@@ -561,8 +565,14 @@ if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/e
    && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2" \
    && mkdir -p "$out/fakepie/incfn" && printf '#define __PIE__(x) 1\n' > "$out/fakepie/incfn/stdc-predef.h" \
    && ! CPATH="$out/fakepie/incfn" fp -no-pie "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
+   && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2" \
+   && mkdir -p "$out/fakepie/inccond" \
+   && printf '#if defined __PIE__ && __PIE__ == 7\n#undef __PIC__\n#define __PIC__ 9\n#endif\n' > "$out/fakepie/inccond/stdc-predef.h" \
+   && CPATH="$out/fakepie/inccond" fp -no-pie "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
+   && fp -no-pie "$cc" -D__PIE__=7 -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
+   && ! CPATH="$out/fakepie/inccond" fp -no-pie "$cc" -D__PIE__=7 -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2"; then
-  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ (function-like too), or __PIC__ alone, is refused"
+  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ (function-like too, or under a -D of the user's), or __PIC__ alone, is refused"
   mkdir -p "$out/fakepie/-Dinc"
   #   -I -Dinc is a directory (#187's seventh review): kept with its
   #   option, so no -I is left to take the probe's -nostdinc.
@@ -580,12 +590,30 @@ elif grep -q "link it with -no-pie" "$out/fakepie/err" && [ ! -e "$out/fakepie/t
    && LC_ALL=C readelf -h "$out/fakepie/tts" > "$out/fakepie/tts.h" && grep -q "Type: *EXEC" "$out/fakepie/tts.h" && "$out/fakepie/tts"; then
   pass "code model: -pie at a fixed address (-Ttext-segment) is refused with a note to pass -no-pie, which links it checked"
 else fail "code model: -pie -Ttext-segment: $(head -3 "$out/fakepie/err")"; fi
-#     A link -fvcc-require-image-check refuses is refused before the
-#     probe runs gcc (#187's seventeenth review).
-if ! PATH=/nonexistent "$cc" -static -fvcc-require-image-check "$out/fakepie/s.c" -o "$out/fakepie/st" 2>"$out/fakepie/err" \
-   && has 'fvcc-require-image-check: -static' < "$out/fakepie/err" && [ ! -e "$out/fakepie/st" ]; then
-  pass "code model: a link -fvcc-require-image-check refuses is refused before the compile-default probe"
-else fail "code model: the early link refusal: $(head -3 "$out/fakepie/err")"; fi
+#     A link -fvcc-require-image-check refuses is refused with nothing
+#     written, not over an assembly input a time report names, and
+#     -fsyntax-only, which links nothing, is no refused link (#187's
+#     seventeenth and eighteenth reviews).
+printf '.text\n' > "$out/fakepie/st.s"; cp "$out/fakepie/st.s" "$out/fakepie/st.keep"
+if ! "$cc" -static -fvcc-require-image-check "$out/fakepie/s.c" "$out/fakepie/st.s" -o "$out/fakepie/st" \
+       --time-report="$out/fakepie/st.s" 2>"$out/fakepie/err" \
+   && has 'fvcc-require-image-check: -static' < "$out/fakepie/err" && [ ! -e "$out/fakepie/st" ] \
+   && cmp -s "$out/fakepie/st.s" "$out/fakepie/st.keep" \
+   && "$cc" -fsyntax-only -static -fvcc-require-image-check "$out/fakepie/s.c" 2>>"$out/fakepie/err" \
+   && "$cc" -fsyntax-only -nostdlib -pie "$out/fakepie/s.c" 2>>"$out/fakepie/err"; then
+  pass "code model: a link -fvcc-require-image-check refuses writes nothing, not over an input; -fsyntax-only is no link"
+else fail "code model: the refused link and -fsyntax-only: $(head -3 "$out/fakepie/err")"; fi
+#     A real specs file whose clause holds only without -dM (#187's
+#     eighteenth review): the probes give -dM to the preprocessor, not to
+#     the driver, so the -pthread clause is seen, and refused.
+mkdir -p "$out/fakepie/dmspecs"
+printf '*cpp:\n+ %%{pthread:%%{!dM:-fpie}}\n\n' > "$out/fakepie/dmspecs/specs"
+printf '#!/bin/sh\nexec %s -specs=%s "$@"\n' "$(command -v gcc)" "$out/fakepie/dmspecs/specs" > "$out/fakepie/dmspecs/gcc"; chmod +x "$out/fakepie/dmspecs/gcc"
+if PATH="$out/fakepie/dmspecs:$PATH" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err" \
+   && ! PATH="$out/fakepie/dmspecs:$PATH" "$cc" -pthread -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err" \
+   && has 'depends on this invocation.s options' < "$out/fakepie/err"; then
+  pass "code model: a specs clause on -pthread that holds only without -dM is refused"
+else fail "code model: specs without -dM: $(head -3 "$out/fakepie/err")"; fi
 if PATH=/nonexistent "$cc" -dumpmachine > "$out/fakepie/dm" 2>&1 && PATH=/nonexistent "$cc" --help > /dev/null 2>&1; then
   pass "code model: -dumpmachine and --help answer without a host gcc (no probe)"
 else fail "code model: -dumpmachine or --help needed the host gcc: $(head -3 "$out/fakepie/dm")"; fi
@@ -1216,7 +1244,7 @@ else fail "separate link: --time-report over a skipped -l script: $(cmp "$sl/res
 #     as before the alias checks grew, besides one code-model probe: the
 #     compile default (Driver.hostPieLevel, gcc -E -dM) for a compile, and
 #     none for a link (its kind is gcc's own default, #187's sixth review).
-mkdir -p "$sl/cnt"; printf '#!/bin/sh\ncase " $* " in *" -### "*|*" -E -dM -x c /dev/null ") echo "$*" >> "%s" ;; esac\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
+mkdir -p "$sl/cnt"; printf '#!/bin/sh\ncase " $* " in *" -### "*|*" -E -Xpreprocessor -dM -x c /dev/null ") echo "$*" >> "%s" ;; esac\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
 plans() { grep -Evc -- '-x c /dev/null( -o /dev/null)?$' "$sl/cnt/log" 2>/dev/null; } # plan queries but the probes
 probes() { grep -Ec -- '-x c /dev/null( -o /dev/null)?$' "$sl/cnt/log" 2>/dev/null; }
 chmod +x "$sl/cnt/gcc"; rm -f "$sl/cnt/log"

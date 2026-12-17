@@ -511,6 +511,26 @@ def decodeUcns : List Char → List Char
   | c :: rest => c :: decodeUcns rest
   | [] => []
 
+/-- Whether `v` has a `/*` comment that it does not close, outside
+string and character literals and `//` comments: gcc refuses such a
+`-U` operand ("unterminated comment"), whatever comes before it (#187's
+eighteenth review). `st` is the state: 0 in text, 1 in a comment, 2 in a
+string literal, 3 in a character literal. -/
+def openComment (v : String) : Bool := go 0 v.toList
+where
+  go : Nat → List Char → Bool
+  | 0, '/' :: '*' :: rest => go 1 rest
+  | 0, '/' :: '/' :: _ => false
+  | 0, '"' :: rest => go 2 rest
+  | 0, '\'' :: rest => go 3 rest
+  | 1, '*' :: '/' :: rest => go 0 rest
+  | 2, '\\' :: _ :: rest => go 2 rest
+  | 3, '\\' :: _ :: rest => go 3 rest
+  | 2, '"' :: rest => go 0 rest
+  | 3, '\'' :: rest => go 0 rest
+  | st, _ :: rest => go st rest
+  | st, [] => st == 1
+
 /-- The macro name of a `-D` or `-U` operand as GCC's `#define` or
 `#undef` line reads it: the identifier after any white space (blanks,
 tabs, form feeds, vertical tabs) and `/* */` comments, which are white

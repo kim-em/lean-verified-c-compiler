@@ -257,6 +257,11 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
     throw s!"lean-cc: '{a}' is not supported with C input: '{n}' says what the verified subset leaves out (Annex F, C17 6.10.8.3), which lean-cc sets itself for both preprocessing passes"
   if let some v := (undefOperands o.cppArgs.toList).find? (macroOperandName · == "") then
     throw (badUndef v)
+  -- An unterminated comment after the name, which gcc refuses (#187's
+  -- eighteenth review).
+  if let some v := (undefOperands o.cppArgs.toList).find? openComment then
+    throw s!"lean-cc: -U '{v}': unterminated comment, which gcc refuses"
+
   if let some (a, n) := reservedMacroArg? o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: lean-c-frontend defines '{n}' itself (in its __lean_cfront_features.h, read after the command line), so the option would be overridden"
   let rec go : List String → CFrontend.Options → Except String CFrontend.Options

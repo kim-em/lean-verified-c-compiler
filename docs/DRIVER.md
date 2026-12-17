@@ -370,8 +370,11 @@ reaches the linker before every `-Wl,` word, so the driver's own
 `-Wl,-z,now` wins over it). `-static` has no negation. A PIE and a
 non-PIE (the last of `-pie` and `-no-pie`) are both checked. The driver says so on standard error
 (`lean-cc: note: OUT: the linked-image check was not run: …`), and
-`-fvcc-require-image-check` refuses such a link before anything runs,
-instead of noting it. This is a temporary deviation from PLAN.md
+`-fvcc-require-image-check` refuses such a link before any step of the
+build runs, instead of noting it (under the compile default, after the
+code-model probes, `gcc -E -dM`, which write nothing: so without a host
+gcc the probe's failure is reported instead; #187's seventeenth and
+eighteenth reviews). This is a temporary deviation from PLAN.md
 (*Testing*, item 6), recorded in `docs/TRUST.md`. A final link of an executable for which
 the build plan compiles no C in the invocation (objects compiled earlier
 by `lean-cc -c`, a partial link `lean-cc -r`, archives, `-l` libraries,
@@ -662,7 +665,7 @@ stay accepted. The code model's macros are GCC's (milestone 6,
 are 2 under `-fPIE`, 1 under `-fpie`, and undefined under `-fno-pie` or
 `-fno-pic`, the last of these flags winning. Without any of them they
 are the host gcc's compile default: its preprocessor's own `__PIE__`
-(`Options.hostPieLevel`, read with `gcc -Xpreprocessor -nostdinc -E -dM` (to the preprocessor, not the driver whose specs may select by it), so that
+(`Options.hostPieLevel`, read with `gcc -Xpreprocessor -nostdinc -E -Xpreprocessor -dM` (both to the preprocessor, not the driver whose specs may select by them; #187's eighteenth review), so that
 no `stdc-predef.h` from `CPATH` or `C_INCLUDE_PATH` is read with it,
 given only the target baseline, `-march=x86-64 -mtune=generic`).
 **Known restriction: a `specs` file that selects the code model by any
@@ -676,15 +679,16 @@ one with the dependency options, the output options `-H`, `-P`,
 but none that reads a file or writes dependencies; unlike the baseline
 probe they read `stdc-predef.h` as the host passes do, so one on the
 include path (`CPATH`, say) that redefines `__PIE__` or `__PIC__`
-(function-like too) is refused too, when the default is probed (under an explicit
-`-fpie`, `-fPIE` or `-fno-pie` nothing is probed, and such a header is
-not detected; #187's fourteenth review); if either level
-differs from the baseline's, the invocation
-is refused ("the host gcc's compile default depends on this
-invocation's options"); give `-fpie`, `-fPIE` or `-fno-pie`. On a stock
-GCC none of those options changes the level. A `-D` or `-U` of a PIE
-macro itself is not given (the user's apply over gcc's level, in the
-frontend as in gcc), so a `specs` file selecting by one is not detected.
+(function-like too, or only under some condition) is refused too, when
+the default is probed (under an explicit `-fpie`, `-fPIE` or `-fno-pie`
+nothing is probed, and such a header is not detected; #187's fourteenth
+review). Each probe must give the four macros the frontend defines: the
+baseline's level, with the user's `-D` and `-U` of them applied over it
+in order, as in the frontend and in gcc (`Driver.pieExpected`; #187's
+eighteenth review); otherwise the invocation is refused ("the host
+gcc's compile default depends on this invocation's options"); give
+`-fpie`, `-fPIE` or `-fno-pie`. On a stock GCC none of those options
+changes the level.
 If gcc refuses a code-generation, warning or machine flag that lean-cc
 accepts as having no effect, `-mno-ibt` on GCC 11 say, an options probe
 is run again without those, as an invocation with no host preprocessing

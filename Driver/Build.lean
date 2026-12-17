@@ -617,47 +617,57 @@ variables (`CUnit.replayClearedEnv`) unset, with which the host
 preprocessor would write a dependency file (#187's third review). -/
 def probeEnv : Array (String × Option String) := CUnit.replayClearedEnv.toArray.map (·, none)
 
-/-- **The PIE level the host gcc's preprocessor predefines by default**:
-its `__PIE__` given neither `-fpie`, `-fPIE` nor `-fno-pie`, or 0
-(`gcc -E -dM`), given `args` (the bare baseline, or the options probe's
-`pieLevelArgs`; `pieLevelOf`). The link's kind is not
-read: it is gcc's own link default, which a `specs` file may set apart
-from this one (`hostLinkArgs`; #187's third and sixth reviews). With `-nostdinc`, so that no header is included (GCC otherwise
-includes `stdc-predef.h`, which `CPATH` or `C_INCLUDE_PATH` may supply):
-only gcc's own predefined macros are read (#187's fourth review). It is
-given to the preprocessor itself (`-Xpreprocessor`), not to the gcc
-driver, whose `specs` may select by `-nostdinc`, so that the driver's
-conditions are the build's (#187's tenth review). A default of `-fpic` or `-fPIC` without PIE
-(`__PIC__` without `__PIE__`), which no supported host has, is refused.
-If gcc fails, its first diagnostic (`pieLevelOf`). -/
-def hostPieLevel? (args : Array String := #[]) (predef : Bool := false) : IO (Except String Nat) := do
-  let args := args ++ (if predef then #[] else #["-Xpreprocessor", "-nostdinc"]) ++ #["-E", "-dM", "-x", "c", "/dev/null"]
+/-- The macros the PIE level predefines, in this order: `__pie__`,
+`__PIE__`, `__pic__`, `__PIC__` (`Frontend.pieMacros`). -/
+def pieMacroList : List String := ["__pie__", "__PIE__", "__pic__", "__PIC__"]
+
+/-- **The definitions of the PIE macros in the host gcc's preprocessor**
+(`pieMacroList`, each its replacement text, `(` for a function-like
+definition, or none), given `args` (the bare baseline, or the options
+probe's `pieLevelArgs`; `pieLevelOf`), read from `gcc -E -dM`. The
+link's kind is not read: it is gcc's own link default, which a `specs`
+file may set apart from this one (`hostLinkArgs`; #187's third and sixth
+reviews). Without `predef`, with `-nostdinc`, so that no header is
+included (GCC otherwise includes `stdc-predef.h`, which `CPATH` or
+`C_INCLUDE_PATH` may supply): only gcc's own predefined macros are read
+(#187's fourth review). `-nostdinc` and `-dM` are given to the
+preprocessor itself (`-Xpreprocessor`), not to the gcc driver, whose
+`specs` may select by them, so that the driver's conditions are the
+build's (#187's tenth and eighteenth reviews). If gcc fails, its first
+diagnostic. -/
+def pieDump? (args : Array String) (predef : Bool) : IO (Except String (List (Option String))) := do
+  let args := args ++ (if predef then #[] else #["-Xpreprocessor", "-nostdinc"]) ++
+    #["-E", "-Xpreprocessor", "-dM", "-x", "c", "/dev/null"]
   let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
   if out.exitCode != 0 then return .error (out.stderr.splitOn "\n").head!
   -- A function-like definition (`#define __PIE__(x) 1`, from a header)
-  -- is present but no level (#187's sixteenth review).
+  -- is `(` (#187's sixteenth review).
   let val (m : String) : Option String :=
     (out.stdout.splitOn "\n").findSome? fun l =>
       if l.startsWith s!"#define {m}(" then some "(" else
       (l.dropPrefix? s!"#define {m} ").map (·.toString.trimAscii.toString)
-  -- All four macros, as `Frontend.pieMacros` defines them: the level
-  -- in each, or none of them (#187's fifteenth review).
-  let vs := ["__pie__", "__PIE__", "__pic__", "__PIC__"].map val
-  match vs with
-  | [some "1", some "1", some "1", some "1"] => return .ok 1
-  | [some "2", some "2", some "2", some "2"] => return .ok 2
-  | [none, none, none, none] => return .ok 0
-  | _ =>
-    -- With `predef`, a header (`stdc-predef.h` from `CPATH`, say) may
-    -- define them otherwise: no level, which `pieLevelOf` refuses.
-    if predef then return .ok 99
-    die "lean-cc: the host gcc's compile default is not -fpie, -fPIE or -fno-pie (its __PIE__ and __PIC__), which lean-cc does not support"
+  return .ok (pieMacroList.map val)
 
-/-- `hostPieLevel?`, a failure of gcc's this driver's. -/
-def hostPieLevel (args : Array String := #[]) (predef : Bool := false) : IO Nat := do
-  match ← hostPieLevel? args predef with
-  | .ok n => return n
+/-- The PIE level of the four macros' definitions: the level in each, or
+none of them (#187's fifteenth review). -/
+def pieLevelIn : List (Option String) → Option Nat
+  | [some "1", some "1", some "1", some "1"] => some 1
+  | [some "2", some "2", some "2", some "2"] => some 2
+  | [none, none, none, none] => some 0
+  | _ => none
+
+/-- **The PIE level the host gcc's preprocessor predefines by default**:
+its `__PIE__` given neither `-fpie`, `-fPIE` nor `-fno-pie`, or 0, from
+`pieDump?` of `args` without any header. A default of `-fpic` or
+`-fPIC` without PIE (`__PIC__` without `__PIE__`), which no supported
+host has, is refused, and a failure of gcc's is this driver's. -/
+def hostPieLevel (args : Array String := #[]) : IO Nat := do
+  match ← pieDump? args false with
   | .error e => die s!"lean-cc: cannot read the host gcc's compile default (gcc -E -dM failed: {e})"
+  | .ok vs =>
+    let some n := pieLevelIn vs
+      | die "lean-cc: the host gcc's compile default is not -fpie, -fPIE or -fno-pie (its __PIE__ and __PIC__), which lean-cc does not support"
+    return n
 
 /-- The plans `gccWrites` found in this invocation, by the arguments of
 the step: each `gcc -###` plan is asked for once (PR 61's fifth review:
@@ -2041,8 +2051,65 @@ def hostQueryArgs (o : Options) : Array String :=
 /-- Whether a `-D` or `-U` operand names one of the macros the PIE level
 predefines (`__pie__`, `__PIE__`, `__pic__`, `__PIC__`;
 `macroOperandName`). -/
-def pieMacroName (v : String) : Bool :=
-  ["__pie__", "__PIE__", "__pic__", "__PIC__"].contains (macroOperandName v)
+def pieMacroName (v : String) : Bool := pieMacroList.contains (macroOperandName v)
+
+/-- The replacement text gcc gives a PIE macro for the `-D` operand `v`
+(as `pieDump?` reads it): gcc reads `-D N=v` as `#define N v` and `-D N`
+as `#define N 1`; after the name, `(` for a function-like definition,
+else the text with its comments and white space each one space, trimmed
+(C17 6.10.3p7, 5.1.1.2p1 phase 3). -/
+def pieDefValue (v : String) : String :=
+  let s := match v.splitOn "=" with
+    | [_] => v ++ " 1"
+    | n :: rest => n ++ " " ++ "=".intercalate rest
+    | [] => v
+  let n := macroOperandName v
+  -- The text after the name's first occurrence (after the white space
+  -- and comments before it).
+  let cs := ((s.splitOn n).drop 1 |> n.intercalate).toList
+  if cs.head? == some '(' then "(" else
+    let rec norm : Nat → List Char → List Char
+      | 0, _ => []
+      | k + 1, '/' :: '*' :: rest => ' ' :: norm k (afterComment rest)
+      | k + 1, c :: rest => (if c == '\t' || c == '\x0c' || c == '\x0b' || c == '\n' then ' ' else c) :: norm k rest
+      | _, [] => []
+    let ws := (String.ofList (norm cs.length cs)).splitOn " " |>.filter (· != "")
+    " ".intercalate ws
+where
+  afterComment : List Char → List Char
+  | '*' :: '/' :: rest => rest
+  | _ :: rest => afterComment rest
+  | [] => []
+
+/-- The `-D` and `-U` options of a PIE macro among the preprocessor
+arguments `args`, in order: the macro and its replacement text
+(`pieDefValue`), or none for `-U`. Another option's separate operand
+(`-I -D__PIE__`, a directory) is not one. -/
+def pieUserMacros : List String → List (String × Option String)
+  | a :: v :: rest =>
+    if (a == "-D" || a == "-U") then
+      (if pieMacroName v then [(macroOperandName v, if a == "-D" then some (pieDefValue v) else none)] else []) ++
+        pieUserMacros rest
+    else if cppJoinable.contains a || cppSeparate.contains a || a == "-Xpreprocessor" then pieUserMacros rest
+    else pieUserMacros' a ++ pieUserMacros (v :: rest)
+  | [a] => pieUserMacros' a
+  | [] => []
+where
+  pieUserMacros' (a : String) : List (String × Option String) :=
+    let v := (a.drop 2).toString
+    if (a.startsWith "-D" || a.startsWith "-U") && pieMacroName v then
+      [(macroOperandName v, if a.startsWith "-D" then some (pieDefValue v) else none)]
+    else []
+
+/-- **The PIE macros the frontend defines** at level `n` under this
+invocation's options: `Frontend.pieMacros n`, then the user's `-D` and
+`-U` of them over it, in order, as the frontend applies them and as gcc
+does (#187's sixth and eighteenth reviews); in the order of
+`pieMacroList`, as `pieDump?` reads gcc's. -/
+def pieExpected (o : Options) (n : Nat) : List (Option String) :=
+  pieMacroList.map fun m =>
+    (pieUserMacros o.cppArgs.toList).foldl (fun cur (m', v) => if m' == m then v else cur)
+      (if n == 0 then none else some (toString n))
 
 /-- The arguments of the **options probe** (`pieLevelOf`), which only
 checks that this invocation's options do not change the host gcc's
@@ -2058,9 +2125,9 @@ which gets no dependency option of the user's), each set probed apart
 dependency file is written (gcc writes the last `-MF`, and prints
 `-dM`'s macros under `-M` too). The files of `-include` and `-imacros`
 are replaced by `/dev/null`, so that none is read. Not given: the words
-forwarded unread (`-Wp,`, `-Xpreprocessor`), and the `-D` and `-U` of a
-PIE macro (`pieMacroName`), whose definitions apply over gcc's level in
-the frontend as in gcc (#187's sixth review). Each option is read with
+forwarded unread (`-Wp,`, `-Xpreprocessor`). The `-D` and `-U` of a PIE
+macro are given (`pieExpected` applies them over the level, as the
+frontend does; #187's eighteenth review). Each option is read with
 its separate operand (`-I -Dinc` is a directory, kept), as the parser
 stored them. With `flags := false`, without the code-generation, warning
 and machine flags (`Options.cppFlags`; `pieLevelOf`). `-std=` as the
@@ -2076,11 +2143,11 @@ def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) : A
     if (cppJoinable.contains a || cppSeparate.contains a || a == "-Xpreprocessor") && i + 1 < ws.size then
       let v := ws[i + 1]!
       if a == "-include" || a == "-imacros" then out := out ++ #[a, "/dev/null"]
-      else unless a == "-Xpreprocessor" || ((a == "-D" || a == "-U") && pieMacroName v) do
+      else unless a == "-Xpreprocessor" do
         out := out ++ #[a, v]
       i := i + 2
     else
-      unless a.startsWith "-Wp," || ((a.startsWith "-D" || a.startsWith "-U") && pieMacroName (a.drop 2).toString) do
+      unless a.startsWith "-Wp," do
         out := out.push a
       i := i + 1
   let deps := ((depArgsParsed o).filter (·.name? != some "-MG")).toArray.flatMap (·.words.toArray)
@@ -2106,35 +2173,44 @@ def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) : A
       | none => #[s!"-std={s}"]
     | none => #[])
 
-/-- The refusal of an invocation whose options change the host gcc's
-compile default (`pieLevelOf`). -/
-def pieSpecsMsg (base with_ : Nat) : String :=
-  let w := if with_ == 99 then "not a level" else toString with_
-  s!"lean-cc: the host gcc's compile default depends on this invocation's options or headers (its PIE level is {base} without them and {w} with them: a specs file selecting the code model by an option, or a stdc-predef.h on the include path redefining __PIE__ or __PIC__), which lean-cc does not support; give -fpie, -fPIE or -fno-pie"
+/-- The refusal of an invocation whose options or headers change the host
+gcc's PIE macros (`pieLevelOf`): its level `base` without them, and
+the macros `vs` it defines with them. -/
+def pieSpecsMsg (base : Nat) (vs : List (Option String)) : String :=
+  let shown := ", ".intercalate ((pieMacroList.zip vs).map fun
+    | (m, none) => s!"{m} undefined"
+    | (m, some "(") => s!"{m} function-like"
+    | (m, some v) => s!"{m} '{v}'")
+  s!"lean-cc: the host gcc's compile default depends on this invocation's options or headers (its PIE level is {base} without them; with them gcc's preprocessor defines {shown}, not what lean-cc's frontend defines: a specs file selecting the code model by an option, or a stdc-predef.h on the include path redefining __PIE__ or __PIC__), which lean-cc does not support; give -fpie, -fPIE or -fno-pie"
 
 /-- **The compile default of an invocation**: `hostPieLevel` of the bare
 `hostBaseline`, the host gcc's own default. A `specs` file that selects
 the code model by some other option of the invocation (`-pthread`, a
-`-D`, `-include`, a dependency option, or the alias scan's `-M`) is an
-unsupported toolchain setup (docs/DRIVER.md, *Known restrictions*;
-docs/design/CODE-MODELS.md, section 6; the coordinator, on #187's
-twelfth review): the options probes (`pieLevelArgs`, as the
-preprocessing step and as the alias scan) must give the same level, or
-the invocation is refused (`pieSpecsMsg`). If gcc refuses the
-options, it is retried without the code-generation, warning and machine
-flags (`pieLevelArgs o false`): lean-cc accepts some of those as having
-no effect that an older gcc does not know (`-mno-ibt` on GCC 11), and an
-invocation with no host preprocessing step (`-c` without dependency
-output, `-fsyntax-only`) gives gcc none of them (#187's seventh review).
-A `-D` or `-U` of a PIE macro is not seen by either probe, so a `specs`
-file selecting by one is not detected (the same restriction). -/
+`-D`, `-include`, a dependency option, `-H`, `-o`, or the alias scan's
+`-M`), or a `stdc-predef.h` on the include path that redefines the PIE
+macros (under any condition), is an unsupported toolchain setup
+(docs/DRIVER.md, *Known restrictions*; docs/design/CODE-MODELS.md,
+section 6; the coordinator, on #187's twelfth review): the options
+probes (`pieLevelArgs`, as the preprocessing step and as the alias scan)
+must give the four macros the frontend defines (`pieExpected`: the
+level, with the user's `-D` and `-U` of them applied; #187's eighteenth
+review), or the invocation is refused (`pieSpecsMsg`). If gcc refuses
+the options, it is retried without the code-generation, warning and
+machine flags (`pieLevelArgs o false`): lean-cc accepts some of those as
+having no effect that an older gcc does not know (`-mno-ibt` on GCC 11),
+and an invocation with no host preprocessing step (`-c` without
+dependency output, `-fsyntax-only`) gives gcc none of them (#187's
+seventh review). -/
 def pieLevelOf (o : Options) : IO Nat := do
   let n ← hostPieLevel (hostBaseline o)
+  let want := pieExpected o n
   for scan in [false, true] do
-    let w ← match ← hostPieLevel? (pieLevelArgs o (scan := scan)) (predef := true) with
-      | .ok w => pure w
-      | .error _ => hostPieLevel (pieLevelArgs o false scan) (predef := true)
-    if w != n then die (pieSpecsMsg n w)
+    let vs ← match ← pieDump? (pieLevelArgs o (scan := scan)) true with
+      | .ok vs => pure vs
+      | .error _ => match ← pieDump? (pieLevelArgs o false scan) true with
+        | .ok vs => pure vs
+        | .error e => die s!"lean-cc: cannot read the host gcc's compile default (gcc -E -dM failed: {e})"
+    if vs != want then die (pieSpecsMsg n vs)
   return n
 
 /-- The host gcc's answer to a query. Its diagnostics are passed on, and
