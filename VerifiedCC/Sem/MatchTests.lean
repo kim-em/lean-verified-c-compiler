@@ -536,4 +536,47 @@ theorem not_bsimBy_stutter (sim : BSimBy EMz loopL finalL) (i : Nat) : ¬ sim.R 
       · rw [finalL_star_nil hs] at hR'
         exact ih i' hlt hR'
 
+/-- A source that makes `5`, then `6`, then terminates. -/
+def src56L : LTS Nat Nat :=
+  { step := fun s l s' => (s = 0 ∧ l = some 5 ∧ s' = 1) ∨ (s = 1 ∧ l = some 6 ∧ s' = 2),
+    final := fun s => s = 2, ub := fun _ => False }
+
+theorem step100L_star {s s' : Nat} {tr : List Nat} (h : Star step100L s tr s') :
+    (tr = [] ∧ s' = s) ∨ (s = 0 ∧ tr = [100] ∧ s' = 1) := by
+  induction h with
+  | refl => exact Or.inl ⟨rfl, rfl⟩
+  | step hs _ ih =>
+    obtain ⟨rfl, rfl, rfl⟩ := hs
+    rcases ih with ⟨rfl, rfl⟩ | ⟨h, -⟩
+    · exact Or.inr ⟨rfl, rfl, rfl⟩
+    · cases h
+
+/-- Refinement compares through the given relation: the target's one
+event `100` is the source's `5, 6`. -/
+theorem refinesBy_block : RefinesBy EMz step100L 0 src56L 0 := by
+  have h56 : Star src56L 0 [5, 6] 2 := by
+    simpa using Star.step (l := some 5) (show src56L.step 0 (some 5) 1 from Or.inl ⟨rfl, rfl, rfl⟩)
+      (Star.step (l := some 6) (show src56L.step 1 (some 6) 2 from Or.inr ⟨rfl, rfl, rfl⟩) (.refl 2))
+  intro bt hb
+  cases hb with
+  | term hs hf =>
+    rcases step100L_star hs with ⟨rfl, rfl⟩ | ⟨-, rfl, rfl⟩
+    · exact False.elim (by simp [step100L] at hf)
+    · exact ⟨.term [5, 6], .term h56 rfl, Or.inl (.cons (b := [5, 6]) (by simp [EMz]) .nil)⟩
+  | ub _ hu => exact False.elim hu
+  | envBad _ hu => exact False.elim hu
+  | fault _ hf => exact False.elim hf
+  | trap _ ht => exact False.elim ht
+  | stuck hs hstk =>
+    rcases step100L_star hs with ⟨rfl, rfl⟩ | ⟨-, rfl, rfl⟩
+    · exact False.elim (hstk.2.2.2.2.2 (some 100) 1 ⟨rfl, rfl, rfl⟩)
+    · exact False.elim (hstk.1 rfl)
+  | diverge _ x hx =>
+    have := (x.steps 0).2.1
+    rw [hx 0] at this; cases this
+  | react x _ =>
+    have h0 : x.st (0 + 1) = 1 := (x.steps 0).2.2
+    have h1 : x.st 1 = 0 := (x.steps 1).1
+    exact False.elim (by rw [h0] at h1; cases h1)
+
 end VerifiedCC.Sem.MatchTests

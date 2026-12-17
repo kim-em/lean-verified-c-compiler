@@ -10223,6 +10223,48 @@ MUTATIONS += [
          file=SEM_MATCH,
          hunks=[("(Star S s b s' ∧ i' < i)", "(Star S s b s' ∧ True)")],
          test=(MATCH_TESTS, "not_bsimBy_stutter")),
+    dict(id="m50-refinesby-em",
+         what="RefinesBy: behaviours are compared through no relation at all, not the given one",
+         file=SEM_MATCH,
+         hunks=[("∃ bs, Behaves S s bs ∧ bt.ImprovesBy EM bs", "∃ bs, Behaves S s bs ∧ bt.ImprovesBy (fun _ _ => False) bs")],
+         test=(MATCH_TESTS, "refinesBy_block")),
+]
+
+# BSimBy is untrusted proof machinery: it is sound because BSimBy.refines
+# (and BSimBy.star) are proved from it, so each of its obligations is
+# pinned by those proofs. A weakened obligation breaks them.
+MATCH_SIM = "VerifiedCCSpec/Sem/MatchSim.lean"
+MUTATIONS += [
+    dict(id="m50-bsimby-final",
+         what="BSimBy: a target termination needs no source termination",
+         file=SEM_MATCH,
+         hunks=[("R i t s → T.final t → SilentBad S s ∨ ∃ s', Star S s [] s' ∧ S.final s'", "R i t s → T.final t → True")],
+         test=(MATCH_SIM, "BSimBy.refines")),
+    dict(id="m50-bsimby-ub",
+         what="BSimBy: target undefined behaviour needs no source undefined behaviour",
+         file=SEM_MATCH,
+         hunks=[("R i t s → T.ub t → SilentBad S s", "R i t s → T.ub t → True")],
+         test=(MATCH_SIM, "BSimBy.refines")),
+    dict(id="m50-bsimby-envbad",
+         what="BSimBy: a target environment violation needs no source one",
+         file=SEM_MATCH,
+         hunks=[("R i t s → T.envBad t → SilentBad S s", "R i t s → T.envBad t → True")],
+         test=(MATCH_SIM, "BSimBy.refines")),
+    dict(id="m50-bsimby-trap",
+         what="BSimBy: a target trap needs no source trap",
+         file=SEM_MATCH,
+         hunks=[("R i t s → T.trap t → SilentBad S s ∨ ∃ s', Star S s [] s' ∧ S.trap s'", "R i t s → T.trap t → True")],
+         test=(MATCH_SIM, "BSimBy.refines")),
+    dict(id="m50-bsimby-progress-stuck",
+         what="BSimBy: a stuck target needs no stuck source",
+         file=SEM_MATCH,
+         hunks=[("SilentBad S s ∨ (∃ s', Star S s [] s' ∧ S.Stuck s') ∨ T.fault t", "SilentBad S s ∨ True ∨ T.fault t")],
+         test=(MATCH_SIM, "BSimBy.refines")),
+    dict(id="m50-bsimby-successor",
+         what="BSimBy: a matched step relates the old target state, not its successor",
+         file=SEM_MATCH,
+         hunks=[("∃ i' s' b, LblBy EM l b ∧ R i' t' s' ∧", "∃ i' s' b, LblBy EM l b ∧ R i' t s' ∧")],
+         test=(MATCH_SIM, "BSimBy.star")),
 ]
 
 if __name__ == "__main__":

@@ -394,8 +394,8 @@ theorem BSimBy.refines (sim : BSimBy EM T S) {i : Nat} {t : τ} {s : σ} (h : si
       exact List.append_cancel_left h'
     · -- The source makes events for ever: a reaction.
       have hinf : ∀ n, ∃ m, n ≤ m ∧ y.lbl m ≠ none :=
-        fun n => Classical.byContradiction fun hc =>
-          hev ⟨n, fun m hm => Classical.byContradiction fun hl => hc ⟨m, hm, hl⟩⟩
+        fun n => Classical.byContradiction fun hc => by
+          exact hev ⟨n, fun m hm => Classical.byContradiction fun hl => hc ⟨m, hm, hl⟩⟩
       have hlen : ∀ N, ∃ k, N ≤ (y.traceUpTo k).length := by
         intro N
         induction N with

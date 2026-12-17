@@ -100,6 +100,14 @@ The audit's "bounded stack window" is the restriction of this snapshot to
 - `extRet`: as now, labelled `.extRet (retState d') ops`.
 - `callIn`: the environment transfers to any `pc ∈ ourText`, with a return
   address satisfying `ForeignRet`. It is labelled `.callIn pc (argState d') ops`.
+  Only the guards that depend on the callee's signature go, with the entry
+  list (`e ∈ I.entries`, `e.sig.fitsRegs`). The signature-independent
+  guards of today's rule stay as they are (`Open.lean`, `Step.callIn`):
+  `EnvMem`, `rsp + 8` 16-aligned, `stackLo ≤ rsp`, `rsp + 8 ≤ bound`,
+  `load64 m' rsp = some ra`, `d'.dmem = m'` and `df = false`. These remain
+  the environment's contract on how it calls us. They restrict its moves,
+  so they are not `envBad` states, and they keep `retOut` (which needs a
+  clear flag) reachable (Codex's fourth review of PR #230).
   A call in at an address that is no function's is already the environment's
   violation in the C semantics (`EnvViolation`: `¬ CallInTarget`), so the
   target needs no entry list.
@@ -236,15 +244,30 @@ Notes:
   `top`, which need not be mapped. `ArgsAt` then holds for no argument
   list. The source cannot match the call at all, not even with an `envBad`
   trace. PR C gives the C side a matchable violation for this. `AbiVal`
-  gains one constructor, `unread (w : Nat)`: "the environment passed no
-  readable value of width `w`". It has the shape of any width-`w` slot, so
-  the shape rule allows it. `EnvViolation` makes a `callIn` with an
-  `unread` argument a violation, like a value that is no value of its type.
-  `ArgsAt` matches `unread w` exactly when the slot's bytes are not all
-  mapped in the snapshot, so the matching C event stays unique. The C
-  semantics never makes `unread` itself, and `extRet` does not need it,
-  because registers are always readable. (This touches the shared
-  `AbiVal`; the coordinator must agree before PR C.)
+  gains one constructor, `unread (sse : Bool) (w : Nat)`: "the environment
+  passed no readable value of class INTEGER (or SSE) and width `w`". It
+  carries the class as well as the width. The shape rule compares the
+  shapes, classes included, with the callee's parameters, so the shapes of
+  the `vs` in a `callIn` *are* the callee's signature. `ArgsAt` classifies
+  them, `unread` included, and so gets the callee's layout. An `unread`
+  argument cannot pretend to be an INTEGER where the callee takes a
+  `double` read from `%xmm0`, or push later arguments onto the stack
+  (Codex's fourth review of PR #230). `ArgsAt` matches `unread sse w`
+  exactly when that argument's slot in the layout is on the stack and its
+  bytes are not all mapped in the snapshot. Register slots are always
+  readable. So the matching C event stays unique.
+  Approved by the coordinator, with three conditions for PR C:
+  - **Never produced by C.** A theorem (or test) in PR C shows that no
+    C-side step makes an `unread` value: none is ever an argument of an
+    `extCall`, a result of `retOut`, or stored. So it can only come from the
+    target's snapshot, through a call in.
+  - **A violation, not UB.** `EnvViolation` makes a `callIn` with an
+    `unread` argument an environment violation (`envBad`), never C
+    undefined behaviour. The guarantee is vacuous after it only for an
+    environment that broke the ABI's contract.
+  - **TRUST.md.** TRUST.md gets a line for it, since it extends the trusted
+    `AbiMatch` text. PR C's "Statement change (needs Kim)" section
+    describes it.
   `extCall`s of uncovered types are outside the domain, as now
   (`noAbiTy`, `VarAggs`). This predicate is the one place the domain is
   narrowed. Each new case of `AbiMatch` widens it in the same PR.
