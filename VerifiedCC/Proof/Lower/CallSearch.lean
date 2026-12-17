@@ -88,7 +88,8 @@ theorem abiTyR_of_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   simp only [QualType.ty] at hq
   subst hq
-  rcases ptr_slice ht with ⟨c, qs', w', rfl, -⟩ | ⟨τ', hτ', -⟩
+  rcases ptr_slice ht with ⟨c, qs', w', rfl, -⟩ | ⟨qs', w', rfl, -⟩ | ⟨τ', hτ', -⟩
+  · simp [QualType.ty] at hf
   · simp [QualType.ty] at hf
   · exact slice_not_fun hτ' f hf
 
