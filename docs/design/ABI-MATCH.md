@@ -58,7 +58,7 @@ inductive Access where
 inductive X64Event where
   | callOut (pc : Nat) (a : ArgState)              -- our code reaches pc outside our .text
   | extRet  (r : RetState) (ops : List EnvOp)      -- the environment returns
-  | callIn  (pc : Nat) (a : ArgState) (ops : List EnvOp)
+  | callIn  (pc : Nat) (a : ArgState) (top : Nat) (ops : List EnvOp)  -- top: the free stack's end
   | retOut  (r : RetState)                         -- control reaches the innermost call in's ra
   | mem     (accs : List Access)                   -- the data accesses of one instruction of ours
   | envStep (ops : List EnvOp)
@@ -99,7 +99,10 @@ The audit's "bounded stack window" is the restriction of this snapshot to
   `AbiMatch`.
 - `extRet`: as now, labelled `.extRet (retState d') ops`.
 - `callIn`: the environment transfers to any `pc ∈ ourText`, with a return
-  address satisfying `ForeignRet`. It is labelled `.callIn pc (argState d') ops`.
+  address satisfying `ForeignRet`. It is labelled `.callIn pc (argState d') (bound I ctl) ops`.
+  `bound I ctl` is the end of the stack the environment may use: our
+  pending frames, if any, lie above it. The event carries it so that
+  `ArgsInAt` reads a callback's stack arguments only from the free stack.
   Only the guards that depend on the callee's signature go, with the entry
   list (`e ∈ I.entries`, `e.sig.fitsRegs`). The signature-independent
   guards of today's rule stay as they are (`Open.lean`, `Step.callIn`):
@@ -173,16 +176,21 @@ an upper bound on the vector registers used, at most 8 (Q2). -/
 def AlOk (vs : List AbiVal) (a : ArgState) : Prop :=
   ∃ tys, vs.mapM abiTy = some tys ∧ (Call.classify ⟨none, tys, true⟩).sseUsed ≤ a.al.toNat ∧ a.al.toNat ≤ 8
 
+/-- The result is in the registers the classifier's `retLocOf` names:
+`%rax`, then `%rdx` for an `__int128` (low half in `%rax`), or `%xmm0`.
+Aggregates have no case yet. -/
 def RetAt : Option AbiVal → RetState → Prop
   | none, _ => True
-  | some (.mk w v), r => w ≤ 64 ∧ r.rax.setWidth w = v      -- 128: rax ++ rdx
-  | some (.sse w v), r => (w = 32 ∨ w = 64) ∧ r.xmm0.setWidth w = v
-  | some _, _ => False                                       -- aggregates: later case
+  | some v, r => ∃ ty, abiTy v = some ty ∧
+      match Call.retLocOf (some ty) with
+      | .regs ps => piecesBytes r ps = some (valBytes v)
+      | _ => False
 
 def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .extCall f vs,     .callOut pc a     => X.addr f = some pc ∧ ArgsAt vs a ∧ AlOk vs a ∧
                                             a.df = false ∧ (a.rsp.toNat + 8) % 16 = 0
-  | .callIn fa vs ops, .callIn pc a ops' => fa = pc ∧ ops = ops' ∧ ArgsAt vs a
+  | .callIn fa vs ops, .callIn pc a top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs a top
+  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'
   | .extRet v ops,     .extRet r ops'    => ops = ops' ∧ RetAt v r
   | .retOut v,         .retOut r         => RetAt v r
   | .envStep ops,      .envStep ops'     => ops = ops'
@@ -210,7 +218,20 @@ Notes:
   entry.
 - Stack arguments are covered as soon as the classifier places one on the
   stack. More than 6 INTEGER or 8 SSE arguments stop being a boundary
-  exclusion and become a compiler limit (`Bounds`) only.
+  exclusion and become a compiler limit (`Bounds`) only. For that, PR C also
+  drops the legacy arity gates from the open link path (Codex's fifth
+  review of PR #230):
+  - `Link.link`'s `noArity` rejection of a referenced foreign function with
+    no arity metadata;
+  - `Linked.wfErrors`' rejection of recorded arities above six;
+  - `Link.LinkLoaded`'s requirement of `X64.Boundary.arity` through
+    `X64.Loaded`.
+
+  Those that the closed Spike path still uses stay on that path only, and
+  the arity metadata goes once nothing reads it.
+- `__int128` results are covered. The classifier returns them in
+  `%rax:%rdx`, and `RetAt` reads the pieces `retLocOf` names. PR B tests
+  this case.
 - **The source must not be able to choose an ill-shaped response**
   (Codex's first review of PR #230). `ArgsAt` and `RetAt` read the values'
   shapes (count, class, width) from the C event. A source `callIn fa []`
@@ -229,15 +250,19 @@ Notes:
   predicate, `Abi.SigCovered : Target → composites → FunType → Bool`, in a
   small shared module `VerifiedCCSpec/C/AbiDomain.lean` that `AbiMatch`'s file
   also cites. A call in to an uncovered definition is an `EnvViolation`.
-  The violating `callIn` is in the source trace (`C.Step.envBad`), so the
-  machine call has to match it. `AbiMatch` therefore has one case for it:
-  a `callIn` at the address of a definition whose signature is not
-  `SigCovered` matches the C `callIn fa vs ops` for any `vs` of the
-  callee's parameter shapes (aggregates included) and the same `ops`. The
-  shape rule above still applies. This case says nothing about where the
-  arguments are, and the source goes wrong right after it, so it gives
-  uncovered calls no guarantee and lets no covered call take an
-  ill-shaped event (Codex's second review of PR #230).
+  The violating call is in the source trace (`C.Step.envBad`), so the
+  machine call has to match it. `AbiMatch` cannot tell from the call's
+  argument shapes whether the definition is covered. A covered
+  `void f(long)` and an uncovered function taking a `long` and returning
+  a large struct look the same. `Ctx` has no signatures, and keeps none
+  (decision 50:b). So the C semantics emits a distinct event for this
+  call, `C.Event.callInUncovered fa ops`, only when the definition at `fa`
+  is not `SigCovered`, and then goes `envBad`. A covered definition's call
+  in emits `callIn`, never this event. `AbiMatch` matches a machine
+  `callIn` at `fa` with the same `ops` to it. It says nothing about the
+  arguments, and the source goes wrong right after it. So it gives
+  uncovered calls no guarantee and lets no covered call take an ill-shaped
+  event (Codex's second and fifth reviews of PR #230).
 - **An argument slot the environment leaves unmapped must be matchable**
   (Codex's third review of PR #230). A covered callback with seven `long`
   parameters, called with `rsp = top - 8`, has its seventh argument at
@@ -252,9 +277,13 @@ Notes:
   them, `unread` included, and so gets the callee's layout. An `unread`
   argument cannot pretend to be an INTEGER where the callee takes a
   `double` read from `%xmm0`, or push later arguments onto the stack
-  (Codex's fourth review of PR #230). `ArgsAt` matches `unread sse w`
-  exactly when that argument's slot in the layout is on the stack and its
-  bytes are not all mapped in the snapshot. Register slots are always
+  (Codex's fourth review of PR #230). `ArgsInAt vs a top` is `ArgsAt`
+  for a call in: `unread sse w` matches exactly when that argument's slot
+  in the layout is on the stack and its bytes are not all mapped in the
+  snapshot, or reach `top` or beyond. That last case is a callback whose
+  stack arguments would lie in our suspended caller's frame, which is
+  mapped but not the environment's to pass (Codex's fifth review of PR
+  #230). Every other argument is read as `ArgsAt` reads it. Register slots are always
   readable. So the matching C event stays unique.
   Approved by the coordinator, with three conditions for PR C:
   - **Never produced by C.** A theorem (or test) in PR C shows that no
@@ -484,8 +513,9 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 - **Intake.** `Slice.callType`, `Lc.FuncDecl.variadic`, `DeclSigOK`, the
   prefix-aware `declFits`, and `Bounds` at most 6 arguments for now (the
   emitter has no stack arguments).
-- **Emitter.** `xor %eax, %eax` before every call (no SSE arguments yet). The
-  floats PRs replace it with `mov $n, %al`.
+- **Emitter.** Nothing new: PR C already sets `%al` before every call
+  (`xor %eax, %eax` while there are no SSE arguments; the floats PRs
+  replace it with `mov $n, %al`).
 - **Proofs.**
   - Rebase the WIP's proof repairs.
   - The remaining WellTyped/Expr `res_call` generalisation and the
@@ -506,7 +536,7 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 |---|---|---|---|
 | A | `Behaviour.lean`: `Chop`, `SameBy`, `HasPrefixBy`, `ImprovesBy`, `RefinesBy`, `BSimBy`, `BSimBy.refines`, `Beh.improvesBy_single_iff` (a test), composition lemmas. Nothing uses them yet. | defs yes | no |
 | B | `Target/X64/Event.lean`, `Target/X64/Abi.lean` (`AbiMatch`, `EvMatch`, `AccsMatch`, `ArgsAt`, `AlOk`, `RetAt`), `C/AbiDomain.lean` (`SigCovered`), `SemTests`-style tests of `AbiMatch` against classifier examples (6+ args on the stack, `%al`, int128, SSE), mutants. Not used yet. | yes | no |
-| C | **The switch.** `Open.lean` to machine events, the cuts of §3, `SigCovered` in `EnvViolation`, Correctness via `RefinesBy`, the emission-proof migration, the Compose/Start migration, test migration, TS/TRUST docs. Volatile per §7 with the table still emitted but unused by the spec. | yes | **yes** |
+| C | **The switch.** `Open.lean` to machine events, the cuts of §3, `SigCovered` in `EnvViolation`, `callInUncovered`, `AbiVal.unread`, the legacy arity gates off the open link path, Correctness via `RefinesBy`, the emitter setting `%al` before every call (`AlOk` is checked on every call from this PR on; Codex's fifth review of PR #230) with its proof, the emission-proof migration, the Compose/Start migration, test migration, TS/TRUST docs. Volatile per §7 with the table still emitted but unused by the spec. | yes | **yes** |
 | D | `printf` calls (§9). Depends on C only. | intake text | no |
 | E | Volatile table out of the spec into `Backend.X64.Obj` and checked by `ImageCheck` (§7). Depends on C. | yes (removal) | no |
 | F | Abstract `va_list` (§8): Varargs.lean, the Mem field, `internalVa`/`va*` rules, `AbiVal.vaList`, the `VaListAt` case of `AbiMatch`, C-SEMANTICS *Variadic functions*. The intake keeps refusing `va_start`. Depends on B, and on coordination with c17-profile for the Mem field. | yes | no |
