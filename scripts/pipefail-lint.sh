@@ -86,7 +86,9 @@
 # Outside the subset, among others: unquoted, double-quoted and <<-
 # here-documents; any other descriptor (3<, {fd}<), copy or close (<&,
 # 0>&3, >&-), <>, >| and &>>; /dev/stdin, /dev/fd/N and /proc/.../fd/N; eval,
-# select, coproc, alias, shopt and the function keyword; $"..."; for NAME do; a case header of
+# select, coproc, alias, shopt and the function keyword; keyword mode
+# (set -k); $"..." (in arithmetic too); a process substitution in a
+# parameter expansion; for NAME do; a case header of
 # more than one word; extended (extglob) patterns; among the words of
 # grep, env or command, an expansion that may give no word or several
 # ("$@", "${a[@]}", "${!ref}", an unquoted one), and an option of command with an
@@ -416,7 +418,9 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
     if (!shapeok(k, j)) { outside("a word of a command named by an expansion that is not a literal word, a \047...\047 string or a \"...\" string with only $NAME or ${NAME} in it"); return }
     # (Nor one with grep in it, a string env -S or bash -c may run; Codex
     # round 33.)
-    if (WD[k, j] ~ /[\001\005]/ || WD[k, j] ~ /grep/ || (WD[k, j] ~ /^-[^-]/ && index(WD[k, j], "q")) || longopt(WD[k, j]) ~ /^--(quiet|silent)$/) { finding(l, e, "unsupported (a command named by an expansion, with a word that is not literal, may be -q or names grep)", direct); return } }
+    # (Nor a word with a blank or an operator in it, a command string
+    # bash -c or env -S may run however grep is spelt in it.)
+    if (WD[k, j] ~ /[ \t;&|<>]/ || WD[k, j] ~ /[\001\005]/ || WD[k, j] ~ /grep/ || (WD[k, j] ~ /^-[^-]/ && index(WD[k, j], "q")) || longopt(WD[k, j]) ~ /^--(quiet|silent)$/) { finding(l, e, "unsupported (a command named by an expansion, with a word that is not literal, may be -q or names grep)", direct); return } }
   if (isgrep(w)) {
     qt = greparg(k, i + 1)
     if (qt && (direct || (!SIN[k] && !FILEOP)))
@@ -459,6 +463,8 @@ function endcmd(k,   i) {
 # Only after a compound that reads a pipe (done < <(...) of an unpiped
 # loop is in the subset).
 function csubred(   k) { k = owner(); if (GD[k] && GDP[k] && RED[k] != "") outside("a substitution in a redirection of a compound command that reads a pipe") }
+# Whether the parameter-expansion frame d is in double quotes.
+function paramindq(   j) { j = d - 1; while (j > 0 && T[j] == "param") j--; return T[j] == "dq" }
 function closekw(k) {
   GD[k] = 1; GDP[k] = 0
   if (KPL[k] && KW[k] <= KPL[k]) {
@@ -725,6 +731,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (two == "${") { push("param"); i += 2; continue }
       if (c == "`") { use("`...`"); pushcode("bt", inpiped(owner())); i++; continue }
       if (c == "\047") { push("sq"); i++; continue }
+      # ($"..." and $\047...\047 there are outside: Codex round 34.)
+      if (two == "$\"" || two == "$\047") outside("a $\"...\" or $\047...\047 string in arithmetic")
       if (c == "\"") { push("dq"); i++; continue }
       # `((a) | b)` is two subshells, not arithmetic (Codex round 29 on PR
       # #206): a (( whose last two ) are not together is outside.
@@ -744,6 +752,12 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # 27 on PR #206), and $"..." is outside there too.
       if (t == "param" && two == "$\047") { use("a $\047...\047 string"); WAQ[owner()] = 1; push("ansi"); i += 2; continue }
       if (t == "param" && two == "$\"") outside("a $\"...\" string")
+      # In a parameter expansion in double quotes an apostrophe quotes
+      # nothing ("${x:-\047$(...)\047}" runs the substitution: it is read
+      # as a character), and a process substitution in one runs too (Codex
+      # round 34 on PR #206).
+      if (t == "param" && c == "\047" && paramindq()) { addc(c); i++; continue }
+      if (t == "param" && (two == "<(" || two == ">(")) outside("a process substitution in a parameter expansion")
       if (t == "param" && c == "\047") { push("sq"); i++; continue }
       # An extended pattern in an expansion (${x##@(a|b)}; Codex round 26).
       if (t == "param" && c == "(" && index("@?*+!", substr(W[owner()], length(W[owner()]), 1))) outside("an extended (extglob) pattern")
@@ -992,7 +1006,12 @@ BEGIN {
   for (i = 1; i <= ng; i++) { GLS[i] = "--" GLN[i]; GL["--" GLN[i]] = 1 }
 }
 FNR == 1 { endfile(); beginfile() }
-{ src[FNR] = $0; scanline($0) }
+# Keyword mode (set -k, set -o keyword, bash -k) moves assignment words
+# out of the arguments, so a word x=y is no file operand: outside the
+# subset, by the text of any line (Codex round 34 on PR #206).
+{ src[FNR] = $0
+  if ($0 ~ /(^[ \t]*|[;&|][ \t]*|(then|do|else)[ \t]+)set[ \t]+([^#;&|]*[ \t])?([-+][A-Za-z]*k|[-+]o[ \t]*keyword)/ || (FNR == 1 && $0 ~ /^#!.*[ \t]-[A-Za-z]*k/)) outside("keyword mode")
+  scanline($0) }
 END { endfile(); if (SURVEY) for (u in USED) printf "survey: %d %s\n", USED[u], u > "/dev/stderr"; exit bad ? 2 : (found ? 1 : 0) }
 ' "$@"
 r=$?
