@@ -294,28 +294,32 @@ INT_PARAMS = {("int",), ("char",), ("short",), ("long",), ("long", "long"), ("si
 INT_RETS = INT_PARAMS | {("_Bool",)}
 
 
-def sig_ok(static, ret, params):
+def sig_ok(static, ret, params, defn):
     """Whether `[static] ret NAME (params)` is a signature the generator
-    writes: `params` is a list of the token sequences before each name,
-    or None for `(void)`. The shapes: `[static] int|void|int * NAME` with
-    up to eight `BASE_PARAMS` (gen_slice's functions, externals and
-    helpers); `static T NAME` with one to five `INT_PARAMS`, `T` in
-    `INT_RETS` (gen_ints's helpers); `static int NAME(const int *)` and
+    writes, in a definition if `defn` and a declaration otherwise:
+    `params` is a list of the token sequences before each name, or None
+    for `(void)`. The shapes: `[static] int|void|int * NAME` with up to
+    eight `BASE_PARAMS` (gen_slice's functions, externals and helpers,
+    declared or defined); and, in definitions only, `static T NAME` with
+    one to five `INT_PARAMS`, `T` in `INT_RETS` (gen_ints's helpers),
+    `static int NAME(const int *)` and
     `static int NAME(const int *restrict, const int *restrict)`
     (HELPERS_CONST)."""
     ps = params or []
     if ret in {("int",), ("void",), ("int", "*")} and len(ps) <= 8 and all(q in BASE_PARAMS for q in ps):
         return True
+    if not defn:
+        return False
     if static and ret in INT_RETS and 1 <= len(ps) <= 5 and all(q in INT_PARAMS for q in ps):
         return True
     return static and ret == ("int",) and ps in ([("const", "int", "*")],
                                                 [("const", "int", "*", "restrict")] * 2)
 
 
-def header_sig(toks, o, c):
+def header_sig(toks, o, c, defn):
     """Whether the declarator `NAME ( ... )`, its `(` at toks[o] and `)` at
     toks[c], with what precedes it back to `;`, `}` or the file's start,
-    is a signature of `sig_ok`."""
+    is a signature of `sig_ok` (in a definition if `defn`)."""
     if o < 1 or not is_name(toks[o - 1]):
         return False
     r, j = [], o - 2
@@ -327,7 +331,7 @@ def header_sig(toks, o, c):
         r = r[1:]
     vals, ptoks = [t[2] for t in toks[o + 1:c]], toks[o + 1:c]
     if vals == ["void"]:
-        return sig_ok(static, tuple(r), None)
+        return sig_ok(static, tuple(r), None, defn)
     params, start = [], 0
     for i in range(len(vals) + 1):
         if i < len(vals) and vals[i] != ",":
@@ -337,13 +341,13 @@ def header_sig(toks, o, c):
         if len(q) < 2 or not is_name(qt[-1]):
             return False
         params.append(tuple(q[:-1]))
-    return bool(params) and sig_ok(static, tuple(r), params)
+    return bool(params) and sig_ok(static, tuple(r), params, defn)
 
 
 def headers_ok(toks, depth):
     """Whether every function declarator at file scope (outside an
     initialiser) is one the generator writes, `RET NAME ( PARAMS )`
-    followed by `;` or `{` (see `header_sig`), and every file-scope
+    followed by `;` or `{` (see `header_sig` and `sig_ok`), and every file-scope
     `{` outside an initialiser opens such a definition's body."""
     in_init = False
     for k, t in enumerate(toks):
@@ -368,7 +372,8 @@ def headers_ok(toks, depth):
                 if n == 0:
                     break
                 c += 1
-            if c >= len(toks) - 1 or not header_sig(toks, k, c) or toks[c + 1][2] not in (";", "{"):
+            if c >= len(toks) - 1 or toks[c + 1][2] not in (";", "{") \
+                    or not header_sig(toks, k, c, toks[c + 1][2] == "{"):
                 return False
         elif v == "{" and not fn_header(toks, k):
             return False
@@ -415,7 +420,7 @@ def fn_header(toks, k):
     header the generator writes (see `header_sig`)."""
     if k == 0 or toks[k - 1][2] != ")":
         return False
-    return header_sig(toks, match_open(toks, k - 1), k - 1)
+    return header_sig(toks, match_open(toks, k - 1), k - 1, True)
 
 
 def strinit_ok(toks, depth, body):

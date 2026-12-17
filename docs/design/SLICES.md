@@ -647,8 +647,8 @@ size, and uses of the value.
 
 An array initialised from a string literal, optionally in braces, is in
 the slice (C17 6.7.9p14 and p15), with automatic or static storage
-duration. The element type must match the literal's prefix, as the
-frontend checks: a character type (`char`, `signed char`, `unsigned
+duration. C17 requires the element type to match the literal's prefix
+(for the frontend's check see `LeanCFrontend.Elab.stringInitFor?`): a character type (`char`, `signed char`, `unsigned
 char`) for a character string literal (`"ab"`, not a character
 constant such as `'a'`) or a UTF-8 string literal (`u8"ab"`, p14), and a type compatible
 with a qualified or unqualified version of `wchar_t` (`int` on the
@@ -684,15 +684,16 @@ with a different fixed bound from the literal's,
 C17 gives `a` the composite type `char[8]` (6.2.7p3), the type at the
 later declaration (6.2.7p4), and zero-fills it. A later designator
 overriding an element (`{ .a = "ab", .a[2] = 'x' }`, 6.7.9p19; the
-fixture's `so` and `gso`; a code unit above 127, `"\xff"`, converts to
-the signed element type) is in the slice:
+fixture's `so` and `gso`, with ASCII units; a code unit above 127,
+`"\xff"`, converts to the signed element type, which the fixture tests
+only in a string step, `sc`) is in the slice:
 the frontend's expansion gives element initialisers, scalar ones and
 implicit zeros (6.7.9p21; automatic: stores and `InitStep.zero`;
 static: a typed array of scalar and `StaticInit.zero` entries), not the
 string nodes below.
 
-Its semantics is `Step.initString` (automatic
-storage) and the startup memory's flattened bytes (static storage), in
+For an automatic `InitStep.string`, see `C.Step.initString`; for a
+static `StaticInit.string`, the startup memory's flattened bytes; both in
 *String literals*, `docs/C-SEMANTICS.md`. The literal is here only the
 initialiser's source of values: the frontend gives the step with no
 `StringData`. C17 6.4.5p6 still gives the literal an array of static
@@ -738,8 +739,9 @@ place the literal's block at its label, which the main statements'
   so a piece of a member at offset 1 has one too), none live at the function's
   entry, so entry zeroing (`Select.zeroTemps`, over `entryTemps`, #250)
   adds nothing for them. With the SSA pass (#210) and live-only entry
-  zeroing, a 512 KiB automatic literal compiles in 6.1 s to assembly
-  (`-S`) and in 6.3 s to an object (`-c`), 0.8 s at 64 KiB.
+  zeroing, a 512 KiB automatic literal compiled in 6.1 s to assembly
+  (`-S`) and in 6.3 s to an object (`-c`), in one measurement on a
+  development host.
 * In the proofs, `LowIAt.string` (with `StrSt` and `StrFill`) is the
   relational form. In `Proof/Lower/InitString.lean`, `zgood_strSt`
   shows that the stores write the copied units' bytes; for the zero

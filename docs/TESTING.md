@@ -260,8 +260,9 @@ C17 6.7.9p14), its length plus one (the null fits exactly) or larger
 (the rest zero-filled, 6.7.9p21), the literals made of
 letters, digits, spaces, three-digit octal escapes and two-digit hex
 escapes (each followed by `""`: the first quote closes the escape's
-token and the second opens the next adjacent literal, `"\x41""z"`, an
-empty one at the run's end, `"\x41"""`). The arrays are only
+token and the second opens the next adjacent literal, `"\x41""F"`, so that a
+hex digit after it is not part of it, an empty one at the run's end,
+`"\x41"""`). The arrays are only
 read. The reads in generated expressions go through `dt_idx`, which
 keeps their random indices in bounds. The observation reads use
 constant subscripts, chosen in range from the array's length: each local
@@ -307,7 +308,8 @@ take a sequence of these tokens that is not C (`g(sizeof "ab",)`, say):
 difftest's `classify` compiles with the compiler under test first, then
 checks membership, then compiles the reference with gcc, and agreement
 needs that reference compile to succeed. Gcc rejects such a sequence,
-so in a generated run it is classified `invalid` or `cut-compile-fail`,
+so in a generated run whose lexical membership check succeeds it is
+classified `invalid` or `cut-compile-fail`,
 and the reducer keeps it only as a compiler failure of the class it
 preserves (see `difftest.classify` and `REFUSAL_EXIT`); it never counts
 as agreement. Corpus mode

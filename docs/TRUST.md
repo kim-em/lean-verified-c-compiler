@@ -620,9 +620,10 @@ The frontend elaborates the literal and the destination type: it
 chooses `units` (the literal's code units with its terminating null
 last, C17 6.4.5p6, or fewer under its permissive truncation of an
 overlong literal) and `count` (`char s[2] = "ab"` gives `units = [97,
-98, 0]`, `count = 2`, no null copied), and checks that the literal's
-prefix suits the element type (6.7.9p14, p15); the AST carries no
-prefix, so that correspondence is an obligation of the elaboration,
+98, 0]`, `count = 2`, no null copied); for its check of the literal's
+prefix against the element type see `LeanCFrontend.Elab.stringInitFor?`.
+The AST carries no prefix, so that the prefix suits the element type
+(6.7.9p14, p15) is an obligation of the elaboration,
 relating the C source to the AST the theorems are about. For the judgement's check on the AST see
 `StringStepOK`; for what the slice adds see `Slice.strArrOk` and
 `Slice.compInitStep`; for the rule see `C.Step.initString`; for the

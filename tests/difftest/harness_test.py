@@ -851,10 +851,18 @@ def run(d):
           ("static char f(int *p) { return 0; }\n" + P, ("ints", "strinit")),
           ("static int f(unsigned long n, const int *restrict p);\n" + P, ("const", "ints", "strinit"))))
       and not check_slice.check("static char f(int x, unsigned long y) { return x; }\n"
-                                "static int dt_csum(const int *restrict a, const int *restrict b);\n"
+                                "static int dt_csum(const int *restrict a, const int *restrict b) { return *a + *b; }\n"
                                 "int dt_mix8(int a, int b, int c, int d, int e, int f, int g, int h);\n"
                                 "char s[] = \"x\"; int main(void) { int a = 1, b = (a + 2); int c[2] = {a, b}; "
                                 "return s[0] != 120 + c[0]; }\n", ("ints", "const", "strinit")))
+    # The generator writes its narrow-integer and const helpers only as
+    # definitions: a prototype of those shapes gets no allowance.
+    t("lexical slice check: --allow strinit takes nothing from a prototype of a definition-only helper shape",
+      all(bool(check_slice.check(x + P, ("ints", "const", "strinit"))) for x in (
+          "static char f(int x);\n", "static int f(char x);\n", "static int f(const int *p);\n",
+          "static int f(const int *restrict a, const int *restrict b);\n"))
+      and not check_slice.check("static char f(int x) { return x; }\nstatic int g(char x) { return x; }\n"
+                                "static int h(const int *p) { return *p; }\n" + P, ("ints", "const", "strinit")))
     # A trigraph (C17 5.2.1.1, replaced under -std=c17 or -trigraphs):
     # `??/` is a backslash, so it splices the comment's line and hides the
     # `}` after it. Any trigraph withholds the allowance.
@@ -909,8 +917,8 @@ def run(d):
             elif [lines[j] for j in reads] != want or not all(k <= j < ret for j in reads):
                 return False
         return True
-    t("generator: +strinit passes every string array's elements (units, null, zero fill) to dt_out, exactly once, "
-      "a local's right after its declaration and a global's at the end of main",
+    t("generator: +strinit gives each selected element of every string array (units, null, zero fill) one dedicated "
+      "constant-subscript observation, a local's right after its declaration and a global's at the end of main",
       all(str_obs_ok(x) for x in strs)
       and sum(len(re.findall(r"^ +(?:unsigned )?char s", x, re.M)) for x in strs) > 40
       and sum(len(re.findall(r"^static (?:unsigned )?char s", x, re.M)) for x in strs) > 5

@@ -2198,9 +2198,8 @@ def strWhy (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (
 
 /-- An initialisation step of an object of type `ty`: its subobject
 exists (`C.subobject`: elements within their arrays, members that are no
-bit-fields) within the object (`initFits`); a store's is of a type of
-the slice (`QualType.slice?`: not `volatile`, say), and a string step's
-an array `strArrOk` admits. A zero step checks only its path and fit
+bit-fields) within the object (`initFits`); for a store's type see
+`compInitStep`, and a string step's is an array `strArrOk` admits. A zero step checks only its path and fit
 here. For typing see `Typed.initStep`. Its path also meets no array
 of arrays (`rowsOnPath`), a restriction of the intake (see
 `Typed.initStep`, which does not ask it), which keeps the slice as it was before `C.subobject` had
@@ -2473,7 +2472,7 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- any entry left unreferenced): automatic, it is a
   -- string step (`InitStep.string`); static, a `StaticInit.string` with
   -- flattened startup bytes; with a later designator overriding an
-  -- element (`{ .a = "ab", .a[2] = 'x' }`), scalar initialisers.
+  -- element (`{ .a = "ab", .a[2] = 'x' }`), scalar and zero initialisers.
   let strs : Array Rejection := if p.strings.isEmpty then #[] else
     #[{ id := "slice.string", message := "string literals are outside the slice" }]
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++

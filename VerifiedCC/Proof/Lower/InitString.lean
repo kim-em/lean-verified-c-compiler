@@ -13,8 +13,8 @@ The start of a string step (`StrH`): C initialises the array in one step
 fill of the elements left over, `StrFill`) runs as `ZeroRunS` says (see
 there and `MemEq`).
 
-* bytes: the little-endian bytes of `C.natOfBytes bs` are `bs`
-  (`bytesOfInt_natOfBytes`), so a piece's constant is stored as its bytes
+* bytes: for the round trip of `C.natOfBytes bs` see
+  `bytesOfInt_natOfBytes`, so a piece's constant is stored as its bytes
   (`piece_encode`); for `C.strInitBytes` and `strData` see
   `strInitBytes_split`;
 * runs without C: the pieces (`zgood_strSt`), then the zero fill
