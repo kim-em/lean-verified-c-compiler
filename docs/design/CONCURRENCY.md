@@ -620,8 +620,9 @@ anyway; section 5.3 and 7.2 give the argument.
    a mismatch, and the semantics follows them (2.6), so only a mismatch
    goes `wrong`. It binds only the compiler, whose lowering writes
    `*expected` only on a mismatch too.
-24. **A thread created in exit processing that began at the last
-   thread's end never ends (follows the pinned runtime).** C17 says
+24. **In exit processing that began at the last thread's end, the
+   thread whose end would leave no thread never ends (follows the
+   pinned runtime).** C17 says
    nothing to stop an `atexit` handler from creating a thread and
    joining it, and 7.26.5.6p2 would have the join return when the
    thread ends. On the pinned glibc, when exit processing began at the
@@ -630,7 +631,9 @@ anyway; section 5.3 and 7.2 give the argument.
    `exit(0)`, which blocks on the exit lock that the running handler's
    exit processing holds: the worker never ends and the join never
    returns (observed: the worker runs, and the process hangs in the
-   join). The design follows it (2.1). It binds only the runtime.
+   join). Only the worker whose end brings the count back to zero
+   blocks: with two such workers, the one that ends first ends and is
+   joined as usual (observed). The design follows it (2.1). It binds only the runtime.
 25. **The last thread cannot be joined while its exit processing runs
    (follows the pinned runtime).** 7.26.5.5p2 ends the program "after
    the last thread has been terminated", so the thread has ended before
@@ -819,8 +822,8 @@ call into the units at `start` with argument `arg`. So:
      race. In exit processing
      the environment may call in the `atexit` handlers (7.22.4.4p3), on
      the ended thread's identifier with a fresh empty stack and no
-     thread-local objects. **A thread a handler creates here cannot
-     end** (1.2.24): the contract keeps a count of live threads that
+     thread-local objects. **The thread a handler creates here whose
+     end would leave no thread cannot end** (1.2.24): the contract keeps a count of live threads that
      the ended last thread no longer counts in, and a thread whose end
      would bring it to zero in this exit processing has no `threadEnd`
      step; it blocks forever, so a `thrd_join` of it never returns, and
@@ -830,12 +833,26 @@ call into the units at `start` with argument `arg`. So:
      a worker from a handler in both cases: after `exit(0)` the join
      returns (observed: the worker's output, then the handler's), and
      after the last thread's `thrd_exit` the worker's output appears and
-     the run then has no further event. A handler may itself end the process, by
+     the run then has no further event. A second regression has the
+     handler create two workers, the first ending while the second still
+     runs, and checks that the first's join returns and the second's
+     does not. A handler may itself end the process, by
      `_Exit(s)` (7.22.4.5p2: no further handlers run, status `s`),
      `abort`, or `exit` (undefined, 7.22.4.4p2, as now). These are
      external calls under their existing contracts, which end the
-     process with their own status. **Only when every handler has
-     returned** does the environment perform `Event.exit 0 ops` (0, as
+     process with their own status. **When every handler has
+     returned, the streams are cleaned up** (7.22.4.4p4: "all open
+     streams with unwritten buffered data are flushed, all open streams
+     are closed"): the pinned `exit` calls `_IO_cleanup`, which takes
+     the stream-list lock and flushes as `_IO_flush_all` does, so the
+     contract performs the steps of `fflush(NULL)` (2.6) on the exiting
+     thread, each of which may block on a stream lock, or on the list
+     lock, that another thread holds, while the other threads keep
+     their steps. A regression has a worker hold the default-mode
+     `stdout` through `flockfile`, with output pending, while the last
+     handler returns, and checks that the process does not end until
+     the worker's `funlockfile`, and then writes the output. **Only
+     after that cleanup** does the environment perform `Event.exit 0 ops` (0, as
      for `exit(EXIT_SUCCESS)`; an `exit` call or a return from `main`
      carries its own status, 5.2). The
      handler order is a **live list** (7.22.4.4p3: reverse order of
@@ -1720,7 +1737,11 @@ fresh empty stack, 2.1, is a new frame there), and the runtime's own use of its
 TLS area continues, so a worker a handler spawns (1.2.24) must miss
 them too. A fixed-schedule test has a handler spawn a worker whose
 stack meets the ended last thread's stack, and checks that the `spawn`
-has no transition. The exception is
+has no transition. **The same regions stay private** to the
+environment's scribbling (`Tso.Private`, below) until `Event.exit`:
+a fixed-schedule test has a worker created by a handler make a foreign
+call that writes into the handler's frame, and checks that the target
+has no such transition. The exception is
 `EnvOp.tlsShare` (2.3), which registers a block inside the acting
 thread's own TLS area.
 
@@ -1732,7 +1753,10 @@ foreign call on one thread overwrite or unmap another thread's live
 stack or TLS area, with no `EnvOp` for the source to match. The
 concurrent target's privacy predicate, `Tso.Private`, therefore also
 excludes every live thread's stack (all of it, except the free part
-below the acting thread's own bound, as now), its guard page, which the
+below the acting thread's own bound, as now), **and, until
+`Event.exit`, the stack of the last thread whose end began exit
+processing** (its `atexit` handlers' frames live there, though it no
+longer counts as live, above), its guard page, which the
 environment may not map, and the program-visible part of its TLS area (the
 units' thread-local instances and the blocks registered with
 `tlsShare`), as `Open.Private` already excludes the initial stack's
@@ -2257,7 +2281,12 @@ gives:
   functions, which only nest, while another thread's call on that
   stream, and a null flush reaching it, **on the paths that take the
   lock**, block until the last `funlockfile`; `ftrylockfile` returns
-  nonzero instead of blocking. The pinned `_IO_flockfile` takes the lock
+  nonzero instead of blocking. **`funlockfile` by a thread that does not own the lock is the
+  program's undefined behaviour** (XSH `flockfile`: "the behavior is
+  undefined if a thread other than the current owner calls the
+  `funlockfile()` function"), so that call goes `wrong`, with no change
+  of depth and no `syncRel`; a test has a peer unlock a stream that
+  another thread holds and expects `wrong`. The pinned `_IO_flockfile` takes the lock
   whatever the stream's locking mode (`lock cmpxchg` at `0x54f5f`), but
   a caller-managed stream's functions skip it (below), so on such a
   stream another thread's nonempty `fwrite` and `fflush(NULL)` complete
@@ -2384,11 +2413,24 @@ gives:
   file association (state and buffer) and resets the locking mode to
   default (observed: `__fsetlocking(f, FSETLOCKING_QUERY)` gives
   `FSETLOCKING_INTERNAL` after reopening a caller-managed stream).
-  A regression holds a default-mode stream through `flockfile`,
-  reopens it successfully, and checks that a peer's `ftrylockfile`
-  returns nonzero until the original owner's `funlockfile`; another
-  reopens a caller-managed stream and checks that its next `fwrite`
-  takes the lock. The lock ends with the `FILE` object, at `fclose` or a
+  **Reopening a caller-managed stream releases the lock once**: the
+  pinned `freopen` skips taking the lock on entry, since the stream is
+  caller-managed, and releases it on return, since it no longer is. So
+  when the caller holds the lock (through `flockfile`), the contract
+  lowers the depth by one at the return, with the `syncRel` and the
+  owner's clearing at zero; when the caller does not hold it, nothing
+  observable changes (observed: held at depth one, a peer's
+  `ftrylockfile` fails before the reopen and succeeds after it, with no
+  `funlockfile`; held at depth two, it still fails after the reopen and
+  succeeds after one `funlockfile`; not held, a peer's `ftrylockfile`
+  and a later lock and unlock behave as on a fresh stream).
+  Regressions: a default-mode stream held through `flockfile` and
+  reopened, whose peer's `ftrylockfile` returns nonzero until the
+  original owner's `funlockfile`; a caller-managed stream held at
+  depth one and reopened, whose peer's `ftrylockfile` then succeeds;
+  the same at depth two, which needs one `funlockfile`; and an
+  unheld caller-managed stream reopened, whose next `fwrite` takes the
+  lock. The lock ends with the `FILE` object, at `fclose` or a
   failed `freopen`; a later stream at the same `FILE *`
   address starts a new generation, with a fresh key and the default
   locking mode, and inherits neither the old releases nor a
@@ -3887,7 +3929,9 @@ Steps:
   thread. An `exit` call or a return from `main` with other threads
   live is the same on the target: the call stays pending on its
   thread while the handlers run, the other threads keep their steps,
-  and `Event.exit` halts them all. Only when every handler has returned does the environment
+  and `Event.exit` halts them all. Only when every handler has
+  returned, and the stream cleanup (2.1) has completed, its steps
+  waiting on stream locks other threads hold, does the environment
   perform `Event.exit s ops`, which halts, with `s` **the requested
   status**: the argument of `exit`, the value `main` returned
   (5.1.2.2.3, 7.22.4.4p5), or 0 when the last thread ended
