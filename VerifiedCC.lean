@@ -361,6 +361,8 @@ import VerifiedCC.C.SemTestsExtDef
 import VerifiedCC.C.SemTestsInt128Float
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitfields
+import VerifiedCC.C.SemTestsAtomics
+import VerifiedCC.C.SemTestsAtomicsFrontend
 import VerifiedCC.C.SemTestsTls
 import VerifiedCC.Target.ImageFast
 import VerifiedCC.Target.OpenVolTests

@@ -70,9 +70,12 @@ def abiFmt (T : Target) : FloatKind → Option FFmt
   | .longDouble => none
   | k => fltFmt T k
 
-/-- A floating type (`float`, `double`, `long double`). -/
+/-- A floating type (`float`, `double`, `long double`). An atomic
+floating type is one too: its values are its base's (docs/C-SEMANTICS.md,
+*Atomics*). -/
 def isFltTy : CType → Bool
   | .float _ => true
+  | .atomic b _ _ => isFltTy b
   | _ => false
 
 /-- The temporary exclusion of floating types without an ABI format
@@ -85,6 +88,8 @@ that pass one to or from the environment are outside the domain
 (`FltCallOut`, `Step.retOutUB`, `ArgsReadable`). -/
 def noAbiTy (T : Target) : CType → Bool
   | .float k => (abiFmt T k).isNone
+  -- Atomics: an atomic type is passed as its base (`CType.nonAtomic`).
+  | .atomic b _ _ => noAbiTy T b
   | _ => false
 
 /-- The format of a floating arithmetic kind (`none` for an integer one). -/
