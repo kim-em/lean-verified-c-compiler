@@ -1801,12 +1801,17 @@ One requirement is new:
   loc bs`), so a decode failure is expressible. The concurrent rule
   chooses the location and an eligible history entry first, plugs the
   entry's bytes into the view memory as for a load (R3), **race-checks
-  the read first** (its footprint and origin, as for any atomic read:
-  a race with an environment write is `envWrong`, 3.3), and only then
+  the accesses that precede the failure first**, in the order 4.1 gives
+  them (on the inline compare-exchange path the ordinary read of
+  `*expected`, then the atomic read), each by its footprint and origin
+  (a race with an environment write is `envWrong`, 3.3), and only then
   goes to `wrong` when the operation is undefined for that entry. A
   test has a foreign thread write `INT_MAX` non-atomically to a shared
   `_Atomic int` and a unit then run `x += 1` with no ordering, and
-  expects `envWrong`, not `wrong`. Since
+  expects `envWrong`, not `wrong`. Another has a foreign thread write
+  `expected` on its own account with no ordering while a unit's
+  compare-exchange selects an entry that makes the comparison
+  undefined, and expects `envWrong`. Since
   undefined behaviour of one execution is enough (4p2), the source goes
   `wrong` if any eligible entry makes the operation undefined.
   Regressions: an atomic load through a dangling pointer goes `wrong`
@@ -1907,14 +1912,19 @@ which is a trusted change:
   location. C3 must widen only the race footprint, to the run, and must
   not reintroduce storage-unit accesses, which could cover an adjacent
   ordinary member that is a separate memory location. C3 adds a layout function giving, for a bit-field
-  member, the byte range of its run (the maximal sequence of adjacent
+  member, the bytes of its run (the maximal sequence of adjacent
   non-zero-width bit-field members, ended by a zero-width bit-field or
-  a member that is not a bit-field), and the bit-field rules journal
-  that range (as a read for a read, and as a read and a write for a
+  a member that is not a bit-field): **the union of its fields' byte
+  spans** (`bfBytes`), not the contiguous range from the first to the
+  last, which can include padding bytes that no field occupies (`struct
+  { unsigned a : 1; unsigned b : 32; }` puts `a` in byte 0 and `b` in
+  bytes 4 to 7). The bit-field rules journal those bytes (as a read for a read, and as a read and a write for a
   store, which reads the unit first). A regression has two threads
   write `a` and `b` of `struct { unsigned a : 30; unsigned b : 30; }`,
   which the profile places in different 4-byte storage units, and
-  expects the race.
+  expects the race. A padding-only regression reads `a` of `struct {
+  unsigned a : 1; unsigned b : 32; }` while another thread writes byte
+  2 through an `unsigned char *`, and expects no race.
   It does not include the whole declared storage unit when that unit
   also covers other memory locations (3.14's example). The compiler must
   not widen a bit-field store over another memory location
@@ -2684,7 +2694,7 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | exchange, any order | `xchg` | locked |
 | fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **other than `_Bool`, whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd` with the operand, **negated** for a subtraction (`atomic_fetch_sub(&x, 3)`, `x -= 3`, `x--`: `movl $-3`/`$-1`, then `lock xaddl`, observed); `xadd` returns the old value, which is the expression's value for the fetch operations and postfix `++`/`--`, while prefix `++`/`--` and compound assignment then add or subtract the operand to give the new value (`x -= 3`: `lock xaddl; subl $3, %eax`; `++x`: `lock xaddl; addl $1, %eax`, GCC 11.5.0 `-O2`, observed); `lock add`/`sub` when the result is unused | locked; regressions with the results used check both the stored value and the expression's value for `x -= 3`, `++x`, `x--` and `atomic_fetch_sub(&x, 3)`; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
 | `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`/`__atomic_fetch_sub`: the operand in **bytes**, unscaled, 1.2.16) | add: `lock xaddq` with the operand `n`, `lock addq $n` when the result is unused; sub: the operand **negated**, `movq $-n` then `lock xaddq` (`atomic_fetch_sub(&p, 3)`: `movq $-3, %rax; lock xaddq`, observed), `lock subq $n` when unused; either returns the old value | locked |
-| `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer; the sign is applied after scaling) | `lock xaddq` with `k·size` for `+=` and `++`, with `-(k·size)` for `-=` and `--`; `xaddq` returns the old value, which is the expression's value for **postfix** `p++` and `p--` (6.5.2.4p2–3; `p--`: `movq $-4, %rax; lock xaddq`, observed), while **prefix** `++p`, `--p` and compound assignment then add or subtract `k·size` to give the new value (`--p`: `movq $-4, %rax; lock xaddq; subq $4, %rax`; `p -= 3` on an `_Atomic(int *)`: `movq $-12, %rax; lock xaddq; subq $12, %rax`); result unused: `lock addq`/`lock subq $k·size` (`lock subq $12`) (GCC 11.5.0 `-O2`, observed) | locked; regressions with the results used (after kim-em/lean-c-frontend#146 is fixed, since 1.4 refuses these forms at intake until then; before it, as lowering tests that bypass intake): `atomic_fetch_sub(&p, 3)` returns the old `p` and leaves `p` three bytes lower; `p -= 3` on an `_Atomic(int *)` yields and leaves `p` twelve bytes lower; `old = p--` yields the old `p` and leaves `p` four bytes lower; and `--p` yields the new `p` |
+| `++`, `--`, `+=`, `-=` on a pointer object (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer; the sign is applied after scaling) | `lock xaddq` with `k·size` for `+=` and `++`, with `-(k·size)` for `-=` and `--`; `xaddq` returns the old value, which is the expression's value for **postfix** `p++` and `p--` (6.5.2.4p2–3; `p--`: `movq $-4, %rax; lock xaddq`, observed), while **prefix** `++p`, `--p` and compound assignment then add or subtract `k·size` to give the new value (`--p`: `movq $-4, %rax; lock xaddq; subq $4, %rax`; `p -= 3` on an `_Atomic(int *)`: `movq $-12, %rax; lock xaddq; subq $12, %rax`); result unused: `lock addq`/`lock subq $k·size` (`lock subq $12`) (GCC 11.5.0 `-O2`, observed) | locked; regressions with the results used: `atomic_fetch_sub(&p, 3)` returns the old `p` and leaves `p` three bytes lower (after kim-em/lean-c-frontend#146 is fixed, since 1.4 refuses the GCC fetch builtins at intake until then; before it, as a lowering test that bypasses intake); and, end to end now, since the scaled operators stay accepted: `p -= 3` on an `_Atomic(int *)` yields and leaves `p` twelve bytes lower; `old = p--` yields the old `p` and leaves `p` four bytes lower; and `--p` yields the new `p` |
 | fetch-and/or/xor/nand, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
 | fetch-and/or/xor/nand, result used; `&=`, `\|=`, `^=` with the result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below); the fetch forms yield the old value the successful `cmpxchg` compared, while a compound assignment yields the value it installed (6.5.16p3), not a later load (`x &= 3`: `andl $3, %r8d; lock cmpxchgl %r8d, x; jne; movl %r8d, %eax`, GCC 11.5.0 `-O2`, observed); a regression with `_Atomic unsigned x = 15` checks that `x &= 3` yields 3 and stores 3, and that `atomic_fetch_and(&x, 3)` on a fresh 15 yields 15; a fixed-schedule target test lets a peer store 7 to `x` after the successful `cmpxchg` and before the result is moved to `%eax`, and checks that the expression still yields 3, which a lowering that reloads `x` would not |
 | other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator whose computation type is floating, including an integer object with a floating operand, and any operator on a `_Bool` object; notes below the table) | `mov`, compute, then a `lock cmpxchg` loop | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a plain load and a failed `lock cmpxchg`, which change nothing (below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object as covered by the RMW's read |
