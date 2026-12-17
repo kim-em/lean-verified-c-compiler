@@ -23,6 +23,11 @@ conversions; `SimVoid.lean`: a `void` operand has no result).
   `endBlock bs stop` are typed.
 * `TInv.rstep`, `TInv.rstar`: C's redex steps keep it (`RStepA.tr`).
 
+All of it is indexed by the flag of the floats slice (`TInvAt ps fl`,
+`TypedKAt`, `TypedCAt`, `ExprTAt`, `TypedFAt`: `Typed`'s facts and `TRAt`
+at the flag, for units with `TypedAt fl`); the names without `At` are
+the `false` instances.
+
 The statements' half of its preservation is with the statement steps;
 a `switch`'s jump to its `case` or `default` label is typed along the
 path to it (`TPath`, `enter_typed`).
@@ -173,8 +178,9 @@ theorem tinv_entry {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, TypedAt f
       cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.1.1.2
 
 /-- A function of units with `Typed` has no volatile parameter. -/
-theorem tinv_noVolParam {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String} {d : FunctionDecl}
-    {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) : C.hasVolParam body = false := by
+theorem tinv_noVolParam {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
+    {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    C.hasVolParam body = false := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd
@@ -188,8 +194,9 @@ theorem tinv_noVolParam {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, Type
       exact Typed.func_noVolParamAt (typed_func (hT P (List.mem_of_getElem? hP)) hf hfb)
 
 /-- A definition of typed units is not variadic. -/
-theorem tinv_noVariadic {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String} {d : FunctionDecl}
-    {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) : d.type.variadic = false := by
+theorem tinv_noVariadic {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat} {sym : String}
+    {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    d.type.variadic = false := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd
@@ -208,8 +215,8 @@ theorem tinv_noVariadic {ps : List Program} {fl : Bool} (hT : ∀ P ∈ ps, Type
 def NotSrc (e : C.RExpr) : Prop := ∀ e₀, e ≠ .src e₀
 
 /-- A redex step never leaves an unevaluated expression. -/
-theorem red_notSrc {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
-    (hr : TR Y r) : NotSrc r' :=
+theorem red_notSrc {fl : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
+    (hr : TRAt Y fl r) : NotSrc r' :=
   red_ne_src h hr
 
 theorem plug_notSrc {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (hr : NotSrc r') : NotSrc e' := by
@@ -226,8 +233,8 @@ theorem plugRet_notSrc {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (hr : Not
   | seqd => intro _ h; cases h
   | pend => intro _ h; cases h
 
-theorem RStepA.notSrc {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} {e e' : C.RExpr} {m m' : C.Mem}
-    (h : RStepA L a e m e' m') (ht : TR Y e) : NotSrc e' := by
+theorem RStepA.notSrc {fl : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} {e e' : C.RExpr} {m m' : C.Mem}
+    (h : RStepA L a e m e' m') (ht : TRAt Y fl e) : NotSrc e' := by
   obtain ⟨_, _, hp, hr⟩ := h
   unfold C.PlugRed at hp
   split at hp
