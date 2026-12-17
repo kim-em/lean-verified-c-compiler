@@ -625,19 +625,16 @@ def check(root, checkouts=True, tests_dir=False):
                     # The pin's tree, when the checkout has it (without a
                     # fetch; otherwise Lake fetches it, as for a fresh
                     # clone): what Lake will load after checking it out.
-                    pin_tree = None if at_pin else tree_entries(d, rev)
+                    pin_tree = tracked if at_pin else tree_entries(d, rev)
                     if pin_tree is not None:
-                        odd = sorted(x for x, (mode, _) in pin_tree.items() if mode in ("120000", "160000"))
-                        if odd:
-                            problems.append(f"{name}: the pinned commit has a symlink or submodule, {odd[0].decode(errors='replace')!r}")
-                        psel = cfg if ext else (cfg + ".lean" if os.fsencode(os.path.normpath(cfg + ".lean")) in pin_tree else cfg + ".toml")
-                        if pin_tree.get(os.fsencode(os.path.normpath(psel)), ("",))[0] not in ("100644", "100755"):
-                            problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
+                        problems += pin_tree_problems(name, pin_tree, cfg)
                     for cand in [sel] if ext or at_pin else [cfg + ".lean", cfg + ".toml"]:
                         if os.path.lexists(os.path.join(d, cand)) and os.fsencode(os.path.normpath(cand)) not in tracked:
                             problems.append(f"{name}: lake-manifest.json's configFile {cfg!r}: the checkout has a local "
                                             f"{cand!r}, not a file of its commit, which Lake could load")
                             break
+            elif os.path.lexists(d) and not os.path.isdir(d):
+                problems.append(f"{name}: {os.path.join(pkgs_dir, name)} is not a directory: remove it")
             elif os.path.isdir(d) and os.listdir(d):
                 # Lake would initialize it in place, and git clean -xf
                 # leaves untracked directories: their files would be built.
@@ -744,27 +741,62 @@ def check(root, checkouts=True, tests_dir=False):
     return problems
 
 
-def public_problems(root):
-    """Each manifest URL answers git ls-remote with no credentials and no
-    configuration at all (CI: the policy is public repositories)."""
+def pin_tree_problems(name, tree, cfg):
+    """The pinned commit's TREE ({path: (mode, oid)}), as Lake will load
+    it: no symlink or submodule, and the configuration it selects for CFG
+    a regular file."""
+    problems = []
+    odd = sorted(x for x, (mode, _) in tree.items() if mode in ("120000", "160000"))
+    if odd:
+        problems.append(f"{name}: the pinned commit has a symlink or submodule, {odd[0].decode(errors='replace')!r}")
+    sel = cfg if lean_ext(cfg) else (cfg + ".lean" if os.fsencode(os.path.normpath(cfg + ".lean")) in tree else cfg + ".toml")
+    if tree.get(os.fsencode(os.path.normpath(sel)), ("",))[0] not in ("100644", "100755"):
+        problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
+    return problems
+
+
+def public_problems(root, protocols="https"):
+    """Each package's locked commit, fetched from its manifest URL with no
+    credentials and no configuration (an empty home, no parent repository
+    to discover), and its tree as Lake will load it (CI, before the build:
+    the policy is public repositories at the pinned commits). PROTOCOLS:
+    the transports allowed (the self-test uses file)."""
     pkgs, _, _ = load(root)
     problems = []
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
-                "GIT_ASKPASS": "/bin/false", "SSH_ASKPASS": "/bin/false", "GIT_ALLOW_PROTOCOL": "https"})
     for p in pkgs:
-        url = p.get("url")
-        if not isinstance(url, str):
+        url, rev, name = p.get("url"), p.get("rev"), p.get("name")
+        cfg = "lakefile" if p.get("configFile") is None else p.get("configFile")
+        if not isinstance(url, str) or not isinstance(rev, str) or not isinstance(cfg, str):
             continue
-        with tempfile.TemporaryDirectory(prefix="dep-pins-") as cwd:
-            try:
-                r = subprocess.run(["git", "ls-remote", "--exit-code", url, "HEAD"], cwd=cwd, env=env,
-                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
-                ok = r.returncode == 0
-            except (OSError, subprocess.TimeoutExpired):
-                ok = False
-        if not ok:
-            problems.append(f"{p.get('name')}: {redact(url)} does not answer without credentials (PLAN.md: public repositories)")
+        with tempfile.TemporaryDirectory(prefix="dep-pins-") as home:
+            gd = os.path.join(home, "probe.git")
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "XDG_", "CURL_")) and k not in ("HOME", "NETRC")}
+            env.update({"HOME": home, "XDG_CONFIG_HOME": home, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                        "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/bin/false", "SSH_ASKPASS": "/bin/false",
+                        "GIT_ALLOW_PROTOCOL": protocols, "GIT_DIR": gd, "GIT_CEILING_DIRECTORIES": home,
+                        "GIT_TEMPLATE_DIR": ""})
+
+            def run(*args):
+                try:
+                    return subprocess.run(["git", *args], cwd=home, env=env, stdin=subprocess.DEVNULL,
+                                          capture_output=True, timeout=300).returncode == 0
+                except (OSError, subprocess.TimeoutExpired):
+                    return False
+            if not (run("init", "-q", "--bare", gd) and run("fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", url, rev)):
+                problems.append(f"{name}: the locked commit {rev} cannot be fetched from {redact(url)} without credentials "
+                                "(PLAN.md: public repositories)")
+                continue
+            r = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", rev], cwd=home, env=env, capture_output=True)
+            tree = {}
+            for rec in r.stdout.split(b"\0") if r.returncode == 0 else []:
+                if rec:
+                    meta, path = rec.split(b"\t", 1)
+                    mode, _, oid = meta.decode().split(" ")
+                    tree[path] = (mode, oid)
+            if r.returncode != 0:
+                problems.append(f"{name}: the fetched commit {rev} has no readable tree")
+                continue
+            problems += pin_tree_problems(name, tree, cfg)
     return problems
 
 
@@ -1119,7 +1151,7 @@ def selftest_cases():
         fails += not ok
         write(new, url=pkg, lake_url=pkg)
         got = public_problems(root)
-        ok = any("does not answer without credentials" in x for x in got)
+        ok = any("cannot be fetched from" in x for x in got)
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --public refuses a source that is not public HTTPS (a local repository)" + ("" if ok else f" (got {got})"))
         fails += not ok
         os.environ["LAKE_PKG_URL_MAP"] = ""
@@ -1151,6 +1183,10 @@ def selftest_cases():
         write(new)
         os.symlink(pkg + ".away", pkg)
         expect_source_only("refuses a package directory that is a link", "is a link")
+        os.remove(pkg)
+        with open(pkg, "w") as fh:
+            fh.write("x")
+        expect_source_only("refuses a file where the package directory goes", "is not a directory")
         os.remove(pkg)
         os.makedirs(os.path.join(pkg, "left"))
         with open(os.path.join(pkg, "left", "lakefile.toml"), "w") as fh:
@@ -1502,6 +1538,26 @@ def selftest_cases():
         g("commit", "-qm", "linked config")
         linked = git(pkg, "rev-parse", "HEAD")[1]
         g("reset", "-q", "--hard", new)
+        write(linked, url=pkg, lake_url=pkg)
+        got = public_problems(root, protocols="file")
+        ok = any("symlink or submodule, 'lakefile.toml'" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --public fetches the pin and refuses its linked config (a cold cache)" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        write(new, url=pkg, lake_url=pkg)
+        got = public_problems(root, protocols="file")
+        ok = got == []
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --public fetches a good pin and passes it" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        write("0" * 40, url=pkg, lake_url=pkg)
+        got = public_problems(root, protocols="file")
+        ok = any("cannot be fetched from" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --public refuses a locked commit the source does not serve" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        write(new, extra={"configFile": "missing.toml"})
+        got = check(root, checkouts=False)
+        ok = any("configFile 'missing.toml' is not a file of the pinned commit" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a missing config in a cached checkout at its pin" + ("" if ok else f" (got {got})"))
+        fails += not ok
         write(linked)
         got = check(root, checkouts=False)
         ok = any("is not a file of the pinned commit" in x for x in got) and any("symlink or submodule, 'lakefile.toml'" in x for x in got)
