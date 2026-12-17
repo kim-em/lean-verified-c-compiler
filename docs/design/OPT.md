@@ -260,7 +260,7 @@ def Opt.Result.body {f} : Opt.Result f → Cfg.Func
   | .changed f' _ => f' | .noChange => f | .fallback => f
 
 structure Opt.Pass where
-  name   : String   -- unique within a pipeline: the report's key
+  name   : String
   /-- Unit-wide inputs (the unit itself, for passes that read callees,
   and the witness plan of the kept imports), computed once per unit. -/
   prep   : Cfg.Unit → Opt.UnitCtx
@@ -540,9 +540,7 @@ is not affected. `P.x64 g` is that application: for a pass that proves
 `X64Keeps` outright it is `P.unit g`, with no runtime check; for a pass
 that needs one it is `P.unit g` if that keeps `ShapeExtra` and
 `progExtra`, and `g` otherwise. `checkLinearised` still runs once after
-the last pass (F1). A runtime check added for this is linear like the
-checkers (section 5), with indexed lookups, not `ShapeExtra.check`'s
-list scans. A residual shape check, where a
+the last pass (F1). A residual shape check, where a
 certificate's type leaves one (F6), comes first and yields the
 internal-error result, so a malformed certificate is never hidden as
 `noChange` or `fallback`.
@@ -564,9 +562,7 @@ dataflow certificate is the analysis's fact at the start of each block.
 The checker verifies, in **one pass over the blocks**, that these facts
 are a post-fixpoint of the transfer functions and that each rewritten
 instruction is justified by the fact at its point. It never iterates.
-The analysis, which iterates, is native unverified code. The checker
-discharges semantic soundness; the producer still owes that no
-malformed-certificate result is reachable (F6), and otherwise only its
+The analysis, which iterates, is native unverified code. Only its
 completeness is at stake, and that is observed and measured, not proved (section 6).
 
 **Reporting.** `X64.Obj` gains a compiler-side field with each pass's
@@ -822,6 +818,14 @@ split, and how it meets the framework's obligations (section 2). The
 items below were found while reviewing this design. Each named PR
 states and proves it, or answers it; none changes the framework.
 
+* **PR 1, its measurement script** (ruling of the coordinator): the
+  measurement mechanics (aggregation, ties and inconclusive timings,
+  timing sets, per-level rows and references (measuring a pass at its
+  enabling level once pipelines diverge), coverage of diverging
+  pipelines, report keys, runtime-check complexity).
+* **PR 1, its framework code**: contract details only an implementation
+  settles (report-record uniqueness, the reachability of certificate
+  results).
 * **PR 1, the framework**, its tests:
   * the driver test observes in the emitted code a `Rules.opt` tile
     absent at `-O0` (in 1a if PR 1 splits) and an M1 fold, and checks two
@@ -891,11 +895,6 @@ states and proves it, or answers it; none changes the framework.
 
 ### 4.1 What can be measured now
 
-In sections 4 and 5 and in `docs/OPTIMISATIONS.md`, a local `lean-cc
--O1` measurement of a pass means its enabling level once the levels'
-pipelines diverge (section 4.2), so labelled; `gcc -O1`, the
-`sqlite3.c` budget and the protocol stay as stated.
-
 `lean-cc` compiles none of the thirteen protocol workloads today. The
 software tracker lists their blockers: string literals, `void *`
 conversions, calls of variadic functions, floats, aggregates as values,
@@ -925,10 +924,8 @@ optimisation is measured on:
    one directory on the corpus pinned at `8460710b`, by the convention of
    milestone 7's recorded comparisons (docs/BENCHMARKS.md). The script runs at the driver's
    default level, `-O0`, so PR 1 gives it a level option and each pass's
-   row is measured at `-O1`, plus a labelled row at every other level a
-   compile-time cap needs (section 5; B2 and B5 also at `-O0`). PR 1's row
-   for turning `Rules.opt` off at `-O0` (F3) is measured at `-O0`. Each PR
-   adds a row to that table.
+   row is measured at `-O1`. PR 1's row for turning `Rules.opt` off at
+   `-O0` (F3) is measured at `-O0`. Each PR adds a row to that table.
 3. **The register-allocation corpus** (`tests/regalloc-corpus.sh`):
    colours and spills, for the back-end items (section 3.3, B3 and B6).
 4. **Generated programs** (`tests/difftest/gen_slice.py`): every pass's
@@ -945,11 +942,7 @@ load at most 1 at the start and 2 at the end) and reported informally,
 without `--targets`. The tracker shows it. When an admitted workload, or
 the suite's geometric mean, misses a target, the workloads are profiled
 (PLAN.md, *Optimisations*), and the profiles inform the order of the
-remaining repertoire; the micro suite guides the initial order. Local
-measurements, differential runs and resource reports use `-O1` while
-every non-`O0` level runs the same pipeline; a pass enabled only at
-another level is measured at that level, so labelled. The protocol
-verdict stays at `-O1`. From the blocker lists, the
+remaining repertoire; the micro suite guides the initial order. From the blocker lists, the
 first candidates are the Embench workloads and `bg-fannkuchredux`,
 which wait for further language slices.
 
@@ -1019,24 +1012,16 @@ and validators have about 10 % of the base pipeline's time, under 3 % at
 the upper extrapolation. The provisional local budget below is
 recomputed when `sqlite3.c` compiles:
 
-* **All passes together** (analyses, transformations and validators), in
-  each distinct shipped pipeline, add at most 20 % to the whole `-O0`
-  invocation's time (frontend, `compileUnit`, assembler) on the test
-  corpus and on the generated programs. The reference is `-O0` at PR 1's
-  base commit, fixed, so baseline emission changes at `-O0` (B2, B5)
-  count against it too. This is measured as the change in the whole invocation, not
+* **All passes together** (analyses, transformations and validators) add
+  at most 20 % to the whole `-O0` invocation's time (frontend,
+  `compileUnit`, assembler) on the test corpus and on the generated
+  programs. This is measured as the change in the whole invocation, not
   the passes alone: a pass that shrinks the code makes selection,
   allocation, rendering and assembly cheaper (live-entry zeroing,
   SSA.md PR 6b, cut `compileUnit` by 20 %), and the net figure is the
   one the target sees.
-* **Each pass** adds at most 5 % net. Both caps compare the summed
-  whole-invocation time of each input set (the corpus, the generated
-  programs), and each set must clear each cap on its own. The timing
-  set is the base run's accepted inputs, each needing a successful
-  PR-side measurement; acceptance changes are recorded separately. The
-  caps apply to every pipeline a change affects (B2 and B5: `-O0` too).
-  Every executable enablement publishes its `opt-timer` result, checks
-  included, on a named admitted input before it merges. That its validator take no longer
+* **Each pass** adds at most 5 % net (how the caps aggregate is PR 1's
+  measurement script's, section 3.3). That its validator take no longer
   than the transformation it checks is a design preference, not a gate,
   since validators are not timed separately.
 * **Complexity**: every checker is one pass over the function and its
@@ -1076,13 +1061,9 @@ removed to pay for it without a measurement.
   and GCC link path), the differential driver, the ABI harness, the
   external-corpus scripts, the build-system and image-check tests
   (including their explicit-source replays, which pass the build's
-  level) and the corpus script. While every non-`O0` level has the same
-  effective pipeline (passes, optional rules and stage modes) the `-O1`
-  run covers it; once they diverge, the gate runs at an enabling level
-  for each distinct shipped pipeline. So the nightly workflow's direct
+  level) and the corpus script. So the nightly workflow's direct
   invocations are covered as well. They fail
-  unless every unit's report has exactly one record for each scheduled
-  pass of the level (pass names are unique in a pipeline),
+  unless every unit's report has a record for every pass of the level,
   each pass's three counts sum to the number of functions it was
   scheduled to process in that unit (so a pass skipped on some functions
   is caught, not only one that did not run at all), and the fallback
@@ -1129,21 +1110,12 @@ its PR, its expected benefit (written before implementation, from this
 design or the PR's own estimate) and its measured benefit (instructions,
 time and `.text` on the micro suite, and the corpus row, with the commit
 and host). Once workloads compile, it also records the protocol ratios. A
-measured benefit that turns out negative is recorded too. Each
-enablement declares its deciding metric, input set and aggregation
-before it is measured (by default the geometric mean of per-program
-instruction ratios on the micro suite, then of wall-time ratios on the
-protocol workloads once they compile). It needs complete, successful
-before-and-after pairs for every declared input, and the inputs the
-compile-time caps use must still be accepted; a failed pair is a
-failed comparison. The decision is subject
-to the compile-time caps of section 5 and the milestone targets; a pass
-that wins on its metric but breaks a cap is negative. A timing within
-the host's run-to-run spread is inconclusive: it is repeated, on the
-pinned instance if need be, and does not decide on its own. A
-discretionary optimisation is enabled only on a positive result on its
-declared metric; a tie or an inconclusive result leaves it disabled
-(M2's proofs and PR 1's `-O0` change are not discretionary). A negative
+measured benefit that turns out negative is recorded too. The
+enablement rule's principle: each enablement declares its deciding
+metric before it is measured, a discretionary optimisation is enabled
+only on a positive result on it, within the compile-time caps of
+section 5 and the milestone targets, and the mechanics are PR 1's
+measurement script's (section 3.3). A negative
 optimisation stays disabled until it pays for itself: a pass stays out
 of the pass list, an optional rule out of the level's rules, an optional
 stage mode (B3, B6, B7) off at every level, and a baseline sequence
