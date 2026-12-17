@@ -2504,6 +2504,18 @@ if plt=$(mktemp -d); then
   printf 'env -i grep x /dev/stdin\n' > "$plt/envdev.sh"
   printf 'x=$(if true; then :)\n' > "$plt/subif.sh"
   for f in setglob.sh declglob.sh envtilde.sh cmddev.sh envdev.sh subif.sh; do outside_cannot "$f"; done
+  # Codex round 44 on PR #206.
+  printf 'needle=x; printf x | grep -x prefix"$needle"\n' > "$plt/mixq.sh"
+  printf 'yes x | { trap \047grep -q x\047 EXIT; :; }\n' > "$plt/trapp.sh"
+  printf 'yes x | mapfile -? \047grep -q x; :\047 -n 1 -c 1\n' > "$plt/mapglob.sh"
+  printf 'seq 9 | { printf \047-va[i++]\047 \047%%s\047 x; cat; }\n' > "$plt/printfatt.sh"
+  printf 'env -u LC_ALL grep x /dev/stdin\n' > "$plt/envu.sh"
+  printf '/usr/bin/env grep x /dev/stdin\n' > "$plt/envpath.sh"
+  printf 'v=$(if true; then :; done)\n' > "$plt/mismatch.sh"
+  for f in mixq.sh trapp.sh mapglob.sh printfatt.sh envu.sh envpath.sh mismatch.sh; do outside_cannot "$f"; done
+  printf 'needle=x; printf x | grep -x "prefix$needle"\n' > "$plt/fullq.sh"
+  bash "$root/scripts/pipefail-lint.sh" "$plt/fullq.sh" > "$out/plt.out" 2>&1; rr=$?
+  [ "$rr" -eq 0 ] && pass "pipefail-lint: a whole \"...\" grep word with an expansion is in the subset" || fail "pipefail-lint: fullq.sh: exit $rr, $(head -2 "$out/plt.out")"
   printf 'printf x | env A=\047~\047 printenv A\n' > "$plt/envtildeq.sh"
   if bash "$root/scripts/pipefail-lint.sh" "$plt/envtildeq.sh" > "$out/plt.out" 2>&1; then pass "pipefail-lint: a quoted tilde in an env assignment is in the subset"
   else fail "pipefail-lint: envtildeq.sh: $(head -2 "$out/plt.out")"; fi

@@ -50,7 +50,13 @@
 # script in the subset whose pipe into a quiet grep is not reported. A
 # pipe into a function that calls grep -q is excluded: the lint does not
 # follow calls, so it is not reported and is no lint bug (see the
-# limitations below).
+# limitations below). So is a command named by an expansion that runs a
+# builtin which changes how later code is read or evaluated (set,
+# declare, typeset, local, readonly, export, shopt, enable, source or .,
+# eval, trap: `cmd=set; "$cmd" "$opt"`), whose effect the lint does not
+# follow either (the coordinator on PR #206). The lint guards the
+# repository's scripts against accidents, not against adversarial or
+# obfuscated shell.
 #
 # THE GRAMMAR (the coordinator on PR #206: refuse unless recognised).
 # The scanner tags each construct it meets (`use`) and accepts only these,
@@ -111,7 +117,9 @@
 # parameter expansion but in the WORD of ${NAME:-WORD} and the like (in
 # a trimming pattern Bash honours it); a redirection with no target, or
 # a >& whose target word goes on (>&2<(...)); an env assignment with an
-# expansion or an unquoted tilde; a glob in an option of set or declare
+# expansion or an unquoted tilde; in a frame that reads a pipe, trap, a
+# mapfile option with a glob and printf -vNAME with a subscript or an
+# expansion; a fi, done or esac that closes no compound it can close; a glob in an option of set or declare
 # (set -[k]); a group, subshell or substitution that closes inside a
 # compound command or after an operator; a command named by an expansion with a declare option that
 # may make a nameref or integer variable ("$setter" -i); a
@@ -205,8 +213,10 @@ LC_ALL=C awk '
 # command, CONT a newline that does not end the command (after |, &&, ||).
 function code(t) { return t == "top" || t == "cmd" || t == "par" || t == "pst" || t == "bt" || t == "brace" }
 function owner(   k) { k = d; while (!code(T[k])) k--; return k }
-function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
-function reset(k) { W[k] = ""; INW[k] = 0; FNB[k] = 0; UG[k] = 0; UT[k] = 0; UB[k] = 0; WAQ[k] = 0; KAR[k] = 0; SUBX[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
+# QM: the word has text outside the one "..." string it has, which QC
+# marks closed (Codex round 44 on PR #206: prefix"$x" is no "..." string).
+function addc(c,   k) { k = owner(); if (QC[k] && code(T[d])) QM[k] = 1; W[k] = W[k] c; INW[k] = 1 }
+function reset(k) { W[k] = ""; INW[k] = 0; FNB[k] = 0; UG[k] = 0; UT[k] = 0; QM[k] = 0; QC[k] = 0; UB[k] = 0; WAQ[k] = 0; KAR[k] = 0; SUBX[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
   KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; RSIN[k] = 0; SIN[k] = 0; DFD[k] = ""; FV[k] = 0; LV[k] = 0; DB[k] = 0; GD[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
   KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PL0[k] = PLN[k]; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
 # Whether a frame at or around k already reads a pipe: a group or
@@ -384,6 +394,7 @@ function multi(w) { return w ~ /\005|\001\003?[@*]|\[[@*]\]|\001\003!/ }
 function shapeok(k, j,   w) {
   if (WG[k, j] || WA[k, j]) return 0
   w = WD[k, j]
+  if (WM[k, j] && w ~ /\001/) return 0
   if (w ~ /\005/) return 0
   # Nor a tilde expansion (HOME=-q; grep ~: Codex round 32 on PR #206),
   # a leading tilde quoted or not.
@@ -554,15 +565,22 @@ function endcmd(k,   i, j, m) {
     if ((inpiped(k) || inpipedframe(k)) && WD[k, i] == "printf") for (j = i + 1; j < NW[k]; j++) if (WD[k, j] == "-v" && WD[k, j + 1] ~ /[\[\001\005]/) { outside("printf -v with a subscript or an expansion in a frame that reads a pipe"); break }
     # (Nor an expanded first word, which may be -v: "-$opt"; Codex round 41.)
     if ((inpiped(k) || inpipedframe(k)) && WD[k, i] == "printf" && WD[k, i + 1] ~ /[\001\005]/) outside("printf with an expanded first word in a frame that reads a pipe")
-    # A mapfile callback (-C) runs code on the pipe (Codex round 41).
-    if ((inpiped(k) || inpipedframe(k)) && WD[k, i] ~ /^(mapfile|readarray)$/) for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /^-[A-Za-z]*C/) { outside("a " WD[k, i] " callback (-C) in a frame that reads a pipe"); break } }
+    # A trap set in a frame that reads a pipe runs its code on the pipe
+    # (an EXIT trap of the subshell; Codex round 44 on PR #206).
+    if ((inpiped(k) || inpipedframe(k)) && WD[k, i] == "trap") outside("trap in a frame that reads a pipe")
+    # (printf -va[i]: the attached spelling too; Codex round 44.)
+    if ((inpiped(k) || inpipedframe(k)) && WD[k, i] == "printf") for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /^-v./ && WD[k, j] ~ /[\[\001\005]/) { outside("printf -v with a subscript or an expansion in a frame that reads a pipe"); break }
+    # A mapfile callback (-C) runs code on the pipe (Codex round 41), and
+    # a globbed option word may be one (Codex round 44).
+    if ((inpiped(k) || inpipedframe(k)) && WD[k, i] ~ /^(mapfile|readarray)$/) for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /^-[A-Za-z]*C/ || (WD[k, j] ~ /^-/ && WG[k, j])) { outside("a " WD[k, i] " callback (-C) in a frame that reads a pipe"); break } }
   # A redirection operator with no target word (`echo one >` at the end
   # of a line; Codex round 41 on PR #206).
   if (RED[k] != "") outside("a redirection with no target")
   if (NW[k] > 0 && (PIPED[k] || inpiped(k))) check(k, PIPED[k])
   # The subset holds outside a pipe too (Codex round 27: grep x /dev/stdin).
   # (Through literal command and env prefixes too: Codex round 43.)
-  else if (NW[k] > 0) { i = 1; while (i < NW[k] && (WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/ || WD[k, i] ~ /^(command|env|builtin|exec)$/ || (i > 1 && WD[k, i] ~ /^-/ && !isgrep(WD[k, i])))) i++
+  # (And env -u NAME, /usr/bin/env: Codex round 44.)
+  else if (NW[k] > 0) { i = 1; while (i < NW[k] && (WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/ || base(WD[k, i]) ~ /^(command|env|builtin|exec)$/ || (i > 1 && WD[k, i] ~ /^-/ && !isgrep(WD[k, i])))) { if (WD[k, i] ~ /^(-[A-Za-z]*[uC]|--unset|--chdir)$/) i++; i++ }
     if (isgrep(WD[k, i])) for (i++; i <= NW[k]; i++) if (WD[k, i] !~ /^-/ && devname(WD[k, i])) { outside("a grep operand " WD[k, i]); break } }
   NW[k] = 0; SIN[k] = 0; DFD[k] = ""; RED[k] = ""; RSIN[k] = 0; LV[k] = 0; SUBX[k] = 0; KAR[k] = 0
 }
@@ -601,10 +619,10 @@ function closekw(k) {
   CL[k] = (KW[k] == 0 && KST[k]) ? KST[k] : (CL[k] ? CL[k] : FNR)
   if (KW[k] == 0) KST[k] = 0
 }
-function endword(   k, w, r, q, st, fv, lv, ug, wa, ut) {
+function endword(   k, w, r, q, st, fv, lv, ug, wa, ut, wm) {
   k = owner(); if (!INW[k]) return
   w = W[k]; W[k] = ""; INW[k] = 0; q = QW[k]; QW[k] = 0
-  ug = UG[k]; UG[k] = 0; UB[k] = 0; wa = WAQ[k]; WAQ[k] = 0; ut = UT[k]; UT[k] = 0
+  ug = UG[k]; UG[k] = 0; UB[k] = 0; wa = WAQ[k]; WAQ[k] = 0; ut = UT[k]; UT[k] = 0; wm = QM[k]; QM[k] = 0; QC[k] = 0
   # ([[, ]] and [ are no globs: Codex round 30 on PR #206.)
   if (!q && w ~ /^(\[|\[\[|\]\])$/) ug = 0
   # (A < from /dev/stdin keeps the pipe: Codex round 19 on PR #206.)
@@ -666,6 +684,9 @@ function endword(   k, w, r, q, st, fv, lv, ug, wa, ut) {
     if (w ~ /^(if|while|until|for|select|case)$/) {
       use(w)
       KW[k]++; if (w == "case") { CASE[k]++; CS[k, CASE[k]] = "hdr"; CHW[k, CASE[k]] = 0 }
+      # The word that closes it (KK; Codex round 44 on PR #206: a done
+      # does not close an if).
+      KK[k, KW[k]] = (w == "if") ? "fi" : (w == "case") ? "esac" : "done"
       if (w == "for" || w == "select") FV[k] = 1
       # A piped compound inside another keeps the pipeline of the outer one to
       # restore when it closes (Codex round 5 on PR #206).
@@ -683,7 +704,7 @@ function endword(   k, w, r, q, st, fv, lv, ug, wa, ut) {
       if (PIPED[k] && KPL[k] == KW[k]) { KPS[k] = PS[k]; KPN[k] = PLN[k]; PLN[k] = ++NPL }
       PIPED[k] = 0; CL[k] = 0; return
     }
-    if (w ~ /^(fi|done)$/ || (w == "esac" && CASE[k] == 0)) { closekw(k); return }
+    if (w ~ /^(fi|done)$/ || (w == "esac" && CASE[k] == 0)) { if (KW[k] == 0 || KK[k, KW[k]] != w) outside("a " w " that closes no compound it can close"); closekw(k); return }
     if (w == "time") { use("time"); TK[k] = 1; CL[k] = 0; return }
     if (w == "[[") { use("[[ ... ]]"); DB[k] = 1 }
     if (w == "!") use("! (negation)")
@@ -693,7 +714,7 @@ function endword(   k, w, r, q, st, fv, lv, ug, wa, ut) {
   }
   TK[k] = 0
   if (NW[k] == 0 && !CL[k]) CL[k] = FNR
-  NW[k]++; WD[k, NW[k]] = w; WG[k, NW[k]] = ug; WA[k, NW[k]] = wa; WT[k, NW[k]] = ut
+  NW[k]++; WD[k, NW[k]] = w; WG[k, NW[k]] = ug; WA[k, NW[k]] = wa; WT[k, NW[k]] = ut; WM[k, NW[k]] = wm
 }
 function pipe(   k) {
   endword(); k = owner()
@@ -881,7 +902,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (c == "\\") { if (i == n) { join = 1; i++; continue }
         if (t == "dq" && !index("$`\"\\", substr(line, i + 1, 1))) addc("\\")
         addc(substr(line, i + 1, 1)); i += 2; continue }
-      if (t == "dq" && c == "\"") { d--; i++; continue }
+      if (t == "dq" && c == "\"") { d--; if (code(T[d])) QC[owner()] = 1; i++; continue }
       # A braced expansion is \001\003 ... \002 in the word (maystdin).
       if (t == "param" && c == "}") { if (PM[d]) { PM[d] = 0; d--; addc("\002") } else d--; i++; continue }
       # $\047...\047 there is read as at a command (\c refused; Codex round
@@ -922,7 +943,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "\\" && i == n) { outside("a line continued inside a case pattern") }
     if (c == "\\") { if (i == n) { use("a continued line"); join = 1; i++; continue } use("a backslash escape"); addq(); addc(substr(line, i + 1, 1)); i += 2; continue }
     if (c == "\047") { use("a \047...\047 string"); addq(); push("sq"); i++; continue }
-    if (c == "\"") { use("a \"...\" string"); addq(); push("dq"); i++; continue }
+    if (c == "\"") { use("a \"...\" string"); if (INW[k]) QM[k] = 1; addq(); push("dq"); i++; continue }
     # (Unquoted, an expansion is marked \005 too: maystdin.)
     if (c == "$") {
       if (three == "$((") { use("$((...))"); addc("\005\001\007"); push("arith"); AP[d] = 2; ARC[d] = 1; i += 3; continue }

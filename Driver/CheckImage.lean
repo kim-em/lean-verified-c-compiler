@@ -306,7 +306,10 @@ def emitC (hostPieLevel : Options → IO (Nat × List String)) (isOneOf : String
   match ← CUnit.compileC path o with
   | .ok (_, s) =>
     -- `-o -` is standard output, as the driver's (#187's twenty-first
-    -- review). The text is `emitText`'s, as `-S` writes it (#110).
+    -- review). The text is `emitText`'s, which `-S` writes followed by
+    -- the unit's record note (`.note.vcc.unit`; #110): this output has no
+    -- note, so an object assembled from it carries no record for a
+    -- separate link's replay.
     (match out with | some f => if f == "-" then IO.print s else IO.FS.writeFile f s
                     | none => IO.print s)
     return 0
