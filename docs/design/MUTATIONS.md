@@ -2380,6 +2380,62 @@ mutations (*Scope*).
 | `m4-mc-slice-len` | Frontend/Slice | memcpyLen?: a size of 4097 bytes is admitted | tests/lean/IntakeTests `memcpy_sizes` | not measured |
 | `m4-mc-slice-used` | Frontend/Slice | checkExpr: a `__builtin_memcpy` whose value is used is admitted | tests/lean/IntakeTests `memcpy_value_discarded` | not measured |
 
+## builtins2: object sizes, overflow predicates, the checking functions, fabs and sqrt
+
+`__builtin_object_size` and `__builtin_dynamic_object_size`
+(`objSizeUnknown`, `Red.objectSize`), the overflow predicates
+(`FitsBits`, `Red.overflowP`, `builtinKids`, `NodeInSlice`), the
+contract shape of the checking functions (`ChkSpec`, `chkSpec?`,
+`Contract.chk`), and `__builtin_fabs` and `__builtin_sqrt`
+(`fltBuiltinOp`, `Red.fltBuiltin`), each killed by a test in
+`VerifiedCC/C/SemTestsBuiltins2.lean`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `b2-os-max` | C/Builtins | objSizeUnknown: types 0 and 1 answer 0 | C/SemTestsBuiltins2 `objsize_step` | not measured |
+| `b2-os-min` | C/Builtins | objSizeUnknown: types 2 and 3 answer (size_t)-1 | C/SemTestsBuiltins2 `objsize_values` | not measured |
+| `b2-os-type1` | C/Builtins | objSizeUnknown: type 1 is a lower bound | C/SemTestsBuiltins2 `objsize_only_step` | not measured |
+| `b2-os-type-kind` | C/Expr | Red.objectSize: (size_t)-1 is computed in long, not the type of the node | C/SemTestsBuiltins2 `objsize_step` | not measured |
+| `b2-os-unfold` | C/Expr | builtinKids: the operand of an object size is evaluated | C/SemTestsBuiltins2 `objsize_only_step` | not measured |
+| `b2-ovfp-flag` | C/Expr | Red.overflowP: the value is whether the result fit | C/SemTestsBuiltins2 `ovfp_step` | not measured |
+| `b2-ovfp-settle` | C/Expr | Red.overflowP: the operands' accesses stay unsettled | C/SemTestsBuiltins2 `ovfp_step` | not measured |
+| `b2-ovfp-noconflict` | C/Expr | Red.overflowP: the operands may conflict | C/SemTestsBuiltins2 `ovfp_conflict_ub` | not measured |
+| `b2-ovfp-eval-c` | C/Expr | builtinKids: an effect-free c of an overflow predicate is evaluated | C/SemTestsBuiltins2 `ovfp_kids` | not measured |
+| `b2-ovfp-effect-c` | C/Expr | builtinKids: a c with a side effect is dropped, not stuck | C/SemTestsBuiltins2 `ovfp_kids` | not measured |
+| `b2-ovfp-nis` | C/Expr | NodeInSlice: an overflow predicate is not in the slice | C/SemTestsBuiltins2 `ovfp_conflict_ub` | not measured |
+| `b2-fits-unsigned` | C/Builtins | FitsBits: a negative result fits an unsigned range | C/SemTestsBuiltins2 `ovfp_values` | not measured |
+| `b2-fits-signed` | C/Builtins | FitsBits: the signed range has one bit more | C/SemTestsBuiltins2 `ovfp_values` | not measured |
+| `b2-chk-fires-le` | C/Builtins | ChkSpec.Fires: the check fires when the copy just fits | C/SemTestsBuiltins2 `chk_fits_no_abort` | not measured |
+| `b2-chk-firesv` | C/Builtins | ChkSpec.FiresV: a call whose check fires is not credited | C/SemTestsBuiltins2 `chk_fires_aborts` | not measured |
+| `b2-chk-abort-ops` | C/Builtins | ChkAbort: the abort may write memory | C/SemTestsBuiltins2 `chk_fires_aborts` | not measured |
+| `b2-chk-content-unknown` | C/Builtins | ChkSpec.MayFire: a content check may fire with the unknown size | C/SemTestsBuiltins2 `chk_unknown_never_fires` | not measured |
+| `b2-chk-flag` | C/Builtins | ChkSpec.MayFire: a zero flag may abort | C/SemTestsBuiltins2 `chk_flag` | not measured |
+| `b2-chk-fired-only-abort` | C/Builtins | Contract.chk: a check that fired may respond as the unchecked function | C/SemTestsBuiltins2 `chk_fires_aborts` | not measured |
+| `b2-chk-diverge` | C/Builtins | Contract.chk: a check that fired may diverge | C/SemTestsBuiltins2 `chk_fires_aborts` | not measured |
+| `b2-chk-pre` | C/Builtins | Contract.chk: the precondition is the unchecked function's on all the arguments | C/SemTestsBuiltins2 `chk_unknown_never_fires` | not measured |
+| `b2-chk-type` | C/Builtins | Contract.chk: no prototype | C/SemTestsBuiltins2 `chk_flag` | not measured |
+| `b2-chk-baseargs` | C/Builtins | ChkSpec.baseArgs: os and flag are kept | C/SemTestsBuiltins2 `chk_baseArgs` | not measured |
+| `b2-chk-extra-flag` | C/Builtins | ChkSpec.extra: the flag is kept | C/SemTestsBuiltins2 `chk_baseArgs` | not measured |
+| `b2-chk-table-memcpy` | C/Builtins | chkSpec?: __memcpy_chk checks its os against d | C/SemTestsBuiltins2 `chk_table` | not measured |
+| `b2-chk-table-snprintf` | C/Builtins | chkSpec?: __snprintf_chk has no flag | C/SemTestsBuiltins2 `chk_table` | not measured |
+| `b2-flt-fabs-op` | C/Builtins | fltBuiltinOp: __builtin_fabs negates | C/SemTestsBuiltins2 `fltb_kids` | not measured |
+| `b2-flt-sqrt-op` | C/Builtins | fltBuiltinOp: __builtin_sqrt is fabs | C/SemTestsBuiltins2 `sqrt_step` | not measured |
+| `b2-flt-settle` | C/Expr | Red.fltBuiltin: the operand's accesses stay unsettled | C/SemTestsBuiltins2 `fabs_step` | not measured |
+| `b2-flt-kids` | C/Expr | builtinKids: __builtin_fabs and __builtin_sqrt do not unfold | C/SemTestsBuiltins2 `fltb_kids` | not measured |
+| `b2-flt-nis` | C/Expr | NodeInSlice: __builtin_fabs is not in the slice | C/SemTestsBuiltins2 `fltb_indet_ub` | not measured |
+| `b2-flt-domain` | C/Expr | Red.fltBuiltin: a sqrt with a domain error steps (errno ignored) | C/SemTestsBuiltins2 `sqrt_step` | not measured |
+| `b2-flt-domain-zero` | C/Builtins | sqrtDomainError: -0.0 is a domain error | C/SemTestsBuiltins2 `sqrt_domain` | not measured |
+| `b2-chk-strcpy-early` | C/Builtins | ChkSpec.FiresV: a string function refuses an os of 0 before it reads the source | C/SemTestsBuiltins2 `chk_content_zero` | not measured |
+| `b2-chk-table-strncat` | C/Builtins | chkSpec?: __strncat_chk reads its strings before it refuses an os of 0 | C/SemTestsBuiltins2 `chk_strcat_zero` | not measured |
+| `b2-chk-content-zero` | C/Builtins | ChkSpec.Fires: an os of 0 does not fire a check decided by the formatted output | C/SemTestsBuiltins2 `chk_content_zero` | not measured |
+| `b2-chk-content-zero-v` | C/Builtins | ChkSpec.FiresV: an os of 0 does not make a check decided by the formatted output defined | C/SemTestsBuiltins2 `chk_content_zero` | not measured |
+| `b2-ovfp-order` | C/Expr | builtinKids: an overflow predicate evaluates its first two operands swapped | C/SemTestsBuiltins2 `ovfp_kids_order` | not measured |
+| `b2-sqrt-indet` | C/Expr | RedUB.sqrtOperand: sqrt on an indeterminate operand is not undefined (stuck) | C/SemTestsBuiltins2 `sqrt_indet_ub` | not measured |
+| `b2-sqrt-indet-all` | C/Expr | RedUB.sqrtOperand: every sqrt redex is undefined, a domain error included | C/SemTestsBuiltins2 `sqrt_step` | not measured |
+| `b2-chk-late-envstep` | C/Builtins | ChkLate: a late check may make operations (envStep) before it aborts, which the call does not remember | C/SemTestsBuiltins2 `chk_content_known` | not measured |
+| `b2-chk-proj-ev` | C/Builtins | chkProjEv: the call of a checking function is kept as it is | C/SemTestsBuiltins2 `chk_proj` | not measured |
+| `b2-chk-proj-log` | C/Builtins | Contract.chk: the unchecked function's contract sees the trace unprojected | C/SemTestsBuiltins2 `chk_unknown_never_fires` | not measured |
+
 ## `int main(int argc, char *argv[])`: the semantics (semantics first)
 
 The program's arguments (`ProgArgs`, `ArgStrs`, `ArgsMem`, `Mem.allocArg`,
@@ -2855,7 +2911,6 @@ still refuses both. The bit-field rules of literals (`Red.litPickBF` to
 | `cl-bf-indet` | C/Expr | Red.litBFIndet: no indeterminate value is copied into a literal's bit-field | VerifiedCC/C/SemTestsCompLitBF `lit_bf_indet_copied` | not measured |
 | `cl-bf-zero` | C/Expr | Red.litZeroBF: the zero step of a literal's bit-field stores 1 | VerifiedCC/C/SemTestsCompLitBF `lit_bf_zero_runs` | not measured |
 | `cl-bf-cover-full` | C/Subobject | stepsCover: a byte a bit-field holds only some bits of is covered by its step, so the start does not zero it | VerifiedCC/C/SemTestsCompLitBF `lit_bf_cover` | not measured |
-| `cl-bf-full-bytes` | C/Expr | bfInitFoot: a literal's bit-field initialisation writes no byte, so a character read of a byte it fills does not conflict | VerifiedCC/C/SemTestsCompLitBF `lit_bf_full_byte_conflict` | not measured |
 | `se-enter-hole` | C/Step | Step.stmtExprS: the enclosing expression keeps the statement expression instead of a hole | VerifiedCC/C/SemTestsCompLit `stmt_expr_enters` | not measured |
 | `se-alloc-ub` | C/Step | Step.stmtExprUB: undefined only when no object at all can be placed | VerifiedCC/C/SemTestsCompLit `stmt_expr_alloc_ub` | not measured |
 | `se-end-objects` | C/Step | Step.stmtExprEnd: the statement expression's objects are forgotten, never ended | VerifiedCC/C/SemTestsCompLit `stmt_expr_value` | not measured |
@@ -3521,9 +3576,6 @@ initialisation steps), each killed by a test of
 | `bf-compound-read` | C/Expr | BFCompoundNoConflict: the read of the left operand is not in the conflict check | VerifiedCC/C/SemTestsBitfields `bf_compound_read_conflict_ub` | not measured |
 | `bf-compound-call-read` | C/Expr | BFCompoundNoConflict: the read of the left operand conflicts with a write a call settled | VerifiedCC/C/SemTestsBitfields `bf_compound_call_ok` | not measured |
 | `bf-kept-all` | C/BitField | bfKept: a store reads every byte holding the field, exposing a pointer whose byte it overwrites | VerifiedCC/C/SemTestsBitfields `bf_write_full_no_expose` | not measured |
-| `bf-foot-bytes` | C/Expr | bfFoot: no read of the bytes holding the field, so a character store does not conflict | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
-| `bf-foot-write` | C/Expr | bfFoot: the byte entries are writes, so two bit-fields of one byte conflict | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
-| `bf-clash-bytes` | C/Expr | BFClash: only the field's own bits, so a pending character store to its byte does not clash | VerifiedCC/C/SemTestsBitfields `bf_assign_same_incdec` | not measured |
 | `bf-kept-index` | C/BitField | bfKept: each byte is judged by the next byte's mask, so a filled byte is read | VerifiedCC/C/SemTestsBitfields `bf_write_mixed_no_expose` | not measured |
 | `bf-desig-ub` | C/Expr | RedUB.bitFieldAt: a null designator is not undefined | VerifiedCC/C/SemTestsBitfields `bf_null_designator_ub` | not measured |
 
@@ -4097,10 +4149,8 @@ a member*).
 | `cm-fcompound-store-member` | C/Expr | Red.fcompound: the store is checked as a member access whatever the lvalue | C/SemTestsCharMember `fcompound_repr_pending_wide_ub` | not measured |
 | `cm-volrmw-compound-read-flagged` | C/VolRMW | VolRMW.compound: the implicit read is checked as a representation access whatever the lvalue | C/SemTestsVolRMW `vol_add_events` | not measured |
 | `cm-volrmw-incdec-clash-member` | C/VolRMW | VolRMW.incDec: the store is checked as a representation access whatever the lvalue | C/SemTestsCharMember `vol_member_update_pending_wide_ok` | not measured |
-| `cm-bfinitfoot-repr` | C/Expr | bfInitFoot: a bit-field initialisation's byte writes are member accesses, so a wider member does not meet them | C/SemTestsCharMember `bf_init_wide_conflict` | not measured |
 | `cm-assign-repr` | C/Expr | Red.assign: the store is recorded as a possible representation access whatever its lvalue | C/SemTestsCharMember `assign_member_touch` | not measured |
-| `cm-bftouch-repr` | C/Expr | bfTouch: a bit-field's bits are not a representation access, so a one-bit field inside an overlapping one of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |
-| `cm-bffoot-repr` | C/Expr | bfFoot: the byte reads are not representation accesses, so a wider store to an overlapping member of a union does not conflict | C/SemTestsCharMember `bf_union_overlap_conflicts` | not measured |
+| `cm-bftouch-repr` | C/Expr | bfTouch: a bit-field's bits are a representation access, so a one-bit field inside an overlapping one of a union conflicts | C/SemTestsCharMember `bf_union_overlap_members_defined` | not measured |
 
 ## Floats PR 3b-1 (the floats slice's flag on the intake)
 
@@ -4222,6 +4272,26 @@ their named tests.
 | `s1-names-local-comma` | Frontend/Slice | Slice.ExprNode.namesLocal: the operands of a binary operator, a comma among them, are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | |
 | `cl-zero-agg-foot` | C/Expr | Red.litZeroAgg: the zero step of a structure or union leaves its writes out of the footprint | C/SemTestsCompLit `lit_zero_split` | |
 
+## Bit-level footprints
+
+A bit-field access's footprint is its own bits (`bfTouch`, `bfFoot`), a
+member access, and a whole access to a structure or union reads or
+writes every bit (`aggBits`, `aggBitWrites`). The mutants of the old
+byte entries (`bf-foot-bytes`, `bf-foot-write`, `bf-clash-bytes`,
+`cl-bf-full-bytes`, `cm-bfinitfoot-repr`, `cm-bffoot-repr`) are gone
+with them; `cm-bftouch-repr` is inverted and `bf-touch-unit`
+re-anchored. Each mutant below, with those two, was run once
+(`scripts/mutation_check.py`, `-j 4`, without the artifact cache) and
+killed by the named test.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `bfp-touch-bytes` | C/Expr | bfTouch: the field's bits are numbered as bytes, so a character access to its byte conflicts | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
+| `bfp-foot-read` | C/Expr | bfFoot: a store's footprint is a read, so two unsequenced stores to the field do not conflict | VerifiedCC/C/SemTestsBitfields `bf_conflicts` | not measured |
+| `bfp-initfoot-read` | C/Expr | bfInitFoot: a literal's bit-field initialisation is a read, so a read of the field through an earlier instance does not conflict | VerifiedCC/C/SemTestsCompLitBF `lit_bf_settled` | not measured |
+| `bfp-aggbitwrites-read` | C/Expr | aggBitWrites: a whole write's bits are reads, so it does not conflict with a read of a bit-field member | VerifiedCC/C/SemTestsBitFoot `agg_bf_conflict` | not measured |
+| `bfp-assignagg-nobits` | C/Expr | Red.assignAgg: the footprint has no bit writes, so a whole store does not conflict with a bit-field read | VerifiedCC/C/SemTestsStructAbi `assign_agg_stores` | not measured |
+
 ## Enumerated types and the floating types (semantics first)
 
 One mutation per new rule and helper of docs/C-SEMANTICS.md, *Enumerated
@@ -4245,3 +4315,49 @@ were not run against the mutants.
 | `ef-ub-kinds` | C/Expr | RedUB.enumFlt: any conversion kind | C/SemTestsEnumFloat `enumFlt_ub_kinds` | not measured |
 | `ef-red-unit0` | C/Expr | Red.convEnumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum` | not measured |
 | `ef-ub-unit0` | C/Expr | RedUB.enumFlt: the type read in unit 0's table | C/SemTestsEnumFloat `unit1_to_enum_ub` | not measured |
+
+## Decision 53, item 3: the model is the program's
+
+`Object.Models` (`Target/X64/Obj.lean`) states that an object's model
+(`sections`, `defs`) is its asm program's. One mutation per clause, each
+run once (`scripts/mutation_check.py`, `LAKE_ARTIFACT_CACHE=false`) and
+killed by the named test of `VerifiedCC/Target/ObjModelsTests.lean`.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `m53-dirsize-instr` | Target/X64/Obj | dirSize?: every instruction has size 0, not its encoding's | Target/ObjModelsTests `instr_size` | not measured |
+| `m53-itemdir-align` | Target/X64/Obj | itemDir: alignment padding is empty | Target/ObjModelsTests `align_pad` | not measured |
+| `m53-itemdir-other` | Target/X64/Obj | itemDir: an item with no model directive (a comment, `.loc`, `.cfi`) is an empty one | Target/ObjModelsTests `comment_none` | not measured |
+| `m53-alignof` | Target/X64/Obj | alignOf: alignment items are ignored, so every section has alignment 1 | Target/ObjModelsTests `alignOf_max` | not measured |
+| `m53-sec-kind` | Target/X64/Obj | ObjSection.Models: the kind is not the program section's | Target/ObjModelsTests `kind_rejected` | not measured |
+| `m53-sec-start` | Target/X64/Obj | ObjSection.Models: the section need not open with its start label | Target/ObjModelsTests `start_rejected` | not measured |
+| `m53-sec-dirs` | Target/X64/Obj | ObjSection.Models: the directives are not the items' | Target/ObjModelsTests `dirs_rejected` | not measured |
+| `m53-sec-align` | Target/X64/Obj | ObjSection.Models: the alignment is not the items' | Target/ObjModelsTests `align_rejected` | not measured |
+| `m53-sym-name` | Target/X64/Obj | SymDef.Models: the symbol's name is not the definition's | Target/ObjModelsTests `name_rejected` | not measured |
+| `m53-sym-binding` | Target/X64/Obj | SymDef.Models: the symbol's binding is not the definition's | Target/ObjModelsTests `binding_rejected` | not measured |
+| `m53-sym-type` | Target/X64/Obj | SymDef.Models: the symbol's type is not the definition's | Target/ObjModelsTests `type_rejected` | not measured |
+| `m53-sym-bytes` | Target/X64/Obj | SymDef.Models: a symbol's byte size is not the definition's | Target/ObjModelsTests `bytes_rejected` | not measured |
+| `m53-sym-until` | Target/X64/Obj | SymDef.Models: a size up to an end label needs no end label | Target/ObjModelsTests `until_rejected` | not measured |
+| `m53-sym-until-size` | Target/X64/Obj | SymDef.Models: a size up to an end label is not the size between the labels | Target/ObjModelsTests `until_size_rejected` | not measured |
+| `m53-obj-length` | Target/X64/Obj | Object.Models: the model may have fewer sections than the program | Target/ObjModelsTests `length_rejected` | not measured |
+| `m53-obj-secs` | Target/X64/Obj | Object.Models: the sections are not the program's | Target/ObjModelsTests `secs_rejected` | not measured |
+| `m53-obj-syms` | Target/X64/Obj | Object.Models: a definition need not be a symbol of the program | Target/ObjModelsTests `syms_rejected` | not measured |
+| `m53-obj-globals` | Target/X64/Obj | Object.Models: a defined global symbol of the program need not be a definition | Target/ObjModelsTests `globals_rejected` | not measured |
+| `m53-obj-names` | Target/X64/Obj | Object.Models: two program sections may have one name | Target/ObjModelsTests `names_rejected` | not measured |
+| `m53-obj-defnames` | Target/X64/Obj | Object.Models: two definitions may have one name | Target/ObjModelsTests `defNames_rejected` | not measured |
+| `m53-obj-nocommon` | Target/X64/Obj | Object.Models: the program may have common symbols | Target/ObjModelsTests `noCommon_rejected` | not measured |
+| `m53-layout-jmp` | Target/X64/Obj | layoutBranch: a jmp to a label is not refused, so it gets its near size | Target/ObjModelsTests `jmp_refused` | not measured |
+| `m53-layout-jcc` | Target/X64/Obj | layoutBranch: a jcc is not refused, so it gets its near size | Target/ObjModelsTests `jcc_refused` | not measured |
+| `m53-layout-jrcxz` | Target/X64/Obj | layoutBranch: a jrcxz is not refused, whatever its reach | Target/ObjModelsTests `jrcxz_refused` | not measured |
+| `m53-wordok-pcrel` | Target/X64/Obj | wordOk: a word relative to its own address is kept | Target/ObjModelsTests `word_pcrel_refused` | not measured |
+| `m53-obj-anchors-local` | Target/X64/Obj | Object.Models: a weak symbol may anchor a section | Target/ObjModelsTests `anchors_weak_rejected` | not measured |
+| `m53-wordok` | Target/X64/Obj | wordOk: every word is kept, a difference of labels the assembler folds included | Target/ObjModelsTests `word_diff_refused` | not measured |
+| `m53-itemsmodel-pos` | Target/X64/Obj | itemsModel: the offset does not advance over the items | Target/ObjModelsTests `align_after_items` | not measured |
+| `m53-obj-anchors` | Target/X64/Obj | Object.Models: a section's start label need not be a symbol | Target/ObjModelsTests `anchors_rejected` | not measured |
+| `m53-sym-until-self` | Target/X64/Obj | SymDef.Models: a size up to the symbol's own label needs the label twice | Target/ObjModelsTests `until_self_models` | not measured |
+| `m53-sym-until-self-size` | Target/X64/Obj | SymDef.Models: a size up to the symbol's own label may be any size | Target/ObjModelsTests `until_self_size_rejected` | not measured |
+| `m53-addr64` | Target/X64/Obj | dirSize?: an instruction at the 32-bit address size is kept | Target/ObjModelsTests `addr32_refused` | not measured |
+| `m53-word-zero` | Target/X64/Obj | dirSize?: a word of no bytes is kept | Target/ObjModelsTests `word_zero_refused` | not measured |
+| `m53-obj-secs-order` | Target/X64/Obj | Object.Models: the model sections are matched to the program sections in reverse order | Target/ObjModelsTests `swapped_sections_rejected` | not measured |
+| `m53-zero-data` | Target/X64/Obj | itemDir: zero fill is zero bytes of data, not blank | Target/ObjModelsTests `fill_is_blank` | not measured |
+| `m53-sym-until-count` | Target/X64/Obj | SymDef.Models: a size up to an end label counts the directives between the labels | Target/ObjModelsTests `until_span_models` | not measured |

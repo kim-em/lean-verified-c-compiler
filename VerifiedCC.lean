@@ -7,6 +7,7 @@ import VerifiedCC.C.SemTestsR4
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsOverflow
 import VerifiedCC.C.SemTestsMemcpy
+import VerifiedCC.C.SemTestsBuiltins2
 import VerifiedCC.C.SemTestsStrings
 import VerifiedCC.C.SemTestsCompoundCall
 import VerifiedCC.C.SemTestsInts
@@ -58,6 +59,7 @@ import VerifiedCC.Spike.WitnessProbes
 import VerifiedCC.Spike.WitnessCheck
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.ObjModelsTests
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
 import VerifiedCC.Target.ImageCheck
@@ -381,6 +383,7 @@ import VerifiedCC.C.SemTestsExtDef
 import VerifiedCC.C.SemTestsInt128Float
 import VerifiedCC.C.SemTestsEnumFloat
 import VerifiedCC.C.SemTestsLoadClash
+import VerifiedCC.C.SemTestsBitFoot
 import VerifiedCC.C.SemTestsBitfields
 import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsAtomicsFrontend

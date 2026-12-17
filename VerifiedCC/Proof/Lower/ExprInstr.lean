@@ -218,6 +218,8 @@ theorem stuck_builtin {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {ty
     | builtin _ =>
       obtain ⟨z, -, -, -, hz, -, -⟩ := Proof.Lower.BitOps.eval_bitExpr hb hx.1
       exact hst ⟨_, _, .set hz⟩
+    | fltBuiltin hf _ =>
+      cases b <;> first | (simp [C.fltBuiltinOp] at hf; done) | (simp [Compile.BitOps.bitExpr?, Compile.BitOps.widthOf] at hb; done)
     | vaStart | vaEnd => simp [BitOps.bitExpr?, BitOps.widthOf] at hb
   · exact hw.ctx (isCtx_one _ _)
 
@@ -503,6 +505,7 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
   | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
   | convEnumFlt => exact .val
+  | objectSize | overflowP | fltBuiltin => exact .val
 
 /-- `TR` of an expression gives it of the redex at a position, and back
 for the expression with the redex replaced by one with `TR`. -/
