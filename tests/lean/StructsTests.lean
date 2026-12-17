@@ -586,7 +586,7 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return g.i = g.u++; }" ==
   some ["slice.union-unseq"]
 #guard ids? "union U { int i; unsigned u; } g; int h(int, unsigned);
-  int f(void) { return h(g.i = 1, g.u); }" == some ["slice.union-unseq"]
+  int f(void) { return h(g.i = 1, g.u); }" == some ["slice.union-unseq", "slice.call-order"]
 -- A pointer the environment may compute from `&g` (Codex round 1 of
 -- PR #279): a union member access, a dereference and a write.
 #guard ids? "union u { unsigned i; unsigned char c; } g; unsigned char *member(union u *);
@@ -620,29 +620,37 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "int f(int *a) { int k = 0, r = 0; __builtin_memcpy(&a[k++], &a[3], sizeof a[0]); return k + (k += __builtin_add_overflow(1, 2, &r)); }" ==
   some []
 
--- A dereference of a pointer a call computes, or a variable written in
--- the expression holds, with a write of a size that may alias it
--- (relayed from PR #283's review).
+-- A call, and a write with another access that may be to the same
+-- object (relayed from PR #283's review).
 #guard ids? "int x, y; int *pick(void);
   void f(void) { *pick() += (x = 1, 1); }" == some ["slice.call-order"]
 #guard ids? "int x, y; int *pick(void);
   int f(void) { return (*pick() += 1) + (x = 1); }" == some ["slice.call-order"]
 #guard ids? "int x, y; int *pick(void);
   int f(void) { int *p; return (p = pick(), *p += 1) + (x = 1); }" == some ["slice.call-order"]
--- With no write other than the root's, or only one the access cannot
--- share bytes with (a pointer, against an `int`), it stays in.
+-- With no write other than the root's, or only one no other access may
+-- share bytes with, it stays in.
 #guard ids? "int get(void); int *pick(void);
   int f(int *q) { int buf[4]; int n = 0; buf[n++] = get(); *pick() = get(); q += *pick(); return n; }" == some []
 #guard ids? "int *idp(int *); int f(int *q) { q += *idp(q++); return *q; }" == some []
--- An access after a call by a sequence point, or through a builtin's
--- result (Codex round 3 of PR #279).
+-- Ordered through a sequence point, a builtin, or the callee's own
+-- effects (Codex rounds 3 and 4 of PR #279).
 #guard ids? "int x; int peek(void); int f(void) { return (x = 1) + (peek() && x); }" ==
   some ["slice.call-order"]
 #guard ids? "int t, x, y; int f(void) { return (x = 1) + *(__builtin_memcpy(&t, &x, sizeof x), t ? &x : &y); }" ==
   some ["slice.call-order"]
--- Automatic objects whose address is never taken stay in.
+#guard ids? "int x, flag; int mark(void); int f(void) { return ((x = 1) + mark()) + (flag && x); }" ==
+  some ["slice.call-order"]
+#guard ids? "int x, y; int get(void); int f(void) { return (x = 1, y = 1) + (x = get()); }" ==
+  some ["slice.call-order"]
+-- An automatic object whose address is never taken meets only itself,
+-- and only with a write a call can see in the expression.
+#guard ids? "int x; int peek(void); int f(void) { int n; return (n = 1, x = 1) + (peek() && n); }" ==
+  some ["slice.call-order"]
 #guard ids? "int getc2(void); int f(int max) { int c, n = 0; while ((c = getc2()) != -1 && n < max) n++; return (n = 1) + (getc2() && n); }" ==
   some []
+-- A write's own operands are sequenced before it.
+#guard ids? "int x, y; int g(void); int f(void) { y = (x = x + g()) + 1; return y; }" == some []
 
 def gU : Expr := .mk (.var (.global "g")) (compTy 11) .lvalue pos0
 def gM : Expr := .mk (.member gU 11 0) intTy .lvalue pos0
@@ -742,18 +750,25 @@ def starPick : Expr := .mk (.deref pickE false) intTy .lvalue pos0
 def xG : Expr := .mk (.var (.global "x")) intTy .lvalue pos0
 def pG : Expr := .mk (.var (.global "p")) ptrQ .lvalue pos0
 def nL : Expr := .mk (.var (.local "n")) intTy .lvalue pos0
+def cm (a b : Expr) : Expr := .mk (.comma a b) b.ty .rvalue pos0
 
 /-- `(*pick() = 1) + (x = 1)` is refused (`Slice.fullChecks`); `*pick() =
 1` alone, `*pick() + (p = pick())` with `p` a pointer, and `*pick() + (n
 = 1)` with `n` an automatic object whose address is not taken,
-are not; `(x = 1) + (pick(), x)` is. -/
+are not; `(x = 1) + (pick(), x)` is; `(x = x + *pick()) + 1` is not (the
+write's own operands); `(n = 1) + (pick(), n)` is not, and `(n = 1, x =
+1) + (pick(), n)` is (`x = 1` lets a call see the order). -/
 theorem d72_call_order :
     rejIds (Slice.fullChecks cs [] (addI (asg starPick one) (asg xG one))) = ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (asg starPick one)) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addI (rv starPick) (rv (asg pG pickE)))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (rv starPick) (asg pG pickE))) = [] ∧
       rejIds (Slice.fullChecks cs [] (addI (rv starPick) (asg nL one))) = [] ∧
       rejIds (Slice.fullChecks cs ["n"] (addI (rv starPick) (asg nL one))) = ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (addI (asg xG one) (.mk (.comma pickE (rv xG)) intTy .rvalue pos0))) =
+        ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addI (asg xG (addI (rv xG) (rv starPick))) one)) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (asg nL one) (cm pickE (rv nL)))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (cm (asg nL one) (asg xG one)) (cm pickE (rv nL)))) =
         ["slice.call-order"] := by
   decide +kernel
 

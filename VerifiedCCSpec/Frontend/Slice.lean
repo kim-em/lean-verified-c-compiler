@@ -2076,11 +2076,6 @@ def Expr.varName? : Expr → Option (Bool × String)
 /-- The size of an access of type `t`, when it is a slice scalar. -/
 def accessSize (t : QualType) : Option Nat := (QualType.slice? t).map Ty.size
 
-/-- The size of an access through a pointer of type `t`. -/
-def pointeeSize : QualType → Option Nat
-  | .mk (.pointer t) _ _ => accessSize t
-  | _ => none
-
 /-- Accesses of these sizes may be to the same object without a type
 mismatch C17 already makes undefined (6.5p7): the same size, a character
 access, or a size not known here. -/
@@ -2088,20 +2083,27 @@ def sizeMayAlias : Option Nat → Option Nat → Bool
   | some a, some b => a == b || a == 1 || b == 1
   | _, _ => true
 
-/-- Two accesses, each by the variable it names (if it names one) and its
-size (`accessSize`), may be to one object that the units' calls can
-reach: neither names an automatic object whose address the function
-never takes (no call can depend on it, so an unsequenced pair on it is
-undefined in C17 too), they do not name two different variables, and
-their sizes may alias (`sizeMayAlias`). -/
-def mayMeet (addr : List String) :
-    Option (Bool × String) × Option Nat → Option (Bool × String) × Option Nat → Bool
+/-- An access, by the variable it names (if it names one) and its size
+(`accessSize`). -/
+abbrev Access := Option (Bool × String) × Option Nat
+
+/-- The access names an automatic object whose address the function never
+takes (`addr` lists those whose address it takes): no call can reach it. -/
+def Access.unreached (addr : List String) : Access → Bool
+  | (some (auto, x), _) => auto && !addr.contains x
+  | _ => false
+
+/-- Two accesses may be to one object, and a call may order them. Two to
+an automatic object no call can reach (`Access.unreached`) are ordered by
+a call only through another object a call can see being written in the
+expression (`reach`, as in `(n = 1, x = 1) + (peek() && n)`); otherwise
+the two may meet unless they name two different variables, or their
+sizes cannot alias (`sizeMayAlias`). -/
+def mayMeet (addr : List String) (reach : Bool) : Access → Access → Bool
   | (v, a), (w, b) =>
-    let unreached := fun (v : Option (Bool × String)) => match v with
-      | some (auto, x) => auto && !addr.contains x
-      | none => false
-    !unreached v && !unreached w && (match v, w with | some x, some y => x == y | _, _ => true) &&
-      sizeMayAlias a b
+    if Access.unreached addr (v, a) || Access.unreached addr (w, b) then
+      reach && v.isSome && v == w
+    else (match v, w with | some x, some y => x == y | _, _ => true) && sizeMayAlias a b
 
 /-- The automatic object the lvalue names, if it is one (`x`). -/
 def Expr.localName? : Expr → Option String
@@ -2121,12 +2123,9 @@ assignment) other than at its root (`rmw`, each by its target: the
 automatic object it names, or `none` for another lvalue): the root's store comes after
 the value computations of its operands, and C17 allows its read before or
 after a callee in its right operand. For `slice.call-order`: whether it
-has a call or a builtin (`call`), its accesses (`accs`, each by the
-variable it names, or `none`, and its size, `accessSize`), those
-sequenced after a call in it (`after`: through a pointer a call
-computes, or in the second operand of `&&`, `||`, `,` or the arms of
-`?:` after a first operand with a call), and its writes other than at
-its root (`nestedWrites`). -/
+has a call or a builtin (`call`), its accesses (`accs`), and its writes
+other than at its root (`nestedWrites`, each with the accesses of its
+own subexpression, itself included, which are sequenced before it). -/
 structure FullFacts where
   unionAcc : Nat := 0
   unionWrite : Bool := false
@@ -2135,15 +2134,14 @@ structure FullFacts where
   builtin : Bool := false
   rmw : List (Option String) := []
   call : Bool := false
-  accs : List (Option (Bool × String) × Option Nat) := []
-  after : List (Option (Bool × String) × Option Nat) := []
-  nestedWrites : List (Option (Bool × String) × Option Nat) := []
+  accs : List Access := []
+  nestedWrites : List (Access × List Access) := []
 
 def FullFacts.join (a b : FullFacts) : FullFacts :=
   { unionAcc := a.unionAcc + b.unionAcc, unionWrite := a.unionWrite || b.unionWrite,
     deref := a.deref || b.deref, riskyWrite := a.riskyWrite || b.riskyWrite,
     builtin := a.builtin || b.builtin, rmw := a.rmw ++ b.rmw,
-    call := a.call || b.call, accs := a.accs ++ b.accs, after := a.after ++ b.after,
+    call := a.call || b.call, accs := a.accs ++ b.accs,
     nestedWrites := a.nestedWrites ++ b.nestedWrites }
 
 instance : Append FullFacts := ⟨FullFacts.join⟩
@@ -2159,36 +2157,32 @@ def ExprNode.facts (cs : Array Composite) : ExprNode → (root : Bool := false) 
   | .member e c _, _ => { unionAcc := if compIsUnion cs c then 1 else 0 } ++ Expr.facts cs e
   | .conv .toVoid e _ _, root => Expr.facts cs e root
   | .assign a b, root =>
+    let fa := Expr.facts cs a
+    let fb := Expr.facts cs b
+    let w : Access := (Expr.varName? a, accessSize a.ty)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
-      accs := [(Expr.varName? a, accessSize a.ty)],
-      nestedWrites := if root then [] else [(Expr.varName? a, accessSize a.ty)] } ++ Expr.facts cs a ++ Expr.facts cs b
+      accs := [w], nestedWrites := if root then [] else [(w, w :: fa.accs ++ fb.accs)] } ++ fa ++ fb
   | .compoundAssign _ _ a b _ _ _ _, root | .ptrCompoundAssign a b _ _, root =>
+    let fa := Expr.facts cs a
+    let fb := Expr.facts cs b
+    let w : Access := (Expr.varName? a, accessSize a.ty)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
-      accs := [(Expr.varName? a, accessSize a.ty)],
-      nestedWrites := if root then [] else [(Expr.varName? a, accessSize a.ty)] } ++ Expr.facts cs a ++ Expr.facts cs b
+      accs := [w], nestedWrites := if root then [] else [(w, w :: fa.accs ++ fb.accs)] } ++ fa ++ fb
   | .incDec _ _ a _ _ _, root | .ptrIncDec _ _ a _, root =>
+    let fa := Expr.facts cs a
+    let w : Access := (Expr.varName? a, accessSize a.ty)
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
       rmw := if root then [] else [Expr.localName? a],
-      accs := [(Expr.varName? a, accessSize a.ty)],
-      nestedWrites := if root then [] else [(Expr.varName? a, accessSize a.ty)] } ++ Expr.facts cs a
+      accs := [w], nestedWrites := if root then [] else [(w, w :: fa.accs)] } ++ fa
   | .builtin b args _ _, _ =>
     { builtin := match b with | .memcpy | .overflow _ => true | _ => false, call := true } ++
       Expr.argsFacts cs args
   | .call f args _, _ => { call := true } ++ Expr.facts cs f ++ Expr.argsFacts cs args
-  | .deref e _, _ =>
-    let fe := Expr.facts cs e
-    { deref := true, after := if fe.call then [(none, pointeeSize e.ty)] else [] } ++ fe
+  | .deref e _, _ => { deref := true } ++ Expr.facts cs e
   | .conv .lvalue e _ _, _ => { accs := [(Expr.varName? e, accessSize e.ty)] } ++ Expr.facts cs e
-  | .logAnd a b, _ | .logOr a b, _ | .comma a b, _ =>
-    let fa := Expr.facts cs a
-    let fb := Expr.facts cs b
-    fa ++ { after := if fa.call then fb.accs else [] } ++ fb
-  | .cond c t e, _ =>
-    let fc := Expr.facts cs c
-    let ft := Expr.facts cs t
-    let fe := Expr.facts cs e
-    fc ++ { after := if fc.call then ft.accs ++ fe.accs else [] } ++ ft ++ fe
+  | .logAnd a b, _ | .logOr a b, _ | .comma a b, _ => Expr.facts cs a ++ Expr.facts cs b
+  | .cond c t e, _ => Expr.facts cs c ++ Expr.facts cs t ++ Expr.facts cs e
   | .vlaSizeof _ e, _ | .conv _ e _ _, _ | .unary _ _ e, _ | .logNot e, _ | .addrOf e, _
   | .bitField e _ _, _ | .complexPart _ e, _ | .vaArg e, _ | .atomicLoad e _, _ => Expr.facts cs e
   | .arith _ _ a b _, _ | .cmp _ _ a b _, _ | .ptrAdd a b _ _, _ | .ptrDiff a b _, _
@@ -2228,17 +2222,17 @@ initialiser's value).
   computed by the environment from `&g`, and a character access through
   it is a representation access (`C.lvRepr`; *A byte member reached
   through a pointer*).
-* `[slice.call-order]`: a call (or a builtin), a write other than at
-  the root, and an access sequenced after a call that may meet the write
-  (`mayMeet`): one through a pointer a call computes (`*pick()`,
-  `pick()->m`, `a[f()]`), or in the second operand of `&&`, `||`, `,` or
-  an arm of `?:` whose first operand has a call (`(p = pick(), *p += v) +
-  (x = 1)`, `(x = 1) + (peek() && x)`). An access in a sibling made before the
-  call's body is sequenced before everything after the call (6.5.2.2p10,
-  5.1.2.3p3), but the footprints treat sibling accesses as unsequenced
-  unless the same call settled them (`byCall`), so `*pick() += (x = 1,
-  v, 1)` is undefined in the semantics when `pick` returns `&x` after
-  `x = 1`, where C17 defines it.
+* `[slice.call-order]`: a call (or a builtin), and a write other than
+  at the root with another access outside the write's own operands that
+  may be to the same object (`mayMeet`). The body of a call is
+  indeterminately sequenced with every other evaluation of the
+  expression (6.5.2.2p10), so it can order any two of them, and the
+  program can depend on which order it took: with `x = y = 0`,
+  `*pick() += (x = 1, v, 1)` (`pick` returning `x ? &x : &y`), `(x = 1) +
+  (peek() && x)`, `((x = 1) + mark()) + (flag && x)` (`mark` doing
+  `flag = x`) and `(x = 1, y = 1) + (x = get())` are defined in C17. The
+  footprints treat sibling accesses as unsequenced unless the same call
+  settled them (`byCall`), so each is undefined in the semantics.
 * `[slice.builtin-rmw]`: `__builtin_memcpy` or an overflow builtin, and
   a `++`, `--` or compound assignment other than at the root, of an
   lvalue the builtin may reach: any but an automatic object whose address
@@ -2258,9 +2252,11 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
     reject "slice.builtin-rmw" e.loc
       "an expression with both __builtin_memcpy or an overflow builtin and a '++', '--' or compound assignment inside it: the semantics lets the builtin run between the read and the store of the read-modify-write, an outcome C17 excludes (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
-  (if f.call && f.after.any (fun b => f.nestedWrites.any (mayMeet addr b)) then
+  (let reach := f.nestedWrites.any (fun (w, _) => !Access.unreached addr w)
+   if f.call && f.nestedWrites.any (fun (w, inner) =>
+       decide ((inner.filter (mayMeet addr reach w)).length < (f.accs.filter (mayMeet addr reach w)).length)) then
     reject "slice.call-order" e.loc
-      "an expression that dereferences a pointer a call in it computes, with a write inside it: the semantics does not order an access made before the call before the accesses after it, where C17 does (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a call, and a write inside it with another access that may be to the same object: the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
   else ok)
 
 
