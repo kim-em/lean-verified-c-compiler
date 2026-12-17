@@ -6186,15 +6186,17 @@ CONTINUATION = re.compile(r"^(?:\||where\b|termination_by\b|decreasing_by\b|"
 # `deriving C, ...`, with a class after spaces (possibly after `@[...]`), continues it; any
 # other (a comment or a line break after `deriving` or `noncomputable`)
 # is refused.
-DERIVING = re.compile(r"deriving(?![\w'!?.])")
-DERIVING_COMMAND = re.compile(r"deriving[ \t]+(noncomputable[ \t]+)?instance(?![\w'!?.])")
+# The keyword boundaries are ASCII (a non-ASCII character after a
+# keyword, which may continue an identifier, is refused).
+DERIVING = re.compile(r"deriving(?![A-Za-z0-9_'!?.])")
+DERIVING_COMMAND = re.compile(r"deriving[ \t]+(noncomputable[ \t]+)?instance(?![A-Za-z0-9_'!?.])")
 # A clause is accepted only as a whole simple class list on its line,
 # possibly after one `@[...]` (`deriving Repr, BEq`); anything else (a
 # trailing comma, a comment, a parenthesised term) is refused, as is a
 # next line (comment lines aside) that does not plainly start a command
 # (`, BEq`, `$ 0`, an argument may continue the class list).
 _CLS = r"(?:[A-Za-z_][\w'.]*|«[^»\"/-]*»)"  # an escaped name holding no comment or string opener
-DERIVING_CLAUSE = re.compile(r"deriving[ \t]+(?!(?:noncomputable|instance)(?![\w'!?.]))(?:@\[[\w .,]*\][ \t]*)?"
+DERIVING_CLAUSE = re.compile(r"deriving[ \t]+(?!(?:noncomputable|instance)(?![A-Za-z0-9_'!?.]))(?:@\[[\w .,]*\][ \t]*)?"
                              + _CLS + r"(?:[ \t]*,[ \t]*" + _CLS + r")*[ \t]*$")
 MODIFIERS = r"(?:(?:private|protected|noncomputable|partial|unsafe|nonrec)\s+)*"
 NAMED = r"(?:theorem|lemma|def|abbrev|instance|opaque|axiom|structure|inductive|class)"
@@ -6249,7 +6251,10 @@ def lex_state(line, depth, in_str, murky=False, opens=None, raws=None):
     MURKY says whether the file so far may hold text that the quote
     toggling misplaces: an escaped identifier `«` or a syntax quotation
     `` `( `` anywhere (in comments and strings too), or a `{` inside an
-    ordinary string as the toggling reads it (an interpolation). In such a
+    ordinary string as the toggling reads it (an interpolation), or a word
+    that declares syntax (SYNTAX_WORD: `notation`, `macro`, `elab`, ...)
+    anywhere, which may make a command's spelling a term or a command
+    unknown to the scan. In such a
     file the span is refereed by main's parser (see decl_span_lines).
     OPENS, if a list, gets the index of each block comment opened at depth
     0 on LINE; RAWS, if a list, the index of each `r`, `r#`, ... followed
@@ -6293,7 +6298,13 @@ def lex_state(line, depth, in_str, murky=False, opens=None, raws=None):
         elif c == "r" and raws is not None and re.match(r'r#*"', line[i:]):
             raws.append(i)
         i += 1
-    return depth, in_str, murky or "\u00ab" in line or "`(" in line
+    return depth, in_str, murky or "\u00ab" in line or "`(" in line or bool(SYNTAX_WORD.search(line))
+
+
+# A word that declares notation or syntax (see lex_state), anywhere.
+SYNTAX_WORD = re.compile(r"(?<![\w'.])(?:notation\d?|infix[lr]?|prefix|postfix|syntax|macro(?:_rules)?|"
+                         r"elab(?:_rules)?|declare_syntax_cat|term_elab|command_elab|binder_predicate)"
+                         r"(?![\w'!?])")
 
 
 # A raw string with hashes, anywhere in a file's text (comments and
@@ -6313,7 +6324,7 @@ def refused_form(lines):
     depth, in_str = 0, False
     for i, l in enumerate(lines):
         if RAW_TEXT.search(l):
-            return i + 1, 'a raw string literal (`r#"..."#`)'
+            return i + 1, 'the text `r#"` (a raw string opener, whether in code, a comment or a string)'
         d0, s0, opens, raws = depth, in_str, [], []
         depth, in_str, _ = lex_state(l, depth, in_str, False, opens, raws)
         if raws:
@@ -6321,7 +6332,7 @@ def refused_form(lines):
         if depth > 0 and opens:
             pos, _ = first_token(l, 0) if d0 == 0 and not s0 else (None, 0)
             if d0 > 0 or s0 or (pos is not None and pos < opens[-1]):
-                return i + 1, "a block comment opened after a token and closed on a later line"
+                return i + 1, "a block comment opened after a token and still open at the end of its line"
     return None
 
 
@@ -6496,9 +6507,17 @@ def definite_command(tok):
     term or clause: a command keyword (COMMAND), a `deriving instance`
     command, an attribute or a `#` command (not a `#v[...]` or `#[...]`
     term). (`open ... in` and `set_option ... in` may be terms, a `/--`
-    comment may document a constructor: not definite.)"""
-    return bool(COMMAND.match(" " + tok) or DERIVING_COMMAND.match(tok)
-                or tok.startswith("@[") or re.match(r"#[a-z_]+(?![\w'!?.\[])", tok))
+    comment may document a constructor: not definite.) A command keyword
+    or `#` word followed by a non-ASCII character, which may continue it as
+    an identifier (`initialize℀`), is not definite. (A term notation
+    spelled like a command, `end` or `@[0]`, is caught only where the file
+    declares it: such syntax makes the file murky, see lex_state. No
+    module in the repository exports one.)"""
+    m = (COMMAND.match(" " + tok) or DERIVING_COMMAND.match(" " + tok, 1)
+         or re.compile(r"#[a-z_]+(?![\w'!?.\[])").match(" " + tok, 1))
+    if m:
+        return not re.match(r"[^\x00-\x7f]", tok[m.end() - 1:])
+    return tok.startswith("@[")
 
 
 _REFUSED_FORMS = {}  # refused_form's result by the SHA-256 of a file's text
@@ -6516,13 +6535,14 @@ def decl_span_lines(lines, name):
 
     A file holding a form the scan refuses rather than lexes (see
     refused_form: a raw string, a block comment opened after a token and
-    closed on a later line) gives a SpanError for every name. Main's
+    still open at the end of its line) gives a SpanError for every name. Main's
     parser before #411 (`_main_decl_span_lines`) referees the rest: its
     refusal of a duplicate declaration stands, and in a file whose text
-    the quote toggling may misplace (see lex_state: an escaped
-    identifier, a syntax quotation or an interpolation) a result other
-    than its result is refused. So the `deriving` rules give a span of
-    their own only in files the toggling reads as Lean does."""
+    the quote toggling may misplace, or with syntax the scan does not
+    know (see lex_state: an escaped identifier, a syntax quotation, an
+    interpolation, a syntax declaration), a result other than its result
+    is refused. So the `deriving` rules give a span of their own only in
+    files the toggling reads as Lean does, with Lean's own syntax."""
     key = hashlib.sha256("\n".join(lines).encode("utf-8", "surrogatepass")).digest()
     if key not in _REFUSED_FORMS:  # one scan per file content and run
         _REFUSED_FORMS[key] = refused_form(lines)
@@ -6538,8 +6558,9 @@ def decl_span_lines(lines, name):
         main = ("refused", e)
     murky, span = _head_span_lines(lines, name)  # raises SpanError when refused
     if murky and main != ("span", span):
-        raise SpanError(f"the file holds text the span parser's quote toggling may misplace (an "
-                        f"escaped identifier, a syntax quotation or an interpolation), and the "
+        raise SpanError(f"the file holds text the span parser's quote toggling may misplace, or "
+                        f"syntax the scan does not know (an escaped identifier, a syntax "
+                        f"quotation, an interpolation or a syntax declaration), and the "
                         f"`deriving` rules #411 adds give {name} another span than main's parser "
                         f"({span} against {main[1] if main[0] == 'span' else 'a refusal'}); cannot "
                         f"determine where {name} ends")
@@ -6627,8 +6648,11 @@ def _head_span_lines(lines, name):
 
 
 def decl_span(path, name):
-    """The 1-based line range [start, end) of top-level declaration `name`."""
-    return decl_span_lines(open(path, encoding="utf-8").read().split("\n"), name)
+    """The 1-based line range [start, end) of top-level declaration `name`.
+    Lines are Lean's: a line ends at LF (CRLF counts as one break), not at
+    a lone CR, on which Python's newline translation would also split."""
+    with open(path, encoding="utf-8", newline="") as f:
+        return decl_span_lines(f.read().replace("\r\n", "\n").split("\n"), name)
 
 
 def in_package(file):

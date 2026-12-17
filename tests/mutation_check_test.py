@@ -247,6 +247,23 @@ try:
           tryspan('def t (x : Nat) := x...r#"a " quote\n  opaque inside"#.length\naxiom o : Nat\n', 't') == 'refused')
     check('a raw string after a bracket refuses the file',
           tryspan('def t : List String := [r#"a "quote\nopaque inside the string"#]\nopaque o : Nat\n', 't') == 'refused')
+    def refusal(text, name="t"):
+        try:
+            span(text, name)
+        except mc.SpanError as e:
+            return str(e)
+        return None
+    check('a hashless raw string after `...` refuses the file',
+          tryspan('def t (x : Nat) := x...r"x".length\naxiom o : Nat\n', 't') == 'refused')
+    check('a hashless raw string after a bracket refuses the file',
+          tryspan('def t : List String := [r"x"]\naxiom o : Nat\n', 't') == 'refused')
+    for q in ("t", "missing"):
+        e = refusal('theorem t : True := trivial\naxiom o : Nat\ndef s := r"x"\n', q)
+        check(f'a raw string after a boundary refuses {"an earlier declaration" if q == "t" else "a missing name"} in its file, naming its line',
+              e is not None and e.startswith('line 3 has a raw string literal'))
+    e = refusal('theorem t : True := trivial\naxiom o : Nat\ndef s := "r#"\n')
+    check('the text `r#"` in a string refuses the file, named as text',
+          e is not None and e.startswith('line 3 has the text `r#"`'))
     check('an `r"` the quote toggling leaves in code (`"\\r"` in an interpolation) refuses the file',
           tryspan('def f (v : String) : String := s!"\'{v.replace "\\n" "\\\\n" |>.replace "\\r" "\\\\r"}\'"\ntheorem t : True := trivial\naxiom o : Nat\n', 't') == 'refused')
     check('still: an identifier ending in `r` before an operator is no raw string',
@@ -267,6 +284,12 @@ try:
           tryspan('def t : Nat := 0 /- one\n-/ + 1 /- two\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
     check('a second comment on a line, left open, refuses the file',
           tryspan('theorem t : True := trivial /- first -/ /- second\n-/ theorem u : True := trivial\naxiom o : Nat\n', 't') == 'refused')
+    e = refusal('theorem t : True := trivial\n/- first\n-/ /- second\n-/ theorem u : True := trivial\naxiom o : Nat\n')
+    check("a comment opened on a comment's closing line, after a leading comment, refuses the file at its line",
+          e is not None and e.startswith('line 3 has a block comment opened after a token and still open'))
+    e = refusal('theorem t : True := trivial\naxiom o : Nat\ndef s := 0 /- late\n-/\n')
+    check('a trailing comment after the span refuses the file at its line',
+          e is not None and e.startswith('line 3 has a block comment opened after a token and still open'))
     check('still: a comment opened after a token and closed on its line is no trigger',
           tryspan('theorem t : True := trivial /- a note -/\naxiom o : Nat\n', 't') == (1, 2))
     check('still: a leading comment closed on a later line is no trigger',
@@ -323,8 +346,45 @@ try:
           tryspan('def t : String := s!"{"name\n  deriving Repr\n/- tail"}"\ntheorem u : True := trivial\n-- -/\n', 't') == 'refused')
     check('a `{` in a comment does not make the file murky',
           tryspan('-- "{"\nstructure S where\n  x : Nat\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S\naxiom o : Nat\n', 't') == (4, 5))
-    check("still: a string with balanced braces is read as plain",
+    check("still: a declaration holding a string with balanced braces ends at the next command",
           tryspan('def t : String := "int f() { return 0; }"\nopaque o : Nat\n') == (1, 2))
+    check('a string with braces makes the file murky: the referee refuses a deriving span',
+          tryspan('structure S where\n  x : Nat\ndef s := "{}"\ntheorem t : True := trivial\nderiving noncomputable instance Repr for S\naxiom o : Nat\n') == 'refused')
+    # Round 11: a line after a `deriving` clause that a term may continue.
+    cls = 'class C (n : Nat) (α : Type) where\n  n0 : Nat\n'
+    check('still: a command keyword continued by a non-ASCII character after a clause is refused',
+          tryspan(cls + 'def initialize℀ := 0\ninstance : C initialize℀ Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n    initialize℀\naxiom o : Nat\n') == 'refused')
+    for decl, use in (('local notation:max T:max " end" => T (0 : Nat)', 'end'),
+                      ('local notation:max T:max " @[" n "]" => T n', '@[0]'),
+                      ('local notation:max T:max " #zero" => T (0 : Nat)', '#zero')):
+        check(f'still: a notation {use!r} after a clause, declared in the file, is refused',
+              tryspan(cls + decl + '\ninstance : C 0 Nat := ⟨0⟩\ndef t := Nat\n  deriving C\n' + use + '\naxiom o : Nat\n') == 'refused')
+    for ind in ("  ", ""):
+        check(f"{'still: an indented' if ind else 'a column-0'} notation spelled as a deriving command, declared in the file, is refused",
+              tryspan('local notation "deriving" "noncomputable" "instance" "Repr" "for" "S" => (0 : Nat)\ndef t : Nat :=\n'
+                      + ind + 'deriving noncomputable instance Repr for S\naxiom o : Nat\n') == 'refused')
+    check('still: a command spelled as a deriving clause, declared in the file, is refused',
+          tryspan('import Lean\nelab "deriving " ident : command => pure ()\ntheorem t : True := trivial\n  deriving Foo\naxiom o : Nat\n') == 'refused')
+    check('a Unicode letter continuing `deriving` is refused',
+          tryspan('def derivingα : Nat := 0\ndef t : Nat :=\nderivingα\naxiom o : Nat\n') == 'refused')
+    for ind in ("  ", ""):
+        check(f"{'still: an indented' if ind else 'a column-0'} Unicode letter after `deriving instance` is refused",
+              tryspan('class instanceα (α : Type) where\n  n : Nat\ninstance : instanceα Nat := ⟨0⟩\ndef t := Nat\n'
+                      + ind + 'deriving instanceα\naxiom o : Nat\n') == 'refused')
+    # Lean's lines end at LF: a lone CR inside a string is no line break.
+    with open(os.path.join(work, "Cr.lean"), "w", encoding="utf-8", newline="") as f:
+        f.write('theorem t : True := trivial\naxiom o : Nat\ndef s := "x\ry"\ndef r0 := r"x"\n')
+    try:
+        mc.decl_span(os.path.join(work, "Cr.lean"), "t")
+        e = None
+    except mc.SpanError as x:
+        e = str(x)
+    check("a refusal names Lean's line, a lone CR not counted as a break",
+          e is not None and e.startswith("line 4 "))
+    with open(os.path.join(work, "Cr.lean"), "w", encoding="utf-8", newline="") as f:
+        f.write('def q := "a\rb"\r\ntheorem t : True := trivial\r\n#check t\r\n')
+    check("spans use Lean's lines: CRLF is one break, a lone CR none",
+          mc.decl_span(os.path.join(work, "Cr.lean"), "t") == (2, 3))
     # A named-test file that cannot be read.
     try:
         errs = mc.test_span_errors(work, [dict(test=("T/Gone.lean", "t"))])
