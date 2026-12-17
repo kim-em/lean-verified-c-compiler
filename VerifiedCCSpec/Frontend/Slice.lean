@@ -1522,8 +1522,10 @@ def ExprNode.isVmRmw : ExprNode → Bool
   | .assign _ (.mk (.vmPtrAdd ..) ..) => true
   | _ => false
 
+/-- A call, or a builtin, which is sequenced as a call (`Red.memcpy`,
+`Step.alloca`; docs/C-SEMANTICS.md, *Builtins*). -/
 def ExprNode.isCall : ExprNode → Bool
-  | .call .. => true
+  | .call .. | .builtin .. => true
   | _ => false
 
 /-- A full expression (C17 6.8p4) with both an update of a pointer to a

@@ -628,7 +628,9 @@ def rmwCallRefused (src : String) : Except String Bool := do
 0) + (put(&p), 0)`: the frontend's `p = p + 1` lets `put` run between the
 load and the store, an outcome C17 excludes (`p == a + 1` when `put`
 stores `a + 2`; 6.5.2.4p2, 6.5.2.2p10), so the intake refuses it for
-itself (docs/C-SEMANTICS.md, *Intake refusals for VLAs*). The common
+itself (docs/C-SEMANTICS.md, *Intake refusals for VLAs*), and so is the
+same with `__builtin_memcpy(&p, &q, sizeof p)`, a builtin sequenced as a
+call. The common
 row loop, `for (int (*row)[n] = a; row < a + 3; row++)`, whose `row++`
 is a full expression of its own, is not refused by this rule, nor is
 `p++;` as a statement after a call in another one. -/
@@ -637,6 +639,9 @@ theorem frontend_vm_rmw_call_refused : True := by
     check (← rmwCallRefused
       "void put(void *q); int f(int n) { int a[3][n]; int (*p)[n] = a; (void)((p++, 0) + (put(&p), 0)); return 0; }")
       "the update with a call is not refused"
+    check (← rmwCallRefused
+      "int f(int n) { int a[4][n]; int (*p)[n] = a; int (*q)[n] = a + 2; (void)((p++, 0) + (__builtin_memcpy(&p, &q, sizeof p), 0)); return 0; }")
+      "the update with a builtin (sequenced as a call) is not refused"
     check (!(← rmwCallRefused
       "int f(int n) { int a[3][n]; int s = 0; for (int (*row)[n] = a; row < a + 3; row++) s += (*row)[0]; return s; }"))
       "the row loop is refused by the rule"

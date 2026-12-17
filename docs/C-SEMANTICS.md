@@ -3494,8 +3494,13 @@ Each case below is one where the semantics, or the frontend's form of the
 program, is more undefined than C17 or admits an outcome C17 excludes (or, for the fixed-stride
 subtraction, does not check what C17 asks), and each has an intake
 refusal of its own, so that lifting the blanket `slice.vla` refusal
-cannot expose it. Each refusal has a test and a mutant
-(docs/design/MUTATIONS.md).
+cannot expose it. Each dedicated refusal has a test and a mutant
+(docs/design/MUTATIONS.md). The last entries (the flexible member, the
+`asm` jump and the `void` statement expression) are inherited from rules
+independent of `slice.vla`, with their own tests: `comp_ok` and the
+mutant `m4s-compok-fam` for the flexible member, and the intake tests
+for `slice.asm` and for the `void` statement expression
+(tests/lean/IntakeTests.lean); those two have no VLA-specific mutant.
 
 **Lifting `slice.vla`.** The PR that admits VLAs into the slice must
 keep every refusal in this list, or fix its cause and drop the refusal
@@ -3554,7 +3559,8 @@ lean-c-frontend
   (put(&p), 0)`, where `put` stores `a + 2` to `p` that pointed to
   `a[0]`, it admits `p == a + 1` besides C's `a + 2` and `a + 3`. The
   intake refuses every full expression (C17 6.8p4) that has both such an
-  update and a call, counting a statement expression's statements with
+  update and a call or a builtin (sequenced as a call: `Red.memcpy`,
+  `Step.alloca`), counting a statement expression's statements with
   the full expression around them and an initialiser's steps as one.
   The common row loop, `for (int (*row)[n] = a; row < a + 3; row++)`,
   whose `row++` is a full expression of its own, is not refused by this

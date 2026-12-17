@@ -912,6 +912,10 @@ private def has (id : String) (src : String) : Bool :=
 -- Not covered, stuck; lean-c-frontend#173): refused.
 #guard ids? "int f(int n) { int r = 0; ({ int a[n]; a[0] = 42; (void)(r = a[0]); }); return r; }" ==
   some ["slice.type", "slice.type", "slice.expr"]
+-- A `goto` out of a statement expression in an `asm` operand, from a VLA's
+-- scope, which gets no `vlaExit` (C-SEMANTICS.md, Intake refusals for VLAs;
+-- lean-c-frontend#197): refused, as an `asm` statement.
+#guard has "slice.asm" "void f(int n) { { int a[n]; asm volatile(\"\" : : \"r\" (({ goto out; 0; }))); } out: ; }"
 -- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
 -- since the declaration of the pointer is refused already.)
 -- Complex constants, `__real__` and `__builtin_complex`.
