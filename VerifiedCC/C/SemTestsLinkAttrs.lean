@@ -56,7 +56,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_fresh_refused`, `inline_copy_inj_refused`, `inline_attrs_refused`;
 * the other attributes: `common_refused`, `section_names`,
   `obj_section_refused`, `fun_section_refused`, `section_bounds_refused`,
-  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `section_conflict_refused`,
+  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `pack_static_resolves`, `main_alias_not_defined`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
   `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
   `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`,
@@ -864,7 +864,7 @@ theorem local_kept_refused :
         { fDef 1 true with body := some { mainRet0 with body := .expr (ex (.var (.global "g"))) } }],
       unitOf #[] #[fDef 2 false]]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  exact absurd (h.localKept ⟨some 0, "g"⟩ (by decide) rfl) (of_decide_eq_true rfl)
+  exact absurd (h.localKept ⟨some 0, "g"⟩ (by decide) rfl (by decide)) (of_decide_eq_true rfl)
 
 /-- A weak `f` that the environment overrides and no unit names after
 resolution is refused: the environment's `f` would have no block, and
@@ -1220,7 +1220,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
       rcases mix_fun (mix_unit' hP) hf with rfl | rfl | rfl <;> exact absurd hw (by decide)⟩
   · have : ∀ x ∈ LMix.syms, x ∈ (LMix.resolveWith LinkEnv.plain ch).syms := by
       rcases hch with rfl | rfl <;> decide
-    intro s h1 _; exact this _ h1
+    intro s h1 _ _; exact this _ h1
   · have : ∀ x ∈ LMix.syms, x ∈ (LMix.resolveWith LinkEnv.plain ch).syms := by
       rcases hch with rfl | rfl <;> decide
     intro s h1 _ _ _; rcases h1 with h1 | h1
@@ -1565,7 +1565,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
   · intro u P hP
     exact ⟨fun g hg' _ hw => absurd hw (by obtain rfl := hg (hu hP) hg'; decide), fun f h => (hf (hu hP) h).elim⟩
   · have : ∀ x ∈ LHidden.syms, x ∈ (LHidden.resolveWith LinkEnv.plain noInl).syms := by decide
-    intro s h1 _; exact this _ h1
+    intro s h1 _ _; exact this _ h1
   · have : ∀ x ∈ LHidden.syms, x ∈ (LHidden.resolveWith LinkEnv.plain noInl).syms := by decide
     intro s h1 _ _ _; rcases h1 with h1 | h1
     · exact this _ h1
@@ -1684,7 +1684,7 @@ theorem noop_attrs_dropped :
     exact ⟨fun g hg _ hw => absurd hw (by obtain rfl := noop_glob hg; decide),
       fun f hf _ hw => absurd hw (by obtain rfl := noop_fun hf; decide)⟩
   · have : ∀ x ∈ LNoop.syms, x ∈ (LNoop.resolveWith LinkEnv.plain noInl).syms := by decide
-    intro s h1 _; exact this _ h1
+    intro s h1 _ _; exact this _ h1
   · have : ∀ x ∈ LNoop.syms, x ∈ (LNoop.resolveWith LinkEnv.plain noInl).syms := by decide
     intro s h1 _ _ _; rcases h1 with h1 | h1
     · exact this _ h1
@@ -2174,7 +2174,7 @@ the pack (`sqVar true`): the lifted `p.0`, inside `sq`'s body by
 position, with a strong `w` nothing defines. -/
 def pDead : GlobalVar :=
   { pW with
-    name := "p.0", symbol := "p.0", linkage := .none, loc := posAt 35,
+    name := "p.0", symbol := "p.0", linkage := .none, loc := posAt 35, type := .mk (.pointer intTy) { const := true } none,
     declLocs := #[{ kLoc with status := .definition }] }
 
 def UPackStatic : Program :=
@@ -2190,6 +2190,87 @@ theorem pack_static_dead :
       "w" ∈ typedRefs UPackStatic ∧ "w" ∉ liveTypedRefs UPackStatic ∧
       ((LOf [UPackStatic]).resolveWith LinkEnv.plain noInl).units.all
         (fun Q => Q.globals.toList.all (·.symbol != "p.0")) = true := by
+  decide
+
+/-- `UPackStatic` with a `main`: GCC 11 links it with no `w`. -/
+def LPackStatic : Linked :=
+  LOf [unitOf #[gv "w" .external .declaration, pDead] #[{ sqVar true with loc := posAt 11 }, mainFd mainRet0]]
+
+theorem ps_unit {P : Program} (h : P ∈ LPackStatic.units) :
+    P = unitOf #[gv "w" .external .declaration, pDead] #[{ sqVar true with loc := posAt 11 }, mainFd mainRet0] :=
+  List.mem_singleton.1 h
+
+theorem ps_unit' {u : Nat} {P : Program} (h : LPackStatic.units[u]? = some P) :
+    P = unitOf #[gv "w" .external .declaration, pDead] #[{ sqVar true with loc := posAt 11 }, mainFd mainRet0] :=
+  ps_unit (List.mem_of_getElem? h)
+
+/-- **`LPackStatic` resolves** (`Linked.Resolves`): `localKept` lets
+resolution drop the dead static `p.0` (`Linked.deadSym`). -/
+theorem pack_static_resolves :
+    LPackStatic.Resolves LinkEnv.plain (LPackStatic.resolveWith LinkEnv.plain noInl) := by
+  refine ⟨noInl, ?_, rfl⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals first
+    | decide
+    | (unfold Linked.LdEnvOK; decide)
+    | (intro _ P hP; obtain rfl := ps_unit hP; decide; done)
+    | (intro P hP; obtain rfl := ps_unit hP; decide; done)
+    | (intro u P hP; rcases u with _ | u <;> simp only [LPackStatic, LOf, List.getElem?_cons_zero,
+        List.getElem?_cons_succ, List.getElem?_nil, Option.some.injEq, reduceCtorEq] at hP <;> subst hP <;> decide; done)
+    | (intro P hP; obtain rfl := ps_unit hP; intro g hg; simp [unitOf] at hg;
+        (try rcases hg with rfl | rfl) <;> (try subst hg) <;> decide; done)
+    | (intro s h; cases h; done)
+    | (intro s ⟨h, _⟩; cases h; done)
+    | skip
+  · intro u P hP g hg t ht; obtain rfl := ps_unit' hP; simp [unitOf] at hg
+    rcases hg with rfl | rfl <;> simp [gv, pDead, pW] at ht
+  · intro u P hP f hf t ht; obtain rfl := ps_unit' hP; simp [unitOf] at hf
+    rcases hf with rfl | rfl <;> simp [sqVar, sqInl, mainFd, fd] at ht
+  · intro P hP g hg i hi s off hs _ hn; simp [Linked.nullSym, LinkEnv.plain] at hn
+  · intro u P' hP' s hs _
+    have : ∀ Q ∈ (LPackStatic.resolveWith LinkEnv.plain noInl).units, typedRefs Q = [] := by decide
+    rw [this P' (List.mem_of_getElem? hP')] at hs; cases hs
+  · have key : ∀ x ∈ LPackStatic.syms, x.unit = none → x ∉ (LPackStatic.resolveWith LinkEnv.plain noInl).syms →
+        LPackStatic.objDecls x = [] ∨ LPackStatic.funDecls x = [] := by decide
+    intro s h1 h2; rcases h1 with h1 | h1
+    · exact key _ h1 rfl h2
+    · rw [funAliasDef_false (L := LPackStatic) (by decide) s] at h1; cases h1
+  · have key : ∀ x ∈ LPackStatic.syms, x.unit = none → x ∉ (LPackStatic.resolveWith LinkEnv.plain noInl).syms →
+        (∀ d ∈ LPackStatic.objDecls x, ∀ d' ∈ LPackStatic.objDecls x, d.2.type.quals = d'.2.type.quals ∧
+          tyCompatIn (fun _ _ => false) (LPackStatic.enumRel d.1 d'.1) d.2.type.ty d'.2.type.ty = true) ∧
+        (∀ d ∈ LPackStatic.funDecls x, ∀ d' ∈ LPackStatic.funDecls x,
+          tyCompatIn (fun _ _ => false) (LPackStatic.enumRel d.1 d'.1) (.function d.2.type) (.function d'.2.type) = true) := by
+      decide
+    intro s h1 h2; rcases h1 with h1 | h1
+    · obtain ⟨ho, hf⟩ := key _ h1 rfl h2
+      exact ⟨fun d hd d' hd' => ⟨(ho d hd d' hd').1, Linked.compatTy_none (ho d hd d' hd').2⟩,
+        fun d hd d' hd' => Linked.compatTy_none (hf d hd d' hd')⟩
+    · rw [funAliasDef_false (L := LPackStatic) (by decide) s] at h1; cases h1
+  · have key : ∀ x ∈ LPackStatic.syms, x.unit = none →
+        (LPackStatic.anyDef x.name = true ∨ LPackStatic.usedExt x.name = true) →
+        Linked.nullSym LinkEnv.plain LPackStatic x.name = false →
+        Linked.aliasOf? LinkEnv.plain LPackStatic x.name = none →
+        x ∈ (LPackStatic.resolveWith LinkEnv.plain noInl).syms := by decide
+    intro s h1 hu hn ha; rcases h1 with h1 | h1
+    · exact key _ h1 rfl hu hn ha
+    · rw [funAliasDef_false (L := LPackStatic) (by decide) s] at h1; cases h1
+  · intro P hP f hf hi b hb; obtain rfl := ps_unit hP; simp [unitOf] at hf
+    rcases hf with rfl | rfl
+    · cases hb
+      refine ⟨by decide, fun g hg ho => ?_⟩
+      simp [unitOf] at hg; rcases hg with rfl | rfl
+      · exact absurd ho (by decide)
+      · refine ⟨by decide, fun i hi => ?_⟩
+        simp [pDead, pW] at hi; subst hi
+        refine ⟨fun s off h => ?_, by decide⟩
+        simp [pInitW] at h; obtain ⟨rfl, rfl⟩ := h; decide
+    · cases hi
+
+/-- A function alias named `main` has no body (`int main(void)
+__attribute__((alias("entry")));`): `Linked.mainDefined` does not count it. -/
+theorem main_alias_not_defined :
+    (LOf [unitOf #[] #[{ mainFd mainRet0 with body := none, attrs := { aliasOf := some "entry" } }]]).mainDefined = false := by
   decide
 
 /-- `LSpaceSym` is refused (`symSpell`). -/

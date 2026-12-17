@@ -963,6 +963,14 @@ def Linked.ldRefOK (L : Linked) (LE : LinkEnv) (s : String) : Bool :=
     L.anyDef s || LE.overrides s || L.units.any fun Q => (boundSyms Q).contains s
   else true
 
+/-- `s` is a block-scope `static` of an inline-only body using the pack
+in its unit (`deadStatic`), which resolution drops. -/
+def Linked.deadSym (L : Linked) (s : Sym) : Bool :=
+  match s.unit with
+  | some u => (L.units[u]?).any fun P => P.globals.toList.any fun g =>
+      deadStatic P g && symOf u g.symbol g.linkage == s
+  | none => false
+
 /-- Every external symbol unit `u` (`P`) gives a visibility other than
 the default, and itself refers to (`liveUsedSyms`, its typed
 initialisers), is defined by a unit (`ResolveOK.visDef`). -/
@@ -1124,8 +1132,11 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   after resolution, so `Linked.WF.localDef` checks it (C17 6.9p3): a
   dropped weak body's call of a `static` function that is never
   defined violates 6.9p3 (GCC 11 at `-O0` only warns and leaves `s`
-  undefined, which GNU ld may bind to another unit's external `s`). -/
-  localKept : ∀ s ∈ L.syms, s.unit.isSome → s ∈ (L.resolveWith LE ch).syms
+  undefined, which GNU ld may bind to another unit's external `s`).
+  A block-scope `static` of an inline-only body using the pack is
+  dropped on purpose (`Linked.deadSym`: only that body, which resolution
+  drops too, can name it). -/
+  localKept : ∀ s ∈ L.syms, s.unit.isSome → L.deadSym s = false → s ∈ (L.resolveWith LE ch).syms
   /-- An external symbol of the units is still a symbol after
   resolution, unless it is null or an alias (renamed to its target).
   Otherwise its definition, the environment's (overriding a weak one,
@@ -1281,7 +1292,7 @@ def Linked.noInlineMain (L : Linked) : Bool :=
 does not count). -/
 def Linked.mainDefined (L : Linked) : Bool :=
   L.units.any fun P => P.functions.toList.any fun f =>
-    f.linkage == .external && f.symbol == "main" && f.definition == .external
+    f.linkage == .external && f.symbol == "main" && f.definition == .external && f.body.isSome
 
 /-- The initial states of the whole program: those of a resolution,
 when the environment does not override `main` and a unit defines it (a
@@ -1436,7 +1447,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro u P hP
     exact ⟨fun g hg' hi hw => absurd hw (by rw [hgi u P hP g hg' hi]; decide),
       fun f hf' hi hw => absurd hw (by rw [hfi u P hP f hf' hi]; decide)⟩
-  · intro s h1 _; first | (rw [hres]; exact h1) | trivial
+  · intro s h1 _ _; first | (rw [hres]; exact h1) | trivial
   · intro s h1 _ _ _
     rcases h1 with h1 | h1
     · first | (rw [hres]; exact h1) | trivial

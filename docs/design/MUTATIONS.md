@@ -2961,6 +2961,8 @@ not look at other declarations).
 | `la-dead-static-owned` | C/LinkAttrs | deadStatic: every object of a unit with an unused inline-only body counts as its static | C/SemTestsLinkAttrs `pack_static_dead` | not measured |
 | `la-live-typed` | C/LinkAttrs | liveTypedRefs: a typed initialiser of a static GCC does not emit counts | C/SemTestsLinkAttrs `pack_static_dead` | not measured |
 | `la-dead-static-drop` | C/LinkAttrs | resolveUnit: a block-scope static of an unused inline-only body is kept | C/SemTestsLinkAttrs `pack_static_dead` | not measured |
+| `la-dead-sym` | C/LinkAttrs | Linked.deadSym: resolution may not drop a block-scope static of an unused inline-only body | C/SemTestsLinkAttrs `pack_static_resolves` | not measured |
+| `la-main-body` | C/LinkAttrs | Linked.mainDefined: a function alias named main counts as a definition | C/SemTestsLinkAttrs `main_alias_not_defined` | not measured |
 | `la-copy-pack` | C/LinkAttrs | Linked.resolveUnit: a pack-using inline-only definition gets a copy | C/SemTestsLinkAttrs `pack_refs_not_live` | not measured |
 | `la-lit-ptr` | C/LinkAttrs | litConst: a literal converted to a pointer type counts as an initialiser that cannot be undefined | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |
 | `la-lit-null` | C/LinkAttrs | litConst: a null pointer constant in a dropped initialiser is refused | C/SemTestsLinkAttrs `dropped_init_refused` | not measured |

@@ -29,6 +29,8 @@ the forms resolution relies on and its results on them:
   semantics refuses it (`Linked.ResolveOK.inlineRefs`, `ownedBy`); a
   reference in `sizeof`, or in a parameter's array bound, is erased,
   and not seen;
+* `frontend_overridden_init_erased`: an overridden designated
+  initialiser keeps no reference (a limitation of `InlineRefsOK`).
 * `frontend_pack_static_dead`: a block-scope `static` of an uncalled
   inline-only body using the pack is not emitted (`deadStatic`).
 * `frontend_va_arg_pack_variadic`: `__builtin_va_arg_pack` is accepted
@@ -402,6 +404,16 @@ theorem frontend_generic_control_erased : True := by
   run_tac do
     let a ← parseOk "static int s;\ninline int f(void) { return _Generic(s, int: 0); }"
     check "no reference to s" ((fun? a "f").any fun f => f.body.any fun b => stmtRefs b.body == [])
+  trivial
+
+/-- An overridden designated initialiser (C17 6.7.9p19 need not evaluate
+it): the frontend keeps no reference to `s` in `int a[1] = { [0] = s,
+[0] = 1 };`, so `InlineRefsOK` does not see the 6.7.4p3 violation of an
+inline definition naming a `static` (*Known imprecisions*). -/
+theorem frontend_overridden_init_erased : True := by
+  run_tac do
+    let a ← parseOk "static int s;\ninline int f(void) { int a[1] = { [0] = s, [0] = 1 }; return a[0]; }"
+    check "no reference to s" ((fun? a "f").any fun f => f.body.any fun b => !(stmtRefs b.body).contains "s")
   trivial
 
 /-- An `asm` template that names a section's bound: the frontend keeps

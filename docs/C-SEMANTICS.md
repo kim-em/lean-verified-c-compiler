@@ -5016,7 +5016,7 @@ start and boot, `mix_boots`), and `openInitA LE L`
 and `closedInitA LE L` start from the initial states of any resolution
 of `L`. `closedInitA` also requires that the environment does not
 override `main`, and that a unit defines it (`Linked.mainDefined`, by a
-body). A foreign strong `main` prevailing over the units' weak one, or a
+body: a function alias named `main` has none, `main_alias_not_defined`). A foreign strong `main` prevailing over the units' weak one, or a
 shared library's `main` when no unit defines one (GCC 11 links and runs
 such a non-PIE executable), would be the program's entry, and the closed
 semantics boots a unit's `main` (`main_overridden_no_closed_start`,
@@ -5114,7 +5114,10 @@ linkage must still be one (`ResolveOK.localKept`,
 body's use of a `static` function that is never defined violates 6.9p3.
 GNU ld does not necessarily reject it (GCC 11 at `-O0` only warns and
 leaves `s` undefined, which GNU ld may bind to another unit's external
-`s`); the refusal follows C17. A statement for attributed units would derive
+`s`); the refusal follows C17. The exception is a block-scope `static`
+of an inline-only body using the pack, which resolution drops with that
+body (`Linked.deadSym`; `pack_static_resolves` establishes `Resolves`
+for such units). A statement for attributed units would derive
 `LinkEnv` from the foreign components' symbol tables. Ambiguous cases are
 refused, not modelled. A *weak* definition in a foreign object meeting a
 weak definition of the units is chosen by link order, which `LinkEnv`
@@ -5646,6 +5649,11 @@ not evaluated before resolution sees the unit:
   int: 0); }` keeps no reference to `s`, so the 6.7.4p3 violation is
   not seen, and a controlling expression can hide a use from the 6.9p5
   external-definition check; `frontend_generic_control_erased`);
+* an initialiser that a later designator overrides (C17 6.7.9p19 need
+  not evaluate it): in `int a[1] = { [0] = s, [0] = 1 };` inside an
+  inline definition with external linkage, no reference to a
+  file-scope `static int s` is kept, so the 6.7.4p3 violation is not
+  seen (`frontend_overridden_init_erased`);
 * the arm of a conditional that constant folding discards, as in
   `1 ? (int *)0 : &s`;
 * a parameter's outer array bound without side effects (`int f(int
