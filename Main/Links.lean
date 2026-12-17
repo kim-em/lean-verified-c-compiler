@@ -1250,8 +1250,9 @@ theorem Setting.label_in (hS : Setting units lcs objs bases) {i o P U obj b}
     (hA : At units lcs objs bases i o P U obj b) {l : String} (hl : l ∈ uLabels o (mOf U) place) :
     Reserved units l ∨ l ∈ definedNames units := by
   rcases uLabels_cases hA.names.toNamesOk hl with ⟨k, rfl⟩ | ⟨x, rfl⟩ | ⟨g, hgm, -, rfl⟩
-  · refine .inl (.inr (.inl (startsWith_iff.mpr ?_)))
-    rw [startLabel_toList, vcc_tl]; simp only [List.append_assoc]; exact List.prefix_append _ _
+  · refine .inl (.inr (.inl ⟨secTag k, by cases k <;> simp [secTag], startsWith_iff.mpr ?_⟩))
+    rw [startLabel_toList, String.toList_append, String.toList_append, vcc_tl, lv_toList]
+    exact ⟨(encTag o.unitTag).toList, by simp only [List.append_assoc]⟩
   · refine .inl (.inl (startsWith_iff.mpr ?_))
     rw [LocalLbl.str_toList, lv_toList]; simp only [List.append_assoc]; exact List.prefix_append _ _
   · cases hi : g.internal

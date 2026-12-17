@@ -265,27 +265,33 @@ def writableNames (units : List (Opts × Ast.Program)) : List Label :=
 /-- **The compiler's label namespace**: the labels of the units' objects
 other than the names of their external symbols. They are those starting
 with `.Lv` (the local labels of functions: blocks, trampolines and ends),
-with `__vcc_` (the sections' start labels), or with a unit's tag and a
-dot (`tag.name`, the labels of internal symbols, `Open.localLabel`). C17
+with `__vcc_text.Lv`, `__vcc_rodata.Lv`, `__vcc_data.Lv` or `__vcc_bss.Lv`
+(the sections' start labels), or with a unit's tag and a dot
+(`tag.name`, the labels of internal symbols, `Open.localLabel`). C17
 7.1.3 reserves the identifiers that begin with two underscores to the
 implementation, and a label starting with `.L` is the assembler's local
 label, which never reaches an object's symbol table, so the symbols of
 code from another compiler do not start with `.Lv` or `__vcc_`; the
-driver's tags (`u1`, `u2`, …) are no names of its symbols either. -/
+driver's tags (`u1`, `u2`, …) are no names of its symbols either. The
+namespace leaves out the rest of `__vcc_`, so the driver's own startup
+code may define `__vcc_env_ret` (`Driver.defaultEnvRet`). -/
 def Reserved (units : List (Opts × Ast.Program)) (l : Label) : Prop :=
-  l.startsWith ".Lv" ∨ l.startsWith "__vcc_" ∨ ∃ u ∈ units, l.startsWith (u.1.unitTag ++ ".")
+  l.startsWith ".Lv" ∨ (∃ s ∈ ["text", "rodata", "data", "bss"], l.startsWith ("__vcc_" ++ s ++ ".Lv")) ∨
+    ∃ u ∈ units, l.startsWith (u.1.unitTag ++ ".")
 
 /-- The objects `objs` as link components, the `i`-th placed at
 `bases[i]` (`Object.component`), as `LinkedFrom` links them. -/
 def placedComps (objs : List Backend.X64.Object) (bases : List (List Nat)) : List Link.Component :=
   (objs.zip bases).map fun (o, b) => o.component b
 
-/-- Two placed pieces are apart: the one at the lower address ends
-before the other starts, and is of the same section or an earlier one in
-the order `.text`, `.rodata`, `.data`, `.bss` (`SecKind.rank`). -/
+/-- Two placed pieces, `p` before `q` in the link's order, are apart:
+the one the linker places first ends before the other starts, and is of
+the same section or an earlier one in the order `.text`, `.rodata`,
+`.data`, `.bss` (`SecKind.rank`). The linker sorts the pieces by base,
+stably (`Link.sortBy`), so at equal bases `p` comes first. -/
 def Apart (p q : Link.Piece) : Prop :=
   (p.base ≤ q.base → p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank) ∧
-    (q.base ≤ p.base → q.hi ≤ p.base ∧ q.kind.rank ≤ p.kind.rank)
+    (q.base < p.base → q.hi ≤ p.base ∧ q.kind.rank ≤ p.kind.rank)
 
 /-- **A placement of the objects** at `bases` beside the foreign
 components: one base per object and one per section of each, and every
@@ -301,9 +307,24 @@ def Placed (objs : List Backend.X64.Object) (bases : List (List Nat)) (foreign :
     (∀ p ∈ (placedComps objs bases ++ foreign).flatMap (·.pieces), p.hi ≤ 2 ^ 47) ∧
     ((placedComps objs bases ++ foreign).flatMap (·.pieces)).Pairwise Apart
 
+/-- **The foreign labels that survive resolution**: the labels of the
+foreign components that their own resolution keeps (`Link.erase` among
+`foreign` alone) and that are no name the units define. The link keeps
+exactly these of the foreign labels: the units' definitions are strong,
+so a name the units do not define resolves among the foreign components
+as it does among them alone, and a foreign label that is a name the
+units define is that of a preempted definition (`ForeignFor.definedLabels`). -/
+def keptLabels (units : List (Opts × Ast.Program)) (foreign : List Link.Component) : List Label :=
+  foreign.zipIdx.flatMap fun (c, j) => c.pieces.flatMap fun p =>
+    (Link.erase foreign j p c).labels.filter (· ∉ definedNames units)
+
 /-- **Foreign components fit for the units** (with `envRet` the label the
 link model requires in foreign code, `Link.link`): what each check of
-the model's linker asks of foreign code, a field per check. -/
+the model's linker asks of foreign code, a field per check. Where the
+check reads the link after resolution, so does the field: it reads the
+foreign components' own resolution (`Link.winner`, `Link.erase` and
+`keptLabels` on `foreign` alone), which the link's agrees with on every
+name the units do not define. -/
 structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.Component) (envRet : Label) :
     Prop where
   /-- They are foreign components (the link model's flag). -/
@@ -320,37 +341,44 @@ structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.C
   /-- `defNotLabel`: every foreign definition names a label of its
   component. -/
   defLabels : ∀ c ∈ foreign, ∀ d ∈ c.defs, d.name ∈ c.labels
-  /-- `duplicateLabel`: the foreign components' labels are distinct. -/
-  labelsNodup : (foreign.flatMap Link.Component.labels).Nodup
-  /-- `duplicateLabel`: no foreign label is in the compiler's namespace
-  (`Reserved`), and one that is a name the units define is the label of
-  a weak definition of its component (which the units' definition
-  preempts, so the link erases the label, `Link.erase`). -/
-  labelsApart : ∀ c ∈ foreign, ∀ l ∈ c.labels, ¬ Reserved units l ∧
-    (l ∈ definedNames units → ∃ d ∈ c.defs, d.name = l ∧ d.weak = true)
-  /-- `envRet`: the environment's return label is a label of a `.text`
-  piece of a foreign component that does not define it weakly (a weak
-  definition could lose resolution, and its label be erased). -/
-  envRetLabel : ∃ c ∈ foreign, (∃ p ∈ c.pieces, p.kind = .text ∧ envRet ∈ p.labels) ∧
-    ∀ d ∈ c.defs, d.name = envRet → d.weak = false
-  /-- `arity` (`Link.Linked.wfErrors`): a foreign function our units may
-  call takes at most six integer arguments. A check of the link model's
-  own; it goes when the boundary compares calls through `AbiMatch`
-  (decision 50, abi-match PR C), and this field with it. -/
-  arity : ∀ c ∈ foreign, ∀ d ∈ c.defs, ∀ n, d.arity = some n → n ≤ 6
-  /-- `noArity`: a foreign definition of a function the units refer to
-  gives its arity. A check of the link model's own; it goes with `arity`
-  in abi-match PR C (decision 50). -/
-  hasArity : ∀ c ∈ foreign, ∀ d ∈ c.defs, d.func = true → d.name ∈ foreignSyms units → d.arity.isSome
+  /-- `duplicateLabel`: the foreign labels that survive resolution are
+  distinct. -/
+  labelsNodup : (keptLabels units foreign).Nodup
+  /-- `duplicateLabel`: no foreign label that survives resolution is in
+  the compiler's namespace (`Reserved`). -/
+  labelsApart : ∀ l ∈ keptLabels units foreign, ¬ Reserved units l
+  /-- `duplicateLabel`: a foreign label that is a name the units define
+  is the label of a definition of its component (weak, `weakOfDefined`),
+  which the units' definition preempts, so the link erases the label
+  (`Link.erase`). -/
+  definedLabels : ∀ c ∈ foreign, ∀ l ∈ c.labels, l ∈ definedNames units → ∃ d ∈ c.defs, d.name = l
+  /-- `envRet`: the environment's return label is no name the units
+  define, and a label that survives resolution of a `.text` piece of a
+  foreign component. -/
+  envRetLabel : envRet ∉ definedNames units ∧ ∃ (j : Nat) (c : Link.Component), foreign[j]? = some c ∧
+    ∃ p ∈ c.pieces, p.kind = .text ∧ envRet ∈ (Link.erase foreign j p c).labels
+  /-- `arity` (`Link.Linked.wfErrors`): a foreign function that wins
+  resolution of a name the units do not define (an external of the link)
+  takes at most six integer arguments. A check of the link model's own;
+  it goes when the boundary compares calls through `AbiMatch` (decision
+  50, abi-match PR C), and this field with it. -/
+  arity : ∀ n (j : Nat) (d : Link.SymDef), n ∉ definedNames units → Link.winner foreign n = some (j, d) →
+    d.func = true → ∀ k, d.arity = some k → k ≤ 6
+  /-- `noArity`: a foreign function that wins resolution of a symbol the
+  units refer to and do not define gives its arity. A check of the link
+  model's own; it goes with `arity` in abi-match PR C (decision 50). -/
+  hasArity : ∀ n ∈ foreignSyms units, ∀ (j : Nat) (d : Link.SymDef), Link.winner foreign n = some (j, d) →
+    d.func = true → d.arity.isSome
   /-- `notOpaque` (and so `content` and `modifier`): every foreign piece
   holds labels (of size zero, as `Link.opaquePiece` makes them) and opaque
   bytes only (`Link.blank`). -/
   opaqueDirs : ∀ c ∈ foreign, ∀ p ∈ c.pieces, ∀ d ∈ p.dirs,
     (∃ l, d = ⟨.label l, 0⟩) ∨ d.directive = .byteArray ByteArray.empty
-  /-- `readOnlyObject`: a foreign label naming an object the units may
-  modify (`writableNames`) is in a `.data` or `.bss` piece. -/
-  writable : ∀ c ∈ foreign, ∀ p ∈ c.pieces, ∀ l ∈ p.labels, l ∈ writableNames units →
-    p.kind = .data ∨ p.kind = .bss
+  /-- `readOnlyObject`: a foreign label that survives resolution and
+  names an object the units may modify (`writableNames`) is in a `.data`
+  or `.bss` piece. -/
+  writable : ∀ (j : Nat) (c : Link.Component), foreign[j]? = some c → ∀ p ∈ c.pieces,
+    ∀ l ∈ (Link.erase foreign j p c).labels, l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss
 
 /-- **Theorem 1 (totality), its statement.** For a unit tag the asm
 library accepts (`Opts.TagOk`), every unit that satisfies the

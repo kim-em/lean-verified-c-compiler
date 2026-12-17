@@ -270,32 +270,48 @@ that no compiler can make them unsatisfiable by its choice of labels:
 - `Placed`: one base per object and per section, every two pieces of
   the link (the objects' sections and the foreign pieces) apart and in
   section order, all below `2 ^ 47` (`Link.Linked.wfErrors`' `layout`
-  and `tooHigh`). It does not ask for aligned bases: `Link.link` does not
-  check alignment (the driver's `LinkCheck.alignErrors` does, and the
-  refinement statement's `BasesCover`).
+  and `tooHigh`). `Apart p q` reads `p` as the piece earlier in the
+  link's list, which the linker's stable sort places first at equal
+  bases, so it is exactly what the `layout` check asks. It does not ask
+  for aligned bases: `Link.link` does not check alignment (the driver's
+  `LinkCheck.alignErrors` does, and the refinement statement's
+  `BasesCover`).
 - `ForeignFor`, one field per check of `Link.link` on foreign code, each
   named in its docstring: the foreign components are foreign; they
   define every symbol of external linkage the units declare and use and
   do not define (`foreignSyms`: `undefinedRef`); at most one strong
   definition per name, and only weak ones of a name the units define
   (`multiplyDefined`); every definition names a label of its component
-  (`defNotLabel`); distinct labels, none in the compiler's namespace
-  (`Reserved`), and one that is a name the units define only as a weak
-  definition's label, which the units' definitions preempt (`Link.erase`)
-  (`duplicateLabel`); the environment's return label in a foreign
-  `.text` piece, not defined weakly (`envRet`); opaque pieces of labels
-  and `Link.blank` bytes only (`notOpaque`, and so `content` and
-  `modifier`); objects the units may modify (`writableNames`) in `.data`
-  or `.bss` (`readOnlyObject`); and two of the link model's own checks,
-  `arity` (at most six arguments) and `noArity` (a foreign function
-  gives its arity), which go with the boundary's comparison through
-  `AbiMatch` (decision 50, abi-match PR C).
-- `Reserved units l`: `l` starts with `.Lv`, with `__vcc_`, or with a
-  unit's tag and a dot. Foreign code from another compiler does not
-  define such symbols (C17 7.1.3 reserves the double underscore; `.L`
-  labels are the assembler's local labels; the driver's tags are `u1`,
-  `u2`, …). `Main.Links.Setting.label_in` proves that every label the
-  compiled units emit is `Reserved` or a name the units define.
+  (`defNotLabel`); distinct surviving labels (`keptLabels`: those the
+  foreign components' own resolution keeps, `Link.erase`, that are no
+  name the units define), none in the compiler's namespace
+  (`Reserved`), and a foreign label that is a name the units define
+  only as the label of a (weak) definition, which the units' definitions
+  preempt (`duplicateLabel`); the environment's return label, no name
+  the units define, a surviving label of a foreign `.text` piece
+  (`envRet`); opaque pieces of labels and `Link.blank` bytes only
+  (`notOpaque`, and so `content` and `modifier`); surviving labels of
+  objects the units may modify (`writableNames`) in `.data` or `.bss`
+  (`readOnlyObject`); and two of the link model's own checks, `arity` (a
+  foreign function that wins resolution takes at most six arguments) and
+  `noArity` (one that wins resolution of a name the units refer to gives
+  its arity), which go with the boundary's comparison through `AbiMatch`
+  (decision 50, abi-match PR C). The fields that read resolution read
+  the foreign components' own (`Link.winner`, `Link.erase` on `foreign`
+  alone): the units' definitions are strong, so on every name the units
+  do not define the link resolves as the foreign components alone do
+  (`LinkOk.winner_foreign`). A weak foreign definition that another
+  foreign definition preempts thus asks nothing.
+- `Reserved units l`: `l` starts with `.Lv`, with one of
+  `__vcc_text.Lv`, `__vcc_rodata.Lv`, `__vcc_data.Lv`, `__vcc_bss.Lv`,
+  or with a unit's tag and a dot. Foreign code from another compiler
+  does not define such symbols (C17 7.1.3 reserves the double
+  underscore; `.L` labels are the assembler's local labels; the
+  driver's tags are `u1`, `u2`, …). The rest of `__vcc_` is not
+  reserved, so the driver's own startup code may define
+  `__vcc_env_ret`. `Main.Links.Setting.label_in` proves that every
+  label the compiled units emit is `Reserved` or a name the units
+  define.
 
 `Main/Links.lean` proves the conjunct from the first one
 (`Links.total_of_compiles`): the compiled units satisfy what
@@ -306,6 +322,19 @@ out: the conjunct is about the model's linker, not the system linker
 the foreign components' code beyond the link model's checks (their
 behaviour is the environment's, `C.EnvSpec`); and units with two equal
 tags, or that do not link as C units, are outside it.
+
+**Known weakness of the link conjunct** (PR #234's first review).
+`Placed` is a premise about the compiled objects' own sections: their
+number per object (one base each) and their sizes (every piece ends at
+or below `2 ^ 47`). A compiler whose objects had sections too large to
+place below `2 ^ 47` would satisfy the conjunct vacuously. The units'
+own limits (`Frontend.Bounds`: objects below `2 ^ 62` bytes) do not
+bound the sections below `2 ^ 47`, so the statement has no placement
+independent of the compiler to offer instead: a unit with an object
+larger than the address space links at no placement, whatever the
+compiler. The conjunct says the objects link at every placement that
+fits them; that the compiler's sections are no larger than the units'
+code and data need is not stated.
 
 **The floats slice's flag** (floats PR 3b-1). The intake's checks take
 a flag: `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats :
