@@ -724,24 +724,26 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     tool.append(f"<li>Compile times measured on: {esc(host.get('cpu_model'))}, "
                 f"{esc(host.get('os'))}; each source compiled separately with <code>-c</code></li>")
     out.append('<details class="description"><summary>Toolchains and method</summary><ul>'
-               + "".join(tool) + "<li>Runtimes and code sizes come from the benchmark harness's results files "
+               + "".join(tool) + "<li>Benchmark-protocol runtimes and code sizes come from the benchmark harness's results files "
                f'(<a href="{esc(repo)}/blob/main/docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>): '
                "median wall-clock time of lean-cc's <code>-O1</code> build against each baseline "
                "level, and total loadable size (PT_LOAD memsz). A ratio is shown only between files "
                "of the same protocol version, inputs and build; for runtimes also in target mode, "
-               "with the same arguments, on the same host.</li>"
+               "with the same arguments, on the same host. Host runtimes (any row that runs) are the "
+               "collector's own timed runs on the collection host.</li>"
                "<li>Refusal reasons are lean-cc's diagnostics at <code>-O1</code>. The frontend and the "
                "intake check each translation unit in stages, so each unit shows only the reasons of "
                "its own first refusing stage, and a program's reasons are its units' together; more "
                "may appear once those are removed.</li></ul></details>")
 
-    # Programs table. The runtime and size columns appear once there is a
-    # lean-cc benchmark results file to compare; until then a note says so.
+    # Programs table. The benchmark runtime columns appear once there is a
+    # lean-cc benchmark results file to compare (code sizes are on the
+    # program pages); until then a note says so.
     perf = any(k[0] == "lean-cc" for k in bench)
     out.append("<h2>Programs</h2>")
     if not perf:
         out.append("<p>No lean-cc benchmark results yet, so there are no benchmark-protocol runtime "
-                   "or code-size columns; each benchmark's page shows its gcc baselines.</p>")
+                   "columns; each benchmark's page shows its gcc baselines and code sizes.</p>")
     host = any(htime(p, "lean-cc", "-O1") is not None for p in progs)
     if host:
         out.append(f"<p>Host runtime: lean-cc -O1 against gcc -O1 and clang -O1, median of the timed "

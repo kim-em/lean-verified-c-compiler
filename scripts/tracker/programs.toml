@@ -2,8 +2,10 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 #
 # scripts/tracker/programs.toml: the programs the software tracker
-# compiles (docs/TRACKER.md). Every third-party input is a record of
-# tests/MANIFEST, fetched by bench/fetch.sh into $BENCH_CACHE.
+# compiles (docs/TRACKER.md). Every third-party source is a record of
+# tests/MANIFEST, fetched by bench/fetch.sh into $BENCH_CACHE; the Lean rows
+# also use lean.h and the runtime archives of the toolchain lean-toolchain
+# selects (scripts/tracker/packages/lean/emit.sh).
 #
 # [[program]]
 #   name     unique key (lower-case letters, digits and dashes, starting
@@ -173,7 +175,8 @@ incs = ["."]
 defs = ["-DMAXN=WORDSIZE", "-DWORDSIZE=32"]
 link = true
 run = true
-# The connected graphs on 9 vertices (261080), one per line.
+# The connected graphs on 9 vertices up to isomorphism (261080), one
+# representative of each class per line.
 args = ["-cq", "9"]
 
 [[program]]

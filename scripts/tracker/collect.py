@@ -8,8 +8,10 @@ level, every source is compiled separately with -c by each compiler, and
 timed. Where every unit compiles and the program links, it is linked; a
 row with `run = true` (a classic, or a package row such as sqlite3-shell)
 is also run, and its output is compared with gcc -O1's. lean-cc's
-diagnostics at -O1 (the "... [CODE]" error lines) are recorded, with their
-locations relative to the program's record. The inputs come from
+diagnostics at -O1 (the "... [CODE]" error lines, and the driver's
+uncoded refusals as driver.option or driver.refusal) are recorded, with
+their locations relative to the program's record, to this repository or,
+for a generated source, as generated/FILE (system headers keep their path). The inputs come from
 bench/fetch.sh's cache ($BENCH_CACHE, default .cache/bench), which is
 verified (bench/fetch.sh --verify-only) before anything is compiled.
 
