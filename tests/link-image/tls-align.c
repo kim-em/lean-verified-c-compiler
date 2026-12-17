@@ -10,5 +10,8 @@ _Thread_local int tls_small = 5;
 _Thread_local _Alignas(64) char tls_wide[64];
 
 __attribute__((constructor)) static void tls_align_check(void) {
-  if (tls_small != 5 || tls_wide[63] != 0 || (uintptr_t)tls_wide % 64 != 0) _exit(95);
+  uintptr_t a = (uintptr_t)tls_wide;
+  /* An optimization barrier: GCC would fold the alignment test to true. */
+  __asm__ volatile("" : "+r"(a));
+  if (tls_small != 5 || tls_wide[63] != 0 || a % 64 != 0) _exit(95);
 }

@@ -5149,7 +5149,7 @@ should accept (a `.tbss` sharing addresses with the next section, as
 from `elf-tls-empty-meets` came with the PR's first review, the
 next three with its second, and the three after them with its third; its fourth replaced
 `elf-tls-vaddr-align` by the congruence rule (`elf-tls-offset`) and
-added `elf-sec-align-parse`. `m6-nobits-empty`
+added `elf-sec-align-parse`, and its fifth `elf-tls-interp`. `m6-nobits-empty`
 and `m6-dso-size` gained the `.tbss` exclusion in their hunks.
 
 | ID | File | Bug | Killed by | Elsewhere |
@@ -5180,4 +5180,5 @@ and `m6-dso-size` gained the `.tbss` exclusion in their hunks.
 | `elf-tls-meta-empty` | Elf | File.tlsErrors: an empty range of the loader's metadata meets the initialization image | ElfTests `tls_meets` | none |
 | `elf-tls-sym-section` | Elf | File.tlsErrors: a defined thread-local symbol may be in a section that is not thread-local | ElfTests `tls_inside` | none |
 | `elf-sec-align-parse` | Elf | parseSectionRaw: sh_addralign is not read (every section's alignment is 1) | ElfTests `tls_align` | none |
+| `elf-tls-interp` | Elf | File.tlsErrors: the interpreter's name is bounded by PT_INTERP's p_memsz, not the p_filesz bytes the loader reads | ElfTests `tls_meets` | none |
 | `img-anchor-tls` | ImageCheck | place: an anchor may be in a thread-local section | ImageTests `place_tls` | tests/link-image.sh (not measured) |

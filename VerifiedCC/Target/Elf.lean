@@ -889,7 +889,8 @@ asks (`tlsErrors`; each refusal names its program or section header):
   segment maps there), so its
   bytes are the image's, not at address 0 (glibc takes a null image for
   none, so a PIE's would be copied from 0), and meeting none of the loader's metadata
-  (`loaderMeta`, which includes the program-header table at `AT_PHDR`);
+  (`loaderMeta`, which includes the program-header table at `AT_PHDR`,
+  and the interpreter's name, `p_filesz` bytes at `PT_INTERP`'s address);
 * every thread-local section (`SHF_TLS`) allocated and inside `PT_TLS`:
   one with contents (`.tdata`) in the initialization image, a
   `SHT_NOBITS` one (`.tbss`) in the zero-filled tail
@@ -947,7 +948,10 @@ def tlsErrors : R Unit := do
       unless f.loads.any (fun l => l.read && l.vaddr ≤ lo && mid ≤ l.vaddr + l.filesz &&
           g.offset == l.offset + (lo - l.vaddr)) do
         throw (.badSegment g.index s!"PT_TLS: its initialization image [{hex lo}, {hex mid}) is not mapped from the file, readable, at p_vaddr by one loadable segment")
-      if f.loaderMeta.any (fun (a, b) => a < b && lo < b && a < mid) then
+      -- With the interpreter's name as the loader reads it, `p_filesz`
+      -- bytes (`dynamicErrors`), whatever `p_memsz` says.
+      let interps := (f.segments.filter (·.type == PT_INTERP)).map fun i => (i.vaddr, i.vaddr + i.filesz)
+      if (f.loaderMeta ++ interps).any (fun (a, b) => a < b && lo < b && a < mid) then
         throw (.badSegment g.index s!"PT_TLS: its initialization image [{hex lo}, {hex mid}) meets the dynamic loader's metadata")
     for s in f.sections do
       if s.tls then
@@ -966,8 +970,9 @@ def tlsErrors : R Unit := do
   | g :: h :: _ => throw (.badSegment h.index s!"a second PT_TLS (the first is program header {g.index})")
   -- A defined thread-local symbol, which the view leaves out
   -- (`definedSymbols`), names a thread-local section.
+  let secs := f.sections.toArray
   for y in f.symbols do
-    if y.type == STT_TLS && y.defined && !((f.sections[y.shndx]?.map (·.tls)).getD false) then
+    if y.type == STT_TLS && y.defined && !((secs[y.shndx]?.map (·.tls)).getD false) then
       throw (.badSymbol y.index s!"thread-local symbol {y.name} is not defined in a thread-local section")
 
 /-! ### Position-independent executables (milestone 6)

@@ -1992,6 +1992,10 @@ theorem tls_meets : True := by
   -- loader reads at `AT_PHDR` (`File.loaderMeta`).
   run_tac (expectEq (tlsErr (tlsF { tlsSeg with vaddr := 0x400040, offset := 0x40, filesz := 8, memsz := 8 }))
     (some (.badSegment 2 "PT_TLS: its initialization image [0x400040, 0x400048) meets the dynamic loader's metadata")))
+  -- The interpreter's name over it, read for its `p_filesz` bytes though
+  -- `p_memsz` says 0.
+  run_tac (expectEq (tlsErr (tlsF (extra := [{ tlsSeg with index := 3, type := 3, filesz := 8, memsz := 0 }])))
+    (some (.badSegment 2 "PT_TLS: its initialization image [0x401200, 0x401208) meets the dynamic loader's metadata")))
   run_tac expectEq (tlsErr (tlsF (tdataFlags := 3))) (some (.badSection 2 "section .tdata meets PT_TLS's initialization image [0x401200, 0x401208)"))
   run_tac expectEq (tlsErr (tlsF (tbss := fun s => { s with flags := 3, addr := 0x401204, size := 4 }))) (some (.badSection 7 "section .tbss meets PT_TLS's initialization image [0x401200, 0x401208)"))
   trivial
