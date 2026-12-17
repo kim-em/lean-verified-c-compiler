@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Backend.X64.Select
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Mx.Live
+import Lean.Compiler.CSimpAttr
 
 /-!
 # Tests of baseline instruction selection
@@ -387,6 +388,30 @@ jump's argument and block 1's addition writes a scratch register, and
 none twice. -/
 #guard (scratchDefs (selFunc [] callJumpF)).length = 5
 #guard (scratchDefs (selFunc [] callJumpF)).Nodup
+
+/-- Scratch past a value return: block 1 returns a constant (moved into a
+scratch register), and block 2, after it in block order, writes scratch
+too. -/
+def retF : Cfg.Func :=
+  { name := { name := "r" }, sig := { params := [.cint], ret := some .cint },
+    slots := [{ id := 0, size := 4, align := 4 }], params := [(0, .cint)], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4)],
+            term := .branch (.temp (ti 0)) ⟨1, []⟩ ⟨2, []⟩ }),
+      (1, { params := [], body := [], term := .ret (some ⟨.cint, .const 5⟩) }),
+      (2, { params := [], body := [.op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
+            term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
+
+#guard (scratchDefs (selFunc [] retF)).length = 2
+#guard (scratchDefs (selFunc [] retF)).Nodup
+
+/- The compiled code runs the tail-recursive `selBody` and `selBlocks`
+(`@[csimp]`), so long bodies and many blocks do not grow the native
+stack. -/
+open Lean in
+#eval show CoreM _root_.Unit from do
+  for n in [``selBody_eq_selBodyImpl, ``selBlocks_eq_selBlocksImpl] do
+    unless Compiler.hasCSimpAttribute (← getEnv) n do throwError "{n} is not a csimp lemma"
 
 /-- The new entry block's label is above all of `allF`'s. -/
 theorem all_entry : (selFunc [] allF).entry = 4 := by decide +kernel

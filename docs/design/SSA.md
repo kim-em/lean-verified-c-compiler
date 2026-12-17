@@ -1607,10 +1607,19 @@ settled details:
   any `k`, and `RegsOn` constrains only the temporaries' registers, so
   the proof is otherwise unchanged. What is proved is refinement
   (`Select.correct_with`, which held under the old numbering too) and,
-  per rule, `ScratchSsa`; that no scratch register is written twice in a
-  whole function is not a theorem. Tests check it on fixtures
-  (`SelectTests.scratchDefs`): across a block boundary (`twoF`), and
-  through an indirect call and a jump (`callJumpF`).
+  per table rule, `ScratchSsa` (the fixed lowerings of calls and
+  terminators, `FixedRule`, carry no such proof); that no scratch
+  register is written twice in a whole function is not a theorem. Tests
+  check it on fixtures (`SelectTests.scratchDefs`): across a block
+  boundary (`twoF`), through an indirect call and a jump (`callJumpF`),
+  and past a value return (`retF`). A test also checks that the
+  accumulator versions are registered for the compiled code.
+  Fresh scratch registers enlarge the interference graph where many
+  values stay live across many tiles: each fresh register has its own
+  edges to them, where a reused one shared them. On a probe of 64
+  values live across 128 copies of 4 KiB, `lean-cc`'s time and peak
+  memory were unchanged (2.74 s and 374 MB before, 2.78 s and 362 MB
+  after).
 * The copy rule uses a fresh scratch register per chunk (6.1). The
   copy's chunks, their order and widths are as before, but the fresh
   registers change the allocator's interference, so the code after
