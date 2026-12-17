@@ -786,6 +786,8 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
           let g := Compile.middle lc
           -- The middle end's output is in SSA form (SSA.md section 2).
           unless IR.Cfg.Ssa.checkUnit g do throw (IO.userError s!"{f.path}: the middle end's unit fails Ssa.check")
+          -- The selector of every nonzero level (`select`, with
+          -- `Rules.opt`); `-O0`'s, `selectWith []`, is not checked here.
           let m := select g
           let m' := Regalloc.unit m
           unless m'.check do throw (IO.userError s!"{f.path}: the allocated unit fails Mx.Unit.check")

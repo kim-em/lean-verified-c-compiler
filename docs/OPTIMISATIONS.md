@@ -22,7 +22,8 @@ shipped before it.
   `bench/micro/measure.sh --base-cc BASE --levels L` gives an
   enablement's deciding comparison at the level `L` it is enabled at:
   the geometric mean of candidate against base instructions, `fewer`
-  below 0.999, `more` above 1.001, else `tie` (no positive result);
+  below 0.999, `more` above 1.001, else `tie` (no positive result;
+  decided exactly on the integer counts, so a mean at a cutoff is a tie);
   every run of every build is checked, and a build that fails, times
   out or has no counters makes the report incomplete (exit 1).
 * **Test corpus** (`scripts/codegen-baseline.sh`, on the corpus pinned at
@@ -42,10 +43,10 @@ Nothing below is protocol-grade yet.
 
 ## The base line
 
-Re-measured by PR 1a on its base commit `637682983` (after #292's
+Re-measured by PR 1a on its merge base `8a10ad341` (after #292's
 optional selection rules, which then ran at every level), with
 `bench/micro/measure.sh` (`base-O1` against `gcc-O1`, GCC 11.5.0), on the
-shared development host (AMD EPYC 9R14, 192 CPUs, load average 38–54,
+shared development host (AMD EPYC 9R14, 192 CPUs, load average 66–79,
 unpinned), so **not protocol-grade**; wall times are indicative only
 (per program, the median of five runs; the mean row, the geometric mean
 of the per-program ratios). These are `bench/micro/`'s programs, written
@@ -54,13 +55,13 @@ so the two tables are not of the same sources.
 
 | Program | `gcc -O0` time / `gcc -O1` | `lean-cc -O1` time / `gcc -O1` | `lean-cc -O1` instructions / `gcc -O1` |
 |---|---|---|---|
-| `fib` | 1.23× | 4.13× | 5.56× |
-| `sieve` | 1.67× | 5.13× | 12.86× |
-| `matmul` | 2.32× | 9.46× | 17.96× |
-| `collatz` | 1.13× | 7.06× | 12.71× |
-| `interp` | 1.93× | 9.44× | 13.41× |
-| `isort` | 3.50× | 16.77× | 13.77× |
-| geometric mean | 1.82× | **7.79×** | **12.02×** |
+| `fib` | 1.19× | 4.05× | 5.56× |
+| `sieve` | 1.67× | 5.32× | 12.86× |
+| `matmul` | 2.31× | 9.34× | 17.96× |
+| `collatz` | 1.26× | 6.61× | 12.71× |
+| `interp` | 1.90× | 9.47× | 13.41× |
+| `isort` | 3.37× | 15.97× | 13.77× |
+| geometric mean | 1.83× | **7.65×** | **12.02×** |
 
 The earlier measurement, at commit `892236cc0` (after milestone 7's PR
 7c, before #292), of six programs of the same names and kinds (not
@@ -90,7 +91,7 @@ Every enabled optimisation owes PLAN.md's concurrent refinement
 | # | Optimisation | Where | PR | Status | Expected benefit (before) | Measured benefit (after) | Milestone-10 obligation beyond concurrent refinement |
 |---|---|---|---|---|---|---|---|
 | S1 | The first optional selection rules (SSA.md 10, PR 6c, #292): `ptrAddImm`, `ptrAddLea`, `binSwap`, `cmpSwap` | optional rules | #292 | shipped (at every level until PR 1 turns them off at `-O0`) | fewer instructions for constant pointer offsets, address arithmetic by `lea` and commuted operands (SSA.md 6.3, *As implemented*) | aggregate of all four, at the driver's default `-O0`, when they ran at every level: test-corpus `.text` −4.00 % (`lean-cc` at `add90634` against `786efb64`, shared host, not protocol-grade); `compileUnit` 6.04 s → 6.28 s (+3.9 %, not separable from the host's noise) (docs/BENCHMARKS.md, *Code size and compile time on the test corpus*) | none |
-| F3 | `-O0` runs no optional rule: `Rules.opt` off at `-O0` (`X64.rulesFor`; docs/design/OPT.md, F3) | optional rules | 1a | shipped | none wanted: `-O0` is the baseline selection (OPT.md, F3); a cost of S1's benefit at `-O0` only | `lean-cc` at `cac07f425` against `637682983`, shared host (load average 38–78), not protocol-grade. Micro suite at `-O0` (`bench/micro/measure.sh --base-cc`): instructions +4.70 % (geometric mean; `fib` and `collatz` unchanged, `sieve` +6.9 %, `matmul` +6.2 %, `interp` +5.8 %, `isort` +9.7 %), wall time +4.0 % (the geometric mean of the per-program median ratios; indicative), `.text` +38 to +470 bytes per program. At `-O1` every program's instructions and `.text` equal the base's, and its assembly before the unit note is byte-identical (`-S`). Test corpus at `-O0`: `.text` +4.17 %, exactly S1's saving returned; `compileUnit` and the whole invocations' `wall_ns` −0.4 % each, within the host's noise; peak memory unchanged within noise (docs/BENCHMARKS.md, *Code size and compile time on the test corpus*) | none |
+| F3 | `-O0` runs no optional rule: `Rules.opt` off at `-O0` (`X64.rulesFor`; docs/design/OPT.md, F3) | optional rules | 1a | shipped | none wanted: `-O0` is the baseline selection (OPT.md, F3); a cost of S1's benefit at `-O0` only | `lean-cc` of PR 1a's round-3 fixes against its merge base `8a10ad341`, shared host (load average 44–80), not protocol-grade. Micro suite at `-O0` (`bench/micro/measure.sh --base-cc`): instructions +4.70 % (geometric mean, `more`; `fib` +59 and `collatz` +44 instructions, `sieve` +6.9 %, `matmul` +6.2 %, `interp` +5.8 %, `isort` +9.7 %), wall time +4.4 % (the geometric mean of the per-program median ratios; indicative), `.text` +38 to +470 bytes per program. At `-O1` a tie (geometric mean 1.0000, within the script's 0.1 % tolerance; per program at most 97 instructions apart, run-to-run noise), every program's `.text` equal to the base's, and its assembly byte-identical before the unit note (`-S`; the differences are the note's format word and level). Test corpus at `-O0`: `.text` +4.17 %, exactly S1's saving returned; `compileUnit` −1.9 % and the whole invocations' `wall_ns` +2.2 %, both within the host's noise; peak RSS, over every file compiled by both, at most 103.0 → 101.3 MB on `tests/` and 105.3 → 105.3 MB on the generated programs (docs/BENCHMARKS.md, *Code size and compile time on the test corpus*) | none |
 | M1 | The pass framework, and constant folding of constant subexpressions | `Cfg` pass | 1 | planned | about 1 % of instructions; 6 % of `collatz`'s instructions. Estimate: dropping the sign extension of a just-loaded constant (`movq $c; cltq`). Its value is the framework | — | none (no memory access is touched) |
 | B1 | Assignments of identity conversions and same-width copies selected as 64-bit copies | optional rule | 2a | planned | 12 % less time. Estimate: with direct branches, in a separate run, dropping the 32-bit `movq; movl %eax, %eax; movq` pattern (identity conversions and same-width copies whose operand and result share a register) took the geometric mean from 6.17× to 5.40× (8–25 % fewer instructions) | — | none |
 | B2 | Direct branches (`jmp`/`jcc` with forced 32-bit displacements) | emission, object model (`TRUSTED`), asm library | 4 | planned | 28 % less time. Estimate: rewriting the emitted `lea; jmp *%r11` and `cmov`-selected jumps took the geometric mean from 8.79× to 6.31× (one-off measurement; revision unrecorded, raw results not kept). The estimate used bare label branches, which GNU `as` may relax; with B2's forced near forms, the transfer itself shrinks from 21 to 11 bytes for a conditional branch and from 10 to 5 for a jump (the operand loads, `cmp` and edge moves are outside these figures). Dropping jumps to the next block: no measurable change (6.36×), so not planned | — | none |

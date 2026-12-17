@@ -475,6 +475,10 @@ theorem tagOf_distinct : True := by
     CUnit.tagOf "/t/__vcc_x.c"].all tagOkB) true
   trivial
 
+/-! The level each of `--check-image`'s level arguments selects for the
+`--c-unit`s that follow (`CheckImage.levelOf`): `-O` is `O1`. -/
+#guard CheckImage.levelArgs.map (optLevelName ∘ CheckImage.levelOf) == ["O1", "O0", "O1", "O2", "O3", "Os", "Og"]
+
 /-! The standalone check replays the frontend options of `--c-unit`s
 (`CheckImage.frontendArg`, PR 21's fourth review): `-DVAL=2` and the
 other frontend options are taken, other words are not. -/
@@ -2595,7 +2599,9 @@ theorem unit_records : True := by
     "a unit record of format 'vcc-unit-2', not this lean-cc's 'vcc-unit-4' (rebuild the objects and archives an older lean-cc compiled)")
   -- The previous format, which has no level, is refused by name, not
   -- replayed at a guessed level.
-  run_tac (expectEq (match UnitRecord.decode ("vcc-unit-3" ++ (sampleRecord.encode.drop 10).toString) with | .error e => e | .ok _ => "")
+  run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
+      String.join ((["vcc-unit-3", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
+        toString r.pie, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
     "a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-4' (rebuild the objects and archives an older lean-cc compiled)")
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [] }).toOption.map (·.macros == frontendMacros ++ pieMacros 1)) (some true)
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0)) (some true)
@@ -3308,6 +3314,19 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard (do
     let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"optLevel\":\"O4\"}}}"
     Driver.AstRecord.identity a : Except String String).toOption.isNone
+-- A level missing, of another type, or not known: no identity, and why.
+#guard (match (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{}}}"
+    Driver.AstRecord.identity a : Except String String) with
+  | .error e => e == "the record has no member 'config.codegen.optLevel'" | .ok _ => false)
+#guard (match (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"optLevel\":1}}}"
+    Driver.AstRecord.identity a : Except String String) with
+  | .error e => e == "the record's 'config.codegen.optLevel' is not a string" | .ok _ => false)
+#guard (match (do
+    let a ← LeanCFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"},\"codegen\":{\"optLevel\":\"o1\"}}}"
+    Driver.AstRecord.identity a : Except String String) with
+  | .error e => e == "the record's optimisation level is not one this lean-cc knows" | .ok _ => false)
 -- The published encoding (docs/LVCC-COMPILE.md, *The proof identity*):
 -- exactly this string, the level as `optLevel` in `opts`.
 #guard (do

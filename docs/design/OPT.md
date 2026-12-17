@@ -1,6 +1,8 @@
 # Optimisations (milestone 8): the pass framework, the repertoire and the measurements
 
-Status: **design for milestone 8**. Nothing here is in Lean yet. It fixes
+Status: **design for milestone 8**. PR 1a (the optimisation level,
+section 8) is in Lean, with the measurements of section 7; the rest is
+not yet. It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -512,9 +514,10 @@ effective level to the identity, recompiles at
 that level when checking a record, and checks it against the object's
 unit note. The explicit-source image
 check (`lean-cc --check-image=IMAGE --c-unit=FILE.c`, `Driver/CheckImage.lean`)
-recompiles through its own option parser, which rejects `-O1` today, so
-PR 1 makes it accept every level the driver accepts, **per source unit**
-(today it parses one option set and reuses it for every `--c-unit`), so
+recompiles through its own option parser, which rejected `-O1` before
+PR 1a, so PR 1 makes it accept every level the driver accepts, **per
+source unit** (it parsed one option set and reused it for every
+`--c-unit`), so
 that a recordless image assembled from `-O0` and `-O1` outputs can be
 checked. PR 1 fixes the syntax, and tests a two-source image whose
 units were compiled at different levels. (Done in PR 1a, 2026-12-17: a level before a `--c-unit` applies to it and the ones after, up to the next, `--check-image=IMAGE [-O<level>] --c-unit=FILE.c ...`.)
@@ -1013,7 +1016,9 @@ attributes (Lua), and the intake's name and bound restrictions. So each
 optimisation is measured on:
 
 1. **The micro suite** (PR 1, `bench/micro/`, this repository's own
-   sources, Apache-2.0). These are the six programs of section 3.1,
+   sources, Apache-2.0). These are the six kinds of program of section 3.1
+   (the checked-in sources are new ones of the same kinds, not the ones
+   section 3.1 measured; their baseline is docs/OPTIMISATIONS.md's),
    written inside the current intake: integers, pointers, one-dimensional
    global arrays, loops, `switch`, calls, and output through `putchar`.
    Each is built with `lean-cc -O0`, `lean-cc -O1`, `gcc -O0` and `gcc

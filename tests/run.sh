@@ -2005,6 +2005,13 @@ for f in "$root"/tests/intake/accept/*.c; do
   "$cc" -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn" 2>"$o/dyn.err" \
     && run_as_gcc "accept $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
     || fail "accept $n: link with the C library: $(head -3 "$o/dyn.err")"
+  # The units whose code the optional rules (`Rules.opt`) change: also
+  # at -O1, the level that selects them.
+  case $n in const-left|ptr-scaled)
+    "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
+      && run_as_gcc "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's" "$o/dyn1" \
+      || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;
+  esac
   if nm "$o/gcc.o" | has " T main$"; then
     "$cc" -nostdlib -fvcc-require-image-check "$f" "${env[@]}" "$out/putchar.o" -o "$o/free" 2>"$o/free.err" \
       && run_as_gcc "accept $n: freestanding lean-cc link, the image checked, runs as gcc's" "$o/free" \

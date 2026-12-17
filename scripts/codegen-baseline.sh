@@ -16,7 +16,7 @@
 # systems generate), plus the difftest generator's programs at seeds 1..N
 # (default 50, at most 100000; 0 for none) with the default features and
 # with `+loops,+switch,+goto`, by DIR's own generator
-# (DIR/tests/difftest/gen_slice.py). Each file is compiled with `lean-cc -L -c` (L the `--level`, default `O0`) N
+# (DIR/tests/difftest/gen_slice.py). Each file is compiled with `lean-cc -<level> -c` (`<level>` the `--level`, default `O0`) N
 # times (default 3, from 1 to 1000). Code size is the object's `.text`
 # size (all sections named `.text`, summed). Compile time is the median over the repetitions (the mean of the
 # two middle readings, rounded down, for an even count) of the

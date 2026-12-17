@@ -1075,7 +1075,7 @@ done
 # `perf` on PATH that runs the program and writes the counters it is
 # told to, so the checks on every run, the rows and the verdicts are
 # tested without a PMU.
-mm="$t/micro"; mkdir -p "$mm/bin"
+mm="$t/micro"; mkdir -p "$mm/bin" "$mm/gccbin"
 mstub() {  # NAME BODY-BEFORE-GCC: a compiler stub; $out is the -o operand
   { printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nout=; args=()\n' "$mm/$1.log"
     printf 'while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; -O*) shift ;; *) args+=("$1"); shift ;; esac; done\n'
@@ -1085,55 +1085,152 @@ mstub() {  # NAME BODY-BEFORE-GCC: a compiler stub; $out is the -o operand
 }
 mstub good ''
 mstub bad 'printf "int main(void) { return 0; }\n" > "$out.c"; exec gcc -x c "$out.c" -o "$out"'
-# perf stat -x, -o FILE -e EVENTS EXE: run EXE, write instructions and
-# cycles; MPERF_PCT the running percentage, MPERF_ZERO zero counts; a
-# candidate (lean-cc-*) build counts MPERF_CAND instructions, others 1000.
+# A build whose executable is a script around the real program (built
+# as $out.real): execution number MPHASE_K (1 the output check, 2 the
+# profiled run, 3 the warm-up, 4 the timed run, with --reps 1) fails as
+# MPHASE_MODE says: `out` prints extra output, `rc` exits 3 after the
+# exact output, `hang` records its PID in $mm/hang.pid and sleeps. Each
+# execution appends its number to $mm/phase.log.
+mstub phase "$(cat <<'BODY'
+gcc -O0 -w "${args[@]}" -o "$out.real" || exit 1
+{ printf '#!/usr/bin/env bash\nc=$(cat %q 2>/dev/null || echo 0); c=$((c+1)); echo $c > %q; echo $c >> "$MM/phase.log"\n' "$out.count" "$out.count"
+  printf 'if [ $c -eq "${MPHASE_K:-0}" ] && [ "$MPHASE_MODE" = hang ]; then echo $$ > "$MM/hang.pid"; exec sleep 1000; fi\n'
+  printf '%q; rc=$?\n' "$out.real"
+  printf 'if [ $c -eq "${MPHASE_K:-0}" ]; then case "$MPHASE_MODE" in out) echo extra ;; rc) exit 3 ;; esac; fi\nexit $rc\n'; } > "$out"
+chmod +x "$out"; exit 0
+BODY
+)"
+# perf stat -x, -o FILE -e EVENTS EXE: run EXE and write its counts:
+# instructions from the first line of $mm/counts whose glob matches the
+# executable's name (`fib-lean-cc-O1 900`), else 1000; cycles that plus
+# 7; MPERF_NC `<not counted>`, MPERF_ZERO zero counts.
 cat > "$mm/bin/perf" <<'PERF'
 #!/usr/bin/env bash
 o=; while [ $# -gt 1 ]; do case "$1" in -o) o=$2; shift 2 ;; *) shift ;; esac; done
 "$1"; rc=$?
-n=1000; case "$1" in *-lean-cc-*) n=${MPERF_CAND:-1000} ;; esac
-[ -n "${MPERF_ZERO:-}" ] && n=0
-p=${MPERF_PCT:-100.00}
-printf '%s,,instructions:u,1,%s,,\n%s,,cycles:u,1,%s,,\n' "$n" "$p" "$n" "$p" > "$o"
+n=1000; b=${1##*/}
+if [ -f "$MM/counts" ]; then while read -r g v; do case "$b" in $g) n=$v; break ;; esac; done < "$MM/counts"; fi
+c=$((n+7)); [ -n "${MPERF_ZERO:-}" ] && { n=0; c=0; }
+[ -n "${MPERF_NC:-}" ] && n='<not counted>'
+printf '# started on\n\n%s,,instructions:uD,100,100.00,,\n%s,,cycles:uD,100,100.00,,\n' "$n" "$c" > "$o"
 exit $rc
 PERF
 chmod +x "$mm/bin/perf"
+# gcc, except that the reference build of sieve fails under MGCC_FAIL.
+real_gcc=$(command -v gcc)
+printf '#!/usr/bin/env bash\ncase "${MGCC_FAIL:-}:$*" in 1:*sieve.c*-ref) exit 1 ;; esac\nexec %q "$@"\n' "$real_gcc" > "$mm/gccbin/gcc"
+chmod +x "$mm/gccbin/gcc"
+export MM="$mm"
+counts() { printf '%s\n' "$@" > "$mm/counts"; }
 mrun() {  # OUT ARGS...: the measurement with the stub perf, its status in $mrc
-  mrc=0; PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 30 --out "$mm/$1.tsv" "${@:2}" 2> "$mm/$1.err" || mrc=$?
+  mrc=0; PATH="$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 30 --out "$mm/$1.tsv" "${@:2}" 2> "$mm/$1.err" || mrc=$?
 }
-MPERF_CAND=900 mrun fewer --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O0,O2 fib sieve
+counts 'fib-lean-cc-O0 900' 'sieve-lean-cc-O0 900' 'fib-lean-cc-O2 900' 'sieve-lean-cc-O2 900'
+mrun fewer --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O0,O2 fib sieve
 [ $mrc -eq 0 ] && [ "$(sed 1d "$mm/fewer.tsv" | cut -f1-3 | tr '\t\n' ': ')" = "fib:lean-cc-O0:ok fib:lean-cc-O2:ok fib:gcc-O0:ok fib:gcc-O1:ok fib:base-O0:ok fib:base-O2:ok sieve:lean-cc-O0:ok sieve:lean-cc-O2:ok sieve:gcc-O0:ok sieve:gcc-O1:ok sieve:base-O0:ok sieve:base-O2:ok " ] \
   && grep -q "O0: candidate / base instructions, geometric mean 0.9000: fewer" "$mm/fewer.err" \
   && grep -q "O2: candidate / base instructions, geometric mean 0.9000: fewer" "$mm/fewer.err" \
   && [ "$(grep -c -- '^-O0 ' "$mm/good.log")" -eq 4 ] && [ "$(grep -c -- '^-O2 ' "$mm/good.log")" -eq 4 ] \
   && pass "micro measure: --levels builds candidate and base at each level (-O0, -O2), one row each, and a 10 % saving is 'fewer'" \
   || fail "micro measure: levels and verdict (rc=$mrc): $(tail -n 3 "$mm/fewer.err")"
+# Every field of a row: the counts, a positive wall time, and the .text
+# size of the same build (the stub's and gcc's builds are deterministic).
+gcc -O0 -w "$root/bench/micro/fib.c" -o "$mm/fib-o0"; gcc -O1 -w "$root/bench/micro/fib.c" -o "$mm/fib-o1"
+tx() { size -A "$1" | awk '$1 == ".text" { print $2 }'; }
+fields_ok=1
+while IFS=$'\t' read -r p b s i c w x; do
+  case "$p:$b" in fib:lean-cc-O0|fib:lean-cc-O2) ei=900; ex=$(tx "$mm/fib-o0") ;; fib:gcc-O1) ei=1000; ex=$(tx "$mm/fib-o1") ;;
+    fib:*) ei=1000; ex=$(tx "$mm/fib-o0") ;; *) continue ;; esac
+  [ "$s" = ok ] && [ "$i" = "$ei" ] && [ "$c" = "$((ei+7))" ] && [ "$w" -gt 0 ] && [ "$x" = "$ex" ] || { fields_ok=0; echo "  row: $p $b $s $i $c $w $x (expected $ei, $((ei+7)), $ex)"; }
+done < <(sed 1d "$mm/fewer.tsv")
+[ $fields_ok -eq 1 ] && pass "micro measure: every field of a row (instructions, distinct cycles, a positive wall time, the build's .text size)" \
+  || fail "micro measure: row fields"
+counts 'fib-lean-cc-O0 900' 'fib-base-O0 1000' 'fib-lean-cc-O1 1000' 'fib-base-O1 800'
+mrun perlevel --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O0,O1 fib
+[ $mrc -eq 0 ] && grep -q "O0: candidate / base instructions, geometric mean 0.9000: fewer" "$mm/perlevel.err" \
+  && grep -q "O1: candidate / base instructions, geometric mean 1.2500: more" "$mm/perlevel.err" \
+  && pass "micro measure: each level's candidate is compared with the base at that level (distinct base counts)" \
+  || fail "micro measure: per-level base (rc=$mrc): $(tail -n 4 "$mm/perlevel.err")"
+counts 'fib-lean-cc-O1 500' 'sieve-lean-cc-O1 2000'
+mrun geo --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 fib sieve
+[ $mrc -eq 0 ] && grep -q "O1: candidate / base instructions, geometric mean 1.0000: tie" "$mm/geo.err" \
+  && pass "micro measure: the verdict is on the geometric mean (ratios 0.5 and 2.0 are a tie, not the arithmetic 1.25)" \
+  || fail "micro measure: geometric mean (rc=$mrc): $(tail -n 3 "$mm/geo.err")"
+counts 'fib-lean-cc-O1 48951' 'sieve-lean-cc-O1 100899' 'fib-base-O1 50500' 'sieve-base-O1 98000'
+mrun lowcut --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 fib sieve
+counts 'fib-lean-cc-O1 99099' 'sieve-lean-cc-O1 9191' 'fib-base-O1 101000' 'sieve-base-O1 9000'
+mrun highcut --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 fib sieve
+[ $mrc -eq 0 ] && grep -q "geometric mean 0.9990: tie" "$mm/lowcut.err" && grep -q "geometric mean 1.0010: tie" "$mm/highcut.err" \
+  && pass "micro measure: a mean exactly at either cutoff is a tie (decided on the integer counts, not in floating point)" \
+  || fail "micro measure: cutoffs (rc=$mrc): $(tail -n 3 "$mm/lowcut.err") $(tail -n 3 "$mm/highcut.err")"
+rm -f "$mm/counts"
 mrun tie --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 fib
 [ $mrc -eq 0 ] && grep -q "O1: candidate / base instructions, geometric mean 1.0000: tie" "$mm/tie.err" \
   && pass "micro measure: equal counts are a tie" || fail "micro measure: tie (rc=$mrc)"
-MPERF_CAND=900 mrun part --cc "$mm/cc-good" --base-cc "$mm/cc-bad" --levels O1 fib
+counts 'fib-lean-cc-O1 900'
+mrun part --cc "$mm/cc-good" --base-cc "$mm/cc-bad" --levels O1 fib
 [ $mrc -eq 1 ] && [ "$(grep -c $'\tmismatch\t' "$mm/part.tsv")" -eq 1 ] && grep -q "base-O1: mismatch" "$mm/part.err" \
-  && grep -q "O1: candidate / base instructions: no programs measured by both" "$mm/part.err" && grep -q "the report is incomplete" "$mm/part.err" \
-  && pass "micro measure: a build whose program prints other output is 'mismatch', and the report is incomplete (exit 1)" \
+  && grep -q "O1: candidate / base instructions: inconclusive (no programs measured by both)" "$mm/part.err" && grep -q "the report is incomplete" "$mm/part.err" \
+  && pass "micro measure: a build whose program prints other output is 'mismatch', no overlap is 'inconclusive', and the report is incomplete (exit 1)" \
   || fail "micro measure: mismatch (rc=$mrc): $(tail -n 3 "$mm/part.err")"
 mstub badsieve 'case "${args[*]}" in *sieve.c*) printf "int main(void) { return 0; }\n" > "$out.c"; exec gcc -x c "$out.c" -o "$out" ;; esac'
-MPERF_CAND=900 mrun part2 --cc "$mm/cc-badsieve" --base-cc "$mm/cc-good" --levels O1 fib sieve
+counts 'fib-lean-cc-O1 900' 'sieve-lean-cc-O1 900'
+mrun part2 --cc "$mm/cc-badsieve" --base-cc "$mm/cc-good" --levels O1 fib sieve
 [ $mrc -eq 1 ] && grep -q "geometric mean 0.9000 (PARTIAL: 1 of 2 programs): inconclusive" "$mm/part2.err" \
   && pass "micro measure: a comparison missing a program is 'inconclusive', not a verdict" || fail "micro measure: partial (rc=$mrc): $(tail -n 3 "$mm/part2.err")"
-MPERF_PCT=50.00 mrun scaled --cc "$mm/cc-good" --levels O1 fib
-[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: scaled-counters" "$mm/scaled.err" \
-  && pass "micro measure: multiplexed (scaled) counters are refused" || fail "micro measure: scaled (rc=$mrc)"
+rm -f "$mm/counts"
+MPERF_NC=1 mrun nc --cc "$mm/cc-good" --levels O1 fib
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-counters" "$mm/nc.err" \
+  && pass "micro measure: an event perf did not count ('<not counted>') is 'no-counters'" || fail "micro measure: not counted (rc=$mrc)"
 MPERF_ZERO=1 mrun zero --cc "$mm/cc-good" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-counters" "$mm/zero.err" \
   && pass "micro measure: zero counts are 'no-counters'" || fail "micro measure: zero (rc=$mrc)"
 mrun missing --cc "$mm/no-such-cc" --levels O1 fib
-[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: cannot run" "$mm/missing.err" && [ "$(grep -c $'\tbuild-failed\t' "$mm/missing.tsv")" -eq 1 ] \
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: build-failed (cannot run" "$mm/missing.err" && [ "$(grep -c $'\tbuild-failed\t' "$mm/missing.tsv")" -eq 1 ] \
+  && [ "$(grep -c $'\tok\t' "$mm/missing.tsv")" -eq 2 ] \
   && pass "micro measure: a compiler that cannot run is 'build-failed', the other rows kept" || fail "micro measure: missing compiler (rc=$mrc): $(tail -n 2 "$mm/missing.err")"
-mstub hang 'printf "int main(void) { for (;;); }\n" > "$out.c"; exec gcc -x c "$out.c" -o "$out"'
-mrc=0; PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 2 --cc "$mm/cc-hang" --levels O1 --out "$mm/hang.tsv" fib 2> "$mm/hang.err" || mrc=$?
-[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: timeout" "$mm/hang.err" && ! pgrep -f "vcc-micro-.*/fib-lean-cc-O1" > /dev/null \
-  && pass "micro measure: a program that does not finish is 'timeout', and killed" || fail "micro measure: timeout (rc=$mrc)"
+mstub noexec 'gcc -O0 -w "${args[@]}" -o "$out" && chmod -x "$out"; exit $?'
+mrun noexec --cc "$mm/cc-noexec" --levels O1 fib
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: launch-failed" "$mm/noexec.err" && [ "$(grep -c $'\tok\t' "$mm/noexec.tsv")" -eq 2 ] \
+  && pass "micro measure: an executable that cannot be started is 'launch-failed'" || fail "micro measure: launch failure (rc=$mrc): $(tail -n 2 "$mm/noexec.err")"
+mstub slow 'echo $$ > "$MM/slowcc.pid"; exec sleep 1000'
+mrc=0; PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --build-timeout 2 --cc "$mm/cc-slow" --levels O1 --out "$mm/slow.tsv" fib 2> "$mm/slow.err" || mrc=$?
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: build-timeout" "$mm/slow.err" && [ -s "$mm/slowcc.pid" ] && ! kill -0 "$(cat "$mm/slowcc.pid")" 2> /dev/null \
+  && pass "micro measure: a compile past --build-timeout is 'build-timeout', and killed" || fail "micro measure: build timeout (rc=$mrc)"
+MGCC_FAIL=1 mrun reffail --cc "$mm/cc-good" --levels O1 fib sieve
+[ $mrc -eq 1 ] && [ "$(grep -c $'^sieve\t[^\t]*\treference-failed\t' "$mm/reffail.tsv")" -eq 3 ] && [ "$(grep -c $'^fib\t[^\t]*\tok\t' "$mm/reffail.tsv")" -eq 3 ] \
+  && grep -q "sieve: the gcc -O0 reference fails" "$mm/reffail.err" \
+  && pass "micro measure: a program whose reference fails has 'reference-failed' rows, and the others are measured" \
+  || fail "micro measure: reference failure (rc=$mrc): $(tail -n 3 "$mm/reffail.err")"
+# A failure at each execution, in both modes: the run stops there.
+for k in 1 2 3 4; do
+  for mode in out rc; do
+    rm -f "$mm/phase.log"
+    MPHASE_K=$k MPHASE_MODE=$mode mrun "phase$k$mode" --cc "$mm/cc-phase" --levels O1 fib
+    case $mode in out) why="other output" ;; rc) why="exit 3" ;; esac
+    [ $mrc -eq 1 ] && [ "$(grep -c $'\tmismatch\t' "$mm/phase$k$mode.tsv")" -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (.*$why)" "$mm/phase$k$mode.err" \
+      && [ "$(tail -n 1 "$mm/phase.log")" = "$k" ] \
+      && pass "micro measure: a failure ($mode) at execution $k of 4 is 'mismatch', and stops the build's measurement" \
+      || fail "micro measure: failure $mode at execution $k (rc=$mrc): $(tail -n 2 "$mm/phase$k$mode.err") $(tr '\n' ' ' < "$mm/phase.log" 2> /dev/null)"
+  done
+done
+rm -f "$mm/phase.log" "$mm/hang.pid"
+MPHASE_K=4 mrun script --cc "$mm/cc-phase" --levels O1 fib
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: no-size" "$mm/script.err" \
+  && pass "micro measure: an executable whose size cannot be read is 'no-size'" || fail "micro measure: no size (rc=$mrc): $(tail -n 2 "$mm/script.err")"
+mrc=0; MPHASE_K=2 MPHASE_MODE=hang PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" --reps 1 --timeout 2 --cc "$mm/cc-phase" --levels O1 --out "$mm/phang.tsv" fib 2> "$mm/phang.err" || mrc=$?
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: timeout" "$mm/phang.err" && [ -s "$mm/hang.pid" ] && ! kill -0 "$(cat "$mm/hang.pid")" 2> /dev/null \
+  && pass "micro measure: a program hanging under perf is 'timeout', and perf's child is killed" || fail "micro measure: perf timeout (rc=$mrc)"
+# An interruption kills the running program's group too. (An
+# asynchronous command ignores SIGINT; restore it before the exec.)
+rm -f "$mm/hang.pid"
+MPHASE_K=1 MPHASE_MODE=hang PATH="$mm/bin:$PATH" python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
+  "$root/bench/micro/measure.sh" --reps 1 --timeout 60 --cc "$mm/cc-phase" --levels O1 --out "$mm/int.tsv" fib 2> "$mm/int.err" &
+ipid=$!
+for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
+kill -INT "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
+[ $mrc -ne 0 ] && [ -s "$mm/hang.pid" ] && ! kill -0 "$(cat "$mm/hang.pid")" 2> /dev/null \
+  && pass "micro measure: an interrupted measurement kills the running program" || fail "micro measure: interruption (rc=$mrc)"
 mrc=0; "$root/bench/micro/measure.sh" fib fib > /dev/null 2> "$mm/dup.err" || mrc=$?
 [ $mrc -eq 2 ] && grep -q "a program is named twice" "$mm/dup.err" && pass "micro measure: a program named twice is refused" || fail "micro measure: duplicate (rc=$mrc)"
 mrc=0; (cd "$root" && CDPATH=. bench/micro/measure.sh --help > /dev/null 2>&1) || mrc=$?

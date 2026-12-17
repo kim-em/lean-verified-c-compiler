@@ -452,6 +452,9 @@ def optCode : List Mx.Instr := (selectFor (optsAt .O1) optU).funcs.flatMap fun f
 /-- The code it gives at `-O0` (no optional rule, `rulesFor`). -/
 def optCode0 : List Mx.Instr := (selectFor (optsAt .O0) optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)
 
+-- The rules themselves: none at `-O0`, `Rules.opt` at every other level.
+#guard (rulesFor (optsAt .O0)).isEmpty
+#guard [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l => (rulesFor (optsAt l)).length == Rules.opt.length
 -- At every nonzero level the pipeline's selection is `select`, with
 -- `Rules.opt`; at `-O0`, the baseline (`selectWith []`).
 #guard [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>

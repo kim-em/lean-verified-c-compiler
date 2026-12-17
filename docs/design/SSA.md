@@ -1913,9 +1913,9 @@ same theorem.
 
 ### 8.1 The chain
 
-With `gs = lcs.map linearise`, `gs' = gs.map ssa`, `ms = gs'.map select`
-(since milestone 8's PR 1a, `ms = selUnits (rulesOf os) gs'`, each unit
-with its own options' rules),
+With `gs = lcs.map linearise`, `gs' = gs.map ssa`, `ms = selUnits (rulesOf os) gs'`
+(each unit selected with its own options' rules; before milestone 8's
+PR 1a, `ms = gs'.map select`),
 `ms₁ = ms.map Alloc.unit`, `ms₂ = ms₁.map Destruct.unit`, emitted with
 `place`:
 

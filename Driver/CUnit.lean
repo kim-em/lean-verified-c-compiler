@@ -127,9 +127,9 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
   -- The one profile there is (`C.Profile.base`): every accepted flag
-  -- selects it (`Codegen.profile`), so the standalone check needs no
-  -- record of the flags; the unit record carries the profile once it
-  -- has a second value.
+  -- selects it (`Codegen.profile`), so the profile needs no separate
+  -- discriminator; the unit record carries it once it has a second
+  -- value. The level is the one given (`o.codegen.optLevel`).
   | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) VerifiedCC.C.Profile.base o.codegen.optLevel p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified

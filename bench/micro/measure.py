@@ -3,32 +3,41 @@
 """The micro suite's measurement (docs/design/OPT.md, sections 4.1 and 7).
 
 bench/micro/measure.sh [--cc LEAN-CC] [--base-cc LEAN-CC] [--levels L,...]
-                       [--reps N] [--timeout SECS] [--out FILE] [PROGRAM...]
+                       [--reps N] [--timeout SECS] [--build-timeout SECS]
+                       [--out FILE] [PROGRAM...]
 
 Builds each program of bench/micro (default: all six; a program named
 twice is refused) with `lean-cc` at each level of `--levels` (default
 `O0,O1`; any of O0, O1, O2, O3, Os, Og), labelled `lean-cc-<L>`, with
 `gcc -O0` and `gcc -O1`, and, with `--base-cc`, with a second lean-cc at
-the same levels, labelled `base-<L>`.
+the same levels, labelled `base-<L>`. Each compile has a deadline of
+`--build-timeout` seconds (default 600).
+
+The reference output of a program is what its `gcc -O0` build prints. If
+that build cannot be built or run (exit 0 within `--timeout`), each of
+the program's rows is `reference-failed` and the others are measured.
 
 Every execution of every build (the output check, the profiled run, the
 warm-up and each timed repetition) must exit with status 0 within
-`--timeout` seconds (default 300) and print exactly what the `gcc -O0`
-executable prints. A build whose compile fails is `build-failed`; one
-whose execution fails is `mismatch` or `timeout`; one whose counters
-`perf` cannot read (`perf_event_paranoid`, a missing PMU) or reads as
-zero is `no-counters`; one whose counters were multiplexed (counted over
-less than the whole run, so scaled) is `scaled-counters`; one whose size
-`size` cannot read is `no-size`. A launch failure (a missing compiler)
-is `build-failed`. On a timeout the whole process group of the run is
-killed (`perf`'s child too). Such a row has no measurements, enters no comparison,
-and makes the script exit 1, so a partial report is never a successful
-one.
+`--timeout` seconds (default 300) and print exactly the reference
+output. Each execution runs in its own process group, which is killed
+and reaped on a timeout or an interruption (`perf`'s child too). A row's
+status is the first failure:
+* `build-failed` (the compile fails or cannot be launched),
+  `build-timeout`;
+* `launch-failed` (the executable cannot be started), `timeout`,
+  `mismatch` (another exit status or output; checked before the
+  counters, so a failing workload is reported as such);
+* `no-counters` (`perf` cannot read the counters, or reads zero; the
+  events are pinned, `instructions:uD,cycles:uD`, so a count is either
+  of the whole run or not given, never multiplexed and scaled);
+* `no-size` (`size` cannot be run or read).
+A row that is not `ok` has no measurements, enters no comparison, and
+makes the script exit 1, so a partial report is never a successful one.
 
 Per build that passes, the row reports user-space instructions and
-cycles (`perf stat -e instructions:u,cycles:u`, one run), the median wall
-time of N runs (default 5, at most 100) after a warm-up run, and the
-`.text` size (`size -A`).
+cycles (`perf stat`, one run), the median wall time of N runs (default
+5, at most 100) after a warm-up run, and the `.text` size (`size -A`).
 
 The comparisons, on standard error:
 * per lean-cc build, the geometric mean over the programs of its
@@ -38,11 +47,14 @@ The comparisons, on standard error:
   the deciding metric of an enablement (section 7), measured at the
   level the optimisation is enabled at (pass it in `--levels`). The
   verdict is `fewer` when that mean is below 0.999, `more` above
-  1.001, and `tie` otherwise; a tie is not a positive result, and a
-  comparison lacking any selected program is `inconclusive`. The
-  geometric mean over the programs of the per-program median wall-time
-  ratios is printed beside it, labelled indicative: wall time never decides, since on the
-  shared development host it moves with the host's load.
+  1.001, and `tie` otherwise (decided exactly, on the integer counts:
+  the product of the candidate's counts against the product of the
+  base's, times the cutoff to the number of programs); a tie is not a
+  positive result, and a comparison lacking any selected program is
+  `inconclusive`. The geometric mean over the programs of the
+  per-program median wall-time ratios is printed beside it, labelled
+  indicative: wall time never decides, since on the shared development
+  host it moves with the host's load.
 
 Instruction counts are the primary local metric: they barely depend on
 the host's load. The suite is not part of the benchmark protocol
@@ -62,46 +74,57 @@ import subprocess
 import sys
 import tempfile
 import time
+from fractions import Fraction
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROGRAMS = ["fib", "sieve", "matmul", "collatz", "interp", "isort"]
 LEVELS = ["O0", "O1", "O2", "O3", "Os", "Og"]
+EVENTS = ["instructions:uD", "cycles:uD"]
+LOW, HIGH = Fraction(999, 1000), Fraction(1001, 1000)
 
 
 class Failed(Exception):
-    """An execution that did not exit 0 with the reference output in time."""
+    """A build or execution that failed; `status` is the row's."""
 
-    def __init__(self, status):
+    def __init__(self, status, detail=""):
         super().__init__(status)
         self.status = status
+        self.detail = detail
 
 
-def build(cmd, out):
+def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-failed"):
+    """Run argv in its own process group, its output captured. On a
+    timeout or an interruption, kill the whole group and reap it."""
     try:
-        r = subprocess.run(cmd + ["-o", out], capture_output=True, text=True)
-    except OSError as e:  # a missing compiler or interpreter
-        return False, f"cannot run {cmd[0]}: {e}"
-    return r.returncode == 0, r.stderr
-
-
-def run_group(argv, timeout):
-    """Run argv in its own process group; on timeout kill the whole group
-    (perf's child too) and reap it."""
-    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    except OSError as e:
+        raise Failed(launch_status, f"cannot run {argv[0]}: {e}")
     try:
-        out, _ = p.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
+        out, err = p.communicate(timeout=timeout)
+    except BaseException as e:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         p.communicate()
-        raise Failed("timeout")
-    return p.returncode, out
+        if isinstance(e, subprocess.TimeoutExpired):
+            raise Failed(timeout_status, f"no result in {timeout} s")
+        raise
+    return p.returncode, out, err
+
+
+def build(cmd, out, timeout):
+    rc, _, err = run_group(cmd + ["-o", out], timeout, "build-timeout", "build-failed")
+    if rc != 0:
+        lines = err.decode(errors="replace").strip().splitlines()
+        raise Failed("build-failed", lines[-1] if lines else f"exit {rc}")
 
 
 def run_checked(argv, ref, timeout):
     """Run argv; it must exit 0 within timeout and print ref."""
-    rc, out = run_group(argv, timeout)
+    rc, out, _ = run_group(argv, timeout)
     if rc != 0 or out != ref:
-        raise Failed("mismatch")
+        raise Failed("mismatch", f"exit {rc}" if rc != 0 else "other output")
 
 
 def perf(exe, ref, timeout, d):
@@ -109,30 +132,23 @@ def perf(exe, ref, timeout, d):
     csv = os.path.join(d, "perf.csv")
     if os.path.exists(csv):
         os.remove(csv)
-    rc, out = run_group(["perf", "stat", "-x,", "-o", csv, "-e", "instructions:u,cycles:u", exe], timeout)
+    rc, out, _ = run_group(["perf", "stat", "-x,", "-o", csv, "-e", ",".join(EVENTS), exe], timeout)
+    # perf stat exits with the child's status and passes its output
+    # through: the workload's failure first.
+    if rc != 0 or out != ref:
+        raise Failed("mismatch", f"profiled run: exit {rc}" if rc != 0 else "profiled run: other output")
     vals = {}
     if os.path.exists(csv):
         with open(csv) as f:
             for line in f:
                 # value,unit,event,running time,running percentage,...
                 fs = line.strip().split(",")
-                if len(fs) > 4 and fs[0].isdigit():
-                    try:
-                        pct = float(fs[4])
-                    except ValueError:
-                        pct = 0.0
-                    vals[fs[2]] = (int(fs[0]), pct)
-    i, c = vals.get("instructions:u"), vals.get("cycles:u")
-    # Positive counts, each counted over the whole run: a multiplexed
-    # (scaled) reading is an estimate, not a count.
-    if i is None or c is None or i[0] <= 0 or c[0] <= 0:
-        raise Failed("no-counters")
-    if i[1] < 100.0 or c[1] < 100.0:
-        raise Failed("scaled-counters")
-    # perf stat exits with the child's status and passes its output through.
-    if rc != 0 or out != ref:
-        raise Failed("mismatch")
-    return i[0], c[0]
+                if len(fs) > 2 and fs[0].isdigit():
+                    vals[fs[2]] = int(fs[0])
+    i, c = vals.get(EVENTS[0]), vals.get(EVENTS[1])
+    if i is None or c is None or i <= 0 or c <= 0:
+        raise Failed("no-counters", "perf gave no positive count for both events")
+    return i, c
 
 
 def wall(exe, ref, reps, timeout):
@@ -146,14 +162,33 @@ def wall(exe, ref, reps, timeout):
 
 
 def text_bytes(exe):
-    r = subprocess.run(["size", "-A", exe], capture_output=True, text=True)
+    try:
+        r = subprocess.run(["size", "-A", exe], capture_output=True, text=True)
+    except OSError as e:
+        raise Failed("no-size", f"cannot run size: {e}")
     if r.returncode != 0:
-        raise Failed("no-size")
-    return sum(int(l.split()[1]) for l in r.stdout.splitlines() if l.split()[:1] == [".text"])
+        raise Failed("no-size", r.stderr.strip())
+    try:
+        return sum(int(l.split()[1]) for l in r.stdout.splitlines() if l.split()[:1] == [".text"])
+    except (IndexError, ValueError):
+        raise Failed("no-size", "unreadable .text size")
 
 
 def geomean(xs):
     return math.exp(sum(math.log(x) for x in xs) / len(xs))
+
+
+def verdict(pairs):
+    """Exactly: prod(num) / prod(den) against the cutoffs to the n-th power."""
+    n = len(pairs)
+    num = math.prod(p[0] for p in pairs)
+    den = math.prod(p[1] for p in pairs)
+    r = Fraction(num, den)
+    if r < LOW ** n:
+        return "fewer"
+    if r > HIGH ** n:
+        return "more"
+    return "tie"
 
 
 def main():
@@ -163,13 +198,15 @@ def main():
     ap.add_argument("--levels", default="O0,O1")
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--timeout", type=int, default=300)
+    ap.add_argument("--build-timeout", type=int, default=600)
     ap.add_argument("--out")
     ap.add_argument("programs", nargs="*")
     a = ap.parse_args()
     if not 1 <= a.reps <= 100:
         ap.error("--reps is from 1 to 100")
-    if not 1 <= a.timeout <= 86400:
-        ap.error("--timeout is a number of seconds from 1 to 86400")
+    for name, v in (("--timeout", a.timeout), ("--build-timeout", a.build_timeout)):
+        if not 1 <= v <= 86400:
+            ap.error(f"{name} is a number of seconds from 1 to 86400")
     levels = a.levels.split(",")
     if any(l not in LEVELS for l in levels) or len(set(levels)) != len(levels):
         ap.error(f"--levels is a list of distinct levels among {','.join(LEVELS)}")
@@ -192,30 +229,27 @@ def main():
         for p in progs:
             src = os.path.join(HERE, p + ".c")
             ref_exe = os.path.join(d, p + "-ref")
-            ok, err = build(["gcc", "-O0", "-w", src], ref_exe)
-            if not ok:
-                sys.exit(f"measure: gcc -O0 cannot build {p}: {err.strip()}")
             try:
-                rc, ref = run_group([ref_exe], a.timeout)
-            except Failed:
-                sys.exit(f"measure: the gcc -O0 build of {p} does not finish in {a.timeout} s")
-            if rc != 0:
-                sys.exit(f"measure: the gcc -O0 build of {p} exits {rc}")
+                build(["gcc", "-O0", "-w", src], ref_exe, a.build_timeout)
+                rc, ref, _ = run_group([ref_exe], a.timeout)
+                if rc != 0:
+                    raise Failed("reference-failed", f"exit {rc}")
+            except Failed as e:
+                print(f"measure: {p}: the gcc -O0 reference fails ({e.status}: {e.detail}); its rows are not measured",
+                      file=sys.stderr)
+                rows += [[p, name, "reference-failed", "", "", "", ""] for name, _ in builds]
+                continue
             for name, cmd in builds:
                 exe = os.path.join(d, f"{p}-{name}")
-                ok, err = build(cmd + [src], exe)
-                if not ok:
-                    rows.append([p, name, "build-failed", "", "", "", ""])
-                    print(f"measure: {p} {name}: {err.strip().splitlines()[-1] if err.strip() else 'failed'}", file=sys.stderr)
-                    continue
                 try:
+                    build(cmd + [src], exe, a.build_timeout)
                     run_checked([exe], ref, a.timeout)
                     i, c = perf(exe, ref, a.timeout, d)
                     w = wall(exe, ref, a.reps, a.timeout)
                     t = text_bytes(exe)
                 except Failed as e:
                     rows.append([p, name, e.status, "", "", "", ""])
-                    print(f"measure: {p} {name}: {e.status}", file=sys.stderr)
+                    print(f"measure: {p} {name}: {e.status}" + (f" ({e.detail})" if e.detail else ""), file=sys.stderr)
                     continue
                 meas[(p, name)] = (i, w)
                 rows.append([p, name, "ok", str(i), str(c), str(w), str(t)])
@@ -228,34 +262,34 @@ def main():
         sys.stdout.write(text)
     complete = all(r[2] == "ok" for r in rows)
 
-    def ratio(num, den, k):
-        # Only over the programs both builds measured; a partial
-        # comparison is named so (and the script exits 1).
-        xs = [meas[(p, num)][k] / meas[(p, den)][k] for p in progs if (p, num) in meas and (p, den) in meas]
-        if not xs:
-            return "no programs measured by both"
-        part = "" if len(xs) == len(progs) else f" (PARTIAL: {len(xs)} of {len(progs)} programs)"
-        return geomean(xs), part
+    def pairs(num, den, k):
+        return [(meas[(p, num)][k], meas[(p, den)][k]) for p in progs if (p, num) in meas and (p, den) in meas]
+
+    def part(ps):
+        return "" if len(ps) == len(progs) else f" (PARTIAL: {len(ps)} of {len(progs)} programs)"
+
     for name, _ in builds:
         if name == "gcc-O1":
             continue
-        r = ratio(name, "gcc-O1", 0)
+        ps = pairs(name, "gcc-O1", 0)
         print(f"measure: {name} instructions / gcc-O1, geometric mean: " +
-              (r if isinstance(r, str) else f"{r[0]:.3f}{r[1]}"), file=sys.stderr)
+              (f"{geomean([x / y for x, y in ps]):.3f}{part(ps)}" if ps else "no programs measured by both"),
+              file=sys.stderr)
     if a.base_cc:
         for l in levels:
-            r = ratio(f"lean-cc-{l}", f"base-{l}", 0)
-            if isinstance(r, str):
-                print(f"measure: {l}: candidate / base instructions: {r}", file=sys.stderr)
+            ps = pairs(f"lean-cc-{l}", f"base-{l}", 0)
+            if not ps:
+                print(f"measure: {l}: candidate / base instructions: inconclusive (no programs measured by both)",
+                      file=sys.stderr)
                 continue
-            g, part = r
+            g = geomean([x / y for x, y in ps])
             # A verdict only over every selected program: a partial
             # comparison is diagnostic data, not a decision.
-            verdict = "inconclusive" if part else "fewer" if g < 0.999 else "more" if g > 1.001 else "tie"
-            w = ratio(f"lean-cc-{l}", f"base-{l}", 1)
-            ws = w if isinstance(w, str) else f"{w[0]:.3f}"
-            print(f"measure: {l}: candidate / base instructions, geometric mean {g:.4f}{part}: {verdict}; "
-                  f"wall time, geometric mean of the per-program median ratios, {ws} (indicative only, never deciding)", file=sys.stderr)
+            v = "inconclusive" if part(ps) else verdict(ps)
+            ws = pairs(f"lean-cc-{l}", f"base-{l}", 1)
+            print(f"measure: {l}: candidate / base instructions, geometric mean {g:.4f}{part(ps)}: {v}; "
+                  f"wall time, geometric mean of the per-program median ratios, "
+                  f"{geomean([x / y for x, y in ws]):.3f} (indicative only, never deciding)", file=sys.stderr)
     print("measure: wall times are indicative only (not protocol-grade)", file=sys.stderr)
     if not complete:
         print("measure: some builds were not measured; the report is incomplete", file=sys.stderr)

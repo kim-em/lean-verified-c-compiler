@@ -235,6 +235,18 @@ expect_refused "a level-dependent unit's record at another level" "compiles to o
   --check-ast-record=lvs0.rec lvs.o
 expect_refused "a level-independent unit's record at another level" "names another tag, optimisation level or assembly" \
   --check-ast-record=lvf0.rec lvf.o
+# A level missing, of another type, or not one lean-cc knows (O4, o1).
+for m in 'del:has no member '"'"'config.codegen.optLevel'"'"'' 'num:'"'"'config.codegen.optLevel'"'"' is not a string' \
+         'null:'"'"'config.codegen.optLevel'"'"' is not a string' 'O4:optimisation level is not one this lean-cc compiles at' \
+         'o1:optimisation level is not one this lean-cc compiles at'; do
+  k=${m%%:*}; py '
+import json, sys
+r = json.load(open("lvf.rec")); cg = r["config"]["codegen"]; k = sys.argv[1]
+if k == "del": del cg["optLevel"]
+else: cg["optLevel"] = {"num": 1, "null": None}.get(k, k)
+open("lvbad.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")' "$k"
+  expect_refused "a record whose level is $k" "${m#*:}" --check-ast-record=lvbad.rec lvf.o
+done
 # Provenance the note does not have: another dialect.
 py '
 import json

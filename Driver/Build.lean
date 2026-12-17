@@ -2175,9 +2175,10 @@ frame pointer (frames are addressed from `%rsp`), gives every definition
 default visibility in `.text`, `.data` or `.bss`, contains no debug
 information, no CFI and no `.ident`, and gives no library
 function its library semantics (the driver adds the unit's record, a
-non-allocated note with its source path and optimisation level,
-`UnitRecord.noteAsm`; the level is the one code-generation flag it
-records, the one at which a replay recompiles the unit). So it honours every setting except: debug
+non-allocated note, `UnitRecord.noteAsm`, with its source path, its PIE
+level and its optimisation level: a replay preprocesses the unit with
+the PIE level's macros and compiles it at the optimisation level). So it
+honours every setting except: debug
 information, a visibility other than `default`, per-function or
 per-object sections, keeping the frame pointer, either kind of unwind
 tables, `-fexceptions` and `-fno-plt`. -/
