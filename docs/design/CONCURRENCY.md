@@ -591,10 +591,12 @@ anyway; section 5.3 and 7.2 give the argument.
 
    Each refusal's message names the type's size and alignment. A
    `char[3]` is not a fixture, because the pinned frontend's
-   `atomicObjArg` already rejects a pointer to an array. The accepted
-   controls are `__atomic_load` on an `int`, `__atomic_store` on
-   naturally aligned 16-byte ordinary storage, and `__atomic_load` on
-   a 24-byte structure (the lock path); `atomic_store` on a 16-byte
+   `atomicObjArg` already rejects a pointer to an array. Until kim-em/lean-c-frontend#228 reports
+   sites, the accepted controls are inline or sized operations (an
+   `__atomic_load_n` on an `int`, `__atomic_load_16` on naturally
+   aligned 16-byte ordinary storage); after it, the generic forms join
+   them, among them `__atomic_load` on a 24-byte structure (the lock
+   path), whose final-link fixture is post-#228; `atomic_store` on a 16-byte
    `_Atomic` structure of alignment 16 joins them after R13 (4.2). 1.4 lists the refusal, and
    supporting odd-size atomics without a dedicated block is open
    (section 12).
@@ -829,6 +831,18 @@ anyway; section 5.3 and 7.2 give the argument.
    `cnd_wait` or `cnd_timedwait` at depth above 1 is outside the C17
    corollary (6.2), because C17 may require the wait to release the
    mutex, and POSIX warns that it may not.
+29. **Reinitialising a completed `once_flag` reruns its function
+   (follows the pinned runtime).** 7.26.2.1p2 says that `call_once`
+   calls `func` "only the first time `call_once` is called with that
+   value of `flag`". A program's ordinary write of `ONCE_FLAG_INIT`'s
+   bytes to a completed flag, in the same lifetime, does not change the
+   pointer, so C17 promises no second call. The pinned glibc calls the
+   function again (observed: assigning the value of a separate
+   `ONCE_FLAG_INIT` flag after a completed call reruns the
+   initialiser). The design follows it (2.2). It binds only the
+   runtime. An execution that takes this reset path is outside the C17
+   corollary (6.2); a fresh object at a reused address is not a reset
+   and stays in.
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -1086,7 +1100,17 @@ call into the units at `start` with argument `arg`. So:
      caller's block), so ending them early is **a pinned-runtime
      restriction**, 1.2 item 21. Then the contract lets the environment
      call in the TSS destructors on the thread, as ordinary `callIn`s,
-     while its **thread-local** objects live. A destructor that uses a
+     while its **thread-local** objects live. **A destructor that is
+     not in the verified units** (registered by a unit, but defined in
+     a separately compiled component) is not a `callIn`, since
+     `CallInTarget` requires a definition in the units. It runs entirely
+     in the environment, as a foreign start routine does (2.1, below):
+     the contract performs its effects as environment operations and
+     counts its completion in the pass, with no `callIn`, `retOut` or
+     `envBad`. Exit handlers that are foreign are run the same way. A
+     mixed-unit test registers a foreign destructor and a foreign
+     `atexit` handler, and checks that the pass counts and the exit
+     completes. A destructor that uses a
      pointer to one of the thread's former locals uses a dead object,
      which is undefined (6.2.4p2); a test passes such a pointer through
      TSS and expects `wrong`. **The keys are contract
@@ -1133,7 +1157,13 @@ call into the units at `start` with argument `arg`. So:
      destructors and values remain, it repeats the pass, **at most
      `TSS_DTOR_ITERATIONS` passes in all, the first one counted**
      (7.26.5.5p3, 7.26.1p3: the maximum number of invocations; 4 on the
-     pinned glibc). A test's destructor re-arms itself every time and is
+     pinned glibc). **A `thrd_exit` from inside a destructor restarts
+     the passes** on the pinned glibc: in a probe, a destructor that
+     re-arms its key and calls `thrd_exit(9)` on its fourth invocation
+     is invoked four more times, and the join returns 9, not the start
+     routine's 7. The cap therefore applies per sequence of passes, and
+     the nested `thrd_exit` result replaces the earlier one; the exact
+     contract is section 12's (round 106). A test's destructor re-arms itself every time and is
      called exactly `TSS_DTOR_ITERATIONS` times; another calls `tss_get`
      before any `tss_set`, on an existing thread and on a newly spawned
      one, and expects null. A test's destructor reads
@@ -1646,14 +1676,17 @@ harness checks it at startup.
   ordinary write, not the environment's history. Over a completed
   generation with no waiter left, and ordered after its completion, it
   starts a new generation (`fresh = true`), so the next `call_once` runs
-  the initialiser again, as the pinned glibc does (observed:
+  the initialiser again, as the pinned glibc does (departure 1.2.29; observed:
   assigning the value of a separate `ONCE_FLAG_INIT` flag after a
   completed call reruns the initialiser). Over a claimed generation, or
   unordered with the completion, it is a representation mismatch
   (item 3 above) and `wrong`, and so are any other bytes. Tests restore
   a completed flag's bytes with an ordinary write and check that the
   initialiser does not run again, and assign a fresh `ONCE_FLAG_INIT`
-  flag's value after a completed call and check that it does. So a mutex destroyed and
+  flag's value after a completed call and check that it does, and an
+  unordered reinitialisation and one over a claimed generation, which
+  are a mismatch. The rerun departs from 7.26.2.1p2 (1.2.29), and
+  docs/C-SEMANTICS.md records it as a departure. So a mutex destroyed and
   initialised again in the same storage, without the C object's
   lifetime ending, has a new key, and inherits none of the old
   initialisation's releases. The same holds for a new mutex at the
@@ -2401,7 +2434,13 @@ thread is started". So:
   zero. A test sets the parent's `errno` to 19 and has a new worker
   return `errno == 0`, and checks 1. A test reads `errno` first thing in `main`
   and checks zero. `tlsShare` creates the block with the slot's bytes and with
-  those records (origin `prog`). So if A overflows `strtol` before it
+  those records, **each with the origin it was made with**: each
+  `tlsPriv` access records its origin (`prog` for a library call made
+  on the program's behalf, `env` for a foreign worker's call on its own
+  account), and sharing keeps it. So a foreign worker that overflows
+  `strtol` in `envTop` and then publishes `&errno` through a compiled
+  callback with a relaxed store gives a compiled peer's unordered read
+  `envWrong`, and a test runs that schedule. So if A overflows `strtol` before it
   first takes `&errno`, and then publishes the pointer with a relaxed
   store, B's read races with the library's write; with a
   release/acquire hand-off it does not. The read records matter in
@@ -5861,6 +5900,10 @@ execution only under these hypotheses, each stated in 3.1:
   mutex held at depth above 1 (1.2.28): the pinned wait keeps the
   mutex, so a peer's lock can wait in the model where C17 may let it
   proceed;
+- no `call_once` in it runs its function again after a program write
+  of `ONCE_FLAG_INIT`'s bytes reset a completed flag in the same
+  lifetime (1.2.29), which C17 7.26.2.1p2 forbids; a fresh flag at a
+  reused address is not such a reset;
 - the corollary is about **memory-model consistency**, not about the
   library's results: an execution that relies on a documented runtime
   departure (the `aligned_alloc` answer for an unsupported alignment,
@@ -6847,3 +6890,10 @@ the pinned runtime, writes the contract and adds the regression.
   the list is skipped by both. The held-memory-stream regression of
   round 103 should be extended to normal exit, with a worker holding
   that stream's lock, and expect the exit not to block.
+- **Round 106, finding 1: `thrd_exit` inside a TSS destructor.** On the
+  pinned glibc a destructor that re-arms its key and calls `thrd_exit(9)`
+  on its fourth invocation restarts the destructor passes (four more
+  invocations), and the join returns 9 rather than the start routine's
+  7. The termination contract should state the restart, how the cap
+  counts across it, and which result the join delivers, with that
+  regression.
