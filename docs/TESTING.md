@@ -272,7 +272,9 @@ keywords `char`, `signed`, `unsigned` and `sizeof`, as `--allow ints` does
 too with more (casts to them stay refused without `ints`). It also admits unprefixed string literals, in two places only:
 - as the whole initialiser of a `char`, `signed char` or `unsigned char`
   array whose bound is either absent or an integer constant the literal
-  fits (its null aside);
+  fits (its null aside), in decimal, octal or hexadecimal, with any
+  suffix (GNU binary constants such as `0b10` are refused, as the
+  generator never writes them);
 - as the operand of `sizeof`.
 It does not admit character literals, prefixed literals (`u8`, `L`, `u`,
 `U`, which the real intake accepts as array initialisers) or escapes

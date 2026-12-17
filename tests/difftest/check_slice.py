@@ -342,8 +342,17 @@ def str_context_ok(toks, i, starts=None, block=None):
     if j - 1 - p >= 0 and toks[j - 1 - p][2] == "sizeof":
         # A postfix `++`, `--` or call applies to the array itself
         # (`sizeof ("x")++`, expr.not-modifiable); a subscript is allowed.
-        if e + 1 + p < len(toks) and toks[e + 1 + p][2] in ("++", "--", "("):
+        q = e + 1 + p
+        if q < len(toks) and toks[q][2] in ("++", "--", "("):
             return False
+        if q < len(toks) and toks[q][2] == "[":
+            # One subscript gives a `char`: nothing but `++` or `--` may
+            # follow (`sizeof "x"[0][0]`, `sizeof "x"[0]()` are refused).
+            q = skip_group(toks, q)
+            while q < len(toks) and toks[q][2] in ("++", "--"):
+                q += 1
+            if q < len(toks) and toks[q][2] in ("[", "("):
+                return False
         return all(str_units(t[2]) is not None for t in toks[j:e + 1])
     # The run of literals is the whole initialiser: `] = "..." ;` (or `,`),
     # `] = {"..."}` (or `{"...",}`); not `{"hi"[0]}`, an element indexing

@@ -951,6 +951,10 @@ def run(d):
       and all(bool(check_slice.check(x, ("strinit",))) for x in (
           "int a[2U];\n", "char s[1u] = \"ab\";\n", "char s[0x4000000000000000] = \"x\";\n",
           "void f(void) { char s[0x8000000000000000] = \"x\"; }\n")))
+    t("lexical slice check: one subscript of a sizeof literal, then only ++ or -- (round 29)",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "int f(void) { return sizeof \"x\"[0][0]; }\n", "int f(void) { return sizeof \"x\"[0](); }\n"))
+      and not check_slice.check("int f(void) { return sizeof \"x\"[0]++ + sizeof (\"ab\")[0]; }\n", ("strinit",)))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",
