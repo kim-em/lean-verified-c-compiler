@@ -56,6 +56,7 @@ summarised here, not re-argued.
 | `BitField.lean` | bit-field reads and read-modify-write stores (`Mem.BFRead`, `Mem.BFWrite`), the bounds of a bit-field's initialisation (`BFInit`) |
 | `Mem.lean` | blocks, pointer values, bytes, values, placements, loads and stores, pointer operations, sharing with the environment |
 | `Float.lean` | floating point: formats, constants, arithmetic, negation, comparisons, truth values, conversions (the C view of `lean-hardware-float`) |
+| `Complex.lean` | the complex types: values, negation, equality, truth values, GCC's multiplication and division as nondeterministic floating computations (`FComp`) |
 | `FltCompound.lean` | floating compound assignment and `++`/`--`: the constant `1.0` of each format, the nodes of the slice |
 | `Value.lean` | the slice's types, type compatibility, integer arithmetic, conversions, truth values, ABI-level values, the arguments of calls |
 | `Program.lean` | linked translation units, symbols, linking checks (`Linked.WF`), the startup memory (`InitMem`) |
@@ -76,7 +77,7 @@ summarised here, not re-argued.
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
 | `LinkAttrs.lean` | GNU linkage attributes and inline-only definitions: symbol resolution (`Linked.Resolves`) and the semantics of units that have them (`openLTSA`, `closedLTSA`) |
 | `Tls.lean` | thread storage duration: the threads' instances of the thread-local objects (`TlsMap`, `TlsInstance`), the designation of a name by the evaluating thread (`Linked.resolveIn`), the end of a thread (`TlsExit`) |
-| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsBuiltins2.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean`, `SemTestsEnumAbi.lean` | definitions-only regression tests (see *Validation*) |
+| `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsBuiltins2.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsComplex.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean`, `SemTestsAtomics.lean`, `SemTestsEnumAbi.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsLinkAttrs.lean` | definitions-only regression tests of symbol resolution |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean`, `SemTestsLinkAttrsFrontend.lean`, `SemTestsAtomicsFrontend.lean`, `SemTestsEnumAbiFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
@@ -117,14 +118,26 @@ globals, external calls and callbacks.
 Precisely, the expression nodes with rules are: variables, integer
 constants and `float` and `double` constants, the conversions `lvalue`,
 `arrayDecay`, `functionDecay`, `intPromotion`, `usualArith`,
-`defaultArgPromotion`, `assign`, `cast` (between integer types, and
-between `float`, `double` and the integer types, and a `cast` to the
+`defaultArgPromotion`, `assign`, `cast` (between integer types;
+between `float`, `double` and the integer types; between `float
+_Complex` or `double _Complex` and each other, those real types or the
+integer types, as for `assign`, while under `usualArith` a complex
+operand converts only to a complex type, never discarding an imaginary
+part, and for `+`, `-`, `*` and `/` a real operand stays real, though it
+may widen to another real type (`float x + double _Complex z` converts
+`x` to `double`), 6.3.1.8p1, while for `==`, `!=` and the arms of `?:`
+it converts to the complex type (`z == x`, `c ? z : x`; 6.5.9p4,
+6.5.15p5);
+*Complex types*, though the intake refuses complex types; and a `cast` to the
 operand's own pointer or structure type: *Small constructs*), `toBool`,
 `nullToPointer`, `pointerToInt`, `intToPointer`, `pointerToPointer`,
 `toVoid`; `unary`, `logNot`, `arith` and `cmp` on integers and on
 `float` and `double` (*Floating point*: of the `unary` operators only `-`,
 not `long double`, and no
-floating `%`), `cmp` on pointers,
+floating `%`) and on `float _Complex`
+and `double _Complex` (*Complex types*: `+ - * /`, unary `-`, `==` and
+`!=`), complex constants, `__real__`/`__imag__` (`complexPart`) and
+`__builtin_complex`, `cmp` on pointers,
 `ptrAdd`, `ptrDiff`, `logAnd`,
 `logOr`, `cond`, `comma`, `deref`, `addrOf`, `assign`, `compoundAssign`,
 `ptrCompoundAssign`, `incDec`, `ptrIncDec` (`compoundAssign` and `incDec`
@@ -246,6 +259,8 @@ storage*) ahead of the compiler, whose intake still refuses it.
 * `f32 b`, `f64 b`: a `float` or `double`, its IEEE 754 binary32 or
   binary64 bit pattern (*Floating point*). Every NaN keeps its sign and
   payload.
+* `c32 re im`, `c64 re im`: a `float _Complex` or `double _Complex`, the
+  bit patterns of its real and imaginary parts (*Complex types*).
 * `void`: the value of an expression of type `void`.
 * `agg bs`: a structure or union, its object representation: its
   `objSize` bytes, padding and indeterminate bytes included (*Structures
@@ -720,11 +735,13 @@ The varargs builtins (`va_start`, `va_end`, `va_copy`) and `va_arg`
 have rules: *Variadic functions*. The object sizes and the overflow
 predicates have rules of their own (*Object sizes, overflow predicates
 and the checking functions*), and so do `__builtin_fabs` and
-`__builtin_sqrt` (*Floating builtins*). The other builtins
-(`__builtin_va_arg_pack`, `__builtin_complex` and the embedder's) are
-outside the slice (`Slice`, `ExprNode.forbidden?`: `slice.builtin` for
-the varargs packs and the embedder's builtins, `slice.complex` for
-`__builtin_complex`), and outside the semantics
+`__builtin_sqrt` (*Floating builtins*). `__builtin_complex` has a rule
+too, `Red.builtinComplex` (*Complex types*): `kidsOf` unfolds it, so its
+operands are evaluated, with the same conflict checks as any operator's;
+the intake still refuses it, like every complex form (`Slice`,
+`ExprNode.forbidden?`: `slice.complex`). The other builtins
+(`__builtin_va_arg_pack` and the embedder's) are outside the slice
+(`slice.builtin`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated
 and an execution that reaches one is stuck, not undefined in an operand
 (`unsupported_builtin_stuck`). The same holds for a byte swap or bit
@@ -784,8 +801,9 @@ This part (builtins2) gives a semantics to `__builtin_object_size` and
 `__builtin_fabs` and `__builtin_sqrt` (under *Floating point*, *Floating
 builtins*), and the contract shape of the checking functions. It leaves
 without a rule the varargs builtins, `__builtin_va_arg_pack` and
-`__builtin_va_arg_pack_len`, `__builtin_complex` and the embedder's
-builtins. The intake still refuses all of these (`Frontend/Slice`:
+`__builtin_va_arg_pack_len`, and the embedder's builtins
+(`__builtin_complex` has its own rule, `Red.builtinComplex`, under
+*Complex types*). The intake still refuses all of these (`Frontend/Slice`:
 `slice.builtin` for the object sizes and the overflow predicates,
 `slice.expr` for `fabs` and `sqrt`), so no compiled program reaches the
 new rules yet. Semantics tests:
@@ -2209,6 +2227,415 @@ undefined first, so that `-Werror` does not reject the redefinition),
 with a test that checks the two paths' macros together
 (docs/design/FLOATS.md, section 3).
 
+## Complex types (`Complex.lean`, milestone 4)
+
+`float _Complex` and `double _Complex` (C17 6.2.5p11) have the
+representation and alignment of an array of two elements of the
+corresponding real type, the real part first (6.2.5p13; they are not
+array types): 8 bytes aligned to 4, and 16 aligned to 8 (the frontend's
+`Target.complexLayout`; `layout`). A value is its two parts' bit patterns
+(`Val.c32`, `Val.c64`), each a value of the real type's format
+(*Floating point*); a load reads the bytes as the two patterns, real
+first, without canonicalising (`Chunk.cplx`, `Decode.cplx`,
+`cplxOfBytes`), and a store writes them (`Mem.encode`; `encode_parts`,
+`decode_parts`). `long double _Complex` has no values here, on every
+target (`cplxFmt`; the frontend refuses it as a value): on the default
+one, as `long double` has none (no size or chunk); and also where `long
+double` has the format of a `double` (`x86_64_linux_ldbl64`), although
+there a real `long double` does have a size, a chunk and values (it is
+only kept from the environment boundary, `abiFmt`), while `long double
+_Complex` has none (`layout_ldbl64`).
+The operations follow Annex G as GCC applies it by default (`-O0`, no
+`-ffast-math`, `-fcx-fortran-rules` or `-fcx-limited-range`), where GCC
+departs from Annex G too (**model choice**, GCC compatibility:
+`(FLT_MAX + FLT_MAX i)/(∞ + ∞i)` is `NaN + 0i` as GCC 14 computes it,
+the binary32 recovery's sum overflowing before its product with zero,
+though G.5.1p4 asks for a complex zero; `annexG_f32_overflow`), as
+lean-c-frontend's `docs/AST.md` (*Complex arithmetic*) and `docs/INTERP.md`
+(*Complex multiplication and division*, the agreed profile entry,
+lean-c-frontend issue #11) describe them, which match GCC 13 and 15 on
+x86-64 (the frontend's tests), except at three boundaries of `double
+_Complex` division, where the semantics follows GCC (**model choice**:
+GCC 14's results, measured black-box, not the profile entry's; below,
+and lean-c-frontend issue #145); older GCCs differ in both formats:
+GCC 11's libgcc divides `double _Complex` without the scaling, so
+`(DBL_MAX + DBL_MAX i)/(DBL_MAX + DBL_MAX i)` is `NaN + 0i` there and
+`1 + 0i` here, and divides `float _Complex` in binary32, without the
+widening to binary64, so a run-time `(FLT_MAX + FLT_MAX i)/(FLT_MAX +
+FLT_MAX i)` is `NaN + 0i` with the host's GCC 11.5 at `-O0` and `1 +
+0i` here and with GCC 14 (both checked black-box on x86-64). The semantics does not claim
+Annex G conformance (docs/PROFILE.md); like the floats' operations, its
+results are those of a GCC-compiled program in the profile's dialect.
+
+* **Constants** (6.4.4.2; GNU imaginary constants): the frontend's two
+  bit patterns, in the format of the type's parts (`Red.complexConst`,
+  `complexConst_double`); `2.0i` is `+0 + 2i` (`frontend_parts`).
+* **Parts** (GNU `__real__`, `__imag__`; lean-c-frontend `docs/AST.md`,
+  *Parts*): of a complex rvalue, its part (`Red.complexPartVal`,
+  `complexPart_rvalue`); of a complex lvalue, the part's object, the real
+  part at offset 0 and the imaginary part at the size of the real type
+  (6.2.5p13: the second element; `Red.complexPartLoc`,
+  `complexPart_lvalue`). As for a member, the operand must designate a
+  whole complex object, as far as the model's bounds see one: a range of
+  the complex type's size and alignment within the allocated block
+  (`Mem.PtrAdd` by its size); the model does not check the extent of
+  the complex subobject itself, so for `struct { double _Complex z[1];
+  double pad[2]; } s`, `&__real__ *(s.z + 1)` gives the address of
+  `pad`, though `*` on the one-past pointer is undefined (6.5.6p8), as
+  pointer arithmetic within a block is in general here:
+  `__real__ *p` with `p` pointing to an 8-byte object is undefined, as
+  `(*p)` designates no `double _Complex` (6.5.3.2p4, 6.5.6p8;
+  `complexPart_small_ub`), and so is `__real__ *p` with `p` not aligned
+  for the complex type, though the whole object fits and no access
+  follows (6.3.2.3p7: `(*p)` designates no object of that type;
+  `complexPart_misaligned_ub`). A member operand is not checked for
+  alignment, as `Red.member` checks none: for `struct
+  __attribute__((packed)) { char c; double _Complex z; } s`, `&__real__
+  s.z` is the address at offset 1, as GCC 14 gives it, and so are
+  `&__real__ ({ s.z; })`, `&__real__ *&s.z` (`*&E` is `E`, 6.5.3.2p4
+  and its footnote) and `&__real__ *((&s.z + 0) + 0)` (`isMemberLv`, the
+  forms of `lvThrough`), and so is an element of a member array
+  (`&__imag__ s.w[1]` for `double _Complex w[2]`, 6.5.2.1p2: `lvThrough`'s
+  decayed array plus an index), though the array's decay itself checks
+  the array's alignment (`Red.arrayDecay`), so a misaligned packed member
+  array is undefined before any part is designated (*Known
+  imprecisions*; `complexPart_packed_member`,
+  `complexPart_packed_stmtExpr`, `complexPart_packed_derefAddr`,
+  `frontend_member_part_forms`). A conversion of the misaligned address
+  is undefined itself, before any part is designated: `&__real__ *(const
+  double _Complex *)&s.z` is undefined (6.3.2.3p7, `Conv.ptrToPtr`;
+  `packed_qualcast_ub`), though `isMemberLv` recognises its operand. The
+  operand is recognised by its form: through a pointer object, as in
+  `p = &s.z, &__real__ *p`, the part designation is undefined, since
+  `*p` with `p` misaligned designates no complex object. An access of the part is decided by
+  the access, as for any packed member: a load or store of the `double`
+  at offset 1 asks for its type's alignment (`Mem.Load`, `Mem.Store`),
+  so it is undefined here where GCC reads and writes it. This is the
+  existing treatment of every misaligned packed scalar member (packed
+  members are outside the semantics' structures, and the intake refuses
+  packed structures), not a rule of the complex types. An ambiguous `p` (one past one object and the
+  start of another) is committed to the object after it, the one that
+  holds the whole complex object (`complexPart_amb_commits`). The
+  frontend gives `__real__ e` of a real operand as `e` itself, and
+  `__imag__ e` as `(void)e, 0` when `e` has side effects (a comma
+  expression: `e` is still evaluated, so `__imag__ f()` calls `f`), and
+  as `0` alone otherwise, with no `complexPart`: `__imag__ (*p)` with a
+  `double *p` has no dereference in the elaborated AST, so it is `0`
+  even for a null `p` (lean-c-frontend, `CFrontend/Elab/Body.lean`).
+  C17 does not specify the GNU `__imag__`, so whether its operand is
+  evaluated is the dialect's: the pinned frontend evaluates no
+  dereference there, and GCC 11 at `-O0` emits no load, so the result
+  is `0`. The dereference would be undefined (6.5.3.2p4) only if it
+  were evaluated.
+* **`__builtin_complex(x, y)`** (GCC's manual, *Other Builtins*): the
+  complex value with parts `x` and `y`, of one real type, without
+  arithmetic (`Red.builtinComplex`, `builtinComplex_pair`). Its operands
+  are unsequenced, so a conflict between them is undefined (6.5p2,
+  `builtinComplex_conflict_ub`). GCC documents it as a built-in
+  function, so it is sequenced as the other builtins are (*Builtins*,
+  `RExpr.isBuiltin`): its value settles the sequenced operators before
+  it as a call's return does, and `x += (x = 3.0, __real__
+  __builtin_complex(y, 0.0))` is defined, as `x += (x = 3,
+  __builtin_popcount(15u))` is (`builtinComplex_settles`); like them it
+  lets no pending store pass and admits no early compound read
+  (`liftThrough`, `exprEarlyOk`, `builtin_complex_holds_order`, *Deferred
+  stores and early reads*), so that read comes after the store. (GCC 14's
+  `-Wsequence-point` warns on both alike.) The sequencing is the
+  builtin's, and the semantics sees only what the frontend leaves: the
+  pinned frontend folds `__builtin_complex` of two constants into a
+  complex constant (`frontend_builtin_fold`), so `x += (x = 3.0, __real__
+  __builtin_complex(2.0, 0.0))` has no builtin and is undefined, though
+  GCC 14 gives `5.0`. C17 does not specify `__builtin_complex`, so it
+  does not classify the source expression: 6.5.16p3 (the operands of
+  `+=` are unsequenced) and 6.5p2 make undefined only the folded
+  expression, with a constant in the builtin's place. That is not a
+  refusal: the program is classified undefined (`.wrong`), so the
+  compiler may do anything with it, where the model's builtin sequencing
+  would define it. The elaboration loses the sequencing the model gives
+  the builtin, so the classification is spurious undefined behaviour.
+  This is listed with the known imprecisions. `creal` and `cimag` are library
+  functions here, not builtins: calls to the environment, which pass a
+  complex argument, so they are outside the domain (`FltCallOut`, the
+  environment boundary below) and no program of the domain calls them;
+  `__real__` and `__imag__` are the slice's way to a part.
+* **Conversions** (6.3.1.6, 6.3.1.7): an integer of at most 64 bits or a
+  real floating value converts to a complex type as to the corresponding
+  real type, with an imaginary part of `+0` (`Conv.intToCplx`,
+  `fltToCplx`; `int_to_cplx`, `flt_to_cplx`); between the complex types
+  each part converts as between the real types (`cplxToCplx`,
+  `cplx_to_cplx`); to a real floating or integer type the imaginary part
+  is discarded and the real part converted (`cplxToFlt`, `cplxToInt`,
+  `cplx_to_real`), undefined where that conversion is (an out-of-range
+  real part to an integer type, 6.3.1.4p1; `cplx_to_int_ub`). The
+  implicit conversion to a bit-field (assignment, initialiser) is to the
+  field itself (6.7.2.1p10), so its truncated real part must fit the
+  field's width, as for a real floating source (`bfFromFloat`,
+  `bf_from_cplx`, and from C source `frontend_bf_from_cplx`); an
+  explicit cast converts to its own type first. That check is of the
+  assignment and of the run-time initialisation (`Red.bfAssign`,
+  `Step.initBFV`). A static initialiser is the frontend's bytes, as every
+  static object's is (`InitBlock.objUnit`), and no rule of the semantics
+  checks it: for `static struct { unsigned a : 3; } x = {
+  __builtin_complex(8.0, 1.0) };` (a constant out of the field's range,
+  against 6.6p4) the frontend gives zero bytes, as it does for the real
+  initialiser `8.0`. The
+  integers of more than 64 bits (`__int128`, `unsigned __int128`)
+  convert the same way, through the real conversions of *Small
+  constructs* (`wideIntToFlt` to, `fltToInt` from: `Conv.wideToCplx`,
+  `cplxToWide`; `wide_to_cplx`, `cplx_to_wide`,
+  `int128_toCplx_not_low64`). An enumerated type converts as its
+  compatible integer type (`Red.convEnumFlt`, `enumFltConvTys`; *Enumerated
+  types and the floating types*). To `_Bool`
+  the conversion is `toBool` (6.3.1.2): true when either part is nonzero
+  (`cplxTruth`, `cplx_to_bool`). The usual arithmetic conversions of
+  `+ - * /` keep each operand's domain (6.3.1.8p1): a complex operand
+  converts to a complex type, a real or integer one to the real type
+  (`usualArith_keeps_domain`, `frontend_mixed`). Where the operation
+  needs one complex type, the real operand does convert to it, with an
+  imaginary part of `+0`: the operands of `==` and `!=` (`z == 1`
+  compares `z` with `1 + 0i`, 6.5.9p4), the arms of `?:` with a complex
+  and a real arm (the result has the common type, 6.5.15p5;
+  `frontend_ops`), and the right operand of an assignment (6.5.16.1p2;
+  `frontend_convs`); the default argument
+  promotions do not apply to a complex value (6.5.2.2p6 promotes only
+  `float`; `slice_convs`).
+* **Arithmetic** `+ - * /` (6.5.5, 6.5.6, G.5.1, G.5.2; `Red.carith`,
+  `CplxArith`): the frontend's `arith op complexFloat|complexDouble`, each
+  operand of the complex type or of its corresponding real type. The
+  computation is GCC's on x86-64. Off x86-64 a `double _Complex`
+  quotient by a complex value (`z / w`, `x / z`) evaluated at run time
+  is outside the slice, so it is stuck (`CplxOpOk`, `cplx_div_target`);
+  a quotient of constants the frontend folds (`(8.0 + 4.0i) / (2.0 +
+  1.0i)`, a complex constant in the AST) has no division node and is
+  not affected, while `x / (2.0 + 1.0i)` is a division and is: AArch64 GCC contracts
+  the multiply-adds of that algorithm into fused ones, which `CplxArith`
+  does not model (lean-c-frontend `docs/INTERP.md`). The quotient by a
+  real value (`z / x`, two divisions), the product, and the `float
+  _Complex` quotient (computed in binary64) are the same on both
+  targets. A real
+  operand takes part as a real value, not as a complex value with a zero
+  imaginary part (the formulas for a real and a complex operand, as GCC
+  computes them: G.5.1p2 for multiplication, G.5.1p3 for division by a
+  real operand, G.5.2p2 for addition and subtraction): `x + (a + bi)` is `(x + a) + bi`, `x - (a +
+  bi)` is `(x - a) - bi`, `x · (a + bi)` is `xa + xbi`, `(a + bi)/x` is
+  `a/x + (b/x)i`; so `1.0 + (2 - 0i)` keeps the imaginary part `-0`, where
+  `(1 + 0i) + (2 - 0i)` has `+0` (`mixed_table`). Two complex values add
+  and subtract part by part. The product of two complex values, their
+  quotient, and a real value divided by a complex one are GCC's
+  algorithms (**model choice**, GCC's: `x / z` is computed as `(x +
+  0i)/z`, by the complex division) (`cmul`, `cdiv`), exactly as
+  lean-c-frontend's `docs/INTERP.md` specifies them for x86-64, except
+  as said for `double _Complex` `/`: for `*`,
+  the products and sums of the textbook formula, then, when both parts
+  are NaN, G.5.1 Example 1's recovery of infinite factors and of an
+  overflowed product (`(∞ + NaN i)(1 + 0i)` is infinite, `muldiv`); for
+  `float _Complex` `/`, the formula in binary64 with each part narrowed,
+  then G.5.1 Example 2's recovery in binary32 on the original parts; for
+  `double _Complex` `/`, GCC's scaling by the divisor's larger part as
+  Smith's branch picks it (`|d|` if `|c| < |d|`, else `|c|`, a NaN `c`
+  included): all four parts halved when it is at least `DBL_MAX/2`;
+  multiplied by `2^52` when it is below `2^-52`, or when it is below
+  `DBL_MAX/2/2^52` and one dividend part's magnitude is below `DBL_MIN` while the
+  other is below `DBL_MAX/2/2^52`. Then Smith's algorithm, with GCC's
+  alternative formula unless the ratio's magnitude is above `DBL_MIN`,
+  each `p·q + s` a product and then a sum (no fused multiply-add), and
+  then the recovery on the scaled values (`(DBL_MAX + DBL_MAX i)/(DBL_MAX
+  + DBL_MAX i)` is `1 + 0i`, `muldiv`). The profile entry (and so the
+  pinned frontend's interpreter) differs from GCC in three places, and
+  the semantics follows GCC. The entry scales by `max(|c|, |d|)`; it
+  scales up whenever both operands' larger parts are below
+  `DBL_MAX/2/2^52`; and it takes the alternative formula only when the
+  ratio is below `DBL_MIN`. `gcc_boundaries` has a quotient for each,
+  for the ratio one in each of Smith's branches, with GCC 14's bits:
+  `(0 + DBL_MAX i)/(DBL_TRUE_MIN + DBL_EPSILON i)` is `∞ + ∞i`.
+  `tests/complex-gcc/profile.c` restates the whole profile, both formats'
+  `*` and `/` and the mixed real/complex operations (a real operand
+  taking part as a real value: `(∞ + 1i)·2.0` is `∞ + 2i`, while `(∞ +
+  1i)·(2 + 0i)` is `∞ + NaN i`, `mixed_vs_complex`), in C and compares
+  it with the compiler's results. These are cross-checks against a host
+  compiler, not lvcc's reference compiler (the pinned GCC 11 of decision
+  43, which divides without the scaling, so the profile is not its
+  arithmetic). Which division lvcc's compiled code follows is decided
+  when complex arithmetic reaches the compiler (the slice refuses complex
+  types until then), under three constraints: decision 43 points to the
+  pinned GCC 11, but C17 Annex G does not fix the algorithm, so a
+  semantics permitting the outcomes of both GCC 11's and the scaled
+  algorithm would be faithful too, as a GCC-compatibility choice
+  (**model choice**) and not as Annex G conformance: G.5.1p4 still asks
+  for a complex zero from a finite value divided by a complex infinity,
+  and `(DBL_MAX + DBL_MAX i)/(∞ + ∞i)` is `NaN + 0i` with the host's GCC
+  11.5 at `-O0` (`0 + 0i` with GCC 14), as the binary32 case already is
+  here (`annexG_f32_overflow`); lvcc's runtime routine, like this
+  semantics, is clean-room (libgcc is GPL: neither may be derived from
+  its source, only from public papers and black-box behaviour); and the
+  compiled routine must refine the semantics. With the host's
+  GCC 14.2 at `-O0` on x86-64 there is no mismatch on 20 million operand
+  quadruples (special values, the ends of the range, these boundaries,
+  random bit patterns and random powers of two; the `float` operands
+  narrowed from these, or one time in four a random binary32 pattern,
+  signalling NaNs included), nor on the fixed
+  quotients of `gcc_boundaries`, `nan_sign_scaled` and
+  `annexG_f32_overflow` and `mixed_vs_complex`, which it checks first,
+  nor on the eight mixed operations of each quadruple (`z * x`, `x *
+  z`, `z / x`, `x / z`, and `z + x`, `x + z`, `z - x`, `x - z` in both
+  orders, whose real part is computed and whose imaginary part is
+  copied or negated), nor on the parts that those copy or negate
+  (compared bit for bit, a signalling and a quiet NaN with a payload in
+  each format: `sub_copy_table`). The profile entry as
+  written had 2245 mismatches on the quadruples, as sampled before the
+  raw binary32 patterns were added. Since the C restatement could
+  agree with GCC while the Lean computation does not, the compiler's
+  bits on the first 48 quadruples of each format (`profile.c --corpus`,
+  the host's GCC 14 at `-O0`, a cross-check as above) are checked in as `gccCorpus64` and `gccCorpus32`,
+  and `gcc_corpus` runs the semantics' `cmul` and `cdiv` on them
+  (`FComp.runX86`) and compares, every NaN one value. The corpus records
+  a NaN result as the default quiet NaN and draws each operand in its
+  own statement, so it does not depend on the compiler's NaN payloads or
+  evaluation order, and `run.sh` checks the checked-in block is the
+  output of the compiler under test.
+  Each floating operation of these computations has the results the C
+  view permits (*Floating point*: the correctly rounded result where it
+  is not a NaN, any quiet NaN where it is, any result for a signalling
+  NaN operand), chosen independently (`FComp.Results`: `results_nan`,
+  `results_widen`), and the branches follow the chosen results; where no
+  choice arises the result is the correctly rounded one
+  (`carith_add_only`). The scaling keeps a NaN part as that NaN,
+  quietened, its sign and payload kept (the profile entry; x86's
+  multiplication of a NaN does so). This is not left to the NaN choice
+  rule, because the recovery reads the sign: `(-0 + 1i)/(∞ + NaN i)` has
+  the real part `+0` for a positive NaN (`nan_sign_scaled`). Never undefined, except on an indeterminate operand (no
+  rule): division by zero, overflow and invalid operations have their
+  IEEE results, then the recovery (`(1 + 1i)/(0 + 0i)` is `∞ + ∞i`,
+  `muldiv`). The kind of the operator gives the format: a
+  `complexFloat` operation on `double _Complex` values has no step
+  (`carith_mismatch`). Conflicting unsequenced accesses in the operands
+  are undefined, as for real operands (6.5p2, `carith_conflict_ub`).
+  The run of `cmul` and `cdiv` that takes x86's result for every
+  operation (`FComp.runX86`, a result the semantics permits,
+  `runX86_results`) is checked against the frontend's interpreter
+  (`CFrontend.Float.Complex`, validated against GCC 13 and 15) on every
+  combination of special parts, the ends of the range and pseudo-random
+  operands of the frontend's `tests/interp/progs/complex_muldiv.c`
+  (`differential`). Some of these inputs take different branches in
+  the two algorithms (`specialChecks`' `c = NaN, d = +∞`: the
+  interpreter's `fmax` picks the infinity and scales, `cdiv64` the NaN
+  and does not), but none gives a different result; the three
+  boundaries where the results differ are `gcc_boundaries`' and the GCC
+  harness's.
+* **Unary minus** (6.5.3.3p3): both parts' signs flipped, NaNs included
+  (`cplxNeg`, `Red.cneg`): `-(0 + 0i)` is `-0 - 0i` (`neg`, `cneg_zero`).
+* **Equality** (6.5.9p4; `Red.cmpCplx`, `cplxEq`): two complex
+  values are equal when both parts are (a NaN part is unequal to
+  everything, `-0 == +0`; `eq_values`, `cmpCplx_nan`, `cmpCplx_zero`); a
+  real operand is converted to the complex type first (`usualArith`,
+  `frontend_ops`). The ordered comparisons are constraint violations
+  (6.5.8p2), so no node of the slice (`slice_nodes`).
+* **Truth values** (6.3.1.2, 6.8.4.1p2): true when either part is
+  nonzero (a NaN part is nonzero, `-0` is zero; `truth`, `cplxTruth`,
+  `truth_values`), so `!z`, `if (z)`, `z && w` take it.
+* **Calls within the units**: a complex parameter is bound and a complex
+  value passed and returned as any scalar is (`bind_complex_param`;
+  bound, read back from the parameter and returned to an internal
+  caller, `cplx_param_call`; its bytes read back as the value,
+  `cplx_round_trip`). This is for a non-variadic
+  definition (`CallStep.internal`, `cplx_call_enters`). A variadic
+  definition of the units may return a complex value: `double _Complex
+  f(int n, ...)` called as `f(0)` enters and returns as a non-variadic one
+  does on x86-64 (`CallStep.internalVa`, which asks the System V
+  `va_list`, `L.target.vaList = .sysvX86_64`, and excludes structure and
+  union results only); on AArch64 every call to a variadic definition of
+  the units is outside the domain, `f(0)` included.
+  A call to a variadic definition of the units with a complex argument,
+  named or variadic, is outside the domain (stuck, `VaCallOut`: a complex type is
+  a floating one for it, `isFltTy`, and `vaWords` has no layout for it),
+  whether or not the function reads the argument, and so is `va_arg(ap,
+  double _Complex)` (outside the slice: no `vaWords`).
+* **Static initialisers**: the frontend gives a complex object's
+  initialiser as its two parts' items, real first (`frontend_static`,
+  `init_complex_bytes`).
+
+Restrictions: the intake refuses complex types (`slice.complex`, and
+complex types as `CType.unmodelled`). In the semantics, these are outside
+the domain (stuck, not undefined), each where it would otherwise be
+defined:
+
+* the calls and returns that pass a complex value to or from the
+  environment (a call of a function of the environment with a complex
+  argument or result, a return of a complex value to the environment, the
+  environment's call of a function with a complex parameter): complex
+  types have no ABI value yet, so they are excluded as `long double`
+  is for `FltCallOut`, `Step.retOutUB` and `ArgsReadable` (`noAbiTy`,
+  `noAbiTy_complex`), with the same exceptions (an indeterminate value
+  stays undefined; `cplx_boundary`), though `float` and `double` now
+  cross the boundary as SSE values (*Floating point*). The SysV ABI
+  passes a `float _Complex` in one SSE register and a `double _Complex`
+  in two; that comes in a later PR;
+* volatile accesses of a complex object, and the run-time
+  initialisation of a volatile one with automatic storage duration
+  (implicit zeros included): they have no event yet (`VolRedex`,
+  `Step.initVolUB`, `Step.initZeroVol`; `vol_cplx_outside`,
+  `initVol_cplx_not_ub`, `initZeroVol_cplx_none`). That is a zero step
+  of the volatile complex object itself (or of an aggregate whose element
+  type is volatile). A zero step of an enclosing structure is not: for
+  `struct I { volatile double _Complex z; }; struct S { int n; struct I
+  i; };`, `struct S s = {1};` zeroes `s.i` by one step of `struct I`,
+  which `Step.initZero` takes without an event, since `hasVolatile` does
+  not look into members. That is the existing treatment of every
+  volatile member under an omitted aggregate, shared with the volatile
+  scalars, not a rule of the complex types. A volatile complex
+  object with static storage duration is initialised before program
+  startup with its initialiser's bytes, as every static object is
+  (`InitBlock.objUnit`, 5.1.2p1, 6.7.9p10), with no event:
+  `static volatile double _Complex z = 1.0;` is in the domain.
+  An access that would be undefined without the volatile qualifier
+  stays undefined, as far as the access itself shows: a read that no load can make, or that clashes with
+  an unsettled write of the object in its designator (C17 6.5p2, as
+  `Red.load`; `vol_cplx_load_clash_ub`), or a store that no
+  store can make or whose operands conflict, for some placement
+  (`RedUB.volCplxLoad`, `RedUB.volCplxStore`, through `Step.exprUBSome`;
+  `*(volatile double _Complex *)0`, `vol_cplx_null_ub`); a read of an
+  indeterminate value and a store of one, as for a volatile scalar
+  (restriction 2: no ABI value; `vol_cplx_indet_ub`); an
+  initialisation that cannot be stored (`Step.initUB`); and an
+  initialisation with an indeterminate value, as for a volatile scalar
+  (`Step.initVolCplxUB`; `double _Complex x; volatile double _Complex y
+  = *&x;`, `vol_cplx_init_indet_ub`). A valid one is
+  stuck: no step to `.wrong` (`vol_cplx_valid_stuck`), and no other
+  step, with or without an event (`vol_cplx_no_step`), outside an `asm`
+  operand (where a conflict with an operand evaluated before is still
+  undefined, `Step.asmConflictUB`). Since the access has no step, a
+  conflict with a sibling operand that only the enclosing operator would
+  check is not seen: for a volatile `z`, `z + (__real__ z = 1.0)` is
+  stuck, though without the qualifier its unsequenced whole read and
+  part write make it undefined (6.5p2). That is in the safe direction
+  (outside the domain, not given a meaning) and goes with the volatile
+  complex events;
+* compound assignment with a complex kind (`y *= z`, `d += z`), and
+  atomic complex objects (`_Atomic double _Complex`; the non-complex
+  atomic objects have their rules, `Step.atomic`, `Step.atomicVol`,
+  *Atomics*): no rule (`slice_nodes`; an atomic complex object has no
+  chunk, `atomic_cplx_no_chunk`, so `BindParams` binds no atomic complex
+  parameter, and a call into a definition with one that `CallReady`
+  admits, `f(1.0)` into `int f(_Atomic(double _Complex) z)`, is outside
+  the domain, not undefined: `AtomicCplxParams`, `IntAtomicCplx`,
+  `CallUBGuard`, `atomic_cplx_call_not_ub`,
+  `frontend_atomic_cplx_param`), and the intake refuses them as
+  it refuses every complex type (`tests/intake/reject/complex-compound.c`,
+  `complex-compound-real.c`), so no program the theorems cover has one;
+  complex compound assignment is left to its own change. A
+  part is a floating lvalue, so for a non-volatile `z`, `__real__ z +=
+  1.0` and `(__imag__ z)++` are floating compound assignments (`Red.fcompound`, `Red.fincDec`,
+  *Floating compound assignment and `++`/`--`*) whose accesses are
+  `.part` touches (`touchKind`), conflicting with an unsequenced access
+  of the whole of `z` as any other part access does. For a volatile `z`
+  the part keeps the qualifier, and these updates are outside the domain
+  (`Red.fcompound` and `Red.fincDec` take non-volatile lvalues, and
+  `VolRMW` has no floating case).
+
+The frontend refuses `~z` (GCC's conjugation), `++` and `--` on a complex
+lvalue, integer complex types (`_Complex int`), and `long double _Complex`
+values (`frontend_refused`).
+
 ### Floating builtins (`Red.fltBuiltin`, `fltBuiltinOp`; builtins2)
 
 `__builtin_fabs(x)` and `__builtin_sqrt(x)` (`Builtin.fabs`,
@@ -2482,6 +2909,22 @@ unit's: `unit1_to_enum`, `unit1_to_enum_ub`;
 `enum_to_double_not_ub`: a defined one is not undefined). This is the
 pattern of `RedUB.nullptrAccess` and `RedUB.bitField`.
 
+A complex type is a floating type too (6.2.5p11), so a conversion
+between an enumerated type and a complex type is the same replacement:
+`Conv` between the compatible type and the complex type (`intToCplx`,
+`wideToCplx`, `cplxToInt`, `cplxToWide`; *Complex types*), the
+imaginary part `+0` to the complex type and discarded from it (6.3.1.7):
+`(double _Complex)e` for an `enum U` `e` holding `2` is `2 + 0i`, and
+`(enum U)(2.9 + 1i)` is `2` (`enum_to_cplx`, `senum_to_cplx`,
+`cplx_to_enum`, `frontend_enum_cplx_conv`). The real part is truncated
+toward zero first and only the integral part is checked (6.3.1.7p2,
+6.3.1.4p1; `fltToInt`): it is undefined when that integral part is out
+of the compatible type's range, or the real part is an infinity or a NaN,
+as from a real floating type (`cplx_to_enum_ub`), so for an enum
+compatible with `unsigned int` a real part `-0.5` converts to `0`. From a complex type to a C23 `enum
+B : bool` the conversion is `_Bool`'s (`toBool`), stuck as from a real
+floating type.
+
 Refused (stuck, not undefined; *Restrictions*):
 
 * an incomplete enumerated type (a GNU forward declaration `enum F;`
@@ -2490,14 +2933,12 @@ Refused (stuck, not undefined; *Restrictions*):
   refuses a conversion to it ("conversion to incomplete type"); the
   frontend accepts the cast (`incomplete_enum_stuck`,
   `frontend_enum_compat`);
-* a floating value converted to a C23 enumeration with the fixed
-  underlying type `bool`: the frontend tags it `assign`, and `Conv` has
+* a floating value (real or complex) converted to a C23 enumeration
+  with the fixed underlying type `bool`: the frontend tags it `assign`, and `Conv` has
   the conversion of a floating value to `_Bool` (6.3.1.2) by `toBool`
   only, so `ConvInSlice` refuses it (`benum_from_double_stuck`). GCC
   gives the truth value (`0.5` gives `1`). From such an enumeration to a
   floating type is defined (`benum_to_double`);
-* the complex types: `Conv` has no conversion to or from a complex type
-  yet, so the enumerated types have none either;
 * `long double` where it has no format: on `x86_64_linux` it is x87's
   80-bit type, which has no values here (the frontend refuses it as a
   value). On a target whose `long double` is binary64
@@ -2577,7 +3018,8 @@ the operators make the store when the node reduces, and the read once
 the right operand is a value. Two generic rules give the other orders,
 except those listed in *Known imprecisions*.
 They change no footprint, so the conflict checks are those of the
-step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
+step they reorder. The tests are in `C/SemTestsEvalOrder.lean` and
+`C/SemTestsEvalOrderSteps.lean`.
 
 * **A deferred store** (`Red.defer`). A step of a non-volatile store to
   a scalar object (`storeLhs`: `=`, `op=`, `+=` on a pointer, GNU `i +=
@@ -2605,7 +3047,9 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   waits, unless the store is lifted out of it. It is lifted out of an
   operand of an unsequenced operator (`liftThrough`: conversions,
   arithmetic, comparisons, `*`, `&`, members, pointer arithmetic,
-  assignments, `++`/`--`) and out of the last operand of `&&`, `||`,
+  assignments, `++`/`--`, and the parts `__real__` and `__imag__`:
+  `u.d = __real__ (u.z = 2.0) + 1.0` may store to `u.z` last,
+  `pend_lift_part`) and out of the last operand of `&&`, `||`,
   `?:` and the comma (`liftSeqd`), after which no sequence point comes.
   It is not lifted out of a call's designator or arguments or a
   builtin's operands, which come before the call (6.5.2.2p10), nor out
@@ -2690,7 +3134,10 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   later operands of a sequenced operator past its first,
   `seqRestEarlyOk`: conservatively, in both arms of `?:`, and no
   statement expression or atomic operation either, but a compound
-  literal's initialisers are looked into, `compound_read_lit`;
+  literal's initialisers are looked into, `compound_read_lit`; a
+  complex constant has no effect and a part is as its operand, so
+  `u.d += (u.z = 2.0, (double)1.0i)` may read `u.d` first,
+  `early_ok_cplx_const`, though `__builtin_complex` is a builtin;
   `compound_read_builtin_refused`, `seq_rest_call`). A call it may still
   make does not hold the read back, as the call may not be made
   (`compound_read_cond_call`: `g.c += ((g.i = 2, 0) ? f() : 1)`), but
@@ -2724,7 +3171,12 @@ a[1]` are undefined (6.5p2), each in the order that reads 0 or 1
 (`order_postfix_member_ub`, `order_assign_member_ub`,
 `order_compound_member_ub`): the pending store is lifted along the whole
 path to the `+` (`pend_lift_path`), where `Step.exprConflictUB` finds
-the conflict (`order_postfix_member_conflict_ub`).
+the conflict (`order_postfix_member_conflict_ub`). For the first, a
+trace from the frontend's expression reads `g.b[0]` under the pending
+store, then makes the store (`Red.pendFire`) before the increment of
+`a[0]`, which is no less an order that reads 0. Its steps are each a
+`Step.exprStep` with no conflict yet, until the read of `a[0]`, after
+which `Step.exprConflictUB` gives `.wrong` (`deferred_order_wrong`).
 
 Not reordered (fewer orders than C17, and undefined executions are
 missed: *Known imprecisions*, *Stores made when the node reduces* and
@@ -2774,7 +3226,8 @@ whose remaining operand is running, and no operand of an unsequenced
 node (`x += (x = 3) + __builtin_popcount(15u)` stays undefined,
 `sibling_before_builtin_ub`), under
 the profile's reading of GCC's builtins as functions, sequenced as
-calls are (*Builtins*): `Step.exprStep` fills the position of a
+calls are (*Builtins*; `__builtin_complex` too, *Complex types*):
+`Step.exprStep` fills the position of a
 builtin's redex by `PlugRet`, and that of any other redex by `Plug`
 (`PlugRed`, `RExpr.isBuiltin`). So `x += (x = 3,
 __builtin_popcount(15u))` is defined, as GCC gives, and so are its
@@ -2899,6 +3352,59 @@ scalar value whole (6.5.16.1p2), so a hybrid of the two stores in the
 shared bytes is no C17 outcome either, and this is exactly C17. The
 freedom to change the bytes of a union outside the member stored is
 6.2.6.1p7's (*Bytes and the uninitialised-read rule*).
+
+Each access records its kind (`Touch.kind`, `touchKind`). It is `whole` for a
+load or store of a whole complex object (`cplx_load_touch`; also a
+compound literal's initialisation of a complex subobject, `Red.litStore`,
+`lit_cplx_store_whole`, and its zero step over a complex subobject or an
+array of them, one write of each complex object, `zeroWrites`,
+`lit_cplx_zero_whole`, `lit_cplx_zero_nested`) and `part`
+for an access through `__real__` or `__imag__` (`cplx_part_touch`), or
+through an lvalue statement expression whose value is one (`isPartLv`:
+`({ __real__ z; })`, whose access `Step.stmtExprLoc` leaves to the
+enclosing expression, `stmtExpr_part_touch`; and `*({ &__real__ z; })`,
+through a statement expression whose value is a pointer to one), or `*&` of one (`*&E` is
+`E`, 6.5.3.2p4 and its footnote; `derefAddr_part_touch`), or through
+`+ 0` or a qualifier-only or identity cast of its address, or a comma
+whose last operand is such an address (`*((void)0, &__real__ z)`), or an
+assignment of one (`*(q = &__real__ z)`: its value is the pointer
+stored, 6.5.16p3, not a read of `q`; so `(z = w) + *(q = &__real__ z)`
+is undefined, and `&__imag__ *(p = &s.z)` for a packed `s` is at the
+member's offset, not undefined for its alignment), or a
+conditional both of whose arms are (`*(c ? &__real__ z : &__imag__ z)`,
+so `z + (*(c ? &__real__ z : &__imag__ z) = 1.0)` is undefined; with one
+arm not a part the access is `plain`, *Known imprecisions*) (`lvThrough`;
+`qualcast_part_conflict`, `frontend_member_part_forms`), the
+parts being the elements of the complex object (6.2.5p13). Otherwise it
+is `plain`. A `whole` access and a `part` access at one of its parts'
+places (half its size, at its start or its middle) are to the same
+object: `z + (__real__ z = 3.0)` and `(z = w) + __real__ z` are
+undefined (`SemTestsComplex.part_conflicts`,
+`carith_part_conflict_ub`, `carith_whole_part_ub`). Other accesses that
+do not cover the same bytes are to different objects: distinct elements
+of an array, a byte of one element and another element, the two parts
+of a complex object (`elements_independent`), and overlapping union
+members of other types (6.5.2.3p3). So `((u.l = 0x100000000L) != 0) +
+u.a[1]`, for `union { long l; int a[2]; } u`, is defined, and so is
+`((u.z = 2.0) == 2.0) + (u.bits != 0)`, for `union { double _Complex z;
+unsigned long bits; } u` (`union_members_defined`), and
+`((u.d = 2.0) != 0.0) + (__imag__ u.f != 0.0f)`, for `union { double
+_Complex d; float _Complex f; } u`: a part of `u.f` is 4 bytes, not
+one of `u.d`'s parts; nor is `__real__ u.d` the object `u.f`, though
+it has the same 8 bytes, so `(u.f = 1.0f) + __real__ u.d` is defined
+too: a whole access and a part access are related only by the part's
+place; and `((u.z = 2.0f) != 0.0f) + (u.bits != 0)`, for `union {
+float _Complex z; unsigned long bits; } u`, is defined: a whole complex
+access is the same object as another access of its bytes only if that
+one is of a whole complex object too (`union_cplx_members_defined`).
+Model choice:
+as for the other accesses, a scalar object is identified by its bytes,
+so a part at the place of one of a whole access's parts is that part,
+even when it belongs to another union member: for `union { double
+_Complex d; struct { double x; double _Complex z; } s; } u`, `(u.d =
+1.0) + __real__ u.s.z` is undefined (that part is at the place of
+`u.d`'s imaginary part), as two `double` members at one place are one
+object here (`(u.a = 1.0) + u.b`).
 
 **Byte accesses through a member** (`Touch.repr`, `lvRepr`; tests in
 `C/SemTestsCharMember.lean`). Each access records whether its lvalue may
@@ -6800,10 +7306,13 @@ DriverTests `link_compat_c17` checks this project's refusal, not the
 host compilers. Third, two complete enumerated types without a fixed
 underlying type must also have the same compatible integer type, which
 differ for the same constants only with GCC's `packed` attribute or
-`-fshort-enums`. The semantics has no values of
-enumerated, complex or atomic types in structures and unions
-(*Restrictions*), so the intake still refuses a structure or union
-reaching such a member from any symbol a unit defines or uses
+`-fshort-enums`. The semantics has no values of enumerated or atomic
+types in structures and unions (*Restrictions*). A complex member has
+its rules (its loads, stores and parts, and `Red.memberVal`'s decoding
+of it; *Complex types*), but complex types stay outside the intake,
+ahead of compiler support. So the intake still refuses a structure or
+union reaching an enumerated, complex or atomic member from any symbol
+a unit defines or uses
 (`Slice.checkLinkReach`), and the link check refuses one reached from
 any declaration of a linked symbol
 (`Driver.CLinkCheck.enumUnitsOK`, part of `Driver.CLinkCheck.wfCheck`,
@@ -9439,6 +9948,89 @@ checked for compatibility (*Type compatibility*).
   is undefined in the semantics, as in C. The zeroing alternative
   remains, and it should go.)
 
+* An assignment whose value is read from an object that overlaps the
+  destination other than exactly is not undefined here (C17 6.5.16.1p3).
+  Given `union { double _Complex a; struct { double pad; double _Complex
+  b; } s; } u;`, `u.s.b = u.a` copies between 16-byte objects at
+  offsets 8 and 0, and `Red.assign` stores it. This is specific to
+  scalar (complex) assignment: a whole structure or union is assigned
+  by `Red.assignAgg`, which already has no step on a partial overlap
+  (`AggSrcOverlap`). A complex object's
+  alignment (8) is below its size (16), so this is the first scalar
+  type for which a partial overlap of two objects of the type is
+  possible. This leaves out undefined behaviour; it adds none. The fix
+  is for the assignment to know that its value was read from an object
+  (an lvalue conversion as the right operand, not a computed value such
+  as `u.a + 0.0`) and where, and to have no step on a partial overlap
+  (issue #190).
+* The initialisation of a member of a volatile structure object is not
+  treated as a volatile store. Given `volatile struct { int n; int m; }
+  s = {1};`, the implicit zero of `s.m` (and the store of `1` to `s.n`)
+  is an ordinary initialisation, with no event (C17 6.7.9p10, p19 zero
+  the member; 6.7.3p7 makes every access to an object of volatile type
+  an event): the initialiser's subobjects carry the member's own type,
+  which drops the enclosing object's qualifiers, so `Step.initVolUB` and
+  `Step.initZeroVol` do not see the volatile. The same holds for a
+  complex member (`volatile struct { int n; double _Complex z; } s =
+  {1};` zeroes `z` with no event), although a volatile complex object's
+  own initialisation is outside the domain. This predates the complex
+  types and belongs to the volatile semantics: the fix is for the
+  initialisation to carry the qualifiers of the object being
+  initialised down to its subobjects.
+* A part of a complex object accessed through a pointer to it read from
+  an object (`p = &__real__ z; *p`) or converted to another pointed-to
+  type (`((double *)&z)[0]`), rather than through `__real__`, `__imag__`
+  or the forms of `lvThrough` (`*&__real__ z`, `*(&__real__ z + 0)`,
+  `*(const double *)&__real__ z`; `isPartLv`),
+  is a `plain` access (`touchKind`), not a `part`. Its conflict with an
+  unsequenced access of the whole object is not seen: `(z = w) + ((double
+  *)&z)[0]` is defined here, though the read is of an element of `z`
+  (C17 6.2.5p13, 6.5p2). This leaves out undefined
+  behaviour; it adds none. The fix is for the pointer to carry the
+  fact that it designates a part. The same holds for a part given to an
+  `asm` statement as a register output, as the operand's item does not
+  record that it designates a part (`AsmArgs`). For a read-write one
+  (`"+r"(__real__ z)`) that matters: its read is among the operands'
+  accesses that `asmFootprints` checks against each other, so in `asm
+  ("" : "+r"(__real__ z) : "r"((z = 2.0) != 0))` its conflict with the
+  input's write of the whole `z` (6.5p2) is not seen. For a write-only
+  one (`"=r"(__real__ z)`) it does not: the block's store is after the
+  operands' evaluation, in no conflict check, so only the store's own
+  touch is `plain`.
+* The decay of a member array of a GNU packed structure placed off its
+  element type's alignment is undefined (`Red.arrayDecay` resolves the
+  array with its alignment, `Mem.Resolve`), though GCC forms the address
+  without an access: `&s.a[1]` for `struct __attribute__((packed)) {
+  char c; int a[2]; } s`, and so `&__imag__ s.z[1]` for a `double
+  _Complex z[2]` member at offset 1 (GCC 14: offset 25). `isMemberLv`
+  recognises the element (`frontend_member_part_forms`), so
+  `Red.complexPartLoc` would take it; the decay is the shared rule's.
+  This is spurious undefined behaviour of the shared rule, for every
+  element type; the fix is for `Red.arrayDecay` to waive the alignment
+  of a member operand, as `Red.member` does, in its own change.
+* The pinned frontend folds `__builtin_complex` of two constants into a
+  complex constant, so its call sequencing (`RExpr.isBuiltin`) is lost:
+  `x += (x = 3.0, __real__ __builtin_complex(2.0, 0.0))` is undefined,
+  while the same with a non-constant operand is defined
+  (`frontend_builtin_fold`, `builtinComplex_settles`). The elaboration
+  loses the sequencing: C17 does not specify the builtin, and 6.5.16p3
+  and 6.5p2 make undefined only the folded expression, so against the
+  model's choice for the builtin it is spurious undefined behaviour. The fix is
+  for the frontend to keep the builtin (or mark the folded constant).
+* A compound literal's zero step over a scalar that is not complex
+  (`Red.litZero`) writes its bytes one by one (`byteWrites`), while an
+  explicit store of the same member writes it as one scalar
+  (`Red.litStore`). The byte writes meet any access over those bytes,
+  so a union member of another type that the explicit store would not
+  meet conflicts with the zero step. For `union U { unsigned long bits;
+  float _Complex z; }`, `(union U){.bits = {}}` evaluated again with an
+  unsequenced read of the earlier instance's `z` is undefined here,
+  but defined when spelled `.bits = 0`. The same holds for `union {
+  int i; short s[2]; }` and a read of `s[1]`. This adds undefined
+  behaviour. It predates the complex types and belongs to the shared
+  zero-step rule: the fix is for a zero step to write each scalar it
+  covers as one access of that scalar. A complex subobject's zero
+  step already does this (`zeroWrites`).
 * A declared object's initialisers are evaluated in list order only
   (`Step.initStore` and the other `Step.init*` rules take only the first
   pending step, each initialiser evaluated just before its store), one
