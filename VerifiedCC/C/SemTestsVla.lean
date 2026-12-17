@@ -6,6 +6,7 @@ import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsVolatile
 import VerifiedCC.C.SemTestsEvalOrder
+import VerifiedCC.C.SemTestsMemcpy
 
 /-!
 # Regression tests of the C semantics: variable length arrays and `alloca`
@@ -85,7 +86,9 @@ for them.
   the first of its name, decides (`alloca_first_decl`); its operand is
   evaluated (`alloca_unfolds`), but not
   without its declaration among the unit's embedder builtins
-  (`alloca_needs_decl`).
+  (`alloca_needs_decl`);
+* a builtin between a VLA pointer update's read and its deferred store
+  (`vm_rmw_builtin_steps`, a known imprecision shared with `i++`).
 -/
 
 namespace VerifiedCC.C.SemTestsVla
@@ -1975,5 +1978,54 @@ theorem alloca_needs_decl (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m m' 
     cases hu
     have h : (#[] : Array BuiltinDecl).find? (·.name == allocaName) = some allocaDecl := hi.2
     simp at h
+
+/-! ### A builtin between a VLA pointer update's read and its store -/
+
+/-- The store of `p++`, pending, for `p` (block 1, the destination of
+`SemTestsMemcpy.mcMem`): the bytes of a pointer to block 2 at 4. -/
+def stP : PendStore := ⟨1, 0, (List.range 8).map (.frag (.blk 2 4)), true⟩
+
+/-- **A builtin may run between a VLA pointer update's read and its
+deferred store** (docs/C-SEMANTICS.md, Known imprecisions, *Callee-like
+builtins and deferred read-modify-write stores*), as for `i++`
+(`SemTestsEvalOrder.rmw_builtin_steps`): `p++` on a pointer to a VLA is a
+read-modify-write whose store may be deferred (`rmwNode`, `storeLhs`), and
+with it pending, `__builtin_memcpy(&p, &q, 8)` steps
+(`Step.exprStep`, which `RExpr.rmwOpen` does not hold back) and the
+store, made after it, leaves `p` as the increment made it, the copy
+lost: the outcome `p == a + 1` of `(p++, 0) + (__builtin_memcpy(&p, &q,
+sizeof p), 0)`, which the call model excludes. The intake refuses VLAs
+(`slice.vla`). -/
+theorem vm_rmw_builtin_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame)
+    (l e : Ast.Expr) :
+    rmwNode (.vmPtrIncDec false true l e) = true ∧ storeLhs (.vmPtrIncDec false true l e) = some l ∧
+    RExpr.rmwOpen (.op SemTests.plusNode intTy [.pend stP (.val (.int 0) []), SemTestsMemcpy.mcR (.blk 1 0) (.blk 0 0) 8])
+      = true ∧
+    ∃ m₁ m₂ blk,
+      Step SemTests.L2 E log (.expr (.op SemTests.plusNode intTy
+          [.pend stP (.val (.int 0) []), SemTestsMemcpy.mcR (.blk 1 0) (.blk 0 0) 8])
+        c k SemTests.actA stk SemTestsMemcpy.mcMem) none
+        (.expr (.op SemTests.plusNode intTy [.pend stP (.val (.int 0) []), .val (.ptr (.blk 1 0)) []])
+          c k SemTests.actA stk m₁) ∧
+      Step SemTests.L2 E log (.expr (.op SemTests.plusNode intTy [.pend stP (.val (.int 0) []), .val (.ptr (.blk 1 0)) []])
+          c k SemTests.actA stk m₁) none
+        (.expr (.op SemTests.plusNode intTy [.val (.int 0) [], .val (.ptr (.blk 1 0)) []]) c k SemTests.actA stk m₂) ∧
+      m₂.blocks 1 = some blk ∧ Mem.getBytes blk 0 8 = stP.bytes := by
+  have h₁ : Red SemTests.ctxA (SemTestsMemcpy.mcR (.blk 1 0) (.blk 0 0) 8) SemTestsMemcpy.mcMem
+      (.val (.ptr (.blk 1 0)) []) (SemTestsMemcpy.copied SemTestsMemcpy.mcMem 0 0 8) :=
+    .memcpy SemTestsMemcpy.noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
+      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl rfl rfl (.inl (by decide))
+  have h₂ : Red SemTests.ctxA (.pend stP (.val (.int 0) [])) (SemTestsMemcpy.copied SemTestsMemcpy.mcMem 0 0 8)
+      (.val (.int 0) []) _ :=
+    .pendFire (blk := Mem.setBytes { SemTestsMemcpy.obj16 (fun _ => .int 0) with alive := true } 0
+      (Mem.getBytes (SemTestsMemcpy.obj16 SemTestsMemcpy.srcBytes) 0 8)) rfl rfl
+  refine ⟨rfl, rfl, rfl, _, _, _,
+    .exprStep (SemTestsCompoundCall.noConflict_le1 _ (by decide)) ?_ h₁,
+    .exprStep (SemTestsCompoundCall.noConflict_le1 _ (by decide)) (PlugRed.of_plug rfl (.kid (i := 0) rfl .here)) h₂,
+    rfl, ?_⟩
+  · simp only [PlugRed, SemTestsMemcpy.mcR, RExpr.isBuiltin]
+    exact .kid (i := 1) rfl .here
+  · simp [Mem.getBytes, Mem.setBytes, stP]
+    intro a ha; simp [ha, List.getElem?_range]
 
 end VerifiedCC.C.SemTestsVla
