@@ -153,6 +153,12 @@ st "added redundant hypothesis (same constants)" differs \
 st "changed Nat literal (32-bit hash collision)" differs \
   "$base"$'\n''def probeK : Nat := 116525'$'\n''theorem probeThm : probeK = 116525 := rfl' \
   "$base"$'\n''def probeK : Nat := 190205'$'\n''theorem probeThm : probeK = 190205 := rfl'
+# Byte-array literals (`b"…"`, `Literal.byteArrayVal` from v4.38.0-rc1) of
+# one length differing in one byte: the payload is encoded, not just the
+# tag or the length.
+st "changed byte-array literal (one byte)" differs \
+  "$base"$'\n''def probeK : ByteArray := b"ab"'$'\n''theorem probeThm : probeK = probeK := rfl' \
+  "$base"$'\n''def probeK : ByteArray := b"ac"'$'\n''theorem probeThm : probeK = probeK := rfl'
 st "changed binder info only" differs \
   "$base"$'\n''def probeK (n : Nat) : Nat := n'$'\n''theorem probeThm : probeK 1 = 1 := rfl' \
   "$base"$'\n''def probeK {n : Nat} : Nat := n'$'\n''theorem probeThm : @probeK 1 = 1 := rfl'

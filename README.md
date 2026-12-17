@@ -68,7 +68,8 @@ scripts/audit-selftest.sh  # the audit catches each forbidden construct
 scripts/spec-imports.sh    # the specification (VerifiedCCSpec) imports nothing from the compiler
 scripts/check-axioms.sh    # #print axioms of the main theorems (scripts/main-theorems.txt)
 scripts/statement-deps.sh  # what the main theorems' statements depend on is unchanged
-scripts/kernel-check.sh    # the main theorems' closure, rechecked by con-leche, con-ron and Lean
+TMPDIR=/var/tmp scripts/kernel-check.sh  # the main theorems' closure, rechecked by con-leche, con-ron and Lean
+                           # (its export is about 800 MB: give it a disk-backed TMPDIR where /tmp is tmpfs)
 ```
 
 See `docs/design/HYGIENE.md` for what each proof-hygiene check does.

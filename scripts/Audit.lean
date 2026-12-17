@@ -48,7 +48,8 @@ unsafe def main (args : List String) : IO UInt32 := do
     ours := ours.push (n, m, ci)
   let count := ours.size
   -- Transitive axioms: only the three standard ones are permitted. This
-  -- also catches `sorry` (`sorryAx`) and `native_decide` (`Lean.ofReduceBool`).
+  -- also catches `sorry` (`sorryAx`) and `native_decide` (the axiom it
+  -- generates per use from v4.38.0-rc1; `Lean.ofReduceBool` before).
   -- One walk with one cache for all the constants (on v4.38.0-rc1 a
   -- `collectAxioms` call per constant took over 15 minutes here, against
   -- about one on v4.37.0), on the modules imported with their private

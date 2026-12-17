@@ -62,17 +62,32 @@ scan_export() {
   python3 -I - "$@" <<'PY'
 import json, sys
 exp, want = sys.argv[1], sys.argv[2:]
-allowed = {"propext", "Classical.choice", "Quot.sound"}
-names = {0: ""}
-def mk(pre, part):
-    return part if names[pre] == "" else names[pre] + "." + part
+# Names are compared as tuples of typed components ("s", string) or
+# ("n", number), never as dotted text, so distinct Lean names that print
+# alike cannot stand in for each other; text is for messages only.
+def parse(text):  # a Lean identifier as written: dot-separated, «» quotes a part
+    parts, i, cur = [], 0, ""
+    while i < len(text):
+        c = text[i]
+        if c == "«":
+            j = text.index("»", i); cur += text[i + 1:j]; i = j + 1
+        elif c == ".":
+            parts.append(("s", cur)); cur = ""; i += 1
+        else:
+            cur += c; i += 1
+    parts.append(("s", cur))
+    return tuple(parts)
+def show(n):
+    return ".".join(v if k == "s" else str(v) for k, v in n)
+allowed = {parse(a) for a in ("propext", "Classical.choice", "Quot.sound")}
+names = {0: ()}
 axioms, thms, decls = [], set(), 0
 with open(exp) as f:
     for line in f:
         o = json.loads(line)
         if "in" in o:
-            if "str" in o: names[o["in"]] = mk(o["str"]["pre"], o["str"]["str"])
-            elif "num" in o: names[o["in"]] = mk(o["num"]["pre"], str(o["num"]["i"]))
+            if "str" in o: names[o["in"]] = names[o["str"]["pre"]] + (("s", o["str"]["str"]),)
+            elif "num" in o: names[o["in"]] = names[o["num"]["pre"]] + (("n", o["num"]["i"]),)
             else: sys.exit(f"kernel-check: unknown name entry: {line[:200]}")
             continue
         if "ie" in o or "il" in o or "meta" in o: continue
@@ -80,11 +95,11 @@ with open(exp) as f:
         if "axiom" in o: axioms.append(names[o["axiom"]["name"]])
         if "thm" in o: thms.add(names[o["thm"]["name"]])
 bad = sorted(set(axioms) - allowed)
-missing = [n for n in want if n not in thms]
-for a in bad: print(f"kernel-check: the export has the non-standard axiom {a}", file=sys.stderr)
+missing = [n for n in want if parse(n) not in thms]
+for a in bad: print(f"kernel-check: the export has the non-standard axiom {show(a)}", file=sys.stderr)
 for n in missing: print(f"kernel-check: {n} is not a theorem of the export", file=sys.stderr)
 if bad or missing: sys.exit(1)
-print(f"{decls} declarations; axioms: {', '.join(sorted(axioms)) or 'none'}")
+print(f"{decls} declarations; axioms: {', '.join(sorted(map(show, axioms))) or 'none'}")
 PY
 }
 # export MODULES NAME... > FILE; checks the format version.
@@ -139,13 +154,15 @@ rm -f "$exp"
 #     con-leche and con-ron refuse a non-standard axiom; a theorem absent
 #     from the export is noticed.
 cat > "$probe" <<'LEAN'
-theorem probeGood : (12345678901 : Nat) + 1 = 12345678902 := rfl
+def probeDef : Nat := 12345678901
+theorem probeGood : probeDef + 1 = 12345678902 := rfl
+theorem «probeDot.x» : True := trivial
 axiom probeAx : False
 theorem probeBad : False := probeAx
 LEAN
 LAKE_ARTIFACT_CACHE=false lake build VerifiedCC.KernelProbe >/dev/null 2>&1 || { echo "FAIL kernel-check selftest: probe did not build"; exit 1; }
 pg="$scratch/good.ndjson"; pt="$scratch/tampered.ndjson"; pb="$scratch/bad.ndjson"
-do_export "$pg" VerifiedCC.KernelProbe probeGood && do_export "$pb" VerifiedCC.KernelProbe probeBad \
+do_export "$pg" VerifiedCC.KernelProbe probeGood '«probeDot.x»' && do_export "$pb" VerifiedCC.KernelProbe probeBad \
   || { echo "FAIL kernel-check selftest: probe export"; exit 1; }
 # Claim 12345678901 + 1 = 12345678903 instead, keeping the proof `rfl`.
 sed 's/"natVal":"12345678902"/"natVal":"12345678903"/' "$pg" > "$pt"
@@ -155,16 +172,34 @@ expect() { # description, expected (accept|reject), command...
   if "$@" >/dev/null 2>&1; then r=accept; else r=reject; fi
   [ $r = "$e" ] && echo "PASS kernel-check selftest: $d" || { echo "FAIL kernel-check selftest: $d (got $r)"; status=1; }
 }
+# refuse DESCRIPTION EXIT OUTFILE PATTERN COMMAND...: the command fails
+# with exactly EXIT and OUTFILE (what it wrote) matches PATTERN, so a
+# crash does not pass for a refusal.
+refuse() {
+  local d=$1 want=$2 out=$3 pat=$4 rc; shift 4
+  "$@" >/dev/null 2>&1; rc=$?
+  if [ $rc -eq "$want" ] && grep -qE -- "$pat" "$out"; then echo "PASS kernel-check selftest: $d"
+  else echo "FAIL kernel-check selftest: $d (exit $rc, want $want and /$pat/): $(tail -2 "$out" 2>/dev/null | tr '\n' ' ')"; status=1; fi
+}
+so="$scratch/scan.out" lo="$scratch/conleche.out" ro="$scratch/conron.out"
 expect "the export scan accepts a good probe" accept run_scan "$pg" probeGood
-expect "the export scan rejects a non-standard axiom" reject run_scan "$pb" probeBad
-expect "the export scan notices a theorem missing from the export" reject run_scan "$pg" probeGood probeMissing
-expect "the export scan notices a name that is no theorem of the export" reject run_scan "$pb" probeAx
+refuse "the export scan rejects a non-standard axiom" 1 "$so" 'non-standard axiom probeAx$' run_scan "$pb" probeBad
+refuse "the export scan notices a theorem missing from the export" 1 "$so" '^kernel-check: probeMissing is not a theorem' \
+  run_scan "$pg" probeGood probeMissing
+# probeDef is in the good export (probeGood uses it), as a definition.
+refuse "the export scan notices a name that is no theorem of the export" 1 "$so" '^kernel-check: probeDef is not a theorem' \
+  run_scan "$pg" probeGood probeDef
+# One component «probeDot.x» is in the export; the two-component
+# probeDot.x, which prints alike, is not.
+expect "the export scan finds a theorem whose name has a dot in one component" accept run_scan "$pg" '«probeDot.x»'
+refuse "the export scan compares names by components, not text" 1 "$so" '^kernel-check: probeDot.x is not a theorem' \
+  run_scan "$pg" probeDot.x
 expect "con-leche accepts a good probe" accept run_conleche "$pg"
-expect "con-leche rejects a tampered proof" reject run_conleche "$pt"
-expect "con-leche rejects a non-standard axiom" reject run_conleche "$pb"
+refuse "con-leche rejects a tampered proof" 1 "$lo" 'invalid: type mismatch in theorem probeGood' run_conleche "$pt"
+refuse "con-leche rejects a non-standard axiom" 2 "$lo" 'non-standard axiom \(probeAx\)' run_conleche "$pb"
 expect "con-ron accepts a good probe" accept run_conron "$pg"
-expect "con-ron rejects a tampered proof" reject run_conron "$pt"
-expect "con-ron rejects a non-standard axiom" reject run_conron "$pb"
+refuse "con-ron rejects a tampered proof" 1 "$ro" 'rejected: type mismatch in theorem' run_conron "$pt"
+refuse "con-ron rejects a non-standard axiom" 2 "$ro" 'non-standard axiom \(probeAx\)' run_conron "$pb"
 expect "Lean's kernel accepts a good probe" accept run_lean "$pg"
 expect "Lean's kernel rejects a tampered proof" reject run_lean "$pt"
 # The paranoid checker gets the same probes when it checks the main theorems

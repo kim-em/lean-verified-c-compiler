@@ -21,8 +21,11 @@ it can fail. Times are on the development machine, after `lake build`.
 
 `scripts/CheckAxioms.lean` imports the theorems' modules and runs Lean's
 `collectAxioms` on each: only `propext`, `Classical.choice` and
-`Quot.sound` are allowed, so `sorryAx` and `Lean.ofReduceBool`
-(`native_decide`) are refused. The self-test uses a probe module with a
+`Quot.sound` are allowed, so `sorryAx` and the axiom `native_decide`
+asserts are refused (`Lean.ofReduceBool` through `v4.37.0`; from
+`v4.38.0-rc1` a generated axiom per use, such as
+`probeNative._native.native_decide.ax_1_1`, and only with the option
+`trustEvalAsAxioms`). The self-test uses a probe module with a
 standard-axiom theorem, a theorem using a declared axiom, a `native_decide`
 theorem and a missing name. `scripts/audit.sh` checks the same over every
 tracked module, and `scripts/kernel-check.sh` (below) refuses any other
@@ -61,7 +64,13 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
    the paranoid checker too, so the nightly run shows that it rejects a
    bad export; PR 10's third review); the scan, con-leche and con-ron
    reject a theorem proved by a declared axiom, and the scan notices a
-   theorem missing from the export and a name that is not a theorem of it.
+   theorem missing from the export, a name that is a definition of it
+   rather than a theorem, and a two-component name that prints like the
+   one-component theorem `«probeDot.x»` of the export (names are compared
+   by components). Each refusal must have its expected exit code and
+   diagnostic (con-leche and con-ron: 1 and a type mismatch for the
+   tampered proof, 2 and "non-standard axiom" for the axiom), so a crash
+   does not pass for a refusal.
 
 Through `v4.37.0` the script ran nanoda (`nanoda_bin`, in Rust, permitting
 only the standard three axioms and printing each main theorem back from
