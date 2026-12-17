@@ -1,0 +1,133 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Value
+
+/-!
+# The domain of the ABI relation (decision 50)
+
+`Abi.AbiMatch` (`Target/X64/Abi.lean`) covers calls whose parameters and
+result are scalars of the slice: integers, enumerations and pointers
+(class INTEGER), and `float` and `double` (class SSE), atomic or not.
+This file is the one place the domain is stated (docs/design/ABI-MATCH.md,
+section 4): `SigCovered .outbound` for a call out, through the callee's
+type, and `DefCovered` for a call in, through the definition it reaches
+(its parameters are the body's). Each new case of `AbiMatch` widens them
+in the same change.
+
+Coverage has a direction (section 8). A call *in* to one of our
+definitions takes no `va_list` parameter, because the environment started
+such a list and our model has no cursor for it (Q4). A call *out* may
+pass one, as `vprintf` takes it. An outbound call may be variadic
+(`printf`). An inbound one cannot, since a variadic definition is no call
+target (`CallInTarget`).
+
+Until PR C, nothing uses these predicates. Then the C semantics'
+environment rules make a call in to a definition that is not `DefCovered`
+a violation, and the compiler refuses a call out of a type that is not
+`SigCovered .outbound`.
+-/
+
+namespace VerifiedCC.C
+
+open CFrontend CFrontend.Ast
+
+/-- The direction of a call across the boundary. -/
+inductive Dir where
+  /-- The environment calls one of our definitions. -/
+  | inbound
+  /-- Our code calls the environment. -/
+  | outbound
+  deriving DecidableEq, Repr
+
+/-- An integer type with an INTEGER ABI value (`abiWidth`). A bit-field
+width type (`IntKind.bits`) is none: no ABI value is read as one
+(`OfAbi`). -/
+def abiInt (T : Target) (k : IntKind) : Bool := !k.isBits && (abiWidth T (.int k)).isSome
+
+/-- A parameter or result type of the slice's ABI, as its value crosses
+the boundary (`ToAbi`, `OfAbi`): an integer type of `abiInt` or a
+pointer type (INTEGER), a floating type with an SSE format (`abiFmt`;
+`long double` has none), or a complete enumerated type of the enum table
+`es`, as its compatible integer type (`ToAbi.enum`). An atomic type is
+its non-atomic type, which the boundary converts (`CType.nonAtomic`). -/
+def abiScalar (T : Target) (es : Array EnumInfo) (t : CType) : Bool :=
+  match t.nonAtomic with
+  | .int k => abiInt T k
+  | .pointer _ => true
+  | .float k => (abiFmt T k).isSome
+  | .enum e =>
+    match es[e]? with
+    | some info => info.complete && abiInt T info.compatible
+    | none => false
+  | _ => false
+
+/-- The type `__va_list_tag *`, which a `va_list` parameter has after
+adjustment (C17 6.7.6.3p7; psABI §3.5.7): a pointer to the built-in
+`va_list` structure, composite 0, which the frontend creates before any
+declaration (`CFrontend.Elab.initState`) with the tag `__va_list_tag`. A
+structure the program declares with that tag is another composite, and a
+pointer to it is an ordinary parameter. -/
+def isVaListParam (cs : Array Composite) : CType → Bool
+  | .pointer q =>
+    match q.ty with
+    | .composite 0 => (cs[0]?.bind (·.tag)) == some "__va_list_tag"
+    | _ => false
+  | _ => false
+
+/-- An enumerated type. -/
+def isEnum : CType → Bool
+  | .enum _ => true
+  | _ => false
+
+/-- The result type `r` is covered: `void`, or a scalar of the slice. -/
+def RetCovered (T : Target) (es : Array EnumInfo) (r : QualType) : Bool :=
+  match r.ty with
+  | .void => true
+  | t => abiScalar T es t
+
+/-- **The calls `AbiMatch` covers through the type `ft`** in direction
+`d`. The result is covered (`RetCovered`), and every parameter is a
+scalar of the slice (`abiScalar`). The type has a prototype: without one,
+`params` does not list what a call out passes (it may pass a structure
+through `int f()`, C17 6.5.2.2p6). A call in is not variadic and takes no
+`va_list`, atomic or not.
+
+This is the check of the type only. A call out's unnamed arguments
+(`...`) are not in it: the C semantics puts one of no ABI value outside
+the domain itself, a `long double` (`noAbiTy`) or a structure or union
+(`VarAggs`). The gate for a call in is `DefCovered`, which reads the
+definition's parameters. -/
+def SigCovered (d : Dir) (T : Target) (cs : Array Composite) (es : Array EnumInfo) : FunType → Bool
+  | .mk r ps v p =>
+    RetCovered T es r && p &&
+    ps.all (fun p => abiScalar T es p.ty && (d == .outbound || !isVaListParam cs p.ty.nonAtomic)) &&
+    (d == .outbound || !v)
+
+/-- **A definition a call in covers.** Its result is covered, it is not
+variadic, and each parameter its body binds is covered: the type the
+caller passes (`Param.incoming`, the promoted type for a K&R definition)
+is a scalar of the slice, neither it nor the declared type is a `va_list`
+(atomic or not), and the declared type is no enumerated type, atomic or
+not, as no rule binds one (`EnumParams`). The parameters are the body's,
+not the type's: the type can be an earlier compatible declaration's
+(`int cb(enum E);` then `int cb(int x) {...}`, or the other way round),
+or have no prototype (a K&R definition, or `int cb() {...}`, C17
+6.7.6.3p14, which binds nothing), and a call in passes what the body
+takes. A K&R parameter whose recorded passed type is an atomic type the
+promotions change (`promoChanges`: `_Atomic float`, `_Atomic short`, ...)
+is not covered: the pinned frontend records the atomic type there, not
+the promoted one (6.5.2.2p6; docs/C-SEMANTICS.md, *Frontend gap*,
+kim-em/lean-c-frontend#143), so its ABI value would be misread. One the
+promotions leave alone (`_Atomic int`, `_Atomic(int *)`) is covered, as
+`Linked.WF.knrProto` distinguishes them. -/
+def DefCovered (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ft : FunType) (body : FunctionBody) :
+    Bool :=
+  (match ft with | .mk r _ v _ => RetCovered T es r && !v) &&
+  body.params.toList.all (fun q =>
+    abiScalar T es q.incoming.ty &&
+    !isVaListParam cs q.incoming.ty.nonAtomic && !isVaListParam cs q.var.type.ty.nonAtomic &&
+    !isEnum q.var.type.ty.nonAtomic && !(body.knr && q.incoming.ty.isAtomic && promoChanges q.incoming.ty))
+
+end VerifiedCC.C

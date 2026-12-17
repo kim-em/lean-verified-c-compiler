@@ -129,7 +129,10 @@ The audit's "bounded stack window" is the restriction of this snapshot to
   the machine call uniquely (Codex's sixth and seventh reviews of PR
   #230). The three cases are disjoint:
   - `¬ CallInTarget`: the canonical `callIn fa [] ops`;
-  - `CallInTarget` but not `SigCovered .in`: `callInUncovered fa ops`;
+  - `CallInTarget` but not `DefCovered` (its result and variadicity from
+    its type, its parameters from its body, with or without a prototype;
+    Codex's seventh, ninth and tenth reviews of PR #260):
+    `callInUncovered fa ops`;
   - otherwise, `callIn fa vs ops` with the callee's shapes.
 - `retOut`: as now, labelled `.retOut (retState s)`.
 - `exit`, `abort`, `envStep`, `envIdle`: unchanged, apart from the label type.
@@ -407,9 +410,11 @@ Notes:
   (a `_Bool` of 2) stays a violation. Then, given the machine event, the
   matching C event is unique.
 - A call in through a signature `AbiMatch` does not cover (an aggregate
-  parameter) must not make the theorem false. So the C semantics gets one
-  predicate, `Abi.SigCovered : Dir → Target → composites → FunType → Bool`
-  (`Dir := in | out`, §8), in a
+  parameter) must not make the theorem false. So the C semantics gets
+  `SigCovered : Dir → Target → composites → enums → FunType → Bool`
+  (`Dir := in | out`, §8), the check of a type, and `DefCovered`, the
+  check of a definition a call in reaches (its result and variadicity
+  from its type, its parameters from its body), in a
   small shared module `VerifiedCCSpec/C/AbiDomain.lean` that `AbiMatch`'s file
   also cites. A call in to an uncovered definition is an `EnvViolation`.
   The violating call is in the source trace (`C.Step.envBad`), so the
@@ -419,7 +424,9 @@ Notes:
   a large struct look the same. `Ctx` has no signatures, and keeps none
   (decision 50:b). So the C semantics emits a distinct event for this
   call, `C.Event.callInUncovered fa ops`, only when the definition at `fa`
-  is not `SigCovered`, and then goes `envBad`. A covered definition's call
+  is not covered (`DefCovered`: its result and variadicity from its
+  type, and the parameters its body binds, which can differ from
+  an earlier compatible declaration's), and then goes `envBad`. A covered definition's call
   in emits `callIn`, never this event. `AbiMatch` matches a machine
   `callIn` at `fa` with the same `ops` to it. It says nothing about the
   arguments, and the source goes wrong right after it. So it gives
@@ -470,9 +477,9 @@ Notes:
   to an external whose type is not `SigCovered .out` (the selection's
   `Sigs.refused`, as for floats). The theorems are about compiled units,
   so such a unit is outside them by the compiler's refusal (Codex's sixth
-  review of PR #230). `SigCovered` is the one place the domain is
-  narrowed, for calls in and out. Each new case of `AbiMatch` widens it in
-  the same PR.
+  review of PR #230). `SigCovered .out` (calls out) and `DefCovered`
+  (calls in) are the one place the domain is narrowed. Each new case of
+  `AbiMatch` widens them in the same PR.
 
 **Open for PR C** (settled against the code in PR C's review):
 
@@ -480,6 +487,17 @@ Notes:
   that, without signatures (above);
 - `C.Event.forbidden`'s exact form, and the theorem that no C step emits
   it.
+- an instruction-kind tag on `X64Event.mem`, checked by `EvMatch.mem`, so
+  that after the switch only an `xchg` may collapse a machine read and
+  write of the same span of a static volatile object (in `volRanges`)
+  into one source volatile write; an instruction that makes only the
+  matching write needs no exception, and outside `volRanges` the read is
+  an extra access §7 already allows (#149 §4, its Codex round 85);
+- the TLS base of a spawned thread (`fsBase`), carried by the operation
+  itself on both sides, `EnvOp.spawn t base`: the source picks the base
+  and the target's must match, through the ordinary comparison of
+  operations (#149 §4, its Codex round 86, which replaces round 85's
+  machine-only `tls` field on `envStep`).
 
 ## 5. Traces through the relation (`Sem/Behaviour.lean`, trusted defs plus proofs)
 
@@ -588,6 +606,15 @@ The trusted guarantee is in `AccsMatch`:
   access with the same kind, address and bytes.
 - **Extra accesses:** a target access that matches no source event must not
   touch a static volatile range (`volRanges`, from the image).
+- **The `xchg` exception (PR C; #149 §4, its Codex round 85).** One
+  `xchg`'s read and write of the same span of a static volatile object
+  may match one source volatile write, through the instruction-kind tag
+  `EvMatch.mem` checks. No other instruction may, and a plain matching
+  write needs no exception. Outside `volRanges` (an automatic volatile
+  object) the exception is not needed: the read is an extra access, which
+  `AccsMatch.skip` already allows. PR B's `AccsMatch` has no such case
+  for a static volatile object: until PR C a volatile atomic store to one
+  lowered to `xchg` does not match.
 
 - **Objects, not just addresses** (Codex's twenty-eighth review of PR
   #230). A `vol` event names an address. For that to identify the object,
@@ -759,7 +786,8 @@ review).
   a cursor, and that record makes our later `va_arg` and `va_end` on it
   ordinary (Codex's twenty-second review of PR #230). Either way the direct case goes `envBad`
   at the boundary and the body never runs, so this is not program UB.
-  Coverage has a direction (`SigCovered : Dir → …`, `Dir := in | out`).
+  Coverage has a direction (`SigCovered : Dir → …`, `Dir := in | out`;
+  a call in is gated by `DefCovered`, over the definition's body).
   `.in` excludes `va_list` parameters, and `.out` admits them through
   `vaList`, so a call out to `vprintf` is covered while an exported
   `myvprintf` of the same type is not. A later `AbiMatch` case can lift
@@ -837,8 +865,8 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 | PR | Content | Trusted? | Statement text |
 |---|---|---|---|
 | A | `Sem/Match.lean`: the trusted definitions that state refinement (`Chop`, `SameBy`, `HasPrefixBy`, `ImprovesBy`, `RefinesBy`), and the untrusted proof machinery `LblBy` and `BSimBy`, which the guarantee does not assume (sound by `BSimBy.refines`). `Sem/MatchSim.lean`: `BSimBy.refines` and the composition lemmas; direct tests in `Sem/MatchTests.lean` (with `Beh.improvesBy_single_iff`). Nothing uses them yet. | defs yes | no |
-| B | `Target/X64/Event.lean` (`X64Event` with `top` and `mainExit`), `Target/X64/Abi.lean` (`AbiMatch`, `EvMatch`, `AccsMatch`, `ArgsAt`, `ArgsInAt` with its `top` bound, `AlOk`, `RetAt`), `C/AbiDomain.lean` (`SigCovered` with its direction), with only the cases that today's `C.Event` and `AbiVal` can state. Tests of `AbiMatch` against classifier examples (6+ args on the stack, `%al`, `__int128`, SSE), and mutants. Not used yet. The `callInUncovered` case, the canonical non-entry payload and `unread` need C's new constructors, so they come in C (Codex's eighth review of PR #230). | yes | no |
-| C | **The switch.** Kim reviews its Correctness.lean diff, so the statement text is kept to the trusted text: the event constructors, `callInUncovered`, the canonical `callIn`, `SigCovered`'s direction, `top`, and the shape rule in the trusted `EnvViolation`. Its "Statement change (needs Kim)" section lists each with a one-line justification. `Open.lean` to machine events, the cuts of §3, `SigCovered` in `EnvViolation`, `callInUncovered`, `AbiVal.unread`, the legacy arity gates off the open link path, Correctness via `RefinesBy`, the emitter setting `%al` before every call (`AlOk` is checked on every call from this PR on; Codex's fifth review of PR #230) with its proof, the emission-proof migration, the Compose/Start migration, test migration, TS/TRUST docs. Volatile per §7 with the table still emitted but unused by the spec. | yes | **yes** |
+| B | `Target/X64/Event.lean` (`X64Event` with `top` and `mainExit`), `Target/X64/Abi.lean` (`AbiMatch`, `EvMatch`, `AccsMatch`, `ArgsAt` with its `top` bound, `AlOk`, `RetAt`), `C/AbiDomain.lean` (`SigCovered` with its direction, `DefCovered`), with only the cases that today's `C.Event` and `AbiVal` can state. Tests of `AbiMatch` against classifier examples (6+ args on the stack, `%al`, `__int128`, SSE), and mutants. Not used yet. The `callInUncovered` case, the canonical non-entry payload and `unread` need C's new constructors, so they come in C (Codex's eighth review of PR #230). So does `ArgsInAt`: without `unread` a call in's arguments are `ArgsAt`'s, a stack slot lying wholly below `top`, and the readable/unreadable split arrives with `unread`. | yes | no |
+| C | **The switch.** Kim reviews its Correctness.lean diff, so the statement text is kept to the trusted text: the event constructors, `callInUncovered`, the canonical `callIn`, `SigCovered`'s direction and `DefCovered` (the call-in gate), `top`, and the shape rule in the trusted `EnvViolation`. Its "Statement change (needs Kim)" section lists each with a one-line justification. `Open.lean` to machine events, the cuts of §3, `DefCovered` in `EnvViolation`, `callInUncovered`, `AbiVal.unread`, the legacy arity gates off the open link path, Correctness via `RefinesBy`, the emitter setting `%al` before every call (`AlOk` is checked on every call from this PR on; Codex's fifth review of PR #230) with its proof, the emission-proof migration, the Compose/Start migration, test migration, TS/TRUST docs. Volatile per §7 with the table still emitted but unused by the spec. | yes | **yes** |
 | C′ | If they are large, the inner chain's environment-rule preservation proofs (`Proof/Lower/SimEnv` and its counterparts, §11), stacked on C so that Kim's review of C is not buried in proof churn. C and C′ are split for review only and land together: C alone breaks those proofs (Codex's ninth review of PR #230). | no | no |
 | D | `printf` calls (§9). Depends on C only. | intake text | no |
 | E | Volatile table out of the spec into `Backend.X64.Obj` and checked by `ImageCheck` (§7). Depends on C. | yes (removal) | no |
@@ -949,7 +977,8 @@ counterparts; see the bullet above).
     outside the stack needs a C-level restriction.
   - **Recommend (a).**
 - **Q4. An environment-started `va_list` passed in.**
-  - (a) Restriction for now (envBad via `SigCovered`).
+  - (a) Restriction for now (envBad via `DefCovered`, which takes
+    `SigCovered .in`'s `va_list` exclusion to the body's parameters).
   - (b) Keep `VaEnvArea`-style reading of the environment's bytes, which
     reintroduces layout in C.
   - **Recommend (a).** A later `AbiMatch` case can lift it.
