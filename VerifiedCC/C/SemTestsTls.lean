@@ -1060,13 +1060,15 @@ theorem main_return_keeps_tls (E : EnvSpec) (a : Act) (r : Option AbiVal) (m : M
     m.blocks 0 = some xBlk := by
   cases h with
   | retOut _ hr hc =>
-    have hm₁ : ∀ cs t m₁ r', ToAbiRet LT cs mX t (.int 0) m₁ r' → m₁ = mX := by
-      intro cs t m₁ r' h'
+    have hm₁ : ∀ cs es t m₁ r', ToAbiRet LT cs es mX t (.int 0) m₁ r' → m₁ = mX := by
+      intro cs es t m₁ r' h'
       cases h' with
       | void => rfl
       | val ha => cases ha with
         | int _ => rfl
-    rw [hm₁ _ _ _ _ hr] at hc
+        | enum _ _ h => cases h with
+          | int _ => rfl
+    rw [hm₁ _ _ _ _ _ hr] at hc
     cases hc with
     | done _ => rfl
     | step hs _ =>
@@ -1102,14 +1104,16 @@ theorem main_return_frees_local_keeps_tls (E : EnvSpec) (a a' : Act) (r : Option
   have hm : m = mXL.free 1 locBlk := by
     cases h with
     | retOut _ hr hc =>
-      have hm₁ : ∀ cs t m₁ r', ToAbiRet LT cs mXL t (.int 0) m₁ r' → m₁ = mXL := by
-        intro cs t m₁ r' h'
+      have hm₁ : ∀ cs es t m₁ r', ToAbiRet LT cs es mXL t (.int 0) m₁ r' → m₁ = mXL := by
+        intro cs es t m₁ r' h'
         cases h' with
         | void => rfl
         | val ha => cases ha with
           | int _ => rfl
+          | enum _ _ h => cases h with
+            | int _ => rfl
       simp only [Cont.scopes, List.append_nil] at hr hc
-      rw [hm₁ _ _ _ _ hr, hfree] at hc
+      rw [hm₁ _ _ _ _ _ hr, hfree] at hc
       cases hc with
       | done _ => rfl
       | step hs _ =>
