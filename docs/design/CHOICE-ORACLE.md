@@ -212,21 +212,19 @@ leaves more freedom, and σ_gcc must stay within it (section 11).
 A rule reads the edition of the unit it runs in as `(X.L.profile
 u).std`. Decision 70(b) also asks for the `-std=c99` and `-std=gnu99`
 dialects, edition-indexed library contracts, and `<threads.h>` refused
-in C99 units. Those belong to the edition PR (section 10, PR 2), not to
-σ.
+in C99 units. Those belong to the edition PRs (section 10, PRs 2 and
+2a), not to σ.
 
-Two inputs need a rule in that PR:
+Two inputs have a ruling for that PR:
 
 * **C23 modes.** The driver accepts `-std=c2x`, `c23`, `gnu2x` and `gnu23`
   today and passes them to the frontend (`Driver/Args.lean`,
-  `knownStd`). `Std` has no C23 constructor yet, so PR 2 must not read
-  them as C17 without saying so. It either refuses them with a
-  diagnostic until the C23 edition lands, or records the reading as an
-  explicit, checked exception (section 11).
-* **C99 modes.** The frontend accepts only C11, C17 and C23 dialects
-  (`Driver/Frontend.lean`, `frontendOptions`), so a C99 unit needs either
-  the frontend's support or a stated mapping to its C11 dialect, with
-  `Profile.std = .c99` (section 11).
+  `knownStd`). PR 2 refuses them at the driver. Reading them as C17
+  would quietly give C23-only constructs C17's meaning, and C23 is
+  deferred (decision 70's option d).
+* **C99 modes.** PR 2 adds `Std` and threads it, but C99 stays refused
+  at the driver, as #252 does now. Enabling C99 is a separate, later PR
+  (section 11).
 
 ## 5. σ_gcc and its lemma
 
@@ -498,14 +496,17 @@ to keep.
    (section 8). No code changes.
 2. **TRUSTED: the edition** (decision 70(b)). It adds:
    * `C.Std` and `Profile.std`;
-   * the driver's `-std=c99`, `gnu99`, `c11`, `gnu11`, `c17` and `gnu17`;
+   * the driver's `-std=c11`, `gnu11`, `c17` and `gnu17` (with their ISO
+     spellings) mapped to `.c17`; C99 and C23 modes refused (section 4);
    * the C99 citation mapping table in docs/C-SEMANTICS.md;
-   * `<threads.h>` refused in C99 units;
    * edition-indexed library contracts.
 
    No rule reads `std` yet, and `INT_MIN % -1` is undefined in both
    editions already. The statements are unchanged: `srcOf` takes the
    profile from `Opts.profile`.
+2a. **C99 units** (later, separately). It enables `-std=c99` and
+   `gnu99` with `Profile.std = .c99` on the frontend's C11 dialect, and
+   refuses `<threads.h>` in C99 units. Its precondition is in section 11.
 3. **TRUSTED: the choice record.** It adds `C.Choice` with the fields of
    section 3, the `C17.*` freedoms, `C.Allowed`, `C.Choice.gcc` and the
    proof of `gcc_allowed`. No rule reads σ yet, and the statements are
@@ -527,11 +528,12 @@ to keep.
 
 ## 11. Open for implementing PRs
 
-* PR 2: whether the C23 modes the driver accepts today are refused until
-  the C23 edition lands, or read as C17 under an explicit, checked
-  exception. Also how a C99 unit reaches the frontend, which has no C99
-  dialect: frontend support, or the frontend's C11 dialect with
-  `Profile.std = .c99`.
+* The PR that enables C99 units maps them to the frontend's C11 dialect
+  with `Profile.std = .c99`. Its precondition is that the frontend
+  predefines `__STDC_VERSION__` as `199901L`, with the rest of
+  `-std=c99`'s macro set, for those units, because preprocessing must
+  match `-std`. If the frontend cannot do that yet, the change goes to
+  the frontend first.
 
 * The exact Lean types of `P_f` and `O_f` for each field. Examples are
   the position and the redex for `order.interleave`, a pending store's
