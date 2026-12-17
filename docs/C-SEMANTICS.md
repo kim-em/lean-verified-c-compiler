@@ -4680,16 +4680,16 @@ startup memory holds them like any other static initialiser.
   The refusal is because the elements' writes are volatile accesses
   (5.1.2.3p6), events of the trace in order, which one bulk write does
   not make, and `VolStep` has no case for a string step. Stuck, not
-  undefined. A non-volatile store of the same list may still be made
-  before the stuck step, including one to a member that is volatile only
-  through its enclosing object (`volatile struct { char s[3]; int n; } x
-  = { "ab", 1 };`: `Step.initStore` sees `n`'s declared type, as
-  everywhere in the semantics, where the events of a volatile structure
-  object are not modelled yet, *Volatile accesses*). That store itself
-  makes no event, and the list gets stuck at the string step whatever the
-  order. Evaluating the store's initialiser may still make events before
-  the declaration gets stuck (`{ "ab", external() }` calls `external`), as
-  it may for any refused construct reached after an effect.
+  undefined. The steps are taken first pending step first, so a later
+  store of the same list is not made, nor its initialiser evaluated,
+  before the stuck string step (`{ "ab", external() }` gets stuck before
+  calling `external`); a store laid out before the string step is made
+  first, including one to a member that is volatile only through its
+  enclosing object (`volatile struct { int n; char s[3]; } x = { 1, "ab"
+  };`: `Step.initStore` sees `n`'s declared type, as everywhere in the
+  semantics, where the events of a volatile structure object are not
+  modelled yet, *Volatile accesses*), and its initialiser's events are
+  made, as for any refused construct reached after an effect.
 * An array of an enumerated type initialised from a wide literal (C17
   6.7.9p15 allows one whose element type is compatible with `char32_t`,
   say, and the frontend gives its `InitStep.string`) has no rule:
@@ -5833,18 +5833,12 @@ checked for compatibility (*Type compatibility*).
 
 * **The order of an initialiser's writes.** The semantics takes a
   declaration's initialisation steps (`Step.initStore`, `initZero`,
-  `initString`, and for bit-fields `initStoreBF`, `initZeroBF`) in any
-  order among those remaining, except for volatile ones (a bit-field
-  step is never volatile: `bfSubobject`). C17 6.7.9p19 puts the initialisations in list order, and only the
-  evaluations of the initialiser expressions are indeterminately
-  sequenced (p23 and its footnote). An initialiser expression that writes
-  into another subobject of the object it initialises can therefore end
-  with values C17 excludes (*String literals*; for bit-fields, `struct S s
-  = { (s.b = 1, 0), 0 };` may store `b`'s initialiser before evaluating
-  `a`'s, leaving `s.b` 1). The fix is to order the
-  writes of all steps, while still evaluating the expressions in any
-  order. It changes the existing rules, so it is a follow-up for all of
-  them together.
+  `initString`, and for bit-fields `initStoreBF`, `initZeroBF`) first
+  pending step first, each initialiser evaluated just before its store:
+  the writes in the frontend's order, which is layout order (list order
+  but for designators; the entry on initialiser evaluation order above,
+  and the intake's `slice.init-order`), and the evaluations in that
+  order too, one of those 6.7.9p23 allows.
 
 * **`[static n]` array parameters** (6.7.6.3p7). The frontend adjusts
   `T a[static n]` to `T *a` and keeps no record of the minimum, so a
@@ -5981,7 +5975,17 @@ checked for compatibility (*Type compatibility*).
   0}`, evaluated again with `p` pointing to the earlier instance (both
   members 7, `x` laid out first), `Red.litStore` writes `x` before `y`,
   so `seen` can be 1, which list order (`y` first) does not allow: an
-  extra behaviour, outside the slice. `lean-cc`
+  extra behaviour, outside the slice. In the same way, a literal's zero step
+  of a structure or union (`Red.litZeroAgg`) puts every byte of it in
+  the footprint as a write, including the bytes of a union's members
+  other than the first named one, which 6.7.9p10 does not initialise
+  (they take unspecified values, 6.2.6.1p7): a read of such a member's
+  scalar disjoint from the first member, through a pointer to an earlier
+  instance and unsequenced with the literal, conflicts here
+  (`RedUB.exprConflictUB`) and is defined in C17. Less defined than C17,
+  outside the slice (compound literals are refused, `slice.expr`); the
+  fix is a footprint of the initialised scalars only, with the same
+  follow-up. `lean-cc`
   also refuses designators in initialisers of volatile objects
   (*Volatile accesses*). Queued, as its own trusted follow-up once
   lean-c-frontend#166 lands: the steps in list order (or their list

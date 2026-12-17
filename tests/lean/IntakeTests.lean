@@ -619,6 +619,16 @@ theorem init_order_rejected :
     (["slice.init-order"], [], [], ["slice.init-order"], []) := by
   decide +kernel
 
+/-- The floating constant 1.0 at byte offset `o`. -/
+private def oneAt (o : Nat) : Expr :=
+  .mk (.floatConst (.binary64 0x3FF0000000000000)) dblQ .rvalue { file := "t.c", line := 1, col := o, offset := o }
+
+/-- Floating constants read nothing (`Expr.readsNothing`): out of layout
+order, accepted. -/
+theorem init_order_float_consts :
+    idsOf (checkInitOrder "a" #[.store #[.element 0] (oneAt 9), .store #[.element 1] (oneAt 5)]).rejections = [] := by
+  decide +kernel
+
 /-- `(s.x = 9, 2)` at byte offset 5: a value with a side effect that
 names `s`. -/
 private def setS : Expr :=
@@ -1093,6 +1103,14 @@ private def floatsOnly (src : String) : Bool :=
 #guard floatsOnly "double g(double); double f(float x) { return g(x); }"
 #guard floatsOnly "int f(double x) { int i = 0; i += x; i++; return i; }"
 #guard floatsOnly "int f(double x) { return (int)x % 2; }"
+-- Floating constants read nothing (`Expr.readsNothing`): designators out
+-- of layout order with them are no `slice.init-order` (arrays of `double`
+-- are outside the floats slice, `slice.type`), nor a range of one a
+-- `slice.range`.
+#guard (idsAt? true "double f(void) { double a[2] = {[1] = 1.0, [0] = 2.0}; return a[0]; }").map
+  (fun ids => !ids.contains "slice.init-order") == some true
+#guard (idsAt? true "double f(void) { double a[3] = {[0 ... 2] = 1.5}; return a[1]; }").map
+  (fun ids => !ids.contains "slice.range") == some true
 -- A `double` global's initialiser of a unique value is in the floats
 -- slice (`DataItem.inSlice`: `float64`), one C does not fix (`0.0 / 0.0`,
 -- whose NaN's sign and payload are unspecified) is not.

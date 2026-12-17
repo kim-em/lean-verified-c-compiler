@@ -867,7 +867,7 @@ it reads no object and has no side effect (`Expr.readsNothing`). -/
 
 mutual
 /-- Does evaluating the expression read no object and have no side
-effect? Built from constants, objects designated but not read (no
+effect? Built from constants (integer and floating), objects designated but not read (no
 lvalue conversion), and the operators other than assignments, `++`,
 `--` and calls, which the slice admits; every other form is taken to
 read memory. Its value is then fixed for the whole initialiser. -/
@@ -875,7 +875,7 @@ def Expr.readsNothing : Expr → Bool
   | .mk node _ _ _ => ExprNode.readsNothing node
 
 def ExprNode.readsNothing : ExprNode → Bool
-  | .var _ | .intConst _ | .sizeofType .. | .alignofType .. => true
+  | .var _ | .intConst _ | .floatConst _ | .sizeofType .. | .alignofType .. => true
   | .conv k e _ _ => k != .lvalue && Expr.readsNothing e
   | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => Expr.readsNothing e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b =>

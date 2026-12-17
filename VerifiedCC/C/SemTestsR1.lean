@@ -527,6 +527,20 @@ theorem init_first_runs (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : 
       (.expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [st1] k) a stk m) :=
   .initStore rfl (fun _ h => nomatch h)
 
+/-- A store before a zero step (`int t[2] = {0}`'s shape): the zero
+step does not overtake it (6.7.9p19); the store's initialiser is the
+only step. -/
+theorem init_store_before_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
+    (l : Option Event) (s : State)
+    (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, .zero #[.element 1]] k) a stk m) l s) :
+    s = .expr (.src (ex (.intConst 0))) (.init b 0 intTy) (.initRest b tableTy [.zero #[.element 1]] k) a stk m := by
+  unfold st0 at h
+  cases h with
+  | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
+  | initStore hsub =>
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    rfl
+
 /-! ### Returning from `main` -/
 
 /-- Returning 0 from `main` is the call `exit(0)` (C11 5.1.2.2.3): the
