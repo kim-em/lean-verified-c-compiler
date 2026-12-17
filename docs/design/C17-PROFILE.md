@@ -520,7 +520,8 @@ other than the one last stored) waits for a further rule (section 8):
   `C.initPre` and `Lower.initPreL` keep their prefill, narrowed only by
   the volatile mask.
 - **Volatility** (`Block.VolatileAt`) replaces #162's `Block.volatile`
-  ranges in `RedUB.volObj`, `RedUB.volCopy` and the allocation premises.
+  ranges in their shared users (`VolTouch`, `BFTouch`: `RedUB.volObj`,
+  `RedUB.volCopy` and the other callers) and the allocation premises.
   **volatile-members-latent**: #162's over-strict cases (C-SEMANTICS
   *Volatile accesses*) are judged by the per-bit attributes instead, and
   PR 3 lists by rule and fixture which become defined.
@@ -799,7 +800,10 @@ it.
   The environment's contracts are related by one fixed construction,
   `Contract.lift C`: `(lift C).pre log args' m' ↔ ∃ args m, (args, m)
   ≈_ν (args', m') ∧ C.pre log args m`, one relation over the pair under
-  the run's valuation `ν` (with `Mem.envView` on both sides), every field that sees neither
+  the run's committed valuation `ν`, which is part of the PR 4 state
+  (`m'` carries it, as `undefNext` and the oracle's committed choices),
+  so the lift reads it from its input (with `Mem.envView` on both
+  sides), every field that sees neither
   memory nor source values being `C`'s own, and `AsmContract.pre`
   lifted the same way; the lemma is stated for `C` and `lift C`
   (coordinator, 2026-12-17). The inference about failed preconditions
@@ -992,8 +996,8 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   aggregate access descriptor (size, alignment, non-atomic type) for
   the atomic object, at the atomic type's alignment, and `expected`, at
   the base type's alignment (a two-`int` `expected` at 4 modulo 8 is
-  valid, 6.2.8), as scalar compare-exchange has `al` and `al'`; `atomicScalarOk` stays the compiler
-  intake's restriction. Initialisation is no atomic operation
+  valid, 6.2.8), as scalar compare-exchange has `al` and `al'`; `atomicScalarOk` stays the scalar
+  path's guard (aggregate admission is PR 5b's intake). Initialisation is no atomic operation
   (7.17.2.1): `Step.initAggV`, `Step.initAgg`'s prefill and `subobject`
   go through the base layout of an `.atomic` whose non-atomic type is a
   `.composite`.
@@ -1023,8 +1027,11 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   `DefCovered` excludes it, and the call in is `Event.callInUncovered`),
   and stays so until the aggregate ABI dependency lands. PR 5b keeps them refused in foreign
   signatures until aggregate ABI matching exists, and in internal ones
-  unless it adds aggregate call and return lowering (`Lower.sigOf?`
-  fails on any aggregate today).
+  until both aggregate call and return lowering (`Lower.sigOf?` fails
+  on any aggregate today) and #284's definition-wide gate
+  (`checkCovered`/`DefCovered`, which refuses aggregate parameters and
+  results) admit them; changing that gate is a prerequisite with its
+  own justification, outside this series.
 
 ## 8. Room left for what comes later
 
@@ -1099,8 +1106,10 @@ main (where #165, #212, #217 and #229 have landed: #229's `PendStore`
 and #212's initialisation rules are updated in place). PR 3 relates
 contracts as PR 4 does (section 5.2), by one fixed construction: a
 contract's `pre` and `AsmContract.pre` see memory through a view that
-recomputes main's block fields (`kind`, the volatile ranges) from the
-new ones, so a predicate written against main's view keeps its meaning
+gives main's block fields (`kind`, the volatile ranges) exactly as
+main computes them, from metadata PR 3 records at allocation (the
+linked declaration list, so repeated ranges survive, and the TLS
+template identity), so a predicate written against main's view keeps its meaning
 (`static const int x` still reads as `.object false` to it), and the
 lemma is stated for a contract and its lift. Each merges main
 once before its gate and tells the coordinator which in-flight branches
@@ -1133,6 +1142,9 @@ code (coordinator, 2026-12-17); sections 3 to 8 fix the design. One line
 each:
 
 **Deferred to PR 3**:
+- the remaining range users (early compound reads, bit-field and
+  `va_list` accesses, scalar CAS's `expected` check), keeping their
+  precedence (c17-124);
 - the edge cases of rounds 38–40: zero-length copies at ambiguous and
   one-past boundaries, the latent volatile cases by fixture, which
   subtrees the zero split descends into, the flexible-array and
@@ -1277,8 +1289,11 @@ batches, without a review cycle of their own (coordinator, 2026-12-17).
 
 The abi-match task (decision 50:b) removes `Mem.vaSlots`, `Mem.vaLive`
 and the System V `va_list` layout; this task never touches them. PR 4
-adds one `Mem` field (`undefNext`), a textual conflict with abi-match
-only; whichever lands second resolves it.
+adds one `Mem` field (`undefNext`); whichever lands second reconciles
+the fields and also the transitions and allocation sites both touch
+(`Red.vaEnd`, which PR 3's writability and PR 4's fresh identities
+reach and abi-match PR F replaces, and the variadic save-area
+allocations it removes).
 
 ## 10. Rulings
 
