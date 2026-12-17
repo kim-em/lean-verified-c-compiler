@@ -118,7 +118,13 @@ name the PR that proved it (*proved, PR n*).
   entry block's zeroing of every temporary (removed by PR 6b, which
   zeroes only the temporaries live at the entry), and tile scratch
   registers reused across tiles (removed by PR 7a, which numbers them
-  per function).
+  per function). Floating temporaries are the exception: construction
+  does not rename them (3.4), and selection maps each to one register,
+  so a function with a floating temporary defined twice (floating
+  loads and stores pass selection's checks; `SsaTests.floatTwice`)
+  reaches the allocator outside machine SSA. Chordality and the
+  colouring's optimality then do not apply to it; the allocator's
+  refinement proof (A3) does not need SSA.
 * **S4. Destruction comes after allocation, on `Mx`.** The copies an
   edge needs depend on the colours: a parameter coloured like its
   argument needs no copy. So the parallel copies are sequentialised after

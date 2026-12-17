@@ -478,8 +478,13 @@ the target of its simulation).
   `fixed_coverage` that every fixed signature has a fixed rule. The
   refused signatures have no lowering: `refuses_iff` shows a signature
   is tagged refused exactly when `Sigs.refused` lists it, and the
-  `fltFree_*` lemmas tie that tag to the pipeline's check
-  (`FuncExtra.fltFree`), which refuses such a unit before selection.
+  `fltFree_*` lemmas tie that tag to `funcFltFree`, the executable
+  check the pipeline runs before selection (`checkLinearised`, through
+  `ShapeExtra.check` and `FuncExtra.check`; `FuncExtra.fltFree` is its
+  proof field). That check rejects more than the refused signatures: a
+  call returning an integer with a floating parameter has a fixed
+  signature and is still refused, so the refused list does not
+  enumerate every floating rejection.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
   (`Backend/X64/Rules.lean`): a pattern, its straight-line `Mx` code and
   its proofs (`RuleSound` against `Mx.exec`, the scratch discipline, the
