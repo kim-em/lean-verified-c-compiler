@@ -524,7 +524,7 @@ try:
     check("program_groups: compiling first (by kind, then file order); refused by when they will compile",
           order == [["d-ok", "b-ok"], ["f-soon", "c-soon", "e-soon2", "a-late"]])
     check("generate: without lean-cc benchmark results, no runtime columns and a note",
-          "runtime vs gcc" not in text["index.html"] and "No lean-cc benchmark results yet" in text["index.html"])
+          "\">runtime vs<" not in text["index.html"] and "No lean-cc benchmark results yet" in text["index.html"])
     # A lean-cc results file (here gcc -O1's, relabelled): ratios against gcc -O1 are 1.
     with open(os.path.join(ROOT, "bench", "results", "gcc-O1.json")) as f:
         fake = json.load(f)
@@ -540,8 +540,29 @@ try:
     idx2 = open(os.path.join(out2, "index.html"), encoding="utf-8").read()
     row = re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', idx2).group(0)
     cells = re.findall(r'<td class="num">([^<]*)</td>', row)
-    check("generate: with lean-cc benchmark results, runtime and size ratios against the baselines",
-          "runtime vs gcc" in idx2 and len(cells) == 14 and cells[5] == "1.00×" and cells[12] == "1.00×")
+    check("generate: with lean-cc benchmark results, the index's runtime ratios against gcc -O1 and clang -O1",
+          "\">runtime vs<" in idx2 and len(cells) == 6 and cells[4] == "1.00×")
+    # Settled ruling 12: with benchmark results the index keeps the summary
+    # columns only (lean-cc -O1 against gcc -O1 and clang -O1), so the
+    # programs table fits the 1165 px of the content column (measured in
+    # headless Chromium: four text columns and four numeric ones leave 227
+    # px at 1280 px); every level is on the program pages.
+    thead2 = re.search(r"(?s)<h2>Programs</h2>.*?<thead>(.*?)</thead>", idx2).group(1)
+    heads2 = re.findall(r"<th[ >]", thead2)
+    nums2 = re.findall(r'<th class="num">', thead2)
+    check("generate: with benchmark results, the index's programs table has at most 6 numeric columns "
+          "(ruling 12)" + ("" if len(nums2) <= 6 else f": {len(nums2)}"),
+          len(nums2) == 6 and "-O0" not in thead2 and "-Os" not in thead2 and "size vs" not in idx2
+          and len(heads2) == 4 + 3 + 6 + 1)
+    pg2 = open(os.path.join(out2, "p", "coremark.html"), encoding="utf-8").read()
+    per2 = re.search(r"(?s)<th>lean-cc -O1 against</th>.*?</table>", pg2)
+    rows2 = {m.group(1): re.findall(r'<td class="num">([^<]*)</td>', m.group(2))
+             for m in re.finditer(r"<tr><td>([a-z ]+)</td>(.*?)</tr>", per2.group(0) if per2 else "")}
+    check("generate: a program page shows lean-cc -O1 against every baseline level",
+          per2 is not None and set(rows2) == {"gcc runtime", "clang runtime", "gcc size"}
+          and all(len(v) == 5 for v in rows2.values())
+          and rows2["gcc runtime"][1] == "1.00×" and rows2["gcc size"][1] == "1.00×"
+          and rows2["gcc size"][0] == "" and rows2["gcc size"][4] != "")
     for d_ in (outdir, out2):
         for page in sorted(glob.glob(os.path.join(d_, "**", "*.html"), recursive=True)):
             name_ = os.path.relpath(page, work)

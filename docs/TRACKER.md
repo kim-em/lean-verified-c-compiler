@@ -183,8 +183,11 @@ with `--bench`. Each file is keyed by its compiler (`lean-cc`, `gcc`,
 `clang`: from the version banner `cc_version` when it names one, else
 from the driver's name `cc`, if that names exactly one) and its `-O` level. A timed file
 gives runtimes and sizes, and a `--size-only` file gives sizes only. The
-page shows `lean-cc -O1`'s median against each baseline level, and its
-total loadable size (`exe.load_memsz`) against gcc `-O1` and `-Os`. A
+program page shows `lean-cc -O1`'s median against each baseline level,
+and its total loadable size (`exe.load_memsz`) against gcc `-O1` and
+`-Os`; the index shows only its median against gcc `-O1` and clang `-O1`,
+so that the programs table fits the page without sideways scrolling at
+1280 px and wider (settled ruling 12). A
 ratio is shown only between two files of the same protocol version, the
 same inputs (`protocol.inputs`), the same flags apart from the `-O` level,
 and the same build of the workload (`build_id`), with the same recorded OS
@@ -273,10 +276,9 @@ not match shows no ratio, and each program page lists the files it read
 protocol measurement, valid as far as its run met the protocol's
 conditions (`docs/BENCHMARKS.md`; the page does not check them); a median
 from a smoke-mode (or unrecorded-mode) file is labelled so next to its
-value, and the index never uses it in a ratio. The host runtimes above are not a substitute for either. The runtime and size columns appear once a
-`lean-cc` results file is given. Until
-a `lean-cc` results file exists, these columns are empty and the program
-pages show the baselines.
+value, and the index never uses it in a ratio. The host runtimes above are not a substitute for either. The index's runtime columns, and the
+program pages' ratios, appear once a `lean-cc` results file is given;
+until then the index says so and the program pages show the baselines.
 
 ## Unblockers
 

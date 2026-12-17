@@ -409,8 +409,15 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     return None
 
 
+# The index's benchmark columns: lean-cc -O1's runtime against gcc -O1
+# and clang -O1 only, so that the programs table fits the content column
+# (settled ruling 12); every comparison of offered_pairs is on the
+# program pages.
+INDEX_PAIRS = [(("gcc", "-O1"), True), (("clang", "-O1"), True)]
+
+
 def offered_pairs():
-    """The (baseline, timed) comparisons the programs table shows."""
+    """The (baseline, timed) comparisons the program pages show."""
     return ([((comp, lv), True) for comp in ("gcc", "clang") for lv in RUN_LEVELS]
             + [(("gcc", lv), False) for lv in ("-O1", "-Os")])
 
@@ -685,12 +692,9 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
         head1 += "<th colspan=2 class=\"text-center\">host runtime vs</th>"
         head2 += '<th class="num">gcc</th><th class="num">clang</th>'
     if perf:
-        head1 += ("<th colspan=4 class=\"text-center\">runtime vs gcc</th>"
-                  "<th colspan=4 class=\"text-center\">runtime vs clang</th>"
-                  "<th colspan=2 class=\"text-center\">size vs gcc</th>")
-        head2 += ("".join(f'<th class="num">{lv}</th>' for lv in RUN_LEVELS) * 2
-                  + '<th class="num">-O1</th><th class="num">-Os</th>')
-    ncols = 7 + (2 if host else 0) + (10 if perf else 0)
+        head1 += "<th colspan=2 class=\"text-center\">runtime vs</th>"
+        head2 += "".join(f'<th class="num">{esc(b[0])}</th>' for b, _ in INDEX_PAIRS)
+    ncols = 7 + (2 if host else 0) + (len(INDEX_PAIRS) if perf else 0)
     out.append('<div class="sticky-table"><table class="striped">')
     out.append(f"<thead><tr>{head1}<th rowspan=2 class=\"spacer-col\"></th></tr><tr>{head2}</tr></thead>")
     for label, group in program_groups(progs, per_prog, ubs):
@@ -714,7 +718,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                     cells.append(f'<td class="num">{fmt_ratio(ratio(hl, htime(p, base, "-O1")))}</td>')
             if perf:
                 w = bench_workload(p)
-                for base, timed in offered_pairs():
+                for base, timed in INDEX_PAIRS:
                     r = bench_ratio(bench, ("lean-cc", "-O1"), base, w, timed)
                     cells.append(f'<td class="num">{fmt_ratio(r)}</td>')
             cells.append('<td class="spacer-col"></td>')
@@ -878,6 +882,21 @@ def program_html(p, results, bench, ubs, rs, repo):
                     cells.append(f'<td class="num">{esc(txt or "—")}</td>')
                 out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
             out.append("</tbody></table>")
+            if any(k[0] == "lean-cc" for k in bench):
+                # lean-cc -O1 against each baseline level (the index shows
+                # the -O1 runtimes only).
+                out.append('<table class="striped"><thead><tr><th>lean-cc -O1 against</th>'
+                           + "".join(f'<th class="num">{esc(lv)}</th>' for lv in RUN_LEVELS + ["-Os"])
+                           + "</tr></thead><tbody>")
+                for label, comp, timed in (("gcc runtime", "gcc", True), ("clang runtime", "clang", True),
+                                           ("gcc size", "gcc", False)):
+                    cells = []
+                    for lv in RUN_LEVELS + ["-Os"]:
+                        offered = ((comp, lv), timed) in offered_pairs()
+                        r = bench_ratio(bench, ("lean-cc", "-O1"), (comp, lv), wl, timed) if offered else None
+                        cells.append(f'<td class="num">{fmt_ratio(r) if offered else ""}</td>')
+                    out.append(f"<tr><td>{esc(label)}</td>{''.join(cells)}</tr>")
+                out.append("</tbody></table>")
         prov = []
         for wl in p.get("bench", []):
             for key in sorted(bench):
