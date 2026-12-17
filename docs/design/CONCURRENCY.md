@@ -544,10 +544,12 @@ anyway; section 5.3 and 7.2 give the argument.
     unsequenced with the other operands (`memOrderOf` and `unseqRMW` at
     the current pin, lean-c-frontend 521a0a90; at `82abe900d` one without
     side effects was dropped).
-15. **The lock-free query's argument is not evaluated (restriction).**
+15. **The folded lock-free query's argument is not evaluated (restriction).**
     `atomic_is_lock_free(p++)` (7.17.5.1) is folded to a constant when
     the answer is known (`lockFreeQuery`), and the folded form does not
-    evaluate `p++`; the pinned GCC 11.5 also drops `p++` in that form,
+    evaluate `p++` (a query that does not fold, such as one with a
+    non-constant size, is an emitted `__atomic_is_lock_free` call, which
+    evaluates its arguments and takes the named query contract, 2.6); the pinned GCC 11.5 also drops `p++` in that form,
     but not every side effect: for `__atomic_is_lock_free(4, (++side,
     &x))` it emits the increment while folding the answer to 1, and the
     pinned frontend keeps it too (`lockFreeEvaluated`), so only the forms
@@ -575,8 +577,9 @@ anyway; section 5.3 and 7.2 give the argument.
     driver refuses, before folding**: a query whose argument has side
     effects (1.4, #147), one whose argument contains an atomic
     operation (any atomic node or atomic builtin call), and one whose
-    argument contains a pointer-to-integer conversion (an exposure,
-    which the fold would drop), all refused by the pre-lowering check
+    argument contains a pointer-to-integer conversion or reads an object
+    of non-pointer type (an exposure, which the fold would drop: an
+    integer copied from a pointer's bytes exposes its pointee when read), all refused by the pre-lowering check
     with their own diagnostics. The other two
     cases cannot be seen statically, since the same
     `atomic_is_lock_free(*pp)` can evaluate a live or a null `pp`: an
@@ -823,7 +826,7 @@ outside the fragment, not given a different meaning.
     or contains an atomic access, an implicit atomic load of an `_Atomic`
     lvalue included (`atomic_is_lock_free(slot)` for an
     `_Atomic(_Atomic int *) slot`), or a pointer-to-integer conversion
-    (an exposure the fold would drop), checked on the typed operand before
+    or a read of an object of non-pointer type (an exposure the fold would drop, 1.2.15), checked on the typed operand before
     folding (1.2.15);
   - the inline GNU `__atomic_test_and_set`, whose result the pinned
     frontend converts to `_Bool` where GCC 11.5 returns the old byte
@@ -3200,7 +3203,10 @@ first (PLAN.md, milestone 9: "atomics under the sequential semantics").
 The concurrent machine reuses their rules unchanged, except where
 4.1–4.3 say otherwise: R14 reorders the compare-exchange's loads (4.2),
 the inline compare-exchange runs in phases (4.1), C3 changes what
-`Red.compoundRead` returns (4.1), and TLS lookup is per thread (4.3). For that, they must
+`Red.compoundRead` returns (4.1), and TLS lookup is per thread (4.3), and a thread's end retires its whole
+instance map, the initial thread's and foreign-defined instances
+included, journalled with 1.2.10's lifetime records, where the
+sequential `TlsExit` takes only a later thread's unit-owned blocks. For that, they must
 have the shape below. **Both have since merged**: the sequential
 atomics as #165 (`e53fc60b7`) and TLS as #156 (`0f69aad87`), so 4.2
 and 4.3 were written against those branches and now refer to the
@@ -5719,7 +5725,10 @@ checkpoint, for the implementing PR to fix where Lean checks the rule):
 - round 137 #7: 7.3's speculative load cites 5.2's x86 load rule for
   the target and C17's NOTE 20 only for the source caveat;
 - round 138 #8: 3.7's fence litmus row cites the fence clauses
-  separately (7.17.4p2, p3, p4) per pattern.
+  separately (7.17.4p2, p3, p4) per pattern;
+- round 139 P3: the state sketches of 2.2, 3.2 and 5.2 show where a
+  channel release's identity, writer, key and drain status live,
+  reconciled with 2.2's channel rule when the types are written.
 
 ### Deferred to implementation (Part B)
 
