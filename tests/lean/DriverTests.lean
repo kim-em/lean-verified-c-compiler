@@ -158,6 +158,15 @@ private def feOk (args : List String) : Bool :=
 #guard feOk ["-D__has_builtinX=1", "-DFOO(x)=x", "-UBAR", "x.c"]
 #guard macroName "F(x)=1" == "F" && macroName "G=2" == "G" && macroName "H" == "H"
 
+-- The frontend preprocesses with the host's `gcc -E` (`Options.cpp`), not
+-- its built-in preprocessor, which its pin (#147) makes the default.
+#guard (match ok ["x.c"] with
+  | some o => match frontendOptions o with | .ok f => f.cpp == .external | .error _ => false
+  | none => false)
+#guard (match ok ["-std=gnu17", "-DX=1", "x.c"] with
+  | some o => match frontendOptions o with | .ok f => f.cpp == .external | .error _ => false
+  | none => false)
+
 -- The C99 dialects stay refused with C input, though the pinned frontend
 -- parses them (#147): the semantics is referenced to C17 (decision 70 open).
 #guard !feOk ["-std=c99", "x.c"] && !feOk ["-std=gnu99", "x.c"] && !feOk ["-std=iso9899:1999", "x.c"]

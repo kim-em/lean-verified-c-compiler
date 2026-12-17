@@ -237,7 +237,10 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
       else if a.startsWith "-D" then go rest { f with macros := f.macros.push (.define (dropS a 2)) }
       else if a.startsWith "-U" then go rest { f with macros := f.macros.push (.undef (dropS a 2)) }
       else throw s!"lean-cc: '{a}' is not supported with C input yet (lean-c-frontend does not take it)"
-  let f ← go o.cppArgs.toList { dialect, noWarnings, hostCC := "gcc", profile := frontendProfile, macros := frontendMacros }
+  -- The host preprocessor (`gcc -E`), set explicitly: since its repin
+  -- (#147) lean-c-frontend's `Options.cpp` defaults to its built-in one.
+  let f ← go o.cppArgs.toList
+    { dialect, noWarnings, hostCC := "gcc", cpp := .external, profile := frontendProfile, macros := frontendMacros }
   pure (pthreadFirst (pthreadIn o.cppArgs.toList) f)
 
 /-- The frontend's diagnostics as it prints them, without warnings under
