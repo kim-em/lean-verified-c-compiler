@@ -225,6 +225,16 @@ check("classify: a qualified type is refused for what is not const",
       == "void-ptr"
       and gen.classify("slice.type", "'x' in 'f' has type 'const volatile int', outside", rules) == "volatile"
       and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
+# A refused comparison names its operands' type (Slice.lean, checkExpr):
+# double is floats, double _Complex complex (not floats, which its
+# 'double' would match), __int128 the catch-all. The intake tests in
+# tests/run.sh pin the emitted wording.
+cmp_ = "a comparison of '{}' values outside the supported integer and pointer comparisons"
+check("classify: a refused comparison goes by its operands' type (floats, complex, the catch-all)",
+      gen.classify("slice.expr", cmp_.format("double"), rules) == "floats"
+      and gen.classify("slice.expr", cmp_.format("float"), rules) == "floats"
+      and gen.classify("slice.expr", cmp_.format("double _Complex"), rules) == "complex"
+      and gen.classify("slice.expr", cmp_.format("__int128"), rules) == "aggregates")
 check("classify: a prefix rule (names.*)", gen.classify("names.symbol", "x", rules) == "names")
 check("classify: an unknown frontend code falls to '*'", gen.classify("expr.cast", "x", rules) == "frontend")
 # lean-c-frontend's own refusals, each in its named unblocker with its

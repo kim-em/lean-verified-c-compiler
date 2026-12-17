@@ -2218,10 +2218,27 @@ for f in "$root"/tests/intake/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
   why="outside the slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
-  if "$cc" -fsyntax-only "$f" 2>"$out/s1.err"; then fail "intake: rejects $n (it was accepted)"
-  elif grep -F -- "[$id]" "$out/s1.err" | has -F -- "$f:" \
-       && grep -q "lean-cc: .*: $why" "$out/s1.err"; then pass "intake: rejects $n ($id)"
-  else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$out/s1.err")"; fi
+  # Each fixture's stderr is kept: the comparison check below reads the
+  # same run.
+  e="$out/reject-${n##*/}.err"; rm -f -- "$e"
+  if "$cc" -fsyntax-only "$f" 2>"$e"; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
+  elif grep -F -- "[$id]" "$e" | has -F -- "$f:" \
+       && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
+  else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$e")"; fi
+done
+# A refused comparison names its operand type (Slice.lean, checkExpr), so
+# a floating one is told from an __int128 or complex one: the whole
+# located diagnostic, with the code at the end of the line.
+for t in "double:compare-double" "__int128:compare-int128" "double _Complex:compare-complex"; do
+  ty=${t%%:*}; f="$root/tests/intake/reject/${t#*:}.c"; e="$out/reject-${t#*:}.c.err"
+  [ -f "$e" ] || { fail "intake: a comparison of $ty: the reject loop did not refuse ${t#*:}.c"; continue; }
+  # Through ENVIRON, not awk -v, which would read escapes in the path.
+  if PRE="$f:" MSG=": error: a comparison of '$ty' values outside the supported integer and pointer comparisons [slice.expr]" awk '
+       BEGIN { pre = ENVIRON["PRE"]; msg = ENVIRON["MSG"] }
+       index($0, pre) == 1 && substr($0, length($0) - length(msg) + 1) == msg \
+         && substr($0, length(pre) + 1, length($0) - length(pre) - length(msg)) ~ /^[0-9]+:[0-9]+$/ { ok = 1 }
+       END { exit !ok }' "$e"; then pass "intake: a refused comparison of $ty names its operand type"
+  else fail "intake: a refused comparison of $ty: expected its operand type named, got: $(grep -F -- '[slice.expr]' "$e" | head -2)"; fi
 done
 # The frontend's profile (Driver.Frontend.frontendProfile, frontendMacros)
 # has no Annex F, VLAs, atomics, complex types or threads, and says so (C17
