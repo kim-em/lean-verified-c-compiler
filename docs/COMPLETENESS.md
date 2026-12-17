@@ -113,7 +113,10 @@ below) are hypotheses of the C17 corollary, not source-check reasons:
   a location with an atomic history (N7). The static part of N7, an `asm` memory operand of
   `_Atomic` type, is an intake refusal;
 * `__atomic_always_lock_free` whose pointer argument is not a null
-  pointer constant (CONCURRENCY.md 1.4), a GNU extension;
+  pointer constant (CONCURRENCY.md 1.4), a GNU extension, the inline
+  GNU `__atomic_test_and_set` (its result differs from GCC's for an old
+  byte above 1, 1.4), and an `atomic_is_lock_free` query whose argument
+  contains an atomic access (1.4, 1.2.15);
 * `atomicRMWComputationOk`: a compound assignment on an `_Atomic`
   object whose operation and computation type have no `AtomicRMWOpIn`
   rule (`x += 2.0 * I` on an `_Atomic double`, a complex computation,
