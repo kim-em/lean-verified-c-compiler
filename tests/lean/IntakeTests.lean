@@ -104,16 +104,16 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- whose elements are written out of order.
 #guard ids? "struct P { int x, y; }; int f(void) { int i = 0; struct P p[2] = {[0 ... 1].x = i, [0].y = ++i}; return p[0].x; }" ==
   some ["slice.range"]
-#guard ids? "int f(int n) { int a[3] = {[2] = n + 1, [0 ... 1] = n}; return a[0]; }" == some ["slice.range"]
+#guard ids? "int f(int n) { int a[3] = {[2] = n + 1, [0 ... 1] = n}; return a[0]; }" ==
+  some ["slice.range", "slice.init-order"]
 #guard ids? "struct P { int x, y; }; int f(int n) { struct P p[2] = {[0 ... 1] = {n, 1}}; return p[0].x; }" ==
   some ["slice.range"]
 -- A value that reads nothing (a constant expression, an address) is in,
--- as are the same object read by distinct initialisers, designators out
--- of order, and a range with one element left after the overrides.
+-- as are the same object read by distinct initialisers, and a range with
+-- one element left after the overrides.
 #guard ids? "int f(void) { int a[3] = {[0 ... 1] = 2 * 3 + (int)sizeof(long), [2] = 1}; return a[0]; }" == some []
 #guard ids? "int f(void) { int x = 0; int *a[2] = {[0 ... 1] = &x}; return a[0] == a[1]; }" == some []
 #guard ids? "int f(void) { int i = 0; int a[3] = {i, i, ++i}; return a[0]; }" == some []
-#guard ids? "int f(int x, int y) { int a[2] = {[1] = x, [0] = y}; return a[0]; }" == some []
 #guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [1] = 0}; return a[0]; }" == some []
 -- A byte swap or bit count reads what its operand reads.
 #guard ids? "int f(void) { unsigned i = 0; unsigned a[3] = {[0 ... 1] = __builtin_bswap32(i), [2] = ++i}; return a[0] == a[1]; }" ==
@@ -124,9 +124,31 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- Distinct initialisers that `#line` gives the same file, line and column
 -- differ in their offsets.
 #guard ids? "int f(int n) { int a[2] = {\n# 5 \"t.c\"\nn,\n# 5 \"t.c\"\nn}; return a[0]; }" == some []
--- A displaced designator before many reads: one sort, no rescans.
+-- A displaced designator before many reads: one sort, no rescans (out
+-- of layout order, so refused by `checkInitOrder`).
 #guard ids? ("int f(int x) { int a[200] = {" ++ String.intercalate ", "
-  ((List.range 199).map fun k => s!"[{k + 1}] = x") ++ ", [0] = x}; return a[0]; }") == some []
+  ((List.range 199).map fun k => s!"[{k + 1}] = x") ++ ", [0] = x}; return a[0]; }") == some ["slice.init-order"]
+
+-- Designators that put the list out of layout order (C17 6.7.9p19: list
+-- order; the frontend gives layout order, lean-c-frontend#166), when a
+-- value has a side effect or reads an object (`checkInitOrder`): the
+-- comma's write of `a[0]` comes before the initialisation of `a[0]` in
+-- list order (so `a[0] == 1`), after it in layout order.
+#guard ids? "int f(void) { int a[2] = {[1] = (a[0] = 9, 2), [0] = 1}; return a[0]; }" == some ["slice.init-order"]
+#guard ids? "struct P { int x, y; }; int g(void); int f(void) { struct P p = {.y = g(), .x = 1}; return p.x; }" ==
+  some ["slice.init-order"]
+#guard ids? "int f(int x, int y) { int a[2] = {[1] = x, [0] = y}; return a[0]; }" == some ["slice.init-order"]
+-- Nested: a member of an element after a later element.
+#guard ids? "struct P { int x, y; }; int f(int n) { struct P p[2] = {[1].x = n, [0].y = 2}; return p[0].y; }" ==
+  some ["slice.init-order"]
+-- Out of order but reading nothing, or in order with side effects: in.
+#guard ids? "int f(void) { int a[3] = {[2] = 3, [0] = 1, [1] = 2 * 4}; return a[0]; }" == some []
+-- A range's replicated values repeat their positions in layout order:
+-- not out of order.
+#guard ids? "struct P { int x, y; }; int g(void); int f(void) { struct P p[3] = {[0 ... 1] = {7, 1}, [2].x = g()}; return p[0].x; }" ==
+  some []
+#guard ids? "struct P { int x, y; }; int f(void) { int x = 0; struct P p = {.y = 1, .x = 2}; int *a[2] = {[1] = &x, [0] = 0}; return p.x + (a[0] == 0); }" == some []
+#guard ids? "int g(void); int f(void) { int a[2] = {g(), [1] = g()}; return a[0]; }" == some []
 
 -- GNU `aligned(N)` on a function, on its definition or on another
 -- declaration (the frontend keeps the largest in `FunctionDecl.align`).
@@ -558,6 +580,26 @@ theorem range_replicated_rejected :
     unfold replicatedAt?
     rw [show twoConsts.filterMap _ = [] from rfl]; dsimp only; rw [List.mergeSort_nil]; rfl
   simp only [checkStmt, checkReplicated, hr, hc]
+  decide +kernel
+
+/-- `i` read at byte offset `o`. -/
+private def readAt (o : Nat) : Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "i")) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue
+    { file := "t.c", line := 1, col := o, offset := o }
+/-- The constant 0 at byte offset `o`. -/
+private def zeroAt (o : Nat) : Expr := .mk (.intConst 0) intQ .rvalue { file := "t.c", line := 1, col := o, offset := o }
+
+/-- Element 1's read written before element 0's (`{[1] = i, [0] = i}`)
+is refused; in order, with constants out of order, or with a range's
+replicated value repeated after a later one (`{[0 ... 2].x = i, [1].y =
+i}`'s offsets), accepted. -/
+theorem init_order_rejected :
+    (idsOf (checkInitOrder #[.store #[.element 0] (readAt 9), .store #[.element 1] (readAt 5)]).rejections,
+      idsOf (checkInitOrder #[.store #[.element 0] (readAt 5), .store #[.element 1] (readAt 9)]).rejections,
+      idsOf (checkInitOrder #[.store #[.element 0] (zeroAt 9), .store #[.element 1] (zeroAt 5)]).rejections,
+      idsOf (checkInitOrder #[.store #[.element 0] (readAt 5), .store #[.element 1] (readAt 9),
+        .store #[.element 2] (readAt 5)]).rejections) =
+    (["slice.init-order"], [], [], []) := by
   decide +kernel
 
 theorem fun_align_rejected :

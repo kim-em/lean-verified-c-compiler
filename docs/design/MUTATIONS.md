@@ -2872,7 +2872,7 @@ still refuses both. The bit-field rules of literals (`Red.litPickBF` to
 | `se-continue-at` | C/Step | Cont.continueAt: a continue does not end the statement expression's objects | VerifiedCC/C/SemTestsCompLit `stmt_expr_continue_outer` | not measured |
 | `se-base` | C/Step | Cont.base: a jump out of a statement expression keeps its continuation | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_out` | not measured |
 | `se-seek-in` | C/Step | Cont.seekIn: a label inside continues after the outer frames, not the statement expression | VerifiedCC/C/SemTestsCompLit `stmt_expr_goto_inside` | not measured |
-| `cl-zero-split` | C/Expr | Red.litZeroSplit: the padding of a split zero step's subobject keeps its old bytes | VerifiedCC/C/SemTestsCompLit `lit_zero_split` | not measured |
+| `cl-zero-split` | C/Expr | Red.litZeroSplit: the indeterminate bytes of a split zero step's subobject are not zeroed | VerifiedCC/C/SemTestsCompLit `lit_zero_split` | not measured |
 | `cl-zero-parts` | C/Subobject | zeroParts: a union's zero step zeroes every named member, not the first | VerifiedCC/C/SemTestsCompLit `lit_zero_parts` | not measured |
 | `cl-zero-parts-fam` | C/Subobject | zeroParts: a flexible array member gets a zero step (which has no size, so the literal is stuck) | VerifiedCC/C/SemTestsCompLit `lit_zero_parts` | not measured |
 | `cl-string-writes` | C/Expr | Red.litString: a string step's writes are not in the footprint | VerifiedCC/C/SemTestsCompLit `lit_string_runs` | not measured |
@@ -3766,10 +3766,13 @@ by `Red.litPick` (any pending store), kept by `Red.litEval` and held by
 range's), and written in list order by `Red.litStore` and the others.
 The literal mutations got hunks naming the slots, and `cl-agg-keep`,
 `cl-eval-fp`, `cl-hold-range`, `cl-store-ub` and `cl-store-bf-ub` were
-added. `Red.litZeroSplit` zeroes only its subobject's padding and
-indeterminate bytes, so that each part is zeroed once: `cl-zero-split`
-got a new hunk, and `cl-zero-split-keep` and `cl-touch-partial`
-(`stepsTouch`) were added. Removed with what they mutated: `m4v-init-order`,
+added. `Red.litZeroSplit` zeroes only its subobject's indeterminate bytes, so
+that each part is zeroed once: `cl-zero-split` got a new hunk and
+`cl-zero-split-keep` was added. The intake refuses designators that
+put the list out of layout order when a value may have a side effect or
+read an object (`Slice.checkInitOrder`, until lean-c-frontend#166):
+`s1-init-order`, `s1-init-order-pure` and `s1-init-order-replica` were
+added. Removed with what they mutated: `m4v-init-order`,
 `i123-mixed-store-order`, `i123-mixed-zero-order`,
 `m4sv-initstore-volwrite-self` (the `VolWrite` premises), `m4sv-volwrite-agg`
 (`VolWrite`), `str-volstep-string` (`volStep`), `sg-range-order`
@@ -3788,5 +3791,7 @@ their named tests.
 | `cl-hold-range` | C/Expr | litHold: a value is held for no store | C/SemTestsCompLit `lit_range_once` | |
 | `cl-store-ub` | C/Expr | RedUB.litStoreUB: a held value that cannot be stored is not undefined | C/SemTestsCompLit `lit_void_store_ub` | |
 | `cl-store-bf-ub` | C/Expr | RedUB.litStoreBFUB: a held bit-field value that cannot be written is not undefined | C/SemTestsCompLitBF `lit_bf_void_ub` | |
-| `cl-zero-split-keep` | C/Expr | Red.litZeroSplit: the parts' determinate bytes are zeroed at the split, before their own steps | C/SemTestsCompLitBF `lit_bf_nested_zero` | |
-| `cl-touch-partial` | C/Subobject | stepsTouch: a byte a bit-field holds only some bits of is not touched | C/SemTestsCompLitBF `lit_bf_nested_zero` | |
+| `cl-zero-split-keep` | C/Expr | Red.litZeroSplit: the determinate bytes are zeroed at the split, before the parts' own steps | C/SemTestsCompLit `lit_zero_split_keeps` | C/SemTestsCompLitBF `lit_bf_nested_zero` |
+| `s1-init-order` | Frontend/Slice | Slice.checkInitOrder: designators that put the list out of layout order, with a value that has a side effect or reads an object, are in the slice | tests/lean/IntakeTests `init_order_rejected` | the `slice.init-order` guards |
+| `s1-init-order-pure` | Frontend/Slice | Slice.checkInitOrder: an out-of-order list of values that read nothing is refused | tests/lean/IntakeTests `init_order_rejected` | |
+| `s1-init-order-replica` | Frontend/Slice | Slice.descentAt?: a GNU range's replicated value repeated after a later value is out of order | tests/lean/IntakeTests `init_order_rejected` | |

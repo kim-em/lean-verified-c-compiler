@@ -75,7 +75,9 @@ docs/design/SLICES.md).
   an array element or a member at any depth, not a bit-field; not a GNU range designator whose value has side effects,
   which the frontend holds in a `__range.N` temporary: see `checkLocal`;
   nor one whose value reads an object and is stored into two or more
-  elements, each store evaluating it again: see `checkReplicated`),
+  elements, each store evaluating it again: see `checkReplicated`;
+  nor one whose designators put it out of layout order when a value has
+  a side effect or reads an object: see `checkInitOrder`),
   blocks, `if`,
   `while`, `do`, `for` (its clause-1 declaration is a block around it, in
   the frontend's AST), `switch` with its `case` (also GNU ranges) and
@@ -924,6 +926,51 @@ def checkReplicated (steps : Array InitStep) : Result :=
       "a GNU range designator's value is stored into several elements, each store evaluating it again (or reading its __range temporary), and the slice cannot establish that the evaluations read no object and have no side effect: another initialiser's side effect may come between them"
   | none => ok
 
+/-- The first of the positions that comes before one before it (a
+smaller byte `offset` than `top`, the largest so far), skipping a position
+at an offset already seen (`seen`): a GNU range's replicated value, whose
+elements' stores repeat it. -/
+def descentAt? (seen : List Nat) (top : Nat) : List SrcPos → Option SrcPos
+  | [] => none
+  | p :: ps =>
+    if seen.contains p.offset then descentAt? seen top ps
+    else if p.offset < top then some p
+    else descentAt? (p.offset :: seen) p.offset ps
+
+/-- The position of a store's value written in the source before the
+value of the store before it: an initialiser list whose designators put
+its source order out of the order of the frontend's steps, which is the
+layout order (`int a[2] = {[1] = x, [0] = y}`). The source order of two
+values is that of their positions' byte offsets (see `replicatedAt?`); a
+GNU range's replicated values share one, and a repeat is skipped: a
+replicated value that reads an object or has a side effect is refused by
+`checkReplicated`, and one that does not gives the same value at any
+point of the initialisation. -/
+def layoutDescentAt? (steps : List InitStep) : Option SrcPos :=
+  descentAt? [] 0 (steps.filterMap fun
+    | .store _ v => some v.loc
+    | _ => none)
+
+/-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
+and the frontend gives a local's initialisation steps in layout order,
+not the list's, which the semantics follows (`Step.initStore`: the first
+pending step). Where the designators put the two out of order and a value
+may have a side effect or read an object (`Expr.readsNothing`), the
+orders can give different results: in
+`int a[2] = {[1] = (a[0] = 9, 2), [0] = 1};` C17 initialises `a[0]`
+after `a[1]`'s value is evaluated, so `a[0] == 1`, while layout order
+gives 9. Such an initialiser is refused until the frontend gives the
+list order (lean-c-frontend#166). An out-of-order list whose values read
+nothing is accepted: its values are fixed for the whole initialiser. A
+value at a position the frontend made up (offset 0) after a source one is
+refused too, as a precaution. -/
+def checkInitOrder (steps : Array InitStep) : Result :=
+  if steps.toList.all (fun | .store _ v => Expr.readsNothing v | _ => true) then ok else
+  match layoutDescentAt? steps.toList with
+  | some pos => reject "slice.init-order" pos
+      "the designators initialise the subobjects out of their layout order, and an initialiser may have a side effect or read an object: C17 initialises in list order, which lean-c-frontend does not yet give (lean-c-frontend#166)"
+  | none => ok
+
 /-- The position of a statement's first expression, if it has one at its
 top: the best position for a rejection of the statement, or of the
 statements that follow it, which carry none of their own. -/
@@ -1103,7 +1150,8 @@ mutual
 before it that has one. -/
 def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .expr e, fl => checkDiscarded e ++ checkExpr e (discarded := true) (floats := fl)
-  | .init _ steps, fl => steps.foldl (fun acc st => acc ++ checkInitStep loc st fl) ok ++ checkReplicated steps
+  | .init _ steps, fl =>
+    steps.foldl (fun acc st => acc ++ checkInitStep loc st fl) ok ++ checkReplicated steps ++ checkInitOrder steps
   | .block _ body, fl => checkStmts loc body fl
   | .ite c t e, fl => checkExpr c (floats := fl) ++ checkStmt c.loc t fl ++ checkStmt c.loc e fl
   | .while c b, fl => checkExpr c (floats := fl) ++ checkStmt c.loc b fl

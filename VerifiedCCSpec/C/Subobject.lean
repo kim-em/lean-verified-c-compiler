@@ -179,19 +179,6 @@ def stepsCover (T : Target) (cs : Array Composite) (ty : QualType) (steps : List
             bfByteMask bf (j - (off + bfCoverOff bf)) == 255
         | none => false
 
-/-- Whether byte `j` of an object of type `ty` holds a bit that one of
-the initialisation steps `steps` writes: as `stepsCover`, but a byte
-that a bit-field step fills only in part counts too. -/
-def stepsTouch (T : Target) (cs : Array Composite) (ty : QualType) (steps : List InitStep) (j : Nat) : Bool :=
-  steps.any fun
-    | .store path _ | .zero path | .string path _ _ => match subobject T cs ty path.toList with
-      | some (off, sty) => match objSize T cs sty.ty with
-        | some n => decide (off ≤ j ∧ j < off + n)
-        | none => false
-      | none => match bfSubobject T cs ty path.toList with
-        | some (off, bf) => decide (off + bfCoverOff bf ≤ j ∧ j < off + bfCoverOff bf + bfCoverLen bf)
-        | none => false
-
 /-- An array of unknown size: a flexible array member (C17 6.7.2.1p18),
 which has no elements to initialise. -/
 def isFlexible : CType → Bool

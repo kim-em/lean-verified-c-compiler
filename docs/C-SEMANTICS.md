@@ -2611,16 +2611,18 @@ the intake and the semantics. Strict C17 rejects it at file scope
   the first instance, starts and zeroes it with those writes
   (`lit_reeval_zero_runs`), and the read of `p[1]` conflicts, as for
   `lit_zero_conflicts_alias`'s shape on a re-evaluation. A zero step over a subobject that holds a
-  structure or union first sets to zero its padding, the bytes none of
-  its parts' steps writes any bit of (`stepsTouch`), and its
-  indeterminate bytes (zero being a value a read of one may give). Its
-  padding is no scalar, so these writes are not in the footprint. The
-  parts' determinate bytes keep their values until the parts' own
-  steps, so that each part is zeroed once (6.7.9p10, p21): on a
-  re-evaluation, an initialiser evaluated between the split and a
-  part's step, through a pointer to the earlier instance, does not see
-  the part zeroed and then zeroed again after it writes it
-  (`lit_bf_nested_zero`: `b`, in the byte of the bit-field `a` zeroed
+  structure or union first sets its indeterminate bytes to zero (on a
+  first evaluation all of them, which zeroes its padding; zero being a
+  value a read of one may give). These writes are no scalar's, so they
+  are not in the footprint. Its determinate bytes, on a re-evaluation,
+  keep their values until the parts' own steps, so that each part is
+  zeroed once (6.7.9p10, p21), and the padding and the bytes of a union's
+  other members keep the values they had (unspecified once a member is
+  written, 6.2.6.1p6, p7): an initialiser evaluated between the split and
+  a part's step, through a pointer to the earlier instance, sees neither
+  a part zeroed and then zeroed again after it writes it, nor a union
+  member's value half zeroed (`lit_zero_split_keeps`;
+  `lit_bf_nested_zero`: `b`, in the byte of the bit-field `a` zeroed
   before it, keeps its old value until its step). The step is then
   replaced by the zero steps of its parts (`Red.litZeroSplit`,
   `zeroParts`; `lit_zero_split`, `lit_zero_parts`): an array's elements,
@@ -2629,19 +2631,21 @@ the intake and the semantics. Strict C17 rejects it at file scope
   is refused, below), and a union's first
   named member (6.7.9p10). Every scalar it covers is thus
   written in the footprint. A literal of structure or union type, or
-  an array of them, first zeroes the bytes that no step initialises
-  (`Red.litStartAgg`, `stepsCover`): its padding and the bytes of a
-  union's other members, which take unspecified values (6.2.6.1p6, p7);
-  zero is the model's choice, as for `Step.initAgg`. These bytes are no
-  scalar's, so they are not in the footprint. The start also
-  zeroes the bytes a bit-field holds only some bits of (*Bit-fields*,
-  above), whose field bits the field's step then writes: the start
-  zeroes those bytes and no others of the field (a field of 12 bits from
-  bit 0 keeps its first byte, which it fills, and has its second
-  zeroed), unless a zero step of a structure holding the field covers
-  them, which zeroes them later if indeterminate (`Red.litZeroSplit`;
-  otherwise the field's step keeps the old bits of the bytes, padding
-  bits taking unspecified values, 6.2.6.1p6). The other members,
+  an array of them, first zeroes the indeterminate bytes that no step
+  initialises (`Red.litStartAgg`, `stepsCover`): its padding and the
+  bytes of a union's other members, which take unspecified values
+  (6.2.6.1p6, p7); zero is the model's choice, as for `Step.initAgg`. On
+  a re-evaluation those bytes are determinate and keep their values. These
+  bytes are no scalar's, so they are not in the footprint. The start also
+  zeroes the indeterminate bytes a bit-field holds only some bits of
+  (*Bit-fields*, above), whose field bits the field's step then writes:
+  the start zeroes those bytes and no others of the field (a field of 12
+  bits from bit 0, on a first evaluation, keeps its first byte, which it
+  fills, and has its second zeroed), unless a zero step of a structure
+  holding the field covers them, which zeroes them later if
+  indeterminate (`Red.litZeroSplit`). A determinate byte keeps its other
+  bits through the field's step, padding bits taking unspecified values
+  (6.2.6.1p6). The other members,
   and the bytes a bit-field fills, are not touched before their own steps
   (`lit_agg_zeroes`, `lit_agg_keeps_members`, `lit_bf_cover`).
 * **Sequencing with the enclosing expression.** A literal's initialisers
@@ -5955,11 +5959,22 @@ checked for compatibility (*Type compatibility*).
   C17 6.7.9p19 initialises `a[1]` (after the comma's write of 9 into
   `a[0]`) and then `a[0]`, so `a[0]` ends as 1; here the store of 1 into
   `a[0]` is first and the comma's write of 9 comes after it, so `a[0]`
-  ends as 9. A compound literal's writes follow the same order. The fix
-  is for the frontend to record each step's place in the initialiser
-  list (lean-c-frontend#166); `lean-cc`
-  refuses designators in initialisers of volatile objects meanwhile
-  (*Volatile accesses*).
+  would end as 9, a wrong answer for a valid program. Such an
+  initialiser is refused until lean-c-frontend#166 gives each step's
+  place in the initialiser list: the intake refuses a list whose
+  designators put it out of layout order when one of its values may have
+  a side effect or read an object (`Slice.checkInitOrder`,
+  `slice.init-order`; `init_order_rejected`,
+  tests/intake/reject/init-order.c, init-order-struct.c), and accepts
+  such a list of values that read nothing
+  (tests/intake/accept/init-order-const.c), for which the two orders give
+  the same object. A compound literal's writes follow the same order;
+  compound literals are outside the slice (`slice.expr`). `lean-cc`
+  also refuses designators in initialisers of volatile objects
+  (*Volatile accesses*). Queued, as its own trusted follow-up once
+  lean-c-frontend#166 lands: the steps in list order (or their list
+  places in the steps), `Step.initStore` and `Red.litStore` writing in
+  that order, and `checkInitOrder` removed.
 * A structure or union declaration with an initialiser, reached again
   by a backward `goto`, is zeroed before its stores (`Step.initAgg`), so
   an initialiser that reads the object's earlier value reads 0: `struct

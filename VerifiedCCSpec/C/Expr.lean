@@ -1113,19 +1113,19 @@ format has no rule). -/
         (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ byteWrites b off n) :: hs))
         (m.update b (Mem.setBytes blk off (List.replicate n (.int 0))))
   /-- A zero step over a subobject that holds a structure or union: its
-  padding is set to zero (6.7.9p10; no scalar, so no write in the
-  footprint), and the step is replaced by the zero steps of its parts
-  (`zeroParts`: the elements, the members, a union's first named
-  member), taken next, so that every scalar it covers is written in the
-  footprint (`Red.litZero`). A byte of the parts (`stepsTouch`: with a
-  byte a bit-field holds only some bits of) keeps its old value until
-  the parts' steps, so that each part is zeroed once (6.7.9p10, p21): an
-  initialiser evaluated in between, through a pointer to the literal's
-  earlier instance, does not see a part zeroed that its step then zeroes
-  again. Only an indeterminate byte is zeroed early, as
-  `Red.litStartAgg` does (zero being one of the values a read of it may
-  give), so that a bit-field's step finds the other bits of its bytes
-  determinate. -/
+  indeterminate bytes are set to zero (as `Red.litStartAgg` does: on a
+  first evaluation all of them, which zeroes its padding, 6.7.9p10; no
+  scalar's, so no write in the footprint), and the step is replaced by
+  the zero steps of its parts (`zeroParts`: the elements, the members, a
+  union's first named member), taken next, so that every scalar it
+  covers is written in the footprint (`Red.litZero`). A determinate byte
+  keeps its value (on a re-evaluation of the literal), so that each part
+  is zeroed once, by its own step (6.7.9p10, p21), and the bytes of a
+  union's other members and the padding keep the values they had until
+  the first member is written (6.2.6.1p6, p7): an initialiser evaluated
+  in between, through a pointer to the literal's earlier instance, sees
+  neither a part zeroed that its step then zeroes again nor a member's
+  value half zeroed. -/
   | litZeroSplit {x steps rest ty fp h hs m b lv path off sty n blk} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
       subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
@@ -1136,9 +1136,7 @@ format has no rule). -/
         (.op (.compoundLit x ⟨zeroParts (X.L.comps X.act.unit) path sty.ty ++ rest⟩) ty
           (.val .void fp :: litSlots x ty (zeroParts (X.L.comps X.act.unit) path sty.ty) ++ hs))
         (m.update b (Mem.setBytes blk off ((List.range n).map fun j =>
-          if stepsTouch X.L.target (X.L.comps X.act.unit) lv.type (zeroParts (X.L.comps X.act.unit) path sty.ty) (off + j) &&
-            blk.contents (off + j) != .undef
-          then blk.contents (off + j) else .int 0)))
+          if blk.contents (off + j) != .undef then blk.contents (off + j) else .int 0)))
   /-- Initialise the character (or wide character) array of the first
   pending step from a string literal (6.7.9p14, p15; the frontend's
   `InitStep.string path units count`), all its elements in one step, as

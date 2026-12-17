@@ -45,9 +45,9 @@ Compound literals:
 * `lit_agg_zeroes` (a structure literal's start zeroes the bytes no
   step initialises, and only so), `lit_agg_keeps_members` (its members
   keep their old bytes until their steps), `lit_zero_step` (a zero step
-  zeroes its subobject), `lit_zero_split` (over a structure, its
-  padding and indeterminate bytes at once, the rest by each member's
-  step), `lit_zero_parts` (a zero step
+  zeroes its subobject), `lit_zero_split`, `lit_zero_split_keeps` (over a
+  structure, its indeterminate bytes at once, its determinate ones kept
+  for each member's step), `lit_zero_parts` (a zero step
   over a structure is split into its members', a union's into its first
   named member's);
 * `lit_string_runs` (`((char[4]){"ab"})[1]`: a string step),
@@ -521,8 +521,8 @@ sets its 16 bytes to zero with no write in the footprint (its padding is
 no scalar) and is replaced by the zero steps of its members
 (`zeroParts`), so that the zero step of `x` then writes bytes 4 to 7 in
 the footprint (6.5p2: they meet an access to `x` unsequenced with the
-literal). A member's determinate bytes are kept until its own step
-(`lit_bf_nested_zero`). -/
+literal). Determinate bytes are kept (`lit_zero_split_keeps`,
+`lit_bf_nested_zero`). -/
 theorem lit_zero_split :
     Red (XL ptTy) (.op (litN #[.zero #[]]) ptTy [.val .void [], op1 ptTy]) (litMem)
         (.op (litN ⟨[.zero #[.member 0 0], .zero #[.member 0 1], .zero #[.member 0 2]]⟩) ptTy
@@ -533,8 +533,7 @@ theorem lit_zero_split :
         (.op (litN ⟨[.zero #[.member 0 2]]⟩) ptTy [.val .void (byteWrites 0 4 4), op1 ptTy])
         ((litMem).update 0 (Mem.setBytes (obj16 (fun _ => .undef)) 4 (List.replicate 4 (.int 0)))) :=
   ⟨by
-    have e : (List.range 16).map (fun j => if stepsTouch T SemTestsStructs.cs ptTy
-        (zeroParts SemTestsStructs.cs #[] ptTy.ty) (0 + j) && (obj16 (fun _ => .undef)).contents (0 + j) != .undef
+    have e : (List.range 16).map (fun j => if (obj16 (fun _ => .undef)).contents (0 + j) != .undef
         then (obj16 (fun _ => .undef)).contents (0 + j) else .int 0) = List.replicate 16 (.int 0) := by
       simp [obj16, List.range, List.range.loop]
     rw [← e]
@@ -544,6 +543,29 @@ theorem lit_zero_split :
     .litZero (n := 4) (off := 4) (sty := intTy) (fp := []) (b := 0) (blk := obj16 (fun _ => .undef))
       rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl ⟨4, rfl, aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩
       (slots_open slots_nil)⟩
+
+/-- `litMem` with the literal's block holding 5 in every byte: an
+earlier instance's. -/
+def litMem5 : Mem := { litMem with blocks := fun b => if b = 0 then some (obj16 (fun _ => .int 5)) else litMem.blocks b }
+
+/-- **A split keeps the determinate bytes** (on a re-evaluation of
+`(struct pt){}`): the zero step of the whole `struct pt` over an earlier
+instance's bytes leaves all of them, its members' and its padding, for
+the members' own zero steps (each zeroed once, 6.7.9p10, p21); as for a
+union's bytes beyond its first member, which keep the other member's
+value until the first is written (6.2.6.1p7). -/
+theorem lit_zero_split_keeps :
+    Red (XL ptTy) (.op (litN #[.zero #[]]) ptTy [.val .void [], op1 ptTy]) litMem5
+        (.op (litN ⟨[.zero #[.member 0 0], .zero #[.member 0 1], .zero #[.member 0 2]]⟩) ptTy
+          [.val .void [], op1 ptTy, op1 ptTy, op1 ptTy])
+        (litMem5.update 0 (Mem.setBytes (obj16 (fun _ => .int 5)) 0 (List.replicate 16 (.int 5)))) := by
+  have e : (List.range 16).map (fun j => if (obj16 (fun _ => .int 5)).contents (0 + j) != .undef
+      then (obj16 (fun _ => .int 5)).contents (0 + j) else .int 0) = List.replicate 16 (.int 5) := by
+    simp [obj16, List.range, List.range.loop]
+  rw [← e]
+  exact .litZeroSplit (n := 16) (off := 0) (sty := ptTy) (b := 0) (blk := obj16 (fun _ => .int 5)) (rest := [])
+    (lv := lvOf ptTy) (path := #[]) (x := litName) (m := litMem5) (fp := []) (ty := ptTy)
+    rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl slots_nil
 
 /-- A structure with an unnamed bit-field before a member `b`
 (`struct { int : 3; int b; }`), and the union with the same members. -/
