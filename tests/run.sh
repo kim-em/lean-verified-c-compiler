@@ -1437,6 +1437,19 @@ if plt=$(mktemp -d); then
   # PR #206).
   printf 'x="$(case x in @(x|y)) yes x | grep -q x;; esac)"\n' > "$plt/extglob.sh"
   lint_cannot "$plt/extglob.sh"
+  # Outside the subset the lint follows (the coordinator's ruling (b) on
+  # PR #206): a piped compound, group or subshell inside a frame that
+  # already reads a pipe, and a here-document opened in a substitution.
+  printf 'producer | while read x; do\n  inner | if grep -q "$x"; then :; fi\ndone\n' > "$plt/nestwhile.sh"
+  lint_cannot "$plt/nestwhile.sh"
+  printf 'outer | { inner |\n  { grep -q pat; }; }\n' > "$plt/nestgroup.sh"
+  lint_cannot "$plt/nestgroup.sh"
+  printf 'outer | {\n  inner | if grep -q x; then :; fi\n}\n' > "$plt/nestif.sh"
+  lint_cannot "$plt/nestif.sh"
+  printf 'outer | {\n  yes x | if true; then { grep -q x; }; fi\n}\n' > "$plt/nestif2.sh"
+  lint_cannot "$plt/nestif2.sh"
+  printf 'x=$(cat <<EOF\nbody\nEOF\n)\n' > "$plt/hdsub.sh"
+  lint_cannot "$plt/hdsub.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \

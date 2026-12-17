@@ -41,6 +41,13 @@
 # inside it. Every file is scanned, whether or not it sets pipefail
 # itself, because a sourced helper inherits pipefail from its caller.
 #
+# The subset it follows: it fails the scan (exit 2, `cannot scan`) on a
+# piped group, subshell, process substitution or compound command opened
+# inside a frame that already reads a pipe (`a | { b | { ...; }; }`, `a |
+# while ...; do b | if ...; fi; done`), on a here-document opened inside a
+# command, process or backquote substitution, and on an extended (extglob)
+# case pattern, rather than model them.
+#
 # What it does not follow, it reports as `unsupported (...)`, with the
 # same exemption: a grep after a pipe run through a wrapper (timeout,
 # nice, stdbuf, nohup, sudo, setsid, ionice, taskset, flock, chronic,
@@ -108,6 +115,13 @@ function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
 function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
   KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
   KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PL0[k] = PLN[k]; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
+# Whether a frame at or around k already reads a pipe: a group or
+# subshell after one (PF), an output substitution (OSUB) or a piped
+# compound command (KPL). A piped group or compound opened inside one is
+# outside the subset the lint follows (the ruling of the coordinator on PR
+# #206): the scan fails.
+function inpipedframe(k,   x) { for (x = k; x >= 0; x--) if (code(T[x]) && (PF[x] || OSUB[x] || (KPL[x] && KW[x] >= KPL[x]))) return 1; return 0 }
+function nested(what) { printf "pipefail-lint: %s:%d: cannot scan: %s inside a frame that reads a pipe (outside the subset the lint follows)\n", fname, FNR, what > "/dev/stderr"; bad = 1 }
 function inpiped(k) { return PIPED[k] || PF[k] || (KPL[k] && KW[k] >= KPL[k]) }
 # The first line of the pipeline a command of frame k reads: that of the frame
 # (PST), else that of a piped compound it is in (KPS), else its own line.
@@ -115,7 +129,7 @@ function pstart(k) { return (KPL[k] && KW[k] >= KPL[k] && KPS[k]) ? KPS[k] : (PS
 function push(t,   p) { p = d; d++; T[d] = t; if (code(t)) { reset(d); PF[d] = (t == "pst2") } }
 # A frame reading its owner pipe starts at that pipeline (PST), so that a
 # finding inside it is reported, and exempted, from the pipeline start (#104).
-function pushcode(t, piped,   o) { o = owner(); push(t); PF[d] = piped
+function pushcode(t, piped,   o) { o = owner(); if (piped && (PIPED[o] || t == "pst") && inpipedframe(o)) nested("a piped group, subshell or process substitution"); push(t); PF[d] = piped
   if (piped) PST[d] = (PIPED[o] && PS[o]) ? PS[o] : pstart(o) ? pstart(o) : (PS[o] ? PS[o] : (pstart(o) ? pstart(o) : (CL[o] ? CL[o] : FNR))) }
 function closeframe(   k) { k = d; endword(); endcmd(k); d-- }
 function pop() { if (code(T[d])) closeframe(); else d-- }
@@ -271,6 +285,7 @@ function endword(   k, w, r, q, st) {
       KW[k]++; if (w == "case") { CASE[k]++; CS[k, CASE[k]] = "hdr" }
       # A piped compound inside another keeps the pipeline of the outer one to
       # restore when it closes (Codex round 5 on PR #206).
+      if (PIPED[k] && (KPL[k] || inpipedframe(k))) nested("a piped compound command")
       if (PIPED[k]) { if (KPL[k]) { KSD[k]++; KSL[k, KSD[k]] = KPL[k]; KSS[k, KSD[k]] = KPS[k]; KSN[k, KSD[k]] = KPN[k] } KPL[k] = KW[k] }
       if (!CL[k]) CL[k] = FNR
       if (KW[k] == 1) KST[k] = CL[k]
@@ -488,7 +503,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
         # pending is read first by Bash: not followed (Codex round 7 on PR #206).
         # (By the substitution each is in, not the group: Codex round 9.)
         hs = 0; for (x = d; x > 0; x--) if (T[x] ~ /^(cmd|bt|pst|pst2)$/) { hs = x; break }
-        if (nh > 0 && HDS[1] != hs) { printf "pipefail-lint: %s:%d: cannot scan: a here-document opened in a substitution while another is pending\n", fname, FNR > "/dev/stderr"; bad = 1 }
+        # One opened inside a substitution is outside the subset (the
+        # ruling of the coordinator on PR #206): the scan fails.
+        if (hs) { printf "pipefail-lint: %s:%d: cannot scan: a here-document opened inside a substitution (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
         nh++; HD[nh] = HDW; HDT[nh] = (three == "<<-"); HDQ[nh] = HDQW; HDD[nh] = d; HDS[nh] = hs
         if (toin) SIN[k] = 1
         continue

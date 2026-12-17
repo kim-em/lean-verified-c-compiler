@@ -3,7 +3,7 @@
 # of the expect: line (those marked R, a continued command at its first
 # line, and the one whose exemption gives no reason). Not a script: the
 # lint is given this file by name.
-# expect: 7 8 9 10 11 12 13 15 17 18 19 20 21 23 26 28 29 30 31 32 33 34 36 37 38 39 40 41 42 43 44 45 46 47 48 52 55 57 58 59 60 61 62 63 64 65 66 67 69 70 71 72 73 75 76 77 81 82 83 84 85 86 87 88 90 94 96 98 101 103 105 106 110 112 114 116
+# expect: 7 8 9 10 11 12 13 15 17 18 19 20 21 23 26 28 29 30 31 32 33 34 36 37 38 39 40 41 42 43 44 45 46 47 48 52 55 57 58 59 60 61 62 63 64 65 66 67 69 70 71 72 73 75 76 77 81 82 83 84 85 86 87 88 90 92 95 96 97 101 103 104
 producer | grep -q pat                  # R: -q
 producer | grep -F -q pat               # R: -q after another option
 producer | grep -Fxq pat                # R: q in an option group
@@ -86,32 +86,20 @@ producer | env -i env grep -q pat       # R: a nested env (#104)
 producer | env -- - grep -q pat         # R: env takes - after -- as -i (#104)
 producer | env -i =x grep -q pat        # R: an assignment with an empty name (#104)
 producer | env -S 'cat'                 # R: unsupported, env -S whatever it runs (#104)
-producer | while read -r x; do # pipefail-ok: exempts the outer pipe only
-  inner | if grep -q "$x"; then :; fi   # R: the inner pipe, which the outer exemption does not cover (#104)
-done
-# A pipe inside a piped group, and an exemption of a condition only (#104):
-outer | # pipefail-ok: exempts the outer pipe only
-{ inner |
-{ grep -q pat; }; }
+# An exemption of a condition only (#104):
 outer | if inner | grep -q x # pipefail-ok: exempts the condition only
 then grep -q pat; fi
 seq 100000 | grep -q "$( # pipefail-ok: exempts the substitution only
 echo x)"
 printf x | # pipefail-ok: exempts the pipe into tee only
 tee >(grep -q x)                        # R: the output substitution reads a pipe of its own (#104)
-outer | {
-  inner | if grep -q x; then :; fi      # R: at the pipeline it reads (#104)
-}
 yes -- - | { grep -q -- - 0>&0; }       # R: 0>&0 leaves stdin on the pipe (#104)
 producer | {                           # R: the second grep reads the group's pipe (#104)
   printf y | grep -q y && # pipefail-ok: exempts the pipeline it ends only
   grep -q x
 }
 producer | { { # pipefail-ok: exempts the inner group only
-  echo; } | cat; grep -q x; }           # R at 110: the outer grep (#104)
+  echo; } | cat; grep -q x; }           # R at 101: the outer grep (#104)
 producer | $'grep\0ignored' -q pat     # R: Bash ends the word at the NUL (#104)
-outer | { # pipefail-ok: exempts the outer pipe only
-  yes x | if true; then { grep -q x; }; fi   # R: the group reads the pipe from yes (#104)
-}
 if true; then { # pipefail-ok: exempts the inner group only
-  echo; }; yes x; fi | grep -q x          # R at 116: the group is no producer of this pipe (#104)
+  echo; }; yes x; fi | grep -q x          # R at 104: the group is no producer of this pipe (#104)
