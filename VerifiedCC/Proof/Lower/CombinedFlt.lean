@@ -30,7 +30,7 @@ so far (`FCompStage`, `FIncStage`). The lemmas:
   of an operand, which is undefined;
 * an instruction with no step makes the C redex undefined
   (`fcompStage_stuck`, `fincStage_stuck`): no conversion back of the
-  lowered result is `RedUB.fcompoundBack` (`int i; i += 3e9`, C17
+  lowered result is `RedUB.fcompoundBack` (`int i = 0; i += 3e9;`, C17
   6.3.1.4p1); otherwise this result of the load has no completion, and
   `CombinedLoadUB` applies.
 

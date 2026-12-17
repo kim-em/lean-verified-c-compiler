@@ -1016,7 +1016,9 @@ integer ones do (`Proof/Lower/CombinedFlt.lean`): the stages
 chose, the conversion to the computation type (`itof`, `fconv`),
 `farith`, and the conversion back (`ftoi`, `fconv`), and the lowered
 `store` is C's step with the same choices (`C.FltConv`, `C.FltArith`;
-`conv_lcv`, `lcv_conv`). An instruction with no step makes C's redex
+`conv_lcv`, `lcv_conv`), unless the store clashes with an operand's
+unsettled write: then the lowered store still succeeds, but C's redex is
+undefined (C17 6.5p2; `WriteClash`, `RedWrong`). An instruction with no step makes C's redex
 undefined: a result with no conversion back to the lvalue's type is
 `RedUB.fcompoundBack` (`int i = 0; i += 3e9;`, C17 6.3.1.4p1), and
 otherwise the load's result has no completion (`CombinedLoadUB`, now
