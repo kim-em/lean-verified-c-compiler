@@ -253,7 +253,7 @@ SUBSET_STEMS = (
 # by #line, so the prefix alone does not tell them apart: a line is a
 # refusal if subset_reason says so, else a warning or note if it has
 # this form.)
-NONFATAL = re.compile(r"^.+?:\d+:\d+: (warning|note): ")
+NONFATAL = re.compile(r"^.*?:\d+:\d+: (warning|note): ")
 LOCATION_END = re.compile(r":\d+:\d+: ")
 
 
@@ -270,7 +270,8 @@ def subset_reason(line, path):
         m = re.match(r"(?::\d+:\d+)?: ", rest[len(path):])
         if m:
             # Located at the input itself: its message decides, whatever
-            # text it quotes later.
+            # text it quotes later. (A #line name "PATH: x" therefore
+            # makes a refusal a checker error: fail closed.)
             return ok(rest[len(path) + m.end():])
         # Another file whose name starts with the input's (unit.c.inc).
     # FILE:L:C, where FILE (an included file or a #line name) may itself

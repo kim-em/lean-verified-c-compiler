@@ -88,12 +88,22 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: Cache elan and Lake
+      # elan and .lake are cached apart. actions/cache stores a path
+      # outside the workspace relative to it, so ~/.elan (/github/home in
+      # the container) would not restore to $HOME/.elan on a runner
+      # without one; and tracker.yml restores .lake alone, with this key
+      # and the same path list (the path list is part of a cache's
+      # version).
+      - name: Cache elan
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.elan
-            .lake
+          path: ~/.elan
+          key: elan-${{ runner.os }}-ubuntu-22.04-f8094bc50f64-${{ hashFiles('lean-toolchain') }}
+
+      - name: Cache Lake
+        uses: actions/cache@v4
+        with:
+          path: .lake
           # The image digest is in the key: lean-cc and the other
           # executables in .lake are linked against the image's C library.
           key: lean-${{ runner.os }}-ubuntu-22.04-f8094bc50f64-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}

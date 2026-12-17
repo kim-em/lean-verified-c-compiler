@@ -41,12 +41,12 @@ jobs:
 
       # The key is ci.yml's, on the same commit, so this restores the cache
       # CI's build saved. Restore only: this workflow never writes a cache.
-      - name: Restore CI's elan and Lake cache
+      # ci.yml caches .lake on its own (and elan apart, which this runner
+      # installs itself), so the path list matches its cache's.
+      - name: Restore CI's Lake cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: |
-            ~/.elan
-            .lake
+          path: .lake
           # ci.yml builds in the pinned ubuntu:22.04 container (docs/TOOLCHAIN.md),
           # whose digest is in its key; its lean-cc (glibc 2.35) runs here.
           key: lean-${{ runner.os }}-ubuntu-22.04-f8094bc50f64-${{ hashFiles('lean-toolchain') }}-${{ hashFiles('lake-manifest.json') }}-${{ hashFiles('**/*.lean', 'lakefile.toml') }}
