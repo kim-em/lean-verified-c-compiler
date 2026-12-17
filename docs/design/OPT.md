@@ -972,13 +972,15 @@ executable; and that each folding is justified. An indeterminate value
 on constants (signed overflow, a division by zero) is left unfolded.
 Folding a branch and dropping blocks that no executable edge reaches
 (except a block holding the last reference to a foreign symbol, which is
-kept, section 2.1). A kept block whose successors are otherwise removed
-has its terminator replaced by `trap` (`Cfg.Term.trap`) directly, unless
-the reference is in that terminator (a `.sym g` edge argument of an
-unconditional jump, which M4a may have substituted there): then the edge
-and its target are kept as well, and it is the target's terminator that
-becomes `trap`. Either way the kept fragment still holds the reference
-after the rewriting, so no
+kept, section 2.1). The kept fragment is computed first, as a closure: every
+unreachable block holding a last reference to a foreign symbol, in its
+body or its terminator (a `.sym g` edge argument of an unconditional
+jump, which M4a may have substituted there), is kept, and when a
+reference is in a terminator, that edge's target is kept too, repeatedly.
+Only then are terminators rewritten: a kept terminator that carries a
+last reference stays as it is, and every other kept terminator whose
+successors are removed becomes `trap` (`Cfg.Term.trap`). So every last
+reference survives, however the blocks chain, so no
 new edge is made and the slot discipline (which checks every edge,
 unreachable ones included) is unaffected. The kept blocks are
 unreachable, so this changes no execution, and every retained block's
@@ -1195,7 +1197,13 @@ set. The language slices are not all: both Lua workloads link with
 a compiled unit's definitions in the executable's dynamic symbol table
 (`Target/ImageCheck.lean`). So checked support for that export
 configuration is an exit prerequisite as well, or the Lua workloads stay
-excluded and no verdict is possible. So is GNU labels as values: both
+excluded and no verdict is possible. So is GNU labels as values, through the optimiser as well as the
+frontend. Lua's dispatch table is static data initialised with
+`&&label`, so the slice must make every block whose label is
+address-taken a root for every pass: treated as reachable (as if from
+an indirect branch) and never removed or renamed, so the table's
+relocations still resolve. Until it does, a unit with an address-taken
+label runs no pass that removes or renames blocks. Both
 Lua builds compile `lvm.c` with its computed-goto dispatcher (the
 frontend defines `__GNUC__`, and the builds do not set
 `LUA_USE_JUMPTABLE=0`), and the frontend refuses `goto *`. That is a
