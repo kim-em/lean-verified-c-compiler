@@ -696,13 +696,13 @@ def checkNoVoidArith (loc : SrcPos) (p : Expr) : Result :=
 of each conditional under a pointer conversion in it (`inCast`: below
 one). The chain is followed through pointer conversions, identity casts,
 the right operands of comma expressions and assignments, and the pointer
-operand of pointer arithmetic (the forms `C.elemRepr` looks through). A
-conditional under a conversion is replaced by each of its arms; one not
-under a conversion is kept, with the choices of one arm at a time (the
-other kept as it is), so a conversion nested in an arm
-(`k ? (char *)(j ? (void *)&g.c : (void *)&g.i) : &g.c`) is found, and a
-conditional with no conversion under it gives a single pointer
-(`k ? &g.c : q`, twice). -/
+operand of pointer arithmetic and of `&*` (the forms `C.elemRepr` and
+`C.arrRepr` look through). A conditional under a conversion is replaced
+by each of its arms; one not under a conversion is kept, with every
+combination of its two arms' choices, so a conversion nested in an arm
+(`k ? (char *)(j ? (void *)&g.c : (void *)&g.i) : &g.c`, in one arm or
+both) is found, and a conditional with no conversion under it gives a
+single pointer (`k ? &g.c : q`). -/
 def armChoices : (inCast : Bool) → Expr → List Expr
   | _, .mk (.conv .pointerToPointer x a b) ty c l =>
     (armChoices true x).map fun x => .mk (.conv .pointerToPointer x a b) ty c l
@@ -710,10 +710,11 @@ def armChoices : (inCast : Bool) → Expr → List Expr
   | m, .mk (.comma y r) ty c l => (armChoices m r).map fun r => .mk (.comma y r) ty c l
   | m, .mk (.assign y r) ty c l => (armChoices m r).map fun r => .mk (.assign y r) ty c l
   | m, .mk (.ptrAdd q i a b) ty c l => (armChoices m q).map fun q => .mk (.ptrAdd q i a b) ty c l
+  | m, .mk (.addrOf (.mk (.deref q sb) ty' c' l')) ty c l =>
+    (armChoices m q).map fun q => .mk (.addrOf (.mk (.deref q sb) ty' c' l')) ty c l
   | true, .mk (.cond _ t e) .. => armChoices true t ++ armChoices true e
   | false, .mk (.cond k t e) ty c l =>
-    (armChoices false t).map (fun t => .mk (.cond k t e) ty c l) ++
-      (armChoices false e).map (fun e => .mk (.cond k t e) ty c l)
+    (armChoices false t).flatMap fun t => (armChoices false e).map fun e => .mk (.cond k t e) ty c l
   | _, e => [e]
 
 /-- Interim refusal (#221, Codex rounds 5 and 6): an access through the

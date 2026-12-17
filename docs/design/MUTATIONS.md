@@ -4264,6 +4264,8 @@ conversions between pointer types of the slice are in
 | `vp-condarms-nocast` | Frontend/Slice | armChoices: a conditional no conversion is applied to is split too | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-onearm` | Frontend/Slice | armChoices: only a converted conditional's first arm is a choice | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-nested` | Frontend/Slice | armChoices: a converted conditional in an unconverted one's second arm is missed | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-oneatatime` | Frontend/Slice | armChoices: an unconverted conditional's arms varied one at a time | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-addrderef` | Frontend/Slice | armChoices: `&*q` not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-member` | Frontend/Slice | checkMemberCondArms: a member access is not checked by `C.ptrCast` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-ptrcast-chain` | C/Expr | ptrCast: a pointer conversion judged against its own operand, not the chain's start | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-elemrepr-chain` | C/Expr | elemRepr: the same, for `*(T *)(void *)&m` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
@@ -4280,4 +4282,5 @@ The `cm-*` mutations of the `pointerToPointer` arms of `ptrCast`,
 `elemRepr` and `arrRepr` (`cm-ptrcast-conv`, `cm-elemrepr-qualconv`,
 `cm-elemrepr-anyconv`, `cm-arrrepr-qualconv`, `cm-arrrepr-anyconv`) are
 anchored on the arms as they now read, with `ptrConvQualOnly` and the
-`...Base` helpers (Codex round 2 on #221).
+`...Base` helpers (Codex round 2 on #221); `cm-elemrepr-default` on
+`elemRepr`'s own fallback, not `elemReprBase`'s (Codex round 7).

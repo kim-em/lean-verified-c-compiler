@@ -496,11 +496,14 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
 * The pointers (`Slice.checkMemcpyPtr`, `Typed.memcpyPtrOk`): the
   frontend converts each to `void *` or `const void *`
   (`pointerToPointer`); the operand under that conversion must be a
-  pointer of the slice. A `void *` destination, which the frontend does
-  not convert (it has the parameter's type already), is refused
+  pointer of the slice. The rule is about the shape of the operand, not
+  its type: a bare `void *` destination, which the frontend does not
+  convert (it has the parameter's type already), is refused
   (`slice.expr`), although `void *` is now a slice type (*`void *`*,
-  below); a `void *` source is converted to `const void *` and is
-  accepted. `Typed`'s `pointerToPointer` rule admits
+  below), while a cast to `void *` (`__builtin_memcpy((void *)&dst, s,
+  sizeof dst)`) supplies the conversion and is accepted; a `void *`
+  source is converted to `const void *` and is accepted
+  (VoidPtrTests `voidptr_conversions`). `Typed`'s `pointerToPointer` rule admits
   an unqualified `void *` or `const void *` result for this.
 * The value (a `void *`): `Slice.checkExpr` admits the builtin only where
   its value is discarded (its `discarded` flag): as an expression
@@ -581,8 +584,8 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
 * `Slice.checkCondArms` (interim, Codex rounds 5 and 6 on #221): an
   access through `q` is refused (`slice.expr`,
   `tests/intake/reject/voidptr-cond.c`) when `q`'s chain has a
-  conditional under a pointer conversion, also nested in an arm of
-  another conditional, whose arms the semantics classifies differently
+  conditional under a pointer conversion, also nested in an arm (or
+  both arms) of another conditional or reached through `&*`, whose arms the semantics classifies differently
   (one a member, the other possibly a representation):
   `*(char *)(k ? (void *)&g.c : (void *)&g.i)`. The semantics classifies
   the access before the arm is chosen, so it would flag it for either

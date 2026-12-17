@@ -111,6 +111,13 @@ theorem voidptr_conversions : True := by
   run_tac expectEq (frontendErrors "void f(long *q, int *p) { q = p; }") ["conv.incompatible-pointer"]
   run_tac expectEq (frontendErrors "void g(long *); void f(int *p) { g(p); }") ["conv.incompatible-pointer"]
   run_tac expectEq (rejections "int **f(void **p) { return (int **)p; }") []
+  -- `__builtin_memcpy`'s pointer operands must be conversions to `void *`
+  -- (`Slice.checkMemcpyPtr`): a `void *` source (converted to
+  -- `const void *`) and a destination cast to `void *` are in, a bare
+  -- `void *` destination is not.
+  run_tac expectEq (rejections "struct s { int a; }; struct s dst; void f(void *s) { __builtin_memcpy((void *)&dst, s, sizeof dst); }") []
+  run_tac expectEq (rejections "void f(int *d, void *s) { __builtin_memcpy(d, s, 4); }") []
+  run_tac expectEq (rejections "void f(void *d, int *s) { __builtin_memcpy(d, s, 4); }") ["slice.expr"]
   trivial
 
 /-- **Outside**: arithmetic on `void *` (a GNU extension, C17 6.5.6p2),
@@ -148,6 +155,11 @@ theorem voidptr_outside : True := by
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, int j) { return *(k ? (char *)(j ? (void *)&g.c : (void *)&g.i) : &g.c); }") ["slice.expr"]
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, int j) { return *(k ? &g.c : (char *)(j ? (void *)&g.c : (void *)&g.i)); }") ["slice.expr"]
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, char *q) { return *(k ? (char *)(void *)&g.c : q); }") []
+  -- Converted conditionals with mixed arms in both arms of an unconverted
+  -- one, and one reached through `&*` (`C.arrRepr` follows it).
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, int j) { return *(k ? (char *)(j ? (void *)&g.c : (void *)&g.i) : (char *)(j ? (void *)&g.c : (void *)&g.i)); }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; unsigned char b[4]; }; union u g; int f(int k) { return (&*(unsigned char *)(void *)(k ? &g.c : g.b))[k ? 0 : 1]; }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; unsigned char b[4]; }; union u g; int f(int k) { return (&*(unsigned char *)(void *)(k ? g.b : g.b))[k ? 0 : 1]; }") []
   -- In the default GNU dialect, arithmetic on `void *` in an unevaluated
   -- operand is folded away before the slice check (`sizeof(p + 1)` is 8,
   -- the size of a `void *`); under `-std=c17` the frontend refuses it.
