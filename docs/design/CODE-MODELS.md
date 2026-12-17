@@ -471,9 +471,11 @@ the host's builds expect and links the host's plain `gcc -c` objects
 (an object compiled `-fno-pie` may hold absolute relocations, such as
 `R_X86_64_32` for an address in a 32-bit immediate, that a PIE link
 cannot resolve, though one without them links). The default is therefore
-host-dependent. The driver reads the compile default, when it
-preprocesses without a code-model flag, from the preprocessor (`gcc -E
--dM`'s `__PIE__`: `Driver.hostPieLevel`, `Options.hostPieLevel`). It
+host-dependent. The driver reads the compile default, when the
+frontend compiles or checks C without a code-model flag (not for `-E`,
+`-M` or `-MM` alone, which run gcc directly; #187's fifteenth review),
+from the preprocessor (`gcc -E -dM`'s `__pie__`, `__PIE__`, `__pic__` and
+`__PIC__`: `Driver.hostPieLevel`, `Options.hostPieLevel`). It
 does not read the link default: the link gets no `-pie` or `-no-pie` of
 the driver's, so it is gcc's own, and the check reads the kind from the
 image's ELF type (`ET_DYN` is a PIE, `ET_EXEC` is not). A `specs` file

@@ -336,7 +336,7 @@ printf '#if __PIE__ == 1\n#include "one.h"\n#else\n#include "zero.h"\n#endif\nin
 printf '#define V 5\n' > "$out/fakepie/pt/one.h"; printf '#define V 6\n' > "$out/fakepie/pt/zero.h"
 cp "$out/fakepie/pt/one.h" "$out/fakepie/pt/one.keep"
 specs_ok=1
-for k in 0 1 2 3 4 5; do
+for k in 0 1 2 3 4 5 6 7; do
   case $k in
     0) word=-pthread opts=(-pthread) ;;
     1) word=-DSELECT_PIE=__PIE__ opts=(-DSELECT_PIE=__PIE__) ;;
@@ -344,6 +344,8 @@ for k in 0 1 2 3 4 5; do
     3) word=-MD opts=(-MD -MF "$out/fakepie/pt/sp.d") ;;
     4) word=-D__STDC_NO_THREADS__=1 opts=() ;;
     5) word=-M opts=() ;;
+    6) word=-MQ opts=(-MD -MF "$out/fakepie/pt/sp.d") ;;  # the driver's own -MQ (#187's fifteenth review)
+    7) word=-MT opts=() ;;  # the alias scan's -MT
   esac
   rm -f "$out/fakepie/pt/sp.o" "$out/fakepie/pt/sp.d" "$out/fakepie/pt/sp.json"
   if FAKE_SEL_PIE=$word fp -no-pie "$cc" "${opts[@]}" -c "$out/fakepie/pt/pt.c" -o "$out/fakepie/pt/sp.o" \
@@ -389,6 +391,15 @@ if "$cc" -E -U__STDC_NO_THREADS__ "$out/fakepie/pt/nt.c" -o "$out/fakepie/pt/nt.
    && grep -q 'int u;' "$out/fakepie/pt/nt.i"; then
   pass "code model: the alias scan puts the profile's macros before the user's -U, as the preprocessing pass does"
 else fail "code model: the alias scan and -U of a profile macro: $(head -3 "$out/fakepie/err")"; fi
+#     ... and gets them at all (#187's fifteenth review): a header only the
+#     profile's branch includes is a read of the build, which a time
+#     report may not overwrite.
+printf '#ifdef __STDC_NO_THREADS__\n#include "pm.h"\n#endif\nint u;\n' > "$out/fakepie/pt/pm.c"
+printf '/* pm */\n' > "$out/fakepie/pt/pm.h"; cp "$out/fakepie/pt/pm.h" "$out/fakepie/pt/pm.keep"
+if ! "$cc" -c "$out/fakepie/pt/pm.c" -o "$out/fakepie/pt/pm.o" --time-report="$out/fakepie/pt/pm.h" 2>"$out/fakepie/err" \
+   && cmp -s "$out/fakepie/pt/pm.h" "$out/fakepie/pt/pm.keep"; then
+  pass "code model: the alias scan sees a header the profile's macros include"
+else fail "code model: the alias scan and the profile's macros: $(head -3 "$out/fakepie/err")"; fi
 #     A -U names the whole identifier gcc reads, a universal character
 #     name or UTF-8 letter included, and the protected-macro checks see
 #     that name (#187's thirteenth review): -U 'LOCALé' leaves LOCAL
@@ -403,6 +414,11 @@ if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2
    && "$cc" -std=c17 -D"$(printf 'LOCAL\303\251=1')" -U 'LOCAL\u00E9' -fsyntax-only "$out/fakepie/pt/ucn2.c" 2>>"$out/fakepie/err" \
    && gcc -std=c17 -D"$(printf 'LOCAL\303\251=1')" -U 'LOCAL\u00E9' -fsyntax-only "$out/fakepie/pt/ucn2.c" 2>>"$out/fakepie/err" \
    && ! "$cc" -std=c17 -D"$(printf 'LOCAL\303\251=1')" -fsyntax-only "$out/fakepie/pt/ucn2.c" 2>/dev/null \
+   && "$cc" -std=c17 -DLOCAL=3 -U 'LOCAL\u0024' -fsyntax-only "$out/fakepie/pt/ucn.c" 2>>"$out/fakepie/err" \
+   && gcc -std=c17 -DLOCAL=3 -U 'LOCAL\u0024' -fsyntax-only "$out/fakepie/pt/ucn.c" 2>>"$out/fakepie/err" \
+   && ! "$cc" -fPIE -U '__PIE__\u00A0' -fsyntax-only "$out/fakepie/pt/ucn.c" -DLOCAL 2>"$out/fakepie/err2" \
+   && has 'macro names must be identifiers' < "$out/fakepie/err2" \
+   && ! gcc -fPIE -U '__PIE__\u00A0' -fsyntax-only "$out/fakepie/pt/ucn.c" -DLOCAL 2>/dev/null \
    && ! "$cc" -U ' /**/__STDC_NO_THREADS__' -fsyntax-only "$out/fakepie/pt/ucn.c" -DLOCAL 2>"$out/fakepie/err2" \
    && has "is not supported with C input: '__STDC_NO_THREADS__'" < "$out/fakepie/err2"; then
   pass "code model: -U reads the whole identifier (a UCN, UTF-8), -U 'LOCAL\\u00E9' undefines LOCALé, and a spelled-out -U of a profile macro is refused"
@@ -441,8 +457,11 @@ if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/e
    && ! CPATH="$out/fakepie/inc" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2" \
    && ! C_INCLUDE_PATH="$out/fakepie/inc" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
+   && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2" \
+   && mkdir -p "$out/fakepie/incpic" && printf '#undef __PIC__\n#define __PIC__ 1\n' > "$out/fakepie/incpic/stdc-predef.h" \
+   && ! CPATH="$out/fakepie/incpic" fp -pie "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2"; then
-  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ is refused"
+  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__, or __PIC__ alone, is refused"
   mkdir -p "$out/fakepie/-Dinc"
   #   -I -Dinc is a directory (#187's seventh review): kept with its
   #   option, so no -I is left to take the probe's -nostdinc.

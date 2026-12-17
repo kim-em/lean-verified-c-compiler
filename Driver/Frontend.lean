@@ -191,6 +191,22 @@ so a program that has a fallback without `<threads.h>`'s facilities
 selects it. -/
 def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX__=1", .define "__STDC_NO_THREADS__=1"]
 
+/-- The refusal of a `-U` whose operand names no macro, as gcc refuses
+it ("macro names must be identifiers"; an invalid universal character
+name, `-U '__PIE__\u00A0'`; #187's fifteenth review). -/
+def badUndef (v : String) : String :=
+  s!"lean-cc: -U '{v}': macro names must be identifiers (lean-c-frontend would undefine another name than gcc reads)"
+
+/-- The operands of the `-U` options in `args`. -/
+def undefOperands : List String → List String
+  | "-U" :: v :: rest => v :: undefOperands rest
+  -- Another option's separate operand (`-I -Ux`, a directory) is not one.
+  | a :: v :: rest =>
+    if cppJoinable.contains a || cppSeparate.contains a then undefOperands rest
+    else if a.startsWith "-U" then (dropS a 2) :: undefOperands (v :: rest) else undefOperands (v :: rest)
+  | [a] => if a.startsWith "-U" then [dropS a 2] else []
+  | [] => []
+
 /-- The name a `-U` operand undefines, as gcc reads it (`macroOperandName`:
 `-U ' __PIE__'` and `-U '/**/__PIE__'` undefine `__PIE__`); the operand
 itself when it names none, which the frontend then refuses as gcc does
@@ -232,6 +248,8 @@ def frontendOptions (o : Options) : Except String CFrontend.Options := do
     throw (rejectMsg "-ffreestanding" "lean-c-frontend predefines __STDC_HOSTED__ as 1 (a hosted implementation), so C input would be checked as another translation unit than -ffreestanding selects")
   if let some (a, n) := macroArgIn? profileMacroNames o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: '{n}' says what the verified subset leaves out (Annex F, C17 6.10.8.3), which lean-cc sets itself for both preprocessing passes"
+  if let some v := (undefOperands o.cppArgs.toList).find? (macroOperandName · == "") then
+    throw (badUndef v)
   if let some (a, n) := reservedMacroArg? o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: lean-c-frontend defines '{n}' itself (in its __lean_cfront_features.h, read after the command line), so the option would be overridden"
   let rec go : List String → CFrontend.Options → Except String CFrontend.Options

@@ -636,11 +636,14 @@ def hostPieLevel? (args : Array String := #[]) (predef : Bool := false) : IO (Ex
   if out.exitCode != 0 then return .error (out.stderr.splitOn "\n").head!
   let val (m : String) : Option String :=
     (out.stdout.splitOn "\n").findSome? fun l => (l.dropPrefix? s!"#define {m} ").map (·.toString.trimAscii.toString)
-  match val "__PIE__", val "__PIC__" with
-  | some "1", _ => return .ok 1
-  | some "2", _ => return .ok 2
-  | none, none => return .ok 0
-  | _, _ =>
+  -- All four macros, as `Frontend.pieMacros` defines them: the level
+  -- in each, or none of them (#187's fifteenth review).
+  let vs := ["__pie__", "__PIE__", "__pic__", "__PIC__"].map val
+  match vs with
+  | [some "1", some "1", some "1", some "1"] => return .ok 1
+  | [some "2", some "2", some "2", some "2"] => return .ok 2
+  | [none, none, none, none] => return .ok 0
+  | _ =>
     -- With `predef`, a header (`stdc-predef.h` from `CPATH`, say) may
     -- define them otherwise: no level, which `pieLevelOf` refuses.
     if predef then return .ok 99
@@ -2071,8 +2074,15 @@ def pieLevelArgs (o : Options) (flags : Bool := true) (scan : Bool := false) : A
         out := out.push a
       i := i + 1
   let deps := ((depArgsParsed o).filter (·.name? != some "-MG")).toArray.flatMap (·.words.toArray)
-  let deps := if scan then #["-w", "-M", "-MF", "/dev/null"]
-    else if deps.isEmpty then #[] else deps ++ #["-MF", "/dev/null"]
+  -- The scan's own options; or the step's, with the target `-MQ` the
+  -- driver adds (`depTargetDefault`), only in a dependency mode: alone,
+  -- `-MP`, `-MF`, `-MT` and `-MQ` are not forwarded (#187's fifteenth
+  -- review).
+  let mode := (depArgsParsed o).any fun a => ["-M", "-MM", "-MD", "-MMD"].contains (a.name?.getD "")
+  let deps := if scan then #["-w", "-M", "-MF", "/dev/null", "-MT", "lean-cc-reads"]
+    else if !mode then #[]
+    else deps ++ #["-MF", "/dev/null"] ++
+      (if userDepOpt o "-MT" || userDepOpt o "-MQ" then #[] else #["-MQ", "lean-cc-probe"])
   return hostBaseline o ++ profileCppArgs ++ (if flags then o.cppFlags else #[]) ++ out ++
     deps ++ (match o.std with
     | some s => match CFrontend.Dialect.parse? s with

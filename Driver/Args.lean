@@ -525,7 +525,14 @@ def macroOperandName (v : String) : String :=
       match skip cs.length cs with
       | '/' :: '*' :: rest => go k (comment rest)
       | cs' => cs'
-  String.ofList (ident (go v.length v.toList))
+  let cs := go v.length v.toList
+  let id := ident cs
+  -- A name that an invalid universal character name ends
+  -- (`__PIE__\u00A0`) names no macro: gcc refuses it (#187's fifteenth
+  -- review).
+  match cs.drop id.length with
+  | '\\' :: 'u' :: _ | '\\' :: 'U' :: _ => ""
+  | _ => String.ofList id
 where
   /-- The identifier at the start, C17 6.4.2.1: letters, digits, `_`,
   GCC's `$`, and the characters of Annex D.1 (`annexD`), in UTF-8 or as
@@ -533,14 +540,17 @@ where
   written (#187's thirteenth and fourteenth reviews). -/
   ident : List Char → List Char
   | '\\' :: 'u' :: a :: b :: c :: d :: rest =>
-    if [a, b, c, d].all Char.isHexDigit && annexD (hexValue [a, b, c, d]) then
+    if [a, b, c, d].all Char.isHexDigit && ucnOk (hexValue [a, b, c, d]) then
       '\\' :: 'u' :: a :: b :: c :: d :: ident rest else []
   | '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: rest =>
-    if [a, b, c, d, e, f, g, h].all Char.isHexDigit && annexD (hexValue [a, b, c, d, e, f, g, h]) then
+    if [a, b, c, d, e, f, g, h].all Char.isHexDigit && ucnOk (hexValue [a, b, c, d, e, f, g, h]) then
       '\\' :: 'U' :: a :: b :: c :: d :: e :: f :: g :: h :: ident rest else []
   | c :: rest =>
     if c.isAlphanum || c == '_' || c == '$' || annexD c.toNat then c :: ident rest else []
   | [] => []
+  /-- A UCN in an identifier: of Annex D, or `\u0024`, GCC's `$` (6.4.3p2
+  allows it; #187's fifteenth review). -/
+  ucnOk (n : Nat) : Bool := annexD n || n == 0x24
   comment : List Char → List Char
   | '*' :: '/' :: rest => rest
   | _ :: rest => comment rest
