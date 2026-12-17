@@ -5240,8 +5240,13 @@ tell unnamed bit-fields of two enumerated types apart (it records an
 enumerated type by its tag, or without one by its constants, the
 tables' indices being the units' own, so two of one tag declared in
 different scopes look alike), or where an unnamed bit-field of an
-enumerated type corresponds to one of its compatible integer type (the
-key records the type as written, so these differ), or in an elaborated AST whose union makes
+enumerated type corresponds to one of its compatible integer type and
+another unnamed bit-field of the union keeps a key of either from
+telling them apart (the check tries a second key, recording a complete
+enumerated type by its compatible integer type, 6.7.2.2p4, which finds
+the correspondence unless two such enumerated types then look alike,
+or the bit-fields sit in an unnamed structure, whose key records the
+tag), or in an elaborated AST whose union makes
 one name accessible twice (a constraint violation, 6.7p3 with
 6.7.2.1p13, which the frontend refuses), as the key records a named
 member's name, not its type, or in a union with two anonymous atomic

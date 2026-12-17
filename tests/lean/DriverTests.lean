@@ -2048,6 +2048,16 @@ theorem link_compat_c17 : True := by
   -- links with `unsigned f(void)`, not with `int f(void)`.
   run_tac expectEq (wfLinks? ["enum E { A }; enum E f(void);", "unsigned f(void) { return 0; }"]) (some (true, true))
   run_tac expectEq (wfLinks? ["enum E { A }; enum E f(void);", "int f(void) { return 0; }"]) (some (false, false))
+  -- An unnamed bit-field of an enumerated type corresponds to one of its
+  -- compatible integer type in a union, reordered too (`scalarTyKey`
+  -- keys a complete enumerated type by that type): `wfCore` accepts
+  -- both orders; the full check still refuses the enumerated member.
+  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; extern union U u;",
+    "union U { int a; unsigned : 0; long b; } u;"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; extern union U u;",
+    "union U { long b; unsigned : 0; int a; } u;"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; extern union U u;",
+    "union U { long b; int : 0; int a; } u;"]) (some (false, false))
   -- An aligned typedef's alignment is no qualifier for an object's
   -- declarations either: `AI g;` (aligned to 8) satisfies `extern int
   -- g;`; the reverse, `int g;` against `extern AI g;`, is refused, as the

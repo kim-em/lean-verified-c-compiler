@@ -213,13 +213,18 @@ an enumerated type its tag, which compatible ones share, or for one
 without a tag its constants, which compatible ones share too (the
 tables' indices being the units' own), and of an atomic type its
 non-atomic type (the recorded size and alignment take no part in
-compatibility). -/
-def scalarTyKey (es : Array EnumInfo) : CType → String
-  | .enum i => "enum " ++ (match es[i]? with
-    | some { tag := some t, .. } => t
-    | some e => reprStr (e.enumerators.toList.mergeSort fun a b => decide (a.1 ≤ b.1))
-    | none => "")
-  | .atomic b _ _ => "_Atomic " ++ scalarTyKey es b
+compatibility). With `ik`, a complete enumerated type's key is its
+compatible integer type's instead (C17 6.7.2.2p4), which that integer
+type and every enumerated type compatible with it (`enumMatch`) share:
+the key then cannot tell two enumerated types apart, but matches one
+with its integer type (`compMatchB` tries both). -/
+def scalarTyKey (es : Array EnumInfo) (ik : Bool) : CType → String
+  | .enum i => match es[i]? with
+    | some e => if ik && e.complete then reprStr (CType.int e.compatible) else "enum " ++ (match e.tag with
+      | some t => t
+      | none => reprStr (e.enumerators.toList.mergeSort fun a b => decide (a.1 ≤ b.1)))
+    | none => "enum "
+  | .atomic b _ _ => "_Atomic " ++ scalarTyKey es ik b
   | t => reprStr t
 
 /-- The entry an unnamed member of structure or union type holds, and
@@ -233,12 +238,12 @@ def heldComp : CType → Option (Bool × Nat)
 union (an unnamed bit-field), with `es` its unit's enumerated types: its
 layout, which `C.memberMatch` compares (not its recorded alignment), its qualifiers and its type
 (`unsigned long` and `unsigned long long` share a layout and are not
-compatible; `scalarTyKey`). It starts with `#`. -/
-def scalarKey (es : Array EnumInfo) (m : Member) : String :=
+compatible; `scalarTyKey`, `ik` as there). It starts with `#`. -/
+def scalarKey (es : Array EnumInfo) (ik : Bool) (m : Member) : String :=
   let bf := match m.bitField with
     | some b => s!"{b.unitOffset}:{b.unitSize}:{b.bitPos}:{b.width}:{b.signed}"
     | none => ""
-  s!"#{m.offset}:{bf}:{scalarTyKey es m.type.ty}:{qualKey m.type}"
+  s!"#{m.offset}:{bf}:{scalarTyKey es ik m.type.ty}:{qualKey m.type}"
 
 /-- The shape key of entry `c` held as an unnamed member `m`: its kind,
 size and alignment (not whether `packed` was written, which
@@ -277,7 +282,7 @@ def canonKey (cs : Array Composite) (es : Array EnumInfo) :
             let k ← canonKey cs es depth j
             pure ((if isAt then "@" else "") ++ (match cs[j]? with | some d => shapeKey d m | none => "") ++
               "{" ++ toString (hash k) ++ "}")
-          | none, none => pure (scalarKey es m)
+          | none, none => pure (scalarKey es false m)
         let k := ",".intercalate (if c.isUnion then ks.mergeSort fun a b => decide (a ≤ b) else ks)
         modify (·.insert i k)
         pure k
@@ -320,21 +325,22 @@ order). Two unnamed members of one union with one key make the same
 names accessible, so none (a union's member names are distinct): their
 keys then record every member down to the bit-fields (of an enumerated
 type, its tag only), and two with one key are alike, short of two
-enumerated types of one tag (declared in different scopes). -/
-def unnamedKey (K : UnitKeys) (m : Member) : String :=
+enumerated types of one tag (declared in different scopes), or with `ik`
+(`scalarTyKey`) of any two of one compatible integer type. -/
+def unnamedKey (K : UnitKeys) (ik : Bool) (m : Member) : String :=
   match heldComp m.type.ty with
   | some (isAt, j) =>
     (if isAt then "@" else "") ++ (match K.cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++
       K.tab.get.getD j "" ++ "}"
-  | none => scalarKey K.es m
+  | none => scalarKey K.es ik m
 
 /-- The key a member of a union is sorted by: its name, or for an
 unnamed one, its `unnamedKey`, the unnamed first. Members that can
 correspond have equal keys. -/
-def memberKey (K : UnitKeys) (m : Member) : Bool × String :=
+def memberKey (K : UnitKeys) (ik : Bool) (m : Member) : Bool × String :=
   match m.name with
   | some n => (true, n)
-  | none => (false, unnamedKey K m)
+  | none => (false, unnamedKey K ik m)
 
 def keyLE (a b : Bool × String) : Bool :=
   (!a.1 && b.1) || (a.1 == b.1 && decide (a.2 ≤ b.2))
@@ -385,7 +391,9 @@ def compMatchB (K₁ K₂ : UnitKeys) (R : Nat → Nat → Bool) (E : EnumCmp) (
   c.tag == c'.tag && c.isUnion == c'.isUnion &&
     (!(c.complete && c'.complete) ||
       (c.size == c'.size && c.align == c'.align &&
-        if c.isUnion then membersCorrB R E (memberKey K₁) (memberKey K₂) c.members.toList c'.members.toList
+        if c.isUnion then
+          membersCorrB R E (memberKey K₁ false) (memberKey K₂ false) c.members.toList c'.members.toList ||
+            membersCorrB R E (memberKey K₁ true) (memberKey K₂ true) c.members.toList c'.members.toList
         else c.members.size == c'.members.size &&
           (c.members.toList.zip c'.members.toList).all fun mm => memberMatch R E mm.1 mm.2))
 
@@ -399,7 +407,8 @@ theorem compMatchB_sound {K₁ K₂ : UnitKeys} {R : Nat → Nat → Bool} {E : 
   obtain ⟨⟨hs, ha⟩, hm⟩ := h
   refine ⟨hs, ha, ?_⟩
   split at hm
-  · rename_i hun; simp only [hun, ↓reduceIte]; exact membersCorrB_sound hm
+  · rename_i hun; simp only [hun, ↓reduceIte]
+    rcases Bool.or_eq_true _ _ ▸ hm with hm | hm <;> exact membersCorrB_sound hm
   · rename_i hun; simp only [Bool.not_eq_true] at hun; simp only [hun, Bool.false_eq_true, ↓reduceIte]
     simp only [Bool.and_eq_true, beq_iff_eq] at hm
     exact hm
@@ -461,7 +470,7 @@ def memberPairs (K₁ K₂ : UnitKeys) (full : Bool) (p : Nat × Nat) : List (Na
           let un := un.filter fun m => !(qtPairs m.type m.type).isEmpty
           let un' := un'.filter fun m => !(qtPairs m.type m.type).isEmpty
           let buckets (K : UnitKeys) (l : List Member) : Std.TreeMap String (List Member) compare :=
-            l.foldr (fun m acc => let k := unnamedKey K m; acc.insert k (m :: acc.getD k [])) ∅
+            l.foldr (fun m acc => let k := unnamedKey K false m; acc.insert k (m :: acc.getD k [])) ∅
           let byKey' := buckets K₂ un'
           (buckets K₁ un).foldl (fun acc k b => ((b.zip (byKey'.getD k [])).flatMap fun (m, m') =>
             if m.offset == m'.offset && m.bitField == m'.bitField then

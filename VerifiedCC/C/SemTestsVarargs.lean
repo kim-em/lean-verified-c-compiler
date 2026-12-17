@@ -534,6 +534,36 @@ theorem ok_flexible_ptr (v : Val) :
   obtain ⟨rfl, rfl⟩ := h
   exact ⟨_, _, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide +kernel⟩⟩
 
+/-- `struct F { long n; char tag; unsigned char data[1]; }`: of
+`compF`'s layout, but the last member's element type differs. -/
+def compFU : Composite :=
+  { compF false with members := (compF false).members.set! 2 (
+      { name := some "data", type := .mk (.array (.mk (.int .uchar) {} none) (.fixed 1)) {} none, offset := 9 }) }
+
+def LFU : Linked :=
+  { target := T, units := [{ unitEn #[] with composites := #[compF true] }, { unitEn #[] with composites := #[compFU] }] }
+
+/-- **But the element types still have to be compatible:** `struct F *`
+from the unit whose `struct F` ends in `char data[]`, read in one whose
+ends in `unsigned char data[1]`, is undefined (6.7.6.2p6: `char` and
+`unsigned char` are not compatible), the layouts being one. -/
+theorem not_ok_flexible_elem_ptr (v : Val) :
+    ¬ VaArgOK LFU 0 (ptrTo (.composite 0)) 1 (ptrTo (.composite 0)) v := by
+  rintro (⟨R, hR, -, hc⟩ | ⟨k, k', x, hk, -⟩ | ⟨h₁, -⟩ | ⟨h₁, -⟩)
+  · simp only [ptrTo, tyCompatIn, qtCompatIn, Bool.and_eq_true] at hc
+    obtain ⟨c, c', h1, h2, -, -, hm⟩ := hR 0 0 hc.2
+    have e1 : (LFU.comps 0)[0]? = some (compF true) := rfl
+    have e2 : (LFU.comps 1)[0]? = some compFU := rfl
+    rw [e1] at h1; rw [e2] at h2; cases h1; cases h2
+    have := (hm rfl).2.2
+    change _ ∧ _ at this
+    have hx : tyCompatIn R (LFU.enumRel 0 1) (.array (.mk (.int .char) {} none) .incomplete)
+        (.array (.mk (.int .uchar) {} none) (.fixed 1)) = false := rfl
+    simp [compF, compFU, memberMatch, qtCompatIn, hx] at this
+  · rcases hk with ⟨h₁, -⟩ | ⟨h₁, -⟩ <;> cases h₁
+  · cases h₁
+  · cases h₁
+
 /-- `union U { int a; long b; }` in one unit, `union U { long b; int a; }`
 in another (C11 6.2.7p1: compatible, the members in any order). -/
 def unionU (swap : Bool) : Composite :=
