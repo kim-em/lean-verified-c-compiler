@@ -823,7 +823,8 @@ first PR and agreed with lane G before its proof starts.
   `Emit.correct` holds for every valid assignment (SSA.md section 5.6).
   SSA construction (`Compile.ssa`, SSA.md section 3) runs
   between `linearise` and `select`, and `checkLinearised` after it:
-  `Proof.Ssa.correct` is a `BSim` on `Cfg.lts` whose relation replays a
+  `Proof.Ssa.correct` is a `Refines` on `Cfg.lts`, from the backward
+  simulation `Proof.Ssa.bsim` (`Proof/Ssa/Correct.lean`), whose relation replays a
   certificate of renaming environments, proved consistent for every
   well-formed input with distinct block parameters; construction keeps
   `Cfg.Ok`, `ShapeExtra`, `progExtra` and the bridge's premises

@@ -36,6 +36,9 @@ Independent of the proofs (`Proof/Ssa`). Direct `Cfg` tests
   `b` include `entry` and `a` (the greatest solution);
 * the checker refuses a use not dominated by its definition and a
   temporary defined twice;
+* `loopDiamond`: a loop whose body is a diamond, both joins receiving
+  `x` unchanged; the two removals chain, and the return reads the entry's
+  definition;
 * `bothParams`: a join with an original parameter and an added one; each
   incoming edge passes its renamed original argument first and its own
   version of the added one after it;
@@ -111,6 +114,25 @@ def diamond : Func := fn 0
 
 #guard (paramsOf (ssaOf diamond) 3).isEmpty
 #guard Ssa.check (ssaOf diamond)
+
+/-- `x := 1`, then a loop whose body is a diamond, both joins receiving
+`x` unchanged; `x` is returned after the loop. The inner join's parameter
+is removed first (its arms pass the head's version), then the head's (its
+incoming versions are the entry's and, now, its own): the return must
+read the entry's definition. -/
+def loopDiamond : Func := fn 0
+  [(0, blk [] [.op (.set x (c 1))] (go 1)),
+   (1, blk [] [] (.branch (.temp y) ⟨2, []⟩ ⟨3, []⟩)),
+   (2, blk [] [] (go 4)),
+   (3, blk [] [] (go 4)),
+   (4, blk [] [] (.branch (.temp y) ⟨1, []⟩ ⟨5, []⟩)),
+   (5, blk [] [] (.ret (some ⟨.cint, tx⟩)))]
+
+#guard (paramsOf (ssaOf loopDiamond) 1).isEmpty && (paramsOf (ssaOf loopDiamond) 4).isEmpty
+#guard match (ssaOf loopDiamond).block 5, (ssaOf loopDiamond).block 0 with
+  | some { term := .ret (some ⟨_, .temp t⟩), .. }, some { body := [.op (.set d _)], .. } => t.idx == d.idx
+  | _, _ => false
+#guard Ssa.check (ssaOf loopDiamond)
 
 /-! ### Original and added parameters -/
 

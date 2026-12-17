@@ -3,6 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Cfg.Sem
+import Std.Data.HashMap
+import Std.Data.HashSet
 
 /-!
 # Well-formed `Cfg` programs, and a checker
@@ -65,6 +67,56 @@ def Ok (u : Unit) : Prop := ∀ f ∈ u.funcs, FuncOk f
 
 /-! ### The checker -/
 
+/-- The blocks of `f` indexed by label; the first block with a label
+wins, as in `Func.block`. -/
+def Func.index (f : Func) : Std.HashMap Label Block :=
+  f.blocks.foldr (fun lb m => m.insert lb.1 lb.2) {}
+
+theorem lookup_foldr (bs : List (Label × Block)) (l : Label) :
+    (bs.foldr (fun lb m => m.insert lb.1 lb.2) ({} : Std.HashMap Label Block))[l]? = bs.lookup l := by
+  induction bs with
+  | nil => simp
+  | cons lb bs ih =>
+    obtain ⟨l', b'⟩ := lb
+    rw [List.foldr_cons, Std.HashMap.getElem?_insert, ih]
+    by_cases h : l' = l
+    · subst h; simp [List.lookup]
+    · have : (l' == l) = false := by simpa using h
+      have h' : (l == l') = false := by simpa using Ne.symm h
+      simp only [this, Bool.false_eq_true, ↓reduceIte, List.lookup, h']
+
+theorem Func.index_get (f : Func) (l : Label) : f.index[l]? = f.block l := lookup_foldr _ _
+
+theorem Func.index_lookup (f : Func) : (fun l => f.index[l]?) = f.block := funext f.index_get
+
+/-- `xs` has no repetitions and no element of `seen`, by one pass with a
+hash set. -/
+def nodupB : Std.HashSet Nat → List Nat → Bool
+  | _, [] => true
+  | seen, x :: xs => !seen.contains x && nodupB (seen.insert x) xs
+
+theorem nodupB_iff : ∀ (seen : Std.HashSet Nat) (xs : List Nat),
+    nodupB seen xs = true ↔ xs.Nodup ∧ ∀ x ∈ xs, seen.contains x = false
+  | _, [] => by simp [nodupB]
+  | seen, x :: xs => by
+    simp only [nodupB, Bool.and_eq_true, Bool.not_eq_true', nodupB_iff (seen.insert x) xs,
+      Std.HashSet.contains_insert, Bool.or_eq_false_iff, beq_eq_false_iff_ne, List.nodup_cons, List.mem_cons,
+      forall_eq_or_imp]
+    constructor
+    · rintro ⟨h1, h2, h3⟩
+      exact ⟨⟨fun hx => (h3 x hx).1 rfl, h2⟩, h1, fun y hy => (h3 y hy).2⟩
+    · rintro ⟨⟨h1, h2⟩, h3, h4⟩
+      exact ⟨h3, h2, fun y hy => ⟨fun e => h1 (e ▸ hy), h4 y hy⟩⟩
+
+theorem nodupB_nil (xs : List Nat) : nodupB {} xs = decide xs.Nodup := by
+  have := nodupB_iff {} xs
+  simp only [Std.HashSet.contains_empty, implies_true, and_true] at this
+  by_cases h : xs.Nodup
+  · simp [this.2 h, h]
+  · cases e : nodupB {} xs
+    · simp [h]
+    · exact absurd (this.1 e) h
+
 def edgeOk (f : Func) (e : Edge) : Bool :=
   match f.block e.target with
   | some blk => decide (blk.params.map (·.1) = e.args.map (·.1))
@@ -75,11 +127,25 @@ def entryOk (f : Func) : Bool :=
   | some blk => blk.params.isEmpty
   | none => false
 
+/-- `edgeOk` through an index of the blocks. -/
+def edgeOkIn (ix : Std.HashMap Label Block) (e : Edge) : Bool :=
+  match ix[e.target]? with
+  | some blk => decide (blk.params.map (·.1) = e.args.map (·.1))
+  | none => false
+
+theorem edgeOkIn_index (f : Func) (e : Edge) : edgeOkIn f.index e = edgeOk f e := by
+  simp only [edgeOkIn, edgeOk, Func.index_get]
+
+/-- The function checker. Labels and slots are tested for repetition and
+membership with hash sets, and edges' targets are looked up in an index,
+so that a large function is checked in linear time. -/
 def checkFunc (f : Func) : Bool :=
-  decide (f.blocks.map (·.1)).Nodup && entryOk f &&
-  f.blocks.all (fun lb => lb.2.term.edges.all (edgeOk f)) &&
-  decide f.slotIds.Nodup &&
-  f.blocks.all (fun lb => lb.2.body.all fun i => i.slots.all fun s => decide (s ∈ f.slotIds)) &&
+  let ix := f.index
+  let slots : Std.HashSet SlotId := .ofList f.slotIds
+  nodupB {} (f.blocks.map (·.1)) && entryOk f &&
+  f.blocks.all (fun lb => lb.2.term.edges.all (edgeOkIn ix)) &&
+  nodupB {} f.slotIds &&
+  f.blocks.all (fun lb => lb.2.body.all fun i => i.slots.all fun s => slots.contains s) &&
   f.params.all (fun p => decide (p.1 ∈ f.slotIds)) &&
   decide (f.params.map (·.1)).Nodup && decide (f.params.map (·.2) = f.sig.params)
 
@@ -100,7 +166,8 @@ theorem entryOk_iff (f : Func) : entryOk f = true ↔ ∃ blk, f.block f.entry =
   | some blk => simp [List.isEmpty_iff]
 
 theorem checkFunc_iff (f : Func) : checkFunc f = true ↔ FuncOk f := by
-  simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, entryOk_iff, edgeOk_iff]
+  simp only [checkFunc, nodupB_nil, edgeOkIn_index, Std.HashSet.contains_ofList, List.elem_iff,
+    Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, entryOk_iff, edgeOk_iff]
   constructor
   · rintro ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩
     exact ⟨h1, h2, fun l blk hm e he => h3 (l, blk) hm e he, h4,

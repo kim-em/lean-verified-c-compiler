@@ -218,28 +218,6 @@ theorem transfer_def {f : Func} {L : Label → List ATemp} {l : Label} :
       | some b => liveBefore f L b.body b.term
       | none => [] := rfl
 
-/-- The blocks of `f` indexed by label; the first block with a label
-wins, as in `Func.block`. -/
-def Func.index (f : Func) : Std.HashMap Label Block :=
-  f.blocks.foldr (fun lb m => m.insert lb.1 lb.2) {}
-
-theorem lookup_foldr (bs : List (Label × Block)) (l : Label) :
-    (bs.foldr (fun lb m => m.insert lb.1 lb.2) ({} : Std.HashMap Label Block))[l]? = bs.lookup l := by
-  induction bs with
-  | nil => simp
-  | cons lb bs ih =>
-    obtain ⟨l', b'⟩ := lb
-    rw [List.foldr_cons, Std.HashMap.getElem?_insert, ih]
-    by_cases h : l' = l
-    · subst h; simp [List.lookup]
-    · have : (l' == l) = false := by simpa using h
-      have h' : (l == l') = false := by simpa using Ne.symm h
-      simp only [this, Bool.false_eq_true, ↓reduceIte, List.lookup, h']
-
-theorem Func.index_get (f : Func) (l : Label) : f.index[l]? = f.block l := lookup_foldr _ _
-
-theorem Func.index_lookup (f : Func) : (fun l => f.index[l]?) = f.block := funext f.index_get
-
 theorem mem_of_lookup : ∀ {bs : List (Label × Block)} {l : Label} {b : Block}, bs.lookup l = some b → (l, b) ∈ bs
   | [], _, _, h => by simp [List.lookup] at h
   | (l', b') :: bs, l, b, h => by

@@ -405,7 +405,7 @@ function, C6 unit by unit),
 Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 ```
 
-as a `BSim` with the relation: equal memories, equal environment state
+proved from a `BSim` (`Proof.Ssa.bsim`) with the relation: equal memories, equal environment state
 and logs; activations equal except for temporaries and code; at a point
 of block `l` with current environment `σ`, **`σ` is the certified
 renaming replayed to that point**: `envIn l` updated, as C2 rewrites,

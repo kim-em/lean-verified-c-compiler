@@ -135,11 +135,15 @@ def reach (f : Func) : List Label :=
   (labels f).filter R.contains
 
 /-- The dominator sets of the labels of `r` (reachable): `d` dominates
-`b` if `b` is `d` or is not reachable without passing `d`. -/
+`b` if `b` is `d` or is not reachable without passing `d`. Each search's
+reachable set is used for its contribution and then dropped, so memory
+stays linear in the result. -/
 def doms (f : Func) (r : List Label) : Std.HashMap Label (List Label) :=
   let sc := succsIn f.index
-  let avoid := r.map fun d => (d, (Std.HashSet.ofList (reachAvoid f sc (some d)) : Std.HashSet Label))
-  r.foldl (fun m b => m.insert b ((avoid.filter fun p => p.1 == b || !p.2.contains b).map (·.1))) {}
+  let D0 : Std.HashMap Label (List Label) := r.foldl (fun m b => m.insert b [b]) {}
+  r.foldl (fun m d =>
+    let R : Std.HashSet Label := .ofList (reachAvoid f sc (some d))
+    r.foldl (fun m b => if b != d && !R.contains b then m.insert b (d :: m.getD b []) else m) m) D0
 
 /-- Every definition site of `f`, with its temporary. -/
 def defSites (f : Func) : List (ATemp × Label × Option Nat) :=
