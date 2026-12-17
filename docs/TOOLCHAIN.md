@@ -88,10 +88,11 @@ The milestone-1 driver delegates preprocessing, assembly and linking to the
 host `gcc` (and through it `as` and `ld`), and explicit preprocessing
 (`-E`, `-M`) to the host `gcc` as well. `scripts/kernel-check.sh` needs the host's
 `python3`, 3.8 or later, for its export scan and theorem-name check (other
-scripts need more: `scripts/check-axioms.sh` 3.11, for `tomllib`). For C intake, `lean-c-frontend`
-preprocesses with the preprocessor `CFrontend.Options.cpp` selects (its
-built-in one by default at the pinned revision; `docs/PREPROCESSING.md`
-there). The driver also runs the host `gcc` on C input: to probe the host
+scripts need more: `scripts/check-axioms.sh` 3.11, for `tomllib`). For C intake, lean-cc runs
+`lean-c-frontend` with the host gcc as its preprocessor
+(`CFrontend.Options.cpp := .external`, its `--cpp=external`; the
+library's own default at the pinned revision is its built-in one,
+`docs/PREPROCESSING.md` there). The driver also runs the host `gcc` on C input: to probe the host
 environment, and for a `-E -M` scan of the files an ordinary build reads
 (the overwrite checks, `Driver/Build.lean`), which can reject an input
 before elaboration. The pinned host toolchain is that of
@@ -111,10 +112,9 @@ link and run; the harness runs without MSan there, through
 `personality(ADDR_NO_RANDOMIZE)` on the runner kernel and the
 container's default seccomp profile denies that call, so it fails at
 start-up in some runs; the pinned host keeps MSan), Python 3.12 (`scripts/check-axioms.sh`
-needs `tomllib`), and `tzdata`, for the `/etc/localtime` that
-lean-c-frontend's built-in preprocessor, its default at the pinned
-revision (`CFrontend.Options.cpp`), reads for `__DATE__` and `__TIME__`
-(the host gcc's roles for C input are above). The
+needs `tomllib`), and `tzdata`, for the `/etc/localtime` from which
+the host gcc, the preprocessor of C input (above), takes `__DATE__` and
+`__TIME__`. The
 job logs `gcc --version`, `as --version`, `ldd --version`, `clang
 --version` and `python3 --version`. The known deltas from the pin:
 

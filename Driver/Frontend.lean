@@ -201,7 +201,7 @@ def frontendMacros : Array CFrontend.MacroOption := #[.define "__STDC_NO_COMPLEX
 /-- The refusal of a C99 dialect (`-std=c99`, `gnu99`, `c9x`, …), which
 lean-c-frontend takes but lean-cc does not. -/
 def c99Msg (s : String) : String :=
-  s!"lean-cc: '-std={s}' is not supported with C input: lean-cc takes C11, C17 and C23 and their gnu forms, not C99"
+  s!"lean-cc: '-std={s}' is not supported with C input: lean-cc takes C11 and C17 and their gnu forms, not C99"
 
 /-- The refusal of a `-U` whose operand names no macro, as gcc refuses
 it ("macro names must be identifiers"; an invalid universal character

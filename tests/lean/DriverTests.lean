@@ -1080,10 +1080,11 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 #guard !badPragma? "#pragma pack(1)" && !badPragma? "#pragma 123" && !badPragma? "#pragma w" && !badPragma? "#pragmas 8\"x"
 -- The C23 refusal from the host's predefined macros: below 202311L, and a
 -- host implementing #embed, whose result macros the frontend's command
--- removes (Codex round 6 on PR #213); a C23 host without it is taken.
+-- removes (Codex round 6 on PR #213); and a C23 host without it, which
+-- nothing then gives C23's #embed result macros (Codex rounds 15 and 16).
 #guard (c23DefinesRefusal "c23" "x.c" "-std=c2x" "#define __STDC_VERSION__ 202000L\n").isSome
 #guard (c23DefinesRefusal "c23" "x.c" "-std=c23" "#define __STDC_VERSION__ 202311L\n#define __STDC_EMBED_FOUND__ 1\n").isSome
-#guard (c23DefinesRefusal "c23" "x.c" "-std=c23" "#define __STDC_VERSION__ 202311L\n#define __STDC__ 1\n").isNone
+#guard (c23DefinesRefusal "c23" "x.c" "-std=c23" "#define __STDC_VERSION__ 202311L\n#define __STDC__ 1\n").isSome
 #guard (c23DefinesRefusal "c23" "x.c" "-std=c23" "#define __STDC__ 1\n").isSome
 -- lean-c-frontend's own headers are left out of a dependency file: as a
 -- prerequisite, on its own continuation line or the rule's last, and as

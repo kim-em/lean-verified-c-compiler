@@ -224,7 +224,9 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 -- -save-temps names for compiled C.
 -- The preprocessed source is saved too, with or without a dependency file.
 #guard compiles ["-c", "-save-temps", "x.c"] == some #[("x.i", "x.s")]
-#guard (hostArgs "preprocess" ["-c", "-save-temps", "x.c"]).map (·.map fun a => has a ["-o", "x.i"] && !a.contains "-MF") == some #[true]
+-- (With a private dependency file, for the check of the files the pass
+-- read: Codex round 16 on PR #213.)
+#guard (hostArgs "preprocess" ["-c", "-save-temps", "x.c"]).map (·.map fun a => has a ["-MD", "-MF", "/T/0-x.d", "-o", "x.i"]) == some #[true]
 #guard copies ["-c", "-save-temps", "x.c"] == some #[]
 #guard compiles ["-c", "-save-temps", "x.c", "-o", "sub/y.o"] == some #[("sub/y.i", "sub/y.s")]
 #guard compiles ["-save-temps", "x.c", "-o", "sub/prog"] == some #[("sub/prog-x.i", "sub/prog-x.s")]
@@ -268,7 +270,7 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 
 -- The files a plan writes, which are checked against its inputs.
 #guard (steps ["-c", "-save-temps", "a.c", "a.s"]).map (·.toList.flatMap Step.writes) ==
-  some ["a.i", "a.s", "a.o", "a.o"]
+  some ["/T/0-a.d", "a.i", "a.s", "a.o", "a.o"]
 #guard (steps ["-c", "-MD", "x.c"]).map (·.toList.flatMap Step.writes) == some ["/T/0-x.d", "/T/0-x.i", "/T/0-x.s", "x.o", "x.d"]
 
 -- The tool-selection options reach the assembly of generated code.

@@ -885,7 +885,8 @@ defaults.
 
 **Dialect.** `-std=` with the C99, C11, C17 and C23 names and their GNU
 forms. With C input checked or compiled, C99 and its GNU forms are
-refused (lean-c-frontend takes them, lean-cc keeps to C11, C17 and C23),
+refused (lean-c-frontend takes them, lean-cc keeps to C11 and C17: C23 is
+refused too, below),
 and the frontend decides which others it accepts; preprocessing alone
 (`-E`, `-M`) and assembly are the host's, under a spelling both the
 driver's list above (`Args.knownStd`: not `c9x`, say) and the host gcc

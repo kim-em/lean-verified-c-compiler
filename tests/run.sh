@@ -2326,6 +2326,18 @@ if (cd "$r14" && timeout 120 "$cc" -std=c17 -c -MD f.c -o f.o 2>"$out/s1.err"); 
 else grep -q "g.h, a file the unit reads, is not a regular file, which the frontend cannot read again after the preprocessing pass" "$out/s1.err" && [ ! -e "$r14/f.o" ] \
   && pass "intake: a FIFO header consumed by the preprocessing pass is refused" || fail "intake: fifo -MD: $(head -2 "$out/s1.err")"; fi
 kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null
+# Codex round 16: -save-temps -P (a .i with no line markers) and a
+# header named in UTF-8.
+for v in "g.h:-save-temps -P" "gén.h:-MD"; do
+  hn=${v%%:*}; fl=${v#*:}
+  rm -f "$r14/f.o" "$r14/$hn" "$r14"/f.i "$r14"/f.s "$r14"/f.d; mkfifo "$r14/$hn"
+  printf '#include "%s"\nint main(void) { return g; }\n' "$hn" > "$r14/f2.c"
+  { printf 'int g;\n' > "$r14/$hn"; } & fpid=$!
+  if (cd "$r14" && timeout 120 "$cc" -std=c17 -c $fl f2.c -o f.o 2>"$out/s1.err"); then fail "intake: a FIFO header $hn with $fl must be refused"
+  else grep -q "$hn, a file the unit reads, is not a regular file" "$out/s1.err" && [ ! -e "$r14/f.o" ] \
+    && pass "intake: a FIFO header $hn with $fl is refused after the preprocessing pass" || fail "intake: fifo $hn $fl: $(head -2 "$out/s1.err")"; fi
+  kill "$fpid" 2>/dev/null; wait "$fpid" 2>/dev/null; rm -f "$r14/$hn"
+done
 printf '#if 0\n#elif\\\0\ndef X\n#endif\nint main(void) { return 0; }\n' > "$r14/nul.c"
 if "$cc" -std=c17 -c "$r14/nul.c" -o "$r14/nul.o" 2>"$out/s1.err"; then fail "intake: a NUL byte in a splice must be refused"
 else grep -q "has a NUL byte" "$out/s1.err" && pass "intake: a file with a NUL byte is refused" || fail "intake: nul: $(head -2 "$out/s1.err")"; fi
@@ -2356,6 +2368,13 @@ printf '#if 0\n#elifndef X\n#endif\n' > "$out/unrel.h"
 printf '#line 17 "%s"\nint main(void) { return 0; }\n' "$out/unrel.h" > "$out/lineu.c"
 "$cc" -c "$out/lineu.c" -o "$out/lineu.o" 2>"$out/s1.err" && pass "intake: a #line naming a file with #elifndef is not refused" \
   || fail "intake: lineu.c: $(head -2 "$out/s1.err")"
+# Nor, with a preprocessing pass, is a #line device name taken for a
+# file the pass read (Codex round 16 on PR #213).
+printf '#line 17 "/dev/null"\nint main(void) { return 0; }\n' > "$out/linedev.c"
+for f in -MD -H -save-temps; do
+  if (cd "$out" && "$cc" -std=c17 -c $f linedev.c -o linedev.o 2>"$out/s1.err"); then pass "intake: #line \"/dev/null\" with $f is not refused"
+  else fail "intake: #line /dev/null with $f: $(head -2 "$out/s1.err")"; fi
+done
 # A replayed unit's relative line-marker names are the recorded
 # directory's, not the linking directory's (Codex round 9 on PR #213).
 mkdir -p "$out/rrel/src" "$out/rrel/link"
@@ -2741,9 +2760,9 @@ printf '#define T int\n' > "$out/inc.h"
 "$cc" -fsyntax-only -isystem "$out" "$s1/accept/control.c" 2>"$out/s1.err" && fail "intake: -isystem must be refused" \
   || { grep -q "not supported with C input" "$out/s1.err" && pass "intake: unsupported preprocessor option refused" || fail "intake: -isystem message"; }
 "$cc" -fsyntax-only -std=c99 "$s1/accept/control.c" 2>"$out/s1.err" && fail "intake: -std=c99 must be refused" \
-  || { grep -q "takes C11, C17 and C23 and their gnu forms, not C99" "$out/s1.err" && pass "intake: C99, which the frontend takes but lean-cc does not, refused" || fail "intake: -std=c99: $(head -1 "$out/s1.err")"; }
+  || { grep -q "takes C11 and C17 and their gnu forms, not C99" "$out/s1.err" && pass "intake: C99, which the frontend takes but lean-cc does not, refused" || fail "intake: -std=c99: $(head -1 "$out/s1.err")"; }
 "$cc" -fsyntax-only -std=gnu99 "$s1/accept/control.c" 2>"$out/s1.err" && fail "intake: -std=gnu99 must be refused" \
-  || { grep -q "takes C11, C17 and C23 and their gnu forms, not C99" "$out/s1.err" && pass "intake: -std=gnu99 refused by lean-cc" || fail "intake: -std=gnu99: $(head -1 "$out/s1.err")"; }
+  || { grep -q "takes C11 and C17 and their gnu forms, not C99" "$out/s1.err" && pass "intake: -std=gnu99 refused by lean-cc" || fail "intake: -std=gnu99: $(head -1 "$out/s1.err")"; }
 "$cc" -fsyntax-only -std=c90 "$s1/accept/control.c" 2>/dev/null && fail "intake: -std=c90 must be refused" || pass "intake: dialect the frontend lacks refused"
 "$cc" -fsyntax-only -std=c11 "$s1/accept/control.c" && pass "intake: -std=c11 accepted" || fail "intake: -std=c11"
 cp "$s1/accept/control.c" "$out/pre.i"

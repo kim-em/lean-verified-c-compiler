@@ -4,7 +4,6 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
 import Driver.CheckImage
-import CFrontend.Preprocess.External
 
 /-!
 # `lean-cc`: planning and running the build steps
@@ -587,7 +586,9 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
       if obj.map normPath != some (normPath (depFile o i)) then
         publish := #[.copy depTmp (depFile o i) obj o.ownHeaders]
     else
-      let (cmd, args) := cpp o i (cppOutForCompile o ++ #["-o", pp])
+      -- A private dependency file, for the check of the files the pass
+      -- read (`nonRegularRead?`).
+      let (cmd, args) := cpp o i (cppOutForCompile o ++ #["-MD", "-MF", scratch ++ ".d", "-o", pp])
       s := s.push (.host "preprocess" cmd args true)
     src := ⟨pp, .cpp_output⟩
   s := s.push (.compile src asmFile i)
@@ -940,70 +941,6 @@ def runOrDie (cmd : String) (args : Array String) (env : Array (String × Option
 def writeOut (path : String) (s : String) : IO Unit :=
   if path == "-" then IO.print s else IO.FS.writeFile path s
 
-/-- A file that the preprocessed text `pp` names in its line markers and
-that is no regular file (a FIFO), if any: the frontend opens the files of
-its unit again after the preprocessing pass, and would block on one the
-pass consumed (Codex round 15 on PR #213). -/
-def nonRegularRead? (pp : String) : IO (Option String) := do
-  let some b ← (try some <$> IO.FS.readBinFile pp catch _ => pure none) | return none
-  let t := String.ofList (b.toList.map fun c => Char.ofNat c.toNat)
-  for f in CFrontend.ExternalCpp.lineMarkerFiles t do
-    if let some m ← (try some <$> (System.FilePath.mk f).metadata catch _ => pure none) then
-      unless m.type == .file do return some f
-  return none
-
-/-- Run a plan, or print it under `-###`. Under `-v` each step is printed
-before it runs, and the host steps get `-v` too, so that their own
-details (include search list, the linker command line) are reported as
-GCC reports them. -/
-def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) (p : Plan) : IO Unit := do
-  for w in p.warnings do IO.eprintln w
-  if o.dryRun then
-    for s in p.steps do IO.eprintln (showStep s)
-    return
-  for s in p.steps do
-    if o.verbose then IO.eprintln (showStep s)
-    match s with
-    | .compile i out source =>
-      -- After the preprocessing pass of a C input (its `.i` is `i`).
-      if i.path != source.path then
-        if let some f ← nonRegularRead? i.path then
-          die s!"lean-cc: {source.path}: {f}, a file the unit reads, is not a regular file, which the frontend cannot read again after the preprocessing pass; not supported"
-      writeOut out (← compile source)
-    | .copy src dst keep drop =>
-      let same ← match keep with
-        | some k =>
-          if dst != "-" && (← System.FilePath.pathExists k) && (← System.FilePath.pathExists dst) then
-            pure ((← fileIds #[k, dst]).toList.eraseDups.length == 1)
-          else pure false
-        | none => pure false
-      unless same do
-        let b ← IO.FS.readBinFile src
-        let b := match drop with
-          | some d => (dropPrereqsUnder d (String.fromUTF8! b)).toUTF8
-          | none => b
-        if dst == "-" then (← IO.getStdout).write b else IO.FS.writeBinFile dst b
-    | .host stage cmd args side =>
-      let args := if o.verbose && cmd == "gcc" then #["-v"] ++ args else args
-      -- The link's messages and map in the C locale, which the driver
-      -- reads (`UnitRecord.mapOwners`; PR 61's fourth review).
-      let env := if side then sidePassEnv
-        else if stage == "link" then #[("LC_ALL", some "C")] else #[]
-      timed ref s!"host:{stage}" (runOrDie cmd args env)
-
-/-- Refuse an output path that is also an input (GCC refuses this too);
-otherwise a link could overwrite its own source. -/
-def checkOutputNotInput (o : Options) : IO Unit := do
-  let some out := o.output | return
-  if out == "-" || !(← System.FilePath.pathExists out) then return
-  let outReal ← IO.FS.realPath out
-  for i in o.inputs do
-    if i.path != "-" && (← System.FilePath.pathExists i.path) then
-      if (← IO.FS.realPath i.path) == outReal then
-        die s!"lean-cc: input file '{i.path}' is the same as output file"
-
-/-! ## The files a build reads -/
-
 /-- The state of `makeWords`: the word read so far (`cur`, `ne` when it
 has begun), the backslashes read and not yet placed (`k`), whether a `$`
 was read and not yet placed (`dollar`), and the words read. -/
@@ -1059,6 +996,72 @@ def makePrereqs (s : String) : List String :=
   match (makeWords s).dropWhile (!·.endsWith ":") with
   | _ :: rest => rest
   | [] => []
+
+/-- A file the preprocessing pass of compiled C read, listed in the
+dependency file `d` it wrote (`-MF`), that is no regular file (a FIFO), if
+any: the frontend opens the files of its unit again after the pass, and
+would block on one the pass consumed (Codex rounds 15 and 16 on PR #213).
+The dependency file lists the files the pass opened, by their names, and
+no `#line` name. -/
+def nonRegularRead? (d : String) : IO (Option String) := do
+  let some t ← (try some <$> IO.FS.readFile d catch _ => pure none) | return none
+  for f in makePrereqs t do
+    if let some m ← (try some <$> (System.FilePath.mk f).metadata catch _ => pure none) then
+      unless m.type == .file do return some f
+  return none
+
+/-- Run a plan, or print it under `-###`. Under `-v` each step is printed
+before it runs, and the host steps get `-v` too, so that their own
+details (include search list, the linker command line) are reported as
+GCC reports them. -/
+def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) (p : Plan) : IO Unit := do
+  for w in p.warnings do IO.eprintln w
+  if o.dryRun then
+    for s in p.steps do IO.eprintln (showStep s)
+    return
+  for s in p.steps do
+    if o.verbose then IO.eprintln (showStep s)
+    match s with
+    | .compile _ out source => writeOut out (← compile source)
+    | .copy src dst keep drop =>
+      let same ← match keep with
+        | some k =>
+          if dst != "-" && (← System.FilePath.pathExists k) && (← System.FilePath.pathExists dst) then
+            pure ((← fileIds #[k, dst]).toList.eraseDups.length == 1)
+          else pure false
+        | none => pure false
+      unless same do
+        let b ← IO.FS.readBinFile src
+        let b := match drop with
+          | some d => (dropPrereqsUnder d (String.fromUTF8! b)).toUTF8
+          | none => b
+        if dst == "-" then (← IO.getStdout).write b else IO.FS.writeBinFile dst b
+    | .host stage cmd args side =>
+      let args := if o.verbose && cmd == "gcc" then #["-v"] ++ args else args
+      -- The link's messages and map in the C locale, which the driver
+      -- reads (`UnitRecord.mapOwners`; PR 61's fourth review).
+      let env := if side then sidePassEnv
+        else if stage == "link" then #[("LC_ALL", some "C")] else #[]
+      timed ref s!"host:{stage}" (runOrDie cmd args env)
+      -- After the preprocessing pass of compiled C, its dependency file
+      -- (the last `-MF`; `planCompileC` always gives one).
+      if side then
+        if let some k := (List.range args.size).reverse.find? (fun k => args[k]! == "-MF" && k + 1 < args.size) then
+          if let some f ← nonRegularRead? args[k + 1]! then
+            die s!"lean-cc: {f}, a file the unit reads, is not a regular file, which the frontend cannot read again after the preprocessing pass; not supported"
+
+/-- Refuse an output path that is also an input (GCC refuses this too);
+otherwise a link could overwrite its own source. -/
+def checkOutputNotInput (o : Options) : IO Unit := do
+  let some out := o.output | return
+  if out == "-" || !(← System.FilePath.pathExists out) then return
+  let outReal ← IO.FS.realPath out
+  for i in o.inputs do
+    if i.path != "-" && (← System.FilePath.pathExists i.path) then
+      if (← IO.FS.realPath i.path) == outReal then
+        die s!"lean-cc: input file '{i.path}' is the same as output file"
+
+/-! ## The files a build reads -/
 
 /-- The dependency options (`-M`, `-MF`, …), which the reads pre-pass
 replaces by its own. -/
