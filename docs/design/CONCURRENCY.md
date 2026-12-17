@@ -1194,7 +1194,8 @@ call into the units at `start` with argument `arg`. So:
      `0x8604e`), which writes any output buffered since the first pass,
      and releasing the lock (`0x85f30`); it releases the list lock at
      `0x860a6`. So the contract performs a second traversal under
-     `streamList`: for each open stream, its `syncAcq` and `syncRel` in
+     `streamList`: for each stream on the list at that point (list
+     membership, as in the first pass, 2.6), its `syncAcq` and `syncRel` in
      default mode and, between them, for an oriented buffered stream
      only, the output event of its pending bytes and the switch to
      unbuffered output, after which a write by a thread still running is
@@ -5410,7 +5411,25 @@ call at no recorded site), and the pending-call state keeps it on both
 sides until the return. The source sets it from the elaborated unit,
 where the call is at a site in `sites` (6.2), and the target from the
 image, where the calling instruction's PC is that recorded site (the
-relocation `compile` checked against `sites`). **The site requirement
+relocation `compile` checked against `sites`). **The call event also
+records whether the call is direct**: a call whose callee is a function
+designator, which lowering emits as a direct `call` to the symbol, or
+a call through a pointer value, which it emits as an indirect `call`.
+The source reads it from the callee expression and the target from the
+instruction form, and `AbiMatch` compares it. Only a direct call to a
+named entry point gets that entry point's contract. **A unit cannot
+take the address of any of them**: `Intake` extends the flag
+functions' rule below to the fences (`atomic_thread_fence`,
+`atomic_signal_fence`), the sized helpers, the lock-free queries and
+the generic helpers, refusing any use of their names other than as the
+callee of a direct call. Otherwise a unit's own indirect call to
+`atomic_thread_fence`, which C17 defines, would lose its fence. It is
+a completeness gap, listed in `docs/COMPLETENESS.md`. So an indirect call that reaches one of them goes through an
+environment-supplied pointer and is an ordinary foreign call, even when
+the resolver returns the same address that the image binds for the
+named form. A test calls through a resolver-returned pointer equal to
+`atomic_thread_fence`'s bound address and checks that the call gets
+the generic foreign-call contract on both sides. **The site requirement
 is for the four generic symbols only** (`__atomic_load`,
 `__atomic_store`, `__atomic_exchange`, `__atomic_compare_exchange`):
 only a call to one of them with a site gets the helper contract and its
@@ -5713,10 +5732,16 @@ which is `LinkedFrom` that also returns those records, ties them to
 `units`. Until the frontend reports sites, every call to the four
 generic symbols stays refused at intake, whatever its size. C4c adds the image's `R_X86_64_JUMP_SLOT` bindings to
 `Link.Linked`, filled by `Link.link` and checked by `Open.LinkLoaded`
-against the loaded memory. `HelperRefsOK` says that every reference in
-`L` to `__atomic_load`, `__atomic_store`, `__atomic_exchange` or
-`__atomic_compare_exchange` is at a site in `sites`, or is that symbol's
-recorded binding. **The checked table reaches both machines**, since
+against the loaded memory. `HelperRefsOK` says that every reference
+**from the verified units' code** in `L` to `__atomic_load`,
+`__atomic_store`, `__atomic_exchange` or `__atomic_compare_exchange` is
+at a site in `sites`, and that the binding those references use is the
+symbol's recorded binding into the pinned `libatomic`. References from
+foreign components are not checked: a separately compiled worker may
+call `__atomic_load` itself (GCC lowers a load of a 24-byte atomic
+object so), and that call is the worker's, under its environment
+contract. A test links such a worker with a unit and checks that the
+premise holds. **The checked table reaches both machines**, since
 neither can recover it: lowering erases which route produced a call.
 The source machine takes `sites` as an input (`C.Conc.lts (srcOf T
 units) sites E`) and reads a call's `site` from it by the call's
@@ -5958,9 +5983,17 @@ once, which the per-thread proofs plug into:
    every shared byte. For each location outside the thread's unexposed
    private storage **as it is after that event**, the source entries in
    the acting thread's view (the writes that happen before the event,
-   which an acquirer becomes obliged to see) agree, through the memory
-   bridge, with the target's bytes as the acting thread sees them (its
-   buffer over memory). A write that does not happen before the event,
+   which an acquirer becomes obliged to see) **bound** what the target
+   shows, through the memory bridge, as the acting thread sees it (its
+   buffer over memory). For an atomic location the view is a lower
+   bound in modification order: the target's bytes are those of the
+   view's entry or of a later one, so an acquirer reads nothing older.
+   For a non-atomic location, where any later write would race with
+   the acquirer's read, the bytes equal the view's entry. A schedule
+   has A relaxed-store `x = 1`, B read it and relaxed-store `x = 2`,
+   B's store drain, and A then release-store to an unrelated `y`: A's
+   view names `1`, its target overlay shows `2`, and the obligation
+   holds, since `2` follows `1`. A write that does not happen before the event,
    such as another thread's still-buffered relaxed store, is not
    constrained: in the example of a thread A that buffers a relaxed
    store of `1` to `x` and a thread B that then release-stores to an
@@ -6083,7 +6116,11 @@ once, which the per-thread proofs plug into:
      read and the last sync event, footprint preservation puts a
      conflicting source access there, and the clocks show that it does
      not happen before. That is a race, so the source reaches `wrong`
-     after the prefix so far, and `Improves` lets the target go on.
+     after the prefix so far when both accesses have origin `prog`, or
+     `envWrong` when the environment's access takes part (a foreign
+     worker's write on its own account, 3.3, 6.2). Either way
+     `Improves` lets the target go on, and the proof keeps the two apart,
+     since `ConcSafeAt` excludes only the program's `wrong`.
    - For an infinite target execution, the drain order of each store is
      fixed by a finite prefix, or the store never drains. A store that
      never drains stays in its thread's buffer for ever, and so does
@@ -6743,3 +6780,9 @@ the pinned runtime, writes the contract and adds the regression.
   while the same flush blocks on a held `tmpfile`. The stream contract
   should record which streams are on that list, and the regression
   should check both the skip and the `tmpfile` case.
+- **Round 104, finding 4: normal exit and an unlisted memory stream.**
+  Both of the pinned glibc's exit-cleanup passes start from the same
+  stream-list head, so a foreign `open_memstream` stream that is not on
+  the list is skipped by both. The held-memory-stream regression of
+  round 103 should be extended to normal exit, with a worker holding
+  that stream's lock, and expect the exit not to block.

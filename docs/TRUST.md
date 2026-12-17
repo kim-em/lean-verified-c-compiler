@@ -1157,6 +1157,21 @@ its boundary assumes of the other code in the process:
   jump into foreign code other than at an external's label or the
   innermost return address, concurrency, signals, `longjmp`.
 
+### What the concurrent semantics assumes of the environment (milestone 10, planned)
+
+docs/design/CONCURRENCY.md specifies these; they enter the trusted base
+with the concurrency statements.
+
+- **Foreign mutexes have supported attributes.** The `pthread_mutex_*`
+  contracts cover a mutex with default attributes or a type set by
+  `pthread_mutexattr_settype`, not robust, with protocol
+  `PTHREAD_PRIO_NONE`, process-private (CONCURRENCY.md, 2.2). A unit's
+  call on a mutex that a foreign component made with other attributes
+  is `envBad`: it excuses the guarantee from that point, and is never
+  the program's undefined behaviour. So owner-death recovery
+  (`EOWNERDEAD`) and the priority protocols are not modelled, and an
+  execution that uses them is outside what the theorems cover.
+
 ## 3. The loader assumption `Loaded` (`X64.lean:390`)
 
 `compile_correct` and `spike_correct` take `Loaded I s₀` as a hypothesis.

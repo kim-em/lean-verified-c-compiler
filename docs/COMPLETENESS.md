@@ -84,6 +84,18 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   is type punning). But 5.1.2.4p23 restricts an atomic load to the side
   effects on its own member, which x86 store buffering cannot honour.
   The refusal is added with the profile's intake check;
+* a POSIX completeness gap of the concurrency profile (milestone 10,
+  docs/design/CONCURRENCY.md, 2.2): `Intake` will refuse calls to
+  `pthread_mutexattr_setrobust`, `pthread_mutexattr_setprotocol`,
+  `pthread_mutexattr_setprioceiling` and `pthread_mutexattr_setpshared`,
+  and taking their addresses, which POSIX.1-2017 defines; the
+  `pthread_mutex_*` contracts cover only the remaining attributes;
+* a completeness gap of the concurrency profile (milestone 10,
+  docs/design/CONCURRENCY.md, 6.2): `Intake` will refuse taking the
+  address of the `<stdatomic.h>` fence, flag and lock-free functions and
+  of the `libatomic` entry points (any use of their names other than as
+  the callee of a direct call), which C17 allows for the library
+  functions (7.1.4p1), so that a call to one of them is always direct;
 * assembler rejection: ruled out by the asm library's checker (row 5);
 * unresolved foreign symbols, multiple definitions, duplicate labels,
   layout errors: `Link.link`'s `LinkError`s, a premise on the link
