@@ -53,7 +53,7 @@ def driver_cases():
                 "so it is outside the verified subset (checked in system headers too)")
     INCOMPLETE = ("the check for overflowing constant expressions (C11 6.6p4) could not be "
                   "completed: the program depends on the leniency the frontend gives system "
-                  "headers, and elaborated without it, it is rejected (x.c:1:2: error: y [e]); "
+                  "headers, and elaborated without it, it is rejected (y [e]); "
                   "outside the verified subset")
     PROBE = "the frontend's preprocessor probe failed: cannot run gcc [cpp.probe]"
     WARN = "warning: ignoring #pragma foo [pragma.unknown]"
@@ -93,6 +93,10 @@ def driver_cases():
         ([f"lean-cc: {P}: internal compiler error in p: x (a bug in lean-cc: ...)", SUM], "error",
          "an internal compiler error is a checker error"),
         ([f"lean-cc: {P}: rejected by lean-c-frontend", SUM], "error", "another driver error is a checker error"),
+        ([f"lean-cc: {P}: x.c:1:2: error: internal compiler error [pp.error]", SUM], "out",
+         "a diagnostic at a #line name 'lean-cc: PATH: x.c' quoting a failure's words is a rejection"),
+        ([f"lean-cc: {P}: the frontend's checker rejects the unit without its unused header definitions (x); "
+          "this is a bug in lean-cc's intake", SUM], "error", "an intake bug is a checker error"),
         ([f"lean-cc: {P}: the frontend's preprocessor probe failed: x.c:1:2: error: y [e]", SUM], "error",
          "a failed probe quoting an error diagnostic is a checker error, not a rejection"),
         ([f"lean-cc: {P}:1:1: {REM}", f"lean-cc: {P}: {PROBE}", "lean-cc: 2 of 2 C inputs rejected"], "error",
@@ -260,6 +264,13 @@ def run(d):
 
     # --- The refusal texts the harness matches are lean-cc's.
     fe = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Driver", "Frontend.lean")).read()
+    t("slice check: the incomplete-overflow refusal is matched by the refusal rule",
+      harness.subset_reason("lean-cc: a.c: the check for overflowing constant expressions (C11 6.6p4) could "
+                            "not be completed: the program depends on the leniency the frontend gives system "
+                            "headers, and elaborated without it, it is rejected (a.c:1:2: error: y [e]); outside "
+                            "the verified subset", "a.c"))
+    t("slice check: the driver's failure texts are Driver/Frontend.lean's",
+      all(m in fe for m in harness.FAILURE_STARTS + harness.FAILURE_ENDS))
     t("slice check: the refusal texts are Driver/Frontend.lean's",
       all(m in fe for m in (harness.OVERFLOW_MSG, harness.FOLDED_REM_MSG, harness.BOOL_INIT_MSG,
                             "; the frontend folded it, so it is outside the verified subset (checked in system headers too)",

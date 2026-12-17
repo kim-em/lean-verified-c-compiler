@@ -138,12 +138,11 @@ the check fails closed and the run is a checker error:
 - anything other than the summary follows the refusal.
 
 The driver's other errors are checker errors, and so is any run where
-a `lean-cc: PATH: ` line, other than a whole subset refusal, names a
-driver failure in its message after the path (`harness.driver_failed`,
-checked before the diagnostic rule). The driver locates its failures at
-the input's path, so a diagnostic at a `#line` name that starts
-`lean-cc: ` is not one, and the frontend's warnings may quote any
-words. Those errors include a failed
+a `lean-cc: PATH: ` line is one of the driver's failure messages,
+recognised by its fixed start or end (`harness.driver_failed`, checked
+before the diagnostic rule). A diagnostic that only quotes such words,
+whether a frontend warning or an error at a `#line` name that starts
+`lean-cc: `, is not one. Those errors include a failed
 preprocessor probe, whose message may quote an `error:` diagnostic; the
 frontend's checker rejecting its own output; and an internal error. The startup probe's out-of-slice program must be
 rejected by the same rule, with a `[slice.` diagnostic, and so must the

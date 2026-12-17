@@ -243,8 +243,13 @@ def rejection_ids(text):
 # harness_test.py).
 # slice_check gives the driver one C input: its summary is "1 of 1".
 DRIVER_REFUSED = re.compile(r"^lean-cc: 1 of 1 C inputs rejected$")
-DRIVER_FAILURE = ("this is a bug in", "a bug in lean-cc", "preprocessor probe failed",
-                  "internal compiler error")
+# The driver's failure messages for a C input (after `lean-cc: PATH: `),
+# by their fixed start or end (Driver/Frontend.lean; harness_test.py
+# checks the texts).
+FAILURE_STARTS = ("internal compiler error in ", "the frontend's preprocessor probe failed: ")
+FAILURE_ENDS = ("; this is a bug in lean-c-frontend", "; this is a bug in lean-cc's intake",
+                " (a bug in lean-cc: this error branch is unreachable for units in the slice, "
+                "docs/COMPLETENESS.md)")
 # The messages, verbatim (harness_test.py checks that Driver/Frontend.lean
 # prints them). Those located at the input's path, as given to lean-cc:
 OVERFLOW_MSG = ("a constant expression overflows (C11 6.6p4); "
@@ -279,9 +284,9 @@ NONFATAL = re.compile(r"^.*?:\d+(:\d+)?: (warning|note): ")
 
 
 def driver_failed(err, path=None):
-    """Does one of lean-cc's `lean-cc: PATH: ` lines, other than a whole
-    subset refusal, name a driver failure in its message (after the
-    path, so that the path cannot)? Then the
+    """Is one of lean-cc's `lean-cc: PATH: ` lines, other than a whole
+    subset refusal, one of the driver's failure messages (FAILURE_STARTS,
+    FAILURE_ENDS)? A diagnostic merely quoting such words is not. Then the
     run is a checker error, whatever diagnostics it quotes (a failed
     preprocessor probe's message may be a `file:line:col: error:` one)."""
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
@@ -296,7 +301,7 @@ def driver_failed(err, path=None):
             if not msg.startswith(path + ": "):
                 continue
             msg = msg[len(path) + 2:]
-        if any(f in msg for f in DRIVER_FAILURE):
+        if msg.startswith(FAILURE_STARTS) or msg.endswith(FAILURE_ENDS):
             return True
     return False
 
