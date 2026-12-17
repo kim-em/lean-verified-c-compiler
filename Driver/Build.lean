@@ -671,7 +671,10 @@ def linkerQuery (o : Options) : Bool :=
 `a.out`, explicitly, so that a linker script's `OUTPUT` cannot send the
 link elsewhere than the output the driver then reads for records (#378's
 second review), shown by `-###` too (its third); none for a pure linker
-query, whose line is gcc's own (Meson's `-Wl,--version` probe). -/
+query, which then keeps the user's line (Meson's `-Wl,--version` probe,
+of foreign objects alone, is gcc's own; with recorded units the link is
+checked and gets the check's arguments, and, when staged, `-o` the
+staging path). -/
 def defaultLinkOut (o : Options) : Option String :=
   if o.mode == .link && o.output.isNone && !linkerQuery o then some "a.out" else none
 
@@ -992,8 +995,18 @@ def checkStagedLink (o : Options) : IO Unit := do
   let as := (parseLdForwarded (linkerWords o.items)).toOption.getD []
   let mut dirs : List String := []
   for a in as do
-    if let .opt s (some v) _ := a then
-      if s.slotName == "map" && (← System.FilePath.isDir v) then dirs := v :: dirs
+    if let .opt s (some v) ws := a then
+      if s.slotName == "map" && v != "-" then
+        match ← (System.FilePath.mk v).metadata.toBaseIO with
+        | .ok m => if m.type == .dir then dirs := v :: dirs
+        | .error (.noFileOrDirectory ..) => pure ()
+        | .error (.inappropriateType _ 20 _) => pure ()  -- `ENOTDIR`
+        | .error e =>
+          -- Not known to be a directory or not (a parent that cannot be
+          -- searched, a loop of links): the system's reason (#378's
+          -- twelfth review).
+          if v.endsWith "/" then
+            die s!"lean-cc: '{" ".intercalate ws}': the map's directory cannot be looked up: {e}"
   if let some e := stagedLinkProblem o (dirs.contains ·) then die e
 
 /-- How a staged link publishes its output `final` (PR 21's fifth
@@ -1053,8 +1066,8 @@ linked-image check (`Driver/CheckImage.lean`). It gets the path of the
 file to check and the output's name (for diagnostics).
 
 With `stage`, the link writes to a staging path in a private directory
-(`stagingPath`: in `TMPDIR` or `/tmp`, reserved, owner-only, so the file
-the bytes `postLink` checks are the bytes published), `postLink`
+(`stagingPath`: in `TMPDIR` or `/tmp`, reserved, owner-only, so the
+bytes `postLink` checks are the bytes published), `postLink`
 checks that file, and only then are its bytes published at the output
 (`Staging.publish`: copied into a private directory made in the output's
 directory and renamed from there onto it): an image the check rejects (or a link or check

@@ -436,8 +436,8 @@ def ldExcludedOneDash : List (String × Bool) :=
 /-- Whether the one-dash word `w` (up to an `=`) is a prefix of a long
 option of ld's table, or of one it leaves out (`ldExcludedOneDash`), that it takes with one dash (`-entr` of `-entry`),
 when it is no option of the table as spelled: ld reads such a prefix as
-that option when only one option has it, and refuses it as ambiguous
-otherwise (`-en`, #378's sixth review). -/
+that option when only one option has it, and otherwise refuses it
+(ld 2.41 says `unrecognized option '-en'`; #378's sixth review). -/
 def ldAbbreviates (w : String) : Bool :=
   let base := (w.splitOn "=").head!
   base.startsWith "-" && !base.startsWith "--" && base.length > 2 && !(ldTable.any (·.name == base)) &&
@@ -459,7 +459,10 @@ def ldAbbrevArg (w : String) (rest : List String) : Arg × Nat :=
   let spec : Spec := { name := ldAbbrevPrefix ++ base, arity := .sep }
   let takesOperand := (ldTable.any fun s => !s.name.startsWith "--" && s.name.startsWith base &&
     (s.arity != .flag && s.arity != .flagOrEq)) || ldExcludedOneDash.any fun (n, op) => op && n.startsWith base
-  if w.contains '=' || !takesOperand then (.opt spec (w.splitOn "=").tail.head? [w], 1)
+  -- Everything after the first `=` (`-defsy=x=1`: `x=1`; #378's twelfth
+  -- review).
+  let joined := if w.contains '=' then some ("=".intercalate (w.splitOn "=").tail) else none
+  if w.contains '=' || !takesOperand then (.opt spec joined [w], 1)
   else match rest with
     | v :: _ => (.opt spec (some v) [w, v], 2)
     | [] => (.opt spec none [w], 1)
@@ -508,7 +511,7 @@ def parseLdForwarded (ws : List (String × String)) : Except String (List Arg) :
   | .ok as => pure as
   | .error w =>
     if ldAsksShared w || w.startsWith "-G" then throw (rejectMsg (srcOf w) whyPic)
-    else if w.startsWith "--arch" && "--architecture".startsWith (w.splitOn "=").head! then
+    else if w.startsWith "--ar" && "--architecture".startsWith (w.splitOn "=").head! then
       throw (rejectMsg (srcOf w) s!"ld refuses '{w}' as ambiguous (a spelling of --architecture); use -A ARCH")
     else throw s!"lean-cc: unsupported linker option '{w}' in '{srcOf w}' (rejected because it may change semantics)"
 

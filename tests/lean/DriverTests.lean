@@ -2864,20 +2864,21 @@ theorem prescan_refusals : True := by
 
 /-- Issue #82 and #324: the output's directory is not checked for other
 users (DRIVER.md, limits). In a directory other users can write (0777,
-not sticky), a link to `/dev/null` is discarded and a new name there is
-published; a FIFO is refused (`publishMode`). -/
+not sticky), a link to `/dev/null` is classified as discarded and a new
+name there as a file to publish; a FIFO is refused (`publishMode`). The
+publication itself is run.sh's (issue #82). -/
 def outputTargetUnstable : IO (List Bool) := do
   let d ← scratchDir "unstable"
   try
     IO.FS.createDirAll (d ++ "/open")
-    discard <| IO.Process.output { cmd := "chmod", args := #["0777", d ++ "/open"] }
+    let ch ← IO.Process.output { cmd := "chmod", args := #["0777", d ++ "/open"] }
     discard <| IO.Process.output { cmd := "ln", args := #["-s", "/dev/null", d ++ "/open/app"] }
     let (_, _, m) ← outputTarget (d ++ "/open/app")
     let (_, _, mn) ← outputTarget (d ++ "/open/new")
     discard <| IO.Process.output { cmd := "mkfifo", args := #[d ++ "/fifo"] }
     let fifoRefused ← try discard <| outputTarget (d ++ "/fifo"); pure false
       catch _ => pure true
-    return [m == .discard, mn == .file, fifoRefused]
+    return [ch.exitCode == 0 && m == .discard, mn == .file, fifoRefused]
   finally
     IO.FS.removeDirAll d
 

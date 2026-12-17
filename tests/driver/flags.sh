@@ -909,7 +909,7 @@ for w in aux,--version:auxiliary auxiliary,--version:auxiliary fil,x:filter; do
   refused_with "-### -Wl,-${w%%:*} (ld's -${w#*:}, which the table leaves out, not a short option joined)" "ld reads '-${w%%,*}' as its option --${w#*:}, which lean-cc does not support" -### -nostdlib f.s -Wl,-${w%%:*} -o f
 done
 # ld 2.41 refuses any spelling of --architecture as ambiguous.
-for w in arch architecture -architecture; do
+for w in arch architecture -ar -arc -architecture; do
   refused_with "-### -Wl,-$w,i386 (ambiguous to ld)" "ld refuses '-$w' as ambiguous" -### -nostdlib f.s -Wl,-$w,i386 -o f
 done
 refused_with "-### -Wl,-entr,main (a link's plan too)" "is a prefix of a long option ld takes with one dash" -### -nostdlib f.s -Wl,-entr,main -o f

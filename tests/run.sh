@@ -889,7 +889,7 @@ gcc -c "$fx/a.c" -o "$sl/ga.o"
 #     from the a.out the driver reads for records (#378's second review):
 #     gcc is given -o a.out, so the unscanned unit still fails the link.
 rm -rf "$sl/outscr"; mkdir -p "$sl/outscr"
-printf 'INPUT(%s)\nOUTPUT(custom-app)\n' "$sl/b.o" > "$sl/outscr/out.ld"
+printf 'INPUT("%s")\nOUTPUT(custom-app)\n' "$sl/b.o" > "$sl/outscr/out.ld"
 (cd "$sl/outscr" && "$cc" "$sl/ga.o" out.ld 2>"$out/stage.err") \
   && fail "separate link: an unscanned unit with a script's OUTPUT and no -o must fail" \
   || { grep -q "did not find in its inputs" "$out/stage.err" && [ ! -e "$sl/outscr/custom-app" ] && [ ! -e "$sl/outscr/a.out" ] \
@@ -1038,10 +1038,11 @@ printf 'int foo(void);\nint main(void) { return foo(); }\n' > "$sl/lib7/m.c"
 #     The second build's dependency file is the new one: mm.c gains an
 #     include in between, which it names.
 rm -f "$sl/lib7/mdapp" "$sl/lib7/mdapp.d"; rc=1; fresh=no; cp "$sl/lib7/m.c" "$sl/lib7/mm.c"; printf '#define MMH 1\n' > "$sl/lib7/mmh.h"
-if (cd "$sl/lib7" && "$cc" -fvcc-require-image-check -MD mm.c libfoo.a -o mdapp 2>"$out/stage.err") && "$sl/lib7/mdapp"; [ $? -eq 7 ] && [ -s "$sl/lib7/mdapp.d" ] \
+if (cd "$sl/lib7" && "$cc" -fvcc-require-image-check -MD mm.c libfoo.a -o mdapp 2>"$out/stage.err") \
+   && { "$sl/lib7/mdapp"; [ $? -eq 7 ]; } && [ -s "$sl/lib7/mdapp.d" ] \
    && ! has 'mmh\.h' < "$sl/lib7/mdapp.d"; then
   { printf '#include "mmh.h"\n'; cat "$sl/lib7/m.c"; } > "$sl/lib7/mm.c"
-  (cd "$sl/lib7" && "$cc" -fvcc-require-image-check -MD mm.c libfoo.a -o mdapp 2>"$out/stage.err") && "$sl/lib7/mdapp"; rc=$?
+  if (cd "$sl/lib7" && "$cc" -fvcc-require-image-check -MD mm.c libfoo.a -o mdapp 2>"$out/stage.err"); then "$sl/lib7/mdapp"; rc=$?; else rc=1; fi
   has 'mmh\.h' < "$sl/lib7/mdapp.d" && fresh=yes
 fi
 [ "$rc" -eq 7 ] && [ "$fresh" = yes ] && pass "separate link: a -MD link of C and a recorded archive member rebuilds over its dependency file, checked" \
@@ -1482,8 +1483,9 @@ r82="$out/r82"; rm -rf "$r82"; mkdir -p "$r82/gw"
 #     group can write (not sticky) is discarded; a new name there is
 #     published (issue #324: no check of the directory for other users).
 chmod 0775 "$r82/gw"; ln -s /dev/null "$r82/gw/app"
-if "$cc" "$fx/a.c" "$fx/b.c" -o "$r82/gw/app" 2>"$r82/err" && [ -c /dev/null ] && [ -L "$r82/gw/app" ]; then
-  if "$cc" "$fx/a.c" "$fx/b.c" -o "$r82/gw/new" 2>"$r82/err" && [ -f "$r82/gw/new" ] && [ ! -L "$r82/gw/new" ]; then
+if "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r82/gw/app" 2>"$r82/err" && [ -c /dev/null ] && [ -L "$r82/gw/app" ] \
+   && [ "$(readlink "$r82/gw/app")" = /dev/null ]; then
+  if "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r82/gw/new" 2>"$r82/err" && [ -f "$r82/gw/new" ] && [ ! -L "$r82/gw/new" ]; then
     check_run "delivery: a link to /dev/null in a group-writable directory is discarded; a new name there is published" "$r82/gw/new"
   else fail "delivery: a new name in a group-writable directory: $(head -3 "$r82/err")"; fi
 else fail "delivery: a link to /dev/null in a group-writable directory: $(head -3 "$r82/err")"; fi
@@ -1537,6 +1539,13 @@ if "$cc" -Wl,-Map="$r6/nomaps/" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; th
 elif grep -q "the map names a directory that does not exist" "$r6/err" && [ ! -e "$r6/app" ] && [ ! -e "$r6/nomaps" ]; then
   pass "delivery: a map name ending with / of no directory is refused as such, nothing written"
 else fail "delivery: -Wl,-Map=nomaps/: $(head -3 "$r6/err")"; fi
+#     One below a directory that cannot be searched: the system's reason.
+mkdir -p "$r6/hid/maps"; chmod 0000 "$r6/hid"
+if "$cc" -Wl,-Map="$r6/hid/maps/" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: -Wl,-Map=hid/maps/ must be refused for a staged link"
+elif grep -q "the map's directory cannot be looked up: .*ermission denied" "$r6/err" && [ ! -e "$r6/app" ]; then
+  pass "delivery: a map name ending with / below an unsearchable directory is refused with the system's reason, nothing written"
+else fail "delivery: -Wl,-Map=hid/maps/: $(head -3 "$r6/err")"; fi
+chmod 0700 "$r6/hid"
 "$cc" -Wl,-Map="$r6/app.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err" && [ -s "$r6/app.map" ] && [ -x "$r6/app" ] \
   && pass "delivery: an explicit map file is still written for a checked link" || fail "delivery: -Wl,-Map=FILE: $(head -3 "$r6/err")"
 #     The standalone check replays the driver's unit tags: a static-only

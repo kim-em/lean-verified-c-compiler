@@ -121,8 +121,11 @@ which GCC's link would follow, does not move the output away from the
 file the driver reads: an unstaged link is given `-o a.out` explicitly
 (`Driver.defaultLinkOut`), a staged one the staging path (published as
 `a.out`), and `-###` shows `-o a.out`. To a pure linker query
-(`-Wl,--version`) the driver adds no `-o` of its own (a user's `-o` is
-kept), so its line is gcc's own. When `DEPENDENCIES_OUTPUT` or
+(`-Wl,--version`) `defaultLinkOut` adds no `-o a.out` (a user's `-o` is
+kept): a query of foreign objects alone, such as Meson's probe, runs
+gcc's own line; one with recorded units is a link the check takes, and
+gets the check's flags and, when staged, the private map and the
+staging `-o`, like any other (#385 has the query's handling there). When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
 lean-c-frontend (`-c`, `-S`, linking, `-fsyntax-only`, `--emit-c-unit`,
 `--check-image --c-unit`) is refused while either is set, to any value
