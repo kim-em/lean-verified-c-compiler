@@ -7,7 +7,7 @@ C17" (applied in docs/C-SEMANTICS.md), the profile record (landed as
 abstract bytes, bit-fields under the new bytes, atomic aggregates, the
 `restrict` association rule, what is left for later, and the PRs that
 implement them (3 to 5b), with which proofs they break, is the stacked
-design PR, #STACKED, which extends this note. Shared definitions
+design PR, #280, which extends this note. Shared definitions
 (`Mem`, `Block`, `AByte`) are restructured only after that part is
 approved.
 
@@ -202,7 +202,7 @@ nothing to decide. The rules that will read it get the current unit from
 the context (`Ctx.act.unit`), as they get its composite table now,
 except where C17 ties the choice to a declaration rather than to the
 code running (a `restrict` association: its rule is in the stacked
-design PR, #STACKED). The
+design PR, #280). The
 semantics stays one relation, parameterised by the program, so no
 `Red`/`Step` signature changes, and every existing `L.units[u]?` use
 stays as it is.
@@ -282,7 +282,7 @@ Each PR is "TRUSTED", semantics first where it adds rules (the intake
 keeps refusing what is not yet compiled), with its own Codex rounds,
 mutants for the rules it adds or changes, and the full gate once on its
 final head. The design of PRs 3 to 5b, with what each breaks, is in the
-stacked design PR, #STACKED.
+stacked design PR, #280.
 
 | PR | Content | Waits for |
 |---|---|---|
