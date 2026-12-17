@@ -164,7 +164,7 @@ srcs = ["geng.c", "gtools.c", "nauty.c", "nautil.c", "naugraph.c", "schreier.c",
 incs = ["."]
 # The release's makefile gives these (W1) to geng.c, nauty.c, nautil.c and
 # naugraph.c, but builds gtools.c and schreier.c with -DWORDSIZE=32 alone
-# (gtoolsW, schreierW). A row has one set of flags, so here every unit
+# (gtoolsW, schreierW) and naurng.c with neither (naurng). A row has one set of flags, so here every unit
 # gets both: schreier.c then uses fixed-size work arrays where the
 # release's build allocates them, a deliberate difference in that unit's
 # code and timings (tests/MANIFEST, [nauty]).

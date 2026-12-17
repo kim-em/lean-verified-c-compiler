@@ -1127,6 +1127,15 @@ try:
           rcg_ == 0 and pg_["units"][-1] == "generated/gen.c" and len(pg_["units"]) == 2
           and pg_["results"]["gcc"]["-O1"]["status"] == "ok" and pg_["results"]["gcc"]["-O1"]["run"] == "reference"
           and os.path.isfile(os.path.join(work, "gen-inc")))
+    # lean-cc compiles every unit and links with the step's link
+    # arguments: without the archive the link fails, so a run that agrees
+    # with gcc's shows that lean-cc's link got them too.
+    rcl_, cl_ = run_gen('for a; do case $a in *libgx.a) echo "$a" > "' + work + '/gen-link";; esac; done\n'
+                        f'exec {host_gcc} "$@"\n', "cl.json")
+    pl_ = cl_["programs"][0]["results"]["lean-cc"]["-O1"]
+    check("collect: lean-cc's link of a program with a generation step gets the step's link arguments",
+          rcl_ == 0 and pl_["status"] == "ok" and pl_["run"] == "same"
+          and os.path.isfile(os.path.join(work, "gen-link")))
     check("collect: a diagnostic in a generated source is shown under generated/, with no host path",
           pg_["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and [(d["code"], d["file"]) for d in pg_["diagnostics"]] == [("slice.type", "generated/gen.c")]
@@ -1451,12 +1460,28 @@ try:
     check("collect: a refused option's path operand is redacted in the published message",
           c56["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
           and m56_ == ["'-fprofile-generate=profiles' is not supported: profiling changes the program"]
-          and "Jane" not in json.dumps(c56))
+          and "Jane" not in json.dumps(c56)
+          and collect.redact_arg("-fprofile-generate=logs/current", []) == "-fprofile-generate=logs/current"
+          and collect.redact_arg("-I/x/y", []) == "-Iy"
+          and collect.redact_arg("-D N=/x/y", []) == "-D N=y")
     # The driver's refusal of an option it has no meaning for yet with C
     # input (-Werror, -pedantic-errors): a refusal, the frontend unblocker.
     we_ = "lean-cc: '-Werror' is not supported with C input yet (lean-c-frontend cannot make warnings errors)"
     _, c57 = run_collect("echo \"" + we_ + "\" >&2\nexit 1\n", "c57.json", extra=wc_with_(["-Werror"]))
     p57 = c57["programs"][0]
+    # The driver quotes an alias in its one spelling (--pedantic-errors
+    # as -pedantic-errors) and a separate -D with its operand as one
+    # string ('-D N'): still the refusal of the unit's option.
+    pe_ = "lean-cc: '-pedantic-errors' is not supported with C input yet (lean-c-frontend cannot make warnings errors)"
+    _, c58 = run_collect("echo \"" + pe_ + "\" >&2\nexit 1\n", "c58.json", extra=wc_with_(["--pedantic-errors"]))
+    sd_ = ("lean-cc: '-D __STDC_NO_VLA__' is not supported with C input: '__STDC_NO_VLA__' says what the verified "
+           "subset leaves out (Annex F, C17 6.10.8.3), which lean-cc sets itself for both preprocessing passes")
+    _, c59 = run_collect("echo \"" + sd_ + "\" >&2\nexit 1\n", "c59.json", extra=wc_with_(["-D", "__STDC_NO_VLA__"]))
+    check("collect: refusals of a normalised alias and of a separate -D operand are driver.option refusals",
+          all(c_["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+              and [d["code"] for d in c_["programs"][0]["diagnostics"]] == ["driver.option"]
+              and c_["programs"][0]["other_errors"] == [] for c_ in (c58, c59))
+          and not collect.option_refusal(sd_, ["-D", "__STDC_NO_VLA_X", "__STDC_NO_VLA__"]))
     check("collect: the driver's -Werror refusal (with C input yet) is a driver.option refusal, the frontend unblocker",
           p57["results"]["lean-cc"]["-O1"]["status"] == "refused" and p57["other_errors"] == []
           and [d["code"] for d in p57["diagnostics"]] == ["driver.option"]

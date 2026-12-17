@@ -448,13 +448,26 @@ BACKEND_REFUSAL = re.compile(
     r"\(docs/DRIVER\.md, Code-generation settings\)", re.S)
 
 
+def option_spellings(argv):
+    """The ways the driver quotes ARGV's options in a refusal: each
+    argument as given, an alias in the one spelling the driver keeps
+    (Driver/Args.lean: `--pedantic-errors` is `-pedantic-errors`), and a
+    separate `-D` or `-U` with its operand as one string (`-D N`,
+    Driver/Frontend.lean, macroArgIn?)."""
+    out = list(argv)
+    alias = {"--pedantic-errors": "-pedantic-errors", "--pedantic": "-pedantic"}
+    out += [alias[a] for a in argv if a in alias]
+    out += [f"{a} {v}" for a, v in zip(argv, argv[1:]) if a in ("-D", "-U")]
+    return out
+
+
 def terminal_option_refusal(lines, argv):
     """The driver's refusal of one of ARGV's options as the last of LINES
     (trailing blank lines aside), over as many lines as that option has:
     (the refusal's text, its lines), or None."""
     while lines and not lines[-1].strip():
         lines = lines[:-1]
-    for n in sorted({a.count("\n") + 1 for a in argv}):
+    for n in sorted({a.count("\n") + 1 for a in option_spellings(argv)}):
         if n <= len(lines) and option_refusal("\n".join(lines[-n:]), argv):
             return "\n".join(lines[-n:]), lines[-n:]
     return None
@@ -462,8 +475,9 @@ def terminal_option_refusal(lines, argv):
 
 def option_refusal(line, argv):
     """Whether LINE is the driver's refusal of one of ARGV's options: by
-    its own spelling, or (the verified backend's) by its setting's."""
-    for a in argv:
+    its own spelling (option_spellings), or (the verified backend's) by
+    its setting's."""
+    for a in option_spellings(argv):
         head = f"lean-cc: '{a}' is not supported"
         # LINE spans lines only as far as the argument does (a path with a
         # newline); the reason after it is one line. The reason follows
@@ -610,17 +624,20 @@ OPEN_ERROR = re.compile(r"^(/[^\n]*): (?:" + "|".join(
 
 
 def redact_arg(a, roots):
-    """Argument A as published: a path operand in it (from its first `/`,
-    `-fprofile-generate=/a b/c`, `-I/x`) shown as display_path shows it,
-    whole, spaces and all, which strip_paths, not knowing where the
-    operand ends, could not do."""
-    i = a.find("/")
-    return a if i < 0 else a[:i] + display_path(a[i:], roots)
+    """Argument A as published: an absolute path operand in it (the `/`
+    that begins the argument or its operand: after `=`, a space or a
+    comma, or a one-letter option, `-fprofile-generate=/a b/c`, `-I/x`,
+    `-D N=/x`) shown as display_path shows it, whole, spaces and all,
+    which strip_paths, not knowing where the operand ends, could not do.
+    A relative operand (`-fprofile-generate=logs/current`) is no host
+    path and stays as it is."""
+    m = re.search(r"(?:^|(?<=[= ,])|(?<=^-[A-Za-z]))/", a)
+    return a if m is None else a[:m.start()] + display_path(a[m.start():], roots)
 
 
 def redact_args(text, argv, roots):
     """TEXT with each of ARGV's arguments quoted in it ('A') redacted."""
-    for a in sorted(set(argv), key=len, reverse=True):
+    for a in sorted(set(option_spellings(argv)), key=len, reverse=True):
         if a.startswith("-") and "/" in a:
             text = text.replace(f"'{a}'", f"'{redact_arg(a, roots)}'")
     return text
