@@ -523,6 +523,11 @@ def parse_diagnostics(text, lean=False, lines=None):
         m = DIAG.match(line)
         if m:
             d = dict(code=m.group("code"), message=m.group("msg"))
+            # Classified on the line as written: an unlocated one (the host
+            # preprocessor's crash, `lean-cfront: error: ...`) does not
+            # survive being rebuilt from its parts.
+            if lean and BUG.search(line):
+                d["failure"] = True
             if m.group("file") is not None:
                 d.update(file=m.group("file"), line=int(m.group("line")), col=int(m.group("col")))
             diags.append(d)
@@ -688,9 +693,9 @@ def run_timed(cmd, cwd, stdin=subprocess.DEVNULL, reap=True):
     # A compiler runs through harness.run (under tests/difftest/reap.py, a
     # child subreaper): the descendants it leaves, lean-cc's host gcc -E
     # in a session of its own among them (#252), are killed when it exits
-    # or times out, so none outlives it or holds its pipes. The time
-    # includes reap.py's start, the same for every compiler. A benchmark
-    # program (`reap=False`) runs directly, its time its own.
+    # or times out, so none outlives it or holds its pipes. The time is
+    # the command's own, as reap.py measured it, without reap.py's start
+    # and cleanup. A benchmark program (`reap=False`) runs directly.
     if not reap:
         t0 = time.perf_counter()
         try:
@@ -701,8 +706,8 @@ def run_timed(cmd, cwd, stdin=subprocess.DEVNULL, reap=True):
         return rc, time.perf_counter() - t0, out, err.decode("utf-8", "replace")
     h = harness()
     t0 = time.perf_counter()
-    rc, out, err = h.run(cmd, timeout=TIMEOUT, cwd=cwd, stdin=stdin)
-    sec = time.perf_counter() - t0
+    rc, out, err, ns = h.run_ns(cmd, timeout=TIMEOUT, cwd=cwd, stdin=stdin)
+    sec = ns / 1e9 if ns is not None else time.perf_counter() - t0
     if rc == h.LAUNCH_ERROR:
         raise OSError(err.decode("utf-8", "replace"))
     return rc, sec, out, err.decode("utf-8", "replace")

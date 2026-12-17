@@ -92,10 +92,17 @@ def run(argv, timeout=None, cwd=None, stdin=subprocess.DEVNULL, env=None, merge=
     With merge, stderr goes into the same stream as stdout (as a shell's
     `> out 2>&1`), and the returned stderr is empty. With stack, the
     command runs with the stack limit STACK_LIMIT (stack_limit)."""
+    return run_ns(argv, timeout, cwd, stdin, env, merge, stack)[:3]
+
+
+def run_ns(argv, timeout=None, cwd=None, stdin=subprocess.DEVNULL, env=None, merge=False, stack=False):
+    """`run`, and the command's own wall time in ns as reap.py measured it
+    (without reap.py's start and cleanup), or None if it did not finish."""
     # Under reap.py, a child subreaper: when the command exits, the
     # descendants it leaves (lean-cc's host gcc -E, in a session of its
-    # own, #252) are killed, so none holds the output pipes open, and on a
-    # timeout the whole tree is still reap.py's to find (`kill_tree`).
+    # own, #252) are killed, so none holds the output pipes open; on a
+    # timeout, reap.py is signalled and kills the whole tree, every
+    # descendant of which is its child to find.
     rfd, wfd = os.pipe()
     try:
         try:
@@ -103,7 +110,7 @@ def run(argv, timeout=None, cwd=None, stdin=subprocess.DEVNULL, env=None, merge=
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT if merge else subprocess.PIPE,
                                  env=env, preexec_fn=stack_limit if stack else None, pass_fds=(wfd,))
         except OSError as e:
-            return LAUNCH_ERROR, b"", str(e).encode()
+            return LAUNCH_ERROR, b"", str(e).encode(), None
         finally:
             os.close(wfd)
         timed = False
@@ -111,33 +118,45 @@ def run(argv, timeout=None, cwd=None, stdin=subprocess.DEVNULL, env=None, merge=
             out, err = p.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed = True
-            kill_tree(p.pid)
-            # Bounded: every process of the tree is killed, so the pipes
-            # close at once; a pipe still held after that is given up.
-            try:
-                out, err = p.communicate(timeout=30)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                out, err = b"", b""
+            out, err = stop(p)
         except BaseException:
-            kill_tree(p.pid)
-            p.wait()
+            stop(p)
             raise
         with os.fdopen(rfd, "rb") as f:
             rfd = -1
-            note = f.read()
+            notes = f.read().decode(errors="replace").splitlines()
     finally:
         if rfd >= 0:
             os.close(rfd)
+    ns = next((int(x[3:]) for x in notes if x.startswith("ns ")), None)
     if timed:
-        return "timeout", out or b"", err or b""
-    if note:
-        # A launch failure; or a descendant that survived the cleanup, a
-        # failure of this host, reported as a timeout (no outcome).
-        if note.startswith(b"reap.py: a descendant"):
-            return "timeout", out or b"", (err or b"") + note
-        return LAUNCH_ERROR, b"", note
-    return p.returncode, out, err or b""
+        return "timeout", out or b"", err or b"", None
+    for x in notes:
+        if x.startswith("error: "):
+            return LAUNCH_ERROR, b"", x[len("error: "):].encode(), None
+        if x.startswith("stuck: "):
+            # A survivor of the cleanup: no outcome, a failure of this host.
+            return "timeout", out or b"", (err or b"") + x.encode() + b"\n", None
+    return p.returncode, out, err or b"", ns
+
+
+def stop(p):
+    """Stop reap.py P and its tree: SIGTERM, on which reap.py kills every
+    descendant (each its child) and dies; if it has not within 30 s,
+    `kill_tree`. The output read meanwhile, bounded."""
+    try:
+        p.send_signal(signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        return p.communicate(timeout=30)
+    except subprocess.TimeoutExpired:
+        kill_tree(p.pid)
+    try:
+        return p.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        return b"", b""
 
 
 def kill_tree(root):

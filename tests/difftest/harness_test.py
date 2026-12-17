@@ -12,7 +12,9 @@ import json
 import os
 import re
 import shlex
+import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -221,6 +223,31 @@ def run(d):
     t("a descendant left by a command that exits is killed, and holds no pipe open",
       st == 0 and time.monotonic() - t0 < 10 and os.path.exists(lf) and gone(int(open(lf).read())))
 
+    # The command's own time, without reap.py's start and cleanup.
+    st, _, _, ns = harness.run_ns(["sleep", "0.2"])
+    t("run_ns: the command's own wall time", st == 0 and ns is not None and 150_000_000 <= ns < 2_000_000_000)
+    st, _, _ = harness.run(["bash", "-c", "kill -KILL $$"])
+    t("a command killed by SIGKILL has status -9", st == -9)
+    # The harness's group cancelled (SIGTERM to its process group, as a
+    # Ctrl-C or a CI stop): reap.py kills the command's own-session
+    # descendant before it dies.
+    gf = os.path.join(d, "grp.pid")
+    hp = subprocess.Popen([sys.executable, "-I", "-c",
+                           "import sys; sys.path.insert(0, sys.argv[1]); import harness; "
+                           "harness.run(['bash', '-c', \"setsid bash -c 'echo $$ > \\\"$0\\\"; exec sleep 60' \\\"$1\\\"; true\", 'x', sys.argv[2]], timeout=60)",
+                           os.path.dirname(os.path.abspath(harness.__file__)), gf], start_new_session=True)
+    for _ in range(200):
+        if os.path.exists(gf) and open(gf).read().strip():
+            break
+        time.sleep(0.05)
+    os.killpg(hp.pid, signal.SIGTERM)
+    try:
+        hp.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        os.killpg(hp.pid, signal.SIGKILL)
+    t("a cancelled harness (SIGTERM to its group) leaves no own-session descendant running",
+      os.path.exists(gf) and gone(int(open(gf).read())))
+
     # --- The compiler-under-test probe: the two known refusals, and anything else.
     ms = script(d, "m1-cc", f'echo "lean-cc: x.c: {harness.NOT_YET_C}; milestone 1" >&2\nexit 1\n')
     m3 = script(d, "m3-cc", 'echo "lean-cc: x.c: in the first slice, but code generation for C is not '
@@ -334,6 +361,8 @@ def run(d):
             ("exit 1\n", "error", "exit 1 without a diagnostic is a checker error"),
             *driver_cases(),
             ('echo "$2:1:1: error: x" >&2\nexit 2\n', "error", "another exit status is a checker error"),
+            ('echo "$2:1:1: error: outside the slice [slice.type]" >&2\nkill -KILL $$\n', "error",
+             "a death by SIGKILL after a diagnostic (the OOM killer's) is a checker error, not a rejection"),
             ('echo "$2:1:2: error: #error boom [cpp.error]" >&2\n'
              'echo "lean-cfront: error: gcc: Killed signal terminated program cc1 [cpp.error]" >&2\n'
              'echo "lean-cc: $2: rejected by lean-c-frontend" >&2\nexit 1\n', "error",

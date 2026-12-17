@@ -5,9 +5,11 @@ whole tree, descendants in sessions of their own included (lean-cc's host
 gcc -E, cpp := .external, #252), stays this process's to find. When CMD
 exits, every descendant left is killed and reaped, so none outlives the
 run or holds its output pipes open; then this process exits as CMD did
-(dying of CMD's signal if CMD died of one). A launch failure, or a
-descendant that survives every cleanup round, is written to FD (which is
-then closed), for `harness.run`; CMD does not inherit FD."""
+(dying of CMD's signal if CMD died of one). Interrupted (SIGINT, SIGTERM,
+SIGHUP), it kills the whole tree the same way and dies of the signal.
+For `harness.run` it writes to FD (which CMD does not inherit) one line
+each: `ns N`, CMD's wall time; `error: MSG`, a launch failure; `stuck:
+MSG`, a descendant that survived every cleanup round."""
 import ctypes
 import os
 import resource
@@ -66,35 +68,74 @@ def killrest():
     return False
 
 
+class Cancel(Exception):
+    pass
+
+
+cancelled = []
+
+
+def on_signal(n, _):
+    cancelled.append(n)
+    raise Cancel()
+
+
+def die(n):
+    """Die of signal N, as CMD did or as this process was asked to, without
+    a core. SIGKILL's disposition cannot be set (nor need be)."""
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    if n != signal.SIGKILL:
+        signal.signal(n, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, [n])
+    os.kill(os.getpid(), n)
+
+
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
 def main():
     fd, cmd = int(sys.argv[1]), sys.argv[2:]
     def report(msg):
         os.write(fd, msg.encode())
-        os.close(fd)
     if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
-        report("reap.py: cannot become a subreaper (prctl PR_SET_CHILD_SUBREAPER)")
+        report("error: reap.py: cannot become a subreaper (prctl PR_SET_CHILD_SUBREAPER)\n")
         return 127
     try:
         open(f"/proc/self/task/{os.getpid()}/children", "rb").close()
     except OSError as x:
-        report(f"reap.py: cannot list this process's children (a kernel with CONFIG_PROC_CHILDREN is needed: {x.strerror})")
+        report(f"error: reap.py: cannot list this process's children (a kernel with CONFIG_PROC_CHILDREN is needed: {x.strerror})\n")
         return 127
+    # Interrupted (the harness's group cancelled, or `harness.run`'s
+    # timeout, which signals this process alone), the whole tree is killed
+    # here, where every descendant is still a child to find, and then
+    # this process dies of the signal.
+    for n in SIGNALS:
+        signal.signal(n, on_signal)
+    r = None
     try:
-        p = subprocess.Popen(cmd)
-    except OSError as x:
-        report(str(x))
-        return 127
-    r = p.wait()
+        t = time.perf_counter_ns()
+        try:
+            p = subprocess.Popen(cmd)
+        except OSError as x:
+            signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+            report(f"error: {x}\n")
+            return 127
+        r = p.wait()
+        report(f"ns {time.perf_counter_ns() - t}\n")
+    except Cancel:
+        pass
+    # No handler runs during the cleanup: a signal now waits, pending,
+    # until it is done.
+    signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     if not killrest():
-        report("reap.py: a descendant of the command survived every cleanup round")
+        report("stuck: reap.py: a descendant of the command survived every cleanup round\n")
         return 127
     os.close(fd)
-    if r < 0:
-        # As CMD did: of its signal, without a core of this process.
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        signal.signal(-r, signal.SIG_DFL)
-        os.kill(os.getpid(), -r)
-    return r
+    if cancelled or signal.sigpending() & set(SIGNALS):
+        die(cancelled[0] if cancelled else min(signal.sigpending() & set(SIGNALS)))
+    if r is not None and r < 0:
+        die(-r)
+    return r if r is not None else 127
 
 
 if __name__ == "__main__":

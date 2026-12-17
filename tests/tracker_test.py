@@ -818,6 +818,16 @@ try:
                             f"{k}.json")
         check(f"collect: the host preprocessor's '{line[:48]}...' is {'an error' if want == 'error' else 'a refusal'}, as in codegen-baseline.sh",
               ce["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == want)
+    # The crash's published diagnostic keeps its failure flag (classified on
+    # the line as written, unlocated), and is listed first.
+    _, cx = run_collect('echo "$src:1:2: error: #error boom [cpp.error]" >&2\n'
+                        'echo "lean-cfront: error: gcc: Killed signal terminated program cc1 [cpp.error]" >&2\n'
+                        'echo "lean-cc: $src: rejected by lean-c-frontend" >&2\nexit 1\n', "ext-crash2.json")
+    cx = cx["programs"][0]
+    check("collect: a host preprocessor crash after a source error is published as a failure, listed first",
+          cx["results"]["lean-cc"]["-O1"]["status"] == "error" and cx["diagnostics"][0].get("failure")
+          and "signal terminated program cc1" in cx["diagnostics"][0]["message"]
+          and not any(x.get("failure") for x in cx["diagnostics"][1:]))
     _, c7 = run_collect('echo "$src:1:2: error: x [slice.string]" >&2\n'
                         'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\n'
                         'echo "lean-cc: something else went wrong" >&2\nexit 1\n', "c7.json")
