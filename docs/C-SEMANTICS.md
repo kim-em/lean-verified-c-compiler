@@ -5407,10 +5407,12 @@ counted against safety (`Sem.Safe`), as in the spike.
 
 ### The ABI relation's C side (decision 50, `CallInShape`, `RetShape`, `callInUncovered`)
 
-The theorems compare the source's events with the machine's through one
-relation, `Abi.AbiMatch` (docs/design/ABI-MATCH.md). It reads the shapes
-of a call's values (their count, class and width) from the C event, and
-the machine state has no signatures. So the C side must make the event
+From PR C2 of decision 50, the theorems compare the source's events with
+the machine's through one relation, `Abi.AbiMatch`
+(docs/design/ABI-MATCH.md); until then `RefinesAt` compares them by
+equality, and the target reads a call's arguments with its signature.
+`AbiMatch` reads the shapes of a call's values (their count, class and
+width) from the C event, and the machine state will have no signatures. So the C side must make the event
 unique given the machine event, and give a matchable event for every
 machine call. Four rules do it (ABI-MATCH.md, section 4).
 
@@ -5459,8 +5461,12 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   `OfAbi` reads no value from it, so the call is the environment's
   violation, never undefined behaviour. No C step makes one: no
   conversion to an ABI value does (`ToAbi`, `VolAbi`), and
-  `Proof/CStep/AbiEvents.lean` proves that no event the units make
-  carries one (`Step.abiEvents`, `openLTS_abiEvents`).
+  `Proof/CStep/AbiEvents.lean` proves that no event carries one but in a
+  call in's arguments (`Step.abiEvents`, `openLTS_abiEvents`). The
+  environment's other values come in registers, which are always
+  readable, so a return or an `asm` block's end with an `unread` value is
+  impossible (`RetShape`, `AsmViolation`; `extRet_unread_impossible`,
+  `asmRet_unread_impossible`).
 * **A forbidden access** (`Event.forbidden`). A machine access matched by
   no source event that touches a static volatile object must chop into a
   block of source events that ends there, keeping the prefix of matched
@@ -5468,9 +5474,10 @@ machine call. Four rules do it (ABI-MATCH.md, section 4).
   source has it (`openLTS_abiEvents`). It only ends a block.
 
 `openLTS_abiEvents` states the last three for every finite execution from
-an initial state: no event is `forbidden`, no value the units put in an
-event (a call out's arguments, a return's result, a volatile access's
-value, what an `asm` block receives) is `unread`, and a
+an initial state: no event is `forbidden`, no value in an event but a
+call in's arguments (a call out's arguments, a result returned to or
+from the environment, a volatile access's value, what an `asm` block
+receives or outputs) is `unread`, and a
 `callInUncovered` event is the last one, in `envWrong`.
 
 ### Enumerated types at the boundary (`ToAbi.enum`, `OfAbi.enum`, `ToAbiRet.missingEnum`)
@@ -5530,8 +5537,10 @@ call into a definition with one, by the units or by the environment, is
 therefore outside the domain, not undefined (*(choice)*: the
 restriction of *Small constructs*, made explicit now that an enumerated
 value can reach such a call): `EnumParams`, `IntEnumCall` in
-`CallUBGuard` for `Step.callUB`, and `Step.callInUB`
-(`int_enum_param_not_ub`, `callIn_enum_param_no_ub`). The units' case
+`CallUBGuard` for `Step.callUB` (`int_enum_param_not_ub`); a call in to
+such a definition is not covered (`DefCovered`) and is the environment's
+violation `callInUncovered` (`callIn_enum_param_uncovered`,
+`callIn_enum_param_no_ub`). The units' case
 covers every such call that could be valid, not only one otherwise
 ready (`CallReady`): a call through a function type whose parameter is
 the compatible integer type, `((void (*)(unsigned))cb)(1u)` for `void
@@ -9502,9 +9511,9 @@ checked for compatibility (*Type compatibility*).
   get an `accessOf`: a call into a definition with a parameter of
   enumerated type, by the units (`IntEnumCall` in `CallUBGuard`: one
   that could be valid, each enumerated type counted as its compatible
-  integer type) or by
-  the environment (`Step.callInUB`'s `EnumParams`), has no step, where C
-  defines it (6.9.1p10), as `BindParams` cannot store the argument.
+  integer type), has no step, where C defines it (6.9.1p10), as
+  `BindParams` cannot store the argument; one by the environment is not
+  covered (`DefCovered`) and is its violation, `callInUncovered`.
   Enumerated values themselves cross the boundary (*Enumerated types at
   the boundary*). The intake refuses enumerated types, so no compiled
   program meets it; the follow-up that gives enumerated objects their
@@ -9711,9 +9720,10 @@ checked for compatibility (*Type compatibility*).
   atomic type has no size (`objSize`, `atomicScalarOk`), so neither
   `BindParams.cons` nor `consAgg` binds it. Its argument is read through
   `_Atomic` as a structure (`OfAbiList` of `CType.nonAtomic`, the
-  structure ABI), so a callback into `g` with a valid argument is
-  `Step.callInUB`, and a direct call `Step.callUB`, even if `g` never
-  reads `arg`, where C defines the call. The intake refuses atomics, so
+  structure ABI), so a direct call with a valid argument is
+  `Step.callUB`, even if `g` never reads `arg`, where C defines the call.
+  A callback into `g` is not covered (`DefCovered`: the parameter is no
+  scalar), so it is the environment's violation, `callInUncovered`. The intake refuses atomics, so
   this does not reach the compiler: such a parameter is refused in a
   definition and in a called external declaration (`slice.type`,
   pinned in `tests/lean/IntakeTests.lean`). A return of atomic

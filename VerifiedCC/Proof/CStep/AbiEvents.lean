@@ -13,8 +13,11 @@ three things that only the environment, or no one, produces:
 * `AbiVal.unread`, an argument the environment did not pass. No
   conversion to an ABI value makes one (`ToAbi.not_unread`,
   `VolAbi.not_unread`), and none is read into a value (`OfAbi.not_unread`),
-  so no value the units store, pass or return is one. A call in that passes
-  one is the environment's violation.
+  so no value the units store, pass or return is one. The environment's
+  other values (a return's result, an `asm` block's outputs) are never
+  one either: a response carrying one is impossible (`RetShape`,
+  `AsmViolation`), and a permitted one is read (`OfAbiRet`, `OfAbiList`).
+  A call in that passes one is the environment's violation.
 * `Event.forbidden`, the source side of a forbidden target access. No step
   makes it, so no trace of the source has it.
 * `Event.callInUncovered`, a call in to a definition outside the ABI
@@ -36,15 +39,11 @@ namespace VerifiedCC.C
 
 open CFrontend CFrontend.Ast VerifiedCC.Sem
 
-/-- An argument the environment did not pass. -/
-def AbiVal.isUnread : AbiVal → Bool
-  | .unread .. => true
-  | _ => false
-
 /-- The shape rule for a return is decidable, for tests. -/
 instance RetShape.decidable (L : Linked) (stk : List Frame) (r : Option AbiVal) : Decidable (RetShape L stk r) := by
   unfold RetShape
   split
+  · infer_instance
   · split <;> infer_instance
   · infer_instance
 
@@ -106,6 +105,34 @@ theorem OfAbi.not_unread {T cs es m t s w m' v} : ¬ OfAbi T cs es m t (.unread 
   induction h <;> simp_all
 
 /-- A value read from the environment has the shape of its type. -/
+theorem OfAbiList.not_unread {T cs es m ts as m' vs} (h : OfAbiList T cs es m ts as m' vs) :
+    ∀ a ∈ as, a.isUnread = false := by
+  induction h with
+  | nil => simp
+  | cons h _ ih =>
+    intro a ha
+    rcases List.mem_cons.mp ha with rfl | ha
+    · cases a <;> first | rfl | exact absurd h OfAbi.not_unread
+    · exact ih a ha
+
+theorem OfAbiRet.not_unread {L : Linked} {cs es m t r m' v} (h : OfAbiRet L cs es m t r m' v) :
+    ∀ a ∈ r.toList, a.isUnread = false := by
+  cases h with
+  | void => simp
+  | val h =>
+    intro b hb
+    simp only [Option.toList_some, List.mem_singleton] at hb
+    subst hb
+    cases b <;> first | rfl | exact absurd h OfAbi.not_unread
+
+/-- The shape rule refuses an `unread` result. -/
+theorem RetShape.not_unread {L : Linked} {stk r} (h : RetShape L stk r) : ∀ a ∈ r.toList, a.isUnread = false := by
+  cases r with
+  | none => simp
+  | some a =>
+    simp only [Option.toList_some, List.mem_singleton, forall_eq]
+    cases a <;> first | rfl | (unfold RetShape at h; exact h.elim)
+
 theorem OfAbi.shape {T cs es m t a m' v} (h : OfAbi T cs es m t a m' v) : tyShape T cs es t = some a.shape := by
   induction h with
   | int hk hb hs => simp [tyShape, abiWidth, hk, hb, hs, AbiVal.shape]
@@ -125,20 +152,24 @@ theorem OfAbiList.shapes {T cs es m ts as m' vs} (h : OfAbiList T cs es m ts as 
 
 /-! ### Events -/
 
-/-- The ABI values the units put in an event: the arguments of a call out,
-the result of a return to the environment, a volatile access's value, and
-what an `asm` block receives. The others are the environment's. -/
-def Event.unitVals : Event → List AbiVal
+/-- The ABI values an event carries, but a call in's arguments: the
+arguments of a call out, the result of a return to the environment, a
+volatile access's value, what an `asm` block receives, the result of a
+return from the environment and an `asm` block's outputs. Only a call
+in's arguments may be `unread` (`AbiVal.isUnread`). -/
+def Event.abiVals : Event → List AbiVal
   | .extCall _ args => args
   | .retOut v => v.toList
   | .vol _ _ v => [v]
   | .asm _ ins => ins.filterMap id
+  | .extRet r _ => r.toList
+  | .asmRet outs _ _ => outs
   | _ => []
 
 /-- An event the units make: not `forbidden`, not `callInUncovered`, and
 with none of their values `unread`. -/
 def Event.UnitOK (ev : Event) : Prop :=
-  ev ≠ .forbidden ∧ (∀ fa ops, ev ≠ .callInUncovered fa ops) ∧ ∀ a ∈ ev.unitVals, a.isUnread = false
+  ev ≠ .forbidden ∧ (∀ fa ops, ev ≠ .callInUncovered fa ops) ∧ ∀ a ∈ ev.abiVals, a.isUnread = false
 
 /-- The events a multi-event step left pending are the units'. -/
 def State.EmitsOK : State → Prop
@@ -146,7 +177,7 @@ def State.EmitsOK : State → Prop
   | _ => True
 
 theorem Event.vol_unitOK {w addr v} (hv : v.isUnread = false) : (Event.vol w addr v).UnitOK :=
-  ⟨by simp, by simp, by simpa [Event.unitVals] using hv⟩
+  ⟨by simp, by simp, by simpa [Event.abiVals] using hv⟩
 
 theorem VolStep.unitOK {L r m ev r' m'} (h : VolStep L r m ev r' m') : ev.UnitOK := by
   cases h with
@@ -191,23 +222,25 @@ theorem CallStep.abiEvents {L E log e c k a stk m l s} (h : CallStep L E log e c
   cases h <;> simp_all [State.EmitsOK]
   case external hta _ _ =>
     refine ⟨by simp, by simp, ?_⟩
-    simpa [Event.unitVals] using hta.not_unread
+    simpa [Event.abiVals] using hta.not_unread
 
 /-- **One step of the C semantics.** From a state whose pending events are
 the units', a step reaches another; its event is never `forbidden`, no
-value the units put in it is `unread`, and a `callInUncovered` event ends
+value in it but a call in's arguments is `unread`, and a `callInUncovered` event ends
 the execution in `.envWrong` (`Step.envBad`). -/
 theorem Step.abiEvents {L E log s l s'} (h : Step L E log s l s') (hs : s.EmitsOK) :
-    s'.EmitsOK ∧ ∀ ev, l = some ev → ev ≠ .forbidden ∧ (∀ a ∈ ev.unitVals, a.isUnread = false) ∧
+    s'.EmitsOK ∧ ∀ ev, l = some ev → ev ≠ .forbidden ∧ (∀ a ∈ ev.abiVals, a.isUnread = false) ∧
       ∀ fa ops, ev = .callInUncovered fa ops → s' = .envWrong := by
-  have unit : ∀ {ev : Event} {s' : State}, ev.UnitOK → ev ≠ .forbidden ∧ (∀ a ∈ ev.unitVals, a.isUnread = false) ∧
+  have unit : ∀ {ev : Event} {s' : State}, ev.UnitOK → ev ≠ .forbidden ∧ (∀ a ∈ ev.abiVals, a.isUnread = false) ∧
       ∀ fa ops, ev = .callInUncovered fa ops → s' = .envWrong :=
     fun h => ⟨h.1, h.2.2, fun fa ops he => absurd he (h.2.1 fa ops)⟩
   cases h
   all_goals try first
     | (refine ⟨trivial, ?_⟩; rintro _ ⟨⟩; done)
-    | (refine ⟨trivial, ?_⟩; rintro _ ⟨⟩; refine ⟨?_, ?_, ?_⟩ <;> simp [Event.unitVals, AbiVal.isUnread]; done)
+    | (refine ⟨trivial, ?_⟩; rintro _ ⟨⟩; refine ⟨?_, ?_, ?_⟩ <;> simp [Event.abiVals, AbiVal.isUnread]; done)
     | (refine ⟨trivial, ?_⟩; rintro _ ⟨⟩; exact unit (VolStep.unitOK ‹_›))
+    | (refine ⟨trivial, ?_⟩; rintro _ ⟨⟩; refine ⟨by simp, ?_, by simp⟩; simp only [Event.abiVals]
+       first | exact OfAbiRet.not_unread ‹_› | exact OfAbiList.not_unread ‹_›)
     | (refine ⟨trivial, ?_⟩; rintro _ ⟨⟩; exact unit (AtomicVolStep.unitOK ‹_›))
   case call =>
     obtain ⟨h₁, h₂⟩ := CallStep.abiEvents ‹_›
@@ -220,18 +253,23 @@ theorem Step.abiEvents {L E log s l s'} (h : Step L E log s l s') (hs : s.EmitsO
   case retOut =>
     refine ⟨trivial, ?_⟩
     rintro _ ⟨⟩
-    exact ⟨by simp, by simpa [Event.unitVals] using ToAbiRet.not_unread ‹_›, by simp⟩
+    exact ⟨by simp, by simpa [Event.abiVals] using ToAbiRet.not_unread ‹_›, by simp⟩
   case asmEnter =>
     refine ⟨trivial, ?_⟩
     rintro _ ⟨⟩
-    exact ⟨by simp, by simpa [Event.unitVals] using AsmArgs.not_unread ‹_›, by simp⟩
+    exact ⟨by simp, by simpa [Event.abiVals] using AsmArgs.not_unread ‹_›, by simp⟩
   case envBad | asmBad =>
     rename_i ev hv
     refine ⟨trivial, ?_⟩
     rintro _ ⟨⟩
     refine ⟨?_, ?_, fun _ _ _ => rfl⟩
     · rintro rfl; exact hv
-    · cases ev <;> simp_all [EnvViolation, AsmViolation, Event.unitVals]
+    · cases ev with
+      | extRet r ops =>
+        first | exact RetShape.not_unread hv.1 | simp [AsmViolation] at hv
+      | asmRet outs ops l =>
+        first | exact hv.1 | simp [EnvViolation] at hv
+      | _ => simp_all [EnvViolation, AsmViolation, Event.abiVals]
   case emitCons =>
     rename_i ev evs _
     obtain ⟨hevs, hs⟩ := hs
@@ -260,7 +298,7 @@ theorem openLTS_star_envWrong {L E s tr s'} (h : Star (openLTS L E) s tr s') (hs
     exact absurd h₂ Step.not_envWrong
 
 theorem openLTS_star_abiEvents {L E s tr s'} (h : Star (openLTS L E) s tr s') (hs : s.1.EmitsOK) :
-    (∀ ev ∈ tr, ev ≠ .forbidden ∧ ∀ a ∈ ev.unitVals, a.isUnread = false) ∧
+    (∀ ev ∈ tr, ev ≠ .forbidden ∧ ∀ a ∈ ev.abiVals, a.isUnread = false) ∧
       ∀ fa ops, .callInUncovered fa ops ∈ tr → s'.1 = .envWrong ∧ tr.getLast? = some (.callInUncovered fa ops) := by
   induction h with
   | refl => simp
@@ -285,11 +323,11 @@ theorem openLTS_star_abiEvents {L E s tr s'} (h : Star (openLTS L E) s tr s') (h
 /-- **No execution of the source makes the ABI relation's other events**
 (decision 50, docs/design/ABI-MATCH.md, section 4). In every finite
 execution of the open semantics from an initial state, no event is
-`forbidden`, no value the units put in an event is `unread`, and a
+`forbidden`, no value in an event but a call in's arguments is `unread`, and a
 `callInUncovered` event is the last one, after which the execution is in
 `.envWrong`: the environment's violation. -/
 theorem openLTS_abiEvents {L E c₀ tr c} (h0 : openInit L c₀) (h : Star (openLTS L E) c₀ tr c) :
-    (∀ ev ∈ tr, ev ≠ .forbidden ∧ ∀ a ∈ ev.unitVals, a.isUnread = false) ∧
+    (∀ ev ∈ tr, ev ≠ .forbidden ∧ ∀ a ∈ ev.abiVals, a.isUnread = false) ∧
       ∀ fa ops, .callInUncovered fa ops ∈ tr → c.1 = .envWrong ∧ tr.getLast? = some (.callInUncovered fa ops) := by
   refine openLTS_star_abiEvents h ?_
   obtain ⟨_, _, m, _, ⟨_, h₁⟩ | ⟨_, h₁⟩⟩ := h0 <;> rw [h₁] <;> trivial

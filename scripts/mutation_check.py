@@ -13505,6 +13505,28 @@ MUTATIONS += [
          file=ABI_DOM,
          hunks=[("    | some info => if info.complete then int info.compatible else none", "    | some info => if info.complete then some (.int 32) else none")],
          test=(C_TESTS_SHAPE, "extRet_packed_enum")),
+    # Codex's first review of PR #284: only a call in's arguments may be
+    # unread; the uncovered call in's and the return's other arms.
+    dict(id="c1-retshape-unread",
+         what="RetShape: a return may carry an unread result",
+         file=C_STEP,
+         hunks=[("  | _, some (.unread ..) => False", "  | _, some (.unread ..) => True")],
+         test=(C_TESTS_SHAPE, "extRet_unread_impossible")),
+    dict(id="c1-asmviol-unread",
+         what="AsmViolation: an asm block's end may carry an unread output",
+         file=C_STEP,
+         hunks=[("  | .asmRet outs ops l => (∀ v ∈ outs, v.isUnread = false) ∧ match stk with", "  | .asmRet outs ops l => match stk with")],
+         test=(C_TESTS_SHAPE, "asmRet_unread_impossible")),
+    dict(id="c1-uncov-badops",
+         what="EnvViolation.callInUncovered: operations the environment may not make are no violation",
+         file=C_STEP,
+         hunks=[("      (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁)\n  | ev@(.exit _ ops)", "      (∃ m₁, m.EnvOps E.imageArea ops m₁)\n  | ev@(.exit _ ops)")],
+         test=(C_TESTS_SHAPE, "callInUncovered_bad_ops")),
+    dict(id="c1-envviol-extret-conv",
+         what="EnvViolation.extRet: a well-shaped result that is no value of the type is no violation",
+         file=C_STEP,
+         hunks=[("          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v))", "          False))")],
+         test=(C_TESTS_SHAPE, "extRet_bool_invalid")),
 ]
 
 if __name__ == "__main__":

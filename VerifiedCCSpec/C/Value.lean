@@ -755,6 +755,15 @@ inductive AbiVal where
   | unread (sse : Bool) (w : Nat)
   deriving DecidableEq, Repr
 
+/-- An argument the environment did not pass (`AbiVal.unread`). Only a
+call in's arguments may be one: the environment's other values (a
+return's result, an `asm` block's outputs) come in registers, which are
+always readable, so a response carrying one is impossible (`RetShape`,
+`AsmViolation`). -/
+def AbiVal.isUnread : AbiVal → Bool
+  | .unread .. => true
+  | _ => false
+
 /-- The width in bits of the ABI value of an integer or pointer type
 (class INTEGER, `AbiVal.mk`). -/
 def abiWidth (T : Target) (t : CType) : Option Nat :=

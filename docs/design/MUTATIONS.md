@@ -4930,6 +4930,14 @@ so the definition lost the argument) and now keeps it. Those three and
 the five mutants killed by `callIn_dbl_readable` were run again, and
 each of the 39 was killed by the named test.
 
+Codex's first review of PR #284 added `c1-retshape-unread`,
+`c1-asmviol-unread`, `c1-uncov-badops` and `c1-envviol-extret-conv`;
+they were run with the seven mutants whose tests changed with them
+(`asm-bad-ofabi`, `asm-bad-label`, `asm-violation-noblock`,
+`m4t-asm-start`, `m4t-asm-exit`, `c1-retshape-nopending`,
+`c1-tyshape-enum-complete`), and all eleven were killed by the named
+test.
+
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
 | `c1-callinshape-canon-args` | C/Step | CallInShape: where no function may be called, any argument list fits | C/SemTestsAbiShape `callIn_canonical` | not measured |
@@ -4959,3 +4967,7 @@ each of the 39 was killed by the named test.
 | `c1-tyshape-agg` | C/AbiDomain | tyShape: a structure or union has no shape | C/SemTestsAbiShape `extRet_agg_violation` | not measured |
 | `c1-tyshape-enum-complete` | C/AbiDomain | tyShape: an incomplete enumerated type has its placeholder's shape | C/SemTestsAbiShape `extRet_incomplete_enum` | not measured |
 | `c1-tyshape-enum-int` | C/AbiDomain | tyShape: a complete enumerated type is 32 bits, whatever its compatible type | C/SemTestsAbiShape `extRet_packed_enum` | not measured |
+| `c1-retshape-unread` | C/Step | RetShape: a return may carry an unread result | C/SemTestsAbiShape `extRet_unread_impossible` | not measured |
+| `c1-asmviol-unread` | C/Step | AsmViolation: an asm block's end may carry an unread output | C/SemTestsAbiShape `asmRet_unread_impossible` | not measured |
+| `c1-uncov-badops` | C/Step | EnvViolation.callInUncovered: operations the environment may not make are no violation | C/SemTestsAbiShape `callInUncovered_bad_ops` | not measured |
+| `c1-envviol-extret-conv` | C/Step | EnvViolation.extRet: a well-shaped result that is no value of the type is no violation | C/SemTestsAbiShape `extRet_bool_invalid` | not measured |

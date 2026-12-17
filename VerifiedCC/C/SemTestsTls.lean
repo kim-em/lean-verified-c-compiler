@@ -1803,7 +1803,7 @@ main thread has no step but `envWrong` (`Mem.AsmBadOps.threadStart`,
 theorem asm_thread_envWrong (L : Linked) (E : EnvSpec) (info : CFrontend.Ast.AsmInfo)
     (ins : List (Option AbiVal)) (hist : List Event) (rs : List AsmRegion) (ds : List (Ptr × QualType))
     (k : Cont) (a : Act) (stk : List Frame) (m : Mem) (outs : List AbiVal) (s' : State)
-    (op : EnvOp) (hop : op = .threadStart ∨ op = .threadExit) :
+    (op : EnvOp) (hop : op = .threadStart ∨ op = .threadExit) (houts : ∀ v ∈ outs, v.isUnread = false) :
     (∀ m', ¬ m.AsmOps E.imageArea (asmMemory info) rs [op] m') ∧
       Step L E log (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmStep [op])) .envWrong ∧
       Step L E log (.wait (.asm info ins hist rs ds k a :: stk) m) (some (.asmRet outs [op] none)) .envWrong ∧
@@ -1815,7 +1815,7 @@ theorem asm_thread_envWrong (L : Linked) (E : EnvSpec) (info : CFrontend.Ast.Asm
     · exact .threadExit
   have hok : ∀ m', ¬ m.AsmOps E.imageArea (asmMemory info) rs [op] m' := by
     rcases hop with rfl | rfl <;> intro _ h <;> cases h
-  refine ⟨hok, Step.asmBad (Or.inl hbad), Step.asmBad (Or.inl hbad), fun h => ?_⟩
+  refine ⟨hok, Step.asmBad (Or.inl hbad), Step.asmBad ⟨houts, Or.inl hbad⟩, fun h => ?_⟩
   cases h with
   | asmStep _ h => exact (hok _ h).elim
   | asmBad | envBad => rfl

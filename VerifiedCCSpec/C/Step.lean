@@ -1003,9 +1003,12 @@ def CallInShape (m : Mem) (fa : Nat) (args : List AbiVal) : Prop :=
 section 4): the result `r` the environment returns from the innermost
 pending call, with the stack `stk`, has the shape of the call's result
 type: none for `void`, otherwise a value of the type's shape
-(`tyShape`, with the calling unit's tables). Any result fits when no
-call is pending: such a return is a violation whatever it carries. -/
+(`tyShape`, with the calling unit's tables). A result is never
+`unread`: it comes in registers, which are always readable. Any other
+result fits when no call is pending: such a return is a violation
+whatever it carries. -/
 def RetShape : List Frame → Option AbiVal → Prop
+  | _, some (.unread ..) => False
   | .pending _ _ _ rt _ _ _ a :: _, r =>
     match rt.ty.nonAtomic, r with
     | .void, none => True
@@ -1059,6 +1062,9 @@ memory permissions (`Mem.AsmBadOps`); or permitted operations
 continues at a label (no block has labels: `asm goto` is rejected by the
 frontend), or whose output values are not values of the outputs' types
 (`OfAbiList`: the wrong number or width, a `_Bool` other than 0 or 1).
+An end whose outputs include an `unread` value is impossible, not a
+violation: outputs come in registers or our memory, which are always
+readable (decision 50, docs/design/ABI-MATCH.md, section 4).
 A callback, `exit` or `abort` during a block is checked as an
 environment response (`EnvViolation`), with the block's contract and
 permissions (`ContractOK`, `asmRespOK`).
@@ -1068,7 +1074,7 @@ impossible; with no block pending, the operations are checked as the
 environment's (`Mem.EnvOps`, `Mem.EnvBadOps`) before the response is
 blamed on the missing block. -/
 def AsmViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
-  | .asmRet outs ops l => match stk with
+  | .asmRet outs ops l => (∀ v ∈ outs, v.isUnread = false) ∧ match stk with
     | .asm info ins hist rs ds _ a :: _ => m.AsmBadOps E.imageArea (asmMemory info) rs ops ∨
         ∃ m₁, m.AsmOps E.imageArea (asmMemory info) rs ops m₁ ∧
           (¬ (E.asm info).allowed log ins hist (.asmRet outs ops l) ∨ l ≠ none ∨

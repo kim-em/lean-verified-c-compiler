@@ -52,8 +52,8 @@ structure RetState where
   xmm0 xmm1 : BitVec 128
 
 inductive Access where
-  | read  (addr : Nat) (bytes : Option (List (BitVec 8)))   -- the bytes this access read, when it was made
-  | write (addr : Nat) (bytes : Option (List (BitVec 8)))   -- the bytes this access wrote
+  | read  (addr width : Nat) (bytes : Option (List (BitVec 8)))   -- the bytes this access read, when it was made
+  | write (addr width : Nat) (bytes : Option (List (BitVec 8)))   -- the bytes this access wrote
 
 inductive X64Event where
   | callOut (pc : Nat) (a : ArgState) (top : Nat)  -- our code reaches pc outside our .text; top: the stack's end
@@ -80,8 +80,9 @@ operation wrapping the address space), so the after-memory holds only
 the last write. The reconstruction is a small trusted function in
 `Lift.lean` with its own mutants, and a lemma shows it is `some` for
 every `.next` step that writes no byte twice. `AccsMatch.vol` requires
-`some` (§4); `skip` requires only that the access touches no static
-volatile range, which its address and width decide. Recording the bytes
+`some` (§4), with `width` bytes; `skip` requires only that the access
+touches no static volatile range, which its address and width decide,
+so the width is kept apart from the bytes. Recording the bytes
 in the instruction semantics itself (Kraken) would make them always
 determined; that change is deferred and filed nowhere for now (Kraken's
 repository takes no issues and its parent is third-party), and its
@@ -102,7 +103,8 @@ The audit's "bounded stack window" is the restriction of this snapshot to
   access is made, not from the memory before or after the whole
   instruction. A `rep movsb` from `a` to `a + 1` reads at `a + 1` the byte
   its first iteration wrote. So the lifting (`Lift.lean`) records, with
-  each granted access, the bytes it read or wrote, including the accesses
+  each granted access, its address and width and, when they are
+  determined (§2), the bytes it read or wrote, including the accesses
   made before a later fault (Codex's first review of PR #230). `Ordinary`, `NoVolTouch`, `FaultOk`,
   `VolMatch`, `Image.vol` and `Step.vol` are deleted.
 - The fault rules (`guard`, `trap`, `hwFault`, `unimpl`) carry the accesses
@@ -356,7 +358,7 @@ inductive AccsMatch (X : Ctx) : List Access → List C.Event → Prop
   | nil : AccsMatch X [] []
   | skip {a as vs} : ¬ Touches X.volRanges a → AccsMatch X as vs → AccsMatch X (a :: as) vs
   | vol {a as vs w addr v bs} : a.isWrite = w → a.addr = addr → a.bytes = some bs →
-      bs.length * 8 = v.width → leValue bs = v.bits → AccsMatch X as vs →
+      a.width * 8 = v.width → bs.length = a.width → leValue bs = v.bits → AccsMatch X as vs →
       AccsMatch X (a :: as) (.vol w addr v :: vs)
   | forbidden {a as} : Touches X.volRanges a → AccsMatch X (a :: as) [.forbidden]
 ```

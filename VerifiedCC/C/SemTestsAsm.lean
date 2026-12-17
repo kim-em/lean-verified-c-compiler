@@ -275,7 +275,7 @@ theorem asm_bool_out_bad (log : List Event) (k : Cont) (a : Act) :
       cases h with
       | int hk => exact hk rfl
       | bool hv => cases hav; exact absurd hv (by decide)
-  refine ⟨.asmBad (.inr ⟨_, .nil, .inr (.inr fun ⟨m₂, vs, h⟩ => hno _ _ _ m₂ vs h)⟩), fun s' h => ?_⟩
+  refine ⟨.asmBad ⟨by simp [AbiVal.isUnread], .inr ⟨_, .nil, .inr (.inr fun ⟨m₂, vs, h⟩ => hno _ _ _ m₂ vs h)⟩⟩, fun s' h => ?_⟩
   cases h with
   | asmRet _ _ hv => exact (hno _ _ _ _ _ hv).elim
   | asmStoreUB _ _ hv => exact (hno _ _ _ _ _ hv).elim
@@ -289,7 +289,7 @@ theorem asm_label_bad (log : List Event) (k : Cont) (a : Act) :
       (some (.asmRet [.mk 32 1] [] (some 0))) .envWrong ∧
     ∀ s', Step L .any log (.wait [.asm addInfo [] [] [] [(.blk 0 0, intTy)] k a] mem)
       (some (.asmRet [.mk 32 1] [] (some 0))) s' → s' = .envWrong := by
-  refine ⟨.asmBad (.inr ⟨_, .nil, .inr (.inl (by simp))⟩), fun s' h => ?_⟩
+  refine ⟨.asmBad ⟨by simp [AbiVal.isUnread], .inr ⟨_, .nil, .inr (.inl (by simp))⟩⟩, fun s' h => ?_⟩
   cases h with
   | asmBad => rfl
   | envBad h => exact h.elim
@@ -1783,7 +1783,7 @@ theorem asm_contract_ret_step_bad (log : List Event) (k : Cont) (a : Act) (s' : 
     (Step L silentSpec log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.asmStep [.output 1 65])) s' →
         s' = .envWrong) ∧
       Step L silentSpec log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.asmStep [.output 1 65])) .envWrong := by
-  refine ⟨fun h => ?_, .asmBad (.inr ⟨_, .nil, .inl id⟩), fun h => ?_, .asmBad (.inr ⟨_, .output .nil, id⟩)⟩
+  refine ⟨fun h => ?_, .asmBad ⟨by simp [AbiVal.isUnread], .inr ⟨_, .nil, .inl id⟩⟩, fun h => ?_, .asmBad (.inr ⟨_, .output .nil, id⟩)⟩
   · cases h with
     | asmRet h => exact h.elim
     | asmStoreUB h => exact h.elim
@@ -1819,7 +1819,7 @@ theorem asm_noblock_impossible_read (log : List Event) :
       | read hr => exact no_read5 _ hr
     · cases hops with
       | read hr => exact no_read5 _ hr
-  exact ⟨h, h, .inr ⟨_, .nil⟩, .inr ⟨_, .nil⟩⟩
+  exact ⟨h, fun hv => h hv.2, .inr ⟨_, .nil⟩, ⟨by simp, .inr ⟨_, .nil⟩⟩⟩
 
 /-- **An operand's bytes, and no others**: a block without `"memory"`
 whose memory output is bytes 1 to 2 of `x` (a member at offset 1, as

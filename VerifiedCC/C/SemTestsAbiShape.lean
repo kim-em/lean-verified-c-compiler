@@ -22,7 +22,8 @@ checks (docs/design/MUTATIONS.md, *The ABI relation's C side*). Like
 * `callInUncovered`: `callInUncovered_covered` (no violation at a covered
   definition), `callInUncovered_no_target` (nor where no function may be
   called), `callInUncovered_impossible_ops` (nor when a read disagrees
-  with memory);
+  with memory), `callInUncovered_bad_ops` (operations the environment may
+  not make are a violation there too);
 * the call-in steps need a covered definition: `callIn_uncovered_no_step`;
 * the shape rule for a return (`RetShape`): `extRet_void_violation` (a
   `void` call returns no value), `extRet_missing_impossible` (a value
@@ -31,7 +32,10 @@ checks (docs/design/MUTATIONS.md, *The ABI relation's C side*). Like
   has its non-atomic type's shape), `extRet_agg_violation` (a structure
   result has its size's shape), `extRet_incomplete_enum` (an incomplete
   enumerated type has none), `extRet_packed_enum` (a complete one has
-  its compatible type's).
+  its compatible type's), `extRet_bool_invalid` (a well-shaped result
+  that is no value of the type is a violation, a wrong width impossible);
+* only a call in's arguments may be unread: `extRet_unread_impossible`,
+  `asmRet_unread_impossible`.
 -/
 
 namespace VerifiedCC.C.SemTestsAbiShape
@@ -132,6 +136,14 @@ theorem callInUncovered_impossible_ops (L : Linked) (E : EnvSpec) {stk m fa ops}
   · exact hnb hb
   · exact hno m₁ h
 
+/-- **Operations the environment may not make are a violation** at a
+definition that is not covered, too: the call in goes to `.envWrong`. -/
+theorem callInUncovered_bad_ops (L : Linked) (E : EnvSpec) {stk m fa ops u d body}
+    (ht : CallInTarget L m fa u d body) (hnc : DefCovered L.target (L.comps u) (L.enums u) d.type body = false)
+    (hb : m.EnvBadOps E.imageArea ops) :
+    Step L E log (.wait stk m) (some (.callInUncovered fa ops)) .envWrong :=
+  .envBad ⟨⟨u, d, body, ht, hnc⟩, .inl hb⟩
+
 /-- **No step enters a definition that is not covered, or is undefined
 there**: every step on a `callIn` event at such an address is the
 environment's violation (`Step.callIn`, `Step.callInVol` and
@@ -169,11 +181,12 @@ theorem extRet_missing_impossible (L : Linked) (E : EnvSpec) {f args hist rt e c
   exact fun h => h.1
 
 /-- **With no pending call, any return is a violation**, whatever it
-carries. -/
+carries, but an `unread` result (`extRet_unread_impossible`). -/
 theorem extRet_no_pending_violation (L : Linked) (E : EnvSpec) {m m₁ ops} (r : Option AbiVal)
-    (hops : m.EnvOps E.imageArea ops m₁) :
-    EnvViolation L E log [] m (.extRet r ops) :=
-  ⟨trivial, .inr ⟨m₁, hops, .inl fun _ _ _ _ _ _ _ _ _ h => by cases h⟩⟩
+    (hr : ∀ v ∈ r.toList, v.isUnread = false) (hops : m.EnvOps E.imageArea ops m₁) :
+    EnvViolation L E log [] m (.extRet r ops) := by
+  refine ⟨?_, .inr ⟨m₁, hops, .inl (fun _ _ _ _ _ _ _ _ _ h => by cases h)⟩⟩
+  rcases r with _ | ((_ | _) | (_ | _) | _ | _) <;> first | trivial | simp [AbiVal.isUnread] at hr
 
 /-- **An atomic result has its non-atomic type's shape**: a 32-bit return
 from an `_Atomic int` call that the contract forbids is the environment's
@@ -205,9 +218,11 @@ theorem extRet_incomplete_enum (L : Linked) (E : EnvSpec) {f args hist e c k a s
     (info : EnumInfo) (hes : (L.enums a.unit)[en]? = some info) (hic : info.complete = false) (v : AbiVal) :
     ¬ EnvViolation L E log (.pending f args hist (.mk (.enum en) {} none) e c k a :: stk) m
       (.extRet (some v) ops) := by
-  intro h
-  have h₁ : tyShape L.target (L.comps a.unit) (L.enums a.unit) (.enum en) = some v.shape := h.1
-  simp [tyShape, hes, hic] at h₁
+  rintro ⟨h₁, -⟩
+  cases v <;> first
+    | exact h₁
+    | (have h₂ : tyShape L.target (L.comps a.unit) (L.enums a.unit) (.enum en) = some _ := h₁
+       simp [tyShape, hes, hic] at h₂)
 
 /-- **A complete enumerated type has its compatible type's shape**: a
 one-byte return from a call of a packed enumeration (compatible type
@@ -223,5 +238,50 @@ theorem extRet_packed_enum (L : Linked) (hT : L.target = T) (E : EnvSpec) {f arg
   show tyShape L.target (L.comps a.unit) (L.enums a.unit) (.enum en) = some (.int 8)
   simp only [tyShape, hes, hco, hk, ↓reduceIte, hT]
   rfl
+
+/-- **A well-shaped result that is no value of the type is a violation**:
+a `_Bool` call that the environment answers with 8 bits holding 2, with
+no operations and a contract that allows it, goes to `.envWrong`; with 32
+bits the answer does not have the result's shape, and is impossible. -/
+theorem extRet_bool_invalid (L : Linked) (hT : L.target = T) (E : EnvSpec) {f args hist e c k a stk m}
+    (hc : (E.contract f).allowed log args hist (.extRet (some (.mk 8 2)) [])) :
+    Step L E log (.wait (.pending f args hist (.mk (.int .bool) {} none) e c k a :: stk) m)
+      (some (.extRet (some (.mk 8 2)) [])) .envWrong ∧
+    ¬ EnvViolation L E log (.pending f args hist (.mk (.int .bool) {} none) e c k a :: stk) m
+      (.extRet (some (.mk 32 2)) []) := by
+  have hno : ∀ cs es m₂ v, ¬ OfAbiRet L cs es m (.int .bool) (some (.mk 8 2)) m₂ v := by
+    intro cs es m₂ v h
+    cases h with
+    | val h =>
+      generalize hav : AbiVal.mk 8 2 = av at h
+      cases h with
+      | int hk => exact hk rfl
+      | bool hv => cases hav; exact absurd hv (by decide)
+  refine ⟨.envBad ⟨?_, .inr ⟨m, .nil, .inr (.inr ⟨f, args, hist, _, e, c, k, a, stk, rfl, ?_⟩)⟩⟩, ?_⟩
+  · show tyShape L.target (L.comps a.unit) (L.enums a.unit) (.int .bool) = some (.int 8)
+    rfl
+  · rintro ⟨m₂, v, h⟩
+    exact hno _ _ _ _ h
+  · rintro ⟨h, -⟩
+    have h₁ : tyShape L.target (L.comps a.unit) (L.enums a.unit) (.int .bool) = some (.int 32) := h
+    cases h₁
+
+/-! ### Only a call in's arguments may be unread -/
+
+/-- **A result is never unread**: it comes in registers, so a return with
+an `unread` result is impossible, with or without a pending call. -/
+theorem extRet_unread_impossible (L : Linked) (E : EnvSpec) {stk m ops} (isSse : Bool) (w : Nat) :
+    ¬ EnvViolation L E log stk m (.extRet (some (.unread isSse w)) ops) := by
+  rintro ⟨h, -⟩
+  unfold RetShape at h
+  exact h
+
+/-- **Nor is an `asm` block's output**: an end with an `unread` output is
+impossible, with or without a pending block. -/
+theorem asmRet_unread_impossible (L : Linked) (E : EnvSpec) {stk m ops l} (isSse : Bool) (w : Nat)
+    (outs : List AbiVal) :
+    ¬ AsmViolation L E log stk m (.asmRet (.unread isSse w :: outs) ops l) := by
+  rintro ⟨h, -⟩
+  simp [AbiVal.isUnread] at h
 
 end VerifiedCC.C.SemTestsAbiShape

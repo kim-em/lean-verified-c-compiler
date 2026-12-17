@@ -899,16 +899,20 @@ its boundary assumes of the other code in the process:
 - **The shape of a call in or a return (decision 50).** A call in whose
   argument count or shapes (`AbiShape`: an integer width, an SSE width,
   an aggregate size) differ from the definition's parameters, and a
-  return out whose shape differs from the pending call's result type,
+  return from the environment (`extRet`) whose shape differs from the
+  pending call's result type,
   cannot happen (`CallInShape`, `RetShape`, `tyShape`): the register
   file always holds some value of the right shape, so such an event is
   not an environment violation, it is no event at all. A call in to a
   definition outside the covered domain (`DefCovered` false, e.g. a
   `long double`, aggregate or enum parameter) is the event
   `callInUncovered`, which is an environment violation; it carries no
-  arguments. `AbiVal.unread` is an argument whose register the callee
-  never reads, of the right shape; no C step makes one, `OfAbi` reads
-  none, so passing one where the callee reads it is a violation, and
+  arguments. `AbiVal.unread` is a covered callback's stack argument whose
+  slot is not readable (unmapped, or outside the window the callee may
+  read), with the slot's shape; register slots are always readable. No
+  C step makes one and `OfAbi` reads none, so a call in that passes one
+  is the environment's violation, whether or not the callee uses the
+  parameter; a return or an `asm` block's end carrying one is impossible.
   `Event.forbidden` is never produced by a C step. Both are C-side
   vocabulary for the trusted `AbiMatch` relation (PR C2), so they are
   trusted text.
