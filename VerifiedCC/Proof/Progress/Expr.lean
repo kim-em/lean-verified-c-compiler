@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.CStep.Alloc
 import VerifiedCC.Proof.CStep.EvalOrder
+import VerifiedCC.Proof.CStep.SimPlug
 
 /-!
 # Progress and preservation for expressions
@@ -455,6 +456,55 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
     | some _ => exact ⟨_, fun _ => ⟨_, .here⟩, .inr (.inl (by simp [RedInSlice, hrd]))⟩
   | pend _ _ => exact ⟨_, fun _ => ⟨_, .here⟩, .inr (.inl trivial)⟩
 
+/-- **A read-modify-write in progress can go on**: at a pending store, a
+redex of the slice; at a compound with its read held, a position in its
+right operand (`decomp`), or the compound itself, which gives the read
+up when a call is ready there (`Red.compoundDrop`), or has all its
+operands evaluated. -/
+theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
+    (hN : ∀ r', ∃ e', Plug e N r' e') (hr : N.rmwHere = true) :
+    ∃ r₀, (∀ r', ∃ e', Plug e r₀ r' e') ∧
+      ((∃ r'' m', Red ⟨L, a⟩ r₀ m r'' m') ∨ RedInSlice L.target r₀ ∨
+        ∃ ty nm fe, r₀ = .op (.builtin .trap ⟨[]⟩ nm fe) ty []) := by
+  obtain ⟨e₀, hp₀⟩ := hN N
+  have hgN := (plug_GR hp₀ he).1
+  have hhN : N.holes = 0 := by have := hp₀.holes_le; omega
+  cases N with
+  | pend st r => exact ⟨_, hN, .inr (.inl trivial)⟩
+  | op n ty kids =>
+    simp only [RExpr.rmwHere, heldRead] at hr
+    split at hr
+    · rename_i p f₁ r bs
+      obtain ⟨l, hl⟩ := Option.isSome_iff_exists.1 hr
+      cases hgN with
+      | op hn _ hkids _ =>
+      cases hrd : r.done with
+      | none =>
+        have hgr := hkids r (by simp)
+        have hhr : r.holes = 0 := by simp [RExpr.holes, holesL] at hhN; omega
+        obtain ⟨r₁, hr₁, hn₁⟩ := decomp m hgr hhr hrd
+        have hlift : ∀ r', ∃ e', Plug e r₁ r' e' := fun r' => by
+          obtain ⟨k', hk'⟩ := hr₁ r'
+          obtain ⟨e', he'⟩ := hN (.op n ty [.loc p f₁, k', .val (.agg bs) []])
+          exact ⟨e', CStep.Plug.trans he' (.kid (i := 1) rfl hk')⟩
+        rcases hn₁ with hs | hin | ⟨fn, args, fty, ty₁, kids₁, rfl, -, -, -, hall⟩ | ht
+        · exact ⟨r₁, hlift, .inl hs⟩
+        · exact ⟨r₁, hlift, .inr (.inl hin)⟩
+        · obtain ⟨k', hk'⟩ := hr₁ (.hole [])
+          exact ⟨_, hN, .inl ⟨_, _, .compoundDrop hl ⟨fn, args, fty, ty₁, kids₁, _, _, hk', hall⟩⟩⟩
+        · exact ⟨r₁, hlift, .inr (.inr ht)⟩
+      | some v =>
+        refine ⟨_, hN, .inr (.inl ⟨?_, ?_⟩)⟩
+        · intro k hk
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+          rcases hk with rfl | rfl | rfl <;> first | simp [hrd] | simp [RExpr.done]
+        · rcases hn with hn | ⟨f, args, fty, rfl, -⟩ | ⟨nm, fe, rfl⟩
+          · exact hn
+          · simp [compoundLhs] at hl
+          · simp [compoundLhs] at hl
+    · cases hr
+  | _ => simp [RExpr.rmwHere] at hr
+
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
     {m : Mem} (hV : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = false)
@@ -476,18 +526,21 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
     · obtain ⟨e', hp⟩ := hr r
       exact ⟨_, _, .exprUB hp hin hred⟩
   · by_cases hrmw : e.rmwOpen = true
-    · obtain ⟨N, hN, hh⟩ := CStep.rmwOpen_pos hrmw
-      rcases CStep.rmwHere_next (X := ⟨L, a⟩) (m := m) hh with ⟨r'', m', hred⟩ | hin
-      · obtain ⟨e', hp⟩ := hN r''
+    · obtain ⟨N, hN, hrh⟩ := CStep.rmwOpen_pos hrmw
+      obtain ⟨r₀, hr₀, hn₀⟩ := rmw_next m he hh hN hrh
+      rcases hn₀ with ⟨r'', m', hred⟩ | hin | ⟨ty, nm, fe, rfl⟩
+      · obtain ⟨e', hp⟩ := hr₀ r''
         obtain ⟨_, hp⟩ := hp.plugRed
         exact ⟨_, _, .exprStep hx hp hred⟩
-      · by_cases hred : ∃ r'' m', Red ⟨L, a⟩ N m r'' m'
+      · by_cases hred : ∃ r'' m', Red ⟨L, a⟩ r₀ m r'' m'
         · obtain ⟨r'', m', hred⟩ := hred
-          obtain ⟨e', hp⟩ := hN r''
+          obtain ⟨e', hp⟩ := hr₀ r''
           obtain ⟨_, hp⟩ := hp.plugRed
           exact ⟨_, _, .exprStep hx hp hred⟩
-        · obtain ⟨e', hp⟩ := hN N
+        · obtain ⟨e', hp⟩ := hr₀ r₀
           exact ⟨_, _, .exprUB hp hin hred⟩
+      · obtain ⟨e', hp⟩ := hr₀ (.hole [])
+        exact ⟨_, _, .trap hx hp⟩
     by_cases hc : ∃ l s, CallStep L E log e c k a stk m l s
     · obtain ⟨l, s, hc⟩ := hc
       exact ⟨_, _, .call hx hc (by simpa using hrmw)⟩

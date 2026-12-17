@@ -111,6 +111,10 @@ theorem rmwOpenList_false : ∀ {ks : List C.RExpr}, (∀ k ∈ ks, k.rmwOpen = 
 theorem heldRead_none {n : ExprNode} {ks : List C.RExpr} (h : C.compoundLhs n = none) : C.heldRead n ks = false := by
   unfold C.heldRead; split <;> simp [h]
 
+/-- A held read is the third operand of a node with three. -/
+theorem heldRead_len {n : ExprNode} {ks : List C.RExpr} (h : ks.length ≠ 3) : C.heldRead n ks = false := by
+  unfold C.heldRead; split <;> simp_all
+
 theorem hf_op {n ty kids} (hn : C.heldRead n kids = false) (h : ∀ k ∈ kids, HF k) : HF (.op n ty kids) := by
   refine ⟨fun fp y e' hp => ?_, ?_⟩
   · rcases plug_op_inv hp with ⟨h', -⟩ | ⟨i, k, k', hi, hp', -⟩
@@ -190,13 +194,13 @@ theorem ucl_cons {k ks} (hk : UC k) (hks : UCL ks) (hq : NC k ∨ ∀ k' ∈ ks,
       exact ⟨rfl, rfl, rfl⟩
 
 theorem good_one {n ty k} (h : Good k) : Good (.op n ty [k]) :=
-  ⟨hf_op rfl (by simpa using h.1), uc_op (ucl_cons h.2 ucl_nil (.inr (by simp)))⟩
+  ⟨hf_op (heldRead_len (by simp)) (by simpa using h.1), uc_op (ucl_cons h.2 ucl_nil (.inr (by simp)))⟩
 
 theorem quiet_one {n ty k} (hn : ∀ f a t, n ≠ .call f a t) (h : Quiet k) : Quiet (.op n ty [k]) :=
-  ⟨hf_op rfl (by simpa using h.1), nc_op hn (by simpa using h.2)⟩
+  ⟨hf_op (heldRead_len (by simp)) (by simpa using h.1), nc_op hn (by simpa using h.2)⟩
 
 theorem good_two {n ty ka kb} (ha : Good ka) (hb : Good kb) (hq : Quiet ka ∨ Quiet kb) : Good (.op n ty [ka, kb]) :=
-  ⟨hf_op rfl (by simp [ha.1, hb.1]),
+  ⟨hf_op (heldRead_len (by simp)) (by simp [ha.1, hb.1]),
     uc_op (ucl_cons ha.2 (ucl_cons hb.2 ucl_nil (.inr (by simp))) (hq.imp (·.2) fun h => by simpa using h.2))⟩
 
 theorem good_seqd {n ty fp r} (h : Good r) : Good (.seqd n ty fp r) := ⟨hf_seqd h.1, uc_seqd h.2⟩

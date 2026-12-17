@@ -31,7 +31,7 @@ summarised here, not re-argued.
 | `Subobject.lean` | the subobject or bit-field at an initialiser's path (`subobject`, `bfSubobject`), volatile parts, the aggregate types an initialisation zeroes first |
 | `Varargs.lean` | variadic functions: the abstract variadic arguments, their System V layout, the `va_list` structure, the type check of `va_arg` |
 | `Asm.lean` | inline assembly: what a block receives from its operands, its memory permissions, the stores of its outputs |
-| `EvalOrder.lean` | the node classes of the evaluation-order rules: the stores that may be deferred (`storeLhs`), the compound reads that may be early (`compoundLhs`), the nodes a pending store is lifted out of (`liftThrough`, `liftSeqd`), call-freedom (`exprCallFree`, `seqRestCallFree`), and the read-modify-writes (`rmwNode`) |
+| `EvalOrder.lean` | the node classes of the evaluation-order rules: the stores that may be deferred (`storeLhs`), the compound reads that may be early (`compoundLhs`), the nodes a pending store is lifted out of (`liftThrough`, `liftSeqd`), call-freedom (`exprEarlyOk`, `seqRestEarlyOk`), and the read-modify-writes (`rmwNode`) |
 | `Expr.lean` | runtime expressions, evaluation positions (`Plug`), footprints, redex rules (`Red`) |
 | `Step.lean` | statements, calls, returns, volatile accesses, the environment's steps, multi-event steps (`State.emit`); the open semantics `openLTS` |
 | `VolRMW.lean` | volatile read-modify-write: compound assignment and `++`/`--` of a volatile lvalue (`VolRMW`) |
@@ -2028,44 +2028,56 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   A read-modify-write is different: with respect to an indeterminately
   sequenced call it is a single evaluation (6.5.2.4p2, 6.5.16.2p3), so
   the call comes before its read or after its store, never between. So
-  no call starts while one is in progress (`RExpr.rmwOpen`, a premise of
-  `Step.call`): a pending store of one (`g.i++ + f()`), or a compound
-  with its read held. The store is made first, or the held read given
-  up (`Red.compoundDrop`), or the compound steps
-  (`order_call_rmw_blocked`). The same holds for builtins that act as
-  callees (`__builtin_memcpy`, the overflow builtins): their accesses
-  are one step. With threads (PR #149), another thread has no right to
+  no call or statement expression starts while one is in progress
+  (`RExpr.rmwOpen`, a premise of `Step.call` and `Step.stmtExprS`): a
+  pending store of one (`g.i++ + f()`), or a compound with its read
+  held. The store is made first, or the compound steps
+  (`order_call_rmw_blocked`); after the call returns, the pending store
+  of an assignment is still in the suspended expression and is made then
+  (`order_call_resume`). Builtins that act as callees
+  (`__builtin_memcpy`, the overflow builtins) are one step, so nothing
+  interleaves with them, but they are no call, and a read-modify-write
+  in progress does not hold them back (*Known imprecisions*,
+  `rmw_builtin_outcomes`). With threads (PR #149), another thread has no right to
   see the store before the call either: it is not sequenced before
   anything in the call.
 * **An early read** (`Red.compoundRead`). A compound assignment
   (`compoundLhs`: `op=`, `+=` on a pointer, GNU `i += p`) whose right
   operand is still being evaluated may read its left operand's bytes
   now and hold them as a third operand. The read must have a result
-  (`Mem.Load`); when it has none it is undefined (`RedUB.earlyRead`,
-  `early_read_dead_ub`), as that order is. The memory is left as it
+  (`Mem.Load`); when it has none, in some placement of the unplaced
+  objects (`Mem.RevealMore`), it is undefined (`RedUB.earlyRead`,
+  `early_read_dead_ub`), as that order is, provided no call is left in
+  the right operand (`RExpr.earlyOk false`: with one, the read comes
+  after it if it is made, conservatively). The memory is left as it
   is (`compound_read_pure`): the read's exposures are made when the
   compound steps, and the
   bytes are held undecoded, so a pointer is held only as a whole one
   (`Mem.wholePtr`), whose value does not depend on when it is decoded.
-  The right operand must have no call or builtin left to evaluate
-  (`RExpr.callFree`, also in the later operands of a sequenced operator
-  past its first, `seqRestCallFree`: conservatively, no compound
-  literal, statement expression or atomic operation either), as the
-  read comes after any call in it: `x += f(x = 4)` reads 4
-  (`compound_read_call_refused`, `seq_rest_call`). `Red.compoundHeld`
+  The right operand must have no builtin left to evaluate, as the read
+  comes after the builtin's accesses (`RExpr.earlyOk true`, also in the
+  later operands of a sequenced operator past its first,
+  `seqRestEarlyOk`: conservatively, in both arms of `?:`, and no
+  compound literal, statement expression or atomic operation either;
+  `compound_read_builtin_refused`, `seq_rest_call`). A call it may still
+  make does not hold the read back, as the call may not be made
+  (`compound_read_cond_call`: `g.c += ((g.i = 2, 0) ? f() : 1)`), but
+  the read comes after any call in it that is made: when one is ready
+  (`CallReadyIn`) the held read is given up (`Red.compoundDrop`), and
+  none is made while one is (`compound_read_call_drop`), so `x += f(x =
+  4)` reads 4. As the two need opposite conditions, they do not
+  alternate without the right operand going on. `Red.compoundHeld`
   then makes the compound's step as if the object held the bytes read;
   the step stores to exactly those bytes, and must make its store (a
   value, not a store deferred by `Red.defer`, which would put back the
   object's present bytes), so its result is the compound with the
   earlier read. Its undefined cases are those of that step
   (`RedUB.held`, `held_placement_ub`), and that it has none
-  (`RedUB.heldNoStep`, `held_no_step_ub`). A held read may also be
-  given up (`Red.compoundDrop`, `held_drop`): the compound reads again
-  when it steps. The read's conflict check is the compound's
+  (`RedUB.heldNoStep`, `held_no_step_ub`). The read's conflict check is the compound's
   (`CompoundNoConflict`), with the same footprint: the right operand's
-  accesses after an early read are all unsequenced with it (there is no
-  call after it, and none in another operand starts while the read is
-  held).
+  accesses after an early read are all unsequenced with it (a call in
+  it gives the read up, and none in another operand starts while the
+  read is held).
 
 So `g.c += (g.i = 2, 1)`, with `g` a union of `int i` and `char c`
 and `g.i` zero, gives 3 (the read after the store to `g.i`) or 1 (the
@@ -2080,7 +2092,8 @@ a[1]` are undefined (6.5p2), each in the order that reads 0 or 1
 path to the `+` (`pend_lift_path`), where `Step.exprConflictUB` finds
 the conflict (`order_postfix_member_conflict_ub`).
 
-Not reordered (fewer orders than C17, the safe direction): the store of
+Not reordered (fewer orders than C17; undefined executions may be missed,
+*Known imprecisions*): the store of
 a bit-field (`Red.bfAssign` and its kin), of a volatile object
 (`VolStep`, `VolRMW`: an event, *Volatile read-modify-write*), of a
 structure or union (`Red.assignAgg`), and of an initialisation
@@ -6383,6 +6396,34 @@ not identical to, its definition's" is gone: calls and declarations are
 checked for compatibility (*Type compatibility*).
 
 ## Known imprecisions (TODO)
+
+* **Callee-like builtins and deferred read-modify-write stores.**
+  `__builtin_memcpy` and the overflow builtins act as callees (their
+  accesses are marked as a call's), but they step by `Step.exprStep`,
+  which a read-modify-write in progress (`RExpr.rmwOpen`) does not hold
+  back, unlike `Step.call`. So the builtin may run between the read of
+  `i++` and its deferred store: `i++ + __builtin_add_overflow(5, 0, &i)`
+  from `i == 0` may leave `i` 1, as well as 5 or 6
+  (`rmw_builtin_outcomes`). The semantics allows more outcomes here than
+  the call model intends, so the guarantee is weaker for these
+  programs. None is undefined, and the compiler's order (no store
+  deferred) is among the allowed ones. The fix, a premise of
+  `Step.exprStep` for such builtins, is queued.
+* **Volatile and bit-field compound assignments read last.** The read of
+  a compound assignment to a volatile object (`VolRMW`) or a bit-field
+  is made only once its right operand is a value. C17 also allows it
+  before the right operand's side effects (6.5.16.2p3), and that order
+  can select a different object of a later access: with `g.c` a volatile
+  `char` overlapping `g.i`, `a[g.c += (g.i = 2, 1)]++ + a[1]` may modify
+  `a[1]` in the order with the early read, which is then undefined
+  (6.5p2), while the semantics only reads after the write. So this is
+  not only fewer defined outcomes: undefined executions are missed.
+* **Early reads with a builtin or call left.** A compound assignment's
+  read is made early only with no builtin left in its right operand,
+  counting both arms of `?:` (`RExpr.earlyOk`); and a failing early read
+  is undefined only with no call left either (`RedUB.earlyRead`). C17
+  allows the read before a builtin or call that is not reached, so
+  orders, and undefined executions, are missed in those programs.
 
 * A compound literal counts as evaluated before when one of its bytes
   is no longer indeterminate (`Red.litStart`, `Red.litStartAgg`).

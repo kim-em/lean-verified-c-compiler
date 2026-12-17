@@ -64,19 +64,4 @@ theorem rmwOpenList_pos : ∀ {ks : List RExpr}, rmwOpenList ks = true →
       exact ⟨i + 1, k', by simpa using hi, hN⟩
 end
 
-/-- A read-modify-write in progress at the root steps, or is a redex of
-the slice: a pending store (`RedInSlice`), or a held read, which may be
-given up (`Red.compoundDrop`). -/
-theorem rmwHere_next {X : Ctx} {m : Mem} {N : RExpr} (h : N.rmwHere = true) :
-    (∃ r'' m', Red X N m r'' m') ∨ RedInSlice X.L.target N := by
-  cases N with
-  | pend st e => exact .inr trivial
-  | op n ty kids =>
-    simp only [RExpr.rmwHere, heldRead] at h
-    split at h
-    · obtain ⟨l, hl⟩ := Option.isSome_iff_exists.1 h
-      exact .inl ⟨_, _, .compoundDrop hl⟩
-    · cases h
-  | _ => simp [RExpr.rmwHere] at h
-
 end VerifiedCC.Proof.CStep

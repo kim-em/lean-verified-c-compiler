@@ -1227,7 +1227,21 @@ theorem stmt_expr_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
     Step LS E log (.expr (.op plusNode intTy [seSrc #[sx] (some three), .val (.int 1) []]) c k a stk m) none
       (.stmt .null (.seq [sx]
         (.stmtExpr [] (some three) [sx] (.op plusNode intTy [.hole [], .val (.int 1) []]) c k)) a stk m) :=
-  .stmtExprS (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here) .nil
+  .stmtExprS (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here) .nil rfl
+
+/-- **Not entered with a read-modify-write in progress** (C17
+6.5.2.4p2, 6.5.16.2p3, as for a call): `({ s; 3; }) + x++` with `x++`'s
+store pending (`PendStore.rmw`) has `RExpr.rmwOpen`, so
+`Step.stmtExprS` does not apply; the store is made first. -/
+theorem stmt_expr_rmw_blocked (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (a : Act)
+    (stk : List Frame) (m : Mem) (st : PendStore) (hst : st.rmw = true) (l : Option Event) (s : State)
+    (h : Step LS E log (.expr (.op plusNode intTy [seSrc #[sx] (some three), .pend st (.val (.int 1) [])]) c k a stk m)
+      l s) :
+    ∀ body bs v b e' c' k' a' m', s ≠ .stmt .null (.seq body (.stmtExpr bs v b e' c' k')) a' stk m' := by
+  intro body bs v b e' c' k' a' m' he
+  subst he
+  cases h with
+  | stmtExprS _ _ _ hr | call _ _ hr => simp [RExpr.rmwOpen, rmwOpenList, heldRead, hst] at hr
 
 /-- The memory after the statement expression's `int` object is placed. -/
 def mI (m : Mem) : Mem := (m.alloc 4 4 (localKind intTy)).1
@@ -1251,7 +1265,7 @@ theorem stmt_expr_local (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Con
         (.expr (.op plusNode intTy [.val (.int 2) [], .val (.int 1) []]) c k a' stk (m'.freeAll [m.next])) ∧
         ∀ blk, (m'.freeAll [m.next]).blocks m.next = some blk → blk.alive = false := by
   intro e a' k'
-  refine ⟨.stmtExprS (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here) (.cons (lv := iLv) rfl rfl hc .nil),
+  refine ⟨.stmtExprS (noConflict_src _ _ _ _) (.kid (i := 0) rfl .here) (.cons (lv := iLv) rfl rfl hc .nil) rfl,
     by simp [a', Act.bind], fun fp m' => ⟨.stmtExprVal (.kid (i := 0) rfl .here), ?_⟩⟩
   intro blk hb
   cases h : m'.blocks m.next with

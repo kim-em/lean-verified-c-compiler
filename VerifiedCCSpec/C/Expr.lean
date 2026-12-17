@@ -316,29 +316,31 @@ end
 
 -- Evaluation order (docs/C-SEMANTICS.md, *Deferred stores and early reads*).
 mutual
-/-- What remains of the evaluation of `e` makes no call and evaluates no
-builtin (`exprCallFree`): no call in progress (`hole`), no unevaluated
-operand with one, no node that is one. A sequenced operator whose first
-operand is still running is checked on that operand as it is now and on
-its later operands (`seqRestCallFree`). -/
-def RExpr.callFree : RExpr → Bool
-  | .src e => exprCallFree e
+/-- What remains of the evaluation of `e` evaluates no builtin, and makes
+no call unless `calls` (`exprEarlyOk`): no call in progress (`hole`), no
+unevaluated operand with one, no node that is one but a call (if
+`calls`). A sequenced operator whose first operand is still running is
+checked on that operand as it is now and on its later operands
+(`seqRestEarlyOk`). -/
+def RExpr.earlyOk (calls : Bool) : RExpr → Bool
+  | .src e => exprEarlyOk calls e
   | .val .. | .loc .. => true
   | .hole _ => false
-  | .op n _ kids => (liftThrough n || (liftSeqd n && seqRestCallFree n)) && callFreeList kids
-  | .seqd _ _ _ rest => rest.callFree
-  | .pend _ e => e.callFree
+  | .op (.call ..) _ kids => calls && earlyOkList calls kids
+  | .op n _ kids => (liftThrough n || (liftSeqd n && seqRestEarlyOk calls n)) && earlyOkList calls kids
+  | .seqd _ _ _ rest => rest.earlyOk calls
+  | .pend _ e => e.earlyOk calls
 
-/-- `RExpr.callFree` of every element. -/
-def callFreeList : List RExpr → Bool
+/-- `RExpr.earlyOk` of every element. -/
+def earlyOkList (calls : Bool) : List RExpr → Bool
   | [] => true
-  | k :: ks => k.callFree && callFreeList ks
+  | k :: ks => k.earlyOk calls && earlyOkList calls ks
 end
 
 /-- A compound assignment's read held (`Red.compoundRead`): the node's
 third operand. -/
 def heldRead (n : ExprNode) : List RExpr → Bool
-  | [_, _, .val (.agg _) []] => (compoundLhs n).isSome
+  | [.loc _ _, _, .val (.agg _) []] => (compoundLhs n).isSome
   | _ => false
 
 /-- A read-modify-write in progress at the root of `e`: a pending store
@@ -432,6 +434,15 @@ inductive Plug : RExpr → RExpr → RExpr → RExpr → Prop
   | seqd {n ty fp e r r' e'} : Plug e r r' e' → Plug (.seqd n ty fp e) r r' (.seqd n ty fp e')
   -- Evaluation order: the expression under a pending store evaluates on.
   | pend {st e r r' e'} : Plug e r r' e' → Plug (.pend st e) r r' (.pend st e')
+
+-- Evaluation order (docs/C-SEMANTICS.md, *Deferred stores and early reads*).
+/-- A call ready to be made in `r`: a call node with its operands
+evaluated, at an evaluable position (`Plug`). A compound assignment's
+early read is given up when its right operand has one
+(`Red.compoundDrop`), and made only when it has none
+(`Red.compoundRead`). -/
+def CallReadyIn (r : RExpr) : Prop :=
+  ∃ f args fty ty kids x e', Plug r (.op (.call f args fty) ty kids) x e' ∧ ∀ k ∈ kids, k.done.isSome
 
 -- Returning from a call (docs/C-SEMANTICS.md, *Unsequenced accesses*).
 /-- `PlugRet e r r' e'`: `Plug` for the value of a returning call (and
@@ -1682,17 +1693,19 @@ has a volatile member. -/
   early, while `r` is still being evaluated: the bytes of the object `l`
   designates are read (`Mem.Load`, as the compound's read would, so a
   read with no step is left to the compound) and held, as a third
-  operand. `r` must have no call or builtin left to evaluate
-  (`RExpr.callFree`): the read is part of the compound's operation,
-  which is sequenced after any call in `r` (6.5.16.2p3, 6.5.2.2p10), so
-  `x += f(x = 4)` reads 4; nor may a call start elsewhere while the read
-  is held (`RExpr.rmwOpen`, `Step.call`). The bytes are decoded when the
+  operand. `r` must have no builtin left to evaluate, nor a call ready
+  (`RExpr.earlyOk`, `CallReadyIn`): the read is part of the compound's
+  operation, which is sequenced after any call in `r` that is made
+  (6.5.16.2p3, 6.5.2.2p10). A read made before a call in `r` is given up
+  when the call is ready (`compoundDrop`), so `x += f(x = 4)` reads 4;
+  nor may a call start elsewhere while the read is held
+  (`RExpr.rmwOpen`, `Step.call`). The bytes are decoded when the
   compound steps (`compoundHeld`), and the memory is left as it is (the
   read's exposures are made then): so a pointer is held only as a whole
   one, whose value does not depend on when it is decoded. -/
   | compoundRead {n ty p f₁ r m l c al b off m₁ x blk} : compoundLhs n = some l →
       l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      r.done = none → r.callFree = true → m.Load c al p b off m₁ x → m.blocks b = some blk →
+      r.done = none → r.earlyOk true = true → ¬ CallReadyIn r → m.Load c al p b off m₁ x → m.blocks b = some blk →
       (c = .ptr → (Mem.wholePtr (Mem.getBytes blk off c.size)).isSome) →
       Red X (.op n ty [.loc p f₁, r]) m (.op n ty [.loc p f₁, r, .val (.agg (Mem.getBytes blk off c.size)) []]) m
   /-- A compound assignment with its read held (`compoundRead`): its step,
@@ -1705,10 +1718,11 @@ has a volatile member. -/
       accessOf X.L.target l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
       Red X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) (.val v fp) m' →
       Red X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m (.val v fp) m'
-  /-- A held read may be given up (the read had no effect): the compound
-  reads again when it steps. So a call that is to start in another
-  operand can (`Step.call`). -/
-  | compoundDrop {n ty k₀ r bs m l} : compoundLhs n = some l →
+  /-- A held read is given up (it had no effect) when the right operand
+  has a call ready (`CallReadyIn`): the read comes after the call, and
+  is made again then, or when the compound steps. Only then:
+  `compoundRead` needs no call ready, so the two do not alternate. -/
+  | compoundDrop {n ty k₀ r bs m l} : compoundLhs n = some l → CallReadyIn r →
       Red X (.op n ty [k₀, r, .val (.agg bs) []]) m (.op n ty [k₀, r]) m
 
 /-- A bit-field access with its operands evaluated, of a non-volatile
@@ -1889,13 +1903,16 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       (¬ ∃ r' m', Red X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) r' m') →
       RedUB X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m
   /-- A compound assignment whose early read (`Red.compoundRead`) would
-  fail: its right operand still being evaluated, with no call left in
-  it, and the load of the left operand with no result (an indeterminate
-  or trap representation, C17 6.2.6.1p5): undefined in the order with
-  the early read, whatever the right operand then writes. -/
-  | earlyRead {n ty p f₁ r m l c al} : compoundLhs n = some l → l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none → r.callFree = true →
-      (¬ ∃ b off m₁ x, m.Load c al p b off m₁ x) →
+  fail: its right operand still being evaluated, with no call or builtin
+  left in it (`RExpr.earlyOk false`: with one, the read comes after it,
+  if it is made), and the load of the left operand with no result (an
+  indeterminate or trap representation, C17 6.2.6.1p5), in some
+  placement of the unplaced objects (`Mem.RevealMore`, as `placed`):
+  undefined in the order with the early read, whatever the right
+  operand then does. -/
+  | earlyRead {n ty p f₁ r m m₁ l c al} : compoundLhs n = some l → l.ty.quals.volatile = false →
+      accessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none →
+      r.earlyOk false = true → Mem.RevealMore m m₁ → (¬ ∃ b off m₂ x, m₁.Load c al p b off m₂ x) →
       RedUB X (.op n ty [.loc p f₁, r]) m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no

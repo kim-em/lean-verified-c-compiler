@@ -1598,9 +1598,12 @@ inductive Step : State → Option Event → State → Prop
   the same activation, so a `return`, `break`, `continue` or `goto` in
   them may leave it (the enclosing expression is then abandoned, and the
   statement expression's objects end with the blocks the jump leaves,
-  `Cont.scopes`, `Cont.breakOut`, `Cont.continueAt`). -/
+  `Cont.scopes`, `Cont.breakOut`, `Cont.continueAt`). Like a call, it
+  does not start while a read-modify-write is in progress
+  (`RExpr.rmwOpen`, `Step.call`). -/
   | stmtExprS {e xs body v ty cat loc e' c k a stk m a' m' bs} : ¬ ExprConflict e →
       Plug e (.src (.mk (.stmtExpr xs body v) ty cat loc)) (.hole []) e' → AllocLocals L a m xs.toList a' m' bs →
+      e.rmwOpen = false →
       Step (.expr e c k a stk m) none (.stmt .null (.seq body.toList (.stmtExpr bs v body.toList e' c k)) a' stk m')
   /-- A statement expression whose objects cannot be placed (explicit
   restriction, as `blockUB`). -/
