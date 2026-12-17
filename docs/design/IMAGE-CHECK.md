@@ -32,7 +32,8 @@ that is, the frontend (*Trusted base*, PLAN.md).
 
 ## 2. Scope
 
-In scope: sections 4–7 and the PR series of section 9.
+In scope: sections 4–7 and PRs 1–7 of section 9, the split's
+completion criterion; PR 8 is a later migration, not an exit gate.
 
 Not in scope, kept in #236 (milestone 14), which cites this note:
 - the C-level first exit (#239's statements, #261, `c_exec`,
@@ -145,7 +146,13 @@ has two parts:
 - **calls**: derived from the `CImplements` proofs when `E` admits a
   call only to a symbol with a proof, only with arguments and a shared
   entry state that satisfy its precondition, and with the scalar
-  admission condition, at every reachable top-level and nested entry.
+  admission condition. The premise quantifies over every call attempt
+  `E` permits from every reachable source waiting state, top-level and
+  nested, and every successful decoding, before parameter binding:
+  `C.Step.callInUB` goes from `State.wait` to `.wrong` when decoding
+  succeeds but binding fails, so admission must hold of the attempt,
+  not only of entries the target witnesses (`SafeAt` quantifies over
+  all matching source executions).
   `E` admits a call through `EnvSpec.topLevel` with no external call
   pending, and as a callback while something is pending, through every
   `ContractOK` path: a pending external call's `Contract.allowed`, and a
@@ -199,10 +206,13 @@ environment-progress premise to the source side.
 
 **The invariant-relative form**, for proofs by `CImplementsFrom`: from
 `StartupEstablishes` and every admitted entry's preservation of the
-common `Inv` (top-level and nested entries alike), and from either the
-environment's unreachability of the storage `Inv` depends on (no
-address of it escapes) or a proof that every environment transition
-between entries preserves or re-establishes `Inv`, it derives the call-safety premise and the image guarantee.
+common `Inv` (top-level and nested entries alike), and from either a
+proof that `Inv` is determined by a private-state projection that
+environment transitions leave unchanged (an unescaped address alone is
+not enough: a permitted `EnvOp.alloc` can rule out a placement of an
+unrevealed static without touching its block) or a proof that every
+environment transition between entries preserves or re-establishes
+`Inv`, it derives the call-safety premise and the image guarantee.
 A function whose safety depends on a private divisor set by an earlier
 call keeps its proof at the image. With only #36's snapshot part, there
 is no separate top-level environment turn: with no pending call,
@@ -211,8 +221,12 @@ of the next `callIn`, `exit` or `abort`
 (`VerifiedCCSpec/Target/X64/Open.lean`). So the transitions this form
 quantifies over are the pending-call steps before a callback and each
 entry's bundled memory operations, with `Inv` required at the modelled
-entry after them; preservation across separate top-level turns
-(`envStep`) comes with the full FOLLOWUP-7 lift.
+entry after them, for the target guarantee. On the source side,
+deriving `SafeAt` needs preservation over every enabled source
+environment step: if #236's C-level `envStep` lands before the full
+lift, a top-level source `envStep` is such a step even though the
+target bundles it, so the premise covers it then; the snapshot-only
+target guarantee does not wait for the full FOLLOWUP-7 lift.
 
 `toImage` is sequential (the compiler's sequential target).
 
@@ -327,9 +341,12 @@ a frontend resolver, since pruned helpers cannot be recovered from the
 post-intake unit), and records
 the intake inputs (`intakeInputs`, kind `"system-files"` for the CLI;
 kind `"pinned-record"` here, with the manifest, the system-root names,
-the lookup-path-to-identity observations the classification maps
-locations through (so replay prunes the same helpers without the
-original checkout, symbolic links included)
+and the record's full lookup evidence (the whole `Pinned.Record`, or
+an equivalent: the lookup-path-to-identity observations and, per query,
+how the file was found, beside its includer or through which search
+entry, `FileQuery.find`, so user, system and ambiguous hits are all
+reproduced and replay prunes the same helpers without the original
+checkout, symbolic links included)
 and the canonical identities of files read under system roots; kind
 `"origins"` once lcf#200's origins land), the effective configuration
 and the unit tag. A frozen record carries the manifest digest and the
@@ -460,8 +477,14 @@ checked by the AST-only check. Unlike `cc_premises`, which constructs
 successful AST replay and the checker's placement result (section 6),
 so it tests that handoff: a conditional theorem whose exact replay and
 placement facts come from the executed checker, as section 6's trust
-boundary states, not a kernel proof of the concrete link premise. It links with an existing profile through
-`lean-cc`.
+boundary states, not a kernel proof of the concrete link premise. It
+links through `lean-cc`'s checked link path, which `Driver/Main.lean`
+selects today only for C input or a recognised unit note, so PR 6
+makes the driver recognise frozen records (an object with a
+`vcc-ast-record` sidecar selects the checked profile: retained
+relocations, the startup object, eager binding) and hand the result to
+AST replay; a plain successful link is not the checked delivery
+path.
 
 ## 8. Dependencies
 
@@ -504,11 +527,13 @@ for Kim's review.
    needs the CFrontend repin.
 6. **The AST-only image check**: frozen records in `--check-image`, the
    identity encoding exported for consumers, the inventory requirement,
+   the driver's recognition of frozen records for the checked link path,
    and the rejection tests; checker evidence only, no theorem
    instantiation.
 7. **The loaded-call fixture** (section 7), where `toImage` is
    instantiated with the checker's evidence.
-8. **Origins**, after the later repin to the frontend commit that
+8. **Origins** (a later migration, not part of the split's
+   completion), after the later repin to the frontend commit that
    completes milestone 16: the `origins` intake kind and origin-aware
    frozen compile and replay, replacing the interim classification
    (verified_extern's milestone 8 needs it).
