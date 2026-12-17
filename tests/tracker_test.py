@@ -869,6 +869,17 @@ try:
     long_ = ["lean-cc: p"] + [f"q{i}" for i in range(60)] + ["r.c:1:2: outside the slice (1 reason above)"]
     check("join_refusals: no limit on the lines a #line name's newlines split a refusal over (62 here)",
           collect.join_refusals(long_) == ["\n".join(long_)])
+    # CCC_OVERRIDE_OPTIONS set by the caller never reaches a compiler.
+    seen_ = 'if [ -n "${CCC_OVERRIDE_OPTIONS+x}" ]; then echo "PANIC at X.y X:1:2: override seen" >&2; exit 3; fi\n'
+    os.environ["CCC_OVERRIDE_OPTIONS"] = "O3"
+    try:
+        _, c28 = run_collect(seen_ + f'exec {host_gcc} "$@"\n', "c28.json", gcc_body=seen_ + f'exec {host_gcc} "$@"\n')
+    finally:
+        os.environ.pop("CCC_OVERRIDE_OPTIONS", None)
+    r28 = c28["programs"][0]["results"]
+    check("collect: clears CCC_OVERRIDE_OPTIONS before running the compilers (as bench/run.py does)",
+          r28["gcc"]["-O1"]["status"] == "ok" and r28["lean-cc"]["-O1"]["status"] == "ok"
+          and r28["lean-cc"]["-O1"]["run"] == "same")
     # A lean-cc link that panics but exits 0 with a runnable executable.
     _, c26 = run_collect('case " $* " in *" -c "*|*" --version "*) ;; *) echo "PANIC at X.y X:1:2: link" >&2;; esac\n'
                          f'exec {host_gcc} "$@"\n', "c26.json")
@@ -1152,6 +1163,14 @@ try:
     check("other_flags: Clang's --no-default-config, in cflags or ldflags, is not a flag difference from lean-cc's",
           gen.other_flags(dict(cflags=["--no-default-config", "-O2", "-Wall"], ldflags=["--no-default-config"]))
           == gen.other_flags(dict(cflags=["-O1", "-Wall"], ldflags=[])))
+    check("compiler_of: the version banner wins over the driver's name; an ambiguous name alone is no compiler",
+          gen.compiler_of(dict(cc="lean-cc-clang", cc_version=c18_)) == "clang"
+          and gen.compiler_of(dict(cc="cc", cc_version="gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)")) == "gcc"
+          and gen.compiler_of(dict(cc="clang", cc_version="lean-cc 0.1.0")) == "lean-cc"
+          and gen.compiler_of(dict(cc="/x/lean-cc", cc_version="unknown")) == "lean-cc"
+          and gen.compiler_of(dict(cc="lean-cc-clang", cc_version="unknown")) is None
+          and gen.bench_key(dict(cc="lean-cc-clang", cc_argv=["lean-cc-clang"], cc_version=c18_,
+                                 cflags=["-O1"], ldflags=[], protocol=UE_)) is None)
     check("fmt_s: a sub-millisecond time is not shown as 0 ms",
           gen.fmt_s(0.0004) == "0.40 ms" and gen.fmt_s(0.25) == "250 ms" and gen.fmt_s(1.5) == "1.50 s")
 finally:
@@ -1227,7 +1246,7 @@ check("tracker.yml: the build checks again after generating, and uploads and dep
 deploy_steps = job_text.get("deploy", "")
 check("tracker.yml: the deploy job checks inside its slot, just before configure-pages and deploy-pages",
       0 <= deploy_steps.find("- id: newer")
-      < deploy_steps.find("actions/configure-pages@") < deploy_steps.find("actions/deploy-pages@")
+      < deploy_steps.find("uses: actions/configure-pages@") < deploy_steps.find("uses: actions/deploy-pages@")
       and len(re.findall(r"if: steps\.newer\.outputs\.publish == 'true'\n\s+(?:uses: actions/configure-pages@|"
                          r"uses: actions/deploy-pages@)", deploy_steps)) == 2
       and re.search(r"permissions:\n\s+contents: read\n\s+deployments: read\n\s+actions: read\n"
@@ -1246,12 +1265,15 @@ script_ = scripts_.get("build", "")
 nb = tempfile.mkdtemp(prefix="vcc-tracker-newer-")
 A_, B_, C_ = "a" * 40, "b" * 40, "c" * 40
 try:
-    gh_ = ('case "$1 $3" in "api --jq") ;; *) exit 9;; esac\n'
-           'case "$2" in\n'
-           '  "repos/o/r/deployments?environment=github-pages&per_page=30") f=deps ;;\n'
-           '  repos/o/r/deployments/*/statuses?per_page=1) i=${2#repos/o/r/deployments/}; f=status_${i%%/*} ;;\n'
-           '  repos/o/r/actions/runs/*) f=run_${2#repos/o/r/actions/runs/} ;;\n'
-           '  repos/o/r/compare/*) f=compare_${2#repos/o/r/compare/} ;;\n'
+    gh_ = ('[ "$1" = api ] || exit 9\nshift\n'
+           'if [ "$1" = --paginate ]; then shift; pg=1; else pg=0; fi\n'
+           '[ "$2" = --jq ] || exit 9\n'
+           'case "$1" in\n'
+           '  "repos/o/r/deployments?environment=github-pages&per_page=100") [ $pg = 1 ] || exit 9; f=deps ;;\n'
+           '  repos/o/r/deployments/*/statuses?per_page=1) i=${1#repos/o/r/deployments/}; f=status_${i%%/*} ;;\n'
+           '  repos/o/r/actions/jobs/*) f=job_${1#repos/o/r/actions/jobs/} ;;\n'
+           '  repos/o/r/actions/runs/*) f=run_${1#repos/o/r/actions/runs/} ;;\n'
+           '  repos/o/r/compare/*) f=compare_${1#repos/o/r/compare/} ;;\n'
            '  *) exit 9 ;;\n'
            'esac\n'
            '[ -f "$DATA/$f" ] || exit 1\ncat "$DATA/$f"\n')
@@ -1286,22 +1308,40 @@ try:
             return f.read().strip() if r_.returncode == 0 else f"exit {r_.returncode}: {r_.stderr[-300:]!r}"
 
     def live(compare, title=f"Software tracker {A_}", extra=None):
-        # The newest deployment (7) succeeded, made by run 42.
+        # The newest deployment (7) succeeded, made by run 42's job 9,
+        # whose deploy-pages step ran.
         fs = {"deps": f"7 {C_}", "status_7": "success https://github.com/o/r/actions/runs/42/job/9",
-              "run_42": title}
+              "job_9": "success", "run_42": title}
         if compare is not None:
             fs[f"compare_{A_ if title.endswith(A_) else C_}...{B_}"] = compare
         fs.update(extra or {})
         return fs
-    got_ = [newer({"deps": ""}), newer({"deps": f"7 {C_}\n6 {C_}", "status_7": "failure x", "status_6": "error y"})]
-    check("tracker.yml newer: no successful github-pages deployment yet publishes"
-          + ("" if got_ == ["publish=true"] * 2 else f": {got_}"), got_ == ["publish=true"] * 2)
+    got_ = [newer({"deps": ""}), newer({"deps": f"7 {C_}\n6 {C_}", "status_7": "failure x", "status_6": "error y"}),
+            newer({"deps": f"7 {C_}", "status_7": "success https://github.com/o/r/actions/runs/42/job/9",
+                   "job_9": "skipped"})]
+    check("tracker.yml newer: no deployment that ran deploy-pages yet publishes"
+          + ("" if got_ == ["publish=true"] * 3 else f": {got_}"), got_ == ["publish=true"] * 3)
+    ok7_ = {"deps": f"7 {C_}", "status_7": "success https://github.com/o/r/actions/runs/42/job/9"}
     got_ = [newer({}), newer({"deps": f"7 {C_}"}), newer({"deps": f"7 {C_}", "status_7": "success no-run-url"}),
-            newer({"deps": f"7 {C_}", "status_7": "success https://github.com/o/r/actions/runs/42/job/9"}),
-            newer({"deps": "\n".join(f"{i} {C_}" for i in range(30, 0, -1)),
-                   **{f"status_{i}": "failure x" for i in range(1, 31)}})]
-    check("tracker.yml newer: an unreadable published revision (API errors, no run, a full page of failures) "
-          "fails closed" + ("" if got_ == ["publish=false"] * 5 else f": {got_}"), got_ == ["publish=false"] * 5)
+            newer({"deps": f"7 {C_}", "status_7": "success https://github.com/o/r/actions/runs/42"}),
+            newer(ok7_), newer(dict(ok7_, job_9="success"))]
+    check("tracker.yml newer: an unreadable published revision (any API error, no run or job) fails closed"
+          + ("" if got_ == ["publish=false"] * 6 else f": {got_}"), got_ == ["publish=false"] * 6)
+    many_ = {"deps": "\n".join(f"{i} {C_}" for i in range(150, 0, -1)),
+             **{f"status_{i}": "failure x" for i in range(2, 151)},
+             "status_1": "success https://github.com/o/r/actions/runs/42/job/9", "job_9": "success",
+             "run_42": f"Software tracker {A_}"}
+    check("tracker.yml newer: the whole deployment history is searched (--paginate), past 149 failed records",
+          newer(dict(many_, **{f"compare_{A_}...{B_}": "behind"})) == "publish=false"
+          and newer(dict(many_, **{f"compare_{A_}...{B_}": "ahead"})) == "publish=true"
+          and newer({k: v for k, v in many_.items() if k not in ("status_1", "job_9", "run_42")}
+                    | {"status_1": "failure x"}) == "publish=true")
+    noop_ = {"deps": f"8 {C_}\n7 {C_}", "status_8": "success https://github.com/o/r/actions/runs/43/job/10",
+             "job_10": "skipped", "run_43": f"Software tracker {B_}"}
+    check("tracker.yml newer: a successful deploy job that skipped deploy-pages is no publication; the one before "
+          "it is the live one",
+          newer(live("behind", extra=noop_)) == "publish=false" and newer(live("ahead", extra=noop_)) == "publish=true"
+          and newer(live("ahead", extra=dict(noop_, job_10=""))) == "publish=true")
     check("tracker.yml newer: the published revision (the deploying run's title) or a descendant publishes",
           newer(live("identical")) == "publish=true" and newer(live("ahead")) == "publish=true")
     check("tracker.yml newer: an older or diverged revision, or a failed comparison, does not publish",
@@ -1315,6 +1355,10 @@ try:
           and newer(live("behind", title="Software tracker")) == "publish=false")
     check("tracker.yml newer: reads no page (the CDN may serve it stale), only GitHub's records",
           "curl" not in script_ and "github.io" not in script_)
+    check("tracker.yml: the deploy-pages step has the name the newer checks look for",
+          re.search(r"- id: deployment\n\s+name: Deploy to GitHub Pages\n\s+if: steps\.newer\.outputs\.publish == "
+                    r"'true'\n\s+uses: actions/deploy-pages@", deploy_steps) is not None
+          and 'select(.name == "Deploy to GitHub Pages"' in script_)
     check("tracker.yml: the run's title names the revision it collects, as the newer checks read it",
           "run-name: Software tracker ${{ github.event.workflow_run.head_sha || github.sha }}\n" in wf)
 finally:

@@ -67,37 +67,38 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          # The published revision, from GitHub's own record (not the page,
+          # The published revision, from GitHub's own records (not the page,
           # which the Pages CDN may serve stale): the newest github-pages
-          # deployment whose latest status is a success, the run that made
-          # it (its log URL), and that run's title, which names the revision
-          # it collected (run-name). A run titled otherwise (one from before
-          # run-name) counts as the deployment's own commit.
+          # deployment, over the whole history, whose latest status is a
+          # success and whose job's deploy-pages step ran and succeeded (a
+          # deploy job that skipped it, not being newer, still records a
+          # successful deployment, which published nothing); then the run
+          # that made it (its log URL), and that run's title, which names
+          # the revision it collected (run-name). A run titled otherwise
+          # (one from before run-name) counts as the deployment's own commit.
           live=""; status=""; err=""
-          deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=30" --jq '.[] | "\(.id) \(.sha)"') || err="the deployments could not be listed"
-          n=0
+          deps=$(gh api --paginate "repos/$REPO/deployments?environment=github-pages&per_page=100" --jq '.[] | "\(.id) \(.sha)"') || err="the deployments could not be listed"
           if [ -z "$err" ]; then
             while read -r id dsha; do
               [ -n "$id" ] || continue
-              n=$((n + 1))
               st=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0] | "\(.state) \(.log_url)"') || { err="deployment $id's status could not be read"; break; }
               [ "${st%% *}" = success ] || continue
               # (dsha first: each [[ =~ ]] resets BASH_REMATCH.)
-              if [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] && [[ "${st#* }" =~ /actions/runs/([0-9]+)(/|$) ]]; then
-                title=$(gh api "repos/$REPO/actions/runs/${BASH_REMATCH[1]}" --jq .display_title) || { err="deployment $id's run could not be read"; break; }
-                if [[ "$title" =~ ^Software\ tracker\ ([0-9a-f]{40})$ ]]; then live=${BASH_REMATCH[1]}; else live=$dsha; fi
-              else
-                err="deployment $id names no run or commit"
+              if ! [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] || ! [[ "${st#* }" =~ /actions/runs/([0-9]+)/job/([0-9]+)(/|$) ]]; then
+                err="deployment $id names no run, job or commit"; break
               fi
+              run=${BASH_REMATCH[1]}; job=${BASH_REMATCH[2]}
+              ran=$(gh api "repos/$REPO/actions/jobs/$job" --jq '[.steps[] | select(.name == "Deploy to GitHub Pages" or (.name | startswith("Run actions/deploy-pages@"))) | .conclusion] | join(" ")') || { err="deployment $id's job could not be read"; break; }
+              [ "$ran" = success ] || continue
+              title=$(gh api "repos/$REPO/actions/runs/$run" --jq .display_title) || { err="deployment $id's run could not be read"; break; }
+              if [[ "$title" =~ ^Software\ tracker\ ([0-9a-f]{40})$ ]]; then live=${BASH_REMATCH[1]}; else live=$dsha; fi
               break
             done <<< "$deps"
           fi
           if [ -n "$err" ]; then
             publish=false; why="$err: nothing to publish"
-          elif [ -z "$live" ] && [ "$n" -lt 30 ]; then
-            publish=true; why="nothing is published yet"
           elif [ -z "$live" ]; then
-            publish=false; why="no successful deployment among the newest 30: nothing to publish"
+            publish=true; why="nothing is published yet (no deployment that ran deploy-pages)"
           elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
             publish=true; why=""
           else
@@ -206,37 +207,38 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          # The published revision, from GitHub's own record (not the page,
+          # The published revision, from GitHub's own records (not the page,
           # which the Pages CDN may serve stale): the newest github-pages
-          # deployment whose latest status is a success, the run that made
-          # it (its log URL), and that run's title, which names the revision
-          # it collected (run-name). A run titled otherwise (one from before
-          # run-name) counts as the deployment's own commit.
+          # deployment, over the whole history, whose latest status is a
+          # success and whose job's deploy-pages step ran and succeeded (a
+          # deploy job that skipped it, not being newer, still records a
+          # successful deployment, which published nothing); then the run
+          # that made it (its log URL), and that run's title, which names
+          # the revision it collected (run-name). A run titled otherwise
+          # (one from before run-name) counts as the deployment's own commit.
           live=""; status=""; err=""
-          deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=30" --jq '.[] | "\(.id) \(.sha)"') || err="the deployments could not be listed"
-          n=0
+          deps=$(gh api --paginate "repos/$REPO/deployments?environment=github-pages&per_page=100" --jq '.[] | "\(.id) \(.sha)"') || err="the deployments could not be listed"
           if [ -z "$err" ]; then
             while read -r id dsha; do
               [ -n "$id" ] || continue
-              n=$((n + 1))
               st=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0] | "\(.state) \(.log_url)"') || { err="deployment $id's status could not be read"; break; }
               [ "${st%% *}" = success ] || continue
               # (dsha first: each [[ =~ ]] resets BASH_REMATCH.)
-              if [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] && [[ "${st#* }" =~ /actions/runs/([0-9]+)(/|$) ]]; then
-                title=$(gh api "repos/$REPO/actions/runs/${BASH_REMATCH[1]}" --jq .display_title) || { err="deployment $id's run could not be read"; break; }
-                if [[ "$title" =~ ^Software\ tracker\ ([0-9a-f]{40})$ ]]; then live=${BASH_REMATCH[1]}; else live=$dsha; fi
-              else
-                err="deployment $id names no run or commit"
+              if ! [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] || ! [[ "${st#* }" =~ /actions/runs/([0-9]+)/job/([0-9]+)(/|$) ]]; then
+                err="deployment $id names no run, job or commit"; break
               fi
+              run=${BASH_REMATCH[1]}; job=${BASH_REMATCH[2]}
+              ran=$(gh api "repos/$REPO/actions/jobs/$job" --jq '[.steps[] | select(.name == "Deploy to GitHub Pages" or (.name | startswith("Run actions/deploy-pages@"))) | .conclusion] | join(" ")') || { err="deployment $id's job could not be read"; break; }
+              [ "$ran" = success ] || continue
+              title=$(gh api "repos/$REPO/actions/runs/$run" --jq .display_title) || { err="deployment $id's run could not be read"; break; }
+              if [[ "$title" =~ ^Software\ tracker\ ([0-9a-f]{40})$ ]]; then live=${BASH_REMATCH[1]}; else live=$dsha; fi
               break
             done <<< "$deps"
           fi
           if [ -n "$err" ]; then
             publish=false; why="$err: nothing to publish"
-          elif [ -z "$live" ] && [ "$n" -lt 30 ]; then
-            publish=true; why="nothing is published yet"
           elif [ -z "$live" ]; then
-            publish=false; why="no successful deployment among the newest 30: nothing to publish"
+            publish=true; why="nothing is published yet (no deployment that ran deploy-pages)"
           elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
             publish=true; why=""
           else
@@ -284,37 +286,38 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          # The published revision, from GitHub's own record (not the page,
+          # The published revision, from GitHub's own records (not the page,
           # which the Pages CDN may serve stale): the newest github-pages
-          # deployment whose latest status is a success, the run that made
-          # it (its log URL), and that run's title, which names the revision
-          # it collected (run-name). A run titled otherwise (one from before
-          # run-name) counts as the deployment's own commit.
+          # deployment, over the whole history, whose latest status is a
+          # success and whose job's deploy-pages step ran and succeeded (a
+          # deploy job that skipped it, not being newer, still records a
+          # successful deployment, which published nothing); then the run
+          # that made it (its log URL), and that run's title, which names
+          # the revision it collected (run-name). A run titled otherwise
+          # (one from before run-name) counts as the deployment's own commit.
           live=""; status=""; err=""
-          deps=$(gh api "repos/$REPO/deployments?environment=github-pages&per_page=30" --jq '.[] | "\(.id) \(.sha)"') || err="the deployments could not be listed"
-          n=0
+          deps=$(gh api --paginate "repos/$REPO/deployments?environment=github-pages&per_page=100" --jq '.[] | "\(.id) \(.sha)"') || err="the deployments could not be listed"
           if [ -z "$err" ]; then
             while read -r id dsha; do
               [ -n "$id" ] || continue
-              n=$((n + 1))
               st=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0] | "\(.state) \(.log_url)"') || { err="deployment $id's status could not be read"; break; }
               [ "${st%% *}" = success ] || continue
               # (dsha first: each [[ =~ ]] resets BASH_REMATCH.)
-              if [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] && [[ "${st#* }" =~ /actions/runs/([0-9]+)(/|$) ]]; then
-                title=$(gh api "repos/$REPO/actions/runs/${BASH_REMATCH[1]}" --jq .display_title) || { err="deployment $id's run could not be read"; break; }
-                if [[ "$title" =~ ^Software\ tracker\ ([0-9a-f]{40})$ ]]; then live=${BASH_REMATCH[1]}; else live=$dsha; fi
-              else
-                err="deployment $id names no run or commit"
+              if ! [[ "$dsha" =~ ^[0-9a-f]{40}$ ]] || ! [[ "${st#* }" =~ /actions/runs/([0-9]+)/job/([0-9]+)(/|$) ]]; then
+                err="deployment $id names no run, job or commit"; break
               fi
+              run=${BASH_REMATCH[1]}; job=${BASH_REMATCH[2]}
+              ran=$(gh api "repos/$REPO/actions/jobs/$job" --jq '[.steps[] | select(.name == "Deploy to GitHub Pages" or (.name | startswith("Run actions/deploy-pages@"))) | .conclusion] | join(" ")') || { err="deployment $id's job could not be read"; break; }
+              [ "$ran" = success ] || continue
+              title=$(gh api "repos/$REPO/actions/runs/$run" --jq .display_title) || { err="deployment $id's run could not be read"; break; }
+              if [[ "$title" =~ ^Software\ tracker\ ([0-9a-f]{40})$ ]]; then live=${BASH_REMATCH[1]}; else live=$dsha; fi
               break
             done <<< "$deps"
           fi
           if [ -n "$err" ]; then
             publish=false; why="$err: nothing to publish"
-          elif [ -z "$live" ] && [ "$n" -lt 30 ]; then
-            publish=true; why="nothing is published yet"
           elif [ -z "$live" ]; then
-            publish=false; why="no successful deployment among the newest 30: nothing to publish"
+            publish=true; why="nothing is published yet (no deployment that ran deploy-pages)"
           elif status=$(gh api "repos/$REPO/compare/$live...$SHA" --jq .status) && { [ "$status" = ahead ] || [ "$status" = identical ]; }; then
             publish=true; why=""
           else
@@ -325,6 +328,10 @@ jobs:
       # Here rather than in build, which runs with read-only permissions.
       - if: steps.newer.outputs.publish == 'true'
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      # Named: the `newer` checks find this step, by name, in the job of
+      # each successful deployment, to tell a real publication from a job
+      # that skipped it.
       - id: deployment
+        name: Deploy to GitHub Pages
         if: steps.newer.outputs.publish == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -496,6 +496,11 @@ def main(argv=None):
     cache = os.path.realpath(os.environ.get("BENCH_CACHE", os.path.join(REPO, ".cache", "bench")))
     os.environ["BENCH_CACHE"] = cache
     br = load_bench_run()
+    # As bench/run.py does: no variable that changes a compiler's options
+    # behind its command line (Clang's CCC_OVERRIDE_OPTIONS) reaches the
+    # compilers, so each level is the level its results are shown under.
+    for v in br.UNSET_ENV:
+        os.environ.pop(v, None)
     specs = tomlsubset.load(a.programs)["program"]
     if a.only:
         names = set(a.only.split(","))

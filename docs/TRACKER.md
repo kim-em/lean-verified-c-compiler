@@ -35,7 +35,9 @@ python3 -I scripts/tracker/generate.py --results results.json --bench bench/resu
 ```
 
 `collect.py` first verifies the cached inputs it uses (`bench/fetch.sh
---verify-only`). Then it compiles each source of each program separately
+--verify-only`), and removes from its environment the variables that
+change a compiler's options behind its command line, as `bench/run.py`
+does (`UNSET_ENV`: Clang's `CCC_OVERRIDE_OPTIONS`). Then it compiles each source of each program separately
 with `-c`, with each compiler at each level, and times it (`--reps N`
 keeps the fastest of N; the default is 1). A program *compiles* with
 `lean-cc` when every unit compiles and, for programs that link (the
@@ -131,7 +133,8 @@ time*).
 
 These come from `bench/run.py` results files (`docs/BENCHMARKS.md`), given
 with `--bench`. Each file is keyed by its compiler (`lean-cc`, `gcc`,
-`clang`, from `cc` and `cc_version`) and its `-O` level. A timed file
+`clang`: from the version banner `cc_version` when it names one, else
+from the driver's name `cc`, if that names exactly one) and its `-O` level. A timed file
 gives runtimes and sizes, and a `--size-only` file gives sizes only. The
 page shows `lean-cc -O1`'s median against each baseline level, and its
 total loadable size (`exe.load_memsz`) against gcc `-O1` and `-Os`. A
@@ -245,16 +248,19 @@ or cancelled CI run builds nothing. Otherwise a first job checks that the
 run's revision is newer than the published one, which is read from
 GitHub's own records rather than from the page (the Pages CDN may serve a
 stale `results.json` whatever the query string): the newest `github-pages`
-deployment whose latest status is a success, the workflow run that made
-it (from the status's log URL), and that run's title, which names the
+deployment, over the whole history, whose latest status is a success and
+whose job's `deploy-pages` step (named `Deploy to GitHub Pages`) ran and
+succeeded (a deploy job that skipped it, not being newer, still records a
+successful deployment, which published nothing); the workflow run that
+made it (from the status's log URL), and that run's title, which names the
 revision it collected (`run-name: Software tracker <sha>`; a run titled
 otherwise, from before `run-name`, counts as the deployment's own
 commit). That revision must be the run's revision or an ancestor of it
 (GitHub's compare API: `identical` or `ahead`), or nothing is published
-yet (no successful deployment). An older or diverged revision, a failed
-comparison, or a published revision that cannot be read (any API error,
-a deployment that names no run, no success among the newest 30
-deployments) builds and publishes nothing: freshness unknown fails closed, and
+yet (no deployment that ran `deploy-pages`). An older or diverged
+revision, a failed comparison, or a published revision that cannot be
+read (any API error, a successful deployment that names no run or job)
+builds and publishes nothing: freshness unknown fails closed, and
 the next run tries again. A revision that `main` has since passed still publishes if
 nothing newer has, so a busy `main`, whose newest commits may not have
 results yet, never starves the page. Builds are grouped by revision: a

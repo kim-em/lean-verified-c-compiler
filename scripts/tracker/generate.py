@@ -198,6 +198,23 @@ def clang_config_ruled_out(b, cflags):
     return re.fullmatch(r"clang(-[0-9]+)?", os.path.basename(exe)) is not None
 
 
+def compiler_of(b):
+    """The compiler of results file B: from its version banner
+    (`cc_version`, the driver's own --version) when that names one, since
+    a driver may be run under any name (a Clang called `lean-cc-clang`);
+    from the driver's name only when the banner names none."""
+    ver = str(b.get("cc_version", ""))
+    if ver.startswith("lean-cc"):
+        return "lean-cc"
+    if re.search(r"\bclang version \d", ver):
+        return "clang"
+    if ver.startswith("gcc") or "(GCC)" in ver:
+        return "gcc"
+    cc = os.path.basename(str(b.get("cc", "")))
+    hits = [c for c in ("lean-cc", "clang", "gcc") if c in cc]
+    return hits[0] if len(hits) == 1 else None
+
+
 def bench_key(b):
     """(compiler, level) of a bench/run.py results file, or None if the
     compiler is not one the page shows, its command is not a single program
@@ -213,15 +230,8 @@ def bench_key(b):
         return None  # an option off the allowlist: its effect on the level is not known
     if split_flags(ldflags)[0] is not None:
         return None  # an -O on the link line only, after cflags': not one level
-    cc = os.path.basename(str(b.get("cc", "")))
-    ver = str(b.get("cc_version", ""))
-    if "lean-cc" in cc or ver.startswith("lean-cc"):
-        comp = "lean-cc"
-    elif "clang" in cc or "clang" in ver:
-        comp = "clang"
-    elif "gcc" in cc or ver.startswith("gcc"):
-        comp = "gcc"
-    else:
+    comp = compiler_of(b)
+    if comp is None:
         return None
     if comp == "clang" and not clang_config_ruled_out(b, cflags):
         return None
