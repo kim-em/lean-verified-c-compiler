@@ -541,7 +541,7 @@ def aggBits (b : BlockId) (off n : Nat) : Footprint :=
 /-- The bits of a whole write of the `n` bytes at offset `off` of object
 `b` (`Red.assignAgg`), as `aggBits` numbers them: one write per bit, so
 that the store conflicts with an unsequenced access to any bit-field
-member it overlaps (C17 6.5p2: `(s = t) + s.a`). -/
+member it overlaps (C17 6.5p2: `g(s = t, s.a)`). -/
 def aggBitWrites (b : BlockId) (off n : Nat) : Footprint :=
   (List.range (8 * n)).map fun j => ⟨true, b, bfTouchBase + 8 * off + j, 1, false, false, true⟩
 
