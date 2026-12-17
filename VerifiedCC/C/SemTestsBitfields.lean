@@ -1273,7 +1273,7 @@ theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Optio
   · intro h
     cases h with
     | initZeroBF => exact ⟨_, rfl⟩
-    | initZeroBFUB hbf _ hn =>
+    | initZeroBFUB hbf _ _ hn =>
       cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
       exact (hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩).elim
     | initZero hsub => rw [ha] at hsub; cases hsub
@@ -1331,13 +1331,24 @@ theorem memFr_no_bfwrite : ¬ ∃ m', memFr.BFWrite bfA 0 0 0 m' := by
     | fragDead hnl => exact hnl ⟨tgtBlk, rfl, rfl⟩
     | other h => exact h _ _ rfl
 
+/-- The kept byte's fragment is within its block (`FragsInBlock`): the
+write fails only at the reveal. -/
+theorem memFr_frags : ∀ blk, memFr.blocks 0 = some blk →
+    memFr.FragsInBlock (bfKept bfA 0 (Mem.bfBytes blk bfA 0)) := by
+  intro blk hb p i hm _
+  simp only [memFr, ↓reduceIte, Option.some.injEq] at hb; subst hb
+  have hk : bfKept bfA 0 (Mem.bfBytes blkFr bfA 0) = [.frag (.blk 2 0) 0] := by rfl
+  rw [hk, List.mem_singleton] at hm
+  cases hm
+  exact ⟨tgtBlk, rfl, by decide⟩
+
 /-- **The zero step of a bit-field whose write cannot expose a kept
 fragment's block is undefined** (`Step.initZeroBFUB`, restriction 1 (b),
 issue #309): no address is left below the bound for block 2. With
 `memB [7]` instead, the step is the write (`bf_init_head_only`). -/
 theorem bf_zero_place_ub (E : EnvSpec) (log : List Event) (k : Cont) :
     Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] memFr) none .wrong :=
-  .initZeroBFUB rfl ⟨blkFr, rfl, rfl, rfl, by decide⟩ memFr_no_bfwrite
+  .initZeroBFUB rfl ⟨blkFr, rfl, rfl, rfl, by decide⟩ memFr_frags memFr_no_bfwrite
 
 /-- **An ordinary zero step of a bit-field is not undefined**: in
 `memB [7]` the field's write exists, so `Step.initZeroBFUB` does not
@@ -1347,12 +1358,43 @@ theorem bf_zero_not_ub (E : EnvSpec) (log : List Event) (k : Cont) :
   have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
   intro h
   cases h with
-  | initZeroBFUB hbf _ hn =>
+  | initZeroBFUB hbf _ _ hn =>
     cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
     exact hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩
   | initZeroVolUB hsub => rw [ha] at hsub; cases hsub
 
 def outerTy : QualType := .mk (.composite 2) {} none
+
+/-- `blkFr` with its fragment two bytes into block 2, beyond the end of
+that one-byte object. -/
+def blkOob : Block := { blkB [] with contents := fun j => if j = 0 then .frag (.blk 2 2) 0 else .int 0 }
+
+def memOob : Mem :=
+  { blocks := fun b => if b = 0 then some blkOob else if b = 1 then some fillBlk else if b = 2 then some tgtBlk
+      else none, next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- The kept byte's fragment is beyond its block's end (`FragsInBlock`
+fails): its write fails at `PtrToInt`'s offset check, not for want of an
+address. -/
+theorem memOob_frags : ¬ memOob.FragsInBlock (bfKept bfA 0 (Mem.bfBytes blkOob bfA 0)) := by
+  intro h
+  have hk : bfKept bfA 0 (Mem.bfBytes blkOob bfA 0) = [.frag (.blk 2 2) 0] := by rfl
+  obtain ⟨blk, hb, hle⟩ := h (.blk 2 2) 0 (by rw [hk]; exact List.mem_singleton_self _) ⟨tgtBlk, rfl, rfl⟩
+  simp [memOob] at hb; subst hb; simp [tgtBlk] at hle
+
+/-- **A zero step of a bit-field whose kept fragment is beyond its block
+is not undefined** (`Step.initZeroBFUB` asks `FragsInBlock`, issue #309):
+the write fails at the offset check, which is no exhaustion (mutant
+`rf-initzerobf-inblock`). -/
+theorem bf_zero_oob_not_ub (E : EnvSpec) (log : List Event) (k : Cont) :
+    ¬ Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] memOob) none .wrong := by
+  have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
+  intro h
+  cases h with
+  | initZeroBFUB hbf _ hfr _ =>
+    cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
+    exact memOob_frags (hfr blkOob rfl)
+  | initZeroVolUB hsub => rw [ha] at hsub; cases hsub
 
 /-- A `struct Outer` object holding the bytes `bs` (then zeros). -/
 def blkO (bs : List Nat) : Block :=

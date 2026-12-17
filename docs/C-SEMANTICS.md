@@ -6985,8 +6985,8 @@ violation makes the response impossible (the spike's rule). A read of a
 shared byte that holds a fragment of a pointer (copied there byte by
 byte, C17 6.2.6.1p4, 7.24.2.1) must expose the fragment's block, then
 share what it reaches (`ReadOK`; a fragment of a dead block's pointer
-needs no exposure). If the byte cannot be exposed
-(`EnvPlaceFail.readExpose`), or, after the exposure and a byte value
+needs no exposure). If the byte, a fragment within its block
+(`Mem.FragsInBlock`), cannot be exposed (`EnvPlaceFail.readExpose`), or, after the exposure and a byte value
 `ReadOK` accepts, the sharing closure cannot be taken (`readClosure`,
 for a read of any shared byte: a lone fragment of `&x` exposes `x`,
 whose whole pointer to `y` must then be shared, and `y` has no room),
@@ -10296,12 +10296,15 @@ justified*):
    * the zero initialisations that must reveal: `Step.initZeroVolUB`, of
      a volatile object (`init_zero_vol_full_ub`), and `Step.initZeroBFUB`
      and `RedUB.litZeroBFUB`, of a bit-field whose write keeps bits of a
-     byte holding a pointer fragment; and the explicit bit-field
+     byte holding a pointer fragment within its block (`FragsInBlock`;
+     a fragment beyond its block's end fails at `PtrToInt`'s offset
+     check, which is no exhaustion, and these rules do not take it); and the explicit bit-field
      initialisations, `Step.initBFUB` and `RedUB.litStoreBFUB`, whose
      write fails for the same reason;
    * `Step.asmPlaceUB` and `Step.asmS0PlaceUB`;
    * `Step.envPlaceUB`, for an environment response with a read whose
-     exposure fails, or whose sharing closure fails after it.
+     exposure of a fragment within its block fails, or whose sharing
+     closure fails after it.
 
    The resource fallbacks fire only when no choice succeeds; the
    per-placement rules stay per-placement (*Lazy addresses*, #375). It

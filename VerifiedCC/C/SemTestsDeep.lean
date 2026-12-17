@@ -379,7 +379,10 @@ fragment of a pointer to an object with no address left, and its
 contract allows that. -/
 theorem env_read_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (v : BitVec 8) :
     Step SemTests.L2 {} log (.wait [gFrame c k a] mFr) (some (.envStep [.read (Mem.addrBound - 8) v])) .wrong := by
-  refine .envPlaceUB rfl trivial ⟨_, _, _, _, _, _, _, _, _, rfl⟩ (.readExpose mFr_shared_at fun ⟨m₁, he⟩ => ?_)
+  refine .envPlaceUB rfl trivial ⟨_, _, _, _, _, _, _, _, _, rfl⟩ (.readExpose mFr_shared_at
+    (fun p i hm _ => by
+      simp only [fragSh, ↓reduceIte, List.mem_singleton] at hm; cases hm; exact ⟨oneBlk, rfl, by decide⟩)
+    fun ⟨m₁, he⟩ => ?_)
     fun ⟨m', h⟩ => ?_
   · exact mFr_no_expose _ ⟨m₁, by simpa [fragSh] using he⟩
   · cases h with
@@ -655,7 +658,7 @@ theorem env_read_closure_wrong_byte (log : List Event) (c : ExprCont) (k : Cont)
   | envPlaceUB he _ _ hf _ =>
     simp only [envRespOps, Option.some.injEq] at he; subst he
     cases hf with
-    | readExpose hsa hne =>
+    | readExpose hsa _ hne =>
       obtain ⟨rfl, rfl, rfl⟩ := rc_sharedAt hsa
       exact hne ⟨_, rc_expose_ok⟩
     | readClosure hsa hex hb _ =>
@@ -665,6 +668,54 @@ theorem env_read_closure_wrong_byte (log : List Event) (c : ExprCont) (k : Cont)
       · exact hv (Option.some.inj hb).symm
       · cases hb
     | read _ hr => cases hr
+
+/-- `fragSh` with its fragment two bytes into block 2, beyond the end of
+that one-byte object. -/
+def fragOob : Block := { ptrSh with contents := fun i => if i = 0 then .frag (.blk 2 2) 0 else .int 0 }
+
+def mOob : Mem :=
+  { blocks := fun b => if b = 0 then some bigSh else if b = 1 then some fragOob else if b = 2 then some oneBlk
+      else none, next := 3, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- Exposing the fragment fails at `PtrToInt`'s offset check. -/
+theorem mOob_no_expose : ¬ ∃ m₁, mOob.ExposeFrags [.frag (.blk 2 2) 0] m₁ := by
+  rintro ⟨m₁, h⟩
+  cases h with
+  | fragLive _ hp _ =>
+    cases hp with
+    | blk hb hle _ => simp [mOob, Mem.norm] at hb; subst hb; simp [oneBlk] at hle
+  | fragDead hnl => exact hnl ⟨oneBlk, rfl, rfl⟩
+  | other h => exact h _ _ rfl
+
+/-- The only shared byte at `2 ^ 47 - 8` is `fragOob`'s first. -/
+theorem oob_sharedAt {b : BlockId} {blk : Block} {base : Nat}
+    (h : Mem.SharedAt mOob (Mem.addrBound - 8) b blk base) : blk.contents (Mem.addrBound - 8 - base) = .frag (.blk 2 2) 0 := by
+  obtain ⟨hb, -, -, hsh, ha, hle, hlt⟩ := h
+  rcases b with _ | _ | _ | b
+  · simp [mOob] at hb; subst hb; simp [bigSh] at ha; subst ha; simp [bigSh, Mem.addrBound] at hlt
+  · simp [mOob] at hb; subst hb; simp [fragOob, ptrSh] at ha; subst ha; simp [fragOob]
+  · simp [mOob] at hb; subst hb; simp [oneBlk] at hsh
+  · simp [mOob] at hb
+
+/-- **An environment read of a fragment beyond its block is not
+undefined** (`EnvPlaceFail.readExpose` asks `FragsInBlock`, issue
+#309): the exposure fails at the offset check, which is no exhaustion,
+so the response is not `envPlaceUB` (mutant `rf-envplace-inblock`). -/
+theorem env_read_oob_not_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (v : BitVec 8) :
+    ¬ Step SemTests.L2 {} log (.wait [gFrame c k a] mOob) (some (.envStep [.read (Mem.addrBound - 8) v])) .wrong := by
+  intro h
+  cases h with
+  | envPlaceUB he _ _ hf _ =>
+    simp only [envRespOps, Option.some.injEq] at he; subst he
+    cases hf with
+    | readExpose hsa hfr _ =>
+      rw [oob_sharedAt hsa] at hfr
+      obtain ⟨blk, hb, hle⟩ := hfr (.blk 2 2) 0 (List.mem_singleton_self _) ⟨oneBlk, rfl, rfl⟩
+      simp [mOob, Mem.norm] at hb; subst hb; simp [oneBlk] at hle
+    | readClosure hsa hex _ _ => rw [oob_sharedAt hsa] at hex; exact mOob_no_expose ⟨_, hex⟩
+    | read hr _ =>
+      obtain ⟨b, blk, base, m₁, hsa, hex, -⟩ := hr
+      rw [oob_sharedAt hsa] at hex; exact mOob_no_expose ⟨_, hex⟩
 
 /-- A shared byte holding the integer 7, at 1. -/
 def intSh : Block :=
