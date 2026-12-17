@@ -841,8 +841,9 @@ with checksums, and never commit it.
      The test is evidence of robustness, not a verified bootstrap.
    - This test needs the header and compiler support that milestone 14
      lists for `lean.h` and Lean's emitted C (*Prerequisites* there:
-     `noreturn` intake, declarations without a prototype, atomics, TLS,
-     `<math.h>`), which must land before
+     `noreturn` intake, declarations without a prototype, static
+     flexible-array initialisers, atomics, TLS, `<math.h>`), which must
+     land before
      it exits; it does not wait for milestone 14's other parts
      (frozen-AST replay, Lake's shared-library checks).
    - From milestone 14, the emitted C of a pinned Lean package is a
@@ -1246,7 +1247,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       semantics does. The library's `memcpy` contract is therefore
       restricted: its `pre` requires the source bytes to be fully
       defined and to hold no pointer fragment, a documented "less defined
-      than C" point, until a provenance- and definedness-preserving copy
+      than C" point. A fragment of a revealed pointer can have the same
+      byte and definedness as integer data, so the contract view keeps a
+      per-byte fragment tag (carried by AbiMatch as ghost data, like the
+      definedness mask) that `pre` can test, until a provenance- and definedness-preserving copy
       operation exists (a follow-up). Code that copies pointers or
       padding uses the compiled `memcpy` builtin instead.
       Exit: a glibc library (`malloc`, `calloc`, `free`, `memcpy`,
@@ -1390,8 +1394,15 @@ frontend, report it to `lean-c-frontend` as an issue.
       `lean-cc -c` in a pinned-environment mode that preprocesses with
       the frontend's built-in preprocessor and the same Env manifest,
       giving the same inputs and logical paths. That mode builds on the
-      driver's built-in-preprocessor path (#215), a prerequisite of this
-      slice; it is not compared against the host-preprocessor path. The
+      driver's built-in-preprocessor path (#215) and on the frontend's
+      `elaboratePinned`, a prerequisite of this slice; it is not compared
+      against the host-preprocessor path. An object it makes is still a
+      source-record object, and today's replay runs the host GCC
+      preprocessor in the recorded directory (`docs/DRIVER.md`), which can
+      change `__FILE__` or pick other headers. So its unit record names
+      the preprocessing mode and the Env manifest's identity, and replay
+      uses them, preprocessing through `elaboratePinned` as the
+      compilation did. The
       corpus includes a file that uses `__FILE__`.
     - **Lean-toolchain interop:**
       - `lean-cc` as Lake's C compiler for `extern_lib` and
@@ -1455,7 +1466,13 @@ frontend, report it to `lean-c-frontend` as an issue.
         include paths (`docs/DRIVER.md`). So cache reuse is bound to
         them: the artifact's trace includes those paths and the hashes of
         the files there, and a restore in a checkout where they are absent
-        or differ is not reused but rebuilt and checked fresh. Frozen
+        or differ is not reused but rebuilt and checked fresh. The same
+        holds one level down: Lake's `buildO` can reuse a cached object
+        whose source contents and trace arguments are identical after a
+        move, and a fresh link would then inherit the old paths from its
+        note. So the source-object compile job's trace includes the
+        recorded paths too, and the move test runs with the object cache
+        populated. Frozen
         units have only logical paths and replay anywhere. Tests cover a
         valid restore in the same checkout, a restore after moving the
         checkout (rebuilt, not reused) and the mismatch cases. The default link of a
@@ -1583,7 +1600,20 @@ frontend, report it to `lean-c-frontend` as an issue.
       without a prototype, called with no arguments and defined with no
       parameters, is a prerequisite (*Prerequisites*), tested on the
       unmodified emitted C of the fixture and of milestone 12's
-      bootstrap. Exit: the emitted C of a pinned small Lean
+      bootstrap. Relaxing the intake is not enough when the definition is
+      foreign (`lean_initialize_runtime_module` is the runtime's): no
+      compiled unit supplies a prototype, `Open.extOf` omits such a
+      declaration, and the image check takes its foreign-function
+      inventory from that interface (`docs/TRUST.md`). So the foreign
+      signature comes from a checked source, the Lean runtime's contract
+      library (`Contract.type`), and is used in both the target interface
+      and the image check. EmitC also emits static string objects with a
+      flexible-array initialiser (`.m_data = "hello"` in a
+      `lean_string_object`), even for a one-line `IO.println`, which the
+      frontend rejects today (`unsupported.flexible-init`). Static
+      flexible-array initialisers are a prerequisite too: their
+      elaboration in the frontend (a `[from lean-verified-c-compiler]`
+      request), object sizing, and verified lowering here. Exit: the emitted C of a pinned small Lean
       package compiles with `lean-cc` this way, the link inventory shows a
       `lean-cc` unit record for every emitted-C object, and the package's
       tests pass. Milestone 12's bootstrap test is the
@@ -1609,9 +1639,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         proof;
       - milestone 9's atomics, for C that includes `<stdatomic.h>`, and
         its TLS, for the runtime's `PT_TLS` in Lake's default link;
-      - declarations without a prototype in the intake, for EmitC's
-        empty parameter lists (*Lean's emitted C*), and the modelled
-        RELRO pages, for the Lake PIE link;
+      - declarations without a prototype in the intake, with foreign
+        signatures from the runtime's contract library, and static
+        flexible-array initialisers, for EmitC's output (*Lean's emitted
+        C*), and the modelled RELRO pages, for the Lake PIE link;
       - `noreturn` declarations in the intake: `lean.h` declares the
         `lean_internal_panic*` functions `LEAN_NORETURN`
         (`__attribute__((noreturn))`), and `Slice.checkFunction` refuses
@@ -1625,7 +1656,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         elementwise min/max builtins are advertised, `lean.h` includes
         it, and the toolchain's bundled sysroot lacks it. The fixtures
         take it from a pinned external header root, the host's glibc
-        headers, hashed (decision 64). The fallback, `isnan` and
+        headers, hashed (decision 64). Hashing detects drift but cannot
+        supply the expected headers on another host or after a runner
+        image update, so CI provisions the pinned tree (the transitive
+        set `<math.h>` reaches, `bits/` headers included, from a pinned
+        package version fetched by hash), as for any pinned CI input; a
+        local host whose headers differ gets the error naming the file. The fallback, `isnan` and
         `signbit` from the floats slice, is tested. Advertising the
         builtins instead would need both the frontend's optional support
         (frontend milestone 16) and lowering here;
