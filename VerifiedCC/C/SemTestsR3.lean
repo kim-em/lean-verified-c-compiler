@@ -87,10 +87,8 @@ def longTy : QualType := .mk (.int .long) {} none
 
 def toLongNode : ExprNode := .conv .pointerToInt (.mk (.intConst 0) ptrTy .rvalue default) false false
 
-/-- No placement of an unrevealed `int x` puts its address out of the
-range of `long` (C11 6.3.2.3p6): every object lies below `2 ^ 47`, where
-the target maps memory, so every address `(long)&x` may convert is in
-range (and `RedUB.ptrToIntRange` never applies to it). -/
+/-- Every address `(long)&x` converts to is in the range of `long`
+(C17 6.3.2.3p6), so `RedUB.ptrToIntRange` never applies to it. -/
 theorem long_ptrToInt_defined (m' : Mem) (a : BitVec 64) (hp : intObj.PtrToInt (.blk 0 0) m' a) :
     InRange T .long a.toNat := by
   cases hp with

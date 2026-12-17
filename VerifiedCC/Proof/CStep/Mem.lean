@@ -540,8 +540,8 @@ theorem locOf_of_ptrAddr {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl)
       · cases h
     · cases h
 
-/-- In a memory with `MInv`, every comparison outcome is that of some
-placement that counts. -/
+/-- In a memory with `MInv`, every pointer equality outcome (`PtrEq`)
+is that of some placement that counts. -/
 theorem ptrEq_place {m : Mem} (hw : MInv m) {p q : Ptr} {r : Bool} (h : PtrEq m p q r) :
     ∃ pl, Placement m pl ∧ decide (locOf pl p = locOf pl q) = r := by
   obtain ⟨pl, hc⟩ := placement_of_consistent hw.consistent

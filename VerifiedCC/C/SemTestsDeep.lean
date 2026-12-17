@@ -38,9 +38,7 @@ docs/C-SEMANTICS.md, *Lazy addresses* and *Restrictions*, 1).
   one conversion completes though another does not is not
   `retOutShareUB` (`ret_choice_not_ub`).
 
-Mutants: `rf-initzerovol-ub`, `rf-asms0place-ub`, `rf-asmplace-ub`,
-`rf-retoutshare-ub`, `rf-retoutshare-demonic` and `rf-envplace-ub`
-(docs/design/MUTATIONS.md).
+The mutants these tests kill are listed in docs/design/MUTATIONS.md.
 -/
 
 namespace VerifiedCC.C.SemTestsDeep
@@ -145,7 +143,7 @@ theorem reveal_below_bound {m m' : Mem} {pl : BlockId → Nat} {b : BlockId} {bl
     rw [hb] at hb'; cases hb'
     exact hv.2.2.1
 
-/-- **`(long)&x` is below the bound**: converting a pointer into a block
+/-- **`(long)&x`**: converting a pointer into a block
 to an integer reveals the block's address (`Mem.PtrToInt`, `Expose`),
 which lies below `Mem.addrBound` with the whole block, as before issue
 #309; only unrevealed blocks may be placed above it. So the converted
@@ -335,7 +333,7 @@ theorem ret_out_share_ub (E : EnvSpec) (log : List Event) :
 /-- A shared eight-byte block at `2 ^ 47 - 8` whose first byte is one
 fragment of a pointer to block 2 and whose other bytes are integers. A
 lone fragment is not a pointer, so the call's sharing closure does not
-reach block 2 through it (C17 6.2.6.1p4). The byte is shared, but no
+reach block 2 through it (`Mem.WordReach`). The byte is shared, but no
 read of it succeeds: exposing the fragment needs block 2's address. -/
 def fragSh : Block := { ptrSh with contents := fun i => if i = 0 then .frag (.blk 2 0) 0 else .int 0 }
 
@@ -378,8 +376,7 @@ for is undefined** (`Step.envPlaceUB`, restriction 1 (b), issue #309).
 This is a step witness from a synthetic waiting state. During a call to
 `g`, the environment reads the shared byte at `2 ^ 47 - 8`, the lone
 fragment of a pointer to an object with no address left, and its
-contract allows that. The response is neither permitted (`EnvOps`) nor
-the environment's violation (`EnvBadOps`). -/
+contract allows that. -/
 theorem env_read_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (v : BitVec 8) :
     Step SemTests.L2 {} log (.wait [gFrame c k a] mFr) (some (.envStep [.read (Mem.addrBound - 8) v])) .wrong := by
   refine .envPlaceUB rfl trivial ⟨_, _, _, _, _, _, _, _, _, rfl⟩ (.readExpose mFr_shared_at fun ⟨m₁, he⟩ => ?_)
@@ -648,8 +645,8 @@ theorem env_read_closure_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Ac
 
 /-- **A read that disagrees with the byte exposure gives is not
 undefined** (`EnvPlaceFail.readClosure` asks `ReadOK`'s byte value,
-issue #309): the same read reporting any byte but 8 is impossible, not
-undefined (mutant `rf-envplace-closure-byte`). -/
+issue #309): the same read reporting any byte but 8 is not undefined
+(mutant `rf-envplace-closure-byte`). -/
 theorem env_read_closure_wrong_byte (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (v : BitVec 8)
     (hv : v ≠ 8) :
     ¬ Step SemTests.L2 {} log (.wait [gFrame c k a] mRc) (some (.envStep [.read 16 v])) .wrong := by
@@ -840,12 +837,14 @@ theorem ch_toAbi (a : Nat) (hv : mCh.ValidAddr 2 chX a) :
 closure** (`Step.retOutShareUB` is existential, restriction 1 (b), issue
 #309): returning `&x` from `mCh` to the environment may reveal `x` at
 12, after which `y` cannot be shared, or at 8, after which it can. The
-return, from a function that is not `_Noreturn`, is not undefined. With the rule asking only that some conversion
-fail (mutant `rf-retoutshare-demonic`), it would be. -/
+return, from a function that is not `_Noreturn`, is not undefined, and
+returning at 8 is a step. With the rule asking only that some conversion
+fail (mutant `rf-retoutshare-demonic`), it would be undefined. -/
 theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
     (∃ m₁ r, ToAbiRet SemTests.L2 (SemTests.L2.comps actP.unit) (SemTests.L2.enums actP.unit) mCh
         actP.fn.type.ret.ty.nonAtomic vCh m₁ r ∧ ¬ ∃ m₃, (m₁.freeAll Cont.stop.scopes).ExposeClosure [vCh] m₃) ∧
-      ¬ Step SemTests.L2 E log (.ret vCh .stop actP [] mCh) none .wrong := by
+      ¬ Step SemTests.L2 E log (.ret vCh .stop actP [] mCh) none .wrong ∧
+      ∃ r s, Step SemTests.L2 E log (.ret vCh .stop actP [] mCh) (some (.retOut r)) s := by
   have hP : ∀ {m : Mem} {pl}, m.blocks 1 = some chH → m.blocks 4 = some chZ → Mem.Consistent m pl →
       Mem.Placement m pl := fun h1 h4 hc => ⟨hc, fun h => absurd h (ch_unbounded h1 h4)⟩
   have hv : ∀ a, (a = 8 ∨ a = 12) → mCh.ValidAddr 2 chX a := by
@@ -875,7 +874,8 @@ theorem ret_choice_not_ub (E : EnvSpec) (log : List Event) :
         | rfl
         | (obtain ⟨blk', hb', hal⟩ := hrb.1
            simp [chExposed, Mem.update, mCh] at hb'; subst hb'; simp [chZ] at hal)
-  refine ⟨⟨_, _, ch_toAbi 12 (hv 12 (.inr rfl)), fun ⟨m₃, hc⟩ => chBad_no_closure ?_ hc⟩, fun h => ?_⟩
+  refine ⟨⟨_, _, ch_toAbi 12 (hv 12 (.inr rfl)), fun ⟨m₃, hc⟩ => chBad_no_closure ?_ hc⟩, fun h => ?_,
+    _, _, .retOut (fun _ _ _ _ _ h => nomatch h) hr8 (by simpa [Cont.scopes, Mem.freeAll] using hcl.choose_spec)⟩
   · exact ⟨rfl, rfl, ⟨true, false, rfl⟩, rfl, rfl, fun b hb => by
       simp [Mem.freeAll, Cont.scopes, chExposed, Mem.update, mCh, show b ≠ 0 by omega, show b ≠ 1 by omega,
         show b ≠ 2 by omega, show b ≠ 3 by omega, show b ≠ 4 by omega]⟩

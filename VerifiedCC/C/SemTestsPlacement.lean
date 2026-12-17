@@ -10,7 +10,7 @@ import VerifiedCCSpec.C.Args
 
 An unrevealed block may be placed above `Mem.addrBound`, but while the
 blocks of a memory fit below it together, only the bounded placements
-count (`Mem.Placement`), so these memories behave as before #309:
+count (`Mem.Placement`):
 
 * `two_holes_reveal`: a reveal of `x` does not take the hole `y` needs:
   it is at 4, and `y` can still be revealed (`ValidAddr`);

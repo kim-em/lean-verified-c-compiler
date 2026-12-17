@@ -536,14 +536,13 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
   | callInUB | exit | abort | envBad => trivial
   | emitCons | emitNil => exact hs
   | envIdle => exact hs
+  | initZeroVolUB | initZeroBFUB | envPlaceUB => trivial
   -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
   | asmS | asmS0 => simp [Progress.SInvAt, Progress.GoodSAt, Typed.stmt] at hsi
   | asmNext | asmEnter => simp [Progress.SInvAt, Progress.GoodCAt] at hsi
   | asmRet | asmStep => exact ((hs _ (List.mem_cons_self ..)) : False).elim
   | asmIdle => exact hs
   | asmConflictUB | asmUB | asmVolUB | asmS0UB | asmPlaceUB | asmS0PlaceUB | asmStoreUB | asmRetVolUB | asmBad | asmTrap => trivial
-  -- Undefined for want of addresses (issue #309), outside inline assembly.
-  | initZeroVolUB | initZeroBFUB | envPlaceUB => trivial
   | @envStep f args hist rt e c k a stk m ops m₁ =>
     intro g hg
     simp only [List.mem_cons] at hg

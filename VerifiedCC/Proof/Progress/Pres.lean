@@ -679,6 +679,9 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm', -⟩ := hs.pres (envOps_pres hops)
     exact hm'.recordEv (stk := .pending _ _ _ _ _ _ _ _ :: _) (.envStep _)
   | envBad => trivial
+  | initZeroVolUB => trivial
+  | initZeroBFUB => trivial
+  | envPlaceUB => trivial
   -- Inline assembly: the units the invariant holds of have no `asm` (`Typed`).
   | asmS =>
     simp [SInvAt, GoodSAt, Typed.stmt] at hs
@@ -694,10 +697,6 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | asmS0UB => trivial
   | asmPlaceUB => trivial
   | asmS0PlaceUB => trivial
-  -- Undefined for want of addresses (issue #309), outside inline assembly.
-  | initZeroVolUB => trivial
-  | initZeroBFUB => trivial
-  | envPlaceUB => trivial
   | asmRet => exact (hs.2.2 _ (List.mem_cons_self ..)).elim
   | asmStoreUB => trivial
   | asmRetVolUB => trivial
