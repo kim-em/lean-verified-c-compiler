@@ -400,6 +400,15 @@ theorem not_ok_cchar_void (v : Val) : ¬ VaArgOK L 0 ccharPtrTy.ty 0 voidPtrTy.t
   · cases h₁
   · cases h₁
 
+/-- **An aligned typedef's alignment is no qualifier** for the pointer
+exception: `AC *` for `typedef char AC __attribute__((aligned(8)))` read
+as `void *`, and back. -/
+theorem ok_aligned_char_void (v : Val) :
+    VaArgOK L 0 (.pointer (.mk (.int .char) { align := 8 } (some "AC"))) 0 voidPtrTy.ty v ∧
+      VaArgOK L 0 voidPtrTy.ty 0 (.pointer (.mk (.int .char) { align := 8 } (some "AC"))) v ∧
+      VaArgOK L 0 (.pointer (.mk .void { align := 8 } none)) 0 charPtrTy.ty v :=
+  ⟨.inr (.inr (.inr ⟨rfl, rfl⟩)), .inr (.inr (.inl ⟨rfl, rfl⟩)), .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
+
 theorem not_ok_uchar_char (v : Val) :
     ¬ VaArgOK L 0 ucharPtrTy.ty 0 charPtrTy.ty v ∧ ¬ VaArgOK L 0 charPtrTy.ty 0 ucharPtrTy.ty v := by
   constructor

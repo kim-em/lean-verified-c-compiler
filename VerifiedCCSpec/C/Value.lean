@@ -223,8 +223,9 @@ structure EnumCmp where
 enumerated types: an enumerated type is changed by the default argument
 promotions as its compatible integer type is (C17 6.3.1.1p1: an
 enumerated type has its compatible type's rank, so it promotes to `int`
-or `unsigned int`, 6.3.1.1p2, which it is compatible with exactly when
-its compatible type is one of these), an atomic one as its non-atomic
+or `unsigned int` when that rank is at most `int`'s, 6.3.1.1p2, which it
+is compatible with exactly when its compatible type is one of these, and
+is unchanged above it, as with `unsigned long`), an atomic one as its non-atomic
 type is (`promoChanges`), and one with no known compatible type counts
 as changed. So with `E`'s compatible type `unsigned int`, `int f();`
 and `int f(enum E x) { ... }` are compatible, as GCC has them; with

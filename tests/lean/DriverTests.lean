@@ -1925,8 +1925,22 @@ constant's value or name, or an array's constant length makes them not
 link. Unnamed bit-fields correspond one to one (widths `3, 3, 4` link
 with `4, 3, 3`, not with `3, 4, 4`), and an old-style definition with an
 `_Atomic short` parameter does not link with a prototype
-(`Linked.WF.knrProto`), one with `_Atomic int` or `_Atomic(int *)` does. -/
+(`Linked.WF.knrProto`), one with `_Atomic int` or `_Atomic(int *)` does.
+An unused `enum E f(void);` links with `unsigned f(void)` (6.7.2.2p4),
+not with `int f(void)`, and a union whose unnamed bit-field has an
+aligned typedef's type links with its members reordered. -/
 theorem link_compat_c17 : True := by
+  -- An enumerated type and its compatible integer type (C17 6.7.2.2p4,
+  -- `unsigned int` for `enum E { A }`): an unused `enum E f(void);`
+  -- links with `unsigned f(void)`, not with `int f(void)`.
+  run_tac expectEq (wfLinks? ["enum E { A }; enum E f(void);", "unsigned f(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["enum E { A }; enum E f(void);", "int f(void) { return 0; }"]) (some (false, false))
+  -- An aligned typedef's alignment is no qualifier, also in the keys the
+  -- check sorts a union's unnamed members by: the members in another
+  -- order still link.
+  run_tac expectEq (wfLinks? [
+    "typedef unsigned UI __attribute__((aligned(8))); union U { int a; UI : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { long b; int a; unsigned : 0; }; union U *get(void) { return 0; }"]) (some (true, true))
   run_tac expectEq (wfLinks? [compatEnum1, "enum e { C = 1, A = 0 }; enum e *get(void) { return 0; }"]) (some (false, false))
   -- A GNU forward declaration `enum e;` matches a complete `enum e` of its
   -- tag, not one of another tag.

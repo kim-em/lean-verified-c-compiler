@@ -3113,7 +3113,10 @@ activation has none.
     other a pointer to a character type (`va_arg_char_as_void`). C17 says
     "pointer to void" and "pointer to a character type", so both are
     unqualified: `const char *` read as `void *` is undefined
-    (`not_ok_cchar_void`; C23 allows qualified versions). `unsigned
+    (`not_ok_cchar_void`; C23 allows qualified versions); an aligned
+    typedef's alignment is no qualifier, so `AC *` for `typedef char AC
+    __attribute__((aligned(8)))` and `void *` agree
+    (`ok_aligned_char_void`). `unsigned
     __int128` corresponds to `__int128` (GCC's extended integer types).
     Compatibility is 6.2.7p1's (*Type compatibility*): `enum E *` read
     as `unsigned *` for an `E` whose compatible type is `unsigned int`
@@ -4887,9 +4890,10 @@ compatible type yet (6.7.2.2p4: it is incomplete until the closing
 brace), so it is compatible with no integer type. For the default
 argument promotions (6.7.6.3p15), an enumerated parameter is changed as
 its compatible type is (`promoChangesIn`: its rank is that type's,
-6.3.1.1p1, so it promotes to `int` or `unsigned int`, 6.3.1.1p2, which
-it is compatible with exactly when its compatible type is one of
-these): `int f();` and `int f(enum e x) { ... }` are compatible, as GCC
+6.3.1.1p1, so it promotes to `int` or `unsigned int` when that rank is
+at most `int`'s, 6.3.1.1p2, which it is compatible with exactly when its
+compatible type is one of these, and is left unchanged above it, as
+with `unsigned long`): `int f();` and `int f(enum e x) { ... }` are compatible, as GCC
 has them, and so with `_Atomic(enum e)`; with a packed `e` (`unsigned
 char`), not (`compat_enum_promo`). A structure that ends in a flexible
 array member (6.7.2.1p18) is compatible with one that ends in an array
@@ -5746,8 +5750,7 @@ that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
 startup memory, as no image of them can be loaded); enumerated types of different units,
 when both are complete, only with the same compatible integer type and
 use of a fixed underlying type (an incomplete `enum e;` matches any
-complete `enum e` with the same tag), and an enumerated type never with an integer type (*Type
-compatibility*); objects of an enumerated type (*Small constructs*);
+complete `enum e` with the same tag) (*Type compatibility*); objects of an enumerated type (*Small constructs*);
 volatile `nullptr_t` objects (*Small constructs*); objects declared with a type outside the slice (other
 than an unused declaration); no attributes, TLS or inline-only
 definitions, and no GNU `aligned(N)` on a defined function (the slice does
@@ -6228,6 +6231,21 @@ checked for compatibility (*Type compatibility*).
   does not paper over the frontend's layout: the fix is the frontend's.
   The intake refuses atomic types, so lean-cc does not reach this
   (DriverTests `link_compat_c17`).
+* Less defined than C17 for compatible structures of different layouts:
+  `CompMatch` asks compatible structures and unions for one size,
+  alignment and member offsets (a requirement of the model, *Type
+  compatibility*), so `struct S { char tag; char data[]; }` (size 1) and
+  the same with `char data[1]` (size 2) are not compatible here, though
+  6.2.7p1 and 6.7.6.2p6 make them so. Declarations of one object or
+  function with them do not link, a call between them is undefined
+  (`Step.callUB`), and so is a `va_arg(ap, struct S *)` in one unit of a
+  `struct S *` passed from the other (`VaArgOK`), although reading the
+  pointer touches no pointee. The intake refuses structures with a
+  flexible array member, so no compiled program reaches it
+  (`tests/intake/reject/flexarray-compat.c`, the unit with `char data[]`
+  of such a pair, `slice.member`). The layout requirement is to be
+  revisited with the typed blocks and subobject provenance of the
+  redesign (decisions 51 and 52).
 * More defined than C17 for members that differ only in an alignment
   specifier: `memberMatch` does not compare a member's recorded
   alignment, so `struct S { _Alignas(8) int x; long y; }` in an

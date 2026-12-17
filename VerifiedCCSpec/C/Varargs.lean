@@ -295,15 +295,18 @@ def vaCorrUnsigned : IntKind → Option IntKind
   | .int128 => some .uint128
   | _ => none
 
-/-- A pointer to unqualified `void`. -/
+/-- A pointer to unqualified `void` (C qualifiers: an aligned typedef's
+alignment, `Quals.align`, is none). -/
 def isVoidPtr : CType → Bool
-  | .pointer (.mk .void q _) => q == {}
+  | .pointer (.mk .void q _) => q.cvr == {}
   | _ => false
 
-/-- A pointer to an unqualified character type (C11 6.2.5p15). -/
+/-- A pointer to an unqualified character type (C11 6.2.5p15; as
+`isVoidPtr`, an aligned typedef's alignment is no qualifier: `AC *` for
+`typedef char AC __attribute__((aligned(8)))`). -/
 def isCharPtr : CType → Bool
   | .pointer (.mk (.int .char) q _) | .pointer (.mk (.int .schar) q _) | .pointer (.mk (.int .uchar) q _) =>
-      q == {}
+      q.cvr == {}
   | _ => false
 
 /-- `va_arg(ap, T)` in unit `u'` may read the argument of type `t` that

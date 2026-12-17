@@ -203,9 +203,10 @@ theorem corr_of_perm {g : Member → Member → Bool} {ms a : List Member} (hp :
     obtain ⟨σ, hσ, hl', ha'⟩ := ih₁ hl₁ ha₁
     exact ⟨σ, hσ.trans hσ₁, hl', ha'⟩
 
-/-- The qualifiers of a member's type, which `C.memberMatch` compares. -/
+/-- The C qualifiers of a member's type, which `C.memberMatch` compares
+(`Quals.cvr`: an aligned typedef's alignment takes no part). -/
 def qualKey : QualType → String
-  | .mk _ q _ => s!"{q.const}:{q.volatile}:{q.restrict}:{q.align}"
+  | .mk _ q _ => s!"{q.const}:{q.volatile}:{q.restrict}"
 
 /-- The key of a type that is not a structure or union: the type, but of
 an enumerated type its tag, which compatible ones share, or for one
