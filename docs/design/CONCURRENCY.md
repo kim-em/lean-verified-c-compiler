@@ -773,12 +773,8 @@ anyway; section 5.3 and 7.2 give the argument.
    cannot fail for memory (7.22.4.3p3 holds). A
    result departure: covered only as a memory-model execution (6.2).
    C-SEMANTICS anchor `c17-134`.
-37. **A successful non-null `free`, and `realloc(p, 0)`, read and
-   restore `errno`** (follows the pinned runtime), accesses C17 does not
-   give them (7.22.3p2). They have origin `env`, so a race they take
-   part in is excused (`envWrong`), and an execution that takes one is
-   outside the C17 corollary (6.2, a call's accesses). C-SEMANTICS
-   anchor `c17-135`.
+37. Removed by the round-125 ruling: not a departure (7.5p3 lets a
+   library call set `errno`; `free`'s read and restore of it is 2.2's).
 
 Tests for this section: deferred to PR C4a.
 
@@ -1687,11 +1683,12 @@ The contracts use them like this:
   null nor the base of a live ledger block is `wrong` (the program's UB,
   not `Mem.EnvBadOps.freeBad`); only a valid argument reaches the
   lifetime end and the release. **A successful non-null `free` reads and
-  restores `errno`**, as the pinned `__libc_free` does, by 2.3's rule
-  (`tlsPriv` before `errno` is shared, ordinary accesses after), with
-  origin `env`, since C17 gives `free` no such access (7.22.3p2): a race
-  with an unordered peer access of a shared `errno` is `envWrong` (3.3),
-  never the program's (departure 1.2.37).
+  restores `errno`**, as the pinned `__libc_free` does and 7.5p3
+  permits: accesses of the calling thread's own `errno` (7.5p2), sequenced
+  within the call, by 2.3's rule (`tlsPriv` before `errno` is shared,
+  ordinary accesses after), with origin `prog` like the call's other
+  accesses; a race with a peer's unordered access of a published `errno`
+  is the program's, as with any library call that may set `errno`.
   Tests: deferred to PR C4c.
 
   **`realloc` keeps the old contents** (7.22.3.5p2: "the contents of the
@@ -1736,7 +1733,7 @@ The contracts use them like this:
   (7.22.3p1, 7.22.3.5p3); as glibc does, the contract frees `p` and
   returns null: the old block's lifetime end and `syncRel` on every byte
   of it, with no `syncAcq`, `readRep` or `writeRep`, and `free`'s
-  `errno` read and write (2.3's rule, origin `env`, 1.2.37). `realloc(NULL, n)` is `malloc(n)` for every `n`
+  `errno` read and write (as `free`'s). `realloc(NULL, n)` is `malloc(n)` for every `n`
   (7.22.3.5p3); `malloc(0)` on glibc returns a unique non-null pointer on the
   allocation path. **A successful zero-size request reserves a block of
   one byte**, for identity and for the allocator's channels, since
@@ -4643,7 +4640,7 @@ execution only under these hypotheses, each stated in 3.1:
   a call's accesses is outside the corollary, because a race that C17
   has there may be missing from the model, or the other way round.
   Examples are `tss_create`'s failure leaving `*key` untouched where
-  C17 writes an indeterminate value (1.2.32, 2.1), and the pinned allocator's extra `errno` accesses beyond C17's (1.2.37, 2.2). Matching synchronisation edges is not enough. A departure that only
+  C17 writes an indeterminate value (1.2.32, 2.1). Matching synchronisation edges is not enough. A departure that only
   adds ordering (1.2.27's handler channel) is not excluded here: it is
   an unwitnessed edge, excluded only when the execution relies on it
   (the witness bullet above, 3.1's redundancy rule);
