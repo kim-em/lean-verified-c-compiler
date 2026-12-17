@@ -1450,6 +1450,22 @@ if plt=$(mktemp -d); then
   lint_cannot "$plt/nestif2.sh"
   printf 'x=$(cat <<EOF\nbody\nEOF\n)\n' > "$plt/hdsub.sh"
   lint_cannot "$plt/hdsub.sh"
+  # Codex round 10 on PR #206: an extended pattern across a continued
+  # line, an input substitution in a piped frame, and a here-document
+  # delimiter with a non-ASCII \u escape (locale-dependent) fail closed.
+  printf 'case x in @\\\n(x|y)) :;; esac\n' > "$plt/extcont.sh"
+  lint_cannot "$plt/extcont.sh"
+  printf 'yes x | { cat <(grep -q x); }\n' > "$plt/inpst.sh"
+  lint_cannot "$plt/inpst.sh"
+  printf "cat <<\$'\\\\u00E9'\nbody\n\\\\u00E9\nyes x | grep -q x\n" > "$plt/hduni.sh"
+  lint_cannot "$plt/hduni.sh"
+  # 0>& 0, 0>&"0" and <& 0 leave stdin on the pipe, and $'\c?' is DEL.
+  printf 'yes x | { grep -q x 0>& 0; }\nyes x | { grep -q x 0>&"0"; }\nyes x | { grep -q x <& 0; }\n' > "$plt/fd0.sh"
+  printf "cat <<\$'\\\\c?'\nbody\n\177\nyes x | grep -q x\n" > "$plt/hddel.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/fd0.sh" "$plt/hddel.sh" < /dev/null 2>&1 | sed 's|^.*/||; s|: .*||' | tr '\n' ' ')
+  [ "$got" = "fd0.sh:1 fd0.sh:2 fd0.sh:3 hddel.sh:4 " ] \
+    && pass "#104: the lint reads 0>& 0, 0>&\"0\" and <& 0 as leaving stdin, and \$'\\c?' as DEL" \
+    || fail "#104: the lint reports '$got' for fd0.sh and hddel.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \
@@ -1778,10 +1794,16 @@ assert ls[-2:] == ["\t.balign 4", ""], ls[-2:]
 body = ls[7:-2]
 assert body and all(re.fullmatch(r"\t\.byte [0-9]+(, [0-9]+)*", l) for l in body), body
 assert sum(l.count(",") + 1 for l in body) == int(m.group(1))
-# The description is the unit record of the fixture (Codex round 9 on PR
-# #206): it names the source.
+# The description is the unit record of the fixture (Codex rounds 9 and
+# 10 on PR #206): NUL-terminated fields (Record.encode), the version
+# first, then the source path, and the count of the trailing cpp words.
 desc = bytes(int(b) for l in body for b in l.split(" ", 1)[1].split(", "))
-assert b"control.c" in desc, desc[:80]
+fs = desc.split(b"\0")
+assert fs[-1] == b"", desc[-16:]
+fs = fs[:-1]
+assert fs[0] == b"vcc-unit-2", fs[:1]
+assert fs[1].endswith(b"/accept/control.c"), fs[1]
+assert len(fs) >= 11 and len(fs) == 11 + int(fs[10]), fs
 ' "$out/emitS.note"; then
     pass "-S writes --emit-c-unit's text (emitText) and the unit's note"
   else fail "-S and --emit-c-unit differ: $(cmp "$out/emitS.s" "$out/emitU.s" 2>&1 | head -1)"; fi

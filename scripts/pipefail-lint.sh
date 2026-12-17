@@ -350,10 +350,11 @@ function hexv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
 function ansiesc(line, i,   x, v, m) {
   x = substr(line, i + 1, 1); i += 2
   if (x == "x") { v = 0; m = 0; while (m < 2 && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } AV = m ? sprintf("%c", v) : "\\x"; return i }
-  if (x == "u" || x == "U") { v = 0; m = 0; while (m < (x == "u" ? 4 : 8) && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } AV = m ? utf8(v) : "\\" x; return i }
+  if (x == "u" || x == "U") { v = 0; m = 0; while (m < (x == "u" ? 4 : 8) && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } if (m && v >= 128) AMB = 1; AV = m ? utf8(v) : "\\" x; return i }
   if (x ~ /[0-7]/) { v = x + 0; m = 1; while (m < 3 && substr(line, i, 1) ~ /[0-7]/) { v = v * 8 + substr(line, i, 1); i++; m++ } AV = sprintf("%c", v); return i }
   # \cX is X with its high bits cleared, for any X (Codex round 9).
-  if (x == "c" && i <= length(line)) { v = ORD[substr(line, i, 1)]; AV = sprintf("%c", v % 32); return i + 1 }
+  # (And \c? is DEL: Codex round 10 on PR #206.)
+  if (x == "c" && i <= length(line)) { v = ORD[substr(line, i, 1)]; AV = sprintf("%c", substr(line, i, 1) == "?" ? 127 : v % 32); return i + 1 }
   if (x == "n") AV = "\n"; else if (x == "t") AV = "\t"; else if (x == "e" || x == "E") AV = "\033"
   else if (x == "a") AV = "\007"; else if (x == "b") AV = "\010"; else if (x == "f") AV = "\014"
   else if (x == "r") AV = "\015"; else if (x == "v") AV = "\013"
@@ -440,6 +441,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     }
     # A code frame.
     k = d
+    # A line continued inside a case pattern, which Bash joins before it
+    # reads the pattern, is not followed (Codex round 10 on PR #206).
+    if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "\\" && i == n) { printf "pipefail-lint: %s:%d: cannot scan: a line continued inside a case pattern (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
     if (c == "\\") { if (i == n) { join = 1; i++; continue } addq(); addc(substr(line, i + 1, 1)); i += 2; continue }
     if (c == "\047") { addq(); push("sq"); i++; continue }
     if (c == "\"") { addq(); push("dq"); i++; continue }
@@ -486,6 +490,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     if (c == "<" || c == ">") {
       # An output substitution reads a pipe of its own, from the command
       # (Codex round 7 on PR #206): no exemption around it covers it.
+      # An input substitution inherits the stdin of its command, which may
+      # be a pipe (Codex round 10 on PR #206): outside the subset there.
+      if (two == "<(" && inpipedframe(k)) nested("a process substitution")
       if (two == "<(" || two == ">(") { addc("\001"); pushcode("pst", c == ">"); OSUB[d] = (c == ">"); if (c == ">") PST[d] = FNR; i += 2; continue }
       # A descriptor prefix (2>, 3<, {fd}<) is no word of the command, and
       # input to another descriptor than 0 leaves stdin on the pipe (#104).
@@ -496,7 +503,10 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       toin = (fd == "" || fd ~ /^0+$/)
       if (three == "<<<") { RED[k] = "skip"; if (toin) SIN[k] = 1; i += 3; continue }
       if (two == "<<") {
-        HDCONT = 0; i = hdword(line, i + (three == "<<-" ? 3 : 2))
+        HDCONT = 0; AMB = 0; i = hdword(line, i + (three == "<<-" ? 3 : 2))
+        # A \u or \U escape above ASCII in the delimiter depends on the
+        # locale Bash runs in (Codex round 10 on PR #206): the scan fails.
+        if (AMB) { printf "pipefail-lint: %s:%d: cannot scan: a here-document delimiter with a non-ASCII escape (outside the subset the lint follows)\n", fname, FNR > "/dev/stderr"; bad = 1 }
         # Not followed: the scan fails, as the document it ends is not known (#104).
         if (HDCONT) { printf "pipefail-lint: %s:%d: cannot scan: a here-document delimiter continued on the next line\n", fname, FNR > "/dev/stderr"; bad = 1 }
         # One opened in a substitution while one of another frame is
@@ -510,10 +520,12 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
         if (toin) SIN[k] = 1
         continue
       }
-      if (c == "<" && toin && !(two == "<&" && substr(line, i + 2) ~ /^0+([^0-9]|$)/)) SIN[k] = 1
-      # 0>&N makes another descriptor stdin (#104).
-      # (Not 0>&0, which leaves it; Codex round 7 on PR #206.)
-      if (two == ">&" && fd ~ /^0+$/ && substr(line, i + 2) !~ /^0+([^0-9]|$)/) SIN[k] = 1
+      # <&N and 0>&N make another descriptor stdin (#104), but only an
+      # operand written next to the operator as a descriptor other than
+      # 0, or -, counts: 0>&0, 0>& 0 and 0>&"0" leave stdin (Codex rounds
+      # 7 and 10 on PR #206), and any other operand is taken to leave it.
+      if (c == "<" && toin && two != "<&") SIN[k] = 1
+      if ((two == "<&" && toin || two == ">&" && fd ~ /^0+$/) && substr(line, i + 2) ~ /^([0-9]*[1-9][0-9]*|-)([^0-9A-Za-z_]|$)/) SIN[k] = 1
       RED[k] = "skip"; i++
       while (i <= n && index(">&|", substr(line, i, 1))) i++
       continue
