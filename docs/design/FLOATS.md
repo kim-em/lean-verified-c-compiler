@@ -45,7 +45,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F3 | Operations | each one is `lean-hardware-float`'s C view. Any result its `Permitted` predicates allow may be chosen nondeterministically at the producing operation; `-x`, `fabs` and same-format casts are exact even on signalling NaNs (section 4) |
 | F4 | Evaluation method | `FLT_EVAL_METHOD == 0`: every operation is evaluated in its own type, so there is no excess precision and no x87 |
 | F5 | Contraction | `FP_CONTRACT` off: no fused multiply–add is ever formed (C17 6.5p8; F.7) |
-| F6 | Environment | `FENV_ACCESS` off. The MXCSR control bits are at their default whenever compiled code has control: round to nearest even, all exceptions masked, FTZ and DAZ off. Foreign code may change them while it runs if it restores them before control returns (psABI §3.2.1). C17 7.6.1p2 makes a test of the status flags undefined while the pragma is off, and no foreign component's results or effects depend on them as compiled code leaves them (section 3) |
+| F6 | Environment | `FENV_ACCESS` off. The MXCSR control bits are at their default whenever compiled code has control: round to nearest even, all exceptions masked, FTZ and DAZ off. Foreign code may change them while it runs if it restores them before every transfer into compiled code, callbacks included (psABI §3.2.1). C17 7.6.1p2 makes a test of the status flags undefined while the pragma is off, and no foreign component's results or effects depend on them as compiled code leaves them (section 3) |
 | F7 | Overflow, division by zero and invalid operations | defined (but `__builtin_sqrt` with `sqrtDomainError` has no step), by the IEEE 754 rules this dialect adopts **as its own rules** (F.3's operations, stated in `docs/C-SEMANTICS.md` without relying on `__STDC_IEC_559__`), so they are **not** undefined behaviour. This replaces the generic UB of C17 6.5p5 and 6.5.5p5, and of 6.3.1.5p1 for out-of-range demotion |
 | F8 | Float→integer out of range | **undefined behaviour**, citing 6.3.1.4p1 (PROFILE.md). So the dialect does **not** claim Annex F (F.1) conformance: `__STDC_IEC_559__` must not be predefined (profile change P1 and request R5b, section 3) |
 | F9 | NaNs | payloads are chosen at the producing operation within `Permitted`, and are preserved bit for bit by every copy, load, store, `memcpy`, cast to the same type, `-x`, `fabs` and the ABI |
@@ -200,8 +200,8 @@ it is conforming: an implementation may always decline to contract.
     comparisons; not `-x`, `fabs` or a static initialiser). With floats, the intake
     refuses every file-scope `#pragma STDC FENV_ACCESS`, in any state,
     since an implicit truth test (`if (x)`) carries no flag
-    (`Slice.fenvPragmas`, `slice.fenv`). Independently of the flag, it
-    refuses every function-body pragma retained in the AST (`slice.pragma`).
+    (`Slice.fenvPragmas`, `slice.fenv`). Independently of the flag, its
+    statement checker rejects every function-body pragma it reaches (`slice.pragma`).
   - `FP_CONTRACT` and `CX_LIMITED_RANGE` are harmless to ignore, so R5
     asks only about `FENV_ACCESS` (and C23's `FENV_ROUND`).
 - **MXCSR.** Kraken has no MXCSR. Its scalar SSE operations are
@@ -228,7 +228,8 @@ it is conforming: an implementation may always decline to contract.
     hold at every point where compiled code has control, which is the
     scope of F6. In between, foreign code may change them, as the psABI
     allows a callee to do if it restores them before returning; such
-    executions are covered. This changes the wording of PROFILE.md's
+    executions are covered when the bits are also default at each
+    callback. This changes the wording of PROFILE.md's
     *MXCSR* entry (profile change P2, confirmed in R6), and widens
     two lines this note does not own: PLAN.md's shared decision (it
     said "MXCSR at its default for every covered execution") and
@@ -407,7 +408,7 @@ not be enough if the macro told source code otherwise. So:
   The driver test checks the branch taken, the dependency file and the
   `.i`; no test checks the Annex F macros in `lean-cc -E -dM`'s output.
 
-- A call of a `<fenv.h>` function is an ordinary external call today; the proposal
+- A direct call of a linked `<fenv.h>` function is an ordinary external call today; the proposal
   above makes every call of the denylist undefined, more than 7.6.1p2,
   which covers an actual flag test or mode setting with the pragma off
   (`feholdexcept` installing non-stop handling sets a mode;
@@ -1491,7 +1492,8 @@ New trusted content, each item in a TRUSTED commit with its reason:
   - a note that default control modes at every entry into compiled
     code are a premise (`docs/TRUST.md`), not a contract, and that the
     unit's own flag tests and mode settings, undefined by 7.6.1p2 with
-    `FENV_ACCESS` off, are ordinary external calls in the model.
+    `FENV_ACCESS` off, are ordinary external calls in the model when
+    they are direct calls of a linked function.
 
 Kraken's `Effects` has no floating-point fault, since exceptions are
 masked: `cvttsd2si` of a NaN gives the integer indefinite value, and
@@ -2156,8 +2158,9 @@ it to be closed.
 - **Q4. The scope of the MXCSR premise (PLAN.md and PROFILE.md).**
   **Resolved: the wider scope (ledger decision 16).** The MXCSR control
   bits are at their default whenever compiled code has control; foreign
-  code may change them while it runs if it restores them before control
-  returns, as psABI §3.2.1 allows (section 3). PLAN.md's shared
+  code may change them while it runs if it restores them before every
+  transfer into compiled code, callbacks included; psABI §3.2.1 allows
+  the change (section 3). PLAN.md's shared
   decisions and PROFILE.md's *MXCSR* and *Floating point at external
   calls* rows carry this wording. The narrower wording it replaced
   ("MXCSR at its default for every covered execution") is history.

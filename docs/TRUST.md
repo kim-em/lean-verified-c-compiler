@@ -1207,8 +1207,8 @@ its boundary assumes of the other code in the process:
     MXCSR control bits are `0x1F80`'s and the x87 control word is
     `0x037F`. At entry the psABI gives these (§3.4.1); across calls they
     are callee-saved (§3.2.1), so foreign code may change them while it
-    runs if it restores them before control returns, and such executions
-    are covered. Compiled code never writes them: the selection subset
+    runs if it restores them before every transfer into compiled code,
+    and such executions are covered. Compiled code never writes them: the selection subset
     has no `ldmxcsr`, `fldcw`, `fxrstor` or `xrstor` (and Kraken has none
     of them). So they hold whenever compiled code has control, and
     Kraken's SSE semantics is the hardware's there. A callback entered
@@ -1221,10 +1221,11 @@ its boundary assumes of the other code in the process:
     the code was translated with `FENV_ACCESS` off (C17 7.6.1p2, the
     default state being implementation-defined; GCC does not implement
     the pragma and treats it as off). The
-    intake refuses every function-body pragma retained in the AST
+    statement checker rejects every function-body pragma it reaches
     (`slice.pragma`) and, with the floats flag, every file-scope
-    `FENV_ACCESS` pragma (`slice.fenv`). A call that reads the flags
-    (`fetestexcept`; `fegetexceptflag` stores them) is an external call
+    `FENV_ACCESS` pragma (`slice.fenv`). A direct call to a linked
+    function that reads the flags (`fetestexcept`; `fegetexceptflag`
+    stores them) is an external call
     in the source model whose results and effects may not depend on the
     flags as compiled code left them, by this premise: an execution where it does is outside what
     the theorems cover (a restriction of the model, as for a foreign
