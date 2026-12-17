@@ -1174,24 +1174,16 @@ concurrency PRs land.
   inside a helper call is outside the model.** The store orders the
   design relies on are stated with it, one per helper: the 1-, 2-,
   4- and 8-byte store, exchange, RMW and compare-exchange are locked
-  whatever the order; the exact-width exchange writes `*ret` after its release; the
-  lock-path exchange writes `*ret` between its acquiring read and its
-  releasing install; the lock path ends with a locked release; the
-  16-byte store, on the resolved AVX path, is a vector store followed
-  by a fence.
+  whatever the order; the exact-width exchange writes `*ret` after its
+  release. Only naturally aligned objects of 1, 2, 4 and 8 bytes reach a
+  helper (CONCURRENCY.md 1.4, N5).
 - **The pinned runtime**: `libatomic.so.1.2.0` from the package
   `libatomic-14.2.1-7.amzn2023.0.3.x86_64`, SHA-256
   `02fef229ee9bee4d3373d21857c92da7b90b054af70dcd3a87620031975f4ae8`,
-  checked by the hardware tests before they run, and its 16-byte AVX
-  path: the resolved path, OS enablement of the AVX state (which the
-  resolver does not check), and single-copy atomicity of aligned
-  16-byte vector loads and stores on the host (sourced for Intel by
-  SDM 11.1.1, unsourced for the AMD bench host). On the AMD host the
+  checked by the hardware tests before they run. On the AMD host the
   x86-TSO properties of SDM 11.2.2–11.2.4 that 5.2 models are a
   hardware premise too.
-- **A lock-path call can block for ever** when two calls' hashed lock
-  sets overlap; C17 promises no progress for an atomic object that is
-  not lock-free.
+
 
 ## 3. The loader assumption `Loaded` (`X64.lean:390`)
 
