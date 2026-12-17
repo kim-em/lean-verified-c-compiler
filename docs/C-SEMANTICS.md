@@ -3314,8 +3314,15 @@ with its entry here: all VLA more-UB and extra-outcome cases have dedicated refu
 `ExprNode.vmRmwUnsafe`, `Stmt.vmRmwCall`, `vlaExitRetStmtExpr`, `ExprNode.vmPtrDiffFixed`
 and `ExprNode.vmAtomicPtrAdd` (`Frontend/Slice.lean`), the packed and
 flexible-member refusals of `Slice.compShallowOk`, and the `asm` and
-`void` statement-expression refusals below. `Frontend/Slice.lean`'s `slice.vla`
-rule points here.
+`void` statement-expression refusals below. One case has no AST trace
+and so no refusal of its own: a `sizeof` operand of VLA type that reads
+a `volatile` pointer and that the frontend does not evaluate (*Excluded,
+wrong until the frontend is fixed* above: the semantics lacks the
+volatile read event). Lifting `slice.vla` requires the frontend to keep
+`sizeof`'s VM operand (volatile read events) first (C17 6.5.3.4p2;
+lean-c-frontend
+[#219](https://github.com/kim-em/lean-c-frontend/issues/219)).
+`Frontend/Slice.lean`'s `slice.vla` rule points here.
 
 * **A `return` with a statement expression in a VLA's scope**
   (`vlaExitRetStmtExpr`; tests/lean/IntakeTests.lean
