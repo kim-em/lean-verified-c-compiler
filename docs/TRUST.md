@@ -1185,11 +1185,15 @@ with the concurrency statements.
   foreign object that does; the premise covers a call reached through
   `dlsym` or a pointer built at run time.
 - **Foreign components do not cancel threads or register cleanup
-  handlers by means a static scan cannot see** (CONCURRENCY.md, 2.1).
+  handlers or C++ thread-local destructors by means a static scan
+  cannot see** (CONCURRENCY.md, 2.1).
   The separate-link driver refuses foreign objects that reference the
   cancellation and cleanup symbols, `-fexceptions` cleanup builds'
   `__gcc_personality_v0` and `__pthread_cleanup_routine` included, and
-  glibc's legacy `_pthread_cleanup_push` family. The
+  glibc's legacy `_pthread_cleanup_push` family, and the C++
+  thread-local destructor registration (`__cxa_thread_atexit_impl`,
+  `__cxa_thread_atexit`), whose callbacks run outside the termination
+  contracts' phases. The
   premise covers the rest: a registration reached through `dlsym` or a
   pointer built at run time, hand-written assembly with its own unwind
   tables, and C++ cleanups (destructors and `catch` blocks) run by

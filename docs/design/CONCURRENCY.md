@@ -884,6 +884,20 @@ anyway; section 5.3 and 7.2 give the argument.
    execution that takes either reset path is outside the C17
    corollary (6.2); a fresh object at a reused address is not a reset
    and stays in.
+30. **A `thrd_exit` from inside a TSS destructor restarts the
+   destructor passes (follows the pinned runtime).** 7.26.5.5p3 and
+   7.26.1p3 bound the destructor invocations of a thread's termination
+   by `TSS_DTOR_ITERATIONS`. On the pinned glibc a `thrd_exit` (or
+   `pthread_exit`) called from a destructor starts the passes again, so
+   a destructor that re-arms its key runs up to `TSS_DTOR_ITERATIONS`
+   more times, and the nested call's result replaces the first
+   (observed: a destructor that re-arms its key and calls `thrd_exit(9)`
+   on its fourth invocation is invoked four more times, and the join
+   returns 9, not the start routine's 7). A destructor that writes a
+   counter on each invocation therefore makes memory accesses C17 does
+   not have. The design follows the runtime (2.1). It binds only the
+   runtime. An execution in which such a `thrd_exit` restarts the
+   passes is outside the C17 corollary (6.2).
 ### 1.3 Volatile is not atomic
 
 A `volatile` access is an observable event (`Event.vol`), but it is not
@@ -1194,7 +1208,26 @@ tables, and C++ cleanups (destructors and `catch` blocks) that
      `envBad`. Exit handlers that are foreign are run the same way. A
      mixed-unit test registers a foreign destructor and a foreign
      `atexit` handler, and checks that the pass counts and the exit
-     completes. A destructor that uses a
+     completes. **glibc's C++ thread-local destructor list is outside
+     the foreign profile.** `__cxa_thread_atexit_impl` (exported by the
+     pinned `libc.so.6`; libstdc++'s `__cxa_thread_atexit`, which C++
+     `thread_local` objects with destructors reach, calls it) registers
+     a callback that glibc runs at thread exit and at normal process
+     exit, outside the TSS passes and the exit handlers: a foreign
+     object built by the pinned GCC 11.5 with `-fno-exceptions` that
+     registers a compiled callback through it has the callback run
+     before the worker's `thrd_join` returns, and before the first
+     `atexit` handler at process exit (observed). No phase of the
+     termination contracts runs it, and it needs neither cancellation
+     nor an unwind, so the cleanup scan does not catch it. The
+     separate-link scan therefore also refuses a foreign object whose
+     undefined symbols include `__cxa_thread_atexit_impl` or
+     `__cxa_thread_atexit`, and `Intake` refuses a unit that references
+     them. A registration reached through `dlsym` or a pointer built at
+     run time stays a `docs/TRUST.md` premise. Driver tests link a
+     `-fno-exceptions` foreign object that calls
+     `__cxa_thread_atexit_impl` and one with a C++ `thread_local`
+     object with a destructor, and expect both refused. A destructor that uses a
      pointer to one of the thread's former locals uses a dead object,
      which is undefined (6.2.4p2); a test passes such a pointer through
      TSS and expects `wrong`. **The keys are contract
@@ -1247,14 +1280,17 @@ tables, and C++ cleanups (destructors and `catch` blocks) that
      is invoked four more times, and the join returns 9, not the start
      routine's 7. The cap therefore applies per sequence of passes, and
      the nested `thrd_exit` result replaces the earlier one; the exact
-     contract is section 12's (round 106). **The restart departs from
-     C17 and follows the pinned runtime**: 7.26.1p3 and 7.26.5.5p3 bound
-     the destructor invocations of the thread's termination, not of
-     each nested `thrd_exit`, and a destructor that writes a counter on
-     each invocation makes memory accesses C17 does not have. An
-     execution in which a `thrd_exit` from inside a destructor restarts
-     the passes is outside the C17 corollary (6.2); the round-106
-     regression checks that its execution fails that hypothesis. A test's destructor re-arms itself every time and is
+     contract is section 12's (round 106). **The restart is departure
+     1.2.30**: 7.26.1p3 and 7.26.5.5p3 bound the destructor invocations
+     of the thread's termination, not of each nested `thrd_exit`, and a
+     destructor that writes a counter on each invocation makes memory
+     accesses C17 does not have. An execution in which a `thrd_exit`
+     from inside a destructor restarts the passes is outside the C17
+     corollary (6.2, citing 1.2.30). A regression has a destructor
+     re-arm its key, count its invocations in a global and call
+     `thrd_exit(9)` on its fourth invocation, and checks eight
+     invocations, a join result of 9, and that its execution fails the
+     6.2 hypothesis. A test's destructor re-arms itself every time and is
      called exactly `TSS_DTOR_ITERATIONS` times; another calls `tss_get`
      before any `tss_set`, on an existing thread and on a newly spawned
      one, and expects null. A test's destructor reads
@@ -1743,9 +1779,13 @@ harness checks it at startup.
   drains, and checks that the initialiser runs once and that the
   second call returns with the completion acquired. Its variant uses an
   automatic flag whose address the first thread publishes with a
-  relaxed store after its call, so the completion is the second
-  thread's only ordering with the flag's initialisation, and expects no
-  race. A second variant publishes the automatic flag's address from
+  relaxed store **before its call** (after the flag's initialisation),
+  and schedules the second thread's call after the first returns but
+  before the completion drains: a publication after the call would
+  queue behind the completion store on the target, so the second
+  thread could not see the pointer while the completion is still
+  buffered. The completion is then the second thread's only ordering
+  with the flag's initialisation, and the test expects no race. A second variant publishes the automatic flag's address from
   inside the initialiser and makes the second call before the first
   returns, and expects no race either.
   **A reset is the other way
@@ -1821,7 +1861,13 @@ coordinator ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      object's whole size `n`, on each object it acts on, in each of its
      steps (`cnd_wait` acts on the condition variable and the mutex, in
      two steps, below). Its kind `k` is a read where the call
-     changes nothing (`call_once` on a completed flag), and otherwise
+     changes nothing (`call_once` on a completed flag, and `cnd_signal`
+     or `cnd_broadcast` with no waiter, which 7.26.3.4p2 and 7.26.3.1p2
+     make do nothing and the pinned glibc leaves after reading the
+     waiter count; a regression signals and broadcasts a condition
+     variable with no waiter while another thread reads its
+     representation unordered, and expects no race, which an update
+     would make `wrong`), and otherwise
      an update that writes bytes the environment chooses (the library's
      representation). **Initialisation is the exception**: `mtx_init`
      and `cnd_init` write the whole object with an ordinary, non-atomic
@@ -2951,7 +2997,18 @@ its whole location:
   the address, the length, the register numbers, the order and the
   result buffer, and no bytes. With `ret = some r` the RMW writes the old
   value to `*r` (an ordinary write, origin `prog`) **inside the
-  operation, before its release snapshot is taken**; and the lock-path
+  operation, before its release snapshot is taken**, and on the lock
+  path **as its own pending step while the locks are held**: the
+  acquiring read of the object fixes the entry the RMW follows, the
+  `*ret` copy and then the `*val` read are separate steps, and the
+  install with its publication comes last. No other store to the
+  object can come between, since every access to an object over 16
+  bytes takes its hashed locks (5.2), but a plain access to the result
+  buffer can: a peer can read a shared `*ret` and call `_Exit` before
+  the first unlock, and the target prefix has the copy and no install.
+  A fixed-schedule regression runs that schedule on a 24-byte exchange
+  and checks that the source prefix has the acquiring read and the
+  `*ret` write, with its race verdict, and no install; and the lock-path
   form also takes the desired buffer, `val = some v`, and **fills
   `rNew` by reading `*v` inside the operation, after the acquire and
   the `*ret` write**. The order is the pinned 24-byte lock-path
@@ -3159,13 +3216,22 @@ helper needs a writable object too**, as restriction 1.2.7 requires
 of the inline one: a runtime-order compare-exchange can reach
 `libatomic` after a cast removes `const`, and the helper's
 `lock cmpxchg` can fault on a read-only word even when the comparison
-fails. The helper contract's precondition requires write permission on
-the object whatever the outcome, and a regression makes a helper
-compare-exchange fail on a `const` object and expects `wrong`. **The
+fails. The contract requires write permission on the object whatever the
+outcome, **checked at the comparison phase**, not as a call
+precondition: on the pinned four-byte path the helper reads
+`*expected` and `*desired` before its `lock cmpxchg`, so those reads
+come first, in path order, each race-checked with its own verdict, and
+the writability `wrong` comes at the comparison, as for the inline
+operation (4.1). A regression makes a helper compare-exchange fail on a
+`const` object and expects `wrong` at the comparison; a control with
+readable buffers lets a peer call `_Exit` after the buffer reads and
+before the comparison, and expects the reads and no `wrong`; another
+has a foreign write race with the `*expected` read on a `const` object,
+and expects `envWrong` at the read, not the writability `wrong`. **The
 caller's buffers are checked on the path that accesses them**, with
 the program charged: a `writeRep` to `*pe` after a mismatch, into an
 object that is not writable (a `const` `expected` reached through a
-cast), is the program's undefined behaviour (`wrong`, 6.7.3p6), not
+cast), is the program's undefined behaviour (`wrong`, 6.7.3p7), not
 the environment's bad write (`EnvBadOps.writeBad`); a read of `*pe`,
 `*pd` or `*val` through an invalid pointer is `wrong` too. A match
 writes nothing to `*pe` and needs no write permission there. Tests: a
@@ -5757,7 +5823,9 @@ namespace VerifiedCC.Main
 
 /-- The initial states of the concurrent source for the loaded image:
 one thread (thread 0) in the state `ImageStart` gives, with the
-initial thread's TLS instances (`Linked.mainTls`), no histories (every
+initial thread's TLS instances (`Linked.mainTls`), **the checked TLS
+template's symbol-to-offset map** (`L.tlsTemplate`, kept in the state
+for every later `spawn`, 2.3), no histories (every
 location starts with its implicit initial entry, 3.2), empty race
 records and channels, and the empty trace. -/
 def ConcImageStart (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState)
@@ -6178,6 +6246,12 @@ initialiser bytes (`.tdata` or zeros for `.tbss`) and volatile ranges.
 post-switch matcher derives a child's volatile ranges from its base and
 that template (`live`, below). A test spawns a child whose `.tdata`
 bytes differ from the template and expects no `spawn` transition.
+**The source machine uses the same template**: `ConcImageStart`
+keeps `L.tlsTemplate`'s symbol-to-offset map in the initial source
+state, and the source `spawn` rule pins each of the new thread's TLS
+blocks at `base + off` from that map (2.3), so both machines bind a
+child's TLS objects to one link-specific layout, and 2.3's
+wrong-offset regression tests that shared binding.
 
 `E` is the thread-aware environment specification of 2.5. The
 sequential statements' `C.EnvSpec` lifts to it (`C.EnvSpec.toConc`), so
@@ -6222,10 +6296,19 @@ statements are stated the same way, over thread-tagged events:
   in that table, with no source event, as any internal access. The
   proof's correspondence with the source's atomic step is internal to
   the simulation, as for any erased access; `TEvMatch` sees neither.
-  Recording a genuine volatile access stays harmless: the source makes
-  its `Event.vol`, and an erased target access cannot match it, so the
-  theorem would be unprovable, not weaker. Unrecorded PCs keep the
-  live-range rejection. A post-switch regression runs the relaxed
+  **The table is checked, not trusted to be harmless**: a genuine
+  volatile load mis-recorded in it could be erased, and the erased
+  trace could then match another source execution, such as one in
+  which a relaxed flag skips the branch holding the load. So each entry
+  is tied to checked lowering evidence: `compile`'s check, as for
+  `Tso.sitePCs`, admits a PC only if it is an instruction the lowering
+  emitted for an inline atomic node whose lvalue type is not
+  `volatile` (the cast-hidden forms of 1.4, whose source access makes
+  no `Event.vol`), and the statements take the table through that
+  check. Unrecorded PCs keep the live-range rejection. A regression
+  mis-tags a genuine volatile load inside a branch guarded by a relaxed
+  flag and checks that the image is refused by the check, not
+  matched. A post-switch regression runs the relaxed
   inline clear of a cast-hidden `volatile atomic_flag`, and a negative
   one an unrecorded store to the same flag, which is rejected. Because `live` depends on the
   prefix, C6 adds prefix-indexed forms of `Chop`, `SameBy` and
@@ -6359,9 +6442,9 @@ execution only under these hypotheses, each stated in 3.1:
   mutex, so a peer's lock can wait in the model where C17 may let it
   proceed;
 - no `thrd_exit` in it, called from inside a TSS destructor,
-  restarts the destructor passes (2.1), which can invoke a re-arming
-  destructor more than `TSS_DTOR_ITERATIONS` times in one thread's
-  termination, against 7.26.1p3 and 7.26.5.5p3;
+  restarts the destructor passes (departure 1.2.30, 2.1), which can
+  invoke a re-arming destructor more than `TSS_DTOR_ITERATIONS` times in
+  one thread's termination, against 7.26.1p3 and 7.26.5.5p3;
 - it takes **neither reset path of 1.2.29**, whether or not a later
   `call_once` reruns the function, since a finite prefix can take a
   reset and stop before the next call: (a) a program write of
@@ -6373,14 +6456,31 @@ execution only under these hypotheses, each stated in 3.1:
   way. A fresh flag at a reused address is not a reset and stays in.
   The retry regressions of both cases also check that their
   executions, cut just after the reset, fail this hypothesis;
+- it makes **no access to storage returned by an `aligned_alloc` with
+  an unsupported alignment** (2.2): C17 requires such a call to return
+  null (7.22.3.1p2), so it has no object for the access, whether or not
+  any allocator edge is used; and, as above, it relies on no allocator
+  edge such a call enabled. Tests check fresh storage and reused
+  storage separately: a write through a fresh `aligned_alloc(24, 96)`
+  result, with no allocator edge, is outside the corollary, and so is
+  an execution whose reuse of a freed block relies on such a call's
+  acquire;
+- **no atomic access in it is to foreign union storage** with
+  overlapping `_Atomic` members (1.2.6): two distinct `_Atomic`
+  members of one union defined only in a foreign component, both
+  accessed, whose histories the span key merges. A union with one
+  `_Atomic` member and an overlapping ordinary member stays in (the
+  1.2.11 reading). A scope regression has a foreign component hand the
+  units pointers to an `_Atomic unsigned` and an `_Atomic float` member
+  of one union, accesses both, and checks that the execution fails
+  this hypothesis;
 - the corollary is about **memory-model consistency**, not about the
-  library's results: an execution that relies on a documented runtime
-  departure (the `aligned_alloc` answer for an unsupported alignment,
-  2.2, covered only when the execution both never accesses the
-  returned storage and relies on no allocator edge the call enabled, or the address-sensitive, under-aligned-aggregate and 16-byte
-  lock-free query answers, 6.2) is covered by it only as a
-  memory-model execution, as 3.1 says, not as evidence that those
-  answers conform.
+  library's results: an execution that uses a documented runtime
+  departure's answer (the `aligned_alloc` success for an unsupported
+  alignment, 2.2, within the two exclusions above, or the
+  address-sensitive, under-aligned-aggregate and 16-byte lock-free query
+  answers, 6.2) is covered by it only as a memory-model execution, as
+  3.1 says, not as evidence that those answers conform.
 
 Executions outside those hypotheses are covered only by the
 refinement statements against the pinned runtime and the documented
@@ -6610,7 +6710,7 @@ once, which the per-thread proofs plug into:
    value read, and **only if the source checked write permission** of
    the object there (`casFail`'s `Mem.WritableAt`, or the RMW's own
    write), so a target that does it on an object defined `const` is
-   still rejected (6.7.3p6). A failed `casFail` write-back to
+   still rejected (6.7.3p7). A failed `casFail` write-back to
    `*expected` is a separate, ordinary source write and is not part of
    the exception. The simulation tests of a failed compare-exchange and
    of an RMW loop with a failed attempt exercise it, and a negative
@@ -6671,9 +6771,11 @@ once, which the per-thread proofs plug into:
      still holds the others), not at the lock
      acquisition, since a peer's `seq_cst` fence can run between the
      acquisition and the copy; C5c's grouped list for the lock path puts
-     its one environment step there, **for an operation that writes
-     the object**: a store, an exchange, or a successful
-     compare-exchange; **a failed lock-path compare-exchange is not
+     the object write's environment step there, **for an operation that
+     writes the object**: a store, an exchange, or a successful
+     compare-exchange, whose caller-buffer accesses under the locks
+     (an exchange's `*ret` copy and `*val` read, 2.6) are earlier
+     steps of their own, before the publication; **a failed lock-path compare-exchange is not
      grouped there**: it writes no object byte and publishes nothing,
      and its failure read (with its `seq_cst` point when the failure
      order is `seq_cst`) is its own step at the `memcmp`, under the
