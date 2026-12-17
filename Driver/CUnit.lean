@@ -254,8 +254,8 @@ rewrites a bundled header whose text differs on every run,
 point, docs/TRUST.md. The location can still change the include search:
 an `-I` naming the compile's cache directory is dropped there as a
 duplicate of a system directory, and kept with another cache, so such a
-unit's replay may find other headers and is refused as stale, the
-hash differing; a compile whose options name the frontend's private
+unit's replay may find other headers, and is refused as stale if the
+assembly's hash then differs; a compile whose options name the frontend's private
 cache is outside what the replay reproduces) and the
 time zone database (`TZDIR`, which the built-in preprocessor's local time
 reads when `SOURCE_DATE_EPOCH` is unset; `TZ`'s relative names are looked

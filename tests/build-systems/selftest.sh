@@ -230,6 +230,16 @@ inv quoted; fake_rec "$I" 1 "y.c:5:18: error: string literals are outside the sl
 clean_failure "quoted" "$I" 2; expect fail "clean_failure: an error: quoted in a warning is no reason"
 inv barefe; fake_rec "$I" 1 "error: bad input [parse.foo]\nlean-cc: y.c: rejected by lean-c-frontend\n"
 clean_failure "barefe" "$I" 2; expect fail "clean_failure: a bare error: is no frontend error for a frontend rejection"
+inv notesl; fake_rec "$I" 1 "y.c:5:18: error: string literals are outside the slice [slice.expr]\nnote: error: bad input [slice.string]\nlean-cc: y.c: outside the slice (2 reasons above)\n"
+clean_failure "notesl" "$I" 2; expect fail "clean_failure: an error: quoted after a note: without a location is no reason"
+inv notefe; fake_rec "$I" 1 "note: error: bad input [parse.foo]\nlean-cc: y.c: rejected by lean-c-frontend\n"
+clean_failure "notefe" "$I" 2; expect fail "clean_failure: an error: quoted after a note: is no frontend error"
+# A presumed file name (#line) may hold colons and spaces, and a location
+# may have no column: each is a located diagnostic.
+inv lineloc; fake_rec "$I" 1 "generated:probe.c:1:2: error: string literals are outside the slice [slice.expr]\n my file.c:3: error: a switch statement [slice.stmt]\nlean-cc: y.c: outside the slice (2 reasons above)\n"
+clean_failure "lineloc" "$I" 2; expect pass "clean_failure: a #line file name with a colon or a space, and a location without a column, are located diagnostics"
+inv linefe; fake_rec "$I" 1 "gen:x.c:4: error: bad input [parse.foo]\nlean-cc: y.c: rejected by lean-c-frontend\n"
+clean_failure "linefe" "$I" 2; expect pass "clean_failure: the frontend's error at a #line file name with a colon, without a column, is its error"
 inv cfrontfe; fake_rec "$I" 1 "lean-cfront: error: bad input [parse.foo]\nlean-cc: y.c: rejected by lean-c-frontend\n"
 clean_failure "cfrontfe" "$I" 2; expect pass "clean_failure: the frontend's lean-cfront: error: without a location is its error"
 inv crashcfg; LEANCC_REAL="$out/crashing/lean-cc" "$wrap" -c x.c 2>/dev/null

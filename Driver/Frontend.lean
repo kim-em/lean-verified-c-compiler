@@ -19,7 +19,9 @@ import VerifiedCC.Compile.Lower
 # C input through `lean-c-frontend`
 
 A `.c` input is preprocessed, parsed and elaborated by `lean-c-frontend`
-(`CFrontend.elaborateFile`, with its built-in preprocessor, its default;
+(`frontendSlice`: the frontend's `preprocessFile`, `Syntax.parseTextFull`
+and `Elab.elaborate`, called in turn, as `CFrontend.elaborateFile` does
+but without its token provenance; with its built-in preprocessor, its default;
 the host `gcc` is the frontend's probe of the host compiler, and does the
 driver's explicit preprocessing, `-E` and `-M`), and the elaborated program is then checked against the
 source domain: the decidable source predicates that `lower` itself
@@ -79,8 +81,10 @@ class, and a clause 1 that declares no object at all
 declarator beside an object (`for (int x = 0, g(void); ...)`) to the
 object alone, so the elaborated loop no longer shows it. After an
 elaboration without errors, `lean-cc` checks the syntax tree the
-frontend kept and rejects every function declarator there
-(`forDeclFunctions`, `[stmt.for-decl]`): directly, or whose type may be
+frontend kept and rejects every function declarator of a clause 1 in
+the statements its walk reaches (`forDeclFunctions`, `[stmt.for-decl]`;
+it does not descend into expressions, so a `for` inside a statement
+expression is not checked, issue #316): directly, or whose type may be
 a function type through a `typedef` name (by name, whatever its scope)
 or `typeof`. With the pinned frontend this check decides the mixed
 declarations; a clause 1 of functions only never reaches it, the

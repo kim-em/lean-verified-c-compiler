@@ -10036,8 +10036,9 @@ declares no object, only a function (also through a `typedef` name or
 `typeof`), is rejected by the frontend itself (`[stmt.for-decl]`,
 "declares no object"); a function declarator beside an object, which the
 frontend's elaboration erases, is rejected by `lean-cc` from the syntax
-tree (`[stmt.for-decl]`, `Driver/Frontend.lean`: the declarators of the
-clause itself, not ones inside its expressions, issue #316);
+tree (`[stmt.for-decl]`, `Driver/Frontend.lean`: in the statements its
+walk reaches, which does not descend into expressions, so a `for` inside
+a statement expression is not checked, issue #316);
 static objects
 that no placement fits below `2 ^ 47` (`Mem.addrBound`: there is no
 startup memory, as no image of them can be loaded); enumerated types of different units,

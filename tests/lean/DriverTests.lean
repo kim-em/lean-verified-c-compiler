@@ -2553,7 +2553,8 @@ theorem unit_records : True := by
   run_tac expectEq (UnitRecord.decode { sampleRecord with cppArgs := ["x"] }.encode).toOption.isSome true
   run_tac expectEq ((UnitRecord.decode (sampleRecord.encode ++ "extra\x00")).toOption.isNone) true
   run_tac expectEq ((UnitRecord.decode { sampleRecord with tag := "" }.encode).toOption.isNone) true
-  -- A relative working directory (the replay enters it twice).
+  -- A relative working directory (read against the caller's, it would
+  -- not name the compile's).
   run_tac expectEq ((UnitRecord.decode { sampleRecord with cwd := "w" }.encode).toOption.isNone) true
   run_tac expectEq ((UnitRecord.decode { sampleRecord with cwd := "/" }.encode).toOption.isSome) true
   -- The PIE level the compile predefined (#187's first review): 0, 1 or

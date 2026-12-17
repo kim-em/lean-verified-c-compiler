@@ -986,7 +986,8 @@ host whose gcc does not default to PIE.
 
 Two tool defaults need what the slice or the backend does not have yet.
 The default is tried first, and must succeed or fail as an expected
-rejection; then, if it failed, the documented workaround is used:
+rejection; then the documented workaround is used (Autoconf's only if
+the default failed; Meson's workaround build always runs too):
 
 | Tool | Default that fails | Why | Workaround | Until |
 |---|---|---|---|---|
@@ -1060,8 +1061,8 @@ lean-cc invocation; and every object must carry lean-cc's local `__vcc_`
 symbols. So a gcc object (even with `-fno-ident`), a copied object, a link
 to a gcc object, or an executable no recorded invocation made, fails. The
 negative configure-time probes (`mini_no_such_function`) must compile and
-be refused by the linker, not the compiler. Meson's default build must
-fail exactly on its `-fPIC` and `-g` refusals. Every source tree a build
+be refused by the linker, not the compiler. Meson's default build, if it
+fails, must fail exactly on its `-fPIC` and `-g` refusals. Every source tree a build
 uses is a private copy made with `cp -RL` that must contain no symbolic
 link, and nothing is written through the cache: each real project's
 cached record is first copied to a private snapshot, which is verified

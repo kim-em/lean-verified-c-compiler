@@ -7,8 +7,10 @@ import Lean
 /-!
 The executable lean-cc links only what its code needs: the import closure
 of its root module (`scripts/exe-imports.sh` reads it from lakefile.toml)
-holds no test module (one with a name component containing `Tests`, or
-one of `witnessModules`, the witness probes' tests and their fixtures),
+holds no test module (one with a name component containing `Tests`,
+`Example` or `Fixture`, `testWords`, or one of `witnessModules`, the
+witness probes' tests and their fixtures; a module named otherwise is not
+recognised as one),
 and not the umbrella module `VerifiedCC`, which imports every test module
 of the VerifiedCC library. When the program starts, Lean runs the
 initialisers of every module of the closure, which compute the module's
@@ -29,7 +31,13 @@ open Lean
 /-- `p` with a trailing `/`, so that a prefix test is a directory test. -/
 def asDir (p : String) : String := if p.endsWith "/" then p else p ++ "/"
 
-/-- The test modules whose names do not contain `Tests`: the verdict of
+/-- The words that mark a test module's name component: the test suites
+(`*Tests*`), the regression examples (`Spike.Examples`, `FlatExamples`,
+`CodegenProof.Example`) and the compiled-run fixtures
+(`CodegenProof.Fixtures`, `NanFixture`). -/
+def testWords : List String := ["Tests", "Example", "Fixture"]
+
+/-- The test modules whose names contain none of `testWords`: the verdict of
 every Cerberus witness probe, checked by elaboration, and the probes'
 translations and theorems it checks (docs/design/CERBERUS-WITNESS.md). -/
 def witnessModules : List Name :=
@@ -39,8 +47,8 @@ def witnessModules : List Name :=
 it may not. -/
 def refusal (m : Name) : Option String :=
   if m == `VerifiedCC then some "the umbrella module, which imports every test module of its library"
-  else if m.components.any (fun c => (c.toString.splitOn "Tests").length > 1) then
-    some "a test module (a name component contains Tests)"
+  else if m.components.any (fun c => testWords.any (fun w => (c.toString.splitOn w).length > 1)) then
+    some s!"a test module (a name component contains {", ".intercalate testWords})"
   else if witnessModules.contains m then some "a test module (the witness probes' tests)"
   else none
 
@@ -59,6 +67,6 @@ unsafe def main (args : List String) : IO UInt32 := do
     if let some why := refusal m then
       IO.eprintln s!"FAIL exe-imports: the import closure of {mod} contains {m}: {why}"; ok := false
   if ok then
-    IO.println s!"exe-imports: the import closure of {mod} ({n} modules outside the toolchain) has no test module and not the umbrella VerifiedCC"
+    IO.println s!"exe-imports: the import closure of {mod} ({n} modules outside the toolchain) has no test module (named with {", ".intercalate testWords}, or a witness module) and not the umbrella VerifiedCC"
     return 0
   return 1

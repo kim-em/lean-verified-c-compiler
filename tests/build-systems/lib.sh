@@ -176,14 +176,18 @@ intake_id='\[(slice|bounds|names|typed|scoped)\.[a-z0-9.-]*\]'
 # intake id nor a frontend's: a record with one is no clean rejection.
 intake_like='\[(slice|bounds|names|typed|scoped)[a-z0-9]*\.[a-z0-9.-]*\]'
 diag_id='\[[a-z0-9]+\.[a-z0-9.-]+\]$'
-# An error diagnostic as the tools write it: FILE:LINE:COL: error: (or
-# PROGRAM: error:, the frontend's lean-cfront: for one without a location),
-# from the start of the line, so that error: quoted in a message's text is
-# not one. The intake's diagnostics of the whole unit, which have no
-# location ([slice.string]), start with error: alone (intake_error_line);
-# a bare error: is no frontend's.
-error_line='^([^: ][^:]*:[0-9]+:[0-9]+|[^: ][^:]*): error: .*'
-intake_error_line="^(([^: ][^:]*:[0-9]+:[0-9]+|[^: ][^:]*): )?error: .*$intake_like\$"
+# An error diagnostic as the tools write it, from the start of its line,
+# so that an error: quoted in a message's text (after a warning: or a
+# note:) is not one: located, FILE:LINE:COL: error: or FILE:LINE: error:
+# (the file name as the presumed one is spelt, #line, C17 6.10.4p4, which
+# may hold colons and spaces: only the numeric suffix is parsed), or, with
+# no location, the frontend's lean-cfront: error:. The intake's
+# diagnostics of the whole unit, which have no location ([slice.string]),
+# start with error: alone (intake_error_line); a bare error: is no
+# frontend's.
+loc='.+:[0-9]+(:[0-9]+)?'
+error_line="^($loc|lean-cfront): error: .*"
+intake_error_line="^($loc: )?error: .*$intake_like\$"
 
 # record_problem REC MODE ALLOW: why the failing (status 1) record REC is
 # not a clean rejection in MODE build, if it is not; empty if it is. Each

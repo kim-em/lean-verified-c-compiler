@@ -89,7 +89,9 @@ it `as` and `ld`), and explicit preprocessing (`-E`, `-M`) to the host
 `gcc` as well; C input for compilation is preprocessed by
 `lean-c-frontend` (below). `scripts/kernel-check.sh` needs the host's
 `python3`, 3.8 or later, for its export scan and theorem-name check (other
-scripts need more: `scripts/check-axioms.sh` and `scripts/exe-imports.sh`, which `scripts/audit.sh` runs, 3.11, for `tomllib`). For C intake, `lean-c-frontend`
+scripts need more, 3.11, for `tomllib`: the axiom check
+`scripts/check-axioms.sh`, which CI runs on its own, and the executable
+import check `scripts/exe-imports.sh`, which `scripts/audit.sh` runs). For C intake, `lean-c-frontend`
 preprocesses with the preprocessor `CFrontend.Options.cpp` selects (its
 built-in one by default at the pinned revision; `docs/PREPROCESSING.md`
 there). The driver also runs the host `gcc` on C input: to probe the host

@@ -116,9 +116,9 @@ def decode (s : String) : Except String Record := do
     if path.isEmpty || canonical.isEmpty || cwd.isEmpty || tag.isEmpty then
       throw "a unit record with an empty path, directory or tag"
     -- `CUnit.recordOf` records an absolute directory (the process's, or
-    -- `/`); the replay enters it (`CUnit.withRecordedCwd`) and its
-    -- preprocessor script enters it again, so a relative one would name
-    -- two directories.
+    -- `/`), and the replay enters it (`CUnit.withRecordedCwd`): a
+    -- relative one would be read against the caller's directory, not
+    -- name the compile's.
     unless cwd.startsWith "/" do throw "a unit record whose working directory is not absolute"
     pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, cppArgs := args, cpath, cIncludePath }
   | _ => throw "a unit record with too few fields"

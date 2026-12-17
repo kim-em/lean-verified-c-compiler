@@ -4,10 +4,14 @@
 # whole import closure at every start, so a test module's closed values
 # are computed by every lean-cc invocation (#167's complex tests cost 1.8 s a
 # start through Driver.Main's `import VerifiedCC`). The root module is the
-# one lakefile.toml gives the executable lean-cc. Then self-test, in a
-# private scratch directory (nothing is written to the checkout), that the
-# check fails on a test module imported transitively, on a witness test
-# module (no `Tests` in its name) and on the umbrella, each for its reason, and passes a closure without them.
+# one lakefile.toml gives the executable lean-cc. A test module is one
+# whose name has a component containing Tests, Example or Fixture, or a
+# witness module (ExeImports.lean lists them); one named otherwise is not
+# recognised. Then self-test (the probes' sources and compiled files in a
+# private scratch directory; the modules they import are built as usual,
+# under .lake/build) that the check fails on a test module imported
+# transitively, on a witness module, on a regression-example module and
+# on the umbrella, each for its reason, and passes a closure without them.
 # Run by scripts/audit.sh.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -29,9 +33,10 @@ printf 'import VerifiedCC.C.SemTestsInts\n' > "$scratch/src/ExeProbe/Mid.lean"
 printf 'import Driver.UnitRecord\nimport ExeProbe.Mid\n' > "$scratch/src/ExeProbe/Trans.lean"
 printf 'import VerifiedCC\n' > "$scratch/src/ExeProbe/Umbrella.lean"
 printf 'import VerifiedCC.Spike.WitnessProbes\n' > "$scratch/src/ExeProbe/Witness.lean"
-LAKE_RESTORE_ARTIFACTS=true lake build Driver.UnitRecord VerifiedCC.C.SemTestsInts VerifiedCC.Spike.WitnessProbes VerifiedCC >/dev/null 2>&1 \
+printf 'import Driver.UnitRecord\nimport VerifiedCC.Spike.FlatExamples\n' > "$scratch/src/ExeProbe/Ex.lean"
+LAKE_RESTORE_ARTIFACTS=true lake build Driver.UnitRecord VerifiedCC.C.SemTestsInts VerifiedCC.Spike.WitnessProbes VerifiedCC.Spike.FlatExamples VerifiedCC >/dev/null 2>&1 \
   || { echo "FAIL exe-imports selftest: the probes' imports do not build"; exit 1; }
-for m in Ok Mid Trans Umbrella Witness; do
+for m in Ok Mid Trans Umbrella Witness Ex; do
   lake env sh -c 'LEAN_PATH="$1:$LEAN_PATH" exec lean --root="$4" -o "$2.olean" -i "$2.ilean" "$3"' sh \
     "$scratch/lib" "$scratch/lib/ExeProbe/$m" "$scratch/src/ExeProbe/$m.lean" "$scratch/src" >/dev/null 2>&1 \
     || { echo "FAIL exe-imports selftest: the probe ExeProbe.$m did not build"; exit 1; }
@@ -47,5 +52,6 @@ selftest() { # description, expected (accept|reject), reason (regex, for a refus
 selftest "a closure without test modules passes" accept "" ExeProbe.Ok
 selftest "a test module imported through another module is refused" reject "contains VerifiedCC\\.C\\.SemTestsInts: a test module" ExeProbe.Trans
 selftest "a witness test module, whose name has no Tests, is refused" reject "contains VerifiedCC\\.Spike\\.WitnessProbes: a test module \\(the witness" ExeProbe.Witness
+selftest "a regression-example module imported through another is refused" reject "contains VerifiedCC\\.Spike\\.(Flat)?Examples: a test module" ExeProbe.Ex
 selftest "the umbrella VerifiedCC is refused" reject "contains VerifiedCC: the umbrella module" ExeProbe.Umbrella
 exit $status

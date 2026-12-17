@@ -1176,8 +1176,9 @@ records, it would get the check and its flags.
 
 **The working directory of the replay.** The replay runs in the
 recorded directory, with the source path and the arguments spelled as
-they were, so `-include config.h` finds the header as it did (GCC looks
-in the working directory first, then the `-I` path) and `__FILE__` is the
+they were, so `-include config.h` finds the header as it did (GCC's
+`-include` looks in the working directory first, then along the
+quoted-include search chain: the `-I` directories, then the system ones) and `__FILE__` is the
 same. `lean-c-frontend`'s options have no working directory, and its
 built-in preprocessor, its default, which elaborates the replay, reads
 against the process's own directory, so the driver enters the recorded

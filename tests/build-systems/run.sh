@@ -29,8 +29,9 @@
 #        (`--check-image --c-unit`).
 #    Where a tool's defaults need a setting the slice or the verified
 #    backend does not have yet, the default configuration is tried first
-#    and must succeed or fail as an expected rejection (below); then, if
-#    it failed, the project is configured with the documented workaround:
+#    and must succeed or fail as an expected rejection (below); the
+#    documented workaround is then used (Autoconf's only if the default
+#    failed; Meson's workaround tree is always built and tested too):
 #      - Autoconf >= 2.70: the check "whether we are cross compiling"
 #        compiles and runs a program with the string literals
 #        "conftest.out" and "w" (fopen's arguments; refused at compilation,
