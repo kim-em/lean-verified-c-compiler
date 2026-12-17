@@ -53,6 +53,10 @@ structure Spec where
   arity : Arity
   /-- The operand is a file the tool writes. -/
   writes : Bool := false
+  /-- The operand is a file the tool reads (a linker script, a version
+  script), not a name of another kind (a symbol, an address, a library
+  to search for). Issue #19: `-Wl,-e,main -o main` names no file read. -/
+  reads : Bool := false
   /-- May the user forward it? (`-o` given to the assembler or linker
   behind gcc's back, for example, may not.) -/
   forward : Bool := true
@@ -257,6 +261,10 @@ def asListing (w : String) : Option Arg :=
 def asPre (w : String) (_ : List String) : Option (Except String (Arg × Nat)) :=
   (asListing w).map fun a => pure (a, 1)
 
+/-- The assembler's options that print and exit without assembling. -/
+def asInfoOnly : List String :=
+  ["help", "target-help", "version", "dump-config"].flatMap fun n => ["-" ++ n, "--" ++ n]
+
 /-- Read the words forwarded to the assembler (`-Wa,`, `-Xassembler`),
 with the argument each came from: a target switch (at an option position:
 an operand is not an option), a response file and any word the model does
@@ -273,6 +281,19 @@ def parseAsmForwarded (ws : List (String × String)) : Except String (List Arg) 
   | .error w =>
     if w.startsWith "lean-cc: " then throw w
     else throw s!"lean-cc: unsupported assembler option '{w}' in '{srcOf w}' (rejected because it may change semantics)"
+
+/-- Issue #19: an assembler option of `asInfoOnly` among the forwarded
+words `ws`, refused when the build assembles (`Driver.parse`): the
+assembler would print and exit without assembling, so the build's steps
+(and its pre-pass for the files the assembler reads) would not produce
+the outputs they plan. -/
+def asInfoOnlyRefusal (ws : List (String × String)) : Except String Unit := do
+  let srcOf (w : String) : String := ((ws.find? (·.1 == w)).map (·.2)).getD w
+  match parseAsmForwarded ws with
+  | .ok as =>
+    if let some (.opt s _ (w :: _)) := as.find? fun a => (asInfoOnly.contains (a.name?.getD "")) then
+      throw (rejectMsg (srcOf w) s!"'{s.name}' makes the assembler print and exit without assembling")
+  | .error _ => pure ()
 
 /-! ## The linker (GNU `ld`) -/
 
@@ -293,6 +314,11 @@ def isLdNumber (s : String) : Bool :=
     let h := drop'' t 2
     !h.isEmpty && h.toList.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f') || ('A' ≤ c && c ≤ 'F')
   else !t.isEmpty && t.toList.all Char.isDigit
+
+/-- A size ld reads from the word after a separate `-G`: unsigned, as
+measured (`-G +8` is a shared request and an input `+8`, `-G+8` a size;
+Codex round 16 on PR #155). -/
+def isLdSepNumber (s : String) : Bool := !(s.startsWith "-" || s.startsWith "+") && isLdNumber s
 
 /-- GNU ld's single-letter options taking an operand, the next word or
 joined (`-lm`, `-znow`, `-O1`). -/
@@ -378,11 +404,26 @@ only (as `ldLongOperand2`: `-undefined-version` is `-u ndefined-version`;
 def ldLongFlags2 : List String :=
   ["map-whole-files", "ld-generated-unwind-info", "no-omagic", "undefined-version"]
 
+/-- GNU ld's options whose operand is a file it reads (`Spec.reads`): the
+linker scripts (`-T`, `--script`, `-dT`, `--default-script`, `-c`,
+`--mri-script`), `-R`/`--just-symbols` (a file of symbols; as a directory,
+an rpath, which reads nothing), and the version, dynamic, symbol-list,
+remapping, ordering and error-handling files, and the plugin gcc names
+(`-plugin`, which a user cannot forward; Codex round 14 on PR #155). -/
+def ldReadOperands : List String :=
+  ["-T", "-R", "-c"] ++
+  (["script", "default-script", "dT", "just-symbols", "remap-inputs-file", "retain-symbols-file",
+    "section-ordering-file", "version-script", "dynamic-list", "error-handling-script"].flatMap
+    fun n => ["-" ++ n, "--" ++ n]) ++
+  ["--mri-script", "--export-dynamic-symbol-list", "-plugin", "--plugin"]
+
 /-- GNU ld's table. The output (`-o`, `--output`), the plugin and its
 options come from gcc only. ld's options beginning with `o` have two
 dashes only (`-omagic` is `-o magic`). Each entry is checked against the
-host's linker by `tests/driver/tooltables.sh`. -/
-def ldTable : List Spec :=
+host's linker by `tests/driver/tooltables.sh`. The options of
+`ldReadOperands` read their operand (`Spec.reads`). -/
+def ldTable : List Spec := ldTableAll.map fun s => { s with reads := ldReadOperands.contains s.name }
+where ldTableAll : List Spec :=
   let writes : List (String × String) :=
     [("Map", "map"), ("dependency-file", "deps"), ("out-implib", "implib")]
   let fwd (n : String) := n != "plugin" && n != "plugin-opt"
@@ -395,7 +436,9 @@ def ldTable : List Spec :=
     | some slot => long n .sepOrEq true (fwd n) slot
     | none => long n .sepOrEq false (fwd n)) ++
   ldLongOperand2.flatMap (long2 · .sepOrEq) ++ ldLongFlags2.flatMap (long2 · .flag) ++
-  long "flto-partition" .eq ++
+  -- `--flto-partition` takes the next word as its operand, `-flto-partition`
+  -- only a joined one, as measured (Codex round 14 on PR #155).
+  [{ name := "-flto-partition", arity := .eq }, { name := "--flto-partition", arity := .sepOrEq }] ++
   long2 "output" .sepOrEq true false "o" ++ long2 "oformat" .sepOrEq ++
   long2 "out-implib" .sepOrEq true true "implib" ++ long2 "omagic" .flag ++
   ldLongOptional.flatMap (long · .flagOrEq) ++
@@ -410,13 +453,31 @@ def ldPre (w : String) (rest : List String) : Option (Except String (Arg × Nat)
   if ldAsksShared w then some (throw w)
   else if w == "-G" then
     match rest with
-    | v :: _ => if isLdNumber v then some (pure (.opt { name := "-G", arity := .sep } (some v) [w, v], 2))
+    | v :: _ => if isLdSepNumber v then some (pure (.opt { name := "-G", arity := .sep } (some v) [w, v], 2))
                 else some (throw w)
     | [] => some (throw w)
   else if w.startsWith "-G" && !w.startsWith "--" then
     if isLdNumber (drop'' w 2) then some (pure (.opt { name := "-G", arity := .sep } (some (drop'' w 2)) [w], 1))
     else some (throw w)
   else none
+
+/-- ld's `-G` with a size, as `ldPre` reads it (a number from the next word,
+or joined), for reading a command gcc plans (`Tool.parse`), whose other
+words are ld's own; a `-G` without a size is left to the table. -/
+def ldSizePre (w : String) (rest : List String) : Option (Except String (Arg × Nat)) :=
+  if w == "-G" then
+    match rest with
+    | v :: _ => if isLdSepNumber v then some (pure (.opt { name := "-G", arity := .sep } (some v) [w, v], 2)) else none
+    | [] => none
+  else if w.startsWith "-G" && !w.startsWith "--" && isLdNumber (drop'' w 2) then
+    some (pure (.opt { name := "-G", arity := .sep } (some (drop'' w 2)) [w], 1))
+  else none
+
+/-- Whether gcc's collect2 removes the word `w` before it runs ld (as
+measured with GCC 11: those starting `-flto`, `-fno-lto` or `-fuse-ld=`,
+and `-debug`). -/
+def collect2Drops (w : String) : Bool :=
+  w.startsWith "-flto" || w.startsWith "-fno-lto" || w.startsWith "-fuse-ld=" || w == "-debug"
 
 /-- Read the words the linker sees from the link items (the user's
 forwarded words, in gcc's order, with the argument each came from): a
@@ -427,6 +488,14 @@ def parseLdForwarded (ws : List (String × String)) : Except String (List Arg) :
   for (w, src) in ws do
     if w.startsWith "@" then
       throw (rejectMsg src "a response file forwarded to a host tool would be read after lean-cc's checks")
+  -- gcc's collect2 removes some words before it runs ld (as measured with
+  -- GCC 11: those starting `-flto`, `-fno-lto` or `-fuse-ld=`, and
+  -- `-debug`), so the words after one bind otherwise than gcc's plan shows
+  -- (Codex rounds 15 and 16 on PR #155: `-Wl,-e,-flto,-e,layout.ld` reads
+  -- layout.ld).
+  for (w, src) in ws do
+    if collect2Drops w then
+      throw (rejectMsg src s!"gcc's collect2 removes the linker word '{w}', so the words after it would reach ld otherwise than lean-cc reads them")
   match parseArgs (ldTable.filter (·.forward)) .refuse ldPre (ws.map (·.1)) with
   | .ok as => pure as
   | .error w =>
@@ -507,7 +576,7 @@ def Dest.resolve (isDir : String → Bool) : Dest → Option String
 def Tool.parse : Tool → List String → Except String (List Arg)
   | .cpp => parseArgs cppTable .asFlag (fun _ _ => none)
   | .as => parseArgs asTable .asFlag asPre
-  | .ld => parseArgs ldTable .asFlag (fun _ _ => none)
+  | .ld => parseArgs ldTable .asFlag ldSizePre
 
 /-- The files one command of `gcc -###` writes, run by `tool` with `args`:
 the operands of the options marked `writes`, separate or joined, the last

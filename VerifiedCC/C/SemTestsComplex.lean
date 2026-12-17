@@ -49,6 +49,13 @@ namespace VerifiedCC.C.SemTestsComplex
 open CFrontend CFrontend.Ast VerifiedCC.C IEEEFloat
 open VerifiedCC.C.SemTests (blk0 mem1)
 
+/-- No operand of a redex whose operands are all evaluated has a
+pending store (`Red.pendLift`, docs/C-SEMANTICS.md, *Deferred stores and
+early reads*). -/
+theorem pend_kid_false {kids : List RExpr} {i : Nat} {st : PendStore} {k : RExpr}
+    (hk : ∀ x ∈ kids, x.done.isSome) (hi : kids[i]? = some (.pend st k)) : False := by
+  simpa [RExpr.done] using hk _ (List.mem_of_getElem? hi)
+
 abbrev T : Target := Target.x86_64_linux
 
 /-! ### Running a computation with the x86 results -/
@@ -533,7 +540,7 @@ theorem int128_toCplx_not_low64 (m m' : Mem) :
     have e : cplxFmt T .double = some .f64 := rfl
     rw [e] at hf; cases hf; subst hre
     exact absurd hr (by decide +kernel)
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- A complex value converts to an integer of more than 64 bits by its
 real part (6.3.1.7p2, 6.3.1.4p1): `(unsigned __int128)(0x1p127 + 1i)` is
@@ -551,7 +558,7 @@ theorem cplx_to_wide (m m' : Mem) (r : Val) :
     rw [e] at hf; cases hf
     simp only [cplxRe, Option.some.injEq] at hr; subst hr
     rw [show fltToInt T .int128 .f64 (.f64 SemTestsFloat.e300) = none by decide +kernel] at hi; cases hi
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- Both directions are in the slice, as for the real floating types. -/
 theorem wide_cplx_inSlice :
@@ -595,7 +602,7 @@ theorem cplx_to_int_ub (m m' : Mem) (v : Val) :
     simp only [cplxRe, Option.some.injEq] at hr; subst hr
     rw [show fltToInt T .int .f64 (.f64 threeE9) = none by decide +kernel] at hi; cases hi
   | cplxToWide _ _ _ hd hw => cases hd; exact absurd hw (by decide)
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- To `_Bool` a complex value is not truncated: `(_Bool)(0 + 1i)` is not
 `0` by a conversion of the real part; it is `1` by `toBool` (6.3.1.2:
@@ -607,7 +614,7 @@ theorem cplx_to_bool (m m' : Mem) :
   cases h with
   | cplxToInt _ _ _ hd hb => cases hd; exact hb rfl
   | cplxToWide _ _ _ hd hw => cases hd; exact absurd hw (by decide)
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- The usual arithmetic conversions keep the domain (6.3.1.8p1): they
 never convert a complex operand to a real type. -/
@@ -616,7 +623,7 @@ theorem usualArith_keeps_domain (m m' : Mem) (v : Val) :
   intro h
   cases h with
   | cplxToFlt hk => rcases hk with h | h <;> cases h
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- The conversions of the slice: to a complex type from an integer, real
 or complex type by the usual arithmetic conversions, assignment or a
@@ -738,7 +745,7 @@ theorem complexPart_misaligned_ub (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m
     have hc := SemTests.consistent_one (blk0 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
       (by decide) (by simp [blk0])
     exact absurd (ha _ hc) (by simp [Mem.locOf, Mem.norm])
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- `s.z`, a `double _Complex` member at offset 1 of a GNU packed
 structure (`struct __attribute__((packed)) { char c; double _Complex z;
@@ -820,7 +827,7 @@ theorem complexPart_small_ub (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m' : M
       simp only [cObj, mem1, ↓reduceIte, Option.some.injEq] at hb
       subst hb
       simp [blk0] at h₂
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- `__builtin_complex(1.0, 2.0)` is `1 + 2i`, without arithmetic
 (`Red.builtinComplex`). -/
@@ -838,7 +845,7 @@ theorem builtinComplex_conflict_ub (X : Ctx) (args : Array Ast.Expr) (nm : Strin
   cases h with
   | builtinComplex hnc _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- The operands' accesses are settled when `__builtin_complex`
 returns, as a call's arguments' are (`Footprint.settleCall`, as for the
@@ -935,7 +942,7 @@ theorem carith_add_only (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m m' :
       (by rw [h₂]; decide +kernel)).1 hpy
     rw [h₁] at ex; rw [h₂] at ey
     subst ex; subst ey; rfl
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
 
 /-- The kind is the format: a `float _Complex` sum of `double _Complex`
 values has no step. -/
@@ -950,7 +957,7 @@ theorem carith_mismatch (X : Ctx) (hX : X.L.target = T) (a b : Ast.Expr) (m m' :
     rw [e] at hk; cases hk
     obtain ⟨ox, oy, c, p, hx, _⟩ := ha
     simp [COperand.of, FFmt.partsOf, FFmt.bitsOf] at hx
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
 
 /-- An unsequenced write and read of one object in the operands of a
 complex `*` are undefined (6.5p2). -/
@@ -961,7 +968,7 @@ theorem carith_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
   cases h with
   | carith _ hnc _ _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl (by unfold Conflict Touch.Same; decide)
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
 
 /-- A real operand takes part as a real value, not as a complex value
 with a zero imaginary part (G.5.1, G.5.2; lean-c-frontend `docs/AST.md`,
@@ -1140,7 +1147,7 @@ theorem cneg_mismatch (X : Ctx) (hX : X.L.target = T) (e : Ast.Expr) (m m' : Mem
     have e : cplxArithOf T .complexFloat = some .f32 := rfl
     rw [e] at hk; cases hk
     exact hp rfl
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
 
 /-- `(1 + NaN i) == (1 + NaN i)` is `0`, and `!=` is `1`
 (`Red.cmpCplx`). -/
@@ -1227,7 +1234,7 @@ theorem carith_div_aarch64 (X : Ctx) (hX : X.L.target = CFrontend.Target.aarch64
   | carith _ _ hok _ =>
     rw [hX] at hok
     exact absurd (hok rfl rfl ⟨_, rfl⟩) (by decide)
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithIntOf, arithFltOf]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithIntOf, arithFltOf]
 
 /-- ... and on AArch64 the quotient by a real `double` steps:
 `(1 + 2i) / 2.0` is `0.5 + 1i` (`Red.carith`, its `CplxOpOk` holding for
@@ -1311,7 +1318,7 @@ theorem carith_part_conflict_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
   rintro ⟨r', m', h⟩
   cases h with
   | carith _ hnc _ _ => exact hnc 0 1 _ _ (by decide) rfl rfl part_conflicts.1
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
 
 /-- And `(z = w) + __real__ z` has none: the write of the whole `z` and
 the read of its real part conflict (`whole` and `part`). -/
@@ -1323,7 +1330,7 @@ theorem carith_whole_part_ub (X : Ctx) (a b : Ast.Expr) (m : Mem) :
   | carith _ hnc _ _ =>
     exact hnc 0 1 _ _ (by decide) rfl rfl
       ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _, by unfold Touch.Same; decide, by decide⟩
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt, arithFltOf, arithIntOf]
 
 /-- Overlapping union members of other types are different objects for
 6.5p2: in `((u.l = 0x100000000L) != 0) + u.a[1]`, for `union { long l;
@@ -1409,7 +1416,7 @@ theorem complexPart_amb_commits (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m' 
     have e : scalarSize T zLv.ty.ty = some 16 := rfl
     rw [e] at hsz; cases hsz
     simp [Mem.commitAdd, Mem.commit, ambMem]
-  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+  | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-- Invalid volatile accesses of a complex object stay undefined
 (`RedUB.volCplxLoad`, `volCplxStore`, through `Step.exprUBSome`): a
@@ -1686,6 +1693,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
       | placed _ hin _ => exact absurd hin.2.1 (by decide)
       | nullptrAccess hn => exact absurd hn.1 (by decide)
       | bitField _ hb _ => cases hb
+      | earlyRead hc => simp [compoundLhs] at hc
       | volCplxStore _ _ ha hm hno =>
         cases hacc.symm.trans ha
         obtain ⟨o, rfl⟩ := revealMore_one hm
@@ -1726,7 +1734,11 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
     | exprStep _ hp hr =>
       obtain ⟨_, hp⟩ := hp.plug
       cases hp with
-      | here => cases hr with | load hv | loadNullptr hv | loadAgg hv => exact absurd hv (by decide)
+      | here =>
+        cases hr with
+        | load hv | loadNullptr hv | loadAgg hv => exact absurd hv (by decide)
+        | defer hs => simp [storeLhs] at hs
+        | pendLift _ hi => exact (pend_kid_false (by simp [RExpr.done]) hi).elim
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl1 hi <;> cases hp <;> cases hr
     | vol _ hp hv =>
       cases hp with
@@ -1769,7 +1781,12 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
     | exprStep _ hp hr =>
       obtain ⟨_, hp⟩ := hp.plug
       cases hp with
-      | here => cases hr <;> exact absurd ‹(ex _ vcdTy).ty.quals.volatile = false› (by decide)
+      | here =>
+        cases hr with
+        | defer _ _ hi => cases hi <;> exact absurd ‹(ex _ vcdTy).ty.quals.volatile = false› (by decide)
+        | pendLift _ hi => exact (pend_kid_false (by simp [RExpr.done]) hi).elim
+        | compoundRead hc => simp [compoundLhs] at hc
+        | _ => exact absurd ‹(ex _ vcdTy).ty.quals.volatile = false› (by decide)
       | kid hi hp => obtain ⟨_, _, rfl | ⟨_, rfl⟩⟩ := kidl _ _ _ hl2 hi <;> cases hp <;> cases hr
     | vol _ hp hv =>
       cases hp with
@@ -2579,7 +2596,8 @@ theorem cplx_call_enters (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Co
     (.internal (p := .blk 0 0) (b := 0) (u := 0) (sym := "cid") .here rfl noConflict_nil rfl rfl rfl rfl rfl rfl
       (Linked.compatTy_none (by decide))
       (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl
-      (.cons (v := .c64 one64 two64) rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl rfl (by decide) hal) rfl rfl) .nil)), rfl⟩
+      (.cons (v := .c64 one64 two64) rfl rfl ⟨_, hc⟩ (.mk (.blk rfl rfl rfl (by decide) hal) rfl rfl) .nil))
+    (by simp [RExpr.rmwOpen, rmwOpenList, heldRead]), rfl⟩
 
 /-- A compound literal's store into a complex subobject is a write of a
 whole complex object (`Red.litStore`, `touchKind`), so it meets an
@@ -2676,6 +2694,7 @@ theorem bf_assign_cplx :
     (Mem.BFWrite.mk (fill := [0]) rfl (SemTestsBitfields.exposeFrags_ints _ _ rfl) rfl rfl) (by decide)⟩⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => have hm := List.mem_of_getElem? hi; simp [SemTestsBitfields.bfL] at hm
   | bfAssign _ hat _ _ hf =>
     obtain ⟨mb, _, _, hm, hbf, _, _, hr⟩ := hat
     cases hr
@@ -2795,6 +2814,7 @@ theorem cplx_to_enum_no_step {k : ConvKind} {x : Val} {m : Mem} (hk : k = .assig
     ¬ ∃ r' m', Red ctxE (cv k (.complex .double) (.enum 0) x) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact (pend_kid_false (by simp [RExpr.done]) hi).elim
   | conv hc => exact no_conv_cplx_enum hk hc
   | convEnumFlt _ hs hc =>
     have e : enumFltConvTys (ctxE.L.enums ctxE.act.unit) (VerifiedCC.C.SemTestsEnumFloat.rv (.complex .double)).ty.ty (VerifiedCC.C.SemTestsEnumFloat.qt (.enum 0)).ty =

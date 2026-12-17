@@ -9,6 +9,7 @@ import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Varargs
 import VerifiedCCSpec.C.FltCompound
 import VerifiedCCSpec.C.BitField
+import VerifiedCCSpec.C.EvalOrder
 import VerifiedCCSpec.C.EnumFloat
 
 /-!
@@ -339,6 +340,17 @@ def CompoundNoConflict (f₁ : Footprint) (t : Touch) (f₂ : Footprint) : Prop 
 
 /-! ### Runtime expressions -/
 
+-- Evaluation order (docs/C-SEMANTICS.md, *Deferred stores and early reads*).
+/-- A store not yet made (`RExpr.pend`): the bytes `bytes` to be written
+at offset `off` of block `blk`; `rmw` if it is the store of a
+read-modify-write (`rmwNode`), whose read has been made. -/
+structure PendStore where
+  blk : BlockId
+  off : Nat
+  bytes : List AByte
+  rmw : Bool
+  deriving DecidableEq, Repr
+
 /-- An expression as far as it has been evaluated. -/
 inductive RExpr where
   /-- Not yet evaluated. -/
@@ -356,6 +368,13 @@ inductive RExpr where
   /-- A function call in progress: the caller waits for its value. The
   footprint is that of the call's operands. -/
   | hole (fp : Footprint)
+  -- Evaluation order (docs/C-SEMANTICS.md, *Deferred stores and early reads*).
+  /-- `e`, evaluated with the store `st` of an assignment or `++`/`--` in
+  it not yet made (`Red.defer`): the store is made at any later point
+  (`Red.pendFire`), before the value of `e` is used past a sequence
+  point, a call or a builtin (`Red.pendLift`). Its write is already in
+  the footprint of `e`. -/
+  | pend (st : PendStore) (e : RExpr)
 
 /-- The footprint of an evaluated operand. -/
 def RExpr.done : RExpr → Option Footprint
@@ -373,11 +392,93 @@ def RExpr.touched : RExpr → Footprint
   | .val _ fp | .loc _ fp | .hole fp => fp
   | .op _ _ kids => touchedList kids
   | .seqd _ _ fp rest => fp ++ rest.touched
+  | .pend _ e => e.touched
 
 /-- The accesses made so far by a list of runtime expressions. -/
 def touchedList : List RExpr → Footprint
   | [] => []
   | k :: ks => k.touched ++ touchedList ks
+end
+
+-- Evaluation order (docs/C-SEMANTICS.md, *Deferred stores and early reads*).
+/-- `exprEarlyOk` of the value expressions of a compound literal's pending
+stores `steps` whose slot `hs` (`LitSlots`) holds no value yet: a store
+whose value is held is evaluated, calls included. -/
+def litSlotsEarlyOk (calls : Bool) : List InitStep → List RExpr → Bool
+  | .store _ e :: sts, h :: hs => (h.done.isSome || exprEarlyOk calls e) && litSlotsEarlyOk calls sts hs
+  | _ :: sts, _ :: hs => litSlotsEarlyOk calls sts hs
+  | _, _ => true
+
+mutual
+/-- What remains of the evaluation of `e` evaluates no builtin, and makes
+no call unless `calls` (`exprEarlyOk`): no call in progress (`hole`), no
+unevaluated operand with one, no node that is one but a call (if
+`calls`). A sequenced operator whose first operand is still running is
+checked on that operand as it is now and on its later operands
+(`seqRestEarlyOk`). A compound literal under initialisation is checked on
+its status (the store being evaluated, as it is now) and on the stores
+whose value is not held (`litSlotsEarlyOk`), the one being evaluated
+among them as written, conservatively. -/
+def RExpr.earlyOk (calls : Bool) : RExpr → Bool
+  | .src e => exprEarlyOk calls e
+  | .val .. | .loc .. => true
+  | .hole _ => false
+  | .op (.call ..) _ kids => calls && earlyOkList calls kids
+  | .op (.compoundLit _ ⟨steps⟩) _ (k :: hs) => k.earlyOk calls && litSlotsEarlyOk calls steps hs
+  | .op (.compoundLit _ _) _ [] => true
+  | .op n _ kids => (liftThrough n || (liftSeqd n && seqRestEarlyOk calls n)) && earlyOkList calls kids
+  | .seqd _ _ _ rest => rest.earlyOk calls
+  | .pend _ e => e.earlyOk calls
+
+/-- `RExpr.earlyOk` of every element. -/
+def earlyOkList (calls : Bool) : List RExpr → Bool
+  | [] => true
+  | k :: ks => k.earlyOk calls && earlyOkList calls ks
+end
+
+/-- The bytes a compound assignment's early read holds (`Red.compoundRead`)
+of the bytes `raw` read as `c`: as they are, except that bytes read as a
+pointer (`.ptr`, `.fnPtr`) are held only when they are a pointer copied
+whole (`Mem.wholePtr`), whose decoding depends on nothing else. Other bytes
+read as a pointer are an integer's (`Mem.Decode.ptrInts`,
+`Mem.Decode.fnInts`), whose conversion depends on the memory when it is
+made (the objects exposed and alive, the placement it reveals, the
+ambiguity identifier it takes), or indeterminate: none, conservatively,
+so that read is made when the compound steps. -/
+def heldBytes (c : Chunk) (raw : List AByte) : Option (List AByte) :=
+  match c with
+  | .ptr | .fnPtr => (Mem.wholePtr raw).map fun _ => raw
+  | _ => some raw
+
+/-- A compound assignment's read held (`Red.compoundRead`): the node's
+third operand. -/
+def heldRead (n : ExprNode) : List RExpr → Bool
+  | [.loc _ _, _, .val (.agg _) []] => (compoundLhs n).isSome
+  | _ => false
+
+/-- A read-modify-write in progress at the root of `e`: a pending store
+of one (`PendStore.rmw`), or a compound assignment with its read held. -/
+def RExpr.rmwHere : RExpr → Bool
+  | .pend st _ => st.rmw
+  | .op n _ kids => heldRead n kids
+  | _ => false
+
+mutual
+/-- A read-modify-write in progress anywhere in `e` (`RExpr.rmwHere`): its
+read has been made and its store not. No call starts then (`Step.call`):
+with respect to the call the read-modify-write is a single evaluation
+(C17 6.5.2.4p2, 6.5.16.2p3), and its value is already used or its read
+already made, so it cannot come after the call. -/
+def RExpr.rmwOpen : RExpr → Bool
+  | .pend st e => st.rmw || e.rmwOpen
+  | .op n _ kids => heldRead n kids || rmwOpenList kids
+  | .seqd _ _ _ r => r.rmwOpen
+  | _ => false
+
+/-- `RExpr.rmwOpen` of some element. -/
+def rmwOpenList : List RExpr → Bool
+  | [] => false
+  | k :: ks => k.rmwOpen || rmwOpenList ks
 end
 
 /-- Two operands of the node `.op n ty kids`, which are unsequenced (the
@@ -460,6 +561,17 @@ inductive Plug : RExpr → RExpr → RExpr → RExpr → Prop
   | kid {n ty kids i k r r' k'} : kids[i]? = some k → Plug k r r' k' →
       Plug (.op n ty kids) r r' (.op n ty (kids.set i k'))
   | seqd {n ty fp e r r' e'} : Plug e r r' e' → Plug (.seqd n ty fp e) r r' (.seqd n ty fp e')
+  -- Evaluation order: the expression under a pending store evaluates on.
+  | pend {st e r r' e'} : Plug e r r' e' → Plug (.pend st e) r r' (.pend st e')
+
+-- Evaluation order (docs/C-SEMANTICS.md, *Deferred stores and early reads*).
+/-- A call ready to be made in `r`: a call node with its operands
+evaluated, at an evaluable position (`Plug`). A compound assignment's
+early read is given up when its right operand has one
+(`Red.compoundDrop`), and made only when it has none
+(`Red.compoundRead`). -/
+def CallReadyIn (r : RExpr) : Prop :=
+  ∃ f args fty ty kids x e', Plug r (.op (.call f args fty) ty kids) x e' ∧ ∀ k ∈ kids, k.done.isSome
 
 -- Returning from a call (docs/C-SEMANTICS.md, *Unsequenced accesses*).
 /-- `PlugRet e r r' e'`: `Plug` for the value of a returning call (and
@@ -482,6 +594,8 @@ inductive PlugRet : RExpr → RExpr → RExpr → RExpr → Prop
   | kid {n ty kids i k r r' k'} : kids[i]? = some k → PlugRet k r r' k' →
       PlugRet (.op n ty kids) r r' (.op n ty (kids.set i k'))
   | seqd {n ty fp e r r' e'} : PlugRet e r r' e' → PlugRet (.seqd n ty fp e) r r' (.seqd n ty fp.settleCall e')
+  -- Evaluation order: a call under a pending store returns into it.
+  | pend {st e r r' e'} : PlugRet e r r' e' → PlugRet (.pend st e) r r' (.pend st e')
 
 /-- A builtin's redex: a builtin is sequenced as a call is (GCC documents
 the builtins as functions; *Builtins*), so its value fills its position
@@ -1844,6 +1958,93 @@ has a volatile member. -/
   | castAgg {e cst fe ty bs fp m c g} : e.ty.ty = .composite c → ty.ty = .composite c →
       TmpFp (X.L.comps X.act.unit) (.composite c) g →
       Red X (.op (.conv .cast e cst fe) ty [.val (.agg bs) fp]) m (.val (.agg bs) (fp ++ g)) m
+  /- Evaluation order (docs/C-SEMANTICS.md, *Deferred stores and early
+  reads*). C17 orders the store of an assignment or of `++`/`--` only
+  after the value computations of its operands (6.5.16p3, 6.5.2.4p2) and
+  before the next sequence point (5.1.2.3p3), and the read of a compound
+  assignment's left operand only after that operand's evaluation and
+  any call in the right operand (6.5.16.2p3, 6.5.2.2p10). The rules
+  above make the store at once, and the read once the right operand is
+  a value; these rules give the other orders. They change no footprint,
+  so every conflict check is as for the step they reorder. -/
+  /-- A store not made yet: a step of a non-volatile store to a scalar
+  object (`storeLhs`: a simple or compound assignment, GNU `i += p`,
+  `++`, `--`; not a bit-field, whose designator is no `.loc`, nor a
+  structure or union) may leave its store pending (`RExpr.pend`): the
+  memory is the step's with the bytes it stored put back as they were,
+  and the step's value and footprint are kept. The store is the last
+  access in the footprint (its write: its object, offset and size). It
+  is made by `pendFire`, at any point before the value is used past a
+  sequence point, a call or a builtin (`pendLift`). The designator must
+  commit no ambiguous pointer (`m.commit p true = m`): the commitment is
+  part of the store, and one made now with the store made later would
+  let an access in between see the old bytes with the choice already
+  made, an order C17 does not have; such a store is made at once. -/
+  | defer {n ty p f ks m v fp m₂ l t blk blk₂} : storeLhs n = some l → (∀ c, l.ty.ty ≠ .composite c) →
+      Red X (.op n ty (.loc p f :: ks)) m (.val v fp) m₂ → fp.getLast? = some t → t.write = true →
+      m.blocks t.blk = some blk → m₂.blocks t.blk = some blk₂ → m.commit p true = m →
+      Red X (.op n ty (.loc p f :: ks)) m (.pend ⟨t.blk, t.off, Mem.getBytes blk₂ t.off t.size, rmwNode n⟩ (.val v fp))
+        (m₂.update t.blk (Mem.setBytes blk₂ t.off (Mem.getBytes blk t.off t.size)))
+  /-- A pending store is made: its bytes are written into its object,
+  which must still be alive (a callee may have freed it meanwhile: the
+  store after the callee's body, 6.5.2.2p10, is then to a dead object,
+  undefined, 6.2.4p2; `RedInSlice` of `.pend`). The step is the
+  caller's, so it never falls inside a callee's execution; that of a
+  read-modify-write is made before any call starts (`Step.call`). -/
+  | pendFire {st e m blk} : m.blocks st.blk = some blk → blk.alive →
+      Red X (.pend st e) m e (m.update st.blk (Mem.setBytes blk st.off st.bytes))
+  /-- A pending store of an operand of an unsequenced node (`liftThrough`)
+  stays pending past the node: the node's value computation need not
+  wait for its operands' side effects (C17 6.5p1). Not out of a call's
+  or a builtin's operands, nor out of the first operand of a sequenced
+  operator, so such a store is made before the call, or before the
+  sequence point. -/
+  | pendLift {n ty kids i st k m} : liftThrough n = true → kids[i]? = some (.pend st k) →
+      Red X (.op n ty kids) m (.pend st (.op n ty (kids.set i k))) m
+  /-- A pending store of the last operand of `&&`, `||`, `?:` or the
+  comma (`liftSeqd`) stays pending past it: no sequence point follows
+  that operand. -/
+  | pendLiftSeqd {n ty fp st e m} : liftSeqd n = true →
+      Red X (.seqd n ty fp (.pend st e)) m (.pend st (.seqd n ty fp e)) m
+  /-- The read of a compound assignment `l op= r` (`compoundLhs`) made
+  early, while `r` is still being evaluated: the bytes of the object `l`
+  designates are read (`Mem.Load`, as the compound's read would, so a
+  read with no step is left to the compound) and held, as a third
+  operand. `r` must have no builtin left to evaluate, nor a call ready
+  (`RExpr.earlyOk`, `CallReadyIn`): the read is part of the compound's
+  operation, which is sequenced after any call in `r` that is made
+  (6.5.16.2p3, 6.5.2.2p10). A read made before a call in `r` is given up
+  when the call is ready (`compoundDrop`), so `x += f(x = 4)` reads 4;
+  nor may a call start elsewhere while the read is held
+  (`RExpr.rmwOpen`, `Step.call`). The bytes are decoded when the
+  compound steps (`compoundHeld`). The read must leave the memory as it
+  is (`m₁ = m`: it exposes no object and commits no ambiguous pointer); a
+  read that would change it is made when the compound steps, so no
+  order joins an early read's value to a late read's effects. Bytes read as a pointer are held only
+  when they are a pointer copied whole (`heldBytes`): the conversion of
+  an integer's bytes to a pointer depends on when it is made. -/
+  | compoundRead {n ty p f₁ r m l c al b off m₁ x blk bs} : compoundLhs n = some l →
+      l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
+      r.done = none → r.earlyOk true = true → ¬ CallReadyIn r → m.Load c al p b off m₁ x → m₁ = m →
+      m.blocks b = some blk →
+      heldBytes c (Mem.getBytes blk off c.size) = some bs →
+      Red X (.op n ty [.loc p f₁, r]) m (.op n ty [.loc p f₁, r, .val (.agg bs) []]) m
+  /-- A compound assignment with its read held (`compoundRead`): its step,
+  as if the object held the bytes read. The step stores to those same
+  bytes, so the result is that of the compound with the earlier read.
+  The step must make its store (a value: its store may still be
+  deferred, by `defer` of this step, which puts back the bytes the
+  object holds now). -/
+  | compoundHeld {n ty p f₁ y f₂ bs m l c al b off blk v fp m'} : compoundLhs n = some l →
+      accessOf X.L.target l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
+      Red X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) (.val v fp) m' →
+      Red X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m (.val v fp) m'
+  /-- A held read is given up (it had no effect) when the right operand
+  has a call ready (`CallReadyIn`): the read comes after the call, and
+  is made again then, or when the compound steps. Only then:
+  `compoundRead` needs no call ready, so the two do not alternate. -/
+  | compoundDrop {n ty k₀ r bs m l} : compoundLhs n = some l → CallReadyIn r →
+      Red X (.op n ty [k₀, r, .val (.agg bs) []]) m (.op n ty [k₀, r]) m
   -- Enumerated types and the floating types (docs/C-SEMANTICS.md,
   -- *Enumerated types and the floating types*).
   /-- A conversion between an enumerated type and a floating type (C17
@@ -1944,6 +2145,9 @@ included: their rules are the state's. -/
 def RedInSlice (T : Target) : RExpr → Prop
   | .op n ty kids => (∀ k ∈ kids, k.done.isSome) ∧ NodeInSlice T n ty
   | .seqd _ _ _ k => k.done.isSome
+  -- Evaluation order: a pending store with no step (`Red.pendFire`: its
+  -- object is dead) is undefined.
+  | .pend _ _ => True
   | _ => False
 
 /-- An access to a non-volatile `nullptr_t` object with its operands
@@ -2055,6 +2259,26 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       memberOf (X.L.comps X.act.unit) c i = some mb → mb.bitField = some bf → mb.type.ty = .int k →
       (¬ ∃ b o, BFAt (X.L.comps X.act.unit) m₁ c i p bf b o) →
       RedUB X (.op (.bitField x c i) bty [.loc p fp]) m
+  -- Evaluation order (docs/C-SEMANTICS.md, *Deferred stores and early reads*).
+  /-- A compound assignment with its read held (`Red.compoundHeld`) is
+  undefined when it would be with the object holding the bytes read
+  (`fcompoundBack`, `placed`). -/
+  | held {n ty p f₁ y f₂ bs m l c al b off blk} : compoundLhs n = some l →
+      accessOf X.L.target l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
+      RedUB X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) →
+      RedUB X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m
+  /-- A compound assignment whose early read (`Red.compoundRead`) would
+  fail: its right operand still being evaluated, with no call or builtin
+  left in it (`RExpr.earlyOk false`: with one, the read comes after it,
+  if it is made), and the load of the left operand with no result (an
+  indeterminate or trap representation, C17 6.2.6.1p5), in some
+  placement of the unplaced objects (`Mem.RevealMore`, as `placed`):
+  undefined in the order with the early read, whatever the right
+  operand then does. -/
+  | earlyRead {n ty p f₁ r m m₁ l c al} : compoundLhs n = some l → l.ty.quals.volatile = false →
+      accessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none →
+      r.earlyOk false = true → Mem.RevealMore m m₁ → (¬ ∃ b off m₂ x, m₁.Load c al p b off m₂ x) →
+      RedUB X (.op n ty [.loc p f₁, r]) m
   -- Enumerated types and the floating types (docs/C-SEMANTICS.md,
   -- *Enumerated types and the floating types*).
   /-- A conversion between an enumerated type and a floating type

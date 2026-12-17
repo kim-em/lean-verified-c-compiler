@@ -1008,6 +1008,35 @@ result at either flag (`lowR_void`, for the chosen operand of a `void`
 combined floating redexes and the assembly are the rest of floats PR
 3b-2.
 
+**Status (floats PR 3b-2f, the floating combined redexes).** A
+floating compound assignment (`Red.fcompound`) and a floating `++`/`--`
+(`Red.fincDec`) are simulated as the integer ones are
+(`Proof/Lower/CombinedFlt.lean`): between the lowered load and store
+only the lowered code advances, C staying at the redex, and at the store
+the simulation matches C's one combined step, or C's redex is
+undefined. The stages hold the
+values each lowered instruction chose. A compound assignment's
+(`FCompStage`) run the conversion to the computation type (`itof`,
+`fconv`), `farith`, and the conversion back (`ftoi`, `fconv`). A
+`++`/`--`'s (`FIncStage`) run only `farith`, of the loaded value and
+`1.0` already in the object's format (`fltOneE`). In both, the lowered
+`store` is C's step with the same choices (`C.FltConv`, `C.FltArith`;
+`conv_lcv`, `lcv_conv`), unless the store clashes with an operand's
+unsettled write: then the lowered store still succeeds, but C's redex is
+undefined (C17 6.5p2; `WriteClash`, `RedWrong`). An instruction with no
+step makes C's redex undefined: a result with no conversion back to the lvalue's type is
+`RedUB.fcompoundBack` (`int i = 0; i += 3e9;`, C17 6.3.1.4p1), and
+otherwise the load's result has no completion (`CombinedLoadUB`, now
+also for `Red.fcompound` and `Red.fincDec`, from `RedUB.placed`). The
+conversion kinds are `Typed`'s (`usualArith` to the computation type,
+`assign` back, `fcomp_kinds`). The mid-stage relations are indexed by
+the flag (`MidHAt`, `MidRAt`, with the floating redexes at `true`), and
+so are their steps (`MidHAt.step`) and the combined heads' loads
+(`own_enter`, `EnterOK`). The statements of the seams themselves
+(`MidEnter`, `MidStep`) and the expression match they serve (`MidM`,
+`exprMatch`) are still at `false`; they are the assembly, the rest of
+floats PR 3b-2.
+
 The progress invariant these take, `Progress.GE`/`GR`, does not yet
 admit the floats slice: it has no floating constant, and `NodeOK` no
 call with a floating argument or result. With the flag the theorems

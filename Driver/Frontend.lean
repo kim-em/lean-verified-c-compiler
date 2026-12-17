@@ -469,6 +469,19 @@ def alignedMemberRejections (sys : String → Bool) (tu : Syntax.TranslationUnit
         | .member => "an alignment specifier or 'aligned' attribute on a member of a structure or union is outside the slice (C17 6.2.7p1 compares them across units, and the frontend keeps only the effective alignment)"
         | .brace => "a brace in the arguments of an attribute is outside the slice (it could define a structure or union whose members' alignment specifiers the driver's scan would not see)" }
 
+/-- Issue #19: the options among the code-generation flags `maps`
+(`Codegen.prefixMaps`) that map the file names `__FILE__`,
+`__BASE_FILE__`, `__FILE_NAME__` and `__builtin_FILE ()` expand to:
+`-fmacro-prefix-map=` and `-ffile-prefix-map=` (`-fdebug-prefix-map`
+maps only debug information). The frontend's preprocessor applies none,
+so C input under one is refused: whether a map changes a name the unit
+expands cannot be told reliably from the preprocessed text (an
+expansion need not leave the name in the code, as in `#include
+__FILE__`; GCC maps `__FILE_NAME__`'s base name on its own; a `#line`
+name is decoded by GCC's rules). -/
+def macroPrefixMaps (maps : Array String) : List String :=
+  maps.toList.filter fun a => a.startsWith "-fmacro-prefix-map=" || a.startsWith "-ffile-prefix-map="
+
 /-- The environment variables with which GCC's preprocessor writes a
 dependency file that no option names. -/
 def depEnvVars : List String := ["DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
@@ -495,8 +508,10 @@ caller, `--check-image --c-unit` and `--emit-c-unit` among them (PR 21's
 eleventh review). `getEnv` reads the environment (the tests give
 another). -/
 def frontendSlice (fo : CFrontend.Options) (path : String)
-    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
+    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
     IO (Except String Ast.Program) := do
+  if let some m := macroMaps.head? then
+    return .error s!"lean-cc: {path}: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
   if let some v ← depEnvSet getEnv then
     return .error s!"lean-cc: {path}: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which this invocation does not ask for; unset it"
   let checked ← match ← ExternalCpp.probeChecked fo with

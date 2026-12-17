@@ -1407,7 +1407,15 @@ inductive Step : State → Option Event → State → Prop
   to undefined behaviour. -/
   | exprConflictUB {e n ty kids r' e' c k a stk m} : Plug e (.op n ty kids) r' e' → KidsConflict kids →
       Step (.expr e c k a stk m) none .wrong
-  | call {e c k a stk m l s} : ¬ ExprConflict e → CallStep L E log e c k a stk m l s → Step (.expr e c k a stk m) l s
+  /-- A call starts (`CallStep`) unless a read-modify-write in another
+  operand has made its read and not its store (`RExpr.rmwOpen`: a pending
+  store of `++`, `--` or a compound assignment, or a compound's held
+  read), C17 6.5.2.4p2, 6.5.16.2p3: with respect to the call it is a
+  single evaluation (docs/C-SEMANTICS.md, *Deferred stores and early
+  reads*). That store is made first (`Red.pendFire`), or the held read
+  given up (`Red.compoundDrop`). -/
+  | call {e c k a stk m l s} : ¬ ExprConflict e → CallStep L E log e c k a stk m l s → e.rmwOpen = false →
+      Step (.expr e c k a stk m) l s
   /-- `__builtin_trap()` at an evaluable position: the program traps, an
   abnormal termination (GCC's documentation: the program aborts
   abnormally, by an instruction that traps), which `Beh.trap` observes.
@@ -1435,31 +1443,40 @@ inductive Step : State → Option Event → State → Prop
   `retInternal`): the operation is sequenced like a call of the generic
   function (*Sequencing*), so the first operand of a sequenced operator
   around it is settled by it, and `i += (i = 1, atomic_load(&x))` is
-  defined. -/
+  defined. As for a call, not while a read-modify-write in another
+  operand has made its read and not its store (`RExpr.rmwOpen`,
+  `Step.call`; docs/C-SEMANTICS.md, *Deferred stores and early reads*). -/
   | atomic {e r r' e' c k a stk m m' acc} : ¬ ExprConflict e → PlugRet e r r' e' → ¬ AtomicVolRedex r →
-      AtomicStep ⟨L, a⟩ r m acc r' m' → Step (.expr e c k a stk m) none (.expr e' c k a stk m')
+      AtomicStep ⟨L, a⟩ r m acc r' m' → e.rmwOpen = false → Step (.expr e c k a stk m) none (.expr e' c k a stk m')
   /-- An atomic load or store of a volatile object (`AtomicVolStep`): the
   atomic access and its volatile event, in one step, recorded as
   `Step.vol` records its event; its result fills its place as for
-  `atomic` (`PlugRet`). -/
+  `atomic` (`PlugRet`), and not while a read-modify-write is in progress,
+  as for `atomic`. -/
   | atomicVol {e r r' e' c k a stk m m' ev} : ¬ ExprConflict e → PlugRet e r r' e' → AtomicVolStep L a r m ev r' m' →
-      Step (.expr e c k a stk m) (some ev) (.expr e' c k a (recordEv stk ev) m')
+      e.rmwOpen = false → Step (.expr e c k a stk m) (some ev) (.expr e' c k a (recordEv stk ev) m')
   /-- An atomic operation of the semantics with no step is undefined (the
   cases of `AtomicStep`: an order the operation does not allow, an
   access that is undefined, an arithmetic result that is), also once
   more addresses are revealed (`Mem.RevealMore`, as for `RedUB.placed`:
   an `_Atomic int` read of a pointer's bytes, then an overflowing `+= 1`,
-  in the executions with that placement). -/
+  in the executions with that placement). Not while a read-modify-write
+  is in progress (`RExpr.rmwOpen`): the operation, which does not start
+  then (`atomic`), is not judged on the memory between its read and its
+  store. -/
   | atomicUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → AtomicRedex L.target r → ¬ AtomicVolRedex r →
-      Mem.RevealMore m m₁ → (¬ ∃ acc r'' m', AtomicStep ⟨L, a⟩ r m₁ acc r'' m') → Step (.expr e c k a stk m) none .wrong
+      Mem.RevealMore m m₁ → (¬ ∃ acc r'' m', AtomicStep ⟨L, a⟩ r m₁ acc r'' m') → e.rmwOpen = false →
+      Step (.expr e c k a stk m) none .wrong
   /-- The same for a volatile atomic load or store (`AtomicVolStep`, as
-  `Step.volUB`). -/
+  `Step.volUB`), and not while a read-modify-write is in progress. -/
   | atomicVolUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → AtomicRedex L.target r → AtomicVolRedex r →
-      Mem.RevealMore m m₁ → (¬ ∃ ev r'' m', AtomicVolStep L a r m₁ ev r'' m') → Step (.expr e c k a stk m) none .wrong
+      Mem.RevealMore m m₁ → (¬ ∃ ev r'' m', AtomicVolStep L a r m₁ ev r'' m') → e.rmwOpen = false →
+      Step (.expr e c k a stk m) none .wrong
   /-- An atomic operation that may be undefined although it has a step
   (`AtomicUBSome`: a floating read-modify-write with a result that does
-  not convert back), as `Step.exprUBSome`. -/
-  | atomicUBSome {e r r' e' c k a stk m} : Plug e r r' e' → AtomicUBSome ⟨L, a⟩ r m →
+  not convert back), as `Step.exprUBSome`, and not while a
+  read-modify-write is in progress. -/
+  | atomicUBSome {e r r' e' c k a stk m} : Plug e r r' e' → AtomicUBSome ⟨L, a⟩ r m → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
   /-- A call whose operands are evaluated but which cannot be made is
   undefined: the callee is not a live function (C11 6.5.2.2p1, 6.3.2.3p8),
@@ -1474,11 +1491,14 @@ inductive Step : State → Option Event → State → Prop
   (`VaCallOut`). So is a call that could be made but for a structure or
   union argument whose padding layout is unknown (`AggsLaidOut`,
   `CallReady`), or that passes one to the environment as a variadic
-  argument (`ExtVarAggs`): no rule passes or binds it. -/
+  argument (`ExtVarAggs`): no rule passes or binds it. Not while a
+  read-modify-write is in progress (`RExpr.rmwOpen`): the call, which does
+  not start then (`call`), is not judged on the memory between its read
+  and its store. -/
   | callUB {e fn args fty ty kids r' e' c k a stk m} : Plug e (.op (.call fn args fty) ty kids) r' e' →
       ¬ FltCallOut L E log a.unit m args fty kids → ¬ VaCallOut L a.unit m args fty kids →
       CallUBGuard L E log a.unit m args fty kids →
-      (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) →
+      (∀ k ∈ kids, k.done.isSome) → (¬ ∃ l s, CallStep L E log e c k a stk m l s) → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
   -- Full expressions.
   | discardV {v fp k a stk m} : Step (.expr (.val v fp) .discard k a stk m) none (.stmt .null k a stk m)
@@ -1707,16 +1727,20 @@ inductive Step : State → Option Event → State → Prop
   the same activation, so a `return`, `break`, `continue` or `goto` in
   them may leave it (the enclosing expression is then abandoned, and the
   statement expression's objects end with the blocks the jump leaves,
-  `Cont.scopes`, `Cont.breakOut`, `Cont.continueAt`). -/
+  `Cont.scopes`, `Cont.breakOut`, `Cont.continueAt`). Like a call, it
+  does not start while a read-modify-write is in progress
+  (`RExpr.rmwOpen`, `Step.call`). -/
   | stmtExprS {e xs body v ty cat loc e' c k a stk m a' m' bs} : ¬ ExprConflict e →
       Plug e (.src (.mk (.stmtExpr xs body v) ty cat loc)) (.hole []) e' → AllocLocals L a m xs.toList a' m' bs →
+      e.rmwOpen = false →
       Step (.expr e c k a stk m) none (.stmt .null (.seq body.toList (.stmtExpr bs v body.toList e' c k)) a' stk m')
   /-- A statement expression whose objects cannot be placed (explicit
-  restriction, as `blockUB`). -/
+  restriction, as `blockUB`). As its start, this waits for a
+  read-modify-write in progress (`RExpr.rmwOpen`, `stmtExprS`). -/
   | stmtExprUB {e xs body v ty cat loc e' c k a stk m} : ¬ ExprConflict e →
       Plug e (.src (.mk (.stmtExpr xs body v) ty cat loc)) (.hole []) e' →
       (∀ x ∈ xs.toList, ∃ lv, a.localVar x = some lv ∧ (objSize L.target (L.comps a.unit) lv.type.ty).isSome) →
-      (¬ ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs) → Step (.expr e c k a stk m) none .wrong
+      (¬ ∃ a' m' bs, AllocLocals L a m xs.toList a' m' bs) → e.rmwOpen = false → Step (.expr e c k a stk m) none .wrong
   /-- After its statements, the value of a statement expression, its last
   expression statement, is evaluated, a full expression (6.8p4), while
   its objects are alive. -/

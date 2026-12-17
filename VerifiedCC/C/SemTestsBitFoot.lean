@@ -164,6 +164,7 @@ theorem bf_load_agg_store_clash :
     (bfAt 0 0 bfA s1Members[0]! .int gccS1 true rfl rfl rfl rfl) (by decide) (bfRead_ints rfl rfl (by decide))⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfLoad _ hat hc _ =>
     obtain ⟨mb, _, _, hm, hbf, _, _, hr⟩ := hat
     cases hr

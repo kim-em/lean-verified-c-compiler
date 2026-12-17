@@ -664,6 +664,7 @@ theorem bf_fcompound_range_no_step :
     ¬ ∃ r' m', Red X (.op bfFC uintTy [bfL 0 1 uintTy (.blk 0 0), .val (.f64 onePt5) []]) (memB [248]) r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfFCompound _ hat _ _ _ hrd hc₁ hf ha hc₂ hw =>
     obtain ⟨mb, _, _, hm, hbf, _, _, hr⟩ := hat
     cases hr
@@ -792,6 +793,7 @@ theorem bf_assign_float :
   refine .bitField .refl (.assign rfl rfl) ?_
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfAssign _ hat _ _ hf =>
     obtain ⟨mb, _, _, hm, hbf, _, _, hr⟩ := hat
     cases hr
@@ -809,6 +811,7 @@ theorem bf_compound_read_conflict_ub :
   refine .bitField .refl (.compound rfl rfl rfl ⟨_, rfl⟩ ⟨_, rfl⟩) ?_
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfCompound _ hat _ _ hnc =>
     obtain ⟨mb, _, _, hm, hbf, _, _, hr⟩ := hat
     cases hr
@@ -888,6 +891,7 @@ theorem bf_null_ub (m : Mem) :
   refine .bitField .refl (bf_load_redex _) ?_
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfLoad _ hat _ _ =>
     obtain ⟨_, _, _, _, _, _, _, hr⟩ := hat
     cases hr
@@ -912,6 +916,7 @@ theorem bf_too_short_ub :
   refine .bitField .refl (bf_load_redex _) ?_
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfLoad _ hat _ _ =>
     obtain ⟨_, sz, _, _, _, _, hsz, hr⟩ := hat
     have e : compSize (X.L.comps X.act.unit) 0 = some 16 := rfl
@@ -927,6 +932,7 @@ theorem bf_readonly_ub :
   refine .bitField .refl (.assign rfl rfl) ?_
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfAssign _ hat hb hw =>
     obtain ⟨_, _, _, _, _, _, _, hr⟩ := hat
     cases hr
@@ -1143,6 +1149,7 @@ theorem bf_assign_clash_ub :
   refine .bitField .refl (.assign rfl rfl) ?_
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfAssign _ hat _ _ _ _ _ hc =>
     obtain ⟨mb, _, _, hm, hbf, _, _, hr⟩ := hat
     cases hr
@@ -1166,6 +1173,7 @@ theorem bf_load_clash :
     (bfAt 0 0 bfA s1Members[0]! .int gccS1 true rfl rfl rfl rfl) (by decide) (bfRead_ints rfl rfl (by decide))⟩
   rintro ⟨r', m', h⟩
   cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
   | bfLoad _ hat hc _ =>
     obtain ⟨mb, _, _, hm, hbf, _, _, hr⟩ := hat
     cases hr
@@ -1182,7 +1190,9 @@ theorem bf_volatile_stuck (m : Mem) (r' : RExpr) (m' : Mem) :
       ¬ Red X (.op (.conv .lvalue (fE 1 0 volIntTy) false false) volIntTy [bfL 1 0 volIntTy (.blk 0 0)]) m r' m' := by
   refine ⟨fun h => ?_, fun h => ?_⟩
   · cases h with | load hv => exact absurd hv (by decide)
-  · cases h with | bfLoad hv => exact absurd hv (by decide)
+  · cases h with
+    | bfLoad hv => exact absurd hv (by decide)
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp [bfL])
 
 /-- **Nor is a bit-field of an enumerated type** (outside the semantics,
 as an enumerated object is). -/
