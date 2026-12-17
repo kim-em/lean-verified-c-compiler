@@ -7277,8 +7277,9 @@ checked for compatibility (*Type compatibility*).
   The image's area (`EnvSpec.imageArea`, lane C4) is a field of the
   environment's specification: the target does not produce it. The main
   theorems assume an environment that keeps its allocations out of our
-  image: their premise `∀ x, Open.footprint L st (ifaceOf units) x →
-  E.imageArea x` (the loaded image's footprint: the stack with the 16
+  image: their premise `∀ x, Open.footprint L st (ifaceOf
+  Target.x86_64_linux units) x → E.imageArea x` (`ifaceOf T units` in the
+  target-parametric `RefinesAt` and `SafeAt`) (the loaded image's footprint: the stack with the 16
   bytes below it, the `.text` hull, our pieces and the symbol table's
   objects), from which the composition gives `Bridge.ImageAreaOK`
   (`Main.imageAreaOK_of_footprint`).
