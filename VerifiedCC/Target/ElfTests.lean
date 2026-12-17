@@ -119,7 +119,7 @@ theorem hdr_errors : True := by
   run_tac expectEq (err (List.replicate 64 0)) (some .badMagic)
   run_tac expectEq (err (header 1 2 62)) (some (.badIdent "EI_CLASS (ELFCLASS64 = 2)" 1))
   run_tac expectEq (err ((header 2 2 62).take 40)) (some (.truncated "the ELF header" 0 64 40))
-  run_tac expectEq (err (header 2 1 62)) (some (.badHeader "e_type (ET_EXEC = 2)" 1))
+  run_tac expectEq (err (header 2 1 62)) (some (.badHeader "e_type (ET_EXEC = 2, or ET_DYN = 3 for a PIE)" 1))
   run_tac expectEq (err (header 2 2 3)) (some (.badHeader "e_machine (EM_X86_64 = 62)" 3))
   trivial
 
@@ -142,6 +142,22 @@ may not (PR 18's third review). -/
 theorem seg_bss_offset : True := by
   run_tac expectEq (err (withSegOff 0x10000 0 0x1000)) none
   run_tac expectEq (err (withSegOff 0x10000 1 0x1000)) (some (.badSegment 0 "file contents end beyond the file (120 bytes)"))
+  trivial
+
+/-- `withSegOff` at the address `vaddr`. -/
+def withSegOffAt (off vaddr filesz memsz : Nat) : List UInt8 :=
+  ((header 2 2 62).set 32 64 |>.set 56 1) ++
+    le 4 1 ++ le 4 5 ++ le 8 off ++ le 8 vaddr ++ le 8 vaddr ++ le 8 filesz ++ le 8 memsz ++ le 8 0x1000
+
+/-- A segment with no file contents at an address inside a page: the
+kernel maps that page from the file (`elf_map` maps `p_filesz` plus the
+address's offset in its page), so the page `p_offset` rounds down to
+must start in the file (#169's twenty-first review); at a page-aligned
+address nothing is mapped from the file. -/
+theorem seg_bss_unaligned : True := by
+  run_tac expectEq (err (withSegOffAt 0x10010 0x400010 0 0x1000)) (some (.badSegment 0 "no file contents at an address inside a page, whose file page starts beyond the file (120 bytes)"))
+  run_tac expectEq (err (withSegOffAt 0x10 0x400010 0 0x1000)) none
+  run_tac expectEq (err (withSegOffAt 0x10000 0x400000 0 0x1000)) none
   trivial
 
 /-- A loadable segment at `vaddr`, file offset 0, aligned to `align`. -/
@@ -310,6 +326,12 @@ theorem elf_shndx : True := by
 /-- Segment 1 at `0x400200`: past segment 0's last byte (`0x400103`) but on its page. -/
 theorem elf_page_overlap : True := by
   run_tac expectEq (viewErr { seg1vaddr := 0x400200, bssAddr := 0x400208 }) (some (.segmentsOverlap 0 1))
+  trivial
+
+/-- Segment 1, with its `.bss` tail, below segment 0 in memory but after
+it in the header table: refused (#169's sixth review). -/
+theorem elf_load_order : True := by
+  run_tac expectEq (viewErr { seg1vaddr := 0x3ff200, bssAddr := 0x3ff208 }) (some (.unsupported "loadable segment 1 follows segment 0 but has a lower p_vaddr (the loader zero-fills tails in header order)"))
   trivial
 
 theorem elf_offset : True := by
@@ -568,11 +590,11 @@ theorem dyn_tables : True := by
   trivial
 
 /-- `DT_RELACOUNT`: a nonzero count makes the loader apply the leading
-`DT_RELA` entries as relative relocations, which are not supported; a
+`DT_RELA` entries as relative relocations, which a non-PIE has none of; a
 count of 0 asks for nothing (PR 21's fourth review). -/
 theorem dyn_relacount : True := by
   run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(0x6ffffff9, 0)]))) none
-  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(0x6ffffff9, 1)]))) (some (.dynamic "DT_RELACOUNT is not 0: relative relocations are not supported"))
+  run_tac expectEq (dynErr (dynF (tags := dynTagsOk ++ [(0x6ffffff9, 1)]))) (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)"))
   trivial
 
 /-- `dynSections` with section `i` changed by `g`. -/
@@ -600,7 +622,7 @@ theorem dyn_backed : True := by
 outside the `DT_JMPREL` table, a `R_X86_64_COPY` whose field is in
 `.plt` (not writable), and a `R_X86_64_GLOB_DAT` field in `.interp`. -/
 theorem dyn_relocs : True := by
-  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 8 }))) (some (.dynReloc 8 0 "type 8 is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT"))
+  run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 8 }))) (some (.dynReloc 8 0 "type 8 is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)"))
   run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 7 }))) (some (.dynReloc 8 0 "R_X86_64_JUMP_SLOT outside the DT_JMPREL table"))
   run_tac expectEq (dynErr (dynF (dynRel := { copy5 with offset := 0x400040 }))) (some (.dynReloc 8 0 "its field at 0x400040 is not inside one writable section that is not executable"))
   run_tac expectEq (dynErr (dynF (dynRel := { copy5 with type := 6, offset := 0x400000 }))) (some (.dynReloc 8 0 "its field at 0x400000 is not inside one writable section that is not executable"))
@@ -686,10 +708,11 @@ symbol defined at our `main`, a `PT_GNU_RELRO` over our `.data` (and its
 objects) or over our `.rodata` (no object there). -/
 def dynProblemsOf (rel : Elf.Reloc) (dsym : Elf.Symbol) (relro : Nat) (interp : Bool := true)
     (dynAt : Option Nat := none) (relroSz : Nat := 0x10) (loads : List Elf.Segment := [rwAll])
-    (L : Link.Linked := LinkTests.fixtureL) : List ImageCheck.Problem :=
+    (L : Link.Linked := LinkTests.fixtureL) (type : Nat := 2) : List ImageCheck.Problem :=
   let f := ImageTests.relocFile 1
   ImageCheck.dynamicProblems
     { f with
+      header := { f.header with type }
       dynsyms := dynSyms.take 1 ++ [dsym]
       dynRelocs := [{ index := 8, name := ".rela.dyn", target := 0, relocs := [rel] }]
       sections := f.sections ++ (dynAt.map fun a => dsec 9 ".dynamic" 6 3 a 0x20 5 0 16).toList
@@ -785,14 +808,14 @@ theorem dyn_relro_unmapped : True := by
 `environ`), `.gnu.version` (`labs` at version 2, `environ` global) and
 `.gnu.version_r` (one needed file, one version, index 2), each changed
 by the arguments. -/
-def lkBytes (hash : List Nat := [1, 3, 1, 0, 2, 0]) (gbucket : Nat := 1) (glast : Nat := 3)
-    (versym : List Nat := [0, 2, 1]) (vnNext : Nat := 0) (vnaNext : Nat := 0) (vnaOther : Nat := 2) (vnFile : Nat := 0) :
+def lkBytes (hash : List Nat := [1, 3, 1, 0, 2, 0]) (gbucket : Nat := 1) (gfirst : Nat := 2) (glast : Nat := 3) (bloomw : Nat := 0xff)
+    (gshift : Nat := 6) (versym : List Nat := [0, 2, 1]) (vnNext : Nat := 0) (vnaNext : Nat := 0) (vnaOther : Nat := 2) (vnFile : Nat := 0) (vnaHash : Nat := 0x09691a75) :
     List UInt8 :=
   let h := hash.flatMap (le 4)
-  let g := le 4 1 ++ le 4 1 ++ le 4 1 ++ le 4 6 ++ le 8 0xff ++ le 4 gbucket ++ le 4 2 ++ le 4 glast
+  let g := le 4 1 ++ le 4 1 ++ le 4 1 ++ le 4 gshift ++ le 8 bloomw ++ le 4 gbucket ++ le 4 gfirst ++ le 4 glast
   let v := versym.flatMap (le 2)
   let r := le 2 1 ++ le 2 1 ++ le 4 vnFile ++ le 4 16 ++ le 4 vnNext ++
-    le 4 0x09691a75 ++ le 2 0 ++ le 2 vnaOther ++ le 4 0 ++ le 4 vnaNext
+    le 4 vnaHash ++ le 2 0 ++ le 2 vnaOther ++ le 4 0 ++ le 4 vnaNext
   pad (pad (pad h 0x18 ++ g) 0x40 ++ v) 0x48 ++ r
 
 def lkSections (hashSz : Nat := 24) : List Elf.Section :=
@@ -842,9 +865,19 @@ theorem dyn_lookup_walk : True := by
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (gbucket := 3)))) (some (.dynamic "DT_GNU_HASH: bucket 0 is no hashed symbol"))
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (gbucket := 0)))) none
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (glast := 2)))) (some (.dynamic "DT_GNU_HASH: the last chain word does not end a chain"))
+  -- the Bloom shift below 32 (glibc shifts a 32-bit hash; #169's fifth review)
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (gshift := 31)))) none
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (gshift := 32)))) (some (.dynamic "DT_GNU_HASH: the header is not the table's filter, buckets and chain"))
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (versym := [0, 3, 1])))) (some (.dynamic "DT_VERSYM: symbol 1's version index is not defined"))
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (versym := [0, 0x8002, 1])))) none
-  run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnaOther := 3)))) none
+  -- an index no entry defines, though below the largest defined, is
+  -- refused (#169's fifth review: glibc looks its symbol up unversioned);
+  -- the defined one passes; so does a zero version hash not
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnaOther := 3)))) (some (.dynamic "DT_VERSYM: symbol 1's version index is not defined"))
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnaOther := 3) (versym := [0, 3, 1])))) none
+  -- A zero version hash is a name's true hash (#169's fourteenth review).
+  run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnaHash := 0)))) none
+  run_tac expectEq (lkF (bytes := lkBytes (vnaHash := 0))).zeroHashVersions.toList [2]
   run_tac expectEq (dynErr (lkF (sections := dynSections ++ (lkSections.map fun s => if s.index == 12 then { s with size := 4 } else s)))) (some (.dynamic "DT_VERSYM: the table is not one entry per dynamic symbol"))
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 < 0x6ffffffe)))) (some (.dynamic "DT_VERSYM without DT_VERNEED or DT_VERDEF"))
   run_tac expectEq (dynErr (lkF (bytes := lkBytes (vnNext := 16)))) (some (.dynamic "DT_VERNEED: the chain of entries is not DT_VERNEEDNUM long"))
@@ -962,6 +995,26 @@ refused. -/
 theorem dyn_gnu_bloom : True := by
   run_tac expectEq (([1, 2, 4, 3, 6] : List Nat).map fun n => dynErr (ghF n)) ([none, none, none, some (.dynamic "DT_GNU_HASH: the Bloom filter's word count is not a power of two"),
       some (.dynamic "DT_GNU_HASH: the Bloom filter's word count is not a power of two")])
+  trivial
+
+/-- `ghF` whose header claims `bloom` Bloom words over a table (and its
+loadable segment) of that size, the words past the file's bytes read as
+0: no chain words, one empty bucket. -/
+def ghClaim (bloom : Nat) : Elf.File :=
+  let f := ghF 1
+  let size := 16 + 8 * bloom + 4
+  { f with
+    bytes := ⟨((pad (dynBytes).toList 0x210) ++ le 4 1 ++ le 4 0 ++ le 4 bloom ++ le 4 6).toArray⟩
+    sections := f.sections.map fun t => if t.name == ".gnu.hash" then { t with size } else t
+    segments := f.segments.map fun g => if g.type == Elf.PT_LOAD then { g with filesz := 0x210 + size, memsz := 0x210 + size } else g }
+
+/-- **Not `2^31` Bloom words or more** (#169's nineteenth review):
+glibc's `2 * bitmask_nwords`, in 32-bit arithmetic, wraps to 0 there.
+`2^30` words pass the count rules; `2^31`, a power of two, is refused. -/
+theorem dyn_gnu_bloom_wrap : True := by
+  run_tac expectEq (dynErr (ghClaim (2 ^ 30))) none
+  run_tac (expectEq (dynErr (ghClaim (2 ^ 31)))
+    (some (.dynamic "DT_GNU_HASH: the Bloom filter's word count is 2^31 or more (glibc's 32-bit word arithmetic wraps)")))
   trivial
 
 /-- The linking fixture with one of our `.data` pieces at
@@ -1125,11 +1178,12 @@ theorem dyn_phdr_unique : True := by
   run_tac expectEq ((twoLoadF 0x100 0x110).phdrAddr) (some 0x400000)
   trivial
 
-/-- `lkF` with a version-definition table (one entry, index 2, one
-auxiliary entry) in place of the version-needed one. -/
-def verdefF : Elf.File :=
-  let d := le 2 1 ++ le 2 0 ++ le 2 2 ++ le 2 1 ++ le 4 0 ++ le 4 20 ++ le 4 0 ++ le 4 0 ++ le 4 0
-  lkF (bytes := pad ((lkBytes).take 0x48 ++ d) 0x68)
+/-- `lkF` with a version-definition table (one entry, index `vdNdx`, 2 by
+default, one auxiliary entry) in place of the version-needed one, and the
+symbols' version indices `versym`. -/
+def verdefF (vdHash : Nat := 0x1234) (vdFlags : Nat := 0) (vdNdx : Nat := 2) (versym : List Nat := [0, 2, 1]) : Elf.File :=
+  let d := le 2 1 ++ le 2 vdFlags ++ le 2 vdNdx ++ le 2 1 ++ le 4 vdHash ++ le 4 20 ++ le 4 0 ++ le 4 0 ++ le 4 0
+  lkF (bytes := pad ((lkBytes (versym := versym)).take 0x48 ++ d) 0x68)
     (sections := dynSections ++ lkSections.filter (·.index != 13) ++ [dsec 13 ".gnu.version_d" 0x6ffffffd 2 0x400258 28 5 1 0])
     (tags := dynTagsOk ++ lkTags.filter (·.1 < 0x6ffffffe) ++ [(0x6ffffffc, 0x400258), (0x6ffffffd, 1)])
 
@@ -1141,7 +1195,23 @@ needs one of them; with none of the three the file passes. -/
 theorem dyn_versym_needed : True := by
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 != 0x6ffffff0)))) (some (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM"))
   run_tac expectEq (dynErr verdefF) none
-  run_tac (expectEq (dynErr { verdefF with dynamic := verdefF.dynamic.filter (·.1 != 0x6ffffff0) })
+  run_tac expectEq (dynErr (verdefF (vdHash := 0))) none
+  run_tac expectEq (verdefF (vdHash := 0)).zeroHashVersions.toList [2]
+  run_tac expectEq (verdefF (vdHash := 0) (vdFlags := 1)).zeroHashVersions.toList []
+  run_tac expectEq verdefF.zeroHashVersions.toList []
+  -- Flagged `VER_FLG_BASE`, the entry defines no index (#169's sixth review).
+  run_tac expectEq (dynErr (verdefF (vdFlags := 1))) (some (.dynamic "DT_VERSYM: symbol 1's version index is not defined"))
+  run_tac expectEq (dynErr (verdefF (vdFlags := 2))) none
+  -- `DT_VERSYM` needs glibc's version array, which some entry's index
+  -- above 0 makes it allocate, a `VER_FLG_BASE` one too (#169's seventh
+  -- and eighth reviews), whatever the symbols' indices.
+  run_tac expectEq (dynErr (verdefF (vdNdx := 0) (versym := [0, 1, 1]))) (some (.dynamic "DT_VERSYM, but no version entry names an index above 0 (glibc then allocates no version array, which its relocation loop indexes)"))
+  run_tac expectEq (dynErr (verdefF (vdNdx := 0) (versym := [0, 0, 0]))) (some (.dynamic "DT_VERSYM, but no version entry names an index above 0 (glibc then allocates no version array, which its relocation loop indexes)"))
+  run_tac expectEq (dynErr (verdefF (vdFlags := 1) (vdNdx := 1) (versym := [0, 1, 1]))) none
+  -- A base entry's hash is never read: 0 is accepted (#169's tenth review).
+  run_tac expectEq (dynErr (verdefF (vdHash := 0) (vdFlags := 1) (vdNdx := 1) (versym := [0, 1, 1]))) none
+  run_tac expectEq (dynErr (verdefF (versym := [0, 1, 1]))) none
+  run_tac (expectEq (dynErr { (verdefF) with dynamic := (verdefF).dynamic.filter (·.1 != 0x6ffffff0) })
     (some (.dynamic "DT_VERNEED or DT_VERDEF without DT_VERSYM")))
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter fun t => t.1 < 0x6ffffff0))) none
   run_tac expectEq (dynErr (lkF (tags := dynTagsOk ++ lkTags.filter (·.1 < 0x6ffffffe)))) (some (.dynamic "DT_VERSYM without DT_VERNEED or DT_VERDEF"))
@@ -1255,6 +1325,542 @@ nor a lone `$`. -/
 theorem dst_tokens : True := by
   run_tac expectEq (["$ORIGIN/x", "${ORIGIN}/x", "$LIB", "${PLATFORM}", "a/$ORIGIN"].map Elf.hasDst) [true, true, true, true, true]
   run_tac expectEq (["libvcc$debug.so", "$ORIGINAL", "$ORIGIN_x", "${ORIGIN", "$", "lib$"].map Elf.hasDst) [false, false, false, false, false, false]
+  trivial
+
+/-! ### Position-independent executables (milestone 6)
+
+docs/design/CODE-MODELS.md, sections 4 and 5. The reader's PIE parts on
+the hand-built dynamic file (`dynF` as an `ET_DYN` with `DF_1_PIE`), and
+the check's three rules on the linking fixture (`LinkTests.fixtureL`: an
+address word `msg` at `0x403000` of our `.data`, `msg` at `0x402000`). -/
+
+/-- `DT_FLAGS_1` with `DF_1_NOW` and `DF_1_PIE`. -/
+def pieTags : List (Nat × Nat) := dynTagsOk ++ [(0x6ffffffb, 0x08000001)]
+
+/-- `dynF` as a PIE: `ET_DYN`, with the tags `tags`, and a `PT_PHDR`
+first (`phdr := false`: none); its `.dynbss` has file contents unless
+`nobits`, so that a bias relocation may relocate it. -/
+def pieF (tags : List (Nat × Nat) := pieTags) (dynRel : Elf.Reloc := copy5) (type : Nat := 3)
+    (phdr : Bool := true) (nobits : Bool := false) : Elf.File :=
+  let f := dynF (tags := tags) (dynRel := dynRel)
+    (sections := dynSections.map fun s => if s.name == ".dynbss" && !nobits then { s with type := 1 } else s)
+  { f with header := { f.header with type, phnum := if phdr then 4 else 3 },
+           segments := if phdr then phdrSeg 0x400000 224 :: f.segments else f.segments }
+
+/-- A relative relocation of `.dynbss`. -/
+def rel8 : Elf.Reloc := { offset := 0x400180, type := 8, sym := 0, addend := 0x1234 }
+
+/-- The reader: an `ET_DYN` with `DF_1_PIE` passes; without it (a shared
+library) it is refused, as is `DF_1_PIE` in an `ET_EXEC`. A relative
+relocation passes in a PIE, not with a symbol, and not in a non-PIE. -/
+theorem pie_reader : True := by
+  run_tac expectEq (dynErr (pieF)) none
+  run_tac expectEq ((pieF).isPie) true
+  run_tac expectEq (dynErr (pieF (tags := dynTagsOk ++ [(0x6ffffffb, 1)]))) (some (.dynamic "an ET_DYN file without DF_1_PIE (the marker GNU ld gives a PIE, which the reader requires; a shared library has none) is not supported"))
+  run_tac expectEq (dynErr (pieF (type := 2))) (some (.dynamic "DF_1_PIE in an ET_EXEC file (GNU ld's PIE linked at a fixed address, as -Ttext-segment gives, is not supported: link it with -no-pie)"))
+  -- A PIE linked at a fixed address also has a nonzero DT_RELACOUNT,
+  -- which a non-PIE may not: the marker's diagnostic is the one given
+  -- (#169's twentieth review); without the marker, DT_RELACOUNT's.
+  run_tac (expectEq (dynErr (pieF (type := 2) (dynRel := rel8) (tags := pieTags ++ [(0x6ffffff9, 1)])))
+    (some (.dynamic "DF_1_PIE in an ET_EXEC file (GNU ld's PIE linked at a fixed address, as -Ttext-segment gives, is not supported: link it with -no-pie)")))
+  run_tac (expectEq (dynErr (pieF (type := 2) (dynRel := rel8) (tags := (pieTags.filter (·.1 != 0x6ffffffb)) ++ [(0x6ffffffb, 1), (0x6ffffff9, 1)])))
+    (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")))
+  run_tac expectEq (dynErr (pieF (dynRel := rel8))) none
+  run_tac expectEq ((pieF (dynRel := rel8)).biasRelocs) [(0x400180, 0x1234)]
+  run_tac expectEq (dynErr (pieF (dynRel := { rel8 with sym := 2 }))) (some (.dynReloc 8 0 "R_X86_64_RELATIVE with a symbol"))
+  run_tac expectEq (dynErr (pieF (dynRel := rel8) (nobits := true))) (some (.dynReloc 8 0 "a bias relocation's field at 0x400180 in a @nobits section"))
+  run_tac expectEq (dynErr (pieF (nobits := true))) none
+  -- An empty @nobits section within the field holds none of its bytes.
+  run_tac expectEq (dynErr (let f := pieF (dynRel := rel8)
+    { f with sections := f.sections ++ (f.sections.filter (·.name == ".dynbss")).map fun s =>
+        { s with index := f.sections.length, name := ".empty", type := 8, addr := 0x400184, size := 0 } })) none
+  run_tac expectEq (dynErr (dynF (dynRel := rel8))) (some (.dynReloc 8 0 "type 8 is not R_X86_64_64, _COPY, _GLOB_DAT or _JUMP_SLOT (or _RELATIVE in a PIE)"))
+  trivial
+
+/-- An `R_X86_64_64` naming a global object the executable defines in a
+section (`environ`, made global, at `.dynbss`: a copied object) is a bias
+relocation of a PIE, with its symbol's value plus its addend; not one
+naming a weak object (as `environ` is), an absolute one, or an
+undefined symbol, not one in a PIE without a lookup table, and none in a
+non-PIE. -/
+def abs64Self : Elf.Reloc := { offset := 0x400180, type := 1, sym := 2, addend := 4 }
+
+/-- `environ`'s `DT_GNU_HASH` hash, and a Bloom word (the fixture's shift
+is 6) with both of its bits set. -/
+def envHash : Nat := Elf.gnuHash "environ"
+def envBloom : Nat := (1 <<< (envHash % 64)) ||| (1 <<< ((envHash >>> 6) % 64))
+
+/-- The lookup tables with `environ` (symbol 2) findable by glibc's walk:
+its chain word is its hash, ending the chain, and the Bloom filter has
+its bits. -/
+def lkFind (glast : Nat := envHash ||| 1) (bloomw : Nat := envBloom) (hash : List Nat := [1, 3, 1, 0, 2, 0])
+    (gfirst : Nat := 2) : List UInt8 := lkBytes (gfirst := gfirst) (glast := glast) (bloomw := bloomw) (hash := hash)
+
+/-- `lkF` (`dynF` with its lookup tables) as `pieF` makes a PIE, with
+`environ` an object of binding `bind` (global), defined in section
+`shndx` at `value`, and the lookup tables `bytes`. -/
+def pieG (dynRel : Elf.Reloc := abs64Self) (shndx : Nat := 6) (bind : Nat := 1) (value : Nat := 0x400180)
+    (bytes : List UInt8 := lkFind) : Elf.File :=
+  let f := lkF (bytes := bytes) (tags := dynTagsOk ++ lkTags ++ [(0x6ffffffb, 0x08000001)]) (dynRel := dynRel)
+    (sections := (dynSections.map fun s => if s.name == ".dynbss" then { s with type := 1 } else s) ++ lkSections)
+  { f with
+    header := { f.header with type := 3, phnum := 4 }
+    segments := phdrSeg 0x400000 224 :: f.segments
+    dynsyms := dynSyms.map fun d => if d.index == 2 then { d with bind := bind, shndx := shndx, value } else d }
+
+/-- `pieG` with symbol 1 (first on both chains) renamed `environ`, with
+`st_value` `value` and type `type`, and the GNU chain word `gfirst` for
+it; with only `DT_HASH` when `sysv`. -/
+def pieTwin (value type : Nat) (sysv : Bool) (gfirst : Nat := envHash - envHash % 2) (shndx : Nat := 6) : Elf.File :=
+  let f := pieG (bytes := lkFind (gfirst := gfirst))
+  { f with
+    dynsyms := f.dynsyms.map fun d => if d.index == 1 then { d with name := "environ", value, type, shndx } else d
+    dynamic := if sysv then f.dynamic.filter (·.1 != 0x6ffffef5) else f.dynamic }
+
+/-- **The bias relocations of each section, in one sweep** (#169's
+eleventh review): `relocsBySection` gives each section, listed out of
+address order, the relocations whose 8-byte field lies in it, as the
+filter of the section would, sorted; a field running past its section's
+end (`0x100c`) or outside every section (`0x500`, `0x4000`) is no
+section's. -/
+theorem relocs_by_section : True := by
+  run_tac (expectEq
+    (Elf.File.relocsBySection [{ name := "b", addr := 0x2000, size := 0x20 }, { name := "a", addr := 0x1000, size := 0x10 },
+        { name := "c", addr := 0x3000, size := 8 }, { name := "e", addr := 0x2000, size := 0 }]
+      [(0x2018, 1), (0x1000, 2), (0x3000, 3), (0x1008, 4), (0x2000, 5), (0x500, 6), (0x100c, 7), (0x4000, 8)]).toList
+    [[(0x2000, 5), (0x2018, 1)], [(0x1000, 2), (0x1008, 4)], [(0x3000, 3)], []])
+  run_tac expectEq (Elf.File.relocsBySection [] [(0x1000, 1)]).toList []
+  trivial
+
+/-- `pieG` without its lookup tags (`DT_HASH`, `DT_GNU_HASH`). -/
+def pieGNoLookup : Elf.File :=
+  { pieG with dynamic := (pieG).dynamic.filter fun (t, _) => t != 4 && t != 0x6ffffef5 }
+
+/-- The two hashes on known values (#169's fifth review): `printf`'s
+are `0x156b2bb8` (`dl_new_hash`) and `0x077905a6` (`_dl_elf_hash`); the
+empty name's are 5381 and 0. -/
+theorem lookup_hashes : True := by
+  run_tac (expectEq (["printf", "environ", "optind", ""].map Elf.gnuHash) [0x156b2bb8, 0x6ba3dda6, 0x12f7c433, 0x1505])
+  run_tac (expectEq (["printf", "environ", "optind", ""].map Elf.elfHash) [0x077905a6, 0x0c5d093e, 0x0767b044, 0])
+  trivial
+
+/-- `pieG` with only `DT_HASH`, a table of three buckets at `0x400300`
+(`words`: the counts, the buckets, the chain). `environ`'s SysV hash is
+2 modulo 3, so glibc's walk starts at bucket 2 (#169's sixth review). -/
+def pieSysv3 (words : List Nat) : Elf.File :=
+  { pieG with
+    bytes := ⟨(pad (pieG).bytes.toList 0x300 ++ words.flatMap (le 4)).toArray⟩
+    sections := (pieG).sections.map fun s => if s.name == ".hash" then { s with addr := 0x400300, offset := 0x300, size := 4 * words.length } else s
+    dynamic := (pieG).dynamic.filterMap fun (t, v) =>
+      if t == 0x6ffffef5 then none else if t == 4 then some (t, 0x400300) else some (t, v) }
+
+/-- `pieG` with only a `DT_GNU_HASH` table of the 32-bit `words` (the
+header, the Bloom filter's two halves, the buckets, the chain), at
+`0x400300`. -/
+def pieGnuW (words : List Nat) : Elf.File :=
+  { pieG with
+    bytes := ⟨(pad (pieG).bytes.toList 0x300 ++ words.flatMap (le 4)).toArray⟩
+    sections := (pieG).sections.map fun s => if s.name == ".gnu.hash" then { s with addr := 0x400300, offset := 0x300, size := 4 * words.length } else s
+    dynamic := (pieG).dynamic.filterMap fun (t, v) =>
+      if t == 4 then none else if t == 0x6ffffef5 then some (t, 0x400300) else some (t, v) }
+
+/-- The lookup and version tables' errors alone (`lookupTableErrors`,
+with the file's `.dynstr`). -/
+def lkErr (f : Elf.File) : Option Elf.Error :=
+  match f.sections.find? (·.name == ".dynstr") with
+  | some strs => match f.lookupTableErrors strs with | .ok () => none | .error e => some e
+  | none => some (.dynamic "no .dynstr")
+
+/-- In a PIE, no entry is on two buckets' chains (#169's thirteenth
+review): `DT_HASH` buckets 0 and 2 both reaching symbol 2, or a
+`DT_GNU_HASH` bucket starting inside another's chain, is refused; the
+same tables with disjoint chains pass, and an `ET_EXEC` file keeps
+accepting shared `DT_HASH` chains. -/
+theorem lookup_chains_disjoint : True := by
+  run_tac expectEq (lkErr (pieSysv3 [3, 3, 0, 0, 2, 0, 0, 0])) none
+  run_tac (expectEq (lkErr (pieSysv3 [3, 3, 2, 0, 2, 0, 0, 0]))
+    (some (.dynamic "DT_HASH: entry 2 is on the chain of bucket 2 and of an earlier one (refused in a PIE)")))
+  run_tac (expectEq (lkErr (pieSysv3 [3, 3, 1, 2, 0, 0, 2, 0]))
+    (some (.dynamic "DT_HASH: entry 2 is on the chain of bucket 1 and of an earlier one (refused in a PIE)")))
+  run_tac expectEq (lkErr (pieGnuW [2, 1, 1, 6, 0xffffffff, 0xffffffff, 1, 2, 1, 1])) none
+  run_tac (expectEq (lkErr (pieGnuW [2, 1, 1, 6, 0xffffffff, 0xffffffff, 1, 2, 0, 1]))
+    (some (.dynamic "DT_GNU_HASH: symbol 2 is on the chain of bucket 1 and of an earlier one (refused in a PIE)")))
+  run_tac (expectEq (lkErr (pieGnuW [2, 1, 1, 6, 0xffffffff, 0xffffffff, 1, 1, 1, 1]))
+    (some (.dynamic "DT_GNU_HASH: symbol 1 is on the chain of bucket 1 and of an earlier one (refused in a PIE)")))
+  run_tac (expectEq (lkErr { pieSysv3 [3, 3, 2, 0, 2, 0, 0, 0] with
+    header := { (pieG).header with type := 2 } }) none)
+  trivial
+
+/-- A `.gnu.hash` table at file offset 0 with four Bloom words, `bloom`,
+one bucket and `environ`'s chain word: `environ`'s hash selects word 2
+(`(h / 64) % 4`). -/
+def gnu4 (bloom : List Nat) : Elf.File :=
+  { pieG with bytes := ⟨(le 4 1 ++ le 4 1 ++ le 4 4 ++ le 4 6 ++ bloom.flatMap (le 8) ++ le 4 1 ++
+      le 4 (envHash ||| 1)).toArray⟩ }
+
+def gnu4Sec : Elf.Section :=
+  { index := 11, name := ".gnu.hash", type := 0x6ffffff6, flags := 2, addr := 0x400228, offset := 0, size := 56,
+    link := 4, info := 0, entsize := 0 }
+
+/-- **The Bloom word a lookup reads** (#169's nineteenth review): with
+four words, `environ` is found through word 2 holding its bits, and not
+when only word 0 holds them. -/
+theorem lookup_bloom_word : True := by
+  run_tac expectEq ((envHash / 64) % 4) 2
+  run_tac expectEq ((gnu4 [0, 0, envBloom, 0]).lookupStart (some (true, gnu4Sec)) "environ") (some (envHash % 1, envHash >>> 1))
+  run_tac expectEq ((gnu4 [envBloom, 0, 0, 0]).lookupStart (some (true, gnu4Sec)) "environ") none
+  trivial
+
+/-- `selfObjects`, which walks each bucket once for all its names
+(#169's twelfth review), agrees with `selfObjectIn` of each relocation
+alone, which walks for its own name (`lookupFinds`). -/
+def selvesAgree (f : Elf.File) : Bool :=
+  let syms := f.dynsyms.toArray
+  (f.dynRelocs.flatMap (·.relocs)).all fun r =>
+    (Elf.File.selfObjectAt f.selfObjects r).map (·.index) == (f.selfObjectIn syms r).map (·.index)
+
+theorem pie_bias_relocs : True := by
+  run_tac expectEq (dynErr (pieG)) none
+  run_tac expectEq ((pieG).biasRelocs) [(0x400180, 0x400184)]
+  run_tac expectEq ((pieG).symbolicTargets) [(0x400100, 0x400108)]
+  run_tac expectEq ((pieG (shndx := 0xfff1)).biasRelocs) []
+  run_tac expectEq ((pieG (bind := 2)).biasRelocs) []
+  run_tac expectEq (pieGNoLookup.biasRelocs) []
+  -- glibc's lookup must find the definition (#169's fourth review): not
+  -- when the chain word's hash is another's, nor when the Bloom filter
+  -- lacks its bits; by DT_HASH alone, when its chain reaches it, not when
+  -- the bucket is empty; and not for an st_value of 0, which glibc skips.
+  run_tac expectEq ((pieG (bytes := lkFind (glast := 3))).biasRelocs) []
+  run_tac expectEq ((pieG (bytes := lkFind (bloomw := 0xff))).biasRelocs) []
+  run_tac expectEq ({ pieG with dynamic := (pieG).dynamic.filter (·.1 != 0x6ffffef5) }.biasRelocs) [(0x400180, 0x400184)]
+  run_tac expectEq ({ pieG (bytes := lkFind (hash := [1, 3, 0, 0, 2, 0])) with
+    dynamic := (pieG).dynamic.filter (·.1 != 0x6ffffef5) }.biasRelocs) []
+  -- An entry of the name that glibc skips whatever the version (an
+  -- st_value of 0, or a section symbol) is passed over by both walks;
+  -- another one ends them (#169's ninth review).
+  run_tac expectEq ((pieTwin 0 1 true).biasRelocs) [(0x400180, 0x400184)]
+  run_tac expectEq ((pieTwin 0 1 false).biasRelocs) [(0x400180, 0x400184)]
+  run_tac expectEq ((pieTwin 0x400100 3 true).biasRelocs) [(0x400180, 0x400184)]
+  run_tac expectEq ((pieTwin 0x400100 1 true).biasRelocs) []
+  run_tac expectEq ((pieTwin 0x400100 1 false).biasRelocs) []
+  run_tac expectEq ((pieTwin 0x400100 1 false (gfirst := 2)).biasRelocs) [(0x400180, 0x400184)]
+  -- An absolute entry of value 0 is a match for glibc (#169's tenth review).
+  run_tac expectEq ((pieTwin 0 1 true (shndx := 0xfff1)).biasRelocs) []
+  run_tac expectEq ((pieTwin 0 1 false (shndx := 0xfff1)).biasRelocs) []
+  run_tac expectEq (Elf.elfHash "environ" % 3) 2
+  run_tac expectEq ((pieSysv3 [3, 3, 0, 0, 2, 0, 0, 0]).biasRelocs) [(0x400180, 0x400184)]
+  run_tac expectEq ((pieSysv3 [3, 3, 2, 0, 0, 0, 0, 0]).biasRelocs) []
+  run_tac expectEq ((pieG (value := 0)).biasRelocs) []
+  run_tac expectEq (pieGNoLookup.symbolicTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
+  run_tac expectEq ((pieF (dynRel := abs64Self)).biasRelocs) []
+  run_tac expectEq ((pieF (dynRel := abs64Self)).symbolicTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
+  run_tac expectEq ((pieG (dynRel := { abs64Self with sym := 1 })).biasRelocs) []
+  run_tac expectEq ({ dynF (dynRel := abs64Self) with dynsyms := (pieG).dynsyms }.biasRelocs) []
+  run_tac expectEq ((dynF (dynRel := rel8)).biasRelocs) []
+  run_tac expectEq ((dynF (dynRel := abs64Self)).biasRelocs) []
+  run_tac expectEq ((dynF (dynRel := abs64Self)).symbolicTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
+  -- One walk per bucket gives each name its first entry (#169's twelfth
+  -- review); an ET_EXEC file is not walked.
+  run_tac expectEq ([pieG, pieG (bytes := lkFind (glast := 3)), pieG (bytes := lkFind (bloomw := 0xff)),
+      pieTwin 0 1 true, pieTwin 0 1 false, pieTwin 0x400100 1 true, pieTwin 0x400100 1 false,
+      pieTwin 0x400100 1 false (gfirst := 2), pieSysv3 [3, 3, 0, 0, 2, 0, 0, 0], pieSysv3 [3, 3, 2, 0, 0, 0, 0, 0],
+      pieTwin 0 1 true (shndx := 0xfff1)].map selvesAgree) (List.replicate 11 true)
+  run_tac expectEq ((pieG).selfObjects.size) 1
+  -- An object whose version has a zero hash, which glibc looks up
+  -- unversioned, binds no bias relocation (#169's fourteenth review).
+  run_tac (expectEq ((pieG (bytes := lkBytes (glast := envHash ||| 1) (bloomw := envBloom) (versym := [0, 1, 2]))).biasRelocs)
+    [(0x400180, 0x400184)])
+  run_tac (expectEq ((pieG (bytes := lkBytes (glast := envHash ||| 1) (bloomw := envBloom) (versym := [0, 1, 2])
+    (vnaHash := 0))).biasRelocs) [])
+  run_tac expectEq ((dynF (dynRel := abs64Self)).selfObjects.size) 0
+  trivial
+
+/-- The loader's demands of a PIE (docs/design/CODE-MODELS.md, section
+4): its first program header is its `PT_PHDR` (none, or one after the
+others, is refused); its dynamic section is writable; and
+`DT_RELACOUNT` is given once. -/
+theorem pie_loader : True := by
+  run_tac expectEq (dynErr (pieF (phdr := false))) (some (.dynamic "a PIE whose first program header is not its PT_PHDR"))
+  run_tac expectEq (dynErr { pieF (phdr := false) with segments := dynF.segments ++ [phdrSeg 0x400000 224], header := { (pieF).header with phnum := 4 } }) (some (.dynamic "a PIE whose first program header is not its PT_PHDR"))
+  run_tac expectEq (dynErr { pieF with segments := (pieF).segments.map fun g => if g.type == 1 then { g with flags := 5 } else g }) (some (.dynamic "a PIE whose dynamic section is not in a writable loadable segment"))
+  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(0x6ffffff9, 1), (0x6ffffff9, 1)]) (dynRel := rel8))) (some (.dynamic "dynamic tag 0x6ffffff9 more than once"))
+  run_tac expectEq (dynErr { pieF with segments := (pieF).segments.map fun g => if g.type == Elf.PT_DYNAMIC then { g with flags := 4 } else g }) (some (.dynamic "a PIE whose PT_DYNAMIC is not PF_W"))
+  run_tac expectEq (dynErr (pieF (tags := pieTags.map fun (t, v) => if t == 7 then (t, 0) else (t, v)))) (some (.dynamic "a PIE whose dynamic tag 0x7 is address 0 (a table pointer the reader requires nonzero)"))
+  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(3, 0)]))) (some (.dynamic "a PIE whose dynamic tag 0x3 is address 0 (a table pointer the reader requires nonzero)"))
+  trivial
+
+/-- `DT_RELACOUNT` in a PIE: at most the leading relative relocations of
+`DT_RELA` (here one: `rel8`); more, or counting `copy5`, is refused. -/
+theorem pie_relacount : True := by
+  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(0x6ffffff9, 1)]) (dynRel := rel8))) none
+  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(0x6ffffff9, 2)]) (dynRel := rel8))) (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)"))
+  run_tac expectEq (dynErr (pieF (tags := pieTags ++ [(0x6ffffff9, 1)]))) (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)"))
+  trivial
+
+/-- An `ET_DYN` file without a program interpreter (a static PIE, which
+relocates itself) is refused. -/
+theorem pie_static : True := by
+  run_tac expectEq (match Elf.parse (elf) with | .ok f => (match ({ f with header := { f.header with type := 3 } } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter (a static PIE or a shared library)"))
+  run_tac expectEq (match (pieF).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "a PIE whose first loadable segment's p_vaddr 0x400000 is not 0"))
+  -- With `PT_DYNAMIC` and `.dynamic` but no `PT_INTERP`, as `-static-pie`
+  -- links (#169's twenty-third review).
+  run_tac expectEq (match ({ pieF with segments := (pieF).segments.filter (·.type != Elf.PT_INTERP) } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter (a static PIE or a shared library)"))
+  trivial
+
+/-- `pieF` laid out from 0, with a further loadable segment of `0x1000`
+bytes at `far`. -/
+def pieAt0 (far : Nat) : Elf.File :=
+  { pieF with segments := (pieF).segments.map (fun g => if g.type == Elf.PT_LOAD then { g with vaddr := 0 } else g) ++
+      [{ index := 4, type := 1, flags := 6, offset := 0, vaddr := far, filesz := 0, memsz := 0x1000, align := 0x1000 }] }
+
+def layoutErr (f : Elf.File) : Option Elf.Error :=
+  match f.pieLayoutErrors with | .ok _ => none | .error e => some e
+
+/-- `pieAt0` with its further segment at `0x40000000`, aligned to `al`. -/
+def alignedAt (al : Nat) : Elf.File :=
+  { pieAt0 0x40000000 with segments := (pieAt0 0x40000000).segments.map fun g =>
+      if g.index == 4 then { g with align := al } else g }
+
+/-- **A PIE's span** (#169's third review): a loadable segment ending by
+`2 ^ 44` passes; one ending past it (here at `0x400000000000`, which
+Linux's PIE base puts above the user address space) is refused. So is
+a `p_align` above `2 ^ 30` (#169's fourth review). -/
+theorem pie_span : True := by
+  run_tac expectEq (layoutErr (pieAt0 (2 ^ 44 - 0x1000))) none
+  run_tac expectEq (layoutErr (pieAt0 (2 ^ 44 - 0xfff))) (some (.unsupported "a PIE whose loadable segment 4 ends beyond 0x100000000000, which the kernel's PIE base may not leave room for"))
+  run_tac expectEq (layoutErr (pieAt0 0x400000000000)) (some (.unsupported "a PIE whose loadable segment 4 ends beyond 0x100000000000, which the kernel's PIE base may not leave room for"))
+  run_tac expectEq (layoutErr { pieAt0 0x400000000000 with header := { (pieF).header with type := 2 } }) none
+  -- the alignment (#169's fourth review): up to 2^30 passes, 2^47 not
+  run_tac expectEq (layoutErr (alignedAt (2 ^ 30))) none
+  run_tac expectEq (layoutErr (alignedAt (2 ^ 47))) (some (.unsupported "a PIE whose loadable segments' alignment 0x800000000000 is above 0x40000000, which may round the kernel's PIE base down to 0"))
+  trivial
+
+/-- `ImageTests.relocFile` as a PIE with the relative relocations `rels`. -/
+def pieRelFile (rels : List Elf.Reloc) : Elf.File :=
+  let f := ImageTests.relocFile 2
+  { f with header := { f.header with type := 3 }, dynRelocs := [{ index := 8, name := ".rela.dyn", target := 0, relocs := rels }] }
+
+def relAt (o : Nat) (add : Int) : Elf.Reloc := { offset := o, type := 8, sym := 0, addend := add }
+
+/-- Rule 4: the fixture's pieces end inside its loadable segment; with
+no loadable segment, every piece is refused. -/
+def fixtureLoad : Elf.Segment := { index := 0, type := 1, flags := 6, offset := 0, vaddr := 0x400000, filesz := 0x10000, memsz := 0x10000, align := 0x1000 }
+
+theorem pie_beyond_loads : True := by
+  run_tac expectEq (ImageCheck.beyondLoadsProblems { pieRelFile [] with segments := [fixtureLoad] } LinkTests.fixtureL) []
+  run_tac expectEq ((ImageCheck.beyondLoadsProblems { pieRelFile [] with segments := [{ fixtureLoad with memsz := 0x4000 }] } LinkTests.fixtureL).length) 1
+  run_tac expectEq ((ImageCheck.beyondLoadsProblems (pieRelFile []) LinkTests.fixtureL).length) LinkTests.fixtureL.pieces.length
+  trivial
+
+/-- The fixture with its address word at `0x403000` narrowed to 4 bytes
+(`.long msg`). -/
+def narrowWord : Link.Linked :=
+  { LinkTests.fixtureL with pieces := LinkTests.fixtureL.pieces.map fun p =>
+      if p.kind == .data && !p.foreign then
+        { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 4 (.label "msg"), 4⟩, Link.blank 4] } else p }
+
+/-- **Rule 2**: the fixture's address word at `0x403000` (`msg`, at
+`0x402000`) passes with its relative relocation; with another addend,
+without one, with two, or with a relative relocation elsewhere in our
+pieces (`.bss`), it is refused. A relative relocation outside our pieces
+is not ours. A 4-byte address word is refused even with a matching
+relative relocation: the loader writes 8 bytes. -/
+theorem pie_relative : True := by
+  run_tac expectEq ((ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402000]) narrowWord).length) 1
+  run_tac expectEq (ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402000]) LinkTests.fixtureL) []
+  run_tac expectEq ((ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402008]) LinkTests.fixtureL).length) 1
+  run_tac expectEq ((ImageCheck.relativeProblems (pieRelFile []) LinkTests.fixtureL).length) 1
+  run_tac expectEq ((ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402000, relAt 0x403000 0x402000]) LinkTests.fixtureL).length) 1
+  run_tac expectEq ((ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402000, relAt 0x404000 1]) LinkTests.fixtureL).length) 1
+  run_tac expectEq (ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402000, relAt 0x405000 1]) LinkTests.fixtureL) []
+  run_tac expectEq ((ImageCheck.relativeProblems (pieRelFile [relAt 0x403000 0x402000, relAt 0x403004 0]) LinkTests.fixtureL).length) 2
+  trivial
+
+def fastOk (rs : List Elf.Reloc) (L : Link.Linked := LinkTests.fixtureL) : Bool :=
+  ImageCheck.relativeFastOk (ImageCheck.modelOfMap (ImageCheck.labelMap L)) (pieRelFile rs) L
+
+/-- `relativeProblemsFast`'s problems (from `relativeDiag`) are
+`relativeProblems`'s, and some. -/
+def diagSame (rs : List Elf.Reloc) (L : Link.Linked) : Bool :=
+  let fast := ImageCheck.relativeProblemsFast (ImageCheck.labelMap L) (pieRelFile rs) L
+  let diag := ImageCheck.relativeDiag (ImageCheck.modelOfMap (ImageCheck.labelMap L)) (pieRelFile rs) L
+  !diag.isEmpty && reprStr fast == reprStr (ImageCheck.relativeProblems (pieRelFile rs) L)
+
+def diagCases : List (List Elf.Reloc × Link.Linked) :=
+  [([relAt 0x403000 0x402008], LinkTests.fixtureL), ([], LinkTests.fixtureL),
+   ([relAt 0x403000 0x402000, relAt 0x403000 0x402000], LinkTests.fixtureL),
+   ([relAt 0x403000 0x402000, relAt 0x404000 1], LinkTests.fixtureL),
+   ([relAt 0x403000 0x402000, relAt 0x403004 0], LinkTests.fixtureL),
+   ([relAt 0x403000 0x402000, relAt 0x403ffc 1], LinkTests.fixtureL),
+   ([relAt 0x403000 0x402000], narrowWord)]
+
+/-- **Rule 2 in one pass** (`relativeFastOk`): it holds for the
+fixture's word with its relative relocation, so the check takes the fast
+path, and fails in each refused case of `pie_relative`, where
+`relativeProblemsFast` reports `relativeProblems`'s problems from the
+indexes (`relativeDiag`); a bias relocation meets `.bss` from the page
+before it as from its own. -/
+theorem pie_relative_fast : True := by
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000]) true
+  run_tac expectEq (fastOk [relAt 0x403000 0x402008]) false
+  run_tac expectEq (fastOk []) false
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x403000 0x402000]) false
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x404000 1]) false
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x405000 1]) true
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x403004 0]) false
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000] narrowWord) false
+  -- by block (`pageMeets`): a field from the page before `.bss`
+  -- (`0x404000`) that reaches into it, one at its end, and ones just
+  -- clear of it
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x403ffc 1]) false
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x40400c 1]) false
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x403ff8 1]) true
+  run_tac expectEq (fastOk [relAt 0x403000 0x402000, relAt 0x404010 1]) true
+  run_tac expectEq ((ImageCheck.relativeProblemsFast (ImageCheck.labelMap LinkTests.fixtureL) (pieRelFile [relAt 0x403000 0x402000, relAt 0x403004 0]) LinkTests.fixtureL).length) 2
+  -- the indexed diagnostics (`relativeDiag`, #169's fourth review) are
+  -- `relativeProblems`'s in each refused case
+  run_tac expectEq (diagCases.map fun (rs, L) => diagSame rs L) (diagCases.map fun _ => true)
+  trivial
+
+/-- `mov rax, imm32 msg` (an absolute `R_X86_64_32S`) in our code. -/
+def absMovI : Instr := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.imm (.label "msg"))) false
+
+/-- The fixture with `d` appended to our `.text` piece. -/
+def withText (d : Link.SDir) : Link.Linked :=
+  { LinkTests.fixtureL with pieces := LinkTests.fixtureL.pieces.map fun p =>
+      if p.kind == .text && !p.foreign then { p with dirs := p.dirs ++ [d] } else p }
+
+/-- **Rule 1**: the fixture's code (a call and a `rip`-relative load) is
+position-independent; an absolute reference in our code, or an address
+word in our `.text`, is refused. -/
+theorem pie_abs_code : True := by
+  run_tac expectEq (ImageCheck.absCodeProblems LinkTests.fixtureL) []
+  run_tac expectEq (ImageCheck.absCodeProblems (withText ⟨.instr absMovI, 7⟩)) [.absCode 0x40100d]
+  run_tac expectEq (ImageCheck.absCodeProblems (withText ⟨.word 8 (.label "msg"), 8⟩)) [.absCode 0x40100d]
+  run_tac expectEq (ImageCheck.absCodeProblems (withText ⟨.word 4 (.sub (.label "msg") (.label "main")), 4⟩)) []
+  trivial
+
+def alignU (al : Nat) : ImageCheck.CompiledUnit := { name := "u", pieces := [{ kind := .data, dirs := [], align := al }], defs := [] }
+def alignF : Open.Iface := { ext := [], entries := [], objs := [("o", 4, 8192)] }
+/-- An array of unknown size declared elsewhere with `_Alignas(8192)`:
+only in `objAligns` (#169's fourth review). -/
+def alignAF : Open.Iface := { ext := [], entries := [], objAligns := [("a", 8192, 1)] }
+def align8F : Elf.File :=
+  { ImageTests.relocFile 2 with
+    segments := [{ index := 0, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 8192 }] }
+
+/-- **Rule 3**: pieces aligned to at most the largest `p_align` (4096
+without segments) pass; one aligned to 8192 is refused, as is a declared
+object aligned to 8192, of known size (`objs`) or not (`objAligns`);
+with a segment aligned to 8192, they pass. -/
+theorem pie_bias_align : True := by
+  run_tac expectEq (ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [alignU 16] none) []
+  run_tac expectEq ((ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [alignU 8192] none).length) 1
+  run_tac expectEq ((ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [alignU 16] (some alignF)).length) 1
+  run_tac expectEq (ImageCheck.biasAlignProblems align8F [alignU 8192] (some alignF)) []
+  run_tac expectEq ((ImageCheck.biasAlignProblems (ImageTests.relocFile 2) [alignU 16] (some alignAF)).length) 1
+  run_tac expectEq (ImageCheck.biasAlignProblems align8F [alignU 16] (some alignAF)) []
+  trivial
+
+/-- A PIE's view is its memory at bias 0 (`RawSection.withBias`): a bias
+relocation's field holds its link-time value, little-endian; a field
+outside the section, or a `@nobits` section, is left alone. -/
+def zeroSec : RawSection := { name := ".data", addr := 0x1000, size := 16, write := true, bytes := ⟨Array.replicate 16 0⟩ }
+
+theorem raw_with_bias : True := by
+  run_tac expectEq ((zeroSec.withBias [(0x1008, 0x1234)]).bytes.toList) [0, 0, 0, 0, 0, 0, 0, 0, 0x34, 0x12, 0, 0, 0, 0, 0, 0]
+  run_tac expectEq ((zeroSec.withBias [(0x100c, 0x1234)]).bytes.toList) (List.replicate 16 0)
+  run_tac expectEq (({ zeroSec with nobits := true }.withBias [(0x1008, 0x1234)]).bytes.toList) (List.replicate 16 0)
+  trivial
+
+/-- The fixture with a foreign object `far` of size `n` at `0x405100`. -/
+def farL (n : Nat) : Link.Linked :=
+  { LinkTests.fixtureL with
+    symbols := LinkTests.fixtureL.symbols ++ [{ name := "far", func := false, size := n }]
+    pieces := LinkTests.fixtureL.pieces ++ [Link.opaquePiece .data 0x405100 8 [("far", 0)]] }
+
+/-- The fixture with a foreign object `far` of size 0 at `base`, whose
+address our `.data` word holds: our units mention it. -/
+def farLUsed (base : Nat) : Link.Linked :=
+  { LinkTests.fixtureL with
+    symbols := LinkTests.fixtureL.symbols ++ [{ name := "far", func := false, size := 0 }]
+    pieces := (LinkTests.fixtureL.pieces.map fun p =>
+      if p.kind == .data && !p.foreign then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "far"), 8⟩] } else p) ++
+      [Link.opaquePiece .data base 8 [("far", 0)]] }
+
+/-- An object of size 0 our units mention has an unknown extent
+(an array of unknown size declared elsewhere): refused when it starts in `PT_GNU_RELRO`, or below
+it, but not above it (#169's first review). -/
+theorem relro_unknown_extent : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x405100)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x404f00)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farLUsed 0x406000)) []
+  trivial
+
+/-- The fixture with a foreign object `__dso_handle` at `0x405100`, of
+the 8 bytes the check reads for it (`Elf.File.dsoHandleSize`). -/
+def dsoL : Link.Linked :=
+  { LinkTests.fixtureL with
+    symbols := LinkTests.fixtureL.symbols ++ [{ name := "__dso_handle", func := false, size := 8 }]
+    pieces := LinkTests.fixtureL.pieces ++ [Link.opaquePiece .data 0x405100 8 [("__dso_handle", 0)]] }
+
+/-- `dsoL` with our `.data` word holding `__dso_handle`'s address. -/
+def dsoLUsed : Link.Linked :=
+  { dsoL with
+    pieces := dsoL.pieces.map fun p =>
+      if p.kind == .data && !p.foreign then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "__dso_handle"), 8⟩] } else p }
+
+/-- `__dso_handle`'s extent as the check reads it (`Elf.File.dsoHandleSize`):
+its 8 bytes when its symbol says 0 and they lie in one allocated
+section; any other symbol, or one whose 8 bytes leave the section, or
+one outside every allocated section, keeps its size (#169's nineteenth
+review). -/
+def dsoF (flags : Nat := 2) : Elf.File := { pieG with sections := [dsec 1 ".data.rel.ro" 1 flags 0x1000 16 0 0 0] }
+
+def dsoSym (name : String) (value size : Nat) : Elf.Symbol :=
+  { index := 1, name, value, size, bind := 1, type := 1, shndx := 1 }
+
+theorem dso_handle_size : True := by
+  run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 8
+  run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "__dso_handle" 0x100c 0)) 0
+  run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "far" 0x1008 0)) 0
+  run_tac expectEq ((dsoF).dsoHandleSize (dsoSym "__dso_handle" 0x1000 4)) 4
+  run_tac expectEq ((dsoF 0).dsoHandleSize (dsoSym "__dso_handle" 0x1008 0)) 0
+  trivial
+
+/-- `PT_GNU_RELRO` over a PIE's `__dso_handle` (8 bytes in the model, in
+`.data.rel.ro`) passes, but not over a non-PIE's, which GCC's
+`crtbegin.o` puts in `.rodata` (#169's twenty-second review); over any other object of size 0, which a
+foreign function could return as writable storage (#169's eighteenth
+review), or one of size 8, it is refused, a PIE's too. -/
+theorem relro_empty_object : True := by
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL) (type := 3)) []
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL)) [.relro 0x405000 0x406000]
+  -- A PIE's `__dso_handle` that our units mention is not exempt (#169's
+  -- twenty-fourth review).
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoLUsed) (type := 3)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0) (type := 3)) [.relro 0x405000 0x406000]
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 8) (type := 3)) [.relro 0x405000 0x406000]
+  trivial
+
+def biasSec : RawSection where
+  name := ".data"
+  addr := 0x403000
+  size := 16
+  write := true
+  bytes := ⟨#[0, 0x20, 0x40, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0]⟩
+
+def biasR : RawImage := { sections := [biasSec], symbols := [] }
+def biasB : Nat := 0x555555554000
+
+/-- **The loader's memory at a bias** (`Elf.dataByteAt`): at `β +
+0x403000` the 8 bytes of `β + 0x402000` (the relative relocation's
+field), at `β + 0x403008` the file's byte, nothing below `β`. -/
+theorem pie_data_at_bias : True := by
+  run_tac expectEq ((List.range 8).map fun i => Elf.dataByteAt biasR [(0x403000, 0x402000)] biasB (biasB + 0x403000 + i)) ((X86Asm.Encode.leBytes 8 (biasB + 0x402000)).map fun b => some b.toBitVec)
+  run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] biasB (biasB + 0x403008)) (some 7)
+  run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] biasB 0x403008) none
+  run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] 0 0x403001) (some 0x20)
   trivial
 
 end VerifiedCC.Target.ElfTests

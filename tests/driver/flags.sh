@@ -871,6 +871,11 @@ done
 rm -f "$tmpl/layout.ld"
 # ld reads the next word as --flto-partition's operand.
 refused_with "-Wl,--flto-partition,--version with an INCLUDE script input, replacing a file" "'inc.ld' uses INCLUDE" -nostdlib f.s inc.ld -Wl,-e,f,--flto-partition,--version -o frag.ld
+# A link without -o replaces a.out, which gcc's plan does not name
+# (Codex round 17 on PR #155).
+: > "$tmpl/a.out"
+refused_with "an INCLUDE script input, no -o, replacing a.out" "'inc.ld' uses INCLUDE" -nostdlib f.s inc.ld -Wl,-e,f
+rm -f "$tmpl/a.out"
 rm -f "$tmpl/inc.ld" "$tmpl/frag.ld"
 refused_with "-Wl,--version -T absent.ld, replacing a file" "ld would search its directories for 'absent.ld'" -Wl,--version -T absent.ld -o f.s
 refused_with "-Wl,--version,-T,absent.ld, replacing a file" "ld would search its directories for 'absent.ld'" -Wl,--version,-T,absent.ld -o f.s

@@ -63,7 +63,7 @@ of `EmitCorrectStatement`:
 * `ExtIntercepted.direct`, `ExtDecl` and `EntryIface.entry` (the
   interface `F` against the units' functions and calls): `F` is any
   interface in `EmitCorrectStatement`, so these need a premise relating
-  `F` to `ms` (`IfaceMx`, with `F := ifaceOf units`; derived in
+  `F` to `ms` (`IfaceMx`, with `F := ifaceOf .x86_64_linux units`; derived in
   `Proof/Emit/IfaceFacts.lean`). `ExtIntercepted.indirect` follows from `ExtDecl`
   (`extIndirect_of`, lane E6): an indirect call's widths are its
   pointer type's, and `Mx.callIndExt` now asks them to fit the
@@ -226,7 +226,7 @@ keeps those of `C.usedSyms`, as `C.unitSyms`): an unused declaration has
 no block in the C semantics, so no pointer to it is ever called. One
 fact of the interface `F` against the units, which
 `ExtIntercepted.indirect` follows from (`extIndirect_of`); `F :=
-ifaceOf units` gives it (`Open.extOf`, filtered likewise, and to at most
+ifaceOf .x86_64_linux units` gives it (`Open.extOf`, filtered likewise, and to at most
 six arguments; the call's own bound is `callArgsOk`). -/
 def ExtDecl (E : ECtx) : Prop :=
   ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), E.P[u]? = some un → d ∈ un.decls → d.name.internal = false →

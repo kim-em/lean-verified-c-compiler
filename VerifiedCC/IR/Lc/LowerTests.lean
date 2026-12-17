@@ -1579,6 +1579,38 @@ def declSigF (src : String) (g : String) : Option Sig :=
 #guard declSigF "float g(float, int); float f(float x) { return g(x, 1); }" "g" =
   some ⟨[.flt .f32, .int .b32 true], some (.flt .f32)⟩
 
+/-- The signature, and the types and operands of the arguments, of each
+call of a body. -/
+def callArgs : Lc.Stmt → List (Sig × List (Sty × String))
+  | .instr (.call _ _ sig vs) => [(sig, vs.map fun v => (v.1, eNum v.2))]
+  | .seq a b | .ite _ a b => callArgs a ++ callArgs b
+  | .block b | .scope _ b | .loop b | .switch _ b => callArgs b
+  | .label _ b | .case _ _ _ b | .dflt _ b => callArgs b
+  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap => []
+
+/-- The same, for function `f` of a source of the floats slice, lowered
+at `floats`. -/
+def callArgsF (src : String) (f : String) : List (Sig × List (Sty × String)) :=
+  match parse src with
+  | .error _ => []
+  | .ok p => match Lower.unit Target.x86_64_linux p true with
+    | .ok u => match u.funcs.find? (·.name.name == f) with
+      | some fn => callArgs fn.body
+      | none => []
+    | .error _ => []
+
+/- A call of a mixed prototype passes its arguments at the parameters'
+types (C17 6.5.2.2p7): the `float` argument converted to `double` (the
+`fconv`'s result `t1`, not the loaded `t0`), then the `int`, and the
+call carries the signature `(double, int) -> double`; so does a call in
+a `switch`'s `case`. -/
+#guard callArgsF "double g(double, int); double f(float x) { return g(x, 1); }" "f" =
+  [(⟨[.flt .f64, .int .b32 true], some (.flt .f64)⟩, [(.flt .f64, "t1"), (.int .b32 true, "k")])]
+#guard callArgsF "double g(double, int); double f(float x, int i) { switch (i) { case 0: return g(x, 1); } return 0.0; }" "f" =
+  [(⟨[.flt .f64, .int .b32 true], some (.flt .f64)⟩, [(.flt .f64, "t2"), (.int .b32 true, "k")])]
+#guard bodyFlowF "double g(double, int); double f(float x) { return g(x, 1); }" "f" =
+  ["t0 := load", "t1 := fconv t0", "t2 := call g", "ret t2"]
+
 /- A call converts a `float` argument to the parameter's `double`. -/
 #guard bodyTagsF "double g(double); double f(float x) { return g(x); }" "f" =
   ["scope []", "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f32)", "fconv", "call g/1", "ret value", "end"]

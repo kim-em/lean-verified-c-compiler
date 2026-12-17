@@ -203,22 +203,28 @@ theorem corr_of_perm {g : Member → Member → Bool} {ms a : List Member} (hp :
     obtain ⟨σ, hσ, hl', ha'⟩ := ih₁ hl₁ ha₁
     exact ⟨σ, hσ.trans hσ₁, hl', ha'⟩
 
-/-- The qualifiers of a member's type, which `C.memberMatch` compares. -/
+/-- The C qualifiers of a member's type, which `C.memberMatch` compares
+(`Quals.cvr`: an aligned typedef's alignment takes no part). -/
 def qualKey : QualType → String
-  | .mk _ q _ => s!"{q.const}:{q.volatile}:{q.restrict}:{q.align}"
+  | .mk _ q _ => s!"{q.const}:{q.volatile}:{q.restrict}"
 
 /-- The key of a type that is not a structure or union: the type, but of
 an enumerated type its tag, which compatible ones share, or for one
 without a tag its constants, which compatible ones share too (the
 tables' indices being the units' own), and of an atomic type its
 non-atomic type (the recorded size and alignment take no part in
-compatibility). -/
-def scalarTyKey (es : Array EnumInfo) : CType → String
-  | .enum i => "enum " ++ (match es[i]? with
-    | some { tag := some t, .. } => t
-    | some e => reprStr (e.enumerators.toList.mergeSort fun a b => decide (a.1 ≤ b.1))
-    | none => "")
-  | .atomic b _ _ => "_Atomic " ++ scalarTyKey es b
+compatibility). With `ik`, a complete enumerated type's key is its
+compatible integer type's instead (C17 6.7.2.2p4), which that integer
+type and every enumerated type compatible with it (`enumMatch`) share:
+the key then cannot tell two enumerated types apart, but matches one
+with its integer type (`compMatchB` tries both). -/
+def scalarTyKey (es : Array EnumInfo) (ik : Bool) : CType → String
+  | .enum i => match es[i]? with
+    | some e => if ik && e.complete then reprStr (CType.int e.compatible) else "enum " ++ (match e.tag with
+      | some t => t
+      | none => reprStr (e.enumerators.toList.mergeSort fun a b => decide (a.1 ≤ b.1)))
+    | none => "enum "
+  | .atomic b _ _ => "_Atomic " ++ scalarTyKey es ik b
   | t => reprStr t
 
 /-- The entry an unnamed member of structure or union type holds, and
@@ -232,12 +238,12 @@ def heldComp : CType → Option (Bool × Nat)
 union (an unnamed bit-field), with `es` its unit's enumerated types: its
 layout, which `C.memberMatch` compares (not its recorded alignment), its qualifiers and its type
 (`unsigned long` and `unsigned long long` share a layout and are not
-compatible; `scalarTyKey`). It starts with `#`. -/
-def scalarKey (es : Array EnumInfo) (m : Member) : String :=
+compatible; `scalarTyKey`, `ik` as there). It starts with `#`. -/
+def scalarKey (es : Array EnumInfo) (ik : Bool) (m : Member) : String :=
   let bf := match m.bitField with
     | some b => s!"{b.unitOffset}:{b.unitSize}:{b.bitPos}:{b.width}:{b.signed}"
     | none => ""
-  s!"#{m.offset}:{bf}:{scalarTyKey es m.type.ty}:{qualKey m.type}"
+  s!"#{m.offset}:{bf}:{scalarTyKey es ik m.type.ty}:{qualKey m.type}"
 
 /-- The shape key of entry `c` held as an unnamed member `m`: its kind,
 size and alignment (not whether `packed` was written, which
@@ -276,7 +282,7 @@ def canonKey (cs : Array Composite) (es : Array EnumInfo) :
             let k ← canonKey cs es depth j
             pure ((if isAt then "@" else "") ++ (match cs[j]? with | some d => shapeKey d m | none => "") ++
               "{" ++ toString (hash k) ++ "}")
-          | none, none => pure (scalarKey es m)
+          | none, none => pure (scalarKey es false m)
         let k := ",".intercalate (if c.isUnion then ks.mergeSort fun a b => decide (a ≤ b) else ks)
         modify (·.insert i k)
         pure k
@@ -313,27 +319,32 @@ def unitKeys (KC : Array UnitKeys) (L : Linked) (u : Nat) : UnitKeys :=
 
 /-- The key of an unnamed member: of one of structure or union type, its
 shape and canonical key (`shapeKey`, `canonKey`); of another, its
-`scalarKey`. Two members whose types are compatible have one key (their
-members correspond, by name or layout, recursively, unions' in any
-order). Two unnamed members of one union with one key make the same
+`scalarKey`. Two members whose types are compatible mostly have one key
+(their members correspond, by name or layout, recursively, unions' in
+any order), but not always: an unnamed bit-field of an enumerated type
+and one of its compatible integer type have one key only with `ik`, and
+inside an unnamed structure or union never (`canonKey` records the tag).
+Keys only guide the search: differing keys make it fail, so the check
+refuses, which proves no incompatibility. Two unnamed members of one union with one key make the same
 names accessible, so none (a union's member names are distinct): their
 keys then record every member down to the bit-fields (of an enumerated
 type, its tag only), and two with one key are alike, short of two
-enumerated types of one tag (declared in different scopes). -/
-def unnamedKey (K : UnitKeys) (m : Member) : String :=
+enumerated types of one tag (declared in different scopes), or with `ik`
+(`scalarTyKey`) of any two of one compatible integer type. -/
+def unnamedKey (K : UnitKeys) (ik : Bool) (m : Member) : String :=
   match heldComp m.type.ty with
   | some (isAt, j) =>
     (if isAt then "@" else "") ++ (match K.cs[j]? with | some d => shapeKey d m | none => "") ++ "{" ++
       K.tab.get.getD j "" ++ "}"
-  | none => scalarKey K.es m
+  | none => scalarKey K.es ik m
 
 /-- The key a member of a union is sorted by: its name, or for an
-unnamed one, its `unnamedKey`, the unnamed first. Members that can
-correspond have equal keys. -/
-def memberKey (K : UnitKeys) (m : Member) : Bool × String :=
+unnamed one, its `unnamedKey`, the unnamed first. Members that
+correspond mostly have equal keys (`unnamedKey` says when not). -/
+def memberKey (K : UnitKeys) (ik : Bool) (m : Member) : Bool × String :=
   match m.name with
   | some n => (true, n)
-  | none => (false, unnamedKey K m)
+  | none => (false, unnamedKey K ik m)
 
 def keyLE (a b : Bool × String) : Bool :=
   (!a.1 && b.1) || (a.1 == b.1 && decide (a.2 ≤ b.2))
@@ -354,17 +365,19 @@ theorem sortByKey_perm (k : Member → Bool × String) (ms : List Member) : (sor
 /-- `C.MembersCorrespond`, decided (soundly): the members in the order
 written, or else a greedy correspondence (`corr`) of the members of each
 sorted by key (`k`, `k'`: `memberKey`), when the sorted keys agree
-(members that correspond have one key, so otherwise there is none). A
+(otherwise it fails; as members that correspond can have different
+keys, `unnamedKey`, a failure does not show that there is none: the
+check then refuses, soundly). A
 member then meets the members of its key first in the pool, so the search
 costs no scan of other keys; and members of one union with one key are
 alike (`unnamedKey`), so taking the first loses no correspondence. -/
-def membersCorrB (R E : Nat → Nat → Bool) (k k' : Member → Bool × String) (ms ms' : List Member) : Bool :=
+def membersCorrB (R : Nat → Nat → Bool) (E : EnumCmp) (k k' : Member → Bool × String) (ms ms' : List Member) : Bool :=
   (ms.length == ms'.length && (ms.zip ms').all fun mm => memberMatch R E mm.1 mm.2) ||
     (let s := keyed k ms
      let s' := keyed k' ms'
      s.map (·.1) == s'.map (·.1) && (corr (memberMatch R E) (s.map (·.2)) (s'.map (·.2))).isSome)
 
-theorem membersCorrB_sound {R E : Nat → Nat → Bool} {k k' : Member → Bool × String} {ms ms' : List Member}
+theorem membersCorrB_sound {R : Nat → Nat → Bool} {E : EnumCmp} {k k' : Member → Bool × String} {ms ms' : List Member}
     (h : membersCorrB R E k k' ms ms' = true) : MembersCorrespond R E ms ms' := by
   simp only [membersCorrB, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at h
   rcases h with ⟨hl, ha⟩ | h
@@ -380,26 +393,28 @@ theorem membersCorrB_sound {R E : Nat → Nat → Bool} {k k' : Member → Bool 
 
 /-- `C.CompMatch`, decided (soundly), of entries of the tables `cs₁` and
 `cs₂`. -/
-def compMatchB (K₁ K₂ : UnitKeys) (R E : Nat → Nat → Bool) (c c' : Composite) : Bool :=
+def compMatchB (K₁ K₂ : UnitKeys) (R : Nat → Nat → Bool) (E : EnumCmp) (c c' : Composite) : Bool :=
   c.tag == c'.tag && c.isUnion == c'.isUnion &&
     (!(c.complete && c'.complete) ||
       (c.size == c'.size && c.align == c'.align &&
-        c.hasFlexibleArray == c'.hasFlexibleArray &&
-        if c.isUnion then membersCorrB R E (memberKey K₁) (memberKey K₂) c.members.toList c'.members.toList
+        if c.isUnion then
+          membersCorrB R E (memberKey K₁ false) (memberKey K₂ false) c.members.toList c'.members.toList ||
+            membersCorrB R E (memberKey K₁ true) (memberKey K₂ true) c.members.toList c'.members.toList
         else c.members.size == c'.members.size &&
           (c.members.toList.zip c'.members.toList).all fun mm => memberMatch R E mm.1 mm.2))
 
-theorem compMatchB_sound {K₁ K₂ : UnitKeys} {R E : Nat → Nat → Bool} {c c' : Composite}
+theorem compMatchB_sound {K₁ K₂ : UnitKeys} {R : Nat → Nat → Bool} {E : EnumCmp} {c c' : Composite}
     (h : compMatchB K₁ K₂ R E c c' = true) : CompMatch R E c c' := by
   simp only [compMatchB, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true'] at h
   obtain ⟨⟨ht, hu⟩, h⟩ := h
   refine ⟨ht, hu, fun hc => ?_⟩
   rcases h with h | h
   · rw [hc] at h; cases h
-  obtain ⟨⟨⟨hs, ha⟩, hf⟩, hm⟩ := h
-  refine ⟨hs, ha, hf, ?_⟩
+  obtain ⟨⟨hs, ha⟩, hm⟩ := h
+  refine ⟨hs, ha, ?_⟩
   split at hm
-  · rename_i hun; simp only [hun, ↓reduceIte]; exact membersCorrB_sound hm
+  · rename_i hun; simp only [hun, ↓reduceIte]
+    rcases Bool.or_eq_true _ _ ▸ hm with hm | hm <;> exact membersCorrB_sound hm
   · rename_i hun; simp only [Bool.not_eq_true] at hun; simp only [hun, Bool.false_eq_true, ↓reduceIte]
     simp only [Bool.and_eq_true, beq_iff_eq] at hm
     exact hm
@@ -461,7 +476,7 @@ def memberPairs (K₁ K₂ : UnitKeys) (full : Bool) (p : Nat × Nat) : List (Na
           let un := un.filter fun m => !(qtPairs m.type m.type).isEmpty
           let un' := un'.filter fun m => !(qtPairs m.type m.type).isEmpty
           let buckets (K : UnitKeys) (l : List Member) : Std.TreeMap String (List Member) compare :=
-            l.foldr (fun m acc => let k := unnamedKey K m; acc.insert k (m :: acc.getD k [])) ∅
+            l.foldr (fun m acc => let k := unnamedKey K false m; acc.insert k (m :: acc.getD k [])) ∅
           let byKey' := buckets K₂ un'
           (buckets K₁ un).foldl (fun acc k b => ((b.zip (byKey'.getD k [])).flatMap fun (m, m') =>
             if m.offset == m'.offset && m.bitField == m'.bitField then
@@ -513,7 +528,7 @@ theorem setRel_candSet_mem {cl : List (Nat × Nat)} {a b : Nat}
 
 /-- A pair of the candidate relation `R` matches (`C.CompMatch`, with
 the units' relation `E` of enumerated types). -/
-def pairOK (K₁ K₂ : UnitKeys) (R E : Nat → Nat → Bool) (p : Nat × Nat) : Bool :=
+def pairOK (K₁ K₂ : UnitKeys) (R : Nat → Nat → Bool) (E : EnumCmp) (p : Nat × Nat) : Bool :=
   match K₁.cs[p.1]?, K₂.cs[p.2]? with
   | some c, some c' => compMatchB K₁ K₂ R E c c'
   | _, _ => false
@@ -709,12 +724,15 @@ theorem initOKB_sound {L : Linked} {d : Nat × GlobalVar} (h : initOKB L d = tru
       rw [hb] at e
       exact ⟨bs, by simpa using hb, by simpa using e.symm⟩
 
-/-- The conditions of `C.Linked.WF` on one symbol, checked (soundly). -/
-def symOK (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
+/-- The conditions of `C.Linked.WF` on one symbol, checked (soundly),
+and the compiler slice's refusal of thread-local objects unless
+`allowTls` (`symOK` refuses them; `coreProblem` asks whether that
+refusal is the only reason a symbol fails). -/
+def symOKWith (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
   decide ((L.objDefs s).length + (L.funDefs s).length ≤ 1) &&
   ((L.objDecls s).isEmpty || (L.funDecls s).isEmpty) &&
   (L.objDecls s).all (fun d => (L.objDecls s).all fun d' =>
-    decide (d.2.type.quals = d'.2.type.quals) && compatTyB KC L d.1 d'.1 d.2.type.ty d'.2.type.ty) &&
+    decide (d.2.type.quals.cvr = d'.2.type.quals.cvr) && compatTyB KC L d.1 d'.1 d.2.type.ty d'.2.type.ty) &&
   (L.funDecls s).all (fun d => (L.funDecls s).all fun d' =>
     compatTyB KC L d.1 d'.1 (.function d.2.type) (.function d'.2.type)) &&
   (L.funDefs s).all (fun d => !(d.2.2.knr || !d.2.1.type.prototyped) ||
@@ -730,27 +748,68 @@ def symOK (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool :=
     match objSize L.target (L.comps d.1) d.2.type.ty, objSize L.target (L.comps d'.1) d'.2.type.ty with
     | some n, some n' => n == n'
     | _, _ => true) &&
-  (L.objDecls s).all (fun d => !d.2.threadLocal) &&
+  (allowTls || (L.objDecls s).all (fun d => !d.2.threadLocal)) &&
   (L.objDecls s).all (fun d => decide (d.2.attrs = {})) &&
   (L.funDecls s).all (fun d => decide (d.2.attrs = {})) &&
   (L.funDecls s).all (fun d => decide (d.2.definition ≠ .inlineOnly)) &&
   (L.objDefs s).all (fun d => (L.objDecls s).all fun d' => decide (d'.2.align ∣ d.2.align)) &&
   (L.objDefs s).all (initOKB L)
 
+/-- The conditions of `C.Linked.WF` on one symbol, and the slice's
+refusal of thread-local objects, checked (soundly). -/
+def symOK (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bool := symOKWith false KC L s
+
+/-- No typed static initialiser of `P` names an object that `P` declares
+thread-local (`C.Linked.WF.tlsNoRef`, checked as stated: by the unit's
+own declarations, so an unused thread-local declaration does not fail
+it). -/
+def noTlsRef (P : Program) : Bool :=
+  let tls := (P.globals.toList.filter (·.threadLocal)).map (·.symbol)
+  tls.isEmpty || P.globals.all fun g => match g.init with
+    | some i => (VerifiedCC.C.staticInitRefs i.typed).all fun sym => !tls.contains sym
+    | none => true
+
+theorem noTlsRef_sound {P : Program} (h : noTlsRef P = true) :
+    ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
+      ∀ sym ∈ VerifiedCC.C.staticInitRefs i.typed, ∀ g' ∈ P.globals.toList, g'.symbol = sym →
+        g'.threadLocal = false := by
+  intro g hg i hi sym hsym g' hg' he
+  cases htl : g'.threadLocal
+  · rfl
+  exfalso
+  have hmem : sym ∈ (P.globals.toList.filter (·.threadLocal)).map (·.symbol) :=
+    List.mem_map.mpr ⟨g', List.mem_filter.mpr ⟨hg', htl⟩, he⟩
+  simp only [noTlsRef, Bool.or_eq_true, List.isEmpty_iff, Array.all_eq_true'] at h
+  rcases h with h | h
+  · rw [h] at hmem; cases hmem
+  · have h1 := h g (by simpa using hg)
+    rw [hi] at h1
+    simp only [List.all_eq_true] at h1
+    have h2 := h1 sym hsym
+    simp at h2 hmem
+    obtain ⟨a, ⟨ha, hat⟩, has⟩ := hmem
+    exact h2 a ha hat has
+
 /-- **`C.Linked.WF`, checked**: soundly (`wfCore_sound`), not completely,
 as a union's correspondence is found greedily (`membersCorrB`).
 `wfCheck` is the link check, which also
 refuses, as the intake does, enumerated, complex and atomic members of
-structures and unions a linked symbol's declarations reach. -/
+structures and unions a linked symbol's declarations reach. It is
+stricter than `C.Linked.WF` on thread-local objects, which it refuses
+(`symOK`) where `C.Linked.WF` only asks the declarations to agree
+(`tlsAgree`, `tlsNoAddr`, `tlsNoRef`): the compiler's slice has no
+thread-local storage yet (`slice.global`), so the link check refuses
+what the semantics alone admits. -/
 def wfCore (L : Linked) : Bool :=
   let KC := keyCache L
-  L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK KC L)
+  L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK KC L) &&
+    L.units.all noTlsRef
 
 theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L s = true) :
     (L.objDefs s).length + (L.funDefs s).length ≤ 1 ∧
     (L.objDecls s = [] ∨ L.funDecls s = []) ∧
     (∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s,
-      d.2.type.quals = d'.2.type.quals ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty) ∧
+      d.2.type.quals.cvr = d'.2.type.quals.cvr ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty) ∧
     (∀ d ∈ L.funDecls s, ∀ d' ∈ L.funDecls s, L.CompatTy d.1 d'.1 (.function d.2.type) (.function d'.2.type)) ∧
     (∀ d ∈ L.funDefs s, (d.2.2.knr = true ∨ d.2.1.type.prototyped = false) → ∀ d' ∈ L.funDecls s,
       d'.2.type.prototyped = true →
@@ -770,7 +829,7 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
     (∀ d ∈ L.objDefs s, ∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align) ∧
     (∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
       ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n) := by
-  simp only [symOK, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  simp only [symOK, symOKWith, Bool.false_or, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, hz⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩ := h
   refine ⟨h1, ?_, fun d hd d' hd' => ?_, fun d hd d' hd' => compatTyB_sound (h4 d hd d' hd'), ?_, ?_,
     fun d hd hu => declTypeOKB_sound (by simpa [declUsedB_complete hu] using h7 d hd), h8, ?_, fun d hd => by simpa using h9 d hd, h10, h11, h12, h13,
@@ -797,12 +856,18 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
 /-- **Soundness**: a set of units `wfCore` accepts links (`C.Linked.WF`). -/
 theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
   simp only [wfCore, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨ht, hs⟩ := h
+  obtain ⟨⟨ht, hs⟩, hn⟩ := h
   have k := fun s m => symOK_sound (hs s m)
   exact ⟨ht, fun s m => (k s m).1, fun s m => (k s m).2.1, fun s m => (k s m).2.2.1,
     fun s m => (k s m).2.2.2.1, fun s m => (k s m).2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.1,
     fun s m => (k s m).2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.1,
-    fun s m => (k s m).2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.1,
+    fun s m => (k s m).2.2.2.2.2.2.2.2.1,
+    -- `wfCore` refuses every thread-local object (`symOK`), which gives
+    -- `tlsAgree`, `tlsNoAddr` and `tlsNoRef`.
+    fun s m d hd d' hd' => by
+      rw [(k s m).2.2.2.2.2.2.2.2.2.1 d hd, (k s m).2.2.2.2.2.2.2.2.2.1 d' hd'],
+    fun _ _ _ _ _ _ _ _ _ _ s' _ hs' d' hd' => (k s' (List.mem_of_getElem? hs')).2.2.2.2.2.2.2.2.2.1 d' hd',
+    fun _ P hP => noTlsRef_sound (hn P (List.mem_of_getElem? hP)),
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.1,
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.1,
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
@@ -905,16 +970,57 @@ def enumProblem (L : Linked) : String :=
   | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member whose type is or mentions an enumerated, complex or atomic type; these types in structures and unions are outside the slice"
   | none => "the link check fails"
 
-/-- Why units fail `wfCore`: a target, or the first symbol whose
-declarations do not agree (`symOK`). -/
+/-- The first static initialiser of `P` whose typed form names a
+thread-local object of `P` (`noTlsRef` fails), as the initialised
+object's name and the thread-local name. -/
+def tlsRefOf (P : Program) : Option (String × String) :=
+  let tls := (P.globals.toList.filter (·.threadLocal)).map (·.symbol)
+  P.globals.toList.findSome? fun g => g.init.bind fun i =>
+    ((VerifiedCC.C.staticInitRefs i.typed).find? tls.contains).map (g.name, ·)
+
+/-- The first static initialiser of `P` whose flattened form takes the
+address of a thread-local object of `P` (`C.Linked.WF.tlsNoAddr` fails),
+as the initialised object's name and the thread-local name. -/
+def tlsAddrOf (P : Program) : Option (String × String) :=
+  let tls := (P.globals.toList.filter (·.threadLocal)).map (·.symbol)
+  P.globals.toList.findSome? fun g => g.init.bind fun i =>
+    i.flat.toList.findSome? fun
+      | .addr sym _ => if tls.contains sym then some (g.name, sym) else none
+      | _ => none
+
+/-- The message for a static initialiser that names or takes the address
+of a thread-local object, a link error whatever the compiler supports
+(`tlsRefOf`, `tlsAddrOf`). -/
+def tlsInitProblem (L : Linked) : Option String :=
+  match L.units.findSome? tlsRefOf, L.units.findSome? tlsAddrOf with
+  | some (g, t), _ => some s!"the initialiser of '{g}' names the thread-local object '{t}', which no constant expression may designate (C11 6.6p7, p9: C.Linked.WF.tlsNoRef)"
+  | none, some (g, t) => some s!"the initialiser of '{g}' takes the address of the thread-local object '{t}', which is no address constant (C11 6.6p9: C.Linked.WF.tlsNoAddr)"
+  | none, none => none
+
+/-- Why units fail `wfCore`: a target, the first symbol whose
+declarations do not agree (`symOK`), or the first static initialiser
+naming a thread-local object (`noTlsRef`, `tlsRefOf`). A thread-local
+object that only the compiler's slice refuses is reported after any
+initialiser that names it, which no compiler support would admit
+(`tlsInitProblem`). -/
 def coreProblem (L : Linked) : Option String :=
   if !L.units.all (fun P => decide (P.target = L.target.name)) then
     some s!"a unit was not elaborated for {L.target.name}"
   else
     let KC := keyCache L
     match L.syms.find? (!symOK KC L ·) with
-    | some s => some s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
-    | none => some "C.Linked.WF fails"
+    | some s => some <|
+      -- Thread-local storage: when the declarations agree that it is
+      -- thread-local (`tlsAgree`) and the slice's refusal is the only
+      -- check the symbol fails, say so; when they agree in all else but
+      -- not on thread storage duration, cite that rule.
+      if symOKWith true KC L s then
+        if (L.objDecls s).all (·.2.threadLocal) then
+          (tlsInitProblem L).getD
+            s!"'{s.name}' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"
+        else s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
+      else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
+    | none => some <| (tlsInitProblem L).getD "C.Linked.WF fails"
 
 /-- Why the units `progs` (as `srcOf` links them, for x86-64 Linux) do
 not pass the link check (`wfCheck`), if they do not: they do not link

@@ -233,7 +233,9 @@ one is refused: ld takes long options with one dash or two and any
 unambiguous abbreviation, so every abbreviation of `--shared` from `-sh`
 on (`--share`, …), of `-Bshareable` from `-Bsh` on, and `-G` without a
 numeric small-data size (decimal or `0x` hexadecimal, as `strtoul`
-reads it; `-G 0x10` is a size).
+reads it; `-G 0x10` is a size). As measured, ld takes a sign only in the
+joined form: `-G+8` is a size, but `-G +8` is a shared request followed
+by an input `+8`, so it is refused.
 
 **Forwarded options.** The words given to the host preprocessor
 (`-Wp,…`, `-Xpreprocessor`), assembler (`-Wa,…`, `-Xassembler`) and linker
@@ -255,9 +257,13 @@ refuses in every link lean-cc allows, or ignores (`-EB`, a change of
 target, which ld 2.42 ignores with a warning; `-f`/`--auxiliary`,
 `-F`/`--filter` and `--no-define-common`, which need `-shared`;
 `--architecture`, which ld 2.41 refuses as ambiguous, while `-A` works);
-`-K`, which this assembler does not take; and abbreviations of long
+`-K`, which this assembler does not take; abbreviations of long
 options, which both tools accept (`--noexec` for `--noexecstack`) but the
-tables do not list. A forwarded word the model cannot classify is
+tables do not list; and, in every link, the forwarded linker words gcc's
+collect2 removes before it runs ld (those starting `-flto` or `-fno-lto`,
+`-fuse-ld=X`, and `-debug`), after which the words would reach ld
+otherwise than they are read. The driver option `-fuse-ld=X` itself is
+not forwarded and is not refused. A forwarded word the model cannot classify is
 refused, not guessed; so is a forwarded response file (`-Wa,@file`,
 `-Wl,@file`, `-Xpreprocessor @file`, …), which the tool would expand after
 lean-cc's checks. Words forwarded to the preprocessor are also judged as on
@@ -825,8 +831,7 @@ in another spelling than `--sysroot=DIR` (`-Wl,--sysroot,DIR`,
 `--sysroot=DIR` word that is another option's operand
 (`-Wl,-u,--sysroot=DIR`), which GNU ld still takes for its sysroot; a
 default script of the link's own (`-Wl,-dT`, with which ld still
-searches its built-in directories); a linker selector given to collect2
-(`-Wl,-fuse-ld=X`; `ldUnmodelled`); a `-T` script with an `INSERT AFTER`
+searches its built-in directories); a `-T` script with an `INSERT AFTER`
 or `INSERT BEFORE` command, which augments the default script instead of
 replacing it (`scriptInserts`), or with an `INCLUDE`, which the scan
 does not follow (commands are read outside parentheses:

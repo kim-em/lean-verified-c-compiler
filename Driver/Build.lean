@@ -1278,6 +1278,10 @@ def buildWrites (o : Options) (p : Plan) (extra : List String := []) (cache : Op
   for w in extra do
     if w != "/dev/null" && (← System.FilePath.pathExists w) then
       ws := ws.push (w, ← IO.FS.realPath w)
+  -- A link without `-o` writes `a.out`, which gcc's plan does not name
+  -- (Codex round 17 on PR #155).
+  if runsLinker o && o.output.isNone && !(ws.any (·.1 == "a.out")) && (← System.FilePath.pathExists "a.out") then
+    ws := ws.push ("a.out", ← IO.FS.realPath "a.out")
   return ws
 
 /-- Refuse a write of `ws` (`buildWrites`) that is one of the files `named`
