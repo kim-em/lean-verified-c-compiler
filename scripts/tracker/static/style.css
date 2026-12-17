@@ -1,7 +1,8 @@
 /* Adapted from the Lean Kernel Arena's templates/static/style.css,
  * https://github.com/leanprover/lean-kernel-arena at commit
  * 3b789535de6532335a229e7825e2ee82f4d77fde, licensed under the Apache
- * License 2.0 (the same licence as this repository; see LICENSE).
+ * License 2.0, the same licence as this repository's (LICENSE; published
+ * with the pages as static/LICENSE-Apache-2.0.txt).
  * Modified for lean-verified-c-compiler's software tracker: the JuliaMono
  * web font import is removed (the tracker loads nothing from another
  * site), so monospace text uses the system font.

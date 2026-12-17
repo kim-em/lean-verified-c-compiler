@@ -21,10 +21,13 @@
 #   code       the diagnostic code, exactly; or "PREFIX.*" for every code
 #              with that prefix; or "*" for any code
 #   match      optional regex (Python syntax), searched in the message
+#   quoted     optional regex, searched in each quoted part of the message
+#              ('pointer to const char'), not in the text around them
 #   unblocker  the [[unblocker]] id
-# The first rule whose code and match fit wins, so specific rules come
+# The first rule whose code, match and quoted fit wins, so specific rules come
 # before the catch-all of their code. tests/tracker_test.py checks that
-# every intake code in the Lean sources has a rule without `match`.
+# every intake code in the Lean sources has a rule without `match` or
+# `quoted`.
 #
 # When a PR merges or a new one opens, update `prs` here.
 
@@ -54,7 +57,7 @@ title = "Conversions to and from void * (and other pointer conversions)"
 order = 12
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = []
+prs = [221]
 issues = []
 
 [[unblocker]]
@@ -92,7 +95,7 @@ title = "Structures, unions and arrays as values, and their initialisers"
 order = 21
 plan = "milestones"
 milestone = "4 (structs and unions)"
-prs = [212]
+prs = [212, 220]
 issues = []
 
 [[unblocker]]
@@ -146,7 +149,7 @@ title = "Enumerated types at the ABI boundary"
 order = 26
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = [205]
+prs = [205, 219, 220]
 issues = []
 
 [[unblocker]]
@@ -298,42 +301,42 @@ unblocker = "strings"
 
 [[rule]]
 code = "slice.type"
-match = "\\bconst\\b"
+quoted = "\\bconst\\b"
 unblocker = "const"
 
 [[rule]]
 code = "slice.type"
-match = "\\bvolatile\\b"
+quoted = "\\bvolatile\\b"
 unblocker = "volatile"
 
 [[rule]]
 code = "slice.type"
-match = "_Complex"
+quoted = "_Complex"
 unblocker = "complex"
 
 [[rule]]
 code = "slice.type"
-match = "_Atomic"
+quoted = "_Atomic"
 unblocker = "atomics"
 
 [[rule]]
 code = "slice.type"
-match = "function type"
+quoted = "function type"
 unblocker = "fn-ptr"
 
 [[rule]]
 code = "slice.type"
-match = "\\b(float|double)\\b"
+quoted = "\\b(float|double)\\b"
 unblocker = "floats"
 
 [[rule]]
 code = "slice.type"
-match = "\\bvoid\\b"
+quoted = "\\bvoid\\b"
 unblocker = "void-ptr"
 
 [[rule]]
 code = "slice.type"
-match = "\\benum\\b"
+quoted = "\\benum\\b"
 unblocker = "enums-abi"
 
 [[rule]]
@@ -353,6 +356,16 @@ unblocker = "floats"
 [[rule]]
 code = "slice.conv"
 unblocker = "aggregates"
+
+[[rule]]
+code = "slice.expr"
+match = "varargs builtins|\\bva_(arg|start|end|copy)\\b"
+unblocker = "varargs-defs"
+
+[[rule]]
+code = "slice.expr"
+match = "only direct calls"
+unblocker = "fn-ptr"
 
 [[rule]]
 code = "slice.expr"
@@ -377,6 +390,11 @@ unblocker = "volatile"
 [[rule]]
 code = "slice.expr"
 unblocker = "aggregates"
+
+[[rule]]
+code = "slice.init"
+match = "string initialisers"
+unblocker = "strings"
 
 [[rule]]
 code = "slice.init"
@@ -431,6 +449,14 @@ unblocker = "builtins"
 [[rule]]
 code = "slice.range"
 unblocker = "gnu-ext"
+
+[[rule]]
+code = "slice.case-range"
+unblocker = "gnu-ext"
+
+[[rule]]
+code = "slice.volatile-designator"
+unblocker = "volatile"
 
 [[rule]]
 code = "slice.goto"

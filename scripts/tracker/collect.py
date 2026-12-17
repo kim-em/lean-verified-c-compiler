@@ -28,7 +28,9 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
+import tomlsubset  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -41,6 +43,9 @@ TIMEOUT = 900
 DIAG = re.compile(r"^(?:(?P<file>.*?):(?P<line>\d+):(?P<col>\d+): )?error: "
                   r"(?P<msg>.*?)\s*\[(?P<code>[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)\]\s*$")
 MAX_DIAGS = 50000
+# The driver's summary after the diagnostics it counts (Driver/Frontend.lean);
+# every other "lean-cc: ..." line is a message of its own and is kept.
+SUMMARY = re.compile(r"^lean-cc: .*: outside the slice \(\d+ reasons? above\)$")
 MAX_OTHER = 20
 
 
@@ -80,7 +85,7 @@ def parse_diagnostics(text):
             if m.group("file") is not None:
                 d.update(file=m.group("file"), line=int(m.group("line")), col=int(m.group("col")))
             diags.append(d)
-        elif line.strip() and not line.startswith("lean-cc: "):
+        elif line.strip() and not SUMMARY.match(line):
             other.append(line)
     return diags, other
 
@@ -110,7 +115,21 @@ def sanitise(line, roots):
     m = LOCATED.match(line)
     if m:
         line = display_path(m.group("file"), roots) + ":" + m.group("rest")
-    return re.sub(r"(?<![\w.])/[^\s:'\"]+", lambda t: display_path(t.group(0), roots), line)
+    return strip_paths(line, roots)
+
+
+def strip_paths(text, roots):
+    """TEXT with every absolute path in it shown as display_path shows it."""
+    return re.sub(r"(?<![\w.])/[^\s:'\"]+", lambda t: display_path(t.group(0), roots), text)
+
+
+def program_path(p):
+    """P as the builds (which run in their own directories) must name it:
+    absolute if given as a path, else as found on PATH (P itself if not
+    found, so that its version probe fails)."""
+    if "/" in p:
+        return os.path.abspath(p)
+    return shutil.which(p) or p
 
 
 def compiler_version(cc):
@@ -148,20 +167,22 @@ class Program:
             self.defs = list(w.get("defs", []))
             self.flags_str = bool(w.get("flags_str"))
             self.libs = list(w.get("libs", []))
-            self.link, self.run, self.args = True, False, []
+            self.link, self.run, self.args, self.stdin = True, False, [], None
             self.roots = [(os.path.join(cache, self.record), self.record), (REPO, "")]
         else:
             self.record = spec["record"]
             base = REPO if self.record == "repo" else cache
             root = os.path.join(base, spec["root"])
             self.srcs = [os.path.join(root, s) for s in spec["srcs"]]
-            self.incs = [os.path.join(root, i) for i in spec.get("incs", [])]
+            self.incs = ([os.path.join(REPO, i) for i in spec.get("repo_incs", [])] +
+                         [os.path.join(root, i) for i in spec.get("incs", [])])
             self.defs = list(spec.get("defs", []))
             self.flags_str = False
             self.libs = list(spec.get("libs", []))
             self.link = bool(spec.get("link", False))
             self.run = bool(spec.get("run", False))
             self.args = list(spec.get("args", []))
+            self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None
             self.roots = ([(REPO, "")] if self.record == "repo" else
                           [(root, self.record), (REPO, "")])
 
@@ -194,6 +215,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
             for x in d:
                 if "file" in x:
                     x["file"] = display_path(x["file"], prog.roots)
+                x["message"] = strip_paths(x["message"], prog.roots)
                 x["unit"] = unit
             diags += d
             other += [f"{unit}: {sanitise(line, prog.roots)}" for line in o]
@@ -220,8 +242,12 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
     return res, exe, diags, other
 
 
-def run_exe(exe, args, cwd):
-    rc, sec, out, _ = run_timed([exe] + args, cwd)
+def run_exe(exe, args, cwd, stdin_path):
+    if stdin_path is None:
+        rc, sec, out, _ = run_timed([exe] + args, cwd)
+    else:
+        with open(stdin_path, "rb") as f:
+            rc, sec, out, _ = run_timed([exe] + args, cwd, stdin=f)
     return rc, out
 
 
@@ -247,8 +273,7 @@ def main(argv=None):
     cache = os.path.realpath(os.environ.get("BENCH_CACHE", os.path.join(REPO, ".cache", "bench")))
     os.environ["BENCH_CACHE"] = cache
     br = load_bench_run()
-    with open(a.programs, "rb") as f:
-        specs = tomllib.load(f)["program"]
+    specs = tomlsubset.load(a.programs)["program"]
     if a.only:
         names = set(a.only.split(","))
         unknown = names - {s["name"] for s in specs}
@@ -266,14 +291,15 @@ def main(argv=None):
             return 1
 
     lean_cc = os.path.abspath(a.lean_cc)
+    gcc = program_path(a.gcc)
     clang = None
     if a.clang == "auto":
         clang = shutil.which("clang")
     elif a.clang != "none":
-        clang = a.clang
+        clang = program_path(a.clang)
     compilers = {"lean-cc": dict(path=lean_cc, version=compiler_version(lean_cc),
                                   available=os.access(lean_cc, os.X_OK)),
-                 "gcc": dict(path=a.gcc, version=compiler_version(a.gcc), available=True),
+                 "gcc": dict(path=gcc, version=compiler_version(gcc), available=True),
                  "clang": dict(path=clang, version=compiler_version(clang) if clang else None,
                                available=clang is not None)}
     if not compilers["lean-cc"]["available"]:
@@ -331,7 +357,7 @@ def main(argv=None):
                         entry["diagnostics_total"] = len(diags)
                         entry["other_errors"] = other[:MAX_OTHER]
                     if prog.run and exe and lv == "-O1":
-                        rc, stdout = run_exe(exe, prog.args, bdir)
+                        rc, stdout = run_exe(exe, prog.args, bdir, prog.stdin)
                         if cname == "gcc":
                             ref_out = (rc, stdout)
                             res["run"] = "reference"

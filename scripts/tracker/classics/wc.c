@@ -13,7 +13,8 @@ int main(void) {
     chars++;
     if (c == '\n')
       lines++;
-    if (c == ' ' || c == '\n' || c == '\t') {
+    /* The C locale's white-space characters (C17 7.4.1.10). */
+    if (c == ' ' || c == '\n' || c == '\t' || c == '\v' || c == '\f' || c == '\r') {
       in_word = 0;
     } else if (!in_word) {
       in_word = 1;

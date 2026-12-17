@@ -22,9 +22,12 @@ import os
 import re
 import shutil
 import sys
-import tomllib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
+import tomlsubset  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
 REPO_URL = "https://github.com/kim-em/lean-verified-c-compiler"
 RESULTS_SCHEMA = "lvcc-tracker-results/1"
 BENCH_SCHEMA = "lvcc-bench-results/1"
@@ -37,6 +40,9 @@ STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt"]
 # grouped, so that "function 'printf' is variadic" and "function 'scanf'
 # is variadic" are one reason. Quoted types ('pointer to const char')
 # contain spaces and are kept.
+# The quoted parts of a diagnostic ('pointer to const char'), paired from
+# the left.
+QUOTED = re.compile(r"'([^']*)'")
 QUOTED_IDENT = re.compile(r"'[A-Za-z_$][A-Za-z0-9_$.]*'")
 
 
@@ -65,8 +71,7 @@ def load_results(path):
 
 
 def load_unblockers(path):
-    with open(path, "rb") as f:
-        t = tomllib.load(f)
+    t = tomlsubset.load(path)
     ubs = {}
     for u in t.get("unblocker", []):
         uid = u.get("id")
@@ -85,6 +90,7 @@ def load_unblockers(path):
         if r.get("unblocker") not in ubs:
             raise DataError(f"{path}: rule for {r.get('code')!r}: unknown unblocker {r.get('unblocker')!r}")
         rules.append(dict(code=r["code"], match=re.compile(r["match"]) if r.get("match") else None,
+                          quoted=re.compile(r["quoted"]) if r.get("quoted") else None,
                           unblocker=r["unblocker"]))
     if "unclassified" not in ubs:
         raise DataError(f"{path}: no 'unclassified' unblocker")
@@ -99,8 +105,11 @@ def classify(code, message, rules):
         c = r["code"]
         fits = (c == "*" or c == code or
                 (c.endswith(".*") and code.startswith(c[:-1])))
-        if fits and (r["match"] is None or r["match"].search(message)):
-            return r["unblocker"]
+        if not fits or (r["match"] is not None and not r["match"].search(message)):
+            continue
+        if r["quoted"] is not None and not any(r["quoted"].search(q) for q in QUOTED.findall(message)):
+            continue
+        return r["unblocker"]
     return "unclassified"
 
 
@@ -151,6 +160,55 @@ def size(bench, key, workload, metric=("exe", "load_memsz")):
     w = b and b.get("workloads", {}).get(workload)
     v = w and w.get("size", {}).get(metric[0], {}).get(metric[1])
     return v if isinstance(v, int) and v > 0 else None
+
+
+# The host fields that must agree for two runtimes to be compared (the
+# protocol's machine identity, docs/BENCHMARKS.md), and for two sizes (the
+# C library's start files are part of every executable).
+RUNTIME_HOST_KEYS = ("machine_id", "cpu_model", "kernel", "os", "libc_release", "pinned_cpu")
+SIZE_HOST_KEYS = ("os", "libc_release")
+
+
+def pair_problem(bench, new_key, base_key, workload, timed):
+    """Why WORKLOAD's measurement under NEW_KEY cannot be compared with
+    BASE_KEY's (None if it can): both files must be of one protocol
+    version, with the same inputs and the same build of the workload; a
+    runtime also needs target mode, the same arguments and the same host."""
+    kind = "runtime" if timed else "size"
+    a, b = bench.get(new_key, {}).get(kind), bench.get(base_key, {}).get(kind)
+    if not a or not b:
+        return "no results"
+    pa, pb = a.get("protocol", {}), b.get("protocol", {})
+    if pa.get("version") != pb.get("version"):
+        return "different protocol versions"
+    if pa.get("inputs") != pb.get("inputs"):
+        return "different inputs"
+    keys = RUNTIME_HOST_KEYS if timed else SIZE_HOST_KEYS
+    if timed and (pa.get("mode") != "target" or pb.get("mode") != "target"):
+        return "not both target mode"
+    ha, hb = a.get("host", {}), b.get("host", {})
+    if any(ha.get(k) != hb.get(k) for k in keys):
+        return "different hosts"
+    wa, wb = a.get("workloads", {}).get(workload), b.get("workloads", {}).get(workload)
+    if not isinstance(wa, dict) or not isinstance(wb, dict):
+        return "workload not measured"
+    if wa.get("build_id") != wb.get("build_id") or (timed and wa.get("args") != wb.get("args")):
+        return "different builds or arguments"
+    return None
+
+
+def bench_ratio(bench, new_key, base_key, workload, timed):
+    if not workload or pair_problem(bench, new_key, base_key, workload, timed):
+        return None
+    f = median if timed else size
+    return ratio(f(bench, new_key, workload), f(bench, base_key, workload))
+
+
+def provenance(b):
+    p, h = b.get("protocol", {}), b.get("host", {})
+    return (f"protocol {p.get('version')}, {p.get('mode')} mode"
+            + (", sizes only" if p.get("size_only") else "")
+            + f", {h.get('cpu_model')}, {h.get('os')}, {b.get('date')}")
 
 
 # --- Analysis ------------------------------------------------------------
@@ -231,7 +289,8 @@ def page(title, body, root, results, repo):
 <footer class="is-center text-grey">
 <p class="small">{" · ".join(foot)}</p>
 <p class="small">Look adapted from the <a href="https://arena.lean-lang.org/">Lean Kernel Arena</a>
-(<a href="https://github.com/leanprover/lean-kernel-arena">source</a>, Apache-2.0);
+(<a href="https://github.com/leanprover/lean-kernel-arena">source</a>,
+<a href="{root}static/LICENSE-Apache-2.0.txt">Apache-2.0</a>);
 <a href="https://github.com/jenil/chota">chota.css</a> (<a href="{root}static/LICENSE-chota.txt">MIT</a>).</p>
 </footer>
 </div>
@@ -292,10 +351,37 @@ def bench_workload(p):
     return b[0] if b else None
 
 
+KIND_LABEL = {"benchmark": "benchmark", "software": "software", "classic": "classic"}
+KIND_ORDER = {"benchmark": 0, "software": 1, "classic": 2}
+
+
+def program_groups(progs, per_prog, ubs):
+    """The rows of the programs table, in groups: the programs lean-cc
+    compiles first; then the refused ones, roughly in the order they will
+    compile (by the latest unblocker each waits for, then by how many it
+    waits for); then those not collected or failing otherwise. Within a
+    group, and for ties, the order of programs.toml by kind is kept."""
+    pos = {p["name"]: (KIND_ORDER.get(p.get("kind"), 9), i) for i, p in enumerate(progs)}
+    ok = [p for p in progs if program_status(p) == "ok"]
+    refused = [p for p in progs if program_status(p) == "refused"]
+    other = [p for p in progs if program_status(p) not in ("ok", "refused")]
+
+    def when(p):
+        us = per_prog.get(p["name"], {})
+        latest = max((ubs[u]["order"] for u in us), default=0)
+        return (latest, len(us), pos[p["name"]])
+    groups = [("Compiles", sorted(ok, key=lambda p: pos[p["name"]])),
+              ("Refused, roughly in the order they will compile", sorted(refused, key=when)),
+              ("Not collected, or failed otherwise", sorted(other, key=lambda p: pos[p["name"]]))]
+    return [(label, g) for label, g in groups if g]
+
+
 def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     comps = results.get("compilers", {})
     progs = results.get("programs", [])
-    n_ok = sum(1 for p in progs if program_status(p) == "ok")
+    sts = [program_status(p) for p in progs]
+    n_ok, n_ref = sts.count("ok"), sts.count("refused")
+    n_other = len(progs) - n_ok - n_ref
     clang_ok = comps.get("clang", {}).get("available")
     out = []
     out.append('<p class="intro">Standard programs and benchmarks, compiled with <code>lean-cc</code>, '
@@ -303,7 +389,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                'outside what its verified pipeline covers (its <em>intake</em>) is refused, with the '
                'reasons below, and each reason is mapped to the work that removes it.</p>')
     out.append(f'<p class="is-center"><span class="tag is-large bg-success">{n_ok} compile</span> '
-               f'<span class="tag is-large bg-error">{len(progs) - n_ok} refused</span> '
+               f'<span class="tag is-large bg-error">{n_ref} refused</span> '
+               + (f'<span class="tag is-large bg-warning">{n_other} other</span> ' if n_other else "") +
                f'<span class="tag is-large">{len(progs)} programs</span></p>')
     tool = [f"<li>lean-cc: {esc(comps.get('lean-cc', {}).get('version') or 'unknown')}</li>",
             f"<li>gcc: {esc(comps.get('gcc', {}).get('version') or 'unknown')}</li>"]
@@ -316,10 +403,12 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     tool.append(f"<li>Compile times measured on: {esc(host.get('cpu_model'))}, "
                 f"{esc(host.get('os'))}; each source compiled separately with <code>-c</code></li>")
     out.append('<details class="description"><summary>Toolchains and method</summary><ul>'
-               + "".join(tool) + "<li>Runtimes and code sizes come from the benchmark protocol "
-               f'(<a href="{esc(repo)}/blob/main/docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>) on its '
-               "pinned machine: median wall-clock time, lean-cc's <code>-O1</code> build against "
-               "each baseline level; code size is the total loadable size (PT_LOAD memsz).</li>"
+               + "".join(tool) + "<li>Runtimes and code sizes come from the benchmark harness's results files "
+               f'(<a href="{esc(repo)}/blob/main/docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>): '
+               "median wall-clock time of lean-cc's <code>-O1</code> build against each baseline "
+               "level, and total loadable size (PT_LOAD memsz). A ratio is shown only between files "
+               "of the same protocol version, inputs and build; for runtimes also in target mode, "
+               "with the same arguments, on the same host.</li>"
                "<li>Refusal reasons are lean-cc's diagnostics at <code>-O1</code>. The frontend and the "
                "intake check in stages, so a program can show only the reasons of the first stage "
                "that refuses it; more may appear once those are removed.</li></ul></details>")
@@ -332,21 +421,17 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
         out.append("<p>No lean-cc benchmark results yet, so there are no runtime or code-size "
                    "columns; each benchmark's page shows its gcc baselines.</p>")
     head2 = "<th>gcc</th><th>clang</th>"
-    head1 = ("<th rowspan=2>Program</th><th rowspan=2>lean-cc</th><th rowspan=2>Blocked by</th>"
+    head1 = ("<th rowspan=2>Program</th><th rowspan=2>Kind</th><th rowspan=2>lean-cc</th><th rowspan=2>Blocked by</th>"
              "<th colspan=2 class=\"text-center\">compile time vs</th>")
     if perf:
         head1 += ("<th colspan=4 class=\"text-center\">runtime vs gcc</th>"
                   "<th colspan=4 class=\"text-center\">runtime vs clang</th>"
                   "<th colspan=2 class=\"text-center\">size vs gcc</th>")
         head2 += "".join(f"<th>{lv}</th>" for lv in RUN_LEVELS) * 2 + "<th>-O1</th><th>-Os</th>"
-    ncols = 6 + (10 if perf else 0)
+    ncols = 7 + (10 if perf else 0)
     out.append('<div class="sticky-table"><table class="striped">')
     out.append(f"<thead><tr>{head1}<th rowspan=2 class=\"spacer-col\"></th></tr><tr>{head2}</tr></thead>")
-    kinds = [("benchmark", "Benchmarks"), ("software", "Software"), ("classic", "Classics")]
-    for kind, label in kinds:
-        group = [p for p in progs if p.get("kind") == kind]
-        if not group:
-            continue
+    for label, group in program_groups(progs, per_prog, ubs):
         out.append(f'<tbody><tr class="kind-row"><th colspan={ncols}>{esc(label)}</th></tr>')
         for p in group:
             name = p["name"]
@@ -356,21 +441,20 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
             tags = " ".join(f'<a class="tag" href="#u-{esc(u)}" title="{esc(ubs[u]["title"])}">{esc(u)}</a>'
                             for u in sorted(rs, key=lambda u: ub_order(ubs, u)))
             cells = [f'<td><a href="p/{esc(name)}.html">{esc(p.get("title", name))}</a></td>',
+                     f'<td>{esc(KIND_LABEL.get(p.get("kind"), p.get("kind")))}</td>',
                      status_cell(st),
                      f'<td class="tags">{tags}</td>',
                      f"<td class=\"text-right\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
                      f"<td class=\"text-right\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
             if perf:
                 w = bench_workload(p)
-                mine = median(bench, ("lean-cc", "-O1"), w) if w else None
                 for comp in ("gcc", "clang"):
                     for lv in RUN_LEVELS:
-                        base = median(bench, (comp, lv), w) if w else None
-                        cells.append(f'<td class="text-right">{fmt_ratio(ratio(mine, base))}</td>')
-                mysize = size(bench, ("lean-cc", "-O1"), w) if w else None
+                        r = bench_ratio(bench, ("lean-cc", "-O1"), (comp, lv), w, True)
+                        cells.append(f'<td class="text-right">{fmt_ratio(r)}</td>')
                 for lv in ("-O1", "-Os"):
-                    base = size(bench, ("gcc", lv), w) if w else None
-                    cells.append(f'<td class="text-right">{fmt_ratio(ratio(mysize, base))}</td>')
+                    r = bench_ratio(bench, ("lean-cc", "-O1"), ("gcc", lv), w, False)
+                    cells.append(f'<td class="text-right">{fmt_ratio(r)}</td>')
             cells.append('<td class="spacer-col"></td>')
             out.append("<tr>" + "".join(cells) + "</tr>")
         out.append("</tbody>")
@@ -490,6 +574,13 @@ def program_html(p, results, bench, ubs, rs, repo):
                     cells.append(f'<td class="text-right">{esc(txt or "—")}</td>')
                 out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
             out.append("</tbody></table>")
+        prov = []
+        for key in sorted(bench):
+            for kind in ("runtime", "size"):
+                b = bench[key].get(kind)
+                if b and (kind == "runtime" or b is not bench[key].get("runtime")):
+                    prov.append(f"<li>{esc(key[0])} {esc(key[1])} ({esc(kind)}s): {esc(provenance(b))}</li>")
+        out.append('<p class="small">Results files:</p><ul class="small">' + "".join(prov) + "</ul>")
 
     # Reasons.
     if rs:
@@ -525,6 +616,9 @@ def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL):
     os.makedirs(os.path.join(out_dir, "static"), exist_ok=True)
     for f in STATIC:
         shutil.copyfile(os.path.join(HERE, "static", f), os.path.join(out_dir, "static", f))
+    # The Apache License 2.0, under which the adapted stylesheet (and this
+    # repository) is distributed.
+    shutil.copyfile(os.path.join(REPO, "LICENSE"), os.path.join(out_dir, "static", "LICENSE-Apache-2.0.txt"))
     with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
         f.write(index_html(results, bench, ubs, per_prog, ustats, rstats, repo))
     for p in results.get("programs", []):
@@ -547,7 +641,7 @@ def main(argv=None):
         bench = load_bench(a.bench)
         ubs, rules = load_unblockers(a.unblockers)
         generate(results, bench, ubs, rules, a.out, a.repo_url)
-    except (DataError, OSError, ValueError, tomllib.TOMLDecodeError) as e:
+    except (DataError, OSError, ValueError) as e:
         print(f"generate: {e}", file=sys.stderr)
         return 1
     print(f"generate: wrote {a.out}/index.html and {len(results.get('programs', []))} program pages")

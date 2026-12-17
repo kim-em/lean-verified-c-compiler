@@ -19,12 +19,14 @@
 #            $BENCH_CACHE for a record, under the repository for "repo"
 #   srcs     the C sources, each compiled separately with -c
 #   incs     include directories (-I), relative to root
+#   repo_incs  include directories in this repository, searched first
 #   defs     extra compiler arguments (-D...)
 #   link     whether to link the objects into a program (default false)
 #   libs     link arguments
 #   run      classics: run the linked program and compare its standard
 #            output with gcc -O1's (default false)
 #   args     arguments of that run
+#   stdin    the file (in this repository) that run reads as its input
 
 [[program]]
 name = "coremark"
@@ -108,7 +110,9 @@ srcs = ["adler32.c", "compress.c", "crc32.c", "deflate.c", "gzclose.c",
         "gzlib.c", "gzread.c", "gzwrite.c", "infback.c", "inffast.c",
         "inflate.c", "inftrees.c", "trees.c", "uncompr.c", "zutil.c"]
 incs = ["."]
-defs = []
+# As zlib's CMake build configures it on Linux (zconf.h with unistd.h,
+# and the 64-bit file interfaces).
+defs = ["-DHAVE_UNISTD_H", "-D_LARGEFILE64_SOURCE=1"]
 
 [[program]]
 name = "expat"
@@ -117,7 +121,10 @@ kind = "software"
 record = "expat"
 root = "expat/unpacked/expat-2.6.4"
 srcs = ["lib/xmlparse.c", "lib/xmlrole.c", "lib/xmltok.c"]
-incs = [".", "lib"]
+# Our expat_config.h for x86-64 Linux with glibc 2.34, ahead of the one in
+# the release tarball (a maintainer's configuration, with arc4random_buf).
+repo_incs = ["scripts/tracker/config/expat"]
+incs = ["lib"]
 defs = []
 
 [[program]]
@@ -189,6 +196,7 @@ root = "scripts/tracker/classics"
 srcs = ["wc.c"]
 link = true
 run = true
+stdin = "scripts/tracker/classics/wc.input"
 
 [[program]]
 name = "strrev"

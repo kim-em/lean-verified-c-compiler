@@ -16,12 +16,12 @@ import re
 import shutil
 import sys
 import tempfile
-import tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "tracker"))
 import collect  # noqa: E402
 import generate as gen  # noqa: E402
+import tomlsubset  # noqa: E402
 
 fails = 0
 
@@ -49,7 +49,9 @@ err = ("hello.c:2:24: error: function 'printf' is variadic; varargs are a later 
        "x.c:1:1: error: the elaboration profile rejects atomic types and operations (__atomic_load_n) "
        "[profile.atomics]\n"
        "x.c:3:1: error: something without a code\n"
-       "lean-cc: hello.c: outside the slice (6 reasons above)\n")
+       "lean-cc: hello.c: outside the slice (6 reasons above)\n"
+       "lean-cc: hello.c: outside the slice (1 reason above)\n"
+       "lean-cc: DEPENDENCIES_OUTPUT is set; unset it\n")
 d, o = collect.parse_diagnostics(err)
 check("parse_diagnostics: four coded diagnostics",
       [x["code"] for x in d] == ["slice.function", "slice.type", "slice.string", "profile.atomics"])
@@ -57,8 +59,8 @@ check("parse_diagnostics: location and message",
       d[0] == dict(code="slice.function", message="function 'printf' is variadic; varargs are a later slice",
                    file="hello.c", line=2, col=24))
 check("parse_diagnostics: a diagnostic without a location", "file" not in d[2])
-check("parse_diagnostics: an uncoded error is kept as another line, the summary is dropped",
-      o == ["x.c:3:1: error: something without a code"])
+check("parse_diagnostics: an uncoded error and a standalone driver error are kept, the summaries dropped",
+      o == ["x.c:3:1: error: something without a code", "lean-cc: DEPENDENCIES_OUTPUT is set; unset it"])
 
 cache = "/c/bench"
 roots = [(cache + "/zlib/unpacked/zlib-1.3.1", "zlib"), (ROOT, "")]
@@ -81,6 +83,9 @@ check("sanitise: host paths inside a message reduced to base names",
       collect.sanitise("/usr/bin/ld: /tmp/lvcc-tracker-1/p/a.o: undefined reference to 'f'", roots)
       == "ld: a.o: undefined reference to 'f'")
 
+check("strip_paths: an include operand in a coded message reduced to its base name",
+      collect.strip_paths("'/home/u/w/inc/missing.h' file not found", roots) == "'missing.h' file not found")
+
 dd = collect.dedupe([dict(code="a.b", message="m", file="h.h", line=1, col=1, unit="u1"),
                      dict(code="a.b", message="m", file="h.h", line=1, col=1, unit="u2"),
                      dict(code="a.b", message="m", file="h.h", line=2, col=1, unit="u2")])
@@ -100,6 +105,21 @@ check("classify: const pointer type is const",
 check("classify: a prefix rule (names.*)", gen.classify("names.symbol", "x", rules) == "names")
 check("classify: an unknown frontend code falls to '*'", gen.classify("expr.cast", "x", rules) == "frontend")
 check("classify: no code is unclassified", gen.classify(None, "x", rules) == "unclassified")
+flex = ("a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible "
+        "array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned "
+        "member, or such a structure or union inside) is outside the slice")
+check("classify: a structure's boilerplate list of reasons is not a const qualifier",
+      gen.classify("slice.member", flex, rules) == "aggregates"
+      and gen.classify("slice.type", "'ap' in 'sum' has the type 'array of a structure or union type' of a "
+                       "structure or union outside the slice (incomplete, a const, volatile member)", rules)
+      == "aggregates")
+check("classify: a string initialiser is strings",
+      gen.classify("slice.init", "string initialisers are outside the slice", rules) == "strings")
+check("classify: an indirect call is fn-ptr",
+      gen.classify("slice.expr", "only direct calls of a named function are in the slice", rules) == "fn-ptr")
+check("classify: va_arg and the varargs builtins are varargs-defs",
+      gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
+      and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")
 check("norm: identifiers masked, quoted types kept",
       gen.norm("a parameter of 'printf' has type 'pointer to const char'")
       == "a parameter of '…' has type 'pointer to const char'")
@@ -112,8 +132,10 @@ for d_ in ("VerifiedCCSpec", "VerifiedCC", "Driver"):
         if "Tests" in os.path.basename(path):
             continue
         with open(path, encoding="utf-8") as f:
-            codes |= set(re.findall(r'"((?:slice|bounds|names)\.[a-z0-9-]+)"', f.read()))
-catch_all = {r["code"] for r in rules if r["match"] is None}
+            text_ = f.read()
+            codes |= set(re.findall(r'"((?:slice|bounds|names)\.[a-z0-9-]+)"', text_))
+            codes |= set(re.findall(r'\[((?:slice|bounds|names)\.[a-z0-9-]+)\]', text_))
+catch_all = {r["code"] for r in rules if r["match"] is None and r["quoted"] is None}
 uncovered = sorted(c for c in codes
                    if c not in catch_all and not any(p.endswith(".*") and c.startswith(p[:-1]) for p in catch_all))
 check(f"unblockers.toml: a catch-all rule for each of the {len(codes)} intake codes"
@@ -136,8 +158,7 @@ try:
           raises(lambda: gen.load_unblockers(bad)))
 
     # --- programs.toml -----------------------------------------------------
-    with open(os.path.join(ROOT, "scripts", "tracker", "programs.toml"), "rb") as f:
-        progs = tomllib.load(f)["program"]
+    progs = tomlsubset.load(os.path.join(ROOT, "scripts", "tracker", "programs.toml"))["program"]
     br = collect.load_bench_run()
     wnames = {w["name"] for w in br.WORKLOADS}
     names = [p["name"] for p in progs]
@@ -221,6 +242,29 @@ try:
     check("generate: the gcc baselines from bench/results are shown on a benchmark page",
           "coremark" in text["p/coremark.html"] and re.search(r"\d+ B", text["p/coremark.html"]))
     check("generate: CompCert appears nowhere", "compcert" not in allt.lower())
+    idx = text["index.html"]
+    check("generate: compiling programs first, then refused, then not collected",
+          0 <= idx.find('href="p/fib.html"') < idx.find('href="p/evil.html"') < idx.find('href="p/coremark.html"'))
+    check("generate: the headline counts refusals only, not missing results",
+          ">1 compile<" in idx and ">1 refused<" in idx and ">1 other<" in idx)
+    check("generate: the Apache License is published and linked",
+          os.path.isfile(os.path.join(outdir, "static", "LICENSE-Apache-2.0.txt"))
+          and 'href="static/LICENSE-Apache-2.0.txt"' in idx)
+
+    def prog(name, kind, status, codes):
+        return dict(name=name, kind=kind,
+                    results={"lean-cc": {"-O1": dict(status=status)}},
+                    diagnostics=[dict(code=c, message=m) for c, m in codes])
+    ps = [prog("a-late", "benchmark", "refused", [("slice.vla", "x")]),
+          prog("b-ok", "classic", "ok", []),
+          prog("c-soon", "software", "refused", [("slice.string", "x")]),
+          prog("d-ok", "benchmark", "ok", []),
+          prog("e-soon2", "benchmark", "refused", [("slice.string", "x"), ("slice.function", "f is variadic")]),
+          prog("f-soon", "benchmark", "refused", [("slice.string", "x")])]
+    pp = {p["name"]: gen.reasons(p, rules) for p in ps}
+    order = [[p["name"] for p in g] for _, g in gen.program_groups(ps, pp, ubs)]
+    check("program_groups: compiling first (by kind, then file order); refused by when they will compile",
+          order == [["d-ok", "b-ok"], ["f-soon", "c-soon", "e-soon2", "a-late"]])
     check("generate: without lean-cc benchmark results, no runtime columns and a note",
           "runtime vs gcc" not in text["index.html"] and "No lean-cc benchmark results yet" in text["index.html"])
     # A lean-cc results file (here gcc -O1's, relabelled): ratios against gcc -O1 are 1.
@@ -263,6 +307,24 @@ try:
           and gen.bench_key(dict(cc="clang", cflags=["-O2"])) == ("clang", "-O2"))
 finally:
     shutil.rmtree(work, ignore_errors=True)
+
+# --- tomlsubset ---------------------------------------------------------------
+try:
+    import tomllib
+except ImportError:
+    tomllib = None
+for t in ("programs.toml", "unblockers.toml"):
+    path = os.path.join(ROOT, "scripts", "tracker", t)
+    if tomllib is not None:
+        with open(path, "rb") as f:
+            check(f"tomlsubset: reads {t} as tomllib does", tomlsubset.load(path) == tomllib.load(f))
+    else:
+        check(f"tomlsubset: reads {t}", isinstance(tomlsubset.load(path).get("program" if t[0] == "p" else "rule"), list))
+check("tomlsubset: values", tomlsubset.loads('[[t]]\na = "x\\"\\u00e9" # c\nb = [1, -2,\n "s",]\nc = true\n')
+      == {"t": [dict(a='x"\u00e9', b=[1, -2, "s"], c=True)]})
+for bad in ('a = 1\n', '[[t]]\na = 1\na = 2\n', '[t]\n', '[[t]]\na = """x"""\n', '[[t]]\na = 1.5\n',
+            '[[t]]\na = "x" y\n', '[[t]]\na = "x\n'):
+    check(f"tomlsubset: refuses {bad!r}", raises(lambda: tomlsubset.loads(bad), tomlsubset.TomlError))
 
 # --- Static files: nothing loaded from elsewhere ---------------------------------
 for f in gen.STATIC:

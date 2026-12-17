@@ -16,8 +16,9 @@ No other verified C compiler is run, read or shown (decision 47).
 
 | File | Does |
 |---|---|
-| `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`), and some small classics |
-| `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0) |
+| `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), and some small classics |
+| `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0); `wc.input` is the word count's standard input |
+| `scripts/tracker/tomlsubset.py` | reads the subset of TOML the two tables use (Python 3.9 and later; `tomllib` needs 3.11) |
 | `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule that fits wins. Update the `prs` and `issues` when PRs open or merge |
 | `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/1`) |
 | `scripts/tracker/generate.py` | writes the static pages from that results file, the benchmark results files and the unblocker table |
@@ -38,9 +39,11 @@ python3 -I scripts/tracker/generate.py --results results.json --bench bench/resu
 with `-c`, with each compiler at each level, and times it (`--reps N`
 keeps the fastest of N; the default is 1). A program *compiles* with
 `lean-cc` when every unit compiles and, for programs that link (the
-benchmarks and the classics), the link succeeds. A classic is also run,
-and its standard output and exit status are compared with gcc `-O1`'s.
-Options: `--gcc` (default `gcc`; CI uses `gcc-11`, the pinned baseline),
+benchmarks and the classics), the link succeeds. A classic is also run (with its
+`stdin` file, if any), and its standard output and exit status are
+compared with gcc `-O1`'s.
+Options: `--gcc` (default `gcc`; CI uses `gcc-11`, the pinned baseline;
+a compiler given by a path is resolved against the caller's directory),
 `--clang auto|none|PATH` (`auto`, the default, uses `clang` on `PATH` if
 any; without one the clang columns are empty and the page says so),
 `--levels`, `--only a,b`.
@@ -49,8 +52,10 @@ The refusal reasons are `lean-cc`'s diagnostics at `-O1` (lines
 `FILE:LINE:COL: error: MESSAGE [CODE]`). A header's diagnostic that recurs
 in several units is listed once and counted per unit. Locations are shown
 relative to the program's `tests/MANIFEST` record or to this repository;
-system headers keep their path, and any other path is reduced to its file
-name, so no host path is published. The frontend and the intake check in
+system headers keep their path, and any other path, also inside a
+message, is reduced to its file name, so no host path is published. The
+driver's summary line (`lean-cc: FILE: outside the slice (N reasons
+above)`) is dropped; every other message without a code is kept. The frontend and the intake check in
 stages, so a program shows only the reasons of the first stage that
 refuses it.
 
@@ -66,7 +71,15 @@ with `--bench`. Each file is keyed by its compiler (`lean-cc`, `gcc`,
 `clang`, from `cc` and `cc_version`) and its `-O` level. A timed file
 gives runtimes and sizes, and a `--size-only` file gives sizes only. The
 page shows `lean-cc -O1`'s median against each baseline level, and its
-total loadable size (`exe.load_memsz`) against gcc `-O1` and `-Os`. Until
+total loadable size (`exe.load_memsz`) against gcc `-O1` and `-Os`. A
+ratio is shown only between two files of the same protocol version, the
+same inputs (`protocol.inputs`) and the same build of the workload
+(`build_id`), with the same OS and C library release; a runtime ratio also
+needs both files in target mode, the workload's same arguments, and the
+same host (machine identity, CPU, kernel, pinned CPU). A pair that does
+not match shows no ratio, and each program page lists the files it read,
+with their mode and host. The runtime and size columns appear once a
+`lean-cc` results file is given. Until
 a `lean-cc` results file exists, these columns are empty and the program
 pages show the baselines.
 
@@ -87,10 +100,13 @@ unblocker, and a refusal with no code goes to `unclassified`.
 
 `.github/workflows/tracker.yml` runs when CI completes successfully on
 `main` (`workflow_run`), and on demand (`workflow_dispatch`, on `main`).
-It has no pull-request or other push trigger, and a newer run cancels an
-older one. It restores CI's Lake cache for the same commit and never saves
-one, so `lake build lean-cc` rebuilds nothing CI has not built and the
-shared runners carry no second build. It fetches the inputs, collects,
+It has no pull-request or other push trigger. A newer run that publishes
+cancels an older one; a run for a failed or cancelled CI run publishes
+nothing and is in a concurrency group of its own, so it cancels nothing. It restores CI's Lake cache and never saves one. When CI has saved the
+cache for that commit (the usual case after a successful CI run), `lake
+build lean-cc` rebuilds nothing. A manual run before CI has finished, or
+after the cache was evicted, restores an older cache (or none) and
+rebuilds what changed on the hosted runner. It fetches the inputs, collects,
 generates, and deploys with `actions/upload-pages-artifact` and
 `actions/deploy-pages`. There is no `gh-pages` branch: the results file
 is published with the page (`results.json`) and is never committed to
@@ -120,4 +136,5 @@ The style is the [Lean Kernel Arena](https://arena.lean-lang.org/)'s
 `templates/static/style.css` at commit `3b789535`, with the web font
 import removed, and the vendored chota.css v0.9.2 (MIT, its licence in
 `scripts/tracker/static/LICENSE-chota.txt`). Both are credited in every
-page's footer. `tracker.css` holds the tracker's own additions.
+page's footer, which links the two licences; the site carries a copy of
+the Apache License 2.0 (`static/LICENSE-Apache-2.0.txt`, from `LICENSE`). `tracker.css` holds the tracker's own additions.
