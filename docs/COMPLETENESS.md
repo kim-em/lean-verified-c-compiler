@@ -73,7 +73,7 @@ COMPILER-ARCH.md (*Open points*).
 
 **Planned rejections of the concurrency profile (milestone 10).** These
 will be reasons of the source check (row 1), added with the profile's
-intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The list is partial: the thread-attribute refusals beyond the detach state and the cancellation and cleanup refusals (CONCURRENCY.md, 2.1 and 2.2) are listed there:
+intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The list is partial: the cancellation and cleanup refusals (CONCURRENCY.md, 2.1) are listed there:
 
 * the narrowing refusals of CONCURRENCY.md 1.4 (the 2026-12-17
   ruling), each a C17-defined use, a GNU extension or a runtime
@@ -98,8 +98,9 @@ intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The l
   references, which POSIX.1-2017 defines (CONCURRENCY.md, 2.2; the
   2026-12-17 pthread ruling); units use the C11 `<threads.h>` calls,
   and lifting the refusal needs the POSIX contracts (#371);
-* calls to `flockfile`, `ftrylockfile` and `funlockfile`, and taking
-  their addresses, which POSIX.1-2017 defines (CONCURRENCY.md, 2.6; the
+* calls to `flockfile`, `ftrylockfile` and `funlockfile` and to the
+  stdio functions whose names end in `_unlocked`, and taking their
+  addresses, which POSIX.1-2017 defines (CONCURRENCY.md, 2.6; the
   2026-12-17 narrowing ruling); stream locking stays a runtime premise;
 * taking the address of the `<stdatomic.h>` fence and flag functions
   (`atomic_thread_fence`, `atomic_signal_fence`, `atomic_flag_*`), which

@@ -1192,8 +1192,8 @@ with the concurrency statements.
   (CONCURRENCY.md, 2.1, 2.6; the 2026-12-17 scope ruling). Part B
   specifies threads, TLS and termination for C17 programs whose foreign
   code respects those contracts. Assumed, not modelled:
-  - **stdio internals**: each stream's internal lock makes the stream
-    functions' accesses to the stream's own state, and to a buffer installed by `setvbuf`, race-free with each
+  - **stdio internals**: each stream's internal lock makes the locking stream
+    functions' accesses (the units call no `_unlocked` one, CONCURRENCY.md 2.6) to the stream's own state, and to a buffer installed by `setvbuf`, race-free with each
     other (7.21.2p7–8) and orders nothing else; the rest of the runtime's
     stream locking is its own;
     exit-time flushing and closing attempts to write out each stream's pending
@@ -1222,7 +1222,11 @@ with the concurrency statements.
   clone returns `thrd_error`; an `aligned_alloc` with an alignment that
   is not a power of two rounds it up instead of returning null
   (7.22.3.1p2). The pinned glibc behaves so (observed); an execution
-  that takes one of these paths is outside the C17 corollary. The
+  that takes one of the first three paths is outside the C17 corollary,
+  and one that takes the `aligned_alloc` path is outside it only if it
+  accesses the returned storage or relies on an allocator edge the call
+  enabled (CONCURRENCY.md 6.2); the returned value itself is never part
+  of the conformance claim. The
   once-flag reset is a semantic departure, recorded in
   `docs/C-SEMANTICS.md` (`c17-125`).
 - **`libatomic` helper calls** are one atomic step each for their
