@@ -1145,11 +1145,18 @@ frontend, report it to `lean-c-frontend` as an issue.
       needs). The view is keyed by address, not by source block
       identifiers, so it is invariant under renaming blocks: a contract
       cannot tell whether an earlier private allocation was removed,
-      which keeps the compiler's freedom to remove allocations. The type
-      information is not in the bytes, so AbiMatch's boundary events
-      carry it as ghost data. AbiMatch proves that it preserves the whole
-      view, the typed variadic data included, so a contract's verdict is
-      the same at the source and at the target. `Mem.envView` erases only `extDefs` and still shows private
+      which keeps the compiler's freedom to remove allocations. Pointer
+      arguments (`List Val`) and the overflow-area blocks in `vaSlots`
+      also carry block identifiers. So every contract input, not just the
+      memory, is normalised the same way: pointers are presented by
+      address. Indeterminate bytes (uninitialised bytes and padding) are
+      masked in the view, so a contract cannot read a value that the
+      source leaves unspecified, and AbiMatch relates them to any target
+      byte. The type information is not in the bytes, so AbiMatch's
+      boundary events carry it as ghost data. AbiMatch proves that it
+      preserves the whole normalised view and arguments, the typed
+      variadic data included, so a contract's verdict is the same at the
+      source and at the target. `Mem.envView` erases only `extDefs` and still shows private
       blocks, so it is not that projection, and `Contract.pre` moves to
       the new projection too: no external-call or top-level contract sees
       private memory. Inline assembly's `AsmContract.pre` is unchanged.
@@ -1172,9 +1179,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       library carries its own type table, since `Contract.type`'s
       struct, union and enum indices refer to a unit. The compatibility
       check against the header uses the library's own type context.
-      Building an `EnvSpec` rebases into the linked program's types only
-      the contracts the program uses; an unused contract whose types the
-      program lacks is kept in the library's context. Tests compose
+      Building an `EnvSpec` rebases into the linked program's types the
+      contracts the program uses. A used contract may still mention a
+      type that no unit has: a unit can take the address of `int f();`
+      while the library declares `int f(struct S *)`. So the library's
+      types that a used contract needs are imported into a checked
+      combined type table, and an unused contract is kept in the
+      library's own context. Tests compose
       libraries whose type tables have different indices, and a library
       with a type that no linked unit has.
       Exit: a glibc library (`malloc`, `calloc`, `free`, `memcpy`,
@@ -1217,9 +1228,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         initialiser with undefined behaviour makes startup itself go
         wrong before any call. It is proved on its own, for example by
         evaluation on the units' initialisers;
-      - calls: when `E`'s top-level contract admits calls only to
-        symbols with a `CImplements` proof, `toImage` derives the
-        premise for calls from those proofs. Each proof covers the call
+      - calls: when `E`'s top-level contract admits a call only to a
+        symbol with a `CImplements` proof, and only with arguments and a
+        shared entry state that satisfy that proof's precondition,
+        `toImage` derives the premise for calls from those proofs. Each
+        proof must therefore cover every entry that `E` admits. Each proof covers the call
         from the waiting state, including parameter binding, since an
         admitted call with decodable arguments can still go wrong
         (`callInUB`) before its body starts. For such a call, under the same
@@ -1264,7 +1277,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       supplied with its hash, never by re-elaborating source. The checker
       recomputes the digest from a versioned encoding of the exact AST it
       replays, and compares it with the unit record and with the identity
-      the proof names. A mismatch is rejected even when the image bytes
+      the proof names. The effective settings are theorem inputs too
+      (`-fvisibility=` changes `srcOf` and which symbols the environment
+      can reach), so the proof names the unit's configuration as well as
+      its AST, and the checker compares both with the replay inputs. A mismatch is rejected even when the image bytes
       match, since two ASTs can differ in an unused declaration and still
       give identical code. Exit: on
       the test corpus, its objects' code and data are byte-identical to
@@ -1282,7 +1298,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         override is not supported, since it also changes Lake's
         compilation of emitted C and its link commands. The target's
         trace includes `lean-cc`'s digest, so that switching to it, or
-        upgrading it, rebuilds the object;
+        upgrading it, rebuilds the object. Lake's object build does not
+        find transitive includes, so the trace also includes the resolved
+        headers and the effective preprocessing inputs, and a test edits
+        only a header and checks that the object is rebuilt;
       - objects that link under `lld` with the toolchain's sysroot, and
         a standalone image check of an image linked by another driver,
         against unit records. The checked link profile is Lake's default
@@ -1299,12 +1318,22 @@ frontend, report it to `lean-c-frontend` as an issue.
           survives. A discard-aware model, with its refinement proof, is
           later work.
 
+        `lld`'s default layout also puts the read-only `.eh_frame`
+        before `.text`, but the link model's well-formedness
+        (`Linked.wfErrors`) requires `.text`, `.rodata`, `.data` and
+        `.bss` in that order. So this milestone generalises the link
+        model, with its proof, to the section orders `lld` produces under
+        the checked profile, and the Lake PIE exit depends on it.
+
         Source unit records, like frozen-AST ones, record the effective
         code-generation settings, which replay uses. Records in the
         output can be dropped, and `lld` chooses which archive members
         an `extern_lib` contributes. So the wrapper takes the link's
-        actual input inventory, archive members included, from the link
-        map (`-Wl,-Map`). A map does not say which compiler made an
+        actual input inventory, archive members included, from `lld`'s
+        input-selection trace (`--trace`), and placement from the link map
+        (`-Wl,-Map`). The map lists only contributions to output
+        sections, so a selected member with no contribution would be
+        missing from it. A map does not say which compiler made an
         input, and an object that lost its note would look foreign. So
         the lakefile pattern also keeps an independent inventory, from
         the compile and archive jobs, of the objects `lean-cc` made. The
@@ -1346,6 +1375,9 @@ frontend, report it to `lean-c-frontend` as an issue.
         planned for milestone 11. So this milestone takes the part of
         that work that `-g` needs, line tables and CFI (*Debug
         information*), and leaves variable locations to milestone 11.
+        That slice also updates the Meson default-build test
+        (`tests/build-systems/run.sh`) and `docs/TESTING.md`, since `-g`
+        and `-fPIC` may then land separately.
         CFI is metadata outside the theorem (decision
         63): `docs/TRUST.md` lists it as unverified, and an unwind test
         unwinds through every compiled frame of the test corpus, with
@@ -1383,9 +1415,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       library (Testing item 6). Lake can also restore an artifact from
       its cache without linking. So the artifact's trace includes the
       checker, the wrapper and the verification inputs, and a restored
-      artifact is checked again before Lake can load it. A test plants
-      a mismatch, on a fresh link and on a cache hit, and checks that
-      the library is never loaded.
+      artifact is checked again before Lake can load it. For executables
+      the wrapper is not enough: Lake's executable build returns a
+      restored executable directly, without linking. So an executable is
+      checked by its own verification job, which runs before Lake runs
+      the artifact. Tests plant a mismatch, on a fresh link and on a
+      cache hit, for an executable and for a library, and check that the
+      artifact is never run or loaded.
     - **Lean's emitted C** (EmitC output, ordinary C against `lean.h`) is
       a tracker target from the start of the milestone. Exit: the
       emitted C of a pinned small Lean package compiles with `lean-cc`
