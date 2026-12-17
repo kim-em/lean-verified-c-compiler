@@ -2,8 +2,8 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import CFrontend.Syntax.Parser
-import CFrontend.Elab.Decl
+import LeanCFrontend.Syntax.Parser
+import LeanCFrontend.Elab.Decl
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Typed
 import Driver.CLinkCheck
@@ -23,7 +23,7 @@ of `scripts/mutation_check.py` (docs/design/MUTATIONS.md). -/
 
 namespace VerifiedCC.StructsTests
 
-open CFrontend CFrontend.Ast VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend
 
 /-- Elaborate preprocessed text, or `none` if the frontend reports an error. -/
 def elab? (src : String) : Option Ast.Program :=

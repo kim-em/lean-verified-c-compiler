@@ -42,7 +42,7 @@ is its restriction, not the startup semantics' or this proof's.
 
 namespace VerifiedCC.Main
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Proof.Iface
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Proof.Iface
 open VerifiedCC.Proof.Lower (Pw srcL lower_ok unit_funcs func_name)
 
 namespace DataImageProof

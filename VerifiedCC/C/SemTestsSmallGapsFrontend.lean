@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import VerifiedCCSpec.Frontend.Slice
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
 
 /-!
@@ -43,13 +43,13 @@ The checks run in the interpreter when the file is elaborated
 namespace VerifiedCC.C.SemTestsSmallGapsFrontend
 
 open Lean Elab Tactic
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- Parse and elaborate a C source in C23 (`c23`), GNU's permissive
 mode (`perm`, which accepts `i += p`) or the default dialect: its
 program, or the identifiers of its error diagnostics. -/
 def parse (mode : String) (src : String) : Except (List String) Ast.Program :=
-  let opts : CFrontend.Options := match mode with
+  let opts : LeanCFrontend.Options := match mode with
     | "c23" => { dialect := ⟨.c23, true⟩ }
     | "perm" => { permissive := true }
     | _ => {}
