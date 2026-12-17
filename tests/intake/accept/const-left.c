@@ -33,7 +33,7 @@ int main(void) {
     bad = bad | 8;
   if (!eq_s(1) || eq_s(m1) || !ne_u(um) || ne_u(0u)) bad = bad | 16;
   if (lt_sl(lm) || !lt_sl(2L) || gt_ul(ulm) || !gt_ul(0UL)) bad = bad | 32;
-  if (5 + m1 != 4 || 3 * m1 != -3 || (0xF0 & (int)um) != 0xF0) bad = bad | 64;
+  if (5 + m1 != 4 || 3 * m1 != -3 || (0xF0 & (m1 + 0x1FF)) != 0xF0) bad = bad | 64;
   if ((0x0Fu | (um - 0xFFu)) != UINT_MAX - 0xF0u || (1u ^ um) != UINT_MAX - 1u || 2L * (lm / 4) != lm / 2)
     bad = bad | 128;
   if (lt_big(0x100000000UL) || !lt_big(0x100000001UL) || lt_big(1UL) || !lt_big(ULONG_MAX)

@@ -9,8 +9,10 @@ import VerifiedCC.Proof.Select.OptSound
 
 docs/design/SSA.md 6.3, PR 6c. The rules the tiler tries before the
 baseline (`Select.pick` at an expression, `Select.ipick` at a
-straight-line instruction; largest pattern first, the first of the
-largest in list order). Each matches one instruction (the `ptrAdd`
+straight-line instruction). It scans the whole list in order for the
+rules that match and accept (`Select.candidates`,
+`Select.icandidates`), then takes the largest, the first in list order
+among equals, and the baseline if none matched. Each matches one instruction (the `ptrAdd`
 rules) or one expression tree (the swap rules), never across
 instructions.
 

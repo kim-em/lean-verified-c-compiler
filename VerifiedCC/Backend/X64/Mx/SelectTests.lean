@@ -37,7 +37,8 @@ function.
   `ptrAdd_lea_scales` (`lea` at scales 1, 2, 4 and 8 only),
   `bin_const_left_all` and `cmp_const_left_all` (every integer type,
   every operator and every comparison, against tables written out in
-  the tests); `optU` (`#guard`s): the pipeline's `select` itself picks
+  the tests); `nested_swaps` (a swap tile under a swap tile: order,
+  scratch registers and the next index); `optU` (`#guard`s): the pipeline's `select` itself picks
   the `lea`, the swapped `add` and the mirrored `setcc`;
 * `all_select_ok` (a `#guard`): a function using every instruction and every
   expression former selects to a unit `Mx.Unit.check` accepts;
@@ -444,6 +445,12 @@ def optCode : List Mx.Instr := (select optU).funcs.flatMap fun f => f.blocks.fla
   | .alu .imul .. => true
   | .mov _ _ (.imm 5) => true
   | _ => false
+
+/-- Nested swap tiles: the right operand's tile first, into scratch 0,
+then the comparison into scratch 1, with the next index 2. -/
+theorem nested_swaps : selExpr Rules.opt (.cmp .lt (.const 1) (.bin .add (.const 2) s32)) 0 =
+    ([.alu .add .b32 (tmpReg 0) (tempReg (⟨2⟩ : Temp (.int .b32 true))) (.imm 2),
+      .setcc .b32 .g (tmpReg 1) (tmpReg 0) (.imm 1)], .reg (tmpReg 1), 2) := by decide +kernel
 
 /-- Without the optional rules, the baseline: the constant in a register. -/
 theorem ptrAdd_imm_baseline : (selInstr [] (.ptrAdd pt (.temp pt) (.const 3) 4 none) 0).1 =

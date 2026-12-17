@@ -1747,8 +1747,11 @@ optional rules, in list order:
   constant `k`, converts `k` into a temporary first (`ptrAddFresh`), so it
   takes `ptrAddLea` (or the baseline), not this rule. The saving is in
   `Mx`: emission today loads every ALU operand that is an immediate into a
-  register (`SCtx.ldOp`, `Backend/X64/Seq.lean`), so the x86 code is a
-  `mov` of the immediate and a register `add`.
+  register (`SCtx.ldOp`, `Backend/X64/Seq.lean`): the emitter
+  materialises the immediate in a register (`ldImm`) before the
+  register `add`, besides loading the base and storing the result to
+  their homes, so the x86 saving is the baseline's `imul` and its
+  registers' moves, not a one-instruction native tile.
 * `ptrAddLea`, `x := p + n * scale` with a scale of 1, 2, 4 or 8 (the
   side condition `leaScale`): one `lea` with `n` as the scaled index
   (the baseline: `imul` and `add`). It has the size of `ptrAddImm`'s
