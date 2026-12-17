@@ -1188,7 +1188,10 @@ concurrency PRs land.
   before any helper effect, so the premise covers only helper effects
   that execute after that check; a call through an
   environment-supplied pointer has no recorded site for that check, and
-  the same width and alignment are an execution premise of it.
+  the same width and alignment are an execution premise of it. Both
+  conditions are on object-access helpers only: a lock-free query (whose
+  argument may be null, 7.17.5.1p2) and a fence access no object and
+  take only the one-step premise, in either call form.
 - **Single-copy atomicity and fast strings are abstracted**
   (CONCURRENCY.md 5.4, D7): the model performs every access, and every
   store of a fast-string instruction, once and indivisibly. Of SDM
