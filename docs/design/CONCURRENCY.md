@@ -1756,13 +1756,17 @@ harness checks it at startup.
   unordered with the completion, it is a representation mismatch
   (item 3 above) and `wrong`, and so are any other bytes. **A reset
   while a waiter of the completed generation has not yet returned**,
-  ordered after the completion, leaves that waiter in the old
-  generation: its pending call began before the reset, returns with the
-  completion acquired and does not run the function, and the new
-  generation starts for calls that begin after the reset. A
-  fixed-schedule test resets the flag while a woken waiter has not yet
-  returned, and checks that the waiter returns with the completion
-  acquired and that the next call runs the function. Tests restore
+  ordered after the completion, depends on what the waiter has seen. A
+  waiter that has already observed the completion (its reload of the
+  flag read the completed bytes) returns from the old generation with
+  the completion acquired. A waiter that has only woken has not: the
+  pinned `__pthread_once_slow` loops from the futex wake back to the
+  flag load (`0x903ea`), so if the reset has restored the initial bytes
+  it reads them, may claim the new generation and runs the function.
+  The contract follows the reload: the waiter's next flag read decides,
+  as any call's does. Fixed-schedule tests cover both: a reset after the
+  waiter's reload (it returns, the function does not run for it), and a
+  reset between its wake and its reload (it may run the function). Tests restore
   a completed flag's bytes with an ordinary write and check that the
   initialiser does not run again, and assign a fresh `ONCE_FLAG_INIT`
   flag's value after a completed call and check that it does, and an
@@ -1928,7 +1932,15 @@ The contracts use them like this:
   counts in the runtime's thread count**: the count rises at the
   `spawn` itself when no named creation contract's pending step has
   already raised it for that thread (a foreign factory's spawn), and
-  at that step otherwise, so a named creation is not counted twice. A
+  at that step otherwise, so a named creation is not counted twice.
+  **A foreign creation counts while it is pending too**: a foreign
+  wrapper's `pthread_create` makes the same pending-count transitions
+  as the named contract (the count rises before its clone, and falls
+  again at a late failure), as environment operations in its response,
+  so during last-thread exit processing a handler-created worker can
+  end while a foreign creation is pending, and be joined, as on the
+  pinned glibc. The late-failure regression has a foreign-wrapper
+  variant. A
   regression has the initial thread call `thrd_exit` while a
   factory-created worker still runs, and checks that exit processing
   waits for the worker. A mixed-unit test
@@ -6614,7 +6626,9 @@ simulation proof, not of a particular pass:
   more bytes, `_Atomic` and not lock-free, with a writer that stores two
   distinct byte patterns alternately and a reader that loads it with the
   generic helper, on the source machine (by enumeration) and on the
-  hardware. Every load must return one complete pattern. The scalar
+  hardware. **The object starts as one of the two patterns**, before
+  either thread starts, so a read that runs before the writer's first
+  store is legitimate. Every load must return one complete pattern. The scalar
   litmus shapes cannot catch a helper contract that splits one object
   into independently visible parts. It is run twice: with a naturally
   aligned 16-byte object, which takes the AVX and `cmpxchg16b` path,

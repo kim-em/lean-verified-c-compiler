@@ -1171,6 +1171,13 @@ with the concurrency statements.
   the program's undefined behaviour. So owner-death recovery
   (`EOWNERDEAD`) and the priority protocols are not modelled, and an
   execution that uses them is outside what the theorems cover.
+- **Foreign condition variables and thread attributes are in the
+  supported profile.** A unit's wait on a condition variable, or use of
+  a condition attribute object, that a foreign component made
+  process-shared or configured with a clock other than the default is
+  `envBad`, and so is a unit's `pthread_create` with a foreign
+  `pthread_attr_t` configured beyond the detach state (CONCURRENCY.md,
+  2.2). Such executions are outside what the theorems cover.
 - **Foreign components do not cancel threads or register cleanup
   handlers by means a static scan cannot see** (CONCURRENCY.md, 2.1).
   The separate-link driver refuses foreign objects that reference the
