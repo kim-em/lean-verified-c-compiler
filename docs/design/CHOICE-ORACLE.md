@@ -119,7 +119,8 @@ C17's freedom.
 | `padding.autoInit` | 6.2.6.1p6, p7 (an automatic structure or union with an initialiser list: its padding and other union members' bytes take unspecified values) | any value for those bytes | **fixed**: for a declared object, zero (`Step.initAgg` zeroes the object first); for a compound literal, the indeterminate bytes no initialiser step covers are zeroed and determinate bytes from an earlier evaluation are kept (`Red.litStartAgg`) | `Step.initAgg`, `Red.litStartAgg` |
 | `atomic.weakCas` | 7.17.7.4 (the comparison is of memory contents, p3; a weak compare-exchange may fail spuriously) | when the representations compare equal (`AtomicSame`, bit patterns for floating types, so `+0.0` and `-0.0` differ), a weak operation succeeds or fails and a strong one succeeds; when they differ, both fail | all of them (`AtomicStep.casOk`, `AtomicStep.casFail`) | `AtomicStep.casOk`, `AtomicStep.casFail`, and the failure write-back's undefined behaviour (`AtomicUBSome.casFailBack`, through `Step.atomicUBSome`) |
 | `padding.static` | 6.7.9p10 (padding of an object, or a subobject, initialised implicitly: zero), p19 and p21 (omitted subobjects initialised implicitly, as for static storage), 6.2.6.1p6 (padding of an explicitly initialised structure or union: unspecified), 6.7.9p9 (unnamed members indeterminate), 6.2.6.1p7 (the bytes of a union's other members that are not padding: in `static union { unsigned char a; unsigned char b[2]; } u = { .a = 1 };`, `b[1]`) | per subobject: zero where p10 applies, any value where the subobject is explicitly initialised; any value for the other members' bytes of an initialised union | **fixed**: zero, as the frontend's data gives it | `InitBlock`, `InitMem` |
-| `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays) | distinct, or storage shared by literals whose overlapping elements agree, suffixes included; each literal keeps its own array, just long enough for its elements (6.4.5p6), so sharing storage never shares bounds (`"b" - 1` stays undefined when `"b"` sits inside `"ab"`). Each literal keeps its own block and extent, and the widening relaxes `Mem.Consistent`'s disjointness for read-only literal blocks whose overlapping bytes agree, so that they can coincide in storage | **fixed**: distinct (`Mem.PtrEq.unknownNe`), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock` |
+| `indet.charRead` | 3.19.3 with 6.2.6.1p4, p5 (an `unsigned char` has no trap representation, so an indeterminate one is unspecified) | any byte value for a character read of a never-written byte (`unsigned char a[1]; return a[0];`), chosen once and then kept | all of them, once the pre-PR-3 fix lands (today such a read is undefined: *Known imprecisions*) | `Mem.Load` of a character type, `Mem.intByte` |
+| `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays) | distinct, or storage shared by literals whose overlapping elements agree, suffixes included; each literal keeps its own array, just long enough for its elements (6.4.5p6), so sharing storage never shares bounds (`"b" - 1` stays undefined when `"b"` sits inside `"ab"`). Each literal keeps its own block and extent, and the widening relaxes `Mem.Consistent`'s disjointness for read-only literal blocks whose overlapping bytes agree, so that they can coincide in storage. Provenance recovery comes with that: with both `"ab" + 1` and `"b"` exposed at one address, `Mem.IntToPtr`'s `one` rule (a unique candidate) and `two` rule (adjacency) have no case for overlap, so the widening adds one, and tests the integer round trip alongside the separate-bounds check | **fixed**: distinct (`Mem.PtrEq.unknownNe`), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock` |
 | `placement` | 6.2.4p2 (an object's address is constant over its lifetime, nothing more), 6.5.9p6 (one past an object may equal the next object) | any consistent placement of the blocks no premise pins | all of them (`Mem.Consistent`); revealed blocks at their load addresses (`ImageMem`) | `Mem.Consistent`, `Mem.PtrEq.unknownMay`, `Mem.RevealMore`, `RedUB.placed` |
 | `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced quiet NaN's payload to IEC 60559, which leaves it open (§6.2.3) | the sign and payload of a quiet NaN that an operation produces, as IEC 60559 permits; a copy keeps both, and `fabs` and unary `-` keep the payload and compute the sign exactly (clear it, flip it), without consulting σ | all of them: the sign and payload freedom of `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules, and the atomic floating read-modify-write (`AtomicRMWNew.farith`, `AtomicStep.rmw`) |
 
@@ -314,7 +315,13 @@ The refactor preserves behaviour: S(std, σ_gcc) has exactly today's
 steps. The implementing PR checks this mechanically, in both
 directions. Today's `Step`, `CStep` and initial-state definitions are
 copied into a test module (not the trusted base), and PR 4 proves that
-each new relation at σ_gcc is equivalent to its copy. Tests alone would
+each new relation at σ_gcc is equivalent to its copy. The equivalence
+is stated on states that satisfy an explicit memory invariant: the
+memory has a consistent placement (`Mem.Consistent`). PR 4 proves that
+startup establishes the invariant and that every step preserves it. On
+an arbitrary state it would fail: today's `Step.volUB` can use
+`Mem.RevealMore.refl` on an inconsistent memory, while the guarded rule
+has no consistent placement there even at σ_gcc. Tests alone would
 pass if a guard dropped an untested transition or a rewrite added one.
 The existing semantics tests (`VerifiedCC/C/SemTests*.lean`) must still
 hold unchanged at σ_gcc, as regression coverage.
@@ -687,7 +694,8 @@ covers both, within this scope:
   byte-wise: each such byte is some arbitrary byte, and the read decodes
   them;
 * a character read of a never-written object yields an unspecified
-  value, except in the 6.3.2.1p2 case;
+  value, except in the 6.3.2.1p2 case. The value is a σ choice
+  (`indet.charRead`, section 3), chosen once and then kept;
 * a non-character read of a never-written object is out of scope and
   stays as it is (section 11).
 
@@ -752,6 +760,17 @@ Its tests are:
   which are defined, and yield unspecified bytes;
 * an `unsigned char` copy of a live pointer (by `memcpy`), read before
   and after the pointee dies, with no write between: the reads agree;
+* the any-type rule for 6.2.6.1p7 bytes that hold dead fragments. For a
+  union of a pointer, a `char` and an `unsigned long` on x86-64, store
+  `&x`, overwrite the `char`, let `x` die, and read the `unsigned long`.
+  The read decodes the remaining bytes as their address bytes under the
+  run's placement, which is defined, since every `unsigned long`
+  representation is valid;
+* the environment boundary: a `memcpy` copy of a live pointer in a
+  shared `unsigned char` array, read by C and then by the environment
+  after the pointee dies, gives the same bytes. `Mem.ReadOK` today
+  accepts any byte where `Mem.intByte` returns `none`, so the
+  environment's reads go through the same stable byte interpretation;
 * an equivalence test at σ_gcc: a character read of a live pointer's
   bytes has the same result, reveal and exposure as today's read;
 * after a character read of a dead pointer's address bytes, an access
@@ -853,6 +872,12 @@ to keep.
      `int *` conversion whose unrevealed address may be aligned or
      misaligned succeeds under that oracle and has no undefined-behaviour
      transition (at σ_gcc it is undefined, as today);
+   * a volatile RMW event-address test: an overflowing volatile increment
+     of an unrevealed object, under an oracle that allows one address and
+     forbids another. The read-then-UB trace is required at the allowed
+     address and rejected at the forbidden one. This catches a
+     `Step.volRMWUB` guard that checks only `RevealMore`, since
+     `VolRMWReadEvs` reveals the address it puts in the event itself;
    * a test of a direct `Step` path: a volatile `_Bool` read whose
      revealed byte is 2 only under a placement the test oracle forbids.
      Under that oracle it has no `Step.volUB` transition, and it has a
@@ -917,10 +942,10 @@ to keep.
   placements. They read σ antitonically, with PR 4's lemmas (section 2).
   This exception is about definedness, which is distinct from the
   transition-selection guards, which no UB rule negates.
-* Whether `padding.static`, the zero padding of explicitly initialised
-  statics, is a σ field (an unspecified value) or a case where the
-  semantics is more defined than C17 (section 2). The unnamed bit-field
-  case, which 6.7.9p9 makes indeterminate, is the latter.
+* The representation of the `padding.static` field. It is a fixed
+  choice: 6.2.6.1p6 leaves the padding of an explicitly initialised
+  aggregate unspecified, so zero selects one allowed representation and
+  defines no undefined operation.
 * What constitutes a volatile access (6.7.3p7, implementation-defined)
   belongs to the `Target`, separately from the `vol.assignReread` field.
 * Whether bit-field storage-unit alignment (6.7.2.1p11, unspecified)
