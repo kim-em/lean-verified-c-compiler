@@ -1473,6 +1473,36 @@ theorem member_decay_packed_ancestor :
       decayExtent LVn actA mAp (bytesOf (dz (.mk (.composite 0) {} none))) = (1, 32) :=
   ⟨rfl, rfl, rfl⟩
 
+/-- So does one through an element of an array member: with `struct
+__attribute__((packed)) Out2 { char c; struct In in[2]; }`, `o.in` is at
+offset 1, so `o.in[1].bytes` and `o.in->bytes` ask 1 (the frontend's
+`*(o.in + 1)` and `*o.in` of the decayed member), while an element of an
+array that is not a member, `a[1].bytes` for `struct In a[2]`, asks
+`bytes`' 32. -/
+def inArrTy : QualType := .mk (.array (.mk (.composite 0) {} none) (.fixed 2)) {} none
+def out2Comp : Composite :=
+  { tag := none, isUnion := false, size := 65, align := 1, complete := true,
+    hasFlexibleArray := false, packed := true,
+    members := #[{ name := some "c", type := charQT, offset := 0, align := 1 },
+      { name := some "in", type := inArrTy, offset := 1, align := 1 }] }
+def LVn2 : Linked :=
+  { target := T, units := [{ unitV #[allocaDecl] with composites := #[inComp, outComp, out2Comp] }] }
+def inPtrTy : QualType := .mk (.pointer (.mk (.composite 0) {} none)) {} none
+def elemOf (arr : Ast.Expr) (i : Int) : Ast.Expr :=
+  .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay arr false false) inPtrTy .rvalue default)
+    (.mk (.intConst i) intTy .rvalue default) 32 false) inPtrTy .rvalue default) true)
+    (.mk (.composite 0) {} none) .lvalue default
+def firstOf (arr : Ast.Expr) : Ast.Expr :=
+  .mk (.deref (.mk (.conv .arrayDecay arr false false) inPtrTy .rvalue default) false)
+    (.mk (.composite 0) {} none) .lvalue default
+def o2In : Ast.Expr := .mk (.member (dz (.mk (.composite 2) {} none)) 2 1) inArrTy .lvalue default
+
+theorem member_decay_packed_ancestor_subscript :
+    decayExtent LVn2 actA mAp (bytesOf (elemOf o2In 1)) = (1, 1) ∧
+      decayExtent LVn2 actA mAp (bytesOf (firstOf o2In)) = (1, 1) ∧
+      decayExtent LVn2 actA mAp (bytesOf (elemOf (dz inArrTy) 1)) = (1, 32) :=
+  ⟨rfl, rfl, rfl⟩
+
 /-- `(Row *)(b + 1)` for `typedef int Row[n]` and a character pointer `b`
 to an object aligned to 16 is undefined at the conversion (6.3.2.3p7). -/
 theorem vm_ptr_conv_misaligned_ub (m' : Mem) (v : Val) :

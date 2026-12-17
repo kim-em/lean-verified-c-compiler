@@ -51,7 +51,13 @@ source and check that it gives them:
   (`frontend_va_arg_bounds`);
 * a statement expression of `void` value that allocates a VLA has a
   result temporary of type `void`, on which the semantics is stuck
-  (`frontend_stmt_expr_void_vla`, lean-c-frontend#173).
+  (`frontend_stmt_expr_void_vla`, lean-c-frontend#173);
+* a block-scope `static _Thread_local` pointer to a VLA type gives a
+  `vlaBound` and a `vmStatic`, and the intake refuses it
+  (`frontend_tls_vm_static`);
+* `p += -1` on an `_Atomic` pointer to a VLA type reaches an
+  out-of-range pointer-to-`long` conversion (`frontend_atomic_vm_ptr_add`,
+  lean-c-frontend#186).
 
 The checks run in the interpreter when the file is elaborated
 (`run_tac`), so a failure is an error inside the test.
@@ -340,10 +346,38 @@ partial def findPtrAdd (e : Ast.Expr) : Option (Ast.Expr × Ast.Expr × Ast.Expr
   | .assign _ r => findPtrAdd r
   | _ => none
 
+/-- The expression without its outer conversions. -/
+def stripConv : Ast.Expr → Ast.Expr
+  | .mk (.conv _ x _ _) .. => stripConv x
+  | e => e
+
+/-- `e` is `(*p)[2] = 99` as the frontend gives it: a store of 99 to
+`*(&(*p)[0] + 2)` with the `int` element size 4, `(*p)` the row that the
+local `p` points to, decayed. -/
+def storesRowElem (e : Ast.Expr) : Bool :=
+  match (stripConv e).node with
+  | .assign lhs rhs =>
+    (match (stripConv rhs).node with | .intConst 99 => true | _ => false) &&
+    match lhs.node with
+    | .deref ptr _ => match ptr.node with
+      | .ptrAdd base idx 4 false =>
+        (match (stripConv idx).node with | .intConst 2 => true | _ => false) &&
+        match base.node with
+        | .conv .arrayDecay row _ _ => match row.node with
+          | .deref q _ => match (stripConv q).node with
+            | .var (.local "p") => true
+            | _ => false
+          | _ => false
+        | _ => false
+      | _ => false
+    | _ => false
+  | _ => false
+
 /-- C17 6.5.6p10's example from source: `p += 1` is an assignment to `p`
 of a `vmPtrAdd` of 1 scaled by the bound of `n` that `p`'s declarator
 saved, times 4, `(*p)[2] =
-99` stores through the row `p` designates, and `p - a` is a `vmPtrDiff`
+99` stores 99 to element 2 (element size 4) of the row `*p`
+(`storesRowElem`), and `p - a` is a `vmPtrDiff`
 of the same element size (`SemTestsVla.vla_std_example` runs these steps
 with that size). -/
 theorem frontend_std_example : True := by
@@ -359,8 +393,8 @@ theorem frontend_std_example : True := by
     check (!sub && (reprStr i).contains "intConst 1") "the vmPtrAdd does not add 1"
     check (isSizeOf bn 4 sz) s!"the vmPtrAdd's element size is not n * 4: {repr sz.node}"
     check (ss.any fun s => match s with
-      | .expr e => (reprStr e).contains "intConst 99" && (reprStr e).contains "deref" | _ => false)
-      "(*p)[2] = 99 is not a store through *p"
+      | .expr e => storesRowElem e | _ => false)
+      "(*p)[2] = 99 is not a store of 99 to element 2 of the row *p"
     let some (Stmt.vlaExit _ (.ret (some e))) := ss[ss.size - 2]? | .error "no vlaExit around the return"
     let some (_, _, sz') := findPtrDiff e | .error s!"p - a is no vmPtrDiff: {repr e.node}"
     check (isSizeOf bn 4 sz') s!"the vmPtrDiff's element size is not n * 4: {repr sz'.node}"
@@ -545,6 +579,46 @@ theorem frontend_vm_stride_reads_operand_bound : True := by
     check (bnds.size == 2) "not two bounds"
     check (savedIn ptr == some cb.name) "the pointer operand does not save the cast's bound"
     check ((reprStr sz).contains s!"VarRef.local \"{cb.name}\"") "the element size does not read the cast's bound"
+  trivial
+
+/-- A block-scope `static _Thread_local int (*p)[n];` (valid C17: a
+thread-local object may be of a variably modified type that is not a VLA
+type, 6.7.6.2p2) gives a `vlaBound` for `n` and a `vmStatic` for `p`,
+which step (`Step.vlaBoundS`, `Step.vmStaticS`); the intake refuses it. -/
+theorem frontend_tls_vm_static : True := by
+  run_tac expectOk do
+    let src := "int f(int n) { static _Thread_local int (*p)[n]; return p == 0; }"
+    let (_, b) ← fnOf {} "f" src
+    let ss : Array Stmt ← blockOf b.body
+    check (ss.any fun s => match s with | .vlaBound .. => true | _ => false) "no vlaBound"
+    check (ss.any fun s => match s with | .vmStatic .. => true | _ => false) "no vmStatic"
+    let .ok p := parseWith {} src | .error "rejected"
+    check (!(VerifiedCC.Frontend.Slice.check p).isEmpty) "the intake accepts it"
+  trivial
+
+/-- The atomic `atomicRMW` node of `e`, at any depth of conversions. -/
+def findAtomicRMW (e : Ast.Expr) : Option (AtomicRMWOp × Ast.Expr) :=
+  match (stripConv e).node with
+  | .atomicRMW op _ v _ _ => some (op, v)
+  | _ => none
+
+/-- `p += -1` on `int (*_Atomic p)[n]`: the frontend gives an atomic byte
+addition whose operand is `(long)(void *)` of the `unsigned long` product
+of the index and the stride, so a negative index reaches an out-of-range
+pointer-to-`long` conversion, undefined (C17 6.3.2.3p6), where C17
+defines the update (6.5.16.2p3, 6.5.6p8): spurious undefined behaviour,
+a Known imprecision (lean-c-frontend#186, the mechanism of #146). -/
+theorem frontend_atomic_vm_ptr_add : True := by
+  run_tac expectOk do
+    let (_, b) ← fnOf {} "f"
+      "int f(int n) { int a[2][n]; int (*_Atomic p)[n] = a + 1; p += -1; return p == a; }"
+    let ss : Array Stmt ← blockOf b.body
+    let some (op, v) := ss.findSome? (fun s => match s with
+        | .expr e => findAtomicRMW e | _ => none) | .error "p += -1 is no atomicRMW"
+    check (match op with | .ptrAdd 1 false _ => true | _ => false) "not a byte addition"
+    let .conv .pointerToInt x _ _ := v.node | .error "operand is not a pointer-to-integer conversion"
+    let .conv .intToPointer y _ _ := x.node | .error "no integer-to-pointer conversion inside"
+    let .arith .mul (.unsigned 64) _ _ _ := y.node | .error "no unsigned 64-bit product inside"
   trivial
 
 end VerifiedCC.C.SemTestsVlaFrontend

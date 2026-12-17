@@ -2523,19 +2523,21 @@ typedef that sets no bound (*Excluded* below).
   bound a synthesised statement expression saves first, below) is the computed `size_t`
   value, which wraps: C17 would make it undefined (6.5p5), and the
   interpreter computes it the same way, so this is a model choice, more
-  defined than C. **Model choice:** every size expression of a
-  `sizeof` operand's type is evaluated when that type is a variable
-  length array type, also one that does not change the result
-  (`sizeof(int (*[n])[m++])`, whose size is `n` pointers); when the
-  operand's type has a fixed size (`sizeof(int (*)[m++])`, a pointer),
-  the frontend gives a constant and evaluates no size expression, the
-  other alternative:
-  C17 6.7.6.2p5 leaves unspecified whether such a size expression is
-  evaluated, and the frontend emits a `vlaBound` for every dimension, so
-  the semantics takes the evaluating alternative, as GCC does. It admits
-  fewer behaviours than C (not the execution that leaves `m` unchanged;
-  with `m == 0`, the undefined evaluation, not the skipped one), so the
-  compiler is held to GCC's choice. The exact size reads the saved bounds without an
+  defined than C. C17 6.7.6.2p5 leaves unspecified whether a size
+  expression that does not affect the result is evaluated, and the
+  frontend makes two different choices. **Model choice 1:** when the
+  `sizeof` operand's type is a variable length array type, every size
+  expression in it is evaluated, also one that does not change the result:
+  for `sizeof(int (*[n])[m++])`, whose size is `n` pointers, the frontend
+  emits a `vlaBound` for both dimensions, so `m` is incremented and
+  `m == 0` is undefined. **Model choice 2:** when the operand's type has
+  a fixed size (`sizeof(int (*)[m++])`, a pointer), the frontend gives a
+  constant and evaluates no size expression, so `m` is unchanged and
+  `m == 0` is not undefined. Each choice is one of the alternatives that
+  C allows, and the semantics admits fewer behaviours than C (choice 1
+  drops the execution that leaves `m` unchanged, choice 2 the one that
+  evaluates it), so the compiler is held to the frontend's choice in
+  each case. The exact size reads the saved bounds without an
   access (`boundVal`). An allocation whose exact size nothing computes
   (an element type the frontend does not size) has no step: it is
   stuck, outside the slice (`vla_alloc_unknown_stuck`).
@@ -4656,11 +4658,13 @@ object in a static initialiser (`frontend_tls_constraints`).
 A thread-local object cannot have a variable length array type
 (6.7.6.2p2), but it may have another variably modified type: a
 block-scope `static _Thread_local int (*p)[n];` is valid C17, and the
-frontend accepts it, emitting `vlaBound` and `vmStatic` entries for the
-bound. Those statements have no step rule on this branch (their
-semantics is the VLA pull request's, #157), so such a declaration is
-outside the modelled domain, as for any variably modified type: the
-semantics of thread storage duration does not extend to it.
+frontend accepts it, emitting a `vlaBound` for `n` and a `vmStatic` for
+`p`. Both step (`Step.vlaBoundS` saves the bound in the activation's
+hidden bound object, `Step.vmStaticS` does nothing at run time; *Variable
+length arrays and `alloca`*), and `p` is the evaluating thread's
+instance, as for any thread-local object, so the source semantics
+models the declaration. The compiler's intake refuses it, as it refuses
+every variably modified type (`frontend_tls_vm_static`).
 
 **One thread, for now.** The semantics is single-threaded until the
 concurrency milestone: every step is the main thread's, the thread that
@@ -7870,7 +7874,17 @@ checked for compatibility (*Type compatibility*).
   dedicated frontend node (lean-c-frontend issue
   [#142](https://github.com/kim-em/lean-c-frontend/issues/142)). The
   compiler's intake refuses VLAs (*Restrictions of the supported domain*), so no compiled
-  program is affected. A conversion to a pointer to a VLA type checks
+  program is affected. A compound assignment of an `_Atomic` pointer to
+  a VLA type with a negative index (`p += -1` for `int (*_Atomic p)[n]`)
+  is, from the frontend, an atomic byte addition whose operand is
+  `(long)(void *)` of the `unsigned long` product of the index and the
+  stride, a pointer-to-integer conversion out of range, undefined
+  (6.3.2.3p6), where C17 defines the update (6.5.16.2p3, 6.5.6p8):
+  spurious undefined behaviour, the mechanism of the atomics' frontend
+  gap kim-em/lean-c-frontend#146, here from the C operator
+  (lean-c-frontend issue
+  [#186](https://github.com/kim-em/lean-c-frontend/issues/186),
+  `frontend_atomic_vm_ptr_add`). The intake refuses atomics and VLAs. A conversion to a pointer to a VLA type checks
   the alignment of the innermost element (`ptrAlign`, `innerAlign`;
   `vm_ptr_conv_misaligned_ub`) when it is a scalar, of the slice or in
   the frontend's layout (`long double`), and none when it is a
@@ -7888,12 +7902,14 @@ checked for compatibility (*Type compatibility*).
   (`rowAlign`, `decayExtent`; `vm_ptr_align_typedef`), except that a
   member's decay asks the alignment the structure's layout gives the
   member (its `align` in the composite table, GNU `__alignof__` of the
-  member, the least along its chain of members, `memberPathAlign`), which
+  member, the least along its chain of members, also through an element
+  of an array member, `o.in[1].bytes`, `memberPathAlign`), which
   a packed structure may place below its type's or its
   elements' (`int a[1]` after a `char` in a packed structure asks 1,
   `member_decay_packed_layout`; `o.in.bytes` with an `aligned(32)`
   `bytes` in `struct In`, placed after a `char` in a packed `Out`, asks
-  1, `member_decay_packed_ancestor`; for a member the table lacks, the
+  1, `member_decay_packed_ancestor`, and so does `o.in[1].bytes` for an
+  array `in` of `struct In`, `member_decay_packed_ancestor_subscript`; for a member the table lacks, the
   innermost element type's own alignment, `baseAlign`, without kept
   `Quals.align`: `A a` for `typedef int A[4]
   __attribute__((aligned(32)))` and `B a[1]` for `typedef int B[8]
