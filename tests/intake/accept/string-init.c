@@ -4,7 +4,8 @@
    included if there is room, and the elements left over are zero
    (6.7.9p21); a static array holds the same bytes from startup. The
    literal of `sizeof "abc"` is never evaluated. Wide and UTF-16/32
-   literals initialise arrays of their element types. */
+   literals initialise arrays of their element types. The checksums are
+   reduced modulo a prime, so no signed arithmetic overflows. */
 int putchar(int c);
 int ext_sum(char *s, int n);
 int ext_ok(unsigned char *s);
@@ -18,7 +19,7 @@ struct rec { int n; char name[6]; unsigned char tag[3]; };
 
 static int sum(char *p, int n) {
   int s = 0;
-  for (int i = 0; i < n; i++) s = s * 31 + p[i];
+  for (int i = 0; i < n; i++) s = (s * 31 + p[i]) % 1000003;
   return s;
 }
 
@@ -49,6 +50,12 @@ int main(void) {
   if (sizeof u16 != 6 || u16[0] != 0x1234 || u16[1] != 'z' || u16[2] != 0) return 10;
   unsigned int u32[2] = U"\x10ffff";
   if (u32[0] != 0x10ffff || u32[1] != 0) return 11;
+  /* A braced UTF-8 literal (6.7.9p14), two code units for U+00E9, the
+     bytes after an interior null kept. */
+  unsigned char u8s[] = {u8"\u00e9\0z"};
+  if (sizeof u8s != 5 || u8s[0] != 0xc3 || u8s[1] != 0xa9 || u8s[2] != 0 || u8s[3] != 'z' || u8s[4] != 0) return 18;
+  char mid[6] = "a\0b";
+  if (mid[0] != 'a' || mid[1] != 0 || mid[2] != 'b' || mid[3] != 0 || mid[5] != 0) return 19;
   struct rec r = { 3, "abc", "xy" };
   if (r.n != 3 || r.name[2] != 'c' || r.name[3] != 0 || r.name[5] != 0 || r.tag[1] != 'y') return 12;
   /* Re-initialised on every pass. */

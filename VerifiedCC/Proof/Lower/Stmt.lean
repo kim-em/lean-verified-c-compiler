@@ -103,6 +103,7 @@ theorem succ_strStores (s : SlotId) : ∀ (N : Nat) (off : Nat) (bs : List (BitV
     · exact Succ.pure trivial
     rename_i hb
     dsimp only
+    rw [pieceLen_take]
     obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp (pieceLen_bits bs.length)
     rw [hw]
     have hlt : (bs.drop (pieceLen bs.length)).length ≤ N := by

@@ -992,20 +992,30 @@ def pieceLen (n : Nat) : Nat := if 8 ≤ n then 8 else if 4 ≤ n then 4 else if
 
 theorem pieceLen_pos (n : Nat) : 0 < pieceLen n := by unfold pieceLen; split <;> (try split) <;> (try split) <;> omega
 
+/-- The size of the next piece depends only on the first 8 bytes, so
+`strStores` need not count the rest (which would be quadratic). -/
+theorem pieceLen_take {α : Type} (bs : List α) : pieceLen (bs.take 8).length = pieceLen bs.length := by
+  rw [List.length_take]; unfold pieceLen
+  by_cases h8 : 8 ≤ bs.length
+  · rw [Nat.min_eq_left h8]; simp [h8]
+  · rw [Nat.min_eq_right (by omega)]
+
 /-- The stores of the bytes `bs` from offset `off` of the object of slot
-`s`: pieces of 8, 4, 2 and 1 bytes (`pieceLen`), each an integer
+`s`: pieces of 8, 4, 2 and 1 bytes (`pieceLen` of at most the first 8,
+`pieceLen_take`, so the lowering is linear in the bytes), each an integer
 constant of its bytes (`C.natOfBytes`), stored at its offset with
 alignment 1. -/
 def strStores (s : SlotId) (off : Nat) (bs : List (BitVec 8)) : LM Unit :=
   if h : bs = [] then pure () else do
-    let k := pieceLen bs.length
+    let k := pieceLen (bs.take 8).length
     let some w := bitsOf (8 * k) | fail "a string initialisation piece of an unsupported size"
     let a ← offsetAddr (.slot s) off
     emitI (.init a (constOf w false (C.natOfBytes (bs.take k) : Nat)) 1)
     strStores s (off + k) (bs.drop k)
 termination_by bs.length
 decreasing_by
-  have := pieceLen_pos bs.length
+  have := pieceLen_pos (bs.take 8).length
+  rw [pieceLen_take] at this ⊢
   have : bs.length ≠ 0 := by simpa using h
   simp only [List.length_drop]; omega
 

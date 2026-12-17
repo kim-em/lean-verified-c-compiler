@@ -278,6 +278,7 @@ theorem run_strStores_le {sl : SlotId} : ∀ (N : Nat) {off : Nat} {bs : List (B
     · rename_i hb; subst hb; obtain ⟨rfl, rfl⟩ := run_pure h; exact ⟨[], Em.refl rfl, .nil⟩
     rename_i hb
     dsimp only at h
+    rw [pieceLen_take] at h
     split at h
     case h_2 => exact (run_fail h).elim
     rename_i w hw

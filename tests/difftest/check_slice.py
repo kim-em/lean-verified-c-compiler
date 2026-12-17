@@ -118,7 +118,11 @@ def check(text, allow=()):
                 # (the real intake rejects pointer conversions, so a
                 # candidate with `*(int *)&u` must not pass as in-slice).
                 prev = toks[i - 1] if i else None
-                names = ("int", "void") + (tuple(INT_KEYWORDS - {"sizeof"}) if ints else ())
+                # With strinit (and not ints), char and unsigned are
+                # recognised as type names so that a cast to them is still
+                # refused.
+                names = ("int", "void") + (tuple(INT_KEYWORDS - {"sizeof"}) if ints else
+                                           ("char", "unsigned") if strinit else ())
                 # A ")" before "(" ends a function-pointer declarator (its
                 # parameter list follows) only when its parenthesised group
                 # starts with "*" (`int (*g)(int)`); after a cast

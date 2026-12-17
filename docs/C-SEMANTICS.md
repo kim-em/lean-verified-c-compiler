@@ -4728,8 +4728,12 @@ startup memory holds them like any other static initialiser.
   `StringData`, and the intake checks `Step.initString`'s premises
   (`Slice.strArrOk`: an integer element type of the slice, no volatile
   part or enclosing volatile object, `count = min N units.size`,
-  `units.size ≤ N + 1`; `slice.init` otherwise). Arrays of arrays
-  initialised from literals stay refused (`Slice.rowsOnPath`). The check is
+  `units.size ≤ N + 1`; `slice.init` otherwise). The automatic
+  initialisation of the rows of an array of arrays from literals stays
+  refused (`Slice.rowsOnPath`, also through a structure member); the definition
+  of a static structure with such a member is accepted, its bytes
+  flattened (`StaticInit.string`), though indexing the rows is outside
+  the slice. The check is
   on the unit's `strings`, after `prune` has removed the literals that no
   definition it keeps designates (`Slice.funStrs`, `Slice.globalStrs`):
   those of the unused header definitions it removes, and those the

@@ -532,13 +532,21 @@ size, and uses of the value.
 
 ## Arrays initialised from string literals (decision 46, first part)
 
-An array of an integer type initialised from a string literal is in the
-slice (C17 6.7.9p14 and p15): `char a[] = "ok";`, `char a[8] = "ab";`
-(zero fill, 6.7.9p21), `char a[2] = "ab";` (the null dropped),
-`unsigned char`, `signed char`, `wchar_t w[4] = L"ab"` (`int`),
-`unsigned short u[] = u"..."`, `unsigned int U[2] = U"..."`, the member
-of a structure (`struct S { char s[4]; } x = { "ab" };`), with automatic
-or static storage duration. Its semantics is `Step.initString` (automatic
+An array initialised from a string literal, optionally in braces, is in
+the slice (C17 6.7.9p14 and p15), with automatic or static storage
+duration. The element type must match the literal's prefix, as the
+frontend checks: a character type (`char`, `signed char`, `unsigned
+char`) for a character literal or a `u8` one (p14), and a type compatible
+with `wchar_t` (`int` on x86-64), `char16_t` (`unsigned short`) or
+`char32_t` (`unsigned int`) for an `L`, `u` or `U` literal (p15); `int
+a[] = "ab"` is rejected by the frontend. So `char a[] = "ok";`, `char
+a[8] = "ab";` (zero fill, 6.7.9p21), `char a[2] = "ab";` (the null
+dropped), `unsigned char s[] = {u8"\u00e9"};`, `wchar_t w[4] = L"ab"`,
+`unsigned short u[] = u"..."`, `unsigned int U[2] = U"..."` and the member
+of a structure (`struct S { char s[4]; } x = { "ab" };`) are in. The
+intake's `strArrOk` is broader (any integer kind of the slice): it states
+the semantics' premises, not the language rule, which the frontend has
+already applied. Its semantics is `Step.initString` (automatic
 storage) and the startup memory's flattened bytes (static storage), in
 *String literals*, `docs/C-SEMANTICS.md`. The literal is here only the
 initialiser's source of values: the frontend gives the step with no
@@ -588,8 +596,21 @@ place the literal's block at its label, which the main statements'
   `string_step_bytes`), and the difftest generator's opt-in feature
   `strinit` (gen_slice.py; check_slice.py `--allow strinit`).
 
+A parenthesised literal (`char s[] = ("foo");`) is accepted with the
+literal's meaning, as GCC accepts it (an extension it diagnoses only
+under `-pedantic`): the frontend's elaboration drops the parentheses, so
+the intake cannot tell it from `"foo"`. C17 makes it undefined, not a
+constraint violation (6.7.9p16: the initialiser of an aggregate "shall
+be" a brace-enclosed list, outside a constraint), so no diagnostic is
+required and the meaning given is one C allows.
+
 Missing: string literals as expressions (decay to a pointer, arguments,
 `static const char *p = "hi";`) and their emission into `.rodata`, which
-wait on decision 49; arrays of arrays initialised from literals; a block
-scope `static` array (refused as every block-scope static is,
+wait on decision 49; automatic initialisation of the rows of an array of
+arrays from literals (`rowsOnPath`, also through a member: `struct S {
+char a[2][4]; } x = {{"ab", "cd"}};` in a function; the definition of a static
+such object is accepted, its bytes flattened like any static
+initialiser, though indexing its rows is outside the slice, and a
+standalone array of arrays is refused as a type outside the slice); a
+block-scope `static` array (refused as every block-scope static is,
 `names.symbol`).

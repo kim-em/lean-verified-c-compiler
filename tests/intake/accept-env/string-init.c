@@ -2,7 +2,7 @@
    Apache-2.0), compiled by gcc. */
 int ext_sum(char *s, int n) {
   int t = 0;
-  for (int i = 0; i < n; i++) t = t * 31 + s[i];
+  for (int i = 0; i < n; i++) t = (t * 31 + s[i]) % 1000003;
   return t;
 }
 

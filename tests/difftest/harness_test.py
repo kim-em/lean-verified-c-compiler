@@ -533,6 +533,10 @@ def run(d):
     t("generator: default programs have no string literals", not any('"' in x.split("*/", 1)[1] for x in texts))
     t("lexical slice check: +strinit programs are in the first slice with --allow strinit, and refused without",
       all(not check_slice.check(x, ("strinit",)) for x in strs) and all(check_slice.check(x, ()) for x in strs))
+    t("lexical slice check: --allow strinit still refuses casts to char and unsigned (without ints)",
+      bool(check_slice.check("int f(int *p) { return *(char *)p; }\n", ("strinit",)))
+      and bool(check_slice.check("int f(int x) { return (unsigned char)x; }\n", ("strinit",)))
+      and not check_slice.check("int f(void) { char s[] = \"ab\"; return s[0] + sizeof \"ab\"; }\n", ("strinit",)))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",
