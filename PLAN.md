@@ -1140,7 +1140,11 @@ Csmith seeds with zero disagreements.
        through `lean-cc`.
 10. **Concurrency:** the C11-fragment memory model, the x86-TSO lifting,
     and the concurrency theorem, including its preservation by every
-    optimisation.
+    optimisation. Its environment interface exposes ordered foreign
+    loads, stores and read-modify-writes to source contracts, so a
+    contract can state the acquire-release final drop of a separately
+    built runtime (a `[from verified_extern]` and `[from
+    lean-ffi-proofs]` request).
 11. **Hardening and debug information:** the hardening options with their
     guarantees, DWARF variable locations with their validator, and
     reproducibility.
@@ -1242,8 +1246,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       distinct from a stuck state (`LTS.Stuck` excludes `ub`). The
       refinement theorem applies to unsafe sources too: `Beh.Improves`
       permits any target behaviour that extends a trace prefix at which
-      the source reaches `Beh.ub`, so deviations start only after
-      undefined behaviour, and after it any continuation is permitted.
+      the source reaches `Beh.ub`, so deviations justified by the source
+      start only after undefined behaviour, and after it any continuation
+      is permitted (`SafeAt` also admits continuations after an
+      environment contract violation and witnessed stack-exhaustion
+      faults after a matching prefix, which are not source UB).
       The safe-program corollary is the one that needs a no-UB proof:
       `SafeAt` takes `Sem.Safe`, that no source execution reaches `ub`, as
       a premise (`VerifiedCCSpec/Correctness.lean`), and so does `toImage`. So `C.CallInTotal`, and with it
@@ -1283,8 +1290,7 @@ frontend, report it to `lean-c-frontend` as an issue.
       governed by its contract, so a trace proof could describe a call
       the delivered code never makes; the consumer disables builtin
       substitution for every contract-governed function (`-fno-builtin`,
-      or `-fno-builtin-NAME` for each), or restricts the trace
-      guarantees it exports.
+      or `-fno-builtin-NAME` for each), or shows that each substitution preserves every guarantee it exports (the result, memory effects and safety, not only the trace).
       Nor does `-fno-builtin` stop clang from introducing calls of its own (`memset` for a large zero-initialised local aggregate whose address escapes, where the C model has stores, not an external call), so the consumer either excludes such compiler-introduced helper calls from the trace it exports, trusting the helpers to perform exactly the stores the model has, or restricts the trace guarantees it exports.
     - **Memory-aware contracts.** `Contract.allowed` and
       `EnvSpec.topLevel` also receive memory, through a new projection
@@ -1612,7 +1618,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       (`systemFiles`). So the frozen artifact carries that set, keyed by
       occurrence as the frontend freezes it (logical path and inclusion
       index, since a path-only set cannot tell two inclusions of one
-      header with different roles apart), with the AST, and intake, the
+      header with different roles apart), and the complete role-tagged
+      occurrence list the mixed-role rejection reads (a user occurrence
+      that leaves no AST node is in neither the AST nor that set), with the AST, and intake, the
       unit record and replay use that same encoding, and the hash, the unit record and the
       proof identity cover both; the record also carries the
       post-intake digest, and the image check compares all of them with
@@ -1830,7 +1838,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         even with eager binding and section GC disabled, and
         `ImageCheck.dynamicProblemsWith` rejects object symbols in those
         pages even in foreign code. So modelled RELRO is a prerequisite
-        of the checked PIE exit;
+        of the checked PIE exit, together with the checker change that
+        admits object symbols in modelled read-only RELRO pages and its
+        permission proof (modelling the ranges alone does not lift that
+        rejection);
       - unwind information: `.eh_frame` for every function, with and
         without `-g`, so that unwinders, `gdb` and `perf` pass through
         compiled frames. This becomes the default. Turning off both
@@ -1994,6 +2005,15 @@ frontend, report it to `lean-c-frontend` as an issue.
         proof;
       - milestone 9's atomics, for C that includes `<stdatomic.h>`, and
         its TLS, for the runtime's `PT_TLS` in Lake's default link;
+      - milestone 9's inline-assembly lowering with AbiMatch cases for
+        assembly entry, steps and return, before `toImage` covers
+        callbacks from a pending assembly block; until then the image
+        corollary rejects bound units with such blocks;
+      - intake and verified lowering of tagged scalar pointer–integer
+        conversions (`lean_box`, `lean_unbox`, `lean_is_scalar` in
+        `lean.h`; even a minimal EmitC module initialiser calls
+        `lean_box(0)`, and `Slice.checkConv` rejects both directions),
+        for the small emitted-C fixture and the milestone 12 bootstrap;
       - declarations without a prototype in the intake, with foreign
         signatures from this milestone's runtime entry prototype table
         (*Lean's emitted C*), static flexible-array initialisers, and
