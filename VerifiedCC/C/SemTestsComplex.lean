@@ -1843,10 +1843,7 @@ theorem initZeroVol_cplx_none (L : Linked) (E : EnvSpec) (log : List Event) (hT 
     ¬ Step L E log (.stmt .null (.initRest b vcdTy [.zero #[]] k) a stk m) (some ev) s := by
   intro h
   cases h with
-  | initZeroVol hs hsub _ hc =>
-    have e : ∀ (i : Nat) (path : Array SubobjectStep), [InitStep.zero #[]][i]? = some (InitStep.zero path) → path = #[] := by
-      intro i path h; rcases i with _ | i <;> simp_all
-    cases e _ _ hs
+  | initZeroVol hsub _ hc =>
     simp only [subobject, Option.some.injEq, Prod.mk.injEq] at hsub
     obtain ⟨-, rfl⟩ := hsub
     exact hc (by rw [hT]; exact rfl)
@@ -2343,10 +2340,12 @@ whole complex object (`Red.litStore`, `touchKind`), so it meets an
 unsequenced access of a part of the object (`Touch.Same`). -/
 theorem lit_cplx_store_whole :
     ∃ m', Red (SemTestsCompLit.XL cdTy)
-      (.seqd (SemTestsCompLit.litN ⟨[.store #[] SemTestsCompLit.seven]⟩) cdTy [] (.val (.c64 three64 z64) []))
-      (SemTestsCompLit.litMem) (.val .void [⟨true, 0, 0, 16, true, false, false, .whole⟩]) m' :=
-  ⟨_, .litStore (c := .cplx .f64) (al := 8) rfl rfl rfl rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide))) rfl rfl)⟩
+      (.op (SemTestsCompLit.litN #[.store #[] SemTestsCompLit.seven]) cdTy [.val .void [], .val (.c64 three64 z64) []])
+      (SemTestsCompLit.litMem)
+      (.op (SemTestsCompLit.litN ⟨[]⟩) cdTy [.val .void [⟨true, 0, 0, 16, true, false, false, .whole⟩]]) m' :=
+  ⟨_, .litStore (c := .cplx .f64) (al := 8) rfl rfl rfl rfl rfl rfl
+    (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide))) rfl rfl)
+    SemTestsCompLit.slots_nil⟩
 
 /-- A compound literal's zero step over a complex subobject (the GNU
 empty initialiser `(float _Complex){}`; C17 6.7.9p11 asks a scalar's
@@ -2357,7 +2356,8 @@ so for `union U { float _Complex z; unsigned long bits; }` it is not to
 the same object as a read of `bits` over the same bytes (`Touch.Same`),
 as `(u.z = 0) + u.bits` is not. -/
 theorem lit_cplx_zero_whole :
-    Red (SemTestsCompLit.XL cfTy) (.op (SemTestsCompLit.litN #[.zero #[]]) cfTy [.val .void []])
+    Red (SemTestsCompLit.XL cfTy) (.op (SemTestsCompLit.litN #[.zero #[]]) cfTy
+        [.val .void [], SemTestsCompLit.op1 cfTy])
         (SemTestsCompLit.litMem)
         (.op (SemTestsCompLit.litN ⟨[]⟩) cfTy [.val .void [⟨true, 0, 0, 8, true, false, false, .whole⟩]])
         ((SemTestsCompLit.litMem).update 0
@@ -2365,7 +2365,7 @@ theorem lit_cplx_zero_whole :
       ¬ Touch.Same ⟨true, 0, 0, 8, true, false, false, .whole⟩ ⟨false, 0, 0, 8, false, false, false, .plain⟩ :=
   ⟨.litZero (n := 8) (off := 0) (sty := cfTy) (fp := []) (b := 0) (blk := SemTestsMemcpy.obj16 (fun _ => .undef))
       rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
-      ⟨4, rfl, SemTestsR1.aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩,
+      ⟨4, rfl, SemTestsR1.aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩ SemTestsCompLit.slots_nil,
     by unfold Touch.Same; decide⟩
 
 /-- The zero step over a nested array of complex objects, a `float

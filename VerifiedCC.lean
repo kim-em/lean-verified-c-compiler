@@ -60,6 +60,7 @@ import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
 import VerifiedCC.Target.ImageCheck
+import VerifiedCC.Target.PieTransfer
 import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.ImageTests
 import VerifiedCC.Target.ElfTests

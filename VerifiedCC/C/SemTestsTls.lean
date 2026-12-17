@@ -834,6 +834,8 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     | bfFcompoundBack => cases h
     | bitField _ hbf _ => cases h <;> cases hbf
     | bitFieldAt => cases h
+    | litStoreUB => cases h
+    | litStoreBFUB => cases h
     | volCplxLoad => cases h
     | volCplxStore => cases h
     | placed _ hin hno =>

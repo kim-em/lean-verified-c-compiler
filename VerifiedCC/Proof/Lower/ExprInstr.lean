@@ -498,10 +498,11 @@ theorem red_TR {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : 
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr =>
     exact .val
   | litStart | litStartAgg => exact absurd (tr_src hr) not_srcT_compoundLit
-  | litPick | litZero | litZeroSplit | litString | litDone => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
-  | litStore => exact .val
-  | litPickBF | litZeroBF => obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
-  | litStoreBF | litBFIndet => exact .val
+  | litPick | litZero | litZeroAgg | litString | litDone | litHold | litStore =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
+  | litEval => cases hr with | seqd hs => obtain ⟨c, l, hs⟩ := hs; exact absurd hs not_srcT_compoundLit
+  | litPickBF | litZeroBF | litStoreBF | litBFIndet =>
+    obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op hr; exact absurd hs not_srcT_compoundLit
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
   | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val

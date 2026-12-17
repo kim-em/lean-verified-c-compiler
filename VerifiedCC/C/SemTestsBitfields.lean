@@ -1233,12 +1233,38 @@ theorem bf_init_store (E : EnvSpec) (log : List Event) (k : Cont) :
       (.stmt .null (.initRest 0 s1Ty [] k) actS [] m') ∧ Mem.BFRead m' bfA 0 0 m' (.int 0) ∧
       Mem.BFRead m' bfB 0 0 m' (.int 2) := by
   refine ⟨?_, ?_, ?_, ?_⟩
-  · exact .initStoreBF (i := 0) rfl rfl
+  · exact .initStoreBF rfl
   · exact .initBFV ⟨blkB [7], rfl, rfl, rfl, by decide⟩ (by decide) (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl)
   · exact bfRead_ints rfl rfl (by decide)
-  exact ⟨_, .initZeroBF (i := 0) rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩
+  exact ⟨_, .initZeroBF rfl ⟨_, rfl, rfl, rfl, by decide⟩
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl), bfRead_ints rfl rfl (by decide),
     bfRead_ints rfl rfl (by decide)⟩
+
+/-- **Bit-field steps are taken first pending step first** (6.7.9p19):
+with the store of `b` pending before the zero step of `a`, the store's
+initialiser is the only step; with them the other way round, the zero
+step is (its write, `Step.initZeroBF`, settled before the store's
+initialiser runs). -/
+theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Option Event) (s : State) :
+    (Step X.L E log (.stmt .null (.initRest 0 s1Ty [.store #[.member 0 1] eB, .zero #[.member 0 0]] k) actS []
+        (memB [7])) l s →
+      s = .expr (.src eB) (.initBF 0 0 bfB false) (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] (memB [7])) ∧
+    (Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0], .store #[.member 0 1] eB] k) actS []
+        (memB [7])) l s →
+      ∃ m', s = .stmt .null (.initRest 0 s1Ty [.store #[.member 0 1] eB] k) actS [] m') := by
+  have hb : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 1] = none := by decide
+  have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
+  constructor
+  · intro h
+    cases h with
+    | initStoreBF hbf => cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 1] = _); rfl
+    | initStore hsub => rw [hb] at hsub; cases hsub
+  · intro h
+    cases h with
+    | initZeroBF => exact ⟨_, rfl⟩
+    | initZero hsub => rw [ha] at hsub; cases hsub
+    | initZeroVol hsub => rw [ha] at hsub; cases hsub
+    | initZeroSplit hsub => rw [ha] at hsub; cases hsub
 
 def outerTy : QualType := .mk (.composite 2) {} none
 
@@ -1260,7 +1286,7 @@ theorem bf_init_nested (E : EnvSpec) (log : List Event) (k : Cont) :
         (mem1 (blkO [120, 0, 0, 0, 0, 0, 0, 0, 7]))) none (.stmt .null (.initRest 0 outerTy [] k) actS [] m') ∧
       Mem.BFRead m' bfB 0 8 m' (.int 2) ∧ Mem.BFRead m' bfA 0 8 m' (.int (-1)) ∧
       (m'.blocks 0).map (·.contents 0) = some (.int 120) := by
-  refine ⟨by decide, .initStoreBF (i := 0) rfl rfl, _,
+  refine ⟨by decide, .initStoreBF rfl, _,
     .initBFV ⟨blkO [120, 0, 0, 0, 0, 0, 0, 0, 7], rfl, rfl, rfl, by decide⟩ (by decide)
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl),
     bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide), rfl⟩
@@ -1300,7 +1326,7 @@ theorem bf_init_zero (E : EnvSpec) (log : List Event) (k : Cont) :
       none (.stmt .null (.initRest 0 s1Ty [] k) actS [] (afterStore [7] bfA 0 [0])) ∧
     Mem.BFRead (afterStore [7] bfA 0 [0]) bfA 0 0 (afterStore [7] bfA 0 [0]) (.int 0) := by
   refine ⟨?_, ?_⟩
-  · exact .initZeroBF (i := 0) rfl rfl ⟨blkB [7], rfl, rfl, rfl, by decide⟩ (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl)
+  · exact .initZeroBF rfl ⟨blkB [7], rfl, rfl, rfl, by decide⟩ (.mk rfl (exposeFrags_ints _ _ rfl) rfl rfl)
   · exact bfRead_ints rfl rfl (by decide)
 
 /-- **An indeterminate initialiser of a bit-field is copied**

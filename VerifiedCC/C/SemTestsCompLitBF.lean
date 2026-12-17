@@ -30,9 +30,8 @@ fixtures of `SemTestsCompLit` and `SemTestsBitfields`.
   ordinary member comes first;
 * `lit_bf_nested_store`, `lit_bf_nested_zero`: `(struct Outer){.inner.b
   = 2}`, the field through a member at offset 8, and `(struct Outer){.c
-  = 'x'}`, whose zero step of `inner` splits into its members' (the
-  unnamed bit-field left out, 6.7.9p9), the bit-fields among them
-  zeroed by `Red.litZeroBF`, the bits around them kept;
+  = 'x'}`, whose zero step of `inner` zeroes it whole in one step
+  (`Red.litZeroAgg`), its bit-fields with it;
 * `lit_bf_zero_keeps_neighbour`: a zero step keeps the other bits of its
   bytes (`b` beside `a` in `struct S1`);
 * `lit_bf_store_keeps_fp`: the footprints before the store and of its
@@ -66,7 +65,7 @@ namespace VerifiedCC.C.SemTestsCompLitBF
 open Lean Elab Tactic
 open CFrontend CFrontend.Ast
 open VerifiedCC.C.SemTests (T intTy)
-open VerifiedCC.C.SemTestsCompLit (litName lvOf actOf litN litSrc litMem single_eq bfNone XV bfsTy LV)
+open VerifiedCC.C.SemTestsCompLit (litName lvOf actOf litN litSrc litMem bfNone XV bfsTy LV slots_nil slots_open slots_lit)
 open VerifiedCC.C.SemTestsBitfields (bfA bfB s1Ty outerTy blkO afterStore memB blkB bfRead_ints exposeFrags_ints
   uintTy eB fltR)
 
@@ -158,14 +157,6 @@ theorem noMis_bfs : ¬ MisalignedPart (XV bfsTy).L.target ((XV bfsTy).L.comps (X
     · cases hm; cases hv
     · cases hm
 
-/-- Two steps of which one is a store share no value expression. -/
-theorem noShared2 (a b : InitStep) (h : ∀ p e q e', a = .store p e → b = .store q e' → e ≠ e') :
-    ¬ SharedValue [a, b] := by
-  rintro ⟨i, j, p, q, e, hne, hi, hj⟩
-  rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp at hi hj hne
-  · exact h _ _ _ _ hi hj rfl
-  · exact h _ _ _ _ hj hi rfl
-
 theorem noRange2 (a b : InitStep)
     (h : ∀ st, (st = a ∨ st = b) → ∀ p e, st = .store p e → ∀ l r ty cat loc, e ≠ .mk (.assign l r) ty cat loc) :
     ¬ RangeTemp [a, b] := by
@@ -175,6 +166,9 @@ theorem noRange2 (a b : InitStep)
   · exact h b (.inr rfl) _ _ hi _ _ _ _ _ rfl
 
 def stA : Array InitStep := #[.store #[.member 5 0] one, .zero #[.member 5 1]]
+
+/-- An open slot of a `struct bfs` literal (`litOpen`). -/
+abbrev o : RExpr := litOpen litName bfsTy
 
 /-- The field's initialisation footprint (`bfInitFoot`): `a` fills no byte. -/
 def wA : Footprint := bfInitFoot bfA 0 0
@@ -186,26 +180,25 @@ the field's width with the field's store footprint, settled
 (`Red.litStoreBF`), `b` is zeroed, and the literal designates its object,
 where `a` reads 1. -/
 theorem lit_bf_store_runs :
-    ∃ m₁, Red (XV bfsTy) (litSrc bfsTy stA) litMem (.op (litN stA) bfsTy [.val .void []]) m₁ ∧
-    Red (XV bfsTy) (.op (litN stA) bfsTy [.val .void []]) m₁
-      (.op (litN ⟨[.zero #[.member 5 1]]⟩) bfsTy [.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy [] (.src one)]) m₁ ∧
-    ∃ m₂, Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy [] (.val (.int 1) [])) m₁
-      (.val .void wA) m₂ ∧
-    ∃ m₃, Red (XV bfsTy) (.op (litN ⟨[.zero #[.member 5 1]]⟩) bfsTy [.val .void wA]) m₂
+    ∃ m₁, Red (XV bfsTy) (litSrc bfsTy stA) litMem (.op (litN stA) bfsTy [.val .void [], o, o]) m₁ ∧
+    Red (XV bfsTy) (.op (litN stA) bfsTy [.val .void [], o, o]) m₁
+      (.op (litN stA) bfsTy [.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy [] (.src one), o, o]) m₁ ∧
+    ∃ m₂, Red (XV bfsTy) (.op (litN stA) bfsTy [.val .void [], .val (.int 1) [], o]) m₁
+      (.op (litN ⟨[.zero #[.member 5 1]]⟩) bfsTy [.val .void wA, o]) m₂ ∧
+    ∃ m₃, Red (XV bfsTy) (.op (litN ⟨[.zero #[.member 5 1]]⟩) bfsTy [.val .void wA, o]) m₂
       (.op (litN ⟨[]⟩) bfsTy [.val .void (wA ++ byteWrites 0 4 4)]) m₃ ∧
     Red (XV bfsTy) (.op (litN ⟨[]⟩) bfsTy [.val .void (wA ++ byteWrites 0 4 4)]) m₃
       (.loc (.blk 0 0) (wA ++ byteWrites 0 4 4)) m₃ ∧
     Mem.BFRead m₃ bfA 0 0 m₃ (.int 1) := by
   refine ⟨_, .litStartAgg (n := 8) (blk := SemTestsMemcpy.obj16 (fun _ => .undef)) rfl rfl rfl noVol_bfs
-      (.inr noConst_bfs) rfl rfl rfl (by decide) (.inl fun _ _ => rfl) noMis_bfs
-      (noShared2 _ _ fun _ _ _ _ _ h => by cases h)
+      (.inr noConst_bfs) rfl rfl rfl (by decide) noMis_bfs
       (noRange2 _ _ fun st hst p e h => by rcases hst with rfl | rfl <;> cases h; intro _ _ _ _ _ h; cases h)
       noFlex_bfs,
-    .litPickBF (pre := []) rfl rfl bfs_a, _,
-    .litStoreBF (z := 1) rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
-      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ (by decide)) rfl rfl), _,
+    .litPickBF (i := 0) rfl rfl rfl bfs_a (slots_open (slots_open slots_nil)), _,
+    .litStoreBF (z := 1) rfl rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
+      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ (by decide)) rfl rfl) (slots_open slots_nil), _,
     .litZero (n := 4) (off := 4) (sty := intTy) (b := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
-      ⟨4, rfl, SemTestsR1.aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩,
+      ⟨4, rfl, SemTestsR1.aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩ slots_nil,
     .litDone rfl, bfRead_ints rfl (by decide) (by decide)⟩
 
 def stB : Array InitStep := #[.zero #[.member 5 0], .store #[.member 5 1] one]
@@ -215,21 +208,22 @@ the zero step of `a`, the first pending step (6.7.9p21, p10), makes the
 field zero, its bits written in the footprint, settled, and the store of
 `b` is left pending (`Red.litZeroBF`). Here the field held 7 before. -/
 theorem lit_bf_zero_runs :
-    ∃ m', Red (XV bfsTy) (.op (litN stB) bfsTy [.val .void []]) (memB [7])
-      (.op (litN ⟨[.store #[.member 5 1] one]⟩) bfsTy [.val .void wA]) m' ∧
+    ∃ m', Red (XV bfsTy) (.op (litN stB) bfsTy [.val .void [], o, o]) (memB [7])
+      (.op (litN ⟨[.store #[.member 5 1] one]⟩) bfsTy [.val .void wA, o]) m' ∧
       Mem.BFRead m' bfA 0 0 m' (.int 0) :=
   ⟨_, .litZeroBF rfl rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩
-      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl),
+      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) (slots_open slots_nil),
     bfRead_ints rfl rfl (by decide)⟩
 
 /-- **The bit-field's store is picked from any place** among the pending
 stores (6.7.9p23), after the store of `b` here, with the footprint of the
 steps taken settled (they are sequenced before it). -/
 theorem lit_bf_any_order (fp : Footprint) :
-    Red (XV bfsTy) (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] one]) bfsTy [.val .void fp]) litMem
-      (.op (litN ⟨[.store #[.member 5 1] one]⟩) bfsTy
-        [.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy fp.settle (.src one)]) litMem :=
-  .litPickBF (pre := [.store #[.member 5 1] one]) rfl rfl bfs_a
+    Red (XV bfsTy) (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] one]) bfsTy [.val .void fp, o, o])
+        litMem
+      (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] one]) bfsTy
+        [.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy fp.settle (.src one), o, o]) litMem :=
+  .litPickBF (i := 1) rfl rfl rfl bfs_a (slots_open (slots_open slots_nil))
 
 /-! ### Through members: `struct Outer { char c; struct S1 inner; }` -/
 
@@ -245,17 +239,19 @@ with its footprint at offset 8; `c` (`'x'`, byte 0) and `inner.a` (7, in
 the byte of `b`) are unchanged. -/
 theorem lit_bf_nested_store :
     bfSubobject T SemTestsBitfields.cs outerTy [.member 2 1, .member 0 1] = some (8, bfB) ∧
-    Red (XB outerTy) (.op (litN #[.store #[.member 2 1, .member 0 1] eB]) outerTy [.val .void []])
-        (memO [120, 0, 0, 0, 0, 0, 0, 0, 7])
-      (.op (litN ⟨[]⟩) outerTy [.seqd (litN ⟨[.store #[.member 2 1, .member 0 1] eB]⟩) outerTy [] (.src eB)])
+    Red (XB outerTy) (.op (litN #[.store #[.member 2 1, .member 0 1] eB]) outerTy
+        [.val .void [], litOpen litName outerTy]) (memO [120, 0, 0, 0, 0, 0, 0, 0, 7])
+      (.op (litN #[.store #[.member 2 1, .member 0 1] eB]) outerTy
+        [.seqd (litN ⟨[.store #[.member 2 1, .member 0 1] eB]⟩) outerTy [] (.src eB), litOpen litName outerTy])
         (memO [120, 0, 0, 0, 0, 0, 0, 0, 7]) ∧
-    ∃ m', Red (XB outerTy) (.seqd (litN ⟨[.store #[.member 2 1, .member 0 1] eB]⟩) outerTy [] (.val (.int 2) []))
-        (memO [120, 0, 0, 0, 0, 0, 0, 0, 7]) (.val .void (bfInitFoot bfB 0 8)) m' ∧
+    ∃ m', Red (XB outerTy) (.op (litN #[.store #[.member 2 1, .member 0 1] eB]) outerTy
+        [.val .void [], .val (.int 2) []]) (memO [120, 0, 0, 0, 0, 0, 0, 0, 7])
+        (.op (litN ⟨[]⟩) outerTy [.val .void (bfInitFoot bfB 0 8)]) m' ∧
       Mem.BFRead m' bfB 0 8 m' (.int 2) ∧ Mem.BFRead m' bfA 0 8 m' (.int (-1)) ∧
       (m'.blocks 0).map (·.contents 0) = some (.int 120) :=
-  ⟨by decide, .litPickBF (pre := []) rfl rfl rfl, _,
-    .litStoreBF (z := 2) rfl rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
-      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl),
+  ⟨by decide, .litPickBF (i := 0) rfl rfl rfl rfl (slots_open slots_nil), _,
+    .litStoreBF (z := 2) rfl rfl rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
+      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) slots_nil,
     bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide), rfl⟩
 
 /-- **A zero step keeps the other bits of its bytes**: in a `struct S1`
@@ -263,40 +259,28 @@ literal whose byte 0 is 255 (`a` −1, `b` 31, as after the store of `b`,
 `(struct S1){.b = 31}`), the zero step of `a` makes `a` zero and leaves
 `b`, in the same byte, 31. -/
 theorem lit_bf_zero_keeps_neighbour :
-    ∃ m', Red (XB s1Ty) (.op (litN #[.zero #[.member 0 0]]) s1Ty [.val .void []]) (memB [255])
+    ∃ m', Red (XB s1Ty) (.op (litN #[.zero #[.member 0 0]]) s1Ty [.val .void [], litOpen litName s1Ty]) (memB [255])
       (.op (litN ⟨[]⟩) s1Ty [.val .void wA]) m' ∧
       Mem.BFRead m' bfA 0 0 m' (.int 0) ∧ Mem.BFRead m' bfB 0 0 m' (.int 31) :=
   ⟨_, .litZeroBF rfl rfl rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩
-      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl),
+      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) slots_nil,
     bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide)⟩
 
-/-- The zero steps of `struct S1`'s named members at `inner` (`zeroParts`:
-the unnamed zero-width bit-field, member 4, left out, 6.7.9p9). -/
-def innerParts : List InitStep :=
-  [.zero #[.member 2 1, .member 0 0], .zero #[.member 2 1, .member 0 1], .zero #[.member 2 1, .member 0 2],
-    .zero #[.member 2 1, .member 0 3], .zero #[.member 2 1, .member 0 5], .zero #[.member 2 1, .member 0 6]]
-
 /-- **Nested zero-filled bit-fields**, `(struct Outer){.c = 'x'}`: the
-zero step of `inner` (a structure) zeroes its bytes and splits into its
-named members' zero steps (`Red.litZeroSplit`), and the first of them,
-the bit-field `inner.a`, is taken by `Red.litZeroBF` at offset 8, with
-its footprint there. Here `inner` held GCC's `g1` bytes (`a` −1, `b` 7)
-before the split; the split makes them zero, and the zero step of `a`
-keeps `b` (in the same byte) zero. -/
+zero step of `inner` (a structure) zeroes all its 16 bytes at offset 8
+in one step (`Red.litZeroAgg`), its bit-fields `a` and `b` (sharing a
+byte) with them, the writes in the footprint byte by byte, and `c`
+before it kept. Here `inner` held GCC's `g1` bytes (`a` −1, `b` 7)
+before, as on a re-evaluation: no initialiser can see one zeroed and the
+other not (6.7.9p10, p21). -/
 theorem lit_bf_nested_zero :
-    zeroParts SemTestsBitfields.cs #[.member 2 1] s1Ty.ty = innerParts ∧
-    ∃ m₁, Red (XB outerTy) (.op (litN #[.zero #[.member 2 1]]) outerTy [.val .void []])
+    ∃ m', Red (XB outerTy) (.op (litN #[.zero #[.member 2 1]]) outerTy [.val .void [], litOpen litName outerTy])
         (memO ([120, 0, 0, 0, 0, 0, 0, 0] ++ SemTestsBitfields.gccS1))
-      (.op (litN ⟨innerParts⟩) outerTy [.val .void []]) m₁ ∧
-    ∃ m', Red (XB outerTy) (.op (litN ⟨innerParts⟩) outerTy [.val .void []]) m₁
-        (.op (litN ⟨innerParts.drop 1⟩) outerTy [.val .void (bfInitFoot bfA 0 8)]) m' ∧
+      (.op (litN ⟨[]⟩) outerTy [.val .void (byteWrites 0 8 16)]) m' ∧
       Mem.BFRead m' bfA 0 8 m' (.int 0) ∧ Mem.BFRead m' bfB 0 8 m' (.int 0) ∧
       (m'.blocks 0).map (·.contents 0) = some (.int 120) :=
-  ⟨rfl, _,
-    .litZeroSplit (n := 16) (off := 8) (sty := s1Ty) (b := 0) (rest := []) rfl rfl rfl rfl rfl rfl rfl rfl
-      (by decide) rfl, _,
-    .litZeroBF rfl rfl rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩
-      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl),
+  ⟨_, .litZeroAgg (n := 16) (off := 8) (sty := s1Ty) (b := 0) (rest := []) rfl rfl rfl rfl rfl rfl rfl rfl
+      (by decide) rfl slots_nil,
     bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide), rfl⟩
 
 /-! ### Values -/
@@ -305,10 +289,10 @@ theorem lit_bf_nested_zero :
 the frontend gives it without a conversion when it has the field's
 declared type), the field taking a value of its width, here 0. -/
 theorem lit_bf_indet_copied :
-    ∃ m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy [] (.val .undef [])) (memB [7])
-      (.val .void wA) m' ∧ Mem.BFRead m' bfA 0 0 m' (.int 0) :=
-  ⟨_, .litBFIndet (z := 0) rfl rfl bfs_a rfl ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
-      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl),
+    ∃ m', Red (XV bfsTy) (.op (litN #[.store #[.member 5 0] one]) bfsTy [.val .void [], .val .undef []]) (memB [7])
+      (.op (litN ⟨[]⟩) bfsTy [.val .void wA]) m' ∧ Mem.BFRead m' bfA 0 0 m' (.int 0) :=
+  ⟨_, .litBFIndet (z := 0) rfl rfl rfl bfs_a rfl ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
+      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) slots_nil,
     bfRead_ints rfl rfl (by decide)⟩
 
 /-- No step of a literal's store at `a` but the bit-field rules: `a` is
@@ -316,33 +300,42 @@ no subobject. -/
 theorem bfs_a_sub : subobject (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) bfsTy [.member 5 0] = none :=
   rfl
 
-/-- A value stored by the bit-field rules, at `a`: none from `v` if
-`Red.litStoreBF` and `Red.litBFIndet` have none. -/
+/-- A held value written by the bit-field rules, at `a`: no step from
+`v` if `Red.litStoreBF` and `Red.litBFIndet` have none. -/
 theorem bf_store_none (e : Ast.Expr) (v : Val) (m : Mem)
     (hs : ∀ b z m', v = .int z → BFInit m b 0 bfA → (bfFromFloat e = true → bfWrap bfA z = z) →
       m.BFWrite bfA b 0 z m' → False)
     (hi : bfIndetVal v = false) :
-    ¬ ∃ r' m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] e]⟩) bfsTy [] (.val v [])) m r' m' := by
+    ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.store #[.member 5 0] e]) bfsTy [.val .void [], .val v []]) m r' m' := by
   rintro ⟨r', m', h⟩
   cases h with
-  | logR hn => rcases hn with ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-  | valR hn => rcases hn with ⟨_, _, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-  | litStore _ hl hsub =>
+  | @litPick x steps hs ty fp m lv path e off sty i _ _ hsl => rcases i with _ | _ | i <;> simp [litOpen] at hsl
+  | @litPickBF x steps hs ty fp m lv path e off bf i _ _ hsl => rcases i with _ | _ | i <;> simp [litOpen] at hsl
+  | litStore _ hl hst hsub =>
     rw [el_bfs] at hl; cases hl
+    simp at hst; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hst
     exact bfNone hsub bfs_a_sub
-  | litStoreBF _ hl hbf hin hf hw =>
+  | litStoreBF _ hl hst hbf hin hf hw =>
     rw [el_bfs] at hl; cases hl
+    simp at hst; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hst
     cases hbf.symm.trans bfs_a
     exact hs _ _ _ rfl hin hf hw
-  | litBFIndet _ _ _ hv => rw [hi] at hv; cases hv
+  | litBFIndet _ _ _ _ hv => rw [hi] at hv; cases hv
+  | litZero _ _ hs => simp at hs
+  | litZeroAgg _ _ hs => simp at hs
+  | litString _ _ hs => simp at hs
+  | litZeroBF _ _ hs => simp at hs
 
-/-- **The missing value of a call is undefined** (6.9.1p12): the redex is
-in the slice and has no step (`Red.litStoreBF` stores an integer,
-`Red.litBFIndet` an indeterminate value). -/
+/-- **The missing value of a call is undefined** (6.9.1p12,
+`RedUB.litStoreBFUB`): `Red.litStoreBF` writes an integer,
+`Red.litBFIndet` an indeterminate value, and the held `.void` is
+neither. -/
 theorem lit_bf_void_ub :
-    RedInSlice T (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy [] (.val .void [])) ∧
-      ¬ ∃ r' m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy [] (.val .void [])) litMem r' m' :=
-  ⟨by simp [RedInSlice, RExpr.done], bf_store_none _ _ _ (fun _ _ _ h => by cases h) rfl⟩
+    RedUB (XV bfsTy) (.op (litN #[.store #[.member 5 0] one]) bfsTy [.val .void [], .val .void []]) litMem ∧
+      ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.store #[.member 5 0] one]) bfsTy [.val .void [], .val .void []])
+        litMem r' m' :=
+  ⟨.litStoreBFUB rfl rfl rfl bfs_a (fun ⟨_, _, h, _⟩ => by cases h) (fun h => by cases h) slots_nil,
+    (bf_store_none _ _ _ (fun _ _ _ h => by cases h) rfl)⟩
 
 /-- A `double` converted to `int a:3`'s declared type (`bfFromFloat`). -/
 def fltI : Ast.Expr := SemTestsBitfields.ex (.conv .assign
@@ -350,45 +343,49 @@ def fltI : Ast.Expr := SemTestsBitfields.ex (.conv .assign
 
 /-- **A floating initialiser that does not fit the field is undefined**
 (6.3.1.4p1, as `Step.initBFUB`): `(struct bfs){.a = 8.0}`, 8 not fitting
-`int a:3`, is in the slice and has no step. -/
+`int a:3`, has no write (`RedUB.litStoreBFUB`). -/
 theorem lit_bf_float_ub :
-    RedInSlice T (.seqd (litN ⟨[.store #[.member 5 0] fltI]⟩) bfsTy [] (.val (.int 8) [])) ∧
-      ¬ ∃ r' m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] fltI]⟩) bfsTy [] (.val (.int 8) [])) (memB [])
-        r' m' :=
-  ⟨by simp [RedInSlice, RExpr.done],
-    bf_store_none _ _ _ (fun _ _ _ h _ hf _ => by cases h; exact absurd (hf rfl) (by decide)) rfl⟩
+    RedUB (XV bfsTy) (.op (litN #[.store #[.member 5 0] fltI]) bfsTy [.val .void [], .val (.int 8) []]) (memB []) ∧
+      ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.store #[.member 5 0] fltI]) bfsTy [.val .void [], .val (.int 8) []])
+        (memB []) r' m' :=
+  ⟨.litStoreBFUB rfl rfl rfl bfs_a
+      (fun ⟨_, _, h, _, hf, _⟩ => by cases h; exact absurd (hf rfl) (by decide)) (fun h => by cases h) slots_nil,
+    (bf_store_none _ _ _ (fun _ _ _ h _ hf _ => by cases h; exact absurd (hf rfl) (by decide)) rfl)⟩
 
 /-- **A floating initialiser that fits the field is stored**: `(struct
 bfs){.a = 3.75}`, converted (truncated, 6.3.1.4p1) to 3, which fits `int
 a:3`, stores 3. -/
 theorem lit_bf_float_fits :
-    ∃ m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] fltI]⟩) bfsTy [] (.val (.int 3) [])) (memB [])
-      (.val .void wA) m' ∧ Mem.BFRead m' bfA 0 0 m' (.int 3) :=
-  ⟨_, .litStoreBF (z := 3) rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
-      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl),
+    ∃ m', Red (XV bfsTy) (.op (litN #[.store #[.member 5 0] fltI]) bfsTy [.val .void [], .val (.int 3) []]) (memB [])
+      (.op (litN ⟨[]⟩) bfsTy [.val .void wA]) m' ∧ Mem.BFRead m' bfA 0 0 m' (.int 3) :=
+  ⟨_, .litStoreBF (z := 3) rfl rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
+      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) slots_nil,
     bfRead_ints rfl rfl (by decide)⟩
 
 /-- **The footprints of the steps taken and of the value are kept**: the
-store of `(struct bfs){.a = i++}` ends with the footprint before it
-(here a settled read of `i`), the value's (the write of `i++`, which
-stays unsettled, so it still conflicts with an unsequenced read of `i`
-beside the literal, 6.5p2), and the field's write. -/
+evaluation of `(struct bfs){.a = i++}`'s store keeps the footprint
+before it (here a settled read of `i`) and adds the value's (the write
+of `i++`, which stays unsettled, so it still conflicts with an
+unsequenced read of `i` beside the literal, 6.5p2), and its write adds
+the field's. -/
 def fpI : Footprint := [⟨false, 1, 0, 4, true, false, false, .plain⟩]
 def fpInc : Footprint := [⟨false, 1, 0, 4, false, false, false, .plain⟩, ⟨true, 1, 0, 4, false, false, false, .plain⟩]
 
 theorem lit_bf_store_keeps_fp :
-    ∃ m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy fpI (.val (.int 0) fpInc)) (memB [])
-      (.val .void (fpI ++ fpInc ++ wA)) m' :=
-  ⟨_, .litStoreBF (z := 0) rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
-      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl)⟩
+    Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy fpI (.val (.int 0) fpInc)) (memB [])
+      (.op (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy [.val (.int 0) (fpI ++ fpInc)]) (memB []) ∧
+    ∃ m', Red (XV bfsTy) (.op (litN #[.store #[.member 5 0] one]) bfsTy [.val .void (fpI ++ fpInc), .val (.int 0) []])
+      (memB []) (.op (litN ⟨[]⟩) bfsTy [.val .void (fpI ++ fpInc ++ wA)]) m' :=
+  ⟨.litEval, _, .litStoreBF (z := 0) rfl rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
+      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) slots_nil⟩
 
 /-- **An integer initialiser is reduced modulo `2 ^ width`** (GCC's
 choice for a signed field, 6.3.1.3p3): `(struct bfs){.a = 8}` stores 0. -/
 theorem lit_bf_int_wraps :
-    ∃ m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy [] (.val (.int 8) [])) (memB [])
-      (.val .void wA) m' ∧ Mem.BFRead m' bfA 0 0 m' (.int 0) :=
-  ⟨_, .litStoreBF (z := 8) rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
-      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl),
+    ∃ m', Red (XV bfsTy) (.op (litN #[.store #[.member 5 0] one]) bfsTy [.val .void [], .val (.int 8) []]) (memB [])
+      (.op (litN ⟨[]⟩) bfsTy [.val .void wA]) m' ∧ Mem.BFRead m' bfA 0 0 m' (.int 0) :=
+  ⟨_, .litStoreBF (z := 8) rfl rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
+      (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) slots_nil,
     bfRead_ints rfl rfl (by decide)⟩
 
 /-- A 2-byte block: room for `a`'s byte, not for its 4-byte unit. -/
@@ -402,29 +399,30 @@ theorem noBFInit_small (b : BlockId) : ¬ BFInit memSmall b 0 bfA := by
   · simp [memSmall, SemTests.mem1, h] at hb
 
 /-- **A store whose unit is beyond the object is undefined** (`BFInit`,
-as `Step.initBFUB`): in the slice, no step. The frontend's layouts never
-give it. -/
+as `Step.initBFUB`; `RedUB.litStoreBFUB`): no write. The frontend's
+layouts never give it. -/
 theorem lit_bf_store_bounds_ub :
-    RedInSlice T (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy [] (.val (.int 1) [])) ∧
-      ¬ ∃ r' m', Red (XV bfsTy) (.seqd (litN ⟨[.store #[.member 5 0] one]⟩) bfsTy [] (.val (.int 1) [])) memSmall
-        r' m' :=
-  ⟨by simp [RedInSlice, RExpr.done], bf_store_none _ _ _ (fun b _ _ _ hin _ _ => noBFInit_small b hin) rfl⟩
+    RedUB (XV bfsTy) (.op (litN #[.store #[.member 5 0] one]) bfsTy [.val .void [], .val (.int 1) []]) memSmall ∧
+      ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.store #[.member 5 0] one]) bfsTy [.val .void [], .val (.int 1) []])
+        memSmall r' m' :=
+  ⟨.litStoreBFUB rfl rfl rfl bfs_a (fun ⟨_, _, _, hin, _⟩ => noBFInit_small 0 hin) (fun h => by cases h) slots_nil,
+    (bf_store_none _ _ _ (fun b _ _ _ hin _ _ => noBFInit_small b hin) rfl)⟩
 
 /-- **A zero step whose unit is beyond the object is stuck**, as
 `Step.initZeroBF` is: not in the slice, and no step. -/
 theorem lit_bf_zero_bounds_stuck :
-    ¬ RedInSlice T (.op (litN #[.zero #[.member 5 0]]) bfsTy [.val .void []]) ∧
-      ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.zero #[.member 5 0]]) bfsTy [.val .void []]) memSmall r' m' := by
+    ¬ RedInSlice T (.op (litN #[.zero #[.member 5 0]]) bfsTy [.val .void [], o]) ∧
+      ¬ ∃ r' m', Red (XV bfsTy) (.op (litN #[.zero #[.member 5 0]]) bfsTy [.val .void [], o]) memSmall r' m' := by
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
-  | litPick _ hs => obtain ⟨-, h, -⟩ := single_eq hs; cases h
-  | litPickBF _ hs => obtain ⟨-, h, -⟩ := single_eq hs; cases h
+  | @litPick x steps hs ty fp m lv path e off sty i _ hst => rcases i with _ | i <;> simp at hst
+  | @litPickBF x steps hs ty fp m lv path e off bf i _ hst => rcases i with _ | i <;> simp at hst
   | litZero _ hl hs hsub =>
     rw [el_bfs] at hl; cases hl
     simp at hs; obtain ⟨rfl, rfl⟩ := hs
     exact bfNone hsub bfs_a_sub
-  | litZeroSplit _ hl hs hsub =>
+  | litZeroAgg _ hl hs hsub =>
     rw [el_bfs] at hl; cases hl
     simp at hs; obtain ⟨rfl, rfl⟩ := hs
     exact bfNone hsub bfs_a_sub
@@ -445,24 +443,25 @@ none for it; its write would be a volatile access, *Volatile accesses*),
 and the node is not in the slice: stuck, not undefined. (Such a literal
 has no start either, `VolPart`.) -/
 theorem lit_bf_volatile_stuck (e : Ast.Expr) (m : Mem) :
-    ¬ RedInSlice T (.op (litN #[.store #[.member 1 0] e]) s1VolTy [.val .void []]) ∧
-      ¬ ∃ r' m', Red (XB s1VolTy) (.op (litN #[.store #[.member 1 0] e]) s1VolTy [.val .void []]) m r' m' := by
+    ¬ RedInSlice T (.op (litN #[.store #[.member 1 0] e]) s1VolTy [.val .void [], litOpen litName s1VolTy]) ∧
+      ¬ ∃ r' m', Red (XB s1VolTy) (.op (litN #[.store #[.member 1 0] e]) s1VolTy
+        [.val .void [], litOpen litName s1VolTy]) m r' m' := by
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
   have el : (XB s1VolTy).act.localVar litName = some (lvOf s1VolTy) := rfl
   cases h with
-  | litPick hl hs _ hsub =>
+  | @litPick x steps hs ty fp m lv path e' off sty i hl hst _ _ hsub =>
     rw [el] at hl; cases hl
-    obtain ⟨rfl, hs, rfl⟩ := single_eq hs
-    simp at hs; obtain ⟨rfl, rfl⟩ := hs
+    rcases i with _ | i <;> simp at hst
+    obtain ⟨rfl, rfl⟩ := hst
     exact bfNone hsub rfl
-  | litPickBF hl hs hbf =>
+  | @litPickBF x steps hs ty fp m lv path e' off bf i hl hst _ hbf =>
     rw [el] at hl; cases hl
-    obtain ⟨rfl, hs, rfl⟩ := single_eq hs
-    simp at hs; obtain ⟨rfl, rfl⟩ := hs
+    rcases i with _ | i <;> simp at hst
+    obtain ⟨rfl, rfl⟩ := hst
     exact bfNone hbf rfl
   | litZero _ _ hs => simp at hs
-  | litZeroSplit _ _ hs => simp at hs
+  | litZeroAgg _ _ hs => simp at hs
   | litString _ _ hs => simp at hs
   | litZeroBF _ _ hs => simp at hs
 
@@ -470,9 +469,8 @@ theorem lit_bf_volatile_stuck (e : Ast.Expr) (m : Mem) :
 an update of the literal's own field (`BFClash` looks at unsettled
 writes), so `++((struct bfs){.a = 1}).a` is defined, and, as
 footprints, they still conflict with a read of the field (`Conflict`
-counts settled accesses, 6.5p2). `struct bfs`'s literal is never
-evaluated again (`oneStep`); the conflict on a reachable re-evaluation
-is `lit_bf_reeval_alias_ub`'s. -/
+counts settled accesses, 6.5p2); the conflict on a re-evaluation is
+`lit_bf_reeval_alias_ub`'s. -/
 theorem lit_bf_settled :
     ¬ BFClash wA bfA 0 0 ∧ Conflict wA (bfFoot bfA false 0 0) := by
   decide
@@ -578,27 +576,26 @@ theorem noMis_f : ¬ MisalignedPart XF.L.target (XF.L.comps XF.act.unit) fTy := 
     · cases hm
 
 /-- **A literal evaluated again whose one bit-field store fills it
-starts** (C17 6.5.2.5p15, as `while (((struct F){.a = ++n}).a < 2)`): its
-object is not fresh (`SemTestsCompLit.oldMem`, every byte 1), but the
-store covers it (`oneStep`), so the start keeps the earlier instance's
-bytes (the field is not cleared before its initialiser is evaluated), and
-the store writes the new value, 2. -/
+starts** (C17 6.5.2.5p15, as `while (((struct F){.a = ++n}).a < 2)`)
+over the earlier instance's bytes (`SemTestsCompLit.oldMem`, every byte
+1), keeping them (the field is not cleared before its initialiser is
+evaluated), and the store writes the new value, 2. -/
 theorem lit_bf_reeval_full :
     Red XF (litSrc fTy #[.store #[.member 0 0] one]) SemTestsCompLit.oldMem
-        (.op (litN #[.store #[.member 0 0] one]) fTy [.val .void []])
+        (.op (litN #[.store #[.member 0 0] one]) fTy [.val .void [], litOpen litName fTy])
         (SemTestsCompLit.oldMem.update 0 (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .int 1)) 0
           (List.replicate 4 (.int 1)))) ∧
-    ∃ m', Red XF (.seqd (litN ⟨[.store #[.member 0 0] one]⟩) fTy [] (.val (.int 2) [])) SemTestsCompLit.oldMem
-        (.val .void (bfInitFoot bfF32 0 0)) m' ∧ Mem.BFRead m' bfF32 0 0 m' (.int 2) := by
-  refine ⟨?_, _, .litStoreBF (z := 2) rfl rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
-      (.mk (fill := [0, 0, 0, 0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl), bfRead_ints rfl rfl (by decide)⟩
+    ∃ m', Red XF (.op (litN #[.store #[.member 0 0] one]) fTy [.val .void [], .val (.int 2) []]) SemTestsCompLit.oldMem
+        (.op (litN ⟨[]⟩) fTy [.val .void (bfInitFoot bfF32 0 0)]) m' ∧ Mem.BFRead m' bfF32 0 0 m' (.int 2) := by
+  refine ⟨?_, _, .litStoreBF (z := 2) rfl rfl rfl rfl ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
+      (.mk (fill := [0, 0, 0, 0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl) slots_nil, bfRead_ints rfl rfl (by decide)⟩
   have h := Red.litStartAgg (X := XF) (x := litName) (steps := #[.store #[.member 0 0] one]) (ty := fTy)
     (cat := .lvalue) (loc := default) (m := SemTestsCompLit.oldMem) (b := 0) (lv := lvOf fTy) (n := 4)
     (blk := SemTestsMemcpy.obj16 (fun _ => .int 1)) rfl rfl rfl noVol_f (.inr noConst_f) rfl rfl rfl (by decide)
-    (.inr (by decide)) noMis_f (SemTestsCompLit.noShared1 _)
-    (SemTestsCompLit.noRange1 _ fun _ _ h => by cases h; intro _ _ _ _ _ h; cases h) noFlex_f
+    noMis_f (SemTestsCompLit.noRange1 _ fun _ _ h => by cases h; intro _ _ _ _ _ h; cases h) noFlex_f
   have e : ((List.range 4).map fun j =>
-      if stepsCover XF.L.target (XF.L.comps XF.act.unit) (lvOf fTy).type [.store #[.member 0 0] one] j then
+      if stepsCover XF.L.target (XF.L.comps XF.act.unit) (lvOf fTy).type [.store #[.member 0 0] one] j ||
+        (SemTestsMemcpy.obj16 (fun _ => .int 1)).contents j != .undef then
         (SemTestsMemcpy.obj16 (fun _ => .int 1)).contents j else .int 0) = List.replicate 4 (.int 1) := by
     decide
   rw [e] at h
@@ -734,16 +731,16 @@ member's** (6.7.9p23): `(struct H){.x = 7, .a = 2}`, its steps in the
 frontend's layout order, `x` then `a`, with distinct values, starts and
 then evaluates the store of `a` first, `x`'s left pending. -/
 theorem lit_bf_pick_after_start :
-    ∃ m₁, Red XH (litSrc hTy stH) litMem (.op (litN stH) hTy [.val .void []]) m₁ ∧
-      Red XH (.op (litN stH) hTy [.val .void []]) m₁
-        (.op (litN ⟨[.store #[.member 2 0] SemTestsCompLit.seven]⟩) hTy
-          [.seqd (litN ⟨[.store #[.member 2 1] two]⟩) hTy [] (.src two)]) m₁ :=
+    ∃ m₁, Red XH (litSrc hTy stH) litMem (.op (litN stH) hTy [.val .void [], litOpen litName hTy, litOpen litName hTy])
+        m₁ ∧
+      Red XH (.op (litN stH) hTy [.val .void [], litOpen litName hTy, litOpen litName hTy]) m₁
+        (.op (litN stH) hTy
+          [.seqd (litN ⟨[.store #[.member 2 1] two]⟩) hTy [] (.src two), litOpen litName hTy, litOpen litName hTy]) m₁ :=
   ⟨_, .litStartAgg (n := 8) (blk := SemTestsMemcpy.obj16 (fun _ => .undef)) rfl rfl rfl noVol_h
-      (.inr noConst_h) rfl rfl rfl (by decide) (.inl fun _ _ => rfl) noMis_h
-      (noShared2 _ _ fun _ _ _ _ h₁ h₂ => by cases h₁; cases h₂; intro h; cases h)
+      (.inr noConst_h) rfl rfl rfl (by decide) noMis_h
       (noRange2 _ _ fun st hst p e h => by rcases hst with rfl | rfl <;> cases h <;> intro _ _ _ _ _ h <;> cases h)
       noFlex_h,
-    .litPickBF (pre := [.store #[.member 2 0] SemTestsCompLit.seven]) rfl rfl rfl⟩
+    .litPickBF (i := 1) rfl rfl rfl rfl (slots_open (slots_open slots_nil))⟩
 
 /-- **A field with bytes it fills and bytes it shares**, `struct M`'s
 `a`: only byte 1 is covered by its step (`stepsCover`), and its
