@@ -336,19 +336,21 @@ int main(int argc, char **argv) {
     }
     /* A real operand takes part as a real value (lean-c-frontend
        docs/AST.md, *Complex arithmetic*): z * x and x * z part by part,
-       z / x part by part, x / z as (x + 0i) / z, and + and - on the real
-       part only. */
+       z / x part by part, x / z as (x + 0i) / z, and + and - (in both
+       orders) on the real part only. */
     {
       volatile double xr = c;
       double _Complex m1 = p * (double)xr, m2 = (double)xr * p, m3 = p / (double)xr, m4 = (double)xr / p;
-      double _Complex m5 = p + (double)xr, m6 = (double)xr - p;
-      double ex[12], dx, dy;
+      double _Complex m5 = p + (double)xr, m6 = (double)xr - p, m7 = (double)xr + p, m8 = p - (double)xr;
+      double ex[16], dx, dy;
       ex[0] = a * xr; ex[1] = b * xr; ex[2] = xr * a; ex[3] = xr * b; ex[4] = a / xr; ex[5] = b / xr;
       cdiv64(xr, 0.0, a, b, &dx, &dy); ex[6] = dx; ex[7] = dy;
       ex[8] = a + xr; ex[9] = b; ex[10] = xr - a; ex[11] = -b;
-      double got[12] = {__real__ m1, __imag__ m1, __real__ m2, __imag__ m2, __real__ m3, __imag__ m3,
-                        __real__ m4, __imag__ m4, __real__ m5, __imag__ m5, __real__ m6, __imag__ m6};
-      for (int k = 0; k < 12; k += 2)
+      ex[12] = xr + a; ex[13] = b; ex[14] = a - xr; ex[15] = b;
+      double got[16] = {__real__ m1, __imag__ m1, __real__ m2, __imag__ m2, __real__ m3, __imag__ m3,
+                        __real__ m4, __imag__ m4, __real__ m5, __imag__ m5, __real__ m6, __imag__ m6,
+                        __real__ m7, __imag__ m7, __real__ m8, __imag__ m8};
+      for (int k = 0; k < 16; k += 2)
         if (!same64(ex[k], got[k]) || !(k >= 8 ? raw64(ex[k + 1], got[k + 1]) : same64(ex[k + 1], got[k + 1]))) {
           if (bad[4]++ < 5) printf("double mixed %d: %a %a with %a: compiler %a %a, profile %a %a\n", k / 2, a, b, (double)xr,
                                    got[k], got[k + 1], ex[k], ex[k + 1]);
@@ -373,14 +375,16 @@ int main(int argc, char **argv) {
     {
       volatile float xr = fc;
       float _Complex m1 = fp * (float)xr, m2 = (float)xr * fp, m3 = fp / (float)xr, m4 = (float)xr / fp;
-      float _Complex m5 = fp + (float)xr, m6 = (float)xr - fp;
-      float ex[12], dx, dy;
+      float _Complex m5 = fp + (float)xr, m6 = (float)xr - fp, m7 = (float)xr + fp, m8 = fp - (float)xr;
+      float ex[16], dx, dy;
       ex[0] = fa * xr; ex[1] = fb * xr; ex[2] = xr * fa; ex[3] = xr * fb; ex[4] = fa / xr; ex[5] = fb / xr;
       cdiv32(xr, 0.0f, fa, fb, &dx, &dy); ex[6] = dx; ex[7] = dy;
       ex[8] = fa + xr; ex[9] = fb; ex[10] = xr - fa; ex[11] = -fb;
-      float got[12] = {__real__ m1, __imag__ m1, __real__ m2, __imag__ m2, __real__ m3, __imag__ m3,
-                       __real__ m4, __imag__ m4, __real__ m5, __imag__ m5, __real__ m6, __imag__ m6};
-      for (int k = 0; k < 12; k += 2)
+      ex[12] = xr + fa; ex[13] = fb; ex[14] = fa - xr; ex[15] = fb;
+      float got[16] = {__real__ m1, __imag__ m1, __real__ m2, __imag__ m2, __real__ m3, __imag__ m3,
+                       __real__ m4, __imag__ m4, __real__ m5, __imag__ m5, __real__ m6, __imag__ m6,
+                       __real__ m7, __imag__ m7, __real__ m8, __imag__ m8};
+      for (int k = 0; k < 16; k += 2)
         if (!same32(ex[k], got[k]) || !(k >= 8 ? raw32(ex[k + 1], got[k + 1]) : same32(ex[k + 1], got[k + 1]))) {
           if (bad[5]++ < 5) printf("float mixed %d: %a %a with %a: compiler %a %a, profile %a %a\n", k / 2, fa, fb, (float)xr,
                                    got[k], got[k + 1], ex[k], ex[k + 1]);
@@ -388,9 +392,9 @@ int main(int argc, char **argv) {
     }
   }
   int fail = fixed_bad != 0;
-  /* The mixed groups check six operations on each quadruple. */
+  /* The mixed groups check eight operations on each quadruple. */
   for (int m = 0; m < 6; m++) {
-    printf("%s: %ld mismatches of %ld\n", name[m], bad[m], m >= 4 ? 6 * n : n);
+    printf("%s: %ld mismatches of %ld\n", name[m], bad[m], m >= 4 ? 8 * n : n);
     fail |= bad[m] != 0;
   }
   return fail;

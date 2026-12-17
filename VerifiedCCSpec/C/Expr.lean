@@ -199,22 +199,24 @@ structure Touch where
 /-- Whether the lvalue `e` designates a part of a complex object:
 `__real__` or `__imag__`, a statement expression whose value is one
 (a GNU lvalue statement expression, which `Step.stmtExprLoc` leaves for
-the enclosing expression to access), or `*&e` of one, which designates
-what `e` does (C11 6.5.3.2p4 and its footnote). -/
+the enclosing expression to access), or `*&e` or `*(&e + 0)` of one,
+which designate what `e` does (C11 6.5.3.2p4 and its footnote, 6.5.6p8). -/
 def isPartLv : Ast.Expr → Bool
   | .mk (.complexPart ..) _ _ _ => true
   | .mk (.stmtExpr _ _ (some v)) _ _ _ => isPartLv v
   | .mk (.deref (.mk (.addrOf v) _ _ _) _) _ _ _ => isPartLv v
+  | .mk (.deref (.mk (.ptrAdd (.mk (.addrOf v) _ _ _) (.mk (.intConst 0) _ _ _) _ _) _ _ _) _) _ _ _ => isPartLv v
   | _ => false
 
 /-- Whether the lvalue `e` is a member designator (`s.m`, `p->m`), a
-statement expression whose value is one, or `*&e` of one, which
-designates the object `e` does (C11 6.5.3.2p4 and its footnote;
-`Red.complexPartLoc`). -/
+statement expression whose value is one, or `*&e` or `*(&e + 0)` of
+one, which designate the object `e` does (C11 6.5.3.2p4 and its
+footnote, 6.5.6p8; `Red.complexPartLoc`). -/
 def isMemberLv : Ast.Expr → Bool
   | .mk (.member ..) _ _ _ => true
   | .mk (.stmtExpr _ _ (some v)) _ _ _ => isMemberLv v
   | .mk (.deref (.mk (.addrOf v) _ _ _) _) _ _ _ => isMemberLv v
+  | .mk (.deref (.mk (.ptrAdd (.mk (.addrOf v) _ _ _) (.mk (.intConst 0) _ _ _) _ _) _ _ _) _) _ _ _ => isMemberLv v
   | _ => false
 
 /-- The kind of an access of chunk `c` through the lvalue `e`. -/

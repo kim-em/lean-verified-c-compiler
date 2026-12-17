@@ -81,8 +81,11 @@ between `float`, `double` and the integer types; between `float
 _Complex` or `double _Complex` and each other, those real types or the
 integer types, as for `assign`, while under `usualArith` a complex
 operand converts only to a complex type, never discarding an imaginary
-part, and a real operand stays real, though it may widen to another real
-type (`float x + double _Complex z` converts `x` to `double`), 6.3.1.8p1;
+part, and for `+`, `-`, `*` and `/` a real operand stays real, though it
+may widen to another real type (`float x + double _Complex z` converts
+`x` to `double`), 6.3.1.8p1, while for `==`, `!=` and the arms of `?:`
+it converts to the complex type (`z == x`, `c ? z : x`; 6.5.9p4,
+6.5.15p5);
 *Complex types*, though the intake refuses complex types; and a `cast` to the
 operand's own pointer or structure type: *Small constructs*), `toBool`,
 `nullToPointer`, `pointerToInt`, `intToPointer`, `pointerToPointer`,
@@ -2004,7 +2007,10 @@ results are those of a GCC-compiled program in the profile's dialect.
   signalling NaNs included), nor on the fixed
   quotients of `gcc_boundaries`, `nan_sign_scaled` and
   `annexG_f32_overflow` and `mixed_vs_complex`, which it checks first,
-  nor on the parts that `z + x`, `z - x` and `x - z` copy or negate
+  nor on the eight mixed operations of each quadruple (`z * x`, `x *
+  z`, `z / x`, `x / z`, and `z + x`, `x + z`, `z - x`, `x - z` in both
+  orders, whose real part is computed and whose imaginary part is
+  copied or negated), nor on the parts that those copy or negate
   (compared bit for bit, a signalling and a quiet NaN with a payload in
   each format: `sub_copy_table`). The profile entry as
   written had 2245 mismatches on the quadruples, as sampled before the
@@ -2120,7 +2126,7 @@ defined:
 * compound assignment with a complex kind (`y *= z`), and atomic complex
   objects (as every atomic object here): no rule (`slice_nodes`). A
   part is a floating lvalue, so for a non-volatile `z`, `__real__ z +=
-  1.0` and `__imag__ z++` are floating compound assignments (`Red.fcompound`, `Red.fincDec`,
+  1.0` and `(__imag__ z)++` are floating compound assignments (`Red.fcompound`, `Red.fincDec`,
   *Floating compound assignment and `++`/`--`*) whose accesses are
   `.part` touches (`touchKind`), conflicting with an unsequenced access
   of the whole of `z` as any other part access does. For a volatile `z`

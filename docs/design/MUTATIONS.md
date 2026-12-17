@@ -2864,6 +2864,8 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-member-stmtexpr` | C/Expr | isMemberLv: a statement expression whose value is a member is not a member operand | C/SemTestsComplex `complexPart_packed_stmtExpr` | not measured |
 | `cx-member-derefaddr` | C/Expr | isMemberLv: `*&` of a member is not a member operand | C/SemTestsComplex `complexPart_packed_derefAddr` | not measured |
 | `cx-part-derefaddr` | C/Expr | isPartLv: `*&` of a complex part is not a part | C/SemTestsComplex `derefAddr_part_touch` | not measured |
+| `cx-part-ptradd0` | C/Expr | isPartLv: `*(&e + 0)` of a complex part is not a part | C/SemTestsComplex `frontend_member_part_forms` | not measured |
+| `cx-member-ptradd0` | C/Expr | isMemberLv: `*(&e + 0)` of a member is not a member operand | C/SemTestsComplex `frontend_member_part_forms` | not measured |
 | `cx-zero-nested` | C/Expr | cplxElemSize: an array of complex objects is zeroed byte by byte | C/SemTestsComplex `lit_cplx_zero_nested` | not measured |
 | `cx-div-target` | C/Complex | CplxOpOk: a double _Complex quotient is in the slice on every target | C/SemTestsComplex `cplx_div_target` | not measured |
 | `cx-div-real` | C/Complex | CplxOpOk: a double _Complex quotient by a real value is outside the slice off x86-64 | C/SemTestsComplex `cplx_div_target` | not measured |

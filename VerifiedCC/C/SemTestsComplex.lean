@@ -1596,11 +1596,11 @@ theorem cplx_store_touches (X : Ctx) (hX : X.L.target = T) (r : Ast.Expr) :
   exact ⟨⟨m', .assign rfl ha noConflict_nil hs (nc _)⟩,
     ⟨_, .assign rfl hp noConflict_nil (.mk hres rfl rfl rfl) (nc _)⟩⟩
 
-/-- `__real__ z += 1.5` and `__imag__ z++` (a part of `double` format
+/-- `__real__ z += 1.5` and `(__imag__ z)++` (a part of `double` format
 holding `+0.0`, at offset 0 of block 0): the floating compound
 assignment and `++` read and write the part as `part` touches
 (`Red.fcompound`, `Red.fincDec` with `touchKind`), so `z + (__real__ z
-+= 1.5)` and `z + __imag__ z++` conflict as `part_conflicts` shows. -/
++= 1.5)` and `z + (__imag__ z)++` conflict as `part_conflicts` shows. -/
 theorem cplx_part_update_touches :
     (∃ m', Red SemTests.ctxA (.op (.compoundAssign .add .double (ex (.complexPart false zLv) dblTy)
         (SemTestsFltCompound.rvy dblTy) dblTy .usualArith .assign false) dblTy
@@ -1623,7 +1623,7 @@ theorem cplx_part_update_touches :
     ⟨m'', .fincDec (r := .f64 SemTestsFltCompound.one64) rfl rfl rfl SemTestsFltCompound.load_d
       (.f64 rfl (by decide +kernel)) hs' (nc _ _ rfl)⟩⟩
 
-/-- `__imag__ z = 3.0` (or the store of `__imag__ z++`, `Red.fincDec`) on
+/-- `__imag__ z = 3.0` (or the store of `(__imag__ z)++`, `Red.fincDec`) on
 a `double _Complex z` holding `1 + 2i`: `__imag__ z` is the `double` at
 offset 8 (`complexPart_lvalue`), and storing `3.0` there leaves the real
 part, so `z` reads back as `1 + 3i`. -/
@@ -1996,6 +1996,57 @@ theorem frontend_vol_part : True := by
         | some e => throwError m!"shape {shape e}"
         | none => throwError m!"no return"
       | _ => throwError m!"no f"
+  trivial
+
+/-- The returned expression of `f`. -/
+def retExpr (src : String) : Except String Ast.Expr :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => match p.functions.toList.find? (·.name == "f") with
+    | some { body := some { body := .block _ ss, .. }, .. } =>
+      match ss.toList.findSome? fun | .ret (some e) => some e | _ => none with
+      | some e => .ok e
+      | none => .error "no return"
+    | _ => .error "no function f with a block body"
+
+/-- The operand of the first `__real__`/`__imag__` of `e`, under address
+and value conversions. -/
+partial def partOperand (e : Ast.Expr) : Option Ast.Expr :=
+  match e.node with
+  | .complexPart _ x => some x
+  | .addrOf x => partOperand x
+  | .conv _ x _ _ => partOperand x
+  | _ => none
+
+/-- The lvalue a value conversion reads. -/
+def readLv (e : Ast.Expr) : Option Ast.Expr :=
+  match e.node with
+  | .conv .lvalue x _ _ => some x
+  | _ => none
+
+/-- From C source, the forms `isMemberLv` and `isPartLv` recognise as the
+frontend gives them: for a packed `s` with `double _Complex z` at offset
+1, the operand of `&__imag__ s.z`, `&__imag__ *&s.z` and `&__imag__
+*(&s.z + 0)` is a member (`complexPart_packed_member`), and the lvalue
+read by `*&__real__ z` and `*(&__real__ z + 0)` is a part (6.5.3.2p4,
+6.5.6p8: each designates what `s.z` or `__real__ z` does). Through a
+pointer object (`*p`) neither is. -/
+theorem frontend_member_part_forms : True := by
+  run_tac do
+    let pre := "struct __attribute__((packed)) S { char c; double _Complex z; } s; "
+    for (body, want) in [("&__imag__ s.z", true), ("&__imag__ *&s.z", true), ("&__imag__ *(&s.z + 0)", true),
+        ("&__imag__ *p", false)] do
+      match retExpr (pre ++ s!"double *f(double _Complex *p) \{ return {body}; }") with
+      | .ok e => match partOperand e with
+        | some x => unless isMemberLv x == want do throwError m!"{body}: isMemberLv {!want}"
+        | none => throwError m!"{body}: no part"
+      | .error err => throwError m!"{body}: {err}"
+    for (body, want) in [("__real__ z", true), ("*&__real__ z", true), ("*(&__real__ z + 0)", true), ("*q", false)] do
+      match retExpr s!"double f(double _Complex z, double *q) \{ return {body}; }" with
+      | .ok e => match readLv e with
+        | some x => unless isPartLv x == want do throwError m!"{body}: isPartLv {!want}"
+        | none => throwError m!"{body}: no read"
+      | .error err => throwError m!"{body}: {err}"
   trivial
 
 end Frontend
