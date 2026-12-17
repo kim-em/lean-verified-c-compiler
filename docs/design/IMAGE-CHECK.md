@@ -95,8 +95,13 @@ covers every call to `sym` reached from a matching startup
 (`ImageStart`) through a prefix with no contract violation by the
 environment, where the call's entry state is related to the source
 call's by the boundary relation (`Abi.EvMatch`, decision 50). For such a
-call, under the environment-progress premise, the image does one of four
-things:
+call, under the environment-progress premise, the image's invocation,
+through its own return or process end and including its nested
+callbacks, has a trace that the boundary relation matches with a source
+invocation's trace meeting the specification's trace predicates (the
+allocator observations #236's first exit requires on normal returns, so
+a `reuses` claim transfers, and the trace-dependent process ends), and
+it does one of four things:
 - returns as specified;
 - ends the process as the specification permits;
 - ends in a witnessed stack-exhaustion fault (*Finite stack*). A
@@ -177,12 +182,17 @@ environment-progress premise to the source side.
 common `Inv` (top-level and nested entries alike), and from either the
 environment's unreachability of the storage `Inv` depends on (no
 address of it escapes) or a proof that every environment transition
-between entries preserves or re-establishes `Inv` (the top-level
-`envStep` turns after a call returns, the pending-call steps before a
-callback, and the memory operations each `callIn` and callback entry
-carries), it derives the call-safety premise and the image guarantee.
+between entries preserves or re-establishes `Inv`, it derives the call-safety premise and the image guarantee.
 A function whose safety depends on a private divisor set by an earlier
-call keeps its proof at the image.
+call keeps its proof at the image. With only #36's snapshot part, there
+is no separate top-level environment turn: with no pending call,
+`Open.lts` bundles intervening environment effects into the operations
+of the next `callIn`, `exit` or `abort`
+(`VerifiedCCSpec/Target/X64/Open.lean`). So the transitions this form
+quantifies over are the pending-call steps before a callback and each
+entry's bundled memory operations, with `Inv` required at the modelled
+entry after them; preservation across separate top-level turns
+(`envStep`) comes with the full FOLLOWUP-7 lift.
 
 `toImage` is sequential (the compiler's sequential target).
 
@@ -217,8 +227,13 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   shows was read, under a system root of the manifest. The record keeps
   only the manifest's digest, not the roots' `system` flags, so the
   intake inputs carry the manifest itself (its canonical form, whose
-  SHA-256 must equal the record's `manifest`), and the proof identity
-  and replay cover it. The classification is then a function of the
+  SHA-256 must equal the record's `manifest`), which replay validates
+  as provenance (it is not part of the proof identity, section 6). A
+  location's path is the lookup path, which can differ from the file's
+  canonical identity (a system include `<./h.h>` gives `sys/./h.h`
+  where the identity is `sys/h.h`), so the classification maps each
+  location through the record's lookup-to-identity observations, not
+  by comparing the path with identities directly. The classification is then a function of the
   frozen literal and that manifest, so it replays exactly. Its
   limitation is `#line`: a user file can give a definition a system
   header's presumed name, and it is then classified as system: pruned if
@@ -269,7 +284,12 @@ per-symbol sections (#236) give them their meaning.
 `vcc-ast-record` sidecar (version 1) that #290's interim `lean-cc -c
 -fvcc-ast-record=` CLI emits (`producer.input` `"c-source"`), and this
 API (`producer.input` `"frozen-ast"`). It names the pre-intake AST by
-its hash, embeds the post-intake unit's canonical encoding, and records
+its hash, embeds the post-intake unit's canonical encoding (and, for a
+frozen record, the pre-intake AST's too, or names it as a replay input
+supplied with the record; a frozen check refuses a record whose
+pre-intake AST is missing, never falling back to source elaboration or
+a frontend resolver, since pruned helpers cannot be recovered from the
+post-intake unit), and records
 the intake inputs (`intakeInputs`, kind `"system-files"` for the CLI;
 kind `"pinned-record"` here, with the manifest, the system-root names
 and the canonical identities of files read under system roots; kind
@@ -286,11 +306,14 @@ inputs (the package name with its manifest's digest; the record's
 CLI's namespace and root null); duplicates are a link error naming
 both.
 
-Exit: the API on a scalar fixture and on a unit that includes the pinned
-`lean.h` (pruned to what it uses), a link test of two separately
+Exit: the API on a scalar fixture and on an aliased system include
+(`<./h.h>`) whose unused helper is pruned, a link test of two separately
 compiled units with the same package name, root name and relative path,
 and a test that the classification of a replayed unit equals the
-original's.
+original's. A unit including the pinned `lean.h` is not an exit
+criterion here: on the pinned toolchain `lean.h` includes `<math.h>`,
+which the bundled sysroot lacks, so it needs #236's pinned header tree
+and the frontend's overlay; it joins the exit once those are available.
 
 ## 6. The AST-only image check
 
@@ -325,6 +348,16 @@ Only then does it run the image check on the replayed objects, and its
 placement result with the successful replays gives `LinkedFrom` for
 exactly that list.
 
+**Trust boundary.** The check is an executed program, not a kernel
+proof: its soundness lemmas (`ImageCheck.checkFile_nil`, and the
+replay's correspondence with `compileObj`) turn "the checker returned no
+problems and replay produced these objects" into `LinkedFrom`, and the
+run supplying those facts is trusted tooling, as for every image check
+today (`docs/TRUST.md`: `compileUnit` does not reduce in the kernel, so
+`cc_compiled` is checked by evaluation). No native-evaluation axiom
+enters a theorem: `toImage` is conditional on `LinkedFrom`, and the
+consumer's guarantee states that the run of the checker is trusted.
+
 Exit: the check accepts a frozen fixture's image and rejects, with a
 message naming the unit: a changed post-intake unit with identical
 bytes (an unused user declaration added), a replayed list with an extra
@@ -342,7 +375,9 @@ through a matching return, following the loaded-call witnesses of
 checked by the AST-only check. Unlike `cc_premises`, which constructs
 `LinkedFrom` separately, the fixture obtains its `LinkedFrom` from the
 successful AST replay and the checker's placement result (section 6),
-so it tests that handoff. It links with an existing profile through
+so it tests that handoff: a conditional theorem whose exact replay and
+placement facts come from the executed checker, as section 6's trust
+boundary states, not a kernel proof of the concrete link premise. It links with an existing profile through
 `lean-cc`.
 
 ## 8. Dependencies
@@ -354,7 +389,7 @@ so it tests that handoff. It links with an existing profile through
 | #36, the restriction-10 lift with the boundary relation's snapshots (decision 61:a) | the memory facts after `retOut` |
 | decision 50's full switchover (#230 merged; PR C1, #284, is the C side and leaves `Correctness.lean` unchanged; the later part of PR C switches `Open.lts` and the main statements to `RefinesBy`, `docs/design/ABI-MATCH.md` section 10) | the theorem chain: until the main statements relate `Abi.EvMatch` events, `compile_refines` does not give the boundary relation `toImage` states |
 | the lvcc CFrontend repin PR (to be opened; published frontend `main`, `521a0a90`, with the `LeanCFrontend` rename) | sections 5–7: the frozen AST is a `LeanCFrontend.Ast.Program` from `include_c` |
-| intake prerequisites for `lean.h` (`void *` and pointer conversions, #221; string-literal arrays, #226; the others #236 lists) | section 5's `lean.h` fixture only; the scalar fixture needs none |
+| intake prerequisites for `lean.h` (`void *` and pointer conversions, #221; string-literal arrays, #226; the others #236 lists) | a later `lean.h` fixture (with #236's pinned header tree and the frontend's overlay), not this design's exits; the scalar fixture needs none |
 
 Not needed: lcf#200's outstanding deliverables (`elaboratePinned`, the
 occurrence list with origins, the sidecar resolver), #215, PIE (#266),
