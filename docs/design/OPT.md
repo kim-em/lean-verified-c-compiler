@@ -278,8 +278,12 @@ another body than the one inlined.
 every selected call against the unit's declarations (`Emit.callDeclared`)
 and the names (`NamesOk`), on the bodies. `Opt.Refs g` is the set of
 references a unit's bodies make: every call, direct or indirect, with
-its signature (argument count and types, which `Emit.callArgsOk` bounds),
-and each symbol and slot named. So a pass cannot introduce a call, even
+its signature (argument count and types, which `Emit.callArgsOk` bounds)
+and the presence and width of its result destination, and each symbol
+and slot named. The result matters because selection takes the machine
+call's result from the destination and `Emit.callDeclared` compares it
+with the declaration: a pass that dropped an unused result of a non-void
+call would make emission reject the unit. So a dead result is kept. So a pass cannot introduce a call, even
 an indirect one through an existing temporary, that its input did not
 make. A pass's output refers to
 nothing its input did not (`refs`), so every body-dependent fact that
@@ -941,7 +945,12 @@ executable; and that each folding is justified. An indeterminate value
 on constants (signed overflow, a division by zero) is left unfolded.
 Folding a branch and dropping blocks that no executable edge reaches
 (except a block holding the last reference to a foreign symbol, which is
-kept, section 2.1) changes the graph but no path's `alloc` and `free`, so the slot
+kept, section 2.1). A kept block's edges to blocks that are otherwise
+removed are retargeted, with no arguments, to one new block with no
+parameters that ends in `trap` (`Cfg.Term.trap`). The kept blocks are
+unreachable, so this changes no execution, and every retained block's
+edges stay inside the function, so `Cfg.FuncOk` holds.
+This changes the graph but no path's `alloc` and `free`, so the slot
 discipline holds. This replaces the milestone-2 spike's toy constant
 propagation (`Spike/ConstProp.lean`, COMPILER-ARCH.md section 5).
 
@@ -1161,7 +1170,10 @@ flags would make `compare.py --targets` refuse a verdict (the new
 compiler's flags must equal GCC's). So the exit work adds a
 harness-managed check, outside the recorded flag list: after the timed
 builds, the harness rebuilds every workload with the same flags plus
-`--time-report`, requires each object to be byte-identical to the timed
+`--time-report` (and every untimed build the harness makes too, such as
+CoreMark's validation build with `-DVALIDATION_RUN=1`, whose reports
+are checked in the same way), requires each timed object to be
+byte-identical to the timed
 build's (F8, so the reports describe the measured binaries), and fails
 unless every unit's report is complete and every fallback count zero. So milestone
 8's exit needs, besides a passing verdict,
