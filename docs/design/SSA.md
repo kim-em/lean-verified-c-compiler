@@ -1773,8 +1773,10 @@ host's noise. The tiler tries all 90 rules (`ptrAddImm`, `ptrAddLea`, and
 `binSwap` and `cmpSwap` at each integer type) at every node the tiler
 visits: each straight-line instruction (`Select.ipick`), and each
 expression it tiles (`Select.pick`), the operands of calls and
-terminators included, except a temporary (a leaf) and a constant a
-`?c` hole binds. A call's or terminator's own root takes its fixed
+terminators included, except a temporary (a leaf), a constant a
+`?c` hole binds, and a symbol or slot an `?a` hole binds (`tileHoleR`
+makes it the memory operand's base directly, so a load's or store's
+direct address costs no scan). A call's or terminator's own root takes its fixed
 lowering and tries none.
 
 ## 7. Liveness: one solver, two languages
