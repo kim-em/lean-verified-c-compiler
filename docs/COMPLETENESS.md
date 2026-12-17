@@ -142,6 +142,12 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   type with a `once_flag` member or element. C17
   defines these (7.1.4p1, 7.26.4.4, 7.26.3.5, 7.26.5.7, 7.26.4.2,
   7.26.5.3, 7.26.2.1);
+* the round-129 refusal (CONCURRENCY.md, 2.2): every by-value use of an
+  `mtx_t` or `cnd_t` object (lvalue conversion, assignment to one,
+  initialising one from another, and copying a structure, union or
+  array that contains one by assignment, initialiser, argument or
+  return), which C17 defines (6.3.2.1p2, 6.5.16.1, 7.26.1p4); pointers
+  to them are not restricted;
 * calls to `setbuf`, and to `setvbuf` with a buffer argument that is
   not a null pointer constant, and taking their addresses, which C17
   defines (7.21.5.5, 7.21.5.6) (CONCURRENCY.md, 2.6): a buffer the

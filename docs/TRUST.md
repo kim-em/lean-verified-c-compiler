@@ -1186,6 +1186,12 @@ with the concurrency statements.
   the thread count, and the runtime calling a unit's registered start
   routine, destructor or exit handler are modelled (CONCURRENCY.md, 2.1);
   only foreign registration into the units' handler lists stays `envBad`.
+- **Foreign components expose only registered allocations for
+  deallocation** (CONCURRENCY.md 2.2; the round-129 ruling): a foreign
+  component exposes a `malloc`-compatible base to a unit only after
+  registering it (`EnvOp.mallocBlock`), and any other storage it exposes
+  is storage the unit must not free or reallocate; a foreign response
+  that breaks this is `envBad`.
 - **Foreign code hands units no pointer into private thread-local
   storage** (CONCURRENCY.md, 2.3): a foreign response that gives a unit a
   pointer into a thread-local object no unit declares is `envBad`,
@@ -1264,6 +1270,12 @@ with the concurrency statements.
   destructor's `thrd_exit` restarts or truncates the passes), 1.2.31 (a
   pass clears a null-destructor key's value) and 1.2.36 (an `atexit`
   registration can fail for memory before 32 have succeeded).
+- **A byte copy of a mutex or condition variable follows the pinned
+  glibc (decision 43)** (CONCURRENCY.md 2.2; the round-129 ruling):
+  `Intake` refuses every by-value use of an `mtx_t` or `cnd_t`, and a
+  copy or write of one's bytes that intake cannot see (`memcpy`,
+  character access) behaves as the pinned runtime makes it behave; the
+  contracts check no representation.
 - **`libatomic` helper calls** are one atomic step each for their
   C-observable effects; the next subsection states that premise (the
   2026-12-17 scope ruling for #281).

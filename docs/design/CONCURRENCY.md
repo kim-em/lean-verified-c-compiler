@@ -1374,9 +1374,7 @@ hardware harness checks it at startup.
   place has a new key too. **The generation is looked up by the resolved live
   block** (a checked operation on the call's pointer, as the pointer
   check below is), since block exits can be silent and bytes cannot tell
-  two lifetimes apart; the object's bytes (D14: every call reads them by
-  its `objAcc`) are then checked against that generation's
-  representations. **A `once_flag` has one
+  two lifetimes apart. **A `once_flag` has one
   generation**: every flag a unit passes to `call_once` is a
   static-storage object initialised with `ONCE_FLAG_INIT` that the unit
   uses only as `call_once`'s `&f` (2.2's refusals), so its
@@ -1386,20 +1384,10 @@ hardware harness checks it at startup.
   pinned glibc meets). The one reset is the runtime's (1.2.29): an
   initialiser that ends its thread makes the runtime restore the initial
   bytes, and its waiters retry in the same generation.
-  **A copy of a mutex or condition variable carries no generation**: bytes copied to another address (by
-  assignment, `memcpy`, or a `realloc` that moves the block), or kept
-  by an in-place `realloc` (which makes a new object, 7.22.3.5p2), are
-  not an initialisation there, so a call on a copied `mtx_t` or `cnd_t`
-  **used in place of an initialisation** (the destination has no live
-  generation in its lifetime) is `wrong`, a **stated restriction**: C17
-  does not say whether a copied representation still identifies the
-  object (7.26.1p4, 6.2.6.1p4), and the pinned runtime binds both to
-  their address; less defined than C17, outside the C17 corollary
-  (6.2), and listed under decision 72 in `docs/C-SEMANTICS.md`. A copy
-  onto an initialised object of the same kind is not that restriction:
-  it leaves the destination's own generation, and the representation
-  check below decides.
-  Tests: deferred to PR C4c.
+  **No unit copies a mutex or condition variable**: 2.2's by-value
+  refusal keeps every copy of an `mtx_t` or `cnd_t` out of the units, so
+  a generation is only ever reached at its own address; a byte copy that
+  intake cannot see follows the pinned glibc (decision 43, `docs/TRUST.md`).
 
 **Pointer arguments are checked at the call**: every pointer argument
 that the function's description requires to be valid (7.1.4p1) is
@@ -1458,43 +1446,19 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      char`) is defined and is an ordinary read: it returns the bytes of
      a write visible to it (5.1.2.4p20), the environment's update (an
      unspecified value) or the program's own write, not undefined
-     behaviour; a program write is validated at the next library access
-     (item 3), not at the read. A plain
+     behaviour. A plain
      read concurrent with a library call that updates the object
      races, since the call writes the whole object; one concurrent with
      a read-only call (`call_once` on a completed flag) does not, since
      neither writes (5.1.2.4p4). That is 7.1.4's reading: the library
      accesses the object through its argument, and its representation
      is unspecified;
-  3. **a program write to the bytes of a live object** is allowed, but a
-     later library call on it, before it is initialised again, is the
-     program's undefined behaviour (`wrong`): the call's precondition is
-     that the bytes are those the environment last wrote, checked on the
-     bytes the call's own `objAcc` reads at its access point, under that
-     access's acquire and race checks (not through `envView`, 4.1). **"Last wrote" is relative to the calling
-     thread's view**: a whole-object update by another thread's call may
-     still be buffered, or not yet visible to this thread, when this
-     call reads the object (two `cnd_signal` calls on one condition
-     variable with no edge between the signallers, say). So the check
-     accepts the bytes of an environment update `U` of the current
-     generation that the call's `objAcc` may read: D14's accesses are
-     atomic for race detection, so any entry of the generation that the
-     thread's view has not superseded is eligible (3.4), whether or not
-     it happens before the call (a busy `mtx_trylock` sees the owner's
-     locked bytes without acquiring from the owner), provided
-     the bytes its access sees are `U`'s, whatever program writes came
-     between (a write that restores them is no mismatch);
-     bytes no such update wrote are a mismatch, and so are the bytes of an
-     update the thread's view has superseded, replayed by a program write
-     (saving a locked mutex's bytes and writing them back after the
-     unlock). **Only a representation mismatch is rejected**: a store
-     of the same value, or a write followed by restoring the old bytes,
-     leaves an object the library cannot tell apart from the one it
-     wrote, and the call is defined (a `once_flag`'s bytes are out of the
-     program's reach, 2.2's refusals). That is 7.1.4p1 (an argument with
-     an invalid value), since C17 gives a mutex no meaning other than
-     the one `mtx_init` gives it, and not a departure. Tests: deferred
-     to PR C4c;
+  3. **a program write to the bytes of a live object** (through a
+     character type or `memcpy`, since 2.2 refuses every by-value use) is
+     an ordinary write that races with an unordered library access of the
+     object; what a later call then does follows the pinned glibc
+     (decision 43, `docs/TRUST.md`), and the contracts check no
+     representation. Tests: deferred to PR C4c;
   4. **initialisation by the program**: a static `once_flag`'s
      `ONCE_FLAG_INIT` is part of the startup image, and its first
      `call_once` starts its generation. So a mutex initialised by
@@ -1502,9 +1466,7 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
      thread's first lock, and does not with a release/acquire hand-off. A read of a mutex's bytes
      after `mtx_lock` on one thread, which the source allows to see any
      bytes; an unordered read of the bytes during another thread's lock,
-     which races; a program write of different bytes to a live mutex followed
-     by `mtx_lock`, which goes `wrong`; and a write of the same bytes
-     followed by `mtx_lock`, which is defined. `cnd_destroy`'s
+     which races. `cnd_destroy`'s
      precondition is 7.26.3.2p2's (no thread is still blocked on the
      condition variable), not that every wait call has returned: a woken
      waiter's use of it ends at its wake-up (below), so a destroy after
@@ -1712,8 +1674,9 @@ The contracts use them like this:
   (7.22.3.3p2, 7.22.3.5p3). The contracts check the argument before
   their operation list against the **ledger of live `malloc`-compatible
   allocations**: those the named contracts returned, and those a foreign
-  component registers (`EnvOp.mallocBlock b`, for any live block it obtained
-  from `malloc`, `calloc`, `realloc` or `aligned_alloc` and hands to the units, registered before they deallocate it). **A foreign component registers every live `malloc`-compatible base before exposing it to a unit**, whatever it intends: a foreign response that exposes the base of such an allocation unregistered is the environment's violation (`envBad`) at that response, since C17 lets the unit free or reallocate it (7.22.3.3p2, 7.22.3.5p3). Any other argument (static storage, an interior pointer, a dead allocation) is not a live ledger block, and a unit's `free` or `realloc` of it is `wrong`, so the model needs no allocator provenance beyond the ledger. **The ordering of a wrapped allocation is the underlying call's**: every foreign allocation carries the acquire and every foreign deallocation the release, on the same `byte a g` keys as the named contracts (7.22.3p2), **whether or not the block is a ledger block or is ever exposed** (a foreign routine that allocates and frees a private chunk still hands its bytes on to the next allocation, by a unit or not); this is part of the foreign component's contract obligation, a missing one is `envBad`, and ledger registration still governs only which blocks units may deallocate. A generic
+  component registers (`EnvOp.mallocBlock b`); which foreign storage a
+  unit may deallocate is `docs/TRUST.md`'s foreign-allocation premise.
+  Any other argument (static storage, an interior pointer, a dead allocation) is not a live ledger block, and a unit's `free` or `realloc` of it is `wrong`, so the model needs no allocator provenance beyond the ledger. **The ordering of a wrapped allocation is the underlying call's**: every foreign allocation carries the acquire and every foreign deallocation the release, on the same `byte a g` keys as the named contracts (7.22.3p2), **whether or not the block is a ledger block or is ever exposed** (a foreign routine that allocates and frees a private chunk still hands its bytes on to the next allocation, by a unit or not); this is part of the foreign component's contract obligation, a missing one is `envBad`, and ledger registration still governs only which blocks units may deallocate. A generic
   `EnvOp.alloc` block is not in the ledger unless so registered.
   `free(NULL)` is a no-op with no release; an argument that is neither
   null nor the base of a live ledger block is `wrong` (the program's UB,
@@ -1823,12 +1786,20 @@ the address of a refused function is refused with it:
   flag touches thread-library state, `envBad` (`docs/TRUST.md`'s
   thread-library premise), and a unit's write through such a pointer
   follows from that `envBad`.
+- **a by-value use of an `mtx_t` or `cnd_t`** (the round-129 ruling):
+  an lvalue conversion of such an object, an assignment to one,
+  initialising one from another, and copying any structure, union or
+  array that contains one, by assignment, initialiser, argument or
+  return. Pointers to them are not restricted, so a wrapper such as
+  `void lock(mtx_t *m) { mtx_lock(m); }` is accepted; a byte copy intake
+  cannot see follows the pinned glibc (`docs/TRUST.md`).
 
 PR C6, which enables the profile with its `Intake` gates, adds one
 positive test, one negative test and one mutant for each line, and for each independent predicate of a line its own
 negative test and mutant: for `mtx_init` and `call_once`, the argument
 check and the indirect use; for `call_once`, also the function argument
-and the other use of a flag.
+and the other use of a flag; for the by-value line, each of its four
+forms.
 
 Tests for this section: deferred to PR C4c.
 
@@ -4758,9 +4729,8 @@ execution only under these hypotheses, each stated in 3.1:
   last `tss_set` stored a non-null value, against 7.26.5.5p2; an
   explicit `tss_set(key, NULL)` is not such a clear;
 - it reaches none of 2.2's stated restrictions on the library's objects
-  (a non-self `thrd_join` of a thread another join is waiting on, a call on a
-  copied `mtx_t` or `cnd_t` used in place of an initialisation), where C17 may define
-  what the model makes `wrong`;
+  (a non-self `thrd_join` of a thread another join is waiting on), where
+  C17 may define what the model makes `wrong`;
 - it takes **no reset of 1.2.29**: the runtime's reset of a flag during
   the unwind of a termination of the thread of an effective call's
   function, by `thrd_exit` or by a foreign call (2.2), which can run the initialiser's writes twice, against
@@ -5292,11 +5262,10 @@ states it; the rejected options are in the history of #281. "Kim 43" and
   program read of the bytes is defined and unspecified (not undefined,
   since C17 defines reading any object's bytes through `unsigned
   char`), and races with a concurrent call that updates the object
-  (not with a read-only one); a program write is allowed (a
-  `once_flag` is out of the program's reach, part B 2.2's refusals), and a later
-  library call before reinitialisation is undefined when the bytes no
-  longer match a representation the environment wrote that the call
-  can read (part B 2.2) (7.1.4p1). Path-specific spans, contended writes and bookkeeping are
+  (not with a read-only one); a program write of the bytes is an
+  ordinary write (a `once_flag` is out of the program's reach, and an
+  `mtx_t` or `cnd_t` is never copied by value, part B 2.2's refusals),
+  and what a later call then does follows the pinned glibc (decision 43). Path-specific spans, contended writes and bookkeeping are
   not modelled. The calls carry no `drain` (a barrier the hardware
   might not execute would forbid real executions; a missing one only
   adds target behaviours). `libatomic` was path-exact under this ruling; the scope ruling of
@@ -5452,8 +5421,7 @@ the pinned runtime, writes the contract and adds the regression.
 - **Round 124: the follow-ups that lift Part B's stated restrictions**
   (decision 72; `docs/C-SEMANTICS.md`'s less-defined table): a join
   contract that defines a non-self `thrd_join` of a thread another join is
-  waiting on (2.2); contracts that follow a copied `mtx_t` or `cnd_t`
-  by its representation (2.2); a source model that keeps the automatic objects of a
+  waiting on (2.2); a source model that keeps the automatic objects of a
   thread ended by a call (`thrd_exit` or a foreign one) live until its
   thread terminates (1.2.21). Each lifts its restriction and its 6.2
   exclusion; an intake refusal in its place would discharge the
