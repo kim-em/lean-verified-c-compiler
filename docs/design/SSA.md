@@ -1,8 +1,43 @@
 # SSA, the proved allocator and rule-based selection (milestone 7)
 
-Status: **design for milestone 7**. Nothing here is in Lean yet. The
-baseline measurement (section 9), a shell script and its measured
-table, is a separate PR, #184. This design fixes where SSA form sits in
+Status: **implemented; milestone 7 is complete.** Every pull request
+of section 10 has landed, proved, and each pass is in the pipeline; the
+*As implemented* notes record where the code departs from or refines
+this design. The baseline measurement (section 9), a shell script and
+its measured table, was a separate PR, #184. What milestone 7 leaves
+open, and where each item now lives:
+
+* the refused signatures of the coverage check (6.2), the floating
+  operations: decision 41 (PLAN.md, *The compiler*), to be emptied by
+  the floats slice (PLAN.md milestone 4), not by this milestone;
+* floating temporaries are not renamed by construction (3.4), so a unit
+  with a floating temporary defined twice (`SsaTests.floatTwice`), or
+  whose definition does not dominate one of its reachable uses
+  (`SsaTests.floatArm`), leaves construction outside `Cfg.Ssa` (a
+  floating temporary with no definition is allowed);
+  `Ssa.construct_ssa` is stated under
+  `FloatSsa` for that reason, until floats are renamed once selection
+  takes them (3.4). That is separate from emptying the refused list:
+  an empty list would not make construction rename floats;
+* local colouring of registers live over a single instruction, against
+  the interference growth of per-function scratch registers: issue
+  #262 (6.3, *As implemented*);
+* that no scratch register is written twice in a whole function is
+  tested, not proved (6.3, *As implemented*): what is proved is
+  refinement (`Select.correct_with`);
+* the work deliberately left out (section 11: live-range splitting,
+  rematerialisation, caller-saved registers, iterated coalescing,
+  cross-instruction selection such as folding a `ptrAdd` into an
+  address, slot promotion): milestone 8, whose design is separate;
+* the parameter placement is not minimal in general: an unreachable
+  predecessor can keep a redundant parameter at a reachable join (3.1).
+  That the **new** parameters are the minimal pruned placement for the
+  renamed (non-floating) temporaries when every block is reachable and
+  the graph is reducible is not proved
+  and not scheduled: it stays a measured quality property (section 11;
+  the tests count block parameters).
+
+This design fixes where SSA form sits in
 the pipeline, the SSA invariant and its checker, SSA construction and
 destruction, the register allocator and its proof, instruction selection
 from proved rules with its coverage check, how the new passes compose
@@ -26,8 +61,9 @@ unchanged; the main theorems keep their statements and get new links in
 the chain that proves them (section 8). If a later step finds that it
 needs a trusted change, it stops and asks first.
 
-Statements marked *(to prove)* are not in Lean yet. Each is owed by the
-PR named in section 10.
+Statements were marked *(to prove)* while not yet in Lean, each owed by
+the PR named in section 10; every one has landed, and the marks now
+name the PR that proved it (*proved, PR n*).
 
 ## 1. Where SSA sits in the pipeline
 
@@ -82,7 +118,21 @@ PR named in section 10.
   entry block's zeroing of every temporary (removed by PR 6b, which
   zeroes only the temporaries live at the entry), and tile scratch
   registers reused across tiles (removed by PR 7a, which numbers them
-  per function).
+  per function). Floating temporaries are the exception: construction
+  does not rename them (3.4), and selection maps each to one register,
+  so a function with a floating temporary defined twice (floating
+  loads and stores pass selection's checks) reaches the allocator
+  outside machine SSA: `SsaTests.floatTwice` passes `checkLinearised`
+  after construction, and selection gives its floating temporary's
+  register two definitions. Only a `Cfg` unit given to the back end
+  directly can do so today: the C pipeline produces no floating
+  temporary, since the intake refuses floating values at run time (a
+  constant the frontend folds, as in `int g = 0.5 + 0.25 > 0;`, is an
+  integer before the intake) and the lowering has floats off
+  (`Compile/Lower.lean`, `styOf?`), until the floats slice turns them
+  on. Chordality and the
+  colouring's optimality then do not apply to it; the allocator's
+  refinement proof (A3) does not need SSA.
 * **S4. Destruction comes after allocation, on `Mx`.** The copies an
   edge needs depend on the colours: a parameter coloured like its
   argument needs no copy. So the parallel copies are sequentialised after
@@ -272,7 +322,8 @@ measures.
    parameter is needed; the algorithm keeps one for `x` at `live`,
    because the unreachable edge passes a different version. When every
    block is reachable and the graph is reducible, the **new** parameters
-   are the minimal pruned placement (the input's own block parameters
+   are the minimal pruned placement for the renamed temporaries
+   (floating temporaries are not renamed and get none, 3.4; the input's own block parameters
    are all kept, read or not, since the pass preserves them: a jump
    passing a constant to a parameter its target never reads keeps it), the one Cytron et al.'s algorithm computes;
    for an irreducible graph it may keep redundant parameters. Every
@@ -1107,12 +1158,15 @@ greedy colouring is merely a heuristic; correctness does not change.
 * **A1. Liveness is sound**: the solver's result is a post-fixpoint
   (section 7).
 * **A2. The colouring is proper**: for every interfering pair `v ≠ w`,
-  `σ v ≠ σ w` *(to prove, PR 2)*. Greedy colouring keeps the invariant
+  `σ v ≠ σ w` *(proved, PR 2: `Regalloc.colour_sep`)*. Greedy colouring keeps the invariant
   "the coloured registers are properly coloured", since each new register
   avoids its coloured neighbours, and the interference relation is
   symmetric; the bias only chooses among the colours that keep it.
 * **A3. Renaming by a proper colouring refines** `Alloc.correct`
-  *(to prove, PR 2)*: for every `FL` and `f₀`,
+  *(proved, PR 2: in general `Proof.Alloc.correct_gen`, for any renaming
+  that respects liveness, `Regalloc.Respects`; for the allocator,
+  `Proof.Alloc.correct`, over `Regalloc.unit`, the implementation's name
+  for the `Alloc.unit` below)*: for every `FL` and `f₀`,
 
   ```lean
   Refines (Mx.lts (ms.map Alloc.unit) FL) (Mx.init FL f₀) (Mx.lts ms FL) (Mx.init FL f₀)
