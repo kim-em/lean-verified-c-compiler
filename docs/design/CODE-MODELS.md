@@ -841,6 +841,17 @@ image as one.
   has weak `GLOB_DAT` imports such as `__gmon_start__` and
   `_ITM_registerTMCloneTable`, which glibc may resolve to zero, and a
   plain `gcc -shared` link must satisfy the premise.
+* **Callbacks by tail jump.** An import can resolve to ordinary foreign
+  code that re-enters the library by a tail jump. GCC 11 at `-O2
+  -fPIC` compiles a foreign wrapper `return callback();` so, keeping the
+  return address that the library's call to the wrapper pushed. The
+  call then reaches our code with a return address in our own text,
+  which `Open.Step.callIn` cannot take (it requires `ForeignRet`). The
+  import-slot premise does not exclude this. So D4 states, as a premise
+  in docs/TRUST.md, that the environment enters our units only by a
+  call whose return address lies in the environment's code, never by
+  a tail jump that keeps one of ours. The normal reentrant fixture,
+  which re-enters with an ordinary call, is not this case.
 * **One loaded instance.** The guarantee covers one load of the
   library, from the start above until a `dlclose` unloads it.
   `Open.lts` has no unload or reinitialisation transition. A later load,
@@ -865,16 +876,28 @@ image as one.
   export. So ownership is per call. The footprint's stack is, for each
   active call into our units, the range from that call's top down to
   the lowest point its frames reach. While a nested call runs, the
-  outer call's frames are suspended but stay ours, so the environment
-  cannot announce or change them. The ranges between active calls,
-  which hold the host's frames and buffers, are the environment's,
-  and the environment may announce them (`C.EnvOps.alloc`). This is
+  outer call's frames are suspended but stay ours: the environment
+  cannot allocate over them, and makes no unlisted change to them. It
+  may still make the listed writes `Mem.EnvOps.write` permits to a
+  shared writable object there. An export may pass `&x` of a local `x`
+  to a host function, and `x` lives on while the host calls a second
+  export (C17 6.2.4p6). The ranges between active calls, which hold the
+  host's frames and buffers, are the environment's, and the environment
+  may announce them (`C.EnvOps.alloc`). Once announced, a stack buffer
+  is a shared object, and it must keep its contents between calls
+  except for listed writes. Today, at the top level, `Open.bound` is
+  the fixed stack top, `Open.Scribble` allows unlisted changes below
+  it, and `Open.EnvMem` runs it again after the listed operations. The
+  draft therefore keeps `Scribble` off every live announced range. This is
   the proposed shape of the statement, not settled text: it changes the
   loading premises, and it goes to Kim with the D4 statement text. A
   fixture passes a buffer the caller owns to an export. A reentrant
   fixture has an export call a host function, which passes its own
   local buffer to a second export, and then checks the first export's
-  frame after it resumes.
+  frame after it resumes. In it, the host makes a listed update to the
+  first export's shared local before the second call. Another fixture
+  announces one caller buffer and passes it to two successive exports,
+  and the second sees only the first's writes.
 
 ### What GCC emits (GCC 11, `-O1 -fPIC`)
 
@@ -963,10 +986,21 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   first slice therefore refuses, in a `-shared` build, taking the
   address of a function the library exports. Calls are unaffected.
   A `-fPIC -c` compile cannot know what a later `-shared` link exports.
-  So in a PIC compile the compiler refuses taking the address of any
-  function with external linkage, in its own unit or another. The
-  address of a `static` function, which no link exports, is unaffected.
-  A test compiles the cross-unit case separately and sees the refusal.
+  So in a PIC compile (`-fpic` or `-fPIC`), and at the `-shared` link,
+  the compiler refuses taking the address of any function with external
+  linkage, in its own unit or another. The address of a `static`
+  function, which no link exports, is unaffected. A test compiles the
+  cross-unit case separately and sees the refusal. The refusal does
+  not apply to `-fpie`, `-fPIE` or the default PIE build (#187).
+  Those builds use no `-Bsymbolic-functions`, and taking `&f` of an
+  external function there (a callback, `qsort`'s comparison) stays
+  accepted. A test checks that a default-PIE compile of `&f` is
+  accepted (the coordinator, on round 9). The `-shared` link also
+  requires every included recorded unit to be a PIC one, by its record's
+  code-model kind. A non-PIC or PIE unit could carry a RIP-relative
+  address of an export into the library, which `-Bsymbolic-functions`
+  would resolve locally. A separate-link fixture links a PIE unit into
+  `-shared` and is refused.
   `-Bsymbolic-functions` would also bind the address references, and
   the calls through GOT slots, of foreign units in the same library. A
   check of the retained relocations cannot see them all: the assembler
@@ -974,8 +1008,14 @@ for `CodeModel.pic` with `CodeModel.indirectName`. Today
   a foreign function's entry. So a first-slice `-shared` link contains
   only lean-cc units and GCC's CRT objects (`crti.o`, `crtbeginS.o`,
   `crtendS.o`, `crtn.o`). The lean-cc units are identified by their
-  records, and the CRT objects by their known sections. Any other
-  foreign object is refused, with a dedicated refusal code
+  records, and the CRT objects by their known sections. A record
+  identifies a replayable unit, not the whole object that holds it: a
+  partial link (`-r`) can merge a recorded PIC unit with an ordinary GCC
+  object into one input. So each object the link includes must be
+  covered by its records. Its loaded contents (every allocatable
+  section's bytes) must be exactly the pieces of the units it records,
+  or the object is refused. A mixed partial-link fixture is refused.
+  Any other foreign object is refused, with a dedicated refusal code
   (`link.shared.foreign`) and a test (the coordinator, on round 8). The
   flag then affects only our code, and the compiler's refusal of `&f`
   suffices. The GOT slice revisits mixed libraries (*Open* below).
