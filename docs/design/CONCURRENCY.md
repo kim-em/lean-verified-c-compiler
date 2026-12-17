@@ -1015,9 +1015,13 @@ model, completes: the target admits the access with no volatile event
   does not apply. A regression makes that constant-order call and
   expects no `Event.vol` and no `wrong`.
 
-A `volatile` object that is visible at the call is still refused
-statically by `Intake` (R11, 4.5, 6.2), so these entries cover only
-what intake cannot see. C4c records them in `docs/C-SEMANTICS.md`,
+A `volatile` object that is visible at a call **that lowers to a
+`libatomic` call** (a runtime order or an object that is not
+lock-free) is still refused statically by `Intake` (R11, 4.5, 6.2), so
+these entries cover only what intake cannot see. A visibly `volatile
+_Atomic` load or store with a constant order on a lock-free object
+(`atomic_load_explicit(&v, memory_order_acquire)`) is not refused: it
+is the supported inline path of R8 and makes its `Event.vol`. C4c records them in `docs/C-SEMANTICS.md`,
 *Known imprecisions*.
 
 ## 2. Threads in the open semantics
@@ -4127,6 +4131,14 @@ access has origin `env` goes to `envWrong`. **When one step races with
 several records**, `wrong` takes precedence: if any of the conflicting
 pairs is `prog` with `prog`, the verdict is `wrong`, since an
 independent race of the program is not excused by the environment's.
+**The precedence spans every check of the access**, not only the race
+check: the race check, the different-width overlap check (1.2.6) and
+the lifetime check of the step are all evaluated before the verdict is
+chosen, and any `prog`-with-`prog` violation among them gives
+`wrong`. A test has a unit's four-byte atomic store race with a
+foreign plain read of the object and also overlap an unordered
+one-byte atomic read by another unit thread (the two reads do not
+race with each other), and expects `wrong`.
 A three-thread test has a unit and a foreign thread both read a plain
 object, and a third unit thread write it unordered with both, and
 expects `wrong`. The check looks at the
@@ -4364,15 +4376,29 @@ below). The label `acc : AtomicAcc` is one of:
   before the `lock cmpxchg`; on the `libatomic` lock path the atomic
   read comes first (5.4). A failure acquire therefore orders the
   write-back, and on the lock path the `*expected` read, but on the
-  other paths not the earlier read of `*expected`. The atomics branch
-  need not change, and **only the race checks are reordered**: the
-  machine takes `AtomicStep`'s memory transition and values as they
-  are, including its load order, which matters beyond the bytes
-  (`Mem.Load` can assign fresh ambiguity identifiers to decoded
-  pointers in load order, `Mem.Decode.ptrInts`, so swapping the loads
-  would rename them); it checks and records the accesses' journal
-  entries, and applies the acquire's clock, in the concurrency layer's
-  order. No commuting lemma is needed;
+  other paths not the earlier read of `*expected`. **The phases reuse the sequential subrules, not the whole
+  `AtomicStep`**, because the `*expected` read must be able to run
+  where no `AtomicStep` exists: with a readable `expected` and a null
+  atomic operand, a peer can call `_Exit` after the `mov` and before
+  the `lock cmpxchg`. The expected-read phase is `AtomicStep`'s
+  `*expected` premise alone (`Mem.Load (casChunk c) al'` at `pe`), with
+  its own undefined behaviour (below); the comparison phase is the
+  atomic premises (`Mem.ACas` or `Mem.ACasFail` and `AtomicSame`
+  against the saved operand) on the memory the first phase left, with
+  the atomic operand's access failures (`AtomicUB.access`, R12) checked
+  only there; the write-back phase is as below. **The sequential rules
+  are reordered to match** (R14): `AtomicStep.casOk` and
+  `AtomicStep.casFail` make the `*expected` load first, as their
+  docstrings allow, since the order of the two reads is not observable
+  with one thread and C17 does not fix it. The load order matters
+  beyond the bytes (`Mem.Load` can assign fresh ambiguity identifiers
+  to decoded pointers in load order, `Mem.Decode.ptrInts`, so swapping
+  the loads would rename them), and with the reordering the phases
+  compose to `AtomicStep`'s memory transition exactly, so no commuting
+  lemma is needed. A fixed-schedule test has a readable `expected` and
+  a null atomic operand, lets a peer call `_Exit` after the first
+  phase, and checks that the source has the `*expected` read and no
+  `wrong`; the same program run to the comparison goes `wrong` there;
 - `fence o`;
 - `signalFence o`.
 
@@ -4792,6 +4818,13 @@ load. **The accesses
   `atomic_store` is refused before R13 and, after it, steps and
   compiles to `movl` and `xchgl`. This goes to the
   coordinator for the `atomics` PR.
+- **R14. The sequential compare-exchange reads `*expected` first.**
+  `AtomicStep.casOk` and `AtomicStep.casFail` make the ordinary load of
+  `*expected` before the atomic access, so that the concurrent phases
+  of 4.1 compose to their memory transition, fresh ambiguity
+  identifiers included. Their single-thread results are unchanged up to
+  that order, which C17 does not fix. This goes to the coordinator for a
+  follow-up to the `atomics` PR.
 
 ### 4.3 The TLS PR (slug `tls`), as it stands
 
@@ -5609,7 +5642,16 @@ The C lifetime and the target mapping are kept apart:
   thread's access to it is defined. A reuse of the region on the same
   thread is later in the same FIFO. A reuse on another thread acquires
   the free's release markers, which drain after those stores. An
-  unmapping drains the buffer first (5.2). Writing to a heap object and
+  unmapping drains the unmapping thread's own buffer first (5.2), and
+  **an unmapping by another thread is ordered after the free**: the
+  allocator contract lets `Open.Scribble` unmap storage that thread
+  `t` freed, on a thread other than `t`, only after that thread has
+  acquired the release markers of `t`'s free (the allocator's channel,
+  2.2), so by `Tso.hb_drained` `t`'s stores before the free have
+  drained. No pending store of a race-free program is discarded. A
+  regression has a thread store to an allocation and free it with the
+  store still buffered, and another thread's allocator call unmap the
+  page; it checks that the store drained before the unmapping. Writing to a heap object and
   then freeing it is not a race;
 - **another thread's pending stores** to the region are stores that do
   not happen before the deallocation. On x86-TSO, a store that happens
