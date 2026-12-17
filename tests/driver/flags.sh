@@ -775,6 +775,12 @@ refused_with "-save-temps -fmacro-prefix-map with C input" "is not supported wit
 # on PR #155).
 same_as_gcc "-E -fmacro-prefix-map=pm=MAPPED pm.c, as gcc" -E -fmacro-prefix-map=pm=MAPPED pm.c
 grep -q '"MAPPED.c"' "$out/l.stdout" && pass "-E -fmacro-prefix-map: __FILE__ mapped" || fail "-E -fmacro-prefix-map: __FILE__ not mapped: $(grep -m1 sizeof "$out/l.stdout")"
+# And -MM: a mapped __FILE__ in an #include picks another header, which
+# the rule names (Codex round 23 on PR #155).
+mkdir -p "$tmpl/pmi" "$tmpl/alt"; printf '#include __FILE__\n' > "$tmpl/pmi/pmi.c"; printf '/* mapped */\n' > "$tmpl/alt/pmi.c"
+same_as_gcc "-MM -I. -fmacro-prefix-map=pmi/=alt/ pmi/pmi.c, as gcc" -MM -I. -fmacro-prefix-map=pmi/=alt/ pmi/pmi.c
+grep -q 'alt/pmi\.c' "$out/l.stdout" && pass "-MM -fmacro-prefix-map: the rule names the mapped header" || fail "-MM -fmacro-prefix-map: $(head -2 "$out/l.stdout")"
+rm -rf "$tmpl/pmi" "$tmpl/alt"
 refused_with "-fsyntax-only --time-report=pm.c -fmacro-prefix-map" "is not supported with C input" -fsyntax-only --time-report=pm.c -fmacro-prefix-map=/a=/b pm.c
 refused_with "-fsyntax-only --time-report=pm.c -H" "'-H' is not supported with -fsyntax-only" -fsyntax-only --time-report=pm.c -H pm.c
 refused_with "-### -fsyntax-only -fmacro-prefix-map with C input" "is not supported with C input" -### -fsyntax-only -fmacro-prefix-map=/x=/y pm.c

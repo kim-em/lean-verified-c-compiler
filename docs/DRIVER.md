@@ -149,8 +149,12 @@ directories (the `-L` ones, gcc's) for another file it reads that is
 not readable as named (a relative name in the current directory, where
 ld looks first; also an absolute one): the version, dynamic-list and
 symbol-list files; if it chooses an input format (`-b`, `--format`);
-and if gcc's plan for ld has a word collect2 removes (below), anywhere,
-the operand of the driver's `-T` included. A link with an option
+and if gcc's plan for ld has a word collect2 removes (below) as an
+option's separate operand, the operand of the driver's `-T` included (a
+standalone driver flag gcc passes collect2, such as `-fuse-ld=bfd`, is
+not refused), or a one-dash abbreviation of a long option (`-entr`,
+which a first build with `-o` accepts, as the table reads it, but ld
+reads as `-entry`). A link with an option
 after which ld exits without linking (`-Wl,--version`, `--help`,
 `--target-help`, `--print-sysroot`) is checked as any other: gcc's
 `collect2` may drop a word of the plan (`-flto`), so which word ld reads
@@ -265,7 +269,9 @@ target, which ld 2.42 ignores with a warning; `-f`/`--auxiliary`,
 `--architecture`, which ld 2.41 refuses as ambiguous, while `-A` works);
 `-K`, which this assembler does not take; abbreviations of long
 options, which both tools accept (`--noexec` for `--noexecstack`) but the
-tables do not list; and, in every link, the forwarded linker words gcc's
+tables do not list (a one-dash spelling the table reads as a short option
+with a joined operand, `-entr`, is accepted, and refused only on a
+rebuild or a link without `-o`: below); and, in every link, the forwarded linker words gcc's
 collect2 removes before it runs ld (those starting `-flto` or `-fno-lto`,
 `-fuse-ld=X`, and `-debug`), after which the words would reach ld
 otherwise than they are read. The driver option `-fuse-ld=X` itself is

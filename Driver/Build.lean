@@ -821,7 +821,9 @@ def ldMriNames : List String := ["-c", "--mri-script"]
 in its search directories (the `-L` ones, gcc's, those a script's
 `SEARCH_DIR` adds) when it is not in the current directory: the scripts,
 and the version, dynamic-list, symbol-list and section-ordering files.
-The others of `ldReadOperands` are opened as named. -/
+The others of `ldReadOperands` are opened as named, but a bare
+`--error-handling-script` operand, which ld may find through `PATH`, so
+the alias check protects the name as written only. -/
 def ldSearchNames : List String :=
   ldScriptNames ++ ldMriNames ++ ["-version-script", "--version-script", "-dynamic-list", "--dynamic-list",
     "--export-dynamic-symbol-list", "-section-ordering-file", "--section-ordering-file"]
