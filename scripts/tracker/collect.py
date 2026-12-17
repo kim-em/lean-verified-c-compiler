@@ -11,7 +11,7 @@ is also run, and its output is compared with gcc -O1's. lean-cc's
 diagnostics at -O1 (the "... [CODE]" error lines, and the driver's
 uncoded refusals as driver.option or driver.refusal) are recorded, with
 their locations relative to the program's record, to this repository or,
-for a generated source, as generated/FILE (system headers keep their path). The fetched
+for a file under the generation directory, as generated/FILE (system headers keep their path). The fetched
 inputs come from bench/fetch.sh's cache ($BENCH_CACHE, default
 .cache/bench), which is verified (bench/fetch.sh --verify-only) before
 anything is compiled; a row may also use this repository's files, what
@@ -430,8 +430,8 @@ def join_refusals(lines, src=None):
 # The driver's own refusals without a diagnostic code are recorded with
 # this code, so that they are classified like the others.
 DRIVER_CODE = "driver.refusal"
-# The driver's refusal of an option it rejects by design (Driver/Flags.lean:
-# `lean-cc: '-fcommon' is not supported: WHY`), as the unit's last line:
+# The driver's or backend's refusal of a requested option or setting
+# (`lean-cc: '-fcommon' is not supported: WHY`), as the unit's last line:
 # the program's build needs it, so the unit is refused, with this code.
 # The driver quotes the whole argument, which may hold spaces or quotes
 # (`-fprofile-generate=/a b`), so the line is matched against the

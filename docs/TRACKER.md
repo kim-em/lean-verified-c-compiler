@@ -196,7 +196,7 @@ system headers keep their path, and any other path, also inside a
 message (quoted paths with spaces too, and a missing include's unquoted
 path with spaces or colons, up to its `: No such file or directory`), is reduced to its file name, so no host path is published. The
 driver's summary lines (`outside the slice (N reasons above)`, `rejected
-by lean-c-frontend`, and the C17 6.8.5p3 one) are dropped; every other message without a code is kept. The frontend and the intake check each
+by lean-c-frontend`, and the C17 6.8.5p3 one) are dropped; up to 20 other messages without a code are kept, failures first. The frontend and the intake check each
 translation unit in stages, so each unit shows only the reasons of its
 own first refusing stage; a program's reasons are its units' (one unit's
 frontend reasons and another's intake reasons together).
@@ -337,8 +337,8 @@ that baseline's both have a timed median (none with `--run-reps 0`); on the prog
 compile times and, for a row that runs, for each compiler at each level
 either its median runtime (when its runs matched and were timed), its
 run verdict when a launch was attempted but has no time (`not started`
-included), or a dash when there was no attempt (a refused or failed
-build). A row that is linked but not run (`quake`)
+included), or, once some launch was attempted, a dash where none was (a
+refused or failed build). A row that is linked but not run (`quake`)
 has no run verdict.
 
 The packages are compile inputs only. They are not reference material
@@ -412,9 +412,9 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
 `unsupported.label-address`), `flexible-init`
 (`unsupported.flexible-init`), `math-builtins` (`unsupported.builtin` for
 `__builtin_floor`, `__builtin_ceil` and `__builtin_copysign`) and
-`return-void-expr` (`stmt.return-value`, and the intake's
-`slice.return-void`, the same extension's check once the frontend admits
-it). A lean-c-frontend diagnostic that no more
+`return-void-expr` (`stmt.return-value`, any return with an expression
+in a `void` function; the intake's `slice.return-void` refuses the GNU C
+extension, a `void` expression, once the frontend admits it). A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
 `atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A known double count: a variadic definition also gets `slice.function`'s "is variadic", the message a variadic call gets too, so it counts under `varargs-calls` as well and is neither unblocker's only blocker, until the intake tells the two apart (#335).

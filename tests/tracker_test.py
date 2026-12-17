@@ -2764,7 +2764,7 @@ fetch_ = re.search(r"(?m)^        run: bench/fetch\.sh (.*)$", wf).group(1).spli
 check("programs.toml: every record a program uses is a tests/MANIFEST record that the tracker workflow fetches",
       all(p_.get("record") in ("repo", None) or (p_["record"] in manifest_ and p_["record"] in fetch_)
           for p_ in progs_))
-check("packages: each package record is of kind tool, with a licence and its evidence, and is used by a row",
+check("packages: each of the five new tool records is of kind tool, with a licence and its evidence, and is used by a row",
       all(manifest_.get(r_, {}).get("kind") == "tool" and manifest_[r_].get("licence")
           for r_ in PACKAGE_RECORDS)
       and all(any(p_.get("record") == r_ for p_ in progs_) for r_ in PACKAGE_RECORDS)
@@ -2964,15 +2964,15 @@ for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "righ
         check("packages: emit.sh passes lean's error on stdout through when the emission fails",
               lp3_.returncode == 1 and "unknown identifier 'nope'" in lp3_.stdout)
 shutil.rmtree(lfake_, ignore_errors=True)
-# (4) fetched only by the tracker workflow: not by the gate, CI, the
-# nightly job or tests/run.sh.
+# (4) the five new tool records are fetched only by the tracker workflow:
+# not by the gate, CI, the nightly job or tests/run.sh.
 others_ = {}
 for rel_ in ["tests/run.sh"] + [os.path.relpath(x, ROOT) for x in glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml"))]:
     if rel_.endswith("tracker.yml"):
         continue
     with open(os.path.join(ROOT, rel_), encoding="utf-8") as f:
         others_[rel_] = f.read()
-check("packages: fetched by the tracker workflow only, never by the gate, CI, the nightly job or tests/run.sh",
+check("packages: the five new tool records are fetched by the tracker workflow only, never by the gate, CI, the nightly job or tests/run.sh",
       all(r_ in fetch_ for r_ in PACKAGE_RECORDS)
       and not [(rel_, r_) for rel_, t_ in others_.items() for r_ in PACKAGE_RECORDS
                if re.search(rf"(?<![\w-]){re.escape(r_)}(?![\w-])", t_)])
