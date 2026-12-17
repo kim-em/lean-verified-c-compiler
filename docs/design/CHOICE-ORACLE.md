@@ -111,8 +111,8 @@ C17's freedom.
 | `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2 with 5.1.2.3p6 (the volatile accesses observable) | the volatile read at any point of the right operand's evaluation, between its sequenced subexpressions too (in `v += (a, b)` the read of `v` may come between those of `a` and `b`), except that a call in the right operand comes before the read (6.5.16.2p3, 6.5.2.2p10: the call does not split the operation, whose value needs its result); an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first; read and write consecutive | `Step.volRMW`, `Step.volRMWUB`, `Step.volRMWReadConflictUB` |
 | `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 (a bit-field store's side effect and a compound assignment's read, like any other) | the store deferred as an ordinary store is; a compound assignment's read early or late, as `order.compoundRead` allows (so `u.a += (u.c = 1, 1)` on an overlapping union may give 1 or 2) | **fixed**: made at once, and a compound assignment reads last | `Red.bfAssign`, `Red.bfIncDec`, `Red.bfCompound` |
 | `order.init` | 6.7.9p23 (the initialiser expressions' evaluations indeterminately sequenced), with the footnote to p19 (an overridden initialiser need not be evaluated) | any order of the expressions' evaluations; an overridden initialiser evaluated or not | **fixed** for a declared object: each expression evaluated just before its store, in the frontend's step order; an overridden initialiser not evaluated (the frontend drops it, `Elab.Body.initList`, so the widening needs the frontend to keep it) | `Step.initV` and the initialiser walk |
-| `order.litInit` | 6.7.9p23 and the footnote to p19, for a compound literal's initialiser (6.5.2.5: 6.7.9's initialiser-list rules apply) | any order of the expressions' evaluations, each before its store; an overridden initialiser evaluated or not (in `(int[1]){[0] = ++i, [0] = 42}`, `i` may or may not change; the widening needs the frontend to keep it here too) | all of them: any pending initialiser may be evaluated and held before its write (`Red.litPick`, `lit_both_picks`) | `Red.litPick`, `Red.litEval`, `Red.litHold` |
-| `padding.store` | 6.2.6.1p6 (padding bytes take unspecified values when a structure or union is stored), p7 (bytes of other union members) | any byte value | all of them: any integer byte | `PadStore` |
+| `order.litInit` | 6.7.9p23 and the footnote to p19, for a compound literal's initialiser (6.5.2.5: 6.7.9's initialiser-list rules apply) | any order of the expressions' evaluations, each before its store; an overridden initialiser evaluated or not (in `(int[1]){[0] = ++i, [0] = 42}`, `i` may or may not change; the widening needs the frontend to keep it here too) | **partly fixed**: any pending initialiser that the frontend keeps may be evaluated and held before its write (`Red.litPick`, `lit_both_picks`); an overridden one, which the frontend drops, is never evaluated | `Red.litPick`, `Red.litEval`, `Red.litHold` |
+| `padding.store` | 6.2.6.1p6 (padding bytes take unspecified values when a structure or union is stored); actual padding only (`PadAt`), so a whole-union copy keeps a byte that some member covers, and p7's freedom stays in `padding.member` | any byte value | all of them: any integer byte | `PadStore` |
 | `padding.member` | 6.2.6.1p7 (a store to a union member: the bytes that are outside that member and correspond to another member take unspecified values) | any byte value for those bytes only; the union's tail bytes that no member covers are not freed by p7 (6.2.6.1p6 is about stores of a whole structure or union) | **fixed**: unchanged | `Mem.Store` of a member |
 | `padding.memberEnclosing` | 6.2.6.1p6 (as docs/C-SEMANTICS.md, *Padding*, reads it: a member store may change the padding of the enclosing structure or union) | any value for the enclosing object's padding bytes | **fixed**: kept (a member store writes only the member's bytes) | `Mem.Store` of a member |
 | `padding.autoInit` | 6.2.6.1p6, p7 (an automatic structure or union with an initialiser list: its padding and other union members' bytes take unspecified values) | any value for those bytes | **fixed**: for a declared object, zero (`Step.initAgg` zeroes the object first); for a compound literal, the indeterminate bytes no initialiser step covers are zeroed and determinate bytes from an earlier evaluation are kept (`Red.litStartAgg`) | `Step.initAgg`, `Red.litStartAgg` |
@@ -201,7 +201,7 @@ def Allowed (stdOf : Nat → Std) (σ : Choice) : Prop :=
   -- only outcomes the point's own edition allows
   (∀ p o, σ.f p o → C17.f (stdOf p.unit) p o) ∧
   -- live, for whole steps: wherever the semantics at `top` can step, so can it at σ
-  ∀ L, (∀ u, (L.profile u).std = stdOf u) → ∀ E tr c,
+  ∀ L, (∀ u, (L.profile u).std = stdOf u) → ∀ E tr c, Reach L σ E (c, tr) →
     (∃ l c', Step L (Choice.top stdOf) E tr c l c') → ∃ l c', Step L σ E tr c l c'
 ```
 
@@ -219,6 +219,14 @@ store in an operand, for example, `order.interleave` may permit only
 stepping that operand while `order.store` permits only lifting the
 store past the enclosing operator. Each field then permits something,
 but together they permit no step.
+
+The check covers only states reachable under σ (`Reach L σ E`: from an
+initial state, by steps at σ). Some states cannot arise under a given
+oracle, and those are not checked. For example, an oracle that keeps two
+blocks apart never reaches a state whose recorded comparison says they
+are adjacent. There, `Choice.top` could reveal an address while σ could
+not, and checking that state would wrongly reject a valid placement
+policy.
 
 The guarantee is local. Liveness keeps a next step at each state the
 semantics at σ reaches. It does not keep every state reachable, and it
@@ -544,11 +552,18 @@ S_std is specified on its own, as a separate trusted definition (decision
 72(d), option c). It does not use the rules of S(std, σ), and it does not
 use `Allowed`, which mentions S(σ)'s `Step`. Otherwise the implementation
 rules would stay among the theorems' statement dependencies
-(docs/TRUST.md). The union of S(std, σ) over allowed σ, together with the
-strict undefined behaviour above, is related to S_std by a proved
-theorem: S_lvcc = S(std, σ_gcc) refines S_std. S_lvcc then leaves the
-trusted base. `GccChoiceStatement` stops being a tracked main
-statement, and the refinement theorem takes its place. The milestone:
+(docs/TRUST.md). The intended characterisation of S_std is the union of
+S(std, σ) over allowed σ, together with the strict undefined behaviour
+above. That characterisation is a design target, not a theorem of the
+milestone. The milestone proves one bridge theorem: S_lvcc = S(std,
+σ_gcc) refines S_std.
+
+The main statements are then stated end to end against S_std. The
+bridge is used in their proofs and is not registered as a main
+statement. Otherwise S_lvcc, `Choice.gcc` and the implementation rules
+would stay in the tracked statement-dependency closure
+(docs/design/HYGIENE.md). `GccChoiceStatement` stops being a tracked
+main statement too. S_lvcc then leaves the trusted base. The milestone:
 
 * adds the rules for the outcomes σ_gcc excludes (the **fixed** and
   **partly fixed** rows of section 3, and the startup fields), so that
@@ -612,7 +627,13 @@ Its tests are:
 * a read of a padding byte;
 * a character read of a never-written array;
 * two reads of `u.a[1]` after `u.c = 1` (for `union { unsigned char c;
-  unsigned char a[2]; }`), which must agree. With it, σ_gcc's "kept"
+  unsigned char a[2]; }`), which must agree;
+* a trap representation. "A value for a read of any type" excludes
+  types with trap representations (6.2.6.1p5). If an unspecified byte
+  under a `_Bool` member is chosen as 2, a character read is defined and
+  the `_Bool` read is undefined (`Mem.Decode.bool`). The test checks
+  both reads of that choice. With a lazy choice, it checks that the
+  trapping branch stays reachable. With it, σ_gcc's "kept"
 outcome for `padding.member` and `padding.memberEnclosing` reads as an
 unspecified value, which C17 allows. The fix comes before PR 3, whose
 sound-half proof for σ_gcc needs it.
@@ -634,10 +655,14 @@ to keep.
      the driver's stale error text in `Driver/Frontend.lean` corrected,
      unless #252 already does (it says the frontend accepts only c11, c17
      and c23; the frontend also has c99 and gnu99); and
-     a change to issue #62's `-std=c23` intake regression in
-     `tests/run.sh` (a pointer converted to `typeof(true)`), which would
-     otherwise fail on the refusal. It is re-expressed without C23 where
-     an equivalent GNU form exists, or kept as a pending test for the C23
+     an inventory of every test that runs a C23 mode (for instance issue
+     #62's intake regression in `tests/run.sh`, and the `c2x` case of
+     `tests/driver/flags.sh`'s macro check). Each test's coverage of the
+     scanner, preprocessing or intake is either kept at the helper level
+     or explicitly deferred to the C23 edition. A driver-refusal test does
+     not exercise those paths. Issue #62's regression (a pointer
+     converted to `typeof(true)`) is re-expressed without C23 where an
+     equivalent GNU form exists, or kept as a pending test for the C23
      edition;
    * the C99 citation mapping table in docs/C-SEMANTICS.md;
    * edition-indexed library contracts;
@@ -662,10 +687,10 @@ to keep.
    `Allowed` (`C.Allowed.Sound`) with its proof for σ_gcc. The live half
    mentions `Step` at an oracle, which only PR 4 has, so it comes with
    PR 4. No rule reads σ yet, and the statements are unchanged. Since no execution reads the relations yet, the PR tests
-   them directly. For each fixed field, σ_gcc permits its outcome, and
+   them directly. For each fixed or partly fixed field, σ_gcc permits its outcome, and
    `C17.f` permits the alternatives. For example, the volatile RMW's
    right-operand-first order is in σ_gcc, and the other order is in the
-   C17 relation. Each fixed field also gets a negative test: σ_gcc
+   C17 relation. Each such field also gets a negative test: σ_gcc
    rejects every excluded alternative, such as the volatile RMW's read
    before the right operand. Without it, a σ_gcc that permitted every
    outcome would pass. The relation tests also check that
@@ -695,13 +720,16 @@ to keep.
      `int *` conversion whose unrevealed address may be aligned or
      misaligned succeeds under that oracle and has no undefined-behaviour
      transition (at σ_gcc it is undefined, as today);
-   * a test of a direct `Step` path: `Step.volUB` on a volatile `_Bool`
-     read whose revealed byte is 2 only under a placement the test oracle
-     forbids has no undefined-behaviour transition;
-   * a weak compare-exchange test with the existing
-     `cas_weak_readonly_ub` fixture (equal representations, read-only
-     `*expected`): under a success-only test oracle the `casFailBack`
-     undefined behaviour is absent;
+   * a test of a direct `Step` path: a volatile `_Bool` read whose
+     revealed byte is 2 only under a placement the test oracle forbids.
+     Under that oracle it has no `Step.volUB` transition, and it has a
+     successful read at a permitted placement;
+   * weak compare-exchange tests under a success-only test oracle. The
+     existing `cas_weak_readonly_ub` fixture (equal representations,
+     read-only `*expected`) has no `casFailBack` undefined behaviour and
+     a successful exchange. A variant with a writable `*expected` has
+     no ordinary failure transition, which the read-only fixture cannot
+     show;
    * makes the change to `Correctness.lean` in section 6 and adds
      `GccChoiceStatement`;
    * regenerates the statement-dependency goldens.
@@ -734,10 +762,15 @@ to keep.
   a free field is stated as a relation, or as `True` at σ_gcc with
   `C17.f` carrying the side conditions.
 * How σ reaches the rules that choose transitions (`Step`, `Plug` and
-  the placement-selecting rules): as an argument, or through a context
-  that only those rules read. `Red`, and every relation an
-  undefined-behaviour rule negates, stay σ-free whatever the plumbing
-  (section 2).
+  the placement-selecting rules) and the placement-quantified tests: as
+  an argument, or through a context. `Red`, and every relation an
+  undefined-behaviour rule negates, stay σ-free whatever the plumbing.
+  The one exception is the placement-quantified definedness tests inside
+  them, such as `Mem.Aligned`. These range over the placements σ
+  permits, so the check that `Step.exprUB` negates sees only those
+  placements. They read σ antitonically, with PR 4's lemmas (section 2).
+  This exception is about definedness, which is distinct from the
+  transition-selection guards, which no UB rule negates.
 * Whether `padding.static`, the zero padding of explicitly initialised
   statics, is a σ field (an unspecified value) or a case where the
   semantics is more defined than C17 (section 2). The unnamed bit-field
