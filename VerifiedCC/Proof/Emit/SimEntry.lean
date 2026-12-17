@@ -705,14 +705,14 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
       · exact h'
       · rw [List.getElem?_eq_none h'] at hi; cases hi)]
     rw [List.getElem?_eq_some_iff.mp hi |>.2]
-  have hinstr : c.instr i = callPre c i ++ callRet c.toFCtx ret := by
+  have hinstr : c.instr i = callPre c i ++ callRet c.toFCtx (Mx.Instr.retReg ret) := by
     rcases hci with ⟨g, args, rfl⟩ | ⟨g, args, rfl⟩
     · exact instr_call c g args ret
     · exact instr_callInd c g args ret
   rw [hdrop, List.flatMap_cons, hinstr, hcf] at hpl hrun
-  rw [show (callPre c i ++ callRet (fctx E a) ret ++ (bb.body.drop (k' + 1)).flatMap c.instr) ++
+  rw [show (callPre c i ++ callRet (fctx E a) (Mx.Instr.retReg ret) ++ (bb.body.drop (k' + 1)).flatMap c.instr) ++
       (c.term (2 * (blocksBefore l a.fn.blocks).length) bb.term).1 ++ post =
-      callPre c i ++ (callRet (fctx E a) ret ++ ((bb.body.drop (k' + 1)).flatMap c.instr ++
+      callPre c i ++ (callRet (fctx E a) (Mx.Instr.retReg ret) ++ ((bb.body.drop (k' + 1)).flatMap c.instr ++
       (c.term (2 * (blocksBefore l a.fn.blocks).length) bb.term).1 ++ post)) by simp only [List.append_assoc],
     sized_append] at hpl hrun
   have hpl2 := hpl.append.2
@@ -725,18 +725,22 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
     rw [hP.cont _ _ _ _ _ _ _ _ hu hf hbb hi, ← hjc, sized_length, hcdef]
   have hpc : s.pc = E.I.base.exe.addrOf jc := by
     apply Int64.toBitVec_inj.mp; rw [hpc0]; unfold contAddr; rw [hcont]; rfl
-  have hnext : E.pl.body a.unit (fidx E a) l (k' + 1) = jc + (sized (callRet (fctx E a) ret)).length := by
+  have hnext : E.pl.body a.unit (fidx E a) l (k' + 1) = jc + (sized (callRet (fctx E a) (Mx.Instr.retReg ret))).length := by
     have hb1 := hP.body _ _ _ _ _ _ (k' + 1) hu hf hbb
     have hb0 := hP.body _ _ _ _ _ _ k' hu hf hbb
     have : (sctxOf (E.opts a.unit) (fidx E a) a.fn (E.al a.fn)).instr i = c.instr i := by rw [← hcdef]; rfl
     rw [hb1, instrOff_succ _ _ _ _ _ _ hi, ← hjc, hb0, sized_length, sized_length, this, hinstr, hcf,
       List.length_append]; omega
-  cases ret with
+  cases hrr : Mx.Instr.retReg ret with
   | none =>
-    refine ⟨0, .done ⟨⟨?_, hsp, fun v hv => hhom v hv (fun p hp => by cases hp), hrest⟩, rfl, hMA⟩⟩
-    rw [hpc, hnext]; rfl
+    refine ⟨0, .done ⟨⟨?_, hsp, fun v hv => hhom v hv (fun p hp => by rw [hrr] at hp; cases hp), hrest⟩, rfl, hMA⟩⟩
+    rw [hpc, hnext, hrr]; rfl
   | some p =>
     obtain ⟨w, r⟩ := p
+    obtain rfl : ret = some (w, some r) := by
+      rcases ret with _ | ⟨w', _ | r'⟩ <;> simp [Mx.Instr.retReg] at hrr
+      obtain ⟨rfl, rfl⟩ := hrr; rfl
+    rw [hrr] at hnext hplX hrunX
     have hr : r ∈ a.fn.vregs := ret_vreg hbb hi hci
     have hfit : HomesFit (fctx E a) (s.data.regs.get64 .rsp) a.fn.vregs := by
       refine homesFit_of_valid (hP.valid.of hrest.frameOK) ?_

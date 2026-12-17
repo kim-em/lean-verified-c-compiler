@@ -302,7 +302,7 @@ theorem asm_bool_out_bad (log : List Event) (k : Cont) (a : Act) :
       cases h with
       | int hk => exact hk rfl
       | bool hv => cases hav; exact absurd hv (by decide)
-  refine ⟨.asmBad (.inr ⟨_, .nil, .inr (.inr fun ⟨m₂, vs, h⟩ => hno _ _ _ m₂ vs h)⟩), fun s' h => ?_⟩
+  refine ⟨.asmBad ⟨by simp [AbiVal.isUnread], .inr ⟨_, .nil, .inr (.inr fun ⟨m₂, vs, h⟩ => hno _ _ _ m₂ vs h)⟩⟩, fun s' h => ?_⟩
   cases h with
   | asmRet _ _ hv => exact (hno _ _ _ _ _ hv).elim
   | asmStoreUB _ _ hv => exact (hno _ _ _ _ _ hv).elim
@@ -317,7 +317,7 @@ theorem asm_label_bad (log : List Event) (k : Cont) (a : Act) :
       (some (.asmRet [.mk 32 1] [] (some 0))) .envWrong ∧
     ∀ s', Step L .any log (.wait [.asm addInfo [] [] [] [(.blk 0 0, intTy)] k a] mem)
       (some (.asmRet [.mk 32 1] [] (some 0))) s' → s' = .envWrong := by
-  refine ⟨.asmBad (.inr ⟨_, .nil, .inr (.inl (by simp))⟩), fun s' h => ?_⟩
+  refine ⟨.asmBad ⟨by simp [AbiVal.isUnread], .inr ⟨_, .nil, .inr (.inl (by simp))⟩⟩, fun s' h => ?_⟩
   cases h with
   | asmBad => rfl
   | envBad h => exact h.elim
@@ -736,13 +736,13 @@ theorem asm_contract_exit (log : List Event) (k : Cont) (a : Act) :
 into the units is a violation, even with no operations (the function
 called may access any shared memory), and it is no step but that one:
 no callback starts. -/
-theorem asm_nomem_callIn_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) :
+theorem asm_nomem_callIn_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) (hs : CallInShape L mem f []) :
     Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [])) .envWrong ∧
     ∀ s', Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [])) s' →
       s' = .envWrong := by
   have hc : ¬ ContractOK EnvSpec.any log [.asm addInfo [] [] [] [] k a] (.callIn f [] []) := fun h =>
     absurd h.2.1 (by simp [asmMemory, addInfo, mkInfo])
-  refine ⟨.envBad (.inr ⟨mem, .nil, .inl hc⟩), fun s' h => ?_⟩
+  refine ⟨.envBad ⟨hs, .inr ⟨mem, .nil, .inl hc⟩⟩, fun s' h => ?_⟩
   cases h with
   | callIn h => exact absurd h hc
   | callInVol h => exact absurd h hc
@@ -753,13 +753,13 @@ theorem asm_nomem_callIn_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) :
 /-- **A callback carries no memory operations**: during a `"memory"`
 block, a callback whose operations write the shared `g` is a violation
 and does not start; the block makes the write in an `asmStep` first. -/
-theorem asm_callIn_mem_ops_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) :
+theorem asm_callIn_mem_ops_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) (hs : CallInShape L mem f []) :
     ¬ ContractOK EnvSpec.any log [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1]) ∧
     Step L EnvSpec.any log (.wait [.asm addMemInfo [] [] [] [] k a] mem) (some (.callIn f [] [.write 48 1]))
       .envWrong := by
   have hc : ¬ ContractOK EnvSpec.any log [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1]) :=
     fun h => absurd (h.2.2 _ (List.mem_singleton_self _)) (by decide)
-  exact ⟨hc, .envBad (.inr ⟨_, .write sharedG rfl .nil, .inl hc⟩)⟩
+  exact ⟨hc, .envBad ⟨hs, .inr ⟨_, .write sharedG rfl .nil, .inl hc⟩⟩⟩
 
 /-- **An end of the process during a block carries input and output
 only** (`asmRespOK`): under `EnvSpec.any`, even with `"memory"`, an
@@ -1519,7 +1519,7 @@ theorem asm_callback_linked (log : List Event) (ins : List (Option AbiVal)) (rs 
       (.stmt SemTestsR1.mainRet0.body (.endBlock [] .stop) (Act.start 0 SemTestsR4.sF SemTestsR1.mainRet0)
         [.asm addMemInfo ins [.callIn 64 [] []] rs ds k a] SemTestsR4.mS) :=
   .callIn ⟨trivial, by simp [asmMemory, addMemInfo, mkInfo], nofun⟩ ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-    .nil .nil rfl .nil
+    (by decide) .nil .nil rfl .nil
 
 /-- **A block may trap** (`asm volatile ("ud2")`): the process ends
 abnormally, as at `__builtin_trap()`, when the contract allows it
@@ -1835,7 +1835,7 @@ theorem asm_contract_ret_step_bad (log : List Event) (k : Cont) (a : Act) (s' : 
     (Step L silentSpec log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.asmStep [.output 1 65])) s' →
         s' = .envWrong) ∧
       Step L silentSpec log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.asmStep [.output 1 65])) .envWrong := by
-  refine ⟨fun h => ?_, .asmBad (.inr ⟨_, .nil, .inl id⟩), fun h => ?_, .asmBad (.inr ⟨_, .output .nil, id⟩)⟩
+  refine ⟨fun h => ?_, .asmBad ⟨by simp [AbiVal.isUnread], .inr ⟨_, .nil, .inl id⟩⟩, fun h => ?_, .asmBad (.inr ⟨_, .output .nil, id⟩)⟩
   · cases h with
     | asmRet h => exact h.elim
     | asmStoreUB h => exact h.elim
@@ -1872,7 +1872,7 @@ theorem asm_noblock_impossible_read (log : List Event) :
       | read hr => exact no_read5 _ hr
     · cases hops with
       | read hr => exact no_read5 _ hr
-  exact ⟨h, h, .inr ⟨_, .nil⟩, .inr ⟨_, .nil⟩⟩
+  exact ⟨h, fun hv => h hv.2, .inr ⟨_, .nil⟩, ⟨by simp, .inr ⟨_, .nil⟩⟩⟩
 
 /-- **An operand's bytes, and no others**: a block without `"memory"`
 whose memory output is bytes 1 to 2 of `x` (a member at offset 1, as

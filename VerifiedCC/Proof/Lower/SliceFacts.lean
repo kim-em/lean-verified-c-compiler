@@ -243,6 +243,18 @@ theorem defSlice {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM lower = .
       exact local_pos (hps p hp).1
     · exact local_pos (hls v h)
 
+/-- A definition of a unit that lowers is in the ABI relation's domain
+(`slice.abi`). -/
+theorem defCovered {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM lower = .ok us) {u : Nat} {P : Program}
+    (hP : ps[u]? = some P) {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList)
+    (hb : d.body = some body) : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true := by
+  obtain ⟨U, hU⟩ : ∃ U, lower P = .ok U := by
+    rcases pw_getElem? (forall₂_of_mapM hl) u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
+    · rw [h1] at hP; cases hP
+    · rw [h1] at hP; cases hP; exact ⟨U, hl'⟩
+  obtain ⟨hsrc, -, -⟩ := lower_ok hU
+  exact check_covered (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1 hd hb
+
 /-- The objects of a definition of a unit that lowers have positive
 sizes (`Typed.func`). -/
 theorem defObjsPos {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM lower = .ok us) {u : Nat} {P : Program}
@@ -284,6 +296,7 @@ theorem func_slotsOK {d : FunctionDecl} {body : FunctionBody} {fl : Bool}
 
 /-- **A definition and its lowering are `DefOK`.** -/
 theorem defOK {d : FunctionDecl} {body : FunctionBody} (hs : DefSlice d body)
+    (hcov : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true)
     (hf : func Target.x86_64_linux P d body = .ok fn) : DefOK P d body fn := by
   have hlen := params_length hf
   have hpar : ∀ (i : Nat) (p : Param), body.params.toList[i]? = some p → ∃ τ t, fn.params[i]? = some (i, t) ∧
@@ -294,7 +307,7 @@ theorem defOK {d : FunctionDecl} {body : FunctionBody} (hs : DefSlice d body)
     obtain ⟨t, ht, hst⟩ := func_param hf hp
     rw [styOf?_slice hτ] at hst; cases hst
     exact ⟨τ, _, ht, hτ, hinc, hal, rfl⟩
-  refine ⟨hs.variadic, ?_, ⟨?_, ?_⟩, ?_⟩
+  refine ⟨hs.variadic, ?_, ⟨?_, ?_⟩, ?_, hcov⟩
   · refine pw_of_index (by simp [hlen]) fun i c t hc ht => ?_
     rw [List.getElem?_map] at hc ht
     obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.1 hc
@@ -332,7 +345,7 @@ theorem sliceFacts_setting {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM
     DefsOK ps ∧ RetsOK ps ∧ ObjsPos ps := by
   refine ⟨fun u sym P d body fn hP hd hf => ?_, retsOKAt false ps, fun u sym d body hd => ?_⟩
   · obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
-    exact defOK (defSlice hl hP hmem hb) hf
+    exact defOK (defSlice hl hP hmem hb) (defCovered hl hP hmem hb) hf
   · obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
     obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
     rw [CStep.comps_of_unit hP]
