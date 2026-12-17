@@ -1133,14 +1133,17 @@ theorem vm_ptr_diff_fixed_rejected :
 /-- `p += -1` for `int (*_Atomic p)[n]`, the frontend's atomic byte
 addition on the object: refused for itself (`vmAtomicPtrAdd`,
 lean-c-frontend#186) as `slice.vla`; on `int *_Atomic` it is the
-refusal of atomics. -/
+refusal of atomics, and so on `Row **_Atomic`, whose stride is a
+pointer's size (the frontend's ordinary fixed-stride atomic addition). -/
 def atomicAdd (objTy : QualType) : Program :=
   withP #[.expr (ex (.atomicRMW (.ptrAdd 1 false) (ex (.intConst 0) objTy) i0 false .seqCst) ipQ)]
 
 theorem vm_atomic_ptr_add_rejected :
     (idsOf (check (atomicAdd (.mk (.pointer (.mk (.atomic (.pointer rowQ) 8 8) {} none)) {} none))),
-      idsOf (check (atomicAdd (.mk (.pointer (.mk (.atomic (.pointer intQ) 8 8) {} none)) {} none)))) =
-      (["slice.vla"], ["slice.atomic"]) := by
+      idsOf (check (atomicAdd (.mk (.pointer (.mk (.atomic (.pointer intQ) 8 8) {} none)) {} none))),
+      idsOf (check (atomicAdd (.mk (.pointer (.mk (.atomic (.pointer (.mk (.pointer rowQ) {} none)) 8 8) {} none))
+        {} none)))) =
+      (["slice.vla"], ["slice.atomic"], ["slice.atomic"]) := by
   decide +kernel
 
 /-- An lvalue whose value is discarded without its lvalue conversion (an

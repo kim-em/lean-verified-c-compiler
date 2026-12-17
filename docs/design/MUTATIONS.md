@@ -4061,6 +4061,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-alloca-settle` | C/Step | Step.alloca: the operand's accesses are not settled by the call | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
 | `vla-alloca-align` | C/Vla | allocaAlign: alloca's block is not aligned to 16 | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
 | `vla-alloca-ub` | C/Step | Step.allocaUB: an alloca that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `alloca_huge_ub` | not measured |
+| `vla-alloca-ub-placeable` | C/Step | Step.allocaUB: an alloca that a placement holds may also be undefined | VerifiedCC/C/SemTestsVla `alloca_placeable_not_ub` | not measured |
 | `vla-alloca-unfold` | C/Expr | Red.allocaUnfold: alloca's operand is dropped | VerifiedCC/C/SemTestsVla `alloca_unfolds` | not measured |
 | `vla-isalloca` | C/Vla | IsAlloca: an embedder builtin named __builtin_alloca is alloca without its declaration | VerifiedCC/C/SemTestsVla `alloca_needs_decl` | not measured |
 | `vla-isalloca-first` | C/Vla | IsAlloca: any declaration of the name in the table counts, not the one the frontend used | VerifiedCC/C/SemTestsVla `alloca_first_decl` | not measured |
@@ -4091,6 +4092,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-ptrdiff-fixed-refused` | Frontend/Slice | Slice: a fixed-stride pointer subtraction with a variably modified pointee is not refused as `slice.vla` | tests/lean/IntakeTests `vm_ptr_diff_fixed_rejected` | not measured |
 | `vla-vmtype-pointer` | Frontend/Slice | Slice.vmType: a pointer to a variably modified type is not variably modified | tests/lean/IntakeTests `vm_ptr_diff_fixed_rejected` | not measured |
 | `vla-atomic-ptradd-refused` | Frontend/Slice | Slice: an atomic addition to a pointer to a VLA is not refused as `slice.vla` | tests/lean/IntakeTests `vm_atomic_ptr_add_rejected` | not measured |
+| `vla-atomic-vmsized` | Frontend/Slice | ExprNode.vmAtomicPtrAdd: a fixed-stride atomic pointer addition with a variably modified pointee is refused as slice.vla | tests/lean/IntakeTests `vm_atomic_ptr_add_rejected` | not measured |
 | `vla-rmw-call-refused` | Frontend/Slice | Slice.checkFunction: a full expression with a VLA pointer update and a call is not refused | VerifiedCC/C/SemTestsVlaFrontend `frontend_vm_rmw_call_refused` | not measured |
 | `vla-lift-vm-ptr-add` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer addition on a pointer to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |
 | `vla-lift-vm-ptr-diff` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer subtraction on pointers to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |

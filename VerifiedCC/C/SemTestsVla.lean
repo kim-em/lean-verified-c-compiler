@@ -1831,6 +1831,62 @@ theorem alloca_indet_ub (E : EnvSpec) (fp : Footprint) (c : ExprCont) (k : Cont)
       none .wrong :=
   .allocaUB rfl isAlloca (.here (r' := .hole [])) (by simp [RExpr.done]) (by rintro ⟨n, fp', hk, -⟩; cases hk)
 
+theorem allocE_plug {n : Int} {fp : Footprint} {r r' e' : RExpr} (h : Plug (allocE n fp) r r' e') :
+    r = allocE n fp ∨ r = .val (.int n) fp := by
+  cases h with
+  | here => exact .inl rfl
+  | kid hi hp =>
+    have := List.mem_of_getElem? hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at this
+    subst this; cases hp; exact .inr rfl
+
+/-- **A placeable `alloca` is not also undefined**: `__builtin_alloca(16)`,
+which a placement holds (`alloca_allocates`), has no step to
+`.wrong` (`Step.allocaUB` asks no placement), so the allocation is its
+only outcome. -/
+theorem alloca_placeable_not_ub (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
+    ¬ Step LV E log (.expr (allocE 16 fp) .discard k actA stk m1) none .wrong := by
+  intro h
+  cases h
+  case allocaUB hp _ hn =>
+    cases hp with
+    | here =>
+      exact hn ⟨16, fp, rfl, placeable m1 16 16 _ rfl (spread_alloc _ _ _ _ spread_m0 (by decide) (by decide)
+        (by decide)) (by decide) (by decide) (by decide)⟩
+    | kid hi hp =>
+      have := List.mem_of_getElem? hi
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at this
+      subst this; cases hp
+  case exprConflictUB hc =>
+    obtain ⟨_, _, _, _, _, hp, i, j, _, _, hij, hi, hj, -⟩ := hc
+    cases hp with
+    | here =>
+      simp only [unseqKids, vmStride] at hi hj
+      match i, j, hi, hj with
+      | 0, 0, _, _ => exact hij rfl
+    | kid hi' hp =>
+      have := List.mem_of_getElem? hi'
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at this
+      subst this; cases hp
+  case call hc => cases hc <;> rcases allocE_plug ‹Plug _ _ _ _› with h | h <;> cases h
+  case callUB hp _ _ _ _ _ => rcases allocE_plug hp with h | h <;> cases h
+  case stmtExprUB hp _ _ _ => rcases allocE_plug hp with h | h <;> cases h
+  case exprAggUB hp hagg _ _ =>
+    rcases allocE_plug hp with h | h <;> cases h
+    simp [AggNodeIn] at hagg
+  all_goals
+    rcases allocE_plug ‹Plug _ _ _ _› with rfl | rfl
+  all_goals first
+    | (cases ‹RedUB _ _ _› <;> first
+        | (simp_all [RedInSlice, NodeInSlice, bitWidthOk, allocE]; done)
+        | (cases ‹NullptrRedex _›; done)
+        | (simp [BFRedex, allocE] at *; done)
+        | (cases ‹BFRedex _ _›; done))
+    | (cases ‹AtomicUBSome _ _ _›; done)
+    | (cases ‹VolRedex _ _›; done)
+    | (simp [AtomicRedex, AtomicNodeIn, allocE] at *; done)
+    | (simp_all [RedInSlice, NodeInSlice, bitWidthOk, allocE]; done)
+
 /-- In a unit elaborated with its declaration, a call of
 `__builtin_alloca` evaluates its operand. -/
 theorem alloca_unfolds (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :

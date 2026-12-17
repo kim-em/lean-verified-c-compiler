@@ -664,6 +664,13 @@ def vmType : CType → Bool
   | .function (.mk (.mk t _ _) _ _ _) => vmType t
   | _ => false
 
+/-- A type whose size is known only at run time: an array of a run-time
+length, at any depth of its dimensions (`int[n]`, `int[3][n]`), not a
+pointer to one (`Row *`, of a pointer's size). -/
+def vmSized : CType → Bool
+  | .array (.mk t _ _) len => C.lenRuntime len || vmSized t
+  | _ => false
+
 /-- An ordinary pointer subtraction (`ptrDiff`, of a fixed stride) whose
 pointee type is variably modified behind a pointer (`Row **p`, `Row
 *(*q)[2]` for `typedef int Row[n]`): C17 asks the pointee types
@@ -680,9 +687,15 @@ modified type (`p += -1` for `int (*_Atomic p)[n]`): the frontend's
 operand is `(long)(void *)` of the `unsigned long` product of the index
 and the stride, out of range for a negative index (6.3.2.3p6), where
 C17 defines the update (6.5.16.2p3, 6.5.6p8; lean-c-frontend#186).
-Refused (`slice.vla`), apart from the refusal of atomics. -/
+Refused (`slice.vla`), apart from the refusal of atomics. Only a stride
+of run-time size (`vmSized`: the immediate pointee is an array of a
+run-time length, at any depth of its dimensions): `p += -1` for `Row
+**_Atomic p` advances by a pointer's size, ordinary fixed-stride atomic
+arithmetic, left to the refusal of atomics. -/
 def ExprNode.vmAtomicPtrAdd : ExprNode → Bool
-  | .atomicRMW (.ptrAdd ..) obj _ _ _ => vmType obj.ty.ty
+  | .atomicRMW (.ptrAdd ..) obj _ _ _ => match obj.ty.ty with
+    | .pointer (.mk (.atomic (.pointer (.mk t _ _)) _ _) _ _) | .atomic (.pointer (.mk t _ _)) _ _ => vmSized t
+    | _ => false
   | _ => false
 
 mutual
