@@ -90,17 +90,16 @@ has two consequences:
   permits a target fault at any prefix of it.
 * An execution of `C.openLTS` that starts at an `ImageStart` of the
   image, for the same `E`, and reaches the undefined behaviour refutes
-  `SafeAt`'s premise (see `SafeAt`). A closed execution, or one from
-  another `openInit` start, is no witness against it (for an `E` that
-  refuses every call of `main`, see `Step.envBad`).
+  `SafeAt`'s premise (for which starts count, see `SafeAt` and
+  `ImageStart`; for an `E` that refuses every call of `main`, see
+  `Step.envBad`).
 
 ### 1.1 What the target does, and what the theorems already allow
 
 * **The target's stack.** It is fixed (`Link.Linked.Stack`), with an
   unmapped guard below it. The only permitted fault is
-  `Open.Step.guard` (see it). The code generator grows each frame in steps of
-  at most 4096 bytes, each followed by a probe (`Frame.grow`), and the
-  guard is at least that large.
+  `Open.Step.guard` (see it). For how the code generator grows a frame,
+  see `Frame.grow`.
 * **Target faults are permitted after a source prefix.** `Beh.Improves`
   permits a target fault after any trace prefix the source can produce
   (its third clause). `SafeAt`'s conclusion has the same clause, and
@@ -211,9 +210,8 @@ Rejected because:
 
 ### 2.3 Option (iii): no bound on where an unrevealed block is placed
 
-An address that is never revealed
-is never printed, never passed to the environment and never converted to
-an integer. So nothing requires it to be below `2 ^ 47`. But an
+Nothing requires an address that is never revealed to be below
+`2 ^ 47`. But an
 unrevealed block still constrains what can be observed. It can occupy
 the only aligned hole that another object's reveal or an alignment check
 needs, and a pointer to it can take part in a recorded comparison. That
@@ -538,9 +536,7 @@ their placement-only cases are reachable is not proved (section 1.1).
 dependency fingerprints of `RefinesStatement`, `NoStuckStatement` and
 `SafeStatement` do (`tests/statement-deps`), because `Placement`,
 `Block.Fits`, `KeepsBound` and the new constructors are trusted
-dependencies. `VerifiedCCSpec/C/Mem.lean`, `Env.lean`, `Args.lean` and
-`Step.lean` are trusted, so the PR is a `TRUSTED:` semantics PR. It gets
-a docs/TRUST.md entry.
+dependencies (for the implementation's commits, see section 6).
 
 **Decision 72.** By the conservative extension, every observation in a
 memory with a bounded placement is exactly as defined as before, and the
@@ -603,19 +599,21 @@ proof.
 
 **Milestone 8.** Passes that let the target hold fewer objects than the
 source (register promotion, dead-object elimination, scalar replacement,
-tail calls) keep these obligations:
+tail calls) keep these obligations for the observations the pass
+matches (for `Opt.Refines`'s separate premise about model-only failures,
+see OPT.md):
 
-* **Recorded comparisons.** A pass that drops or merges a block must
-  preserve them. `observe` can record adjacency of unrevealed blocks.
-* **Later reveals and sharing closures.** These must still find their
-  objects.
+* **Recorded comparisons** that a matched observation depends on
+  (`observe` can record adjacency of unrevealed blocks).
+* **Later reveals and sharing closures** that the pass matches must
+  still find their objects.
 * **Placements for eliminated blocks, even in bounded memories.** If a
   pass removes a private local and gives its hole to another object, the
   new target address may be impossible in every bounded source
-  placement, which breaks a reveal, a comparison or a forced alignment
-  even when nothing observes the removed local. The pass must extend the
-  target layout to a source placement for the observations, keeping the
-  relevant lifetime intervals.
+  placement. Where a matched reveal, comparison or alignment check
+  depends on it, the pass extends the target layout to a source
+  placement for those observations, keeping the relevant lifetime
+  intervals.
 * **The choice oracle's monotonicity needs boundedness.**
   CHOICE-ORACLE.md takes the placements that count to only shrink. When
   a memory loses its last bounded placement the set can grow (unbounded
@@ -645,7 +643,7 @@ address is part of that work, not all of it.
 | `Behaviour.lean` | changes, and `Improves` stops composing | unchanged | unchanged |
 | `Correctness.lean` statement text | would change (`SafeAt`, to carry the release) | unchanged | unchanged |
 | decision 72 | more defined | more defined | conservative: observations unchanged in bounded memories, environment allocation and `argv` keep them bounded; for the units' fresh allocations see `alloc_consistent` and its hypotheses, and for startup `InitMem.placed` |
-| milestone 8 | composition unresolved | a source fault justifies no target behaviour but a matching or earlier fault | the obligations of section 2.3, *Milestone 8*, with OPT.md's memory-equality rule and section 10 |
+| milestone 8 | composition unresolved | a source fault justifies no target behaviour but a matching or earlier fault | section 2.3, *Milestone 8* (for the observations a pass matches), and OPT.md |
 | left undefined | placement-unrelated failures | placement-unrelated failures | the same, plus R1a and R1b (`SemTestsRestriction1.table`) |
 
 ## 4. Decision
@@ -692,8 +690,7 @@ Option (iii), as a conservative extension:
   `C.Step` over A's reachable states, with further witnesses for B (its
   open `retOut` of 0), for a callback whose parameter cannot be placed
   (a covered scalar parameter with a synthetic unfit layout: a by-value
-  aggregate parameter is not covered, so it takes `callInUncovered`, and
-  C17 6.7.5p2 rules out making the alignment with `_Alignas`), for an
+  aggregate parameter is not covered, so it takes `callInUncovered`), for an
   oversized aggregate parameter of an internal call, for a full boot binding `argc` and `argv` beside arguments
   that fill the space, and for volatile zero initialisations whose
   `.wrong` branch proves the first element's reveal fails.
@@ -797,7 +794,7 @@ with proof work between them. The steps are:
      placement refutes (`unbounded_misaligned`).
    * **The new UB rules, one positive and one negative each**: see
      docs/design/MUTATIONS.md, *Objects that cannot be placed below the
-     bound (issue #309)*, for each mutant and the test that kills it. The per-choice mutant of `envPlaceUB` has no
+     bound (issue #309)*, for each mutant and its designated test. The per-choice mutant of `envPlaceUB` has no
      killer yet: a fixture with two choices was not tractable, and the
      choice test is on #350.
    * **The size boundary.** At alignment 16, `2 ^ 47 - 16` bytes fit and
