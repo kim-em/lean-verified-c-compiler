@@ -850,8 +850,9 @@ Option (iii), as a conservative extension:
 As implemented, the trusted changes are separate `TRUSTED:` commits,
 with proof work between them: 78b8e8882 (the initial change), ef643b661
 (`KeepsBound`, `envPlaceUB`, the existential `retOutShareUB`), 02c348d1c
-(docstrings), and a further commit for `initZeroBFUB`, `litZeroBFUB`,
-the split `EnvPlaceFail` read and the pending-call `EnvRespOK`. The
+(docstrings), and ee1ae6a68 (`initZeroBFUB`, `litZeroBFUB`, the split
+`EnvPlaceFail` read, and `EnvRespOK`'s pending call and payload
+decoding). The
 steps are:
 
 1. `VerifiedCCSpec/C/Mem.lean`:
