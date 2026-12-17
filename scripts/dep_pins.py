@@ -98,14 +98,18 @@ def _letter_like(o):
 
 def _id_begin(c):
     # Lean's isIdFirst: an ASCII letter, `_`, or a letter-like character.
-    return ("a" <= c <= "z") or ("A" <= c <= "Z") or c == "_" or _letter_like(ord(c))
+    o = ord(c)
+    # ASCII letters, `_`, Latin-1 and Latin Extended-A letters (not × ÷),
+    # and Lean's letter-like characters.
+    return (("a" <= c <= "z") or ("A" <= c <= "Z") or c == "_" or (0xc0 <= o <= 0x17f and o not in (0xd7, 0xf7))
+            or _letter_like(o))
 
 
 def _id_rest(c):
     # Lean's isIdRest: also digits, `'`, `!`, `?` and subscripts.
     o = ord(c)
     return (_id_begin(c) or "0" <= c <= "9" or c in "'!?"
-            or 0x2080 <= o <= 0x2089 or 0x2090 <= o <= 0x209c or 0x1d62 <= o <= 0x1d6a)
+            or 0x2080 <= o <= 0x2089 or 0x2090 <= o <= 0x209c or 0x1d62 <= o <= 0x1d6a or o == 0x2c7c)
 
 
 def is_ident(t):
@@ -295,7 +299,9 @@ def check_checkout(name, d, rev, url):
     if rc != 0:
         return [f"{name}: the checkout has no HEAD commit"]
     problems = []
-    if head.lower() != rev.lower():
+    # Exactly HEAD as git prints it: Lake compares the strings, and fetches
+    # for any other spelling (upper-case hex included).
+    if head != rev:
         problems.append(f"{name}: the checkout is at {head}, lake-manifest.json pins {rev}")
     # The URL git would fetch from, after any url.*.insteadOf rewrite.
     rc, origin = git(d, "remote", "get-url", "origin")
@@ -303,6 +309,11 @@ def check_checkout(name, d, rev, url):
         problems.append(f"{name}: the checkout has no origin remote")
     elif norm_url(origin) != norm_url(url):
         problems.append(f"{name}: the checkout fetches from {origin}, lake-manifest.json from {url}")
+    # The manifest's own spelling after git's rewrites: Lake sets the
+    # origin to it when it updates the checkout.
+    rc, eff = git(d, "ls-remote", "--get-url", url)
+    if rc != 0 or eff != url:
+        problems.append(f"{name}: git rewrites lake-manifest.json's URL {url} to {eff}")
     problems += compare_tree(name, d)
     # An untracked .gitignore could hide itself and new sources; the
     # tracked ones were compared with the tree above.
@@ -349,7 +360,8 @@ def check(root):
             problems.append(f"{p['name']!r}: a package name this check cannot map to a directory")
             continue
         url = p.get("url")
-        if p.get("type") != "git" or not isinstance(url, str) or not url.startswith("https://github.com/"):
+        if p.get("type") != "git" or not isinstance(url, str) \
+                or not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?(\.git)?/?", url):
             problems.append(f"{name}: lake-manifest.json takes it from {p.get('type')} {url!r}, not a public GitHub repository")
             continue
         if not isinstance(rev, str):
@@ -364,16 +376,19 @@ def check(root):
         # The configuration file Lake loads: the name as given when it has
         # an extension; otherwise NAME.lean if it exists, else NAME.toml.
         cfg = p.get("configFile", "lakefile")
-        if not isinstance(cfg, str):
+        ext = os.path.splitext(cfg)[1] if isinstance(cfg, str) else None
+        if not isinstance(cfg, str) or cfg.endswith("/") or os.path.basename(cfg).startswith(".") \
+                or ext not in ("", ".lean", ".toml"):
+            # Lake loads only NAME.lean or NAME.toml.
             sel = None
-        elif os.path.splitext(cfg)[1]:
+        elif ext:
             sel = cfg
         else:
             # Lake falls back to NAME.toml when NAME.lean does not resolve
             # (a dangling link included).
             sel = cfg + ".lean" if os.path.exists(os.path.join(d, cfg + ".lean")) else cfg + ".toml"
         if sel is None or not inside(d, sel):
-            problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not inside the checkout")
+            problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a NAME.lean or NAME.toml inside the checkout")
         else:
             # It must be a file of the pinned commit, not an ignored local one.
             # The path itself, with no symlink on the way (tracked links are
@@ -529,9 +544,9 @@ def selftest_cases():
         write(new, extra={"subDir": "sub"})
         expect("a manifest subDir fails", root, "gives a subDir")
         write(new, extra={"configFile": "../../../lakefile.toml"})
-        expect("a configFile outside the checkout fails", root, "configFile '../../../lakefile.toml' is not inside the checkout")
+        expect("a configFile outside the checkout fails", root, "configFile '../../../lakefile.toml' is not a NAME.lean or NAME.toml inside the checkout")
         write(new, extra={"configFile": "/etc/lakefile.toml"})
-        expect("an absolute configFile fails", root, "is not inside the checkout")
+        expect("an absolute configFile fails", root, "is not a NAME.lean or NAME.toml inside the checkout")
         write(new, lake_extra='path = "../dep"\n')
         expect("a requirement with a local path as well as git fails", root, "requires it from a local path", toml=True)
         write(new, extra={"type": "path", "dir": "../dep", "rev": None})
@@ -606,7 +621,7 @@ def selftest_cases():
         expect("a configFile whose path goes through a local link fails", root, "is not a file of the pinned commit")
         os.remove(os.path.join(pkg, "local.toml"))
         write(pinned.upper())
-        expect("an upper-case locked rev of the checked-out commit passes", root, None)
+        expect("an upper-case locked rev of the checked-out commit fails (Lake would fetch)", root, "lake-manifest.json pins")
         g("config", "core.ignoreCase", "true")
         with open(os.path.join(pkg, "a.lean"), "w") as fh:
             fh.write("def b := 1\n")
@@ -651,7 +666,7 @@ def selftest_cases():
         expect("a requirement with a subDir fails", root, "requirement sets subDir", toml=True)
         os.symlink("/etc/hostname", os.path.join(pkg, "cfg.toml"))
         write(new, extra={"configFile": "cfg"})
-        expect("an extensionless configFile whose .toml leaves the checkout fails", root, "configFile 'cfg' is not inside the checkout")
+        expect("an extensionless configFile whose .toml leaves the checkout fails", root, "configFile 'cfg' is not a NAME.lean or NAME.toml inside the checkout")
         os.remove(os.path.join(pkg, "cfg.toml"))
         write(new)
         os.environ["GIT_CONFIG_COUNT"] = "1"
@@ -662,6 +677,24 @@ def selftest_cases():
         finally:
             for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
                 del os.environ[k]
+        write(new, url=gh + ".git", lake_url=gh + ".git")
+        g("config", "url./var/tmp/mirror.git.insteadOf", gh + ".git")
+        expect("a rewrite of only the manifest's .git spelling fails", root, "git rewrites lake-manifest.json's URL")
+        g("config", "--remove-section", "url./var/tmp/mirror.git")
+        expect("the .git spelling passes once that rewrite is gone", root, None)
+        write(new, url="https://github.com/", lake_url="https://github.com/")
+        expect("a GitHub URL with no repository fails", root, "not a public GitHub repository")
+        os.makedirs(os.path.join(pkg, "cfgdir"))
+        with open(os.path.join(pkg, "cfgdir", ".toml"), "w") as fh:
+            fh.write("x")
+        g("add", "cfgdir/.toml")
+        g("commit", "-qm", "odd config")
+        odd = git(pkg, "rev-parse", "HEAD")[1]
+        for c in ("cfgdir/", "cfgdir/.toml", "lakefile.md"):
+            write(odd, extra={"configFile": c})
+            expect(f"a configFile {c!r} Lake would not load fails", root, f"configFile {c!r} is not a NAME.lean or NAME.toml inside the checkout")
+        g("reset", "-q", "--hard", new)
+        write(new)
         g("config", "url./var/tmp/local/.insteadOf", "https://github.com/t/")
         expect("an insteadOf rewrite of the checkout's origin fails", root, "the checkout fetches from /var/tmp/local/dep")
         g("config", "--remove-section", "url./var/tmp/local/")
@@ -702,7 +735,8 @@ def selftest_cases():
                "A-B.Dep: lakefile.toml requires it, but lake-manifest.json has no such package", toml=True)
         ok = (lean_name("«A«B»") == ("A«B",) and dir_name(lean_name("«A«B»")) == "A«B"
               and lean_name("A.1") == ("A", 1) and require_name("A.1") != lean_name("«A.1»")
-              and lean_name("A.℘") == ("A", "℘") and require_name("A.中") == ("A.中",))
+              and lean_name("A.℘") == ("A", "℘") and require_name("A.中") == ("A.中",)
+              and lean_name("A.café") == ("A", "café") and lean_name("A.mⱼ") == ("A", "mⱼ"))
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: Lean names: a literal « in a quoted component, numeric components")
         fails += not ok
         with open(os.path.join(qd, "A.lean"), "w") as fh:
