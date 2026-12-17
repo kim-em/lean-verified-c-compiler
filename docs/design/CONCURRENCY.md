@@ -6680,7 +6680,9 @@ execution only under these hypotheses, each stated in 3.1:
   no two accesses of different threads touch different bytes of one
   scalar object, or of one bit-field run through representation
   accesses;
-- every synchronisation it relies on has a **C17 witness** (3.1): a
+- every synchronisation it relies on has a **C17 witness** (3.1;
+  "relies on" compares the violating pairs and their classifications
+  with the unwitnessed edges removed, not only each step's verdict): a
   release and acquire performed by C4c's contracts for **C17** library
   functions, forming an edge C17 gives: `thrd_create`'s completion
   before the new thread starts (7.26.5.1p2), a thread's end before
@@ -6704,6 +6706,10 @@ execution only under these hypotheses, each stated in 3.1:
   (the settled exclusion of 3.1, with `AByte.undef` unchanged; among
   them a strong compare-exchange that fails only through resolved
   undefined bytes, 2.6);
+- no folded lock-free query in it has an argument whose evaluation,
+  as C17 requires it, would race or be undefined (1.2.15: the driver
+  refuses side effects and atomic operations in the argument, and the
+  rest cannot be seen statically);
 - lifetime-end verdicts are lifetime violations, not races (1.2.10);
 - it has no overlap verdict (1.2.6: an atomic access overlapping a
   history at another offset or width without being ordered after it,
