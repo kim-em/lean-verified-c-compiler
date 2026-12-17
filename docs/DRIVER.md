@@ -145,8 +145,10 @@ escapes it (`makeWords`, PR 61's fourth review: a space or tab after
 name with N; `\#` is `#`; `$$` is `$`). A listed file that does not
 exist (a name the dependency syntax cannot spell back) refuses the
 build, but a missing header that `-MG` accepts. Known restrictions: standard input can be
-read only once, so the headers it includes are not listed; nor are
-gcc's own start files and libraries, which no input names. The libraries
+read only once, so the headers it includes are not listed. Of gcc's own
+link inputs, the files its link plan names (`gcc -###`: the start files,
+the plugin) are listed for a link that replaces an existing file
+(`ldPlanReads`), the libraries its `-l` options find are not. The libraries
 `-l` finds and the members of thin archives are listed for a link the
 pre-scan reads (a final link: `UnitRecord.prescan`'s `files`, PR 61's
 fifth review); in other builds they are not. `-` is standard output where the tool reads it
@@ -331,7 +333,7 @@ function its library semantics. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; `-fdebug-prefix-map=` (accepted with no effect: no debug information or path is emitted); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
+| every `-O` level; `-g0`; `-fpie`, `-fno-pie`; `-fvisibility=default`; `-fomit-frame-pointer`; `-fno-unwind-tables`, `-fno-asynchronous-unwind-tables`, `-fno-exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition`; `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=` other than `default`; `-ffunction-sections`; `-fdata-sections`; `-fno-omit-frame-pointer`; `-funwind-tables`; `-fasynchronous-unwind-tables` (each refused whatever the other's setting); `-fexceptions`; `-fno-plt` |
 
 (`-ffreestanding` is refused with C input for another reason, below.)
 
@@ -1036,8 +1038,9 @@ to compare). Code that no record names is foreign there too.
 **Paths in executables.** A record holds build paths (the source, its
 canonical path, the directory, the `-I` arguments), and the linked
 executable keeps the notes, outside its loaded image. This is accepted.
-`-ffile-prefix-map=OLD=NEW` is not applied to the recorded paths,
-because the replay needs the real ones. Rewriting them in the published
+No prefix map rewrites them: `-ffile-prefix-map=` is refused when
+compiling or checking C (issue #19), and `-fdebug-prefix-map=` maps only
+debug paths, of which none are emitted; the replay needs the real ones. Rewriting them in the published
 executable after the check is a follow-up.
 
 **Tests.** `tests/run.sh`, *Separate links*: separate

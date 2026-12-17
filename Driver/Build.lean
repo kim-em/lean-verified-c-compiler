@@ -994,6 +994,17 @@ def refuseLinkSearch (o : Options) (p : Plan) (plan : Option (Except String (Lis
   let ldArgs ← match plan with
     | .ok as => pure as
     | .error e => die s!"lean-cc: this build replaces an existing file, and {e}, so which files ld reads cannot be checked; not supported"
+  -- A one-dash word that abbreviates a long option ld takes with one dash
+  -- is that option to ld (`-entr` is `-entry`), not the short option its
+  -- first letter names, as the table reads it (`-e ntr`): its operand
+  -- would be another word (Codex round 13 on PR #155: `-Wl,-entr,--version`
+  -- links, its entry `--version`). Refused.
+  for a in ldArgs do
+    if let .opt _ _ (w :: _) := a then
+      let base := (w.splitOn "=").head!
+      if base.startsWith "-" && !base.startsWith "--" && base.length > 2 && !(ldTable.any (·.name == base)) &&
+          ldTable.any (fun s => !s.name.startsWith "--" && s.name.length > 2 && s.name.startsWith base) then
+        die s!"lean-cc: this build replaces an existing file, and ld reads '{w}' as an abbreviation of a long option, which lean-cc does not follow; not supported (spell the option in full)"
   -- The objects the build itself makes are no input of the user's to scan.
   let made := madeObjects p
   let ldArgs := if query then ldArgs.takeWhile (fun | .opt s none _ => !ldNoOutputNames.contains s.name | _ => true) else ldArgs

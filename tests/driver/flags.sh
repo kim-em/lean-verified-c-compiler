@@ -911,10 +911,20 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'INPUT(x.o)\n' > "$work/8"
   && pass "-Wl,-G,8 with a file 8 holding INPUT: rebuilt" || fail "-Wl,-G,8 rebuilt"
 : > "$tmpl/old.out"; printf 'MZ = 1;\nINCLUDE frag.ld\n' > "$tmpl/mz.ld"; printf '/* f */\n' > "$tmpl/frag.ld"
 refused_with "-r of a text script beginning MZ, replacing a file" "'mz.ld' uses INCLUDE" -nostdlib -r f.s mz.ld -o old.out
-printf '{ global: f; local: *; };\n' > "$tmpl/v.map"
+printf '{ global: f; local: *; };\n' > "$tmpl/v.map"; cp "$tmpl/v.map" "$tmpl/-T"
 rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wl,--version-script -T v.map -o v.map (the script is the version script)" v.map -nostdlib -r f.s -Wl,--version-script -T v.map -o v.map
-rm -f "$tmpl/old.out" "$tmpl/mz.ld" "$tmpl/frag.ld" "$tmpl/v.map"
+refused_overwrite "-Wl,--version-script -T v.map -o ./-T (the version script is the file -T, in gcc's plan only)" -T -nostdlib -r f.s -Wl,--version-script -T v.map -o ./-T
+rm -f "$tmpl/old.out" "$tmpl/mz.ld" "$tmpl/frag.ld" "$tmpl/v.map" "$tmpl/-T"
+# An abbreviated long option is that option to ld (-entr is -entry), not
+# the short one the table would read (Codex round 13 on PR #155).
+: > "$tmpl/old.out"
+refused_with "-Wl,-entr,--version, replacing a file" "as an abbreviation of a long option" -nostdlib -r f.s -Wl,-entr,--version -o old.out
+rm -f "$tmpl/old.out"
+# -o naming the input with the report naming a header: refused, no report
+# written (Codex round 13 on PR #155).
+printf 'int h;\n' > "$tmpl/cfg.h"; printf '#include "cfg.h"\nint main(void) { return h; }\n' > "$tmpl/usecfg.c"
+refused_with "-fsyntax-only --time-report=cfg.h -o usecfg.c usecfg.c" "is the same as output file" -fsyntax-only --time-report=cfg.h usecfg.c -o usecfg.c
+rm -f "$tmpl/cfg.h" "$tmpl/usecfg.c"
 # A word binds to the option ld binds it to over the whole link line: in
 # `-Wl,-e f.o -Wl,-e,f`, f.o is the first entry name and f the second,
 # not an input, so a file f holding INPUT is not scanned (Codex round 9

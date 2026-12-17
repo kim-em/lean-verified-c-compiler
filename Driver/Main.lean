@@ -189,7 +189,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   if !o.queries.isEmpty then
     for q in o.queries do answerQuery versionBanner versionString o q
     return
+  -- A refusal here comes before any read is known: no time report then
+  -- (Codex round 13 on PR #155: `-o` naming the input, the report a header).
+  let known := (← ref.get).readsKnown
+  ref.modify fun t => { t with readsKnown := false }
   checkOutputNotInput o
+  ref.modify fun t => { t with readsKnown := known }
   if o.mode == .preprocess || o.depsOnly then return (← preprocess ref o)
   let ins := o.inputs
   -- The frontend's options are needed only for C inputs; a mapping error
