@@ -32,7 +32,8 @@ docs/C-SEMANTICS.md, *Lazy addresses* and *Restrictions*, 1).
   initialisation of a volatile object (`init_zero_vol_full_ub`), an `asm`
   block (`asm_s0_place_ub`, `asm_place_ub`), a return to the environment
   (`ret_out_share_ub`) and environment responses (`env_read_place_ub`,
-  `env_ret_place_ub`) that need such a reveal are undefined;
+  `env_ret_place_ub`; for the guards see `Step.envPlaceUB` and
+  `EnvRespOK`) are undefined;
 * only when no choice of addresses succeeds: a read for which an
   `EnvOps` succeeds is not `Step.envPlaceUB`'s undefined behaviour
   (`env_read_no_place_ub`), and a return that
@@ -70,8 +71,9 @@ theorem stack_bounded : ∀ n b, (stack n).next ≤ b → (stack n).blocks b = n
     simp only [stack, Mem.alloc, Mem.update, hne, ↓reduceIte]
     exact stack_bounded n b (Nat.le_of_succ_le h')
 
-/-- **Every depth has a placement**: each allocation of a block that fits
-alone keeps one (`Proof.CStep.alloc_consistent`). -/
+/-- **Every depth has a placement**: `stack n` has one for every `n`
+(through `Proof.CStep.alloc_consistent`, whose premises the proof
+establishes). -/
 theorem deep_places : ∀ n, ∃ pl, Mem.Consistent (stack n) pl
   | 0 => by
     refine ⟨fun _ => 0, fun _ _ h => ?_, fun _ _ _ _ _ h => ?_, fun _ h => ?_⟩ <;> simp [stack, Mem.empty] at h
@@ -372,9 +374,9 @@ theorem mFr_shared_at : Mem.SharedAt mFr (Mem.addrBound - 8) 1 fragSh (Mem.addrB
 theorem byte0_toNat (n : Nat) : ((bytesOfInt 8 (n : Int)).getD 0 0).toNat = n % 256 := by
   simp [bytesOfInt]
 
-/-- Every byte is one the fragment of `mFr` can read as: block 2 may
-be placed at `2 ^ 48 + v` (above the bound, `Consistent` asks nothing of
-an unrevealed block's position there). -/
+/-- `Mem.ByteMayRead` holds of `mFr`'s fragment for every `v`: the
+witness places block 2 at `2 ^ 48 + v` (for the conditions it meets,
+see `Mem.Consistent`). -/
 theorem mFr_may_read (v : BitVec 8) : Mem.ByteMayRead mFr (.frag (.blk 2 0) 0) v := by
   refine ⟨fun b => if b = 0 then 1 else if b = 1 then Mem.addrBound - 8 else 2 ^ 48 + v.toNat,
     ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [mFr] at hc⟩, ?_⟩

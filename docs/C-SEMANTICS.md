@@ -7782,9 +7782,10 @@ these refusals:
   outputs first, is undefined at the input's write of `i`, before any
   overlap is checked.
 
-As for a volatile access (`volUB`), the start and the undefined cases
+As for a volatile access (`volUB`), the start and these undefined cases
 are both checked, for blocks with operands and without (`asmEnter`,
-`asmS0`, `asmUB`, `asmS0UB`), after the addresses of the live blocks
+`asmS0`, `asmUB`, `asmS0UB`; with no complete placement, see
+`asmPlaceUB` and `asmS0PlaceUB` instead), after the addresses of the live blocks
 have been fixed (`Mem.RevealMore`), in a complete placement
 (`Mem.AllPlaced`: every live block has an address). So a precondition
 is checked in the execution's placement: one that holds there stays
@@ -9857,9 +9858,9 @@ numbers here are C17's (unchanged from C11).
   boot witness is #350). Binding is not the end of startup: a
   `volatile int argc` is then written by `volEntry`, which reveals it;
   if the arguments leave it no valid address, that write is undefined
-  (`initVolUB`) before the body runs (C17 5.1.2.2.1p1, 6.7.3p7). The
-  arguments themselves are placed only where a bounded startup memory
-  stays bounded (`ArgsMem`, `Mem.KeepsBound`).
+  (`initVolUB`) before the body runs (C17 5.1.2.2.1p1, 6.7.3p7). For
+  where the arguments themselves are placed, see `ArgsMem.mk` and
+  `Mem.KeepsBound`.
 * **Returning.** A `return` from the `main` the runtime called is a call
   of `exit` with the value (5.1.2.2.3; `CStep.mainRet`, which needs a
   `retOut` step (for when it is undefined instead, see `retOutUB` and
@@ -11843,9 +11844,9 @@ checked for compatibility (*Type compatibility*).
   [#197](https://github.com/kim-em/lean-c-frontend/issues/197),
   `frontend_asm_goto_no_vla_exit`). It is also less defined: a loop that
   jumps out of the scope this way each iteration leaves a live block
-  behind, so the stack the semantics needs grows without bound and a
-  later `vlaAlloc` finds no placement (`vlaAllocUB`, undefined) where
-  GCC needs room for one array at a time; refused (*Intake refusals for
+  behind, so the live objects grow without bound where GCC needs room
+  for one array at a time (for when a later `vlaAlloc` is undefined, see
+  `vlaAllocUB`); refused (*Intake refusals for
   VLAs*). A conversion to a pointer to a VLA type checks
   the alignment of the innermost element (`ptrAlign`, `innerAlign`;
   `vm_ptr_conv_misaligned_ub`) when it is a scalar, of the slice or in
