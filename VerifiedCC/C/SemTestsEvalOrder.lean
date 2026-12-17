@@ -644,6 +644,22 @@ theorem early_read_vol_call_not_ub :
   have he : RExpr.earlyOk false (.src (rv SemTestsR1.callNodeI intTy)) = false := rfl
   cases h <;> (try (cases ‹BFRedex _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, cNq])
 
+/-- **A call in an arm the conditional may skip still defers the early
+judgement** (`RExpr.earlyOk false`, as `RedUB.earlyRead`): `*(char *)q +=
+(g.i ? 1 : add(40, 2))` with `g` volatile is not undefined before the
+condition is evaluated, though with `g.i` nonzero no call runs. Once the
+condition has picked the arm without the call, the early read is judged
+(`early_read_vol_ub`'s form): the undefined behaviour is found after the
+read of `g.i`, a later report, which the compiler meets by producing that
+read first (docs/C-SEMANTICS.md, *Volatile accesses*). -/
+theorem early_read_vol_cond_call_late :
+    ¬ RedUB X (.op cNq charTy [.loc (.blk 0 0) [],
+      .src (rv (.cond gI (rv (.intConst 1) intTy) (rv SemTestsR1.callNodeI intTy)) intTy)]) volU := by
+  intro h
+  have he : RExpr.earlyOk false
+      (.src (rv (.cond gI (rv (.intConst 1) intTy) (rv SemTestsR1.callNodeI intTy)) intTy)) = false := rfl
+  cases h <;> (try (cases ‹BFRedex _ _›; done)) <;> (try simp_all [RExpr.done, RedInSlice, NullptrRedex, accessed, vaAccessed, cNq])
+
 /-- A `_Bool` lvalue at `g`'s first byte (`u.b` of a `union { int i;
 _Bool b; }`: the node's type, not the member table, gives the access),
 `u.b += (u.i = 1, 0)`, and the right operand unevaluated. -/

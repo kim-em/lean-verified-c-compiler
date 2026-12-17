@@ -727,7 +727,9 @@ footprint. A copy of `n > 0` bytes from or to an object defined
 `volatile` (`VolTouch`: by designation when the operand is `&e` or an
 array `e`, through conversions to a pointer to the same type,
 qualifiers aside (those of an array's elements too, `array_qual_designation`;
-a compatible array of unknown length, `array_compat_designation`), to
+a compatible array of unknown length, `array_compat_designation`), or to
+the corresponding signed or unsigned type (`signPointee`,
+`sign_cast_designation`), to
 `void *` or to a character pointer, and round trips through `void *` or
 a character pointer, only, `addrObj`, `addrObj_conversions`,
 `char_trip_designation`,
@@ -4824,7 +4826,9 @@ refusal, `agg_vol_unlaid_not_ub`), `RedUB.volAgg`, `agg_vol_ub`; the `va_list` s
 `va_start`, `va_end`, `va_copy` and `va_arg` read and write as a
 non-volatile `va_list` object, `RedUB.volVa`, `vaAccessed`, `va_vol_ub`;
 and an `asm` statement's register output, which the semantics reads
-before the block (`"+r"`, `Step.asmVolUB`, `asm_vol_rw_ub`) and stores to
+before the block (`"+r"`, `Step.asmVolUB`, `asm_vol_rw_ub`, judged with
+the overlap of the register outputs in one complete placement, as
+`asmUB` judges, `asm_vol_overlap_placed_not_ub`) and stores to
 after it (`Step.asmRetVolUB`, once the block ends, judged by the bytes
 since the destinations keep no lvalue; a block that traps stores
 nothing, `asm_vol_out_ub`) as an ordinary lvalue; a memory
@@ -4944,7 +4948,7 @@ enclosing or an inner object (`(union fsu *)&u.s`), and an
 access through a conversion to a pointer to an enumerated type's
 compatible type, which `sameObjTy` keeps apart (`*(unsigned int *)&u.e`,
 6.7.2.2p4, 6.5p7, `enum_compat_cast_bytes`; the slice keeps enumerated
-members out); the designation follows a pointer only
+members out, `tests/intake/reject/union-enum-compat-cast.c`); the designation follows a pointer only
 through conversions, `&*`, `+ 0` at a `void *` or character pointer,
 the right operand of a comma expression (`comma_designation`) and a
 conversion of `&s`, for a structure or union `s`, to a pointer to the
@@ -4995,7 +4999,7 @@ foreign unit's private static, `EnvStatic`, and a block announced by
 `union-flex-volatile-copy.c`,
 `struct-volatile-bitfield-ptr.c`; the intake refuses every `asm`
 statement too, `asm-volatile-union-output.c`). A slice
-that admits volatile members must remove them first. *Less defined than C17 (6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7): kept out by* `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c). The
+that admits volatile members must remove them first. *Less defined than C17 (6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7): kept out by* `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c). The
 slice keeps enumerated types out of structures and unions
 (`Slice.memberOk`). A volatile bit-field has the bytes its bits are in,
 from the frontend's layout of its storage unit, so a character access to
@@ -5062,7 +5066,15 @@ judged by `RedUB.volObj` then, after the right operand's events
 (`early_read_vol_expose_not_ub`); so is a read of bytes the early read
 cannot hold (`heldBytes`: an indeterminate pointer's, read by
 `Mem.Decode.ptrIndet` without changing the memory,
-`early_read_vol_indet_ptr_not_ub`).
+`early_read_vol_indet_ptr_not_ub`). The judgement has `RedUB.earlyRead`'s
+guard against calls: a call anywhere in the right operand, in an arm a
+conditional may skip too, defers it until the call is gone, so for
+`*(int *)&v += (w ? 1 : f())` with `w` nonzero the undefined behaviour
+is found after the read of `w`, when the conditional has dropped the
+arm with the call (`early_read_vol_cond_call_late`). C17 also has the
+order with the read of `v` first (6.5.16p3). The report is later, so the
+compiler must produce the read of `w` first, a stricter obligation,
+never a weaker one. <a id="c17-117"></a>*More defined than C17 (6.7.3p6, 6.5.16p3): forbids* cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object.
 Compound assignment and `++`/`--` of a volatile lvalue are a read and a
 write, so two events in one step (*Multi-event steps*, *Volatile
 read-modify-write* below). Accesses to volatile bit-fields have no
@@ -9298,6 +9310,7 @@ that will read the fields, with their further values, come later
 | [Volatile accesses](#c17-58) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not), for volatile and other objects alike (`int a[2] = {1, a[0]};` always reads `a[0]` after its store) |
 | [Volatile accesses](#c17-59) | 6.5.2.2p4, 6.9.1p10 | emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes |
 | [Volatile accesses](#c17-60) | 6.7.3p6 | treating a non-volatile access to a volatile object in storage the semantics records no range for (a foreign unit's private static reached through a pointer, a block announced by `EnvOp.alloc`) as unreachable |
+| [Volatile accesses](#c17-117) | 6.7.3p6, 6.5.16p3 | cutting the execution off before the events of the right operand's evaluation up to the point where no call is left in it (the volatile read of `w` in `*(int *)&v += (w ? 1 : f())`) on the strength of the early read through a non-volatile lvalue of a volatile object |
 | [Volatile read-modify-write](#c17-61) | 6.5.16p3 | re-reading the volatile object for the value of a compound or a simple assignment (`VolStep.store` makes the same choice: `return (v = 1);` makes one write and returns the stored value), an extra observable read that C17's footnote permits (GCC does not make it either) |
 | [Volatile read-modify-write](#c17-62) | 6.5p2, 5.1.2.3p3; decision 26 | reordering the right operand's volatile accesses after the read, or a sibling's between the read and the write |
 | [Atomics](#c17-63) | 6.5p2, 6.5.5p5 | discarding a path on the basis of undefined behaviour in an order expression the frontend's `memOrderOf` drops as side-effect free (`atomic_thread_fence(1 / n ? memory_order_acquire : memory_order_relaxed)` with `n` zero steps under `AtomicStep.fence` without evaluating it), and treating a call as undefined whose order argument conflicts with another argument, where the frontend drops a plain order read (`atomic_fetch_add_explicit(&y, ++p, p)`; a side-effecting order stays among the unsequenced operands, `unseqRMW`'s `bindUnseq`, so `atomic_fetch_add_explicit(&y, p, (p = 1, memory_order_relaxed))` stays undefined, `KidsConflict`); a runtime `weak` argument is GNU-only |
@@ -9368,7 +9381,7 @@ that direction are under *Restrictions of the supported domain* and
 | Structures and unions | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | Volatile accesses | 6.7.9p19 | `slice.volatile-designator` (tests/intake/reject/volatile-designator.c, `vol_designators`) |
-| Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
+| Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
 | Atomics | 6.5.2.2p4, 7.17.5.1 | blocking: the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.init-order` (tests/intake/reject/init-order.c, init-order-struct.c) |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |

@@ -708,7 +708,7 @@ theorem asm_vol_rw_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame)
       (.asmOp rwInfo #[SemTestsAsm.lv SemTestsAsm.intTy] #[] [none] 0) k a stk vxMem) none .wrong :=
   .asmVolUB (j := 0) (rs := [.loc (.blk 0 0) []]) rfl rfl rfl rfl (by decide) rfl rfl rfl rfl vx_resolve rfl
     (show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩)
-    (asm_single_disjoint (by simp [asmItems, rwInfo, SemTestsAsm.mkInfo])) rwInfo_ok
+    (asm_single_disjoint (by simp [asmItems, rwInfo, SemTestsAsm.mkInfo])) rwInfo_ok .refl vx_placed
 
 /-- `asm ("" : "+r"(*(int *)&x), "=r"(*(int *)&x))`. -/
 def ovVInfo : AsmInfo := SemTestsAsm.mkInfo #[SemTestsAsm.oR .readWrite, SemTestsAsm.oR .write] #[]
@@ -734,8 +734,8 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
     simp [Chunk.size] at this; exact absurd this (by decide)
   intro h
   cases h with
-  | asmVolUB _ hr _ _ _ _ _ _ _ _ _ _ hd =>
-    obtain rfl := hrs2 hr; exact hov rfl hd
+  | asmVolUB _ hr _ _ _ _ _ _ _ _ _ _ hd _ hrm =>
+    obtain rfl := hrs2 hr; exact hov (SemTestsAsm.revealMore_keep hrm (b := 0) rfl rfl) hd
   | exprUB hp hr => cases hp; cases hr
   | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
       simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
@@ -752,6 +752,103 @@ theorem asm_vol_overlap_not_ub (log : List Event) (k : Cont) (a : Act) (stk : Li
   | asmUB _ hr _ hrm _ hdis _ =>
     obtain rfl := hrs2 hr
     exact hov (SemTestsAsm.revealMore_keep hrm (b := 0) rfl rfl) hdis
+
+/-- `vxMem` with an unplaced 8-byte, 2-aligned buffer as block 1. -/
+def bufBlk : Block := SemTests.blk0 8 2 (.object true) .unit none false
+def ovpMem : Mem :=
+  { blocks := fun b => if b = 0 then vxMem.blocks 0 else if b = 1 then some bufBlk else none,
+    next := 2, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- `asm ("" : "+r"(*(int *)&x), "=r"(*(int *)buf), "=r"(*(int *)buf),
+"=r"(*(int *)(buf + 2)), "=r"(*(int *)(buf + 2)))`. -/
+def ovpInfo : AsmInfo := SemTestsAsm.mkInfo
+  #[SemTestsAsm.oR .readWrite, SemTestsAsm.oR .write, SemTestsAsm.oR .write, SemTestsAsm.oR .write,
+    SemTestsAsm.oR .write] #[]
+def ovpOuts : Array Ast.Expr := #[SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy,
+  SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy, SemTestsAsm.lv SemTestsAsm.intTy]
+def ovpRs : List RExpr :=
+  [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .loc (.blk 1 0) [], .loc (.blk 1 2) [], .loc (.blk 1 2) []]
+
+/-- The operands evaluated before the last. -/
+def ovpRes : List (Option RExpr) :=
+  [some (.loc (.blk 0 0) []), some (.loc (.blk 1 0) []), some (.loc (.blk 1 0) []), some (.loc (.blk 1 2) []), none]
+
+/-- Revealing addresses keeps every block but for its address. -/
+theorem revealMore_fields {m m₁ : Mem} (h : Mem.RevealMore m m₁) :
+    ∀ {b blk}, m.blocks b = some blk → ∃ blk', m₁.blocks b = some blk' ∧ { blk' with addr := blk.addr } = blk := by
+  induction h with
+  | refl => exact fun hb => ⟨_, hb, rfl⟩
+  | @step _ _ _ b' _ hr _ ih =>
+    intro b blk hb
+    cases hr with
+    | known => exact ih hb
+    | fresh hb' =>
+      by_cases hbb : b = b'
+      · subst hbb; rw [hb] at hb'; cases hb'
+        obtain ⟨blk', h1, h2⟩ := @ih b _ (by simp only [Mem.update, ↓reduceIte]; try exact rfl)
+        exact ⟨blk', h1, by simpa using congrArg (fun x : Block => { x with addr := blk.addr }) h2⟩
+      · exact ih (by simp [Mem.update, hbb, hb])
+
+/-- In every complete placement one pair of the buffer's outputs
+resolves, and its two outputs overlap: at offset 0 where the buffer's
+address is a multiple of 4, at offset 2 otherwise. -/
+theorem ovp_overlap {m₀ : Mem} (hrm : Mem.RevealMore ovpMem m₀) (hpl : m₀.AllPlaced) :
+    ¬ AsmOutsDisjoint T m₀ (asmItems ovpInfo ovpOuts #[] ovpRs) := by
+  intro hd
+  obtain ⟨blk, hb1, heq⟩ := revealMore_fields hrm (b := 1) (blk := bufBlk) rfl
+  have hal : blk.align = 2 := congrArg Block.align heq
+  have hsz : blk.size = 8 := congrArg Block.size heq
+  have hlive : blk.alive = true := congrArg Block.alive heq
+  have hk : blk.kind = .object true := congrArg Block.kind heq
+  have hobj : blk.isObject = true := by simp [Block.isObject, hk]
+  obtain ⟨a, ha⟩ := Option.isSome_iff_exists.1 (hpl 1 blk hb1 hlive)
+  have hres : ∀ off, (∀ pl, m₀.Consistent pl → (a + off) % 4 = 0) → off + 4 ≤ 8 →
+      m₀.Resolve (.blk 1 off) 4 4 1 off := fun off h hle =>
+    .blk hb1 hlive hobj (by omega) (fun pl hc => by
+      simp only [Mem.locOf, SemTestsAsm.placed hb1 ha hc]; exact h pl hc)
+  have hpar : ∀ pl, m₀.Consistent pl → a % 2 = 0 := fun pl hc => by
+    have := (hc.1 1 blk hb1).1; rw [SemTestsAsm.placed hb1 ha hc, hal] at this; exact this
+  by_cases h4 : a % 4 = 0
+  · have hr := hres 0 (fun _ _ => by omega) (by decide)
+    have := hd 1 2 _ _ (.blk 1 0) [] (.blk 1 0) [] _ _ _ _ 1 0 1 0 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl hr hr
+    simp [Chunk.size] at this; exact absurd this (by decide)
+  · have hr := hres 2 (fun pl hc => by have := hpar pl hc; omega) (by decide)
+    have := hd 3 4 _ _ (.blk 1 2) [] (.blk 1 2) [] _ _ _ _ 1 2 1 2 (by decide) rfl rfl rfl rfl rfl rfl rfl rfl hr hr
+    simp [Chunk.size] at this; exact absurd this (by decide)
+
+/-- **Overlap is judged in the execution's placement** (`Step.asmVolUB`,
+`Mem.RevealMore`, `Mem.AllPlaced`, as `asmUB`): with every operand
+evaluated, the read-write output of the volatile `x` beside two pairs of
+outputs of an unplaced, 2-aligned buffer, at offsets 0 and 2, makes the
+block neither start nor undefined. Before the placement neither pair
+resolves (each is aligned to 4 in some placements only), but in every
+complete one a pair resolves and overlaps (`ovp_overlap`). -/
+theorem asm_vol_overlap_placed_not_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame) :
+    ¬ Step SemTestsAsm.L .any log (.expr (.loc (.blk 1 2) []) (.asmOp ovpInfo ovpOuts #[] ovpRes 4) k a stk ovpMem)
+      none .wrong := by
+  have hrs : ∀ {rs : List RExpr}, ovpRes.set 4 (some (.loc (.blk 1 2) [])) = rs.map some → rs = ovpRs := by
+    intro rs hh
+    rcases rs with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | _⟩⟩⟩⟩⟩ <;> simp [ovpRes] at hh
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hh; rfl
+  intro h
+  cases h with
+  | asmVolUB _ hr _ _ _ _ _ _ _ _ _ _ hd _ hrm hpl =>
+    obtain rfl := hrs hr; exact ovp_overlap hrm hpl hd
+  | exprUB hp hr => cases hp; cases hr
+  | exprUBSome hp hr => cases hp; cases hr <;> (try cases ‹BFRedex _ _›) <;>
+      simp [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed] at *
+  | exprConflictUB hp => cases hp
+  | callUB hp => cases hp
+  | atomicUB hp har => cases hp; cases har
+  | atomicVolUB hp har => cases hp; cases har
+  | atomicUBSome hp hu => cases hp; cases hu
+  | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
+  | volUB hp hr => cases hp; cases hr
+  | asmConflictUB _ hc => obtain ⟨_, hx, -⟩ := hc; simp [RExpr.touched] at hx
+  | stmtExprUB _ hp => cases hp
+  | exprAggUB hp => cases hp
+  | asmUB _ hr _ hrm hpl hdis _ =>
+    obtain rfl := hrs hr; exact ovp_overlap hrm hpl hdis
 
 /-- `asm ("" : "+r"(*(int *)&x), "=r"(w))` with `w` a `volatile int`
 (block 1). -/

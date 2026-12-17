@@ -2041,16 +2041,19 @@ inductive Step : State → Option Event → State → Prop
   touch (`Mem.Resolve`, as `asmEnter`'s `AsmArgs` resolves them), whether
   or not the block could start, when the operands have a meaning
   (`AsmItemsOK`) and the register outputs do not overlap
-  (`AsmOutsDisjoint`; otherwise the block is a refusal, as for `asmUB`). A
+  (`AsmOutsDisjoint`; otherwise the block is a refusal, as for `asmUB`),
+  all in one complete placement (`Mem.RevealMore`, `Mem.AllPlaced`, as
+  for `asmUB`: an output aligned in only some placements resolves, and
+  may overlap another, only once the placement is fixed). A
   write-only one (`"=r"`) is only stored
   to after the block (`asmRetVolUB`); a memory operand is accessed by the
   block itself, not by the program's C code. -/
-  | asmVolUB {r fp info outs ins res i k a stk m rs e p fq c al b off blk} {j : Nat} {it : AsmItem} : r.done = some fp →
+  | asmVolUB {r fp info outs ins res i k a stk m m₀ rs e p fq c al b off blk} {j : Nat} {it : AsmItem} : r.done = some fp →
       res.set i (some r) = rs.map some → outs[j]? = some e → (asmItems info outs ins rs)[j]? = some it →
       it.regOut L.target = true → it.rw = true → it.res = .loc p fq → it.ty.quals.volatile = false →
-      accessOf L.target it.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
-      VolTouch ⟨L, a⟩ (some e) blk off c.size → AsmOutsDisjoint L.target m (asmItems info outs ins rs) →
-      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) →
+      accessOf L.target it.ty = some (c, al) → m₀.Resolve (m₀.norm p) c.size al b off → m₀.blocks b = some blk →
+      VolTouch ⟨L, a⟩ (some e) blk off c.size → AsmOutsDisjoint L.target m₀ (asmItems info outs ins rs) →
+      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
   /-- The block ends as `asmRet` would end it, and a register output's
   store after it (`AsmStores`, of a non-volatile type: `AsmItemsOK`)
