@@ -73,3 +73,24 @@ runs the host `gcc` as its external preprocessor, as its
 `docs/PREPROCESSING.md` specifies. CI uses the `gcc` and binutils
 of `ubuntu-latest`; the benchmark machine's versions are pinned in
 `docs/BENCHMARKS.md`.
+
+## Complex arithmetic reference
+
+The complex multiplication and division of the C semantics
+(docs/C-SEMANTICS.md, *Complex types*) are validated against one GCC
+build, target and flags (PLAN.md, *Coverage*):
+
+| | |
+|---|---|
+| Compiler | GCC 14.2.1 20250110 (Red Hat 14.2.1-7), its libgcc linked statically |
+| Target | x86-64 (`__x86_64__`), System V |
+| Flags | `-O0 -ffp-contract=off -static-libgcc`, `-lm` |
+| Harness | `tests/complex-gcc/run.sh`, with `CC` naming that build |
+
+`run.sh` prints the compiler's version line and says whether it is this
+build. Any other x86-64 GCC 12 or later may be compared (`CC=...`); a
+mismatch there is a difference from the reference, not of it. The
+checked-in GCC corpus (`gccCorpus64`, `gccCorpus32` in
+`VerifiedCC/C/SemTestsComplex.lean`) is this build's output, its NaN
+results recorded as the default quiet NaN, and the harness checks it is
+the output of the compiler under test.

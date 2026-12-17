@@ -2171,8 +2171,13 @@ defined:
   part write make it undefined (6.5p2). That is in the safe direction
   (outside the domain, not given a meaning) and goes with the volatile
   complex events;
-* compound assignment with a complex kind (`y *= z`), and atomic complex
-  objects (as every atomic object here): no rule (`slice_nodes`). A
+* compound assignment with a complex kind (`y *= z`, `d += z`), and
+  atomic complex objects (`_Atomic double _Complex`; the non-complex
+  atomic objects have their rules, `Step.atomic`, `Step.atomicVol`,
+  *Atomics*): no rule (`slice_nodes`), and the intake refuses them as
+  it refuses every complex type (`tests/intake/reject/complex-compound.c`,
+  `complex-compound-real.c`), so no program the theorems cover has one;
+  complex compound assignment is left to its own change. A
   part is a floating lvalue, so for a non-volatile `z`, `__real__ z +=
   1.0` and `(__imag__ z)++` are floating compound assignments (`Red.fcompound`, `Red.fincDec`,
   *Floating compound assignment and `++`/`--`*) whose accesses are

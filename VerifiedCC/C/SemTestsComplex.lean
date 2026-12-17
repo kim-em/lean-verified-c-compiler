@@ -2457,6 +2457,48 @@ theorem cplx_va_ret (E : EnvSpec) (log : List Event) (k : Cont) (c : ExprCont) (
         (.expr (.val (.c64 one64 two64) []) c k' a' stk (m.freeAll k.scopes)) :=
   ⟨.retV (fun h => nomatch h), .retInternal (by simp [Passable, Val.Indet]) .here⟩
 
+/-- The returned expression of `double _Complex f(int n, ...) { return
+__builtin_complex(1.0, 2.0); }`, as the frontend gives it, folded to a
+complex constant (`frontend_va_cplx_ret`, `frontend_builtin_fold`). -/
+def cRet : Ast.Expr := .mk (.complexConst (.binary64 one64) (.binary64 two64)) cdTy .rvalue default
+
+open Lean Elab Tactic in
+/-- **The frontend's variadic definition returning a complex value**:
+`double _Complex f(int n, ...) { return __builtin_complex(1.0, 2.0); }`
+is variadic, of result type `double _Complex`, and its body returns the
+complex constant `cRet` (the folded builtin). -/
+theorem frontend_va_cplx_ret : True := by
+  run_tac do
+    let src := "double _Complex f(int n, ...) { return __builtin_complex(1.0, 2.0); }"
+    match parse src with
+    | .error ids => throwError m!"rejected: {ids}"
+    | .ok p => match p.functions.toList.find? (·.name == "f") with
+      | some d => unless d.type.variadic && d.type.ret.ty == .complex .double do throwError m!"f: type"
+      | none => throwError "no f"
+    match retExpr src with
+    | .ok e => unless e.node == cRet.node && e.ty.ty == cRet.ty.ty do throwError m!"return: not the constant 1 + 2i"
+    | .error err => throwError m!"{err}"
+  trivial
+
+/-- **From `return __builtin_complex(1.0, 2.0);` to the caller**: in the variadic `f`'s
+activation, the `return` evaluates its expression (`Step.retSome`), the
+constant to `1 + 2i` (`Red.complexConst`), which is returned (`Step.retV`)
+and fills the internal caller's hole with both parts unchanged, the
+activation's blocks, its variadic areas among them, ending
+(`Step.retInternal`, `freeAll`). -/
+theorem cplx_va_ret_parsed (E : EnvSpec) (log : List Event) (k : Cont) (c : ExprCont) (k' : Cont) (a' : Act)
+    (stk : List Frame) (m : Mem) :
+    let st := Frame.internal (.hole []) c k' a' :: stk
+    Step LVC E log (.stmt (.ret (some cRet)) k actVC st m) none (.expr (.src cRet) .ret k actVC st m) ∧
+      Step LVC E log (.expr (.src cRet) .ret k actVC st m) none (.expr (.val (.c64 one64 two64) []) .ret k actVC st m) ∧
+      Step LVC E log (.expr (.val (.c64 one64 two64) []) .ret k actVC st m) none (.ret (.c64 one64 two64) k actVC st m) ∧
+      Step LVC E log (.ret (.c64 one64 two64) k actVC st m) none
+        (.expr (.val (.c64 one64 two64) []) c k' a' stk (m.freeAll k.scopes)) :=
+  ⟨.retSome,
+    .exprStep (by rintro ⟨_, _, _, _, _, hp, _⟩; cases hp) (by simp only [PlugRed, RExpr.isBuiltin]; exact .here)
+      (.complexConst rfl rfl (by decide)),
+    .retV (fun h => nomatch h), .retInternal (by simp [Passable, Val.Indet]) .here⟩
+
 /-- **A complex variadic argument is outside the domain, not undefined**
 (`VaCallOut`, so `Step.callUB` does not apply; `callUB_notVa`):
 `f(1, z)` would enter `f` (which may well not read it) but for the

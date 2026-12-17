@@ -26,6 +26,14 @@ if ! [[ "$major" =~ ^[0-9]+$ ]] || (( major < 12 )); then
   echo "$cc is GCC $("$cc" -dumpversion); the profile check needs GCC 12 or later: set CC (e.g. CC=gcc14-gcc)" >&2
   exit 2
 fi
+# The reference build (docs/TOOLCHAIN.md, *Complex arithmetic reference*).
+reference='gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7)'
+version=$("$cc" --version | sed -n 1p)
+if [[ "${version#* }" == "${reference#* }" ]]; then
+  echo "$cc: $version (the reference build)"
+else
+  echo "$cc: $version (not the reference build, $reference: a comparison)"
+fi
 dir=$(mktemp -d "${TMPDIR:-/var/tmp}/complex-gcc.XXXXXX")
 trap 'rm -rf "$dir"' EXIT
 "$cc" -O0 -ffp-contract=off -static-libgcc "$(dirname "$0")/profile.c" -o "$dir/profile" -lm
