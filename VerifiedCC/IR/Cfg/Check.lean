@@ -146,8 +146,8 @@ def checkFunc (f : Func) : Bool :=
   f.blocks.all (fun lb => lb.2.term.edges.all (edgeOkIn ix)) &&
   nodupB {} f.slotIds &&
   f.blocks.all (fun lb => lb.2.body.all fun i => i.slots.all fun s => slots.contains s) &&
-  f.params.all (fun p => decide (p.1 ∈ f.slotIds)) &&
-  decide (f.params.map (·.1)).Nodup && decide (f.params.map (·.2) = f.sig.params)
+  f.params.all (fun p => slots.contains p.1) &&
+  nodupB {} (f.params.map (·.1)) && decide (f.params.map (·.2) = f.sig.params)
 
 /-- The checker: a debugging aid in the pipeline (linearisation's output
 is well formed by `Linearise.ok`). -/

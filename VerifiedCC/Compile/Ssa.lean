@@ -9,7 +9,10 @@ import VerifiedCC.Compile.Linearise
 # SSA construction
 
 docs/design/SSA.md, section 3.1. `Compile.ssa` puts every function of a
-`Cfg` unit in SSA form, a total function with no error branch:
+`Cfg` unit in SSA form, except its floating temporaries (see below: a
+floating temporary keeps all its definitions, so the result is in SSA
+form only when each has at most one, dominating its uses). It is a total
+function with no error branch:
 
 1. **Liveness** of the temporaries (`Cfg.liveIn`, the shared solver).
 2. **Joins.** If the entry block has a predecessor, a fresh entry block
@@ -197,6 +200,27 @@ its end. -/
 def rwBody (N : Nat) : Env → Nat → List Inst → List Inst
   | _, _, [] => []
   | σ, n, i :: is => rwInst N σ n i :: rwBody N (updEnv σ n i) (n + 1) is
+
+/-- `rwBody` with an accumulator: tail recursive, so a long block does not
+grow the native stack. -/
+def rwBodyTR (N : Nat) : Env → Nat → List Inst → Array Inst → List Inst
+  | _, _, [], acc => acc.toList
+  | σ, n, i :: is, acc => rwBodyTR N (updEnv σ n i) (n + 1) is (acc.push (rwInst N σ n i))
+
+theorem rwBodyTR_eq (N : Nat) (σ : Env) (n : Nat) (is : List Inst) (acc : Array Inst) :
+    rwBodyTR N σ n is acc = acc.toList ++ rwBody N σ n is := by
+  induction is generalizing σ n acc with
+  | nil => simp [rwBodyTR, rwBody]
+  | cons i is ih => simp [rwBodyTR, rwBody, ih]
+
+/-- `rwBodyTR` from an empty accumulator. -/
+def rwBodyImpl (N : Nat) (σ : Env) (n : Nat) (is : List Inst) : List Inst :=
+  rwBodyTR N σ n is #[]
+
+/-- The compiled code runs `rwBodyTR`. -/
+@[csimp] theorem rwBody_eq_rwBodyImpl : @rwBody = @rwBodyImpl := by
+  funext N σ n is
+  simp [rwBodyImpl, rwBodyTR_eq]
 
 /-- The environment at the end of a body from position `n`, from `σ`. -/
 def envAfter : Env → Nat → List Inst → Env

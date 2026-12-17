@@ -35,7 +35,8 @@ Independent of the proofs (`Proof/Ssa`). Direct `Cfg` tests
 * `domLoop`: `entry → a → b` with a self-loop at `b`: the dominators of
   `b` include `entry` and `a` (the greatest solution);
 * the checker refuses a use not dominated by its definition and a
-  temporary defined twice;
+  temporary defined twice; `dupParam`: a block listing a parameter twice
+  is refused by the checker and returned unchanged by construction;
 * `loopDiamond`: a loop whose body is a diamond, both joins receiving
   `x` unchanged; the two removals chain, and the return reads the entry's
   definition;
@@ -43,14 +44,17 @@ Independent of the proofs (`Proof/Ssa`). Direct `Cfg` tests
   incoming edge passes its renamed original argument first and its own
   version of the added one after it;
 * C programs: `?:` gets a parameter for its result (`cond`), and so does
-  the counter of the loop that zeroes `int a[100] = {1};` (`agg`); every
+  the counter of the loop that zeroes `int a[100] = {1};` (`agg`); a
+  pointer-valued `?:` gets a pointer-typed parameter (`condPtr`); every
   program of `RegallocTests.checkCorpus` passes `Ssa.checkUnit` after the
   middle end (run by tests/regalloc-corpus.sh, on the driver's
   preprocessed inputs).
 
 `tests/regalloc-corpus.sh` runs `tests/regalloc/cond-div.c` (only the
 selected arm of a conditional is evaluated, C17 6.5.15p4) and
-`tests/regalloc/zero-agg.c` (the zeroing loop) through lean-cc.
+`tests/regalloc/zero-agg.c` (the zeroing loop) and
+`tests/regalloc/cond-ptr.c` (the pointer-valued conditional, both
+outcomes) through lean-cc.
 -/
 
 namespace VerifiedCC.Compile.SsaTests
@@ -266,6 +270,18 @@ def useBefore : Func := fn 0
 
 #guard !Ssa.check useBefore
 
+/-- A block listing `x` twice as a parameter, its incoming edge passing
+two different values: two definitions at one site. The checker refuses
+it, and SSA construction returns it unchanged (`Ssa.ok`, distinct block
+parameters). -/
+def dupParam : Func := fn 0
+  [(0, blk [] [] (.jump ⟨1, [⟨.cint, c 1⟩, ⟨.cint, c 2⟩]⟩)),
+   (1, blk [ax, ax] [] (.ret (some ⟨.cint, tx⟩)))]
+
+#guard Cfg.checkFunc dupParam
+#guard !Ssa.check dupParam
+#guard reprStr (ssaOf dupParam) == reprStr dupParam
+
 /-! ### C programs -/
 
 def middleOf (src : String) : Except String Cfg.Unit := do
@@ -286,6 +302,18 @@ def agg : String := "int agg(int k) { int a[100] = {1}; a[k] = 5; return a[0] + 
 
 #guard match middleOf agg with
   | .ok g => Ssa.checkUnit g && paramCount g ≥ 1
+  | .error _ => false
+
+/-- The number of pointer-typed block parameters of the unit's functions. -/
+def ptrParamCount (g : Cfg.Unit) : Nat :=
+  (g.funcs.map fun f => (f.blocks.map fun lb => (lb.2.params.filter (·.1 == .ptr)).length).sum).sum
+
+/-- tests/regalloc/cond-ptr.c: the conditional's result is a pointer. -/
+def condPtr : String :=
+  "int sel(int d) { int a = 1, b = 2; int *p = d ? &a : &b; *p = 40; return a + b; }"
+
+#guard match middleOf condPtr with
+  | .ok g => Ssa.checkUnit g && ptrParamCount g == 1
   | .error _ => false
 
 

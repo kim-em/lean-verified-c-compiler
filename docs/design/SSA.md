@@ -462,9 +462,12 @@ no fallback: `Ssa.correct` with the consistency theorem gives the
 refinement for every input.
 
 **`Ssa.construct_ssa`** *(to prove, PR 7)*: `Cfg.Ok g → (∀ f ∈ g.funcs,
-∀ lb ∈ f.blocks, lb.2.params.Nodup) → Cfg.Ssa (ssa g)` (the
+∀ lb ∈ f.blocks, lb.2.params.Nodup) → FloatSsa g → Cfg.Ssa (ssa g)` (the
 distinct-parameter premise above: a function with a repeated block
-parameter is returned unchanged and keeps its two definitions). One definition holds by construction (fresh versions). Dominance
+parameter is returned unchanged and keeps its two definitions; and,
+since floating temporaries are not renamed (section 3.4), `FloatSsa g`:
+each floating temporary of `g` has at most one definition, and it
+dominates the temporary's uses). One definition holds by construction (fresh versions). Dominance
 is the dominance theory that consistency avoided, and it is needed only
 by milestone 8, so it comes last; until then milestone-8 passes check
 (section 2).
@@ -580,13 +583,19 @@ what the code does.
   aliasing, predecessor-free block, unreachable cycle, undefined
   return, added entry, dominators over a dead predecessor and of a
   self-loop, a join with an original and an added parameter), the
-  checker's refusals, and `?:` and `int a[100] = {1};` from C.
+  checker's refusals (including a block listing a parameter twice,
+  which construction returns unchanged), and `?:` (integer and
+  pointer-valued) and `int a[100] = {1};` from C.
   `RegallocTests.checkCorpus` (run by `tests/regalloc-corpus.sh`, on
   the driver's preprocessed inputs) checks `Ssa.checkUnit` after the
   middle end for every program of its corpus, and the script runs
   `tests/regalloc/cond-div.c` and `tests/regalloc/zero-agg.c` (which
   also checks that every omitted element is zero, in a reused frame)
-  through lean-cc.
+  and `tests/regalloc/cond-ptr.c` (a pointer-valued `?:` written
+  through, both outcomes) through lean-cc. The body rewrite is tail
+  recursive in compiled code (`rwBodyTR`, a proved `@[csimp]`
+  replacement of `rwBody`), so a long straight-line block does not grow
+  the native stack.
 
 ## 4. Destruction
 
