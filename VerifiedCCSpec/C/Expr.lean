@@ -374,22 +374,22 @@ def heldBytes (c : Chunk) (raw : List AByte) : Option (List AByte) :=
 `r` the right operand as it is then: `[t]` when no call or builtin is
 left in `r` (`RExpr.earlyOk false`), so that the read is not given up
 (`Red.compoundDrop`) and is a value computation of the compound already
-made, and `t` meets none of the accesses made so far that the
-compound's own check exempts (`CompoundNoConflict`, `WriteClash`): a
-settled one in `f₁` (`*(x = 5, &x) += v`: the read comes after the left
-operand's evaluation) and one in `r` settled by a call
-(`x += f(x = 4) + v`: the compound's operation comes after the call).
+made, and `t` meets no access made so far in `f₁` or `r` (`Conflict`).
 The read is then seen by `ExprConflict` at once: in `(x += v) + (x = 2)`
 the order that reads `x` early and then stores 2 is undefined before
-`v` is read (C17 6.5p2), and so is `x += (x = 1, v)` read after the
-comma. Every other access it meets in the compound is unsequenced with
-it: an unsettled write in `f₁` (`WriteClash` of the compound's store),
-an access in `r` not settled by a call, made before or after the read
-(none after it is, as no call is left). Otherwise `[]`, and the read
-enters the footprint when the compound steps: with a call left the
-read may be given up and made after the call. -/
+`v` is read (C17 6.5p2). An access of `r` made after the read is
+unsequenced with it (no call is left, and none elsewhere starts while
+the read is held), so the conflicts it meets in the compound are those of
+`CompoundNoConflict`. Otherwise `[]`, and the read enters the footprint
+when the compound steps, as without an early read: with a call left the
+read may be given up and made after the call; and an access already
+made that it meets may be ordered before it by a call completed since
+(`*pick() += (x = 1, v, 1)`, `pick` returning `&x` when `x` is nonzero:
+`x = 1`, then `pick`'s body, then the read), which the footprints do not
+record, so the read reports no conflict earlier than the compound's
+step does (*Known imprecisions*). -/
 def heldFoot (t : Touch) (f₁ : Footprint) (r : RExpr) : Footprint :=
-  if r.earlyOk false = true ∧ ¬ Conflict [t] (f₁.filter (·.settled) ++ r.touched.filter (·.byCall)) then [t] else []
+  if r.earlyOk false = true ∧ ¬ Conflict [t] (f₁ ++ r.touched) then [t] else []
 
 /-- A compound assignment's read held (`Red.compoundRead`): the node's
 third operand. -/

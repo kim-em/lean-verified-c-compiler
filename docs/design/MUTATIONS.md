@@ -4475,8 +4475,7 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `eo-heldfoot-met` | C/Expr | heldFoot: a held read has its access when it meets one already made, so a write its compound's check exempts conflicts | C/SemTestsEvalOrder `held_foot_met` | not measured |
 | `eo-heldfoot-lhs` | C/Expr | heldFoot: a settled write in the left operand does not withhold the held read's access | C/SemTestsEvalOrder `held_foot_met` | not measured |
 | `eo-heldfoot-rhs` | C/Expr | heldFoot: a write in the right operand settled by a call does not withhold the held read's access | C/SemTestsEvalOrder `held_foot_met` | not measured |
-| `eo-heldfoot-settled` | C/Expr | heldFoot: an unsettled write in the left operand withholds the held read's access, though the compound's store is undefined with it | C/SemTestsEvalOrder `held_foot_unexempt` | not measured |
-| `eo-heldfoot-bycall` | C/Expr | heldFoot: a write in the right operand not settled by a call withholds the held read's access, though the compound's check rejects it | C/SemTestsEvalOrder `held_foot_unexempt` | not measured |
+| `eo-heldfoot-exempt` | C/Expr | heldFoot: only accesses the compound's check exempts withhold the held read's access, so one a completed call may have ordered before the read conflicts at once | C/SemTestsEvalOrder `held_foot_late` | not measured |
 | `eo-compoundread-foot` | C/Expr | Red.compoundRead: the held operand has no access | C/SemTestsEvalOrder `held_read_touch` | not measured |
 | `eo-compoundread-repr` | C/Expr | Red.compoundRead: the held access is never a representation access, so `*q`'s byte read does not meet an overlapping write | C/SemTestsEvalOrder `held_foot_repr` | not measured |
 | `eo-compoundheld-foot` | C/Expr | Red.compoundHeld: a held read with an access cannot step | C/SemTestsEvalOrder `cN_held_step` | not measured |

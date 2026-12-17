@@ -46,11 +46,11 @@ before the side effects of its right operand (`Red.compoundRead`,
   `RedUB.held`), or would have no step (`held_no_step_ub`); an early
   read that would fail is undefined (`early_read_dead_ub`);
 * with no call left, the held read has its access (`held_read_touch`,
-  `heldFoot`), so `(g.i += v) + (g.i = 1)` is undefined before `v` is
+  `heldFoot`), so `(x += v) + (x = 1)` is undefined before `v` is
   read (`held_conflict_at_read`); with a call left it has none
   (`held_foot_call_left`), nor when it meets an access the compound's own
-  check exempts (`held_foot_met`), but it has with any other
-  (`held_foot_unexempt`); after the conflict only undefined behaviour
+  check exempts (`held_foot_met`), nor with any other access already
+  made (`held_foot_late`); after the conflict only undefined behaviour
   follows (`held_conflict_only_ub`); the access is a member's or a
   representation byte's as the lvalue is (`held_foot_repr`);
 * a pending store to a dead object is undefined (`pend_fire_dead_ub`),
@@ -967,35 +967,87 @@ theorem held_read_touch :
     (.mk (blk := uBlk 0) (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4)))
       rfl (decode_ints [0, 0, 0, 0] (by decide))) rfl rfl rfl
 
-/-- **`(g.i += v) + (g.i = 1)` is undefined before `v` is read**
-(`Step.exprConflictUB`): the compound reads `g.i` early (no conflict
-yet), `g.i = 1` makes its store (none yet: the held read alone has
-touched `g.i`), and the `+` then has two operands whose accesses
-conflict, with `v` still unread, so its read's event never comes. -/
-theorem held_conflict_at_read (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    Step X.L E log (.expr (.op SemTests.plusNode intTy [.op cIN intTy [.loc (.blk 0 0) [], .src vRead], asgR]) c k
-        X.act stk (uMem 0)) none (.expr (.op SemTests.plusNode intTy [heldIR, asgR]) c k X.act stk (uMem 0)) ∧
-      Step X.L E log (.expr (.op SemTests.plusNode intTy [heldIR, asgR]) c k X.act stk (uMem 0)) none
-        (.expr (.op SemTests.plusNode intTy [heldIR, .val (.int 1) [wI]]) c k X.act stk incMem) ∧
-      Step X.L E log (.expr (.op SemTests.plusNode intTy [heldIR, .val (.int 1) [wI]]) c k X.act stk incMem) none
-        .wrong :=
-  ⟨.exprStep (noConflict_le1 _ (by decide)) (PlugRed.of_plug rfl (.kid (i := 0) rfl .here)) held_read_touch.1,
-   .exprStep (noConflict_le1 _ (by decide)) (PlugRed.of_plug rfl (.kid (i := 1) rfl .here)) asg_step,
-   .exprConflictUB (r' := .hole []) .here ⟨0, 1, _, _, by decide, rfl, rfl, by
-     simp only [heldIR, RExpr.touched, touchedList]; unfold Conflict Touch.Same rI wI; decide⟩⟩
+/-! With `x` an `int` at offset 0 and `volatile int v`, holding 7, at
+offset 4 of block 0 (`SemTestsVolatile.mem`, revealed at 16): `(x += v)
++ (x = 1)`, with the designators evaluated. -/
 
-/-- **After the store, every step is to undefined behaviour**: the `+`
-has a conflict (`ExprConflict`), so no redex steps (`Step.exprStep`)
-and no volatile access is made (`Step.vol`, `Step.volRMW`): `v`'s read,
-and its event, cannot follow. With the held read's access withheld
-there would be no conflict yet and `v` could be evaluated. -/
-theorem held_conflict_only_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame)
-    (l : Option Event) (s' : State)
-    (h : Step X.L E log (.expr (.op SemTests.plusNode intTy [heldIR, .val (.int 1) [wI]]) c k X.act stk incMem) l s') :
-    s' = .wrong := by
-  have hc : ExprConflict (.op SemTests.plusNode intTy [heldIR, .val (.int 1) [wI]]) :=
+/-- `x`, an `int`. -/
+def xLv : Ast.Expr := .mk (.var (.global "x")) intTy .lvalue default
+
+/-- `x += _`, and `x = 1` with its operands evaluated. -/
+def cXN : ExprNode := .compoundAssign .add kInt xLv (rv (.intConst 1) intTy) intTy .intPromotion .assign false
+def asgX : RExpr := .op (.assign xLv (rv (.intConst 1) intTy)) intTy [.loc (.blk 0 0) [], .val (.int 1) []]
+
+/-- The memory: `x` zero, `v` seven. -/
+def mXV : Mem := SemTestsVolatile.mem 8 SemTestsVolatile.seven
+
+/-- `x`'s bytes, read early. -/
+def heldX : List AByte := Mem.getBytes (SemTestsVolatile.blk 8 SemTestsVolatile.seven) 0 4
+
+/-- `x += v` with `x` read early (its access held: no call is left in
+`v`'s read and nothing has touched `x`), `v` not read yet. -/
+def heldXR : RExpr := .op cXN intTy [.loc (.blk 0 0) [], SemTestsVolatile.vload, .val (.agg heldX) [rI]]
+
+/-- `x += v` with `x` read early, `v` read. -/
+def heldXV : RExpr :=
+  .op cXN intTy [.loc (.blk 0 0) [], .val (.int 7) [⟨false, 0, 4, 4, false, false, false⟩], .val (.agg heldX) [rI]]
+
+/-- `(x += v) + k`. -/
+def plusX (h k : RExpr) : RExpr := .op SemTests.plusNode intTy [h, k]
+
+/-- The read of `x`: the compound's early read, with its access. -/
+theorem held_x_read (a : Act) :
+    Red ⟨SemTestsVolatile.L, a⟩ (.op cXN intTy [.loc (.blk 0 0) [], SemTestsVolatile.vload]) mXV heldXR mXV := by
+  rw [heldXR, show [rI] = heldFoot ⟨false, 0, 0, 4, false, false, lvRepr xLv⟩ [] SemTestsVolatile.vload by decide]
+  exact .compoundRead (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl
+    (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by
+      cases hp with
+      | @kid _ _ _ i _ _ _ _ hk hp => rcases i with _ | i <;> simp [SemTestsVolatile.vload] at hk; subst hk; cases hp)
+    (.mk (.blk rfl rfl rfl (by decide) (SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl
+      (decode_ints [0, 0, 0, 0] (by decide))) rfl rfl rfl
+
+/-- `x = 1`'s step, its store made. -/
+theorem asg_x_step (a : Act) : ∃ m', Red ⟨SemTestsVolatile.L, a⟩ asgX mXV (.val (.int 1) [wI]) m' :=
+  ⟨_, .assign (c := .int 4 true) (al := 4) rfl rfl (noConflict_nil_left _)
+    (.mk (.blk rfl rfl rfl (by decide) (SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl rfl rfl)
+    (by simp [WriteClash])⟩
+
+/-- **`(x += v) + (x = 1)` is undefined before `v` is read**
+(`Step.exprConflictUB`): the compound reads `x` early (no conflict
+yet), and in that state `v`'s read may be made, with its event
+(`Step.vol`: the control); or `x = 1` makes its store, and the `+` then
+has two operands whose accesses conflict, with `v` still unread. -/
+theorem held_conflict_at_read (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (a : Act)
+    (stk : List Frame) :
+    Step SemTestsVolatile.L E log (.expr (plusX (.op cXN intTy [.loc (.blk 0 0) [], SemTestsVolatile.vload]) asgX)
+        c k a stk mXV) none (.expr (plusX heldXR asgX) c k a stk mXV) ∧
+      Step SemTestsVolatile.L E log (.expr (plusX heldXR asgX) c k a stk mXV)
+        (some (.vol false 20 (.mk 32 7))) (.expr (plusX heldXV asgX) c k a (recordEv stk (.vol false 20 (.mk 32 7))) mXV) ∧
+      ∃ m', Step SemTestsVolatile.L E log (.expr (plusX heldXR asgX) c k a stk mXV) none
+          (.expr (plusX heldXR (.val (.int 1) [wI])) c k a stk m') ∧
+        Step SemTestsVolatile.L E log (.expr (plusX heldXR (.val (.int 1) [wI])) c k a stk m') none .wrong := by
+  obtain ⟨m', hs⟩ := asg_x_step a
+  refine ⟨.exprStep (noConflict_le1 _ (by decide)) (PlugRed.of_plug rfl (.kid (i := 0) rfl .here)) (held_x_read a),
+    .vol (noConflict_le1 _ (by decide)) (.kid (i := 0) rfl (.kid (i := 1) rfl .here))
+      SemTestsVolatile.vol_read_stored_value,
+    m', .exprStep (noConflict_le1 _ (by decide)) (PlugRed.of_plug rfl (.kid (i := 1) rfl .here)) hs,
+    .exprConflictUB (r' := .hole []) .here ⟨0, 1, _, _, by decide, rfl, rfl, by
+      simp only [heldXR, RExpr.touched, touchedList]; unfold Conflict Touch.Same rI wI; decide⟩⟩
+
+/-- **After the store, every step is silent and to undefined behaviour**:
+the `+` has a conflict (`ExprConflict`), so no redex steps
+(`Step.exprStep`) and no volatile access is made (`Step.vol`,
+`Step.volRMW`): `v`'s read, and its event, cannot follow, though it
+could before the store (`held_conflict_at_read`). With the held read's
+access withheld there would be no conflict and `v`'s read would be
+made. -/
+theorem held_conflict_only_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (a : Act)
+    (stk : List Frame) (m : Mem) (l : Option Event) (s' : State)
+    (h : Step SemTestsVolatile.L E log (.expr (plusX heldXR (.val (.int 1) [wI])) c k a stk m) l s') :
+    l = none ∧ s' = .wrong := by
+  have hc : ExprConflict (plusX heldXR (.val (.int 1) [wI])) :=
     ⟨_, _, _, .hole [], _, .here, ⟨0, 1, _, _, by decide, rfl, rfl, by
-      simp only [heldIR, RExpr.touched, touchedList]; unfold Conflict Touch.Same rI wI; decide⟩⟩
+      simp only [heldXR, RExpr.touched, touchedList]; unfold Conflict Touch.Same rI wI; decide⟩⟩
   cases h with
   | exprStep hn => exact absurd hc hn
   | call hn => exact absurd hc hn
@@ -1007,7 +1059,7 @@ theorem held_conflict_only_ub (E : EnvSpec) (log : List Event) (c : ExprCont) (k
   | volRMW hn | volRMWUB hn | volRMWReadConflictUB hn | asmVolRMWConflictUB hn => exact absurd hc hn
   | atomic hn => exact absurd hc hn
   | atomicVol hn => exact absurd hc hn
-  | _ => rfl
+  | _ => exact ⟨rfl, rfl⟩
 
 /-- A call: `add(40, 2)`, unevaluated. -/
 def addE : Ast.Expr := rv SemTestsR1.callNodeI intTy
@@ -1041,16 +1093,19 @@ theorem held_foot_met :
         | exact absurd rfl hij | decide
   · exact noConflict_nil_left _
 
-/-- **A held read that meets an access its compound does not exempt has
-its access** (`heldFoot`): an unsettled write in the left operand, with
-which the compound's store is undefined (`WriteClash`), and a write in
-the right operand not settled by a call, as in `g.i += (g.i = 1, v)` read
-after the comma, which the compound's check rejects
-(`CompoundNoConflict`). Both are undefined, and found at the read. -/
-theorem held_foot_unexempt :
-    heldFoot rI [wI] (.src vRead) = [rI] ∧
+/-- **A held read that meets any access already made has no access**
+(`heldFoot`), whether or not the compound's check exempts that access:
+an unsettled write in the left operand, with which the compound's store
+is undefined (`WriteClash`), and a write in the right operand not
+settled by a call, as in `g.i += (g.i = 1, v)` read after the comma,
+which the compound's check rejects (`CompoundNoConflict`). Both are
+undefined, found when the compound steps, as without an early read: a
+call completed since the access may have ordered it before the read,
+which the footprints do not record (*Known imprecisions*). -/
+theorem held_foot_late :
+    heldFoot rI [wI] (.src vRead) = [] ∧
       heldFoot rI [] (.seqd (.comma (rv (.assign gI (rv (.intConst 1) intTy)) intTy) vRead) intTy [wIs]
-        (.src vRead)) = [rI] ∧
+        (.src vRead)) = [] ∧
       ¬ CompoundNoConflict [] rI [wIs] := by
   refine ⟨by decide, by decide, fun ⟨_, h⟩ => h ?_⟩
   unfold Conflict Touch.Same rI wIs; decide

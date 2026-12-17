@@ -2668,18 +2668,23 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   it steps; outside it, those the compound's footprint, which has the
   read, meets when it is done. An access in another operand that meets
   the read is unsequenced with the compound, as no call starts while the
-  read is held. The read gets no access when it meets an access already
-  made that the compound's own check exempts (`held_foot_met`): a
-  settled write in the left operand (`*(x = 5, &x) += v`, the read comes
-  after the left operand's evaluation) and a write in the right operand
-  settled by a call (`x += f(x = 4) + v`, the compound's operation comes
-  after the call). It has it when it meets any other access already made
-  (`held_foot_unexempt`): an unsettled write in the left operand, with
-  which the compound's store is undefined (`WriteClash`), or a write in
-  the right operand not settled by a call, which the compound's check
-  rejects, as in `x += (x = 1, v)` read after the comma; so that
-  conflict too is found at the read, before `v`'s event. Nor has it an
-  access with a call left (`held_foot_call_left`), as the read may be
+  read is held. The read gets no access when it meets any access
+  already made in either operand (`held_foot_met`, `held_foot_late`),
+  so that it reports no conflict earlier than the compound's step does:
+  such an access may have been ordered before the read by a call
+  completed since, which the footprints do not record (*Known
+  imprecisions*, *Conflicts of some held reads found when the compound
+  steps*). With `pick()` returning `x ? &x : &y`, `x` and `y` zero,
+  `*pick() += (x = 1, v, 1)` is defined in C17 (`x = 1`, then `pick`'s
+  body, then the read; or `pick` first, which returns `&y`), and the
+  semantics, as without an early read, makes the first order undefined
+  only when the compound steps, after `v`'s event. That includes a write
+  the compound's own check exempts (a settled write in the left operand,
+  `*(x = 5, &x) += v`; a write in the right operand settled by a call,
+  `x += f(x = 4) + v`), and one it rejects: `x += (x = 1, v)`, read
+  after the comma, is undefined when the compound steps, after `v`'s
+  event, which is the safe direction (a later report). Nor has the read
+  an access with a call left (`held_foot_call_left`), as it may be
   given up and made after the call. After a conflict the only step is to
   undefined behaviour (`held_conflict_only_ub`). A member's byte is
   another object than an overlapping member (PR #192): `(g.c += v) +
@@ -8920,25 +8925,33 @@ checked for compatibility (*Type compatibility*).
 * **Conflicts of some held reads found when the compound steps.** A
   read held by `Red.compoundRead` has an access in the held operand only
   when no call is left in the right operand and the read meets no access
-  already made that the compound's own check exempts (`heldFoot`, *A
-  held read's conflicts are found at the read*). Otherwise it has none until the compound steps
-  (`Red.compoundHeld`), and `ExprConflict` does not see it before then:
-  a read made with a call left in an arm of `?:` that is then not taken,
-  as in `(x += (c ? f() : v)) + (x = 2)` with `c` zero, or one that meets
-  a write already made, the compound's own check exempting it (a settled
-  write in the left operand, a write settled by a call), whose sibling
-  then writes the object (that write is in the compound's footprint too,
-  so the sibling's access meets it, and the conflict is found at once,
-  when the two are to the same bytes, but not when they overlap otherwise,
-  through a byte of the representation). In those orders C17 makes the
-  execution undefined at the sibling's access, and the semantics finds it
+  already made in either operand (`heldFoot`, *A held read's conflicts
+  are found at the read*). Otherwise it has none until the compound
+  steps (`Red.compoundHeld`), and `ExprConflict` does not see it before
+  then: a read made with a call left in an arm of `?:` that is then not
+  taken, as in `(x += (c ? f() : v)) + (x = 2)` with `c` zero, whose
+  sibling then writes `x`; or one that meets a write already made in the
+  compound, as in `x += (x = 1, v)` read after the comma. In those orders
+  C17 makes the execution undefined at once, and the semantics finds it
   only when the compound steps, or at the node that combines the
-  compound with that sibling. The undefined behaviour is still found in that order, but
-  after a longer prefix (ruling of 2026-12-17). A later report is the
-  safe direction: the source is more defined, and the compiler must
-  produce the events of the longer prefix first, so its obligation is
-  stricter, never weaker. The compiler's order (the compound read last)
-  is among the allowed ones.
+  compound with that sibling, after `v`'s event. The undefined behaviour
+  is still found in that order, but after a longer prefix (rulings of
+  2026-12-17). A later report is the safe direction: the source is more
+  defined, and the compiler must produce the events of the longer prefix
+  first, so its obligation is stricter, never weaker. The compiler's
+  order (the compound read last) is among the allowed ones. The access is
+  withheld for every access already made in the compound, not only those
+  its own check exempts, because the footprints do not record that a
+  call completed since may have ordered that access before the read
+  (`*pick() += (x = 1, v, 1)`, with `pick()` returning `x ? &x : &y`, is
+  defined in C17, and undefined on the semantics when the compound
+  steps, as before early reads had an access; with the decision-72
+  audit). An access already made
+  outside the compound is not looked at: in `(*pick() += v) + (x = 1)`,
+  defined in C17 for the same reason, the read's access meets the
+  sibling's earlier write at the `+` as soon as the read is made, so the
+  semantics, which made that order undefined only when the `+` reduced,
+  after `v`'s event, now makes it undefined before that event.
 * **Exposures of an early read.** An early read must leave the memory
   as it is (`Red.compoundRead`): a read into an integer of a pointer's
   bytes, which exposes the pointer's object (`Mem.ExposeFrags`), is made
