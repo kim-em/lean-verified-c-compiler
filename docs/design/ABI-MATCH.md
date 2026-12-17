@@ -148,19 +148,25 @@ because `AbiMatch` uses the classifier directly.
 - `Iface.vols`, `volsOf`, `volRangesOf` and `volsFit`: the static volatile
   ranges, which are taken from the source and the link, not the compiler.
   They feed `Abi.Ctx.volRanges`, not `Open.lts`.
-- `ForeignRet`, but stated against the link's foreign function symbols
-  and `Iface.extNames`' addresses, instead of `Iface.ext`. A
-  source-declared callee placed in foreign `.text` whose link symbol is not
-  marked as a function is still no return address. Otherwise a callback
+- `ForeignRet`, but stated against the link alone, instead of `Iface.ext`:
+  a return address is in foreign code and is no label of a foreign `.text`
+  piece, whatever the label's kind. That is a linked-image fact, so the
+  target's transitions depend on the machine and the link only (Codex's
+  fifteenth review of PR #230). A source-declared callee placed in foreign
+  `.text`, whose link symbol is not marked as a function, is therefore
+  still no return address. Otherwise a callback
   returning there, which then calls `f`, would have `callOut` disabled
   (its `pc` is the return address) and `retOut` unable to fire (Codex's
   eleventh review of PR #230).
 - `Boundary` reduced to `foreignInCode`, `guard`, `extInj`, and a new
   `extOutside`: every foreign function symbol lies outside `ourText`.
-  `extInj` (distinct foreign functions at distinct addresses) stays,
-  independent of arity. It covers the link's foreign function symbols
-  *and* every name in `Iface.extNames`, whatever the kind of its link
-  symbol (Codex's fourteenth review of PR #230). `C.InitMem` gives each symbol its own block, and
+  `extInj` (distinct addresses) stays, independent of arity and metadata,
+  for the source-relevant names: those in `C.Linked.syms` that resolve to
+  foreign code, `Iface.extNames` included, whatever the kind of their link
+  symbol (Codex's fourteenth review of PR #230). Foreign-only aliases at
+  one address, which no unit names, are allowed. `C.InitMem.blocks` and
+  `LayoutGaps.disjoint` concern only the source's symbols (Codex's
+  fifteenth review of PR #230). `C.InitMem` gives each symbol its own block, and
   `ImageMem` pins each to its link address, so two labels at one byte
   would leave no `ImageStart` witness. `LayoutGaps.disjoint` relies on it
   (Codex's eighth review of PR #230).
@@ -277,12 +283,40 @@ inductive AccsMatch (X : Ctx) : List Access → List C.Event → Prop
   | skip {a as vs} : ¬ Touches X.volRanges a → AccsMatch X as vs → AccsMatch X (a :: as) vs
   | vol {a as vs w addr v} : a.isWrite = w → a.addr = addr → a.bytes.length * 8 = v.width →
       leValue a.bytes = v.bits → AccsMatch X as vs → AccsMatch X (a :: as) (.vol w addr v :: vs)
+  | forbidden {a as} : Touches X.volRanges a → AccsMatch X (a :: as) [.forbidden]
 ```
+
+**Forbidden accesses keep the prefix before them** (Codex's fifteenth
+review of PR #230). An instruction can make a matched volatile access and
+then a forbidden one: an unmatched access to a static volatile range, or
+(PR F) our write into a lent `va_list`'s footprint. If the source goes
+wrong between the two, the event must still chop to a block that extends
+the source's trace, because `HasPrefixBy` stops only inside a matched
+block. Without a block, the theorem would fail for that undefined
+program. So a forbidden access matches one block entry, `C.Event.forbidden`,
+which ends the block. It is a new `C.Event` constructor that **no C step
+ever emits**, and PR C proves that, as for `unread`. A defined source
+execution can never match it (`SameBy`, and the fault clause, need the
+source to make it). A source that goes wrong before it is matched up to
+the access before (`HasPrefixBy`'s `ts <+: ts'`). `Match.lean` needs no
+change.
 
 Notes:
 - Calls are matched by address through the link (`Ctx.addr`). That is where
   PIE/PLT plugs in: in a PIE, the address our code calls for `f` is its PLT
   entry.
+- **The callee owns its stack arguments** (psABI §3.2.3; Codex's
+  fifteenth review of PR #230). A conforming callee may overwrite its
+  stack-argument area `[rsp + 8, rsp + 8 + stackSize)`, by the call's
+  layout, and nothing else of our frame. So our code must not rely on
+  that area after the call. The target must let the environment change
+  those bytes without a listed write, while still protecting the rest of
+  the frame. The target has no signatures, so how it bounds the area is
+  open for PR C. One option is the pending-call data on events that §8
+  needs; another is a canonical violation for changes beyond it. Until
+  the compiler emits stack arguments (`Bounds`: at most 6 INTEGER
+  arguments, through PR D), `stackSize = 0` and today's protection is
+  exact.
 - Stack arguments are covered as soon as the classifier places one on the
   stack. More than 6 INTEGER or 8 SSE arguments stop being a boundary
   exclusion and become a compiler limit (`Bounds`) only. For that, PR C also
@@ -380,6 +414,13 @@ Notes:
   narrowed, for calls in and out. Each new case of `AbiMatch` widens it in
   the same PR.
 
+**Open for PR C** (settled against the code in PR C's review):
+
+- how the target lets the callee change its stack-argument area, and only
+  that, without signatures (above);
+- `C.Event.forbidden`'s exact form, and the theorem that no C step emits
+  it.
+
 ## 5. Traces through the relation (`Sem/Behaviour.lean`, trusted defs plus proofs)
 
 Generic over `EM : τ → List σ → Prop`, where a target event matches a block
@@ -469,9 +510,11 @@ The table is untrusted:
   `Object.vols` leave the spec.
 - The compiler's `Backend.X64.Obj` keeps its table, as a compiler-side field
   that `toObject` forgets.
-- `Target.ImageCheck` verifies each entry against the linked bytes: an
-  instruction at the label, making exactly one access of the listed kind and
-  width.
+- `Target.ImageCheck` verifies each entry against the linked bytes. An
+  entry names an instruction at a label and the index of the access within
+  it, and that access has the listed kind and width. So one `add [m], 1`
+  realises both events of `v += 1`, as entries 0 (the read) and 1 (the
+  write) (Codex's fifteenth review of PR #230).
 - The emission proof uses the table to know which instruction realises which
   source `vol` event.
 
@@ -508,7 +551,7 @@ label is a `mem` event".
 ### Draft replacement for PLAN.md *Volatile accesses* (Kim's text, not edited by me)
 
 > - **Volatile accesses.** Each volatile access is an event with its address,
->   width and value. The target semantics depends on the machine alone. Every
+>   width and value. The target semantics depends on the machine and the link alone. Every
 >   data access the compiled code makes is a target event with its address and
 >   bytes. The one trusted ABI relation (`Abi.AbiMatch`) requires every source
 >   volatile access to be matched, in order, by a target access with the same
@@ -612,8 +655,10 @@ review).
    or hide an operation to reach `envBad` against a conforming machine
    response. Only the machine side is ever projected.
 3. The footprint cannot be changed under the projection. Our code's
-   writes into a pending call's footprint match nothing, so a miscompiled
-   backing pointer is the compiler's failure.
+   writes into a pending call's footprint are `AccsMatch.forbidden`
+   accesses (§4), so a miscompiled backing pointer is the compiler's
+   failure. The prefix before such a write still matches, for a source
+   that goes wrong there.
 4. The backing areas are disjoint from C storage the environment may
    access, so no contract-required read is hidden.
 5. TRUST.md documents what is projected and the restrictions above
