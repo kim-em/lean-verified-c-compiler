@@ -90,12 +90,18 @@ def str_context_ok(toks, i):
     j = i
     while j > 0 and toks[j - 1][1] == "str":
         j -= 1
+    e = i
+    while e + 1 < len(toks) and toks[e + 1][1] == "str":
+        e += 1
     prev = [t[2] for t in toks[max(0, j - 3):j]]
-    if prev[-1:] == ["sizeof"]:
+    after = toks[e + 1][2] if e + 1 < len(toks) else None
+    if prev[-1:] == ["sizeof"] or (prev[-2:] == ["sizeof", "("] and after == ")"):
         return True
-    if prev[-2:] == ["]", "="]:
+    # The run of literals is the whole initialiser: `] = "..." ;` (or `,`),
+    # `] = {"..."}`; not `{"hi"[0]}`, an element indexing a literal.
+    if prev[-2:] == ["]", "="] and after in (";", ","):
         k = j - 2
-    elif prev == ["]", "=", "{"]:
+    elif prev == ["]", "=", "{"] and after == "}":
         k = j - 3
     else:
         return False

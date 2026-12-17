@@ -40,6 +40,19 @@ int main(void) {
   char d[] = "the quick brown fox ju";
   if (sizeof d != 23 || d[21] != 'u' || d[22] != 0) return 5;
   puts_n(d);
+  /* A long copy: 220 bytes with the null, 27 pieces of 8 bytes and one of
+     4, a temporary per piece; every byte checked, the last ones too. */
+  char lc[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+              "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+              "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+              "0123456789abcdefghijklmnopqrstuvw";
+  if (sizeof lc != 220) return 22;
+  for (int i = 0; i < 219; i++) {
+    int j = i % 62;
+    int want = j < 10 ? '0' + j : j < 36 ? 'a' + (j - 10) : 'A' + (j - 36);
+    if (lc[i] != want) return 22;
+  }
+  if (lc[219] != 0 || ext_sum(lc, 219) != sum(lc, 219)) return 22;
   /* A long zero fill, as a loop. */
   char buf[300] = "x";
   for (int i = 1; i < 300; i++) if (buf[i] != 0) return 6;

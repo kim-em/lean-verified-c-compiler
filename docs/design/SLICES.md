@@ -536,7 +536,8 @@ An array initialised from a string literal, optionally in braces, is in
 the slice (C17 6.7.9p14 and p15), with automatic or static storage
 duration. The element type must match the literal's prefix, as the
 frontend checks: a character type (`char`, `signed char`, `unsigned
-char`) for a character literal or a `u8` one (p14), and a type compatible
+char`) for a character string literal (`"ab"`, not a character
+constant such as `'a'`) or a UTF-8 string literal (`u8"ab"`, p14), and a type compatible
 with `wchar_t` (`int` on x86-64), `char16_t` (`unsigned short`) or
 `char32_t` (`unsigned int`) for an `L`, `u` or `U` literal (p15); `int
 a[] = "ab"` is rejected by the frontend. So `char a[] = "ok";`, `char
@@ -551,7 +552,12 @@ already applied. The slice's other restrictions still apply: `const char s[] =
 and so is a block-scope `static` array (below). The pinned frontend
 rejects a definition whose bound comes from an earlier declaration,
 `extern char a[8]; char a[] = "ab";` (`decl.conflicting-types`), where
-C17 gives `a` the composite type `char[8]` (6.2.7p3) and zero-fills it.
+C17 gives `a` the composite type `char[8]` (6.2.7p3) and zero-fills it. It also
+rejects, as an internal error of its checker, a literal with a byte
+above 127 into a `char` array that a later designator then overrides
+(`struct S { char a[4]; } s = { .a = "\xff" "BC", .a[2] = 'x' };`): it
+expands the literal into scalar stores and then finds 255 not
+representable in the signed `char`. GCC accepts it.
 
 Its semantics is `Step.initString` (automatic
 storage) and the startup memory's flattened bytes (static storage), in
