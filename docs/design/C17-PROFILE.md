@@ -474,15 +474,12 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   a `const int x` stays undefined, and the two examples are defined. That is more
   defined than C17 for a pointer to `b` itself, named under the
   convention; decision 52's designated subobject makes it exact.
-  `Step.initAgg`'s prefill changes with this: it zeroes only the bits
-  no step of the initialiser covers (its padding, a union's bytes beyond
-  its initialised member, and the bits of a byte that bit-field steps
-  leave unwritten), by a coverage mask per bit, not `stepsCover`, which
-  counts a bit-field's byte only when the field fills it (a
-  `struct S { unsigned a:1; unsigned b:1; }` would lose `a`'s old bit);
-  `Red.litStartAgg` takes the same mask and stops making a partly
-  covered indeterminate byte determinate before the field's write. It
-  writes not the members' bits, so it makes no silent write to a
+  `Step.initAgg`'s prefill changes with this: in PR 3 it zeroes only
+  the bytes no step of the initialiser touches at all (`stepsCover`, as
+  `Red.litStartAgg` does), leaving a byte a bit-field step partly covers
+  as today; PR 4, whose bytes have per-bit determinacy, narrows it to
+  the bits no step covers, for `Red.litStartAgg` too (Open for PR 4). It
+  writes not the members' bytes, so it makes no silent write to a
   volatile member (on a backward jump, `volatile struct S v = { again ?
   v.x + 1 : 41 };` reads the old 41, not a silent zero) and an
   initialiser reading its own object reads what its own steps left.
@@ -579,8 +576,10 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   written to `(T, i)` (6.5p6). `memcpy`, `memmove`, a character-wise
   copy and `CasWriteBack` give the destination bytes the source's
   effective type (6.5p6): a source byte of a declared object is tagged
-  with the complete object's type and its offset in it, `(O, i)`, and an
-  untyped source byte passes its tag on. The check reads a tag `(O, i)`
+  with the copied object's type and its offset in it, the object the
+  copy's source pointer designates where that is known (copying `&s.i`
+  tags with `I`, copying `&s` with `S`) and the complete object
+  otherwise, and an untyped source byte passes its tag on. The check reads a tag `(O, i)`
   through `Sub`, a relation of every subobject of `O` (aggregates and
   their members included, of which `Leaf` is the leaves). The check is of
   the access as a whole, loads and stores alike, and first selects the
@@ -625,7 +624,7 @@ does. Decision 52's subobject provenance makes them exact (section 8).
 | Site | `ty` | `kind` |
 |---|---|---|
 | symbol defined by a unit (`InitBlock.objUnit`) | its definition's type | `object true` |
-| object no unit defines (`InitBlock.objEnv`) | the declaration's type (all compatible, same qualifiers, 6.2.7p2) | `object true` |
+| object no unit defines (`InitBlock.objEnv`) | the declaration's type (all compatible, same qualifiers, 6.2.7p2), completed by a compatible complete declaration when one unit has it; if none has (`extern struct S x;` with `S` incomplete everywhere), an opaque layout: the top-level qualifiers only, no `Leaf` witnesses inside, and the attributes read as those qualifiers (not vacuously true from missing witnesses) | `object true` |
 | function (`fnUnit`, `fnEnv`) | `none` | `function` |
 | string literal (`StrBlock`) | `T[N]`, `T` the literal's element type from `StringData` (`char`, `wchar_t`, `char16_t` or `char32_t`, 6.4.5p6) | `mergeable` |
 | automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object true` |
@@ -867,15 +866,15 @@ After PR 4, with typed blocks and `ByteSame`:
   `RedUB` rule on `Red.member` and on the bit-field designator path
   (`BFAt` and the bit-field redex rules, which `((struct S *)&a)->x`
   takes when `x` is a bit-field). It fires when the lvalue's type is
-  atomic, or when the base's designation is known (a declared object's
-  path) and designates an atomic aggregate, so `((struct S *)&a)->x` for
-  `_Atomic(struct S) a` is undefined whatever the profile's `aliasing`,
-  and in `union U { _Atomic(struct S) a; struct S s; } u`,
-  `((struct S *)&u.a)->x` is undefined and `u.s.x` is not. For a
-  pointer whose designation is lost, the interim rule fires only when
-  every subobject at the base's offset is an atomic aggregate (more
-  defined where only some are, named under the convention, until
-  decision 52). A character access to the representation is not a member
+  atomic, or when every subobject at the base's offset is an atomic
+  aggregate, so `((struct S *)&a)->x` for `_Atomic(struct S) a` is
+  undefined whatever the profile's `aliasing`. The base's member path
+  does not survive to the access (`Red.member`, `Red.addrOf` and
+  `Red.deref` pass a location and a footprint only), so in `union U {
+  _Atomic(struct S) a; struct S s; } u` the rule cannot tell
+  `((struct S *)&u.a)->x` (undefined) from `u.s.x` (defined) and accepts
+  both: more defined, named under the convention, until decision 52's
+  designated subobject tells them apart. A character access to the representation is not a member
   access and stays defined.
 - `AggsLaidOut` checks the non-atomic type (`t.nonAtomic = .composite c →
   LaidOut …`), closing #165 round 20's `retOutUB` gap; that needs the
@@ -928,6 +927,48 @@ its gate, and each tells the coordinator which in-flight branches need a
 mechanical update (the eval-order-nondet branch's `PendStore` holds
 `AByte`s and fires a store; #212's initialisation rules call `Initialise`
 and the new volatile initialisation writes; #217 touches neither).
+
+### Open for the implementing PRs
+
+Implementation-level detail for PRs 3 to 5 is deferred to those PRs'
+reviews by design (coordinator, 2026-12-17): sections 4 to 7 fix the
+design, and each implementing PR settles the items below against the
+code, where its review can check them.
+
+**Open for PR 3** (typed blocks):
+- the zero-length `memcpy` check's designation cases (section 4.4) and
+  the interim when designation is lost;
+- `Step.initAgg`'s prefill and its lowering (`C.initPre`,
+  `Lower.initPreL`, `SimStmtMain`'s matching), byte-granular in PR 3;
+- the event representation of a volatile aggregate store (`Event.vol`
+  takes an `AbiVal` and `VolAbi` has no aggregate case: an aggregate
+  volatile conversion, or the whole-value stores deferred, named);
+- `initZeroSplit` over structures and unions with volatile members;
+- the direct writers' migration to `WritableAt` and `EnvBadOps`;
+- the opaque-layout fallback for incomplete environment objects.
+
+**Open for PR 4** (bytes):
+- the per-bit prefill mask for `Step.initAgg` and `Red.litStartAgg`;
+- when a dead, never-placed block's address used by `ReprSame` becomes
+  fixed (recorded when first observable, consistent with
+  `Mem.Consistent`, or kept symbolic through partial writes), so that a
+  later comparison sees the bits a partial write kept;
+- mask-preserving `Decode` and `encode`, and fresh identities at every
+  direct reset.
+
+**Open for the PR that enforces 6.5p7**: the copy's source designation
+for the tags, the character-wise copy, the access-object selection
+where designation is known.
+
+**Open for PR 5** (atomic aggregates):
+- the atomic member check on the bit-field path (`BFAt`);
+- how the link binds the silent helper transition to the compiler's
+  generated call sites and to the assumed libatomic (a source call
+  naming the same entry point keeps its call event; a link that
+  supplies another definition does not get libatomic's modelled
+  effects), consistent with PLAN.md's link rules;
+- the frontend change keeping typed atomic nodes, and the aggregate
+  access descriptor in `AtomicNodeIn`.
 
 ### Other in-flight work on `Mem`
 
