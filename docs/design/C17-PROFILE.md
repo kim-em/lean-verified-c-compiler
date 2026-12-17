@@ -244,18 +244,23 @@ and `-ffp-contract=on`.
 **The statement change** (Correctness.lean, waits for Kim):
 
 ```diff
--/-- The linked C program of a list of units (each with its options). -/
-+/-- The linked C program of a list of units (each with its options),
-+each unit under the profile its options select (`Opts.profile`; a unit
-+index past the list has none, and is given `C.Profile.base`). -/
- def srcOf (units : List (Opts × Ast.Program)) : C.Linked :=
--  { target := Target.x86_64_linux, units := units.map (·.2) }
-+  { target := Target.x86_64_linux, units := units.map (·.2),
+ merely under its name. The main theorems are about the x86-64
+-instance, `Target.x86_64_linux` (docs/TRUST.md, *Target genericity*). -/
++instance, `Target.x86_64_linux` (docs/TRUST.md, *Target genericity*).
++Each unit is under the semantic profile its options select
++(`Opts.profile`, a `C.Profile`; a unit index past the list has none,
++and is given `C.Profile.base`). -/
+ def srcOf (T : Target) (units : List (Opts × Ast.Program)) : C.Linked :=
+-  { target := T, units := units.map (·.2) }
++  { target := T, units := units.map (·.2),
 +    profile := fun u => (units[u]?.map (·.1.profile)).getD C.Profile.base }
 ```
 
-Nothing else in Correctness.lean changes (PR 2, #232, has exactly this;
-Kim approved it, decision 58:a). `WF` is unchanged. The statement-deps
+Nothing else in Correctness.lean changes. PR 2 (#232, merged as
+69306c5b6) has exactly this on top of #223's target parameter: the
+`profile :=` field Kim approved (decision 58:a) and the docstring
+sentence carrying the approved docstring's content (coordinator ruling
+(a) on the merge with #223). `WF` is unchanged. The statement-deps
 goldens change (new constants `C.Profile`, the five inductives,
 `Profile.base`, `Opts.profile`, `Linked.profile`). The proofs that state
 facts of `Proof.Lower.srcL ps` (`fun _ => Profile.base`) and use them at
@@ -515,7 +520,16 @@ unreachable, and decision 52 makes it exact.
   under the convention; decision 52's designated subobject makes it
   exact.
   `Step.initAgg`'s prefill changes with this: in PR 3 it zeroes only
-  the bytes no step of the initialiser writes any bit of, so a byte
+  the bytes no step of the initialiser writes any bit of, and it becomes
+  a postfill: it runs after the initialiser's steps, not before them.
+  A union's bytes beyond the initialised member and a structure's
+  padding take unspecified values when the member is stored (6.2.6.1p6,
+  p7), not before its initialiser is evaluated, and a backward `goto`
+  keeps the object alive (6.2.4p6), so an initialiser that reads them
+  on re-entry must see the previous pass's bytes: for `union U {
+  unsigned char a, bytes[2]; } u = { u.bytes[1] };`, after a pass that
+  stored 42 in `u.bytes[1]`, the initialiser reads 42, and only then is
+  the uncovered byte zeroed. So a byte
   holding an initialised bit-field keeps its bits until the field's
   step (today's `stepsCover` counts such a byte only when the field
   fills it, so PR 3's coverage must count partial bit-field steps too); PR 4, whose bytes have per-bit determinacy, narrows it to
@@ -526,7 +540,8 @@ unreachable, and decision 52 makes it exact.
   initialiser reading its own object reads what its own steps left.
   The compiled side follows in the same PR: `C.initPre` and the
   lowering's `Lower.initPreL`, which emit `.zero #[]` over the whole
-  object today, emit the zero steps of the uncovered bits only, and
+  object today, emit the zero steps of the uncovered bits only, after
+  the initialiser's steps, and
   `SimStmtMain`'s matching of that loop to the source prefill is redone
   for them; otherwise the lowered code would write zeros the source no
   longer writes, breaking the equal-memory simulation.
@@ -950,7 +965,11 @@ After PR 4, with typed blocks and `ByteSame`:
   no accepted input reaches them yet. A follow-up, PR 5b, waits for that
   frontend change and admits the supported subset: atomic aggregates of
   the inlined sizes and the libatomic-lowered ones, the under-aligned
-  ones still refused. PR 5b lowers them (inline instructions, and the
+  ones and `volatile` atomic aggregates still refused. A volatile
+  atomic access is a `.vol` event (`AtomicVolStep`), and the helper
+  transition is silent, so admitting volatile ones needs their events
+  matched apart from the helper call; that is left to a later PR and
+  does not reopen Q6. PR 5b lowers them (inline instructions, and the
   helper calls the lowering then emits itself) and is the PR that
   introduces those calls. The target needs its own
   mechanism too: an ordinary call is an `extCall` event in the target
