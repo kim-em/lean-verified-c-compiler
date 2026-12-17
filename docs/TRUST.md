@@ -178,7 +178,7 @@ itself, these packages and the toolchain (an allowlist of owners).
 `ImageCheck.lean`, `ImageUnits.lean`; *The linked-image check in the
 driver* below) is trusted executable code that the driver runs on the
 links of executables with C compiled by lean-cc that are in its scope
-(*Which links get the check*, below: not, for example, a PIE, and under
+(*Which links get the check*, below: not, for example, a static glibc, and under
 `-fvcc-require-image-check` the others are refused), not a definition
 the statements mention, so it is not in `VerifiedCCSpec`. It imports
 nothing from the compiler either. Trusted with it are the driver's
@@ -641,24 +641,29 @@ constraints in `Typed` itself, so the API boundary enforces them.)
 - **Independent kernels.** `scripts/kernel-check.sh` (nightly) exports
   the full declaration closure of the main theorems (definitions,
   inductives, axioms and the statements themselves) with the toolchain's
-  `leanexport`, and checks the export with nanoda (an independent kernel
-  in Rust), lean4lean (an independent kernel in Lean) and Lean's own kernel
-  replaying it into a fresh environment. So a proof is trusted if *any one*
+  `leanexport`, and checks the export with con-leche (an independent
+  checker in Lean), con-ron (con-leche's checker ported to Rust) and Lean's
+  own kernel replaying it into a fresh environment. (Through `v4.37.0` it
+  used nanoda and lean4lean, which `v4.38.0-rc1` no longer bundles; PLAN.md,
+  *Proofs*.) So a proof is trusted if *any one*
   of these kernels is sound and the exporter is faithful; a bug in the
   elaborator-side kernel alone cannot admit a false theorem. The exporter
-  itself is trusted (a faithful export is what is checked); nanoda reads
-  the statements back from the export and the script checks they are
-  present. The pinned versions are in `docs/TOOLCHAIN.md`, *Proof
+  itself is trusted (a faithful export is what is checked); the script
+  reads the export and checks that each main theorem is a theorem of it. The pinned versions are in `docs/TOOLCHAIN.md`, *Proof
   checkers*; design in `docs/design/HYGIENE.md`.
 - **Axioms.** Only the standard three: `propext`, `Classical.choice`
   and `Quot.sound`. `#print axioms VerifiedCC.Spike.EndToEnd.spike_correct`
   lists exactly these. `scripts/audit.sh` checks every tracked module:
   no `sorry`, no declared axiom, transitive axioms only the standard
-  three, so no `Lean.ofReduceBool` from `native_decide`, and no native
+  three, so no axiom from `native_decide` (one generated per use, which
+  from `v4.38.0-rc1` also needs the option `trustEvalAsAxioms`), and no native
   implementation attributes. `scripts/check-axioms.sh` (CI) checks the
   main theorems listed in `scripts/main-theorems.txt` and
-  `scripts/main-proved.txt`, and nanoda refuses any other axiom in their
-  exported closure.
+  `scripts/main-proved.txt`, and `scripts/kernel-check.sh` refuses any
+  other axiom in their exported closure (its own scan of the export
+  enforces the three-axiom allowlist; con-leche and con-ron also decline
+  non-standard axioms, with exceptions such as an unused `sorryAx`
+  declaration).
 - **Which list each check reads.** `scripts/main-theorems.txt` (the
   spike's theorems) is read by `check-axioms.sh`, `kernel-check.sh` and
   `statement-deps.sh`. `scripts/main-proved.txt` (the proved milestone-3
@@ -1068,6 +1073,33 @@ its boundary assumes of the other code in the process:
   table is carried by the model link only; the linked-image check does
   not check it (the compiler lists no access until volatile part (c)).
   Automatic volatile objects have no range (*Known gaps* there).
+- **Distinct foreign definitions** (`C.LinkEnv`,
+  `VerifiedCCSpec/C/LinkAttrs.lean`, and the semantics without
+  attributes, which gives each symbol the environment defines its own
+  block): the environment's definitions of distinct external symbols the
+  units refer to are distinct objects and functions. A foreign component
+  that defines two of them at one address (an alias in a foreign unit,
+  glibc's `environ` and `__environ`, or a foreign strong alias of `v`
+  overriding a weak `w` of the units) makes `&w == &v` true in the
+  executable and false in the semantics. For objects of a nonzero
+  declared size the linked-image check enforces it among the objects of
+  its interface: `Open.declsFit` (`LinkLoaded.declsFit`) puts the objects
+  of `Iface.objs` at disjoint addresses. That interface is built from the
+  units (`Open.objsOf` leaves out every symbol a unit defines), so it
+  does not see the case above, a foreign definition overriding a weak
+  `w` that a unit defines: a check of an image of units with attributes
+  must build the interface from the resolved units
+  (`Linked.Resolves`), where `w` is the environment's, before it can
+  rely on this. No such check exists yet. The compiler's intake refuses
+  an attributed definition (it skips only declarations its unit does not
+  refer to, docs/C-SEMANTICS.md), so a unit-defined weak `w` never
+  reaches the compiler, and no compiled program reaches this. For
+  functions it does not yet (`declsFit` asks only that a
+  declared foreign function lie in foreign `.text`), so **a program that
+  compares the addresses of two foreign functions that are one function
+  gets no guarantee about the result**; a queued trusted-target
+  follow-up adds function distinctness to `declsFit`, with a reject test
+  of the image check.
 - **Volatile objects** (milestone 4, `C.VolStep`; docs/C-SEMANTICS.md,
   *Volatile accesses*): every volatile access is an event, and a
   volatile read returns the object's bytes in the modelled memory: the
@@ -1643,11 +1675,11 @@ at its link addresses, together with the reader's PIE rules
 **Which links get the check** (a summary of the rest of this section):
 every link of an executable that includes C units compiled by lean-cc,
 compiled in the same invocation or recompiled from the unit records in
-its inputs: freestanding (`-nostdlib`) or with the host C library,
-non-PIE, eager binding. A partial link (`-r`) makes an object, not an
-executable, and is checked when it is linked into one. Not checked, and
-said so on standard error, never silently: a PIE (`-pie`), a static
-glibc (`-static`), lazy binding (`-z lazy`); a final link with no C
+its inputs: freestanding (`-nostdlib`) or with the host C library, a PIE
+or not (the host gcc's default, or `-pie`/`-no-pie`), eager binding. A partial link (`-r`)
+makes an object, not an executable, and is checked when it is linked
+into one. Not checked, and said so on standard error, never silently: a
+static glibc (`-static`), lazy binding (`-z lazy`); a final link with no C
 compiled in the invocation and no record in its inputs; a link that
 includes none of the recorded units, or units with no code or data.
 `-fvcc-require-image-check` refuses each of these (before the link
@@ -1665,11 +1697,14 @@ interface, `CUnit.ifaceOfTagged`): a **freestanding link** (`-nostdlib`),
 which the driver links static and non-PIE with its own startup code
 (`Driver.startupAsm`: `_start` calls `main`, whose return site is
 `__vcc_env_ret`, and exits with its result), and a **link with the host
-C library** (the default), which the driver links non-PIE against the
-shared C library with eager binding and the relocations kept
-(`Driver.hostLinkArgs` = `CheckImage.dynLinkFlags`: `-no-pie -Wl,-z,now
--Wl,--emit-relocs`; the environment's return label is then `_start`,
-`CheckImage.envRetFor`; *The dynamic loader* above).
+C library** (the default), which the driver links against the shared C
+library with eager binding and the relocations kept, a PIE or not as
+gcc links by default or as the user's `-pie` or `-no-pie` asks
+(`Driver.hostLinkArgs`: `CheckImage.dynLinkFlags`, `-Wl,-z,now
+-Wl,--emit-relocs`, and no `-pie` or `-no-pie` of the driver's; the
+check reads the kind from the image's ELF type, either checked; the environment's
+return label is then `_start`, `CheckImage.envRetFor`; *The dynamic
+loader* and *Position-independent executables* above).
 
 The check is on the delivery path in time, too (PR 21's fourth review):
 the driver links to a staging path in a private directory (mode 0700)
@@ -1732,24 +1767,26 @@ auxiliary linker output may alias it, and a link to `/dev/null` is
 checked in a private file and discarded (PR 21's fifth review).
 
 The deviation is limited to the links the user explicitly asks to be
-outside the check's scope (`Driver.uncheckedReason`): a **PIE** (the
-user's `-pie`), a **static glibc** (`-static`: IFUNC, TLS and IRELATIVE
-relocations, which the reader refuses) and **lazy binding** (the user's
-`-z lazy`, as `-Wl,-z,lazy` or `-Xlinker -z -Xlinker lazy`), each
-decided on the effective options of the link the driver runs, in link
-order (`Driver.effectivePie`, `Driver.effectiveLazy`): the last of `-pie`
-and `-no-pie` wins, and the last of the linker's `-z lazy` and `-z now`
+outside the check's scope (`Driver.uncheckedReason`): a **static
+glibc** (`-static`: IFUNC, TLS and IRELATIVE relocations, which the
+reader refuses) and **lazy binding** (the user's `-z lazy`, as
+`-Wl,-z,lazy` or `-Xlinker -z -Xlinker lazy`), each decided on the
+effective options of the link the driver runs, in link order
+(`Driver.effectiveLazy`): the last of the linker's `-z lazy` and `-z now`
 (GCC passes the driver's own `-z KEYWORD` before every `-Wl,` word, so
 the driver's `-Wl,-z,now` overrides a `-z lazy`, and the image is eager
 and checked); `-static` has no negation in GCC. For those the check is **not run**; the driver says so on standard
 error (`Driver.uncheckedNote`), never silently, and
-`-fvcc-require-image-check` refuses such a link before anything runs.
+`-fvcc-require-image-check` refuses such a link before any step of the
+build runs (under the compile default, after the code-model probes,
+which write no output of the build, only private dependency files in
+the driver's scratch directory; docs/DRIVER.md).
 (Were one of them missed, the check itself refuses the image: lazy
 binding and a static glibc's relocations are reader errors, so the
-build fails, it does not pass unchecked. A PIE is not: the reader and
-the check accept a supported PIE, and `lean-cc --check-image` checks one
-by hand; only the driver's own post-link check still skips an explicit
-`-pie` link, until the driver PR.)
+build fails, it does not pass unchecked. A PIE is not missed: the
+reader and the check accept a supported PIE, and the driver's post-link
+check reads one, from an explicit `-pie` or the host's default, before
+it publishes the image.)
 
 Objects compiled by `lean-cc -c` (or a partial link `lean-cc -r`, an
 archive of them, assembly made by `lean-cc -S`) and linked in a later

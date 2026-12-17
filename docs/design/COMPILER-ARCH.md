@@ -30,10 +30,11 @@ exists, and otherwise the names the owning lane must use.
    │  ssa                  ─────────  Compile/Ssa.lean            (milestone 7)
    ▼
  Cfg.Unit  (block memory, SSA form)   the same unit, temporaries renamed, new block parameters;
-   │                                  proved: refines the input (Ssa.correct). SSA form is
-   │                                  checked in tests, not proved (construct_ssa, PR 7); floating
-   │                                  temporaries are not renamed, so it needs each to have at most
-   │                                  one definition, dominating its uses, already (SSA.md 3.4)
+   │                                  proved: refines the input (Ssa.correct), and is in SSA form
+   │                                  (construct_ssa, SSA.md 3.5) when its floating temporaries
+   │                                  already are: they are not renamed, so each needs at most one
+   │                                  definition site, dominating its reachable uses (FloatSsa,
+   │                                  SSA.md 3.4)
    │   ┊ [milestone 8: optimisations, all Cfg → Cfg]
    │  (memory bridge: same program,   Bridge/*                    (lane C)
    │   blocks → flat bytes)
@@ -593,11 +594,13 @@ asm library's decoder on our code. `check_initMem` and the code checks
 discharge the parts of `LinkLoaded` that are about the image's bytes;
 what remains (the loader maps the sections as `RawImage.dataByte` says,
 the stack and guard) is in `docs/TRUST.md`. A link with the host C
-library is linked non-PIE with eager binding (`-no-pie -Wl,-z,now
--Wl,--emit-relocs`, `Driver.hostLinkArgs` = `CheckImage.dynLinkFlags`)
+library is linked with eager binding, a PIE or not as gcc links by
+default or the user asks (`-Wl,-z,now -Wl,--emit-relocs` and no `-pie`
+or `-no-pie` of the driver's, `Driver.hostLinkArgs`,
+`CheckImage.dynLinkFlags`; docs/design/CODE-MODELS.md)
 and checked by the dynamic reader (lane D; the dynamic loader's
-assumptions are in `docs/TRUST.md`). Only the user's `-pie`, `-static`
-or `-z lazy` puts a link outside the check: the driver notes on standard
+assumptions are in `docs/TRUST.md`). Only the user's `-static` or
+`-z lazy` puts a link outside the check: the driver notes on standard
 error that the check was not run, or refuses the link under
 `-fvcc-require-image-check` (a temporary deviation from PLAN.md,
 *Testing* item 6, recorded in `docs/TRUST.md`). The placeholder backend

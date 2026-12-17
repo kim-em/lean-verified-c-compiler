@@ -2,7 +2,7 @@
 
 ## Toolchain
 
-`leanprover/lean4:v4.37.0` (see `docs/TOOLCHAIN.md`).
+`leanprover/lean4:v4.38.0-rc1` (see `docs/TOOLCHAIN.md`).
 
 ## Milestones complete
 
@@ -121,9 +121,12 @@ waiting for the language slices.
   linked with the C library and freestanding. The milestone-1 placeholder
   backend and the hand-built fixture ASTs are removed. The linked-image
   check runs, mandatory, on freestanding (`-nostdlib`) links and on links
-  with the host C library (non-PIE, `-z now`; lane D's dynamic reader);
-  only a user's `-pie`, `-static` or `-z lazy` link is not checked (a
-  note, or a refusal under `-fvcc-require-image-check`; docs/TRUST.md).
+  with the host C library (`-z now`; lane D's dynamic reader), PIE or
+  not: the host gcc's default kind, or the user's `-pie` or `-no-pie`
+  (milestone 6; docs/design/CODE-MODELS.md), so a hosted PIE also links
+  under `-fvcc-require-image-check`. Only a user's `-static` or `-z lazy`
+  link is not checked (a note, or a refusal under
+  `-fvcc-require-image-check`; docs/TRUST.md).
 - *(milestone 3)* `VerifiedCC.Frontend.Slice`: the decidable
   first-slice predicate `InSlice` over `CFrontend.Ast.Program`
   (`check` lists every reason a unit is outside the slice). `lean-cc`

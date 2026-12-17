@@ -11,6 +11,16 @@ dependency-free check of that rule, with each scope's own allowlist;
 REQUIRE_ACTIONLINT=1, which CI sets, with the release pinned in
 tests/MANIFEST [actionlint]) a missing actionlint is an error.
 
+actionlint checks each `run:` script with shellcheck when it can find one,
+so its verdict used to depend on whether the host had shellcheck: the
+hosted runner has it, a dev host may not, and the same workflow passed
+locally and failed in CI. Shellcheck is therefore passed explicitly
+($SHELLCHECK, else on PATH): when it is found it is used, when it is not,
+the integration is turned off and that is said on stderr, and in the
+required mode a missing shellcheck is an error like a missing actionlint.
+actionlint's pyflakes integration (for `shell: python` steps, which no
+workflow here has) is always off, so nothing else depends on the host.
+
 Usage: workflow_check.py [--no-actionlint | --require-actionlint] FILE.yml..."""
 import os, re, shutil, subprocess, sys
 
@@ -76,9 +86,27 @@ def main(argv):
         print(f"workflow_check: ACTIONLINT={al} is not executable", file=sys.stderr)
         return 1
     if al:
+        sc = os.environ.get("SHELLCHECK") or shutil.which("shellcheck")
+        # A bare name is looked up on PATH, as actionlint would; whatever
+        # is found is passed as an absolute path, so actionlint runs
+        # exactly the file checked here.
+        if sc and os.sep not in sc:
+            sc = shutil.which(sc) or sc
+        if sc:
+            sc = os.path.abspath(sc)
+        if sc and not (os.path.isfile(sc) and os.access(sc, os.X_OK)):
+            print(f"workflow_check: SHELLCHECK={sc} is not an executable file", file=sys.stderr)
+            return 1
+        if not sc:
+            if mode == "require-actionlint":
+                print("workflow_check: shellcheck is required with actionlint (REQUIRE_ACTIONLINT=1) but not found: "
+                      "install it or set SHELLCHECK", file=sys.stderr)
+                return 1
+            print("workflow_check: shellcheck not found; actionlint runs without it", file=sys.stderr)
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         cfg = os.path.join(root, ".github", "actionlint.yaml")
-        cmd = [al] + (["-config-file", cfg] if os.path.exists(cfg) else []) + argv
+        cmd = ([al] + (["-config-file", cfg] if os.path.exists(cfg) else [])
+               + ["-shellcheck=" + (sc or ""), "-pyflakes="] + argv)
         try:
             if subprocess.run(cmd).returncode != 0:
                 rc = 1
