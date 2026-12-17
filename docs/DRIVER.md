@@ -128,8 +128,8 @@ described under *Forwarded options*); the output options `-dM`, `-dD`,
 `-dN`, `-dI`, `-dU`, `-C`, `-CC`, `-P`, `-H`, with `-E`, and, as with GCC,
 wherever the host gcc preprocesses the user's assembly (`gcc -S -P x.S`
 writes no line markers, `gcc -c -H x.S` reports the include tree); for
-compiled C, `-H` (and, for a saved `.i`, `-P`, `-C`, `-CC`) reach its one
-preprocessing pass, while the dumps (`-d…`), which GCC ignores when
+compiled C, `-H` (and, for a saved `.i`, `-P`) reach its one
+preprocessing pass (`-C` and `-CC` are refused there, *The backend*), while the dumps (`-d…`), which GCC ignores when
 compiling, do not.
 
 **Dependency files.** `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`,
@@ -662,7 +662,12 @@ not lean-cc's, while `__has_builtin`, `__has_feature` and
 first). A branch taken for an attribute gcc has and the frontend lacks
 either is refused, when the frontend rejects the attribute
 (`vector_size`), or compiles with the attribute ignored and a warning
-(`[attr.ignored]`, as for `nonstring`). Compiled C is preprocessed by
+(`[attr.ignored]`, as for `nonstring`). The host gcc leaves a `_Pragma`
+of a `u8`, `u` or `U` string literal undestringized (`_Pragma(u8"pack(1)")`
+gives `#pragma 8"pack(1)`, C17 6.10.9p1 drops the prefix), which cannot
+be told from a pragma written that way, so a pragma whose text starts
+with `"` or `8"` is refused, a valid unknown one too (C17 6.10.6p1 would
+have it ignored): a documented restriction. Compiled C is preprocessed by
 one command only, the frontend's own (lean-c-frontend's
 `ExternalCpp.cppArgs`: `-undef -nostdinc`, its predefined macros, its
 feature header): the frontend's run, the preprocessing pass that writes
@@ -1065,10 +1070,11 @@ then runs it (`execute`), or prints it for `-###`.
 
 | Step | Carried out by |
 |---|---|
-| compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`. A C input with a dependency file is first preprocessed (below) and its `.i` compiled |
-| publish a dependency file of compiled C | the driver; shown by `-###` as `"lean-cc" "-copy" SCRATCH FILE` |
+| compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`. lean-c-frontend preprocesses the source itself, with its own command; a C input with a dependency file, `-save-temps` or `-H` also gets a preprocessing pass first (below), whose `.i` is a by-product |
+| publish a dependency file of compiled C | the driver, without the prerequisites under lean-c-frontend's own header directory (a cache it regenerates, which a rule must not need: `Options.ownHeaders`); shown by `-###` as `"lean-cc" "-copy" SCRATCH FILE` |
 | assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot` |
-| preprocess C (`-E`, `-M`, `-MM`, and the dependency file of compiled C) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
+| preprocess C alone (`-E`, `-M`, `-MM`) | `hostCpp`, the host `gcc -E` with the user's options |
+| the preprocessing pass of compiled C (its dependency file, `-save-temps`'s `.i`, `-H`) and the pre-pass that lists the files it reads | lean-c-frontend's own preprocessing command (`Driver.frontendCpp`: `ExternalCpp.cppArgs`, probed as the frontend probes it), the `CppCommand` passed to `build`; under `-###`, which probes nothing, `hostCpp` is shown in its place |
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |
 | link | the host `gcc` (and so the system linker), with the link items in order; for a freestanding link of C (`-nostdlib`), `-static -no-pie -Wl,--emit-relocs` and the startup object first; for any other link of C (compiled here, or recorded in its inputs), `-no-pie -Wl,-z,now -Wl,--emit-relocs` first (`Driver.hostLinkArgs`) |
@@ -1079,12 +1085,14 @@ Every host preprocessing and assembly step gets `-march=x86-64
 baseline target whatever the host gcc's own default `-march` is.
 
 **The backend.** The verified backend is the `compile` function; nothing
-else in the driver depends on it. When C goes through `lean-c-frontend`,
-its preprocessor command (which has its own predefined macros,
-`docs/PREPROCESSING.md` there) should become the `CppCommand`, so that
-`-E`, `-E -dM` and the dependency files of compiled C describe exactly
-what is compiled. Until then `hostCpp` is used for those, and the
-frontend preprocesses the C it compiles itself.
+else in the driver depends on it. Compiled C is preprocessed by
+lean-c-frontend's own command only (its own predefined macros and
+feature header, `docs/PREPROCESSING.md` there): the frontend's run, which
+produces the program compiled, and the driver's passes for its
+dependency file, `.i`, `-H` list and reads, so that these describe
+exactly what is compiled. `-C` and `-CC` are refused when compiling C (a
+comment kept as a token can change which headers the pass reads).
+Preprocessing alone (`-E`, `-E -dM`, `-M`) is the host gcc's.
 
 ## Configure-time probes
 

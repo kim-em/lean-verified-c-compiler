@@ -490,6 +490,7 @@ if [ -x "$cc" ]; then
   # preprocessor's include-depth limit: failures too.
   printf '#include "#h.h"\nint main(void) { return 0; }\n' > "$rc_/tests/hashh.c"
   printf '#include "#"\nint main(void) { return 0; }\n' > "$rc_/tests/hash1.c"
+  printf '#include "%s.h"\nint main(void) { return 0; }\n' "$(printf 'n%.0s' $(seq 300))" > "$rc_/tests/longh.c"
   printf '#include "deep.c"\n' > "$rc_/tests/deep.c"
   # A header behind a symbolic link loop: a failure.
   ln -sfn loop.h "$rc_/tests/loop.h"; printf '#include "loop.h"\nint main(void) { return 0; }\n' > "$rc_/tests/loopy.c"
@@ -520,7 +521,7 @@ if [ -x "$cc" ]; then
     && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hdr.c\tok\t[1-9]' "$rc_/t.tsv" \
     && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/ovf.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/big.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/memoff.c\tfailed' "$rc_/t.tsv" \
-    && grep -q $'^tests/errd.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/errl.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/hash1.c\tfailed' "$rc_/t.tsv" && { [ "$permok" = skip ] || grep -q $'^tests/perm.c\tfailed' "$rc_/t.tsv"; } \
+    && grep -q $'^tests/errd.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/errl.c\trejected' "$rc_/t.tsv" && grep -q $'^tests/hash1.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/longh.c\tfailed' "$rc_/t.tsv" && { [ "$permok" = skip ] || grep -q $'^tests/perm.c\tfailed' "$rc_/t.tsv"; } \
     && grep -q $'^tests/hashh.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/deep.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/loopy.c\tfailed' "$rc_/t.tsv" \
     && grep -q 'big.c:.*\[bounds\.size\]$' "$rc_/err" && grep -q 'memoff.c:.*\[slice\.member\]$' "$rc_/err" \
     && [ -e "$rc_/as.used" ] \

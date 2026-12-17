@@ -1535,7 +1535,7 @@ printf '_Pragma(u8"GCC diagnostic push")\nint main(void) { return 0; }\n' > "$ou
 { gcc -E "$out/pragu8b.c" 2>/dev/null | grep -x '#pragma GCC diagnostic push' > /dev/null; } && gccprag=ok || gccprag=old
 if [ "$gccprag" = old ]; then
   if "$cc" -c "$out/pragu8.c" -o "$out/pragu8.o" 2>"$out/s1.err"; then fail "intake: _Pragma(u8\"pack(1)\") must be refused"
-  else grep -q "a _Pragma of a u, U or u8 string literal that it did not destringize" "$out/s1.err" && [ ! -e "$out/pragu8.o" ] \
+  else grep -q "it may be a _Pragma of a u, U or u8 string literal that the host preprocessor did not destringize" "$out/s1.err" && [ ! -e "$out/pragu8.o" ] \
     && pass "intake: _Pragma(u8\"...\") the host preprocessor mangles is refused" || fail "intake: pragu8.c: $(head -2 "$out/s1.err")"; fi
 else
   "$cc" -c "$out/pragu8.c" -o "$out/pragu8.o" 2>"$out/s1.err" && fail "intake: _Pragma(u8\"pack(1)\") must be refused (as pack)" \
@@ -1565,8 +1565,20 @@ else fail "intake: -MD with a frontend-only header: $(head -2 "$out/s1.err") $(c
 if (cd "$out/fcpp" && "$cc" -c x.c -o defs.h 2>"$out/s1.err"); then fail "intake: -o over a header the frontend alone includes must be refused"
 elif grep -q "input file 'defs.h' would be overwritten" "$out/s1.err" && cmp -s "$out/fcpp/defs.h" "$out/fcpp/defs.keep"; then pass "intake: -o over a header the frontend alone includes is refused, the header kept"
 else fail "intake: -o defs.h: $(head -2 "$out/s1.err")"; fi
-if (cd "$out/fcpp" && "$cc" -fsyntax-only --time-report=defs.h x.c 2>"$out/s1.err") && cmp -s "$out/fcpp/defs.h" "$out/fcpp/defs.keep"; then pass "intake: -fsyntax-only writes no time report over a header it reads"
+if (cd "$out/fcpp" && "$cc" -fsyntax-only --time-report=defs.h x.c 2>"$out/s1.err"); then fail "intake: -fsyntax-only --time-report must be refused"
+elif grep -q "'--time-report' is not supported with -fsyntax-only" "$out/s1.err" && cmp -s "$out/fcpp/defs.h" "$out/fcpp/defs.keep"; then pass "intake: -fsyntax-only --time-report refused, the header kept"
 else fail "intake: -fsyntax-only --time-report=defs.h: $(head -2 "$out/s1.err")"; fi
+# The dependency file names none of lean-c-frontend's own headers (a cache
+# that may be cleared), and -C keeps comments as tokens, so it is refused
+# when compiling C (Codex round 6 on PR #213).
+if grep -q cfrontend "$out/fcpp/x.d"; then fail "intake: -MD names the frontend's own headers: $(tr '\n' ' ' < "$out/fcpp/x.d")"
+else pass "intake: -MD names none of the frontend's own headers"; fi
+if (cd "$out/fcpp" && "$cc" -C -save-temps -c x.c -o xc.o 2>"$out/s1.err"); then fail "intake: -C -save-temps -c of C must be refused"
+elif grep -q "'-C' is not supported when compiling C" "$out/s1.err" && [ ! -e "$out/fcpp/x.i" ]; then pass "intake: -C -save-temps -c of C refused, nothing written"
+else fail "intake: -C -save-temps: $(head -2 "$out/s1.err")"; fi
+# -### probes nothing: no cache needed.
+(cd "$out/fcpp" && env -u HOME -u XDG_CACHE_HOME "$cc" -### -MD -c x.c 2>"$out/s1.err") && grep -q '"lean-cc" "-cc1"' "$out/s1.err" \
+  && pass "intake: -### with no cache directory prints the plan" || fail "intake: -### with no cache: $(head -2 "$out/s1.err")"
 # A for clause 1 declares only auto or register objects (C17 6.8.5p3):
 # a function declarator there is rejected (by the frontend's own
 # [stmt.for-decl] since its pin 82abe900; lean-cc's check of the syntax

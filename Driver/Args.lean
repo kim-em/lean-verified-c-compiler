@@ -105,6 +105,12 @@ structure Options where
   preprocesses the user's assembly; for compiled C, `-H` (and with a saved
   `.i`, `-P`, `-C`, `-CC`). -/
   cppOutArgs : Array String := #[]
+  /-- The directory of lean-c-frontend's own headers (its feature header,
+  `stddef.h` and the rest), a cache lean-cc regenerates on every run, set
+  once the frontend's preprocessor is probed (`Driver.cCpp`): its files are
+  left out of compiled C's dependency files (`Step.copy`'s `dropUnder`),
+  as a rule naming one would fail once the cache is cleared. -/
+  ownHeaders : Option String := none
   /-- Assembler options (`-Wa,…`, `-Xassembler …`), as given. -/
   asmArgs : Array String := #[]
   /-- `-###`: print the steps, run nothing. -/

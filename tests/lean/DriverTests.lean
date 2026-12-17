@@ -1071,6 +1071,20 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 #guard badPragma? "#pragma 8\"pack(1)" && badPragma? "  #pragma \"x" && badPragma? "#pragma 8\"pack(1) /* \" */"
 #guard badPragma? "#pragma \"note\" '\"'" && badPragma? "#pragma \"ok\""
 #guard !badPragma? "#pragma pack(1)" && !badPragma? "#pragma 123" && !badPragma? "#pragma w" && !badPragma? "#pragmas 8\"x"
+-- The C23 refusal from the host's predefined macros: below 202311L, and a
+-- host implementing #embed, whose result macros the frontend's command
+-- removes (Codex round 6 on PR #213); a C23 host without it is taken.
+#guard (c23DefinesRefusal "c23" "x.c" "-std=c2x" "#define __STDC_VERSION__ 202000L\n").isSome
+#guard (c23DefinesRefusal "c23" "x.c" "-std=c23" "#define __STDC_VERSION__ 202311L\n#define __STDC_EMBED_FOUND__ 1\n").isSome
+#guard (c23DefinesRefusal "c23" "x.c" "-std=c23" "#define __STDC_VERSION__ 202311L\n#define __STDC__ 1\n").isNone
+#guard (c23DefinesRefusal "c23" "x.c" "-std=c23" "#define __STDC__ 1\n").isSome
+-- lean-c-frontend's own headers are left out of a dependency file: as a
+-- prerequisite, on its own continuation line or the rule's last, and as
+-- the target of -MP's rule (Codex round 6 on PR #213).
+#guard dropPrereqsUnder "/c" "x.o: x.c /c/f.h \\\n defs.h\n" == "x.o: x.c \\\n defs.h\n"
+#guard dropPrereqsUnder "/c" "x.o: x.c \\\n /c/f.h\n" == "x.o: x.c\n"
+#guard dropPrereqsUnder "/c" "x.o: x.c /c/f.h\n\n/c/f.h:\n" == "x.o: x.c\n\n"
+#guard dropPrereqsUnder "/c" "x.o: /cx.h a\\ /c/b.h\n" == "x.o: /cx.h a\\ /c/b.h\n"
 
 /-- The frontend is told `__STDC_NO_COMPLEX__` and `__STDC_NO_THREADS__`
 (`frontendMacros`) before the user's macros, and a user's `-D` or `-U`

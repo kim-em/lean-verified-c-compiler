@@ -515,6 +515,27 @@ def badPragma? (l : String) : Bool :=
   let r := r.trimAsciiStart.toString
   r.startsWith "\"" || r.startsWith "8\""
 
+/-- Why the host preprocessor whose predefined macros under `flag` are
+`dm` (its `-dM` output) cannot preprocess C23 for `-std={name}`: its
+`__STDC_VERSION__` is below C23's `202311L` or missing; or it implements
+`#embed` (`__STDC_EMBED_FOUND__`), whose result macros the pinned
+lean-c-frontend's command undefines as the host's own (so `#if
+__has_embed(...) == __STDC_EMBED_FOUND__` would take the wrong arm;
+Codex round 6 on PR #213). -/
+def c23DefinesRefusal (name path flag dm : String) : Option String :=
+  let defs := (dm.splitOn "\n").filterMap fun l =>
+    match l.trimAscii.toString.splitOn " " with
+    | "#define" :: n :: v => some (n, " ".intercalate v)
+    | _ => none
+  match (defs.lookup "__STDC_VERSION__").bind fun v => (v.dropEnd 1).toString.toNat? with
+  | some v =>
+    if v < 202311 then
+      some s!"lean-cc: {path}: '-std={name}' is not supported with C input on this host: its preprocessor gives __STDC_VERSION__ {v}L under '{flag}', below C23's 202311L, so it would not preprocess the unit as C23 (decision 43)"
+    else if (defs.lookup "__STDC_EMBED_FOUND__").isSome then
+      some s!"lean-cc: {path}: '-std={name}' is not supported with C input on this host: its preprocessor implements #embed (__STDC_EMBED_FOUND__ under '{flag}'), whose result macros lean-c-frontend's preprocessing command removes; not supported"
+    else none
+  | none => some s!"lean-cc: {path}: the host preprocessor does not define __STDC_VERSION__ under '{flag}'"
+
 /-- Under a C23 dialect, why the host preprocessor that preprocesses C
 input (`cpp := .external`) cannot be used: its `__STDC_VERSION__` for that
 `-std=` is below C23's `202311L` (GCC 11's `-std=c2x` gives `202000L`, and
@@ -533,14 +554,7 @@ def c23HostRefusal (fo : CFrontend.Options) (path : String) : IO (Option String)
                             env := #[("CPATH", none), ("C_INCLUDE_PATH", none), ("CPLUS_INCLUDE_PATH", none), ("OBJC_INCLUDE_PATH", none)] }
       catch e => return some s!"lean-cc: {path}: cannot ask the host preprocessor for its C23 support: {e}"
     if out.exitCode != 0 then continue
-    let ver := (out.stdout.splitOn "\n").findSome? fun l =>
-      match l.trimAscii.toString.splitOn " " with
-      | ["#define", "__STDC_VERSION__", v] => (v.dropEnd 1).toString.toNat?
-      | _ => none
-    return match ver with
-      | some v => if v ≥ 202311 then none else
-          some s!"lean-cc: {path}: '-std={fo.dialect.name}' is not supported with C input on this host: its preprocessor gives __STDC_VERSION__ {v}L under '{flag}', below C23's 202311L, so it would not preprocess the unit as C23 (decision 43)"
-      | none => some s!"lean-cc: {path}: the host preprocessor does not define __STDC_VERSION__ under '{flag}'"
+    return c23DefinesRefusal fo.dialect.name path flag out.stdout
   return some s!"lean-cc: {path}: '-std={fo.dialect.name}' is not supported with C input on this host: its preprocessor takes none of {fo.dialect.hostStdFlags}"
 
 /-- Elaborate the C file `path` and check it against the first slice.
@@ -576,7 +590,7 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     -- 6.10.9p1), and the frontend then ignores a pragma it would have
     -- acted on or refused: such a pragma is refused (`badPragma?`).
     if let some l := (text.splitOn "\n").find? (badPragma? ·) then
-      return .error s!"lean-cc: {path}: the host preprocessor gave the pragma '{l.trimAscii}', which starts with a string literal: a _Pragma of a u, U or u8 string literal that it did not destringize as C17 6.10.9p1 requires; not supported"
+      return .error s!"lean-cc: {path}: the host preprocessor gave the pragma '{l.trimAscii}', which starts with a string literal: it may be a _Pragma of a u, U or u8 string literal that the host preprocessor did not destringize as C17 6.10.9p1 requires, which cannot be told from a pragma written so; a pragma starting with a string literal is not supported"
     -- A GNU `case` range the frontend found empty before converting its
     -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
     -- kim-em/lean-c-frontend#92): every one is refused, before elaboration,

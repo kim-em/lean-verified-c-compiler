@@ -190,14 +190,16 @@ def frontendCpp (env : CFrontend.ExternalCpp.CppEnv) (fo : CFrontend.Options) : 
 environment probed as the frontend probes it), or `hostCpp` when there is
 no C or its options are refused (by `cPreflight`, later), or while a
 dependency variable is set, which the probe's host compiler would obey
-and `cPreflight` refuses (`checkDepEnv`; under `-###`, the host command
-is shown then). -/
-def cCpp (o : Options) (fo : Except String CFrontend.Options) : IO CppCommand := do
-  unless o.inputs.any (·.lang == .c) do return hostCpp
-  let .ok f := fo | return hostCpp
-  if (← depEnvSet).isSome then return hostCpp
+and `cPreflight` refuses (`checkDepEnv`), or under `-###`, which runs
+nothing (no probe either: the host command is shown then; Codex round 6
+on PR #213). With the frontend's command, the directory of its own
+headers (`Options.ownHeaders`). -/
+def cCpp (o : Options) (fo : Except String CFrontend.Options) : IO (CppCommand × Option String) := do
+  unless o.inputs.any (·.lang == .c) do return (hostCpp, none)
+  let .ok f := fo | return (hostCpp, none)
+  if o.dryRun || (← depEnvSet).isSome then return (hostCpp, none)
   match ← CFrontend.ExternalCpp.probeChecked f with
-  | .ok c => return frontendCpp c.env f
+  | .ok c => return (frontendCpp c.env f, if c.env.frontendIncludeDir.isEmpty then none else some c.env.frontendIncludeDir)
   | .error d => die s!"lean-cc: the frontend's preprocessor probe failed: {d.message} [{d.id}]"
 
 /-- The identity of the file at `path` (device, inode, size and
@@ -259,6 +261,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     if cs.any (·.path == "-") then
       die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
     -- `-###` shows the check and runs nothing (no input need exist).
+    -- The files the check reads (a header too) are not known without a
+    -- second preprocessing pass, so a time report could be written over
+    -- one (Codex round 6 on PR #213; as in PR #155).
+    if o.timeReport.isSome then
+      withoutReport ref do
+        die "lean-cc: '--time-report' is not supported with -fsyntax-only (the files the check reads, which the report must not replace, are not known)"
     if o.dryRun then
       for i in cs do
         IO.eprintln (" " ++ " ".intercalate (["lean-cc", "-cc1", "-fsyntax-only", i.path].map quoteWord))
@@ -268,18 +276,6 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- (Codex round 5 on PR #213).
     withoutReport ref do
       if let some e ← c23HostRefusal fo cs[0]!.path then die e
-    -- The time report is not written over a file the check reads: the
-    -- inputs and the headers the frontend's preprocessing reads.
-    if o.timeReport.isSome then
-      withoutReport ref do
-        let cpp ← cCpp o (.ok fo)
-        let tmp ← mkTempDir
-        try
-          for (i, n) in cs.toList.zipIdx do
-            let rs ← inputReads o tmp n i cpp
-            ref.modify fun t => { t with reads := t.reads ++ #[i.path] ++ rs.toArray }
-        finally
-          IO.FS.removeDirAll tmp
     -- Every input is checked, then the driver fails if any was rejected.
     let mut failed := 0
     for i in cs do
@@ -432,7 +428,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- the check passes (`build`'s `stage`); a link the check will not read
     -- (`unchecked`) is not staged, so the restrictions of staging
     -- (`checkStagedLink`) do not apply to it (PR 21's eleventh review).
-    let cpp ← withoutReport ref (cCpp o fo)
+    let (cpp, own) ← withoutReport ref (cCpp o fo)
+    let o := { o with ownHeaders := own }
     build ref o (compileToAsm ref units o fo) verifiedRefusal (cpp := cpp) (preflight := cPreflight o fo)
       (stage := staged)
       (extraReads := replayReads) (auxWrites := auxWrites) (deferred := userMapDest.toList)

@@ -214,6 +214,49 @@ instead, as its own preprocessor runs without them
 def sidePassEnv : Array (String × Option String) :=
   (depEnvVars ++ ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH"]).toArray.map (·, none)
 
+/-- The line `l` of a dependency file without its words starting with
+`pre` (each with the blanks before it); words end at a blank not escaped
+by a backslash, as GCC writes them; the blanks after the last word stay. -/
+def dropWordsStarting (pre : String) (l : String) : String := Id.run do
+  let cs := l.toList
+  let mut out := ""
+  let mut blanks := ""
+  let mut word := ""
+  let mut esc := false
+  for c in cs do
+    if (c == ' ' || c == '\t') && !esc then
+      if !word.isEmpty then
+        unless word.startsWith pre do out := out ++ blanks ++ word
+        blanks := ""; word := ""
+      blanks := blanks.push c
+    else
+      word := word.push c
+    esc := c == '\\' && !esc
+  if !word.isEmpty then
+    unless word.startsWith pre do out := out ++ blanks ++ word
+    blanks := ""
+  return out ++ blanks
+
+/-- The dependency rules `s` without the files under the directory `dir`
+(lean-c-frontend's own headers, `Options.ownHeaders`): as prerequisites,
+and as the targets of `-MP`'s rules. A continuation line left empty is
+dropped, and the line before it ends the rule when it was its last. -/
+def dropPrereqsUnder (dir : String) (s : String) : String := Id.run do
+  let pre := dir ++ "/"
+  let mut out : Array String := #[]
+  for l in s.splitOn "\n" do
+    let cont := l.endsWith "\\"
+    let body := if cont then (l.dropEnd 1).toString else l
+    let nb := dropWordsStarting pre body
+    if nb.trimAscii.isEmpty && !body.trimAscii.isEmpty then
+      if !cont then
+        if let some last := out.back? then
+          if last.endsWith "\\" then
+            out := out.pop.push ((last.dropEnd 1).toString.trimAsciiEnd.toString)
+      continue
+    out := out.push (if cont then nb ++ "\\" else nb)
+  return "\n".intercalate out.toList
+
 /-- One step of a build. -/
 inductive Step where
   /-- Compile a compilable input to assembly text, written to `out`
@@ -231,7 +274,7 @@ inductive Step where
   a dependency file, published once the compilation has succeeded. Not
   done if `dst` is the same file as `keep` (GCC's object replaces a
   dependency file of the same name). -/
-  | copy (src dst : String) (keep : Option String := none)
+  | copy (src dst : String) (keep : Option String := none) (dropUnder : Option String := none)
   deriving Repr, BEq, Inhabited
 
 structure Plan where
@@ -416,6 +459,13 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
   if i.lang == .c then
     if let some w := forwardedDepOutput o then
       throw (rejectMsg w "a dependency-output option given through -Wp, or -Xpreprocessor cannot be kept private until the compilation of C succeeds; give it directly (-MD, -MMD, -MF FILE)")
+  -- With `-C` or `-CC`, a comment is a token, which can change which
+  -- headers the pass reads (a comment before a directive's `#`), so the
+  -- pass would not preprocess as the frontend does (Codex round 6 on PR
+  -- #213).
+  if i.lang == .c then
+    if let some a := o.cppOutArgs.find? (["-C", "-CC"].contains ·) then
+      throw s!"lean-cc: '{a}' is not supported when compiling C (comments kept as tokens would make its preprocessing pass read otherwise than lean-c-frontend's)"
   if i.lang == .c && (hasDepFile o || o.saveTemps.isSome || o.cppOutArgs.contains "-H") then
     let pp := if o.saveTemps.isSome then auxBase o i ++ ".i" else scratch ++ ".i"
     if hasDepFile o then
@@ -424,7 +474,7 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
         (cppOutForCompile o ++ #["-MF", depTmp] ++ depTargetDefault o i ++ #["-o", pp])
       s := s.push (.host "preprocess" cmd args true)
       if obj.map normPath != some (normPath (depFile o i)) then
-        publish := #[.copy depTmp (depFile o i) obj]
+        publish := #[.copy depTmp (depFile o i) obj o.ownHeaders]
     else
       let (cmd, args) := cpp o i (cppOutForCompile o ++ #["-o", pp])
       s := s.push (.host "preprocess" cmd args true)
@@ -542,7 +592,7 @@ as the pseudo-command `lean-cc -cc1`; it is not a separate program. -/
 def showStep : Step → String
   | .compile i out _ => " " ++ " ".intercalate (["lean-cc", "-cc1", i.path, "-o", out].map quoteWord)
   | .host _ cmd args _ => " " ++ " ".intercalate ((cmd :: args.toList).map quoteWord)
-  | .copy src dst _ => " " ++ " ".intercalate (["lean-cc", "-copy", src, dst].map quoteWord)
+  | .copy src dst _ _ => " " ++ " ".intercalate (["lean-cc", "-copy", src, dst].map quoteWord)
 
 /-- The files a step names as its outputs (not counting standard output
 and `/dev/null`): the compilation's output, a copy's destination, and the
@@ -551,7 +601,7 @@ command, `checkWritesNotInputs` uses the outputs gcc itself plans
 (`gccWrites`) instead. -/
 def Step.writes : Step → List String
   | .compile _ out _ => [out].filter (· != "-")
-  | .copy _ dst _ => [dst].filter (· != "-")
+  | .copy _ dst _ _ => [dst].filter (· != "-")
   | .host _ _ args _ => (driverWrites args.toList).filter fun f => f != "-" && f != "/dev/null"
 
 /-- The programs gcc runs when run with `args`, as it selects them (`-B`
@@ -662,7 +712,7 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
     if o.verbose then IO.eprintln (showStep s)
     match s with
     | .compile _ out source => writeOut out (← compile source)
-    | .copy src dst keep =>
+    | .copy src dst keep drop =>
       let same ← match keep with
         | some k =>
           if dst != "-" && (← System.FilePath.pathExists k) && (← System.FilePath.pathExists dst) then
@@ -671,6 +721,9 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
         | none => pure false
       unless same do
         let b ← IO.FS.readBinFile src
+        let b := match drop with
+          | some d => (dropPrereqsUnder d (String.fromUTF8! b)).toUTF8
+          | none => b
         if dst == "-" then (← IO.getStdout).write b else IO.FS.writeBinFile dst b
     | .host stage cmd args side =>
       let args := if o.verbose && cmd == "gcc" then #["-v"] ++ args else args
