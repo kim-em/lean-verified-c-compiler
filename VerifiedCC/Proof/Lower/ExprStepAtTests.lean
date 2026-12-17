@@ -41,7 +41,8 @@ slice (`fl = true`):
   way; every frame of both paths is checked with its payload (C's
   conditions, steps, bodies and remaining statements, and its loops
   against the source's own, whole; the lowered loops, `seq`
-  continuations and scopes), and the lowered bodies whole;
+  continuations and scopes), and, for the fixtures with a `bodyP`
+  guard, the lowered bodies whole;
   a jump past the initialised declaration of an automatic object whose
   scope includes the target is refused (`slice.jump-init`), and one
   whose scope ends before it accepted;
@@ -261,9 +262,9 @@ def initSrc : String := "int f(void) { double d = 1.0; return 0; }"
 /-! ### Lowered code
 
 The tests below compare whole printed statements: a lowered function's
-body, and the paths of a `switch`'s jumps in C and in the lowering with
-every frame's payload, so that no instruction, transfer of control or
-continuation is left out of what they check. -/
+body (for the fixtures with a `bodyP` guard; `blkSrc` and `nestSrc` have
+path guards only), and the paths of a `switch`'s jumps in C and in the
+lowering with every frame's payload. -/
 
 
 /-- A number in hexadecimal. -/
@@ -915,7 +916,10 @@ byte `init`s: the repository's prefill of an automatic structure with
 an initialiser list (`C.Step.initAgg`, `docs/C-SEMANTICS.md`), which
 the lowering emits too (`Lower.zeroLoop`). C17 leaves the padding's
 values unspecified (6.2.6.1p6); the dialect zeroes the whole object
-first, and the later member stores keep the padding's bytes. -/
+first, and the scalar member stores of these fixtures keep the bytes
+outside the members they write. (A whole-value initialisation of a
+structure member can write that member's own padding, `Step.initAggV`,
+`docs/C-SEMANTICS.md`.) -/
 def zeroFill (sl n : Nat) : String :=
   s!"t0:i64 := 0:i64; loop " ++ "{" ++ s!"if cmp lt(t0:i64, {n}:i64) " ++ "{skip} else {exit 0}; " ++
     s!"t1:ptr := ptrAdd slot {sl} t0:i64 *1 whole none; init<u8> t1:ptr 0:u8 @1; t0:i64 := add(t0:i64, 1:i64)" ++ "}"

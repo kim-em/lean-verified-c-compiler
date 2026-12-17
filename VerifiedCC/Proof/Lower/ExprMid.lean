@@ -18,10 +18,13 @@ and with the floats slice a format conversion (`fconv`) or a floating
 operation (`farith`), keeps C where it is, and the match is `MidMAt`
 again, at a smaller index. At the `store`, either C takes its combined
 step (`C.Red`, in the context of the redex) and the match is `FullMAt`
-again, with the memories equal but for `extDefs`, or the source's own
-premises fail and C silently goes wrong: the store can succeed in the
-target while the redex conflicts with an unsettled write in its
-operand's footprint (C17 6.5p2; `MatchTests`' unsettled-write example).
+again, with the memories equal but for `extDefs`, or C silently goes
+wrong, the store succeeding in the target all the same. Two checks can
+fail: the redex's own, when it conflicts with an unsettled write in its
+operand's footprint (C17 6.5p2; `MatchTests`' unsettled-write example),
+and, once a local `C.Red` is found, the whole expression's
+(`RStepA.plus`'s `ExprConflict`), when its unsequenced accesses
+conflict, as in `d++ + (x += d)` (6.5p2).
 An instruction with no step makes the redex undefined, so C silently
 goes wrong too.
 

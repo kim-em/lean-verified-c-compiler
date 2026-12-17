@@ -29,8 +29,11 @@ step that is not a call:
 * otherwise the operand's code has a first statement. `MRAt.decomp` finds
   its head: C goes wrong on the way, or reaches the head by
   memory-preserving redex steps. A member designator's `ptrAdd`
-  (`OwnLAt`) is C's `Red.member` (`ownL_step`). A combined head's load
-  is `hEnter` (lane A21: it leads to `MidMAt`). At `__builtin_trap()`
+  (`OwnLAt`) is C's `Red.member` when its premises hold, and otherwise
+  C goes wrong (`ownL_step`; a null base, as in `p->x` with `p` null,
+  C17 6.5.2.3p4, 6.5.3.2p4). A combined head's load is `hEnter` (lane
+  A21): it leads to `MidMAt`, or C silently goes wrong (as for `++*p`
+  with `p` null, 6.5.3.2p4). At `__builtin_trap()`
   the target traps, and C traps too, unless a state on the way, or the
   one with the trap, has conflicting accesses, where C silently goes
   wrong (`RStar.trap`; C17 6.5p2). Every other head has `HeadOKAt`
@@ -182,7 +185,10 @@ section
 variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
 /-- **A member's `ptrAdd`** (the head of a designator, `OwnLAt`): C's
-`Red.member`, unless it has no rule (the result is outside the object). -/
+`Red.member` when its premises hold; otherwise C goes wrong (`Wrongs`):
+the step's result is outside the object, the base is no object's (a
+null `p` in `p->x`, C17 6.5.2.3p4, 6.5.3.2p4), or C's catch-up on the
+operand goes wrong first. -/
 theorem ownL_step {fl : Bool} (hA : AtomR X G L a) (hw : MInv m) (hcs : L.comps a.unit = X.P.composites)
     {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl h) :
     ∃ s, c = [s] ∧ WritesIn n n' [s] ∧ CodeHead s ∧ NotCall s ∧
@@ -280,7 +286,8 @@ section
 variable {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 /-- **A step of an operand's lowered code**: at a combined redex's load,
-`hEnter` (the mid-stage); at a member's `ptrAdd`, `ownL_step`; at
+`hEnter` (the mid-stage, or C silently goes wrong); at a member's
+`ptrAdd`, `ownL_step` (C's `Red.member`, or C goes wrong); at
 `__builtin_trap()`, the trap (C traps, or silently goes wrong on
 conflicting accesses, `RStar.trap`); at every other head, its `HeadOKAt`
 (`own_headOK`), lifted through the decomposition. -/
