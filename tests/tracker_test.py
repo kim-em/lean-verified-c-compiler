@@ -556,12 +556,13 @@ try:
             ["-O0", "-isystem-after", "-O2"], ["-O0", "-include-pch", "-O2"], ["-O1", "-dumpbase", "-O2"],
             ["-O1", "-ObjC"], ["-O4"], ["-O1", "-I", "inc"], ["-O1", "-D", "X"], ["-O1", "-I-O3"],
             ["-O1", "-o", "-O3"], ["-O1", "-o", "@x"], ["-O1", "-o"], ["-O1", "-fno-inline"], ["-O1", "-Wl"],
-            ["-O1", "-Wp"], ["-O1", "-DX=a b"], ["-O1", "-DX,Y"], ["-O1", 3]]
+            ["-O1", "-Wp"], ["-O1", "-DX=a b"], ["-O1", "-DX,Y"], ["-O1", 3],
+            ["-O1", "-lazy_library", "-O3"], ["-O1", "-lazy_framework", "-O3"]]
     got_ = [f for f in off_ if bk_(f) is not None or bk_(f, cc="clang") is not None]
     check("bench_key: any argument off the allowlist (forwarding, @file, --config, --optimize, unknown, "
           "separate operands) leaves the file unlabelled" + ("" if not got_ else f": {got_}"), not got_)
     lgot_ = [f for f in (["-Wl,--gc-sections"], ["-Wl,@l.rsp"], ["-Xlinker", "@l.rsp"], ["@l.rsp"], ["-O2"],
-                         ["-fuse-ld=lld"]) if bk_(["-O1"], f) is not None]
+                         ["-fuse-ld=lld"], ["-lazy_library", "-O3"]) if bk_(["-O1"], f) is not None]
     check("bench_key: ldflags off the allowlist, or an -O on the link line only, leave the file unlabelled"
           + ("" if not lgot_ else f": {lgot_}"), not lgot_)
     check("bench_key: the allowlist is documented in docs/TRACKER.md",
@@ -873,6 +874,16 @@ try:
     long_ = ["lean-cc: p"] + [f"q{i}" for i in range(60)] + ["r.c:1:2: outside the slice (1 reason above)"]
     check("join_refusals: no limit on the lines a #line name's newlines split a refusal over (62 here)",
           collect.join_refusals(long_) == ["\n".join(long_)])
+    # A #line name `chapter: rejected by lean-c-frontend\nexample.c`: the
+    # first fragment is a whole rejection by itself, but the longer one wins.
+    _, c33 = run_collect('printf \'lean-cc: chapter: rejected by lean-c-frontend\\nexample.c:17:13: a %s (or %s) that '
+                         'the program does not evaluate at run time is outside the verified subset: x (as of sizeof), '
+                         'which is discarded\\n\' "\'%\'" "\'%=\'" >&2\nexit 1\n', "c33.json")
+    check("collect: a refusal whose #line name's first fragment looks like a summary is still the whole refusal",
+          c33["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [(d["code"], d.get("file"), d.get("line")) for d in c33["programs"][0]["diagnostics"]]
+          == [("driver.refusal", "chapter: rejected by lean-c-frontend\nexample.c", 17)]
+          and c33["programs"][0]["other_errors"] == [])
     huge_ = ["lean-cc: p"] + [f"q{i}" for i in range(20000)] + ["r.c:1:2: outside the slice (1 reason above)"]
     t0_ = time.perf_counter()
     jh_ = collect.join_refusals(huge_)

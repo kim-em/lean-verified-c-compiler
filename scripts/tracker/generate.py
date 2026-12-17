@@ -133,7 +133,7 @@ ALLOWED_FLAGS = re.compile(
     r"^(?:" + "|".join([
         r"-O([0-3]|s|z|g|fast)?",           # the levels (OPT)
         r"-[IDUL]" + VALUE,                 # include and library directories, macros (joined only)
-        r"-l" + VALUE,                      # libraries
+        r"-l(?!azy_)" + VALUE,              # libraries (not Clang's -lazy_library X, -lazy_framework X)
         r"-std=" + VALUE,                   # the language standard
         r"-W(?!p\b|a\b|l\b)[a-z0-9][a-z0-9_=+-]*", # warnings (-Wall, -Werror=x), no `,` so no forwarding
         r"-W", r"-w", r"-pedantic", r"-pedantic-errors",

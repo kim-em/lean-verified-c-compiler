@@ -176,7 +176,8 @@ as an operand, except `-o`):
 - the plain levels `-O`, `-O0`, `-O1`, `-O2`, `-O3`, `-Os`, `-Oz`, `-Og`,
   `-Ofast` (in `cflags` only; an `-O` in `ldflags` means no label);
 - `-I`, `-D`, `-U`, `-L` and `-l`, joined to their value (`-Iinc`,
-  `-DN=10`, `-lm`), and `-std=`;
+  `-DN=10`, `-lm`; not `-lazy_...`, which Clang reads as `-lazy_library`
+  or `-lazy_framework`, options that take the next argument), and `-std=`;
 - warning options: `-W` and `-W` followed by a name (`-Wall`,
   `-Werror=format`), which has no `,` (so not `-Wp,`, `-Wa,`, `-Wl,`),
   and `-w`, `-pedantic`, `-pedantic-errors`;
@@ -280,6 +281,14 @@ publishes nothing, and the page waits for a run of the newer head. A
 pending deploy job may be replaced by a later one (GitHub's default for a
 concurrency group); the later one makes its own check, so this too can
 only delay the page, never move it back.
+
+The argument is about deployments `deploy-pages` saw finish. If it gives
+up instead (its polling times out, or the Pages API keeps failing), it
+fails the job and asks Pages to cancel the deployment, but if that request
+fails too, the slot is released while the deployment may still be pending
+on GitHub's side, and could in principle finish after a later one. Such a
+failed deploy job shows on the run; re-running the workflow for `main`'s
+head (or the next daily run) deploys that head again after it.
 
 The argument holds for runs of this workflow as it now is. A run of an
 earlier version (one in progress when this version reached `main`, or a
