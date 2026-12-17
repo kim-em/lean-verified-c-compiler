@@ -3753,6 +3753,14 @@ constraints within one unit: declarations that disagree
 (`decl.thread-local-mismatch`), a block-scope one without `static` or
 `extern` (`decl.thread-local-block`), and the address of a thread-local
 object in a static initialiser (`frontend_tls_constraints`).
+A thread-local object cannot have a variable length array type
+(6.7.6.2p2), but it may have another variably modified type: a
+block-scope `static _Thread_local int (*p)[n];` is valid C17, and the
+frontend accepts it, emitting `vlaBound` and `vmStatic` entries for the
+bound. Those statements have no step rule on this branch (their
+semantics is the VLA pull request's, #157), so such a declaration is
+outside the modelled domain, as for any variably modified type: the
+semantics of thread storage duration does not extend to it.
 
 **One thread, for now.** The semantics is single-threaded until the
 concurrency milestone: every step is the main thread's, the thread that

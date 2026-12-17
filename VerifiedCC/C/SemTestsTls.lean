@@ -50,7 +50,9 @@ pinned frontend):
   it (`f_reads_x`); another thread's instances are other
   blocks (`resolveIn_other_thread`), read through a pointer as ordinary
   memory while they live (`other_thread_read`) and not after their
-  thread's end (`other_thread_read_after_exit`);
+  thread's end, when the read is undefined (`other_thread_read_after_exit`,
+  `other_thread_read_after_exit_ub`); two threads' instances are distinct
+  and one's end leaves the other's (`two_threads_exit_one`);
 * allocation: a thread's start allocates fresh instances, all born at
   its start (`allocTls_fresh`, `allocTls_twice`, `threadStart_LV`), of
   thread-local objects only (`allocTls_not_tls`), when some placement
@@ -414,10 +416,13 @@ theorem lUni_wf_but_noRef (h : NoRefOf LUni) : LUni.WF := by
   have hfd : LUni.funDefs ⟨none, "b"⟩ = [] := rfl
   agg_wf_tac
 
+/-- `&g`, as the frontend gives it: an rvalue of type `int *`. -/
+def addrG : Ast.Expr := .mk (.addrOf (ex (.var (.global "g")))) intPtrTy .rvalue default
+
 /-- `int g; _Thread_local int *q = &g;`, which GCC accepts. -/
 def qAddrG : GlobalVar :=
   { gv "q" .external .definition true
-      (some { typed := .scalar (ex (.addrOf (ex (.var (.global "g"))))), flat := #[.addr "g" 0] })
+      (some { typed := .scalar addrG, flat := #[.addr "g" 0] })
     with type := intPtrTy, align := 8 }
 
 def LQ : Linked := { target := T, units := [unitOf #[gv "g" .external .tentative false, qAddrG] #[]] }
@@ -513,7 +518,7 @@ theorem LV_wf : LV.WF := by
         simp [init3, staticInitRefs, exprRefs, nodeRefs, ex] at hsym
       · simp [gv] at hi
       · simp only [qAddrG, gv, Option.some.injEq] at hi; subst hi
-        simp [staticInitRefs, exprRefs, nodeRefs, ex] at hsym; subst hsym
+        simp [staticInitRefs, exprRefs, nodeRefs, ex, addrG] at hsym; subst hsym
         rcases hg' with rfl | rfl | rfl <;> simp_all [gv, qAddrG]
     · simp only [unitV1, unitOf, List.mem_cons, List.not_mem_nil, or_false] at hg
       subst hg; simp [gv] at hi
@@ -779,10 +784,10 @@ none of which is undefined. -/
 /-- The expressions an evaluation of `LV`'s typed initialisers reaches. -/
 inductive LVS : RExpr → Prop
   | three : LVS (.src (ex (.intConst 3)))
-  | addr : LVS (.src (ex (.addrOf (ex (.var (.global "g"))))))
+  | addr : LVS (.src addrG)
   | var : LVS (.src (ex (.var (.global "g"))))
-  | opSrc : LVS (.op (.addrOf (ex (.var (.global "g")))) intTy [.src (ex (.var (.global "g")))])
-  | opLoc (p fp) : LVS (.op (.addrOf (ex (.var (.global "g")))) intTy [.loc p fp])
+  | opSrc : LVS (.op (.addrOf (ex (.var (.global "g")))) intPtrTy [.src (ex (.var (.global "g")))])
+  | opLoc (p fp) : LVS (.op (.addrOf (ex (.var (.global "g")))) intPtrTy [.loc p fp])
   | val (v fp) : LVS (.val v fp)
   | loc (p fp) : LVS (.loc p fp)
 
@@ -1579,6 +1584,32 @@ theorem threadStart_not_at_zero (m' : Mem) (t : Nat) (inst : TlsMap) :
   rintro ⟨h, -⟩
   exact absurd h (by decide)
 
+/-- `mV2` after a second thread's start, at time 2. -/
+def mV3 : Mem := (mV2.threadStart LV).1
+
+/-- **Two threads, two instances; one's end leaves the other's**: the
+thread started at 1 and the one started at 2 give `x` (in unit 1) the
+blocks 4 and 6 (`Linked.resolveIn` with each start's map), and the end of
+the first (`TlsExit` at 1) kills its instance and leaves the second's
+alive, holding `3`. -/
+theorem two_threads_exit_one :
+    LV.resolveIn (mV.threadStart LV).2.2 1 "x" = some 4 ∧ LV.resolveIn (mV2.threadStart LV).2.2 1 "x" = some 6 ∧
+      ∀ m', TlsExit LV 1 mV3 m' →
+        (m'.blocks 4).map (·.alive) = some false ∧
+          (m'.blocks 6).map (fun b => (b.born, b.alive, b.contents 0)) = some (2, true, .int 3) := by
+  refine ⟨by decide, by decide, fun m' hx => ?_⟩
+  obtain ⟨hin, hout, -⟩ := tls_exit_dead LV 1 mV3 m' hx
+  have h4 : (mV3.blocks 4).map (fun b => (b.born, b.owner)) = some (1, .unit) := by decide
+  obtain ⟨blk₄, hb₄, he₄⟩ := Option.map_eq_some_iff.mp h4
+  simp only [Prod.mk.injEq] at he₄
+  have h6 : (mV3.blocks 6).map (fun b => (b.born, b.alive, b.contents 0)) = some (2, true, .int 3) := by decide
+  obtain ⟨blk₆, hb₆, he₆⟩ := Option.map_eq_some_iff.mp h6
+  simp only [Prod.mk.injEq] at he₆
+  refine ⟨?_, ?_⟩
+  · rw [hin 4 ⟨by decide, blk₄, hb₄, he₄.1, he₄.2⟩, hb₄]; rfl
+  · rw [hout 6 fun ⟨_, blk, hb, hborn, _⟩ => by rw [hb₆] at hb; cases hb; omega, hb₆]
+    simp [he₆]
+
 /-- **That thread's end kills exactly its two instances**, together, and
 leaves the static objects (the main thread's instances and `g`) alone. -/
 theorem threadStart_exit :
@@ -1644,6 +1675,15 @@ theorem other_thread_read_after_exit (m' : Mem) (hx : TlsExit LV 1 mV2 m') :
     | blk hb' ha _ _ _ => rw [h4] at hb'; cases hb'; cases ha
   | loadNullptr _ hty _ => cases hty
   | loadAgg _ _ hty _ => cases hty
+
+/-- **... so that read is undefined** (6.2.4p2: the object's lifetime has
+ended): the redex is in the slice and has no step, which `Step.exprUB`
+takes to `.wrong`. -/
+theorem other_thread_read_after_exit_ub (E : EnvSpec) (m' : Mem) (hx : TlsExit LV 1 mV2 m')
+    (c : ExprCont) (k : Cont) (stk : List Frame) :
+    Step LV E log (.expr (readAt 4) c k actF stk m') none .wrong :=
+  .exprUB (r' := readAt 4) (e' := readAt 4) .here ⟨by simp [RExpr.done], rfl, rfl⟩
+    (other_thread_read_after_exit m' hx)
 
 /-- A thread-local `int e` that the unit only declares, defined by the environment, used by `f`. -/
 def LE : Linked := { target := T, units := [unitOf #[gv "e" .external .declaration true] #[useFd "f" "e"]] }
