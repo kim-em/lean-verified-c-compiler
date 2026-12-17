@@ -113,6 +113,10 @@ rewrite that is exact below the bridge can therefore remove undefined
 behaviour above it. A pass above the bridge may still remove undefined
 behaviour, through the refinement's `SilentBad` escape (section 2.2),
 but a rewrite that is exact only below it is simplest to prove there.
+No pass relies on undefined behaviour the model gives beyond C17: an
+operation on an indeterminate `unsigned char` value is such a case
+(docs/design/CHOICE-ORACLE.md, decision 72(d)), until the semantic
+repair reaches `Cfg` or a tested intake refusal excludes it.
 
 ### Decisions
 
@@ -450,7 +454,7 @@ record, which has no level, is refused by name with the existing
 rebuild diagnostic, and not replayed at a guessed level. PR 1 replays
 each unit at its recorded level, and tests a checked separate link of
 an `-O0` object with an `-O1` object (section 3.3). The explicit-source image
-check (`lean-cc --check-image --c-unit=FILE.c`, `Driver/CheckImage.lean`)
+check (`lean-cc --check-image=IMAGE --c-unit=FILE.c`, `Driver/CheckImage.lean`)
 recompiles through its own option parser, which rejects `-O1` today, so
 PR 1 makes it accept every level the driver accepts, **per source unit**
 (today it parses one option set and reuses it for every `--c-unit`), so
@@ -458,7 +462,9 @@ that a recordless image assembled from `-O0` and `-O1` outputs can be
 checked. PR 1 fixes the syntax, and tests a two-source image whose
 units were compiled at different levels.
 The statement-deps goldens move with `Opts`, as they move with every
-trusted change.
+trusted change, and PR 1 links `Opts.optLevel` and `OptLevel` from the
+semantic documentation next to its `Opts.profile` reference
+(docs/C-SEMANTICS.md), so a mixed-level link's audit reaches them.
 
 ### 2.2 `FreshAllocs'` from a slot discipline
 
@@ -604,8 +610,12 @@ A pass whose analysis is already proved (liveness), or that has none, is
 proved outright. Each pass's choice is in section 3.
 
 **The relations.** PR 1 provides the first relation, **equal states up
-to temporaries** (`Opt.TEq`): equal memories, traces and suspended (pending-call)
-frames; activations equal except for temporaries and code, with the
+to temporaries** (`Opt.TEq`): equal memories and traces; suspended frames, internal and
+pending, related through corresponding continuations and live
+temporaries (a pending foreign call keeping its arguments, result type
+and history), as the SSA proof's frame relation does
+(`Proof/Ssa/Rel.lean`); activations equal except for temporaries and
+code, with the
 temporaries agreeing on every temporary live at the current point, as
 `Select.RS` already does on flat memory (SSA.md 5.4). A pass that needs
 another relation (facts at points, bytes deferred in memory, hoisted
@@ -709,9 +719,9 @@ C source, made only to estimate, and each output was checked against
   be slightly smaller. Also dropping the jumps
   to the next block changes nothing measurable (6.36).
 * **Identity conversions**: on top of direct branches, also dropping
-  `movq %rX, %rax; movl %eax, %eax; movq %rax, %rX`, an integer
-  conversion between equal types whose operand and result share a
-  register, takes the geometric mean from 6.17 to **5.40** (−12 %; 8–25 %
+  the pattern `movq %rX, %rax; movl %eax, %eax; movq %rax, %rX` (what
+  an equal-type integer conversion, or a same-width copy, whose operand
+  and result share a register emits), takes the geometric mean from 6.17 to **5.40** (−12 %; 8–25 %
   fewer instructions). This was a second run, in which direct branches
   alone gave 6.17. Lowering emits these conversions for C's usual
   arithmetic conversions. In the `Cfg` of `s += x * 8 + i` they are two
@@ -1231,9 +1241,10 @@ enable its optimisation (section 7).
 * Floating-point algebraic rewrites. The passes preserve the existing C
   floating-point profile (docs/C-SEMANTICS.md), and `-ffast-math` is
   refused (docs/DRIVER.md).
-* Exploiting C17 6.3.2.1p2 (the read of an uninitialised automatic
-  object that could have been declared `register`: its address is never
-  taken, and nothing such as `_Alignas` prevents the declaration). An ordinary load
+* Exploiting C17 6.3.2.1p2 (the read of an automatic object declared
+  without an initializer and not assigned before the read, that could
+  have been declared `register`: its address is never taken, and
+  nothing such as `_Alignas` prevents the declaration). An ordinary load
   there can yield an indeterminate value (docs/C-SEMANTICS.md, *Bytes and
   the uninitialised-read rule*; volatile reads have their own rule), so no
   pass may treat the path that makes it as undefined on the strength of
