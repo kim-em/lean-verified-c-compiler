@@ -12260,6 +12260,11 @@ MUTATIONS += [
          file=ABI_DOM,
          hunks=[('!(body.knr && q.incoming.ty.isAtomic && promoChanges q.incoming.ty))', '!(body.knr && q.incoming.ty.isAtomic))')],
          test=(ABI_TESTS, "defCovered_knr_atomic_int")),
+    dict(id="m50-defcov-valist-atomic",
+         what="DefCovered: an atomic va_list parameter is not a va_list parameter",
+         file=ABI_DOM,
+         hunks=[('!isVaListParam cs q.incoming.ty.nonAtomic && !isVaListParam cs q.var.type.ty.nonAtomic &&', '!isVaListParam cs q.incoming.ty && !isVaListParam cs q.var.type.ty &&')],
+         test=(ABI_TESTS, "not_defCovered_atomic_vaList_body")),
 ]
 
 if __name__ == "__main__":

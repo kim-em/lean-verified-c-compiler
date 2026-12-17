@@ -403,6 +403,14 @@ theorem retAt_float : RetAt (some (.sse 32 0x3F800000)) (md 0 0 1 0x1000 0xDEADB
   rw [show retLocOf (some (.scalar .float)) = .regs [⟨.xmm 0, 0, 4⟩] from by decide]
   decide
 
+/-- An eight-byte aggregate is no INTEGER scalar: not an argument in
+`%rdi`, nor a result in `%rax`, though its bytes are there. -/
+theorem not_argsAt_agg8 : ¬ ArgsAt [.agg [1, 0, 0, 0, 0, 0, 0, 0]] (md 1 0 0 0x1000) 0x1008 := by
+  rintro ⟨tys, htys, -⟩; cases htys
+
+theorem not_retAt_agg8 : ¬ RetAt (some (.agg [1, 0, 0, 0, 0, 0, 0, 0])) { regs := { rax := 1 } } := by
+  rintro ⟨ty, hty, -⟩; cases hty
+
 /-- An aggregate result has no case. -/
 theorem not_retAt_agg : ¬ RetAt (some (.agg [0])) {} := by
   rintro ⟨ty, hty, -⟩; cases hty
@@ -943,6 +951,13 @@ alone, so it is covered. -/
 theorem defCovered_knr_atomic_int :
     DefCovered CFrontend.Target.x86_64_linux #[] es (.mk (.ofType (.int .int)) [] false false)
       { (default : FunctionBody) with knr := true, params := #[param (.atomic (.int .int) 4 4)] } = true := by
+  decide
+
+open CFrontend.Ast in
+/-- A definition binding an atomic `va_list` pointer is not covered. -/
+theorem not_defCovered_atomic_vaList_body :
+    DefCovered CFrontend.Target.x86_64_linux vaCs es cbTy
+      { (default : FunctionBody) with params := #[param (.atomic (.pointer (.ofType (.composite 0))) 8 8)] } = false := by
   decide
 
 /-- An empty volatile range touches nothing. -/
