@@ -416,7 +416,7 @@ args = ["hello", "lean-cc"]
 # our own, each written to be refused by lean-cc for its `witness` alone,
 # so that when that unblocker lands the row can turn green whatever order
 # the others land in (that it then compiles is to be seen, not promised:
-# later stages may refuse it). mandel's relies on the intake naming the
+# later stages may refuse it). mandel relies on the intake naming the
 # operand type of a refused comparison ('double', so floats); a result
 # with aggregates for it is a regression.
 

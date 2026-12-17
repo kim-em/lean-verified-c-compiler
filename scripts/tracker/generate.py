@@ -540,8 +540,8 @@ def off_target(results, per_prog, ubs):
     target when lean-cc -O1 compiles it, whatever its diagnostics. A
     refused one is on target when it is refused for its witness alone with
     no diagnostics dropped (`truncated`), and off target otherwise; one
-    neither refused nor compiled (an error, a failed link, missing inputs)
-    is off target."""
+    neither refused nor compiled (an error, a failed link, missing inputs,
+    no lean-cc -O1 result collected) is off target."""
     out = []
     for p in results.get("programs", []):
         if "witness" not in p:

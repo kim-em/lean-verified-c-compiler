@@ -887,7 +887,8 @@ try:
           and wstc_["strings"]["only"] == {"w-full"}
           and gen.truncated(dict(diagnostics=[dict(repeats=3)], diagnostics_total=3)) is False)
     # The only-blocker demos' witness (programs.toml): a demo is off target
-    # unless lean-cc compiles it or refuses it for its witness alone.
+    # unless lean-cc -O1 compiles it or refuses it for its witness alone
+    # with no diagnostics dropped.
     def demo_(name, witness, *codes, status="refused", **kw):
         d_ = dict(refused_(name, *codes), witness=witness, **kw)
         d_["results"]["lean-cc"]["-O1"]["status"] = status
@@ -947,11 +948,12 @@ try:
     with open(dpath_, "w") as f:
         json.dump(dict(results, programs=[demo_("d-on", "strings", "slice.string"),
                                           demo_("d-ok", "varargs-calls", status="ok")]), f)
-    with contextlib.redirect_stderr(io.StringIO()):
+    derr2_ = io.StringIO()
+    with contextlib.redirect_stderr(derr2_):
         drc2_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d2"), "--check-witnesses"])
-    check("generate --check-witnesses: exits 0 when every demo is on target and every blocker witnessed; "
-          "the index names no demo",
-          drc2_ == 0 and "Only-blocker demos off target"
+    check("generate --check-witnesses: exits 0 with nothing on stderr when every demo is on target and every "
+          "blocker witnessed; the index names no demo",
+          drc2_ == 0 and derr2_.getvalue() == "" and "Only-blocker demos off target"
           not in open(os.path.join(work, "site-d2", "index.html"), encoding="utf-8").read())
     # Two off-target demos: both named on the page, the count plural.
     with open(dpath_, "w") as f:
@@ -999,11 +1001,12 @@ try:
     # and generation succeeds.
     with open(dpath_, "w") as f:
         json.dump(dict(results, programs=[demo_("d-off", "strings", "slice.string", "slice.function")]), f)
-    with contextlib.redirect_stderr(io.StringIO()):
+    derr4_ = io.StringIO()
+    with contextlib.redirect_stderr(derr4_):
         drc4_ = gen.main(["--results", dpath_, "--out", os.path.join(work, "site-d4")])
-    check("generate: without --check-witnesses, exit 0, and the index still names the off-target demo, "
-          "linking its page",
-          drc4_ == 0 and '<a href="p/d-off.html">d-off</a> (strings)'
+    check("generate: without --check-witnesses, exit 0 with no summary on stderr, and the index still names "
+          "the off-target demo, linking its page",
+          drc4_ == 0 and derr4_.getvalue() == "" and '<a href="p/d-off.html">d-off</a> (strings)'
           in open(os.path.join(work, "site-d4", "index.html"), encoding="utf-8").read()
           and os.path.isfile(os.path.join(work, "site-d4", "p", "d-off.html")))
     # The verdict is lean-cc -O1's, whatever other levels or compilers say:
