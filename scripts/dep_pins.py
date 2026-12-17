@@ -89,7 +89,7 @@ def git(path, *args, input=None, raw=False):
                        capture_output=True, input=input, env=env)
     # Only the record terminator is removed: a path may end in spaces or
     # a newline of its own.
-    out = r.stdout if raw else r.stdout.decode("utf-8", "replace")
+    out = r.stdout if raw else os.fsdecode(r.stdout)  # paths keep their bytes
     if not raw and out.endswith("\n"):
         out = out[:-1]  # exactly the record terminator
     return r.returncode, out
@@ -339,6 +339,20 @@ def compare_tree(name, d):
     return problems
 
 
+def rewrite_problems(name, d, url):
+    """URL as git would fetch it from D (a checkout, or the workspace root
+    before there is one): the manifest's own spelling after insteadOf
+    rewrites, since Lake sets the origin to it. (Through a probe remote
+    defined on the command line, with a name no configuration has: given
+    the URL itself, `ls-remote --get-url` would also look it up as a
+    remote name.)"""
+    probe = "dep-pins-probe-" + uuid.uuid4().hex
+    rc, eff = git(d, "-c", f"remote.{probe}.url={url}", "ls-remote", "--get-url", probe)
+    if rc != 0 or eff != url:
+        return [f"{name}: git rewrites lake-manifest.json's URL {redact(url)} to {redact(eff)}"]
+    return []
+
+
 def check_checkout(name, d, rev, url):
     """The problems of the checkout D of package NAME, pinned at REV from URL."""
     # The checkout's own top level, so that a directory that is not a
@@ -360,14 +374,7 @@ def check_checkout(name, d, rev, url):
         problems.append(f"{name}: the checkout has no origin remote")
     elif norm_url(origin) != norm_url(url):
         problems.append(f"{name}: the checkout fetches from {redact(origin)}, lake-manifest.json from {redact(url)}")
-    # The manifest's own spelling after git's rewrites: Lake sets the
-    # origin to it when it updates the checkout.
-    # (Through a probe remote defined on the command line: given the URL
-    # itself, `ls-remote --get-url` would also look it up as a remote name.)
-    probe = "dep-pins-probe-" + uuid.uuid4().hex  # a remote name no configuration has
-    rc, eff = git(d, "-c", f"remote.{probe}.url={url}", "ls-remote", "--get-url", probe)
-    if rc != 0 or eff != url:
-        problems.append(f"{name}: git rewrites lake-manifest.json's URL {redact(url)} to {redact(eff)}")
+    problems += rewrite_problems(name, d, url)
     problems += compare_tree(name, d)
     # An untracked .gitignore could hide itself and new sources; the
     # tracked ones were compared with the tree above.
@@ -437,6 +444,9 @@ def check(root, checkouts=True):
         if not isinstance(rev, str):
             problems.append(f"{name}: lake-manifest.json locks no rev")
             continue
+        if not re.fullmatch(r"[0-9a-f]{40}", rev):
+            problems.append(f"{name}: lake-manifest.json locks {rev!r}, not a commit (PLAN.md: pinned by commit)")
+            continue
         # Lake takes a URL that names an existing path as a local source,
         # before git sees it.
         if os.path.exists(os.path.join(root, url)):  # Lake's pathExists follows links
@@ -444,7 +454,13 @@ def check(root, checkouts=True):
             continue
         if p.get("subDir") is not None:
             problems.append(f"{name}: lake-manifest.json gives a subDir ({p.get('subDir')!r}); this repository's dependencies have none")
+        cfg = p.get("configFile")
+        cfg = "lakefile" if cfg is None else cfg  # Lake's default for a missing or null one
+        if isinstance(cfg, str) and (os.path.isabs(cfg) or ".." in cfg.split("/")):
+            problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} leaves the checkout")
+            continue
         if not checkouts:
+            problems += rewrite_problems(name, root, url)
             continue
         d = os.path.join(root, pkgs_dir, name)
         if not os.path.isdir(d):
@@ -452,8 +468,6 @@ def check(root, checkouts=True):
             continue
         # The configuration file Lake loads: the name as given when it has
         # an extension; otherwise NAME.lean if it exists, else NAME.toml.
-        cfg = p.get("configFile")
-        cfg = "lakefile" if cfg is None else cfg  # Lake's default for a missing or null one
         ext = lean_ext(cfg) if isinstance(cfg, str) else None
         if not isinstance(cfg, str) or cfg.endswith("/") or os.path.basename(cfg) in ("", ".", "..") \
                 or ext not in ("", ".lean", ".toml"):
@@ -642,9 +656,9 @@ def selftest_cases():
         write(new, extra={"subDir": "sub"})
         expect("a manifest subDir fails", root, "gives a subDir")
         write(new, extra={"configFile": "../../../lakefile.toml"})
-        expect("a configFile outside the checkout fails", root, "configFile '../../../lakefile.toml' is not a NAME.lean or NAME.toml inside the checkout")
+        expect("a configFile outside the checkout fails", root, "configFile '../../../lakefile.toml' leaves the checkout")
         write(new, extra={"configFile": "/etc/lakefile.toml"})
-        expect("an absolute configFile fails", root, "is not a NAME.lean or NAME.toml inside the checkout")
+        expect("an absolute configFile fails", root, "configFile '/etc/lakefile.toml' leaves the checkout")
         write(new, lake_extra='path = "../dep"\n')
         expect("a requirement with a local path as well as git fails", root, "requires it from a local path", toml=True)
         write(new, extra={"type": "path", "dir": "../dep", "rev": None})
@@ -714,12 +728,12 @@ def selftest_cases():
         os.makedirs(os.path.join(pkg, ".lake", "x"), exist_ok=True)
         with open(os.path.join(pkg, ".lake", "lakefile.toml"), "w") as fh:
             fh.write('name = "local"\n')
-        os.symlink(".lake/x", os.path.join(pkg, "local.toml"))
-        write(pinned, extra={"configFile": "local.toml/../lakefile.toml"})
+        os.symlink(".lake", os.path.join(pkg, "local"))
+        write(pinned, extra={"configFile": "local/lakefile.toml"})
         expect("a configFile whose path goes through a local link fails", root, "is not a file of the pinned commit")
-        os.remove(os.path.join(pkg, "local.toml"))
+        os.remove(os.path.join(pkg, "local"))
         write(pinned.upper())
-        expect("an upper-case locked rev of the checked-out commit fails (Lake would fetch)", root, "lake-manifest.json pins")
+        expect("an upper-case locked rev of the checked-out commit fails (Lake would fetch)", root, "not a commit")
         g("config", "core.ignoreCase", "true")
         with open(os.path.join(pkg, "a.lean"), "w") as fh:
             fh.write("def b := 1\n")
@@ -812,9 +826,11 @@ def selftest_cases():
         g("reset", "-q", "--hard", new)
         if os.path.exists(os.path.join(pkg, "E")):
             os.remove(os.path.join(pkg, "E"))
-        for c in ("", "sub/.", "sub/.."):
+        for c in ("", "sub/."):
             write(new, extra={"configFile": c})
             expect(f"a configFile {c!r} with no file name fails", root, "is not a NAME.lean or NAME.toml")
+        write(new, extra={"configFile": "sub/.."})
+        expect("a configFile 'sub/..' fails", root, "configFile 'sub/..' leaves the checkout")
         write(new, extra={"scope": None})
         expect("a null scope (Lake's default) passes", root, None)
         os.environ["LAKE_PKG_URL_MAP"] = ""
@@ -835,6 +851,31 @@ def selftest_cases():
         write(new, url="/var/tmp/dep", lake_url="/var/tmp/dep")
         ok = any("not a public GitHub repository" in x for x in check(root, checkouts=False))
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a local-path source")
+        fails += not ok
+
+        def expect_source_only(desc, want):
+            nonlocal fails
+            got = check(root, checkouts=False)
+            ok = any(want in x for x in got)
+            print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only {desc}" + ("" if ok else f" (got {got})"))
+            fails += not ok
+        for r in ("main", new[:12], new.upper()):
+            write(r)
+            expect_source_only(f"refuses the locked rev {r!r}", "not a commit")
+        write(new, extra={"configFile": "../x/lakefile.toml"})
+        expect_source_only("refuses a configFile outside the checkout", "leaves the checkout")
+        write(new)
+        os.environ["GIT_CONFIG_COUNT"] = "1"
+        os.environ["GIT_CONFIG_KEY_0"] = "url./var/tmp/mirror/.insteadOf"
+        os.environ["GIT_CONFIG_VALUE_0"] = "https://github.com/t/"
+        try:
+            expect_source_only("refuses an insteadOf rewrite of the manifest URL", "git rewrites lake-manifest.json's URL")
+        finally:
+            for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+                del os.environ[k]
+        write(new)
+        ok = check(root, checkouts=False) == []
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only passes again once those are gone")
         fails += not ok
         subprocess.run(["mv", pkg + ".away", pkg], check=True)
         write(new, extra={"scope": 3})
