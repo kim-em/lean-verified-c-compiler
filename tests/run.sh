@@ -2455,6 +2455,26 @@ if plt=$(mktemp -d); then
   printf 'seq 100000 | { printf -v \047a[i++]\047 x; }\n' > "$plt/printfv.sh"
   printf 'op=-v; seq 100000 | { [ "$op" a ] && cat; }\n' > "$plt/testop.sh"
   for f in kwgrp.sh declexp.sh readsub.sh printfv.sh testop.sh; do outside_cannot "$f"; done
+  # Codex round 39 on PR #206.
+  printf 'builtin -- set -k\nseq 100000 | { grep -q 1 x=y; }\n' > "$plt/kwbi.sh"
+  printf 'seq 100000 | { unset "$target"; cat; }\n' > "$plt/unsetexp.sh"
+  printf 'seq 100000 | { test $args; cat; }\n' > "$plt/testsplit.sh"
+  printf 'seq 100000 | { n=$[index]; cat; }\n' > "$plt/oldarith.sh"
+  printf 'seq 100000 | { x=${s:index:1}; cat; }\n' > "$plt/substr.sh"
+  printf 'seq 100000 | { x="${fmt@P}"; cat; }\n' > "$plt/promptx.sh"
+  printf 'seq 100000 | { x="${!ref}"; cat; }\n' > "$plt/indir.sh"
+  printf 'echo x |\n' > "$plt/eofpipe.sh"
+  printf 'if true; then :\n' > "$plt/eofif.sh"
+  for f in kwbi.sh unsetexp.sh testsplit.sh oldarith.sh substr.sh promptx.sh indir.sh; do outside_cannot "$f"; done
+  for f in eofpipe.sh eofif.sh; do
+    eofmsg=$("$root/scripts/pipefail-lint.sh" "$plt/$f" < /dev/null 2>&1 > /dev/null); eofr=$?
+    case $eofmsg in *"cannot scan: an unfinished"*) ;; *) eofr=99 ;; esac
+    [ "$eofr" -eq 2 ] && pass "pipefail-lint: $f, which ends inside a pipeline or compound, cannot be scanned" \
+      || fail "pipefail-lint: exits $eofr on $f, not 2 with the unfinished message: $eofmsg"
+  done
+  printf 'seq 100000 | { x="${y:-a}${#z}${w%%%%.c}${#}"; cat; }\n' > "$plt/paramok.sh"
+  if bash "$root/scripts/pipefail-lint.sh" "$plt/paramok.sh" > "$out/plt.out" 2>&1; then pass "pipefail-lint: plain parameter expansions in a frame that reads a pipe are in the subset"
+  else fail "pipefail-lint: paramok.sh: $(head -2 "$out/plt.out")"; fi
   got=$("$root/scripts/pipefail-lint.sh" "$plt/grepopt.sh" "$plt/grepdash.sh" "$plt/grepdd.sh" "$plt/devdot2.sh" "$plt/cmdname.sh" "$plt/shc.sh" "$plt/cmdcmd.sh" "$plt/ltexp.sh" "$plt/grepe.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "grepopt.sh:1 grepdash.sh:1 grepdd.sh:1 devdot2.sh:1 cmdname.sh:1 shc.sh:1 cmdcmd.sh:1 ltexp.sh:1 " ] && pass "#104: the lint reports an operand or option word that may be an option, command command, and < from an expansion" \
     || fail "#104: the lint reports '$got' for grepopt.sh, grepdash.sh, grepdd.sh, devdot2.sh, cmdname.sh, shc.sh, cmdcmd.sh, ltexp.sh and grepe.sh"

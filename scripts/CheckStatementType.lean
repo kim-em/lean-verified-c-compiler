@@ -226,7 +226,9 @@ a module is, not by its name): the functions an `initialize` or
 `builtin_initialize` declaration runs, and its closed `unsafe`
 definitions and `unsafe opaque` values. A module's initialiser also computes its other closed
 definitions, but a safe definition is pure (`implemented_by` and foreign
-implementations are refused by `audit.sh`), so what it computes has no
+implementations are refused by `audit.sh` in this repository's modules;
+a dependency's native implementations are trusted, not audited,
+`docs/TRUST.md`), so what it computes has no
 effect unless `main` or a root here (an initialiser that runs an action
 before `main`) uses it, which `reach` from `main` and from those roots
 sees (Codex round 24 on PR #206); an

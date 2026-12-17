@@ -94,7 +94,15 @@
 # assignment, an arithmetic test in [[ ]], and let, declare, typeset,
 # local and readonly (each evaluates names as arithmetic, recursively); a
 # nameref or integer variable (declare -n, -i, or a declare option with
-# an expansion); -v tests in a frame that reads a pipe; a tilde as a
+# an expansion); in a frame that reads a pipe, -v tests, a test with an
+# operator that is not literal, a compound test or an operand that may
+# split or glob, a subscript or an expansion in an operand of read,
+# mapfile, readarray, unset, getopts, wait, export or readonly, printf -v
+# with a subscript or an expansion, and a parameter expansion other than
+# ${NAME}, ${#NAME} or ${NAME OP WORD} with OP one of :- - := = :+ + :?
+# ? # % / ^ , (a substring offset is arithmetic, ${x@P} a prompt expansion,
+# ${!x} an indirection); $[...]; a file that ends inside a pipeline, list
+# or compound command; a tilde as a
 # redirection target; ${ command; } and ${| command; } (Bash 5.3); for NAME
 # do; a case header of
 # more than one word; extended (extglob) patterns; among the words of
@@ -476,7 +484,8 @@ function endcmd(k,   i, j, m) {
     for (j = 1; j <= NW[k] && WD[k, j] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/; j++) if (WD[k, j] ~ /^[A-Za-z_][A-Za-z_0-9]*\[/ && (inpiped(k) || inpipedframe(k))) { outside("an indexed assignment in a frame that reads a pipe"); break }
     while (i < NW[k] && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
     # (And the options of command, command -p set -k: Codex round 36.)
-    while (i < NW[k] && (WD[k, i] ~ /^(command|builtin)$/ || (WD[k, i] ~ /^-/ && WD[k, i - 1] ~ /^(command|-.*)$/ && WD[k, 1] != "set"))) i++
+    # (And builtin -- set -k: Codex round 39.)
+    while (i < NW[k] && (WD[k, i] ~ /^(command|builtin)$/ || (WD[k, i] ~ /^-/ && WD[k, i - 1] ~ /^(command|builtin|-.*)$/ && WD[k, 1] != "set"))) i++
     # (Its options only: set -- ARGS sets the positional parameters.)
     if (WD[k, i] == "set") for (j = i + 1; j <= NW[k] && WD[k, j] != "--"; j++) {
       if (WD[k, j] ~ /[\001\005]/ || WD[k, j] ~ /^[-+][A-Za-z]*k/ || WD[k, j] == "keyword") { outside("keyword mode, or a set option that may be it"); break }
@@ -496,10 +505,14 @@ function endcmd(k,   i, j, m) {
     # may be -v), or more than one test (Codex round 38 on PR #206): the
     # operator of [ OP X ], [ X OP Y ] and [ ! X OP Y ] must be literal.
     if (WD[k, i] ~ /^(test|\[)$/ && (inpiped(k) || inpipedframe(k))) { m = NW[k] - i - (WD[k, i] == "[" && WD[k, NW[k]] == "]")
-      if (m > 4 || (m == 4 && WD[k, i + 1] != "!") || (m == 2 && WD[k, i + 1] ~ /[\001\005]/) || (m == 3 && WD[k, i + 2] ~ /[\001\005]/) || (m == 4 && WD[k, i + 3] ~ /[\001\005]/)) outside("a test whose operator is not literal, or a compound test, in a frame that reads a pipe") }
+      if (m > 4 || (m == 4 && WD[k, i + 1] != "!") || (m == 2 && WD[k, i + 1] ~ /[\001\005]/) || (m == 3 && WD[k, i + 2] ~ /[\001\005]/) || (m == 4 && WD[k, i + 3] ~ /[\001\005]/)) outside("a test whose operator is not literal, or a compound test, in a frame that reads a pipe")
+      # (Counted by source words, so no operand may split or glob: test
+      # $args may be test -v a[...]; Codex round 39.)
+      else for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /\005|\001\003?[@*]|\[[@*]\]/ || WG[k, j]) { outside("a test with an operand that may split or glob in a frame that reads a pipe"); break } }
     # Builtins that read a subscript in an operand (read a[i++], printf -v
-    # a[i], unset, ...) in a frame that reads a pipe (Codex round 38).
-    if ((inpiped(k) || inpipedframe(k)) && WD[k, i] ~ /^(read|mapfile|readarray|unset|getopts|wait|export|readonly)$/) for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /\[/ || (WD[k, j] ~ /[\001\005]/ && WD[k, j - 1] ~ /^-/)) { outside("a subscript, or an expanded option operand, of " WD[k, i] " in a frame that reads a pipe"); break }
+    # a[i], unset, ...) in a frame that reads a pipe (Codex round 38), or
+    # in an expanded one (unset "$target": Codex round 39).
+    if ((inpiped(k) || inpipedframe(k)) && WD[k, i] ~ /^(read|mapfile|readarray|unset|getopts|wait|export|readonly)$/) for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /[\[\001\005]/) { outside("a subscript or an expansion in an operand of " WD[k, i] " in a frame that reads a pipe"); break }
     if ((inpiped(k) || inpipedframe(k)) && WD[k, i] == "printf") for (j = i + 1; j < NW[k]; j++) if (WD[k, j] == "-v" && WD[k, j + 1] ~ /[\[\001\005]/) { outside("printf -v with a subscript or an expansion in a frame that reads a pipe"); break } }
   if (NW[k] > 0 && (PIPED[k] || inpiped(k))) check(k, PIPED[k])
   # The subset holds outside a pipe too (Codex round 27: grep x /dev/stdin).
@@ -517,6 +530,11 @@ function endcmd(k,   i, j, m) {
 # Only after a compound that reads a pipe (done < <(...) of an unpiped
 # loop is in the subset).
 function csubred(   k) { k = owner(); if (GD[k] && GDP[k] && RED[k] != "") outside("a substitution in a redirection of a compound command that reads a pipe") }
+# The parameter expansions in the subset in a frame that reads a pipe:
+# s is the text after ${. A substring offset (${s:i:1}) is arithmetic,
+# ${x@P} a prompt expansion and ${!x} an indirection, which may evaluate a
+# subscript (Codex round 39 on PR #206): those are outside.
+function paramok(s) { return s ~ /^#?([A-Za-z_][A-Za-z_0-9]*|[0-9]+|[@*#?$!-])([}#%\/^,]|:?[-=+?])/ }
 # Whether the parameter-expansion frame d is in double quotes.
 function paramindq(   j) { j = d - 1; while (j > 0 && T[j] == "param") j--; return T[j] == "dq" }
 function closekw(k) {
@@ -830,6 +848,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (three == "$((") { use("$((...))"); addc("\001\007"); push("arith"); AP[d] = 2; ARC[d] = 1; i += 3; continue }
       if (two == "$(") { use("$(...)"); csubred(); addc("\001\006"); pushcode("cmd", inpiped(owner())); i += 2; continue }
       if (two == "${" && substr(line, i + 2, 1) ~ /^([ \t|]|$)/) outside("a ${ command; } substitution (Bash 5.3)")
+      if (two == "$[") outside("a $[...] arithmetic expansion")
+      if (two == "${" && pipedarith() && !paramok(substr(line, i + 2))) outside("a parameter expansion other than ${NAME}, ${#NAME} or ${NAME OP WORD} with OP one of :- - := = :+ + :? ? # % / ^ , in a frame that reads a pipe")
       if (two == "${") { use("${...}"); addc("\001\003"); push("param"); PM[d] = 1; i += 2; continue }
       if (c == "`") { use("`...`"); addc("\001\006"); pushcode("bt", inpiped(owner())); i++; continue }
       if (c == "$" && substr(line, i + 1, 1) ~ /[A-Za-z_0-9@*#?$!-]/) { use("$NAME"); addc("\001"); i++; continue }
@@ -852,6 +872,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (three == "$((") { use("$((...))"); addc("\005\001\007"); push("arith"); AP[d] = 2; ARC[d] = 1; i += 3; continue }
       if (two == "$(") { use("$(...)"); csubred(); addc("\005\001\006"); pushcode("cmd", inpiped(owner())); i += 2; continue }
       if (two == "${" && substr(line, i + 2, 1) ~ /^([ \t|]|$)/) outside("a ${ command; } substitution (Bash 5.3)")
+      if (two == "$[") outside("a $[...] arithmetic expansion")
+      if (two == "${" && pipedarith() && !paramok(substr(line, i + 2))) outside("a parameter expansion other than ${NAME}, ${#NAME} or ${NAME OP WORD} with OP one of :- - := = :+ + :? ? # % / ^ , in a frame that reads a pipe")
       if (two == "${") { use("${...}"); addc("\005\001\003"); push("param"); PM[d] = 1; i += 2; continue }
       if (two == "$\047") { use("a $\047...\047 string"); addq(); WAQ[owner()] = 1; push("ansi"); i += 2; continue }
       # A locale-translated string is an expansion (Codex round 17 on PR #206).
@@ -1050,7 +1072,11 @@ function beginfile() {
 function endfile(   i, l, ex) {
   if (fname == "") return
   # No synthetic last line closes a here-document (#104: `cat <<\047\047`).
-  if (!inhd) scanline(""); if (d == 0 && !inhd) { endword(); sep("\n") }
+  if (!inhd) scanline("")
+  # A pipeline or list that an operator leaves open, or a compound command
+  # with no end (Codex round 39 on PR #206).
+  if (d == 0 && !inhd && (CONT[0] || KW[0] > 0)) { printf "pipefail-lint: %s: cannot scan: an unfinished %s at the end of the file\n", fname, (KW[0] > 0 ? "compound command" : "pipeline or list") > "/dev/stderr"; bad = 1 }
+  if (d == 0 && !inhd) { endword(); sep("\n") }
   if (d > 0 || inhd) { printf "pipefail-lint: %s: cannot scan: an unterminated %s at the end of the file\n", fname, inhd ? "here-document" : "quote or substitution" > "/dev/stderr"; bad = 1 }
   for (i = 1; i <= nf; i++) {
     ex = 0
