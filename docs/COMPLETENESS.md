@@ -84,8 +84,11 @@ intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The l
   union types with a `volatile` member (N2); the GNU `__atomic` and
   `__sync` builtins on objects whose type is not `_Atomic` (N3); atomic
   operations on objects that are not lock-free, and `libatomic` calls
-  for objects that are not naturally aligned and of 1, 2, 4 or 8 bytes
-  (N5). The execution-level parts of N2, N3 and N4 (an atomic operation
+  for objects that are not both naturally aligned and of 1, 2, 4 or 8
+  bytes (N5). N3 and N5 constrain object accesses: a lock-free query
+  accesses no object and is exempt. The type-based refusals apply to
+  the unit's objects, casts, accesses and defined functions, not to the
+  prototypes of `<stdatomic.h>`. The execution-level parts of N2, N3 and N4 (an atomic operation
   on a union with a `volatile` member defined in another unit, mixed-size or
   overlapping accesses to atomic storage while another thread is live,
   in-place reallocation and unmapping of atomic storage) are not intake
