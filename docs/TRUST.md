@@ -96,8 +96,13 @@ paired with its own print) is reviewed by hand, like the statements
 (issue #110: kept so, as the two equations are one line each). They are
 also replayed by the independent kernels (`kernel-check.sh`, with the
 main theorems). The reachability check follows the Lean definitions'
-values, from `main` and from every module initialiser outside Lean's
-own (`initialize`, `builtin_initialize`, which run before `main`), and
+values, from `main` and from every module initialiser outside the
+toolchain's modules (those under Lean's sysroot, whatever their name):
+the `initialize` and `builtin_initialize` actions, which run before
+`main`. A module's initialiser also computes its closed definitions,
+which are pure (no `unsafe` code, `implemented_by` or foreign
+implementations here), so they have no effect unless `main` uses them,
+which the check from `main` sees. It
 counts a use of `compileUnit` or `compileObj` as forbidden wherever they
 are defined, not only in the pipeline's modules (issue #110). It does
 not follow native implementations (the runtime's primitives, compiled

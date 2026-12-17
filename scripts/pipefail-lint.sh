@@ -19,9 +19,11 @@
 # ; & and newlines; a pipe goes on past newlines, blank lines and
 # comments. The command after a pipe is reported if it is a quiet grep:
 # `grep`, `egrep` or `fgrep`, after assignments, `command` or `env`
-# (also by path, `/usr/bin/env`; its options, with the values of -u, -C,
-# -a and their long forms in any abbreviation, `--un NAME`, then its
-# NAME=VALUE assignments; a grep in an `env -S` string is unsupported), given `-q` in any
+# (also by path, `/usr/bin/env`; its options, a short-option group read
+# up to the first of -u, -C and -a, whose value is the rest of the word or
+# the next word, and the long forms in any abbreviation, `--un NAME`; then
+# its NAME=VALUE assignments, NAME any text without `=`; a command after
+# `env -S`, which splits and unquotes its string, is unsupported), given `-q` in any
 # short-option group (anywhere among its words, as GNU grep reads options
 # after operands too; not as the value of `-e` and the like), or
 # `--quiet`/`--silent` or any abbreviation GNU grep resolves to either
@@ -102,7 +104,7 @@ function owner(   k) { k = d; while (!code(T[k])) k--; return k }
 function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
 function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
   KW[k] = 0; KPL[k] = 0; CASE[k] = 0; RED[k] = ""; SIN[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
-  KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
+  KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PL0[k] = PLN[k]; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
 function inpiped(k) { return PIPED[k] || PF[k] || (KPL[k] && KW[k] >= KPL[k]) }
 # The first line of the pipeline a command of frame k reads: that of the frame
 # (PST), else that of a piped compound it is in (KPS), else its own line.
@@ -199,14 +201,13 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r) {
     while (i <= n && WD[k, i] ~ /^-/) {
       if (WD[k, i] == "--") { i++; break }
       r = envopt(WD[k, i])
-      if (r == 3) {
-        for (j = i; j <= n; j++) if (WD[k, j] ~ /grep/) { finding(l, e, "unsupported (grep in a string split by env -S)"); return }
-        return
-      }
+      # The split string is not read: reported, whatever it runs (#104).
+      if (r == 3) { finding(l, e, "unsupported (a command in a string split by env -S)"); return }
       if (r == 1) i++
       i++
     }
-    while (i <= n && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*=/) i++
+    # GNU env takes any operand with = in it as an assignment (x-y=1).
+    while (i <= n && WD[k, i] ~ /^[^=]+=/) i++
   }
   w = WD[k, i]
   if (isgrep(w)) {
@@ -293,6 +294,7 @@ function sep(op,   k) {
 # the frames inside the frame, not of the pipelines around it (a comment
 # inside a substitution) nor of another pipeline of its frame (#104).
 function comment(s,   k) { if (s ~ /^#[ \t]*pipefail-ok:[ \t]*[^ \t]/) { k = owner(); if (!(FNR in EX) || k < EX[FNR]) { EX[FNR] = k; EXP[FNR] = PLN[k]
+  EXO[FNR] = (PLN[k] == PL0[k] && NW[k] == 0 && !INW[k])
   EXQ[FNR] = (NW[k] == 0 && !INW[k] && PPLN[k] == FNR) ? PPL[k] : -1 } } }
 function addq() { addc(""); QW[owner()] = 1 }
 function oddbs(line,   n) { n = 0; while (n < length(line) && substr(line, length(line) - n, 1) == "\\") n++; return n % 2 }
@@ -302,6 +304,7 @@ function hexv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
 function ansiesc(line, i,   x, v, m) {
   x = substr(line, i + 1, 1); i += 2
   if (x == "x") { v = 0; m = 0; while (m < 2 && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } AV = m ? sprintf("%c", v) : "\\x"; return i }
+  if (x == "u" || x == "U") { v = 0; m = 0; while (m < (x == "u" ? 4 : 8) && hexv(substr(line, i, 1)) >= 0) { v = v * 16 + hexv(substr(line, i, 1)); i++; m++ } AV = m ? sprintf("%c", v) : "\\" x; return i }
   if (x ~ /[0-7]/) { v = x + 0; m = 1; while (m < 3 && substr(line, i, 1) ~ /[0-7]/) { v = v * 8 + substr(line, i, 1); i++; m++ } AV = sprintf("%c", v); return i }
   if (x == "n") AV = "\n"; else if (x == "t") AV = "\t"; else if (x == "e" || x == "E") AV = "\033"
   else if (index("\\\047\"?", x)) AV = x; else AV = "\\" x
@@ -433,12 +436,15 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (three == "<<<") { RED[k] = "skip"; if (toin) SIN[k] = 1; i += 3; continue }
       if (two == "<<") {
         HDCONT = 0; i = hdword(line, i + (three == "<<-" ? 3 : 2))
-        if (HDCONT) finding(FNR, FNR, "unsupported (a here-document delimiter continued on the next line)")
+        # Not followed: the scan fails, as the document it ends is not known (#104).
+        if (HDCONT) { printf "pipefail-lint: %s:%d: cannot scan: a here-document delimiter continued on the next line\n", fname, FNR > "/dev/stderr"; bad = 1 }
         nh++; HD[nh] = HDW; HDT[nh] = (three == "<<-"); HDQ[nh] = HDQW; HDD[nh] = d
         if (toin) SIN[k] = 1
         continue
       }
       if (c == "<" && toin) SIN[k] = 1
+      # 0>&N makes another descriptor stdin (#104).
+      if (two == ">&" && fd ~ /^0+$/) SIN[k] = 1
       RED[k] = "skip"; i++
       while (i <= n && index(">&|", substr(line, i, 1))) i++
       continue
@@ -462,7 +468,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
 function beginfile() {
   fname = FILENAME; sub(/^\.\//, "", fname)
   d = 0; T[0] = "top"; reset(0); nf = 0; nh = 0; inhd = 0
-  split("", EX); split("", EXP); split("", src); split("", FPS); split("", FPC)
+  split("", EX); split("", EXP); split("", EXO); split("", src); split("", FPS); split("", FPC)
 }
 function endfile(   i, l, ex) {
   if (fname == "") return
@@ -472,6 +478,10 @@ function endfile(   i, l, ex) {
   for (i = 1; i <= nf; i++) {
     ex = 0
     for (l = FL[i]; l <= FE[i]; l++) if ((l in EX) && EX[l] <= FD[i] && (EXP[l] == FPS[i, EX[l]] || EXQ[l] == FPS[i, EX[l]] || EXP[l] == FPC[i, EX[l]] || EXQ[l] == FPC[i, EX[l]])) ex = 1
+    # An exemption opening a group or subshell on the line the pipeline is
+    # reported at (`{ # pipefail-ok: ...` of a producer), before any
+    # command of it, exempts that pipeline as the line does (#104).
+    if (!ex && (FL[i] in EX) && EX[FL[i]] > FD[i] && EXO[FL[i]]) ex = 1
     if (!ex) { printf "%s:%d: %s%s\n", fname, FL[i], (FK[i] != "" ? FK[i] ": " : ""), src[FL[i]]; found = 1 }
   }
   fname = ""

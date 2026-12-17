@@ -192,20 +192,25 @@ def importClosure (env : Environment) (root : Name) : Std.HashSet Name := Id.run
               todo := imp.module :: todo
   return seen
 
-/-- The module initialisers of the modules the executable's root module
-`root` imports (`importClosure`), outside Lean's own (`Init`, `Std`,
-`Lean`, `Lake`, which cannot reach this repository's code): the
-functions an `initialize` or `builtin_initialize` declaration runs when
-the executable starts, before `main` (issue #110: a native edge
-`main`'s code does not show). A proof-only module's initialiser never
-runs in the executable. -/
-def initRoots (env : Environment) (root : Name) : Array Name := Id.run do
+/-- The code the executable runs when it starts, before `main` (issue
+#110: a native edge `main`'s code does not show), in the modules the
+executable's root module `root` imports (`importClosure`) but the
+toolchain's own (`toolchain`: those found under Lean's sysroot, which
+cannot reach this repository's code; Codex round 4 on PR #206: by where
+a module is, not by its name): the functions an `initialize` or
+`builtin_initialize` declaration runs. A module's initialiser also
+computes its closed definitions, but those are pure (this repository has
+no `unsafe` code, `implemented_by` or foreign implementations), so what
+they compute has no effect unless `main` uses it, which `reach` from
+`main` sees (Codex round 4 on PR #206). A proof-only module's
+initialiser never runs in the executable. -/
+def initRoots (env : Environment) (root : Name) (toolchain : Name → Bool) : Array Name := Id.run do
   let mods := importClosure env root
   let mut out := #[]
-  for attr in [regularInitAttr, builtinInitAttr] do
-    for h : i in [0:env.header.moduleNames.size] do
-      let m := env.header.moduleNames[i]
-      if [`Init, `Std, `Lean, `Lake].contains m.getRoot || !mods.contains m then continue
+  for h : i in [0:env.header.moduleNames.size] do
+    let m := env.header.moduleNames[i]
+    if toolchain m || !mods.contains m then continue
+    for attr in [regularInitAttr, builtinInitAttr] do
       for (decl, fn) in attr.ext.getModuleEntries env i do
         out := out.push (if fn.isAnonymous then decl else fn)
   return out
@@ -302,7 +307,13 @@ unsafe def main (args : List String) : IO UInt32 := do
         IO.eprintln s!"check-statement-type: the executable's {exe} does not reach {d}"; ok := false
       | (none, true) => IO.println s!"'{exe}' reaches the compiler only through '{d}'{if allowed.isEmpty then "" else s!" (and the checks {allowed})"}"
       -- The module initialisers run too, before `main` (issue #110).
-      for r in initRoots env exeMod.toName do
+      -- The toolchain's modules: those whose `.olean` is under the sysroot.
+      let sysLib := ((← findSysroot) / "lib" / "lean").toString
+      let mut tool : Std.HashSet Name := {}
+      for m in importClosure env exeMod.toName do
+        if let some p ← (try some <$> findOLean m catch _ => pure none) then
+          if p.toString.startsWith (sysLib ++ "/") then tool := tool.insert m
+      for r in initRoots env exeMod.toName tool.contains do
         if let (some path, _) := reach env r stop inPipe d.toName then
           IO.eprintln s!"check-statement-type: a module initialiser reaches the compiler other than through {d}: {" → ".intercalate (path.map toString)}"; ok := false
       match reach env exe.toName (fun _ => false) (fun _ => false) tpath.toName with

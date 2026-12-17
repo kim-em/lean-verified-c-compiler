@@ -1396,8 +1396,8 @@ want=$(sed -n 's/^# expect: //p' "$pl/reported.txt")
 "$root/scripts/pipefail-lint.sh" "$pl/reported.txt" > "$out/pl.out"; r=$?
 [ "$r" -eq 1 ] && pass "#68: the lint exits 1 on findings" || fail "#68: the lint exits $r on findings"
 got=$(grep -F ': unsupported (' "$out/pl.out" | cut -d: -f2 | tr '\n' ' ')
-[ "$got" = "38 39 40 60 61 62 " ] && pass "#84, #104: a wrapper, a command named by an expansion and sh -c, path-qualified or not, and env -S are reported as unsupported" \
-  || fail "#84, #104: the lint reports unsupported at lines '$got', not '38 39 40 60 61 62 '"
+[ "$got" = "38 39 40 60 61 62 83 " ] && pass "#84, #104: a wrapper, a command named by an expansion and sh -c, path-qualified or not, and env -S are reported as unsupported" \
+  || fail "#84, #104: the lint reports unsupported at lines '$got', not '38 39 40 60 61 62 83 '"
 "$root/scripts/pipefail-lint.sh" "$pl/clean.txt" > "$out/pl.out" 2>&1 \
   && [ ! -s "$out/pl.out" ] && pass "#68, #84: has, other greps, ||, process substitution, here-strings and here-documents, comments, quoted text, case patterns, arithmetic, greps reading a file in a loop and reasoned exemptions are not reported" \
   || fail "#68, #84: the lint reports clean sites: $(head -3 "$out/pl.out")"
@@ -1422,6 +1422,9 @@ if plt=$(mktemp -d); then
   # (#104): reported unsupported, and the scan fails.
   printf 'cat <<EO\\\nF\nbody\nEOF\n' > "$plt/hdcont.sh"
   lint_cannot "$plt/hdcont.sh"
+  # Also when a body line matches the delimiter's first part (#104).
+  printf 'cat <<EO\\\nF\nEO\nbody\nEOF\n' > "$plt/hdcont2.sh"
+  lint_cannot "$plt/hdcont2.sh"
   printf 'producer | grep -q pat\n' > "$plt/nogit/mode=other.sh"
   got=$(cd "$plt/nogit" && "$root/scripts/pipefail-lint.sh" mode=other.sh); r=$?
   [ "$r" -eq 1 ] && [ "$got" = "mode=other.sh:1: producer | grep -q pat" ] \
