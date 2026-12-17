@@ -5206,7 +5206,8 @@ the environment, and it is treated as the cast-hidden case is: an
 ordinary atomic access with no `Event.vol` (1.4, decision 72). **Its
 interception does not need a direct reference**: `Open.extOf` lists
 only the symbols a unit declares and uses, so C4c adds every
-out-of-line flag function and generic helper entry point that the link
+out-of-line flag function, out-of-line fence (`atomic_thread_fence`,
+`atomic_signal_fence`) and generic helper entry point that the link
 resolves to the interface, used by a unit or not. An indirect call to
 one of their addresses is then the named external call, through the
 same checked call boundary. For a flag function that selects its
@@ -5236,7 +5237,10 @@ received (`Mem.PtrToInt` gives back the implementation address for the
 `dlsym` pointer, and the PLT address for `&atomic_flag_clear`).
 Regressions call one entry point through `&atomic_flag_clear` and
 through the pointer `dlsym` returns, in one linked image, and check
-the integer round-trip of each; another obtains `atomic_flag_clear`
+the integer round-trip of each; a fence message-passing regression
+calls `atomic_thread_fence` through a pointer from a foreign factory,
+with no reference to it elsewhere, between a relaxed store and a
+relaxed flag store, against an acquire reader; another obtains `atomic_flag_clear`
 only through `dlsym`, with no reference to it elsewhere in the image.
 **An indirect call of a generic helper** (`__atomic_load`,
 `__atomic_store`, `__atomic_exchange` or `__atomic_compare_exchange`)
@@ -5247,13 +5251,20 @@ the environment's operations under its memory contract, each shared
 access its own step (5.2), with no helper-specific typing. The helper
 contract and its `LibatomicOK` constraint apply only to calls at the
 sites lowering recorded (`sites`, 6.2). **Dispatch sees the site on both
-sides**: the call event carries `generated : Bool`. The source sets it
-from the elaborated unit, where the call is at a site in `sites`, and
-the target from the image, where the calling instruction's PC is a
-recorded site (the relocation `compile` checked against `sites`).
-`AbiMatch` compares the flag like any other argument, and the contract
-dispatches on it, so a generated call and an indirect call with the
-same arguments and prefix get different contracts. A regression makes
+sides**: the call event carries `site : Option SiteId`, the recorded site
+(`none` for a call at no recorded site), and the pending-call state
+keeps it on both sides until the return. The source sets it from the
+elaborated unit, where the call is at a site in `sites`, and the target
+from the image, where the calling instruction's PC is that recorded
+site (the relocation `compile` checked against `sites`). Each site
+records its operand type, so two generated calls with identical ABI
+arguments, such as runtime-order loads of same-width `_Atomic unsigned`
+and `_Atomic float` union members, resolve different history keys
+(1.2.6). `AbiMatch` compares the site like any other argument, and the
+contract dispatches on it, so a generated call and an indirect call with
+the same arguments and prefix get different contracts. A second
+regression makes those two union-member loads at two sites with
+identical arguments, and checks that each uses its member's history. A regression makes
 both calls in one linked image and checks that only the generated one
 is bound by `LibatomicOK`. So the 1.2.13 checks never apply
 here: the unit does not perform the atomic; the environment does,
@@ -5274,11 +5285,18 @@ calls. Under the foreign-call rule each shared access is its own step,
 so an indirect 9-byte `__atomic_load` (one `vmovdqa`) can run between
 the byte stores of an indirect `__atomic_compare_exchange` on the same
 span, which copies under a mutex the load never takes (the mixed
-path). That is an unordered pair of environment accesses, at least one
+path). **The object accesses of an indirect generic helper call have
+origin `env`**, since the environment performs the atomic on that
+object (the ruling above); only its copies to and from the unit's
+buffers (`*out`, `*val`, `*ret`, `*expected`) have origin `prog`, as
+any call's buffer accesses do (2.6). So whichever thread makes the
+calls, that is an unordered pair of environment accesses, at least one
 a plain store, so it is the environment's race, `envWrong`: the
 guarantee is excused from there, as for any foreign code, and it is not
-undefined behaviour of the program. A fixed-schedule regression runs
-the load between two of the copy's stores and expects `envWrong`. **Histories and overlap
+undefined behaviour of the program. Fixed-schedule regressions run
+the load between two of the copy's stores, once with both calls made
+by compiled threads and once with the compare-exchange made by a
+foreign worker on its own account, and expect `envWrong` in both. **Histories and overlap
 checks use the object's span too**: the call's atomic location is
 `[ptr, ptr + size)`, not the physical width of the instruction, so a
 4-byte `lock cmpxchg` for a three-byte field does not overlap an
@@ -5939,9 +5957,18 @@ once, which the per-thread proofs plug into:
      linearisation points of the source's `seq_cst` operations**, not
      from locked instructions as such: a `seq_cst` store or RMW at its
      `xchg` or locked instruction (and the 16-byte helper store at its
-     `vmovdqa`'s commit to memory, 5.2), a `seq_cst` load at the `mov` that
+     `vmovdqa`'s commit to memory, 5.2; a lock-path helper at its
+     **publication**, the locked release of its last hashed lock after
+     the copy, which drains the copy's buffered stores, not at the lock
+     acquisition, since a peer's `seq_cst` fence can run between the
+     acquisition and the copy; C5c's grouped list for the lock path puts
+     its one environment step there), a `seq_cst` load at the `mov` that
      reads (from `mem` or from its own buffer), and a `seq_cst` fence
-     at its `mfence` or `lock or`. Locked instructions that implement
+     at its `mfence` or `lock or`. A lock-path schedule has a 24-byte
+     `seq_cst` helper store take its locks, a peer run a `seq_cst` fence
+     and a `seq_cst` load of the object before the copy, and checks that
+     S puts the fence before the store and that the load returns the old
+     value. Locked instructions that implement
      relaxed, acquire or release RMWs are not in S. S is then the
      source machine's order of these steps, as 3.6 requires. Every
      `seq_cst` modification earlier in S has reached `mem` (its
