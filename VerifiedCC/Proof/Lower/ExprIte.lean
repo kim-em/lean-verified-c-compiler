@@ -7,8 +7,8 @@ import VerifiedCC.Proof.Lower.ExprDoneCond
 /-!
 # The own code of `&&`, `||` and `?:`
 
-`StepParts.cond : HeadSteps CondHead`, as `cond_heads`; at either flag,
-`cond_headsAt`. The first operand's code has run, then:
+`StepParts.cond`, at either flag, as `cond_headsAt`. The first operand's
+code has run, then:
 
 * the truth value's `CondRAt` code. For a pointer, its `ptrTruth` takes
   the node to its ready state (`MRAt.logAndReady`, …), while C catches up
@@ -246,8 +246,5 @@ theorem cond_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => CondHeadAt X 
   | condValReady hvt hr hn _ hx hy =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
     exact condVal_ready hvt hr hn hx hy
-
-/-- **The own code of `&&`, `||` and `?:`.** -/
-theorem cond_heads : HeadSteps CondHead := cond_headsAt false
 
 end VerifiedCC.Proof.Lower

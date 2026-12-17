@@ -59,8 +59,12 @@ structure Codegen where
   debugLevel : Nat := 0
   /-- `-gdwarf-N`. -/
   dwarfVersion : Option Nat := none
-  /-- `-fpie`/`-fPIE` (true) or `-fno-pie`/`-fno-pic` (false). -/
-  pie : Option Bool := none
+  /-- The PIE level of `-fpie` (1), `-fPIE` (2) or `-fno-pie`/`-fno-pic`
+  (0), the last given; none (the host gcc's default,
+  `Options.hostPieLevel`) if none is. It selects the predefined PIE macros
+  only (`Options.pieLevel`, `Frontend.pieMacros`): the backend's code is
+  position-independent at every level. -/
+  pie : Option Nat := none
   visibility : Visibility := .default
   functionSections : Bool := false
   dataSections : Bool := false
@@ -189,8 +193,9 @@ def classifyF (a body : String) : Verdict :=
   let rej (why : String) := Verdict.reject (rejectMsg a why)
   match body with
   -- Code model.
-  | "pie" | "PIE" => acc fun c => { c with pie := some true }
-  | "no-pie" | "no-PIE" | "no-pic" | "no-PIC" => acc fun c => { c with pie := some false }
+  | "pie" => acc fun c => { c with pie := some 1 }
+  | "PIE" => acc fun c => { c with pie := some 2 }
+  | "no-pie" | "no-PIE" | "no-pic" | "no-PIC" => acc fun c => { c with pie := some 0 }
   | "pic" | "PIC" => rej whyPic
   | "function-sections" => acc fun c => { c with functionSections := true }
   | "no-function-sections" => acc fun c => { c with functionSections := false }

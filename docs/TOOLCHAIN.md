@@ -85,10 +85,50 @@ sandbox buys nothing, and `bwrap` is not available on every Linux runner.
 ## Host tools
 
 The milestone-1 driver delegates preprocessing, assembly and linking to the
-host `gcc` (and through it `as` and `ld`). `scripts/kernel-check.sh` (and the
-repository's other Python scripts) need the host's `python3`, 3.8 or
-later. For C input, `lean-c-frontend`
-runs the host `gcc` as its external preprocessor, as its
-`docs/PREPROCESSING.md` specifies. CI uses the `gcc` and binutils
-of `ubuntu-latest`; the benchmark machine's versions are pinned in
-`docs/BENCHMARKS.md`.
+host `gcc` (and through it `as` and `ld`), and explicit preprocessing
+(`-E`, `-M`) to the host `gcc` as well. `scripts/kernel-check.sh` needs the host's
+`python3`, 3.8 or later, for its export scan and theorem-name check (other
+scripts need more: `scripts/check-axioms.sh` 3.11, for `tomllib`). For C intake, `lean-c-frontend`
+preprocesses with the preprocessor `CFrontend.Options.cpp` selects (its
+built-in one by default at the pinned revision; `docs/PREPROCESSING.md`
+there). The driver also runs the host `gcc` on C input: to probe the host
+environment, and for a `-E -M` scan of the files an ordinary build reads
+(the overwrite checks, `Driver/Build.lean`), which can reject an input
+before elaboration. The pinned host toolchain is that of
+the benchmark machine, Amazon Linux 2023: GCC 11.5, binutils 2.41 and
+glibc 2.34 (decision 43; exact versions in `docs/BENCHMARKS.md`). It stays
+authoritative. Hosted CI is a drift detector for it: the `ci.yml` job
+runs on `ubuntu-latest` in a container of the official Docker Hub
+`ubuntu:24.04` image, pinned by its index digest
+`sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18`
+(the build of 2026-12-14, read from the registry on 2026-12-17), with
+everything from its apt archive: `gcc-11` as `gcc`, `cc` and `cpp`
+(symbolic links in `/usr/local/bin`; the image has no other gcc),
+binutils, Meson 1.3.2, Clang 18 with its sanitizer runtimes
+(`libclang-rt-18-dev`; the job checks that ASan/UBSan programs
+link and run; the harness runs without MSan there, through
+`DIFFTEST_SANITIZERS`, since clang 18's MSan re-executes itself under
+`personality(ADDR_NO_RANDOMIZE)` on the runner kernel and the
+container's default seccomp profile denies that call, so it fails at
+start-up in some runs; the pinned host keeps MSan), Python 3.12 (`scripts/check-axioms.sh`
+needs `tomllib`), and `tzdata`, for the `/etc/localtime` that
+lean-c-frontend's built-in preprocessor, its default at the pinned
+revision (`CFrontend.Options.cpp`), reads for `__DATE__` and `__TIME__`
+(the host gcc's roles for C input are above). The
+job logs `gcc --version`, `as --version`, `ldd --version`, `clang
+--version` and `python3 --version`. The known deltas from the pin:
+
+| | pin (AL2023) | CI image (ubuntu:24.04) |
+|---|---|---|
+| GCC | 11.5.0 (Red Hat 11.5.0-5) | 11.5.0 (`gcc-11`, Ubuntu 11.5.0-1ubuntu1~24.04.3: a different distribution build) |
+| binutils | 2.41 | 2.42 |
+| glibc | 2.34 | 2.39 |
+
+A change of the pinned GCC, or a new digest, is a change of this record.
+The images tried before: the runner's own (`ubuntu-latest`, 26.04: GCC 15,
+binutils 2.45) failed on toolchain drift (`as -s`, CMake 4's `ctest`
+summary), and `ubuntu:22.04` fell short of the pin (binutils 2.38 has no
+`ld -w`; Meson 0.61; Clang 14's MemorySanitizer crashes under the runner
+kernel's mmap randomisation). The hosted nightly jobs (`nightly.yml`)
+still run on `ubuntu-latest` itself; its `pinned` job runs on the
+self-hosted benchmark machine (`docs/BENCHMARKS.md`).

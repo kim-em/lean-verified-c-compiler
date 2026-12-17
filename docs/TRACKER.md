@@ -102,7 +102,12 @@ unblocker, and a refusal with no code goes to `unclassified`.
 `main` (`workflow_run`), and on demand (`workflow_dispatch`, on `main`).
 It has no pull-request or other push trigger. A newer run that publishes
 cancels an older one; a run for a failed or cancelled CI run publishes
-nothing and is in a concurrency group of its own, so it cancels nothing. It restores CI's Lake cache and never saves one. When CI has saved the
+nothing and is in a concurrency group of its own, so it cancels nothing. It restores CI's Lake cache (`.lake` alone; ci.yml caches elan apart)
+and never saves one, with ci.yml's key (which
+names the pinned container image, `docs/TOOLCHAIN.md`). Lake links
+lean-cc against the pinned Lean release's own glibc (its `lib/glibc`),
+not the image's, so the cached lean-cc needs no newer glibc at run time
+than the runner's. When CI has saved the
 cache for that commit (the usual case after a successful CI run), `lake
 build lean-cc` rebuilds nothing. A manual run before CI has finished, or
 after the cache was evicted, restores an older cache (or none) and

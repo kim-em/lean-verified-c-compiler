@@ -48,9 +48,9 @@ first language slice (`int`, pointers, functions, `if`/`while`, globals
 and external calls) and compiled by `compileUnit`; a program outside the
 slice is rejected with the reasons (`lean-cc -fsyntax-only file.c`
 checks only). The linked-image check runs on every link of C the driver
-makes, freestanding (`-nostdlib`) and with the host C library; only a
-user's `-pie`, `-static` or `-z lazy` link is not checked, and the driver
-says so (`docs/DRIVER.md`). Preprocessing (`-E`, `-M`, `-MM`) uses the
+makes, freestanding (`-nostdlib`) and with the host C library (a PIE or
+not, as the host gcc's default is, or as `-pie`/`-no-pie` say); only a user's `-static` or `-z lazy` link is not
+checked, and the driver says so (`docs/DRIVER.md`). Preprocessing (`-E`, `-M`, `-MM`) uses the
 host preprocessor.
 
 ## Testing and auditing
