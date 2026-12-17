@@ -1695,8 +1695,9 @@ theorem vm_ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
   cases h with
   | ptrToPtr hdst hal =>
     cases hdst
-    rcases hal with hv | hal
+    rcases hal with hv | hv | hal
     · cases hv
+    · exact absurd hv (by decide)
     have := hal _ (placement_spread _ rfl
       (spread_alloc _ 48 16 _ _ (fun _ _ h => by cases h) (by decide) (by decide) (by decide)))
     exact absurd this (by decide)

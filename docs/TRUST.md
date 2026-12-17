@@ -105,6 +105,12 @@ units; to conclude that an executable `lean-cc` produced behaves as its
 C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used;
+- the frontend's private header cache (`CFrontend.Headers.directory`,
+  under `XDG_CACHE_HOME` or `HOME`'s `.cache`) holding only the bundled
+  headers: the frontend rewrites each bundled header whose text differs
+  from its own on every run (`Headers.materialiseIn`), but it does not
+  remove other files there, which its include search finds, at a compile
+  and at the linked-image check's replay alike;
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
@@ -1083,6 +1089,10 @@ its boundary assumes of the other code in the process:
   pointer has no provenance and the guarantee ends after that return.
   Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
   *External contracts*; *Restrictions*, 8; PR 21's third review).
+  A pointer from the environment is not checked for alignment
+  (`C.OfAbi.ptr`); converting it to a pointer that only adds qualifiers
+  is defined (C17 6.3.2.3p2, `C.addsQuals`); any other pointer conversion
+  by `C.Conv.ptrToPtr` not from `void *` asks `C.ptrAlign` (6.3.2.3p7).
   **The environment's announcements are of storage the process can
   write** (milestone 6; the coordinator's ruling on #169's eighteenth
   to twentieth reviews): an `EnvOp.alloc` announces only storage the

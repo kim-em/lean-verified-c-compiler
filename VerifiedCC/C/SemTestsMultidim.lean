@@ -366,12 +366,14 @@ theorem cast_mat_ptr_align (dst : CType) (hd : dst = matPtrTy ∨ dst = .pointer
       ¬ Conv T matObj .pointerToPointer (.pointer charTy) dst (.ptr (.blk 0 1)) m' v := by
   rcases hd with rfl | rfl
   all_goals
-    refine ⟨.ptrToPtr rfl (.inr (aligned_mat 0 (by decide))), .ptrToPtr rfl (.inr (aligned_mat 4 (by decide))), fun h => ?_⟩
+    refine ⟨.ptrToPtr rfl (.inr (.inr (aligned_mat 0 (by decide)))), .ptrToPtr rfl (.inr (.inr (aligned_mat 4 (by decide)))),
+      fun h => ?_⟩
     cases h
     case ptrToPtr hd ha =>
       cases hd
-      rcases ha with ha | ha
+      rcases ha with ha | ha | ha
       · cases ha
+      · exact absurd ha (by decide)
       · exact absurd (ha _ matObj_placement) (by decide)
     all_goals simp_all
 

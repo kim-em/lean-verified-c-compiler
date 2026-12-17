@@ -1366,7 +1366,7 @@ theorem castRead_star (t : QualType) :
           (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) (.localVar rfl)
             (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here))) .addrOf
               (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
-                (.conv (.ptrToPtr rfl (.inr (aligned0 rfl rfl (by decide)))))
+                (.conv (.ptrToPtr rfl (.inr (.inr (aligned0 rfl rfl (by decide))))))
                 (.step (.kid (i := 0) rfl .here) .deref .refl)))))))
 
 theorem castRead_resolve (t : QualType) : (vMem t).Resolve (.blk 0 0) 4 4 0 0 :=

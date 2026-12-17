@@ -444,8 +444,9 @@ theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
   | fltToWide hk => rcases hk with h | h <;> cases h
   | ptrToPtr hdst hal =>
     cases hdst
-    rcases hal with hv | hal
+    rcases hal with hv | hv | hal
     · cases hv
+    · exact absurd hv (by decide)
     have := hal (fun _ => 8) (placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]))
     exact absurd this (by decide)
   | fltToInt _ hsrc => cases hsrc

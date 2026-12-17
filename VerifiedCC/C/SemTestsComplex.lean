@@ -763,22 +763,27 @@ theorem complexPart_packed_member (X : Ctx) (hX : X.L.target = T) :
   exact .complexPartLoc (f := .f64) rfl e hs (.blk (off := 1) rfl rfl rfl (by decide) (by decide) (by decide)) ha
     (.inr rfl) (.blk (k := 0) (off := 1) rfl rfl rfl (by decide) (by decide) (by decide))
 
-/-- ... but `(const double _Complex *)&s.z` of that packed member is
-undefined at the conversion itself (C11 6.3.2.3p7: the result is not
-correctly aligned for `const double _Complex`; `Conv.ptrToPtr`), so
-`&__imag__ *(const double _Complex *)&s.z` is undefined though
-`isMemberLv` recognises its operand: only the forms with no conversion
-(`complexPart_packed_member`, `complexPart_packed_stmtExpr`,
-`complexPart_packed_derefAddr`) give the packed member's part. -/
-theorem packed_qualcast_ub (m' : Mem) (v : Val) :
-    ¬ Conv T (cObj 24) .pointerToPointer (.pointer cdTy) (.pointer (.mk (.complex .double) { const := true } none))
-      (.ptr (.blk 0 1)) m' v := by
+/-- `(const double _Complex *)&s.z` of that packed member is defined
+though the result is not aligned for `const double _Complex`: it only
+adds a qualifier (C11 6.3.2.3p2; `Conv.ptrToPtr`, `addsQuals`). -/
+theorem packed_qualcast_ok :
+    Conv T (cObj 24) .pointerToPointer (.pointer cdTy) (.pointer (.mk (.complex .double) { const := true } none))
+      (.ptr (.blk 0 1)) (cObj 24) (.ptr (.blk 0 1)) :=
+  .ptrToPtr rfl (.inr (.inl rfl))
+
+/-- ... but `(const double _Complex *)((char *)&s + 1)` is undefined at
+the conversion (C11 6.3.2.3p7: a different object type, not correctly
+aligned). -/
+theorem packed_charcast_ub (m' : Mem) (v : Val) :
+    ¬ Conv T (cObj 24) .pointerToPointer (.pointer SemTestsR1.charQT)
+      (.pointer (.mk (.complex .double) { const := true } none)) (.ptr (.blk 0 1)) m' v := by
   intro h
   cases h with
   | ptrToPtr hq ha =>
     cases hq
-    rcases ha with ha | ha
+    rcases ha with ha | ha | ha
     · cases ha
+    · exact absurd ha (by decide)
     · have hc := SemTests.placement_one (blk0 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
         (by decide) (by simp [blk0])
       have e : ptrAlign T (.mk (.complex .double) { const := true } none) = 8 := rfl

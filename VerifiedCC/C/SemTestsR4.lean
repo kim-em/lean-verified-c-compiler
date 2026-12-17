@@ -29,6 +29,9 @@ semantics*):
 * writability from qualifiers: `tentative_const_readonly`
   (`InitBlock.objUnit`), `extern_const_readonly` (`InitBlock.objEnv`);
 * `void *` round trips: `void_ptr_round_trip` (`Conv.ptrToPtr`);
+* qualification conversions of a foreign pointer:
+  `qual_conv_misaligned_ok`, `qual_conv_other_type_ub`,
+  `qual_conv_drop_ub`, `qual_conv_align_ub` (`Conv.ptrToPtr`, `addsQuals`);
 * alignment across declarations: `env_obj_align_all_decls`
   (`InitBlock.objEnv`), `def_align_unlinkable` (`Linked.WF.alignDef`);
 * forbidden silent divergence: `forbidden_idle_immediate_return`
@@ -323,6 +326,78 @@ not aligned for `int` (C11 6.3.2.3p1). -/
 theorem void_ptr_round_trip :
     Conv T Mem.empty .pointerToPointer (.pointer voidQT) (.pointer intTy) (.ptr (.addr 1)) Mem.empty (.ptr (.addr 1)) :=
   .ptrToPtr rfl (.inl rfl)
+
+/-! ### Qualification conversions of a foreign pointer: `int *raw(void);` returning address 1 -/
+
+def cIntQT : QualType := .mk (.int .int) { const := true } none
+def cUIntQT : QualType := .mk (.int .uint) { const := true } none
+/-- `const A` for `typedef int A __attribute__((aligned(16)))`. -/
+def cA16QT : QualType := .mk (.int .int) { const := true, align := 16 } none
+
+/-- The environment's `int *` at address 1 (`OfAbi.ptr` does not check
+alignment; a C producer can make one, C11 6.3.2.3p5) converts to
+`const int *` (6.3.2.3p2). -/
+theorem qual_conv_misaligned_ok :
+    OfAbi T #[] #[] Mem.empty (.pointer intTy) (.mk 64 1) Mem.empty.bumpAmb (.ptr (.addr 1)) ∧
+      Conv T Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cIntQT) (.ptr (.addr 1))
+        Mem.empty.bumpAmb (.ptr (.addr 1)) :=
+  ⟨.ptr (fun _ h => nomatch h) (.none fun _ _ _ h => nomatch h.1), .ptrToPtr rfl (.inr (.inl rfl))⟩
+
+/-- ... but not to `const unsigned *`, a different object type (6.3.2.3p7). -/
+theorem qual_conv_other_type_ub (m' : Mem) (v : Val) :
+    ¬ Conv T Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cUIntQT) (.ptr (.addr 1)) m' v := by
+  intro h
+  cases h with
+  | ptrToPtr hdst hal =>
+    cases hdst
+    rcases hal with hv | hv | hal
+    · cases hv
+    · exact absurd hv (by decide)
+    have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
+      fun _ _ _ h => (nomatch h)⟩
+    exact absurd this (by decide)
+  | fltToInt _ hsrc => cases hsrc
+  | fltToFlt _ hsrc => cases hsrc
+  | fltToWide hk => rcases hk with h | h <;> cases h
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- ... nor from `const int *` to `int *`, which removes a qualifier
+(6.3.2.3p2 does not cover it). -/
+theorem qual_conv_drop_ub (m' : Mem) (v : Val) :
+    ¬ Conv T Mem.empty.bumpAmb .pointerToPointer (.pointer cIntQT) (.pointer intTy) (.ptr (.addr 1)) m' v := by
+  intro h
+  cases h with
+  | ptrToPtr hdst hal =>
+    cases hdst
+    rcases hal with hv | hv | hal
+    · cases hv
+    · exact absurd hv (by decide)
+    have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
+      fun _ _ _ h => (nomatch h)⟩
+    exact absurd this (by decide)
+  | fltToInt _ hsrc => cases hsrc
+  | fltToFlt _ hsrc => cases hsrc
+  | fltToWide hk => rcases hk with h | h <;> cases h
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- ... nor from `int *` to `const A *` for `typedef int A
+__attribute__((aligned(16)))`, another GNU alignment. -/
+theorem qual_conv_align_ub (m' : Mem) (v : Val) :
+    ¬ Conv T Mem.empty.bumpAmb .pointerToPointer (.pointer intTy) (.pointer cA16QT) (.ptr (.addr 1)) m' v := by
+  intro h
+  cases h with
+  | ptrToPtr hdst hal =>
+    cases hdst
+    rcases hal with hv | hv | hal
+    · cases hv
+    · exact absurd hv (by decide)
+    have := hal (fun _ => 8) ⟨⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩,
+      fun _ _ _ h => (nomatch h)⟩
+    exact absurd this (by decide)
+  | fltToInt _ hsrc => cases hsrc
+  | fltToFlt _ hsrc => cases hsrc
+  | fltToWide hk => rcases hk with h | h <;> cases h
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
 /-! ### Alignment across declarations: declarations `_Alignas(32) int x` and `int x` -/
 

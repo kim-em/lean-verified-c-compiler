@@ -5576,3 +5576,15 @@ in the memory model itself, so it has no row.
 | `rf-envresp-pending` | C/Step | EnvRespOK: a step of a call (envStep) need not have a pending call to be undefined | C/SemTestsDeep `env_read_no_pending` | not measured |
 | `rf-envresp-decode` | C/Step | EnvRespOK: a return need not be a value of the pending call's type (OfAbiRet) to be undefined | C/SemTestsDeep `env_ret_bad_bool_not_ub` | not measured |
 | `rf-envresp-decode-callin` | C/Step | EnvRespOK: a call in's arguments need not be values of the parameters' types (OfAbiList) to be undefined | C/SemTestsAbiShape `callIn_unread_not_respOK` | not measured |
+
+## Issue #359: qualification conversions (C17 6.3.2.3p2)
+
+`c-r1-conv-align` and `c-r4-void-round-trip` follow the new premise of
+`Conv.ptrToPtr`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c359-qual-conv-checked` | C/Value | Conv.ptrToPtr: a conversion that only adds qualifiers is checked for alignment, so a misaligned foreign int * does not convert to const int * | C/SemTestsR4 `qual_conv_misaligned_ok` | not measured |
+| `c359-qual-conv-any-type` | C/Value | addsQuals: any pointee type counts, so (int *)((char *)&x + 1) is not checked for alignment | C/SemTestsR1 `ptr_conv_misaligned_ub` | not measured |
+| `c359-qual-conv-drop` | C/Value | addsQuals: qualifiers may be removed, so a misaligned foreign const int * converts to int * | C/SemTestsR4 `qual_conv_drop_ub` | not measured |
+| `c359-qual-conv-align` | C/Value | addsQuals: another GNU alignment counts, so a misaligned int * converts to a pointer to an aligned(16) typedef | C/SemTestsR4 `qual_conv_align_ub` | not measured |
