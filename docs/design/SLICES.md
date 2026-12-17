@@ -600,11 +600,12 @@ place the literal's block at its label, which the main statements'
   `count < n`, the zero loop of `initZero` over the remaining `n - count`
   elements. The IR is unchanged. In the back end, `Select.funcTemps` (the
 temporaries a function mentions, each zeroed on entry) removes
-duplicates by a table indexed by the temporary's number
-(`bucketDedup`, falling back to `List.eraseDups` when the numbers are
-sparse, `dedupNum`) instead of the quadratic `List.eraseDups`, since a
-long string initialiser has a temporary per piece: a 512 KiB literal
-compiles in about 6 s.
+duplicates by a table of `length + 1` buckets indexed by the
+temporary's number modulo the size (`hashDedup`), instead of the
+quadratic `List.eraseDups`: a long string initialiser has a temporary
+per piece, and the table is sized by the mentions, not by the numbers,
+which may be sparse (SSA numbers a definition by its position). A
+512 KiB literal compiles in about 6 s.
 * In the proofs, `LowI.string` (with `StrSt` and `StrFill`) is the
   relational form, and `zgood_strSt` (`Proof/Lower/InitString.lean`)
   shows the stores and the zero loop write the bytes

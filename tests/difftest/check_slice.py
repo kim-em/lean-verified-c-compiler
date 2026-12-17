@@ -84,9 +84,10 @@ def tokens(text):
 
 def str_units(lit):
     """The code units of a character string literal `"..."` without its
-    null: escapes `\\ooo` (one to three octal digits), `\\xh...` and the
-    simple ones count one each; other characters one each (the generator
-    writes ASCII only)."""
+    null, in UTF-8 (the target's encoding): an octal escape (one to three
+    digits), a hex escape and a simple escape count one each, a universal
+    character name `\\u`/`\\U` and any other character the length of
+    its UTF-8 encoding."""
     body, n, i = lit[1:-1], 0, 0
     while i < len(body):
         if body[i] == "\\" and i + 1 < len(body):
@@ -96,15 +97,23 @@ def str_units(lit):
                 while k < 3 and i < len(body) and body[i] in "01234567":
                     i += 1
                     k += 1
+                n += 1
             elif body[i] == "x":
                 i += 1
                 while i < len(body) and body[i] in "0123456789abcdefABCDEF":
                     i += 1
+                n += 1
+            elif body[i] in "uU":
+                d = 4 if body[i] == "u" else 8
+                cp = int(body[i + 1:i + 1 + d], 16)
+                n += len(chr(cp).encode("utf-8", "surrogatepass"))
+                i += 1 + d
             else:
                 i += 1
+                n += 1
         else:
+            n += len(body[i].encode("utf-8", "surrogatepass"))
             i += 1
-        n += 1
     return n
 
 
@@ -145,8 +154,9 @@ def str_context_ok(toks, i):
     # (init.string-too-long) and GCC only warns about.
     if toks[k + 1][1] == "num" and toks[k + 2][2] == "]":
         units = sum(str_units(t[2]) for t in toks[j:e + 1])
-        v = toks[k + 1][2]
-        if INT_LIT.match(v):
+        m = INT_LIT_SUFFIX.match(toks[k + 1][2])
+        if m:
+            v = m.group(1)
             n = int(v, 16) if v[:2] in ("0x", "0X") else int(v, 8) if len(v) > 1 and v[0] == "0" else int(v)
             if units > n:
                 return False

@@ -85,6 +85,14 @@ int main(void) {
     t += e[0] + e[1];
     for (int j = 2; j < 6; j++) if (e[j] != 0) return 13;
     for (int j = 0; j < 6; j++) e[j] = 'z';
+    /* Wide: the zero loop over three 2-byte and two 4-byte elements. */
+    unsigned short ew[5] = u"\x1234\x5678";
+    unsigned int eW[4] = U"\x10ffff";
+    if (ew[0] != 0x1234 || ew[1] != 0x5678) return 24;
+    for (int j = 2; j < 5; j++) if (ew[j] != 0) return 24;
+    if (eW[0] != 0x10ffff || eW[1] != 0 || eW[2] != 0 || eW[3] != 0) return 25;
+    for (int j = 0; j < 5; j++) ew[j] = 0xffff;
+    for (int j = 0; j < 4; j++) eW[j] = 0xffffffffu;
   }
   if (t != 3 * ('p' + 'q')) return 13;
   /* Statics, and arrays passed to a function compiled by gcc. */
