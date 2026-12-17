@@ -734,7 +734,6 @@ def run(d):
           "int g(int a, int b) { return a + b; } int a[] = { 0 && g(sizeof \"x\", 1) };\n",
           "int g(int a, int b) { return a + b; }\nint *p = (int[]){0 && g(sizeof \"x\", 1)};\n",
           "int f(int x) { return (unsigned char)x; }\n", "int f(void) { char c = 1; return c; }\n")))
-    # CPU time, not wall-clock: a descheduled process does not fail it.
     t("lexical slice check: a compound literal's braces at file scope are no function body, also under ints",
       bool(check_slice.check("int g(int a, int b) { return a + b; }\nint n = sizeof (int[]){0 && g(sizeof \"x\", 1)};\n",
                              ("ints", "strinit"))))
@@ -743,6 +742,28 @@ def run(d):
     sd = "int g(int a, int b); char a[] = \"ok\"; int f(void) { return g(sizeof \"ab\", 1); }\n"
     t("lexical slice check: --allow ints alone refuses the strinit forms, ints,strinit takes them",
       bool(check_slice.check(sd, ("ints",))) and not check_slice.check(sd, ("ints", "strinit")))
+    # Incomplete calls and declarations where none can start (an
+    # initialiser's braces, a `for` clause, after an initialiser's `}`):
+    # refused, as gcc refuses them.
+    t("lexical slice check: --allow strinit refuses a sizeof in an incomplete call and a declaration outside a block",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "int g(int, int); int f(void) { return g(sizeof \"ab\",); }\n",
+          "int g(int a, int b); int f(void) { return g(sizeof \"ab\",, 1); }\n",
+          "int g(int a, int b); int f(void) { return g(sizeof \"ab\", 1; }\n",
+          "int a[] = { char s[] = \"x\"; };\n", "int a[] = {1} char s[] = \"x\";\n",
+          "int f(void) { for (int i = 0; char a[] = \"x\"; ) {} return 0; }\n"))
+      and not any(check_slice.check(x, ("strinit",)) for x in (
+          "int f(void) { if (1) { char a[] = \"x\"; } char b[] = \"y\"; return 0; }\n",
+          "int g(int a, int b); int f(void) { return g(sizeof \"ab\", g(1, 2)); }\n")))
+    # Explicit null units count; the largest bound; the keyword refusals
+    # each without a literal.
+    t("lexical slice check: --allow strinit counts explicit null units, takes a four-digit bound, and refuses "
+      "sizeof and unsigned elsewhere",
+      not check_slice.check("char a[1] = \"\\000\";\nchar b[9999] = \"\\000\";\n", ("strinit",))
+      and bool(check_slice.check("char a[1] = \"\\000\\x00\";\n", ("strinit",)))
+      and bool(check_slice.check("int f(void) { return sizeof 0; }\n", ("strinit",)))
+      and bool(check_slice.check("unsigned n = 0;\n", ("strinit",))))
+    # CPU time, not wall-clock: a descheduled process does not fail it.
     t("lexical slice check: a large run of adjacent literals and many declarations (smoke test, CPU time)",
       (lambda t0: not check_slice.check("char a[] = " + " ".join(["\"a\""] * 20000) + ";\n", ("strinit",))
        and not check_slice.check("".join(f"char a{i}[] = \"x\";\n" for i in range(20000)), ("strinit",))
@@ -798,7 +819,7 @@ def run(d):
     # The generated run's membership forwards the feature's allowance: a
     # +strinit program is in the slice under the lexical check with
     # +strinit, out of it without.
-    gsrc = write(os.path.join(d, "genstr.c"), next(x for x in strs if '"' in x))
+    gsrc = write(os.path.join(d, "genstr.c"), next(x for x in strs if '"' in x.split("*/", 1)[1]))
     cfgd = difftest.Config(["gcc"], gen_slice.parse_features(""), "small", 10, [], None, d, deliver=False)
     t("membership: the lexical check takes a +strinit program under +strinit and refuses it under the default features",
       difftest.membership(gsrc, cfgs)[0] == "in" and difftest.membership(gsrc, cfgd)[0] == "out")

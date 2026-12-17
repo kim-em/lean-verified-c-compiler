@@ -651,7 +651,8 @@ duration. The element type must match the literal's prefix, as the
 frontend checks: a character type (`char`, `signed char`, `unsigned
 char`) for a character string literal (`"ab"`, not a character
 constant such as `'a'`) or a UTF-8 string literal (`u8"ab"`, p14), and a type compatible
-with a qualified or unqualified version of `wchar_t` (`int` on x86-64),
+with a qualified or unqualified version of `wchar_t` (`int` on the
+x86-64 Linux target),
 `char16_t` (`unsigned short`) or `char32_t` (`unsigned int`) for an `L`,
 `u` or `U` literal (p15; `const unsigned short gcw[3] = u"\x4321"` say); `int
 a[] = "ab"` is rejected by the frontend, and so is `unsigned int w[] =
@@ -724,16 +725,21 @@ place the literal's block at its label, which the main statements'
   "cd"};` is refused), and `strArrOk` holds: the subobject is an array
   of a known number `n` of elements of an integer type of the slice, with
   no volatile part and inside no volatile object, and `count = min n
-  units.size` and `units.size ≤ n + 1`. Those are `Step.initString`'s
-  static premises, its subobject, array, integer-element, volatility,
-  count and room premises (with `initFits` for the subobject), plus the
-  slice's own restriction to its integer kinds (`intKindOk`), which the
-  rule does not ask. The rule's run-time premises, a live block and a
+  units.size` and `units.size ≤ n + 1`. Of these, `Step.initString`'s
+  own static premises are the subobject (`C.subobject` resolving the
+  path), the array of a `.int` element type, the volatility, the count
+  and the room; `initFits` is the intake's containment check, which the
+  progress proof combines with the invariant relating the object to its
+  block to give the rule's run-time bound (`Typed.fits`); and the
+  integer kinds (`intKindOk`) and the rows (`rowsOnPath`) are
+  restrictions of the slice, which the rule does not ask. The rule's run-time premises, a live block and a
   write within it (`blk.alive`, `off + n * unitSize ≤ blk.size`), are not
   checked by the intake: the progress invariant establishes them for the
   block being initialised. For the counts, the frontend's `WellTyped`
   gives only `count ≤ n` and `count ≤ units.size` (its `StringStepOK`
-  also checks the element kind and that each unit fits), so the two premises beyond them, `count` equal to
+  also checks a string element kind, which an enumeration's compatible
+  kind passes, and that each unit's number is below `2 ^ width`, so
+  signed `char`'s `-1` is the unit 255), so the two premises beyond them, `count` equal to
   the minimum and room for every unit but the last, are checked here
   (`slice.init`, *a string initialiser of a subobject of type ... is
   outside the slice*, naming the premise that fails)

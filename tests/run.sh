@@ -2270,15 +2270,15 @@ done
 e="$out/reject-string-init-volatile.c.err"
 if [ -f "$e" ] && grep -F -- "[slice.init]" "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
    && ! grep -v -F -- "/string-init-volatile.c:8:" "$out/s2.err" > /dev/null \
-   && tail -1 "$e" | has -F "lean-cc: 1 of 1 C inputs rejected"; then
+   && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
   pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
 else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
 # The string fixtures' refusals end normally: status 1 and the driver's
 # summary last. The designated volatile one is refused by the driver
 # alone, before the slice check (one reason, no slice.init).
-for n in string-init-order string-init-utf16-long string-init-volatile string-init-volatile-designator string-init-wide-type; do
+for n in init-order-string string-init-order string-init-utf16-long string-init-volatile string-init-volatile-designator string-init-wide-type; do
   e="$out/reject-$n.c.err"
-  if [ -f "$e" ] && [ "$(cat "$e.st")" = 1 ] && tail -1 "$e" | has -F "lean-cc: 1 of 1 C inputs rejected"; then
+  if [ -f "$e" ] && [ "$(cat "$e.st")" = 1 ] && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
     pass "intake: $n.c is refused with status 1 and the driver's summary"
   else fail "intake: $n.c: status $(cat "$e.st" 2>/dev/null), $(tail -1 "$e" 2>/dev/null)"; fi
 done

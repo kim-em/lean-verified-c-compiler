@@ -281,15 +281,19 @@ token patterns below, which cover the generator's output (and some
 sources it never writes, `char a[9999] = "\000";` say), matched token by
 token (`check_slice.strinit_ok`), and nothing it would have to parse:
 - `char NAME[] = LIT;` or `char NAME[N] = LIT;` (`unsigned char` too)
-  starting a statement or a file-scope declaration, `static` before it
+  starting a statement of a block or a file-scope declaration (after
+  `;`, `{` or `}` of a block, outside parentheses and an initialiser's
+  braces), `static` before it
   at file scope only, with `N` a positive decimal constant of at most
   four digits, no leading zero, at least the literal's number of
   decoded code units (explicit zero units included, the appended null
   not);
 - `sizeof LIT` as the first of at least two arguments of a call in a
   function body (after a header `int NAME (...)`, `void NAME (...)` or
-  `int * NAME (...)`, not a compound literal's braces), followed by a comma (`dt_add(sizeof LIT, ...)`;
-  `f(sizeof LIT)` is refused);
+  `int * NAME (...)`, not a compound literal's braces), followed by a
+  comma, in a complete call: its `)` comes before any `;` or brace, and
+  an argument follows each comma at its level (`dt_add(sizeof LIT,
+  ...)`; `f(sizeof LIT)` and `f(sizeof LIT,)` are refused);
 where `LIT` is a run of adjacent unprefixed literals, each of letters,
 digits, spaces and three-digit octal escapes up to `\377`, and an
 optional final two-digit hex escape. Every other string or character literal, and every

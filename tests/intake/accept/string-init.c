@@ -210,6 +210,7 @@ int main(void) {
   /* Writes through the escaped pointer, by gcc's code: a copied byte and
      a zero-filled one (6.5.2.2p10). */
   if (b[0] != 'h' || b[1] != 'i') return 40;
+  dc(b, 8);
   struct S4 so = { .a = "ab", .a[2] = 'x' };
   if (so.a[0] != 'a' || so.a[1] != 'b' || so.a[2] != 'x' || so.a[3] != 0) return 41;
   if (gso.a[0] != 'a' || gso.a[1] != 'b' || gso.a[2] != 'x' || gso.a[3] != 0) return 41;

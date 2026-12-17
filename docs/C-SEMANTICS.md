@@ -8099,7 +8099,9 @@ startup memory holds them like any other static initialiser.
   initialisers instead, as for any other array). An automatic
   one is an `InitStep.string` of code units, referencing no
   `StringData`, and the intake checks `Step.initString`'s static premises
-  on it (`Slice.strArrOk`: an integer element type of the slice, no
+  on it, with the slice's containment check (`initFits`) and its own
+  restrictions (`intKindOk`, `rowsOnPath`), which the rule does not ask
+  (`Slice.strArrOk`: an integer element type of the slice, no
   volatile part or enclosing volatile object, `count = min N
   units.size`, `units.size ≤ N + 1`; `slice.init` otherwise). A static
   one is a typed `StaticInit.string` of code units, which

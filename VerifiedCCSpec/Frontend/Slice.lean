@@ -2037,11 +2037,16 @@ number `n` of elements of an
 integer type of the slice (`intKindOk`), with no volatile part and not
 inside a volatile object (`C.volAbove`), and `count` and `units` as the
 rule asks: `count = min n units.size`, and at most one unit, the last,
-not copied (`units.size ≤ n + 1`). That the last unit is the terminating
-null is the frontend's elaboration of the literal, not checked here. For
-the counts, the frontend's `WellTyped` gives only `count ≤ n` and `count
-≤ units.size` (`StringStepOK`, which also checks the element kind and
-that each unit fits). -/
+not copied (`units.size ≤ n + 1`). Nothing here, nor in `StringStepOK`,
+checks that the last unit is a null: the default elaboration keeps the
+literal's terminating null last (C17 6.4.5p6), the frontend's permissive
+truncation of an overlong literal (`char a[2] = "abc"`, units `[97,
+98]`) removes it (docs/TRUST.md). For the counts, the frontend's
+`WellTyped` gives only `count ≤ n` and `count ≤ units.size`
+(`StringStepOK`, which also checks a string element kind, which an
+enumeration's compatible kind passes, and that each unit's number is
+below `2 ^ width`); the non-enumerated `.int` element type of the rule
+is checked here. -/
 def strArrOk (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (sty : QualType)
     (units : Array Nat) (count : Nat) : Bool :=
   match sty.ty with
@@ -2081,8 +2086,10 @@ the intake, which keeps the slice as it was before `C.subobject` had
 paths through arrays of arrays. An object whose type is outside
 the slice is refused for its type (`checkObjTy`); a store into it is
 exempt from the subobject's type check once its path resolves, but a
-zero step still checks its path and fit (an element of an `enum E a[2]`
-has no size, so it gets `slice.init` too), and a string step is checked
+zero step checks only its path and fit (an element of an `enum E a[2]`
+has no size, so it gets `slice.init` too; the zero element of `volatile
+char a[2] = {'x'}` fits, and the object's volatility is refused by
+`checkObjTy`, `slice.type`, which `Typed.initStep` also asks), and a string step is checked
 too (`strArrOk`), so a
 `volatile char a[3] = "ab"` or an automatic `enum E a[] = U"ab"` also
 gets `slice.init`. -/
@@ -2346,8 +2353,11 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- keeps only the literal objects its kept definitions designate, so it
   -- also removes those the frontend recorded unreferenced, of a folded
   -- `sizeof` or of brace elision). A literal
-  -- as an expression is refused where it is too (`slice.expr`); an array
-  -- initialised from one is a string step, with no literal object.
+  -- as an expression is refused where it is too (`slice.expr`). An array
+  -- initialised from one retains no literal object: automatic, it is a
+  -- string step (`InitStep.string`); static, a `StaticInit.string` with
+  -- flattened startup bytes; with a later designator overriding an
+  -- element (`{ .a = "ab", .a[2] = 'x' }`), scalar initialisers.
   let strs : Array Rejection := if p.strings.isEmpty then #[] else
     #[{ id := "slice.string", message := "string literals are outside the slice" }]
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++

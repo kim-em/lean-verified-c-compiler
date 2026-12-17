@@ -1,8 +1,10 @@
 /* Outside the slice (original work, Apache-2.0): a UTF-16 literal one
    code unit too long for its array. U+1F600 is two code units, a
-   surrogate pair, so it fits `unsigned short s[2]` with the null dropped
-   (C17 6.7.9p15, tests/intake/accept/string-init.c) but not s[1]: the
-   constraint of 6.7.9p2 counts code units, not characters.
+   surrogate pair (C17 6.4.5p6), whose successive units initialise
+   successive elements (6.7.9p15), so it fits `unsigned short s[2]` with
+   the null dropped (tests/intake/accept/string-init.c) but not s[1],
+   where the second unit would initialise no element: the constraint of
+   6.7.9p2.
    lean-c-frontend refuses it.
    expect: init.string-too-long (frontend) */
 unsigned short s[1] = u"\U0001F600";

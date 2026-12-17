@@ -458,8 +458,9 @@ volatile part and not inside a volatile object. -/
 #guard ids? "char g[] = \"hey\"; static char h[9] = \"x\"; int f(void) { return g[1] + h[8]; }" == some []
 -- const arrays from literals (the qualifiers slice), automatic and static.
 #guard ids? "const char g[] = \"ok\"; int f(void) { const unsigned char s[4] = \"ab\"; return s[0] + g[1]; }" == some []
--- A member of a volatile object (C17 6.7.3p9, 6.5.2.3p3: the member is
--- volatile): refused by the string step (`C.volAbove`), the same member
+-- A member of a volatile object (C17 6.5.2.3p3, 6.7.3p9: the member's
+-- `char` elements are volatile; `C.volAbove` detects the enclosing
+-- qualification): refused by the string step, the same member
 -- of a non-volatile object accepted.
 #guard (ids? "struct S { char s[3]; }; int f(void) { volatile struct S x = {\"ab\"}; return 0; }").map
   (·.contains "slice.init") == some true
