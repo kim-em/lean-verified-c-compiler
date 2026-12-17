@@ -43,6 +43,21 @@ theorem not_argsAt_swapped : ¬ ArgsAt [.mk 64 5, .mk 32 7] (md 7 5 0 0x1000) 0x
   have := (h 0 _ _ rfl rfl).2
   revert this; decide
 
+/-- A `float` argument is the low 32 bits of `%xmm0`, whatever is above
+them. -/
+theorem argsAt_float : ArgsAt [.sse 32 0x3F800000] (md 0 0 0 0x1000 0xDEADBEEF3F800000) 0x1008 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha => cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | _ + 1, hv, _ => simp at hv
+
+theorem not_argsAt_float : ¬ ArgsAt [.sse 32 0x3F800000] (md 0 0 0 0x1000 0x3F80000000000000) 0x1008 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  have := (h 0 _ _ rfl rfl).2
+  revert this; decide
+
 /-- A `double` argument is in `%xmm0`, not in an INTEGER register. -/
 theorem argsAt_double : ArgsAt [.sse 64 0x4000000000000000] (md 0 0 0 0x1000 0x4000000000000000) 0x1008 := by
   refine ⟨_, rfl, by decide, ?_⟩
@@ -125,10 +140,11 @@ theorem byte_stk (a : Nat) :
   rw [this]
 
 /-- Eight `long`s, the last two on the stack. -/
-def eight : List AbiVal := [.mk 64 5, .mk 64 7, .mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0,
+def eight : List AbiVal := [.mk 64 5, .mk 64 7, .mk 64 3, .mk 64 4, .mk 64 6, .mk 64 8,
   .mk 64 0x100F0E0D0C0B0A09, .mk 64 0x1817161514131211]
 
-def stkMd : MachineData := { regs := { rdi := 5, rsi := 7, rsp := 0x1000 }, dmem := stk }
+def stkMd : MachineData :=
+  { regs := { rdi := 5, rsi := 7, rdx := 3, rcx := 4, r8 := 6, r9 := 8, rsp := 0x1000 }, dmem := stk }
 
 theorem stack_slot (a : Nat) (h : 0x1000 ≤ a ∧ a + 8 ≤ 0x1028) :
     memBytes stk a 8 = some ((List.range 8).map fun i => BitVec.ofNat 8 (a + i - 0x1000 + 1)) := by
@@ -183,6 +199,13 @@ theorem argsAt_stack : ArgsAt eight stkMd 0x1018 := by
 /-- ... and not when the window ends below the eighth, though its bytes
 are mapped. -/
 theorem not_argsAt_stack_window : ¬ ArgsAt eight stkMd 0x1010 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  have := (h 7 _ _ rfl rfl).1
+  dsimp only [InWindow] at this; revert this; decide
+
+/-- ... nor when the window ends inside the eighth. -/
+theorem not_argsAt_stack_crossing : ¬ ArgsAt eight stkMd 0x1014 := by
   rintro ⟨tys, htys, -, h⟩
   cases htys
   have := (h 7 _ _ rfl rfl).1
@@ -299,6 +322,12 @@ theorem retAt_double : RetAt (some (.sse 64 0x4000000000000000)) (md 0 0 1 0x100
   rw [show retLocOf (some (.scalar .double)) = .regs [⟨.xmm 0, 0, 8⟩] from by decide]
   decide
 
+/-- A `float` result is the low 32 bits of `%xmm0`. -/
+theorem retAt_float : RetAt (some (.sse 32 0x3F800000)) (md 0 0 1 0x1000 0xDEADBEEF3F800000) := by
+  refine ⟨_, rfl, ?_⟩
+  rw [show retLocOf (some (.scalar .float)) = .regs [⟨.xmm 0, 0, 4⟩] from by decide]
+  decide
+
 /-- An aggregate result has no case. -/
 theorem not_retAt_agg : ¬ RetAt (some (.agg [0])) {} := by
   rintro ⟨ty, hty, -⟩; cases hty
@@ -390,6 +419,19 @@ theorem not_abiMatch_exit_ops : ¬ AbiMatch X (.exit 3 [.output 1 0x41]) (.exit 
 
 theorem not_abiMatch_abort_ops : ¬ AbiMatch X (.abort [.output 1 0x41]) (.abort []) := by
   intro h; simp [AbiMatch] at h
+
+/-- ... and equal nonempty operations match. -/
+theorem abiMatch_callIn_ops :
+    AbiMatch X (.callIn 0x2000 [] [.output 1 0x41]) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.output 1 0x41]) :=
+  ⟨rfl, rfl, _, rfl, by decide, fun i _ _ hv => by simp at hv⟩
+
+theorem abiMatch_extRet_ops : AbiMatch X (.extRet none [.output 1 0x41]) (.extRet {} [.output 1 0x41]) := ⟨rfl, trivial⟩
+
+theorem abiMatch_envStep_ops : AbiMatch X (.envStep [.write 0x5000 1]) (.envStep [.write 0x5000 1]) := rfl
+
+theorem abiMatch_exit_ops : AbiMatch X (.exit 3 [.output 1 0x41]) (.exit 3 [.output 1 0x41]) := ⟨rfl, rfl⟩
+
+theorem abiMatch_abort_ops : AbiMatch X (.abort [.output 1 0x41]) (.abort [.output 1 0x41]) := rfl
 
 /-- The closed model's return from `main` is `exit(status)`. -/
 theorem abiMatch_mainExit : AbiMatch X (.extCall "exit" [.mk 32 3]) (.mainExit 3) := ⟨rfl, rfl⟩
@@ -488,6 +530,14 @@ theorem not_evMatch_callOut_addr : ¬ EvMatch X (.callOut 0x2004 (md 0 0 0 0x100
   cases h with
   | one h => exact not_abiMatch_callOut_addr h
 
+/-- One instruction may make an ordinary access, then a volatile one
+outside the static volatile ranges (to an automatic volatile object). -/
+theorem evMatch_skip_then_vol :
+    EvMatch X (.mem [.read 0x5000 [7], .write 0x4000 [1, 0, 0, 0]]) [.vol true 0x4000 (.mk 32 1)] := by
+  refine .mem (.skip ?_ (.vol .nil (by decide) (by decide)))
+  rintro ⟨r, hr, -, -, h1, h2⟩
+  simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
+
 /-! ## The domain -/
 
 open CFrontend.Ast in
@@ -535,5 +585,20 @@ theorem not_sigCovered_builtin_in : SigCovered .inbound CFrontend.Target.x86_64_
 
 theorem sigCovered_vaList_out : SigCovered .outbound CFrontend.Target.x86_64_linux vaCs vfTy = true := by decide
 theorem not_sigCovered_vaList_in : SigCovered .inbound CFrontend.Target.x86_64_linux vaCs vfTy = false := by decide
+
+open CFrontend.Ast in
+/-- A definition without a prototype (`int f(ap) va_list ap; ...`) lists
+no parameters in its type, so a call in to it is not covered; a call out
+through such a declaration is. -/
+def knrTy : FunType := .mk (.ofType (.int .int)) [] false false
+
+theorem not_sigCovered_knr_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] knrTy = false := by decide
+theorem sigCovered_knr_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] knrTy = true := by decide
+
+open CFrontend.Ast in
+/-- A bit-field width type is no parameter type of the slice. -/
+theorem not_sigCovered_bits :
+    SigCovered .outbound CFrontend.Target.x86_64_linux #[]
+      (.mk (.ofType .void) [.ofType (.int (.bits false 40))] false true) = false := by decide
 
 end VerifiedCC.Target.AbiTests

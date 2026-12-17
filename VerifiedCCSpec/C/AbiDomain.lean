@@ -39,9 +39,10 @@ inductive Dir where
 
 /-- A parameter or result type of the slice's ABI: an integer or pointer
 type with an INTEGER ABI value (`abiWidth`), or a floating type with an
-SSE format (`abiFmt`; `long double` has none). -/
+SSE format (`abiFmt`; `long double` has none). A bit-field width type
+(`IntKind.bits`) is none: no ABI value is read as one (`OfAbi`). -/
 def abiScalar (T : Target) : CType → Bool
-  | .int k => (abiWidth T (.int k)).isSome
+  | .int k => !k.isBits && (abiWidth T (.int k)).isSome
   | .pointer _ => true
   | .float k => (abiFmt T k).isSome
   | _ => false
@@ -61,11 +62,13 @@ def isVaListParam (cs : Array Composite) : CType → Bool
 
 /-- **The calls `AbiMatch` covers** in direction `d`. Every parameter is a
 scalar of the slice (`abiScalar`), and so is the result unless it is
-`void`. A call in takes no `va_list` parameter and is not variadic. -/
+`void`. A call in takes no `va_list` parameter, is not variadic, and is to
+a definition whose type has a prototype: without one, `params` does not
+list the parameters it takes (a K&R definition's are its body's). -/
 def SigCovered (d : Dir) (T : Target) (cs : Array Composite) : FunType → Bool
-  | .mk r ps v _ =>
+  | .mk r ps v p =>
     (match r.ty with | .void => true | t => abiScalar T t) &&
     ps.all (fun p => abiScalar T p.ty && (d == .outbound || !isVaListParam cs p.ty)) &&
-    (d == .outbound || !v)
+    (d == .outbound || (p && !v))
 
 end VerifiedCC.C

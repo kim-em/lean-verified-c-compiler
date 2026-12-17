@@ -4554,9 +4554,11 @@ The definitions of `Target/X64/Abi.lean` (`InWindow`, `ArgsAt`, `AlOk`,
 (`abiScalar`, `SigCovered`; docs/design/ABI-MATCH.md, section 4), tested
 directly by `VerifiedCC/Target/AbiTests.lean`, which imports only them.
 Each mutant was run once (`scripts/mutation_check.py -j 4`, without the
-artifact cache) and killed by the named test. The last sixteen rows were
-added after Codex's first and second reviews of PR #260, and
-`m50-inwindow` was retargeted after the second.
+artifact cache) and killed by the named test. The last twenty-one rows
+were added after Codex's first to third reviews of PR #260;
+`m50-inwindow` was retargeted after the second, and `m50-sig-variadic`
+rewritten after the third (when `SigCovered` began to require a
+prototype for a call in).
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -4602,3 +4604,8 @@ added after Codex's first and second reviews of PR #260, and
 | `m50-evmatch-one` | Target/X64/Abi | EvMatch: a non-access machine event need not match its C event | Target/AbiTests `not_evMatch_callOut_addr` | not measured |
 | `m50-regval-xmm1` | Target/X64/Abi | regVal: %xmm1 is read as %xmm0 | Target/AbiTests `argsAt_mixed` | not measured |
 | `m50-regval-r9` | Target/X64/Abi | regVal: %r9 holds nothing | Target/AbiTests `argsAt_int128_spill` | not measured |
+| `m50-sig-proto` | C/AbiDomain | SigCovered: a call in may be to a definition without a prototype | Target/AbiTests `not_sigCovered_knr_in` | not measured |
+| `m50-sig-bits` | C/AbiDomain | abiScalar: a bit-field width type is a scalar of the slice | Target/AbiTests `not_sigCovered_bits` | not measured |
+| `m50-inwindow-start` | Target/X64/Abi | InWindow: a stack argument need only start below the window's end | Target/AbiTests `not_argsAt_stack_crossing` | not measured |
+| `m50-regval-rcx` | Target/X64/Abi | regVal: %rcx is read as %r8 | Target/AbiTests `argsAt_stack` | not measured |
+| `m50-piece-size` | Target/X64/Abi | piecesBytes: a piece is its whole register, not its size | Target/AbiTests `argsAt_float` | not measured |
