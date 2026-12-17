@@ -149,9 +149,12 @@ because `AbiMatch` uses the classifier directly.
   ranges, which are taken from the source and the link, not the compiler.
   They feed `Abi.Ctx.volRanges`, not `Open.lts`.
 - `ForeignRet`, with its *exclusions* stated against the link alone,
-  instead of `Iface.ext`. Return addresses outside the linked image stay
-  in the domain as today, through `EnvCode` (which consults
-  `Image.visible`). That covers dynamic startup's return from `main` and a
+  instead of `Iface.ext`. The two address domains are explicit. An address
+  *outside every piece of the linked image* stays in the domain as today,
+  through `EnvCode` (which consults `Image.visible`). The branch requires
+  the address to lie outside all pieces, so an unlabelled byte of an
+  unshared foreign `.data` piece is not admitted (Codex's twenty-seventh
+  review of PR #230). That covers dynamic startup's return from `main` and a
   `qsort` calling a compiled comparator (Codex's twenty-sixth review of PR
   #230). Within the image, a return address is in foreign code, and is
   neither a link-marked
@@ -614,8 +617,9 @@ label is a `mem` event".
 >   width and value. The target semantics depends on the machine, the link,
 >   and the loader's record of which objects the units share. It does not
 >   depend on the source's signatures or on matching events to the ABI.
->   It keeps the ABI's signature-independent call-entry guards (stack
->   alignment, a clear direction flag). Every data access the compiled code makes is a target event with its
+>   On calls *in* it keeps the ABI's signature-independent entry guards
+>   (stack alignment, a clear direction flag). On calls out, `AbiMatch`
+>   checks them, so a misaligned call out is an unmatched machine event. Every data access the compiled code makes is a target event with its
 >   address and bytes. The one trusted ABI relation (`Abi.AbiMatch`) requires every source
 >   volatile access to be matched, in order, by a target access with the same
 >   kind, address and bytes. A target access matched by no source event must
