@@ -815,8 +815,8 @@ blocking* the follow-up that lifts the refusal.
 - **N6. Pointer compare-exchange across a pointee's death**, in an
   execution: an inline pointer compare-exchange in which either compared
   pointer, the saved `*expected` operand or the atomic object's selected
-  entry, points to a block that was live at the expected-read phase and
-  whose lifetime has ended before the comparison (only another thread
+  entry, points to a block whose lifetime ended after the expected-read
+  phase and before the comparison, whenever it began (only another thread
   can end it, 4.1).
 - **N7. Inline assembly while another thread is live**, in an
   execution: any step of any thread while an `asm` frame is pending on a
@@ -1055,10 +1055,11 @@ write before one read are each redundant alone, but removing both
 exposes the race. A witnessed edge is one where the release and the
 acquire are performed by contracts of C4c for C17 library functions, and
 the pair is one of the edges C17 gives (7.26.5.1p2, 7.26.5.6p2,
-7.26.4.3p2–7.26.4.5p2, 7.26.2.1p2, 7.22.3p2, and a locking stream
-call's exit before the next one's entry on that stream, 7.21.2p7–8,
-which orders the accesses before and after the calls, not the calls'
-own caller-object accesses, Part B 2.6). **The witness is over the
+7.26.4.3p2–7.26.4.5p2, 7.26.2.1p2, 7.22.3p2, and the stream lock's
+release at one locking call's exit before its acquire in the next, when
+that call obtains the lock, 7.21.2p7–8, which orders the accesses
+before and after the calls, not the calls' own caller-object accesses,
+Part B 2.6). **The witness is over the
 releases the acquire selects**: `syncAcq k R` takes only the releases in
 `R` (2.2), and the rule is stated over that set. **It may be
 transitive**: only the latest selected release need be a direct C17
@@ -1111,7 +1112,10 @@ covered as a memory-model execution. Both claims are about the program
 `atomic_init` as a relaxed store (1.2.12), and the runtime orders the
 frontend makes `seq_cst` (1.2.14); and they exclude
 executions that access a zero-size allocation's result (1.2.19),
-executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), executions in which a
+executions in which a read takes an automatic atomic's implicit
+indeterminate entry (1.2.12: C17 supplies no side effect for it, 7.17.2.1p2,
+5.1.2.4p23, and 6.3.2.1p2 makes the read undefined when the address is
+never taken), executions that reach a **narrowing verdict** of 1.4 (N2, N3, N4, N6 or N7: among them, any atomic access to an `_Atomic` member of a foreign union), executions that make an atomic access to an object defined `volatile` in a foreign component (1.4's imprecision, N1), whose volatile event the trace drops (an observable access, 5.1.2.3p6, 6.7.3p8), executions in which a
 **folded lock-free query's argument** would, evaluated as C17 requires,
 race or be undefined (1.2.15), and executions with **any
 compare-exchange whose comparison covers padding or other undefined
@@ -1653,7 +1657,7 @@ above and the paragraphs cited.
 | violations of coherence (CoRR, CoWW, CoRW, CoWR) | relaxed | forbidden | 5.1.2.4p25–p31 |
 | IRIW | `acquire` readers, or `seq_cst` readers with relaxed writers / `seq_cst` readers and writers | allowed / forbidden | 7.17.3p6 |
 | dependent IRIW with a fifth thread storing `a + b` | relaxed or acquire | `a + b == 2` allowed by the machine, forbidden by TSO | 7.17.3p13 (D15) |
-| two RMWs reading one store | any | forbidden | 7.17.3p12 |
+| two modifying RMWs reading one store | any | forbidden | 7.17.3p12 |
 | release sequence through another thread's RMW / plain store | release, relaxed | synchronizes / does not | 5.1.2.4p10 |
 | fence-to-fence, and release-store to acquire fence | fences, relaxed | synchronizes | 7.17.4p2–4 |
 | `ready = (data = 1)` / `(data = 1) + (ready = 1)` against an acquiring reader | `seq_cst` operator | race-free (C17: a race) / race | strengthening 1.2.8 |
@@ -1668,9 +1672,10 @@ violations) are deferred to PR C4d.
 
 The milestone-9 slices give atomics and TLS their sequential meaning
 first (PLAN.md, milestone 9: "atomics under the sequential semantics").
-The concurrent machine reuses their rules unchanged, with two
-exceptions: R14 reorders the compare-exchange's loads (4.2), and C3
-changes what `Red.compoundRead` returns (4.1). For that, they must
+The concurrent machine reuses their rules unchanged, except where
+4.1–4.3 say otherwise: R14 reorders the compare-exchange's loads (4.2),
+the inline compare-exchange runs in phases (4.1), C3 changes what
+`Red.compoundRead` returns (4.1), and TLS lookup is per thread (4.3). For that, they must
 have the shape below. **Both have since merged**: the sequential
 atomics as #165 (`e53fc60b7`) and TLS as #156 (`0f69aad87`), so 4.2
 and 4.3 were written against those branches and now refer to the
@@ -1739,7 +1744,7 @@ below). The label `acc : AtomicAcc` is one of:
   comparison is `AtomicSame`**, with its checks and its effects (the
   placement constraint it records for live pointers), exactly as the
   sequential rule makes it. A compared pointer, saved `*expected` or
-  the atomic entry, whose pointee has died between the phases
+  the atomic entry, whose pointee's lifetime ended between the phases
   (`Mem.PtrEq` has no answer) is excluded (1.4, N6).
   So every single-thread execution of a **defined, completed**
   compare-exchange composes to `AtomicStep`, R14's reordering included;
@@ -2078,7 +2083,10 @@ One requirement is new:
   that is not writable (1.2.7), and an inline compare-exchange's
   `*expected` that touches an object defined `volatile`
   (`AtomicUBSome.volExpected`), checked at its expected-read phase
-  (4.1), not at the comparison or the write-back. These need no history
+  (4.1), not at the comparison or the write-back; and a missing value
+  operand (`.void`, a function that fell off its end, 6.9.1p12), checked
+  before any access, which it stops with nothing journalled, whether or
+  not the operation reads an entry. These need no history
   entry; the label names only the operation and its address
   (`AtomicUB.access o a n`), and the concurrent rule checks them against
   the view memory's blocks and permissions, as the sequential rule does
@@ -2142,8 +2150,11 @@ One requirement is new:
   ordinary alignment 2 and atomic alignment 4) are a prerequisite of the
   aggregate tests and of the `atomic_flag` tests through the public
   macros. **Lock-free aggregates are inline where the
-  frontend selects an inline lowering** (a dynamic order still reaches
-  the generic helper, behind the #228 gate, 1.1). For an `_Atomic struct` or `union` of size 1, 2, 4 or 8 that
+  frontend selects an inline lowering.** R13 is the interim form of
+  `docs/design/C17-PROFILE.md` 7 (PRs 5 and 5b), which supersedes it
+  where they differ: there every size and order keeps a typed atomic
+  node, and a `libatomic` call is a private, silent target transition,
+  not an external call. For an `_Atomic struct` or `union` of size 1, 2, 4 or 8 that
   GCC makes lock-free (a two-`short` structure, aligned to 4, say), the
   frontend emits the inline `atomicLoad` and `atomicStore` nodes, as GCC
   does (`movl s, %eax` for the load and `xchgl` for a `seq_cst` store,
@@ -2387,7 +2398,10 @@ Steps:
   checker verifies that every entry is the instruction of an inline
   atomic node's lowering (an `AtomicAcc` site) and never of a volatile
   access; the match then requires the source step at that site to be
-  that node's step. A mistaken entry could otherwise erase a genuine
+  that node's step at the committing instruction, while a retry loop's
+  sample load and a failed internal attempt are matched as 7.1's
+  uncommitted retry instructions (the span the RMW would access, checked,
+  with no label). A mistaken entry could otherwise erase a genuine
   volatile access and let the trace match another source execution (a
   relaxed flag that decides whether a genuine volatile load runs, with
   the skipped branch as the alternative). Unrecorded instructions keep
@@ -2444,8 +2458,9 @@ SDM 11.2.2).
   a `libatomic` helper reached through an environment-supplied pointer,
   one step by the same premise. C5c
   proves that each grouped list whose instructions the design models
-  (a locked instruction with its drains and private accesses)
-  linearises to one step; the `libatomic` helpers' one-step shape,
+  (a locked instruction and private accesses) linearises to one step
+  from the prestate after the drains that precede it, which a peer may
+  observe one by one and which are the separate drain transitions; the `libatomic` helpers' one-step shape,
   D14's whole-object accesses and Part B's runtime-internal library
   premises are premises instead (`docs/TRUST.md`).
   - a read reads through the thread's buffer;
@@ -2811,7 +2826,7 @@ operations today, and the rest of the compound-operation lowering
 | store, `relaxed` or `release` | `mov` | writes are not reordered with writes or older reads |
 | store, `seq_cst` | `xchg` (GCC and the asm library) | `xchg` with memory is locked: it drains the buffer, so a later load cannot pass it; the `xchg` leaves the old value in its register, but an assignment's value is the stored one (6.5.16p3): a regression runs `return (*p = 7);` on an `_Atomic int` holding 3 and checks that it returns 7 and leaves 7 |
 | exchange, any order | `xchg` | locked |
-| fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **other than `_Bool`, whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd` with the operand, **negated** for a subtraction (`atomic_fetch_sub(&x, 3)`, `x -= 3`, `x--`: `movl $-3`/`$-1`, then `lock xaddl`, observed); `xadd` returns the old value, which is the expression's value for the fetch operations and postfix `++`/`--`, while prefix `++`/`--` and compound assignment then add or subtract the operand to give the new value (`x -= 3`: `lock xaddl; subl $3, %eax`; `++x`: `lock xaddl; addl $1, %eax`, GCC 11.5.0 `-O2`, observed); the reconstruction is at the object's width with its extension, since the value is the stored one (6.5.16p3: `x += 1` on an `_Atomic signed char` at 127 yields -128), and the negation is the machine's modular one, not a C negation (`x -= INT_MIN` is defined at `x == INT_MIN`); the GNU new-value forms (`__atomic_add_fetch`, `__atomic_sub_fetch`, `__sync_add_and_fetch`, `__sync_sub_and_fetch`: the frontend's `fetchOld` false) yield the installed value, reconstructed as for compound assignment; `lock add`/`sub` when the result is unused | locked; regressions with the results used check both the stored value and the expression's value for `x -= 3`, `++x`, `x--` and `atomic_fetch_sub(&x, 3)`; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
+| fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **other than `_Bool`, whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd` with the operand, **negated** for a subtraction (`atomic_fetch_sub(&x, 3)`, `x -= 3`, `x--`: `movl $-3`/`$-1`, then `lock xaddl`, observed); `xadd` returns the old value, which is the expression's value for the fetch operations and postfix `++`/`--`, while prefix `++`/`--` and compound assignment then add or subtract the operand to give the new value (`x -= 3`: `lock xaddl; subl $3, %eax`; `++x`: `lock xaddl; addl $1, %eax`, GCC 11.5.0 `-O2`, observed); the reconstruction is at the object's width with its extension, since the value is the stored one (6.5.16p3: `x += 1` on an `_Atomic signed char` at 127 yields the stored value, -128 by the pinned conversion, 6.3.1.3p3), and the negation is the machine's modular one, not a C negation (`x -= INT_MIN` is defined at `x == INT_MIN`); the GNU new-value forms (`__atomic_add_fetch`, `__atomic_sub_fetch`, `__sync_add_and_fetch`, `__sync_sub_and_fetch`: the frontend's `fetchOld` false) yield the installed value, reconstructed as for compound assignment; `lock add`/`sub` when the result is unused | locked; regressions with the results used check both the stored value and the expression's value for `x -= 3`, `++x`, `x--` and `atomic_fetch_sub(&x, 3)`; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
 | `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`/`__atomic_fetch_sub`: the operand in **bytes**, unscaled, 1.2.16) | add: `lock xaddq` with the operand `n`, `lock addq $n` when the result is unused; sub: the operand **negated**, `movq $-n` then `lock xaddq` (`atomic_fetch_sub(&p, 3)`: `movq $-3, %rax; lock xaddq`, observed), `lock subq $n` when unused; either returns the old value; an immediate only where the displacement is a constant that fits a sign-extended 32-bit field, otherwise the byte displacement in a register (as for the scaled row below) | locked |
 | `++`, `--`, `+=`, `-=` on a pointer object, and the frontend's scaled old-value fetch form (`__c11_atomic_fetch_add`/`_sub` on a pointer, which yields the old value like postfix `p++`) (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer; the sign is applied after scaling; an `_Atomic` pointer to a variable-length array stays refused, `slice.vla`) | `lock xaddq` with `k·size` for `+=` and `++`, with `-(k·size)` for `-=` and `--`; `xaddq` returns the old value, which is the expression's value for **postfix** `p++` and `p--` (6.5.2.4p2–3; `p--`: `movq $-4, %rax; lock xaddq`, observed), while **prefix** `++p`, `--p` and compound assignment then add or subtract `k·size` to give the new value (`--p`: `movq $-4, %rax; lock xaddq; subq $4, %rax`; `p -= 3` on an `_Atomic(int *)`: `movq $-12, %rax; lock xaddq; subq $12, %rax`); result unused: `lock addq`/`lock subq $k·size` (`lock subq $12`) (GCC 11.5.0 `-O2`, observed), with the scaled displacement in a register when it is not a constant that fits a sign-extended 32-bit immediate | locked; regressions with the results used: `atomic_fetch_sub(&p, 3)` returns the old `p` and leaves `p` three bytes lower (after kim-em/lean-c-frontend#146 is fixed, since 1.4 refuses the GCC fetch builtins at intake until then; before it, as a lowering test that bypasses intake); and, end to end once the concurrency profile admits the scaled operators: `p -= 3` on an `_Atomic(int *)` yields and leaves `p` twelve bytes lower; `old = p--` yields the old `p` and leaves `p` four bytes lower; and `--p` yields the new `p` |
 | fetch-and/or/xor/nand, and `&=`, `\|=`, `^=` on an integer object other than `_Bool`, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
