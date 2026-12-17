@@ -442,12 +442,14 @@ def unseqKids (n : ExprNode) (kids : List RExpr) : List RExpr :=
 theorem unseqKids_getElem? {n : ExprNode} {kids : List RExpr} {i : Nat} {k : RExpr}
     (h : (unseqKids n kids)[i]? = some k) : kids[i]? = some k := by
   unfold unseqKids at h
-  split at h
-  · rw [List.getElem?_take] at h
-    split at h
+  first
+  | exact h
+  | split at h
+    · rw [List.getElem?_take] at h
+      split at h
+      · exact h
+      · cases h
     · exact h
-    · cases h
-  · exact h
 
 theorem KidsConflict.of_unseq {n : ExprNode} {kids : List RExpr} (h : KidsConflict (unseqKids n kids)) :
     KidsConflict kids := by
