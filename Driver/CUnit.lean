@@ -196,6 +196,14 @@ def recordOf (path : String) (o : Options) (tag asm : String) : IO UnitRecord.Re
          hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
          noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
 
+/-- Write `bytes` to the file `path` (created, or truncated), flushed
+before it returns, so that a write the file system refuses only at the
+flush (a full device, a quota: `-o /dev/full`) is an error, not a short
+file reported as written: `IO.FS.writeBinFile` leaves the flush to the
+handle's finaliser, which drops its result (#385, a2). -/
+def writeFileChecked (path : String) (bytes : ByteArray) : IO Unit :=
+  IO.FS.withFile path .write fun h => do h.write bytes; h.flush
+
 /-- `s` quoted for the POSIX shell. -/
 def shQuote (s : String) : String := "'" ++ s.replace "'" "'\\''" ++ "'"
 
@@ -217,6 +225,22 @@ the source (no second entry by path). -/
 def replayCppScript (cc : String) : String :=
   "#!/bin/sh\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\n")) ++
     s!"exec {shQuote cc} \"$@\"\n"
+
+/-- The host compiler `cc` as the caller's `PATH` finds it from the
+caller's directory (`command -v`, as `exec` would search), made absolute:
+the replay runs it after entering the recorded directory
+(`withRecordedCwd`), where a relative `PATH` entry (`PATH=tools/bin:$PATH`)
+would name another directory (#385, a1). A name `PATH` does not find is
+kept as it is, and the run then fails as the link's would have. -/
+def resolveHostCC (cc : String) : IO String := do
+  let r ← IO.Process.output { cmd := "sh", args := #["-c", "command -v -- \"$1\"", "sh", cc] }
+  let p := r.stdout.trimAscii.toString
+  if r.exitCode != 0 || p.isEmpty || p.contains '\n' then return cc
+  if p.startsWith "/" then return p
+  -- A name with no `/` that `command -v` prints as it is is a builtin or
+  -- function of `sh`, not a file; else relative to this directory.
+  if !p.contains '/' then return cc
+  return ((← IO.currentDir) / p).toString
 
 /-- The frontend's options for the record `r`: its options decoded and
 validated as the driver validates a compile's (`frontendOptions`, the
@@ -325,7 +349,8 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
   try
     -- Named as the compiler it runs, which the frontend's diagnostics name.
     let script := dir ++ "/" ++ ((System.FilePath.mk fo.hostCC).fileName.getD "cc")
-    IO.FS.writeFile script (replayCppScript fo.hostCC)
+    -- Found from the caller's directory, before the replay leaves it.
+    IO.FS.writeFile script (replayCppScript (← resolveHostCC fo.hostCC))
     IO.setAccessRights script { user := { read := true, write := true, execution := true } }
     withRecordedCwd r (withRecordedSearchPaths r (k { fo with hostCC := script }))
   finally

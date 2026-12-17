@@ -122,9 +122,9 @@ file the driver reads: an unstaged link is given `-o a.out` explicitly
 `a.out`), and `-###` shows `-o a.out`. To a pure linker query
 (`-Wl,--version`) `defaultLinkOut` adds no `-o a.out` (a user's `-o` is
 kept): a query of foreign objects alone, such as Meson's probe, runs
-gcc's own line; one with recorded units follows the rules of *The link
-and the linked-image check* for whether the check takes it (#385 has the
-query's handling there). When `DEPENDENCIES_OUTPUT` or
+gcc's own line; one with recorded units is a link the check takes,
+and as ld writes no output it fails after the link (`the linker wrote no
+output`; `Driver.linkProduced`), an existing output left as it was. When `DEPENDENCIES_OUTPUT` or
 `SUNPRO_DEPENDENCIES` is set, compiling or checking C through
 lean-c-frontend (`-c`, `-S`, linking, `-fsyntax-only`, `--emit-c-unit`,
 `--check-image --c-unit`) is refused while either is set, to any value
@@ -463,10 +463,11 @@ not affected). Nor are the pure linker queries (issue #39,
 probe), read with their operands (`-Wl,-Map,--version` names a map), on
 which the linker prints its answer and exits before it reads an input or
 writes an output; they get no note either. The exemption is for links
-with no C compiled in the invocation only: with a `.c` input the driver
-would compile it and then have no image to check, so such a final link
-is refused before anything runs, with or without the flag (PR #43's
-first review). A partial link (`-r`) is not checked in any case (see
+with no C compiled in the invocation and no recorded unit among the
+inputs only: with a `.c` input the driver would compile it and then have
+no image to check, so such a final link is refused before anything
+runs, with or without the flag (PR #43's first review), and one of
+recorded objects fails after the link, which wrote no output. A partial link (`-r`) is not checked in any case (see
 below), so `-r -Wl,--version` with a `.c` input is not refused: the
 linker prints its version and writes no object (issue #65). The exempt set is kept
 conservative: `-Wl,-v` and `-Wl,-V` print the version and then link
@@ -605,8 +606,9 @@ diagnostic `the time report is not written` (its wording is read by
 scripts/codegen-baseline.sh) and does not fail the build, which has already succeeded or
 failed on its own. The linker is run with the
 staging name as its `-o`, so the auxiliary outputs it derives from that
-name are refused for a checked link (`stagedLinkProblem`): a map named
-by a directory (`-Wl,-Map=DIR`, which would be `DIR/` and the staging name's basename
+name are refused for a checked link (`stagedLinkProblem`): the user's
+last map (ld writes the last `-Map` alone, so an earlier one is not
+judged) named by a directory (`-Wl,-Map=DIR`, which would be `DIR/` and the staging name's basename
 with `.map`) or with
 `%`, the linker's dependency file (`-Wl,--dependency-file=F`, whose rule
 would name the staged file) and `--force-exe-suffix`. A map named by a
@@ -1089,7 +1091,11 @@ is.
   outside the slice);
 * its recompiled assembly hashes differently from its record (the
   source, a header or an option changed since it was compiled): rebuild
-  the object;
+  the object. A known limit: the record does not hold the translation
+  time, so a unit that uses `__DATE__` or `__TIME__` (or was compiled
+  under another `SOURCE_DATE_EPOCH`) recompiles with the link's and fails
+  this way unless the two agree (a refusal, never an unchecked image;
+  #385);
 * two units carry one tag (the same file compiled twice, for example
   with different `-D`), so their anchors would be ambiguous;
 * the link put a unit into the output that the pre-scan did not find,

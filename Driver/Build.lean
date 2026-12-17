@@ -193,6 +193,16 @@ position: in `-MT -MD` the target is `-MD`)? -/
 def hasDepFile (o : Options) : Bool :=
   (depArgsParsed o).any fun a => a.name? == some "-MD" || a.name? == some "-MMD"
 
+/-- A dependency option that needs a dependency mode (`-MF`, `-MT`,
+`-MQ`, `-MP`, `-MG`), given with neither `-MD` nor `-MMD`, as its words:
+GCC's preprocessor refuses it ("to generate dependencies you must
+specify either -M or -MM"), and C the frontend compiles runs no host
+preprocessor to refuse it (#385, a8). -/
+def bareDepOption (o : Options) : Option String :=
+  if hasDepFile o then none else
+    ((depArgsParsed o).find? fun a => ["-MF", "-MT", "-MQ", "-MP", "-MG"].contains (a.name?.getD "")).map
+      fun a => " ".intercalate a.words
+
 /-- Did the user give the dependency option `flag` (`-MF`, `-MT`, `-MQ`),
 directly or through `-Wp,`/`-Xpreprocessor`? -/
 def userDepOpt (o : Options) (flag : String) : Bool :=
@@ -415,6 +425,8 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
   if i.lang == .c then
     if let some w := forwardedDepOutput o then
       throw (forwardedDepMsg w)
+    if let some w := bareDepOption o then
+      throw s!"lean-cc: '{w}': to generate dependencies you must specify either -M or -MM (as GCC's preprocessor refuses it)"
   if i.lang == .c && (hasDepFile o || o.saveTemps.isSome || o.cppOutArgs.contains "-H") then
     let pp := if o.saveTemps.isSome then auxBase o i ++ ".i" else scratch ++ ".i"
     if hasDepFile o then
@@ -422,7 +434,9 @@ def compileSteps (o : Options) (cpp : CppCommand) (i : Input) (scratch asmFile :
       let (cmd, args) := cpp { o with depArgs := depArgsWithoutMF o } i
         (cppOutForCompile o ++ #["-MF", depTmp] ++ depTargetDefault o i ++ #["-o", pp])
       s := s.push (.host "preprocess" cmd args true)
-      if obj.map normPath != some (normPath (depFile o i)) && !depNamesLinkOutput o i staged then
+      -- `-MF -` is standard output, never the object's file, `./-` say
+      -- (#385, a6).
+      if (depFile o i == "-" || obj.map normPath != some (normPath (depFile o i))) && !depNamesLinkOutput o i staged then
         publish := #[.copy depTmp (depFile o i)]
     else
       let (cmd, args) := cpp o i (cppOutForCompile o ++ #["-o", pp])
@@ -639,9 +653,10 @@ def runOrDie (cmd : String) (args : Array String) (env : Array (String × Option
   let rc ← child.wait
   if rc != 0 then die s!"lean-cc: '{cmd}' failed with exit status {rc}"
 
-/-- Write assembly to a file, or to standard output for `-o -`. -/
+/-- Write assembly to a file (`CUnit.writeFileChecked`), or to standard
+output for `-o -`. -/
 def writeOut (path : String) (s : String) : IO Unit :=
-  if path == "-" then IO.print s else IO.FS.writeFile path s
+  if path == "-" then IO.print s else CUnit.writeFileChecked path s.toUTF8
 
 /-- Run a plan, or print it under `-###`. Under `-v` each step is printed
 before it runs, and the host steps get `-v` too, so that their own
@@ -658,7 +673,7 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
     | .compile _ out source => writeOut out (← compile source)
     | .copy src dst =>
       let b ← IO.FS.readBinFile src
-      if dst == "-" then (← IO.getStdout).write b else IO.FS.writeBinFile dst b
+      if dst == "-" then (← IO.getStdout).write b else CUnit.writeFileChecked dst b
     | .host stage cmd args side =>
       let args := if o.verbose && cmd == "gcc" then #["-v"] ++ args else args
       -- The link's messages and map in the C locale, which the driver
@@ -667,16 +682,23 @@ def execute (ref : IO.Ref Timing) (o : Options) (compile : Input → IO String) 
         else if stage == "link" then #[("LC_ALL", some "C")] else #[]
       timed ref s!"host:{stage}" (runOrDie cmd args env)
 
-/-- Refuse an output path that is also an input (GCC refuses this too);
-otherwise a link could overwrite its own source. -/
+/-- Refuse an output path that is also an input, as GCC does: unless the
+output is standard output (`-`) or `/dev/null`, each input is compared
+with it by real path, a name that does not resolve by its spelling
+(GCC's `canonical_filename_eq` with `lrealpath`; so `-S missing.c -o
+missing.c` is refused and `-E -x c /dev/null -o /dev/null` is not, #385,
+a7); otherwise a link could overwrite its own source. -/
 def checkOutputNotInput (o : Options) : IO Unit := do
   let some out := o.output | return
-  if out == "-" || !(← System.FilePath.pathExists out) then return
-  let outReal ← IO.FS.realPath out
+  if out == "-" || out == "/dev/null" then return
+  let canon (p : String) : IO String := do
+    match ← (IO.FS.realPath p).toBaseIO with
+    | .ok r => pure r.toString
+    | .error _ => pure p
+  let outC ← canon out
   for i in o.inputs do
-    if i.path != "-" && (← System.FilePath.pathExists i.path) then
-      if (← IO.FS.realPath i.path) == outReal then
-        die s!"lean-cc: input file '{i.path}' is the same as output file"
+    if i.path != "-" && (← canon i.path) == outC then
+      die s!"lean-cc: input file '{i.path}' is the same as output file"
 
 /-! ## Linker queries -/
 
@@ -959,14 +981,20 @@ link map named by a directory (`-Wl,-Map=DIR`, which GNU ld writes to
 `DIR/OUT.map`) or with `%` (`OUT` substituted), the dependency file
 (`--dependency-file`, whose make rule names `OUT` as its target) and
 `--force-exe-suffix` (which writes `OUT.exe`) are refused; a map named
-explicitly by a file is not affected. The forwarded words are those the
-linker reads (`linkerWords`, with their operands). -/
-def stagedLinkProblem (o : Options) (isDir : String → Bool) : Option String :=
+explicitly by a file is not affected. Only the user's last map counts,
+as ld writes the last `-Map` alone: an earlier one, which nothing writes,
+is not judged, nor is the driver's own private map (`ours`), given last
+(#385, a5). The forwarded words are those the linker reads
+(`linkerWords`, with their operands). -/
+def stagedLinkProblem (o : Options) (isDir : String → Bool) (ours : Option String := none) : Option String :=
   let as := (parseLdForwarded (linkerWords o.items)).toOption.getD []
+  let lastMap := (as.filterMap fun
+    | .opt s (some v) _ => if s.slotName == "map" && some v != ours then some v else none
+    | _ => none).getLast?
   as.findSome? fun
     | .opt s (some v) ws =>
       let src := " ".intercalate ws
-      if s.slotName == "map" && v != "-" && (v.contains '%' || isDir v) then
+      if s.slotName == "map" && v != "-" && some v == lastMap && (v.contains '%' || isDir v) then
         some s!"lean-cc: '{src}': the linker names this map after its output, which a checked link writes under a temporary name before publishing it; name the map file explicitly (-Wl,-Map=FILE)"
       else if s.slotName == "deps" then
         some s!"lean-cc: '{src}': the linker's dependency file names its output as the target, which a checked link writes under a temporary name before publishing it; not supported for a checked link"
@@ -978,13 +1006,13 @@ def stagedLinkProblem (o : Options) (isDir : String → Bool) : Option String :=
     | _ => none
 
 /-- `stagedLinkProblem`, with the file system's directories. -/
-def checkStagedLink (o : Options) : IO Unit := do
+def checkStagedLink (o : Options) (ours : Option String := none) : IO Unit := do
   let as := (parseLdForwarded (linkerWords o.items)).toOption.getD []
   let mut dirs : List String := []
   for a in as do
     if let .opt s (some v) _ := a then
       if s.slotName == "map" && (← System.FilePath.isDir v) then dirs := v :: dirs
-  if let some e := stagedLinkProblem o (dirs.contains ·) then die e
+  if let some e := stagedLinkProblem o (dirs.contains ·) ours then die e
 
 /-- How a staged link publishes its output `final` (PR 21's fifth
 review): renamed over a regular file or a new name (`.file`), discarded
@@ -1012,7 +1040,7 @@ def discardsOutput (final : String) : IO Bool := do
 
 /-- Whether a link wrote its output (PR 61's first review: a linker query
 such as `-Wl,--version` writes none): for a staged link, whether the
-staged file exists (`exists`); for one writing in place, whether the
+staged file exists (`exists`) and the linker was asked no query; for one writing in place, whether the
 output's stamp changed from the one taken before the link (`before`,
 `after`), except at `/dev/null` (`discard`), whose stamp a write does not
 change, so a link there counts as written (Codex round 6 on PR 61:
@@ -1020,7 +1048,9 @@ change, so a link there counts as written (Codex round 6 on PR 61:
 (`query`, `linkerNoOutput`; Codex round 1 on PR #128, `-pie -Wl,--version
 -o /dev/null`, and round 2, `--print-sysroot`). -/
 def linkProduced (staged discard query «exists» : Bool) (before after : Option String) : Bool :=
-  if staged then «exists» else if discard then !query else after.isSome && after != before
+  -- Staged: the reserved file exists whatever ld did, so a query that
+  -- writes nothing is no output there either (#385, a4).
+  if staged then «exists» && !query else if discard then !query else after.isSome && after != before
 
 /-- The destination of a staged link to `final` (issue #65): the output
 resolved once (`resolveOutput`), its path in the resolved directory
@@ -1058,12 +1088,14 @@ a link to `/dev/null` is staged privately, put through `postLink` and
 discarded, and
 one to another non-regular file is refused (`publishMode`; PR 21's fifth
 review). `beforePublish` runs after the checks, before the output is
-published. -/
+published. `privateMap` is the driver's own `-Map` operand, which
+`checkStagedLink` does not take for the user's. -/
 def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → IO String)
     (refusal : Codegen → Input → Option String) (cpp : CppCommand := hostCpp)
     (preflight : IO Unit := pure ())
     (postLink : String → String → IO Unit := fun _ _ => pure ())
-    (stage : Bool := false) (beforePublish : IO Unit := pure ()) :
+    (stage : Bool := false) (beforePublish : IO Unit := pure ())
+    (privateMap : Option String := none) :
     IO Unit := do
   -- `-v` (or `-###`) alone reports the version, as GCC does.
   if o.items.isEmpty && (o.verbose || o.dryRun) then return
@@ -1096,7 +1128,7 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
     | .error e => die e
     | .ok _ =>
       preflight
-      if staging then checkStagedLink o
+      if staging then checkStagedLink o privateMap
       let stg ← if !staging || publish == .discard then pure none
         else some <$> stagingPath final (resolved := resolved)
       stagedRef.set stg
@@ -1119,10 +1151,12 @@ def build (ref : IO.Ref Timing) (o : Options) (compile : Codegen → Input → I
         | some g => g.publish (shown := final)
         | none => if let some s := staged then IO.FS.removeFile s
   finally
-    IO.FS.removeDirAll tmp
-    -- What the staging made, and nothing else (`Staging.cleanup`: the
-    -- image if it is left, then the empty directory, neither followed).
-    if let some g ← stagedRef.get then g.cleanup
+    -- Each removed whether or not the other's removal fails (#385, a3).
+    try IO.FS.removeDirAll tmp
+    finally
+      -- What the staging made, and nothing else (`Staging.cleanup`: the
+      -- image if it is left, then the empty directory, neither followed).
+      if let some g ← stagedRef.get then g.cleanup
 
 /-! ## What the verified backend honours -/
 

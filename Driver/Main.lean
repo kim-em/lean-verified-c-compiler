@@ -502,42 +502,49 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- object is assembled and before any scratch directory is made
   -- (`cPreflight` runs again in `build`).
   if free then cPreflight o fo
-  -- ld (2.40 and later) reads a `%` in a map's name as the output's
-  -- name, so the private map's directory has none: in `/tmp` if
-  -- `TMPDIR`'s path has one (#378's seventeenth review).
-  let mapDir ← if readsMap then do
-      let d ← mkTempDir
-      if d.contains '%' then
-        IO.FS.removeDir d
-        some <$> mkTempDir (tmpdir := some "/tmp")
-      else pure (some d)
-    else pure none
-  let mapFile := mapDir.map (· ++ "/link.map")
-  -- Where the driver copies the private map to, for a link whose map it
-  -- reads (`mapFile`): the user's `-Map` operand. Only a staged link
-  -- reads the map (`readsMap`), and it refuses a map named by a
-  -- directory (`checkStagedLink`); a link whose map the driver does not
-  -- read passes `-Map` to ld, which writes it itself (#378's sixth to
-  -- eleventh reviews).
-  let userMapDest := if mapFile.isSome then userMap else none
-  -- A link that is not staged writes its output in place: its records are
-  -- read only if this link produced it (PR 61's first review: a linker
-  -- query such as `-Wl,--version` writes nothing, and an existing output
-  -- is not this link's).
-  let before ← if finalLink && !staged && !o.dryRun then fileStamp (o.output.getD "a.out") else pure none
-  -- A link to `/dev/null` in place changes no stamp (`linkProduced`).
-  let discard ← if finalLink && !staged && !o.dryRun then discardsOutput (o.output.getD "a.out") else pure false
-  -- Why the link, checked in scope, checked nothing (it included none of
-  -- the recorded units, or none of its units has code or data).
-  let notChecked ← IO.mkRef (none : Option String)
-  -- A freestanding link gets the driver's startup object, assembled in a
-  -- private directory (shown, not made, under `-###`).
-  let startDir ← if free && !o.dryRun then some <$> mkTempDir else pure none
+  -- The private scratch directories (the map's, the freestanding
+  -- startup's), each removed after the link however it ends, from the
+  -- moment it is made, and each whether or not another's removal fails
+  -- (#385, a3).
+  let scratchDirs ← IO.mkRef (#[] : Array String)
   try
+    -- ld (2.40 and later) reads a `%` in a map's name as the output's
+    -- name, so the private map's directory has none: in `/tmp` if
+    -- `TMPDIR`'s path has one (#378's seventeenth review).
+    let mapDir ← if readsMap then do
+        let d ← mkTempDir
+        if d.contains '%' then
+          IO.FS.removeDir d
+          some <$> mkTempDir (tmpdir := some "/tmp")
+        else pure (some d)
+      else pure none
+    if let some d := mapDir then scratchDirs.modify (·.push d)
+    let mapFile := mapDir.map (· ++ "/link.map")
+    -- Where the driver copies the private map to, for a link whose map it
+    -- reads (`mapFile`): the user's `-Map` operand. Only a staged link
+    -- reads the map (`readsMap`), and it refuses a map named by a
+    -- directory (`checkStagedLink`); a link whose map the driver does not
+    -- read passes `-Map` to ld, which writes it itself (#378's sixth to
+    -- eleventh reviews).
+    let userMapDest := if mapFile.isSome then userMap else none
+    -- A link that is not staged writes its output in place: its records are
+    -- read only if this link produced it (PR 61's first review: a linker
+    -- query such as `-Wl,--version` writes nothing, and an existing output
+    -- is not this link's).
+    let before ← if finalLink && !staged && !o.dryRun then fileStamp (o.output.getD "a.out") else pure none
+    -- A link to `/dev/null` in place changes no stamp (`linkProduced`).
+    let discard ← if finalLink && !staged && !o.dryRun then discardsOutput (o.output.getD "a.out") else pure false
+    -- Why the link, checked in scope, checked nothing (it included none of
+    -- the recorded units, or none of its units has code or data).
+    let notChecked ← IO.mkRef (none : Option String)
+    -- A freestanding link gets the driver's startup object, assembled in a
+    -- private directory (shown, not made, under `-###`).
+    let startDir ← if free && !o.dryRun then some <$> mkTempDir else pure none
+    if let some d := startDir then scratchDirs.modify (·.push d)
     let o ← if free then do
         let start := (startDir.getD dryRunScratch) ++ "/vcc-start.o"
         if let some d := startDir then
-          IO.FS.writeFile (d ++ "/vcc-start.s") startupAsm
+          CUnit.writeFileChecked (d ++ "/vcc-start.s") startupAsm.toUTF8
           timed ref "host:assemble-startup" (runOrDie "gcc" #["-c", "-x", "assembler", d ++ "/vcc-start.s", "-o", start])
         pure (freestandingLink o start)
       else if exe then pure (hostLink o)
@@ -550,13 +557,13 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- (`unchecked`) is not staged, so the restrictions of staging
     -- (`checkStagedLink`) do not apply to it (PR 21's eleventh review).
     build ref o (compileToAsm ref units o fo) verifiedRefusal (preflight := cPreflight o fo)
-      (stage := staged)
+      (stage := staged) (privateMap := mapFile)
       -- Every check passed: the user's map is copied out, before the
       -- output is published (PR 61's fourth review: a map that cannot be
       -- written leaves an existing output as it was).
       (beforePublish := do
         if let (some dest, some mf) := (userMapDest, mapFile) then
-          IO.FS.writeBinFile dest (← IO.FS.readBinFile mf))
+          CUnit.writeFileChecked dest (← IO.FS.readBinFile mf))
       (postLink := fun path out => do
         -- A linker query (`-Wl,--version`) writes no output.
         let produced := linkProduced staged discard (linkerNoOutput o) (← System.FilePath.pathExists path) before
@@ -692,8 +699,10 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     if let some f := o.astRecord then
       writeAstRecord o f (← units.get)
   finally
-    if let some d := startDir then IO.FS.removeDirAll d
-    if let some d := mapDir then IO.FS.removeDirAll d
+    let mut err : Option IO.Error := none
+    for d in (← scratchDirs.get).reverse do
+      try IO.FS.removeDirAll d catch e => if err.isNone then err := some e
+    if let some e := err then throw e
 
 def main (args : List String) : IO UInt32 := do
   try

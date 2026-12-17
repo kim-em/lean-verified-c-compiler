@@ -705,6 +705,16 @@ elif PATH="$out/badld:$PATH" "$cc" -nostdlib "$fx/a.c" "$fx/b.c" "$out/putchar.o
 elif grep -q "the linked image does not match the compiled program" "$out/badimg.err" && grep -q "ImageError.code" "$out/badimg.err"; then
   pass "freestanding: a corrupted image makes lean-cc fail (the check is on the delivery path)"
 else fail "freestanding: corrupted image: wrong diagnostic: $(head -3 "$out/badimg.err")"; fi
+#     A scratch allocation that fails after the private map's (a mktemp
+#     that makes one directory, then refuses): the build fails and leaves
+#     no directory in TMPDIR (#385, a3).
+rm -rf "$out/mkt"; mkdir -p "$out/mkt/bin" "$out/mkt/tmp"
+printf '#!/bin/sh\nif [ -e "%s" ]; then echo "mktemp: refused" >&2; exit 1; fi\n: > "%s"\nexec %s "$@"\n' "$out/mkt/once" "$out/mkt/once" "$(command -v mktemp)" > "$out/mkt/bin/mktemp"; chmod +x "$out/mkt/bin/mktemp"
+if TMPDIR="$out/mkt/tmp" PATH="$out/mkt/bin:$PATH" "$cc" -nostdlib -fvcc-require-image-check "$fx/a.c" "$fx/b.c" "$out/putchar.o" -o "$out/mkt/free" 2>"$out/mkt/err"; then
+  fail "freestanding: a failing second scratch allocation must fail the build"
+elif [ -e "$out/mkt/once" ] && grep -q "mktemp: refused" "$out/mkt/err" && [ -z "$(ls -A "$out/mkt/tmp")" ] && [ ! -e "$out/mkt/free" ]; then
+  pass "freestanding: a failing second scratch allocation leaves no scratch directory behind"
+else fail "freestanding: a failing second scratch allocation: $(head -3 "$out/mkt/err"); left: $(ls -A "$out/mkt/tmp")"; fi
 # PR 21's fourth review: the rejected image is not published at the output.
 if [ "$(gcc -print-prog-name=ld)" == ld ]; then
   [ ! -e "$out/badimg" ] && pass "freestanding: the rejected image is not published" || fail "freestanding: lean-cc left the rejected image at the output"
@@ -954,6 +964,19 @@ if (cd "$sl/rel" && TMPDIR=tmp PATH="$sl/rel/lsgcc:$PATH" "$cc" -fvcc-require-im
    && [ -s "$sl/rel/lsgcc/log" ] && [ -z "$(ls -A "$sl/rel/tmp")" ]; then
   check_run "separate link: a relative TMPDIR: the link and --check-image replay the records, nothing left in it" "$sl/rel/app"
 else fail "separate link: a relative TMPDIR: $(head -3 "$out/stage.err"); $(ls -A "$sl/rel/tmp")"; fi
+#     A relative PATH entry: the replay runs the gcc the caller's PATH
+#     finds from the caller's directory, not one the same entry names from
+#     the recorded directory (#385, a1). A decoy gcc at that entry below the
+#     recorded directory fails; the caller's logs its runs from there.
+rm -rf "$sl/rp" "$sl/src/tools"; mkdir -p "$sl/rp/tools/bin" "$sl/src/tools/bin"
+printf '#!/bin/sh\necho "decoy gcc" >&2\nexit 1\n' > "$sl/src/tools/bin/gcc"; chmod +x "$sl/src/tools/bin/gcc"
+printf '#!/bin/sh\n[ "$(pwd -P)" = "%s" ] && echo replay >> "%s"\nexec %s "$@"\n' "$(cd "$sl/src" && pwd -P)" "$sl/rp/log" "$(command -v gcc)" > "$sl/rp/tools/bin/gcc"; chmod +x "$sl/rp/tools/bin/gcc"
+if (cd "$sl/rp" && PATH="tools/bin:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" -o app 2>"$out/stage.err") \
+   && [ -s "$sl/rp/log" ] && : > "$sl/rp/log" \
+   && (cd "$sl/rp" && PATH="tools/bin:$PATH" "$cc" --check-image=app 2>>"$out/stage.err") && [ -s "$sl/rp/log" ]; then
+  check_run "separate link: a relative PATH entry: the link and --check-image replay with the caller's gcc" "$sl/rp/app"
+else fail "separate link: a relative PATH entry: $(head -3 "$out/stage.err")"; fi
+rm -rf "$sl/src/tools"
 #     One source compiled twice (one tag): refused, its anchors would be
 #     ambiguous.
 printf 'int NAME(void) { return 1; }\n' > "$sl/src/twice.c"
@@ -1000,11 +1023,16 @@ else fail "separate link: discarded record: $(head -3 "$out/stage.err")"; fi
   && check_run "separate link: a map file of the user's is written, and the check reads it" "$sl/app-map" \
   || fail "separate link: -Wl,-Map=FILE: $(head -3 "$out/stage.err")"
 #     A linker query writes no output: an existing output is neither read
-#     nor removed.
-cp "$sl/app" "$sl/keep" && cp "$sl/app" "$sl/keep.orig"
-"$cc" "$sl/ga.o" -Wl,--version -o "$sl/keep" > /dev/null 2>"$out/stage.err"
-cmp -s "$sl/keep" "$sl/keep.orig" && pass "separate link: a linker query (-Wl,--version) leaves an existing checked output alone" \
-  || fail "separate link: -Wl,--version removed or changed the existing output: $(head -3 "$out/stage.err")"
+#     nor removed, and the staged link of recorded objects says so (the
+#     reserved staging file is no output of ld's; #385, a4).
+for q in --version --target-help; do
+  cp "$sl/app" "$sl/keep" && cp "$sl/app" "$sl/keep.orig"
+  if "$cc" "$sl/a.o" "$sl/b.o" -Wl,$q -o "$sl/keep" > /dev/null 2>"$out/stage.err"; then
+    fail "separate link: a linker query ($q) of recorded objects must fail (no output)"
+  elif grep -q "the linker wrote no output" "$out/stage.err" && cmp -s "$sl/keep" "$sl/keep.orig"; then
+    pass "separate link: a linker query ($q) of recorded objects is no output, the existing checked output left alone"
+  else fail "separate link: -Wl,$q of recorded objects: $(tail -2 "$out/stage.err")"; fi
+done
 #     A write of the build that clobbers a file the replay reads (here
 #     the dependency file of a unit compiled in the same link, named
 #     over a recorded unit's header) is not refused before it runs: the
@@ -1578,6 +1606,18 @@ rm -f "$r6/ov.json"
   && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$r6/ov.json" 2>/dev/null \
   && pass "delivery: an overridden map name whose lookup fails counts as no directory, as on main; the later map written" || fail "delivery: overridden -Map=hid/maps: $(head -3 "$r6/err")"
 chmod 0700 "$r6/hid"; rm -f "$r6/app"
+#     A superseded map is not judged at all: an accessible directory, or a
+#     name with %, given before the map ld writes (#385, a5). The checked
+#     link is published, its map at the later name, and the directory
+#     left empty.
+for m in "$r6/maps" "$r6/m%.map"; do
+  rm -f "$r6/app" "$r6/last.map" "$r6/ov.json"
+  "$cc" -Wl,-Map="$m" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" --time-report="$r6/ov.json" 2>"$r6/err" && [ -x "$r6/app" ] && [ -s "$r6/last.map" ] \
+    && [ -z "$(ls -A "$r6/maps")" ] && [ ! -e "$r6/m%.map" ] \
+    && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$r6/ov.json" 2>/dev/null \
+    && pass "delivery: a superseded map (${m##*/}) is not judged; the checked link writes the later map" || fail "delivery: superseded -Map=${m##*/}: $(head -3 "$r6/err")"
+done
+rm -f "$r6/app"
 "$cc" -Wl,-Map="$r6/app.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err" && [ -s "$r6/app.map" ] && [ -x "$r6/app" ] \
   && pass "delivery: an explicit map file is still written for a checked link" || fail "delivery: -Wl,-Map=FILE: $(head -3 "$r6/err")"
 #     The standalone check replays the driver's unit tags: a static-only
@@ -1639,6 +1679,22 @@ rm -f "$r11/pie2" "$r11/pie2.d"
   || { grep -q "foreign function putchar is declared with 2 arguments (--foreign), but our units' prototype has 1" "$r11/err" \
        && pass "--check-image: an explicit arity disagreeing with the prototype is still refused" \
        || fail "--check-image --foreign=putchar:2: $(head -3 "$r11/err")"; }
+#     An output the file system refuses only at its flush (/dev/full) is
+#     an error, not a short file reported as written: assembly, the
+#     dependency copy, --emit-c-unit, --emit-unit and the user's map copy
+#     (#385, a2). The map's failure publishes no image.
+if [ -c /dev/full ]; then
+  rm -f "$r11/full.o" "$r11/full-app"
+  for args in "-S $fx/a.c -o /dev/full" "-c -MD -MF /dev/full $fx/a.c -o $r11/full.o" \
+              "--emit-c-unit=$fx/a.c -o /dev/full" "--emit-unit=demo -o /dev/full" \
+              "-Wl,-Map=/dev/full $fx/a.c $fx/b.c -o $r11/full-app"; do
+    # shellcheck disable=SC2086
+    if "$cc" $args 2>"$r11/err"; then fail "output to /dev/full ($args) reported as written"
+    elif grep -q "No space left on device\|resource exhausted" "$r11/err" && [ ! -e "$r11/full-app" ]; then
+      pass "output to /dev/full (${args%% *} ...) is an error"
+    else fail "output to /dev/full ($args): $(head -3 "$r11/err")"; fi
+  done
+fi
 #     The replay and --emit-c-unit refuse to run the frontend's host
 #     preprocessor while DEPENDENCIES_OUTPUT or SUNPRO_DEPENDENCIES is set
 #     (it would write the file named there).

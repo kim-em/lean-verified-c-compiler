@@ -321,6 +321,23 @@ same_as_gcc "-S -MD on two .S inputs" -S -MD main.S "odd name.S"
 same_as_gcc "-M -MF t.c -Wp,-MF,dep.d t.c: only dep.d is written" -M -MF t.c -Wp,-MF,dep.d t.c
 same_as_gcc "-M -MF main.S -Xpreprocessor -MF -Xpreprocessor dep.d main.S" -M -MF main.S -Xpreprocessor -MF -Xpreprocessor dep.d main.S
 same_as_gcc "-c -Wa,--MD=f.s,--MD=dep.d: only the last --MD is written" -c -Wa,--MD=f.s,--MD=dep.d main.S f.s
+# A dependency option without a dependency mode is refused for C, as by
+# GCC's preprocessor; with -MD it is taken (#385, a8).
+for f in "-MF x.d" "-MT tgt" "-MQ tgt" "-MP" "-MG"; do
+  # shellcheck disable=SC2086
+  same_as_gcc "-c $f t.c, no -MD: refused" -c $f t.c -o t.o
+done
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -c -MD -MF x.d -MT tgt t.c -o t.o) && has '^tgt: t\.c' < "$work/x.d" && pass "-c -MD -MF x.d -MT tgt t.c: written" || fail "-c -MD -MF -MT of C"
+# -MF - is standard output, never the object's file ./- (#385, a6).
+rm -rf "$work"; cp -a "$tmpl" "$work"
+if (cd "$work" && "$cc" -c -MD -MF - -o ./- t.c > "$out/mfstdout" 2>"$out/mf.err") && has 't\.c' < "$out/mfstdout" && file -b "$work/-" | has '^ELF'; then
+  pass "-c -MD -MF - -o ./- t.c: the dependencies on standard output, the object at ./-"
+else fail "-c -MD -MF - -o ./-: $(head -1 "$out/mf.err"); stdout: $(head -1 "$out/mfstdout")"; fi
+# The same-file guard as GCC's: /dev/null as both is no collision, and an
+# absent input named as the output is (#385, a7).
+same_as_gcc "-E -x c /dev/null -o /dev/null" -E -x c /dev/null -o /dev/null
+same_as_gcc "-### -S missing.c -o missing.c: refused" -### -S missing.c -o missing.c
 
 echo "# -save-temps"
 same_as_gcc "-c -save-temps" -c -save-temps main.S f.s
