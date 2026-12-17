@@ -725,7 +725,7 @@ class Program:
         cmd = ["bash", os.path.join(REPO, self.gen[0]), self.root, gendir] + self.gen[1:]
         try:
             p = subprocess.run(cmd, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
-                               capture_output=True, text=True, timeout=TIMEOUT)
+                               capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
         except (OSError, subprocess.TimeoutExpired) as e:
             return f"{self.gen[0]}: {type(e).__name__}"
         if p.returncode != 0:

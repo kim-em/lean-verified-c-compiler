@@ -15,8 +15,8 @@
 #   GENDIR/link-args   the link arguments, one per line: the toolchain's
 #                      Lean runtime (libInit, libleanrt, each twice, as
 #                      they refer to each other) and the static libraries
-#                      it needs (its CaDiCaL, then libc++, libc++abi, GMP,
-#                      libuv, by path),
+#                      it needs (its CaDiCaL, then libc++, libc++abi, GMP
+#                      and libuv by path, those the toolchain ships),
 #                      then -lpthread -ldl -lm
 # Every compiler's row uses the same C and the same libraries.
 set -euo pipefail
@@ -27,6 +27,11 @@ lean --root="$src" -c "$gen/$name.c" "$src/$name.lean" > /dev/null
 prefix=$(lean --print-prefix)
 ln -s "$prefix/include/lean" "$gen/lean"
 lib="$prefix/lib"
+# The static libraries the runtime needs, those this toolchain ships
+# (v4.38.0-rc1 ships no libgmp.a).
+extra=()
+for a in libc++.a libc++abi.a libgmp.a libuv.a; do
+  [ -f "$lib/$a" ] && extra+=("$lib/$a")
+done
 printf '%s\n' "-L$lib/lean" -lInit -lleanrt -lInit -lleanrt -lcadical \
-  "$lib/libc++.a" "$lib/libc++abi.a" "$lib/libgmp.a" "$lib/libuv.a" \
-  -lpthread -ldl -lm > "$gen/link-args"
+  "${extra[@]}" -lpthread -ldl -lm > "$gen/link-args"

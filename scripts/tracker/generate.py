@@ -468,31 +468,54 @@ def reasons(p, rules):
     return out
 
 
+def truncated(p):
+    """Whether P's diagnostics were capped (collect.py, MAX_DIAGS): a
+    dropped one could be the only reason of another unblocker."""
+    total = p.get("diagnostics_total")
+    kept = sum(d.get("repeats", 1) for d in p.get("diagnostics", []))
+    return isinstance(total, int) and not isinstance(total, bool) and total > kept
+
+
 def analyse(results, ubs, rules):
-    per_prog = {p["name"]: reasons(p, rules) for p in results.get("programs", [])}
+    progs = results.get("programs", [])
+    per_prog = {p["name"]: reasons(p, rules) for p in progs}
+    capped = {p["name"] for p in progs if truncated(p)}
     ustats = {u: dict(programs=set(), only=set(), diags=0, codes=set()) for u in ubs}
     rstats = {}
     for name, rs in per_prog.items():
         for u, groups in rs.items():
             s = ustats[u]
             s["programs"].add(name)
-            if len(rs) == 1:
+            # A program whose diagnostics were capped witnesses nothing:
+            # the reasons not kept may belong to other unblockers.
+            if len(rs) == 1 and name not in capped:
                 s["only"].add(name)
             for (code, msg), ds in groups.items():
                 n = sum(d.get("repeats", 1) for d in ds)
                 s["diags"] += n
                 if code:
                     s["codes"].add(code)
-                r = rstats.setdefault((code, msg), dict(unblocker=u, programs=set(), count=0))
+                # Keyed by the unblocker too: two messages that mask to the
+                # same reason can belong to different unblockers (a
+                # `match` rule on the identifier, as math-builtins has).
+                r = rstats.setdefault((u, code, msg), dict(unblocker=u, programs=set(), count=0))
                 r["programs"].add(name)
                 r["count"] += n
     return per_prog, ustats, rstats
 
 
+def listed(u, s):
+    """Whether unblocker U (its stats S) has a row on the index: every
+    unblocker does, except `unclassified` when no program has such a
+    reason (it is not work to land)."""
+    return u != "unclassified" or bool(s["programs"])
+
+
 def unwitnessed(ustats):
-    """The unblockers that block some program but are the only blocker of
-    none: no program's results show that their work alone unblocks it."""
-    return sorted(u for u, s in ustats.items() if s["programs"] and not s["only"])
+    """The listed unblockers that are the only blocker of no program,
+    including those that block none: no program's results show that their
+    work alone unblocks it."""
+    return sorted(u for u, s in ustats.items() if listed(u, s) and not s["only"])
 
 
 def only_cell(only):
@@ -756,8 +779,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     out.append("<p>In roughly the order the work will land. <em>Programs</em> counts the programs "
                "with at least one reason of this kind; <em>only blocker</em> names those it is the only "
                "remaining kind for (as far as the first refusing stage shows): the programs that should "
-               "compile once it lands. An unblocker that blocks programs but is the only blocker of "
-               "none is flagged: nothing yet shows its work landing. A unit that lean-c-frontend "
+               "compile once it lands. An unblocker that is the only blocker of no program (or "
+               "blocks none) is flagged: nothing yet shows its work landing. A unit that lean-c-frontend "
                "refuses shows only the frontend's reasons: lean-cc's own intake reasons for it "
                "appear once the frontend accepts it.</p>")
     flagged = unwitnessed(ustats)
@@ -770,7 +793,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                "<th class=\"num\">Diagnostics</th>"
                "<th>Codes</th><th>Plan, PRs and issues</th><th class=\"spacer-col\"></th>"
                "</tr></thead><tbody>")
-    for u in sorted((u for u in ubs if ustats[u]["programs"]), key=lambda u: ub_order(ubs, u)):
+    for u in sorted((u for u in ubs if listed(u, ustats[u])), key=lambda u: ub_order(ubs, u)):
         s, ub = ustats[u], ubs[u]
         note = f'<br><span class="text-grey small">{esc(ub["note"])}</span>' if ub.get("note") else ""
         out.append(f'<tr id="u-{esc(u)}"><td class="wrap"><span class="tag">{esc(u)}</span> {esc(ub["title"])}{note}</td>'
@@ -788,9 +811,9 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     out.append('<div class="sticky-table"><table class="striped"><thead><tr>'
                "<th>Code</th><th>Reason</th><th class=\"num\">Count</th><th>Programs</th><th>Unblocker</th>"
                "<th class=\"spacer-col\"></th></tr></thead><tbody>")
-    for (code, msg), r in sorted(rstats.items(),
-                                 key=lambda kv: (ub_order(ubs, kv[1]["unblocker"]), -kv[1]["count"],
-                                                 kv[0][0] or "", kv[0][1])):
+    for (_, code, msg), r in sorted(rstats.items(),
+                                    key=lambda kv: (ub_order(ubs, kv[1]["unblocker"]), -kv[1]["count"],
+                                                    kv[0][1] or "", kv[0][2])):
         progs_l = ", ".join(f'<a href="p/{esc(n)}.html">{esc(n)}</a>' for n in sorted(r["programs"]))
         out.append(f"<tr><td><code>{esc(code or '—')}</code></td><td class=\"wrap\">{esc(msg)}</td>"
                    f'<td class="num">{r["count"]}</td><td class="wrap">{progs_l}</td>'
@@ -1030,8 +1053,8 @@ def main(argv=None):
     ap.add_argument("--repo-url", default=REPO_URL)
     ap.add_argument("--out", required=True)
     ap.add_argument("--check-witnesses", action="store_true",
-                    help="exit 3 (after writing the pages) if an unblocker that blocks some program "
-                         "is the only blocker of none")
+                    help="exit 3 (after writing the pages) if a listed unblocker is the only blocker "
+                         "of no program (including one that blocks none)")
     a = ap.parse_args(argv)
     try:
         results = load_results(a.results)

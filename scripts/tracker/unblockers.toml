@@ -284,7 +284,7 @@ plan = "the-compiler"
 milestone = ""
 prs = []
 issues = []
-note = "lean-cc rejects -fcommon by design (docs/DRIVER.md): a program that defines one variable in several units (C17 6.9.2, J.5.11) links only with it."
+note = "lean-cc rejects -fcommon by design (docs/DRIVER.md): a program with a tentative definition of one variable (C17 6.9.2) in several units breaks C17 6.9p5, which allows one external definition; -fcommon merges them as common symbols, the extension of C17 J.5.11."
 
 [[unblocker]]
 id = "unsupported"

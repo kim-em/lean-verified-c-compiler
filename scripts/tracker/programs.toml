@@ -175,11 +175,12 @@ kind = "software"
 record = "quake"
 root = "quake/unpacked/Quake-bf4ac424ce754894ac8f1dae6a3981954bc9852d/WinQuake"
 # WinQuake with the null system, video, sound, CD, input and network
-# drivers. Its headers define variables, so every unit is compiled with
+# drivers. Its headers make tentative definitions of variables, one per
+# unit that includes them (C17 6.9p5 allows one), so every unit is compiled with
 # -fcommon (each compiler is given it): gcc and clang link it; lean-cc
 # rejects the option by design, which the page shows as the `common`
 # unblocker. Not run: without game data it stops at startup.
-srcs = ["cd_null.c", "chase.c", "cl_demo.c", "cl_input.c", "cl_main.c",
+srcs = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c",
         "cl_parse.c", "cl_tent.c", "cmd.c", "common.c", "console.c", "crc.c",
         "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
         "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c",
@@ -193,8 +194,10 @@ srcs = ["cd_null.c", "chase.c", "cl_demo.c", "cl_input.c", "cl_main.c",
         "sv_user.c", "sys_null.c", "vid_null.c", "view.c", "wad.c", "world.c",
         "zone.c", "net_vcr.c"]
 incs = ["."]
-# The one definition the null build lacks (isDedicated).
-repo_srcs = ["scripts/tracker/packages/quake/glue.c"]
+# The one definition the null build lacks (isDedicated), and chase.c
+# compiled with a declaration of the world.c function it calls undeclared
+# (chase-unit.c, which includes it).
+repo_srcs = ["scripts/tracker/packages/quake/chase-unit.c", "scripts/tracker/packages/quake/glue.c"]
 defs = ["-fcommon"]
 libs = ["-lm"]
 link = true
@@ -226,6 +229,9 @@ defs = ["-DSQLITE_THREADSAFE=0", "-DSQLITE_OMIT_LOAD_EXTENSION"]
 libs = ["-lm"]
 link = true
 run = true
+# -noinit: no ~/.sqliterc or XDG sqliterc, which the shell reads even
+# with stdin redirected; :memory: names the database outright.
+args = ["-noinit", ":memory:"]
 stdin = "scripts/tracker/packages/sqlite3-shell.sql"
 
 [[program]]
@@ -244,7 +250,12 @@ incs = ["include"]
 repo_srcs = ["scripts/tracker/packages/linux/driver.c"]
 # lib/crc32.c's table, generated as the kernel's build does.
 gen = ["scripts/tracker/packages/linux/gen-crc32table.sh"]
-defs = ["-DCONFIG_64BIT=1"]
+# -fno-strict-aliasing, as the kernel's own build gives it: lib/crc32.c
+# reads its byte buffers through u32 lvalues and inffast.c writes the
+# output window through unsigned short ones, which C17 6.5p7 does not
+# allow; lean-cc accepts the option (it never exploits 6.5p7,
+# docs/DRIVER.md).
+defs = ["-DCONFIG_64BIT=1", "-fno-strict-aliasing"]
 link = true
 run = true
 

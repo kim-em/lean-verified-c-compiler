@@ -476,7 +476,14 @@ try:
     check("analyse: a program's only blocker is the unblocker of all its reasons; others are flagged",
           wst_["functions"]["only"] == {"w-fn"} and wst_["strings"]["only"] == set()
           and wst_["strings"]["programs"] == {"w-two", "w-three"}
-          and gen.unwitnessed(wst_) == ["strings", "vla"])
+          and {"strings", "vla"} <= set(gen.unwitnessed(wst_)) and "functions" not in gen.unwitnessed(wst_))
+    # An unblocker that blocks no program is flagged too (ruling 7: any
+    # unblocker with no only-blocker program), and keeps its row in order;
+    # `unclassified` with no program is neither listed nor flagged.
+    check("analyse: an unblocker that blocks no program is flagged; an empty unclassified is not",
+          wst_["atomics"]["programs"] == set() and "atomics" in gen.unwitnessed(wst_)
+          and "unclassified" not in gen.unwitnessed(wst_)
+          and set(gen.unwitnessed(wst_)) == {u for u in wubs_ if u not in ("functions", "unclassified")})
     wpath_ = os.path.join(work, "w.json")
     with open(wpath_, "w") as f:
         json.dump(wres_, f)
@@ -491,14 +498,62 @@ try:
           and '<span class="tag bg-warning">none</span>' in wrow_["strings"]
           and '<span class="tag bg-warning">none</span>' in wrow_["vla"]
           and "Flagged, the only blocker of no program" in widx_)
-    # Once every blocking unblocker is some program's only blocker, the
-    # check passes (the tracker's samples are written to make it so).
+    wids_ = re.findall(r'<tr id="u-([a-z0-9-]+)">', widx_)
+    watom_ = re.search(r'<tr id="u-atomics">.*?</tr>', widx_, re.S)
+    check("generate: an unblocker that blocks no program has its row, in order, flagged with 0 programs",
+          watom_ is not None and '<td class="num">0</td>' in watom_.group(0)
+          and '<span class="tag bg-warning">none</span>' in watom_.group(0)
+          and 'href="#u-atomics"' in widx_
+          and wids_ == sorted((u for u in wubs_ if u != "unclassified"), key=lambda u: gen.ub_order(wubs_, u)))
+    # Once every listed unblocker is some program's only blocker, the check
+    # passes (the tracker's samples are written to make it so). Checked
+    # against a configuration of four unblockers, so that a few programs
+    # can witness them all.
+    wtoml_ = os.path.join(work, "w-unblockers.toml")
+    with open(wtoml_, "w") as f:
+        for i, u in enumerate(("functions", "strings", "vla", "unclassified")):
+            f.write(f'[[unblocker]]\nid = "{u}"\ntitle = "{u}"\norder = {i}\n\n')
+        for c, u in (("slice.function", "functions"), ("slice.string", "strings"), ("slice.vla", "vla"),
+                     ("*", "unclassified")):
+            f.write(f'[[rule]]\ncode = "{c}"\nunblocker = "{u}"\n\n')
     wres2_ = dict(wres_, programs=wres_["programs"] + [refused_("w-s", "slice.string"), refused_("w-v", "slice.vla")])
     with open(wpath_, "w") as f:
         json.dump(wres2_, f)
-    check("generate --check-witnesses: exits 0 when every blocking unblocker has an only-blocker program",
-          gen.main(["--results", wpath_, "--out", wout_ + "3", "--check-witnesses"]) == 0
-          and gen.unwitnessed(gen.analyse(wres2_, wubs_, wrules_)[1]) == [])
+    wubs4_, wrules4_ = gen.load_unblockers(wtoml_)
+    check("generate --check-witnesses: exits 0 when every listed unblocker has an only-blocker program",
+          gen.main(["--results", wpath_, "--unblockers", wtoml_, "--out", wout_ + "3", "--check-witnesses"]) == 0
+          and gen.unwitnessed(gen.analyse(wres2_, wubs4_, wrules4_)[1]) == []
+          and gen.main(["--results", wpath_, "--out", wout_ + "4", "--check-witnesses"]) == 3)
+    # A program whose diagnostics were capped (diagnostics_total above the
+    # retained count) is not credited as anyone's only-blocker witness.
+    wcap_ = dict(refused_("w-cap", "slice.vla"), diagnostics_total=2)
+    _, wstc_, _ = gen.analyse(dict(wres_, programs=[wcap_, refused_("w-full", "slice.string")]), wubs_, wrules_)
+    check("analyse: a program with capped diagnostics is no unblocker's only-blocker witness",
+          wstc_["vla"]["programs"] == {"w-cap"} and wstc_["vla"]["only"] == set() and "vla" in gen.unwitnessed(wstc_)
+          and wstc_["strings"]["only"] == {"w-full"}
+          and gen.truncated(dict(diagnostics=[dict(repeats=3)], diagnostics_total=3)) is False)
+    # Two messages that mask to the same reason but go to different
+    # unblockers stay separate reason rows (rstats is keyed by unblocker).
+    def refused_m_(name, code, message):
+        return dict(refused_(name), diagnostics=[dict(code=code, message=message, repeats=1)])
+    wres3_ = dict(wres_, programs=[refused_m_("b-floor", "unsupported.builtin", "builtin '__builtin_floor' is not supported"),
+                                   refused_m_("b-trap", "unsupported.builtin", "builtin '__builtin_trap' is not supported")])
+    wpp3_, wst3_, wrs3_ = gen.analyse(wres3_, wubs_, wrules_)
+    check("analyse: __builtin_floor and __builtin_trap mask alike but are separate reasons, each under its unblocker",
+          set(wpp3_["b-floor"]) == {"math-builtins"} and set(wpp3_["b-trap"]) != {"math-builtins"}
+          and len(wrs3_) == 2
+          and {r["unblocker"]: r["programs"] for r in wrs3_.values()}
+          == {"math-builtins": {"b-floor"}, next(iter(wpp3_["b-trap"])): {"b-trap"}}
+          and len({(k[1], k[2]) for k in wrs3_}) == 1)
+    with open(wpath_, "w") as f:
+        json.dump(wres3_, f)
+    gen.main(["--results", wpath_, "--out", wout_ + "5"])
+    widx5_ = open(os.path.join(wout_ + "5", "index.html"), encoding="utf-8").read()
+    wreason5_ = widx5_.split("<h2>Refusal reasons</h2>", 1)[1]
+    check("generate: the two builtin reasons are two rows, linked to their own unblockers",
+          wreason5_.count("<tr><td><code>unsupported.builtin</code>") == 2
+          and 'href="#u-math-builtins"' in wreason5_
+          and f'href="#u-{next(iter(wpp3_["b-trap"]))}"' in wreason5_)
 
     rpath = os.path.join(work, "r.json")
     with open(rpath, "w") as f:
@@ -1031,10 +1086,16 @@ try:
         f.write('set -eu\nroot=$1 gen=$2\n[ "$3" = arg1 ]\n[ -d "$root" ]\n"$CC" --version > /dev/null\n'
                 'printf "#define G_VALUE 42\\n" > "$gen/g.h"\n'
                 'printf "#include \\"g.h\\"\\nint g_value(void) { return G_VALUE; }\\n" > "$gen/gen.c"\n'
-                'printf "%s\\n" -lm > "$gen/link-args"\n')
+                # A static archive that the program needs, named only in
+                # link-args: a collector that dropped them would not link.
+                'printf "int gx_value(void) { return 7; }\\n" > "$gen/gx.c"\n'
+                '"$CC" -c "$gen/gx.c" -o "$gen/gx.o"\n'
+                'ar rcs "$gen/libgx.a" "$gen/gx.o"\n'
+                'rm "$gen/gx.c" "$gen/gx.o"\n'
+                'printf "%s\\n" "$gen/libgx.a" -lm > "$gen/link-args"\n')
     with open(os.path.join(work, "gen-main.c"), "w") as f:
-        f.write('#include <stdio.h>\n#include "g.h"\nint g_value(void);\n'
-                'int main(void) { printf("%d %d\\n", g_value(), G_VALUE); return 0; }\n')
+        f.write('#include <stdio.h>\n#include "g.h"\nint g_value(void);\nint gx_value(void);\n'
+                'int main(void) { printf("%d %d %d\\n", g_value(), G_VALUE, gx_value()); return 0; }\n')
     gprog_ = os.path.join(work, "gen-programs.toml")
     def gen_programs(script):
         with open(gprog_, "w") as f:
@@ -1071,10 +1132,11 @@ try:
           and work not in json.dumps(cg_))
     badgen_ = os.path.join(work, "gen-bad.sh")
     with open(badgen_, "w") as f:
-        f.write("echo failing >&2\nexit 7\n")
+        # Output that is not valid UTF-8 must not abort the collection.
+        f.write("echo failing >&2\nprintf '\\377\\376 bad bytes\\n'\nprintf '\\377\\n' >&2\nexit 7\n")
     gen_programs(badgen_)
     rcb_, cb_ = run_gen(f'exec {host_gcc} "$@"\n', "cb.json")
-    check("collect: a generation step that fails leaves the program not collected, saying so",
+    check("collect: a generation step that fails (with undecodable output) leaves the program not collected, saying so",
           rcb_ == 0 and cb_["programs"][0]["missing"] == ["generated inputs (" + badgen_ + " exited with status 7)"]
           and cb_["programs"][0]["results"] == {})
 
@@ -2031,6 +2093,16 @@ check("packages: each package record is of kind tool, with a licence and its evi
       and all(any(p_.get("record") == r_ for p_ in progs_) for r_ in PACKAGE_RECORDS)
       and all(re.search(rf"(?ms)^\[{re.escape(r_)}\]\n(?:(?!^\[).)*^licence-evidence: ", open(
           os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8").read()) for r_ in PACKAGE_RECORDS))
+# The Lean-emitted rows' sources are at the toolchain lean-toolchain names.
+with open(os.path.join(ROOT, "lean-toolchain"), encoding="utf-8") as f:
+    ltag_ = f.read().strip().split(":", 1)[1]
+lrev_ = manifest_.get("lean4-compile-bench", {}).get("revision", "")
+lsha_ = re.match(r"git ([0-9a-f]{40}) \(tag ([^,)]+)", lrev_)
+with open(os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8") as f:
+    lrec_ = re.search(r"(?ms)^\[lean4-compile-bench\]\n(.*?)(?:\n\n|\Z)", f.read()).group(1)
+lurls_ = re.findall(r"https://raw\.githubusercontent\.com/leanprover/lean4/([0-9a-f]{40})/", lrec_)
+check("packages: the Lean benchmark sources are pinned at lean-toolchain's tag, every fetch at that commit",
+      lsha_ is not None and lsha_.group(2) == ltag_ and lurls_ and all(u_ == lsha_.group(1) for u_ in lurls_))
 # (4) fetched only by the tracker workflow: not by the gate, CI, the
 # nightly job or tests/run.sh.
 others_ = {}

@@ -100,13 +100,15 @@ static void test_sort(void)
 
 /* --- list_sort ------------------------------------------------------ */
 
+/* NODE is the first member, so a pointer to it converts to a pointer to
+ * its item (C17 6.7.2.1p15), with no container-of arithmetic. */
 struct item {
+	struct list_head node;
 	int key;
 	int seq;
-	struct list_head node;
 };
 
-#define ITEM_OF(p) ((struct item *)((char *)(p) - offsetof(struct item, node)))
+#define ITEM_OF(p) ((struct item *)(void *)(p))
 
 static int cmp_item(void *priv, const struct list_head *a, const struct list_head *b)
 {
@@ -187,8 +189,14 @@ static void test_inflate(void)
 	printf("zlib_inflate_blob: %d bytes (expected %d), crc32 %08lx (expected %08lx)\n", n, INFLATED_LEN,
 	       n > 0 ? (unsigned long)(crc32_le(~0u, out, (size_t)n) ^ ~0u) : 0UL,
 	       (unsigned long)INFLATED_CRC32);
-	if (n > 20)
-		printf("first line: %.*s", (int)(strchr((char *)out, '\n') - (char *)out + 1), (char *)out);
+	if (n > 20 && n <= INFLATED_LEN) {
+		/* Only the bytes produced are searched. */
+		const unsigned char *nl = memchr(out, '\n', (size_t)n);
+		if (nl != NULL)
+			printf("first line: %.*s", (int)(nl - out + 1), (char *)out);
+		else
+			printf("first line: no newline in %d bytes\n", n);
+	}
 
 	/* The zlib-wrapped stream, a little input and output at a time. */
 	memset(&strm, 0, sizeof strm);
@@ -203,12 +211,13 @@ static void test_inflate(void)
 		size_t used = (size_t)(strm.next_in - zlib_stream);
 		size_t left = sizeof zlib_stream - used;
 		strm.avail_in = left < 37 ? (unsigned)left : 37u;
+		/* At most 61 bytes, and never past the end of CHUNKED. */
 		strm.next_out = chunked + got;
-		strm.avail_out = 61u;
+		strm.avail_out = sizeof chunked - got < 61 ? (unsigned)(sizeof chunked - got) : 61u;
 		rc = zlib_inflate(&strm, Z_SYNC_FLUSH);
 		got = (size_t)(strm.next_out - chunked);
 		calls++;
-	} while (rc == Z_OK && calls < 1000);
+	} while (rc == Z_OK && got < sizeof chunked && calls < 1000);
 	printf("zlib_inflate in chunks: status %d after %d calls, %lu bytes, same as the blob %d, total_out %lu\n",
 	       rc, calls, (unsigned long)got, n > 0 && got == (size_t)n && memcmp(out, chunked, got) == 0,
 	       (unsigned long)strm.total_out);
