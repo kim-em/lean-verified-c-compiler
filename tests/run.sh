@@ -2407,6 +2407,22 @@ if plt=$(mktemp -d); then
   printf 'runner=bash; seq 100000 | "$runner" -c \047g""rep -q 1\047\n' > "$plt/runstr.sh"
   got=$("$root/scripts/pipefail-lint.sh" "$plt/runstr.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "runstr.sh:1 " ] && pass "#104: the lint reports a command string after an expanded launcher" || fail "#104: the lint reports '$got' for runstr.sh"
+  # Codex round 35 on PR #206: keyword mode however spelt, command-string
+  # options after an expanded launcher, an expanded shell option, names in
+  # arithmetic in a piped frame, and a survey that still refuses.
+  printf 'command set -k\ntrue\n' > "$plt/kwcmd.sh"
+  printf 'set -o keyw"ord"\ntrue\n' > "$plt/kwq.sh"
+  printf 'v=1; seq 100000 | { : "$((v))"; }\n' > "$plt/arname.sh"
+  printf 'seq 100000 | { [[ $v -eq 1 ]] && cat; }\n' > "$plt/dbeq.sh"
+  for f in kwcmd.sh kwq.sh arname.sh dbeq.sh; do outside_cannot "$f"; done
+  printf 'runner=env; printf x | "$runner" -S cat\nopt=-c; seq 100000 | /bin/bash "$opt" \047g""rep -q 1\047\n' > "$plt/launch.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/launch.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "launch.sh:1 launch.sh:2 " ] && pass "#104: the lint reports command-string options of launchers" || fail "#104: the lint reports '$got' for launch.sh"
+  printf 'until true; do :; done\n' > "$plt/survey.sh"
+  PIPEFAIL_LINT_SURVEY=0 "$root/scripts/pipefail-lint.sh" "$plt/survey.sh" < /dev/null > /dev/null 2>&1; r=$?
+  [ "$r" -eq 2 ] && pass "#104: the survey does not lift the refusals" || fail "#104: the lint exits $r on survey.sh under PIPEFAIL_LINT_SURVEY"
+  printf 'set -euo pipefail\nset -- a b\n' > "$plt/setok.sh"
+  "$root/scripts/pipefail-lint.sh" "$plt/setok.sh" < /dev/null > /dev/null 2>&1 && pass "#104: set -euo pipefail and set -- are in the subset" || fail "#104: setok.sh refused"
   got=$("$root/scripts/pipefail-lint.sh" "$plt/grepopt.sh" "$plt/grepdash.sh" "$plt/grepdd.sh" "$plt/devdot2.sh" "$plt/cmdname.sh" "$plt/shc.sh" "$plt/cmdcmd.sh" "$plt/ltexp.sh" "$plt/grepe.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "grepopt.sh:1 grepdash.sh:1 grepdd.sh:1 devdot2.sh:1 cmdname.sh:1 shc.sh:1 cmdcmd.sh:1 ltexp.sh:1 " ] && pass "#104: the lint reports an operand or option word that may be an option, command command, and < from an expansion" \
     || fail "#104: the lint reports '$got' for grepopt.sh, grepdash.sh, grepdd.sh, devdot2.sh, cmdname.sh, shc.sh, cmdcmd.sh, ltexp.sh and grepe.sh"

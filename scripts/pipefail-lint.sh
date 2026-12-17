@@ -87,8 +87,12 @@
 # here-documents; any other descriptor (3<, {fd}<), copy or close (<&,
 # 0>&3, >&-), <>, >| and &>>; /dev/stdin, /dev/fd/N and /proc/.../fd/N; eval,
 # select, coproc, alias, shopt and the function keyword; keyword mode
-# (set -k); $"..." (in arithmetic too); a process substitution in a
-# parameter expansion; for NAME do; a case header of
+# (set -k, however spelt, and a set option with an expansion); $"..." (in
+# arithmetic too); a process substitution in a parameter expansion; in a
+# frame that reads a pipe, a name or expansion in arithmetic, an array
+# subscript, an arithmetic test in [[ ]], and let, declare, typeset, local
+# and readonly (each evaluates names as arithmetic, recursively); for NAME
+# do; a case header of
 # more than one word; extended (extglob) patterns; among the words of
 # grep, env or command, an expansion that may give no word or several
 # ("$@", "${a[@]}", "${!ref}", an unquoted one), and an option of command with an
@@ -189,9 +193,10 @@ function inpipedframe(k,   x) { for (x = k; x >= 0; x--) if (code(T[x]) && (PF[x
 # The grammar the lint accepts, by construct (ALLOW, set in BEGIN): a
 # construct the scanner meets that is not listed is outside the subset
 # (refuse unless recognised; the coordinator on PR #206). With
-# PIPEFAIL_LINT_SURVEY set, every construct is accepted and the ones met
-# are counted (USED), to list what the scripts use.
-function use(c) { USED[c]++; if (!SURVEY && !(c in ALLOW)) outside(c) }
+# PIPEFAIL_LINT_SURVEY set, the constructs met are also counted (USED) and
+# listed, to show what the scripts use; the refusals stand (Codex round 35
+# on PR #206).
+function use(c) { USED[c]++; if (!(c in ALLOW)) outside(c) }
 function outside(what) { printf "pipefail-lint: %s:%d: cannot scan: %s is outside the subset the lint follows; rewrite it (see the subset in the header)\n", fname, FNR, what > "/dev/stderr"; bad = 1 }
 function nested(what) { outside(what " inside a frame that reads a pipe") }
 function inpiped(k) { return PIPED[k] || PF[k] || (KPL[k] && KW[k] >= KPL[k]) }
@@ -420,7 +425,9 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
     # round 33.)
     # (Nor a word with a blank or an operator in it, a command string
     # bash -c or env -S may run however grep is spelt in it.)
-    if (WD[k, j] ~ /[ \t;&|<>]/ || WD[k, j] ~ /[\001\005]/ || WD[k, j] ~ /grep/ || (WD[k, j] ~ /^-[^-]/ && index(WD[k, j], "q")) || longopt(WD[k, j]) ~ /^--(quiet|silent)$/) { finding(l, e, "unsupported (a command named by an expansion, with a word that is not literal, may be -q or names grep)", direct); return } }
+    # (And an option that may select a command string, -c, -S or
+    # --split-string: Codex round 35 on PR #206.)
+    if (WD[k, j] ~ /^-[^-]*[cS]/ || WD[k, j] ~ /^--s(p(l(i(t(-(s(t(r(i(n(g)?)?)?)?)?)?)?)?)?)?)?(=|$)/ || WD[k, j] ~ /[ \t;&|<>]/ || WD[k, j] ~ /[\001\005]/ || WD[k, j] ~ /grep/ || (WD[k, j] ~ /^-[^-]/ && index(WD[k, j], "q")) || longopt(WD[k, j]) ~ /^--(quiet|silent)$/) { finding(l, e, "unsupported (a command named by an expansion, with a word that is not literal, may be -q or names grep)", direct); return } }
   if (isgrep(w)) {
     qt = greparg(k, i + 1)
     if (qt && (direct || (!SIN[k] && !FILEOP)))
@@ -442,11 +449,25 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
     # an expansion, env -S \047grep -q\047: Codex round 32 on PR #206.)
     if (wrap && (WD[k, j] ~ /grep/ || base(WD[k, j]) ~ /^(env|command|eval|sh|bash|dash|ksh|zsh|xargs)$/ || WD[k, j] ~ /[\001\005]/)) { finding(l, e, "unsupported (a command run by " w " that may run grep)", direct); return }
     # (Any -c string, not one that spells grep: g""rep; Codex round 27.)
-    if (b ~ /^(eval|sh|bash|dash|ksh|zsh)$/ && (WD[k, j] ~ /grep/ || WD[k, j] ~ /^-[A-Za-z]*c/)) { finding(l, e, "unsupported (a command string run by " w ")", direct); return }
+    if (b ~ /^(eval|sh|bash|dash|ksh|zsh)$/ && (WD[k, j] ~ /grep/ || WD[k, j] ~ /^-[A-Za-z]*c/ || WD[k, j] ~ /[\001\005]/)) { finding(l, e, "unsupported (a command string run by " w ")", direct); return }
     if (w ~ /\001/ && ((WD[k, j] ~ /^-[^-]/ && index(WD[k, j], "q")) || longopt(WD[k, j]) ~ /^--(quiet|silent)$/)) { finding(l, e, "unsupported (a command named by an expansion, with " WD[k, j] ")", direct); return }
   }
 }
-function endcmd(k,   i) {
+# A name in arithmetic is evaluated recursively (v=\047a[$(...)]\047; $((v))
+# runs the substitution), so in a frame that reads a pipe only numbers
+# and operators are in the subset there (Codex round 35 on PR #206).
+function pipedarith(   k) { k = owner(); return inpiped(k) || inpipedframe(k) }
+function endcmd(k,   i, j) {
+  # Keyword mode (set -k, set -o keyword) moves assignment words out of
+  # the arguments: outside the subset, by the words of any set command,
+  # after command or builtin too (Codex rounds 34 and 35 on PR #206).
+  if (NW[k] > 0) { i = 1; while (i < NW[k] && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
+    while (i < NW[k] && WD[k, i] ~ /^(command|builtin)$/) i++
+    # (Its options only: set -- ARGS sets the positional parameters.)
+    if (WD[k, i] == "set") for (j = i + 1; j <= NW[k] && WD[k, j] != "--"; j++) {
+      if (WD[k, j] ~ /[\001\005]/ || WD[k, j] ~ /^[-+][A-Za-z]*k/ || WD[k, j] == "keyword") { outside("keyword mode, or a set option that may be it"); break }
+      if (WD[k, j] !~ /^[-+]/ && WD[k, j - 1] !~ /^[-+]o$/) break }
+    if (WD[k, i] ~ /^(let|declare|typeset|local|readonly)$/ && (inpiped(k) || inpipedframe(k))) outside(WD[k, i] " in a frame that reads a pipe") }
   if (NW[k] > 0 && (PIPED[k] || inpiped(k))) check(k, PIPED[k])
   # The subset holds outside a pipe too (Codex round 27: grep x /dev/stdin).
   else if (NW[k] > 0) { i = 1; while (i < NW[k] && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
@@ -497,6 +518,8 @@ function endword(   k, w, r, q, st, fv, lv, ug, wa) {
   if (RED[k] != "") { if (RSIN[k] && (isstdin(w) || w ~ /[\001\005]/)) SIN[k] = RSIN[k] - 1; RED[k] = ""; RSIN[k] = 0; return }
   CONT[k] = 0
   if (DB[k] && w == "]]" && !q) DB[k] = 0
+  # (Its operands are evaluated as arithmetic, names too: Codex round 35.)
+  if (DB[k] && !q && w ~ /^-(eq|ne|lt|le|gt|ge)$/ && (inpiped(k) || inpipedframe(k))) outside("an arithmetic test in [[ ]] in a frame that reads a pipe")
   # A case command (#104): the words of its header up to `in`, then patterns
   # up to `)`, then a body up to `;;`, `;&`, `;;&` or `esac`; the header
   # and the patterns are not commands.
@@ -726,6 +749,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     if ((t == "dq" || t == "param" || t == "arith") && c == "\\" && i == n && i > 1 && substr(line, i - 1, 1) == "$") { outside("an operator split by a continued line") }
     if (t == "arith") {
       # Substitutions and quotes inside arithmetic (#104).
+      if (c ~ /[A-Za-z_$]/ && pipedarith()) outside("a name or expansion in arithmetic in a frame that reads a pipe")
       if (three == "$((") { push("arith"); AP[d] = 2; ARC[d] = 1; i += 3; continue }
       if (two == "$(") { use("$(...)"); csubred(); pushcode("cmd", inpiped(owner())); i += 2; continue }
       if (two == "${") { push("param"); i += 2; continue }
@@ -758,6 +782,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # round 34 on PR #206).
       if (t == "param" && c == "\047" && paramindq()) { addc(c); i++; continue }
       if (t == "param" && (two == "<(" || two == ">(")) outside("a process substitution in a parameter expansion")
+      if (t == "param" && c == "[" && pipedarith()) outside("an array subscript in a frame that reads a pipe")
       if (t == "param" && c == "\047") { push("sq"); i++; continue }
       # An extended pattern in an expansion (${x##@(a|b)}; Codex round 26).
       if (t == "param" && c == "(" && index("@?*+!", substr(W[owner()], length(W[owner()]), 1))) outside("an extended (extglob) pattern")
@@ -1010,7 +1035,7 @@ FNR == 1 { endfile(); beginfile() }
 # out of the arguments, so a word x=y is no file operand: outside the
 # subset, by the text of any line (Codex round 34 on PR #206).
 { src[FNR] = $0
-  if ($0 ~ /(^[ \t]*|[;&|][ \t]*|(then|do|else)[ \t]+)set[ \t]+([^#;&|]*[ \t])?([-+][A-Za-z]*k|[-+]o[ \t]*keyword)/ || (FNR == 1 && $0 ~ /^#!.*[ \t]-[A-Za-z]*k/)) outside("keyword mode")
+  if (FNR == 1 && $0 ~ /^#!.*[ \t]-[A-Za-z]*k/) outside("keyword mode")
   scanline($0) }
 END { endfile(); if (SURVEY) for (u in USED) printf "survey: %d %s\n", USED[u], u > "/dev/stderr"; exit bad ? 2 : (found ? 1 : 0) }
 ' "$@"
