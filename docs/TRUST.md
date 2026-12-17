@@ -273,8 +273,11 @@ weakness of the link conjunct*, below). The conjunct is about the
 model's resolution by name: it asks of a foreign definition its name,
 binding, a function's arity and a writable object's section, not a type
 compatible with the units' declarations (C17 6.2.7p2; a foreign data
-symbol `f` satisfies a unit's call of `int f(void)` here), which is the
-refinement theorem's boundary (`Open.Iface`). And the symbols it asks
+symbol `f` satisfies a unit's call of `int f(void)` here). No model
+input carries a foreign definition's C type: the refinement theorem's
+boundary (`Open.Iface`) models the ABI slots and object layout of the
+units' own declarations, not C17 compatibility (`int f(int *)` and
+`int f(float *)` have the same slots). And the symbols it asks
 foreign definitions of are those the frontend's elaborated program uses
 (`C.usedSyms`): an operand that constant folding drops (`b` in
 `1 ? &a : &b`) asks none, though C17 6.9p5 asks the program for one.
@@ -308,7 +311,11 @@ Both make the conjunct stronger, not weaker:
   foreign function that wins resolution takes at most six arguments) and
   `noArity` (one that wins resolution of a name the units refer to gives
   its arity), which go with the boundary's comparison through `AbiMatch`
-  (decision 50, abi-match PR C). The fields that read resolution read
+  (decision 50, abi-match PR C). Two fields are stricter than their
+  checks: `opaqueDirs` asks labels of size zero (the check takes any
+  size; size zero places a label at its offset), and `writable` asks
+  `.data` or `.bss` also of a link with no `.rodata` (where the check
+  is skipped). The fields that read resolution read
   the foreign components' own (`Link.winner`, `Link.erase` on `foreign`
   alone): the units' definitions are strong, so on every name the units
   do not define the link resolves as the foreign components alone do
@@ -348,7 +355,12 @@ independent of the compiler to offer instead: a unit with an object
 larger than the address space links at no placement, whatever the
 compiler. The conjunct says the objects link at every placement that
 fits them; that the compiler's sections are no larger than the units'
-code and data need is not stated.
+code and data need is not stated. Nor does the conjunct say that the
+linked image is usable: `Link.link` accepts an object whose functions
+are all opaque bytes, and still exports them, though such an image
+fails the refinement theorem's boundary (`Open.Boundary.entryFetch`:
+every exported label at a fetchable instruction). That the compiled
+units' entries are fetchable is not stated in Theorem 1.
 
 **The floats slice's flag** (floats PR 3b-1). The intake's checks take
 a flag: `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats :

@@ -244,8 +244,10 @@ too large for the address space would link at none (docs/TRUST.md,
 resolution by name: of a foreign definition of a symbol the units use it
 asks the name, the binding, a function's arity and the section of an
 object the units may modify, not a type compatible with the units'
-declarations (C17 6.2.7p2), which the refinement theorem's boundary
-(`Open.Iface`) is about. -/
+declarations (C17 6.2.7p2). No model input carries a foreign
+definition's C type: the refinement theorem's boundary (`Open.Iface`)
+models the ABI slots and object layout the units' own declarations
+give, not C17 compatibility with foreign definitions. -/
 
 /-- The names of external linkage the units define: a function with a
 body, or an object (a tentative definition included, C17 6.9.2p2). -/
@@ -389,12 +391,15 @@ structure ForeignFor (units : List (Opts × Ast.Program)) (foreign : List Link.C
     d.func = true → d.arity.isSome
   /-- `notOpaque` (and so `content` and `modifier`): every foreign piece
   holds labels (of size zero, as `Link.opaquePiece` makes them) and opaque
-  bytes only (`Link.blank`). -/
+  bytes only (`Link.blank`). Stricter than the check, which takes labels
+  of any size: the size zero is what places a foreign label at its
+  offset (`writable` reads a foreign object's address). -/
   opaqueDirs : ∀ c ∈ foreign, ∀ p ∈ c.pieces, ∀ d ∈ p.dirs,
     (∃ l, d = ⟨.label l, 0⟩) ∨ d.directive = .byteArray ByteArray.empty
   /-- `readOnlyObject`: a foreign label that survives resolution and
   names an object the units may modify (`writableNames`) is in a `.data`
-  or `.bss` piece. -/
+  or `.bss` piece. Stricter than the check, which a link with no
+  `.rodata` skips. -/
   writable : ∀ (j : Nat) (c : Link.Component), foreign[j]? = some c → ∀ p ∈ c.pieces,
     ∀ l ∈ (Link.erase foreign j p c).labels, l ∈ writableNames units → p.kind = .data ∨ p.kind = .bss
 

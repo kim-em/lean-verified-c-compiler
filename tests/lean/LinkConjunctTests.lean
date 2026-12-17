@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Correctness
 import VerifiedCC.Compile.LinkPipelineTests
+import Main.LinkOk
 
 /-!
 # Totality's link conjunct: its premises (PR #234's first review)
@@ -23,6 +24,10 @@ import VerifiedCC.Compile.LinkPipelineTests
   defining `helper` preempts a weak foreign `helper`. `keptLabels` of
   the unit drops the foreign label, and the unit's object links with the
   foreign components.
+* `pair_fit`, `pair_placed`, `pair_links` (PR #234's third review): the
+  weak and the strong foreign `helper`, with `g` and the environment's
+  return label, satisfy both premises (`ForeignFor`, `Placed`) of the
+  link conjunct for no units, and so link.
 -/
 
 namespace VerifiedCC.Tests.LinkConjunct
@@ -81,5 +86,64 @@ theorem preempted_by_unit : True := by
       | .error e => throw (.error .missing s!"the object does not link: {reprStr e}")
       | .ok L => expectEq (L.exported, L.externs) (["helper"], [("g", 0)])
   trivial
+
+/-- The weak `helper`, a strong one, and `g` with the return label. -/
+def pair : List Link.Component :=
+  [helperComp true 0x1000, helperComp false 0x2000,
+   { foreign := true, pieces := [Link.opaquePiece .text 0x3000 16 [("g", 0), ("__vcc_env_ret", 8)]],
+     defs := [{ name := "g", size := 8, arity := some 0 }, { name := "__vcc_env_ret" }] }]
+
+theorem none_defined : definedNames [] = [] := by decide
+theorem none_foreign : foreignSyms [] = [] := by decide
+theorem none_writable : writableNames [] = [] := by decide
+
+theorem pair_defs {c : Link.Component} (hc : c ∈ pair) {d : Link.SymDef} (hd : d ∈ c.defs) :
+    d.arity = some 0 ∨ d.arity = none := by
+  simp only [pair, helperComp, List.mem_cons, List.not_mem_nil, or_false] at hc
+  rcases hc with rfl | rfl | rfl <;> simp at hd <;> rcases hd with rfl | rfl <;> simp
+
+theorem pair_kept : keptLabels [] pair = ["helper", "g", "__vcc_env_ret"] := by decide
+
+theorem pair_fit : ForeignFor [] pair "__vcc_env_ret" where
+  isForeign := by decide
+  defines := by simp [none_foreign]
+  oneStrong n := by
+    simp only [pair, helperComp, List.flatMap_cons, List.flatMap_nil, List.cons_append, List.nil_append,
+      List.append_nil, List.filter_cons, Bool.not_true, Bool.not_false, Bool.and_false, Bool.and_true]
+    by_cases h1 : ("helper" == n) = true <;> by_cases h2 : ("g" == n) = true <;>
+      by_cases h3 : ("__vcc_env_ret" == n) = true <;> simp_all <;> subst_vars <;> simp_all
+  weakOfDefined := by simp [none_defined]
+  defLabels := by decide
+  labelsNodup := by decide
+  labelsApart l hl := by
+    rw [pair_kept] at hl
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hl
+    rcases hl with rfl | rfl | rfl <;>
+      simp only [Reserved, String.startsWith_string_iff, String.toList_append, List.not_mem_nil, false_and,
+        exists_false, or_false, List.exists_mem_cons, List.exists_mem_nil] <;> decide
+  definedLabels := by simp [none_defined]
+  envRetLabel := ⟨by simp [none_defined], 2, _, rfl, _, List.mem_singleton_self _, rfl, by decide⟩
+  arity n j d _ hw _ k hk := by
+    obtain ⟨c, hc, hd, -⟩ := LinkOk.mem_defsOf.mp (LinkOk.winner_mem hw)
+    rcases pair_defs (List.mem_of_getElem? hc) hd with h | h <;> rw [h] at hk <;> cases hk; decide
+  hasArity := by simp [none_foreign]
+  opaqueDirs c hc p hp d hd := by
+    simp only [pair, helperComp, List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at hp <;> subst hp
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hd; subst hd; exact .inl ⟨_, rfl⟩
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hd; subst hd; exact .inl ⟨_, rfl⟩
+    · have : d ∈ [⟨.label "g", 0⟩, Link.blank 8, ⟨.label "__vcc_env_ret", 0⟩, Link.blank 8] := by
+        simpa [Link.opaquePiece] using hd
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at this
+      rcases this with rfl | rfl | rfl | rfl <;> simp [Link.blank]
+  writable := by simp [none_writable]
+
+theorem pair_placed : Placed [] [] pair :=
+  ⟨rfl, by simp, by decide, by decide⟩
+
+theorem pair_links : ∃ L, Link.link (placedComps [] [] ++ pair) "__vcc_env_ret" = .ok L :=
+  LinkOk.link_ok (units := []) (ours := []) ⟨by simp, by simp, by simp, by simp, by simp [none_defined],
+    by simp [none_defined], by simp, by simp, by simp, by simp, by simp, by simp, by simp⟩ pair_fit
+    pair_placed.2.2.1 pair_placed.2.2.2
 
 end VerifiedCC.Tests.LinkConjunct
