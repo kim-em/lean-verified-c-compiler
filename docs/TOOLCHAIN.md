@@ -68,9 +68,11 @@ is not available on every runner.
 ## Host tools
 
 The milestone-1 driver delegates preprocessing, assembly and linking to the
-host `gcc` (and through it `as` and `ld`). For C input, `lean-c-frontend`
-runs the host `gcc` as its external preprocessor, as its
-`docs/PREPROCESSING.md` specifies. The pinned host toolchain is that of
+host `gcc` (and through it `as` and `ld`), and explicit preprocessing
+(`-E`, `-M`) to the host `gcc` as well. For C intake, `lean-c-frontend`
+preprocesses with the preprocessor `CFrontend.Options.cpp` selects (its
+built-in one by default at the pinned revision; `docs/PREPROCESSING.md`
+there), and the driver probes the host `gcc` for the host environment. The pinned host toolchain is that of
 the benchmark machine, Amazon Linux 2023: GCC 11.5, binutils 2.41 and
 glibc 2.34 (decision 43; exact versions in `docs/BENCHMARKS.md`). It stays
 authoritative. Hosted CI is a drift detector for it: the `ci.yml` job
@@ -80,7 +82,9 @@ runs on `ubuntu-latest` in a container of the official Docker Hub
 (the build of 2026-12-14, read from the registry on 2026-12-17), with
 everything from its apt archive: `gcc-11` as `gcc`, `cc` and `cpp`
 (symbolic links in `/usr/local/bin`; the image has no other gcc),
-binutils, Meson 1.3.2, Clang 18, Python 3.12 (`scripts/check-axioms.sh`
+binutils, Meson 1.3.2, Clang 18 with its sanitizer runtimes
+(`libclang-rt-18-dev`; the job checks that MSan and ASan/UBSan programs
+link and run), Python 3.12 (`scripts/check-axioms.sh`
 needs `tomllib`), and `tzdata`, for the `/etc/localtime` that
 lean-c-frontend's built-in preprocessor, its default at the pinned
 revision (`CFrontend.Options.cpp`), reads for `__DATE__` and `__TIME__`

@@ -120,7 +120,8 @@ verified subset, and, last, the summary `lean-cc: N of M C inputs
 rejected` (`harness.subset_reason`; no path or `#line` name can turn a
 failure into a rejection). One case fails closed on purpose: a refusal
 located at a `#line` name that starts with the input's path and `: ` is
-a checker error, since its message cannot be told from the path. Those are the driver's refusals of a unit that lean-c-frontend
+a checker error, since its message cannot be told from the path; so is
+one at a `#line` name holding a newline, which lean-cc prints raw. Those are the driver's refusals of a unit that lean-c-frontend
 accepted (`Driver/Frontend.lean`, `frontendSlice`: a folded `%`, a
 pointer that may be converted to `_Bool` in a static initialiser, an
 overflowing constant), which are not printed as diagnostics. The

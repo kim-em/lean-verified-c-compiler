@@ -64,7 +64,7 @@ jobs:
           apt-get update -q
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates curl git gcc-11 libc6-dev binutils make python3 file unzip xz-utils zstd \
-            autoconf automake cmake meson ninja-build pkg-config shellcheck clang tzdata acl time
+            autoconf automake cmake meson ninja-build pkg-config shellcheck clang libclang-rt-18-dev tzdata acl time
           # GCC 11 under the plain names every test and lean-cc itself use
           # (/usr/local/bin comes first on PATH); the image has no other gcc.
           for t in gcc gcc-ar gcc-nm gcc-ranlib; do ln -s "/usr/bin/$t-11" "/usr/local/bin/$t"; done
@@ -87,6 +87,12 @@ jobs:
           ldd --version
           clang --version
           python3 --version
+          # The sanitizer runtimes (libclang-rt-18-dev, only recommended by
+          # clang): the harness drops a sanitizer it cannot build with, so
+          # check here that clang's MSan and ASan/UBSan link and run.
+          printf 'int main(void) { return 0; }\n' > /tmp/san.c
+          clang -fsanitize=memory /tmp/san.c -o /tmp/san-msan && /tmp/san-msan
+          clang -fsanitize=address,undefined /tmp/san.c -o /tmp/san-asan && /tmp/san-asan
 
       - uses: actions/checkout@v4
 

@@ -287,7 +287,9 @@ def is_driver_refusal(st, err, path=None):
     of a tool it runs."""
     text = err.decode(errors="replace") if isinstance(err, bytes) else err
     # Split on newlines only: a file name may hold \v, \f or U+2028,
-    # which splitlines would treat as line breaks.
+    # which splitlines would treat as line breaks. (A #line name holding
+    # a newline, which lean-cc prints raw, splits its refusal in two: a
+    # checker error, failing closed.)
     lines = [l for l in text.split("\n") if l.strip()]
     if st != 1 or len(lines) < 2 or not DRIVER_REFUSED.match(lines[-1]):
         return False
