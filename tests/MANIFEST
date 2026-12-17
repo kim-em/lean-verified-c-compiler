@@ -1,10 +1,12 @@
 # tests/MANIFEST -- licence manifest for fetched third-party inputs
 # SPDX-License-Identifier: Apache-2.0
 #
-# Every third-party input used by this repository's tests and benchmarks
-# (programs, test suites, benchmarks, generators and their runtime headers)
-# has exactly one record here. Nothing listed here is committed to this
-# repository: it is fetched at test time, at the pinned revision, and
+# Every third-party input used by this repository's tests, benchmarks and
+# software tracker (programs, test suites, benchmarks, generators and their
+# runtime headers, and the tracker's package sources) has exactly one
+# record here. Nothing listed here is committed to this repository: it is
+# fetched at test time (or, for the tracker, at collection time), at the
+# pinned revision, and
 # checked against the sha256 checksums below. CI redistributes nothing.
 #
 # This file is also the machine-readable input of bench/fetch.sh, which is
@@ -17,9 +19,10 @@
 #   - Every other line is "key: value". Keys marked (*) may repeat.
 #       kind:              "bench" (an input of the benchmarks) or "tool"
 #                          (an input of another job: a tool it runs, whose
-#                          licence files only are fetched, or a test
-#                          suite such as c-testsuite); exactly one per
-#                          record.
+#                          licence files only are fetched, a test suite
+#                          such as c-testsuite, or the sources the
+#                          software tracker compiles, docs/TRACKER.md);
+#                          exactly one per record.
 #                          bench/fetch.sh with no record names processes
 #                          only the "bench" records; bench/run.sh verifies
 #                          the records its workloads use and refuses any
@@ -135,9 +138,9 @@ kind: bench
 upstream: https://www.sqlite.org
 revision: release 3.55.0 (sqlite-amalgamation-3550000.zip and the matching sqlite-src-3550000.zip)
 licence: blessing
-licence-evidence: sqlite-src-3550000/LICENSE.md ("SQLite Is Public Domain"; covers src/, test/ and everything that ends up in sqlite3.c/sqlite3.h); public-domain header comment ("The author disclaims copyright to this source code") in sqlite3.c, sqlite3.h and test/speedtest1.c; https://sqlite.org/copyright.html. SPDX id "blessing" is the SQLite blessing/public-domain dedication.
+licence-evidence: sqlite-src-3550000/LICENSE.md ("SQLite Is Public Domain"; covers src/, test/, everything that ends up in sqlite3.c/sqlite3.h and "All of the code used to compile the command-line interface", the amalgamation's shell.c); public-domain header comment ("The author disclaims copyright to this source code") in sqlite3.c, sqlite3.h, shell.c and test/speedtest1.c; https://sqlite.org/copyright.html. SPDX id "blessing" is the SQLite blessing/public-domain dedication.
 redistributed: nothing; fetched at test time by bench/fetch.sh
-used-by: bench/run.py workload "sqlite-speedtest1" and the compile-time measurement on sqlite3.c
+used-by: bench/run.py workload "sqlite-speedtest1", the compile-time measurement on sqlite3.c, and scripts/tracker/programs.toml program "sqlite3-shell" (shell.c with sqlite3.c; the software tracker, docs/TRACKER.md)
 note: sqlite.org publishes SHA3-256 checksums on its download page; they match: amalgamation d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214, src 1f452f4ec87773effe57e6cb21a437383b90837d4ad68873de3cecca3c193f0f.
 note: Only test/speedtest1.c and LICENSE.md are used from the source release.
 fetch: c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782 sqlite-amalgamation-3550000.zip https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip
@@ -304,7 +307,7 @@ licence-evidence: nauty2_9_3/COPYRIGHT (categories A to G of the package's files
 redistributed: nothing; fetched by "bench/fetch.sh nauty" in the tracker workflow and local collect runs only
 used-by: scripts/tracker/programs.toml program "nauty-geng" (the software tracker, docs/TRACKER.md)
 note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
-note: The release's nauty.h and gtools.h are already configured for a POSIX host, so no configure script is run; geng is built from its sources with -DMAXN=WORDSIZE -DWORDSIZE=32 for every unit. The release's makefile gives those flags (W1) to geng.c, nauty.c, nautil.c and naugraph.c but builds gtools.c and schreier.c (gtoolsW, schreierW) with -DWORDSIZE=32 alone and naurng.c (naurng) with neither, so schreier.c here uses fixed-size work arrays where the release's build allocates them: a deliberate difference (one set of flags per row), which changes that unit's code and timings.
+note: The release's nauty.h and gtools.h are already configured for a POSIX host, so no configure script is run; geng is built from its sources with -DMAXN=WORDSIZE -DWORDSIZE=32 for every unit. The release's makefile.basic and makefile.in (the archive's makefile is a stub that says to run configure) give those flags (W1) to geng.c, nauty.c, nautil.c and naugraph.c but builds gtools.c and schreier.c (gtoolsW, schreierW) with -DWORDSIZE=32 alone and naurng.c (naurng) with neither, so schreier.c here uses fixed-size work arrays where the release's build allocates them, and gtools.c gains its MAXN size checks: a deliberate difference (one set of flags per row), which changes that unit's code and timings.
 fetch: 9fc4edae04f88a0f5883985be3b39cf7f898fd6cc96e96b9ee25452743cc1b5b nauty2_9_3.tar.gz https://users.cecs.anu.edu.au/~bdm/nauty/nauty2_9_3.tar.gz
 unpack: nauty2_9_3.tar.gz
 select: e7e1cb03b4962e46e38084f24ef134dd7582a7f9e19e9cd81145ed6c71bea51c nauty2_9_3/COPYRIGHT
@@ -336,7 +339,7 @@ kind: tool
 upstream: https://sourceware.org/glibc/
 revision: git c3a3a9808ad3ab4a3336836833f83288b672ccbf (tag glibc-2.44; the files are those of the glibc-2.44.tar.gz release, compared byte for byte)
 licence: LGPL-2.1-or-later AND SunPro
-licence-evidence: the headers of s_floor.c, s_trunc.c and s_round.c (the GNU Lesser General Public License, "version 2.1 of the License, or (at your option) any later version") and of s_ceil.c, s_rint.c, s_fabs.c and s_copysign.c (the Sun Microsystems fdlibm notice, "Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice is preserved"), with COPYING.LESSERv2 (the LGPL 2.1 text) and LICENSES ("Files from Sun fdlibm are copyright Sun Microsystems, Inc."), read by hand for the licence only; checksums below
+licence-evidence: the headers of s_floor.c, s_trunc.c and s_round.c (the GNU Lesser General Public License, "version 2.1 of the License, or (at your option) any later version") and of s_floor.c (which also keeps the fdlibm notice of the version it is based on), s_ceil.c, s_rint.c, s_fabs.c and s_copysign.c (the Sun Microsystems fdlibm notice, "Permission to use, copy, modify, and distribute this software is freely granted, provided that this notice is preserved"), with COPYING.LESSERv2 (the LGPL 2.1 text) and LICENSES ("Files from Sun fdlibm are copyright Sun Microsystems, Inc."), read by hand for the licence only; checksums below
 redistributed: nothing; fetched by "bench/fetch.sh glibc-libm" in the tracker workflow and local collect runs only
 used-by: scripts/tracker/programs.toml program "glibc-libm" (the software tracker, docs/TRACKER.md)
 note: kind tool, not bench: tracker input. A compile input only. Under the clean-room rule of docs/TRACKER.md (*Packages*) these files are not reference material for lean-cc's design, semantics or runtime, and nobody working on those reads them for it; only their #include lines and the names they use were read, to write the interface-only stand-ins in scripts/tracker/packages/glibc-libm/include.
@@ -356,7 +359,7 @@ kind: tool
 upstream: https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git
 revision: git adc218676eef25575469234709c2d87185ca223a (tag v6.12; the files from GitHub's mirror, compared byte for byte with git.kernel.org's)
 licence: GPL-2.0-only AND Zlib
-licence-evidence: the SPDX tags "GPL-2.0" of lib/sort.c, lib/list_sort.c, lib/crc32defs.h, lib/gen_crc32table.c, include/linux/sort.h, list_sort.h and crc32poly.h; lib/crc32.c's header ("licensed under the GNU General Public License, Version 2"); COPYING (files without a tag are under the GPL version 2 only); the zlib licence text in include/linux/zlib.h, to which lib/zlib_inflate's inffast.c, inffast.h, inflate.c, inflate.h, inftrees.c, inftrees.h and infutil.h and include/linux/zutil.h and zconf.h refer ("For conditions of distribution and use, see copyright notice in zlib.h"); lib/zlib_inflate/infutil.c carries no notice or tag, and inffixed.h only says it is a generated table (by makefixed()), so for those two the evidence is COPYING's rule for files without a tag; and LICENSES/preferred/GPL-2.0, read by hand for the licence only; checksums below
+licence-evidence: the SPDX tags "GPL-2.0" of lib/sort.c, lib/list_sort.c, lib/crc32defs.h, lib/gen_crc32table.c, include/linux/sort.h, list_sort.h and crc32poly.h; lib/crc32.c's header ("licensed under the GNU General Public License, Version 2"), to which include/linux/crc32.h refers ("See linux/lib/crc32.c for license and changes"); COPYING ("The Linux Kernel is provided under: SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note", "All contributions to the Linux Kernel are subject to this COPYING file"; it points to Documentation/process/license-rules.rst, not fetched, for more details); the zlib licence text in include/linux/zlib.h, to which lib/zlib_inflate's inffast.c, inffast.h, inflate.c, inflate.h, inftrees.c, inftrees.h and infutil.h and include/linux/zutil.h and zconf.h refer ("For conditions of distribution and use, see copyright notice in zlib.h"); lib/zlib_inflate/infutil.c carries no notice or tag, and inffixed.h only says it is a table generated by zlib's makefixed(), so for those two the evidence is COPYING's statement that the kernel, all its contributions included, is provided under GPL-2.0 (with the syscall note, which concerns user space's use of the kernel's interfaces, not these files); and LICENSES/preferred/GPL-2.0, read by hand for the licence only; checksums below
 redistributed: nothing; fetched by "bench/fetch.sh linux-lib" in the tracker workflow and local collect runs only
 used-by: scripts/tracker/programs.toml program "linux-lib" (the software tracker, docs/TRACKER.md)
 note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*). The kernel headers the files include, other than those fetched here, are stood in for by scripts/tracker/packages/linux/include, written from the interface the files use.

@@ -168,12 +168,13 @@ root = "nauty/unpacked/nauty2_9_3"
 srcs = ["geng.c", "gtools.c", "nauty.c", "nautil.c", "naugraph.c", "schreier.c",
         "naurng.c"]
 incs = ["."]
-# The release's makefile gives these (W1) to geng.c, nauty.c, nautil.c and
-# naugraph.c, but builds gtools.c and schreier.c with -DWORDSIZE=32 alone
-# (gtoolsW, schreierW) and naurng.c with neither (naurng). A row has one set of flags, so here every unit
-# gets both: schreier.c then uses fixed-size work arrays where the
-# release's build allocates them, a deliberate difference in that unit's
-# code and timings (tests/MANIFEST, [nauty]).
+# The release's makefile.basic and makefile.in give these (W1) to geng.c,
+# nauty.c, nautil.c and naugraph.c, but build gtools.c and schreier.c
+# with -DWORDSIZE=32 alone (gtoolsW, schreierW) and naurng.c with neither
+# (naurng). A row has one set of flags, so here every unit gets both:
+# schreier.c then uses fixed-size work arrays where the release's build
+# allocates them, and gtools.c gains its MAXN size checks, a deliberate
+# difference in those units' code and timings (tests/MANIFEST, [nauty]).
 defs = ["-DMAXN=WORDSIZE", "-DWORDSIZE=32"]
 link = true
 run = true
@@ -187,8 +188,10 @@ kind = "software"
 record = "quake"
 root = "quake/unpacked/Quake-bf4ac424ce754894ac8f1dae6a3981954bc9852d/WinQuake"
 # WinQuake with the null system, video, sound, CD, input and network
-# drivers. Its headers make tentative definitions of variables, one per
-# unit that includes them (C17 6.9p5 allows one), so every unit is compiled with
+# drivers. Its headers make tentative definitions of variables, in every
+# unit that includes them: each unit's becomes a definition (C17 6.9.2p2),
+# more than the one external definition C17 6.9p5 allows in the whole
+# program, so every unit is compiled with
 # -fcommon (each compiler is given it): gcc and clang link it; lean-cc
 # rejects the option by design, which the page shows as the `common`
 # unblocker. Not run: without game data it stops at startup.
@@ -207,8 +210,10 @@ srcs = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c",
         "zone.c", "net_vcr.c"]
 incs = ["."]
 # The one definition the null build lacks (isDedicated), and chase.c
-# compiled with a declaration of the world.c function it calls undeclared
-# (chase-unit.c, which includes it).
+# compiled through chase-unit.c, which includes it with its undeclared
+# call to world.c's SV_RecursiveHullCheck renamed, by a macro, to a
+# wrapper declared there with a prototype and defined in glue.c, where
+# SV_RecursiveHullCheck's real prototype converts the arguments.
 repo_srcs = ["scripts/tracker/packages/quake/chase-unit.c", "scripts/tracker/packages/quake/glue.c"]
 defs = ["-fcommon"]
 libs = ["-lm"]

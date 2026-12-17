@@ -7,10 +7,12 @@
  * allow (6.5.2.2: no implicit declarations; Clang 16 and later reject it
  * in GNU C17 mode), and passes integer constants for its float
  * parameters. Here the call is renamed, by a macro, to
- * tracker_hull_check, declared before chase.c with a prototype of
- * compatible parameter types, and defined in glue.c, which calls
- * SV_RecursiveHullCheck through its real prototype; so the arguments are
- * converted as the definition expects. Written from world.c's prototype
+ * tracker_hull_check, declared before chase.c with a prototype (its
+ * float parameters convert the integer constants; its void * parameters
+ * take chase.c's hull_t * and trace_t * arguments, converted as C17
+ * 6.3.2.3p1 allows), and defined in glue.c, which converts them back and
+ * calls SV_RecursiveHullCheck through its real prototype; so the
+ * arguments reach the definition as it expects. Written from world.c's prototype
  * alone; no code was copied from Quake.
  */
 int tracker_hull_check(void *hull, int num, float p1f, float p2f, float *p1, float *p2, void *trace);

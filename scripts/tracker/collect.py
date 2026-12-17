@@ -6,7 +6,8 @@ gcc and clang and record what happened (docs/TRACKER.md).
 For each program of scripts/tracker/programs.toml and each optimisation
 level, every source is compiled separately with -c by each compiler, and
 timed. Where every unit compiles and the program links, it is linked; a
-classic is also run, and its output is compared with gcc -O1's. lean-cc's
+row with `run = true` (a classic, or a package row such as sqlite3-shell)
+is also run, and its output is compared with gcc -O1's. lean-cc's
 diagnostics at -O1 (the "... [CODE]" error lines) are recorded, with their
 locations relative to the program's record. The inputs come from
 bench/fetch.sh's cache ($BENCH_CACHE, default .cache/bench), which is
@@ -448,26 +449,19 @@ BACKEND_REFUSAL = re.compile(
     r"\(docs/DRIVER\.md, Code-generation settings\)", re.S)
 
 
-def option_spellings(argv):
-    """The ways the driver quotes ARGV's options in a refusal: each
-    argument as given, an alias in the one spelling the driver keeps
-    (Driver/Args.lean: `--pedantic-errors` is `-pedantic-errors`), and an
-    option with a separate operand as one string, the two words joined by
-    a space (`-D N`, Driver/Frontend.lean, macroArgIn?; `-Xpreprocessor
-    -m32`, `-Xassembler --32`, `-Xlinker -r`, Driver/Args.lean). Any
-    option followed by another argument gives that spelling: the refusal
-    still has to quote those two adjacent arguments. `--sysroot V` and
-    `-B V` the driver rewrites as one word, `--sysroot=V` and `-BV`
-    (Driver/Args.lean), and quotes that way."""
-    out = list(argv)
-    alias = {"--pedantic-errors": "-pedantic-errors", "--pedantic": "-pedantic"}
-    out += [alias[a] for a in argv if a in alias]
-    out += [f"{a} {v}" for a, v in zip(argv, argv[1:]) if a.startswith("-")]
-    # (An empty -B operand stays a separate word; an empty --sysroot is
-    # `--sysroot=`.)
-    out += [f"--sysroot={v}" if a == "--sysroot" else f"-B{v}"
-            for a, v in zip(argv, argv[1:]) if a == "--sysroot" or (a == "-B" and v)]
-    return out
+# The spellings the driver rewrites before it quotes them in a refusal
+# (Driver/Args.lean, Driver/Frontend.lean): an alias (`--pedantic-errors`
+# is `-pedantic-errors`) and an option whose operand is the next argument
+# (`-D N` is quoted as '-D N', `--sysroot V` as '--sysroot=V'). A row of
+# programs.toml gives an option in the spelling the driver quotes, joined
+# (`-DN`, `--sysroot=V`, `-Wp,X` for `-Xpreprocessor X`), so that a
+# refusal names one of the row's arguments as written; the collector
+# refuses the others rather than modelling the driver's rewriting.
+REWRITTEN_OPTIONS = frozenset([
+    "--pedantic-errors", "--pedantic", "-D", "-U", "-I", "-include", "-imacros", "-isystem", "-iquote",
+    "-idirafter", "-iprefix", "-iwithprefix", "-iwithprefixbefore", "-isysroot", "-imultilib",
+    "-Xpreprocessor", "-Xassembler", "-Xlinker", "--sysroot", "-B", "-MF", "-MT", "-MQ", "-T", "-u",
+    "-z", "-o", "-x", "--param"])
 
 
 def terminal_option_refusal(lines, argv):
@@ -476,7 +470,7 @@ def terminal_option_refusal(lines, argv):
     (the refusal's text, its lines), or None."""
     while lines and not lines[-1].strip():
         lines = lines[:-1]
-    for n in sorted({a.count("\n") + 1 for a in option_spellings(argv)}):
+    for n in sorted({a.count("\n") + 1 for a in argv}):
         if n <= len(lines) and option_refusal("\n".join(lines[-n:]), argv):
             return "\n".join(lines[-n:]), lines[-n:]
     return None
@@ -484,9 +478,8 @@ def terminal_option_refusal(lines, argv):
 
 def option_refusal(line, argv):
     """Whether LINE is the driver's refusal of one of ARGV's options: by
-    its own spelling (option_spellings), or (the verified backend's) by
-    its setting's."""
-    for a in option_spellings(argv):
+    its own spelling, or (the verified backend's) by its setting's."""
+    for a in argv:
         head = f"lean-cc: '{a}' is not supported"
         # LINE spans lines only as far as the argument does (a path with a
         # newline); the reason after it is one line. The reason follows
@@ -656,7 +649,7 @@ def redact_arg(a, roots):
 
 def redact_args(text, argv, roots):
     """TEXT with each of ARGV's arguments quoted in it ('A') redacted."""
-    for a in sorted(set(option_spellings(argv)), key=len, reverse=True):
+    for a in sorted(set(argv), key=len, reverse=True):
         if a.startswith("-") and "/" in a:
             text = text.replace(f"'{a}'", f"'{redact_arg(a, roots)}'")
     return text
@@ -831,6 +824,10 @@ class Program:
             if self.gen_srcs and not self.gen:
                 raise SystemExit(f"collect: {self.name}: gen_srcs without a generation step (gen)")
             self.defs = list(spec.get("defs", []))
+            bad = [d for d in self.defs if d in REWRITTEN_OPTIONS]
+            if bad:
+                raise SystemExit(f"collect: {self.name}: give '{bad[0]}' joined to its operand, in the spelling "
+                                 "lean-cc quotes (-DN, --sysroot=V, -Wp,X; REWRITTEN_OPTIONS)")
             self.flags_str = False
             self.libs = list(spec.get("libs", []))
             self.link = bool(spec.get("link", False))
@@ -852,14 +849,12 @@ class Program:
         compiler. None, or why it failed."""
         if not self.gen:
             return None
-        # A directory of its own: under a name no row's build directory
-        # (TMP/NAME, NAME without a dot) can have, `foo-generated` a row's
-        # name or not.
-        gendir = tempfile.mkdtemp(dir=tmp, prefix=".gen-")
+        gendir = os.path.join(tmp, self.name + "-generated")
         # A step must stay waitable (waitid below): an inherited ignored
         # SIGCHLD would have the kernel reap it at exit.
         if signal.getsignal(signal.SIGCHLD) == signal.SIG_IGN:
             signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+        os.makedirs(gendir)
         env = dict(os.environ, CC=gcc)
         g = os.path.join(REPO, self.gen[0])
         # Published (results.json, the program page): the step's path in
@@ -888,16 +883,20 @@ class Program:
             # The leader is waited for without being reaped (WNOWAIT), so
             # its PID, the group's ID, cannot be reused before the group is
             # signalled; only then is it reaped.
-            # A signal stays held through the wait and the cleanup, so that
-            # it cannot cut the group's kill and reap short; the wait ends
-            # as soon as one is held, and it is acted on once the step is
-            # reaped.
             deadline = time.monotonic() + TIMEOUT
             timed_out = True
             try:
-                while time.monotonic() < deadline and _CANCEL["pending"] is None:
+                _CANCEL["defer"] = False
+                if _CANCEL["pending"] is not None:
+                    raise SystemExit(128 + _CANCEL["pending"])
+                while True:
                     if os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
                         timed_out = False
+                        break
+                    # The status is checked once more at the deadline: a
+                    # step that exited during the last sleep has not timed
+                    # out.
+                    if time.monotonic() >= deadline:
                         break
                     time.sleep(0.02)
             finally:
@@ -906,9 +905,6 @@ class Program:
                 except (ProcessLookupError, PermissionError):
                     pass
                 p.wait()
-                _CANCEL["defer"] = False
-            if _CANCEL["pending"] is not None:
-                raise SystemExit(128 + _CANCEL["pending"])
             if timed_out:
                 return f"{shown}: TimeoutExpired"
             if p.returncode != 0:
@@ -1009,6 +1005,12 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
                 d.append(dict(code=OPTION_CODE, message=publish_option_refusal(opt[0], cmd, prog.roots)))
             o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
+        if lean:
+            # Whether one of the unit's own reasons has a code, recorded
+            # before the program's diagnostics are deduplicated: a unit
+            # refused without one gives its program an unknown reason
+            # (generate.py, reasons).
+            res["units"][unit]["coded"] = any(x.get("code") for x in d)
         res["compile_seconds"] += best
         if rc != 0 or failed:
             ok = False
@@ -1116,7 +1118,7 @@ def main(argv=None):
     ap.add_argument("--levels", default=",".join(LEVELS))
     ap.add_argument("--reps", type=int, default=1, help="compiles per unit; the fastest is kept")
     ap.add_argument("--run-reps", type=int, default=5,
-                    help="timed runs of each classic that runs correctly; the median is kept (0: none)")
+                    help="timed runs of each row with run = true that runs correctly; the median is kept (0: none)")
     ap.add_argument("--only", help="comma-separated program names")
     ap.add_argument("--programs", default=os.path.join(HERE, "programs.toml"))
     ap.add_argument("--no-verify", action="store_true",
@@ -1339,8 +1341,8 @@ _CANCEL = {"defer": False, "pending": None}
 def _terminate(signum, _frame):
     """SIGTERM, SIGHUP or SIGINT: unwind as an exit, so that every `finally` runs
     (a generation step's process group, in its own session, is killed;
-    the scratch directory is removed). Held while a step is launched, run,
-    killed and reaped, and acted on once it is reaped."""
+    the scratch directory is removed). Held, while a step is being
+    launched, until the code that will kill it owns it."""
     if _CANCEL["defer"]:
         _CANCEL["pending"] = signum
         return

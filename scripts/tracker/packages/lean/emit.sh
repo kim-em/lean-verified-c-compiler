@@ -26,7 +26,9 @@
 #                      static libraries it needs (libc++, libc++abi, GMP
 #                      and libuv by path, those the toolchain ships),
 #                      then -lpthread -ldl -lm
-# Every compiler's row uses the same C and the same libraries.
+# Every compiler's row uses the same C and the same libraries. Written
+# from lean's command-line interface: nothing was copied from Lean's
+# sources.
 set -euo pipefail
 root=$1 gen=$2 name=$3
 case "$name" in *[!a-z0-9_]*|"") echo "emit.sh: bad program name '$name'" >&2; exit 2 ;; esac

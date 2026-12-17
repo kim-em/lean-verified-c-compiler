@@ -5,9 +5,12 @@
  * iterations, in double arithmetic, printed with putchar (software
  * tracker, docs/TRACKER.md).
  *
- * The floats demo: its only construct outside lean-cc's intake is the
- * floating type double. No string literal is used and no variadic
- * function is called.
+ * The floats demo: its only constructs outside lean-cc's intake are
+ * floating ones (the type double, its constants and its operations,
+ * comparisons included). No string literal is used and no variadic
+ * function is called. Until the intake's refusal of a floating
+ * comparison names its type (it names none today), the tracker also
+ * shows aggregates for it (docs/TRACKER.md, Unblockers).
  *
  * Every value is computed with + - * / and compared with >, and the
  * picture is the same at every optimisation level and with every compiler

@@ -101,7 +101,9 @@ static void test_sort(void)
 	for (i = 0; i < N; i++) {
 		if (i > 0 && a[i - 1] > a[i])
 			ok = 0;
-		h = mix(h, (unsigned long)(a[i] + 500));
+		/* Converted, not offset: a corrupted value near INT_MAX must
+		 * not overflow (C17 6.5p5). */
+		h = mix(h, (unsigned long)(unsigned)a[i]);
 	}
 	printf("sort: %d ints, ordered %d, min %d, max %d, checksum %lu\n", N, ok, a[0], a[N - 1], h);
 	if (!ok)
@@ -119,7 +121,9 @@ static void test_sort(void)
 		if (i > 0 && (r[i - 1].key < r[i].key ||
 			      (r[i - 1].key == r[i].key && r[i - 1].seq > r[i].seq)))
 			ok = 0;
-		if (r[i].pad != r[i].seq * 7 + 3)
+		/* The range first, so that a corrupted seq cannot overflow
+		 * seq * 7 + 3 (C17 6.5p5). */
+		if (r[i].seq < 0 || r[i].seq >= M || r[i].pad != r[i].seq * 7 + 3)
 			ok = 0;
 		h = mix(h, (unsigned long)r[i].key * 1000UL + (unsigned long)r[i].seq);
 	}
@@ -142,6 +146,8 @@ static void test_sort(void)
 	for (i = 0; i < M; i++) {
 		if (i > 0 && w[i - 1] > w[i])
 			ok = 0;
+		/* A fingerprint, with the order check: most corruptions
+		 * change it, not every one. */
 		h = mix(h, (unsigned long)(w[i] % 4294967291u));
 	}
 	printf("sort: %d 8-byte keys, ordered %d, checksum %lu\n", M, ok, h);
@@ -162,7 +168,8 @@ static void test_sort(void)
 		int j;
 		if (i > 0 && memcmp(k5[i - 1].b, k5[i].b, 5) > 0)
 			ok = 0;
-		/* Every byte, so a swap that corrupts any is seen. */
+		/* Every byte goes into the fingerprint, so most corruptions
+		 * of any byte change it (not every one: it is a checksum). */
 		for (j = 0; j < 5; j++)
 			h = mix(h, (unsigned long)k5[i].b[j]);
 	}
@@ -195,6 +202,8 @@ static void test_list_sort(void)
 {
 	enum { N = 1500 };
 	static struct item items[N];
+	static int key0[N];
+	static unsigned char seen[N];
 	struct list_head head, *p;
 	unsigned long h = 0;
 	int i, n = 0, ok = 1, prev_key = -1, prev_seq = -1, back = 1, closed;
@@ -202,6 +211,7 @@ static void test_list_sort(void)
 	head.next = head.prev = &head;
 	for (i = 0; i < N; i++) {
 		items[i].key = (int)(lcg() % 97);
+		key0[i] = items[i].key;
 		items[i].seq = i;
 		/* Append at the tail. */
 		items[i].node.prev = head.prev;
@@ -212,14 +222,25 @@ static void test_list_sort(void)
 	list_sort(NULL, &head, cmp_item);
 	/* Each node's prev link: the first's (to HEAD) here, the others' and
 	 * HEAD's through p->next->prev below. */
-	if (head.next->prev != &head)
+	/* A null link is checked before it is followed (C17 6.5.3.2p4): it
+	 * ends the walk as a failure. */
+	if (head.next == NULL || head.next->prev != &head)
 		back = 0;
 	/* At most N nodes, so a chain that cycles without returning to HEAD
 	 * ends the walk; the N-th node's next must then be HEAD. */
-	for (p = head.next; p != &head && n < N; p = p->next) {
+	for (p = head.next; p != NULL && p != &head && n < N; p = p->next) {
 		struct item *it = ITEM_OF(p);
 		if (it->key < prev_key || (it->key == prev_key && it->seq < prev_seq))
 			ok = 0;
+		/* Each node is one of the originals, once, with its own key. */
+		if (it->seq < 0 || it->seq >= N || seen[it->seq] || key0[it->seq] != it->key)
+			ok = 0;
+		else
+			seen[it->seq] = 1;
+		if (p->next == NULL) {
+			back = 0;
+			break;
+		}
 		if (p->next->prev != p)
 			back = 0;
 		prev_key = it->key;
@@ -275,6 +296,12 @@ static void test_crc32(void)
 		       (unsigned long)crc32_le(0u, buf + i, LEN - 2 * i),
 		       (unsigned long)crc32_be(0u, buf + i, LEN - 2 * i),
 		       (unsigned long)__crc32c_le(~0u, buf + i, LEN - 3 * i));
+	/* At the aligned start, every tail length after the eight-byte
+	 * steps, 0 to 7 (LEN is 7 modulo 8). */
+	for (i = 0; i < 8; i++)
+		printf("crc32 of %lu bytes: le %08lx be %08lx c %08lx\n", (unsigned long)(LEN - i),
+		       (unsigned long)crc32_le(0u, buf, LEN - i), (unsigned long)crc32_be(0u, buf, LEN - i),
+		       (unsigned long)__crc32c_le(~0u, buf, LEN - i));
 }
 
 /* --- zlib_inflate --------------------------------------------------- */
@@ -286,8 +313,8 @@ static void test_inflate(void)
 	unsigned char *out = (unsigned char *)(void *)&out_words + GUARD;
 	static unsigned char chunked[INFLATED_LEN + 64];
 	z_stream strm;
-	size_t got = 0;
-	int n, rc, calls = 0, same;
+	size_t got = 0, used = 0;
+	int n, rc, calls = 0, same, cursors = 1;
 	unsigned long crc;
 
 	n = zlib_inflate_blob(out, OUT_LEN, raw_deflate, sizeof raw_deflate);
@@ -315,23 +342,37 @@ static void test_inflate(void)
 		failed = 1;
 		return;
 	}
-	strm.next_in = zlib_stream;
-	strm.avail_in = 0;
+	/* The offsets come from the lengths offered and left, and the
+	 * returned cursors are compared with the addresses they give, not
+	 * subtracted (C17 6.5.6p9 needs both in one array). */
 	do {
-		size_t used = (size_t)(strm.next_in - zlib_stream);
-		size_t left = sizeof zlib_stream - used;
-		strm.avail_in = left < 37 ? (unsigned)left : 37u;
-		/* At most 61 bytes, and never past the end of CHUNKED. */
+		size_t left = sizeof zlib_stream - used, room = sizeof chunked - got;
+		/* At most 37 bytes in and 61 out, never past either end. */
+		unsigned in_n = left < 37 ? (unsigned)left : 37u, out_n = room < 61 ? (unsigned)room : 61u;
+		strm.next_in = zlib_stream + used;
+		strm.avail_in = in_n;
 		strm.next_out = chunked + got;
-		strm.avail_out = sizeof chunked - got < 61 ? (unsigned)(sizeof chunked - got) : 61u;
+		strm.avail_out = out_n;
 		rc = zlib_inflate(&strm, Z_SYNC_FLUSH);
-		got = (size_t)(strm.next_out - chunked);
 		calls++;
+		if (strm.avail_in > in_n || strm.avail_out > out_n) {
+			cursors = 0;
+			break;
+		}
+		used += in_n - strm.avail_in;
+		got += out_n - strm.avail_out;
+		if (strm.next_in != zlib_stream + used || strm.next_out != chunked + got) {
+			cursors = 0;
+			break;
+		}
 	} while (rc == Z_OK && got < sizeof chunked && calls < 1000);
 	same = n > 0 && n <= OUT_LEN && got == (size_t)n && memcmp(out, chunked, got) == 0;
-	printf("zlib_inflate in chunks: status %d after %d calls, %lu bytes, same as the blob %d, total_out %lu\n",
-	       rc, calls, (unsigned long)got, same, (unsigned long)strm.total_out);
-	if (rc != Z_STREAM_END || !same || strm.total_out != got)
+	printf("zlib_inflate in chunks: status %d after %d calls, %lu bytes, same as the blob %d, total_out %lu, "
+	       "input consumed %d, cursors %d\n", rc, calls, (unsigned long)got, same, (unsigned long)strm.total_out,
+	       used == sizeof zlib_stream, cursors);
+	/* The whole stream is consumed: an early end with input left over
+	 * is a failure even when the output matches. */
+	if (rc != Z_STREAM_END || !same || strm.total_out != got || used != sizeof zlib_stream || !cursors)
 		failed = 1;
 	zlib_inflateEnd(&strm);
 	free(strm.workspace);
