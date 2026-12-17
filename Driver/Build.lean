@@ -964,8 +964,7 @@ carried out as asked (PR 21's sixth review), given which names are
 directories (`isDir`): the linker derives some of its auxiliary outputs
 from its `-o`, which is then the staging name, not the published one. A
 link map named by a directory (`-Wl,-Map=DIR`, which GNU ld writes to
-`DIR/OUT.map`; a name ending with `/` of no directory, which ld cannot
-open, is refused as such) or with `%` (`OUT` substituted), the dependency file
+`DIR/OUT.map`) or with `%` (`OUT` substituted), the dependency file
 (`--dependency-file`, whose make rule names `OUT` as its target) and
 `--force-exe-suffix` (which writes `OUT.exe`) are refused; a map named
 explicitly by a file is not affected. The forwarded words are those the
@@ -975,11 +974,7 @@ def stagedLinkProblem (o : Options) (isDir : String → Bool) : Option String :=
   as.findSome? fun
     | .opt s (some v) ws =>
       let src := " ".intercalate ws
-      if s.slotName == "map" && v != "-" && v.endsWith "/" && !isDir v then
-        -- ld cannot open it (no such directory): no name derived from the
-        -- output (#378's eleventh review).
-        some s!"lean-cc: '{src}': the map names a directory that does not exist, so ld could not write it; name the map file explicitly (-Wl,-Map=FILE)"
-      else if s.slotName == "map" && v != "-" && (v.contains '%' || isDir v) then
+      if s.slotName == "map" && v != "-" && (v.contains '%' || isDir v) then
         some s!"lean-cc: '{src}': the linker names this map after its output, which a checked link writes under a temporary name before publishing it; name the map file explicitly (-Wl,-Map=FILE)"
       else if s.slotName == "deps" then
         some s!"lean-cc: '{src}': the linker's dependency file names its output as the target, which a checked link writes under a temporary name before publishing it; not supported for a checked link"
@@ -994,7 +989,9 @@ def stagedLinkProblem (o : Options) (isDir : String → Bool) : Option String :=
 told: absent (`ENOENT`) or below a non-directory (`ENOTDIR`) is no
 directory; any other failure of the lookup (a parent that cannot be
 searched, a loop of links) is the system's reason (#378's twelfth and
-fourteenth reviews). -/
+fourteenth reviews). Only the map ld writes, the user's last `-Map`,
+is refused for that (`Main`); an earlier one, which ld does not open,
+counts as no directory here (#378's fifteenth review). -/
 def mapIsDir (v : String) : IO (Except String Bool) := do
   match ← (System.FilePath.mk v).metadata.toBaseIO with
   | .ok m => return .ok (m.type == .dir)
@@ -1009,9 +1006,7 @@ def checkStagedLink (o : Options) : IO Unit := do
   for a in as do
     if let .opt s (some v) ws := a then
       if s.slotName == "map" && v != "-" then
-        match ← mapIsDir v with
-        | .ok d => if d then dirs := v :: dirs
-        | .error e => die s!"lean-cc: '{" ".intercalate ws}': the map cannot be looked up: {e}"
+        if let .ok true ← mapIsDir v then dirs := v :: dirs
   if let some e := stagedLinkProblem o (dirs.contains ·) then die e
 
 /-- How a staged link publishes its output `final` (PR 21's fifth
@@ -1077,7 +1072,9 @@ checks that file, and only then are its bytes published at the output
 (`Staging.publish`: copied into a private directory made in the output's
 directory and renamed from there onto it): an image the check rejects (or a link or check
 that fails) is removed and never published, so a timestamp-based build
-cannot reuse it (PR 21's fourth review). Under `-###` the plan shows the
+cannot reuse it (PR 21's fourth review); an image `postLink` passes with
+nothing to check (a link that took no recorded unit, with a note) is
+published as it is. Under `-###` the plan shows the
 link to the output itself. The linker may not derive an auxiliary
 output from the staging name (`checkStagedLink`; PR 21's sixth review);
 a link to `/dev/null` is staged privately, checked and discarded, and

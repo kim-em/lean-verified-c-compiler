@@ -548,7 +548,10 @@ loader, and that launch is outside the threat model (an AST record would
 then name the loader's digest).
 
 *The threat model.* The guarantees are these: the bytes published are
-the bytes checked (the staging directory and the publication's private
+the bytes the gate after the link passed, the linked-image check when it
+runs (a link that took no recorded unit, or units with no code or data,
+is published with a note that nothing was checked, and
+`-fvcc-require-image-check` refuses it) (the staging directory and the publication's private
 directory are the user's, made fresh and owner-only, so no other user
 can open the staged file or the copy before the rename); the driver's
 cleanup removes only the private staging directory and its image, the
@@ -605,9 +608,12 @@ scripts/codegen-baseline.sh) and does not fail the build, which has already succ
 failed on its own. The linker is run with the
 staging name as its `-o`, so the auxiliary outputs it derives from that
 name are refused for a checked link (`stagedLinkProblem`): a map named
-by a directory (`-Wl,-Map=DIR`, which would be `DIR/image.map`; a name ending with `/` of a directory that does not exist, which ld cannot open, is refused too, as such) or with
+by a directory (`-Wl,-Map=DIR`, which would be `DIR/image.map`) or with
 `%`, the linker's dependency file (`-Wl,--dependency-file=F`, whose rule
-would name the staged file) and `--force-exe-suffix`. A map named by a
+would name the staged file) and `--force-exe-suffix`. The map ld would
+write, the last `-Map` (ld opens no earlier one), is refused if its name
+cannot be looked up (with the system's reason) or ends with `/` and is
+no directory (ld could not open it). A map named by a
 file (`-Wl,-Map=app.map`) is written where it names, but not by ld for a
 checked link: the driver gives it its own map in a private directory,
 last (ld writes the last `-Map`), reads it to see which inputs the link

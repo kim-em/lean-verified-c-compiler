@@ -1929,12 +1929,14 @@ The check is on the delivery path in time, too (PR 21's fourth review):
 the driver links to a staging path in a private (owner-only) directory
 in `TMPDIR` or else `/tmp` (`Driver.stagingPath`,
 `Driver.freshTempDir`; PR 21's eleventh review and PR #43's third: so the
-bytes published are the bytes checked, and every check of the image is in
+bytes published are the bytes the gate after the link passed, and every check of the image is in
 that directory; its cleanup removes the staged image and the directory,
 by `unlink` and `rmdir` only, PR #43's first review; a link to
 `/dev/null` publishes nothing and is checked in the build's scratch
 directory, `lean-cc.XXXXXX`, removed recursively), runs the check on
-it, and only then publishes its bytes at the output (copied
+it when it took a recorded unit with code or data (otherwise the image
+is published with a note that nothing was checked, which
+`-fvcc-require-image-check` refuses), and only then publishes its bytes at the output (copied
 into a private (owner-only) directory made in the output's directory,
 and renamed from there onto it, by the output directory's real path;
 docs/DRIVER.md, *The threat model*); a link or check that fails removes the staged file, so a
@@ -1982,8 +1984,8 @@ one; PR 21's fifth review)
 produces an object, not an executable: it gets no startup code and no
 check, which runs when the object is linked into an executable. A
 checked link is staged in a private file and published only once the
-check has passed, so the output holds the checked image or is left as
-it was (a separately requested output of the same name, a map say, is
+check has passed (or found nothing to check, with a note, as above), so
+the output holds the image that passed or is left as it was (a separately requested output of the same name, a map say, is
 the user's to avoid; docs/DRIVER.md, *Inputs*), and a link to
 `/dev/null` is checked in a private file and discarded (PR 21's fifth
 review).

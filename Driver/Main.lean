@@ -488,18 +488,26 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- Only a link the check reads the map of gets the private one (PR 61's
   -- fourth review): one outside its scope keeps the user's map as asked.
   let readsMap := exe && unchecked.isNone && !o.dryRun
+  -- The map ld would write for a staged link, the user's last `-Map`
+  -- (an earlier one ld does not open: #378's fifteenth review): one that
+  -- cannot be looked up gets the system's reason (#378's fourteenth
+  -- review), and a name ending with `/` of no directory, which ld cannot
+  -- open, is refused as such (#378's eleventh review).
+  if staged then
+    if let some m := userMap then
+      if m != "-" then
+        match ← mapIsDir m with
+        | .error e => die s!"lean-cc: -Map={m}: the map cannot be looked up: {e}"
+        | .ok d =>
+          if m.endsWith "/" && !d then
+            die s!"lean-cc: -Map={m}: the map names a directory that does not exist, so ld could not write it; name the map file explicitly (-Wl,-Map=FILE)"
   if readsMap then
     if ld.any (fun a => ["-M", "-print-map", "--print-map"].contains (a.name?.getD "")) || userMap == some "-" then
       die "lean-cc: a checked link reads the linker's map to know which inputs it included; a map printed on standard output (-Wl,-M, --print-map, -Map=-) is not supported with it; name a map file (-Wl,-Map=FILE)"
     -- ld 2.39 reads no `%` in a map's name, newer ones replace it by the
     -- output's: which file that is cannot be told. (A name ending with `/`
-    -- is a directory's, which `checkStagedLink` judges first, with its
-    -- own diagnostic: #378's thirteenth review.)
-    -- A map that cannot be looked up: the system's reason first (#378's
-    -- fourteenth review).
-    if let some m := userMap then
-      if m != "-" then
-        if let .error e ← mapIsDir m then die s!"lean-cc: -Map={m}: the map cannot be looked up: {e}"
+    -- is a directory's, judged first, above, or by `checkStagedLink`:
+    -- #378's thirteenth review.)
     if userMap.any (fun m => m.contains '%' && !m.endsWith "/") then
       die "lean-cc: a checked link writes the linker's map where the user's -Map names it after the checks; a map name with '%' is not supported with it"
   -- What compiling C is known to refuse, refused before the startup

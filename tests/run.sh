@@ -1308,8 +1308,8 @@ printf 'int unused_fn(void) { return 9; }\n' > "$sl/res/un.c"
   || fail "separate link: -l script of an incompatible format: exit $rc, $(head -3 "$out/stage.err")"
 #     No build asks gcc for its plan (gcc -###): a plain -c runs one
 #     code-model probe, the compile default (Driver.hostPieLevel, gcc -E
-#     -dM), and a link none (its kind is gcc's own default, #187's sixth
-#     review), and neither reads its inputs' dependencies first (-M or
+#     -dM), and a link of objects none (its kind is gcc's own default, and
+#     a replay takes the level from its record, #187's sixth review), and neither reads its inputs' dependencies first (-M or
 #     -MM). Every gcc call is logged, each kind counted by its own words.
 mkdir -p "$sl/cnt"; printf '#!/bin/sh\necho " $* " >> "%s"\nexec %s "$@"\n' "$sl/cnt/log" "$(command -v gcc)" > "$sl/cnt/gcc"
 plans() { grep -c -- ' -### ' "$sl/cnt/log" 2>/dev/null; }
@@ -1568,6 +1568,15 @@ for m in maps m%; do
   elif grep -q "the map cannot be looked up: .*ermission denied" "$r6/err" && [ ! -e "$r6/app" ]; then pass "delivery: a map name $m below an unsearchable directory gets the lookup's reason"
   else fail "delivery: -Wl,-Map=hid/$m: $(head -3 "$r6/err")"; fi
 done
+#     Given first and overridden by a later -Map, which is the map ld
+#     writes, neither is judged: the link is checked and published, its
+#     map written at the later name (#378's fifteenth review).
+for m in hid/maps hid/maps/ nomaps/; do
+  rm -f "$r6/app" "$r6/last.map"
+  "$cc" -Wl,-Map="$r6/$m" -Wl,-Map="$r6/last.map" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err" && [ -x "$r6/app" ] && [ -s "$r6/last.map" ] \
+    && pass "delivery: an overridden map name $m is not judged, the later map written" || fail "delivery: -Map=$m overridden: $(head -3 "$r6/err")"
+done
+rm -f "$r6/app"
 chmod 0700 "$r6/hid"
 if "$cc" -Wl,-Map="$r6/nomaps%/" "$fx/a.c" "$fx/b.c" -o "$r6/app" 2>"$r6/err"; then fail "delivery: -Wl,-Map=nomaps%/ must be refused"
 elif grep -q "the map names a directory that does not exist" "$r6/err" && [ ! -e "$r6/app" ]; then pass "delivery: a map name with % ending with / of no directory gets the missing-directory diagnostic"

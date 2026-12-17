@@ -201,13 +201,9 @@ compiler `cc` (`LeanCFrontend.Options.hostCC`: for its probe of the
 environment; the built-in preprocessor, not this, supplies the text the
 replay elaborates), with `replayClearedEnv`
 cleared. It runs in the directory the replay has entered
-(`withRecordedCwd`), which it inherits: the recorded one, so that the
-source path and the arguments, passed as they were spelled, read as they
-did at the compile (`-include` looking in the working directory first,
-`__FILE__` spelled as at the compile, the presumed file name, which a
-`#line` may set; PR 61's first review), in the same directory
-as the built-in preprocessor, which supplies the text the replay
-elaborates (no second entry by path). -/
+(`withRecordedCwd`, which says why that is the recorded one), which it
+inherits, so that the probe runs where the built-in preprocessor reads
+the source (no second entry by path). -/
 def replayCppScript (cc : String) : String :=
   "#!/bin/sh\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\n")) ++
     s!"exec {shQuote cc} \"$@\"\n"
