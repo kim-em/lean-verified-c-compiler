@@ -4554,7 +4554,8 @@ The definitions of `Target/X64/Abi.lean` (`InWindow`, `ArgsAt`, `AlOk`,
 (`abiScalar`, `SigCovered`; docs/design/ABI-MATCH.md, section 4), tested
 directly by `VerifiedCC/Target/AbiTests.lean`, which imports only them.
 Each mutant was run once (`scripts/mutation_check.py -j 4`, without the
-artifact cache) and killed by the named test.
+artifact cache) and killed by the named test. The last twelve rows were
+added after Codex's first review of PR #260.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
@@ -4584,3 +4585,15 @@ artifact cache) and killed by the named test.
 | `m50-sig-float` | C/AbiDomain | abiScalar: long double is a scalar of the slice | Target/AbiTests `not_sigCovered_longDouble` | not measured |
 | `m50-sig-valist` | C/AbiDomain | SigCovered: a call in may take a va_list | Target/AbiTests `not_sigCovered_vaList_in` | not measured |
 | `m50-sig-variadic` | C/AbiDomain | SigCovered: a call in may be variadic | Target/AbiTests `not_sigCovered_printf_in` | not measured |
+| `m50-touches-empty` | Target/X64/Abi | Touches: an empty access touches a range it lies in | Target/AbiTests `accsMatch_empty` | not measured |
+| `m50-accs-width` | Target/X64/Abi | AccsMatch: a volatile access may have fewer bytes than the value's width | Target/AbiTests `not_accsMatch_vol_width` | not measured |
+| `m50-argbytes-ret` | Target/X64/Abi | argBytes: a stack argument's offset is from %rsp, not above the return address | Target/AbiTests `argsAt_stack` | not measured |
+| `m50-argbytes-none` | Target/X64/Abi | argBytes: a stack argument is never readable | Target/AbiTests `argsAt_stack` | not measured |
+| `m50-al-exact` | Target/X64/Abi | AlOk: %al must be the exact count | Target/AbiTests `alOk_bound` | not measured |
+| `m50-regval-xmm0` | Target/X64/Abi | regVal: %xmm0 holds nothing | Target/AbiTests `retAt_double` | not measured |
+| `m50-callin-ops` | Target/X64/Abi | AbiMatch: a call in's operations need not be the machine's | Target/AbiTests `not_abiMatch_callIn_ops` | not measured |
+| `m50-extret-ops` | Target/X64/Abi | AbiMatch: an environment return's operations need not be the machine's | Target/AbiTests `not_abiMatch_extRet_ops` | not measured |
+| `m50-envstep-ops` | Target/X64/Abi | AbiMatch: an environment step's operations need not be the machine's | Target/AbiTests `not_abiMatch_envStep_ops` | not measured |
+| `m50-exit-status` | Target/X64/Abi | AbiMatch: an exit's status need not be the machine's | Target/AbiTests `not_abiMatch_exit_status` | not measured |
+| `m50-exit-ops` | Target/X64/Abi | AbiMatch: an exit's operations need not be the machine's | Target/AbiTests `not_abiMatch_exit_ops` | not measured |
+| `m50-abort-ops` | Target/X64/Abi | AbiMatch: an abort's operations need not be the machine's | Target/AbiTests `not_abiMatch_abort_ops` | not measured |

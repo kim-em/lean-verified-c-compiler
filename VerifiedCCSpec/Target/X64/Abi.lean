@@ -117,6 +117,11 @@ def piecesBytes (d : MachineData) : List Piece → Nat → Option (List (BitVec 
       pure (leBytes x p.size ++ r)
     else none
 
+/-- The width in bits of an ABI value. -/
+def valWidth : AbiVal → Nat
+  | .mk w _ | .sse w _ => w
+  | .agg bs => bs.length * 8
+
 /-- The `n` bytes of the data memory at `a`, if mapped. -/
 def memBytes (m : DataMem) (a : Nat) (n : Nat) : Option (List (BitVec 8)) :=
   (List.range n).mapM fun i => X64.byte m (a + i)
@@ -198,18 +203,19 @@ def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .extCall f vs, .mainExit s => f = "exit" ∧ vs = [.mk 32 s]
   | _, _ => False
 
-/-- The access `a` touches a byte of a nonempty range of `rs`. -/
+/-- The access `a` touches a byte of a range of `rs`: both are nonempty
+and they overlap. -/
 def Touches (rs : List (Nat × Nat)) (a : Access) : Prop :=
-  ∃ r ∈ rs, r.1 < r.2 ∧ a.addr < r.2 ∧ r.1 < a.addr + a.bytes.length
+  ∃ r ∈ rs, r.1 < r.2 ∧ 0 < a.bytes.length ∧ a.addr < r.2 ∧ r.1 < a.addr + a.bytes.length
 
 /-- **One instruction's accesses perform the volatile events `cs`**, in
 order: each access is the next volatile event, of the same kind, address
-and bytes (the value's little-endian bytes, `valBytes`), or performs none
-and touches no volatile range of `X`. -/
+and bytes (as many as the value's width, and its little-endian bytes,
+`valBytes`), or performs none and touches no volatile range of `X`. -/
 inductive AccsMatch (X : Ctx) : List Access → List C.Event → Prop
   | nil : AccsMatch X [] []
   | skip {a as cs} : ¬ Touches X.volRanges a → AccsMatch X as cs → AccsMatch X (a :: as) cs
-  | vol {a as cs v} : AccsMatch X as cs → a.bytes = valBytes v →
+  | vol {a as cs v} : AccsMatch X as cs → a.bytes.length * 8 = valWidth v → a.bytes = valBytes v →
       AccsMatch X (a :: as) (.vol a.isWrite a.addr v :: cs)
 
 /-- **A machine event against a block of C events** (the relation of

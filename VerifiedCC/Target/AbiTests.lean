@@ -74,10 +74,110 @@ theorem not_argsAt_outside_window :
   have := (h 6 _ _ rfl rfl).1
   dsimp only [InWindow] at this; revert this; decide
 
+/-- `m` with `[lo, lo + n)` mapped to the bytes `f`. -/
+def fill (f : Nat → BitVec 8) (m : DataMem) (lo : Nat) : Nat → DataMem
+  | 0 => m
+  | n + 1 => (fill f m lo n).insert (BitVec.ofNat 64 (lo + n)) (UInt8.ofBitVec (f (lo + n)))
+
+theorem ite_t' {α : Sort _} {c : Prop} [Decidable c] (h : c) (a b : α) : (if c then a else b) = a := by
+  simp [h]
+
+theorem ite_f' {α : Sort _} {c : Prop} [Decidable c] (h : ¬ c) (a b : α) : (if c then a else b) = b := by
+  simp [h]
+
+theorem byte_ins (m : DataMem) {a : Nat} (ha : a < 2 ^ 64) (v : BitVec 8) (b : Nat) :
+    X64.byte (m.insert (BitVec.ofNat 64 a) (UInt8.ofBitVec v)) b = if b = a then some v else X64.byte m b := by
+  unfold X64.byte
+  by_cases hb : b < 2 ^ 64
+  · rw [ite_t' hb, ite_t' hb, Std.ExtHashMap.get?_eq_getElem?, Std.ExtHashMap.getElem?_insert]
+    by_cases hab : b = a
+    · subst hab; simp
+    · have : (BitVec.ofNat 64 a == BitVec.ofNat 64 b) = false := by
+        simp only [beq_eq_false_iff_ne, ne_eq]
+        intro h; apply hab
+        have := congrArg BitVec.toNat h
+        simp only [BitVec.toNat_ofNat] at this
+        rw [Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb] at this; omega
+      simp [this, hab]
+  · rw [ite_f' hb, ite_f' hb, ite_f' (by omega)]
+
+theorem byte_fill (f : Nat → BitVec 8) (m : DataMem) (lo : Nat) :
+    ∀ n, lo + n ≤ 2 ^ 64 → ∀ b, X64.byte (fill f m lo n) b = if lo ≤ b ∧ b < lo + n then some (f b) else X64.byte m b
+  | 0, _, b => by rw [ite_f' (by omega)]; rfl
+  | n + 1, h, b => by
+    rw [fill, byte_ins _ (by omega), byte_fill f m lo n (by omega)]
+    by_cases e : b = lo + n
+    · subst e; rw [ite_t' rfl, ite_t' (by omega)]
+    · rw [ite_f' e]
+      by_cases h1 : lo ≤ b ∧ b < lo + n
+      · rw [ite_t' h1, ite_t' (by omega)]
+      · rw [ite_f' h1, ite_f' (by omega)]
+
+/-- The stack `[0x1000, 0x1018)`, each byte its offset plus one: the
+return slot holds bytes 1–8, the first stack argument 9–16, the second
+17–24. -/
+def stk : DataMem := fill (fun a => BitVec.ofNat 8 (a - 0x1000 + 1)) ∅ 0x1000 24
+
+theorem byte_stk (a : Nat) :
+    X64.byte stk a = if 0x1000 ≤ a ∧ a < 0x1000 + 24 then some (BitVec.ofNat 8 (a - 0x1000 + 1)) else none := by
+  unfold stk; rw [byte_fill _ _ _ _ (by omega)]
+  have : X64.byte (∅ : DataMem) a = none := by unfold X64.byte; split <;> simp
+  rw [this]
+
+/-- Eight `long`s, the last two on the stack. -/
+def eight : List AbiVal := [.mk 64 5, .mk 64 7, .mk 64 0, .mk 64 0, .mk 64 0, .mk 64 0,
+  .mk 64 0x100F0E0D0C0B0A09, .mk 64 0x1817161514131211]
+
+def stkMd : MachineData := { regs := { rdi := 5, rsi := 7, rsp := 0x1000 }, dmem := stk }
+
+theorem stack_slot (a : Nat) (h : 0x1000 ≤ a ∧ a + 8 ≤ 0x1018) :
+    memBytes stk a 8 = some ((List.range 8).map fun i => BitVec.ofNat 8 (a + i - 0x1000 + 1)) := by
+  rw [memBytes, show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl]
+  simp only [List.mapM_cons, List.mapM_nil, byte_stk, List.map_cons, List.map_nil]
+  rw [ite_t' (by omega), ite_t' (by omega), ite_t' (by omega), ite_t' (by omega), ite_t' (by omega),
+    ite_t' (by omega), ite_t' (by omega), ite_t' (by omega)]
+  rfl
+
+theorem stack7 : memBytes stk 0x1008 8 = some (valBytes (.mk 64 0x100F0E0D0C0B0A09)) := by
+  rw [stack_slot _ (by omega)]; decide
+
+theorem stack8 : memBytes stk 0x1010 8 = some (valBytes (.mk 64 0x1817161514131211)) := by
+  rw [stack_slot _ (by omega)]; decide
+
+/-- The seventh and eighth arguments are in the stack slots above the
+return address, inside the window. -/
+theorem argsAt_stack : ArgsAt eight stkMd 0x1018 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
+    cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | 6, hv, ha => 
+    cases hv; cases ha
+    refine ⟨by dsimp only [InWindow]; decide, ?_⟩
+    exact stack7
+  | 7, hv, ha =>
+    cases hv; cases ha
+    refine ⟨by dsimp only [InWindow]; decide, ?_⟩
+    exact stack8
+  | _ + 8, hv, _ => simp [eight] at hv
+
+/-- ... and not when the window ends below the eighth, though its bytes
+are mapped. -/
+theorem not_argsAt_stack_window : ¬ ArgsAt eight stkMd 0x1010 := by
+  rintro ⟨tys, htys, -, h⟩
+  cases htys
+  have := (h 7 _ _ rfl rfl).1
+  dsimp only [InWindow] at this; revert this; decide
+
 /-! ## `%al` -/
 
 /-- `%al = 0` bounds the vector registers of an all-INTEGER call. -/
 theorem alOk_ints : AlOk [.mk 64 5] (md 5 0 0 0x1000) := ⟨_, rfl, by decide, by decide⟩
+
+/-- `%al` is an upper bound, not an exact count, and only its low byte
+counts: `%rax = 0x102` gives `%al = 2` for one `double`. -/
+theorem alOk_bound : AlOk [.sse 64 0] (md 0 0 0x102 0x1000) := ⟨_, rfl, by decide, by decide⟩
 
 /-- `%al` must count a `double` argument. -/
 theorem not_alOk_double : ¬ AlOk [.sse 64 0] (md 0 0 0 0x1000) := by
@@ -111,6 +211,12 @@ theorem not_retAt_double_in_rax : ¬ RetAt (some (.sse 64 1)) { regs := { rax :=
   simp [piecesBytes, regVal, valBytes, leBytes] at h
   have := h 0 (by decide)
   simp [zmmZero] at this
+
+/-- A `double` result in `%xmm0`. -/
+theorem retAt_double : RetAt (some (.sse 64 0x4000000000000000)) (md 0 0 1 0x1000 0x4000000000000000) := by
+  refine ⟨_, rfl, ?_⟩
+  rw [show retLocOf (some (.scalar .double)) = .regs [⟨.xmm 0, 0, 8⟩] from by decide]
+  decide
 
 /-- An aggregate result has no case. -/
 theorem not_retAt_agg : ¬ RetAt (some (.agg [0])) {} := by
@@ -184,6 +290,26 @@ theorem not_abiMatch_retOut : ¬ AbiMatch X (.retOut (some (.mk 64 1))) (.retOut
   rw [show retLocOf (some (.scalar (.int .b8 false))) = .regs [⟨.gpr .rax, 0, 8⟩] from by decide] at h
   revert h; decide
 
+/-- The environment's operations must be the same. -/
+theorem not_abiMatch_callIn_ops :
+    ¬ AbiMatch X (.callIn 0x2000 [] [.output 1 0x41]) (.callIn 0x2000 (md 0 0 0 0x1000) 0x1008 [.output 1 0x42]) := by
+  rintro ⟨-, h, -⟩; simp at h
+
+theorem not_abiMatch_extRet_ops : ¬ AbiMatch X (.extRet none [.output 1 0x41]) (.extRet {} []) := by
+  rintro ⟨h, -⟩; simp at h
+
+theorem not_abiMatch_envStep_ops : ¬ AbiMatch X (.envStep [.output 1 0x41]) (.envStep [.output 2 0x41]) := by
+  intro h; simp [AbiMatch] at h
+
+theorem not_abiMatch_exit_status : ¬ AbiMatch X (.exit 3 []) (.exit 4 []) := by
+  rintro ⟨h, -⟩; simp at h
+
+theorem not_abiMatch_exit_ops : ¬ AbiMatch X (.exit 3 [.output 1 0x41]) (.exit 3 []) := by
+  rintro ⟨-, h⟩; simp at h
+
+theorem not_abiMatch_abort_ops : ¬ AbiMatch X (.abort [.output 1 0x41]) (.abort []) := by
+  intro h; simp [AbiMatch] at h
+
 /-- The closed model's return from `main` is `exit(status)`. -/
 theorem abiMatch_mainExit : AbiMatch X (.extCall "exit" [.mk 32 3]) (.mainExit 3) := ⟨rfl, rfl⟩
 
@@ -198,38 +324,51 @@ theorem not_abiMatch_mainExit_name : ¬ AbiMatch X (.extCall "f" [.mk 32 3]) (.m
 /-- A write of 4 bytes to the static volatile object is the source's
 volatile write of that value. -/
 theorem accsMatch_vol : AccsMatch X [.write 0x3000 [1, 0, 0, 0]] [.vol true 0x3000 (.mk 32 1)] :=
-  .vol .nil (by decide)
+  .vol .nil (by decide) (by decide)
 
 /-- ... and not of another value. -/
 theorem not_accsMatch_vol_value : ¬ AccsMatch X [.write 0x3000 [1, 0, 0, 0]] [.vol true 0x3000 (.mk 32 2)] := by
   intro h
   cases h with
-  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide⟩
-  | vol _ hb => revert hb; decide
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | vol _ _ hb => revert hb; decide
 
 /-- An access matched by no source event must not touch the static
 volatile object ... -/
 theorem not_accsMatch_unmatched_vol : ¬ AccsMatch X [.read 0x3002 [0]] [] := by
   intro h
   cases h with
-  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide⟩
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
 /-- ... nor straddle its start ... -/
 theorem not_accsMatch_unmatched_straddle : ¬ AccsMatch X [.read 0x2fff [0, 0]] [] := by
   intro h
   cases h with
-  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide⟩
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
 
 /-- ... and a read is not a volatile write ... -/
 theorem not_accsMatch_kind : ¬ AccsMatch X [.read 0x3000 [1, 0, 0, 0]] [.vol true 0x3000 (.mk 32 1)] := by
   intro h
   cases h with
-  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide⟩
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- ... nor has fewer bytes than the value's width ... -/
+theorem not_accsMatch_vol_width : ¬ AccsMatch X [.write 0x3000 [1]] [.vol true 0x3000 (.mk 9 0x101)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+  | vol _ hw _ => revert hw; decide
+
+/-- An empty access touches nothing. -/
+theorem accsMatch_empty : AccsMatch X [.read 0x3002 []] [] := by
+  refine .skip ?_ .nil
+  rintro ⟨r, -, -, h, -⟩
+  revert h; decide
 
 /-- ... but may touch anything else. -/
 theorem accsMatch_unmatched_other : AccsMatch X [.read 0x3004 [0]] [] := by
   refine .skip ?_ .nil
-  rintro ⟨r, hr, -, h1, h2⟩
+  rintro ⟨r, hr, -, -, h1, h2⟩
   simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
 
 /-- A block of two volatile events is one instruction's read and write,
@@ -237,7 +376,7 @@ in order. -/
 theorem evMatch_rmw :
     EvMatch X (.mem [.read 0x3000 [1, 0, 0, 0], .write 0x3000 [2, 0, 0, 0]])
       [.vol false 0x3000 (.mk 32 1), .vol true 0x3000 (.mk 32 2)] :=
-  .mem (.vol (.vol .nil (by decide)) (by decide))
+  .mem (.vol (.vol .nil (by decide) (by decide)) (by decide) (by decide))
 
 /-! ## The domain -/
 
