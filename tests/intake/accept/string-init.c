@@ -190,9 +190,10 @@ int main(void) {
   __builtin_memcpy(rb, &grw, sizeof grw);
   if (sizeof grw != 12 || rb[4] != 'a' || rb[5] != 'b' || rb[6] != 0 || rb[7] != 'c' || rb[8] != 0 || rb[9] != 0) return 30;
   if (grw.k != 9 || grw.z != -2) return 30;
-  /* A member at offset 1: its 8-byte piece goes to an unaligned
-     address, so the stores may not assume the store width's alignment. */
-  struct oddm { char c; char s[12]; } om = { 7, "abcdefghijk" };
+  /* A member at offset 1 of an 8-byte-aligned structure (the `long`):
+     its 8-byte piece goes to an unaligned address, so the stores may not
+     assume the store width's alignment. */
+  struct oddm { char c; char s[12]; long l; } om = { 7, "abcdefghijk" };
   if (om.c != 7 || om.s[11] != 0) return 32;
   for (int i = 0; i < 11; i++) if (om.s[i] != 'a' + i) return 32;
   if (gwf.u[0] != 0xD83D || gwf.u[1] != 0xDE00 || gwf.k != 5 || gwf.w[0] != 0x10ffff || gwf.z != -9) return 33;

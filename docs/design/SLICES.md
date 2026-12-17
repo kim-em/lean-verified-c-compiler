@@ -687,7 +687,9 @@ above 127 into a `char` array that a later designator then overrides
 (`struct S { char a[4]; } s = { .a = "\xff" "BC", .a[2] = 'x' };`): it
 expands the literal into scalar stores and then finds 255 not
 representable in the signed `char`. GCC accepts it (lean-c-frontend
-issue #187). Without such a byte the override is in the slice
+issue #187). The same holds for any surviving code unit outside a
+signed destination type's range (a `signed char` array from `"\xff"`,
+an `int` member from `L"\xffffffff"`). Without such a unit the override is in the slice
 (`{ .a = "ab", .a[2] = 'x' }`, 6.7.9p19; the fixture's `so` and `gso`):
 the frontend's expansion gives scalar stores (automatic) and a typed
 array of scalar initialisers (static), not the string nodes below.
@@ -706,8 +708,9 @@ a nested structure (`struct S { struct { char a[2]; } inner; } s = {
 "a" };`) it records one while probing whether the literal initialises
 the enclosing structure, then uses only the code units for the member.
 `prune`, not the elaboration, removes such an entry, as it removes the
-literal of `sizeof "abc"`. `InSlice.strings` (every unit has no
-`StringData` after `prune`) is unchanged: `slice.string` refuses the
+literal of `sizeof "abc"`. `InSlice.strings` (a unit `InSlice` admits has no
+`StringData`, `InSlice p → p.strings = #[]`; `prune` keeps only the
+literals that kept definitions designate) is unchanged: `slice.string` refuses the
 entries that survive `prune`. A literal as an
 expression (`char *p = "hi";`, `f("hi")`, `"hi"[0]`) is still refused
 (`slice.string`, `slice.expr`): its object needs the start memory to
@@ -746,8 +749,8 @@ place the literal's block at its label, which the main statements'
   and stated by `Typed.initStep` for the proofs (`Typed.strStep_facts`).
   A `volatile char s[3] = "ab"` is refused already as a volatile object
   (`slice.type`) and by the string step (`slice.init`); a designated
-  initialiser of an automatic object with a volatile part is refused
-  first, by the driver (`slice.volatile-designator`,
+  initialiser of an automatic volatile-qualified object, or of an array
+  of volatile elements, is refused first, by the driver (`slice.volatile-designator`,
   tests/intake/reject/string-init-volatile-designator.c).
 * The lowering (`Lower.initStep`, `strStores`): the copied units' bytes
   (`strData`, each unit little-endian at the element's width), stored

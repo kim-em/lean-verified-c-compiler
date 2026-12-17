@@ -752,6 +752,12 @@ def run(d):
           g2 + "const int f(void) { return g(sizeof \"ab\", 1); }\n"))
       and not check_slice.check("static int f(void) { return 0; }\n" + g2
                                 + "int *h(int *p) { g(sizeof \"ab\", 1); return p; }\n", ("strinit",)))
+    # A digraph brace (C17 6.4.6p3) would misplace the function bodies:
+    # a unit with any digraph gets no strinit allowance.
+    t("lexical slice check: --allow strinit takes nothing from a unit with a digraph",
+      all(bool(check_slice.check(x, ("strinit",))) for x in (
+          "int main(void) <% ; static char s[] = \"x\"; return s[0] != 120; %>\n",
+          "int g(int a, int b) { return a + b; %> int a[] = {0 && g(sizeof \"x\", 1)};\n")))
     # Explicit null units count; the largest bound; the keyword refusals
     # each without a literal.
     t("lexical slice check: --allow strinit counts explicit null units, takes a four-digit bound, and refuses "
@@ -799,10 +805,15 @@ def run(d):
       and sum(len(re.findall(r"^ +(?:unsigned )?char s", x, re.M)) for x in strs) > 40
       and sum(len(re.findall(r"^static (?:unsigned )?char s", x, re.M)) for x in strs) > 5
       and sum(len(re.findall(r"^(?:unsigned )?char s", x, re.M)) for x in strs) > 5)
+    # The generator's string arrays have at most 16 elements: the
+    # first-and-last-eight branch is tested directly.
+    t("generator: observed takes every element up to 16, else the first and last eight",
+      all(gen_slice.Gen.observed(None, type("V", (), {"size": n})()) == want_of(n) for n in range(1, 40))
+      and gen_slice.Gen.observed(None, type("V", (), {"size": 17})()) == [0, 1, 2, 3, 4, 5, 6, 7] + list(range(9, 17)))
     noarr = [gen_slice.generate(s, gen_slice.parse_features("-arrays,+strinit"), "medium") for s in range(10)]
     t("generator: -arrays,+strinit still defines dt_idx for string subscripts, and gcc accepts the programs",
       all(re.search(r"\bs[0-9]+\[dt_idx\(", x) and "static int dt_idx(int i, int n) {" in x for x in noarr)
-      and all(harness.run(["gcc", "-std=gnu17", "-fsyntax-only", "-w", write(os.path.join(d, f"noarr{k}.c"), x)])[0] == 0
+      and all(harness.run(["gcc", "-std=gnu17", "-fsyntax-only", *harness.REF_WERROR, write(os.path.join(d, f"noarr{k}.c"), x)])[0] == 0
               for k, x in enumerate(noarr)))
     t("difftest: +strinit allows string literals in the lexical check",
       difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d).lexical_allow() == ("strinit",))

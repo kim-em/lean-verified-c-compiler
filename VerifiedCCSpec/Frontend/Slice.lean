@@ -2075,10 +2075,12 @@ def strWhy (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) (
 /-- An initialisation step of an object of type `ty`: its subobject
 exists (`C.subobject`: elements within their arrays, members that are no
 bit-fields) within the object (`initFits`); a store's is of a type of
-the slice (`QualType.slice?`: not `volatile`, say), and a zero
-initialisation's is an object of the slice, and a string step's an
-array `strArrOk` admits. These are `Typed.initStep`'s
-facts of the subobject, so that an initialiser the lowering cannot store
+the slice (`QualType.slice?`: not `volatile`, say), and a string step's
+an array `strArrOk` admits. A zero step checks only its path and fit
+here; `Typed.initStep`'s zero case asks path, fit and `!C.hasVolatile
+sty`, and the volatile objects are refused for their type (below). The
+store and string checks are `Typed.initStep`'s facts of the
+subobject, so that an initialiser the lowering cannot store
 is refused here, never an internal error. Its path also meets no array
 of arrays (`rowsOnPath`): not a fact `Typed.initStep` needs (a zero step
 over a member `int m[2][3]` would type and lower), but a restriction of

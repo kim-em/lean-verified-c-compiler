@@ -1899,6 +1899,12 @@ for f in "$root"/tests/intake/accept/*.c; do
   gcc "$o/gcc.o" "${env[@]}" -o "$o/gcc-run" || { fail "accept $n: gcc link"; continue; }
   "$o/gcc-run" > "$o/exp.stdout"; echo $? > "$o/exp.exit"
   exp_out="$o/exp.stdout"; exp_rc=$(cat "$o/exp.exit")
+  # string-init.c's checks return early: as gcc's program it must pass
+  # them all (status 0) and reach its dumps, or the comparison is vacuous.
+  if [ "$n" = string-init ]; then
+    if [ "$exp_rc" = 0 ]; then pass "accept string-init: gcc's program passes its checks (status 0)"
+    else fail "accept string-init: gcc's program exits $exp_rc, not 0"; fi
+  fi
   [ "$n" = trap ] && trap_run "accept trap: gcc's program terminates abnormally after printing 0123456789:T" "$o/gcc-run" abnormal
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" "${env[@]}" -o "$o/lean-run" \
     && run_as_gcc "accept $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
@@ -2272,8 +2278,9 @@ done
 # the driver's summary last), each [slice.init] at line 8.
 e="$out/reject-string-init-volatile.c.err"
 if [ -f "$e" ] && grep -F -- "[slice.init]" "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
-   && ! PRE="$root/tests/intake/reject/string-init-volatile.c:8:" awk 'BEGIN { pre = ENVIRON["PRE"] }
-        !(index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+: error: /) { bad = 1 } END { exit !bad }' "$out/s2.err" \
+   && PRE="$root/tests/intake/reject/string-init-volatile.c:8:" awk 'BEGIN { pre = ENVIRON["PRE"] }
+        { n++ } !(index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+: error: /) { bad = 1 }
+        END { exit !(n > 0 && !bad) }' "$out/s2.err" \
    && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
   pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
 else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$e" 2>/dev/null)"; fi

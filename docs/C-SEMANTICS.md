@@ -7937,7 +7937,7 @@ stays private (`str_startup_witness`). `InitMem` fixes no particular
 address. The statements' initial states (`Main.ImageMem`) are unchanged.
 They count only the symbols' blocks (`m.next = syms.length`), which is
 exact for every unit the intake accepts, since such a unit has no
-literals (`InSlice.strings`, so `Linked.strs = []`). For a unit with
+literals (`InSlice.strings`: `InSlice p → p.strings = #[]`, so `Linked.strs = []`). For a unit with
 literals no startup memory matches an image, so the statements say
 nothing of it. Placing literals in the image (at their units' labels
 `tag..str.N`, `Open.localLabel`) belongs to the PR that lets them into
@@ -8098,7 +8098,9 @@ startup memory holds them like any other static initialiser.
   *Arrays initialised from string literals*), by two paths (a later
   designator overriding an element, `{ .a = "ab", .a[2] = 'x' }`,
   6.7.9p19, makes the frontend expand the literal into scalar
-  initialisers instead, as for any other array). An automatic
+  initialisers instead, as for any other array; it rejects a surviving
+  code unit outside a signed element type's range, lean-c-frontend
+  issue #187). An automatic
   one is an `InitStep.string` of code units, referencing no
   `StringData`, and the intake checks `Step.initString`'s static premises
   on it, with the slice's containment check (`initFits`) and its own
@@ -10159,7 +10161,7 @@ that direction are under *Restrictions of the supported domain* and
 | Atomics | 6.5.2.2p4, 7.17.5.1 | blocking: the decision-72 audit PR (to be opened), which adds a driver test of the existing refusal before elaboration (`frontendProfile` without atomics, Driver/Frontend.lean, refusing `__atomic_is_lock_free` in source); docs/design/C17-PROFILE.md's Open items |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.3.2.3p6, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.init-order` (tests/intake/reject/init-order.c, init-order-struct.c) |
-| [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p14, p15, 6.5.2.3p3 | automatic initialisation only: `slice.init` (`Slice.strArrOk`, `C.volAbove`; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean) and `slice.type`, a designated initialiser `slice.volatile-designator` first (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); it is kept out by `slice.type`, an intake restriction, not this gap |
+| [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p14, p15, 6.5.2.3p3 | automatic initialisation only: `slice.init` (`Slice.strArrOk`, `C.volAbove`; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean) and `slice.type`, a designated initialiser of a volatile-qualified object, or of an array of volatile elements, `slice.volatile-designator` first (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); it is kept out by `slice.type`, an intake restriction, not this gap |
 | [String literals, *Refusals*](#string-literals-stringslean-redstringlit-stepinitstring) | 6.7.9p15, 6.7.2.2p4 | static: `slice.type`; automatic: `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | Known imprecisions (TODO) | 6.7.9p19 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |

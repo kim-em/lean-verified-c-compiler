@@ -473,6 +473,10 @@ volatile part and not inside a volatile object. -/
 -- not at the statement before it.
 #guard (elab? "int f(void) {\n  int n = 0;\n  n++;\n  volatile char s[3] = \"ab\";\n  return n;\n}").map
   (fun p => ((check p).toList.filter (·.id == "slice.init")).map (·.loc.map (·.line))) == some [some 4]
+-- So is a zero step's (the implicit zero of the rows `m`, C17 6.7.9p21).
+#guard (elab? "struct S { char m[2][4]; int n; };\nint f(void) {\n  int k = 0;\n  k++;\n  struct S s = { .n = 1 };\n  return k;\n}").map
+  (fun p => let l := ((check p).toList.filter (·.id == "slice.init")).map (·.loc.map (·.line))
+    !l.isEmpty && l.all (· == some 5)) == some true
 -- A compatible enumeration element type (C17 6.7.9p15, 6.7.2.2p4): no
 -- array of enumerations is in the slice (`slice.type`), at file scope or
 -- automatic, where the string step is refused too.

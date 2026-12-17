@@ -31,11 +31,15 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   at least the literal's number of decoded code units (explicit zero
   units included, the appended null not), `static` only at file scope;
   and `sizeof LIT` as the first of at least two arguments of a call in a
-  function body (after a whole header `[static] int NAME (...)`,
-  `[static] void NAME (...)` or `[static] int * NAME (...)`), followed by
-  a comma (`dt_add(sizeof LIT, ...)`). The check does not parse: a
-  sequence of these tokens gcc rejects may pass it, and difftest's gcc
-  compile then classifies the program invalid. LIT is
+  function body (whose outermost brace follows a whole header
+  `[static] int NAME (...)`, `[static] void NAME (...)` or
+  `[static] int * NAME (...)`), followed by a comma
+  (`dt_add(sizeof LIT, ...)`). A unit with a digraph (`<%`, `%>`, `<:`,
+  `:>`, `%:`) gets no strinit allowance. The check does not parse: a
+  sequence of these tokens gcc rejects may pass it; agreement needs
+  difftest's reference gcc compile to succeed, so such a program is
+  classified invalid (or cut-compile-fail, when the compiler under test
+  failed first). LIT is
   a run of adjacent literals, each of letters, digits, spaces and
   three-digit octal escapes up to `\377`, and an optional final
   two-digit hex escape. Any other
@@ -304,7 +308,10 @@ def check(text, allow=()):
     lit = INT_LIT_SUFFIX if ints else INT_LIT
     toks = list(tokens(text))
     strinit = set()
-    if "strinit" in allow:
+    # The brace walk below reads `{` and `}` only: a unit spelling a
+    # brace by a digraph (`<%`, `%>`, C17 6.4.6p3), or any other digraph,
+    # gets no strinit allowance (refused, never misread).
+    if "strinit" in allow and not re.search(r"<%|%>|<:|:>|%:", text):
         # The brace depth before each token (0 at file scope), and whether
         # the token is in a function body: its outermost brace follows a
         # function definition's header, `int NAME (...)`, `void NAME (...)`

@@ -1980,9 +1980,10 @@ None of them is used by `spike_correct`:
 - the frontend's elaboration and the external preprocessor;
   of a static initialiser, the theorems are about its flattened items
   (`GlobalInit.flat`, which the lowering, emission and the C semantics'
-  startup memory all read); that they agree with its typed form
-  (`GlobalInit.typed`, which only the slice check reads) is the
-  frontend's obligation;
+  startup memory all read); its typed form (`GlobalInit.typed`) is
+  read by the slice check and by the frontend's checker, whose
+  `WellTyped` requires the two to agree (`InitAgrees`, checked); that
+  they are faithful to the source is the elaboration's obligation;
 - the asm library's printer;
 - the linker, the C library and the startup objects (including the
   driver's startup code for freestanding links, `Driver.startupAsm`);
