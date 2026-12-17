@@ -373,7 +373,12 @@ Notes:
     no arity metadata;
   - `Linked.wfErrors`' rejection of recorded arities above six;
   - `Link.LinkLoaded`'s requirement of `X64.Boundary.arity` through
-    `X64.Loaded`.
+    `X64.Loaded`;
+  - `Link.LinkLoaded`'s requirement of the legacy `X64.Boundary.extInj`,
+    which checks every name in `L.externs`. On the open path it is
+    replaced by §3's `extInj` over source-relevant names, so foreign-only
+    aliases are admitted even when they carry arity metadata (Codex's
+    twenty-fourth review of PR #230).
 
   Those that the closed Spike path still uses stay on that path only, and
   the arity metadata goes once nothing reads it.
@@ -646,7 +651,11 @@ review).
   cursor whose token the bytes still hold. It pops and type-checks the head
   (`VaArgOK`, unchanged). **`va_copy(d, s)`** needs a live cursor at `s`
   and installs a cursor and a fresh token at `d` together. **`va_end`**
-  needs a cursor, live or spent, and makes it *ended*. A stale token, a
+  needs a record that is not *ended* (live, spent or expired) and makes it
+  ended. Whether `va_end` is still owed is independent of whether the
+  cursor can supply arguments: an expired cursor in a global can still be
+  ended, as the current `Mem.vaLive` allows, while `va_arg` on it stays UB
+  (Codex's twenty-fourth review of PR #230). A stale token, a
   cursor that is not live, or no argument left is UB for `va_arg`
   (C17 7.16.1.1p2). So is a missing record on an object of our own. A
   missing record on an object in environment memory is `envBad` (below).
