@@ -42,7 +42,7 @@ theorem entry_of_iface {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L
       e.sig.args = fn.params.map (fun p => .int p.1.n) ∧ e.sig.ret = fn.sig.ret.map (fun t => .int (Mx.width t).n) := by
   intro E e he'
   obtain ⟨u, un, fn, hu, hf, hlab, hargs, hret⟩ := hI.entries e he'
-  have hlab' := hFL u un _ fn hu (getElem?_idxOf hf)
+  have hlab' := (hFL u un _ fn hu (getElem?_idxOf hf)).1
   have hl' : E.I.base.addr e.label = some (E.addr (E.pl.entry u (un.funcs.idxOf fn))) := by
     rw [hlab]; exact hlab'
   refine ⟨u, un, fn, fun pc hpc => ?_, hu, hf, hl', hargs, hret⟩
