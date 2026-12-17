@@ -265,23 +265,21 @@ refused_by "PIE level 3 in codegen" "the record's PIE level is not 0, 1 or 2" fn
 # levels are the flag's, and the record checks against its object.
 for lv in "-fno-pie:0" "-fpie:1" "-fPIE:2"; do
   fl=${lv%%:*}; n=${lv##*:}
-  if "$cc" "$fl" -c fnv1a.c -o lv$n.o -fvcc-ast-record=lv$n.rec > fp.log 2>&1 && [ -s lv$n.rec ] &&
+  rm -f lv$n.log lv$n.chk
+  if "$cc" "$fl" -c fnv1a.c -o lv$n.o -fvcc-ast-record=lv$n.rec > lv$n.log 2>&1 && [ -s lv$n.rec ] &&
      py "import json; r = json.load(open('lv$n.rec')); assert r['config']['codegen']['pie'] == $n and r['source']['pie'] == $n, (r['config']['codegen']['pie'], r['source']['pie'])" &&
-     "$cc" --check-ast-record=lv$n.rec lv$n.o > r.log 2>&1 && has "matches lv$n.o" < r.log; then
+     "$cc" --check-ast-record=lv$n.rec lv$n.o > lv$n.chk 2>&1 && has "matches lv$n.o" < lv$n.chk; then
     pass "check: a $fl record (both levels $n) and its object"
-  else fail "check: a $fl record ($(tail -2 fp.log r.log))"; fi
+  else fail "check: a $fl record ($(tail -2 lv$n.log; [ -e lv$n.chk ] && tail -2 lv$n.chk))"; fi
 done
+# The PIE level missing from codegen: refused, not defaulted.
+refused_by "no PIE level in codegen" "the record has no member 'config.codegen.pie'" lv0.rec lv0.o 'del r["config"]["codegen"]["pie"]'
 # Another supported level in codegen with the same code model and
-# assembly (a -fpie record, its level 1 made 2): check 7 refuses it.
-if "$cc" -fpie -c fnv1a.c -o fpie.o -fvcc-ast-record=fpie.rec > fp.log 2>&1 && [ -s fpie.rec ]; then
-  if "$cc" --check-ast-record=fpie.rec fpie.o > r.log 2>&1 && has "matches fpie.o" < r.log; then
-    pass "check: a -fpie record and its object"
-  else fail "check: a -fpie record ($(tail -2 r.log))"; fi
-  refused_by "another PIE level in codegen, the same code model" "another source, directory, dialect, PIE level" fpie.rec fpie.o 'assert r["config"]["codegen"]["pie"] == 1; r["config"]["codegen"]["pie"] = 2'
-  # Both of the record's levels changed: the object's unit record still differs.
-  refused_by "both PIE levels 2, the object's 1" "another source, directory, dialect, PIE level" fpie.rec fpie.o 'r["config"]["codegen"]["pie"] = 2; r["source"]["pie"] = 2'
-  refused_by "both PIE levels 0 (another code model), the object's 1" "another source, directory, dialect, PIE level" fpie.rec fpie.o 'r["config"]["codegen"]["pie"] = 0; r["source"]["pie"] = 0'
-else fail "record: -fpie -c with -fvcc-ast-record= ($(tail -3 fp.log))"; fi
+# assembly (the -fpie record above, its level 1 made 2): check 7 refuses it.
+refused_by "another PIE level in codegen, the same code model" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'assert r["config"]["codegen"]["pie"] == 1; r["config"]["codegen"]["pie"] = 2'
+# Both of the record's levels changed: the object's unit record still differs.
+refused_by "both PIE levels 2, the object's 1" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = 2; r["source"]["pie"] = 2'
+refused_by "both PIE levels 0 (another code model), the object's 1" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = 0; r["source"]["pie"] = 0'
 # The unit ill typed (the canonical text edited in place, its digest and
 # the AST's made to match): check 4's checker refuses it.
 refused_by "a unit that is not well typed" "the record's unit is not well typed" fnv1a.rec fnv1a.o '

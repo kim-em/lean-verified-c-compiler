@@ -874,7 +874,8 @@ ELF type. Our own code compiled at level 0 links into a PIE and is
 checked under the PIE rules: the level selects only the macros, the
 code model, whose code is the same at levels 0, 1 and 2, the level the
 unit record holds and, with `-fvcc-ast-record=`, the record's
-`config.codegen.pie` and proof identity (docs/LVCC-COMPILE.md). What
+`config.codegen.pie` (the level itself) and its proof identity (the
+level's code model only; docs/LVCC-COMPILE.md). What
 can prevent a PIE link is a foreign object's relocation a PIE cannot
 hold (`R_X86_64_32S` from `gcc -fno-pie`, say), which fails the link,
 or one that reaches the image, which fails the check

@@ -54,16 +54,19 @@ def labels (ls : List String) : List String := ls.filter (·.endsWith ":")
 def from2 (ls : List String) (l : String) : List String := (ls.dropWhile (· != l)).take 2
 
 /-- The lines of the function whose symbol label is `l`, up to its end
-label. -/
+label (and a call line no expectation lists when either is missing). -/
 def body (ls : List String) (l : String) : List String :=
-  ((ls.dropWhile (· != l)).drop 1).takeWhile (fun x => !x.endsWith "_end:")
+  let r := (ls.dropWhile (· != l)).drop 1
+  if !ls.contains l then ["\tcall <no label>"]
+  else if !r.any (·.endsWith "_end:") then ["\tcall <no end label>"]
+  else r.takeWhile (fun x => !x.endsWith "_end:")
 
 /-- Whether `l` (with or without its colon) is an alias label of the unit
-tagged `tag`: `.Lv<tag>_<n>_a` for a function index `n`. -/
+tagged `tag`: `.Lv<encTag tag>_<n>_a` for a function index `n`. -/
 def isAliasOf (tag l : String) : Bool :=
   let cs := l.toList
   let cs := if cs.getLast? == some ':' then cs.dropLast else cs
-  let pre := s!".Lv{tag}_".toList
+  let pre := s!".Lv{Backend.X64.encTag tag}_".toList
   let n := (cs.drop pre.length).dropLast.dropLast
   cs.take pre.length == pre && cs.drop (pre.length + n.length) == ['_', 'a'] && !n.isEmpty && n.all Char.isDigit
 
@@ -75,6 +78,12 @@ def callsOf (ls : List String) (l : String) : List String :=
 #guard (labels (asmOf .pic)).filter (isAliasOf "u1") == [".Lvu1_1_a:", ".Lvu1_2_a:"]
 #guard !(labels (asmOf .pic)).any (fun l => l.startsWith ".Lv" && l.endsWith "_a:" && !isAliasOf "u1" l)
 #guard isAliasOf "u1" ".Lvu1_12_a:" && !isAliasOf "u1" "work_a:" && !isAliasOf "u2" ".Lvu20_1_a"
+-- A tag with an escaped character: its aliases carry the encoded tag.
+#guard (labels (asmOf .pic "a_b")).filter (isAliasOf "a_b") == [".Lva_5f_b_1_a:", ".Lva_5f_b_2_a:"]
+-- An alias is local: it appears only as its label and as call targets
+-- (no `.globl`, `.weak` or other directive names it).
+#guard (asmOf .pic).all fun l => (l.splitOn ".Lvu1_1_a").length == 1 || l == ".Lvu1_1_a:" || l == "\tcall .Lvu1_1_a"
+#guard (asmOf .pic).all fun l => (l.splitOn ".Lvu1_2_a").length == 1 || l == ".Lvu1_2_a:"
 #guard from2 (asmOf .pic) ".Lvu1_1_a:" == [".Lvu1_1_a:", "g:"]
 #guard from2 (asmOf .pic) ".Lvu1_2_a:" == [".Lvu1_2_a:", "f:"]
 #guard !(asmOf .pic).contains ".Lvu1_0_a:"
@@ -106,6 +115,21 @@ int a(int x) { if (x) return b(x - 1); return 1; }
 #guard callsOf (asmOf .pic "u1" srcFwd) "b:" == ["\tcall .Lvu1_0_a"]
 #guard !(asmOf .pic "u1" srcFwd).contains "\tcall a" && !(asmOf .pic "u1" srcFwd).contains "\tcall b"
 
+/-- A static function calling an external one: `g` (function 0), the
+static `s` (1) calling `g`, and `f` (2) calling `s`. -/
+def srcStatic : String := "
+int g(int x) { return x; }
+static int s(int x) { return g(x); }
+int f(int x) { return s(x); }
+"
+
+-- PIC: the static `s` calls `g` through `g`'s alias, whatever its own
+-- linkage; `s` itself has no alias. PIE: `s` calls `g` by name.
+#guard (labels (asmOf .pic "u1" srcStatic)).filter (isAliasOf "u1") == [".Lvu1_0_a:", ".Lvu1_2_a:"]
+#guard callsOf (asmOf .pic "u1" srcStatic) "u1.s:" == ["\tcall .Lvu1_0_a"]
+#guard callsOf (asmOf .pic "u1" srcStatic) "f:" == ["\tcall u1.s"]
+#guard callsOf (asmOf .pie "u1" srcStatic) "u1.s:" == ["\tcall g"]
+
 /-- D1's collision case: a unit tagged `f` with an external `f` and a
 static `localalias`, whose label is `f.localalias`, the name a GCC-style
 alias of `f` would have. -/
@@ -132,9 +156,9 @@ a foreign startup component and:
 The emitter's direct calls `call l` of the linked program are read with
 their placed targets (`L.addr l`). -/
 
-/-- The second unit: a static function, `imp`, which calls `g` and the
-static function, and `k`, which calls `imp` (under PIC, `imp`'s alias is
-`.Lvu2_1_a`, at the same index as `g`'s `.Lvu1_1_a`). -/
+/-- The second unit: the static `s2`; the external `imp`, which calls
+`g` and `s2`; and the external `k`, which calls `imp` (under PIC, `imp`'s
+alias is `.Lvu2_1_a`, at the same index as `g`'s `.Lvu1_1_a`). -/
 def src2 : String := "
 int g(int);
 static int s2(int x) { return x; }
@@ -216,9 +240,29 @@ def u1Ranges : List (String × String) := [("f", ".Lvu1_2_end"), ("g", ".Lvu1_1_
 def u2Ranges : List (String × String) := [("imp", ".Lvu2_1_end"), ("k", ".Lvu2_2_end"), ("u2.s2", ".Lvu2_0_end")]
 
 open Lean Elab Tactic in
-/-- Every call of the linked program is in one of the ranges `rs`. -/
-def accounted (L : Linked) (rs : List (String × String)) : TacticM Unit :=
-  expectEq ((rs.map fun (lo, hi) => (callsIn L lo hi).length).sum) (calls L).length
+/-- Every range of `rs` is strictly ordered, and every call of the linked
+program is in exactly one of them. -/
+def accounted (L : Linked) (rs : List (String × String)) : TacticM Unit := do
+  let bs := rs.filterMap fun (lo, hi) => match Open.addrNat L lo, Open.addrNat L hi with
+    | some a, some b => if a < b then some (a, b) else none
+    | _, _ => none
+  expectEq bs.length rs.length
+  expectEq ((calls L).all fun c => (bs.filter fun (a, b) => a ≤ c.1 && c.1 < b).length == 1) true
+
+/-- The address of the label `l` in the linked program, from the sizes of
+its directives from the start address (not the label table `addrNat`
+reads). -/
+def walkAddr (L : Linked) (l : String) : Option Nat :=
+  let rec go (a : Nat) : List (Kraken.Sized (Kraken.Directive _root_.Instr ConstExpr)) → Option Nat
+    | [] => none
+    | d :: ds => match d.directive with
+      | .label m => if m == l then some a else go (a + d.size) ds
+      | _ => go (a + d.size) ds
+  go L.exe.startAddr.toBitVec.toNat L.exe.program
+
+/-- The alias labels of the linked program, sorted. -/
+def aliasLabels (L : Linked) : List String :=
+  ((progLabels L).filter fun l => l.startsWith ".Lv" && l.endsWith "_a").mergeSort (· ≤ ·)
 
 open Lean Elab Tactic in
 /-- The checks common to the three links: no `.Lv` label public or
@@ -233,6 +277,7 @@ def common (L : Linked) (ds : List Link.SymDef) (ai : Option Nat) : TacticM Unit
   expectEq (A ".Lvu1_2_a" == A "f" && (A "f").any (fun a => 0x401000 ≤ a && a < 0x402000)) true
   expectEq (callsIn L "f" ".Lvu1_2_end") [(".Lvu1_1_a", A "g"), ("imp", ai), ("u1.st", A "u1.st")]
   expectEq (callsIn L "g" ".Lvu1_1_end" ++ callsIn L "u1.st" ".Lvu1_0_end") []
+  expectEq (A "u1.st" == walkAddr L "u1.st" && (A "u1.st").any (fun a => 0x401000 ≤ a && a < 0x402000)) true
 
 /-- Both units PIC: `u2`'s own calls take its aliases (`k` calls `imp`
 through `.Lvu2_1_a`), `imp` calls `g` and `u2.s2` by name, and each lands
@@ -248,9 +293,11 @@ theorem pic_pic_link : True := by
       expectEq (["g", "f", "imp", "k"].all L.exported.contains) true
       expectEq (A ".Lvu2_1_a" == A "imp" && (A "imp").any (fun a => 0x402000 ≤ a && a < 0x403000)) true
       expectEq (A ".Lvu2_2_a" == A "k" && (A "k").isSome) true
+      expectEq (aliasLabels L) [".Lvu1_1_a", ".Lvu1_2_a", ".Lvu2_1_a", ".Lvu2_2_a"]
       expectEq (callsIn L "imp" ".Lvu2_1_end") [("g", A "g"), ("u2.s2", A "u2.s2")]
       expectEq (callsIn L "k" ".Lvu2_2_end") [(".Lvu2_1_a", A "imp")]
       expectEq (callsIn L "u2.s2" ".Lvu2_0_end") []
+      expectEq (A "u2.s2" == walkAddr L "u2.s2" && (A "u2.s2").isSome) true
       accounted L (u1Ranges ++ u2Ranges)
   trivial
 
@@ -264,11 +311,12 @@ theorem pic_nonPic_link : True := by
     | .ok L =>
       let A := Open.addrNat L
       common L ds (A "imp")
-      expectEq ((progLabels L).any (isAliasOf "u2")) false
+      expectEq (aliasLabels L) [".Lvu1_1_a", ".Lvu1_2_a"]
       expectEq ((A "imp").any (fun a => 0x402000 ≤ a && a < 0x403000)) true
       expectEq (callsIn L "imp" ".Lvu2_1_end") [("g", A "g"), ("u2.s2", A "u2.s2")]
       expectEq (callsIn L "k" ".Lvu2_2_end") [("imp", A "imp")]
       expectEq (callsIn L "u2.s2" ".Lvu2_0_end") []
+      expectEq (A "u2.s2" == walkAddr L "u2.s2" && (A "u2.s2").isSome) true
       accounted L (u1Ranges ++ u2Ranges)
   trivial
 
@@ -286,6 +334,7 @@ theorem pic_foreign_link : True := by
       expectEq (ds.filter (·.name == "g")).length 1
       expectEq (ds.any (fun d => d.name == "g" && d.weak)) false
       expectEq (L.exported.contains "imp") false
+      expectEq (aliasLabels L) [".Lvu1_1_a", ".Lvu1_2_a"]
       accounted L u1Ranges
   trivial
 

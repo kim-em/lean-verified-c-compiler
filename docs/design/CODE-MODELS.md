@@ -1572,7 +1572,8 @@ Each PR is reported before it starts.
    `CodeModel`, with no default; the driver sets `nonPic` or `pie`
    (`Driver.CUnit.codeModelOf`) until PR 6 selects `pic`. Under `pic`,
    `aliasCode` (`Backend/X64/Emit.lean`) puts the alias `.Lv<encTag tag>_<fi>_a` (`fi` the
-   function's index in the unit, from 0) just before an external
+   function's index in `Mx.Unit.funcs`, from 0: the unit's function
+   definitions, internal ones included, declarations not) just before an external
    function's label, and `callLabel` (`Backend/X64/Seq.lean`) sends the unit's direct calls of
    its own external functions to it. The compiler emits no weak
    definition. The call lowering theorem is `importCall_lowering`
@@ -1795,7 +1796,12 @@ Each PR is reported before it starts.
    public `f` names the foreign body while a local alias still calls
    ours. The image check refuses that link: the symbol's address does
    not match our checked definition. A fixture covers that override
-   case, and another links a `-fPIC -c` unit into a PIE and checks it. Tests compile a unit
+   case, and another links a `-fPIC -c` unit into a PIE and checks it.
+   For each driver call site that compiles a unit (`compileToAsm`,
+   `compileCSrc`, `compileRecorded`, `AstRecord.checkWith`), a test at a
+   PIC level checks that the assembly carries the aliases, so that the
+   code model reaching each compile is observed (PR 3's tests observe
+   only the level, since `nonPic` and `pie` emit the same code). Tests compile a unit
    that calls one of its own definitions with `-fPIC -c`, then make a
    separate checked `-shared` link, and build the same library in one
    `-fPIC -shared` invocation. Both are checked by their own `-shared` link.

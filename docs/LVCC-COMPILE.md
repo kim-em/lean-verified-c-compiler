@@ -142,6 +142,9 @@ the compact rendering of `{unit: <unit.document>, opts: {unitTag:
 <config.unitTag.tag>, profile: <config.profile>, codeModel: <the code
 model of config.codegen.pie>}}`, the theorems' own
 inputs for the unit: the post-intake unit and its `Compile.Opts`. The
+record holds the PIE level itself (`config.codegen.pie`); the identity
+holds only its code model, so the `-fpie` and `-fPIE` records of one
+unit document, tag and profile have one identity. The
 profile is rendered in its canonical form whatever the order of the
 record's members: today the one profile,
 `{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined"}`.
