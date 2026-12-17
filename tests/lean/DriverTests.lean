@@ -1119,8 +1119,8 @@ theorem macro_names : True := by
   -- An unterminated comment, outside literals and `//` comments
   -- (#187's eighteenth review).
   run_tac (expectEq (["__PIE__ /*", "__PIE__ /* x */", "__PIE__ \"/*\"", "__PIE__ // /*", "__PIE__ /* */ /*", "__PIE__",
-      "LOCAL\n/*", "LOCAL /*\n*/", "LOCAL\r/*"].map openComment)
-    [true, false, false, false, true, false, false, false, false])
+      "LOCAL\n/*", "LOCAL /*\n*/", "LOCAL\r/*", "LOCAL \"x\\\n\" /*", "LOCAL 'x\\\r' /*"].map openComment)
+    [true, false, false, false, true, false, false, false, false, false, false])
   run_tac expectEq (macroOperandName "a\\u0301") "a\\u0301"
   run_tac expectEq (macroOperandName "1x") ""
   -- Another option's operand is not a macro option.
@@ -1190,6 +1190,10 @@ theorem pie_probes : True := by
     (some (#["-undef", "-D__pie__=2", "-D__PIE__=2", "-D__pic__=2", "-D__PIC__=2", "-U__PIE__", "-D__PIE__(x)=x"].flatMap
       (#["-Xpreprocessor", ·]) ++ #["-std=c17"])))
   run_tac (expectEq ((ok ["-c", "x.c"]).map (pieRefArgs · 0)) (some #["-Xpreprocessor", "-undef"]))
+  -- Compared without comments and runs of white space, literals kept
+  -- (#187's twenty-first review).
+  run_tac (expectEq ([" 1/**/", " a/* x */b", " a  \t b ", "(x) + 1", " (x) + 1", " \"a  /**/ b\"", " '/*'  x"].map dumpCanon)
+    [" 1", " a b", " a b", "(x) + 1", " (x) + 1", " \"a  /**/ b\"", " '/*' x"])
   -- The scan's `-MG` (#187's seventeenth review).
   run_tac (expectEq ((ok ["-c", "-MD", "-MG", "x.c"]).map (pieLevelArgs · true true))
     (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MG", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))

@@ -304,7 +304,12 @@ def emitC (hostPieLevel : Options → IO (Nat × List String)) (isOneOf : String
       if ← isOneOf f (path :: reads) then
         return ← fail s!"lean-cc: {f}: --emit-c-unit would write over a file it reads; refused"
   match ← CUnit.compileC path o with
-  | .ok o => (match out with | some f => IO.FS.writeFile f o.asm.print | none => IO.print o.asm.print); return 0
+  | .ok o =>
+    -- `-o -` is standard output, as the driver's (#187's twenty-first
+    -- review).
+    (match out with | some f => if f == "-" then IO.print o.asm.print else IO.FS.writeFile f o.asm.print
+                    | none => IO.print o.asm.print)
+    return 0
   | .error e => fail e
 
 /-- The foreign functions a `--check-image` run declares: the explicit

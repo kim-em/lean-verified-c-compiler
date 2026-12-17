@@ -1470,7 +1470,8 @@ and checked); `-static` has no negation in GCC. For those the check is **not run
 error (`Driver.uncheckedNote`), never silently, and
 `-fvcc-require-image-check` refuses such a link before any step of the
 build runs (under the compile default, after the code-model probes,
-which write nothing; docs/DRIVER.md).
+which write no output of the build, only private dependency files in
+the driver's scratch directory; docs/DRIVER.md).
 (Were one of them missed, the check itself refuses the image: lazy
 binding and a static glibc's relocations are reader errors, so the
 build fails, it does not pass unchecked. A PIE is not missed: the

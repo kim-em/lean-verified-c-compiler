@@ -372,7 +372,8 @@ non-PIE (the last of `-pie` and `-no-pie`) are both checked. The driver says so 
 (`lean-cc: note: OUT: the linked-image check was not run: …`), and
 `-fvcc-require-image-check` refuses such a link before any step of the
 build runs, instead of noting it (under the compile default, after the
-code-model probes, `gcc -E -dM`, which write nothing: so without a host
+code-model probes, `gcc -E -dM`, which write no output of the build
+(only their dependency files, in the driver's scratch directory): so without a host
 gcc the probe's failure is reported instead; #187's seventeenth and
 eighteenth reviews). This is a temporary deviation from PLAN.md
 (*Testing*, item 6), recorded in `docs/TRUST.md`. A final link of an executable for which
@@ -683,7 +684,8 @@ include path (`CPATH`, say) that redefines `__PIE__` or `__PIC__`
 the default is probed (under an explicit `-fpie`, `-fPIE` or `-fno-pie`
 nothing is probed, and such a header is not detected; #187's fourteenth
 review). Each probe must give the four macros the frontend defines,
-exactly as gcc prints them in a reference run: gcc's preprocessor with
+as gcc prints them in a reference run (comments, which `-CC` keeps, and
+runs of white space aside): gcc's preprocessor with
 no predefined macro and no header (`-undef`, `-nostdinc`), given the
 baseline's level and the user's `-D` and `-U` of them over it, in order,
 as in the frontend (`Driver.pieRefArgs`, all through `-Xpreprocessor`;

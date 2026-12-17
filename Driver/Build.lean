@@ -652,6 +652,28 @@ def pieDump? (args : Array String) (predef : Bool) : IO (Except String (List (Op
         if r.isEmpty || r.startsWith " " || r.startsWith "(" then some r else none
   return .ok (pieMacroList.map val)
 
+/-- A definition's text as `pieDump?` reads it, compared without its
+comments (kept by `-CC`) and with each run of white space one space,
+outside string and character literals (C17 5.1.1.2p1, phase 3: a
+comment is white space), its trailing white space dropped (#187's
+twenty-first review). Fuel: the text's length, one character a step. -/
+def dumpCanon (s : String) : String :=
+  String.ofList ((go (s.length + 1) 0 false s.toList).reverse.dropWhile (· == ' ')).reverse
+where
+  /-- `st`: 0 in text, 1 in a comment, 2 in a string literal, 3 in a
+  character literal; `sp`: the last character given is a space. -/
+  go : Nat → Nat → Bool → List Char → List Char
+  | 0, _, _, _ => []
+  | _, _, _, [] => []
+  | k + 1, 0, sp, '/' :: '*' :: r => (if sp then [] else [' ']) ++ go k 1 true r
+  | k + 1, 1, sp, '*' :: '/' :: r => go k 0 sp r
+  | k + 1, 1, sp, _ :: r => go k 1 sp r
+  | k + 1, 0, sp, c :: r =>
+    if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then (if sp then [] else [' ']) ++ go k 0 true r
+    else c :: go k (if c == '"' then 2 else if c == '\'' then 3 else 0) false r
+  | k + 1, st, _, '\\' :: d :: r => '\\' :: d :: go k st false r
+  | k + 1, st, _, c :: r => c :: go k (if (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) false r
+
 /-- The PIE level of the four macros' definitions: the level in each, or
 none of them (#187's fifteenth review). -/
 def pieLevelIn : List (Option String) → Option Nat
@@ -2171,8 +2193,8 @@ macros (under any condition), is an unsupported toolchain setup
 (docs/DRIVER.md, *Known restrictions*; docs/design/CODE-MODELS.md,
 section 6; the coordinator, on #187's twelfth review): the options
 probes (`pieLevelArgs`, as the preprocessing step and as the alias scan)
-must give the four macros the frontend defines, exactly as gcc's
-reference run prints them (`pieRefArgs`: the level, with the user's `-D`
+must give the four macros the frontend defines, as gcc's reference run
+prints them (comments and runs of white space aside, `dumpCanon`) (`pieRefArgs`: the level, with the user's `-D`
 and `-U` of them applied; #187's eighteenth to twentieth reviews), or the invocation is refused (`pieSpecsMsg`). If gcc refuses
 the options, it is retried without the code-generation, warning and
 machine flags (`pieLevelArgs o false`): lean-cc accepts some of those as
@@ -2203,9 +2225,15 @@ def pieLevelOf (o : Options) : IO (Nat × List String) := do
         | .error _ => match ← pieDump? (pieLevelArgs o false scan ++ deps) true with
           | .ok vs => pure vs
           | .error e => readErr e
-      if vs != want then die (pieSpecsMsg n vs)
+      if vs.map (·.map dumpCanon) != want.map (·.map dumpCanon) then die (pieSpecsMsg n vs)
       if ← System.FilePath.pathExists d then
         reads := reads ++ (makePrereqs (← IO.FS.readFile d)).filter (· != "/dev/null")
+    -- Each must be a file: a name the dependency file cannot spell (a
+    -- newline in a directory) is no read the build can protect (#187's
+    -- twenty-first review), as for the alias scan (`inputReads`).
+    for f in reads do
+      unless ← System.FilePath.pathExists f do
+        die s!"lean-cc: cannot identify the file '{f}' that the host gcc's preprocessor reads for its compile default (a name the dependency output cannot spell); not supported"
     return (n, reads.eraseDups)
   finally
     IO.FS.removeDirAll tmp

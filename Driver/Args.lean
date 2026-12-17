@@ -534,6 +534,7 @@ where
   | 0, '"' :: rest => go 2 rest
   | 0, '\'' :: rest => go 3 rest
   | 1, '*' :: '/' :: rest => go 0 rest
+  | 2, '\\' :: '\n' :: _ | 3, '\\' :: '\n' :: _ | 2, '\\' :: '\r' :: _ | 3, '\\' :: '\r' :: _ => false
   | 2, '\\' :: _ :: rest => go 2 rest
   | 3, '\\' :: _ :: rest => go 3 rest
   | 2, '"' :: rest => go 0 rest
