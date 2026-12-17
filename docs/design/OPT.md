@@ -343,7 +343,8 @@ its own PR and proves it from `C.InitMem` in `Main/Compose.lean`; the
 main theorem's premises are unchanged.
 
 **Emission's facts.** Totality needs more than `Pre`: emission checks
-each direct call of a function the unit does not define against its
+each direct external-linkage call of a function the unit does not define
+(an internal one is `Emit.callResolved`'s) against its
 declaration's widths (`Emit.callDeclared`), every call's argument count
 against the registers (`Emit.callArgsOk`; type agreement is
 `Instr.sigOk`'s), and the names (`NamesOk`), on the bodies. `Opt.Refs g`
@@ -1090,7 +1091,7 @@ Question 1 in section 9 asks how this is to be recorded.
 
 The target is at most 3× `gcc -O1` on `sqlite3.c` (PLAN.md, *Testing*
 item 9). `gcc -O1` takes 7.74 s there on the pinned machine
-(docs/BENCHMARKS.md, *Sample results*), so `lean-cc -O1` has **23.2 s**,
+(docs/BENCHMARKS.md, *Sample results*), so `lean-cc -O1` has **about 23.2 s** (the criterion is the 3× ratio),
 measured from source to object.
 
 What the existing pipeline already uses, measured locally and
@@ -1196,10 +1197,8 @@ removed to pay for it without a measurement.
   update records (a separate `TRUSTED` PR, since both change interfaces the
   specification uses); B2 does not repin the asm library alone. Workload prerequisites in other
   repositories (Lua's labels as values in the frontend) are deferred to
-  their slices (section 3.3). PR 1's AST-record version and identity
-  change is a breaking `lvcc-compile` interface change: PR 1 updates the
-  shared format and every path already shipped, and #293's implementing
-  PRs adopt it before `verified_extern`'s corresponding repin. No other item needs a change in another
+  their slices (section 3.3). PR 1 changes the AST record format
+  that `verified_extern` consumes; the handoff is tracked in #412. No other item needs a change in another
   repository.
 
 ## 7. Recording
@@ -1263,9 +1262,9 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
 7. **SCCP (M5)**, after 3.
 8. **Strength reduction (B4a–c)**.
 9. **Operands in place (B5)**, after 4.
-10. **Value numbering (M6)**, after 3.
+10. **Value numbering (M6)**, after 3 and 7 (M5's validated-pass framework).
 11. **LICM (M7a)** and **induction-variable simplification (M7b)**, after
-    3.
+    3 and 7.
 12. **Allocation improvements (B6a–c)**.
 13. **Dead stores (M8)**, after 5.
 14. **Inlining (M9)**.
@@ -1289,7 +1288,8 @@ combined pipeline without it, and that comparison decides its
 disablement (section 7). A first enablement is decided on the pipeline
 of the day (B1 and B3 before B2; M5 with M3 if M3 has landed, and
 without it otherwise); the later PR it depends on or interacts with
-(B2, M3, M9) remeasures it in the combined pipeline, and may disable it.
+(B2, M3, M9) remeasures it in the combined pipeline, and it stays enabled
+only if it passes the same gate there.
 A PR ordered after one whose change was declined at its gate (B5 after
 B2, M8 after M3) proceeds on the pipeline that ships and is measured
 there.
