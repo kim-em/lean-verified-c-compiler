@@ -118,10 +118,12 @@ theorem voidptr_conversions : True := by
   -- `__builtin_memcpy`'s pointer operands must be conversions to `void *`
   -- (`Slice.checkMemcpyPtr`): a `void *` source (converted to
   -- `const void *`) and a destination cast to `void *` are in, a bare
-  -- `void *` destination is not.
+  -- `void *` destination and a bare `const void *` source (each already of
+  -- the parameter's type, so not converted) are not.
   run_tac expectEq (rejections "struct s { int a; }; struct s dst; void f(void *s) { __builtin_memcpy((void *)&dst, s, sizeof dst); }") []
   run_tac expectEq (rejections "void f(int *d, void *s) { __builtin_memcpy(d, s, 4); }") []
   run_tac expectEq (rejections "void f(void *d, int *s) { __builtin_memcpy(d, s, 4); }") ["slice.expr"]
+  run_tac expectEq (rejections "void f(int *d, const void *s) { __builtin_memcpy(d, s, 4); }") ["slice.expr"]
   trivial
 
 /-- **Outside**: arithmetic on `void *` (a GNU extension, C17 6.5.6p2),
@@ -163,6 +165,10 @@ theorem voidptr_outside : True := by
   -- representation (`(char *)&x`) does not mask a mixed conversion.
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; int x; char f(int k, int j) { return *(k ? (char *)(j ? (void *)&g.c : (void *)&g.i) : (char *)&x); }") ["slice.expr"]
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; int x; char f(int k, int j) { return *(k ? (char *)(j ? (void *)&g.c : (void *)&g.c) : (char *)&x); }") []
+  -- A conditional below a conversion's start (past `+ 0`), its arms
+  -- classified differently; alike, it stays in.
+  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(int k) { return *(unsigned char *)(void *)((k ? &g.c : (unsigned char *)&g.i) + 0); }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(int k) { return *(unsigned char *)(void *)((k ? &g.c : &g.c) + 0); }") []
   -- A mixed conversion below the start of another (through `&*`): refused at
   -- both dereferences.
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int j) { return *(char *)(void *)&*(char *)(j ? (void *)&g.c : (void *)&g.i); }") ["slice.expr", "slice.expr"]

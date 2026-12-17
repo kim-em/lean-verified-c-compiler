@@ -11391,7 +11391,7 @@ MUTATIONS += [
     dict(id="vp-condarms-off",
          what="Slice.checkCondArms: a conversion whose starts classify differently is accepted",
          file=SLICE,
-         hunks=[("""  if mixedConv m q then""", """  if false then""")],
+         hunks=[("""  if mixedConv false m q then""", """  if false then""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-condarms-all",
          what="Slice.mixed: any two starts count as mixed, alike too",
@@ -11407,32 +11407,35 @@ MUTATIONS += [
     dict(id="vp-condarms-nested",
          what="Slice.mixedConv: the second arm of an unconverted conditional is not walked",
          file=SLICE,
-         hunks=[("""  | m, .mk (.cond _ t e) .. => mixedConv m t || mixedConv m e""",
-                 """  | m, .mk (.cond _ t e) .. => mixedConv m t""")],
+         hunks=[("""  | c, m, .mk (.cond _ t e) .. => (c && m.cls t != m.cls e) || mixedConv c m t || mixedConv c m e""",
+                 """  | c, m, .mk (.cond _ t e) .. => (c && m.cls t != m.cls e) || mixedConv c m t""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-condarms-addrderef",
          what="Slice.mixedConv: &*q is not looked through",
          file=SLICE,
-         hunks=[("""  | m, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv m q
-  | _, _ => false
-termination_by structural _ e => e
-/--""", """  | _, _ => false
-termination_by structural _ e => e
-/--""")],
+         hunks=[("""  | c, m, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv c m q
+""", "")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-condarms-arrmode",
          what="Slice.mixedConv: an index other than 0 keeps C.elemRepr, not C.arrRepr",
          file=SLICE,
-         hunks=[("""mixedConv m t || mixedConv m e
-  | .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedConv .elem q
-  | .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv .arr q""", """mixedConv m t || mixedConv m e
-  | .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedConv .elem q
-  | .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv .elem q""")],
+         hunks=[("""  | c, .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv c .arr q""",
+                 """  | c, .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv c .elem q""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-condarms-deep",
          what="Slice.mixedConv: the starts of a conversion are not walked, so a mixed conversion below one goes unnoticed",
          file=SLICE,
          hunks=[("""=> mixed (startsCls m dst x) || mixedStarts m x""", """=> mixed (startsCls m dst x)""")],
+         test=(VOIDPTR_TESTS, "voidptr_outside")),
+    dict(id="vp-condarms-paststart",
+         what="Slice.mixedConv: a conditional below a conversion's start is not judged, so its arms may differ",
+         file=SLICE,
+         hunks=[("""(c && m.cls t != m.cls e) || mixedConv c m t || mixedConv c m e""", """mixedConv c m t || mixedConv c m e""")],
+         test=(VOIDPTR_TESTS, "voidptr_outside")),
+    dict(id="vp-condarms-toplevel",
+         what="Slice.checkCondArms: a conditional above every conversion is judged too, so *(k ? &g.c : q) is refused",
+         file=SLICE,
+         hunks=[("""  if mixedConv false m q then""", """  if mixedConv true m q then""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-condarms-member",
          what="Slice.checkMemberCondArms: a member access is not checked by C.ptrCast",

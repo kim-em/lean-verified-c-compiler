@@ -741,27 +741,32 @@ mutual
 /-- Whether an access through `q`, judged by the classifier of `m`, goes
 through a pointer conversion whose starts classify differently
 (`startsCls`, `mixed`): one a declared object, another one that may be a
-representation. The walk follows `q` as the classifier does
-(conditionals, both arms; comma expressions and assignments, the right
-operand; pointer arithmetic, the pointer, an index other than 0 turning
-`C.elemRepr` into `C.arrRepr`; `&*q`, `q`) and, below a conversion, the
-starts of its chain (`mixedStarts`). Each conversion is judged on its own,
-so a sibling arm cannot mask a mixed one (`k ? (char *)(j ? (void *)&g.c :
-(void *)&g.i) : (char *)&x`), and the work is polynomial in the size of
-`q`. -/
-def mixedConv : ReprMode → Expr → Bool
-  | m, .mk (.conv .pointerToPointer x _ _) dst .. => mixed (startsCls m dst x) || mixedStarts m x
-  | m, .mk (.conv .cast x _ _) .. => mixedConv m x
-  | m, .mk (.comma _ r) .. => mixedConv m r
-  | m, .mk (.assign _ r) .. => mixedConv m r
-  | m, .mk (.cond _ t e) .. => mixedConv m t || mixedConv m e
-  | .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedConv .elem q
-  | .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv .arr q
-  | m, .mk (.ptrAdd q _ _ _) .. => mixedConv m q
-  | m, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv m q
-  | _, _ => false
-termination_by structural _ e => e
-/-- `mixedConv` of each start of the chain `x` (as `startsCls`). -/
+representation; or, below a conversion (`conv`), through a conditional
+whose arms the classifier judges differently (`m.cls`: a conditional
+reached past a start, through pointer arithmetic or `&*`, as in
+`(void *)((k ? &g.c : (unsigned char *)&g.i) + 0)`). The walk follows `q`
+as the classifier does (conditionals, both arms; comma expressions and
+assignments, the right operand; pointer arithmetic, the pointer, an index
+other than 0 turning `C.elemRepr` into `C.arrRepr`; `&*q`, `q`) and,
+below a conversion, the starts of its chain (`mixedStarts`). Each
+conversion and conditional is judged on its own, so a sibling arm cannot
+mask a mixed one (`k ? (char *)(j ? (void *)&g.c : (void *)&g.i) :
+(char *)&x`), and the work is polynomial in the size of `q`. A
+conditional above every conversion (`*(k ? &g.c : q)`) is not judged. -/
+def mixedConv : Bool → ReprMode → Expr → Bool
+  | _, m, .mk (.conv .pointerToPointer x _ _) dst .. => mixed (startsCls m dst x) || mixedStarts m x
+  | c, m, .mk (.conv .cast x _ _) .. => mixedConv c m x
+  | c, m, .mk (.comma _ r) .. => mixedConv c m r
+  | c, m, .mk (.assign _ r) .. => mixedConv c m r
+  | c, m, .mk (.cond _ t e) .. => (c && m.cls t != m.cls e) || mixedConv c m t || mixedConv c m e
+  | c, .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedConv c .elem q
+  | c, .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv c .arr q
+  | c, m, .mk (.ptrAdd q _ _ _) .. => mixedConv c m q
+  | c, m, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv c m q
+  | _, _, _ => false
+termination_by structural _ _ e => e
+/-- `mixedConv` below a conversion of each start of the chain `x` (as
+`startsCls`). -/
 def mixedStarts : ReprMode → Expr → Bool
   | m, .mk (.conv .pointerToPointer x _ _) .. => mixedStarts m x
   | m, .mk (.conv .cast x _ _) .. => mixedStarts m x
@@ -770,10 +775,10 @@ def mixedStarts : ReprMode → Expr → Bool
   | m, .mk (.cond _ t e) .. => mixedStarts m t || mixedStarts m e
   -- A start: a pointer that is none of the above, so only pointer
   -- arithmetic and `&*` lead further (as for `mixedConv`).
-  | .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedConv .elem q
-  | .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv .arr q
-  | m, .mk (.ptrAdd q _ _ _) .. => mixedConv m q
-  | m, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv m q
+  | .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedConv true .elem q
+  | .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv true .arr q
+  | m, .mk (.ptrAdd q _ _ _) .. => mixedConv true m q
+  | m, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv true m q
   | _, _ => false
 termination_by structural _ e => e
 end
@@ -795,7 +800,7 @@ the semantics classifies by `C.ptrCast` (both are checked there):
 conservative, as the intake does not see the context of `*q`. Subobject
 provenance (ledger decision 52) lifts this. -/
 def checkCondArms (m : ReprMode) (loc : SrcPos) (q : Expr) : Result :=
-  if mixedConv m q then
+  if mixedConv false m q then
     reject "slice.expr" loc
       "a pointer conversion of a conditional whose arms point to objects of different kinds (a member and a representation) is outside the slice"
   else ok

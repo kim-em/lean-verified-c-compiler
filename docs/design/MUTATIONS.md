@@ -4521,6 +4521,8 @@ conversions between pointer types of the slice are in
 | `vp-condarms-addrderef` | Frontend/Slice | mixedConv: `&*q` not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-arrmode` | Frontend/Slice | mixedConv: an index keeps `C.elemRepr` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-deep` | Frontend/Slice | mixedConv: a conversion's starts are not walked | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-paststart` | Frontend/Slice | mixedConv: a conditional below a conversion's start is not judged | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-toplevel` | Frontend/Slice | checkCondArms: a conditional above every conversion is judged too | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-member` | Frontend/Slice | checkMemberCondArms: a member access is not checked by `C.ptrCast` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-ptrcast-chain` | C/Expr | ptrCast: a pointer conversion judged against its own operand, not the chain's start | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-elemrepr-chain` | C/Expr | elemRepr: the same, for `*(T *)(void *)&m` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |

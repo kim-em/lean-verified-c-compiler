@@ -226,8 +226,8 @@ semantics does not yet track `const` per member (docs/C-SEMANTICS.md,
 *Writability*): a store through a pointer to a `const` member would be
 defined there, though C17 6.7.3p6 makes it undefined. A semantics PR
 for per-member `const` lifts the refusal. Also `volatile` at any level
-(`tests/intake/reject/volatile.c`, `volatile void *` included) and
-qualified floating types.
+(`tests/intake/reject/volatile.c`; `volatile void *` and `const volatile
+void *`: VoidPtrTests `voidptr_qualified`) and qualified floating types.
 
 Tests: `tests/intake/accept/const.c` (replacing the rejection fixture
 `const.c`; with calls through prototypes whose parameters' qualifiers
@@ -610,8 +610,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   frontend converts each to `void *` or `const void *`
   (`pointerToPointer`); the operand under that conversion must be a
   pointer of the slice. The rule is about the shape of the operand, not
-  its type: a bare `void *` destination, which the frontend does not
-  convert (it has the parameter's type already), is refused
+  its type: an operand that already has the parameter's type is not
+  converted by the frontend, so a bare `void *` destination, and a bare
+  `const void *` source, are refused
   (`slice.expr`), although `void *` is now a slice type (*`void *`*,
   below), while a cast to `void *` (`__builtin_memcpy((void *)&dst, s,
   sizeof dst)`) supplies the conversion and is accepted; a `void *`
@@ -701,7 +702,9 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   conversion whose starts, through the arms of the conditionals of its
   chain, the semantics classifies differently (one a member, the other
   possibly a representation): `*(char *)(k ? (void *)&g.c : (void
-  *)&g.i)` (`Slice.mixedConv`). The semantics classifies the access
+  *)&g.i)` (`Slice.mixedConv`), or past a start, below a conversion,
+  through a conditional whose arms differ
+  (`(void *)((k ? &g.c : (unsigned char *)&g.i) + 0)`). The semantics classifies the access
   before the arm is chosen, so it would flag it for either choice, while
   C17 6.5.15p4 evaluates only one arm. Each conversion is judged on its
   own, wherever it is on the way to the access (in an arm of a
