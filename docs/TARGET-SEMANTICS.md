@@ -1352,6 +1352,10 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   FOLLOWUP-3).
 - The driver's post-link check has no units to check until the verified
   backend produces them (`Driver/CheckImage.lean`). The reader refuses a
-  static glibc (`STT_GNU_IFUNC`, TLS), and shared objects; a PIE is
-  checked at its link addresses and carried to every load bias
-  (`PieTransfer.checkFile_nil_at`, docs/design/CODE-MODELS.md).
+  static glibc (`STT_GNU_IFUNC`, TLS), and shared objects. A PIE given
+  to `lean-cc --check-image` is checked at its link addresses and the
+  result carried to every load bias (`PieTransfer.checkFile_nil_at`,
+  docs/design/CODE-MODELS.md). The driver's own links do not reach that
+  check yet: it skips the post-link check of a `-pie` link, and refuses
+  one under `-fvcc-require-image-check`, until the driver PR of the
+  series (#169's twenty-third review).

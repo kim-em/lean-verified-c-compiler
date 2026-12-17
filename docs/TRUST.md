@@ -1321,7 +1321,11 @@ at its link addresses, together with the reader's PIE rules
   its definition, a shared library's object copied into it; a weak one,
   which `LD_DYNAMIC_WEAK` may pass over, and an `SHN_ABS` one, which
   gets no bias, are not bias relocations). The other relocations are as
-  in the non-PIE case, at `r_offset + β`.
+  in the non-PIE case, at `r_offset + β`. (The lookups read each
+  symbol's name once per symbol, so on crafted files whose symbols share
+  a long name the check's time is of the order of their number times the
+  name's length; that is running time, not trust: docs/design/CODE-MODELS.md,
+  section 4.)
 - **The memory at `β`** is therefore, for every byte of our pieces,
   `Elf.dataByteAt R (f.biasRelocs) β` and `Elf.codeByteAt R β` of the
   reader's view `R` (`toRawImage`, which for a PIE is its memory at bias

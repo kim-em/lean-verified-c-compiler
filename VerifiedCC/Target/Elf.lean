@@ -1893,7 +1893,9 @@ def toRawImage : R RawImage := do
   f.staticErrors
   -- A PIE without an interpreter (`-static-pie`) relocates itself before
   -- `main`, which nothing models (docs/design/CODE-MODELS.md, section 4).
-  if f.isPie && !f.isDynamic then throw (.unsupported "an ET_DYN file without a program interpreter (a static PIE)")
+  -- Read by its missing `PT_INTERP`: a static PIE has `PT_DYNAMIC` and
+  -- `.dynamic` for its own relocation (#169's twenty-third review).
+  if f.isPie && !f.segments.any (·.type == PT_INTERP) then throw (.unsupported "an ET_DYN file without a program interpreter (a static PIE)")
   f.pieLayoutErrors
   if f.isDynamic then f.dynamicErrors
   -- A PIE's view is its memory at bias 0 (`RawSection.withBias`): the

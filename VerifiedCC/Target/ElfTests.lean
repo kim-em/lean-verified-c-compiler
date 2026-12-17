@@ -1602,6 +1602,9 @@ relocates itself) is refused. -/
 theorem pie_static : True := by
   run_tac expectEq (match Elf.parse (elf) with | .ok f => (match ({ f with header := { f.header with type := 3 } } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter (a static PIE)"))
   run_tac expectEq (match (pieF).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "a PIE whose first loadable segment's p_vaddr 0x400000 is not 0"))
+  -- With `PT_DYNAMIC` and `.dynamic` but no `PT_INTERP`, as `-static-pie`
+  -- links (#169's twenty-third review).
+  run_tac expectEq (match ({ pieF with segments := (pieF).segments.filter (·.type != Elf.PT_INTERP) } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter (a static PIE)"))
   trivial
 
 /-- `pieF` laid out from 0, with a further loadable segment of `0x1000`

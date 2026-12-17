@@ -6594,7 +6594,7 @@ MUTATIONS += [
     dict(id="m6-static-pie",
          what="toRawImage: an ET_DYN without a program interpreter (a static PIE) is read",
          file=ELF,
-         hunks=[("  if f.isPie && !f.isDynamic then throw", "  if false then throw")],
+         hunks=[("  if f.isPie && !f.segments.any (·.type == PT_INTERP) then throw", "  if false then throw")],
          test=(ELFTESTS, "pie_static")),
     dict(id="m6-vaddr0",
          what="pieLayoutErrors: a PIE's first loadable segment may be at a nonzero p_vaddr (a negative bias)",
