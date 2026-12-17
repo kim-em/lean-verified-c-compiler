@@ -357,8 +357,104 @@ and its terminator's. -/
 def blockTemps (b : Cfg.Block) : List (Nat × Sty) :=
   b.params.map (fun p => (p.2.idx, p.1)) ++ b.body.flatMap instTemps ++ termTemps b.term
 
-/-- The temporaries a function mentions, each once. -/
-def funcTemps (f : Cfg.Func) : List (Nat × Sty) := (f.blocks.flatMap (blockTemps ·.2)).eraseDups
+section Dedup
+variable {β : Type} [BEq β] [LawfulBEq β]
+
+/-- Record `p` in the table of the second components by first component. -/
+def addB (t : Array (List β)) (p : Nat × β) : Array (List β) :=
+  t.modify p.1 fun ss => if ss.contains p.2 then ss else p.2 :: ss
+
+/-- The list without duplicates, in linear time (`List.eraseDups` is
+quadratic): each element is recorded in a table indexed by its number,
+once, and the table is read in order of the numbers. -/
+def bucketDedup (l : List (Nat × β)) : List (Nat × β) :=
+  let n := l.foldr (fun p m => max (p.1 + 1) m) 0
+  let t := l.foldl addB (Array.replicate n [])
+  (List.range n).flatMap fun i => (t.getD i []).map ((i, ·))
+
+theorem size_foldl_addB : ∀ (l : List (Nat × β)) (t : Array (List β)), (l.foldl addB t).size = t.size
+  | [], _ => rfl
+  | p :: l, t => by simp only [List.foldl_cons]; rw [size_foldl_addB l]; simp [addB]
+
+theorem mem_foldl_addB : ∀ (l : List (Nat × β)) (t : Array (List β)), (∀ p ∈ l, p.1 < t.size) →
+    ∀ i s, s ∈ (l.foldl addB t).getD i [] ↔ (s ∈ t.getD i [] ∨ (i, s) ∈ l)
+  | [], _, _, i, s => by simp
+  | p :: l, t, h, i, s => by
+    simp only [List.foldl_cons]
+    rw [mem_foldl_addB l (addB t p) (fun q hq => by simp only [addB, Array.size_modify]; exact h q (by simp [hq])) i s]
+    simp only [Array.getD_eq_getD_getElem?, addB, Array.getElem?_modify]
+    obtain ⟨a, b⟩ := p
+    by_cases hi : a = i
+    · subst hi
+      have hlt := h (a, b) (by simp)
+      simp only [ite_true, Array.getElem?_eq_getElem hlt]
+      simp only [Option.map_some, Option.getD_some]
+      split
+      · rename_i hc
+        have hb : b ∈ t[a] := by simpa using hc
+        simp only [List.mem_cons, Prod.mk.injEq, true_and]
+        constructor
+        · rintro (h1 | h1)
+          · exact .inl h1
+          · exact .inr (.inr h1)
+        · rintro (h1 | h1 | h1)
+          · exact .inl h1
+          · exact .inl (h1 ▸ hb)
+          · exact .inr h1
+      · simp only [List.mem_cons, Prod.mk.injEq, true_and]
+        constructor
+        · rintro ((h1 | h1) | h1)
+          · exact .inr (.inl h1)
+          · exact .inl h1
+          · exact .inr (.inr h1)
+        · rintro (h1 | h1 | h1)
+          · exact .inl (.inr h1)
+          · exact .inl (.inl h1)
+          · exact .inr h1
+    · simp only [hi, ite_false]
+      simp only [List.mem_cons, Prod.mk.injEq]
+      constructor
+      · rintro (h1 | h1)
+        · exact .inl h1
+        · exact .inr (.inr h1)
+      · rintro (h1 | ⟨h2, _⟩ | h1)
+        · exact .inl h1
+        · exact absurd h2.symm hi
+        · exact .inr h1
+
+omit [BEq β] [LawfulBEq β] in
+theorem lt_foldr_max : ∀ (l : List (Nat × β)) p, p ∈ l → p.1 < l.foldr (fun p m => max (p.1 + 1) m) 0
+  | [], _, h => by simp at h
+  | q :: l, p, h => by
+    simp only [List.foldr_cons]
+    rcases List.mem_cons.mp h with h | h
+    · subst h; omega
+    · have := lt_foldr_max l p h; omega
+
+theorem mem_bucketDedup {l : List (Nat × β)} {x : Nat × β} : x ∈ bucketDedup l ↔ x ∈ l := by
+  unfold bucketDedup
+  simp only [List.mem_flatMap, List.mem_range, List.mem_map]
+  constructor
+  · rintro ⟨i, _, s, hs, rfl⟩
+    rcases (mem_foldl_addB l _ (fun (p : Nat × β) hp => by simpa using lt_foldr_max l p hp) i s).mp hs with h | h
+    · have h0 : ∀ n, (Array.replicate n ([] : List β)).getD i [] = [] := fun n => by
+        unfold Array.getD; split <;> simp
+      rw [h0] at h; exact absurd h List.not_mem_nil
+    · exact h
+  · intro hx
+    refine ⟨x.1, lt_foldr_max l x hx, x.2, ?_, rfl⟩
+    exact (mem_foldl_addB l _ (fun (p : Nat × β) hp => by simpa using lt_foldr_max l p hp) x.1 x.2).mpr (.inr hx)
+
+end Dedup
+
+/-- The temporaries a function mentions, each once (`bucketDedup`: a
+function with a long string initialiser has a temporary per store, so
+removing the duplicates must not be quadratic). -/
+def funcTemps (f : Cfg.Func) : List (Nat × Sty) := bucketDedup (f.blocks.flatMap (blockTemps ·.2))
+
+theorem mem_funcTemps_iff {f : Cfg.Func} {p : Nat × Sty} :
+    p ∈ funcTemps f ↔ p ∈ f.blocks.flatMap (blockTemps ·.2) := by
+  unfold funcTemps; exact mem_bucketDedup
 
 /-- Set the register of every temporary of the function to zero: the flat
 `Cfg` semantics starts an activation with every temporary zero

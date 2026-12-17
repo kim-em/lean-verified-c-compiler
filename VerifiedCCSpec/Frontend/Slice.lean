@@ -1200,7 +1200,10 @@ mutual
 bytes (PR 10, second review): its scalar expressions are checked like an
 automatic initialiser's (`checkExpr`), so a conversion or form outside the
 slice is rejected even when its value flattens to allowed bytes (`int *p =
-(int *)1;` is an eight-byte integer). Strings are outside the slice;
+(int *)1;` is an eight-byte integer). An array initialised from a string
+literal (`StaticInit.string`) is in the slice, its bytes flattened; a
+literal used as a pointer value (`char *p = "hi";`, a `scalar` of the
+literal's address) is outside it (`slice.string`, `slice.expr`);
 structures and unions are checked member by member (their layout is the
 frontend's, in the flattened bytes). -/
 def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) → Result
@@ -1210,7 +1213,8 @@ def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) →
   | .zero, _ => ok
   -- A character or wide array initialised from a string literal: its
   -- bytes are among the flattened ones, as for any other array (the
-  -- frontend's `StaticInit.string`; no string literal object).
+  -- frontend's `StaticInit.string`, which leaves the literal's object
+  -- out of the elaborated program).
   | .string _, _ => ok
 
 def checkStaticInits (loc : SrcPos) : List StaticInit → (floats : Bool := false) → Result

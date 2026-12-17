@@ -551,11 +551,17 @@ already applied. The slice's other restrictions still apply: `const char s[] =
 and so is a block-scope `static` array (below). The pinned frontend
 rejects a definition whose bound comes from an earlier declaration,
 `extern char a[8]; char a[] = "ab";` (`decl.conflicting-types`), where
-C17 gives `a` the composite type `char[8]` (6.2.7p3) and zero-fills it. Its semantics is `Step.initString` (automatic
+C17 gives `a` the composite type `char[8]` (6.2.7p3) and zero-fills it.
+
+Its semantics is `Step.initString` (automatic
 storage) and the startup memory's flattened bytes (static storage), in
 *String literals*, `docs/C-SEMANTICS.md`. The literal is here only the
 initialiser's source of values: the frontend gives the step with no
-`StringData`, so no literal object exists, and `InSlice.strings` (every
+`StringData`. C17 6.4.5p6 still gives the literal an array of static
+storage duration, but no expression designates it, so its identity
+cannot be observed and the elaborated program leaves it out (an
+omission of the representation, as *String literals* in
+`docs/C-SEMANTICS.md` says). `InSlice.strings` (every
 unit has no `StringData` after `prune`) is unchanged. A literal as an
 expression (`char *p = "hi";`, `f("hi")`, `"hi"[0]`) is still refused
 (`slice.string`, `slice.expr`): its object needs the start memory to

@@ -14,6 +14,9 @@ char g[] = "global";
 static char gs[10] = "st";
 unsigned char gu[4] = "\xff\x80";
 static char ls[] = "file static";
+/* Static arrays of wider elements: each code unit at its width. */
+static unsigned short gw[4] = u"\x1234\xabcd";
+unsigned int gW[3] = U"\x10ffff";
 
 struct rec { int n; char name[6]; unsigned char tag[3]; };
 
@@ -71,6 +74,8 @@ int main(void) {
   /* Statics, and arrays passed to a function compiled by gcc. */
   puts_n(g); puts_n(gs); puts_n(ls);
   if (gu[0] != 255 || gu[2] != 0) return 14;
+  if (gw[0] != 0x1234 || gw[1] != 0xabcd || gw[2] != 0 || gw[3] != 0) return 20;
+  if (gW[0] != 0x10ffff || gW[1] != 0 || gW[2] != 0) return 21;
   if (ext_sum(a, 2) != sum(a, 2)) return 15;
   if (ext_sum(d, 22) != sum(d, 22)) return 16;
   if (!ext_ok(hi)) return 17;

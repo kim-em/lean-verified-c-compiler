@@ -91,7 +91,20 @@ def str_context_ok(toks, i):
     while j > 0 and toks[j - 1][1] == "str":
         j -= 1
     prev = [t[2] for t in toks[max(0, j - 3):j]]
-    return prev[-1:] == ["sizeof"] or prev[-2:] == ["]", "="] or prev == ["]", "=", "{"]
+    if prev[-1:] == ["sizeof"]:
+        return True
+    if prev[-2:] == ["]", "="]:
+        k = j - 2
+    elif prev == ["]", "=", "{"]:
+        k = j - 3
+    else:
+        return False
+    # The `]` must end the declarator `char NAME[...]` (or `unsigned char`,
+    # `signed char`): not `char *a[1] = {"hi"}` (an array of pointers) or
+    # an assignment `p[0] = "hi"`.
+    while k >= 0 and toks[k][2] != "[":
+        k -= 1
+    return k >= 2 and toks[k - 1][1] == "id" and toks[k - 2][2] == "char"
 
 
 def check(text, allow=()):

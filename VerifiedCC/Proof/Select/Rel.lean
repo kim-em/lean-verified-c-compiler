@@ -221,7 +221,7 @@ theorem funcsOf_mem {gs : List Cfg.Unit} {u : Nat} {fn : Cfg.Func} (h : (u, fn) 
 
 theorem mem_funcTemps {f : Cfg.Func} {l : IR.Label} {blk : Cfg.Block} (h : (l, blk) ∈ f.blocks) {p : Nat × Sty}
     (hp : p ∈ blockTemps blk) : p ∈ funcTemps f := by
-  simp only [funcTemps, List.mem_eraseDups, List.mem_flatMap]
+  simp only [mem_funcTemps_iff, List.mem_flatMap]
   exact ⟨(l, blk), h, hp⟩
 
 end VerifiedCC.Backend.X64.Select
