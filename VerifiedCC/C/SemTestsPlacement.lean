@@ -325,8 +325,8 @@ theorem env_alloc_unbounded_ok : ∃ m', Mem.EnvOps (fun _ => False) mU [.alloc 
       rcases b with _ | _ | _ | _ | _ | b <;> rcases b' with _ | _ | _ | _ | _ | b' <;>
         simp [memOf] at hb hb' hne <;> subst hb hb' <;> simp [pl, rblk, ublk, envB8, Mem.addrBound]
   have hno : ¬ ∃ pl, Mem.Consistent (mU.alloc 8 1 [] (.object true) .envHeap).1 pl ∧
-      Mem.Bounded (mU.alloc 8 1 [] (.object true) .envHeap).1 pl :=
-    one_hole (i := 2) (j := 3) (by rw [hbl]; rfl) (by rw [hbl]; rfl) (by rw [hbl]; rfl) (by rw [hbl]; rfl)
+      Mem.Bounded (mU.alloc 8 1 [] (.object true) .envHeap).1 pl := by
+    exact one_hole (i := 2) (j := 3) (by rw [hbl]; rfl) (by rw [hbl]; rfl) (by rw [hbl]; rfl) (by rw [hbl]; rfl)
       (by decide) (by decide) (by decide) (by decide) (by decide) rfl rfl rfl rfl
   refine ⟨_, .alloc (blk := envB8) (by decide) (fun _ _ h => h) (by rw [hn, hbl]; rfl)
     ⟨Nat.mod_one _, by decide, by simp [envB8, Mem.addrBound], fun b' blk' a' hne hb' ha' _ => ?_,
@@ -363,8 +363,8 @@ def plU (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then 16 else if b =
 
 theorem mU_consistent : Mem.Consistent mU plU := by unfold mU plU; mem_cases
 
-theorem mU_unbounded : ¬ ∃ pl, Mem.Consistent mU pl ∧ Mem.Bounded mU pl :=
-  one_hole (i := 2) (j := 3) rfl rfl rfl rfl (by decide) (by decide) (by decide) (by decide) (by decide)
+theorem mU_unbounded : ¬ ∃ pl, Mem.Consistent mU pl ∧ Mem.Bounded mU pl := by
+  exact one_hole (i := 2) (j := 3) rfl rfl rfl rfl (by decide) (by decide) (by decide) (by decide) (by decide)
     rfl rfl rfl rfl
 
 /-- **A reveal in a memory with no bounded placement** (`ValidAddr`, issue
