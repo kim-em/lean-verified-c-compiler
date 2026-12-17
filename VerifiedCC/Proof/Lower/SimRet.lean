@@ -65,9 +65,12 @@ theorem objPos_toAbiRet {L : C.Linked} {cs es} {m m' : C.Mem} {t v r} (h : C.ToA
 /-- The C result type of every definition of the units lowers to its
 lowering's (a fact of the first slice, which has no function returning
 a function pointer). -/
-def RetsOK (ps : List Program) : Prop :=
-  ∀ (u : Nat) P d body fn, ps[u]? = some P → Lower.func Target.x86_64_linux P d body = .ok fn →
+def RetsOKAt (fl : Bool) (ps : List Program) : Prop :=
+  ∀ (u : Nat) P d body fn, ps[u]? = some P → Lower.func Target.x86_64_linux P d body fl = .ok fn →
     RetTyR Target.x86_64_linux d.type.ret fn.sig.ret
+
+/-- `RetsOKAt` without the floats slice. -/
+abbrev RetsOK := RetsOKAt false
 
 /-- What the overall relation needs of the expression match at the
 return of an internal call: a suspended expression, its hole filled

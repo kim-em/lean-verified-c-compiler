@@ -1103,13 +1103,32 @@ the `false` instances, so the statement simulation is unchanged.
 
 The rest of floats PR 3b-2, and where each assumption is discharged:
 - floats PR 3b-2h1: the relations at the flag, above;
-- floats PR 3b-2h2: the step at the flag. That is the overall relation's
-  parts (`StR`, `MS`, `StkR`, `Reach`, `Handoff`, `ExprAt`, `StepOut`),
-  the expression step's parts (`StepParts`' `done`, `dec` and `ready`
-  and their proofs, `ExprDone`, `ExprDoneCond`, `ExprRet`), and the
-  seams (`MidEnter`, `MidStep`, `exprMatch_step_of`), with the heads'
-  typing at `true` from `TInvAt ps true`. The statement simulation
-  (`SimStmt*`) stays at `false`: it is the assembly's;
+- floats PR 3b-2h2: the relations and statements of the step at the
+  flag. These are the overall relation's parts (`StRAt`, `MSAt`,
+  `SuspRAt`, `FrameRAt`, `StkRAt`, `ReachAt`, `HandoffAt`, `ExprAtAt`,
+  `StepOutAt`). They also cover the setting and the invariants:
+  `SettingAt`, which lowers with `lowerAt fl`, the intake's decision at
+  the flag (`sourceCheckAt`) and then `Lower.unit` at the flag; and
+  `InvAt`, which takes `TInvAt ps fl`. Finally they cover the step's
+  parts as statements: `StepPartsAt`, `MidStepAt` and `MidEnterAt`.
+  Symbol resolution and the functions and declarations of the lowered
+  units hold at either flag (`resolve_refOfAt`, `funcIn_of_funDefInAt`,
+  `decls_protoAt`, `ActRAt.atomR`). At `true`, `SettingAt` and `InvAt`
+  still hold of units and states without floating types only. The
+  progress invariant's facts of the units (`Progress.Units`, of `Typed`)
+  and `Progress.SInv` are without the flag. So are the ABI facts of
+  definitions and results (`DefOK`, `ParamOK`, `AbiTyR`, `RetTyR`, also
+  in `FrameRAt.pending`). Their docstrings say so;
+- floats PR 3b-2h3: `Progress.UnitsAt fl` and the progress invariant at
+  the flag (`Progress.SInv`, `GE`, `GR`, `NodeOK`), with `SInv` kept by
+  the steps at `true`, and the ABI facts of definitions and results at
+  the flag;
+- floats PR 3b-2h4: the proofs at `true` of the expression step's parts
+  (`StepPartsAt`' `done`, `dec` and `ready`: `ExprDone`,
+  `ExprDoneCond`, `ExprRet`) and of the seams (`MidEnterAt`,
+  `MidStepAt`, `exprMatch_step_of`), with the heads' typing at `true`
+  from `TInvAt ps true`. The statement simulation (`SimStmt*`) stays at
+  `false`: it is the assembly's;
 - the assembly: `Lower.correct` at the flag, its units' typing as
   `∀ P ∈ L.units, TypedAt fl P` (`Progress.Units.typed` at the flag);
 - **the pin flip** (after floats PR 3b-2 and selection), which makes
@@ -1119,7 +1138,7 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
   instances have no caller at the top level, and no hypothesis of
   theirs reaches it.
 
-Deferred: the progress invariant, `Progress.GE`/`GR`, does not yet
+Deferred to floats PR 3b-2h3: the progress invariant, `Progress.GE`/`GR`, does not yet
 admit the floats slice. It has no floating constant, and `NodeOK` no
 call with a floating argument or result. With the flag the results that
 take it hold only of expressions without either, until the C invariant
@@ -1129,7 +1148,7 @@ with its premises (`TInvAt ps fl`, an activation `ActRAt fl` in the
 function's context, and a `StartAt fl` start), floating constants and
 calls included.
 
-Deferred too, for the assembly: the rest of the progress invariant,
+Deferred too, to floats PR 3b-2h3: the rest of the progress invariant,
 `Progress.SInv`, is at `false`. Its statements and initialisation steps
 are checked by `Typed` without the flag (`GoodS`, `GoodStep`), and its
 returning state excludes a floating result type (`SInv`'s `.ret` case).

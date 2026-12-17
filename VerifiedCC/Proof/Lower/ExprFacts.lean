@@ -61,15 +61,24 @@ def ObjsPos (ps : List Program) : Prop :=
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
       C.objSize Target.x86_64_linux ((srcL ps).comps u) v.type.ty = some n → 0 < n
 
-/-- The setting of `Lower.correct`: the units `ps` lower to `us`, are of
-the first slice with its facts, and link. -/
-structure Setting (ps : List Program) (us : List Lc.Unit) : Prop where
-  lower : ps.mapM lower = .ok us
+/-- The setting of `Lower.correct`, at the flag `fl` of the lowering:
+the units `ps` lower to `us` (`lowerAt fl`), are of the first slice with
+its facts, and link. At `true` this holds of units without floating
+types only, until floats PR 3b-2h3 (`FLOATS.md`): the progress
+invariant's facts of the units (`Progress.Units`) ask for `Typed`, which
+no unit with a floating type has, and the definitions' and results' ABI
+facts (`DefOK`, `RetTyR`, of `AbiTyR` and `ParamOK`) are still those of
+the scalar types without the floats slice. -/
+structure SettingAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) : Prop where
+  lower : ps.mapM (lowerAt fl) = .ok us
   units : Progress.Units (srcL ps)
-  defs : DefsOK ps
-  rets : RetsOK ps
+  defs : DefsOKAt fl ps
+  rets : RetsOKAt fl ps
   objs : ObjsPos ps
   wf : (srcL ps).WF
+
+/-- `SettingAt` without the floats slice. -/
+abbrev Setting := SettingAt false
 
 /-- **The ways a statement starts a full expression**, with the code
 the lowering runs for the expression, its use and the C continuation,
@@ -132,12 +141,16 @@ abbrev Start.switchCond := @StartAt.switchCond false
 /-- **What a target step is matched by**, from the C state `s` (with
 its trace): C silently goes wrong; or it reaches, with the target's
 label, by at least one step, or by none and with a smaller index, a
-state that matches the target's or has gone wrong silently. -/
-def Reach (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat)
+state that matches the target's (`MSAt` at the flag `fl`) or has gone
+wrong silently. -/
+def ReachAt (fl : Bool) (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat)
     (s : C.State × List C.Event) (l : Option C.Event) (t' : Lc.State) : Prop :=
   SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s',
     (Plus (C.openLTS (srcL ps) E) s l.toList s' ∨ (Star (C.openLTS (srcL ps) E) s l.toList s' ∧ i' < i)) ∧
-    (MS EM ps us i' t' s'.1 ∨ SilentBad (C.openLTS (srcL ps) E) s')
+    (MSAt EM ps us fl i' t' s'.1 ∨ SilentBad (C.openLTS (srcL ps) E) s')
+
+/-- `ReachAt` without the floats slice. -/
+abbrev Reach := ReachAt false
 
 section
 noncomputable section
@@ -178,11 +191,14 @@ end
 /-- **A hand-off to the statements**: C silently reaches a statement
 state that matches the same target state (the next target statement is
 the continuation's, after C has used the expression's value), of a
-smaller measure (`CMeas`). -/
-def Handoff (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat)
+smaller measure (`CMeas`), at the flag `fl` (`MSAt`). -/
+def HandoffAt (fl : Bool) (EM : EMatch) (ps : List Program) (us : List Lc.Unit) (E : C.EnvSpec) (i : Nat)
     (s : C.State × List C.Event) (t : Lc.State) : Prop :=
-  ∃ s₁, Star (C.openLTS (srcL ps) E) s [] s₁ ∧ MS EM ps us i t s₁.1 ∧ (∃ s k a stk m, s₁.1 = .stmt s k a stk m) ∧
+  ∃ s₁, Star (C.openLTS (srcL ps) E) s [] s₁ ∧ MSAt EM ps us fl i t s₁.1 ∧ (∃ s k a stk m, s₁.1 = .stmt s k a stk m) ∧
     CMeas s₁.1 < CMeas s.1
+
+/-- `HandoffAt` without the floats slice. -/
+abbrev Handoff := HandoffAt false
 
 /-- An argument value that is its own value at entry: an integer of
 lowered type `int w s` fits it (C's values of integer type are in their

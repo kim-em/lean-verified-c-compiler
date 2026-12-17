@@ -250,9 +250,12 @@ theorem ofAbiList_of_readable {T : Target} {cs : Array CFrontend.Ast.Composite} 
   | _, [], _ :: _, _, h | _, _ :: _, [], _, h => h.elim
 
 /-- Every definition of the units is `DefOK` with its lowering. -/
-def DefsOK (ps : List Program) : Prop :=
+def DefsOKAt (fl : Bool) (ps : List Program) : Prop :=
   ∀ u sym P d body fn, ps[u]? = some P → (srcL ps).funDefIn u sym = some (d, body) →
-    Lower.func Target.x86_64_linux P d body = .ok fn → DefOK P d body fn
+    Lower.func Target.x86_64_linux P d body fl = .ok fn → DefOK P d body fn
+
+/-- `DefsOKAt` without the floats slice. -/
+abbrev DefsOK := DefsOKAt false
 
 theorem retVal_ofAbiRet {m m' : C.Mem} {t r v} (h : Cfg.OfAbiRet m t r m' v) : RetVal t v := by
   cases h with
