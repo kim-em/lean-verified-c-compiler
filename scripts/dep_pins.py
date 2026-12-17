@@ -225,6 +225,13 @@ def load(root):
                 raise ValueError(f"a package has no string name: {p!r}")
             if not isinstance(p.get("inherited"), bool):
                 raise ValueError(f"a package has no boolean inherited field, which Lake requires: {p.get('name')!r}")
+            # The other fields Lake decodes, with the types it requires.
+            for k in ("scope", "type", "url"):
+                if k in p and not isinstance(p[k], str):
+                    raise ValueError(f"package {p.get('name')!r}: {k} is not a string")
+            for k in ("manifestFile", "configFile", "subDir", "inputRev", "rev"):
+                if p.get(k) is not None and not isinstance(p[k], str):
+                    raise ValueError(f"package {p.get('name')!r}: {k} is neither a string nor null")
     except (OSError, ValueError, KeyError) as e:
         raise Unreadable(f"cannot read lake-manifest.json: {e}")
     requires, lake_pkgs_dir = None, None
@@ -337,7 +344,9 @@ def check_checkout(name, d, rev, url):
         problems.append(f"{name}: the checkout fetches from {redact(origin)}, lake-manifest.json from {redact(url)}")
     # The manifest's own spelling after git's rewrites: Lake sets the
     # origin to it when it updates the checkout.
-    rc, eff = git(d, "ls-remote", "--get-url", url)
+    # (Through a probe remote defined on the command line: given the URL
+    # itself, `ls-remote --get-url` would also look it up as a remote name.)
+    rc, eff = git(d, "-c", f"remote.dep-pins-probe.url={url}", "ls-remote", "--get-url", "dep-pins-probe")
     if rc != 0 or eff != url:
         problems.append(f"{name}: git rewrites lake-manifest.json's URL {redact(url)} to {redact(eff)}")
     problems += compare_tree(name, d)
@@ -388,7 +397,7 @@ def check(root):
         url = p.get("url")
         if p.get("type") != "git" or not isinstance(url, str) \
                 or not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?(\.git)?/?", url):
-            problems.append(f"{name}: lake-manifest.json takes it from {p.get('type')} {url!r}, not a public GitHub repository")
+            problems.append(f"{name}: lake-manifest.json takes it from {p.get('type')} {redact(url)!r}, not a public GitHub repository")
             continue
         if not isinstance(rev, str):
             problems.append(f"{name}: lake-manifest.json locks no rev")
@@ -430,6 +439,14 @@ def check(root):
             if not os.path.isfile(os.path.join(d, sel)) or real != rel or os.fsencode(rel) not in tracked:
                 problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
         problems += check_checkout(name, d, rev, url)
+    if requires is not None:
+        # A direct entry of the manifest with no requirement left: Lake
+        # would keep its lock rather than the one a fresh update inherits.
+        wanted = {require_name(r["name"]) for r in requires if isinstance(r.get("name"), str)}
+        for key, p in by_name.items():
+            if not p.get("inherited") and key not in wanted:
+                problems.append(f"{dir_name(key)}: lake-manifest.json has it as a direct dependency, but lakefile.toml "
+                                f"no longer requires it (run lake update)")
     for req in requires or []:
         name = req.get("name")
         if not isinstance(name, str):
@@ -521,7 +538,12 @@ def selftest_cases():
         pkg = os.path.join(root, ".lake", "packages", "Dep")
         os.makedirs(pkg)
         env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-               "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+               "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+               # No system or user attributes (eol conversion would change
+               # the fixture's checkouts): HOME and XDG_CONFIG_HOME point
+               # at an empty directory.
+               "GIT_ATTR_NOSYSTEM": "1", "HOME": os.path.join(root, "home"), "XDG_CONFIG_HOME": os.path.join(root, "home")}
+        os.makedirs(os.path.join(root, "home"))
 
         def g(*a):
             subprocess.run(["git", "-C", pkg, *a], check=True, capture_output=True, env=env)
@@ -564,7 +586,7 @@ def selftest_cases():
         write(old, lake_rev=new, input_rev=new)
         expect("a commit pin the manifest locks to another commit fails", root, f"pins the commit {new}, lake-manifest.json locks {old}", toml=True)
         write(new, lake_rev="v1", input_rev="v1")
-        expect("a tag pin resolved to a commit passes", root, None)
+        expect("a tag pin resolved to a commit passes", root, None, toml=True)
         write(new, url="/var/tmp/dep", lake_url="/var/tmp/dep")
         expect("a dependency from a local path fails", root, "not a public GitHub repository")
         write(new, lake_url="https://github.com/t/other")
@@ -574,7 +596,7 @@ def selftest_cases():
         write(new, lake_rev=new.upper(), input_rev=new.upper(), extra={"rev": old})
         expect("an upper-case commit pin locked to another commit fails", root, f"lake-manifest.json locks {old}", toml=True)
         write(new, lake_rev=new.upper(), input_rev=new.upper())
-        expect("an upper-case commit pin locked to that commit passes", root, None)
+        expect("an upper-case commit pin locked to that commit passes", root, None, toml=True)
         write(new, extra={"subDir": "sub"})
         expect("a manifest subDir fails", root, "gives a subDir")
         write(new, extra={"configFile": "../../../lakefile.toml"})
@@ -722,6 +744,27 @@ def selftest_cases():
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a rewrite to a URL with credentials is reported, redacted" + ("" if ok else f" (got {got})"))
         fails += not ok
         g("config", "--remove-section", "url.https://user:s3cret@example.com/")
+        write(new, url="https://u:s3cret@github.com/t/dep", lake_url="https://u:s3cret@github.com/t/dep")
+        got = check(root)
+        ok = bool(got) and not any("s3cret" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a rejected manifest URL with credentials is redacted" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        write(new)
+        g("config", f"remote.{gh}.url", "/var/tmp/elsewhere")
+        expect("a remote named like the manifest URL is not taken for a rewrite", root, None)
+        g("config", "--remove-section", f"remote.{gh}")
+        write(new, extra={"scope": 3})
+        expect("a manifest with a numeric scope is reported", root, "unreadable: cannot read lake-manifest.json")
+        write(new, extra={"manifestFile": 1})
+        expect("a manifest with a numeric manifestFile is reported", root, "unreadable: cannot read lake-manifest.json")
+        write(new)
+        with open(os.path.join(root, "lakefile.toml"), "w") as fh:
+            fh.write('name = "t"\n')
+        expect("a direct manifest entry the lakefile no longer requires fails", root, "lakefile.toml no longer requires it", toml=True)
+        write(new, extra={"inherited": True})
+        with open(os.path.join(root, "lakefile.toml"), "w") as fh:
+            fh.write('name = "t"\n')
+        expect("an inherited manifest entry needs no requirement", root, None)
         write(new, url="https://github.com/", lake_url="https://github.com/")
         expect("a GitHub URL with no repository fails", root, "not a public GitHub repository")
         os.makedirs(os.path.join(pkg, "cfgdir"))
