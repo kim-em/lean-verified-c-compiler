@@ -14,7 +14,7 @@ the types those give a size: scalars and arrays of scalars.
 
 namespace VerifiedCC.Proof.CStep
 
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- A scalar's size. -/
 theorem objSize_scalar {T : Target} {cs : Array Composite} {t : CType} {n : Nat}
@@ -37,7 +37,7 @@ theorem objSize_of_sizeOf {T : Target} {cs : Array Composite} {t : CType} {n : N
     rw [objSize_scalar h1]; rfl
   | .array _ .incomplete, h | .array _ (.variable _), h | .array _ .unspecified, h =>
     simp [C.sizeOf, scalarSize] at h
-  | .int _, h | .pointer _, h | .float _, h | .nullptr, h => simpa [C.sizeOf, objSize] using h
+  | .int _, h | .pointer _, h | .float _, h | .complex _, h | .nullptr, h => simpa [C.sizeOf, objSize] using h
   | .atomic .., h => simpa [C.sizeOf, objSize] using h
   | .void, h | .enum _, h | .function _, h | .composite _, h =>
     simp [C.sizeOf, scalarSize] at h
@@ -51,7 +51,7 @@ theorem objAlign_of_alignOf {T : Target} {cs : Array Composite} {t : CType} {n :
     exact objAlign_scalar h
   | .array _ .incomplete, h | .array _ (.variable _), h | .array _ .unspecified, h =>
     simp [alignOf, scalarAlign] at h
-  | .int _, h | .pointer _, h | .float _, h | .nullptr, h => simpa [alignOf, objAlign] using h
+  | .int _, h | .pointer _, h | .float _, h | .complex _, h | .nullptr, h => simpa [alignOf, objAlign] using h
   | .atomic .., h => simpa [alignOf, objAlign] using h
   | .void, h | .enum _, h | .function _, h | .composite _, h =>
     simp [alignOf, scalarAlign] at h
@@ -60,7 +60,7 @@ end VerifiedCC.Proof.CStep
 
 namespace VerifiedCC.Proof.CStep
 
-open CFrontend CFrontend.Ast VerifiedCC.C
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 
 /-- The composite table of a unit of the linked program. -/
 theorem comps_of_unit {L : Linked} {u : Nat} {P : Program} (h : L.units[u]? = some P) : L.comps u = P.composites := by

@@ -23,7 +23,8 @@ the C semantics' steps, in the terms of the overall relation
   at the function's C result type as `Lc` passes it at the lowered one
   (`toAbiRet_lc`, `toAbiRet_c`), when the two types are related
   (`RetsOK`: the first slice has no function returning a function
-  pointer; a hypothesis here).
+  pointer; a hypothesis here, which holds of every list of units,
+  `retsOKAt`).
 
 `ret_step` collects them.
 
@@ -32,7 +33,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 /-! ### Live objects keep positive sizes -/
@@ -62,12 +63,45 @@ theorem objPos_toAbiRet {L : C.Linked} {cs es} {m m' : C.Mem} {t v r} (h : C.ToA
 
 /-! ### Hypotheses -/
 
-/-- The C result type of every definition of the units lowers to its
-lowering's (a fact of the first slice, which has no function returning
-a function pointer). -/
-def RetsOK (ps : List Program) : Prop :=
-  ∀ (u : Nat) P d body fn, ps[u]? = some P → Lower.func Target.x86_64_linux P d body = .ok fn →
-    RetTyR Target.x86_64_linux d.type.ret fn.sig.ret
+/-- The C result type of every function the units lower lowers to its
+lowering's, at the flag `fl` (`RetTyRAt fl`; a fact of the first slice,
+which has no function returning a function pointer). It holds at either
+flag of every list of units (`retsOKAt`). -/
+def RetsOKAt (fl : Bool) (ps : List Program) : Prop :=
+  ∀ (u : Nat) P d body fn, ps[u]? = some P →
+    Lower.func Target.x86_64_linux P d body fl = .ok fn → RetTyRAt fl Target.x86_64_linux d.type.ret fn.sig.ret
+
+/-- `RetsOKAt` without the floats slice. -/
+abbrev RetsOK := RetsOKAt false
+
+/-- A type that is no pointer to a function, as `AbiTyR` asks. -/
+theorem noFn_of_retFnPtr {q : QualType} (h : retFnPtr q = false) :
+    ∀ q', q.ty = .pointer q' → ∀ g, q'.ty ≠ .function g := by
+  intro q' hq g hg
+  obtain ⟨t', qs', w'⟩ := q'
+  simp only [QualType.ty] at hg; subst hg
+  simp [retFnPtr, hq] at h
+
+/-- **A lowered function's result type**, at either flag, on x86-64. -/
+theorem retTyR_ofAt {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? Target.x86_64_linux f fl = some sig)
+    (hr : retFnPtr f.ret = false) : RetTyRAt fl Target.x86_64_linux f.ret sig.ret := by
+  unfold sigOf? at h
+  cases hm : f.params.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) with
+  | none => rw [hm] at h; cases h
+  | some ps =>
+    rw [hm] at h
+    simp only [Option.bind_eq_bind, Option.bind_some] at h
+    split at h
+    · rename_i hv; cases h; exact .inl ⟨hv, rfl⟩
+    · cases hs : styOf? Target.x86_64_linux f.ret.ty fl with
+      | none => rw [hs] at h; cases h
+      | some t =>
+        rw [hs] at h; cases h
+        exact .inr ⟨t, rfl, hs, noFn_of_retFnPtr hr, noAbiTy_of_styOfAt hs⟩
+
+/-- **`RetsOKAt` holds**, at either flag. -/
+theorem retsOKAt (fl : Bool) (ps : List Program) : RetsOKAt fl ps :=
+  fun _ _ _ _ _ _ hf => retTyR_ofAt (func_inv hf).2.1 (func_retFnPtr hf)
 
 /-- What the overall relation needs of the expression match at the
 return of an internal call: a suspended expression, its hole filled
@@ -121,7 +155,7 @@ theorem retInternal_step (hU : Progress.Units (srcL ps)) (hres : ResumesInt EM)
       refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v) hX hV
         (hres X e c k' a₀ dst _ _ a'' fp e' v _ _ hsusp hpl (passable_not_indet hp) (dstOK_of hdc.1 hrv) hfm)
         (Nat.le_refl _) hs₀ (hdc.2.setDst dst v), ?_⟩)⟩
-      exact Inv.step hU hst hinv fun m₃ h₃ => by
+      exact InvAt.step hU hst hinv fun m₃ h₃ => by
           cases h₃; exact objPos_freeAll _ (ret_objPos hinv)
     · exact ⟨_, .retIndetUB hp, .inl rfl⟩
 
@@ -150,7 +184,7 @@ theorem retOut_step (hU : Progress.Units (srcL ps)) (hR : RetsOK ps) {i v k a st
       rw [hk, ← freeAll_ext]; exact hx.ext _
     have hst := C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hr' hx'
     refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _) (memEq_withExt _ _), ?_⟩)⟩
-    exact Inv.step hU hst hinv fun m₄ h₄ => by
+    exact InvAt.step hU hst hinv fun m₄ h₄ => by
       cases h₄
       exact objPos_exposeClosure hx' (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv)))
 
@@ -163,7 +197,7 @@ theorem retOutUB_step (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
-    refine ⟨_, .retOutUB (hs.notInternal hn) (.inl (CStep.noAbiTy_false hinv.1.2.1)) (fun t ht c hc => by
+    refine ⟨_, .retOutUB (hs.notInternal hn) (.inl hinv.1.2.1) (fun t ht c hc => by
       simp at ht; subst ht; exact absurd hc (hinv.1.2.2 c)) ?_, .inl rfl⟩
     rintro ⟨m₁, r, h⟩
     rw [retTyR_nonAtomic hrt] at h

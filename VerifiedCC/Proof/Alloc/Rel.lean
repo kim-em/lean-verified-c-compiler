@@ -40,16 +40,16 @@ structure RunRel (a' : Act) (code' : List Mx.Instr) (term' : Mx.Term) (a : Act) 
 
 /-- Suspended activations, after a call instruction whose definitions are
 the result register. -/
-structure SuspRel (a' : Act) (ret' : Option (Bits × VReg)) (rest' : List Mx.Instr) (term' : Mx.Term)
-    (a : Act) (ret : Option (Bits × VReg)) (rest : List Mx.Instr) (term : Mx.Term) : Prop where
+structure SuspRel (a' : Act) (ret' : Option (Bits × Option VReg)) (rest' : List Mx.Instr) (term' : Mx.Term)
+    (a : Act) (ret : Option (Bits × Option VReg)) (rest : List Mx.Instr) (term : Mx.Term) : Prop where
   same : Same a' a
   fn : a'.fn = renF S a.fn
-  eret : ret' = ret.map fun p => (p.1, S a.fn p.2)
+  eret : ret' = ret.map fun p => (p.1, p.2.map (S a.fn))
   ecode : rest' = rest.map (Mx.Instr.rename (S a.fn))
   eterm : term' = term.rename (S a.fn)
   pos : ∃ l b pre i, a.fn.block l = some b ∧ b.body = pre ++ i :: rest ∧ b.term = term ∧
-    i.defs = (ret.map (·.2)).toList ∧ i.copy = none
-  regs : ∀ v ∈ liveBefore a.fn (liveIn a.fn) rest term, v ∉ (ret.map (·.2)).toList →
+    i.defs = (ret.bind (·.2)).toList ∧ i.copy = none
+  regs : ∀ v ∈ liveBefore a.fn (liveIn a.fn) rest term, v ∉ (ret.bind (·.2)).toList →
     a'.regs (S a.fn v) = a.regs v
 
 inductive FrRel : Frame → Frame → Prop
@@ -119,33 +119,37 @@ theorem envRespBad_rel {stk' stk : List Frame} (h : StkRel S stk' stk) :
     EnvRespBad (P.map (renU S)) FL stk' = EnvRespBad P FL stk := by
   rw [EnvRespBad_renU]; funext sp m hp ops; unfold EnvRespBad; rw [stkReserved_rel h]
 
-theorem resultFits_rename (σ : VReg → VReg) (ret : Option (Bits × VReg)) (v : Option C.AbiVal) :
-    resultFits (ret.map fun p => (p.1, σ p.2)) v = resultFits ret v := by
-  rcases ret with _ | ⟨w, r⟩ <;> rcases v with _ | ⟨n, x⟩ | ⟨_, _⟩ <;> rfl
+theorem resultFits_rename (σ : VReg → VReg) (ret : Option (Bits × Option VReg)) (v : Option C.AbiVal) :
+    resultFits (ret.map fun p => (p.1, p.2.map σ)) v = resultFits ret v := by
+  rcases ret with _ | ⟨w, r⟩ <;> rcases v with _ | ⟨n, x⟩ | ⟨_, _⟩ | _ | _ <;> rfl
+
+theorem argsShape_rename (σ : VReg → VReg) (ps : List (Bits × VReg)) (args : List C.AbiVal) :
+    ArgsShape (ps.map fun p => (p.1, σ p.2)) args ↔ ArgsShape ps args := by
+  simp [ArgsShape, Function.comp_def]
 
 theorem envWrong_rel {stk' stk : List Frame} (h : StkRel S stk' stk) (m : FMem) (sp : Nat) (hp : Bridge.Flat.Heap)
     (ev : C.Event) : EnvWrong (P.map (renU S)) FL stk' m sp hp ev ↔ EnvWrong P FL stk m sp hp ev := by
   cases ev with
   | extRet v ops =>
     simp only [EnvWrong]
-    rw [envResp_rel P FL h, envRespBad_rel P FL h]
+    rw [envRespBad_rel P FL h]
     constructor
-    · rintro ⟨a', r', rest', t', stk'', rfl, hb⟩
+    · rintro ⟨a', r', rest', t', stk'', rfl, hfit, hb⟩
       cases h with
       | cons hf _ =>
         cases hf with
         | pending hs =>
-          refine ⟨_, _, _, _, _, rfl, ?_⟩
-          rw [hs.eret, resultFits_rename] at hb; exact hb
-    · rintro ⟨a, r, rest, t, stk'', rfl, hb⟩
+          refine ⟨_, _, _, _, _, rfl, ?_, hb⟩
+          rw [hs.eret, resultFits_rename] at hfit; exact hfit
+    · rintro ⟨a, r, rest, t, stk'', rfl, hfit, hb⟩
       cases h with
       | cons hf _ =>
         cases hf with
         | pending hs =>
-          refine ⟨_, _, _, _, _, rfl, ?_⟩
-          rw [hs.eret, resultFits_rename]; exact hb
+          refine ⟨_, _, _, _, _, rfl, ?_, hb⟩
+          rw [hs.eret, resultFits_rename]; exact hfit
   | callIn fa args ops =>
-    simp only [EnvWrong]
+    simp only [EnvWrong, CallInShape]
     rw [envResp_rel P FL h, envRespBad_rel P FL h, findByAddr_renU]
     cases findByAddr P FL fa with
     | none => simp
@@ -153,8 +157,14 @@ theorem envWrong_rel {stk' stk : List Frame} (h : StkRel S stk' stk) (m : FMem) 
       rcases p with ⟨u, fn⟩
       have hf : argsFit (renF S fn).params args = argsFit fn.params args := by
         rw [renF, Func.rename_params, argsFit_rename]
+      have hs : ArgsShape (renF S fn).params args ↔ ArgsShape fn.params args := by
+        rw [renF, Func.rename_params, argsShape_rename]
       simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq, reduceCtorEq, and_false, exists_false,
         false_or]
+      refine and_congr ?_ ?_
+      · constructor
+        · rintro ⟨u', fn', ⟨rfl, rfl⟩, h2⟩; exact ⟨_, _, ⟨rfl, rfl⟩, hs.1 h2⟩
+        · rintro ⟨u', fn', ⟨rfl, rfl⟩, h2⟩; exact ⟨_, _, ⟨rfl, rfl⟩, hs.2 h2⟩
       constructor
       · rintro (h1 | ⟨u', fn', m', ⟨rfl, rfl⟩, hr, hb⟩)
         · exact .inl h1
@@ -177,23 +187,27 @@ theorem envWrong_rel {stk' stk : List Frame} (h : StkRel S stk' stk) (m : FMem) 
   | extCall f args => simp [EnvWrong]
   | retOut v => simp [EnvWrong]
   | vol w x v => simp [EnvWrong]
+  | volRMW x o v => simp [EnvWrong]
   | asm info ins => simp [EnvWrong]
   | asmRet outs ops l => simp [EnvWrong]
   | asmStep ops => simp [EnvWrong]
+  | callInUncovered fa ops => simp [EnvWrong]
+  | forbidden => simp [EnvWrong]
 
 /-! ### Inversions of `rename` -/
 
-theorem Instr.rename_call {σ : VReg → VReg} {i : Mx.Instr} {f : SymRef} {args : List Arg} {ret : Option (Bits × VReg)}
-    (h : i.rename σ = .call f args ret) :
-    ∃ args₀ ret₀, i = .call f args₀ ret₀ ∧ args = args₀.map (Arg.rename σ) ∧ ret = ret₀.map fun p => (p.1, σ p.2) := by
+theorem Instr.rename_call {σ : VReg → VReg} {i : Mx.Instr} {f : SymRef} {args : List Arg}
+    {ret : Option (Bits × Option VReg)} (h : i.rename σ = .call f args ret) :
+    ∃ args₀ ret₀, i = .call f args₀ ret₀ ∧ args = args₀.map (Arg.rename σ) ∧
+      ret = ret₀.map fun p => (p.1, p.2.map σ) := by
   cases i <;> simp only [Mx.Instr.rename, Mx.Instr.call.injEq, reduceCtorEq] at h
   obtain ⟨rfl, rfl, rfl⟩ := h
   exact ⟨_, _, rfl, rfl, rfl⟩
 
 theorem Instr.rename_callInd {σ : VReg → VReg} {i : Mx.Instr} {g : VReg} {args : List Arg}
-    {ret : Option (Bits × VReg)} (h : i.rename σ = .callInd g args ret) :
+    {ret : Option (Bits × Option VReg)} (h : i.rename σ = .callInd g args ret) :
     ∃ g₀ args₀ ret₀, i = .callInd g₀ args₀ ret₀ ∧ g = σ g₀ ∧ args = args₀.map (Arg.rename σ) ∧
-      ret = ret₀.map fun p => (p.1, σ p.2) := by
+      ret = ret₀.map fun p => (p.1, p.2.map σ) := by
   cases i <;> simp only [Mx.Instr.rename, Mx.Instr.callInd.injEq, reduceCtorEq] at h
   obtain ⟨rfl, rfl, rfl⟩ := h
   exact ⟨_, _, _, rfl, rfl, rfl, rfl⟩

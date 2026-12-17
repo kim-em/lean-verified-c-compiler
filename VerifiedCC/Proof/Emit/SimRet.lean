@@ -167,10 +167,11 @@ def retRegs (ρ : Mx.Regs) (rax : BitVec 64) : Option (Bits × Mx.VReg) → Mx.R
 /-- The result a source return passes, as the code leaves it in `rax`. -/
 theorem resultIn_ret (ρ : Mx.Regs) (aregs : Mx.Regs) (v : Option (Bits × Mx.VReg)) (rax : BitVec 64)
     (hrax : ∀ w r, v = some (w, r) → rax = aregs r) :
-    ∀ ret : Option (Bits × Mx.VReg), Mx.ResultIn ρ (retRegs ρ rax ret) ret
+    ∀ ret : Option (Bits × Option Mx.VReg), Mx.ResultIn ρ (retRegs ρ rax (Mx.Instr.retReg ret)) ret
       (v.map fun (w, r) => .mk w.n (Mx.low w (aregs r)))
   | none => rfl
-  | some (w, r) => by
+  | some (_, none) => rfl
+  | some (w, some r) => by
     refine ⟨Val.zext w rax, rfl, fun xx hxx => ?_⟩
     cases v with
     | none => cases hxx
@@ -379,7 +380,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
       · rcases Nat.lt_or_ge k' bb.body.length with h | h
         · exact h
         · rw [List.getElem?_eq_none h] at h'; cases h'
-    refine ⟨.run { c' with regs := retRegs c'.regs (d.regs.get64 .rax) ret, heap := a.heap } is t stk'
+    refine ⟨.run { c' with regs := retRegs c'.regs (d.regs.get64 .rax) (Mx.Instr.retReg ret), heap := a.heap } is t stk'
       (retMem a s.data.dmem m),
       plus_one (L := E.src) (Mx.Step.retInt (frameMem_retMem fun y h1 h2 => hmap y h1 h2)
         (resultIn_ret c'.regs a.regs v _ (hrax d hd5) ret)), ?_⟩
@@ -390,15 +391,15 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hRX : RetNotExt E)
       rw [Int64.toBitVec_ofBitVec, ← hraEq ra' hra', hra'']; rfl
     · show (d.regs.get64 .rsp).toNat = c'.sp
       rw [hrsp' d hd4 hlt, hbase, hcsp]
-    · intro w r hret; subst hret; simp [retRegs, Mx.Regs.set]
+    · intro w r hret; rw [hret]; simp [retRegs, Mx.Regs.set]
     · intro v' hv' hne
       refine homeIn_congr (ρ := callerView E a s.data.regs.get64 s.data.dmem) (M := s.data.dmem)
         (fun S hS => hd3 S ((hP.valid.of hcok).regs v' hv' S hS)) (fun _ _ _ _ => by rw [hd1]) ?_
-      have hrv : retRegs c'.regs (d.regs.get64 .rax) ret v' = c'.regs v' := by
-        cases ret with
+      have hrv : retRegs c'.regs (d.regs.get64 .rax) (Mx.Instr.retReg ret) v' = c'.regs v' := by
+        cases hq : Mx.Instr.retReg ret with
         | none => rfl
-        | some p => obtain ⟨w, r⟩ := p; simp [retRegs, Mx.Regs.set, (hne (w, r) rfl).symm]
-      show HomeIn (fctx E c') _ _ c'.sp v' (retRegs c'.regs (d.regs.get64 .rax) ret v')
+        | some p => obtain ⟨w, r⟩ := p; simp [retRegs, Mx.Regs.set, (hne (w, r) (by rw [hq]; rfl)).symm]
+      show HomeIn (fctx E c') _ _ c'.sp v' (retRegs c'.regs (d.regs.get64 .rax) (Mx.Instr.retReg ret) v')
       rw [hrv]; exact hh v' hv'
     · apply Rest.withRegsHeap
       exact hr.congr hP.valid (fun y _ => by rw [hd1])

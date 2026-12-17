@@ -14,7 +14,7 @@ gone wrong, or C is stuck, or `Lc` has a step.
   behaviour) unless it is an `exit` with no enclosing construct to leave
   or a `scope` with an undeclared slot, which the first statement of
   the code still to run is not (`CodeOK`): for a statement match from
-  `StR.allOK`, for an expression match from `ExprFacts.codeOK`;
+  `StRAt.allOK`, for an expression match from `ExprFacts.codeOK`;
 * a returning activation steps unless what the environment would be
   given cannot be shared (no `ExposeClosure`); C then has no step either
   (it passes the same value at the related type), so it is stuck;
@@ -27,7 +27,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 variable {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}

@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 
 /-!
 # Overflowing constant expressions, wherever they are
@@ -34,7 +34,7 @@ under the driver's profile (`tests/lean/DriverTests.lean`,
 
 namespace Driver.Overflow
 
-open CFrontend
+open LeanCFrontend
 
 /-- The outcome of the second elaboration. -/
 inductive Outcome where

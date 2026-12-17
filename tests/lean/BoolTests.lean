@@ -6,7 +6,7 @@ import Kraken.X64.PrintIntel
 import VerifiedCC.Backend.X64.Frame
 import VerifiedCC.Compile.Lower
 import VerifiedCCSpec.Frontend.Typed
-import CFrontend.Frontend
+import LeanCFrontend.Frontend
 
 /-! Unit tests of the integer slice's narrow ABI (issue #48) and of
 `_Bool` (milestone 4). Each theorem is the named test of a mutation of
@@ -43,7 +43,7 @@ theorem arg_ext_32 : True := by
 
 /-! ### `_Bool` -/
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Frontend
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Frontend
 def pos0 : SrcPos := ⟨"t.c", 0, 0, 0⟩
 
 /-- Parse and elaborate a C source without preprocessing (as

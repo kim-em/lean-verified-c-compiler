@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Lower.ExprOverflow
 /-!
 # The own code of `__builtin_memcpy`
 
-`StepParts.copy`, at either flag, as `copy_headsAt`. The operands'
+`StepPartsAt.copy`, at either flag, as `copy_headsAt`. The operands'
 code has run (`CopyHeadAt.start`): C catches up on the operands
 (`MArgsAt.catchUp`). If the first two are not pointers, `Red.memcpy` has
 no rule and C goes wrong. Otherwise the lowered `copy` of the constant
@@ -20,7 +20,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 /-- The lowered size of a `copy` is the C size. -/

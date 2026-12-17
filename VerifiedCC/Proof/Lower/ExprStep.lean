@@ -28,7 +28,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep
 
 section
@@ -149,6 +149,7 @@ theorem step_arith {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} 
     refine CU.op2 (ha.agree (.some hra) hag) (hb.agree (.some hrb) hag) fun xv fx yv fy hx hy => ?_
     refine CU.of_red (inSlice2 rfl rfl hn) fun r' m'' hred => ?_
     cases hred with
+    | vmStride hk => simp [C.vmStride] at hk
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | @arith _ _ _ _ _ _ xi yi _ _ _ s w z hk _ hi =>
       have hx' := hx.1; have hy' := hy.1
@@ -163,6 +164,7 @@ theorem step_arith {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} 
       refine ⟨rfl, _, _, rfl, by rw [eval_temp_set], ?_⟩
       rw [h₂]; exact TyOK.int (arithR_fits har h₁ hx.2 hy.2 hi)
     | farith hf => cases har <;> (cases hka <;> simp [C.arithFltOf] at hf)
+    | carith hf => cases har <;> (cases hka <;> simp [C.cplxArithOf] at hf)
 
 /-- Integer arithmetic with no lowered step: C's redex has none either. -/
 theorem step_arith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
@@ -174,6 +176,7 @@ theorem step_arith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.
   refine Wrongs.op2 ha hb fun xv fx yv fy hx hy => Wrongs.of_nored (inSlice2 rfl rfl hn) ?_
   rintro ⟨r', m'', hred⟩
   cases hred with
+  | vmStride hk => simp [C.vmStride] at hk
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | @arith _ _ _ _ _ _ xi yi _ _ _ s w z hk _ hi =>
     obtain ⟨w₀, s₀, h₁, -, h₃⟩ := arithR_eval har hx.1 hy.1
@@ -182,6 +185,7 @@ theorem step_arith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.
     rw [hi] at h₃
     exact h ⟨_, _, .set h₃⟩
   | farith hf => cases har <;> (cases hka <;> simp [C.arithFltOf] at hf)
+  | carith hf => cases har <;> (cases hka <;> simp [C.cplxArithOf] at hf)
 
 end
 

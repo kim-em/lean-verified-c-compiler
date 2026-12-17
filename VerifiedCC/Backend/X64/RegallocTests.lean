@@ -108,7 +108,9 @@ def incAlloc : List (IR.Label × Mx.Block) :=
 #guard regCount SelectTests.incMx = 4 && regCount (Regalloc.func SelectTests.incMx) = 1
 
 #guard (Regalloc.unit (select SelectTests.allU)).check
-#guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(38, 6), (4, 1)]
+-- 36 registers: the optional `ptrAddImm` rule (`Rules.opt`) tiles `allB`'s
+-- `ptrAdd` by a constant as one `add`, with no scratch register (the baseline: two).
+#guard ((select SelectTests.allU).funcs.map fun f => (regCount f, regCount (Regalloc.func f))) == [(36, 6), (4, 1)]
 
 /-! ## Dominance order -/
 
@@ -764,7 +766,7 @@ registers than before, and the allocator must save some. Returns the sources che
 and each function's counts (`FuncCounts`).
 Run by tests/regalloc-corpus.sh, not by the build (it reads the
 fixtures, which the build does not track, and runs the preprocessor). -/
-def checkCorpus (load : System.FilePath → IO (Except String CFrontend.Ast.Program))
+def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.Program))
     (dirs : List System.FilePath := ["tests/intake/accept", "tests/regalloc", "tests/regalloc/iso"])
     (saves : Bool := true) : IO (List String × List FuncCounts) := do
   let mut before := 0
@@ -816,7 +818,7 @@ theorems are about (which runs the allocator between selection and
 emission), as assembly: tests/regalloc-corpus.sh assembles it, links it
 with a C driver and compares the run with the host compiler's build of
 the same program. -/
-def allocAsm (p : CFrontend.Ast.Program) : Except String String := do
+def allocAsm (p : LeanCFrontend.Ast.Program) : Except String String := do
   match Compile.compileUnit { unitTag := "ra", profile := VerifiedCC.C.Profile.base } p with
   | .error e => throw s!"compileUnit rejects the program: {reprStr e}"
   | .ok o => return o.asm.print
@@ -859,7 +861,7 @@ def twoCalls : Mx.Func where
 /-- For tests/regalloc-corpus.sh: the allocated `use` of a preprocessing
 fixture keeps a register live across its two calls, so the run tests
 that the allocation preserves it. -/
-def allocUseAsm (p : CFrontend.Ast.Program) : Except String String := do
+def allocUseAsm (p : LeanCFrontend.Ast.Program) : Except String String := do
   let lc ← (Compile.lower p).mapError reprStr
   let m0 := select (Compile.middle lc)
   let m := prepare m0

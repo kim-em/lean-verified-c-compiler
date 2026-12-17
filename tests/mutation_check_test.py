@@ -165,6 +165,22 @@ try:
              "  s₁.data\n"
              "opaque o : Nat\n")
     check("tactics, term continuations and identifiers continue the span", span(tcont) == (1, 12))
+    # The two forms of #386: a `replace` tactic line, and an argument line
+    # that begins with the hypothesis `ha` (VerifiedCC/C/SemTestsCompLit.lean
+    # `lit_inits_no_conflict`, VerifiedCC/C/SemTestsComplex.lean
+    # `complexPart_lvalue`).
+    treplace = ("theorem t : P := by\n"
+                "  replace hi := f hi; replace hj := f hj\n"
+                "  exact h\n"
+                "opaque o : Nat\n")
+    check("a `replace` tactic line continues the span", span(treplace) == (1, 4))
+    tha = ("theorem t : P := by\n"
+           "  exact ⟨.mk rfl e hs (.blk rfl)\n"
+           "      ha (.inl hal) (.blk rfl),\n"
+           "    .mk rfl e hs (.blk rfl)\n"
+           "      ha (.inl hal) (.blk rfl)⟩\n"
+           "opaque o : Nat\n")
+    check("an argument line beginning with `ha` continues the span", span(tha) == (1, 6))
 
     # Continuations in column 0, blank lines and comments do not end it.
     cont = ("def t : Nat → Nat\n"

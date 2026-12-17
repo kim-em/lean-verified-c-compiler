@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Mem
-import CFrontend.Ast.Program
+import LeanCFrontend.Ast.Program
 
 /-!
 # The program's arguments: `int main(int argc, char *argv[])`
@@ -34,7 +34,7 @@ docs/C-SEMANTICS.md, *The program's arguments*.
 
 namespace VerifiedCC.C
 
-open CFrontend CFrontend.Ast
+open LeanCFrontend LeanCFrontend.Ast
 
 /-- The arguments of the program, `argv[0]` first: each string as its
 bytes, without the terminating null character. `argc` is the length of
@@ -55,11 +55,12 @@ def ProgArgs.OK (args : ProgArgs) : Prop := args.length < 2 ^ 31 ∧ ∀ s ∈ a
 program at startup, at the address `a` it chose: a live, writable object
 of `size` bytes and alignment `align` holding `contents`, owned by the
 environment (static storage, never freed, `Owner.env`), shared with it
-and exposed (the environment placed it and knows its address). Every
-field is given explicitly. -/
+and exposed (the environment placed it and knows its address), with no
+volatile bytes (the arguments are not volatile objects, C17
+5.1.2.2.1p2). Every field is given explicitly. -/
 def Mem.allocArg (m : Mem) (size align : Nat) (contents : Nat → AByte) (a : Nat) : Mem × BlockId :=
   let blk : Block := { size, align, contents, alive := true, addr := some a, exposed := true, born := m.clock,
-                       died := none, shared := true, kind := .object true, owner := .env }
+                       died := none, volatile := [], shared := true, kind := .object true, owner := .env }
   ({ (m.update m.next blk) with next := m.next + 1, clock := m.clock + 1 }, m.next)
 
 /-- The bytes of the object holding the argument string `s`: its

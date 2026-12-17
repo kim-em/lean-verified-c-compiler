@@ -352,8 +352,20 @@ theorem stackRW_of_loaded {I : X64.Image} {s₀ : MachineState} (hld : X64.Loade
   have := hld.order
   omega
 
+/-- The read-only ranges of a link with its RELRO ranges set to `r` (as
+`Link.link` sets them on success): the `.rodata` hull, if any, then `r`. -/
+theorem relro_set_readOnly (L : Link.Linked) (r : List (Nat × Nat)) (st : Link.Linked.Stack) :
+    (({ L with relro := r } : Link.Linked).toImage st).readOnly =
+      (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ r := rfl
+
+/-- Setting the RELRO ranges moves no label. -/
+theorem relro_set_addr (L : Link.Linked) (r : List (Nat × Nat)) (l : Kraken.Label) :
+    ({ L with relro := r } : Link.Linked).addr l = L.addr l := rfl
+
 /-- An object one of our units may modify lies outside the image's
-read-only data (`Link.LinkError.readOnlyObject`). -/
+read-only data: the `.rodata` hull (`Link.LinkError.readOnlyObject`) and
+the kept `PT_GNU_RELRO` ranges (`Link.Linked.relroKept`, which drops
+every range such an object meets). -/
 theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
     (h : Link.link cs envRet = .ok L) {c : Link.Component} (hc : c ∈ cs) (hf : c.foreign = false)
     {l : Kraken.Label} {n : Nat} (hw : (l, n) ∈ c.writable) {a : Int64} (ha : L.addr l = some a)
@@ -370,19 +382,33 @@ theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.L
   simp only [List.isEmpty_iff, List.append_eq_nil_iff] at he
   have hro := he.2
   subst hL
+  have hmem : (l, n) ∈ (cs.filter (!·.foreign)).flatMap Link.Component.writable := List.mem_flatMap.mpr ⟨c, List.mem_filter.mpr ⟨hc, by simp [hf]⟩, hw⟩
+  rw [relro_set_addr] at ha
   rintro ⟨r, hr, h1, h2⟩
-  simp only [Link.Linked.toImage] at hr
-  split at hr
-  · simp at hr
-  · rename_i hne
-    simp only [List.mem_singleton] at hr
-    subst hr
-    simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
-    have := hro (l, n) (List.mem_flatMap.mpr ⟨c, List.mem_filter.mpr ⟨hc, by simp [hf]⟩, hw⟩)
-    simp only [ha] at this
-    split at this
-    · omega
-    · cases this
+  rw [relro_set_readOnly] at hr
+  simp only [List.mem_append] at hr
+  rcases hr with hr | hr
+  · split at hr
+    · simp at hr
+    · rename_i hne
+      simp only [List.mem_singleton] at hr
+      subst hr
+      simp only [hne, ↓reduceIte, List.filterMap_eq_nil_iff] at hro
+      have := hro (l, n) hmem
+      simp only [ha] at this
+      split at this
+      · omega
+      · cases this
+  · -- A kept range meets no object our units may modify
+    -- (`Linked.relroKept`).
+    rw [Link.Linked.relroKept_eq] at hr
+    obtain ⟨-, hk⟩ := List.mem_filter.mp hr
+    simp only [List.all_eq_true] at hk
+    rw [Link.Linked.writableExtents_eq] at hk
+    have := hk (a.toBitVec.toNat, a.toBitVec.toNat + n)
+      (List.mem_filterMap.mpr ⟨(l, n), hmem, by rw [Option.map_eq_some_iff]; exact ⟨a, ha, rfl⟩⟩)
+    simp only [Bool.or_eq_true, decide_eq_true_eq] at this
+    omega
 
 theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
     (h : emit o u alloc = .ok obj) : obj.writable = (emitUnit o u alloc).writable := by

@@ -8,20 +8,29 @@ import VerifiedCC.Proof.Lower.MemExt
 /-!
 # Entering the path of a `switch`'s jump
 
-Along related paths (`PathR`), the lowered `switch`'s entry
+Along related paths (`PathRAt`), the lowered `switch`'s entry
 (`Lc.Enter`, from the `block` around the body) is C's (`C.Enter`, from
 `C.Cont.endSwitch`): each `scope` allocates its slots as C's block
 allocates its objects (`allocSlots_allocLocals`), the entered
-continuations are related (`LowK`), the memories equal but for
-`extDefs` (`enterR`); and C's entry has a lowered one, so both are
-undefined together (`enterR_c`).
+continuations are related (`LowKAt`), the memories equal but for
+`extDefs` (`enterR`); and C's entry has a lowered one (`enterR_c`).
+These transfer the existence of an entry; that a missing entry is
+undefined in C (`switchEnterUB`) takes `PathSized` besides, which
+`done_switch` gets from the progress invariant. Each takes premises
+beyond the related paths. `enterR`: the slots the context gives the
+objects (`SlotsOK`, `SlotR`), a declaration in the activation's body of
+each block object (`a.localVar`; the entry itself allocates its live
+instance, C17 6.2.4p6), the memories equal but for `extDefs` (`MemEq`), the continuations
+related (`LowKAt`) and a lowered entry. `enterR_c`: `SlotsOK`, `MemEq`
+(likewise) and C's entry, which gives a lowered entry with any target
+continuation.
 
 Owner: lane A (`Lower.correct`).
 -/
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.C.Mem
 
 /-- C's allocation of a block's objects keeps the activation's function,
@@ -52,16 +61,18 @@ theorem lc_enter_act {a : Lc.Act} {m : C.Mem} {fs : List Lc.PathFrame} {k : Lc.C
 theorem localVar_congr {a a₁ : C.Act} (hb : a₁.body = a.body) (x : String) : a₁.localVar x = a.localVar x := by
   unfold C.Act.localVar; rw [hb]
 
+variable {fl : Bool}
+
 /-- **The lowered entry is C's.** -/
 theorem enterR {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.PathFrame} {Y : SCtx}
-    (hp : PathR X fs fs' Y) :
+    (hp : PathRAt fl X fs fs' Y) :
     ∀ {a : C.Act} {a' : Lc.Act} {m mL : C.Mem} {k : C.Cont} {K : Lc.Cont} {a₂' : Lc.Act} {mL₂ : C.Mem}
       {K₂ : Lc.Cont},
       SlotsOK L.target (L.comps a.unit) X.E.slotOf a'.fn.slots a → SlotR X.E.slotOf a'.slots a.locals →
       (∀ xs, C.PathFrame.block xs ∈ fs → ∀ x ∈ xs, ∃ lv, a.localVar x = some lv) → MemEq m mL →
-      LowK X k (kflat K).1 (kflat K).2 → Lc.Enter a' mL fs' K a₂' mL₂ K₂ →
+      LowKAt fl X k (kflat K).1 (kflat K).2 → Lc.Enter a' mL fs' K a₂' mL₂ K₂ →
       ∃ a₂ m₂ k₂, C.Enter L a m fs k a₂ m₂ k₂ ∧ SlotR X.E.slotOf a₂'.slots a₂.locals ∧ a₂.fn = a.fn ∧
-        a₂.body = a.body ∧ a₂.unit = a.unit ∧ MemEq m₂ mL₂ ∧ LowK Y k₂ (kflat K₂).1 (kflat K₂).2 := by
+        a₂.body = a.body ∧ a₂.unit = a.unit ∧ MemEq m₂ mL₂ ∧ LowKAt fl Y k₂ (kflat K₂).1 (kflat K₂).2 := by
   induction hp with
   | nil =>
     intro a a' m mL k K a₂' mL₂ K₂ _ hr _ hm hk he
@@ -69,15 +80,15 @@ theorem enterR {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.
     exact ⟨a, m, k, .nil, hr, rfl, rfl, rfl, hm, hk⟩
   | @last X₀ _ _ _ _ ih =>
     intro a a' m mL k K a₂' mL₂ K₂ hok hr hlv hm hk he
-    have hk' : LowK X₀ (.seq [] k) (kflat K).1 (kflat K).2 := by
-      simpa using LowK.seq (LowSL.nil (n := 0)) hk
+    have hk' : LowKAt fl X₀ (.seq [] k) (kflat K).1 (kflat K).2 := by
+      simpa using LowKAt.seq (LowSLAt.nil (n := 0)) hk
     obtain ⟨a₂, m₂, k₂, he', h⟩ := ih hok hr (fun xs hx => hlv xs (List.mem_cons_of_mem _ hx)) hm hk' he
     exact ⟨a₂, m₂, k₂, .seq he', h⟩
   | @seq X₀ rest _ st sts _ _ _ _ hsl _ ih =>
     intro a a' m mL k K a₂' mL₂ K₂ hok hr hlv hm hk he
     cases he with
     | seq he =>
-    have hk' : LowK X₀ (.seq rest k) (kflat (.seq (seqList (st :: sts)) K)).1
+    have hk' : LowKAt fl X₀ (.seq rest k) (kflat (.seq (seqList (st :: sts)) K)).1
         (kflat (.seq (seqList (st :: sts)) K)).2 := by
       simp only [kflat, flatS_seqList]; exact .seq hsl hk
     obtain ⟨a₂, m₂, k₂, he', h⟩ := ih hok hr (fun xs hx => hlv xs (List.mem_cons_of_mem _ hx)) hm hk' he
@@ -90,7 +101,7 @@ theorem enterR {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.
       allocSlots_allocLocals (L := L) hok hr hxs (hlv xs (List.mem_cons_self ..)) hal
     have hal'' := allocLocals_withExt hal' m.extDefs
     rw [← hm.eq_withExt] at hal''
-    have hk' : LowK X (.endBlock bs k) (kflat (.scope bs K)).1 (kflat (.scope bs K)).2 := .endBlock hk
+    have hk' : LowKAt fl X (.endBlock bs k) (kflat (.scope bs K)).1 (kflat (.scope bs K)).2 := .endBlock hk
     obtain ⟨a₂, m₂, k₂, he', hr₂, hfn₂, hbd₂, hu₂, hm₂, hk₂⟩ :=
       ih (a := a₁) (a' := { a' with slots := σ₁ }) (m := m₁.withExt m.extDefs) (mL := m₁)
         (by rw [hu]; exact hok.congr hbd) hr₁ (fun ys hy x hx => by
@@ -148,7 +159,7 @@ theorem enterR {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.
 
 /-- **C's entry has a lowered one.** -/
 theorem enterR_c {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.PathFrame} {Y : SCtx}
-    (hp : PathR X fs fs' Y) :
+    (hp : PathRAt fl X fs fs' Y) :
     ∀ {a : C.Act} {a' : Lc.Act} {m mL : C.Mem} {k : C.Cont} {K : Lc.Cont} {a₂ : C.Act} {m₂ : C.Mem} {k₂ : C.Cont},
       SlotsOK L.target (L.comps a.unit) X.E.slotOf a'.fn.slots a → MemEq m mL → C.Enter L a m fs k a₂ m₂ k₂ →
       ∃ a₂' mL₂ K₂, Lc.Enter a' mL fs' K a₂' mL₂ K₂ := by

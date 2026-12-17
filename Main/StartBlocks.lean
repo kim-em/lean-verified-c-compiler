@@ -22,7 +22,7 @@ placed there, `C.InitMem.placed`) and the emitted objects' alignment
 
 namespace VerifiedCC.Main
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.Lower (lower_ok unit_funcs unit_decls func_name srcL bind_ok)
 open VerifiedCC.Proof.Iface (lower_get_left lower_get_right kept mem_of_global global_of_mem global_ok
   funcsOf_mem_left funcsOf_mem_right cfg_symOfRef_refOf mem_objDecls objDecls_inv mem_funDecls funDecls_inv
@@ -35,7 +35,7 @@ theorem const_of_quals_beq {qa qb : Quals} (h : (qa == qb) = true) : qa.const = 
   obtain ⟨c1, v1, r1, a1⟩ := qa
   obtain ⟨c2, v2, r2, a2⟩ := qb
   revert h
-  cases c1 <;> cases c2 <;> simp [BEq.beq, CFrontend.Ast.instBEqQuals.beq]
+  cases c1 <;> cases c2 <;> simp [BEq.beq, LeanCFrontend.Ast.instBEqQuals.beq]
 
 /-- Compatible types under qualifiers that are `const` together are
 `const` together, through arrays of arrays at any depth (C11 6.7.3p9: an

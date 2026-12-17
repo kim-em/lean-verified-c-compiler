@@ -171,11 +171,11 @@ theorem ext_set {S : List (Nat × Sty)} {env : FTemps} {ρ0 : Regs} {dst : Optio
     {v : Option C.AbiVal} {res : Option FVal} (hdst : ∀ d, dst = some d → fret = some d.1)
     (hdf : ∀ d, dst = some d → d.1.isFlt = false) (hres : Cfg.ofAbiRet fret v = some res) :
     ∃ temps, Cfg.setDst env dst res = some temps ∧
-      ∀ ρ, ResultIn ρ0 ρ (selDst dst) v → RegsOn S (ofFTemps env) ρ0 → RegsOn S (ofFTemps temps) ρ := by
+      ∀ ρ, ResultIn ρ0 ρ (selDst fret dst) v → RegsOn S (ofFTemps env) ρ0 → RegsOn S (ofFTemps temps) ρ := by
   cases dst with
   | none =>
     refine ⟨env, rfl, fun ρ h hon => ?_⟩
-    simp only [selDst, ResultIn] at h; subst h; exact hon
+    cases fret <;> simp only [selDst, Option.map, ResultIn] at h <;> subst h <;> exact hon
   | some d =>
     obtain ⟨t, x⟩ := d
     have hf := hdst _ rfl; simp only at hf; subst hf
@@ -191,38 +191,29 @@ theorem ext_set {S : List (Nat × Sty)} {env : FTemps} {ρ0 : Regs} {dst : Optio
       obtain ⟨yv, rfl, hyv⟩ := h
       exact hon.setFull x y yv (hyv _ (by rw [hav, habi]))
 
-theorem fits_none {dst : Option ATemp} {fret : Option Sty} {v : Option C.AbiVal}
-    (hdst : ∀ d, dst = some d → fret = some d.1) (hdf : ∀ d, dst = some d → d.1.isFlt = false)
-    (hf : resultFits (selDst dst) v = false) :
-    Cfg.ofAbiRet fret v = none := by
-  cases dst with
+/-- A non-floating result of the call's width is read. -/
+theorem ofAbiRet_of_fits {fret : Option Sty} {dst : Option ATemp} {v : Option C.AbiVal}
+    (hnf : fret.all (!·.isFlt) = true) (h : resultFits (selDst fret dst) v = true) :
+    ∃ res, Cfg.ofAbiRet fret v = some res := by
+  cases fret with
   | none =>
     cases v with
-    | none => simp [selDst, resultFits] at hf
-    | some av =>
-      cases av with
-      | agg => cases fret <;> simp [Cfg.ofAbiRet, Cfg.ofAbi]
-      | mk => simp [selDst, resultFits] at hf
-      | sse => simp [selDst, resultFits] at hf
-  | some d =>
-    obtain ⟨t, x⟩ := d
-    have hfr := hdst _ rfl; simp only at hfr; subst hfr
+    | none => exact ⟨_, rfl⟩
+    | some _ => simp [selDst, resultFits] at h
+  | some t =>
     cases v with
-    | none => rfl
+    | none => simp [selDst, resultFits] at h
     | some av =>
-      have hnf := hdf _ rfl
       cases av with
-      | sse => cases t with
-        | flt => cases hnf
-        | _ => rfl
-      | agg => simp [Cfg.ofAbiRet, Cfg.ofAbi]
-      | mk n y =>
-      simp only [selDst, resultFits, beq_eq_false_iff_ne, ne_eq] at hf
-      cases t with
-      | flt => cases hnf
-      | _ =>
-        simp only [Cfg.ofAbiRet, Cfg.ofAbi, Option.map_eq_none_iff]
-        rw [dite_eq_right_iff.mpr (fun h => absurd (h.trans (width_n _).symm) hf)]
+      | mk n x =>
+        simp only [selDst, Option.map_some, resultFits, beq_iff_eq] at h
+        have hw : n = t.width := h.trans (width_n t)
+        subst hw
+        cases t with
+        | flt => simp [Sty.isFlt] at hnf
+        | int w s => exact ⟨_, by simp [Cfg.ofAbiRet, Cfg.ofAbi]; rfl⟩
+        | ptr => exact ⟨_, by simp [Cfg.ofAbiRet, Cfg.ofAbi]; rfl⟩
+      | _ => simp [selDst, resultFits] at h
 
 theorem findByAddr_sel {f : Nat} {u : Nat} {fn' : Mx.Func}
     (h : Mx.findByAddr (gs.map (selectWith opt)) FL f = some (u, fn')) :
@@ -249,20 +240,16 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     cases hs with
     | cons hfr hrest hout =>
       cases hfr with
-      | @pending kk _ fa dst fret f rest fterm hA hbody hdst hdf =>
-        rcases resp_widen (.cons (.pending hA hbody hdst hdf) hrest hout) hresp with hr | hr
-        · cases hres : Cfg.ofAbiRet fret v with
-          | none =>
-            exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
-              (Cfg.FStep.envWrong ⟨_, _, _, _, _, _, _, rfl, .inr ⟨_, hr, hres⟩⟩)⟩
-          | some res =>
-            obtain ⟨temps, hset, hreg⟩ := ext_set (env := fa.temps) (ρ0 := a.regs) (S := funcTemps fa.fn) hdst hdf hres
-            refine ⟨_, _, R.rs <| R.bnd (k := kk) (a := { a with regs := ρ, heap := heapAfter h ops }) ?_,
-              Plus.single' (l := some _) (Cfg.FStep.extRet hr hres hset)⟩
-            exact { code := rfl, term := rfl, act := hA.updateH (hreg ρ hρ hA.on.regs) rfl, body := hbody,
-                    srel := hrest, sinv := hi.2, ainv := hi.1, out := hout, mem := resp_mapped hmap hresp }
+      | @pending kk _ fa dst fret f rest fterm hA hbody hdst hdf hnf =>
+        obtain ⟨res, hres⟩ := ofAbiRet_of_fits hnf hfits
+        rcases resp_widen (.cons (.pending hA hbody hdst hdf hnf) hrest hout) hresp with hr | hr
+        · obtain ⟨temps, hset, hreg⟩ := ext_set (env := fa.temps) (ρ0 := a.regs) (S := funcTemps fa.fn) hdst hdf hres
+          refine ⟨_, _, R.rs <| R.bnd (k := kk) (a := { a with regs := ρ, heap := heapAfter h ops }) ?_,
+            Plus.single' (l := some _) (Cfg.FStep.extRet hr hres hset)⟩
+          exact { code := rfl, term := rfl, act := hA.updateH (hreg ρ hρ hA.on.regs) rfl, body := hbody,
+                  srel := hrest, sinv := hi.2, ainv := hi.1, out := hout, mem := resp_mapped hmap hresp }
         · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
-            (Cfg.FStep.envWrong ⟨_, _, _, _, _, _, _, rfl, .inl hr⟩)⟩
+            (Cfg.FStep.envWrong ⟨_, _, _, _, _, _, _, rfl, Cfg.retFits_of_ofAbiRet hres, .inl hr⟩)⟩
   | @callIn _ _ _ _ f args ops m' u fn' fr sp' b ρ hresp hfind hfit hfr hsp hlo hblk hin =>
     obtain ⟨fn, hfind', rfl⟩ := findByAddr_sel hfind
     have hb := entry_eq hblk; subst hb
@@ -280,7 +267,8 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
         hainv (resp_mapped hmap hresp) htypes hin (fun _ => rfl) rfl
       exact ⟨_, _, hR _ rfl, Plus.single' (l := some _)
         (Cfg.FStep.callIn hn hfind' hr hvs hsp' hfr hlo hbp hblk')⟩
-    · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _) (Cfg.FStep.envWrong ⟨hn, .inl hr⟩)⟩
+    · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
+        (Cfg.FStep.envWrong ⟨hn, .inr ⟨u, fn, hfind', Cfg.argsFit_of_ofAbiList hvs⟩, .inl hr⟩)⟩
   | @callInFault _ _ _ _ f args ops m' u fn' fr sp' hresp hfind hfit hfr hsp hlt =>
     obtain ⟨fn, hfind', rfl⟩ := findByAddr_sel hfind
     rw [selFunc_params] at hfit
@@ -289,7 +277,8 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       obtain ⟨h1, h2, h3⟩ := hsp; exact ⟨h1, h2, hs.envTop sp ▸ h3⟩
     rcases resp_widen hs hresp with hr | hr
     · exact ⟨0, _, R.fault.rs, Plus.single' (l := some _) (Cfg.FStep.callInFault hn hfind' hr hvs hsp' hfr hlt)⟩
-    · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _) (Cfg.FStep.envWrong ⟨hn, .inl hr⟩)⟩
+    · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
+        (Cfg.FStep.envWrong ⟨hn, .inr ⟨u, fn, hfind', Cfg.argsFit_of_ofAbiList hvs⟩, .inl hr⟩)⟩
   | exit hresp =>
     rcases resp_widen hs hresp with hr | hr
     · exact ⟨0, _, R.halted.rs, Plus.single' (l := some _) (Cfg.FStep.exit hr)⟩
@@ -302,15 +291,15 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     cases hs with
     | cons hfr hrest hout =>
       cases hfr with
-      | pending hA hbody hdst hdf =>
-        exact ⟨0, _, R.rs <| R.wait (.cons (.pending hA hbody hdst hdf) hrest hout) hi hn hnest htop hmap rfl,
+      | pending hA hbody hdst hdf hnf =>
+        exact ⟨0, _, R.rs <| R.wait (.cons (.pending hA hbody hdst hdf hnf) hrest hout) hi hn hnest htop hmap rfl,
           Plus.single' (l := none) Cfg.FStep.envIdle⟩
   | envStep hresp =>
     cases hs with
     | cons hfr hrest hout =>
       cases hfr with
-      | pending hA hbody hdst hdf =>
-        have hs' := StkRel.cons (.pending hA hbody hdst hdf) hrest hout
+      | pending hA hbody hdst hdf hnf =>
+        have hs' := StkRel.cons (.pending hA hbody hdst hdf hnf) hrest hout
         rcases resp_widen hs' hresp with hr | hr
         · exact ⟨0, _, R.rs <| R.wait hs' hi hn hnest htop (resp_mapped hmap hresp) rfl,
             Plus.single' (l := some _) (Cfg.FStep.envStep hr)⟩
@@ -319,21 +308,23 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
   | @envBad _ _ _ _ ev hw =>
     refine ⟨0, _, R.envWrong.rs, Plus.single' (l := some ev) (Cfg.FStep.envWrong ?_)⟩
     match ev, hw with
-    | .extRet v ops, ⟨a, r, rest, t, stk', hstk, hw⟩ =>
+    | .extRet v ops, ⟨a, r, rest, t, stk', hstk, hfits, hw⟩ =>
       subst hstk
       cases hs with
       | cons hfr hrest hout =>
         cases hfr with
-        | pending hA hbody hdst hdf =>
-          have hs' := StkRel.cons (.pending hA hbody hdst hdf) hrest hout
-          refine ⟨_, _, _, _, _, _, _, rfl, ?_⟩
-          rcases hw with hbad | ⟨m', hr, hf⟩
-          · exact .inl (respBad_widen hs' hbad)
-          · rcases resp_widen hs' hr with hr' | hr'
-            · exact .inr ⟨m', hr', fits_none hdst hdf hf⟩
-            · exact .inl hr'
-    | .callIn f args ops, hw =>
-      refine ⟨hn, ?_⟩
+        | pending hA hbody hdst hdf hnf =>
+          have hs' := StkRel.cons (.pending hA hbody hdst hdf hnf) hrest hout
+          obtain ⟨res, hres⟩ := ofAbiRet_of_fits hnf hfits
+          exact ⟨_, _, _, _, _, _, _, rfl, Cfg.retFits_of_ofAbiRet hres, .inl (respBad_widen hs' hw)⟩
+    | .callIn f args ops, ⟨hsh, hw⟩ =>
+      refine ⟨hn, ?_, ?_⟩
+      · rcases hsh with hnone | ⟨u, fn', hfd, hfit⟩
+        · rw [findByAddr_select, Option.map_eq_none_iff] at hnone
+          exact .inl hnone
+        · obtain ⟨fn, hfd', rfl⟩ := findByAddr_sel hfd
+          rw [selFunc_params] at hfit
+          exact .inr ⟨u, fn, hfd', argsFit_of_argsShape (fn_facts hgs (findByAddr_mem hfd')).2.params_fltFree hfit⟩
       rcases hw with hbad | ⟨m', hr, hnone⟩ | ⟨u, fn', m', hfd, hr, hfit⟩
       · exact .inl (respBad_widen hs hbad)
       · rw [findByAddr_select, Option.map_eq_none_iff] at hnone
@@ -356,8 +347,8 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       cases hs with
       | cons hfr hrest hout =>
         cases hfr with
-        | pending hA hbody hdst hdf =>
-          exact ⟨_, _, _, _, _, _, _, rfl, respBad_widen (.cons (.pending hA hbody hdst hdf) hrest hout) hw⟩
+        | pending hA hbody hdst hdf hnf =>
+          exact ⟨_, _, _, _, _, _, _, rfl, respBad_widen (.cons (.pending hA hbody hdst hdf hnf) hrest hout) hw⟩
 
 /-! ### Transport along `SEq` -/
 
@@ -497,10 +488,10 @@ theorem correct_with (opt : List Rules.Rule) {gs : List Cfg.Unit} {FL : FlatLayo
     (R.wait .nil trivial (fun _ _ _ _ _ h => by cases h) trivial (Nat.le_refl _) hmap rfl).rs
 
 /-- **Instruction selection is correct**: `correct_with` for the
-selector the compiler runs, the baseline rules only. -/
+selector the compiler runs, with the optional rules `Rules.opt`. -/
 theorem correct {gs : List Cfg.Unit} {FL : FlatLayout} {f₀ : FMem} (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g)
     (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
     Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀) (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) :=
-  correct_with [] hgs hwf hmap
+  correct_with Rules.opt hgs hwf hmap
 
 end VerifiedCC.Backend.X64.Select

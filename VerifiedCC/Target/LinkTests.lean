@@ -87,6 +87,7 @@ def loadI : Instr := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.regOrMem
 def retI : Instr := .regular .W64 .W64 .ret false
 
 def unitA : Component where
+  relro := []
   foreign := false
   pieces := [
     { foreign := false, kind := .text, base := 0x401000,
@@ -102,6 +103,7 @@ def unitA : Component where
 def envRetL : Label := "__vcc_env_ret"
 
 def libc : Component where
+  relro := []
   foreign := true
   pieces := [opaquePiece .text 0x401010 16 [("helper", 0), (envRetL, 8)]]
   defs := [{ name := "helper", size := 8, arity := some 1 }, { name := envRetL }]
@@ -110,7 +112,7 @@ def fixture : Except (List LinkError) Linked := link [unitA, libc] envRetL
 
 def fixtureL : Linked := match fixture with
   | .ok L => L
-  | .error _ => { pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
 
 def textBytes : ByteArray := ⟨#[0xe8, 0x0b, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x05, 0xf4, 0x1f, 0x00, 0x00, 0xc3,
   0x90, 0x90, 0x90, 0xf3, 0x0f, 0x1e, 0xfa, 0x31, 0xc0, 0xc3, 0x90, 0xf4, 0xf4, 0xf4, 0xf4, 0xf4, 0xf4, 0xf4, 0xf4]⟩
@@ -221,6 +223,7 @@ theorem check_code_mapped :
 /-- `call far` with `far` `2 ^ 32` bytes above the call: its `R_X86_64_PC32`
 overflows. -/
 def farL : Linked where
+  relro := []
   pieces := [
     { foreign := false, kind := .text, base := 0x401000,
       dirs := [⟨.instr (.regular .W64 .W64 (.call (.rel (.sub (.label "far") .after_current_instruction)) false) false), 5⟩] },
@@ -253,6 +256,7 @@ def weakA : Component :=
       { name := "buf", func := false, size := 16 }] }
 
 def strongCounter : Component where
+  relro := []
   foreign := true
   pieces := [opaquePiece .data 0x403100 8 [("counter", 0)]]
   defs := [{ name := "counter", func := false, size := 8 }]
@@ -307,6 +311,7 @@ theorem pieces_overlap : errors (link [unitA, { libc with pieces := [opaquePiece
 
 /-- A second unit with its own local `msg`. -/
 def unitB : Component where
+  relro := []
   foreign := false
   pieces := [{ foreign := false, kind := .rodata, base := 0x402010, dirs := [⟨.label "msg", 0⟩, ⟨.byteArray ⟨#[0x00]⟩, 1⟩] }]
   defs := []
@@ -786,9 +791,133 @@ theorem writable_in_rodata_rejected : errors (link [unitW [("counter", 8), ("msg
 theorem writable_foreign_rodata_rejected : errors (link [unitW [("table", 4)], libcRO] envRetL) = [.readOnlyObject "table"] := by
   decide +kernel
 
+/-- A RELRO range over `table` does not make the `.rodata` check pass. -/
+theorem writable_foreign_rodata_relro_rejected :
+    errors (link [unitW [("table", 4)], { libcRO with relro := [(0x402100, 0x402104)] }] envRetL) = [.readOnlyObject "table"] := by
+  decide +kernel
+
 /-- A foreign component's entries are not checked (they are no units of
 ours). -/
 theorem writable_foreign_unchecked : errors (link [unitA, { libcRO with writable := [("table", 4)] }] envRetL) = [] := by
+  decide +kernel
+
+/-! ### RELRO ranges (`Linked.relroKept`)
+
+A foreign component's `PT_GNU_RELRO` range reaches `Linked.relro`, and so
+`toImage.readOnly`, only when it meets no other component's piece and no
+object our units may modify. A dropped range never makes the link fail;
+the full image check refuses every image whose model dropped a range
+(`ImageCheck.modelWith`, `ImageTests.model_relro`), and
+`ImageCheck.dynamicProblems` refuses one over our `.data`
+(`ElfTests.dyn_problems_relro_data`). -/
+
+/-- The `.relro` of a link result (`[(0, 0)]` on a link error, which no test
+expects). -/
+def relroOf : Except (List LinkError) Linked → List (Nat × Nat)
+  | .ok L => L.relro
+  | .error _ => [(0, 0)]
+
+/-- A foreign `.data` piece defining the object `table` (4 bytes), with a
+RELRO range over it. -/
+def libcD : Component :=
+  { libc with
+    pieces := libc.pieces ++ [opaquePiece .data 0x403800 4 [("table", 0)]]
+    defs := libc.defs ++ [{ name := "table", func := false, size := 4 }]
+    relro := [(0x403800, 0x403c00)] }
+
+/-- A foreign range over a foreign-only piece holding no object of ours is
+kept, and is read-only in the image. -/
+theorem relro_kept :
+    relroOf (link [unitA, libcD] envRetL) = [(0x403800, 0x403c00)] ∧
+      (match link [unitA, libcD] envRetL with
+        | .ok L => (L.toImage st).readOnly
+        | .error _ => []) = [(0x402000, 0x402003), (0x403800, 0x403c00)] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- A foreign range over our `.data` is dropped, and the link still
+succeeds. -/
+theorem relro_over_our_data_dropped : errors (link [unitA, { libc with relro := [(0x403000, 0x404000)] }] envRetL) = [] ∧
+    relroOf (link [unitA, { libc with relro := [(0x403000, 0x404000)] }] envRetL) = [] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- A foreign range over a foreign object our unit may modify is dropped,
+and the link still succeeds. -/
+theorem relro_over_writable_dropped : errors (link [unitW [("table", 4)], libcD] envRetL) = [] ∧
+    relroOf (link [unitW [("table", 4)], libcD] envRetL) = [] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- A label-only piece of another component (no bytes) inside the range
+does not drop it. -/
+theorem relro_label_piece_kept :
+    relroOf (link [unitA, libcD, { libc with
+      pieces := [opaquePiece .data 0x403900 0 [("mark", 0)]], defs := [{ name := "mark", func := false, size := 0 }] }] envRetL) =
+      [(0x403800, 0x403c00)] := by
+  decide +kernel
+
+/-- A nonempty piece of another foreign component inside the range drops
+it, and the link still succeeds. -/
+theorem relro_other_foreign_dropped : errors (link [unitA, libcD, { libc with
+      pieces := [opaquePiece .data 0x403900 4 [("mark", 0)]], defs := [{ name := "mark", func := false, size := 4 }] }] envRetL) = [] ∧
+    relroOf (link [unitA, libcD, { libc with
+      pieces := [opaquePiece .data 0x403900 4 [("mark", 0)]], defs := [{ name := "mark", func := false, size := 4 }] }] envRetL) = [] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- An object our unit may modify that ends exactly at the range's start,
+or starts exactly at its end, does not drop it. -/
+theorem relro_writable_endpoints_kept :
+    relroOf (link [unitW [("table", 4)], { libcD with relro := [(0x403804, 0x403c00)] }] envRetL) =
+        [(0x403804, 0x403c00)] ∧
+      relroOf (link [unitW [("table", 4)], { libcD with relro := [(0x403400, 0x403800)] }] envRetL) =
+        [(0x403400, 0x403800)] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- A range that ends exactly at our `.bss` and starts exactly at the end
+of our `.data` is kept: pieces meet a range only by a byte. -/
+theorem relro_piece_endpoints_kept :
+    relroOf (link [unitA, { libc with relro := [(0x403008, 0x404000)] }] envRetL) = [(0x403008, 0x404000)] := by
+  decide +kernel
+
+/-- A reversed range (`hi < lo`) is dropped, as an empty one is. -/
+theorem relro_reversed_dropped :
+    relroOf (link [unitA, { libcD with relro := [(0x403c00, 0x403800)] }] envRetL) = [] := by
+  decide +kernel
+
+/-- An object our unit may modify of size 0 inside the range (no byte of
+it there) does not drop it. -/
+theorem relro_empty_writable_kept :
+    relroOf (link [unitW [("table", 0)], { libcD with relro := [(0x4037ff, 0x403c00)] }] envRetL) =
+      [(0x4037ff, 0x403c00)] := by
+  decide +kernel
+
+/-- Every range that qualifies is kept, in component order: two of one
+component around one it drops (over our `.data`), and one of another
+component. -/
+theorem relro_several_kept :
+    relroOf (link [unitA, { libcD with relro := [(0x403800, 0x403900), (0x403000, 0x404000), (0x403a00, 0x403c00)] },
+      { libc with pieces := [], defs := [], relro := [(0x405000, 0x406000)] }] envRetL) =
+      [(0x403800, 0x403900), (0x403a00, 0x403c00), (0x405000, 0x406000)] := by
+  decide +kernel
+
+/-- A foreign component's `writable` entries drop no range: they are no
+objects our units may modify. -/
+theorem relro_foreign_writable_kept :
+    relroOf (link [unitA, { libcD with writable := [("table", 4)] }] envRetL) = [(0x403800, 0x403c00)] := by
+  decide +kernel
+
+/-- A writable entry after a disjoint one, at a preempting definition's
+address: our weak `counter` loses to a foreign one at `0x403100`, so the
+range over that one is dropped, while a disjoint range of the same
+component is kept. -/
+theorem relro_preempted_writable_dropped :
+    errors (link [{ weakA with writable := [("buf", 16), ("counter", 8)] }, libc,
+      { strongCounter with relro := [(0x403100, 0x403108), (0x403800, 0x403c00)] }] envRetL) = [] ∧
+    relroOf (link [{ weakA with writable := [("buf", 16), ("counter", 8)] }, libc,
+      { strongCounter with relro := [(0x403100, 0x403108), (0x403800, 0x403c00)] }] envRetL) = [(0x403800, 0x403c00)] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- An empty range is dropped. -/
+theorem relro_empty_dropped :
+    relroOf (link [unitA, { libcD with relro := [(0x403800, 0x403800)] }] envRetL) = [] := by
   decide +kernel
 
 end VerifiedCC.Target.LinkTests

@@ -129,6 +129,9 @@ structure Options where
   (`uncheckedFinalLink`; PR 21's ninth and tenth reviews), is refused before anything runs, instead of
   being done with a note (`Driver/Main.lean`, `docs/DRIVER.md`). -/
   requireImageCheck : Bool := false
+  /-- `-fvcc-ast-record=FILE`: with `-c` of one C file, write the unit's AST
+  record to `FILE` after the object (`Driver.AstRecord`, docs/LVCC-COMPILE.md). -/
+  astRecord : Option String := none
   /-- The host gcc's compile default: the PIE level its preprocessor
   predefines given neither `-fpie`, `-fPIE` nor `-fno-pie` (its
   `__PIE__`, or 0; `Driver.hostPieLevel`, read by `main` when a compile
@@ -382,6 +385,8 @@ where
     else if a.startsWith "--time-report=" then
       next { o with timeReport := some (dropS a "--time-report=".length) }
     else if a == "-fvcc-require-image-check" then next { o with requireImageCheck := true }
+    else if a.startsWith "-fvcc-ast-record=" then
+      next { o with astRecord := some (dropS a "-fvcc-ast-record=".length) }
     -- Preprocessor.
     else if cppJoinable.contains a || cppSeparate.contains a then
       needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v] }
@@ -395,7 +400,7 @@ where
     else if a == "-Xpreprocessor" then
       needArg fun v => { o with cppArgs := o.cppArgs ++ #[a, v], cppFwd := o.cppFwd.push (v, s!"-Xpreprocessor {v}") }
     else if a == "-traditional" || a == "-traditional-cpp" || a == "-ansi" then
-      throw (rejectMsg a "lean-c-frontend accepts the C11, C17 and C23 dialects and their GNU forms (-std=)")
+      throw (rejectMsg a "lean-c-frontend accepts the C99, C11, C17 and C23 dialects and their GNU forms (-std=)")
     -- Text of `-E` output only.
     else if ["-dM", "-dD", "-dN", "-dI", "-dU", "-C", "-CC", "-P", "-H"].contains a then
       next { o with cppOutArgs := o.cppOutArgs.push a }

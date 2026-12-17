@@ -73,20 +73,21 @@ def ccDefs : List SymDef := [{ name := "f", size := 38 }]
 /-- The foreign component: `g` (no arguments) and the environment's
 return label, in foreign `.text` after our code. -/
 def ccEnv : Component where
+  relro := []
   foreign := true
   pieces := [opaquePiece .text 0x401030 16 [("g", 0), (envRetL, 8)]]
   defs := [{ name := "g", size := 8, arity := some 0 }, { name := envRetL }]
 
 /-- The compiled unit's component, its `.text` at `0x401000`. -/
 def ccComp : Component :=
-  { foreign := false, pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := ccDirs }],
+  { relro := [], foreign := false, pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := ccDirs }],
     defs := ccDefs, writable := [] }
 
 def ccLink : Except (List LinkError) Linked := link [ccComp, ccEnv] envRetL
 
 def ccL : Linked := match ccLink with
   | .ok L => L
-  | .error _ => ⟨[], [], [], "", [], []⟩
+  | .error _ => ⟨[], [], [], "", [], [], []⟩
 
 /-- The interface: the import `void g(void)`, the entry `void f(void)`. -/
 def ccF : Open.Iface := { ext := [("g", ⟨[], none⟩)], entries := [⟨"f", "f", ⟨[], none⟩⟩] }
@@ -110,7 +111,7 @@ theorem cc_component {o : Backend.X64.Object} (hs : o.sections = [ccSec]) (hd : 
 
 /-- **`Main.LinkedFrom` of the compiled link**, from the compiler's
 output (`cc_compiled` checks these facts by evaluation). -/
-theorem cc_linkedFrom {p : CFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
+theorem cc_linkedFrom {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
     (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) :
     Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] [ccEnv] envRetL ccL := by
   refine ⟨[o], ?_, rfl, ?_, ?_, ?_⟩
@@ -135,7 +136,7 @@ def ccL' : Linked :=
   ⟨[{ foreign := false, kind := .text, base := 0x401000, dirs := ccDirs },
       opaquePiece .text 0x401030 16 [("g", 0), (envRetL, 8)]],
     [("g", 0)], ["f"], envRetL,
-    [{ name := "f", size := 38 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], []⟩
+    [{ name := "f", size := 38 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], [], []⟩
 
 theorem ccL_eq : ccL = ccL' := by rfl
 
@@ -183,11 +184,11 @@ def intSrc : String := kwDecl ++ " int n; int get(void) { return n; }"
 
 /-- Parse and elaborate `src` for the frontend's target profile `T`, without
 preprocessing (`IR.Lc.LowerTests.parse`, at `T`). -/
-def parseFor (T : CFrontend.Target) (src : String) : Except String CFrontend.Ast.Program :=
-  let opts : CFrontend.Options := { target := T }
-  let (tu, ds, sys) := CFrontend.Syntax.parseTextFull opts.dialect "test.c" src
+def parseFor (T : LeanCFrontend.Target) (src : String) : Except String LeanCFrontend.Ast.Program :=
+  let opts : LeanCFrontend.Options := { target := T }
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull opts.dialect "test.c" src
   if ds.any (·.severity == .error) then .error s!"parse: {(ds.map (·.render)).toList}" else
-  let (p, ds) := CFrontend.Elab.elaborate opts sys tu
+  let (p, ds) := LeanCFrontend.Elab.elaborate opts sys tu
   if ds.any (·.severity == .error) then .error s!"elaborate: {(ds.map (·.render)).toList}" else .ok p
 
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
@@ -208,7 +209,7 @@ theorem iface_reads_target : True := by
       | .error e => throw (.error .missing s!"{e}")
     let p ← ofE (parseFor .x86_64_linux ldSrc)
     let p' ← ofE (parseFor .x86_64_linux_ldbl64 ldSrc)
-    expectEq (p.target, p'.target) (CFrontend.Target.x86_64_linux.name, CFrontend.Target.x86_64_linux_ldbl64.name)
+    expectEq (p.target, p'.target) (LeanCFrontend.Target.x86_64_linux.name, LeanCFrontend.Target.x86_64_linux_ldbl64.name)
     let F := Main.ifaceOf .x86_64_linux [(opts, p)]
     let F' := Main.ifaceOf .x86_64_linux_ldbl64 [(opts, p')]
     expectEq (F.objs, F.objAligns) ([], [("ld", 16, 1)])
@@ -235,7 +236,7 @@ theorem iface_reads_target : True := by
 a profile it was not elaborated for (`C.Linked.WF.target`, by the
 name): a unit recorded for x86-64 Linux does not link at its
 `-mlong-double-64` profile. -/
-theorem wf_refuses_other_profile (P : CFrontend.Ast.Program) (hP : P.target = CFrontend.Target.x86_64_linux.name) :
+theorem wf_refuses_other_profile (P : LeanCFrontend.Ast.Program) (hP : P.target = LeanCFrontend.Target.x86_64_linux.name) :
     ¬ (Main.srcOf .x86_64_linux_ldbl64 [(opts, P)]).WF := fun h => by
   have := h.target P (by simp [Main.srcOf])
   rw [hP] at this
@@ -251,8 +252,8 @@ theorem statements_take_target : True := by
     for n in [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageMem, ``Main.pins, ``Main.pin,
         ``Main.ImageStart, ``Main.RefinesAt, ``Main.SafeAt] do
       let some (.defnInfo d) := env.find? n | throwError m!"{n} is not a definition"
-      for c in [``CFrontend.Target.x86_64_linux, ``CFrontend.Target.x86_64_linux_ldbl64,
-          ``CFrontend.Target.aarch64_linux, ``CFrontend.Target.all] do
+      for c in [``LeanCFrontend.Target.x86_64_linux, ``LeanCFrontend.Target.x86_64_linux_ldbl64,
+          ``LeanCFrontend.Target.aarch64_linux, ``LeanCFrontend.Target.all] do
         if d.value.getUsedConstants.contains c then throwError m!"{n} names {c}"
   -- and in the statements, and in the definitions themselves (`ImageStart`'s
   -- link premise and startup memory, say), every use of the target-taking definitions
@@ -277,7 +278,7 @@ theorem statements_take_target : True := by
 /-- The frontend's profiles have distinct names, so a unit's recorded
 target name (`C.Linked.WF`'s `target`) determines the profile among them
 (`Main.srcOf`). -/
-example : (CFrontend.Target.all.map (·.name)) = ["x86_64-linux", "aarch64-linux", "x86_64-linux-ldbl64"] := rfl
+example : (LeanCFrontend.Target.all.map (·.name)) = ["x86_64-linux", "aarch64-linux", "x86_64-linux-ldbl64"] := rfl
 
 
 /-! ### The loaded program -/
@@ -727,7 +728,7 @@ is `Main.LinkedFrom compileObj` of the unit and the foreign `ccEnv`, and
 satisfies the open loader assumption with the units' own interface, and
 the open process of that link takes the call/return trace
 `cc_call_return` from the loaded state. -/
-theorem cc_premises {p : CFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
+theorem cc_premises {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
     (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) (hF : Main.ifaceOf .x86_64_linux [(opts, p)] = ccF) :
     Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] [ccEnv] envRetL ccL ∧
       Open.LinkLoaded ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)]) ccState ∧

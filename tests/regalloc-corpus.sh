@@ -36,7 +36,7 @@ cat > "$work/Main.lean" <<'EOF'
 import VerifiedCC.Backend.X64.RegallocTests
 import VerifiedCC.Backend.X64.DestructTests
 import Driver.Frontend
-def loadWith (o : Driver.Options) (p : System.FilePath) : IO (Except String CFrontend.Ast.Program) :=
+def loadWith (o : Driver.Options) (p : System.FilePath) : IO (Except String LeanCFrontend.Ast.Program) :=
   match Driver.frontendOptions o with
   | .error e => return .error e
   | .ok fo => Driver.frontendSlice fo p.toString

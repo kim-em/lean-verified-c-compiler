@@ -42,7 +42,7 @@ is its restriction, not the startup semantics' or this proof's.
 
 namespace VerifiedCC.Main
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Proof.Iface
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Proof.Iface
 open VerifiedCC.Proof.Lower (Pw srcL lower_ok unit_funcs func_name)
 
 namespace DataImageProof
@@ -413,7 +413,7 @@ theorem refInternal_eq {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = 
     have hf0m := List.mem_of_find?_eq_some hf0
     have hf0s : f0.symbol = sym := by simpa using List.find?_some hf0
     have hgn := hglob.2 hg0
-    have hfuncs : (prepare (select (middle U))).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc [] (middleFunc f)) :=
+    have hfuncs : (prepare (select (middle U))).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc Rules.opt (middleFunc f)) :=
       (unit_select_linearise U).2.2
     simp only [refInternal]
     show (match U.globals.find? (·.name.name == sym) with
@@ -421,7 +421,7 @@ theorem refInternal_eq {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = 
       | none => _) = _
     rw [hgn]; dsimp only
     rw [hfuncs, List.find?_map]
-    cases hfn : U.funcs.find? ((fun fn : Mx.Func => fn.name.name == sym) ∘ fun f => prepareFunc (Select.selFunc [] (middleFunc f))) with
+    cases hfn : U.funcs.find? ((fun fn : Mx.Func => fn.name.name == sym) ∘ fun f => prepareFunc (Select.selFunc Rules.opt (middleFunc f))) with
     | some fn =>
       have hm := List.mem_of_find?_eq_some hfn
       have hn : fn.name.name = f0.symbol := by
@@ -481,7 +481,7 @@ theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P
     obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.1 (hi.2 hst)
     exact .inr ⟨y, hy, items, hitems, by rw [hn, hgs, hr _ hgl]⟩
   · obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (unit_funcs hU') f hf b hb
-    refine .inl ⟨prepareFunc (Select.selFunc [] (middleFunc fn)), ?_, ?_⟩
+    refine .inl ⟨prepareFunc (Select.selFunc Rules.opt (middleFunc fn)), ?_, ?_⟩
     · rw [(unit_select_linearise U).2.2]; exact List.mem_map_of_mem hfn
     · show fn.name = _
       rw [func_name hffn, hfs, hr _ hfl]

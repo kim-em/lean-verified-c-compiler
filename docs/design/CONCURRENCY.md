@@ -340,7 +340,7 @@ anyway; section 5.3 and 7.2 give the argument.
    fences, flag operations and lock-free RMWs are made `seq_cst`
    instead, item 14). The reviewed frontend revision (`82abe900d`, 3.2)
    emits the generic entry point, `__atomic_load(size, ptr, out, order)`
-   (`CFrontend/Elab/Body.lean`, `genLoad`), and reads the result from a
+   (`LeanCFrontend/Elab/Body.lean`, `genLoad`), and reads the result from a
    temporary; such calls stay refused at intake until
    kim-em/lean-c-frontend#228 (1.1), so what follows is the contract for
    generated calls after that gate. (For a generic compare-exchange the
@@ -494,7 +494,7 @@ anyway; section 5.3 and 7.2 give the argument.
    their lowering generates to the symbol is under the temporary gate
    below. The pinned frontend lowers a
    builtin to an ordinary external `.call` (`libatomicCall`,
-   `CFrontend/Elab/Expr.lean`), which can reuse an existing declaration
+   `LeanCFrontend/Elab/Expr.lean`), which can reuse an existing declaration
    of the symbol, so the check runs **on the unit before lowering**: a
    declaration whose name or `asm` label is one of those symbols, or an
    `alias` attribute that targets one, is refused there, as is an inline
@@ -2642,7 +2642,7 @@ channel-free core is the special case with no channels and no `spawn`
 but those. Channels of foreign components' contracts are outside it:
 they model synchronisation that the foreign code implements, whose C17
 justification is that code's own. The validation theorem plays the role
-the interpreter-soundness theorem plays for `CFrontend.Interp`: it ties
+the interpreter-soundness theorem plays for `LeanCFrontend.Interp`: it ties
 the trusted definition to the standard's own formulation. Decision D1.
 
 The machine allows a subset of C17's executions (section 1.2). **Under
@@ -5623,7 +5623,7 @@ A second request, to `kim-em/lean-c-frontend`, label `cross-repo`:
 > 2. (Only if we decide to treat initialisation as non-atomic; our
 > current proposal treats it as a relaxed store, as GCC does.)
 > `__c11_atomic_init` is elaborated as a relaxed `atomicStore` (lock-free
-> objects) or a generic `__atomic_store` call (`CFrontend/Elab/Body.lean`,
+> objects) or a generic `__atomic_store` call (`LeanCFrontend/Elab/Body.lean`,
 > the `"__c11_atomic_init"` case). C17 7.17.2.2p3 says that
 > initialisation "does not avoid data races; concurrent access to the
 > variable being initialized, even via an atomic operation, constitutes

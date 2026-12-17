@@ -18,7 +18,7 @@ exists, and otherwise the names the owning lane must use.
 ## 1. The pipeline
 
 ```
- CFrontend.Ast.Program            frontend's elaborated AST (trusted elaboration)
+ LeanCFrontend.Ast.Program            frontend's elaborated AST (trusted elaboration)
    │  Slice.check, Bounds           named, decidable source predicates
    │  lower                ─────────  Compile/Lower.lean          (lane A)
    ▼
@@ -122,7 +122,7 @@ are about.
 * **D8. The target is a parameter below `Cfg`** (`Backend.Backend`,
   `VerifiedCC/Backend/Target.lean`): a machine language, a total
   selection, an emission, an artifact. Above `Cfg` the target enters only
-  through the frontend's data layout (`CFrontend.Target`) and the
+  through the frontend's data layout (`LeanCFrontend.Target`) and the
   flat layout's stack convention.
 
 ## 2. Intermediate languages (skeleton in this commit)
@@ -463,13 +463,38 @@ the target of its simulation).
   their width (signed overflow is undefined in `Cfg`, so the wrapping
   machine operation refines it), division as `Mx.div` (undefined cases
   of `Cfg` are where the hardware faults), shifts as `Mx.shift` (the
-  hardware masks; in range wherever `Cfg` is defined), comparisons and
-  branches fused with their test, conversions as `movx`/`mov`, pointer
+  hardware masks; in range wherever `Cfg` is defined), comparisons as
+  `setcc` (the compare and its test in one instruction), branches as
+  `br .ne` on the condition's value against zero (a comparison
+  condition is first materialised by `setcc`: compare and branch are not
+  fused), conversions as `movx`/`mov`, pointer
   operations as integer ones, slot addresses as `lea` of `Base.slot`,
   symbol addresses as `lea` of `Base.sym`, `alloc`/`free` as nothing,
-  calls as `Mx.call`. Total by exhaustive matching; milestone 7 turns
-  these tiles into the baseline rules of the rule DSL, whose coverage
-  check is then this exhaustiveness.
+  calls as `Mx.call`. Total by exhaustive matching (every signature has
+  a case, a placeholder for a refused one); milestone 7 turned the
+  expression and straight-line instruction tiles into the baseline
+  rules of the rule DSL, each carrying `RuleSound`. Branches, the other
+  terminators, calls and `alloc`/`free` are instead fixed lowerings
+  (`FixedRule`: a lowering, no pattern and no `RuleSound`), proved in
+  the selection simulation itself. Tiling terminates by a
+  separate proof: `Select.selExpr` is well-founded on `sizeOf e`, as a
+  matched hole binds a smaller expression (`Pick.hole_lt`). Exhaustive
+  matching makes the selector total but is not the coverage check: that
+  is `Backend/X64/RulesTests.lean`, where `sigs_complete_expr`,
+  `sigs_complete_instr`, `sigs_complete_inst` and `sigs_complete_term`
+  show every IR node has a signature in `Sigs.all`, `coverage` that every table
+  signature has a baseline rule whose pattern covers it with no side
+  condition (`sideFree`: the unconditional fallback), and
+  `fixed_coverage` that every fixed signature has a fixed rule. The
+  refused signatures have no lowering: `refuses_iff` shows a signature
+  is tagged refused exactly when `Sigs.refused` lists it, and the
+  `fltFree_*` lemmas tie that tag to `funcFltFree`, the executable
+  check the pipeline runs before selection (`checkLinearised`, through
+  `ShapeExtra.check` and `FuncExtra.check`; `FuncExtra.fltFree` is its
+  proof field). That check rejects more than the refused signatures: a
+  call returning an integer with a floating parameter has a fixed
+  signature and is still refused, so the refused list does not
+  enumerate every floating rejection.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
   (`Backend/X64/Rules.lean`): a pattern, its straight-line `Mx` code and
   its proofs (`RuleSound` against `Mx.exec`, the scratch discipline, the
@@ -478,7 +503,9 @@ the target of its simulation).
   (`Rules.baselineFor`, `Rules/Baseline.lean`) and one fixed rule per
   call, lifetime and terminator signature (`Rules.fixedFor`). The tiler
   (`Select.selExpr`) is maximal munch over a list of optional rules,
-  then the baseline; `select` has none, so its code is the tiles above.
+  then the baseline; `select` runs the optional rules `Rules.opt`
+  (`Rules/Opt.lean`: a constant or scaled `ptrAdd` offset, a constant
+  left operand; SSA.md 6.3, *As implemented (PR 6c)*).
   `Select.correct_with` proves selection correct for any list of
   optional rules, from their proofs alone; `Backend/X64/RulesTests.lean`
   checks signature completeness and coverage. The floating operations,
@@ -835,7 +862,8 @@ first PR and agreed with lane G before its proof starts.
 
 ## 6. Growth
 
-* **Milestone 7 (SSA, proved allocator, rule-based selection).** The
+* **Milestone 7 (SSA, proved allocator, rule-based selection),
+  complete** (SSA.md, *Status*, lists what it leaves open). The
   design is `docs/design/SSA.md`: SSA construction as a `Cfg → Cfg`
   pass, the allocator as a proved renaming of `Mx` registers followed by
   a placement that is `Assignment.Valid`, destruction as an `Mx → Mx`

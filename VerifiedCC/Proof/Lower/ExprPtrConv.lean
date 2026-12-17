@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Lower.ExprIte
 /-!
 # The offset conversion and negation of pointer arithmetic
 
-`StepParts.ptrConv`, at either flag, as `ptrConv_headsAt`.
+`StepPartsAt.ptrConv`, at either flag, as `ptrConv_headsAt`.
 
 * The conversion of the index to `ptrdiff_t` (`PtrConvHeadAt.conv`): C
   catches up on both operands. The index has any integer type (`Typed`,
@@ -26,7 +26,7 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
-open CFrontend CFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
@@ -42,7 +42,7 @@ theorem ptrAdd_wrongs_of {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualType
   cases hr with
   | ptrAdd => rcases h with h | h <;> exact h _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-  | _ => simp_all
+  | _ => simp_all [C.vmStride]
 
 /-- Pointer arithmetic by an index that does not fit `ptrdiff_t`, at a
 positive element size, has no rule: it moves the pointer out of every
@@ -55,7 +55,7 @@ theorem ptrAdd_wrongs_big {p i : Ast.Expr} {sz : Nat} {sub : Bool} {ty : QualTyp
   cases hr with
   | ptrAdd _ h => exact ptrAdd_none_of_not_offFits hw sub hz hsz h
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
-  | _ => simp_all
+  | _ => simp_all [C.vmStride]
 
 /-- The value of the integer conversion of a value. -/
 theorem eval_conv_inv {w s w' s'} {e : Expr (.int w s)} {v : C.Val}
