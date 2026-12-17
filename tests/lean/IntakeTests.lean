@@ -1011,7 +1011,8 @@ private def has (id : String) (src : String) : Bool :=
 -- A lock-free query the frontend folds to a constant leaves no atomic
 -- node, so `check` alone accepts it, its dropped side effect included
 -- (kim-em/lean-c-frontend#147); the driver's profile (`frontendProfile`,
--- without atomics) refuses the builtin before the fold.
+-- without atomics) records an error for the builtin during elaboration
+-- (the fold still happens), and the driver rejects that result.
 #guard ids? "int x, side; int f(void) { return __atomic_is_lock_free(4, (++side, &x)); }" == some []
 -- `asm`: a statement, at file scope, and an explicit register variable.
 #guard ids? "int f(void) { __asm__(\"nop\"); return 0; }" == some ["slice.asm"]

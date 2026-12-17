@@ -132,8 +132,8 @@ docs/design/SLICES.md).
   lists (`checkD72`; docs/C-SEMANTICS.md, *The decision-72 refusals*,
   *Not yet kept out*):
   - `slice.union-addr`: the address of a union's member or a subobject
-    of one, unless only dereferenced (under pointer arithmetic, only an
-    array's elements, also through `&*`);
+    of one, unless dereferenced directly (under pointer arithmetic, only
+    an array's elements, also through `&*`; not through a conditional);
   - `slice.union-unseq`: a full expression writing through a union
     member, not at its root, with another union member access; or with
     a union member access, a dereference, and a write not at its root
@@ -148,8 +148,9 @@ docs/design/SLICES.md).
     not at the root, that it may reach;
   - `slice.call-order`: a call or builtin, and a write not at the root
     with another access unsequenced with it that may be to the same
-    object; also any call with a write not at the root once the two
-    operands of one operator have more than 64 distinct accesses or 64
+    object; also any call with a write not at the root once two
+    summaries being merged (an operator's two operands, or a call's
+    arguments joined in turn) have more than 64 distinct accesses or 64
     such writes between them (counted before their sets are merged, so
     conservatively).
 
@@ -2316,13 +2317,21 @@ def memcpyPtrOk (cs : Array Composite) (d s n : Expr) : Bool :=
     else true
   | _, _ => true
 
-/-- An integer constant under at most one conversion (an index the
-frontend converts to `ptrdiff_t`): the literal's own value is used, not
-the converted one, which for the offsets `copyWithin` computes errs
-towards refusal. -/
+/-- An integer constant, also under one conversion to an integer type
+other than `_Bool` that holds its value (the frontend only promotes a
+pointer-arithmetic index, so the conversion is a promotion or the
+program's own cast): the conversion leaves the value unchanged. A
+conversion that would change it (`(int)4294967295u`, an unsigned cast of
+a negative enumeration constant) gives `none`, so `copyWithin` refuses
+rather than measure with the wrong offset. -/
 def Expr.intLit? : Expr → Option Int
   | .mk (.intConst v) _ _ _ => some v
-  | .mk (.conv _ (.mk (.intConst v) _ _ _) _ _) _ _ _ => some v
+  | .mk (.conv _ (.mk (.intConst v) _ _ _) _ _) t _ _ =>
+    match t.ty with
+    | .int k =>
+      if k != .bool && decide (Target.x86_64_linux.intMin k ≤ v) &&
+          decide (v ≤ (Target.x86_64_linux.intMax k : Int)) then some v else none
+    | _ => none
   | _ => none
 
 mutual
@@ -2357,7 +2366,9 @@ at the byte offset `o` (`none`: unknown) from where `x` points, stays
 within each lvalue inside a structure or union holding a pointer
 (`Expr.inPtrHolder`) whose address `x` is visibly computed from
 (`Expr.ptrIntoHolder`'s forms): `0 ≤ o` and `o + k` at most its size.
-An offset that is not a constant makes it fail for such an lvalue. -/
+An offset that is not a constant makes it fail for such an lvalue. Both
+arms of a conditional must stay within (where `Expr.ptrIntoHolder` needs
+only one to reach such an lvalue). -/
 def copyWithin (cs : Array Composite) (k : Option Int) : Expr → Option Int → Bool
   -- `&*p` is `p` (6.5.3.2p3), and an array `*p` decays to `p`'s address:
   -- the offset is measured on through `p` (`&s.tags[2]`, `&(&s.tag)[1]`).
@@ -2734,7 +2745,7 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
            (if w.beforeRoot then 0 else (f.rootWrite.filter (mayMeet w.access)).toList.length) +
            (if w.byCall || 0 < w.condCalls && w.condCalls == f.calls then 0 else (f.rootRead.filter (mayMeet w.access)).toList.length)))) then
     reject "slice.call-order" e.loc
-      "an expression with a call, and a write inside it with another access that may be to the same object (or, past the check's cap of 64 accesses or 64 writes across one operator's operands, counted conservatively, any write inside it): the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a call, and a write inside it with another access that may be to the same object (or, past the check's cap of 64 accesses or 64 writes at a merge of two operands' or arguments' summaries, counted conservatively, any write inside it): the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
   else ok)
 
 

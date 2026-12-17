@@ -2,7 +2,7 @@
    <stdatomic.h> expansion of atomic_load, a statement expression, in a
    compound assignment whose right operand writes the left one before
    it. The semantics does not settle that write before the compound's
-   store, as an actual call would (C17 6.5.2.2p10); the driver's
+   read, as an actual call would (C17 6.5.2.2p10); the driver's
    frontend profile refuses the expansion's __atomic_load during
    elaboration, before the slice check (docs/C-SEMANTICS.md, spurious
    undefined behaviour through <stdatomic.h>'s statement expressions).

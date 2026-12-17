@@ -5,7 +5,10 @@
    replicated (a generated __range temporary, or one value expression
    stored several times) and may have side effects or read an object; a
    one-element range makes one store and no temporary (slice.range;
-   docs/C-SEMANTICS.md, GNU range designators).
+   docs/C-SEMANTICS.md, GNU range designators). Here next() gives both
+   checks' diagnostics at one position, so either passes this fixture;
+   range-read.c and range-read-member.c test the replicated reads with
+   no temporary.
    expect: slice.range */
 int next(void);
 int f(void) {

@@ -654,6 +654,12 @@ hand-made expressions over the table `cs` (entry 11 the union
   some ["slice.ptr-bytes", "slice.ptr-bytes"]
 #guard ids? "struct S { unsigned long tags[2]; int *p; } s; unsigned long w;
   void f(void) { __builtin_memcpy(&s.tags[1], &w, 8); __builtin_memcpy(&s.tags[0], &w, 16); }" == some []
+-- An index under a cast that changes its value has no known offset
+-- (Claude review, round 16); under one that keeps it, it does.
+#guard ids? "struct S { unsigned long tag; int *p; } s; unsigned long w;
+  void f(void) { __builtin_memcpy(&s.tag + 4294967296L - (int)4294967296UL, &w, 8); }" == some ["slice.ptr-bytes"]
+#guard ids? "struct S { unsigned long tag; int *p; } s; unsigned long w;
+  void f(void) { __builtin_memcpy(&s.tag + (long)0, &w, 8); }" == some []
 -- Within the member, at a constant offset, it stays in.
 #guard ids? "struct S { unsigned long tag; int *p; unsigned long tags[2]; } s; unsigned long w[2];
   void f(void) { __builtin_memcpy(s.tags, w, 16); __builtin_memcpy(s.tags + 1, w, 8); __builtin_memcpy(w, &*(&s.tag), 8); }" ==
@@ -861,16 +867,33 @@ def addrDerefGN : Expr :=
   .mk (.conv .pointerToPointer (.mk (.addrOf (.mk (.deref (.mk (.addrOf gTag) lpTy .rvalue pos0) false) longTy
     .lvalue pos0)) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
 def n16 : Expr := .mk (.intConst 16) (.mk (.int .ulong) {} none) .rvalue pos0
+def intTy' : QualType := .mk (.int .int) {} none
+/-- `(void *)(&g.tag + 4294967296L - (int)4294967296UL)`: the cast makes the
+index 0, so the offset is `2^35`, not 0 (Claude review, round 16). -/
+def addrCastIdx : Expr :=
+  let big : Expr := .mk (.intConst 4294967296) longTy .rvalue pos0
+  let cast : Expr := .mk (.conv .cast (.mk (.intConst 4294967296) (.mk (.int .ulong) {} none) .rvalue pos0)
+    false false) intTy' .rvalue pos0
+  let up : Expr := .mk (.ptrAdd (.mk (.addrOf gTag) lpTy .rvalue pos0) big 8 false) lpTy .rvalue pos0
+  .mk (.conv .pointerToPointer (.mk (.ptrAdd up cast 8 true) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
+/-- `(void *)(&g.tag + (long)0)`: a conversion that keeps the value. -/
+def addrCastZero : Expr :=
+  let zero : Expr := .mk (.conv .cast (.mk (.intConst 0) intTy' .rvalue pos0) false false) longTy .rvalue pos0
+  .mk (.conv .pointerToPointer (.mk (.ptrAdd (.mk (.addrOf gTag) lpTy .rvalue pos0) zero 8 false) lpTy .rvalue pos0)
+    false false) voidPtr .rvalue pos0
 
 /-- A copy through a member's address in a structure holding a pointer is
 refused past the member (`Slice.memcpyRangeOk`), not within it, also
 through `&*`, whose offset is measured on (`&*(&g.tag + 1)` with 8 bytes
-is past it). -/
+is past it); an index under a conversion that changes its value has
+no known offset (`Slice.Expr.intLit?`), one under a conversion that keeps
+it does. -/
 theorem d72_ptr_bytes_range :
     Slice.memcpyRangeOk ptrCs addrGN n16 = false ∧ Slice.memcpyRangeOk ptrCs addrGN n8 = true ∧
       Slice.memcpyRangeOk ptrCs addrDerefGN n16 = false ∧ Slice.memcpyRangeOk ptrCs addrDerefGN n8 = true ∧
       Slice.memcpyRangeOk ptrCs addrDerefGN1 n8 = false ∧
-      Slice.memcpyRangeOk ptrCs addrHeadTag n16 = false ∧ Slice.memcpyRangeOk ptrCs addrHeadTag n8 = true := by
+      Slice.memcpyRangeOk ptrCs addrHeadTag n16 = false ∧ Slice.memcpyRangeOk ptrCs addrHeadTag n8 = true ∧
+      Slice.memcpyRangeOk ptrCs addrCastIdx n8 = false ∧ Slice.memcpyRangeOk ptrCs addrCastZero n8 = true := by
   decide +kernel
 
 /-- `__builtin_memcpy` onto a pointer from a `long` is refused

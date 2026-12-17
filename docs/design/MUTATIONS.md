@@ -5190,6 +5190,7 @@ decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
 | `m72-ptr-bytes-range-deref` | Frontend/Slice | Slice.Expr.inPtrHolder: a dereference of a pointer computed from a pointer holder's member is not followed | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
 | `m72-ptr-bytes-range-derefaddr` | Frontend/Slice | Slice.copyWithin: the offset inside &*p is not measured on (the bound is the dereferenced lvalue's own) | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
 | `m72-ptr-bytes-range-offset` | Frontend/Slice | Slice.copyWithin: pointer arithmetic by a constant does not move the offset | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
+| `m72-ptr-bytes-range-conv` | Frontend/Slice | Slice.Expr.intLit?: an index under a conversion that changes its value keeps the literal's value | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
 | `m72-ptr-bytes-memcpy-mult` | Frontend/Slice | Slice.memcpyPtrOk: the length need not be a multiple of the type's size | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | not measured |
 | `m72-ptr-bytes-incomplete` | Frontend/Slice | Slice.compHoldsPtr: an incomplete structure or union counts as holding no pointer | tests/lean/StructsTests `d72_ptr_bytes` | not measured |
 | `m72-ptr-bytes-deep` | Frontend/Slice | Slice.compHoldsPtr: only the composite's own members are looked at, not those it holds by value | tests/lean/StructsTests `d72_ptr_bytes` | not measured |

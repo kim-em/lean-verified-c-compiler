@@ -485,8 +485,13 @@ def retInner (p : Ast.Program) : Ast.Program :=
 def cSyms (p : Ast.Program) : List (String × Bool) :=
   (C.unitSyms 0 p).map fun s => (s.name, s.unit.isSome)
 
+/-- The fixtures the driver's frontend profile refuses whose tree, elaborated
+without it, is in the slice. -/
+def profileOnly : List String := ["/atomic-lock-free.c", "/atomic-struct.c"]
+
 /-- Lower every accepted program (well formed, with the C symbols) and
 reject every rejected one; an exception fails the build. -/
+
 def checkSlice : IO PUnit := do
   let dir : System.FilePath := "tests/intake"
   for (sub, accept) in [("accept", true), ("reject", false)] do
@@ -506,10 +511,11 @@ def checkSlice : IO PUnit := do
       -- so the elaborated program is in the slice).
       if !accept && (src.splitOn "expect: slice.case-range").length > 1 then continue
       -- Nor one the driver's frontend profile refuses during elaboration,
-      -- before the slice check (`Driver/Frontend.lean`, `frontendProfile`: a folded
-      -- `__atomic_is_lock_free` is in the slice once elaborated).
-      -- The fixture's own marker is the last `expect:` in its comment.
-      if !accept && ((src.splitOn "expect: ").getLast?.map (·.startsWith "profile.")) == some true then continue
+      -- before the slice check, whose unprofiled tree is in the slice
+      -- (`Driver/Frontend.lean`, `frontendProfile`: a folded
+      -- `__atomic_is_lock_free` is in the slice once elaborated). The
+      -- other profile fixtures' trees are still checked to be rejected.
+      if !accept && profileOnly.any (f.path.toString.endsWith ·) then continue
       match parse src with
       | .error e =>
         -- A program the frontend rejects is not a test of the lowering.

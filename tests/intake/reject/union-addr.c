@@ -9,8 +9,11 @@
    (docs/C-SEMANTICS.md, Known imprecisions, "A byte member reached
    through a pointer"; decision 72). The slice refuses taking the
    address of a union's member or of a subobject of one, except where
-   it is only dereferenced there (*(&g.b[0]), whose &* cancels, 6.5.3.2p3,
-   still designates the member); the pointer stored in q loses that.
+   it is dereferenced directly: in *(&g.b[0]), &g.b[0] is g.b + 0
+   (6.5.3.2p3, & of a subscript) and the * designates the element
+   (6.5.3.2p4), a form the semantics recognises by its syntax. The
+   pointer stored in q still designates the element in C17, but the
+   semantics, classifying the access by its lvalue's syntax, loses it.
    expect: slice.union-addr */
 union u { unsigned i; unsigned char b[4]; } g;
 int main(void) {
