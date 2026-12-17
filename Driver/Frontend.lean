@@ -601,8 +601,8 @@ def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
   return none
 
 /-- What the intake of a C file gives (`frontendSliceFull`): the program
-the frontend elaborated, the files its preprocessor flagged as system
-headers, and the unit without their unused definitions
+the frontend elaborated, the presumed names of the files of its tokens with
+`sysFile = true` (whose presumed file is a system header; not `sysHeader`), and the unit without their unused definitions
 (`Slice.prune`), the one checked against the slice and compiled. -/
 structure Intake where
   elaborated : Ast.Program

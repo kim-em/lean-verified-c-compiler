@@ -3,8 +3,9 @@
 # issue #290): the record of a small scalar unit (FNV-1a of a word) is
 # written, is deterministic, and checks against its object; a mismatched
 # object, a tampered record, a stale record and another AST are refused;
-# and the invocations the record does not support are refused before
-# anything is written.
+# the invocations the record does not support are refused before
+# anything is written; and publication failures after the object is
+# written keep the old record.
 #
 # Usage: tests/driver/ast-record.sh LEAN-CC OUTDIR
 set -uo pipefail
@@ -378,7 +379,8 @@ expect_refused "a file that is not a record" "not JSON" --check-ast-record=fnv1a
 expect_refused "another format version" "another version" \
   --check-ast-record=<(sed 's/"version":1,/"version":2,/' fnv1a.rec) fnv1a.o
 
-# --- Invocations the record does not support are refused, writing nothing.
+# --- Invocations the record does not support are refused before anything
+# is written.
 refused_inv() {  # NAME PATTERN ARGS...
   local name=$1 pat=$2; shift 2
   local outs="inv.rec inv.o inv.d inv.s inv.out inv.o.d fnv1a.o fnv1a.o.d fnv1a.d fnv1a.i fnv1a.s a.out" f made=""
@@ -437,6 +439,8 @@ else fail "alias: the record to a symbolic link: $(tail -2 r.log)"; fi
 if "$cc" -c fnv1a.c -o link.o -fvcc-ast-record=lk.rec > r.log 2>&1; then fail "alias: the object to a symbolic link accepted"
 elif [ "$(cat target.txt)" = target ] && [ -L link.o ] && [ ! -e lk.rec ] && has "not a regular file" < r.log; then pass "alias: the object to a symbolic link refused, its target intact"
 else fail "alias: the object to a symbolic link: $(tail -2 r.log)"; fi
+# --- Publication: a replaced record's mode, and failures after the object
+# is written.
 # A replaced record is a new file, with a new file's mode (as GNU ld's
 # output), and no private directory is left.
 # Its mode is compared with that of an ordinary file made in the same

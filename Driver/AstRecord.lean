@@ -16,7 +16,7 @@ AST it was compiled from (docs/LVCC-COMPILE.md, issue #290). It is a JSON
 object, its members in a fixed order, written in one line: `encode`
 renders it, and the same inputs give the same bytes. The format, its
 version and every member are documented in docs/LVCC-COMPILE.md, *The
-record*; the frozen-AST compile API (#293) emits the same format, with
+record*; the frozen-AST compile API (#293) will emit the same format, with
 `producer.input` `"frozen-ast"`.
 
 The record is not trusted for soundness. `checkWith` (`lean-cc
@@ -41,10 +41,10 @@ def formatName : String := "vcc-ast-record"
 /-- The record's format version. -/
 def formatVersion : Nat := 1
 
-/-- The kind of intake inputs a record of a C source carries: the file
-names on tokens the preprocessor flagged as from a system header
-(`sysFile`; presumed names, which `#line` can change), which
-`Slice.prune` reads. -/
+/-- The kind of intake inputs a record of a C source carries: the sorted
+set of presumed file names (which `#line` can change) of tokens with
+`sysFile = true`, whose presumed file is a system header (not
+`sysHeader`, the token's own flag), which `Slice.prune` reads. -/
 def systemFilesKind : String := "system-files"
 
 /-- What a record of a unit compiled from C source (`lean-cc -c`) is made
