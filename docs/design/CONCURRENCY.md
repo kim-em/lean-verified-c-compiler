@@ -259,9 +259,9 @@ anyway; section 5.3 and 7.2 give the argument.
      depth, in which two distinct members have `_Atomic` subobjects
      whose bytes overlap, whatever their types or widths. C17 defines
      these programs. A store to one member and an unordered atomic load
-     of another do not race: 5.1.2.4p35 needs an access that is not
-     atomic, and the two are distinct memory locations (3.14), so they
-     do not conflict (5.1.2.4p4). Reading the other member is type
+     of another do not race, since 5.1.2.4p35 needs an access that is
+     not atomic (and the two are distinct memory locations, 3.14, so by
+     5.1.2.4p4 they do not even conflict). Reading the other member is type
      punning (6.5.2.3, footnote 97). And 5.1.2.4p23 lets the load return
      only a value stored by a side effect on its own member (or its
      initial value). On x86 a store to the first member can still be
@@ -283,13 +283,21 @@ anyway; section 5.3 and 7.2 give the argument.
      at a different offset or width. When every access in the
      overlapped histories happens before it, the access **retires**
      them, and its location starts a fresh history from the current
-     bytes, with nothing inherited. The location keeps the join of the
-     retired accesses' clocks, and every later access to it must be
-     ordered after them; otherwise it is `wrong`. Then nothing older is
+     bytes, with nothing inherited. **The ordering requirement stays on
+     every retired byte**, not only on the new location: the block keeps,
+     for each byte of a retired span, the join of the clocks of the
+     retired accesses that covered it. Every later atomic access must be
+     ordered after that join over all its bytes; otherwise it is `wrong`.
+     So an access to a byte that the retired span covered and the new
+     location does not is checked too. Then nothing older is
      visible on x86 either: a store that happens before an access on
      another thread has drained before that access. Tests reuse
      `malloc`ed storage that held an `_Atomic unsigned` as an
-     `_Atomic unsigned char` at offset 0, with the reuse ordered once
+     `_Atomic unsigned char` at offset 0, and a third thread then
+     accesses byte 2 with no ordering after the old accesses, and
+     expects `wrong` (the retirement covers only part of the old span).
+     Others reuse that storage as an `_Atomic unsigned char` at offset
+     0 with the reuse ordered once
      by `thrd_join` and once by a release/acquire pair, and expect no
      `wrong`.
    - **The unordered remainder is undefined by omission (C17 4p2).** An
@@ -824,7 +832,14 @@ model, completes: the target admits the access with no volatile event
   `volatile _Atomic int`. C17 defines it, since the generic functions
   take `volatile`-qualified pointers and the cast makes no access
   through an unqualified lvalue. The helper call is an ordinary atomic
-  access (R11, 4.2). #177 does not remove this one either.
+  access (R11, 4.2). #177 does not remove this one either. **The inline
+  scalar path is the same**: with a constant order
+  (`atomic_load_explicit((const _Atomic int *)(void *)&v,
+  memory_order_acquire)`), the pinned frontend's `atomicObjArg` builds
+  the lvalue from the cast pointer's unqualified pointee type, so the
+  inline access has no `Event.vol` either, and the generic-helper gate
+  does not apply. A regression makes that constant-order call and
+  expects no `Event.vol` and no `wrong`.
 
 A `volatile` object that is visible at the call is still refused
 statically by `Intake` (R11, 4.2, 6.2), so these entries cover only
@@ -977,11 +992,16 @@ so order a plain write and read that no C17 synchronisation orders.
 The theorem is therefore stated for executions in which **the
 unwitnessed channel edges, taken together, are redundant**: with every
 unwitnessed edge removed at once, and happens-before recomputed from
-the witnessed edges only, every read has the same eligible entries
-and every race verdict is the same. That is what "relies on" means
+the witnessed edges only, every read has the same eligible entries,
+every race verdict is the same, and so is every **overlap verdict**
+(1.2.6: a retirement that is ordered only through an unwitnessed edge
+is unordered without it). That is what "relies on" means
 below: an execution is outside the corollary exactly when removing
-all its unwitnessed edges together changes a read's eligible entries
-or a race verdict. Testing edges one at a time would not do: two
+all its unwitnessed edges together changes a read's eligible entries,
+a race verdict or an overlap verdict. A test has two relaxed stores of
+different widths to reused allocated storage, ordered only by a stream
+lock hand-off, and checks that the execution is outside the
+corollary. Testing edges one at a time would not do: two
 unwitnessed stream hand-offs that both order one payload write before
 one read are each redundant alone, but removing both exposes the
 race. Tests put two stream operations on one thread in scope, a
@@ -1082,9 +1102,17 @@ them for the normalised program under that transcription. It agrees
 with C17's own conflict relation on executions in which no two
 accesses of different threads touch different bytes of one scalar
 object, **or different bytes of one run of adjacent bit-fields through
-representation accesses** (1.2.11), which a hypothesis of the C17
-corollary states; outside those cases the two conflict relations
-agree. For the original C17
+representation accesses** (1.2.11), **and in which no two accesses of
+different threads that neither orders touch one byte through distinct
+members of a union** (such as an `_Atomic unsigned char a` and an
+`unsigned char b`, which intake accepts), which hypotheses of the C17
+corollary state. In that last case the machine's byte-level verdict
+stays (1.2.11): it is a race. C17 makes each member its own memory
+location (3.14) and defines conflict per location (5.1.2.4p4), and
+only 6.5.2.3's footnote 99, which is not normative, treats overlapping
+accesses to a union and its member as conflicting. So the corollary
+does not claim C17's verdict there. Outside those cases the two
+conflict relations agree. For the original C17
 program the machine can miss a race that only the weaker ordering
 exposes: a `consume` load that reads a release store, followed by an
 ordinary read that carries no dependency from it, is ordered after the
@@ -1664,7 +1692,13 @@ ordering, and expects no race. A litmus test copies a shared
 structure as a whole (`dst = shared`) while a peer writes one member
 with no ordering, and expects the race. A regression test journals both ranges of a `memcpy` that leaves
 memory unchanged (copying an object onto an equal one), whose read would
-otherwise leave no trace. **The undefined-behaviour rules keep the
+otherwise leave no trace. **A read that fails in decoding is journalled**: C3 records a load's
+resolved span before it decodes the bytes, so a load with no
+successful `Mem.Load.mk` (a `_Bool` byte `2`, which `Mem.Decode.bool`
+rejects) still leaves its read. Tests have foreign code write byte `2`
+to a shared `_Bool` on its own account and a unit read it with no
+ordering, and expect `envWrong`; and the same write ordered before the
+read, and expect the program's `wrong`. **The undefined-behaviour rules keep the
 accesses made before the failure**: `Step.exprUB` and
 `Step.exprUBSome` go to `wrong` with no output memory, so C3 gives them
 the journal of the accesses the expression made before it failed, and
@@ -3074,7 +3108,9 @@ sequential semantics go to the coordinator.
   `const` `expected` matches being defined. The implementation choice is that
   `atomic_fetch_add` on an atomic pointer adds bytes, as GCC does. The
   restrictions are:
-  mixed-size atomics are undefined, compare-exchange on a read-only
+  mixed-size atomics are undefined unless ordered (1.2.6: ordered reuse
+  retires the old history; the unordered case is undefined by
+  omission), compare-exchange on a read-only
   object is undefined, `atexit` handlers run without the last thread's
   TLS, the end of a lifetime counts as a conflicting access, and
   atomic operations on types that need partial-word or mixed
