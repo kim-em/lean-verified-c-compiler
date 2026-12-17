@@ -3650,6 +3650,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-extent-quals` | C/Expr | arrayExtent: an aligned typedef of the element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
 | `vla-inneralign-quals` | C/Value | innerAlign: an aligned typedef of the element type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
 | `vla-ptralign-quals` | C/Value | ptrAlign: an aligned typedef of the VLA type itself is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
+| `vla-decay-packed-refused` | C/Expr | decayExtent: a member asks the alignment its structure's layout gives it (packed layouts modelled, not refused) | VerifiedCC/C/SemTestsVla `packed_member_decay_natural` | not measured |
 | `vla-decay-quals` | C/Expr | decayExtent: an aligned typedef of the designator's type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
 | `vla-alloca-plugret` | C/Step | Step.alloca: the sequenced operands before the call are not settled by it | VerifiedCC/C/SemTestsVla `alloca_settles_comma` | not measured |
 | `vla-decay-fallback-align` | C/Expr | decayExtent: an aligned typedef of a fixed array designator's type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
@@ -3667,21 +3668,9 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-shape-atomic` | C/Expr | SameShape: lengths behind atomic types are not compared | VerifiedCC/C/SemTestsVla `vla_shape_atomic_function_mismatch` | not measured |
 | `vla-shape-function` | C/Expr | SameShape: lengths behind function return types are not compared | VerifiedCC/C/SemTestsVla `vla_shape_atomic_function_mismatch` | not measured |
 | `vla-lenval-bound` | C/Expr | lenVal: a variable length is never known | VerifiedCC/C/SemTestsVla `vm_ptr_diff_bounds_mismatch_ub` | not measured |
-| `vla-decay-member-align` | C/Expr | decayExtent: a member asks its type's kept alignment, not its layout's | VerifiedCC/C/SemTestsVla `member_decay_layout_align` | not measured |
 | `vla-decay-derefaddr` | C/Expr | decayExtent: `*&e` is not `e`'s designator (`*(&s.data)` asks an element past a flexible member) | VerifiedCC/C/SemTestsVla `flex_member_decay_deref_addr` | not measured |
-| `vla-derefaddr-depth` | C/Expr | derefAddr: only one `*&` is cancelled | VerifiedCC/C/SemTestsVla `flex_member_decay_deref_addr` | not measured |
-| `vla-decay-member-layout` | C/Expr | decayExtent: a member asks its element type's alignment, not the layout's member alignment | VerifiedCC/C/SemTestsVla `member_decay_packed_layout` | not measured |
-| `vla-member-path-min` | C/Expr | memberPathAlign: a member asks its own alignment, not the least along its chain (a packed ancestor is ignored) | VerifiedCC/C/SemTestsVla `member_decay_packed_ancestor` | not measured |
-| `vla-member-path-derefaddr` | C/Expr | memberPathAlign: the chain stops at *& ((*&o.in).bytes asks bytes' own alignment) | VerifiedCC/C/SemTestsVla `member_decay_packed_ancestor` | not measured |
-| `vla-derefaddr-comma` | C/Expr | derefAddr: *((void)0, &s.data) is not s.data (the flexible member's decay asks an element) | VerifiedCC/C/SemTestsVla `flex_member_decay_comma_addr` | not measured |
-| `vla-elem-path-addr` | C/Expr | elemPathAlign: an address of a designator is not followed ((*(0, &s.a[0])) asks the row's kept alignment) | VerifiedCC/C/SemTestsVla `member_row_decay_addr` | not measured |
-| `vla-elem-path-comma` | C/Expr | elemPathAlign: a comma expression's value is not followed ((*((void)0, s.a)) asks the row's kept alignment) | VerifiedCC/C/SemTestsVla `member_row_decay_comma` | not measured |
-| `vla-elem-path-chain` | C/Expr | elemPathAlign: only one pointer addition over the decay is followed ((*(s.a + 1 + 0)) asks the row's kept alignment) | VerifiedCC/C/SemTestsVla `member_row_decay_chain` | not measured |
-| `vla-row-decay-path` | C/Expr | decayExtent: a row of an array member asks its kept alignment, not the member's along its chain | VerifiedCC/C/SemTestsVla `member_row_decay_align` | not measured |
-| `vla-row-decay-own` | C/Expr | decayExtent: a row of an array member asks the member's alignment, even above its own | VerifiedCC/C/SemTestsVla `member_row_decay_align` | not measured |
-| `vla-member-path-subscript` | C/Expr | elemPathAlign: a pointer addition over an array member's decay is not followed (o.in[1].bytes asks bytes' own alignment) | VerifiedCC/C/SemTestsVla `member_decay_packed_ancestor_subscript` | not measured |
-| `vla-member-path-first` | C/Expr | elemPathAlign: an array member's decay does not continue the chain (o.in->bytes asks bytes' own alignment) | VerifiedCC/C/SemTestsVla `member_decay_packed_ancestor_subscript` | not measured |
-| `vla-basealign-quals` | C/Expr | baseAlign: a member's elements ask their types' kept alignments | VerifiedCC/C/SemTestsVla `member_decay_layout_align` | not measured |
+| `vla-derefaddr-depth` | C/Expr | addrTarget: only one `*&` is cancelled | VerifiedCC/C/SemTestsVla `flex_member_decay_deref_addr` | not measured |
+| `vla-derefaddr-comma` | C/Expr | addrTarget: a comma's right operand is not followed (`*((void)0, &s.data)` asks an element past the flexible member) | VerifiedCC/C/SemTestsVla `flex_member_decay_comma_addr` | not measured |
 | `vla-decay-flex` | C/Expr | decayExtent: a flexible array member asks one row, so its decay is undefined when no row fits | VerifiedCC/C/SemTestsVla `flex_member_decay_extent` | not measured |
 | `vla-decay-rows` | C/Expr | decayExtent: an array of unknown length of VLA rows asks one byte, not one row | VerifiedCC/C/SemTestsVla `vla_decay_incomplete_rows` | not measured |
 | `vla-extent-zero-rows` | C/Expr | arrayExtent: an array of unknown length of rows of size 0 asks no byte, so a one-past designator decays | VerifiedCC/C/SemTestsVla `incomplete_zero_rows_extent` | not measured |

@@ -464,15 +464,6 @@ def rowAlign (T : Target) (P : Program) : CType → Nat
   | t => ((objAlign T P.composites t).orElse fun _ => CFrontend.Check.alignOfTy T P t).getD 1
   termination_by structural t => t
 
-/-- The alignment of the innermost element of an array type, without the
-alignments the frontend keeps on the element types (`Quals.align`): as
-`rowAlign`, for a designator whose placement the layout of a structure
-gives (`decayExtent`). -/
-def baseAlign (T : Target) (P : Program) : CType → Nat
-  | .array (.mk t _ _) _ => baseAlign T P t
-  | t => rowAlign T P t
-  termination_by structural t => t
-
 /-- The size of a row of an array: of an element (`objSize`, or the
 frontend's layout of the unit `P` for an element the slice has no values
 of, `sizeOfTy`: `long double[2]` is 32 bytes), or of an array of fixed
@@ -688,45 +679,22 @@ def vlaExact (T : Target) (P : Program) (a : Act) (m : Mem) : CType → Option N
   | t => CFrontend.Check.sizeOfTy T P t
   termination_by structural t => t
 
+mutual
 /-- The designator `*&e` is `e` (C17 6.5.3.2p3: `&` and `*` cancel), at
 any depth: `*(&s.data)` designates the member `s.data`, and so does
-`*((void)0, &s.data)`, the address as a comma expression's value
-(6.5.17p2). A conversion between them (`*(int (*)[])&s.data`) is kept. -/
+`*((void)0, &s.data)` and `*((void)0, ((void)0, &s.data))`, the
+address as a comma expression's value, through any right-hand chain of
+commas (6.5.17p2; `addrTarget`). A conversion between them (`*(int
+(*)[])&s.data`) is kept. -/
 def derefAddr : Expr → Expr
-  | .mk (.deref (.mk (.addrOf x) ..) _) .. => derefAddr x
-  | .mk (.deref (.mk (.comma _ (.mk (.addrOf x) ..)) ..) _) .. => derefAddr x
+  | e@(.mk (.deref p _) ..) => (addrTarget p).getD e
   | e => e
-
-mutual
-/-- The alignment the layout gives the member designator `e` within the
-outermost object of its chain of members: the least of the members'
-`align` in the composite table along the chain (`o.inner.bytes` is at an
-offset of 1 when a packed `o` places `inner` after a `char`, whatever
-`bytes`' alignment in `inner`, GCC), through `*&` (`derefAddr`) and
-through an element of an array member (`o.in[i].bytes`, `o.in->bytes`,
-`(*(o.in + 1 + 0)).bytes`, `elemPathAlign`: the element is at a multiple
-of its size, which is one of its type's
-alignment, at least any of its members'); none when `e` is not a member
-or the table does not have it. -/
-def memberPathAlign (cs : Array Composite) : Expr → Option Nat
-  | .mk (.deref (.mk (.addrOf x) ..) _) .. => memberPathAlign cs x
-  | .mk (.deref p _) .. => elemPathAlign cs p
-  | .mk (.member b c i) .. => (memberOf cs c i).map fun mb =>
-      match memberPathAlign cs b with
-      | some al => min al mb.align
-      | none => mb.align
-  | _ => none
-
-/-- `memberPathAlign` of the array member that the pointer `p` points
-into: `p` is its decay moved by whole elements (`s.a + 1 + 0`), also as
-the value of a comma expression (`((void)0, s.a)`, C17 6.5.17p2), or
-the address of a designator on the chain (`&s.a[0]`: `*&x` is `x`,
-6.5.3.2p3). -/
-def elemPathAlign (cs : Array Composite) : Expr → Option Nat
-  | .mk (.ptrAdd p _ _ _) .. => elemPathAlign cs p
-  | .mk (.comma _ p) .. => elemPathAlign cs p
-  | .mk (.addrOf x) .. => memberPathAlign cs x
-  | .mk (.conv .arrayDecay x _ _) .. => memberPathAlign cs x
+/-- The designator whose address the pointer `p` is, `*&` cancelled in
+it (`derefAddr`): `x` for `&x`, and for a comma expression its right
+operand's. -/
+def addrTarget : Expr → Option Expr
+  | .mk (.addrOf x) .. => some (derefAddr x)
+  | .mk (.comma _ r) .. => addrTarget r
   | _ => none
 end
 
@@ -746,31 +714,22 @@ array object has at least one element, 6.2.5p20, 6.7.6.2p1); in both, at least o
 so that a designator one past the end of an object does not decay even
 when the size is 0 (rows of no size, a GNU extension; the block of such
 an array has a byte, `vlaBytes`). Otherwise `arrayExtent`. The
-alignment is `arrayExtent`'s, and at least the one the frontend keeps on
-the designator's type (`Quals.align`, an `aligned` typedef), in every
-case, except for a member: its alignment is the one the structure's
-layout gives it, the least `align` in the composite table of the
-members along its chain (`memberPathAlign`; GNU `__alignof__` of a
-member: a packed structure places it at its explicit alignment alone, 1
-when it has none, GCC, so a packed ancestor bounds it), which
-`Red.member` reached at its offset; for a member the table does not have, which
-`Red.member` never reaches, the innermost element type's own alignment
-(`baseAlign`, without any `Quals.align`); and for an element of an array
-member (a row `s.a[i]`), at most the member's (`memberPathAlign`): a
-packed structure may place the array below its rows' kept alignment. A
-designator `*&e` is `e`'s (C17 6.5.3.2p3; `derefAddr`), so `*(&s.data)`
-decays as `s.data` does. -/
+alignment is the designator type's natural one in every case:
+`arrayExtent`'s, and at least the one the frontend keeps on the type
+(`Quals.align`, an `aligned` typedef). **Refused:** a designator that a
+packed or under-aligned member places below that alignment (GCC places
+`R a[1]` for `typedef char R[32] __attribute__((aligned(32)))` at offset
+1 after a `char` in a packed structure) is not modelled: its decay asks
+the natural alignment, so it is undefined here where GCC reads it
+(docs/C-SEMANTICS.md, *Variable length arrays and `alloca`*, packed
+members); the intake refuses packed structures and VLAs. A designator
+`*&e` is `e`'s (C17 6.5.3.2p3; `derefAddr`), so `*(&s.data)` decays as
+`s.data` does. -/
 def decayExtent (L : Linked) (a : Act) (m : Mem) (e : Expr) : Nat × Nat :=
   let e := derefAddr e
   let P := L.prog a.unit
   let t := e.ty.ty
-  let al := match e.node with
-    | .member .. => (memberPathAlign P.composites e).getD (baseAlign L.target P t)
-    | _ =>
-      let own := max e.ty.quals.align (arrayExtent L.target P t).2
-      match memberPathAlign P.composites e with
-      | some p => min p own
-      | none => own
+  let al := max e.ty.quals.align (arrayExtent L.target P t).2
   match e.node, t with
   | .member .., .array _ .incomplete => (0, al)
   | _, _ =>

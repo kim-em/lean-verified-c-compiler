@@ -2983,7 +2983,9 @@ and arithmetic on a pointer to a VLA is `vmPtrAdd p i elemSize sub` and
 (C17 6.5.6p10's example, `p += 1; (*p)[2] = 99; n = p - a;`: its steps
 in one memory, the advance, the store's address from `p`'s new value
 through `*p` and the row's decay, the store, the subtraction and the
-read, `vla_std_example` and `vla_std_example_row`, and the frontend's
+read, `vla_std_example` and `vla_std_example_row`; the store of `p`'s
+new value in `p` and its reload before the subtraction,
+`vla_std_example_writeback`; and the frontend's
 nodes for it, `frontend_std_example`; not one run of the elaborated
 function, as no test here runs a parsed program). The
 bounds' blocks are listed by the blocks that declare them, as for any
@@ -8690,7 +8692,14 @@ checked for compatibility (*Type compatibility*).
   admits `p == a + 1` besides C's `a + 2` and `a + 3`. That is an extra
   outcome of a defined program, not undefined behaviour: the semantics
   has one more behaviour than C, so a compiled program refining it could
-  produce `a + 1`, which C forbids. The fix needs a
+  produce `a + 1`, which C forbids. The same lowering also makes some
+  defined programs undefined (spurious undefined behaviour, MORE
+  restrictive than C): in `p += one(p = a + 1)`, with `one` returning 1,
+  C17 sequences the argument's store to `p` before the call and the
+  compound update after it, so `p == a + 2` (6.5.2.2p10, 6.5.16.2p3);
+  from the frontend it is `p = p + one(p = a + 1)`, whose load of `p`
+  and the argument's store are unsequenced operands of `vmPtrAdd`, a
+  conflict (6.5p2), so the semantics says undefined. The fix for both needs a
   dedicated frontend node (lean-c-frontend issue
   [#142](https://github.com/kim-em/lean-c-frontend/issues/142)). The
   compiler's intake refuses VLAs (*Restrictions of the supported domain*), so no compiled
@@ -8733,48 +8742,24 @@ checked for compatibility (*Type compatibility*).
   is kept by the frontend on the type (`Quals.align`,
   `frontend_aligned_row`), and the VLA checks ask it at every depth: at a
   conversion to `Row *` (`ptrAlign`, `innerAlign`) and at a decay
-  (`rowAlign`, `decayExtent`; `vm_ptr_align_typedef`), except that a
-  member's decay asks the alignment the structure's layout gives the
-  member (its `align` in the composite table, GNU `__alignof__` of the
-  member, the least along its chain of members, also through an element
-  of an array member, `o.in[1].bytes`, also reached by a chain of
-  pointer additions, `(*(o.in + 1 + 0)).bytes`, `memberPathAlign`,
-  `elemPathAlign`), which
-  a packed structure may place below its type's or its
-  elements' (`int a[1]` after a `char` in a packed structure asks 1,
-  `member_decay_packed_layout`; `o.in.bytes` with an `aligned(32)`
-  `bytes` in `struct In`, placed after a `char` in a packed `Out`, asks
-  1, `member_decay_packed_ancestor`, and so does `o.in[1].bytes` for an
-  array `in` of `struct In`, `member_decay_packed_ancestor_subscript`; for a member the table lacks, the
-  innermost element type's own alignment, `baseAlign`, without kept
-  `Quals.align`: `A a` for `typedef int A[4]
-  __attribute__((aligned(32)))` and `B a[1]` for `typedef int B[8]
-  __attribute__((aligned(32)))`, `member_decay_layout_align`; GCC
-  refuses an array of `A`, whose element size 16 is below its
-  alignment). The rows of such a member are not members, and a row's
-  decay asks at most the member's alignment along its chain
-  (`memberPathAlign`) as well as at most the row's own: `s.a[0]` for
-  `B a[1]` after a `char` in a packed structure decays through `*` and
-  asks 1, not `B`'s kept 32 (GCC places the row at offset 1); the
-  decay alone is relaxed: the access `s.a[0][0]` of an `int` at offset 1
-  still asks `int`'s 4 and is undefined here (packed accesses are
-  outside), while with `typedef char R[32] __attribute__((aligned(32)))`
-  and `R a[1]`, the access `s.a[0][0]` of a `char` is defined, as with
-  GCC; and a row of a member with a larger
-  explicit alignment than its rows' (`int a[2][3]
-  __attribute__((aligned(64)))`) asks the row's 4, since `s.a[1]` is at
-  offset 12 (`member_row_decay_align`; `(*(s.a + 1 + 0))` asks what
-  `s.a[1]` asks, `member_row_decay_chain`, and so does `(*((void)0,
-  s.a))`, through a comma expression, `member_row_decay_comma`, and
-  `(*(0, &s.a[0]))`, through an address, `member_row_decay_addr`). A row reached through a
-  saved pointer is no designator of the member: with `R *p = s.a`,
-  `(*p)` asks `R`'s kept 32 (`member_row_decay_saved_ptr`), so `(*p)[0]`
-  is undefined here. **Model choice:** a pointer to `R` claims `R`'s
-  alignment, which GCC assumes of it too (it may emit accesses aligned
-  for `R`, and warns of taking a packed member's address,
-  `-Waddress-of-packed-member`). The intake refuses packed
-  structures (tests/lean/StructsTests.lean, `struct
-  __attribute__((packed)) s { char c; int a; } g;` is `slice.type`), as
+  (`rowAlign`, `decayExtent`; `vm_ptr_align_typedef`), members included.
+  **Refused: packed and under-aligned members.** A decay asks the
+  designator type's natural alignment whatever the structure's layout,
+  so a designator that a packed or under-aligned member places below it
+  is not modelled: its decay is undefined here where GCC reads it. In
+  `struct __attribute__((packed)) P { char c; int a[1]; R r[1]; }` for
+  `typedef char R[32] __attribute__((aligned(32)))`, GCC places `a` at
+  offset 1 and `r` at 5, but `s.a` asks `int`'s 4, and `s.r` and its row
+  `s.r[0]` ask `R`'s kept 32 (`packed_member_decay_natural`). This is a
+  fail-closed refusal, not a model of packed layouts: the semantics
+  promises less than GCC gives, never more. Modelling these layouts
+  (the least member alignment along the access path, through
+  subscripts, pointer additions, comma expressions and addresses) is the
+  follow-up [#263](https://github.com/kim-em/lean-verified-c-compiler/issues/263).
+  The intake refuses packed structures, also combined with VLAs
+  (tests/lean/StructsTests.lean: `struct __attribute__((packed)) s {
+  char c; int a; } g;` is `slice.type`, and so are a VLA pointer into a
+  packed member and a packed row's decay), as
   well as VLAs. A conversion to a
   pointer to a type of fixed size asks `alignOf` of the type, without
   `Quals.align` (`typedef int A __attribute__((aligned(32))); (A *)p`
@@ -8803,8 +8788,9 @@ checked for compatibility (*Type compatibility*).
   operand, a member of incomplete array type, which only a flexible
   array member can be (6.7.2.1p3), also through `*&` (`*(&s.data)`,
   6.5.3.2p3; `derefAddr`, `flex_member_decay_deref_addr`), and through
-  an address that is a comma expression's value (`*((void)0, &s.data)`,
-  6.5.17p2; `flex_member_decay_comma_addr`).
+  an address that is a comma expression's value, through any chain of
+  right operands (`*((void)0, &s.data)`, `*((void)0, ((void)0,
+  &s.data))`, 6.5.17p2; `addrTarget`, `flex_member_decay_comma_addr`).
 * **Stricter than GCC: qualification-only pointer conversions.**
   `Conv.ptrToPtr` checks the referenced type's alignment (`ptrAlign`)
   for every pointer-to-pointer conversion not from `void *`, including

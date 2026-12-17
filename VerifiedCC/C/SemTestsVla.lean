@@ -1030,6 +1030,37 @@ theorem vla_std_example_row :
      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))),
    .ptrAdd (noConflict_empty _ (by simp)) (.blk rfl rfl rfl (by decide) (by decide) (by decide))⟩
 
+/-- The example's writeback of `p += 1`: `p` (an object of type `int
+(*)[n]`, block 2, after `a` in `mRowsB`) holds `a` (offset 0 of block 1);
+`p + 1` is `a + 1` (offset 12, `vmPtrAdd`), the assignment stores it in
+`p`, a reload of `p` reads it back whole (`Decode.ptrWhole`), and `p -
+a` on the reloaded value gives 1 (`vmPtrDiff`), in the memory after the
+store and the reload. -/
+def pLE : Ast.Expr := .mk (.var (.local "p")) (.mk (.pointer vlaTy) {} none) .lvalue default
+def pTy : QualType := .mk (.pointer vlaTy) {} none
+def mRowsP : Mem := (mRowsB.alloc 8 8).1
+
+theorem vla_std_example_writeback :
+    ∃ m₁ m₂ fs, Red ctxV (.op (.vmPtrAdd rowPE ptrE sizeE false) pTy
+          [.val (.ptr (.blk 1 0)) [], .val (.int 1) [], .val (.int 12) []]) mRowsP
+        (.val (.ptr (.blk 1 12)) []) mRowsP ∧
+      Red ctxV (.op (.assign pLE rowPE) pTy [.loc (.blk 2 0) [], .val (.ptr (.blk 1 12)) []]) mRowsP
+        (.val (.ptr (.blk 1 12)) ([] ++ [] ++ [⟨true, 2, 0, 8, false, false, lvRepr pLE⟩])) m₁ ∧
+      Red ctxV (.op (.conv .lvalue pLE false false) pTy [.loc (.blk 2 0) []]) m₁ (.val (.ptr (.blk 1 12)) fs) m₂ ∧
+      Red ctxV (.op (.vmPtrDiff rowPE rowPE sizeE) longTy [.val (.ptr (.blk 1 12)) [], .val (.ptr (.blk 1 0)) [],
+        .val (.int 12) []]) m₂ (.val (.int 1) []) m₂ :=
+  ⟨_, _, _,
+   .vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide)),
+   .assign (f₁ := []) (f₂ := []) (c := .ptr) (al := 8) rfl rfl (noConflict_empty _ (by simp))
+     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl rfl rfl)
+     (by simp [WriteClash]),
+   loadE (c := .ptr) (al := 8) (b := 2) (off := 0) rfl rfl
+     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
+       (.ptrWhole rfl)),
+   .vmPtrDiff (o₁ := 12) (o₂ := 0) (noConflict_empty _ (by simp)) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
+     (by decide) rfl (by decide)
+     (fun _ _ ha hb => by cases ha; cases hb; exact ⟨fun x y hx hy => Option.some.inj (hx.symm.trans hy), trivial⟩)⟩
+
 /-- `&a[0] - &a[2]` with rows of 12 bytes (`int a[3][n]`, `n = 3`) is
 -2: the left operand minus the right, in rows (C17 6.5.6p9;
 `frontend_vm_ptr_diff`). -/
@@ -1417,15 +1448,18 @@ theorem flex_member_decay_deref_addr :
   ⟨rfl, rfl, rfl⟩
 
 /-- `*((void)0, &s.data)` designates the flexible member too (the address
-as a comma expression's value): its decay asks no size, while `*((void)0,
-q)` for a pointer `q` of that type asks an element. -/
+as a comma expression's value), and so does `*((void)0, ((void)0,
+&s.data))`: their decays ask no size, while `*((void)0, q)` for a pointer
+`q` of that type asks an element. -/
 def commaFlex (p : Ast.Expr) : Ast.Expr :=
   .mk (.deref (.mk (.comma (.mk (.intConst 0) (.mk .void {} none) .rvalue default) p) flexPtrTy .rvalue default)
     false) flexTy .lvalue default
 
 theorem flex_member_decay_comma_addr :
     decayExtent LV actA mAp (commaFlex (.mk (.addrOf flexM) flexPtrTy .rvalue default)) = (0, 4) ∧
-      decayExtent LV actA mAp (commaFlex (dz flexPtrTy)) = (12, 4) := ⟨rfl, rfl⟩
+      decayExtent LV actA mAp (commaFlex (.mk (.comma (.mk (.intConst 0) (.mk .void {} none) .rvalue default)
+        (.mk (.addrOf flexM) flexPtrTy .rvalue default)) flexPtrTy .rvalue default)) = (0, 4) ∧
+      decayExtent LV actA mAp (commaFlex (dz flexPtrTy)) = (12, 4) := ⟨rfl, rfl, rfl⟩
 
 /-- A pointer to a VLA type, or to an array with VLA rows, asks the
 alignment of the innermost element at a conversion (6.3.2.3p7), which
@@ -1453,179 +1487,35 @@ theorem vm_ptr_align_typedef :
       decayExtent LV actA mAp (dz (.mk (.array intTy (.fixed 4)) { align := 32 } none)) = (16, 32) :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- A member of an `aligned` array typedef's type (`typedef int A[4]
-__attribute__((aligned(32)))`) asks only its elements' alignment at its
-decay: its alignment is the structure layout's, which a packed structure
-may place below the type's (`struct __attribute__((packed)) S { int x; A
-a; }` puts `a` at offset 4, GCC). So does a member whose elements are of
-such a type, here `B a[1]` for `typedef int B[8]
-__attribute__((aligned(32)))` (`elemA`; GCC refuses an array of `A`,
-whose element size 16 is below its alignment). -/
-theorem member_decay_layout_align :
-    decayExtent LV actA mAp (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1)
-      (.mk (.array intTy (.fixed 4)) { align := 32 } none) .lvalue default) = (16, 4) ∧
-    decayExtent LV actA mAp (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1)
-      (.mk (.array elemA (.fixed 1)) {} none) .lvalue default) = (32, 4) := ⟨rfl, rfl⟩
-
-/-- A member's decay asks the alignment the structure's layout gives it
-(the member's `align`): `int a[1]` in `struct __attribute__((packed)) S
-{ char c; int a[1]; }` is at offset 1, alignment 1 (GCC), so its decay
-asks 1, not `int`'s 4, and `s.a != 0` is defined. -/
-def packedComp : Composite :=
-  { tag := none, isUnion := false, size := 5, align := 1, complete := true,
-    hasFlexibleArray := false, packed := true,
-    members := #[{ name := some "c", type := charQT, offset := 0, align := 1 },
-      { name := some "a", type := .mk (.array intTy (.fixed 1)) {} none, offset := 1, align := 1 }] }
-def LVp : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV #[allocaDecl] with composites := #[packedComp] }] }
-
-theorem member_decay_packed_layout :
-    decayExtent LVp actA mAp (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1)
-      (.mk (.array intTy (.fixed 1)) {} none) .lvalue default) = (4, 1) := rfl
-
-/-- A packed ancestor bounds a member's alignment at its decay: with
-`struct In { char bytes[1] __attribute__((aligned(32))); }` and `struct
-__attribute__((packed)) Out { char c; struct In in; }`, `o.in` is at
-offset 1 (GCC), so `o.in.bytes` (and `(*&o.in).bytes`) asks 1, the least
-of the members' alignments along the chain (`memberPathAlign`), not
-`bytes`' 32 in `In`. -/
-def inComp : Composite :=
-  { tag := none, isUnion := false, size := 32, align := 32, complete := true,
-    hasFlexibleArray := false, packed := false,
-    members := #[{ name := some "bytes", type := .mk (.array charQT (.fixed 1)) {} none, offset := 0, align := 32 }] }
-def outComp : Composite :=
-  { tag := none, isUnion := false, size := 33, align := 1, complete := true,
-    hasFlexibleArray := false, packed := true,
-    members := #[{ name := some "c", type := charQT, offset := 0, align := 1 },
-      { name := some "in", type := .mk (.composite 0) {} none, offset := 1, align := 1 }] }
-def LVn : Linked :=
-  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV #[allocaDecl] with composites := #[inComp, outComp] }] }
-def oIn : Ast.Expr :=
-  .mk (.member (dz (.mk (.composite 1) {} none)) 1 1) (.mk (.composite 0) {} none) .lvalue default
-def bytesOf (x : Ast.Expr) : Ast.Expr :=
-  .mk (.member x 0 0) (.mk (.array charQT (.fixed 1)) {} none) .lvalue default
-
-theorem member_decay_packed_ancestor :
-    decayExtent LVn actA mAp (bytesOf oIn) = (1, 1) ∧
-      decayExtent LVn actA mAp (bytesOf (derefAddrOf oIn)) = (1, 1) ∧
-      decayExtent LVn actA mAp (bytesOf (dz (.mk (.composite 0) {} none))) = (1, 32) :=
-  ⟨rfl, rfl, rfl⟩
-
-/-- So does one through an element of an array member: with `struct
-__attribute__((packed)) Out2 { char c; struct In in[2]; }`, `o.in` is at
-offset 1, so `o.in[1].bytes` and `o.in->bytes` ask 1 (the frontend's
-`*(o.in + 1)` and `*o.in` of the decayed member), while an element of an
-array that is not a member, `a[1].bytes` for `struct In a[2]`, asks
-`bytes`' 32. -/
-def inArrTy : QualType := .mk (.array (.mk (.composite 0) {} none) (.fixed 2)) {} none
-def out2Comp : Composite :=
-  { tag := none, isUnion := false, size := 65, align := 1, complete := true,
-    hasFlexibleArray := false, packed := true,
-    members := #[{ name := some "c", type := charQT, offset := 0, align := 1 },
-      { name := some "in", type := inArrTy, offset := 1, align := 1 }] }
-def LVn2 : Linked :=
-  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV #[allocaDecl] with composites := #[inComp, outComp, out2Comp] }] }
-def inPtrTy : QualType := .mk (.pointer (.mk (.composite 0) {} none)) {} none
-def elemOf (arr : Ast.Expr) (i : Int) : Ast.Expr :=
-  .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay arr false false) inPtrTy .rvalue default)
-    (.mk (.intConst i) intTy .rvalue default) 32 false) inPtrTy .rvalue default) true)
-    (.mk (.composite 0) {} none) .lvalue default
-def firstOf (arr : Ast.Expr) : Ast.Expr :=
-  .mk (.deref (.mk (.conv .arrayDecay arr false false) inPtrTy .rvalue default) false)
-    (.mk (.composite 0) {} none) .lvalue default
-def o2In : Ast.Expr := .mk (.member (dz (.mk (.composite 2) {} none)) 2 1) inArrTy .lvalue default
-
-theorem member_decay_packed_ancestor_subscript :
-    decayExtent LVn2 actA mAp (bytesOf (elemOf o2In 1)) = (1, 1) ∧
-      decayExtent LVn2 actA mAp (bytesOf (firstOf o2In)) = (1, 1) ∧
-      decayExtent LVn2 actA mAp (bytesOf (elemOf (dz inArrTy) 1)) = (1, 32) :=
-  ⟨rfl, rfl, rfl⟩
-
-/-- A row of an array member decays at most at the member's alignment
-along its chain, and at most at its own: with `typedef char R[32]
-__attribute__((aligned(32)))` and `struct __attribute__((packed)) P {
-char c; R a[1]; }`, `s.a[0]` is at offset 1 (GCC) and asks 1, not `R`'s
-kept 32; with `struct Q { int a[2][3] __attribute__((aligned(64))); }`,
-`q.a[1]` is at offset 12 and asks `int`'s 4, not the member's 64; and a
-row of an array that is not a member, `a[0]` for `R a[1]`, asks 32. -/
+/-- **Packed members are refused** (docs/C-SEMANTICS.md, *Variable
+length arrays and `alloca`*, packed members): a member's decay asks its
+type's natural alignment, whatever the structure's layout. With `struct
+__attribute__((packed)) P { char c; int a[1]; R r[1]; }` for `typedef
+char R[32] __attribute__((aligned(32)))`, GCC places `a` at offset 1
+(alignment 1) and `r` at 5, but `s.a` asks `int`'s 4 and `s.r` asks
+`R`'s kept 32, and the row `s.r[0]` (`*` of the member's decay) asks 32
+too: these decays are undefined here, where GCC reads them, a refusal
+of packed layouts, not a model of them; the intake refuses packed
+structures (`slice.type`) and VLAs. -/
 def rowR : QualType := .mk (.array charQT (.fixed 32)) { align := 32 } none
 def rowsR : QualType := .mk (.array rowR (.fixed 1)) {} none
-def int3 : QualType := .mk (.array intTy (.fixed 3)) {} none
-def int23 : QualType := .mk (.array int3 (.fixed 2)) {} none
-def pRowComp : Composite :=
-  { tag := none, isUnion := false, size := 33, align := 1, complete := true,
+def packedComp : Composite :=
+  { tag := none, isUnion := false, size := 37, align := 1, complete := true,
     hasFlexibleArray := false, packed := true,
     members := #[{ name := some "c", type := charQT, offset := 0, align := 1 },
-      { name := some "a", type := rowsR, offset := 1, align := 1 }] }
-def qComp : Composite :=
-  { tag := none, isUnion := false, size := 64, align := 64, complete := true,
-    hasFlexibleArray := false, packed := false,
-    members := #[{ name := some "a", type := int23, offset := 0, align := 64 }] }
-def LVr : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV #[allocaDecl] with composites := #[pRowComp, qComp] }] }
-def rowAt (arr : Ast.Expr) (row : QualType) (sz : Nat) (i : Int) : Ast.Expr :=
-  .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay arr false false) (.mk (.pointer row) {} none) .rvalue default)
-    (.mk (.intConst i) intTy .rvalue default) sz false) (.mk (.pointer row) {} none) .rvalue default) true)
-    row .lvalue default
-
-theorem member_row_decay_align :
-    decayExtent LVr actA mAp (rowAt (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1) rowsR .lvalue default)
-      rowR 32 0) = (32, 1) ∧
-    decayExtent LVr actA mAp (rowAt (.mk (.member (dz (.mk (.composite 1) {} none)) 1 0) int23 .lvalue default)
-      int3 12 1) = (12, 4) ∧
-    decayExtent LVr actA mAp (rowAt (dz rowsR) rowR 32 0) = (32, 32) := ⟨rfl, rfl, rfl⟩
-
-/-- The same row reached through a chain of pointer additions over the
-member's decay: with `R a[2]` after a `char` in a packed structure,
-`(*(s.a + 1 + 0))` asks 1, as `s.a[1]` does (`elemPathAlign`), and so does
-`(*(s.a + 1 - 1))`. -/
-def rowsR2 : QualType := .mk (.array rowR (.fixed 2)) {} none
-def pRow2Comp : Composite :=
-  { tag := none, isUnion := false, size := 65, align := 1, complete := true,
-    hasFlexibleArray := false, packed := true,
-    members := #[{ name := some "c", type := charQT, offset := 0, align := 1 },
-      { name := some "a", type := rowsR2, offset := 1, align := 1 }] }
-def LVr2 : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV #[allocaDecl] with composites := #[pRow2Comp] }] }
+      { name := some "a", type := .mk (.array intTy (.fixed 1)) {} none, offset := 1, align := 1 },
+      { name := some "r", type := rowsR, offset := 5, align := 1 }] }
+def LVp : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitV #[allocaDecl] with composites := #[packedComp] }] }
 def rowPtrR : QualType := .mk (.pointer rowR) {} none
-def addRow (p : Ast.Expr) (i : Int) (sub : Bool) : Ast.Expr :=
-  .mk (.ptrAdd p (.mk (.intConst i) intTy .rvalue default) 32 sub) rowPtrR .rvalue default
-def sA2 : Ast.Expr :=
-  .mk (.conv .arrayDecay (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1) rowsR2 .lvalue default) false false)
-    rowPtrR .rvalue default
-def derefRow (p : Ast.Expr) : Ast.Expr := .mk (.deref p false) rowR .lvalue default
+def sR : Ast.Expr := .mk (.member (dz (.mk (.composite 0) {} none)) 0 2) rowsR .lvalue default
+def sR0 : Ast.Expr :=
+  .mk (.deref (.mk (.conv .arrayDecay sR false false) rowPtrR .rvalue default) true) rowR .lvalue default
 
-theorem member_row_decay_chain :
-    decayExtent LVr2 actA mAp (derefRow (addRow (addRow sA2 1 false) 0 false)) = (32, 1) ∧
-      decayExtent LVr2 actA mAp (derefRow (addRow (addRow sA2 1 false) 1 true)) = (32, 1) ∧
-      decayExtent LVr2 actA mAp (derefRow (addRow (dz rowPtrR) 1 false)) = (32, 32) := ⟨rfl, rfl, rfl⟩
-
-/-- And through a comma expression: `(*((void)0, s.a))` asks what
-`s.a[0]` asks (1), the comma's value being the member's decay
-(`elemPathAlign`). -/
-def voidZ : Ast.Expr := .mk (.intConst 0) (.mk .void {} none) .rvalue default
-def commaRow (p : Ast.Expr) : Ast.Expr := .mk (.comma voidZ p) rowPtrR .rvalue default
-
-theorem member_row_decay_comma :
-    decayExtent LVr2 actA mAp (derefRow (commaRow sA2)) = (32, 1) ∧
-      decayExtent LVr2 actA mAp (derefRow (addRow (commaRow sA2) 1 false)) = (32, 1) ∧
-      decayExtent LVr2 actA mAp (derefRow (commaRow (dz rowPtrR))) = (32, 32) := ⟨rfl, rfl, rfl⟩
-
-/-- And through an address: `(*(0, &s.a[0]))` and `(*(&s.a[0] + 1))`
-ask 1 (`elemPathAlign` of `&x` is `memberPathAlign` of `x`), while
-`(*(0, &r))` for a row `r` that is not a member asks 32. -/
-def addrRow (x : Ast.Expr) : Ast.Expr := .mk (.addrOf x) rowPtrR .rvalue default
-
-theorem member_row_decay_addr :
-    decayExtent LVr2 actA mAp (derefRow (commaRow (addrRow (derefRow sA2)))) = (32, 1) ∧
-      decayExtent LVr2 actA mAp (derefRow (addRow (addrRow (derefRow sA2)) 1 false)) = (32, 1) ∧
-      decayExtent LVr2 actA mAp (derefRow (commaRow (addrRow (dz rowR)))) = (32, 32) := ⟨rfl, rfl, rfl⟩
-
-/-- A row reached through a saved pointer (`R *p = s.a; (*p)`, the load
-of `p`) is no designator of the member, so its decay asks `R`'s kept 32
-(docs/C-SEMANTICS.md: a pointer to `R` claims `R`'s alignment, as GCC
-assumes). -/
-def loadP : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "p")) rowPtrR .lvalue default) false false) rowPtrR .rvalue default
-
-theorem member_row_decay_saved_ptr : decayExtent LVr2 actA mAp (derefRow loadP) = (32, 32) := rfl
+theorem packed_member_decay_natural :
+    decayExtent LVp actA mAp (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1)
+      (.mk (.array intTy (.fixed 1)) {} none) .lvalue default) = (4, 4) ∧
+    decayExtent LVp actA mAp sR = (32, 32) ∧
+    decayExtent LVp actA mAp sR0 = (32, 32) := ⟨rfl, rfl, rfl⟩
 
 /-- A conversion to a pointer to a VLA of structures asks no alignment
 (`ptrAlign` 1: it has no composite table): `(struct S (*)[n])((char *)&a

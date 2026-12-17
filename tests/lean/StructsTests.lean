@@ -567,4 +567,14 @@ theorem link_structural :
       Driver.CLinkCheck.wfCheck (linkedAt #[sAB, sOut] #[sBA, sAB, sOut] 1 2) = false := by
   decide +kernel
 
+-- Packed members with variable length arrays (docs/C-SEMANTICS.md,
+-- *Variable length arrays and `alloca`*, packed members): the source
+-- semantics refuses packed layouts (a decay asks the natural alignment),
+-- and the intake refuses the combination, a VLA pointer into a packed
+-- member and a packed row's decay, by the packed structure.
+#guard (ids? "typedef char R[32] __attribute__((aligned(32))); struct __attribute__((packed)) P { char c; R r[1]; } s; int f(int n) { char (*q)[n] = (char (*)[n])s.r; return q[0][0]; }").map
+  (·.contains "slice.type") == some true
+#guard (ids? "typedef char R[32] __attribute__((aligned(32))); struct __attribute__((packed)) P { char c; R r[1]; } s; int f(void) { return s.r[0][0]; }").map
+  (·.contains "slice.type") == some true
+
 end VerifiedCC.StructsTests
