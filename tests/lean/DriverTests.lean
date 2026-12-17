@@ -1806,6 +1806,9 @@ theorem link_enum_signature_gap : True := by
   -- A documented gap (docs/C-SEMANTICS.md, *Known imprecisions*): unused
   -- declarations of a function no unit defines are not symbols of the
   -- link, so incompatible ones (C17 6.2.7p2) are never compared.
+  -- Both pass intake (Codex round 10 on PR #155), so the gap is reachable.
+  run_tac expectEq (sliceIds? "enum e { A }; enum e f(void); int main(void) { return 0; }") (some [])
+  run_tac expectEq (sliceIds? "enum q { B, C }; enum q f(void);") (some [])
   run_tac expectEq (links? ["enum e { A }; enum e f(void); int main(void) { return 0; }", "enum q { B, C }; enum q f(void);"]) (some true)
   trivial
 

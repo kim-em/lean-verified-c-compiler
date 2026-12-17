@@ -757,6 +757,12 @@ printf 'int f(void) { return sizeof __FILE__; }\n' > "$tmpl/pm.c"
 refused_with "-fmacro-prefix-map with C input" "'-fmacro-prefix-map=$work=/src' is not supported with C input" -fsyntax-only -fmacro-prefix-map="$work"=/src "$work/pm.c"
 refused_with "-ffile-prefix-map with C input" "'-ffile-prefix-map=pm.c=pm.c' is not supported with C input" -c -ffile-prefix-map=pm.c=pm.c pm.c -o pm.o
 refused_with "-save-temps -fmacro-prefix-map with C input" "is not supported with C input" -c -save-temps -fmacro-prefix-map=/x=/y pm.c
+# Preprocessing alone is the host gcc's and applies the map (Codex round 10
+# on PR #155).
+same_as_gcc "-E -fmacro-prefix-map=pm=MAPPED pm.c, as gcc" -E -fmacro-prefix-map=pm=MAPPED pm.c
+grep -q '"MAPPED.c"' "$out/l.stdout" && pass "-E -fmacro-prefix-map: __FILE__ mapped" || fail "-E -fmacro-prefix-map: __FILE__ not mapped: $(grep -m1 sizeof "$out/l.stdout")"
+refused_with "-fsyntax-only --time-report=pm.c -fmacro-prefix-map" "is not supported with C input" -fsyntax-only --time-report=pm.c -fmacro-prefix-map=/a=/b pm.c
+refused_with "-fsyntax-only --time-report=pm.c -H" "'-H' is not supported with -fsyntax-only" -fsyntax-only --time-report=pm.c -H pm.c
 refused_with "-### -fsyntax-only -fmacro-prefix-map with C input" "is not supported with C input" -### -fsyntax-only -fmacro-prefix-map=/x=/y pm.c
 # The refusal writes no time report over the source (Codex round 9 on PR #155).
 refused_with "-c --time-report=pm.c -fmacro-prefix-map" "is not supported with C input" -c --time-report=pm.c -fmacro-prefix-map=/a=/b pm.c -o pm.o
@@ -868,6 +874,12 @@ refused_with "--remap-inputs, replacing a file" "inputs remapped" -nostdlib f.s 
 printf '# INCLUDE frag.ld\n\t.text\n\t.globl f\nf:\n\tret\n' > "$tmpl/two.s"; printf '/* fragment */\n' > "$tmpl/frag.ld"
 refused_with "a source given to the driver and forwarded to ld (-Wl,two.s), replacing a file" "'two.s' uses INCLUDE" -nostdlib two.s -Wl,two.s -Wl,-e,f -o old.out
 rm -f "$tmpl/old.out" "$tmpl/two.s" "$tmpl/frag.ld"
+# The driver's -T comes after the forwarded words: a trailing -Wl,-e takes
+# it as the entry name, the script is then an input, and the default
+# script is read (Codex round 10 on PR #155).
+: > "$tmpl/old.out"; printf 'SEARCH_DIR(.)\n' > "$tmpl/sd.ld"; printf 'SECTIONS { .text : { *(.text) } }\n' > "$tmpl/lay.ld"
+refused_with "-Wl,--default-script=sd.ld (SEARCH_DIR) -Wl,-e -T lay.ld, replacing a file" "'sd.ld' uses SEARCH_DIR" -nostdlib f.s -Wl,--default-script=sd.ld -Wl,-e -T lay.ld -o old.out
+rm -f "$tmpl/old.out" "$tmpl/sd.ld" "$tmpl/lay.ld"
 # A word binds to the option ld binds it to over the whole link line: in
 # `-Wl,-e f.o -Wl,-e,f`, f.o is the first entry name and f the second,
 # not an input, so a file f holding INPUT is not scanned (Codex round 9

@@ -943,10 +943,24 @@ followed (a known gap: docs/DRIVER.md). -/
 def refuseLinkSearch (o : Options) : IO Unit := do
   unless runsLinker o do return
   let query := linkerNoOutput o
-  -- Under a query, ld exits when it meets it, so only the words before it
-  -- are read (as measured: `ld --version -T absent.ld` answers, `ld -T
-  -- absent.ld --version` fails; Codex round 9 on PR #155).
-  let ldArgs := (parseLdForwarded (linkerWords o.items)).toOption.getD []
+  -- The words ld reads, in GCC's order, so each binds to the option ld
+  -- binds it to (Codex rounds 9 and 10 on PR #155: in `-Wl,-e f.o`, `f.o`
+  -- is the entry name; a trailing `-Wl,-e` takes the driver's `-T` as its
+  -- operand, and the script's name is then an input): the driver's inputs
+  -- and the forwarded linker words (`-Wl,`, `-Xlinker`) in order, then the
+  -- driver's `-T`, which GCC puts after them. A C or assembly input
+  -- reaches ld as its object, not by its name: it stands as a word that
+  -- names no file, so a forwarded word naming the same source is still
+  -- scanned. Under a query, ld exits when it meets it, so only the words
+  -- before it are read (as measured: `ld --version -T absent.ld` answers,
+  -- `ld -T absent.ld --version` fails).
+  let compiledAsObj : LinkItem → LinkItem
+    | .input i => if i.lang == .object || i.lang == .archive || i.lang == .sharedObject then .input i
+      else .input { i with path := "\x00" }
+    | a => a
+  let driverT := ((driverLinkArgs o.items).filterMap fun (a, v) => if a == "-T" then v else none).flatMap
+    fun v => [("-T", "-T"), (v, s!"-T {v}")]
+  let ldArgs := (parseLdForwarded (linkerWords (o.items.map compiledAsObj) ++ driverT)).toOption.getD []
   let ldArgs := if query then ldArgs.takeWhile (fun | .opt s none _ => !ldNoOutputNames.contains s.name | _ => true) else ldArgs
   let opsOf (names : List String) : List String :=
     ldArgs.filterMap fun | .opt s (some v) _ => if names.contains s.name then some v else none | _ => none
@@ -961,10 +975,8 @@ def refuseLinkSearch (o : Options) : IO Unit := do
   -- ld reads the last `--default-script` only, and only without a `-T`
   -- script or when each one augments it (an `INSERT AFTER` or `INSERT
   -- BEFORE` command, `UnitRecord.scriptInserts`; also a script it cannot
-  -- read or that is no UTF-8 text, conservatively). Under a query, the
-  -- driver's own `-T`, which GCC puts after the linker words, is not read.
-  let explicit := (if query then [] else (driverLinkArgs o.items).filterMap fun (a, v) => if a == "-T" then v else none) ++
-    opsOf ["-T", "-script", "--script"]
+  -- read or that is no UTF-8 text, conservatively).
+  let explicit := opsOf ["-T", "-script", "--script"]
   let augments ← explicit.allM fun (f : String) => do
     try
       if (← System.FilePath.metadata f).type != .file then return true
@@ -978,19 +990,8 @@ def refuseLinkSearch (o : Options) : IO Unit := do
   for f in searched do
     unless ← readableFile f do
       die s!"lean-cc: this build replaces an existing file, and ld would search its directories for '{f}', which lean-cc does not follow; not supported (name it by a path to a readable file)"
-  -- The inputs that reach ld: every operand of the whole link line, the
-  -- driver's inputs and the forwarded linker words (`-Wl,`, `-Xlinker`)
-  -- in order, so each word binds to the option ld binds it to (Codex
-  -- round 9 on PR #155: `-Wl,-e f.o` makes `f.o` an entry name). A C or
-  -- assembly input reaches ld as its object, not by its name: it stands
-  -- as a word that names no file, so a forwarded word naming the same
-  -- source is still scanned.
-  let compiledAsObj : LinkItem → LinkItem
-    | .input i => if i.lang == .object || i.lang == .archive || i.lang == .sharedObject then .input i
-      else .input { i with path := "\x00" }
-    | a => a
-  let fwdArgs := (parseLdForwarded (linkerWords (o.items.map compiledAsObj))).toOption.getD []
-  let positional := fwdArgs.filterMap fun | .operand w => if w == "\x00" then none else some w | _ => none
+  -- The inputs that reach ld: every operand of those words.
+  let positional := ldArgs.filterMap fun | .operand w => if w == "\x00" then none else some w | _ => none
   let scripts := explicit ++ defaults ++ (← if query then pure [] else positional.filterM notElfOrArchive)
   for f in scripts do
     unless ← System.FilePath.pathExists f do continue

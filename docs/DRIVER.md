@@ -109,12 +109,16 @@ searched for even when absolute. An input that is not a regular file is
 not opened by this check (a final link's unit-record pre-scan reads the
 inputs as ld does, so it waits on a FIFO as ld would). Under an option
 after which ld exits without linking (`-Wl,--version`, `--help`,
-`--target-help`, `--print-sysroot`) the default script and the inputs
-are not read and not checked, nor the driver's `-T` (which GCC puts after
-the linker words), nor what the forwarded options after the query name
-(ld exits when it meets the query), but the scripts and files the
-forwarded options before it name are, as ld reads them first. The check
-that no output names a file the build reads still counts all of them. Remapped inputs
+`--target-help`, `--print-sysroot`) ld reads neither the default script
+nor the inputs, nor the driver's `-T` (which GCC puts after the linker
+words), nor what the forwarded options after the query name (ld exits
+when it meets the query), and this check does not either; the scripts
+and files the forwarded options before it name are checked, as ld reads
+them first. This exception is ld's and this check's only: the check
+that no output names a file the build reads still counts every named
+file, and a final link's unit-record pre-scan still reads the inputs
+(with an object lean-cc compiled among them, the query is answered and
+the link then fails, as no linker map was written for its check). Remapped inputs
 (`--remap-inputs`, `--remap-inputs-file`) are refused, and a forwarded
 operand is scanned even when it names a source the driver compiles,
 and each word binds to the option ld binds it to over the whole link

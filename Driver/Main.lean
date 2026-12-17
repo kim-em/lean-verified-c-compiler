@@ -197,6 +197,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let fo := frontendOptions o
   -- `-fsyntax-only`, as in GCC: check the C inputs, produce nothing.
   if o.syntaxOnly then
+    -- A refusal below comes before the check's reads are known: no time
+    -- report then (`Timing.readsKnown`; Codex round 10 on PR #155).
+    ref.modify fun t => { t with readsKnown := false }
     -- As in compilation, and as GCC: standard input needs `-x`.
     if o.stdinNoLang then die "lean-cc: -E or -x required when input is from standard input"
     let fo ← if ins.any (·.lang == .c) then
@@ -229,6 +232,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         IO.eprintln (" " ++ " ".intercalate (["lean-cc", "-cc1", "-fsyntax-only", i.path].map quoteWord))
       return
     checkDepEnv
+    -- The check reads its inputs: no time report over one.
+    ref.modify fun t => { t with readsKnown := true, reads := t.reads ++ (cs.map (·.path)) }
     -- Every input is checked, then the driver fails if any was rejected.
     let mut failed := 0
     for i in cs do
