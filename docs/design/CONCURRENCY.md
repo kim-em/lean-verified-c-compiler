@@ -344,7 +344,10 @@ anyway; section 5.3 and 7.2 give the argument.
    result from a temporary. (For a generic compare-exchange the pinned
    frontend drops the `weak` argument's side effects before the call,
    kim-em/lean-c-frontend#160, a settled frontend departure that 2.6
-   records; a program that relies on them is outside the fragment.)
+   records. Such a program is refused, not only documented: main's
+   driver refuses every atomic builtin before elaboration, and the
+   generic compare-exchange stays refused until a targeted refusal of a
+   non-constant or side-effecting `weak` argument exists, 2.6.)
    Its contract is the atomic operation on
    the object plus an ordinary write, with origin `prog`, of the bytes
    read to `*out`. That write is `EnvOp.writeRep` (2.2), fed from the copy
@@ -734,6 +737,11 @@ outside the fragment, not given a different meaning.
     dropped);
   - `__atomic_is_lock_free` and `atomic_is_lock_free` whose pointer
     argument has side effects (#147: a folded query drops them);
+  - a non-constant or side-effecting `weak` argument of
+    `__atomic_compare_exchange` or `__atomic_compare_exchange_n`,
+    whatever path the call lowers to (#160 and the frontend's `weakOf`:
+    the read or the side effect is dropped; 2.6), refused before
+    elaboration, where the argument is still visible.
   Each has a reject test naming the gap. #152 needs no refusal: the
   frontend keeps a non-constant order argument that has side effects
   (`memOrderOf`, and `unseqRMW` before an inline fetch), and drops only
@@ -1091,7 +1099,16 @@ through an `_Atomic`-qualified lvalue, its type up to the variants that
 share it); `none` for the GNU builtins on ordinary storage. The width is
 1, 2, 4 or 8 for the units' atomics, and the object's size for an
 object accessed through `libatomic` (2.6). Equal-width union members
-of different types are different locations (1.2.6). -/
+of different types are different locations (1.2.6). A sized helper
+call (`__atomic_load_4` and the like) carries only an address and a
+width, so it **resolves its key from the histories present**: if one
+history has that block, offset and width, whatever its `ty`, the call
+uses it; if none does, it starts one with `ty := none`, which a later
+typed access of the same span joins; if two do (distinct union members
+in use), the call gets the overlap verdict (1.2.6). A message-passing
+regression has a thread write a payload and release-store an
+`_Atomic unsigned` flag inline, and a peer acquire-load it through the
+sized helper and read the payload, and expects no race. -/
 structure Loc where
   b : BlockId
   off : Nat
@@ -1331,7 +1348,14 @@ records of both origins, so a unit's read that races with an earlier
 write the environment made on its own account is `envWrong`, as the
 reverse order is. 2.6 says which environment accesses have which
 origin. The interleaving is free: any thread
-that can step may step. There is no fairness assumption. An execution in
+that can step may step. There is no fairness assumption, and **no
+eventual visibility either**: 7.17.3p16 recommends that atomic stores
+become visible to atomic loads within a reasonable time, but 3.4 lets
+a reader that keeps executing relaxed loads read the initial entry for
+ever after a writer stored `1`, even when it keeps stepping, and the
+finite-prefix validation theorem (3.1) does not establish otherwise.
+That is a recommendation (a "should"), so the model's executions stay
+C17's. An execution in
 which one thread starves is a behaviour, and the theorem quantifies over
 all source behaviours, so this costs nothing.
 
@@ -1626,7 +1650,15 @@ ordering, and expects no race. A litmus test copies a shared
 structure as a whole (`dst = shared`) while a peer writes one member
 with no ordering, and expects the race. A regression test journals both ranges of a `memcpy` that leaves
 memory unchanged (copying an object onto an equal one), whose read would
-otherwise leave no trace. The sequential semantics ignores the journal,
+otherwise leave no trace. **The undefined-behaviour rules keep the
+accesses made before the failure**: `Step.exprUB` and
+`Step.exprUBSome` go to `wrong` with no output memory, so C3 gives them
+the journal of the accesses the expression made before it failed, and
+the concurrent step race-checks those first, as R12 does for atomics
+(4.2). So if foreign code writes `INT_MAX` to a shared `int g` with no
+ordering and a unit then evaluates `g += 1`, the read of `g` races with
+the environment's write and the verdict is `envWrong`, not the
+overflow's `wrong`; a test runs that schedule. The sequential semantics ignores the journal,
 and its rules do not change, with one exception. `Red.compoundRead`
 requires the early read to leave the memory as it is (`m₁ = m`), and a
 journalled `Mem.Load` changes the journal. It also returns `m`, not
