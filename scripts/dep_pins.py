@@ -15,8 +15,9 @@ of DIR/lake-manifest.json (DIR defaults to .), in the manifest's
 packagesDir (default .lake/packages):
 1. the package directory exists;
 2. `git rev-parse --verify HEAD` there is the manifest's rev;
-3. origin's configured URL is the manifest's url;
-4. `git status --porcelain` is empty, ignoring .lake/build;
+3. origin's configured URL (before any insteadOf rewrite) is the
+   manifest's url;
+4. `git status --porcelain` is empty, ignoring the package's .lake/build;
 5. each requirement of the package's own configuration (the manifest's
    configFile, under its subDir) is a package of the manifest. Skipped,
    with a note, when that configuration is Lean or Python is older than
@@ -29,6 +30,8 @@ Exit status: 0 when every check that applies passes (skips are noted), 1
 when one fails, 2 for a usage error or a lake-manifest.json that cannot
 be read.
 """
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -79,6 +82,9 @@ def load(root):
         if not isinstance(pkgs_dir, str) or pkgs_dir == "":
             raise ValueError(f"packagesDir {pkgs_dir!r} is not a directory name")
         for p in pkgs:
+            for k in ("rev", "url"):
+                if not isinstance(p.get(k), str):
+                    raise ValueError(f"{p['name']}: {k} is missing or not a string")
             for k in ("configFile", "subDir"):
                 if p.get(k) is not None and not isinstance(p[k], str):
                     raise ValueError(f"{p['name']}: {k} is not a string")
@@ -95,10 +101,12 @@ def requirements(d, cfg):
     # if it exists, else CFG.toml.
     if os.path.splitext(cfg)[1] == "":
         cfg = cfg + ".lean" if os.path.exists(os.path.join(d, cfg + ".lean")) else cfg + ".toml"
+    if not os.path.isfile(os.path.join(d, cfg)):
+        return None, f"!its configuration {cfg} does not exist"
     if cfg.endswith(".lean"):
         return None, f"its configuration {cfg} is Lean"
     if tomllib is None:
-        return None, "reading its lakefile.toml needs Python 3.11 (tomllib)"
+        return None, f"reading its configuration {cfg} needs Python 3.11 (tomllib)"
     try:
         with open(os.path.join(d, cfg), "rb") as f:
             conf = tomllib.load(f)
@@ -115,7 +123,8 @@ def check(root):
     pkgs, pkgs_dir = load(root)
     known = {plain(p["name"]) for p in pkgs}
     problems, notes = [], []
-    rebuild = "(save any local work first: lake build checks the pin out and runs git clean -xf there)"
+    rebuild = ("(save any local work first, then run lake build: its checkout of the pin stops at a conflicting tracked edit, "
+               "and its git clean -xf deletes untracked and ignored files)")
     for p in pkgs:
         name = plain(p["name"])
         rel = os.path.join(pkgs_dir, name)
@@ -138,12 +147,15 @@ def check(root):
             problems.append(f"{name}: the checkout has no HEAD commit ({err})")
         elif head != p.get("rev"):
             problems.append(f"{name}: the checkout is at {head}, lake-manifest.json pins {p.get('rev')} {rebuild}")
-        rc, url, err = git(d, "remote", "get-url", "origin")
+        # As configured, before any url.*.insteadOf rewrite.
+        rc, url, err = git(d, "config", "--get", "remote.origin.url")
         if rc != 0:
-            problems.append(f"{name}: the checkout has no origin remote ({err})")
+            problems.append(f"{name}: the checkout has no origin remote" + (f" ({err})" if err else ""))
         elif url != p.get("url"):
             problems.append(f"{name}: the checkout's origin is configured as {url}, lake-manifest.json's url is {p.get('url')}")
-        rc, status, err = git(d, "status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).lake/build")
+        # Lake's build output, under the package directory (its subDir).
+        build = os.path.join(p.get("subDir") or "", ".lake", "build")
+        rc, status, err = git(d, "status", "--porcelain", "--untracked-files=all", "--", ".", f":(exclude){build}")
         if rc != 0:
             problems.append(f"{name}: git status failed in the checkout ({err})")
         elif status:
@@ -164,7 +176,7 @@ def check(root):
 def main(argv):
     if argv == ["--selftest"]:
         return selftest()
-    if argv and not (len(argv) == 2 and argv[0] == "--root"):
+    if argv and not (len(argv) == 2 and argv[0] == "--root" and argv[1]):
         print("usage: dep_pins.py [--root DIR] | dep_pins.py --selftest", file=sys.stderr)
         return 2
     root = argv[1] if argv else "."
@@ -176,7 +188,8 @@ def main(argv):
     for n in notes:
         print(f"dep-pins: note: {n}")
     for p in problems:
-        print(f"FAIL dep-pins: {p}")
+        # One line each, whatever git's messages hold.
+        print("FAIL dep-pins: " + p.replace("\r", "\\r").replace("\n", "\\n"))
     if problems:
         return 1
     print("dep-pins: every dependency checkout is at its pinned revision and clean, with its origin configured as the manifest's URL")
@@ -188,17 +201,16 @@ def selftest():
     together, and the exit statuses, on a scratch workspace (under a path
     that is not UTF-8) with one package. The fixtures and the checks run
     with the same git environment: no global or system configuration."""
-    iso = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    saved = {k: os.environ.get(k) for k in iso}
-    os.environ.update(iso)
+    saved = {k: v for k, v in os.environ.items() if k.startswith("GIT_")}
     try:
+        for k in saved:
+            del os.environ[k]
+        os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
         return selftest_cases()
     finally:
-        for k, v in saved.items():
-            if v is None:
-                del os.environ[k]
-            else:
-                os.environ[k] = v
+        for k in [k for k in os.environ if k.startswith("GIT_")]:
+            del os.environ[k]
+        os.environ.update(saved)
 
 
 def selftest_cases():
@@ -270,7 +282,7 @@ def selftest_cases():
         g("init", "-q", plain_dir)
         expect("a checkout with no commit fails (and has no origin or configuration)", root,
                "Gone: the checkout has no HEAD commit", "Gone: the checkout has no origin remote",
-               *(["Gone: its configuration lakefile.toml cannot be read"] if tomllib else []))
+               "Gone: its configuration lakefile.toml does not exist")
         subprocess.run(["rm", "-rf", plain_dir], check=True)
         write()
         # 2. HEAD is the pin.
@@ -282,6 +294,16 @@ def selftest_cases():
         # 3. origin is the manifest's URL, exactly.
         write(u="https://github.com/t/other")
         expect("a checkout from another remote fails", root, "origin is configured as https://github.com/t/dep, lake-manifest.json's url is https://github.com/t/other")
+        write()
+        g("config", f"url.{url}.insteadOf", "https://github.com/t/mirror")
+        g("remote", "set-url", "origin", "https://github.com/t/mirror")
+        expect("an origin configured otherwise fails, even when a rewrite gives the manifest's URL", root,
+               "origin is configured as https://github.com/t/mirror,")
+        g("remote", "set-url", "origin", url)
+        g("config", "--remove-section", f"url.{url}")
+        g("config", "url.https://example.com/mirror.insteadOf", url)
+        expect("an origin configured as the manifest's URL passes, whatever a rewrite makes of it", root)
+        g("config", "--remove-section", "url.https://example.com/mirror")
         g("remote", "set-url", "origin", url + " ")
         write()
         expect("an origin with a trailing space fails", root, f"origin is configured as {url} ,")
@@ -342,8 +364,29 @@ def selftest_cases():
             sub = commit({"lean/lakefile.toml": 'name = "Dep"\n' + req}, "a subDir")
             write(rev=sub, subDir="lean")
             expect("the configuration under the manifest's subDir is read", root, "it requires 'Other'")
+            sbuild = commit({"lean/lakefile.toml": 'name = "Dep"\n'}, "a subDir with no requirement")
+            write(rev=sbuild, subDir="lean")
+            put(pkg, {"lean/.lake/build/A.olean": "x"})
+            expect("build output under the subDir's .lake/build passes", root)
+            put(pkg, {"lean/.lake/other/B": "x"})
+            expect("an untracked file elsewhere under the subDir's .lake fails", root, "(first: '?? lean/.lake/other/B')")
+            subprocess.run(["rm", "-rf", os.path.join(pkg, "lean", ".lake")], check=True)
+            write(rev=sbuild, configFile="missing.lean")
+            expect("an explicit configFile that does not exist fails", root, "its configuration missing.lean does not exist")
+            real_tomllib = globals()["tomllib"]
+            globals()["tomllib"] = None
+            try:
+                write(rev=sbuild, configFile="lean/lakefile.toml")
+                got, notes = check(root)
+            finally:
+                globals()["tomllib"] = real_tomllib
+            report("without tomllib, the requirements are skipped with a note naming the configuration",
+                   got == [] and notes == ["Dep: its requirements were not checked: reading its configuration lean/lakefile.toml needs Python 3.11 (tomllib)"],
+                   (got, notes))
             for bad, want in (("name = [", "cannot be read"), ("require = 42\n", "gives require as something other than tables"),
-                              ('require = ["Other"]\n', "gives require as something other than tables")):
+                              ('require = ["Other"]\n', "gives require as something other than tables"),
+                              ('[[require]]\ngit = "x"\n', "gives require as something other than tables with string names"),
+                              ('[[require]]\nname = 3\n', "gives require as something other than tables with string names")):
                 bc = commit({"lean/lakefile.toml": bad}, "a bad config")
                 write(rev=bc, subDir="lean")
                 expect(f"a configuration {bad!r} fails", root, want)
@@ -351,19 +394,34 @@ def selftest_cases():
             write()
         # The exit statuses, of the script run as its callers run it.
         def status(*argv):
-            return subprocess.run([sys.executable, "-I", os.path.abspath(__file__), *argv], capture_output=True).returncode
-        statuses = [status("--root", root)]
+            return subprocess.run([sys.executable, "-I", os.path.abspath(__file__), *argv], capture_output=True, cwd=root).returncode
+        statuses = [status(), status("--root", root)]
         write(rev=old)
-        statuses.append(status("--root", root))
-        statuses.append(status("--bogus"))
+        statuses += [status(), status("--root", root), status("--bogus"), status("--root", "")]
+        for k in ("rev", "url"):
+            with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
+                json.dump({"packages": [{"name": "Dep", "rev": new, "url": url, k: None}]}, fh)
+            statuses.append(status())
         with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
             json.dump({"packagesDir": 42, "packages": []}, fh)
         statuses.append(status("--root", root))
         with open(os.path.join(root, "lake-manifest.json"), "w") as fh:
             fh.write("{")
         statuses.append(status("--root", root))
-        report("exit 0 when clean, 1 on a problem, 2 on a usage error, a bad packagesDir or an unreadable manifest",
-               statuses == [0, 1, 2, 2, 2], statuses)
+        report("exit 0 when clean and 1 on a problem (as the callers run it, and with --root), 2 on a usage error "
+               "(an empty --root too), a missing rev or url, a bad packagesDir or an unreadable manifest",
+               statuses == [0, 0, 1, 1, 2, 2, 2, 2, 2, 2], statuses)
+        # One line per problem, whatever git's messages hold.
+        real_check = globals()["check"]
+        globals()["check"] = lambda r: (["P: git says:\nline two"], [])
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                rc = main([])
+        finally:
+            globals()["check"] = real_check
+        report("a problem with a line break is printed on one line", rc == 1 and out.getvalue() == "FAIL dep-pins: P: git says:\\nline two\n",
+               out.getvalue())
     if fails:
         return 1
     print("dep-pins selftest: clean")
