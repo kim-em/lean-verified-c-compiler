@@ -1021,6 +1021,7 @@ requests.
 | `lean-verified-c-compiler` 6 (PIE, PIC) | `lean-verified-asm` 4 and 6 |
 | `lean-verified-c-compiler` 9 (VLAs, TLS, atomics, inline asm) | `lean-c-frontend` 9, 10 and 13, and `lean-verified-asm` 10 and 11 |
 | `lean-verified-c-compiler` 14, first exit (the C-level part) | nothing from another repository; obtaining occurrence roles from preprocessed source, and exercising occurrence-aware intake on mixed-role headers, wait on `lean-c-frontend` 16's occurrence list and per-definition origins |
+| `lean-verified-c-compiler` 14, C-level slices that do not consume the frozen-AST API (memory-aware contracts, contract libraries, foreign storage announcements) | nothing from another repository |
 | `lean-verified-c-compiler` 14, the rest | `lean-c-frontend` 16 (published on v4.38.0-rc1, which this repository moves to in #253); for the emitted-C exit (and milestone 12's bootstrap), also the frontend's elaboration of GNU static flexible-array initialisers (kim-em/lean-c-frontend#214), landed and pinned; the lvcc CFrontend repin PR (to be opened) |
 
 `lean-verified-c-compiler` milestone 1 unblocks `lean-verified-asm`'s
@@ -1242,7 +1243,8 @@ frontend, report it to `lean-c-frontend` as an issue.
       counted, nor is a call to an allocator defined in a linked unit
       (calls between linked units are not trace events, and inlining can
       remove them), so `reuses` draws evidence from absence in the trace
-      only for those actions; a binding that claims `reuses` (no
+      only for the actions the trace is complete for, and the unobserved
+      cases need the separate evidence below; a binding that claims `reuses` (no
       allocation) also needs every reachable foreign contract to report
       every such otherwise unobserved allocation or to rule it out, and
       the allocators it relies on to be outside the linked units (or
@@ -1586,8 +1588,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         evaluation on the units' initialisers;
       - calls: when `E` admits a call only to a symbol with a
         `CImplements` proof, and only with arguments and a shared entry
-        state that satisfy that proof's precondition, `toImage` derives
-        the premise for calls from those proofs. `E` admits a call in two
+        state that satisfy that proof's precondition, and with the scalar
+        admission condition (a legal placement for every parameter after
+        the event's operations and decoding) at every reachable top-level
+        and nested entry, `toImage` derives the premise for calls from
+        those proofs; machine-stack headroom is a separate condition. `E` admits a call in two
         ways: through `EnvSpec.topLevel` with no external call pending,
         and, as a callback while something is pending, through every
         `ContractOK` path: a pending external call's `Contract.allowed`,
@@ -2123,7 +2128,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         conversions (`lean_box`, `lean_unbox`, `lean_is_scalar` in
         `lean.h`; even a minimal EmitC module initialiser calls
         `lean_box(0)`, and `Slice.checkConv` rejects both directions),
-        for the small emitted-C fixture and the milestone 12 bootstrap;
+        for the small emitted-C fixture and the milestone 12 bootstrap,
+        and of `LEAN_SCALAR_PTR_LITERAL` payload words in static
+        constructor objects (arbitrary scalar bytes in pointer slots,
+        untagged ones included, as in `Driver.ToolArgs.cppTable`'s
+        `LEAN_SCALAR_PTR_LITERAL(2, 1, 1, 0, 0, 0, 0, 0)`, which
+        `Slice.checkStaticInit` refuses today) for the bootstrap;
       - declarations without a prototype in the intake, with foreign
         signatures from this milestone's runtime entry prototype table
         (*Lean's emitted C*), static flexible-array initialisers, and
@@ -2160,7 +2170,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         supply the expected headers on another host or after a runner
         image update, so CI provisions the pinned tree (the transitive
         set `<math.h>` reaches, `bits/` headers included, from a pinned
-        package version fetched by hash), as for any pinned CI input; a
+        package version fetched by hash), as for any pinned CI input,
+        published (package and hash) ahead of the image exits, since
+        `lean-ffi-proofs` milestone 2 provisions the same tree (a `[from
+        lean-ffi-proofs]` request); a
         local host whose headers differ gets the error naming the file.
         The fixtures select the frontend's pragma-free `math.h` overlay
         variant (only `isnan` and `signbit`, kim-em/lean-c-frontend#200),
