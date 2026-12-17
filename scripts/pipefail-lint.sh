@@ -93,7 +93,9 @@
 # a name or expansion in arithmetic, an array subscript, an indexed
 # assignment, an arithmetic test in [[ ]], and let, declare, typeset,
 # local and readonly (each evaluates names as arithmetic, recursively); a
-# nameref (declare -n, or a declare option with an expansion); for NAME
+# nameref or integer variable (declare -n, -i, or a declare option with
+# an expansion); -v tests in a frame that reads a pipe; a tilde as a
+# redirection target; ${ command; } and ${| command; } (Bash 5.3); for NAME
 # do; a case header of
 # more than one word; extended (extglob) patterns; among the words of
 # grep, env or command, an expansion that may give no word or several
@@ -482,8 +484,12 @@ function endcmd(k,   i, j) {
     if (WD[k, i] ~ /^(let|declare|typeset|local|readonly)$/ && (inpiped(k) || inpipedframe(k))) outside(WD[k, i] " in a frame that reads a pipe")
     # A nameref ("$ref" may give several words) anywhere, or options of
     # declare that may be one (Codex round 36 on PR #206).
+    # (And the integer attribute, -i, which makes a later n=v arithmetic:
+    # Codex round 37.)
     if (WD[k, i] ~ /^(declare|typeset|local)$/) for (j = i + 1; j <= NW[k] && WD[k, j] ~ /^([-+]|[\001\005])/; j++)
-      if (WD[k, j] ~ /^[\001\005]/ || WD[k, j] ~ /^[-+][A-Za-z]*n/) { outside("a nameref, or a declare option that may be one"); break } }
+      if (WD[k, j] ~ /^[\001\005]/ || WD[k, j] ~ /^[-+][A-Za-z]*[ni]/) { outside("a nameref or integer variable, or a declare option that may make one"); break }
+    # test -v and [ -v evaluate a subscript too (Codex round 37).
+    if (WD[k, i] ~ /^(test|\[)$/ && (inpiped(k) || inpipedframe(k))) for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /^-[vR]$/) { outside("a -v test in a frame that reads a pipe"); break } }
   if (NW[k] > 0 && (PIPED[k] || inpiped(k))) check(k, PIPED[k])
   # The subset holds outside a pipe too (Codex round 27: grep x /dev/stdin).
   else if (NW[k] > 0) { i = 1; while (i < NW[k] && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
@@ -503,7 +509,9 @@ function csubred(   k) { k = owner(); if (GD[k] && GDP[k] && RED[k] != "") outsi
 # Whether the parameter-expansion frame d is in double quotes.
 function paramindq(   j) { j = d - 1; while (j > 0 && T[j] == "param") j--; return T[j] == "dq" }
 function closekw(k) {
-  GD[k] = 1; GDP[k] = 0
+  # (Also a compound that inherits the pipe of a frame it is in: Codex
+  # round 37 on PR #206.)
+  GD[k] = 1; GDP[k] = inpipedframe(k)
   if (KPL[k] && KW[k] <= KPL[k]) {
     GDP[k] = 1
     # The incoming pipeline goes on after the compound (Codex round 7).
@@ -526,6 +534,8 @@ function endword(   k, w, r, q, st, fv, lv, ug, wa) {
   if (RED[k] != "" && devname(w)) outside("a redirection from or to " w)
   # (A glob may name one: </[d]ev/stdin; Codex round 28 on PR #206.)
   if (RED[k] != "" && ug) outside("a redirection target with a glob")
+  # (Nor a tilde expansion, < ~ with HOME=/dev/stdin: Codex round 37.)
+  if (RED[k] != "" && w ~ /^~/) outside("a redirection target starting with ~")
   # An expanded name after < may be /dev/stdin (Codex round 25 on PR #206).
   # (And so does an expanded name, which may be /dev/stdin, conservatively:
   # Codex round 25 on PR #206.)
@@ -536,6 +546,8 @@ function endword(   k, w, r, q, st, fv, lv, ug, wa) {
   if (DB[k] && w == "]]" && !q) DB[k] = 0
   # (Its operands are evaluated as arithmetic, names too: Codex round 35.)
   if (DB[k] && !q && w ~ /^-(eq|ne|lt|le|gt|ge)$/ && (inpiped(k) || inpipedframe(k))) outside("an arithmetic test in [[ ]] in a frame that reads a pipe")
+  # (And -v, whose operand may be a subscript, a[v]: Codex round 37.)
+  if (DB[k] && !q && (w == "-v" || w == "-R") && (inpiped(k) || inpipedframe(k))) outside("a -v test in [[ ]] in a frame that reads a pipe")
   # A case command (#104): the words of its header up to `in`, then patterns
   # up to `)`, then a body up to `;;`, `;&`, `;;&` or `esac`; the header
   # and the patterns are not commands.
@@ -768,6 +780,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (c ~ /[A-Za-z_$]/ && pipedarith()) outside("a name or expansion in arithmetic in a frame that reads a pipe")
       if (three == "$((") { push("arith"); AP[d] = 2; ARC[d] = 1; i += 3; continue }
       if (two == "$(") { use("$(...)"); csubred(); pushcode("cmd", inpiped(owner())); i += 2; continue }
+      if (two == "${" && substr(line, i + 2, 1) ~ /^([ \t|]|$)/) outside("a ${ command; } substitution (Bash 5.3)")
       if (two == "${") { push("param"); i += 2; continue }
       if (c == "`") { use("`...`"); pushcode("bt", inpiped(owner())); i++; continue }
       if (c == "\047") { push("sq"); i++; continue }
@@ -805,6 +818,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (t == "param" && c == "\"") { push("dq"); i++; continue }
       if (three == "$((") { use("$((...))"); addc("\001\007"); push("arith"); AP[d] = 2; ARC[d] = 1; i += 3; continue }
       if (two == "$(") { use("$(...)"); csubred(); addc("\001\006"); pushcode("cmd", inpiped(owner())); i += 2; continue }
+      if (two == "${" && substr(line, i + 2, 1) ~ /^([ \t|]|$)/) outside("a ${ command; } substitution (Bash 5.3)")
       if (two == "${") { use("${...}"); addc("\001\003"); push("param"); PM[d] = 1; i += 2; continue }
       if (c == "`") { use("`...`"); addc("\001\006"); pushcode("bt", inpiped(owner())); i++; continue }
       if (c == "$" && substr(line, i + 1, 1) ~ /[A-Za-z_0-9@*#?$!-]/) { use("$NAME"); addc("\001"); i++; continue }
@@ -826,6 +840,7 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     if (c == "$") {
       if (three == "$((") { use("$((...))"); addc("\005\001\007"); push("arith"); AP[d] = 2; ARC[d] = 1; i += 3; continue }
       if (two == "$(") { use("$(...)"); csubred(); addc("\005\001\006"); pushcode("cmd", inpiped(owner())); i += 2; continue }
+      if (two == "${" && substr(line, i + 2, 1) ~ /^([ \t|]|$)/) outside("a ${ command; } substitution (Bash 5.3)")
       if (two == "${") { use("${...}"); addc("\005\001\003"); push("param"); PM[d] = 1; i += 2; continue }
       if (two == "$\047") { use("a $\047...\047 string"); addq(); WAQ[owner()] = 1; push("ansi"); i += 2; continue }
       # A locale-translated string is an expansion (Codex round 17 on PR #206).
@@ -1051,7 +1066,8 @@ FNR == 1 { endfile(); beginfile() }
 # out of the arguments, so a word x=y is no file operand: outside the
 # subset, by the text of any line (Codex round 34 on PR #206).
 { src[FNR] = $0
-  if (FNR == 1 && $0 ~ /^#!.*[ \t]-[A-Za-z]*k/) outside("keyword mode")
+  # (A shebang: -k, or -o keyword through env -S; Codex round 37.)
+  if (FNR == 1 && $0 ~ /^#!/ && ($0 ~ /[ \t]-[A-Za-z]*k/ || $0 ~ /keyword/)) outside("keyword mode")
   scanline($0) }
 END { endfile(); if (SURVEY) for (u in USED) printf "survey: %d %s\n", USED[u], u > "/dev/stderr"; exit bad ? 2 : (found ? 1 : 0) }
 ' "$@"

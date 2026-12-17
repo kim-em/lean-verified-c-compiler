@@ -2434,6 +2434,18 @@ if plt=$(mktemp -d); then
   printf 'seq 100000 | { a[i]=3; }\n' > "$plt/idxasg.sh"
   printf 'seq 100000 | if :; then :; fi > "$((v))"\n' > "$plt/firedarn.sh"
   for f in nameref.sh kwcmdp.sh idxasg.sh firedarn.sh; do outside_cannot "$f"; done
+  # Codex round 37 on PR #206: keyword mode by a shebang, a tilde
+  # redirection target, an integer variable, -v tests in piped frames, a
+  # redirection of an inner compound that inherits the pipe, and Bash
+  # 5.3's ${ command; }.
+  printf '#!/usr/bin/env -S bash -o keyword\ntrue\n' > "$plt/kwshe.sh"
+  printf 'seq 100000 | { grep -q 1 < ~; }\n' > "$plt/redtilde.sh"
+  printf 'declare -i n\n' > "$plt/declint.sh"
+  printf 'seq 100000 | { [[ -v a[v] ]] && cat; }\n' > "$plt/dbv.sh"
+  printf 'seq 100000 | { [ -v a ] && cat; }\n' > "$plt/testv.sh"
+  printf 'seq 100000 | { if :; then :; fi >"$(printf /dev/null)"; cat; }\n' > "$plt/inner.sh"
+  printf 'x=${ seq 100000 | grep -q 1; }\n' > "$plt/bsub.sh"
+  for f in kwshe.sh redtilde.sh declint.sh dbv.sh testv.sh inner.sh bsub.sh; do outside_cannot "$f"; done
   got=$("$root/scripts/pipefail-lint.sh" "$plt/grepopt.sh" "$plt/grepdash.sh" "$plt/grepdd.sh" "$plt/devdot2.sh" "$plt/cmdname.sh" "$plt/shc.sh" "$plt/cmdcmd.sh" "$plt/ltexp.sh" "$plt/grepe.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "grepopt.sh:1 grepdash.sh:1 grepdd.sh:1 devdot2.sh:1 cmdname.sh:1 shc.sh:1 cmdcmd.sh:1 ltexp.sh:1 " ] && pass "#104: the lint reports an operand or option word that may be an option, command command, and < from an expansion" \
     || fail "#104: the lint reports '$got' for grepopt.sh, grepdash.sh, grepdd.sh, devdot2.sh, cmdname.sh, shc.sh, cmdcmd.sh, ltexp.sh and grepe.sh"
