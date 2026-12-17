@@ -9,6 +9,7 @@ import Driver.Build
 import Driver.CheckImage
 import Driver.CLinkCheck
 import Driver.UnitRecord
+import Driver.AstRecord
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.Target.ImageTests
 
@@ -3215,3 +3216,57 @@ def timingThroughHandle : IO (List Bool) := do
 theorem timing_through_handle : True := by
   run_tac do expectEq (← timingThroughHandle) [true, true, true, true, true, true, true, true, true]
   trivial
+
+/-! ## SHA-256 (`Driver.Sha256`, the algorithm of FIPS 180-4): NIST's
+example values and test vectors, and the AST record's refusals (`Driver.AstRecord`) -/
+
+#guard Driver.Sha256.hashString "" = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+#guard Driver.Sha256.hashString "abc" = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+#guard Driver.Sha256.hashString "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq" =
+  "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+-- 55, 56 and 64 bytes: the padding's boundary cases.
+#guard Driver.Sha256.hashString (String.ofList (List.replicate 55 'a')) =
+  "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"
+#guard Driver.Sha256.hashString (String.ofList (List.replicate 56 'a')) =
+  "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"
+#guard Driver.Sha256.hashString (String.ofList (List.replicate 64 'a')) =
+  "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"
+
+-- `--check-ast-record=` refuses what is not a record of its format.
+#guard (match Driver.AstRecord.checkWith "[]" ByteArray.empty "" "" none with
+  | .error e => e == "the record has no member 'format'" | .ok _ => false)
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-other\",\"version\":1}" ByteArray.empty "" "" none with
+  | .error e => e.startsWith "the file is not an AST record" | .ok _ => false)
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":2}" ByteArray.empty "" "" none with
+  | .error e => e.startsWith "an AST record of another version" | .ok _ => false)
+-- A repeated member, nested, is refused by `checkWith` before the format
+-- and producer are checked (the CLI reads the files first).
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
+  | .error e => e.startsWith "the record repeats a member name" | .ok _ => false)
+-- The version by value: `1.0` is `1` (the check goes on to the producer).
+#guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":1.0}" ByteArray.empty "" "" none with
+  | .error e => e == "the record has no member 'producer.tool'" | .ok _ => false)
+-- The proof identity leaves out the producer, the intake inputs and the object
+-- (and `config` beyond the tag and the profile), and the order of the
+-- profile's members.
+#guard (do
+    let a ← CFrontend.Json.parse "{\"producer\":1,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}},\"object\":1}"
+    let b ← CFrontend.Json.parse "{\"producer\":2,\"unit\":{\"document\":\"d\"},\"intakeInputs\":{\"kind\":\"x\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"overflow\":\"undefined\",\"loops\":\"preserved\",\"fpContract\":\"off\",\"restrict\":\"ignored\",\"aliasing\":\"unchecked\"}},\"object\":2}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some true
+#guard (do
+    let a ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
+    let b ← CFrontend.Json.parse "{\"unit\":{\"document\":\"e\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
+-- The tag is a theorem input: another tag, the same unit and profile, is
+-- another identity.
+#guard (do
+    let a ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
+    let b ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"u\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\"}}}"
+    Driver.AstRecord.sameIdentity a b : Except String Bool).toOption == some false
+-- A profile this lean-cc does not know has no identity.
+#guard (do
+    let a ← CFrontend.Json.parse "{\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{}}}"
+    Driver.AstRecord.identity a : Except String String).toOption.isNone
+-- `Sha256.word` past the end of its bytes reads zeros (no panic).
+#guard Driver.Sha256.word (ByteArray.mk #[1]) 0 == 0x01000000
+#guard Driver.Sha256.word ByteArray.empty 0 == 0

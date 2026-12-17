@@ -1114,6 +1114,10 @@ its boundary assumes of the other code in the process:
   pointer has no provenance and the guarantee ends after that return.
   Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
   *External contracts*; *Restrictions*, 8; PR 21's third review).
+  A pointer from the environment is not checked for alignment
+  (`C.OfAbi.ptr`); converting it to a pointer that only adds qualifiers
+  is defined (C17 6.3.2.3p2, `C.addsQuals`); any other pointer conversion
+  by `C.Conv.ptrToPtr` not from `void *` asks `C.ptrAlign` (6.3.2.3p7).
   **The environment's announcements are of storage the process can
   write** (milestone 6; the coordinator's ruling on #169's eighteenth
   to twentieth reviews): an `EnvOp.alloc` announces only storage the
