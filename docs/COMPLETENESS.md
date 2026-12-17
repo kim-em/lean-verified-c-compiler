@@ -127,11 +127,10 @@ while keeping the unit well typed (#368).
   refuses a list whose step order differs from layout order when a value
   may observe the difference, exactly the programs it refused while the
   frontend gave layout order. The test is conservative, not a check of an
-  observable difference: with the stores sorted by subobject path into
-  layout order, the source positions of their values descend somewhere
-  (`layoutDescentAt?`), and some value of the list may read or modify
-  memory (one not built from constants and designators without an lvalue
-  conversion, `Slice.Expr.initPure`). So `struct P p = {.y = n, .x = 0};`
+  observable difference: some value may read or modify memory
+  (`Slice.Expr.initPure`), and either the stores are out of layout order
+  (`layoutDescentAt?`) or such a value names the object and there is a
+  zero or string step (`Slice.checkInitOrder`). So `struct P p = {.y = n, .x = 0};`
   is refused though `n` is an ordinary local independent of `p`, and no
   observation changes.
   Lifting the refusal means the semantics adopting GCC's layout order for

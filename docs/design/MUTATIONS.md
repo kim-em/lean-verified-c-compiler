@@ -4051,7 +4051,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-ptradd-conflict` | C/Expr | Red.vmPtrAdd: conflicting operands are not undefined | VerifiedCC/C/SemTestsVla `vm_ptr_add_conflict_ub` | not measured |
 | `vla-ptrdiff-exact` | C/Expr | Red.vmPtrDiff: pointers not a whole number of elements apart may be subtracted | VerifiedCC/C/SemTestsVla `vm_ptr_diff_inexact_ub` | not measured |
 | `vla-ptrdiff-value` | C/Expr | Red.vmPtrDiff: the difference is in bytes, not elements | VerifiedCC/C/SemTestsVla `vm_ptr_diff_value` | not measured |
-| `vla-inslice` | C/Expr | NodeInSlice: a VLA node with no step is stuck, not undefined | VerifiedCC/C/SemTestsVla `vm_nodes_inSlice` | not measured |
+| `vla-inslice` | C/Expr | NodeInSlice: a vlaSizeof, vmPtrAdd or vmPtrDiff node with no step is stuck, not undefined | VerifiedCC/C/SemTestsVla `vm_nodes_inSlice` | not measured |
 | `vla-lenruntime` | C/Vla | lenRuntime: an unspecified length [*] does not make an array variably modified | VerifiedCC/C/SemTestsVla `vla_runtime_array` | not measured |
 | `vla-alloca-base` | C/Step | Step.alloca: the allocation is freed at the end of the innermost block, not at return | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
 | `vla-alloca-settle` | C/Step | Step.alloca: the operand's accesses are not settled by the call | VerifiedCC/C/SemTestsVla `alloca_allocates` | not measured |
@@ -4093,7 +4093,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-early-vm-ptr-src` | C/EvalOrder | nodeEarlyOk: unevaluated VLA pointer arithmetic fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
 | `vla-early-vm-op` | C/Expr | RExpr.earlyOk: an unfolded vlaSizeof fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
 | `vla-early-stride` | C/Expr | RExpr.earlyOk: the element size of VLA pointer arithmetic is not checked before it is started | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
-| `vla-early-stride-held` | C/Expr | RExpr.earlyOk: a held VLA compound assignment's unstarted element size is not checked | VerifiedCC/C/SemTestsVla `vm_compound_held_early_stride` | not measured |
+| `vla-early-stride-held` | C/Expr | RExpr.earlyOk: a VLA compound assignment's element-size source is not checked while a read is held | VerifiedCC/C/SemTestsVla `vm_compound_held_early_stride` | not measured |
 | `vla-decay-packed-refused` | C/Expr | decayExtent: a member asks the alignment its structure's layout gives it (packed layouts modelled, not refused) | VerifiedCC/C/SemTestsVla `packed_member_decay_natural` | not measured |
 | `vla-decay-quals` | C/Expr | decayExtent: an aligned typedef of the designator's type is not asked | VerifiedCC/C/SemTestsVla `vm_ptr_align_typedef` | not measured |
 | `vla-alloca-plugret` | C/Step | Step.alloca: the sequenced operands before the call are not settled by it | VerifiedCC/C/SemTestsVla `alloca_settles_comma` | not measured |
@@ -4892,8 +4892,8 @@ their named tests.
 ### The lean-c-frontend 521a0a90 repin
 
 The frontend now gives an initialiser's steps in list order
-(lean-c-frontend#166), and GCC initialises in layout order (decision
-43), so `Slice.checkInitOrder` sorts the stores into layout order
+(lean-c-frontend#166), where the pinned GCC uses layout order in these
+examples (decision 43), so `Slice.checkInitOrder` sorts the stores into layout order
 (`layoutStores`, by `pathLayoutLE`) before looking for a descent. On a
 list with no hoisted value it refuses exactly what it refused before. It
 no longer keeps `init-hoisted.c` refused on its own: `Slice.checkHoisted`
@@ -4967,6 +4967,7 @@ killed in their named tests.
 | `s1-hoisted-idx-conv` | Frontend/Slice | Slice.Expr.constIdx?: a converted index is taken at its unconverted value | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
 | `s1-hoisted-addr-one-past` | Frontend/Slice | Slice.Expr.hoistSafe: `&` of a subscript one past the end is refused | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
 | `s1-hoisted-names` | Frontend/Slice | Slice.hoistedSelfRef?: a value naming the object the run after it initialises is not taken for a hoisted one | tests/lean/IntakeTests `init_hoisted_rejected` | |
+| `s1-hoisted-temp-only` | Frontend/Slice | Slice.hoistedSelfRef?: any local's initialiser naming the next object (a compound literal, say) is taken for a hoisted temporary (Codex round 9) | tests/lean/IntakeTests `init_hoisted_rejected` | |
 | `s1-asm-shared-forbidden` | Frontend/Slice | Slice.ExprNode.forbidden?: a reference through another name of a shared symbol is not forbidden | tests/lean/IntakeTests `asm_shared_rejected` | |
 | `s1-asm-shared-node` | Frontend/Slice | Slice.checkNode: a reference through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
 | `s1-asm-shared-callee` | Frontend/Slice | Slice.checkCallee: a call through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |

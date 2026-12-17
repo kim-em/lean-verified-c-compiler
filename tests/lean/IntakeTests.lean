@@ -137,18 +137,24 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- comes before the initialisation of `a[0]` in list order (so `a[0] ==
 -- 1`), after it in layout order (GCC's 9).
 #guard ids? "int f(void) { int a[2] = {[1] = (a[0] = 9, 2), [0] = 1}; return a[0]; }" == some ["slice.init-order"]
--- A value after the first that names the object, which the frontend
--- evaluates into a temporary before the object's stores (since
--- lean-c-frontend 63fa194), GCC in layout order among them
+-- A value after the object's first step that names the object, which the
+-- frontend evaluates into a temporary before the object's stores (since
+-- lean-c-frontend 63fa194), GCC here in layout order among them
 -- (`checkHoisted`): a write (GCC 9, the frontend's order 0) and a read
--- (GCC 1, the frontend's order an indeterminate value).
+-- (GCC 1, the frontend's order an indeterminate value); after an implicit
+-- zero, the only value written.
 #guard ids? "int f(void) { int a[3] = {[0] = 1, [2] = (a[1] = 9, 2)}; return a[1]; }" == some ["slice.init-order"]
 #guard ids? "int f(void) { int a[2] = {1, a[0]}; return a[1]; }" == some ["slice.init-order"]
+#guard ids? "int f(void) { int a[2] = {[1] = a[0]}; return a[1]; }" == some ["slice.init-order"]
+-- No hoisting: another local's compound literal or statement expression
+-- (which `Expr.namesLocal` counts as naming any object).
+#guard !((ids? "int f(void) { int *x = (int[2]){1, 2}; int y = 0; return y; }").getD []).contains "slice.init-order"
+#guard !((ids? "int f(void) { int x = ({ int t = 1; t; }); int y = 0; return x + y; }").getD []).contains "slice.init-order"
 -- The first value is evaluated in place, before every store, in both orders.
 #guard ids? "int f(void) { int a[2] = {(a[1] = 9, 1), 2}; return a[1]; }" == some []
 -- A hoisted value that only takes an address in the object, out of
--- layout order: accepted (`Expr.hoistSafe`, `Expr.initPure`), also of an
--- element within the array (`&s.a[1]`, `s.a + 2`).
+-- layout order: accepted (`Expr.hoistSafe`, `Expr.initPure`), also within
+-- the array or one past it (`&s.a[1]`, `s.a + 2`).
 #guard ids? "struct S { int *x; int y; }; int f(void) { struct S s = {.y = 0, .x = &s.y}; return *s.x; }" == some []
 #guard ids? "struct S { int a[2]; int *p; }; int f(void) { struct S s = {{1, 2}, &s.a[1]}; return *s.p; }" == some []
 #guard ids? "struct S { int a[2]; int *p; }; int f(void) { struct S s = {{1, 2}, s.a + 2}; return s.p == s.a + 2; }" == some []
@@ -841,21 +847,23 @@ private def nameS : Expr := .mk (.var (.local "s")) intQ .lvalue { file := "t.c"
 
 /-- A value the frontend evaluated into a temporary before the
 initialisation of the object it names (`hoistSelfReads`,
-lean-c-frontend 63fa194: `init t` right before `init s`, the value naming
-`s`) is refused when it may read or modify an object (`setS`), in the
+lean-c-frontend 63fa194: `init __initv.0` right before `init s`, the
+value naming `s`) is refused when it may read or modify an object (`setS`), in the
 block too, and accepted when `Expr.hoistSafe` holds of it (`nameS`, a
 bare designator of `s`, which the classifier accepts; the address forms
 are checked from source by `hoisted_unsafe_rejected`); a value naming
-an object initialised before it is no hoisting. -/
+an object initialised before it, or the initialiser of a local that is
+not a temporary (`y`), is no hoisting. -/
 theorem init_hoisted_rejected :
-    (idsOf (checkHoisted #[.init "t" #[.store #[] setS], .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections,
-      idsOf (checkHoisted #[.init "t" #[.store #[] nameS], .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections,
-      idsOf (checkHoisted #[.init "s" #[.store #[.member 0 0] (readAt 9)], .init "t" #[.store #[] setS]]).rejections,
-      idsOf (checkHoisted #[.init "u" #[.store #[] setS], .init "t" #[.store #[] setS],
+    (idsOf (checkHoisted #[.init "__initv.0" #[.store #[] setS], .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections,
+      idsOf (checkHoisted #[.init "__initv.0" #[.store #[] nameS], .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections,
+      idsOf (checkHoisted #[.init "s" #[.store #[.member 0 0] (readAt 9)], .init "__initv.0" #[.store #[] setS]]).rejections,
+      idsOf (checkHoisted #[.init "__initv.1" #[.store #[] setS], .init "__initv.0" #[.store #[] setS],
         .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections,
-      (idsOf (checkStmt (at_ "t.c") (.block #[] #[.init "t" #[.store #[] setS],
-        .init "s" #[.store #[.member 0 0] (readAt 9)]])).rejections).contains "slice.init-order") =
-    (["slice.init-order"], [], [], ["slice.init-order"], true) := by
+      (idsOf (checkStmt (at_ "t.c") (.block #[] #[.init "__initv.0" #[.store #[] setS],
+        .init "s" #[.store #[.member 0 0] (readAt 9)]])).rejections).contains "slice.init-order",
+      idsOf (checkHoisted #[.init "y" #[.store #[] setS], .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections) =
+    (["slice.init-order"], [], [], ["slice.init-order"], true, []) := by
   decide +kernel
 
 /-- The read of a temporary the frontend hoisted a value into

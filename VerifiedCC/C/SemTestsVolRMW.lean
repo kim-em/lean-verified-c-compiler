@@ -1320,8 +1320,8 @@ theorem vol_vm_ptr_add_oob_step (E : EnvSpec) (log : List Event) (a : Act) (k : 
 /-- `int (*p)[9]`'s rows: 36 bytes, the element size as written. -/
 def szE36 : Ast.Expr := .mk (.intConst 36) (.mk (.int .ulong) {} none) .rvalue default
 
-/-- **`p++` by a row of 36 bytes steps out of the 24-byte `x`** (`p`
-pointing to rows of 9 `int`s, its element size `szE36`; C17 6.5.6p8): no step, so undefined (`Step.exprUB`, `vm_rmw_inSlice`); of a
+/-- **`p++` by a row of 36 bytes steps out of the 24-byte `x`** (a
+synthetic fixture: `p` pointing to rows of 9 `int`s, its element size `szE36`; C17 6.5.6p8): no step, so undefined (`Step.exprUB`, `vm_rmw_inSlice`); of a
 `volatile` pointer, no volatile step either, so the read's event, then
 `.wrong`, and no write (`Step.volRMWUB`). -/
 theorem vm_ptr_inc_oob (a : Act) (r' : RExpr) (m' : Mem) :

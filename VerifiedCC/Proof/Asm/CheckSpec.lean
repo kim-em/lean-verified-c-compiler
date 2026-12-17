@@ -691,12 +691,9 @@ theorem referenceErrors_nil {p : Program x86_64} (h : CheckOk p) :
     cases dd with
     | instr i =>
       obtain ⟨-, -, hmod, hplt, hdiff, hrefs⟩ := hok
-      have e1 : x86_64.instrModRefs i = [] := hmod
-      have e2 : x86_64.instrPltRefs i = [] := hplt
-      have e3 : x86_64.instrDiffs i = [] := hdiff
       have hrefs' : ∀ l ∈ x86_64.instrRefs i, VerifiedAsm.Names.isPlain l = true ∧ Known p l ∧
           l ∉ VerifiedAsm.Check.reservedNames := hrefs
-      simp only [e1, e2, e3, hmod, hplt, hdiff, List.flatMap_nil, List.filterMap_nil, List.append_nil,
+      simp only [hmod, hplt, hdiff, List.flatMap_nil, List.filterMap_nil, List.append_nil,
         List.append_eq_nil_iff]
       refine ⟨⟨?_, ?_⟩, ?_⟩
       · rw [List.flatMap_eq_nil_iff]
@@ -711,8 +708,7 @@ theorem referenceErrors_nil {p : Program x86_64} (h : CheckOk p) :
         simp [VerifiedAsm.Check.instrNameError, (hrefs' l hl).1]
     | word n e =>
       obtain ⟨-, l, a, hsh, hk, hr⟩ := hok
-      have hsh' : x86_64.wordShape n e = some (.abs l a) := hsh
-      simp only [hsh, hsh', hknown l hk, hres l hr, htls l, List.flatMap_cons, List.flatMap_nil, List.filterMap_cons,
+      simp only [hsh, hknown l hk, hres l hr, htls l, List.flatMap_cons, List.flatMap_nil, List.filterMap_cons,
         List.filterMap_nil, ite_true, ite_false, Bool.false_eq_true, List.append_nil]
     | _ => rfl
   | _ => rfl

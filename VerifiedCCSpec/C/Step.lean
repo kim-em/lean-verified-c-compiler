@@ -429,8 +429,8 @@ def VlaSizeOk (L : Linked) (a : Act) (m : Mem) (t : CType) (s : Int) : Prop :=
 
 /-- The operands of the node `n` that are unsequenced with each other:
 all of `kids`, except that the element size of pointer arithmetic on a
-pointer to a variable length array (`vmStride`), the third, is sequenced
-after the two operands (`Red.vmStride`, `Red.vmCompoundStride`), so it
+pointer to a variable length array (`vmStride`) is sequenced after the
+two operands before it (`Red.vmStride`, `Red.vmCompoundStride`), so it
 is left out. For `++` and `--` on such a pointer (`vmPtrIncDec`) the
 element size is the second and is kept, with no effect: it reads only
 saved bounds, which no footprint writes (`Red.vlaBoundL` and

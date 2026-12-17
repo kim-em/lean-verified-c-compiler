@@ -1372,7 +1372,11 @@ where
     | none, _ => (none, acc.2)
     | some (t, _), none => (some t, acc.2)
     | some (t, steps), some x =>
-      if steps.toList.any (fun | .store _ v => Expr.namesLocal x v | _ => false) then
+      -- Only the frontend's temporaries (`__initv.N`; a C local of that
+      -- name is refused, `isUserInitvName`): `namesLocal` holds of every
+      -- compound literal and statement expression, which another local's
+      -- initialiser may hold.
+      if t.startsWith "__initv." && steps.toList.any (fun | .store _ v => Expr.namesLocal x v | _ => false) then
         (some x, (steps.toList.findSome? fun
           | .store _ v => if !Expr.hoistSafe v && Expr.namesLocal x v then some v.loc else none
           | _ => none).orElse fun _ => acc.2)

@@ -27,8 +27,7 @@ the forms resolution relies on and its results on them:
   diagnose C17 6.7.4p3 (an inline definition referring to a `static`
   object, or defining a modifiable `static` one, used or not), so the
   semantics refuses it (`Linked.ResolveOK.inlineRefs`, `ownedBy`); a
-  reference in `sizeof`, or in a parameter's array bound, is erased,
-  and not seen;
+  reference in `sizeof` is erased, and not seen;
 * `frontend_overridden_init_erased`: an overridden designated
   initialiser keeps no reference (a limitation of `InlineRefsOK`).
 * `frontend_section_dead_static`: a dead static's section is not one of

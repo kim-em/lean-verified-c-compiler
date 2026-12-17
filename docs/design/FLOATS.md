@@ -73,12 +73,14 @@ the frontend repin), and the gcc-referenced difftests and ABI tests.
 What waits for the frontend repin is the `BitVec` adaptation, the
 interpreter-referenced difftests, and R8's oracle for the corpora.
 
-| Dependency | Pinned here | What the slice needs | First on `main` at |
+Design-time snapshot (current pins: docs/TOOLCHAIN.md).
+
+| Dependency | Pinned then | What the slice needs | First on `main` at |
 |---|---|---|---|
 | Kraken (`kim-em/kraken`) | `b20d1148` | scalar SSE (`add`/`sub`/`mul`/`div`/`sqrt`/`min`/`max` `ss`/`sd`, `ucomis*`/`comis*`, `cvtsi2s*`, `cvtts*2si`, `cvtss2sd`/`cvtsd2ss`), with `lean-hardware-float` semantics | `integration` `3c7208bc7`. `lean-verified-asm` pins `00992c82d` |
 | `lean-verified-asm` | `49b9461f` | the SSE encoder, decoder and checker; the shared classifier (`X86Asm.Call.Classify`, `Properties`); `Builtin.u64ToFloat`/`floatToU64`/`u32ToFloat`/`floatToU32`; `SseStep` lemmas | classifier `13fe129`; SSE `5f42cf0`; head `e539766` |
 | `lean-hardware-float` | not a dependency | `X86Float` (`F32`/`F64`), the C view `X86Float.C.Double`/`Single`, `C/Permitted.lean`, and the theory (`Compare`, `ToIntBasic`, `QuietNaN`, `NaNRel`) | `6e4f0bc5`, through Kraken's manifest (requirement name `x86float`) |
-| `lean-c-frontend` | `16f7e47f` | `CFrontend.Interp` (now `LeanCFrontend.Interp`, since 521a0a90) with floating point on the C view; float constants as `BitVec` (its issue #41, in progress on `float-bitvec`, which pins `lean-hardware-float` `e6f0ab9`) | after #41, and after one float-library revision serves both it and Kraken (below) |
+| `lean-c-frontend` | `16f7e47f` | `CFrontend.Interp` with floating point on the C view; float constants as `BitVec` (its issue #41, in progress on `float-bitvec`, which pins `lean-hardware-float` `e6f0ab9`) | after #41, and after one float-library revision serves both it and Kraken (below) |
 
 When the pins move (lane R is doing the first repin now):
 - **The asm/Kraken repin is not a manifest-only change.** Kraken

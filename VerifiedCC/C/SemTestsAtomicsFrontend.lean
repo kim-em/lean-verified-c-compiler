@@ -73,9 +73,8 @@ its operands), with whether the semantics has an access for the object
 * `frontend_buffer_sequencing`: a generic builtin's buffer argument is
   unsequenced with its atomic node;
 * `frontend_buffer_forms`: GCC's buffer forms that the frontend
-  elaborates as atomic nodes (lock-free, constant order, matching
-  buffer type) have `buffer` set, which the semantics has no rule for
-  yet; a runtime order or a mismatched buffer is a `libatomic` call.
+  elaborates as atomic nodes have `buffer` set, which the semantics has
+  no rule for yet.
 
 The checks run in the interpreter when the file is elaborated
 (`run_tac`), so a failure is an error inside the test.
@@ -609,10 +608,8 @@ theorem frontend_init_and_loops : True := by
     expectOk (wrappedOf gen) [false, false, false]
     expectOk (callsOf gen)
       ["__atomic_store [4, _, _, _]", "__atomic_exchange [4, _, _, _, _]", "__atomic_compare_exchange [4, _, _, _, _, _]"]
-    -- With a constant order on a lock-free object, a generic builtin is an
-    -- atomic node, its buffer form (`buffer`, which the semantics has no
-    -- rule for), only if its buffer has the object's type: an `unsigned`
-    -- buffer for an `int` object is a `libatomic` call.
+    -- An `unsigned` buffer for an `int` object is a `libatomic` call, not
+    -- a buffer-form node (`buffer`, which the semantics has no rule for).
     expectOk (atomicsOf "int x; int f(void) { int t; __atomic_load(&x, &t, 5); return t; }") ["load seq_cst true buffer"]
     let mis := "int x; int f(void) { unsigned t; __atomic_load(&x, &t, 5); return 0; }"
     expectOk (atomicsOf mis) []
@@ -752,9 +749,7 @@ theorem frontend_buffer_sequencing : True := by
   trivial
 
 /-- GCC's buffer forms, where the frontend elaborates them as atomic
-nodes (a lock-free size, a constant order, a buffer of the object's
-type; otherwise a `libatomic` call, which the call rule steps), are the
-nodes of C17's by-value functions with `buffer` set and the buffer `*v`
+nodes, are the nodes of C17's by-value functions with `buffer` set and the buffer `*v`
 as the operand
 (kim-em/lean-c-frontend#154, fixed in 1c6036c), so they are told apart
 from the value forms. The semantics has no rule for them yet

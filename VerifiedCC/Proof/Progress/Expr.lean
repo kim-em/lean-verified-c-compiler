@@ -257,7 +257,7 @@ theorem red_holes {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   | compoundDrop => simp only [RExpr.holes, holesL] at hr ⊢; omega
   | compoundHeld _ _ _ _ _ ih => exact ih (by simp [RExpr.holes, holesL])
   | vmCompoundStride | vmIncDecStride => simpa [RExpr.holes, holesL] using hr
-  | vmCompoundStrideHeld => simpa [RExpr.holes, holesL] using hr
+  | vmCompoundStrideHeld => simp [RExpr.holes, holesL]
   | vmCompoundDrop => simp only [RExpr.holes, holesL] at hr ⊢; omega
   | vmCompoundHeld _ _ _ _ ih => exact ih (by simp [RExpr.holes, holesL])
   | _ => rfl
@@ -283,7 +283,7 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
   | compoundRead => simpa [NotLv] using notLv_op_set hr
   | compoundDrop => simpa [NotLv] using notLv_op_set hr
   | compoundHeld _ _ _ _ _ ih => exact ih (notLv_op_set hr)
-  | vmCompoundStrideHeld | vmCompoundDrop => simpa [NotLv] using notLv_op_set hr
+  | vmCompoundStrideHeld | vmCompoundDrop => simp [NotLv]
   | vmCompoundHeld _ _ _ _ ih => exact ih (notLv_op_set hr)
   | @pendLiftSeqd n _ _ _ _ _ hn => cases n <;> simp_all [NotLv, liftSeqd]
   | _ => trivial

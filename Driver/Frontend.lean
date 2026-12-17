@@ -700,8 +700,8 @@ def frontendSlice (fo : LeanCFrontend.Options) (path : String)
   let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
   -- A designator in the initialiser of an automatic object with a volatile
   -- part: the semantics orders the explicit initialisations by the list
-  -- (lean-c-frontend 63fa194), with a volatile event for the write of a
-  -- volatile-qualified subobject it has an ABI value for, and GCC can
+  -- (lean-c-frontend 63fa194), with volatile events (`Driver.VolInit`),
+  -- and GCC can
   -- change the order, the width and the number of the writes (decision
   -- 43; `Driver.VolInit`). Checked of the pruned unit's function
   -- bodies, so that a definition the pruning removes (an unused `static

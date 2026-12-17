@@ -1139,11 +1139,9 @@ theorem cas_void_desired_ub :
     cases hs
   | casFail _ _ _ _ _ _ _ _ _ _ hv => exact hv rfl
 
-/-- *Model choice:* an indeterminate `desired` is not checked. The node
-is also GCC's buffer form (`__atomic_compare_exchange(&x, &e, &d, ...)`,
-whose `desired` is the buffer `*d`), which copies the buffer's bytes, so
-a failing exchange with an indeterminate `desired` steps
-(docs/C-SEMANTICS.md, *Compare-exchange*). -/
+/-- *Model choice:* an indeterminate `desired` is not checked: a failing
+value-form compare-exchange (`buffer = false`) with an indeterminate
+`desired` steps (docs/C-SEMANTICS.md, *Compare-exchange*). -/
 theorem cas_indet_desired :
     AtomicStep ctxA (.op (.atomicCompareExchange (lv aIntTy) (lv intTy) vE false .seqCst .seqCst false false) intTy
       [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val .undef []]) (aMem 5 3)
