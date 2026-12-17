@@ -1256,8 +1256,9 @@ format has no rule). -/
   `Conv.ptrToPtr`'s step (`addsQuals`). The driver's frontend makes one
   that removes a qualifier only for an operand of a comparison
   (docs/TRUST.md): `p == q` for `int *p` and `const int *q`, whose result
-  C17 defines with no alignment requirement (6.5.9p2, p5, p6; 6.5.8p2,
-  p5). A cast takes `Conv.ptrToPtr`'s step (6.3.2.3p7). -/
+  C17 defines with no alignment requirement (6.5.9p2, p6; `p < q`,
+  6.5.8p2, p5). A cast takes `Conv.ptrToPtr`'s step, which checks one
+  that removes a qualifier (6.3.2.3p7). -/
   | convQualImplicit {e fe ty p fp m} : qualsOnly e.ty.ty ty.ty = true →
       Red X (.op (.conv .pointerToPointer e false fe) ty [.val (.ptr p) fp]) m (.val (.ptr p) fp) m
   /-- `-e`, `~e` (C11 6.5.3.3), undefined on overflow (`intUnary`). -/

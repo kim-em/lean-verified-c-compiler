@@ -68,13 +68,13 @@ def bodyOps (src : String) (f : String) : Except String String :=
 
 /-- A `pointerToPointer` conversion node: its cast flag, whether it
 changes only the qualifiers (`C.qualsOnly`, the guard of
-`C.Red.convQualImplicit`), and whether it removes one (it is not
-`C.addsQuals`). -/
+`C.Red.convQualImplicit`), and whether it removes one (the source
+pointee has a qualifier the destination pointee lacks). -/
 def ptpOf : Ast.Expr → List (Bool × Bool × Bool)
   | .mk (.conv .pointerToPointer x cst _) ty .. =>
-    let removes := match ty.ty with
-      | .pointer q => !VerifiedCC.C.addsQuals x.ty.ty q
-      | _ => false
+    let removes := match x.ty.ty, ty.ty with
+      | .pointer a, .pointer b => !b.quals.includes a.quals
+      | _, _ => false
     [(cst, VerifiedCC.C.qualsOnly x.ty.ty ty.ty, removes)]
   | _ => []
 
@@ -358,6 +358,15 @@ theorem voidptr_outside : True := by
   run_tac expectEq (retPtp "int f(void **p, void *const *q) { return p == q; }") (some ([], [(false, true, true)]))
   run_tac expectEq (retPtp "int f(void *const *q, void **p) { return q == p; }") (some ([], [(false, true, false)]))
   run_tac expectEq (retPtp "int f(int *p, const int *q) { return p < q; }") (some ([], [(false, true, true)]))
+  run_tac expectEq (rejections "int f(int *p, const int *q) { return p < q; }") []
+  run_tac expectEq (retPtp "int f(int *const *p, int *restrict *q) { return p != q; }") (some ([], [(false, true, true)]))
+  run_tac expectEq (rejections "int f(int *const *p, int *restrict *q) { return p != q; }") []
+  run_tac expectEq (retPtp "int f(int *p, void *q) { return p == q; }") (some ([], [(false, false, false)]))
+  -- A conditional's result has both arms' qualifiers (C17 6.5.15p6), so
+  -- its arms' conversions add them, and returning it as `int *` is a
+  -- discard.
+  run_tac expectEq (frontendErrors "int *f(int k, int *p, const int *q) { return k ? p : q; }") ["conv.discards-qualifiers"]
+  run_tac expectEq (frontendErrors "int *f(int k, int *p, const int *q) { return k ? q : p; }") ["conv.discards-qualifiers"]
   run_tac expectEq (retPtp "int f(int **p, int *restrict *q) { return p == q; }") (some ([], [(false, true, true)]))
   run_tac expectEq (rejections "int f(int **p, int *restrict *q) { return p == q; }") []
   run_tac expectEq (retPtp "int *f(const int *q) { return (int *)q; }") (some ([], [(true, true, true)]))

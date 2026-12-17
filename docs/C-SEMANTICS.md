@@ -442,12 +442,13 @@ the same GNU alignment (`int *` to `const int *`) is not checked either
 (`addsQuals`): 6.3.2.3p2 defines it, so a misaligned `int *` (from the
 integer 1, 6.3.2.3p5, or from a foreign function) converts to `const
 int *` (`qual_conv_misaligned_ok`); `int *` to `const unsigned *` and
-`const int *` to `int *` are checked (`qual_conv_other_type_ub`,
-`qual_conv_drop_ub`). The removal of a qualifier between pointees of the
-same type and GNU alignment is not checked when it is implicit
-(`Red.convQualImplicit`), which in the driver's intake only a
-comparison's operand conversion makes: `p == q` for `int *p` and
-`const int *q` is defined (6.5.9p2, p5, p6; SemTestsQualCmp).
+the cast `(int *)q` of a `const int *q` are checked
+(`qual_conv_other_type_ub`, `qual_conv_drop_ub`). The removal of a
+qualifier between pointees of the same type and GNU alignment is not
+checked when it is implicit (`Red.convQualImplicit`), which in the
+driver's intake only a comparison's operand conversion makes: `p == q`
+for `int *p` and `const int *q` has no alignment requirement (6.5.9p2,
+p6; SemTestsQualCmp).
 The check is also made at the access, which a
 pointer from an integer or from bytes can still fail. Since
 the placement is unspecified, a program whose access is aligned in one
