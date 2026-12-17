@@ -30,8 +30,8 @@
 # group or a subshell after `|`, and a command substitution in one, or in
 # the piped command itself), a quiet grep is reported unless it reads a
 # file operand other than `-` or its own redirected standard input. An
-# output process substitution, `>(...)`, reads a pipe too, so a quiet grep
-# in one is reported (by policy). A finding is reported, and exempted, from
+# output process substitution, `>(...)`, is outside the subset (below):
+# refused, exit 2, whatever it holds. A finding is reported, and exempted, from
 # the first line of its pipeline, a compound command's first line
 # included; an exemption inside a substitution exempts only the pipelines
 # inside it. Every file is scanned, whether or not it sets pipefail

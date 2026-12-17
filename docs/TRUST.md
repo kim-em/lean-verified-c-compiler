@@ -92,8 +92,9 @@ first review):
   (`Driver.Main`) is read from `lakefile.toml` (a `lakefile.lean`
   beside it, which Lake would read instead, is refused), and the `main`
   checked is Lean's unqualified `main` of that module.
-The equations committed in `main-compiler.txt` are checked for their
-shape only: that their right sides say what is meant (the error map
+The equations committed in `main-compiler.txt` are checked mechanically
+for the theorem's exact type (the committed text, elaborated), its
+committed shape and its axioms; that their right sides say what is meant (the error map
 `errorMessage path`, that the options are forwarded, that the object is
 paired with its own print) is reviewed by hand, like the statements
 (issue #110: kept so, as the two equations are one line each). They are
@@ -682,7 +683,9 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   `compile_refines : RefinesStatement Compile.compileObj`), so that a
   weaker type, or another compiler, cannot be swapped in, and the
   compiler's link to the driver (*The compiler the theorems are about*
-  above). `scripts/main-statements.txt`
+  above). `scripts/main-compiler.txt` is read by `check-axioms.sh`, and
+  its two equations (`driver-eq`, `emit-eq`) by `kernel-check.sh` too,
+  which adds them to the export's roots (#110). `scripts/main-statements.txt`
   (the statement definitions, `RefinesStatement` and the others) is read
   by `statement-deps.sh`, which tracks what the statements mean, and by
   `check-axioms.sh`, which cross-checks the lists (PR 21's second review):

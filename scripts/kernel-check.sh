@@ -52,8 +52,10 @@ for m in "${mt_mods[@]}"; do case " ${th_mods[*]} " in *" $m "*) ;; *) th_mods+=
 # `driver-eq` and `emit-eq` name them, in the `driver` line's module or
 # the `exe` line's root, which check-axioms.sh imports too (Codex round 7
 # on PR #206).
-# Each of the three keys exactly once, with a value (the manifest's format,
-# as check-axioms.sh reads it; Codex round 2 on PR #206).
+# Each of the four keys it reads (driver, driver-eq, emit-eq, exe) exactly
+# once, with a value (Codex round 2 on PR #206). Only the names and modules
+# are read here: the manifest's full format, the statement texts
+# included, is check-axioms.sh's to check (Codex round 45 on PR #206).
 drv_mod= drv_eq= emit_eq= exe_mod= n_drv=0 n_deq=0 n_eeq=0 n_exe=0
 while read -r k a b || [ -n "$k" ]; do
   case "$k" in

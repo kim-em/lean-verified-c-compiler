@@ -35,7 +35,9 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
 
 `scripts/kernel-check.sh`:
 
-1. exports the declaration closure of the main theorems with the
+1. exports the declaration closure of the main theorems, and of the
+   driver's two equations of `scripts/main-compiler.txt`
+   (`compileProgram_eq`, `emitText_eq`; #110), with the
    toolchain's `leanexport` (`leanexport MODULES -- NAMES`, NDJSON format
    3.2.0). The closure is every declaration the theorems mention,
    transitively: definitions, inductive types with their constructors and
@@ -43,7 +45,7 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
    themselves (about 43,400 declarations, 816 MB, 26 s);
 2. reads the export itself (a Python scan of its NDJSON records): every
    axiom declared in it must be `propext`, `Classical.choice` or
-   `Quot.sound`, and each main theorem must be a theorem of it, so the
+   `Quot.sound`, and each main theorem and the two equations must be a theorem of it, so the
    statements the kernels check are the ones listed (about 20 s);
 3. checks the export with
    - **con-leche** (`con-leche FILE.ndjson`, a checker written in Lean,

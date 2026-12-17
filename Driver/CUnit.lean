@@ -136,7 +136,10 @@ as the driver emits it before the unit record's note (`emitText`; issue
 #110), or say why it cannot be. It is the text `-S` writes and `-c`
 assembles (each then with the note appended) for a compile of the one
 unit with the options `o`, and the unit's own tag, not one `uniqueTag`
-gives a repeated input (Codex round 9 on PR #206). -/
+gives a repeated input (Codex round 9 on PR #206), for the same
+elaborated program: each command elaborates the file afresh, so a unit
+whose text depends on the translation (`__TIME__`, C17 6.10.8.1p1) can
+differ between two (Codex round 45 on PR #206). -/
 def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X64.Obj × String)) := do
   let fo ← match frontendOptions o with
     | .ok fo => pure fo

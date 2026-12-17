@@ -2087,12 +2087,13 @@ if plt=$(mktemp -d); then
   # The subset (#206, the coordinator's scope ruling): a construct outside
   # the allowlist, which the repository's scripts do not use, is refused
   # (exit 2) with a request to rewrite it.
+  # outside_cannot FILE CONSTRUCT: the first diagnostic names CONSTRUCT
+  # (Codex round 45 on PR #206).
   outside_cannot() {
-    local f=$1 msg r
-    msg=$("$root/scripts/pipefail-lint.sh" "$plt/$f" < /dev/null 2>&1 > /dev/null); r=$?
-    case $msg in *"outside the subset the lint follows; rewrite it"*) ;; *) r=99 ;; esac
-    [ "$r" -eq 2 ] && pass "#104: the lint refuses $f as outside the subset" \
-      || fail "#104: the lint exits $r on $f, not 2 with the subset message: $msg"
+    local f=$1 want="pipefail-lint: $1:1: cannot scan: $2 is outside the subset the lint follows; rewrite it" msg r
+    msg=$(cd "$plt" && "$root/scripts/pipefail-lint.sh" "$f" < /dev/null 2>&1 > /dev/null); r=$?
+    [ "$r" -eq 2 ] && [ "${msg%%$'\n'*}" = "$want" ] && pass "#104: the lint refuses $f as outside the subset ($2)" \
+      || fail "#104: the lint exits $r on $f, not 2 with '$want': $msg"
   }
   printf 'select x in a; do :; done\n' > "$plt/select.sh"
   printf 'coproc cat\n' > "$plt/coproc.sh"
@@ -2104,7 +2105,11 @@ if plt=$(mktemp -d); then
   printf 'echo ok > >(cat)\n' > "$plt/outsub.sh"
   printf 'grep -q pat 3<input\n' > "$plt/fd3.sh"
   printf 'time -p true\n' > "$plt/time.sh"
-  for f in select.sh coproc.sh fnkw.sh pipeamp.sh fallthru.sh testnext.sh tabhd.sh outsub.sh fd3.sh time.sh; do outside_cannot "$f"; done
+  outside_cannot select.sh select; outside_cannot coproc.sh 'the coproc keyword'
+  outside_cannot fnkw.sh 'the function keyword'; outside_cannot pipeamp.sh '|&'
+  outside_cannot fallthru.sh ';&'; outside_cannot testnext.sh ';;&'
+  outside_cannot tabhd.sh 'a <<- here-document'; outside_cannot outsub.sh '>(...)'
+  outside_cannot fd3.sh 'a 3< redirection'; outside_cannot time.sh time
   rm -rf "$plt"
 else
   fail "#84: mktemp -d failed for the lint's scan tests"
@@ -2479,6 +2484,12 @@ fs = fs[:-1]
 # 25 on PR #206.)
 assert fs[0] == b"vcc-unit-3", fs[:1]
 assert fs[1].endswith(b"/accept/control.c"), fs[1]
+# The fields UnitRecord.decode requires (Codex round 45 on PR #206): the
+# path, canonical path, directory and tag nonempty, -w empty or "w", and
+# the PIE level 0, 1 or 2.
+assert all(fs[i] for i in (1, 2, 3, 4)), fs[1:5]
+assert fs[7] in (b"", b"w"), fs[7]
+assert fs[8] in (b"0", b"1", b"2"), fs[8]
 assert len(fs) >= 12 and len(fs) == 12 + int(fs[11]), fs
 # Field 5 is the FNV-1a 64 hash of the text before the note, the
 # standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
