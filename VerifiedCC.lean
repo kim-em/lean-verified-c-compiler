@@ -102,6 +102,7 @@ import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Compile.PipelineTests
+import VerifiedCC.Compile.CodeModelTests
 import VerifiedCC.Compile.LinkPipelineTests
 import VerifiedCC.Compile.OpenLoadedTests
 import VerifiedCC.Backend.X64.Frame

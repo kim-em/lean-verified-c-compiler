@@ -59,11 +59,13 @@ structure Codegen where
   debugLevel : Nat := 0
   /-- `-gdwarf-N`. -/
   dwarfVersion : Option Nat := none
-  /-- The PIE level of `-fpie` (1), `-fPIE` (2) or `-fno-pie`/`-fno-pic`
-  (0), the last given; none (the host gcc's default,
-  `Options.hostPieLevel`) if none is. It selects the predefined PIE macros
-  only (`Options.pieLevel`, `Frontend.pieMacros`): the backend's code is
-  position-independent at every level. -/
+  /-- The flag's PIE level: that of `-fpie` (1), `-fPIE` (2) or `-fno-pie`,
+  `-fno-PIE`, `-fno-pic`, `-fno-PIC` (0), the last given; `none` if none
+  is. The effective level is `Options.pieLevel` (this one, else the host
+  gcc's default, `hostPieLevel`). The effective level seeds the
+  predefined PIE macros (`Driver.pieMacros`), before the preprocessing
+  options apply, and selects the code model (`CUnit.codeModelOf`), whose
+  code is the same at every level for one elaborated unit. -/
   pie : Option Nat := none
   visibility : Visibility := .default
   functionSections : Bool := false

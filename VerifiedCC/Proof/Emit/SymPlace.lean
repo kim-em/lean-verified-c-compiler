@@ -242,13 +242,13 @@ theorem func_runIn {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
   rw [← (emit_ok_eq heo).2.1] at hs
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
   obtain ⟨b, base, hbu, hbj, hmem⟩ := our_piece hb hL hbs ho (emit_defs_strong heo) hj
-  let c := sctxOf (optsOf os u) fi fn (al fn)
+  let c := sctxOf (optsOf os u) (funcNames un) fi fn (al fn)
   let G := sized (prologue c.toFCtx fn.params ++ jumpTo (blockLabel (optsOf os u) fi fn.entry))
   let C := sized (blocksCode c 0 fn.blocks ++ trampsCode c 0 fn.blocks ++ [.label (endLabel (optsOf os u) fi)]) ++ post
-  have hdirs : o.sections[j].dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre) ++
-      ⟨.label (symLabel (optsOf os u) fn.name), 0⟩ :: (G ++ C) := by
+  have hdirs : o.sections[j].dirs = (⟨.label (startLabel (optsOf os u) .text), 0⟩ :: pre ++
+      sized (aliasCode (optsOf os u) fi fn)) ++ ⟨.label (symLabel (optsOf os u) fn.name), 0⟩ :: (G ++ C) := by
     rw [hd, emitFunc_eq]
-    simp only [G, C, c, sized_append, List.append_assoc, List.cons_append, sized_cons]
+    simp only [G, C, c, entryLabels, sized_append, List.append_assoc, List.cons_append, sized_cons]
     rfl
   have hp : ({ foreign := false, kind := o.sections[j].kind, base, dirs := o.sections[j].dirs } : Link.Piece) ∈ L.pieces :=
     hmem
