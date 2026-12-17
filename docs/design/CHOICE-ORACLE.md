@@ -42,7 +42,8 @@ parametrised by a choice record σ:
   needs the C17 undefined behaviour that lvcc defines.
 
 Decision 72(d) adopts this now and keeps the theorems at σ_gcc. Their
-widening to the runs of every sound σ is a later milestone (section 9).
+widening to the runs of sound records (section 9) is a later
+milestone.
 
 ## 2. What σ is, and what it is not
 
@@ -69,10 +70,11 @@ The table holds two rules:
 **Where σ is read.** σ is read only at witness selection: a runtime or
 startup rule that takes a transition, or admits an initial state,
 carries the premise `σ.f p o` for each choice it makes (`Step`, `CStep`,
-and the startup predicates of section 6). σ never appears in a premise
-that an undefined-behaviour rule negates, and structural relations
-(`Red`, `Plug`, `PlugRed`, `CallStep`, `AllocLocals`, `BindParams`, the
-contract and operation-validity checks) stay σ-free. `Step.exprUB` makes
+and the startup predicates of section 6). Apart from the one
+exception below, σ never appears in a premise that an
+undefined-behaviour rule negates, and structural relations (`Red`,
+`Plug`, `PlugRed`, `CallStep`, `AllocLocals`, `BindParams`, the contract
+and operation-validity checks) stay σ-free. `Step.exprUB` makes
 a covered redex (`RedInSlice`) undefined when no `Red` rule applies to it, so `Red` says which
 operations are defined, and σ restricts only which transition is taken.
 That includes undefined-behaviour transitions and the events they make
@@ -82,13 +84,17 @@ is read. An oracle that rejects every transition at some point therefore
 makes the source stuck, not undefined, and `Allowed`'s liveness excludes
 that (section 4).
 
-There is one exception: a definedness test that quantifies over
-placements. `Mem.Aligned` asks for alignment in every consistent
-placement; it ranges over the placements σ permits, so it reads σ only
-antitonically. Restricting σ makes it hold more often, so a restriction
-never adds undefined behaviour through a negation. At σ_gcc, which
-permits every placement, it is today's test. The same holds of the
-placement-quantified tests at startup (`StartupOK`). Both facts are PR 4
+The exception is a definedness test that quantifies over placements,
+wherever it sits. `Mem.Aligned` asks for alignment in every consistent
+placement; inside `Red` (through `Conv.ptrToPtr`), `RedUB.placed` and
+startup's `StaticExprUB`, it ranges over the placements σ permits, in
+its positive uses and under the negations of `Step.exprUB` and
+`StartupOK` alike. So `(int *)a` for an unrevealed `static char a[8]`
+reduces, and is not undefined, under a policy that aligns `a`. It reads σ
+only antitonically: restricting σ makes it hold more often, so a
+restriction never adds undefined behaviour through a negation. At
+σ_gcc, which permits every placement, it is today's test, on both paths.
+Ordinary outcome filters never enter a negated check. Both facts are PR 4
 lemmas. Any future test that reads σ needs the same antitonicity lemma,
 or it cannot read σ at all.
 
@@ -123,17 +129,17 @@ where docs/C-SEMANTICS.md uses N1570 numbering, it lists the exceptions.
 | `order.paramWrites` | 6.9.1p10, p11 | the parameters' writes in any order, each before a variably modified parameter's bound that reads it | **fixed**: declaration order |
 | `padding.store` | 6.2.6.1p6 and its footnote; 6.7.2.1p18 and Example 2 for a flexible array member | the padding bytes of a stored structure or union take unspecified values: any byte, or the source's byte as a whole-representation copy leaves it, pointer fragments included; in a byte shared with a named bit-field, only the padding bits free; for the bytes from a flexible array member's offset to the end, also the destination's old bytes, or indeterminate bytes | **partly fixed**: any integer byte for whole padding bytes; padding bits shared with a bit-field kept; the fragment-preserving and indeterminate outcomes excluded |
 | `padding.member` | 6.2.6.1p7 | after a store to a union member, the bytes outside that member that correspond to another member take any value, or keep theirs, fragments included | **fixed**: unchanged |
-| `padding.memberEnclosing` | 6.2.6.1p6 | a member store may change the padding of the enclosing structure or union, except the padding that 6.7.9p10 and p21 zero on an omitted subobject's implicit initialisation | **fixed**: unchanged |
+| `padding.memberEnclosing` | 6.2.6.1p6 | a member store may change the padding of the enclosing structure or union, except that the implicit initialisation of an omitted subobject leaves its padding zero (6.7.9p10, p21); a later member store into it is an ordinary member store | **fixed**: unchanged |
 | `padding.autoInit` | 6.2.6.1p6, p7; 6.7.9p9, p10, p21 | for an automatic structure or union with an initialiser list: any value for the padding and other-member bytes of an explicitly initialised subobject; zero padding for an omitted subobject; any value for unnamed bit-fields; for an omitted union, the bytes only another member covers keep any value | **fixed**: zero prefill for a declared object; for a compound literal, indeterminate bytes no step covers zeroed and earlier determinate bytes kept |
 | `padding.static` | 6.7.9p10, p19, p21, p9; 6.2.6.1p6, p7 | zero where p10 applies; any value for an explicitly initialised subobject's padding, for an initialised union's other-member bytes, and for unnamed bit-fields | **fixed**: zero throughout |
 | `atomic.weakCas` | 7.17.7.4p3, p4 | for a valid call (operands and orders valid, 7.1.4p1, 7.17.7.4p2; that check is σ-free and precedes the choice): with equal representations a weak operation succeeds or fails and a strong one succeeds; with unequal ones, both fail | all of them |
 | `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 with DR 260, DR 451 | apart from the 6.3.2.1p2 case (section 9), a character read of a never-written byte, or of a pointer object's own bytes once its pointee has died, yields any byte, and repeated reads with no write between may differ; a detached copy made while the pointee lived keeps the address byte | **partly fixed**, once the pre-PR-3 fix lands: a never-written byte chosen at the first read and kept; a dead pointer object's byte fixed to that byte of its address under the run's placement (rulings 17′, 27) |
-| `strings` | 6.4.5p7, 6.5.2.5p7 | string literals and const-qualified compound literals with equal elements distinct, or sharing storage where their overlapping elements agree (one object for equal ones, suffix or tail overlap otherwise), each keeping its own bounds (6.4.5p6), shared only for coinciding lifetimes | **fixed**: distinct (lvcc's choice; GCC may merge) |
+| `strings` | 6.4.5p7, 6.5.2.5p7 | string literals and const-qualified compound literals with equal elements distinct, or sharing storage where their overlapping elements agree (one object for equal ones, suffix or tail overlap otherwise), each keeping its own bounds (6.4.5p6) and its own storage duration (6.5.2.5p5: `(const char []){"abc"} == "abc"` may be true inside a function), the sharing valid while both live | **fixed**: distinct (lvcc's choice; GCC may merge) |
 | `inline` | 6.7.4p7 | per evaluation of a call of a function with an inline definition in the unit, direct or through a pointer: either definition | **fixed** per call position, for the whole execution (`c17-74`); a call through a pointer takes the external definition (ruling 25) |
 | `vlaSizeof` | 6.7.6.2p5 | a size expression in a `sizeof` operand whose value cannot affect the result: evaluated or not | **fixed**: the frontend's choice (`c17-119`) |
 | `order.vlaBounds` | 6.8p4, 6.5.2.2p10 | the bounds of one variably modified declarator, or of one inline type name, interleaved in any way, a called function's body running as a whole | **fixed**: each bound settled before the next, in the frontend's order |
 | `placement` | 6.2.4p2, 6.5.9p6 | any consistent placement of the blocks no premise pins | all of them; revealed blocks at their load addresses (`ImageMem`) |
-| `nan` | core C only: 5.2.4.2.2p3 with 6.2.6.1p1 (the format is the target's, 5.2.4.2.2p1; the IEEE operations are the dialect's own rules, docs/design/FLOATS.md, F7, not Annex F) | the sign and payload of a quiet NaN that an operation propagates from an operand, and of `fabs`, unary `-` and copies of a NaN, of which core C says only that the result is a NaN; the evaluation format is not a choice (5.2.4.2.2p9's `FLT_EVAL_METHOD` 0 applies at translation time too, by the footnote to 6.6p5) | the propagation points: all of them within the dialect's `Permitted` (FLOATS.md, F9), lvcc's narrowing; `fabs`, unary `-` and copies **fixed** to the dialect's exact operations. A NaN from an exceptional condition is not a choice (ruling 24) |
+| `nan` | core C only: 5.2.4.2.2p3 with 6.2.6.1p1 (the format is the target's, 5.2.4.2.2p1; the IEEE operations are the dialect's own rules, docs/design/FLOATS.md, F7, not Annex F) | the sign and payload of a quiet NaN that an operation propagates from an operand, and of `fabs` and unary `-` of a NaN, of which core C says only that the result is a NaN (a representation copy, `memcpy`, copies the bytes, 6.2.6.1p4, 7.24.2.1p2, and is no choice); the evaluation format is not a choice (5.2.4.2.2p9's `FLT_EVAL_METHOD` 0 applies at translation time too, by the footnote to 6.6p5) | the propagation points: all of them within the dialect's `Permitted` (FLOATS.md, F9), lvcc's narrowing; `fabs` and unary `-` **fixed** to the dialect's exact operations. A NaN from an exceptional condition is not a choice (ruling 24) |
 | `vaEnd` | 7.16.1.3p2 | `va_end`'s argument bytes kept or modified in any way (made indeterminate, or set to concrete bytes); its ended state independent of the bytes | **fixed**: made indeterminate (lvcc's choice; GCC keeps them) |
 
 `Permitted` also lets an operation on a signalling NaN return any result.
@@ -267,7 +273,8 @@ response covers every remaining aligned position. Even within one
 environment, two branches of one run can need different policies: if
 a placement-independent `choose()` returns 0, the program casts `a`
 (defined only at aligned placements), and if it returns 1, it calls such
-an `h()`. No single policy is live for both branches. `Allowed` is what
+an `h()`. No policy is live for both branches and also realises the
+defined cast execution, which needs an aligned address (6.3.2.3p7). `Allowed` is what
 `gcc_allowed` proves, and σ_gcc, which permits every placement, is live
 everywhere. Liveness is therefore not how the widening characterises
 S_std. Its characterisation is per run (section 9): a run belongs when
@@ -338,7 +345,10 @@ Two dialect rulings apply to those PRs:
   `iso9899:1999` on main and passes them to the frontend, which accepts
   them (PLAN.md), and they stay accepted: nothing in this design depends
   on refusing them. A valid C99 program means the same under the C17
-  semantics. A `-std=c99` unit gets the C17 semantics with its own
+  semantics, apart from the recorded C99-only departure (the
+  uninitialised `unsigned char` row of the table above, docs/C-SEMANTICS.md
+  `c17-127`); the external C99 bridge accounts for the editions'
+  differences. A `-std=c99` unit gets the C17 semantics with its own
   edition: PR 2 maps those spellings to `Profile.std = .c99`, and since
   every `C17.f` is the same at both editions today, only the
   edition-indexed contracts and the edition-gated rules tell them apart.
@@ -384,8 +394,7 @@ today's `Step`, `CStep`, `openInitA`, `closedInitA`, `InitMem` and
   resolution, each `ArgsMem` witness) is related to a refactored start
   at σ_gcc, and conversely;
 * the equivalence relates states through a projection that erases any
-  bookkeeping PR 4 adds (origin keys, the unstable-read cache, a ghost
-  placement), and is a bisimulation on related reachable states: from
+  bookkeeping PR 4 adds (origin keys, the unstable-read cache), and is a bisimulation on related reachable states: from
   related states, each labelled transition on either side has one with
   the same label on the other, to related states (on arbitrary states it
   fails, since today's rules accept inconsistent memories that the
@@ -566,8 +575,11 @@ instances lose nothing.
   closedness, a policy "some occurrence of this allocation site is at
   address A", for a site that allocates for ever, has a witness for
   every prefix (a later occurrence) and none for the whole run. σ_gcc
-  permits every placement, so its predicate is closed. A ghost placement
-  committed at startup is the alternative (section 11).
+  permits every placement, so its predicate is closed. Closedness is a
+  conjunct of `Sound`, so S_std's characterisation (section 9) has it
+  too. Committing one placement at startup is not an option: it would
+  fail the preservation bisimulation (section 5), since today's rules can
+  still reveal an unrevealed block at any consistent address later.
 
 `scripts/main-statements.txt` gains `VerifiedCCSpec.Correctness
 VerifiedCC.Main.GccChoiceStatement`, proved by `theorem gcc_choice :
@@ -652,7 +664,9 @@ alongside the external C99 bridge.
 
 **Widening (decision 72(d), option c).** The statements' source becomes
 S_std, C17's behaviour set for the unit's edition within the modelled
-domain: single-threaded hosted programs (an announced `.threadStart`
+domain: single-threaded programs in a hosted environment, as today:
+the primary theorem still covers open links, a library with no `main`
+included, and 5.1.2.2.1's `main` requirement applies at closed boot (an announced `.threadStart`
 event is an environment violation today, `VerifiedCCSpec/C/Env.lean`,
 and a contract that lets thread creation succeed unannounced is outside
 the domain) and the constructs the semantics covers, with the theorem
@@ -666,7 +680,18 @@ each `E`, S_std consists of:
   with `Sound stdOf σ` that permits all of its choices; a run that ends
   stuck counts only where `Choice.top` has no `Live` step from its final
   state either, so that a restrictive σ adds no stuck behaviour
-  (liveness is not used: section 4's `choose()` example has no live σ);
+  (liveness is not used: in section 4's `choose()` example no live σ
+  realises the defined cast execution);
+* runs that idle for ever at a pending call (`Step.envIdle`,
+  `Step.asmIdle`) are kept as today: where the contract forbids
+  divergence (`Contract.diverge` false, as for `_Exit`, 7.22.4.5p2), such
+  a run is the environment's violation of the infinite execution,
+  modelled as a silent divergence that only a silently diverging target
+  matches (`Step.envIdle`'s documentation). A conforming environment
+  never takes it, so it adds no C17 behaviour, and the C17-equivalence
+  claim is over the runs that keep the contracts' divergence
+  obligations; the bridge relates S_lvcc and S_std on the same runs,
+  with the same treatment on both sides;
 * the C17 undefined behaviour that lvcc defines, made undefined again
   (section 2), replacing, not joining, the continuation at its first
   strict UB point: a run that reaches one goes `wrong` there and has no
@@ -699,8 +724,10 @@ predicate for S_std, and the bridge relates initial states as well as
 steps. The milestone:
 
 * adds the rules for the outcomes σ_gcc excludes (the **fixed** and
-  **partly fixed** rows of section 3), so that S(σ) is complete at every
-  sound σ;
+  **partly fixed** rows of section 3), so that the rules implement every
+  admissible outcome; completeness concerns the per-run set above, not
+  every sound σ (one that refuses both inline bodies is sound and has no
+  start);
 * proves progress for every σ live in the environment (section 7);
 * restates the theorems against S_std. Their proofs factor through
   S_lvcc ⊑ S_std, with no rewrite of the simulation proofs.
@@ -721,7 +748,8 @@ these today.
 
 **Pinned placements (decision 72(e), issue #29).** Today `ImageStart`
 fixes the addresses of the revealed blocks only. A block of an
-internal-linkage object stays unrevealed, and a placement may put it
+internal-linkage object that is unrevealed at startup (not reachable
+from an exported object) stays unrevealed, and a placement may put it
 anywhere consistent, not where the image has it. The work:
 
 * `C.InitMem` takes placement constraints, the `pins` that
@@ -775,7 +803,7 @@ it should meet:
   dead block's address legitimises nothing about the dead block (ruling
   17′); the widening also admits unstable bytes for the original pointer
   object after its pointee dies (ruling 27);
-* in `S_std`, indeterminacy propagates through copies and arithmetic
+* in `S_std`, indeterminacy propagates through assignment and arithmetic
   (DR 451: `a[0] = a[0]`, `a[0] += 0`);
 * non-character reads of never-written objects are out of scope
   (section 11).
@@ -824,8 +852,8 @@ and each PR chooses its fixtures, reviewed there.
    3, the `C17.*` freedoms, `C.Choice.gcc`, and `C.Allowed.Sound` with its
    proof for σ_gcc. No rule reads σ yet, and the statements are
    unchanged. Test kinds: direct relation properties (σ_gcc permits its
-   outcome and rejects each distinct exclusion its row states; `C17.f`
-   permits the alternatives and rejects each exclusion; a relation
+   outcome and rejects the alternatives it excludes; `C17.f` permits
+   those alternatives and rejects the outcomes C17 itself excludes; a relation
    characterisation or exhaustive finite check where a claim is
    universal). These are the mutation targets of the new definitions.
 4. **TRUSTED: the semantics at σ** (waits for Kim). Obligations:
@@ -867,8 +895,9 @@ Field and plumbing decisions:
   `stdOf`. Points carrying their unit's verified edition are the
   alternative.
 * How σ reaches the rules (PR 4): as an argument or through a context.
-* The placement predicate's closedness (PR 4): stated directly in
-  `Allowed`, or a ghost placement committed at startup.
+* How `Sound`'s closedness conjunct is stated (PR 3, PR 4); any
+  alternative formulation must give a whole-run witness under the same
+  assumptions and stay inside `Sound`.
 * The exact `C17.f .c99` for each field, from the C99 citation table
   (PR 2, PR 3).
 * The representation of `padding.static`, a fixed choice.
@@ -906,9 +935,10 @@ Deferred mechanisms, each to the PR named:
   events; the `va_list` lifecycle by location and initialising
   activation, foreign ones included, with consumption following the list
   actually advanced through `va_list` parameter passes and `va_arg`
-  keeping today's checks; under an unstable oracle, a byte copy of a
-  never-written byte copying its indeterminacy or the observed value, as
-  the adopted DR 451 reading says; the frontend prerequisites of section
+  keeping today's checks; under an unstable oracle, whether a
+  representation copy (`memcpy`) of a never-written byte copies its
+  indeterminacy or the value it observes, under the adopted DR 451
+  reading (scalar assignment propagates indeterminacy, section 9); the frontend prerequisites of section
   9.
 * Non-character reads of never-written objects, which the
   indeterminate-read fix leaves as they are: the separate queued item
