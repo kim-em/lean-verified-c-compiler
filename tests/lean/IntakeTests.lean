@@ -161,6 +161,9 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- (String initialisers are outside the slice too, `slice.init`.)
 #guard (ids? "struct S { char s[4]; int b; }; int f(void) { struct S s = {.b = (s.s[0] = 'z', 1), .s = \"ab\"}; return s.s[0]; }").map
   (·.contains "slice.init-order") == some true
+-- The object's address passed to a call, which may write through it.
+#guard ids? "struct A { int x; }; struct S { struct A a; int b; }; int set(int *p); int f(void) { struct S s = {.b = set(&s.a.x), .a = {}}; return s.a.x; }" ==
+  some ["slice.init-order"]
 -- No value names the object: accepted.
 #guard ids? "int g(void); int f(void) { int a[4] = {g()}; return a[0]; }" == some []
 #guard ids? "struct S { int m, n; }; int f(int n) { struct S s = {.n = n}; return s.m; }" == some []
@@ -635,16 +638,25 @@ private def setS : Expr :=
   .mk (.comma (.mk (.assign (.mk (.member (.mk (.var (.local "s")) intQ .lvalue (at_ "t.c")) 0 0) intQ .lvalue (at_ "t.c"))
       i0) intQ .rvalue (at_ "t.c")) (zeroAt 6)) intQ .rvalue { file := "t.c", line := 1, col := 5, offset := 5 }
 
+/-- `set(&s)` at byte offset 5: a call (a side effect) whose argument
+names `s`. -/
+private def callS : Expr :=
+  .mk (.call (.mk (.conv .functionDecay (.mk (.var (.global "set")) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue
+      (at_ "t.c")) #[.mk (.addrOf (.mk (.var (.local "s")) intQ .lvalue (at_ "t.c"))) intQ .rvalue (at_ "t.c")]
+    (.mk intQ [] false true)) intQ .rvalue { file := "t.c", line := 1, col := 5, offset := 5 }
+
 /-- A zero step (`.a = {}`) before a store whose value has a side effect
-naming `s` is refused, as is a string step after it; the same value
+naming `s` is refused (also when `s`'s address is a call's argument,
+`set(&s)`), as is a string step after it; the same value
 initialising another object `t`, or with no zero or string step, is
 accepted (`int a[4] = {f()};`: no value can reach the zero steps). -/
 theorem init_order_names_rejected :
     (idsOf (checkInitOrder "s" #[.zero #[.member 0 0], .store #[.member 0 1] setS]).rejections,
       idsOf (checkInitOrder "s" #[.store #[.member 0 0] setS, .string #[.member 0 1] #[97, 98] 2]).rejections,
       idsOf (checkInitOrder "t" #[.zero #[.member 0 0], .store #[.member 0 1] setS]).rejections,
-      idsOf (checkInitOrder "s" #[.store #[.member 0 1] setS]).rejections) =
-    (["slice.init-order"], ["slice.init-order"], [], []) := by
+      idsOf (checkInitOrder "s" #[.store #[.member 0 1] setS]).rejections,
+      idsOf (checkInitOrder "s" #[.zero #[.member 0 0], .store #[.member 0 1] callS]).rejections) =
+    (["slice.init-order"], ["slice.init-order"], [], [], ["slice.init-order"]) := by
   decide +kernel
 
 theorem fun_align_rejected :

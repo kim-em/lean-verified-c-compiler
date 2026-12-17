@@ -28,6 +28,7 @@ Compound literals:
   order, 6.7.9p23), `lit_write_waits`, `lit_write_first` (the writes in
   list order, 6.7.9p19, each once its value is held),
   `lit_separate_not_shared` (two `i++` written separately: each evaluated),
+  `lit_hold_keeps_held` (a value held before stays),
   `lit_range_once` (a GNU range's value evaluated once and held for each
   of its elements, as GCC does);
 * `lit_reeval_multi_starts`, `lit_reeval_keeps_later`,
@@ -435,6 +436,23 @@ theorem lit_separate_not_shared (v : Val) (fp : Footprint) :
     (slots_open (slots_open slots_nil))
   have hne : incAt 25 ≠ incAt 20 := by simp [incAt]
   have e : litHold v (incAt 20) sepSteps.toList [op1 int2Ty, op1 int2Ty] = [.val v [], op1 int2Ty] := by
+    simp [litHold, sepSteps, hne]
+  rw [e] at h; exact h
+
+/-- **Holding a value keeps a value held before**: in `(int[2]){i++,
+i++}` with the second `i++`'s value `w` held first, the first's value
+`v`, evaluated next, is held for element 0 and `w` stays for element 1
+(`litHold`), so both are then written in list order (6.7.9p23: the
+second may be evaluated first). -/
+theorem lit_hold_keeps_held (v w : Val) (fp : Footprint) :
+    Red (XL int2Ty) (.op (litN sepSteps) int2Ty
+        [.op (litN ⟨[.store #[.element 0] (incAt 20)]⟩) int2Ty [.val v fp], op1 int2Ty, .val w []]) litMem
+      (.op (litN sepSteps) int2Ty [.val .void fp, .val v [], .val w []]) litMem := by
+  have h := Red.litHold (X := XL int2Ty) (x := litName) (ty := int2Ty) (steps := sepSteps) (path := #[.element 0])
+    (e := incAt 20) (v := v) (fp := fp) (m := litMem) (hs := [op1 int2Ty, .val w []])
+    (slots_open (slots_val slots_nil))
+  have hne : incAt 25 ≠ incAt 20 := by simp [incAt]
+  have e : litHold v (incAt 20) sepSteps.toList [op1 int2Ty, .val w []] = [.val v [], .val w []] := by
     simp [litHold, sepSteps, hne]
   rw [e] at h; exact h
 

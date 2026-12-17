@@ -3772,8 +3772,8 @@ steps through `zeroParts`, now gone): `cl-zero-split` got a new hunk,
 put the list out of layout order when a value may have a side effect or
 read an object (`Slice.checkInitOrder`, until lean-c-frontend#166):
 `s1-init-order`, `s1-init-order-pure`, `s1-init-order-adjacent`,
-`s1-init-order-steps`, `s1-names-local-var` and `s1-names-local-comma`
-(`Expr.namesLocal`) and `s1-reads-nothing-float` were added. Removed with what they mutated: `m4v-init-order`,
+`s1-init-order-steps`, `s1-names-local-var` and `s1-names-local-comma`,
+`s1-names-local-call` (`Expr.namesLocal`) and `s1-reads-nothing-float` were added. Removed with what they mutated: `m4v-init-order`,
 `i123-mixed-store-order`, `i123-mixed-zero-order`,
 `m4sv-initstore-volwrite-self` (the `VolWrite` premises), `m4sv-volwrite-agg`
 (`VolWrite`), `str-volstep-string` (`volStep`), `sg-range-order`
@@ -3798,5 +3798,6 @@ their named tests.
 | `s1-init-order-steps` | Frontend/Slice | Slice.checkInitOrder: a value with a side effect naming the object, with a zero or string step, is in the slice | tests/lean/IntakeTests `init_order_names_rejected` | |
 | `s1-reads-nothing-float` | Frontend/Slice | Slice.ExprNode.readsNothing: a floating constant is taken to read memory | tests/lean/IntakeTests `init_order_float_consts` | the floats-slice guards |
 | `s1-names-local-var` | Frontend/Slice | Slice.ExprNode.namesLocal: a local's name is not taken for the object being initialised | tests/lean/IntakeTests `init_order_names_rejected` | |
+| `s1-names-local-call` | Frontend/Slice | Slice.ExprNode.namesLocal: a call's arguments are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | the `set(&s.a.x)` guard |
 | `s1-names-local-comma` | Frontend/Slice | Slice.ExprNode.namesLocal: the operands of a binary operator, a comma among them, are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | |
 | `cl-zero-agg-foot` | C/Expr | Red.litZeroAgg: the zero step of a structure or union leaves its writes out of the footprint | C/SemTestsCompLit `lit_zero_split` | |
