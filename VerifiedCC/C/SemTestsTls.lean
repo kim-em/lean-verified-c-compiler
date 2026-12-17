@@ -55,11 +55,10 @@ pinned frontend):
   and one's end leaves the other's (`two_threads_exit_one`);
 * allocation: a thread's start allocates fresh instances, all born at
   its start (`allocTls_fresh`, `allocTls_twice`, `threadStart_LV`), of
-  thread-local objects only (`allocTls_not_tls`), when some placement
-  can hold them (`threadStart_placed`; `threadStart_room_beyond`, issue #309)
-  and the
-  tick is unused (`threadStart_tick_used`) and no block is at the
-  allocation cursor or after (`threadStart_cursor_used`), unshared even for an
+  thread-local objects only (`allocTls_not_tls`); for when a thread
+  starts, see `ThreadStart` (`threadStart_placed`,
+  `threadStart_room_beyond`, issue #309; `threadStart_tick_used`,
+  `threadStart_cursor_used`); unshared even for an
   exported object (`threadStart_exported_unshared`), holding
   the initialiser whatever the main thread's instance now holds
   (`threadStart_after_change`);

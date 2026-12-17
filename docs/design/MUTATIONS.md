@@ -3626,8 +3626,7 @@ floating values at the boundary now concern `long double` only
 `flt-retoutub-indet` above mutate the narrowed rules and their tests use
 `long double`; the four `flt-callinflt-*` mutations went with
 `Step.callInFltUB`, and the test `callIn_unreadable_no_ub` with them
-(`callIn_flt_no_ub` now covers an unreadable callback whose operations
-are `EnvOps`). Each new mutation is killed by a definitions-only
+(see `callIn_flt_no_ub`). Each new mutation is killed by a definitions-only
 test in `VerifiedCC/C/SemTestsFloat.lean`; run once (`-j 8`, with the
 ten older ones whose hunks or tests changed, and `flt-callin-bad`,
 `flt-readable-len`, `flt-callub-out`): all killed in their named tests
@@ -5674,9 +5673,8 @@ was run once and killed by its named test.
 
 ## Objects that cannot be placed below the bound (issue #309)
 
-See the rows. Requiring one past the end strictly below the bound is
-rejected by `Block.fits_of_le` in the memory model itself, so it has no
-row.
+See the rows. For the `Block.Fits` endpoint, see `Block.fits_of_le`,
+which has no row.
 
 | Mutation | File | Change | Designated test | Also rejected by |
 |---|---|---|---|---|

@@ -126,8 +126,7 @@ theorem ptr_compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
 
 /-- Every step from `.wait` to `.wrong` has its event (PLAN.md, *The
 correctness theorems*: undefined behaviour after the trace prefix that
-includes it); the rules are the proof's cases (`Step.callInUB`,
-`extRetNoreturnUB`, `asmStoreUB`, `asmRetVolUB`, `envPlaceUB`). -/
+includes it); see the proof's cases. -/
 theorem callIn_ub_has_event (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (l : Option Event)
     (h : Step L E log (.wait stk m) l .wrong) :
     (∃ f args ops, l = some (.callIn f args ops)) ∨ (∃ r ops, l = some (.extRet r ops)) ∨

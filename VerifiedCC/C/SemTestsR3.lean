@@ -362,7 +362,7 @@ theorem fragMem_consistent : Mem.Consistent fragMem (fun b => if b = 1 then 0x7F
     · simp [fragMem] at hb hb'; subst hb; subst hb'; simp [fragBlk, tgtBlk, blk0]
     · exact absurd rfl hne
 
-/-- `fragMem_consistent`'s placement is bounded, so it counts. -/
+/-- `fragMem_consistent`'s placement (see `Mem.placement_of_bounded`). -/
 theorem fragMem_placement : Mem.Placement fragMem (fun b => if b = 1 then 0x7FFFFFFC else 16) :=
   Mem.placement_of_bounded fragMem_consistent fun b blk hb => by
     by_cases h0 : b = 0

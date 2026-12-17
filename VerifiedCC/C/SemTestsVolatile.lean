@@ -423,7 +423,7 @@ theorem consistent2 {m : Mem} {pl : BlockId → Nat}
   · right; omega
   · exact absurd rfl hne
 
-/-- `consistent2`'s placement is bounded, so it counts (`Mem.Placement`). -/
+/-- `consistent2`'s placement (see `Mem.placement_of_bounded`). -/
 theorem placement2 {m : Mem} {pl : BlockId → Nat}
     (h : ∀ b bk, m.blocks b = some bk → (b = 0 ∨ b = 1) ∧ bk.size ≤ 8 ∧ pl b % bk.align = 0 ∧ 0 < pl b ∧
       pl b + bk.size ≤ Mem.addrBound ∧ ∀ a, bk.addr = some a → pl b = a)
@@ -581,7 +581,7 @@ theorem consistent16 : (mem).Consistent (fun _ => 16) := by
       · simp [mem, h'] at hb'
     · simp [mem, h] at hb
 
-/-- `consistent16`'s placement is bounded, so it counts. -/
+/-- `consistent16`'s placement (see `Mem.placement_of_bounded`). -/
 theorem placement16 : (mem).Placement (fun _ => 16) :=
   Mem.placement_of_bounded consistent16 fun b bk hb => by
     by_cases h : b = 0

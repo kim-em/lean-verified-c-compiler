@@ -344,7 +344,7 @@ theorem matObj_consistent : matObj.Consistent (fun _ => 16) := by
       · simp [matObj, mem1, hb'] at h'
     · simp [matObj, mem1, hb] at h
 
-/-- `matObj_consistent`'s placement is bounded, so it counts. -/
+/-- `matObj_consistent`'s placement (see `Mem.placement_of_bounded`). -/
 theorem matObj_placement : matObj.Placement (fun _ => 16) :=
   Mem.placement_of_bounded matObj_consistent fun b blk h => by
     by_cases hb : b = 0

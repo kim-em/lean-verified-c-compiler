@@ -16185,10 +16185,8 @@ MUTATIONS += [
 ]
 
 
-# --- Issue #309: an object that cannot be placed below the bound. Only the
-# bounded placements count while any exists (Mem.Placement), at each of the
-# three sites that read a placement; the zero initialisation of a volatile
-# object with no address left is undefined.
+# --- Issue #309: an object that cannot be placed below the bound; see
+# docs/design/MUTATIONS.md, *Objects that cannot be placed below the bound*.
 C_TESTS_PLACE = "VerifiedCC/C/SemTestsPlacement.lean"
 C_TESTS_DEEP = "VerifiedCC/C/SemTestsDeep.lean"
 MUTATIONS += [

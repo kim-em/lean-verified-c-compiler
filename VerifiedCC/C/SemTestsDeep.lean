@@ -118,8 +118,8 @@ theorem reveal_below_bound {m m' : Mem} {pl : BlockId → Nat} {b : BlockId} {bl
 
 /-- **In a memory with a consistent placement, a block pointer's
 `PtrToInt` result is at most the bound** (see `Mem.Consistent`,
-`Mem.PtrToInt`), one past the end included (C17 6.5.6p8), so it is
-representable as a `long` (6.3.2.3p6). -/
+`Mem.PtrToInt`), one past the end included (C17 6.5.6p8); for the
+x86-64 `InRange`, see `SemTestsR3.long_ptrToInt_defined`. -/
 theorem ptrToInt_below_bound {m m' : Mem} {pl : BlockId → Nat} {b : BlockId} {blk : Block} {off : Nat}
     {v : BitVec 64} (hc : Mem.Consistent m pl) (hb : m.blocks b = some blk) (h : m.PtrToInt (.blk b off) m' v) :
     ∃ a, v = BitVec.ofNat 64 (a + off) ∧ a + blk.size ≤ Mem.addrBound ∧ a + off ≤ Mem.addrBound := by
@@ -471,7 +471,7 @@ theorem rc_unbounded : ¬ ∃ pl, Mem.Consistent mRc pl ∧ Mem.Bounded mRc pl :
   simp only [rcL, rcH, rcX, rcY, Mem.addrBound] at p0 p1 q2 q3 d20 d21 d30 d31 d23 b2 b3
   omega
 
-/-- `x` at 8, `y` above the bound. -/
+/-- `x` at 8, `y` at `Mem.addrBound`. -/
 def plRc (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then 16 else if b = 2 then 8 else Mem.addrBound
 
 theorem rc_valid8 : mRc.ValidAddr 2 rcX 8 := by
@@ -485,7 +485,7 @@ theorem rc_valid8 : mRc.ValidAddr 2 rcX 8 := by
   · rcases b with _ | _ | _ | _ | b <;> rcases b' with _ | _ | _ | _ | b' <;>
       simp [mRc] at hb hb' hne <;> subst hb hb' <;> simp [plRc, rcL, rcH, rcX, rcY, Mem.addrBound]
 
-/-- `mRc` with `x` revealed at 8 and exposed, shared or not. -/
+/-- The blocks of `mRc`, with `x` revealed at 8 and exposed, shared or not. -/
 def RcBad (m : Mem) : Prop :=
   m.blocks 0 = some rcL ∧ m.blocks 1 = some rcH ∧
     (∃ s, m.blocks 2 = some { rcX with addr := some 8, exposed := true, shared := s }) ∧
@@ -525,7 +525,7 @@ theorem rcBad_step {m m₁ : Mem} (h : RcBad m) (hs : Mem.ExposeStep [] m m₁) 
     · cases hshare with | mk hrv _ => exact absurd ⟨_, _, hrv⟩ (rcBad_no_reveal ⟨h0, h1, ⟨s, h2⟩, h3, h4⟩)
     · rw [h4 (b + 1 + 1 + 1 + 1) (by omega)] at hb; cases hb
 
-/-- No `ExposeClosure` from an `RcBad` memory. -/
+/-- No `ExposeClosure []` from an `RcBad` memory. -/
 theorem rcBad_no_closure {m m₃ : Mem} (h : RcBad m) (hc : m.ExposeClosure [] m₃) : False := by
   revert h
   induction hc with
@@ -719,8 +719,7 @@ theorem mFr8_no_expose : ¬ ∃ m₁, mFr8.ExposeFrags [.frag (.blk 2 0) 0] m₁
   | fragDead hnl => exact hnl ⟨alBlk, rfl, rfl⟩
   | other h => exact h _ _ rfl
 
-/-- **In `mFr8`, a read of 1 at `2 ^ 47 - 8`, the low byte of the shared
-fragment of block 2's pointer, is not `.wrong`** (see
+/-- **In `mFr8`, a read of 1 at `2 ^ 47 - 8` is not `.wrong`** (see
 `EnvPlaceFail.readExpose`; mutant `rf-envplace-expose-byte`). -/
 theorem env_read_expose_wrong_byte (log : List Event) (c : ExprCont) (k : Cont) (a : Act) :
     ¬ Step SemTests.L2 {} log (.wait [gFrame c k a] mFr8) (some (.envStep [.read (Mem.addrBound - 8) 1])) .wrong := by
@@ -819,7 +818,7 @@ theorem ch_unbounded {m : Mem} (h1 : m.blocks 1 = some chH) (h4 : m.blocks 4 = s
 def plCh (b : BlockId) : Nat :=
   if b = 0 then 1 else if b = 1 then 24 else if b = 2 then 8 else if b = 3 then 16 else Mem.addrBound
 
-/-- The placement with `x` at 12, `y` and block 4 above the bound. -/
+/-- The placement with `x` at 12, `y` at `Mem.addrBound` and block 4 above it. -/
 def plBad (b : BlockId) : Nat :=
   if b = 0 then 1 else if b = 1 then 24 else if b = 2 then 12 else if b = 3 then Mem.addrBound
     else Mem.addrBound + 16

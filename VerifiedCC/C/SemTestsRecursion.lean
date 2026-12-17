@@ -9,12 +9,11 @@ import VerifiedCC.C.SemTestsCompoundCall
 # Tests: unbounded recursion runs for ever (issue #309)
 
 `unsigned f(unsigned n) { return f(n + 1u); }` (docs/design/RESOURCE-FAULT.md,
-example A). In C17's abstract machine it runs for ever; before issue #309
-the source semantics made it undefined once its live parameters filled
-`2 ^ 47` bytes. `recursion_diverges`: from any activation's start whose
-memory satisfies `Inv`, the source has an infinite silent execution
-(`Behaves … (.diverge [])`, one witness; that every execution diverges
-is #350). `recursion_diverges_from_call` is that for one synthetic
+example A). In C17's abstract machine it runs for ever.
+`recursion_diverges`: from any activation's start whose memory
+satisfies `Inv`, the source has an infinite silent execution
+(`Behaves … (.diverge [])`, one witness; for what #350 adds, see
+docs/design/RESOURCE-FAULT.md, section 5). `recursion_diverges_from_call` is that for one synthetic
 activation (`mCall`), not an accepted environment call (see
 `Step.callIn`'s `CallInTarget`: `mCall`'s `f` is not revealed).
 

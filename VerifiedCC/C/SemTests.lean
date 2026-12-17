@@ -402,8 +402,7 @@ theorem consistent_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ 
       · simp [mem1, h'] at hb'
     · simp [mem1, h] at hb
 
-/-- The placement of `consistent_one` is bounded, so it counts
-(`Mem.Placement`). -/
+/-- The placement of `consistent_one` (see `Mem.placement_of_bounded`). -/
 theorem placement_one (blk : Block) (a : Nat) (h₁ : a % blk.align = 0) (h₂ : 0 < a) (h₃ : a + blk.size ≤ Mem.addrBound)
     (h₄ : ∀ x, blk.addr = some x → a = x) : Mem.Placement (mem1 blk) (fun _ => a) :=
   Mem.placement_of_bounded (consistent_one blk a h₁ h₂ h₃ h₄) fun b blk' hb => by

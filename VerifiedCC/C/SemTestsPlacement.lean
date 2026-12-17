@@ -6,7 +6,7 @@ import VerifiedCCSpec.C.Env
 import VerifiedCCSpec.C.Args
 
 /-!
-# Tests: only bounded placements count while any exists (issue #309)
+# Tests: `Mem.Placement` (issue #309)
 
 For which placements count, see `Mem.Placement`. Tests, by site:
 
@@ -64,8 +64,8 @@ macro "mem_cases" : tactic => `(tactic|
 /-! #### Two holes: a reveal cannot take the hole another block needs -/
 
 /-- Revealed blocks fill `[9, 2 ^ 32)` and `[2 ^ 32 + 8, 2 ^ 47)`. `x`
-(block 2, four bytes aligned to 4) fits at 4, and `y` (block 3, eight
-bytes aligned to 8) only at `2 ^ 32`. -/
+(block 2, four bytes aligned to 4) and `y` (block 3, eight bytes aligned
+to 8) are unrevealed. -/
 def mTwo : Mem :=
   memOf [rblk 9 (2 ^ 32 - 9), rblk (2 ^ 32 + 8) (2 ^ 47 - (2 ^ 32 + 8)), ublk 4 4, ublk 8 8]
 
@@ -166,7 +166,7 @@ theorem cmp_high_then_reveal : mCmp.PtrEq (.blk 0 0) high false ∧
 /-! #### An environment allocation into the hole a local needs -/
 
 /-- Revealed blocks fill `[1, 8)` and `[24, 2 ^ 47)`; `x` (block 2, eight
-bytes aligned to 8) needs 8 or 16. -/
+bytes aligned to 8) is unrevealed. -/
 def mEnv : Mem := memOf [rblk 1 7, rblk 24 (2 ^ 47 - 24), ublk 8 8]
 
 /-- The memory with an environment block of 8 bytes (block 3). -/
@@ -216,7 +216,7 @@ theorem env_alloc_hole_invalid (blk : Block) : ¬ mEnvA.ValidAddr mEnv.next blk 
   simp only [ublk, rblk, envBlk, Mem.addrBound] at a2 d0 d1 d3 bd
   omega
 
-/-! #### Allocations that are not the units' own keep the bound (`Mem.KeepsBound`)
+/-! #### Allocations that are not the units' own (`Mem.KeepsBound`)
 
 See `Mem.KeepsBound`, `EnvOps.alloc`, `EnvBadOps.allocBad` and
 `ArgsMem.mk`. -/
@@ -243,8 +243,8 @@ theorem one_hole {m : Mem} {i j : BlockId} {bi bj : Block} (h0 : m.blocks 0 = so
   simp only [rblk, Mem.addrBound] at di0 di1 dj0 dj1 bi' bj'
   omega
 
-/-- The hole `[8, 16)` and a live eight-byte local `x` (block 2) that
-needs it. -/
+/-- The hole `[8, 16)` and a live unrevealed eight-byte local `x`
+(block 2). -/
 def mF : Mem := memOf [rblk 1 7, rblk 16 (2 ^ 47 - 16), ublk 8 8]
 
 def plF (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then 16 else 8
@@ -331,9 +331,7 @@ theorem argv_keeps_bound : ¬ ∃ m' b, ArgsMem mF [] m' b := by
     (by simp [Mem.allocArg, Mem.update, mF, memOf]) (by simp [Mem.allocArg, Mem.update, mF, memOf]) h3
     (by decide) (by decide) (by decide) (by decide) (by decide) rfl rfl rfl rfl ⟨pl', hc', hb'⟩
 
-/-! #### Beyond a bounded memory, every consistent placement counts
-
-`mU` has no bounded placement (see `Mem.Placement`). -/
+/-! #### A memory with no bounded placement (`mU_unbounded`; see `Mem.Placement`) -/
 
 def plU (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then 16 else if b = 2 then 8 else 2 ^ 47 + 8
 
@@ -375,7 +373,7 @@ theorem unbounded_misaligned : ¬ mU4.Aligned (.blk 2 0) 8 := by
 /-! #### An over-aligned access that the bound forces -/
 
 /-- Revealed blocks fill `[1, 8)` and `[16, 2 ^ 47)`; `x` (block 2, eight
-bytes aligned to 4) fits only at 8. -/
+bytes aligned to 4) is unrevealed. -/
 def mAl : Mem := memOf [rblk 1 7, rblk 16 (2 ^ 47 - 16), ublk 8 4]
 
 def plAl (b : BlockId) : Nat := if b = 0 then 1 else if b = 1 then 16 else 8

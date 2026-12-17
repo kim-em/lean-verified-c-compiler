@@ -1456,9 +1456,9 @@ def immInfo : AsmInfo := mkInfo #[] #[iR]
 theorem hrs1 : ∀ {rs : List RExpr}, [some (RExpr.val (.int 0) [])] = rs.map some → rs = [.val (.int 0) []] := by
   intro rs hh; rcases rs with _ | ⟨_, _ | _⟩ <;> simp at hh; subst hh; rfl
 
-/-- **Unrelated blocks are placed too, with operands**: with `z` not
-placed, an `asm` block with one register input (`immInfo`) under a contract asking that `z` have an
-address is not undefined: `asmUB` checks it in a complete placement. -/
+/-- **With `z` not placed, an `asm` block with one register input
+(`immInfo`) under a contract asking that `z` have an address is not
+`.wrong`** (see `Step.asmUB`, `Step.asmPlaceUB` and `pmem_reveal`). -/
 theorem asm_unplaced_operand_not_ub (log : List Event) (k : Cont) (a : Act) :
     ¬ Step L placedSpec log (.expr (.val (.int 0) []) (.asmOp immInfo #[] #[rv intTy] [none] 0) k a [] pmem)
       none .wrong := by

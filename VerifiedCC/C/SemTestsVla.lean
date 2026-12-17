@@ -81,8 +81,7 @@ for them.
   `alloca_freed_on_return`); a size of 0 gives a non-null pointer to a
   block of its own of one byte (`alloca_zero_unique`); for when it is
   undefined see `Step.allocaUB` (`alloca_huge_ub`, `alloca_fits_exactly`,
-  issue #309), as is an indeterminate one
-  (`alloca_indet_ub`); its operand's accesses are settled
+  `alloca_indet_ub`, issue #309); its operand's accesses are settled
   (`alloca_settles`); it survives leaving the scope of a VLA declared
   before it (`alloca_after_vla_exit`); the declaration the frontend used,
   the first of its name, decides (`alloca_first_decl`); its operand is
@@ -198,8 +197,7 @@ theorem consistent_spread (m : Mem) (hc : m.constraints = []) (h : Spread m) :
     · left; omega
     · right; omega
 
-/-- `consistent_spread`'s placement is bounded (below `2 ^ 41`), so it
-counts. -/
+/-- `consistent_spread`'s placement (see `Mem.placement_of_bounded`). -/
 theorem placement_spread (m : Mem) (hc : m.constraints = []) (h : Spread m) :
     Mem.Placement m (fun b => 1048576 * (b + 1)) :=
   Mem.placement_of_bounded (consistent_spread m hc h) fun b blk hb => by

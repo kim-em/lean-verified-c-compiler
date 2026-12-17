@@ -1188,10 +1188,10 @@ its boundary assumes of the other code in the process:
   trust is that this is the model's fault policy, not a C17 rule: C17
   sets no limit on the number of objects (5.2.4.1 gives minimum
   capabilities, and 6.5.2.2p11 requires recursive calls), and specifies
-  no exhaustion transition; the target's exhaustion is its witnessed
-  stack-guard fault after a source prefix. For the new R1b rules, see
-  docs/C-SEMANTICS.md, *Restrictions*, 1 (b) (issue #313; the legacy
-  per-placement rules, #375). The main theorems' statements need no change:
+  no exhaustion transition. For the target's exhaustion, see
+  `Open.Step.guard`; for when the theorems allow it, `Beh.Improves`. For
+  the rules of restriction 1, see `SemTestsRestriction1.table` (issue
+  #313; the legacy per-placement rules, #375). The main theorems' statements need no change:
   the target's addresses are a bounded consistent placement
   (`Bridge.MemInv.placement`, `MemInv.keepsBound`), and the statement
   text of `Correctness.lean` is unchanged (its dependency fingerprints

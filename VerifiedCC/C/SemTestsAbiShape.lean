@@ -104,9 +104,9 @@ theorem callIn_float_unread (L : Linked) (hT : L.target = T) (E : EnvSpec) {stk 
     cases h with
     | cons h _ => cases h
 
-/-- **Negative for `EnvRespOK`'s call-in payload** (see `OfAbiList`;
-issue #309): a call in with an `unread` argument is not `envPlaceUB`
-(with permitted operations, see `callIn_ptr_unread`). -/
+/-- **Negative for `EnvRespOK`'s call-in payload** (see `EnvRespOK`
+and `OfAbiList`; issue #309; with permitted operations, see
+`callIn_ptr_unread`). -/
 theorem callIn_unread_not_respOK (L : Linked) {stk m fa ops u d body} (q : QualType)
     (huniq : ∀ u' d' body', CallInTarget L m fa u' d' body' → u' = u ∧ d' = d ∧ body' = body)
     (_ht : CallInTarget L m fa u d body) (_hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)

@@ -611,7 +611,7 @@ theorem bounded_unrev_alloc (n a₀ a₁ : Nat) (h₀'' : a₀ + 4 ≤ Mem.addrB
         simpa [blk0] using h₀''
       · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at hb
 
-/-- `consistent_unrev_alloc`'s placement is bounded, so it counts. -/
+/-- `consistent_unrev_alloc`'s placement (see `Mem.placement_of_bounded`). -/
 theorem placement_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
     (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) :
     Mem.Placement (unrevUnitObj.alloc n 1 [] (.object true) .envHeap).1 (fun b => if b = 0 then a₀ else a₁) :=
