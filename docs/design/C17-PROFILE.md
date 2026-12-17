@@ -1233,7 +1233,8 @@ open; its branch has `tests/intake/reject/atomic-lock-free.c`).
   whose bytes the program overwrote while live is `wrong`, as is a
   pending call's later phase on it (C17 does not
   say whether the overwritten object still represents one, 7.1.4p1),
-  as is a call on a byte copy of one before an initialisation (7.26.1p4);
+  as is a call on a byte copy of one before an initialisation (7.26.1p4),
+  and a write into or end of one's storage while a call on it is pending;
   blocking, on #414, which relaxes it only if a real program needs it.
 - planned (milestone 10, #149): a successful `free`'s or `realloc(p, 0)`'s `errno` restore, `p` non-null,
   follows its allocator release, as in the pinned glibc, so the 7.22.3p2
