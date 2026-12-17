@@ -71,6 +71,13 @@ defined. An oracle that rejects every transition at some point therefore
 makes the source stuck, not undefined. `Allowed`'s liveness excludes
 that (section 4).
 
+There is one exception: a definedness test that quantifies over
+placements. `Mem.Aligned` asks for alignment in every consistent
+placement. It ranges over the placements σ permits, so it reads σ only
+antitonically. Restricting σ makes it hold more often, so a restriction
+can never add undefined behaviour through `Step.exprUB`'s negation. At
+σ_gcc, which permits every placement, it is today's test (section 6).
+
 **Places where the semantics is more defined than C17** are not σ fields
 either. An example is 6.3.2.1p2's uninitialised automatic objects whose
 address is never taken. Defining what C17 leaves undefined only restricts
@@ -96,17 +103,17 @@ C17's freedom.
 | Field | C17 freedom | Outcomes C17 allows | Today's semantics (σ_gcc) | Rules |
 |---|---|---|---|---|
 | `order.interleave` | 6.5p2, p3 (unsequenced subexpressions), 5.1.2.3p3 | any interleaving of unsequenced operands' steps | all of them: any position steps (`Plug`) | `Step.expr`, `Plug`, `PlugRed` |
-| `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2 (a side effect after its operands' value computations), 5.1.2.3p3 | the store made at once or deferred, as long as it comes before every evaluation that the assignment is sequenced before (at the latest, the next full expression); an indeterminately sequenced call in a sibling operand is not one of those, so in `(x = 1) + f()` the store may come after `f` returns (`order_call_reads_old`) | **partly fixed**: a scalar non-volatile store may be deferred (#229); an aggregate assignment and a simple volatile store are made at once (`Red.defer` excludes them) | `Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd` |
+| `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2 (a side effect after its operands' value computations), 5.1.2.3p3 | the store made at once or deferred, as long as it comes before every evaluation that the assignment is sequenced before (at the latest, the next full expression); for a simple assignment, an indeterminately sequenced call in a sibling operand is not one of those, so in `(x = 1) + f()` the store may come after `f` returns (`order_call_reads_old`); a read-modify-write (`++`, `--`, compound assignment) is a single evaluation with respect to such a call (6.5.2.4p2, 6.5.16.2p3), so the call never comes between its read and its store (in `x++ + f()` from 0, where `f` sets `x` to 10, the final value is 10 or 11, never 1; `RExpr.rmwOpen`) | **partly fixed**: a scalar non-volatile store may be deferred (#229); an aggregate assignment and a simple volatile store are made at once (`Red.defer` excludes them) | `Red.defer`, `Red.pendFire`, `Red.pendLift`, `Red.pendLiftSeqd` |
 | `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 (the read after the left operand's evaluation and after any call in the right operand) | the read made early, at its operation, or given up before a call | **partly fixed**: the early reads `Red.compoundRead` allows (#229); the others, among them a read of a pointer fragment, are made at the operation (docs/C-SEMANTICS.md, *Known imprecisions*) | `Red.compoundRead`, `Red.compoundHeld`, `Red.compoundDrop`, `RedUB.earlyRead` |
 | `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2 with 5.1.2.3p6 (the volatile accesses observable) | the volatile read at any point of the right operand's evaluation, between its sequenced subexpressions too (in `v += (a, b)` the read of `v` may come between those of `a` and `b`), except that a call in the right operand comes before the read (6.5.16.2p3, 6.5.2.2p10: the call does not split the operation, whose value needs its result); an unsequenced sibling's access before, between or after the read and the write | **fixed to GCC's** (decision 26): right operand first; read and write consecutive | `Step.volRMW`, `Step.volRMWUB`, `Step.volRMWReadConflictUB` |
 | `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 (a bit-field store's side effect and a compound assignment's read, like any other) | the store deferred as an ordinary store is; a compound assignment's read early or late, as `order.compoundRead` allows (so `u.a += (u.c = 1, 1)` on an overlapping union may give 1 or 2) | **fixed**: made at once, and a compound assignment reads last | `Red.bfAssign`, `Red.bfIncDec`, `Red.bfCompound` |
 | `order.init` | 6.7.9p23 (the initialiser expressions' evaluations indeterminately sequenced), with the footnote to p19 (an overridden initialiser need not be evaluated) | any order of the expressions' evaluations; an overridden initialiser evaluated or not | **fixed** for a declared object: each expression evaluated just before its store, in the frontend's step order; an overridden initialiser not evaluated (the frontend drops it, `Elab.Body.initList`, so the widening needs the frontend to keep it) | `Step.initV` and the initialiser walk |
-| `order.litInit` | 6.7.9p23 for a compound literal's initialiser (6.5.2.5p3: the initialiser list rules apply) | any order of the expressions' evaluations, each before its store | all of them: any pending initialiser may be evaluated and held before its write (`Red.litPick`, `lit_both_picks`) | `Red.litPick`, `Red.litEval`, `Red.litHold` |
+| `order.litInit` | 6.7.9p23 and the footnote to p19, for a compound literal's initialiser (6.5.2.5: 6.7.9's initialiser-list rules apply) | any order of the expressions' evaluations, each before its store; an overridden initialiser evaluated or not (in `(int[1]){[0] = ++i, [0] = 42}`, `i` may or may not change; the widening needs the frontend to keep it here too) | all of them: any pending initialiser may be evaluated and held before its write (`Red.litPick`, `lit_both_picks`) | `Red.litPick`, `Red.litEval`, `Red.litHold` |
 | `padding.store` | 6.2.6.1p6 (padding bytes take unspecified values when a structure or union is stored), p7 (bytes of other union members) | any byte value | all of them: any integer byte | `PadStore` |
 | `padding.member` | 6.2.6.1p7 (a store to a union member: the bytes that are outside that member and correspond to another member take unspecified values) | any byte value for those bytes only; the union's tail bytes that no member covers are not freed by p7 (6.2.6.1p6 is about stores of a whole structure or union) | **fixed**: unchanged | `Mem.Store` of a member |
 | `padding.memberEnclosing` | 6.2.6.1p6 (as docs/C-SEMANTICS.md, *Padding*, reads it: a member store may change the padding of the enclosing structure or union) | any value for the enclosing object's padding bytes | **fixed**: kept (a member store writes only the member's bytes) | `Mem.Store` of a member |
-| `padding.autoInit` | 6.2.6.1p6, p7 (an automatic structure or union with an initialiser list: its padding and other union members' bytes take unspecified values) | any value for those bytes | **fixed**: zero (`Step.initAgg` zeroes the object first) | `Step.initAgg` |
-| `atomic.weakCas` | 7.17.7.4 (the comparison is of memory contents, p3; a weak compare-exchange may fail spuriously) | when the representations compare equal (`AtomicSame`, bit patterns for floating types, so `+0.0` and `-0.0` differ), a weak operation succeeds or fails and a strong one succeeds; when they differ, both fail | all of them (`AtomicStep.casOk`, `AtomicStep.casFail`) | `AtomicStep.casOk`, `AtomicStep.casFail` |
+| `padding.autoInit` | 6.2.6.1p6, p7 (an automatic structure or union with an initialiser list: its padding and other union members' bytes take unspecified values) | any value for those bytes | **fixed**: for a declared object, zero (`Step.initAgg` zeroes the object first); for a compound literal, the indeterminate bytes no initialiser step covers are zeroed and determinate bytes from an earlier evaluation are kept (`Red.litStartAgg`) | `Step.initAgg`, `Red.litStartAgg` |
+| `atomic.weakCas` | 7.17.7.4 (the comparison is of memory contents, p3; a weak compare-exchange may fail spuriously) | when the representations compare equal (`AtomicSame`, bit patterns for floating types, so `+0.0` and `-0.0` differ), a weak operation succeeds or fails and a strong one succeeds; when they differ, both fail | all of them (`AtomicStep.casOk`, `AtomicStep.casFail`) | `AtomicStep.casOk`, `AtomicStep.casFail`, and the failure write-back's undefined behaviour (`AtomicUBSome.casFailBack`, through `Step.atomicUBSome`) |
 | `padding.static` | 6.7.9p10 (padding of an object, or a subobject, initialised implicitly: zero), p19 and p21 (omitted subobjects initialised implicitly, as for static storage), 6.2.6.1p6 (padding of an explicitly initialised structure or union: unspecified), 6.7.9p9 (unnamed members indeterminate), 6.2.6.1p7 (the bytes of a union's other members that are not padding: in `static union { unsigned char a; unsigned char b[2]; } u = { .a = 1 };`, `b[1]`) | per subobject: zero where p10 applies, any value where the subobject is explicitly initialised; any value for the other members' bytes of an initialised union | **fixed**: zero, as the frontend's data gives it | `InitBlock`, `InitMem` |
 | `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays) | distinct, or storage shared by literals whose overlapping elements agree, suffixes included; each literal keeps its own array, just long enough for its elements (6.4.5p6), so sharing storage never shares bounds (`"b" - 1` stays undefined when `"b"` sits inside `"ab"`) | **fixed**: distinct (`Mem.PtrEq.unknownNe`), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock` |
 | `placement` | 6.2.4p2 (an object's address is constant over its lifetime, nothing more), 6.5.9p6 (one past an object may equal the next object) | any consistent placement of the blocks no premise pins | all of them (`Mem.Consistent`); revealed blocks at their load addresses (`ImageMem`) | `Mem.Consistent`, `Mem.PtrEq.unknownMay`, `Mem.RevealMore`, `RedUB.placed` |
@@ -239,7 +246,11 @@ clause. Where C99's sequencing words differ from C11's (C99 has sequence
 points, while C11 has "sequenced before" and indeterminate sequencing in
 5.1.2.3p3, 6.5.2.2p10 and 6.7.9p23), the mapping records which reading
 the semantics takes. `C17.f .c99` may grow only where C99 provably
-leaves more freedom, and σ_gcc must stay within it (section 11).
+leaves more freedom, and σ_gcc must stay within it (section 11). Some
+fields have no ISO C99 counterpart, such as `atomic.weakCas`, since C99
+has no atomics. The table marks them as such. In a C99 unit their points
+arise only from extensions that the frontend's C99 dialect accepts, and
+those extensions keep the C11 freedom.
 
 **Edition-gated undefined behaviour reads `std` directly, not σ.**
 
@@ -395,23 +406,35 @@ The rest of the file is unchanged:
   until placement pinning (section 9). The startup fields (`strings`,
   `padding.static`, and `placement`'s startup constraints) are
   therefore consulted by no rule in PR 4. `placement`'s runtime choices
-  are gated in PR 4. These are every transition, ordinary or
-  undefined, whose outcome depends on a placement: the outcome of an
-  unspecified pointer comparison (`Mem.PtrEq.unknownMay`), a revealed
-  address (`Mem.RevealMore`), a pointer's integer value (`PtrToInt`),
-  and the undefined-behaviour rules that pick a placement
-  (`RedUB.ptrToIntRange`, `RedUB.placed`). Each such transition carries
-  its placement witness to a guard that σ permits that placement. The
-  definedness test of a placement-dependent operation is stated per
-  placement, without σ. An example is `Mem.Aligned`, which today checks
-  every consistent placement. The transition then evaluates the test
-  against the placement it selects. Undefined behaviour from a
-  misaligned placement is therefore reachable only through a placement σ
-  permits, and `Step.exprUB` cannot report it without such a witness. A σ
-  therefore cannot forbid a placement and still observe its equality or
-  address result, or reach undefined behaviour through it. These guards
-  are on the transitions. The negated definedness tests stay σ-free
-  (section 2). `InitMem` gives today's outcomes, which are σ_gcc's. A σ that
+  are gated in PR 4. These are every rule, in `Red`, `RedUB` or `Step`,
+  whose outcome depends on a placement or that picks a `Mem.RevealMore`
+  witness. They include:
+  * the outcome of an unspecified pointer comparison
+    (`Mem.PtrEq.unknownMay`);
+  * a revealed address (`Mem.RevealMore`) and a pointer's integer value
+    (`PtrToInt`);
+  * the undefined-behaviour rules `RedUB.ptrToIntRange` and
+    `RedUB.placed`;
+  * the direct `Step` rules `Step.volUB`, `Step.atomicUB`,
+    `Step.volRMWUB` and `Step.asmUB`.
+
+  Each such rule carries its placement witness to a guard that σ
+  permits that placement.
+
+  `placement` is a predicate on whole placements, fixed for the run, not
+  a choice made afresh at each point. Every guard asks for a placement
+  that σ permits and that is consistent with the memory's recorded
+  constraints. When a step relied on σ, a later step stays consistent
+  with it. For example, a cast succeeds because every placement σ
+  permits is aligned. A later conversion to an integer can then only
+  reveal an address from those placements, so the whole execution has a
+  placement consistent with 6.2.4p2.
+
+  Alignment and the other quantified tests read σ only antitonically
+  (section 2). At σ_gcc they are today's tests, so the steps are
+  unchanged. A σ therefore cannot forbid a placement and still observe
+  its equality or address result, or reach undefined behaviour through
+  it. `InitMem` gives today's outcomes, which are σ_gcc's. A σ that
   picks a different startup outcome is one at which no theorem is
   stated. The #29 PR, which changes `InitMem` in any case, makes
   `InitMem` and `Linked.strBlock` read these fields.
@@ -574,9 +597,19 @@ covers both, within this scope:
 * a non-character read of a never-written object is out of scope and
   stays as it is (section 11).
 
-Its tests are `u.c = 1;` followed by a read of `u.i` (for `union { char
-c; int i; }`), a read of a padding byte, and a character read of a
-never-written array. With it, σ_gcc's "kept"
+The unspecified bytes are chosen once and then kept. The store chooses
+them, as `PadStore` does, or a lazy representation keeps the first
+choice. That way two reads with no write between them agree (6.2.6.1p7
+makes the bytes unspecified at the store, not afresh at each read).
+
+Its tests are:
+
+* `u.c = 1;` followed by a read of `u.i` (for `union { char c; int i;
+  }`);
+* a read of a padding byte;
+* a character read of a never-written array;
+* two reads of `u.a[1]` after `u.c = 1` (for `union { unsigned char c;
+  unsigned char a[2]; }`), which must agree. With it, σ_gcc's "kept"
 outcome for `padding.member` and `padding.memberEnclosing` reads as an
 unspecified value, which C17 allows. The fix comes before PR 3, whose
 sound-half proof for σ_gcc needs it.
@@ -632,7 +665,9 @@ to keep.
    C17 relation. Each fixed field also gets a negative test: σ_gcc
    rejects every excluded alternative, such as the volatile RMW's read
    before the right operand. Without it, a σ_gcc that permitted every
-   outcome would pass. These tests are the mutation targets of the new trusted
+   outcome would pass. The relation tests also check that
+   `C17.order.store` rejects splitting a read-modify-write around a
+   sibling call (`x++ + f()`). These tests are the mutation targets of the new trusted
    definitions.
 4. **TRUSTED: the semantics at σ** (waits for Kim). It does the
    following:
@@ -650,8 +685,15 @@ to keep.
      suppresses the overflow for ever;
    * a placement test with an aligned-only test oracle: a `char *` to
      `int *` conversion whose unrevealed address may be aligned or
-     misaligned has no undefined-behaviour transition under that
-     oracle;
+     misaligned succeeds under that oracle and has no undefined-behaviour
+     transition (at σ_gcc it is undefined, as today);
+   * a test of a direct `Step` path: `Step.volUB` on a volatile `_Bool`
+     read whose revealed byte is 2 only under a placement the test oracle
+     forbids has no undefined-behaviour transition;
+   * a weak compare-exchange test with the existing
+     `cas_weak_readonly_ub` fixture (equal representations, read-only
+     `*expected`): under a success-only test oracle the `casFailBack`
+     undefined behaviour is absent;
    * makes the change to `Correctness.lean` in section 6 and adds
      `GccChoiceStatement`;
    * regenerates the statement-dependency goldens.
