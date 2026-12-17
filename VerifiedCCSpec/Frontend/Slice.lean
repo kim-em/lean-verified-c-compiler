@@ -1159,7 +1159,7 @@ def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Re
     | some (.ptr t), some (.ptr d) =>
       if t != .void && t.size < d.size then
         reject "slice.conv" loc
-          s!"a conversion from '{QualType.show e.ty}' to '{QualType.show dst}', a pointer type of a stricter alignment, from a pointer other than 'void *', is outside the slice (the semantics checks the destination's alignment, where C17 6.3.2.3p7 also defines the conversion back of a pointer that was not aligned; convert through 'void *')"
+          s!"a conversion from '{QualType.show e.ty}' to '{QualType.show dst}', from a pointer other than 'void *', to a pointee the intake's size check takes as larger, is outside the slice (see Slice.checkBackCast; convert through 'void *')"
       else ok
     | _, _ => ok
   | _, _ => ok

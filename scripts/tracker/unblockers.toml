@@ -466,7 +466,7 @@ unblocker = "provenance"
 
 [[rule]]
 code = "slice.conv"
-match = "a pointer type of a stricter alignment"
+match = "to a pointee the intake's size check takes as larger"
 unblocker = "bounds"
 
 [[rule]]

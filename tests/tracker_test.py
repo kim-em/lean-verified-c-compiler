@@ -251,10 +251,9 @@ check("classify: the #221 subobject-provenance refusals and void-pointer arithme
                        "outside the slice", rules) == "provenance"
       and gen.classify("slice.expr", "arithmetic on a 'void *' (a GNU extension) is outside the slice", rules)
       == "gnu-ext"
-      and gen.classify("slice.conv", "a conversion from 'pointer to unsigned char' to 'pointer to int', a pointer "
-                       "type of a stricter alignment, from a pointer other than 'void *', is outside the slice "
-                       "(the semantics checks the destination's alignment, where C17 6.3.2.3p7 also defines the "
-                       "conversion back of a pointer that was not aligned; convert through 'void *')", rules)
+      and gen.classify("slice.conv", "a conversion from 'pointer to unsigned char' to 'pointer to int', from a "
+                       "pointer other than 'void *', to a pointee the intake's size check takes as larger, is "
+                       "outside the slice (see Slice.checkBackCast; convert through 'void *')", rules)
       == "bounds"
       and gen.classify("slice.conv", "a pointer-to-pointer conversion from 'pointer to int' to 'pointer to "
                        "function' is outside the slice (only between pointer types of the slice, 'void *' "
