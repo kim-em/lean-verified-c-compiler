@@ -3861,7 +3861,12 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-vmtype-pointer` | Frontend/Slice | Slice.vmType: a pointer to a variably modified type is not variably modified | tests/lean/IntakeTests `vm_ptr_diff_fixed_rejected` | not measured |
 | `vla-atomic-ptradd-refused` | Frontend/Slice | Slice: an atomic addition to a pointer to a VLA is not refused as `slice.vla` | tests/lean/IntakeTests `vm_atomic_ptr_add_rejected` | not measured |
 | `vla-rmw-call-refused` | Frontend/Slice | Slice.checkFunction: a full expression with a VLA pointer update and a call is not refused | VerifiedCC/C/SemTestsVlaFrontend `frontend_vm_rmw_call_refused` | not measured |
-| `vla-lift-vm-ptr` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer arithmetic on a pointer to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |
+| `vla-lift-vm-ptr-add` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer addition on a pointer to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |
+| `vla-lift-vm-ptr-diff` | C/EvalOrder | liftThrough: a pending store is not lifted out of pointer subtraction on pointers to a VLA | VerifiedCC/C/SemTestsVla `vm_ptr_add_lifts_pend` | not measured |
+| `vla-early-sizeof-src` | C/EvalOrder | nodeEarlyOk: an unevaluated vlaSizeof fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
+| `vla-early-vm-ptr-src` | C/EvalOrder | nodeEarlyOk: unevaluated VLA pointer arithmetic fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
+| `vla-early-vm-op` | C/Expr | RExpr.earlyOk: an unfolded vlaSizeof fails the early-read check | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
+| `vla-early-stride` | C/Expr | RExpr.earlyOk: the element size of VLA pointer arithmetic is not checked before it is started | VerifiedCC/C/SemTestsVla `compound_early_past_vla` | not measured |
 | `vla-rmw-call-builtin` | Frontend/Slice | ExprNode.isCall: a builtin (sequenced as a call) does not count as a call | VerifiedCC/C/SemTestsVlaFrontend `frontend_vm_rmw_call_refused` | not measured |
 | `vla-rmw-effect-refused` | Frontend/Slice | Slice: the frontend's `p = p + e` for a VLA pointer is not refused when `e` may have a side effect | tests/lean/IntakeTests `vm_rmw_effect_rejected` | not measured |
 | `vla-decay-packed-refused` | C/Expr | decayExtent: a member asks the alignment its structure's layout gives it (packed layouts modelled, not refused) | VerifiedCC/C/SemTestsVla `packed_member_decay_natural` | not measured |

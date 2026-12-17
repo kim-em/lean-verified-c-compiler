@@ -740,7 +740,7 @@ theorem popcount_after_seq_no_unmarked_step (E : EnvSpec) (m' : Mem) :
       | defer _ _ hi => cases hi
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | compoundRead _ _ _ _ hcf =>
-        simp [RExpr.earlyOk, earlyOkList, liftThrough, liftSeqd, popNode] at hcf
+        simp [RExpr.earlyOk, earlyOkList, liftThrough, liftSeqd, popNode, vmKids] at hcf
     · cases hr
     · cases hr
     · unfold PlugRed at hp

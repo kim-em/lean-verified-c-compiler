@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsVolatile
+import VerifiedCC.C.SemTestsEvalOrder
 
 /-!
 # Regression tests of the C semantics: variable length arrays and `alloca`
@@ -936,6 +937,41 @@ theorem vm_ptr_add_lifts_pend (m : Mem) (st : PendStore) (v₁ v₂ : Val) (f₁
     Red ctxV (.op (.vmPtrDiff ptrE idxE sizeE) intTy [.pend st (.val v₁ f₁), .val v₂ f₂]) m
       (.pend st (.op (.vmPtrDiff ptrE idxE sizeE) intTy [.val v₁ f₁, .val v₂ f₂])) m :=
   ⟨.pendLift (i := 1) rfl rfl, .vmStride rfl, .pendLift (i := 0) rfl rfl⟩
+
+/-- `(g.i = 2, sizeof a)`, `a` a variable length array, unevaluated
+(the shape of `SemTestsEvalOrder.rhsE`). -/
+def rhsVla : Ast.Expr :=
+  SemTestsCharMember.rv (.comma (SemTestsCharMember.rv (.assign SemTestsEvalOrder.gI
+    (SemTestsCharMember.rv (.intConst 2) intTy)) intTy) (.mk (.vlaSizeof vlaTy sizeE) ulongTy .rvalue default)) intTy
+
+/-- An element size with a builtin left in it (not one the frontend
+gives, which reads only saved bounds): the early-read check does not
+pass it, before the size is started. -/
+def builtinSz : Ast.Expr := .mk (.builtin (.popcount 32) ⟨[sizeE]⟩ "" false) ulongTy .rvalue default
+
+/-- **A compound assignment may read early past a call-free node of a
+variable length array** (`Red.compoundRead`, `RExpr.earlyOk`): in
+`g.c += (g.i = 2, sizeof a > 0)` the read of `g.c` may come before the
+store of `g.i = 2`, so `g.c` gives 1, as in
+`SemTestsEvalOrder.order_compound_early` (C17 6.5.16.2p3 only orders it
+after the left operand and any call in the right one). The early-read
+check passes the VLA nodes as written (`vlaSizeof`, and `vmPtrAdd` with
+its element size) and once unfolded, before and after the element size
+is started, and an element size with a builtin left fails it. -/
+theorem compound_early_past_vla :
+    Red SemTestsStructs.X (.op SemTestsEvalOrder.cN SemTestsStructs.charTy [.loc (.blk 0 0) [], .src rhsVla])
+      (SemTestsCharMember.uMem 0)
+      (.op SemTestsEvalOrder.cN SemTestsStructs.charTy [.loc (.blk 0 0) [], .src rhsVla,
+        .val (.agg SemTestsEvalOrder.heldB) []]) (SemTestsCharMember.uMem 0) ∧
+    RExpr.earlyOk true (.op (.vlaSizeof vlaTy sizeE) ulongTy [.src sizeE]) = true ∧
+    exprEarlyOk true (.mk (.vmPtrAdd ptrE idxE sizeE false) intTy .rvalue default) = true ∧
+    RExpr.earlyOk true (.op (.vmPtrAdd ptrE idxE sizeE false) intTy [.src ptrE, .src idxE]) = true ∧
+    RExpr.earlyOk true (.op (.vmPtrDiff ptrE idxE sizeE) intTy [.val (.int 0) [], .val (.int 0) [], .src sizeE]) = true ∧
+    exprEarlyOk true (.mk (.vmPtrAdd ptrE idxE builtinSz false) intTy .rvalue default) = false ∧
+    RExpr.earlyOk true (.op (.vmPtrAdd ptrE idxE builtinSz false) intTy [.val (.int 0) [], .val (.int 0) []]) = false :=
+  ⟨.compoundRead rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, hp, _⟩ => by cases hp)
+      (SemTestsCharMember.uMem_low_byte 0 0 (by decide) (by decide)) rfl rfl rfl,
+    rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- A block of 48 bytes (four rows of `int[3]`). -/
 def mRows : Mem := (Mem.empty.alloc 48 16).1

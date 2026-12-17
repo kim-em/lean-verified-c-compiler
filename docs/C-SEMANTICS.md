@@ -2694,7 +2694,11 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean` and
   `seqRestEarlyOk`: conservatively, in both arms of `?:`, and no
   statement expression or atomic operation either, but a compound
   literal's initialisers are looked into, `compound_read_lit`;
-  `compound_read_builtin_refused`, `seq_rest_call`). A call it may still
+  `compound_read_builtin_refused`, `seq_rest_call`). The nodes of a
+  variable length array (`vlaSizeof`, `vmPtrAdd`, `vmPtrDiff`) are looked
+  into too, with the element size until it is started
+  (`SemTestsVla.compound_early_past_vla`: `g.c += (g.i = 2, sizeof a >
+  0)` may read `g.c` before the store). A call it may still
   make does not hold the read back, as the call may not be made
   (`compound_read_cond_call`: `g.c += ((g.i = 2, 0) ? f() : 1)`), but
   the read comes after any call in it that is made: when one is ready

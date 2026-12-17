@@ -254,7 +254,8 @@ theorem frontend_vla_typename : True := by
 /-- A `goto` or a `switch` into the scope of a variable length array is a
 constraint violation, and so is one into the scope of a pointer to one
 (`vmDecl`, no bound saved or array allocated at the declaration, C17
-6.8.6.1p1) or of a block-scope `static` one (`vmStatic`). -/
+6.8.6.1p1) or of a block-scope `static` one (`vmStatic`: `static Row *q`,
+with `Row` an earlier VLA typedef, saves no bound at `q`). -/
 theorem frontend_jump_into_vla : True := by
   run_tac do
     expectRejected {} "int f(int n) { goto l; { int a[n]; l: a[0] = 1; } return 0; }" "stmt.jump-into-vm-scope"
@@ -262,7 +263,7 @@ theorem frontend_jump_into_vla : True := by
       "stmt.jump-into-vm-scope"
     expectRejected {} "int f(int n) { typedef int Row[n]; goto l; Row *p; l: return 0; }"
       "stmt.jump-into-vm-scope"
-    expectRejected {} "int f(int n) { goto l; static int (*q)[3]; int (*p)[n]; l: return 0; }"
+    expectRejected {} "int f(int n) { typedef int Row[n]; goto l; static Row *q; l: return 0; }"
       "stmt.jump-into-vm-scope"
   trivial
 

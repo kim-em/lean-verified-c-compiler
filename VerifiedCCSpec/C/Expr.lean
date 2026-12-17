@@ -335,7 +335,10 @@ checked on that operand as it is now and on its later operands
 (`seqRestEarlyOk`). A compound literal under initialisation is checked on
 its status (the store being evaluated, as it is now) and on the stores
 whose value is not held (`litSlotsEarlyOk`), the one being evaluated
-among them as written, conservatively. -/
+among them as written, conservatively. A node of a variable length array
+(`vmKids`: `vlaSizeof`, `vmPtrAdd`, `vmPtrDiff`) is checked on its
+operands, and, before its element size is started (`Red.vmStride`, two
+operands), on that size, as written. -/
 def RExpr.earlyOk (calls : Bool) : RExpr → Bool
   | .src e => exprEarlyOk calls e
   | .val .. | .loc .. => true
@@ -343,7 +346,8 @@ def RExpr.earlyOk (calls : Bool) : RExpr → Bool
   | .op (.call ..) _ kids => calls && earlyOkList calls kids
   | .op (.compoundLit _ ⟨steps⟩) _ (k :: hs) => k.earlyOk calls && litSlotsEarlyOk calls steps hs
   | .op (.compoundLit _ _) _ [] => true
-  | .op n _ kids => (liftThrough n || (liftSeqd n && seqRestEarlyOk calls n)) && earlyOkList calls kids
+  | .op n _ kids => (liftThrough n || (vmKids n).isSome || (liftSeqd n && seqRestEarlyOk calls n)) &&
+      earlyOkList calls kids && (vmStride n).all (fun sz => kids.length != 2 || exprEarlyOk calls sz)
   | .seqd _ _ _ rest => rest.earlyOk calls
   | .pend _ e => e.earlyOk calls
 

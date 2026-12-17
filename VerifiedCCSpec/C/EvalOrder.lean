@@ -47,6 +47,8 @@ def nodeEarlyOk (calls : Bool) : ExprNode → Bool
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _ => exprEarlyOk calls a && exprEarlyOk calls b
   | .cond a b c => exprEarlyOk calls a && exprEarlyOk calls b && exprEarlyOk calls c
+  | .vlaSizeof _ e => exprEarlyOk calls e
+  | .vmPtrAdd a b sz _ | .vmPtrDiff a b sz => exprEarlyOk calls a && exprEarlyOk calls b && exprEarlyOk calls sz
   | .call f ⟨args⟩ _ => calls && exprEarlyOk calls f && exprListEarlyOk calls args
   | .compoundLit _ ⟨steps⟩ => initEarlyOk calls steps
   | _ => false
