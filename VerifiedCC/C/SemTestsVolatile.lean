@@ -1496,12 +1496,16 @@ def chainV : Nat → List Composite
 
 theorem volRanges_chain_vol : volRanges T (chainV 6).toArray 4 (.mk (.composite 6) {} none) = [(0, 4)] := by decide
 
+/-- Each union's ranges are computed once (`compMemo`), so a chain 40
+deep, with `2 ^ 40` paths to `v`, is evaluated. -/
+theorem volRanges_chain_vol_deep : volRanges T (chainV 40).toArray 4 (.mk (.composite 40) {} none) = [(0, 4)] := by
+  decide +kernel
+
 /-- A structure the object does not hold is not looked at: `struct sv`
 in the table, with a volatile member of its own, is not among the
-structures and unions a `union uv` needs (`liveComps`), and does not
-change its mask. -/
-theorem volRanges_unheld : volRanges T #[svComp, uvComp] 4 (.mk (.composite 1) {} none) = [(0, 4)] ∧
-    liveComps #[svComp, uvComp] (.mk (.composite 1) {} none) = [1] := by decide
+structures and unions a `union uv` holds (`volTable`, `heldComps`), and
+does not change its mask. -/
+theorem volRanges_unheld : volRanges T #[svComp, uvComp] 4 (.mk (.composite 1) {} none) = [(0, 4)] := by decide
 
 /-- **An access that touches no volatile byte is not `RedUB.volObj`**:
 the read of `x.a`, bytes 0 to 4 of `memS`, is undefined only if it has

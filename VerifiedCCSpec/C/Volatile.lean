@@ -51,7 +51,7 @@ def pushRange (r : Nat × Nat) : List (Nat × Nat) → List (Nat × Nat)
 (relative to its start) given by `tab`. An array of elements `typeSize`
 does not size (an enumerated type) with a volatile part has all its
 bytes. -/
-def volRangesWith (T : Target) (cs : Array Composite) (tab : Array (List (Nat × Nat))) (size : Nat) :
+def volRangesWith (T : Target) (cs : Array Composite) (tab : Nat → List (Nat × Nat)) (size : Nat) :
     QualType → List (Nat × Nat)
   | .mk (.array e _) q _ =>
     if q.volatile then wholeRange size else
@@ -63,7 +63,7 @@ def volRangesWith (T : Target) (cs : Array Composite) (tab : Array (List (Nat ×
       else if rs = [(0, sz)] then wholeRange (size / sz * sz)
       else ((List.range (size / sz)).flatMap fun k => rs.map (shiftRange (k * sz))).foldr pushRange []
     | none => if hasVolatile e then wholeRange size else []
-  | .mk (.composite c) q _ => if q.volatile then wholeRange size else tab.getD c []
+  | .mk (.composite c) q _ => if q.volatile then wholeRange size else tab c
   | .mk _ q _ => if q.volatile then wholeRange size else []
 
 /-- The ranges of `a` and of `b`, merged by their starts (both in order,
@@ -98,7 +98,7 @@ every byte to the end of the structure. A volatile bit-field has the
 bytes its bits are in (its storage unit's layout, from the frontend),
 shared with any other bit-field in them; an unnamed one is padding, not
 a member (C17 6.7.2.1p12), and has none. -/
-def compRanges (T : Target) (cs : Array Composite) (tab : Array (List (Nat × Nat))) (d : Composite) :
+def compRanges (T : Target) (cs : Array Composite) (tab : Nat → List (Nat × Nat)) (d : Composite) :
     List (Nat × Nat) :=
   let each := d.members.toList.map fun m =>
     if m.bitField.isNone then
@@ -119,24 +119,28 @@ def compRanges (T : Target) (cs : Array Composite) (tab : Array (List (Nat × Na
 
 /-- The value of entry `c` of the composite table `cs`, by `f` from the
 values of the entries `deps d` it needs, each computed once and kept in
-`memo`: work in the entries reached, not in the table. `base d` past
+`memo`, indexed by entry (`compMemoInit`): work in the entries reached,
+not in the table. `base d` past
 `fuel` levels (a table whose entries held themselves by value, which no
 C program has; `cs.size + 1` levels reach every entry otherwise), and
 `dflt` for an entry outside the table. -/
 def compMemo {α : Type} (cs : Array Composite) (deps : Composite → List Nat)
     (f : Composite → (Nat → α) → α) (base : Composite → α) (dflt : α) :
-    Nat → Nat → List (Nat × α) → α × List (Nat × α)
+    Nat → Nat → Array (Option α) → α × Array (Option α)
   | 0, c, memo => ((cs[c]?.map base).getD dflt, memo)
   | fuel + 1, c, memo =>
-    match memo.lookup c with
+    match memo[c]?.join with
     | some a => (a, memo)
     | none =>
       match cs[c]? with
       | none => (dflt, memo)
       | some d =>
         let memo' := (deps d).foldl (fun m c' => (compMemo cs deps f base dflt fuel c' m).2) memo
-        let a := f d fun c' => (memo'.lookup c').getD dflt
-        (a, (c, a) :: memo')
+        let a := f d fun c' => (memo'[c']?.join).getD dflt
+        (a, memo'.setIfInBounds c (some a))
+
+/-- An empty memo for `compMemo` over the table `cs`. -/
+def compMemoInit {α : Type} (cs : Array Composite) : Array (Option α) := Array.replicate cs.size none
 
 /-- The structures and unions a whole read or assignment of `d` needs the
 ranges of (`aggCopyOne`): a union's members'. -/
@@ -181,7 +185,7 @@ bytes the copy reads or writes: `Mem.LoadAgg` and `Mem.StoreAgg` copy
 all `sizeof` bytes, a flexible array member's within them too
 (6.7.2.1p25). -/
 def aggCopyRanges (T : Target) (cs : Array Composite) (c : Nat) : List (Nat × Nat) :=
-  (compMemo cs aggCopyDeps (fun d tab => aggCopyOne T cs tab d) (fun d => wholeRange d.size) [] (cs.size + 1) c []).1
+  (compMemo cs aggCopyDeps (fun d tab => aggCopyOne T cs tab d) (fun d => wholeRange d.size) [] (cs.size + 1) c (compMemoInit cs)).1
 
 /-- The structures and unions an object of type `t` holds at its top
 level (itself, or its elements). -/
@@ -190,73 +194,20 @@ def topComps : QualType → List Nat
   | .mk (.composite c) _ _ => [c]
   | _ => []
 
-/-- Iterate `f` from `x` until it no longer changes, within `fuel`
-rounds. -/
-def settle {α : Type} [DecidableEq α] (f : α → α) : Nat → α → α
-  | 0, x => x
-  | fuel + 1, x => if f x = x then x else settle f fuel (f x)
-
-/-- The structures and unions a member of structure or union `c` holds
-at its top level. -/
-def heldComps (cs : Array Composite) (c : Nat) : List Nat :=
-  match cs[c]? with
-  | some d => d.members.toList.flatMap (topComps ·.type)
-  | none => []
-
-/-- Visit the worklist `wl`: each entry, then the structures and unions
-it holds that are neither visited nor waiting, within `fuel` visits. -/
-def reachGo (cs : Array Composite) : Nat → List Nat → List Nat → List Nat
-  | 0, _, vis => vis
-  | _ + 1, [], vis => vis
-  | fuel + 1, c :: wl, vis =>
-    let new := ((heldComps cs c).filter fun c' => c' != c && !vis.contains c' && !wl.contains c').eraseDups
-    reachGo cs fuel (wl ++ new) (c :: vis)
-
-/-- The structures and unions an object of type `t` holds by value, at
-any depth. Each enters the worklist once, so `cs.size + 1` visits
-suffice for a table whose members name its own entries. Only these are
-looked at: the cost is that of the types the object holds, not of the
-unit's table. -/
-def reachComps (cs : Array Composite) (t : QualType) : List Nat :=
-  reachGo cs (cs.size + 1) (topComps t) []
-
-/-- Of the structures and unions `r`, those in `v` and those a member of
-which has a volatile part (`hasVolatile`) or holds one of `v`. -/
-def hasVolStep (cs : Array Composite) (r v : List Nat) : List Nat :=
-  r.filter fun c => v.contains c ||
-    match cs[c]? with
-    | some d => d.members.toList.any fun m => hasVolatile m.type || (topComps m.type).any (v.contains ·)
-    | none => false
-
-/-- The structures and unions whose ranges an object of type `t` needs:
-those it holds by value, at any depth (`reachComps`), that contain a
-volatile part. -/
-def liveComps (cs : Array Composite) (t : QualType) : List Nat :=
-  let r := reachComps cs t
-  settle (hasVolStep cs r) (r.length + 1) []
-
-/-- Refine the table `tab` of the ranges of the structures and unions
-`live` until it no longer changes, within `fuel` rounds; the others have
-none. -/
-def volTableGo (T : Target) (cs : Array Composite) (live : List Nat) :
-    Nat → Array (List (Nat × Nat)) → Array (List (Nat × Nat))
-  | 0, tab => tab
-  | fuel + 1, tab =>
-    let tab' := live.foldl (fun a c => match cs[c]? with
-      | some d => a.setIfInBounds c (compRanges T cs tab d)
-      | none => a) tab
-    if tab' = tab then tab else volTableGo T cs live fuel tab'
+/-- The structures and unions a member of `d` holds at its top level. -/
+def heldComps (d : Composite) : List Nat :=
+  d.members.toList.flatMap (topComps ·.type)
 
 /-- The ranges, relative to its start, of each structure and union an
-object of type `t` needs (`liveComps`); none when it needs none. Round
-`k` is right for those that nest structures and unions at most `k - 1`
-deep; the live ones nest by value at most as deep as there are of them
-(a structure cannot contain itself, C17 6.7.2.1p3), so the table is
-settled after one round more than there are, each visiting each member
-of each once. -/
-def volTable (T : Target) (cs : Array Composite) (t : QualType) : Array (List (Nat × Nat)) :=
-  let live := liveComps cs t
-  if live = [] then #[] else volTableGo T cs live (live.length + 1) (Array.replicate cs.size [])
+object of type `t` needs: those of `compRanges`, computed once for each
+structure or union the object holds by value, at any depth (`compMemo`,
+from the entry asked for), so the cost is that of the types the object
+holds, each member of each visited once, not of the unit's table. A
+structure cannot contain itself (C17 6.7.2.1p3), so `cs.size + 1` levels
+reach every entry; a table whose entries held themselves would be judged
+volatile at all their bytes past them. -/
+def volTable (T : Target) (cs : Array Composite) (_t : QualType) : Nat → List (Nat × Nat) := fun c =>
+  (compMemo cs heldComps (fun d tab => compRanges T cs tab d) (fun d => wholeRange d.size) [] (cs.size + 1) c (compMemoInit cs)).1
 
 /-- The bytes of an object of type `t` and `size` bytes that belong to a
 volatile-qualified subobject, as ranges `[lo, hi)`: all of it when `t` is

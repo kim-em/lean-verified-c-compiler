@@ -4905,9 +4905,8 @@ was run once and killed by its named test.
 | `m4vc1-ptrobj-any-ptr` | C/Expr | ptrObj: every pointer conversion keeps the designation | C/SemTestsVolatile `identity_cast_designation` | not measured |
 | `m4vc1-bind-params-flt` | C/Step | BindParams.consFlt: a K&R volatile float parameter's block has no volatile bytes | C/SemTestsVolatile `knr_volatile_float_bind` | not measured |
 | `m4vc1-ptrobj-pend` | C/Expr | ptrObj: a conversion above `&e` is not judged | C/SemTestsVolatile `char_and_void_trip_designation` | not measured |
-| `m4vc1-live-reach` | C/Volatile | liveComps: every structure and union is looked at, held or not | C/SemTestsVolatile `volRanges_unheld` | not measured |
-| `m4vc1-reach-depth` | C/Volatile | reachComps: the structures and unions held are not visited | C/SemTestsVolatile `volRanges_nested` | not measured |
-| `m4vc1-live-rounds` | C/Volatile | liveComps: one round only | C/SemTestsVolatile `volRanges_nested` | not measured |
+| `m4vc1-voltable-deps` | C/Volatile | volTable: the structures and unions a member holds are not computed | C/SemTestsVolatile `volRanges_nested` | not measured |
+| `m4vc1-voltable-fuel` | C/Volatile | volTable: no levels, so every structure and union is volatile at all its bytes | C/SemTestsVolatile `volRanges_nested` | not measured |
 | `m4vc1-accessed-intptr` | C/Expr | accessed: GNU `i += p` makes no access | C/SemTestsVolCases `intPtrAdd_vol_ub` | not measured |
 | `m4vc1-volaccess-nullptr` | C/Expr | volAccessOf: a `nullptr_t` access has no chunk | C/SemTestsVolCases `nullptr_vol_read_ub` | not measured |
 | `m4vc1-ptrobj-void-void` | C/Expr | ptrObj: a conversion between `void` pointers ends a pending round trip | C/SemTestsVolCases `qual_void_trip_designation` | not measured |

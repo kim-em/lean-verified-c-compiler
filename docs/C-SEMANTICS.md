@@ -4319,9 +4319,8 @@ member having the whole elements that fit, 6.7.2.1p18,
 size the table at hand does not give, all its bytes (a flexible one,
 every byte to the structure's end, `volRanges_flexible_enum`); ranges that meet are joined, across array elements
 too, `volRanges_adjacent`, `volRanges_elements_join`; the ranges of a union's members are merged,
-and those of the structures and unions the object holds that have a
-volatile part are computed together, in rounds until they settle,
-`volTable`), and an access of one or more bytes that intersects
+and those of the structures and unions the object holds are computed
+once each, from the type asked for, `volTable`, `compMemo`), and an access of one or more bytes that intersects
 one (`VolHit`) is undefined: `*(int *)&v` for `volatile int v`, or
 `*(char *)&v`, read or written (`cast_read_vol_wrong`, from the
 expression, with `cast_read_plain_steps` for a plain `int v`;
@@ -4396,7 +4395,7 @@ has no volatile bytes (tests `tests/intake/reject/union-volatile-member.c`,
 `struct-volatile-enum-member.c`, `union-volatile-enum-member.c`, `flexarray-volatile-enum.c`,
 `union-flex-volatile-copy.c`,
 `struct-volatile-bitfield-ptr.c`; the intake refuses every `asm`
-statement too). A slice
+statement too, `asm-volatile-union-output.c`). A slice
 that admits volatile members must remove them first. The
 slice keeps enumerated types out of structures and unions
 (`Slice.memberOk`). A volatile bit-field has the bytes its bits are in,

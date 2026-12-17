@@ -1274,13 +1274,19 @@ foreign unit's private static, or an object with no linked symbol of
 ours, docs/C-SEMANTICS.md, *Volatile accesses*) is not covered by this
 correspondence; a volatile bit-field, whose bytes the C semantics
 records, is outside it because the intake refuses every volatile member
-(`Slice.memberOk`), whether or not the program names it. A defined program's C code accesses the tracked bytes only
+(`Slice.memberOk`), whether or not the program names it. A defined program's C code makes the accesses the volatility check
+covers (`RedUB.volObj` and its siblings) to the tracked bytes only
 through volatile lvalues (an `asm` register output through a
 non-volatile lvalue of them is undefined, `Step.asmVolUB`, `Step.asmRetVolUB`; what an
 `asm` block itself does to memory while it has control, through a
 memory operand or a `"memory"` clobber, is the environment's, not a C
-access), and the compiler's obligation to make each of
-those by an instruction of the table comes with part (c). An instruction of the table never steps silently to a running
+access). Atomic accesses are the exception: by a model choice, an atomic
+access through a non-volatile `_Atomic` lvalue of a volatile object
+(`*(_Atomic int *)(void *)&v`) steps without a volatile event
+(docs/C-SEMANTICS.md, *Atomics*, *Volatile*); the intake refuses atomic
+types and operations, so no accepted program makes one. The compiler's
+obligation to make each of those volatile accesses by an instruction of
+the table comes with part (c). An instruction of the table never steps silently to a running
 state; it faults silently only when it made no data access (its access
 was refused, before it is made, or it faulted before asking for any, a
 `ud2` say). The table's kind and width are checked of a volatile step
