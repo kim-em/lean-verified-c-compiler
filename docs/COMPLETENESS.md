@@ -127,6 +127,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   (`getc_unlocked`, `putc_unlocked` and the like) are POSIX.1-2017's,
   and the others (`fread_unlocked`, `fwrite_unlocked` and the like) GNU
   extensions (CONCURRENCY.md, 2.6; the 2026-12-17 narrowing ruling);
+  likewise GNU `__fsetlocking`, which can turn a stream's locking off;
   stream locking stays a runtime premise;
 * the round-124 refusals (CONCURRENCY.md, 2.2): calls to, and the
   address of, `mtx_timedlock`, `cnd_timedwait`, `thrd_sleep` and
@@ -137,7 +138,8 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   `mtx_init` other than as a direct callee; and a `call_once` whose
   first argument is not the expression `&f` for a static-storage
   `once_flag f` initialised with `ONCE_FLAG_INIT` (a pointer to such an
-  `f` included), whose function is not defined in a linked unit, or that
+  `f` included), whose function argument is not an identifier naming a
+  function defined in a linked unit (`c ? init_a : init_b` included), or that
   is not a direct call, any other use of a `once_flag` object, and any
   type with a `once_flag` member or element. C17
   defines these (7.1.4p1, 7.26.4.4, 7.26.3.5, 7.26.5.7, 7.26.4.2,
@@ -145,16 +147,19 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
 * the round-129 refusal (CONCURRENCY.md, 2.2): every by-value use of an
   `mtx_t` or `cnd_t` object (lvalue conversion, assignment to one,
   initialising one from another, and copying a structure, union or
-  array that contains one by assignment, initialiser, argument or
+  array member that contains one by assignment, initialiser, argument or
   return), which C17 defines (6.3.2.1p2, 6.5.16.1, 7.26.1p4); pointers
-  to them are not restricted;
+  to them, including an array of them converted to a pointer
+  (6.3.2.1p3), are not restricted;
 * calls to `setbuf`, and to `setvbuf` with a buffer argument that is
   not a null pointer constant, and taking their addresses, which C17
   defines (7.21.5.5, 7.21.5.6) (CONCURRENCY.md, 2.6): a buffer the
   program installs would be storage the race check sees while the
   stream functions access it under the stream lock; and, for the same
-  reason, calls to POSIX `fmemopen`, `open_memstream` and
-  `open_wmemstream` and GNU `setbuffer`, and taking their addresses;
+  reason, calls to POSIX `fmemopen` and GNU `setbuffer`, and to POSIX
+  `open_memstream` and `open_wmemstream`, which publish their own
+  growing buffer through caller objects on a flush or close, and taking
+  their addresses;
 * taking the address of the `<stdatomic.h>` fence and flag functions
   (`atomic_thread_fence`, `atomic_signal_fence`, `atomic_flag_*`), which
   C17 allows for library functions (7.1.4p1) (CONCURRENCY.md, 6.2).
