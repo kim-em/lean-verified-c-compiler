@@ -1281,6 +1281,12 @@ concurrency PRs land.
   object-access helper (CONCURRENCY.md 1.4, N5); a call through an
   environment-supplied pointer has no recorded site for that check, and
   the same width and alignment are an execution premise of it.
+- **Named entry points bind to the pinned runtime**: every direct call
+  that gets a named entry point's contract (the generic and sized
+  helpers, the lock-free query, the flag functions and the fences)
+  resolves, in the linked image, to that entry point's definition in the
+  pinned `libatomic` below. A call through an environment-supplied
+  pointer keeps the generic foreign-call contract.
 - **The pinned runtime**: `libatomic.so.1.2.0` from the package
   `libatomic-14.2.1-7.amzn2023.0.3.x86_64`, SHA-256
   `02fef229ee9bee4d3373d21857c92da7b90b054af70dcd3a87620031975f4ae8`,

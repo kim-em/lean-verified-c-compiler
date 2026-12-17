@@ -147,7 +147,8 @@ contracts (#149).
   `__atomic_compare_exchange`), so a runtime-order load of an aligned
   `_Atomic int` is refused today. The sized entry points of 1, 2, 4 and
   8 bytes (`__atomic_load_4` and the like) and the lock-free query are
-  usable before the gate.
+  not behind that gate; the pinned frontend does not yet admit the sized
+  entry points' direct spelling (a frontend prerequisite of PR C4c).
 - **Mutexes, condition variables, thread creation and join, and
   allocation**: external calls whose contracts carry the
   synchronisation the standard specifies (7.26.4.3p2, 7.26.5.1p2,
@@ -809,8 +810,8 @@ outside the fragment, not given a different meaning.
     (#146: the operand becomes `(long)(T *)n`, undefined for a negative
     `n`); the scaled operators (`++`, `--`, `+=`, `-=`) on an `_Atomic`
     pointer lower otherwise and stay;
-  - `__sync_val_compare_and_swap` (and the value-yielding sibling of
-    `__sync_bool_compare_and_swap`) on a pointer object (#163: on
+  - `__sync_val_compare_and_swap` on a pointer object, for the
+    provenance of the pointer it returns (#163: on
     success the lowering yields `expected`, not the value read, which a
     dereference can tell apart when the two are different pointers at
     one address);
@@ -2354,7 +2355,9 @@ precedence. The edge-removal comparison below is over that replay.
 arbitrary contract can perform `syncRel` and `syncAcq` on any key, and
 so order a plain write and read that no C17 synchronisation orders. The
 theorem is therefore stated for executions in which **the unwitnessed
-channel edges, taken together, are redundant**: with every unwitnessed
+channel edges, taken together, are redundant** (the channels of foreign
+components' contracts are outside the corollary categorically, below,
+and are not tested for redundancy): with every unwitnessed
 edge removed at once, and happens-before recomputed from the witnessed
 edges only, every read has the same eligible entries, and **every
 violating pair is the same, with the same classification** (race or lifetime, and its origins), not only every step's verdict:
@@ -2571,8 +2574,10 @@ order**, which `m` holds, and which need not be the last
 write executed: in 5.3's middle-insertion schedule, A's store of `1`
 executes before B's exchange installs `2`, but A's store is last in the
 order, so a race-free `memcpy` of the object after joining both
-writers reads `1` (a litmus test deferred to PR C4d). Any other case is a race, which
-the machine detects.
+writers reads `1` (a litmus test deferred to PR C4d). The rule applies to a
+representation read that races with no write of the object; one that
+races is a race, which the machine detects, and one that N3 excludes
+(another thread still live) is outside the fragment.
 
 **A location without a history** (`mo ℓ = none`) behaves as if its
 history were a single **initial entry**, holding the current bytes of
@@ -2769,7 +2774,16 @@ write, a later event) is its own step, so a prefix that stops before it
 does not count it. **The precedence spans every check of the access**,
 not only the race check: the race check, the narrowing checks (1.4, N2, N3, N4 and N6) and the lifetime check of the step are all evaluated
 before the verdict is chosen, and any `prog`-with-`prog` violation among
-them gives `wrong`. The check looks at the records of both
+them gives `wrong`. **A failure that is not a pair** (a lifetime or
+narrowing violation of one access, an undefined operation of the unit)
+counts as the origin of the access or operation that fails: a `prog`
+one gives `wrong` whatever else the step finds, an `env` one
+`envWrong` unless a `prog` failure or a `prog`-with-`prog` pair is also
+found. A failure **computed from a value** that a raced read returned
+(`g += 1` after an unordered foreign write of `INT_MAX`, R12) is not
+independent of that race: the race decides the verdict. Accesses the
+step would make after its first failure are not made and not checked.
+The check looks at the records of both
 origins, so a unit's read that races with an earlier write the
 environment made on its own account is `envWrong`, as the reverse order
 is. 2.6 says which environment accesses have which origin. The
@@ -2903,7 +2917,8 @@ happens-before. `scF` is a global view, the `seq_cst` frontier:
   compare-exchange's read with `seq_cst` failure order, read at or after
   `max (view ℓ) (scF ℓ)`: the last `seq_cst` modification preceding in
   S, or later (p6; strengthening 1.2.4);
-- a `seq_cst` fence joins `t`'s view into `scF`, then `scF` into `t`'s
+- a `seq_cst` fence, which is also an acquire and a release fence, first
+  joins `acqPend` (3.5), then joins `t`'s view into `scF`, then `scF` into `t`'s
   view. This gives p9 (a read after a fence reads the last `seq_cst`
   modification before the fence in S, or later), p10 (a read in S after
   a fence reads the stores sequenced before the fence, or later), and
@@ -3172,7 +3187,11 @@ when a call in its right operand becomes ready, and then made again
 after the call (6.5.16.2p3, 6.5.2.2p10). C17 has no read at the early
 point in that case, so the journal marks the early read as **held**. The
 concurrent wrapper records it at once in the race records, with the
-thread's clock at the read, but as tentative, **in a slot of its own**,
+thread's clock at the read, but as tentative, **in a slot of its own,
+one per held read, identified by the compound that holds it** (two
+compounds of one expression can both hold reads, and commit or drop
+them separately; a commit keeps the newest original tick among the
+byte's committed reads),
 beside the thread's latest committed read of the byte and not in place
 of it. Otherwise a held read that replaces an earlier committed read and
 is then dropped would drop that read's conflicts too. A conflict that
@@ -3252,7 +3271,10 @@ modification-order tip, which a peer on TSO may not yet see
 (5.1.2.4p23, p31; 7.1.4p5). The concurrent theorems enforce this by a
 hypothesis on the environment, `PreLocal`, beside `LibatomicOK`: each
 `Contract.pre` gives the same answer on two memories that differ only
-in the bytes of locations another thread can access. **The journal is hidden from contracts.** `Contract.pre` sees
+in state another thread can change (the bytes of locations it can
+access, and the liveness and bookkeeping of blocks it can free or
+allocate). The three Part B statements bind `PreLocal` with
+`LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` sees
 `Mem.envView`, which already erases `extDefs` so that a contract cannot
 tell two memories apart by bookkeeping (`docs/C-SEMANTICS.md`, *The
 environment*). PR C3 erases `journal` in `envView` too, with the lemma
@@ -3479,8 +3501,9 @@ which is a trusted change:
   range from the first to the last, which can include padding bytes that
   no field occupies (`struct { unsigned a : 1; unsigned b : 32; }` puts
   `a` in byte 0 and `b` in bytes 4 to 7). The bit-field rules journal
-  those bytes (as a read for a read, and as a read and a write for a
-  store, which reads the unit first). It does not include the whole
+  those bytes in the race footprint (as a read for a read, and as a read
+  and a write for a store; `Mem.BFWrite` itself reads only the field's
+  covering bytes). It does not include the whole
   declared storage unit when that unit also covers other memory
   locations (3.14's example). The compiler must not widen a bit-field
   store over another memory location (5.1.2.4 NOTE 19, p37). Section 7.3
@@ -3944,7 +3967,9 @@ The theorem says:
   (`Effects.undefined`, an undefined flag's value), the step issues the
   same hooks and has the same outcome, up to the memory. The final memories then agree on the bytes of the write spans
   and are unchanged elsewhere;
-- every write is announced before it is made.
+- every read and every write is announced before it is made, on a
+  failing path too, where the reads announced before the failure are the
+  ones the simulation uses.
 
 For the view memory of 5.2, the overlay is defined on `mem`'s domain
 only (a buffered byte overrides `mem` where `mem` is mapped and is
@@ -4063,7 +4088,7 @@ races, the target is unconstrained. -/ def ConcRefinesAt (T : Target)
 Link.Linked.Stack) (s₀ : MachineState) (tls : Tso.TlsArea),
 LinkedFromSites compile units sites bases foreign envRet L → (srcOf T
 units).WF → Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st
-s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK → HelperRefsOK sites
+s₀ tls → Tso.PageMapped L st tls s₀ → E.LibatomicOK → E.PreLocal → HelperRefsOK sites
 units L → (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x)
 → ∃ c₀, ConcImageStart T units L s₀ c₀ ∧ Refines (Tso.lts (Tso.image
 L.tlsTemplate (Open.image L st (ifaceOf T units)) (Tso.sitePCs L
@@ -4074,7 +4099,7 @@ sites))) (Tso.init s₀ st tls) (C.Conc.lts (srcOf T units) sites E) c₀.
 units sites bases foreign envRet L st s₀ tls, LinkedFromSites compile
 units sites bases foreign envRet L → (srcOf T units).WF →
 Open.LinkLoaded L st (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls →
-Tso.PageMapped L st tls s₀ → E.LibatomicOK → HelperRefsOK sites units L
+Tso.PageMapped L st tls s₀ → E.LibatomicOK → E.PreLocal → HelperRefsOK sites units L
 → (∀ x, Open.footprint L st (ifaceOf T units) x → E.imageArea x) → (∀ u
 ∈ units, Intake u.2) → ∃ c₀, ConcImageStart T units L s₀ c₀ ∧ ∀ bt,
 Behaves (Tso.lts (Tso.image L.tlsTemplate (Open.image L st (ifaceOf T
@@ -4093,7 +4118,7 @@ def ConcSafeAt (T : Target) (compile : Compiler) : Prop := ∀ E units
 sites bases foreign envRet L st s₀ tls, LinkedFromSites compile units
 sites bases foreign envRet L → (srcOf T units).WF → Open.LinkLoaded L st
 (ifaceOf T units) s₀ → Tso.MainTls L st s₀ tls → Tso.PageMapped L st tls
-s₀ → E.LibatomicOK → HelperRefsOK sites units L → (∀ x, Open.footprint L
+s₀ → E.LibatomicOK → E.PreLocal → HelperRefsOK sites units L → (∀ x, Open.footprint L
 st (ifaceOf T units) x → E.imageArea x) → (∀ c₀, ConcImageStart T units
 L s₀ c₀ → Safe (C.Conc.lts (srcOf T units) sites E) c₀) → ∃ c₀,
 ConcImageStart T units L s₀ c₀ ∧ ∀ bt, Behaves (Tso.lts (Tso.image
@@ -4132,7 +4157,9 @@ are data-race-free and otherwise free of undefined behaviour, in every
 environment that keeps its contracts, including race-freedom on its own
 side.
 
-The statements also take `C.Conc.EnvSpec.LibatomicOK E`: `E`'s contracts
+The statements also take `C.Conc.EnvSpec.PreLocal E` (Part A 3.3:
+each `Contract.pre` answers the same on memories that differ only in
+bytes another thread can access) and `C.Conc.EnvSpec.LibatomicOK E`: `E`'s contracts
 for the `libatomic` entry points **that the linked units can reach by a
 named call** are those of PR C4c (an image whose units name none, one
 calling only `puts` say, meets it with any contracts), with their order
@@ -4539,7 +4566,8 @@ claim.
 
 ### 7.1 The mapping of atomics to x86-64
 
-This table is what GCC 11.5.0 emits at `-O2` (observed), what
+This table is the **inline** mapping (the out-of-line `<stdatomic.h>`
+functions, the fences among them, follow 5.2's helper rule). It is what GCC 11.5.0 emits at `-O2` (observed), what
 `lean-verified-asm`'s building blocks implement (its PLAN.md,
 *Atomics*), and what the SDM justifies:
 
@@ -4550,8 +4578,8 @@ This table is what GCC 11.5.0 emits at `-O2` (observed), what
 | store, `seq_cst` | `xchg` (GCC and the asm library) | `xchg` with memory is locked: it drains the buffer, so a later load cannot pass it; the `xchg` leaves the old value in its register, but an assignment's value is the stored one (6.5.16p3): a regression runs `return (*p = 7);` on an `_Atomic int` holding 3 and checks that it returns 7 and leaves 7 |
 | exchange, any order | `xchg` | locked |
 | fetch-add/sub, any order, and `++`, `--`, `+=`, `-=` on an integer object **other than `_Bool`, whose computation type is an integer type** (6.5.16.2p3: the usual arithmetic conversions of the object's type and the operand's) | `lock xadd` with the operand, **negated** for a subtraction (`atomic_fetch_sub(&x, 3)`, `x -= 3`, `x--`: `movl $-3`/`$-1`, then `lock xaddl`, observed); `xadd` returns the old value, which is the expression's value for the fetch operations and postfix `++`/`--`, while prefix `++`/`--` and compound assignment then add or subtract the operand to give the new value (`x -= 3`: `lock xaddl; subl $3, %eax`; `++x`: `lock xaddl; addl $1, %eax`, GCC 11.5.0 `-O2`, observed); the reconstruction is at the object's width with its extension, since the value is the stored one (6.5.16p3: `x += 1` on an `_Atomic signed char` at 127 yields -128), and the negation is the machine's modular one, not a C negation (`x -= INT_MIN` is defined at `x == INT_MIN`); the GNU new-value forms (`__atomic_add_fetch`, `__atomic_sub_fetch`, `__sync_add_and_fetch`, `__sync_sub_and_fetch`: the frontend's `fetchOld` false) yield the installed value, reconstructed as for compound assignment; `lock add`/`sub` when the result is unused | locked; regressions with the results used check both the stored value and the expression's value for `x -= 3`, `++x`, `x--` and `atomic_fetch_sub(&x, 3)`; the generic `atomic_fetch_add` wraps on signed overflow (7.17.7.5p3), while overflowing `+=` is undefined (R12): a frontend-to-semantics test runs `atomic_fetch_add` on an `_Atomic int` at `INT_MAX`, which returns `INT_MAX` and stores `INT_MIN` |
-| `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`/`__atomic_fetch_sub`: the operand in **bytes**, unscaled, 1.2.16) | add: `lock xaddq` with the operand `n`, `lock addq $n` when the result is unused; sub: the operand **negated**, `movq $-n` then `lock xaddq` (`atomic_fetch_sub(&p, 3)`: `movq $-3, %rax; lock xaddq`, observed), `lock subq $n` when unused; either returns the old value | locked |
-| `++`, `--`, `+=`, `-=` on a pointer object, and the frontend's scaled old-value fetch form (`__c11_atomic_fetch_add`/`_sub` on a pointer, which yields the old value like postfix `p++`) (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer; the sign is applied after scaling; an `_Atomic` pointer to a variable-length array stays refused, `slice.vla`) | `lock xaddq` with `k·size` for `+=` and `++`, with `-(k·size)` for `-=` and `--`; `xaddq` returns the old value, which is the expression's value for **postfix** `p++` and `p--` (6.5.2.4p2–3; `p--`: `movq $-4, %rax; lock xaddq`, observed), while **prefix** `++p`, `--p` and compound assignment then add or subtract `k·size` to give the new value (`--p`: `movq $-4, %rax; lock xaddq; subq $4, %rax`; `p -= 3` on an `_Atomic(int *)`: `movq $-12, %rax; lock xaddq; subq $12, %rax`); result unused: `lock addq`/`lock subq $k·size` (`lock subq $12`) (GCC 11.5.0 `-O2`, observed) | locked; regressions with the results used: `atomic_fetch_sub(&p, 3)` returns the old `p` and leaves `p` three bytes lower (after kim-em/lean-c-frontend#146 is fixed, since 1.4 refuses the GCC fetch builtins at intake until then; before it, as a lowering test that bypasses intake); and, end to end now, since the scaled operators stay accepted: `p -= 3` on an `_Atomic(int *)` yields and leaves `p` twelve bytes lower; `old = p--` yields the old `p` and leaves `p` four bytes lower; and `--p` yields the new `p` |
+| `atomic_fetch_add`/`atomic_fetch_sub` on a pointer object (GCC's `__atomic_fetch_add`/`__atomic_fetch_sub`: the operand in **bytes**, unscaled, 1.2.16) | add: `lock xaddq` with the operand `n`, `lock addq $n` when the result is unused; sub: the operand **negated**, `movq $-n` then `lock xaddq` (`atomic_fetch_sub(&p, 3)`: `movq $-3, %rax; lock xaddq`, observed), `lock subq $n` when unused; either returns the old value; an immediate only where the displacement is a constant that fits a sign-extended 32-bit field, otherwise the byte displacement in a register (as for the scaled row below) | locked |
+| `++`, `--`, `+=`, `-=` on a pointer object, and the frontend's scaled old-value fetch form (`__c11_atomic_fetch_add`/`_sub` on a pointer, which yields the old value like postfix `p++`) (the operand **scaled** by the pointee's size, as for `+=` on a non-atomic pointer; the sign is applied after scaling; an `_Atomic` pointer to a variable-length array stays refused, `slice.vla`) | `lock xaddq` with `k·size` for `+=` and `++`, with `-(k·size)` for `-=` and `--`; `xaddq` returns the old value, which is the expression's value for **postfix** `p++` and `p--` (6.5.2.4p2–3; `p--`: `movq $-4, %rax; lock xaddq`, observed), while **prefix** `++p`, `--p` and compound assignment then add or subtract `k·size` to give the new value (`--p`: `movq $-4, %rax; lock xaddq; subq $4, %rax`; `p -= 3` on an `_Atomic(int *)`: `movq $-12, %rax; lock xaddq; subq $12, %rax`); result unused: `lock addq`/`lock subq $k·size` (`lock subq $12`) (GCC 11.5.0 `-O2`, observed), with the scaled displacement in a register when it is not a constant that fits a sign-extended 32-bit immediate | locked; regressions with the results used: `atomic_fetch_sub(&p, 3)` returns the old `p` and leaves `p` three bytes lower (after kim-em/lean-c-frontend#146 is fixed, since 1.4 refuses the GCC fetch builtins at intake until then; before it, as a lowering test that bypasses intake); and, end to end now, since the scaled operators stay accepted: `p -= 3` on an `_Atomic(int *)` yields and leaves `p` twelve bytes lower; `old = p--` yields the old `p` and leaves `p` four bytes lower; and `--p` yields the new `p` |
 | fetch-and/or/xor/nand, and `&=`, `\|=`, `^=` on an integer object other than `_Bool`, result unused | `lock and`/`or`/`xor` (nand: the loop) | locked |
 | fetch-and/or/xor/nand, result used; `&=`, `\|=`, `^=` with the result used | `mov`, then a `lock cmpxchg` loop | the RMW is the successful `cmpxchg`; failed attempts change nothing (below); the fetch forms yield the old value the successful `cmpxchg` compared, while a compound assignment and the GNU new-value forms (`__atomic_and_fetch` and the like, `__sync_and_and_fetch` and the like: `fetchOld` false; `__atomic_and_fetch(&x, 3, __ATOMIC_RELAXED)` on 15 yields 3) yield the value it installed (6.5.16p3), not a later load (`x &= 3`: `andl $3, %r8d; lock cmpxchgl %r8d, x; jne; movl %r8d, %eax`, GCC 11.5.0 `-O2`, observed); a regression with `_Atomic unsigned x = 15` checks that `x &= 3` yields 3 and stores 3, and that `atomic_fetch_and(&x, 3)` on a fresh 15 yields 15; a fixed-schedule target test lets a peer store 7 to `x` after the successful `cmpxchg` and before the result is moved to `%eax`, and checks that the expression still yields 3, which a lowering that reloads `x` would not |
 | other read-modify-writes: compound assignment and `++`/`--` on an `_Atomic` object whose operation has no locked instruction (`*=`, `/=`, `%=`, `<<=`, `>>=`; `*=` and the rest on a pointer are not valid; any operator whose computation type is floating, including an integer object with a floating operand, and any operator on a `_Bool` object; notes below the table) | `mov`, compute, then a `lock cmpxchg` loop | the source's one `atomicRMW` step is the successful `cmpxchg`; each failed attempt is a failed `lock cmpxchg`, which changes nothing and whose returned old value (in `rax`) is the next attempt's input, with no new plain load (only the first attempt's input is the initial `mov`; below); the simulation maps them to no source step, and the footprint obligation counts their reads of the object in the RMW's footprint; **the samples carry their own obligation, not the RMW's**: they are target-only reads, matched to no source access, so in every prefix, one that stops before the success (a peer's `_Exit` after the initial `mov` or after a failed attempt, or a diverging loop) included, the source has no read there, and no race or ordering for them; the obligation is that, on a defined prefix, an **uncommitted** sample's value reaches the C-observable state only through the comparisons, and that its read faults only where the source prefix does; the successful attempt's sample supplies the RMW's value (its result and stored value, 6.5.16p3), and a value-dependent fault computing from a sample follows R12's matching obligation (below); a cut-before-success test covers the inline case |
@@ -4876,9 +4904,10 @@ simulation proof, not of a particular pass:
   examples), **hardware litmus runs** (GCC and `lean-cc`, on the pinned
   bench machine, nightly, never on the merge path; every observed
   outcome allowed by the model), and **mixed-compiler runs** (store
-  buffering with `seq_cst` and message passing, each thread's accesses
-  split across `lean-cc` and GCC objects, which exposes a mismatched
-  `seq_cst` convention, 7.1): deferred to PR C5b.
+  buffering with `seq_cst` and message passing, with both threads'
+  stores compiled by one side and both threads' loads by the other, in
+  each assignment, which exposes a mismatched `seq_cst` convention,
+  7.1): deferred to PR C5b.
 - **Channels are not barriers, granularity and boundaries** (2.2,
   1.2.11, 5.2): deferred to PR C5b.
 - **Bit-fields (R9)**: distinct bit-fields of one run race; fields
