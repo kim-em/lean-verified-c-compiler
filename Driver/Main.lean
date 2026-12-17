@@ -283,7 +283,8 @@ real path, which must be stable, `stableDir`) a
 private directory is made under a fresh name (`mkdir -m 0700`, checked
 `privateStaging`), the record written to a new file in it
 (`.writeNew`) through that one handle and flushed (an error writing or
-flushing refuses), the destination checked again
+flushing refuses), synchronised (`sync FILE`: a write error that the
+close met is reported) and read back, the destination checked again
 (`astRecordDestRefusal?`), and the file renamed over `f`; then the
 directory is removed. No other user can open or replace the file before
 the rename. The record is a new file, as GNU ld's output is: its mode is
@@ -322,6 +323,16 @@ def publishAstRecord (f text : String) : IO Unit := do
       match ← (IO.FS.withFile tmp .writeNew fun h => do h.putStr text; h.flush).toBaseIO with
       | .error e => pure (.error s!"the record cannot be written: {e}")
       | .ok _ =>
+        -- The handle is closed, and its close status is not seen: so the
+        -- file is synchronised (`sync FILE`, coreutils: fsync, which reports
+        -- a write error the close met, as on NFS near its quota) and read
+        -- back before the rename, so that an incomplete record never
+        -- replaces the old one.
+        let s ← IO.Process.output { cmd := "sync", args := #["--", tmp] }
+        let back ← try some <$> IO.FS.readFile tmp catch _ => pure none
+        if s.exitCode != 0 then pure (.error s!"the record cannot be written: {s.stderr.trimAscii}")
+        else if back != some text then pure (.error "the record cannot be written: it reads back otherwise")
+        else
         match ← astRecordDestRefusal? dest true with
         | some e => pure (.error e)
         | none =>

@@ -51,8 +51,9 @@ lean-cc -c UNIT.c -o UNIT.o -fvcc-ast-record=UNIT.o.vcc.json [-std=…] [-I… -
   `#include`, `#embed` or `__has_embed` of an earlier record, say; checked before the record is
   written, after the object). So the record replaces only a file with the
   record prefix (a truncated record too), never an earlier record whose contents lean-c-frontend's preprocessor
-  read (with host preprocessing of the unit, no existing record is
-  replaced). `FILE` may not be in the
+  read. (This CLI compiles with the built-in preprocessor; under host
+  preprocessing, which only frontend API callers select, no existing
+  record would be replaced.) `FILE` may not be in the
   directory where the frontend manages its own headers (under
   `$XDG_CACHE_HOME/cfrontend`, or `$HOME/.cache/cfrontend` when
   `XDG_CACHE_HOME` is unset or empty), which the frontend creates and writes
@@ -122,7 +123,7 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 | Member | Contents |
 |---|---|
 | `format`, `version` | `"vcc-ast-record"`, `1`. A change of meaning bumps the version, and the check refuses any other version. The numeric members (`version`, `object.size`, `ast.encodingVersion`, `source.pie`, `config.codegen.pie`) are compared by value: `1`, `1.0` and `10e-1` are the same. |
-| `producer` | `tool` `"lean-cc"`; `version` (lean-cc's version string); `input` `"c-source"` (this path) or `"frozen-ast"` (#293); `executableSha256`, the digest of the `lean-cc` executable that wrote the record (the running file, `/proc/PID/exe`, or `IO.appPath` where there is no `/proc`; hashed by the host's `sha256sum`). |
+| `producer` | `tool` `"lean-cc"`; `version` (lean-cc's version string); `input` `"c-source"` (this path) or `"frozen-ast"` (#293); `executableSha256`, the digest of the `lean-cc` executable that wrote the record (the running file, through `/proc/self/exe`: on Linux the writer refuses before compiling where there is no `/proc`; the shared lookup falls back to `IO.appPath`; hashed by the host's `sha256sum`). |
 | `toolchain` | `pinned`, the contents of `lean-toolchain` without its trailing newline; `leanVersion` and `leanGithash`, those of the Lean runtime the executable was built with (`Lean.versionString`, `Lean.githash`). |
 | `pins` | Every package of `lake-manifest.json` with its revision, in the manifest's order: `CFrontend` (lean-c-frontend) among them. They are written out in `Driver/Pins.lean`, and `scripts/check-pins.sh` (run by `scripts/audit.sh`) checks that they match the manifest. |
 | `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`CFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program the frontend elaborated, before the intake, and `document` that encoding itself. |
@@ -166,7 +167,8 @@ mean the same in both producers.
 lean-cc --check-ast-record=UNIT.o.vcc.json UNIT.o [--ast=AST.json]
 ```
 
-This mode is selected by the first argument (as `--check-image` is). It
+This mode is selected by the first argument, after response-file
+expansion (as `--check-image` is). It
 first reads the record, the object and, if given, the `--ast` file (and hashes the running executable); a file
 that cannot be read is reported then, before any check. It exits 0 and
 prints the unit's digest if every check passes; otherwise it exits 1,
@@ -187,7 +189,8 @@ naming the first check that failed (`AstRecord.checkWith`):
 4. `unit.document` has the digest `unit.sha256`. It decodes, it is the
    canonical encoding of the AST it decodes to, that AST passes the
    frontend's `WellTyped` checker and the intake's decision
-   (`Compile.sourceCheck`), and `intakeInputs` is of the kind `system-files`;
+   (`Compile.sourceCheck`), and `intakeInputs` is of the kind `system-files`,
+   with `systemFiles` a list of strings;
 5. the pruning, replayed: `ast.encoding` and `ast.encodingVersion` are the
    frontend's (`cfrontend/ast`, 1), `ast.document` has the digest
    `ast.sha256`, is canonical, passes the frontend's `WellTyped` checker
@@ -221,7 +224,8 @@ naming the first check that failed (`AstRecord.checkWith`):
    `root` are null. The other `codegen` settings (`optLevel`,
    `visibility`, the section flags) are informational: they change no
    compiled code, and the note does not record them, so the check
-   requires only that they are present, of their types;
+   requires only that they are present, of their types, with `optLevel`
+   and `visibility` among the spellings the format table lists;
 8. with `--ast=FILE` (an AST in the frontend's encoding, for instance
    the consumer's own elaboration of the unit): its canonical encoding
    is exactly `ast.document`.

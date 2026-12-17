@@ -3217,8 +3217,8 @@ theorem timing_through_handle : True := by
   run_tac do expectEq (← timingThroughHandle) [true, true, true, true, true, true, true, true, true]
   trivial
 
-/-! ## SHA-256 (`Driver.Sha256`): the examples of FIPS 180-4 and NIST's
-test vectors, and the AST record's refusals (`Driver.AstRecord`) -/
+/-! ## SHA-256 (`Driver.Sha256`, the algorithm of FIPS 180-4): NIST's
+example values and test vectors, and the AST record's refusals (`Driver.AstRecord`) -/
 
 #guard Driver.Sha256.hashString "" = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 #guard Driver.Sha256.hashString "abc" = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

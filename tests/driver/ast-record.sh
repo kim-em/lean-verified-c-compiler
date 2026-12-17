@@ -58,7 +58,7 @@ cp fnv1a.o fnv1a.o.1; cp fnv1a.rec fnv1a.rec.1
   && cmp -s fnv1a.o fnv1a.o.1 && cmp -s fnv1a.rec fnv1a.rec.1 \
   && pass "record: a second compile writes the same object and record bytes" \
   || fail "record: not deterministic"
-# Its members, in order, with digests that sha256sum recomputes.
+# Its members, in order, with digests that Python's hashlib recomputes.
 if py '
 import json, sys, hashlib
 r = json.load(open("fnv1a.rec"))
@@ -450,6 +450,15 @@ if (umask 077; "$cc" -c fnv1a.c -o perm.o -fvcc-ast-record=noacl/perm.rec) > r.l
    && "$cc" --check-ast-record=noacl/perm.rec perm.o > /dev/null 2>&1 && ! ls -d noacl/.lean-cc-* > /dev/null 2>&1; then
   pass "record: a replaced record has a new file's mode (umask 077: $want, as a new file there), no private directory left"
 else fail "record: mode $(stat -c %a noacl/perm.rec) ($(tail -2 r.log))"; fi
+# A write error reported only at synchronisation (as NFS reports a quota
+# error at close): with a `sync` that fails, the record is refused and the
+# old one kept.
+mkdir -p failsync; printf '#!/bin/sh\necho "sync: Disk quota exceeded" >&2\nexit 1\n' > failsync/sync; chmod +x failsync/sync
+cp fnv1a.rec fs.rec; cp fs.rec fs.keep
+if PATH=$PWD/failsync:$PATH "$cc" -c fnv1a.c -o fs.o -fvcc-ast-record=fs.rec > r.log 2>&1; then fail "record: a failing synchronisation accepted"
+elif cmp -s fs.rec fs.keep && has "the record cannot be written: sync: Disk quota exceeded" < r.log && ! ls -d .lean-cc-* > /dev/null 2>&1; then
+  pass "record: a write error at synchronisation refuses, the old record kept, nothing left"
+else fail "record: failing synchronisation: $(tail -2 r.log)"; fi
 # A record that cannot be written in full (a file size limit below its
 # size, above the assembly's): the compile fails, the old record intact.
 cp fnv1a.rec lim.rec

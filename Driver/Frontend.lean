@@ -611,7 +611,8 @@ structure Intake where
   /-- The files whose contents the frontend's built-in preprocessor read
   (headers, `#embed` resources; not the main file, given as text, nor a
   file it only found or asked the name or timestamp of), as it named them; `none` with the host preprocessor
-  (`--cpp=external`), which does not report them. -/
+  (`--cpp=external`, for frontend API callers: the record CLI uses the
+  built-in one), which does not report them. -/
   reads : Option (List String) := none
 
 /-- Elaborate the C file `path` and check it against the first slice.

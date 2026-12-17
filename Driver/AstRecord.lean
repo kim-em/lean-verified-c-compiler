@@ -341,15 +341,16 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
     "the object's unit record names another source, directory, dialect, PIE level or preprocessing than the record"
-  -- The informational code-generation settings: present, of their types
-  -- (their values are not checked: they change no compiled code).
+  -- The informational code-generation settings: present, of their types,
+  -- `optLevel` and `visibility` among their spellings (their values are
+  -- not otherwise checked: they change no compiled code).
   let cg ← field j ["config", "codegen"]
   let isStr (k : String) (ok : List String) := match cg.get? k with | some (.str v) => ok.contains v | _ => false
   let isBool (k : String) := match cg.get? k with | some (.bool _) => true | _ => false
   ensure (isStr "optLevel" ([OptLevel.O0, .O1, .O2, .O3, .Os, .Og].map optLevelName) &&
       isStr "visibility" ([Visibility.default, .hidden, .internal, .protected].map visibilityName) &&
       isBool "functionSections" && isBool "dataSections")
-    "the record's code-generation settings are not all present, of their types"
+    "the record's code-generation settings are not all present, of their types (optLevel and visibility one of their spellings)"
   -- The tag of a C source unit: derived from its resolved path, with no
   -- namespace or root (those are a frozen unit's, #293).
   ensure ((← field j ["config", "unitTag", "namespace"]) == .null && (← field j ["config", "unitTag", "root"]) == .null)

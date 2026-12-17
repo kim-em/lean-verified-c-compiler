@@ -10,7 +10,8 @@ SHA-256 (FIPS 180-4) of a byte array, written as 64 lowercase hexadecimal
 digits. The AST records of `lean-cc -fvcc-ast-record=` name the object,
 the AST and the compiler by it (docs/LVCC-COMPILE.md), so that a consumer
 can recompute each digest with any SHA-256 implementation (`sha256sum`).
-The tests check it against the standard's examples (`tests/lean/DriverTests.lean`).
+The tests check it against NIST's published example values and test
+vectors for the algorithm FIPS 180-4 specifies (`tests/lean/DriverTests.lean`).
 -/
 
 namespace Driver.Sha256
