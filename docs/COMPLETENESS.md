@@ -81,7 +81,8 @@ gap:
   these programs (5.1.2.4p35: two atomic accesses do not race; 6.5.2.3,
   footnote 97: reading another member is type punning), but 5.1.2.4p23
   restricts an atomic load to the side effects on its own member, which
-  x86 store buffering cannot honour.
+  x86 cannot honour because the members share storage (stronger ordering
+  of the stores would not help).
 
 ## Failures at their own boundaries
 

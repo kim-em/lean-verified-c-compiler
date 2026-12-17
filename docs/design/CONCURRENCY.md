@@ -271,9 +271,13 @@ anyway; section 5.3 and 7.2 give the argument.
      storage overlaps, but both are atomic). Reading the other member is type
      punning (6.5.2.3, footnote 97). And 5.1.2.4p23 lets the load return
      only a value stored by a side effect on its own member (or its
-     initial value). On x86 a store to the first member can still be
-     buffered, so the load can return a value of that store, which C17
-     forbids. For example, take a zeroed union of `_Atomic unsigned u`
+     initial value). The two members share storage, so on x86 the load
+     reads whatever the shared bytes hold: after the first member's
+     store has reached memory and before the second's has, it returns
+     the first store's bits, which C17 forbids. Store buffering is not
+     the cause: the same outcome is possible between two locked stores,
+     so no stronger ordering of the stores would let the refusal be
+     lifted. For example, take a zeroed union of `_Atomic unsigned u`
      and `_Atomic float f`. A thread relaxed-stores the bits of `1.0f`
      to `u` and then `2.0f` to `f`, and a peer relaxed-loads `f`. C17
      allows `0.0f` or `2.0f`; x86 can also give `1.0f`. No source rule
@@ -301,8 +305,16 @@ anyway; section 5.3 and 7.2 give the argument.
      bytes, with nothing inherited. **The ordering requirement stays on
      every retired byte**, not only on the new location: the block keeps,
      for each byte of a retired span, the join of the clocks of the
-     retired accesses that covered it. Every later atomic access must be
-     ordered after that join over all its bytes; otherwise it is `wrong`.
+     retired accesses that covered it, **kept by origin** (one join for
+     the `prog` accesses, one for the `env` ones). Every later atomic
+     access must be ordered after those joins over all its bytes. If it
+     is not, the verdict follows 3.3's rule for origins: `wrong` when a
+     `prog` access is unordered with a `prog` one, and `envWrong` when
+     an `env` access takes part (the generic foreign-call guarantee,
+     2.6). So a foreign component's four-byte atomic load followed by a
+     unit's unordered one-byte atomic access to the span is the
+     environment's violation, and a test checks it; the same holds for
+     the unordered overlap below, whose two accesses' origins decide it.
      So an access to a byte that the retired span covered and the new
      location does not is checked too. Then nothing older is
      visible on x86 either: a store that happens before an access on
@@ -1974,10 +1986,14 @@ load. **The accesses
   invalid representation), and **a compare-exchange's write-back to
   `*expected` when that object is not writable** (an `expected` that
   points, through a cast, to an object defined `const`): the write
-  happens only on a mismatch (or a spurious weak failure), so it is
-  undefined only for the entries that mismatch, as the sequential
-  `AtomicUBSome.casFailBack` already treats it, and a match with the
-  same operands is defined. The label carries the location, the order
+  happens only on a mismatch or a spurious weak failure, so for a
+  strong compare-exchange it is undefined only for the entries that
+  mismatch, while a weak one may also take the undefined write-back on
+  a matching entry, as the sequential `AtomicUBSome.casFailBack`
+  already treats it (with `weak = true`). A strong match with the same
+  operands is defined. Regressions: a strong compare-exchange whose
+  entry matches, with a read-only `*expected`, is defined; the weak
+  form on the same entry may go `wrong` (the spurious failure). The label carries the location, the order
   and the **entry's bytes**, not a decoded value (`AtomicUB.value o
   loc bs`), so a decode failure is expressible. The concurrent rule
   chooses the location and an eligible history entry first, plugs the
@@ -2399,7 +2415,16 @@ Steps:
     the store to `*ret` (at `0x2e90`), so its list is `armwR` with
     `ret = none` and then `writeRep ret`, through the buffer; only the
     24-byte lock path writes `*ret` inside the operation. A test checks
-    that the exact-width result can still be buffered at return. So they drain, unlike
+    that the exact-width result can still be buffered at return. **The
+    exchange and the result copy are separate pending-call steps**: a
+    peer can acquire the value the `xchg` installed and call `_Exit`
+    before the helper's store to `*ret` executes, so the target trace
+    has the exchange and not the copy. The exchange is one `envStep` of
+    the calling thread while its call is pending, and the `writeRep` is
+    a second, as for the 16-byte store below. A fixed-schedule
+    regression lets the peer acquire the installed value and call
+    `_Exit` between the two, and checks that the matching source
+    execution has the exchange's `envStep` and not the copy's. So they drain, unlike
     the units' inline relaxed and release stores (7.1). The helper
     behaviour is pinned to that build, and a test runs store buffering
     with two runtime-relaxed helper stores: `r1 == r2 == 0` is
@@ -2848,8 +2873,13 @@ The C lifetime and the target mapping are kept apart:
   every synchronisation path goes through a read of memory or a locked
   instruction, after the store's FIFO predecessors. C7a proves this
   (`Tso.hb_drained`). The deallocation is an access with origin `prog`
-  (2.6) to the whole region, so the source has already gone `wrong`
-  (3.3) at such a deallocation. The same holds for every end of a
+  (2.6) to the whole region when the program frees it, so the source
+  has already gone `wrong` (3.3) at such a deallocation. When foreign
+  code frees an allocation on its own account, the end has origin
+  `env` (1.2.10) and the source has gone `envWrong` instead: the
+  refinement is still excused, but as the environment's violation, not
+  the program's undefined behaviour, which the safety proof keeps
+  apart. The same holds for every end of a
   lifetime (1.2.10): a thread's return or block exit, which frees stack
   slots for reuse, and `threadEnd`, after which its stack and TLS area
   may be given to a new thread. A store pending in another thread's
