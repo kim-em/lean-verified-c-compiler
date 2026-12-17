@@ -2845,7 +2845,7 @@ not look at other declarations).
 | `la-bound-digit` | C/LinkAttrs | cIdent: the linker makes no bounds for a section name with a leading digit | C/SemTestsLinkAttrs `bound_syms_ident` | not measured |
 | `la-inline-ext` | C/LinkAttrs | ResolveOK.inlineExt: a called inline-only definition may have a foreign external definition | C/SemTestsLinkAttrs `inline_foreign_refused` | not measured |
 | `la-weak-refs-none` | C/LinkAttrs | ResolveOK.weakRefs: no undefined weak reference resolves | C/SemTestsLinkAttrs `weak_p_ok` | not measured |
-| `la-direct-called` | C/LinkAttrs | directlyCalled: any reference in a body counts as a direct call | C/SemTestsLinkAttrs `addr_only_not_called` | not measured |
+| `la-direct-called` | C/LinkAttrs | callsIn: any reference in a body counts as a direct call | C/SemTestsLinkAttrs `addr_only_not_called` | not measured |
 | `la-item-ren` | C/LinkAttrs | mapItem: a flattened address of an alias is not renamed to its target | C/SemTestsLinkAttrs `alias_static_init_renamed` | not measured |
 | `la-copy-map` | C/LinkAttrs | inlineCopy: the copy's body keeps its references unresolved | C/SemTestsLinkAttrs `copy_refs_mapped` | not measured |
 | `la-weak-inline-decl` | C/LinkAttrs | ResolveOK.weakInline: a referenced weak inline declaration is not checked | C/SemTestsLinkAttrs `weak_inline_decl_refused` | not measured |
@@ -2868,7 +2868,8 @@ not look at other declarations).
 | `la-zeros-merge` | C/LinkAttrs | mapInit: the null relocation's zeros are not merged with the zeros beside them | C/SemTestsLinkAttrs `weak_null_zeros_merged` | not measured |
 | `la-body-dead-uncalled` | C/LinkAttrs | bodyDead: an inline-only definition nothing refers to is emitted | C/SemTestsLinkAttrs `uncalled_inline_static_dead` | not measured |
 | `la-body-dead-called` | C/LinkAttrs | bodyDead: an inline-only definition a call refers to is not emitted | C/SemTestsLinkAttrs `uncalled_inline_static_dead` | not measured |
-| `la-called-in` | C/LinkAttrs | calledIn: an address-only use of an inline-only definition keeps its body | C/SemTestsLinkAttrs `address_use_inline_dead` | not measured |
+| `la-live-inline-chain` | C/LinkAttrs | liveInline: a call from an inline-only body GCC does not emit keeps its callee | C/SemTestsLinkAttrs `inline_chain_dead` | not measured |
+| `la-lit-string` | C/LinkAttrs | litInit: a string literal's decay is not accepted | C/SemTestsLinkAttrsFrontend `frontend_dead_string_init` | not measured |
 | `la-tls-live` | C/LinkAttrs | Linked.liveExtRef: a reference in an inline-only body no call uses counts | C/SemTestsLinkAttrs `pack_tls_not_live` | not measured |
 | `la-alias-seen` | C/LinkAttrs | Linked.aliasSeen: a unit may name an alias and its target without the attribute | C/SemTestsLinkAttrs `alias_unseen_refused` | not measured |
 | `la-alias-seen-target` | C/LinkAttrs | Linked.aliasSeen: an alias attribute naming another target counts | C/SemTestsLinkAttrs `alias_seen_other_refused` | not measured |

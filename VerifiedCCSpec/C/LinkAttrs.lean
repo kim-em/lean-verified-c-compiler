@@ -103,9 +103,13 @@ functions. A foreign strong alias `w` of a foreign `v` overriding a
 weak `w` of the units would put both names at one address, so `&w == &v`
 would hold in the executable but not in the semantics, which gives each
 symbol the environment defines its own block. The linked-image check
-enforces this for objects of a nonzero declared size (`Open.declsFit`:
-the declared objects are disjoint), not yet for functions (a queued
-follow-up adds it to `declsFit`). -/
+enforces this only for objects of a nonzero declared size already in its
+interface (`Open.declsFit`: the objects of `Iface.objs` are disjoint).
+`Open.objsOf` leaves out every symbol a unit defines, so the example
+above, a weak `w` a unit defines, is not compared: a check of linked
+units with attributes needs an interface built from the resolved units
+(docs/TRUST.md). It does not check functions yet (a queued follow-up
+adds it to `declsFit`). -/
 structure LinkEnv where
   undefined : String → Bool
   overrides : String → Bool
@@ -551,21 +555,40 @@ def typedRefs (P : Program) : List String :=
     | some i => (staticScalars i.typed).flatMap exprRefs
     | none => []
 
-/-- Some body of `P` calls `f` directly (`directCallee`), not through a
+/-- The body of `g` calls `f` directly (`directCallee`), not through a
 pointer: only such a call may use an inline-only definition of `f`
 (`Linked.refMap`); `p = f` or `int (*p)(void) = f;` names the external
-definition. Every body counts, the caller's own and those GCC does not
-emit included. -/
-def calledIn (P : Program) (f : String) : Bool :=
-  P.functions.toList.any fun g => match g.body with
-    | some b => (stmtRefs (mapStmt callMark b.body)).contains (f ++ "()")
-    | none => false
+definition. -/
+def callsIn (g : FunctionDecl) (f : String) : Bool :=
+  match g.body with
+  | some b => (stmtRefs (mapStmt callMark b.body)).contains (f ++ "()")
+  | none => false
+
+/-- The inline-only definitions of `P` that a body GCC emits calls
+directly, through a chain of such calls: a body other than an
+inline-only one, or that of a definition already found. One that uses
+`__builtin_va_arg_pack` is never one (no call uses it, `inlineUsable`).
+Each round adds the definitions the bodies found so far call, so the
+set is complete after as many rounds as `P` has functions (a chain
+visits each at most once): the bound is exact, not a cut-off. -/
+def liveInline (P : Program) : List String :=
+  Nat.repeat (fun live => P.functions.toList.filterMap fun f =>
+      if f.definition == .inlineOnly && !usesVaPack f && P.functions.toList.any (fun g =>
+          (g.definition != .inlineOnly || live.contains g.symbol) && callsIn g f.symbol) then
+        some f.symbol
+      else none)
+    P.functions.size []
+
+/-- Some body of `P` that GCC emits calls `f` directly (`liveInline`). An
+uncalled inline-only `helper` that is the only caller of an inline-only
+`f` keeps neither (GCC 11.5 at `-O0` and `-O2`), nor does a recursive
+call of `f` in its own body. -/
+def calledIn (P : Program) (f : String) : Bool := (liveInline P).contains f
 
 /-- An inline-only definition of `P` that GCC emits nothing for, at any
 optimisation level: one that uses `__builtin_va_arg_pack` (`usesVaPack`),
-which no call uses, or one that no body of `P` calls directly
-(`calledIn`; its own body counts, so a recursive one is kept), which no
-call can inline: an address-only use (`int (*p)(void) = f;`) names the
+which no call uses, or one that no body GCC emits calls directly
+(`calledIn`, `liveInline`), which no call can inline: an address-only use (`int (*p)(void) = f;`) names the
 external definition. GCC 11.5 at `-O0` and `-O2` emits neither the body
 nor its block-scope statics. -/
 def bodyDead (P : Program) (f : FunctionDecl) : Bool :=
@@ -579,10 +602,7 @@ of an inline-only definition GCC emits nothing for (`bodyDead`: one using
 `__builtin_va_arg_pack`, or one no body calls) is not counted: no call
 uses it, so its calls never run. -/
 def Linked.directlyCalled (LE : LinkEnv) (L : Linked) (u : Nat) (P : Program) (f : String) : Bool :=
-  P.functions.toList.any fun g => !L.dropped LE u g.symbol g.linkage g.attrs &&
-    !bodyDead P g && match g.body with
-    | some b => (stmtRefs (mapStmt callMark b.body)).contains (f ++ "()")
-    | none => false
+  P.functions.toList.any fun g => !L.dropped LE u g.symbol g.linkage g.attrs && !bodyDead P g && callsIn g f
 
 /-- `g` is a block-scope `static` of such a definition (`ownedBy`), which
 GCC emits neither (GCC 11 at `-O0` emits no `p` for `static int *const p
@@ -637,13 +657,14 @@ def litConst : Ast.Expr → Bool
 
 /-- An initialiser expression with no operation that may be undefined: a
 literal, possibly converted (`litConst`), or the address of an object or
-function or the decay of an array or function, not converted (a pointer
-conversion may be undefined, 6.3.2.3p7: `(int *)&c` for a `char c` not
-aligned for `int`). -/
+function or the decay of an array (a string literal's included) or
+function, not converted (a pointer conversion may be undefined,
+6.3.2.3p7: `(int *)&c` for a `char c` not aligned for `int`). -/
 def litInit : Ast.Expr → Bool
   | .mk (.addrOf (.mk (.var _) _ _ _)) _ _ _ => true
   | .mk (.conv .functionDecay (.mk (.var _) _ _ _) _ _) _ _ _ => true
   | .mk (.conv .arrayDecay (.mk (.var _) _ _ _) _ _) _ _ _ => true
+  | .mk (.conv .arrayDecay (.mk (.stringLit _) _ _ _) _ _) _ _ _ => true
   | e => litConst e
 
 /-- The internal copy of an inline-only definition of unit `u`, under its

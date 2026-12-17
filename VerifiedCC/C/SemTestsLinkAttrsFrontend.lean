@@ -35,6 +35,8 @@ the forms resolution relies on and its results on them:
   the unit's (`sectionUses`).
 * `frontend_uncalled_inline_static_dead`: so is a block-scope `static`
   of an inline-only definition nothing refers to (`bodyDead`);
+* `frontend_dead_string_init`: a string literal's address initialises a
+  dead static (`litInit`, `deadInit`);
 * `frontend_replaced_inline_statics`: a known imprecision, the statics
   of a replaced GNU `inline` body (a spurious refusal);
 * `frontend_pack_static_dead`: a block-scope `static` of an uncalled
@@ -186,6 +188,17 @@ theorem frontend_uncalled_inline_static_dead : True := by
       int main(void) { return c; }")
     check "k dead" (p.globals.toList.any fun g => g.name == "k" && deadStatic p g)
     check "sec: modifiable data only" (sectionUses p == [("sec", 1)])
+  trivial
+
+/-- `static char *const p = "hello";` in an uncalled C17 inline
+definition: the initialiser is the decay of a string literal, which has
+no operation that may be undefined (`litInit`), so `deadInit` accepts it. -/
+theorem frontend_dead_string_init : True := by
+  run_tac do
+    let p ← parseOk "inline int h(void) { static char *const p = \"hello\"; return *p; } int main(void) { return 0; }"
+    check "p dead" (p.globals.toList.any fun g => g.name == "p" && deadStatic p g)
+    check "p: litInit" (p.globals.toList.all fun g => !deadStatic p g ||
+      g.init.all fun i => (staticScalars i.typed).all litInit)
   trivial
 
 /-- A known imprecision (docs/C-SEMANTICS.md, *Known imprecisions*): a

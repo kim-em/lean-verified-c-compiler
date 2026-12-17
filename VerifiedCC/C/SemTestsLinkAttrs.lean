@@ -56,7 +56,7 @@ reject their mutations. The frontend-parsed tests are in
   `inline_fresh_refused`, `inline_copy_inj_refused`, `inline_attrs_refused`;
 * the other attributes: `common_refused`, `section_names`,
   `obj_section_refused`, `fun_section_refused`, `section_bounds_refused`,
-  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `uncalled_inline_static_dead`, `address_use_inline_dead`, `pack_static_resolves`, `pack_static_null_refused`, `dead_init_refused`, `dead_matrix_triggers`, `dead_matrix_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
+  `hidden_undefined_refused`, `hidden_static_ok`, `hidden_unused_ok`, `hidden_static_used_ok`, `pack_bounds_not_live`, `pack_static_dead`, `uncalled_inline_static_dead`, `address_use_inline_dead`, `inline_chain_dead`, `pack_static_resolves`, `pack_static_null_refused`, `dead_init_refused`, `dead_matrix_triggers`, `dead_matrix_resolves`, `main_alias_not_defined`, `section_dead_static`, `section_conflict_refused`,
   `typed_ref_undef_refused`, `typed_bounds_refused`, `section_uses_defs`,
   `alias_section_refused`, `inert_attrs_plain`, `live_decl_attrs_stripped`,
   `typed_dropped_refused`, `main_overridden_no_closed_start`, `foreign_main_no_closed_start`, `weak_tls_refused`, `section_tls_refused`, `gone_tls_refused`, `pack_tls_not_live`, `pack_tls_resolves`, `alias_unseen_refused`, `alias_seen_other_refused`, `alias_tls_refused`,
@@ -3119,6 +3119,28 @@ theorem variadic_inline_not_caller :
     (LOf [UVarCalled true]).directlyCalled LinkEnv.plain 0 (UVarCalled true) "sq" = false ∧
       (LOf [UVar false]).directlyCalled LinkEnv.plain 0 (UVar false) "sq" = false ∧
       (LOf [UVarCalled false]).directlyCalled LinkEnv.plain 0 (UVarCalled false) "sq" = true := by
+  decide
+
+/-- `inline int helper(void) { return sq(); }`, inline-only. -/
+def helperInl : FunctionDecl := { sqInl (.ret (some callSq)) with symbol := "helper", name := "helper", loc := posAt 60 }
+
+def callHelper : Ast.Expr :=
+  ex (.call (.mk (.conv .functionDecay (.mk (.var (.global "helper")) fnTy .lvalue default) false false)
+    fnPtrTy .rvalue default) #[] mainTy)
+
+/-- An inline-only `sq` that only calls itself. -/
+def sqRec : FunctionDecl := { sqInl (.ret (some callSq)) with loc := posAt 11 }
+
+/-- **Liveness follows call chains from what GCC emits** (`liveInline`):
+`sq`'s only caller is an uncalled inline-only `helper`, so neither body
+is emitted and `sq`'s `k` is dead (GCC 11.5 at `-O0` and `-O2`); once
+`main` calls `helper`, both are live. A call of `sq` in its own body
+keeps nothing either. -/
+theorem inline_chain_dead :
+    deadStatic (unitOf #[kStatic] #[sqAt, helperInl]) kStatic = true ∧
+      deadStatic (unitOf #[kStatic] #[sqAt, helperInl, mainFd { mainRet0 with body := .expr callHelper }])
+        kStatic = false ∧
+      deadStatic (unitOf #[kStatic] #[sqRec]) kStatic = true := by
   decide
 
 /-- `int (*p)(void) = sq;` -/

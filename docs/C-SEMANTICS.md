@@ -6423,8 +6423,9 @@ A dropped weak object definition's typed initialiser may contain only
 operations that cannot be undefined (`ResolveOK.droppedInit`,
 `litInit`: a literal, possibly converted to a type that is not a
 pointer type or as a null pointer constant, or the address of an object
-or function or the decay of an array or function, not converted, since
-a conversion to a pointer type may be undefined, 6.3.2.3p5 and p7:
+or function or the decay of an array (a string literal's included,
+`static char *const p = "hello";`, `frontend_dead_string_init`) or
+function, not converted, since a conversion to a pointer type may be undefined, 6.3.2.3p5 and p7:
 `(int *)(char *)1` is misaligned for `int`; `dropped_init_refused`). Resolution removes the definition, so
 `InitExprsOK` no longer checks it, while C17 6.6p9 makes `int *w
 __attribute__((weak)) = (a + 3) - 2;` for `static int a[2]` undefined
@@ -6651,8 +6652,11 @@ variadic inline-only definition without them is used as any other
 (6.7.4p7 makes no exception; its copy is called by
 `CallStep.internalVa`; `inline_variadic_never`).
 
-The same holds for an inline-only definition that no body of its unit
-calls directly (`bodyDead`, `calledIn`; its own body counts). An
+The same holds for an inline-only definition that no body GCC emits
+calls directly (`bodyDead`, `calledIn`, `liveInline`): calls are followed
+in chains from the bodies that are not inline-only, so an uncalled
+inline-only `helper` that is the only caller of `f` keeps neither, and a
+call of `f` in its own body keeps nothing (`inline_chain_dead`). An
 address-only use (`int (*p)(void) = f;`) names the external definition,
 not the inline one (`address_use_inline_dead`). No call can use it, so
 GCC emits nothing for it at any optimisation level: GCC 11.5 at `-O0`
@@ -6788,7 +6792,11 @@ expression at the call, which the copy's call keeps.
 
 An external function declared `inline` without a definition in its unit
 violates 6.7.4p7, which the frontend diagnoses except in a system
-header. There, as GCC does, it is an ordinary declaration: a call of it
+header, and except under another name: after `inline int f(void)
+__asm__("g");`, a definition of `g` in the same unit defines the symbol,
+so the frontend (`Elab.finish`, then `resolveSymbols`) merges the two
+entries, a GNU extension (the asm-name merges of
+kim-em/lean-c-frontend#153, *Known imprecisions*). There, as GCC does, it is an ordinary declaration: a call of it
 calls the external definition (**extension**, GCC's behaviour; no rule
 of `ResolveOK` looks at `isInline` on a declaration, except that a
 referenced weak one is refused, `ResolveOK.weakInline`,
@@ -6918,7 +6926,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an `inline` or `_Noreturn` `main` (closed semantics) | `closedInitA` (`noInlineMain`) | `inline_main_refused`, `noreturn_main_refused` |
 | units none of which defines `main` (closed semantics: a shared library's `main` would be the entry) | `closedInitA` (`mainDefined`) | `foreign_main_no_closed_start` |
 | a null symbol with a nonzero offset in a static initialiser | `nullItems` | `weak_null_offset_refused` |
-| a block-scope `static` of an inline-only body GCC does not emit (one using the pack, or one nothing refers to, `bodyDead`) whose typed initialiser has an operation that may be undefined | `deadInit` (`deadStatic`, `litInit`) | `dead_init_refused`, `pack_static_null_refused` |
+| a block-scope `static` of an inline-only body GCC does not emit (one using the pack, or one no emitted body calls, `bodyDead`) whose typed initialiser has an operation that may be undefined | `deadInit` (`deadStatic`, `litInit`) | `dead_init_refused`, `pack_static_null_refused` |
 | a component of the environment referring to the bounds of a section of the units | `envBounds` | `env_bounds_refused` |
 | a dropped weak old-style function definition | `weakProto` | `weak_knr_dropped_refused` |
 | an undefined weak thread-local reference | `nullTls` | `weak_tls_refused` |
