@@ -315,6 +315,7 @@ import VerifiedCC.Proof.Lower.ExprRet
 import VerifiedCC.Proof.Lower.ExprCall
 import VerifiedCC.Proof.Lower.CallSearch
 import VerifiedCC.Proof.Lower.ExprOwnMore
+import VerifiedCC.Proof.Lower.ExprFlt
 import VerifiedCC.Proof.Lower.ExprStepOf
 import VerifiedCC.Proof.Lower.ExprMidEnter
 import VerifiedCC.Proof.Lower.SimStmt
