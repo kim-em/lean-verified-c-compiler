@@ -512,9 +512,7 @@ base's and the PR's, on the same host in the same environment, from
 at stable paths in the corpus's `build/codegen-baseline/gen/` (outside
 `tests/out`, which `tests/run.sh` clears), not in a temporary directory: the driver hashes a source's canonical path
 into its symbol names, so the same C at another path renders different
-assembly, and the two runs would time different work. Identical values of a relative
-path are not enough: run from two worktrees, `CPATH=include` names two
-different directories. This table is the reference for the series'
+assembly, and the two runs would time different work. This table is the reference for the series'
 host, not a substitute for the base run elsewhere. Search-path variables
 are passed through unchanged and each compilation runs in its source's
 directory, so search-path variables (`CPATH` and the like) need

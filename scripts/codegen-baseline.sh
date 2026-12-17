@@ -340,8 +340,9 @@ while IFS= read -r f; do
     : > "$work/err"; : > "$work/ns"
     # `timeout` runs its command in a process group of its own and, after
     # SECS seconds, signals the whole group (the runner, the compiler and
-    # the assembler or preprocessor it started): SIGTERM, then SIGKILL 10
-    # seconds later. It then exits 124 (137 if SIGKILL was needed). The
+    # the assembler or preprocessor it started) with SIGTERM, and with
+    # SIGKILL if the runner is still running 10 seconds later. It then
+    # exits 124 (137 if SIGKILL was needed). The
     # deadline counts from the runner's start, a few tens of milliseconds
     # before the compiler's; the wall time is the compiler's alone.
     timeout --kill-after=10 "$timeout" \
