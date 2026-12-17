@@ -657,6 +657,18 @@ def run(d):
       bool(check_slice.check("] = \"x\";\n" * 20000, ("strinit",)))
       and not check_slice.check("const " * 20000 + "char " + ", ".join(f"a{i}[] = \"x\"" for i in range(20000)) + ";\n",
                                 ("strinit", "const")))
+    t("lexical slice check: array compound literals and casts to array types refused, scalar ones kept; conflicting type specifiers refused (round 15)",
+      all(bool(check_slice.check(x, a)) for x, a in (
+          ("int f(void) { return ((char[2]){0})[0]; }\n", ("strinit",)),
+          ("int f(void) { return ((int[2]){0})[0]; }\n", ()),
+          ("int f(void) { return ((int[2]){0})[0]; }\n", ("ints",)),
+          ("int char s[] = \"hi\";\n", ("strinit",)),
+          ("char int a, b[] = \"b\";\n", ("strinit",))))
+      and not any(check_slice.check(x, a) for x, a in (
+          ("int f(int a[2]) { return a[0]; }\n", ()),
+          ("int f(void) { return sizeof(char[2]); }\n", ("strinit",)),
+          ("int g(int (*p)[2]) { return (*p)[0]; }\n", ()),
+          ("int f(void) { int x = (int){3}; return x; }\n", ("ints",)))))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",

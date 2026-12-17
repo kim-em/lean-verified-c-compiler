@@ -35,6 +35,10 @@ struct rows { int k; char a[2][3]; short z; };
 static struct rows grw = { 9, { "ab", "c" }, -2 };
 /* A union's later member, designated (6.7.9p7): its bytes from the
    literal, the rest of the member zero. */
+/* Static wide members that fit their literals only without the null
+   (6.7.9p15), each followed by a nonzero member the null would hit. */
+struct wfit { unsigned short u[2]; short k; unsigned int w[1]; int z; };
+static struct wfit gwf = { u"\U0001F600", 5, U"\x10ffff", -9 };
 union ustr { int n; char s[6]; };
 static union ustr gus = { .s = "ab" };
 
@@ -141,6 +145,7 @@ int main(void) {
   struct oddm { char c; char s[12]; } om = { 7, "abcdefghijk" };
   if (om.c != 7 || om.s[11] != 0) return 32;
   for (int i = 0; i < 11; i++) if (om.s[i] != 'a' + i) return 32;
+  if (gwf.u[0] != 0xD83D || gwf.u[1] != 0xDE00 || gwf.k != 5 || gwf.w[0] != 0x10ffff || gwf.z != -9) return 33;
   union ustr lus = { .s = "xyz" };
   if (gus.s[0] != 'a' || gus.s[1] != 'b' || gus.s[2] != 0 || gus.s[5] != 0) return 31;
   if (lus.s[0] != 'x' || lus.s[2] != 'z' || lus.s[3] != 0 || lus.s[4] != 0 || lus.s[5] != 0) return 31;

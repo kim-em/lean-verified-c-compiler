@@ -707,8 +707,14 @@ place the literal's block at its label, which the main statements'
   "cd"};` is refused), and `strArrOk` holds: the subobject is an array
   of a known number `n` of elements of an integer type of the slice, with
   no volatile part and inside no volatile object, and `count = min n
-  units.size` and `units.size ≤ n + 1`, exactly `Step.initString`'s
-  premises. The frontend's `WellTyped` gives only `count ≤ n` and
+  units.size` and `units.size ≤ n + 1`. Those are `Step.initString`'s
+  static premises, its subobject, array, integer-element, volatility,
+  count and room premises (with `initFits` for the subobject), plus the
+  slice's own restriction to its integer kinds (`intKindOk`), which the
+  rule does not ask. The rule's run-time premises, a live block and a
+  write within it (`blk.alive`, `off + n * unitSize ≤ blk.size`), are not
+  checked by the intake: the progress invariant establishes them for the
+  block being initialised. The frontend's `WellTyped` gives only `count ≤ n` and
   `count ≤ units.size`, so these are checked here (`slice.init`, *a
   string initialiser of a subobject of type ... is outside the slice*)
   and stated by `Typed.initStep` for the proofs (`Typed.strStep_facts`).

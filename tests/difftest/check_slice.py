@@ -5,7 +5,7 @@
 if, else, while, do, for, break, continue, switch, case, default, goto, return,
 static and extern; there are no string,
 character or floating literals, no integer suffixes, no preprocessing
-directives (nor digraphs), no casts, no `...`, no `.` or `->`, and (unless allowed) no
+directives (nor digraphs), no casts or array compound literals, no `...`, no `.` or `->`, and (unless allowed) no
 function-pointer declarators `( * name ) (`.
 
 This is only an approximation: the authority on slice membership is the
@@ -199,6 +199,10 @@ def char_decl(toks, d, starts=None, block=None):
         k = d
         while k >= 0 and toks[k][2] in CHAR_SPECS:
             k -= 1
+        # Another type specifier or qualifier before the run (`int char`,
+        # `volatile char`) is no boundary: refused (C17 6.7.2p2).
+        if k >= 0 and toks[k][1] == "id":
+            return False
         return char_specs(toks, k + 1, d + 1, block)
     if toks[d][2] != ",":
         return False
@@ -263,7 +267,9 @@ def char_decl(toks, d, starts=None, block=None):
         j = k + 1
         while j < d and toks[j][2] in CHAR_SPECS:
             j += 1
-        starts[("specs", k)] = k + 1 < j and char_specs(toks, k + 1, j, block)
+        # The run must end at the first declarator, not at another
+        # specifier (`char int a, b[] = "b"`).
+        starts[("specs", k)] = k + 1 < j and toks[j][2] not in C_KEYWORDS and char_specs(toks, k + 1, j, block)
     return starts[("specs", k)]
 
 
@@ -546,10 +552,14 @@ def check(text, allow=()):
                 # a pointer to an array).
                 stars = 0
                 depth = 0
+                # An array suffix with no `*` before it makes an array type:
+                # a compound literal `(char[2]){0}` or a cast to an array.
+                arr = False
                 while any(b in names for b in base) and j < len(toks) and (
                         toks[j][2] in ("*", "(") + quals or toks[j][2] == ")" and depth > 0
-                        or toks[j][2] == "[" and stars):
+                        or toks[j][2] == "["):
                     if toks[j][2] == "[":
+                        arr = arr or not stars
                         nest = 1
                         while nest and j + 1 < len(toks):
                             j += 1
@@ -567,7 +577,11 @@ def check(text, allow=()):
                     # pointer constant however spelt (`0x0`, `(0)`, `-0`;
                     # C17 6.3.2.3p3); `(const int *)(1)` or `-1` is an
                     # integer-to-pointer conversion.
-                    if quals and stars == 1 and sorted(base) == ["const", "int"] and toks[j - 1][2] == "*" \
+                    if arr:
+                        # An array compound literal or a cast to an array
+                        # type: the real intake refuses both (slice.expr).
+                        errs.append((ln, "compound literal or cast to an array type"))
+                    elif quals and stars == 1 and sorted(base) == ["const", "int"] and toks[j - 1][2] == "*" \
                             and cast_operand_ok(toks, j + 1):
                         pass
                     elif not ints:
