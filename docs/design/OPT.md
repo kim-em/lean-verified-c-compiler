@@ -142,7 +142,8 @@ but a rewrite that is exact only below it is simplest to prove there.
   level. The level does not change the predefined macros: they stay the
   frontend's own at every level (docs/DRIVER.md: `__NO_INLINE__`
   defined, `__OPTIMIZE__` and `__OPTIMIZE_SIZE__` not), so a source's
-  elaborated input is the same at every level and the level changes only
+  elaborated input is the same for accepted invocations that differ only
+  in level and the level changes only
   compilation after elaboration. Defining `__OPTIMIZE__` would change
   what glibc's headers expose: its `extern inline` definitions when
   neither `__NO_INLINE__` nor `__OPTIMIZE_SIZE__` is defined, and its
@@ -166,9 +167,9 @@ but a rewrite that is exact only below it is simplest to prove there.
   passes passes `-O1` (or higher) explicitly (section 6).
 * **F4. Backward simulations throughout** (COMPILER-ARCH.md, D6). Every
   `Cfg` and `Mx` pass is proved by a `Sem.BSim` from the output to the
-  input, then `BSim.refines`. A forward simulation would need a theorem
-  turning it into the backward refinement, which needs determinism of
-  the target, and `Cfg.lts` is not deterministic: the environment's steps and the
+  input, then `BSim.refines`: that is the framework's chosen proof
+  form. The generic conversion of a forward simulation into the backward
+  refinement needs determinism of the target, and `Cfg.lts` is not deterministic: the environment's steps and the
   memory model's placement choices are choices. (A `Cfg` block runs its
   instructions in list order; the source's evaluation-order choices are
   resolved before `Cfg`.) There
@@ -240,7 +241,7 @@ def Opt.Pass.Some (P : Opt.Pass) (gs gs' : List Cfg.Unit) : Prop :=
   List.Forall₂ (fun g g' => g' = g ∨
     (g' = P.unit g ∧ (P.needsSsa → Cfg.SsaInt g))) gs gs'
 
--- `P.func g f := (P.run g f).body`, and `P.unit g` maps `P.func g` over
+-- `P.func g f := (P.run (P.prep g) f).body`, and `P.unit g` maps `P.func g` over
 -- the functions: defined outside the structure, so the body the compiler
 -- uses and the outcome the report counts come from one `run`.
 
@@ -258,9 +259,12 @@ def Opt.Result.body {f} : Opt.Result f → Cfg.Func
 
 structure Opt.Pass where
   name   : String
-  run    : Cfg.Unit → (f : Cfg.Func) → Opt.Result f
+  /-- Unit-wide inputs (the unit itself, for passes that read callees,
+  and the witness plan of the kept imports), computed once per unit. -/
+  prep   : Cfg.Unit → Opt.UnitCtx
+  run    : Opt.UnitCtx → (f : Cfg.Func) → Opt.Result f
   /-- F7: the header of every function is kept. -/
-  header : ∀ g f, Opt.Header (run g f).body = Opt.Header f
+  header : ∀ g f, Opt.Header (run (prep g) f).body = Opt.Header f
   pre    : ∀ g, Opt.Pre g → Opt.Pre (unit g)
   /-- Emission's checks read only references the input already had. -/
   refs   : ∀ g, Opt.Refs (unit g) ⊆ Opt.Refs g
@@ -290,8 +294,10 @@ change to `Main/Compose.lean`.
 
 **Startup facts.** `Opt.Start gs m₀` collects the facts about the
 startup memory that `Main/Compose.lean` already has from `C.InitMem`:
-each symbol's block is the one symbol resolution gives, and a function
-block's kind names its unit and function, and every symbol's block is
+each symbol's block is the one symbol resolution gives, a function
+block's kind names its unit and function for a function the compiled
+units define (`some u`) and no unit for a foreign one (`none`), and
+every symbol's block is
 below `m₀.next` (the symbol-range bound of `C.InitMem`), so no `alloc`
 can reuse a block that `.sym g` names, and no block exists at or above
 `m₀.next` (`C.InitMem.noOther`), so no object the environment could
@@ -349,9 +355,9 @@ keeps at least one reference to every foreign symbol its input refers to
 reference). It is checked on the whole candidate output, not removal by
 removal (two deletions that are each harmless can together erase the
 last use), and since `run` decides function by function, the decisions
-must compose: `run g f` first computes from the input unit `g` a witness
-plan, one designated reference for each foreign symbol of `g`, the same
-for every function since it depends only on `g`, and a candidate for `f`
+must compose: `prep g` computes once from the input unit `g` a witness
+plan, one designated reference for each foreign symbol of `g`, which
+every function's `run` receives, and a candidate for `f`
 is accepted only if it keeps every designated reference in `f`. The
 accepted functions then compose into a unit that keeps every foreign
 symbol, with each function's outcome final when it is decided. If the checked-link contract later accepts a declared but unused
@@ -506,11 +512,11 @@ and a proved checker decides whether the certificate justifies the
 result:
 
 ```lean
-def run (g : Cfg.Unit) (f : Cfg.Func) : Opt.Result f :=
-  match transform g f with
+def run (u : Opt.UnitCtx) (f : Cfg.Func) : Opt.Result f :=
+  match transform u f with
   | none         => .noChange
   | some (f', c) =>
-    if check f f' c ∧ keeps g f f' then
+    if check f f' c ∧ keeps u f f' then
       if h : f' = f then .noChange else .changed f' h
     else .fallback
 ```
@@ -561,8 +567,10 @@ test instrumentation, docs/TRUST.md says so, and PR 1 tests it (section
 second path from `lean-cc` to the compiler is added (the reachability
 audit forbids one). Per-pass times come from a separate tool, not
 `lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
-on a unit, in its own runs: each middle-end pass, then selection,
-allocation, destruction and emission, each timed. Its results are
+on a unit, in its own runs, following the compiler's pass schedule for
+the selected options: lowering, linearisation, SSA construction, each
+middle-end pass, then selection, allocation, destruction and emission,
+each timed. Its results are
 reported apart from the protocol's `compile_time.<input>.per_pass`,
 which keeps the driver's aggregate stages from `--time-report`; PR 1
 says so in docs/BENCHMARKS.md. So `lean-cc`'s timed compiles do only the work of the
@@ -605,7 +613,12 @@ the pipeline does not establish), together with the facts SSA gives.
 The framework's part is the `needsSsa` premise (section 2.1), which
 `Some` takes only of the units the pass transforms: `Opt.run`
 discharges it for each pass that sets it, on each unit whose level runs
-that pass, from preservation facts of the passes that unit ran before it; M2's PR states those facts and their exact
+that pass, from preservation facts of the passes that unit ran before it.
+From M2 on, every pass also keeps `SsaInt` of its output, so the middle
+end's output stays in SSA as PLAN.md's SSA middle end asks (selection's
+and allocation's theorems assume only `Cfg.Ok` and `ShapeExtra`, so
+this is about the code, not their correctness), and an `Mx` pass before
+allocation keeps the machine form's single definitions likewise; M2's PR states those facts and their exact
 hypotheses.
 
 ### 2.4 Totality
@@ -627,8 +640,8 @@ row and its unreachability proof.
 
 The same contract on `Mx`: `Mx.Ok`, `NamesOk'` and the unit checks as
 `Pre`, a `BSim` on `Mx.lts` for any choice of units, and the unit's
-headers kept: the ordered symbols, the globals with their initialisers,
-the declarations, and for each function its name, parameter widths,
+headers kept: the target, the globals with their initialisers (and the
+symbol order derived from them), the declarations, and for each function its name, parameter widths,
 signature and slot layout (what `IfaceMx`, the data image and emission
 read; `Mx.init` is given the same flat memory on both sides, so a
 changed initialiser would escape the simulation). Its link goes between `Select.correct` and
@@ -750,7 +763,7 @@ pass owes (section 6).
 | 10 | M6 | Global value numbering | validated | medium: repeated pure arithmetic | medium | none |
 | 11 | M7a, M7b | Loop-invariant code motion of pure expressions; induction-variable simplification of addresses | validated | medium on loops, after M3 | medium | none |
 | 12 | B6a–c | Caller-saved registers, rematerialisation, live-range splitting | proved, inside allocation and emission | medium: fewer spills and saves | medium | none |
-| 13 | M8 | Remove stores overwritten before anything can observe them | proved | small, after M3 | medium | open: as M3 |
+| 13 | M8 | Remove stores overwritten before anything can observe them | proved | small, after M3 | medium | open: enabled with threads only once no other thread or its contracts can observe the removed bytes before the overwrite |
 | 14 | M9 | Inline functions known to bind locally, with a size model | proved | low on the micro suite, medium on real code | high | re-proof of the inlined body under the concurrent model |
 | 15 | B7 | Tail calls | proved, inside selection, allocation and emission, at a boundary relating stack placements | low | high | open: stack addresses a callee can publish to another thread |
 | later | B8 | If-conversion, jump threading, block layout, unrolling, iterated coalescing, each measured first | — | unknown (dropping jumps to the next block in the present layout measured at zero) | — | — |
@@ -907,8 +920,10 @@ which wait for further language slices.
 **When the targets can first be evaluated.** `compare.py --targets`
 needs every workload accounted for to give a verdict, and every
 workload measured and checked for the verdict to pass: an excluded
-workload fails the "no exclusions" target (docs/BENCHMARKS.md). So a
-failing verdict is available earlier, and the 1.15×
+workload fails the "no exclusions" target (docs/BENCHMARKS.md). The
+runtime checks are computed over the measured workloads only, so they
+can print `PASS` while the full verdict fails. So a failing verdict is
+available earlier, and the full verdict, with the 1.15×
 geometric-mean target, and the 2× worst-workload target, can first pass
 when the last workload compiles. That needs the rest of
 milestone 4's language slices (strings, `void *` and pointer
@@ -984,7 +999,8 @@ compiles:
   iteration. Every iterative analysis is a worklist over a lattice of
   bounded height, with the bound stated in its PR. A stress test of large
   generated functions (deep loop nests, many live temporaries, as SSA.md
-  3.4 tested construction) records each pass's growth.
+  3.4 tested construction) and of units with many small functions
+  records each pass's growth.
 * **Peak memory**: PLAN.md asks for peak memory to be measured from the
   first milestone. Every enablement PR reports peak resident memory
   (`/usr/bin/time -v`) of the test corpus and of the generated programs
@@ -1015,7 +1031,9 @@ removed to pay for it without a measurement.
   and GCC link path), the differential driver, the ABI harness, the
   external-corpus scripts, the build-system and image-check tests
   (including their explicit-source replays, which pass the build's
-  level) and the corpus script. So the nightly workflow's direct
+  level) and the corpus script. While every non-`O0` level runs the same
+  passes the `-O1` run covers them; once the lists diverge, the gate runs
+  at an enabling level for each distinct shipped pipeline. So the nightly workflow's direct
   invocations are covered as well. They fail
   unless every unit's report has a record for every pass of the level,
   each pass's three counts sum to the number of functions it was
@@ -1046,12 +1064,13 @@ removed to pay for it without a measurement.
   it will be linked with code that starts threads. That is interim:
   milestone 10's exit needs every shipped optimisation proved under the
   concurrent theorem (PLAN.md, milestone 10), so one still open there
-  is removed from the pass lists; keeping it disabled permanently
+  is removed from every shipped configuration: the pass lists, the
+  levels' optional rules and the stages' modes (B3, B6, B7); keeping it disabled permanently
   instead would be a PLAN.md amendment.
 * **Volatile.** Once the volatile slice gives a volatile access its own
   `Cfg` instruction, with its event (COMPILER-ARCH.md, section 6), the
   passes keep it. No pass changes the volatile accesses
-  an execution performs or their order (C17 5.1.2.3p6, 6.7.3p7), up to
+  an execution performs or their order (C17 5.1.2.3p6, 6.7.3), up to
   the refinement's escapes (`Beh.Improves`): after a prefix on which the
   input has undefined behaviour (a removed dead `1/x` with `x == 0`), or
   on which the environment violated a contract, the output may do
@@ -1153,7 +1172,11 @@ Every optimisation has its own enablement, with its own before and
 after measurement against the pipeline without it, so that a regression
 in one cannot hide behind a gain in another. A PR that carries several
 (M4a and M4b, B4a–c, M7a and M7b, B6a–c) measures each separately by
-enabling them one at a time; the final split is the owning PR's.
+enabling them one at a time; the final split is the owning PR's. Where
+a change's estimate assumes another (B3 after B2) or several are
+enabled together, the change is also measured against the intended
+combined pipeline without it, and that comparison decides its
+disablement (section 7).
 
 Each PR records its expected benefit in `docs/OPTIMISATIONS.md` when it
 opens and its measured benefit before it merges, with the corpus row in
@@ -1162,8 +1185,9 @@ enable its optimisation (section 7).
 
 ## 9. Questions for the coordinator
 
-1. **Milestone 8's exit criterion.** The targets cannot pass
-   until milestone 9's VLA and atomics slices and the workloads' further
+1. **Milestone 8's exit criterion.** The full verdict cannot pass
+   until the last workload builds, runs and passes its output check, that
+   is until milestone 9's VLA and atomics slices and the workloads' further
    prerequisites (sections 3.3, 4.2). Options:
    (a) milestone 8 stays open, its PRs landing alongside milestones 4 and
    9, and closes on the first protocol verdict that passes, with the

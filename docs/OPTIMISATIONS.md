@@ -23,7 +23,8 @@ shipped before it.
   `compileUnit` time and the whole invocation's wall time (`wall_ns`) (docs/BENCHMARKS.md, *Code size and compile time on
   the test corpus*). The script runs at the driver's default level, `-O0`,
   until PR 1 gives it a level option; every row here is measured at `-O1`,
-  except PR 1's row for turning `Rules.opt` off at `-O0`, measured at `-O0`.
+  except PR 1's row for turning `Rules.opt` off at `-O0`, measured at `-O0`,
+  and S1's historical row, measured at `-O0` before levels existed.
 * **Protocol workloads** (docs/BENCHMARKS.md), on the pinned instance
   under the protocol, as each workload enters the intake. None does yet.
 
@@ -38,7 +39,7 @@ development host (AMD EPYC 9R14, 192 CPUs, load average 45–95,
 unpinned), so this is **not protocol-grade**. The programs are those PR 1
 commits as `bench/micro/`.
 
-| Program | `gcc -O0` time | `lean-cc -O1` time | `lean-cc -O1` instructions, with direct branches substituted |
+| Program | `gcc -O0` time / `gcc -O1` | `lean-cc -O1` time / `gcc -O1` | `lean-cc -O1` instructions, with direct branches substituted / `gcc -O1` |
 |---|---|---|---|
 | `fib` | 1.12× | 3.63× | 5.1× |
 | `sieve` | 1.47× | 5.72× | 14.9× |
