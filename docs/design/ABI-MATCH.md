@@ -196,6 +196,23 @@ because `AbiMatch` uses the classifier directly.
   there would be a `callOut` that `AbiMatch` matches to `extCall "f"` by
   address alone (Codex's tenth review of PR #230).
 
+**The closed model and environment violations** (Codex's eighteenth
+review of PR #230). The target's `callIn` now admits a transfer anywhere
+in `ourText` during a pending call. The open theorem accounts for a bad one
+through the source's `envBad`, but the closed C model (`C.CStep`) has no
+`.envWrong` transitions. So the closed refinement, a derived theorem in
+`Main/Compose` and not statement text, keeps the open theorem's exception.
+A closed target behaviour is improved by a closed source behaviour, or the
+open source goes `envBad` after a matched prefix: the environment (libc,
+for a closed program) broke its contract. That is no weaker than today,
+whose closed target excluded such moves by the entry list's guards.
+
+**Aliases of `exit`.** For a closed image, `extInj` also covers `exit`:
+its address is distinct from every foreign function our units call. So
+`dest = .at (L.addr "exit")` identifies actual calls to `exit`, and a
+foreign-only alias of `exit` cannot suppress the return of a call to `f`
+(Codex's eighteenth review of PR #230).
+
 The closed LTS (`CStep`) boots at `L.addr "main"`. The `int main(void)`
 restriction, which `Open.CStep.boot` checks today through `mainEntry`'s
 signature, moves to the closed theorem's applicability condition. That is
@@ -506,8 +523,11 @@ def abiCtx (units) (L) (st) : Abi.Ctx :=
 +            ∃ tt tr, bt = .fault tt ∧ Chop EM tt tr ∧ bs.HasPrefix tr)   -- EM := Abi.EvMatch (abiCtx units L st)
 ```
 
-`ifaceOf`'s docstring loses the functions: what remains is the objects and the
-volatile objects. The module docstring's sentence "their conformance to the
+`ifaceOf`'s docstring loses the function signatures and entries. What
+remains is the objects, the volatile objects, and `extNames`: the names of
+external functions our units declare and call. The loader's placement check
+needs those names to catch a C function declaration that resolves to a
+foreign data symbol (§3; Codex's eighteenth review of PR #230). The module docstring's sentence "their conformance to the
 calling convention is the target lifting's (trusted)" becomes "… is
 `Abi.AbiMatch`'s (trusted)". Every PR that touches this text puts the full
 diff at the top of its body under "Statement change (needs Kim)".
