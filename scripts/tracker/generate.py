@@ -121,6 +121,15 @@ OPT = re.compile(r"^-O([0-9]+|s|z|g|fast)?$")
 # ignores them (`clang -O1 -dumpbase -O2` compiles at -O2): a Clang run
 # with one is not labelled, since its level depends on which reading holds.
 GCC_ONLY_OPERAND_OPTS = {"-dumpbase", "-dumpbase-ext", "-dumpdir", "-aux-info"}
+# Options that take an operand in Clang's driver but not in GCC's, which
+# may read them as a joined option (`gcc -O0 -isystem-after -O2` is
+# `-isystem -after` and a real -O2; `-include-pch` is `-include -pch`) or
+# reject them: a GCC run with one is not labelled, as above.
+CLANG_ONLY_OPERAND_OPTS = {"--config", "--config-system-dir", "--config-user-dir", "-iframework",
+                           "-iframeworkwithsysroot", "-isystem-after", "-iwithsysroot", "-cxx-isystem",
+                           "-target", "-arch", "-fdebug-compilation-dir", "-ivfsoverlay", "-include-pch",
+                           "-MJ", "-serialize-diagnostics", "-Xopenmp-target", "-Xcuda-ptxas",
+                           "-Xcuda-fatbinary", "-Xclang", "-mllvm", "-F"}
 # GCC options whose operand is the next argument, so that an operand that
 # looks like a flag (`-Xlinker -O`, `-o -O1`) is not read as one.
 # The options whose operand may be the next argument: the driver's
@@ -264,8 +273,9 @@ def bench_key(b):
         comp = "gcc"
     else:
         return None
-    if comp == "clang" and any(f in GCC_ONLY_OPERAND_OPTS for f in b.get("cflags", []) if isinstance(f, str)):
-        return None
+    other_only = {"clang": GCC_ONLY_OPERAND_OPTS, "gcc": CLANG_ONLY_OPERAND_OPTS}.get(comp, set())
+    if any(f in other_only for k in ("cflags", "ldflags") for f in b.get(k, []) if isinstance(f, str)):
+        return None  # the two drivers read the arguments after it differently
     opt, _ = split_flags(b.get("cflags", []))
     level = {"-O": "-O1"}.get(opt, opt) if opt else "-O0"
     return (comp, level) if level in SHOWN_LEVELS else None
@@ -346,8 +356,9 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     if not a and not b:
         return "no results"
     # A recorded failure first: a failed attempt is not a measurement.
-    if (a and measured(a, workload) is None) or (b and measured(b, workload) is None):
-        return "the latest run of the workload failed"
+    failed = [" ".join(k) for k, x in ((new_key, a), (base_key, b)) if x and measured(x, workload) is None]
+    if failed:
+        return f"the latest {' and '.join(failed)} {kind} run of the workload failed"
     if not a or not b:
         return f"no {' '.join(new_key if not a else base_key)} {kind} measurement of the workload"
     pa, pb = a.get("protocol", {}), b.get("protocol", {})

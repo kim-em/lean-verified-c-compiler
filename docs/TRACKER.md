@@ -42,12 +42,12 @@ keeps the fastest of N; the default is 1). A program *compiles* with
 benchmarks and the classics), the link succeeds. A classic is also run (with its
 `stdin` file, if any) at every level, and its standard output and exit
 status are compared with gcc `-O1`'s (gcc `-O1` runs first; a run killed
-by a signal is `crashed`, never a reference or a match, and is not
-timed). A run whose output matches is then
+by a signal is `crashed`, and one whose executable cannot be started
+`not started`: neither is ever a reference or a match, or timed). A run whose output matches is then
 timed `--run-reps` more times (default 5; the checked run is the
 warm-up), each timed run's output and status checked again, and the
 median wall-clock time is recorded with the samples (none, and why, if a
-timed run differs or times out; if that happens to gcc `-O1`'s timed
+timed run differs, crashes, times out or cannot be started; if that happens to gcc `-O1`'s timed
 runs, its output is `unstable` and is no reference). The program page shows each level's
 verdict where there is no time.
 These *host runtimes* are measured on the collection host (a GitHub
@@ -140,7 +140,10 @@ nothing. A file whose optimisation mode is not one of the page's levels
 `cflags`, not counting an operand of an option that takes one (as in
 `-Xlinker -O` or `-B -O2`); a file that forwards an `-O` option to
 Clang's frontend (`-Xclang -O3`) is ignored, since that may override the
-driver's level. Each workload's metric is read from the
+driver's level, and so is a file with an option that takes an operand in
+one of GCC's and Clang's drivers only (Clang's `-isystem-after`, which GCC
+reads as `-isystem -after`; GCC's `-dumpbase`), since the two read the
+arguments after it differently. Each workload's metric is read from the
 last file given that attempted it, chosen separately for each metric: for
 a runtime, the last timed file; for a size, the last file of either kind
 (a `--size-only` file has no runtimes, so it never replaces a timed
@@ -163,7 +166,7 @@ to the manifest separates new results from the baselines measured before
 it: the baselines (`bench/results/`) and the `lean-cc` results must be
 measured as a matched set, with the same manifest. Program pages list the
 pairs that were not compared, and why (including which side has no
-measurement, when only one has). A pair that does
+measurement, or whose latest attempt failed). A pair that does
 not match shows no ratio, and each program page lists the files it read
 (by file name), with their mode and host. A target-mode median is a
 protocol measurement, valid as far as its run met the protocol's

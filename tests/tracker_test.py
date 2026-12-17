@@ -313,6 +313,41 @@ try:
         def compiles(src, d):
             return subprocess.run(["gcc", "-std=gnu17", "-fsyntax-only", d, os.path.join(ROOT, src)],
                                   capture_output=True).returncode == 0
+        def runs(src, d):
+            """The standard output of SRC built by gcc with D, or None."""
+            bd = tempfile.mkdtemp(prefix="vcc-tracker-classic-", dir="/var/tmp")
+            try:
+                exe = os.path.join(bd, "a.out")
+                if subprocess.run(["gcc", "-std=gnu17", "-O1", d, os.path.join(ROOT, src), "-o", exe],
+                                  capture_output=True).returncode != 0:
+                    return None
+                r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
+                return r.stdout if r.returncode == 0 else None
+            finally:
+                shutil.rmtree(bd, ignore_errors=True)
+        fibs_, x_, y_ = [], 0, 1
+        for _ in range(31):
+            fibs_.append(x_)
+            x_, y_ = y_, x_ + y_
+        hmoves_, hcheck_ = 0, 0
+
+        def hanoi_ref(n, a, b, c):
+            # The same recursion, in Python, with the checksum taken mod 2^64.
+            global hmoves_, hcheck_
+            if n:
+                hanoi_ref(n - 1, a, c, b)
+                hmoves_ += 1
+                hcheck_ = (hcheck_ * 31 + a * 3 + b) % 2 ** 64
+                hanoi_ref(n - 1, c, b, a)
+        hanoi_ref(12, 0, 2, 1)
+        check("classics: fib.c with FIB_MAX=30 prints fib(0) to fib(30), past the 16-bit range "
+              "(fib(24) = 46368, fib(30) = 832040)",
+              runs("scripts/tracker/classics/fib.c", "-DFIB_MAX=30") == "".join(f"{v}\n" for v in fibs_)
+              and fibs_[24] == 46368 and fibs_[30] == 832040)
+        check("classics: hanoi.c with DISCS=12 prints 4095 moves and the checksum (mod 2^64) a Python "
+              "recursion computes",
+              hmoves_ == 4095
+              and runs("scripts/tracker/classics/hanoi.c", "-DDISCS=12") == f"{hmoves_} {hcheck_}\n")
         check("classics: FIB_MAX and DISCS out of range (also as conditional expressions) are rejected",
               compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=36")
               and compiles("scripts/tracker/classics/fib.c", "-DFIB_MAX=0")
@@ -493,6 +528,13 @@ try:
           == ("-O1", ["-Xopenmp-target=x86_64-unknown-linux-gnu", "-Og"])
           and gen.split_flags(["-O1", "-Xarch_x86_64", "-O3"]) == ("-O1", ["-Xarch_x86_64", "-O3"])
           and gen.split_flags(["-O1", "-isystem-after", "-Oz"]) == ("-O1", ["-isystem-after", "-Oz"])
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O0", "-isystem-after", "-O2"], ldflags=[]))
+          == ("clang", "-O0")
+          # GCC reads -isystem-after as `-isystem -after`, then a real -O2: not labelled.
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O0", "-isystem-after", "-O2"], ldflags=[]))
+          is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O0", "-include-pch", "-O2"], ldflags=[]))
+          is None
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], cflags=["-O1", "-fdebug-compilation-dir", "-Og"],
                                  ldflags=[])) == ("clang", "-O1")
           and gen.split_flags(["-O0", "-Xclang", "-main-file-name", "-Xclang", "-O"])
@@ -589,7 +631,11 @@ try:
     bfail = gen.load_bench(benchfiles + [fpath2])
     check("pair_problem: a failed lean-cc attempt against an absent baseline is a failure, not a measurement",
           gen.pair_problem(bfail, ("lean-cc", "-O1"), ("clang", "-O1"), "coremark", True)
-          == "the latest run of the workload failed")
+          == "the latest lean-cc -O1 runtime run of the workload failed")
+    check("pair_problem: a failed lean-cc attempt against a measured baseline names the side that failed",
+          gen.median(bfail, ("gcc", "-O1"), "coremark") is not None
+          and gen.pair_problem(bfail, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True)
+          == "the latest lean-cc -O1 runtime run of the workload failed")
     check("pair_problem: a workload only the baseline measured names the missing side",
           gen.pair_problem(bp, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True)
           == "no lean-cc -O1 runtime measurement of the workload"
@@ -788,6 +834,42 @@ try:
     check("collect: an uncoded failure line is kept ahead of the message cap",
           any("uncaught exception: boom" in x for x in c16["programs"][0]["other_errors"])
           and len(c16["programs"][0]["other_errors"]) == collect.MAX_OTHER)
+    # A level whose executable cannot be started (no #! line: ENOEXEC):
+    # recorded as such, and the collection goes on.
+    noexec = ('case " $* " in *" -c "*|*" --version "*|*" -O1 "*) exec ' + host_gcc + ' "$@";; esac\n'
+              'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
+              'printf \'garbage\\n\' > "$out"; chmod +x "$out"\n')
+    rc22, c22 = run_collect(f'exec {host_gcc} "$@"\n', "c22.json", gcc_body=noexec,
+                            extra=("--levels=-O1,-O2",))
+    r22 = c22["programs"][0]["results"]
+    check("collect: an executable that cannot be started is recorded as `not started`; the results are written",
+          rc22 == 0 and r22["gcc"]["-O1"]["run"] == "reference" and r22["gcc"]["-O2"]["run"] == "not started"
+          and "runtime" not in r22["gcc"]["-O2"] and r22["lean-cc"]["-O1"]["run"] == "same"
+          and r22["lean-cc"]["-O2"]["run"] == "same")
+    # An executable that removes itself: the checked run passes, the first timed run cannot start.
+    gone = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+            'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
+            'printf \'#!/bin/sh\\nrm -f "$0"\\necho a\\n\' > "$out"; chmod +x "$out"\n')
+    rc23, c23 = run_collect(f'exec {host_gcc} "$@"\n', "c23b.json", gcc_body=gone)
+    r23 = c23["programs"][0]["results"]["gcc"]["-O1"]
+    check("collect: a timed run that cannot start gives no time (`not started`), and the results are written",
+          rc23 == 0 and r23["run"] == "unstable" and r23["runtime"]["failed"] == "not started")
+    # A unit whose displayed name holds `: `: an uncaught exception's
+    # line is still kept ahead of the message cap.
+    pdir = os.path.join(work, "colon")
+    os.makedirs(pdir)
+    shutil.copy(os.path.join(ROOT, "scripts", "tracker", "classics", "wc.c"), os.path.join(pdir, "part: wc.c"))
+    ptoml = os.path.join(work, "colon.toml")
+    with open(ptoml, "w") as f:
+        f.write(f'[[program]]\nname = "wc"\ntitle = "Wc"\nkind = "classic"\nrecord = "repo"\n'
+                f'root = "{pdir}"\nsrcs = ["part: wc.c"]\n')
+    _, c24 = run_collect("".join(f'echo "lean-cc: note {i}" >&2\n' for i in range(30))
+                         + 'echo "uncaught exception: boom" >&2\nexit 3\n', "c24.json",
+                         extra=("--levels=-O1", "--programs", ptoml))
+    oe24 = c24["programs"][0]["other_errors"]
+    check("collect: a failure line keeps its place ahead of the cap when the unit's name holds ': '",
+          c24["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error"
+          and any(x.endswith(": uncaught exception: boom") for x in oe24) and len(oe24) == collect.MAX_OTHER)
     crash = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
              'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
              'printf \'#!/bin/sh\\nkill -SEGV $$\\n\' > "$out"; chmod +x "$out"\n')
@@ -977,7 +1059,8 @@ try:
     check("bench_file: a later recorded failure supersedes an older success",
           gen.median(bb, lean_key, "coremark") is None
           and gen.bench_ratio(bb, lean_key, base_key, "coremark", True) is None
-          and gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "the latest run of the workload failed"
+          and gen.pair_problem(bb, lean_key, base_key, "coremark", True)
+          == f"the latest {' '.join(lean_key)} runtime run of the workload failed"
           and gen.bench_ratio(bb, lean_key, base_key, "bg-nbody", True) == 1.0)
     bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=dict(g1["protocol"]["inputs"], manifest_sha256="0" * 64))))
     check("pair_problem: another tests/MANIFEST is other inputs",

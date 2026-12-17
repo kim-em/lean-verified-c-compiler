@@ -345,7 +345,9 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
                 x["message"] = strip_paths(x["message"], prog.roots)
                 x["unit"] = unit
             diags += d
-            other += [f"{unit}: {sanitise(line, prog.roots)}" for line in o]
+            # With each line's failure flag, from the line as lean-cc
+            # wrote it: a unit's displayed name may hold `: ` itself.
+            other += [(failure_line(line), f"{unit}: {sanitise(line, prog.roots)}") for line in o]
         objs.append(obj)
     res["compile_seconds"] = round(res["compile_seconds"], 4)
     units = list(res["units"].values())
@@ -365,17 +367,17 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
             exe = None
             res["status"] = "link-failed"
             if keep_diags:
-                other += [f"link: {sanitise(line, prog.roots)}" for line in lines_of(err) if line.strip()]
+                other += [(failure_line(line), f"link: {sanitise(line, prog.roots)}")
+                          for line in lines_of(err) if line.strip()]
     return res, exe, diags, other
 
 
 def run_verdict(ref, got):
     """How the run GOT ((status, stdout)) compares with gcc's REF (None if
     gcc's run did not complete): a timeout is never agreement."""
-    if got[0] == "timeout":
-        return "timeout"
-    if isinstance(got[0], int) and got[0] < 0:
-        return "crashed"
+    why = run_failure(got[0])
+    if why:
+        return why
     if ref is None:
         return "no reference"
     return "same" if got == ref else "differs"
@@ -389,26 +391,35 @@ def time_runs(exe, args, cwd, stdin_path, reps, expect):
     (docs/BENCHMARKS.md)."""
     samples = []
     for _ in range(reps):
-        if stdin_path is None:
-            rc, sec, out, _ = run_timed([exe] + args, cwd)
-        else:
-            with open(stdin_path, "rb") as f:
-                rc, sec, out, _ = run_timed([exe] + args, cwd, stdin=f)
+        rc, out, sec = run_exe(exe, args, cwd, stdin_path)
         if (rc, out) != tuple(expect):
-            why = ("timeout" if rc == "timeout" else
-                   "crashed" if isinstance(rc, int) and rc < 0 else "differs")
+            why = run_failure(rc) or "differs"
             return dict(median=None, samples=[round(x, 6) for x in samples], failed=why)
         samples.append(sec)
     return dict(median=round(statistics.median(samples), 6), samples=[round(x, 6) for x in samples])
 
 
 def run_exe(exe, args, cwd, stdin_path):
-    if stdin_path is None:
-        rc, sec, out, _ = run_timed([exe] + args, cwd)
-    else:
-        with open(stdin_path, "rb") as f:
-            rc, sec, out, _ = run_timed([exe] + args, cwd, stdin=f)
-    return rc, out
+    """One run of EXE: (status, stdout, seconds). The status is the exit
+    status, "timeout", or "not started" if the executable cannot be
+    launched (OSError: a linker that wrote no valid executable), which
+    is recorded as the run's verdict rather than ending the collection."""
+    try:
+        if stdin_path is None:
+            rc, sec, out, _ = run_timed([exe] + args, cwd)
+        else:
+            with open(stdin_path, "rb") as f:
+                rc, sec, out, _ = run_timed([exe] + args, cwd, stdin=f)
+    except OSError:
+        return "not started", b"", 0.0
+    return rc, out, sec
+
+
+def run_failure(rc):
+    """Why a run with status RC did not complete, or None if it did."""
+    if rc in ("timeout", "not started"):
+        return rc
+    return "crashed" if rc < 0 else None
 
 
 def main(argv=None):
@@ -524,14 +535,13 @@ def main(argv=None):
                         entry["diagnostics"].sort(key=lambda x: not x.get("failure"))
                         entry["diagnostics"] = entry["diagnostics"][:MAX_DIAGS]
                         # Failure lines first, so the cap cannot drop the cause.
-                        other.sort(key=lambda x: not failure_line(x.split(": ", 1)[-1]))
-                        entry["other_errors"] = other[:MAX_OTHER]
+                        other.sort(key=lambda x: not x[0])
+                        entry["other_errors"] = [x[1] for x in other[:MAX_OTHER]]
                     if prog.run and exe:
-                        got = run_exe(exe, prog.args, bdir, prog.stdin)
+                        got = run_exe(exe, prog.args, bdir, prog.stdin)[:2]
                         if cname == "gcc" and lv == "-O1":
-                            ref_out = got if isinstance(got[0], int) and got[0] >= 0 else None
-                            res["run"] = ("reference" if ref_out else
-                                          "timeout" if got[0] == "timeout" else "crashed")
+                            ref_out = None if run_failure(got[0]) else got
+                            res["run"] = "reference" if ref_out else run_failure(got[0])
                         else:
                             res["run"] = run_verdict(ref_out, got)
                         if res["run"] in ("reference", "same") and a.run_reps > 0:
