@@ -75,8 +75,9 @@ def git(path, *args, input=None, raw=False):
     # configuration (GIT_CONFIG_*), which Lake's own git runs would see too
     # (for example a url.*.insteadOf rewrite). Not the legacy GIT_CONFIG:
     # git config reads only that file, where Lake's fetches ignore it.
+    # GIT_TEMPLATE_DIR too: it gives a new checkout's configuration.
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith("GIT_") or k.startswith("GIT_CONFIG") and k != "GIT_CONFIG"}
+           if not k.startswith("GIT_") or k.startswith("GIT_CONFIG") and k != "GIT_CONFIG" or k == "GIT_TEMPLATE_DIR"}
     # An empty GIT_ALLOW_PROTOCOL allows no transport, whatever the
     # configuration says, so a partial clone's lazy fetch fails on a git
     # older than 2.45 too (GIT_NO_LAZY_FETCH).
@@ -519,16 +520,29 @@ def check(root, checkouts=True, tests_dir=False):
                 f = os.path.join(d, sel)
                 if os.path.lexists(f) and os.path.relpath(os.path.realpath(f), os.path.realpath(d)) != os.path.normpath(sel):
                     problems.append(f"{name}: the checkout's configuration {sel!r} goes through a link")
+                # At the pin, Lake loads it as it is (otherwise it checks
+                # out the pin and runs git clean -xf, which removes ignored
+                # files too): it must be the pinned commit's.
+                elif git(d, "rev-parse", "--verify", "HEAD^{commit}")[1] == rev \
+                        and os.fsencode(os.path.normpath(sel)) not in (tree_entries(d) or {}):
+                    problems.append(f"{name}: lake-manifest.json's configFile {cfg!r} is not a file of the pinned commit")
             else:
-                # Lake initializes the checkout and fetches into it, with a
-                # configuration that conditional includes could change.
-                problems += rewrite_problems(name, root, url)
-                rc, inc = git(root, "config", "--name-only", "--get-regexp", r"^includeif\.")
-                if rc == 0 and inc:
-                    # Only its kind: a hasconfig:remote.*.url condition can hold a credential.
-                    kind = inc.splitlines()[0][len("includeif."):].split(":", 1)[0]
-                    problems.append(f"{name}: git configuration has a conditional include (includeIf.{kind}:...), "
-                                    "which could change the URL a fresh checkout fetches from")
+                # Lake initializes the checkout (git init) and fetches into
+                # it: the configuration is a new repository's (global,
+                # system and the init template's), as in a scratch one,
+                # except what conditional includes add.
+                with tempfile.TemporaryDirectory(prefix="dep-pins-") as fresh:
+                    rc, _ = git(fresh, "init", "-q")
+                    if rc != 0:
+                        problems.append(f"{name}: git init failed, so the URL a fresh checkout fetches from is unknown")
+                        continue
+                    problems += rewrite_problems(name, fresh, url)
+                    rc, inc = git(fresh, "config", "--name-only", "--get-regexp", r"^includeif\.")
+                    if rc == 0 and inc:
+                        # Only its kind: a hasconfig:remote.*.url condition can hold a credential.
+                        kind = inc.splitlines()[0][len("includeif."):].split(":", 1)[0]
+                        problems.append(f"{name}: git configuration has a conditional include (includeIf.{kind}:...), "
+                                        "which could change the URL a fresh checkout fetches from")
             continue
         if not os.path.isdir(d):
             problems.append(f"{name}: {os.path.join(pkgs_dir, name)} is absent (run lake build)")
@@ -795,6 +809,15 @@ def selftest_cases():
         write(pinned, extra={"configFile": "lakefile"})
         expect("a dangling ignored NAME.lean falls back to the tracked NAME.toml", root, None)
         os.remove(os.path.join(pkg, "lakefile.lean"))
+        with open(os.path.join(pkg, "lakefile.lean"), "w") as fh:
+            fh.write("-- local\n")
+        g("checkout", "-q", pinned)
+        got = check(root, checkouts=False)
+        ok = any("configFile 'lakefile' is not a file of the pinned commit" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses an ignored NAME.lean that a cached checkout at its pin would load" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        os.remove(os.path.join(pkg, "lakefile.lean"))
+        g("checkout", "-q", new)
         os.symlink("lakefile.toml", os.path.join(pkg, "local.toml"))
         write(pinned, extra={"configFile": "local.toml"})
         expect("a configFile that is an ignored link to a tracked file fails", root, "configFile 'local.toml' is not a file of the pinned commit")
@@ -970,6 +993,32 @@ def selftest_cases():
         finally:
             for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
                 del os.environ[k]
+        tmpl = os.path.join(root, "template")
+        os.makedirs(tmpl)
+        with open(os.path.join(tmpl, "config"), "w") as fh:
+            fh.write('[url "/var/tmp/mirror/"]\n\tinsteadOf = https://github.com/t/\n')
+        os.environ["GIT_TEMPLATE_DIR"] = tmpl
+        try:
+            expect_source_only("refuses a rewrite a fresh checkout gets from GIT_TEMPLATE_DIR", "git rewrites lake-manifest.json's URL")
+        finally:
+            del os.environ["GIT_TEMPLATE_DIR"]
+        os.environ["GIT_CONFIG_COUNT"] = "1"
+        os.environ["GIT_CONFIG_KEY_0"] = "init.templateDir"
+        os.environ["GIT_CONFIG_VALUE_0"] = tmpl
+        try:
+            expect_source_only("refuses a rewrite a fresh checkout gets from init.templateDir", "git rewrites lake-manifest.json's URL")
+        finally:
+            for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+                del os.environ[k]
+        subprocess.run(["rm", "-rf", tmpl], check=True)
+        # The workspace's own configuration is not a new checkout's.
+        subprocess.run(["git", "-C", root, "init", "-q"], check=True, env=env)
+        subprocess.run(["git", "-C", root, "config", "url./var/tmp/mirror/.insteadOf", "https://github.com/t/"], check=True, env=env)
+        got = check(root, checkouts=False)
+        ok = not any("git rewrites" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only ignores the workspace's local rewrite for a fresh checkout" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        subprocess.run(["rm", "-rf", os.path.join(root, ".git")], check=True)
         write(new)
         ok = check(root, checkouts=False) == []
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only passes again once those are gone")
