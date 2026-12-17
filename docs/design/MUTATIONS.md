@@ -4636,6 +4636,8 @@ conversions between pointer types of the slice are in
 | `vp-condarms-memberdecay` | Frontend/Slice | mixedStarts: a member array's decay not looked through | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-lvmember` | Frontend/Slice | mixedLv: a member access not followed to its structure or union | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-condarms-member` | Frontend/Slice | checkMemberCondArms: a member access is not checked by `C.ptrCast` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-startsaddrderef` | Frontend/Slice | startsCls: a chain stops at `&*q` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-condarms-mixedaddrderef` | Frontend/Slice | mixedStarts: `&*q` taken for a start | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-ptrcast-chain` | C/Expr | ptrCast: a pointer conversion judged against its own operand, not the chain's start | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-elemrepr-chain` | C/Expr | elemRepr: the same, for `*(T *)(void *)&m` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-arrrepr-chain` | C/Expr | arrRepr: the same, for an index into `(T *)(void *)a` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
@@ -4645,6 +4647,10 @@ conversions between pointer types of the slice are in
 | `vp-elemrepr-assign` | C/Expr | elemRepr: an assignment is not looked through | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-convbase-cond` | C/Expr | ptrConvQualOnly: a chain stops at a conditional | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-convbase-cond-one` | C/Expr | ptrConvQualOnly: one arm of a conditional suffices | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-convbase-addrderef` | C/Expr | ptrConvQualOnly: a chain stops at `&*q` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-ptrcastbase-addrderef` | C/Expr | ptrCastBase: `&*q'` judged by `ptrCast q'`, not followed to its starts | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-elemreprbase-addrderef` | C/Expr | elemReprBase: the same, by `elemRepr q'` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
+| `vp-arrreprbase-addrderef` | C/Expr | arrReprBase: the same, by `arrRepr q'` | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 | `vp-base-cond` | C/Expr | elemReprBase: a conditional's arms are not followed to their starts | C/SemTestsCharMember `void_roundtrip_lvalues` | not measured |
 
 The `cm-*` mutations of the `pointerToPointer` arms of `ptrCast`,

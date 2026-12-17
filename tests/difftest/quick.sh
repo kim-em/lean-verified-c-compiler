@@ -121,8 +121,11 @@ py "$here/gen_slice.py" --seed 3 --features +voidptr --size large > "$out/voidpt
 if grep -q 'void \*' "$out/voidptr.c" && ! py "$here/check_slice.py" "$out/voidptr.c" >/dev/null \
    && py "$here/check_slice.py" --allow voidptr "$out/voidptr.c" >/dev/null
 then pass "feature voidptr: void * round trips, admitted lexically only with --allow voidptr"; else fail "feature voidptr: generator or lexical check"; fi
-printf 'void *f(void) { return (void *)1; }\nint *g(void) { return (int *)(-2); }\nvoid *h(int *p) { return (void *)p; }\nvoid *z(void) { return (void *)0; }\nint a[2];\nvoid *w(void) { return (void *)(1 + &a[0]); }\n' > "$out/vpint.c"
-if [ "$(py "$here/check_slice.py" --allow voidptr "$out/vpint.c" | grep -c 'nonzero integer constant')" -eq 2 ]
+printf 'void *f(void) { return (void *)1; }\nint *g(void) { return (int *)(-2); }\n' > "$out/vpint.c"
+printf 'void *h(int *p) { return (void *)p; }\nvoid *z(void) { return (void *)0; }\nint a[2];\nvoid *w(void) { return (void *)(1 + &a[0]); }\n' > "$out/vpptr.c"
+py "$here/check_slice.py" --allow voidptr "$out/vpint.c" > "$out/vpint.log" 2>&1
+if [ "$(wc -l < "$out/vpint.log")" -eq 2 ] && [ "$(grep -c 'nonzero integer constant' "$out/vpint.log")" -eq 2 ] \
+   && py "$here/check_slice.py" --allow voidptr "$out/vpptr.c" >/dev/null
 then pass "feature voidptr: the lexical check refuses a nonzero integer constant cast to a pointer, admits a pointer, 0 and pointer arithmetic led by an integer"
 else fail "feature voidptr: the lexical check on integer constants cast to pointers"; fi
 # The integer types (feature ints): the rest of the program is unchanged

@@ -714,8 +714,8 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   is in, both starts being flagged against `unsigned char *` (a `char`
   member is no `unsigned char`), though `*(char *)` of the inner chain
   alone would be refused. A separate conversion reached below a chain's
-  start (through pointer arithmetic, `&*`, or the address or decay of a
-  member) is judged on its own, so a sibling arm cannot mask it, and the
+  start (through pointer arithmetic or the address or decay of a member;
+  `&*q` is `q`, part of the chain) is judged on its own, so a sibling arm cannot mask it, and the
   check is polynomial, not one classification per combination of arms. `*q` is
   judged as `C.elemRepr` judges it (`C.arrRepr` below an index) and a
   member of `*q` as `C.ptrCast` does (`checkMemberCondArms`). Because

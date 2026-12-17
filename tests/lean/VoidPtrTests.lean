@@ -178,6 +178,9 @@ theorem voidptr_outside : True := by
   -- A mixed conversion below the start of another (through `&*`): refused at
   -- both dereferences.
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int j) { return *(char *)(void *)&*(char *)(j ? (void *)&g.c : (void *)&g.i); }") ["slice.expr", "slice.expr"]
+  -- `&*q` is `q` in a chain (`C.ptrConvQualOnly`): to `unsigned char *` both
+  -- starts are flagged, so only the inner dereference is refused.
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; unsigned char f(int j) { return *(unsigned char *)(void *)&*(char *)(j ? (void *)&g.c : (void *)&g.i); }") ["slice.expr"]
   -- Converted conditionals with mixed arms in both arms of an unconverted
   -- one, and one reached through `&*` (`C.arrRepr` follows it).
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, int j) { return *(k ? (char *)(j ? (void *)&g.c : (void *)&g.i) : (char *)(j ? (void *)&g.c : (void *)&g.i)); }") ["slice.expr"]

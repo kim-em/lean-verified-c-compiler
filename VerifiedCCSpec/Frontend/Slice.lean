@@ -723,13 +723,15 @@ def ReprMode.cls : ReprMode → Expr → Bool
 /-- How the classifier of `m` judges each pointer a chain of pointer
 conversions to `dst` may start from (as `C.ptrConvQualOnly` follows the
 chain: through pointer conversions, identity casts, the right operands of
-comma expressions and assignments, and both arms of conditionals):
+comma expressions and assignments, both arms of conditionals, and `&*q`
+to `q`):
 `!C.qualOnlyPtrConv start dst || cls start`, the terms of the
 `pointerToPointer` arms of `C.elemRepr`, `C.arrRepr` and `C.ptrCast`. -/
 def startsCls (m : ReprMode) (dst : QualType) : Expr → List Bool
   | .mk (.conv .pointerToPointer x _ _) .. | .mk (.conv .cast x _ _) .. => startsCls m dst x
   | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsCls m dst r
   | .mk (.cond _ t e) .. => startsCls m dst t ++ startsCls m dst e
+  | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsCls m dst q
   | x => [!C.qualOnlyPtrConv x.ty dst || m.cls x]
 
 /-- Whether the list holds two different values. -/
@@ -777,12 +779,12 @@ def mixedStarts : ReprMode → Expr → Bool
   | m, .mk (.comma _ r) .. => mixedStarts m r
   | m, .mk (.assign _ r) .. => mixedStarts m r
   | m, .mk (.cond _ t e) .. => mixedStarts m t || mixedStarts m e
+  | m, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedStarts m q
   -- A start: a pointer that is none of the above, so only pointer
   -- arithmetic, `&` and decay lead further (as for `mixedConv`).
   | .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedConv true .elem q
   | .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv true .arr q
   | m, .mk (.ptrAdd q _ _ _) .. => mixedConv true m q
-  | .arr, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedConv true .arr q
   | .arr, .mk (.addrOf _) .. => false
   | m, .mk (.addrOf a) .. => mixedLv true (m matches .base) a
   | m, .mk (.conv .arrayDecay a _ _) .. => mixedLv true (m matches .base) a

@@ -2859,8 +2859,9 @@ between pointers to the same integer type (`*(const char *)&g.c`,
 6.3.2.3p2; `qualOnlyPtrConv`, `elemRepr`, `arrRepr`). A chain of pointer
 conversions and identity casts, through the right operands of comma
 expressions (whose value is that operand's, 6.5.17p2) and of assignments
-(whose value is the pointer stored, 6.5.16p3), and both arms of
-conditionals (each judged on its own, 6.5.15p4), is judged by the
+(whose value is the pointer stored, 6.5.16p3), both arms of
+conditionals (each judged on its own, 6.5.15p4), and the operand `q` of
+`&*q` (which is `q`, 6.5.3.2p3), is judged by the
 pointer it starts from
 (`ptrConvQualOnly`, `ptrCastBase`, `elemReprBase`, `arrReprBase`): a pointer
 converted to another type and back compares equal to the original
