@@ -259,9 +259,9 @@ included), `char s[N]` with `N` the literal's length (the null dropped,
 C17 6.7.9p14), its length plus one (the null fits exactly) or larger
 (the rest zero-filled, 6.7.9p21), the literals made of
 letters, digits, spaces, three-digit octal escapes and two-digit hex
-escapes (each followed by `""`, which ends the token, so the text after
-it starts the next adjacent literal: `"\x41""z"`, or `"\x41"""` at the
-end). The arrays are only
+escapes (each followed by `""`: the first quote closes the escape's
+token and the second opens the next adjacent literal, `"\x41""z"`, an
+empty one at the run's end, `"\x41"""`). The arrays are only
 read. The reads in generated expressions go through `dt_idx`, which
 keeps their random indices in bounds. The observation reads use
 constant subscripts, chosen in range from the array's length: each local
@@ -297,7 +297,8 @@ digits, spaces and three-digit octal escapes up to `\377`, and an
 optional final two-digit hex escape. Every other string or character literal, and every
 other `char`, `unsigned` or `sizeof` (without `--allow ints`), is
 refused, as is every such literal in a unit with a line splice, a
-digraph or a trigraph spelled anywhere (see `check_slice.ALT_SPELLING`),
+digraph or a trigraph spelled anywhere (see `check_slice.ALT_SPELLING`)
+or with a possible nested function definition (see `check_slice.nested_def`),
 including many forms the real intake accepts (`signed char`,
 `const`, braces, later declarators, other escapes, prefixed literals):
 the check over-refuses rather than parse C. Not parsing, it may also
@@ -305,8 +306,8 @@ take a sequence of these tokens that is not C (`g(sizeof "ab",)`, say):
 difftest's `classify` compiles with the compiler under test first, then
 checks membership, then compiles the reference with gcc, and agreement
 needs that reference compile to succeed. Gcc rejects such a sequence,
-so it is classified `invalid` (or `cut-compile-fail` when the compiler
-under test failed first, other than by refusing), never a pass. Corpus mode
+so it is classified `invalid` or `cut-compile-fail` (see
+`difftest.classify` and `REFUSAL_EXIT`), never a pass. Corpus mode
 (`difftest.py corpus`) passes no feature allowances, so its lexical
 fallback is the base check and excludes even `char a[] = "ok";`, which
 the real check admits. Such a program is excluded

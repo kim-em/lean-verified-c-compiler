@@ -8086,8 +8086,8 @@ startup memory holds them like any other static initialiser.
   such a member) takes no string step: its bytes are flattened startup
   data, and of the slice check only `slice.type` refuses it (no
   `slice.init`; tests/lean/IntakeTests.lean), the driver's
-  `Compile.sourceCheck` refusing it too (`bounds.volatile`). In a
-  function, a volatile object with a designated initialiser (`volatile
+  `Compile.sourceCheck` refusing it too (`bounds.volatile`). An
+  automatic volatile object with a designated initialiser (`volatile
   struct S x = { .s = "ab" };`) is refused first by
   `slice.volatile-designator`, in layout order or not
   (tests/intake/reject/string-init-volatile-designator.c).

@@ -653,9 +653,10 @@ class Gen:
     def str_lit(self):
         """A string literal and its units without the null: letters,
         digits, spaces, and octal escapes of three digits or hex escapes
-        of two, each hex escape followed by `""`, which ends the token
-        (`"\\x41""z"`, 6.4.5p5), so that a digit after it is not part of
-        it."""
+        of two, each hex escape followed by `""`: the first quote closes
+        the escape's token and the second opens the next adjacent literal
+        (`"\\x41""z"`; at the run's end that next literal is empty;
+        6.4.5p5), so that a digit after it is not part of it."""
         r = self.r
         src, units = [], []
         for _ in range(r.randrange(0, 12)):

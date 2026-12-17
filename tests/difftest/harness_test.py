@@ -766,7 +766,19 @@ def run(d):
           ("int main(void) { // open \\\n}\nstatic char a[] = \"x\";\nreturn a[0] != 120;\n}\n", ("strinit",)),
           ("const // t \\ \n;\nchar a[] = \"x\";\n", ("const", "strinit")),
           ("char a[] = \"x\" // t \\\n;\n, b;\n", ("strinit",)),
-          ("int g(int n); int f(void) { return g(sizeof \"ab\" // s \\\n, 1\n); }\n", ("strinit",)))))
+          ("int g(int n); int f(void) { return g(sizeof \"ab\" // s \\\n, 1\n); }\n", ("strinit",)),
+          ("char a[] = \"x\"; // t \\\r", ("strinit",)))))
+    # A nested definition (GNU C) would take main's header: refused, the
+    # unit given no strinit allowance (not refused for the unrelated
+    # forms: a block, a control statement, a call).
+    t("lexical slice check: --allow strinit takes nothing from a unit with a nested function definition",
+      bool(check_slice.check("int g(int a, int b) { return a + b; }\nint main(void) { unsigned int h(void) "
+                             "{ return g(sizeof \"ab\", 1); } return h() != 4; }\n", ("ints", "strinit")))
+      and bool(check_slice.check("int g(int a, int b) { return a + b; }\nint main(void) { int h(x) int x; "
+                                 "{ return g(sizeof \"ab\", x); } return h(1) != 4; }\n", ("strinit",)))
+      and not check_slice.check("int g(int a, int b) { return a + b; }\nint main(void) { int n = 1; "
+                                "if (n) { n = g(sizeof \"ab\", n); } while (n > 9) { n--; } { n++; } "
+                                "return g(n, 0) != 4; }\n", ("strinit",)))
     # A trigraph (C17 5.2.1.1, replaced under -std=c17 or -trigraphs):
     # `??/` is a backslash, so it splices the comment's line and hides the
     # `}` after it. Any trigraph withholds the allowance.

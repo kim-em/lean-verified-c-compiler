@@ -725,7 +725,7 @@ place the literal's block at its label, which the main statements'
   any static initialiser; `strArrOk` is not checked on it. An automatic
   `InitStep.string path units count` is accepted when its subobject
   exists within the object (`initFits`), its path meets no array of
-  arrays (`rowsOnPath`, as for every initialiser: `char a[2][4] = {"ab",
+  arrays (`rowsOnPath`, as for the other automatic initialisation steps: `char a[2][4] = {"ab",
   "cd"};` is refused), and `strArrOk` holds: the subobject is an array
   of a known number `n` of elements of an integer type of the slice, with
   no volatile part and inside no volatile object, and `count = min n

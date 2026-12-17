@@ -34,11 +34,12 @@ Usage: python3 -I check_slice.py [--allow fnptr,ints,bits,memcpy,const,strinit] 
   `[static] int NAME (...)`, `[static] void NAME (...)` or
   `[static] int * NAME (...)`): the token prefix `NAME ( sizeof LIT ,`
   (`dt_add(sizeof LIT, ...)`). A unit with a line splice, a digraph or a
-  trigraph spelled anywhere gets no strinit allowance (`ALT_SPELLING`). The check does not parse: a
+  trigraph spelled anywhere gets no strinit allowance (`ALT_SPELLING`),
+  nor does a unit that may hold a nested function definition (see
+  `nested_def`). The check does not parse: a
   sequence of these tokens gcc rejects may pass it; agreement needs
   difftest's reference gcc compile to succeed, so such a program is
-  classified invalid (or cut-compile-fail, when the compiler under test
-  failed first other than by refusing). LIT is
+  classified invalid or cut-compile-fail (see `difftest.classify`). LIT is
   a run of adjacent literals, each of letters, digits, spaces and
   three-digit octal escapes up to `\377`, and an optional final
   two-digit hex escape. Any other
@@ -56,7 +57,7 @@ import sys
 # spaces as gcc allows, a newline; C17 5.1.1.2p1 phase 2), a digraph
 # (6.4.6p3) or a trigraph (5.2.1.1). A unit with any of them gets no
 # strinit allowance: one blanket over-refusal, never a misread.
-ALT_SPELLING = re.compile(r"\\[ \t\f\v]*\r?\n|<%|%>|<:|:>|%:|\?\?[=(/)'<!>-]")
+ALT_SPELLING = re.compile(r"\\[ \t\f\v]*[\r\n]|<%|%>|<:|:>|%:|\?\?[=(/)'<!>-]")
 
 ALLOWED_KEYWORDS = {"int", "void", "if", "else", "while", "do", "for", "break", "continue",
                     "switch", "case", "default", "goto", "return", "static", "extern"}
@@ -237,6 +238,27 @@ def match_open(toks, k):
     return -1
 
 
+DECL_KEYWORDS = {"int", "char", "void", "unsigned", "signed", "short", "long", "_Bool", "float",
+                 "double", "struct", "union", "enum", "const", "volatile", "restrict", "register",
+                 "static", "extern", "auto", "typedef", "inline", "_Atomic", "_Alignas", "_Thread_local"}
+
+
+def nested_def(toks, depth):
+    """Whether a function body may hold a nested definition (GNU C): a
+    `)` inside braces whose `(` follows a name or a `)` (a declarator, not
+    a cast or a control statement's condition), followed by `{` or by a
+    declaration (an old-style parameter list, `h(x) int x; {`)."""
+    for k, t in enumerate(toks):
+        if t[2] != ")" or not depth[k] or k + 1 >= len(toks):
+            continue
+        nx = toks[k + 1]
+        if nx[2] == "{" or nx[2] in DECL_KEYWORDS or is_name(nx):
+            o = match_open(toks, k)
+            if o >= 1 and (is_name(toks[o - 1]) or toks[o - 1][2] == ")"):
+                return True
+    return False
+
+
 def fn_header(toks, k):
     """Whether the `{` at toks[k] opens a function body: it follows a whole
     header of the generator's forms, `[static] int NAME (...)`, `[static]
@@ -330,7 +352,10 @@ def check(text, allow=()):
                 d += 1
             elif t[2] == "}" and d:
                 d -= 1
-        strinit = strinit_ok(toks, depth, body)
+        # A nested definition (GNU C) would take its enclosing
+        # function's header: such a unit gets no strinit allowance.
+        if not nested_def(toks, depth):
+            strinit = strinit_ok(toks, depth, body)
     for i, (ln, kind, val) in enumerate(toks):
         if i in strinit:
             continue
