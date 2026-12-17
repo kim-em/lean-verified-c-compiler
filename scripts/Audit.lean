@@ -40,17 +40,27 @@ unsafe def main (args : List String) : IO UInt32 := do
   if extra.isEmpty then IO.eprintln "usage: Audit MODULE..."; return 2
   let env ← importModules (extra.map ({ module := · })) {} (loadExts := true)
   let mut bad : Array String := #[]
-  let mut count := 0
+  let mut ours : Array (Name × Name × ConstantInfo) := #[]
   for (n, ci) in env.constants.toList do
     let some idx := env.getModuleIdxFor? n | continue
     let m := env.header.moduleNames[idx.toNat]!
     unless isOurs extra m do continue
-    count := count + 1
+    ours := ours.push (n, m, ci)
+  let count := ours.size
+  -- Transitive axioms: only the three standard ones are permitted. This
+  -- also catches `sorry` (`sorryAx`) and `native_decide` (the axiom it
+  -- generates per use).
+  -- One walk with one cache for all the constants (on v4.38.0-rc1 a
+  -- `collectAxioms` call per constant took over 15 minutes here, against
+  -- about one on v4.37.0), on the modules imported with their private
+  -- data, so every body is loaded and nothing is left unresolved.
+  let axss ← CollectAxioms.handleRequest
+    { imports := extra.map ({ module := · }), searchPath := (← searchPathRef.get).toArray,
+      consts := ours.map (·.1) } {}
+  unless axss.size == ours.size do
+    IO.eprintln "audit: the axiom collection returned an unexpected number of results"; return 1
+  for (n, m, ci) in ours, axs in axss do
     if ci matches .axiomInfo _ then bad := bad.push s!"{m}: axiom {n}"
-    -- Transitive axioms: only the three standard ones are permitted. This
-    -- also catches `sorry` (`sorryAx`) and `native_decide` (`Lean.ofReduceBool`).
-    let (axs, _) ← (collectAxioms n : CoreM (Array Name)).toIO
-      { fileName := "<audit>", fileMap := default } { env }
     for a in axs do
       unless standardAxioms.contains a do
         bad := bad.push (if a == ``sorryAx then s!"{m}: {n} uses sorry" else s!"{m}: {n} depends on axiom {a}")

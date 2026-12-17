@@ -163,6 +163,7 @@ theorem step_arith {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} 
       refine ⟨rfl, _, _, rfl, by rw [eval_temp_set], ?_⟩
       rw [h₂]; exact TyOK.int (arithR_fits har h₁ hx.2 hy.2 hi)
     | farith hf => cases har <;> (cases hka <;> simp [C.arithFltOf] at hf)
+    | carith hf => cases har <;> (cases hka <;> simp [C.cplxArithOf] at hf)
 
 /-- Integer arithmetic with no lowered step: C's redex has none either. -/
 theorem step_arith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.Expr} {ty : QualType} {ka kb : C.RExpr}
@@ -182,6 +183,7 @@ theorem step_arith_stuck {fe : Bool} {op : ArithOp} {ak : ArithKind} {x y : Ast.
     rw [hi] at h₃
     exact h ⟨_, _, .set h₃⟩
   | farith hf => cases har <;> (cases hka <;> simp [C.arithFltOf] at hf)
+  | carith hf => cases har <;> (cases hka <;> simp [C.cplxArithOf] at hf)
 
 end
 

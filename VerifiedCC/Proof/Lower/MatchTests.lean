@@ -236,14 +236,14 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.
 example {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     (Expr.ftruth (.fconst (f := .f64) 0x8000000000000000)).eval G ρ = some (.int 0) ∧
       C.truth m (.f64 0x8000000000000000) = some false := by
-  have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; decide +kernel
+  have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; dsimp only; decide +kernel
   exact ⟨eval_ftruth (G := G) (ρ := ρ) ⟨rfl, by simp [TyOK]⟩ h, h⟩
 
 /-- `ftruth` of a quiet NaN is 1, C's truth value of a NaN, true. -/
 example {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
     (Expr.ftruth (.fconst (f := .f64) 0x7FF8000000000000)).eval G ρ = some (.int 1) ∧
       C.truth m (.f64 0x7FF8000000000000) = some true := by
-  have h : C.truth m (.f64 0x7FF8000000000000) = some true := by unfold C.truth; decide +kernel
+  have h : C.truth m (.f64 0x7FF8000000000000) = some true := by unfold C.truth; dsimp only; decide +kernel
   exact ⟨eval_ftruth (G := G) (ρ := ρ) ⟨rfl, by simp [TyOK]⟩ h, h⟩
 
 /-- A `double` to `unsigned char` is the lowering's `ftoi` to the
@@ -266,7 +266,7 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m 
     C.Red ⟨L, a⟩ (.op (.logAnd x y) ty [.val (.f64 0x8000000000000000) fp]) m (.val (.int 0) fp.settle) m ∧
       MRAt X G ρ m₀ true (.val (.int 0) fp.settle) n [.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0))]
         (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
-  have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; decide +kernel
+  have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; dsimp only; decide +kernel
   exact ite_logAnd (ready_ftruth hv h) hn hy hsb (eval_ftruth hv h) rfl
 
 /-- The same through the head's lowered code: `x && y` with `x` a
@@ -279,7 +279,7 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m 
     (hy : LowRAt X true y (n₂ + 1) cb (some vb) n₃) (hsb : TruthRAt ⟨n₂⟩ true vb sb) :
     AdvAt X L a G true ρ (.op (.logAnd x y) ty [.val (.f64 0x8000000000000000) fp]) m m n
       [.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0))] (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
-  have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; decide +kernel
+  have h : C.truth m (.f64 0x8000000000000000) = some false := by unfold C.truth; dsimp only; decide +kernel
   have hd := head_of_readyD (L := L) (a := a) (nd := .logAnd x y) (ty := ty) (ka := .val (.f64 0x8000000000000000) fp) (rr := some ⟨.cint, .temp ⟨n₂⟩⟩)
     (n' := n₃) (s := .ite (.ftruth e) (seqList (cb ++ [sb]))
       (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0)))) (rest := [])
@@ -386,13 +386,13 @@ example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add) (h
     (hs : InstrStep G ((((fcT₁ ρ 0 (.int .b32 true) (.int 0)).set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0)).set
       ⟨.flt .f64, ⟨2⟩⟩ (.f64 0)).set ⟨.int .b32 true, ⟨3⟩⟩ (.int 0)) (.store a (.temp (⟨3⟩ : Temp (.int .b32 true))) al) m₁ ρ'' m₄) :
     C.Red ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 sNaN64) []) m
-        (.val (.int 0) ([] ++ [] ++ [⟨false, b, off, 4, false, false, C.lvRepr l⟩,
-          ⟨true, b, off, 4, false, false, C.lvRepr l⟩])) m₄ := by
+        (.val (.int 0) ([] ++ [] ++ [⟨false, b, off, 4, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩,
+          ⟨true, b, off, 4, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩])) m₄ := by
   have hst : FCompStage ρ 0 a al (.int .b32 true) .add er icy icz (.f64 sNaN64) (.int 0)
       (fcompSets 0 a al (.int .b32 true) .add er icy icz).tail.tail.tail _ :=
     .s₄ (zv := .f64 0) (zv' := .int 0) itof_zero (.f64 rfl (by decide +kernel)) (.ftoi (by decide +kernel))
   have hnc : C.CompoundNoConflict [] ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false,
-      C.lvRepr l⟩ [] :=
+      C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩ [] :=
     ⟨fun i j f g _ hf hg ⟨_, hx, _, hy, _⟩ => by
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp_all, fun ⟨_, _, _, hy, _⟩ => by simp at hy⟩
   cases hs with
@@ -415,7 +415,7 @@ this profile not claiming Annex F (`docs/design/FLOATS.md`). -/
 example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
     (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf (.int .b32 true), al))
-    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false, C.lvRepr l⟩ f₂)
+    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩ f₂)
     (hl : m.Load (Cfg.chunkOf (.int .b32 true)) al p b off m₁ (.int 0))
     (hrd : ReadsBelow 0 er) (hy : er.eval G ρ = some (.f64 sNaN64))
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow 0 a) :
@@ -583,14 +583,15 @@ example (hty : FCompTy L.target k .add l ct tc fc (.flt .f64) .f64 .add)
     (hl₀ : m.Load (.flt .f64) al p b off m₁' x₀)
     (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f64)) a al) m ρ₁ m₁) :
     C.RedWrong ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p []
-      (.f64 0x4010000000000000) [⟨true, b, off, 8, true, false, C.lvRepr l⟩]) m := by
+      (.f64 0x4010000000000000) [⟨true, b, off, 8, true, false, C.lvRepr l, .plain⟩]) m := by
   obtain ⟨b', off', x, -, -, hl, hnc | hu⟩ := fcompound_load (L := L) (A := A) (r := r) (fe := fe) (ty := ty)
-    (f₁ := []) (f₂ := [⟨true, b, off, 8, true, false, C.lvRepr l⟩]) (yv := .f64 0x4010000000000000)
+    (f₁ := []) (f₂ := [⟨true, b, off, 8, true, false, C.lvRepr l, .plain⟩]) (yv := .f64 0x4010000000000000)
     rfl hty (by simp) hal hv ha hld
   · exfalso
     obtain ⟨hb, ho⟩ := load_resolve hl₀ hl
-    exact hnc.2 ⟨_, List.mem_singleton_self _, ⟨true, b, off, 8, true, false, C.lvRepr l⟩, by simp, by
-      simp [C.Touch.Same, hb, ho, Cfg.chunkOf, C.Chunk.size, C.FFmt.bytes], by simp⟩
+    exact hnc.2 ⟨_, List.mem_singleton_self _, ⟨true, b, off, 8, true, false, C.lvRepr l, .plain⟩, by simp, by
+      simp [C.Touch.Same, hb, ho, Cfg.chunkOf, C.Chunk.size, C.FFmt.bytes, C.touchKind, C.Chunk.isCplx]
+      try (split <;> simp), by simp⟩
   · exact hu
 /-- A conversion from `double` to `double` keeps its operand. -/
 theorem cv64 (a : BitVec 64) : IEEEFloat.C.ConvertPermitted IEEEFloat.Format.binary64 IEEEFloat.Format.binary64 a a := by
@@ -673,10 +674,10 @@ example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow 0 a) {ρ'' : Cfg.Temps} {m₄ : C.Mem}
     (hs : InstrStep G ((((fcT₁ ρ 0 (.int .b32 true) (.int 0)).set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0)).set
       ⟨.flt .f64, ⟨2⟩⟩ (.f64 0)).set ⟨.int .b32 true, ⟨3⟩⟩ (.int 0)) (.store a (.temp (⟨3⟩ : Temp (.int .b32 true))) al) m₁ ρ'' m₄) :
-    C.RedWrong ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p [⟨true, b, off, 4, false, false, C.lvRepr l⟩]
+    C.RedWrong ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p [⟨true, b, off, 4, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩]
       (.f64 0) []) m := by
-  have hnc : C.CompoundNoConflict [⟨true, b, off, 4, false, false, C.lvRepr l⟩]
-      ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false, C.lvRepr l⟩ [] := by
+  have hnc : C.CompoundNoConflict [⟨true, b, off, 4, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩]
+      ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩ [] := by
     refine ⟨fun i j f g hij hf hg hcf => ?_, fun ⟨_, _, _, hy, _⟩ => by simp at hy⟩
     obtain ⟨_, hx, _, hy, _⟩ := hcf
     rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp_all
@@ -715,8 +716,8 @@ example (hw : MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
         ((ρ.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0)).set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0x3FF0000000000000)) =
           some (.f64 0x3FF0000000000000) ∧
       (C.Red ⟨L, A⟩ (.op (.incDec false true l k ct fe) ty [.loc p fp]) m
-        (.val (.f64 0) (fp ++ [⟨false, b, off, 8, false, false, C.lvRepr l⟩,
-          ⟨true, b, off, 8, false, false, C.lvRepr l⟩])) m₂ ∨
+        (.val (.f64 0) (fp ++ [⟨false, b, off, 8, false, false, C.lvRepr l, C.touchKind (.flt .f64) l⟩,
+          ⟨true, b, off, 8, false, false, C.lvRepr l, C.touchKind (.flt .f64) l⟩])) m₂ ∨
       C.RedWrong ⟨L, A⟩ (.op (.incDec false true l k ct fe) ty [.loc p fp]) m) := by
   refine ⟨by simp [Expr.eval, Cfg.Temps.set], ?_⟩
   rcases fincStage_store (pre := false) hw hpos hv hacc hk hs hl ha hra finc_zero rfl hst with

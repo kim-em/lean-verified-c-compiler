@@ -219,7 +219,18 @@ wherever the host gcc preprocesses the user's assembly (`gcc -S -P x.S`
 writes no line markers, `gcc -c -H x.S` reports the include tree); for
 compiled C, `-H` (and, for a saved `.i`, `-P`, `-C`, `-CC`) reach its one
 preprocessing pass, while the dumps (`-d…`), which GCC ignores when
-compiling, do not.
+compiling, do not. When lean-c-frontend compiles or checks C (`-c`,
+`-S`, linking, `-fsyntax-only`, `--check-image --c-unit`), an operand
+of `-D` or `-U` with a newline or carriage return is refused: gcc's
+preprocessor reads the operand as lines, and lean-c-frontend does not,
+so the two can read it differently (the coordinator, on #187's
+twenty-fourth review). The first such operand on the command line is
+named. The refusal also applies when a checked link replays a unit's
+recorded options, so an object or archive member that an older lean-cc
+compiled with such an operand (in a `-D` comment, say) no longer links
+checked: rebuild it with single-line operands. The host-only modes,
+`-E`, `-M` and `-MM` on a `.c` file, pass the operand to gcc, which
+reads it as it does.
 
 **Dependency files.** `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`,
 `-MP`, `-MG`, with escaping as GCC's (spaces, `$`, `#`). Names follow
@@ -478,7 +489,16 @@ build runs, instead of noting it (under the compile default, after the
 code-model probes, `gcc -E -dM`, which write no output of the build
 (only their dependency files, in the driver's scratch directory): so without a host
 gcc the probe's failure is reported instead; #187's seventeenth and
-eighteenth reviews). This is a temporary deviation from PLAN.md
+eighteenth reviews). That order applies once the invocation passes the
+checks that precede the probes: what C input refuses (an option
+lean-c-frontend cannot take, such as `-Werror`, a macro prefix map, or
+a dependency-output option forwarded with `-Wp,` or `-Xpreprocessor`)
+is refused before them, and so is a refusal of the build's planning,
+which comes first (`-c -o one.o a.c b.c`), so that the probes do not
+run, and `-static
+-fvcc-require-image-check -Werror a.c` reports `-Werror` even without a
+host gcc. Under `-v`, the banner, which asks the host gcc for its
+version, comes before that refusal. This is a temporary deviation from PLAN.md
 (*Testing*, item 6), recorded in `docs/TRUST.md`. A final link of an executable for which
 the build plan compiles no C in the invocation (objects compiled earlier
 by `lean-cc -c`, a partial link `lean-cc -r`, archives, `-l` libraries,
@@ -818,12 +838,18 @@ as in the frontend (`Driver.pieRefArgs`, all through `-Xpreprocessor`;
 #187's eighteenth to twentieth reviews), so a function-like and an
 object-like definition differ, and so do two token sequences. The
 reference run is gcc's reading of the user's `-D` and `-U`, not
-lean-c-frontend's, which reads them itself: an operand the two read
-differently (a carriage return in a definition, which gcc reads as the
-end of the line) is not detected, a known restriction (#187's
-twenty-fourth review). Otherwise the invocation is refused ("the host
-gcc's compile default depends on this invocation's options"); give
-`-fpie`, `-fPIE` or `-fno-pie`. On a stock GCC none of those options
+lean-c-frontend's, which reads them itself; an operand with a newline or
+carriage return, which the two would read differently, is refused
+(*Preprocessor* above). A known restriction, and a follow-up: the checks
+of a `-U` operand's line (an unterminated comment, a forbidden universal
+character name) take C23's digit separators from the dialect, `-std=c23`
+or `-std=gnu23`, not from the host gcc, though GCC 11 under `-std=c2x`
+does not lex them, so a contrived operand such as `-U "X 1'a /*"` can
+be judged otherwise than gcc judges it (#187's twenty-ninth review).
+When an options probe's macros differ from its reference run's, the
+invocation is refused ("the host gcc's compile default depends on this
+invocation's options"); give `-fpie`, `-fPIE` or `-fno-pie`, which
+skip the probes (not the checks of `-U` operands above). On a stock GCC none of those options
 changes the level. The headers the probes read (listed by a dependency
 file each one's preprocessor writes, in the driver's scratch directory)
 are reads of the build: no output, time report or `--emit-c-unit -o`
