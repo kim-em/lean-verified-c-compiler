@@ -10,7 +10,8 @@ import VerifiedCC.Proof.Emit.OpenRun
 Two parts.
 
 * **Inside a function** (proved): the code `emitFunc` gives a function
-  is its label, prologue, the jump to the entry block, then each block
+  is its entry labels (`entryLabels`: in a PIC compile its alias, then
+  its symbol's label), prologue, the jump to the entry block, then each block
   (its label, its instructions' code, its terminator's code) in the
   order of `f.blocks`, then the trampolines and the end label
   (`emitFunc_eq`, `blocks_fold`). The block found by `Mx.Func.block l`
@@ -117,7 +118,7 @@ theorem blocks_split (l : IR.Label) : ∀ (bl : List (IR.Label × Mx.Block)) (b 
       exact ⟨post, by simp only [blocksBefore, hl', Bool.false_eq_true, ite_false, List.cons_append]; rw [← hp]⟩
 
 /-- The offset (in directives) of the code of instruction `k` of block
-`l`, from the function's label. -/
+`l`, from the start of the function's code (its first entry label). -/
 def instrOff (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) (l : IR.Label) (b : Mx.Block) (k : Nat) : Nat :=
   (headCode o fns fi f a).length + (blocksCode (sctxOf o fns fi f a) 0 (blocksBefore l f.blocks)).length + 1 +
     ((b.body.take k).flatMap (sctxOf o fns fi f a).instr).length

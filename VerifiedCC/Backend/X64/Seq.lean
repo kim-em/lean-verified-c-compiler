@@ -31,7 +31,9 @@ So the size of every instruction is the encoder's, fixed before the link
 
 **Names.** An external symbol keeps its name; an internal-linkage one is
 qualified by the unit's tag (`symLabel`), and the local labels of each
-function are `.Lv<tag>_<function>_<block>` (`blockLabel`), so labels are
+function are `.Lv<tag>_<function>_<suffix>`: its blocks' (`blockLabel`),
+its trampolines' (`trampLabel`), its end (`endLabel`) and, in a PIC
+compile, its alias (`aliasLabel`), so labels are
 distinct across a link whenever the tags are (docs/design/LINKING.md).
 The tag is encoded injectively into label characters (`encTag`).
 -/
@@ -85,9 +87,9 @@ def aliasLabel (o : Opts) (fi : Nat) : String := s!".Lv{encTag o.unitTag}_{fi}_a
 when it has external linkage. -/
 def hasAlias (o : Opts) (g : SymRef) : Bool := o.codeModel == .pic && !g.internal
 
-/-- The label a call of `g` from a unit whose functions are `fns` (in
-order) uses: the alias of the unit's own function `g` when it has one
-(`hasAlias`), otherwise `g`'s label. -/
+/-- The label of a direct call of `g` from a unit whose functions' names
+are `fns` (in order, `funcNames`): the alias of the unit's own function
+`g` when it has one (`hasAlias`), otherwise `g`'s label. -/
 def callLabel (o : Opts) (fns : List SymRef) (g : SymRef) : String :=
   if hasAlias o g && fns.contains g then aliasLabel o (fns.idxOf g) else symLabel o g
 
@@ -156,7 +158,8 @@ structure SCtx extends FCtx where
   o : Opts
   /-- The function's number in the unit (for local labels). -/
   fi : Nat
-  /-- The unit's functions, in order (for the calls' labels, `callLabel`). -/
+  /-- The names of the unit's functions, in order (`funcNames`; for the
+  direct calls' labels, `callLabel`). -/
   fns : List SymRef
   /-- The parameters of each block. -/
   params : IR.Label → List Mx.VReg

@@ -70,9 +70,9 @@ first review):
   exactly the statement committed in `main-compiler.txt`
   (`compileProgram path tag prof cm p = Except.mapError (errorMessage path)
   (compileUnit { unitTag := tag, profile := prof, codeModel := cm } p)`:
-  the profile the driver's flags select, `Codegen.profile`, and the code
-  model, `CUnit.codeModelOf`, reach the `Opts` of the statements
-  unchanged), with the standard axioms only,
+  the profile and the code model it is given reach the `Opts` of the
+  statements unchanged; that the driver gives the ones its flags select,
+  `Codegen.profile` and `CUnit.codeModelOf`, is outside this check), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);
 - the driver's emission is one pure function, `Driver.CUnit.emitText`:

@@ -48,10 +48,10 @@ structure Opts where
   (`Main.srcOf`). -/
   profile : C.Profile
   /-- The code model the unit is compiled for (the asm library's
-  `CodeModel`: `-fno-pic`, `-fpie`/`-fPIE`, or `-fpic`/`-fPIC`;
-  docs/design/CODE-MODELS.md). Under `.pic`, each external function the
-  unit defines gets a local alias, and the unit's calls of it use the
-  alias (D1); the other models emit the same code. -/
+  `CodeModel`: `.nonPic`, `.pie` or `.pic`; docs/design/CODE-MODELS.md).
+  Under `.pic`, each external function the unit defines gets a local
+  alias, and the unit's direct calls of it use the alias (D1); `.nonPic`
+  and `.pie` emit the same code. -/
   codeModel : VerifiedAsm.CodeModel
   deriving Repr, Inhabited
 

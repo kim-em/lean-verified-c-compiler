@@ -281,7 +281,7 @@ open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X6
 /-- Where the link placed the emitted code: executable indices (of
 `I.base.exe.program`) of the code of instruction `k` of block `l` of
 function `fi` of unit `u` (`k` the body's length: the terminator's code),
-of a function's label, and of the code just after the `call` instruction
+of a function's code (its first entry label), and of the code just after the `call` instruction
 of the call that is instruction `k`. That the code emission gives each
 is placed there (`PlacedAt`, `Runnable`) is the link's and emission's
 placement lemma, owed by the obligations' proofs. -/

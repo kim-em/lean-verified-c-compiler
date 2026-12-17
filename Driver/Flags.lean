@@ -62,8 +62,8 @@ structure Codegen where
   /-- The PIE level of `-fpie` (1), `-fPIE` (2) or `-fno-pie`/`-fno-pic`
   (0), the last given; none (the host gcc's default,
   `Options.hostPieLevel`) if none is. It selects the predefined PIE macros
-  only (`Options.pieLevel`, `Frontend.pieMacros`): the backend's code is
-  position-independent at every level. -/
+  (`Options.pieLevel`, `Frontend.pieMacros`) and the code model
+  (`CUnit.codeModelOf`), whose code is the same at every level. -/
   pie : Option Nat := none
   visibility : Visibility := .default
   functionSections : Bool := false

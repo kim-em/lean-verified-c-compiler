@@ -857,8 +857,8 @@ theorem mx_findDef_none {P : List Mx.Unit} {s : C.Sym} (h : Mx.findDef P s = non
   have := List.find?_eq_none.mp h _ hm
   simp [he] at this
 
-/-- **A call of a function no unit defines uses its name** (no alias:
-`callLabel`), the label of its PLT entry or definition in the image. -/
+/-- **A direct call of an external function no unit defines uses its
+name** (`callLabel`: no alias). -/
 theorem callLabel_foreign {E : ECtx} {u : Nat} {f : SymRef} (h : Mx.findDirect E.P u f = none)
     (hint : f.internal = false) : callLabel (E.opts u) (E.fns u) f = f.name := by
   unfold callLabel
@@ -957,11 +957,12 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
       refine pfault_match hst.rsp hlo htopsp hst.rest hu hfn ?_ rfl
       rw [hB, hC.stackLo, frameOf_size] at hfits; omega
 
-/-- **An import call's lowering.** A direct call of an external function
-that no unit defines is `call f.name`, and its step in the open process
-pushes the return address and lands at `Image.addr f.name`, where `Open`'s
-`extCall` intercepts with the contract `I.ext f.name` (`ev_extAt` composes
-that step). That `Image.addr f.name` is the import's PLT entry is the image
+/-- **An import call's lowering.** A placed direct call of an external
+function that no unit defines is `call f.name`, `f.name` has the contract
+`I.ext f.name` and the address `Image.addr f.name`, and when the push
+succeeds the call's step pushes the return address and lands there. The
+step that follows, `Open`'s `extCall`, is `ev_extAt`'s, under its own
+premises. That `Image.addr f.name` is the import's PLT entry is the image
 model's fact (`Elf.File.pltSymbols`), not this theorem's. -/
 theorem importCall_lowering {E : ECtx} (hP : Placed E) (hX : ExtIntercepted E) {t : MachineState}
     {ctl : List Open.Ctl} {h : Open.Heap} {u : Nat} {f : SymRef} {args : List Mx.Arg}

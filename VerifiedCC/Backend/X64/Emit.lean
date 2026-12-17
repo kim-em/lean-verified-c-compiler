@@ -96,7 +96,8 @@ def EItem.ofCode (c : Code) : List EItem := c.map .dir
 /-- The names of the unit's functions, in order. -/
 def funcNames (u : Mx.Unit) : List SymRef := u.funcs.map Mx.Func.name
 
-/-- The function a name of `funcNames` is at, by `idxOf`. -/
+/-- The index `idxOf` of a name in `funcNames` is that of the unit's
+first function with that name. -/
 theorem funcNames_idxOf {m : Mx.Unit} {g : SymRef} (h : g ∈ funcNames m) :
     ∃ f, m.funcs[(funcNames m).idxOf g]? = some f ∧ f.name = g := by
   have hlt := List.idxOf_lt_length_of_mem h
@@ -115,7 +116,8 @@ then its symbol's. -/
 def entryLabels (o : Opts) (fi : Nat) (f : Mx.Func) : Code :=
   aliasCode o fi f ++ [.label (symLabel o f.name)]
 
-/-- The code of one function of a unit whose functions are `fns`: its
+/-- The code of one function of a unit whose functions' names are `fns`
+(`funcNames`): its
 entry labels, prologue, a jump to the entry block, its blocks, its
 trampolines, its end label. -/
 def emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : Code :=
@@ -230,7 +232,8 @@ structure Emitted where
   writable : List (String × Nat) := []
 
 def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted :=
-  let codes := u.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o (funcNames u) fi f (alloc f))
+  let fns := funcNames u
+  let codes := u.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o fns fi f (alloc f))
   let text : List EItem := codes.flatMap fun (_, c) => EItem.ofCode c
   let defined := u.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)
   let dataOf (k : Link.SecKind) : List EItem :=

@@ -1547,8 +1547,7 @@ Each PR is reported before it starts.
    emission proofs (D1), and the code model's call lowering theorem
    over `SimCall`'s proof (*What GCC emits*, above), in a PIC compile (`-fpic`, `-fPIC`) only, and
    only for a non-weak definition. Verified emission then depends on
-   the unit's code model, which `Compile.Opts` (`unitTag` and `profile`
-   today) does not hold. PR 3 adds it to `Opts`
+   the unit's code model, which PR 3 adds to `Opts`
    (`VerifiedCCSpec/Compile/Error.lean`). That moves the statements'
    dependency fingerprints and goldens but leaves the text of
    `VerifiedCCSpec/Correctness.lean` unchanged. So PR 3 waits for Kim
@@ -1569,9 +1568,10 @@ Each PR is reported before it starts.
    Status: implemented. `Opts.codeModel` is the asm library's
    `CodeModel`, with no default; the driver sets `nonPic` or `pie`
    (`CUnit.codeModelOf`) until PR 6 selects `pic`. Under `pic`,
-   `Emit.aliasCode` puts the alias `.Lv<tag>_<fi>_a` just before an
-   external function's label, and `Seq.callLabel` sends the unit's calls
-   of its own external functions to it. The compiler emits no weak
+   `Emit.aliasCode` puts the alias `.Lv<encTag tag>_<fi>_a` (`fi` the
+   function's index in the unit, from 0) just before an external
+   function's label, and `Seq.callLabel` sends the unit's direct calls of
+   its own external functions to it. The compiler emits no weak
    definition. The call lowering theorem is `importCall_lowering`
    (`Proof/Emit/SimCall.lean`); tests: `Compile/CodeModelTests.lean`.
 4. **TRUSTED**: the reader and the check of a shared object. It accepts

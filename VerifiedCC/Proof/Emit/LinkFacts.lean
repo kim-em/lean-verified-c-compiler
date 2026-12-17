@@ -146,7 +146,7 @@ theorem perm_sortBy {α : Type} (key : α → Nat) : ∀ l : List α, (Link.sort
     exact (perm_insertBy key x _).trans ((perm_sortBy key xs).cons x)
 
 /-- A function's code defines its symbol's label. -/
-theorem emitFunc_head (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
+theorem symLabel_mem_emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
     (.label (symLabel o f.name) : Directive) ∈ emitFunc o fns fi f a := by
   unfold emitFunc; simp
 
@@ -203,7 +203,7 @@ theorem text_labels (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) (h
   rw [hm]
   refine sublist_map_flatMap _ _ _ fun x _ => ?_
   unfold dirLabels
-  exact List.mem_filterMap.mpr ⟨⟨_, _⟩, List.mem_map_of_mem (emitFunc_head o (funcNames u) x.2 x.1 (alloc x.1)), rfl⟩
+  exact List.mem_filterMap.mpr ⟨⟨_, _⟩, List.mem_map_of_mem (symLabel_mem_emitFunc o (funcNames u) x.2 x.1 (alloc x.1)), rfl⟩
 
 /-- A function's label is a label of its unit's object. -/
 theorem func_label_mem {o : Opts} {u : Mx.Unit} {obj : Obj} (h : emit o u al = .ok obj) {fn : Mx.Func}

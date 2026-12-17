@@ -133,13 +133,14 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 | `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`CFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program the frontend elaborated, before the intake, and `document` that encoding itself, as a JSON string (the canonical JSON text, with its final newline; the digest is of that text's UTF-8 bytes). |
 | `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted set of the presumed file names (which `#line` can change, C17 6.10.4p4) of the tokens with `sysFile = true` (`Syntax.parseTextFull`): tokens whose presumed file is a system header by its include context. This is not `sysHeader`, the token's own flag, which a system header's macro expanded in a user file also has, as does an ordinary quoted header with `#pragma GCC system_header`, whose presumed file stays out of the list; the list is of files, not of tokens, which the intake's `Slice.prune` takes. `"pinned-record"` (the interim classification of #293) and `"origins"` (per-definition origins, lean-c-frontend#200) are reserved for the frozen path. |
 | `unit` | The post-intake unit, the one `compileUnit` compiled and the theorems are about (below): `sha256` of its encoding, and `document`, that encoding itself (a JSON string), so that a check can compare it exactly and replay its compilation. Here `unit = Slice.prune (· ∈ systemFiles) ast`. |
-| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` `source.canonical`: the resolved source path, or the path as given when it has none (`CUnit.canonical`, `CUnit.tagOf`); `namespace` and `root` are `null` for `c-source` (#293's frozen path uses the package name with the manifest's digest, and the logical root). `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` (the PIE level that seeds the GNU macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, none of them at level 0; ordinary preprocessing, `-U__PIE__` say, can change them afterwards), `visibility` (`"default"`, `"hidden"`, `"internal"` or `"protected"`), and the Booleans `functionSections` and `dataSections`. Today `Opts` is the tag and the profile, and these settings select no other code model in the backend (docs/DRIVER.md, *Code-generation settings*). The PIE level also sets the predefined macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, so a unit that tests them can elaborate to another AST: that change is in `ast` and `unit`, which the record holds. |
+| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` `source.canonical`: the resolved source path, or the path as given when it has none (`CUnit.canonical`, `CUnit.tagOf`); `namespace` and `root` are `null` for `c-source` (#293's frozen path uses the package name with the manifest's digest, and the logical root). `profile`: the unit's `C.Profile`, field by field. `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` (the PIE level that seeds the GNU macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, none of them at level 0; ordinary preprocessing, `-U__PIE__` say, can change them afterwards), `visibility` (`"default"`, `"hidden"`, `"internal"` or `"protected"`), and the Booleans `functionSections` and `dataSections`. `Opts` is the tag, the profile and the code model of `pie` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise, which emit the same code); the other settings select nothing in the backend (docs/DRIVER.md, *Code-generation settings*). The PIE level also sets the predefined macros `__PIE__`, `__pie__`, `__PIC__` and `__pic__`, so a unit that tests them can elaborate to another AST: that change is in `ast` and `unit`, which the record holds. |
 | `object` | `sha256` and `size` of the object file's bytes; `asmSha256`, the digest of the printed assembly it was assembled from, without the unit record note. |
 | `source` | `c-source` only: the provenance fields of the object's unit record note (the note's tag is `config.unitTag.tag`; its FNV-1a 64-bit assembly hash is only in the note, distinct from `object.asmSha256`) (`noteFormat` `"vcc-unit-3"`, `path` as given, `canonical` (the source's real path, or the path as given when it has none, `CUnit.canonical`: `/dev/stdin` on a pipe, say), `cwd` (the directory a replay runs in, `/` when the invocation's directory is not needed: an absolute source path and no relative include inputs), `std`, `noWarnings`, `pie`, `cppArgs`, `cpath`, `cIncludePath`; docs/DRIVER.md, *Checking separate links*). |
 
 **The proof identity** (`AstRecord.identity`, for #293's image check):
 the compact rendering of `{unit: <unit.document>, opts: {unitTag:
-<config.unitTag.tag>, profile: <config.profile>}}`, the theorems' own
+<config.unitTag.tag>, profile: <config.profile>, codeModel: <the code
+model of config.codegen.pie>}}`, the theorems' own
 inputs for the unit: the post-intake unit and its `Compile.Opts`. The
 profile is rendered in its canonical form whatever the order of the
 record's members: today the one profile,
@@ -148,12 +149,12 @@ record's members: today the one profile,
 canonical documents only: those of records the check accepted (check 4
 makes it canonical), or its own unit encoded by
 `CFrontend.Ast.JsonCodec.encodeChecked`. For example, a unit tagged `t`
-whose document is `D` has the identity
-`{"unit":"D","opts":{"unitTag":"t","profile":{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined"}}}`
+at PIE level 0 whose document is `D` has the identity
+`{"unit":"D","opts":{"unitTag":"t","profile":{"aliasing":"unchecked","restrict":"ignored","fpContract":"off","loops":"preserved","overflow":"undefined"},"codeModel":"nonPic"}}`
 (with `D` escaped as a JSON string).
 Provenance is left out: the pre-intake AST and `intakeInputs`, which the
-check replays the pruning of (check 5), what the tag is derived from, the other
-`codegen` settings, how the record was produced (`producer`,
+check replays the pruning of (check 5), what the tag is derived from, the
+PIE level beyond its code model, the other `codegen` settings, how the record was produced (`producer`,
 `toolchain`, `pins`), and the object. Two records name the same theorem
 input exactly when their identities are equal strings (`sameIdentity`).
 The comparison is of the encodings, not of their digests. A link's
@@ -218,8 +219,9 @@ naming the first check that failed (`AstRecord.checkWith`):
    aggregate initialisers too), and designators in initialisers of automatic objects with a volatile
    part
    (`frontendSliceFull`, docs/DRIVER.md);
-6. compiling the unit with `config.unitTag.tag` and `config.profile`
-   (`CUnit.compileProgram`, the driver's compile function) prints
+6. compiling the unit with `config.unitTag.tag`, `config.profile` and
+   the code model of `config.codegen.pie` (`CUnit.compileProgram`, the
+   driver's compile function, with `CUnit.codeModelOf`) prints
    assembly whose digest is `object.asmSha256`;
 7. the object's bytes (the same bytes as check 3) carry exactly one
    lean-cc unit record. Its tag is the record's, its assembly hash
@@ -290,8 +292,9 @@ domain*). What follows is how a record's unit enters them.
 returns `compileUnit`'s object unchanged (`Driver.CUnit.compileProgram_eq`,
 checked by `scripts/check-axioms.sh`; docs/TRUST.md, *The compiler the
 theorems are about*). The pair the statements quantify over is
-`(⟨tag, C.Profile.base⟩ : Opts, q)`, where `q` is the AST that
-`unit.document` encodes and `tag` is `config.unitTag.tag`.
+`(⟨tag, C.Profile.base, CUnit.codeModelOf pie⟩ : Opts, q)`, where `q` is
+the AST that `unit.document` encodes, `tag` is `config.unitTag.tag` and
+`pie` is `config.codegen.pie`.
 
 ### The guarantees
 

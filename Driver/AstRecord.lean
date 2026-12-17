@@ -222,13 +222,20 @@ partial def noRepeats : Json → Bool
   | .arr xs => xs.all noRepeats
   | _ => true
 
+/-- The name of a code model in a record's proof identity. -/
+def codeModelName : VerifiedAsm.CodeModel → String
+  | .nonPic => "nonPic"
+  | .pie => "pie"
+  | .pic => "pic"
+
 /-- **The proof identity** of a record (#293, section 6): the canonical
 encodings of the theorems' own inputs for the unit, the post-intake unit
 (`unit.document`) and its `Compile.Opts` (the tag, `config.unitTag.tag`,
-and the profile, `config.profile`). Provenance is left out: the
+the profile, `config.profile`, and the code model of the PIE level,
+`CUnit.codeModelOf` of `config.codegen.pie`). Provenance is left out: the
 pre-intake AST and the intake inputs (which the check replays,
-`checkWith`), what the tag is derived from and the other code-generation
-settings, how the record was produced (`producer`, `toolchain`, `pins`)
+`checkWith`), what the tag is derived from, the PIE level beyond its code
+model and the other code-generation settings, how the record was produced (`producer`, `toolchain`, `pins`)
 and the object. Two records name the same theorem input exactly when
 their identities are equal strings: the comparison is of the encodings,
 not of their digests. A link's identity is the ordered list of its
@@ -241,9 +248,12 @@ def identity (j : Json) : Except String String := do
   let doc ← strField j ["unit", "document"]
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc knows"
+  let some pie := natOf? (← field j ["config", "codegen", "pie"])
+    | throw "the record's PIE level is not a natural number"
   return (Json.obj #[("unit", .str doc),
     ("opts", .obj #[("unitTag", .str (← strField j ["config", "unitTag", "tag"])),
-                    ("profile", profileJson prof)])]).render
+                    ("profile", profileJson prof),
+                    ("codeModel", .str (codeModelName (CUnit.codeModelOf pie)))])]).render
 
 /-- Do two records name the same unit (`identity`)? -/
 def sameIdentity (a b : Json) : Except String Bool := return (← identity a) == (← identity b)
@@ -323,13 +333,15 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   let tag ← strField j ["config", "unitTag", "tag"]
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc compiles under"
-  -- The object's own unit record: the one compilation that made it.
-  let [n] := notes | throw s!"the object carries {notes.length} lean-cc unit records, not one"
-  let d ← UnitRecord.decode n
-  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf d.pie) q
+  let some pie := natOf? (← field j ["config", "codegen", "pie"])
+    | throw "the record's PIE level is not a natural number"
+  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie) q
   let asm := ob.asm.print
   ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
     "the record's unit compiles to other assembly than the record names"
+  -- The object's own unit record: the one compilation that made it.
+  let [n] := notes | throw s!"the object carries {notes.length} lean-cc unit records, not one"
+  let d ← UnitRecord.decode n
   ensure (d.tag == tag && d.hash == UnitRecord.hex16 (UnitRecord.fnv1a64 asm))
     "the object's unit record names another tag or assembly than the record's unit compiles to"
   -- The provenance the note also records: the source, the tag's path,

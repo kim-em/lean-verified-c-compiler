@@ -71,8 +71,8 @@ and the summary line, or the internal error, which is a bug of lean-cc. -/
 def errorMessage (path : String) (e : Compile.CompileError) : String :=
   intakeMessage path e
 
-/-- The code model of a compile at PIE level `pie` (`Options.pieLevel`:
-0 for `-fno-pie`, 1 or 2 for `-fpie`/`-fPIE`). -/
+/-- The code model of a compile at the effective PIE level `pie`
+(`Options.pieLevel`, or a unit record's): `nonPic` at 0, `pie` otherwise. -/
 def codeModelOf (pie : Nat) : VerifiedAsm.CodeModel :=
   if pie == 0 then .nonPic else .pie
 
@@ -351,7 +351,8 @@ def replayGetEnv (getEnv : String → IO (Option String)) (v : String) : IO (Opt
 /-- Recompile the unit of the record `r` as it was compiled: elaborated
 with its frontend options, as spelled, by a preprocessor running in its
 working directory (`withReplayCpp`), and compiled with its recorded tag
-(not a fresh `uniqueTag`: the anchors in the image carry that one). The
+(not a fresh `uniqueTag`: the anchors in the image carry that one) and
+the code model of its recorded PIE level (`codeModelOf`). The
 elaborated source, the compiled unit, and whether its printed assembly
 has the recorded hash (when not, the source, a header or an option
 changed since the compile: a diagnostic only, the image decides). -/

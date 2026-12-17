@@ -447,14 +447,14 @@ theorem blocksOf_ok {R : String → Prop} {c : SCtx} :
     refine ⟨⟨⟨⟨trivial, ?_⟩, ht'.1.codeOk⟩, ih.1⟩, ht'.2, ih.2⟩
     exact (ICode_flatMap fun i hi' => instr_ok (c := c) (hi _ (.head _) i hi') ha).codeOk
 
-/-- The names a function's code refers to: labels it defines, the labels
-of symbols it names, and the aliases of the unit's functions. -/
+/-- The names a function's code may refer to: labels it defines, the
+labels of the unit's symbols, and the aliases of the unit's functions. -/
 def FuncRef (o : Opts) (m : Mx.Unit) (code : Code) (l : String) : Prop :=
   (.label l : Directive) ∈ code ∨ (∃ g ∈ unitRefs o m, l = symLabel o g) ∨
     ∃ p ∈ m.funcs.zipIdx, hasAlias o p.1.name = true ∧ l = aliasLabel o p.2
 
-/-- The alias a call of one of the unit's functions uses is that
-function's. -/
+/-- The index of a name in `funcNames` is that of an entry of
+`m.funcs.zipIdx` with that name. -/
 theorem alias_of_mem {m : Mx.Unit} {g : SymRef} (h : g ∈ funcNames m) :
     ∃ f, (f, (funcNames m).idxOf g) ∈ m.funcs.zipIdx ∧ f.name = g := by
   obtain ⟨f, hf, hn⟩ := funcNames_idxOf h
@@ -497,7 +497,8 @@ theorem block_entry {f : Mx.Func} (h : f.Ok) : f.entry ∈ f.blocks.map (·.1) :
 
 /-- **The code of a function**: every directive is an instruction the
 checker accepts or a label, and every name it refers to is a label of
-the function or the label of one of the unit's symbols. -/
+the function, the label of one of the unit's symbols or the alias of one
+of the unit's functions. -/
 theorem emitFunc_ok {o : Opts} {m : Mx.Unit} {fi : Nat} {f : Mx.Func} {a : Assignment}
     (hf : f ∈ m.funcs) (hok : f.Ok) (hn : NamesOk o m) :
     CodeOk (FuncRef o m (emitFunc o (funcNames m) fi f a)) (emitFunc o (funcNames m) fi f a) := by
@@ -1422,11 +1423,6 @@ theorem glob_ref {g : Lc.Global} (hg : g ∈ m.globals) : g.name ∈ unitRefs o 
 theorem decl_ref {d : Lc.FuncDecl} (hd : d ∈ m.decls) : d.name ∈ unitRefs o m := by
   simp only [unitRefs, List.mem_append, List.mem_map]; exact .inr ⟨d, hd, rfl⟩
 
-theorem tail_labs {p : Mx.Func × Nat}
-    (hp : p ∈ m.funcs.zipIdx) : ∃ L, List.Sublist L (fullLoc p.2 p.1) ∧
-      locLabs o (funcNames m) p.2 p.1 (a p.1) = L.map (·.str o) := by
-  exact emitFunc_labs o (funcNames m) p.2 p.1 (a p.1)
-
 theorem mem_uLabels {l : String}
     (h : l ∈ uLabels o m a) :
     (∃ x ∈ uParts o m a, l = startLabel o x.1) ∨
@@ -1438,7 +1434,7 @@ theorem mem_uLabels {l : String}
   · exact .inl ⟨x, hx, rfl⟩
   · exact .inr (.inl ⟨p, hp, rfl⟩)
   · exact .inr (.inr (.inl ⟨x, hx, rfl⟩))
-  · obtain ⟨L, -, he⟩ := tail_labs hp
+  · obtain ⟨L, -, he⟩ := emitFunc_labs o (funcNames m) p.2 p.1 (a p.1)
     rw [he] at hl
     obtain ⟨y, -, rfl⟩ := List.mem_map.mp hl
     exact .inr (.inr (.inr ⟨y, rfl⟩))
@@ -1474,7 +1470,7 @@ theorem uLabels_nodup (hok : Mx.Unit.Ok m) (hn : NamesOk o m) :
     have hsub : List.Sublist (m.funcs.zipIdx.flatMap fun p => locLabs o (funcNames m) p.2 p.1 (a p.1))
         ((m.funcs.zipIdx.flatMap fun p => fullLoc p.2 p.1).map (·.str o)) := by
       rw [List.map_flatMap]
-      exact sublist_flatMap fun p hp => by obtain ⟨L, hL, he⟩ := tail_labs hp; rw [he]; exact hL.map _
+      exact sublist_flatMap fun p hp => by obtain ⟨L, hL, he⟩ := emitFunc_labs o (funcNames m) p.2 p.1 (a p.1); rw [he]; exact hL.map _
     refine hsub.nodup (nodup_map_inj (fun _ _ h => LocalLbl.str_inj o h) ?_)
     exact (nodup_zipIdx_flatMap (fun f i => fullLoc i f) LocalLbl.fi m.funcs 0
       (fun f hf i => fullLoc_nodup i (hok.funcs f hf)) (fun f _ i x hx => fullLoc_fi hx)).1
@@ -1483,7 +1479,7 @@ theorem uLabels_nodup (hok : Mx.Unit.Ok m) (hn : NamesOk o m) :
       ∃ y : LocalLbl, l = y.str o := by
     intro l hl
     obtain ⟨p, hp, hl⟩ := List.mem_flatMap.mp hl
-    obtain ⟨L, -, he⟩ := tail_labs hp
+    obtain ⟨L, -, he⟩ := emitFunc_labs o (funcNames m) p.2 p.1 (a p.1)
     rw [he] at hl
     obtain ⟨y, -, rfl⟩ := List.mem_map.mp hl
     exact ⟨y, rfl⟩
