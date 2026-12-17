@@ -408,9 +408,12 @@ left last first), its parameters and then its instructions' definitions
 in program order. A block's dominators come before it in any reverse
 postorder of a walk from the entry (a dominator is an ancestor in the
 walk's tree), so in strict SSA every register's definition comes after
-the definitions that dominate it, which is what makes greedy colouring
-of a chordal interference graph optimal (docs/design/SSA.md, 5.2;
-Rastello and Bouchez Tichadou, *Register allocation*). The order is not
+the definitions that dominate it. For strict SSA code whose blocks are
+all reachable, the interference graph is then chordal and this order
+colours it with the fewest colours (docs/design/SSA.md, 5.2; Rastello
+and Bouchez Tichadou, *Register allocation*). `funcIG` builds the graph
+from every block, so code in unreachable blocks, or code not in strict
+SSA, carries no such guarantee: there the order is only a heuristic. The order is not
 part of correctness (`respects` holds for any order); the registers it
 misses (unreachable blocks, registers without a definition) are
 coloured after it. -/

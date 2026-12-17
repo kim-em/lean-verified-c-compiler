@@ -163,6 +163,19 @@ def storageOrderColours (f : Mx.Func) : Nat :=
 #guard storageOrderColours chainShuffled = 3
 #guard regCount (Regalloc.func chainShuffled) = 2
 
+/-- `r7` is used but never defined, and `r8` is defined only in the
+unreachable block 1; neither interferes with anything, so neither is an
+adjacency key. -/
+def offWalk : Mx.Func :=
+  { name := { name := "ow" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.mov .b64 (r 1) (.reg (r 7))], term := .ret (some (.b32, r 1)) }),
+      (1, { params := [], body := [.mov .b64 (r 8) (.imm 3)], term := .ret (some (.b32, r 8)) })] }
+
+-- The dominance walk misses both; the `f.vregs` fallback colours them.
+#guard ![r 7, r 8].any (Regalloc.domOrder offWalk offWalk.index offWalk.index_mem).contains
+#guard [7, 8].all (Regalloc.colouring offWalk).contains
+
 /-! ## Small functions -/
 
 /-- `r1 := 1; r3 := r1 + 1; r2 := 2; r4 := r2 + r3; ret r4`: `r1` dies
