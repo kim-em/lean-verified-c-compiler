@@ -30,8 +30,9 @@ compatibility*).
   (*)(int)`, not (`ext_call_enum_as_int`).
 * A call of `void cb(enum E, struct S *)`, whose `struct S` has an `enum
   E x` member, from another unit through `void (*)(unsigned, struct S
-  *)` with its own `struct S { unsigned x; }` (`CallStep.internal`'s
-  checks; `callback_struct_enum_member`); not with `struct S { int x;
+  *)` with its own `struct S { unsigned x; }` (the type premises of
+  `CallStep.internal`, a compatibility test only;
+  `callback_struct_enum_member`); not with `struct S { int x;
   }` (`callback_struct_int_member`).
 * The alignment of an aligned typedef is no qualifier: `AI *` and `int
   *` for `typedef int AI __attribute__((aligned(8)))` are compatible,
@@ -183,7 +184,11 @@ theorem lcb_compat {u : Nat} (hu : u ≠ 1) (h : CompMatch r00 (LCB.enumRel u 1)
       exact ⟨_, _, hu0, rfl, h⟩,
     fun e => absurd e hu, hc⟩
 
-/-- **The call is checked as C17 asks** (`CallStep.internal`): the
+/-- **The call is checked as C17 asks**: the premises of
+`CallStep.internal` that compare types hold. A compatibility test only:
+the by-value `enum E` parameter still has no binding (`BindParams`, as
+enumerated objects have no rules yet, *Small constructs*), so the call
+takes no step until the follow-up that gives them rules. The
 definition's type `void (enum E, struct S *)` is compatible with the
 call's `void (unsigned, struct S *)` (6.5.2.2p9), the two `struct S`
 being compatible member by member (6.2.7p1: `enum E x` and `unsigned x`,
