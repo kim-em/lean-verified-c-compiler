@@ -347,6 +347,9 @@ blocks. (Numbered per tile, `tmpReg 0` would be written by most of
 `allF`'s tiles.) -/
 #guard (scratchDefs (selFunc [] allF)).Nodup
 #guard (scratchDefs (selFunc [] incF)).Nodup
+-- The index restarts for each function: `allU`'s second function, after
+-- `allF`, is selected as `incMx`, with `tmpReg 0`.
+#guard (select allU).funcs.getLast? = some incMx
 -- `allF`'s tiles use several scratch registers between them.
 #guard (scratchDefs (selFunc [] allF)).length ≥ 2
 
@@ -421,9 +424,9 @@ def branchF : Cfg.Func :=
 #guard (scratchDefs (selFunc [] branchF)).length = 3
 #guard (scratchDefs (selFunc [] branchF)).Nodup
 
-/-- Scratch past a copy: a 13-byte copy (an 8-byte chunk, then five
-1-byte chunks, each through its own scratch register), then an
-addition. -/
+/-- Scratch into and past a copy: an addition, a 13-byte copy (an 8-byte
+chunk, then five 1-byte chunks, each through its own scratch register),
+then another addition. -/
 def copyF : Cfg.Func :=
   { name := { name := "c" }, sig := { params := [.ptr, .ptr], ret := some .cint },
     slots := [{ id := 0, size := 8, align := 8 }, { id := 1, size := 8, align := 8 }],
@@ -431,10 +434,11 @@ def copyF : Cfg.Func :=
     blocks := [
       (0, { params := [],
             body := [.op (.load pt (.slot 0) 8), .op (.load (⟨8⟩ : Temp .ptr) (.slot 1) 8),
+              .op (.set (ti 2) (.bin .add (.temp (ti 0)) (.const 2))),
               .op (.copy (.temp pt) (.temp ⟨8⟩) 13), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
             term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
 
-#guard (scratchDefs (selFunc [] copyF)).length = 7
+#guard (scratchDefs (selFunc [] copyF)).length = 8
 #guard (scratchDefs (selFunc [] copyF)).Nodup
 
 /- The compiled code runs the tail-recursive `selBody` and `selBlocks`
