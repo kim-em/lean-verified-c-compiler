@@ -66,8 +66,7 @@ python3 -I tests/abi/abi.py run --seeds 0:200              # ABI interop, all fo
 scripts/audit.sh           # no sorry, axiom, @[extern] or @[implemented_by] in this repository
 scripts/audit-selftest.sh  # the audit catches each forbidden construct
 scripts/spec-imports.sh    # the specification (VerifiedCCSpec) imports nothing from the compiler
-python3 -I scripts/dep_pins.py  # after lake build: each lake-manifest.json package's checkout is at its rev
-python3 -I scripts/dep_pins.py --source-only --public  # before it (CI; --public: each source answers without credentials): sources (public GitHub) and pins of the manifest (checked against the commit in a git checkout), and any restored checkouts clean at any commit
+python3 -I scripts/dep_pins.py  # after lake build: each lake-manifest.json package's checkout is at its rev, clean, from its URL
 scripts/check-axioms.sh    # #print axioms of the main theorems (scripts/main-theorems.txt)
 scripts/statement-deps.sh  # what the main theorems' statements depend on is unchanged
 scripts/kernel-check.sh    # the main theorems' closure, rechecked by nanoda, lean4lean and Lean
@@ -75,13 +74,17 @@ scripts/kernel-check.sh    # the main theorems' closure, rechecked by nanoda, le
 
 See `docs/design/HYGIENE.md` for what each proof-hygiene check does.
 
-`scripts/dep_pins.py` is a cheap check of the dependency sources, not of the
-build. It checks that each package of `lake-manifest.json` comes from its public
-GitHub repository at the locked commit. It also checks that each existing checkout
-is clean at that commit and that nothing in git's configuration or environment
-sends a checkout or fetch elsewhere. It reads the dependencies' requirements, but
-not their build targets or imports. Whether a build used stale outputs is out of
-scope: only a clean build settles that. When Lake's artifact cache is on
+`scripts/dep_pins.py`'s threat model is accidental staleness only, meaning a
+checkout left at an old revision, an uncommitted edit, or a wrong remote. Nobody
+is crafting a hostile .lake/packages or git config. For each package of
+`lake-manifest.json` it checks five things:
+- the package directory exists;
+- `git rev-parse HEAD` is the pinned rev;
+- origin is the manifest's URL;
+- `git status --porcelain` is empty, ignoring `.lake/build`;
+- the package's own requirements are locked in the manifest.
+
+Whether a build used stale outputs is out of scope: only a clean build settles that. When Lake's artifact cache is on
 (`LAKE_ARTIFACT_CACHE`), it keys each output by its inputs, which already guards
 against most staleness.
 

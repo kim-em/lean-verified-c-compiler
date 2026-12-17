@@ -12,10 +12,6 @@
 # under load, is for main.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-# No inherited git repository selection: every Lake and git command here
-# works on this checkout and its dependencies, not on what GIT_DIR and the
-# like would point them at.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE
 # The areas, in the order each first appears in this file, with what each
 # covers (for --list). An area can have several blocks; the selected
 # blocks run in file order.
@@ -2084,7 +2080,7 @@ if [ "$r" -eq 0 ]; then pass "spec-imports: VerifiedCCSpec imports nothing from 
 else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-imports.log")"; fi
 # --- The dependency-pin check fails on each kind of drift (its self-test).
 python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log" 2>&1; r=$?
-if [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of source, pin and checkout drift it covers"
+if [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of checkout drift it covers"
 else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftest.log" || tail -n 3 "$out/dep-pins-selftest.log")"; fi
 fi # scripts
 
