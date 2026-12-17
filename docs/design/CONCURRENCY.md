@@ -421,9 +421,20 @@ anyway; section 5.3 and 7.2 give the argument.
    count and a `void *`. It could reach a mixed path, such as size 4 at
    offset 7 of a 16-byte-aligned buffer, with no atomic operand type for
    intake to check. The frontend's own lowering of the builtins is the
-   only accepted route to them. A negative driver fixture declares
+   only accepted route to them. The pinned frontend lowers a builtin
+   to an ordinary external `.call` (`libatomicCall`,
+   `CFrontend/Elab/Expr.lean`), which can reuse an existing declaration
+   of the symbol. So the call's shape cannot tell a generated call from
+   a handwritten one, and the check runs **on the unit before
+   lowering**: a declaration whose name or `asm` label is one of those
+   symbols, or an `alias` attribute that targets one, is refused there.
+   The calls that lowering then generates are the only references left.
+   The negative driver fixture declares
    `extern void ld(size_t, void *, void *, int) __asm__("__atomic_load")`
-   and calls it, and expects the refusal. Whether an access goes to a whole, dedicated block cannot
+   and calls it, and expects the refusal. Its accepted pair is a unit
+   with no such declaration that calls the `__atomic_load` builtin on a
+   24-byte structure, which the frontend lowers to a call to the same
+   symbol. Whether an access goes to a whole, dedicated block cannot
    be decided at intake, so these types are refused outright. An
    accepted program therefore never reaches a partial-word or mixed
    helper, and the semantics needs no placement check and no `wrong`
@@ -3314,10 +3325,19 @@ in the access journal (4.1). The concurrent rule then:
    row checks the relay (3.7).
 
 Steps that make an event (external calls, returns, `volatile` accesses)
-are taken by one thread and are tagged with it. Environment steps
-(`extRet`, `envStep`, `callIn`, `threadEnd`) apply the environment's
-operations as now, one after another, with the race checks, the history
-updates for the atomic operations of 2.6 and the channel updates of 2.2.
+are taken by one thread and are tagged with it. **Every step that
+applies an operation list goes through the concurrent checks.** These
+are `extRet`, `envStep`, `callIn` and `threadEnd`, and also `exit`,
+`abort`, `asmStep` and `asmRet`, which apply operation lists in
+`VerifiedCCSpec/C/Step.lean` already. Each applies its operations as
+now, one after another, with the race checks, the history updates for
+the atomic operations of 2.6 and the channel updates of 2.2. So an
+`exit` makes its final buffer reads with race checks against live
+workers before the machine halts, and an assembly `armw` (7.2) updates
+the object's history before `asmRet` returns. Each event permits the
+operations the sequential rule permits, plus `spawn` where 3.3 allows
+it. A regression has `exit`'s stream flush read a buffer that a live
+worker writes without ordering, and expects the race.
 **Each operation of the list is a point of its own in the thread's
 clock**: the thread's entry is incremented before each one, as for
 any access (below), so each operation has a fresh tick of at least 1. An event
@@ -3663,8 +3683,13 @@ committed read of the byte and not in place of it. Otherwise a held
 read that replaces an earlier committed read and is then dropped would
 drop that read's conflicts too. A conflict that the held read takes part in, whether
 against an earlier write or a later one, is noted against it and is
-not yet a verdict. `compoundHeld` commits the read, and any conflict
-noted against it then goes `wrong`. `compoundDrop` discards the read
+not yet a verdict. Each note keeps the conflicting access's origin.
+`compoundHeld` commits the read, and each noted conflict then gets
+3.3's verdict for its origins: `wrong` for a race between two
+accesses of origin `prog`, and `envWrong` for one in which the
+environment's access takes part. A regression has a foreign worker
+write `g` on its own account while compiled code holds the early read
+of `g += y * 2`. Committing the read gives `envWrong`, not `wrong`. `compoundDrop` discards the read
 and its notes. Deferred stores are likewise committed when the store
 is made, not when it is deferred. Regressions: `g += y * 2`, whose
 early read is retained because its operand has no call, and which races
@@ -5284,7 +5309,19 @@ once, which the per-thread proofs plug into:
    synchronisation-free loop that never reaches another sync event is
    covered too), the target's accesses to shared memory are covered by
    the source's: target writes ⊆ source writes, target reads ⊆ source
-   reads ∪ source writes. **One narrow exception: a failed locked
+   reads ∪ source writes. **A pending RMW loop is covered by the
+   source RMW it is about to perform.** An inline RMW loop (7.1) can
+   sample and fail for ever when a peer changes the object before every
+   `cmpxchg`, so the source RMW's read never happens. Until the
+   successful attempt, the loop's samples and failed attempts are
+   covered by the atomic RMW on the same location that the thread's
+   source state has enabled as its next step, with its write
+   permission checked. That coverage commits no modification, and if
+   the loop never succeeds, the source thread takes no further step. A
+   fixed-schedule regression has a peer change the object before every
+   attempt, with no successful attempt, and checks that the simulation
+   holds with the source thread waiting before its RMW. **One narrow
+   exception: a failed locked
    compare-exchange's write-back.** A failed `lock cmpxchg` writes its
    destination with the value it read, in the same indivisible locked
    operation (the SDM's write cycle on failure), and the access checker
