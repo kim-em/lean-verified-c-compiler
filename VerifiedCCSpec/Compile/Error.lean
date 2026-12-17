@@ -32,6 +32,15 @@ inductive CompileError where
   | internal (pass : String) (msg : String)
   deriving Repr
 
+/-- The optimisation level (`-O0`, `-O1`, …; docs/design/OPT.md, F2): one
+value for each level the driver accepts, so that no level is silently
+identified with another. `O0` runs no optional optimisation (no
+middle-end pass and no optional selection rule); until a level gets its
+own pass list, every other level runs the same ones. -/
+inductive OptLevel where
+  | O0 | O1 | O2 | O3 | Os | Og
+  deriving Repr, BEq, DecidableEq, Inhabited
+
 /-- Options that affect code generation. -/
 structure Opts where
   /-- A tag distinct for each unit of a link (the driver derives it from
@@ -46,6 +55,12 @@ structure Opts where
   source semantics of the unit is the one of this profile
   (`Main.srcOf`). -/
   profile : C.Profile
+  /-- The optimisation level the unit is compiled at, which the driver
+  sets from the command line (`Driver.Codegen.optLevel`). A compiler-side
+  option, like `unitTag`: the source semantics does not depend on it, and
+  the statements, which take one `Opts` per unit, cover every level and
+  every mixture of levels in a link. -/
+  optLevel : OptLevel := .O0
   deriving Repr, Inhabited
 
 end VerifiedCC.Compile

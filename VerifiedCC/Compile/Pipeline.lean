@@ -110,7 +110,7 @@ def compileWith (B : Backend) (o : Opts) (p : CFrontend.Ast.Program) : Except Co
   checkLowered p lc
   let g := ssa (linearise lc)
   checkLinearised g
-  B.emit o (B.select g)
+  B.emit o (B.select o g)
 
 /-- Compile one translation unit for x86-64: the asm library's checked
 program and its model. The caller must check the frontend's `WellTyped`
@@ -128,7 +128,7 @@ about this constant, and that its body is exactly this. -/
 def compileObj (o : Opts) (p : CFrontend.Ast.Program) : Except CompileError X64.Object :=
   (compileUnit o p).map X64.Obj.toObject
 
-theorem x64_select (g : IR.Cfg.Unit) : x64.select g = X64.select g := rfl
+theorem x64_select (o : Opts) (g : IR.Cfg.Unit) : x64.select o g = X64.selectFor o g := rfl
 
 theorem x64_emit (o : Opts) (m : X64.Mx.Unit) : x64.emit o m = X64.emit o (X64.prepare m) X64.place := by
   show X64.emit o (X64.prepare m) (X64.placeFrom (X64.placeTable (X64.prepare m))) = _
@@ -152,7 +152,7 @@ theorem compileUnit_ok {o : Opts} {p : CFrontend.Ast.Program} {obj : X64.Obj} :
     compileUnit o p = .ok obj ↔
       ∃ lc, lower p = .ok lc ∧ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc ∧
         X64.Select.ShapeExtra (middle lc) ∧ progExtra (middle lc) = true ∧
-        X64.emit o (X64.prepare (X64.select (middle lc))) X64.place = .ok obj := by
+        X64.emit o (X64.prepare (X64.selectFor o (middle lc))) X64.place = .ok obj := by
   unfold compileUnit compileWith
   constructor
   · intro hc

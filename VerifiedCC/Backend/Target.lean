@@ -35,8 +35,9 @@ structure Backend where
   Mach : Type
   /-- The artifact for one translation unit. -/
   Obj : Type
-  /-- Instruction selection: total. -/
-  select : Cfg.Unit → Mach
+  /-- Instruction selection: total. It depends on the unit's options
+(its optimisation level chooses the optional rules). -/
+  select : Opts → Cfg.Unit → Mach
   /-- Register assignment and emission; fails only with internal errors
   proved unreachable. -/
   emit : Opts → Mach → Except CompileError Obj

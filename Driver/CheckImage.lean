@@ -248,6 +248,19 @@ driver reads them (`Flags`, `Options.pieLevel`): they set the PIE macros
 the unit is elaborated with (#187's first review). -/
 def pieArgs : List String := ["-fpie", "-fPIE", "-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"]
 
+/-- The optimisation levels `--check-image` and `--emit-c-unit` take, as
+the driver spells them (`Flags`: `-O` is `-O1`). A level applies to the
+`--c-unit`s after it, up to the next level (`-O0` before the first), so
+that an image linked from units compiled at different levels is checked
+against each unit at its own level (docs/design/OPT.md, *Separate links
+replay the level*). -/
+def levelArgs : List String := ["-O", "-O0", "-O1", "-O2", "-O3", "-Os", "-Og"]
+
+/-- The level `a` (one of `levelArgs`) selects. -/
+def levelOf (a : String) : OptLevel :=
+  match a with
+  | "-O" | "-O1" => .O1 | "-O2" => .O2 | "-O3" => .O3 | "-Os" => .Os | "-Og" => .Og | _ => .O0
+
 /-- A frontend option that `--check-image` takes for its `--c-unit`s, in
 one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD`, `-w`,
 `-pthread` (`_REENTRANT`, `Driver.pthreadFirst`; PR 50's first review)
@@ -288,8 +301,8 @@ def emitC (hostPieLevel : Options → IO (Nat × List String)) (isOneOf : String
     match rest with
     | "-o" :: f :: more => out := some f; rest := more
     | a :: more =>
-      if pieArgs.contains a then flags := flags.push a; rest := more
-      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT and -fpie, -fPIE or -fno-pie"
+      if pieArgs.contains a || levelArgs.contains a then flags := flags.push a; rest := more
+      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, -fpie, -fPIE or -fno-pie, and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
     | [] => rest := []
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
@@ -356,8 +369,11 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
   let mut objdump ← defaultObjdump
   -- The C units, compiled after every option is read, with the frontend
   -- options given (`frontendArg`), which replay the unit's compilation.
-  let mut cUnits : Array String := #[]
+  let mut cUnits : Array (String × OptLevel) := #[]
   let mut cOpts : Array String := #[]
+  -- The level of the `--c-unit`s that follow (`levelArgs`).
+  let mut level : OptLevel := .O0
+  let mut levelGiven := false
   let mut rest := args
   while !rest.isEmpty do
     let a := rest.head!
@@ -368,7 +384,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
       match lookupUnit v with
       | .ok u => units := units.push u; registryUnits := true
       | .error e => return ← fail e
-    else if let some v := valueOf "--c-unit=" a then cUnits := cUnits.push v
+    else if let some v := valueOf "--c-unit=" a then cUnits := cUnits.push (v, level)
+    else if levelArgs.contains a then level := levelOf a; levelGiven := true
     else if frontendSeparate.contains a && !rest.isEmpty then
       cOpts := cOpts ++ #[a, rest.head!]; rest := rest.tail
     else if frontendArg a then cOpts := cOpts.push a
@@ -389,6 +406,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
     return ← fail "lean-cc: --c-unit is an option of --check-image, not of --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
     return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, -fpie, -fPIE, -fno-pie) apply to --c-unit only"
+  if levelGiven && cUnits.isEmpty then
+    return ← fail "lean-cc: an optimisation level (-O0, -O1, …) applies to the --c-unit options after it only"
   if !cUnits.isEmpty then
     let o ← match Driver.parse cOpts.toList with
       | .ok o => pure o
@@ -402,8 +421,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO (Nat × List Strin
     -- (`CUnit.uniqueTag`, in order), so that a file given twice is
     -- replayed at the anchors it was linked with (PR 21's fifth review).
     let mut used : List String := []
-    for v in cUnits do
-      match ← CUnit.compileCSrc v o used with
+    for (v, lvl) in cUnits do
+      match ← CUnit.compileCSrc v { o with codegen := { o.codegen with optLevel := lvl } } used with
       | .ok (p, ob) =>
         units := units.push (CUnit.unitOfObj v ob); srcs := srcs.push (p, ob.tag); used := used ++ [ob.tag]
       | .error e => return ← fail e

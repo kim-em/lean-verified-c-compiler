@@ -107,6 +107,8 @@ structure Compiled where
   asm : String := ""
   /-- The profile it was compiled under (`Codegen.profile`). -/
   profile : VerifiedCC.C.Profile := VerifiedCC.C.Profile.base
+  /-- The optimisation level it was compiled at (`Codegen.optLevel`). -/
+  optLevel : OptLevel := .O0
 
 /-- Compile one compilable input to assembly text. `fo` are the
 frontend's options for C inputs, or the reason they cannot be had (an
@@ -133,13 +135,13 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag settings.profile settings.optLevel p) with
     | .ok (obj, asm) =>
-      let r := (← CUnit.recordOf i.path o tag asm).encode
+      let r := (← CUnit.recordOf i.path o settings.optLevel tag asm).encode
       -- The intake and the assembly are kept only for an AST record.
       let rec_ := o.astRecord.isSome
       units.modify (·.push { path := i.path, prog := p, obj, record := r, intake := if rec_ then some ik else none,
-                             asm := if rec_ then asm else "", profile := settings.profile })
+                             asm := if rec_ then asm else "", profile := settings.profile, optLevel := settings.optLevel })
       return asm ++ UnitRecord.noteAsm r
     | .error e => die e
   | .cpp_output =>
@@ -387,7 +389,7 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   let exe ← AstRecord.executableSha256
   let src : AstRecord.Source := {
     version := versionString, executableSha256 := exe, intake := ik,
-    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile },
+    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, optLevel := u.optLevel },
     tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel,
     object := bytes, asm := u.asm, note }
   let text ← match AstRecord.encode src with

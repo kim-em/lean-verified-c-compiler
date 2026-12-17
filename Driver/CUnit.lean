@@ -72,10 +72,11 @@ def errorMessage (path : String) (e : Compile.CompileError) : String :=
   intakeMessage path e
 
 /-- Compile an elaborated unit with tag `tag`, under the profile `prof`
-its flags select (`Codegen.profile`), or the diagnostic. -/
-def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
+its flags select (`Codegen.profile`), at the optimisation level `lvl`
+(`Codegen.optLevel`), or the diagnostic. -/
+def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (lvl : OptLevel) (p : CFrontend.Ast.Program) :
     Except String Backend.X64.Obj :=
-  match Compile.compileUnit { unitTag := tag, profile := prof } p with
+  match Compile.compileUnit { unitTag := tag, profile := prof, optLevel := lvl } p with
   | .ok o => .ok o
   | .error e => .error (errorMessage path e)
 
@@ -86,11 +87,11 @@ unchanged, and on an error its diagnostic. With `compileObj`'s definition
 the driver emits is the one the main theorems are about. Its statement
 is pinned in scripts/main-compiler.txt and checked by
 scripts/check-axioms.sh. -/
-theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
-    compileProgram path tag prof p =
-      Except.mapError (errorMessage path) (Compile.compileUnit { unitTag := tag, profile := prof } p) := by
+theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (lvl : OptLevel) (p : CFrontend.Ast.Program) :
+    compileProgram path tag prof lvl p =
+      Except.mapError (errorMessage path) (Compile.compileUnit { unitTag := tag, profile := prof, optLevel := lvl } p) := by
   unfold compileProgram
-  cases Compile.compileUnit { unitTag := tag, profile := prof } p <;> rfl
+  cases Compile.compileUnit { unitTag := tag, profile := prof, optLevel := lvl } p <;> rfl
 
 /-- **The text the driver assembles** for a unit (before its unit record,
 `UnitRecord.noteAsm`), with the object it is printed from: the asm
@@ -99,14 +100,14 @@ library's printing of `compileProgram`'s object (`emitText_eq`).
 object for the linked-image check, so the object printed is the one
 returned (PR #96's second review; docs/TRUST.md, *The compiler the
 theorems are about*). -/
-def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
+def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (lvl : OptLevel) (p : CFrontend.Ast.Program) :
     Except String (Backend.X64.Obj × String) :=
-  (compileProgram path tag prof p).map fun o => (o, o.asm.print)
+  (compileProgram path tag prof lvl p).map fun o => (o, o.asm.print)
 
 /-- What `emitText` returns, pinned in scripts/main-compiler.txt. -/
-theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
-    emitText path tag prof p =
-      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof p) :=
+theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (lvl : OptLevel) (p : CFrontend.Ast.Program) :
+    emitText path tag prof lvl p =
+      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof lvl p) :=
   rfl
 
 /-- Elaborate and compile the C file `path` through the verified
@@ -128,7 +129,7 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   -- selects it (`Codegen.profile`), so the standalone check needs no
   -- record of the flags; the unit record carries the profile once it
   -- has a second value.
-  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) VerifiedCC.C.Profile.base p).map (p, ·)
+  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) VerifiedCC.C.Profile.base o.codegen.optLevel p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the driver options `o` (`compileCSrc`), or say why it
@@ -176,7 +177,7 @@ the options' (`relativeIn`), or a directory of an include-path variable
 whose values the record keeps for the replay (PR 61's third review);
 otherwise it is `/`, so that the output does not depend on the
 directory it is compiled in. -/
-def recordOf (path : String) (o : Options) (tag asm : String) : IO UnitRecord.Record := do
+def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String) : IO UnitRecord.Record := do
   let cpath := (← IO.getEnv "CPATH").getD ""
   let cIncludePath := (← IO.getEnv "C_INCLUDE_PATH").getD ""
   let envRelative := relativeSearchPath cpath || relativeSearchPath cIncludePath
@@ -184,7 +185,7 @@ def recordOf (path : String) (o : Options) (tag asm : String) : IO UnitRecord.Re
       (·.toString) <$> IO.currentDir else pure "/"
   pure { path, canonical := ← canonical path, cwd, tag,
          hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
-         noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
+         noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, level, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
 
 /-- A path of a record, read against the record's working directory. -/
 def underCwd (cwd p : String) : String := if p.startsWith "/" then p else cwd ++ "/" ++ p
@@ -352,7 +353,7 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
     | .error e => return .error e
     | .ok p =>
       -- The one profile there is (as `compileCSrc`).
-      return (compileProgram r.path r.tag VerifiedCC.C.Profile.base p).map fun ob =>
+      return (compileProgram r.path r.tag VerifiedCC.C.Profile.base r.level p).map fun ob =>
         (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
 
 /-- The dependency listing (a make rule, `-M`) of the replay of the record

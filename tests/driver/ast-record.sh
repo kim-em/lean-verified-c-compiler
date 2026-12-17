@@ -68,7 +68,7 @@ import json, sys, hashlib
 r = json.load(open("fnv1a.rec"))
 keys = ["format","version","producer","toolchain","pins","ast","intakeInputs","unit","config","object","source"]
 assert list(r) == keys, list(r)
-assert r["format"] == "vcc-ast-record" and r["version"] == 1
+assert r["format"] == "vcc-ast-record" and r["version"] == 2
 assert r["producer"]["input"] == "c-source" and r["ast"]["encoding"] == "cfrontend/ast"
 assert r["unit"]["sha256"] == hashlib.sha256(r["unit"]["document"].encode()).hexdigest()
 assert r["object"]["sha256"] == hashlib.sha256(open("fnv1a.o","rb").read()).hexdigest()
@@ -182,7 +182,7 @@ expect_refused "a record whose system files are emptied" "not the intake of its 
 py '
 import json, hashlib
 b = bytearray(open("fnv1a.o","rb").read())
-i = b.index(b"vcc-unit-3\0")
+i = b.index(b"vcc-unit-4\0")
 fs = i
 for _ in range(5): fs = b.index(b"\0", fs) + 1
 assert all(chr(c) in "0123456789abcdef" for c in b[fs:fs+16]) and b[fs+16] == 0
@@ -191,7 +191,7 @@ open("tampered.o","wb").write(b)
 r = json.load(open("fnv1a.rec"))
 r["object"]["sha256"] = hashlib.sha256(b).hexdigest(); r["object"]["size"] = len(b)
 open("tampered.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
-expect_refused "an object whose note names other assembly" "names another tag or assembly" \
+expect_refused "an object whose note names other assembly" "names another tag, optimisation level or assembly" \
   --check-ast-record=tampered.rec tampered.o
 # Provenance the note does not have: another dialect.
 py '

@@ -39,7 +39,7 @@ open CFrontend VerifiedCC
 def formatName : String := "vcc-ast-record"
 
 /-- The record's format version. -/
-def formatVersion : Nat := 1
+def formatVersion : Nat := 2
 
 /-- The kind of intake inputs a record of a C source carries: the sorted
 set of presumed file names (which `#line` can change) of tokens with
@@ -93,9 +93,6 @@ in any order): today only `C.Profile.base`, the one profile there is. -/
 def profileOf? (j : Json) : Option C.Profile :=
   if sameMembers j (profileJson C.Profile.base) then some C.Profile.base else none
 
-def optLevelName : OptLevel → String
-  | .O0 => "O0" | .O1 => "O1" | .O2 => "O2" | .O3 => "O3" | .Os => "Os" | .Og => "Og"
-
 def visibilityName : Visibility → String
   | .default => "default" | .hidden => "hidden" | .internal => "internal" | .protected => "protected"
 
@@ -125,7 +122,7 @@ def configJson (s : Source) : Json :=
   .obj #[("unitTag", .obj #[("tag", .str s.opts.unitTag), ("namespace", .null), ("root", .null),
                              ("path", .str s.tagPath)]),
          ("profile", profileJson s.opts.profile),
-         ("codegen", .obj #[("optLevel", .str (optLevelName s.codegen.optLevel)), ("pie", num s.pieLevel),
+         ("codegen", .obj #[("optLevel", .str (optLevelName s.opts.optLevel)), ("pie", num s.pieLevel),
                             ("visibility", .str (visibilityName s.codegen.visibility)),
                             ("functionSections", .bool s.codegen.functionSections),
                             ("dataSections", .bool s.codegen.dataSections)])]
@@ -225,7 +222,9 @@ partial def noRepeats : Json → Bool
 /-- **The proof identity** of a record (#293, section 6): the canonical
 encodings of the theorems' own inputs for the unit, the post-intake unit
 (`unit.document`) and its `Compile.Opts` (the tag, `config.unitTag.tag`,
-and the profile, `config.profile`). Provenance is left out: the
+the profile, `config.profile`, and the optimisation level,
+`config.codegen.optLevel`: version 2; docs/design/OPT.md, *Separate links
+replay the level*). Provenance is left out: the
 pre-intake AST and the intake inputs (which the check replays,
 `checkWith`), what the tag is derived from and the other code-generation
 settings, how the record was produced (`producer`, `toolchain`, `pins`)
@@ -241,9 +240,11 @@ def identity (j : Json) : Except String String := do
   let doc ← strField j ["unit", "document"]
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc knows"
+  let some lvl := optLevelOfName? (← strField j ["config", "codegen", "optLevel"])
+    | throw "the record's optimisation level is not one this lean-cc knows"
   return (Json.obj #[("unit", .str doc),
     ("opts", .obj #[("unitTag", .str (← strField j ["config", "unitTag", "tag"])),
-                    ("profile", profileJson prof)])]).render
+                    ("profile", profileJson prof), ("optLevel", .str (optLevelName lvl))])]).render
 
 /-- Do two records name the same unit (`identity`)? -/
 def sameIdentity (a b : Json) : Except String Bool := return (← identity a) == (← identity b)
@@ -323,15 +324,19 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   let tag ← strField j ["config", "unitTag", "tag"]
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc compiles under"
-  let ob ← CUnit.compileProgram "the record's unit" tag prof q
+  -- The level the identity names (`identity`), which the unit is
+  -- recompiled at and which the object's note must also record.
+  let some lvl := optLevelOfName? (← strField j ["config", "codegen", "optLevel"])
+    | throw "the record's optimisation level is not one this lean-cc compiles at"
+  let ob ← CUnit.compileProgram "the record's unit" tag prof lvl q
   let asm := ob.asm.print
   ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
     "the record's unit compiles to other assembly than the record names"
   -- The object's own unit record: the one compilation that made it.
   let [n] := notes | throw s!"the object carries {notes.length} lean-cc unit records, not one"
   let d ← UnitRecord.decode n
-  ensure (d.tag == tag && d.hash == UnitRecord.hex16 (UnitRecord.fnv1a64 asm))
-    "the object's unit record names another tag or assembly than the record's unit compiles to"
+  ensure (d.tag == tag && d.level == lvl && d.hash == UnitRecord.hex16 (UnitRecord.fnv1a64 asm))
+    "the object's unit record names another tag, optimisation level or assembly than the record's unit compiles to"
   -- The provenance the note also records: the source, the tag's path,
   -- the dialect, the PIE level and the preprocessing inputs. (`codegen`'s
   -- other settings change no compiled code and are informational.)
@@ -345,13 +350,14 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
     "the object's unit record names another source, directory, dialect, PIE level or preprocessing than the record"
-  -- The informational code-generation settings: present, of their types,
-  -- `optLevel` and `visibility` among their spellings (their values are
-  -- not otherwise checked: they change no compiled code).
+  -- The other code-generation settings, informational: present, of their
+  -- types, `visibility` among its spellings (their values are not
+  -- otherwise checked: they change no compiled code). `optLevel` is
+  -- checked above (the level the unit is recompiled at).
   let cg ← field j ["config", "codegen"]
   let isStr (k : String) (ok : List String) := match cg.get? k with | some (.str v) => ok.contains v | _ => false
   let isBool (k : String) := match cg.get? k with | some (.bool _) => true | _ => false
-  ensure (isStr "optLevel" ([OptLevel.O0, .O1, .O2, .O3, .Os, .Og].map optLevelName) &&
+  ensure (isStr "optLevel" (([.O0, .O1, .O2, .O3, .Os, .Og] : List OptLevel).map optLevelName) &&
       isStr "visibility" ([Visibility.default, .hidden, .internal, .protected].map visibilityName) &&
       isBool "functionSections" && isBool "dataSections")
     "the record's code-generation settings are not all present, of their types (optLevel and visibility one of their spellings)"
