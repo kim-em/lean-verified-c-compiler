@@ -306,8 +306,8 @@ def classifyF (a body : String) : Verdict :=
         || body == "no-use-linker-plugin" then
       Verdict.other  -- link-line flags, handled by the parser
     -- Diagnostic formats that write a file (`json-file`, `sarif-file`,
-    -- GCC 15's added outputs): the file is named after the input, which
-    -- the overwrite check (`Driver/Build.lean`) cannot see in gcc's plan.
+    -- GCC 15's added outputs): the file is named after the input, outside
+    -- the driver's plan.
     else if (body.startsWith "diagnostics-format=" && body.endsWith "-file")
         || body.startsWith "diagnostics-add-output" || body.startsWith "diagnostics-set-output" then
       rej "a diagnostic format that writes a file beside the input is not supported (its file is not in gcc's plan, so it could overwrite an input)"

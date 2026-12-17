@@ -172,36 +172,12 @@ def fileStamp (path : String) : IO (Option String) := do
   let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i:%s:%y", "--", path] }
   return if out.exitCode == 0 then some out.stdout else none
 
-/-- The files the replay of the record `r` reads (`CUnit.compileRecorded`):
-the source and the headers its preprocessing reads, as the frontend's own
-preprocessing command lists them (`CUnit.replayDeps`, with the record's
-options validated first), read from the driver's directory, each one a
-file there is; or why they cannot be had (the record's options are not ones the frontend takes, its
-preprocessing fails), when the replay cannot run either. -/
-def recordedReads (r : UnitRecord.Record) : IO (Except String (List String)) := do
-  match ← CUnit.replayDeps mkTempDir r with
-  | .error e => return .error e
-  | .ok deps =>
-    let fs := (CUnit.underCwd r.cwd r.path :: (makePrereqs deps).map (CUnit.underCwd r.cwd)).eraseDups
-    -- Each must be a file there is (PR 61's fourth review): a name the
-    -- dependency output spells otherwise is not one the alias checks
-    -- could compare.
-    for f in fs do
-      unless ← System.FilePath.pathExists f do
-        return .error s!"its preprocessing reads '{f}', which is no file the driver can find (a name the dependency output cannot spell), so it cannot be checked not to be a write of this build; not supported"
-    return .ok fs
-
 def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- Informational queries are answered and nothing is compiled, as in GCC.
   if !o.queries.isEmpty then
     for q in o.queries do answerQuery versionBanner versionString o q
     return
-  -- A refusal here comes before any read is known: no time report then
-  -- (Codex round 13 on PR #155: `-o` naming the input, the report a header).
-  let known := (← ref.get).readsKnown
-  ref.modify fun t => { t with readsKnown := false }
   checkOutputNotInput o
-  ref.modify fun t => { t with readsKnown := known }
   if o.mode == .preprocess || o.depsOnly then return (← preprocess ref o)
   let ins := o.inputs
   -- The frontend's options are needed only for C inputs; a mapping error
@@ -209,9 +185,6 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   let fo := frontendOptions o
   -- `-fsyntax-only`, as in GCC: check the C inputs, produce nothing.
   if o.syntaxOnly then
-    -- A refusal below comes before the check's reads are known: no time
-    -- report then (`Timing.readsKnown`; Codex round 10 on PR #155).
-    ref.modify fun t => { t with readsKnown := false }
     -- As in compilation, and as GCC: standard input needs `-x`.
     if o.stdinNoLang then die "lean-cc: -E or -x required when input is from standard input"
     let fo ← if ins.any (·.lang == .c) then
@@ -238,11 +211,6 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     -- Issue #19: refused before the dry run too.
     if let some m := (macroPrefixMaps o.codegen.prefixMaps).head? then
       die s!"lean-cc: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
-    -- The files the check reads (a header too) are not known without a
-    -- second preprocessing pass, so a time report could be written over
-    -- one (Codex rounds 11 and 12 on PR #155).
-    if o.timeReport.isSome then
-      die "lean-cc: '--time-report' is not supported with -fsyntax-only (the files the check reads, which the report must not replace, are not known)"
     -- `-###` shows the check and runs nothing (no input need exist).
     if o.dryRun then
       for i in cs do
@@ -264,12 +232,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- A freestanding link of them is static from the start
   -- (`freestandingLink`), which decides the libraries `-l` finds.
   let finalLink := o.mode == .link && !isPartialLink o
-  -- The files the pre-scan read are reads of the build from here on, so
-  -- a time report naming one is not written though the link is refused
-  -- next (Codex round 6 on PR 61: then `-pie` under
-  -- `-fvcc-require-image-check`; now `-static`), and none is written if the scan itself
-  -- fails (`recordScan`; Codex round 1 on PR #128).
-  let pre ← if finalLink && !o.dryRun then recordScan ref (fun p : UnitRecord.Prescan => p.files) (UnitRecord.prescan o (isFreestanding o))
+  let pre ← if finalLink && !o.dryRun then UnitRecord.prescan o (isFreestanding o)
     else pure {}
   let scanned := pre.found
   if o.dryRun && uncheckedFinalLink o then
@@ -297,9 +260,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- The map of a checked link, which says which inputs ld included (PR
   -- 61's first review): always one in a private directory, given last
   -- (ld writes the last `-Map` only), and copied to the user's map file
-  -- only after every check has passed, so that the user's map cannot
-  -- replace a file the check reads before the check knows it (PR 61's
-  -- third review: a header of an archive member). A map on standard
+  -- only after every check has passed (PR 61's third review). A map on standard
   -- output replaces the file (GNU ld), so it cannot be read.
   let ld := ldArgs o.items
   let userMap := (ld.filterMap fun a => match a with
@@ -318,36 +279,17 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- What compiling C is known to refuse, refused before the startup
   -- object is assembled and before any scratch directory is made
   -- (`cPreflight` runs again in `build`).
-  -- Before the alias checks, so a refusal here writes no time report
-  -- (`Timing.readsKnown`; Codex round 9 on PR #155: `--time-report=x.c`
-  -- over the source refused for a prefix map).
-  if free then
-    let known := (← ref.get).readsKnown
-    ref.modify fun t => { t with readsKnown := false }
-    cPreflight o fo
-    ref.modify fun t => { t with readsKnown := known }
+  if free then cPreflight o fo
   let mapDir ← if readsMap then some <$> mkTempDir else pure none
   let mapFile := mapDir.map (· ++ "/link.map")
   -- Where the user's map goes (ld writes a map given a directory into
-  -- it, named after the output): a write of the build, checked as the
-  -- others are (`build`'s `deferred`).
+  -- it, named after the output).
   let userMapDest ← match userMap, mapFile with
     | some um, some _ =>
       if um.endsWith "/" || (← System.FilePath.isDir um) then
         pure (some (System.FilePath.mk um / (((System.FilePath.mk (o.output.getD "a.out")).fileName.getD "a.out") ++ ".map")).toString)
       else pure (some um)
     | _, _ => pure none
-  -- Archive members' headers are known only after the link: an output of
-  -- the build that exists already and is written before then (a
-  -- dependency file, -save-temps' files) cannot be checked against them
-  -- before it is written, so it is refused when the link may include
-  -- such members (PR 61's third review). The user's map is deferred, and
-  -- the time report is written last, against everything found read.
-  let memberRecords := exe && unchecked.isNone && scanned.any (·.member)
-  let auxWrites (ws : List String) : IO Unit := do
-    if memberRecords then
-      for w in ws do
-        die s!"lean-cc: '{w}' exists already and this build writes it before its link, which may include archive members of lean-cc units whose headers are known only after it runs, so it cannot be checked not to be one of them; not supported (remove '{w}' first, or link without those archive members' records)"
   -- A link that is not staged writes its output in place: its records are
   -- read only if this link produced it (PR 61's first review: a linker
   -- query such as `-Wl,--version` writes nothing, and an existing output
@@ -373,54 +315,19 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     let o := match mapDir with
       | some d => { o with items := o.items ++ #[.arg "-Xlinker", .arg ("-Map=" ++ d ++ "/link.map")] }
       | none => o
-    -- The sources and headers the check recompiles from the records are
-    -- read by this build: no write may be one of them (PR 61's first
-    -- review). Before the link, those of the objects it names, which it
-    -- always includes: their records' options validated (`recordedReads`;
-    -- a record whose options the frontend does not take refuses the
-    -- link), and of archive members, which it may not include, the
-    -- recorded sources only, with nothing run for them (their headers are
-    -- checked after the link, for the members it included; PR 61's
-    -- second review). A link outside the check's scope replays nothing.
-    -- And every file the pre-scan read as an input (a library `-l`
-    -- found, a thin archive's member; PR 61's fifth review), compared by
-    -- file identity as the others are (`refuseOverwrites`).
-    let replayReads : IO (List String) := do
-      if unchecked.isSome then return pre.files
-      let mut fs : List String := pre.files
-      for f in scanned.eraseDups do
-        match UnitRecord.decode f.record with
-        | .error e => if !f.member then die s!"lean-cc: {e}"
-        | .ok d =>
-          -- Each file found read is kept at once (PR 61's fourth review),
-          -- though a later probe fails (the time report is not written
-          -- then either, `Timing.readsKnown`).
-          if f.member then
-            fs := fs ++ [CUnit.underCwd d.cwd d.path]
-            ref.modify fun t => { t with reads := t.reads.push (CUnit.underCwd d.cwd d.path) }
-          else match ← recordedReads d with
-            | .ok rs =>
-              fs := fs ++ rs
-              ref.modify fun t => { t with reads := t.reads ++ rs.toArray }
-            | .error e => die s!"lean-cc: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled for the linked-image check: {e}"
-      return fs
     -- The executable is linked to a staging path and published only after
     -- the check passes (`build`'s `stage`); a link the check will not read
     -- (`unchecked`) is not staged, so the restrictions of staging
     -- (`checkStagedLink`) do not apply to it (PR 21's eleventh review).
     build ref o (compileToAsm ref units o fo) verifiedRefusal (preflight := cPreflight o fo)
       (stage := staged)
-      (extraReads := replayReads) (auxWrites := auxWrites) (deferred := userMapDest.toList)
-      -- The members' headers are found only after the link: until then
-      -- the reads are not all known (PR 61's fifth review).
-      (readsAfterLink := memberRecords)
       -- Every check passed: the user's map is copied out, before the
       -- output is published (PR 61's fourth review: a map that cannot be
       -- written leaves an existing output as it was).
       (beforePublish := do
         if let (some dest, some mf) := (userMapDest, mapFile) then
           IO.FS.writeBinFile dest (← IO.FS.readBinFile mf))
-      (postLink := fun path out checkReads => do
+      (postLink := fun path out => do
         -- A linker query (`-Wl,--version`) writes no output.
         let produced := linkProduced staged discard (linkerNoOutput o) (← System.FilePath.pathExists path) before
           (← if staged || discard then pure none else fileStamp path)
@@ -482,22 +389,6 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           if ← System.FilePath.isDir l then continue
           if ← UnitRecord.sharedWithRecords l then
             die s!"lean-cc: {l}: a shared library with lean-cc's units (loaded by the link, from a linker script): lean-cc makes no shared objects (milestone 6), so a link with one is outside the profile"
-        -- The sources and headers of the archive members the link included
-        -- are read by the replay: no write of the build may be one of
-        -- them (before the link, only their sources were known).
-        ref.modify fun t => { t with readsKnown := false }
-        let mut memberReads : List String := []
-        for r in extra.eraseDups do
-          unless scanned.any fun f => f.record == r && !f.member do
-            match UnitRecord.decode r with
-            | .error e => die s!"lean-cc: {out}: {e}"
-            | .ok d =>
-              match ← recordedReads d with
-              | .ok rs =>
-                memberReads := memberReads ++ rs
-                ref.modify fun t => { t with reads := t.reads ++ rs.toArray }
-              | .error e => die s!"lean-cc: {out}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled for the linked-image check: {e}"
-        checkReads memberReads
         -- The recorded units, recompiled as they were compiled
         -- (`CUnit.compileRecorded`).
         let mut replayed : Array Compiled := #[]
@@ -575,7 +466,7 @@ def main (args : List String) : IO UInt32 := do
     let args ← expandResponse args
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
-    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf isOneOf args
+    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf args
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
@@ -590,28 +481,18 @@ def main (args : List String) : IO UInt32 := do
       -- eighth review).
       if o.verbose || o.dryRun then verboseBanner versionString
       let ref ← IO.mkRef ({} : Timing)
-      -- The time report is written after the build, whatever its outcome:
-      -- at the output, it would change the output after a failed check
-      -- (PR 21's sixth review), so it is refused before anything runs.
-      if let some f := o.timeReport then
-        if !o.dryRun && (o.output.isSome || o.mode == .link) && (← samePath f (o.output.getD "a.out")) then
-          IO.eprintln s!"lean-cc: {o.output.getD "a.out"}: the build also writes '{f}' there (an auxiliary output aliasing the output: the time report); it is refused"
-          return 1
       try
         -- A pure linker query with C input links no image, so it is
         -- refused before the probes run (docs/DRIVER.md; #187's
-        -- twenty-second review); the files the build reads are not known
-        -- then, so no time report is written.
+        -- twenty-second review).
         if o.queries.isEmpty && o.needsPieLevel && !o.dryRun && !o.syntaxOnly && o.mode == .link &&
             !isPartialLink o && linkerQuery o then
-          if let some e := linkRefusal o true then
-            ref.modify fun t => { t with readsKnown := false }
-            die e
+          if let some e := linkRefusal o true then die e
         -- What C input refuses (an option the frontend cannot take, a
         -- macro prefix map) is refused before the probes, which run gcc
         -- and need a scratch directory: the build would refuse it anyway
         -- (an unwritable TMPDIR is then no failure of its own,
-        -- `tests/driver/flags.sh`). No reads are known then.
+        -- `tests/driver/flags.sh`).
         -- A planning refusal first, as in `build`, whose planning
         -- refusals come before its preflight (`-c -o one.o a.c b.c`; a
         -- forwarded dependency output, `compileSteps`). `-fsyntax-only`
@@ -624,44 +505,17 @@ def main (args : List String) : IO UInt32 := do
           let refusal := planErr <|> (match frontendOptions o with
             | .error r => some r
             | .ok _ => macroMapRefusal? o)
-          if let some r := refusal then
-            ref.modify fun t => { t with readsKnown := false }
-            die r
+          if let some r := refusal then die r
         let o ← if o.queries.isEmpty && o.needsPieLevel then
-            try
-              let (n, rs) ← pieLevelOf o
-              -- The headers the probes read are reads of the build
-              -- (#187's nineteenth review).
-              ref.modify fun t => { t with reads := t.reads ++ rs.toArray }
-              pure { o with hostPieLevel := n, probeReads := rs.toArray }
-            catch e =>
-              -- The build's reads are not known yet (its inputs'
-              -- headers were not scanned), so the time report, which
-              -- could land on one of them, is not written (#187's ninth
-              -- and tenth reviews; `Timing.readsKnown`).
-              ref.modify fun t => { t with readsKnown := false }
-              if let some f := o.timeReport then
-                unless o.dryRun do
-                  IO.eprintln s!"lean-cc: {f}: the time report is not written: the host gcc's compile default could not be read or was refused, so the files the build reads are not known"
-              throw e
+            pure { o with hostPieLevel := (← pieLevelOf o) }
           else pure o
         driver ref o
       finally
         -- `-###` runs nothing, so it writes no time report either.
         if let some f := o.timeReport then
-          -- Not over a file the build was found to read (PR 61's third
-          -- review: the check refused the build for it, or would have),
-          -- nor where it aliases the output as `build` resolved it
-          -- (`timeReportAllowed`; PR #74's first review).
           unless o.dryRun do
-            if (← ref.get).readsKnown then
-              unless ← isOneOf f (← ref.get).reads.toList do
-                if ← timeReportAllowed f (← ref.get) then
-                  -- Checked again on the file opened (issue #82).
-                  let t ← ref.get
-                  if let some why ← writeTiming f args t (forbidden := t.output.toList ++ t.reads.toList) then
-                    IO.eprintln s!"lean-cc: {f}: the time report is not written: {why}"
-                else IO.eprintln s!"lean-cc: {f}: the time report is not written: it names the output"
+            try writeTiming f args (← ref.get)
+            catch e => IO.eprintln s!"lean-cc: {f}: the time report is not written: {e}"
       return 0
   catch e =>
     IO.eprintln (toString e)

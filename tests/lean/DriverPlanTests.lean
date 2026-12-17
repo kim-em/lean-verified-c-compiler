@@ -266,11 +266,6 @@ private def copies (args : List String) : Option (Array (String × String)) :=
 #guard dropExt "a.b/y" == "a.b/y"
 #guard quoteWord "a \"b\"\\" == "\"a \\\"b\\\"\\\\\""
 
--- The files a plan writes, which are checked against its inputs.
-#guard (steps ["-c", "-save-temps", "a.c", "a.s"]).map (·.toList.flatMap Step.writes) ==
-  some ["a.i", "a.s", "a.o", "a.o"]
-#guard (steps ["-c", "-MD", "x.c"]).map (·.toList.flatMap Step.writes) == some ["/T/0-x.d", "/T/0-x.i", "/T/0-x.s", "x.o", "x.d"]
-
 -- The tool-selection options reach the assembly of generated code.
 #guard (hostArgs "assemble" ["-B", "/p/", "--sysroot=/s", "-c", "x.c"]).map (·.map (has · ["-B/p/", "--sysroot=/s"])) == some #[true]
 
@@ -350,31 +345,7 @@ private def linkRef (args : List String) : Option String := (ok args).bind linkR
 #guard (ok ["-fuse-ld=gold", "-B", "p/", "x.o"]).map hostQueryArgs == some #["-m64", "-fuse-ld=gold", "-Bp/"]
 #guard (hostArgs "assemble" ["-fuse-ld=gold", "-c", "x.c"]).map (·.map fun a => !a.contains "-fuse-ld=gold") == some #[true]
 
-/-- The files a planned command writes, no operand naming a directory. -/
-private def commandWrites (tool : Tool) (args : List String) : List String :=
-  (toolWrites tool args).filterMap (·.resolve fun _ => false)
-
--- The outputs read from gcc's own plan (`gcc -###`).
-#guard commandWrites .cpp ["-E", "-MD", "x.d", "-MF", "y.d", "a.S", "-o", "a.s"] == ["y.d", "a.s"]
-#guard commandWrites .as ["--64", "-alh=list.txt", "--MD", "dep.d", "-o", "a.o", "a.s"] == ["list.txt", "dep.d", "a.o"]
-#guard commandWrites .ld ["-o", "prog", "-Map", "m.map", "--Map=n.map", "--dependency-file=d", "x.o"] ==
-  ["prog", "n.map", "d"]
-#guard commandWrites .cpp ["-auxbase", "x", "-dumpbase", "x.c"] == []
-
 -- Round 3: one operand-aware model for every tool's arguments.
--- Joined output spellings in gcc's planned command lines.
-#guard commandWrites .cpp ["-E", "-MFdep.d", "x.c", "-ox.i"] == ["dep.d", "x.i"]
-#guard commandWrites .as ["--MD=dep.d", "-o", "a.o", "a.s"] == ["dep.d", "a.o"]
--- GNU as takes long options with one dash too.
-#guard commandWrites .as ["-MD", "dep.d"] == ["dep.d"]
-#guard commandWrites .ld ["-Map=m.map", "--output=p", "-plugin-opt=-fresolution=r", "x.o"] == ["m.map", "p"]
--- Operands are consumed with their options: `-MT -MF` names the target `-MF`.
-#guard commandWrites .cpp ["-E", "-M", "-MT", "-MF", "t.c"] == []
-#guard commandWrites .cpp ["-MQ", "-o", "-MT", "-MFx", "t.c"] == []
-#guard driverWrites ["-E", "-M", "-MT", "-MF", "t.c"] == []
-#guard driverWrites ["-E", "-include", "-ofoo", "-MFd", "-o", "out"] == ["d", "out"]
-#guard (steps ["-c", "-MD", "-MT", "-MF", "x.c"]).map (·.toList.flatMap Step.writes) ==
-  some ["/T/0-x.d", "/T/0-x.i", "/T/0-x.s", "x.o", "x.d"]
 -- The dependency helpers read the parsed options: `-MT -MFcustom`'s target is `-MFcustom`.
 #guard copies ["-c", "-MD", "-MT", "-MFcustom", "x.c"] == some #[("/T/0-x.d", "x.d")]
 #guard (hostArgs "preprocess" ["-c", "-MD", "-MT", "-MFcustom", "x.c"]).map
@@ -408,32 +379,7 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 #guard (hostArgs "assemble" ["-B", "", "-c", "x.c"]).map (·.map (has · ["-c", "-B", "", "-x"])) == some #[true]
 
 -- Round 4.
--- The last of the options setting one destination wins: gcc's `-M -MF t.c
--- -Wp,-MF,dep.d t.c` writes only dep.d (cc1 reads both, the forwarded one last).
-#guard commandWrites .cpp ["-E", "-M", "-MF", "t.c", "-MF", "dep.d", "t.c"] == ["dep.d"]
-#guard commandWrites .cpp ["-E", "-MD", "a.d", "-MF", "b.d", "x.S", "-o", "o.i"] == ["b.d", "o.i"]
-#guard commandWrites .cpp ["-E", "-MF", "b.d", "-MD", "a.d", "x.S"] == ["a.d"]
-#guard commandWrites .as ["--MD=a.d", "--MD=b.d", "-al=l1", "-alh", "-o", "x.o", "-o", "y.o"] == ["b.d", "l1", "y.o"]
-#guard commandWrites .ld ["-o", "p1", "-Map=m1", "-Map=m2", "--dependency-file=d1", "--dependency-file=d2", "-o", "p2"] ==
-  ["m2", "d2", "p2"]
-#guard driverWrites ["-M", "-MF", "a.d", "-MF", "b.d", "-o", "x", "-o", "y"] == ["b.d", "y"]
--- A link map named by a directory goes inside it, named after the output;
--- `%` stands for the output; `-` is standard output.
-#guard ldMapFile true "maps" "sub/prog" == some "maps/prog.map"
-#guard ldMapFile false "maps" "sub/prog" == some "maps"
-#guard ldMapFile true "maps" "a.out" == some "maps/a.out.map"
-#guard ldMapFile false "%" "sub/prog" == some "sub/prog.map"
-#guard ldMapFile true "m%x" "sub/prog" == some "msub/progx"
-#guard ldMapFile false "q%r%s" "sub/prog" == some "qsub/progr%s"
-#guard ldMapFile true "-" "sub/prog" == none
-#guard toolWrites .ld ["-Map", "maps", "-o", "sub/prog", "x.o"] == [.ldMap "maps" "sub/prog", .file "sub/prog"]
-#guard toolWrites .ld ["-Map=maps", "x.o"] == [.ldMap "maps" "a.out"]
-#guard ((toolWrites .ld ["-Map", "maps", "-o", "sub/prog"]).filterMap (·.resolve (· == "maps"))) == ["maps/prog.map", "sub/prog"]
--- --force-exe-suffix also writes OUT.exe.
-#guard commandWrites .ld ["--force-exe-suffix", "-o", "p", "x.o"] == ["p", "p.exe"]
-#guard commandWrites .ld ["-force-exe-suffix", "-o", "p.EXE", "x.o"] == ["p.EXE"]
 -- One-dash ld options beginning with o are -o with a joined operand.
-#guard commandWrites .ld ["-o", "prog", "-omagic", "x.o"] == ["magic"]
 #guard rejected ["x.o", "-Wl,-omagic"]
 #guard (ok ["x.o", "-Wl,--omagic"]).isSome
 -- The assembler's target switches are refused at option positions only.
@@ -446,7 +392,6 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 -- Separate operands of the assembler's options, dash-prefixed too.
 #guard (ok ["-c", "x.s", "-Wa,--debug-prefix-map,-old=/src"]).isSome
 #guard (ok ["-c", "x.s", "-Wa,-march,generic64,-mtune=generic64"]).isSome
-#guard commandWrites .as ["--debug-prefix-map", "-MD=x", "-o", "a.o"] == ["a.o"]
 -- GNU as's legacy and no-op spellings, GNU ld's sysroot and -w.
 #guard (ok ["-c", "x.s", "-Wa,-gdwarf2", "-Wa,-Qy", "-Wa,-Q,n"]).isSome
 #guard (ok ["x.o", "-Wl,--sysroot=/", "-Wl,-w", "-Wl,--no-warnings"]).isSome
@@ -509,14 +454,6 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 #guard (steps ["-c", "-H", "x.c"]).map (·.toList.filterMap fun | .host s _ _ side => some (s, side) | _ => none) ==
   some [("preprocess", true), ("assemble", false)]
 #guard (steps ["-c", "x.S"]).map (·.toList.filterMap fun | .host _ _ _ side => some side | _ => none) == some [false]
--- `-` is standard output for the preprocessor's outputs, a file for the
--- assembler's and the linker's (but for a link map).
-#guard commandWrites .cpp ["-E", "-M", "-MF", "-", "-o", "-", "t.c"] == []
-#guard commandWrites .cpp ["-E", "-MD", "-", "t.c"] == []
-#guard commandWrites .as ["--MD", "-", "-o", "x.o", "x.s"] == ["-", "x.o"]
-#guard commandWrites .as ["-al=-", "-o", "x.o", "x.s"] == ["-", "x.o"]
-#guard commandWrites .ld ["-o", "-", "--dependency-file=-", "x.o"] == ["-", "-"]
-#guard (toolWrites .ld ["-Map", "-", "-o", "p", "x.o"]).filterMap (·.resolve fun _ => false) == ["p"]
 -- Diagnostic formats that write a file are refused; the others are accepted.
 #guard rejected ["-fdiagnostics-format=json-file", "x.c"]
 #guard rejected ["-fdiagnostics-format=sarif-file", "x.c"]
@@ -527,29 +464,6 @@ private def commandWrites (tool : Tool) (args : List String) : List String :=
 -- `--pedantic-errors` is recorded as `-pedantic-errors`.
 #guard (ok ["--pedantic-errors", "x.c"]).map (·.cppFlags) == some #["-pedantic-errors"]
 #guard (ok ["--pedantic", "x.c"]).map (·.cppFlags) == some #["-pedantic"]
--- Dependency files read as make rules (GCC's and GNU as's escapes).
-#guard makePrereqs "t: a.c sp\\ ace.h ha\\#sh.h do$$ll.h \\\n /usr/x.h\n" == ["a.c", "sp ace.h", "ha#sh.h", "do$ll.h", "/usr/x.h"]
-#guard makePrereqs "x.o: ha#sh.h sp\\ ace.h e.s\n" == ["ha#sh.h", "sp ace.h", "e.s"]
--- The reads pre-pass keeps what selects the files read, without any
--- dependency output (also a forwarded one).
-#guard (ok ["-E", "-Iinc", "-I", "-Xpreprocessor", "-Wp,-MD,x.d,-DA", "-Xpreprocessor", "-MF",
-    "-Xpreprocessor", "y.d", "-include", "h.h", "-MD", "x.c"]).map cppReadArgs ==
-  some #["-march=x86-64", "-mtune=generic", "-Iinc", "-I", "-Xpreprocessor", "-include", "h.h", "-Xpreprocessor", "-DA"]
--- Files named by forwarded assembler and linker words are read.
-#guard (ok ["-c", "-Xassembler", "f.s", "-Wa,--MD,d.d", "-Wl,--version-script,v.map,-Map,m.map", "-T", "s.ld",
-    "-include", "h.h", "a.S"]).map forwardedReads == some ["f.s", "v.map", "a.S", "s.ld", "h.h"]
--- Issue #19: an operand that names no file (a symbol) is not listed, so
--- `-Wl,-e,main -o main` can be rebuilt. The files ld would find by
--- searching are not tracked: a link that replaces an existing file is
--- refused when ld would search for one (`refuseLinkSearch`).
-#guard (ok ["-Wl,-e,main", "a.o", "-o", "main"]).map forwardedReads == some ["a.o"]
-#guard (ok ["-Wl,--entry=main,--defsym=x=1,-u,y", "a.o"]).map forwardedReads == some ["a.o"]
-#guard (ok ["-Lscripts", "-T", "layout.ld", "a.o"]).map forwardedReads == some ["a.o", "layout.ld"]
-#guard (ok ["-Wl,--dynamic-list=d.lst,-R,syms.o,--library-path=q", "-Wl,-dT,x.ld", "a.o"]).map forwardedReads ==
-  some ["d.lst", "syms.o", "x.ld", "a.o"]
-#guard (ok ["-c", "-T", "l.ld", "a.s"]).map (ldOperandsOf · ldSearchNames true) == some []
-#guard (ok ["-T", "l.ld", "-Wl,--version-script=v.map,--retain-symbols-file=k", "a.o"]).map (ldOperandsOf · ldSearchNames true) ==
-  some ["l.ld", "v.map"]
 -- Issue #19: an assembler option that prints and exits is refused.
 #guard rejected ["-c", "-Wa,--version", "a.s"]
 #guard rejected ["-c", "-Xassembler", "-help", "a.s"]

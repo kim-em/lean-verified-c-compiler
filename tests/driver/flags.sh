@@ -361,85 +361,23 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 grep -q '^\. hdr.h' "$out/hg.err" && grep -q '^\. hdr.h' "$out/hl.err" \
   && pass "-c -H on .S reports the include tree, as gcc" || fail "-c -H on .S: no include tree"
 
-rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/f.s" "$work/a.s"
-# gcc carries this out, overwriting the input a.s with the saved assembly
-# of the other input and then assembling that; lean-cc refuses it.
-if (cd "$work" && "$cc" -c -save-temps a.c a.s 2>"$out/ow.err"); then
-  fail "-c -save-temps: a saved intermediate overwrote an input"
-elif cmp -s "$tmpl/f.s" "$work/a.s" && grep -q "input file 'a.s'" "$out/ow.err" && [ ! -e "$work/a.o" ]; then
-  pass "-c -save-temps: an intermediate named like another input is refused, the input intact"
-else fail "-c -save-temps overwriting an input: $(head -1 "$out/ow.err")"; fi
+# As gcc, a build may write over one of its inputs: -c -save-temps a.S
+# a.s saves a.s (the preprocessed a.S) over the input a.s, as gcc does.
+cp "$tmpl/main.S" "$tmpl/a.S"; cp "$tmpl/f.s" "$tmpl/a.s"
+(cd "$tmpl" && cp a.s a.s.orig)
+same_as_gcc "-c -save-temps a.S a.s writes a.s over the input, as gcc" -c -save-temps a.S a.s
+cmp -s "$out/l/a.s" "$tmpl/a.s.orig" && fail "-c -save-temps a.S a.s: a.s unchanged (test setup)"
+rm -f "$tmpl/a.S" "$tmpl/a.s.orig"
 
-# refused_overwrite DESC INPUT ARGS...: lean-cc refuses the build, naming
-# an input, and leaves INPUT (a file of the template) as it was.
-refused_overwrite() {
-  local desc=$1 keep=$2; shift 2
-  if (cd "$work" && "$cc" "$@" >/dev/null 2>"$out/ow.err"); then fail "$desc: accepted"
-  elif ! grep -q "input file '.*' would be overwritten" "$out/ow.err"; then fail "$desc: $(head -1 "$out/ow.err")"
-  elif ! cmp -s "$tmpl/$keep" "$work/$keep"; then fail "$desc: $keep was changed"
-  else pass "$desc: refused, $keep intact"; fi
-}
-# gcc's own implicit outputs count: -save-temps on a.S writes a.s.
-rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/main.S" "$work/a.S"; cp "$tmpl/f.s" "$tmpl/a.s"; cp "$tmpl/a.s" "$work/a.s"
-(cd "$work" && gcc -c -save-temps a.S a.s 2>/dev/null); cmp -s "$tmpl/a.s" "$work/a.s" && fail "-c -save-temps a.S a.s: gcc no longer overwrites a.s (test setup)"
-rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/main.S" "$work/a.S"
-refused_overwrite "-c -save-temps a.S a.s (gcc overwrites a.s)" a.s -c -save-temps a.S a.s
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-E -MD with a forwarded -MF naming the input" t.c -E -MD -Xpreprocessor -MF -Xpreprocessor t.c t.c
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-M -MF naming the input" t.c -M -MF t.c t.c
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-E -MD with a forwarded joined -MFFILE naming the input" t.c -E -MD -Xpreprocessor -MFt.c t.c
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wa,--MD=FILE naming an input" f.s -c -Wa,--MD=f.s main.S f.s
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wl,-Map=FILE naming an input" lib.o main.S lib.o -Wl,-Map=lib.o -o prog
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-MM -Wp,-MF naming the input" main.S -MM -Wp,-MF,main.S main.S
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-c -MD on assembly with -Wp,-MD naming an input" f.s -c -Wp,-MD,f.s main.S f.s
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-S of C whose output names an input" a.s -S a.c a.s
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wl,-Map naming an input" lib.o main.S lib.o -Wl,-Map,lib.o -o prog
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wa,-al= listing naming an input" f.s -c -Wa,-al=f.s main.S f.s
-# A map named by a directory goes inside it, named after the output.
-rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir "$work/maps"; cp "$work/lib.o" "$work/maps/prog.map"
-(cd "$work" && gcc main.S maps/prog.map -Wl,-Map=maps -o sub/prog 2>/dev/null); cmp -s "$tmpl/lib.o" "$work/maps/prog.map" \
-  && fail "-Wl,-Map=DIR: gcc no longer writes DIR/prog.map (test setup)"
-mkdir -p "$tmpl/maps"; cp "$tmpl/lib.o" "$tmpl/maps/prog.map"; cp "$tmpl/lib.o" "$tmpl/sub/prog.map"
-cp "$tmpl/lib.o" "$tmpl/prog.exe"
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wl,-Map=DIR, writing DIR/prog.map, an input" maps/prog.map main.S maps/prog.map -Wl,-Map=maps -o sub/prog
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wl,-Map,DIR/ with the default output" maps/prog.map main.S maps/prog.map -Wl,-Map,maps/ -o prog
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wl,-Map=% (the output's name with .map)" sub/prog.map main.S sub/prog.map -Wl,-Map=% -o sub/prog
-# --force-exe-suffix makes ld write OUT.exe too.
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wl,--force-exe-suffix writing OUT.exe, an input" prog.exe main.S prog.exe -Wl,--force-exe-suffix -o prog
-rm -rf "$tmpl/maps" "$tmpl/sub/prog.map" "$tmpl/prog.exe"
 rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir "$work/maps"
 (cd "$work" && "$cc" main.S f.s -Wl,-Map=maps -o sub/prog) && [ -s "$work/maps/prog.map" ] \
   && pass "-Wl,-Map=DIR writes DIR/prog.map, as gcc" || fail "-Wl,-Map=DIR"
-# The assembler gcc selects with a -B file-name prefix (tools/customas) is
-# read as the assembler, however it is named.
+# The assembler gcc selects with a -B file-name prefix (tools/customas)
+# is the one that assembles.
 rm -rf "$work"; cp -a "$tmpl" "$work"; mkdir "$work/tools"
 printf '#!/bin/sh\necho "$@" >> "$(dirname "$0")/used"\nexec as "$@"\n' > "$work/tools/customas"; chmod +x "$work/tools/customas"
-(cd "$work" && gcc -Btools/custom -c f.s -o g.o) && [ -s "$work/tools/used" ] || fail "-Btools/custom: gcc does not use tools/customas (test setup)"
-refused_overwrite "-Btools/custom (as is tools/customas) with -Wa,-al= naming an input" f.s -Btools/custom -c -Wa,-al=f.s main.S f.s
-refused_overwrite "-B tools/custom with -Wa,--MD naming an input" f.s -B tools/custom -c -Wa,--MD,f.s main.S f.s
-rm -f "$work/tools/used"
 (cd "$work" && "$cc" -Btools/custom -c f.s -o l.o) && [ -s "$work/tools/used" ] && [ -s "$work/l.o" ] \
-  && pass "-Btools/custom: lean-cc assembles with tools/customas" || fail "-Btools/custom: $(head -1 "$out/ow.err")"
-rm -rf "$work"; cp -a "$tmpl" "$work"; mv "$work/a.s" "$work/input.s"; ln "$work/input.s" "$work/a.s"
-cp "$work/input.s" "$out/input.s.orig"
-if (cd "$work" && "$cc" -c -save-temps a.c input.s 2>"$out/ow.err"); then
-  fail "-save-temps writing a hard link of an input: accepted"
-elif cmp -s "$out/input.s.orig" "$work/input.s" && grep -q "input file 'input.s'" "$out/ow.err"; then
-  pass "-save-temps writing a hard link of an input: refused, the input intact"
-else fail "-save-temps writing a hard link of an input: $(head -1 "$out/ow.err")"; fi
+  && pass "-Btools/custom: lean-cc assembles with tools/customas" || fail "-Btools/custom"
 rm -f "$tmpl/a.s"
 # A dependency output forwarded to the preprocessor cannot be kept private
 # until compiled C succeeds, so it is refused, and nothing is written.
@@ -742,20 +680,6 @@ refused_with() {
   elif ! diff -r "$tmpl" "$work" >/dev/null; then fail "$desc: refused, but files changed: $(diff -rq "$tmpl" "$work" | head -1)"
   else pass "$desc: refused, nothing written"; fi
 }
-# rebuild_refused DESC PATTERN ARGS: in "$work" as set up, a first build
-# with ARGS succeeds and the same build again, replacing its output, is
-# refused with PATTERN (the coordinator's ruling (b) on PR #155: on a
-# rebuild every user-supplied linker script is refused).
-rebuild_refused() {
-  local desc=$1 pat=$2; shift 2
-  if ! (cd "$work" && "$cc" "$@" >/dev/null 2>"$out/r6.err" </dev/null); then fail "$desc: the first build failed: $(head -1 "$out/r6.err")"; return; fi
-  # The refused rebuild changes nothing (Codex round 22 on PR #155).
-  rm -rf "$out/r6.snap"; cp -a "$work" "$out/r6.snap"
-  if (cd "$work" && "$cc" "$@" >/dev/null 2>"$out/r6.err" </dev/null); then fail "$desc: the rebuild was accepted"
-  elif ! grep -q -- "$pat" "$out/r6.err"; then fail "$desc: $(head -1 "$out/r6.err")"
-  elif ! diff -r "$out/r6.snap" "$work" >/dev/null; then fail "$desc: refused, but files changed: $(diff -rq "$out/r6.snap" "$work" | head -1)"
-  else pass "$desc: built, then refused on the rebuild, nothing changed"; fi
-}
 # -ffreestanding changes __STDC_HOSTED__, which the frontend predefines as
 # 1, so C is not checked under it; -fhosted undoes it; -E keeps it.
 printf '#if __STDC_HOSTED__\nint x;\n#else\nint f(void) { for (;;) {} }\n#endif\n' > "$tmpl/fs.c"
@@ -785,12 +709,10 @@ mkdir -p "$tmpl/pmi" "$tmpl/alt"; printf '#include __FILE__\n' > "$tmpl/pmi/pmi.
 same_as_gcc "-MM -I. -fmacro-prefix-map=pmi/=alt/ pmi/pmi.c, as gcc" -MM -I. -fmacro-prefix-map=pmi/=alt/ pmi/pmi.c
 grep -q 'alt/pmi\.c' "$out/l.stdout" && pass "-MM -fmacro-prefix-map: the rule names the mapped header" || fail "-MM -fmacro-prefix-map: $(head -2 "$out/l.stdout")"
 rm -rf "$tmpl/pmi" "$tmpl/alt"
-refused_with "-fsyntax-only --time-report=pm.c -fmacro-prefix-map" "is not supported with C input" -fsyntax-only --time-report=pm.c -fmacro-prefix-map=/a=/b pm.c
-refused_with "-fsyntax-only --time-report=pm.c -H" "'-H' is not supported with -fsyntax-only" -fsyntax-only --time-report=pm.c -H pm.c
+refused_with "-fsyntax-only -fmacro-prefix-map" "is not supported with C input" -fsyntax-only -fmacro-prefix-map=/a=/b pm.c
 refused_with "-### -fsyntax-only -fmacro-prefix-map with C input" "is not supported with C input" -### -fsyntax-only -fmacro-prefix-map=/x=/y pm.c
-# The refusal writes no time report over the source (Codex round 9 on PR #155).
-refused_with "-c --time-report=pm.c -fmacro-prefix-map" "is not supported with C input" -c --time-report=pm.c -fmacro-prefix-map=/a=/b pm.c -o pm.o
-refused_with "-nostdlib --time-report=pm.c -fmacro-prefix-map" "is not supported with C input" -nostdlib --time-report=pm.c -fmacro-prefix-map=/a=/b pm.c -o pm.out
+refused_with "-c -fmacro-prefix-map" "is not supported with C input" -c -fmacro-prefix-map=/a=/b pm.c -o pm.o
+refused_with "-nostdlib -fmacro-prefix-map" "is not supported with C input" -nostdlib -fmacro-prefix-map=/a=/b pm.c -o pm.out
 # A freestanding link refused for the map before any scratch directory
 # is made (Codex rounds 8 and 11 on PR #155): its TMPDIR cannot be written,
 # so making one first would fail otherwise.
@@ -813,9 +735,6 @@ else
   if logcc -isystem . -c pm.c -o fs.o 2>"$out/pmi.err"; then fail "-isystem: accepted"
   elif grep -q "'-isystem' is not supported with C input" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-isystem: refused before the code-model probes, with no gcc run"
   else fail "-isystem: $(head -1 "$out/pmi.err"), gcc runs: $(wc -l < "$work/loggcc/calls" 2>/dev/null)"; fi
-  if logcc --time-report=pm.c -isystem . -c pm.c -o fs.o 2>"$out/pmi.err"; then fail "-isystem --time-report=pm.c: accepted"
-  elif grep -q "'-isystem' is not supported with C input" "$out/pmi.err" && cmp -s "$work/pm.c" "$out/pm.c.orig"; then pass "-isystem --time-report=pm.c: refused before the probes, the source intact"
-  else fail "-isystem --time-report=pm.c: $(head -1 "$out/pmi.err")"; fi
   rm -f "$work/loggcc/calls"; cp "$work/pm.c" "$work/pm2.c"
   if logcc -c -isystem . pm.c pm2.c -o one.o 2>"$out/pmi.err"; then fail "-c -isystem with two sources and -o: accepted"
   elif grep -q "cannot specify -o with -c" "$out/pmi.err" && [ ! -s "$work/loggcc/calls" ]; then pass "-c -isystem with two sources and -o: the planning refusal first, with no gcc run"
@@ -845,11 +764,6 @@ elif (cd "$work" && TMPDIR="$work/tmp" "$cc" -isystem . -c pm.c -o fs.o 2>"$out/
 elif grep -q "'-isystem' is not supported with C input" "$out/pmi.err" && [ -z "$(ls -A "$work/tmp")" ]; then pass "-isystem with an unwritable TMPDIR: the frontend refusal, no scratch directory left"
 else fail "-isystem with an unwritable TMPDIR: $(head -1 "$out/pmi.err") $(ls -A "$work/tmp")"; fi
 chmod 700 "$work/tmp"
-# With a time report, -fsyntax-only is refused: the files it reads are not
-# known (Codex rounds 11 and 12 on PR #155).
-printf 'int h;\n' > "$tmpl/cfg.h"; printf '#include "cfg.h"\nint main(void) { return h; }\n' > "$tmpl/usecfg.c"
-refused_with "-fsyntax-only --time-report=cfg.h (an included header)" "'--time-report' is not supported with -fsyntax-only" -fsyntax-only --time-report=cfg.h usecfg.c
-rm -f "$tmpl/cfg.h" "$tmpl/usecfg.c"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -c -fdebug-prefix-map="$work"=/src pm.c -o pm.o) && pass "-fdebug-prefix-map with C input: compiled" \
   || fail "-fdebug-prefix-map with C input"
@@ -860,34 +774,7 @@ rm -f "$tmpl/pm.c"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -nostdlib -Wl,-e,f f.s -o f && "$cc" -nostdlib -Wl,-e,f f.s -o f) \
   && pass "-Wl,-e,f -o f rebuilt" || fail "-Wl,-e,f -o f rebuilt"
-# Issue #19: a file ld would find by searching its directories (a -L
-# one, also one read against the sysroot, a -B prefix's, a script's
-# SEARCH_DIR), and a file a script INCLUDEs, are not followed: a link that
-# replaces an existing file is refused with one. A file named as ld reads
-# it (found in the current directory, where ld looks first) is protected
-# as an input, and a candidate ld does not read may be replaced.
 mkdir "$tmpl/vs"; printf '{ global: *; };\n' > "$tmpl/vs/v.map"
-refused_with "-Lvs -Wl,--version-script,v.map -o vs/v.map" "ld would search its directories for 'v.map'" -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map
-refused_with "-L=DIR -Wl,--version-script,v.map -o vs/v.map" "ld would search its directories for 'v.map'" -nostdlib "-L=$work/vs" -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map
-refused_with "-Bvs/ -Wl,--version-script,v.map -o vs/v.map" "ld would search its directories for 'v.map'" -nostdlib -Bvs/ -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map
-printf 'SEARCH_DIR("vs")\n' > "$tmpl/sd.ld"
-refused_with "a -T script with SEARCH_DIR, replacing a file" "ld reads the linker script 'sd.ld'" -nostdlib f.s -Wl,-e,f,-T,sd.ld -o vs/v.map
-printf '/* \351 */\nINCLUDE frag.ld\n' > "$tmpl/inc.ld"; printf '/* fragment */\n' > "$tmpl/frag.ld"
-refused_with "an input script INCLUDE-ing frag.ld (a Latin-1 comment), -o frag.ld" "ld reads the linker script 'inc.ld'" -nostdlib f.s inc.ld -Wl,-e,f -o frag.ld
-rm -f "$tmpl/sd.ld" "$tmpl/inc.ld" "$tmpl/frag.ld"
-cp "$tmpl/vs/v.map" "$tmpl/v.map"; rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wl,--version-script,v.map -o v.map" v.map -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o v.map
-rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/vs/v.map" "$work/v.map"
-(cd "$work" && "$cc" -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map) \
-  && pass "a version script in the current directory shadows the -L one, which the link replaces" || fail "shadowed version script"
-# An unreadable file in the current directory does not shadow the -L one
-# (skipped where mode 000 is still readable: root, CAP_DAC_OVERRIDE).
-cp "$tmpl/vs/v.map" "$tmpl/v.map"; rm -rf "$work"; cp -a "$tmpl" "$work"; chmod 000 "$work/v.map"
-if [ -r "$work/v.map" ]; then pass "an unreadable v.map: skipped, this process can read a mode-000 file"
-elif (cd "$work" && "$cc" -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o vs/v.map 2>"$out/ur.err"); then fail "an unreadable v.map shadowing vs/v.map: accepted"
-elif grep -q "ld would search its directories for 'v.map'" "$out/ur.err" && cmp -s "$tmpl/vs/v.map" "$work/vs/v.map"; then pass "an unreadable v.map does not shadow vs/v.map: refused, vs/v.map intact"
-else fail "an unreadable v.map: $(head -1 "$out/ur.err")"; fi
-chmod 600 "$work/v.map"; rm -f "$tmpl/v.map"
 # Rebuilds: a source whose text has INPUT (it reaches ld as an object), a
 # thin archive with a member INPUT.o, a -T script overriding a missing
 # --default-script.
@@ -899,134 +786,16 @@ rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && printf '\t.text\n\t.globl g\ng:\n\tret\n' > g.s && as g.s -o INPUT.o && ar rcT thin.a INPUT.o \
   && "$cc" -nostdlib f.s thin.a -Wl,-e,f -o t1 && "$cc" -nostdlib f.s thin.a -Wl,-e,f -o t1) \
   && pass "a thin archive with a member INPUT.o rebuilt" || fail "a thin archive rebuilt"
-rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'SECTIONS { .text : { *(.text) } }\n' > "$work/lay.ld"
-rebuild_refused "a -T script overriding a missing --default-script" "ld reads the linker script 'absent.ld'" -nostdlib -no-pie f.s -Wl,-e,f -T lay.ld -Wl,--default-script=absent.ld -o d1
-# ld reads only the last --default-script: a missing earlier one is no
-# search (Codex round 6 on PR #155).
-rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'SECTIONS { .text : { *(.text) } }\n' > "$work/lay.ld"
-rebuild_refused "a missing --default-script before the last one" "ld reads the linker script 'absent.ld'" -nostdlib -no-pie f.s -Wl,-e,f -Wl,--default-script=absent.ld -Wl,--default-script=lay.ld -o d2
-# A -T script with INSERT augments the default script, which ld still
-# reads: a default script found through -L is refused.
-printf 'SECTIONS { .t2 : { *(.t2) } } INSERT AFTER .text;\n' > "$tmpl/aug.ld"; printf 'SECTIONS { .text : { *(.text) } }\n' > "$tmpl/vs/dflt.ld"
-refused_with "-T with INSERT and a --default-script found through -L, replacing a file" "ld reads the linker script 'dflt.ld'" -nostdlib f.s -Wl,-e,f -T aug.ld -Lvs -Wl,--default-script=dflt.ld -o vs/v.map
-# Also when a form feed, which ld skips, splits INSERT from AFTER (Codex
-# round 18 on PR #155).
-printf 'SECTIONS { .t2 : { *(.t2) } } INSERT\fAFTER .text;\n' > "$tmpl/aug.ld"
-refused_with "-T with INSERT, a form feed, AFTER and a --default-script found through -L" "ld reads the linker script 'dflt.ld'" -nostdlib f.s -Wl,-e,f -T aug.ld -Lvs -Wl,--default-script=dflt.ld -o vs/v.map
-rm -f "$tmpl/aug.ld" "$tmpl/vs/dflt.ld"
-# ld takes an INCLUDE in a section-ordering file (Codex round 18 on PR
-# #155): not followed.
-printf 'INCLUDE frag.ld\n' > "$tmpl/ord.ld"; printf '/* fragment */\n' > "$tmpl/frag.ld"
-refused_with "a section-ordering file INCLUDE-ing frag.ld, -o frag.ld" "ld reads the linker script 'ord.ld'" -nostdlib f.s -Wl,-e,f -Wl,--section-ordering-file,ord.ld -o frag.ld
-rm -f "$tmpl/ord.ld" "$tmpl/frag.ld"
-# collect2 drops a -flto that is the operand of the driver's -T, so the
-# next word is the script (Codex round 18 on PR #155).
-printf 'SECTIONS { .text : { *(.text) } }\n' > "$tmpl/lay.ld"; printf 'old\n' > "$tmpl/old.out"
-refused_with "-T -flto lay.ld, replacing a file" "collect2 removes the linker word '-flto'" -nostdlib f.s -Wl,-e,f -T -flto lay.ld -o old.out
-rm -f "$tmpl/lay.ld" "$tmpl/old.out"
-# A script's OUTPUT(name) chooses the output when there is no -o (Codex
-# round 19 on PR #155): with an a.out there, the build is refused, a
-# script being refused on a rebuild whatever it holds.
-printf 'OUTPUT(named.o)\nSECTIONS { .text : { *(.text) } }\n' > "$tmpl/out.ld"; printf 'old\n' > "$tmpl/a.out"
-refused_with "-T with OUTPUT(named.o), no -o, an a.out there" "ld reads the linker script 'out.ld'" -nostdlib f.s -Wl,-e,f -T out.ld
-rm -f "$tmpl/out.ld" "$tmpl/a.out"
-# And with no a.out there: the script may name any output, so a link
-# without -o and with a script is refused, a first build too (Codex round
-# 20 on PR #155: OUTPUT(custom.bin) replaced on the second run).
-printf 'OUTPUT(custom.bin)\nSECTIONS { .text : { *(.text) } }\n' > "$tmpl/out.ld"
-refused_with "-T with OUTPUT(custom.bin), no -o, no a.out" "this link has no -o, and ld reads the linker script 'out.ld'" -nostdlib f.s -Wl,-e,f -T out.ld
-rm -f "$tmpl/out.ld"
-# Also an MRI script, and a script an abbreviated option hides (Codex
-# round 21 on PR #155: NAME x.s replaced the assembly source).
-printf 'NAME f.s\n' > "$tmpl/name.mri"
-refused_with "-r with an MRI script naming f.s, no -o" "this link has no -o, and ld reads the linker script 'name.mri'" -nostdlib -r f.s -Wl,-c,name.mri
-rm -f "$tmpl/name.mri"
-printf 'OUTPUT(f.s)\n' > "$tmpl/layout.ld"
-refused_with "-Wl,-entr,-e,-Tlayout.ld, no -o" "this link has no -o, and ld reads '-entr' as an abbreviation" -nostdlib -r f.s -Wl,-entr,-e,-Tlayout.ld
-rm -f "$tmpl/layout.ld"
 # A joined operand that starts like a collect2 word reaches ld whole: a
 # rebuild with it is no refusal (Codex round 22 on PR #155).
 rm -rf "$work"; cp -a "$tmpl" "$work"; printf '{ global: f; local: *; };\n' > "$work/-flto.map"
 (cd "$work" && "$cc" -nostdlib f.s -Wl,-e,f -Wl,--version-script=-flto.map -o jv && "$cc" -nostdlib f.s -Wl,-e,f -Wl,--version-script=-flto.map -o jv) \
   && pass "a rebuild with --version-script=-flto.map" || fail "a rebuild with --version-script=-flto.map"
-# Without -o, a remapped input and a sysroot-relative one are refused, a
-# first build too (Codex round 22 on PR #155).
-printf 'OUTPUT(f.s)\n' > "$tmpl/r.ld"; : > "$tmpl/x.o"
-refused_with "-r with --remap-inputs, no -o" "this link has no -o, and with ld's inputs remapped" -nostdlib -r f.s -Wl,--remap-inputs=x.o=r.ld x.o
-refused_with "-r with a sysroot-relative input, no -o" "this link has no -o, and ld reads '=/r.ld' relative to its sysroot" -nostdlib -r f.s -Wl,=/r.ld
-rm -f "$tmpl/r.ld" "$tmpl/x.o"
 # gcc passes collect2 the driver's own -fuse-ld=bfd, which it consumes:
 # an ordinary rebuild with it is no refusal (Codex round 21 on PR #155).
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -nostdlib f.s -Wl,-e,f -fuse-ld=bfd -o fl && "$cc" -nostdlib f.s -Wl,-e,f -fuse-ld=bfd -o fl) \
   && pass "a rebuild with the driver's -fuse-ld=bfd" || fail "a rebuild with the driver's -fuse-ld=bfd"
-# A -T script with INSERT beside a plain one: the plain one replaces the
-# default script, which ld does not read (Codex round 7 on PR #155).
-rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'SECTIONS { .t2 : { *(.t2) } } INSERT AFTER .text;\n' > "$work/aug.ld"
-printf 'SECTIONS { .text : { *(.text) } }\n' > "$work/lay.ld"
-rebuild_refused "-T with INSERT beside a plain -T, a missing --default-script" "ld reads the linker script 'absent.ld'" -nostdlib -no-pie f.s -Wl,-e,f -T aug.ld -T lay.ld -Wl,--default-script=absent.ld -o d3
-# An absolute name ld cannot open is searched for too.
-refused_with "an absolute version script that does not exist, -Lvs, replacing a file" "ld would search its directories for '/nonexistent-vcc/v.map'" -nostdlib -Lvs -Wl,--version-script,/nonexistent-vcc/v.map f.s -Wl,-e,f -o vs/v.map
-# A link with a linker query is checked as any other: collect2 may drop a
-# word of gcc's plan, so which word ld reads as the query cannot be told
-# (Codex round 14 on PR #155).
-refused_with "-Wl,--version with a missing --default-script, replacing a file" "ld reads the linker script 'absent.ld'" -Wl,--version -Wl,--default-script=absent.ld -o f.s
-printf 'INCLUDE frag.ld\n' > "$tmpl/inc.ld"; printf '/* fragment */\n' > "$tmpl/frag.ld"
-refused_with "-Wl,-T,inc.ld (INCLUDE frag.ld) before --version, -o frag.ld" "ld reads the linker script 'inc.ld'" -Wl,-T,inc.ld,--version -o frag.ld
-# collect2 drops a word starting -flto, so the words after it bind
-# otherwise than gcc's plan shows: refused (Codex rounds 14 and 15 on PR
-# #155).
-refused_with "-Wl,-e,-flto,--version, replacing a file" "collect2 removes the linker word '-flto'" -nostdlib f.s inc.ld -Wl,-e,-flto,--version -o frag.ld
-cp "$tmpl/inc.ld" "$tmpl/layout.ld"
-for w in -flto -fno-lto -fuse-ld=bfd -debug; do
-  refused_with "-Wl,-e,$w,-e,layout.ld --time-report=layout.ld" "collect2 removes the linker word '$w'" -nostdlib f.s "-Wl,-e,$w,-e,layout.ld" --time-report=layout.ld
-done
-rm -f "$tmpl/layout.ld"
-# ld reads the next word as --flto-partition's operand.
-refused_with "-Wl,--flto-partition,--version with an INCLUDE script input, replacing a file" "ld reads the linker script 'inc.ld'" -nostdlib f.s inc.ld -Wl,-e,f,--flto-partition,--version -o frag.ld
-# A link without -o replaces a.out, which gcc's plan does not name
-# (Codex round 17 on PR #155).
-: > "$tmpl/a.out"
-refused_with "an INCLUDE script input, no -o, replacing a.out" "ld reads the linker script 'inc.ld'" -nostdlib f.s inc.ld -Wl,-e,f
-rm -f "$tmpl/a.out"
-rm -f "$tmpl/inc.ld" "$tmpl/frag.ld"
-refused_with "-Wl,--version -T absent.ld, replacing a file" "ld reads the linker script 'absent.ld'" -Wl,--version -T absent.ld -o f.s
-refused_with "-Wl,--version,-T,absent.ld, replacing a file" "ld reads the linker script 'absent.ld'" -Wl,--version,-T,absent.ld -o f.s
-refused_with "-Wl,-T,absent.ld,--version, replacing a file" "ld reads the linker script 'absent.ld'" -Wl,-T,absent.ld,--version -o f.s
-# A file named relative to ld's sysroot is refused (Codex round 14 on PR #155).
-: > "$tmpl/old.out"
-refused_with "-Wl,=/layout.ld, replacing a file" "relative to its sysroot" -nostdlib f.s -Wl,-e,f,=/layout.ld -o old.out
-refused_with "-Wl,-T,\$SYSROOT/layout.ld, replacing a file" "relative to its sysroot" -nostdlib f.s -Wl,-e,f,-T,'$SYSROOT/layout.ld' -o old.out
-rm -f "$tmpl/old.out"
-# The plugin gcc's plan names is a read of the build (Codex round 14 on PR #155).
-plugin=$(gcc -print-prog-name=liblto_plugin.so)
-if [ -f "$plugin" ]; then
-  mkdir -p "$tmpl/pl"; cp "$plugin" "$tmpl/pl/liblto_plugin.so"
-  rm -rf "$work"; cp -a "$tmpl" "$work"
-  refused_overwrite "-Bpl/ -o pl/liblto_plugin.so (the plugin gcc names)" pl/liblto_plugin.so -Bpl/ main.S -o pl/liblto_plugin.so
-  rm -rf "$tmpl/pl"
-else echo "SKIP: no liblto_plugin.so"; fi
-# Remapped inputs are not followed.
-: > "$tmpl/old.out"
-refused_with "--remap-inputs, replacing a file" "inputs remapped" -nostdlib f.s -Wl,-e,f,--remap-inputs=f.o=g.o -o old.out
-# A forwarded operand naming a source the driver also compiles is still
-# scanned as ld reads it.
-printf '# INCLUDE frag.ld\n\t.text\n\t.globl f\nf:\n\tret\n' > "$tmpl/two.s"; printf '/* fragment */\n' > "$tmpl/frag.ld"
-refused_with "a source given to the driver and forwarded to ld (-Wl,two.s), replacing a file" "ld reads the linker script 'two.s'" -nostdlib two.s -Wl,two.s -Wl,-e,f -o old.out
-rm -f "$tmpl/old.out" "$tmpl/two.s" "$tmpl/frag.ld"
-# The driver's -T comes after the forwarded words: a trailing -Wl,-e takes
-# it as the entry name, the script is then an input, and the default
-# script is read (Codex round 10 on PR #155).
-: > "$tmpl/old.out"; printf 'SEARCH_DIR(.)\n' > "$tmpl/sd.ld"; printf 'SECTIONS { .text : { *(.text) } }\n' > "$tmpl/lay.ld"
-refused_with "-Wl,--default-script=sd.ld (SEARCH_DIR) -Wl,-e -T lay.ld, replacing a file" "ld reads the linker script 'sd.ld'" -nostdlib f.s -Wl,--default-script=sd.ld -Wl,-e -T lay.ld -o old.out
-rm -f "$tmpl/old.out" "$tmpl/sd.ld" "$tmpl/lay.ld"
-# On a hosted link gcc puts its default libraries before the driver's -T:
-# a trailing -Wl,-e takes one of those, and -T is a script that replaces
-# the (missing) default script (Codex round 11 on PR #155).
-rm -rf "$work"; cp -a "$tmpl" "$work"
-printf '\t.text\n\t.globl main\nmain:\n\txorl %%eax, %%eax\n\tret\n\t.section .note.GNU-stack,"",@progbits\n' > "$work/hm.s"
-ld --verbose | sed -n '/^======/,/^======/p' | sed '1d;$d' | grep -v SEARCH_DIR > "$work/full.ld"
-rebuild_refused "hosted -Wl,-e -T full.ld with a missing --default-script" "ld reads the linker script" hm.s -Wl,--default-script=absent.ld -Wl,-e -T full.ld -o h1
 # An x86-64 COFF object ld reads without -b is no linker script, whatever
 # its symbols are named (Codex round 11 on PR #155).
 if printf '\t.text\n\t.globl INPUT\nINPUT:\n\tret\n' > "$work/coff.s" && as "$work/coff.s" -o "$work/coff.o" && objcopy -O pe-x86-64 "$work/coff.o" "$work/c.coff" 2>/dev/null; then
@@ -1074,21 +843,9 @@ rm -f "$tmpl/+8"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G+8 -o g1 2>/dev/null && "$cc" -nostdlib -Wl,-e,f f.s -Wl,-G+8 -o g1 2>/dev/null) \
   && pass "-Wl,-G+8 (a joined size): rebuilt" || fail "-Wl,-G+8 rebuilt"
-: > "$tmpl/old.out"; printf 'MZ = 1;\nINCLUDE frag.ld\n' > "$tmpl/mz.ld"; printf '/* f */\n' > "$tmpl/frag.ld"
-refused_with "-r of a text script beginning MZ, replacing a file" "ld reads the linker script 'mz.ld'" -nostdlib -r f.s mz.ld -o old.out
-printf '{ global: f; local: *; };\n' > "$tmpl/v.map"; cp "$tmpl/v.map" "$tmpl/-T"
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wl,--version-script -T v.map -o ./-T (the version script is the file -T, in gcc's plan only)" -T -nostdlib -r f.s -Wl,--version-script -T v.map -o ./-T
-rm -f "$tmpl/old.out" "$tmpl/mz.ld" "$tmpl/frag.ld" "$tmpl/v.map" "$tmpl/-T"
-# An abbreviated long option is that option to ld (-entr is -entry), not
-# the short one the table would read (Codex round 13 on PR #155).
-: > "$tmpl/old.out"
-refused_with "-Wl,-entr,--version, replacing a file" "as an abbreviation of a long option" -nostdlib -r f.s -Wl,-entr,--version -o old.out
-rm -f "$tmpl/old.out"
-# -o naming the input with the report naming a header: refused, no report
-# written (Codex round 13 on PR #155).
+# -o naming the input is refused, as gcc refuses it.
 printf 'int h;\n' > "$tmpl/cfg.h"; printf '#include "cfg.h"\nint main(void) { return h; }\n' > "$tmpl/usecfg.c"
-refused_with "-fsyntax-only --time-report=cfg.h -o usecfg.c usecfg.c" "is the same as output file" -fsyntax-only --time-report=cfg.h usecfg.c -o usecfg.c
+refused_with "-fsyntax-only -o usecfg.c usecfg.c" "is the same as output file" -fsyntax-only usecfg.c -o usecfg.c
 rm -f "$tmpl/cfg.h" "$tmpl/usecfg.c"
 # A word binds to the option ld binds it to over the whole link line: in
 # `-Wl,-e f.o -Wl,-e,f`, f.o is the first entry name and f the second,
@@ -1098,21 +855,6 @@ rm -rf "$work"; cp -a "$tmpl" "$work"; printf 'INPUT(nothing.o)\n' > "$work/f"
 (cd "$work" && "$cc" -nostdlib -c f.s -o f.o && "$cc" -nostdlib f.s -Wl,-e f.o -Wl,-e,f -o e2 \
   && "$cc" -nostdlib f.s -Wl,-e f.o -Wl,-e,f -o e2) \
   && pass "-Wl,-e f.o -Wl,-e,f with a file f holding INPUT: rebuilt" || fail "-Wl,-e f.o -Wl,-e,f rebuilt"
-# INSERT only in a comment of a -T script: the script replaces the default
-# script, which ld does not read.
-rm -rf "$work"; cp -a "$tmpl" "$work"; printf '/* no INSERT AFTER here */\nSECTIONS { .text : { *(.text) } }\n' > "$work/lay.ld"
-rebuild_refused "-T with INSERT only in a comment, a missing --default-script" "ld reads the linker script 'absent.ld'" -nostdlib -no-pie f.s -Wl,-e,f -T lay.ld -Wl,--default-script=absent.ld -o d4
-# A positional input that is a FIFO is not opened by the guard (its bytes
-# would be consumed): a relocatable rebuild is refused, not hung. (A final
-# link's unit-record pre-scan reads its inputs as ld does, and so waits on
-# a FIFO as ld would: docs/DRIVER.md.)
-rm -rf "$work"; cp -a "$tmpl" "$work"; mkfifo "$work/p.o"; touch "$work/f"
-if (cd "$work" && timeout 20 "$cc" -nostdlib -r f.s p.o -o f 2>"$out/fifo.err"); then fail "a FIFO input on a rebuild: accepted"
-elif grep -q "ld reads the linker script 'p.o'" "$out/fifo.err"; then pass "a FIFO input on a relocatable rebuild: refused"
-else fail "a FIFO input on a rebuild: $(head -1 "$out/fifo.err")"; fi
-: > "$tmpl/old.out"
-refused_with "-b binary, replacing a file" "an input format chosen" -nostdlib f.s -Wl,-e,f,-b,binary,vs/v.map -o old.out
-rm -f "$tmpl/old.out"
 # A FIFO in a -L directory that ld does not read is not opened.
 rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$tmpl/vs/v.map" "$work/v.map"; mkfifo "$work/vs/w.map"; touch "$work/f"
 (cd "$work" && timeout 20 "$cc" -nostdlib -Lvs -Wl,--version-script,v.map f.s -Wl,-e,f -o f) \
@@ -1128,59 +870,31 @@ printf '{ global: *; };\n' > "$work/v.map"
 (cd "$work" && touch f && "$cc" -nostdlib f.s -Wl,--version-script,v.map -Xlinker --entry -Xlinker '-L=/any' -o f 2>"$out/xl.err") \
   && pass "a version-script link rebuilt (-Xlinker --entry -Xlinker -L=/any is an entry symbol)" || fail "-Xlinker --entry -Xlinker -L=/any: $(grep -v warning "$out/xl.err" | head -1)"
 # -MD -o .d: the dependency file has the output's name. As gcc, -c keeps
-# the object and -S the dependency file; a checked link is refused.
+# the object, -S the dependency file, and a link the executable.
 printf 'int main(void) { return 0; }\n' > "$tmpl/dd.c"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -c -MD dd.c -o .d) && file -b "$work/.d" | has '^ELF' && pass "-c -MD -o .d keeps the object" || fail "-c -MD -o .d"
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -S -MD dd.c -o .d) && has '^\.d: dd\.c' < "$work/.d" && pass "-S -MD -o .d keeps the dependency file" || fail "-S -MD -o .d"
-refused_with "-MD -o .d, linking" "an auxiliary output aliasing the output" -MD dd.c -o .d
+rm -rf "$work"; cp -a "$tmpl" "$work"
+(cd "$work" && "$cc" -MD dd.c -o .d) && file -b "$work/.d" | has '^ELF' && "$work/.d" && pass "-MD -o .d, linking, keeps the executable" || fail "-MD -o .d, linking"
 rm -f "$tmpl/dd.c"
 rm -rf "$tmpl/vs"
-# Files the host tools read count as inputs: a header, an assembler
-# source given with -Xassembler, a file an assembly input .includes.
 printf '#include "a.i"\nint y;\n' > "$tmpl/a.c"; printf 'int x;\n' > "$tmpl/a.i"
 printf '\t.include "inc.s"\n' > "$tmpl/incl.s"; cp "$tmpl/f.s" "$tmpl/inc.s"
 printf '\t.text\n\t.globl g\ng:\n\tret\n' > "$tmpl/extra.s"
 printf '#include "hx.s"\n' > "$tmpl/hx.S"; printf '\t.text\n' > "$tmpl/hx.s"
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-c -save-temps a.c, which includes a.i" a.i -c -save-temps a.c
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-E -o naming a header the input includes" hdr.h -E t.c -o hdr.h
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-c -save-temps hx.S, which includes hx.s" hx.s -c -save-temps hx.S
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wa,--MD naming a source given with -Xassembler" extra.s -c f.s -Xassembler extra.s -Wa,--MD=extra.s
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wa,--MD naming a file an input .includes" inc.s -c incl.s -Wa,--MD=inc.s
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wl,-Map naming a version script" vers.map main.S f.s -Wl,--version-script,vers.map -Wl,-Map=vers.map -o prog
 # A rebuild over the previous outputs is not refused.
 rm -rf "$work"; cp -a "$tmpl" "$work"
 (cd "$work" && "$cc" -c -save-temps main.S -MD && "$cc" -c -save-temps main.S -MD && "$cc" -c incl.s && "$cc" -c incl.s) \
   && pass "a rebuild over its own outputs (headers and .include read)" || fail "a rebuild over its own outputs"
 rm -f "$tmpl/a.c" "$tmpl/a.i" "$tmpl/incl.s" "$tmpl/inc.s" "$tmpl/extra.s" "$tmpl/hx.S" "$tmpl/hx.s"
-# An argument with a newline cannot be read back from gcc -###: refused,
-# also when the name is a hard link of the input.
-rm -rf "$work"; cp -a "$tmpl" "$work"; nl=$'x\ny'; ln "$work/t.c" "$work/$nl"; cp "$work/t.c" "$out/t.c.orig"
-if (cd "$work" && "$cc" -E t.c -o "$nl" 2>"$out/nl.err"); then fail "-E -o NAME-WITH-NEWLINE: accepted"
-elif grep -q "contains a newline" "$out/nl.err" && cmp -s "$out/t.c.orig" "$work/t.c"; then pass "-E -o NAME-WITH-NEWLINE (a hard link of the input): refused, the input intact"
-else fail "-E -o NAME-WITH-NEWLINE: $(head -1 "$out/nl.err")"; fi
-# A dash is a file for as --MD and ld -o, standard output for cpp.
-cp "$tmpl/lib.o" "$tmpl/-"
-rm -rf "$work"; cp -a "$tmpl" "$work"
-refused_overwrite "-Wa,--MD,- (a file named -) with the input ./-" - main.S f.s -Wa,--MD,- ./- -o prog
-rm -f "$tmpl/-"
 same_as_gcc "-E -MD -MF - -o - (standard output)" -E -MD -MF - -o - main.S
-# A map name with % is GNU ld's substitution only.
-refused_with "-fuse-ld=gold -Wl,-Map=%.map" "the link map '%.map' is not supported with the linker" main.S f.s -fuse-ld=gold -Wl,-Map=%.map -o prog
 # Diagnostic formats that write a file are refused.
 refused_with "-fdiagnostics-format=json-file" "'-fdiagnostics-format=json-file' is not supported" -E -fdiagnostics-format=json-file t.c
 refused_with "-fdiagnostics-format=sarif-file" "'-fdiagnostics-format=sarif-file' is not supported" -E -fdiagnostics-format=sarif-file main.S
-# The implicit dependency output of the environment: counted for the
-# host steps, refused where the frontend would write it.
-rm -rf "$work"; cp -a "$tmpl" "$work"
-DEPENDENCIES_OUTPUT=main.S refused_overwrite "DEPENDENCIES_OUTPUT naming the input of -E" main.S -E main.S
+# The implicit dependency output of the environment: refused where the
+# frontend would write it.
 for v in DEPENDENCIES_OUTPUT SUNPRO_DEPENDENCIES; do
   rm -rf "$work"; cp -a "$tmpl" "$work"; cp "$work/t.c" "$out/t.c.orig"
   if (cd "$work" && env "$v=t.c" "$cc" -c -H t.c >/dev/null 2>"$out/env.err"); then fail "$v=t.c -c -H t.c: accepted"

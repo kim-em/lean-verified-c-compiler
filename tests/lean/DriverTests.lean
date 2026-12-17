@@ -548,21 +548,6 @@ theorem staged_link_derived : True := by
   run_tac expectEq stagedProblems [true, true, true, true, true, false, false, false]
   trivial
 
-/-- The writes of a staged link's plan that are compared with the final
-output (`namedWrites`, before gcc's own plan is added): the dependency
-file of `-MD -MF app` (its copy to its place) and the time report of
-`--time-report=app` are among them. -/
-def namedFor (args : List String) : Option (List String) := do
-  let o ← ok args
-  let p ← (planBuild o hostCpp "/scratch" (some ".app.lean-cc-1.tmp")).toOption
-  pure (namedWrites o p)
-
-theorem staged_writes_named : True := by
-  run_tac expectEq (((namedFor ["-MD", "-MF", "app", "a.c", "-o", "app"]).map (·.contains "app")),
-    ((namedFor ["--time-report=app", "a.c", "-o", "app"]).map (·.contains "app")),
-    ((namedFor ["a.c", "-o", "app"]).map (·.contains "app"))) (some true, some true, some false)
-  trivial
-
 /-- A scratch directory (`mktemp -d`, the user's, mode 0700), in a stable
 root (`stagingRoot`: `TMPDIR` if stable, else `/tmp`; issue #65: a test
 of the staging needs its fixtures under a stable ancestor), of the
@@ -620,17 +605,13 @@ theorem staging_name_short : True := by
   trivial
 
 /-- PR #43's first and third reviews: the staging's cleanup removes only
-what it made, and nothing through a replaced entry. With a scratch
+what it made. With a scratch
 directory as the staging root: (1) a staging cleaned up leaves nothing;
 (2) an intact staging directory holding an unrelated `sentinel` too: the
 cleanup removes `image` and keeps the sentinel and the directory (no
-recursive removal); (3) a staging whose directory entry is replaced by a
-symbolic link to another directory `v` holding a file `image` (and its
-own directory moved away): `ours` is false, the cleanup leaves `v/image`
-and the moved directory's image, and publishing refuses, writing no
-output; (4) a relative output directory whose name starts with a space,
+recursive removal); (3) a relative output directory whose name starts with a space,
 made exclusively (`mktemp -d`) and removed only if empty (`rmdir`): the
-image is published there; (5) a reservation that fails leaves no staging
+image is published there; (4) a reservation that fails leaves no staging
 directory. -/
 def stagingCleanup : IO (List Bool) := do
   let d ← scratchDir "clean"
@@ -643,16 +624,7 @@ def stagingCleanup : IO (List Bool) := do
     g.cleanup
     let sentinel := !(← System.FilePath.pathExists g.path) && (← System.FilePath.pathExists (g.dir ++ "/sentinel"))
     IO.FS.removeFile (g.dir ++ "/sentinel"); IO.FS.removeDir g.dir
-    let g ← stagingPath (d ++ "/app") (tmpdir := some d)
     IO.FS.createDirAll (d ++ "/v")
-    IO.FS.writeFile (d ++ "/v/image") "victim"
-    IO.FS.rename g.dir (d ++ "/moved")
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/v", g.dir] }
-    let ours ← g.ours
-    g.cleanup
-    let kept := (← System.FilePath.pathExists (d ++ "/v/image")) && (← System.FilePath.pathExists (d ++ "/moved/image"))
-    let refused ← try g.publish; pure false catch _ => pure true
-    let noOut := !(← System.FilePath.pathExists (d ++ "/app"))
     let mk ← IO.Process.output { cmd := "mktemp", args := #["-d", "-p", ".", " lean-cc-test-XXXXXX"] }
     let lead ← if mk.exitCode != 0 then pure false else do
       let made := String.ofList mk.stdout.toList.dropLast
@@ -671,12 +643,12 @@ def stagingCleanup : IO (List Bool) := do
     let failed ← try discard <| stagingPath (d ++ "/r/app") (reserve := fun _ => throw (IO.userError "no")) (tmpdir := some (d ++ "/v")); pure false
       catch _ => pure true
     let noLeft := (← leanCcEntries (d ++ "/v")).isEmpty
-    return [clean, sentinel, !ours, kept, refused, noOut, lead, failed, noLeft]
+    return [clean, sentinel, lead, failed, noLeft]
   finally
     IO.FS.removeDirAll d
 
 theorem staging_cleanup : True := by
-  run_tac do expectEq (← stagingCleanup) [true, true, true, true, true, true, true, true, true]
+  run_tac do expectEq (← stagingCleanup) [true, true, true, true, true]
   trivial
 
 /-- An entry's metadata, for the rule's cases. -/
@@ -690,22 +662,15 @@ sticky, another user's sticky one, a symbolic link, a file. -/
 def stableBad : List EntryInfo :=
   [ei 1001 0o40755, ei 1000 0o40775, ei 1000 0o40757, ei 1001 0o41777, ei 1000 0o120777, ei 1000 0o100644]
 
-/-- Staging directories: 0700 and 2700 private; 0750, 0701, another
-user's, a file not. -/
-def privateCases : List EntryInfo :=
-  [ei 1000 0o40700, ei 1000 0o42700, ei 1000 0o40750, ei 1000 0o40701, ei 1001 0o40700, ei 1000 0o100700]
-
 /-- PR #43's second review: a directory no other user can rename or
 remove entries of (`unstableReason`, for the effective user 1000): a
 directory of the user's or root's, not writable by group or others, or
 sticky; not another user's, not a group- or other-writable one that is
-not sticky, not a symbolic link or a file. The staging directory itself
-is the user's, mode 0700 (a set-group-ID bit allowed). `stat`'s numeric
+not sticky, not a symbolic link or a file. `stat`'s numeric
 line (`%f` is hexadecimal), and the directories a real path passes. -/
 theorem staging_stable_rule : True := by
   run_tac expectEq (stableOk.map (unstableReason 1000 · |>.isNone)) [true, true, true, true, true]
   run_tac expectEq (stableBad.map (unstableReason 1000 · |>.isNone)) [false, false, false, false, false, false]
-  run_tac expectEq (privateCases.map (privateStaging 1000)) [true, true, false, false, false, false]
   run_tac expectEq (parseEntryInfo "64768 123 1000 1000 41c0\n") (some { dev := 64768, ino := 123, uid := 1000, gid := 1000, mode := 0o40700 })
   run_tac expectEq (parseEntryInfo "64768 123 1000 1000 Verzeichnis") none
   run_tac expectEq (dirChain "/a/b c/d") ["/", "/a", "/a/b c", "/a/b c/d"]
@@ -793,11 +758,7 @@ output has the bits a link by GNU ld there gets (0600 as created, with
 the execute bits the umask allows), not the staged file's (issue #65);
 (8) when setting the mode fails (here: throws, as a `chmod` that cannot
 be started does), the copy and its private directory are removed and
-nothing is published (issue #65); (9) when `stat` cannot be run after
-the copy is written (`info` throws from then on), nothing is published
-and the private directory is left, with the copy in it: it cannot be
-identified, so it is not removed (issue #82; PR #74's first review
-removed it on its type alone). Every published mode is the linker's (`linkerMode`) for
+nothing is published (issue #65). Every published mode is the linker's (`linkerMode`) for
 a file created in the output's directory, as a probe file created there
 shows (so under the umask, or a default access control list `TMPDIR`
 passes on; PR #74's first review), unless stated. -/
@@ -886,25 +847,13 @@ def stagingPublish : IO (List Bool) := do
       catch _ => pure true
     g.cleanup
     let eight := failed && (← ls (d ++ "/m")) == []
-    IO.FS.createDirAll (d ++ "/st")
-    let g ← stage (d ++ "/st/app")
-    let broken ← IO.mkRef false
-    let info (p : String) : IO (Option EntryInfo) := do
-      if ← broken.get then throw (IO.userError "stat: not found")
-      if p.endsWith ("/" ++ stagedName) && !p.startsWith g.dir then broken.set true; throw (IO.userError "stat: not found")
-      entryInfo p
-    let failed ← try g.publish (info := info); pure false catch _ => pure true
-    g.cleanup
-    let left ← ls (d ++ "/st")
-    let nine := failed && (← broken.get) && left.length == 1 && left.all (·.startsWith ".lean-cc-") &&
-      (← ls (d ++ "/st/" ++ left.headD "")) == [stagedName]
-    return [one, two, three, four, five, six, seven, eight, nine]
+    return [one, two, three, four, five, six, seven, eight]
   finally
     chmod "0700" (d ++ "/w")
     IO.FS.removeDirAll d
 
 theorem staging_publish : True := by
-  run_tac do expectEq (← stagingPublish) [true, true, true, true, true, true, true, true, true]
+  run_tac do expectEq (← stagingPublish) [true, true, true, true, true, true, true, true]
   trivial
 
 /-- Issue #65: the mode GNU ld gives its output: as created, with the
@@ -962,65 +911,6 @@ def outputTargets : IO (List Bool) := do
 
 theorem output_target_pinned : True := by
   run_tac do expectEq (← outputTargets) [true, true]
-  trivial
-
-/-- PR #74's first review: the time report is not written where it names
-the output as `build` resolved it (`Timing.output`), through a link
-too, and is written elsewhere or when no output was recorded. -/
-def reportAllowed : IO (List Bool) := do
-  let d ← scratchDir "report"
-  try
-    IO.FS.writeFile (d ++ "/app") ""
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/app", d ++ "/r"] }
-    let t : Timing := { output := some (d ++ "/app") }
-    return [← timeReportAllowed (d ++ "/app") t, ← timeReportAllowed (d ++ "/r") t,
-      ← timeReportAllowed (d ++ "/report.json") t, ← timeReportAllowed (d ++ "/app") {}]
-  finally
-    IO.FS.removeDirAll d
-
-theorem time_report_aliases_resolved : True := by
-  run_tac do expectEq (← reportAllowed) [false, false, true, true]
-  trivial
-
-/-! PR 21's seventh review: the alias check of every auxiliary write
-resolves symbolic links, dangling ones included (`samePath`). -/
-
-/-- In a scratch directory, with no `app` yet: `t → app`, a chain
-`u → v → app`, `w → other`, a loop `l1 → l2 → l1`; whether each names
-`app` (`none`: refused). -/
-def danglingAliases : IO (List (Option Bool)) := do
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-alias.XXXXXX"] }
-  let d := out.stdout.trimAscii.toString
-  try
-    for (l, t) in [("t", "app"), ("u", "v"), ("v", "app"), ("w", "other"), ("l1", "l2"), ("l2", "l1")] do
-      discard <| IO.Process.output { cmd := "ln", args := #["-s", t, d ++ "/" ++ l] }
-    let app := d ++ "/app"
-    let q (p : String) : IO (Option Bool) := do
-      try some <$> samePath (d ++ "/" ++ p) app catch _ => pure none
-    return [← q "t", ← q "u", ← q "w", ← q "l1", ← (try some <$> samePath app (d ++ "/t") catch _ => pure none)]
-  finally
-    IO.FS.removeDirAll d
-
-theorem aliases_dangling : True := by
-  run_tac do expectEq (← danglingAliases) [some true, some true, some false, none, some true]
-  trivial
-
-/-- PR 21's eighth review: a dangling link `s → "app "` names `app `
-(the trailing space is the target's, not `readlink`'s terminator), not
-`app`. -/
-def spaceAliases : IO (List (Option Bool)) := do
-  let out ← IO.Process.output { cmd := "mktemp", args := #["-d", "-t", "lean-cc-alias.XXXXXX"] }
-  let d := out.stdout.trimAscii.toString
-  try
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", "app ", d ++ "/s"] }
-    let q (p o : String) : IO (Option Bool) := do
-      try some <$> samePath (d ++ "/" ++ p) (d ++ "/" ++ o) catch _ => pure none
-    return [← q "s" "app ", ← q "s" "app"]
-  finally
-    IO.FS.removeDirAll d
-
-theorem aliases_trailing_space : True := by
-  run_tac do expectEq (← spaceAliases) [some true, some false]
   trivial
 
 /-! PR 21's seventh review: the freestanding startup's call reaches the
@@ -1146,103 +1036,34 @@ theorem macro_names : True := by
 /-- **The compile-default probe runs only when the frontend uses it**
 (#187's third to fifth reviews): C it compiles or checks without a
 code-model flag, not a plan, `-E` or `-M` alone, assembly or a link of
-objects. The options probe's arguments (`pieLevelArgs`, which only
-check that the bare baseline's level is unchanged; #187's twelfth
-review) are the preprocessing step's, without file-reading or forwarded
-words (a `-D` or `-U` of a PIE macro is kept; #187's eighteenth review), each option with
-its operand, and with `-std=` as the frontend's host preprocessor spells
-it (#187's sixth and seventh reviews); without the code-generation flags
-for `pieLevelOf`'s second try. -/
+objects. Its dump is read by value (`pieLevelIn`): the four PIE macros
+all 1, all 2 or none; any other combination (`__PIC__` without
+`__PIE__`, a level that differs between them) is refused. -/
 theorem pie_probes : True := by
   run_tac (expectEq ([["-c", "x.c"], ["-c", "-fpie", "x.c"], ["x.o"], ["-c", "x.S"], ["-E", "x.c"],
       ["-fsyntax-only", "-fpie", "x.c"], ["-fsyntax-only", "x.c"], ["-###", "-S", "x.c"], ["-M", "x.c"]].map fun a =>
       (ok a).map (·.needsPieLevel))
     [some true, some false, some false, some false, some false, some false, some true, some false, some false])
-  run_tac (expectEq ((ok ["-c", "-pthread", "-DA=1", "-U", "B", "-Ui", "-include", "h.h", "-Wp,-MD,x.d", "-Iinc",
-      "-D__PIE__=2", "-U", "__pic__", "-D__PIC__(x)=1", "-I", "-Dinc", "-mno-ibt", "-std=c23", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-mno-ibt", "-pthread", "-DA=1", "-U", "B", "-Ui", "-include", "/dev/null",
-      "-Iinc", "-D__PIE__=2", "-U", "__pic__", "-D__PIC__(x)=1", "-I", "-Dinc", "-o", "-", "-std=c2x"])))
-  run_tac (expectEq ((ok ["-c", "-D", " __PIE__ =1", "-D__pic__\t=2", "-U\t__PIC__", "-D", "__PIE__X", "-imacros", "m.h",
-      "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-D", " __PIE__ =1", "-D__pic__\t=2", "-U\t__PIC__",
-      "-D", "__PIE__X", "-imacros", "/dev/null", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-D", "/**/__PIE__=1", "-D\x0c__pic__", "-D/* a */ /**/\x0b__PIC__", "-DX=__PIC__", "-DY",
-      "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-D", "/**/__PIE__=1", "-D\x0c__pic__",
-      "-D/* a */ /**/\x0b__PIC__", "-DX=__PIC__", "-DY", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-mno-ibt", "-DA", "x.c"]).map (pieLevelArgs · false))
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-DA", "-o", "-"])))
-  run_tac expectEq ((ok ["-c", "-std=gnu17", "x.c"]).map pieLevelArgs) (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-o", "-", "-std=gnu17"]))
-  -- The dependency options, but `-MG`, with a last `-MF /dev/null`
-  -- (#187's eleventh review).
-  run_tac (expectEq ((ok ["-c", "-MD", "-MF", "x.d", "-MG", "-MT", "-MG", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-MD", "-MF", "x.d", "-MT", "-MG", "-MF", "/dev/null", "-o", "-"])))
-  -- As the alias scan: its `-M`, not the user's dependency options
-  -- (#187's thirteenth review).
-  run_tac (expectEq ((ok ["-c", "-MD", "-MF", "x.d", "x.c"]).map (pieLevelArgs · true true))
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))
-  -- The driver's own target, and no dependency option out of a
-  -- dependency mode (#187's fifteenth review).
-  run_tac (expectEq ((ok ["-c", "-MD", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-MD", "-MF", "/dev/null", "-MQ", "lean-cc-probe", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-MP", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-o", "-"])))
-  -- The step's output options, not the scan's (#187's sixteenth review).
-  run_tac (expectEq ((ok ["-c", "-H", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-H", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-H", "-MD", "x.c"]).map pieLevelArgs)
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-H", "-MD", "-MF", "/dev/null", "-MQ", "lean-cc-probe", "-o", "-"])))
-  run_tac (expectEq ((ok ["-c", "-H", "-MD", "x.c"]).map (pieLevelArgs · true true))
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))
-  -- The reference run: the frontend's PIE macros, the level and then
-  -- the user's `-D` and `-U` of them, in order, all to the preprocessor
-  -- (#187's eighteenth to twentieth reviews).
-  run_tac (expectEq (pieUserArgs ["-D__PIE__=7", "-U", "__pic__", "-I", "-D__PIC__", "-DA", "-D", " __PIC__ =1"])
-    ["-D__PIE__=7", "-U__pic__", "-D __PIC__ =1"])
-  run_tac (expectEq ((ok ["-c", "-U__PIE__", "-D__PIE__(x)=x", "-std=c17", "x.c"]).map (pieRefArgs · 2))
-    (some (#["-undef", "-D__pie__=2", "-D__PIE__=2", "-D__pic__=2", "-D__PIC__=2", "-U__PIE__", "-D__PIE__(x)=x"].flatMap
-      (#["-Xpreprocessor", ·]) ++ #["-Xpreprocessor", "-std=c17"])))
-  run_tac (expectEq ((ok ["-c", "x.c"]).map (pieRefArgs · 0)) (some #["-Xpreprocessor", "-undef"]))
-  -- The first rule of a dependency file, not `-MP`'s phony ones, and a
-  -- dump's definitions one line each (#187's twenty-second review).
-  run_tac (expectEq (firstRule "x: /dev/null \\\n /i/stdc-predef.h\n\n/i/stdc-predef.h:\n")
-    "x: /dev/null \\\n /i/stdc-predef.h")
-  run_tac (expectEq (["A", "B", "C"].map (dumpVal ["#define AB 0", "#define A 1/* x", " z */ + 2", "", "#define B(x) x", ""]))
-    [some " 1/* x\n z */ + 2", some "(x) x", none])
-  -- A rule's prerequisites after its first unescaped colon, and C23's
-  -- digit separator no character literal (#187's twenty-third review).
-  run_tac (expectEq (["foo\\: bar: /dev/null b.h", "$(R:a=b)/m.o x: \\\n /dev/null a.h", "x: a.c",
-      "build\\: /dev/null.stamp: /dev/null a.h", "x\\: /dev/null y: /dev/null",
-      "$(if yes,app.o,: /dev/null fallback): /dev/null a.h"].map probePrereqs)
-    [some " /dev/null b.h", some " \\\n /dev/null a.h", none, some " /dev/null a.h", some " /dev/null", some " /dev/null a.h"])
-  -- A `.` begins a number after an identifier too; a C23 `-U` line's
-  -- separators; Annex D.2 at an identifier's start; Make's delimiters
-  -- matched (#187's twenty-seventh review).
+  run_tac (expectEq ([[some " 2", some " 2", some " 2", some " 2"], [some " 1", some " 1", some " 1", some " 1"],
+      [none, none, none, none], [none, none, some " 2", some " 2"], [some " 2", some " 1", some " 2", some " 2"],
+      [some " 2", some " 2", some " 2", some " 2L"]].map pieLevelIn)
+    [some 2, some 1, some 0, none, none, none])
+  trivial
+
+/-- Annex D, comments and C23 separators in macro lines (#187's
+twenty-seventh to twenty-ninth reviews). -/
+theorem macro_line_lexing : True := by
   run_tac expectEq ([openComment true "LOCAL 1'000 /*", openComment false "LOCAL 1'000 /*"]) [true, false]
   run_tac (expectEq (["LOCAL \\u0301", "LOCAL a\\u0301", "LOCAL 1\\u0301", "LOCAL\\u0301"].map (badUcn false))
     [true, false, false, false])
-  run_tac expectEq (probePrereqs "$(if yes,app.o,}: /dev/null fallback): /dev/null a.h") (some " /dev/null a.h")
-  -- A one-character Make reference, an exponent's sign in a number, and
-  -- UTF-8 at an identifier's start (#187's twenty-eighth review).
-  run_tac expectEq (probePrereqs "app.o$: /dev/null other.o: /dev/null a.h") (some " /dev/null a.h")
   run_tac (expectEq (["LOCAL 1e+\\u0301", "LOCAL \u0301", "LOCAL a\u0301", "LOCAL 1p-\u0301"].map (badUcn false))
     [false, true, false, false])
-  run_tac (expectEq (["FLAG \\u0041", "FLAG \\u0024", "LOCAL\\u00E9", "FLAG \"\\u0041\"", "FLAG /* \\u0041 */",
-      "FLAG \\uD800", "FLAG \\u00", "LOCAL\\u00\\u0041", "LOCAL \"x\n\" \\u0041", "LOCAL \\u00A0", "LOCAL \\u00E9x"].map (badUcn false))
-    [true, false, false, false, false, true, false, true, false, true, false])
-  -- `\$(` opens a Make reference; the nondigit after a C23 separator
-  -- is no exponent; a trailing UTF-8 character outside Annex D is a
-  -- token of its own; the reference run gets the step probe's `-CC`
-  -- (#187's twenty-ninth review).
-  run_tac expectEq (probePrereqs "\\$(if yes,app.o,: /dev/null fallback): /dev/null a.h") (some " /dev/null a.h")
   run_tac (expectEq ([openComment true "LOCAL 1'e+'a*/' /* x", openComment true "LOCAL 1'ee+'a*/' /* x",
       openComment false "LOCAL 1'e+'a*/' /* x"]) [true, false, false])
   run_tac (expectEq (["LOCAL \u00A0", "LOCAL\u00A0", "LOCAL \u0301"].map (badUcn false)) [false, false, true])
-  run_tac (expectEq ((ok ["-E", "-CC", "x.c"]).map fun o => (pieRefArgs o 0, pieRefArgs o 0 true))
-    (some (#["-Xpreprocessor", "-undef", "-Xpreprocessor", "-CC"], #["-Xpreprocessor", "-undef"])))
-  -- The scan's `-MG` (#187's seventeenth review).
-  run_tac (expectEq ((ok ["-c", "-MD", "-MG", "x.c"]).map (pieLevelArgs · true true))
-    (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MG", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))
+  run_tac (expectEq (["FLAG \\u0041", "FLAG \\u0024", "LOCAL\\u00E9", "FLAG \"\\u0041\"", "FLAG /* \\u0041 */",
+      "FLAG \\uD800", "FLAG \\u00", "LOCAL\\u00\\u0041", "LOCAL \"x\n\" \\u0041", "LOCAL \\u00A0", "LOCAL \\u00E9x"].map (badUcn false))
+    [true, false, false, false, false, true, false, true, false, true, false])
   trivial
 
 theorem pthread_reentrant : True := by
@@ -2711,15 +2532,6 @@ theorem unit_record_readers : True := by
   -- linker script's shared library among them).
   run_tac (expectEq (UnitRecord.mapLoads "Linker script and memory map\n\nLOAD a.o\nLOAD dir with space/libfs.so\nSTART GROUP\nLOAD /l/libc.so.6\nEND GROUP\n .text 0x0 0x0 LOAD x.o\n")
     #["a.o", "dir with space/libfs.so", "/l/libc.so.6"])
-  -- GCC's dependency escaping read back exactly (`makeWords`). A
-  -- backslash before an escaped space is doubled (`a\ b.h` is written
-  -- `a\\\ b.h`); 2N backslashes before a blank end the word with N;
-  -- `\#` keeps the backslashes before it but one; `$$` is `$`; other
-  -- backslashes are themselves.
-  run_tac expectEq (makeWords "t: a\\\\\\ b.h") ["t:", "a\\ b.h"]
-  run_tac expectEq (makeWords "t: a\\\\ b.h") ["t:", "a\\", "b.h"]
-  run_tac expectEq (makeWords "t: a\\\\\\#b.h c$$$$d \\x\\") ["t:", "a\\\\#b.h", "c$$d", "\\x\\"]
-  run_tac expectEq (makeWords "t: a$ b") ["t:", "a$", "b"]
   -- PR 61's fifth review: GCC's LTO partition objects in its temporary
   -- directory, and nothing else.
   run_tac (expectEq (["/tmp/cc9mp1RK.ltrans0.ltrans.o", "/tmp/ccAb12Cd.ltrans12.ltrans.o", "/tmp/cc9mp1RK.ltrans.ltrans.o",
@@ -2917,30 +2729,6 @@ theorem scan_options : True := by
     [some true, some true, some true, some false, some true, some false, some false, some false])
   trivial
 
-/-- The pre-scan run by `recordScan` (Codex round 1 on PR #128): while it
-runs, and after it fails, the reads are not known, so no time report is
-written; after it returns, its files are reads and the reads are known
-again (as they were before). -/
-def recordScanCases : IO (List Bool) := do
-  let ref ← IO.mkRef ({} : Timing)
-  let scanFails : IO (List String) := throw (IO.userError "refused")
-  let failed ← try
-      discard <| recordScan ref (fun (fs : List String) => fs) scanFails
-      pure false
-    catch _ => pure true
-  let afterFail := (← ref.get).readsKnown
-  let ref2 ← IO.mkRef ({} : Timing)
-  let fs ← recordScan ref2 (fun (fs : List String) => fs) (pure ["m.o", "libf.a"])
-  let t2 ← ref2.get
-  let ref3 ← IO.mkRef ({ readsKnown := false } : Timing)
-  discard <| recordScan ref3 (fun (fs : List String) => fs) (pure ["m.o"])
-  return [failed && !afterFail, fs == ["m.o", "libf.a"] && t2.readsKnown && t2.reads.toList == ["m.o", "libf.a"],
-    !(← ref3.get).readsKnown]
-
-theorem record_scan : True := by
-  run_tac do expectEq (← recordScanCases) [true, true, true]
-  trivial
-
 /-- GNU ld's default search directories (`UnitRecord.ldSearchDirs`):
 each `SEARCH_DIR` of its default script in order, `=DIR` read against
 the sysroot (Codex round 6 on PR 61). -/
@@ -3125,9 +2913,8 @@ theorem prescan_refusals : True := by
 /-- Issue #82: the output is pinned and classified before its directory
 must be stable, and only a published output needs one. In a directory
 other users can write (0777, not sticky), a link to `/dev/null` is
-discarded, not refused, and a new name there is refused; the pinned path
-is recorded before it is classified, so a FIFO, which `publishMode`
-refuses, is still recorded (for the time report's check). -/
+discarded, not refused, and a new name there is refused; a FIFO is
+refused (`publishMode`). -/
 def outputTargetUnstable : IO (List Bool) := do
   let d ← scratchDir "unstable"
   try
@@ -3137,11 +2924,9 @@ def outputTargetUnstable : IO (List Bool) := do
     let (_, _, m) ← outputTarget (d ++ "/open/app")
     let refused ← try discard <| outputTarget (d ++ "/open/new"); pure false catch _ => pure true
     discard <| IO.Process.output { cmd := "mkfifo", args := #[d ++ "/fifo"] }
-    let rec_ ← IO.mkRef (none : Option String)
-    let fifoRefused ← try discard <| outputTarget (d ++ "/fifo") (record := fun t => rec_.set (some t)); pure false
+    let fifoRefused ← try discard <| outputTarget (d ++ "/fifo"); pure false
       catch _ => pure true
-    let real := (← IO.FS.realPath d).toString
-    return [m == .discard, refused, fifoRefused && (← rec_.get) == some (real ++ "/fifo")]
+    return [m == .discard, refused, fifoRefused]
   finally
     IO.FS.removeDirAll d
 
@@ -3149,69 +2934,40 @@ theorem output_target_unstable : True := by
   run_tac do expectEq (← outputTargetUnstable) [true, true, true]
   trivial
 
-/-- Issue #82: the time report is appended through the file opened, and
-only if that file is none of the forbidden ones (`writeTiming`'s
-`forbidden`): through a link to the output it is not written and the
-output is unchanged; to its own file it is written; through a dangling
-link elsewhere it is written there (the target created, PR 21's eighth
-review); through a dangling link to a forbidden file that does not exist
-(the output of a failed build) it is not written, and that file is not
-created. Codex round 1 on PR #143: a line longer than an argument may be
-(128 KiB) is written, given on the script's input; and with a forbidden
-file whose identity cannot be read (in a directory this process may not
-search; not when this process may search it anyway, as root may), the
-report is not written. Round 2: forbidden names longer in all than a
-process's arguments may be (800 of 4000 bytes) are compared, given in a
-file; eight invocations appending at once to one report each write a
-whole line; a new report named as the output with a trailing newline is
-not taken for it. -/
-def timingThroughHandle : IO (List Bool) := do
+/-- The time report (`writeTiming`): appended to its file; through a
+dangling link it is written there (the target created, PR 21's eighth
+review); a line longer than an argument may be (128 KiB) is written;
+eight invocations appending at once to one report each write a whole
+line (Codex round 2 on PR #143); a report in a directory that does not
+exist is not written, and says why. -/
+def timingAppends : IO (List Bool) := do
   let d ← scratchDir "timing"
   try
-    IO.FS.writeFile (d ++ "/app") "image"
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/app", d ++ "/r"] }
-    let w1 ← writeTiming (d ++ "/r") ["x"] {} (forbidden := [d ++ "/app"])
-    let same := (← IO.FS.readFile (d ++ "/app")) == "image"
-    let w2 ← writeTiming (d ++ "/t.json") ["x"] {} (forbidden := [d ++ "/app"])
-    let written := (← IO.FS.readFile (d ++ "/t.json")).startsWith "{\"args\":[\"x\"]"
+    writeTiming (d ++ "/t.json") ["x"] {}
+    writeTiming (d ++ "/t.json") ["y"] {}
+    let two := ((← IO.FS.readFile (d ++ "/t.json")).splitOn "\n").filter (· != "")
+    let written := two.length == 2 && two.all (·.startsWith "{\"args\":[\"")
     discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/later", d ++ "/dang"] }
-    let w3 ← writeTiming (d ++ "/dang") ["x"] {} (forbidden := [d ++ "/app"])
+    writeTiming (d ++ "/dang") ["x"] {}
     let created := (← IO.FS.readFile (d ++ "/later")).startsWith "{\"args\":[\"x\"]"
-    discard <| IO.Process.output { cmd := "ln", args := #["-s", d ++ "/gone", d ++ "/dang2"] }
-    let w4 ← writeTiming (d ++ "/dang2") ["x"] {} (forbidden := [d ++ "/gone"])
     let big := "".pushn 'a' 200000
-    let w5 ← writeTiming (d ++ "/big.json") [big] {} (forbidden := [d ++ "/app"])
+    writeTiming (d ++ "/big.json") [big] {}
     let bigWritten := (← IO.FS.readFile (d ++ "/big.json")).length > 200000
-    IO.FS.createDirAll (d ++ "/nox"); IO.FS.writeFile (d ++ "/nox/f") ""
-    discard <| IO.Process.output { cmd := "chmod", args := #["000", d ++ "/nox"] }
-    let denied := (← IO.Process.output { cmd := "stat", args := #[d ++ "/nox/f"] }).exitCode != 0
-    let before ← IO.FS.readFile (d ++ "/t.json")
-    let w6 ← writeTiming (d ++ "/t.json") ["x"] {} (forbidden := [d ++ "/nox/f"])
-    let after6 ← IO.FS.readFile (d ++ "/t.json")
-    discard <| IO.Process.output { cmd := "chmod", args := #["700", d ++ "/nox"] }
-    let comp := "".pushn 'c' 249
-    let long := (List.range 800).map fun i => d ++ "/gone" ++ toString i ++ String.join (List.replicate 16 ("/" ++ comp))
-    let w7 ← writeTiming (d ++ "/many.json") ["x"] {} (forbidden := long ++ [d ++ "/app"])
-    let manyWritten := (← IO.FS.readFile (d ++ "/many.json")).startsWith "{\"args\":[\"x\"]"
     let tasks ← (List.range 8).mapM fun i =>
-      IO.asTask (writeTiming (d ++ "/shared.json") [toString i, "".pushn 'z' 100000] {} (forbidden := [d ++ "/app"]))
-    let mut allNone := true
+      IO.asTask (writeTiming (d ++ "/shared.json") [toString i, "".pushn 'z' 100000] {})
+    let mut allOk := true
     for tk in tasks do
       match ← IO.wait tk with
-      | .ok none => pure ()
-      | _ => allNone := false
+      | .ok _ => pure ()
+      | .error _ => allOk := false
     let ls := ((← IO.FS.readFile (d ++ "/shared.json")).splitOn "\n").filter (· != "")
     let whole := ls.length == 8 && ls.all fun l => l.startsWith "{\"args\":[\"" && l.endsWith "}" && l.length > 100000
-    let w8 ← writeTiming (d ++ "/app\n") ["x"] {} (forbidden := [d ++ "/app"])
-    let nl := w8.isNone && (← System.FilePath.pathExists (d ++ "/app\n")) && (← IO.FS.readFile (d ++ "/app")) == "image"
-    return [w1.isSome && same, w2.isNone && written, w3.isNone && created,
-      w4.isSome && !(← System.FilePath.pathExists (d ++ "/gone")), w5.isNone && bigWritten,
-      !denied || (w6 == some "whether the file opened is the output or one the build reads cannot be told" && after6 == before),
-      w7.isNone && manyWritten, allNone && whole, nl]
+    let refused ← try writeTiming (d ++ "/none/t.json") ["x"] {}; pure false
+      catch e => pure ((toString e).length > 0)
+    return [written, created, bigWritten, allOk && whole, refused && !(← System.FilePath.pathExists (d ++ "/none"))]
   finally
-    discard <| IO.Process.output { cmd := "chmod", args := #["-R", "u+rwx", d] }
     IO.FS.removeDirAll d
 
-theorem timing_through_handle : True := by
-  run_tac do expectEq (← timingThroughHandle) [true, true, true, true, true, true, true, true, true]
+theorem timing_appends : True := by
+  run_tac do expectEq (← timingAppends) [true, true, true, true, true]
   trivial

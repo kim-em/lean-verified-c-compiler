@@ -533,18 +533,12 @@ Then:
   (`Frontend.pieMacros`, `Driver.hostPieLevel`; the host preprocessing
   pass gets no code-model flag but the user's, so it has the same
   default, `Driver.hostBaseline`). The default is read with the target
-  baseline alone. A `specs` file that selects the code model by another
-  option (`-pthread`, a `-D`, `-include`, a dependency option, `-H`,
-  `-o`, `-v`, the alias scan's `-M`) is an unsupported toolchain setup: two more
-  probes with the invocation's options, as the host preprocessing step
-  and as the alias scan get them, must give the same level, or the
-  invocation is refused (`Driver.pieLevelOf`; the coordinator, on
-  #187's twelfth review, after rounds five to eleven had passed each
-  such option to the probe in turn). Both are given the user's `-D` and
-  `-U` of the PIE macros too, and must define the four macros exactly as
-  a reference run of gcc's preprocessor prints the frontend's (the level
-  with those applied over it; docs/DRIVER.md, *Known restriction*;
-  #187's sixteenth to twentieth reviews). The flags change nothing else: for the same
+  baseline alone, in one probe that reads no header (`-nostdinc`), the
+  four macros compared by value. A `specs` file that selects the code
+  model by another option of the invocation, or a header on the include
+  path that redefines one of the macros, is an unsupported toolchain
+  setup that the probe does not detect (docs/DRIVER.md, *Known
+  restriction*; the coordinator, on #187's twelfth review; #324). The flags change nothing else: for the same
   preprocessed translation unit the code is the same (section 1), though
   a source that branches on these macros compiles the branch its level
   selects. `-fpic`/`-fPIC` and `-shared` stay refused until the PIC

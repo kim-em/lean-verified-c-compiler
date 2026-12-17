@@ -138,10 +138,6 @@ structure Options where
   default, not read (`Driver.hostLinkArgs`), so a `specs` file may set
   the two apart (#187's third and sixth reviews). -/
   hostPieLevel : Nat := 2
-  /-- The headers the code-model probes read (`Driver.pieLevelOf`:
-  `stdc-predef.h`, from the include path too), reads of the build that
-  no output may replace (#187's nineteenth and twentieth reviews). -/
-  probeReads : Array String := #[]
   deriving Repr, Inhabited
 
 /-- The PIE level the compile predefines (`Frontend.pieMacros`): the last

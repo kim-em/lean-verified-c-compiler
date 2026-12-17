@@ -1793,9 +1793,8 @@ the driver links to a staging path in a private directory (mode 0700)
 of a stable root, `TMPDIR` or else `/tmp` (`Driver.stagingPath`,
 `Driver.stagingRoot`; PR 21's eleventh review and PR #43's third: so the
 file published is the file checked, and every check and removal is in
-that directory; the check, the publication and the cleanup only while
-the entry is still the directory made, `Driver.Staging`, and the
-cleanup by `unlink` and `rmdir` only; PR #43's first review), runs the check on
+that directory; the cleanup by `unlink` and `rmdir` only, PR #43's
+first review), runs the check on
 it, and only then publishes its bytes at the output (copied
 into a private directory, mode 0700, made in the output's directory,
 and renamed from there onto it; only into an output directory no other user can
