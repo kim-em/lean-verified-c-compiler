@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/main-theorems.sh, tests/mutation_check_test.py"
+  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py"
   "tracker: tests/tracker_test.py"
   "link-image: tests/link-image.sh"
   "emit: tests/emit/smoke.sh"
@@ -93,6 +93,16 @@ fail() { fails=$((fails+1)); echo "FAIL $1"; }
 # (exit 141) when grep stops at a match while the producer still writes.
 has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 
+# The dependency checkouts on disk are the pinned ones
+# (scripts/dep_pins.py), checked before any Lake command or advice to
+# run one,
+# which would move a checkout at another revision to its pin (and git
+# clean it) first.
+pins=$(cd "$root" && python3 -I scripts/dep_pins.py 2>&1); r=$?
+if [ "$r" -ne 0 ] && [ "$r" -ne 1 ]; then printf '%s\n' "$pins"; echo "the dependency check could not run (scripts/dep_pins.py, exit $r): see its message above"; exit 1
+elif [ "$r" -eq 1 ]; then
+  printf '%s\n' "$pins"; echo "the dependency checkouts are not the pinned ones (scripts/dep_pins.py): fix what it reports (save any local work first: when lake build moves a checkout to its pin, a conflicting tracked edit stops the checkout, and its git clean -xf there can delete untracked and ignored files)"; exit 1; fi
+case $pins in *"note:"*) printf '%s\n' "$pins" ;; esac  # a check it skipped
 [ -x "$cc" ] || { echo "lean-cc not built; run lake build"; exit 1; }
 # A stale lean-cc (left over from an earlier build, when the current
 # sources do not build) would test another compiler: refuse it.
@@ -2087,6 +2097,11 @@ if area scripts; then
 (cd "$root" && scripts/spec-imports.sh) > "$out/spec-imports.log" 2>&1; r=$?
 if [ "$r" -eq 0 ]; then pass "spec-imports: VerifiedCCSpec imports nothing from the compiler, and the check fails on planted imports"
 else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-imports.log")"; fi
+# --- The dependency-pin check fails on each kind of drift (its self-test).
+python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log" 2>&1; r=$?
+if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "dep-pins: the check fails on each kind of checkout drift it covers ($(grep -m1 '^SKIP' "$out/dep-pins-selftest.log"))"
+elif [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of checkout drift it covers"
+else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftest.log" || tail -n 3 "$out/dep-pins-selftest.log")"; fi
 fi # scripts
 
 if area intake; then
