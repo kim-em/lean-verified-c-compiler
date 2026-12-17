@@ -747,7 +747,7 @@ anyway; section 5.3 and 7.2 give the argument.
 22. **(Removed by the 2026-12-17 stdio ruling.)** No stream channel is
    modelled: the stdio contracts give their POSIX and C17 results, and
    stream locking (each stream's lock, the stream-list lock,
-   `flockfile`'s count, `freopen` and `ftrylockfile`) is a
+   `freopen`; the units' `flockfile` family is refused at intake, 2.6) is a
    runtime-internal premise in `docs/TRUST.md` (Part B), not modelled.
 23. **A compare-exchange whose `expected` is `const` storage and whose
    comparison succeeds is defined (strengthening).** 7.1.4p1 makes the
@@ -789,8 +789,7 @@ anyway; section 5.3 and 7.2 give the argument.
 26. **(Removed by the 2026-12-17 stdio ruling.)** `freopen`'s effect on
    a stream's lock count is runtime-internal: the stdio contracts give
    their POSIX and C17 results, and stream locking (each stream's lock,
-   the stream-list lock, `flockfile`'s count, `freopen` and
-   `ftrylockfile`) is a runtime-internal premise in `docs/TRUST.md`
+   the stream-list lock, `freopen`; the units' `flockfile` family is refused at intake, 2.6) is a runtime-internal premise in `docs/TRUST.md`
    (Part B), not modelled.
 27. **Registering an exit handler orders memory before the handler
    (strengthening).** C17 7.22.4.2 and 7.22.4.3 say when a handler
@@ -985,6 +984,13 @@ records these in `docs/C-SEMANTICS.md`, *Known imprecisions*.
 Tests for this section: deferred to PR C4a.
 
 ## 2. Threads in the open semantics
+
+**Foreign code shares no thread-library state with the units** except
+through the C11 `<threads.h>` calls the units make, and a unit and
+foreign code touching the same such state anyway is `envBad`: one
+premise in `docs/TRUST.md` (the 2026-12-17 narrowing ruling), in place
+of per-function rules for foreign keys, handler registrations, waiters,
+mutexes, once flags and thread handles.
 
 ### 2.1 Threads are created by the environment
 
@@ -1521,12 +1527,7 @@ The contracts use them like this:
   handle to its `TId`, **seeded at startup with the initial thread's
   handle** (so `thrd_current()` resolves before any creation,
   7.26.5.2p2); `thrd_join`, `thrd_detach`, `thrd_equal` and
-  `thrd_current` resolve through it; a unit's `thrd_create` or `pthread_create` enters the handle, its `TId` and its initial detach state at or before its `spawn`. **Foreign components update the
-  map**: a foreign factory's spawn comes with `EnvOp.threadHandle h t`
-  in the same response (and `EnvOp.threadDetached h` for a worker
-  created detached), and a foreign component's successful
-  `pthread_join` or `pthread_detach` makes `EnvOp.threadJoined h` or
-  `EnvOp.threadDetached h` (C2e). A join or detach of a detached
+  `thrd_current` resolve through it; a unit's `thrd_create` or `pthread_create` enters the handle, its `TId` and its initial detach state at or before its `spawn`. A thread a foreign component created enters the map at a unit's first `thrd_current` on it; a unit's `thrd_join` or `thrd_detach` of such a thread, and a foreign join or detach of a thread a unit created, is `envBad` by the foreign-state premise (2). A join or detach of a detached
   thread is undefined (7.26.5.6p2, 7.26.5.3p2), running or not; an entry
   retires, and its handle may be reused, only when its thread has ended
   **and** been joined or detached. **The last thread's entry outlives
@@ -1543,8 +1544,7 @@ The contracts use them like this:
   `callIn` may come before or after the parent's `extRet`, which has no
   memory operations. `pthread_create` gets a contract of the same shape; a null `attr` is the default, and a non-null one is read whole by an ordinary read with origin `prog` (2.6), as every supported call that takes an attribute object reads it (and `pthread_attr_init` and the setters write it); a thread handle passed by value is a handle, not an access to the caller's storage. **Thread attributes**: only the
   detach state is in the profile; the other setters are refused by
-  `Intake`, a unit's `pthread_create` with a foreign attribute object
-  configured beyond the detach state is `envBad`, and the process-wide
+  `Intake`, a foreign attribute object falls under the foreign-state premise (2), and the process-wide
   defaults are glibc's initial ones (`Intake` and the separate-link scan
   refuse `pthread_setattr_default_np`; a `dlsym` call is a
   `docs/TRUST.md` premise). Tests: deferred to PR C4c.
@@ -1769,18 +1769,17 @@ the function pages of the calls the profile supports (`pthread_create`,
 `pthread_join`, `pthread_detach`, `pthread_exit`, `pthread_mutex_*`,
 `pthread_cond_*` (process-private only: `Intake` refuses
 `pthread_condattr_setpshared` and taking its address, a POSIX
-completeness gap, and a unit's use of a condition variable or attribute
-object that a foreign component made process-shared is `envBad`, since
-another process's signal is outside the waiter registry; **and with the
-default clock only**: `Intake` refuses `pthread_condattr_setclock` and
-taking its address, and a unit's wait on a condition variable that a
-foreign component configured with another clock, or initialised from
-such an attribute object, is `envBad`, since the timed-wait rule
-measures the deadline in the default clock, `CLOCK_REALTIME`, the epoch
-of `TIME_UTC`),
+completeness gap; **and with the default clock only**: `Intake` refuses
+`pthread_condattr_setclock` and taking its address, since the
+timed-wait rule measures the deadline in `CLOCK_REALTIME`, the epoch of
+`TIME_UTC`; condition variables and attribute objects a foreign
+component set up fall under the foreign-state premise, 2),
 `pthread_once`, `pthread_key_create` and the rest of the TSD calls, and
 `pthread_attr_init`, `pthread_attr_setdetachstate` and
-`pthread_attr_destroy`), recorded in `docs/SOURCES.md`; C4c adds them
+`pthread_attr_destroy`), recorded in `docs/SOURCES.md`. **Thread identity is
+`thrd_current` and `thrd_equal` only**: `Intake` refuses `pthread_self`
+and `pthread_equal`, and taking their addresses (the 2026-12-17
+narrowing ruling); C4c adds them
 with the contracts. **The supported mutex attributes are bounded**: the
 `pthread_mutex_*` contracts cover a mutex with default attributes or
 with a type set by `pthread_mutexattr_settype` (normal, error-checking,
@@ -1788,15 +1787,10 @@ recursive or default), not robust, with protocol `PTHREAD_PRIO_NONE`,
 process-private. `Intake` refuses calls to
 `pthread_mutexattr_setrobust`, `pthread_mutexattr_setprotocol`,
 `pthread_mutexattr_setprioceiling` and `pthread_mutexattr_setpshared`,
-and taking their addresses, so a unit cannot make another kind. A mutex
-that a foreign component supplies with other attributes is outside the
-contracts: a unit's call on it is `envBad` (2.5), never the program's
-`wrong`. **So is a unit's `pthread_mutex_init` with an attribute object
-from a foreign component** whose attributes are unsupported (a
-`pthread_mutexattr_t` the foreign code initialised with
-`PTHREAD_MUTEX_ROBUST`): the contract checks the attributes at the
-initialisation, and the call is `envBad`, so owner-death recovery
-(`EOWNERDEAD`) is not modelled. **The POSIX contracts use 2.2's ownership state, with POSIX's error results where POSIX gives one in place of C17's undefined behaviour**: on an error-checking mutex a relock by its owner returns `EDEADLK`, and an unlock or condition wait by a non-owner returns `EPERM`, as does a non-owner's unlock of a recursive mutex; each such call changes nothing and synchronises nothing. A condition variable is bound to the mutex of its blocked waiters while any remain, and a `pthread_cond_wait` or `pthread_cond_timedwait` with another mutex meanwhile is undefined (POSIX.1-2017, `pthread_cond_wait`), so `wrong`; each waiter relocks its own mutex. This is the shared contract format's
+and taking their addresses, so a unit cannot make another kind; a mutex or attribute object a
+foreign component set up falls under the foreign-state premise (2), so
+owner-death recovery (`EOWNERDEAD`) and the priority protocols are not
+modelled. **The POSIX contracts use 2.2's ownership state, with POSIX's error results where POSIX gives one in place of C17's undefined behaviour**: on an error-checking mutex a relock by its owner returns `EDEADLK`, and an unlock or condition wait by a non-owner returns `EPERM`, as does a non-owner's unlock of a recursive mutex; each such call changes nothing and synchronises nothing. A condition variable is bound to the mutex of its blocked waiters while any remain, and a `pthread_cond_wait` or `pthread_cond_timedwait` with another mutex meanwhile is undefined (POSIX.1-2017, `pthread_cond_wait`), so `wrong`; each waiter relocks its own mutex. This is the shared contract format's
 business (PLAN.md, *External functions*), and section 9 puts the
 contracts in their own PR. Tests: deferred to PR C4c.
 
@@ -2275,7 +2269,9 @@ gives:
   deferred to PR C4c;
 - **streams.** The stdio contracts give their POSIX/C17 results, and
   locking is a premise in `docs/TRUST.md` (the 2026-12-17 scope
-  ruling).
+  ruling). **`Intake` refuses a unit that calls `flockfile`,
+  `ftrylockfile` or `funlockfile`, or takes their address** (the
+  2026-12-17 narrowing ruling), a completeness gap.
 - **the exceptions of the function descriptions** (7.1.4p5 defers to
   them): `strtok` "is not required to avoid data races with other calls
   to the `strtok` function" (7.24.5.8p6), and likewise `rand` and
@@ -4984,7 +4980,7 @@ base. Arrows show what each depends on.
 | **C1** | `docs/PROFILE.md`: the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire` | docs | C0 |
 | (merged) | sequential atomics (#165, `e53fc60b7`: `AtomicStep` and its labels, 4.1–4.2); TLS (#156, `0f69aad87`: `TlsMap`, `resolveIn`, `mainTls`, 4.3); "atomics" and "tls" below name these merged slices | yes | — |
 | **C2** | `Open.Step.vol`: the same-span read and write case for `xchg`, emitting one volatile write event (5.2); its test with the `seq_cst` `volatile _Atomic` store | yes | atomics |
-| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `tlsPriv`, `threadHandle`, `threadReserve` and `threadCancel` (with `spawn` naming the reservation it consumes), `threadJoined`, `threadDetached`, `exitEnter`, `mallocBlock`, `astore` (with a `locked` flag for a store the target performs as a locked instruction), `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
+| **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `aload`, `aobserve`, `tlsPriv`, `threadReserve` and `threadCancel` (with `spawn` naming the reservation it consumes), `exitEnter`, `mallocBlock`, `astore` (with a `locked` flag for a store the target performs as a locked instruction), `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR`, `objAcc`, `acas` (with its outcome), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |

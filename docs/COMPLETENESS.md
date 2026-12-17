@@ -95,6 +95,12 @@ intake check (docs/design/CONCURRENCY.md), and each is a completeness gap. The l
   lifting this refusal is a likely early follow-up; it needs a contract
   for timed waits measured on the other clock (its deadline rule and
   the environment's time on that clock);
+* calls to `pthread_self` and `pthread_equal`, and taking their
+  addresses, which POSIX.1-2017 defines (CONCURRENCY.md, 2.2; the
+  2026-12-17 narrowing ruling); units use `thrd_current` and `thrd_equal`;
+* calls to `flockfile`, `ftrylockfile` and `funlockfile`, and taking
+  their addresses, which POSIX.1-2017 defines (CONCURRENCY.md, 2.6; the
+  2026-12-17 narrowing ruling); stream locking stays a runtime premise;
 * taking the address of the `<stdatomic.h>` fence and flag functions
   (`atomic_thread_fence`, `atomic_signal_fence`, `atomic_flag_*`), which
   C17 allows for library functions (7.1.4p1) (CONCURRENCY.md, 6.2).

@@ -1164,17 +1164,22 @@ with the concurrency statements.
 
 - **Platform premises of the store-buffer model** (CONCURRENCY.md, 2.2, 5.2, 5.4). Thread creation drains the creating thread's buffer before the child runs, and a thread's end drains its buffer before its `threadEnd` release; unmapping a page happens only after every pending store to it has reached memory; a thread stopped on one processor and resumed on another has its earlier stores visible to every processor before it runs again, and no store buffer is shared by two threads; and glibc's lock elision is disabled (`glibc.elision.enable` unset, the default), since a transactional critical section is outside the TSO model. These are platform facts, not derived from the SDM.
 
-- **Foreign mutexes have supported attributes.** The `pthread_mutex_*`
-  contracts cover a mutex with default attributes or a type set by
-  `pthread_mutexattr_settype`, not robust, with protocol
-  `PTHREAD_PRIO_NONE`, process-private (CONCURRENCY.md, 2.2). A unit's
-  call on a mutex that a foreign component made with other attributes is `envBad`, and so is a unit's `pthread_mutex_init` with a foreign attribute object configured that way (a robust one, say; CONCURRENCY.md 2.2 has the regression): it excuses the guarantee from that point, and is never
-  the program's undefined behaviour. So owner-death recovery
-  (`EOWNERDEAD`) and the priority protocols are not modelled, and an
-  execution that uses them is outside what the theorems cover.
-- **Foreign condition variables and thread attributes are in the supported profile.** A unit's use of a condition variable or condition attribute object that a foreign component made process-shared is `envBad` (a signal or destroy as much as a wait), and so is a unit's wait on a condition variable that a foreign component configured with a clock other than the default, or initialised from such an attribute object, and so is a unit's `pthread_create` with a foreign
-  `pthread_attr_t` configured beyond the detach state (CONCURRENCY.md,
-  2.2). Such executions are outside what the theorems cover.
+- **Foreign code shares no thread-library state with the units**
+  (CONCURRENCY.md, 2; the 2026-12-17 narrowing ruling), other than
+  through the C11 `<threads.h>` calls the units make. Thread-library
+  state is the TSS keys and their values, the `atexit` and
+  `at_quick_exit` handler lists, condition-variable waiters, mutex
+  ownership, once flags, the thread-handle map and the like, together
+  with the synchronisation and attribute objects that carry them. If a
+  unit and foreign code touch the same such state anyway (a foreign
+  `tss_set` of a key a unit created, a foreign `atexit` or `at_quick_exit` registration in a process
+  whose units register handlers, a
+  foreign wait on or signal of a condition variable a unit waits on, a
+  foreign lock of a unit's mutex, a unit's call on a mutex, condition
+  variable or attribute object that a foreign component set up, a
+  foreign join or detach of a thread a unit created), that is `envBad`:
+  it excuses the guarantee from that point, and is never the program's
+  undefined behaviour.
 - **Later threads are laid out as the target's `spawn` step requires** (CONCURRENCY.md, 2.4). Each new thread's TLS instances are mapped and aligned at `fsBase + offset`, its stack, guard page and TLS area lie below `2^47` and above the null page, and they miss every region still reserved for a live thread or for the last thread through exit processing. A layout that breaks them has no target `spawn` transition, so the execution is outside the theorem from that point, before any source `envBad`; the initial thread's TLS is instead checked at startup (`Tso.MainTls`).
 - **The process-wide default thread attributes are glibc's initial ones.** A null `attr` and `thrd_create` use the defaults that
   `pthread_setattr_default_np` installs (CONCURRENCY.md, 2.2). `Intake`
