@@ -84,7 +84,9 @@ the lowering (`LowerTests.lean`) do not reach:
   hold at `true`; a floating conversion's own code starts with its
   instruction (`OwnAt.headOf`); `d = v` of a `double` is C's
   `Red.assign`, storing the lowered value, with that value as its result
-  (C17 6.5.16p3); synthetic redexes `(int)x` of a `double` `x`, and a
+  (C17 6.5.16p3), and through `own_headOK` its store advances to a match
+  of the stored value; the copy of a `double` `?:`'s chosen value
+  advances to a match of the node's temporary (6.5.15p4); synthetic redexes `(int)x` of a `double` `x`, and a
   `double` comparison, whose operands caught up to integer values go
   wrong (C17 6.3.1.4p1, 6.5.8p3; `conv_flt_wrongs`, `cmp_nonInt_wrongs`).
 
@@ -923,6 +925,33 @@ example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.
         rcases i with _ | _ | i <;> simp at hf <;> first | exact hf | exact hf.symm
       subst hf'; simp [C.Conflict]
     · simp [C.WriteClash]
+
+/-- `d = v` of a `double` `d`, both operands' code run, through
+`own_headOK` at the flag: each step of the lowered `store` advances to a
+match whose result is the stored value `v` (C17 6.5.16p3), or C goes
+wrong. -/
+example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
+    {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {lv rv ty kl kr n p n₁ v n₂ al} (henv : NodeEnv X G L a m)
+    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y true (.op (.assign lv rv) ty [kl, kr]))
+    (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.T lv.ty.ty true = some (.flt .f64))
+    (hr : MRAt X G ρ m true kr n₁ [] (some ⟨.flt .f64, v⟩) n₂) (hal : C.alignOf X.T lv.ty.ty = some al)
+    (hst : InstrStep G ρ (.store p v al) m ρ' m') :
+    AdvAt X L a G true ρ' (.op (.assign lv rv) ty [kl, kr]) m m' n [] (some ⟨.flt .f64, v⟩) n₂ := by
+  simpa [flatS] using (own_headOK hP henv hg ht (.assign hl hs hr hal) id (by simp)).1 ρ' m' _ (.instr hst)
+
+/-- The copy of a `double` `?:`'s chosen operand's value into the node's
+temporary, through `own_headOK` at the flag: the `set` advances to a
+match whose result is that temporary, holding C's chosen value (C17
+6.5.15p4), or C goes wrong. -/
+example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
+    {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {cnd x y ty fp kb n n₂ n₅ eb n₃ n₄} (henv : NodeEnv X G L a m)
+    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb)) (ht : TRAt Y true (.seqd (.cond cnd x y) ty fp kb))
+    (hvd : ty.ty ≠ .void) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
+    (hb : MRAt X G ρ m true kb n₅ [] (some ⟨.flt .f64, eb⟩) n₃)
+    (hst : InstrStep G ρ (.set (⟨n₂⟩ : Temp (.flt .f64)) eb) m ρ' m') :
+    AdvAt X L a G true ρ' (.seqd (.cond cnd x y) ty fp kb) m m' n [] (some ⟨.flt .f64, .temp ⟨n₂⟩⟩) n₄ := by
+  simpa [flatS] using
+    (own_headOK hP henv hg ht (.condValRight hvd hn h₂₅ h₃₄ hb) id (by simp)).1 ρ' m' _ (.instr hst)
 
 end HeadsAt
 

@@ -1043,9 +1043,11 @@ arithmetic and the copy of a `?:`'s chosen value (`head_ptrAddLast`,
 `head_condValRight`), and the head parts of `StepParts` (`cond`,
 `ptrConv`, `ovf`, `copy`, each `∀ fl, HeadStepsAt fl …`; the stuck parts
 need no flag). `own_headOK` takes `OwnAt` at either flag and gives
-`HeadOKAt`: the floating heads are `Proof/Lower/ExprFlt.lean`'s (the
-floating combined redexes are `CombinedHead`, as the integer ones), and
-`OwnAt.headOf` covers `OwnAt.fltConv`. A load or an assignment of a
+`HeadOKAt` for every head but two kinds: a combined redex
+(`CombinedHead`, the floating ones included), whose load enters the
+mid-stage (`own_enter`, `MidHAt`), and the `trap` of `__builtin_trap()`,
+which the expression step handles apart. The floating heads are
+`Proof/Lower/ExprFlt.lean`'s, and `OwnAt.headOf` covers `OwnAt.fltConv`. A load or an assignment of a
 floating object takes its access from the object's floating type
 (`flt_access`). At the flag an integer head can meet the floating typing
 (`Typed.nodeF`, `tr_nodeFl`): an integer conversion or comparison of a

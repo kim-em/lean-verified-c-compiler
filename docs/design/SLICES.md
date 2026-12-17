@@ -568,9 +568,10 @@ Their semantics is `Red.overflow` (*Builtins* in `docs/C-SEMANTICS.md`).
   (`ovfVal_flag`), by `omega`; for a product, `hi_word` and `mul_words`
   give its words (with `grind` for the ring identities of the 32-bit
   split) and `mul_range` its range. The match has two new states: the
-  operands' code running (`MRAt.overflow`, with `MArgs`) and the `set`s
+  operands' code running (`MRAt.overflow`, with `MArgsAt`) and the `set`s
   running on values (`MRAt.ovfTail`, `OvfTail`), and C steps at the store
-  (`Proof/Lower/ExprOverflow.lean`, `ovf_headsAt`). Operands that are not
+  (`OvfHeadAt`; `Proof/Lower/ExprOverflow.lean`, `ovf_headsAt`, at either
+  flag). Operands that are not
   two integers and a pointer, or whose accesses conflict, and a store
   with no lowered step, make C go wrong.
 
@@ -624,9 +625,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   8-byte pieces, then `n % 8` 1-byte pieces, each through a fresh scratch
   register (`Rules.copyTile`); a copy of 0 bytes is one `mov`, so no tile
   is empty.
-* In the proofs, `MRAt.memcpy` (with `MArgs`) matches the operands' code
-  running, and `CopyHead` the `copy` (`Proof/Lower/ExprMemcpy.lean`,
-  `copy_headsAt`): C catches up on the operands, and the `copy`'s step is
+* In the proofs, `MRAt.memcpy` (with `MArgsAt`) matches the operands' code
+  running, and `CopyHeadAt` the `copy` (`Proof/Lower/ExprMemcpy.lean`,
+  `copy_headsAt`, at either flag): C catches up on the operands, and the `copy`'s step is
   C's `Red.memcpy` or `Red.memcpyZero` (`copyLen_eq`: the lowered size is
   the C one). Operands that are not two pointers, or whose accesses
   conflict, and a `copy` with no step, make C go wrong. `Bridge/Instr.lean`
