@@ -220,7 +220,7 @@ inv unloc; fake_rec "$I" 1 "y.c:5:18: error: string literals are outside the sli
 clean_failure "unloc" "$I" 2; expect pass "clean_failure: a reason without a location ([slice.string]) counts toward the summary"
 inv unloc1; fake_rec "$I" 1 "y.c:5:18: error: string literals are outside the slice [slice.expr]\nerror: string literals are outside the slice [slice.string]\nlean-cc: y.c: outside the slice (1 reason above)\n"
 clean_failure "unloc1" "$I" 2; expect fail "clean_failure: a summary that leaves out a reason without a location fails"
-inv unlocbad; fake_rec "$I" 1 "error: string literals [slicex.string]\nlean-cc: y.c: outside the slice (1 reason above)\n"
+inv unlocbad; fake_rec "$I" 1 "y.c:5:18: error: string literals are outside the slice [slice.expr]\nerror: string literals [slicex.string]\nlean-cc: y.c: outside the slice (1 reason above)\n"
 clean_failure "unlocbad" "$I" 2; expect fail "clean_failure: a reason without a location and another prefix ([slicex.*]) fails"
 inv crashcfg; LEANCC_REAL="$out/crashing/lean-cc" "$wrap" -c x.c 2>/dev/null
 configure_ok "crashcfg" "$I"; expect fail "configure_ok: a crash during configure fails"

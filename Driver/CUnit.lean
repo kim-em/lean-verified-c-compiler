@@ -248,9 +248,14 @@ def cwdId : IO (Option String) := do
   let id := out.stdout.trimAscii.toString
   return if out.exitCode == 0 && !id.isEmpty then some id else none
 
-/-- The variables naming the directory of the frontend's own headers
-(`CFrontend.Headers.directory`: `XDG_CACHE_HOME`, else `HOME`). -/
-def cacheDirVars : List String := ["XDG_CACHE_HOME", "HOME"]
+/-- The variables naming directories of the caller's that the replay's
+frontend reads: where it writes its own headers
+(`CFrontend.Headers.directory`: `XDG_CACHE_HOME`, else `HOME`) and the
+time zone database (`TZDIR`, which the built-in preprocessor's local time
+reads when `SOURCE_DATE_EPOCH` is unset; `TZ`'s relative names are looked
+up in it and the system's zoneinfo directories, not in the working
+directory). -/
+def callerDirVars : List String := ["XDG_CACHE_HOME", "HOME", "TZDIR"]
 
 /-- Run `act` in the record `r`'s working directory, and return to the
 driver's afterwards, or say why that directory cannot be entered or the
@@ -261,19 +266,20 @@ against the process's working directory, and the frontend's options have
 none, so the replay runs in the recorded one: the paths are read as
 spelled, as at the compile, and `__FILE__` is spelled as given.
 
-What is the caller's stays the caller's: a relative `XDG_CACHE_HOME` or
-`HOME` (`cacheDirVars`, where the frontend writes its own headers) is
-read against the driver's directory for the replay, and set back
-afterwards; and the directory returned to must be the one left (its
-device and inode, `cwdId`): a directory replaced at its path meanwhile
-is refused, so no later relative path of the caller's is read in another
-directory. Within `act`, no path relative to the caller's directory may
-be resolved. -/
+What is the caller's stays the caller's: a relative `XDG_CACHE_HOME`,
+`HOME` or `TZDIR` (`callerDirVars`) is read against the driver's
+directory for the replay, and set back afterwards; and the directory
+returned to must be the one left (its device and inode, `cwdId`). If it
+is not, or cannot be returned to, lean-cc stops at once (exit status 1,
+`IO.Process.exit`, so that no `finally` of the caller's writes a relative
+path such as the time report in another directory); its scratch
+directories are then left in the stable root. Within `act`, no path
+relative to the caller's directory may be resolved. -/
 def withRecordedCwd {α : Type} (r : UnitRecord.Record) (act : IO (Except String α)) :
     IO (Except String α) := do
   let saved ← IO.currentDir
   let some id ← cwdId | return .error s!"the driver's working directory {saved} cannot be identified"
-  let vars ← cacheDirVars.mapM fun v => return (v, ← IO.getEnv v)
+  let vars ← callerDirVars.mapM fun v => return (v, ← IO.getEnv v)
   let set (v : String) (val : Option String) : IO Unit :=
     match val with
     | some x => Std.Async.System.setEnvVar v x
@@ -281,16 +287,29 @@ def withRecordedCwd {α : Type} (r : UnitRecord.Record) (act : IO (Except String
   match ← (IO.Process.setCurrentDir r.cwd).toBaseIO with
   | .error e => return .error s!"its working directory {r.cwd} cannot be entered: {e}"
   | .ok () => pure ()
-  for (v, val) in vars do
-    if let some x := val then
-      if !x.isEmpty && !x.startsWith "/" then set v (some (saved / x).toString)
-  let res ← act.toBaseIO
-  for (v, val) in vars do set v val
+  -- From here to the return, every failure is caught, so that the
+  -- directory is returned to whatever happens.
+  let enter : IO (Except String α) := do
+    for (v, val) in vars do
+      if let some x := val then
+        if !x.isEmpty && !x.startsWith "/" then set v (some (saved / x).toString)
+    act
+  let res ← enter.toBaseIO
+  let leave : IO Unit := do for (v, val) in vars do set v val
+  let reset ← leave.toBaseIO
+  let stop (why : String) : IO (Except String α) := do
+    IO.eprintln s!"lean-cc: the replay of {r.path} (compiled in {r.cwd}): {why}; stopping before any other write"
+    IO.Process.exit 1
   match ← (IO.Process.setCurrentDir saved).toBaseIO with
-  | .error e => return .error s!"the driver's working directory {saved} cannot be returned to: {e}"
+  | .error e => return ← stop s!"the driver's working directory {saved} cannot be returned to: {e}"
   | .ok () => pure ()
-  if (← cwdId) != some id then
-    return .error s!"the driver's working directory {saved} was replaced during the replay"
+  let back ← match ← cwdId.toBaseIO with
+    | .ok b => pure b
+    | .error _ => pure none
+  if back != some id then
+    return ← stop s!"the driver's working directory {saved} was replaced during the replay"
+  if let .error e := reset then
+    return ← stop s!"the caller's {", ".intercalate callerDirVars} cannot be set back: {e}"
   match res with
   | .ok x => return x
   | .error e => throw e

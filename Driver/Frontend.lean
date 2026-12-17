@@ -72,12 +72,17 @@ writes nothing, the dependency options and `-save-temps` are refused
 
 A `for` clause 1 may declare only objects with storage class `auto` or
 `register` (C17 6.8.5p3). The frontend rejects an explicit other storage
-class, but it elaborates a function declarator there
-(`for (int f(void); 0;)`) to nothing, so the elaborated loop no longer
-shows it. `lean-cc` rejects it from the syntax tree, before elaboration
-(`forDeclFunctions`, `[stmt.for-decl]`). It does the same for a declarator
-whose type may be a function type through a `typedef` name (by name,
-whatever its scope) or `typeof`.
+class, and a clause 1 that declares no object at all
+(`for (int f(void); 0;)`, through a `typedef` name or `typeof` too:
+`[stmt.for-decl]`, "declares no object"). But it elaborates a function
+declarator beside an object (`for (int x = 0, g(void); ...)`) to the
+object alone, so the elaborated loop no longer shows it. `lean-cc`
+rejects every function declarator there from the syntax tree, before
+elaboration (`forDeclFunctions`, `[stmt.for-decl]`): directly, or whose
+type may be a function type through a `typedef` name (by name, whatever
+its scope) or `typeof`. For the pinned frontend this check decides the
+mixed declarations; the others it sees only behind the frontend's own
+rejection.
 
 The program returned for compilation is the one checked against the slice:
 the elaborated unit without the unused definitions with internal linkage of

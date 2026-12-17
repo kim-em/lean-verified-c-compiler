@@ -1191,11 +1191,14 @@ replay, reads against the process's own directory, so the driver enters
 the recorded directory for the replay and returns afterwards
 (`CUnit.withRecordedCwd`): a directory that cannot be entered is refused;
 a relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes its own
-headers) is read against the driver's directory meanwhile; and a
-driver's directory replaced at its path during the replay (another
-device or inode on return) is refused, so that no later relative path
-(the output, a `-Wl,-Map` file, `--check-image`'s image) is read in
-another directory. The replays run one after the other. The frontend's guard against those two variables
+headers) or `TZDIR` (the time zone database of `__DATE__` and `__TIME__`)
+is read against the driver's directory meanwhile; and if the driver's
+directory cannot be returned to, or was replaced at its path during the
+replay (another device or inode on return), lean-cc stops at once, exit
+status 1, so that no later relative path (the output, a `-Wl,-Map` file,
+a time report, `--check-image`'s image) is read or written in another
+directory. A record's working directory must be absolute
+(`UnitRecord.decode`). The replays run one after the other. The frontend's guard against those two variables
 (`frontendSlice`, which refuses a compile and `--check-image --c-unit`
 while either is set) sees them unset in a replay (`CUnit.replayGetEnv`),
 as its preprocessor does, so a replay is not refused for them.
