@@ -2978,14 +2978,12 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   waits, unless the store is lifted out of it. It is lifted out of an
   operand of an unsequenced operator (`liftThrough`: conversions,
   arithmetic, comparisons, `*`, `&`, members, pointer arithmetic,
-  assignments, `++`/`--`, the parts `__real__` and `__imag__`, and
-  `__builtin_complex`, which is no callee: `u.d = __real__ (u.z = 2.0) +
-  1.0` may store to `u.z` last, `pend_lift_part`,
-  `pend_lift_builtin_complex`) and out of the last operand of `&&`, `||`,
+  assignments, `++`/`--`, and the parts `__real__` and `__imag__`:
+  `u.d = __real__ (u.z = 2.0) + 1.0` may store to `u.z` last,
+  `pend_lift_part`) and out of the last operand of `&&`, `||`,
   `?:` and the comma (`liftSeqd`), after which no sequence point comes.
   It is not lifted out of a call's designator or arguments or a
-  builtin's operands (but `__builtin_complex`'s), which come before
-  the call (6.5.2.2p10), nor out
+  builtin's operands, which come before the call (6.5.2.2p10), nor out
   of the first operand of a sequenced operator, which a sequence point
   follows, nor out of anything else (a compound literal's initialiser,
   `va_arg`, conservatively). So the store is made before that call,
@@ -3069,9 +3067,8 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean`.
   statement expression or atomic operation either, but a compound
   literal's initialisers are looked into, `compound_read_lit`; a
   complex constant has no effect and a part is as its operand, so
-  `u.d += (u.z = 2.0, (double)1.0i)` may read `u.d` first, and
-  `__builtin_complex`, no callee, is as its operands,
-  `early_ok_cplx_const`;
+  `u.d += (u.z = 2.0, (double)1.0i)` may read `u.d` first,
+  `early_ok_cplx_const`, though `__builtin_complex` is a builtin;
   `compound_read_builtin_refused`, `seq_rest_call`). A call it may still
   make does not hold the read back, as the call may not be made
   (`compound_read_cond_call`: `g.c += ((g.i = 2, 0) ? f() : 1)`), but

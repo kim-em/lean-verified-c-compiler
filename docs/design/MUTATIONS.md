@@ -2990,8 +2990,6 @@ definition now after it (`arrayBase`); rerun once, killed in
 | `cx-lift-part` | C/EvalOrder | liftThrough: a pending store is not lifted past `__real__`/`__imag__` | C/SemTestsComplex `pend_lift_part` | not measured |
 | `cx-early-const` | C/EvalOrder | nodeEarlyOk: a complex constant holds back an early compound read | C/SemTestsComplex `early_ok_cplx_const` | not measured |
 | `cx-early-part` | C/EvalOrder | nodeEarlyOk: a complex part holds back an early compound read | C/SemTestsComplex `early_ok_cplx_const` | not measured |
-| `cx-lift-builtin` | C/EvalOrder | liftThrough: a pending store is not lifted past `__builtin_complex` | C/SemTestsComplex `pend_lift_builtin_complex` | not measured |
-| `cx-early-builtin` | C/EvalOrder | nodeEarlyOk: `__builtin_complex` holds back an early compound read | C/SemTestsComplex `early_ok_cplx_const` | not measured |
 | `cx-scale-nan` | C/Complex | cscale: the scaling of double _Complex division multiplies a NaN part too (its sign left to the NaN choice rule) | C/SemTestsComplex `nan_sign_scaled` | not measured |
 | `cx-part-align` | C/Expr | Red.complexPartLoc: the operand need not be aligned for the complex type | C/SemTestsComplex `complexPart_misaligned_ub` | not measured |
 | `cx-volload-clash` | C/Expr | RedUB.volCplxLoad: a volatile complex read against an unsettled write in its designator is not undefined | C/SemTestsComplex `vol_cplx_load_clash_ub` | not measured |

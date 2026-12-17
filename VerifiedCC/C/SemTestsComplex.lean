@@ -2923,26 +2923,15 @@ theorem pend_lift_part (X : Ctx) (imag : Bool) (e : Ast.Expr) (ty : QualType) (s
     Red X (.op (.complexPart imag e) ty [.pend st k]) m (.pend st (.op (.complexPart imag e) ty [k])) m :=
   .pendLift (i := 0) rfl rfl
 
-/-- ... and `__builtin_complex`, which is no callee: in
-`__builtin_complex((x = 1.0), y)` the store to `x` may come after the
-builtin's value. -/
-theorem pend_lift_builtin_complex (X : Ctx) (a b : Ast.Expr) (ty : QualType) (st : PendStore) (k y : RExpr)
-    (m : Mem) :
-    Red X (.op (.builtin .complex #[a, b] "__builtin_complex" false) ty [.pend st k, y]) m
-      (.pend st (.op (.builtin .complex #[a, b] "__builtin_complex" false) ty [k, y])) m :=
-  .pendLift (i := 0) rfl rfl
-
 /-- A complex constant has no effect, so it does not hold back a
 compound assignment's early read (`exprEarlyOk`, `Red.compoundRead`):
 the right operand `(u.z = 2.0, (double)1.0i)` of `u.d += (u.z = 2.0,
 (double)1.0i)` admits the read of `u.d` before the store to `u.z`, so
 `u.d` may become `1.0` as well as `2.0` (6.5.16.2p3). Nor does a part,
-`__real__ z`, of an operand that has none, nor `__builtin_complex`, which
-is no callee, of operands that have none. -/
+`__real__ z`, of an operand that has none. -/
 theorem early_ok_cplx_const :
     exprEarlyOk false (ex (.comma (ex (.assign zLv (ex (.floatConst (.binary64 two64)) dblTy)) cdTy)
       (ex (.conv .cast (ex (.complexConst (.binary64 0) (.binary64 one64)) cdTy) false false) dblTy)) dblTy) = true ∧
-    exprEarlyOk false (ex (.complexPart false zLv) dblTy) = true ∧
-    exprEarlyOk false (ex (.builtin .complex #[zLv, zLv] "__builtin_complex" false) cdTy) = true := ⟨rfl, rfl, rfl⟩
+    exprEarlyOk false (ex (.complexPart false zLv) dblTy) = true := ⟨rfl, rfl⟩
 
 end VerifiedCC.C.SemTestsComplex
