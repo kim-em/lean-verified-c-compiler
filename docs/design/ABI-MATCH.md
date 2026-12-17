@@ -95,7 +95,11 @@ The audit's "bounded stack window" is the restriction of this snapshot to
 - `callOut`: in a `run` state, `pc ∉ ourText`, and `pc` is not the innermost
   call in's `ra`. `load64 rsp = some ra` and the stack bounds hold (needed for
   the pending frame). The label is `.callOut pc (argState s)`. The pending
-  `Ctl.ext sv ra` has no signature slot. Alignment and `df = false` move into
+  `Ctl.ext sv ra dest` has no signature slot. It keeps the call's
+  destination `dest`, a machine fact, so the closed model's `CStep` can
+  still refuse a return from `exit`. After an `atexit` callback, the wait
+  state's `pc` is the callback's return address, so it is no substitute
+  (Codex's ninth review of PR #230). Alignment and `df = false` move into
   `AbiMatch`.
 - `extRet`: as now, labelled `.extRet (retState d') ops`.
 - `callIn`: the environment transfers to any `pc ∈ ourText`, with a return
@@ -505,7 +509,10 @@ label is a `mem` event".
   is the argument's `Val`, converted for the signed/unsigned and
   `void*`/`char*` exceptions. No cursor, a stale token, or no argument left is
   undefined behaviour (C17 7.16.1.1p2).
-- `va_copy(d, s)` makes a new cursor at `d` with `s`'s remaining arguments.
+- `va_copy(d, s)` needs a live cursor at `s`. It installs, together, a new
+  cursor at `d` with `s`'s remaining arguments and a fresh token as `d`'s
+  bytes, so a `va_arg(d, T)` right after it passes the token check (Codex's
+  ninth review of PR #230).
   `va_end(ap)` needs a cursor at the location, live or spent, and removes
   it. A cursor passed to the environment (`vprintf`) becomes *spent* when
   the call returns, whether or not the callee applied `va_arg` to it, so
@@ -519,15 +526,22 @@ label is a `mem` event".
   supports that sequence (Codex's seventh review of PR #230). Whether a
   list can supply another argument and whether it still needs `va_end`
   are tracked separately.
-- **Bytes.** Reading the bytes gives the token, an unspecified value. Writing
-  them, or a `memcpy` copy, leaves no *live* cursor at the destination, so
+- **Bytes.** Reading a `va_list` object's bytes (through `unsigned char *`,
+  `memcpy`, or any lvalue other than the `va_list` itself) is undefined
+  behaviour in the model. On a System V machine the bytes change as
+  `va_arg` advances `gp_offset`, but the token does not, so a program
+  comparing them before and after would observe a difference that no
+  token model could match. This is a documented restriction: C17 7.16
+  makes `va_list` opaque and gives its representation no meaning (Codex's
+  ninth review of PR #230). The environment's reads are matched by
+  projection, below. Writing them, or a `memcpy` copy, leaves no *live* cursor at the destination, so
   a later `va_arg` there is UB. A write invalidates the token but does not
   clear the outstanding `va_end` obligation: the record stays, spent. So
   `vprintf`'s write to `gp_offset` keeps what the following `va_end`
   needs. Copying bytes never creates a record, or an obligation, at a new
   location (Codex's eighth review of PR #230). C17 7.16 makes `va_list` an opaque object type, and
   only `va_copy` copies one. GCC tolerates `memcpy`: a documented "less
-  defined than GCC, as defined as C17" point.
+  defined than GCC" point.
 - **Passing `ap` to our own function:** `void f(va_list ap)` receives a
   pointer, and the cursor is shared. C17 7.16p3 makes the caller's `ap`
   indeterminate after `f` uses `va_arg`. Here it is the advanced cursor: more
@@ -537,8 +551,12 @@ label is a `mem` event".
   type `__va_list_tag *` whose pointee holds a live cursor gives a new
   `AbiVal.vaList (p : BitVec 64) (rest : List AbiVal)`. That is the pointer
   and the remaining arguments as ABI values, so the contract of `vprintf`
-  sees them, and the object is exposed as pointer arguments already are. The
-  case of `AbiMatch` is `VaListAt a.mem p rest`: the 24 bytes at `p` read as
+  sees them, and the object is exposed as pointer arguments already are.
+  `abiTy` classifies `vaList p rest` as a 64-bit INTEGER, a pointer. So
+  `ArgsAt` checks that `p` itself is in that argument's register or stack
+  slot, and only then checks the pointee with `VaListAt a.mem p rest`.
+  Passing the wrong one of two lists fails the first check (Codex's ninth
+  review of PR #230). `VaListAt`: the 24 bytes at `p` read as
   `gp_offset`, `fp_offset`, `overflow_arg_area` and `reg_save_area`, and
   psABI §3.5.7's `va_arg` algorithm, run over `rest`'s classes, reads
   `rest`'s values from `mem`. `vaNext` and `roundUp16` move there from
@@ -553,7 +571,12 @@ label is a `mem` event".
   compared as ordinary `ops`, a correct `vprintf` would be unmatchable, or
   would look like a violation. So, while a call that passed `vaList p rest`
   is pending, `AbiMatch` compares the environment's `ops` *modulo the
-  `va_list`'s footprint*. The footprint is the 24 bytes at `p`, and the
+  `va_list`'s footprint*. Only the machine list is projected. The machine
+  `ops` with their reads in the footprint dropped must equal the C `ops`
+  unchanged. Otherwise a source response could invent a read of a private
+  save-area byte, which makes it `envBad` (`readBad`). If that read were
+  projected out, it would match a conforming machine response, and
+  everything after would be excused (Codex's ninth review of PR #230). The footprint is the 24 bytes at `p`, and the
   save-area and overflow-area bytes `VaListAt` located. This applies to
   every event that reports environment operations during the call:
   `envStep`, a `callIn` (a callback), `exit`, `abort`, and the `extRet`
@@ -641,7 +664,7 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 | A | `Sem/Match.lean` (trusted definitions: `Chop`, `SameBy`, `HasPrefixBy`, `ImprovesBy`, `RefinesBy`, `LblBy`, `BSimBy`) and `Sem/MatchSim.lean` (`BSimBy.refines`, composition lemmas); direct tests in `Sem/MatchTests.lean` (with `Beh.improvesBy_single_iff`). Nothing uses them yet. | defs yes | no |
 | B | `Target/X64/Event.lean` (`X64Event` with `top` and `mainExit`), `Target/X64/Abi.lean` (`AbiMatch`, `EvMatch`, `AccsMatch`, `ArgsAt`, `ArgsInAt` with its `top` bound, `AlOk`, `RetAt`), `C/AbiDomain.lean` (`SigCovered` with its direction), with only the cases that today's `C.Event` and `AbiVal` can state. Tests of `AbiMatch` against classifier examples (6+ args on the stack, `%al`, `__int128`, SSE), and mutants. Not used yet. The `callInUncovered` case, the canonical non-entry payload and `unread` need C's new constructors, so they come in C (Codex's eighth review of PR #230). | yes | no |
 | C | **The switch.** Kim reviews its Correctness.lean diff, so the statement text is kept to the trusted text: the event constructors, `callInUncovered`, the canonical `callIn`, `SigCovered`'s direction, `top`, and the shape rule in the trusted `EnvViolation`. Its "Statement change (needs Kim)" section lists each with a one-line justification. `Open.lean` to machine events, the cuts of §3, `SigCovered` in `EnvViolation`, `callInUncovered`, `AbiVal.unread`, the legacy arity gates off the open link path, Correctness via `RefinesBy`, the emitter setting `%al` before every call (`AlOk` is checked on every call from this PR on; Codex's fifth review of PR #230) with its proof, the emission-proof migration, the Compose/Start migration, test migration, TS/TRUST docs. Volatile per §7 with the table still emitted but unused by the spec. | yes | **yes** |
-| C′ | If they are large, the inner chain's environment-rule preservation proofs (`Proof/Lower/SimEnv` and its counterparts, §11), stacked after C, so Kim's review of C is not buried in proof churn. | no | no |
+| C′ | If they are large, the inner chain's environment-rule preservation proofs (`Proof/Lower/SimEnv` and its counterparts, §11), stacked on C so that Kim's review of C is not buried in proof churn. C and C′ are split for review only and land together: C alone breaks those proofs (Codex's ninth review of PR #230). | no | no |
 | D | `printf` calls (§9). Depends on C only. | intake text | no |
 | E | Volatile table out of the spec into `Backend.X64.Obj` and checked by `ImageCheck` (§7). Depends on C. | yes (removal) | no |
 | F | Abstract `va_list` (§8): Varargs.lean, the Mem field, `internalVa`/`va*` rules, `AbiVal.vaList`, the `VaListAt` case of `AbiMatch`, C-SEMANTICS *Variadic functions*. The intake keeps refusing `va_start`. TRUST.md documents the reads projected out of the environment's operations and the consumption restriction. Depends on C, which switches `Open.lts` to the machine events whose pending `Ctl.ext` frames F's projection reads (Codex's eighth review of PR #230), and on coordination with c17-profile for the Mem field. | yes | no |
