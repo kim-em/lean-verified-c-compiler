@@ -443,28 +443,30 @@ def namesUnit : Mx.Unit where
 #guard ((emit { unitTag := "t" } namesUnit spillAll).toOption.map Obj.labels).any
   fun ls => ls.contains "t.kept" && !ls.contains "t.ghost"
 
-/-- An object of tag `t` defining the label `t.kept` (as `namesUnit`'s
-does), and a foreign-looking `ghost` label elsewhere in its code. -/
-def namesObj : Obj where
-  asm := { sections := [], symbols := [] }
-  checked := by decide
-  sections := [{ kind := .data, start := "t.data", dirs := [⟨.label "t.data", 0⟩, ⟨.label "t.kept", 0⟩] },
-    { kind := .text, start := "t.text", dirs := [⟨.label "ghost", 0⟩] }]
-  defs := []
-  frames := []
-  tag := "t"
+/-- A unit of tag `g` defining an object of external linkage `ghost`: a
+label of that spelling in another unit. -/
+def ghostUnit : Mx.Unit where
+  target := "x86_64-linux"
+  globals := [
+    { name := { name := "ghost", internal := false }, size := 4, align := 4, readOnly := false,
+      init := some #[.int 4 1] }]
+  decls := []
+  funcs := []
 
-/-- **An internal symbol is named only if its unit defines its label**:
-`kept` of unit 0 is `t.kept`; `ghost` of unit 0 has no name although
-`ghost` is a label (C11 6.9p3: an unused internal declaration need not be
-defined); a unit that does not exist names nothing; the external `ghost`
-is `ghost`. -/
-theorem symName_internal_defined :
-    Emit.symName [namesObj] ⟨some 0, "kept"⟩ = some "t.kept" ∧
-      Emit.symName [namesObj] ⟨some 0, "ghost"⟩ = none ∧
-      Emit.symName [namesObj] ⟨some 1, "kept"⟩ = none ∧
-      Emit.symName [namesObj] ⟨none, "ghost"⟩ = some "ghost" := by
-  decide +kernel
+/-! **An internal symbol is named only if its unit defines its label**,
+on the emitted objects of `namesUnit` (tag `t`) and `ghostUnit` (tag
+`g`): `kept` of unit 0 is `t.kept`; `ghost` of unit 0 has no name
+although `ghost` is a label of unit 1 (C11 6.9p3: an unused internal
+declaration need not be defined); a unit that does not exist names
+nothing; the external `ghost` is `ghost`. -/
+#guard match emit { unitTag := "t" } namesUnit spillAll, emit { unitTag := "g" } ghostUnit spillAll with
+  | .ok o0, .ok o1 =>
+    o1.labels.contains "ghost" &&
+    Emit.symName [o0, o1] ⟨some 0, "kept"⟩ == some "t.kept" &&
+      Emit.symName [o0, o1] ⟨some 0, "ghost"⟩ == none &&
+      Emit.symName [o0, o1] ⟨some 2, "kept"⟩ == none &&
+      Emit.symName [o0, o1] ⟨none, "ghost"⟩ == some "ghost"
+  | _, _ => false
 
 /-! A direct call of an external function the unit does not define has a
 declaration of its widths (`callDeclared`, lane A22: `IfaceMx.callDecl`,

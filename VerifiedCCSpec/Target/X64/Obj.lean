@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.Target.X64.Link
 import VerifiedAsm.Program.Check
 import X86Asm.Program.X86
+import X86Asm.Encode.Lower
 
 /-!
 # The compiled unit: the artifact of the totality theorem
@@ -19,6 +20,14 @@ of the asm library's encoding, and its symbol definitions. The model,
 placed at the addresses the linker chose, is our link component
 (`Object.component`); the linked-image check (lane F) compares it with the
 linked bytes.
+
+That the model is the program's is part of the object (`Object.Models`,
+decision 53): each section of the model is the corresponding section of
+the program item by item, each with the size the asm library's encoder
+gives it, and each symbol definition of the model is one of the
+program's symbols. What remains trusted is that the asm library's printer
+and the assembler encode each Kraken directive in that size
+(docs/TRUST.md, *Known weaknesses of the statements*).
 
 This is the object interface of the specification: what the statements
 (`VerifiedCCSpec/Correctness.lean`) say about a compiler's output. The
@@ -46,6 +55,86 @@ structure ObjSection where
   statements' `BasesCover` premise). -/
   align : Nat := 1
 
+/-! ### The model of the program (`Object.Models`) -/
+
+open VerifiedAsm (Item Section SectionName Symbol) in
+section
+
+/-- The size of a directive in the object: an instruction's is the asm
+library's encoding's (near branches), `none` for an instruction it does
+not encode. -/
+def dirSize? : Directive → Option Nat
+  | .instr i => (X86Asm.Encode.encode i .near).toOption.map (·.size)
+  | .label _ => some 0
+  | .byteArray b => some b.size
+  | .word n _ => some n
+
+/-- The model's directive of an item at section offset `pos`: a Kraken
+directive is itself, with its size; zero fill and alignment padding are
+bytes the model does not describe (`Link.blank`). Other items (`.loc`,
+`.cfi`, comments, assembler-filled alignment) have none. -/
+def itemDir (pos : Nat) : Item X86Asm.x86_64 → Option Link.SDir
+  | .kraken d => (dirSize? d).map (⟨d, ·⟩)
+  | .zero n => some (Link.blank n)
+  | .align k .explicit => some (Link.blank ((2 ^ k - pos % 2 ^ k) % 2 ^ k))
+  | _ => none
+
+/-- The model's directives of a section's items, from offset `pos`. -/
+def itemsModel : Nat → List (Item X86Asm.x86_64) → Option (List Link.SDir)
+  | _, [] => some []
+  | pos, it :: its => do
+    let d ← itemDir pos it
+    let ds ← itemsModel (pos + d.size) its
+    return d :: ds
+
+/-- The alignment the assembler gives a section (`sh_addralign`): the
+largest of its alignment items, `1` if none. -/
+def alignOf : List (Item X86Asm.x86_64) → Nat
+  | [] => 1
+  | .align k _ :: its => max (2 ^ k) (alignOf its)
+  | _ :: its => alignOf its
+
+/-- The model's kind of a program section. -/
+def secKind? : SectionName → Option Link.SecKind
+  | .text => some .text
+  | .rodata => some .rodata
+  | .data => some .data
+  | .bss => some .bss
+  | _ => none
+
+/-- A section of the model is the program's section `sec`. -/
+structure ObjSection.Models (s : ObjSection) (sec : Section X86Asm.x86_64) : Prop where
+  kind : secKind? sec.name = some s.kind
+  start : sec.items.head? = some (.kraken (.label s.start))
+  dirs : itemsModel 0 sec.items = some s.dirs
+  align : s.align = alignOf sec.items
+
+/-- A symbol definition of the model is the program's symbol `sym`: its
+name, binding and type, and its size (`.size`), which for a size up to
+an end label is the size of the directives between the two labels. -/
+structure SymDef.Models (sections : List ObjSection) (d : Link.SymDef) (sym : Symbol) : Prop where
+  name : sym.name = d.name
+  binding : sym.binding = if d.weak then .weak else .global
+  type : sym.type = if d.func then .function else .object
+  size : match sym.definition with
+    | some (.atLabel (.bytes n) _) => n = d.size
+    | some (.atLabel (.untilLabel e) _) => ∃ s ∈ sections, ∃ pre mid post,
+        s.dirs = pre ++ ⟨.label d.name, 0⟩ :: mid ++ ⟨.label e, 0⟩ :: post ∧ (mid.map (·.size)).sum = d.size
+    | _ => False
+
+/-- **The model is the program's** (decision 53): the sections are the
+program's, in order, and the symbol definitions are exactly its defined
+symbols of non-local binding. -/
+structure Object.Models (asm : VerifiedAsm.Program X86Asm.x86_64) (sections : List ObjSection)
+    (defs : List Link.SymDef) : Prop where
+  length : sections.length = asm.sections.length
+  secs : ∀ p ∈ sections.zip asm.sections, ObjSection.Models p.1 p.2
+  syms : ∀ d ∈ defs, ∃ sym ∈ asm.symbols, SymDef.Models sections d sym
+  globals : ∀ sym ∈ asm.symbols, sym.binding ≠ .local → sym.definition.isSome →
+    ∃ d ∈ defs, d.name = sym.name
+
+end
+
 /-- A compiled unit, as the statements see it. -/
 structure Object where
   /-- The assembly program the asm library prints. -/
@@ -56,6 +145,8 @@ structure Object where
   sections : List ObjSection
   /-- The unit's symbol definitions with their binding, kind and size. -/
   defs : List Link.SymDef
+  /-- The sections and definitions are the program's (`Object.Models`). -/
+  models : VerifiedCC.Backend.X64.Object.Models asm sections defs
   /-- The objects the unit defines or declares that are not read-only
   (`Lc.Global.readOnly`), by label, with their sizes: the link keeps them
   out of the read-only data (`Link.Component.writable`). -/

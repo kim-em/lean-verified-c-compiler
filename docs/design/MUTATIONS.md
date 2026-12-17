@@ -3803,3 +3803,31 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 | `extdef-byval-complete` | C/Step | ExtDefOK: by-value parameters need not be complete | C/SemTestsExtDef `ext_def_incomplete_param` | not measured |
 | `extdef-ret-complete` | C/Step | ExtDefOK: a structure or union result need not be complete | C/SemTestsExtDef `ext_def_incomplete_ret` | not measured |
 | `extdef-enum-complete` | C/Step | byValComplete: an enumerated type need not be complete | C/SemTestsExtDef `ext_def_incomplete_enum` | not measured |
+
+## Decision 53, item 3: the model is the program's
+
+`Object.Models` (`Target/X64/Obj.lean`) states that an object's model
+(`sections`, `defs`) is its asm program's. One mutation per clause, each
+run once (`scripts/mutation_check.py`, `LAKE_ARTIFACT_CACHE=false`) and
+killed by the named test of `VerifiedCC/Target/ObjModelsTests.lean`.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `m53-dirsize-instr` | Target/X64/Obj | dirSize?: every instruction has size 0, not its encoding's | Target/ObjModelsTests `instr_size` | not measured |
+| `m53-itemdir-align` | Target/X64/Obj | itemDir: alignment padding is empty | Target/ObjModelsTests `align_pad` | not measured |
+| `m53-itemdir-other` | Target/X64/Obj | itemDir: an item with no model directive (a comment, `.loc`, `.cfi`) is an empty one | Target/ObjModelsTests `comment_none` | not measured |
+| `m53-alignof` | Target/X64/Obj | alignOf: alignment items are ignored, so every section has alignment 1 | Target/ObjModelsTests `alignOf_max` | not measured |
+| `m53-sec-kind` | Target/X64/Obj | ObjSection.Models: the kind is not the program section's | Target/ObjModelsTests `kind_rejected` | not measured |
+| `m53-sec-start` | Target/X64/Obj | ObjSection.Models: the section need not open with its start label | Target/ObjModelsTests `start_rejected` | not measured |
+| `m53-sec-dirs` | Target/X64/Obj | ObjSection.Models: the directives are not the items' | Target/ObjModelsTests `dirs_rejected` | not measured |
+| `m53-sec-align` | Target/X64/Obj | ObjSection.Models: the alignment is not the items' | Target/ObjModelsTests `align_rejected` | not measured |
+| `m53-sym-name` | Target/X64/Obj | SymDef.Models: the symbol's name is not the definition's | Target/ObjModelsTests `name_rejected` | not measured |
+| `m53-sym-binding` | Target/X64/Obj | SymDef.Models: the symbol's binding is not the definition's | Target/ObjModelsTests `binding_rejected` | not measured |
+| `m53-sym-type` | Target/X64/Obj | SymDef.Models: the symbol's type is not the definition's | Target/ObjModelsTests `type_rejected` | not measured |
+| `m53-sym-bytes` | Target/X64/Obj | SymDef.Models: a symbol's byte size is not the definition's | Target/ObjModelsTests `bytes_rejected` | not measured |
+| `m53-sym-until` | Target/X64/Obj | SymDef.Models: a size up to an end label needs no end label | Target/ObjModelsTests `until_rejected` | not measured |
+| `m53-sym-until-size` | Target/X64/Obj | SymDef.Models: a size up to an end label is not the size between the labels | Target/ObjModelsTests `until_size_rejected` | not measured |
+| `m53-obj-length` | Target/X64/Obj | Object.Models: the model may have fewer sections than the program | Target/ObjModelsTests `length_rejected` | not measured |
+| `m53-obj-secs` | Target/X64/Obj | Object.Models: the sections are not the program's | Target/ObjModelsTests `secs_rejected` | not measured |
+| `m53-obj-syms` | Target/X64/Obj | Object.Models: a definition need not be a symbol of the program | Target/ObjModelsTests `syms_rejected` | not measured |
+| `m53-obj-globals` | Target/X64/Obj | Object.Models: a defined global symbol of the program need not be a definition | Target/ObjModelsTests `globals_rejected` | not measured |

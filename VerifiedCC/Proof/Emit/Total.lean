@@ -29,9 +29,9 @@ theorem emit_ok_iff (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
   simp only []
   by_cases h : (emitUnit o u alloc).asm.check.isEmpty = true
   · rw [dite_eq_left h]
-    cases hc : unitChecks u (emitUnit o u alloc).sections
-    · simp
-    · simp [h]
+    by_cases hc : unitChecks u (emitUnit o u alloc).sections = true
+    · rw [dite_eq_left hc]; simp [h, hc]
+    · rw [dite_eq_right hc]; simp [hc]
   · rw [dite_eq_right h]
     exact ⟨fun ⟨_, h'⟩ => (by cases h'), fun h' => absurd h'.1 h⟩
 

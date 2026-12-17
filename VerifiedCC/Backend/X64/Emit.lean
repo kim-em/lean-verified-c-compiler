@@ -312,14 +312,296 @@ def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
   u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (callDeclared u)) &&
   u.funcs.all (fun f => f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt))
 
+/-! ### The model is the program's (`Object.Models`)
+
+Both come from the same items (`EItem.lower`), so the model's directives
+are the program's (`lower_model`, given that every instruction encodes,
+which `unitChecks`' `dirPlaceable` checks), its sections' alignments the
+largest of their alignment items (`secAlign_eq`), and its symbol
+definitions the program's global symbols (`emitUnit_models`). -/
+
+section Models
+
+theorem dirSize?_of_placeable {d : Directive} (h : dirPlaceable ⟨d, dirSize d⟩ = true) :
+    dirSize? d = some (dirSize d) := by
+  cases d with
+  | instr i =>
+    simp only [dirPlaceable, dirSize, instrSize] at h
+    simp only [dirSize?, dirSize, instrSize]
+    cases he : X86Asm.Encode.encode i .near with
+    | ok f => rfl
+    | error _ => simp [he] at h
+  | label _ => rfl
+  | byteArray _ => rfl
+  | word _ _ => rfl
+
+theorem lower_model : ∀ (pos : Nat) (es : List EItem),
+    (∀ d ∈ (EItem.lower pos es).2, dirPlaceable d = true) →
+    itemsModel pos (EItem.lower pos es).1 = some (EItem.lower pos es).2
+  | _, [], _ => rfl
+  | pos, e :: es, h => by
+    cases e with
+    | dir d =>
+      have h1 := dirSize?_of_placeable (h _ (List.mem_cons_self ..))
+      have ih := lower_model (pos + dirSize d) es (fun x hx => h x (List.mem_cons_of_mem _ hx))
+      simp [EItem.lower, itemsModel, itemDir, h1, ih]
+    | zero n =>
+      have ih := lower_model (pos + n) es (fun x hx => h x (List.mem_cons_of_mem _ hx))
+      simp [EItem.lower, itemsModel, itemDir, ih, Link.blank]
+    | align k =>
+      have ih := lower_model (pos + (2 ^ k - pos % 2 ^ k) % 2 ^ k) es
+        (fun x hx => h x (List.mem_cons_of_mem _ hx))
+      simp [EItem.lower, itemsModel, itemDir, ih, Link.blank]
+
+/-- The largest alignment of a list of items, `1` if none. -/
+def EItem.alignOf : List EItem → Nat
+  | [] => 1
+  | .align k :: es => max (2 ^ k) (EItem.alignOf es)
+  | _ :: es => EItem.alignOf es
+
+theorem alignOf_lower : ∀ (pos : Nat) (es : List EItem), alignOf (EItem.lower pos es).1 = EItem.alignOf es
+  | _, [] => rfl
+  | pos, e :: es => by
+    cases e with
+    | dir d => simp [EItem.lower, alignOf, EItem.alignOf, alignOf_lower]
+    | zero n => simp [EItem.lower, alignOf, EItem.alignOf, alignOf_lower]
+    | align k => simp [EItem.lower, alignOf, EItem.alignOf, alignOf_lower]
+
+theorem EItem.one_le_alignOf : ∀ es : List EItem, 1 ≤ EItem.alignOf es
+  | [] => Nat.le_refl _
+  | .align _ :: es => Nat.le_trans (EItem.one_le_alignOf es) (Nat.le_max_right _ _)
+  | .dir _ :: es | .zero _ :: es => EItem.one_le_alignOf es
+
+theorem EItem.alignOf_append : ∀ xs ys : List EItem,
+    EItem.alignOf (xs ++ ys) = max (EItem.alignOf xs) (EItem.alignOf ys)
+  | [], ys => by have := EItem.one_le_alignOf ys; simp [EItem.alignOf]; omega
+  | .align k :: xs, ys => by simp [EItem.alignOf, EItem.alignOf_append xs ys] <;> omega
+  | .dir _ :: xs, ys | .zero _ :: xs, ys => by simp [EItem.alignOf, EItem.alignOf_append xs ys]
+
+theorem EItem.alignOf_of_noAlign : ∀ es : List EItem, (∀ e ∈ es, ∀ k, e ≠ .align k) → EItem.alignOf es = 1
+  | [], _ => rfl
+  | .align k :: _, h => absurd rfl (h _ (List.mem_cons_self ..) k)
+  | .dir _ :: es, h | .zero _ :: es, h =>
+    EItem.alignOf_of_noAlign es fun e he => h e (List.mem_cons_of_mem _ he)
+
+theorem alignOf_emitGlobal (o : Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array CFrontend.Ast.DataItem)
+    (bss : Bool) : EItem.alignOf (emitGlobal o u g items bss) = 2 ^ Nat.log2 g.align := by
+  have hb : EItem.alignOf ((if bss then [EItem.zero ((items.toList.map DataItem.size).sum)]
+      else items.toList.map (dataItem o u)) ++
+      (if (items.toList.map DataItem.size).sum < g.size then
+        [EItem.zero (g.size - (items.toList.map DataItem.size).sum)] else [])) = 1 := by
+    apply EItem.alignOf_of_noAlign
+    intro e he k
+    simp only [List.mem_append] at he
+    rcases he with he | he
+    · split at he
+      · simp at he; subst he; nofun
+      · obtain ⟨i, -, rfl⟩ := List.mem_map.mp he
+        cases i <;> simp [dataItem] <;> split <;> nofun
+    · split at he
+      · simp at he; subst he; nofun
+      · simp at he
+  have hp : 1 ≤ 2 ^ Nat.log2 g.align := Nat.one_le_two_pow
+  simp only [emitGlobal, List.cons_append, List.nil_append, EItem.alignOf] at hb ⊢
+  rw [hb]; omega
+
+theorem foldl_max_eq {α : Type} (f : α → Nat) :
+    ∀ (l : List α) (m : Nat), 1 ≤ m → l.foldl (fun a x => max a (f x)) m = max m (l.foldr (fun x a => max (f x) a) 1)
+  | [], m, h => by simp; omega
+  | x :: l, m, h => by
+    simp only [List.foldl_cons, List.foldr_cons]
+    rw [foldl_max_eq f l _ (Nat.le_trans h (Nat.le_max_left _ _))]
+    omega
+
+theorem alignOf_flatMap_emitGlobal (o : Opts) (u : Mx.Unit) (bss : Bool) :
+    ∀ L : List (Lc.Global × Array CFrontend.Ast.DataItem × Link.SecKind),
+      EItem.alignOf (L.flatMap fun x => emitGlobal o u x.1 x.2.1 bss) =
+        (L.map (·.1)).foldr (fun g a => max (2 ^ Nat.log2 g.align) a) 1
+  | [] => rfl
+  | x :: L => by
+    rw [List.flatMap_cons, EItem.alignOf_append, alignOf_emitGlobal, alignOf_flatMap_emitGlobal o u bss L]
+    rfl
+
+theorem defined_filter_map (u : Mx.Unit) (k : Link.SecKind) :
+    ((u.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
+      (·.2.2 == k)).map (·.1) =
+    u.globals.filter fun g => g.init.any fun items => globalKind g items == k := by
+  induction u.globals with
+  | nil => rfl
+  | cons g gs ih =>
+    cases hi : g.init with
+    | none => simp [hi, ih]
+    | some items =>
+      by_cases hk : globalKind g items = k
+      · simp [hi, hk, ih]
+      · simp [hi, hk, ih]
+
+/-- **A section's alignment is its items'.** -/
+theorem one_le_foldr_max {α : Type} (f : α → Nat) : ∀ l : List α, 1 ≤ l.foldr (fun x a => max (f x) a) 1
+  | [] => Nat.le_refl _
+  | _ :: l => Nat.le_trans (one_le_foldr_max f l) (Nat.le_max_right _ _)
+
+theorem secAlign_eq (o : Opts) (u : Mx.Unit) (k : Link.SecKind) (bss : Bool) :
+    secAlign u k = EItem.alignOf (((u.globals.filterMap fun g => g.init.map fun items =>
+      (g, items, globalKind g items)).filter (·.2.2 == k)).flatMap fun x => emitGlobal o u x.1 x.2.1 bss) := by
+  rw [alignOf_flatMap_emitGlobal, defined_filter_map, secAlign, foldl_max_eq _ _ _ (Nat.le_refl _)]
+  have := one_le_foldr_max (fun g : Lc.Global => 2 ^ Nat.log2 g.align)
+    (u.globals.filter fun g => g.init.any fun items => globalKind g items == k)
+  omega
+
+theorem emitFunc_shape (o : Opts) (fi : Nat) (f : Mx.Func) (a : Assignment) :
+    ∃ X, emitFunc o fi f a = .label (symLabel o f.name) :: X ++ [.label (endLabel o fi)] := by
+  unfold emitFunc
+  dsimp only
+  exact ⟨_, rfl⟩
+
+theorem lower_ofCode_snd : ∀ (pos : Nat) (c : Code),
+    (EItem.lower pos (EItem.ofCode c)).2 = c.map fun d => ⟨d, dirSize d⟩
+  | _, [] => rfl
+  | pos, d :: c => by
+    have ih := lower_ofCode_snd (pos + dirSize d) c
+    simp only [EItem.ofCode] at ih ⊢
+    simp [EItem.lower, ih]
+
+theorem mem_zip_map {α β γ : Type} (F : α → β) (G : α → γ) :
+    ∀ (l : List α) (p : β × γ), p ∈ (l.map F).zip (l.map G) → ∃ x ∈ l, p = (F x, G x)
+  | [], _, h => nomatch h
+  | x :: l, p, h => by
+    simp only [List.map_cons, List.zip_cons_cons, List.mem_cons] at h
+    rcases h with rfl | h
+    · exact ⟨x, List.mem_cons_self .., rfl⟩
+    · obtain ⟨y, hy, rfl⟩ := mem_zip_map F G l p h
+      exact ⟨y, List.mem_cons_of_mem _ hy, rfl⟩
+
+theorem secAlign_text (u : Mx.Unit) : secAlign u .text = 1 := by
+  unfold secAlign
+  rw [List.filter_eq_nil_iff.mpr]
+  · rfl
+  intro g _
+  cases g.init with
+  | none => simp
+  | some items =>
+    simp only [Option.any_some, beq_iff_eq]
+    unfold globalKind; split
+    · simp
+    · split <;> simp
+
+theorem alignOf_ofCode (c : Code) : EItem.alignOf (EItem.ofCode c) = 1 :=
+  EItem.alignOf_of_noAlign _ fun e he k => by
+    obtain ⟨d, -, rfl⟩ := List.mem_map.mp he; nofun
+
+
+theorem emitUnit_secs (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
+    (h : unitChecks u (emitUnit o u alloc).sections = true) :
+    ∀ p ∈ (emitUnit o u alloc).sections.zip (emitUnit o u alloc).asm.sections, ObjSection.Models p.1 p.2 := by
+  simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨-, hb⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
+  intro p hp
+  simp only [emitUnit, List.map_map] at hp hb
+  obtain ⟨x, hx, rfl⟩ := mem_zip_map _ _ _ p hp
+  have hpl := hb _ (List.mem_map_of_mem hx)
+  obtain ⟨k, es⟩ := x
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · cases k <;> rfl
+  · simp [EItem.lower]; rfl
+  · exact lower_model 0 _ hpl
+  · simp only [Function.comp, alignOf_lower]
+    simp only [EItem.alignOf]
+    simp only [List.mem_filter, List.mem_cons, List.mem_nil_iff, or_false] at hx
+    rcases hx.1 with h | h | h | h <;> cases h
+    · rw [secAlign_text]
+      refine (EItem.alignOf_of_noAlign _ fun e he k' => ?_).symm
+      obtain ⟨_, -, he⟩ := List.mem_flatMap.mp he
+      obtain ⟨d, -, rfl⟩ := List.mem_map.mp he; nofun
+    · exact secAlign_eq o u _ _
+    · exact secAlign_eq o u _ _
+    · exact secAlign_eq o u _ _
+
+theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    ∀ d ∈ (emitUnit o u alloc).defs, ∃ sym ∈ (emitUnit o u alloc).asm.symbols,
+      SymDef.Models (emitUnit o u alloc).sections d sym := by
+  intro d hd
+  simp only [emitUnit, List.mem_append, List.mem_map, List.mem_filter] at hd
+  rcases hd with ⟨⟨f, c⟩, ⟨hfc, hint⟩, rfl⟩ | ⟨⟨g, items, k⟩, ⟨hg, hint⟩, rfl⟩
+  · obtain ⟨⟨f', fi⟩, hfi, he⟩ := hfc
+    simp only [Prod.mk.injEq] at he; obtain ⟨rfl, rfl⟩ := he
+    simp only [Bool.not_eq_true'] at hint
+    have hname : symLabel o f'.name = f'.name.name := by simp [symLabel, hint]
+    refine ⟨(⟨symLabel o f'.name, X64.binding f'.name, .default, .function,
+      some (.atLabel (.untilLabel (endLabel o fi)))⟩ : VerifiedAsm.Symbol), ?_, hname, by simp [binding, hint], rfl, ?_⟩
+    · simp only [emitUnit, List.mem_append, List.mem_map]
+      exact Or.inl (Or.inl (Or.inl ⟨(f', fi), hfi, rfl⟩))
+    · obtain ⟨X, hX⟩ := emitFunc_shape o fi f' (alloc f')
+      let codes := u.funcs.zipIdx.map fun x => (x.1, emitFunc o x.2 x.1 (alloc x.1))
+      have hmem : (f', emitFunc o fi f' (alloc f')) ∈ codes := List.mem_map.mpr ⟨(f', fi), hfi, rfl⟩
+      obtain ⟨A, B, hAB⟩ := List.append_of_mem hmem
+      let text := codes.flatMap fun x => EItem.ofCode x.2
+      have htext : EItem.dir (.label (startLabel o .text)) :: text =
+          EItem.ofCode (.label (startLabel o .text) :: codes.flatMap (·.2)) := by
+        simp [text, EItem.ofCode, List.map_flatMap]
+      refine ⟨⟨.text, startLabel o .text, (EItem.lower 0 (.dir (.label (startLabel o .text)) :: text)).2,
+        secAlign u .text⟩, ?_, ?_⟩
+      · simp only [emitUnit, List.map_map, List.mem_map]
+        refine ⟨(.text, text), List.mem_filter.mpr ⟨List.mem_cons_self .., ?_⟩, rfl⟩
+        simp only [text, hAB, hX, List.flatMap_append, List.flatMap_cons, EItem.ofCode]
+        simp
+      · refine ⟨((.label (startLabel o .text) :: A.flatMap (·.2)).map fun d => ⟨d, dirSize d⟩),
+          X.map (fun d => ⟨d, dirSize d⟩), (B.flatMap (·.2)).map (fun d => ⟨d, dirSize d⟩), ?_, ?_⟩
+        · simp only []
+          rw [htext, lower_ofCode_snd, hAB]
+          simp [hX, hname, dirSize]
+        · simp [hX, Function.comp_def, show ∀ l, dirSize (.label l) = 0 from fun _ => rfl]
+  · obtain ⟨g', hg', he⟩ := List.mem_filterMap.mp hg
+    cases hi : g'.init with
+    | none => simp [hi] at he
+    | some its =>
+      simp only [hi, Option.map_some, Option.some.injEq, Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl, rfl⟩ := he
+      simp only [Bool.not_eq_true'] at hint
+      refine ⟨(⟨symLabel o g'.name, X64.binding g'.name, .default, .object,
+        some (.atLabel (.bytes g'.size) (Nat.log2 g'.align))⟩ : VerifiedAsm.Symbol), ?_,
+        by simp [symLabel, hint], by simp [binding, hint], rfl, rfl⟩
+      simp only [emitUnit, List.mem_append, List.mem_map]
+      exact Or.inl (Or.inl (Or.inr ⟨(g', its, globalKind g' its), hg, rfl⟩))
+
+theorem emitUnit_globals (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    ∀ sym ∈ (emitUnit o u alloc).asm.symbols, sym.binding ≠ .local → sym.definition.isSome →
+      ∃ d ∈ (emitUnit o u alloc).defs, d.name = sym.name := by
+  intro sym hs hb hd
+  simp only [emitUnit, List.mem_append, List.mem_map] at hs ⊢
+  rcases hs with ((⟨⟨f, fi⟩, hfi, rfl⟩ | ⟨⟨g, items, k⟩, hg, rfl⟩) | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩
+  · have hint : f.name.internal = false := by
+      cases h : f.name.internal <;> simp_all [binding]
+    refine ⟨_, Or.inl ⟨(f, emitFunc o fi f (alloc f)), List.mem_filter.mpr
+      ⟨List.mem_map.mpr ⟨(f, fi), hfi, rfl⟩, by simp [hint]⟩, rfl⟩, ?_⟩
+    simp [symLabel, hint]
+  · have hint : g.name.internal = false := by
+      cases h : g.name.internal <;> simp_all [binding]
+    refine ⟨_, Or.inr ⟨(g, items, k), List.mem_filter.mpr ⟨hg, by simp [hint]⟩, rfl⟩, ?_⟩
+    simp [symLabel, hint]
+  · exact absurd rfl hb
+  · simp at hd
+
+/-- **The emitted model is the emitted program's.** -/
+theorem emitUnit_models (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
+    (h : unitChecks u (emitUnit o u alloc).sections = true) :
+    Object.Models (emitUnit o u alloc).asm (emitUnit o u alloc).sections (emitUnit o u alloc).defs where
+  length := by simp [emitUnit]
+  secs := emitUnit_secs o u alloc h
+  syms := emitUnit_syms o u alloc
+  globals := emitUnit_globals o u alloc
+
+end Models
+
 /-- Emit one unit. The error branches: the asm library's checker
 rejects the program (`emit_check`: never, on an `Mx.Ok` unit), or the
 unit fails `unitChecks`. -/
 def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except CompileError Obj :=
   let e := emitUnit o u alloc
   if h : e.asm.check.isEmpty = true then
-    if unitChecks u e.sections then
-      .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, frames := e.frames,
+    if hu : unitChecks u e.sections = true then
+      .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs, models := emitUnit_models o u alloc hu,
+            frames := e.frames,
             tag := o.unitTag, writable := e.writable }
     else
       .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most six arguments, declarations of at most six parameters, object alignments, declared calls, no floating signature)")

@@ -1,0 +1,122 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.Target.X64.Obj
+
+/-!
+# Tests of `Object.Models`: the model is the program's
+
+Regression tests of the specification's relation between an object's
+asm program and its model (`VerifiedCCSpec/Target/X64/Obj.lean`,
+decision 53): each clause rejects a model that differs from the program
+in what that clause states (the `m53-*` mutations,
+docs/design/MUTATIONS.md). The emitted units satisfy it by
+`emitUnit_models` (`Backend/X64/Emit.lean`).
+-/
+
+namespace VerifiedCC.Target.ObjModelsTests
+
+open VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
+open VerifiedAsm (Item Section Symbol)
+
+/-- `ret`, one byte (`c3`). -/
+def retD : Directive := .instr (.regular .W64 .W64 .ret false)
+
+/-! ## The items -/
+
+/-- An instruction has the size of its encoding. -/
+theorem instr_size : (itemsModel 0 [.kraken retD]).map (·.map (·.size)) = some [1] := by decide +kernel
+
+/-- Alignment padding reaches the next multiple: 7 bytes from offset 1 to 8. -/
+theorem align_pad : (itemsModel 1 [.align 3 .explicit]).map (·.map (·.size)) = some [7] := by decide
+
+/-- An item without a model directive (a comment) has no model. -/
+theorem comment_none : (itemsModel 0 [.comment "x"]).isNone = true := rfl
+
+/-- A section's alignment is its largest alignment item's. -/
+theorem alignOf_max : alignOf [.kraken (.label "a"), .align 4 .explicit, .align 2 .explicit] = 16 := rfl
+
+/-! ## A section -/
+
+def secA : Section X86Asm.x86_64 :=
+  { name := .data, items := [.kraken (.label "s"), .kraken (.byteArray ⟨#[1]⟩)] }
+
+def objA : ObjSection :=
+  { kind := .data, start := "s", dirs := [⟨.label "s", 0⟩, ⟨.byteArray ⟨#[1]⟩, 1⟩], align := 1 }
+
+theorem secA_models : objA.Models secA := ⟨rfl, rfl, rfl, rfl⟩
+
+theorem kind_rejected : ¬ ({ objA with kind := .text } : ObjSection).Models secA :=
+  fun h => by have := h.kind; simp [secA, secKind?] at this
+
+theorem start_rejected : ¬ ({ objA with start := "t" } : ObjSection).Models secA :=
+  fun h => by have := h.start; simp [secA] at this
+
+theorem dirs_rejected :
+    ¬ ({ objA with dirs := [⟨.label "s", 0⟩] } : ObjSection).Models secA :=
+  fun h => by have := h.dirs; simp [secA, itemsModel, itemDir, dirSize?] at this
+
+theorem align_rejected : ¬ ({ objA with align := 2 } : ObjSection).Models secA :=
+  fun h => by have := h.align; simp [secA, alignOf] at this
+
+/-! ## A symbol definition -/
+
+def defF : Link.SymDef := { name := "f", func := true, size := 4 }
+
+def symF (n : String) (b : VerifiedAsm.Binding) (t : VerifiedAsm.SymType)
+    (d : Option VerifiedAsm.Definition) : Symbol :=
+  ⟨n, b, .default, t, d⟩
+
+theorem name_rejected : ¬ SymDef.Models [] defF (symF "g" .global .function (some (.atLabel (.bytes 4)))) :=
+  fun h => by have := h.name; simp [symF, defF] at this
+
+theorem binding_rejected : ¬ SymDef.Models [] defF (symF "f" .local .function (some (.atLabel (.bytes 4)))) :=
+  fun h => by have := h.binding; simp [symF, defF] at this
+
+theorem type_rejected : ¬ SymDef.Models [] defF (symF "f" .global .object (some (.atLabel (.bytes 4)))) :=
+  fun h => by have := h.type; simp [symF, defF] at this
+
+theorem bytes_rejected : ¬ SymDef.Models [] defF (symF "f" .global .function (some (.atLabel (.bytes 3)))) :=
+  fun h => by have := h.size; simp [symF, defF] at this
+
+/-- A size up to an end label needs the end label after the symbol's. -/
+theorem until_rejected :
+    ¬ SymDef.Models [{ kind := .text, start := "f", dirs := [⟨.label "f", 0⟩] }] defF
+      (symF "f" .global .function (some (.atLabel (.untilLabel "e")))) := fun h => by
+  obtain ⟨s, hs, pre, mid, post, hd, -⟩ := h.size
+  simp only [List.mem_singleton] at hs; subst hs
+  have := congrArg List.length hd
+  simp at this; omega
+
+/-- A size up to an end label is the size between the labels. -/
+theorem until_size_rejected :
+    ¬ SymDef.Models [{ kind := .text, start := "f", dirs := [⟨.label "f", 0⟩, ⟨.label "e", 0⟩] }]
+      { defF with size := 1 } (symF "f" .global .function (some (.atLabel (.untilLabel "e")))) := fun h => by
+  obtain ⟨s, hs, pre, mid, post, hd, hsum⟩ := h.size
+  simp only [List.mem_singleton] at hs; subst hs
+  have := congrArg List.length hd
+  simp at this
+  have hm : mid = [] := List.eq_nil_of_length_eq_zero (by omega)
+  subst hm; simp at hsum
+
+/-! ## An object -/
+
+def asmA : VerifiedAsm.Program X86Asm.x86_64 := { sections := [secA], symbols := [] }
+
+theorem length_rejected : ¬ Object.Models asmA [] [] :=
+  fun h => by have := h.length; simp [asmA] at this
+
+theorem secs_rejected : ¬ Object.Models asmA [{ objA with kind := .text }] [] :=
+  fun h => kind_rejected (h.secs ({ objA with kind := .text }, secA) (by simp [asmA]))
+
+theorem syms_rejected : ¬ Object.Models asmA [objA] [{ name := "s", func := false, size := 1 }] :=
+  fun h => by obtain ⟨_, hs, -⟩ := h.syms _ (List.mem_singleton_self _); simp [asmA] at hs
+
+theorem globals_rejected :
+    ¬ Object.Models { asmA with symbols := [symF "s" .global .object (some (.atLabel (.bytes 1)))] } [objA] [] :=
+  fun h => by
+    obtain ⟨_, hd, -⟩ := h.globals _ (List.mem_singleton_self _) (by simp [symF]) (by simp [symF])
+    simp at hd
+
+end VerifiedCC.Target.ObjModelsTests

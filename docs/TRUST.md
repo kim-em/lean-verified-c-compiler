@@ -37,7 +37,8 @@ and the target's events still use), the x86-64 target model
 `Open.lean`, the first target instance), the intake's acceptance
 predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
 `Scoped`), the object interface (`Target/X64/Obj.lean`: `Object`,
-`ObjSection`, `Object.component`; `Compile/Error.lean`: `Opts`,
+`ObjSection`, `Object.component`, and `Object.Models`, which relates an
+object's model to its asm program; `Compile/Error.lean`: `Opts`,
 `CompileError`) and the statements (`Correctness.lean`). The library
 imports nothing from the compiler, the proofs, the driver or the tests:
 `scripts/spec-imports.sh` (run by `scripts/audit.sh` and `tests/run.sh`)
@@ -105,7 +106,12 @@ C source, one trusts:
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
-  `emitText` returns assembles to `Object.asm`'s code and data);
+  `emitText` returns assembles to `Object.asm`'s code and data) and its
+  encoder's sizes: `Object.Models` makes the model the theorems see
+  (`Object.sections`, `Object.defs`) the program's, item by item, with
+  each instruction's size the encoder's near form (`dirSize?`), so what is
+  trusted is that the printer and the host assembler encode each Kraken
+  directive of `Object.asm` as that directive, in that size;
 - the driver's IO: that `compileToAsm` writes the text `emitText`
   returns (a reference check sees no data flow: an emission path that
   ran `emitText` aside and wrote other text would pass it, and
@@ -185,10 +191,23 @@ published, would weaken the check without failing it.
 **Known weaknesses of the statements** (PR #96's second review; a
 follow-up issue). Both predate the specification library:
 - an `Object`'s `asm` (what the asm library prints and the driver
-  assembles) and its `sections` (what the target semantics and the
-  theorems see) are not stated to be the same code and data
-  (`VerifiedCCSpec/Target/X64/Obj.lean`): that they agree is trusted,
-  and checked only by the linked-image check, on the links it covers;
+  assembles) and its model (`sections` and `defs`, what the target
+  semantics and the theorems see) are stated to be the same code, data
+  and symbols (`Object.Models`, `VerifiedCCSpec/Target/X64/Obj.lean`,
+  decision 53): each model section is the program section of the same
+  index, of the same kind, opened by its start label, with the model
+  directive of each item (a Kraken directive is itself, in its encoded
+  size; zero fill and alignment padding are `Link.blank`; any other item
+  refuses the object) and the largest alignment of its items; each
+  symbol definition is a symbol of the program of the same name,
+  binding, type and size (a function's size the size between its label
+  and its end label), and every defined symbol of non-local binding is
+  one. What remains is not in the statements: that the printer and the
+  assembler turn each directive into bytes that decode to it, in the
+  encoder's size, and give each symbol its table entry (no `.size` or
+  binding error). The linked-image check checks this on the links it
+  covers. The symbols' visibility (always default) and the program's
+  `.file` table are not related;
 - the totality statement (`TotalStatement`, `Correctness.lean`) asks
   only that the compiler returns an object, not that the object links:
   a compiler whose objects never link would satisfy it.
