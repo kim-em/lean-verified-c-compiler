@@ -642,9 +642,11 @@ def probePrereqs (r : String) : Option String :=
   -- twenty-seventh reviews).
   let rec go : List Char → List Char → Option (List Char)
     | o, '\\' :: _ :: cs => go o cs
-    | o, '$' :: '$' :: cs => go o cs
     | o, '$' :: '(' :: cs => go (')' :: o) cs
     | o, '$' :: '{' :: cs => go ('}' :: o) cs
+    -- `$$`, and a one-character reference (`$:`, `$@`; #187's
+    -- twenty-eighth review).
+    | o, '$' :: _ :: cs => go o cs
     | c :: o, d :: cs =>
       if d == c then go o cs
       else if (c == ')' && d == '(') || (c == '}' && d == '{') then go (c :: c :: o) cs
@@ -657,19 +659,24 @@ def probePrereqs (r : String) : Option String :=
 /-- gcc's `-dM` dump with the line breaks inside its comments (kept by
 `-CC`; a carriage return too) made spaces, so that each definition is
 one line (#187's twenty-second review). A literal ends at its line's
-end. `c23` as in `litStep`. -/
-def joinCommentLines (c23 : Bool) (s : String) : String := String.ofList (go 0 false false s.toList)
+end. `c23` as in `litStep`. Fuel: the text's length, one character or
+more a step. -/
+def joinCommentLines (c23 : Bool) (s : String) : String := String.ofList (go (s.length + 1) 0 false false s.toList)
 where
   /-- `st`: 0 in text, 1 in a comment, 2 in a string literal, 3 in a
   character literal (`litStep`). -/
-  go : Nat → Bool → Bool → List Char → List Char
-  | _, _, _, [] => []
-  | 0, _, _, '/' :: '*' :: r => '/' :: '*' :: go 1 false false r
-  | 1, _, _, '*' :: '/' :: r => '*' :: '/' :: go 0 false false r
-  | 1, _, _, c :: r => (if c == '\n' || c == '\r' then ' ' else c) :: go 1 false false r
-  | 0, num, idc, c :: r => let (st, n, i) := litStep c23 num idc c r.head?; c :: go st n i r
-  | st, _, _, '\\' :: d :: r => '\\' :: d :: go (if d == '\n' then 0 else st) false false r
-  | st, _, _, c :: r => c :: go (if c == '\n' || (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) false false r
+  go : Nat → Nat → Bool → Bool → List Char → List Char
+  | 0, _, _, _, _ => []
+  | _, _, _, _, [] => []
+  | k + 1, 0, _, _, '/' :: '*' :: r => '/' :: '*' :: go k 1 false false r
+  | k + 1, 1, _, _, '*' :: '/' :: r => '*' :: '/' :: go k 0 false false r
+  | k + 1, 1, _, _, c :: r => (if c == '\n' || c == '\r' then ' ' else c) :: go k 1 false false r
+  | k + 1, 0, num, idc, c :: r =>
+    if expSign num c r.head? then c :: r.take 1 ++ go k 0 true true r.tail
+    else let (st, n, i) := litStep c23 num idc c r.head?; c :: go k st n i r
+  | k + 1, st, _, _, '\\' :: d :: r => '\\' :: d :: go k (if d == '\n' then 0 else st) false false r
+  | k + 1, st, _, _, c :: r =>
+    c :: go k (if c == '\n' || (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) false false r
 
 /-- A definition's text as `pieDump?` reads it, compared without its
 comments (kept by `-CC`) and with each run of white space one space,
@@ -690,6 +697,7 @@ where
   | k + 1, 1, sp, _, _, _ :: r => go k 1 sp false false r
   | k + 1, 0, sp, num, idc, c :: r =>
     if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then (if sp then [] else [' ']) ++ go k 0 true false false r
+    else if expSign num c r.head? then c :: r.take 1 ++ go k 0 false true true r.tail
     else let (st, n, i) := litStep c23 num idc c r.head?; c :: go k st false n i r
   | k + 1, st, _, _, _, '\\' :: d :: r => '\\' :: d :: go k st false false false r
   | k + 1, st, _, _, _, c :: r =>
@@ -708,13 +716,15 @@ included (GCC otherwise includes `stdc-predef.h`, which `CPATH` or
 (#187's fourth review). `-nostdinc` and `-dM` are given to the
 preprocessor itself (`-Xpreprocessor`), not to the gcc driver, whose
 `specs` may select by them, so that the driver's conditions are the
-build's (#187's tenth and eighteenth reviews). If gcc fails, its first
-diagnostic. -/
+build's (#187's tenth and eighteenth reviews). If gcc fails, its
+diagnostic, whole. -/
 def pieDump? (args : Array String) (predef : Bool) : IO (Except String (List (Option String))) := do
   let args := args ++ (if predef then #[] else #["-Xpreprocessor", "-nostdinc"]) ++
     #["-E", "-Xpreprocessor", "-dM", "-x", "c", "/dev/null"]
   let out ← IO.Process.output { cmd := "gcc", args, env := probeEnv }
-  if out.exitCode != 0 then return .error (out.stderr.splitOn "\n").head!
+  -- Its whole diagnostic, the error and its location (#187's
+  -- twenty-eighth review).
+  if out.exitCode != 0 then return .error out.stderr.trimAscii.toString
   -- Whether the dialect is C23's (its `__STDC_VERSION__`, which
   -- `-undef` keeps): digit separators (`litStep`; #187's twenty-fifth
   -- review).

@@ -525,7 +525,9 @@ in a number before a digit or a nondigit is C23's digit separator (6.4.8:
 `pp-number ' digit`, `pp-number ' nondigit`), not a character constant;
 before C23 it begins one (#187's twenty-third, twenty-fifth and
 twenty-sixth reviews). A `.` begins a number before a digit, after an
-identifier too (`name.1`; #187's twenty-seventh review). -/
+identifier too (`name.1`; #187's twenty-seventh review). An exponent's
+sign stays in the number (`1e+5`, 6.4.8: `pp-number e sign`), which the
+scans read with `expSign` (#187's twenty-eighth review). -/
 def litStep (c23 num idc : Bool) (c : Char) (next : Option Char) : Nat × Bool × Bool :=
   if c == '"' then (2, false, false)
   else if c == '\'' then
@@ -535,6 +537,12 @@ def litStep (c23 num idc : Bool) (c : Char) (next : Option Char) : Nat × Bool �
   else if c == '.' then
     if num || next.any Char.isDigit then (0, true, true) else (0, false, false)
   else (0, false, false)
+
+/-- Whether `c` and the next character are an exponent and its sign in a
+preprocessing number (`num`): `e`, `E`, `p` or `P`, then `+` or `-`
+(C17 6.4.8). -/
+def expSign (num : Bool) (c : Char) (next : Option Char) : Bool :=
+  num && (c == 'e' || c == 'E' || c == 'p' || c == 'P') && (next == some '+' || next == some '-')
 
 /-- What `scanLine` finds on a `-U` line. -/
 structure LineScan where
@@ -552,11 +560,12 @@ character literals (`litStep`, C23's digit separators with `c23`;
 
 * a `/*` comment it does not close, which gcc refuses ("unterminated
   comment"; #187's eighteenth review);
-* a complete universal character name that no identifier may hold
-  (outside a literal a UCN can only be in one): one 6.4.3p2 forbids,
-  one outside Annex D but `$` (6.4.2.1p3), or one of Annex D.2 that
-  starts an identifier (#187's twenty-third, twenty-sixth and
-  twenty-seventh reviews). An incomplete UCN is read on character by
+* a complete universal character name, or a character beyond ASCII in
+  UTF-8, that no identifier may hold (outside a literal either can only
+  be in one): one 6.4.3p2 forbids, one outside Annex D but `$`
+  (6.4.2.1p3), or one of Annex D.2 that starts an identifier (#187's
+  twenty-third, twenty-sixth, twenty-seventh and twenty-eighth
+  reviews). An incomplete UCN is read on character by
   character (`LOCAL\u00\u0041`; #187's twenty-fourth review).
 
 `st` is the state: 0 in text, 1 in a comment, 2 in a string literal, 3
@@ -584,6 +593,8 @@ where
   | _ + 1, 0, _, _, '\n' :: _ | _ + 1, 0, _, _, '\r' :: _ => {}
   | k + 1, 0, num, idc, c :: rest =>
     if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then go k 0 false false rest
+    else if expSign num c rest.head? then go k 0 true true rest.tail
+    else if c.toNat ≥ 0x80 && (!annexD c.toNat || (!idc && d2 c.toNat)) then { badUcn := true }
     else let (st, n, i) := litStep c23 num idc c rest.head?; go k st n i rest
   | k + 1, 1, _, _, '*' :: '/' :: rest => go k 0 false false rest
   | k + 1, 1, _, _, _ :: rest => go k 1 false false rest
@@ -596,7 +607,8 @@ where
 /-- `scanLine`'s unterminated comment. -/
 def openComment (c23 : Bool) (v : String) : Bool := (scanLine c23 v).openComment
 
-/-- `scanLine`'s universal character name no identifier may hold. -/
+/-- `scanLine`'s universal character name, or UTF-8 character, no
+identifier may hold. -/
 def badUcn (c23 : Bool) (v : String) : Bool := (scanLine c23 v).badUcn
 
 /-- The text of `v` after its leading white space (blanks, tabs, form

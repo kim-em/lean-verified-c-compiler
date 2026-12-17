@@ -1215,6 +1215,14 @@ theorem pie_probes : True := by
   run_tac (expectEq (["LOCAL \\u0301", "LOCAL a\\u0301", "LOCAL 1\\u0301", "LOCAL\\u0301"].map (badUcn false))
     [true, false, false, false])
   run_tac expectEq (probePrereqs "$(if yes,app.o,}: /dev/null fallback): /dev/null a.h") (some " /dev/null a.h")
+  -- A one-character Make reference, an exponent's sign in a number, and
+  -- UTF-8 at an identifier's start (#187's twenty-eighth review).
+  run_tac expectEq (probePrereqs "app.o$: /dev/null other.o: /dev/null a.h") (some " /dev/null a.h")
+  run_tac (expectEq (["LOCAL 1e+\\u0301", "LOCAL \u0301", "LOCAL a\u0301", "LOCAL 1p-\u0301"].map (badUcn false))
+    [false, true, false, false])
+  run_tac expectEq (dumpCanon true " 1e+A'B/* x */") " 1e+A'B"
+  run_tac (expectEq (joinCommentLines true "#define X 1e+A'B/* a\n b */\n#define Y 2\n")
+    "#define X 1e+A'B/* a  b */\n#define Y 2\n")
   -- Before C23 a `'` after a number begins a character constant (#187's
   -- twenty-fifth review).
   run_tac expectEq (dumpCanon false " 1'/*' /**/ + 2") " 1'/*' + 2"

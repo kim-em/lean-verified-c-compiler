@@ -336,9 +336,12 @@ otherwise `lean-cc` fails listing every problem:
   gcc's default, so it depends on the host**: a position-independent
   executable where gcc links PIEs by default (`--enable-default-pie`,
   as on Debian and Ubuntu), else not (as on Amazon Linux and RHEL).
-  The driver does not read it: the check reads the kind from the ELF
-  type of the image gcc produced (`ET_DYN` is a PIE, `ET_EXEC` is not;
-  `docs/design/CODE-MODELS.md`, section 6, #187's sixth review). The
+  The driver does not read it: the check starts from the ELF type of the
+  image gcc produced (`ET_DYN` or `ET_EXEC`) and decides whether it is a
+  PIE by its marker, `DF_1_PIE` (an `ET_DYN` image without one, a shared
+  object, is refused, and so is a fixed-address `-pie` link, `ET_EXEC`
+  with it, with a note to link it with `-no-pie`; `docs/design/CODE-MODELS.md`, section 6,
+  #187's sixth and twenty-eighth reviews). The
   check supports an `ET_DYN` image only as GNU ld links a PIE: with
   `DF_1_PIE` in `DT_FLAGS_1`, the psABI's program interpreter
   `/lib64/ld-linux-x86-64.so.2` (`PT_INTERP`), and its first loadable
