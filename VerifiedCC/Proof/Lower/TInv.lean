@@ -19,7 +19,7 @@ an integer constant; `Combined.lean`: a compound assignment's
 conversions; `SimVoid.lean`: a `void` operand has no result).
 
 * `tinv_entry`: entering a definition of the units (whose `Typed` check
-  holds, `Progress.Units.typed`), the body and the continuation
+  holds, `Progress.UnitsAt.typed`), the body and the continuation
   `endBlock bs stop` are typed.
 * `TInv.rstep`, `TInv.rstar`: C's redex steps keep it (`RStepA.tr`).
 

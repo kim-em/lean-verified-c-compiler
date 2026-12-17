@@ -108,14 +108,18 @@ type does (`C.entryVal`: the same integer type, or both pointers; not
 K&R, whose promoted types convert); its
 access the slot's chunk at the slot's alignment; an object whose kind
 (writable or not, `C.localKind`) and volatile bytes (`C.volRanges`) are
-the slot's. -/
+the slot's; and, when floating, of
+the floating kind the caller passes (not a K&R `float` parameter passed
+as a `double`, which C converts at entry, `C.BindParams.consFlt`). It
+asks nothing of the flag of the floats slice: a parameter of a floating
+type lowers to a floating slot at `true`. -/
 def ParamOK (T : Target) (cs : Array Composite) (slotOf : String → Option SlotId) (decls : List SlotDecl) (p : Param)
     (st : SlotId × Sty) : Prop :=
   slotOf p.var.name = some st.1 ∧ C.entryVal T p.incoming.ty p.var.type.ty = C.entryVal T p.incoming.ty p.incoming.ty ∧
     (∃ d, slotDecl decls st.1 = some d ∧ C.sizeOf T p.var.type.ty = some d.size ∧ d.align = p.var.align ∧
       C.accessOf T p.var.type = some (Cfg.chunkOf st.2, d.align) ∧
       C.localKind p.var.type = .object d.writable ∧ C.volRanges T cs d.size p.var.type = d.volatile) ∧
-    st.2.isFlt = false
+    ∀ fk₁ fk₂, p.incoming.ty.nonAtomic = .float fk₁ → p.var.type.ty.nonAtomic = .float fk₂ → fk₁ = fk₂
 
 /-- An argument that is its own value at entry (`C.entryVal`): no
 conversion changes it. -/
@@ -130,22 +134,6 @@ theorem initialise_store {m : C.Mem} {c al p v b off m'} (h : m.Initialise c al 
     (hw : ∀ blk, m.blocks b = some blk → blk.isWritable = true) : m.Store c al p v b off m' := by
   cases h with
   | mk hr hb he => exact .mk hr hb (hw _ hb) he
-
-/-- A parameter whose access is the chunk of a non-floating slot type is
-not of a floating type. -/
-theorem access_not_flt {T : Target} {q : QualType} {fk : FloatKind} {t : Sty} {al : Nat}
-    (hq : q.ty.nonAtomic = .float fk) (ht : t.isFlt = false) (h : C.accessOf T q = some (Cfg.chunkOf t, al)) : False := by
-  unfold C.accessOf at h
-  cases hty : q.ty with
-  | float =>
-    rw [hty] at hq h; cases hq
-    cases hf : C.fltFmt T fk <;> cases ha : C.alignOf T (.float fk) <;> cases t <;>
-      simp_all [C.chunkOf, Cfg.chunkOf, Sty.isFlt]
-  | atomic b sz =>
-    rw [hty] at hq h; simp only [CType.nonAtomic] at hq; subst hq
-    simp only [C.chunkOf] at h
-    split at h <;> cases hf : C.fltFmt T fk <;> cases t <;> simp_all [Cfg.chunkOf, Sty.isFlt] <;> split at h <;> simp_all
-  | _ => rw [hty] at hq; cases hq
 
 /-- **Entry, from the lowered binding.** -/
 theorem bindParams_lc {L : C.Linked} {slotOf : String → Option SlotId} {decls : List SlotDecl} :
@@ -200,14 +188,10 @@ theorem bindParams_c {L : C.Linked} {slotOf : String → Option SlotId} {decls :
         rw [hev] at hin
         obtain ⟨σ', h'⟩ := ih (σ := σ.bind st.1 (m.alloc d.size d.align d.volatile (.object d.writable)).2) hps hvs
         exact ⟨σ', .cons hd hpl hin h'⟩
-  | consFlt _ hacc _ _ hty =>
+  | consFlt _ _ _ hinc hty hne =>
     intro lps σ hp _
     cases hp with
-    | cons hp _ =>
-      obtain ⟨-, -, ⟨d, -, -, -, hacc', -⟩, hnf⟩ := hp
-      rw [hacc] at hacc'
-      cases hacc'
-      exact (access_not_flt hty hnf hacc).elim
+    | cons hp _ => exact (hne (hp.2.2.2 _ _ hinc hty)).elim
   | consAgg hc =>
     intro lps σ hp _
     cases hp with

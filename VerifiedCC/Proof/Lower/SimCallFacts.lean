@@ -208,7 +208,7 @@ theorem toAbiList_c {T : Target} {tb : Array Composite} {te : Array EnumInfo} :
 /-- A slice type crosses the ABI boundary at its lowered type. -/
 theorem abiTyR_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
     AbiTyR Target.x86_64_linux q.ty (sty τ) := by
-  refine ⟨styOf?_slice h, fun q' hq f hf => ?_⟩
+  refine ⟨styOf?_slice h, fun q' hq f hf => ?_, noAbiTy_of_styOf (styOf?_slice h)⟩
   have := slice_ctype h
   rw [hq] at this
   rcases ptr_slice this with ⟨c, qs', w', rfl, -⟩ | ⟨σ, hσ, -⟩

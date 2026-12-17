@@ -40,8 +40,8 @@ in mid-evaluation is collected here, as the fields of `ExprFacts`:
   in `Lc` (`CodeOK`, `ProgressCode.lean`), for the target's progress.
 
 The fields take the setting of the theorem (`Setting`): the units
-lower, satisfy the first slice's facts (`Progress.Units`, `DefsOK`,
-`RetsOK`, `ObjsPos`) and link. `Reach` does not ask for the invariants (`Inv`) of
+lower, satisfy the first slice's facts (`Progress.UnitsAt`, `DefsOKAt`,
+`RetsOKAt`, `ObjsPos`) and link. `Reach` does not ask for the invariants (`Inv`) of
 the C state reached: the assembly gets them from their preservation by
 every C step.
 
@@ -63,20 +63,14 @@ def ObjsPos (ps : List Program) : Prop :=
 
 /-- The setting of `Lower.correct`, at the flag `fl` of the lowering:
 the units `ps` lower to `us` (`lowerAt fl`), are of the first slice with
-its facts, and link. At `true` it still restricts the floats, until
-floats PR 3b-2h3 (`FLOATS.md`): the progress invariant's facts of the
-units (`Progress.Units`) ask `Typed` at `false`. In the function bodies
-it refuses every floating expression and floating store of a runtime
-initialisation step, and it refuses a floating parameter or result of
-the function type of a definition or of a declaration the unit uses. It
-admits a floating object no expression uses, with a static initialiser
-or none, and a prototype the unit does not use (`double g = 1.0;` and
-`double ext(double);` beside an `int` function both pass it and lower at
-`true`). `DefOK`'s `ParamOK` refuses a floating parameter of a
-definition. `RetsOKAt` holds at either flag (`retsOKAt`). -/
+its facts at the flag, and link: the progress invariant's facts of the
+units (`Progress.UnitsAt fl`, of `TypedAt fl`), the definitions'
+(`DefsOKAt fl`: their parameters' ABI types by `AbiTyRAt fl`, so at
+`true` a floating parameter lowers to its floating IR type), and the
+results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). -/
 structure SettingAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) : Prop where
   lower : ps.mapM (lowerAt fl) = .ok us
-  units : Progress.Units (srcL ps)
+  units : Progress.UnitsAt fl (srcL ps)
   defs : DefsOKAt fl ps
   rets : RetsOKAt fl ps
   objs : ObjsPos ps
