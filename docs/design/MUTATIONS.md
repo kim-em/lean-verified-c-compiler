@@ -3957,8 +3957,11 @@ was run once and killed by its named test.
 | `m4vc1-volva-start` | C/Expr | vaAccessed: va_start accesses no va_list | C/SemTestsVolCases `va_vol_ub` | not measured |
 | `m4vc1-volva-copy-src` | C/Expr | vaAccessed: va_copy accesses only its destination | C/SemTestsVolCases `va_vol_ub` | not measured |
 | `m4vc1-volva-arg` | C/Expr | vaAccessed: va_arg accesses no va_list | C/SemTestsVolCases `va_vol_ub` | not measured |
-| `m4vc1-sameobj-array` | C/Expr | sameObjTy: compatible array types of different lengths are not the same object type | C/SemTestsVolCases `array_compat_designation` | not measured |
+| `m4vc1-sameobj-array` | C/Expr | sameObjTy: array types with one bound unknown (`int [2]`, `int []`, compatible) are not the same object type; unequal constant bounds are incompatible, C17 6.7.6.2p6 | C/SemTestsVolCases `array_compat_designation` | not measured |
 | `m4vc1-volagg` | C/Expr | RedUB.volAgg never applies | C/SemTestsVolCases `agg_vol_ub` | not measured |
+| `m4vc1-volagg-desig` | C/Expr | VolTouchAgg: a copy of a named union is judged by its members' volatile parts, as a scalar access | C/SemTestsVolCases `agg_vol_union_member_not_ub` | not measured |
+| `m4vc1-ptrobj-comma` | C/Expr | ptrObj: `*(0, &u.i)` loses the designation of `u.i` | C/SemTestsVolCases `comma_designation` | not measured |
+| `m4vc1-addrobj-comma` | C/Expr | addrObjP: `(0, &u.i)` names no object | C/SemTestsVolCases `comma_designation` | not measured |
 | `m4vc1-ptrobj-char-trip` | C/Expr | ptrObj: a round trip through a character pointer hides the designation | C/SemTestsVolCases `char_trip_designation` | not measured |
 | `m4vc1-addrobj-char-trip` | C/Expr | addrObj: a round trip through a character pointer hides the designation | C/SemTestsVolCases `char_trip_designation` | not measured |
 | `m4vc1-elemloc-enum` | C/Expr | elemLoc: an enumerated element has no size, so a later element is judged by the bytes | C/SemTestsVolCases `enum_member_designation` | not measured |
@@ -3973,6 +3976,7 @@ was run once and killed by its named test.
 | `m4vc1-volagg-flex` | C/Expr | RedUB.volAgg: a whole read or assignment is judged at all its bytes, a flexible array member's too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
 | `m4vc1-aggcopy-flex` | C/Volatile | aggCopyRanges: a structure's copy accesses its flexible array member's bytes too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
 | `m4vc1-aggcopy-union` | C/Volatile | aggCopyRanges: a union's structure member gives all its bytes, its flexible array member's too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
+| `m4vc1-aggcopy-unnamed` | C/Volatile | aggCopyRanges: an unnamed bit-field of a union gives all its type's bytes | C/SemTestsVolCases `aggCopy_unnamed_bitfield` | not measured |
 | `m4vc1-constval-wide` | C/Expr | constVal: a floating constant cast to an integer type of more than 64 bits is not a constant | C/SemTestsVolatile `constVal_float_cast` | not measured |
 | `m4vc1-tls-mask` | C/Tls | Linked.tlsBlockOf: a thread's instance of a thread-local object has no volatile bytes | C/SemTestsTls `tlsBlockOf_init` | not measured |
 | `m4vc1-tls-image-mask` | C/Tls | TlsInstance: an instance need not keep the startup block's volatile bytes | C/SemTestsTls `allocTls_instance` | not measured |

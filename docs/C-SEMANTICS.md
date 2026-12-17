@@ -3550,7 +3550,14 @@ of a structure or union through an lvalue of a type without a volatile
 part (`Red.loadAgg`, `Red.assignAgg`), at the bytes the copy accesses,
 not a flexible array member's, which the assignment ignores, also in a
 structure that is a union's member (6.7.2.1p18, `aggCopyRanges`,
-`agg_vol_flex_not_ub`), and for an assignment only of a
+`agg_vol_flex_not_ub`), nor an unnamed bit-field's (6.7.2.1p12,
+`aggCopy_unnamed_bitfield`), judged, when the lvalue names an object
+that holds the copy, by that object alone (`VolTouchAgg`: whether it
+or one it is in is defined `volatile`; a member's volatile part is a
+volatile part of the copy's type, which the rule excludes, so `v = u`
+for a `union { struct { char a, b; volatile unsigned char tail[]; } s;
+unsigned i; } u` is defined, though `i`'s bytes meet `s.tail`'s,
+`agg_vol_union_member_not_ub`), otherwise by the bytes, and for an assignment only of a
 type with a known layout (`LaidOut`, as `AggNodeIn`; another stays a
 refusal, `agg_vol_unlaid_not_ub`), `RedUB.volAgg`, `agg_vol_ub`; the `va_list` structure that
 `va_start`, `va_end`, `va_copy` and `va_arg` read and write as a
@@ -3641,7 +3648,8 @@ five cases: a non-volatile access through a pointer to bytes that a
 union's non-volatile member shares with a volatile member, as in
 `int *p = &u.i; *p = 1;`, is undefined here, where C makes it defined
 (`union_ptr_residual_ub`), and the designation follows a pointer only
-through conversions, `&*` and `+ 0` at a `void *` or character pointer,
+through conversions, `&*`, `+ 0` at a `void *` or character pointer and
+the right operand of a comma expression (`comma_designation`),
 so `*(int *)((unsigned char *)&u.i + 1 - 1)` is judged by the bytes too
 (`char_trip_arith_bytes`; reject test
 `tests/intake/reject/union-volatile-char-arith.c`); so is such an access through a subscript
@@ -3650,7 +3658,11 @@ another (`s[i].a[j].i`), which the bytes of the access do not
 determine: `s[1].a[0]` and `s[0].a[2]` may share them, and the second
 is out of `s[0].a` (`nested_subscript_bytes`); and a character access through a pointer to
 the padding after a volatile member of an enumerated type, or after the
-last whole element of a flexible array of them, is too; so is a
+last whole element of a flexible array of them, is too, and in a union
+through one to any byte past such a member, which takes the union's
+every byte (`union { volatile enum e x; unsigned char b[16]; }`,
+`volRanges_union_enum`; reject test
+`tests/intake/reject/union-volatile-enum-member.c`); so is a
 bit-field access through a pointer, `p->f` for `struct { unsigned f : 3;
 volatile unsigned v : 3; }`, whose byte `v` shares (`BFTouch`: the bytes
 do not tell bits apart; `s.f`, named, is judged by the field); and so is
@@ -3664,7 +3676,7 @@ member access, `Slice.checkMember`; pointer arithmetic on a pointer to
 it), and the storage of foreign code, the only other way to hold one,
 has no volatile bytes (tests `tests/intake/reject/union-volatile-member.c`,
 `union-volatile-member-ptr.c`, `union-volatile-char-arith.c`, `nested-union-volatile.c`,
-`struct-volatile-enum-member.c`, `flexarray-volatile-enum.c`,
+`struct-volatile-enum-member.c`, `union-volatile-enum-member.c`, `flexarray-volatile-enum.c`,
 `struct-volatile-bitfield-ptr.c`; the intake refuses every `asm`
 statement too). A slice
 that admits volatile members must remove them first. The

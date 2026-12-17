@@ -1729,7 +1729,8 @@ known whether it closes a round trip through `void *` or a character
 pointer (`(int *)(unsigned char *)&u.i`, 6.3.2.3p7); a pending
 conversion passes through `&*` and `+ k` at a `void *` or character
 pointer, `(int *)((unsigned char *)&u.i + 0)`, and an access out of the
-object's bytes is then judged by the bytes (`VolTouch`). -/
+object's bytes is then judged by the bytes (`VolTouch`). A comma
+expression `(a, p)` points where `p` does (its value, C17 6.5.17p2). -/
 def addrObjP (pd : Option QualType) : Ast.Expr → Option Ast.Expr
   | .mk (.addrOf e@(.mk (.deref p _) _ _ _)) ty _ _ =>
     if pd.isSome && (ptrToVoid ty || ptrToChar ty) then addrObjP pd p
@@ -1743,6 +1744,7 @@ def addrObjP (pd : Option QualType) : Ast.Expr → Option Ast.Expr
     if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && samePointee e.ty T then addrObjP none e
     else if pd.isSome && (ptrToVoid ty || ptrToChar ty) && (ptrToVoid e.ty || ptrToChar e.ty) then addrObjP pd e
     else if pendKeeps pd ty then addrObjP (some ty) e else none
+  | .mk (.comma _ b) _ _ _ => addrObjP pd b
   | _ => none
 
 /-- `addrObjP` with no pending conversion. -/
@@ -1986,7 +1988,9 @@ which may point to another member, 6.7.2.1p16). `pd` is the type of the
 conversion applied to `p` when there is one, judged (`pendAcc`) once it
 is known whether it closes a round trip through `void *` or a character
 pointer; it passes through `&*` and `+ 0` at a `void *` or character
-pointer, `*(int *)((unsigned char *)&u.i + 0)`. -/
+pointer, `*(int *)((unsigned char *)&u.i + 0)`. A comma expression
+`(a, p)` points where `p` does (its value, C17 6.5.17p2), so
+`*(0, &u.i)` is `u.i`. -/
 def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
     Ast.Expr → Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
   | .mk (.conv .arrayDecay a _ _) ty _ _ => (pendAcc pd ty acc).bind fun acc =>
@@ -2005,6 +2009,7 @@ def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
     if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && samePointee p.ty T then ptrObj X acc none p
     else if pd.isSome && (ptrToVoid ty || ptrToChar ty) && (ptrToVoid p.ty || ptrToChar p.ty) then ptrObj X acc pd p
     else (pendAcc pd ty acc).bind fun acc => ptrObj X acc (some ty) p
+  | .mk (.comma _ b) _ _ _ => ptrObj X acc pd b
   | _ => none
 end
 
@@ -2038,6 +2043,26 @@ def VolTouch (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) : Prop 
     | some (lo, hi) =>
       if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then
         v = true ∨ VolHit (volRanges X.L.target (X.L.comps X.act.unit) (hi.getD blk.size - lo) t) (off - lo) n
+      else VolHit blk.volatile off n
+    | none => VolHit blk.volatile off n
+  | none => VolHit blk.volatile off n
+
+/-- A whole read or assignment of a structure or union, of `n` bytes at
+offset `off` of `blk`, through the lvalue `e` of a type without a
+volatile part (`VolIn`), touches an object defined `volatile`: as
+`VolTouch`, but by designation only when the named object, or one it is
+a member of, is declared `volatile`. The type's own volatile bytes
+(`volRanges`) are those of a flexible array member only, also of one in
+a union's member, which the copy ignores (C17 6.7.2.1p18), so `v = u`
+for `union { struct { char a, b; volatile unsigned char t[]; } s;
+unsigned i; } u` touches nothing, though `u.i` shares bytes with `t`.
+Otherwise, by the bytes (`VolHit`), as `VolTouch`. -/
+def VolTouchAgg (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) : Prop :=
+  match e.bind (namedObj X) with
+  | some (t, v, _, loc) =>
+    match loc off with
+    | some (lo, hi) =>
+      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then v = true
       else VolHit blk.volatile off n
     | none => VolHit blk.volatile off n
   | none => VolHit blk.volatile off n
@@ -2212,7 +2237,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   `Red.loadAgg`, `Red.assignAgg`) through a non-volatile lvalue of a type
   without a volatile part (`VolIn`), of the object's bytes (`objSize`;
   `Mem.Resolve` as `Mem.LoadAgg` and `Mem.StoreAgg` resolve them), that
-  touches an object defined `volatile` (`VolTouch`, as `volObj` for a
+  touches an object defined `volatile` (`VolTouchAgg`, as `volObj` for a
   scalar: by designation for a named lvalue, otherwise by the bytes):
   `*(struct S *)&vs` for `volatile struct S vs`, read or assigned, is an
   access through a non-volatile lvalue (C17 6.7.3p6). The bytes are
@@ -2225,7 +2250,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       objAlign X.L.target (X.L.comps X.act.unit) t.ty = some al → m.Resolve (m.norm p) n al b off →
       (∀ l q ty kids, r = .op (.assign l q) ty kids → LaidOut X.L.target (X.L.comps X.act.unit) t.ty) →
       m.blocks b = some blk → (lo, hi) ∈ aggCopyRanges X.L.target (X.L.comps X.act.unit) c →
-      VolTouch X e blk (off + lo) (hi - lo) → RedUB X r m
+      VolTouchAgg X e blk (off + lo) (hi - lo) → RedUB X r m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/

@@ -27,7 +27,8 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
 * `char_trip_designation`: `*(int *)(unsigned char *)&u.i` is `u.i` (a
   round trip through a character pointer), also with `+ 0` or `&*` at the
   character pointer; `char_trip_arith_bytes`: with `+ 1 - 1` it is judged
-  by the bytes (stricter than C17);
+  by the bytes (stricter than C17); `comma_designation`: `*(0, &u.i)`
+  is `u.i` too;
 * `array_compat_designation`: `(int (*)[])&uw.a` keeps designating
   `uw.a` (compatible array types, `sameObjTy`), so a copy from it
   touches no volatile object;
@@ -39,7 +40,8 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   `*(unsigned char *)&u.ea[1]` is a byte of element 1 of `enum E ea[2]`
   (`elemLoc` sizes the elements by `nameSize`), and
   `*(unsigned char *)&u.a2[1][0]` one of row 1 of `enum E a2[2][2]`
-  (`nameSize` of `enum E [2]`);
+  (`nameSize` of `enum E [2]`); `volRanges_union_enum`: a volatile
+  enumerated member takes a union's every byte (stricter than C17);
 * `bf_vol_read_ub`, `bf_member_not_touch`, `bf_shared_byte`: a bit-field
   access (`RedUB.volBitField`) through `(*p).f` to a volatile structure
   is undefined, by the bytes; `s.f` beside a volatile member `s.v`
@@ -50,7 +52,10 @@ Tests of `RedUB.volObj`, `Step.asmVolUB` and the rules beside them (C17 6.7.3p6)
   `agg_vol_unlaid_not_ub`: an assignment of a structure without a known
   layout stays a refusal; `agg_vol_flex_not_ub`: a whole read ignores a
   volatile flexible array member, also in a union's member
-  (`aggCopyRanges`);
+  (`aggCopyRanges`), and `aggCopy_unnamed_bitfield` an unnamed bit-field
+  of a union; `agg_vol_union_member_not_ub`: a copy of a named union is
+  judged by the object, not the bytes a member shares with another's
+  volatile tail (`VolTouchAgg`);
 * `volRanges_unnamed_bitfield`: an unnamed volatile bit-field, padding,
   has no volatile bytes;
 * `array_qual_designation`: `(const int (*)[2])&uw.a` keeps `uw.a`
@@ -171,6 +176,22 @@ theorem char_trip_designation :
       ¬ VolTouch XU (some (.mk (.deref ctripAddr true) intTy .lvalue default)) (blk 16) 0 4 ∧
       addrObj ctripAddr = some ui := by
   refine ⟨fun h => ?_, rfl, fun h => ?_, rfl, fun h => ?_, rfl⟩ <;>
+  · rcases h with h | h
+    · cases h
+    · exact absurd h (by decide)
+
+/-- `(0, &u.i)`. -/
+def commaUi : Ast.Expr := .mk (.comma (idxC 0) addrUi) ptrTy .rvalue default
+
+/-- **A comma expression keeps the designation** (C17 6.5.17p2: its
+value is its right operand's): `*(0, &u.i)` is `u.i`, as `*&u.i` is, and
+so is a copy from it: neither touches the bytes `u.v` shares with
+`u.i`. -/
+theorem comma_designation :
+    ¬ VolTouch XU (some (.mk (.deref commaUi true) intTy .lvalue default)) { blk 16 with volatile := [(0, 4)] } 0 4 ∧
+      ¬ VolTouch XU (some (.mk (.deref addrUi true) intTy .lvalue default)) { blk 16 with volatile := [(0, 4)] } 0 4 ∧
+      addrObj commaUi = some ui ∧ addrObj commaUi = addrObj addrUi := by
+  refine ⟨fun h => ?_, fun h => ?_, rfl, rfl⟩ <;>
   · rcases h with h | h
     · cases h
     · exact absurd h (by decide)
@@ -296,6 +317,19 @@ theorem enum_member_designation :
   · rcases h with h | h
     · cases h
     · exact absurd h (by decide)
+
+/-- `union { volatile enum E x; unsigned char b[16]; }`. -/
+def uveComp : Composite :=
+  { tag := none, isUnion := true, size := 16, align := 4, complete := true, hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "x", type := .mk (.enum 0) { volatile := true } none, offset := 0, align := 4 },
+      { name := some "b", type := .mk (.array ucharTy (.fixed 16)) {} none, offset := 0, align := 1 }] }
+
+/-- **A volatile member of an enumerated type takes a union's every
+byte** (stricter than C17, docs/C-SEMANTICS.md: the rules size no
+enumerated type), so a character access by the bytes past it,
+`((unsigned char *)&u)[12]`, meets it. The intake refuses the member
+(`union-volatile-enum-member.c`). -/
+theorem volRanges_union_enum : volRanges T #[uveComp] 16 (.mk (.composite 0) {} none) = [(0, 16)] := by decide
 
 /-! ### `asm` register outputs -/
 
@@ -743,5 +777,65 @@ theorem agg_vol_flex_not_ub (ty : QualType) (hty : ty = fvTy ∨ ty = fuTy) :
   | volBitField ha => cases ha
   | volVa ha => cases ha
   | _ => skip
+
+/-- `struct sf { _Alignas(4) char a; char b; volatile unsigned char
+tail[]; }`: 4 bytes, `tail` at 2. -/
+def sfComp : Composite :=
+  { tag := some "sf", isUnion := false,
+    members := #[{ name := some "a", type := .mk (.int .char) {} none, offset := 0, align := 4 },
+      { name := some "b", type := .mk (.int .char) {} none, offset := 1, align := 1 },
+      { name := some "tail", type := .mk (.array (.mk (.int .uchar) { volatile := true } none) .incomplete) {} none,
+        offset := 2, align := 1 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := true, packed := false }
+
+/-- `union uf { struct sf s; unsigned i; }`: 4 bytes. -/
+def ufComp : Composite :=
+  { tag := some "uf", isUnion := true,
+    members := #[{ name := some "s", type := .mk (.composite 0) {} none, offset := 0, align := 4 },
+      { name := some "i", type := uintTy, offset := 0, align := 4 }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+/-- `union ub { struct sf s; unsigned : 1; }`: 4 bytes. -/
+def ubComp : Composite :=
+  { tag := some "ub", isUnion := true,
+    members := #[{ name := some "s", type := .mk (.composite 0) {} none, offset := 0, align := 4 },
+      { name := none, type := uintTy, offset := 0, align := 4,
+        bitField := some { unitOffset := 0, unitSize := 4, bitPos := 0, width := 1, signed := false } }],
+    size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
+
+def ufTy : QualType := .mk (.composite 1) {} none
+
+def ufP : Program where
+  target := "x86_64-linux"
+  composites := #[sfComp, ufComp, ubComp]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[]
+
+def Xuf : Ctx :=
+  ⟨{ target := T, units := [ufP] },
+    { unit := 0, fn := default, va := none, locals := fun x => if x = "u" then some 0 else none,
+      body := { params := #[], body := .block #[] #[], locals := #[{ name := "u", type := ufTy, align := 4, loc := default }] } }⟩
+
+/-- `u`, a `union uf`. -/
+def varUf : Ast.Expr := .mk (.var (.local "u")) ufTy .lvalue default
+
+/-- **A whole copy of a named union is judged by the object, not its
+members' bytes** (`VolTouchAgg`): `v = u` for a `union uf u` copies
+bytes 0 to 4, `i`'s, which `s.tail`'s bytes 2 to 4 overlap, yet it is not
+undefined, as `u` is not defined `volatile` (C17 6.5.2.3p3 makes the
+copy of whichever member is stored). A scalar access of those bytes
+through `u` would meet `s.tail` (`VolTouch`). -/
+theorem agg_vol_union_member_not_ub :
+    aggCopyRanges T #[sfComp, ufComp, ubComp] 1 = [(0, 4)] ∧
+    VolTouch Xuf (some varUf) { blk 4 with volatile := [(2, 4)] } 0 4 ∧
+    ¬ VolTouchAgg Xuf (some varUf) { blk 4 with volatile := [(2, 4)] } 0 4 :=
+  ⟨by decide, Or.inr (by decide), fun h => by cases h⟩
+
+/-- **An unnamed bit-field adds no bytes to a union's copy** (C17
+6.7.2.1p12; `aggCopyRanges`): `union ub`'s are `s`'s, bytes 0 to 2,
+the unnamed `unsigned : 1` none. -/
+theorem aggCopy_unnamed_bitfield : aggCopyRanges T #[sfComp, ufComp, ubComp] 2 = [(0, 2)] := by decide
 
 end VerifiedCC.C.SemTestsVolCases
