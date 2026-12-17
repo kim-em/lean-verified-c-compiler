@@ -1202,7 +1202,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       blocks: a contract cannot tell whether an earlier private
       allocation was removed, which keeps the compiler's freedom to
       remove allocations. Pointer arguments (`List Val`) also carry block
-      identifiers, so they are normalised the same way, but without
+      identifiers, as do pointer fragments in the bytes of a by-value
+      `struct` or `union` argument (`Val.agg`), so they are normalised
+      the same way, fragments included, but without
       losing provenance: a pointer is presented as its address together
       with the base address and extent of each live shared block its
       provenance may designate: none, one, or, for an unresolved pointer
@@ -1257,7 +1259,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       the remaining arguments of the cursor its token names (the
       `AbiVal.vaList` value of a call that passes it), which is what
       `vprintf`'s contract needs. AbiMatch's `VaListAt` case matches that
-      projection against the machine's `va_list` representation. The
+      projection against the machine's `va_list` representation; that
+      case is staged in AbiMatch's PR F (`docs/design/ABI-MATCH.md`), a
+      prerequisite of the cursor projection, so the scalar AbiMatch work
+      landing does not unblock it. The
       projection covers lists the units create or pass on. Inbound lists
       stay out of scope, as AbiMatch's design restricts them
       (`docs/design/ABI-MATCH.md`, Q4 a): a call in with a `va_list`
@@ -1288,7 +1293,17 @@ frontend, report it to `lean-c-frontend` as an issue.
       memory after control passed to the environment (a decrement
       contract judging a free on `extRet` sees the count after the
       decrement), and the check of a `callIn` also includes the memory
-      operations the event carries, where its arguments are decoded. A `docs/C-SEMANTICS.md` change, re-proved through every
+      operations the event carries, where its arguments are decoded. A
+      contract also sees the shared view when control passed to the
+      environment, kept for each pending call, since a later `envStep`
+      can overwrite a byte the response depends on (the entry-memory
+      promise of *Environment contracts*), so it receives both views.
+      These are source-side, state-level checks: the pre-response view is
+      the source state before the response step, and masks and type
+      information stay there. On the target side AbiMatch's matching
+      relation supplies the corresponding machine memory before each
+      response, `extRet` included (whose event carries memory after its
+      operations), so target events stay machine facts. A `docs/C-SEMANTICS.md` change, re-proved through every
       IR. Exit: contracts whose responses
       read memory (`strlen`, a decrement that frees at zero) and a
       top-level contract that requires a valid object behind an argument,
@@ -1336,7 +1351,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       no undefined behaviour, no stuck state, no divergence, and either
       a matching `retOut` or a process end (`exit`, `abort`) that the
       specification permits, with contract violations excused. Its
-      premise is that the environment makes progress on the work it
+      safety part holds with no progress premise: no finite prefix of
+      the call reaches undefined behaviour, including a prefix that ends
+      inside a callback that never returns or after the environment
+      idles (`envIdle`, which the source admits even when a contract
+      forbids divergence), since `toImage` uses it to discharge
+      `compile_safe`'s premise for every source execution. Its totality
+      part's premise is that the environment makes progress on the work it
       controls: between control passing to it and its next event that
       returns control or ends the process, it takes finitely many steps;
       and each pending operation, an external call or an inline-assembly
@@ -1514,7 +1535,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       placement anchors, which `-c` derives from the resolved physical
       path today (`docs/DRIVER.md`). Both pinned compile paths (frozen and
       pinned-environment `-c`) derive it from the logical root and path
-      instead, so a frozen artifact replays in another checkout. The image check replays compilation from that AST,
+      instead, so a frozen artifact replays in another checkout. A
+      logical root name alone is not link-wide unique (two separately
+      frozen packages can each use `project` and `src/ffi.c`), so the tag
+      also includes a replayable package namespace (the package name
+      from the manifest), and a test links two separately compiled units
+      with the same root name and relative path. The image check replays compilation from that AST,
       supplied with its hash, never by re-elaborating source. The checker
       recomputes the digest from a versioned encoding of the exact AST it
       replays, and compares it with the unit record and with the identity
@@ -1789,7 +1815,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       fixture pins a small table of runtime entry prototypes as fixture
       data, kept with the fixture here and passed through the generic
       interface for foreign prototypes, which completes the unit's
-      declarations before intake; nothing in the compiler itself knows
+      declarations before intake. Re-elaborating the C does not recover
+      the table, so the completion input (the table's digest, with the
+      table) is part of the unit record, verified on replay, and part of
+      the object's trace, so a changed table invalidates cached objects; nothing in the compiler itself knows
       about Lean's runtime. Its source
       is the pinned Lean commit's runtime definitions (for
       `lean_initialize_runtime_module`, its `extern "C"` definition in
@@ -1865,8 +1894,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       design; each is settled in the PR of the issue named):
       - #244 (lld, image check) and milestone 9's TLS: `.tbss` shares a
         virtual address with `.init_array` in the Lake PIE, and
-        `Elf.File.sectionOverlapErrors` rejects it; TLS templates must
-        not count as loaded storage while real overlaps stay rejected;
+        `Elf.File.sectionOverlapErrors` rejects it; `.tbss`'s zero-fill
+        must not count as loaded storage while real overlaps stay
+        rejected, and file-backed `.tdata` bytes (at the start of a
+        `PT_LOAD` in a link against the pinned runtime) stay in the
+        overlap check;
       - #243 (driver as Lake's compiler): `__has_include` probes of a
         header that is never included change the compiled branch but not
         `-M`'s list, so the object trace needs the probe results (or the
@@ -1876,7 +1908,15 @@ frontend, report it to `lean-c-frontend` as an issue.
         as its launch command and scope the unchecked-`lake exe` warning
         to packages that use `lean_exe`;
       - #245 (visibility): a test of a foreign object calling a hidden
-        `lean-cc` function in the same image;
+        `lean-cc` function in the same image; and the inih harness
+        assertion, which today accepts a build or any clean refusal:
+        until visibility lands it requires the refusal naming
+        `-fvisibility=hidden` (milestone 5's exit), and from then a
+        successful build (this milestone's);
+      - #249: the provisioned glibc tree sits behind the frontend's
+        `math.h` overlay (which wraps glibc through `#include_next`), in
+        the same search order on replay, so `isnan` keeps the overlay's
+        definition;
       - #249 (emitted C): how the runtime entry prototype table is
         checked against the pinned runtime source, and a
         `docs/SOURCES.md` entry for the pinned runtime files and their
