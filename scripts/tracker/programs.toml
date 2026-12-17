@@ -2,11 +2,14 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 #
 # scripts/tracker/programs.toml: the programs the software tracker
-# compiles (docs/TRACKER.md). Every third-party input is a record of
-# tests/MANIFEST, fetched by bench/fetch.sh into $BENCH_CACHE.
+# compiles (docs/TRACKER.md). Every third-party source is a record of
+# tests/MANIFEST, fetched by bench/fetch.sh into $BENCH_CACHE; the Lean rows
+# also use lean.h and the runtime archives of the toolchain lean-toolchain
+# selects (scripts/tracker/packages/lean/emit.sh).
 #
 # [[program]]
-#   name     unique key ([a-z0-9-]+; also the details page's file name)
+#   name     unique key (lower-case letters, digits and dashes, starting
+#            with a letter or digit; also the details page's file name)
 #   title    shown on the page
 #   kind     "benchmark", "software" or "classic"
 #   bench    benchmark programs: the bench/run.py workloads this program
@@ -18,15 +21,25 @@
 #   root     the directory srcs and incs are relative to: under
 #            $BENCH_CACHE for a record, under the repository for "repo"
 #   srcs     the C sources, each compiled separately with -c
+#   repo_srcs  C sources in this repository (a driver), compiled after them
 #   incs     include directories (-I), relative to root
 #   repo_incs  include directories in this repository, searched first
-#   defs     extra compiler arguments (-D...)
+#   gen      a generation step: a script in this repository and its
+#            arguments, run once per collection as
+#            `bash SCRIPT ROOT GENDIR ARGS...` from the repository, with
+#            CC the host gcc; it writes into GENDIR (a fresh directory,
+#            searched after repo_incs) the gen_srcs, the headers the units
+#            include, and optionally `link-args` (one link argument per
+#            line, appended to libs)
+#   gen_srcs C sources the generation step writes, relative to GENDIR
+#   defs     extra compiler arguments for every unit (-DN=V, -fcommon)
 #   link     whether to link the objects into a program (default false)
 #   libs     link arguments
-#   run      classics: run the linked program and compare its standard
-#            output with gcc -O1's (default false)
+#   run      run the linked program and compare its standard output and
+#            exit status with gcc -O1's (default false)
 #   args     arguments of that run
 #   stdin    the file (in this repository) that run reads as its input
+#   unset_env  environment variables removed for that run
 
 [[program]]
 name = "coremark"
@@ -136,6 +149,186 @@ root = "inih/unpacked/inih-r58"
 srcs = ["ini.c"]
 incs = ["."]
 defs = []
+
+# --- Packages (docs/TRACKER.md, *Packages*): compile inputs only, never
+# reference material for lean-cc. Our stand-in headers, drivers and
+# generation steps are under scripts/tracker/packages/, written from the
+# interfaces the packages' files use; nothing in them is copied from the
+# packages.
+
+[[program]]
+name = "nauty-geng"
+title = "nauty 2.9.3 geng (graph generator)"
+kind = "software"
+record = "nauty"
+root = "nauty/unpacked/nauty2_9_3"
+srcs = ["geng.c", "gtools.c", "nauty.c", "nautil.c", "naugraph.c", "schreier.c",
+        "naurng.c"]
+incs = ["."]
+# The release's makefile.basic and makefile.in give these (W1) to geng.c,
+# nauty.c, nautil.c and naugraph.c, but build gtools.c and schreier.c
+# with -DWORDSIZE=32 alone (gtoolsW, schreierW) and naurng.c with neither
+# (naurng). A row has one set of flags, so here every unit gets both:
+# schreier.c then uses fixed-size work arrays where the release's build
+# allocates them, and gtools.c gains its MAXN size checks, a deliberate
+# difference in those units' code and timings (tests/MANIFEST, [nauty]).
+defs = ["-DMAXN=WORDSIZE", "-DWORDSIZE=32"]
+link = true
+run = true
+# The connected graphs on 9 vertices up to isomorphism (261080), one
+# representative of each class per line.
+args = ["-cq", "9"]
+
+[[program]]
+name = "quake"
+title = "Quake (WinQuake, null drivers; linked, not run)"
+kind = "software"
+record = "quake"
+root = "quake/unpacked/Quake-bf4ac424ce754894ac8f1dae6a3981954bc9852d/WinQuake"
+# WinQuake with the null system, video, sound, CD, input and network
+# drivers. Its headers make tentative definitions of variables, in every
+# unit that includes them: each unit's becomes a definition (C17 6.9.2p2),
+# more than the one external definition C17 6.9p5 allows in the whole
+# program, so every unit is compiled with
+# -fcommon (each compiler is given it): gcc and clang link it; lean-cc
+# rejects the option by design, which the page shows as the `common`
+# unblocker. Not run: without game data it stops at startup.
+srcs = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c",
+        "cl_parse.c", "cl_tent.c", "cmd.c", "common.c", "console.c", "crc.c",
+        "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
+        "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c",
+        "d_vars.c", "d_zpoint.c", "draw.c", "host.c", "host_cmd.c",
+        "in_null.c", "keys.c", "mathlib.c", "menu.c", "model.c", "net_loop.c",
+        "net_main.c", "net_none.c", "nonintel.c", "pr_cmds.c", "pr_edict.c",
+        "pr_exec.c", "r_aclip.c", "r_alias.c", "r_bsp.c", "r_draw.c",
+        "r_edge.c", "r_efrag.c", "r_light.c", "r_main.c", "r_misc.c",
+        "r_part.c", "r_sky.c", "r_sprite.c", "r_surf.c", "r_vars.c", "sbar.c",
+        "screen.c", "snd_null.c", "sv_main.c", "sv_move.c", "sv_phys.c",
+        "sv_user.c", "sys_null.c", "vid_null.c", "view.c", "wad.c", "world.c",
+        "zone.c", "net_vcr.c"]
+incs = ["."]
+# The one definition the null build lacks (isDedicated), and chase.c
+# compiled through chase-unit.c, which includes it with its undeclared
+# call to world.c's SV_RecursiveHullCheck renamed, by a macro, to a
+# wrapper declared there with a prototype, which converts the call's
+# arguments to its parameter types (C17 6.5.2.2p7), and defined in
+# glue.c, where SV_RecursiveHullCheck's real prototype converts them to
+# its own (the two void * to their pointer types, C17 6.3.2.3p1).
+repo_srcs = ["scripts/tracker/packages/quake/chase-unit.c", "scripts/tracker/packages/quake/glue.c"]
+defs = ["-fcommon"]
+libs = ["-lm"]
+link = true
+
+[[program]]
+name = "glibc-libm"
+title = "glibc 2.44 libm: floor, ceil, trunc, round, rint, fabs, copysign"
+kind = "software"
+record = "glibc-libm"
+root = "glibc-libm/sysdeps/ieee754/dbl-64"
+srcs = ["s_floor.c", "s_ceil.c", "s_trunc.c", "s_round.c", "s_rint.c", "s_fabs.c",
+        "s_copysign.c"]
+# Interface-only stand-ins for glibc's internal headers (clean room).
+repo_incs = ["scripts/tracker/packages/glibc-libm/include"]
+repo_srcs = ["scripts/tracker/packages/glibc-libm/driver.c"]
+defs = []
+link = true
+run = true
+
+[[program]]
+name = "sqlite3-shell"
+title = "SQLite 3.55.0 shell (sqlite3)"
+kind = "software"
+record = "sqlite"
+root = "sqlite/unpacked/sqlite-amalgamation-3550000"
+srcs = ["shell.c", "sqlite3.c"]
+incs = ["."]
+defs = ["-DSQLITE_THREADSAFE=0", "-DSQLITE_OMIT_LOAD_EXTENSION"]
+libs = ["-lm"]
+link = true
+run = true
+# -noinit: no ~/.sqliterc or XDG sqliterc, which the shell reads even
+# with stdin redirected; :memory: names the database outright.
+args = ["-noinit", ":memory:"]
+# The shell raises SIGTRAP at startup when SQLITE_DEBUG_BREAK is set, which
+# -noinit does not skip: the runs are made without it.
+unset_env = ["SQLITE_DEBUG_BREAK"]
+stdin = "scripts/tracker/packages/sqlite3-shell.sql"
+
+[[program]]
+name = "linux-lib"
+title = "Linux 6.12 lib/: sort, list_sort, crc32, zlib_inflate"
+kind = "software"
+record = "linux-lib"
+root = "linux-lib"
+srcs = ["lib/sort.c", "lib/list_sort.c", "lib/crc32.c", "lib/zlib_inflate/inflate.c",
+        "lib/zlib_inflate/inftrees.c", "lib/zlib_inflate/inffast.c",
+        "lib/zlib_inflate/infutil.c"]
+# The stand-ins for the kernel headers the files include, ahead of the
+# record's own (include/linux/zlib.h and the like).
+repo_incs = ["scripts/tracker/packages/linux/include"]
+incs = ["include"]
+repo_srcs = ["scripts/tracker/packages/linux/driver.c"]
+# lib/crc32.c's table, generated as the kernel's build does.
+gen = ["scripts/tracker/packages/linux/gen-crc32table.sh"]
+# -fno-strict-aliasing, as the kernel's own build gives it: inffast.c
+# copies within its output buffer (from bytes it already wrote) through
+# unsigned short lvalues, which C17 6.5p7 does not allow (its copies from
+# the history window are bytewise); lean-cc accepts
+# the option (it never exploits 6.5p7, docs/DRIVER.md). crc32.c's word
+# loads are not such a case here: the driver's CRC inputs are byte views
+# of declared u32 arrays, read through u32 lvalues. Beyond that, the row
+# relies on what the kernel assumes of its targets and C17 leaves
+# undefined: inffast.c converts an odd address to `unsigned short *`
+# (6.3.2.3p7) before taking its bytewise path and steps that pointer over
+# bytes (6.5.6p8). crc32.c's tail loop steps a u8 pointer back before an
+# element's bytes, `(u8 *)(b + 1) - 1`, and on past them: undefined only
+# on the narrow reading that a converted element pointer is bounded by
+# that element; this repository's semantics bounds it by the whole
+# object (docs/C-SEMANTICS.md, char_view_whole_array), so these byte
+# offsets, all inside the driver's declared u32 array, are defined there.
+# The driver checks what it can know independently (the standard CRC
+# check values, sort order against the C library's qsort, the list's
+# structure, the inflated output's length and CRC) and exits 1 otherwise;
+# the other values it prints are only compared with gcc -O1's.
+defs = ["-DCONFIG_64BIT=1", "-fno-strict-aliasing"]
+link = true
+run = true
+
+[[program]]
+name = "lean-binarytrees"
+title = "Lean-emitted C: binarytrees (lean4 tests/compile_bench)"
+kind = "software"
+record = "lean4-compile-bench"
+root = "lean4-compile-bench"
+gen = ["scripts/tracker/packages/lean/emit.sh", "binarytrees"]
+gen_srcs = ["binarytrees.c"]
+link = true
+run = true
+args = ["14"]
+
+[[program]]
+name = "lean-deriv"
+title = "Lean-emitted C: deriv (lean4 tests/compile_bench)"
+kind = "software"
+record = "lean4-compile-bench"
+root = "lean4-compile-bench"
+gen = ["scripts/tracker/packages/lean/emit.sh", "deriv"]
+gen_srcs = ["deriv.c"]
+link = true
+run = true
+args = ["7"]
+
+[[program]]
+name = "lean-rbmap"
+title = "Lean-emitted C: rbmap (lean4 tests/compile_bench)"
+kind = "software"
+record = "lean4-compile-bench"
+root = "lean4-compile-bench"
+gen = ["scripts/tracker/packages/lean/emit.sh", "rbmap"]
+gen_srcs = ["rbmap.c"]
+link = true
+run = true
+args = ["100000"]
 
 [[program]]
 name = "hello"
