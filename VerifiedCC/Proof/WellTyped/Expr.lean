@@ -1293,8 +1293,10 @@ theorem res_builtin (hS : Setting Γ X) {b : Builtin} {args : Array Expr} {name 
     obtain ⟨es⟩ := args; exact compExprList_mem hc
   have hsa : ∀ a ∈ args.toList, SOk X a := fun a h =>
     hs.child (hargs' a h) (hcargs a h) (fun s hs' => by
-      simp only [C.exprRefs, C.nodeRefs]
       obtain ⟨es⟩ := args
+      have hr : C.nodeRefs (.builtin b ⟨es⟩ name fe) = C.exprListRefs es := by
+        cases b <;> simp_all [Slice.ExprNode.forbidden?, C.nodeRefs, C.exprArrRefs]
+      simp only [C.exprRefs, hr]
       exact exprListRefs_mem h s hs')
   cases hw with
   | builtin hC hok hwa =>

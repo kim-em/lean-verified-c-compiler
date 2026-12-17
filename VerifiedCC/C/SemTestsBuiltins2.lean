@@ -28,7 +28,7 @@ or refuses (`__builtin_assume_aligned`, `__builtin_prefetch`), and of
 * the checking functions: `chk_table`, `chk_baseArgs`,
   `chk_unknown_never_fires` (with `(size_t)-1` the contract is the
   unchecked function's), `chk_proj`, `chk_fires_aborts`, `chk_fits_no_abort`,
-  `chk_content_known`, `chk_content_zero`, `chk_snprintf_flag`, `chk_flag`;
+  `chk_content_known`, `chk_content_zero`, `chk_strcat_zero`, `chk_snprintf_flag`, `chk_flag`;
 * `__builtin_fabs` and `__builtin_sqrt`: `fabs_values` (exact, sign
   bit only), `sqrt_values` (rounding, signed zero, infinity, NaNs),
   `fabs_step`, `sqrt_domain`, `sqrt_step` (a domain error is stuck),
@@ -37,7 +37,8 @@ or refuses (`__builtin_assume_aligned`, `__builtin_prefetch`), and of
 * at the frontend boundary (checked when the file is elaborated):
   `frontend_object_size`, `frontend_overflow_p`, `frontend_chk_call`,
   `frontend_expect_constant_p`, `frontend_refused`,
-  `frontend_float_builtins`.
+  `frontend_float_builtins`, `frontend_unevaluated_refs` (`nodeRefs`),
+  `frontend_chk_va_list`, `frontend_overflow_p_witness`.
 -/
 
 namespace VerifiedCC.C.SemTestsBuiltins2
@@ -183,7 +184,7 @@ theorem chk_table :
     chkSpec? "__memcpy_chk" = some ⟨"memcpy", some (3, .arg 2), none⟩ ∧
       chkSpec? "__strcpy_chk" = some ⟨"strcpy", some (2, .content), none⟩ ∧
       chkSpec? "__snprintf_chk" = some ⟨"snprintf", some (3, .arg 1), some 2⟩ ∧
-      chkSpec? "__sprintf_chk" = some ⟨"sprintf", some (2, .format), some 1⟩ ∧
+      chkSpec? "__sprintf_chk" = some ⟨"sprintf", some (2, .zeroFirst), some 1⟩ ∧
       chkSpec? "__printf_chk" = some ⟨"printf", none, some 0⟩ ∧ chkSpec? "memcpy" = none ∧
       -- Every checking function the frontend gives a prototype, in its
       -- alphabetical order, with its unchecked function and positions.
@@ -191,16 +192,18 @@ theorem chk_table :
         some ⟨"memcpy", some (3, .arg 2), none⟩, some ⟨"memmove", some (3, .arg 2), none⟩,
         some ⟨"mempcpy", some (3, .arg 2), none⟩, some ⟨"memset", some (3, .arg 2), none⟩,
         some ⟨"printf", none, some 0⟩, some ⟨"snprintf", some (3, .arg 1), some 2⟩,
-        some ⟨"sprintf", some (2, .format), some 1⟩, some ⟨"stpcpy", some (2, .content), none⟩,
-        some ⟨"stpncpy", some (3, .arg 2), none⟩, some ⟨"strcat", some (2, .content), none⟩,
-        some ⟨"strcpy", some (2, .content), none⟩, some ⟨"strncat", some (3, .content), none⟩,
+        some ⟨"sprintf", some (2, .zeroFirst), some 1⟩, some ⟨"stpcpy", some (2, .content), none⟩,
+        some ⟨"stpncpy", some (3, .arg 2), none⟩, some ⟨"strcat", some (2, .zeroFirst), none⟩,
+        some ⟨"strcpy", some (2, .content), none⟩, some ⟨"strncat", some (3, .zeroFirst), none⟩,
         some ⟨"strncpy", some (3, .arg 2), none⟩, some ⟨"vprintf", none, some 0⟩,
-        some ⟨"vsnprintf", some (3, .arg 1), some 2⟩, some ⟨"vsprintf", some (2, .format), some 1⟩] := by
+        some ⟨"vsnprintf", some (3, .arg 1), some 2⟩, some ⟨"vsprintf", some (2, .zeroFirst), some 1⟩] := by
   decide
 
 def memcpyK : ChkSpec := ⟨"memcpy", some (3, .arg 2), none⟩
 def strcpyK : ChkSpec := ⟨"strcpy", some (2, .content), none⟩
-def sprintfK : ChkSpec := ⟨"sprintf", some (2, .format), some 1⟩
+def sprintfK : ChkSpec := ⟨"sprintf", some (2, .zeroFirst), some 1⟩
+def strcatK : ChkSpec := ⟨"strcat", some (2, .zeroFirst), none⟩
+def strncatK : ChkSpec := ⟨"strncat", some (3, .zeroFirst), none⟩
 def snprintfK : ChkSpec := ⟨"snprintf", some (3, .arg 1), some 2⟩
 
 /-- The unchecked function's arguments: without `os`, and without
@@ -293,7 +296,7 @@ theorem chk_content_known (ty : Nat × FunType) (log hist : List Event) (m : Mem
   simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, strcpyK, abiNat, a64, ChkLate, sizeUnknown]
 
 /-- An `os` of 0. `__sprintf_chk(d, 0, 0, fmt)` refuses it before it
-reads the format (`ChkNeed.format`): the call is defined, and may only
+reads the format (`ChkNeed.zeroFirst`, as `strcat` and `strncat` do): the call is defined, and may only
 abort early, not return nor abort after work. `__strcpy_chk(d, s, 0)`
 reads `s` before it compares (`ChkNeed.content`): the precondition stays
 `strcpy`'s, and an abort may come late, after work. -/
@@ -307,6 +310,23 @@ theorem chk_content_zero (ty : Nat × FunType) (log hist : List Event) (m : Mem)
       (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 0] hist (.abort [.write 16 0]) ∧
       (c.chk strcpyK ty).allowed log [a64 16, a64 32, a64 0] hist (.extRet (some (a64 16)) []) := by
   simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, strcpyK, sprintfK, abiNat, a32, a64, ChkAbort,
+    ChkLate, sizeUnknown]
+
+/-- `__strncat_chk(d, s, 0, 0)` and `__strcat_chk(d, s, 0)`: refused
+before either string is read (`ChkNeed.zeroFirst`), even with `n` 0, so
+the call is defined whatever `strncat` requires, and only an early abort
+is allowed; unlike `__strcpy_chk` (`chk_content_zero`). -/
+theorem chk_strcat_zero (ty : Nat × FunType) (log hist : List Event) (m : Mem) :
+    let c : Contract := { allowed := fun _ _ _ ev => ∃ v ops, ev = .extRet v ops, pre := fun _ _ _ => False }
+    chkSpec? "__strncat_chk" = some strncatK ∧ chkSpec? "__strcat_chk" = some strcatK ∧
+      (c.chk strncatK ty).pre log [.int 16, .int 32, .int 0, .int 0] m ∧
+      ¬ (c.chk strncatK ty).allowed log [a64 16, a64 32, a64 0, a64 0] hist (.extRet (some (a64 16)) []) ∧
+      ¬ (c.chk strncatK ty).allowed log [a64 16, a64 32, a64 0, a64 0] hist (.abort [.write 16 0]) ∧
+      (c.chk strncatK ty).allowed log [a64 16, a64 32, a64 0, a64 0] hist (.abort []) ∧
+      (c.chk strcatK ty).pre log [.int 16, .int 32, .int 0] m ∧
+      ¬ (c.chk strcatK ty).allowed log [a64 16, a64 32, a64 0] hist (.extRet (some (a64 16)) []) := by
+  refine ⟨rfl, rfl, ?_⟩
+  simp [Contract.chk, ChkSpec.Fires, ChkSpec.FiresV, ChkSpec.MayFire, strncatK, strcatK, abiNat, a64, ChkAbort,
     ChkLate, sizeUnknown]
 
 /-- `__snprintf_chk(d, n, flag, os, fmt)`: the size check and the flag
@@ -415,6 +435,44 @@ theorem frontend_chk_call : True := by
     | _ => throwError m!"not a call of __memcpy_chk: {repr e}"
   trivial
 
+/-- `__builtin___vsnprintf_chk(d, n, 0, os, fmt, ap)` is a call of
+`__vsnprintf_chk` whose prototype's last parameter is the adjusted
+`va_list`, a pointer to the unit's `struct __va_list_tag`: the prototype
+refers to a composite of the unit's table, which is why the contract's
+type carries its home unit (`Contract.type`, `Contract.chk`). -/
+theorem frontend_chk_va_list : True := by
+  run_tac do
+    let e ← firstExpr ("int f(char *d, unsigned long n, const char *fmt, __builtin_va_list ap) " ++
+      "{ return __builtin___vsnprintf_chk(d, n, 0, __builtin_object_size(d, 0), fmt, ap); }")
+    match e.node with
+    | .call f _ _ =>
+      unless (strip f).node == .var (.global "__vsnprintf_chk") do throwError m!"callee {repr f}"
+      match (strip f).ty.ty with
+      | .function (.mk _ ps _ _) =>
+        match ps.getLast? with
+        | some (.mk (.pointer (.mk (.composite _) _ _)) _ _) => pure ()
+        | _ => throwError m!"last parameter is not a pointer to a composite: {repr ps}"
+      | t => throwError m!"callee type {repr t}"
+    | _ => throwError m!"not a call of __vsnprintf_chk: {repr e}"
+  trivial
+
+/-- In a context that needs a constant, an overflow predicate is folded
+when `a` and `b` are integer constant expressions; its witness `c` need
+not be one, only effect-free, as its value is not read: the static
+initialiser `__builtin_add_overflow_p(2147483647, 1, x)` with `x` a
+variable is folded to the constant 1. -/
+theorem frontend_overflow_p_witness : True := by
+  run_tac do
+    match SemTestsVolatileFrontend.parse
+        "int x; int y = __builtin_add_overflow_p(2147483647, 1, x); int f(void) { return y; }" with
+    | .error ids => throwError m!"rejected: {ids}"
+    | .ok p =>
+      match p.globals.toList.find? (·.symbol == "y") with
+      | some g =>
+        unless (repr g.init).pretty.contains "intConst 1" do throwError m!"not folded to 1: {repr g.init}"
+      | none => throwError "no y"
+  trivial
+
 /-- `__builtin_expect(x, 1)` is `x` converted to `long`, with `x`
 evaluated; `__builtin_constant_p` is an integer constant: 1 for a
 constant the frontend folds, 0 otherwise, without evaluating its
@@ -433,6 +491,24 @@ theorem frontend_expect_constant_p : True := by
         | .intConst v => unless v == want do throwError m!"{src}: {v}"
         | _ => throwError m!"{src}: not a constant: {repr e}"
       | _ => throwError m!"{src}: rejected"
+  trivial
+
+/-- At the linking boundary: an operand that is not evaluated refers to
+nothing (`nodeRefs`). `__builtin_object_size(&s, 0)` with `s` of an
+incomplete type, and `__builtin_add_overflow_p(a, 1, t)` with `t` only
+declared, make neither `s` nor `t` a symbol of the unit (`unitSyms`), as
+GCC emits no reference to them; an operand that is evaluated, as `a`
+here, still does. -/
+theorem frontend_unevaluated_refs : True := by
+  run_tac do
+    let src := "struct S; extern struct S s; extern int t; extern int a;\n" ++
+      "unsigned long f(void) { return __builtin_object_size(&s, 0) + __builtin_add_overflow_p(a, 1, t); }"
+    match SemTestsVolatileFrontend.parse src with
+    | .error ids => throwError m!"rejected: {ids}"
+    | .ok p =>
+      let syms := (unitSyms 0 p).map (·.name)
+      unless syms.contains "a" && !syms.contains "s" && !syms.contains "t" do
+        throwError m!"unitSyms: {repr syms}"
   trivial
 
 /-- The frontend refuses `__builtin_assume_aligned` and

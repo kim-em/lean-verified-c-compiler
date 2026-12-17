@@ -2426,6 +2426,9 @@ contract shape of the checking functions (`ChkSpec`, `chkSpec?`,
 | `b2-flt-domain` | C/Expr | Red.fltBuiltin: a sqrt with a domain error steps (errno ignored) | C/SemTestsBuiltins2 `sqrt_step` | not measured |
 | `b2-flt-domain-zero` | C/Builtins | sqrtDomainError: -0.0 is a domain error | C/SemTestsBuiltins2 `sqrt_domain` | not measured |
 | `b2-chk-strcpy-early` | C/Builtins | ChkSpec.FiresV: a string function refuses an os of 0 before it reads the source | C/SemTestsBuiltins2 `chk_content_zero` | not measured |
+| `b2-chk-table-strncat` | C/Builtins | chkSpec?: __strncat_chk reads its strings before it refuses an os of 0 | C/SemTestsBuiltins2 `chk_strcat_zero` | not measured |
+| `b2-refs-objsize` | C/Program | nodeRefs: the unevaluated operand of an object size refers to its symbols | C/SemTestsBuiltins2 `frontend_unevaluated_refs` | not measured |
+| `b2-refs-ovfp-c` | C/Program | nodeRefs: the effect-free witness of an overflow predicate refers to its symbols | C/SemTestsBuiltins2 `frontend_unevaluated_refs` | not measured |
 | `b2-chk-content-zero` | C/Builtins | ChkSpec.Fires: an os of 0 does not fire a check decided by the formatted output | C/SemTestsBuiltins2 `chk_content_zero` | not measured |
 | `b2-chk-content-zero-v` | C/Builtins | ChkSpec.FiresV: an os of 0 does not make a check decided by the formatted output defined | C/SemTestsBuiltins2 `chk_content_zero` | not measured |
 | `b2-ovfp-order` | C/Expr | builtinKids: an overflow predicate evaluates its first two operands swapped | C/SemTestsBuiltins2 `ovfp_kids_order` | not measured |

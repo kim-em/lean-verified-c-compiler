@@ -768,6 +768,12 @@ for both.
   access in its footprint and the memory unchanged, as `Red.sizeofType`
   does (C17 6.5.3.4p2). So `__builtin_object_size(p++, 0)` leaves `p`
   unchanged, and `__builtin_object_size(*(int **)0, 0)` is defined.
+- The operand refers to nothing at the linking boundary either
+  (`nodeRefs`), as GCC emits no reference for it. With `struct S;
+  extern struct S s;`, `__builtin_object_size(&s, 0)` does not make `s`,
+  whose type is incomplete, a symbol of the program
+  (`frontend_unevaluated_refs`). The same holds for an effect-free
+  witness `c` of an overflow predicate.
 - The value has the node's type, `size_t` (`unsigned long`).
   `(size_t)-1` is `convInt` of `-1` into it, `2^64 - 1`. The frontend
   gives only `type` 0 to 3. A node with another `type` has no rule and is
@@ -803,8 +809,12 @@ or from the width of its bit-field. Nothing is stored.
   undefined). This is outside the semantics.
 - The redex with both operands evaluated is in `NodeInSlice`. Operands
   that are not integers, which the frontend never gives, are undefined.
-- An overflow predicate is an integer constant expression when its
-  operands are. The frontend folds it where C requires a constant, and
+- An overflow predicate is an integer constant expression when `a` and
+  `b` are. The witness `c` need not be one: only its type is used, so
+  the frontend requires it to be effect-free, and it may name a
+  variable (`int y = __builtin_add_overflow_p(2147483647, 1, x);` with
+  `x` a variable folds to 1, `frontend_overflow_p_witness`). The
+  frontend folds it where C requires a constant, and
   in a static scalar initialiser
   (`static int x = __builtin_add_overflow_p(1, 2, 0);`), which it gives
   as an integer constant (`staticScalar`): no `overflowP` node is left
@@ -860,19 +870,22 @@ or from the width of its bit-field. Nothing is stored.
 - **Model choice: a check decided by memory is not credited.** For
   `strcpy`, `stpcpy`, `strcat`, `strncat`, `sprintf` and `vsprintf`, the
   bytes needed depend on the contents of memory: the lengths of strings,
-  or of the formatted output (`ChkNeed.content`, `ChkNeed.format`). A
+  or of the formatted output (`ChkNeed.content`, `ChkNeed.zeroFirst`). A
   contract does not see the memory when it judges a response.
-  - `sprintf` and `vsprintf` always write at least one byte, the
-    terminating null character (C17 7.21.6.6p2, 7.21.6.9p2), and glibc's
-    `__sprintf_chk` refuses an `os` of 0 before it reads the format. So
-    for them (`ChkNeed.format`) an `os` of 0 is decided by the argument:
-    the check fires (`Fires`), the call is defined, and its only response
-    is an early abort, as for `os < n` above (`chk_content_zero`).
-  - The string functions (`ChkNeed.content`) also always write a
-    terminating null character, but glibc's `__strcpy_chk` takes the
-    length of the source before it compares. For them, an `os` of 0 is
-    treated as any other known size: the precondition is the unchecked
-    function's, and the abort may come late (`chk_content_zero`).
+  - Each of them always writes at least one byte, the terminating null
+    character (C17 7.24.2.3p2, 7.24.3.1p2, 7.24.3.2p2, 7.21.6.6p2,
+    7.21.6.9p2).
+  - `strcat`, `strncat`, `sprintf` and `vsprintf` (`ChkNeed.zeroFirst`):
+    glibc's checking functions refuse an `os` of 0 before they read
+    either string or the format, even for `strncat` with `n` 0. For them
+    an `os` of 0 is decided by the argument: the check fires (`Fires`),
+    the call is defined, and its only response is an early abort, as for
+    `os < n` above (`chk_content_zero`).
+  - `strcpy` and `stpcpy` (`ChkNeed.content`): glibc's `__strcpy_chk`
+    takes the length of the source before it compares. For them, an
+    `os` of 0 is treated as any other known size: the precondition is
+    the unchecked function's, and the abort may come late
+    (`chk_content_zero`).
   - Otherwise the precondition is the unchecked function's, so a call whose
     destination is too small is undefined if the unchecked call is.
   - The environment may respond as the unchecked function does. When
@@ -930,6 +943,15 @@ or from the width of its bit-field. Nothing is stored.
   The program's own trace still differs: its event is
   `.extCall "__memcpy_chk"` with the extra arguments, not
   `.extCall "memcpy"`.
+- **Model choice: a response is judged by its effect.** When glibc's
+  `__sprintf_chk` or `__vsprintf_chk` does not abort, it first stores
+  `s[0] = '\0'`, which plain `sprintf` does not, and then formats. The
+  checked contract allows the unchecked function's responses only. The
+  store is within one response, whose operations are the call's effect
+  on shared memory, and it is overwritten by the output's first byte or
+  by its terminating null character. So the response that reports the
+  net effect, which the unchecked contract allows, describes the same
+  behaviour, and an environment reports that one.
 - **Refused: `__builtin_va_arg_pack()`** as the last argument of a
   checking call (`Frontend/Slice`: `slice.builtin`). It is meaningful
   only in an inline-only definition that is inlined. A consumer may

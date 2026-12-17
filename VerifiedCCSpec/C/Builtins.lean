@@ -97,17 +97,19 @@ by an argument (`arg i`: the function writes at most the value of
 argument `i` bytes, and the check fires exactly when `os` is smaller:
 `memcpy`'s `n`, C17 7.24.2.1p2; `memset`'s `n`, 7.24.6.1p2; `strncpy`'s
 `n`, which it always writes, 7.24.2.4p2-3; `snprintf`'s `n`, 7.21.6.5p2),
-or by the contents of memory (`content`: the length of a string,
-`strcpy`, `strcat`), or by the formatted output (`format`: `sprintf`,
-`vsprintf`). The formatted output functions refuse an `os` of 0 before
-they read anything (glibc's `__sprintf_chk`), so that case is decided by
-the argument; the string functions read their operands before they
-compare (glibc's `__strcpy_chk` takes `strlen` of the source first), so
-for them even an `os` of 0 is decided only after memory is read. -/
+or by the contents of memory: the length of a string or of the
+formatted output. Each of those functions writes at least one byte, its
+terminating null character. `zeroFirst` (`strcat`, `strncat`, `sprintf`,
+`vsprintf`): the function refuses an `os` of 0 before it reads anything
+(glibc's `__strcat_chk`, `__strncat_chk`, `__sprintf_chk`), so that case
+is decided by the argument. `content` (`strcpy`, `stpcpy`): the function
+reads its source before it compares (glibc's `__strcpy_chk` takes
+`strlen` of it first), so even an `os` of 0 is decided only after memory
+is read. -/
 inductive ChkNeed where
   | arg (i : Nat)
   | content
-  | format
+  | zeroFirst
   deriving DecidableEq, Repr
 
 /-- A checking function: the unchecked function it checks (`base`), the
@@ -132,12 +134,12 @@ def chkSpec? : String → Option ChkSpec
   | "__memset_chk" => some ⟨"memset", some (3, .arg 2), none⟩
   | "__strcpy_chk" => some ⟨"strcpy", some (2, .content), none⟩
   | "__stpcpy_chk" => some ⟨"stpcpy", some (2, .content), none⟩
-  | "__strcat_chk" => some ⟨"strcat", some (2, .content), none⟩
+  | "__strcat_chk" => some ⟨"strcat", some (2, .zeroFirst), none⟩
   | "__strncpy_chk" => some ⟨"strncpy", some (3, .arg 2), none⟩
   | "__stpncpy_chk" => some ⟨"stpncpy", some (3, .arg 2), none⟩
-  | "__strncat_chk" => some ⟨"strncat", some (3, .content), none⟩
-  | "__sprintf_chk" => some ⟨"sprintf", some (2, .format), some 1⟩
-  | "__vsprintf_chk" => some ⟨"vsprintf", some (2, .format), some 1⟩
+  | "__strncat_chk" => some ⟨"strncat", some (3, .zeroFirst), none⟩
+  | "__sprintf_chk" => some ⟨"sprintf", some (2, .zeroFirst), some 1⟩
+  | "__vsprintf_chk" => some ⟨"vsprintf", some (2, .zeroFirst), some 1⟩
   | "__snprintf_chk" => some ⟨"snprintf", some (3, .arg 1), some 2⟩
   | "__vsnprintf_chk" => some ⟨"vsnprintf", some (3, .arg 1), some 2⟩
   | "__printf_chk" => some ⟨"printf", none, some 0⟩
@@ -164,34 +166,34 @@ def abiNat : AbiVal → Nat
 def sizeUnknown : Nat := 2 ^ 64 - 1
 
 /-- The check fires for these ABI arguments: it is decided by an argument
-(`ChkNeed.arg`), and `os` is smaller than it; or it is decided by the
-formatted output (`ChkNeed.format`) and `os` is 0, smaller than the one
-byte `sprintf` always writes, its terminating null character (C17
-7.21.6.6p2, 7.21.6.9p2), whatever memory holds; the function refuses it
-before reading the format. Then the destination would overflow, and the
+(`ChkNeed.arg`), and `os` is smaller than it; or it is decided by memory,
+the function refuses an `os` of 0 before it reads anything
+(`ChkNeed.zeroFirst`), and `os` is 0, smaller than the terminating null
+character it always writes (C17 7.24.3.1p2, 7.24.3.2p2, 7.21.6.6p2,
+7.21.6.9p2), whatever memory holds. Then the destination would overflow, and the
 function aborts instead. -/
 def ChkSpec.Fires (k : ChkSpec) (args : List AbiVal) : Prop :=
   match k.size with
   | some (i, .arg j) => ∃ os n, args[i]? = some os ∧ args[j]? = some n ∧ abiNat os < abiNat n
-  | some (i, .format) => ∃ os, args[i]? = some os ∧ abiNat os = 0
+  | some (i, .zeroFirst) => ∃ os, args[i]? = some os ∧ abiNat os = 0
   | _ => False
 
 /-- The same, for the units' arguments (`Contract.pre`). -/
 def ChkSpec.FiresV (k : ChkSpec) (vs : List Val) : Prop :=
   match k.size with
   | some (i, .arg j) => ∃ os n, vs[i]? = some (.int os) ∧ vs[j]? = some (.int n) ∧ os < n
-  | some (i, .format) => vs[i]? = some (.int 0)
+  | some (i, .zeroFirst) => vs[i]? = some (.int 0)
   | _ => False
 
 /-- The check may fire for these arguments, though it is not decided by
-them: one decided by memory (`ChkNeed.content`, `ChkNeed.format`) with a
+them: one decided by memory (`ChkNeed.content`, `ChkNeed.zeroFirst`) with a
 known object size
 (not `(size_t)-1`), or a nonzero `flag`, which may ask for further checks
 (GCC's manual: "implementation specific flags", such as glibc's on `%n`
 in a writable format string). -/
 def ChkSpec.MayFire (k : ChkSpec) (args : List AbiVal) : Prop :=
   (match k.size with
-   | some (i, .content) | some (i, .format) => ∃ os, args[i]? = some os ∧ abiNat os ≠ sizeUnknown
+   | some (i, .content) | some (i, .zeroFirst) => ∃ os, args[i]? = some os ∧ abiNat os ≠ sizeUnknown
    | _ => False) ∨
   (match k.flag with
    | some i => ∃ f, args[i]? = some f ∧ abiNat f ≠ 0

@@ -454,8 +454,9 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (ty : QualType) (c : ValueCat) (l : Sr
     simp only [scN, scArgs, scList, Bool.and_true] at h₂
     have hk : kidsOf (.builtin b ⟨[e]⟩ nm fe) = some [e] := by
       cases b <;> simp_all [kidsOf, builtinKids, Typed.bitBuiltinOk, bitWidthOk]
-    exact ge_one hk (.inl (bit_nodeInSlice h₁.2)) rfl
-      (ge_expr hc e h₁.1 h₂ (by simpa [nodeRefs, exprArrRefs, exprListRefs] using h₃))
+    have h₃' : ∀ s, s ∈ exprRefs e → s ∈ usedSyms P := by
+      cases b <;> simp_all [Typed.bitBuiltinOk, nodeRefs, exprArrRefs, exprListRefs]
+    exact ge_one hk (.inl (bit_nodeInSlice h₁.2)) rfl (ge_expr hc e h₁.1 h₂ h₃')
   | _, _, _, .builtin b ⟨[]⟩ _ _, h₁, _, _ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     obtain ⟨hb, -⟩ := h₁
