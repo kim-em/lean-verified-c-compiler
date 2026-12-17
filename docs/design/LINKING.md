@@ -272,8 +272,8 @@ review).
   holding the `.tdata` sections if any, foreign, meeting by address no
   allocated section that is not thread-local and by file offset no other
   section's contents; `.tbss`, if any, the thread-local
-  symbols, whose values are TLS-block offsets, and GNU ld's
-  thread-local markers (`File.tlsBound`) left out: *Foreign thread-local storage* in
+  symbols, whose values are TLS-block offsets, and the symbols
+  `File.tlsBound` accepts left out: *Foreign thread-local storage* in
   `Target/Elf.lean`; issue #290, item 2);
 * a program-header table Linux loads: one to 73 entries. Linux reads the
   table into one buffer of at most 64 KiB and at most a page (4 KiB on
@@ -748,7 +748,7 @@ The model:
   rejected (`tests/link-image.sh`, `Target/ElfTests.lean` `plt_symbols`,
   `plt_got`);
 * **the shared libraries' objects are the executable's copies**
-  (`dynDefSymbols`): our `environ` is the copy; the symbol table's versioned names of them
+  (`dynDefSymbols`): our `environ` is the copy; the symbol table's versioned names
   (`environ@GLIBC_2.2.5`) are left out (`versionedDynName`);
 * **`.dynamic`, `.got`/`.got.plt`** are foreign opaque `.data` pieces, as
   any foreign data; **`.interp`, the hash and version tables, `.dynsym`,

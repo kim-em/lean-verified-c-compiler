@@ -1,5 +1,5 @@
-/* A foreign object with a thread-local section named like a C
-   identifier (issue #290, item 2, the PR's thirteenth review), whose
+/* A foreign object with a named thread-local section (issue #290,
+   item 2, the PR's thirteenth review), whose
    bounds it takes: GNU ld defines __start_my_tls and __stop_my_tls,
    STT_NOTYPE symbols of size 0 in that section, at its first address
    and at its end; and its default script's __tdata_start (the PR's

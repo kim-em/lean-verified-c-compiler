@@ -63,9 +63,7 @@ used.
   dynamically linked file's read-only dynamic-linking metadata
   (`dynMeta`);
 * the symbols are the global and weak defined symbols, each name once,
-  with, in a dynamically linked file, the dynamic symbols the executable
-  defines and the shared libraries' functions at their PLT entries
-  (`dynDefSymbols`, `pltSymbols`);
+  with, in a dynamically linked file, `dynDefSymbols` and `pltSymbols`;
   a symbol's section index names a section, or is `SHN_ABS`;
   thread-local symbols (`STT_TLS`) and the symbols `File.tlsBound`
   accepts are none of them;
@@ -1000,9 +998,9 @@ def ldArrayBounds : List String :=
   ["__preinit_array_start", "__preinit_array_end", "__init_array_start",
    "__init_array_end", "__fini_array_start", "__fini_array_end"]
 
-/-- GNU ld's size-0 `STT_NOTYPE` markers at a thread-local boundary:
-`__start_S` and `__stop_S` of a thread-local section `S` (named like a
-C identifier), at its first address and at its end; its default
+/-- Size-0 symbols at a thread-local boundary: GNU ld's `__start_S`
+and `__stop_S` of a thread-local section `S`, at its first address and
+at its end; its default
 script's `__tdata_start`, at `PT_TLS`'s `p_vaddr` (whatever section
 index ld gives it); and an `ldArrayBounds` symbol with a thread-local
 section's index, at the end of a `.tdata` or the start of a `.tbss`, or a

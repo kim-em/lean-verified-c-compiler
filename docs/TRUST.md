@@ -1629,9 +1629,9 @@ executables*) passes the linked-image check when the reader
     table at that address (PR 21's seventh review);
   - gives `__dso_handle`, whose symbol records size 0, the 8 bytes of
     the pointer GCC's `crtstuff.c` defines it as (`void *__dso_handle =
-    &__dso_handle;`), where they lie in one section, not a `.tbss`
-    (`Elf.File.dsoHandleSize`, in the symbols the check reads; trusted,
-    as the symbol table's other extents are): the model's footprint then holds that storage, which
+    &__dso_handle;`), as `Elf.File.dsoHandleSize` decides (in the
+    symbols the check reads; trusted, as the symbol table's other
+    extents are): the model's footprint then holds that storage, which
     the environment never allocates over, so a foreign function cannot
     announce it once the loader has made it read-only (#169's
     nineteenth review);

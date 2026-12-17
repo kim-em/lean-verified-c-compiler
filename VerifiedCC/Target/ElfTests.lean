@@ -2057,8 +2057,8 @@ def tlsAbsF : Elf.File :=
     symbols := f.symbols.map (fun y => if y.name == "x" then { y with shndx := 0xfff1 } else y)
     sections := f.sections ++ pad ++ [{ tbssSec with index := 0xfff1, size := 0 }] }
 
-/-- `tlsF` with its `.tdata` named `my_tls` (a C identifier, as GNU ld
-needs for the bounds it defines; `sec`, to keep another name) and `x`
+/-- `tlsF` with its `.tdata` named `my_tls` (`sec`, to keep another
+name) and `x`
 the `STT_NOTYPE` symbol `n` of size 0 at `v` in it (or in section
 `idx`). -/
 def tlsBoundF (n : String) (v : Nat) (sec : String := "my_tls") (idx : Nat := 2) : Elf.File :=

@@ -734,7 +734,7 @@ if gcc -c -O2 -fpie "$src/tls-big.c" -o "$out/tls-big.o" \
   && timeout 120 "$cc" --check-image="$out/tlsbig" --c-unit="$fxa/a.c" --c-unit="$fxa/b.c" --foreign=putchar:1 2>"$out/err"; then
   pass "a PIE with a foreign zero-filled TLS template above 4 GiB passes"
 else fail "the 4 GiB foreign-TLS PIE must pass: $(head -5 "$out/err")"; fi
-# GNU ld's bounds of a thread-local section named like a C identifier
+# GNU ld's bounds of a thread-local section
 # (__start_my_tls, __stop_my_tls: STT_NOTYPE, size 0), and its default
 # script's __tdata_start marker, pass: the linked bound symbols are
 # accepted and addr-data's program runs (its main calls no accessor).
@@ -742,7 +742,7 @@ else fail "the 4 GiB foreign-TLS PIE must pass: $(head -5 "$out/err")"; fi
 if gcc -c -O2 -fpie "$src/tls-bound.c" -o "$out/tls-bound.o" \
   && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-bound.o" -o "$out/tlsbound" \
   && mti=$(LC_ALL=C readelf -SW "$out/tlsbound" | sed -n 's/^ *\[ *\([0-9]*\)\] my_tls .* WAT .*/\1/p') && [ -n "$mti" ] \
-  && LC_ALL=C readelf -sW "$out/tlsbound" | awk -v i="$mti" '(($8 == "__start_my_tls" || $8 == "__stop_my_tls") && $7 == i || $8 == "__tdata_start" && $7 != i) && $4 == "NOTYPE" && $3 == 0 { n++ } END { exit n != 3 }' \
+  && LC_ALL=C readelf -sW "$out/tlsbound" | awk -v i="$mti" -v t="$(LC_ALL=C readelf -SW "$out/tlsbound" | sed -n 's/^ *\[ *\([0-9]*\)\] /\1 /p' | awk '$8 ~ /T/ { printf "%s ", $1 }')" 'BEGIN { split(t, a, " "); for (k in a) tls[a[k]] = 1 } (($8 == "__start_my_tls" || $8 == "__stop_my_tls") && $7 == i || $8 == "__tdata_start" && !(($7) in tls)) && $4 == "NOTYPE" && $3 == 0 { n++ } END { exit n != 3 }' \
   && checka "$out/tlsbound" 2>"$out/err" && runad "$out/tlsbound"; then
   pass "a PIE whose foreign object refers to TLS section bounds (__start/__stop, __tdata_start) passes, and addr-data runs"
 else fail "the TLS-bounds PIE must pass and run: $(head -5 "$out/err")"; fi
