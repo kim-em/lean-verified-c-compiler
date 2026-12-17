@@ -333,7 +333,11 @@ its block, before the assignment or after it, to access an object that
 is modified during the execution (the obligation above; `*q = 1; q =
 p;` triggers it through the earlier write to `*q`, though `q` is not
 used afterwards), so the check is made against the whole block
-execution, at the assignment or at the later qualifying access,
+execution, at whichever event completes the condition: the assignment,
+a later access through `P`, or a later modification of the accessed
+object by any means (in `q = p; int old = *q; foreign(q);` a foreign
+write through the argument completes it, though it is no known
+based-on access, since section 3.2 counts it as a modification),
 the behaviour is undefined unless `P2`'s block began before `P`'s (an
 outer-to-inner transfer) or ended before the assignment. So in the
 body of `f(int *restrict p)`, `int *restrict q; q = p; *q = 1;` is
@@ -744,8 +748,12 @@ unreachable, and decision 52 makes it exact.
   unspecified) when this initialisation has written them, and zero them
   otherwise: the store of a union member zeroes the bytes beyond it,
   and the first store into a structure its padding, that no write since
-  the initialisation began has touched (the step tracks the bytes the
-  initialisation has written). That keeps c17-12's zero where main's
+  the initialisation began has touched, bit by bit (the step tracks the
+  bits the initialisation has written, since `Mem.BFWrite` writes a
+  field's bits and not its byte's padding bits: on re-entry to `struct
+  S { unsigned a:1, b:1; } s = { (s.b = 1, 1), 1 };` after a character
+  store set bit 7 of byte 0, bit 7 is zeroed and byte 0 reads `0x03`,
+  as on main). That keeps c17-12's zero where main's
   prefill gives it: after `union { unsigned char c, bytes[2]; } u = {
   .c = 1 };`, a store of 42 to `u.bytes[1]` and a jump back to the
   declaration, the second pass leaves byte 1 zero, as on main, so `1 /
@@ -1273,7 +1281,13 @@ through `encode`, gives them fresh identities too: `Step.initIndet`
 earlier copy of its bytes may have escaped), the zeroing-free paths of
 scope entry, and the bit-field rules' undetermined bits. Loads keep
 determinacy: `Decode.indet` and `intAByte` return the bytes as they are,
-`ABit`s included, so a value read from a partly determinate byte (a
+`ABit`s included, except a live block's pointer fragment in a scalar
+read that is not a whole pointer, which becomes its concrete address
+byte (exposing the block) as today's `intAByte` makes it even when
+another byte of the scalar is indeterminate: one byte of a pointer to a
+live local copied into an otherwise unwritten `unsigned long u`, then
+`v = u`, leaves a concrete byte in `v`, readable through `unsigned char
+*` after the local dies, as on main, so a value read from a partly determinate byte (a
 structure whose bit-field was written, read whole or as a byte) is a
 `Val.mixed` of those bytes. A partial write (a bit-field store into a
 byte holding a pointer fragment, in a union) keeps the untouched bits of
