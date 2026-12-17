@@ -2096,9 +2096,11 @@ theorem atomic_flag_decl_not_ok (cs : Array Composite) : ¬ DeclTypeOK T cs (.at
 /-- A callback into `int g(_Atomic int x)` (its block, 3, shared at 64):
 the environment passes a 32-bit `int` (`Step.callIn` reads it as the
 unqualified parameter type) and `x` is bound to it, which is not the
-environment's violation; a 64-bit argument
-cannot be read, so passing it is the environment's violation
-(`EnvViolation`). -/
+environment's violation; an `int` argument the environment did not pass
+(`AbiVal.unread false 32`) has the parameter's shape and is its
+violation (`EnvViolation`); a 64-bit argument does not have the shape
+(`CallInShape`, of the non-atomic type), so passing it is impossible,
+not even a violation. -/
 def gShared : Block := blk0 1 1 (.function (some 0) "g") .unit (some 64) true
 
 def mGs : Mem := { blocks := fun b => if b = 3 then some gShared else none, next := 5, clock := 1, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
@@ -2129,7 +2131,8 @@ theorem callIn_atomic_param (log : List Event) :
     (∃ a' m' bs, Step LG {} log (.wait [] mGs) (some (.callIn 64 [.mk 32 1] []))
       (.stmt gBody.body (.endBlock bs .stop) a' [] m') ∧ a'.locals "x" = some 5) ∧
     ¬ EnvViolation LG {} log [] mGs (.callIn 64 [.mk 32 1] []) ∧
-    EnvViolation LG {} log [] mGs (.callIn 64 [.mk 64 1] []) := by
+    EnvViolation LG {} log [] mGs (.callIn 64 [.unread false 32] []) ∧
+    ¬ EnvViolation LG {} log [] mGs (.callIn 64 [.mk 64 1] []) := by
   have ht : CallInTarget LG mGs 64 0 { fd "g" .external .external (some gBody) with type := gTy } gBody :=
     ⟨3, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have h₁ : SmallAt (mGs.alloc 4 4 []).1 := by
@@ -2145,27 +2148,32 @@ theorem callIn_atomic_param (log : List Event) :
   have hs₁ : Mem.Initialise (mGs.alloc 4 4 []).1 (.int 4 true) 4 (.blk 5 0) (.int 1) 5 0
       ((mGs.alloc 4 4 []).1.update 5 (Mem.setBytes (parBlk 1) 0 ((bytesOfInt 4 1).map .int))) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  refine ⟨⟨_, _, _, .callIn trivial ht .nil
+  have hg : ∀ u d body, CallInTarget LG mGs 64 u d body → u = 0 ∧ body = gBody := by
+    rintro u d body ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩
+    simp only [mGs] at hb
+    split at hb
+    · cases hb; cases hk; cases hd; exact ⟨rfl, rfl⟩
+    · cases hb
+  refine ⟨⟨_, _, _, .callIn trivial ht (by decide) .nil
     (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
-    (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil), rfl⟩, ?_, ?_⟩
-  · rintro (hbad | ⟨m₁, hops, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩⟩)
+    (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil), rfl⟩, ?_, ?_, ?_⟩
+  · rintro ⟨-, hbad | ⟨m₁, hops, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩⟩⟩
     · cases hbad
     · exact hnc trivial
     · exact hnt ⟨_, _, _, ht⟩
     · simp only [mGs] at hb
       split at hb
       · cases hb; cases hk; cases hd; cases hops
-        exact hnr ⟨_, _, .int (k := .int) (n := 4) (v := 1) (by decide) rfl rfl, trivial⟩
+        exact hnr ⟨_, _, .cons (.int (k := .int) (n := 4) (v := 1) (by decide) rfl rfl) .nil⟩
       · cases hb
-  refine .inr ⟨_, .nil, .inr (.inr ⟨0, _, _, ht, ?_⟩)⟩
-  rintro ⟨_, _, h, -⟩
-  generalize hab : AbiVal.mk 64 1 = ab at h
-  cases h with
-  | int _ _ hs =>
-    simp only [scalarSize, Option.some.injEq] at hs
-    subst hs
-    injection hab with h
-    revert h; decide
+  · refine ⟨.inr ⟨0, _, _, ht, by decide, rfl⟩, .inr ⟨_, .nil, .inr (.inr ⟨0, _, _, ht, ?_⟩)⟩⟩
+    rintro ⟨_, _, h⟩
+    cases h with
+    | cons h _ => cases h
+  · rintro ⟨hn | ⟨u', d', body', h', -, hsh⟩, -⟩
+    · exact hn ⟨_, _, _, ht⟩
+    · obtain ⟨rfl, rfl⟩ := hg u' d' body' h'
+      cases hsh
 
 /-- `int g(volatile _Atomic int x)`, as `gBody`. -/
 def gvTy : FunType := .mk intTy [vaIntTy] false true
@@ -2202,7 +2210,7 @@ theorem callInVol_atomic_param (log : List Event) :
   have hs₁ : Mem.Initialise (mGs.alloc 4 4 [(0, 4)]).1 (.int 4 true) 4 (.blk 5 0) (.int 1) 5 0
       ((mGs.alloc 4 4 [(0, 4)]).1.update 5 (Mem.setBytes { parBlk 1 with volatile := [(0, 4)] } 0 ((bytesOfInt 4 1).map .int))) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  exact ⟨_, _, _, .callInVol trivial ht .nil
+  exact ⟨_, _, _, .callInVol trivial ht (by decide) .nil
     (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
     (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil), rfl⟩
 

@@ -9,12 +9,15 @@ workflow's triggers, permissions and action pins. Needs no Lean build and
 no fetched inputs. Prints one PASS/FAIL line per test; exits non-zero if
 any fails.
 Usage: python3 -I tests/tracker_test.py"""
+import contextlib
 import glob
+import io
 import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -222,8 +225,44 @@ check("classify: a qualified type is refused for what is not const",
       == "void-ptr"
       and gen.classify("slice.type", "'x' in 'f' has type 'const volatile int', outside", rules) == "volatile"
       and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
+# A refused comparison names its operands' type (Slice.lean, checkExpr):
+# double is floats, double _Complex complex (not floats, which its
+# 'double' would match), __int128 the catch-all. The intake tests in
+# tests/run.sh pin the emitted wording.
+cmp_ = "a comparison of '{}' values outside the supported integer and pointer comparisons"
+check("classify: a refused comparison goes by its operands' type (floats, complex, the catch-all)",
+      gen.classify("slice.expr", cmp_.format("double"), rules) == "floats"
+      and gen.classify("slice.expr", cmp_.format("float"), rules) == "floats"
+      and gen.classify("slice.expr", cmp_.format("double _Complex"), rules) == "complex"
+      and gen.classify("slice.expr", cmp_.format("__int128"), rules) == "aggregates")
 check("classify: a prefix rule (names.*)", gen.classify("names.symbol", "x", rules) == "names")
 check("classify: an unknown frontend code falls to '*'", gen.classify("expr.cast", "x", rules) == "frontend")
+# lean-c-frontend's own refusals, each in its named unblocker with its
+# issue there (ledger decision 76); any other code stays in the catch-all.
+fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "computed-goto"),
+       ("unsupported.label-address", "the address of a label ('&&label') is not supported", "computed-goto"),
+       ("unsupported.flexible-init", "initialization of a flexible array member is not supported", "flexible-init"),
+       ("unsupported.builtin", "the builtin '__builtin_floor' is not supported", "math-builtins"),
+       ("unsupported.builtin", "the builtin '__builtin_ceil' is not supported", "math-builtins"),
+       ("unsupported.builtin", "the builtin '__builtin_copysign' is not supported", "math-builtins"),
+       ("stmt.return-value", "'return' with a value, in function returning void", "return-void-expr"),
+       # The intake's check of the same extension, once the frontend admits it.
+       ("slice.return-void", "a return statement with a void expression is outside the slice", "return-void-expr"),
+       ("unsupported.builtin", "the builtin '__builtin_floorl' is not supported", "frontend")]
+got_ = [(c, m, gen.classify(c, m, rules)) for c, m, _ in fe_]
+check("classify: each mapped lean-c-frontend code is in its named unblocker; others in the catch-all"
+      + ("" if got_ == fe_ else f": {[g for g, w in zip(got_, fe_) if g != w]}"), got_ == fe_)
+check("unblockers: the frontend's named unblockers link their lean-c-frontend issues",
+      ubs["computed-goto"]["frontend_issues"] == [229] and ubs["flexible-init"]["frontend_issues"] == [214]
+      and ubs["math-builtins"]["frontend_issues"] == [230] and ubs["return-void-expr"]["frontend_issues"] == [231]
+      and all(f'href="https://github.com/kim-em/lean-c-frontend/issues/{n_}">#{n_}</a>'
+              in gen.ub_links("https://github.com/x/y", ubs[u_])
+              and "https://github.com/x/y/issues" not in gen.ub_links("https://github.com/x/y", ubs[u_])
+              for u_, n_ in (("computed-goto", 229), ("flexible-init", 214), ("math-builtins", 230),
+                             ("return-void-expr", 231)))
+      and "note" not in ubs["return-void-expr"]
+      and "ledger decision" not in gen.ub_links("https://github.com/x/y", ubs["return-void-expr"])
+      and ubs["frontend"]["title"] == "Other lean-c-frontend rejections")
 check("classify: no code is unclassified", gen.classify(None, "x", rules) == "unclassified")
 flex = ("a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible "
         "array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned "
@@ -243,9 +282,25 @@ check("classify: an indirect call is fn-ptr",
 check("classify: va_arg and the varargs builtins are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")
+# A definition outside the ABI relation's domain (slice.abi,
+# Slice.checkCovered): a variadic one is varargs-defs, any other
+# abi-domain.
+check("classify: a variadic definition outside the ABI relation's domain (slice.abi) is varargs-defs",
+      gen.classify("slice.abi", "the function 'f' is variadic, and a variadic definition is outside the ABI "
+                   "relation's domain, outside the slice", rules) == "varargs-defs")
+check("classify: any other definition outside the ABI relation's domain (slice.abi) is abi-domain",
+      gen.classify("slice.abi", "the function 'g' has a parameter or result outside the ABI relation's "
+                   "domain (such as a va_list parameter), outside the slice", rules) == "abi-domain")
 check("norm: identifiers masked, quoted types kept",
       gen.norm("a parameter of 'printf' has type 'pointer to const char'")
       == "a parameter of '…' has type 'pointer to const char'")
+# A quoted C keyword is part of the message, not an identifier: two
+# reasons that differ only in it stay apart.
+check("norm: quoted C keywords kept, so 'return' and 'double' reasons stay apart",
+      gen.norm("'return' with a value, in function 'f' returning void")
+      == "'return' with a value, in function '…' returning void"
+      and gen.norm("'x' has type 'double'") == "'…' has type 'double'"
+      and gen.norm("'x' has type 'double'") != gen.norm("'x' has type 'float_t'"))
 
 # Every intake diagnostic code of this repository has a rule without a
 # match (its catch-all), so no reason of ours is left unclassified.
@@ -441,6 +496,164 @@ try:
             dict(name="coremark", title="CoreMark", kind="benchmark", record="coremark", bench=["coremark"],
                  units=[], results={}, diagnostics=[], other_errors=[], missing=["coremark/core_main.c"]),
         ])
+    # --- generate.py: only-blocker programs and the witness flag ----------------
+    def refused_(name, *codes):
+        return dict(name=name, title=name, kind="software", record="zlib", bench=[], units=["a.c"],
+                    results={"lean-cc": {"-O1": dict(status="refused", compile_seconds=0.1, units={})}},
+                    diagnostics=[dict(code=c, message="m", repeats=1)
+                                 for c in codes], other_errors=[])
+    wres_ = dict(results, programs=[refused_("w-fn", "slice.function"),
+                                    refused_("w-fn-b", "slice.function"),
+                                    refused_("w-two", "slice.function", "slice.string"),
+                                    refused_("w-three", "slice.string", "slice.vla")])
+    wubs_, wrules_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
+    _, wst_, _ = gen.analyse(wres_, wubs_, wrules_)
+    check("analyse: a program's only blocker is the unblocker of all its reasons; others are flagged",
+          wst_["functions"]["only"] == {"w-fn", "w-fn-b"} and wst_["strings"]["only"] == set()
+          and wst_["strings"]["programs"] == {"w-two", "w-three"}
+          and gen.unwitnessed(wst_) == ["strings", "vla"])
+    # Ruling 7, read narrowly: an unblocker that blocks no program is
+    # neither listed nor flagged.
+    # Two different messages of one kind are still one blocker: the
+    # program is that unblocker's only-blocker program.
+    wf2_ = refused_("w-fn2", "slice.function", "slice.function")
+    wf2_["diagnostics"][1]["message"] = "another message"
+    _, wst2b_, _ = gen.analyse(dict(wres_, programs=[wf2_]), wubs_, wrules_)
+    check("analyse: two reasons of one kind make a program that kind's only-blocker program",
+          wst2b_["functions"]["only"] == {"w-fn2"} and wst2b_["functions"]["diags"] == 2)
+    check("analyse: an unblocker that blocks no program is not flagged",
+          wst_["atomics"]["programs"] == set() and "atomics" not in gen.unwitnessed(wst_)
+          and "unclassified" not in gen.unwitnessed(wst_))
+    wpath_ = os.path.join(work, "w.json")
+    with open(wpath_, "w") as f:
+        json.dump(wres_, f)
+    wout_ = os.path.join(work, "site-w")
+    wrc_ = gen.main(["--results", wpath_, "--out", wout_])
+    werr_, wso_ = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stderr(werr_), contextlib.redirect_stdout(wso_):
+        wrc2_ = gen.main(["--results", wpath_, "--out", wout_ + "2", "--check-witnesses"])
+    widx_ = open(os.path.join(wout_, "index.html"), encoding="utf-8").read()
+    # A missing row or page is a failed check, not an exception that stops
+    # the suite.
+    wrow_ = {u: (re.search(rf'<tr id="u-{u}">.*?</tr>', widx_, re.S) or re.match("()", "")).group(0)
+             for u in ("functions", "strings", "vla")}
+    check("generate: each unblocker's only-blocker programs are named and linked; one with none is flagged",
+          wrc_ == 0 and wrc2_ == 3
+          and '2: <a href="p/w-fn.html">w-fn</a>, <a href="p/w-fn-b.html">w-fn-b</a></td>' in wrow_["functions"]
+          and '<span class="tag bg-warning">none</span>' in wrow_["strings"]
+          and '<span class="tag bg-warning">none</span>' in wrow_["vla"]
+          # The summary links exactly the flagged unblockers' rows, in order.
+          and '<p>Flagged, the only blocker of no program: <a href="#u-strings">strings</a>, '
+              '<a href="#u-vla">vla</a>.</p>' in widx_)
+    # Warning mode (exit 3) still writes every page: the workflow goes on
+    # to publish them.
+    widx2_ = (open(os.path.join(wout_ + "2", "index.html"), encoding="utf-8").read()
+              if os.path.isfile(os.path.join(wout_ + "2", "index.html")) else "")
+    check("generate --check-witnesses: exit 3 still writes the flagged index and its linked program pages",
+          wrc2_ == 3 and widx2_ == widx_ and "Flagged, the only blocker of no program" in widx2_
+          and all(os.path.isfile(os.path.join(wout_ + "2", "p", n + ".html")) for n in ("w-fn", "w-fn-b", "w-two", "w-three"))
+          and all(os.path.isfile(os.path.join(wout_ + "2", h)) for h in re.findall(r'href="(p/[a-z-]+\.html)"', widx2_)))
+    check("generate: only the unblockers that block some program are listed, in order",
+          re.findall(r'<tr id="u-([a-z0-9-]+)">', widx_) == ["strings", "functions", "vla"])
+    check("generate --check-witnesses: one summary line, with the count, not one per unblocker, "
+          "and only the usual line on stdout",
+          werr_.getvalue() == "generate: 2 unblockers block programs but are the only blocker of none "
+                              "(flagged on the page)\n"
+          and wso_.getvalue() == f"generate: wrote {wout_}2/index.html and 4 program pages\n")
+    # One flagged unblocker: the summary is in the singular.
+    wpath1_ = os.path.join(work, "w1.json")
+    with open(wpath1_, "w") as f:
+        json.dump(dict(wres_, programs=[refused_("w-fn", "slice.function"),
+                                        refused_("w-two", "slice.function", "slice.string")]), f)
+    werr1_, wso1_ = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stderr(werr1_), contextlib.redirect_stdout(wso1_):
+        wrc1_ = gen.main(["--results", wpath1_, "--out", wout_ + "1", "--check-witnesses"])
+    check("generate --check-witnesses: one flagged unblocker is reported in the singular, on one line",
+          wrc1_ == 3 and werr1_.getvalue() == "generate: 1 unblocker blocks programs but is the only blocker of none "
+                                              "(flagged on the page)\n"
+          and wso1_.getvalue() == f"generate: wrote {wout_}1/index.html and 2 program pages\n")
+    # Once every blocking unblocker is some program's only blocker, the
+    # check passes (these fixture rows give each one a witness).
+    wres2_ = dict(wres_, programs=wres_["programs"] + [refused_("w-s", "slice.string"), refused_("w-v", "slice.vla")])
+    with open(wpath_, "w") as f:
+        json.dump(wres2_, f)
+    check("generate --check-witnesses: exits 0 when every blocking unblocker has an only-blocker program",
+          gen.main(["--results", wpath_, "--out", wout_ + "3", "--check-witnesses"]) == 0
+          and gen.unwitnessed(gen.analyse(wres2_, wubs_, wrules_)[1]) == [])
+    # A program whose diagnostics were capped (diagnostics_total above the
+    # retained count) is not credited as anyone's only-blocker witness.
+    wcap_ = dict(refused_("w-cap", "slice.vla"), diagnostics_total=2)
+    _, wstc_, _ = gen.analyse(dict(wres_, programs=[wcap_, refused_("w-full", "slice.string")]), wubs_, wrules_)
+    check("analyse: a program with capped diagnostics is no unblocker's only-blocker witness",
+          wstc_["vla"]["programs"] == {"w-cap"} and wstc_["vla"]["only"] == set() and "vla" in gen.unwitnessed(wstc_)
+          and wstc_["strings"]["only"] == {"w-full"}
+          and gen.truncated(dict(diagnostics=[dict(repeats=3)], diagnostics_total=3)) is False)
+    # One unit refused with a code, another without one: the program has
+    # an unknown reason too, so the coded unblocker is not its only
+    # blocker, and the check warns.
+    wu_ = refused_("w-units", "slice.vla")
+    wu_["results"]["lean-cc"]["-O1"]["units"] = {"a.c": dict(rc=1, refused=True, coded=True),
+                                                 "b.c": dict(rc=1, refused=True, coded=False)}
+    wu2_ = json.loads(json.dumps(wu_))
+    wu2_["name"] = "w-units2"
+    wu2_["results"]["lean-cc"]["-O1"]["units"]["b.c"] = dict(rc=0, refused=False, coded=False)
+    # An uncoded message already there stays, beside the uncoded unit's.
+    wu3_ = json.loads(json.dumps(wu_))
+    wu3_["name"] = "w-units3"
+    wu3_["diagnostics"].append(dict(code=None, message="a reason with no code", repeats=1))
+    wpu3_ = gen.reasons(wu3_, wrules_)
+    wpu_, wstu_, _ = gen.analyse(dict(wres_, programs=[wu_]), wubs_, wrules_)
+    _, wstu2_, _ = gen.analyse(dict(wres_, programs=[wu2_]), wubs_, wrules_)
+    check("analyse: a unit refused without a code makes its program unclassified too, not a coded unblocker's witness",
+          set(wpu_["w-units"]) == {"vla", "unclassified"} and wstu_["vla"]["only"] == set()
+          and "vla" in gen.unwitnessed(wstu_)
+          and wstu2_["vla"]["only"] == {"w-units2"}
+          and len(wpu3_["unclassified"]) == 2
+          and len(wpu3_["unclassified"][(None, gen.norm("a reason with no code"))]) == 1)
+    # Two messages that mask to the same reason but go to different
+    # unblockers stay separate reason rows (rstats is keyed by unblocker).
+    def refused_m_(name, code, message):
+        return dict(refused_(name), diagnostics=[dict(code=code, message=message, repeats=1)])
+    wres3_ = dict(wres_, programs=[refused_m_("b-floor", "unsupported.builtin", "the builtin '__builtin_floor' is not supported"),
+                                   refused_m_("b-long", "unsupported.builtin", "the builtin '__builtin_floorl' is not supported")])
+    wpp3_, wst3_, wrs3_ = gen.analyse(wres3_, wubs_, wrules_)
+    check("analyse: __builtin_floor and __builtin_floorl mask alike but are separate reasons, each under its unblocker",
+          set(wpp3_["b-floor"]) == {"math-builtins"} and set(wpp3_["b-long"]) == {"frontend"}
+          and len(wrs3_) == 2
+          and {r["unblocker"]: r["programs"] for r in wrs3_.values()}
+          == {"math-builtins": {"b-floor"}, next(iter(wpp3_["b-long"])): {"b-long"}}
+          and len({(k[1], k[2]) for k in wrs3_}) == 1)
+    with open(wpath_, "w") as f:
+        json.dump(wres3_, f)
+    gen.main(["--results", wpath_, "--out", wout_ + "5"])
+    widx5_ = open(os.path.join(wout_ + "5", "index.html"), encoding="utf-8").read()
+    wreason5_ = widx5_.partition("<h2>Refusal reasons</h2>")[2]
+    check("generate: the two builtin reasons are two rows, linked to their own unblockers",
+          wreason5_.count("<tr><td><code>unsupported.builtin</code>") == 2
+          # Each row links its own program and its own unblocker.
+          and any("b-floor" in r_ and 'href="#u-math-builtins"' in r_ and "b-long" not in r_
+                  for r_ in re.findall(r"<tr><td><code>unsupported\.builtin</code>.*?</tr>", wreason5_, re.S))
+          and any("b-long" in r_ and f'href="#u-{next(iter(wpp3_["b-long"]))}"' in r_
+                  and 'href="#u-math-builtins"' not in r_ and "b-floor" not in r_
+                  for r_ in re.findall(r"<tr><td><code>unsupported\.builtin</code>.*?</tr>", wreason5_, re.S)))
+    # On the page, each frontend unblocker's row links its own
+    # lean-c-frontend issue.
+    wres6_ = dict(wres_, programs=[
+        refused_m_("fe-goto", "unsupported.computed-goto", "computed 'goto *' is not supported"),
+        refused_m_("fe-flex", "unsupported.flexible-init", "initialization of a flexible array member is not supported"),
+        refused_m_("fe-floor", "unsupported.builtin", "the builtin '__builtin_floor' is not supported"),
+        refused_m_("fe-ret", "stmt.return-value", "'return' with a value, in function returning void")])
+    with open(wpath_, "w") as f:
+        json.dump(wres6_, f)
+    gen.main(["--results", wpath_, "--out", wout_ + "6"])
+    widx6_ = open(os.path.join(wout_ + "6", "index.html"), encoding="utf-8").read()
+    wrow6_ = {u_: (re.search(rf'<tr id="u-{u_}">.*?</tr>', widx6_, re.S) or re.match("()", "")).group(0)
+              for u_ in ("computed-goto", "flexible-init", "math-builtins", "return-void-expr")}
+    check("generate: each frontend unblocker's row on the index links its own lean-c-frontend issue",
+          all(f'href="https://github.com/kim-em/lean-c-frontend/issues/{n_}">#{n_}</a>' in wrow6_[u_]
+              for u_, n_ in (("computed-goto", 229), ("flexible-init", 214), ("math-builtins", 230),
+                             ("return-void-expr", 231))))
+
     rpath = os.path.join(work, "r.json")
     with open(rpath, "w") as f:
         json.dump(results, f)
@@ -511,6 +724,9 @@ try:
           ">1 compile<" in idx and ">1 refused<" in idx and ">1 other<" in idx)
     check("generate: the programs table's name cells and the unblockers table's code cells wrap (class name, codes)",
           '<td class="name"><a href="p/fib.html">' in idx and '<td class="codes"><code>' in idx)
+    check("generate: the index notes that a frontend refusal hides the unit's later intake reasons",
+          "refuses shows only the frontend's reasons: lean-cc's own intake reasons for it are hidden, "
+          "and may appear once the frontend accepts it." in idx)
     check("generate: the Apache License is published and linked",
           os.path.isfile(os.path.join(outdir, "static", "LICENSE-Apache-2.0.txt"))
           and 'href="static/LICENSE-Apache-2.0.txt"' in idx)
@@ -527,7 +743,7 @@ try:
           prog("f-soon", "benchmark", "refused", [("slice.string", "x")])]
     pp = {p["name"]: gen.reasons(p, rules) for p in ps}
     order = [[p["name"] for p in g] for _, g in gen.program_groups(ps, pp, ubs)]
-    check("program_groups: compiling first (by kind, then file order); refused by when they will compile",
+    check("program_groups: compiling first (by kind, then file order); refused ordered by observed blockers",
           order == [["d-ok", "b-ok"], ["f-soon", "c-soon", "e-soon2", "a-late"]])
     check("generate: without lean-cc benchmark results, no runtime columns and a note",
           "\">runtime vs<" not in text["index.html"] and "No lean-cc benchmark results yet" in text["index.html"])
@@ -751,6 +967,10 @@ try:
         stand_in("gcc", gcc_body or f'exec {host_gcc} "$@"\n')
         if clang:  # (driver name, body)
             stand_in(clang[0], clang[1])
+        # A fresh results file each time: a reused name must not let an
+        # earlier run's results stand in for this one's.
+        if os.path.exists(os.path.join(work, out)):
+            os.remove(os.path.join(work, out))
         os.chdir(work)
         try:
             rc_ = collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc",
@@ -766,6 +986,10 @@ try:
                           'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c.json")
     wc = cj["programs"][0]
     ctext = json.dumps(cj)
+    # The per-unit `coded` field is new in schema 2: a version-1 file has
+    # no such field, so the generator refuses it rather than misread it.
+    check("collect: writes the schema the generator reads (version 2)",
+          cj["schema"] == collect.SCHEMA == gen.RESULTS_SCHEMA == "lvcc-tracker-results/2")
     check("collect: runs with a relative --gcc and records gcc's run of the classic",
           crc == 0 and wc["results"]["gcc"]["-O1"]["status"] == "ok"
           and wc["results"]["gcc"]["-O1"]["run"] == "reference")
@@ -778,6 +1002,25 @@ try:
           work not in ctext and "'inc.h' is a string literal" in wc["diagnostics"][0]["message"])
     check("collect: the standalone driver error kept, the summary dropped",
           wc["other_errors"] == ["scripts/tracker/classics/wc.c: lean-cc: DEPENDENCIES_OUTPUT is set"])
+
+    # The cap, through the collector: the total counts every diagnostic
+    # before the list is cut, so the program is no witness of the kind
+    # that was kept.
+    max_diags_ = collect.MAX_DIAGS
+    collect.MAX_DIAGS = 1
+    try:
+        _, ccap_ = run_collect('echo "$src:1:2: error: s [slice.string]" >&2\n'
+                               'echo "$src:2:2: error: v [slice.vla]" >&2\n'
+                               'echo "lean-cc: $src: outside the slice (2 reasons above)" >&2\nexit 1\n', "ccap.json")
+    finally:
+        collect.MAX_DIAGS = max_diags_
+    ccap_ = ccap_["programs"][0]
+    _, ccst_, _ = gen.analyse(dict(results, programs=[ccap_]), ubs, rules)
+    ckept_ = [u for u, s in ccst_.items() if s["programs"]]
+    check("collect: a capped program records the total before the cap and is no kind's only-blocker program",
+          len(ccap_["diagnostics"]) == 1 and ccap_["diagnostics_total"] == 2 and gen.truncated(ccap_)
+          and len(ckept_) == 1 and ckept_[0] in ("strings", "vla") and ccst_[ckept_[0]]["only"] == set()
+          and gen.unwitnessed(ccst_) == ckept_)
 
     _, c2 = run_collect('echo "lean-cc: internal error: something broke" >&2\nexit 1\n', "c2.json")
     c2 = c2["programs"][0]
@@ -961,6 +1204,641 @@ try:
           and "its version could not be read" in c52["compilers"]["clang"].get("note", "")
           and "no clang on the host" not in c52["compilers"]["clang"].get("note", "")
           and c52["programs"][0]["results"]["gcc"]["-O1"]["status"] == "ok")
+    # A program with a generation step (`gen`), generated sources
+    # (`gen_srcs`), a source of this repository (`repo_srcs`) and link
+    # arguments from the step (`link-args`).
+    genscript_ = os.path.join(work, "gen-test.sh")
+    with open(genscript_, "w") as f:
+        f.write('set -eu\nroot=$1 gen=$2\n[ "$3" = arg1 ]\n[ -d "$root" ]\n"$CC" --version > /dev/null\n'
+                'printf "#define G_VALUE 42\\n" > "$gen/g.h"\n'
+                'printf "#include \\"g.h\\"\\nint g_value(void) { return G_VALUE; }\\n" > "$gen/gen.c"\n'
+                # A static archive that the program needs, named only in
+                # link-args: a collector that dropped them would not link.
+                'printf "int gx_value(void) { return 7; }\\n" > "$gen/gx.c"\n'
+                '"$CC" -c "$gen/gx.c" -o "$gen/gx.o"\n'
+                'ar rcs "$gen/libgx.a" "$gen/gx.o"\n'
+                'rm "$gen/gx.c" "$gen/gx.o"\n'
+                'printf "%s\\n" "$gen/libgx.a" -lm > "$gen/link-args"\n')
+    with open(os.path.join(work, "gen-main.c"), "w") as f:
+        f.write('#include <stdio.h>\n#include "g.h"\nint g_value(void);\nint gx_value(void);\n'
+                'int main(void) { printf("%d %d %d\\n", g_value(), G_VALUE, gx_value()); return 0; }\n')
+    gprog_ = os.path.join(work, "gen-programs.toml")
+    def gen_programs(script):
+        with open(gprog_, "w") as f:
+            f.write('[[program]]\nname = "gentest"\ntitle = "Gen"\nkind = "software"\nrecord = "repo"\n'
+                    'root = "scripts/tracker/classics"\n'
+                    f'repo_srcs = ["{os.path.join(work, "gen-main.c")}"]\n'
+                    f'gen = ["{script}", "arg1"]\ngen_srcs = ["gen.c"]\nlink = true\nrun = true\n')
+    def run_gen(lean_body, out):
+        stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n' + lean_body)
+        stand_in("gcc", f'exec {host_gcc} "$@"\n')
+        if os.path.exists(os.path.join(work, out)):
+            os.remove(os.path.join(work, out))
+        os.chdir(work)
+        try:
+            rc_ = collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                                "--programs", gprog_, "--out", out])
+        finally:
+            os.chdir(cwd)
+        with open(os.path.join(work, out)) as f:
+            return rc_, json.load(f)
+    gen_programs(genscript_)
+    # lean-cc: compiles, but records the include path it was given, and
+    # refuses the generated unit with a located diagnostic.
+    rcg_, cg_ = run_gen('for a; do case $a in -I*generated) echo "$a" > "' + work + '/gen-inc";; esac; done\n'
+                        'for a; do case $a in *gen.c) echo "$a:1:5: error: m in \'$a\' [slice.type]" >&2; '
+                        'echo "lean-cc: $a: outside the slice (1 reason above)" >&2; exit 1;; esac; done\n'
+                        f'exec {host_gcc} "$@"\n', "cg.json")
+    pg_ = cg_["programs"][0]
+    check("collect: a generation step's sources and headers are used by gcc, and lean-cc gets the include path",
+          rcg_ == 0 and pg_["units"][-1] == "generated/gen.c" and len(pg_["units"]) == 2
+          and pg_["results"]["gcc"]["-O1"]["status"] == "ok" and pg_["results"]["gcc"]["-O1"]["run"] == "reference"
+          and os.path.isfile(os.path.join(work, "gen-inc")))
+    # lean-cc compiles every unit and links with the step's link
+    # arguments: without the archive the link fails, so a run that agrees
+    # with gcc's shows that lean-cc's link got them too.
+    rcl_, cl_ = run_gen('for a; do case $a in *libgx.a) echo "$a" > "' + work + '/gen-link";; esac; done\n'
+                        f'exec {host_gcc} "$@"\n', "cl.json")
+    pl_ = cl_["programs"][0]["results"]["lean-cc"]["-O1"]
+    check("collect: lean-cc's link of a program with a generation step gets the step's link arguments",
+          rcl_ == 0 and pl_["status"] == "ok" and pl_["run"] == "same"
+          and os.path.isfile(os.path.join(work, "gen-link")))
+    # Through collection and generation: wc.c refused with a coded reason,
+    # a helper unit (no main of its own, so gcc links the two) with none
+    # (a summary line only). The program is unclassified too, so vla is
+    # not credited as its only blocker. The row links but does not run.
+    with open(os.path.join(work, "helper-unit.c"), "w") as f:
+        f.write("int lvcc_helper_value(void) { return 1; }\n")
+    tu_ = os.path.join(work, "two-units.toml")
+    with open(tu_, "w") as f:
+        f.write('[[program]]\nname = "two"\ntitle = "Two"\nkind = "software"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\n'
+                f'repo_srcs = ["{os.path.join(work, "helper-unit.c")}"]\nlink = true\n')
+    stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
+             'for a; do case $a in *.c) src=$a;; esac; done\n'
+             'case $src in *wc.c) echo "$src:1:2: error: a variable length array [slice.vla]" >&2;; esac\n'
+             'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n')
+    stand_in("gcc", f'exec {host_gcc} "$@"\n')
+    os.chdir(work)
+    try:
+        collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                      "--programs", tu_, "--out", "two.json"])
+    finally:
+        os.chdir(cwd)
+    with open(os.path.join(work, "two.json")) as f:
+        tuj_ = json.load(f)
+    tuu_ = tuj_["programs"][0]["results"]["lean-cc"]["-O1"]["units"]
+    tug_ = tuj_["programs"][0]["results"]["gcc"]["-O1"]
+    _, tus_, _ = gen.analyse(tuj_, wubs_, wrules_)
+    tur_ = gen.reasons(tuj_["programs"][0], wrules_)
+    check("collect + analyse: a unit refused without a code, beside a coded one, keeps vla from being the only blocker",
+          [u_["coded"] for u_ in tuu_.values()] == [True, False]
+          and tug_["status"] == "ok" and tug_["link"] == "ok"
+          and set(tur_) == {"vla", "unclassified"} and tus_["vla"]["only"] == set())
+    check("collect: a row that links without run = true links and is never run (no run verdict)",
+          tug_["link"] == "ok" and "run" not in tug_ and "runtime" not in tug_)
+    # One unit refused at the frontend, the other at the intake: each
+    # unit's own first stage, and the program has both kinds.
+    stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
+             'for a; do case $a in *.c) src=$a;; esac; done\n'
+             'case $src in *wc.c) echo "$src:1:2: error: \'return\' with a value, in function returning void '
+             '[stmt.return-value]" >&2; echo "lean-cc: $src: rejected by lean-c-frontend" >&2;;\n'
+             '*) echo "$src:1:2: error: a variable length array [slice.vla]" >&2; '
+             'echo "lean-cc: $src: outside the slice (1 reason above)" >&2;; esac\nexit 1\n')
+    os.chdir(work)
+    try:
+        collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                      "--programs", tu_, "--out", "two-stages.json"])
+    finally:
+        os.chdir(cwd)
+    with open(os.path.join(work, "two-stages.json")) as f:
+        tsj_ = json.load(f)
+    check("collect + analyse: a frontend refusal in one unit and an intake refusal in another both count",
+          tsj_["programs"][0]["results"]["gcc"]["-O1"]["link"] == "ok"
+          and set(gen.reasons(tsj_["programs"][0], wrules_)) == {"return-void-expr", "vla"})
+    # A program refused only without a code: unclassified is its only kind
+    # (and so listed as its only blocker), which credits no coded kind.
+    uo_ = dict(name="w-uncoded", title="u", kind="software", record="zlib", bench=[], units=["a.c"],
+               results={"lean-cc": {"-O1": dict(status="refused", compile_seconds=0.1,
+                                                units={"a.c": dict(rc=1, refused=True, coded=False)})}},
+               diagnostics=[], other_errors=[])
+    _, uos_, _ = gen.analyse(dict(tuj_, programs=[uo_]), wubs_, wrules_)
+    check("analyse: a program refused only without a code has unclassified as its only kind",
+          uos_["unclassified"]["only"] == {"w-uncoded"}
+          and all(not s_["programs"] for u_, s_ in uos_.items() if u_ != "unclassified"))
+    # Row names: lower-case letters, digits and dashes, one row each.
+    nm_ = os.path.join(work, "names.toml")
+    def names_rc_(body_):
+        with open(nm_, "w") as f:
+            f.write(body_)
+        e_ = io.StringIO()
+        with contextlib.redirect_stderr(e_):
+            try:
+                return collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none",
+                                     "--levels=-O1", "--programs", nm_, "--out", os.path.join(work, "names.json")])
+            except SystemExit as x_:
+                return x_.code
+    wcrow_ = ('[[program]]\nname = "{}"\ntitle = "W"\nkind = "classic"\nrecord = "repo"\n'
+              'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\nlink = true\nrun = true\n'
+              'stdin = "scripts/tracker/classics/wc.input"\n')
+    os.chdir(work)
+    try:
+        nbad_ = [names_rc_(wcrow_.format(n_)) for n_ in ("../x", "A", "")]
+        ndup_ = names_rc_(wcrow_.format("wc") + wcrow_.format("wc"))
+        nok_ = names_rc_(wcrow_.format("wc-2"))
+    finally:
+        os.chdir(cwd)
+    check("collect: row names must be lower-case letters, digits and dashes, one row each",
+          nbad_ == [2, 2, 2] and ndup_ == 2 and nok_ == 0)
+    check("collect: a diagnostic in a generated source is shown under generated/, with no host path",
+          pg_["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [(d["code"], d["file"]) for d in pg_["diagnostics"]] == [("slice.type", "generated/gen.c")]
+          # The generated path inside the message too: the collector's own
+          # scratch directory (lvcc-tracker-*, NAME-generated) is not shown.
+          and re.search(r"^m in '(generated/)?gen\.c'$", pg_["diagnostics"][0]["message"]) is not None
+          and work not in json.dumps(cg_) and not re.search(r"lvcc-tracker-(?!results/)", json.dumps(cg_))
+          and "gentest-generated" not in json.dumps(cg_))
+    badgen_ = os.path.join(work, "gen-bad.sh")
+    with open(badgen_, "w") as f:
+        # Output that is not valid UTF-8 must not abort the collection.
+        f.write("echo failing >&2\nprintf '\\377\\376 bad bytes\\n'\nprintf '\\377\\n' >&2\nexit 7\n")
+    gen_programs(badgen_)
+    rcb_, cb_ = run_gen(f'exec {host_gcc} "$@"\n', "cb.json")
+    check("collect: a generation step that fails (with undecodable output) leaves the program not collected, saying so",
+          rcb_ == 0 and cb_["programs"][0]["missing"] == ["generated inputs (gen-bad.sh exited with status 7)"]
+          and cb_["programs"][0]["units"][-1] == "generated/gen.c" and len(cb_["programs"][0]["units"]) == 2
+          and cb_["programs"][0]["results"] == {} and work not in json.dumps(cb_))
+    # A generation step that exits 0 without writing a declared source is
+    # a generation failure, not a compile error in every compiler.
+    nogen_ = os.path.join(work, "gen-none.sh")
+    with open(nogen_, "w") as f:
+        f.write("exit 0\n")
+    gen_programs(nogen_)
+    rcn_, cn_ = run_gen(f'exec {host_gcc} "$@"\n', "cn.json")
+    check("collect: a generation step that exits 0 without writing a declared source leaves the program not collected",
+          rcn_ == 0 and cn_["programs"][0]["missing"] == ["generated inputs (gen-none.sh did not write gen.c)"]
+          and cn_["programs"][0]["results"] == {} and work not in json.dumps(cn_))
+    # A row with no translation unit (a misspelt `srcs`) is a configuration
+    # error, not a row that compiles.
+    with open(gprog_, "w") as f:
+        f.write('[[program]]\nname = "nosrc"\ntitle = "No sources"\nkind = "software"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrc = ["typo.c"]\n')
+    try:
+        os.chdir(work)
+        collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                      "--programs", gprog_, "--out", "nosrc.json"])
+        nosrc_ = None
+    except SystemExit as e:
+        nosrc_ = str(e)
+    finally:
+        os.chdir(cwd)
+    check("collect: a row with no translation unit is refused as a configuration error",
+          nosrc_ is not None and "nosrc: no translation unit" in nosrc_
+          and not os.path.exists(os.path.join(work, "nosrc.json")))
+    # A generation step that times out is killed with everything it
+    # started: a background child must not outlive it.
+    late_ = os.path.join(work, "gen-late-marker")
+    slowgen_ = os.path.join(work, "gen-slow.sh")
+    with open(slowgen_, "w") as f:
+        f.write(f'(sleep 3; touch "{late_}") &\nsleep 60\n')
+    gen_programs(slowgen_)
+    old_timeout_ = collect.TIMEOUT
+    collect.TIMEOUT = 1
+    try:
+        rcs_, cs_ = run_gen(f'exec {host_gcc} "$@"\n', "cs.json")
+    finally:
+        collect.TIMEOUT = old_timeout_
+    time.sleep(4)
+    check("collect: a generation step that times out is killed with its children; the row is not collected",
+          rcs_ == 0 and cs_["programs"][0]["missing"] == ["generated inputs (gen-slow.sh: TimeoutExpired)"]
+          and not os.path.exists(late_))
+    # A step that succeeds but leaves a child holding its output open is not
+    # waited for past its own exit: the row is collected, promptly, and the
+    # child is killed with the step's process group.
+    late2_ = os.path.join(work, "gen-linger-marker")
+    lingergen_ = os.path.join(work, "gen-linger.sh")
+    with open(lingergen_, "w") as f:
+        f.write(open(genscript_).read() + f'(sleep 3; touch "{late2_}") &\n')
+    gen_programs(lingergen_)
+    collect.TIMEOUT = 20
+    try:
+        t0_ = time.monotonic()
+        rcl_, cl_ = run_gen(f'exec {host_gcc} "$@"\n', "cl.json")
+        tl_ = time.monotonic() - t0_
+    finally:
+        collect.TIMEOUT = old_timeout_
+    time.sleep(4)
+    check("collect: a successful step with a lingering child is collected without waiting for it; the child is killed",
+          rcl_ == 0 and "missing" not in cl_["programs"][0]
+          and cl_["programs"][0]["results"]["gcc"]["-O1"]["status"] == "ok"
+          and tl_ < 15 and not os.path.exists(late2_))
+    # A link-args file that cannot be decoded fails its row only: the
+    # collection goes on to the next row.
+    badla_ = os.path.join(work, "gen-badla.sh")
+    with open(badla_, "w") as f:
+        f.write(open(genscript_).read() + 'printf "\\377\\n" > "$gen/link-args"\n')
+    with open(gprog_, "w") as f:
+        f.write('[[program]]\nname = "gentest"\ntitle = "Gen"\nkind = "software"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\n'
+                f'repo_srcs = ["{os.path.join(work, "gen-main.c")}"]\n'
+                f'gen = ["{badla_}", "arg1"]\ngen_srcs = ["gen.c"]\nlink = true\nrun = true\n\n'
+                '[[program]]\nname = "wc"\ntitle = "Word count"\nkind = "classic"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\nlink = true\nrun = true\n'
+                'stdin = "scripts/tracker/classics/wc.input"\n')
+    rcla_, cla_ = run_gen(f'exec {host_gcc} "$@"\n', "cla.json")
+    pla_ = {p_["name"]: p_ for p_ in cla_["programs"]}
+    check("collect: an undecodable link-args fails its own row; the collection goes on to the next",
+          rcla_ == 0 and pla_["gentest"]["missing"]
+          == ["generated inputs (gen-badla.sh wrote a link-args that cannot be read (UnicodeDecodeError))"]
+          and pla_["wc"]["results"]["gcc"]["-O1"]["status"] == "ok")
+    # A collection stopped by SIGTERM or SIGINT while a step runs kills the step's
+    # process group on the way out: nothing it started keeps writing.
+    tick_ = os.path.join(work, "gen-tick")
+    tickgen_ = os.path.join(work, "gen-tick.sh")
+    with open(tickgen_, "w") as f:
+        # Bounded (30 s), so that a regression cannot leave it running.
+        f.write(f'end=$((SECONDS + 30)); while [ "$SECONDS" -lt "$end" ]; do echo x >> "{tick_}"; sleep 0.1; done\n')
+    gen_programs(tickgen_)
+    stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
+             f'exec {host_gcc} "$@"\n')
+    stand_in("gcc", f'exec {host_gcc} "$@"\n')
+    for sig_ in (signal.SIGTERM, signal.SIGINT):
+        if os.path.exists(tick_):
+            os.remove(tick_)
+        tp_ = subprocess.Popen([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
+                                "--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                                "--programs", gprog_, "--out", "tick.json"],
+                               cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        t0_ = time.monotonic()
+        while not os.path.exists(tick_) and time.monotonic() - t0_ < 60:
+            time.sleep(0.1)
+        tp_.send_signal(sig_)
+        try:
+            trc_ = tp_.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            tp_.kill()
+            trc_ = None
+        tsz_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
+        time.sleep(1)
+        check(f"collect: {sig_.name} during a generation step ends the collection and kills the step's process group",
+              trc_ == 128 + sig_ and tsz_ > 0 and os.path.getsize(tick_) == tsz_)
+        # The same signal in the window between the launch and the code
+        # that owns the step is held, then acted on: the step's group is
+        # still killed. (Simulated by calling the handler as Popen returns.)
+        os.remove(tick_)
+        real_popen_ = collect.subprocess.Popen
+        def popen_then_term_(*a_, **k_):
+            p_ = real_popen_(*a_, **k_)
+            if k_.get("start_new_session"):
+                t1_ = time.monotonic()
+                while not os.path.exists(tick_) and time.monotonic() - t1_ < 30:
+                    time.sleep(0.05)
+                collect._terminate(sig_, None)
+            return p_
+        collect.subprocess.Popen = popen_then_term_
+        try:
+            run_gen(f'exec {host_gcc} "$@"\n', "tick2.json")
+            twin_ = None
+        except SystemExit as e:
+            twin_ = e.code
+        finally:
+            collect.subprocess.Popen = real_popen_
+            os.chdir(cwd)
+            collect._CANCEL.update(defer=False, pending=None)
+        tsz2_ = os.path.getsize(tick_) if os.path.exists(tick_) else -1
+        time.sleep(1)
+        check(f"collect: a {sig_.name} as a step's launch returns is held until the cleanup owns it, and the step's group is still killed",
+              twin_ == 128 + sig_ and tsz2_ > 0 and os.path.getsize(tick_) == tsz2_)
+    # An ignored SIGCHLD, inherited from the launcher, would have the kernel
+    # reap the step before waitid: the collection resets it and goes on.
+    gen_programs(genscript_)
+    old_chld_ = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    try:
+        rcch_, cch_ = run_gen(f'exec {host_gcc} "$@"\n', "cch.json")
+    finally:
+        signal.signal(signal.SIGCHLD, old_chld_)
+    check("collect: a generation step is waited for even when SIGCHLD was inherited ignored",
+          rcch_ == 0 and "missing" not in cch_["programs"][0]
+          and cch_["programs"][0]["results"]["gcc"]["-O1"]["status"] == "ok")
+    # A failing step's log is shown by its tail only (4000 bytes of each).
+    loud_ = os.path.join(work, "gen-loud.sh")
+    with open(loud_, "w") as f:
+        f.write('i=0; while [ $i -lt 20000 ]; do echo "line $i of the log"; echo "err $i of the log" >&2; '
+                'i=$((i+1)); done\necho "the end of stderr" >&2\nexit 3\n')
+    gen_programs(loud_)
+    lerr_ = io.StringIO()
+    with contextlib.redirect_stderr(lerr_):
+        rcld_, cld_ = run_gen(f'exec {host_gcc} "$@"\n', "cld.json")
+    # Each stream by exactly its own last 4000 bytes, stdout's then
+    # stderr's (about 200 lines of each).
+    lout_ = "".join(f"line {i} of the log\n" for i in range(20000))
+    lerrs_ = "".join(f"err {i} of the log\n" for i in range(20000)) + "the end of stderr\n"
+    check("collect: a failing step's log is shown by its tail, not whole, each stream's last 4000 bytes",
+          rcld_ == 0 and cld_["programs"][0]["missing"] == ["generated inputs (gen-loud.sh exited with status 3)"]
+          and lout_[-4000:] + lerrs_[-4000:] in lerr_.getvalue()
+          and "line 19700 of the log" not in lerr_.getvalue() and "err 19700 of the log" not in lerr_.getvalue()
+          and len(lerr_.getvalue()) <= 8000 + 200)
+    # A link-args with a NUL byte (say, UTF-16 without a BOM, which decodes
+    # as UTF-8) fails its own row too.
+    nulla_ = os.path.join(work, "gen-nulla.sh")
+    with open(nulla_, "w") as f:
+        f.write(open(genscript_).read() + 'printf "%s" "-lm" | iconv -f UTF-8 -t UTF-16LE > "$gen/link-args"\n')
+    gen_programs(nulla_)
+    rcnl_, cnl_ = run_gen(f'exec {host_gcc} "$@"\n', "cnl.json")
+    check("collect: a link-args holding a NUL byte fails its own row, without aborting the collection",
+          rcnl_ == 0 and cnl_["programs"][0]["missing"] == ["generated inputs (gen-nulla.sh wrote a link-args with a NUL byte)"])
+    # A link-args that is not a regular file (a FIFO would block the read)
+    # fails its own row.
+    fifola_ = os.path.join(work, "gen-fifola.sh")
+    with open(fifola_, "w") as f:
+        f.write(open(genscript_).read() + 'rm -f "$gen/link-args"; mkfifo "$gen/link-args"\n')
+    gen_programs(fifola_)
+    rcff_, cff_ = run_gen(f'exec {host_gcc} "$@"\n', "cff.json")
+    check("collect: a link-args that is a FIFO fails its own row instead of blocking",
+          rcff_ == 0 and cff_["programs"][0]["missing"]
+          == ["generated inputs (gen-fifola.sh wrote a link-args that is not a regular file)"])
+    # gen_srcs with no generation step is a configuration error, even beside
+    # ordinary sources.
+    with open(gprog_, "w") as f:
+        f.write('[[program]]\nname = "nogen"\ntitle = "No gen"\nkind = "software"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\ngen_srcs = ["gen.c"]\n')
+    try:
+        os.chdir(work)
+        collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                      "--programs", gprog_, "--out", "nogen.json"])
+        nogen_ = None
+    except SystemExit as e:
+        nogen_ = str(e)
+    finally:
+        os.chdir(cwd)
+    check("collect: gen_srcs without gen is refused as a configuration error, beside ordinary sources too",
+          nogen_ is not None and "nogen: gen_srcs without a generation step" in nogen_)
+    # The page says a generation step failed, not that inputs were not fetched.
+    gen.main(["--results", os.path.join(work, "cb.json"), "--out", os.path.join(work, "site-cb")])
+    pcb_ = open(os.path.join(work, "site-cb", "p", "gentest.html"), encoding="utf-8").read()
+    check("generate: a failed generation step is shown as such, not as inputs not fetched",
+          "generation step failed" in pcb_ and "gen-bad.sh exited with status 7" in pcb_
+          and "were not fetched" not in pcb_)
+
+    # The driver's refusal of an option the build needs (-fcommon), as the
+    # unit's last line: a refusal, classified as the `common` unblocker.
+    # The row is compiled with the option (the refusal names one of the
+    # unit's arguments).
+    def wc_with_(defs_):
+        t_ = os.path.join(work, "wc-defs.toml")
+        with open(t_, "w") as f:
+            f.write('[[program]]\nname = "wc"\ntitle = "Word count"\nkind = "classic"\nrecord = "repo"\n'
+                    'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\nlink = true\nrun = true\n'
+                    'stdin = "scripts/tracker/classics/wc.input"\n'
+                    "defs = [" + ", ".join(json.dumps(d_) for d_ in defs_) + "]\n")
+        return ("--levels=-O1", "--programs", t_)
+    _, c46 = run_collect('echo "lean-cc: \'-fcommon\' is not supported: tentative definitions become common symbols, '
+                         'which changes linkage" >&2\nexit 1\n', "c46.json", extra=wc_with_(["-fcommon"]))
+    p46 = c46["programs"][0]
+    ub46_, ru46_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
+    check("collect: lean-cc's refusal of -fcommon is a refusal (driver.option), the `common` unblocker",
+          p46["results"]["lean-cc"]["-O1"]["status"] == "refused" and p46["other_errors"] == []
+          and [d["code"] for d in p46["diagnostics"]] == ["driver.option"]
+          and p46["diagnostics"][0]["message"].startswith("'-fcommon' is not supported: ")
+          and gen.classify("driver.option", p46["diagnostics"][0]["message"], ru46_) == "common"
+          and gen.classify("driver.option", "'-fwrapv' is not supported: x", ru46_) == "unsupported")
+    # A real failure before the terminal option refusal wins: the unit is
+    # an error, not refused (the refusal does not hide a panic); and the
+    # refusal line alone with exit 0 or 2 is no refusal either.
+    _, c63 = run_collect('echo "PANIC at Foo.bar Foo:1:2: unreachable" >&2\n'
+                         'echo "lean-cc: \'-fcommon\' is not supported: x" >&2\nexit 1\n', "c63.json",
+                         extra=wc_with_(["-fcommon"]))
+    c64 = {rc_: run_collect('echo "lean-cc: \'-fcommon\' is not supported: x" >&2\nexit ' + str(rc_) + '\n',
+                            f"c64-{rc_}.json", extra=wc_with_(["-fcommon"]))[1] for rc_ in (0, 2)}
+    check("collect: a panic before an option refusal makes the unit an error; exit 0 or 2 is no refusal",
+          c63["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error"
+          and all(c_["programs"][0]["results"]["lean-cc"]["-O1"]["status"] != "refused" for c_ in c64.values()))
+    # An option-shaped line that is not the unit's last line is no option
+    # refusal: the unit ends in an intake refusal, and only that counts.
+    _, c47 = run_collect('echo "lean-cc: \'-fcommon\' is not supported: quoted in a note" >&2\n'
+                         'echo "$src:1:5: error: m [slice.type]" >&2\n'
+                         'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c47.json",
+                         extra=wc_with_(["-fcommon"]))
+    p47 = c47["programs"][0]
+    check("collect: an earlier option-shaped line is not a driver.option refusal; the terminal refusal counts",
+          p47["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in p47["diagnostics"]] == ["slice.type"]
+          and any("'-fcommon' is not supported" in x for x in p47["other_errors"]))
+    # A row's unset_env is removed from its runs' environment (sqlite3-shell:
+    # SQLITE_DEBUG_BREAK).
+    os.environ["VCC_TRACKER_TEST_UNSET"] = "set"
+    try:
+        ue_ = (collect.run_exe("/bin/sh", ["-c", "echo ${VCC_TRACKER_TEST_UNSET-unset}"], work, None,
+                               ["VCC_TRACKER_TEST_UNSET"])[:2],
+               collect.run_exe("/bin/sh", ["-c", "echo ${VCC_TRACKER_TEST_UNSET-unset}"], work, None)[:2])
+    finally:
+        del os.environ["VCC_TRACKER_TEST_UNSET"]
+    sq_ = [p_ for p_ in tomlsubset.load(os.path.join(ROOT, "scripts", "tracker", "programs.toml"))["program"]
+           if p_["name"] == "sqlite3-shell"]
+    check("collect: a row's unset_env is removed for its runs; sqlite3-shell runs without SQLITE_DEBUG_BREAK",
+          ue_ == ((0, b"unset\n"), (0, b"set\n"))
+          and sq_ and sq_[0].get("unset_env") == ["SQLITE_DEBUG_BREAK"]
+          and sq_[0].get("args") == ["-noinit", ":memory:"])
+    # Through a whole collection: the variable is absent from every launch,
+    # the checked run and each timed repeat, for every compiler.
+    uelog_ = os.path.join(work, "unset-env.log")
+    with open(os.path.join(work, "env-main.c"), "w") as f:
+        f.write('#include <stdio.h>\n#include <stdlib.h>\nint main(void) {\n'
+                '  FILE *f = fopen(' + json.dumps(uelog_) + ', "a");\n'
+                '  const char *v = getenv("VCC_TRACKER_TEST_UNSET");\n'
+                '  if (f) { fprintf(f, "%s\\n", v ? v : "unset"); fclose(f); }\n'
+                '  puts("ok");\n  return 0;\n}\n')
+    uetoml_ = os.path.join(work, "env-programs.toml")
+    with open(uetoml_, "w") as f:
+        f.write('[[program]]\nname = "envtest"\ntitle = "Env"\nkind = "software"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\n'
+                f'repo_srcs = ["{os.path.join(work, "env-main.c")}"]\n'
+                'unset_env = ["VCC_TRACKER_TEST_UNSET"]\nlink = true\nrun = true\n')
+    stand_in("lean-cc", 'if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
+             f'exec {host_gcc} "$@"\n')
+    stand_in("gcc", f'exec {host_gcc} "$@"\n')
+    os.environ["VCC_TRACKER_TEST_UNSET"] = "set"
+    os.chdir(work)
+    try:
+        uerc_ = collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                              "--run-reps", "2", "--programs", uetoml_, "--out", "envtest.json"])
+    finally:
+        os.chdir(cwd)
+        del os.environ["VCC_TRACKER_TEST_UNSET"]
+    uelines_ = open(uelog_).read().splitlines() if os.path.isfile(uelog_) else []
+    with open(os.path.join(work, "envtest.json")) as f:
+        uer_ = json.load(f)["programs"][0]["results"]
+    check("collect: unset_env holds for every launch, the checked run and each timed repeat, of gcc and lean-cc",
+          uerc_ == 0 and uelines_ == ["unset"] * 6
+          and uer_["gcc"]["-O1"]["run"] == "reference" and uer_["lean-cc"]["-O1"]["run"] == "same"
+          and uer_["gcc"]["-O1"]["runtime"]["median"] is not None)
+    # The driver quotes the whole argument, spaces and all: still a refusal.
+    sp_ = "-fprofile-generate=prof dir"
+    _, c48 = run_collect('echo "lean-cc: \'' + sp_ + '\' is not supported: profiling changes the program" >&2\nexit 1\n',
+                         "c48.json", extra=wc_with_([sp_]))
+    p48 = c48["programs"][0]
+    # A refusal naming an option the unit was not given is not the
+    # driver's refusal of it: an error.
+    _, c49 = run_collect('echo "lean-cc: \'-fcommon\' is not supported: x" >&2\nexit 1\n', "c49.json")
+    check("collect: an option refusal with a space in the argument is a refusal; one naming no argument is an error",
+          p48["results"]["lean-cc"]["-O1"]["status"] == "refused" and p48["other_errors"] == []
+          and [d["code"] for d in p48["diagnostics"]] == ["driver.option"]
+          and p48["diagnostics"][0]["message"].startswith("'" + sp_ + "' is not supported: ")
+          and c49["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error"
+          and collect.option_refusal("lean-cc: '-fcommon' is not supported: ", ["-fcommon"]) is False)
+    # A path operand in a refused option is shown as any path is: its
+    # base name, spaces and all, never the host's directories.
+    hp_ = "-fprofile-generate=/home/Jane Doe/project/profiles"
+    _, c56 = run_collect('echo "lean-cc: \'' + hp_ + '\' is not supported: profiling changes the program" >&2\n'
+                         'exit 1\n', "c56.json", extra=wc_with_([hp_]))
+    m56_ = [d["message"] for d in c56["programs"][0]["diagnostics"]]
+    check("collect: a refused option's path operand is redacted in the published message",
+          c56["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and m56_ == ["'-fprofile-generate=profiles' is not supported: profiling changes the program"]
+          and "Jane" not in json.dumps(c56)
+          and collect.redact_arg("-fprofile-generate=logs/current", []) == "-fprofile-generate=logs/current"
+          and collect.redact_arg("-I/x/y", []) == "-Iy"
+          and collect.redact_arg("-D N=/x/y", []) == "-D N=y"
+          and collect.redact_arg("-isystem/var/tmp/build-tools/include", []) == "-isysteminclude"
+          and collect.redact_arg("-iquote/a b/c", []) == "-iquotec"
+          and collect.redact_arg("-Ilogs/x", []) == "-Ilogs/x"
+          and collect.strip_paths("x -isystem/var/tmp/b/inc and -I/home/j/y", []) == "x -isysteminc and -Iy")
+    # Through a collection: a joined include option's refusal publishes
+    # no host directory.
+    ji_ = "-isystem/var/tmp/build-tools/include"
+    _, c62 = run_collect("echo \"lean-cc: '" + ji_ + "' is not supported with C input yet (lean-c-frontend does "
+                         "not take it)\" >&2\nexit 1\n", "c62.json", extra=wc_with_([ji_]))
+    check("collect: a joined include option's refusal is published without its host directories",
+          [d["code"] for d in c62["programs"][0]["diagnostics"]] == ["driver.option"]
+          and "build-tools" not in json.dumps(c62) and "/var/tmp" not in json.dumps(c62))
+    # The driver's refusal of an option it has no meaning for yet with C
+    # input (-Werror, -pedantic-errors): a refusal, the frontend unblocker.
+    we_ = "lean-cc: '-Werror' is not supported with C input yet (lean-c-frontend cannot make warnings errors)"
+    _, c57 = run_collect("echo \"" + we_ + "\" >&2\nexit 1\n", "c57.json", extra=wc_with_(["-Werror"]))
+    p57 = c57["programs"][0]
+    # A row gives each option in the spelling lean-cc quotes; an alias or
+    # an option with a separate operand, which the driver rewrites before
+    # quoting it, is refused as a configuration error (REWRITTEN_OPTIONS).
+    rw_ = {}
+    for xa_ in (["--pedantic-errors"], ["-D", "N"], ["-Xpreprocessor", "-m32"], ["--sysroot", "/"], ["-B", "/x/"]):
+        os.chdir(work)
+        try:
+            collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none",
+                          *wc_with_(xa_), "--only", "wc", "--out", "rw.json"])
+            rw_[xa_[0]] = None
+        except SystemExit as e:
+            rw_[xa_[0]] = str(e.code)
+        finally:
+            os.chdir(cwd)
+    check("collect: an option spelling the driver rewrites (alias, separate operand) is refused in programs.toml",
+          len(rw_) == 5
+          and all(m_ and f"give '{k_}' joined" in m_ for k_, m_ in rw_.items() if k_ != "--pedantic-errors")
+          # An alias is named with its canonical spelling, not told to join an operand.
+          and "give '-pedantic-errors', the spelling lean-cc quotes, not its alias '--pedantic-errors'"
+              in (rw_["--pedantic-errors"] or "") and "joined" not in (rw_["--pedantic-errors"] or ""))
+    check("collect: the driver's -Werror refusal (with C input yet) is a driver.option refusal, the frontend unblocker",
+          p57["results"]["lean-cc"]["-O1"]["status"] == "refused" and p57["other_errors"] == []
+          and [d["code"] for d in p57["diagnostics"]] == ["driver.option"]
+          and gen.classify("driver.option", p57["diagnostics"][0]["message"], ru46_) == "frontend"
+          and collect.option_refusal("lean-cc: '-Werror' is not supported with C input: x", ["-Werror"])
+          and collect.option_refusal("lean-cc: '-Werror' is not supported with C input by y", ["-Werror"])
+          and not collect.option_refusal("lean-cc: '-Werror' is not supported with C inputs", ["-Werror"]))
+    # The verified backend names the setting, not the spelling: '-g' for
+    # -g2, -ggdb or -gdwarf-4. That counts when the unit has a -g option,
+    # and not otherwise.
+    bk_ = ("lean-cc: '-g' is not supported: the verified backend that compiles 'a.c' does not implement it "
+           "(docs/DRIVER.md, Code-generation settings)")
+    bkv_ = bk_.replace("'-g'", "'-fvisibility=hidden'")
+    check("collect: the verified backend's refusal in its canonical spelling counts for the option that chose it",
+          all(collect.option_refusal(bk_, ["-O1", g_, "-c", "a.c"]) for g_ in ("-g2", "-ggdb", "-gdwarf-4", "-g"))
+          and not collect.option_refusal(bk_, ["-O1", "-c", "a.c"])
+          and not collect.option_refusal(bk_, ["-O1", "-g2", "-c", "b.c"])
+          and collect.option_refusal(bkv_, ["-fvisibility=hidden", "a.c"])
+          and not collect.option_refusal(bkv_, ["-g", "a.c"])
+          and not collect.option_refusal(bk_.replace("verified backend", "other backend"), ["-g2", "a.c"]))
+    # A source path with a newline, quoted by the backend's refusal: its
+    # two lines are the refusal, matched against the unit's own path.
+    bkn_ = bk_.replace("'a.c'", "'d\na.c'")
+    check("collect: the backend's refusal quoting a source path with a newline is a terminal refusal",
+          collect.terminal_option_refusal(bkn_.split("\n"), ["-ggdb", "-c", "d\na.c"]) == (bkn_, bkn_.split("\n"))
+          and collect.terminal_option_refusal(bkn_.split("\n"), ["-ggdb", "-c", "e\na.c"]) is None)
+    # The published backend refusal shows the source path whole as
+    # display_path does, a quote, a newline and directories and all.
+    bkq_ = "/srv/with' quote/sensitive\ndir/a.c"
+    bkp_ = collect.publish_option_refusal(bk_.replace("'a.c'", "'" + bkq_ + "'"), ["-ggdb", "-c", bkq_], [])
+    check("collect: the published backend refusal redacts the whole source path, quotes and newlines and all",
+          bkp_ == bk_[len("lean-cc: "):] and "sensitive" not in bkp_ and "quote" not in bkp_)
+    # An argument with a newline: the refusal spans as many lines.
+    nl_ = "-fprofile-generate=a\nb"
+    _, c53 = run_collect("printf '%s\\n' \"lean-cc: '" + nl_ + "' is not supported: instrumentation is not "
+                         "provided\" >&2\nexit 1\n", "c53.json", extra=wc_with_([nl_]))
+    # One of the argument's lines looks like a coded diagnostic (even a
+    # failure's): it is part of the refusal, not a diagnostic or a failure.
+    nl2_ = "-fprofile-generate=a\nx.c:1:2: error: the host preprocessor failed [cpp.failed]"
+    _, c54 = run_collect("printf '%s\\n' \"lean-cc: '" + nl2_ + "' is not supported: instrumentation is not "
+                         "provided\" >&2\nexit 1\n", "c54.json", extra=wc_with_([nl2_]))
+    check("collect: a refused argument's diagnostic-like line is part of the refusal, not a diagnostic or failure",
+          c54["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in c54["programs"][0]["diagnostics"]] == ["driver.option"]
+          and c54["programs"][0]["other_errors"] == [])
+    # An argument whose lines join_refusals would join (a folded-constant
+    # refusal's opening and ending): matched as written, before joining.
+    nl3_ = ("-fprofile-generate=lean-cc: x: a constant expression overflows (C11 6.6p4) at \n"
+            "r; the frontend folded it, so it is outside the verified subset (checked in system headers too)\na")
+    _, c55 = run_collect("printf '%s\\n' \"lean-cc: '" + nl3_ + "' is not supported: instrumentation is not "
+                         "provided\" >&2\nexit 1\n", "c55.json", extra=wc_with_([nl3_]))
+    check("collect: a refused argument with lines that join_refusals would join is still a terminal refusal",
+          c55["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in c55["programs"][0]["diagnostics"]] == ["driver.option"]
+          and c55["programs"][0]["other_errors"] == [])
+    check("collect: an option refusal quoting an argument with a newline is a refusal, over its two lines",
+          c53["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in c53["programs"][0]["diagnostics"]] == ["driver.option"]
+          and c53["programs"][0]["other_errors"] == []
+          and collect.terminal_option_refusal(["x", "lean-cc: '-fa", "b' is not supported: y", ""], ["-fa\nb"])
+          == ("lean-cc: '-fa\nb' is not supported: y", ["lean-cc: '-fa", "b' is not supported: y"])
+          and collect.terminal_option_refusal(["lean-cc: '-fa", "b' is not supported: y", "later"], ["-fa\nb"]) is None)
+    check("unblockers: hardening, split DWARF and the backend's -g refusals go to hardening-debug (milestone 11); "
+          "its visibility refusal to pic and its other refusals to codegen-settings, not by design",
+          gen.classify("driver.option", "'-fstack-protector-strong' is not supported: the hardening options arrive in "
+                       "milestone 11, each with its stated guarantee; accepting one now would silently drop the "
+                       "protection", ru46_) == "hardening-debug"
+          and gen.classify("driver.option", "'-gsplit-dwarf' is not supported: split DWARF (.dwo files) is not "
+                           "produced; debug information is milestone 11", ru46_) == "hardening-debug"
+          and gen.classify("driver.option", "'-g' is not supported: the verified backend that compiles 'a.c' does "
+                           "not implement it (docs/DRIVER.md, Code-generation settings)", ru46_) == "hardening-debug"
+          # The backend's other refusals are planned work, not by design.
+          and gen.classify("driver.option", "'-fvisibility=hidden' is not supported: the verified backend that "
+                           "compiles 'a.c' does not implement it (docs/DRIVER.md, Code-generation settings)", ru46_)
+          == "pic"
+          and gen.classify("driver.option", "'-ffunction-sections' is not supported: the verified backend that "
+                           "compiles 'a.c' does not implement it (docs/DRIVER.md, Code-generation settings)", ru46_)
+          == "codegen-settings"
+          and gen.classify("driver.option", "'-mfoo' is not supported: it changes the ABI", ru46_) == "unsupported")
+    check("unblockers: -ftls-model= refusals go to the tls unblocker",
+          gen.classify("driver.option", "'-ftls-model=local-exec' is not supported: TLS arrives in milestone 9", ru46_)
+          == "tls")
+    # The driver's other wording, for an option it does not know.
+    _, c51 = run_collect("echo \"lean-cc: unsupported option '-fstrict-flex-arrays=3' (rejected because it may "
+                         "change semantics)\" >&2\nexit 1\n", "c51.json", extra=wc_with_(["-fstrict-flex-arrays=3"]))
+    _, c52b = run_collect("echo \"lean-cc: '-fPIC' is not supported: position-independent code for shared libraries "
+                          "arrives in milestone 6 (code-model slices)\" >&2\nexit 1\n", "c52b.json",
+                          extra=wc_with_(["-fPIC"]))
+    check("collect: 'unsupported option' is a refusal too; -fPIC's refusal goes to the pic unblocker",
+          c51["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in c51["programs"][0]["diagnostics"]] == ["driver.option"]
+          and not collect.option_refusal("lean-cc: unsupported option '-fx' (rejected because it may change semantics)",
+                                         ["-fy"])
+          and c52b["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and gen.classify("driver.option", c52b["programs"][0]["diagnostics"][0]["message"], ru46_) == "pic"
+          and gen.classify("driver.option", "'-fpic' is not supported: x", ru46_) == "pic"
+          and gen.classify("driver.option", "'-fpie' is not supported: x", ru46_) == "unsupported")
+    _, c50g = run_collect("echo \"lean-cc: '-g' is not supported: the verified backend that compiles '$src' does not "
+                         "implement it (docs/DRIVER.md, Code-generation settings)\" >&2\nexit 1\n", "c50.json",
+                         extra=wc_with_(["-ggdb"]))
+    check("collect: a row given -ggdb, refused as '-g' by the verified backend, is refused (driver.option)",
+          c50g["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused"
+          and [d["code"] for d in c50g["programs"][0]["diagnostics"]] == ["driver.option"])
     # The runtime's bounds-check panic: it prints its message, returns a
     # default value, and lean-cc may still exit 0.
     for tag_, msg_ in (("c41", "Error: index out of bounds"),
@@ -1420,7 +2298,7 @@ try:
           and "runtime" in r18["-O1"] and "runtime" not in r18["-O0"])
     times_ = iter([0.5, 0.1, 0.4, 0.2, 0.3])
     real_run_timed = collect.run_timed
-    collect.run_timed = lambda cmd, cwd, stdin=None: (0, next(times_), b"ok", "")
+    collect.run_timed = lambda cmd, cwd, stdin=None, env=None: (0, next(times_), b"ok", "")
     try:
         tr = collect.time_runs("x", [], work, None, 5, (0, b"ok"))
     finally:
@@ -1743,7 +2621,7 @@ newer_steps = {k: [re.sub(r"(?:\n(?: *#.*)?)+\Z", "\n", st)
 check("tracker.yml: one `newer` check, the same in the current, build, ready and deploy jobs",
       all(len(newer_steps.get(k, [])) == 1 for k in ("current", "build", "ready", "deploy"))
       and len({v[0] for k, v in newer_steps.items() if k in ("current", "build", "ready", "deploy")}) == 1)
-check("tracker.yml: only an eligible run newer than the published page builds",
+check("tracker.yml: only an eligible run whose revision is main's current head builds",
       cond.startswith("github.repository == 'kim-em/lean-verified-c-compiler' && ((github.event_name == "
                       "'workflow_dispatch' && github.ref == 'refs/heads/main')"
                       " || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == "
@@ -1887,5 +2765,252 @@ check("tracker.yml: no secrets used", "secrets." not in wf)
 check("tracker.yml: checkout does not keep credentials",
       all("persist-credentials: false" in j for j in jobs if "actions/checkout@" in j))
 check("tracker.yml: CompCert appears nowhere", "compcert" not in wf.lower())
+
+# --- Packages: the four conditions of docs/TRACKER.md, *Packages* ------------
+PACKAGE_RECORDS = ["nauty", "quake", "glibc-libm", "linux-lib", "lean4-compile-bench"]
+progs_ = tomlsubset.load(os.path.join(ROOT, "scripts", "tracker", "programs.toml"))["program"]
+manifest_ = collect.parse_manifest(os.path.join(ROOT, "tests", "MANIFEST"))
+fetch_ = re.search(r"(?m)^        run: bench/fetch\.sh (.*)$", wf).group(1).split()
+check("programs.toml: every record a program uses is a tests/MANIFEST record that the tracker workflow fetches",
+      all(p_.get("record") in ("repo", None) or (p_["record"] in manifest_ and p_["record"] in fetch_)
+          for p_ in progs_))
+check("packages: each of the five new tool records is of kind tool, with a licence and its evidence, and is used by a row",
+      all(manifest_.get(r_, {}).get("kind") == "tool" and manifest_[r_].get("licence")
+          for r_ in PACKAGE_RECORDS)
+      and all(any(p_.get("record") == r_ for p_ in progs_) for r_ in PACKAGE_RECORDS)
+      and all(re.search(rf"(?ms)^\[{re.escape(r_)}\]\n(?:(?!^\[).)*^licence-evidence: ", open(
+          os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8").read()) for r_ in PACKAGE_RECORDS))
+# Each package row as docs/TRACKER.md, *Packages*, describes it.
+prow_ = {p_["name"]: p_ for p_ in progs_}
+LEAN_ROWS = {"lean-binarytrees": "binarytrees", "lean-deriv": "deriv", "lean-rbmap": "rbmap"}
+check("programs.toml: each package row has the sources, flags, inputs and run settings its description gives",
+      prow_["nauty-geng"]["args"] == ["-cq", "9"] and prow_["nauty-geng"]["defs"] == ["-DMAXN=WORDSIZE", "-DWORDSIZE=32"]
+      and prow_["nauty-geng"]["run"] is True
+      and prow_["quake"]["defs"] == ["-fcommon"] and prow_["quake"]["link"] is True
+      and not prow_["quake"].get("run", False)
+      and prow_["glibc-libm"]["srcs"] == ["s_floor.c", "s_ceil.c", "s_trunc.c", "s_round.c", "s_rint.c", "s_fabs.c",
+                                          "s_copysign.c"]
+      and prow_["glibc-libm"]["run"] is True
+      and prow_["sqlite3-shell"]["srcs"] == ["shell.c", "sqlite3.c"]
+      and prow_["sqlite3-shell"]["defs"] == ["-DSQLITE_THREADSAFE=0", "-DSQLITE_OMIT_LOAD_EXTENSION"]
+      and prow_["sqlite3-shell"]["stdin"] == "scripts/tracker/packages/sqlite3-shell.sql"
+      and prow_["linux-lib"]["repo_srcs"] == ["scripts/tracker/packages/linux/driver.c"]
+      and prow_["linux-lib"]["gen"] == ["scripts/tracker/packages/linux/gen-crc32table.sh"]
+      and "-fno-strict-aliasing" in prow_["linux-lib"]["defs"] and prow_["linux-lib"]["run"] is True
+      and all(prow_[n_]["gen"] == ["scripts/tracker/packages/lean/emit.sh", s_]
+              and prow_[n_]["gen_srcs"] == [s_ + ".c"] and prow_[n_]["run"] is True
+              for n_, s_ in LEAN_ROWS.items()))
+QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
+              "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
+              "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",
+              "host.c", "host_cmd.c", "in_null.c", "keys.c", "mathlib.c", "menu.c", "model.c", "net_loop.c",
+              "net_main.c", "net_none.c", "nonintel.c", "pr_cmds.c", "pr_edict.c", "pr_exec.c", "r_aclip.c",
+              "r_alias.c", "r_bsp.c", "r_draw.c", "r_edge.c", "r_efrag.c", "r_light.c", "r_main.c", "r_misc.c",
+              "r_part.c", "r_sky.c", "r_sprite.c", "r_surf.c", "r_vars.c", "sbar.c", "screen.c", "snd_null.c",
+              "sv_main.c", "sv_move.c", "sv_phys.c", "sv_user.c", "sys_null.c", "vid_null.c", "view.c", "wad.c",
+              "world.c", "zone.c", "net_vcr.c"]
+# Each row reads the record docs/TRACKER.md's table gives it.
+check("programs.toml: each package row uses the record docs/TRACKER.md gives it",
+      {n_: prow_[n_].get("record") for n_ in ("nauty-geng", "quake", "glibc-libm", "sqlite3-shell", "linux-lib",
+                                               *LEAN_ROWS)}
+      == {"nauty-geng": "nauty", "quake": "quake", "glibc-libm": "glibc-libm", "sqlite3-shell": "sqlite",
+          "linux-lib": "linux-lib", **{n_: "lean4-compile-bench" for n_ in LEAN_ROWS}}
+      and manifest_.get("sqlite", {}).get("kind") == "bench")
+# Every repository file a package row names exists (its own sources,
+# include directories, generation script and input).
+prepo_ = [(n_, f_) for n_ in ("nauty-geng", "quake", "glibc-libm", "sqlite3-shell", "linux-lib", *LEAN_ROWS)
+          for f_ in (prow_[n_].get("repo_srcs", []) + prow_[n_].get("repo_incs", [])
+                     + prow_[n_].get("gen", [])[:1] + ([prow_[n_]["stdin"]] if prow_[n_].get("stdin") else []))]
+check("programs.toml: every repository input a package row names exists"
+      + "".join(f"; missing {n_}: {f_}" for n_, f_ in prepo_ if not os.path.exists(os.path.join(ROOT, f_))),
+      prepo_ and all(os.path.exists(os.path.join(ROOT, f_)) for _, f_ in prepo_))
+check("programs.toml: each package row has all its units, its own files, and links",
+      prow_["nauty-geng"]["srcs"] == ["geng.c", "gtools.c", "nauty.c", "nautil.c", "naugraph.c", "schreier.c", "naurng.c"]
+      and prow_["quake"]["srcs"] == QUAKE_SRCS
+      # Quake's sin and cos and the shell's math functions: both link libm.
+      and prow_["quake"].get("libs") == ["-lm"] and prow_["sqlite3-shell"].get("libs") == ["-lm"]
+      and prow_["quake"]["repo_srcs"] == ["scripts/tracker/packages/quake/chase-unit.c",
+                                          "scripts/tracker/packages/quake/glue.c"]
+      and prow_["glibc-libm"]["repo_srcs"] == ["scripts/tracker/packages/glibc-libm/driver.c"]
+      and prow_["glibc-libm"]["repo_incs"] == ["scripts/tracker/packages/glibc-libm/include"]
+      and prow_["linux-lib"]["srcs"] == ["lib/sort.c", "lib/list_sort.c", "lib/crc32.c", "lib/zlib_inflate/inflate.c",
+                                         "lib/zlib_inflate/inftrees.c", "lib/zlib_inflate/inffast.c",
+                                         "lib/zlib_inflate/infutil.c"]
+      and prow_["linux-lib"]["repo_incs"] == ["scripts/tracker/packages/linux/include"]
+      and "-DCONFIG_64BIT=1" in prow_["linux-lib"]["defs"]
+      and all(prow_[n_]["link"] is True for n_ in ("nauty-geng", "glibc-libm", "sqlite3-shell", "linux-lib", *LEAN_ROWS))
+      and prow_["sqlite3-shell"]["run"] is True)
+# The Lean-emitted rows' sources are at the toolchain lean-toolchain names.
+with open(os.path.join(ROOT, "lean-toolchain"), encoding="utf-8") as f:
+    ltag_ = f.read().strip().split(":", 1)[1]
+lrev_ = manifest_.get("lean4-compile-bench", {}).get("revision", "")
+lsha_ = re.match(r"git ([0-9a-f]{40}) \(tag ([^,)]+)", lrev_)
+with open(os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8") as f:
+    lrec_ = re.search(r"(?ms)^\[lean4-compile-bench\]\n(.*?)(?:\n\n|\Z)", f.read()).group(1)
+lfetch_ = re.findall(r"(?m)^fetch: \S+ \S+ (\S+)$", lrec_)
+lurls_ = [(re.match(r"https://raw\.githubusercontent\.com/leanprover/lean4/([0-9a-f]{40})/\S+$", u_) or
+           re.match(r"()", "")).group(1) for u_ in lfetch_]
+check("packages: the Lean benchmark sources are pinned at lean-toolchain's tag, every fetch at that commit",
+      lsha_ is not None and lsha_.group(2) == ltag_ and lurls_ and all(u_ == lsha_.group(1) for u_ in lurls_))
+# Every fetch is the file it names, at that commit, and the set is the
+# licence and the sources of the three Lean rows, no more, no fewer.
+lmap_ = re.findall(r"(?m)^fetch: \S+ (\S+) (\S+)$", lrec_)
+check("packages: the Lean record fetches LICENSE and each Lean row's source, each from its own path at the commit",
+      lsha_ is not None
+      and all(u_ == f"https://raw.githubusercontent.com/leanprover/lean4/{lsha_.group(1)}/{d_}" for d_, u_ in lmap_)
+      and sorted(d_ for d_, _ in lmap_)
+      == sorted(["LICENSE"] + [f"tests/compile_bench/{s_}.lean" for s_ in LEAN_ROWS.values()]))
+# emit.sh runs lean through `elan run TOOLCHAIN lean` and stops, writing
+# no C, when its githash is not the record's commit. A stand-in elan on
+# PATH answers with another commit, then the right one (and then writes
+# the C and names a stand-in prefix); a decoy `lean`, ahead of it on PATH,
+# must never run.
+lfake_ = tempfile.mkdtemp(prefix="vcc-tracker-lean-")
+# A stand-in toolchain prefix: lean.h, and of the optional static
+# libraries only libc++.a and libuv.a.
+os.makedirs(os.path.join(lfake_, "prefix", "include", "lean"))
+os.makedirs(os.path.join(lfake_, "prefix", "lib", "lean"))
+for a_ in ("libc++.a", "libuv.a", "lean/libInit.a", "lean/libleanrt.a", "lean/libcadical.a"):
+    open(os.path.join(lfake_, "prefix", "lib", a_), "w").close()
+open(os.path.join(lfake_, "prefix", "include", "lean", "lean.h"), "w").close()
+# The record's sources under ROOT, which the stand-in lean must be given.
+os.makedirs(os.path.join(lfake_, "tests", "compile_bench"))
+for s_ in LEAN_ROWS.values():
+    open(os.path.join(lfake_, "tests", "compile_bench", s_ + ".lean"), "w").close()
+with open(os.path.join(lfake_, "lean"), "w") as f:
+    f.write('#!/bin/sh\necho decoy >> "' + lfake_ + '/calls"\nexit 7\n')
+os.chmod(os.path.join(lfake_, "lean"), 0o755)
+for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "right")):
+    with open(os.path.join(lfake_, "elan"), "w") as f:
+        f.write('#!/bin/sh\necho "$*${LEAN_PATH+ LEAN_PATH=set}" >> "' + lfake_ + '/calls"\n'
+                'case "$4" in --githash) echo ' + lh_ + ';;\n'
+                ' --print-prefix) echo "' + lfake_ + '/prefix";;\n'
+                # Exactly: --root=ROOT/tests/compile_bench -c OUT
+                # ROOT/tests/compile_bench/NAME.lean, an existing file.
+                ' --root=*) [ "$4" = "--root=' + lfake_ + '/tests/compile_bench" ] && [ "$5" = -c ] && [ "$#" = 7 ]'
+                ' && [ "$7" = "' + lfake_ + '/tests/compile_bench/$(basename "$7")" ] && [ -f "$7" ]'
+                ' && echo "/* emitted from $7 */" > "$6" || exit 8;;\n'
+                ' *) exit 9;; esac\n')
+    os.chmod(os.path.join(lfake_, "elan"), 0o755)
+    lgen_ = tempfile.mkdtemp(dir=lfake_)
+    lp_ = subprocess.run(["bash", os.path.join(ROOT, "scripts", "tracker", "packages", "lean", "emit.sh"),
+                          lfake_, lgen_, "binarytrees"], cwd=ROOT, capture_output=True, text=True,
+                         env=dict(os.environ, PATH=lfake_ + os.pathsep + os.environ.get("PATH", ""),
+                                  LEAN_PATH=os.path.join(lfake_, "shadow")))
+    lcalls_ = open(os.path.join(lfake_, "calls")).read().splitlines()
+    os.remove(os.path.join(lfake_, "calls"))
+    lrun_ = "run leanprover/lean4:" + ltag_ + " lean "
+    if ltag2_ == "wrong":
+        check("packages: emit.sh refuses a lean whose githash is not the record's commit, writing no C",
+              lp_.returncode == 2 and "not the [lean4-compile-bench] record's" in lp_.stderr
+              and os.listdir(lgen_) == [] and lcalls_ == [lrun_ + "--githash"])
+    else:
+        check("packages: emit.sh runs lean-toolchain's lean through elan run, with no LEAN_PATH, never PATH's lean",
+              lp_.returncode == 0 and len(lcalls_) == 3
+              and all(c_.startswith(lrun_) for c_ in lcalls_)
+              and not any("LEAN_PATH=set" in c_ or c_ == "decoy" for c_ in lcalls_))
+        llib_ = os.path.join(lfake_, "prefix", "lib")
+        lla_ = open(os.path.join(lgen_, "link-args")).read().splitlines() if os.path.isfile(
+            os.path.join(lgen_, "link-args")) else None
+        check("packages: emit.sh writes the C, the lean.h include path and the runtime's link arguments",
+              lp_.returncode == 0
+              and open(os.path.join(lgen_, "binarytrees.c")).read().startswith("/* emitted from ")
+              and "compile_bench/binarytrees.lean" in open(os.path.join(lgen_, "binarytrees.c")).read()
+              and os.path.realpath(os.path.join(lgen_, "lean")) == os.path.realpath(os.path.join(lfake_, "prefix", "include", "lean"))
+              and lla_ == [llib_ + "/lean/" + a_ for a_ in ("libInit.a", "libleanrt.a", "libInit.a", "libleanrt.a",
+                                                             "libcadical.a")]
+                         + [llib_ + "/libc++.a", llib_ + "/libuv.a", "-lpthread", "-ldl", "-lm"])
+        def emit_(name_):
+            g_ = tempfile.mkdtemp(dir=lfake_)
+            return g_, subprocess.run(["bash", os.path.join(ROOT, "scripts", "tracker", "packages", "lean", "emit.sh"),
+                                       lfake_, g_, name_], cwd=ROOT, capture_output=True, text=True,
+                                      env=dict(os.environ, PATH=lfake_ + os.pathsep + os.environ.get("PATH", "")))
+        # Each Lean row's source, and every optional archive when all are
+        # shipped, in order.
+        for a_ in ("libc++abi.a", "libgmp.a"):
+            open(os.path.join(llib_, a_), "w").close()
+        lall_ = {n_: emit_(s_) for n_, s_ in LEAN_ROWS.items()}
+        # Each row's whole link-args, in order: the runtime's archives, then
+        # every optional one shipped, then the system libraries.
+        lwant_ = ([llib_ + "/lean/" + a_ for a_ in ("libInit.a", "libleanrt.a", "libInit.a", "libleanrt.a",
+                                                     "libcadical.a")]
+                  + [llib_ + "/" + a_ for a_ in ("libc++.a", "libc++abi.a", "libgmp.a", "libuv.a")]
+                  + ["-lpthread", "-ldl", "-lm"])
+        check("packages: emit.sh emits each Lean row's source, linking every optional archive shipped, in order",
+              all(p_.returncode == 0 and open(os.path.join(g_, s_ + ".c")).read()
+                  == f"/* emitted from {lfake_}/tests/compile_bench/{s_}.lean */\n"
+                  and os.path.isfile(os.path.join(g_, "link-args"))
+                  and open(os.path.join(g_, "link-args")).read().splitlines() == lwant_
+                  for (g_, p_), s_ in zip(lall_.values(), LEAN_ROWS.values())))
+        # Without any one of the runtime's archives emit.sh stops, rather
+        # than leave the linker to find a library elsewhere.
+        lmiss_ = {}
+        for a_ in ("libInit.a", "libleanrt.a", "libcadical.a"):
+            os.rename(os.path.join(llib_, "lean", a_), os.path.join(llib_, "lean", a_ + ".away"))
+            lmiss_[a_] = emit_("binarytrees")
+            os.rename(os.path.join(llib_, "lean", a_ + ".away"), os.path.join(llib_, "lean", a_))
+        # Nor does it go on without the toolchain's own lean.h.
+        os.remove(os.path.join(lfake_, "prefix", "include", "lean", "lean.h"))
+        lgen4_ = tempfile.mkdtemp(dir=lfake_)
+        lp4_ = subprocess.run(["bash", os.path.join(ROOT, "scripts", "tracker", "packages", "lean", "emit.sh"),
+                               lfake_, lgen4_, "binarytrees"], cwd=ROOT, capture_output=True, text=True,
+                              env=dict(os.environ, PATH=lfake_ + os.pathsep + os.environ.get("PATH", "")))
+        check("packages: emit.sh stops when the toolchain lacks any one of the runtime's archives, writing no link-args",
+              all(p_.returncode == 2 and f"has no {a_}" in p_.stderr
+                  and not os.path.exists(os.path.join(g_, "link-args")) for a_, (g_, p_) in lmiss_.items()))
+        check("packages: emit.sh stops when the toolchain has no lean.h of its own, linking no header in",
+              lp4_.returncode == 2 and "has no include/lean/lean.h" in lp4_.stderr
+              and not os.path.lexists(os.path.join(lgen4_, "lean"))
+              and not os.path.exists(os.path.join(lgen4_, "link-args")))
+        # Lean reports an elaboration error on stdout: emit.sh lets it
+        # through, so the collector's log of the failed step has the cause.
+        with open(os.path.join(lfake_, "elan"), "w") as f:
+            f.write('#!/bin/sh\ncase "$4" in --githash) echo ' + lh_ + ';;\n'
+                    ' --root=*) echo "binarytrees.lean:3:4: error: unknown identifier \'nope\'"; exit 1;;\n'
+                    ' *) exit 9;; esac\n')
+        lp3_ = subprocess.run(["bash", os.path.join(ROOT, "scripts", "tracker", "packages", "lean", "emit.sh"),
+                               lfake_, tempfile.mkdtemp(dir=lfake_), "binarytrees"], cwd=ROOT, capture_output=True,
+                              text=True, env=dict(os.environ, PATH=lfake_ + os.pathsep + os.environ.get("PATH", "")))
+        check("packages: emit.sh passes lean's error on stdout through when the emission fails",
+              lp3_.returncode == 1 and "unknown identifier 'nope'" in lp3_.stdout)
+shutil.rmtree(lfake_, ignore_errors=True)
+# (4) the five new tool records are fetched only by the tracker workflow:
+# not by the gate, CI, the nightly job or tests/run.sh.
+others_ = {}
+for rel_ in ["tests/run.sh"] + [os.path.relpath(x, ROOT) for x in glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml"))]:
+    if rel_.endswith("tracker.yml"):
+        continue
+    with open(os.path.join(ROOT, rel_), encoding="utf-8") as f:
+        others_[rel_] = f.read()
+check("packages: the five new tool records are fetched by the tracker workflow only, never by the gate, CI, the nightly job or tests/run.sh",
+      all(r_ in fetch_ for r_ in PACKAGE_RECORDS)
+      and not [(rel_, r_) for rel_, t_ in others_.items() for r_ in PACKAGE_RECORDS
+               if re.search(rf"(?<![\w-]){re.escape(r_)}(?![\w-])", t_)])
+# (1) our stand-ins, drivers and steps say they copy nothing.
+pk_ = sorted(x for x in glob.glob(os.path.join(ROOT, "scripts", "tracker", "packages", "**", "*"), recursive=True)
+             if os.path.isfile(x))
+def head_(x):
+    """X's first lines, with comment line breaks (`\\n *`, `\\n#`) as spaces."""
+    with open(x, encoding="utf-8") as f:
+        return re.sub(r"\s*\n\s*(?:\*(?!/)|#)?\s*", " ", f.read(3000))
+check("packages: every file of ours is Apache-2.0; every stand-in header, driver and step says it copies nothing",
+      pk_ and all("SPDX-License-Identifier: Apache-2.0" in head_(x) for x in pk_)
+      and all(re.search(r"no code was copied|nothing was copied|nothing copied", head_(x))
+              for x in pk_ if x.endswith((".c", ".sh")) or (x.endswith(".h") and "inflate-data" not in x)))
+# (2) and (3) in the docs; (3) also in the workflow: the Pages artefact is
+# the generated site, and only results.json is copied into it.
+with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
+    tdoc_ = f.read()
+pkdoc_ = tdoc_.split("## Packages", 1)[1].split("\n## ", 1)[0] if "## Packages" in tdoc_ else ""
+check("docs/TRACKER.md: the packages are compile inputs only, not reference material, under the clean-room rule",
+      "compile inputs only" in pkdoc_ and "not reference material" in pkdoc_ and "clean-room" in pkdoc_
+      and all(f"`[{r_}]`" in pkdoc_ for r_ in PACKAGE_RECORDS))
+gen_step_ = re.search(r"(?ms)- name: Generate the pages\n(.*?)\n\n", wf).group(1)
+check("tracker.yml: the witness check warns, and never fails the build (only another exit status does)",
+      "--check-witnesses || rc=$?" in gen_step_ and 'if [ "$rc" = 3 ]; then\n            echo "::warning::' in gen_step_
+      and 'elif [ "$rc" != 0 ]; then\n            exit "$rc"' in gen_step_)
+check("tracker.yml: only the generated site and results.json are published (no package binary or object)",
+      re.findall(r"\bcp\b[^\n]*", gen_step_) == ['cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"']
+      and re.search(r"(?m)^          path: \$\{\{ runner\.temp \}\}/site$", wf))
 
 sys.exit(1 if fails else 0)

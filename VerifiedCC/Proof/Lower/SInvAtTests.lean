@@ -202,7 +202,7 @@ theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
     subst hbody
     have hp : fn.params = [] := List.eq_nil_of_length_eq_zero (by rw [SF.params_length hf]; rfl)
     exact ⟨rfl, by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf⟩,
-      fun p hp => by simp [jumpBody] at hp⟩
+      fun p hp => by simp [jumpBody] at hp, by decide⟩
 
 /-- So `f` and its lowering at the flag are `DefOKAt true`. -/
 example : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true =
@@ -257,7 +257,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     subst hbody
     obtain ⟨fn', hf', hp, hsl⟩ := gFn_lowers
     rw [hf] at hf'; cases hf'
-    refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_⟩
+    refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_⟩
     · rw [hp]; exact .cons ⟨rfl, (fun q h => by cases h), rfl⟩ .nil
     · rw [hp]
       refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
@@ -268,6 +268,9 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
       simp only [gBody, List.mem_singleton] at hp
       subst hp
       cases hn; decide
+    · -- `g` is covered: a `double` parameter and result are in the ABI
+      -- relation's domain.
+      decide
 
 /-! ### A call with a floating argument and result -/
 

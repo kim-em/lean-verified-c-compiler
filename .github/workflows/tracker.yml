@@ -143,15 +143,25 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends gcc-11 clang
 
       - name: Fetch the programs (tests/MANIFEST, checksums verified)
-        run: bench/fetch.sh coremark embench-iot benchmarksgame sqlite lua expat zlib inih
+        run: bench/fetch.sh coremark embench-iot benchmarksgame sqlite lua expat zlib inih nauty quake glibc-libm linux-lib lean4-compile-bench
 
       - name: Collect
         run: python3 -I scripts/tracker/collect.py --lean-cc .lake/build/bin/lean-cc --gcc gcc-11 --clang auto --out "$RUNNER_TEMP/tracker/results.json"
 
       # Runtimes and sizes: the benchmark protocol's results files on main.
+      # An unblocker that blocks at least one program but is the only
+      # blocker of none is flagged on the page and gets a warning
+      # annotation here, never a failure: a failing step would stop the
+      # page from publishing.
       - name: Generate the pages
         run: |
-          python3 -I scripts/tracker/generate.py --results "$RUNNER_TEMP/tracker/results.json" --bench bench/results/*.json --out "$RUNNER_TEMP/site"
+          rc=0
+          python3 -I scripts/tracker/generate.py --results "$RUNNER_TEMP/tracker/results.json" --bench bench/results/*.json --out "$RUNNER_TEMP/site" --check-witnesses || rc=$?
+          if [ "$rc" = 3 ]; then
+            echo "::warning::some unblockers are the only blocker of no program (flagged on the page)"
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
           cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"
 
       # Main may have moved on while this built.
