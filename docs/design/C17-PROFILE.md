@@ -571,8 +571,8 @@ unreachable, and decision 52 makes it exact.
   initialiser that writes into those bytes after the store keeps its
   write: a later store to another member does not make the nested
   union's tail unspecified again, so no final sweep overwrites it. On
-  the first entry, when no previous pass left bytes to preserve,
-  today's prefill stays: every byte of the object outside its volatile
+  the first entry into fresh storage, when nothing has written the
+  object's bytes in its lifetime, today's prefill stays: every byte of the object outside its volatile
   members is zeroed before the initialiser's steps, covered by a step
   or not, so an initialiser reading any of them sees a defined zero
   (`struct S { char c; int n; } s = { ((unsigned char *)&s)[1] == 0, 0
@@ -581,12 +581,17 @@ unreachable, and decision 52 makes it exact.
   unspecified values there, the address being taken, so 6.3.2.1p2 does
   not apply). A volatile member's bytes are not zeroed, so the prefill
   makes no silent volatile write; a non-volatile read of them is
-  undefined anyway (6.7.3p6). Only a re-entry in the same lifetime (a
-  backward `goto` reaching the declaration again), whose bytes the
-  previous pass left, writes no prefill and zeroes in the member
-  stores; the semantics tells the two apart by a per-object flag set
-  when scope entry allocates the block and cleared by its
-  initialisation. So a byte
+  undefined anyway (6.7.3p6). Only an initialiser reached after the
+  object's bytes have been written in its lifetime writes no prefill
+  and zeroes in the member stores: a re-entry (a backward `goto`
+  reaching the declaration again), and a first run after a jump past
+  the declaration and a store into the object (`goto set; init: ;
+  struct S { int x; } s = { s.x }; return s.x; set: s.x = 42; goto
+  init;` returns 42, 6.2.4p6, 6.8p3, which a prefill would make 0).
+  The semantics tells them apart by a per-object fresh flag, set when
+  scope entry allocates the block and cleared by any store into the
+  block or by the end of its initialisation, not by whether the
+  initialiser has run. So a byte
   holding an initialised bit-field keeps its bits until the field's
   step (today's `stepsCover` counts such a byte only when the field
   fills it, so PR 3's coverage must count partial bit-field steps too); PR 4, whose bytes have per-bit determinacy, narrows it to
@@ -595,8 +600,9 @@ unreachable, and decision 52 makes it exact.
   volatile member (on a backward jump, `volatile struct S v = { again ?
   v.x + 1 : 41 };` reads the old 41, not a silent zero) and an
   initialiser reading its own object reads what its own steps left.
-  The compiled side meets only first entries: the intake refuses a
-  re-entry in the same lifetime (`slice.goto-reinit`), so `C.initPre`
+  The compiled side meets only fresh storage: the intake refuses a
+  re-entry in the same lifetime (`slice.goto-reinit`) and a jump into
+  an object's scope past its initialiser (`slice.jump-init`), so `C.initPre`
   and the lowering's `Lower.initPreL` keep their prefill, narrowed only
   by the volatile members' bytes (and, with PR 4, by the bits a partial
   bit-field step covers), and `SimStmtMain`'s matching of that loop to
@@ -1116,7 +1122,16 @@ After PR 4, with typed blocks and `ByteSame`:
   _Atomic(struct S) a; struct S s; } u` the rule cannot tell
   `((struct S *)&u.a)->x` (undefined) from `u.s.x` (defined) and accepts
   both: more defined, named under the convention, until decision 52's
-  designated subobject tells them apart. A character access to the representation is not a member
+  designated subobject tells them apart. Allocated storage is a
+  separate gap: after `*p = (struct S){1}` through an `_Atomic(struct
+  S) *p` into a `malloc` block, the stored type is the effective type
+  for later reads (6.5p6), so `((struct S *)p)->x` is undefined
+  (6.5.2.3p5), but the block is untyped and has no subobjects, so the
+  test accepts it. A designated subobject does not close this; it needs
+  the effective type a store gives allocated storage, which PR 3's
+  tags leave unset (more defined, named under the convention, until
+  effective-type tags are tracked for allocated storage; Open for PR
+  5). A character access to the representation is not a member
   access and stays defined.
 - `AggsLaidOut` checks the non-atomic type (`t.nonAtomic = .composite c →
   LaidOut …`), closing #165 round 20's `retOutUB` gap; that needs the
@@ -1234,6 +1249,10 @@ where designation is known.
 
 **Open for PR 5** (atomic aggregates):
 - the atomic member check on the bit-field path (`BFAt`);
+- the atomic member check for allocated storage, which needs the
+  effective type an atomic aggregate store gives an untyped block
+  (6.5p6; section 7), so it depends on
+  effective-type tags being tracked there;
 - the aggregate access descriptor in `AtomicNodeIn`.
 
 **Open for PR 5b** (admitting them):
