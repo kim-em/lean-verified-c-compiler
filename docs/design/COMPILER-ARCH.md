@@ -620,7 +620,10 @@ addresses); `ArityAgrees` is gone, since the open semantics takes the
 widths of every boundary function from the source declarations
 (`Open.ifaceOf`), not from the foreign components; and `Accepted` is a
 parameter of `TotalStatement` until `WellTyped` exists. The source's
-initial state is `C.openInit`'s (`∃ c₀, C.openInit (srcOf T units) c₀ ∧
+initial state is one of `ImageStart T units L s₀`'s (`∃ c₀, ImageStart T
+units L s₀ c₀ ∧ …`: a `C.openInit (srcOf T units)` state whose startup
+memory matches the loaded image, `ImageMem`, so the safety premise asks
+safety of the image-matching starts only;
 …`): the open C semantics' states carry the trace so far (`State × List
 Event`), so a startup memory `m₀` gives `(.wait [] m₀, [])`, and a unit
 whose static initialisers are undefined (`¬ C.StartupOK`) starts in

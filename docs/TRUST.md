@@ -238,8 +238,8 @@ would fit:
 - the C semantics' System V rules, which take `T` but follow x86-64
   whatever it is: `C.localAlign` gives an automatic array of 16 bytes or
   more 16-byte alignment (the SysV x86-64 rule, GCC's behaviour there);
-  and a call between our units to a variadic definition
-  (`CallStep.internalVa`) asks the target's `va_list` to be System V's
+  and a call to a variadic function one of our units defines
+  (`CallStep.internalVa`, in the same unit or another) asks the target's `va_list` to be System V's
   (`Target.vaList = .sysvX86_64`, which both x86-64 profiles have), so
   on a target with another layout (AAPCS64's) such a call, which C17
   6.5.2.2 and 7.16.1.1 define, is outside the domain (no rule,

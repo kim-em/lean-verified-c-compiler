@@ -249,6 +249,22 @@ theorem statements_take_target : True := by
       for c in [``CFrontend.Target.x86_64_linux, ``CFrontend.Target.x86_64_linux_ldbl64,
           ``CFrontend.Target.aarch64_linux, ``CFrontend.Target.all] do
         if d.value.getUsedConstants.contains c then throwError m!"{n} names {c}"
+  -- and in the statements every use of the target-taking definitions
+  -- (the link premise, the loader's interface, the startup states and the
+  -- source semantics) is at the statement's own `T`, not at another target
+  -- (`default`, say).
+  run_tac do
+    let env ← Lean.getEnv
+    let users := [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageMem, ``Main.ImageStart, ``Main.pins, ``Main.pin]
+    for n in [``Main.RefinesAt, ``Main.SafeAt] do
+      let some (.defnInfo d) := env.find? n | throwError m!"{n} is not a definition"
+      let .lam _ _ body _ := d.value | throwError m!"{n} does not take the target first"
+      let T : Lean.Expr := .fvar ⟨`statementTarget⟩
+      let body := body.instantiate1 T
+      if let some e := body.find? fun e => users.any e.isAppOf && e.getAppNumArgs ≥ 1 && e.getArg! 0 != T then
+        throwError m!"{n} uses {e.getAppFn} at a target other than its own"
+      for u in [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageStart] do
+        unless (body.find? (·.isAppOf u)).isSome do throwError m!"{n} does not use {u}"
   trivial
 
 /-- The frontend's profiles have distinct names, so a unit's recorded
