@@ -668,7 +668,8 @@ def main (args : List String) : IO UInt32 := do
       -- (`build`, after the alias checks): a refusal before then may name
       -- a file the build reads, a header too (Codex round 9 on PR #213:
       -- `-C -c x.c -o x.c --time-report=h.h`). A query reads no input.
-      let ref ← IO.mkRef ({ readsKnown := o.inputs.isEmpty } : Timing)
+      -- (A query ignores its operands, so reads none: Codex round 12.)
+      let ref ← IO.mkRef ({ readsKnown := o.inputs.isEmpty || !o.queries.isEmpty } : Timing)
       -- The time report is written after the build, whatever its outcome:
       -- at the output, it would change the output after a failed check
       -- (PR 21's sixth review), so it is refused before anything runs.

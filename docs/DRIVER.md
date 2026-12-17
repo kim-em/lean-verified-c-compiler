@@ -884,8 +884,10 @@ and also when it defines `__STDC_EMBED_FOUND__` (it implements `#embed`,
 whose result macros lean-c-frontend's command removes, so
 `__has_embed(...) == __STDC_EMBED_FOUND__` would take the wrong arm). This
 is checked before the frontend's headers are written; for a link of
-lean-cc's units, before any is probed, for every unit it names and every
-member of its archives, whether the link selects it or not.
+lean-cc's units in scope for replay (an unchecked link, `-z lazy` say,
+replays nothing and is not checked), before any is probed, for every
+unit it names and every member of its archives, whether the link selects
+it or not.
 `__has_attribute` and `__has_c_attribute` are the host gcc's answers,
 not lean-cc's, while `__has_builtin`, `__has_feature` and
 `__has_extension` are lean-c-frontend's (its feature header, included
@@ -916,7 +918,10 @@ are not). So is a file the unit reads (one its line markers enter, not a
 after line splices as GCC 11 makes them, `??/` and blanks before the
 line end included, so in comments, strings and skipped lines too, and
 however the `#` is spelled), but the frontend's own headers; a file it
-cannot read again is refused too: GCC
+cannot read again is refused too (a name no file the scan read writes as
+a line marker of its own, `# 1 "x.h"` in the source; an identifier
+is read whole, extended characters and universal character names in it
+too, so `__STDC_EMBED_\u00e9` is refused and `élifdef` is not): GCC
 11 skips the first two outside C23, so `#if 0` … `#elifdef D` … `#else`
 would take the `#else` arm, and lean-c-frontend's command removes
 `#embed`'s result macros, which lean-c-frontend's own preprocessor

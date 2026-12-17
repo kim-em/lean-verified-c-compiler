@@ -642,8 +642,10 @@ if "$cc" -fsyntax-only -fuse-ld=nonexistent "$out/fakepie/s.c" 2>"$out/fakepie/e
    && has 'depends on this invocation.s options or headers' < "$out/fakepie/err2" \
    && "$cc" -std=c17 -D '__PIE__(x)=x %:%: x' -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && TMPDIR= "$cc" -c "$out/fakepie/s.c" -o "$out/fakepie/tmpdir.o" 2>"$out/fakepie/err2" \
-   && (cd "$out/fakepie" && "$cc" -std=c17 -CC -save-temps -D '__PIE__=1/**/' -c s.c -o cc.o) 2>"$out/fakepie/err2" \
-   && (cd "$out/fakepie" && "$cc" -std=c17 -CC -save-temps -D "$(printf '__PIE__=1/* x\r y */ + 2')" -c s.c -o cc.o) 2>"$out/fakepie/err2" \
+   && ! (cd "$out/fakepie" && "$cc" -std=c17 -CC -save-temps -D '__PIE__=1/**/' -c s.c -o cc.o) 2>"$out/fakepie/err2" && has "'-CC' is not supported when compiling C" < "$out/fakepie/err2" \
+   && (cd "$out/fakepie" && "$cc" -std=c17 -E -CC -D '__PIE__=1/**/' s.c -o cc.i) 2>"$out/fakepie/err2" \
+   && ! (cd "$out/fakepie" && "$cc" -std=c17 -CC -save-temps -D "$(printf '__PIE__=1/* x\r y */ + 2')" -c s.c -o cc.o) 2>"$out/fakepie/err2" && has "'-CC' is not supported when compiling C" < "$out/fakepie/err2" \
+   && (cd "$out/fakepie" && "$cc" -std=c17 -E -CC -D "$(printf '__PIE__=1/* x\r y */ + 2')" s.c -o cc.i) 2>"$out/fakepie/err2" \
    && "$cc" -c -MMD -MP "$out/fakepie/s.c" -o "$out/fakepie/mp.o" 2>"$out/fakepie/err2" && [ -s "$out/fakepie/mp.d" ] \
    && ! PATH=/nonexistent "$cc" -Wl,--version "$out/fakepie/s.c" 2>"$out/fakepie/err2" && has 'a pure linker query' < "$out/fakepie/err2" \
    && mkdir -p "$out/fakepie/nl
@@ -662,17 +664,23 @@ dir" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && "$cc" -c -MD -MT '$(if yes,app.o,: /dev/null fallback)' "$out/fakepie/s.c" -o "$out/fakepie/mkexpr.o" 2>"$out/fakepie/err2" \
    && "$cc" -c -MD -MT '$(if yes,app.o,}: /dev/null fallback)' "$out/fakepie/s.c" -o "$out/fakepie/mkexpr2.o" 2>"$out/fakepie/err2" \
    && "$cc" -c -MD -MT 'app.o$: /dev/null other.o' "$out/fakepie/s.c" -o "$out/fakepie/mkexpr3.o" 2>"$out/fakepie/err2" \
-   && (cd "$out/fakepie" && "$cc" -std=c2x -CC -save-temps -D "__PIE__=1'/*' /**/ + 2" -c s.c -o c2x.o) 2>"$out/fakepie/err2" \
-   && (cd "$out/fakepie" && "$cc" -std=c17 -CC -save-temps -D "__PIE__=1'/*' /**/ + 2" -c s.c -o c17.o) 2>"$out/fakepie/err2" \
+   && { make -pq -f "$out/fakepie/mkexpr.d" > /dev/null 2>"$out/fakepie/err2"; ! has 'missing separator' < "$out/fakepie/err2"; } \
+   && { make -pq -f "$out/fakepie/mkexpr2.d" > /dev/null 2>"$out/fakepie/err2"; ! has 'missing separator' < "$out/fakepie/err2"; } \
+   && { make -pq -f "$out/fakepie/mkexpr3.d" > /dev/null 2>"$out/fakepie/err2"; ! has 'missing separator' < "$out/fakepie/err2"; } \
+   && ! (cd "$out/fakepie" && "$cc" -std=c2x -CC -save-temps -D "__PIE__=1'/*' /**/ + 2" -c s.c -o c2x.o) 2>"$out/fakepie/err2" && has -e "'-CC' is not supported when compiling C" -e "'-std=c23' is not supported with C input on this host" < "$out/fakepie/err2" \
+   && (cd "$out/fakepie" && "$cc" -std=c2x -E -CC -D "__PIE__=1'/*' /**/ + 2" s.c -o c2x.i) 2>"$out/fakepie/err2" \
+   && ! (cd "$out/fakepie" && "$cc" -std=c17 -CC -save-temps -D "__PIE__=1'/*' /**/ + 2" -c s.c -o c17.o) 2>"$out/fakepie/err2" && has "'-CC' is not supported when compiling C" < "$out/fakepie/err2" \
+   && (cd "$out/fakepie" && "$cc" -std=c17 -E -CC -D "__PIE__=1'/*' /**/ + 2" s.c -o c17.i) 2>"$out/fakepie/err2" \
    && mkdir -p "$out/fakepie/crA" "$out/fakepie/crA$(printf '\r')B" "$out/fakepie/B" \
    && cp "$out/fakepie/incok/keep" "$out/fakepie/crA$(printf '\r')B/stdc-predef.h" \
    && ! CPATH="$out/fakepie/crA$(printf '\r')B" "$cc" -fsyntax-only "$out/fakepie/s.c" 2>"$out/fakepie/err2" \
    && has 'cannot identify the' < "$out/fakepie/err2" \
    && ! "$cc" --emit-unit=demo --c-unit="$out/fakepie/s.c" -o "$out/fakepie/incok/stdc-predef.h" 2>"$out/fakepie/err2" \
    && has 'not of --emit-unit' < "$out/fakepie/err2" && cmp -s "$out/fakepie/incok/stdc-predef.h" "$out/fakepie/incok/keep" \
-   && "$cc" -std=c2x -CC -save-temps -D "__PIE__=1'000/* note */" -c "$out/fakepie/s.c" -o "$out/fakepie/sep.o" 2>"$out/fakepie/err2" \
+   && ! "$cc" -std=c2x -CC -save-temps -D "__PIE__=1'000/* note */" -c "$out/fakepie/s.c" -o "$out/fakepie/sep.o" 2>"$out/fakepie/err2" && has -e "'-CC' is not supported when compiling C" -e "'-std=c23' is not supported with C input on this host" < "$out/fakepie/err2" \
+   && "$cc" -std=c2x -E -CC -D "__PIE__=1'000/* note */" "$out/fakepie/s.c" -o "$out/fakepie/sep.i" 2>"$out/fakepie/err2" \
    && "$cc" --emit-c-unit="$out/fakepie/s.c" -o - 2>"$out/fakepie/err2" | has 'globl f' && [ ! -e ./- ]; then
-  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ (function-like too, or under a -D of the user's), or __PIC__ alone, is refused; the user's -D of one is compared as gcc prints it (object- or function-like, digraphs); neither a time report, -S -o nor --emit-c-unit -o replaces a header the probes read, and one it cannot name (even with an existing prefix) is refused; an escaped colon, a substitution reference or a /dev/null-prefixed target or a Make expression (delimiters matched, one-character references) in -MT, a C17 character constant after a number under -CC, a carriage return in a directory (refused), a C23 digit separator before a -CC comment and --emit-unit's -o are handled; -CC's comments (over lines too) are no difference; -MMD -MP compiles; a pure linker query with C is refused before the probes; --emit-c-unit -o - is standard output; an empty TMPDIR is no failure"
+  pass "code model: the compile-default probe takes no -fuse-ld=, and a stdc-predef.h from CPATH or C_INCLUDE_PATH redefining __PIE__ (function-like too, or under a -D of the user's), or __PIC__ alone, is refused; the user's -D of one is compared as gcc prints it (object- or function-like, digraphs); neither a time report, -S -o nor --emit-c-unit -o replaces a header the probes read, and one it cannot name (even with an existing prefix) is refused; an escaped colon, a substitution reference or a /dev/null-prefixed target or a Make expression (delimiters matched, one-character references) in -MT, a carriage return in a directory (refused) and --emit-unit's -o are handled; -CC -save-temps -c of C is refused (settled), and the comment and token cases are preprocessed (-E -CC) instead, Make parses the rules with Make expressions (Codex round 12 on PR #213); -MMD -MP compiles; a pure linker query with C is refused before the probes; --emit-c-unit -o - is standard output; an empty TMPDIR is no failure"
   mkdir -p "$out/fakepie/-Dinc"
   #   -I -Dinc is a directory (#187's seventh review): kept with its
   #   option, so no -I is left to take the probe's -nostdinc.
@@ -2276,6 +2284,15 @@ printf '#include "nlh.h"\nint main(void) { return 0; }\n' > "$out/nlinc.c"
 if "$cc" -I"$nld" -c "$out/nlinc.c" -o "$out/nlinc.o" 2>"$out/s1.err"; then fail "intake: nlinc.c (#elifndef in a header under a newline directory) must be refused"
 else grep -q "uses #elifndef" "$out/s1.err" && pass "intake: a header under a directory with a newline in its name is scanned" \
   || fail "intake: nlinc.c: $(head -2 "$out/s1.err")"; fi
+# A header the unit read that is gone when lean-cc scans it is refused
+# (a gcc that removes it once it has run); a source's own marker naming
+# no file is not (sysvoid.c below; Codex round 12 on PR #213).
+vd="$out/vanish"; mkdir -p "$vd"; printf '#if 0\n#elifndef X\n#endif\n' > "$vd/h.h"
+printf '#include "h.h"\nint x;\n' > "$vd/x.c"
+printf '#!/bin/sh\n%s "$@"\nrc=$?\nfor a in "$@"; do [ "$a" != x.c ] || mv h.h h.old; done\nexit $rc\n' "$(command -v gcc)" > "$vd/gcc"; chmod +x "$vd/gcc"
+if (cd "$vd" && PATH="$vd:$PATH" "$cc" -std=c17 -fsyntax-only x.c 2>"$out/s1.err"); then fail "intake: a header gone before the scan must be refused"
+else grep -q "cannot read h.h, a file the unit read" "$out/s1.err" && pass "intake: a header gone before the directive scan is refused" \
+  || fail "intake: vanish: $(head -2 "$out/s1.err")"; fi
 # A name continued by a universal character name is another identifier
 # (Codex round 11 on PR #213).
 printf '#define elifdef\\u00e9 1\nint main(void) { return 0; }\n' > "$out/elifu.c"

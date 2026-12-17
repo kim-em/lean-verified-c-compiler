@@ -279,10 +279,25 @@ escapes (an odd run of them before it: `x\\\\: y` is the target `x\\`;
 Codex round 11 on PR #213), if there is one. -/
 def ruleColon? (l : String) : Option Nat := Id.run do
   let cs := l.toList.toArray
-  for k in [0:cs.size] do
-    if cs[k]! == ':' && k + 1 < cs.size && cs[k + 1]! == ' ' &&
+  -- Not inside a Make expression, `$(...)` or `${...}` (delimiters
+  -- matched), nor a one-character reference (`$:`); `$$` is a `$` (Codex
+  -- round 12 on PR #213: `-MT '$(if yes,app.o,: fallback)'`).
+  let mut stack : List Char := []
+  let mut k := 0
+  while k < cs.size do
+    let c := cs[k]!
+    if c == '$' && k + 1 < cs.size then
+      let n := cs[k + 1]!
+      if n == '(' || n == '{' then stack := (if n == '(' then ')' else '}') :: stack
+      k := k + 2
+      continue
+    if !stack.isEmpty then
+      if c == '(' || c == '{' then stack := (if c == '(' then ')' else '}') :: stack
+      else if some c == stack.head? then stack := stack.tail
+    else if c == ':' && k + 1 < cs.size && cs[k + 1]! == ' ' &&
         ((cs.extract 0 k).toList.reverse.takeWhile (· == '\\')).length % 2 == 0 then
       return some k
+    k := k + 1
   return none
 
 /-- The dependency rules `s` without the files under the directory `dir`

@@ -1114,6 +1114,20 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 #guard gnuDirectiveUse? "#elif\\\ndef X\n" == some "#elifdef"
 #guard gnuDirectiveUse? "#ifdef __STDC_EMBED_FOUND__\n" == some "__STDC_EMBED_FOUND__"
 #guard gnuDirectiveUse? "#elif defined(X)\nint my_elifdef, elifdefx;\n" == none
+-- A colon in a Make expression or a one-character reference is no rule
+-- colon; `$$` is a `$` (Codex round 12 on PR #213).
+#guard ruleColon? "$(if yes,app.o,: /dev/null fallback): x.c /c/f.h" == some 36
+#guard ruleColon? "$(if yes,app.o,}: /dev/null fallback): x.c" == some 37
+#guard ruleColon? "app.o$: /dev/null other.o: x.c" == some 25
+#guard ruleColon? "a$$: x.c" == some 3
+-- An extended character or a universal character name continues an
+-- identifier (Codex round 12 on PR #213).
+#guard gnuDirectiveUse? "#ifdef __STDC_EMBED_\\u00e9\n" == some "__STDC_EMBED_\\u00e9"
+#guard gnuDirectiveUse? "int élifdef;\n" == none
+#guard gnuDirectiveUse? "int elifdef\\u00e9;\n" == none
+-- A marker the source writes itself names no file to read.
+#guard writesMarker "int a;\n# 1 \"x.h\" 1\n" "x.h"
+#guard !writesMarker "int a; /* # 1 \"x.h\" */\n" "x.h"
 -- Only the main file and the files a marker enters (flag 1) are read,
 -- not a #line name; a quoted name starting `<` is a file.
 #guard markerFiles "# 1 \"m.c\"\n# 1 \"<built-in>\"\n# 1 \"<command-line>\"\n# 1 \"m.c\"\n# 1 \"<real.h>\" 1\n# 17 \"unrelated.h\"\n# 3 \"m.c\" 2\n" == ["m.c", "<real.h>"]
