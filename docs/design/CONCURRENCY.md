@@ -1524,7 +1524,7 @@ dispatch: PR C4c):
   threads free to step between them. **Failures differ by when they
   happen**: an early failure (no stack) writes nothing, returns
   `thrd_error` (the pinned runtime's status, departure 1.2.34)
-  and leaves `ENOMEM` in `errno`, written by 2.3's rule; a late failure
+  and leaves the pinned runtime's `errno` (`ENOMEM`, or `EAGAIN` when the stack cannot be locked under `mlockall`), written by 2.3's rule; a late failure
   (the clone fails) has made the ordinary write to `*thr`, origin
   `prog`, and spawns nothing; C17 says nothing of `*thr` on failure and
   lets the call access it (7.1.4p5), so the corollary keeps this write. **A creation counts in the thread count
@@ -1717,8 +1717,8 @@ dispatch: PR C4c):
   permits: accesses of the calling thread's own `errno` (7.5p2), sequenced
   within the call, by 2.3's rule (`tlsPriv` before `errno` is shared,
   ordinary accesses after), with origin `prog` like the call's other
-  accesses; a race with a peer's unordered access of a published `errno`
-  is the program's, as with any library call that may set `errno`.
+  accesses; a race with a compiled peer's unordered access of a published `errno`
+  is the program's, and one with a foreign peer's access on its own account takes 3.3's attribution, as with any library call that may set `errno`.
   Since the restore follows the release, the allocator edge does not order it before a later allocation's accesses, where C17 orders the whole call (7.22.3p2). *Less defined than C17 (7.22.3p2): blocking* #428 (`docs/C-SEMANTICS.md`'s less-defined table).
   Tests: deferred to PR C4c.
 
@@ -2185,8 +2185,8 @@ operation list, so an event a C4c contract produced, `tlsShare` and all,
 projects to the sequential event of its remaining operations, and
 every standalone concurrent event, `threadEnd` among them (a `spawn` is
 an operation, removed from its carrier above), and every top-level
-`envStep` with no pending call whose operations are all concurrent-only
-(a foreign `main`'s `exitEnter`),
+`envStep` with no pending call (a foreign `main`'s `exitEnter`, or its
+ordinary write before it calls in, whose effects stay in the concurrent history),
 dropped from both the global log and the pending-call history, so a
 last-thread `atexit` handler's `strlen` after `thrd_exit` sees the
 sequential history without its `threadEnd`),
@@ -2441,14 +2441,15 @@ gives:
   `putwchar`, POSIX `getchar_unlocked`, `putchar_unlocked`, `psignal`
   and `psiginfo`, GNU `fcloseall`, `_flushlbf`, `error` and
   `error_at_line`, and the `<err.h>` family, each with its `__builtin_`
-  spelling and fortified `__*_chk` form; any use of `stdin`, `stdout`
+  spelling, fortified `__*_chk` form and the symbol its pinned header
+  declaration resolves to (`__isoc99_scanf`, `__isoc99_vscanf`,
+  `__isoc99_wscanf`, `__isoc99_vwscanf` and the like); any use of `stdin`, `stdout`
   or `stderr` (glibc's `_IO_2_1_stdin_` and the like included); and an
-  lvalue of type `FILE`. So a unit makes no stream call and touches no
-  stream's state. A foreign component's stream use is its own (its
+  lvalue of type `FILE`. With `docs/TRUST.md`'s premise that foreign code
+  hands a unit no pointer to a stream function or into a stream's
+  storage, a unit makes no stream call and touches no stream's state. A foreign component's stream use is its own (its
   channels are outside the C17 corollary, 3.1), and the exit-time flush
-  is 2.1's. `assert`'s failure path is not refused: `__assert_fail`
-  writes its message to `stderr` and aborts (7.2.1.1p2), and nothing of
-  the unit follows it. The planned next increment,
+  is 2.1's. `__assert_fail` (assert) is admitted: its stream access is the library's and ends the program (7.2.1.1p2). The planned next increment,
   docs/design/CONCURRENCY-STDIO.md (draft PR #430), lifts the refusal with a model of
   the stream locks. Tests: deferred to PR C6.
 - **the exceptions of the function descriptions** (7.1.4p5 defers to
@@ -4487,7 +4488,7 @@ established by them);
 
 `AsmFree units` (no `asm` statement in any unit) is the pre-support
 hypothesis of 7.2, until milestone 9's target assembly transitions land;
-then it is dropped. The binding of the named sized helpers, fences,
+then it is dropped. **Every unit is compiled under the concurrency profile**: C6 states the three statements with each unit's `Opts` selecting it, so each unit passed the concurrency `Intake` (`Intake u.2` in `ConcNoStuckAt` is that variant), and a mixed-profile link, or a direct AST client that has not applied that `Intake`, is outside them. The binding of the named sized helpers, fences,
 flag functions and queries to the pinned `libatomic` is `docs/TRUST.md`'s
 link premise, which the statements assume and do not check (it is what
 makes `Tso.lts`'s helper steps the pinned helpers'; no hypothesis
@@ -4756,7 +4757,7 @@ statements are stated the same way, over thread-tagged events:
   for an inline atomic node (never `volatile`, N1), and the statements take the table through
   that check; unrecorded PCs keep the live-range rejection. Because
   `live` depends on the prefix, C6 adds prefix-indexed forms of `Chop`,
-  `SameBy` and `HasPrefixBy`, trusted text for Kim's review.
+  `SameBy`, `HasPrefixBy`, `RefinesBy` and `ImprovesBy`, trusted text for Kim's review.
   Tests: deferred to PR C6.
 `ConcRefinesAt` becomes `RefinesBy (Abi.TEvMatch …)`. `ConcNoStuckAt`
 uses `ImprovesBy`. In `ConcSafeAt`, `bt = bs` becomes
@@ -4934,7 +4935,7 @@ execution only under these hypotheses, each stated in 3.1:
   (a non-self `thrd_join` of a thread another join is waiting on, and a
   call on a mutex or condition variable whose bytes the program
   overwrote while live, or a pending call's later phase on it, or one on
-  a byte copy of one before an initialisation, #414; a race on a published `errno` slot with `free`'s late restore that the allocator edge would order, #428),
+  a byte copy of one before an initialisation, #414; a race on a published `errno` slot with the late restore of `free` or `realloc(p, 0)` that the allocator edge would order, #428),
   where C17 may define what the model makes `wrong`, or forbid a value the model lets an atomic read return;
 - no atomic history action in it, a foreign contract's included, has a
   span that is not exactly one C17 atomic object (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1);
@@ -5651,7 +5652,7 @@ the pinned runtime, writes the contract and adds the regression.
   (decision 72; `docs/C-SEMANTICS.md`'s less-defined table): a join
   contract that defines a non-self `thrd_join` of a thread another join is
   waiting on (2.2); one that defines a call on a mutex or condition
-  variable whose bytes the program overwrote while live, a pending call's later phase on it, and a call on a byte copy of one (#414, 2.2); `free`'s `errno` restore ordered before a later allocation (#428, 2.2); a source model that keeps the automatic objects still
+  variable whose bytes the program overwrote while live, a pending call's later phase on it, and a call on a byte copy of one (#414, 2.2); the `errno` restore of `free` and `realloc(p, 0)` ordered before a later allocation (#428, 2.2); a source model that keeps the automatic objects still
   live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its
   thread terminates (1.2.21). Each lifts its restriction and its 6.2
   exclusion; an intake refusal in its place would discharge the
@@ -5760,3 +5761,8 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 138, part 1 #5: the hosted-main paragraph cites `CStep.mainRet` for the conversion to `exit`, `C.MainDef` for the shape.
 - Round 138, part 1 #10: 2.2's `readRep`/`writeRep` are the abstract byte transfer of a moved `realloc` (7.22.3.5p2); the `mremap` path is C4c/C5c's.
 - Round 138, part 2 #12: §10's aggregate-helper fixture item names the admitted widths and §9's recorded-site gate.
+- Round 139, part 1 #1: the opening's Part B map names item 13, the edits to items 22 and 26, departures 29–36 and the retired entries 37–38.
+- Round 139, part 1 #3: 2.2's program-byte-read paragraph applies to `mtx_t` and `cnd_t` only; a unit cannot form `&f` for a `once_flag` outside `call_once`.
+- Round 139, part 2 #10: §7.2's SC-fence step names the stores sequenced before that fence on the fencing thread (7.17.3p9–11).
+- Round 139, part 2 #11: §8's pthread refusal fixtures drop the unit's `printf` (the stdio refusal) and assert the pthread diagnostic.
+- Round 139, part 2 #13: §11's unary footprint draft concludes on final memory for successful outcomes only, keeping the hook-prefix obligations on faults.
