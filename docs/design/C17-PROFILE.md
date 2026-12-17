@@ -441,9 +441,11 @@ alternatives) waits for a further rule (section 8):
   with their failure rules (`AsmArgs.outMem` binding a memory output,
   and both permission branches of `AsmAccess`). A compare-exchange asks
   it of the whole atomic operand on failure too, as today; an aggregate
-  compare-exchange (section 7) also asks it of `*expected` on both
-  outcomes in the ISO form (7.1.4p1) and on failure only in GCC's
-  form (as #149 has it), the scalar rule staying as on main. Initialisation is not modification (6.7.9):
+  compare-exchange (section 7) also asks it of `*expected` on failure,
+  in both forms (as #149 has it for GCC's); an ISO-form success with a
+  read-only `*expected` stays defined, more defined than C17 (7.1.4p1),
+  named under the convention, until the frontend tells the forms apart
+  (section 7), the scalar rule staying as on main. Initialisation is not modification (6.7.9):
   the initialisation writes (`Initialise`/`InitAgg`, `Red.litZero*`,
   `Red.litString`, `Red.litStartAgg`, `Step.initAgg`'s prefill, the
   bit-field initialisation rules) ask no `WritableAt` and keep writing
@@ -481,8 +483,10 @@ alternatives) waits for a further rule (section 8):
   and readable through another alternative; where a union is initialised by a whole value
   (`.u = make_u()`), `Val.agg` carries no active member, so every bit a
   volatile leaf of any member covers is masked; a selected
-  alternative's inactive tail is not masked. So the eventful stores
-  are the only writes to a volatile subobject. An initialiser that could
+  alternative's inactive tail is not masked. So the prefill omits the
+  masked bytes and covered leaf stores are eventful, apart from the
+  silent exceptions below (an inherited-volatile complex member, the
+  zero fallback). An initialiser that could
   read a masked byte (volatilely, or through a non-volatile alternative
   that shares it) would read an indeterminate byte where main reads 0,
   so PR 3 refuses at the intake an automatic object's initialiser
@@ -538,9 +542,9 @@ alternatives) waits for a further rule (section 8):
   representation and all padding by plain writes (c17-12 kept). A
   subtree with a volatile leaf that has no store rule is zeroed by one
   plain write, without its volatile events, named as an imprecision:
-  main's silent `Step.initZero` transitions are kept, and the write is
-  new only where main has none (an explicitly volatile-qualified
-  subtree).
+  main's silent `Step.initZero` transitions are kept, and the fallback
+  can supply one where main has none (the split points are deferred to
+  PR 3).
   A byte copy whose operand still names a member keeps #162's
   designation check (`RedUB.volCopy` with `addrObj`). An aggregate
   access through a non-volatile lvalue to an object defined volatile
@@ -802,8 +806,8 @@ it.
   lemma cannot hold.
 - **The load rule.** "Today" is main when PR 4 lands, with every rule
   main then has that gives indeterminate or unspecified bytes defined
-  reads (#267's `indet.charRead`, `padding.member`, `padding.store`, if
-  merged): PR 4 gives those bytes' `.indet` bits exactly the outcomes
+  reads (#267's `indet.charRead`, `padding.member`, `padding.store`,
+  which PR 4's dependency on #267's PR 4 includes): PR 4 gives those bytes' `.indet` bits exactly the outcomes
   main's oracle admits, through the same `Choice`. A load of a scalar
   from bytes whose unknown bits are all `.fill` chooses them at the
   load, consistently with the known bits and the run's earlier choices,
@@ -921,9 +925,11 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   `*expected` as `CasWriteBack` does.
 - **Lowering (PR 5b).** GCC selects by size: 1, 2, 4 and 8 bytes are
   inlined (lock-free, docs/PROFILE.md), 16 calls the sized libatomic
-  entry points, every other size the generic ones. Both assume natural
-  alignment, so PR 5b's intake refuses under-aligned atomic aggregates
-  (an `_Atomic` type formed while its structure was incomplete). The
+  entry points, every other size the generic ones. PR 5b's intake
+  refuses under-aligned atomic aggregates (an `_Atomic` type formed
+  while its structure was incomplete), a project policy (6.2.5p27
+  lets the atomic type's alignment differ), with the exact helper
+  selection deferred. The
   calls are a private, silent target transition with libatomic's
   specified effect on memory and registers, not PLAN.md external calls,
   and libatomic's correctness is a docs/TRUST.md assumption PR 5b adds
@@ -935,8 +941,9 @@ the split). After PR 4, with typed blocks and `ReprSame`:
   node for every size, which also records whether a compare-exchange is
   the ISO or the GNU form (the pinned frontend gives both one
   `atomicCompareExchange` node), since `*expected`'s writability on
-  success differs (section 4.4); PR 5's semantics reads the form from
-  the node.
+  success differs (section 4.4); until it does, PR 5 uses the
+  failure-only rule for both, and retiring that entry for the ISO form
+  is a later PR under the retirement rule.
 - **Volatile atomic aggregates** have no step: the exclusion is a
   shared, state-dependent coverage check that gates every success and
   failure path of the operation, judged by the object reached
@@ -1068,12 +1075,13 @@ later, one PR each"). Enforcing a rule is retiring a *More defined than
 C17* entry, so it is authorised; decision 72's "never less defined than
 main" guards against accidental weakening only. Each retirement is its
 own later PR, scoped to one named C-SEMANTICS entry. Its obligation is
-wrong-or-stuck preservation, in PR 4's program-level form (section 5.2), stated directly rather
-than with `Safe` (which excludes `.ub` only and lets an execution be
-stuck): if some execution after the PR goes `wrong` or gets stuck, some
-execution today does, except for new `wrong` executions that carry
-that entry's C17 clause and anchor, each listed in the PR's table; any
-other new `wrong` is a stop. This holds for every later entry, the
+`Safe` preservation, in PR 4's program-level form (section 5.2): if
+some execution after the PR goes `wrong`, some execution today goes
+`wrong` (a stuck one is no witness), except for new `wrong` executions
+that carry that entry's C17 clause and anchor, each listed in the PR's
+table; any other new `wrong` is a stop. Separately, if some execution
+after the PR gets stuck, some execution today gets stuck or goes
+`wrong`. This holds for every later entry, the
 fixed bit-field values included. Their anchors overlap, so a
 retirement PR is scoped to one rule and updates the part of every
 anchor that describes it, body and table row.
@@ -1159,8 +1167,9 @@ targeted refusal, before the intake admits the forms it concerns):
   sites and to the assumed libatomic;
 - the frontend change keeping typed atomic nodes, also for the call
   fallbacks at lock-free sizes (a non-constant order);
-- a targeted refusal of the folded `__atomic_is_lock_free` before
-  elaboration (or the frontend keeping its operand's evaluation),
+- a targeted refusal that prevents the fold of `__atomic_is_lock_free`
+  (or the frontend keeping its operand's evaluation, 6.5.2.2p10,
+  7.1.4p1),
   replacing the blanket `.atomics` refusal, with a test distinct from
   #279's `tests/intake/reject/atomic-lock-free.c`, and the lock-free
   queries the frontend does not fold (7.17.5.1p3);
@@ -1211,7 +1220,8 @@ stored, and a rule for a whole-structure write over a `const` flexible
 array element within its size (section 8).
 
 **Blocking refusal follow-ups** (decision 72): a driver test that
-`lean-cc` refuses `__atomic_is_lock_free` in source before elaboration,
+`lean-cc` refuses `__atomic_is_lock_free` in source during elaboration,
+before folding,
 for c17-69's folded lock-free query, in the decision-72 audit PR (#279,
 open; its branch has `tests/intake/reject/atomic-lock-free.c`).
 

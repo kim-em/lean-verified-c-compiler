@@ -11131,9 +11131,8 @@ checked for compatibility (*Type compatibility*).
   and x87 `long double` members keep having no leaf rule, and volatile string and bit-field steps stay
   without a rule; an implicit zero step over a subtree containing such a
   leaf is zeroed by one plain write over it, without its volatile
-  events (main's silent `Step.initZero` transitions are kept; the write
-  is new only for an explicitly volatile-qualified subtree, which today
-  has none), its section 4.4). Only a string step (`Step.initString`) and a structure
+  events (main's silent `Step.initZero` transitions are kept, and the
+  fallback can supply one where main has none), its section 4.4). Only a string step (`Step.initString`) and a structure
   or union store (`Step.initStore`) inside a volatile object check
   `volAbove`, and they have no rule. The intake refuses volatile
   structures and unions, so no compiled program has such an
