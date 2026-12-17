@@ -68,7 +68,10 @@
 # here-documents; any other descriptor (3<, {fd}<), copy or close (<&,
 # 0>&3, >&-), <>, >| and &>>; /dev/stdin, /dev/fd/N and /proc/.../fd/N; eval,
 # select, coproc, alias and shopt; $"..."; for NAME do; a case header of
-# more than one word; extended (extglob) patterns. And, as before, it
+# more than one word; extended (extglob) patterns; among the words of
+# grep, env or command, an expansion that may give no word or several
+# ("$@", "${a[@]}", an unquoted one), and an option of command with an
+# expansion; a backslash inside `...` (write $(...)). And, as before, it
 # fails on
 # - a piped group, subshell, process substitution or compound command
 #   opened inside a frame that already reads a pipe (`a | { b | { ...; };
@@ -146,7 +149,7 @@ LC_ALL=C awk '
 function code(t) { return t == "top" || t == "cmd" || t == "par" || t == "pst" || t == "bt" || t == "brace" }
 function owner(   k) { k = d; while (!code(T[k])) k--; return k }
 function addc(c,   k) { k = owner(); W[k] = W[k] c; INW[k] = 1 }
-function reset(k) { W[k] = ""; INW[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
+function reset(k) { W[k] = ""; INW[k] = 0; UG[k] = 0; NW[k] = 0; CL[k] = 0; PIPED[k] = 0; PS[k] = 0; PF[k] = 0
   KW[k] = 0; KPL[k] = 0; KSD[k] = 0; OSUB[k] = 0; CASE[k] = 0; RED[k] = ""; RSIN[k] = 0; SIN[k] = 0; DFD[k] = ""; FV[k] = 0; LV[k] = 0; DB[k] = 0; GD[k] = 0; CONT[k] = 0; QW[k] = 0; TK[k] = 0
   KST[k] = 0; PST[k] = 0; PLN[k] = ++NPL; PL0[k] = PLN[k]; PPL[k] = 0; PPLN[k] = 0; KPS[k] = 0 }
 # Whether a frame at or around k already reads a pipe: a group or
@@ -218,7 +221,7 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
   QUIET = 0; pat = 0; endop = 0; rec = 0; nops = 0; GX = 0
   for (; j <= NW[k]; j++) {
     w = WD[k, j]
-    if (endop || w == "-" || w !~ /^-/) { if (devname(w)) outside("a grep operand " w); OPS[++nops] = w; OPE[nops] = endop; continue }
+    if (endop || w == "-" || w !~ /^-/) { if (devname(w)) outside("a grep operand " w); OPS[++nops] = w; OPE[nops] = endop; OPG[nops] = WG[k, j]; continue }
     if (w == "--") { endop = 1; continue }
     # An option word with an expansion may be any option ("-$opt" is -q
     # if opt=q; Codex round 26 on PR #206).
@@ -254,6 +257,8 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
   for (i = pat ? 1 : 2; i <= nops; i++) if (OPS[i] == "-" || isstdin(OPS[i]) || maystdin(OPS[i]) || OPS[i] ~ /[*?[]/) std = 1
   # Before --, a word that starts with an expansion may be an option, GNU
   # grep taking options after operands too ("$prefix"-F; Codex round 22).
+  # (So may a glob, a file named -q matching ?q: Codex round 27.)
+  for (i = 1; i <= nops; i++) if (!OPE[i] && OPG[i]) GX = 1
   GEXP = GX; if (GX) std = 1; for (i = 1; i <= nops; i++) if (!OPE[i] && OPS[i] ~ /^[\001\005]/) { std = 1; GEXP = 1 }
   FILEOP = !std && (rec || nops - (pat ? 0 : 1) > 0)
   return QUIET
@@ -279,13 +284,26 @@ function envopt(w,    nm, c, ch) {
   }
   return 0
 }
+# Whether word w may expand to no word or several: an unquoted expansion
+# (\005), or one of @ ("$@", "${a[@]}").
+function multi(w) { return w ~ /\005|\001\003?[@*]|\[[@*]\]/ }
 function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
   l = direct ? PS[k] : (pstart(k) ? pstart(k) : CL[k]); e = FNR; n = NW[k]; i = 1
   while (i <= n && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
+  # In the words of grep, env or command (after any of the others), an
+  # expansion that may give no word or several moves every boundary the
+  # scan reads (an option value, an env assignment, the command): outside
+  # the subset (Codex round 27 on PR #206: grep -e "$@", env -u "$@").
+  b = base(WD[k, i])
+  if (isgrep(WD[k, i]) || b == "env" || b == "command")
+    for (j = i; j <= n; j++) if (multi(WD[k, j])) { outside("an expansion that may give no word or several among the words of " b); return }
   # (Repeated: command command -p grep; Codex round 25 on PR #206.)
   while (base(WD[k, i]) == "command") {
     i++
-    while (i <= n && WD[k, i] ~ /^-/) { if (WD[k, i] == "--") { i++; break } if (WD[k, i] ~ /[vV]/) return; i++ }
+    while (i <= n && WD[k, i] ~ /^-/) { if (WD[k, i] == "--") { i++; break }
+      # (Only a literal option: "-$v" may be -p; Codex round 27 on PR #206.)
+      if (WD[k, i] ~ /[\001\005]/) { outside("a command option with an expansion"); return }
+      if (WD[k, i] ~ /[vV]/) return; i++ }
   }
   # Options, then assignments, then the command, which may be env again
   # (Codex round 5 on PR #206).
@@ -330,12 +348,16 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
   wrap = b ~ /^(timeout|nice|stdbuf|nohup|sudo|setsid|ionice|taskset|flock|chronic|unbuffer|time|exec|builtin)$/
   for (j = i + 1; j <= n; j++) {
     if (wrap && isgrep(WD[k, j])) { finding(l, e, "unsupported (grep run by " w ")", direct); return }
-    if (b ~ /^(eval|sh|bash|dash|ksh|zsh)$/ && WD[k, j] ~ /grep/) { finding(l, e, "unsupported (grep in a string run by " w ")", direct); return }
+    # (Any -c string, not one that spells grep: g""rep; Codex round 27.)
+    if (b ~ /^(eval|sh|bash|dash|ksh|zsh)$/ && (WD[k, j] ~ /grep/ || WD[k, j] ~ /^-[A-Za-z]*c/)) { finding(l, e, "unsupported (a command string run by " w ")", direct); return }
     if (w ~ /\001/ && (WD[k, j] ~ /^-[A-Za-z]*q[A-Za-z]*$/ || longopt(WD[k, j]) ~ /^--(quiet|silent)$/)) { finding(l, e, "unsupported (a command named by an expansion, with " WD[k, j] ")", direct); return }
   }
 }
-function endcmd(k) {
+function endcmd(k,   i) {
   if (NW[k] > 0 && (PIPED[k] || inpiped(k))) check(k, PIPED[k])
+  # The subset holds outside a pipe too (Codex round 27: grep x /dev/stdin).
+  else if (NW[k] > 0) { i = 1; while (i < NW[k] && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
+    if (isgrep(WD[k, i])) for (i++; i <= NW[k]; i++) if (WD[k, i] !~ /^-/ && devname(WD[k, i])) { outside("a grep operand " WD[k, i]); break } }
   NW[k] = 0; SIN[k] = 0; DFD[k] = ""; RED[k] = ""; RSIN[k] = 0; LV[k] = 0
 }
 # Close a compound command (fi, done, esac): at the outermost, the
@@ -352,9 +374,10 @@ function closekw(k) {
   CL[k] = (KW[k] == 0 && KST[k]) ? KST[k] : (CL[k] ? CL[k] : FNR)
   if (KW[k] == 0) KST[k] = 0
 }
-function endword(   k, w, r, q, st, fv, lv) {
+function endword(   k, w, r, q, st, fv, lv, ug) {
   k = owner(); if (!INW[k]) return
   w = W[k]; W[k] = ""; INW[k] = 0; q = QW[k]; QW[k] = 0
+  ug = UG[k]; UG[k] = 0
   # (A < from /dev/stdin keeps the pipe: Codex round 19 on PR #206.)
   # It reopens what stdin was before it (`</dev/null </dev/stdin` is
   # /dev/null; Codex round 20): RSIN is 1 plus that binding.
@@ -427,7 +450,7 @@ function endword(   k, w, r, q, st, fv, lv) {
   }
   TK[k] = 0
   if (NW[k] == 0 && !CL[k]) CL[k] = FNR
-  NW[k]++; WD[k, NW[k]] = w
+  NW[k]++; WD[k, NW[k]] = w; WG[k, NW[k]] = ug
 }
 function pipe(   k) {
   endword(); k = owner()
@@ -601,6 +624,10 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (t == "dq" && c == "\"") { d--; i++; continue }
       # A braced expansion is \001\003 ... \002 in the word (maystdin).
       if (t == "param" && c == "}") { if (PM[d]) { PM[d] = 0; d--; addc("\002") } else d--; i++; continue }
+      # $\047...\047 there is read as at a command (\c refused; Codex round
+      # 27 on PR #206), and $"..." is outside there too.
+      if (t == "param" && two == "$\047") { push("ansi"); i += 2; continue }
+      if (t == "param" && two == "$\"") outside("a $\"...\" string")
       if (t == "param" && c == "\047") { push("sq"); i++; continue }
       # An extended pattern in an expansion (${x##@(a|b)}; Codex round 26).
       if (t == "param" && c == "(" && index("@?*+!", substr(W[owner()], length(W[owner()]), 1))) outside("an extended (extglob) pattern")
@@ -621,6 +648,9 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     # A line continued inside a case pattern, which Bash joins before it
     # reads the pattern, is not followed (Codex round 10 on PR #206).
     if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "\\" && i == n) { outside("a line continued inside a case pattern") }
+    # Bash removes a level of escapes in `...` before it reads the command
+    # (Codex round 27 on PR #206): a backslash there is outside; write $(...).
+    if (c == "\\") { for (x = d; x > 0; x--) if (T[x] == "bt") { outside("a backslash inside `...` (write $(...))"); break } }
     if (c == "\\") { if (i == n) { join = 1; i++; continue } addq(); addc(substr(line, i + 1, 1)); i += 2; continue }
     if (c == "\047") { addq(); push("sq"); i++; continue }
     if (c == "\"") { addq(); push("dq"); i++; continue }
@@ -674,6 +704,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       if (INW[k] && !QW[k] && W[k] == "for" && NW[k] == 0 && two == "((") { endword(); FV[k] = 0; push("arith"); AP[d] = 2; i += 2; continue }
       # (An array assignment that reads a pipe: Codex round 23 on PR #206.)
       if (INW[k] && !QW[k] && W[k] ~ /=$/ && inpiped(k)) nested("an array assignment")
+      # `[[(` opens a test, not an array (Codex round 27 on PR #206).
+      if (INW[k] && !QW[k] && W[k] == "[[") outside("a ( inside [[ ]] (quote the pattern, or test it otherwise)")
       if (INW[k]) { pushcode("par", 0); i++; continue }     # an array or the () of a function
       endword(); if (!CL[k]) CL[k] = FNR
       pushcode("par", inpiped(k)); i++; continue
@@ -757,6 +789,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       while (i <= n && index(">&|", substr(line, i, 1))) i++
       continue
     }
+    # An unquoted glob character (WG, for the words of grep; Codex round 27).
+    if (index("*?[", c)) UG[k] = 1
     addc(c); i++
   }
   t = T[d]
