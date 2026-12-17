@@ -20,9 +20,9 @@ undefined in C (`switchEnterUB`) takes `PathSized` besides, which
 beyond the related paths. `enterR`: the slots the context gives the
 objects (`SlotsOK`, `SlotR`), a declaration in the activation's body of
 each block object (`a.localVar`; the entry itself allocates its live
-instance, C17 6.2.4p6), the memories equal (`MemEq`), the continuations
+instance, C17 6.2.4p6), the memories equal but for `extDefs` (`MemEq`), the continuations
 related (`LowKAt`) and a lowered entry. `enterR_c`: `SlotsOK`, `MemEq`
-and C's entry, which gives a lowered entry with any target
+(likewise) and C's entry, which gives a lowered entry with any target
 continuation.
 
 Owner: lane A (`Lower.correct`).

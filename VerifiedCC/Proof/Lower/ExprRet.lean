@@ -12,12 +12,14 @@ code has run (`FullRAt.ret` with no code left for the operand match), for
 `StepPartsAt.done`. C catches up on what has no lowered code
 (`MRAt.catchUp`) and returns the value (`C.Step.retV`), or goes wrong. The
 lowered `ret` returns the same value (`Lc.Step.retSome`, `retNone`), and
-the returns match (`MSAt.ret`). The returned value satisfies `RetVal`:
-the result's type is the function's lowered result type (`RetR`, which
-`FullRAt.ret` keeps) and the value is of its type (`ValR`, whose `TyOK`
-also admits an indeterminate representation, as from
-`double d; return d;`). Whether the value can be delivered to the
-caller is checked later, by the return transition.
+the returns match (`MSAt.ret`): both return states hold the same
+runtime value, which satisfies `RetVal` for the function's lowered
+result type (`RetR`, which `FullRAt.ret` keeps): `.void` for no result,
+and `TyOK` of the type otherwise. That is a weak fact: `TyOK` constrains
+only values of the type's own kinds, so an indeterminate representation
+(as from `double d; return d;`) and values of other constructors satisfy
+it too. The value's delivery to the
+caller is a separate, later transition, which checks it.
 
 Owner: lane A (`Lower.correct`).
 -/

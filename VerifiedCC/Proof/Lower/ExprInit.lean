@@ -18,8 +18,9 @@ because C's initialisation does (`ptrAdd_of_initialise`) and keeps the
 memory (`commitAdd_blk`), and the lowered `init` is C's
 (`initialise_memEq`, `initialise_det`). The C access of the subobject is
 related to the lowered type's chunk (`ChunkR`), its type being a slice
-type (`accessOf_slice`) or, at the flag, a floating type (`initTy`,
-`accessOf_initTy`): the same chunk, but for `_Bool`, whose C chunk
+type (`accessOf_slice`) or, at the flag, a floating type `initTy true`
+admits (`Slice.QualType.flt?`: unqualified, of default alignment; a
+`const double` member is not one, `accessOf_initTy`): the same chunk, but for `_Bool`, whose C chunk
 `.bool` initialises as the lowered unsigned byte does
 (`ChunkR.init_iff`); a floating type's is its format's chunk.
 

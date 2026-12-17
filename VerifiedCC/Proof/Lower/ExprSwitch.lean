@@ -15,10 +15,12 @@ integer result `x`. C catches up on what has no lowered code
 (`MRAt.catchUp`) to the value `x` evaluates to (`ValR`), then jumps as the
 lowered `switch` does: to the lowering of its target, along related
 paths whose entries match (`lowS_selectCase`, `enterR`), or past the
-body when neither has a target, or both are undefined: a missing entry
-(`enterR_c`, with `PathSized` from the progress invariant,
-`Progress.pathGood_sized`, for C's `switchEnterUB`), or a value that is
-not an integer.
+body when neither has a target, or both are undefined: a failed
+allocation of the path's objects, where the target takes
+`Lc.Step.switchEnterUB` (its path `PathSized`, and no `Lc.Enter`),
+`enterR_c` transfers the absence of an entry to C, and C's `PathSized`
+comes from the progress invariant (`Progress.pathGood_sized`), for C's
+`switchEnterUB`; or a value that is not an integer.
 
 Owner: lane A (`Lower.correct`).
 -/

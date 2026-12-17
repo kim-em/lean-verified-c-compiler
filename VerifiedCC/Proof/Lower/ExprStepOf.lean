@@ -271,7 +271,8 @@ target's step (the head's load) is matched (`StepOutAt`). At the flag
 outcomes: C catches up on the operands, not yet taking the combined
 redex, and the match is the mid-stage `MidMAt fl`; or C silently goes
 wrong (an operand of the wrong kind, conflicting accesses, C17 6.5p2,
-a pointer offset out of range, `OffFits`, 6.5.6p8, or no load, as
+an index whose scaled offset is not representable, `OffFits`, so no
+valid addition, 6.5.6p8, or no load, as
 through a null pointer, 6.5.3.2p4).
 `StepOutAt` also admits a handoff, which that proof never takes. -/
 def MidEnterAt (fl : Bool) : Prop :=

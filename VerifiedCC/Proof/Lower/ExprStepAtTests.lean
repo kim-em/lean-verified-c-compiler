@@ -47,7 +47,8 @@ slice (`fl = true`):
   scope includes the target is refused (`slice.jump-init`), and one
   whose scope ends before it accepted;
 - a `switch` on `(int)(d + 1.0)` reads the `ftoi` of the floating sum,
-  defined just before it (`done_switch`'s catch-up at the flag); each
+  defined just before it, whose dispatch `done_switch` takes once that
+  lowered code has run (at the flag); each
   side's selector, computed on its own from every sum it permits (in C
   `C.FltArith` and `C.fltToInt`, in the lowering `InstrStep.farith` and
   `ftoi`), is `1` for `d = 0.5`, which selects `case 1`, and `2` for
@@ -171,8 +172,9 @@ example {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
           (Expr.ftruth (.fconst (f := .f32) p.1)).eval G ρ == some (.int (if p.2 then 1 else 0))) := by
   simp only [C.truth, Expr.eval]; decide +kernel
 
-/-- **And on an indeterminate value**, `.undef` or a `.mixed` one (of
-bytes not those of one value): it has no truth value in C, so
+/-- **And on an indeterminate value**, `.undef` or a `.mixed` one (a
+read containing an indeterminate byte, as a wider load over one,
+`docs/C-SEMANTICS.md`): it has no truth value in C, so
 `done_cond` takes its undefined case (`reach_condUBD`); and the lowered
 `ftruth` of a floating temporary holding it has no value, so the
 target's `ite` has no step but `iteUB`, whose premise holds. That a
@@ -644,8 +646,10 @@ def nestSrc : String :=
    some (["scope []", "loop {" ++ fTest 1 2 ++ "; block {scope [] {scope [3] {init<i32> slot 3 5:i32 @4}; case 0 [1, 1] {" ++
       nAdd 2 10 3 ++ "}}}}", "block", "scope []"], "case 0 [1, 1] {" ++ nAdd 2 10 3 ++ "}"))
 
-/-- A `case` inside a `for` whose floating condition is false on entry,
-with an observable step (`n++`). -/
+/-- A `case` inside a `for` with a floating condition, with an
+observable step (`n++`): on `x == 1` the jump enters the body before
+any evaluation of `d`, and the first test, after the body and `n++`, is
+false (C17 6.8.5p4 and its footnote). -/
 def forSrc : String :=
   "int f(int x) { double d = 0; int n = 0; switch (x) { for (; d; n++) { case 1: n += 10; } } return n; }"
 
@@ -780,8 +784,10 @@ code or of the `ite`, and the targets are exactly `n += 10` and
 
 /-- The controlling expression is an integer computed from floating work,
 `(int)(d + 1.0)` (C17 6.8.4.2p1: the controlling expression has integer
-type), which `done_switch` catches up on at the flag; `d` is `0.5`, and
-in `fselSrc'` `1.5`. -/
+type): its addition and cast are their expression heads' (`farith`,
+`ftoi`), and `done_switch`, at the flag, takes the dispatch with the
+operand's code all run, catching up on what has no code; `d` is `0.5`,
+and in `fselSrc'` `1.5`. -/
 def fselSrc : String :=
   "int f(int x) { double d = 0.5; switch ((int)(d + 1.0)) { case 1: return 1; default: return 0; } }"
 def fselSrc' : String :=

@@ -1036,7 +1036,8 @@ since been put at the flag in 3b-2h1 (`MidMAt`, `exprMatchAt`), the
 seams' statements in 3b-2h2 (`MidEnterAt`, `MidStepAt`), and the seams
 proved there in 3b-2h4 (below). What remains of floats PR 3b-2 is the
 assembly, listed below: the statement simulation, the calls' match
-(`exprMatch_call`, `call_reach`), the returns' and the environment's
+(`exprMatch_call`) and the call step's simulation (`call_reach`), the
+returns' and the environment's
 steps (`ret_step`, `wait_step`: return delivery, external returns and
 callbacks), the startup memory's object sizes (`objPos_init`), the
 target's progress (`exprMatch_codeOK`,
@@ -1171,10 +1172,14 @@ are open:
   `NotCall S`. `ExprFacts.step` stays at `false`; at `true` the theorem
   stands alone, for the assembly. The steps of call instructions,
   `callUB` included, are the calls' proof's:
-  the calls' match (`exprMatch_call`, which gets C to `CallReady` or
-  hands off), the call step's simulation (`call_reach`) and that the
-  target has a step (`exprMatch_codeOK`, `rel_progress`) are still at
-  `false`. `StepPartsAt`' `done`, `dec`
+  the calls' match (`exprMatch_call`, which proves `CallReady`, a ready
+  call or C's silent failure, or a handoff), the call step's simulation
+  (`call_reach`, the call transition and its event), and the target's
+  progress are still at `false`: `exprMatch_codeOK` (a first statement
+  of the lowered code is `StOK`) and `rel_progress` (from a matched
+  state that is not final, C goes wrong or gets stuck, the target
+  traps, or it has a step). The expression-step theorem itself takes the
+  target's step (`Lc.Step`) as a premise. `StepPartsAt`' `done`, `dec`
   and `ready` (`ExprDone`, `ExprDoneCond`, `ExprRet`, `ExprInit`,
   `ExprSwitch`) hold at either flag (`stepPartsAt`), and so do the
   seams (`midStep_holds`, `midEnter_holds`); `exprMatch_step_of`
@@ -1190,8 +1195,10 @@ are open:
   whose `done_cond` takes the undefined branch when the value has no
   truth value (an indeterminate one, or a call's missing result, C17
   6.9.1p12); and a
-  floating subobject of an initialiser (`initTy`), whose access is its
-  format's chunk (`accessOf_initTy`, in `done_init`). The paths of a `switch`'s jumps are at the flag
+  floating subobject of an initialiser whose type `initTy true` admits
+  (an unqualified `float` or `double` of default alignment,
+  `Slice.QualType.flt?`; not a `const double` member), whose access is
+  its format's chunk (`accessOf_initTy`, in `done_init`). The paths of a `switch`'s jumps are at the flag
   too (`PathRAt`, `SeekRAt`, `lowS_seek`, `enterR`). The statement
   simulation (`SimStmt*`) stays at `false`: it is the assembly's;
 - the assembly (open): the statement simulation (`SimStmt*`), the
