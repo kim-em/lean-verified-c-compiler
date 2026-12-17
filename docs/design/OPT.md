@@ -37,9 +37,11 @@ here. Two trusted definitions change, each in its own PR:
   `TRUSTED`.
 
 B2 also changes a trusted interface: the asm library's program type,
-carried by `Object.asm`, gains the forced-near branch form. Its
-consumer pin update is its own PR, which records the effect on the
-trusted boundary in docs/TRUST.md (section 3.3).
+carried by `Object.asm`, gains the forced-near branch form. The PR
+that first pins an asm-library commit containing that form records the
+effect on the trusted boundary in docs/TRUST.md: the coordinated
+migration (section 6) if the commit it adopts already has the form,
+otherwise a `TRUSTED` pin PR after it (section 3.3).
 
 The C semantics and the totality premises are unchanged. If a later step
 finds that it needs a change to statement text, it stops and asks first;
@@ -55,17 +57,17 @@ PR named in section 8. Lean names are provisional until that PR.
    │  linearise, then ssa                         (milestone 7: Compile.middle)
    ▼
  Cfg.Unit, block memory (SSA construction's output; section 2.3)
-   │  ── Cfg passes (section 2), O1 and above ──   new: Compile/Opt/*.lean, Proof/Opt/*
+   │  ── Cfg passes (section 2), by level ──       new: Compile/Opt/*.lean, Proof/Opt/*
    │     each Cfg → Cfg, proved on Cfg.lts:
    │     constant folding, slot promotion, SCCP, DCE, GVN, LICM, inlining, …
    │  checkLinearised (ShapeExtra, progExtra)       unchanged, after the last pass
    │  (memory bridge, on the passes' output)
    ▼
  Cfg.Unit, flat memory
-   │  select (baseline rules; optional rules at O1 and above)
+   │  select (baseline rules; optional rules at every level but O0)
    ▼
  Mx.Unit
-   │  ── Mx passes, O1 and above ──                 new, proved on Mx.lts
+   │  ── Mx passes, by level ──                     new, proved on Mx.lts
    │  alloc, destruct, emit (emission changes apply at every level)
    ▼
  Obj
@@ -90,8 +92,9 @@ with its own kind of proof:
    is covered by `Select.correct` over rules (SSA.md, section
    6). A new case of selection's terminator lowering is proved inside
    `Select.correct`. A change to an emitted sequence is proved inside
-   `Emit.correct` (SSA.md, section 5.6). Identity conversions, fused
-   compare-and-branch, strength reduction, addressing modes and direct
+   `Emit.correct` (SSA.md, section 5.6). Identity conversions, the
+   selection case of compare-and-branch (B3's substitution of the
+   comparison into its branch is a `Cfg` pass, with its own link), strength reduction, addressing modes and direct
    branches live here.
 4. **A change to an existing back-end stage** (allocation, destruction):
    no new link. It is proved inside that stage's existing link
@@ -345,8 +348,13 @@ keeps at least one reference to every foreign symbol its input refers to
 (`imports`, over `Opt.Foreign g`, the foreign symbols the bodies
 reference). It is checked on the whole candidate output, not removal by
 removal (two deletions that are each harmless can together erase the
-last use): the pass computes which of its input's foreign symbols the
-candidate no longer references, keeps one witness for each, and only then commits. If the checked-link contract later accepts a declared but unused
+last use), and since `run` decides function by function, the decisions
+must compose: `run g f` first computes from the input unit `g` a witness
+plan, one designated reference for each foreign symbol of `g`, the same
+for every function since it depends only on `g`, and a candidate for `f`
+is accepted only if it keeps every designated reference in `f`. The
+accepted functions then compose into a unit that keeps every foreign
+symbol, with each function's outcome final when it is decided. If the checked-link contract later accepts a declared but unused
 import, this obligation is relaxed with it.
 
 **Back-end facts are separate.** `ShapeExtra` (checked by
@@ -419,13 +427,16 @@ the tag's, and docs/TRUST.md says so. So is the association of each
 unit's outcome report with the assembly written for that unit: the
 equations tie the counts to the returned `X64.Obj`, not to the driver's
 report output, and docs/TRUST.md lists it next to writing the assembly.
-PR 1 adds a driver test that distinguishes the levels (at `-O1` the
-object's report has every pass's record, at `-O0` none, and the emitted
-code of a fixture differs through an optimisation the level enables;
-the macros do not depend on the level, F2), with two source units in
-one invocation whose expected outcome counts differ, each asserted
-against its own unit's report (in 1b if PR 1 splits, section 8, since
-1a's pass list is empty).
+PR 1 adds a driver test that distinguishes the levels (the macros do
+not depend on the level, F2). It observes, in the emitted code, a
+`Rules.opt` tile at `-O1` that is absent at `-O0`, and a specific fold of
+M1 at `-O1`, so that a driver forwarding a fixed level, or a pipeline
+that counts M1's result but selects the old body, fails it. At `-O1` the
+object's report has every pass's record, at `-O0` none, with two source
+units in one invocation whose expected outcome counts differ, each
+asserted against its own unit's report. If PR 1 splits (section 8), the
+`Rules.opt` observation lands in 1a and the M1 fold and the two-unit
+counts in 1b.
 
 **Separate links replay the level.** The driver checks a separate link
 by recompiling each unit from its unit record (`CUnit.compileRecorded`,
@@ -518,10 +529,16 @@ def run (g : Cfg.Unit) (f : Cfg.Func) : Opt.Result f :=
     else .fallback
 ```
 
-`keeps` is every check the pass's other fields need of the candidate
-(the slot discipline, `Opt.Pre`, the x86-64 facts of `Opt.X64Keeps`,
+`keeps` is every target-independent check the pass's other fields need
+of the candidate (the slot discipline, `Opt.Pre`, the witness plan of
 the kept imports), so the committed candidate is the checked one and
-the outcome counts describe it. A residual shape check, where a
+the outcome counts describe it. No back end's restriction is in it: a
+pass meets `Opt.X64Keeps` by proof, and if a pass ever needs a check for
+it, the x86-64 pipeline's application of the pass makes that check on
+the whole transformed unit and keeps the input unit on failure, counting
+its changed functions as fallbacks. That application is again one of
+`Some`'s choices, so `correct` covers it unchanged, and another back end
+is not affected. A residual shape check, where a
 certificate's type leaves one (F6), comes first and yields the
 internal-error result, so a malformed certificate is never hidden as
 `noChange` or `fallback`.
@@ -615,8 +632,9 @@ needs `Opt.run_pre`, `Opt.run_refs` and the x86-64 pass list's
 `Opt.X64Keeps`. `Pre` contains `Cfg.Ok` and `Opt.ProgCommon`, and
 `X64Keeps` carries `ShapeExtra` and `progExtra`: the facts the checks after the middle
 end and selection take, `refs` carries emission's body-dependent facts,
-and placeability is re-derived for the output (section 2.1). A pass that cannot keep `Pre` or `ShapeExtra` for some
-input falls back to that input, so both are always provable. `docs/COMPLETENESS.md` gains no
+and placeability is re-derived for the output (section 2.1). A pass that cannot keep `Pre` for some
+input falls back to that input, and `ShapeExtra` is kept by proof or by
+the x86-64 application's check (section 2.3), so both are always provable. `docs/COMPLETENESS.md` gains no
 row, unless a pass's PR adds the internal-error result of F6, with its
 row and its unreachability proof.
 
@@ -657,8 +675,8 @@ The instruction ratios are `perf stat -e instructions:u` counts. They
 are counted with direct branches already substituted (below), so they
 show the instructions that remain.
 
-Even with direct branches, `lean-cc` executes 3 to 9 times the
-instructions of `gcc -O0` (5 to 20 times those of `gcc -O1`), at a high
+Even with direct branches, `lean-cc` executes 5 to 20 times the
+instructions of `gcc -O1`, at a high
 rate of instructions per cycle. In its static code, 42 % of
 instructions are register-to-register moves, 8 % compute a slot's
 address with `lea`, 7 % are 32-bit zero-extensions (`movl %eax, %eax`),
@@ -790,7 +808,9 @@ states and proves it, or answers it; none changes the framework.
 * **B1**: proved at the operand's width; nothing may take its result as
   zero-extended; its fixture checks the selected `Mx`.
 * **B2**: the asm library's forced-near form, the coordinated migration
-  and the pin PR in that order; one definition of the branch target
+  and, unless the migration's commit already has the form, the pin PR,
+  in that order (the first pin with the form records the trusted
+  interface change); one definition of the branch target
   across interface, object model, Kraken and read-back; reach checked in
   the object model, in sections whose forms all have GNU `as`'s sizes;
   the emitter's size and section eligibility.
@@ -859,7 +879,8 @@ optimisation is measured on:
    each new slice adding programs that exercise it. It is not part of
    the benchmark protocol and gets no target.
 2. **The test corpus** (`scripts/codegen-baseline.sh`, SSA.md 9): `.text`
-   bytes and `compileUnit` time per file, with the base and PR builds of
+   bytes, `compileUnit` time and the whole invocation's wall time
+   (`wall_ns`) per file, with the base and PR builds of
    `lean-cc` run from
    one directory on the corpus pinned at `8460710b`, as every milestone-7
    PR reported (docs/BENCHMARKS.md). The script runs at the driver's
@@ -870,7 +891,8 @@ optimisation is measured on:
 3. **The register-allocation corpus** (`tests/regalloc-corpus.sh`):
    colours and spills, for the back-end items. It selects with `select`
    and counts slots under `spillAll` today, so the first back-end PR that
-   reports it (B3, B6) makes it select with the level's selector and
+   reports it (B3, B6) makes it select with the level's selector,
+   allocate with the allocator of the measured level and enablement, and
    count spills under the actual placement.
 4. **Generated programs** (`tests/difftest/gen_slice.py`): every pass's
    correctness on the difftest seeds at `-O1` (PLAN.md, *Testing* item
@@ -1004,14 +1026,16 @@ removed to pay for it without a measurement.
   each pass's three counts sum to the number of functions it was
   scheduled to process in that unit (so a pass skipped on some functions
   is caught, not only one that did not run at all), and the fallback
-  count of every pass is zero. An optimiser internal error (F6), which
-  produces no report, is classified as a failure first, before any
+  count of every pass is zero. An optimiser internal error (F6) leaves
+  the failed unit with no outcome record, even where a partial report of
+  other units exists, and is classified as a failure first, before any
   expected-refusal or reference-rejects handling. The milestone exit
   builds are checked the same way. "No change" decisions are counted separately and are not
   failures. A pass whose analysis always found nothing would pass that
-  check, so every enablement PR also adds a positive fixture that fails
-  unless the optimisation fires; the PR states how the fixture observes
-  that. That fixture, with the corpus counts of `changed`, is the test
+  check, so every enablement (each lettered entry separately) has a
+  positive observation that fails unless that optimisation fires; one
+  fixture may serve several if it asserts each effect independently, and
+  the PR states how each is observed. That fixture, with the corpus counts of `changed`, is the test
   of the analysis's completeness.
 * **Concurrency (milestone 10).** PLAN.md asks that the concurrency
   theorem be preserved by every optimisation, so every enabled pass
@@ -1022,15 +1046,18 @@ removed to pay for it without a measurement.
   milestone 10 states the theorem, each memory-touching pass keeps a
   rule that its PR records: no pass moves, merges or removes a memory
   access across an atomic operation, a fence or a call. A pass with an
-  open obligation is enabled with threads only once it is discharged; a
-  unit cannot know whether it will be linked with code that starts
-  threads, so until then it is disabled in every unit. That is interim:
+  open obligation is enabled with threads only once it is discharged. In
+  milestone 8 the theorem is sequential, and M3, M8 and B7 ship enabled
+  under it. When milestone 10 admits threads, a pass whose obligation is
+  still open is disabled in every unit, since a unit cannot know whether
+  it will be linked with code that starts threads. That is interim:
   milestone 10's exit needs every shipped optimisation proved under the
   concurrent theorem (PLAN.md, milestone 10), so one still open there
   is removed from the pass lists; keeping it disabled permanently
   instead would be a PLAN.md amendment.
-* **Volatile.** A volatile access is its own instruction, with its event
-  (COMPILER-ARCH.md, section 6). No pass changes the volatile accesses
+* **Volatile.** Once the volatile slice gives a volatile access its own
+  `Cfg` instruction, with its event (COMPILER-ARCH.md, section 6), the
+  passes keep it. No pass changes the volatile accesses
   an execution performs or their order (C17 5.1.2.3p6, 6.7.3p7), up to
   the refinement's escapes (`Beh.Improves`): after a prefix on which the
   input has undefined behaviour (a removed dead `1/x` with `x == 0`), or
@@ -1171,7 +1198,8 @@ enable its optimisation (section 7).
   floating-point profile (docs/C-SEMANTICS.md), and `-ffast-math` is
   refused (docs/DRIVER.md).
 * Exploiting C17 6.3.2.1p2 (the read of an uninitialised automatic
-  object whose address is never taken). The semantics defines that read
+  object that could have been declared `register`: its address is never
+  taken, and nothing such as `_Alignas` prevents the declaration). The semantics defines that read
   (docs/C-SEMANTICS.md, *Bytes and the uninitialised-read rule*), so no
   pass may treat the path that makes it as undefined on the strength of
   6.3.2.1p2 alone. Removing a read whose value is unused is still

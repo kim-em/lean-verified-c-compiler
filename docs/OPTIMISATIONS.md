@@ -5,7 +5,8 @@ be recorded here, with its expected benefit before it is implemented and
 its measured benefit afterwards. The design, with each optimisation's
 place in the pipeline and its proof approach, is
 `docs/design/OPT.md`. The numbering (M for the middle-end track, B for
-the back end) is that design's, section 3.
+the back end) is that design's, section 3; S marks optional rules that
+shipped before it.
 
 ## How benefits are measured
 
@@ -18,8 +19,8 @@ the back end) is that design's, section 3.
   are the primary figure on the shared development host, because they
   barely depend on its load. Wall times there are indicative only.
 * **Test corpus** (`scripts/codegen-baseline.sh`, on the corpus pinned at
-  `8460710b`, the base and PR builds of `lean-cc` run from one directory): `.text` bytes and
-  `compileUnit` time (docs/BENCHMARKS.md, *Code size and compile time on
+  `8460710b`, the base and PR builds of `lean-cc` run from one directory): `.text` bytes,
+  `compileUnit` time and the whole invocation's wall time (`wall_ns`) (docs/BENCHMARKS.md, *Code size and compile time on
   the test corpus*). The script runs at the driver's default level, `-O0`,
   until PR 1 gives it a level option; every row here is measured at `-O1`,
   except PR 1's row for turning `Rules.opt` off at `-O0`, measured at `-O0`.
@@ -56,10 +57,11 @@ start-up, then frontend, `compileUnit` and assembler at 2.0–2.7× `gcc -O1
 
 | # | Optimisation | Where | PR | Status | Expected benefit (before) | Measured benefit (after) | Milestone-10 obligation |
 |---|---|---|---|---|---|---|---|
+| S1 | The first optional selection rules (SSA.md 10, PR 6c, #292): `ptrAddImm`, `ptrAddLea`, `binSwap`, `cmpSwap` | optional rules | #292 | shipped (at every level until PR 1 turns them off at `-O0`) | fewer instructions for constant pointer offsets, address arithmetic by `lea` and commuted operands (SSA.md 6.3, *As implemented*) | aggregate of all four, at the driver's default `-O0`, when they ran at every level: test-corpus `.text` −4.00 % (docs/BENCHMARKS.md, *Code size and compile time on the test corpus*) | none |
 | M1 | The pass framework, and constant folding of constant subexpressions | `Cfg` pass | 1 | planned | about 1 % of instructions; 6 % of `collatz`'s instructions. Estimate: dropping the sign extension of a just-loaded constant (`movq $c; cltq`). Its value is the framework | — | none (no memory access is touched) |
 | B1 | Assignments of identity conversions and same-width copies selected as 64-bit copies | optional rule | 2a | planned | 12 % less time. Estimate: with direct branches, dropping the identity conversions whose operand and result share a register took the geometric mean from 6.17× to 5.40× (8–25 % fewer instructions) | — | none |
 | B2 | Direct branches (`jmp`/`jcc` with forced 32-bit displacements) | emission, object model (`TRUSTED`), asm library | 4 | planned | 28 % less time. Estimate: rewriting the emitted `lea; jmp *%r11` and `cmov`-selected jumps took the geometric mean from 8.79× to 6.31×. The estimate used bare label branches, which GNU `as` may relax; with B2's forced near forms, the transfer itself shrinks from 21 to 11 bytes for a conditional branch and from 10 to 5 for a jump (the operand loads, `cmp` and edge moves are outside these figures). Dropping jumps to the next block: no measurable change (6.36×), so not planned | — | none |
-| B3 | Compare-and-branch: a comparison substituted into its branch and selected as `cmp; jcc` once B2 has landed | `Cfg` substitution, terminator lowering | 2b | planned | 9 % less time, after B2 (before B2 it branches through the present `cmov` sequence). Estimate: with direct branches, replacing `setcc`, the copies and the compare with zero by one `jcc` took the geometric mean from 6.31× to 5.75× (6–24 % fewer instructions) | — | none (pure temporaries only) |
+| B3 | Compare-and-branch: a comparison substituted into its branch and selected as `cmp; jcc` once B2 has landed | `Cfg` pass (the substitution, its own link) and a selection case (terminator lowering) | 2b | planned | 9 % less time, after B2 (before B2 it branches through the present `cmov` sequence). Estimate: with direct branches, replacing `setcc`, the copies and the compare with zero by one `jcc` took the geometric mean from 6.31× to 5.75× (6–24 % fewer instructions) | — | none (pure temporaries only) |
 | M2 | SSA of the non-floating temporaries and the SSA value lemma | proofs | 3 | planned | none by itself; enables M5–M7 | — | none |
 | M3 | Slot promotion of scalar locals whose address does not escape | `Cfg` pass | 5 | planned | the largest middle-end item. Estimate, a proxy that also keeps dead and repeated accesses: `gcc -O1` with every local `volatile` is 1.59× slower than `gcc -O1` on the same programs (worst `isort`, 3.26×) | — | open: enabled with threads only given a proof that write-backs cover every point another thread or its contracts can observe the block |
 | M4a | Forward substitution of single-use temporaries | `Cfg` pass | 6 | planned | medium after M3: larger trees for the tiler | — | none (pure temporaries only) |
