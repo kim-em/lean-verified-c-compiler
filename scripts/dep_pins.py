@@ -86,8 +86,12 @@ def git(path, *args, input=None, raw=False):
     r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
                         "-c", "core.ignoreCase=false", "-C", path, *args],
                        capture_output=True, input=input, env=env)
-    # Only the record terminator is removed: a path may end in spaces.
-    return r.returncode, (r.stdout if raw else r.stdout.decode("utf-8", "replace").rstrip("\n"))
+    # Only the record terminator is removed: a path may end in spaces or
+    # a newline of its own.
+    out = r.stdout if raw else r.stdout.decode("utf-8", "replace")
+    if not raw and out.endswith("\n"):
+        out = out[:-1]  # exactly the record terminator
+    return r.returncode, out
 
 
 def _letter_like(o):
@@ -157,6 +161,19 @@ def dir_name(comps):
     return ".".join(str(c) for c in comps)
 
 
+def redact(u):
+    """U with any user information (a token, a password) hidden."""
+    return re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@", r"\1***@", str(u))
+
+
+def lean_ext(path):
+    """The extension as Lean's FilePath.extension finds it: after the
+    file name's last dot, unless that dot is its first character."""
+    name = os.path.basename(path)
+    i = name.rfind(".")
+    return name[i:] if i > 0 else ""
+
+
 def norm_url(u):
     u = u.rstrip("/")
     return u[:-4] if u.endswith(".git") else u
@@ -196,6 +213,9 @@ def load(root):
             manifest = json.load(f)
         if not isinstance(manifest, dict):
             raise ValueError("not a JSON object")
+        ver = manifest.get("version")
+        if not (isinstance(ver, str) and re.fullmatch(r"1\.([0-3])\.[0-9]+(-.*)?", ver)):
+            raise ValueError(f"version {ver!r} is not a 1.x manifest version this Lake (1.3) reads")
         pkgs = manifest["packages"]
         pkgs_dir = manifest.get("packagesDir")
         if not isinstance(pkgs, list) or not (pkgs_dir is None or isinstance(pkgs_dir, str)):
@@ -314,12 +334,12 @@ def check_checkout(name, d, rev, url):
     if rc != 0:
         problems.append(f"{name}: the checkout has no origin remote")
     elif norm_url(origin) != norm_url(url):
-        problems.append(f"{name}: the checkout fetches from {origin}, lake-manifest.json from {url}")
+        problems.append(f"{name}: the checkout fetches from {redact(origin)}, lake-manifest.json from {redact(url)}")
     # The manifest's own spelling after git's rewrites: Lake sets the
     # origin to it when it updates the checkout.
     rc, eff = git(d, "ls-remote", "--get-url", url)
     if rc != 0 or eff != url:
-        problems.append(f"{name}: git rewrites lake-manifest.json's URL {url} to {eff}")
+        problems.append(f"{name}: git rewrites lake-manifest.json's URL {redact(url)} to {redact(eff)}")
     problems += compare_tree(name, d)
     # An untracked .gitignore could hide itself and new sources; the
     # tracked ones were compared with the tree above.
@@ -386,9 +406,9 @@ def check(root):
             continue
         # The configuration file Lake loads: the name as given when it has
         # an extension; otherwise NAME.lean if it exists, else NAME.toml.
-        cfg = p.get("configFile", "lakefile")
-        ext = os.path.splitext(cfg)[1] if isinstance(cfg, str) else None
-        # (splitext, like Lake, takes no extension from a leading dot.)
+        cfg = p.get("configFile")
+        cfg = "lakefile" if cfg is None else cfg  # Lake's default for a missing or null one
+        ext = lean_ext(cfg) if isinstance(cfg, str) else None
         if not isinstance(cfg, str) or cfg.endswith("/") or ext not in ("", ".lean", ".toml"):
             # Lake loads only NAME.lean or NAME.toml.
             sel = None
@@ -427,8 +447,10 @@ def check(root):
             problems.append(f"{name}: lakefile.toml's requirement sets {', '.join(other)}; this check knows only name, git and rev")
         if not isinstance(url, str):
             problems.append(f"{name}: lakefile.toml does not require it from a git URL")
-        elif norm_url(url) != norm_url(str(p.get("url"))):
-            problems.append(f"{name}: lakefile.toml takes it from {url}, lake-manifest.json from {p.get('url')} (run lake update {name})")
+        elif url != p.get("url"):
+            # Lake records the lakefile's URL as written, so the two must be
+            # the same string (and the manifest's is checked above).
+            problems.append(f"{name}: lakefile.toml takes it from {redact(url)}, lake-manifest.json from {redact(p.get('url'))} (run lake update {name})")
         if not isinstance(rev, str):
             problems.append(f"{name}: lakefile.toml gives it no rev (PLAN.md: pinned by commit)")
         elif p.get("inputRev") != rev:
@@ -548,7 +570,7 @@ def selftest_cases():
         write(new, lake_url="https://github.com/t/other")
         expect("a lakefile URL the manifest was not resolved from fails", root, "lakefile.toml takes it from https://github.com/t/other", toml=True)
         write(new, lake_url=gh + ".git")
-        expect("a lakefile URL differing only by .git passes", root, None)
+        expect("a lakefile URL differing only by .git fails (Lake would update from that spelling)", root, "lakefile.toml takes it from", toml=True)
         write(new, lake_rev=new.upper(), input_rev=new.upper(), extra={"rev": old})
         expect("an upper-case commit pin locked to another commit fails", root, f"lake-manifest.json locks {old}", toml=True)
         write(new, lake_rev=new.upper(), input_rev=new.upper())
@@ -694,6 +716,12 @@ def selftest_cases():
         expect("a rewrite of only the manifest's .git spelling fails", root, "git rewrites lake-manifest.json's URL")
         g("config", "--remove-section", "url./var/tmp/mirror.git")
         expect("the .git spelling passes once that rewrite is gone", root, None)
+        g("config", "url.https://user:s3cret@example.com/.insteadOf", gh)
+        got = check(root)
+        ok = any("***@" in x for x in got) and not any("s3cret" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: a rewrite to a URL with credentials is reported, redacted" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        g("config", "--remove-section", "url.https://user:s3cret@example.com/")
         write(new, url="https://github.com/", lake_url="https://github.com/")
         expect("a GitHub URL with no repository fails", root, "not a public GitHub repository")
         os.makedirs(os.path.join(pkg, "cfgdir"))
@@ -705,6 +733,14 @@ def selftest_cases():
         for c in ("cfgdir/", "cfgdir/.toml", "lakefile.md"):
             write(odd, extra={"configFile": c})
             expect(f"a configFile {c!r} Lake would not load fails", root, f"configFile {c!r} is not a")
+        with open(os.path.join(pkg, "..toml"), "w") as fh:
+            fh.write('name = "Dep"\n')
+        g("add", "..toml")
+        g("commit", "-qm", "dotdot config")
+        write(git(pkg, "rev-parse", "HEAD")[1], extra={"configFile": "..toml"})
+        expect("a tracked ..toml config (explicit, as Lake reads it) passes", root, None)
+        write(git(pkg, "rev-parse", "HEAD")[1], extra={"configFile": None})
+        expect("a null configFile is Lake's default lakefile", root, None)
         with open(os.path.join(pkg, ".dep.toml"), "w") as fh:
             fh.write('name = "Dep"\n')
         g("add", ".dep.toml")
@@ -904,9 +940,10 @@ def selftest_cases():
         with open(os.path.join(root, "lake-manifest.json"), "w") as f:
             f.write("{")
         expect("an unreadable manifest is reported", root, "unreadable: cannot read lake-manifest.json")
-        for desc, m in [("a null package list", {"packages": None}), ("a non-string packagesDir", {"packages": [], "packagesDir": 3}),
-                        ("a package with no name", {"packages": [{"rev": "x", "inherited": False}]}),
-                        ("a package with no inherited field", {"packages": [{"name": "Dep", "rev": "x"}]})]:
+        for desc, m in [("no version", {"packages": []}), ("version 2.0.0", {"version": "2.0.0", "packages": []}),
+                        ("a null package list", {"version": "1.3.0", "packages": None}), ("a non-string packagesDir", {"version": "1.3.0", "packages": [], "packagesDir": 3}),
+                        ("a package with no name", {"version": "1.3.0", "packages": [{"rev": "x", "inherited": False}]}),
+                        ("a package with no inherited field", {"version": "1.3.0", "packages": [{"name": "Dep", "rev": "x"}]})]:
             with open(os.path.join(root, "lake-manifest.json"), "w") as f:
                 json.dump(m, f)
             expect(f"a manifest with {desc} is reported", root, "unreadable: cannot read lake-manifest.json")

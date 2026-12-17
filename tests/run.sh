@@ -105,7 +105,7 @@ has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 nogitrepo=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY
   -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_NAMESPACE)
 if ! pins=$(cd "$root" && "${nogitrepo[@]}" python3 -I scripts/dep_pins.py 2>&1); then
-  echo "$pins"; echo "the dependency checkouts are not the pinned ones (scripts/dep_pins.py); run lake build"; exit 1; fi
+  echo "$pins"; echo "the dependency checkouts are not the pinned ones (scripts/dep_pins.py): fix what it reports (lake build moves a checkout at another revision, but leaves local changes)"; exit 1; fi
 case $pins in *"note:"*) echo "$pins" ;; esac
 if command -v lake > /dev/null && ! (cd "$root" && "${nogitrepo[@]}" lake --no-build build lean-cc > /dev/null 2>&1); then
   echo "lean-cc is not up to date with the sources (lake --no-build build lean-cc fails); run lake build"; exit 1; fi
