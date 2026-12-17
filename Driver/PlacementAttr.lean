@@ -13,32 +13,27 @@ and `used` (`Ast.SymbolAttrs`), which the intake refuses on every
 definition and on every declaration that a definition refers to
 (`[slice.attribute]`). It discards `noinit`, `persistent` and `retain`
 wherever they are written: its `processAttr` falls through to "attribute
-ignored". That warning (`attr.ignored`) is not always shown: the frontend
-drops the warnings of system headers, gives none for an attribute on a
-label, and a C23 attribute in some positions gets a parser warning
-instead. GCC 11.5 and 14 on x86-64, observed:
+ignored", with at most a warning (none in some positions, such as on a
+label). GCC 11.5 and 14 on x86-64 honour them on some of the
+declarations they can be written on:
 
-* `noinit` can put an object with static storage, no initialiser and
-  no `const` in `.noinit` (GCC ignores it, with a warning, on an
-  initialised or `const` object, and rejects it on an automatic one);
-* `persistent` can put an object with static storage, an initialiser
-  and no `const` in `.persistent` (ignored on an uninitialised or
-  `const` one, rejected on an automatic one);
-* for both, a `section` attribute takes precedence (`section(".bank"),
-  noinit` puts the object in `.bank`);
-* `retain` can flag the section of an object or function
-  `SHF_GNU_RETAIN`, which `--gc-sections` keeps. Without a `section`
-  attribute GCC gives it a section of its own (`.data.x`, `.bss.x`,
-  `.rodata.x`, `.text.f`). With one, it shares that section only with
-  other `retain` symbols: a symbol without `retain` of the same section
-  name goes, with a warning, in a second section of that name, not
-  flagged.
+* `noinit` can put an uninitialised object with static storage in
+  `.noinit`;
+* `persistent` can put an initialised one in `.persistent`;
+* `retain` can flag the section of an emitted object or function
+  `SHF_GNU_RETAIN`, which `--gc-sections` does not discard, and can give
+  it a section of its own (`.data.x`, `.text.f`).
+
+When GCC honours them (which depends on the storage, the initialiser,
+`const`, a `section` attribute and the order of the two, and whether GCC
+emits the definition at all) is GCC's business, and not modelled here:
+every occurrence is refused.
 
 So `lean-cc`, which places such an object or function where it places
 any other, can lay a unit out differently from GCC. The driver refuses
-every occurrence of these attributes in the preprocessed unit
-(`placementAttrs`), wherever it is written and whether or not GCC would
-honour it there, in system headers too (glibc 2.34's headers, and GCC
+every occurrence of these attributes (`placementAttrs`) in the
+preprocessed unit (`placementAttrsIn`), wherever it is written and
+whether or not GCC would honour it there, in system headers too (glibc 2.34's headers, and GCC
 11.5's and 14's own, use none). An occurrence is one in a GNU
 `__attribute__((...))` group (any spelling of the name, `retain` or
 `__retain__`) or in a C23 `[[...]]` one under the `gnu` namespace
@@ -73,9 +68,9 @@ open CFrontend CFrontend.Syntax
 /-- The attributes refused, by their names without the `__…__`
 decoration, with what GCC does with them. -/
 def placementAttrs : List (String × String) :=
-  [("noinit", "can put an object with static storage, no initialiser and no const in .noinit"),
-   ("persistent", "can put an object with static storage, an initialiser and no const in .persistent"),
-   ("retain", "can flag the section of an object or function SHF_GNU_RETAIN, which --gc-sections keeps (without a section attribute, in a section of its own, such as .data.x or .text.f)")]
+  [("noinit", "can put an uninitialised object with static storage in .noinit"),
+   ("persistent", "can put an initialised object with static storage in .persistent"),
+   ("retain", "can flag the section of an object or function SHF_GNU_RETAIN, which --gc-sections does not discard, possibly a section of its own such as .data.x or .text.f")]
 
 /-- `__name__` is the same attribute as `name` (the frontend's
 `Elab.normAttrName`). -/
@@ -127,7 +122,12 @@ def adv (i e : Nat) : Nat := if e > i then e else i + 1
 theorem adv_gt (i e : Nat) : adv i e > i := by
   unfold adv; split <;> omega
 
-/-- The entries of the attribute list that starts at `i` (just after
+/-- (These helpers locate entries and argument clauses in input that
+the frontend's parser accepts, which the driver establishes before it
+scans: `entries` does not check the commas between entries, nor
+`groupEnd` that each closing delimiter matches its opening one.)
+
+The entries of the attribute list that starts at `i` (just after
 the group's `((` or `[[`), as the parser reads them
 (`Parser.attributes`, `Parser.stdAttrSpec`): separated by commas, each
 a name (in C23, possibly `ns::name`), then possibly a parenthesised

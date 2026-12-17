@@ -2269,8 +2269,9 @@ grep -q "slice.function" "$out/s1.err" && ! grep -q "slice.case-range" "$out/s1.
 # a label (where it gives none either), across an ignored pragma inside
 # the group's opener, through a macro under -c (no object is written), and
 # together with the intake's own [slice.attribute] for a kept section.
-# The file:line:col prefix is matched literally (pa_at).
-pa_at() { grep -F -- "$1: " "$out/s1.err" | has -F -- "[$2]"; }
+# The file:line:col prefix is matched literally, at the start of the
+# line (pa_at).
+pa_at() { awk -v p="$1: " 'index($0, p) == 1' "$out/s1.err" | has -F -- "[$2]"; }
 printf '[[gnu::noinit]] int x;\nint main(void) { return x; }\n' > "$out/pa-c23.c"
 if "$cc" -std=c2x -fsyntax-only "$out/pa-c23.c" 2>"$out/s1.err"; then fail "intake: [[gnu::noinit]] (pa-c23.c) must be refused"
 else pa_at "$out/pa-c23.c:1:8" slice.placement-attribute \
@@ -2283,8 +2284,8 @@ else pa_at "$out/pa-sys/pa.h:1:35" slice.placement-attribute && ! grep -qF "[att
   && pass "intake: retain in a system header is refused, with no frontend warning" || fail "intake: pa-sys.c: $(head -3 "$out/s1.err")"; fi
 printf 'int f(void) { goto L; L: __attribute__((retain)) return 0; }\nint main(void) { return f(); }\n' > "$out/pa-label.c"
 if "$cc" -fsyntax-only "$out/pa-label.c" 2>"$out/s1.err"; then fail "intake: retain on a label (pa-label.c) must be refused"
-else pa_at "$out/pa-label.c:1:41" slice.placement-attribute \
-  && pass "intake: retain on a label is refused" || fail "intake: pa-label.c: $(head -3 "$out/s1.err")"; fi
+else pa_at "$out/pa-label.c:1:41" slice.placement-attribute && ! grep -qF "[attr.ignored]" "$out/s1.err" \
+  && pass "intake: retain on a label is refused, with no frontend warning" || fail "intake: pa-label.c: $(head -3 "$out/s1.err")"; fi
 printf 'int x __attribute__\n#pragma clang diagnostic push\n((noinit));\nint main(void) { return x; }\n' > "$out/pa-pragma.c"
 if "$cc" -fsyntax-only "$out/pa-pragma.c" 2>"$out/s1.err"; then fail "intake: noinit after an ignored pragma (pa-pragma.c) must be refused"
 else pa_at "$out/pa-pragma.c:3:3" slice.placement-attribute \

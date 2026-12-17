@@ -10464,18 +10464,19 @@ conversion) would be lost; `lean-cc` refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` before the `:`
 that ends it, `[slice.case-range]` (`Driver/CaseRange.lean`, PR #69;
 TODO, issue #72: kim-em/lean-c-frontend#92, then a repin, lifts it); a
-GNU placement attribute that the frontend discards (with an
-`attr.ignored` or `parse.ignored-attribute` warning at most: none in a
-system header or on a label, for instance):
+GNU placement attribute that the frontend discards (with at most a
+warning, and none in some positions, such as on a label):
 `noinit`, `persistent` and `retain`, with which GCC (11.5 and 14,
-x86-64) can put an object in `.noinit` or `.persistent` (unless a
-`section` attribute takes precedence), or flag the
-section of an object or function `SHF_GNU_RETAIN` (without a `section`
-attribute, a section of its own, such as `.data.x`, `.rodata.x` or
-`.text.f`), where `lean-cc` places it as it places any other; `lean-cc`
+x86-64), on some of the declarations they can be written on, puts an
+object in `.noinit` or `.persistent`, or flags the section of an object
+or function `SHF_GNU_RETAIN` (possibly a section of its own, such as
+`.data.x`), where `lean-cc` places it as it places any other (when GCC
+honours them is not modelled); `lean-cc`
 refuses every one in a `__attribute__((...))` group or a C23
 `[[gnu::...]]` one of the preprocessed unit, system headers included,
-whether or not GCC would honour it there, `[slice.placement-attribute]`
+whether or not GCC would honour it there, except inside the arguments of
+a C23 attribute that the frontend keeps as unparsed tokens (which GCC
+ignores with its arguments), `[slice.placement-attribute]`
 (`Driver/PlacementAttr.lean`; reported with the intake's reasons, so a
 unit that an earlier check of the driver refuses reports only that;
 `section` and `used`, which the frontend keeps, are refused by the
