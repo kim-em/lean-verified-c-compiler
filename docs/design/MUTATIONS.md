@@ -4499,3 +4499,50 @@ killed by the named test of `VerifiedCC/Target/ObjModelsTests.lean`.
 | `m53-obj-secs-order` | Target/X64/Obj | Object.Models: the model sections are matched to the program sections in reverse order | Target/ObjModelsTests `swapped_sections_rejected` | not measured |
 | `m53-zero-data` | Target/X64/Obj | itemDir: zero fill is zero bytes of data, not blank | Target/ObjModelsTests `fill_is_blank` | not measured |
 | `m53-sym-until-count` | Target/X64/Obj | SymDef.Models: a size up to an end label counts the directives between the labels | Target/ObjModelsTests `until_span_models` | not measured |
+
+## Refinement through an event relation (decision 50, PR A)
+
+The definitions of `Sem/Match.lean` (`Chop`, `Beh.HasPrefixBy`,
+`Beh.SameBy`, `Beh.ImprovesBy`; docs/design/ABI-MATCH.md, section 5),
+tested directly by `VerifiedCC/Sem/MatchTests.lean`, which imports only
+them (the simulation proofs are in `Sem/MatchSim.lean`, so that a mutant
+reaches the tests). Each mutant was run once (`scripts/mutation_check.py
+-j 4`, without the artifact cache) and killed by the named test; the three
+`m50-sameby-react-*` mutants were rerun after Codex's first review of PR
+#230 replaced the infinite clauses by one block assignment; the last
+fifteen rows were added after its second to fourth reviews. `BSimBy` is
+untrusted proof machinery, sound because `BSimBy.refines` is proved from
+it; the `m50-bsimby-*` rows named after a `Sem/MatchSim` theorem are
+pinned by that proof, which a weakened obligation breaks. These rows, and
+the `m50-lblby-*` and `m50-bsimby-*` rows killed by direct tests, are an
+explicit exception to *Scope* above: `BSimBy` and `LblBy` are untrusted,
+but they sit in the trusted file `VerifiedCCSpec/Sem/Match.lean` beside
+the definitions they serve. Their mutants are kept as a cheap check that
+the proof machinery's obligations are load-bearing, and nothing depends
+on them.
+
+| id | file | mutation | killing test | trusted/untrusted |
+|---|---|---|---|---|
+| `m50-chop-block` | Sem/Match | Chop: a target event's block need not match it | Sem/MatchTests `chop_nil_zero` | not measured |
+| `m50-prefixby-exact` | Sem/Match | HasPrefixBy: the prefix must chop to exactly the source's trace | Sem/MatchTests `improvesBy_ub_block` | not measured |
+| `m50-sameby-finite` | Sem/Match | SameBy: finite behaviours of one kind are the same whatever their traces | Sem/MatchTests `not_sameBy_term` | not measured |
+| `m50-sameby-react-source` | Sem/Match | SameBy: an infinite source trace need not be matched beyond its start | Sem/MatchTests `not_sameBy_zeros_react` | not measured |
+| `m50-sameby-react-diverge` | Sem/Match | SameBy: an infinite target trace matches a silent divergence whatever its later blocks | Sem/MatchTests `not_sameBy_ones_diverge` | not measured |
+| `m50-sameby-react-prefix` | Sem/Match | SameBy: the blocks of an infinite target trace need not make the source's trace | Sem/MatchTests `not_sameBy_incoherent` | not measured |
+| `m50-improvesby-envbad` | Sem/Match | ImprovesBy: an environment violation permits nothing | Sem/MatchTests `improvesBy_envBad_nil` | not measured |
+| `m50-improvesby-fault` | Sem/Match | ImprovesBy: a fault is permitted after a trace the source cannot make | Sem/MatchTests `not_improvesBy_fault` | not measured |
+| `m50-sameby-diverge-trace` | Sem/Match | SameBy: a silent divergence's trace is not the blocks before it | Sem/MatchTests `sameBy_once_diverge` | not measured |
+| `m50-prefixby-whole` | Sem/Match | HasPrefixBy: every prefix of the target's trace must be chopped | Sem/MatchTests `improvesBy_envBad_unmatched_tail` | not measured |
+| `m50-refinesby-witness` | Sem/Match | RefinesBy: the permitting source behaviour need not be the source's | Sem/MatchTests `not_refinesBy_stuck` | not measured |
+| `m50-lblby-none` | Sem/Match | LblBy: a silent target step matches any block | Sem/MatchTests `not_lblBy_none` | not measured |
+| `m50-lblby-some` | Sem/Match | LblBy: a visible target step matches any block | Sem/MatchTests `not_lblBy_some` | not measured |
+| `m50-refinesby-all` | Sem/Match | RefinesBy: only the target's terminations are checked | Sem/MatchTests `not_refinesBy_stuck_target` | not measured |
+| `m50-bsimby-bad-prefix` | Sem/Match | BSimBy: a step's block may be matched by a source going wrong after any trace | Sem/MatchTests `not_bsimBy_ub_after_6` | not measured |
+| `m50-bsimby-stutter` | Sem/Match | BSimBy: the target may stutter against the source for ever | Sem/MatchTests `not_bsimBy_stutter` | not measured |
+| `m50-refinesby-em` | Sem/Match | RefinesBy: behaviours compared through no relation, not the given one | Sem/MatchTests `refinesBy_block` | not measured |
+| `m50-bsimby-final` | Sem/Match | BSimBy: a target termination needs no source termination | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-ub` | Sem/Match | BSimBy: target UB needs no source UB | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-envbad` | Sem/Match | BSimBy: a target environment violation needs no source one | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-trap` | Sem/Match | BSimBy: a target trap needs no source trap | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-progress-stuck` | Sem/Match | BSimBy: a stuck target needs no stuck source | Sem/MatchSim `BSimBy.refines` | not measured |
+| `m50-bsimby-successor` | Sem/Match | BSimBy: a matched step relates the old target state | Sem/MatchSim `BSimBy.star` | not measured |
