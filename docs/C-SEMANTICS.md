@@ -37,10 +37,12 @@ summarised here, not re-argued.
 | `Args.lean` | the program's arguments (`ProgArgs`), their objects at startup (`ArgsMem`), the parameters of `int main(int argc, char *argv[])` (`ArgvParams`) |
 | `Closed.lean` | linking (`Linked.link`) and closing: the whole-program semantics `closedLTS` |
 | `SmallGaps.lean` | helpers of the small constructs (*Small constructs*): enumerated types across units, the 128-bit integer types' floating conversions, `nullptr_t`'s value, range designators' temporaries |
+| `Tls.lean` | thread storage duration: the threads' instances of the thread-local objects (`TlsMap`, `TlsInstance`), the designation of a name by the evaluating thread (`Linked.resolveIn`), the end of a thread (`TlsExit`) |
 | `SemTests.lean`, `SemTestsR1.lean`, `SemTestsR2.lean`, `SemTestsR3.lean`, `SemTestsR4.lean`, `SemTestsR5.lean`, `SemTestsOverflow.lean`, `SemTestsJump.lean`, `SemTestsVolatile.lean`, `SemTestsVolRMW.lean`, `SemTestsFloat.lean`, `SemTestsFltCompound.lean`, `SemTestsVarargs.lean`, `SemTestsStrings.lean`, `SemTestsMainArgv.lean`, `SemTestsCompoundCall.lean`, `SemTestsSmallGaps.lean`, `SemTestsInt128Float.lean`, `SemTestsAsm.lean`, `SemTestsCompLit.lean`, `SemTestsCompat.lean`, `SemTestsCompLitBF.lean` | definitions-only regression tests (see *Validation*) |
 | `SemTestsJumpFrontend.lean`, `SemTestsVolatileFrontend.lean`, `SemTestsVolRMWFrontend.lean`, `SemTestsFloatFrontend.lean`, `SemTestsFltCompoundFrontend.lean`, `SemTestsVarargsFrontend.lean`, `SemTestsMainArgvFrontend.lean`, `SemTestsSmallGapsFrontend.lean`, `SemTestsAsmFrontend.lean`, `SemTestsCompLitFrontend.lean` | tests at the frontend boundary, on C source run through the pinned frontend |
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
+| `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
 
 The semantics is relational (Plotkin-style small steps): each step is a
 relation between states, nondeterministic where C is. It is a labelled
@@ -180,7 +182,8 @@ the intake (the semantics has their rules: *String literals*; the intake
 refuses them), compound literals and
 statement expressions in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
-TLS, atomics.
+atomics. Thread-local storage has its semantics (*Thread-local
+storage*) ahead of the compiler, whose intake still refuses it.
 
 ## Values
 
@@ -3698,6 +3701,386 @@ never silent (`vol_add_not_silent`).
   its volatile form, which would make events, has none. The intake refuses every volatile object, so the compiler and
   its proofs are unchanged (`GR.not_volRMW`).
 
+## Thread-local storage (`Tls.lean`, `Linked.WF`, `EnvOp.threadStart`)
+
+An object declared with `_Thread_local` (or `thread_local`, in C17 a
+macro for `_Thread_local` from `<threads.h>` (7.26.1p3) and a keyword
+only from C23; GNU `__thread`, which GCC treats alike in C) has **thread storage duration**
+(C11 6.2.4p4): "Its lifetime is the entire execution of the thread for
+which it is created, and its stored value is initialized when the thread
+is started. There is a distinct object per thread, and use of the
+declared name in an expression refers to the object associated with the
+thread evaluating the expression." The frontend records it on the object
+(`GlobalVar.threadLocal`), at file scope and for a block-scope `static`
+or `extern` declaration (6.7.1p3; a block-scope `static _Thread_local`
+object is lifted to a global of no linkage, its unit's own, as any
+block-scope `static`, `tls_block_static_distinct`), and diagnoses the
+constraints within one unit: declarations that disagree
+(`decl.thread-local-mismatch`), a block-scope one without `static` or
+`extern` (`decl.thread-local-block`), and the address of a thread-local
+object in a static initialiser (`frontend_tls_constraints`).
+A thread-local object cannot have a variable length array type
+(6.7.6.2p2), but it may have another variably modified type: a
+block-scope `static _Thread_local int (*p)[n];` is valid C17, and the
+frontend accepts it, emitting `vlaBound` and `vmStatic` entries for the
+bound. Those statements have no step rule on this branch (their
+semantics is the VLA pull request's, #157), so such a declaration is
+outside the modelled domain, as for any variably modified type: the
+semantics of thread storage duration does not extend to it.
+
+**One thread, for now.** The semantics is single-threaded until the
+concurrency milestone: every step is the main thread's, the thread that
+runs `main` and every call into the units. Thread storage is specified so
+that a multi-threaded semantics extends it without changing it (a model
+choice; `Tls.lean`):
+
+* **Instances.** Each thread has its own instance of every thread-local
+  object, a block (`TlsMap`: for the startup block of a thread-local
+  symbol, the block of the thread's instance).
+* **The main thread's instances** are the symbols' startup blocks
+  (`Linked.mainTls`). The main thread starts at program startup, so its
+  instances are initialised as the static objects are, before any code
+  runs (5.1.2p1, 6.7.9p10; the frontend gives a thread-local object a
+  `GlobalInit` exactly as a static one): `InitMem` gives each its block holding its initialiser
+  (`InitBlock`), and each is an instance for the thread started at time 0
+  (`main_instances`, `main_instance_init`). A file-scope
+  `_Thread_local int x;` without an initialiser is a definition by
+  GCC's convention, not by C17's rule: 6.9.2p2 makes a tentative
+  definition only of a declaration with no storage-class specifier or
+  with `static`, and `_Thread_local` is one (GCC places `x` in `.tbss`,
+  and the pinned frontend gives it no `GlobalInit`, as for a tentative
+  definition). Its value zero is then C17's: 6.7.9p10 initialises an
+  object of thread storage duration with no initialiser to zero. So
+  the startup state (*The startup state*) includes the main thread's
+  instances, and nothing else in it changes.
+* **Fresh instances.** A thread started later, at logical time `t`, gets
+  new blocks (`TlsInstance L m₀ b t blk`): each a copy of the object's
+  block `b` in the startup memory `m₀` as it was at startup, so of the
+  object's one definition (6.9p5), whoever defines it: its size,
+  alignment, writability and owner, and its initial bytes (the image of
+  `.tdata`/`.tbss`, not the current value of another thread's instance,
+  6.2.4p4 "initialized when the thread is started"); alive from `t`
+  (`fresh_instance_init`). For an object the environment defines, that
+  fixes the bytes its definition gives and the size it chose once for an
+  array declared without a length (`extern _Thread_local int a[];`), so
+  every thread's instance has the same layout and initial value as the
+  main thread's. `Mem.allocTls` is the function that allocates one, for
+  a thread-local object a unit defines (`none` for any other symbol,
+  `allocTls_not_tls`): the next block, born now (`m.clock`, never a
+  later time), with the contents `Linked.tlsBlockOf` gives (the same
+  `InitBlock` as the startup block); the next block advances, so
+  successive allocations are distinct blocks and keep the earlier ones,
+  and the clock does not (`allocTls_instance`, `allocTls_fresh`,
+  `allocTls_twice`). `Mem.threadStart` is a thread's start, the function
+  a multi-threaded semantics calls: at time `t = m.clock` it allocates an
+  instance of every thread-local object the units define, all born at
+  `t`, then advances the clock once, and gives the thread's start time
+  and its instance map (`threadStart_LV`, `threadStart_after_change`:
+  the instances hold the initial bytes even after the main thread's
+  instance changed). `ThreadStart L m m' t τ` is the relational form a
+  semantics steps by: it is `Mem.threadStart` with a witness that the
+  new memory still has a consistent placement, so a start that leaves no
+  room for its instances is not a step (`threadStart_placed`,
+  `threadStart_no_room`), and it needs the tick unused: no block of `m`
+  is born at `m.clock`. Every other allocation advances the clock
+  (`Mem.alloc`), so this fails only after an instance allocated outside
+  a thread's start (`Mem.allocTls` alone), and then the start is not a
+  step (`threadStart_tick_used`). It also needs no block at `m.next` or
+  after (as `InitMem.noOther` and every allocation keep), so that
+  `Mem.allocTls` overwrites none (`threadStart_cursor_used`). So the units' blocks born at `t` after
+  startup are exactly that thread's instances. The new instances are unshared
+  and unrevealed, also those of objects with external linkage
+  (`threadStart_exported_unshared`), although foreign code on the new
+  thread may name such an object by its symbol: the environment reaches
+  only shared blocks (`Mem.EnvOps`), so before the concurrency milestone
+  lets the environment start a thread it must share a new thread's
+  instances of the exported objects at its start, as `InitMem` shares
+  the main thread's (`ExportReach.sym`). An instance of an object the environment defines holds
+  the environment's bytes, as at startup, and is the environment's to
+  allocate.
+* **Designation.** A name designates the instance of the thread
+  evaluating it (`Linked.resolveIn L inst u name`: the thread's instance
+  for a thread-local symbol, the symbol's block for any other;
+  `resolveIn_other_thread`). For the main thread that is the symbol's
+  block (`Linked.resolveIn_main`), which `Red.globalVar` gives
+  (`Linked.resolve`), so the existing rule already designates the main
+  thread's instance (`tls_var_main_instance`,
+  `tls_var_only_main_instance`, `tls_read_main_instance`), and `&x` is a
+  pointer to it (`Red.addrOf`, 6.5.3.2p3). **Deferred to the
+  concurrency PR (milestone 10), by the coordinator's decision on this
+  slice (the concurrency design asks that a thread-local name resolve
+  through a per-thread instance map, not the global symbol-to-block
+  table; doing it now would change `Red.globalVar` and the compiler's
+  proofs that use it, with only one thread to test it on):** that PR adds the evaluating thread's
+  instance map to `Act` and replaces `L.resolve` in `Red.globalVar` by
+  `L.resolveIn` with that map, so that a thread-local name no longer goes
+  through the global symbol-to-block table; until then the two agree on
+  the main thread by `Linked.resolveIn_main`, which pins the
+  single-threaded meaning the swap must keep. A pointer to an instance is an ordinary
+  pointer, and an access through it an ordinary access while the
+  instance lives, from any thread: accessing another thread's instance
+  is implementation-defined (6.2.4p4), and with GCC and glibc it is an
+  ordinary memory access (each thread's TLS block is ordinary memory in
+  the process's address space). Nothing in the semantics refuses it
+  (blocks carry no thread), so the concurrent semantics needs no change
+  for it.
+* **Lifetime.** An instance lives as long as its thread (`TlsExit L t`:
+  the end of the thread started at time `t > 0` ends exactly its
+  instances' lifetimes, the units' blocks born at `t` after startup, so
+  the static objects, the environment's blocks and other threads'
+  instances live on; all at the one moment the thread ends, whatever the
+  order they are listed in, `TlsKill`; and the clock then advances once,
+  past the thread's end, so a later access through a pointer to one is
+  undefined, 6.2.4p2; `tls_exit_dead`, `tls_exit_det`,
+  `tls_exit_keeps_static`, `tls_exit_not_main`, `tls_exit_needs_alive`,
+  and from `Mem.threadStart` to the end, `mV2_exitBlock`,
+  `threadStart_exit`). `TlsExit` is a memory helper, not a thread rule:
+  the memory does not record which times were thread starts, so the
+  multi-threaded semantics, which records each thread, must apply it
+  only to a live thread that `ThreadStart` started at `t` (at any
+  other time it would kill what the units allocated then, and a thread
+  with no instances could end repeatedly). Both helpers cover the units'
+  own thread-local objects: for one the environment defines,
+  `Mem.threadStart` allocates nothing and maps nothing
+  (`threadStart_foreign`), its instances being the environment's, so the
+  concurrency milestone must put their instance map and their lifetime
+  in the environment's contract before the environment may start a
+  thread. The main thread ends only with the process (`exit`,
+  or returning from `main`, which is calling `exit`, 5.1.2.2.3), so its
+  instances, like the static objects, never die: returning from `main`
+  frees only `main`'s blocks (`main_return_keeps_tls`; and with an
+  automatic object of `main` alive, it dies and `x` still reads its
+  value, `main_return_frees_local_keeps_tls`), and they stay alive while
+  the `atexit` handlers run (glibc never frees the main thread's static
+  TLS block): a registered `void` handler called by `exit` reads what
+  `main` stored (`atexit_reads_main_tls`, closed, step by step: the
+store, the return calling `exit`, the callback and the read are each
+shown, and the registration enters as the trace; a run composed from
+`closedInit` is left to the executable stepper). `TlsExit` is not used by the single-threaded semantics.
+  The one way C17 has to end the main thread before the process,
+  `thrd_exit` (or `pthread_exit`) called on the only thread, is not
+  modelled: the process then terminates as if by `exit` only after the
+  last thread has terminated (7.26.5.5p5), so the `atexit` handlers run
+  with the main thread's instances already dead (6.2.4p4). The semantics
+  refuses it as it refuses a thread start: the environment ending the
+  main thread is an operation, `EnvOp.threadExit`, in the response to
+  that call, and a contract violation (`Mem.EnvBadOps.threadExit`,
+  `thread_exit_envWrong`; *Restrictions*, 16).
+
+Nothing about thread storage is undefined in the single-threaded
+semantics that is not undefined for a static object: the undefined
+behaviour of 6.2.4p2 for another thread's instance after that thread
+ended needs a second thread. Thread-local objects are read-only when
+`const`, aligned, sized, initialised and accessed exactly as static ones.
+GCC's `tls_model` attribute (`GlobalVar.tlsModel`) is a code-generation
+choice with no meaning in the semantics, which ignores it.
+
+**Linking** (`Linked.WF`). Two conditions, both translation failures,
+so a set of units violating either has no semantics:
+
+* `tlsAgree`: every declaration of an object agrees on whether it is
+  thread-local. C11 6.7.1p3 is a constraint ("If `_Thread_local` appears
+  in any declaration of an object, it shall be present in every
+  declaration of that object"), and the declarations of an object with
+  external linkage in different units declare one object (6.2.2p2). ELF
+  agrees: a symbol is `STT_TLS` or not, and GNU `ld` refuses a TLS
+  definition against a non-TLS reference, a non-TLS definition against
+  a TLS reference, and two references that disagree ("TLS reference in
+  g.o mismatches non-TLS reference in h.o"; GCC 11.5 and binutils run as
+  black boxes, also against a shared library's definition;
+  `tls_mismatch_unlinkable`, `tls_refs_mismatch_unlinkable`,
+  `tls_agree_ok`). The check covers every declaration of a symbol of the
+  program, used or not, as 6.7.1p3 does; `ld` sees only the declarations
+  the units use, so the semantics refuses slightly more (an unused
+  declaration of `int x` in one unit against a thread-local `x` in
+  another), which no conforming program has. A symbol that no unit
+  defines or uses is not a symbol of the program (*Linking*, *Unused
+  declarations*), and its declarations are not compared, as they are not
+  compared for type compatibility either (6.2.7p2): two units that only
+  declare `x`, one thread-local and one not, and never use it link,
+  although 6.7.1p3 is violated. The violation has no effect on any
+  execution (no block, no reference, nothing `ld` sees), so accepting it
+  only accepts more programs, as with unused incompatible declarations.
+* `tlsNoAddr`: no static initialiser takes the address of a thread-local
+  object. An address constant designates an object of static storage
+  duration (6.6p9), and every initialiser of an object of static or
+  thread storage duration consists of constant expressions or string
+  literals (6.7.9p4, a constraint: "All the expressions in an
+  initializer for an object that has static or thread storage duration
+  shall be constant expressions or string literals"), so `int *p = &t;` and `_Thread_local int *q =
+  &t;` are not C17 constant expressions (6.6p10 lets an implementation
+  accept more, and the modelled toolchain cannot: GCC reports
+  "initializer element is not constant", and no ELF relocation gives the
+  address of a thread's instance), while
+  `_Thread_local int *q = &g;` for a static `g` is an address constant
+  and links (`tls_addr_const_unlinkable`, with the relocation in the
+  flattened form only and refused by that condition alone,
+  `LP_wf_but_noAddr`; `tls_init_static_addr_ok`).
+* `tlsNoRef`: nor does the typed form of a static initialiser name a
+  thread-local object anywhere (`staticInitRefs`), by the unit's own
+  declaration of the name: neither an arithmetic constant expression
+  nor an address constant may designate one (6.6p7, p9; the operand of
+  a `sizeof` whose type is not a variable length array type, or of
+  `_Alignof`, is not evaluated (6.5.3.4p2), and the frontend folds it;
+  a thread-local object never has a variable length array type,
+  6.7.6.2p2, and a `sizeof` of such a type, which is evaluated, is no
+  constant expression:
+  `int n = sizeof t;` links and does not make `t` a symbol,
+  `frontend_sizeof_tls_links`). The walk covers arrays, structures and
+  unions (`tls_nested_ref_unlinkable`, each correctly sized and refused
+  by that condition alone: `lArr_wf_but_noRef`, `lStr_wf_but_noRef`,
+  `lUni_wf_but_noRef`). The condition is on the
+  frontend's folded initialiser, not on every name the source writes:
+  `int *p = 1 ? &g : &t;` for a static `g` is the address constant `&g`
+  (6.6p7; the unselected arm is not evaluated, 6.5.15p4), which GCC and
+  Clang accept in strict C17, and the frontend drops the arm `&t`, so it
+  links (`frontend_unselected_tls_links`).
+  The flattened form alone cannot tell: a `Linked` program may give
+  `_Bool b = (_Bool)&t;` an integer as its flattened form, with no
+  relocation for `tlsNoAddr` to see, and with nothing else using `t` it
+  is not even a symbol of the program (`tls_typed_ref_unlinkable`, with
+  `t` only declared; every other condition holds of that program,
+  `LB_wf_but_noRef`). Neither `&t` nor `(_Bool)&t` is a C17 constant
+  expression, though 6.6p10 lets an implementation accept more forms.
+  The modelled toolchain cannot accept `int *p = &t;` (ELF has no static
+  relocation that gives a thread's instance's address). It does accept
+  `(_Bool)&t`: GCC 11 and Clang take it as an extension and fold it to
+  `1`. Refusing that one is a subset choice, made by the pinned frontend
+  and by `Linked.WF`.
+
+An object the units declare `extern _Thread_local` and no unit defines
+belongs to the environment, as any external object (`InitBlock.objEnv`).
+The environment's definition of it is thread-local too, since `ld`
+refuses anything else; the semantics has no foreign declarations to
+compare, and assumes (a model choice) the link that produced the program
+succeeded. The driver's link check (`Driver.CLinkCheck.wfCore`) is
+stricter than `Linked.WF`: it refuses every thread-local object the
+program uses (a symbol of it), as the compiler's intake does
+(`slice.global`, `intake_refuses_tls`), until the compiler slice; an
+unused thread-local declaration links (`unused_tls_decl_links`). It
+checks `tlsNoRef` as stated, unit by unit (`Driver.CLinkCheck.noTlsRef`,
+which collects the unit's thread-local names once and skips the
+initialisers when there are none), so `_Bool b = (_Bool)&t;` is refused
+even though `t` is not a symbol (`typed_tls_ref_refused`), with a
+diagnosis naming the initialised object and `t`
+(`Driver.CLinkCheck.problem`, `tlsRefOf`).
+
+**The environment boundary.** Foreign code accesses a thread-local
+object of the units through its exported symbol (with `__tls_get_addr`,
+or `%fs`-relative code in the initial-exec and local-exec models) or
+through a pointer it was given. On the main thread, the only one, that
+is the main thread's instance: an exported thread-local object is
+shared, exposed and revealed at startup as any exported object
+(`ExportReach.sym`; `exported_tls_shared`), and the environment reads and
+writes it with its ordinary operations (`EnvOp.read`, `EnvOp.write`),
+during a call as before. The instance's address is the main thread's: in
+the loaded image it is inside the static TLS block that the loader places
+next to the thread control block, not at a link-time address. The
+semantics chooses it at run time and asserts nothing more about it:
+an exported instance's address is revealed at startup (`InitMem`), as
+any shared object's; an instance not shared at startup is revealed
+lazily, when its address is first observed. Neither is a link-time
+symbol value.
+So the instances must not be pinned to link-time addresses: the bridge's
+pinned placements (`Main.pin`, `Main.pins`, *Restrictions*, 9) are for
+static objects, and when the compiler slice comes a thread-local
+symbol's block is left out of them (its symbol's value is an offset in
+the TLS segment, not an address), its address revealed lazily as any
+unrevealed block's, or taken from the thread pointer. A foreign object's
+startup bytes never hold a pointer to a thread-local object (`EnvBytes`,
+`env_startup_no_tls_ptr`, and for a thread-local object the environment
+defines, `env_startup_no_env_tls_ptr`): no static initialiser, foreign or ours, can
+produce one (an address constant designates an object of static storage
+duration, 6.6p9, 6.7.9p4, and no relocation gives an instance's
+address), and the bytes of a pointer to the ordinary exported `g` are
+admitted as before. The condition is on the symbols: a block of the
+environment's own storage that no symbol names (`EnvStatic`) is not
+classified by storage duration, so a startup pointer to one is admitted
+whatever it is in the foreign component (a foreign thread-local object
+no unit names is outside what the semantics distinguishes; as above, no
+static initialiser can produce such a pointer either). It is also on the pointer, with its
+provenance, that a relocation gives: integer bytes stay admitted
+whatever their value, and if a foreign object's startup bytes happen to
+equal the run-time address of an exported instance (exposed at startup),
+an integer-to-pointer conversion of them may designate it
+(`Mem.IntToPtr`), as for any exposed object (`env_startup_tls_addr_int`). Such bytes can come from a
+static initialiser: 6.6p9 allows an integer constant cast to a pointer
+type in an address constant, and GCC and Clang accept `int *p = (int
+*)0x1000;` in strict C17. What no static initialiser gives is the
+symbolic relocation to an instance (the pointer with its provenance),
+and that is what `EnvBytes` excludes; a numeric address that happens to
+match an instance is a guess about the layout, admitted as any other
+integer. A foreign constructor function run before `main`
+could store one, but the real constructor execution is not covered: the
+closed boot has no environment operations before `main`, and
+constructors are trusted to change no byte the units can see
+(docs/TRUST.md, *Initializers and finalizers*). This constrains the
+startup state only: during the execution, foreign code accesses an
+exported instance as any exported object (*The environment boundary*,
+below).
+
+**Threads of the environment are refused.** The environment can start a
+thread: the units call `thrd_create` or `pthread_create`, or a foreign
+component starts one of its own. Such a thread would have its own
+instances of the units' thread-local objects, could call into the units
+and see those instances, and would run concurrently with them; the
+single-threaded semantics can model none of this. So a thread start is an
+operation of the environment, `EnvOp.threadStart`, among the operations
+of the response in which it happens (the `extRet` of `pthread_create`,
+an `envStep`, or the operations before a `callIn`, `exit` or `abort`;
+or the `asmStep` or `asmRet` of an `asm` block),
+and it is never permitted: `Mem.EnvBadOps.threadStart` makes the
+response a contract violation, which `Step.envBad` takes to `envWrong`,
+and so does `Mem.AsmBadOps.threadStart` during a block, through
+`Step.asmBad`, whatever the block's clobbers (`asm_thread_envWrong`;
+the same for an end of the main thread, `Mem.AsmBadOps.threadExit`),
+behaviour `Beh.envBad` after the trace so far, in the open semantics
+(the closed semantics has no step to `envWrong`, `CStep.step`: no
+closed execution takes such a response, and none ends in `Beh.envBad`) (`thread_start_bad`,
+`thread_start_after_ops_bad`, `thread_start_not_permitted`,
+`thread_start_envWrong`, `thread_start_callIn_envWrong`). That
+classifies the announced response, not the program: the execution ends
+there in a contract violation, not in undefined behaviour of the units,
+so the source semantics does not call a program unsafe for starting a
+thread, but nor does it say the program is safe. An unannounced success
+(under `EnvSpec.any`) is an ordinary return, after which the caller's
+success branch runs, single-threaded, and may itself be undefined. Either
+way the real, multi-threaded execution is not covered by the main theorems from the thread start on, and the
+`envBad` behaviour is no help there: refinement excuses a target only
+once its trace contains the violating response, and no target trace
+contains a thread start (below). Such executions are outside the target
+model, and so outside the guarantee (*Restrictions*, 16). The refusal
+rests on the announcement: a callback from another thread cannot be told
+apart from one on the main thread in the trace, which carries no thread
+identity, and a successful `pthread_create` response with no
+announcement is, by itself, an ordinary return. So the specification of
+the environment must say which responses start a thread: the contract
+of a function that creates one (`thrd_create`, `pthread_create`)
+requires the announcement in every response that reports success, and
+then an unannounced success is a violation of that contract
+(`thread_create_unannounced_envWrong`). The most general specification,
+`EnvSpec.any`, has no such contract and permits the unannounced success
+(`thread_create_unannounced_any`); with it, the refusal rests on every
+execution's responses being labelled faithfully, with every thread
+start announced (and every end of the main thread, `EnvOp.threadExit`), which is the caller's obligation (*Restrictions*,
+16). That obligation holds under every specification, not only
+`EnvSpec.any`: a thread start must be announced in the first response
+it can affect, which may be a call into the units from the new thread
+before the creating call returns, or one made while it never returns. A
+contract that checks only the success return, as
+`thread_create_unannounced_envWrong`'s does, is a backstop for that
+return, not a substitute for the announcement. The one exception is the
+one *Restrictions*, 16 makes: a thread the environment starts without
+the units' knowledge whose activity the model cannot observe (no memory
+the units can observe, no call into them, no input, output or volatile
+access) need not be announced, and its start appears in no response; a
+helper thread with any such effect, direct or through the foreign
+component's private state deciding a response the units see or the
+termination of the process, is a thread start like any other, and must
+be announced in the first response it can affect. The target lifting has no such operation (`Open.Ops` has no rule
+for it): the target model is single-threaded too, so no target trace
+contains a thread start or the end of the main thread.
+
 ## The environment (open semantics)
 
 The units are open from the start (PLAN.md, *Open semantics*). While the
@@ -4748,7 +5131,10 @@ parameters, each compatible with the promoted type of the definition's
 parameter (6.7.6.3p15, 6.2.7p2; `Linked.WF.knrProto`,
 `knr_proto_unlinkable`, `empty_oldstyle_proto_unlinkable`: `int f(int);`
 does not link with `int f() { return 0; }`), whether or not any call
-is made through the prototype; and a symbol with internal linkage that
+is made through the prototype; all declarations of an object agree on
+whether it is thread-local, and no static initialiser takes the address of, or names,
+a thread-local object (`tlsAgree`, `tlsNoAddr`, `tlsNoRef`: *Thread-local
+storage*); and a symbol with internal linkage that
 the program uses is defined in its own unit (6.9p3: the environment
 cannot define it, so `static int f(void);` called but never defined does
 not link; `Linked.WF.localDef`, `static_fn_undefined_unlinkable`). The
@@ -5004,10 +5390,14 @@ static storage duration are initialised before program startup):
   aligned for every declaration (6.7.5p7: `_Alignas(32) extern int x;`
   in one unit and `extern int x;` in another give an alignment of 32,
   `env_obj_align_all_decls`), read-only if its type is `const`;
+* the main thread's instances of the thread-local objects are these
+  blocks, initialised in the same way (*Thread-local storage*);
 * the environment's objects hold bytes it chose (`EnvBytes`): integers,
   or the eight fragments in order of a pointer stored whole, which keeps
   its provenance, to a block it can name (a symbol with external linkage
-  or its own storage): a foreign `int (*p)(void) = f;` holds a pointer to
+  or its own storage), never to a symbol with a thread-local declaration,
+  the units' or the environment's (no static initialiser gives an
+  instance's address, *Thread-local storage*): a foreign `int (*p)(void) = f;` holds a pointer to
   `f`'s block, which `ExportReach` shares and `p()` in the units calls
   (`foreign_fnptr_bytes`; PLAN.md's provenance model);
 * after the symbols' blocks, one block per string literal of the units
@@ -5669,6 +6059,47 @@ justified*):
    template to a private function of the units whose address never
    escaped is likewise the environment's violation (`CallInTarget` asks
    for a shared function block), and is not covered.
+16. **Threads of the environment** (restricting the environment and
+   the guarantee). A thread start (`EnvOp.threadStart`: a successful
+   `thrd_create` or `pthread_create`, or a foreign component's own
+   thread) is a contract violation (`Mem.EnvBadOps.threadStart`) once it
+   is announced: the specification of the environment must give each
+   thread-creating function a contract requiring the announcement in its
+   success responses (a backstop), and under every specification the
+   caller must label the execution faithfully, announcing a thread start
+   in the first response it can affect (a call into the units from the
+   new thread may come before the creating call returns), since an
+   unannounced thread start is otherwise
+   an ordinary response (*Thread-local storage*); the same holds for
+   the end of the main thread below. It is refused since
+   the single-threaded semantics cannot give the new thread its
+   instances of the thread-local objects, run the units in it, or
+   interleave it with the main thread (*Thread-local storage*); so is
+   the end of the main thread before the process (`EnvOp.threadExit`,
+   `Mem.EnvBadOps.threadExit`: `thrd_exit` or `pthread_exit` on the only
+   thread, after which the `atexit` handlers run with its thread-local
+   objects dead, C17 7.26.5.5p5, 6.2.4p4). The target model has neither
+   operation (`Open.Ops`), and refinement excuses a target behaviour by
+   a source contract violation only once the target's trace contains the
+   violating response (`Beh.Improves`), so these executions are not
+   covered by the `envBad` exception: they are outside the target model,
+   and the main theorems say nothing about a real execution from its
+   first thread start or main-thread exit on. A thread the environment
+   starts without the units' knowledge (a library's helper thread) is
+   outside the model in the same way, and must be announced as any
+   thread start, unless its activity has no effect the model can
+   observe (such a thread need not be announced, and the execution is
+   covered as if it did not exist): it touches no memory the units can observe,
+   never calls into them, and makes no observable input or output
+   (`EnvOp.output`, `EnvOp.input`) or volatile access, since the target
+   model cannot interleave such an effect with the units' steps. The
+   checklist covers indirect effects too: a helper that touches only the
+   foreign component's private state is still observable, and must be
+   announced, if that state decides any response the units see (whether
+   or when a pending external call returns, the value it returns, the
+   operations before it, whether it calls back into the units) or the
+   termination of the process. TODO (concurrency milestone): threads, with their own instances
+   (`TlsInstance`, `Linked.resolveIn`, `TlsExit`).
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
@@ -5719,10 +6150,15 @@ a + 100;` and `int x = (_Bool)(a + 100);` would hide undefined
 behaviour; a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no identifier, no `_Bool` (or C23 `bool`) and
-no `typeof` (C23 `(typeof(true))p` converts to `_Bool`: issue #62)
-outside the operand of `sizeof`, which is not evaluated (also `sizeof _Generic(...)`),
-and a structure or union's no `_Bool` or `typeof` keyword and no
-typedef name declared with one (`compInitBad`: its initialiser may name
+no `typeof`, `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23
+`(typeof(true))p` converts to `_Bool`: issue #62) outside the operand of
+`sizeof`, `_Alignof`, C23 `alignof` or GNU `__alignof__`, which is not
+evaluated (a conservative token scan: a parenthesised operand, or a
+unary one of primary expressions and postfix operators, is skipped, and
+anything else, such as `__alignof__ __extension__ g`, is scanned) (also `sizeof _Generic(...)`; so `unsigned long n =
+alignof(typeof(true));` passes in C23, issue #54),
+and a structure or union's none of these `_Bool` and `typeof`
+keywords (any spelling above) and no typedef name declared with one (`compInitBad`: its initialiser may name
 objects, `&g`; this also refuses the defined
 `_Bool f = a;`, `_Bool b = (_Bool)1;` and `int x = E;` with an
 enumerator; TODO: the frontend keeps the converted operand, as it
@@ -5754,7 +6190,7 @@ when both are complete, only with the same compatible integer type and
 use of a fixed underlying type (an incomplete `enum e;` matches any
 complete `enum e` with the same tag) (*Type compatibility*); objects of an enumerated type (*Small constructs*);
 volatile `nullptr_t` objects (*Small constructs*); objects declared with a type outside the slice (other
-than an unused declaration); no attributes, TLS or inline-only
+than an unused declaration); no attributes or inline-only
 definitions, and no GNU `aligned(N)` on a defined function (the slice does
 not place code at a requested alignment); a compound assignment or
 `++`/`--` whose target is a `_Bool` (`slice.expr`; TODO: lower the
@@ -6569,3 +7005,18 @@ checks the shapes the frontend gives them, and `tests/lean/DriverTests.lean`
 `VerifiedCC/C/SemTestsInt128Float.lean` tests the 128-bit integer
 types' floating conversions at the boundaries of their ranges, in a
 compound assignment, and at the frontend.
+
+`VerifiedCC/C/SemTestsTls.lean` covers thread-local storage
+(*Milestone 4, thread-local storage*): agreement of the declarations at
+linking, address constants of thread-local objects, block-scope
+thread-local objects (two of one name in one unit are two objects), a
+well-formed linked program with thread-local objects that boots from a
+startup state, the main thread's instances at
+startup and fresh instances as copies of the startup blocks, designation and reads of the current thread's instance,
+another thread's instances, the end of a thread (all its instances at
+once), exported thread-local
+objects at startup, and thread starts by the environment (under a
+contract requiring their announcement, and under `EnvSpec.any`); and, at the
+frontend boundary, which declarations are thread-local (a bare one is
+a definition, zero), the constraints
+the frontend diagnoses, and the intake's refusal.

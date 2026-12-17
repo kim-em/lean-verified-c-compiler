@@ -256,7 +256,14 @@ theorem aligned_typedef_links : LG.WF := by
   have hod : LG.objDefs ⟨none, "g"⟩ = [(0, gAI)] := rfl
   have hf : LG.funDecls ⟨none, "g"⟩ = [] := rfl
   have hfd : LG.funDefs ⟨none, "g"⟩ = [] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_⟩
+  -- `tlsNoRef`: neither unit has an initialiser.
+  case tlsNoRef =>
+    intro u P hP g hg i hi
+    rcases u with _ | _ | u <;> simp only [LG, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      List.getElem?_nil, reduceCtorEq, Option.some.injEq] at hP <;> subst hP <;>
+      simp only [List.mem_singleton] at hg <;> subst hg <;>
+      simp [gAI, gInt, SemTests.gv] at hi
   · intro P hP; simp only [LG, List.mem_cons, List.not_mem_nil, or_false] at hP; rcases hP with rfl | rfl <;> rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
@@ -267,7 +274,9 @@ theorem aligned_typedef_links : LG.WF := by
     exact ⟨fun _ => .inl rfl, fun _ => .inl rfl⟩ |
     (refine ⟨⟨?_, ?_⟩, ?_, ?_⟩ <;> intro n n' h h' <;> exact Option.some.inj (h.symm.trans h')) |
     (intro h; exact absurd h (by decide)) |
-    (intro n hn; exact ⟨List.replicate n (.int 0), by simp [initBytes, gAI, SemTests.gv]⟩)
+    (intro n hn; exact ⟨List.replicate n (.int 0), by simp [initBytes, gAI, SemTests.gv]⟩) |
+    (intro i hi; simp [gAI, SemTests.gv] at hi) |
+    (intro i sym off hm; simp_all [gAI, SemTests.gv])
 
 /-- **`AI g;` and `extern const int g;` do not**: `const` is a
 qualifier (6.7.3p10). -/
