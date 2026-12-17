@@ -3858,6 +3858,10 @@ positions and the parameters facing no prototype), the new
 `int_enum_param_unpassable_ub` new), and `ea-enumcompatty` and
 `ea-intenumcall-pass` (their tests changed), run once with
 `LAKE_ARTIFACT_CACHE=false -j 4`: all seven killed.
+After round 7, `eraseEnums` keeps an incomplete enumerated type (its
+compatible type is a placeholder): `ea-enumcompatty` re-anchored and the
+new `ea-erase-incomplete`, run once with `LAKE_ARTIFACT_CACHE=false
+-j 4`: both killed.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3869,6 +3873,7 @@ positions and the parameters facing no prototype), the new
 | `ea-intenumcall-args` | C/Step | IntEnumCall: a call with too few arguments into such a definition is stuck | C/SemTestsEnumAbi `int_enum_arity_ub` | not measured |
 | `ea-intenumcall-pass` | C/Step | IntEnumCall: a call passing the missing value into a definition with an enumerated parameter is stuck | C/SemTestsEnumAbi `int_enum_param_missing_ub` | not measured |
 | `ea-enumcompatty` | C/Step | eraseEnums: an enumerated type erases to `int`, whatever its compatible type | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
+| `ea-erase-incomplete` | C/Step | eraseEnums: an incomplete enumerated type erased to its placeholder | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
 | `ea-align-kept` | C/Step | alignEnums: an enumerated type facing another erased too | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
 | `ea-align-pointer` | C/Step | alignEnums: a pointer's pointed-to type not aligned | C/SemTestsEnumAbi `enum_compat_ty` | not measured |
 | `ea-align-function` | C/Step | alignEnums: a function type not aligned | C/SemTestsEnumAbi `enum_fun_compat` | not measured |

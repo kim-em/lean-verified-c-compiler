@@ -3922,16 +3922,21 @@ that do not conflict, every argument passable and not the missing value
 of a call, compatible types, agreeing arguments in number and type),
 with an enumerated type compatible with its compatible integer type
 at every position outside structures and unions (`EnumCompatTy`,
-`alignEnums`: an enumerated type facing a type other than an enumerated
-one is replaced by its compatible integer type, and two facing each
-other are still compared by `Linked.enumRel`, so each position may
-match either way; `enum_compat_ty`, `enum_fun_compat`). So `((void (*)(unsigned, unsigned
+`alignEnums`: a complete enumerated type facing a type other than an
+enumerated one is replaced by its compatible integer type, and two
+facing each other are still compared by `Linked.enumRel`, so each
+position may match either way; an incomplete one, a GNU forward
+declaration `enum P;` whose recorded compatible type is the frontend's
+placeholder, is not replaced, so `enum P *` and `unsigned *` stay
+incompatible; `enum_compat_ty`, `enum_fun_compat`). So `((void (*)(unsigned, unsigned
 *))cb2)(1u, 0)` for `void cb2(enum u, enum u *)` is outside the domain
 too (6.7.6.1p2), a call through `void (*)()` into `void cb(enum u)` is
 when `unsigned int`, the compatible type, is unchanged by the default
 argument promotions (6.7.6.3p15), and an old-style definition with an
 `enum u` parameter (whose incoming type is its promoted type) is compared
-as `CallReady` compares it. Two distinct enumerated types with one
+as `CallReady` compares it, and is exempt too, since its parameter is
+declared `enum u` (`EnumParams` asks the declared type; `cbk_knr_not_ub`:
+`((void (*)(unsigned))cbk)(1u)` for `void cbk(x) enum u x; {}`). Two distinct enumerated types with one
 compatible integer type are not compatible (`enum u *` and `enum x *`,
 `enum_compat_ty`), nor are they in C (6.7.2.2p4 relates each only to
 its compatible type). A call that could not be valid stays undefined: through an
@@ -3943,8 +3948,10 @@ missing value of a call, an indeterminate value or a dangling pointer
 `int_enum_param_unpassable_ub`). A call to the
 environment's function with an enumerated parameter is checked as any
 other (`ExtCallOK`; `take_ext_call_ok`, `take_enum_step`: the call
-`take(get())` for `void take(enum u)` and `enum u get(void)`, once
-`get()` has returned 7, makes the event `extCall "take" [.mk 32 7]`).
+`take(get())` for `void take(enum u)` and `enum u get(void)`: the call of
+`get` makes `extCall "get" []`, its return of 7 fills `take`'s operand,
+and the call of `take` makes the event `extCall "take" [.mk 32 7]`;
+`get_call_step`, `take_get_trace`).
 The value flows through without an enumerated object: `get`'s 32 bits
 are read as their value and passed on as the same 32 bits
 (`get_take_roundtrip`); `take(x)` for an enumerated object `x` is stuck
@@ -3969,8 +3976,11 @@ no case for enumerated types: a call of enumerated type is refused at
 the program defines or calls at `Slice.checkFunType`;
 `tests/intake/reject/enum-return.c`, `enum-param.c`), and the frontend's
 profile refuses `_Atomic`, so no compiled program meets these rules yet.
-It keeps what involves no such value: enumeration constants, which have
-type `int` (6.7.2.2p3; `enum E { A }; int f(void) { return A; }`), and a
+It keeps what involves no such value: the enumeration constants of an
+enumeration without a fixed underlying type, which have type `int`
+(C17 6.7.2.2p3; `enum E { A }; int f(void) { return A; }`; a C23
+enumeration with one gives its constants the enumerated type, so
+`enum E : int { A }; int f(void) { return A; }` is refused), and a
 declaration of a function with an enumerated signature that the program
 never calls (`enum E get(void);`, not checked by `Slice.checkFunType`). The target's foreign-function
 signatures (`Target.Open.abiSlot`) still give an enumerated type no slot.

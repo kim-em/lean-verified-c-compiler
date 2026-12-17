@@ -48,15 +48,15 @@ def expectOk {α : Type} [BEq α] [Repr α] (r : Except String α) (want : α) :
 theorem frontend_enum_compatible : True := by
   run_tac do
     expectOk (compatOf ""
-      "enum u { A, B }; enum s { M = -1 }; enum __attribute__((packed)) c { C = 200 }; enum x { X = 5 };")
-      [.uint, .int, .uchar, .uint]
+      "enum u { A, B }; enum s { M = -1 }; enum __attribute__((packed)) c { C = 200 }; enum x { X = 5 }; enum p;")
+      [.uint, .int, .uchar, .uint, .uint]
     expectOk (compatOf "" "enum __attribute__((packed)) w { W = 65536 };") [.uint]
     expectOk (compatOf "c23" "enum f : long { F };") [.long]
   trivial
 
 /-- `SemTestsEnumAbi.enums` has these compatible types. -/
 theorem enums_compatible :
-    SemTestsEnumAbi.enums.toList.map (·.compatible) = [.uint, .int, .uchar, .uint] := rfl
+    SemTestsEnumAbi.enums.toList.map (·.compatible) = [.uint, .int, .uchar, .uint, .uint] := rfl
 
 theorem frontend_enum_result : True := by
   run_tac do

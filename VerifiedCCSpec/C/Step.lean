@@ -830,13 +830,15 @@ def EnumParams (body : FunctionBody) : Prop :=
   ∃ q ∈ body.params.toList, ∃ e, q.var.type.ty = .enum e
 
 mutual
-/-- `t` with every enumerated type of the enum table `es` it names, at
-any depth outside structures and unions (through pointers, arrays,
-functions and atomic types), replaced by its compatible integer type
-(C17 6.7.2.2p4, `EnumInfo.compatible`). -/
+/-- `t` with every complete enumerated type of the enum table `es` it
+names, at any depth outside structures and unions (through pointers,
+arrays, functions and atomic types), replaced by its compatible integer
+type (C17 6.7.2.2p4, `EnumInfo.compatible`). An incomplete one (a GNU
+forward declaration, `enum P;`) is kept: its recorded compatible type is
+the frontend's placeholder until the type is completed. -/
 def eraseEnums (es : Array EnumInfo) : CType → CType
   | .enum e => match es[e]? with
-    | some i => .int i.compatible
+    | some i => if i.complete then .int i.compatible else .enum e
     | none => .enum e
   | .pointer q => .pointer (eraseEnumsQ es q)
   | .array q n => .array (eraseEnumsQ es q) n
