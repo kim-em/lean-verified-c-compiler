@@ -18,14 +18,14 @@ and only to commits on the producer's `main` with green CI. (Until its
 milestones 3 and 4 reached its `main`, `lean-c-frontend` was pinned, at the
 human's request, to its pull-request branch `m4-expr`; it is now on `main`.)
 The `v4.38.0-rc1` bump is a temporary exception, approved by the
-coordinator: `lean-verified-asm`, `lean-hardware-float` and Kraken are
-pinned to compatibility branches, each the previous pin plus its rc1 fix,
-until the separate dependency-repin PR moves them to the producers'
-`main`. Some of those commits still name an older toolchain in their own
-`lean-toolchain` (for a standalone build); in this workspace Lake builds
-them all with this repository's. Kraken's own manifest pins
-`hardwarefloat` at `030807f8`; this repository's pin (`d98b7cb88`) is the
-one Lake resolves.
+coordinator: `lean-verified-asm` is pinned to a compatibility branch, the
+previous pin plus its rc1 fix, and Kraken to its `integration` branch,
+until a separate TRUSTED PR adopts `lean-verified-asm` `main` together
+with `lean-c-frontend` `main` (both change interfaces the specification
+uses). `lean-hardware-float` is at its `v4.38.0-rc1` tag, the revision
+Kraken pins too. Some of those commits still name an older toolchain in
+their own `lean-toolchain` (for a standalone build); in this workspace
+Lake builds them all with this repository's.
 
 A dependency's Lake package name is what `lakefile.toml` requires and what
 names its checkout under `.lake/packages/`: `CFrontend` for
@@ -42,8 +42,8 @@ until Kraken switched to `hardwarefloat`; issue #60).
 | Lean core and `Std` | the toolchain | `v4.38.0-rc1` | in use |
 | `lean-c-frontend` | `main` of `github.com/kim-em/lean-c-frontend` (Lake package `CFrontend`) | `82abe900dff77c27191d3d404ca105791384f6fa` | in use: the driver elaborates C input with it, and `VerifiedCCSpec/Frontend/Slice.lean` checks its AST against the first slice, after the frontend's own `WellTyped` checker (`CFrontend.Check.checkWellTyped`) accepts it. Its AST is not yet stable |
 | `lean-verified-asm` (formerly `lean-x86-64-asm`) | `main` of `github.com/kim-em/lean-verified-asm` (Lake package `lean-verified-asm`), after its milestone 13 split and its module files (#31), plus the v4.38.0-rc1 proof fix on branch `rc1-compat/076f3f98` (`FlagsAgree.merge_old` reproved per field) | `888f030884110a448f0f740ef33a18e50688334f` (parent `076f3f98`) | in use: emission builds `VerifiedAsm.Program X86Asm.x86_64` and the asm library checks and prints it; the encoder sizes instructions and the linking model resolves relocations. It pins Kraken `e250fa0bb`; this repository pins `35c1bf141` (the Kraken of lean-verified-asm's v4.37.0 bump, `775e797c4`, plus the v4.38.0-rc1 import fix and toolchain bump), and Lake takes one revision per package, so this repository's pin wins |
-| `lean-hardware-float` (formerly `lean-x86-float`) | `github.com/kim-em/lean-hardware-float`, Lake requirement `hardwarefloat` | `d98b7cb88bdcbbc2e3edd7395966d724901bd1ae` (branch `rc1-compat/1863eea`: tag `v4.37.0`, `1863eea`, plus the v4.38.0-rc1 proof fixes) | a direct requirement (`lakefile.toml`, `hardwarefloat`); Kraken's own pin (at `35c1bf14`) is `030807f8`, lean-hardware-float#77's merge, but this pin is the one Lake resolves (the dependency exception above): the C semantics' floating point is its C view (`VerifiedCCSpec/C/Float.lean`), and Kraken's SSE semantics uses the same library. as a package of `lake-manifest.json`, the specification may import it (`scripts/spec-imports.sh`) |
-| Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d`, FMA3, and the `hardwarefloat` requirement, then the toolchain bump to `v4.37.0` and the float library at its `v4.37.0` tag, then the v4.38.0-rc1 import fix (`Lean.Elab.Deriving.ToExpr` moved to `Lean.Elab.Deriving.Meta.ToExpr`, `70202c2b7`) and the toolchain bump to `v4.38.0-rc1`, `6819b3fa6`, then its own `hardwarefloat` pin moved to `030807f8`, which this repository's pin overrides) | `35c1bf141c01885dcd01135abf90a5be1a7cf003` | pinned in `lakefile.toml`, at the commit lean-verified-asm's v4.37.0 bump pins (lean-verified-asm#93) plus the three rc1 commits above (the dependency exception; the pinned `lean-verified-asm` commit itself still pins `e250fa0bb`, and this repository's pin wins); only the modules the compiler imports are built (Kraken's test modules use relative paths) |
+| `lean-hardware-float` (formerly `lean-x86-float`) | `github.com/kim-em/lean-hardware-float`, Lake requirement `hardwarefloat` | `030807f8bd929ce34eda7fadeb0fca2bf5cbc990` (tag `v4.38.0-rc1`, lean-hardware-float#77's merge on its `main`) | a direct requirement (`lakefile.toml`, `hardwarefloat`), the revision Kraken pins too: the C semantics' floating point is its C view (`VerifiedCCSpec/C/Float.lean`), and Kraken's SSE semantics uses the same library. as a package of `lake-manifest.json`, the specification may import it (`scripts/spec-imports.sh`) |
+| Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d`, FMA3, and the `hardwarefloat` requirement, then the toolchain bump to `v4.37.0` and the float library at its `v4.37.0` tag, then the v4.38.0-rc1 import fix (`Lean.Elab.Deriving.ToExpr` moved to `Lean.Elab.Deriving.Meta.ToExpr`, `70202c2b7`) and the toolchain bump to `v4.38.0-rc1`, `6819b3fa6`, then its own `hardwarefloat` pin moved to `030807f8`, the same revision as this repository's) | `35c1bf141c01885dcd01135abf90a5be1a7cf003` | pinned in `lakefile.toml`, at the commit lean-verified-asm's v4.37.0 bump pins (lean-verified-asm#93) plus the three rc1 commits above (the dependency exception; the pinned `lean-verified-asm` commit itself still pins `e250fa0bb`, and this repository's pin wins); only the modules the compiler imports are built (Kraken's test modules use relative paths) |
 
 Once upstream Kraken `main` (`github.com/AeneasVerif/kraken`) is on
 `v4.37.0-rc2` or later, switch back to upstream `main`.

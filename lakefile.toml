@@ -18,7 +18,7 @@ rev = "82abe900dff77c27191d3d404ca105791384f6fa"
 [[require]]
 name = "hardwarefloat"
 git = "https://github.com/kim-em/lean-hardware-float"
-rev = "d98b7cb88bdcbbc2e3edd7395966d724901bd1ae"
+rev = "030807f8bd929ce34eda7fadeb0fca2bf5cbc990"
 
 [[require]]
 name = "lean-verified-asm"
