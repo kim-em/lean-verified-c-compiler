@@ -1176,7 +1176,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       a private `static` (a divisor an earlier call initialises):
       `C.CImplementsFrom units E Inv sym spec`, which proves the call from
       every state satisfying a private-state invariant `Inv` at an
-      admitted entry, callbacks included, and preserves `Inv`; and
+      admitted entry, callbacks included, and preserves `Inv`. Since a
+      callback can enter before the outer call returns, while the outer
+      call has `Inv` temporarily broken (a private `static` cleared, then
+      restored), each proof also establishes `Inv` at every point where it
+      lets control pass to the environment with a callback admissible
+      (each external call and memory-touching assembly block it makes), so
+      a nested entry starts from `Inv`; and
       `StartupEstablishes units Inv`, that source startup establishes it.
       Both are C-level statements. The trace-aware form (`ends` as a
       predicate on the invocation's trace, carried by `CallInTotal`) is
@@ -1212,7 +1218,14 @@ frontend, report it to `lean-c-frontend` as an issue.
       semantics ignores `restrict`, whose promise clang exploits), so
       such a consumer rejects units that use them or discharges the
       extra obligation separately. `docs/C-SEMANTICS.md` keeps that list
-      complete, as a deliverable of the first exit.
+      complete, as a deliverable of the first exit. Undefined behaviour
+      is not the only difference: such a consumer's compiler must also
+      make the modelled implementation choices (`docs/PROFILE.md`), for
+      instance separate rounding of `a*b+c` where clang would contract it
+      to an FMA (`-ffp-contract=off`), since a contracted result can take
+      a branch whose safety the proof never established; the consumer
+      pins a profile of flags matching every modelled choice, or rejects
+      or discharges each difference explicitly.
     - **Memory-aware contracts.** `Contract.allowed` and
       `EnvSpec.topLevel` also receive memory, through a new projection
       onto the live shared blocks. The view is keyed by address, not by
@@ -1288,8 +1301,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       `va_end` on a list foreign code started, reached by an indirect
       handoff, is an observable `envBad` step. Lifting that is a later
       AbiMatch case, not part of this milestone. The type
-      information is not in the bytes, so AbiMatch's boundary events
-      carry it as ghost data. AbiMatch proves that it preserves the whole
+      information is not in the bytes, so AbiMatch takes it from the
+      related source state (its relation witness), not from the target
+      event, which stays a machine fact (`docs/design/ABI-MATCH.md`). AbiMatch proves that it preserves the whole
       normalised view and arguments, the cursor projections included, so
       a contract's verdict is the same at the source and at the
       target. `Mem.envView` erases only `extDefs` and still shows private
@@ -1313,7 +1327,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       decrement), and the check of a `callIn` also includes the memory
       operations the event carries, where its arguments are decoded. A
       contract also sees the shared view when control passed to the
-      environment, kept for each pending call, since a later `envStep`
+      environment, kept for each pending call and, with nothing pending,
+      the view at the last transfer of control to the environment at the
+      top level (startup or the last `retOut`), kept across the top-level
+      `envStep`s FOLLOWUP-7 adds, since a later `envStep`
       can overwrite a byte the response depends on (the entry-memory
       promise of *Environment contracts*), so it receives both views.
       These are source-side, state-level checks: the pre-response view is
@@ -1891,8 +1908,13 @@ frontend, report it to `lean-c-frontend` as an issue.
         function-pointer erasure to `void *` and its preservation across
         the runtime boundary (EmitC's `lean_alloc_closure((void *)fn,
         ...)` for partial applications, which the intake's pointer
-        conversion rule refuses), for EmitC's output (*Lean's emitted
-        C*), and the modelled RELRO pages, for the Lake PIE link;
+        conversion rule refuses), and typed function-pointer arguments
+        passed out to foreign code with the matching foreign-to-compiled
+        entry (the emitted `main` passes `&run_main` to the runtime's
+        `lean_run_main`, which `Slice.checkFunType` refuses today and which
+        neither erasure nor environment-supplied pointers cover), tested
+        with the unmodified emitted `main`, for EmitC's output (*Lean's
+        emitted C*), and the modelled RELRO pages, for the Lake PIE link;
       - `noreturn` declarations in the intake: `lean.h` declares the
         `lean_internal_panic*` functions `LEAN_NORETURN`
         (`__attribute__((noreturn))`), and `Slice.checkFunction` refuses
@@ -1945,6 +1967,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         `math.h` overlay (which wraps glibc through `#include_next`), in
         the same search order on replay, so `isnan` keeps the overlay's
         definition;
+      - #242 (round 21): the folded-remainder and static `_Bool`
+        initialiser checks join the pre-pruning group, covered by the
+        rejection-parity test;
+      - #243 and #249 (round 21): `docs/SOURCES.md` entries for the
+        pinned Lake and EmitC sources the plan relies on;
       - #249 (emitted C): how the runtime entry prototype table is
         checked against the pinned runtime source, and a
         `docs/SOURCES.md` entry for the pinned runtime files and their
