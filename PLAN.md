@@ -1753,7 +1753,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       - objects that link under `lld` with the toolchain's sysroot, and
         a standalone image check of an image linked by another driver,
         against unit records. The checked link profile is Lake's default
-        link with three changes:
+        link with three changes (and, for a Lake `.so`, a fourth: Lake's
+        shared-link `-Wl,-Bsymbolic` is replaced by
+        `-Wl,-Bsymbolic-functions`, as #266's first PIC design does, since
+        `DF_SYMBOLIC` is rejected by `Elf.dynamicErrors` and data must
+        stay interposable):
         - `-Wl,-z,now` is added, since the PIE check refuses lazy
           binding;
         - `-Wl,--emit-relocs` is added, since the image check reads the
@@ -1972,7 +1976,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       consumer's clang-level audit in place of it, and for a mixed link
       both, the clang-level audit and the standalone `lvcc` check, before
       a fresh or restored artifact reaches Lake, on fresh links and
-      restores (a `[from verified_extern]` request). A module library's
+      restores (a `[from verified_extern]` request). For a mixed shared
+      library, the `lvcc` check treats the clang-built objects as foreign,
+      and #266's first PIC slice refuses every foreign input object but
+      the authenticated CRT, so PIC support for foreign objects is a
+      further prerequisite of the mixed `.so` exit, separate from the
+      audit hook and the load-scope handoff. A module library's
       `lvcc` references can need load-time providers (earlier libraries
       in an importer's load order, not link inputs); making the
       importer gate's resolution of the actual ordered load scope
