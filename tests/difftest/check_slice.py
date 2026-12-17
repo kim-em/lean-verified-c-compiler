@@ -229,6 +229,14 @@ def char_decl(toks, d, starts=None, block=None):
                 while j >= 0 and n:
                     n += {"}": 1, "{": -1}.get(toks[j][2], 0)
                     j -= 1
+                if j >= 0 and toks[j][2] == ")":
+                    # A compound literal `= (char){1}` (GNU C as an
+                    # initialiser): skip its parenthesised type name too.
+                    p, n = j - 1, 1
+                    while p >= 0 and n:
+                        n += {")": 1, "(": -1}.get(toks[p][2], 0)
+                        p -= 1
+                    j = p
                 if j < 0 or toks[j][2] != "=":
                     break
                 k = j
@@ -314,7 +322,7 @@ def str_context_ok(toks, i, starts=None, block=None):
         k -= 2
     else:
         return False
-    if not (k >= 2 and toks[k - 1][1] == "id" and char_decl(toks, k - 2, starts, block)):
+    if not (k >= 2 and is_name(toks[k - 1]) and char_decl(toks, k - 2, starts, block)):
         return False
     # A literal longer than the array by more than its null is a
     # constraint violation (C17 6.7.9p2), which lean-cc rejects
@@ -579,8 +587,20 @@ def check(text, allow=()):
                     # integer-to-pointer conversion.
                     if arr:
                         # An array compound literal or a cast to an array
-                        # type: the real intake refuses both (slice.expr).
-                        errs.append((ln, "compound literal or cast to an array type"))
+                        # type: the real intake refuses both as expressions
+                        # (slice.expr). As a whole initialiser (`int a[2] =
+                        # (int[2]){3, 4};`, GNU C), the frontend takes the
+                        # compound literal as the brace list, and lean-cc
+                        # accepts it, as does gcc.
+                        q, n = j + 1, 0
+                        if q < len(toks) and toks[q][2] == "{" and i and toks[i - 1][2] == "=":
+                            while q < len(toks):
+                                n += {"{": 1, "}": -1}.get(toks[q][2], 0)
+                                if n == 0:
+                                    break
+                                q += 1
+                        if not (n == 0 and q + 1 < len(toks) and toks[q][2] == "}" and toks[q + 1][2] in (";", ",")):
+                            errs.append((ln, "compound literal or cast to an array type"))
                     elif quals and stars == 1 and sorted(base) == ["const", "int"] and toks[j - 1][2] == "*" \
                             and cast_operand_ok(toks, j + 1):
                         pass

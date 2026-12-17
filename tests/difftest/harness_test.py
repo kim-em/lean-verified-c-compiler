@@ -669,6 +669,15 @@ def run(d):
           ("int f(void) { return sizeof(char[2]); }\n", ("strinit",)),
           ("int g(int (*p)[2]) { return (*p)[0]; }\n", ()),
           ("int f(void) { int x = (int){3}; return x; }\n", ("ints",)))))
+    t("lexical slice check: GNU whole-object array compound literal initialisers kept, compound literal initialisers before later declarators, keyword names refused (round 16)",
+      not any(check_slice.check(x, a) for x, a in (
+          ("static int a[2] = (int[2]){3, 4};\n", ()),
+          ("int a[2] = (int[2]){3, 4}, b = 1;\n", ()),
+          ("int f(void) { int a[2] = (int[2]){3, 4}; return a[1]; }\n", ()),
+          ("int f(void) { char c = (char){1}, s[] = \"x\"; return c + s[0]; }\n", ("ints", "strinit"))))
+      and all(bool(check_slice.check(x, a)) for x, a in (
+          ("int f(void) { int x = (int[2]){3, 4}[0]; return x; }\n", ()),
+          ("char return[] = \"x\";\n", ("strinit",)))))
     t("lexical slice check: --allow strinit still refuses character literals",
       bool(check_slice.check("int f(void) { return 'a'; }\n", ("strinit",))))
     t("difftest: +strinit allows string literals in the lexical check",
