@@ -260,8 +260,14 @@ for f in "-Xpreprocessor -m32" "-Xpreprocessor -mx32" "-Xpreprocessor -m16" -Wp,
   rejected $f
 done
 rm -rf "$work"; cp -a "$tmpl" "$work"
-env -C "$work" "$cc" -E -dM -Xpreprocessor -m32 -x c /dev/null 2>/dev/null | has "__i386__" \
-  && fail "-Xpreprocessor -m32 reached the preprocessor (__i386__ defined)" || pass "-Xpreprocessor -m32 does not reach the preprocessor"
+# (To a file: a failed probe is a failure, not a pass; Codex round 38 on
+# PR #206.)
+# (lean-cc refuses it, as above; any other failure of the probe fails.)
+if ! (cd "$work" && "$cc" -E -dM -Xpreprocessor -m32 -x c /dev/null > "$out/m32.dm" 2>"$out/m32.err"); then
+  if grep -q "changes the ABI" "$out/m32.err"; then pass "-Xpreprocessor -m32 does not reach the preprocessor (refused)"
+  else fail "-Xpreprocessor -m32: the macro probe failed: $(head -1 "$out/m32.err")"; fi
+elif grep -q "__i386__" "$out/m32.dm"; then fail "-Xpreprocessor -m32 reached the preprocessor (__i386__ defined)"
+else pass "-Xpreprocessor -m32 does not reach the preprocessor"; fi
 macros_as_gcc -Wp,-DX=1,-UY -Xpreprocessor -O2
 same_as_gcc "-Wp,-MT with an operand that looks like an option" -E -MD -Wp,-MT,-m32 t.c -o out.i
 rm -rf "$work"; cp -a "$tmpl" "$work"

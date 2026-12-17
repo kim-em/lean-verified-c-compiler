@@ -2446,6 +2446,15 @@ if plt=$(mktemp -d); then
   printf 'seq 100000 | { if :; then :; fi >"$(printf /dev/null)"; cat; }\n' > "$plt/inner.sh"
   printf 'x=${ seq 100000 | grep -q 1; }\n' > "$plt/bsub.sh"
   for f in kwshe.sh redtilde.sh declint.sh dbv.sh testv.sh inner.sh bsub.sh; do outside_cannot "$f"; done
+  # Codex round 38 on PR #206: -k after a grouped -o, an expansion in a
+  # declare option, subscripts of builtins and an expanded test operator
+  # in a piped frame.
+  printf 'set -euo pipefail -k\n' > "$plt/kwgrp.sh"
+  printf 'attr=n; declare "-$attr" ref=\047a[@]\047\n' > "$plt/declexp.sh"
+  printf 'seq 100000 | { read -r \047a[i++]\047; }\n' > "$plt/readsub.sh"
+  printf 'seq 100000 | { printf -v \047a[i++]\047 x; }\n' > "$plt/printfv.sh"
+  printf 'op=-v; seq 100000 | { [ "$op" a ] && cat; }\n' > "$plt/testop.sh"
+  for f in kwgrp.sh declexp.sh readsub.sh printfv.sh testop.sh; do outside_cannot "$f"; done
   got=$("$root/scripts/pipefail-lint.sh" "$plt/grepopt.sh" "$plt/grepdash.sh" "$plt/grepdd.sh" "$plt/devdot2.sh" "$plt/cmdname.sh" "$plt/shc.sh" "$plt/cmdcmd.sh" "$plt/ltexp.sh" "$plt/grepe.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "grepopt.sh:1 grepdash.sh:1 grepdd.sh:1 devdot2.sh:1 cmdname.sh:1 shc.sh:1 cmdcmd.sh:1 ltexp.sh:1 " ] && pass "#104: the lint reports an operand or option word that may be an option, command command, and < from an expansion" \
     || fail "#104: the lint reports '$got' for grepopt.sh, grepdash.sh, grepdd.sh, devdot2.sh, cmdname.sh, shc.sh, cmdcmd.sh, ltexp.sh and grepe.sh"

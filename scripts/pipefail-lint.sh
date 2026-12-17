@@ -466,7 +466,7 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
 # and operators are in the subset there (Codex round 35 on PR #206).
 # (Also in a redirection of a compound that reads a pipe: Codex round 36.)
 function pipedarith(   k) { k = owner(); return inpiped(k) || inpipedframe(k) || (GD[k] && GDP[k] && RED[k] != "") }
-function endcmd(k,   i, j) {
+function endcmd(k,   i, j, m) {
   # Keyword mode (set -k, set -o keyword) moves assignment words out of
   # the arguments: outside the subset, by the words of any set command,
   # after command or builtin too (Codex rounds 34 and 35 on PR #206).
@@ -480,16 +480,27 @@ function endcmd(k,   i, j) {
     # (Its options only: set -- ARGS sets the positional parameters.)
     if (WD[k, i] == "set") for (j = i + 1; j <= NW[k] && WD[k, j] != "--"; j++) {
       if (WD[k, j] ~ /[\001\005]/ || WD[k, j] ~ /^[-+][A-Za-z]*k/ || WD[k, j] == "keyword") { outside("keyword mode, or a set option that may be it"); break }
-      if (WD[k, j] !~ /^[-+]/ && WD[k, j - 1] !~ /^[-+]o$/) break }
+      # (An option group ending in o takes the next word: set -euo pipefail
+      # -k; Codex round 38 on PR #206.)
+      if (WD[k, j] !~ /^[-+]/ && WD[k, j - 1] !~ /^[-+][A-Za-z]*o$/) break }
     if (WD[k, i] ~ /^(let|declare|typeset|local|readonly)$/ && (inpiped(k) || inpipedframe(k))) outside(WD[k, i] " in a frame that reads a pipe")
     # A nameref ("$ref" may give several words) anywhere, or options of
     # declare that may be one (Codex round 36 on PR #206).
     # (And the integer attribute, -i, which makes a later n=v arithmetic:
     # Codex round 37.)
     if (WD[k, i] ~ /^(declare|typeset|local)$/) for (j = i + 1; j <= NW[k] && WD[k, j] ~ /^([-+]|[\001\005])/; j++)
-      if (WD[k, j] ~ /^[\001\005]/ || WD[k, j] ~ /^[-+][A-Za-z]*[ni]/) { outside("a nameref or integer variable, or a declare option that may make one"); break }
+      if (WD[k, j] ~ /[\001\005]/ || WD[k, j] ~ /^[-+][A-Za-z]*[ni]/) { outside("a nameref or integer variable, or a declare option that may make one"); break }
     # test -v and [ -v evaluate a subscript too (Codex round 37).
-    if (WD[k, i] ~ /^(test|\[)$/ && (inpiped(k) || inpipedframe(k))) for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /^-[vR]$/) { outside("a -v test in a frame that reads a pipe"); break } }
+    if (WD[k, i] ~ /^(test|\[)$/ && (inpiped(k) || inpipedframe(k))) for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /^-[vR]$/) { outside("a -v test in a frame that reads a pipe"); break }
+    # And, there, an operator that is not literal ([ "$a" "$op" b ], which
+    # may be -v), or more than one test (Codex round 38 on PR #206): the
+    # operator of [ OP X ], [ X OP Y ] and [ ! X OP Y ] must be literal.
+    if (WD[k, i] ~ /^(test|\[)$/ && (inpiped(k) || inpipedframe(k))) { m = NW[k] - i - (WD[k, i] == "[" && WD[k, NW[k]] == "]")
+      if (m > 4 || (m == 4 && WD[k, i + 1] != "!") || (m == 2 && WD[k, i + 1] ~ /[\001\005]/) || (m == 3 && WD[k, i + 2] ~ /[\001\005]/) || (m == 4 && WD[k, i + 3] ~ /[\001\005]/)) outside("a test whose operator is not literal, or a compound test, in a frame that reads a pipe") }
+    # Builtins that read a subscript in an operand (read a[i++], printf -v
+    # a[i], unset, ...) in a frame that reads a pipe (Codex round 38).
+    if ((inpiped(k) || inpipedframe(k)) && WD[k, i] ~ /^(read|mapfile|readarray|unset|getopts|wait|export|readonly)$/) for (j = i + 1; j <= NW[k]; j++) if (WD[k, j] ~ /\[/ || (WD[k, j] ~ /[\001\005]/ && WD[k, j - 1] ~ /^-/)) { outside("a subscript, or an expanded option operand, of " WD[k, i] " in a frame that reads a pipe"); break }
+    if ((inpiped(k) || inpipedframe(k)) && WD[k, i] == "printf") for (j = i + 1; j < NW[k]; j++) if (WD[k, j] == "-v" && WD[k, j + 1] ~ /[\[\001\005]/) { outside("printf -v with a subscript or an expansion in a frame that reads a pipe"); break } }
   if (NW[k] > 0 && (PIPED[k] || inpiped(k))) check(k, PIPED[k])
   # The subset holds outside a pipe too (Codex round 27: grep x /dev/stdin).
   else if (NW[k] > 0) { i = 1; while (i < NW[k] && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
