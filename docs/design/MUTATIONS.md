@@ -5899,7 +5899,9 @@ was run once and killed by its named test.
 
 `C.ptrAlign` takes the unit's program: a structure's or union's alignment
 from its composite table, an enumerated type's from its compatible type
-(the frontend's layout of the unit), and the pointee's own `Quals.align`.
+(the frontend's layout of the unit), and the pointee's own `Quals.align`;
+the natural alignment falls back to 1 where neither gives one (an
+incomplete structure, union or GNU enumerated type, an `_Atomic` of one).
 `Slice.checkCompCast` refuses a conversion to a pointer to a structure or
 union, or to an array (of arrays) of them, from a pointer other than
 `void *` whose pointee type is less aligned (PR #441).

@@ -432,9 +432,13 @@ from its compatible type, an array's its innermost element's, and at
 least every alignment the frontend keeps along the type, `Quals.align`
 on the pointee and on each element type at any depth, from an `aligned`
 typedef (a GNU extension; `Matrix *` for `typedef int Row[8]
-__attribute__((aligned(32))); typedef Row Matrix[2];` asks 32); 1, no requirement, for `void`, function types and
-incomplete structures and unions; `ptr_conv_misaligned_ub`,
-SemTestsConvAlign). A conversion **from** `void *` is not checked
+__attribute__((aligned(32))); typedef Row Matrix[2];` asks 32). The
+natural alignment falls back to 1, no requirement, where neither the
+table nor the frontend's layout gives one, before the maximum with
+`Quals.align`: for `void`, function types, incomplete structures and
+unions (C17), an `_Atomic` of one, and an incomplete enumerated type
+(`enum E;`, a GNU forward declaration, which ISO C17 6.7.2.3p3 rules
+out); `ptr_conv_misaligned_ub`, SemTestsConvAlign). A conversion **from** `void *` is not checked
 (`fromVoidPtr`): the value may be a pointer to the destination type
 converted to `void *`, which converts back to a pointer equal to it
 (6.3.2.3p1) even when it is not aligned (an `int *` from the integer 1,
@@ -1260,7 +1264,10 @@ exposed, large enough `char buf[16]`, a misaligned address inside a live
 block, which `Mem.IntToPtr` resolves to it, so that only the missing
 aggregate-alignment check is at issue; a conversion by the checked
 branch of `Conv.ptrToPtr` that yields a misaligned one is p7's case,
-checked above (6.3.2.3p7); for the others, `void *` among them, the missing check is at the `->`, which designates a structure through a pointer that is not validly aligned for it, 6.5.2.3p4 and 6.5.3.2p4 with its footnote). <a id="c17-16"></a>*More defined than C17 (6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4): forbids* using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say).
+checked above (6.3.2.3p7); a conversion from `void *` is not checked
+(*Alignment*: the model is more defined there already at the
+conversion, `c17-4`); for every route, the later member designator
+checks only the member's alignment, so the missing aggregate check is also at the `->`, which designates a structure through a pointer that is not validly aligned for it, 6.5.2.3p4 and 6.5.3.2p4 with its footnote). <a id="c17-16"></a>*More defined than C17 (6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4): forbids* using the enclosing structure's alignment, rather than the accessed member's, at an access through a member (widening or merging accesses to a `char` member to the structure's alignment, say).
 
 **Incomplete pointees.** A conversion to a pointer to an incomplete
 structure or union type (`struct opaque *`, whose entry in the unit's
@@ -11294,10 +11301,15 @@ checked for compatibility (*Type compatibility*).
   alignment: `Conv` takes the unit's program, and `ptrAlign` asks the
   composite table, the frontend's layout of the unit (`alignOfTy`:
   enumerated, atomic, complex and `long double` types) and the type's
-  own `Quals.align` (issue #418; SemTestsConvAlign). <a id="c17-106"></a>*No longer more defined than C17 (6.3.2.3p7):* `(struct S *)((char *)&s + 1)` and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` of four-byte alignment, and `(enum E *)(raw + 1)` for an `_Alignas(4) unsigned char raw[8]` and an `E` of four-byte alignment, are undefined at the conversion, as in C17; for the GNU `aligned(16)` typedef of `int` (a GNU extension: C17 6.7.5 has no alignment specifier in a typedef), the model applies 6.3.2.3p7 to the alignment the frontend records, so a conversion at an address that is a multiple of 4 only is undefined; a pointer to an incomplete structure or union asks none (*Structures and unions*, *Incomplete pointees*). The
+  own `Quals.align` (issue #418; SemTestsConvAlign); the natural
+  alignment falls back to 1 where neither gives one (an incomplete
+  structure or union, an `_Atomic` of one, a GNU incomplete `enum E;`:
+  *Alignment*). <a id="c17-106"></a>*No longer more defined than C17 (6.3.2.3p7):* `(struct S *)((char *)&s + 1)` and `(struct S (*)[2][2])((char *)&a + 1)`, for a `struct S` of four-byte alignment, and `(enum E *)(raw + 1)` for an `_Alignas(4) unsigned char raw[8]` and an `E` of four-byte alignment, are undefined at the conversion, as in C17; for the GNU `aligned(16)` typedef of `int` (a GNU extension: C17 6.7.5 has no alignment specifier in a typedef), the model applies 6.3.2.3p7 to the alignment the frontend records, so a conversion at an address that is a multiple of 4 only is undefined; a pointer to an incomplete structure or union asks none (*Structures and unions*, *Incomplete pointees*). The
   intake refuses a conversion to a structure or union pointer from a
-  pointer other than `void *` whose pointee is less aligned than the
-  structure or union (`Slice.checkCompCast`; `(struct S *)(char *)sp`,
+  pointer other than `void *` whose pointee type is less aligned
+  (`Slice.checkCompCast` compares the destination's `compAlign`, from the
+  table, with the source's `srcAlign`, from its own layout; `checkBackCast`
+  applies independently; `(struct S *)(char *)sp`,
   defined in C17 for a suitably aligned `sp`, is refused: issue #361),
   as it cannot show such a pointer aligned; the enumerated, atomic,
   complex and x87 pointees, and pointers to arrays of structures, stay
@@ -11643,7 +11655,9 @@ checked for compatibility (*Type compatibility*).
   *p` is refused although the alignments are equal (C17 6.7.2.1p15
   makes it point to `a`), and a structure or union destination is
   judged by `Slice.checkCompCast`, which compares only the pointee types'
-  alignments, from the unit's composite table: it refuses `(struct S
+  alignments (the destination's `compAlign` from the unit's composite
+  table, the source's `srcAlign`), with `checkBackCast` applying
+  independently: it refuses `(struct S
   *)(char *)sp` also for a suitably aligned `sp`, whose round trip C17
   6.3.2.3p7 defines, a conservative refusal of the intake (issue #361),
   apart from what the semantics does at a known address.
@@ -12175,11 +12189,17 @@ unresolved internal-linkage references, impossible reads, contracts and
 divergence, and contracts and observable I/O.
 `VerifiedCC/C/SemTestsConvAlign.lean` covers the alignment a checked
 pointer conversion asks (issue #418; *Issue #418* in
-`docs/design/MUTATIONS.md`): structures, unions, arrays of them at any
-length, enumerated types of two compatible types, an atomic structure and
-`_Complex long double`, the GNU alignment of a typedef and of an array
-row, VLAs of them, an incomplete structure, the exemptions, a pointer
-into an object, and the redex rule's use of the acting unit's table.
+`docs/design/MUTATIONS.md`): structures (one GNU-aligned), unions,
+arrays of structures at fixed, unknown and run-time lengths, enumerated
+types of two compatible types, an atomic structure and `_Complex long
+double`, the GNU alignment of a typedef and of an array row, VLAs of
+structures, unions and enumerated types, an incomplete structure, a
+`char *` holding address 0, the exemptions of a conversion from `void *`
+and of one adding `const` (the identity cast and the implicit
+qualifier-only conversion are covered by SemTestsSmallGaps and
+SemTestsQualCmp; here only a cast removing `const` is checked and the
+implicit one is not), a pointer into an object, and the redex rule's use
+of the acting unit's table.
 `VerifiedCC/C/SemTestsCompoundCall.lean` covers compound assignment
 after a call (*Compound assignment after a call*): the read of the left
 operand comes after the calls of the right operand, internal, external

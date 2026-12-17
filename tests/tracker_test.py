@@ -258,7 +258,7 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
       and gen.classify("slice.conv", "a conversion from 'pointer to char' to 'pointer to a structure or union "
                        "type', from a pointer other than 'void *', to a structure or union of a stricter "
                        "alignment (1 below 4), is outside the slice (see Slice.checkCompCast; for an address known "
-                       "to be suitably aligned, convert through 'void *')",
+                       "to be suitably aligned, converting through 'void *' clears this alignment refusal)",
                        rules) == "bounds"
       and gen.classify("slice.conv", "a pointer-to-pointer conversion from 'pointer to int' to 'pointer to "
                        "function' is outside the slice (only between pointer types of the slice, 'void *' "

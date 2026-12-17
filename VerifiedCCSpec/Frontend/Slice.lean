@@ -2441,12 +2441,13 @@ or to an array of them, from a pointer to an object type other than
 `void` whose alignment (`srcAlign`) is less than the structure's or
 union's (its table entry; an incomplete one asks 1, `C.ptrAlign`) is
 refused (decision 72, as `checkBackCast` does for the scalars). The
-check compares pointee type alignments only: it cannot show the value
-aligned for the stricter type, and `C.Conv.ptrToPtr` judges the value's
-alignment in every consistent placement, so it refuses the misaligned
-values (undefined in C17 too) and the aligned ones alike; refusing an
-aligned round trip (`(struct S *)(char *)sp` for a suitably aligned
-`sp`, which C17 6.3.2.3p7 defines) is conservative (issue #361). A conversion
+check compares pointee type alignments only (the destination's
+`compAlign`, the source's `srcAlign`): it cannot show the value aligned
+for the stricter type, and `C.Conv.ptrToPtr` judges the value's
+alignment, so it refuses the conversion whatever the value. For a
+suitably aligned value (`(struct S *)(char *)sp` for an aligned `sp`),
+whose round trip C17 6.3.2.3p7 defines, the refusal is conservative
+(issue #361). A conversion
 from a source at least as aligned (`(struct base *)dp`), or from `void
 *`, which `C.Conv.ptrToPtr` checks for no alignment (`fromVoidPtr`),
 passes this check; it may still be refused by `checkBackCast` (`(union
@@ -2463,7 +2464,7 @@ def checkCompCast (cs : Array Composite) (loc : SrcPos) (ty : QualType) : ExprNo
         let da := (VerifiedCC.C.compAlign cs c).getD 1
         if s.ty != .void && sa < da then
           reject "slice.conv" loc
-            s!"a conversion from '{QualType.show e.ty}' to '{QualType.show ty}', from a pointer other than 'void *', to a structure or union of a stricter alignment ({sa} below {da}), is outside the slice (see Slice.checkCompCast; for an address known to be suitably aligned, convert through 'void *')"
+            s!"a conversion from '{QualType.show e.ty}' to '{QualType.show ty}', from a pointer other than 'void *', to a structure or union of a stricter alignment ({sa} below {da}), is outside the slice (see Slice.checkCompCast; for an address known to be suitably aligned, converting through 'void *' clears this alignment refusal)"
         else ok
       | none => ok
     | _, _ => ok

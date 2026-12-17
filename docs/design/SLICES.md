@@ -788,16 +788,19 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   `(struct S *)(char *)sp`, `(struct hdr *)bytes` for an `unsigned char
   *bytes` (tests/intake/reject/struct-char-roundtrip.c,
   struct-from-bytes.c). The check compares the pointee types'
-  alignments, not the value's: `Conv.ptrToPtr` checks the value's
-  alignment for the destination (`C.ptrAlign`), which the intake cannot
-  show, so it refuses both a misaligned value (undefined in C17 too,
-  6.3.2.3p7) and a suitably aligned one, whose round trip through the
-  less aligned type C17 defines: that refusal is conservative (issue
-  #361). Going through `void *` removes this refusal (it is sound only
+  alignments (the destination's `compAlign` from the unit's table, the
+  source's `srcAlign` from its own layout), not the value's:
+  `Conv.ptrToPtr` checks the value's alignment for the destination
+  (`C.ptrAlign`), which the intake cannot show, so it refuses the
+  conversion whatever the value's history. For a suitably aligned value,
+  whose round trip through the less aligned type C17 6.3.2.3p7 defines,
+  the refusal is conservative (issue #361); the case of a misaligned
+  original is discussed with the scalar check above. Going through `void *` removes this refusal (it is sound only
   for an address known to be suitably aligned), though the conversion
   must still pass `Slice.checkBackCast` (`(struct S *)(void *)&x` for an
   `int x` is refused there). An incomplete destination counts as alignment 1
-  (as in `C.ptrAlign`: admitted), an incomplete source pointee as 1
+  (as in `C.ptrAlign`: it passes this check, and the conversion is
+  admitted if `checkBackCast` admits it too), an incomplete source pointee as 1
   (conservative: refused when the destination's alignment exceeds 1;
   `(struct B *)p` for a `struct O *p` and a `struct B { char c; }` is
   in); `(struct base *)dp` for a `struct derived *dp`

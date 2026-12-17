@@ -39,7 +39,12 @@ caller may pass (`OfAbi.ptr` checks no alignment; SemTestsR4
   (`blk_struct_conv_ok`, `blk_struct_conv_ub`, `red_blk_struct_conv_ub`);
 * the redex rule passes the activation's unit, unit 1 after a decoy unit
   0 whose entry 0 has alignment 1: `red_struct_conv_no_step`,
-  `red_struct_conv_ub`, `red_struct_conv_step`.
+  `red_struct_conv_ub`, `red_struct_conv_step`, and in unit 0
+  `red_decoy_conv_step`; a cast removing `const` is checked
+  (`qual_cast_no_step`), the implicit conversion of a comparison is not
+  (`qual_implicit_step`);
+* positives that pin no more than the alignment: `struct_arr_conv_ok`,
+  `vla_conv_ok`; a GNU-aligned structure (`aligned_struct_conv`).
 -/
 
 namespace VerifiedCC.C.SemTestsConvAlign
@@ -79,6 +84,12 @@ def compC : Composite :=
   { tag := some "C", isUnion := false, size := 1, align := 1, complete := true,
     hasFlexibleArray := false, packed := false,
     members := #[{ name := some "c", type := charQT, offset := 0, align := 1 }] }
+/-- `struct __attribute__((aligned(16))) A16 { int x; }` (GNU): its
+table entry records alignment 16, more than its member's 4. -/
+def compA16 : Composite :=
+  { tag := some "A16", isUnion := false, size := 16, align := 16, complete := true,
+    hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "x", type := intTy, offset := 0, align := 4 }] }
 /-- `enum E { A, B }`, compatible with `unsigned int`. -/
 def enumE : EnumInfo :=
   { tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0), ("B", 1)],
@@ -90,10 +101,10 @@ def enumF : EnumInfo :=
     complete := true }
 
 /-- The unit: `struct S` is entry 0, `union U` 1, `struct I` 2, `struct
-S2` 3; `enum E` is entry 0, `enum F` 1. -/
+S2` 3, `struct A16` 4; `enum E` is entry 0, `enum F` 1. -/
 def unitCA : Program where
   target := "x86_64-linux"
-  composites := #[compS, compU, compI, compS2]
+  composites := #[compS, compU, compI, compS2, compA16]
   enums := #[enumE, enumF]
   strings := #[]
   globals := #[]
@@ -113,6 +124,7 @@ def iQT : QualType := .mk (.composite 2) {} none
 def eQT : QualType := .mk (.enum 0) {} none
 def fQT : QualType := .mk (.enum 1) {} none
 def s2QT : QualType := .mk (.composite 3) {} none
+def a16SQT : QualType := .mk (.composite 4) {} none
 /-- `A` for `typedef int A __attribute__((aligned(16)))`. -/
 def a16QT : QualType := .mk (.int .int) { align := 16 } none
 def vla (e : QualType) : QualType := .mk (.array e (.variable "n")) {} none
@@ -141,6 +153,11 @@ theorem struct_conv_ok : CharTo sQT 4 Mem.empty.bumpAmb (.ptr (.addr 4)) :=
 
 theorem struct_conv_ub (m' : Mem) (v : Val) : ¬ CharTo sQT 2 m' v := by no_conv
 
+/-- `struct A16` asks its table entry's alignment, 16, not its member's. -/
+theorem aligned_struct_conv (m' : Mem) (v : Val) :
+    ¬ CharTo a16SQT 8 m' v ∧ CharTo a16SQT 16 Mem.empty.bumpAmb (.ptr (.addr 16)) :=
+  ⟨by no_conv, .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+
 /-- `struct S2` asks its alignment, 4, not its size, 8. -/
 theorem struct_size_conv_ok : CharTo s2QT 4 Mem.empty.bumpAmb (.ptr (.addr 4)) :=
   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))
@@ -158,6 +175,13 @@ theorem union_conv_ub (m' : Mem) (v : Val) : ¬ CharTo uQT 4 m' v := by no_conv
 /-- `struct S (*)[2]`: the element's alignment. -/
 theorem struct_arr_conv_ub (m' : Mem) (v : Val) :
     ¬ CharTo (.mk (.array sQT (.fixed 2)) {} none) 2 m' v := by no_conv
+
+/-- ... and no more: `struct S`'s 4 does, at fixed and unknown lengths. -/
+theorem struct_arr_conv_ok :
+    CharTo (.mk (.array sQT (.fixed 2)) {} none) 4 Mem.empty.bumpAmb (.ptr (.addr 4)) ∧
+      CharTo (.mk (.array (.mk (.array sQT (.fixed 2)) {} none) .incomplete) {} none) 4 Mem.empty.bumpAmb (.ptr (.addr 4)) :=
+  ⟨.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide)),
+   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
 
 /-- `struct S (*)[][2]`, `struct S (*)[n][2]`: the innermost element's,
 through an unknown and a run-time length. -/
@@ -211,6 +235,16 @@ theorem vla_union_conv_ub (m' : Mem) (v : Val) : ¬ CharTo (vla uQT) 4 m' v := b
 
 theorem vla_enum_conv_ub (m' : Mem) (v : Val) : ¬ CharTo (vla eQT) 2 m' v := by no_conv
 
+/-- ... and no more: the element's own alignment does, whatever the length. -/
+theorem vla_conv_ok :
+    CharTo (vla sQT) 4 Mem.empty.bumpAmb (.ptr (.addr 4)) ∧ CharTo (vla eQT) 4 Mem.empty.bumpAmb (.ptr (.addr 4)) ∧
+      CharTo (vla uQT) 8 Mem.empty.bumpAmb (.ptr (.addr 8)) ∧
+      CharTo (vla (.mk (.array sQT (.fixed 2)) {} none)) 4 Mem.empty.bumpAmb (.ptr (.addr 4)) :=
+  ⟨.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide)),
+   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide)),
+   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide)),
+   .ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide))⟩
+
 /-! ### An incomplete structure -/
 
 /-- A pointer to a structure incomplete in its unit asks no alignment
@@ -235,9 +269,9 @@ theorem exempt_conv_ok :
 
 /-! ### A pointer into an object -/
 
-/-- `struct S s;` as block 0 (8 bytes, aligned to 4): `(struct S *)(char
-*)&s` converts, `(struct S *)((char *)&s + 1)` does not (in the placement
-at 8, it is at 9). -/
+/-- `struct S a[2];` as block 0 (8 bytes, two `struct S`, aligned to 4):
+`(struct S *)(char *)a` converts, `(struct S *)((char *)a + 1)` does not
+(in the placement at 8, it is at 9). -/
 theorem blk_struct_conv_ok :
     Conv T unitCA intObj .pointerToPointer (.pointer charQT) (.pointer sQT) (.ptr (.blk 0 0)) intObj (.ptr (.blk 0 0)) :=
   .ptrToPtr rfl (.inr (.inr (by
@@ -274,19 +308,53 @@ theorem red_struct_conv_no_step : ¬ ∃ r' m', Red ctxCA (castS 2) Mem.empty.bu
 redex of the slice with no step (`RedWrong`, so `Step.exprUB`), even if
 its result is discarded. -/
 theorem red_struct_conv_ub : RedWrong ctxCA (castS 2) Mem.empty.bumpAmb :=
-  .inl ⟨⟨by simp [RExpr.done], by simp only [castS, RedInSlice, NodeInSlice, ConvInSlice]; exact ⟨⟨_, rfl⟩, _, rfl⟩⟩, red_struct_conv_no_step⟩
+  .inl ⟨⟨by simp [RExpr.done], by simp only [NodeInSlice, ConvInSlice]; exact ⟨⟨_, rfl⟩, _, rfl⟩⟩, red_struct_conv_no_step⟩
 
 /-- `(struct S *)((char *)&s + 1)` as a redex: undefined, with no step. -/
 def castB (off : Nat) : RExpr :=
   .op (.conv .pointerToPointer (rv (.pointer charQT)) true false) (qt (.pointer sQT)) [.val (.ptr (.blk 0 off)) []]
 
 theorem red_blk_struct_conv_ub : RedWrong ctxCA (castB 1) intObj := by
-  refine .inl ⟨⟨by simp [RExpr.done], by simp only [castB, RedInSlice, NodeInSlice, ConvInSlice]; exact ⟨⟨_, rfl⟩, _, rfl⟩⟩, ?_⟩
+  refine .inl ⟨⟨by simp [RExpr.done], by simp only [NodeInSlice, ConvInSlice]; exact ⟨⟨_, rfl⟩, _, rfl⟩⟩, ?_⟩
   rintro ⟨r', m', h⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => exact blk_struct_conv_ub _ _ hc
   | convEnumFlt _ hs => cases hs
+
+/-- The same redex in unit 0, the decoy, whose entry 0 has alignment 1:
+it steps at address 2, where unit 1's has none. -/
+def ctxDecoy : Ctx := ⟨LCA, Act.start 0 default default⟩
+
+theorem red_decoy_conv_step : Red ctxDecoy (castS 2) Mem.empty.bumpAmb (.val (.ptr (.addr 2)) []) Mem.empty.bumpAmb :=
+  .conv (.ptrToPtr rfl (.inr (.inr fun _ _ => by simp only [Mem.norm, Mem.locOf]; decide)))
+
+/-- `(struct S *)cp` for a `const struct S *cp` at address 2: a cast
+that removes a qualifier is checked (C17 6.3.2.3p7), so it has no step;
+the implicit operand conversion of `p == cp` (`Red.convQualImplicit`,
+6.5.9p2) steps. -/
+def castCS (cst : Bool) : RExpr :=
+  .op (.conv .pointerToPointer (rv (.pointer (.mk (.composite 0) { const := true } none))) cst false)
+    (qt (.pointer sQT)) [.val (.ptr (.addr 2)) []]
+
+theorem qual_cast_no_step : ¬ ∃ r' m', Red ctxCA (castCS true) Mem.empty.bumpAmb r' m' := by
+  rintro ⟨r', m', h⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | conv hc =>
+    cases hc with
+    | ptrToPtr hdst hal =>
+      cases hdst
+      rcases hal with hv | hv | hal
+      · cases hv
+      · exact absurd hv (by decide)
+      have := hal (fun _ => 8) ⟨fun _ _ h => (nomatch h), fun _ _ _ _ _ h => (nomatch h), fun _ h => (nomatch h)⟩
+      exact absurd this (by decide)
+    | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+  | convEnumFlt _ hs => cases hs
+
+theorem qual_implicit_step : Red ctxCA (castCS false) Mem.empty.bumpAmb (.val (.ptr (.addr 2)) []) Mem.empty.bumpAmb :=
+  .convQualImplicit rfl
 
 theorem red_struct_conv_step : Red ctxCA (castS 4) Mem.empty.bumpAmb (.val (.ptr (.addr 4)) []) Mem.empty.bumpAmb :=
   .conv struct_conv_ok

@@ -3,9 +3,12 @@
    alignment. C17 6.3.2.3p7 makes it undefined when the address is not
    suitably aligned; the intake compares only the pointee types'
    alignments, so it is refused (Slice.checkCompCast). Converting through
-   void * removes this refusal but does not make a misaligned address
-   valid: only for bytes known to point to a suitably aligned struct hdr
-   object is ((struct hdr *)(void *)bytes)->len defined.
+   void * clears this alignment refusal but does not make a misaligned
+   address valid: only for bytes known to point to a live, suitably
+   aligned struct hdr object is
+     struct hdr *h = (struct hdr *)(void *)bytes; return h->len;
+   defined (the slice admits this form; the inline
+   ((struct hdr *)(void *)bytes)->len is refused as slice.pun).
    expect: slice.conv */
 struct hdr { int len; int kind; };
 unsigned char *bytes;
