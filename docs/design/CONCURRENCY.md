@@ -1640,12 +1640,20 @@ harness checks it at startup.
   against its own generation instead: bytes equal to the current
   generation's (a same-value write, or a restore of the completed
   bytes) continue that generation with `fresh = false`, so the
-  redundant write leaves no trace in the labels; `ONCE_FLAG_INIT` bytes
-  over a completed or claimed generation are a representation mismatch
-  (item 3 above) and `wrong`; any other bytes are a mismatch too. A test
-  restores a completed flag's bytes with an ordinary write and calls
-  `call_once` again, and checks that the initialiser does not run
-  again. So a mutex destroyed and
+  redundant write leaves no trace in the labels. **A program write of
+  `ONCE_FLAG_INIT` bytes is a reinitialisation**, told apart from stale
+  initial bytes by its write: the supplying write is the program's
+  ordinary write, not the environment's history. Over a completed
+  generation with no waiter left, and ordered after its completion, it
+  starts a new generation (`fresh = true`), so the next `call_once` runs
+  the initialiser again, as the pinned glibc does (observed:
+  assigning the value of a separate `ONCE_FLAG_INIT` flag after a
+  completed call reruns the initialiser). Over a claimed generation, or
+  unordered with the completion, it is a representation mismatch
+  (item 3 above) and `wrong`, and so are any other bytes. Tests restore
+  a completed flag's bytes with an ordinary write and check that the
+  initialiser does not run again, and assign a fresh `ONCE_FLAG_INIT`
+  flag's value after a completed call and check that it does. So a mutex destroyed and
   initialised again in the same storage, without the C object's
   lifetime ending, has a new key, and inherits none of the old
   initialisation's releases. The same holds for a new mutex at the
@@ -2369,7 +2377,12 @@ thread is started". So:
   happens-before edge. **The library's accesses to a private slot are
   recorded where they happen**, by an operation of their own,
   `EnvOp.tlsPriv a n rw` (C2e): a read or write of a private slot of the
-  acting thread, placed in the contract's operation list at the point
+  acting thread, **with its bytes** (for a write, the bytes written, so
+  `rw` is `.read` or `.write bs`), which the contract checks like any
+  operation's payload. So after an overflowing `strtol` a target write
+  of the wrong value has a different label from the source's write of
+  `ERANGE`, and a test checks that such a write is rejected, not only
+  that silent scribbles are. The operation is placed in the contract's operation list at the point
   the library makes it, which takes no part in race detection while
   the slot is private but leaves a record with the acting thread's
   clock at that point (contracts cannot read clocks, so the record
@@ -5414,10 +5427,14 @@ resolver can return an address that no linked unit names, and
 `AbiMatch` relates a named source call to the target by
 `X.addr f = some pc`. So C4c gives the ordinary foreign-call boundary
 an address form: the target's call to an address outside the units'
-code is a call-out at that address (before decision 50:b's switch, an
-`extCall` at an address; after it, `callOut` reports the address), and
-the match compares the source call's address with the target's PC,
-in place of the name. Nothing in it is specific to `libatomic`: no
+code is a call-out at that address, and the match compares the source
+call's address with the target's PC, in place of the name. **This path
+needs decision 50:b's switch**: today's `Open.Step.extCall` takes the
+argument slots and the result slot from `I.ext`, which has no entry for
+an address no unit names, so the target could not build the typed call
+and return labels. After the switch, `callOut` and `extRet` carry raw
+registers, and the address form uses them. C4c's address-matched
+foreign call therefore lands after ABI-MATCH's PR C (section 9). Nothing in it is specific to `libatomic`: no
 registration of the address and no contract beyond the generic one.
 The environment's operations are under its memory contract,
 each shared access its own step (5.2). **The object accesses of such a
@@ -5455,7 +5472,11 @@ take the address of any of them**: `Intake` extends the flag
 functions' rule below to the fences (`atomic_thread_fence`,
 `atomic_signal_fence`), the sized helpers, the lock-free queries and
 the generic helpers, refusing any use of their names other than as the
-callee of a direct call. Otherwise a unit's own indirect call to
+callee of a direct call. **The check is on the resolved assembler
+symbol**, as 1.2.13's is for the generic helpers, so a declaration
+such as `extern void fence_alias(memory_order)
+__asm__("atomic_thread_fence");` is covered: taking `&fence_alias` is
+refused, and a fixture checks it. Otherwise a unit's own indirect call to
 `atomic_thread_fence`, which C17 defines, would lose its fence. It is
 a completeness gap, listed in `docs/COMPLETENESS.md`. So an indirect call that reaches one of them goes through an
 environment-supplied pointer and is an ordinary foreign call, even when
@@ -6021,8 +6042,15 @@ once, which the per-thread proofs plug into:
    buffer over memory). For an atomic location the view is a lower
    bound in modification order: the target's bytes are those of the
    view's entry or of a later one, so an acquirer reads nothing older.
-   For a non-atomic location, where any later write would race with
-   the acquirer's read, the bytes equal the view's entry. A schedule
+   For a non-atomic location the bound is happens-before: the target's
+   bytes are those of the latest write in the view, or of a source write
+   that it happens before (a write unordered with it races with it, and
+   the source is already `wrong`). So the obligation preserves the
+   published write without equating it to the current overlay. A
+   plain-memory counterpart of the schedule below has A write `x = 1`
+   and release a flag, B acquire it, write `x = 2` and drain, and A then
+   release-store an unrelated flag: A's view has `1`, its overlay shows
+   `2`, and the obligation holds. A schedule
    has A relaxed-store `x = 1`, B read it and relaxed-store `x = 2`,
    B's store drain, and A then release-store to an unrelated `y`: A's
    view names `1`, its target overlay shows `2`, and the obligation
@@ -6392,7 +6420,7 @@ base. Arrows show what each depends on.
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |
 | **C4b** | fences and `seq_cst` (3.5–3.6) | yes | C4a |
-| **C4c** | the environment's atomic operations (the widths 1.2.13 accepts for `libatomic`: exact-width and over 16 bytes) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, every call to the four generic symbols, exact-width ones included, and so the lock path (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the lock path and the generic forms |
+| **C4c** | the environment's atomic operations (the widths 1.2.13 accepts for `libatomic`: exact-width and over 16 bytes) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its lift (2.5); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once kim-em/lean-c-frontend#228 reports sites**, every call to the four generic symbols, exact-width ones included, and so the lock path (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the lock path and the generic forms; ABI-MATCH's PR C (decision 50:b's switch) for the address-matched foreign call (6.2) |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) and runtime-order helpers (R11) | no | C4b, C4c, the frontend request of section 11 for R11 (and R10 under D13 (b)) |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
 | **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions | yes | C1, C2e (parallel with C4); C2 for the volatile part, which reuses its checked `xchg` write-event case |

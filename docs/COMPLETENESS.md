@@ -92,10 +92,20 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   `pthread_mutex_*` contracts cover only the remaining attributes;
 * a completeness gap of the concurrency profile (milestone 10,
   docs/design/CONCURRENCY.md, 6.2): `Intake` will refuse taking the
-  address of the `<stdatomic.h>` fence, flag and lock-free functions and
-  of the `libatomic` entry points (any use of their names other than as
-  the callee of a direct call), which C17 allows for the library
-  functions (7.1.4p1), so that a call to one of them is always direct;
+  address of the `<stdatomic.h>` fence and flag functions
+  (`atomic_thread_fence`, `atomic_signal_fence`, `atomic_flag_*`), which
+  C17 allows for library functions (7.1.4p1). Taking the address of the
+  generic functions, `atomic_is_lock_free` among them, is not a gap:
+  7.17.1p6 makes suppressing their macros undefined. The same refusal
+  for the `libatomic` entry points is a restriction on GNU symbols that
+  C17 does not define. With it, every call from the units to one of
+  these entry points is direct; calls through environment-supplied
+  addresses remain, under the generic foreign-call contract. Lifting
+  the refusal needs a separate follow-up that models a unit's own
+  indirect calls by the pointer's provenance: a pointer the unit took
+  from a named entry point keeps that entry point's contract through an
+  indirect call, on both sides, while a pointer the environment supplied
+  stays an ordinary foreign call;
 * assembler rejection: ruled out by the asm library's checker (row 5);
 * unresolved foreign symbols, multiple definitions, duplicate labels,
   layout errors: `Link.link`'s `LinkError`s, a premise on the link
