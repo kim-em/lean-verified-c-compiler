@@ -5541,6 +5541,9 @@ execution only under these hypotheses, each stated in 3.1:
 - lifetime-end verdicts are lifetime violations, not races (1.2.10);
 - it has no overlap verdict (1.2.6), for the GNU builtins or for an
   unordered change of a union's `_Atomic` member;
+- it accesses no two `_Atomic` members of one union whose types share a
+  history key (1.2.6: they share one history, so a release sequence may
+  cross between them);
 - every library call's **memory accesses are the ones C17 gives it**.
   An execution that takes a documented runtime departure that changes
   a call's accesses is outside the corollary, because a race that C17
