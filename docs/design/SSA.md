@@ -1612,17 +1612,20 @@ settled details:
   register is written twice in a whole function is not a theorem. Tests
   check it on fixtures (`SelectTests.scratchDefs`): across a block
   boundary (`twoF`), through an indirect call and a jump (`callJumpF`),
-  past a value return (`retF`) and through both edges of a branch
-  (`branchF`). A test also checks, on the compiled code, that `selBlock`
-  calls the accumulator version of `selBody` and `selFunc` that of
-  `selBlocks` (a `@[csimp]` lemma applies only to code compiled after
-  it).
+  past a value return (`retF`), through both edges of a branch
+  (`branchF`) and past a copy's chunks (`copyF`). A test also checks,
+  on the compiled code, that `selBlock` calls the accumulator version
+  of `selBody` and `selFunc` that of `selBlocks` (a `@[csimp]` lemma
+  applies only to code compiled after it).
   Fresh scratch registers enlarge the interference graph where many
-  values stay live across many tiles: each fresh register has its own
-  edges to them, where a reused one shared them. On a probe of 64
-  values live across 128 copies of 4 KiB, `lean-cc`'s time and peak
-  memory were unchanged (2.74 s and 374 MB before, 2.78 s and 362 MB
-  after).
+  virtual registers stay live across many tiles: each fresh register
+  has its own edges to them, where a reused one shared them, so the
+  graph grows with the live registers times the function's scratch
+  registers rather than times one tile's. On a probe of 64 call results
+  (temporaries, not C objects, which live in slots) live across 128
+  copies of 4 KiB (65 536 chunks), `compileUnit` goes from 2.5 s to
+  8.4 s and peak memory from 374 MB to 638 MB; the corpus's
+  `compileUnit` total is unchanged (BENCHMARKS.md).
 * The copy rule uses a fresh scratch register per chunk (6.1). The
   copy's chunks, their order and widths are as before, but the fresh
   registers change the allocator's interference, so the code after

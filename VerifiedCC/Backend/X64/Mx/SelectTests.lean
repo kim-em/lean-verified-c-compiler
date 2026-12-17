@@ -421,6 +421,22 @@ def branchF : Cfg.Func :=
 #guard (scratchDefs (selFunc [] branchF)).length = 3
 #guard (scratchDefs (selFunc [] branchF)).Nodup
 
+/-- Scratch past a copy: a 13-byte copy (an 8-byte chunk, then five
+1-byte chunks, each through its own scratch register), then an
+addition. -/
+def copyF : Cfg.Func :=
+  { name := { name := "c" }, sig := { params := [.ptr, .ptr], ret := some .cint },
+    slots := [{ id := 0, size := 8, align := 8 }, { id := 1, size := 8, align := 8 }],
+    params := [(0, .ptr), (1, .ptr)], entry := 0,
+    blocks := [
+      (0, { params := [],
+            body := [.op (.load pt (.slot 0) 8), .op (.load (⟨8⟩ : Temp .ptr) (.slot 1) 8),
+              .op (.copy (.temp pt) (.temp ⟨8⟩) 13), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
+            term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
+
+#guard (scratchDefs (selFunc [] copyF)).length = 7
+#guard (scratchDefs (selFunc [] copyF)).Nodup
+
 /- The compiled code runs the tail-recursive `selBody` and `selBlocks`
 (their `@[csimp]` lemmas), so long bodies and many blocks do not grow the
 native stack: the compiled `selBlock` calls `selBodyImpl` and not
