@@ -46,3 +46,4 @@ producer | # pipefail-ok: the producer writes one short line (#104: exempts the 
   {
     grep -q pat
   }
+printf x 2>&1>/dev/null                # adjacent redirections: the 1 is no descriptor prefix (#206)

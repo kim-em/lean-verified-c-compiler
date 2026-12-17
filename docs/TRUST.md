@@ -684,9 +684,9 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   weaker type, or another compiler, cannot be swapped in, and the
   compiler's link to the driver (*The compiler the theorems are about*
   above). `scripts/main-compiler.txt` is read by `check-axioms.sh`, and
-  by `kernel-check.sh` too for the names of the two equations
-  (`driver-eq`, `emit-eq`) and the modules of `driver` and `exe`, which it
-  adds to the export's roots (#110); the equations' text is
+  by `kernel-check.sh` too, which imports the modules of `driver` and
+  `exe` and adds the two equations (`driver-eq`, `emit-eq`) to the
+  export's declaration roots by name (#110); the equations' text is
   `check-axioms.sh`'s. `scripts/main-statements.txt`
   (the statement definitions, `RefinesStatement` and the others) is read
   by `statement-deps.sh`, which tracks what the statements mean, and by

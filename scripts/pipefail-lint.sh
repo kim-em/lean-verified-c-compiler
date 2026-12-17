@@ -20,8 +20,9 @@
 # comments. The command after a pipe is reported if it is a quiet grep:
 # `grep`, `egrep` or `fgrep`, after assignments, `command` or `env
 # NAME=VALUE...` (also by path, `/usr/bin/env`), given `-q` in any
-# short-option group (anywhere among its words, as GNU grep reads options
-# after operands too; not as the value of `-e` and the like), or
+# short-option group (anywhere among its words, as GNU grep by default
+# reads options after operands too, without POSIXLY_CORRECT; not as the
+# value of `-e` and the like), or
 # `--quiet`/`--silent` or any abbreviation GNU grep resolves to either
 # (`--q`; and `--reg` is --regexp, taking the next word). Words are read
 # as Bash reads them: a descriptor prefix (`2>`) is no word, `"\-q"` keeps
@@ -383,8 +384,10 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin) {
       if (two == "<(" || two == ">(") { use(two "...)"); addc("\001"); pushcode("pst", c == ">"); i += 2; continue }
       # A descriptor prefix (2>, 3<, {fd}<) is no word of the command, and
       # input to another descriptor than 0 leaves stdin on the pipe (#104).
+      # The operand of a redirection (the 1 of 2>&1>f) is none (Codex
+      # round 49 on PR #206).
       fd = ""
-      if (INW[k] && !QW[k] && (W[k] ~ /^[0-9]+$/ || W[k] ~ /^\{[A-Za-z_][A-Za-z_0-9]*\}$/)) { fd = W[k]; W[k] = ""; INW[k] = 0 }
+      if (INW[k] && !QW[k] && RED[k] == "" && (W[k] ~ /^[0-9]+$/ || W[k] ~ /^\{[A-Za-z_][A-Za-z_0-9]*\}$/)) { fd = W[k]; W[k] = ""; INW[k] = 0 }
       endword()
       toin = (fd == "" || fd == "0")
       if (fd != "") use("a " fd c " redirection")

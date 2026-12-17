@@ -2464,7 +2464,9 @@ import re, sys
 # The whole suffix: one ELF note, section .note.vcc.unit, name "VCC",
 # type 1, and exactly descsz bytes of description, then the alignment,
 # and nothing else (Codex round 2 on PR #206).
-ls = open(sys.argv[1]).read().split("\n")
+# newline="": a carriage return is no line break here, as for as (Codex
+# round 49 on PR #206).
+ls = open(sys.argv[1], newline="").read().split("\n")
 head = ["", "\t.section .note.vcc.unit,\"\",@note", "\t.balign 4", "\t.long 4"]
 assert ls[:4] == head, ls[:4]
 # Decimal numbers as the printer writes them, no leading zero (which as

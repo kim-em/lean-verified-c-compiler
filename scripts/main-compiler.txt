@@ -1,7 +1,9 @@
 # The compiler the proved main theorems (scripts/main-proved.txt) are
 # about, and its link to the driver (docs/TRUST.md, *The compiler the
 # theorems are about*). Read by scripts/check-axioms.sh, which passes it to
-# scripts/CheckStatementType.lean. Each key exactly once:
+# scripts/CheckStatementType.lean, and by scripts/kernel-check.sh for the
+# driver-eq and emit-eq names and the driver and exe modules (#110). Each
+# key exactly once:
 #   compiler C          every proved theorem's type is its statement applied to C;
 #   entry E, forget F   C is exactly `fun o p => Except.map F (E o p)`;
 #   driver MODULE D     the driver's compile function;
