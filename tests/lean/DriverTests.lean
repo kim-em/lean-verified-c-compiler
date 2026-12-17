@@ -214,7 +214,7 @@ driver (`Driver/CUnit.lean`, `Driver/Build.lean`). -/
 the file name `path` (`CUnit.tagOf`). -/
 def compiledAs (path src : String) : Option VerifiedCC.Backend.X64.Obj :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
-  | .ok p => (CUnit.compileProgram path (CUnit.tagOf path) VerifiedCC.C.Profile.base .nonPic p).toOption
+  | .ok p => (CUnit.compileProgram path (CUnit.tagOf path) VerifiedCC.C.Profile.base 0 p).toOption
   | .error _ => none
 
 /-- Unit tags are plain labels the asm library accepts (`Opts.TagOk`),
@@ -250,7 +250,7 @@ theorem unique_tag : True := by
 reason, rendered as the intake's, and the summary line. -/
 def rejectionMsg : String :=
   match VerifiedCC.IR.Lc.LowerTests.parse "int f(int a, int b, int c, int d, int e, int g, int h) { return a; }" with
-    | .ok p => match CUnit.compileProgram "s.c" "s" VerifiedCC.C.Profile.base .nonPic p with
+    | .ok p => match CUnit.compileProgram "s.c" "s" VerifiedCC.C.Profile.base 0 p with
       | .error e => e
       | .ok _ => ""
     | .error _ => ""
@@ -445,7 +445,7 @@ def intakeAndCompile (src : String) : Option (Bool × String × Bool × String) 
   match VerifiedCC.IR.Lc.LowerTests.parse src with
   | .ok p =>
     let i := VerifiedCC.Compile.sourceCheck p
-    let c := CUnit.compileProgram "n.c" "n" VerifiedCC.C.Profile.base .nonPic p
+    let c := CUnit.compileProgram "n.c" "n" VerifiedCC.C.Profile.base 0 p
     some (i.toBool, (match i with | .error e => intakeMessage "n.c" e | .ok _ => ""),
       c.toBool, (match c with | .error e => e | .ok _ => ""))
   | .error _ => none
@@ -3331,6 +3331,9 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord
   | some (.error e) => e == "the unit's code model is not the one of its PIE level" | _ => false)
 #guard (match (recSource .pie 3).map Driver.AstRecord.encode with
   | some (.error e) => e == "the PIE level is not 0, 1 or 2" | _ => false)
+-- The range before the model: level 3 with `.nonPic` gets the level's diagnostic.
+#guard (match (recSource .nonPic 3).map Driver.AstRecord.encode with
+  | some (.error e) => e == "the PIE level is not 0, 1 or 2" | _ => false)
 -- and a unit record of another PIE level.
 #guard (match (recSource .pie 2).map (fun s => Driver.AstRecord.encode { s with note := { s.note with pie := 1 } }) with
   | some (.error e) => e == "the unit record's PIE level is not the compile's" | _ => false)
@@ -3342,6 +3345,16 @@ def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) : Option Driver.AstRecord
       let id ← Driver.AstRecord.identity j
       return (cg.render, sp.render, (id.splitOn "\"codeModel\":\"pie\"").length) : Except String _).toOption
         == some ("2", "2", 2)
+  | _ => false)
+-- `.nonPic` at level 0 is written too.
+#guard (match (recSource .nonPic 0).map Driver.AstRecord.encode with
+  | some (.ok r) => (do
+      let j ← LeanCFrontend.Json.parse r
+      let cg ← Driver.AstRecord.field j ["config", "codegen", "pie"]
+      let sp ← Driver.AstRecord.field j ["source", "pie"]
+      let id ← Driver.AstRecord.identity j
+      return (cg.render, sp.render, (id.splitOn "\"codeModel\":\"nonPic\"").length) : Except String _).toOption
+        == some ("0", "0", 2)
   | _ => false)
 -- The driver's code model of each PIE level.
 #guard Driver.CUnit.codeModelOf 0 == .nonPic && Driver.CUnit.codeModelOf 1 == .pie && Driver.CUnit.codeModelOf 2 == .pie

@@ -846,16 +846,16 @@ theorem push_ok {E : ECtx} (hP : Placed E) {d : MachineData} {sp : Nat} (hsp : (
 
 theorem frameBase_mod16 (sp : Nat) : Bridge.Flat.frameBase sp % 16 = 0 := Nat.mul_mod_left _ _
 
-theorem mx_findDef_none {P : List Mx.Unit} {s : C.Sym} (h : Mx.findDef P s = none) {u : Nat} {un : Mx.Unit}
-    {fn : Mx.Func} (hu : P[u]? = some un) (hf : fn ∈ un.funcs) : Cfg.symOfRef u fn.name ≠ s := by
-  intro he
-  unfold Mx.findDef at h
-  have hm : (u, fn) ∈ Mx.funcsOf P := by
-    unfold Mx.funcsOf
-    refine List.mem_flatMap.mpr ⟨(un, u), ?_, List.mem_map.mpr ⟨fn, hf, rfl⟩⟩
-    rw [List.mem_zipIdx_iff_getElem?]; simpa using hu
-  have := List.find?_eq_none.mp h _ hm
-  simp [he] at this
+/-- No function a unit defines has the symbol `s` that `Mx.findDef` finds
+no definition of. -/
+theorem findDef_none {P : List Mx.Unit} {s : C.Sym} (h : Mx.findDef P s = none) :
+    ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), P[u]? = some un → f ∈ un.funcs → Cfg.symOfRef u f.name ≠ s := by
+  intro u un f hu hf heq
+  have hmem : (u, f) ∈ Mx.funcsOf P := by
+    simp only [Mx.funcsOf, List.mem_flatMap, List.mem_map]
+    exact ⟨(un, u), List.mem_zipIdx_iff_getElem?.mpr (by simpa using hu), f, hf, rfl⟩
+  have := List.find?_eq_none.mp h _ hmem
+  simp [heq] at this
 
 /-- **A direct call of an external function no unit defines uses its
 name** (`callLabel`: no alias). -/
@@ -871,7 +871,7 @@ theorem callLabel_foreign {E : ECtx} {u : Nat} {f : SymRef} (h : Mx.findDirect E
       have hm := hc.2
       rw [ECtx.fns_of hU] at hm
       obtain ⟨f', hget, hname⟩ := funcNames_idxOf hm
-      exact absurd (by rw [hname]) (mx_findDef_none h hU (List.mem_of_getElem? hget))
+      exact absurd (by rw [hname]) (findDef_none h _ _ _ hU (List.mem_of_getElem? hget))
   · simp [symLabel, hint]
 
 /-- **An import call's effect** (`ev_call_direct`'s foreign case): a

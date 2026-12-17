@@ -260,6 +260,17 @@ open("huge.rec","w").write(s.replace("\"version\":1,", "\"version\":1e1000000000
 else fail "mismatch: the huge-exponent fixture"; fi
 refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
 refused_by "a fractional PIE level in codegen" "the record's PIE level is not 0, 1 or 2" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = r["config"]["codegen"]["pie"] + 0.5'
+refused_by "PIE level 3 in codegen" "the record's PIE level is not 0, 1 or 2" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["pie"] = 3'
+# Each level's record, explicitly (not the host default's): both of its
+# levels are the flag's, and the record checks against its object.
+for lv in "-fno-pie:0" "-fpie:1" "-fPIE:2"; do
+  fl=${lv%%:*}; n=${lv##*:}
+  if "$cc" "$fl" -c fnv1a.c -o lv$n.o -fvcc-ast-record=lv$n.rec > fp.log 2>&1 && [ -s lv$n.rec ] &&
+     py "import json; r = json.load(open('lv$n.rec')); assert r['config']['codegen']['pie'] == $n and r['source']['pie'] == $n, (r['config']['codegen']['pie'], r['source']['pie'])" &&
+     "$cc" --check-ast-record=lv$n.rec lv$n.o > r.log 2>&1 && has "matches lv$n.o" < r.log; then
+    pass "check: a $fl record (both levels $n) and its object"
+  else fail "check: a $fl record ($(tail -2 fp.log r.log))"; fi
+done
 # Another supported level in codegen with the same code model and
 # assembly (a -fpie record, its level 1 made 2): check 7 refuses it.
 if "$cc" -fpie -c fnv1a.c -o fpie.o -fvcc-ast-record=fpie.rec > fp.log 2>&1 && [ -s fpie.rec ]; then

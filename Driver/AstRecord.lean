@@ -138,10 +138,10 @@ def intakeInputsJson (sys : Std.HashSet String) : Json :=
 /-- **The record** of a unit compiled from C source, as JSON. -/
 def toJson (s : Source) : Except String Json := do
   -- The record names the code model by the PIE level (`identity`).
-  unless s.opts.codeModel == CUnit.codeModelOf s.pieLevel do
-    throw "the unit's code model is not the one of its PIE level"
   unless s.pieLevel ≤ 2 do
     throw "the PIE level is not 0, 1 or 2"
+  unless s.opts.codeModel == CUnit.codeModelOf s.pieLevel do
+    throw "the unit's code model is not the one of its PIE level"
   unless s.note.pie == s.pieLevel do
     throw "the unit record's PIE level is not the compile's"
   let elaborated ← (Ast.JsonCodec.encodeChecked s.intake.elaborated).mapError
@@ -347,7 +347,7 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc compiles under"
   let pie ← pieLevelOf j
-  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie) q
+  let ob ← CUnit.compileProgram "the record's unit" tag prof pie q
   let asm := ob.asm.print
   ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
     "the record's unit compiles to other assembly than the record names"

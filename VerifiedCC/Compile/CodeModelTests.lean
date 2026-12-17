@@ -58,12 +58,23 @@ label. -/
 def body (ls : List String) (l : String) : List String :=
   ((ls.dropWhile (· != l)).drop 1).takeWhile (fun x => !x.endsWith "_end:")
 
+/-- Whether `l` (with or without its colon) is an alias label of the unit
+tagged `tag`: `.Lv<tag>_<n>_a` for a function index `n`. -/
+def isAliasOf (tag l : String) : Bool :=
+  let cs := l.toList
+  let cs := if cs.getLast? == some ':' then cs.dropLast else cs
+  let pre := s!".Lv{tag}_".toList
+  let n := (cs.drop pre.length).dropLast.dropLast
+  cs.take pre.length == pre && cs.drop (pre.length + n.length) == ['_', 'a'] && !n.isEmpty && n.all Char.isDigit
+
 /-- The calls in the body of the function whose symbol label is `l`, sorted. -/
 def callsOf (ls : List String) (l : String) : List String :=
   ((body ls l).filter (·.startsWith "\tcall")).mergeSort (· ≤ ·)
 
 -- PIC: exactly `g` and `f` get aliases, each just before its label; `st` does not.
-#guard (labels (asmOf .pic)).filter (·.endsWith "_a:") == [".Lvu1_1_a:", ".Lvu1_2_a:"]
+#guard (labels (asmOf .pic)).filter (isAliasOf "u1") == [".Lvu1_1_a:", ".Lvu1_2_a:"]
+#guard !(labels (asmOf .pic)).any (fun l => l.startsWith ".Lv" && l.endsWith "_a:" && !isAliasOf "u1" l)
+#guard isAliasOf "u1" ".Lvu1_12_a:" && !isAliasOf "u1" "work_a:" && !isAliasOf "u2" ".Lvu20_1_a"
 #guard from2 (asmOf .pic) ".Lvu1_1_a:" == [".Lvu1_1_a:", "g:"]
 #guard from2 (asmOf .pic) ".Lvu1_2_a:" == [".Lvu1_2_a:", "f:"]
 #guard !(asmOf .pic).contains ".Lvu1_0_a:"
@@ -76,7 +87,7 @@ def callsOf (ls : List String) (l : String) : List String :=
 
 -- Non-PIC and PIE: the same text, no alias, and `f` calls `g` by name.
 #guard asmOf .nonPic == asmOf .pie
-#guard !(labels (asmOf .pie)).any (·.endsWith "_a:")
+#guard !(labels (asmOf .pie)).any (fun l => l.startsWith ".Lv" && l.endsWith "_a:")
 #guard callsOf (asmOf .pie) "f:" == ["\tcall g", "\tcall imp", "\tcall u1.st"]
 
 /-- Mutual recursion: `a`, declared first, is function 0 and `b` function
@@ -144,7 +155,7 @@ def startC (withImp : Bool) : Component where
 /-- The label of a direct call `call l`, and `"?"` for a call of another
 form (which the tests refuse: it has no placed target). -/
 def callTarget? : Kraken.Directive _root_.Instr ConstExpr → Option String
-  | .instr (.regular _ _ (.call (.rel (.sub (.label l) .after_current_instruction)) _) _) => some l
+  | .instr (.regular .W64 .W64 (.call (.rel (.sub (.label l) .after_current_instruction)) false) false) => some l
   | .instr (.regular _ _ (.call _ _) _) => some "?"
   | _ => none
 
@@ -189,11 +200,25 @@ def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
   unless a == b do throwError m!"got {repr a}, want {repr b}"
 
 /-- The calls in the code from label `lo` to label `hi`, as their labels
-and targets, sorted by label. -/
+and targets, sorted by label (a range not strictly ordered, or a label
+missing, gives a call no expectation lists). -/
 def callsIn (L : Linked) (lo hi : String) : List (String × Option Nat) :=
   match Open.addrNat L lo, Open.addrNat L hi with
-  | some a, some b => ((calls L).filter (fun c => a ≤ c.1 && c.1 < b)).map (·.2) |>.mergeSort (·.1 ≤ ·.1)
+  | some a, some b =>
+    if a < b then ((calls L).filter (fun c => a ≤ c.1 && c.1 < b)).map (·.2) |>.mergeSort (·.1 ≤ ·.1)
+    else [("bad range", none)]
   | _, _ => [("missing", none)]
+
+/-- The ranges `common` checks the calls of: `u1`'s functions. -/
+def u1Ranges : List (String × String) := [("f", ".Lvu1_2_end"), ("g", ".Lvu1_1_end"), ("u1.st", ".Lvu1_0_end")]
+
+/-- The ranges of `u2`'s functions. -/
+def u2Ranges : List (String × String) := [("imp", ".Lvu2_1_end"), ("k", ".Lvu2_2_end"), ("u2.s2", ".Lvu2_0_end")]
+
+open Lean Elab Tactic in
+/-- Every call of the linked program is in one of the ranges `rs`. -/
+def accounted (L : Linked) (rs : List (String × String)) : TacticM Unit :=
+  expectEq ((rs.map fun (lo, hi) => (callsIn L lo hi).length).sum) (calls L).length
 
 open Lean Elab Tactic in
 /-- The checks common to the three links: no `.Lv` label public or
@@ -226,6 +251,7 @@ theorem pic_pic_link : True := by
       expectEq (callsIn L "imp" ".Lvu2_1_end") [("g", A "g"), ("u2.s2", A "u2.s2")]
       expectEq (callsIn L "k" ".Lvu2_2_end") [(".Lvu2_1_a", A "imp")]
       expectEq (callsIn L "u2.s2" ".Lvu2_0_end") []
+      accounted L (u1Ranges ++ u2Ranges)
   trivial
 
 /-- The second unit non-PIC: it defines no alias, `k` calls `imp` by name,
@@ -238,10 +264,12 @@ theorem pic_nonPic_link : True := by
     | .ok L =>
       let A := Open.addrNat L
       common L ds (A "imp")
-      expectEq ((progLabels L).any (fun l => l.startsWith ".Lvu2" && l.endsWith "_a")) false
+      expectEq ((progLabels L).any (isAliasOf "u2")) false
       expectEq ((A "imp").any (fun a => 0x402000 ≤ a && a < 0x403000)) true
       expectEq (callsIn L "imp" ".Lvu2_1_end") [("g", A "g"), ("u2.s2", A "u2.s2")]
       expectEq (callsIn L "k" ".Lvu2_2_end") [("imp", A "imp")]
+      expectEq (callsIn L "u2.s2" ".Lvu2_0_end") []
+      accounted L (u1Ranges ++ u2Ranges)
   trivial
 
 /-- `imp` foreign, and a weak foreign `g` before `u1`: `f`'s call of `imp`
@@ -258,6 +286,7 @@ theorem pic_foreign_link : True := by
       expectEq (ds.filter (·.name == "g")).length 1
       expectEq (ds.any (fun d => d.name == "g" && d.weak)) false
       expectEq (L.exported.contains "imp") false
+      accounted L u1Ranges
   trivial
 
 end VerifiedCC.Compile.CodeModelTests

@@ -365,7 +365,7 @@ asks of the backend:
 |---|---|
 | `optLevel` | run no optional pass at `O0` |
 | `debugLevel`, `dwarfVersion` | emit line information and CFI from level 1 (milestone 11 for variable locations) |
-| `pie` | compile under the level's code model: the level (`some 0`, `1` or `2`, from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `-fpie`, `-fPIE`; `none` for the host's default, `Options.pieLevel`) selects the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros and `Compile.Opts.codeModel` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise). For one elaborated unit the two models give the same code, since neither has aliases (milestone 6) |
+| `pie` | compile under the level's code model: the flag's level (`some 0`, `1` or `2`, from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `-fpie`, `-fPIE`; `none` with no such flag), and the effective level `Options.pieLevel` (the flag's, else the host's default), which selects the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros and `Compile.Opts.codeModel` (`CUnit.codeModelOf`: `nonPic` at level 0, `pie` otherwise). For one elaborated unit the two models give the same code, since neither has aliases (milestone 6) |
 | `visibility` | give definitions that default visibility (matters for shared objects, milestone 6) |
 | `functionSections`, `dataSections` | place each function / object in its own section |
 | `omitFramePointer`, `unwindTables`, `asyncUnwindTables`, `exceptions` | keep or omit the frame pointer; emit (asynchronous) unwind tables |
