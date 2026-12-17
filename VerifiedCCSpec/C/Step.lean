@@ -1028,7 +1028,10 @@ section 4): the result `r` the environment returns from the innermost
 pending call, with the stack `stk`, has the shape of the call's result
 type: none for `void`, otherwise a value of the type's shape
 (`tyShape`, with the calling unit's tables). A result is never
-`unread`: it comes in registers, which are always readable. Any other
+`unread`: the results the ABI relation covers come in registers, which
+are always readable, and for the others (an aggregate result, which SysV
+may return through memory the caller provides) `unread` is excluded
+because it is reserved for a call in's arguments. Any other
 result fits when no call is pending: such a return is a violation
 whatever it carries. -/
 def RetShape : List Frame → Option AbiVal → Prop
@@ -1050,7 +1053,8 @@ arguments: a call-in at a non-exported entry; removed by C2 via
 AbiMatch (docs/design/ABI-MATCH.md, *Open for PR C*). A call in to a
 definition outside the ABI relation's domain (not `DefCovered`) that
 `CallInTarget` accepts has its own event, `callInUncovered`, which is a
-violation unless a read in it disagrees with memory. A response
+violation unless a read in it disagrees with memory before any
+violation. A response
 whose values do not have the shapes of the pending call's result
 (`RetShape`) or the callee's parameters (`CallInShape`) is impossible: it
 is no violation, so the source cannot pick a response that says nothing

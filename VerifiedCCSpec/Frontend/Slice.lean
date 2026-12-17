@@ -2002,8 +2002,11 @@ results, K&R and variadic definitions); this rejects the rest, a
 def checkCovered (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
   | some b => if C.DefCovered Target.x86_64_linux p.composites p.enums f.type b then ok else
-      reject "slice.abi" f.loc
-        s!"the function '{f.name}' has a parameter or result outside the ABI relation's domain (such as a va_list parameter), outside the slice"
+      reject "slice.abi" f.loc (match f.type with
+        | .mk _ _ true _ =>
+          s!"the function '{f.name}' is variadic, and a variadic definition is outside the ABI relation's domain, outside the slice"
+        | _ =>
+          s!"the function '{f.name}' has a parameter or result outside the ABI relation's domain (such as a va_list parameter), outside the slice")
   | none => ok
 
 /-- Every reason the translation unit is outside the slice, in the
