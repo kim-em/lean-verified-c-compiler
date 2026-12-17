@@ -863,7 +863,8 @@ fixture keeps a register live across its two calls, so the run tests
 that the allocation preserves it. -/
 def allocUseAsm (p : LeanCFrontend.Ast.Program) : Except String String := do
   let lc ← (Compile.lower p).mapError reprStr
-  let m0 := select (Compile.middle lc)
+  -- At the options `allocAsm` compiles with (selection with that level's rules).
+  let m0 := selectFor { unitTag := "ra", profile := VerifiedCC.C.Profile.base } (Compile.middle lc)
   let m := prepare m0
   -- Checked on the unit that is emitted below, not on a second allocation.
   let some f := m.funcs.find? (·.name.name == "use") | throw "no function use"
@@ -907,7 +908,7 @@ def frameTables (src : String) : Except String
   let o : Compile.Opts := { unitTag := "fs", profile := VerifiedCC.C.Profile.base }
   let lc ← (Compile.lower p).mapError reprStr
   let a ← (Compile.compileUnit o p).mapError reprStr
-  let m := select (Compile.middle lc)
+  let m := selectFor o (Compile.middle lc)
   let r ← (emit o (prepare m) place).mapError reprStr
   let b ← (emit o m spillAll).mapError reprStr
   return (frameView a.frames m, frameView r.frames m, frameView b.frames m, a.asm.print == r.asm.print)

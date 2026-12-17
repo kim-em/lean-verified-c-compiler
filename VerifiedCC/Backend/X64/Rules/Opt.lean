@@ -35,8 +35,9 @@ instructions.
   mirrored comparison (`cmpMirror`) and `c` as the immediate.
 
 Their proofs are in `Proof/Select/OptSound.lean`; `Select.correct_with`
-covers any list of rules, so the pipeline's `select` (`selectWith opt`)
-is correct with these.
+covers any list of rules, so `select` (`selectWith opt`), the pipeline's
+selection at every level but `-O0` (`selectFor`, `rulesFor`), is correct
+with these.
 
 Owner: lane D.
 -/

@@ -552,7 +552,10 @@ theorem correct_with (opt : List Rules.Rule) {gs : List Cfg.Unit} {FL : FlatLayo
   exact correct_units (fun _ => opt) hgs hwf hmap
 
 /-- **Instruction selection is correct**: `correct_with` for the
-selector the compiler runs, with the optional rules `Rules.opt`. -/
+selector with the optional rules `Rules.opt` (`select`), which the
+compiler runs on a unit at every level but `-O0` (`selectFor`); the
+compiler's own chain uses `correct_units`, each unit with its own
+level's rules. -/
 theorem correct {gs : List Cfg.Unit} {FL : FlatLayout} {f₀ : FMem} (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g)
     (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
     Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀) (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) :=

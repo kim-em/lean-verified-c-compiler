@@ -35,7 +35,7 @@ The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
 
 ```
-lean-cc --check-image=FILE [--unit=NAME... | [-O<level>] --c-unit=FILE.c... | --loader-only] [--foreign=NAME:ARITY]... [--env-ret=LABEL]
+lean-cc --check-image=FILE [--unit=NAME... | ([-O<level>] --c-unit=FILE.c...)... | --loader-only] [--foreign=NAME:ARITY]... [--env-ret=LABEL]
         [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
 lean-cc --emit-unit=NAME [-o FILE]
 lean-cc --emit-c-unit=FILE.c [-O<level>] [-o FILE]
@@ -289,9 +289,10 @@ def wants (args : List String) : Bool :=
 def valueOf (pre a : String) : Option String :=
   if a.startsWith pre then some (a.drop pre.length).toString else none
 
-/-- `--emit-c-unit=FILE.c [-o OUT] [-fpie | -fPIE | -fno-pie]`: the
+/-- `--emit-c-unit=FILE.c [-o OUT] [-fpie | -fPIE | -fno-pie] [-O<level>]`: the
 verified pipeline's assembly
-for a C file (`CUnit.compileC`), its PIE macros the host gcc's default's
+for a C file (`CUnit.compileC`) at the level given (`levelArgs`; `-O0`
+when none is), its PIE macros the host gcc's default's
 (`hostPieLevel`, `Driver.pieLevelOf`, which refuses a unit whose
 options change it; #187's first, sixth and twelfth reviews), unless a code-model flag (`pieArgs`) gives the level (#187's
 third review). The output may not be the source nor a header the
@@ -307,7 +308,7 @@ def emitC (hostPieLevel : Options → IO (Nat × List String)) (isOneOf : String
     | "-o" :: f :: more => out := some f; rest := more
     | a :: more =>
       if pieArgs.contains a || levelArgs.contains a then flags := flags.push a; rest := more
-      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, -fpie, -fPIE or -fno-pie, and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
+      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, a code-model flag (-fpie, -fPIE, -fno-pie, -fno-PIE, -fno-pic or -fno-PIC), and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
     | [] => rest := []
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o

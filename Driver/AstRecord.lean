@@ -23,12 +23,13 @@ The record is not trusted for soundness. `checkWith` (`lean-cc
 --check-ast-record=REC OBJ`) recomputes everything in it that the object
 and the embedded post-intake unit determine: the object's digest, the
 unit's digest and canonical encoding, the unit's compilation
-(`CUnit.compileProgram`, which returns `compileUnit`'s `Obj`; the main
+(`CUnit.compileProgram`, at the identity's level,
+`config.codegen.optLevel`, which returns `compileUnit`'s `Obj`; the main
 theorems' `Compile.compileObj` projects it to their `Object` with
 `X64.Obj.toObject`, `CUnit.compileProgram_eq`) and
 the printed assembly's digest, and the object's own unit record
-(`.note.vcc.unit`, `UnitRecord`), whose hash and tag must be those of the
-replayed compilation.
+(`.note.vcc.unit`, `UnitRecord`), whose hash, tag and level must be those
+of the replayed compilation.
 -/
 
 namespace Driver.AstRecord
@@ -357,10 +358,9 @@ def checkWith (rec : String) (obj : ByteArray) (exe version : String)
   let cg ← field j ["config", "codegen"]
   let isStr (k : String) (ok : List String) := match cg.get? k with | some (.str v) => ok.contains v | _ => false
   let isBool (k : String) := match cg.get? k with | some (.bool _) => true | _ => false
-  ensure (isStr "optLevel" (([.O0, .O1, .O2, .O3, .Os, .Og] : List OptLevel).map optLevelName) &&
-      isStr "visibility" ([Visibility.default, .hidden, .internal, .protected].map visibilityName) &&
+  ensure (isStr "visibility" ([Visibility.default, .hidden, .internal, .protected].map visibilityName) &&
       isBool "functionSections" && isBool "dataSections")
-    "the record's code-generation settings are not all present, of their types (optLevel and visibility one of their spellings)"
+    "the record's code-generation settings are not all present, of their types (visibility one of its spellings)"
   -- The tag of a C source unit: derived from its resolved path, with no
   -- namespace or root (those are a frozen unit's, #293).
   ensure ((← field j ["config", "unitTag", "namespace"]) == .null && (← field j ["config", "unitTag", "root"]) == .null)

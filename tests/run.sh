@@ -899,46 +899,87 @@ sep_checked "objects compiled elsewhere, with a relative -I" "$sl/app" "$sl/a.o"
 #     scaled index of p[i] is an imul and an add, at -O1 one indexed lea
 #     (`Rules.opt`'s ptrAddLea). Units compiled at different levels link,
 #     the link is checked from records that replay each unit at its own
-#     level, and --check-image takes a level per --c-unit.
+#     level, and --check-image takes a level per --c-unit. Every run of a
+#     compiled program has a deadline (`timeout 60`).
 lv="$out/stage/lvl"; mkdir -p "$lv"
 printf 'long at_a(long *p, long i) { return p[i]; }\n' > "$lv/a.c"
 printf 'long at_a(long *p, long i);\nlong at_b(long *p, long i) { return p[i]; }\nlong v[3] = { 1, 2, 3 };\nint main(void) { return at_a(v, 1) + at_b(v, 2) == 5 ? 0 : 1; }\n' > "$lv/b.c"
 idx='lea (%[a-z0-9]*,%[a-z0-9]*,8)'
-if "$cc" -O0 -S "$lv/a.c" -o "$lv/a0.s" && "$cc" -O1 -S "$lv/a.c" -o "$lv/a1.s" \
-   && grep -q imulq "$lv/a0.s" && ! grep -q "$idx" "$lv/a0.s" \
-   && grep -q "$idx" "$lv/a1.s" && ! grep -q imulq "$lv/a1.s"; then
+lvl_s() {  # FILE.s LEVEL: the assembly is that level's (imul at -O0, the indexed lea at -O1)
+  case $2 in
+    O0) grep -q imulq "$1" && ! grep -q "$idx" "$1" ;;
+    *) grep -q "$idx" "$1" && ! grep -q imulq "$1" ;;
+  esac
+}
+if "$cc" -O0 -S "$lv/a.c" -o "$lv/a0.s" && "$cc" -O1 -S "$lv/a.c" -o "$lv/a1.s" && lvl_s "$lv/a0.s" O0 && lvl_s "$lv/a1.s" O1; then
   pass "level: -O0 selects no optional rule (imul and add), -O1 the indexed lea"
 else fail "level: -O0 and -O1 of p[i] do not differ as expected"; fi
-"$cc" -O1 -S "$lv/a.c" -o "$lv/a1b.s" && "$cc" -O -S "$lv/a.c" -o "$lv/a1c.s" && "$cc" -S "$lv/a.c" -o "$lv/a0b.s" \
-  && cmp -s "$lv/a1.s" "$lv/a1b.s" && cmp -s "$lv/a1.s" "$lv/a1c.s" && cmp -s "$lv/a0.s" "$lv/a0b.s" \
-  && pass "level: -O is -O1, and no level is -O0" || fail "level: -O or the default level"
-if "$cc" -O0 -c "$lv/a.c" -o "$lv/a.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/b.c" -o "$lv/b.o" 2>>"$out/stage.err"; then
-  if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$lv/a.o" "$lv/b.o" -o "$lv/app" 2>"$out/stage.err"; then
-    fail "level: a mixed-level separate link: the check did not run"
-  elif grep -q "independent disassembler" "$out/stage.err" && [ ! -e "$lv/app" ] \
-     && "$cc" -fvcc-require-image-check "$lv/a.o" "$lv/b.o" -o "$lv/app" 2>"$out/stage.err" && [ ! -s "$out/stage.err" ] \
-     && "$lv/app"; then
-    pass "level: an -O0 object and an -O1 object link, checked from records replayed at each unit's level"
-  else fail "level: mixed-level separate link: $(head -3 "$out/stage.err")"; fi
-  "$cc" --check-image="$lv/app" 2>"$out/stage.err" \
-    && pass "level: --check-image=FILE alone replays each record at its level" || fail "level: --check-image from records: $(head -3 "$out/stage.err")"
-  "$cc" --check-image="$lv/app" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c" 2>"$out/stage.err" \
-    && pass "level: --check-image takes a level per --c-unit" || fail "level: --check-image -O0 a.c -O1 b.c: $(head -3 "$out/stage.err")"
-  if "$cc" --check-image="$lv/app" -O1 --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c" 2>/dev/null; then
-    fail "level: --check-image at the other units' levels must fail"
-  else pass "level: --check-image at levels the units were not compiled at fails"; fi
-  "$cc" --check-image="$lv/app" --c-unit="$lv/a.c" --c-unit="$lv/b.c" -O1 2>"$out/stage.err" && fail "level: a level after the last --c-unit must be refused" \
+#     The aliases: -O is -O1, no level is -O0, and every nonzero level
+#     selects the optional rules (-O2, -O3, -Os, -Og); the last level given wins.
+lok=1
+for l in O O2 O3 Os Og; do "$cc" -$l -S "$lv/a.c" -o "$lv/a-$l.s" && lvl_s "$lv/a-$l.s" O1 || lok=0; done
+"$cc" -S "$lv/a.c" -o "$lv/a-none.s" && lvl_s "$lv/a-none.s" O0 || lok=0
+"$cc" -O1 -O0 -S "$lv/a.c" -o "$lv/a-10.s" && lvl_s "$lv/a-10.s" O0 && "$cc" -O0 -O2 -S "$lv/a.c" -o "$lv/a-02.s" && lvl_s "$lv/a-02.s" O1 || lok=0
+[ $lok = 1 ] && pass "level: -O is -O1, -O2/-O3/-Os/-Og select the optional rules, no level is -O0, the last level wins" || fail "level: the aliases or the default level"
+#     --emit-c-unit takes the level.
+"$cc" --emit-c-unit="$lv/a.c" -O0 -o "$lv/e0.s" && "$cc" --emit-c-unit="$lv/a.c" -O1 -o "$lv/e1.s" && lvl_s "$lv/e0.s" O0 && lvl_s "$lv/e1.s" O1 \
+  && pass "level: --emit-c-unit -O0 and -O1 emit each level's code" || fail "level: --emit-c-unit with a level"
+#     GCC's level macros (OPT.md F2): the frontend's predefined macros do
+#     not depend on the level, so a unit branching on them elaborates alike.
+printf 'int main(void) {\n  int r = 0;\n#ifdef __OPTIMIZE__\n  r = r | 1;\n#endif\n#ifdef __OPTIMIZE_SIZE__\n  r = r | 2;\n#endif\n#ifdef __NO_INLINE__\n  r = r | 4;\n#endif\n  return r;\n}\n' > "$lv/mac.c"
+if "$cc" -O0 "$lv/mac.c" -o "$lv/mac0" && "$cc" -Os "$lv/mac.c" -o "$lv/macs" && "$cc" -O2 "$lv/mac.c" -o "$lv/mac2"; then
+  timeout 60 "$lv/mac0"; r0=$?; timeout 60 "$lv/macs"; rs=$?; timeout 60 "$lv/mac2"; r2=$?
+  [ $r0 = $rs ] && [ $r0 = $r2 ] && pass "level: __OPTIMIZE__, __OPTIMIZE_SIZE__ and __NO_INLINE__ do not depend on the level (status $r0 at -O0, -Os and -O2)" \
+    || fail "level: the level macros differ (-O0 $r0, -Os $rs, -O2 $r2)"
+else fail "level: the macro fixture does not compile"; fi
+lv_link() {  # NAME OUT ARGS...: the link of ARGS is checked (the check runs) and its program exits 0
+  local name=$1 o=$2; shift 2
+  if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err"; then
+    fail "level: $name: the check did not run"
+  elif grep -q "independent disassembler" "$out/stage.err" && [ ! -e "$o" ] \
+     && "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err" && [ ! -s "$out/stage.err" ] && timeout 60 "$o"; then
+    pass "level: $name, checked"
+  else fail "level: $name: $(head -3 "$out/stage.err")"; fi
+}
+#     check_lv NAME EXPECT IMAGE ARGS...: --check-image=IMAGE ARGS passes
+#     (EXPECT ok) or fails on the model (EXPECT mismatch).
+check_lv() {
+  local name=$1 want=$2 img=$3; shift 3
+  if "$cc" --check-image="$img" "$@" 2>"$out/stage.err"; then
+    [ "$want" = ok ] && pass "level: $name" || fail "level: $name: accepted"
+  elif [ "$want" = mismatch ] && grep -q "the linked image does not match the model" "$out/stage.err"; then pass "level: $name"
+  else fail "level: $name: $(head -3 "$out/stage.err")"; fi
+}
+if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/b.c" -o "$lv/b1.o" 2>>"$out/stage.err" \
+   && "$cc" -O1 -c "$lv/a.c" -o "$lv/a1.o" 2>>"$out/stage.err" && "$cc" -O0 -c "$lv/b.c" -o "$lv/b0.o" 2>>"$out/stage.err"; then
+  lv_link "an -O0 object and an -O1 object, replayed from their records at each unit's level" "$lv/app01" "$lv/a0.o" "$lv/b1.o"
+  lv_link "an -O1 object and an -O0 object" "$lv/app10" "$lv/a1.o" "$lv/b0.o"
+  #   One invocation that compiles one unit (-O1) and replays another (-O0).
+  lv_link "an -O0 object linked with a source compiled at -O1 in the same invocation" "$lv/app0c" -O1 "$lv/a0.o" "$lv/b.c"
+  check_lv "--check-image from records replays each record at its level" ok "$lv/app01"
+  check_lv "the same-invocation link checks against a at -O0 and b at -O1" ok "$lv/app0c" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
+  #   Recordless images (the unit notes removed): the explicit levels alone.
+  for app in app01 app10; do objcopy --remove-section=.note.vcc.unit "$lv/$app" "$lv/$app-n" || fail "level: objcopy of $app"; done
+  if readelf -SW "$lv/app01-n" | grep -q "vcc\.unit"; then fail "level: the notes were not removed"; fi
+  check_lv "a recordless image of a at -O0 and b at -O1 checks with -O0 a.c -O1 b.c" ok "$lv/app01-n" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
+  check_lv "a recordless image of a at -O1 and b at -O0 checks with -O1 a.c -O0 b.c (an explicit -O0 resets the level)" ok "$lv/app10-n" -O1 --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
+  check_lv "the level persists over --c-units: -O1 a.c b.c fails on the model (b is -O0 there)" mismatch "$lv/app10-n" -O1 --c-unit="$lv/a.c" --c-unit="$lv/b.c"
+  check_lv "a at the wrong level alone fails on the model" mismatch "$lv/app01-n" -O1 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
+  check_lv "b at the wrong level alone fails on the model" mismatch "$lv/app01-n" -O0 --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
+  check_lv "-O selects -O1 for a --c-unit" ok "$lv/app10-n" -O --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
+  "$cc" --check-image="$lv/app01" --c-unit="$lv/a.c" --c-unit="$lv/b.c" -O1 2>"$out/stage.err" && fail "level: a level after the last --c-unit must be refused" \
     || { grep -q "applies to the --c-unit options after it" "$out/stage.err" && pass "level: a level with no --c-unit after it is refused" \
       || fail "level: trailing level: $(head -3 "$out/stage.err")"; }
 else fail "level: the compiles at -O0 and -O1: $(head -3 "$out/stage.err")"; fi
 #     The micro suite (bench/micro, docs/OPTIMISATIONS.md): each program
-#     compiles at -O0 and -O1 and prints what gcc -O0's build prints.
+#     compiles at -O0 and -O1 and prints what gcc -O0's build prints,
+#     each run within a deadline.
 mok=1
 for p in fib sieve matmul collatz interp isort; do
-  gcc -O0 -w "$root/bench/micro/$p.c" -o "$lv/$p-ref" && "$lv/$p-ref" > "$lv/$p.ref" || { mok=0; fail "micro suite: gcc -O0 of $p"; continue; }
+  gcc -O0 -w "$root/bench/micro/$p.c" -o "$lv/$p-ref" && timeout 120 "$lv/$p-ref" > "$lv/$p.ref" || { mok=0; fail "micro suite: gcc -O0 of $p"; continue; }
   for l in -O0 -O1; do
-    "$cc" $l "$root/bench/micro/$p.c" -o "$lv/$p$l" 2>"$out/stage.err" && "$lv/$p$l" > "$lv/$p$l.out" && cmp -s "$lv/$p.ref" "$lv/$p$l.out" \
-      || { mok=0; fail "micro suite: $p at $l: $(head -2 "$out/stage.err")"; }
+    "$cc" $l "$root/bench/micro/$p.c" -o "$lv/$p$l" 2>"$out/stage.err" && timeout 120 "$lv/$p$l" > "$lv/$p$l.out" && cmp -s "$lv/$p.ref" "$lv/$p$l.out" \
+      || { mok=0; fail "micro suite: $p at $l (or no output within 120 s): $(head -2 "$out/stage.err")"; }
   done
 done
 [ $mok = 1 ] && pass "micro suite: the six programs compile at -O0 and -O1 and print what gcc -O0's builds print"

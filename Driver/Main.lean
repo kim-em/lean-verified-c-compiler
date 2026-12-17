@@ -107,8 +107,10 @@ structure Compiled where
   asm : String := ""
   /-- The profile it was compiled under (`Codegen.profile`). -/
   profile : VerifiedCC.C.Profile := VerifiedCC.C.Profile.base
-  /-- The optimisation level it was compiled at (`Codegen.optLevel`). -/
-  optLevel : OptLevel := .O0
+  /-- The optimisation level it was compiled at (`Codegen.optLevel`, or
+  the unit record's, `Record.level`, for a replayed unit): no default, so
+  that every construction names it. -/
+  optLevel : OptLevel
 
 /-- Compile one compilable input to assembly text. `fo` are the
 frontend's options for C inputs, or the reason they cannot be had (an
@@ -725,7 +727,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             -- definition removed since) would be taken for foreign code.
             unless same do
               die (CUnit.staleMessage out d)
-            replayed := replayed.push { path := d.path, prog := p, obj, record := r }
+            replayed := replayed.push { path := d.path, prog := p, obj, record := r, optLevel := d.level }
         let us := here ++ replayed.toList
         -- The freestanding startup calls `main` with no arguments: only
         -- `int main(void)` of a checked unit (PR 21's fifth review), decided

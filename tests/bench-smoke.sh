@@ -675,6 +675,23 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   as -o "$cb/two.o" "$cb/two.s"
   stub twotext "cp '$cb/two.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
   stub warnpanic "echo 'x.c:1:2: warning: PANIC is just a warning [-W#warnings]' >&2; cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
+  # The level (`--level`): forwarded to every compile as -L, O0 by
+  # default, named in the TOTAL row; an unknown level is refused.
+  # (Its own stub, since `stub`'s body runs after the arguments are read.)
+  { printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\n' "$cb/flags.log"
+    printf 'o=; r=\nwhile [ $# -gt 0 ]; do case "$1" in -o) o=$2; shift 2 ;; --time-report=*) r=${1#--time-report=}; shift ;; *) shift ;; esac; done\n'
+    printf 'cp %q "$o"; echo %q > "$r"\n' "$cb/tiny.o" '{"passes": [{"pass": "compileUnit:select", "ns": 5}]}'; } > "$cb/cc-flags"
+  chmod +x "$cb/cc-flags"
+  : > "$cb/flags.log"; rc=0; cbrun flags --seeds 0 --reps 1 --out "$cb/lvl0.tsv" 2> /dev/null || rc=$?
+  r0=$rc; n0=$(grep -c . "$cb/flags.log"); a0=$(grep -c '^-O0 -c ' "$cb/flags.log")
+  : > "$cb/flags.log"; rc=0; cbrun flags --seeds 0 --reps 1 --level O2 --out "$cb/lvl2.tsv" 2> /dev/null || rc=$?
+  r2=$rc; n2=$(grep -c . "$cb/flags.log"); a2=$(grep -c '^-O2 -c ' "$cb/flags.log")
+  rc=0; cbrun flags --seeds 0 --reps 1 --level O4 --out "$cb/lvl4.tsv" 2> "$cb/lvl4.err" || rc=$?
+  [ $r0 -eq 0 ] && [ $n0 -gt 0 ] && [ $a0 -eq $n0 ] && [ $r2 -eq 0 ] && [ $n2 -gt 0 ] && [ $a2 -eq $n2 ] \
+    && tail -n 1 "$cb/lvl0.tsv" | cut -f2 | grep -qx O0 && tail -n 1 "$cb/lvl2.tsv" | cut -f2 | grep -qx O2 \
+    && [ $rc -eq 2 ] && grep -q "^--level: not one of" "$cb/lvl4.err" \
+    && pass "codegen-baseline: --level is forwarded to every compile (O0 by default), named in the TOTAL row, and an unknown level refused" \
+    || fail "codegen-baseline --level (rc $r0/$r2/$rc, compiles $a0 of $n0 at -O0, $a2 of $n2 at -O2)"
   rc=0; cbrun twotext --seeds 0 --reps 1 --out "$cb/two.tsv" 2> /dev/null || rc=$?
   [ $rc -eq 0 ] && [ "$(sed -n 2p "$cb/two.tsv" | cut -f2,3)" = "$(printf 'ok\t3')" ] && [ "$(wc -l < "$cb/two.tsv")" -eq 4 ] \
     && pass "codegen-baseline: an object with two .text sections (one COMDAT) counts both, in one row" \
@@ -826,7 +843,7 @@ echo \"end \${src##*/}\" >> '$cb/hang.log'"
   rc=0; cbrun hang --seeds 1 --reps 2 --timeout 2 --out "$cb/hang.tsv" 2> "$cb/hang.err" || rc=$?
   [ $rc -eq 1 ] \
     && [ "$(tr '\n' ' ' < "$cb/hang.log")" = "start a.c end a.c start a.c end a.c start b.c end b.c start b.c start slice-1.c end slice-1.c start slice-1.c end slice-1.c start ctl-1.c end ctl-1.c start ctl-1.c end ctl-1.c " ] \
-    && [ "$(sed 1d "$cb/hang.tsv" | cut -f1-4 | tr '\t\n' ': ')" = "gen/ctl-1.c:ok:1:6 gen/slice-1.c:ok:1:6 tests/a.c:ok:1:6 tests/sub/b.c:failed:-:- TOTAL(3 ok):-:3:18 " ] \
+    && [ "$(sed 1d "$cb/hang.tsv" | cut -f1-4 | tr '\t\n' ': ')" = "gen/ctl-1.c:ok:1:6 gen/slice-1.c:ok:1:6 tests/a.c:ok:1:6 tests/sub/b.c:failed:-:- TOTAL(3 ok):O0:3:18 " ] \
     && [ "$(grep $'^tests/sub/b.c\t' "$cb/hang.tsv")" = "$(printf 'tests/sub/b.c\tfailed\t-\t-\t-')" ] \
     && awk -F'\t' 'NR == 1 { if ($0 != "file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns") bad = 1; next }
          NF != 5 { bad = 1 } $2 == "ok" { if ($5 !~ /^[1-9][0-9]*$/) bad = 1; w += $5 } /^TOTAL/ { if ($5 !~ /^[1-9][0-9]*$/) bad = 1; t = $5 }
@@ -841,7 +858,7 @@ echo \"end \${src##*/}\" >> '$cb/hang.log'"
   for x in 124 137 kill137; do
     case $x in kill137) n=137 ;; *) n=$x; stub "exit$x" "exit $x" ;; esac
     rc=0; cbrun "exit$x" --seeds 0 --reps 1 --out "$cb/exit$x.tsv" 2> "$cb/exit$x.err" || rc=$?
-    [ $rc -eq 1 ] && printf 'file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns\ntests/a.c\tfailed\t-\t-\t-\ntests/sub/b.c\tfailed\t-\t-\t-\nTOTAL(0 ok)\t-\t0\t0\t0\n' | cmp -s - "$cb/exit$x.tsv" \
+    [ $rc -eq 1 ] && printf 'file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns\ntests/a.c\tfailed\t-\t-\t-\ntests/sub/b.c\tfailed\t-\t-\t-\nTOTAL(0 ok)\tO0\t0\t0\t0\n' | cmp -s - "$cb/exit$x.tsv" \
       && [ "$(grep '^== ' "$cb/exit$x.err")" = "$(printf '== tests/a.c: lean-cc exited %s\n== tests/sub/b.c: lean-cc exited %s' $n $n)" ] \
       && ! has 'timed out' < "$cb/exit$x.err" \
       && pass "codegen-baseline: a compiler exiting $x is a failure, not a timeout" \

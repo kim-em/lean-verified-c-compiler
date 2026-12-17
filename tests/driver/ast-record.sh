@@ -204,8 +204,9 @@ printf 'int one(void) { return 1; }\n' > lvf.c
 if "$cc" -O1 -c lvs.c -o lvs.o -fvcc-ast-record=lvs.rec > r.log 2>&1 && "$cc" -O1 -c lvf.c -o lvf.o -fvcc-ast-record=lvf.rec >> r.log 2>&1 \
    && py 'import json; assert json.load(open("lvs.rec"))["config"]["codegen"]["optLevel"] == "O1"' \
    && "$cc" --check-ast-record=lvs.rec lvs.o > k.log 2>&1 && has "matches lvs.o" < k.log \
-   && "$cc" -O0 -c lvs.c -o lvs0.o > r.log 2>&1 && ! cmp -s lvs.o lvs0.o; then
-  pass "check: an -O1 record names its level and checks, and its object differs from the -O0 one"
+   && "$cc" -O0 -c lvs.c -o lvs0.o -fvcc-ast-record=lvs0rec.rec > r.log 2>&1 \
+   && py 'import json; a = json.load(open("lvs.rec")); b = json.load(open("lvs0rec.rec")); assert b["config"]["codegen"]["optLevel"] == "O0"; assert a["object"]["asmSha256"] != b["object"]["asmSha256"]'; then
+  pass "check: an -O1 record names its level and checks, and its assembly (before the note) differs from the -O0 one's"
 else fail "check: -O1 record ($(tail -2 r.log k.log))"; fi
 for u in lvs lvf; do py '
 import json, sys

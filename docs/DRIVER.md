@@ -979,8 +979,9 @@ type 1; its descriptor is NUL-separated text (`Record.encode`,
   from `-fpie`, `-fPIE` or `-fno-pie`, or else the host gcc's default
   then), which the replay predefines again, whatever the host's default
   at the check (#187's first review);
-* the optimisation level the unit was compiled at (`O0` … `Og`, as
-  `Codegen.optLevel` names it), at which the replay recompiles it: a
+* the optimisation level the unit was compiled at (`Codegen.optLevel`,
+  spelled `O0` … `Og` by `Driver.optLevelName`), at which the replay
+  recompiles it: a
   unit replayed at another level could compile to other code;
 * the values of `CPATH` and `C_INCLUDE_PATH` at the compile, empty when
   unset, which the frontend's preprocessing reads from the driver's

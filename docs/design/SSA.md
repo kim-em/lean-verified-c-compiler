@@ -1735,7 +1735,7 @@ settled details:
 * `Select.correct_with` is `Select.correct` for any list of sound
   optional rules (every `Rule` carries its proofs), and `correct` is its
   instance at the pipeline's rules: `[]` until PR 6c, `Rules.opt` since
-  (below). The simulation's relations take `opt`.
+  (below). (Since milestone 8's PR 1a the pipeline selects each unit with its own options' rules, `selectFor o` = `selectWith (rulesFor o)`: `[]` at `-O0`, `Rules.opt` otherwise; its theorem is `Select.correct_units`, with `correct_per` and `correct_pairs`.) The simulation's relations take `opt`.
 * The slot and symbol facts of the selected code (`Proof/Select/Refs.lean`)
   come from each rule's `RefsOk` through one predicate, `CodeIn`, rather
   than tile by tile; a straight-line instruction's symbols are
@@ -1788,7 +1788,7 @@ settled details:
 
 **As implemented** (PR 6c; `Backend/X64/Rules/Opt.lean`,
 `Proof/Select/OptSound.lean`). The pipeline's `select` is `selectWith
-Rules.opt`, and `Select.correct` is `correct_with Rules.opt`. The
+Rules.opt`, and `Select.correct` is `correct_with Rules.opt`. (Since milestone 8's PR 1a the pipeline selects each unit with its own options' rules, `selectFor o` = `selectWith (rulesFor o)`: `[]` at `-O0`, `Rules.opt` otherwise; its theorem is `Select.correct_units`, with `correct_per` and `correct_pairs`.) The
 optional rules, in list order:
 
 * `ptrAddImm`, `x := p + c * scale` with a literal constant offset `c`

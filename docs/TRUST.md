@@ -180,10 +180,14 @@ which level reaches `compileProgram`:
   host-assembler assumptions, and the record writer's association of
   the unit note with the assembler's output, for the object's bytes.
 The linked-image check (section 4) compares the checked units' linked
-code and data with their verified compilation, each unit at its own
-level, so a level mismatch in the records or the driver is caught for
-the links in its scope; it covers the checked units' linked code and
-data, not the C library's, and record contents stay untrusted.
+code and data with their verified compilation at the level it replays
+(the record's) or is given (`--c-unit`'s): it establishes agreement with
+that compilation, not that the level is the one the command line chose
+(a unit whose code is the same at two levels passes at either, and a
+driver that chooses and records the same unintended level passes its
+own check); those remain the obligations above. It covers the checked
+units' linked code and data, not the C library's, and record contents
+stay untrusted.
 
 **The external dependencies of the statements.** The statements, and
 the definitions they depend on (`tests/statement-deps/`), use these

@@ -19,6 +19,12 @@ shipped before it.
   measurements count. Instruction counts
   are the primary figure on the shared development host, because they
   barely depend on its load. Wall times there are indicative only.
+  `bench/micro/measure.sh --base-cc BASE --levels L` gives an
+  enablement's deciding comparison at the level `L` it is enabled at:
+  the geometric mean of candidate against base instructions, `fewer`
+  below 0.999, `more` above 1.001, else `tie` (no positive result);
+  every run of every build is checked, and a build that fails, times
+  out or has no counters makes the report incomplete (exit 1).
 * **Test corpus** (`scripts/codegen-baseline.sh`, on the corpus pinned at
   `8460710b`, the base and PR builds of `lean-cc` run from one directory): `.text` bytes,
   `compileUnit` time and the whole invocation's wall time (`wall_ns`) (docs/BENCHMARKS.md, *Code size and compile time on

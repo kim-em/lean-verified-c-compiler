@@ -526,7 +526,7 @@ the target of its simulation).
   for units with `∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g`, `FL.WF gs`, and an
   `f₀` that maps the stack `[FL.stackLo, FL.top)` (`InitRel`'s
   `stackMapped`), `Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀)
-  (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`; and `Select.slots`:
+  (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`; (Since milestone 8's PR 1a the pipeline selects each unit with its own options' rules, `selectFor o` = `selectWith (rulesFor o)`: `[]` at `-O0`, `Rules.opt` otherwise; its theorem is `Select.correct_units`, with `correct_per` and `correct_pairs`., over `selUnits O gs`.) And `Select.slots`:
   selection keeps every function's slots and signature. `ShapeExtra`
   (decided by `ShapeExtra.check`, which the pipeline runs) adds to
   `Cfg.Ok`: distinct block parameters, declared slot references, distinct
@@ -814,7 +814,7 @@ the same PR (`docs/design/HYGIENE.md`).
 ### How they compose
 
 With `lcs = lower <$> units`, `ls = linearise <$> lcs`, `gs = ssa <$> ls`
-(the middle end, `Compile.middle`), `ms = select <$> gs`, the allocated, destructed units `as = prepare <$> ms` (`prepare =
+(the middle end, `Compile.middle`), `ms = select <$> gs` (since milestone 8's PR 1a, unit `u` selected with its own options' rules: `selUnits (rulesOf …) gs`), the allocated, destructed units `as = prepare <$> ms` (`prepare =
 Destruct.unit ∘ Regalloc.unit`), `objs = emit …` of `as` (the components
 of `hc`; `compileWith` unfolds to them, the back end's `emit` allocating
 and destructing first), `FL = Emit.layout L objs st` and

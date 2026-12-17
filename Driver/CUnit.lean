@@ -22,8 +22,9 @@ or fails on (`CompileError.internal`, proved unreachable or owed,
 docs/COMPLETENESS.md) gets a diagnostic (`errorMessage`) and a non-zero
 exit, never a crash.
 
-The same path serves `lean-cc --emit-c-unit=FILE.c [-o OUT.s]` (a C file
-compiled on its own, `compileC`) and `--check-image --c-unit=FILE.c`.
+The same path serves `lean-cc --emit-c-unit=FILE.c [-O<level>] [-o OUT.s]`
+(a C file compiled on its own, `compileC`) and `--check-image [-O<level>]
+--c-unit=FILE.c`, each at its optimisation level (`Opts.optLevel`).
 -/
 
 namespace Driver.CUnit

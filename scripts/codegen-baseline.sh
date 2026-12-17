@@ -48,7 +48,9 @@
 # refuses, a time report
 # without a valid positive integer `compileUnit:` reading, or
 # repetitions that disagree on the outcome or on the size).
-# A last row `TOTAL` sums the `ok` rows. Rejected files stay in the
+# A last row `TOTAL` sums the `ok` rows; its status column is the
+# level the files were compiled at (`--level`), so that a saved table
+# names it. Rejected files stay in the
 # table, so that a later PR that accepts more is visible. If any file
 # failed, the script prints its diagnostics and exits 1 after writing the
 # table, so a failure cannot pass for a rejection. Without `--out` the
@@ -434,7 +436,7 @@ done < "$list"
 {
   printf 'file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns\n'
   sort "$rows"
-  awk -F'\t' '$2 == "ok" {n++; t += $3; c += $4; w += $5} END {printf "TOTAL(%d ok)\t-\t%.0f\t%.0f\t%.0f\n", n, t, c, w}' "$rows"
+  awk -F'\t' '$2 == "ok" {n++; t += $3; c += $4; w += $5} END {printf "TOTAL(%d ok)\t%s\t%.0f\t%.0f\t%.0f\n", n, lvl, t, c, w}' lvl="$level" "$rows"
 } > "$work/table"
 if [ -n "$out" ]; then cat "$work/table" > "$out"; else cat "$work/table"; fi
 if [ -s "$work/failures" ]; then
