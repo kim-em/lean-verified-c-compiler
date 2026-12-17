@@ -38,13 +38,15 @@ function.
 * `undeclared_slot_wrong`, `unaddressed_sym_wrong`: an access to an
   undeclared slot, or the address of a symbol without one, is undefined
   (`Res.wrong`), not stuck.
-* Entry zeroing (SSA.md 5.4): `set_ret_zeroes_nothing` and
-  `x := 1; return x` zeroes no register (with an over-approximation of
-  liveness, `x` would be defined twice); `undef_zeroes` (`#guard`s), a function
-  returning a temporary it never defines zeroes exactly that one; and
-  `undef_select_runs`, run in `Mx.lts` from a register holding 7, it
-  returns 0, the flat semantics' value (selection without the entry
-  zeroing returns 7).
+* Entry zeroing (SSA.md 5.4), `#guard`s on `zeroTemps`: `setF`,
+  `x := 1; return x`, zeroes no register (with an over-approximation of
+  liveness, `x` would be defined twice); `undefF`, returning a temporary
+  it never defines, zeroes exactly that one; `edgeF`, whose successor
+  block reads an undefined temporary and its own parameter (passed by
+  the edge), zeroes only the undefined one (liveness through the edge,
+  the parameter killed). And `undef_select_runs`: `undefF`'s selection,
+  run in `Mx.lts` from a register holding 7, returns 0, the flat
+  semantics' value (selection without the entry zeroing returns 7).
 -/
 
 namespace VerifiedCC.Backend.X64.SelectTests
@@ -156,6 +158,17 @@ def undefMx : Mx.Func :=
       (0, { params := [], body := [], term := .ret (some (.b32, tempReg (ti 0))) })] }
 
 #guard selFunc [] undefF = undefMx
+
+/-- `b0: jump b1(1)`, `b1(t1): return t0 + t1`: `t0` is live at the
+entry through the edge, `t1` is the successor's parameter, which the
+edge defines. -/
+def edgeF : Cfg.Func :=
+  { name := { name := "e" }, sig := { params := [], ret := some .cint }, slots := [], params := [], entry := 0,
+    blocks := [(0, { params := [], body := [], term := .jump ⟨1, [⟨.cint, .const 1⟩]⟩ }),
+      (1, { params := [⟨.cint, ti 1⟩], body := [],
+            term := .ret (some ⟨.cint, .bin .add (.temp (ti 0)) (.temp (ti 1))⟩) })] }
+
+#guard zeroTemps edgeF = [.mov .b32 (tempReg (ti 0)) (.imm 0)]
 
 def undefU : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [undefMx] }
 

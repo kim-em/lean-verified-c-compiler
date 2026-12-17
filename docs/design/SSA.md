@@ -961,8 +961,10 @@ Selection keeps the `Cfg` program's SSA form only if two things change.
   result is contained in every post-fixpoint above the initial sets, by
   induction on the worklist loop; `Cfg.liveIn_least` for `Cfg`
   liveness) and tests it on such a function
-  (`SelectTests`, `set_ret_zeroes_nothing`). Another selection test checks
-  the other side: a function returning a temporary with no definition
+  (`SelectTests`: the `#guard` on `zeroTemps setF`, and `edgeF`, whose
+  successor reads an undefined temporary and the parameter its edge
+  passes, zeroing only the first). Another selection test checks the
+  other side: a function returning a temporary with no definition
   must return 0 even when the initial `Mx` register is nonzero
   (`undef_select_runs`, from 7), so selection that dropped all entry
   zeroing fails. This closes COMPILER-ARCH.md's open point *Entry

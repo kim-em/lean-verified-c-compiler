@@ -18,8 +18,10 @@ proofs need only that the result is a **post-fixpoint**: a larger set is
 sound, and only makes more registers interfere, or (selection's entry
 zeroing, `Select.entryTemps`) zeroes more temporaries. That it is also
 the **least** one (`solve_least`, for a monotone transfer) is what
-keeps the entry zeroing from writing a temporary that some path
-defines before reading, which would break SSA form (SSA.md 5.4).
+keeps the entry zeroing to the temporaries that some path from the
+entry reads before defining: in strict SSA none of those has a
+definition, so the zeroing adds no second one (SSA.md 5.4). A
+temporary that every path defines before reading is not zeroed.
 
 `solve ls U tr hc pred L hL` runs a worklist over the blocks `ls`,
 initially all of them in the order of `ls` (for a backward problem the

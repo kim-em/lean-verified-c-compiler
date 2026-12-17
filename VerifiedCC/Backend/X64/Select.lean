@@ -375,9 +375,11 @@ flat `Cfg` semantics starts an activation with every temporary zero
 (`FTemps.zero`), an `Mx` activation's registers hold anything, and only
 the live temporaries' initial values can be observed (the selection
 proof's relation holds on the live temporaries, `Proof/Select/Live.lean`).
-Zeroing no more than the least solution keeps the output in SSA form
-(SSA.md 5.4): in strict SSA, no temporary live at the entry has a
-definition. -/
+Zeroing no more than the least solution adds no second definition of a
+`Cfg` temporary (SSA.md 5.4): in strict SSA, no temporary live at the
+entry has a definition. (Machine SSA also needs per-function scratch
+registers, which PR 7 adds: until then two tiles can define the same
+scratch register.) -/
 def zeroTemps (f : Cfg.Func) : List Mx.Instr :=
   (entryTemps f).map fun p => .mov (Mx.width p.2) (tempReg (⟨p.1⟩ : Temp p.2)) (.imm 0)
 
