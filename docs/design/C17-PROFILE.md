@@ -163,8 +163,9 @@ Adding one is a later PR: the new constructor, the rules that read the
 field, and the driver flag that selects it.
 
 Decision 70 (option b, subject to a pending check) will add a field
-`std` (`C99 | C11/17`, C23 later), read by the few rules whose meaning
-differs by edition (C11's 6.3.2.1p2 and 6.8.5p6, which C99 lacks) and
+`std` (`C99 | C11/17`, C23 later), read by a few rules (`INT_MIN %
+-1`, undefined in both editions, and the C11-only 6.3.2.1p2 and
+6.8.5p6) and
 indexing the choice oracle's `Allowed`; nothing in this design assumes
 a single edition, and "C17" here is that field's `C11/17` value.
 
