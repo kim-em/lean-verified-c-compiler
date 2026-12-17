@@ -4894,7 +4894,11 @@ builtin the frontend has folded away: in the frontend's default profile,
 `__atomic_is_lock_free(4, (++side, &x))` on a plain `int x` becomes `1`,
 dropping `++side` (#147), and `check` accepts the result
 (`tests/lean/IntakeTests.lean`). A client of the AST intake alone does
-not get that refusal.
+not get that refusal. *Less defined than C17 (7.1.4p1): kept out by*
+`profile.atomics` (tests/intake/reject/atomic-lock-free.c: the
+lock-free query of a comma expression that calls a function is refused
+before elaboration), for the compiler's programs; the folded program
+loses the argument's side effects, an outcome C17 excludes.
 
 ## Thread-local storage (`Tls.lean`, `Linked.WF`, `EnvOp.threadStart`)
 
