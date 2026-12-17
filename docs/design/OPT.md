@@ -294,8 +294,9 @@ semantics (`Opt.GenuineBad`) or an environment contract violation. The
 premise is that no model-only failure, one the model has where the
 standard of some accepted edition defines the behaviour, is reachable in
 the schedule's input. `Cfg.Unit` carries no edition, so both are judged
-conservatively across the editions (`c17-127`'s read is model-only in a
-C17 unit too). Its
+conservatively across the editions: `c17-127`'s failure at the
+determinate use is model-only in a C17 unit too, and stays in the
+premise until #267's widening defines the C99 case. Its
 sources are the "Less defined than C17" table of docs/C-SEMANTICS.md, the
 "Not yet kept out" rows in #279 once merged, and, for `c17-127`, #267's
 indeterminate-read fix and widening. Without the premise, passes still
@@ -480,7 +481,11 @@ checked separate link an older
 record, which has no level, is refused by name with the existing
 rebuild diagnostic, and not replayed at a guessed level. PR 1 replays
 each unit at its recorded level, and tests a checked separate link of
-an `-O0` object with an `-O1` object (section 3.3). The explicit-source image
+an `-O0` object with an `-O1` object (section 3.3). The AST record's
+proof identity (`Driver/AstRecord.lean`, #293) names the theorem's
+`Compile.Opts`, so PR 1 adds the effective level to it, recompiles at
+that level when checking a record, and checks it against the object's
+unit note. The explicit-source image
 check (`lean-cc --check-image=IMAGE --c-unit=FILE.c`, `Driver/CheckImage.lean`)
 recompiles through its own option parser, which rejects `-O1` today, so
 PR 1 makes it accept every level the driver accepts, **per source unit**
@@ -531,7 +536,9 @@ and why PR 1 proves `Opt.SlotDisc (ssa (linearise lc))` for every
 lowered unit, and the passes' output by preservation:
 `Lc`'s scopes nest, so linearisation's output has a discipline, and SSA
 construction keeps every `alloc` and `free`. A pass that keeps every
-`alloc` and `free` where it was and adds no path keeps it. A pass whose
+`alloc` and `free` where it was, adds no path and keeps the entry
+(whose seed is the empty set) keeps it; edge consistency covers
+unreachable predecessors too. A pass whose
 candidate output fails the check falls back (F6). With this route in
 place the SSA construction's reachability lemma is no longer needed for
 `FreshAllocs'`; it stays, since nothing else changes.
@@ -666,7 +673,8 @@ slice establishes `FloatSsa` and from then every pass keeps full SSA,
 as PLAN.md's SSA middle end asks (neither selection's nor allocation's
 theorem assumes `Cfg` SSA, so this is about the code, not their
 correctness); an `Mx` pass before allocation keeps single
-definitions likewise; M2's PR states those facts and their exact
+definitions and dominance at each reachable use (within a block,
+definition before use) likewise, where its input has them; M2's PR states those facts and their exact
 hypotheses.
 
 ### 2.4 Totality
@@ -877,10 +885,11 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 * **PR 1, `Opt.Refines`**: the exact definitions of `Opt.GenuineBad`,
   of the premise, of `Opt.BSim` and `Opt.MxBSim`; the proofs that
   `Opt.BSim` gives `Opt.Refines`, that it implies `Sem.Refines`, and that
-  it is transitive. Passes whose proofs use a failure that a later fix
-  of a model-only failure defines (#267's, for `c17-127`), including
-  reachability derived from it, are re-proved then, whether or not they
-  rewrite the failing operation.
+  it is transitive. When a semantics fix changes a transition (#267's
+  first indeterminate-read fix and its widening), the passes whose
+  proofs depend on that transition are re-proved then: on its failure,
+  on reachability derived from it, or on its successful results and
+  their state effects, whether or not they rewrite the operation.
 * **PR 1, the framework**, its tests:
   * the driver test observes in the emitted code a `Rules.opt` tile
     absent at `-O0` (in 1a if PR 1 splits) and an M1 fold, and checks two
