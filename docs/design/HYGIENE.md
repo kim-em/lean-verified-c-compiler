@@ -72,11 +72,15 @@ axiom in the exported closure, independently of Lean's `collectAxioms`.
    definition of it
    rather than a theorem, and a two-component name that prints like the
    one-component theorem `«probeDot.x»` of the export (names are compared
-   by components). The scan also refuses a requested name that is not a
-   Lean name: each component is wholly `«quoted»` or unquoted, without
-   `«`, `»` or dots, so `probe«Good»` does not pass for `probeGood`.
-   `leanexport` panics on such a name but exits 0, so the script fails an
-   export whose `leanexport` printed a panic. Both are self-tested. Each refusal of the scan, con-leche, con-ron and Lean's
+   by components). Every requested name must be a Lean name, checked
+   before `leanexport` runs: each component is wholly `«quoted»`, all
+   digits, or an identifier (a letter-like first character, then letters,
+   digits, `_`, `'`, `!`, `?` or subscripts). So `probe«Good»` does not pass
+   for `probeGood`, and `--probe`, which `leanexport` would read as an
+   option, is refused. `leanexport` panics on a name it cannot parse but
+   exits 0, so the script also fails an export whose `leanexport` printed
+   a panic. The self-test runs that probe with `LEAN_ABORT_ON_PANIC` unset.
+   All of these are self-tested. Each refusal of the scan, con-leche, con-ron and Lean's
    kernels must have its expected exit code and diagnostic (con-leche and
    con-ron: 1 and a type mismatch for the tampered proof, 2 and
    "non-standard axiom" for the axiom; Lean's kernels: 1 and a type
