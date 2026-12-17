@@ -724,7 +724,7 @@ def ReprMode.cls : ReprMode → Expr → Bool
 conversions to `dst` may start from (as `C.ptrConvQualOnly` follows the
 chain: through pointer conversions, identity casts, the right operands of
 comma expressions and assignments, both arms of conditionals, and `&*q`
-to `q`):
+and `q + 0` to `q`):
 `!C.qualOnlyPtrConv start dst || cls start`, the terms of the
 `pointerToPointer` arms of `C.elemRepr`, `C.arrRepr` and `C.ptrCast`. -/
 def startsCls (m : ReprMode) (dst : QualType) : Expr → List Bool
@@ -732,12 +732,30 @@ def startsCls (m : ReprMode) (dst : QualType) : Expr → List Bool
   | .mk (.comma _ r) .. | .mk (.assign _ r) .. => startsCls m dst r
   | .mk (.cond _ t e) .. => startsCls m dst t ++ startsCls m dst e
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => startsCls m dst q
+  | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => startsCls m dst q
   | x => [!C.qualOnlyPtrConv x.ty dst || m.cls x]
 
 /-- Whether the list holds two different values. -/
 def mixed : List Bool → Bool
   | b :: bs => !bs.all (· == b)
   | [] => false
+
+/-- Whether the pointer `q`, as the classifiers walk it (`mixedConv`), goes
+through a pointer conversion between different slice types
+(`identityConv`): one the void-pointer intake (#221) admits. -/
+def convIn : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) dst .. => !identityConv x.ty dst || convIn x
+  | .mk (.conv .cast x _ _) .. => convIn x
+  | .mk (.comma _ r) .. => convIn r
+  | .mk (.assign _ r) .. => convIn r
+  | .mk (.cond _ t e) .. => convIn t || convIn e
+  | .mk (.ptrAdd q _ _ _) .. => convIn q
+  | .mk (.addrOf a) .. => convIn a
+  | .mk (.conv .arrayDecay a _ _) .. => convIn a
+  | .mk (.member e ..) .. => convIn e
+  | .mk (.deref q _) .. => convIn q
+  | _ => false
+termination_by structural e => e
 
 mutual
 /-- Whether an access through `q`, judged by the classifier of `m`, goes
@@ -755,13 +773,17 @@ below a conversion, the starts of its chain (`mixedStarts`). Each
 conversion and conditional is judged on its own, so a sibling arm cannot
 mask a mixed one (`k ? (char *)(j ? (void *)&g.c : (void *)&g.i) :
 (char *)&x`), and the work is polynomial in the size of `q`. A
-conditional above every conversion (`*(k ? &g.c : q)`) is not judged. -/
+conditional above every conversion is judged only when an arm goes
+through a conversion between different types (`convIn`:
+`*(k ? &g.c : (char *)&g.i)`, refused); `*(k ? &g.c : q)`, with none, is
+not. -/
 def mixedConv : Bool → ReprMode → Expr → Bool
   | _, m, .mk (.conv .pointerToPointer x _ _) dst .. => mixed (startsCls m dst x) || mixedStarts m x
   | c, m, .mk (.conv .cast x _ _) .. => mixedConv c m x
   | c, m, .mk (.comma _ r) .. => mixedConv c m r
   | c, m, .mk (.assign _ r) .. => mixedConv c m r
-  | c, m, .mk (.cond _ t e) .. => (c && m.cls t != m.cls e) || mixedConv c m t || mixedConv c m e
+  | c, m, .mk (.cond _ t e) .. =>
+    ((c || convIn t || convIn e) && m.cls t != m.cls e) || mixedConv c m t || mixedConv c m e
   | c, .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedConv c .elem q
   | c, .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv c .arr q
   | c, m, .mk (.ptrAdd q _ _ _) .. => mixedConv c m q
@@ -780,9 +802,9 @@ def mixedStarts : ReprMode → Expr → Bool
   | m, .mk (.assign _ r) .. => mixedStarts m r
   | m, .mk (.cond _ t e) .. => mixedStarts m t || mixedStarts m e
   | m, .mk (.addrOf (.mk (.deref q _) ..)) .. => mixedStarts m q
+  | m, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedStarts m q
   -- A start: a pointer that is none of the above, so only pointer
   -- arithmetic, `&` and decay lead further (as for `mixedConv`).
-  | .elem, .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => mixedConv true .elem q
   | .elem, .mk (.ptrAdd q _ _ _) .. => mixedConv true .arr q
   | m, .mk (.ptrAdd q _ _ _) .. => mixedConv true m q
   | .arr, .mk (.addrOf _) .. => false
@@ -815,7 +837,9 @@ chosen, so it would flag the access even when the arm chosen designates
 a member (C17 6.5.15p4 evaluates only that arm): a spurious unsequenced
 conflict, kept out of the intake. Starts classified alike stay in
 (`*(char *)(k ? (void *)&g.c : (void *)&g.c)`), and so does a conditional
-no conversion is applied to (`*(k ? &g.c : q)`). `*q` is checked as
+no conversion is applied to, unless an arm goes through a conversion
+between different types (`convIn`: `*(k ? &g.c : (char *)&g.i)` is
+refused, `*(k ? &g.c : q)` stays in, as before the void-pointer intake). `*q` is checked as
 `ReprMode.elem` also when it is the operand of a member access, where
 the semantics classifies by `C.ptrCast` (both are checked there):
 conservative, as the intake does not see the context of `*q`. Subobject

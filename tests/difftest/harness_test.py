@@ -651,6 +651,13 @@ def run(d):
       and re.search(nested_decl, "  int (*fp7)(int, int) = f0;", re.M) is None)
     t("generator: +goto,-nested declares nothing in a nested block but counters",
       not any(re.search(nested_decl, x, re.M) for x in gtn))
+    # The void-pointer round trips (#221) declare their pointers in a block
+    # of their own only with nested declarations.
+    gvn = [gen_slice.generate(s, gen_slice.parse_features("+voidptr,-nested"), "large") for s in range(20)]
+    gvy = [gen_slice.generate(s, gen_slice.parse_features("+voidptr"), "large") for s in range(20)]
+    t("generator: +voidptr,-nested declares no void-pointer locals (and +voidptr does, and both convert through void *)",
+      not any("{ void *" in x for x in gvn) and any("{ void *" in x for x in gvy)
+      and any("(void *)&" in x for x in gvn))
     # Issue #123: with +fnptr, the function-pointer locals stay at the top
     # of the function too (with nested declarations, some are nested).
     gtf = [gen_slice.generate(s, gen_slice.parse_features("+goto,-nested,+fnptr"), "medium") for s in range(40)]

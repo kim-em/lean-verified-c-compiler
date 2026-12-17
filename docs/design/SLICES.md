@@ -705,7 +705,10 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   possibly a representation): `*(char *)(k ? (void *)&g.c : (void
   *)&g.i)` (`Slice.mixedConv`), or past a start, below a conversion,
   through a conditional whose arms differ
-  (`(void *)((k ? &g.c : (unsigned char *)&g.i) + 0)`). The semantics classifies the access
+  (`(void *)((k ? g.b : (unsigned char *)&g.i) + 1)`), or through a
+  conditional above every conversion, its arms differing, one of them
+  going through a conversion between different types (`Slice.convIn`:
+  `*(k ? &g.c : (char *)&g.i)`). The semantics classifies the access
   before the arm is chosen, so it would flag it for either choice, while
   C17 6.5.15p4 evaluates only one arm. A chain of conversions is judged
   as a whole, against its final destination, as the semantics judges it
@@ -715,7 +718,7 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   member is no `unsigned char`), though `*(char *)` of the inner chain
   alone would be refused. A separate conversion reached below a chain's
   start (through pointer arithmetic or the address or decay of a member;
-  `&*q` is `q`, part of the chain) is judged on its own, so a sibling arm cannot mask it, and the
+  `&*q` and `q + 0` are `q`, part of the chain) is judged on its own, so a sibling arm cannot mask it, and the
   check is polynomial, not one classification per combination of arms. `*q` is
   judged as `C.elemRepr` judges it (`C.arrRepr` below an index) and a
   member of `*q` as `C.ptrCast` does (`checkMemberCondArms`). Because
@@ -724,7 +727,9 @@ admitted). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   `((union u *)(k ? (void *)p : (void *)&g))->c` is refused, though both
   arms are member bases. Starts classified alike
   (`*(char *)(k ? (void *)&g.c : (void *)&g.c)`) and a conditional that
-  no conversion is applied to (`*(k ? &g.c : q)`) stay in. Subobject
+  no conversion is applied to and whose arms go through none between
+  different types (`*(k ? &g.c : q)`, in before the void-pointer intake)
+  stay in. Subobject
   provenance (ledger decision 52) lifts the refusal.
 * `Slice.checkNoVoidArith`: `p + i`, `p - i`, `++p`, `p += i` on a
   `void *` are refused (`slice.expr`, `tests/intake/reject/voidptr.c`):

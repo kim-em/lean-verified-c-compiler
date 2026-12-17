@@ -157,23 +157,37 @@ theorem voidptr_outside : True := by
   -- operand, so arms `p` and `&g`, alike to `C.ptrCast`, are refused.
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, union u *p) { return ((union u *)(k ? (void *)p : (void *)&g))->c; }") ["slice.expr"]
   -- A converted conditional nested in an arm of one that is not converted,
-  -- in either arm; a conversion of no conditional in an arm stays in.
+  -- in either arm.
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, int j) { return *(k ? (char *)(j ? (void *)&g.c : (void *)&g.i) : &g.c); }") ["slice.expr"]
-  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, int j) { return *(k ? &g.c : (char *)(j ? (void *)&g.c : (void *)&g.i)); }") ["slice.expr"]
-  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, char *q) { return *(k ? (char *)(void *)&g.c : q); }") []
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; int x; char f(int k, int j) { return *(k ? (char *)&x : (char *)(j ? (void *)&g.c : (void *)&g.i)); }") ["slice.expr"]
+  -- A conditional above every conversion, an arm going through a conversion
+  -- between different types (`Slice.convIn`): judged, arms differing are
+  -- refused, alike they stay in; with only identity conversions in its arms
+  -- it is not judged (`*(k ? &g.c : q)`, above).
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, char *q) { return *(k ? (char *)(void *)&g.c : q); }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return *(k ? &g.c : (char *)&g.i); }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k) { return *(k ? (char *)(void *)&g.c : &g.c); }") []
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char f(int k, char *q) { return *(k ? (const char *)&g.c : q); }") []
   -- Each conversion is judged on its own: a sibling arm classified as a
   -- representation (`(char *)&x`) does not mask a mixed conversion.
   run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; int x; char f(int k, int j) { return *(k ? (char *)(j ? (void *)&g.c : (void *)&g.i) : (char *)&x); }") ["slice.expr"]
-  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; int x; char f(int k, int j) { return *(k ? (char *)(j ? (void *)&g.c : (void *)&g.c) : (char *)&x); }") []
-  -- A conditional below a conversion's start (past `+ 0`), its arms
-  -- classified differently; alike, it stays in.
+  run_tac expectEq (rejections "union u { unsigned i; char c; }; union u g; char x; char f(int k, int j) { return *(k ? (char *)(j ? (void *)&g.c : (void *)&g.c) : &x); }") []
+  -- A conditional below a conversion's start (past `+ 1`, as `C.arrRepr`
+  -- judges it), its arms classified differently; alike, it stays in. `+ 0`
+  -- is part of the chain (`C.ptrConvQualOnly`: `q + 0` is `q`), so its
+  -- arms are starts, judged against the chain's destination.
+  run_tac expectEq (rejections "union u { unsigned i; unsigned char b[4]; }; union u g; unsigned char f(int k) { return *(unsigned char *)(void *)((k ? g.b : (unsigned char *)&g.i) + 1); }") ["slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; unsigned char b[4]; }; union u g; unsigned char f(int k) { return *(unsigned char *)(void *)((k ? g.b : g.b) + 1); }") []
+  run_tac expectEq (rejections "union u { unsigned i; unsigned char c; unsigned char b[4]; }; union u g; unsigned char f(int k) { return *(unsigned char *)(void *)((unsigned char *)(k ? (void *)g.b : (void *)&g.c) + 0); }") []
   run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(int k) { return *(unsigned char *)(void *)((k ? &g.c : (unsigned char *)&g.i) + 0); }") ["slice.expr"]
   run_tac expectEq (rejections "union u { unsigned i; unsigned char c; }; union u g; unsigned char f(int k) { return *(unsigned char *)(void *)((k ? &g.c : &g.c) + 0); }") []
   -- A conditional reached through the address or decay of a member, below
   -- a conversion (the classifiers follow a member to its structure or
-  -- union, `C.memberBaseCast`).
-  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g, h; char f(int k) { return *(char *)(void *)&(k ? &g : (union u *)&h.i)->c; }") ["slice.expr"]
-  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g, h; unsigned char f(int k) { return ((unsigned char *)(void *)(k ? &g : (union u *)&h.i)->b)[1]; }") ["slice.expr"]
+  -- union, `C.memberBaseCast`). The member access and its `*` are refused
+  -- too: their conditional, above every conversion, has an arm going
+  -- through one (`Slice.convIn`).
+  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g, h; char f(int k) { return *(char *)(void *)&(k ? &g : (union u *)&h.i)->c; }") ["slice.expr", "slice.expr", "slice.expr"]
+  run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g, h; unsigned char f(int k) { return ((unsigned char *)(void *)(k ? &g : (union u *)&h.i)->b)[1]; }") ["slice.expr", "slice.expr", "slice.expr"]
   run_tac expectEq (rejections "union u { unsigned i; char c; unsigned char b[4]; }; union u g, h; char f(int k) { return *(char *)(void *)&(k ? &g : &h)->c; }") []
   -- A mixed conversion below the start of another (through `&*`): refused at
   -- both dereferences.

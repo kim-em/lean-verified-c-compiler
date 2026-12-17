@@ -72,10 +72,11 @@ where it starts. `pointerToPointer` conversions and identity casts
 expression is taken to its right operand, whose value it is (C17
 6.5.17p2), an assignment to its converted right operand, whose value it
 stores and is (6.5.16p3, `Red.assign`), a conditional to both of its arms, one of whose values it
-is (6.5.15p4), each judged on its own, and `&*q` to `q`, which it is
-(6.5.3.2p3): so `&u` for `(union U *)(void *)&u`,
+is (6.5.15p4), each judged on its own, `&*q` to `q`, which it is
+(6.5.3.2p3), and `q + 0` to `q`, which it is (6.5.6p8): so `&u` for `(union U *)(void *)&u`,
 `(union U *)(0, (void *)&u)`, `(union U *)(k ? (void *)&u : (void
-*)&u)` and `(union U *)&*(unsigned char *)(void *)&u`. Each conversion keeps the pointer's value (`Conv.ptrToPtr`,
+*)&u)`, `(union U *)&*(unsigned char *)(void *)&u` and `(union U
+*)((unsigned char *)&u + 0)`. Each conversion keeps the pointer's value (`Conv.ptrToPtr`,
 `Conv.castPtr`), and a pointer converted to another type and back
 compares equal to the original (C17 6.3.2.3p1, p7), so the object such a
 chain points to is the one its start points to, with the start's type:
@@ -93,6 +94,7 @@ def ptrConvQualOnly (dst : QualType) : Ast.Expr → Bool
   | .mk (.assign _ r) .. => ptrConvQualOnly dst r
   | .mk (.cond _ t e) .. => ptrConvQualOnly dst t && ptrConvQualOnly dst e
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => ptrConvQualOnly dst q
+  | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => ptrConvQualOnly dst q
   | e => qualOnlyPtrConv e.ty dst
 
 mutual
@@ -121,7 +123,8 @@ def ptrCast : Ast.Expr → Bool
 /-- `ptrCast` of the starts of the chain `q` (as `ptrConvQualOnly`
 follows it), structurally: the pointer conversions and identity casts of
 the chain, the right operands of its comma expressions and assignments,
-both arms of its conditionals and the operand `q'` of its `&*q'` are
+both arms of its conditionals and the operand `q'` of its `&*q'` and
+`q' + 0` are
 passed through without a check of their own, and each start is checked
 by `ptrCast`. Whether the chain changes more than qualifiers, its starts
 against its destination type, is `ptrConvQualOnly`'s part of the
@@ -132,6 +135,7 @@ def ptrCastBase : Ast.Expr → Bool
   | .mk (.conv .intToPointer _ _ _) .. => true  -- as in `ptrCast`
   | .mk (.cond _ t' e') .. => ptrCastBase t' || ptrCastBase e'
   | .mk (.comma _ r') .. => ptrCastBase r'
+  | .mk (.ptrAdd q' (.mk (.intConst 0) ..) _ _) .. => ptrCastBase q'
   | .mk (.ptrAdd q' _ _ _) .. => ptrCast q'
   | .mk (.assign _ r') .. => ptrCastBase r'
   | .mk (.addrOf (.mk (.deref q' _) ..)) .. => ptrCastBase q'
@@ -204,7 +208,7 @@ def elemReprBase : Ast.Expr → Bool
   | .mk (.comma _ r') .. => elemReprBase r'
   | .mk (.assign _ r') .. => elemReprBase r'
   | .mk (.conv .arrayDecay a' _ _) .. => lvRepr a'
-  | .mk (.ptrAdd q' (.mk (.intConst 0) ..) _ _) .. => elemRepr q'
+  | .mk (.ptrAdd q' (.mk (.intConst 0) ..) _ _) .. => elemReprBase q'
   | .mk (.ptrAdd q' _ _ _) .. => arrRepr q'
   | _ => true
 /-- False when the pointer `q` points into an array designated by an
@@ -229,6 +233,7 @@ def arrReprBase : Ast.Expr → Bool
   | .mk (.conv .pointerToPointer x' _ _) .. => arrReprBase x'
   | .mk (.conv .cast x' _ _) .. => arrReprBase x'
   | .mk (.conv .arrayDecay a' _ _) .. => lvRepr a'
+  | .mk (.ptrAdd q' (.mk (.intConst 0) ..) _ _) .. => arrReprBase q'
   | .mk (.ptrAdd q' _ _ _) .. => arrRepr q'
   | .mk (.addrOf (.mk (.deref q' _) ..)) .. => arrReprBase q'
   | .mk (.cond _ t' e') .. => arrReprBase t' || arrReprBase e'

@@ -2861,7 +2861,7 @@ conversions and identity casts, through the right operands of comma
 expressions (whose value is that operand's, 6.5.17p2) and of assignments
 (whose value is the pointer stored, 6.5.16p3), both arms of
 conditionals (each judged on its own, 6.5.15p4), and the operand `q` of
-`&*q` (which is `q`, 6.5.3.2p3), is judged by the
+`&*q` and `q + 0` (each of which is `q`, 6.5.3.2p3, 6.5.6p8), is judged by the
 pointer it starts from
 (`ptrConvQualOnly`, `ptrCastBase`, `elemReprBase`, `arrReprBase`): a pointer
 converted to another type and back compares equal to the original
@@ -2878,7 +2878,9 @@ would be, though only one arm is evaluated (6.5.15p4). Under a pointer
 conversion, where the arms may classify differently
 (`*(char *)(k ? (void *)&g.c : (void *)&g.i)`, flagged even when `k`
 selects `g.c`; also nested in an arm of another conditional, and for a
-member access, by `ptrCast`), the intake refuses the access as an interim measure
+member access, by `ptrCast`), and above every conversion when an arm
+goes through one between different types (`*(k ? &g.c : (char *)&g.i)`),
+the intake refuses the access as an interim measure
 (`Slice.checkCondArms`, docs/design/SLICES.md, *`void *`*). Decision 52
 lifts the refusal. An index added to
 the address of a non-array member (`*(&g.c + 1)`) is flagged: the
