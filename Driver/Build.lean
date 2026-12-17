@@ -270,11 +270,13 @@ def dropContinuation (l : String) : String := Id.run do
   return String.ofList rest.reverse
 
 /-- The index of the colon of `: ` in a rule line `l` that no backslash
-escapes, if there is one. -/
+escapes (an odd run of them before it: `x\\\\: y` is the target `x\\`;
+Codex round 11 on PR #213), if there is one. -/
 def ruleColon? (l : String) : Option Nat := Id.run do
   let cs := l.toList.toArray
   for k in [0:cs.size] do
-    if cs[k]! == ':' && k + 1 < cs.size && cs[k + 1]! == ' ' && (k == 0 || cs[k - 1]! != '\\') then
+    if cs[k]! == ':' && k + 1 < cs.size && cs[k + 1]! == ' ' &&
+        ((cs.extract 0 k).toList.reverse.takeWhile (· == '\\')).length % 2 == 0 then
       return some k
   return none
 
@@ -950,7 +952,12 @@ def inputReads (o : Options) (tmp : String) (n : Nat) (i : Input) (cpp : Option 
     reads := reads ++ makePrereqs (← IO.FS.readFile d)
   else if preprocessed then
     let d := tmp ++ s!"/reads{n}.d"
-    runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o ++ #["-w", "-M"] ++
+    -- As `hostCpp` reads C: with the profile's macros, and `-C`/`-CC`
+    -- (Codex round 11 on PR #213: a header included only under
+    -- `__STDC_NO_THREADS__`).
+    let prof := if i.lang == .c then profileCppArgs else #[]
+    let keep := o.cppOutArgs.filter (["-C", "-CC"].contains ·)
+    runPrePass s!"preprocessing '{i.path}'" (#["-E"] ++ cppReadArgs o ++ prof ++ keep ++ #["-w", "-M"] ++
       (if mg then #["-MG"] else #[]) ++ #["-MF", d, "-MT", "lean-cc-reads", "-x", langFlag i.lang, i.path])
     reads := reads ++ makePrereqs (← IO.FS.readFile d)
   if assembled then

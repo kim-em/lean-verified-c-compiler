@@ -241,6 +241,15 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
   let fo ← match replayOptions r with
     | .ok fo => pure fo
     | .error e => return .error e
+  -- The frontend's cache is under `$XDG_CACHE_HOME` or `$HOME`, which a
+  -- relative value names from wherever the preprocessor runs, not from
+  -- here (Codex round 11 on PR #213: XDG_CACHE_HOME=./cache).
+  for v in ["XDG_CACHE_HOME", "HOME"] do
+    if let some x ← IO.getEnv v then
+      unless x.isEmpty do
+        unless x.startsWith "/" do
+          return .error s!"lean-cc: {r.path}: the environment variable {v} is a relative path, '{x}', under which the replay in the recorded directory would not find lean-c-frontend's cache; not supported (give an absolute one)"
+        break
   let dir ← scratch
   try
     -- Named as the compiler it runs, which the frontend's diagnostics name.

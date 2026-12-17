@@ -319,11 +319,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   withoutReport ref do
     cPreflight o fo
     unless o.dryRun || !replays do
+      -- An archive's members too, selected or not, before any is probed
+      -- (Codex round 11 on PR #213).
       for f in scanned.eraseDups do
-        unless f.member do
-          if let .ok d := UnitRecord.decode f.record then
-            if let .ok rfo := CUnit.replayOptions d then
-              if let some e ← c23HostRefusal rfo (CUnit.underCwd d.cwd d.path) then die e
+        if let .ok d := UnitRecord.decode f.record then
+          if let .ok rfo := CUnit.replayOptions d then
+            if let some e ← c23HostRefusal rfo (CUnit.underCwd d.cwd d.path) then die e
   if o.dryRun && uncheckedFinalLink o then
     -- `-###` reads no input, so whether the link has records is not
     -- known: the decision is conditional (PR 61's first review).

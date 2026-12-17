@@ -659,7 +659,9 @@ gives `202000L`, and its `#if true` takes the `#else` arm; decision 43),
 and also when it defines `__STDC_EMBED_FOUND__` (it implements `#embed`,
 whose result macros lean-c-frontend's command removes, so
 `__has_embed(...) == __STDC_EMBED_FOUND__` would take the wrong arm). This
-is checked before the frontend's headers are written.
+is checked before the frontend's headers are written; for a link of
+lean-cc's units, before any is probed, for every unit it names and every
+member of its archives, whether the link selects it or not.
 `__has_attribute` and `__has_c_attribute` are the host gcc's answers,
 not lean-cc's, while `__has_builtin`, `__has_feature` and
 `__has_extension` are lean-c-frontend's (its feature header, included
@@ -687,8 +689,10 @@ compiled, `-C` and `-CC` are refused (`-E -C` and `-fsyntax-only -C`
 are not). So is a file the unit reads (one its line markers enter, not a
 `#line` name) that has the identifier `elifdef`, `elifndef`,
 `__has_embed` or one starting `__STDC_EMBED_` anywhere (read as text
-after line splices, so in comments, strings and skipped lines too, and
-however the `#` is spelled): GCC
+after line splices as GCC 11 makes them, `??/` and blanks before the
+line end included, so in comments, strings and skipped lines too, and
+however the `#` is spelled), but the frontend's own headers; a file it
+cannot read again is refused too: GCC
 11 skips the first two outside C23, so `#if 0` … `#elifdef D` … `#else`
 would take the `#else` arm, and lean-c-frontend's command removes
 `#embed`'s result macros, which lean-c-frontend's own preprocessor
@@ -766,6 +770,11 @@ type 1; its descriptor is NUL-separated text (`Record.encode`,
   third review);
 * the preprocessor arguments in order (`-D`, `-U`, `-I`, `-include`,
   `-pthread`), as `frontendOptions` reads them.
+
+A replay is refused while `XDG_CACHE_HOME` (or, without it, `HOME`) is
+a relative path: lean-c-frontend's cache, which its preprocessor reads
+for the frontend's own headers, is found under it, and the replay's
+preprocessor runs in the recorded directory, not the link's.
 
 The check never trusts a record for soundness: it recompiles the unit,
 and the image must match the recompiled model, as with `--c-unit`. A

@@ -1118,6 +1118,15 @@ def feMacros (args : List String) : Option (Array CFrontend.MacroOption) :=
 #guard dropPrereqsUnder "/c" "x.o: x.c /c/../common.h /c/f.h\n" == "x.o: x.c /c/../common.h\n"
 #guard markerFiles "# 1 \"m.c\"\n# 1 \"<built-in>\"\n# 1 \"<built-in>\" 1\n" == ["m.c", "<built-in>"]
 #guard gnuDirectiveUse? "#elif??/\ndef X\n" == some "#elifdef"
+-- GCC's other splices, a universal character name, marker escapes and an
+-- escaped backslash before a rule's colon (Codex round 11 on PR #213).
+#guard gnuDirectiveUse? "#elif\\ \t\ndef X\n" == some "#elifdef"
+#guard gnuDirectiveUse? "#elif\\\rdef X\n" == some "#elifdef"
+#guard gnuDirectiveUse? "#define elifdef\\u00e9 1\n" == none
+#guard gnuDirectiveUse? "#define elifdef 1\n" == some "#elifdef"
+#guard markerName "a\\nb\\\\c\" 1".toList == "a\nb\\c"
+#guard ruleColon? "x\\\\: y" == some 3
+#guard ruleColon? "x\\: y: z" == some 5
 
 /-- The frontend is told `__STDC_NO_COMPLEX__` and `__STDC_NO_THREADS__`
 (`frontendMacros`) before the user's macros, and a user's `-D` or `-U`

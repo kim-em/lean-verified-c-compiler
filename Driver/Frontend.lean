@@ -558,12 +558,16 @@ def c23HostRefusal (fo : CFrontend.Options) (path : String) : IO (Option String)
   return some s!"lean-cc: {path}: '-std={fo.dialect.name}' is not supported with C input on this host: its preprocessor takes none of {fo.dialect.hostStdFlags}"
 
 /-- The name in a line marker's quoted string `cs` (after its opening
-quote), with GCC's escapes (`\\`, `\"`) undone. -/
+quote), with GCC's escapes (`\\`, `\"`, and `\n` for a newline: Codex
+round 11 on PR #213) undone; any other escape is kept as written, so
+the name it gives is not read and the unit is refused (`frontendSlice`). -/
 def markerName (cs : List Char) : String := Id.run do
   let mut out := ""
   let mut esc := false
   for c in cs do
-    if esc then out := out.push c; esc := false
+    if esc then
+      out := if c == 'n' then out.push '\n' else if c == '\\' || c == '"' then out.push c else (out.push '\\').push c
+      esc := false
     else if c == '\\' then esc := true
     else if c == '"' then return out
     else out := out.push c
@@ -591,6 +595,27 @@ def markerFiles (text : String) : List String :=
   let first := (marks.head?.toList.map (·.1)).filter fun f => f != "<built-in>" && f != "<command-line>"
   ((first ++ (marks.filter (·.2)).map (·.1)).filter (!·.isEmpty)).eraseDups
 
+/-- `src` without its line splices as GCC 11 reads them: a backslash,
+or the trigraph `??/` (C17 5.1.1.2p1 phase 1; in every dialect,
+conservatively; Codex round 10 on PR #213), then any blanks (a GNU
+extension), then a line end: `\n`, `\r\n` or a bare `\r` (Codex round 11). -/
+def removeSplices (src : String) : String := Id.run do
+  let cs := src.toList.toArray
+  let mut out : Array Char := #[]
+  let mut i := 0
+  while i < cs.size do
+    let bs := if cs[i]! == '\\' then 1
+      else if cs[i]! == '?' && i + 2 < cs.size && cs[i + 1]! == '?' && cs[i + 2]! == '/' then 3 else 0
+    if bs > 0 then
+      let mut j := i + bs
+      while j < cs.size && (cs[j]! == ' ' || cs[j]! == '\t' || cs[j]! == '\x0c' || cs[j]! == '\x0b') do j := j + 1
+      if j < cs.size && (cs[j]! == '\n' || cs[j]! == '\r') then
+        i := if cs[j]! == '\r' && j + 1 < cs.size && cs[j + 1]! == '\n' then j + 2 else j + 1
+        continue
+    out := out.push cs[i]!
+    i := i + 1
+  return String.ofList out.toList
+
 /-- Whether `c` can continue a C identifier. -/
 def identChar (c : Char) : Bool := c.isAlphanum || c == '_'
 
@@ -604,14 +629,17 @@ as a whole identifier counts, after line splices are removed: in
 comments, skipped lines and strings too, and whatever spells the `#`
 (`#/**/elifdef`, `%:elifdef`; Codex round 9), conservatively. -/
 def gnuDirectiveUse? (src : String) : Option String := Id.run do
-  -- Trigraph `??/` is a backslash (C17 5.1.1.2p1 phase 1; Codex round 10).
-  let cs := ((((src.replace "??/\r\n" "").replace "??/\n" "").replace "\\\r\n" "").replace "\\\n" "").toList.toArray
+  let cs := (removeSplices src).toList.toArray
   let mut i := 0
   while i < cs.size do
     if identChar cs[i]! && (i == 0 || !identChar cs[i - 1]!) then
       let mut j := i
       while j < cs.size && identChar cs[j]! do j := j + 1
       let w := String.ofList (cs.extract i j).toList
+      -- A universal character name continues the identifier (C17
+      -- 6.4.2.1: `elifdef\u00e9` is another name; Codex round 11).
+      let ucn := j + 1 < cs.size && cs[j]! == '\\' && (cs[j + 1]! == 'u' || cs[j + 1]! == 'U')
+      if ucn then i := j; continue
       if w == "elifdef" then return some "#elifdef"
       if w == "elifndef" then return some "#elifndef"
       if w == "__has_embed" || w.startsWith "__STDC_EMBED_" then return some w
@@ -668,7 +696,14 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
         | some b =>
           if let some w := gnuDirectiveUse? (String.ofList (b.toList.map fun c => Char.ofNat c.toNat)) then
             return .error s!"lean-cc: {path}: {f} uses {w}, which the host preprocessor does not take in every dialect as lean-c-frontend's own preprocessor did (GCC 11 skips #elifdef and #elifndef outside C23, and lean-c-frontend's command removes #embed's result macros); not supported"
-        | none => pure ()
+        -- A file the unit read that cannot be read here is not passed
+        -- over (a marker name with an escape, say; Codex round 11), but a
+        -- name that is no file, as a GNU line marker written in the source
+        -- gives (`# 1 "x.h" 1`), with no escape in it.
+        | none =>
+          let noFile := !(← System.FilePath.pathExists rf) && !f.contains '\\'
+          unless noFile || (path == "-" && (f == "-" || f == "<stdin>")) do
+            return .error s!"lean-cc: {path}: cannot read {f}, a file the unit read, to check it for directives the host preprocessor does not take in every dialect; not supported"
     -- A GNU `case` range the frontend found empty before converting its
     -- endpoints is dropped from the elaborated program (`Driver.CaseRange`,
     -- kim-em/lean-c-frontend#92): every one is refused, before elaboration,

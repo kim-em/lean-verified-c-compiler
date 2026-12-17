@@ -1670,11 +1670,33 @@ printf '#ifdef __has_embed\n#endif\nint main(void) { return 0; }\n' > "$out/hase
 # (Codex round 9 on PR #213).
 printf '#define ENABLE 1\n#if 0\nint main(void) { return 1; }\n#/**/elifdef ENABLE\nint main(void) { return 17; }\n#else\nint main(void) { return 19; }\n#endif\n' > "$out/elifc.c"
 printf '#ifdef __STDC_EMBED_FOUND__\n#endif\nint main(void) { return 0; }\n' > "$out/embm.c"
-for f in elifd:elifdef elifi:elifndef hasemb:__has_embed elifc:elifdef embm:__STDC_EMBED_FOUND__; do
+# And split by GCC's splices: blanks before the line end, a bare CR, ??/
+# (Codex rounds 10 and 11 on PR #213).
+printf '#define ENABLE 1\n#if 0\nint main(void) { return 1; }\n#elif\\ \ndef ENABLE\nint main(void) { return 17; }\n#else\nint main(void) { return 19; }\n#endif\n' > "$out/elifs.c"
+printf '#define ENABLE 1\n#if 0\nint main(void) { return 1; }\n#elif\\\rdef ENABLE\nint main(void) { return 17; }\n#else\nint main(void) { return 19; }\n#endif\n' > "$out/elifr.c"
+printf '#define ENABLE 1\n#if 0\nint main(void) { return 1; }\n#elif??/\ndef ENABLE\nint main(void) { return 17; }\n#else\nint main(void) { return 19; }\n#endif\n' > "$out/eliftg.c"
+for f in elifd:elifdef elifi:elifndef hasemb:__has_embed elifc:elifdef embm:__STDC_EMBED_FOUND__ elifs:elifdef elifr:elifdef; do
   if "$cc" -c "$out/${f%%:*}.c" -o "$out/${f%%:*}.o" 2>"$out/s1.err"; then fail "intake: ${f%%:*}.c (${f#*:}) must be refused"
   else grep -q "uses #\?${f#*:}, which the host preprocessor does not take" "$out/s1.err" && [ ! -e "$out/${f%%:*}.o" ] \
     && pass "intake: ${f%%:*}.c (${f#*:} in a file it reads) refused" || fail "intake: ${f%%:*}.c: $(head -2 "$out/s1.err")"; fi
 done
+# ??/ is a backslash where trigraphs are on (-std=c17; Codex round 10).
+if "$cc" -std=c17 -c "$out/eliftg.c" -o "$out/eliftg.o" 2>"$out/s1.err"; then fail "intake: eliftg.c (-std=c17, #elif??/ splice) must be refused"
+else grep -q "uses #elifdef, which the host preprocessor does not take" "$out/s1.err" && [ ! -e "$out/eliftg.o" ] \
+  && pass "intake: eliftg.c (a ??/ splice, -std=c17) refused" || fail "intake: eliftg.c: $(head -2 "$out/s1.err")"; fi
+# A header in a directory whose name has a newline is read by its
+# decoded marker name (Codex round 11 on PR #213).
+nld="$out/nl
+dir"; mkdir -p "$nld"; printf '#if 0\n#elifndef X\n#endif\n' > "$nld/nlh.h"
+printf '#include "nlh.h"\nint main(void) { return 0; }\n' > "$out/nlinc.c"
+if "$cc" -I"$nld" -c "$out/nlinc.c" -o "$out/nlinc.o" 2>"$out/s1.err"; then fail "intake: nlinc.c (#elifndef in a header under a newline directory) must be refused"
+else grep -q "uses #elifndef" "$out/s1.err" && pass "intake: a header under a directory with a newline in its name is scanned" \
+  || fail "intake: nlinc.c: $(head -2 "$out/s1.err")"; fi
+# A name continued by a universal character name is another identifier
+# (Codex round 11 on PR #213).
+printf '#define elifdef\\u00e9 1\nint main(void) { return 0; }\n' > "$out/elifu.c"
+"$cc" -std=c17 -c "$out/elifu.c" -o "$out/elifu.o" 2>"$out/s1.err" && pass "intake: elifdef\\u00e9 is not elifdef" \
+  || fail "intake: elifu.c: $(head -2 "$out/s1.err")"
 # A #line name is a presumed location, not a file the unit reads: an
 # unrelated file it names is not scanned (Codex round 9 on PR #213).
 printf '#if 0\n#elifndef X\n#endif\n' > "$out/unrel.h"
@@ -1697,6 +1719,22 @@ printf '#include "h.h"\nint main(void) { return 0; }\n' > "$out/tre/m.c"
   && pass "-E writes its time report" || fail "-E --time-report: $(head -2 "$out/s1.err")"
 (cd "$out/tre" && "$cc" -E m.c -o m.i --time-report=h.h 2>"$out/s1.err"); cmp -s "$out/tre/h.h" "$out/tre/h.keep" \
   && pass "-E does not write its time report over an included header" || fail "-E --time-report=h.h changed h.h"
+# Its reads are the -E command's own: under the profile's macros, and
+# with -C (Codex round 11 on PR #213).
+printf 'int t;\n' > "$out/tre/t.h"; cp "$out/tre/t.h" "$out/tre/t.keep"
+printf '#ifdef __STDC_NO_THREADS__\n#include "t.h"\n#endif\n#ifndef __STDC_NO_THREADS__\n#include "missing.h"\n#endif\nint main(void) { return 0; }\n' > "$out/tre/p.c"
+(cd "$out/tre" && "$cc" -E p.c -o p.i --time-report=t.h 2>"$out/s1.err"); cmp -s "$out/tre/t.h" "$out/tre/t.keep" \
+  && pass "-E does not write its time report over a header included under the profile's macros" || fail "-E --time-report=t.h changed t.h"
+(cd "$out/tre" && "$cc" -E -C p.c -o p.i --time-report=report.json 2>"$out/s1.err") \
+  && pass "-E -C with an existing time report reads as the -E pass does" || fail "-E -C --time-report: $(head -2 "$out/s1.err")"
+# A replay under a relative XDG_CACHE_HOME is refused (Codex round 11 on
+# PR #213): the frontend's cache would be looked for from the recorded
+# directory.
+mkdir -p "$out/xdgr"; printf 'int main(void) { return 0; }\n' > "$out/xdgr/m.c"
+if (cd "$out/xdgr" && "$cc" -c "$out/xdgr/m.c" -o m.o 2>"$out/s1.err") && ! (cd "$out/xdgr" && XDG_CACHE_HOME=./cache "$cc" m.o -o app 2>"$out/s1.err"); then
+  grep -q "XDG_CACHE_HOME is a relative path" "$out/s1.err" && [ ! -e "$out/xdgr/app" ] && pass "separate link: a relative XDG_CACHE_HOME is refused" \
+    || fail "separate link under XDG_CACHE_HOME=./cache: $(head -2 "$out/s1.err")"
+else fail "separate link under XDG_CACHE_HOME=./cache must be refused: $(head -2 "$out/s1.err")"; fi
 # A refusal before the build has found its reads writes no time report,
 # over a header the unit includes either (Codex round 9 on PR #213).
 mkdir -p "$out/trh"; printf 'int v;\n' > "$out/trh/h.h"; cp "$out/trh/h.h" "$out/trh/h.keep"
