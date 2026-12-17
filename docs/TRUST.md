@@ -1181,6 +1181,7 @@ with the concurrency statements.
   it excuses the guarantee from that point, and is never the program's
   undefined behaviour.
 - **Later threads are laid out as the target's `spawn` step requires** (CONCURRENCY.md, 2.4). Each new thread's TLS instances are mapped and aligned at `fsBase + offset`, its stack, guard page and TLS area lie below `2^47` and above the null page, and they miss every region still reserved for a live thread or for the last thread through exit processing. A layout that breaks them has no target `spawn` transition, so the execution is outside the theorem from that point, before any source `envBad`; the initial thread's TLS is instead checked at startup (`Tso.MainTls`).
+- **The allocator hands off quiet memory** (CONCURRENCY.md, 2.4): when an allocation takes a byte, no other thread's store buffer holds a store to it and no other thread writes it before the allocation returns. An allocation that breaks this has no target transition, so the execution is outside the theorem from that point, as for the spawn layout.
 - **The process-wide default thread attributes are glibc's initial ones.** A null `attr` and `thrd_create` use the defaults that
   `pthread_setattr_default_np` installs (CONCURRENCY.md, 2.2). `Intake`
   refuses a unit that references it, and the separate-link driver a
@@ -1213,6 +1214,17 @@ with the concurrency statements.
   premise; a registration reached through `dlsym` or a pointer built at
   run time, and hand-written assembly with its own unwind tables, are
   covered by the premise alone.
+- **Runtime result departures the library contracts follow**
+  (CONCURRENCY.md, 2.2): a `tss_create` that fails on key exhaustion
+  leaves `*key` unwritten (C17 7.26.6.1p6 makes it indeterminate); a
+  `tss_set` whose allocation fails returns `thrd_nomem`, not
+  7.26.6.4p4's `thrd_error`; a `thrd_create` that fails before the
+  clone returns `thrd_error`; an `aligned_alloc` with an alignment that
+  is not a power of two rounds it up instead of returning null
+  (7.22.3.1p2). The pinned glibc behaves so (observed); an execution
+  that takes one of these paths is outside the C17 corollary. The
+  once-flag reset is a semantic departure, recorded in
+  `docs/C-SEMANTICS.md` (`c17-125`).
 - **`libatomic` helper calls** are one atomic step each for their
   C-observable effects; the next subsection states that premise (the
   2026-12-17 scope ruling for #281).
