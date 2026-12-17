@@ -644,8 +644,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- `preprocessFile` (the built-in preprocessor by default), keeping the
   -- preprocessed text for the case-range scan and the check of folded
   -- remainders (`FoldedRem.foldedRemsIn`); parsing it (`parseTextFull`)
-  -- gives the files its line markers flag as system headers, which the
-  -- intake needs (`Slice.prune`).
+  -- gives the system files (`Intake.systemFiles`).
   -- With the built-in preprocessor, as `preprocessFile` runs it, but
   -- recording the files it reads (`Intake.reads`: a later write of the
   -- driver, the AST record, must replace none of them).
@@ -746,7 +745,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- use it; one it keeps (`__attribute__((used))`, an explicit section) is
   -- checked, and a shared-name body (`sharedFunctions`) is not scanned.
   if let some pos := (VolInit.volDesignatorsIn fo'.dialect (displayName path) (text?.getD "") q).head? then
-    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the pinned GCC's volatile accesses there can differ in order, width and number from the initialiser's steps [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
+    return .error s!"{pos}: error: a designator in the initialiser of an automatic object with a volatile part is outside the slice: the pinned GCC's volatile accesses there can differ in order, width and number [slice.volatile-designator]\nlean-cc: {path}: outside the slice (1 reason above)"
   -- `WellTyped` is a conjunct of `TotalWTStatement`'s acceptance premise
   -- (`compile_no_stuck` takes `Intake`: `sourceCheck` decides
   -- `Intake ∧ Bounds ∧ Names`, and its success supplies the `Intake`

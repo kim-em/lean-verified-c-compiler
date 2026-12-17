@@ -1495,7 +1495,7 @@ The frontend gives `__atomic_test_and_set(p, o)` as an exchange of the
 byte at `p` with 1, as an `unsigned char` that is `volatile` when `*p` is,
 and also when `p` is a `void *` (lean-c-frontend#177: GCC's builtin takes
 a `volatile void *`; `SemTestsAtomicsFrontend.frontend_test_and_set_void`).
-Both forms step, with the outcome main gives the non-volatile one (the old
+Both exchange nodes step, with the outcome main gives the non-volatile one (the old
 byte, 7 here, and the byte set to 1): the plain one silently
 (`AtomicStep.exchange`), the volatile one with one read-modify-write event,
 the old and the new byte at the object's address (`AtomicVolStep.exchange`,
@@ -1525,8 +1525,9 @@ theorem tas_atomicStep (vol : Bool) :
   subst h
   decide
 
-/-- `__atomic_test_and_set(&x, 0)` on a plain `unsigned char x`: a silent
-step (`Step.atomic`) to the old byte, which sets the byte. -/
+/-- `__atomic_test_and_set(&x, 0)` on a plain `unsigned char x`: the
+exchange node's silent step (`Step.atomic`) to the old byte, which sets
+the byte. -/
 theorem tas_plain_steps (E : EnvSpec) (log : List Event) (k : Cont) :
     ∃ m', Step SemTestsVolatile.L E log (.expr (tasR false) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven))
       none (.expr (.val (.int 7) []) .discard k actA [] m') ∧

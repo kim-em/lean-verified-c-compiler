@@ -5363,10 +5363,10 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   C17 does not say when the implicit zeroing of a subobject with no
   initialiser is made (6.7.9p19 says only that it is initialised
   implicitly, as an object with static storage duration would be), so
-  its place among the stores, right after the explicit store that
+  its place among the stores, right after the explicit step that
   precedes it in layout (first if none does; `a[1]` after `a[0]` here),
   is the frontend's choice, which the semantics follows and C17 allows
-  (issue #132). <a id="c17-57"></a>*More defined than C17 (6.7.9p19): forbids* moving the implicit zeroing of a subobject away from its place among the stores (right after the explicit store that precedes it in layout), for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` would end as 9 with that initialiser evaluated in place; the frontend evaluates it, a value that names the object, in a store after the first elaborated step, before every store (`hoistSelfReads`), so the zero overwrites the 9 and `a[1]` ends as 0 (the intake refuses this list, `Slice.checkHoisted`; `Slice.checkInitOrder` sees only the read of the temporary there).
+  (issue #132). <a id="c17-57"></a>*More defined than C17 (6.7.9p19): forbids* moving the implicit zeroing of a subobject away from its place among the stores (right after the explicit step that precedes it in layout), for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` would end as 9 with that initialiser evaluated in place; the frontend evaluates it, a value that names the object, in a store after the first elaborated step, before every store (`hoistSelfReads`), so the zero overwrites the 9 and `a[1]` ends as 0 (the intake refuses this list, `Slice.checkHoisted`; `Slice.checkInitOrder` sees only the read of the temporary there).
   The order the semantics takes is that of
   the frontend's step list, which is the initialiser list's since
   lean-c-frontend 63fa194 (kim-em/lean-c-frontend#166), also for a
@@ -5998,9 +5998,9 @@ With the frontend before 1c6036c the same-typed generic builtins on a
 lock-free object, with a constant order and a non-volatile buffer, were
 value-form nodes, and
 those of them that main's rules stepped are what the C semantics now
-covers less: a load or store of a lock-free scalar object
-(`atomicAccessOf`; a volatile one through `AtomicVolStep`), and an
-exchange or compare-exchange of a non-volatile one (`atomicAccessNV`).
+covers less: a load or store that `atomicAccessOf` admits (a volatile
+one through `AtomicVolStep`), and an exchange or compare-exchange that
+`atomicAccessNV` admits.
 A volatile object's exchange or compare-exchange, and a lock-free
 structure or union (no `accessOf`), had no step on main either; the theorems cover the same ones, as the intake refuses every
 atomic node (`slice.atomic`). Rules for the buffer forms are to be
@@ -6493,11 +6493,9 @@ old value back on success too, as GCC's builtin returns the old value
 `expected` operand: a pointer of other provenance that compares equal,
 `cas_ptr_provenance`, would have been yielded in place of the object's).
 The write-back form has rules (`AtomicStep.casOkWB`, *Buffer and
-write-back forms*); `__sync_bool_compare_and_swap` is the value form;
-both reach the rules through their compound literal. No test
+write-back forms*); `__sync_bool_compare_and_swap` is the value form. No test
 runs that whole sequence of steps; it is that of the two sets of rules,
-each tested on its own. The `__atomic_*_n`, `__c11_atomic_*` and the
-other `__sync_*` builtins reach the rules; the generic `__atomic_load`
+each tested on its own. The generic `__atomic_load`
 and friends are the buffer forms (on those conditions; otherwise
 `libatomic` calls). `__atomic_test_and_set` and
 `__atomic_clear` access their object through an `unsigned char` lvalue
@@ -6517,7 +6515,7 @@ pointer argument with side effects where GCC does, as `((void)p, 1)`
 `__atomic_clear` on an `atomic_flag` takes the order `consume`, which
 C17 allows for `atomic_flag_clear_explicit` (7.17.8.2p2), as a `seq_cst`
 store with a warning, as GCC does (kim-em/lean-c-frontend#149,
-`frontend_flags`; on another object `consume` stays invalid). A plain,
+`frontend_flags`). A plain,
 non-constant order selected as `seq_cst` is evaluated
 (kim-em/lean-c-frontend#152, `frontend_runtime_order_evaluated`;
 *Lock-freedom*). GCC's
@@ -8226,8 +8224,7 @@ startup bytes; the intake refuses it on the typed initialiser kept
 beside them, which retains the reference through `y`
 (`checkStaticInit`, `slice.asm-shared`). So admitting `some n` later only adds rules (a reference
 through `n` designating the symbol's object, at the type of `n`'s
-declaration, which the frontend's judgement asks to be compatible:
-`ExprWT.varSharedGlobal`, `varSharedFunction`); no rule for `none` has to
+declaration, `ExprWT.varSharedGlobal`, `varSharedFunction`); no rule for `none` has to
 change.
 
 **The profile of each unit** (`Profile.lean`, `Linked.profile`; decision
@@ -10189,7 +10186,7 @@ that will read the fields, with their further values, come later
 | [Variadic functions](#c17-54) | 7.16p3 | keeping the caller's cursor in registers across a call that is given `ap` (the caller's next `va_arg` must see the callee's advance), and treating that `va_arg` as unreachable |
 | [Variadic functions](#c17-55) | 7.16.1.1p2 | treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
 | [Variadic functions](#c17-56) | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |
-| [Volatile accesses](#c17-57) | 6.7.9p19 | moving the implicit zeroing of a subobject away from its place among the stores (right after the explicit store that precedes it in layout), for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` would end as 9 with that initialiser evaluated in place; the frontend evaluates it, a value that names the object, in a store after the first elaborated step, before every store (`hoistSelfReads`), so the zero overwrites the 9 and `a[1]` ends as 0 (the intake refuses this list, `Slice.checkHoisted`; `Slice.checkInitOrder` sees only the read of the temporary there) |
+| [Volatile accesses](#c17-57) | 6.7.9p19 | moving the implicit zeroing of a subobject away from its place among the stores (right after the explicit step that precedes it in layout), for volatile objects (where it is an event) and ordinary ones alike: in `int a[3] = { [0] = 1, [2] = (a[1] = 9, 2) };` the zero of `a[1]` comes before the last initialiser, so `a[1]` would end as 9 with that initialiser evaluated in place; the frontend evaluates it, a value that names the object, in a store after the first elaborated step, before every store (`hoistSelfReads`), so the zero overwrites the 9 and `a[1]` ends as 0 (the intake refuses this list, `Slice.checkHoisted`; `Slice.checkInitOrder` sees only the read of the temporary there) |
 | [Volatile accesses](#c17-58) | 6.7.9p23 | a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`), for volatile and other objects alike (with each initialiser in place, `int a[2] = {1, a[0]};` reads `a[0]` after its store; the frontend evaluates that value, which names the object, before every store, `hoistSelfReads`, so it reads `a[0]` indeterminate, and the intake refuses it, `Slice.checkHoisted`) |
 | [Volatile accesses](#c17-59) | 6.5.2.2p4, 6.9.1p10 | emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes |
 | [Volatile accesses](#c17-60) | 6.7.3p6 | treating a non-volatile access to a volatile object in storage the semantics records no range for (a foreign unit's private static reached through a pointer, a block announced by `EnvOp.alloc`) as unreachable |
@@ -11119,7 +11116,7 @@ checked for compatibility (*Type compatibility*).
   initialisation, before every store of the object (in `int a[2] = {1,
   a[0]};`, `a[0]` is read before the store of 1). GCC 11 at `-O0`
   initialises in layout order instead. The intake refuses a list whose
-  order differs observably from layout order (`Slice.checkInitOrder`,
+  order may differ from layout order, conservatively (`Slice.checkInitOrder`,
   `slice.init-order`), and, separately, a hoisted value unless it is an
   address that cannot be undefined (`Slice.checkHoisted`,
   `Slice.Expr.hoistSafe`, also `slice.init-order`).
@@ -11336,7 +11333,7 @@ checked for compatibility (*Type compatibility*).
   as 9, while the steps (`Step.initStore` writes in step order) end with
   1; and `{.y = g(), .x = h()}` calls `h` first in GCC, `g` first here.
   Such an initialiser is refused: the intake refuses a list whose step
-  order differs observably from layout order (`layoutDescentAt?`: with
+  order differs from layout order (`layoutDescentAt?`: with
   the stores stably sorted by their subobject paths into layout order,
   the source offsets of their values descend somewhere, a GNU range's
   value counting at each of its elements; values at equal offsets are
@@ -11952,9 +11949,9 @@ checked for compatibility (*Type compatibility*).
   with a constant order and a non-volatile buffer (the cases that
   elaborate to `buffer = true`), is
   now stuck, less defined than C17 (7.17.7.1 to 7.17.7.4). Of these,
-  main's value-form rules stepped a load or store of a lock-free scalar
-  object, volatile or not, and an exchange or compare-exchange of a
-  non-volatile one (`atomicAccessNV`), so only those are newly stuck; a
+  main's value-form rules stepped a load or store that `atomicAccessOf`
+  admits and an exchange or compare-exchange that `atomicAccessNV`
+  admits, so only those are newly stuck; a
   volatile object's exchange or compare-exchange, and a lock-free
   structure or union, were stuck on main too. The intake refuses atomics (`slice.atomic`;
   IntakeTests `__atomic_load(&x, &out, 0)`), so none of this reaches the

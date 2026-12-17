@@ -91,8 +91,8 @@ for them.
 * a call waits for a VLA pointer update's deferred store
   (`vm_rmw_call_waits`); a builtin between the update's read and its
   deferred store (`vm_rmw_builtin_steps`, a known imprecision shared with
-  `i++`); a held VLA compound checks its unstarted element size before
-  reading early (`vm_compound_held_early_stride`).
+  `i++`); `RExpr.earlyOk` of a held VLA compound with its element size
+  unstarted (`vm_compound_held_early_stride`).
 -/
 
 namespace VerifiedCC.C.SemTestsVla

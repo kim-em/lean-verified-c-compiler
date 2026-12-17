@@ -7481,7 +7481,7 @@ MUTATIONS += [
          test=(IMGTESTS, "image_fast_sort")),
 ]
 
-# --- The LeanCFrontend repin (lean-c-frontend's current AST): the new
+# --- The CFrontend repin, before 521a0a90 (lean-c-frontend's AST then): the new
 # premises of the semantics and the intake's new refusals.
 MUTATIONS += [
     dict(id="cfr-sizeof-value",

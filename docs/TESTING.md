@@ -559,7 +559,7 @@ interpreter's external-contract format. That adapter, from
 written; `--interp` takes it as `CMD` once it is. It gives `unique` or
 `set` only from a `complete` report whose entries are all normal exits
 and that has no `floating: free` result (the frontend's docs/INTERP.md,
-*The report*); any other report is inconclusive.
+*The report*).
 
 ### Reproducers
 

@@ -124,9 +124,8 @@ while keeping the unit well typed (#368).
   ordered with the other subobjects' initialisations. Where the choice
   is open the pinned GCC is authoritative (decision 43,
   `docs/TOOLCHAIN.md`), so the intake
-  refuses a list whose step order differs from layout order when a value
-  may observe the difference. The test is conservative, not a check of an
-  observable difference: some value may read or modify memory
+  refuses a list whose step order differs from layout order, by a
+  conservative test, not a check of an observable difference: some value may read or modify memory
   (`Slice.Expr.initPure`), and either the stores are out of layout order
   (`layoutDescentAt?`) or such a value names the object and there is a
   zero or string step (`Slice.checkInitOrder`). So `struct P p = {.y = n, .x = 0};`

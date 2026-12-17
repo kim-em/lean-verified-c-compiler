@@ -1241,9 +1241,9 @@ g(), .x = h()};` GCC calls `h` first. C17 6.7.9p19 fixes the order of
 the explicit initialisations; 6.7.9p23 leaves the evaluations of the
 values indeterminately sequenced, and does not settle how a value's side
 effect is ordered against the other subobjects' stores. There the
-semantics is to follow the pinned GCC (decision 43), so an initialiser of `x` whose
-step order differs observably from layout order is refused, when a value
-may have a side effect or read an object (`Expr.readsNothing`) and either
+semantics is to follow the pinned GCC (decision 43), so an initialiser of `x` is
+refused, conservatively, when a value may have a side effect or read an
+object (`Expr.initPure`) and either
 
 * the stores' values, taken in layout order (`layoutStores`), are out of
   their order in the list (`layoutDescentAt?`), or
@@ -1316,10 +1316,8 @@ the decay of an array or function designator, and a subscript or
 pointer addition of a constant index within a decayed array of a fixed
 length (up to one past its end for the addition and for `&` of a
 subscript, before it for a subscript otherwise, 6.5.6p8, 6.5.3.2p3), the
-index's conversions keeping its value. Any other operation (arithmetic, a comparison, a
-conversion between pointer types, which asks an alignment, or to an
-integer, which asks a range, 6.3.2.3p6 and p7) is taken to be possibly
-undefined. -/
+index's conversions keeping its value. Any other operation (arithmetic,
+a comparison, a conversion) is taken to be possibly undefined. -/
 def Expr.hoistSafe : Expr → Bool
   | .mk (.var _) _ _ _ => true
   -- `&a[n]` is `a + n` (6.5.3.2p3): one past the end too.
