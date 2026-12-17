@@ -233,9 +233,9 @@ def classifyF (a body : String) : Verdict :=
     acc fun c => { c with profile := { c.profile with fpContract := .off } }
   | "finite-loops" | "no-finite-loops" =>
     acc fun c => { c with profile := { c.profile with loops := .preserved } }
-  | "strict-overflow" | "no-wrapv" | "no-wrapv-pointer" | "no-trapv" =>
+  | "strict-overflow" | "no-wrapv" | "no-trapv" =>
     acc fun c => { c with profile := { c.profile with overflow := .undefined } }
-  | "no-common" | "signed-char" | "no-unsigned-char" | "signed-bitfields"
+  | "no-common" | "no-wrapv-pointer" | "signed-char" | "no-unsigned-char" | "signed-bitfields"
   | "no-unsigned-bitfields" | "math-errno" | "trapping-math" | "no-rounding-math"
   | "no-signaling-nans" | "no-fast-math" | "no-unsafe-math-optimizations"
   | "no-finite-math-only" | "signed-zeros" | "no-associative-math" | "no-reciprocal-math"
@@ -255,8 +255,10 @@ def classifyF (a body : String) : Verdict :=
   | "visibility=protected" => acc fun c => { c with visibility := .«protected» }
   -- Changes the meaning of programs.
   | "common" => rej "tentative definitions become common symbols, which changes linkage (GCC's default since GCC 10 is -fno-common, as here)"
-  | "wrapv" | "wrapv-pointer" | "no-strict-overflow" => rej "it defines signed or pointer overflow, which the C semantics leaves undefined (the profile's `overflow` has no `wraps` value yet)"
-  | "trapv" => rej "it traps on signed overflow, which the C semantics leaves undefined (no value of the profile's `overflow` traps)"
+  | "wrapv" => rej "it makes signed addition, subtraction and multiplication wrap, which the C semantics leaves undefined on overflow (the profile's `overflow` has no `wraps` value yet)"
+  | "wrapv-pointer" => rej "it makes pointer arithmetic wrap, which the C semantics leaves undefined past the object (no profile field covers it)"
+  | "no-strict-overflow" => rej "it implies -fwrapv and -fwrapv-pointer: signed and pointer arithmetic wrap, which the C semantics leaves undefined on overflow (no profile value covers either yet)"
+  | "trapv" => rej "it traps on overflow of signed addition, subtraction and multiplication, which the C semantics leaves undefined (no value of the profile's `overflow` traps)"
   | "no-delete-null-pointer-checks" | "no-aggressive-loop-optimizations" => rej whySemantics
   | "allow-store-data-races" => rej "it permits data races the C11 memory model forbids"
   | "merge-all-constants" => rej "distinct objects could share an address"

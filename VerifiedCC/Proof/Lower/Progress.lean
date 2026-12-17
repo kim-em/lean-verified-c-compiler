@@ -140,6 +140,7 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
         | retInternal => exact hsk.notInternal hn _ _ _ _ _ rfl
         | retIndetUB => exact hsk.notInternal hn _ _ _ _ _ rfl
         | retOut _ h₁ h₂ =>
+          rw [retTyR_nonAtomic hrt] at h₁
           have h₁' := (toAbiRet_c hrt h₁).ext m'.extDefs
           rw [hm] at h₁'
           have h₂' := h₂.ext m'.extDefs
@@ -149,7 +150,7 @@ theorem ret_progress (hR : RetsOK ps) {i v k a stk m K a' stk' m'}
         | retOutUB _ _ _ hno =>
           obtain ⟨m₁, r, h⟩ := hr
           refine hno ⟨m₁.withExt m.extDefs, r, ?_⟩
-          rw [hm.eq_withExt]; exact toAbiRet_lc hrt (h.ext _)
+          rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRet_lc hrt (h.ext _)
   · exact .inr ⟨_, _, .retOutUB hn hr⟩
 
 /-- The environment in control, with a frame on the stack, has a step. -/

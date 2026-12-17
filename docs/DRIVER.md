@@ -52,12 +52,18 @@ requested semantics allows.
 | `-fno-strict-aliasing` | `aliasing` | effective types not enforced | the same (`unchecked`) |
 | `-fstrict-aliasing` (GCC's default from `-O2`) | `aliasing` | 6.5p7 may be assumed | the stricter `unchecked`, sound by refinement |
 | `-ffp-contract=off` | `fpContract` | no contraction | the same (`off`) |
-| `-ffp-contract=on`, `-ffp-contract=fast` | `fpContract` | contraction allowed (6.5p8) | the stricter `off`, sound by refinement |
+| `-ffp-contract=on` | `fpContract` | contraction within an expression (6.5p8) | the stricter `off`, sound by refinement |
+| `-ffp-contract=fast` | `fpContract` | contraction also across statements (more than 6.5p8 allows) | the stricter `off`, sound by refinement |
 | `-fno-finite-loops` | `loops` | loops kept | the same (`preserved`) |
-| `-ffinite-loops` | `loops` | 6.8.5p6 may be assumed | the stricter `preserved`, sound by refinement |
-| `-fno-wrapv`, `-fno-wrapv-pointer`, `-fno-trapv`, `-fstrict-overflow` | `overflow` | signed overflow undefined | the same (`undefined`) |
-| `-fwrapv`, `-fwrapv-pointer`, `-fno-strict-overflow` | `overflow` | overflow defined (wraps) | rejected: `overflow` has no `wraps` value yet |
-| `-ftrapv` | `overflow` | overflow traps | rejected: no value of `overflow` traps |
+| `-ffinite-loops` | `loops` | a loop with an exit may be assumed to take it, whatever its controlling expression (more than 6.8.5p6 allows) | the stricter `preserved`, sound by refinement |
+| `-fno-wrapv`, `-fno-trapv`, `-fstrict-overflow` | `overflow` | signed overflow undefined | the same (`undefined`) |
+| `-fwrapv` | `overflow` | signed `+`, `-`, `*` wrap | rejected: `overflow` has no `wraps` value yet |
+| `-ftrapv` | `overflow` | signed `+`, `-`, `*` trap on overflow | rejected: no value of `overflow` traps |
+| `-fwrapv-pointer` | none | pointer arithmetic wraps | rejected: no profile field covers pointer arithmetic |
+| `-fno-strict-overflow` | `overflow` and pointers | both `-fwrapv` and `-fwrapv-pointer` | rejected, as both are |
+
+`-fno-wrapv-pointer` is accepted as a default (pointer arithmetic past its
+object is undefined, as C17 has it); it selects no profile field.
 
 `restrict` has no flag: GCC always exploits it, and the semantics
 ignores it (`Restrict.ignored`), which is more defined. The standalone

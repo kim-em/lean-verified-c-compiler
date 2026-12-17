@@ -274,7 +274,7 @@ theorem union_not_pt (bs : List AByte) : ¬ ExtTypeOK LB 1 0 noProto [.composite
   cases hargs rfl with
   | cons hc _ =>
     rcases hc with ⟨R, hR, -, hr⟩ | ⟨hx, -⟩
-    · have hr' : R 0 0 = true := by simpa [tyCompatIn, QualType.ty] using hr
+    · have hr' : R 0 0 = true := by simpa [tyCompatIn, QualType.ty, CType.nonAtomic] using hr
       obtain ⟨c, c', hc, hc', hm⟩ := hR 0 0 hr'
       have e₁ : (LB.comps 1)[0]? = some uComp := rfl
       have e₂ : (LB.comps 0)[0]? = some ptComp := rfl

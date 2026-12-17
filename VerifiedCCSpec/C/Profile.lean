@@ -40,8 +40,9 @@ inductive Restrict where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Contraction of floating expressions (C17 6.5p8, 7.12.2). Planned:
-`within`, contraction within one expression (GCC's `-ffp-contract=fast`
-and `on`). -/
+`within`, contraction within one expression (GCC's `-ffp-contract=on`).
+GCC's `-ffp-contract=fast` permits more, contraction across statements
+(`d = a * b; return d + c;`), which no planned value matches. -/
 inductive FpContract where
   /-- None: every operation is rounded as written (`FP_CONTRACT` off,
   docs/PROFILE.md, *Floating point*). -/
@@ -50,7 +51,9 @@ inductive FpContract where
 
 /-- Iteration statements that do not terminate (C17 6.8.5p6). Planned:
 `assumed`, such a loop as 6.8.5p6 describes it may be assumed to
-terminate (GCC's `-ffinite-loops`). -/
+terminate. GCC's `-ffinite-loops` assumes more: that a loop with an exit
+takes it eventually, whatever its controlling expression (`for (;;) {
+if (!g) break; }` may be removed), which no planned value matches. -/
 inductive LoopProgress where
   /-- Kept: an iteration statement that does not terminate diverges,
   whatever its controlling expression and body. -/
@@ -58,7 +61,9 @@ inductive LoopProgress where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Signed integer overflow (C17 6.5p5). Planned: `wraps`, reduction
-modulo `2 ^ N` (GCC's `-fwrapv`). -/
+modulo `2 ^ N` of signed addition, subtraction and multiplication (GCC's
+`-fwrapv`). Pointer arithmetic past its object (`-fwrapv-pointer`) is
+not this field's. -/
 inductive SignedOverflow where
   /-- Undefined, as C17 has it (GCC's default, `-fno-wrapv`). -/
   | undefined

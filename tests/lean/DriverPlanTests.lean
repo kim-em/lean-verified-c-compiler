@@ -83,7 +83,10 @@ private def has (xs : Array String) (w : List String) : Bool :=
   some VerifiedCC.C.Profile.base
 #guard (cg ["-O2", "-fstrict-overflow", "-fno-wrapv", "-ffp-contract=on", "x.c"]).map (·.profile) ==
   some VerifiedCC.C.Profile.base
-#guard (msg ["-fwrapv", "x.c"]).startsWith "lean-cc: '-fwrapv' is not supported: it defines signed or pointer overflow"
+#guard (msg ["-fwrapv", "x.c"]).startsWith "lean-cc: '-fwrapv' is not supported: it makes signed addition, subtraction and multiplication wrap"
+#guard (msg ["-ftrapv", "x.c"]).startsWith "lean-cc: '-ftrapv' is not supported: it traps on overflow"
+#guard (msg ["-fwrapv-pointer", "x.c"]).startsWith "lean-cc: '-fwrapv-pointer' is not supported: it makes pointer arithmetic wrap"
+#guard (cg ["-fno-wrapv-pointer", "x.c"]).map (·.profile) == some VerifiedCC.C.Profile.base
 #guard rejected ["-funsigned-char", "x.c"]
 #guard rejected ["-fcommon", "x.c"]
 #guard rejected ["-m32", "x.c"]
