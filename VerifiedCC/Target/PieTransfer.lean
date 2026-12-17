@@ -21,7 +21,9 @@ such bias, the facts `AtBias` lists, the conclusions of `checkFile_nil`
 about the program at its addresses, moved by the bias:
 the link of the moved components, the well-formedness and initial data
 of `Link.LinkLoaded`, the code bytes, the unmapped code, the segments'
-permissions over the code and read-only ranges, the boundary's
+permissions over the code and the `.rodata` hull (`segRo`; not the
+`PT_GNU_RELRO` ranges, which a writable segment maps until the loader
+protects them), the boundary's
 addresses, the exports' fetches, the entry point, the pieces above 0,
 the alignment of our sections, and the fit of the foreign definitions.
 Not restated at the bias are the checker's own results at the link

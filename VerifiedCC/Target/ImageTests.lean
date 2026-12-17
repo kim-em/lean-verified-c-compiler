@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.PieTransfer.Basic
 
 /-!
 # Tests of the read-back and the model of a linked file
@@ -454,6 +455,37 @@ theorem model_relro : True := by
   run_tac expectEq (dynamicProblems (relroFile 0x404000) (match model (relroFile 0x404000) relroRawY [auxWritesY] [] envRetL with
     | .ok (_, L) => L | .error _ => LinkTests.fixtureL) |>.any (match · with | .relro .. => true | _ => false)) false
   trivial
+
+/-- The link of `LinkTests.unitA` and `LinkTests.libcD` (a RELRO range
+`[0x403800, 0x403c00)` over a foreign-only piece) moved by the PIE bias
+`0x10000` (`Linked.rebase`). -/
+def relroRebased : Linked :=
+  match link [unitA, libcD] envRetL with
+  | .ok L => L.rebase 0x10000
+  | .error _ => LinkTests.fixtureL
+
+theorem relroRebased_readOnly :
+    (relroRebased.toImage st).readOnly = [(0x412000, 0x412003), (0x413800, 0x413c00)] := by
+  decide +kernel
+
+/-- **The environment allocates in no rebased RELRO page**
+(`Open.Ops.alloc`): at the bias `0x10000`, an allocation over mapped
+bytes touching the moved range's last bytes is no listed operation,
+while one starting at its exclusive end is. -/
+theorem relro_rebased_alloc (F : Open.Iface) (m : DataMem) (h : Open.Heap)
+    (hm : ∀ x, 0x413bfc ≤ x → x < 0x413c04 → (X64.byte m x).isSome) :
+    (∀ m' h', ¬ Open.Ops (Open.image relroRebased st F) m h [.alloc 0x413bfc 4] m' h') ∧
+      Open.Ops (Open.image relroRebased st F) m h [.alloc 0x413c00 4] m ((0x413c00, 0x413c04) :: h) := by
+  have hro : (Open.image relroRebased st F).base.readOnly = [(0x412000, 0x412003), (0x413800, 0x413c00)] :=
+    relroRebased_readOnly
+  refine ⟨fun m' h' hs => ?_, .alloc (fun x h1 h2 => ⟨hm x (by omega) (by omega), ?_⟩) .nil⟩
+  · cases hs with
+    | alloc hw _ =>
+      exact (hw 0x413bfc (by omega) (by omega)).2 ⟨(0x413800, 0x413c00), by rw [hro]; simp, by decide, by decide⟩
+  · rintro ⟨r, hr, h1, h2⟩
+    rw [hro] at hr
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+    rcases hr with rfl | rfl <;> simp at h1 h2 <;> omega
 
 /-! ### The foreign definitions of our declarations (PR 21's second review) -/
 

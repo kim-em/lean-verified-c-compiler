@@ -322,7 +322,7 @@ theorem writableExtents_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebas
     (cs : List Component) :
     (L.rebase β).writableExtents (cs.map (·.rebase β)) =
       (L.writableExtents cs).map fun (a, b) => (a + β, b + β) := by
-  unfold Linked.writableExtents
+  rw [Linked.writableExtents_eq, Linked.writableExtents_eq]
   simp only [List.filter_map, List.flatMap_map, Function.comp_def, comp_foreign, comp_writable]
   rw [List.map_filterMap]
   congr 1
@@ -335,15 +335,17 @@ theorem writableExtents_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebas
 
 theorem relroKept_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L) (cs : List Component) :
     Linked.relroKept (cs.map (·.rebase β)) (L.rebase β) = (Linked.relroKept cs L).map (rebaseRange β) := by
-  unfold Linked.relroKept
-  rw [writableExtents_rebase β hwf hβ, zipIdx_map, List.flatMap_map, List.map_flatMap]
+  rw [Linked.relroKept_eq, Linked.relroKept_eq]
+  unfold Linked.relroCandidates
+  rw [writableExtents_rebase β hwf hβ, zipIdx_map, List.flatMap_map, List.filter_flatMap,
+    List.filter_flatMap, List.map_flatMap]
   congr 1
   funext ⟨c, i⟩
-  simp only [comp_relro, List.filter_map]
+  simp only [comp_relro, List.filter_map, List.filter_filter]
   congr 1
   apply List.filter_congr
   intro ⟨lo, hi⟩ _
-  simp only [Function.comp_def, rebaseRange, zipIdx_map, List.any_map, comp_pieces, piece_hi, piece_base,
+  simp only [Function.comp_def, rebaseRange, List.any_map, comp_pieces, piece_hi, piece_base,
     List.all_map, Nat.add_lt_add_iff_right, Nat.add_le_add_iff_right]
 
 theorem linkL_rebase {cs : List Component} {envRet : Label} (hwf : (linkL0 cs envRet).wfErrors = [])

@@ -92,7 +92,10 @@ compiled units before the foreign components; PR 21's eighth review), every prob
 the file is `L`'s initial memory (`InitMem`, the `init` part), none of
 `L`'s code is mapped as data by a section or a segment (the image's part
 of `X64.Loaded.code`), no writable or executable segment meets `L`'s
-read-only data range (the image's `readOnly`), the externals' addresses satisfy `BoundaryAddrs`,
+`.rodata` hull (the first of the image's `readOnly` ranges; its
+`PT_GNU_RELRO` ranges, `Linked.relro`, may lie in a writable segment,
+which the loader makes read-only after relocation, and are checked by
+`dynamicProblems` instead), the externals' addresses satisfy `BoundaryAddrs`,
 and the entry point is the startup code's.
 
 `CompiledUnit.toProgram` gives the unit as an asm-library `Program`,
@@ -180,7 +183,8 @@ inductive Problem where
   model's code range. -/
   | segmentInCode (index : Nat)
   /-- A loadable segment that is writable or executable maps memory in
-  the model's read-only data range. -/
+  the model's `.rodata` hull (not its `PT_GNU_RELRO` ranges, which lie
+  in a writable segment until the loader protects them). -/
   | segmentInReadOnly (index : Nat)
   /-- The entry point is not the startup code's. -/
   | entry (why : String)
@@ -648,7 +652,9 @@ def segmentProblems (f : Elf.File) (L : Linked) : List Problem :=
 
 /-- **The loader's mappings in the read-only data range**: no loadable
 segment that is writable or executable meets the range the model maps
-read-only (`Linked.hull .rodata`, the image's `readOnly`), at page
+read-only as `.rodata` (`Linked.hull .rodata`, the first of the image's
+`readOnly` ranges; its `PT_GNU_RELRO` ranges, `Linked.relro`, are in a
+writable segment until the loader protects them), at page
 granularity. A segment holding no section, between two read-only
 sections, is mapped all the same, with its own permissions (PR 18's
 third review). -/
@@ -1795,7 +1801,7 @@ theorem segmentProblems_nil {f : Elf.File} {L : Linked} (h : segmentProblems f L
   omega
 
 /-- `roSegmentProblems`: no loadable segment that is writable or
-executable meets the model's read-only data range, at page granularity. -/
+executable meets the model's `.rodata` hull, at page granularity. -/
 theorem roSegmentProblems_nil {f : Elf.File} {L : Linked} (h : roSegmentProblems f L = []) :
     ∀ g ∈ f.loads, (g.write = true ∨ g.exec = true) → ∀ a, (L.hull .rodata).1 ≤ a → a < (L.hull .rodata).2 →
       ¬ (g.pages.1 ≤ a ∧ a < g.pages.2) := by
@@ -1894,7 +1900,7 @@ and `L`'s code is not mapped as data by the sections,
 by the decoder and `objdump`, and `imageProblems`: so no segment that is
 not executable maps memory in `L`'s code range (the rest of the image's
 part of `X64.Loaded.code`), none that is writable or executable maps
-memory in its read-only data range, the foreign functions' addresses satisfy the
+memory in its `.rodata` hull (not its RELRO ranges), the foreign functions' addresses satisfy the
 boundary's `extAddr`, `extInj` and `extRet` (`BoundaryAddrs`), and the
 entry point is in an executable section, outside our pieces, and (with a
 startup contract) at the startup symbol. `L.wfErrors = []` is the `wf`

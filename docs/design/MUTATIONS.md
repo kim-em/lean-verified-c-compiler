@@ -5155,5 +5155,6 @@ without a `PT_INTERP` (`ImageCheck.relroRanges`). The anchors of
 | `d5-relro-count-map` | ImageCheck | relroMapProblems: the header count is not checked | ElfTests `relro_multiple` | not measured |
 | `d5-relro-shared` | ImageCheck | relroRanges: a shared object without PT_INTERP has no RELRO | ElfTests `relro_shared_object` | not measured |
 | `d5-relro-label` | Target/X64/Link | relroKept: a label-only piece of another component drops a range around it | LinkTests `relro_label_piece_kept` | not measured |
+| `d5-relro-foreign` | Target/X64/Link | relroCandidates: only our components' pieces drop a range | LinkTests `relro_other_foreign_dropped` | not measured |
 | `d5-model-relro` | ImageCheck | modelWith: the foreign component carries none of the file's RELRO ranges | ImageTests `model_relro` | not measured |
 | `d5-model-dropped` | ImageCheck | modelWith: a RELRO range the link dropped is not refused | ImageTests `model_relro` | not measured |

@@ -636,10 +636,25 @@ def toImage (st : Stack) : Image where
 end Linked
 
 /-- The extents `[a, a + n)` in `L` of the objects our units may modify
-(`Component.writable`), those with an address. -/
+(`Component.writable`), those with an address (`Linked.addr`, over one
+layout of `L.exe`; `writableExtents_eq`). -/
 def Linked.writableExtents (L : Linked) (cs : List Component) : List (Nat × Nat) :=
+  let e := L.exe
   ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
-    (L.addr l).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n)
+    (Linked.labelFrom l e.startAddr e.program).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n)
+
+theorem Linked.writableExtents_eq (L : Linked) (cs : List Component) :
+    L.writableExtents cs = ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
+      (L.addr l).map fun a => (a.toBitVec.toNat, a.toBitVec.toNat + n) := rfl
+
+/-- Each component's nonempty ranges (`Component.relro`) that meet no
+piece of another component (a piece of no bytes, a label only, meets
+none): the ranges `Linked.relroKept` then checks against the objects our
+units may modify. -/
+def Linked.relroCandidates (cs : List Component) : List (Nat × Nat) :=
+  cs.zipIdx.flatMap fun (c, i) => c.relro.filter fun (lo, hi) =>
+    lo < hi &&
+      !(cs.zipIdx.any fun (c', j) => j != i && c'.pieces.any fun p => p.base < p.hi && lo < p.hi && p.base < hi)
 
 /-- **The ranges the dynamic loader makes read-only that the link
 keeps** (`PT_GNU_RELRO`; docs/design/CODE-MODELS.md, D5): each
@@ -653,12 +668,20 @@ whose `PT_GNU_RELRO` would be dropped (`ImageCheck.dynamicProblems`:
 it meets our pieces or an object's extent; and `ImageCheck.modelWith`,
 `relroDropped`, compares the kept ranges with the file's), so for a
 checked image nothing is dropped. A piece of no bytes (a label only)
-meets no range. -/
+meets no range. The objects' extents are computed only when a candidate
+range remains (`Linked.relroCandidates`), and once (`relroKept_eq`). -/
 def Linked.relroKept (cs : List Component) (L : Linked) : List (Nat × Nat) :=
-  cs.zipIdx.flatMap fun (c, i) => c.relro.filter fun (lo, hi) =>
-    lo < hi &&
-      !(cs.zipIdx.any fun (c', j) => j != i && c'.pieces.any fun p => p.base < p.hi && lo < p.hi && p.base < hi) &&
-      (L.writableExtents cs).all fun (a, b) => b ≤ lo || hi ≤ a
+  match Linked.relroCandidates cs with
+  | [] => []
+  | rs =>
+    let ws := L.writableExtents cs
+    rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ lo || hi ≤ a
+
+theorem Linked.relroKept_eq (cs : List Component) (L : Linked) :
+    Linked.relroKept cs L =
+      (Linked.relroCandidates cs).filter fun (lo, hi) => (L.writableExtents cs).all fun (a, b) => b ≤ lo || hi ≤ a := by
+  unfold Linked.relroKept
+  split <;> simp_all
 
 /-- **Static linking, as the model sees it.** Resolve the components'
 symbols (`winner`), erase preempted definitions, place the pieces in

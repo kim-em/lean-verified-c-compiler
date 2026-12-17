@@ -645,10 +645,13 @@ units may modify (`Linked.relroKept`, into `Linked.relro`).
 `.rodata` hull, so that the model refuses an environment allocation
 there (`Open.Ops.alloc`) as the process would. The link drops, rather
 than refuses, a range that meets our storage: Theorem 1 proves that the
-link succeeds for every foreign set `ForeignFor` allows, and the image
-check already refuses any real image with such a range
-(`ImageCheck.dynamicProblems`), so a checked image drops none
-(docs/TRUST.md, *External contracts*).
+link succeeds for every foreign set `ForeignFor` allows. The image check
+refuses every image whose model dropped a range (`ImageCheck.modelWith`,
+`Problem.relroDropped`), so a checked image drops none (docs/TRUST.md,
+*External contracts*). `ImageCheck.dynamicProblems` refuses most such
+images already, but reads the objects' extents from the file's symbols,
+which in `--unit` (no `Open.objsFit`) may be shorter than our units'
+declarations.
 
 ## 9. Decisions
 
@@ -1444,6 +1447,10 @@ exception or keeps the old interception rule alive.
   `PT_GNU_RELRO` header in every dynamically loaded image, executable
   or shared object, rather than mark pages read-only that the loader
   leaves writable (`ImageCheck.relroCountProblems`). It is a trusted PR.
+  The shared-object case is exercised by the helpers alone until PR 4:
+  both image-check entry points read the file with
+  `Elf.File.toRawImage`, which still refuses every `ET_DYN` file
+  without a `PT_INTERP`.
 
 ### Constraints
 

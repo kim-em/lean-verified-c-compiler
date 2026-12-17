@@ -387,10 +387,11 @@ theorem link_writable_not_readOnly {cs : List Link.Component} {envRet : Kraken.L
       · cases this
   · -- A kept range meets no object our units may modify
     -- (`Linked.relroKept`).
-    obtain ⟨⟨c', i⟩, -, hr⟩ := List.mem_flatMap.mp hr
+    rw [Link.Linked.relroKept_eq] at hr
     obtain ⟨-, hk⟩ := List.mem_filter.mp hr
-    simp only [Bool.and_eq_true, List.all_eq_true] at hk
-    have := hk.2 (a.toBitVec.toNat, a.toBitVec.toNat + n)
+    simp only [List.all_eq_true] at hk
+    rw [Link.Linked.writableExtents_eq] at hk
+    have := hk (a.toBitVec.toNat, a.toBitVec.toNat + n)
       (List.mem_filterMap.mpr ⟨(l, n), hmem, by rw [Option.map_eq_some_iff]; exact ⟨a, ha, rfl⟩⟩)
     simp only [Bool.or_eq_true, decide_eq_true_eq] at this
     omega

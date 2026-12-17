@@ -803,7 +803,8 @@ A foreign component's `PT_GNU_RELRO` range reaches `Linked.relro`, and so
 object our units may modify. A dropped range never makes the link fail
 (Theorem 1 covers every foreign set `ForeignFor` allows); the image check
 refuses any real image where a range would be dropped
-(`ImageCheck.dynamicProblems`, `ElfTests.dyn_problems_relro_data`). -/
+(`ImageCheck.dynamicProblems`, `ElfTests.dyn_problems_relro_data`; and
+`ImageCheck.modelWith`, `ImageTests.model_relro`). -/
 
 /-- The `.relro` of a link result (`[(0, 0)]` on a link error, which no test
 expects). -/
@@ -847,6 +848,14 @@ theorem relro_label_piece_kept :
       pieces := [opaquePiece .data 0x403900 0 [("mark", 0)]], defs := [{ name := "mark", func := false, size := 0 }] }] envRetL) =
       [(0x403800, 0x403c00)] := by
   decide +kernel
+
+/-- A nonempty piece of another foreign component inside the range drops
+it, and the link still succeeds. -/
+theorem relro_other_foreign_dropped : errors (link [unitA, libcD, { libc with
+      pieces := [opaquePiece .data 0x403900 4 [("mark", 0)]], defs := [{ name := "mark", func := false, size := 4 }] }] envRetL) = [] ∧
+    relroOf (link [unitA, libcD, { libc with
+      pieces := [opaquePiece .data 0x403900 4 [("mark", 0)]], defs := [{ name := "mark", func := false, size := 4 }] }] envRetL) = [] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
 
 /-- An empty range is dropped. -/
 theorem relro_empty_dropped :
