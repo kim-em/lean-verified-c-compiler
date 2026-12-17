@@ -1,10 +1,10 @@
 # Code models (milestone 6): PIE, then PIC shared libraries
 
-Status: **design; PIE first.** PLAN.md, milestone 6, asks for the
+Status: **PIE landed (#150, #169, #187); PIC shared libraries designed
+(section 10).** PLAN.md, milestone 6, asks for the
 code-model slices "PIE, then PIC shared libraries", each with the link
 model's lowering theorems. This note fixes what changes for a
-position-independent executable (PIE). Shared libraries get their own
-section once PIE is done. Measurements are from this host: gcc 11.5
+position-independent executable (PIE). Shared libraries are section 10. Measurements are from this host: gcc 11.5
 (configured `--enable-host-pie`, not `--enable-default-pie`, so its own
 default is `-no-pie`), GNU ld 2.41, glibc 2.34, Linux 6.12.
 
@@ -632,10 +632,8 @@ Each implementation PR links with GCC's toolchain and runs the result:
 3. The driver (section 6): the host gcc's code-model default, `-pie`
    and `-no-pie`, the macros, the checked PIE link, and docs/DRIVER.md.
 
-PIC shared libraries (`-fpic`, `-shared`: the GOT for every preemptible
-symbol, interposition, `@PLT` calls between our own units' global
-functions, and a shared object as the image) are designed after PIE has
-landed, and reported before any implementation.
+PIC shared libraries (`-fpic`, `-shared`) are section 10, with their own
+PR series.
 
 **Required follow-up, before or in the PIC slice: `PT_GNU_RELRO` in the
 model** (the coordinator, on #169's eighteenth to twentieth reviews).
@@ -684,3 +682,117 @@ open:
    and model `PT_GNU_RELRO` as writable while the loader relocates and
    read-only afterwards. That adds a trusted loader fact (the `mprotect`
    after relocation) and a section kind to the link model.
+
+## 10. PIC shared libraries
+
+The second slice of milestone 6, designed after PIE landed (#187) and
+ruled by the coordinator (decisions D1 to D5 below). It builds a shared
+library from our units, `-fpic` or `-fPIC` and `-shared`, and checks the
+image as one.
+
+### What a shared library is in the model
+
+* **The image** is an `ET_DYN` file without `DF_1_PIE` and without
+  `PT_INTERP`, which `ld.so` maps at a bias of its choosing, as a
+  `DT_NEEDED` dependency or through `dlopen`. `DT_SONAME` is optional,
+  and `e_entry` is not read.
+* **The bias** is handled as for a PIE (sections 3 to 5): the
+  `R_X86_64_RELATIVE` relocations, the view at bias 0, and
+  `PieTransfer.checkFile_nil_at` carry over unchanged.
+* **There is no `main` and no boot.** The environment (the executable,
+  the other libraries, `ld.so`) calls our entries. That is `Open.lts`
+  with `Iface.entries` (`Open.entriesOf`: our external, non-variadic
+  functions whose signatures fit in registers), started from `.wait s0`
+  with no `mainEntry`.
+* **Initialisers.** The loader first runs the foreign `DT_INIT_ARRAY`
+  code (`crtbeginS.o`'s `frame_dummy`), which is environment code, as
+  the startup code is for an executable.
+
+### What GCC emits (GCC 11, `-O1 -fPIC`)
+
+* A global object of the unit's own is read through the GOT (`movq
+  g@GOTPCREL(%rip)`). An executable may hold a copy relocation of it,
+  and the copy is then the object.
+* An undefined object is read through the GOT too.
+* A `static` object is reached directly (`lea s(%rip)`).
+* A call to one of the unit's own global functions goes through the PLT
+  (`call f@PLT`), so it is interposable. With
+  `-fno-semantic-interposition` it is `call f.localalias` instead, with
+  `.set f.localalias,f`: it binds locally, with no linker flag.
+
+The assembly library has the hooks this needs: `LinkModel`'s `pre`,
+`got`, `plt`, `inUnit`, `localBound` and `interpose` with their
+well-formedness, and the lowering theorems `gotAddr_runs`,
+`gotLoad_runs`, `gotCall_runs`, `call_correct` and `dataAddr_correct`
+for `CodeModel.pic` with `CodeModel.indirectName`. Today `Link.model`
+sets `got := none` and `pre := false`.
+
+### Decisions
+
+* **D1. Our own global functions bind locally.** The compiler emits
+  `.set f.localalias,f` for each exported function and calls the alias,
+  as GCC does under `-fno-semantic-interposition`, so a call between
+  our units never leaves the library. Another module's definition of
+  the same name shadows the library's exported symbol for that module's
+  callers only. C17 has no interposition: two external definitions of
+  one name in a program are undefined (6.9p5), so the source semantics'
+  single binding is the faithful one. Not chosen: modelling
+  interposition (the source call becomes possibly external, a semantics
+  change and a premise in docs/TRUST.md), and a premise alone that no
+  other module defines our names (unchecked, and `LD_PRELOAD` breaks
+  it).
+* **D2. Our own exported objects are refused first.** The first slice
+  accepts `static` and unexported data and exported functions only. GOT
+  access to exported objects (as GCC does, correct with an executable's
+  copy relocations; `LinkModel.got` with `R_X86_64_GLOB_DAT` checking,
+  and the lowering's proofs) comes later, as its own PR.
+* **D3. Foreign objects are refused first.** An object defined in
+  another module (`stdout`, `environ`) needs the GOT in a shared library,
+  which has no copy relocations, so the object lies outside our image.
+  That breaks `Open`'s assumption that the foreign objects our units
+  declare lie in the image (`objsFit`, `declsFit`, the footprint,
+  `Main.ImageMem`). The first slice accepts only a library whose units
+  declare no environment objects. Changing the `Open` footprint
+  statement is a later slice, through Kim's review.
+* **D4. The library statement generalises the existing ones.** The
+  statements `Refines`, `NoStuck` and `Safe` are generalised over a
+  start predicate, so that one statement covers an executable (the
+  boot, `ImageStart`) and a library (entries only), if the existing
+  proofs factor through the open LTS. Otherwise a separate library
+  statement is added. Either way, the statement text goes to Kim's
+  review before any code.
+* **D5. `PT_GNU_RELRO` in the model comes first** (section 8's required
+  follow-up): a library's GOT and `.dynamic` lie in it. `Linked` carries
+  the image's `PT_GNU_RELRO` ranges, and `readOnly` includes them. It is
+  a trusted PR.
+
+### Constraints
+
+* `Open.lean` gets no exclusions specific to the PLT: a PLT call
+  resolves through the link's symbol addresses.
+* \#171's model of attributes covers GCC 11's non-PIE profile only, so a
+  PIC link with an attributed unit is refused until #171's follow-up.
+
+### The PR series
+
+Each PR is reported before it starts.
+
+1. This section. No code.
+2. **TRUSTED**: `PT_GNU_RELRO` in the model (D5).
+3. The compiler: a local alias for every exported function, with its
+   emission proofs (D1). Harmless for executables too.
+4. **TRUSTED**: the reader and the check of a shared object. It accepts
+   an `ET_DYN` file without `DF_1_PIE` or `PT_INTERP`, and makes our
+   exported functions our entries. `dynExport` no longer refuses our
+   own function symbols in `.dynsym`, but still refuses our exported
+   objects (D2). It accepts `R_X86_64_JUMP_SLOT` and
+   `R_X86_64_RELATIVE` relocations, and `R_X86_64_GLOB_DAT` only for
+   slots outside our pieces. It comes with `tests/link-image.sh`
+   fixtures and one mutant per new rule.
+5. The library statement (D4), through Kim's review.
+6. The driver: `-fpic` and `-fPIC` give `__pic__` and `__PIC__` without
+   `__PIE__`, and a `-shared` link is checked as a library.
+   `-fvisibility=` and `-Bsymbolic` are refused for now. docs/DRIVER.md.
+
+Later: the GOT slice (D2's GOT access, D3's foreign objects), which also
+covers function addresses through the GOT (section 2's deferred cases).
