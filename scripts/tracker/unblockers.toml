@@ -39,8 +39,9 @@ title = "const-qualified types in the intake"
 order = 10
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = []
+prs = [222]
 issues = []
+note = "const and restrict are in with #222; a type quoting const is refused for its other part (volatile, void, float), so no rule maps to this"
 
 [[unblocker]]
 id = "strings"
@@ -301,11 +302,6 @@ unblocker = "strings"
 
 [[rule]]
 code = "slice.type"
-quoted = "\\bconst\\b"
-unblocker = "const"
-
-[[rule]]
-code = "slice.type"
 quoted = "\\bvolatile\\b"
 unblocker = "volatile"
 
@@ -403,6 +399,13 @@ unblocker = "floats"
 
 [[rule]]
 code = "slice.init"
+unblocker = "aggregates"
+
+# Designated initialisers out of layout order whose values may have side
+# effects (Slice.lean, checkInitOrder): waits for lean-c-frontend to give
+# the initialiser list order (lean-c-frontend#166).
+[[rule]]
+code = "slice.init-order"
 unblocker = "aggregates"
 
 [[rule]]

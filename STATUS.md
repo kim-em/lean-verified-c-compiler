@@ -67,6 +67,23 @@ waiting for the language slices.
   GCC's `-D_REENTRANT` (before the command line's `-D`/`-U`), no longer
   refused.
 
+- *(milestone 4, qualifiers)* The intake accepts `const` and `restrict`
+  at any level of a type (`Slice.sliceQuals`): `const` objects at file
+  scope (in `.rodata` unless the initialiser holds an address) and
+  automatic locals (block-scope statics, `const` or not, stay refused:
+  `names.symbol`), `const` parameters, arrays of `const`
+  elements, `const` structures and unions, pointers to `const`, `const`
+  pointers, `restrict` pointers, and the qualification conversions
+  (`char *` to `const char *`, C17 6.3.2.3p2). Calls of glibc's
+  `<string.h>`, `<stdio.h>` and `<stdlib.h>` functions with `const` and
+  `restrict` parameters (`strlen`, `strcpy`, `strcmp`, `puts`, `fopen`,
+  ...) are in. Widened in place, so the four main theorems cover it with
+  unchanged statements. Still outside: `volatile`, a structure or union
+  with a `const` member (the semantics does not yet track `const` per
+  member), and qualified `void` (`const void *`) outside
+  `__builtin_memcpy` (docs/design/SLICES.md, *Qualifiers*). Tests:
+  `tests/intake/accept/const.c`, the glibc header check in
+  `tests/run.sh`, difftest feature `+const`.
 - *(milestone 4, integer types)* The intake (`Slice`, `Typed`) accepts
   every integer type but `__int128` and `unsigned __int128`: `_Bool`,
   `char`, `signed char`, `unsigned char`, `short`, `unsigned short`,
@@ -142,7 +159,10 @@ waiting for the language slices.
   `ProgressStatement.of_units`); the pipeline's checks between passes
   (`Compile.checkLowered`); the failure census `docs/COMPLETENESS.md`.
   `TotalStatement` is the totality schema, over an acceptance predicate
-  (`VerifiedCCSpec/Correctness.lean`); `compile_total` proves its instance
+  (`VerifiedCCSpec/Correctness.lean`): every accepted unit compiles, and
+  the objects of linked accepted units link with any foreign components
+  fit for them (`ForeignFor`, `Placed`; `Main/LinkOk.lean`,
+  `Main/Links.lean`, decision 53); `compile_total` proves its instance
   `TotalIntakeStatement` (the intake check, `Bounds` and `Names`).
   `TotalWTStatement`, its instance for units the frontend's `WellTyped`
   judgement accepts that are also in the first slice (`InSlice`) and

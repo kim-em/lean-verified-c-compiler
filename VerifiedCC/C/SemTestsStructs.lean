@@ -115,7 +115,7 @@ def P : Program where
   globals := #[]
   functions := #[]
 
-def X : Ctx := { L := { target := T, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
+def X : Ctx := { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [P] }, act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 def ex (n : ExprNode) (ty : QualType) : Ast.Expr := .mk n ty .lvalue default
 
@@ -247,7 +247,7 @@ def badComp : Composite :=
     size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
 def badX : Ctx :=
-  { L := { target := T, units := [{ P with composites := #[badComp] }] },
+  { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := #[badComp] }] },
     act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 /-- A member beyond the end of its structure designates nothing, even
@@ -275,7 +275,7 @@ def famComp : Composite :=
     size := 4, align := 4, complete := true, hasFlexibleArray := true, packed := false }
 
 def famX : Ctx :=
-  { L := { target := T, units := [{ P with composites := #[famComp] }] },
+  { L := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := #[famComp] }] },
     act := { unit := 0, fn := default, body := default, locals := fun _ => none, va := none } }
 
 /-- `s->a`, the flexible array member at the structure's size, in an
@@ -384,7 +384,7 @@ def abComp : Composite :=
     size := 8, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
 /-- Unit 0 has two entries with the same members, unit 1 one. -/
-def LAB : Linked := { target := T, units := [{ P with composites := #[abComp, abComp] }, { P with composites := #[abComp] }] }
+def LAB : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := #[abComp, abComp] }, { P with composites := #[abComp] }] }
 
 /-- Within one unit, two entries are two types (C17 6.7.2.3p5) even with
 the same members (`Linked.CompatBy` relates an entry only to itself
@@ -399,7 +399,7 @@ theorem compat_same_unit_by_entry :
   · intro a b h
     simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨rfl, rfl⟩ := h
-    exact ⟨abComp, abComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl, by show _ ∧ _; decide⟩⟩
+    exact ⟨abComp, abComp, rfl, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, by show _ ∧ _; decide⟩⟩
 
 def baComp : Composite :=
   { abComp with members := #[{ name := some "b", type := intTy, offset := 0, align := 4 },
@@ -413,7 +413,7 @@ def outComp : Composite :=
 
 /-- Unit 0 has `struct ab { int a, b; }`, unit 1 `struct ab { int b, a; }`,
 each held by a `struct out`. -/
-def LOut : Linked := { target := T, units := [{ P with composites := #[abComp, outComp] },
+def LOut : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ P with composites := #[abComp, outComp] },
   { P with composites := #[baComp, outComp] }] }
 
 /-- Compatibility compares the members' types too, through the tables
@@ -427,7 +427,7 @@ theorem compat_members_deep : ¬ LOut.CompatTy 0 1 (.composite 1) (.composite 1)
   have e2 : (LOut.comps 1)[1]? = some outComp := rfl
   rw [e1] at h1; rw [e2] at h2; cases h1; cases h2
   have h00 : R 0 0 = true := by
-    obtain ⟨-, -, -, hm⟩ := hm.2.2 rfl
+    obtain ⟨-, -, hm⟩ := hm.2.2 rfl
     change _ ∧ _ at hm
     simp [outComp, memberMatch] at hm
     rw [qtCompatIn] at hm
@@ -437,7 +437,7 @@ theorem compat_members_deep : ¬ LOut.CompatTy 0 1 (.composite 1) (.composite 1)
   have e3 : (LOut.comps 0)[0]? = some abComp := rfl
   have e4 : (LOut.comps 1)[0]? = some baComp := rfl
   rw [e3] at h3; rw [e4] at h4; cases h3; cases h4
-  obtain ⟨-, -, -, hm'⟩ := hm'.2.2 rfl
+  obtain ⟨-, -, hm'⟩ := hm'.2.2 rfl
   change _ ∧ _ at hm'
   simp [abComp, baComp, memberMatch] at hm'
 

@@ -3,6 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Sem.Behaviour
+import VerifiedCCSpec.Sem.Match
+import VerifiedCCSpec.Sem.MatchSim
 import VerifiedCCSpec.Spike.Mem
 import VerifiedCCSpec.Spike.Lang
 import VerifiedCCSpec.C.Mem
@@ -11,6 +13,7 @@ import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.Program
 import VerifiedCCSpec.C.Tls
 import VerifiedCCSpec.C.Env
+import VerifiedCCSpec.C.Builtins
 import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Varargs
 import VerifiedCCSpec.C.EnumFloat

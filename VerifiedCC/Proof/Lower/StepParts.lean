@@ -32,6 +32,11 @@ A12):
 The node-level statements are in one memory, C's. The lowered memory
 equals it but for `extDefs` (`MemEq`), which no instruction reads.
 
+The head shapes are indexed by the flag of the lowering (`CondHeadAt`,
+`PtrConvHeadAt`, `OvfHeadAt`, `CopyHeadAt`), for the decomposition at
+either flag (`MRAt.decomp`); `HeadSteps` and the parts take the
+instances without it (`CondHead`, …).
+
 Owner: lane A (`Lower.correct`).
 -/
 
@@ -61,10 +66,13 @@ def CodeStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Prop
 wrong from it, or reaches by redex steps (the last perhaps a builtin's,
 `RStarB`), from the memory before the step to the one after it, an
 expression that matches the code that follows (in the temporaries after
-the step). -/
-def Adv (X : ECtx) (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (ρ' : Cfg.Temps) (k : C.RExpr) (m m' : C.Mem)
-    (n : Nat) (code : List St) (r : Option AExpr) (n' : Nat) : Prop :=
-  Wrongs L a k m ∨ ∃ k', RStarB L a k m k' m' ∧ MR X G ρ' m' k' n code r n'
+the step). With `floats` (`fl`), the match is `MRAt` at the flag. -/
+def AdvAt (X : ECtx) (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) (fl : Bool) (ρ' : Cfg.Temps) (k : C.RExpr)
+    (m m' : C.Mem) (n : Nat) (code : List St) (r : Option AExpr) (n' : Nat) : Prop :=
+  Wrongs L a k m ∨ ∃ k', RStarB L a k m k' m' ∧ MRAt X G ρ' m' fl k' n code r n'
+
+/-- `AdvAt` without `floats`. -/
+abbrev Adv (X : ECtx) (L : C.Linked) (a : C.Act) (G : Cfg.Ctx) := AdvAt X L a G false
 
 /-- The setting of a node-level step: the lowered activation's slots and
 symbols are C's (`AtomR`), the memory has the invariants, the target is
@@ -78,133 +86,170 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (m : C.Mem
 /-- **The steps of a node's own code**, for the node shapes `H`: every
 step of the first statement gives an `Adv`, and a first statement with
 no step makes C go wrong. The node has a rule everywhere (`GR`) and is
-typed (`TR`). -/
-def HeadSteps (H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop) :
-    Prop :=
+typed (`TR`). With `floats` (`fl`), typed and matched at the flag
+(`TRAt`, `AdvAt`). -/
+def HeadStepsAt (fl : Bool)
+    (H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop) : Prop :=
   ∀ {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
     {k : C.RExpr} {n : Nat} {s : St} {rest : List St} {r : Option AExpr} {n' : Nat},
-    NodeEnv X G L a m → GR L a k → TR Y k → H X G ρ m k n (s :: rest) r n' →
-    (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → Adv X L a G ρ' k m m' n (flatS s' ++ rest) r n') ∧
+    NodeEnv X G L a m → GR L a k → TRAt Y fl k → H X G ρ m k n (s :: rest) r n' →
+    (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → AdvAt X L a G fl ρ' k m m' n (flatS s' ++ rest) r n') ∧
       (CodeStuck G ρ m s → Wrongs L a k m)
 
+/-- `HeadStepsAt` without `floats`. -/
+abbrev HeadSteps := HeadStepsAt false
+
 section
-variable (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem)
+variable (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) (fl : Bool)
 
 /-- **`&&`, `||`, `?:` at their own code**: the first operand's code has
 run (in `MRAt.logAnd`, `MRAt.logOr`, `MRAt.condVoid`, `MRAt.condVal`: the
 truth value's `CondR` code, then the `ite`), or the node is ready for
 its `ite` (`MRAt.logAndReady`, …). -/
-inductive CondHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
-  | logAnd {a b ty ka n va n₁ cc cv n₂ cb vb n₃ sb} : MR X G ρ m ka n [] (some va) n₁ → CondR va n₁ cc cv n₂ →
-      LowR X b (n₂ + 1) cb (some vb) n₃ → TruthR ⟨n₂⟩ vb sb →
-      CondHead (.op (.logAnd a b) ty [ka]) n
+inductive CondHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
+  | logAnd {a b ty ka n va n₁ cc cv n₂ cb vb n₃ sb} : MRAt X G ρ m fl ka n [] (some va) n₁ → CondRAt fl va n₁ cc cv n₂ →
+      LowRAt X fl b (n₂ + 1) cb (some vb) n₃ → TruthRAt ⟨n₂⟩ fl vb sb →
+      CondHeadAt (.op (.logAnd a b) ty [ka]) n
         (cc ++ [.ite cv.2.2 (seqList (cb ++ [sb])) (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0)))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃
   | logAndReady {a b ty w fp n cv n₂ cb vb n₃ sb} : Ready G ρ m w cv → n ≤ n₂ →
-      LowR X b (n₂ + 1) cb (some vb) n₃ → TruthR ⟨n₂⟩ vb sb →
-      CondHead (.op (.logAnd a b) ty [.val w fp]) n
+      LowRAt X fl b (n₂ + 1) cb (some vb) n₃ → TruthRAt ⟨n₂⟩ fl vb sb →
+      CondHeadAt (.op (.logAnd a b) ty [.val w fp]) n
         [.ite cv.2.2 (seqList (cb ++ [sb])) (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0)))]
         (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃
-  | logOr {a b ty ka n va n₁ cc cv n₂ cb vb n₃ sb} : MR X G ρ m ka n [] (some va) n₁ → CondR va n₁ cc cv n₂ →
-      LowR X b (n₂ + 1) cb (some vb) n₃ → TruthR ⟨n₂⟩ vb sb →
-      CondHead (.op (.logOr a b) ty [ka]) n
+  | logOr {a b ty ka n va n₁ cc cv n₂ cb vb n₃ sb} : MRAt X G ρ m fl ka n [] (some va) n₁ → CondRAt fl va n₁ cc cv n₂ →
+      LowRAt X fl b (n₂ + 1) cb (some vb) n₃ → TruthRAt ⟨n₂⟩ fl vb sb →
+      CondHeadAt (.op (.logOr a b) ty [ka]) n
         (cc ++ [.ite cv.2.2 (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 1))) (seqList (cb ++ [sb]))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃
   | logOrReady {a b ty w fp n cv n₂ cb vb n₃ sb} : Ready G ρ m w cv → n ≤ n₂ →
-      LowR X b (n₂ + 1) cb (some vb) n₃ → TruthR ⟨n₂⟩ vb sb →
-      CondHead (.op (.logOr a b) ty [.val w fp]) n
+      LowRAt X fl b (n₂ + 1) cb (some vb) n₃ → TruthRAt ⟨n₂⟩ fl vb sb →
+      CondHeadAt (.op (.logOr a b) ty [.val w fp]) n
         [.ite cv.2.2 (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 1))) (seqList (cb ++ [sb]))]
         (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃
   | condVoid {cnd a b ty kc n vc n₁ ct cv n₂ ca ra n₃ cb rb n₄} : ty.ty = .void →
-      MR X G ρ m kc n [] (some vc) n₁ → CondR vc n₁ ct cv n₂ → LowR X a n₂ ca ra n₃ → LowR X b n₃ cb rb n₄ →
-      CondHead (.op (.cond cnd a b) ty [kc]) n (ct ++ [.ite cv.2.2 (seqList ca) (seqList cb)]) none n₄
+      MRAt X G ρ m fl kc n [] (some vc) n₁ → CondRAt fl vc n₁ ct cv n₂ → LowRAt X fl a n₂ ca ra n₃ → LowRAt X fl b n₃ cb rb n₄ →
+      CondHeadAt (.op (.cond cnd a b) ty [kc]) n (ct ++ [.ite cv.2.2 (seqList ca) (seqList cb)]) none n₄
   | condVoidReady {cnd a b ty w fp n cv n₂ ca ra n₃ cb rb n₄} : ty.ty = .void → Ready G ρ m w cv → n ≤ n₂ →
-      LowR X a n₂ ca ra n₃ → LowR X b n₃ cb rb n₄ →
-      CondHead (.op (.cond cnd a b) ty [.val w fp]) n [.ite cv.2.2 (seqList ca) (seqList cb)] none n₄
+      LowRAt X fl a n₂ ca ra n₃ → LowRAt X fl b n₃ cb rb n₄ →
+      CondHeadAt (.op (.cond cnd a b) ty [.val w fp]) n [.ite cv.2.2 (seqList ca) (seqList cb)] none n₄
   | condVal {cnd a b ty kc n vc n₁ ct cv n₂ t ca ea n₃ cb eb n₄} : ty.ty ≠ .void →
-      MR X G ρ m kc n [] (some vc) n₁ → CondR vc n₁ ct cv n₂ → styOf? X.T ty.ty = some t →
-      LowR X a (n₂ + 1) ca (some ⟨t, ea⟩) n₃ → LowR X b n₃ cb (some ⟨t, eb⟩) n₄ →
-      CondHead (.op (.cond cnd a b) ty [kc]) n
+      MRAt X G ρ m fl kc n [] (some vc) n₁ → CondRAt fl vc n₁ ct cv n₂ → styOf? X.T ty.ty fl = some t →
+      LowRAt X fl a (n₂ + 1) ca (some ⟨t, ea⟩) n₃ → LowRAt X fl b n₃ cb (some ⟨t, eb⟩) n₄ →
+      CondHeadAt (.op (.cond cnd a b) ty [kc]) n
         (ct ++ [.ite cv.2.2 (seqList (ca ++ [.instr (.set (⟨n₂⟩ : Temp t) ea)]))
           (seqList (cb ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)]))])
         (some ⟨t, .temp ⟨n₂⟩⟩) n₄
   | condValReady {cnd a b ty w fp n cv n₂ t ca ea n₃ cb eb n₄} : ty.ty ≠ .void → Ready G ρ m w cv → n ≤ n₂ →
-      styOf? X.T ty.ty = some t → LowR X a (n₂ + 1) ca (some ⟨t, ea⟩) n₃ → LowR X b n₃ cb (some ⟨t, eb⟩) n₄ →
-      CondHead (.op (.cond cnd a b) ty [.val w fp]) n
+      styOf? X.T ty.ty fl = some t → LowRAt X fl a (n₂ + 1) ca (some ⟨t, ea⟩) n₃ → LowRAt X fl b n₃ cb (some ⟨t, eb⟩) n₄ →
+      CondHeadAt (.op (.cond cnd a b) ty [.val w fp]) n
         [.ite cv.2.2 (seqList (ca ++ [.instr (.set (⟨n₂⟩ : Temp t) ea)]))
           (seqList (cb ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)]))]
         (some ⟨t, .temp ⟨n₂⟩⟩) n₄
 
 /-- The index of typed pointer arithmetic is an `int` operand of `Typed`. -/
-theorem ptrAdd_idx {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
-    (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : Typed.expr Y i = true ∧ Typed.isIntTy i = true := by
+theorem ptrAdd_idx {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
+    (h : SrcTAt Y fl (.mk (.ptrAdd p i sz sub) ty c l)) : Typed.expr Y i fl = true ∧ Typed.isIntTy i = true := by
   rcases h with h | h | h
-  · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
-    exact ⟨h.1.1.1.1.2, h.1.1.2⟩
+  · cases fl <;>
+      simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] at h <;>
+      exact ⟨h.1.1.1.1.2, h.1.1.2⟩
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
 
 /-- The element size of typed pointer arithmetic is positive. -/
-theorem ptrAdd_sz {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
-    (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : 0 < sz := by
+theorem ptrAdd_sz {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
+    (h : SrcTAt Y fl (.mk (.ptrAdd p i sz sub) ty c l)) : 0 < sz := by
   rcases h with h | h | h
-  · simp only [Typed.expr, Typed.node', Bool.and_eq_true, decide_eq_true_eq] at h
-    exact h.2
+  · cases fl <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, decide_eq_true_eq,
+      Bool.false_eq_true, ite_false] at h <;> exact h.2
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
 
 /-- The lowered index of typed pointer arithmetic has the lowered type of
-its slice type (`lowR_valOk`), for `MRAt.ptrAdd`. -/
+its slice type (`lowR_valOk`; `lowR_valOkT` with the flag), for
+`MRAt.ptrAdd`. -/
 theorem ptrAdd_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {p i : Ast.Expr}
-    {sz sub ty c l n code vi n'} (hb : LowR X i n code (some vi) n')
-    (h : SrcT Y (.mk (.ptrAdd p i sz sub) ty c l)) : ValOk i.ty (some vi) :=
-  lowR_valOk hT i hb (ptrAdd_idx h).1
+    {sz sub ty c l n code vi n'} : ∀ {fl : Bool}, LowRAt X fl i n code (some vi) n' →
+      SrcTAt Y fl (.mk (.ptrAdd p i sz sub) ty c l) → ValOk i.ty (some vi)
+  | false, hb, h => lowR_valOk hT i hb (ptrAdd_idx h).1
+  | true, hb, h => (lowR_valOkT hT i hb (ptrAdd_idx h).1).1
+
+/-- The operand of a typed value conversion is typed. -/
+theorem conv_kid {fl : Bool} {Y : Typed.Ctx} {ck e cf fe ty c l}
+    (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
+    (h : SrcTAt Y fl (.mk (.conv ck e cf fe) ty c l)) : Typed.expr Y e fl = true := by
+  rcases h with h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
+  all_goals first
+    | (simp [Typed.lvalue] at h; done)
+    | (simp [Typed.callee] at h; done)
+    | (cases fl
+       · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h; simp_all
+       · simp only [Typed.expr, Typed.fltNode] at h
+         cases hx : (Typed.isFlt e || (Slice.QualType.flt? ty).isSome) <;> simp_all [Typed.nodeF, Typed.node'])
+
+/-- The lowered value of a floating conversion's operand has its type's
+scalar type, or its floating type's format (`lowR_valOkT`). -/
+theorem fltConv_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} {ck e cf fe ty c l n code v n'}
+    (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
+    (hb : LowRAt X true e n code (some v) n') (h : SrcTAt Y true (.mk (.conv ck e cf fe) ty c l)) :
+    ValOk e.ty (some v) ∧ FltOk e.ty (some v) :=
+  lowR_valOkT hT e hb (conv_kid hck h)
 
 /-- **Pointer arithmetic at the conversion of its offset** (both
 operands' code has run, `MRAt.ptrAdd`; the conversion of the integer
 operand to `ptrdiff_t` is next) **or at its negation** (`MRAt.ptrAddTail`
 with `PtrTail.neg`). -/
-inductive PtrConvHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
-  | conv {p i sz sub ty kp ki n vp n₁ vi n₂ cx x n₃} : MR X G ρ m kp n [] (some ⟨.ptr, vp⟩) n₁ →
-      MR X G ρ m ki n₁ [] (some vi) n₂ → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOk i.ty (some vi) →
-      PtrConvHead (.op (.ptrAdd p i sz sub) ty [kp, ki]) n cx (some ⟨.ptr, x⟩) n₃
+inductive PtrConvHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
+  | conv {p i sz sub ty kp ki n vp n₁ vi n₂ cx x n₃} : MRAt X G ρ m fl kp n [] (some ⟨.ptr, vp⟩) n₁ →
+      MRAt X G ρ m fl ki n₁ [] (some vi) n₂ → PtrAddR vp sz vi sub n₂ cx x n₃ → ValOk i.ty (some vi) →
+      PtrConvHeadAt (.op (.ptrAdd p i sz sub) ty [kp, ki]) n cx (some ⟨.ptr, x⟩) n₃
   | neg {p i sz sub ty q f₁ j f₂ n n₀ vp o x n₃} : vp.eval G ρ = some (.ptr q) → n ≤ n₀ → ReadsBelow n₀ vp →
       sub = true → (Expr.temp (⟨o⟩ : Temp .offset)).eval G ρ = some (.int j) → C.FitsSigned 64 (-j) → n₀ ≤ n₃ →
       WritesIn n₀ n₃ [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))),
         .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz none)] →
       ReadsBelow n₃ (.temp (⟨x⟩ : Temp .ptr)) →
-      PtrConvHead (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
+      PtrConvHeadAt (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n
         [.instr (.set (⟨o + 1⟩ : Temp .offset) (.un .neg (.temp ⟨o⟩))), .instr (.ptrAdd ⟨x⟩ vp (.temp ⟨o + 1⟩) sz none)]
         (some ⟨.ptr, .temp ⟨x⟩⟩) n₃
 
 /-- **An overflow-checking builtin at its own code**: its operands' code
 has run (`MRAt.overflow`), or some of its `set`s have (`MRAt.ovfTail`). -/
-inductive OvfHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
+inductive OvfHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | start {o a b p ty ks n wa sa ea wb sb eb ep n₁ k pq wk sk al es} :
       C.ovfTarget [a, b, p] = some (k, pq) →
-      MArgs X G ρ m ks n [] [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁ →
-      styOf? X.T pq.ty = some (.int wk sk) → C.alignOf X.T pq.ty = some al →
+      MArgsAt X G ρ m fl ks n [] [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁ →
+      styOf? X.T pq.ty fl = some (.int wk sk) → C.alignOf X.T pq.ty = some al →
       Overflow.sets o ea eb wk sk n₁ = some es →
-      OvfHead (.op (.builtin (.overflow o) ⟨[a, b, p]⟩ _ _) ty ks) n (Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
+      OvfHeadAt (.op (.builtin (.overflow o) ⟨[a, b, p]⟩ _ _) ty ks) n (Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
         (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)
   | tail {o args ty x y q f₁ f₂ f₃ n n₀ wa sa wb sb ep k pq wk sk al es i}
       {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)} :
-      C.ovfTarget args.toList = some (k, pq) → styOf? X.T pq.ty = some (.int wk sk) →
+      C.ovfTarget args.toList = some (k, pq) → styOf? X.T pq.ty fl = some (.int wk sk) →
       C.alignOf X.T pq.ty = some al → OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i →
-      OvfHead (.op (.builtin (.overflow o) args _ _) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) n
+      OvfHeadAt (.op (.builtin (.overflow o) args _ _) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) n
         (Overflow.setsFrom (n₀ + i) (es.drop i) ++
           [.instr (.store ep (.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))) al)])
         (some ⟨.int .b8 false, .temp ⟨n₀ + es.length - 1⟩⟩) (n₀ + es.length)
 
 /-- **`__builtin_memcpy` at its own code**: its operands' code has run
 (`MRAt.memcpy`), and the `copy` is next. -/
-inductive CopyHead : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
+inductive CopyHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Prop
   | start {d s k ty ks n pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? k = some v →
-      MArgs X G ρ m ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
-      CopyHead (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)]
+      MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
+      CopyHeadAt (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)]
         (some ⟨.ptr, pd⟩) n₁
 
 end
+
+/-- `CondHeadAt` without the flag. -/
+abbrev CondHead (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) := CondHeadAt X G ρ m false
+/-- `PtrConvHeadAt` without the flag. -/
+abbrev PtrConvHead (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) := PtrConvHeadAt X G ρ m false
+/-- `OvfHeadAt` without the flag. -/
+abbrev OvfHead (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) := OvfHeadAt X G ρ m false
+/-- `CopyHeadAt` without the flag. -/
+abbrev CopyHead (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) := CopyHeadAt X G ρ m false
 
 /-! ### The full-expression steps -/
 

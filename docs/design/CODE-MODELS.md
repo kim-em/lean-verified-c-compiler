@@ -41,18 +41,19 @@ rely on it (section 4).
 
 **The one emission change: read-only data holding addresses.** A `const`
 object whose initialiser holds an address (`static const char *const
-names[] = {"a", "b"};`) went to `.rodata` (`Emit.globalKind`). No unit
-of the intake has one yet, since qualified types are outside it
-(`slice.type`), so this change is ahead of the slice that admits
-`const`. In a PIE, its
+names[] = {"a", "b"};`) used to go to `.rodata` (`Emit.globalKind`).
+Since the qualifiers slice admits `const` (docs/design/SLICES.md,
+*Qualifiers*), intake units have such objects (`int *const p = &x;`,
+tests/intake/accept/const.c). In `.rodata` in a PIE, its
 `RELATIVE` relocation lands in a read-only segment, and `ld` warns
 "creating DT_TEXTREL in a PIE". The reader refuses text relocations
 (`DT_TEXTREL`), and the check refuses dynamic relocations in our pieces.
 GCC puts such objects in `.data.rel.ro`, which `ld` makes part of
 `PT_GNU_RELRO`: writable while the loader relocates, read-only after.
 
-Emission will put such an object in `.data` instead, whatever the code
-model. So objects keep linking both ways, and an object compiled
+Emission puts such an object in `.data` instead, whatever the code
+model (checked from C source by the const placement test in
+tests/run.sh). So objects keep linking both ways, and an object compiled
 `-fno-pie` can still go into a PIE that the check accepts. (`ld` links
 the `.rodata` placement into a PIE too, with `DT_TEXTREL` and a
 warning, and the program runs; it is the reader's refusal of text
@@ -72,12 +73,15 @@ word by copying the object into the executable (`R_X86_64_COPY`). In
 `.data` it leaves a symbolic `R_X86_64_64` against the undefined symbol
 instead, so the image has no definition of it, and the model's link is
 refused (`LinkError.undefinedRef`), as it is today for a writable
-pointer to such an object (section 2). No C unit reaches the case yet,
-since `const` is outside the intake. When `const` enters the intake, the
-choice is between this refusal and a placement that depends on the code
-model (`.rodata` under `-fno-pie`, as GCC does), which would stop an
-object compiled `-fno-pie` from going into a PIE the check accepts (`ld`
-would link it, with a text relocation, which the reader refuses).
+pointer to such an object (section 2). Since `const` entered the intake
+(docs/design/SLICES.md, *Qualifiers*), C units reach the case:
+`extern int optind; int *const p = &optind;`, with `p` the only
+reference to glibc's `optind`, compiles, and its checked link is refused
+(`LinkError.undefinedRef`) where GCC's `-fno-pie` build links. The
+placement stays code-model independent: the other choice, `.rodata`
+under `-fno-pie` as GCC does, would stop an object compiled `-fno-pie`
+from going into a PIE the check accepts (`ld` would link it, with a text
+relocation, which the reader refuses).
 
 ## 2. GOT accesses and PLT calls
 

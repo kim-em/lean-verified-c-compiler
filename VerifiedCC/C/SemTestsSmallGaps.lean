@@ -100,7 +100,7 @@ def unitE1 : Program := { unitA with enums := #[enumD, enumAB] }
 
 def unitE2 : Program := { unitA with enums := #[enumBA, enumAB2] }
 
-def LEn : Linked := { target := T, units := [unitE1, unitE2] }
+def LEn : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitE1, unitE2] }
 
 /-- Across units, entries are compared by their constants, not by their
 index in the tables: entry 1 of the first unit (`enum e { A, B }`) is
@@ -108,9 +108,9 @@ compatible with entry 0 of the second (`enum e { B = 1, A = 0 }`), not
 with entry 1 (`enum e { A, B = 2 }`); entry 0 of the first (`enum d`)
 with neither. Within one unit, an entry is compatible only with itself. -/
 theorem enumRel_units :
-    LEn.enumRel 0 1 1 0 = true ∧ LEn.enumRel 0 1 1 1 = false ∧ LEn.enumRel 0 1 0 0 = false ∧
-      LEn.enumRel 1 0 0 1 = true ∧ LEn.enumRel 0 0 1 1 = true ∧ LEn.enumRel 0 0 0 1 = false ∧
-      LEn.enumRel 0 1 2 0 = false := by
+    (LEn.enumRel 0 1).rel 1 0 = true ∧ (LEn.enumRel 0 1).rel 1 1 = false ∧ (LEn.enumRel 0 1).rel 0 0 = false ∧
+      (LEn.enumRel 1 0).rel 0 1 = true ∧ (LEn.enumRel 0 0).rel 1 1 = true ∧ (LEn.enumRel 0 0).rel 0 1 = false ∧
+      (LEn.enumRel 0 1).rel 2 0 = false := by
   decide +kernel
 
 /-- The type `enum e` of the two units is the same type for function
@@ -840,7 +840,7 @@ def unitNr1 : Program := { unitA with functions := #[fNr] }
 
 def unitNr2 : Program := { unitA with functions := #[{ fd "f" .external .none none with noreturn := true }] }
 
-def LNr : Linked := { target := T, units := [unitNr1, unitNr2] }
+def LNr : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitNr1, unitNr2] }
 
 /-- A return from `f` is undefined when another unit declares it
 `_Noreturn` (C11 6.7.4p8, the same function by 6.2.2p2), though its
@@ -854,7 +854,7 @@ theorem noreturn_cross_unit (E : EnvSpec) (v : Val) (k : Cont) (stk : List Frame
 
 /-- A unit declaring `_Noreturn int stop(void);`, defined by no unit. -/
 def LStop : Linked :=
-  { target := T, units := [{ unitA with functions := #[{ fd "stop" .external .none none with noreturn := true }] }] }
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [{ unitA with functions := #[{ fd "stop" .external .none none with noreturn := true }] }] }
 
 def stopFrame : Frame := .pending "stop" [] [] intTy (.hole []) .discard .stop actA
 

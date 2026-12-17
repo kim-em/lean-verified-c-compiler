@@ -71,9 +71,11 @@ and the summary line, or the internal error, which is a bug of lean-cc. -/
 def errorMessage (path : String) (e : Compile.CompileError) : String :=
   intakeMessage path e
 
-/-- Compile an elaborated unit with tag `tag`, or the diagnostic. -/
-def compileProgram (path tag : String) (p : CFrontend.Ast.Program) : Except String Backend.X64.Obj :=
-  match Compile.compileUnit { unitTag := tag } p with
+/-- Compile an elaborated unit with tag `tag`, under the profile `prof`
+its flags select (`Codegen.profile`), or the diagnostic. -/
+def compileProgram (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
+    Except String Backend.X64.Obj :=
+  match Compile.compileUnit { unitTag := tag, profile := prof } p with
   | .ok o => .ok o
   | .error e => .error (errorMessage path e)
 
@@ -84,10 +86,11 @@ unchanged, and on an error its diagnostic. With `compileObj`'s definition
 the driver emits is the one the main theorems are about. Its statement
 is pinned in scripts/main-compiler.txt and checked by
 scripts/check-axioms.sh. -/
-theorem compileProgram_eq (path tag : String) (p : CFrontend.Ast.Program) :
-    compileProgram path tag p = Except.mapError (errorMessage path) (Compile.compileUnit { unitTag := tag } p) := by
+theorem compileProgram_eq (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
+    compileProgram path tag prof p =
+      Except.mapError (errorMessage path) (Compile.compileUnit { unitTag := tag, profile := prof } p) := by
   unfold compileProgram
-  cases Compile.compileUnit { unitTag := tag } p <;> rfl
+  cases Compile.compileUnit { unitTag := tag, profile := prof } p <;> rfl
 
 /-- **The text the driver assembles** for a unit (before its unit record,
 `UnitRecord.noteAsm`), with the object it is printed from: the asm
@@ -96,12 +99,14 @@ library's printing of `compileProgram`'s object (`emitText_eq`).
 object for the linked-image check, so the object printed is the one
 returned (PR #96's second review; docs/TRUST.md, *The compiler the
 theorems are about*). -/
-def emitText (path tag : String) (p : CFrontend.Ast.Program) : Except String (Backend.X64.Obj × String) :=
-  (compileProgram path tag p).map fun o => (o, o.asm.print)
+def emitText (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
+    Except String (Backend.X64.Obj × String) :=
+  (compileProgram path tag prof p).map fun o => (o, o.asm.print)
 
 /-- What `emitText` returns, pinned in scripts/main-compiler.txt. -/
-theorem emitText_eq (path tag : String) (p : CFrontend.Ast.Program) :
-    emitText path tag p = Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag p) :=
+theorem emitText_eq (path tag : String) (prof : VerifiedCC.C.Profile) (p : CFrontend.Ast.Program) :
+    emitText path tag prof p =
+      Except.map (fun (o : Backend.X64.Obj) => (o, o.asm.print)) (compileProgram path tag prof p) :=
   rfl
 
 /-- Elaborate and compile the C file `path` through the verified
@@ -117,9 +122,13 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   let fo ← match frontendOptions o with
     | .ok fo => pure fo
     | .error e => return .error e
-  match ← frontendSlice fo path with
+  match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
-  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) p).map (p, ·)
+  -- The one profile there is (`C.Profile.base`): every accepted flag
+  -- selects it (`Codegen.profile`), so the standalone check needs no
+  -- record of the flags; the unit record carries the profile once it
+  -- has a second value.
+  | .ok p => return (compileProgram path (uniqueTag used (← canonical path)) VerifiedCC.C.Profile.base p).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the driver options `o` (`compileCSrc`), or say why it
@@ -276,7 +285,8 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
     match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) with
     | .error e => return .error e
     | .ok p =>
-      return (compileProgram r.path r.tag p).map fun ob =>
+      -- The one profile there is (as `compileCSrc`).
+      return (compileProgram r.path r.tag VerifiedCC.C.Profile.base p).map fun ob =>
         (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
 
 /-- The dependency listing (a make rule, `-M`) of the replay of the record
@@ -310,7 +320,7 @@ def staleMessage (out : String) (d : UnitRecord.Record) : String :=
 in link order) with the environment (`Open.ifaceOf`, the statements'
 `Main.ifaceOf`). -/
 def ifaceOfTagged (srcs : List (CFrontend.Ast.Program × String)) : Target.Open.Iface :=
-  Target.Open.ifaceOf { target := CFrontend.Target.x86_64_linux, units := srcs.map (·.1) } (srcs.map (·.2))
+  Target.Open.ifaceOf { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
 
 /-- The interface of the C units `srcs` (path, resolved as by `canonical`,
 and elaborated source, in link order) with the environment, the units'
@@ -340,7 +350,7 @@ arities: the target interface's external functions (`Open.extOf`: the
 prototyped declarations of external functions no unit defines and some
 unit uses), each with its number of integer arguments. -/
 def foreignOf (ps : List CFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
-  ((Target.Open.extOf { target := CFrontend.Target.x86_64_linux, units := ps }).map fun (n, sig) =>
+  ((Target.Open.extOf { target := CFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).map fun (n, sig) =>
     ({ name := n, arity := sig.args.length } : Target.ImageCheck.ForeignFn)).eraseDups
 
 end Driver.CUnit

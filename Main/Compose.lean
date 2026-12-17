@@ -41,7 +41,7 @@ Cfg.flatLTS gs FL        ⊑  Cfg.lts gs E         Bridge.correct    (lane C), F
                                                  InitRel and m₀ from Bridge.init
 Cfg.lts gs E             ⊑  Cfg.lts ls E         Ssa.correct
 Cfg.lts ls E             ⊑  Lc.lts lcs E         Linearise.correct (lane B)
-Lc.lts lcs E             ⊑  C.openLTS (srcOf units) E  Lower.correct (lane A)
+Lc.lts lcs E             ⊑  C.openLTS (srcOf .x86_64_linux units) E  Lower.correct (lane A)
 ```
 
 The source's initial state is `C.openInit`'s: `(.wait [] m₀, [])` (the
@@ -290,7 +290,7 @@ theorem emit_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Uni
 (`Bridge.FuncSymsUnique`, from `C.Linked.WF.oneDef`:
 `Proof.Lower.funcSymsUnique`). -/
 theorem funcSymsUnique_of_pipeline {units : List (Opts × Ast.Program)} {lcs objs}
-    (hp : Pipeline units lcs objs) (hwf : (srcOf units).WF) : Bridge.FuncSymsUnique (lcs.map middle) := by
+    (hp : Pipeline units lcs objs) (hwf : (srcOf .x86_64_linux units).WF) : Bridge.FuncSymsUnique (lcs.map middle) := by
   have h : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   exact Proof.Lower.funcSymsUnique h hwf
 
@@ -351,16 +351,16 @@ theorem openInit_of_initMem {S : C.Linked} {m₀ : C.Mem} (hwf : S.WF) (hm₀ : 
 /-- As `openInit_of_initMem`, for a startup memory matching the image
 (`ImageStart`). -/
 theorem imageStart_of_initMem {units : List (Opts × Ast.Program)} {L : Link.Linked} {s₀ : MachineState}
-    {m₀ : C.Mem} (hwf : (srcOf units).WF) (hm₀ : C.InitMem (srcOf units) m₀) (hi : ImageMem units L s₀ m₀) :
-    (C.StartupOK (srcOf units) m₀ ∧ ImageStart units L s₀ (.wait [] m₀, [])) ∨
-      (¬ C.StartupOK (srcOf units) m₀ ∧ ImageStart units L s₀ (.wrong, [])) := by
-  by_cases h : C.StartupOK (srcOf units) m₀
+    {m₀ : C.Mem} (hwf : (srcOf .x86_64_linux units).WF) (hm₀ : C.InitMem (srcOf .x86_64_linux units) m₀) (hi : ImageMem .x86_64_linux units L s₀ m₀) :
+    (C.StartupOK (srcOf .x86_64_linux units) m₀ ∧ ImageStart .x86_64_linux units L s₀ (.wait [] m₀, [])) ∨
+      (¬ C.StartupOK (srcOf .x86_64_linux units) m₀ ∧ ImageStart .x86_64_linux units L s₀ (.wrong, [])) := by
+  by_cases h : C.StartupOK (srcOf .x86_64_linux units) m₀
   · exact .inl ⟨h, hwf, rfl, m₀, hm₀, hi, .inl ⟨h, rfl⟩⟩
   · exact .inr ⟨h, hwf, rfl, m₀, hm₀, hi, .inr ⟨h, rfl⟩⟩
 
 /-- An initial state matching the image is an initial state. -/
 theorem ImageStart.openInit {units : List (Opts × Ast.Program)} {L : Link.Linked} {s₀ : MachineState}
-    {c : C.State × List C.Event} (h : ImageStart units L s₀ c) : C.openInit (srcOf units) c :=
+    {c : C.State × List C.Event} (h : ImageStart .x86_64_linux units L s₀ c) : C.openInit (srcOf .x86_64_linux units) c :=
   let ⟨hwf, hl, m, hm, _, hc⟩ := h
   ⟨hwf, hl, m, hm, hc⟩
 
@@ -425,13 +425,13 @@ structure Chain where
     (∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
     BasesAligned objs bases → (∀ c ∈ foreign, c.foreign = true) →
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L →
-    (srcOf units).WF → Open.LinkLoaded L st (ifaceOf units) s₀ →
-    ∃ m₀, C.InitMem (srcOf units) m₀ ∧ ImageMem units L s₀ m₀ ∧
-      (C.StartupOK (srcOf units) m₀ → InitRel (lcs.map middle) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀))
+    (srcOf .x86_64_linux units).WF → Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ →
+    ∃ m₀, C.InitMem (srcOf .x86_64_linux units) m₀ ∧ ImageMem .x86_64_linux units L s₀ m₀ ∧
+      (C.StartupOK (srcOf .x86_64_linux units) m₀ → InitRel (lcs.map middle) (X64.Emit.layout L objs st) m₀ (Proof.Emit.flatOf s₀))
 
 /-- **The interface against the allocated selected units** (lane A22,
 `Proof.Iface.ifaceMx`, no longer a chain field): `Proof.Emit.IfaceMx` of
-`ifaceOf units`. Its entries (`Open.entriesOf`: every function a unit
+`ifaceOf .x86_64_linux units`. Its entries (`Open.entriesOf`: every function a unit
 defines, at its label, with its parameters' widths as passed,
 `Param.incoming`, and its result's) are the selected units' functions
 (`Lower.func` keeps the name, the parameters as slots `0, 1, …` with
@@ -446,9 +446,9 @@ prototype, `Typed`); a direct external call has its declaration's widths
 defines or declares and uses, satisfy `C.Linked.WF`'s declaration
 consistency. Gives `EmitGaps.entry`, with the functions' placement, and
 `ExtIntercepted.direct`'s interface half. -/
-theorem iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf units).WF →
+theorem iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf .x86_64_linux units).WF →
     Proof.Emit.IfaceMx (units.map (·.1)) (((lcs.map middle).map X64.select).map X64.prepare)
-      (ifaceOf units) := by
+      (ifaceOf .x86_64_linux units) := by
   intro units lcs objs hp hwf
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
   have h := Proof.Iface.ifaceMx hl (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hwf
@@ -464,8 +464,8 @@ started in `(.wait [] m₀, [])`. -/
 theorem lower_correct_proved : ∀ (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (E : C.EnvSpec)
     (m₀ : C.Mem), units.mapM (fun u => lower u.2) = .ok lcs →
     (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) →
-    (srcOf units).WF → C.InitMem (srcOf units) m₀ → C.StartupOK (srcOf units) m₀ →
-    Refines (Lc.lts lcs E) (.wait [] m₀, []) (C.openLTS (srcOf units) E) (.wait [] m₀, []) :=
+    (srcOf .x86_64_linux units).WF → C.InitMem (srcOf .x86_64_linux units) m₀ → C.StartupOK (srcOf .x86_64_linux units) m₀ →
+    Refines (Lc.lts lcs E) (.wait [] m₀, []) (C.openLTS (srcOf .x86_64_linux units) E) (.wait [] m₀, []) :=
   Proof.Lower.chain_form Proof.Lower.correct
 
 /-- **Theorem 2 from the chain.** -/
@@ -492,7 +492,7 @@ theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
     have hmx : ∀ m ∈ ((lcs.map middle).map X64.select).map X64.prepare, m.Ok := fun m hm => by
       obtain ⟨m', hm', rfl⟩ := List.mem_map.mp hm
       exact Proof.Destruct.prepare_ok (hms m' hm')
-    have hE := Proof.Emit.emitCorrect _ _ _ objs bases foreign envRet L st (ifaceOf units) s₀ (emit_of_pipeline hp).1 hmx
+    have hE := Proof.Emit.emitCorrect _ _ _ objs bases foreign envRet L st (ifaceOf .x86_64_linux units) s₀ (emit_of_pipeline hp).1 hmx
       (fun _ _ f _ => X64.place_valid f) (emit_of_pipeline hp).2 hb hbs hf hl hld hI
     have hlok : ∀ g ∈ lcs.map linearise, Cfg.Ok g := fun g hg => by
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq)
@@ -511,7 +511,7 @@ theorem Chain.refines (c : Chain) : RefinesStatement compileObj := by
         hfresh).trans <| hssa.trans <|
       (Linearise.correct lcs E hp.2.2.2.2.1 m₀).trans
         (lower_correct_proved units lcs E m₀ hp.1 hp.2.2.2.1 hwf hm₀ hok)
-  · exact ⟨_, hinit, refines_of_ub (S := C.openLTS (srcOf units) E) trivial⟩
+  · exact ⟨_, hinit, refines_of_ub (S := C.openLTS (srcOf .x86_64_linux units) E) trivial⟩
 
 /-! ## Source progress -/
 
@@ -520,8 +520,8 @@ of linked units that pass the intake check has a stuck source
 behaviour. -/
 def ProgressStatement : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) c₀,
-    (∀ u ∈ units, Intake u.2) → C.openInit (srcOf units) c₀ →
-    ∀ tr, ¬ Behaves (C.openLTS (srcOf units) E) c₀ (.stuck tr)
+    (∀ u ∈ units, Intake u.2) → C.openInit (srcOf .x86_64_linux units) c₀ →
+    ∀ tr, ¬ Behaves (C.openLTS (srcOf .x86_64_linux units) E) c₀ (.stuck tr)
 
 /-- The statement of lane A's `C.progress_units` (`Proof/Progress/Main.lean`
 on m3-laneA-progress c18724c), for the open semantics with the trace
@@ -531,8 +531,8 @@ theorem is proved for the semantics before the trace was added, at
 def ProgressUnits : Prop :=
   ∀ (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (m₀ : C.Mem),
     (∀ u ∈ units, Frontend.Typed u.2) → (∀ u ∈ units, Proof.Progress.Scoped u.2) →
-    C.InitMem { target := Target.x86_64_linux, units := units.map (·.2) } m₀ → ∀ tr,
-    ¬ Behaves (C.openLTS { target := Target.x86_64_linux, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr)
+    C.InitMem (srcOf .x86_64_linux units) m₀ → ∀ tr,
+    ¬ Behaves (C.openLTS (srcOf .x86_64_linux units) E) (.wait [] m₀, []) (.stuck tr)
 
 /-- The undefined state of the open semantics has no step. -/
 theorem wrong_no_step {S : C.Linked} {E : C.EnvSpec} {log : List C.Event} {l : Option C.Event} {s' : C.State} :
@@ -585,7 +585,8 @@ theorem safe_of_refines {compile : Compiler} (h : RefinesStatement compile) : Sa
 /-! ## Totality -/
 
 
-/-- **Theorem 1 from the lanes' totality lemmas**: `Lower.total` (lane A,
+/-- **Theorem 1's first conjunct (every unit compiles) from the lanes'
+totality lemmas**: `Lower.total` (lane A,
 with the lowering's invariant `Lc.Ok`), the facts the pipeline checks
 after lowering (`Typed`, `Scoped`: the frontend's `WellTyped` is to
 imply them), `middle_ok` (`Linearise.ok`, lane B, and `Ssa.ssa_ok`: `Cfg.Ok`), `Select.ok_of_cfgOk` (lane D,
@@ -608,7 +609,7 @@ theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → 
     (select_ok : ∀ g, CfgOk g → X64.Select.ShapeExtra g → MxOk (X64.select g))
     (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.select (middle q)))
     (emit_total : ∀ o m, MxOk m → NamesOk o m → ∃ obj, X64.emit o (X64.prepare m) X64.place = .ok obj) :
-    TotalStatement compileObj Accepted := by
+    ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileObj o p = .ok obj := by
   intro o p ho hp
   obtain ⟨q, hq, hok⟩ := lower_total p hp
   obtain ⟨obj, hobj⟩ := emit_total o _ (select_ok _ (middle_ok q hok) (lin_checks p q hp hq).1)
@@ -628,7 +629,7 @@ example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Pr
     (names_ok : ∀ o p q, o.TagOk → Accepted p → lower p = .ok q → NamesOk o (X64.select (middle q)))
     (emit_total : ∀ o (m : X64.Mx.Unit), m.Ok → NamesOk o m →
       ∃ obj, X64.emit o (X64.prepare m) X64.place = .ok obj) :
-    TotalStatement compileObj Accepted :=
+    ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileObj o p = .ok obj :=
   total_of_passes lower_total intake (fun _ h => middle_ok h) lin_checks
     (fun _ h hx => X64.Select.Select.ok_of_cfgOk h hx) names_ok emit_total
 
