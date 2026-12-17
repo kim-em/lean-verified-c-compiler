@@ -23,7 +23,7 @@ shipped before it.
   `8460710b`, the base and PR builds of `lean-cc` run from one directory): `.text` bytes,
   `compileUnit` time and the whole invocation's wall time (`wall_ns`) (docs/BENCHMARKS.md, *Code size and compile time on
   the test corpus*). The script runs at the driver's default level, `-O0`,
-  until PR 1 gives it a level option; every row here is measured at `-O1` (initially; diverging levels, `docs/design/OPT.md` section 3.3),
+  until PR 1 gives it a level option; every code-changing row here is measured at `-O1` (initially; diverging levels, `docs/design/OPT.md` section 3.3),
   except PR 1's row for turning `Rules.opt` off at `-O0`, measured at `-O0`,
   and S1's historical row, measured at `-O0` before the compiler acted on
   the level.
@@ -58,7 +58,10 @@ start-up (a `lean-cc --version` proxy), then frontend, `compileUnit` and assembl
 
 ## The record
 
-| # | Optimisation | Where | PR | Status | Expected benefit (before) | Measured benefit (after) | Milestone-10 obligation |
+Every enabled optimisation owes PLAN.md's concurrent refinement
+(milestone 10); the last column names only obligations beyond it.
+
+| # | Optimisation | Where | PR | Status | Expected benefit (before) | Measured benefit (after) | Milestone-10 obligation beyond concurrent refinement |
 |---|---|---|---|---|---|---|---|
 | S1 | The first optional selection rules (SSA.md 10, PR 6c, #292): `ptrAddImm`, `ptrAddLea`, `binSwap`, `cmpSwap` | optional rules | #292 | shipped (at every level until PR 1 turns them off at `-O0`) | fewer instructions for constant pointer offsets, address arithmetic by `lea` and commuted operands (SSA.md 6.3, *As implemented*) | aggregate of all four, at the driver's default `-O0`, when they ran at every level: test-corpus `.text` −4.00 % (`lean-cc` at `add90634` against `786efb64`, shared host, not protocol-grade) (docs/BENCHMARKS.md, *Code size and compile time on the test corpus*) | none |
 | M1 | The pass framework, and constant folding of constant subexpressions | `Cfg` pass | 1 | planned | about 1 % of instructions; 6 % of `collatz`'s instructions. Estimate: dropping the sign extension of a just-loaded constant (`movq $c; cltq`). Its value is the framework | — | none (no memory access is touched) |

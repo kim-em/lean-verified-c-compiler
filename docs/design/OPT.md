@@ -296,7 +296,8 @@ standard of some accepted edition defines the behaviour, is reachable in
 the schedule's input. `Cfg.Unit` carries no edition, so both are judged
 conservatively across the editions: `c17-127`'s failure at the
 determinate use is model-only in a C17 unit too, and stays in the
-premise until #267's widening defines the C99 case. Its
+premise until #267's widening defines the C99 case; an exclusion
+instead changes the covered domain (PR 1, section 3.3). Its
 sources are the "Less defined than C17" table of docs/C-SEMANTICS.md, the
 "Not yet kept out" rows in #279 once merged, and, for `c17-127`, #267's
 indeterminate-read fix and widening. Without the premise, passes still
@@ -465,14 +466,18 @@ PR 1's docs/TRUST.md update also says which parts of recording and
 replaying the level are proved (the equations, for the level they
 receive) and which the driver is trusted for (the level the record
 writer stores, the replay reader reads, and the explicit-source checker
-associates with each source). That trust is for replay fidelity only:
+associates with each source), and the agreement of the AST record's
+identity and of the unit-note check with the level passed to
+`Compile.Opts`, which docs/LVCC-COMPILE.md's identity specification
+states. That trust is for replay fidelity only:
 record contents stay untrusted for the image's soundness, which rests
 on comparing the image with the verified compilation at the level
 supplied (docs/TRUST.md).
 PR 1 adds a driver test that distinguishes the levels (section 3.3).
 
 **Separate links replay the level.** The driver checks a separate link, when the link is checked,
-by recompiling each unit from its unit record (`CUnit.compileRecorded`,
+by recompiling each recorded input from its unit record at its stored
+level (a unit compiled in the same invocation uses that invocation's) (`CUnit.compileRecorded`,
 docs/DRIVER.md, *Checking separate links*) and publishes the image only
 if it matches. Once `-O1` changes the code, a unit replayed at another
 level can fail to match. So PR 1 adds the level to the unit record and
@@ -537,7 +542,8 @@ lowered unit, and the passes' output by preservation:
 `Lc`'s scopes nest, so linearisation's output has a discipline, and SSA
 construction keeps every `alloc` and `free`. A pass that keeps every
 `alloc` and `free` where it was, adds no path and keeps the entry
-(whose seed is the empty set) keeps it; edge consistency covers
+(seeded by the same parameter slots, which are not the entry block's
+SSA parameters) keeps it; edge consistency covers
 unreachable predecessors too. A pass whose
 candidate output fails the check falls back (F6). With this route in
 place the SSA construction's reachability lemma is no longer needed for
@@ -889,7 +895,10 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   first indeterminate-read fix and its widening), the passes whose
   proofs depend on that transition are re-proved then: on its failure,
   on reachability derived from it, or on its successful results and
-  their state effects, whether or not they rewrite the operation.
+  their state effects, whether or not they rewrite the operation. The
+  exact lists of transitions the premise and the re-proof cover are
+  PR 1's, including how `c17-127` leaves the premise (the widening's
+  definition or exclusion).
 * **PR 1, the framework**, its tests:
   * the driver test observes in the emitted code a `Rules.opt` tile
     absent at `-O0` (in 1a if PR 1 splits) and an M1 fold, and checks two
@@ -1260,9 +1269,9 @@ a change's estimate assumes another (B3 after B2) or several are
 enabled together, the change is also measured against the intended
 combined pipeline without it, and that comparison decides its
 disablement (section 7). A first enablement is decided on the pipeline
-of the day (B1 and B3 before B2, M5 after M3); the later PR it
-depends on or interacts with (B2, M9) remeasures it in the combined
-pipeline, and may disable it.
+of the day (B1 and B3 before B2; M5 with M3 if M3 has landed, and
+without it otherwise); the later PR it depends on or interacts with
+(B2, M3, M9) remeasures it in the combined pipeline, and may disable it.
 
 Each optimisation enablement records its expected benefit in
 `docs/OPTIMISATIONS.md` before implementation (section 7) and its
