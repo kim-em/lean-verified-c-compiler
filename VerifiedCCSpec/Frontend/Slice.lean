@@ -1238,10 +1238,10 @@ follows (`Step.initStore`: the first pending step). GCC 11 (`-O0`)
 can use another order: in `int a[2] = {[1] = (a[0] = 9, 2), [0] =
 1};` list order gives `a[0] == 1` and GCC 9, and in `struct P p = {.y =
 g(), .x = h()};` GCC calls `h` first. C17 6.7.9p19 fixes the order of
-the explicit initialisations; 6.7.9p23 leaves the evaluations of the
-values indeterminately sequenced, and does not settle how a value's side
-effect is ordered against the other subobjects' stores. There the
-semantics is to follow the pinned GCC (decision 43), so an initialiser of `x` is
+the explicit initialisations, and 6.7.9p23 leaves the evaluations of the
+values indeterminately sequenced (calling `h` first is one of its
+orders). Where the choice is open the semantics is to follow the pinned
+GCC (decision 43), and the two orders differ, so an initialiser of `x` is
 refused, conservatively, when a value may have a side effect or read an
 object (`Expr.initPure`) and either
 

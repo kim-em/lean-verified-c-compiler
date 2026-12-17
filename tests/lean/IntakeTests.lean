@@ -132,8 +132,8 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 
 -- Designators that put the list out of layout order, when a value has a
 -- side effect or reads an object (`checkInitOrder`): the frontend gives
--- the steps in list order (C17 6.7.9p19; lean-c-frontend#166), GCC
--- initialises in layout order (decision 43): the comma's write of `a[0]`
+-- the steps in list order (C17 6.7.9p19; lean-c-frontend#166), GCC 11
+-- here in layout order (decision 43): the comma's write of `a[0]`
 -- comes before the initialisation of `a[0]` in list order (so `a[0] ==
 -- 1`), after it in layout order (GCC's 9).
 #guard ids? "int f(void) { int a[2] = {[1] = (a[0] = 9, 2), [0] = 1}; return a[0]; }" == some ["slice.init-order"]
@@ -179,7 +179,7 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- A range whose replicated constant is written, in layout order, after
 -- a later initialiser with a side effect (Codex round 3). Evaluated in
 -- place, in list order, the side effect's write of `p[1].x` would come
--- after the range's store and survive, where GCC's layout order
+-- after the range's store and survive, where GCC's order
 -- overwrites it. In the pinned AST the value names `p` after the first,
 -- so the frontend evaluates it before every store and the range's store
 -- overwrites the 9 too; `checkHoisted` refuses it (`checkInitOrder` takes

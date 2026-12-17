@@ -909,8 +909,8 @@ theorem bf_init_wide_defined :
 /-! ### A VLA type name's bound, `vlaBoundExpr`
 
 The pinned frontend gives a cast to a pointer to a variable length array,
-`(char (*)[n])&g.c`, as `vlaBoundExpr x n rest` (`Red.vlaBound`), whose
-value is `rest`'s, where it gave a comma expression before. The
+`(char (*)[n])&g.c`, as `vlaBoundExpr x n rest` (`Red.vlaBoundL` saves the
+bound, `Red.vlaBoundR` gives `rest`'s value), where it gave a comma expression before. The
 classifications follow `rest` as they follow a comma's right operand. -/
 
 /-- `vlaBoundExpr "__vla.0" 1 e`, the bound a constant (its value does not

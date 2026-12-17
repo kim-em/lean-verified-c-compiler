@@ -12612,7 +12612,7 @@ MUTATIONS += [
 ]
 
 # A VLA type name's bound (`vlaBoundExpr`) is followed as a comma's right
-# operand is (the CFrontend repin, round 14 of #294).
+# operand is (the lean-c-frontend repin, round 14 of #294).
 MUTATIONS += [
     dict(id="vlab-ptrcast",
          what="ptrCast: a pointer conversion under a VLA type name's bound is not seen",

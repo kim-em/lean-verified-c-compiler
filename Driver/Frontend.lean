@@ -657,13 +657,13 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
       match checked.mismatch? fo' with
       | some d => pure (#[d], none, none)
       | none =>
-        -- `InternalCpp.run` (as `preprocessFile` calls it), with the host's
-        -- `readFile` noting its path.
+        -- `InternalCpp.run` (as `preprocessFile` calls it, recording no
+        -- provenance), with the host's `readFile` noting its path.
         let env ← InternalCpp.envOf checked.env fo'
         let base := InternalCpp.ioHost env.lookup none
         let host : InternalCpp.Host IO.RealWorld :=
           { base with readFile := fun p => do readsRef.modify (·.push p); base.readFile p }
-        let (r, _) ← InternalCpp.runCore host (env.config true false {}) env.predefined env.macros
+        let (r, _) ← InternalCpp.runCore host (env.config (track := false) (collect := false) {}) env.predefined env.macros
           env.preIncludes path (← InternalCpp.readMain path)
         pure (r.diagnostics, if r.ok then some r.text else none, some (← readsRef.get).toList)
     else

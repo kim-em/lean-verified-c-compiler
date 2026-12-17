@@ -1109,7 +1109,8 @@ inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   /-- A global designates its symbol's block (`Linked.resolve`), referred to
   through the symbol's own name (`name = none`). A reference through another
   `__asm__` name of the symbol (`some n`) has no rule yet: the intake refuses
-  it (`slice.asm-shared`; docs/C-SEMANTICS.md, *Names sharing a symbol*). -/
+  it in what it checks (`slice.asm-shared`; docs/C-SEMANTICS.md, *Names
+  sharing a symbol*). -/
   | globalVar {s ty cat loc b m} : X.L.resolve X.act.unit s = some b →
       Red X (.src (.mk (.var (.global s none)) ty cat loc)) m (.loc (.blk b 0) []) m
   /-- An integer constant (its value is representable in its type). -/
@@ -2395,7 +2396,7 @@ has a volatile member. -/
   /-- `l += n`, `l -= n` on a pointer to a variable length array (C11
   6.5.16.2p3, 6.5.6p8): as `ptrCompound`, one read-modify-write of `l`,
   scaled by the element size computed at run time (the third operand,
-  `Red.vmCompoundStride`, `Red.vmIncDecStride`), as `vmPtrAdd` scales. -/
+  `Red.vmCompoundStride`), as `vmPtrAdd` scales. -/
   | vmPtrCompound {l i e sub ty p n sz f₁ f₂ f₃ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, lvRepr l, .plain⟩ f₂ →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
@@ -2405,7 +2406,7 @@ has a volatile member. -/
         (.val (.ptr q') (f₁ ++ f₂ ++ f₃ ++ [⟨false, b, off, 8, false, false, lvRepr l, .plain⟩, ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩])) m₂
   /-- `++`/`--` on a pointer to a variable length array (C11 6.5.2.4,
   6.5.3.1, 6.5.6p8): as `ptrIncDec`, scaled by the element size computed
-  at run time (the second operand, `Red.vmCompoundStride`, `Red.vmIncDecStride`). -/
+  at run time (the second operand, `Red.vmIncDecStride`). -/
   | vmPtrIncDec {pre inc l e ty p sz fp f₃ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
       accessOf X.L.target l.ty = some (.ptr, al) →
       m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →

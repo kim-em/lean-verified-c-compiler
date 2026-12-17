@@ -120,8 +120,7 @@ while keeping the unit well typed (#368).
   1; `init-order-struct.c`: GCC calls `h` before `g`). C17 orders the
   initialisations by the list (6.7.9p19) and leaves the evaluations of
   the initialiser expressions indeterminately sequenced with each other
-  (6.7.9p23), without settling how a side effect of one evaluation is
-  ordered with the other subobjects' initialisations. Where the choice
+  (6.7.9p23). Where the choice
   is open the pinned GCC is authoritative (decision 43,
   `docs/TOOLCHAIN.md`), so the intake
   refuses, by a conservative test, not a check of an observable
@@ -131,7 +130,7 @@ while keeping the unit well typed (#368).
   zero or string step (`Slice.checkInitOrder`). So `struct P p = {.y = n, .x = 0};`
   is refused though `n` is an ordinary local independent of `p`, and no
   observation changes.
-  Lifting the refusal means the semantics adopting GCC's layout order for
+  Lifting the refusal means the semantics adopting the pinned GCC's order for
   these initialisers, and the intake rule then going.
 * **An initialiser that names the object it initialises, in a store
   after the first elaborated step** (`slice.init-order`,
@@ -151,7 +150,7 @@ while keeping the unit well typed (#368).
   (`Slice.Expr.hoistSafe`: names, members, `&`, decays, and a literal
   index (`constIdx?`) into a fixed-length array within its bounds, `&a[k]` and `a + k`
   up to one past the end (6.5.3.2p3); a converted index only when the
-  constant is in 0..127, which conversions to the slice's integer types
+  constant is in 0..127, which the conversions `constIdx?` follows (not one to `_Bool`)
   keep (6.3.1.3p1),
   so `(unsigned int)(signed char)255` is refused; `.x = &s.y`, `&s.a[1]`
   and `&s.a[2]` on an `int a[2]` are accepted; `hoisted_unsafe_rejected`).
