@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Backend.X64.Select
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Mx.Live
+import VerifiedCC.IR.Cfg.Ssa
 import Lean.Compiler.IR
 
 /-!
@@ -306,6 +307,8 @@ theorem rem_tile : (selExpr [] (.bin .rem u32 u32) 0).1 =
 
 def pt : Temp .ptr := ⟨5⟩
 def ot : Temp .offset := ⟨6⟩
+/-- A destination distinct from the base `pt`, as in SSA input. -/
+def pq : Temp .ptr := ⟨8⟩
 
 theorem ptrAdd_scales : (selInstr [] (.ptrAdd pt (.temp pt) (.temp ot) 4 none) 0).1 =
     [.alu .imul .b64 (tmpReg 0) (tempReg ot) (.imm 4), .alu .add .b64 (tempReg pt) (tempReg pt) (.reg (tmpReg 0))] := by
@@ -320,33 +323,33 @@ theorem load_slot_direct : (selInstr [] (.load (ti 0) (.slot 3) 4) 0).1 = [.mov 
 /-! ### The optional rules (`Rules.opt`, PR 6c) -/
 
 /-- A constant offset: one `add` of the immediate `c * scale`. -/
-theorem ptrAdd_imm : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.const 3) 4 none) 0).1 =
-    [.alu .add .b64 (tempReg pt) (tempReg pt) (.imm 12)] := by decide +kernel
+theorem ptrAdd_imm : (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.const 3) 4 none) 0).1 =
+    [.alu .add .b64 (tempReg pq) (tempReg pt) (.imm 12)] := by decide +kernel
 
 /-- A negative constant offset: the immediate wraps at 64 bits. -/
-theorem ptrAdd_imm_neg : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.const (-1)) 8 none) 0).1 =
-    [.alu .add .b64 (tempReg pt) (tempReg pt) (.imm (BitVec.ofInt 64 (-8)))] := by decide +kernel
+theorem ptrAdd_imm_neg : (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.const (-1)) 8 none) 0).1 =
+    [.alu .add .b64 (tempReg pq) (tempReg pt) (.imm (BitVec.ofInt 64 (-8)))] := by decide +kernel
 
 /-- A constant offset at a scale `lea` lacks (`--p` over 12-byte
 elements): still one `add`, of `-12`. -/
-theorem ptrAdd_imm_scale12 : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.const (-1)) 12 none) 0).1 =
-    [.alu .add .b64 (tempReg pt) (tempReg pt) (.imm (BitVec.ofInt 64 (-12)))] := by decide +kernel
+theorem ptrAdd_imm_scale12 : (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.const (-1)) 12 none) 0).1 =
+    [.alu .add .b64 (tempReg pq) (tempReg pt) (.imm (BitVec.ofInt 64 (-12)))] := by decide +kernel
 
 /-- A product that wraps at 64 bits and still needs more than 32:
 `0x2000000020000001 * 8` is `0x100000008` modulo `2 ^ 64`. -/
-theorem ptrAdd_imm_wrap : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.const 0x2000000020000001) 8 none) 0).1 =
-    [.alu .add .b64 (tempReg pt) (tempReg pt) (.imm 0x100000008)] := by decide +kernel
+theorem ptrAdd_imm_wrap : (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.const 0x2000000020000001) 8 none) 0).1 =
+    [.alu .add .b64 (tempReg pq) (tempReg pt) (.imm 0x100000008)] := by decide +kernel
 
 /-- A scale of 1, 2, 4 or 8: one `lea` with the offset as the index. -/
-theorem ptrAdd_lea : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.temp ot) 4 none) 0).1 =
-    [.lea (tempReg pt) { base := .reg (tempReg pt), index := some (tempReg ot, .s4) }] := by decide +kernel
+theorem ptrAdd_lea : (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.temp ot) 4 none) 0).1 =
+    [.lea (tempReg pq) { base := .reg (tempReg pt), index := some (tempReg ot, .s4) }] := by decide +kernel
 
-theorem ptrAdd_lea_1 : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.temp ot) 1 none) 0).1 =
-    [.lea (tempReg pt) { base := .reg (tempReg pt), index := some (tempReg ot, .s1) }] := by decide +kernel
+theorem ptrAdd_lea_1 : (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.temp ot) 1 none) 0).1 =
+    [.lea (tempReg pq) { base := .reg (tempReg pt), index := some (tempReg ot, .s1) }] := by decide +kernel
 
 /-- Another scale: `leaScale` rejects it, so the baseline. -/
-theorem ptrAdd_scale_other : (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.temp ot) 12 none) 0).1 =
-    [.alu .imul .b64 (tmpReg 0) (tempReg ot) (.imm 12), .alu .add .b64 (tempReg pt) (tempReg pt) (.reg (tmpReg 0))] := by
+theorem ptrAdd_scale_other : (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.temp ot) 12 none) 0).1 =
+    [.alu .imul .b64 (tmpReg 0) (tempReg ot) (.imm 12), .alu .add .b64 (tempReg pq) (tempReg pt) (.reg (tmpReg 0))] := by
   decide +kernel
 
 /-- A constant left operand of a commutative operator: the immediate. -/
@@ -370,13 +373,13 @@ theorem cmp_const_left_unsigned : (selExpr Rules.opt (.cmp .ge (.const 5) u32) 0
     [.setcc .b32 .be (tmpReg 0) (tempReg (⟨1⟩ : Temp (.int .b32 false))) (.imm 5)] := by decide +kernel
 
 /-- `lea` at every scale it has, and the baseline at others. -/
-def leaAt (sc : Nat) : List Mx.Instr := (selInstr Rules.opt (.ptrAdd pt (.temp pt) (.temp ot) sc none) 0).1
+def leaAt (sc : Nat) : List Mx.Instr := (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.temp ot) sc none) 0).1
 
 theorem ptrAdd_lea_scales :
-    leaAt 1 = [.lea (tempReg pt) { base := .reg (tempReg pt), index := some (tempReg ot, .s1) }] ∧
-    leaAt 2 = [.lea (tempReg pt) { base := .reg (tempReg pt), index := some (tempReg ot, .s2) }] ∧
-    leaAt 4 = [.lea (tempReg pt) { base := .reg (tempReg pt), index := some (tempReg ot, .s4) }] ∧
-    leaAt 8 = [.lea (tempReg pt) { base := .reg (tempReg pt), index := some (tempReg ot, .s8) }] ∧
+    leaAt 1 = [.lea (tempReg pq) { base := .reg (tempReg pt), index := some (tempReg ot, .s1) }] ∧
+    leaAt 2 = [.lea (tempReg pq) { base := .reg (tempReg pt), index := some (tempReg ot, .s2) }] ∧
+    leaAt 4 = [.lea (tempReg pq) { base := .reg (tempReg pt), index := some (tempReg ot, .s4) }] ∧
+    leaAt 8 = [.lea (tempReg pq) { base := .reg (tempReg pt), index := some (tempReg ot, .s8) }] ∧
     [0, 3, 6, 16].all (fun sc => (leaAt sc).length == 2) = true := by decide +kernel
 
 /-- The ALU operation `c op x` should become, written out here rather
@@ -422,7 +425,7 @@ function with a `ptrAdd` at scale 8, `5 + a` and `5 < a`. -/
 def optB : Cfg.Block :=
   { params := [],
     body := [.op (.load (ti 0) (.slot 0) 4), .op (.load pt (.slot 1) 8), .op (.load ot (.slot 2) 8),
-      .op (.ptrAdd pt (.temp pt) (.temp ot) 8 none),
+      .op (.ptrAdd pq (.temp pt) (.temp ot) 8 none),
       .op (.set (ti 1) (.bin .add (.const 5) (.temp (ti 0)))),
       .op (.set (ti 2) (.cmp .lt (.const 5) (.temp (ti 1))))],
     term := .ret (some ⟨.cint, .temp (ti 2)⟩) }
@@ -436,9 +439,12 @@ def optU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], f
 
 def optCode : List Mx.Instr := (select optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)
 
+-- The fixture is in SSA form, as the pipeline's input to `select` is.
+#guard Cfg.Ssa.checkUnit optU
 #guard (select optU).check
 #guard optCode.any fun
-  | .lea d { base := .reg b, index := some (i, .s8), disp := 0 } => d == tempReg pt && b == tempReg pt && i == tempReg ot
+  | .lea d { base := .reg b, index := some (i, .s8), disp := 0 } =>
+    d == tempReg pq && d != tempReg pt && b == tempReg pt && i == tempReg ot
   | _ => false
 #guard optCode.any fun
   | .alu .add .b32 _ a (.imm 5) => a == tempReg (ti 0)
