@@ -251,7 +251,7 @@ function greparg(k, j,    w, c, x, pat, endop, rec, nops, i, std) {
   for (i = pat ? 1 : 2; i <= nops; i++) if (OPS[i] == "-" || isstdin(OPS[i]) || maystdin(OPS[i]) || OPS[i] ~ /[*?[]/) std = 1
   # Before --, a word that starts with an expansion may be an option, GNU
   # grep taking options after operands too ("$prefix"-F; Codex round 22).
-  for (i = 1; i <= nops; i++) if (!OPE[i] && OPS[i] ~ /^[\001\005]/) std = 1
+  GEXP = 0; for (i = 1; i <= nops; i++) if (!OPE[i] && OPS[i] ~ /^[\001\005]/) { std = 1; GEXP = 1 }
   FILEOP = !std && (rec || nops - (pat ? 0 : 1) > 0)
   return QUIET
 }
@@ -279,7 +279,8 @@ function envopt(w,    nm, c, ch) {
 function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
   l = direct ? PS[k] : (pstart(k) ? pstart(k) : CL[k]); e = FNR; n = NW[k]; i = 1
   while (i <= n && WD[k, i] ~ /^[A-Za-z_][A-Za-z_0-9]*(\[[^]]*\])?\+?=/) i++
-  if (base(WD[k, i]) == "command") {
+  # (Repeated: command command -p grep; Codex round 25 on PR #206.)
+  while (base(WD[k, i]) == "command") {
     i++
     while (i <= n && WD[k, i] ~ /^-/) { if (WD[k, i] == "--") { i++; break } if (WD[k, i] ~ /[vV]/) return; i++ }
   }
@@ -301,7 +302,11 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
     # assignment (x-y=1, =x; Codex round 5 on PR #206).
     if (i <= n && WD[k, i] == "-") i++
     while (i <= n && WD[k, i] ~ /=/) i++
+    # An unquoted expansion may vanish or split, so the option boundary is
+    # not known (Codex round 25 on PR #206: env -i $empty -S ...).
+    if (i <= n && WD[k, i] ~ /\005/) { outside("an unquoted expansion among env words"); return }
   }
+  if (base(WD[k, i]) == "command") { outside("command after env"); return }
   w = WD[k, i]
   if (isgrep(w)) {
     qt = greparg(k, i + 1)
@@ -309,8 +314,9 @@ function check(k, direct,    i, w, n, j, l, e, wrap, b, r, ve, qt) {
       finding(l, e, direct ? "" : "a quiet grep in a compound command that reads a pipe", direct)
     # Under env, an expanded word before -- may be -q: reported as
     # unsupported, as before env was followed (Codex round 23 on PR #206).
-    if (!qt && ve && (direct || (!SIN[k] && !FILEOP)))
-      for (j = i + 1; j <= n && WD[k, j] != "--"; j++) if (WD[k, j] ~ /\001/) { finding(l, e, "unsupported (grep under env with an expanded word)", direct); break }
+    # Any grep, not only under env (Codex round 25 on PR #206).
+    if (!qt && (direct || (!SIN[k] && !FILEOP)))
+      if (GEXP) finding(l, e, "unsupported (grep with an operand that may be an option; write -e PATTERN or --)", direct)
     return
   }
   b = base(w)
@@ -346,7 +352,12 @@ function endword(   k, w, r, q, st, fv, lv) {
   # It reopens what stdin was before it (`</dev/null </dev/stdin` is
   # /dev/null; Codex round 20): RSIN is 1 plus that binding.
   if (RED[k] != "" && devname(w)) outside("a redirection from or to " w)
-  if (RED[k] != "") { if (RSIN[k] && isstdin(w)) SIN[k] = RSIN[k] - 1; RED[k] = ""; RSIN[k] = 0; return }
+  # An expanded name after < may be /dev/stdin (Codex round 25 on PR #206).
+  # (And so does an expanded name, which may be /dev/stdin, conservatively:
+  # Codex round 25 on PR #206.)
+  # eval, alias and shopt, however spelled or wrapped (Codex round 25).
+  if (RED[k] == "" && !(CASE[k] > 0 && CS[k, CASE[k]] ~ /^(hdr|pat)$/) && w ~ /^(eval|alias|shopt)$/) outside("the command " w)
+  if (RED[k] != "") { if (RSIN[k] && (isstdin(w) || w ~ /[\001\005]/)) SIN[k] = RSIN[k] - 1; RED[k] = ""; RSIN[k] = 0; return }
   CONT[k] = 0
   if (DB[k] && w == "]]" && !q) DB[k] = 0
   # A case command (#104): the words of its header up to `in`, then patterns
@@ -629,7 +640,10 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
     # An extended pattern (extglob: @(...), ?(...), *(...), +(...), !(...))
     # is not followed (Codex round 9 on PR #206): the scan fails.
     if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "(" && i > 1 && index("@?*+!", substr(line, i - 1, 1))) { printf "pipefail-lint: %s:%d: cannot scan: an extended pattern in a case pattern\n", fname, FNR > "/dev/stderr"; bad = 1 }
+    if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && c == "(") outside("a ( before a case pattern")
     if (CASE[k] > 0 && CS[k, CASE[k]] == "pat" && (c == "|" || c == "(")) { endword(); CP[k, CASE[k]] = 1; i++; continue }
+    # An extended pattern in any word (Codex round 25 on PR #206).
+    if (c == "(" && INW[k] && i > 1 && index("@?*+!", substr(line, i - 1, 1))) outside("an extended (extglob) pattern")
     if (c == "|") {
       if (two == "||") { sep("||"); i += 2; continue }
       pipe(); i += (two == "|&") ? 2 : 1; continue
@@ -678,7 +692,8 @@ function scanline(line,    n, i, c, t, k, two, three, join, x, v, m, fd, toin, h
       # or a here-document to stdin; no other descriptor, copy or close.
       if (fd != "" && !(fd ~ /^[12]$/ && c == ">")) outside("a redirection of descriptor " fd)
       if (two == "<&" || two == "<>") outside("a " two " redirection")
-      if (two == ">&" && !match(substr(line, i + 2), /^[12]([ \t;|&<>()]|$)/)) outside("a >& redirection to other than 1 or 2")
+      # Only the pairs >&2, 1>&2 and 2>&1 (Codex round 25 on PR #206).
+      if (two == ">&" && !(((fd == "" || fd == "1") && match(substr(line, i + 2), /^2([ \t;|&<>()]|$)/)) || (fd == "2" && match(substr(line, i + 2), /^1([ \t;|&<>()]|$)/)))) outside("a >& redirection other than >&2, 1>&2 and 2>&1")
       toin = (fd == "" || fd ~ /^0+$/)
       # A descriptor the command itself opens on other input than the pipe
       # (3<<<x, 3<file, 3<<EOF), which a later 0>&3 may make stdin.

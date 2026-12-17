@@ -1769,7 +1769,7 @@ TMPDIR="$r12/w" "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/tw"
 # output has the group and mode a link by gcc there gives it: under umask
 # 027, in a set-group-ID directory of another of the user's groups (else
 # the user's own group, which is noted).
-g2=$(id -G | tr ' ' '\n' | grep -v -x "$(id -g)" | head -1)
+g2=$(id -G | tr ' ' '\n' | grep -v -x -e "$(id -g)" | head -1)
 mkdir -p "$r12/sg"; [ -n "$g2" ] && chgrp "$g2" "$r12/sg"; chmod 2755 "$r12/sg"
 [ -n "$g2" ] || echo "NOTE delivery: the user has one group, so the set-group-ID directory has the user's own group"
 ( umask 027; gcc "$fx/a.c" "$fx/b.c" -o "$r12/sg/gcc-app" && "$cc" -fvcc-require-image-check "$fx/a.c" "$fx/b.c" -o "$r12/sg/app" ) 2>"$r11/err" \
@@ -2142,7 +2142,13 @@ if plt=$(mktemp -d); then
   printf 'cat <>file\n' > "$plt/rw.sh"
   printf 'case $a $b in x) :;; esac\n' > "$plt/casehdr.sh"
   printf 'u=i; yes x | env "-$u" grep -q x\n' > "$plt/envexpopt.sh"
-  for f in fd0.sh fd0b.sh esacpat.sh esacpat2.sh fddup.sh inparen.sh fdrebind.sh ansic.sh fdlast.sh forcase.sh fdpre.sh locgrep.sh fdstdin.sh fdhs.sh foresac.sh devstdin.sh ltstdin.sh procfd0.sh devdot.sh forvdo.sh forxdo.sh reopen.sh dbre.sh dbgrp.sh dbnl.sh dblt.sh hdplain.sh hdtab.sh hddq.sh eval.sh select.sh coproc.sh shopt.sh alias.sh fd3.sh fd3in.sh fdvar.sh rw.sh casehdr.sh envexpopt.sh; do
+  printf 'case x in (x) :;; esac\n' > "$plt/casesp.sh"
+  printf "printf '%%s\\n' @(x|y)\n" > "$plt/extarg.sh"
+  printf 'echo x 2>&2\n' > "$plt/fd22.sh"
+  printf '"eval" '"'"'echo x'"'"'\n' > "$plt/evalq.sh"
+  printf 'command eval '"'"'echo x'"'"'\n' > "$plt/cmdeval.sh"
+  printf 'empty=; yes x | env -i $empty -S '"'"'grep -q x'"'"'\n' > "$plt/envempty.sh"
+  for f in fd0.sh fd0b.sh esacpat.sh esacpat2.sh fddup.sh inparen.sh fdrebind.sh ansic.sh fdlast.sh forcase.sh fdpre.sh locgrep.sh fdstdin.sh fdhs.sh foresac.sh devstdin.sh ltstdin.sh procfd0.sh devdot.sh forvdo.sh forxdo.sh reopen.sh dbre.sh dbgrp.sh dbnl.sh dblt.sh hdplain.sh hdtab.sh hddq.sh eval.sh select.sh coproc.sh shopt.sh alias.sh fd3.sh fd3in.sh fdvar.sh rw.sh casehdr.sh envexpopt.sh casesp.sh extarg.sh fd22.sh evalq.sh cmdeval.sh envempty.sh; do
     outside_cannot "$f"
   done
   # Inside the subset: <<'WORD', 2>&1, >&2, 2>/dev/null, </dev/null.
@@ -2244,6 +2250,16 @@ if plt=$(mktemp -d); then
   got=$("$root/scripts/pipefail-lint.sh" "$plt/dirread.sh" "$plt/globop.sh" "$plt/dirrec.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
   [ "$got" = "dirread.sh:1 globop.sh:1 " ] && pass "#104: the lint follows grep's last directory mode and glob operands" \
     || fail "#104: the lint reports '$got' for dirread.sh, globop.sh and dirrec.sh"
+  # Codex round 25 on PR #206: an operand that may be an option (write
+  # -e PATTERN), repeated command prefixes, and a < from an expanded name
+  # (which may be /dev/stdin) are reported.
+  printf 'opt=-q; yes x | grep "$opt" x\n' > "$plt/grepopt.sh"
+  printf 'yes x | command command -p grep -q x\n' > "$plt/cmdcmd.sh"
+  printf 'input=/dev/null; yes x | { grep -q x < "$input"; }\n' > "$plt/ltexp.sh"
+  printf 'yes x | grep -v -e "$pat"\n' > "$plt/grepe.sh"
+  got=$("$root/scripts/pipefail-lint.sh" "$plt/grepopt.sh" "$plt/cmdcmd.sh" "$plt/ltexp.sh" "$plt/grepe.sh" < /dev/null 2>&1 | sed -E 's|^[^:]*/([^/:]+:[0-9]+): .*|\1|' | tr '\n' ' ')
+  [ "$got" = "grepopt.sh:1 cmdcmd.sh:1 ltexp.sh:1 " ] && pass "#104: the lint reports an operand that may be an option, command command, and < from an expansion" \
+    || fail "#104: the lint reports '$got' for grepopt.sh, cmdcmd.sh, ltexp.sh and grepe.sh"
   printf 'producer | { printf x | grep -q x # pipefail-ok: one byte\ngrep -q x; }\n' > "$plt/grppipe.sh"
   lint_cannot "$plt/grppipe.sh"
   printf 'printf x | { seq 100000 | grep -q 1; } # pipefail-ok: printf writes one byte\n' > "$plt/grppipe2.sh"
@@ -2643,9 +2659,11 @@ desc = bytes(int(b) for l in body for b in l.split(" ", 1)[1].split(", "))
 fs = desc.split(b"\0")
 assert fs[-1] == b"", desc[-16:]
 fs = fs[:-1]
-assert fs[0] == b"vcc-unit-2", fs[:1]
+# (vcc-unit-3: the PIE level is field 8, the count field 11; Codex round
+# 25 on PR #206.)
+assert fs[0] == b"vcc-unit-3", fs[:1]
 assert fs[1].endswith(b"/accept/control.c"), fs[1]
-assert len(fs) >= 11 and len(fs) == 11 + int(fs[10]), fs
+assert len(fs) >= 12 and len(fs) == 12 + int(fs[11]), fs
 ' "$out/emitS.note"; then
     pass "-S writes --emit-c-unit's text (emitText) and the unit's note"
   else fail "-S and --emit-c-unit differ: $(cmp "$out/emitS.s" "$out/emitU.s" 2>&1 | head -1)"; fi

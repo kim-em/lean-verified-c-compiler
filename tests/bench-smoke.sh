@@ -967,13 +967,14 @@ PY
   # generator with it, and the partly written staging file is removed.
   gi=$cb/genint; mkdir -p "$gi/tests/difftest"
   echo 'int main(void) { return 0; }' > "$gi/tests/a.c"
-  sed "s|@CB@|$cb|g" > "$gi/tests/difftest/gen_slice.py" <<'PY'
+  IFS= read -r -d '' fixture <<'PY' || true
 import os, time
 print("int main(void) {", flush=True)
 with open("@CB@/genint.pid.tmp", "w") as f: f.write(str(os.getpid()))
 os.rename("@CB@/genint.pid.tmp", "@CB@/genint.pid")
 time.sleep(60)
 PY
+  printf '%s' "${fixture//@CB@/"$cb"}" > "$gi/tests/difftest/gen_slice.py"
   for mode in group script; do
     rm -rf "$gi/build"; rm -f "$cb/genint.pid"
     rc=0; python3 -I - "$root" "$cb/cc-ok" "$gi" "$cb/genint.pid" "$mode" <<'PY' || rc=$?
