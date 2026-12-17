@@ -590,7 +590,15 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   type, through `Leaf`, in a block with `ty = some _`, and against the
   tags in one with `ty = none`. A store by a non-character lvalue into
   storage with no declared type is no violation: it sets the bytes
-  written to `(T, i)` (6.5p6). `memcpy`, `memmove`, a character-wise
+  written to `(T, i)` (6.5p6), except that a store into a subobject of
+  an object the tags already give an effective type keeps those tags:
+  when the bytes written carry tags of one object `O` and the store's
+  access matches the subobject of `O` it selects (the check below), the
+  enclosing type stays. So after `*p = (struct S){1, 2}` into allocated
+  storage, `p->b = 3` keeps the `S` tags and a later `struct S copy =
+  *p` is defined; modifying a member does not erase the enclosing
+  object's effective type. A store that does not match (an `int` store
+  over a `float` member) retags the bytes it writes. `memcpy`, `memmove`, a character-wise
   copy give the destination bytes the source's effective type (6.5p6;
   `CasWriteBack` keeps the representation's bits and identities but
   gives `*expected` the non-atomic type of the operation, as 7.17.7.4p3
@@ -620,9 +628,12 @@ does. Decision 52's subobject provenance makes them exact (section 8).
   only with the designation known (a declared `S` accessed through its
   own name, or after decision 52) is it rejected (PLAN.md's rule on spurious undefined behaviour is why
   the interim errs this way).
-  The access matches when 6.5p7 allows `T` for that object's type
-  (compatible, its signed or unsigned variant, a character type, or an
-  aggregate or union containing such a member). So after `memcpy` from a
+  The access matches when 6.5p7 allows `T` for that object's type: a
+  type compatible with it, a qualified version of one, the signed or
+  unsigned type corresponding to either, an aggregate or union
+  containing such a member, or a character type. The comparison is of
+  the unqualified types (`tyCompatIn` distinguishes `int` from `const
+  int`), so `int x = 1; const int *p = &x; return *p;` is defined. So after `memcpy` from a
   declared `struct S { int x; }` into allocated storage, a load through
   `struct S *` and one through `int *` are defined, and an access
   through `struct T *` (`struct T { int x; }`) is not: it accesses the
