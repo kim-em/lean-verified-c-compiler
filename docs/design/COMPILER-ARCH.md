@@ -455,7 +455,11 @@ the target of its simulation).
   counterpart and the program is undefined from startup.
 * **Totality.** Nothing to compute: the bridge changes no program.
 
-### 3.4 Instruction selection (lane D): `select : Cfg.Unit → Mx.Unit`
+### 3.4 Instruction selection (lane D): `selectFor o : Cfg.Unit → Mx.Unit`
+
+(Since milestone 8's PR 1a the pipeline's selector is `selectFor o`,
+`selectWith (rulesFor o)` for the unit's options `o`: `select`, with
+`Rules.opt`, at every nonzero level, and no optional rule at `-O0`.)
 
 * **What it does.** Each temporary becomes one virtual register, each
   block parameter an `Mx` block parameter, slots are kept. Each `Cfg`

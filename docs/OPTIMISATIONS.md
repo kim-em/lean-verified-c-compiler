@@ -26,9 +26,11 @@ shipped before it.
   decided exactly on the integer counts, so a mean at a cutoff is a tie);
   every run of every build is checked, and a build that fails, times
   out or has no counters makes the report incomplete (exit 1). An
-  enablement is decided only on the whole suite (no programs named) in
-  a complete report (exit 0); the verdict line names its scope, and in
-  an incomplete report it is `inconclusive`.
+  enablement is decided only over all six programs (by default, with
+  no programs named, or all six named) in a complete report (exit 0):
+  only there does the script give a verdict. Over a subset it prints
+  the mean with `no verdict`; in an incomplete report the verdict is
+  `inconclusive`. The verdict line names its scope.
 * **Test corpus** (`scripts/codegen-baseline.sh`, on the corpus pinned at
   `8460710b`, the base and PR builds of `lean-cc` run from one directory): `.text` bytes,
   `compileUnit` time and the whole invocation's wall time (`wall_ns`) (docs/BENCHMARKS.md, *Code size and compile time on
@@ -39,13 +41,17 @@ shipped before it.
   the level.
 * **Compile-time caps** (docs/design/OPT.md section 5: all passes at
   most 20 %, each pass at most 5 % net, of the whole `-O0` invocation's
-  time). Three `codegen-baseline.sh` runs give the figures: the base
-  build at the pass's enabling level `L` (`B_L`), the PR build at `L`
-  (`P_L`), and the PR build at `--level O0` (`P_0`, the invocation no
-  pass runs in). The per-pass figure is `(P_L − B_L) / P_0`, the cost the
-  pass adds at the level it is enabled at, as a share of the `-O0`
-  invocation; the all-passes figure is `(P_L − P_0) / P_0` for the
-  highest level, with every pass the PR build has. Each figure is the
+  time). The figures come from `codegen-baseline.sh` runs of the base
+  and PR builds at the levels concerned, and of the PR build at
+  `--level O0` (`P_0`, the invocation no pass runs in). A *schedule* is
+  the list of passes a level runs; levels with the same schedule are
+  measured once, at any one of them. For the PR's pass, at each level
+  `L` whose schedule it joins, the per-pass figure is
+  `(P_L − B_L) / P_0` (`B_L`, `P_L`: the base and PR builds at `L`),
+  and the per-pass cap must hold at every such level. The all-passes
+  figure is `(P_L − P_0) / P_0` for each distinct non-empty schedule of
+  the PR build (one run at a level of each), and the all-passes cap must
+  hold for every one of them. Each figure is the
   sum of `wall_ns` over a set's paired inputs, the files `ok` in all
   the runs it uses. A cap is checked on each of the two timing sets
   separately, the corpus's `tests/` files and the generated programs,
@@ -68,7 +74,10 @@ Nothing below is protocol-grade yet.
 
 Re-measured by PR 1a on its merge base `8a10ad341` (after #292's
 optional selection rules, which then ran at every level), with
-`bench/micro/measure.sh` (`base-O1` against `gcc-O1`, GCC 11.5.0), on the
+`bench/micro/measure.sh` as of `dce4b4aa9`, which profiled each
+executable directly (the script now profiles it under `waitstatus`,
+adding about 130 instructions to each count), (`base-O1` against
+`gcc-O1`, GCC 11.5.0), on the
 shared development host (AMD EPYC 9R14, 192 CPUs, load average 66–79,
 unpinned), so **not protocol-grade**; wall times are indicative only
 (per program, the median of five runs; the mean row, the geometric mean
@@ -114,7 +123,7 @@ Every enabled optimisation owes PLAN.md's concurrent refinement
 | # | Optimisation | Where | PR | Status | Expected benefit (before) | Measured benefit (after) | Milestone-10 obligation beyond concurrent refinement |
 |---|---|---|---|---|---|---|---|
 | S1 | The first optional selection rules (SSA.md 10, PR 6c, #292): `ptrAddImm`, `ptrAddLea`, `binSwap`, `cmpSwap` | optional rules | #292 | shipped (at every level until PR 1 turns them off at `-O0`) | fewer instructions for constant pointer offsets, address arithmetic by `lea` and commuted operands (SSA.md 6.3, *As implemented*) | aggregate of all four, at the driver's default `-O0`, when they ran at every level: test-corpus `.text` −4.00 % (`lean-cc` at `add90634` against `786efb64`, shared host, not protocol-grade); `compileUnit` 6.04 s → 6.28 s (+3.9 %, not separable from the host's noise) (docs/BENCHMARKS.md, *Code size and compile time on the test corpus*) | none |
-| F3 | `-O0` runs no optional rule: `Rules.opt` off at `-O0` (`X64.rulesFor`; docs/design/OPT.md, F3) | optional rules | 1a | shipped | none wanted: `-O0` is the baseline selection (OPT.md, F3); a cost of S1's benefit at `-O0` only | `lean-cc` at `dce4b4aa9` (executable SHA-256 `3e72ce2afb33218d…`) against its merge base `8a10ad341`, shared host (load average 44–80), not protocol-grade. Micro suite at `-O0` (`bench/micro/measure.sh --base-cc`): instructions +4.70 % (geometric mean, `more`; `fib` +59 and `collatz` +44 instructions, `sieve` +6.9 %, `matmul` +6.2 %, `interp` +5.8 %, `isort` +9.7 %), wall time +4.4 % (the geometric mean of the per-program median ratios; indicative), `.text` +38 to +470 bytes per program. At `-O1` a tie (geometric mean 1.0000, within the script's 0.1 % tolerance; per program at most 97 instructions apart, run-to-run noise), every program's `.text` equal to the base's, and its assembly byte-identical before the unit note (`-S`; the differences are the note's format word and level). Test corpus at `-O0`: `.text` +4.17 %, exactly S1's saving returned; the whole invocations' `wall_ns` +3.2 % on `tests/` and +1.5 % on the generated programs (*Compile-time caps*; `compileUnit` −4.6 % and −1.8 %), within the host's noise; peak RSS, over every file compiled by both, at most 103.0 → 101.3 MB on `tests/` and 105.3 → 105.3 MB on the generated programs (docs/BENCHMARKS.md, *Code size and compile time on the test corpus*) | none |
+| F3 | `-O0` runs no optional rule: `Rules.opt` off at `-O0` (`X64.rulesFor`; docs/design/OPT.md, F3) | optional rules | 1a | shipped | none wanted: `-O0` is the baseline selection (OPT.md, F3); a cost of S1's benefit at `-O0` only | `lean-cc` at `dce4b4aa9` (executable SHA-256 `3e72ce2afb33218d…`) against its merge base `8a10ad341`, shared host (load average 44–80), not protocol-grade. Micro suite at `-O0` (`bench/micro/measure.sh --base-cc` as of `dce4b4aa9`, profiling each executable directly; the current script adds about 130 instructions to each count, under `waitstatus`): instructions +4.70 % (geometric mean, `more`; `fib` +59 and `collatz` +44 instructions, `sieve` +6.9 %, `matmul` +6.2 %, `interp` +5.8 %, `isort` +9.7 %), wall time +4.4 % (the geometric mean of the per-program median ratios; indicative), `.text` +38 to +470 bytes per program. At `-O1` a tie (geometric mean 1.0000, within the script's 0.1 % tolerance; per program at most 97 instructions apart, run-to-run noise), every program's `.text` equal to the base's, and its assembly byte-identical before the unit note (`-S`; the differences are the note's format word and level). Test corpus at `-O0`: `.text` +4.17 %, exactly S1's saving returned; the whole invocations' `wall_ns` +3.2 % on `tests/` and +1.5 % on the generated programs (*Compile-time caps*; `compileUnit` −4.6 % and −1.8 %), within the host's noise; peak RSS, over every file compiled by both, at most 103.0 → 101.3 MB on `tests/` and 105.3 → 105.3 MB on the generated programs (docs/BENCHMARKS.md, *Code size and compile time on the test corpus*) | none |
 | M1 | The pass framework, and constant folding of constant subexpressions | `Cfg` pass | 1 | planned | about 1 % of instructions; 6 % of `collatz`'s instructions. Estimate: dropping the sign extension of a just-loaded constant (`movq $c; cltq`). Its value is the framework | — | none (no memory access is touched) |
 | B1 | Assignments of identity conversions and same-width copies selected as 64-bit copies | optional rule | 2a | planned | 12 % less time. Estimate: with direct branches, in a separate run, dropping the 32-bit `movq; movl %eax, %eax; movq` pattern (identity conversions and same-width copies whose operand and result share a register) took the geometric mean from 6.17× to 5.40× (8–25 % fewer instructions) | — | none |
 | B2 | Direct branches (`jmp`/`jcc` with forced 32-bit displacements) | emission, object model (`TRUSTED`), asm library | 4 | planned | 28 % less time. Estimate: rewriting the emitted `lea; jmp *%r11` and `cmov`-selected jumps took the geometric mean from 8.79× to 6.31× (one-off measurement; revision unrecorded, raw results not kept). The estimate used bare label branches, which GNU `as` may relax; with B2's forced near forms, the transfer itself shrinks from 21 to 11 bytes for a conditional branch and from 10 to 5 for a jump (the operand loads, `cmp` and edge moves are outside these figures). Dropping jumps to the next block: no measurable change (6.36×), so not planned | — | none |

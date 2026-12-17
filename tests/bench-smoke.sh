@@ -1089,8 +1089,9 @@ mstub bad 'printf "int main(void) { return 0; }\n" > "$out.c"; exec gcc -x c "$o
 # as $out.real): execution number MPHASE_K (1 the output check, 2 the
 # profiled run, 3 the warm-up, 4 the timed run, with --reps 1) fails as
 # MPHASE_MODE says: `out` prints extra output, `rc` exits 3 after the
-# exact output, `hang` records its PID in $mm/hang.pid and sleeps,
-# `flood` prints without end, `swap` prints output of the reference's
+# exact output (MPHASE_RC another status), `hang` records its PID in $mm/hang.pid and sleeps,
+# `flood` prints without end, `closesleep` prints the exact output,
+# closes its output and exits 4 s later, `swap` prints output of the reference's
 # length with other digits (exit 0), `sig` prints the exact output and
 # kills itself by SIGTERM. MPHASE_SLEEP (`K:SECONDS ...`) delays
 # execution K. Each execution appends its number to $mm/exec.log.
@@ -1099,11 +1100,12 @@ gcc -O0 -w "${args[@]}" -o "$out.real" || exit 1
 { printf '#!/usr/bin/env bash\nc=$(cat %q 2>/dev/null || echo 0); c=$((c+1)); echo $c > %q; echo $c >> "$MM/exec.log"\n' "$out.count" "$out.count"
   printf 'if [ $c -eq "${MPHASE_K:-0}" ] && [ "$MPHASE_MODE" = hang ]; then echo $$ > "$MM/hang.pid"; exec sleep 1000; fi\n'
   printf 'if [ $c -eq "${MPHASE_K:-0}" ] && [ "$MPHASE_MODE" = flood ]; then exec yes; fi\n'
+  printf 'if [ $c -eq "${MPHASE_K:-0}" ] && [ "$MPHASE_MODE" = closesleep ]; then %q; exec > /dev/null 2>&1; sleep 4; exit 0; fi\n' "$out.real"
   printf 'if [ $c -eq "${MPHASE_K:-0}" ] && [ "$MPHASE_MODE" = swap ]; then %q | tr 0123456789 1234567890; exit 0; fi\n' "$out.real"
   printf 'if [ $c -eq "${MPHASE_K:-0}" ] && [ "$MPHASE_MODE" = sig ]; then %q; kill -TERM $$; fi\n' "$out.real"
   printf 'for e in ${MPHASE_SLEEP:-}; do [ "${e%%%%:*}" = $c ] && sleep "${e#*:}"; done\n'
   printf '%q; rc=$?\n' "$out.real"
-  printf 'if [ $c -eq "${MPHASE_K:-0}" ]; then case "$MPHASE_MODE" in out) echo extra ;; rc) exit 3 ;; esac; fi\nexit $rc\n'; } > "$out"
+  printf 'if [ $c -eq "${MPHASE_K:-0}" ]; then case "$MPHASE_MODE" in out) echo extra ;; rc) exit "${MPHASE_RC:-3}" ;; esac; fi\nexit $rc\n'; } > "$out"
 chmod +x "$out"; exit 0
 BODY
 )"
@@ -1117,11 +1119,13 @@ BODY
 # MPERF_FAIL fails as perf does when the events are refused (a
 # diagnostic, exit 255, nothing run). MPERF_RC0 exits 0 whatever the
 # workload did, as perf does for a workload killed by a signal.
+# MPERF_EXECFAIL gives the wrapper an executable that cannot be started.
 cat > "$mm/bin/perf" <<'PERF'
 #!/usr/bin/env bash
 [ "$1 $2 $3" = "stat -x, -o" ] && [ "$5 $6" = "-e instructions:uD,cycles:uD" ] && [ $# -eq 9 ] || { echo "perf stub: unexpected arguments: $*" >&2; exit 99; }
 o=$4; shift 6
 [ -n "${MPERF_FAIL:-}" ] && { echo "Error: access to performance monitoring and observability operations is limited." >&2; exit 255; }
+[ -n "${MPERF_EXECFAIL:-}" ] && set -- "$1" "$2" /nonexistent/workload
 "$@"; rc=$?
 n=1000; b=${3##*/}
 if [ -f "$MM/counts" ]; then while read -r g v; do case "$b" in $g) n=$v; break ;; esac; done < "$MM/counts"; fi
@@ -1180,11 +1184,11 @@ mrun() {  # OUT ARGS...: the measurement with the stub perf, its status in $mrc
 counts 'fib-lean-cc-O0 900' 'sieve-lean-cc-O0 900' 'fib-lean-cc-O2 900' 'sieve-lean-cc-O2 900'
 mrun fewer --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O0,O2 fib sieve
 [ $mrc -eq 0 ] && [ "$(sed 1d "$mm/fewer.tsv" | cut -f1-3 | tr '\t\n' ': ')" = "fib:lean-cc-O0:ok fib:lean-cc-O2:ok fib:gcc-O0:ok fib:gcc-O1:ok fib:base-O0:ok fib:base-O2:ok sieve:lean-cc-O0:ok sieve:lean-cc-O2:ok sieve:gcc-O0:ok sieve:gcc-O1:ok sieve:base-O0:ok sieve:base-O2:ok " ] \
-  && grep -q "O0: candidate / base instructions, geometric mean 0.9000: fewer" "$mm/fewer.err" \
-  && grep -q "O2: candidate / base instructions, geometric mean 0.9000: fewer" "$mm/fewer.err" \
+  && grep -q "O0: candidate / base instructions, geometric mean 0.9000: no verdict (a subset of the suite); over 2 of the suite's 6 programs, not an enablement result;" "$mm/fewer.err" \
+  && grep -q "O2: candidate / base instructions, geometric mean 0.9000: no verdict (a subset of the suite)" "$mm/fewer.err" \
   && [ "$(grep -c -- '^-O0 ' "$mm/good.log")" -eq 4 ] && [ "$(grep -c -- '^-O2 ' "$mm/good.log")" -eq 4 ] \
   && [ "$(awk '{ l = $NF; sub(/.*-/, "", l); if ("-" l != $1) bad++ } END { print NR, bad + 0 }' "$mm/good.log")" = "8 0" ] \
-  && pass "micro measure: --levels builds candidate and base at each level (-O0, -O2), each compile's flag its row's level, one row each, and a 10 % saving is 'fewer'" \
+  && pass "micro measure: --levels builds candidate and base at each level (-O0, -O2), each compile's flag its row's level, one row each; over a subset, the mean with no verdict" \
   || fail "micro measure: levels and verdict (rc=$mrc): $(tail -n 3 "$mm/fewer.err")"
 # Every field of a row: the counts, a positive wall time, and the .text
 # size of the same build (the stub's and gcc's builds are deterministic).
@@ -1198,29 +1202,40 @@ while IFS=$'\t' read -r p b s i c w x; do
 done < <(sed 1d "$mm/fewer.tsv")
 [ $fields_ok -eq 1 ] && pass "micro measure: every field of a row (instructions, distinct cycles, a positive wall time, the build's .text size)" \
   || fail "micro measure: row fields"
-counts 'fib-lean-cc-O0 900' 'fib-base-O0 1000' 'fib-lean-cc-O1 1000' 'fib-base-O1 800'
-mrun perlevel --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O0,O1 fib
-[ $mrc -eq 0 ] && grep -q "O0: candidate / base instructions, geometric mean 0.9000: fewer" "$mm/perlevel.err" \
-  && grep -q "O1: candidate / base instructions, geometric mean 1.2500: more" "$mm/perlevel.err" \
+# The verdicts, each over the whole suite (no programs named; a verdict
+# is given only there). vrun OUT COUNTS... runs it at the given counts
+# (a glob per executable, `$mm/counts`), at -O1 unless OUT is perlevel.
+vrun() {
+  local out=$1; shift; counts "$@"
+  if [ "$out" = perlevel ]; then mrun "$out" --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O0,O1
+  else mrun "$out" --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1; fi
+}
+vok() {  # OUT PATTERN: the run exited 0 and its stderr has the line
+  [ $mrc -eq 0 ] && grep -q "$2" "$mm/$1.err"
+}
+vrun vfewer '*-lean-cc-O1 900'
+vok vfewer "O1: candidate / base instructions, geometric mean 0.9000: fewer; over the suite's 6 programs;" \
+  && pass "micro measure: a 10 % saving over the whole suite is 'fewer'" || fail "micro measure: fewer (rc=$mrc): $(tail -n 3 "$mm/vfewer.err")"
+vrun perlevel '*-lean-cc-O0 900' '*-base-O0 1000' '*-lean-cc-O1 1000' '*-base-O1 800'
+vok perlevel "O0: candidate / base instructions, geometric mean 0.9000: fewer" && vok perlevel "O1: candidate / base instructions, geometric mean 1.2500: more" \
   && pass "micro measure: each level's candidate is compared with the base at that level (distinct base counts)" \
   || fail "micro measure: per-level base (rc=$mrc): $(tail -n 4 "$mm/perlevel.err")"
-counts 'fib-lean-cc-O1 500' 'sieve-lean-cc-O1 2000'
-mrun geo --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 fib sieve
-[ $mrc -eq 0 ] && grep -q "O1: candidate / base instructions, geometric mean 1.0000: tie" "$mm/geo.err" \
-  && pass "micro measure: the verdict is on the geometric mean (ratios 0.5 and 2.0 are a tie, not the arithmetic 1.25)" \
+vrun geo 'fib-lean-cc-O1 500' 'sieve-lean-cc-O1 2000'
+vok geo "O1: candidate / base instructions, geometric mean 1.0000: tie" \
+  && pass "micro measure: the verdict is on the geometric mean (ratios 0.5, 2.0 and four 1s are a tie, not the arithmetic 1.17)" \
   || fail "micro measure: geometric mean (rc=$mrc): $(tail -n 3 "$mm/geo.err")"
-counts 'fib-lean-cc-O1 48951' 'sieve-lean-cc-O1 100899' 'fib-base-O1 50500' 'sieve-base-O1 98000'
-mrun lowcut --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 fib sieve
-lrc=$mrc
-counts 'fib-lean-cc-O1 99099' 'sieve-lean-cc-O1 9191' 'fib-base-O1 101000' 'sieve-base-O1 9000'
-mrun highcut --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 fib sieve
-[ $lrc -eq 0 ] && [ $mrc -eq 0 ] && grep -q "geometric mean 0.9990: tie" "$mm/lowcut.err" && grep -q "geometric mean 1.0010: tie" "$mm/highcut.err" \
-  && pass "micro measure: a mean exactly at either cutoff is a tie (decided on the integer counts, not in floating point)" \
-  || fail "micro measure: cutoffs (rc=$mrc): $(tail -n 3 "$mm/lowcut.err") $(tail -n 3 "$mm/highcut.err")"
+# At a cutoff exactly (unequal ratios whose product is the cutoff to the
+# sixth), a tie; just past it on the deciding side by one part in 10^17
+# (which rounds onto the cutoff as a float), the decision.
+vrun lowcut 'fib-lean-cc-O1 48951' 'sieve-lean-cc-O1 100899' 'fib-base-O1 50500' 'sieve-base-O1 98000' '*-lean-cc-O1 999'
+vok lowcut "geometric mean 0.9990: tie" && pass "micro measure: a mean exactly at the lower cutoff is a tie" || fail "micro measure: lower cutoff (rc=$mrc): $(tail -n 3 "$mm/lowcut.err")"
+vrun highcut 'fib-lean-cc-O1 99099' 'sieve-lean-cc-O1 9191' 'fib-base-O1 101000' 'sieve-base-O1 9000' '*-lean-cc-O1 1001'
+vok highcut "geometric mean 1.0010: tie" && pass "micro measure: a mean exactly at the upper cutoff is a tie" || fail "micro measure: upper cutoff (rc=$mrc): $(tail -n 3 "$mm/highcut.err")"
+vrun lowpast 'fib-lean-cc-O1 99899999999999999' 'fib-base-O1 100000000000000000' '*-lean-cc-O1 999'
+vok lowpast "geometric mean 0.9990: fewer" && pass "micro measure: a mean just below the lower cutoff is 'fewer' (exactly, not in floating point)" || fail "micro measure: below the lower cutoff (rc=$mrc): $(tail -n 3 "$mm/lowpast.err")"
+vrun highpast 'fib-lean-cc-O1 100100000000000001' 'fib-base-O1 100000000000000000' '*-lean-cc-O1 1001'
+vok highpast "geometric mean 1.0010: more" && pass "micro measure: a mean just above the upper cutoff is 'more' (exactly, not in floating point)" || fail "micro measure: above the upper cutoff (rc=$mrc): $(tail -n 3 "$mm/highpast.err")"
 rm -f "$mm/counts"
-mrun tie --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 fib
-[ $mrc -eq 0 ] && grep -q "O1: candidate / base instructions, geometric mean 1.0000: tie" "$mm/tie.err" \
-  && pass "micro measure: equal counts are a tie" || fail "micro measure: tie (rc=$mrc)"
 counts 'fib-lean-cc-O1 900'
 mrun part --cc "$mm/cc-good" --base-cc "$mm/cc-bad" --levels O1 fib
 [ $mrc -eq 1 ] && [ "$(grep -c $'\tmismatch\t' "$mm/part.tsv")" -eq 1 ] && grep -q "base-O1: mismatch" "$mm/part.err" \
@@ -1288,8 +1303,18 @@ MPHASE_K=1 MPHASE_MODE=hang PATH="$mm/bin:$PATH" python3 -c 'import os, signal, 
 ipid=$!
 for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
 kill -INT "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
-[ $mrc -ne 0 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" \
-  && pass "micro measure: an interrupted measurement kills the running program" || fail "micro measure: interruption (rc=$mrc)"
+[ $mrc -eq 130 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ ! -e "$mm/int.tsv" ] \
+  && pass "micro measure: an interrupted measurement (SIGINT) kills the running program, exits 130 and writes no report" || fail "micro measure: interruption (rc=$mrc)"
+# Two signals back to back (SIGINT, then SIGTERM during the cleanup):
+# the group is still killed, and the first signal decides the exit.
+rm -f "$mm/hang.pid"
+MPHASE_K=1 MPHASE_MODE=hang PATH="$mm/bin:$PATH" python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
+  "$root/bench/micro/measure.sh" --reps 1 --timeout 60 --cc "$mm/cc-phase" --levels O1 --out "$mm/int2.tsv" fib 2> "$mm/int2.err" &
+ipid=$!
+for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
+kill -INT "$ipid" 2> /dev/null; kill -TERM "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
+[ $mrc -eq 130 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ ! -e "$mm/int2.tsv" ] \
+  && pass "micro measure: SIGINT then SIGTERM at once still kill the running program (exit 130)" || fail "micro measure: two signals (rc=$mrc)"
 # A SIGTERM in the start-up window of a child (the test hook signals the
 # script right after starting the compile, before its cleanup is in
 # place) still kills that child's group.
@@ -1332,8 +1357,8 @@ MPHASE_K=1 MPHASE_MODE=hang PATH="$mm/bin:$PATH" "$root/bench/micro/measure.sh" 
 ipid=$!
 for _ in $(seq 100); do [ -s "$mm/hang.pid" ] && break; sleep 0.1; done
 kill -TERM "$ipid" 2> /dev/null; mrc=0; wait "$ipid" || mrc=$?
-[ $mrc -ne 0 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" \
-  && pass "micro measure: a terminated measurement (SIGTERM) kills the running program" || fail "micro measure: SIGTERM (rc=$mrc)"
+[ $mrc -eq 143 ] && [ -s "$mm/hang.pid" ] && gone "$(cat "$mm/hang.pid")" && [ ! -e "$mm/term.tsv" ] \
+  && pass "micro measure: a terminated measurement (SIGTERM) kills the running program, exits 143 and writes no report" || fail "micro measure: SIGTERM (rc=$mrc)"
 # perf itself failing (the events refused) is 'no-counters' with its
 # diagnostic, not the workload's mismatch; a count not of the whole run
 # is refused.
@@ -1351,6 +1376,28 @@ mrc=0; PATH="$mm/badperf:$mm/bin:$mm/gccbin:$PATH" "$root/bench/micro/measure.sh
 MPHASE_K=2 MPHASE_MODE=sig MPERF_RC0=1 mrun sig --cc "$mm/cc-phase" --levels O1 fib
 [ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (profiled run: killed by signal 15)" "$mm/sig.err" \
   && pass "micro measure: a profiled workload killed by a signal is 'mismatch' though perf exits 0" || fail "micro measure: signal under perf (rc=$mrc): $(tail -n 2 "$mm/sig.err")"
+# The wrapper tells an executable it could not start ('launch-failed')
+# from a workload that ran and exited 127 ('mismatch').
+MPERF_EXECFAIL=1 mrun execfail --cc "$mm/cc-good" --levels O1 fib
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: launch-failed (profiled run: the executable could not be started)" "$mm/execfail.err" \
+  && pass "micro measure: a profiled executable that cannot be started is 'launch-failed'" || fail "micro measure: profiled exec failure (rc=$mrc): $(tail -n 2 "$mm/execfail.err")"
+MPHASE_K=2 MPHASE_MODE=rc MPHASE_RC=127 mrun exit127 --cc "$mm/cc-phase" --levels O1 fib
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (profiled run: exit 127)" "$mm/exit127.err" \
+  && pass "micro measure: a profiled workload that exits 127 is 'mismatch', not a launch failure" || fail "micro measure: exit 127 (rc=$mrc): $(tail -n 2 "$mm/exit127.err")"
+# Under an inherited SIGCHLD of SIG_IGN (the kernel would reap children
+# unasked, and their statuses read as 0), a timed run's exit 3 is still
+# seen.
+rm -f "$mm/exec.log"
+mrc=0; MPHASE_K=4 MPHASE_MODE=rc PATH="$mm/bin:$mm/gccbin:$PATH" python3 -c 'import os, signal, sys; signal.signal(signal.SIGCHLD, signal.SIG_IGN); os.execvp(sys.argv[1], sys.argv[1:])' \
+  "$root/bench/micro/measure.sh" --reps 1 --cc "$mm/cc-phase" --levels O1 --out "$mm/chld.tsv" fib 2> "$mm/chld.err" || mrc=$?
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: mismatch (exit 3)" "$mm/chld.err" && [ "$(tail -n 1 "$mm/exec.log")" = 4 ] \
+  && pass "micro measure: an inherited SIGCHLD of SIG_IGN does not hide a failed run" || fail "micro measure: SIGCHLD ignored (rc=$mrc): $(tail -n 2 "$mm/chld.err")"
+rm -f "$mm/exec.log"
+# One deadline for output and exit: a program that closes its output in
+# time and exits after the deadline is 'timeout'.
+MPHASE_K=1 MPHASE_MODE=closesleep mrun closesleep --cc "$mm/cc-phase" --levels O1 --timeout 2 fib
+[ $mrc -eq 1 ] && grep -q "fib lean-cc-O1: timeout" "$mm/closesleep.err" \
+  && pass "micro measure: a program exiting after the deadline, its output closed before, is 'timeout'" || fail "micro measure: late exit (rc=$mrc): $(tail -n 2 "$mm/closesleep.err")"
 # Output of the reference's length but other bytes, in the profiled run
 # only, with full counts and exit 0.
 rm -f "$mm/exec.log"
@@ -1398,6 +1445,10 @@ exp=""; for p in fib sieve matmul collatz interp isort; do for b in lean-cc-O1 g
   && grep -q "O1: candidate / base instructions, geometric mean 1.0000: tie; over the suite's 6 programs;" "$mm/defprog.err" \
   && grep -q "over 2 of the suite's 6 programs, not an enablement result" "$mm/fewer.err" \
   && pass "micro measure: without programs, the whole suite is measured, and a verdict names its scope" || fail "micro measure: default programs (rc=$mrc): $(tail -n 3 "$mm/defprog.err")"
+# All six named explicitly is the whole suite as well.
+mrun allnamed --cc "$mm/cc-good" --base-cc "$mm/cc-good" --levels O1 isort interp collatz matmul sieve fib
+[ $mrc -eq 0 ] && grep -q "O1: candidate / base instructions, geometric mean 1.0000: tie; over the suite's 6 programs;" "$mm/allnamed.err" \
+  && pass "micro measure: all six programs named are the whole suite (a verdict)" || fail "micro measure: all named (rc=$mrc): $(tail -n 3 "$mm/allnamed.err")"
 mrc=0; "$root/bench/micro/measure.sh" --levels O1,O1 fib > /dev/null 2> "$mm/duplv.err" || mrc=$?
 [ $mrc -eq 2 ] && grep -q "a list of distinct levels" "$mm/duplv.err" && pass "micro measure: a level named twice is refused" || fail "micro measure: duplicate level (rc=$mrc)"
 mrc=0; "$root/bench/micro/measure.sh" fib fib > /dev/null 2> "$mm/dup.err" || mrc=$?

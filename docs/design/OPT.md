@@ -747,7 +747,7 @@ headers kept: the target, the globals with their initialisers (the symbol
 order derives from globals, declarations and functions), the declarations, and for each function its name, parameter widths,
 signature and slot layout (what `IfaceMx`, the data image and emission
 read; `Mx.init` is given the same flat memory on both sides, so a
-changed initialiser would escape the simulation). Its link goes between `Select.correct` and
+changed initialiser would escape the simulation). Its link goes between `Select.correct_units` and
 `Alloc.correct` in the chain. No such pass is in the first repertoire.
 It is a possible home for later machine-level clean-ups; B8's
 candidates (section 3) each choose their stage when taken up.

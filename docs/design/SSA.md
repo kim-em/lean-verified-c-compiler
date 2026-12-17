@@ -79,7 +79,7 @@ name the PR that proved it (*proved, PR n*).
    │  (memory bridge: same program, blocks → flat bytes)
    ▼
  Cfg.Unit, flat memory
-   │  select      (rules, section 6)               Backend/X64/Select*.lean
+   │  selectFor o (rules, section 6; per unit)     Backend/X64/Select*.lean
    ▼
  Mx.Unit: machine SSA (block parameters = Cfg's, one vreg per temporary)
    │  alloc       (section 5)                      Backend/X64/Alloc*.lean
@@ -1974,7 +1974,7 @@ definition.
   `iface_lower`, `Main/DataImage.lean`) are about the selected units of
   8.1's chain: `selUnits` of the middle end's output (`selectWith` with
   each unit's rules, after `middle`; before milestone 8's PR 1a,
-  `select (linearise q)`); they become statements about the final
+  `select (middle q)`); they become statements about the final
   units through the same skeleton lemmas.
 
 ### 8.3 The pipeline and totality

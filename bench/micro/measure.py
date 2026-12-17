@@ -47,7 +47,10 @@ A profiled run cut off by the deadline or the output bound is
 `timeout` or `mismatch` at once. Of one that finishes, the counters
 are judged first (so that a failure of `perf` itself is reported with
 its diagnostic, not as the workload's), then the workload's wait status
-(a signal is `mismatch`), then perf's exit and the output.
+(a signal is `mismatch`; an executable the wrapper could not start is
+`launch-failed`), then perf's exit and the output. A deadline covers
+the output and the exit together: an exit observed after it is a
+timeout.
 `gcc`, `perf` and `size` must be on PATH, and gcc must build
 waitstatus.c: otherwise the script stops before measuring (exit 1, no
 report).
@@ -70,10 +73,11 @@ The comparisons, on standard error:
   the product of the candidate's counts against the product of the
   base's, times the cutoff to the number of programs); a tie is not a
   positive result. A comparison lacking any selected program, or in a
-  report that is incomplete, is `inconclusive`. The line names its
-  scope: the suite's six programs, or a subset, which is not an
-  enablement result (an enablement is decided on the whole suite, in a
-  complete report: docs/OPTIMISATIONS.md). The geometric mean over the programs of the
+  report that is incomplete, is `inconclusive`. A verdict is given only
+  over all six programs (named or, by default, not), in a complete
+  report; over a subset the line gives the mean with `no verdict`. The
+  line names its scope (docs/OPTIMISATIONS.md: an enablement is decided
+  on the whole suite, in a complete report). The geometric mean over the programs of the
   per-program median wall-time ratios is printed beside it, labelled
   indicative: wall time never decides, since on the shared development
   host it moves with the host's load.
@@ -128,18 +132,26 @@ class Interrupted(BaseException):
         self.signum = signum
 
 
-# While a child is being started and its cleanup set up, a SIGINT or
-# SIGTERM is held (`_held`) and raised once the cleanup is in place, so
-# no process group is left running whatever the moment of the signal.
-_deferring = [False]
+# SIGINT and SIGTERM. While a child runs (`_active`, its process group)
+# or is being started (`_starting`), the handler only records the
+# signal (`_held`) and kills the group, so it never unwinds through the
+# cleanup; `run_group` raises it once the child is reaped. With no child,
+# it raises at once.
+_active = [None]
+_starting = [False]
 _held = []
 
 
 def _on_signal(signum, frame):
-    if _deferring[0]:
-        _held.append(signum)
-    else:
-        raise Interrupted(signum)
+    _held.append(signum)
+    pid = _active[0]
+    if pid is not None:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    elif not _starting[0]:
+        raise Interrupted(_held.pop(0))
 
 
 def _raise_held():
@@ -149,38 +161,43 @@ def _raise_held():
 
 def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-failed",
               cap=1 << 20, overflow_status="mismatch", env=None):
-    """Run argv in its own process group. Its standard output is kept up
-    to `cap` bytes (more is `overflow_status`), its standard error's last
-    4 KiB. On a timeout, an overflow or an interruption (SIGINT, SIGTERM:
-    `main` makes SIGTERM an exception), kill the whole group and reap the
-    direct child (a grandchild, such as perf's workload, is reaped by
-    whichever process inherits it)."""
-    _deferring[0] = True
+    """Run argv in its own process group, within one deadline (`timeout`
+    seconds) for its output and its exit together. Its standard output is
+    kept up to `cap` bytes (more is `overflow_status`), its standard
+    error's last 4 KiB. On a timeout, an overflow or a signal (SIGINT,
+    SIGTERM), kill the whole group and reap the direct child (a
+    grandchild, such as perf's workload, is killed with the group and
+    reaped by whichever process inherits it)."""
+    _starting[0] = True
     try:
         p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              start_new_session=True, env=env)
     except OSError as e:
-        _deferring[0] = False
+        _starting[0] = False
         _raise_held()
         raise Failed(launch_status, f"cannot run {argv[0]}: {e}")
+    _active[0] = p.pid
+    _starting[0] = False
     out, err = bytearray(), bytearray()
     deadline = time.monotonic() + timeout
+    failure = None
     sel = selectors.DefaultSelector()
     try:
-        sel.register(p.stdout, selectors.EVENT_READ, out)
-        sel.register(p.stderr, selectors.EVENT_READ, err)
+        if _held:  # a signal while it was being started
+            os.killpg(p.pid, signal.SIGKILL)
         hook = os.environ.get("MICRO_TEST_SIGNAL_AFTER_SPAWN")
         if hook and argv[0].endswith(hook):
-            # Test only (tests/bench-smoke.sh): a SIGTERM inside the
-            # start-up window, which must still kill the group.
+            # Test only (tests/bench-smoke.sh): a SIGTERM as soon as the
+            # child exists, which must still kill its group.
             print(f"measure: test hook: SIGTERM after starting PID {p.pid}", file=sys.stderr, flush=True)
             os.kill(os.getpid(), signal.SIGTERM)
-        _deferring[0] = False
-        _raise_held()
-        while sel.get_map():
+        sel.register(p.stdout, selectors.EVENT_READ, out)
+        sel.register(p.stderr, selectors.EVENT_READ, err)
+        while sel.get_map() and failure is None:
             left = deadline - time.monotonic()
             if left <= 0:
-                raise subprocess.TimeoutExpired(argv, timeout)
+                failure = Failed(timeout_status, f"no result in {timeout} s")
+                break
             for key, _ in sel.select(left):
                 data = os.read(key.fd, 65536)
                 if not data:
@@ -188,30 +205,32 @@ def run_group(argv, timeout, timeout_status="timeout", launch_status="launch-fai
                     continue
                 key.data.extend(data)
                 if key.data is out and len(out) > cap:
-                    raise Overflow()
+                    failure = Failed(overflow_status, f"more than {cap} bytes of output")
+                    break
                 if key.data is err:
                     del err[:-4096]
-        p.wait(timeout=max(0.0, deadline - time.monotonic()))
-    except BaseException as e:
-        _deferring[0] = True  # a second signal waits for the cleanup
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        p.wait()
-        _deferring[0] = False
-        if not isinstance(e, Interrupted):
-            _raise_held()
-        if isinstance(e, subprocess.TimeoutExpired):
-            raise Failed(timeout_status, f"no result in {timeout} s")
-        if isinstance(e, Overflow):
-            raise Failed(overflow_status, f"more than {cap} bytes of output")
-        raise
+        if failure is None:
+            try:
+                p.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                failure = Failed(timeout_status, f"no result in {timeout} s")
+            # An exit observed after the deadline is not in time.
+            if failure is None and time.monotonic() > deadline:
+                failure = Failed(timeout_status, f"no result in {timeout} s")
     finally:
-        _deferring[0] = False
+        if p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        p.wait()
+        _active[0] = None
         sel.close()
         p.stdout.close()
         p.stderr.close()
+    _raise_held()
+    if failure is not None:
+        raise failure
     return p.returncode, bytes(out), bytes(err)
 
 
@@ -267,13 +286,21 @@ def perf(exe, ref, timeout, d, waiter):
     # passed through) and the output.
     try:
         with open(st) as f:
-            ws = int(f.read().strip())
-    except (OSError, ValueError):
-        raise Failed("mismatch", "profiled run: no wait status recorded")
+            word = f.read().strip()
+    except OSError:
+        word = ""
+    if word == "exec-failed":
+        raise Failed("launch-failed", "profiled run: the executable could not be started")
+    try:
+        ws = int(word)
+    except ValueError:
+        raise Failed("mismatch", f"profiled run: no wait status recorded (perf exit {rc})")
     if os.WIFSIGNALED(ws):
         raise Failed("mismatch", f"profiled run: killed by signal {os.WTERMSIG(ws)}")
-    if not os.WIFEXITED(ws) or os.WEXITSTATUS(ws) != 0 or rc != 0:
-        raise Failed("mismatch", f"profiled run: exit {os.WEXITSTATUS(ws) if os.WIFEXITED(ws) else rc}")
+    if not os.WIFEXITED(ws) or os.WEXITSTATUS(ws) != 0:
+        raise Failed("mismatch", f"profiled run: exit {os.WEXITSTATUS(ws) if os.WIFEXITED(ws) else ws}")
+    if rc != 0:
+        raise Failed("mismatch", f"profiled run: the workload exited 0, perf exit {rc}")
     if out != ref:
         raise Failed("mismatch", "profiled run: other output")
     return i, c
@@ -335,6 +362,10 @@ def main():
 
     signal.signal(signal.SIGINT, _on_signal)
     signal.signal(signal.SIGTERM, _on_signal)
+    # Wait statuses need SIGCHLD's default action: an inherited SIG_IGN
+    # makes the kernel reap children unasked, and their statuses read as
+    # 0. It is inherited by the children too (perf waits for its own).
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     try:
         run(a, ap)
     except Interrupted as e:
@@ -439,9 +470,11 @@ def run(a, ap):
             # report: a partial comparison is diagnostic data, not a
             # decision. A subset of the suite is named so: an enablement
             # is decided on the whole suite (docs/OPTIMISATIONS.md).
+            whole = sorted(progs) == sorted(PROGRAMS)
             v = ("inconclusive" if part(ps) else
-                 "inconclusive (the report is incomplete)" if not complete else verdict(ps))
-            scope = (f"the suite's {len(PROGRAMS)} programs" if sorted(progs) == sorted(PROGRAMS) else
+                 "inconclusive (the report is incomplete)" if not complete else
+                 verdict(ps) if whole else "no verdict (a subset of the suite)")
+            scope = (f"the suite's {len(PROGRAMS)} programs" if whole else
                      f"{len(progs)} of the suite's {len(PROGRAMS)} programs, not an enablement result")
             ws = pairs(f"lean-cc-{l}", f"base-{l}", 1)
             print(f"measure: {l}: candidate / base instructions, geometric mean {g:.4f}{part(ps)}: {v}; over {scope}; "
