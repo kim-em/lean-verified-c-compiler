@@ -1232,6 +1232,8 @@ def main(argv=None):
                          licence=rec.get("licence"),
                          units=[display_path(s, prog.roots) for s in prog.srcs],
                          results={}, diagnostics=[], other_errors=[])
+            if "witness" in prog.spec:
+                entry["witness"] = prog.spec["witness"]
             missing = [s for s in prog.srcs if not os.path.isfile(s)]
             if missing:
                 entry["missing"] = [display_path(s, prog.roots) for s in missing]
