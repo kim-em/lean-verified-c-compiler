@@ -302,7 +302,8 @@ try:
                               dict(code="weird.code", message=evil, repeats=1)],
                  diagnostics_total=4, other_errors=[evil]),
             dict(name="fib", title="Fib", kind="classic", record="repo", bench=[], units=["a.c"],
-                 results={"lean-cc": {"-O1": dict(status="ok", compile_seconds=0.2, units={}, run="same",
+                 results={"lean-cc": {"-O0": dict(status="ok", compile_seconds=0.2, units={}, run="differs"),
+                                      "-O1": dict(status="ok", compile_seconds=0.2, units={}, run="same",
                                                   runtime=dict(median=0.3, samples=[0.3] * 5))},
                           "gcc": {"-O1": dict(status="ok", compile_seconds=0.1, units={}, run="reference",
                                               runtime=dict(median=0.2, samples=[0.2] * 5))}},
@@ -359,6 +360,9 @@ try:
           and "<h2>Host runtime</h2>" in text["p/fib.html"] and "300 ms" in text["p/fib.html"]
           and all(gen.HOST_NOTE in text[k] for k in ("index.html", "p/fib.html"))
           and "<h2>Host runtime</h2>" not in text["p/evil.html"])
+    check("generate: a run's verdict shown at a level other than -O1 (lean-cc -O0 differs)",
+          re.search(r'<tr><td>lean-cc</td><td class="num">differs</td><td class="num">300 ms</td>',
+                    text["p/fib.html"]) is not None)
     idx = text["index.html"]
     check("generate: compiling programs first, then refused, then not collected",
           0 <= idx.find('href="p/fib.html"') < idx.find('href="p/evil.html"') < idx.find('href="p/coremark.html"'))
@@ -412,7 +416,27 @@ try:
           "<code>lean-O1.json</code>" in open(os.path.join(out2, "p", "coremark.html"), encoding="utf-8").read())
     check("split_flags: an option's operand is not read as the -O level",
           gen.split_flags(["-O0", "-Xlinker", "-O"]) == ("-O0", ["-Xlinker", "-O"])
-          and gen.split_flags(["-O2", "-O"]) == ("-O", []))
+          and gen.split_flags(["-O2", "-O"]) == ("-O", [])
+          and gen.split_flags(["-O0", "-B", "-O2"]) == ("-O0", ["-B", "-O2"])
+          and gen.split_flags(["-O0", "--sysroot", "-O2", "-iwithprefix", "-O3"])
+          == ("-O0", ["--sysroot", "-O2", "-iwithprefix", "-O3"]))
+    check("bench_key: a response file in cflags or ldflags (its flags unrecorded) is not shown",
+          gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "@opts.rsp"])) is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1"], ldflags=["@l.rsp"])) is None
+          and gen.bench_key(dict(cc="gcc", cc_argv=["gcc"], cflags=["-O1", "-o", "@x"])) == ("gcc", "-O1"))
+    # A timed lean-cc run that succeeds, then a size-only run that fails:
+    # the runtime stays, the size is gone (each metric its own last file).
+    so = json.loads(json.dumps(fake))
+    so["protocol"]["size_only"] = True
+    so["workloads"].pop("coremark")
+    so["failures"] = {"coremark": "build failed"}
+    sopath = os.path.join(work, "lean-O1-size.json")
+    with open(sopath, "w") as f:
+        json.dump(so, f)
+    bm = gen.load_bench(benchfiles + [fpath, sopath])
+    check("load_bench: the last attempt is chosen per metric (a failed size-only run keeps the runtime)",
+          gen.median(bm, ("lean-cc", "-O1"), "coremark") is not None
+          and gen.size(bm, ("lean-cc", "-O1"), "coremark") is None)
     bset = gen.load_bench(benchfiles + [fpath])
     check("pair_problem: the same host, mode and inputs compare",
           gen.pair_problem(bset, ("lean-cc", "-O1"), ("gcc", "-O1"), "coremark", True) is None)
@@ -534,6 +558,41 @@ try:
     c8 = c8["programs"][0]
     check("collect: the C17 6.8.5p3 summary ends a refusal and is dropped from the other messages",
           c8["results"]["lean-cc"]["-O1"]["status"] == "refused" and c8["other_errors"] == [])
+    _, c9 = run_collect('echo "PANIC at Foo.bar Foo:1:2: oops" >&2\nexec ' + host_gcc + ' "$@"\n', "c9.json")
+    c9 = c9["programs"][0]
+    check("collect: a Lean panic is an error even when lean-cc exits 0",
+          c9["results"]["lean-cc"]["-O1"]["status"] == "error")
+    _, c10 = run_collect('echo "uncaught exception: boom" >&2\necho "$src:1:2: error: x [slice.string]" >&2\n'
+                         'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c10.json")
+    check("collect: an uncaught exception before a rejection is an error, not a refusal",
+          c10["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error")
+    _, c11 = run_collect('echo "PANIC at x.c:1:2: error: x [slice.string]" >&2\n'
+                         'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c11.json")
+    check("collect: a diagnostic whose file name begins 'PANIC at' is no panic",
+          c11["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "refused")
+    _, c12 = run_collect('echo "$src:1:2: error: \'x.h\' file not found [cpp.include-not-found]" >&2\n'
+                         + "".join(f'echo "$src:{i}:1: error: r{i} [slice.string]" >&2\n' for i in range(2, 70))
+                         + 'echo "lean-cc: $src: rejected by lean-c-frontend" >&2\nexit 1\n', "c12.json")
+    c12 = c12["programs"][0]
+    with open(rpath, "w") as f:
+        json.dump(dict(results, programs=[c12]), f)
+    out5 = os.path.join(work, "site5")
+    gen.main(["--results", rpath, "--out", out5])
+    pg5 = open(os.path.join(out5, "p", "wc.html"), encoding="utf-8").read()
+    check("collect/generate: the failure that made an error is listed first and marked, past the display limit",
+          c12["diagnostics"][0]["code"] == "cpp.include-not-found" and c12["diagnostics"][0].get("failure")
+          and "<code>cpp.include-not-found</code>" in pg5 and ">failure<" in pg5
+          and "The first 50 of 69 are shown" in pg5)
+    # A classic whose checked run matches but a timed run does not: no time.
+    _, c13 = run_collect(f'exec {host_gcc} "$@"\n', "c13.json",
+                         gcc_body='case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+                         'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
+                         'printf \'#!/bin/sh\\nif [ -e ran ]; then echo b; else : > ran; echo a; fi\\n\' > "$out"; '
+                         'chmod +x "$out"\n')
+    rt13 = c13["programs"][0]["results"]["gcc"]["-O1"]
+    check("collect: a timed run whose output differs from the checked run's gives no time",
+          rt13["run"] == "reference" and rt13["runtime"]["median"] is None
+          and rt13["runtime"]["failed"] == "differs")
     rt = wc["results"]["gcc"]["-O1"].get("runtime") or {}
     check("collect: a classic's correct run timed (median of the timed runs, with the samples)",
           isinstance(rt.get("median"), float) and len(rt.get("samples", [])) == 5
@@ -697,8 +756,10 @@ uses = re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", wf)
 check(f"tracker.yml: every action ({len(uses)}) pinned by a full commit SHA",
       uses and all(re.match(r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$", u) for u in uses))
 keys_ = re.findall(r"(?m)^\s*key: (.*)$", wf)
-check("tracker.yml: saves the cache it builds under the key it restores, unless that key hit",
-      len(keys_) == 2 and keys_[0] == keys_[1]
+with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+    ci_keys = re.findall(r"(?m)^\s*key: (.*)$", f.read())
+check("tracker.yml: restores under CI's key, and saves under the key the restore computed, unless it hit",
+      len(keys_) == 2 and keys_[0] in ci_keys and keys_[1] == "${{ steps.cache.outputs.cache-primary-key }}"
       and re.search(r"id: cache\n\s*uses: actions/cache/restore@", wf) is not None
       and re.search(r"if: steps\.cache\.outputs\.cache-hit != 'true'\n\s*uses: actions/cache/save@", wf)
       is not None)

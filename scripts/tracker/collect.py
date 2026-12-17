@@ -72,6 +72,11 @@ BUG = re.compile(
     r"|^lean-cc: the host gcc failed to answer .* \(exit status -?[0-9]+\)$"
     r"|: error: a member at an offset of 2\^62 bytes or more is outside the slice \[slice\.member\]$"
     r"|: error: .*\[cpp\.include-not-found\]$")
+# A Lean panic or uncaught exception is a failure even when lean-cc then
+# exits 0, unless the line is a rendered diagnostic (a `#line` directive
+# can name a file `PANIC at ...`), as in scripts/codegen-baseline.sh.
+PANIC = re.compile(r"^((INTERNAL )?PANIC at |uncaught exception)")
+DIAGLINE = re.compile(r":[0-9]+:[0-9]+: ((warning|error|fatal error): .*\[[^]]+\]|note: .*)$")
 REJECTED = re.compile(
     r"^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|"
     r": violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|"
@@ -262,7 +267,8 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
         # A refusal is lean-cc's exit status 1 whose last line is one of the
         # driver's rejections, with no sign of a failure (BUG) anywhere;
         # anything else that fails is an error (scripts/codegen-baseline.sh).
-        failed = any(BUG.search(x) for x in lines)
+        panic = lean and any(PANIC.match(x) and not DIAGLINE.search(x) for x in lines)
+        failed = panic or any(BUG.search(x) for x in lines)
         last = [x for x in lines if x.strip()][-1:]
         rejected = bool(last) and bool(REJECTED.search(last[0]))
         refused_unit = lean and rc == 1 and rejected and not failed
@@ -271,12 +277,14 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
                 if REJECTED.search(x) and not SUMMARY.match(x):
                     d.append(driver_refusal(x))
             o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
-        res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit)
+        res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, panic=panic)
         res["compile_seconds"] += best
-        if rc != 0:
+        if rc != 0 or panic:
             ok = False
         if keep_diags:
             for x in d:
+                if BUG.search(f": error: {x['message']} [{x['code']}]"):
+                    x["failure"] = True
                 if "file" in x:
                     x["file"] = display_path(x["file"], prog.roots)
                 x["message"] = strip_paths(x["message"], prog.roots)
@@ -288,7 +296,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False):
     units = list(res["units"].values())
     if ok:
         res["status"] = "ok"
-    elif lean and all(u["rc"] == 0 or u["refused"] for u in units):
+    elif lean and all((u["rc"] == 0 and not u["panic"]) or u["refused"] for u in units):
         res["status"] = "refused"
     else:
         res["status"] = "error"
@@ -316,20 +324,22 @@ def run_verdict(ref, got):
     return "same" if got == ref else "differs"
 
 
-def time_runs(exe, args, cwd, stdin_path, reps):
+def time_runs(exe, args, cwd, stdin_path, reps, expect):
     """The median wall-clock seconds of REPS runs of EXE (after the checked
-    run, which serves as the warm-up), with every sample; None as the median
-    if any run fails or times out. These are timings on the collection host,
-    not the benchmark protocol (docs/BENCHMARKS.md)."""
+    run, which serves as the warm-up), with every sample; None as the median,
+    and why, if any run's (status, output) is not EXPECT, the checked run's.
+    These are timings on the collection host, not the benchmark protocol
+    (docs/BENCHMARKS.md)."""
     samples = []
     for _ in range(reps):
         if stdin_path is None:
-            rc, sec, _, _ = run_timed([exe] + args, cwd)
+            rc, sec, out, _ = run_timed([exe] + args, cwd)
         else:
             with open(stdin_path, "rb") as f:
-                rc, sec, _, _ = run_timed([exe] + args, cwd, stdin=f)
-        if rc != 0:
-            return dict(median=None, samples=[round(x, 6) for x in samples], failed=str(rc))
+                rc, sec, out, _ = run_timed([exe] + args, cwd, stdin=f)
+        if (rc, out) != tuple(expect):
+            why = "timeout" if rc == "timeout" else "differs"
+            return dict(median=None, samples=[round(x, 6) for x in samples], failed=why)
         samples.append(sec)
     return dict(median=round(statistics.median(samples), 6), samples=[round(x, 6) for x in samples])
 
@@ -451,6 +461,9 @@ def main(argv=None):
                     if keep:
                         entry["diagnostics"] = dedupe(diags)
                         entry["diagnostics_total"] = sum(x["repeats"] for x in entry["diagnostics"])
+                        # The failures first, so no truncation can hide the
+                        # cause of an error.
+                        entry["diagnostics"].sort(key=lambda x: not x.get("failure"))
                         entry["diagnostics"] = entry["diagnostics"][:MAX_DIAGS]
                         entry["other_errors"] = other[:MAX_OTHER]
                     if prog.run and exe:
@@ -461,7 +474,7 @@ def main(argv=None):
                         else:
                             res["run"] = run_verdict(ref_out, got)
                         if res["run"] in ("reference", "same") and a.run_reps > 0:
-                            res["runtime"] = time_runs(exe, prog.args, bdir, prog.stdin, a.run_reps)
+                            res["runtime"] = time_runs(exe, prog.args, bdir, prog.stdin, a.run_reps, got)
                     entry["results"][cname][lv] = res
                     shutil.rmtree(bdir, ignore_errors=True)
                     print(f"  {cname} {lv}: {res['status']} {res['compile_seconds']:.3f}s", flush=True)

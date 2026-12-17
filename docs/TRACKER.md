@@ -43,7 +43,10 @@ benchmarks and the classics), the link succeeds. A classic is also run (with its
 `stdin` file, if any) at every level, and its standard output and exit
 status are compared with gcc `-O1`'s. A run whose output matches is then
 timed `--run-reps` more times (default 5; the checked run is the
-warm-up), and the median wall-clock time is recorded with the samples.
+warm-up), each timed run's output and status checked again, and the
+median wall-clock time is recorded with the samples (none, and why, if a
+timed run differs or times out). The program page shows each level's
+verdict where there is no time.
 These *host runtimes* are measured on the collection host (a GitHub
 runner, or a local machine), not under the benchmark protocol: they are
 indicative only, and the page labels them so. The index shows lean-cc
@@ -69,9 +72,12 @@ patterns, which `collect.py`'s `BUG` and `REJECTED` follow, and its
 check that a missing include, `[cpp.include-not-found]`, is a failure,
 which `BUG` includes): a bug
 report, a failure of the host preprocessor or a probe, a missing include,
-or an implementation limit (C17 5.2.4.1) makes the unit an *error*, and
-so does any other failure. An error's coded diagnostics are listed on its
-page, under *Diagnostics*. An error is shown as
+an implementation limit (C17 5.2.4.1), or a Lean panic or uncaught
+exception (even when lean-cc then exits 0; a rendered diagnostic whose
+file name begins so is not one) makes the unit an *error*, and so does
+any other failure. An error's coded diagnostics are listed on its page,
+under *Diagnostics*, the failures first and marked, so the display limit
+(50) never hides the cause. An error is shown as
 such on the page, with its messages, and adds nothing to the refusal and
 unblocker tables. The driver's rejection lines that carry no code (a
 folded `%`, an overflowing constant expression) are recorded with the code
@@ -112,12 +118,17 @@ identity, CPU, kernel, pinned CPU). A field that is not recorded matches
 nothing. A file whose optimisation mode is not one of the page's levels
 (`-Og`, `-Ofast`) is ignored; the mode is the last `-O` option of
 `cflags`, not counting an operand of an option that takes one (as in
-`-Xlinker -O`). Each workload is read from the last file
-given that attempted it, so partial runs (`bench/run.py --workloads`)
-combine; when that file records the workload as failed, there is no
+`-Xlinker -O` or `-B -O2`). Each workload's metric is read from the
+last file given that attempted it, chosen separately for each metric: for
+a runtime, the last timed file; for a size, the last file of either kind
+(a `--size-only` file has no runtimes, so it never replaces a timed
+file's runtime). So partial runs (`bench/run.py --workloads`) combine;
+when the chosen file records the workload as failed, that metric has no
 measurement (an older success does not stand in for it). A file whose
 compiler command has arguments (`cc_argv`, from `--cc 'gcc -f...'`) is
-ignored, since those flags are not in `cflags`, as `compare.py` refuses it.
+ignored, since those flags are not in `cflags`, as `compare.py` refuses
+it; so is a file whose `cflags` or `ldflags` name a response file
+(`@FILE`), whose contents are not recorded.
 
 `protocol.inputs` includes the sha256 of `tests/MANIFEST`, so any change
 to the manifest separates new results from the baselines measured before

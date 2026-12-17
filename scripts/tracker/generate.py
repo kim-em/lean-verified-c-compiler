@@ -35,6 +35,7 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 URL = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 COMPILERS = ["lean-cc", "gcc", "clang"]
 RUN_LEVELS = ["-O0", "-O1", "-O2", "-O3"]
+MAX_SHOWN_DIAGS = 50
 STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt", "banner.webp"]
 # An identifier in quotes, in a diagnostic: masked when reasons are
 # grouped, so that "function 'printf' is variadic" and "function 'scanf'
@@ -116,9 +117,30 @@ def classify(code, message, rules):
 OPT = re.compile(r"^-O")
 # GCC options whose operand is the next argument, so that an operand that
 # looks like a flag (`-Xlinker -O`, `-o -O1`) is not read as one.
-OPERAND_OPTS = {"-o", "-x", "-I", "-D", "-U", "-L", "-l", "-include", "-imacros", "-isystem",
-                "-iquote", "-idirafter", "-iprefix", "-isysroot", "-MF", "-MT", "-MQ", "-T",
-                "-Xlinker", "-Xassembler", "-Xpreprocessor", "-aux-info", "-u", "-z", "-e", "--param"}
+# The options whose operand may be the next argument: the driver's
+# (Driver/Args.lean: cppJoinable, cppSeparate, its link and dependency
+# options, -B, --sysroot, -x, -o) and GCC's other common ones.
+OPERAND_OPTS = {"-o", "-x", "-I", "-D", "-U", "-L", "-l", "-B", "--sysroot", "-include", "-imacros",
+                "-isystem", "-iquote", "-idirafter", "-iprefix", "-iwithprefix", "-iwithprefixbefore",
+                "-isysroot", "-imultilib", "-MF", "-MT", "-MQ", "-T", "-Xlinker", "-Xassembler",
+                "-Xpreprocessor", "-aux-info", "-u", "-z", "-e", "--param"}
+
+
+def response_file(flags):
+    """Whether FLAGS name a response file (`@FILE`, not as an option's
+    operand): the compiler reads more arguments from it, which the results
+    file does not record."""
+    skip = False
+    for f in flags if isinstance(flags, list) else []:
+        if skip:
+            skip = False
+        elif not isinstance(f, str):
+            continue
+        elif f in OPERAND_OPTS:
+            skip = True
+        elif f.startswith("@"):
+            return True
+    return False
 
 
 def split_flags(flags):
@@ -151,6 +173,8 @@ def bench_key(b):
     argv = b.get("cc_argv")
     if not isinstance(argv, list) or len(argv) != 1:
         return None  # flags given in --cc are not in cflags, so unchecked (compare.py refuses these too)
+    if response_file(b.get("cflags", [])) or response_file(b.get("ldflags", [])):
+        return None  # an @file's flags are not recorded, so neither its level nor its flags are known
     cc = os.path.basename(str(b.get("cc", "")))
     ver = str(b.get("cc_version", ""))
     if "lean-cc" in cc or ver.startswith("lean-cc"):
@@ -658,21 +682,29 @@ def program_html(p, results, bench, ubs, rs, repo):
     out.append("</tbody></table>")
     if absent:
         out.append('<p class="small">Not available: ' + "; ".join(absent) + "</p>")
-    runs = {c: p.get("results", {}).get(c, {}).get("-O1", {}).get("run") for c in COMPILERS}
-    if any(runs.values()):
-        out.append("<p>Output at -O1 against gcc -O1's: "
-                   + ", ".join(f"{esc(c)}: {esc(v)}" for c, v in runs.items() if v) + "</p>")
-    if any(htime(p, c, lv) is not None for c in COMPILERS for lv in levels):
-        out.append(f"<h2>Host runtime</h2><p>Median wall-clock seconds of the timed runs on the "
-                   f"{esc(HOST_NOTE)}: indicative only. A cell is empty where the run's output "
-                   "differed from gcc -O1's or the run failed.</p>")
+    def run_of(comp, lv):
+        r = p.get("results", {}).get(comp, {}).get(lv)
+        return r if isinstance(r, dict) and r.get("run") else None
+    if any(run_of(c, lv) for c in COMPILERS for lv in levels):
+        out.append(f"<h2>Host runtime</h2><p>Each run's output and exit status against gcc -O1's, "
+                   f"and the median wall-clock time of the timed runs on the {esc(HOST_NOTE)}: "
+                   "indicative only. A run whose output differs, or that times out, shows that "
+                   "instead of a time.</p>")
         out.append('<table class="striped"><thead><tr><th>Compiler</th>'
                    + "".join(f'<th class="num">{esc(lv)}</th>' for lv in levels) + "</tr></thead><tbody>")
         for comp in COMPILERS:
             cells = []
             for lv in levels:
-                m = htime(p, comp, lv)
-                cells.append(f'<td class="num">{fmt_s(m) if m is not None else "—"}</td>')
+                r, m = run_of(comp, lv), htime(p, comp, lv)
+                if m is not None:
+                    txt = fmt_s(m)
+                elif r is None:
+                    txt = "—"
+                elif r["run"] in ("same", "reference") and isinstance(r.get("runtime"), dict):
+                    txt = f"timed run {r['runtime'].get('failed') or 'failed'}"
+                else:
+                    txt = r["run"]
+                cells.append(f'<td class="num">{esc(txt)}</td>')
             out.append(f"<tr><td>{esc(comp)}</td>{''.join(cells)}</tr>")
         out.append("</tbody></table>")
         runs_n = sorted({len(r["runtime"].get("samples", [])) for c in COMPILERS
@@ -744,14 +776,20 @@ def program_html(p, results, bench, ubs, rs, repo):
                            f'<td class="num">{n}</td><td class="wrap">{"<br>".join(locs)}{esc(more)}</td></tr>')
             out.append("</tbody></table>")
     if program_status(p) != "refused" and p.get("diagnostics"):
+        ds = sorted(p["diagnostics"], key=lambda d: not d.get("failure"))
+        shown = ds[:MAX_SHOWN_DIAGS]
+        more = (f" The first {len(shown)} of {len(ds)} are shown, the failures first."
+                if len(ds) > len(shown) else "")
         out.append("<h2>Diagnostics</h2><p>lean-cc failed rather than refused this program, so these "
-                   "count towards no unblocker.</p>")
+                   f"count towards no unblocker. A failure (a bug report, a missing include, a limit) "
+                   f"is marked as such.{esc(more)}</p>")
         out.append('<table class="striped"><thead><tr><th>Code</th><th>Message</th><th>Location</th>'
                    "</tr></thead><tbody>")
-        for d in p["diagnostics"][:50]:
+        for d in shown:
             loc = f"{d['file']}:{d.get('line')}:{d.get('col')}" if d.get("file") else ""
-            out.append(f"<tr><td><code>{esc(d.get('code'))}</code></td><td class=\"wrap\">{esc(d.get('message'))}</td>"
-                       f"<td><code>{esc(loc)}</code></td></tr>")
+            mark = '<span class="tag bg-warning">failure</span> ' if d.get("failure") else ""
+            out.append(f"<tr><td>{mark}<code>{esc(d.get('code'))}</code></td>"
+                       f"<td class=\"wrap\">{esc(d.get('message'))}</td><td><code>{esc(loc)}</code></td></tr>")
         out.append("</tbody></table>")
     if p.get("other_errors"):
         out.append("<h2>Other messages</h2><pre>" + esc("\n".join(p["other_errors"])) + "</pre>")
