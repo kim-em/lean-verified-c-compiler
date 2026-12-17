@@ -1226,8 +1226,7 @@ array element within its size (section 8).
 
 **Blocking refusal follow-ups** (decision 72): #406, the fix of the
 pointer comparison whose typing removes a qualifier (docs/C-SEMANTICS.md,
-*Not yet kept out*; no intake refusal short of refusing common
-comparisons keeps it out). The driver test
+*Not yet kept out*). The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,
