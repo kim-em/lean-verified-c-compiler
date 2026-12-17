@@ -153,11 +153,11 @@ docs/design/SLICES.md).
   - `slice.call-order`: a call or builtin, and a write not at the root
     with another access unsequenced with it that may be to the same
     object; also any call with a write not at the root once two
-    summaries being merged (at every merge: an operator's operands and
-    its own access, a call's arguments joined in turn) have more than 64
-    distinct accesses or 64
-    such writes between them (counted before their sets are merged, so
-    conservatively).
+    summaries being merged (at every merge: a nested operator's operands
+    and its own access, a call's arguments joined in turn; the root's
+    store and read are kept apart and do not count) have more than 64
+    distinct accesses or 64 such writes between them (counted before
+    their sets are merged, so conservatively).
 
 * **The floats slice, behind a flag** (`checkAt true`, floats PR 3b-1;
   docs/design/FLOATS.md). Also the floating scalars: unqualified `float`
@@ -2683,9 +2683,11 @@ has a call or a builtin (`call`), whether one is evaluated whenever the
 expression is (`sureCall`: not only in an operand of `&&`, `||` or `?:`
 that may be skipped), its accesses (`accs`, only when counting, `track`; past 64 distinct
 ones a merge drops `accs`, and past 64 writes other than at the root
-(`nWrites`) it drops `nestedWrites`, each keeping the other set, and
-either sets `manyAccs`, which the check refuses for a full expression
-with a call and a nested write; the cap is tested on the two summaries'
+(`nWrites`) it drops `nestedWrites`; either sets the shared flag
+`manyAccs`, after which every later merge drops `accs` too, and which
+the check refuses for a full expression with a call and a nested write
+(the root's store and compound read are kept apart, `rootWrite` and
+`rootRead`, and do not count toward the cap); the cap is tested on the two summaries'
 sets before they are merged, so it is conservative: two operands with
 the same 40 accesses set it too), the root's store and, for a
 read-modify-write, read (`rootWrite`, `rootRead`), and its writes other
@@ -2892,7 +2894,7 @@ def fullChecks (cs : Array Composite) (addr : List String) (e : Expr) : Result :
            (if w.beforeRoot then 0 else (f.rootWrite.filter (mayMeet w.access)).toList.length) +
            (if w.byCall || 0 < w.condCalls && w.condCalls == f.calls then 0 else (f.rootRead.filter (mayMeet w.access)).toList.length)))) then
     reject "slice.call-order" e.loc
-      "an expression with a call, and a write inside it with another access that may be to the same object (or, past the check's cap of 64 accesses or 64 writes at any merge of two summaries, an operator's own access included, counted conservatively, any write inside it): the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a call, and a write inside it with another access that may be to the same object (or, past the check's cap of 64 accesses or 64 writes at any merge of two summaries, a nested operator's own access included and the root's not, counted conservatively, any write inside it): the semantics treats the two as unsequenced even when the call's body orders them, where C17 does not (docs/C-SEMANTICS.md, decision 72)"
   else ok)
 
 

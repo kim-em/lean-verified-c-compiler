@@ -4342,7 +4342,7 @@ operand or the intake to refuse it (lean-c-frontend
   address in the frontend, is the member, C17 6.5.3.2p3, and asks
   nothing, `derefAddr`; `flex_member_decay_deref_addr`,
   `frontend_flex_and_incomplete_rows`. A pointer to the member held in
-  an object is not.) *Less defined than C17 (6.7.2.1p18): kept out by* `slice.type` for an object of such a structure, and `slice.member` for the member selected through a pointer (`Slice.checkMember`; tests/intake/reject/flexarray-member.c). The intake refuses every
+  an object is not.) *Less defined than C17 (6.7.2.1p18): kept out by* `slice.type` for the pointer to the member held in an object, whose `*q` decay is the spurious case (a pointer to an array type; tests/lean/StructsTests, the `int (*p)[] = &s.data` guard), and for an object of such a structure; and by `slice.member` for any selection of the member through a pointer (`Slice.checkMember`; tests/intake/reject/flexarray-member.c, the direct `p->r`, which is no spurious case itself but checks that refusal). The intake refuses every
   structure with a flexible array member (`Slice.compShallowOk`;
   tests/lean/StructsTests: `struct s { int n; int a[]; } g;`, `struct S
   { long n; char c; int rows[][3]; } s;`, and the pointer decay itself,
@@ -10322,7 +10322,7 @@ that direction are under *Restrictions of the supported domain* and
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Structures and unions | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
-| Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`: `a + k` and `&a[k]` with a literal `k` (`constIdx?`) up to one past the end, 6.5.3.2p3, a converted one only in 0..127, 6.3.1.3p1; tests/intake/reject/init-hoisted-read.c, and init-hoisted.c against GCC's order, decision 43, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
+| Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`: `a + k` and `&a[k]` with a literal `k` (`constIdx?`) up to one past the end, 6.5.3.2p3, a converted one only in 0..127, 6.3.1.3p1; tests/intake/reject/init-hoisted-read.c; against GCC's order, decision 43, the lost side effect, init-hoisted.c, and the trapping call first, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
 | Atomics | 7.17.7, 6.7.3p6 | `profile.atomics` (the frontend's profile; tests/intake/reject/atomic-call-cast-away-volatile.c) |
 | Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer; GCC's `atomic_init` among them; stuck, a coverage restriction listed here for the refusal, not a decision-72 case) | 7.17.7.1–7.17.7.4, 7.17.2.2 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
@@ -10575,8 +10575,8 @@ justified*):
    extension and gives no operand rule, and GCC can still emit a block
    the semantics makes undefined (`const int c = 1; ... __asm__
    volatile("" : "=m" (*(int *)&c)); return c;` is an ordinary return
-   with GCC 11.5, where the writable-output check fails before the empty
-   template runs; 6.7.3p6 concerns an attempt to modify a `const`
+   with GCC 11.5, where the model's writable-output check fails before
+   the empty template runs; 6.7.3p6 concerns an attempt to modify a `const`
    object). They are restrictions of the contract, like an external
    function's precondition. All four are kept out
    by `slice.asm` (tests/lean/IntakeTests.lean, the `asm` guards): the
@@ -10784,16 +10784,20 @@ over-approximation, and refuses more than the programs it is for:
   different variables, one is through a pointer and the other names an
   automatic object whose address the function never takes, or their
   sizes cannot alias. `buf[n++] = getc(fp)`, `q += *idp(q++)`, `x +=
-  ten(x = 4)` (at the root: the exemptions for writes in a call's
-  arguments and before a sequence point apply to the root's store and
-  read only, so `return (x += ten(x = 4)) + 1;` is refused,
-  conservatively), `if ((p = strchr(s, c)) && p[1])` and `(c = getc(fp)) !=
+  ten(x = 4)` (at the root: the exemptions for a write in a call's
+  arguments, or before a sequence point with a call after it, against
+  the update around it apply to the root's store and read only, so
+  `return (x += ten(x = 4)) + 1;` is refused, conservatively, while a
+  pair across a sequenced operator's operands, `return (x = 1, x) +
+  h(1);`, is exempt anywhere), `if ((p = strchr(s, c)) && p[1])` and `(c = getc(fp)) !=
   EOF && n < max` stay in (`n` an automatic object whose address is
   never taken; a global `n` may meet the store through `buf`). The check counts at most 64 distinct accesses
   and 64 writes not at the root (tested at every merge of two summaries:
-  an operator's operands and its own access, as in `(x = x + a0 + ... +
-  a62 + h()) + 1`, whose assignment adds its write to 64 reads, and a
-  call's arguments joined in turn; before they are merged); past either cap, a full expression with a
+  a nested operator's operands and its own access, as in `(x = x + a0 +
+  ... + a62 + h()) + 1`, whose assignment adds its write to 64 reads,
+  and a call's arguments joined in turn, before they are merged; the
+  root's own store and read are kept apart and do not count, so `x = (y
+  = 1, a0 + ... + a62 + h())` stays in); past either cap, a full expression with a
   call and a write not at its root is refused. Test:
   tests/intake/reject/call-order.c.
 
@@ -10916,9 +10920,8 @@ profile refusal; the qualifier-removing comparison, issue #406):
   pointers to qualified or unqualified versions of compatible types
   (6.5.9p2) and defines its result (6.5.9p6) with no alignment
   requirement: the qualifier-removing conversion is the frontend's, not
-  the program's, and C17's comparison has no conversion that could fail. The elaborated conversion cannot be told
-  apart from one the program writes, so the fix is in the comparison's
-  typing.
+  the program's, and C17's comparison has no conversion that could fail.
+  The fix is in the comparison's typing.
 
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
@@ -11702,7 +11705,7 @@ checked for compatibility (*Type compatibility*).
   GCC (decision 43); main, before the frontend hoisted, admitted
   `{1, a[0]}` and the trap example, so this refusal is new. It
   goes when the frontend keeps such a value in place or marks the
-  hoisting (kim-em/lean-c-frontend#233). *Less defined than C17 (6.7.9p23, 6.7.9p10): kept out by* `slice.init-order` (`Slice.checkHoisted`, `Slice.Expr.hoistSafe`; tests/intake/reject/init-hoisted-read.c, `init_hoisted_rejected`, `hoisted_unsafe_rejected`): the hoisted order reads an indeterminate value, or makes an undefined operation before an initialiser that ends the execution (a call that traps), where C17 also allows the order with the value evaluated in place. Where it loses a side effect to a later store (tests/intake/reject/init-hoisted.c: `a[1] = 9` zeroed again, where GCC 11.5's layout order keeps 9), the baseline is GCC's order (decision 43), not C17, which leaves the zero's placement open (6.7.9p19, p23); the same refusal keeps it out. <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`). The order is the frontend's steps', which is initialiser-list order
+  hoisting (kim-em/lean-c-frontend#233). *Less defined than C17 (6.7.9p23, 6.7.9p10): kept out by* `slice.init-order` (`Slice.checkHoisted`, `Slice.Expr.hoistSafe`; tests/intake/reject/init-hoisted-read.c, `init_hoisted_rejected`, `hoisted_unsafe_rejected`): the hoisted order reads an indeterminate value, where C17 also allows the order with the value evaluated in place. Where it loses a side effect to a later store (tests/intake/reject/init-hoisted.c: `a[1] = 9` zeroed again, where GCC 11.5's layout order keeps 9), or makes an undefined operation before an initialiser that ends the execution (`first()`, which traps, called first by GCC, where C17 6.7.9p23 also allows evaluating `&s.x + 32` first), the baseline is GCC's order (decision 43), not C17, which leaves those choices open (6.7.9p19, p23); the same refusal keeps them out. <a id="c17-107"></a>*More defined than C17 (6.7.9p23): forbids* a schedule of the initialisers that changes an observation relative to evaluating each immediately before its own store, in the frontend's step order (evaluating `f()` and `g()` of `{f(), g()}` before either store stays allowed when nothing can observe the array; evaluating `a[0]` of `{1, a[0]}` before the store of 1 does not, for a value the frontend leaves in place; the frontend's own hoisting of such a value is less defined, kept out by `Slice.checkHoisted`). The order is the frontend's steps', which is initialiser-list order
   (C17 6.7.9p19) since lean-c-frontend 63fa194 (kim-em/lean-c-frontend#166):
   each explicit step at its initialiser's place in the flattened list
   (an explicit `{}`, GNU and C23, and a string included), the elements
@@ -12076,7 +12079,7 @@ checked for compatibility (*Type compatibility*).
   for a compound literal). *Less defined than GNU C (C17 6.7.9p23 makes
   the initializer expressions' evaluations indeterminately sequenced,
   and 6.7.9p19 orders the initialisation in list order; the
-  evaluate-once rule of `[lo ... hi]` is GNU's range designators'): kept out by* `slice.range` (tests/intake/reject/range-read.c and range-read-member.c, the replicated reads with no temporary; range.c, the generated range temporary).
+  evaluate-once rule of `[lo ... hi]` is GNU's range designators'): kept out by* `slice.range` (tests/intake/reject/range-seed.c, a witness the current steps still tell apart: `int a[3] = {[0] = seed(a + 1), [1 ... 2] = *p + 1};`, with `seed(q)` setting `p = q` and `*q = 1`, where the first range store changes what the second evaluation reads, and GCC 11.5's single evaluation gives `a[2] == 2`; range-read.c and range-read-member.c, refusal tests of the replicated reads with no temporary, whose own example the frontend's grouping of the reads before `++i` no longer separates; range.c, the generated range temporary).
 * A static object's bit-field initialised from a floating constant out
   of the field's range (`struct { int a:3; } s = { 8.0 };`, undefined
   by 6.3.1.4p1) has the frontend's flattened bytes, which convert to
@@ -12393,13 +12396,18 @@ checked for compatibility (*Type compatibility*).
   not as a call, so it conflicts with the compound's read
   (`CompoundNoConflict`), and the step fails. The node written directly is sequenced as a
   call (*Sequencing* under *Atomics*). *Less defined than GCC's
-  expansion under its statement-expression rule (C17 6.5.16.2p3,
-  5.1.2.3p3 for the sequencing; 7.17.1, 7.1.4p1 for the macro): kept
-  out by* `slice.expr` (statement expressions are refused) and
-  `profile.atomics` (tests/intake/reject/atomic-macro.c, this form
-  through the pinned GCC header; the harness checks the id in the
-  fixture's own file, where the expansion of `atomic_load` is the only
-  atomic form).
+  statement-expression rule, for a statement expression around a
+  value-form node (C17 6.5.16.2p3, 5.1.2.3p3 for the sequencing; 7.17.1,
+  7.1.4p1 for the macro): kept out by* `slice.expr` (statement
+  expressions are refused, and intake does not look inside one;
+  tests/lean/IntakeTests.lean, the `__atomic_load_n` statement-expression
+  guard), and in the driver by
+  `profile.atomics` (tests/intake/reject/atomic-stmtexpr-value.c). The
+  header's own expansion (tests/intake/reject/atomic-macro.c) reaches the
+  buffer form and is stuck: a coverage restriction, outside decision 72,
+  refused by the same `profile.atomics` (the harness checks the id in
+  the fixture's own file, where the expansion of `atomic_load` is the
+  only atomic form).
 * **Spurious undefined behaviour for atomic structure or union
   parameters.** A definition with a parameter of atomic structure or
   union type (`int g(_Atomic(struct S) arg)`) has no binding rule: the

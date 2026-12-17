@@ -643,14 +643,17 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   refused (`slice.builtin-rmw`); and the copy counts as a call for
   `slice.call-order`, which refuses a call with a write not at the root
   and another access unsequenced with it that may be to the same object
-  (pairs the call or a sequence point orders are exempt only for the
-  root's store and read, so a nested `x += ten(x = 4)` is refused,
-  conservatively),
+  (a pair across the operands of a sequenced operator is exempt
+  anywhere, so `return (x = 1, x) + h(1);` stays in; a pair a call
+  orders, a write in its arguments against the update around it, is
+  exempt only for the root's store and read, so a nested `x +=
+  ten(x = 4)` is refused, conservatively),
   and any call with a write not at the root in a full expression past
   its cap of more than 64 distinct accesses or 64 such writes at any
-  merge of two summaries (an operator's operands and its own access, or
-  a call's arguments as they are joined in turn; counted before the sets
-  are merged, so conservatively).
+  merge of two summaries (a nested operator's operands and its own
+  access, or a call's arguments as they are joined in turn; the root's
+  store and read do not count; counted before the sets are merged, so
+  conservatively).
 * The value (a `void *`): `Slice.checkExpr` admits the builtin only where
   its value is discarded (its `discarded` flag): as an expression
   statement, the third clause of a `for`, the operand of a cast to `void`

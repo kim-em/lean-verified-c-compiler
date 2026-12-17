@@ -1259,6 +1259,9 @@ private def has (id : String) (src : String) : Bool :=
 -- An update of a `volatile` pointer to a VLA, one volatile read-modify-write
 -- (`vmPtrIncDec`, `VolRMW.vmPtrIncDec`): refused, as a `volatile` type.
 #guard has "slice.type" "int f(int n, volatile int *t) { int a[4][n]; int (*volatile p)[n] = a; (void)((p++, 0) + *t); return 0; }"
+-- At `p`'s own declaration (line 3), not only at the VLA or `t`.
+#guard (sigAt? "int f(int n, volatile int *t) {\n  int a[4][n];\n  int (*volatile p)[n] = a;\n  (void)((p++, 0) + *t); return 0; }").map
+  (·.any fun (_, l) => l == 3) == some true
 -- (pointer arithmetic on a pointer to one: `vla_nodes_rejected` below,
 -- since the declaration of the pointer is refused already.)
 -- Complex constants, `__real__` and `__builtin_complex`.
@@ -1267,9 +1270,14 @@ private def has (id : String) (src : String) : Bool :=
 -- Atomic operations, also without an atomic object.
 #guard ids? "int f(void) { __atomic_thread_fence(5); return 0; }" == some ["slice.atomic"]
 #guard has "slice.atomic" "_Atomic int g; int f(void) { return g; }"
--- GCC's buffer form on `_Bool`, which the pinned frontend lowers as a
--- typed load (docs/C-SEMANTICS.md, *Known imprecisions*): refused.
+-- GCC's buffer form on `_Bool`, which the pinned frontend elaborates to a
+-- buffer node with no rule (docs/C-SEMANTICS.md, *Known imprecisions*): refused.
 #guard has "slice.atomic" "_Bool x; int f(void) { _Bool out; __atomic_load(&x, &out, 0); return out; }"
+-- A statement expression around the value form, whose write before it the
+-- semantics does not settle as a call would (decision 72; *Known
+-- imprecisions*, tests/intake/reject/atomic-stmtexpr-value.c): refused for
+-- the statement expression, which intake does not look inside.
+#guard ids? "int x; int f(void) { int i = 0; i += (i = 1, ({ __atomic_load_n(&x, 5); })); return i; }" == some ["slice.expr"]
 -- A parameter of atomic structure type, which no rule binds (spurious
 -- undefined behaviour in the semantics, docs/C-SEMANTICS.md, *Known
 -- imprecisions*): refused in a definition and in a called external

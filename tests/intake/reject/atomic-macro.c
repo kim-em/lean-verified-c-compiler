@@ -1,4 +1,5 @@
-/* Outside the slice (original work, Apache-2.0; decision 72): GCC's
+/* Outside the slice (original work, Apache-2.0; a coverage
+   restriction, the buffer form being stuck): GCC's
    <stdatomic.h> expansion of atomic_load, a statement expression, in a
    compound assignment whose right operand writes the left one before
    it. Around a value-form node the semantics does not settle that

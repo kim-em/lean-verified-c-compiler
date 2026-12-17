@@ -654,6 +654,9 @@ hand-made expressions over the table `cs` (entry 11 the union
   some ["slice.ptr-bytes", "slice.ptr-bytes"]
 #guard ids? "struct S { unsigned long tags[2]; int *p; } s; unsigned long w[2];
   void f(void) { __builtin_memcpy(&s.tags[1], w, 8); __builtin_memcpy(&s.tags[0], w, 16); }" == some []
+-- A known subtraction moves the offset back (Codex round 20).
+#guard ids? "struct S { unsigned long tags[2]; int *p; } s; unsigned long w[2];
+  void f(void) { __builtin_memcpy(s.tags + 1 - 1, w, 16); }" == some []
 -- An index under a cast that changes its value has no known offset
 -- (Claude review, round 16): every pointer the arithmetic forms is in
 -- `tags`, and the copy reaches `p`; under a cast that keeps it, it does.
@@ -685,6 +688,8 @@ hand-made expressions over the table `cs` (entry 11 the union
   some []
 -- A builtin that acts as a callee and a read-modify-write it may reach.
 #guard ids? "int f(void) { int i = 0; return i++ + __builtin_add_overflow(5, 0, &i); }" == some ["slice.builtin-rmw"]
+-- A nested compound assignment it may reach, too (Codex round 20).
+#guard ids? "int f(void) { int i = 0; return (i += 1) + __builtin_add_overflow(5, 0, &i); }" == some ["slice.builtin-rmw"]
 #guard ids? "int f(int *p) { int r = 0; return (*p)++ + __builtin_mul_overflow(5, 1, &r); }" == some ["slice.builtin-rmw"]
 -- `__builtin_memcpy` and a pointer's `++` (Codex round 11).
 #guard ids? "int a[2], b[2];
@@ -885,6 +890,12 @@ def addrCastIdx : Expr :=
     false false) intTy' .rvalue pos0
   let up : Expr := .mk (.ptrAdd (.mk (.addrOf gTag) lpTy .rvalue pos0) big 8 false) lpTy .rvalue pos0
   .mk (.conv .pointerToPointer (.mk (.ptrAdd up cast 8 true) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
+/-- `(void *)(&g.tag + 1 - 1)`: a known subtraction moves the offset back
+to 0. -/
+def addrSubOne : Expr :=
+  let one' : Expr := .mk (.intConst 1) longTy .rvalue pos0
+  let up : Expr := .mk (.ptrAdd (.mk (.addrOf gTag) lpTy .rvalue pos0) one' 8 false) lpTy .rvalue pos0
+  .mk (.conv .pointerToPointer (.mk (.ptrAdd up one' 8 true) lpTy .rvalue pos0) false false) voidPtr .rvalue pos0
 /-- `(void *)(&g.tag + (long)0)`: a conversion that keeps the value. -/
 def addrCastZero : Expr :=
   let zero : Expr := .mk (.conv .cast (.mk (.intConst 0) intTy' .rvalue pos0) false false) longTy .rvalue pos0
@@ -902,7 +913,8 @@ theorem d72_ptr_bytes_range :
       Slice.memcpyRangeOk ptrCs addrDerefGN n16 = false ∧ Slice.memcpyRangeOk ptrCs addrDerefGN n8 = true ∧
       Slice.memcpyRangeOk ptrCs addrDerefGN1 n8 = false ∧
       Slice.memcpyRangeOk ptrCs addrHeadTag n16 = false ∧ Slice.memcpyRangeOk ptrCs addrHeadTag n8 = true ∧
-      Slice.memcpyRangeOk ptrCs addrCastIdx n8 = false ∧ Slice.memcpyRangeOk ptrCs addrCastZero n8 = true := by
+      Slice.memcpyRangeOk ptrCs addrCastIdx n8 = false ∧ Slice.memcpyRangeOk ptrCs addrCastZero n8 = true ∧
+      Slice.memcpyRangeOk ptrCs addrSubOne n8 = true := by
   decide +kernel
 
 /-- `__builtin_memcpy` onto a pointer from a `long`, or onto a `long` from
