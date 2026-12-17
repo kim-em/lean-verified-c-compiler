@@ -747,8 +747,9 @@ anyway; section 5.3 and 7.2 give the argument.
    the pinned runtime), where 7.26.6.4p4 gives `thrd_error` (2.1). A
    result departure: covered only as a memory-model execution (6.2).
    C-SEMANTICS anchor `c17-131`.
-34. **A `thrd_create` that fails before the clone returns `thrd_error`**
-   (follows the pinned runtime), where 7.26.5.1p4 gives `thrd_nomem`
+34. **A `thrd_create` that fails for lack of memory returns `thrd_error`**,
+   before the clone (no stack) or in it (`clone`'s `ENOMEM`, which the
+   runtime maps to `EAGAIN`) (follows the pinned runtime), where 7.26.5.1p4 gives `thrd_nomem`
    for a failed allocation (2.2). A result departure: covered only as a
    memory-model execution (6.2). C-SEMANTICS anchor `c17-132`.
 35. **`aligned_alloc` attempts some unsupported alignments** (follows
@@ -773,7 +774,7 @@ anyway; section 5.3 and 7.2 give the argument.
 37. Removed by the round-125 ruling: not a departure (7.5p3 lets a
    library call set `errno`; `free`'s read and restore of it is 2.2's).
 38. Removed by the round-136 ruling: wide-oriented stream I/O is refused
-   at intake (2.6), so no unit sets or queries a stream's orientation; anchor
+   at intake (2.6), so a unit byte-orients streams only, by byte I/O, and never requests or queries orientation; anchor
    `c17-136` is retired.
 
 Tests for this section: deferred to PR C4a, except item 13's (C4c) and
@@ -1517,7 +1518,7 @@ ruling). For a live `mtx_t`, `cnd_t` or `once_flag`:
   nor acquires or releases; the outermost holder's operations do. **The
   calls the pinned glibc completes without the lock perform neither**:
   `fileno`, a zero-size
-  `fread` or `fwrite`, `fgets` with `n` of 1,
+  `fread` or `fwrite`, `fgets` with `n` at most 1,
   `ungetc(EOF, s)`, and `perror` on its temporary-stream path (with
   `stderr` unoriented it writes through its own temporary stream; with
   `stderr` oriented, or that stream's setup failed, it writes to
@@ -1576,7 +1577,7 @@ dispatch: PR C4c):
   7.26.5.2p2); `thrd_join` and
   `thrd_current` resolve through it, and `thrd_equal` compares the two
   handle values (as the pinned runtime does), which for valid handles
-  is the map's identity; a unit's `thrd_create` enters the handle and its `TId` at its `spawn`, so a late failure, which spawns nothing, enters nothing. **A `thrd_join` of a handle the map does not hold** (one that never identified a thread, as a zero-initialised `thrd_t`, or one whose thread a join has already consumed) is `wrong` (7.26.5.6p2, 7.1.4p1); `thrd_equal` compares the raw values for any operands, defined where 7.1.4p1 allows undefined, which refinement permits. A thread a foreign component created enters the map at a unit's first `thrd_current` on it; a unit's `thrd_join` of such a thread, and a foreign join or detach of a thread a unit created, is `envBad` by the foreign-state premise (2). **A `thrd_join` of a thread that another join is
+  is the map's identity; a unit's `thrd_create` enters the handle and its `TId` at its `spawn`, so a late failure, which spawns nothing, enters nothing. **A `thrd_join` of a handle the map does not hold** (one that never identified a thread, as a zero-initialised `thrd_t`, or one whose thread a join has consumed and returned; while that join is pending, the restriction below applies instead) is `wrong` (7.26.5.6p2, 7.1.4p1); `thrd_equal` compares the raw values for any operands, defined where 7.1.4p1 allows undefined, which refinement permits. A thread a foreign component created enters the map at a unit's first `thrd_current` on it; a unit's `thrd_join` of such a thread, and a foreign join or detach of a thread a unit created, is `envBad` by the foreign-state premise (2). **A `thrd_join` of a thread that another join is
   already waiting on is a stated restriction** (waiting: entered and
   not yet returned, ready or not; a join consumes the handle and
   captures the result at its completing step, its `syncAcq`, before its
@@ -2343,12 +2344,12 @@ strong**: its ABI has no `weak` argument and the pinned helper does not
 fail spuriously, so the contract rejects a failure on equal bits;
 spurious failure (7.17.7.4p5) stays with the inline weak operation.
 **The frontend's normalisation of the GNU `weak` argument** (`weakOf`)
-drops the reads of a non-constant `weak`, and evaluates a
-side-effecting `weak` of the generic `__atomic_compare_exchange` only
-for sizes 1, 2, 4, 8 and 16, as GCC does (a miscompile, 6.5.2.2p4,
-kim-em/lean-c-frontend#160). Both are frontend departures recorded in
-`docs/TRUST.md`, and **both are refused, not only documented** (decision
-72): a non-constant or side-effecting `weak` argument of
+evaluates a non-constant `weak` at sizes 1, 2, 4, 8 and 16 at the
+pinned revision, but drops a side-effecting `weak` of the generic
+`__atomic_compare_exchange` at other sizes (a miscompile, 6.5.2.2p4,
+kim-em/lean-c-frontend#160), a frontend departure recorded in
+`docs/TRUST.md`. **The intake refuses both, not only the departure**
+(decision 72; at the evaluating sizes the refusal is the profile's choice): a non-constant or side-effecting `weak` argument of
 `__atomic_compare_exchange` or `__atomic_compare_exchange_n` is refused
 before elaboration, where it is still visible, whatever path the call
 lowers to, until the frontend preserves or rejects the read; fixing
@@ -2459,7 +2460,7 @@ gives:
   deferred to PR C4c;
 - **streams.** The stdio contracts give their POSIX/C17 results, and
   the lock is 2.2's `stream s` key, its internals a premise in
-  `docs/TRUST.md`. **`Intake` refuses a unit that calls `flockfile`, `ftrylockfile` or `funlockfile`, or a stdio function whose name ends in `_unlocked` (`getc_unlocked`, `putc_unlocked` and the like), or GNU `__fsetlocking`, which can turn a stream's locking off, or takes their address** (the 2026-12-17 narrowing ruling), a completeness gap. **`Intake` also refuses a unit that calls, or takes the address of, `fwide` or a wide-oriented stream function: `fgetwc`, `getwc`, `fgetws`, `fputwc`, `putwc`, `fputws`, `fwprintf`, `fwscanf`, `vfwprintf`, `vfwscanf`, `getwchar`, `putwchar`, `wprintf`, `wscanf`, `vwprintf`, `vwscanf` and `ungetwc`** (the round-136 ruling), so no unit sets or queries a stream's orientation (the pinned glibc's tracking differs from 7.21.2p4–5; `perror` keeps its orientation-dependent path, 2.2); a completeness gap; so every stream call a unit makes takes the stream's lock where the pinned glibc does (7.21.2p7–8), 2.2's `stream s` key with its exceptions (#422); `fflush(NULL)` takes the streams' keys one at a time, acquiring, flushing and releasing each (7.21.5.2p3). **`Intake` also refuses a unit that calls `setbuf`, or `setvbuf` with a buffer argument that is not a null pointer constant, or the POSIX and GNU functions that put a stream over or buffer it in caller storage (`fmemopen`, `setbuffer`) or publish its own growing buffer through caller objects on a flush or close (`open_memstream`, `open_wmemstream`), or takes their address** (the same ruling's principle, rounds 121 and 124), so no stream buffer is program storage the race check sees; a completeness gap. **`Intake` also refuses a unit that forms an lvalue of type `FILE` or converts a `FILE *` to another object pointer type, `void *` included** (round 134), so no unit reads or writes a stream's control object, which is the runtime's (7.21.3p6); a completeness gap. **A stream a foreign component creates over storage a unit can reach** (`fmemopen` on a unit's buffer, say), or whose flush or close writes, through a destination installed in the stream, objects a unit can reach (a foreign `open_memstream` given a unit's size slot; the calling thread's `errno` is no such destination), is outside that premise, and so is one whose locking a foreign component turned off (`__fsetlocking`): a unit's stream call on it is `envBad` (`docs/TRUST.md`).
+  `docs/TRUST.md`. **`Intake` refuses a unit that calls `flockfile`, `ftrylockfile` or `funlockfile`, or a stdio function whose name ends in `_unlocked` (`getc_unlocked`, `putc_unlocked` and the like), or GNU `__fsetlocking`, which can turn a stream's locking off, or takes their address** (the 2026-12-17 narrowing ruling), a completeness gap. **`Intake` also refuses a unit that calls, or takes the address of, `fwide` or a wide-oriented stream function: `fgetwc`, `getwc`, `fgetws`, `fputwc`, `putwc`, `fputws`, `fwprintf`, `fwscanf`, `vfwprintf`, `vfwscanf`, `getwchar`, `putwchar`, `wprintf`, `wscanf`, `vwprintf`, `vwscanf` and `ungetwc`** (the round-136 ruling), so a unit byte-orients streams only, by byte I/O, and never requests or queries orientation (the pinned glibc's tracking differs from 7.21.2p4–5; `perror` keeps its orientation-dependent path, 2.2); a completeness gap; so every stream call a unit makes takes the stream's lock where the pinned glibc does (7.21.2p7–8), 2.2's `stream s` key with its exceptions (#422); `fflush(NULL)` takes the streams' keys one at a time, acquiring, flushing and releasing each (7.21.5.2p3). **`Intake` also refuses a unit that calls `setbuf`, or `setvbuf` with a buffer argument that is not a null pointer constant, or the POSIX and GNU functions that put a stream over or buffer it in caller storage (`fmemopen`, `setbuffer`) or publish its own growing buffer through caller objects on a flush or close (`open_memstream`, `open_wmemstream`), or takes their address** (the same ruling's principle, rounds 121 and 124), so no stream buffer is program storage the race check sees; a completeness gap. **`Intake` also refuses a unit that forms an lvalue of type `FILE` or converts a `FILE *` to another object pointer type, `void *` included** (round 134), so no unit reads or writes a stream's control object, which is the runtime's (7.21.3p6); a completeness gap. **A stream a foreign component creates over storage a unit can reach** (`fmemopen` on a unit's buffer, say), or whose flush or close writes, through a destination installed in the stream, objects a unit can reach (a foreign `open_memstream` given a unit's size slot; the calling thread's `errno` is no such destination), is outside that premise, and so is one whose locking a foreign component turned off (`__fsetlocking`): a unit's stream call on it is `envBad` (`docs/TRUST.md`).
   **A stream call's accesses to caller objects are not ordered by the
   key**: the string `fputs` or `puts` reads, `fread`'s buffer and the
   `int` of `%n` race as ordinary accesses with any access not otherwise
@@ -4586,7 +4587,9 @@ image, where the calling instruction's PC is that recorded site (the
 relocation `compile` checked against `sites`); the target records that
 PC and the instruction's form in the pending-call state when the `call`
 executes, and `callOut`, taken at the external entry (a PLT entry
-included), reads them from there. **The call event also records whether
+included), reads them from there; an external tail call (a `jmp` to an
+external entry) is disabled in the concurrency profile until carrying
+this metadata through one is an obligation. **The call event also records whether
 the call is direct**, by **the predicate lowering uses**: the callee is
 the decay of a named global function (`.conv .functionDecay (.var
 (.global f))`, `Lower.lean`'s `.call` case), emitted as a direct `call`;
@@ -4705,8 +4708,9 @@ foreign alias is outside the statements. **The loaded TLS offsets
 agree with it**: `Open.LinkLoaded` also checks that every
 `R_X86_64_TPOFF64` slot the units' initial-exec accesses load holds
 the template offset of the symbol it names, and that every local-exec
-access's loaded `%fs` displacement (one a linker relaxation produced
-included) equals its symbol's, so a byte check of the template cannot
+access's loaded offset-bearing field (a `%fs` displacement, a `lea`
+displacement after a `%fs:0` load, or the immediate of an initial-exec
+`mov` a linker relaxation produced) equals its symbol's, so a byte check of the template cannot
 be passed by two objects whose offsets are swapped.
 `Tso.MainTls`
 checks the initial thread against the same template, the `spawn` rule
@@ -4876,7 +4880,7 @@ execution only under these hypotheses, each stated in 3.1:
   before the new thread starts (7.26.5.1p2), a thread's end before
   `thrd_join`'s return (7.26.5.6p2), a `mtx_unlock` before the next lock
   of that mutex (7.26.4), a locking stream call's `syncRel` on its
-`stream s` key before the next call's `syncAcq` on it, both calls ones that read, write, position or query the position of the stream (7.21.2p7–8: not a `fileno`, whose lock edges are the pinned runtime's; not for their caller-object accesses, 2.6, and not `fflush(NULL)`'s phase on a stream 7.21.5.2p2 does not require it to flush, which is unwitnessed), `call_once`'s completion before the other
+`stream s` key before the next call's `syncAcq` on it, both calls ones that read, write, position or query the position of the stream (7.21.2p7–8: not a `fileno`, which takes no lock and has no 7.21.2p8 edge; not for their caller-object accesses, 2.6, and not `fflush(NULL)`'s phase on a stream 7.21.5.2p2 does not require it to flush, which is unwitnessed), `call_once`'s completion before the other
   calls return (7.26.2.1p2), and a deallocation before a reallocation
   of its storage (7.22.3p2), when both the allocation that returned the
   freed storage and the reallocation are calls that C17 lets succeed. The
@@ -4958,7 +4962,7 @@ execution only under these hypotheses, each stated in 3.1:
   call on a mutex or condition variable whose bytes the program
   overwrote while live, or a pending call's later phase on it, or one on
   a byte copy of one before an initialisation, #414; a race on a stream
-  call's caller-object access that the stream's lock would order, #420; one whose race verdicts or atomic read eligibility a 7.21.2p8 edge from a call 2.2 lists as taking no lock would change, #422),
+  call's caller-object access that the stream's lock would order, #420; one in which restoring the 7.21.2p8 edges of the calls 2.2 lists as taking no lock would change its set of violating pairs or their classification, an atomic read's eligible writes, or the coherence of a modification order, #422),
   where C17 may define what the model makes `wrong`, or forbid a value the model lets an atomic read return;
 - no atomic history action in it, a foreign contract's included, has a
   span that is not exactly one C17 atomic object (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1);
@@ -5779,3 +5783,9 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 137, part 2 #10: the frontend's two-thread TLS and atomics fixtures: milestone 9's exit tests take the sequential portion, C6 the admitted-profile end-to-end run.
 - Round 137, part 2 #11: §11's two item 3s are named by repository (frontend #228; assembler building blocks), and §7.2's reference says which.
 - Round 137, part 2 #12: the #414 summaries in C17-PROFILE, 6.2 and §12 include the new object of an in-place `realloc`, as 2.2 and the C-SEMANTICS row do.
+- Round 138, part 1 #1: the once-reset regression retries with a distinct initialiser (records `A` then `thrd_exit`, then `B`) and asserts `A, B`.
+- Round 138, part 1 #4: 2.1 states the live-key check for ordinary `tss_get`/`tss_set` (7.26.6.3p2, 7.26.6.4p2), with the destructor-entry cutoff as the extra condition.
+- Round 138, part 1 #5: the hosted-main paragraph cites `CStep.mainRet` for the conversion to `exit`, `C.MainDef` for the shape.
+- Round 138, part 1 #10: 2.2's `readRep`/`writeRep` are the abstract byte transfer of a moved `realloc` (7.22.3.5p2); the `mremap` path is C4c/C5c's.
+- Round 138, part 2 #12: §10's aggregate-helper fixture item names the admitted widths and §9's recorded-site gate.
+- Round 138, part 2 #13: `docs/SOURCES.md`'s glibc row lists `fileno`, `fread`/`fwrite`, `fgets`, `ungetc` and `perror` among the sections used, for #422.

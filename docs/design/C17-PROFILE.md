@@ -1241,7 +1241,7 @@ open; its branch has `tests/intake/reject/atomic-lock-free.c`).
   blocking, on #420.
 - planned (milestone 10, #149): the stream reads and writes the pinned
   glibc completes without the stream lock (a zero-size `fread` or
-  `fwrite`, `fgets` with `n` of 1, `ungetc(EOF, s)`,
+  `fwrite`, `fgets` with `n` at most 1, `ungetc(EOF, s)`,
   `perror` on its temporary-stream path) give no 7.21.2p8 edge
   (CONCURRENCY.md 2.2); blocking, on #422.
 

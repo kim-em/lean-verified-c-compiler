@@ -1350,9 +1350,10 @@ with the concurrency statements.
   `realloc` of it is `wrong`; a foreign response that grants
   deallocation of an unregistered block is `envBad`.
 - **Foreign code hands units no pointer into private thread-local
-  storage** (CONCURRENCY.md, 2.3): a foreign response that gives a unit a
-  pointer into a thread-local object no unit declares is `envBad`,
-  except `errno`'s slot, shared through `tlsShare`, which its owning thread registers before any foreign response, on any thread, exposes it (a response that exposes an unregistered slot is `envBad`). This is apart from
+  storage** (CONCURRENCY.md, 2.3): a foreign operation that gives a unit a
+  pointer into a thread-local object no unit declares, by a response or by
+  publishing it in memory a unit reads, is `envBad`,
+  except `errno`'s slot, shared through `tlsShare`, which its owning thread registers before any foreign operation, on any thread, exposes it (exposing an unregistered slot is `envBad`). This is apart from
   the premise on foreign C++ thread-local destructors.
 - **Later threads are laid out as the target's `spawn` step requires** (CONCURRENCY.md, 2.4): the premise is 2.4's whole layout predicate. Among its conditions, each new thread's TLS instances are mapped and aligned at `fsBase + offset`, its stack, guard page and TLS area lie below `2^47` and above the null page, the guard page is unmapped and adjacent, the area is disjoint from the image and live environment allocations, no thread's buffer holds a store to it, and it misses every region still reserved for a live thread or for the last thread through exit processing. A layout that breaks them has no target `spawn` transition, so the execution is outside the theorem from that point, before any source `envBad`; the initial thread's TLS is instead checked at startup (`Tso.MainTls`).
 - **The thread pointer's self-word holds the thread pointer** (CONCURRENCY.md, 2.3): the word at each thread's `fsBase`, which TLS address sequences load from `%fs:0`, equals `fsBase` at startup and from `spawn` on, and no environment step changes it.
@@ -1377,11 +1378,11 @@ with the concurrency statements.
     CONCURRENCY.md 2.2's `stream s` key, #422)
     (the units call no `_unlocked` one and install no buffer of their own,
     CONCURRENCY.md 2.6), and makes those calls' accesses to the stream's
-    own state race-free with each other (7.21.2p7–8), except that `perror`'s
-    temporary-stream path sets `stderr`'s error indicator without the lock; their accesses to
+    own state race-free with each other (7.21.2p7–8), except that `perror`
+    reads `stderr`'s orientation without the lock, and its temporary-stream path sets `stderr`'s error indicator without it; their accesses to
     caller objects are not ordered by it (CONCURRENCY.md 2.6, #420); a foreign
-    component's own calls on a stream a unit uses take the same lock,
-    recursively (a foreign `flockfile` held across a call into a unit
+    component's own calls on a stream a unit uses take the same lock
+    exactly where the pinned glibc does, recursively (a foreign `flockfile` held across a call into a unit
     is the outermost hold, CONCURRENCY.md 2.2);
     every stream a unit operates on keeps that locking, a foreign-supplied
     one included (a foreign `__fsetlocking` that turns it off is `envBad`); no foreign component wide-orients a stream a unit operates on or reports its orientation to a unit (CONCURRENCY.md 2.6's wide-stream refusal; doing so is `envBad`); the lock's
@@ -1409,7 +1410,7 @@ with the concurrency statements.
   exhaustion leaves `*key` unwritten (C17 7.26.6.1p6 makes it
   indeterminate); a `tss_set` whose allocation fails returns
   `thrd_nomem`, not 7.26.6.4p4's `thrd_error`; a `thrd_create` that
-  fails before the clone returns `thrd_error`, not 7.26.5.1p4's
+  fails for lack of memory, before or in the clone, returns `thrd_error`, not 7.26.5.1p4's
   `thrd_nomem`; an `aligned_alloc` with an alignment of zero or one that is not a
   power of two, up to `SIZE_MAX / 2 + 1`, is not refused (one up to 16 is served by `malloc`, whose storage is 16-byte aligned; a larger one is rounded up to the next power of two) and attempts the
   allocation (which may fail with `ENOMEM`) instead of returning null
