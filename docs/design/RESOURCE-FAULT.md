@@ -390,9 +390,9 @@ escape branches of section 1.1); where it does, the bounded target
 placement is lifted to the source to justify the observations that
 follow.
 
-**The allocation UB rules** keep their premises. Their placement
-component now fails only for an object that does not fit the address
-space on its own (R1a): `alloca(1UL << 47)` (`alloca_huge_ub`),
+**The allocation UB rules** keep their premises. Under
+`alloc_consistent`'s premises, their placement component now fails only
+for an object that does not fit the address space on its own (R1a): `alloca(1UL << 47)` (`alloca_huge_ub`),
 `({ char big[1UL << 47]; })` (`stmt_expr_alloc_ub`), a VLA of `1UL << 47`
 bytes (`vla_alloc_unplaceable_ub`), or a parameter or a variadic call's
 backing area that does not fit alone. Their other failures, each in the
