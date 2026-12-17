@@ -1,15 +1,11 @@
 # As defined as C17, within an explicit profile: design
 
-Status: **design note** for decision 51:a (2026-12-17), in two parts.
-This part fixes the principle, the convention for "more defined than
-C17" (applied in docs/C-SEMANTICS.md), the profile record (landed as
-#232) and how the work is split into PRs. The design of typed blocks,
-abstract bytes, bit-fields under the new bytes, atomic aggregates, the
-`restrict` association rule, what is left for later, and the PRs that
-implement them (3 to 5b), with which proofs they break, is the stacked
-design PR, #STACKED, which extends this note. Shared definitions
-(`Mem`, `Block`, `AByte`) are restructured only after that part is
-approved.
+Status: **design note** for decision 51:a (2026-12-17). There is no Lean
+code yet. It fixes the representation of a C17 profile, of typed blocks
+and of abstract bytes, the order of the migration, which proofs it breaks
+and by how much, and how the work is split into PRs. Shared definitions
+(`Mem`, `Block`, `AByte`, `Linked`, `Opts`) are restructured only after
+this note is approved.
 
 Inputs:
 - `.decisions/resolved/51-as-defined-as-c17.md`, and the design audit of
@@ -38,7 +34,7 @@ const-members, volatile-members-latent, struct-inherited-volatility,
 init-inherited-vol, atomic-aggregates (with `AggsLaidOut` checking the
 non-atomic type), cas-padding, per-bit determinacy, m10-memory-location
 (as a type-derived attribute). Pointer subobject provenance (decision 52)
-is a later task that builds on this one (the stacked design PR).
+is a later task that builds on this one (section 8).
 
 ## 1. The principle
 
@@ -100,7 +96,7 @@ J.2 is checked). Representative rows:
 | bounds are the whole object | 6.5.6p8, J.2 | field-sensitive alias analysis; `__builtin_object_size(p, 1)` (decision 52) |
 | string literals distinct | 6.4.5p7 | merging literals (decision 49:d) |
 | the evaluation orders #229 leaves fixed (volatile, bit-field and aggregate stores, a compound literal's pending stores, late compound reads, stores through unresolved pointers; ordinary scalar stores and eligible compound reads are free, `Red.defer`, `Red.compoundRead`) | 6.5p2, 6.5.16p3, 6.5.2.4p2 | the schedules listed under C-SEMANTICS *Deferred stores and early reads* and *Known imprecisions* |
-| a bit-field's indeterminate bits made determinate | 6.2.4p6, 6.7.9p10 | treating a later use of the field as a use of an indeterminate value (the stacked design PR removes it) |
+| a bit-field's indeterminate bits made determinate | 6.2.4p6, 6.7.9p10 | treating a later use of the field as a use of an indeterminate value (section 6 removes it) |
 
 PR 1 is documentation only: it applies the convention to every entry and
 adds the table. Later PRs of this task update the rows they change.
@@ -201,8 +197,37 @@ Profile.base`). No rule reads it yet: with one value per field there is
 nothing to decide. The rules that will read it get the current unit from
 the context (`Ctx.act.unit`), as they get its composite table now,
 except where C17 ties the choice to a declaration rather than to the
-code running (a `restrict` association: its rule is in the stacked
-design PR, #STACKED). The
+code running: a `restrict` association lasts for the execution of the
+pointer's associated block (6.7.3.1p2, p4), calls into other units
+included, so `Restrict.enforced` is read from the declaring unit's
+profile and recorded with the association, not from the callee's. The
+declaration and the associated block are two facts: the declaring unit
+selects the profile, and the associated block sets the obligation's
+lifetime. For a block-scope declaration without `extern`, or a
+parameter, it is the block that declares the pointer (or the function
+body); for a file-scope `int *restrict p`, and for a block-scope
+`extern int *restrict p;` (which 6.7.3.1p2 excludes from the block
+rule), it is the block of `main`, whichever unit declares `p` and
+whichever defines `main`. The association lasts as long as the
+automatic objects of that block (6.7.3.1p5), so it ends when `main`
+returns: the `atexit` callbacks that `Closed.lean`'s `mainRet` runs
+after the return are outside it (5.1.2.2.3 and its footnote tell
+returning from `main` apart from calling `exit` in it), and a callback
+modifying a global both through a file-scope `restrict` pointer and by
+its name is not undefined on that ground. A call of `exit` inside
+`main` leaves `main`'s block active, so the association covers the
+exit processing that call starts. That needs `main`'s activation to be
+known. In an open execution it is not: `C.openInit` starts with the
+environment in control, `main` (if any) is the host's, and
+`Step.callIn` records no foreign caller's activation, so the same
+callback can run inside a foreign `main` or in an `atexit` handler
+after it returns. There, the file-scope and block-scope `extern`
+associations are not enforced (`Restrict.enforced` read as off for
+them, whatever the profile), and the open semantics is more defined
+than C17 for them, named under the convention, until the environment's
+`main` lifetime is part of the open state; block-scope and parameter
+associations, whose blocks the semantics runs, are enforced as in a
+closed execution. The
 semantics stays one relation, parameterised by the program, so no
 `Red`/`Step` signature changes, and every existing `L.units[u]?` use
 stays as it is.
@@ -276,24 +301,1036 @@ definitionally equal by structure eta). The PR that adds a second value
 must make `srcL` take the profile (as `strs_nil_of_lower`, `lower_syms`,
 `resolve_refOf`, `ofAbiRet_lc` and `ofAbiRet_c` already do in #232).
 
-## 4. Migration order and PRs
+## 4. Part 3: typed blocks
+
+### 4.1 Layering
+
+The attributes are needed by `Mem.Store` (writability), so the layout
+functions must sit below `Mem.lean`. Today `objSize` and its helpers live
+in `Value.lean`, `fltFmt` in `Float.lean` and `FFmt` in `Mem.lean`, and
+`Value` and `Float` import `Mem`. A new module
+`VerifiedCCSpec/C/Layout.lean` (imports `CFrontend.Ast.Program` only)
+takes, unrenamed: `atomicScalarOk` (which `scalarSize` and
+`scalarAlign` call), `FFmt`, `FFmt.bytes`, `fltFmt`, `scalarSize`,
+`scalarAlign`, `compSize`, `compAlign`, `memberOf`, `objSize`, `objAlign`,
+`layoutSize`, `memberCovers`, `fmtBytes`, `PadAt`, `LaidOut`; and the new
+definitions below. `Mem.lean` imports it. Names and namespaces do not
+change, so proofs and statement-deps see the same constants (only import
+lines move). `Subobject.lean` keeps its computable `subobject` and
+`bfSubobject` for the initialisation steps; an untrusted lemma ties them
+to the relation `Sub` below.
+
+### 4.2 The declared type
+
+```lean
+/-- The declared type of an object (C17 6.5p6), with the tables that
+interpret it: the unit's composite and enum tables, and the unit they
+are from (`Linked.CompatBy` tells two same-tag, same-layout entries of
+one unit from matching entries of two units, which equal tables cannot
+recover). -/
+structure ObjType where
+  target : Target
+  unit : Nat
+  comps : Array Composite
+  enums : Array EnumInfo
+  type : QualType
+```
+
+Carrying the tables makes every attribute a function of the block alone
+(no `Linked`, no unit index at `Mem.Store`), and the enum table removes
+#162's two enum cases (an enumerated member has a size).
+
+`Block` changes:
+
+```lean
+inductive BlockKind where
+  /-- An object. `writable` is `false` only for storage whose declared
+  type is not available to the model (`ty = untyped` or `unknown`) and
+  that is read-only all the same (`EnvStatic`'s read-only blocks, `ty =
+  unknown`: a foreign `static const int` has a type the model does not
+  know), and, until strings PR-A introduces `mergeable`, for a string
+  literal's block (`StrBlock`, `ty = declared char[N]`), whose type is
+  not `const` but which 6.4.5p7 keeps from being written: a `declared`
+  block's `const` otherwise comes from its type (`ConstAt`). -/
+  | object (writable : Bool)
+  /-- Mergeable read-only storage (decision 49:d): a string literal
+  (6.4.5p7) or a file-scope compound literal of `const` type (6.5.2.5p7),
+  both initialised once, before the program starts. Writing
+  it is undefined because of the kind. How such blocks are merged is
+  strings PR-A's design (decision 49:d), not this note's: this note
+  gives the storage kind only. What merging needs, found in this note's
+  review: (1) one occurrence-to-block map, chosen at startup and kept in
+  the state, read both by the startup image's relocations
+  (`initItemBytes` through `Linked.resolve`, today pure, from
+  `Linked.strBlock`'s occurrence index) and by `Red.stringLit`, so that
+  two merged `"x"` are one block everywhere (`p == q`, `p - q == 0`);
+  (2) for suffix merging, a byte-agreement exception in `Mem.Consistent`
+  and `ValidAddr` for overlapping mergeable blocks, and a rule in
+  `Mem.IntToPtr` for an address that several exposed literals cover (a
+  start inside another block, not the one-past case of `IntToPtr.two`),
+  with the arrays distinct (subtraction across them undefined, 6.4.5p7
+  with 6.5.6p9). Its type stays as declared (`char[N]`, or the wide
+  literal's element type). -/
+  | mergeable
+  | function (unit : Option Nat) (sym : String)
+
+structure Block where
+  ...                                       -- size, align, contents, alive, addr, exposed, born, died, shared
+  kind : BlockKind                          -- default removed
+  owner : Owner
+  /-- The declared type: `declared O`; `untyped` for storage with no
+  declared type, where 6.5p6's rules apply (allocated storage,
+  `alloca`, the program's argument strings) and for a function; or
+  `unknown` for the environment's private static storage, whose type
+  exists but is not known, so a store sets no effective type there and
+  accesses are not checked (section 4.5). -/
+  ty : DeclTy                    -- `declared (O : ObjType) | untyped | unknown`
+  /-- The effective type of each byte of storage with no declared type
+  (6.5p6), as a type and an offset in it. Representation only: every
+  allocation sets `fun _ => none`, and no rule sets or reads it until the
+  PR that first enforces 6.5p7 (`Aliasing.effective`) makes the stores,
+  `memcpy` and a compare-exchange's write-back maintain it (coordinator
+  ruling on Q3: unread tracking would be trusted logic no mutant can
+  kill). -/
+  eff : Nat → Option (ObjType × Nat)
+```
+
+`Mem.alloc m size align ty kind owner` takes all of them, with no
+defaults (the brief's rule for trusted structures; the existing defaults
+of `kind` and `owner` go too, since `kind` changes shape). Allocation sets
+`eff := fun _ => none`. #162's `Block.volatile : List (Nat × Nat)`
+disappears (section 4.4).
+
+Read-only-ness of literals and mergeability (decision 49:d) are not
+functions of the type: two distinct `static const int` objects with equal
+values must still compare unequal (6.5.9p6), and a string literal's type
+is `char[N]` (6.4.5p6), which must stay faithful because types feed
+effective types, `_Generic` and compatibility. They are properties of the
+storage, so they are a `BlockKind` constructor, `mergeable` (coordinator
+ruling on Q2; strings PR-A introduces it). A string literal's block and a
+`const` compound literal's have that kind and their declared types,
+for file-scope literals only: a block-scope literal is initialised again
+each time its expression is evaluated (6.5.2.5p16, a backward `goto` or
+a loop), so two that agreed when placed can come to differ, and an
+overlap once observed would leave one address with two contents. Bytes
+that agree for the whole shared lifetime are what overlap needs, and
+only storage initialised once before the program starts has them. A
+block-scope `const` compound literal is an `object true` block whose
+bytes are read-only through `ConstAt`. (This narrows the Q2 ruling's
+"const compound literals" to file scope, for this reason; coordinator
+accepted, with a *Known imprecisions* entry.) The pinned frontend lowers
+a file-scope compound literal to a synthetic static object, not a
+`.compoundLit` node, so `Red.litStart*` never sees one; the
+classification belongs to the startup site (`InitBlock.objUnit`), which
+must tell such an object from a named `static const` one, whose address
+must stay distinct. Until the frontend marks its synthetic objects (a
+request to lean-c-frontend), they are `object true` blocks like named
+ones: not mergeable, which is only more defined.
+Per-byte writability is "the kind allows writes ∧ ¬`ConstAt`"
+(section 4.3).
+
+### 4.3 Subobjects and per-byte attributes
+
+One relation describes where the subobjects of an object of type `O.type`
+and `n` bytes are, with the qualifiers each inherits (6.5.2.3p3: a member
+of a qualified structure or union has the qualified type; 6.7.3p9: the
+qualifiers of an array type are its element type's):
+
+```lean
+/-- `Leaf O n j o t q`: byte `j` of an object of type `O.type` and size
+`n` lies in its subobject of type `t` at offset `o`, whose qualifiers,
+with those of every structure, union and array enclosing it, are `q`, and
+that is a leaf: a scalar (or atomic) object, a named bit-field (the bytes
+holding its bits, `memberCovers`), or the padding of the innermost
+structure or union covering `j` (a byte no member covers). A byte of a
+union has a leaf through each member covering it, and, for each bit
+some member does not cover (attributes are tested per bit, `LeafBit`),
+also one for the union's own representation (an `unsigned char` view
+of the union, with the union's qualifiers), so a bit beyond a shorter
+member keeps an unqualified candidate, while a bit every member covers
+has only the members' leaves (in `union { const int a; }` the bytes of
+`a` stay `const`; in `union { volatile unsigned a:2; unsigned b:1; }`
+the second bit, which `b` leaves as padding, is not volatile, so a
+`memcpy` of `u = { .b = 1 }` stays defined): for `union U { unsigned char c; volatile
+unsigned char v[2]; } u = { .c = 1 };`, the byte beyond `c` has the
+`v[1]` leaf and the representation leaf, so `VolatileAt` is false there
+and a `memcpy` of `u` (6.2.6.1p7: that byte's value is unspecified)
+stays defined. A union member's own leaves still decide an access that
+designates it. The elements of an
+array of unknown size (a flexible array member, `extern int a[];`) are
+those that fit in `n`. -/
+inductive Leaf (O : ObjType) (n : Nat) : Nat → Nat → QualType → Quals → Prop
+```
+
+The attributes of a byte are what holds **of every leaf covering it**
+(the same reading as `PadAt`, for the same reason: in a union, a byte of
+a `const` member is also a byte of its other members). The leaves of a
+union's members are alternatives, but bit-fields of one structure that
+share a byte all exist at once, so the attributes are of bits: `Leaf`
+gives, for a bit-field, the bits it holds, and an attribute holds of bit
+`k` of byte `j` when it holds of every leaf covering that bit (the byte's
+padding bits, and a byte of a non-bit-field leaf, are covered as a
+whole). A write is then checked on the bits it writes: a character store
+writes all eight, so in `struct { unsigned a:1; const unsigned b:1; }` it
+writes `b`'s bit and is undefined (6.7.3p6), though `a` covers the byte
+too; a bit-field store writes its own bits only. Volatility of an access
+is judged the same way, on the bits it reads or writes:
+
+```lean
+-- `LeafBit O n j k o t q`: bit `k` of byte `j` lies in leaf `(o, t, q)` (from `Leaf`)
+def ConstAt (O : ObjType) (n j k : Nat) : Prop := ∀ o t q, LeafBit O n j k o t q → q.const
+def VolatileAt (O : ObjType) (n j k : Nat) : Prop := ∀ o t q, LeafBit O n j k o t q → q.volatile
+def AtomicAt (O : ObjType) (n j : Nat) : Prop := ∀ o t q, Leaf O n j o t q → ∃ b s a, t.ty = .atomic b s a
+/-- `[lo, hi)` is a memory location (3.14) of the object: the bytes of
+a scalar leaf, of an atomic object (as a whole, aggregates included: a
+model choice, 6.5.2.3p5 makes its members inaccessible), or of a maximal
+run of adjacent bit-fields of nonzero width of one structure. -/
+inductive MemLoc (O : ObjType) (n : Nat) : Nat → Nat → Prop
+```
+
+and the block-level forms, with the untyped case:
+
+```lean
+def Block.ConstAt (blk : Block) (j k : Nat) : Prop :=
+  match blk.ty with | .declared O => C.ConstAt O blk.size j k | .untyped | .unknown => False
+/-- The bits `mask j` of each byte `j` in `[off, off + n)` may be written
+(`mask j = 255` for a byte store, the field's bits for a bit-field). -/
+def Block.WritableAt (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Prop :=
+  blk.kind = .object true ∧ ∀ j k, off ≤ j → j < off + n → (mask j).getLsbD k → ¬ blk.ConstAt j k
+-- likewise Block.VolatileAt, Block.AtomicAt, Block.MemLoc
+```
+
+These are `Prop`s defined by an inductive relation, so no fuel is needed
+(#162's `volTable` iterates with fuel), and `Decidable` instances are not
+part of the trusted text (tests prove membership with witnesses; the
+compiler computes its own tables and proves them equal).
+
+Why "every leaf": an access through an lvalue refers to one of the
+subobjects at its address (6.5.2.3, 6.7.3p6). With pointers that carry
+only a block and an offset, the semantics cannot always tell which; taking
+the attribute that holds of every leaf makes it undefined only when
+every reading makes it undefined (a rejection implies that every
+designation rejects; the converse fails, as the example of witnesses
+across layouts below shows). This is more defined than C17 in two
+cases, both written down under the convention: an access through a
+type-punned or character lvalue to a byte that only some leaves make
+`const` or `volatile` (`*(int *)&u.v` for `union { int i; volatile int v;
+} u`, where 6.7.3p6 makes it undefined). The cost is the same for this
+case and for the whole copy across layouts below: a compiler may not use
+6.7.3p6 to eliminate a path that makes such an access, whether or not
+today's optimisers try. Decision 52's subobject provenance makes them exact (section 8).
+The attributes are per bit, so one access can take its witnesses from
+different layouts: for overlapping union members laid out as `{ const
+int a; int b; }` and `{ int a; const int b; }`, a character copy over
+the whole of either writes a `const` subobject under each designation,
+yet every bit has a writable witness in one layout or the other, so
+`WritableAt` accepts the copy. This is part of the same conservative
+interim, named under the convention: it forbids treating such a copy as
+unreachable, and decision 52 makes it exact.
+
+### 4.4 What each attribute is used for, and the folded items
+
+- **Writability** (`Block.WritableAt`): `Mem.Store`, `Mem.StoreAgg`,
+  `Mem.CasWriteBack` (#165), `EnvOps.write`, the deferred store of
+  eval-order-nondet (`Red.pendFire` checks it when the store is made),
+  and every rule that writes bytes directly, not through those
+  relations (`Red.memcpy`, which checks `blkd.isWritable` and calls
+  `Mem.setBytes`, and the other `setBytes` callers in `Expr.lean`, the
+  bit-field stores of `BitField.lean`), ask it of the bits written when
+  the write is a modification, in place of `blk.isWritable`. The
+  exemption is by what the write is, not by which relation makes it: a
+  write that initialises an object (6.7.9: initialisation is not
+  modification) asks no `WritableAt`, whether it goes through
+  `Initialise`/`InitAgg` or writes bytes directly, so `Red.litZero`,
+  `Red.litZeroAgg`, `Red.litString`, `Red.litStartAgg`, the prefill of
+  `Step.initAgg` and the bit-field initialisation rules (`Step.initBF*`,
+  `Red.litBF*`) keep writing into `const` subobjects
+  (`((const struct S){ .text = "x" }).text[0]` for `struct S { char
+  text[4]; }` is initialised as today); the kind check of these rules
+  stays as it is (PR 3 replaces every use of `isWritable`, so
+  none is left to check the kind alone). `EnvBadOps` changes with
+  `EnvOps`: an environment write that `WritableAt` refuses is a contract
+  violation, as a write to a read-only block is today. A copy of zero
+  bytes (`Red.memcpyZero`) writes no bits, so `WritableAt` over its empty
+  range is vacuous; it keeps checks of its own: the storage kind allows
+  writes, and the pointer is valid (today's one-past and
+  ambiguous-pointer cases). Its only constness check is one
+  conservative, object-level rule:
+  a zero-length copy is undefined only when every object the pointer
+  may designate is read-only storage, judged by its bytes, not by the
+  qualifier of its own type: an object counts when `ConstAt` holds of
+  all its bits, so an array of `const` elements (`const int a[2]`,
+  which 6.7.3p9 gives no qualifier of its own) counts, and
+  `memcpy((void *)&a, src, 0)` stays undefined as it is today
+  (`constObj` recurses into elements). With a block and an offset only, a pointer
+  one past a writable subobject, a pointer to a `const` one after it, a
+  pointer to an enclosing object and one to its first member, and an
+  interior byte pointer can coincide, so `memcpy((void *)&x, src, 0)`
+  for a `const int x` stays undefined while `memcpy(s.a + 1, src, 0)`
+  and `memcpy(&s, src, 0)` for a structure with a `const` member are
+  defined; how the candidates are enumerated is Open for PR 3. That is
+  more defined than C17 for a pointer to a `const` member itself, named
+  under the convention; decision 52's designated subobject makes it
+  exact.
+  `Step.initAgg`'s prefill changes with this. On a re-entry in the
+  same lifetime, in PR 3 it zeroes only the bytes no step of the
+  initialiser writes any bit of, and those zero writes move into the
+  member stores that make the bytes unspecified (6.2.6.1p6, p7),
+  neither before the initialiser's steps nor in one sweep after them. A union's bytes beyond the initialised
+  member are zeroed in the step that stores that member; a structure's
+  padding is zeroed in the step of the first store into that structure.
+  A backward `goto` keeps the object alive (6.2.4p6), so an initialiser
+  evaluated before that store sees the previous pass's bytes (for
+  `union U { unsigned char a, bytes[2]; } u = { u.bytes[1] };`, after a
+  pass that stored 42 in `u.bytes[1]`, the initialiser reads 42, and
+  the store of `a` then zeroes the tail), and a later sibling's
+  initialiser that writes into those bytes after the store keeps its
+  write: a later store to another member does not make the nested
+  union's tail unspecified again, so no final sweep overwrites it. On
+  the first entry into fresh storage, when nothing has written the
+  object's bytes in its lifetime, today's prefill stays: every byte of the object outside its volatile
+  members is zeroed before the initialiser's steps, covered by a step
+  or not, so an initialiser reading any of them sees a defined zero
+  (`struct S { char c; int n; } s = { ((unsigned char *)&s)[1] == 0, 0
+  };` reads padding byte 1 as 0, and `struct S { unsigned char x; } s =
+  { ((unsigned char *)&s)[0] == 0 };` reads byte 0 as 0; C17 gives
+  unspecified values there, the address being taken, so 6.3.2.1p2 does
+  not apply). A volatile member's bytes are not zeroed, so the prefill
+  makes no silent volatile write; a non-volatile read of them is
+  undefined anyway (6.7.3p6). Only an initialiser reached after the
+  object's bytes have been written in its lifetime writes no prefill
+  and zeroes in the member stores: a re-entry (a backward `goto`
+  reaching the declaration again), and a first run after a jump past
+  the declaration and a store into the object (`goto set; init: ;
+  struct S { int x; } s = { s.x }; return s.x; set: s.x = 42; goto
+  init;` returns 42, 6.2.4p6, 6.8p3, which a prefill would make 0).
+  The semantics tells them apart by a per-object fresh flag, set when
+  scope entry allocates the block and cleared by any store into the
+  block or by the end of its initialisation, not by whether the
+  initialiser has run. So a byte
+  holding an initialised bit-field keeps its bits until the field's
+  step (today's `stepsCover` counts such a byte only when the field
+  fills it, so PR 3's coverage must count partial bit-field steps too); PR 4, whose bytes have per-bit determinacy, narrows it to
+  the bits no step covers, for `Red.litStartAgg` too (Open for PR 4). It
+  writes not the members' bytes, so it makes no silent write to a
+  volatile member (on a backward jump, `volatile struct S v = { again ?
+  v.x + 1 : 41 };` reads the old 41, not a silent zero) and an
+  initialiser reading its own object reads what its own steps left.
+  The compiled side meets only fresh storage: the intake refuses a
+  re-entry in the same lifetime (`slice.goto-reinit`) and a jump into
+  an object's scope past its initialiser (`slice.jump-init`), so `C.initPre`
+  and the lowering's `Lower.initPreL` keep their prefill, narrowed only
+  by the volatile members' bytes (and, with PR 4, by the bits a partial
+  bit-field step covers), and `SimStmtMain`'s matching of that loop to
+  the source prefill follows those two narrowings.
+  `Initialise`/`InitAgg` and the other initialisation writes above
+  still ask nothing (6.7.9: initialisation is not modification). `objKind`, `localKind` and `constObj` go: the block's
+  type says it. **const-members**: `struct { const int k; int x; } s;
+  s.x = 1` is defined and `*(int *)&s.k = 1` undefined (6.7.3p6), so
+  #222's refusal of `const` members can be lifted by a later intake PR.
+- **Volatility** (`Block.VolatileAt`) replaces #162's `Block.volatile`
+  ranges in `RedUB.volObj`, `RedUB.volCopy` and the static/automatic
+  allocation premises (`InitBlock`, `EnvStatic`, `StrBlock`, scope entry,
+  compound literals). **volatile-members-latent**: #162's three
+  over-strict cases go: (1) the union residual (a non-volatile member
+  beside a volatile one) is defined, every leaf being needed;
+  (2) `s[i].a[j]` with neither index constant is judged at the access's
+  run-time offset, not by the syntactic designation; (3) the padding
+  after a volatile enumerated member, and a flexible array of enumerated
+  elements, are sized from the enum table in `ObjType`.
+  **struct-inherited-volatility** and **init-inherited-vol**: `Leaf`
+  carries the inherited qualifiers, so `Step.initStore`, `initZero`,
+  `initZeroVol` and `initZeroSplit` make a volatile write exactly where
+  the initialised subobject is volatile, judged by its path: the
+  frontend's `SubobjectStep` list for the step, which names the member
+  of each union and structure on the way and so tells apart two
+  overlapping union members that each hold an `int x` at offset 0 with
+  volatility inherited through one of them. The qualifiers inherited
+  along the path (`pathQuals`, the same function `subobject` uses for
+  the type, now keeping the enclosing qualifiers) decide; `Leaf`, which
+  has only offsets and types, is not used here, nor is `VolatileAt`.
+  `Step.initAggV`, which today has no rule for a whole aggregate value
+  stored into a subobject with volatile parts (`.inner = seed`), gets
+  one: the aggregate is stored as one access of the aggregate's bytes,
+  volatile if the path's qualifiers or any volatile part make it so, with
+  one volatile store event carrying the aggregate's type and bytes (as a
+  volatile structure assignment would make), not one event per leaf. A
+  `Val.agg` carries bytes, not an active union member, so visiting
+  leaves would write both of two overlapping volatile union members;
+  one aggregate event does not. An implicit zeroing whose path ends at
+  an aggregate with volatile members (`struct O { int tag; struct I
+  inner; } o = {1};`, `I` with a volatile member, `inner` itself
+  unqualified) is split by `initZeroSplit`, extended from arrays to
+  structures and unions: each member zeroed in layout order, a scalar
+  whose inherited qualifiers are volatile by a volatile write, the rest
+  plainly, and for a union only the member that zero initialisation
+  initialises (its first named member, 6.7.9p10), not its alternatives.
+  Here a structure's members are a real decomposition, not alternative
+  readings, so the leaves are visited; a union's are not. So `volatile struct Outer o = {.inner = seed, .flag = 1}`
+  writes `flag` as a volatile store, and `union U { int i; volatile int
+  v; } u = {.v = 1};` writes `v` as one, though `i` covers the same
+  bytes and `VolatileAt` is false there. `VolatileAt`, every leaf, is for
+  the accesses whose subobject is not known (an lvalue of another type,
+  a byte copy), and
+  an aggregate access through a non-volatile lvalue to an object
+  defined volatile (`*(struct S *)&v = w` for `volatile struct S v;`) is
+  undefined (6.7.3p6): the check is on the designated object's
+  qualifiers. Until decision 52 a saved pointer can lose the designation
+  (for `union { volatile struct S v; struct S n; } u`, a `struct S *`
+  from either member has the same block, offset and lvalue type), so the
+  interim rule is stated over the possible aggregate designations: the
+  subobjects of the accessed type at that offset (`Sub`), and the access
+  is undefined only when there is at least one and every one of them is
+  volatile-qualified (its own qualifiers or those its path inherits).
+  An empty candidate set falls back to the innermost declared
+  subobject (or object) whose extent contains the access: the access is
+  undefined when that subobject is volatile-qualified (its own
+  qualifiers or those its path inherits). So a whole-aggregate load
+  through `struct B *` cast from `&a`, for `volatile struct A a` of the
+  same size and alignment, is undefined (6.7.3p6) though no `B`
+  subobject exists, while a `struct S` store through a cast into a large
+  enough, aligned, non-volatile character buffer has no `struct S`
+  subobject, falls back to the buffer, and stays defined, as
+  `Red.assignAgg` has it today (the base profile does not enforce
+  effective types). It is not `VolatileAt`
+  over their leaves, since an unqualified aggregate whose members are
+  all volatile is not itself volatile. The `u` example is accepted:
+  more defined than C17, named under the convention, until decision 52.
+  The check reads the qualifiers a designation's path inherits from the
+  declared type, not `VolatileAt` of the bytes, since `a = b` for `struct S {
+  volatile int x; } a, b;` strips no qualifier and is a copy of
+  aggregates with a volatile part (modelled, as today, by
+  `agg_vol_store_pending`'s rules or left out, as PLAN.md asks spurious
+  undefined behaviour to be accounted for, not made). The check is in
+  `Red.assignAgg` and the aggregate loads, which on main check only the lvalue's type and so
+  step as an ordinary copy (named in C-SEMANTICS, *Volatile accesses*,
+  under the convention); #162 closes that example with `RedUB.volAgg`
+  and `VolTouchAgg`, over its volatile ranges, and PR 3 replaces that
+  range-based check by this one on the designated object's qualifiers; an access through a volatile-qualified
+  aggregate lvalue is the volatile aggregate access above. The order of those
+  writes is #212's (initialiser store order), which these rules follow.
+- **Atomicity** (`Block.AtomicAt`) and **memory locations**
+  (`Block.MemLoc`): used by nothing in the sequential semantics except
+  6.5.2.3p5 (a member access of an atomic structure or union is
+  undefined, a `RedUB` rule on the lvalue's type, added with atomic
+  aggregates, section 7). They are the type-derived inputs the concurrency
+  milestone needs (#149, 3.3 and 4.4: race checks per memory location,
+  histories per atomic location). **m10-memory-location** is `MemLoc`.
+  Sequencing (6.5p2) stays per scalar object, as #217 has it: 3.14 is
+  about races between threads, not unsequenced evaluation. #217's interim
+  rule (a bit-field access never conflicts with a character-type access
+  through a declared member) is revisited with decision 52 (section 8),
+  not here: telling a character view of the field's bytes from a
+  declared `char` member needs the pointer's designated subobject, which
+  `Leaf` will supply.
+- **Effective type** (`Block.eff`): the field only, `none` everywhere
+  (Q3 ruling). The PR that enforces 6.5p7 checks every access by a
+  non-character lvalue, stores as well as loads (6.5p7 speaks of
+  accesses, and 3.1 makes a modification one): against the declared
+  type, through `Leaf`, in a block with `ty = declared _`, and against the
+  tags in one with `ty = untyped`. A store by a non-character lvalue into
+  storage with no declared type is no violation: it sets the bytes
+  written to `(T, i)` (6.5p6), except that a store into a subobject of
+  an object the tags already give an effective type keeps those tags:
+  when the bytes written carry tags of one object `O` and the store's
+  access matches the subobject of `O` it selects (the check below), the
+  enclosing type stays. So after `*p = (struct S){1, 2}` into allocated
+  storage, `p->b = 3` keeps the `S` tags and a later `struct S copy =
+  *p` is defined; modifying a member does not erase the enclosing
+  object's effective type. A store that does not match (an `int` store
+  over a `float` member) retags the bytes it writes. A bit-field store
+  tags not with the field's type but with the structure or union that
+  holds the field (the member designation of a bit-field lvalue always
+  names it, `p->a` through a `struct S *`), at the offset of the bytes
+  in it: one byte can hold several fields, and a tag per byte cannot
+  hold two field types. So in allocated storage holding `struct S {
+  unsigned a:3; _Bool b:1; }`, `p->a = 1` tags the shared byte `(S, 0)`,
+  `p->b = 1` then matches that tag (`b` is a leaf of `S` there) and
+  keeps it, and a later read of `p->a` matches it too. `memcpy`, `memmove`, a character-wise
+  copy give the destination bytes the source's effective type (6.5p6;
+  `CasWriteBack` keeps the representation's bits and identities but
+  gives `*expected` the non-atomic type of the operation, as 7.17.7.4p3
+  writes the value back through it, so a failed compare-exchange on an
+  `_Atomic int` leaves an allocated `int *expected` readable as `int`): a source byte of a declared object is tagged
+  with the copied object's type and its offset in it. The copied object
+  is the smallest object that contains the whole copied range: the
+  object the copy's source pointer designates where that is known and
+  covers the range (copying `&s.i` for its size tags with `I`, copying
+  `&s` with `S`), otherwise the enclosing object that does (`memcpy(dst,
+  &a[0], sizeof a)` for `int a[2]` tags with `int[2]`, as the copy
+  covers both elements; *Pointer operations* in C-SEMANTICS), and the
+  complete object when the designation is not known, and an untyped source byte passes its tag on, re-based to the designated source subobject when the designation is known: copying `&p->b` for `sizeof p->b` from a `malloc` block tagged `(S, _)` by a whole-structure store gives `(int, 0)`, through `Sub` of `S` at `offsetof(S, b)`, as the same copy from a declared `S` does; with the designation lost the tags pass unchanged. The check reads a tag `(O, i)`
+  through `Sub`, a relation of every subobject of `O` (aggregates and
+  their members included, of which `Leaf` is the leaves). The check is of
+  the access as a whole, loads and stores alike, and first selects the
+  object accessed, then applies 6.5p7 to it. Where the rule knows the
+  lvalue's member designation (`Red.member`'s path from a declared
+  object: `p->m.i`, `s.a[1]`), that designation selects it, so `p->m.i`
+  of type `struct I` accesses the `I`, though `p->m` has the same offset
+  and size. Where it does not (an lvalue through a pointer of unknown
+  designation), a scalar lvalue of type `T` accesses the scalar leaf at
+  its offset, and an aggregate lvalue is checked against every subobject
+  at its offset of its size, the access matching if one of them allows
+  it: more defined than C17 where only one is the designated object,
+  named under the convention, until decision 52's designated subobject
+  makes it exact. This deliberately allows the ambiguous case below
+  when the access comes through a pointer of lost designation: a
+  `struct T { int x; }` load at a stored `struct S { int x; }` of the
+  same size matches the `S.x` witness, since `T` contains an `int`;
+  only with the designation known (a declared `S` accessed through its
+  own name, or after decision 52) is it rejected (PLAN.md's rule on spurious undefined behaviour is why
+  the interim errs this way).
+  The access matches when 6.5p7 allows `T` for that object's type: a
+  type compatible with it, a qualified version of one, the signed or
+  unsigned type corresponding to either, an aggregate or union
+  containing such a member, or a character type. The comparison is of
+  the unqualified types (`tyCompatIn` distinguishes `int` from `const
+  int`), so `int x = 1; const int *p = &x; return *p;` is defined. So after `memcpy` from a
+  declared `struct S { int x; }` into allocated storage, a load through
+  `struct S *` and one through `int *` are defined, and an access
+  through `struct T *` (`struct T { int x; }`) is not: it accesses the
+  `S` object, which `T` neither is nor contains, although both have an
+  `int` at offset 0, with the `S` designation known (a declared `S`,
+  or after decision 52); through a pointer of lost designation the
+  interim above accepts that load. Decision 52's designated subobject
+  replaces the selection. In untyped storage, a byte with no tag accepts any access
+  (6.5p6's last sentence: the lvalue's type is the effective type for
+  that access, so `memset` to zero, then an `int` read, is defined); the
+  tagged bytes of the range must either carry tags of one object `O` at
+  consecutive offsets covering the whole access, the same check then
+  being made in `O`, or otherwise (tags of more than one object, or of
+  one object covering only part of the access, the rest untagged)
+  agree with the accessed type run by run, under one coherent reading of the lvalue's type
+  (one alternative in each of its unions, chosen once for the whole
+  access, not per run, and not all alternatives at once): each run of
+  tags `(T, i)` starting at offset `k` of the access matches when every
+  scalar leaf of that reading that overlaps the run, at offset `k + j`
+  of the access, is a type that
+  6.5p7 allows as the access type for the subobject of `T` at `i + j`
+  (through `Sub`; the lvalue's subobject is the access type, the tag's
+  the effective type, not the reverse), so the run is checked over its
+  whole extent, not only at its start: after copying a declared
+  `float[2]` into allocated storage and storing an `int` at byte 8, a
+  load as `struct { float a; int b; int c; }` is rejected, since `b`
+  reads the second `float`, and after `p->u.i = 1; p->n = 2;` through a
+  `malloc`-backed `struct S { union { int i; float f; } u; int n; } *p`,
+  `struct S copy = *p;` is defined through the reading with `u.i`,
+  though `f` matches no run; after `p->x = 1` through a `malloc`-backed
+  `struct S { _Alignas(8) int x; } *p`, only `x`'s four bytes carry an
+  `int` tag, so a whole `struct S` read takes the run check (one `int`
+  run, matched by `x`; the untagged padding accepts any access) and is
+  defined; two `int` runs at offsets 0 and 4 read
+  through a union of `struct { int a; float b; }` and `struct { float a;
+  int b; }` are rejected, since no one reading matches both runs. A range tagged as one object is checked by the
+  first case alone, with the object selection above: a full `struct S {
+  int x; }` tag read through an unrelated `struct T { int x; }` is
+  rejected when the `S` designation is known, and accepted through the
+  `S.x` witness when the pointer has lost its designation (the interim
+  above), so both cases agree. So for a `malloc`-backed `struct S { int a, b; } *p`,
+  `p->a = 1; p->b = 2;` leaves two `int` runs, and `struct S copy =
+  *p;` is defined, as each run is an `int` member of `S`; no prior
+  whole-structure store is needed. A character-wise copy loop
+  cannot carry the tags: the character load yields a `Val.int` and the
+  store sees no source (6.5p6's "copied as an array of character type").
+  The enforcing PR either makes a character lvalue's value carry its
+  bytes' tags or records the loop's destination as untyped, which is
+  more defined (a known imprecision, named under the convention).
+
+### 4.5 Allocation sites
+
+| Site | `ty` | `kind` |
+|---|---|---|
+| symbol defined by a unit (`InitBlock.objUnit`) | its definition's type | `object true` |
+| object no unit defines (`InitBlock.objEnv`) | the declaration's type (all compatible, same qualifiers, 6.2.7p2), completed by a compatible complete declaration when one unit has it; an incomplete array (`extern const int a[];` with no bound in any unit) is laid out as an array of its known element type over the block's size (section 4.3), so its element qualifiers stay (6.7.3p9: `const` is on the element type), as `objKind`'s `constObj` keeps them today; only a type whose layout is unknown (`extern struct S x;` with `S` incomplete everywhere) would get the opaque layout, and today no such block exists: `Linked.WF.objTypes` checks every used declaration and `DeclTypeOK` accepts only a sized type or an incomplete scalar array, so a program that uses `x` (taking `&x` is enough) does not link. PR 3 leaves the fallback out of scope; it is specified here for a later PR that widens `DeclTypeOK`: the top-level qualifiers only, no `Leaf` witnesses inside, and the attributes read as those qualifiers (not vacuously true from missing witnesses). That fallback is more defined than C17, named under the convention: if the foreign definition's first member is `const char`, `*(char *)&x = 1` passes the check though 6.7.3p6 makes it undefined, so the compiler may not use that violation to discard the execution | `object true` |
+| function (`fnUnit`, `fnEnv`) | `untyped` | `function` |
+| string literal (`StrBlock`) | `T[N]`, `T` the literal's element type from `StringData` (`char`, `wchar_t`, `char16_t` or `char32_t`, 6.4.5p6) | `mergeable` once strings PR-A has introduced it; until then `object false`, read-only and distinct, as `StrBlock` asks today, so PR 3 can land first |
+| `__func__` (`StringData.func`) | `const char[N]` (6.4.2.2p1: a named `static const char` array, not the literal that initialises it) | `object true`, read-only through `ConstAt`; never `mergeable`, so `__func__ == "f"` inside `f` is false |
+| automatic object, parameter (`AllocLocals`, `BindParams`) | its type | `object true` |
+| compound literal at block scope (`Red.litStart*`) | its type | `object true` (a `const` one is read-only by `ConstAt`) |
+| compound literal at file scope (a synthetic static object of the frontend, `InitBlock.objUnit`) | its type | `mergeable` if its type is `const` or an array whose elements are `const`-qualified (6.5.2.5p7; 6.7.3p9 puts the qualifier on the element type, as `constObj` reads it, so `(const char[]){"abc"}` qualifies) and the frontend marks it as a literal, else `object true` |
+| VLA (#157) | its type instantiated with the bounds' values at the declaration (6.7.6.2p5: the size is fixed then), so `int a[m][n]` records both dimensions and with them the row stride; the block's size is the instantiated layout's size in bytes (`m * n * sizeof (int)`: 24 bytes and a 12-byte row stride for `m = 2`, `n = 3`), the one indexing uses | `object true` |
+| `alloca` (#157), environment allocation (`EnvOps.alloc`), argument strings (`Mem.allocArg`) | `untyped` | `object true` |
+| environment's private static storage (`EnvStatic`) | `unknown` | as `EnvStatic` admits today: `object true`, or `object false` for read-only storage (a foreign `static const int` reachable through an exported pointer) |
+| TLS instances (#156) | their template's type | `object true` |
+| IR slots (`AllocSlots`, both IRs) | the source object's type, copied by lowering (replaces `SlotDecl.writable`) | `object true` |
+
+The environment's private static storage has `ty = unknown` because its
+type is unknown, not because it has none. The third case keeps it from
+6.5p6's rules for storage with no declared type: a store sets no effective type there,
+and accesses are not checked. That is more defined than C17, named under
+the convention: a foreign `static int` written through a `float *`
+is defined, and alias analysis may not assume otherwise for pointers the
+environment returns.
+
+## 5. Part 4: one `AByte` redesign
+
+### 5.1 The C semantics' own bytes
+
+The C semantics stops re-exporting the spike's `AByte`; the milestone-2
+spike keeps its own, and its proofs are untouched. A new module
+`VerifiedCCSpec/C/Bytes.lean` defines:
+
+```lean
+/-- The identity of an indeterminate byte: the event that made it and the
+byte's index. A copy of the byte's representation (`memcpy`, a
+compare-exchange's write-back) keeps it, so the copy holds the same
+unknown bits; a store of an indeterminate value gets a fresh one. -/
+structure UndefId where
+  src : Nat
+  idx : Nat
+  deriving DecidableEq, Repr
+
+/-- One bit of a byte: determinate, or bit `k` of the indeterminate byte
+`u`. -/
+inductive ABit where
+  | val (b : Bool)
+  | undef (u : UndefId) (k : Fin 8)
+  deriving DecidableEq, Repr
+
+inductive AByte where
+  /-- A byte of eight bits, each determinate or not (6.2.6.1p1, 6.2.6.2,
+  6.2.4p6, 6.7.9p10). -/
+  | bits (b : Fin 8 → ABit)
+  /-- Byte `i` of the representation of `p`. -/
+  | frag (p : Ptr) (i : Nat)
+
+def AByte.int (v : BitVec 8) : AByte := .bits fun k => .val (v.getLsbD k)
+def AByte.undef (u : UndefId) : AByte := .bits fun k => .undef u k
+```
+
+Each indeterminate bit carries its own identity, so a byte can hold bits
+of several: a bit-field store of an indeterminate value into a partly
+indeterminate byte gives the written bits a fresh identity and leaves
+the untouched ones theirs, and neither correlation is lost (a later
+comparison matches the untouched bits with their copies, and the written
+ones with nothing but their own copies).
+
+`Mem` gets one counter, `undefNext : Nat` (no default): `Mem.alloc` gives
+byte `j` of the new block `undef ⟨m.undefNext, j⟩` and advances it, and a
+store of an indeterminate or partly determinate value (`encode` of
+`undef`, `mixed`, `agg`) gives its indeterminate bytes fresh identities in
+the same way (an aggregate's padding keeps `PadStore`'s integer bytes,
+section 5.2). Every rule that writes indeterminate bytes directly, not
+through `encode`, gives them fresh identities too: `Step.initIndet`
+(which a backward `goto` reaches again on the same block, after an
+earlier copy of its bytes may have escaped), the zeroing-free paths of
+scope entry, and the bit-field rules' undetermined bits. Loads keep
+determinacy: `Decode.indet` and `intAByte` return the bytes as they are,
+`ABit`s included, so a value read from a partly determinate byte (a
+structure whose bit-field was written, read whole or as a byte) is a
+`Val.mixed` of those bytes. A partial write (a bit-field store into a
+byte holding a pointer fragment, in a union) keeps the untouched bits of
+the fragment: the byte becomes a `bits` byte whose untouched bits are
+the fragment's bits under its block's placement (placing a live block
+as the comparison does, a dead block's kept or chosen address), so a
+later representation comparison sees the same untouched bits as before
+the write. Unlike the comparison, which only reveals, such a store also
+exposes the block, as `Mem.BFWrite` does today for the fragments whose
+bits it keeps: once a fragment becomes a `bits` byte, a later read of
+the pointer recovers its provenance through `Mem.Decode.ptrInts`, which
+does so only for an exposed block, so a write of zero to the low bit of
+a union holding a pointer to an aligned, unexposed `int` keeps the
+pointer dereferenceable. Storing a value (`encode`: an assignment,
+an initialisation, a structure assignment's `Val.agg`) keeps its known
+bits and its mask but gives its unknown bits fresh identities, as any
+value store does, one fresh identity per identity of the value, not per
+bit: bits that share an identity in the value keep sharing one, so the
+correlations within a value survive the store. A signed bit-field's
+promotion (`bfValue`, two's complement) makes the sign-extended bits
+copies of the field's sign bit, with its identity, so for an
+indeterminate `signed int x:1` the promoted `r = p->x` is 0 or -1 and
+`((unsigned)r + 1u) > 1u` stays false after `r` is stored; a representation copy the C semantics models
+(`Red.memcpy` for the `memcpy` builtin, `CasWriteBack`) keeps the
+identities too. A copy made by an external function (an ordinary call
+of `memmove`, or of `memcpy` not lowered to the builtin) is an
+environment write (`EnvOps.write`, which installs integer bytes), so
+it keeps neither identities nor pointer fragments; the guarantee is
+for the modelled copies only. A representation-preserving rule for
+`memmove` would be a separate addition (keeping its call event, as
+PLAN.md's external calls ask), not part of PR 4. So a compare-exchange may fail
+against a value copy's unknown bits but not against a representation
+copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` stays in
+`Spike/Mem.lean` until decision 52 moves it.
+
+### 5.2 What the identities and bits give
+
+- **Tagged undefined bytes and cas-padding.** A compare-exchange
+  compares object representations (7.17.7.4p3, NOTE 1 in p4: `memcmp`).
+  The comparison (`ReprSame`) chooses one valuation `ν : UndefId → Fin 8
+  → Bool` of every identity for the whole operation, makes both
+  representations concrete under it, and compares the resulting bytes:
+  it may succeed when the representations are equal under some
+  valuation and fail when they differ under some valuation, so two
+  copies of one unknown bit in two positions cannot match 0 in one and 1
+  in the other. A fragment `frag p i` has the bits of byte `i` of `p`'s
+  address once placed (as `Mem.intByte` reads it), so a fragment and an
+  integer byte with the same bits are the same, and two fragments of one
+  pointer at different indices compare by those bytes, not by pointer
+  equality. Two equal fragments always have equal bits, so a
+  representation copied by a write-back compares equal to its source. A
+  fragment's bits come from its block's address: a live block not yet
+  placed is placed by the comparison (revealed without exposure, as
+  `Mem.RevealMore` places blocks), since the machine's comparison reads
+  its actual address; a dead block's fragments use the address it was
+  given if it was placed (`blk.addr`, kept after death; not
+  `Mem.ptrAddr`, which is `none` for a dead block), and if it never was,
+  the valuation `ν` also chooses one address for that block, the same
+  for every fragment of it. The representation comparison reads only bits, so it makes no
+  scalar use of a dangling pointer valid: scalar compare-exchange keeps
+  #165's `AtomicSame`, under which a dead pointer is not compared. Tests cover a fragment against
+  an integer byte with its bits, two fragments of one pointer, and a
+  copy followed by a partial bit-field write. So a strong compare-exchange over never-written padding may
+  fail once, writes the object's bytes, identities included, into
+  `*expected` (#165's `CasWriteBack` copies abstract bytes already), and
+  the retry compares them the same: the one-time spurious failure that
+  #149's corollary had to exclude is now in the semantics. This is the
+  comparison of atomic aggregates (section 7); scalar compare-exchange
+  keeps #165's `AtomicSame` (an indeterminate scalar is not compared).
+- **Per-bit determinacy.** A bit-field store into an indeterminate byte
+  makes the field's bits determinate and leaves the others with their
+  identities (an indeterminate value stored gives the field's bits a
+  fresh one); a bit-field read is determinate
+  exactly when every bit of the field is, and otherwise yields a
+  `Val.mixed` of its bits with the known bits kept (section 6), so a
+  copy of a field with only some bits written keeps those bits.
+  This replaces the model choice that gives a partly initialised byte's
+  other bits arbitrary determinate values (`fillIndet`,
+  `Step.initBFIndet`, `Red.litBFIndet`, `Red.bfAssignIndet`; the
+  #154 round-10 cases: a mixed copy into a bit-field stores its bits, still
+  indeterminate where they were). An ordinary read of a byte with any
+  indeterminate bit is indeterminate (`intByte` is `none`), as today.
+  Where `none` now means "any byte" at a boundary, it becomes "any byte
+  agreeing with the determinate bits": `Mem.ReadOK` (the environment's
+  reads) and `AbiBytes.cons` (aggregate ABI transfers) take a mask-aware
+  relation, `ByteConcr b w` (each determinate bit of `b` is that bit of
+  `w`), the same one `Bridge.ByteRel` uses, so a field written to 1 in a
+  partly indeterminate byte is seen as 1 by the environment. The
+  unknown bits are concretised by one valuation of `(UndefId, bit
+  index)` for the whole transfer (a whole `AbiBytes` list, or one
+  environment read), as `ReprSame` does for a comparison, so bits that
+  share an identity get the same value: a structure passed by value to
+  a foreign function, holding the promoted value of an indeterminate
+  `signed int x:1` in an `int` member, passes 0 or -1, never 1.
+- **Room for "unspecified".** 6.2.6.1p6 gives padding unspecified
+  values after a member store or a structure assignment (an unspecified
+  value is one kind of indeterminate value, 3.19.2, but a character type
+  has no trap representation, so a character read of it is defined and
+  sees some value). The model therefore gives such a byte a concrete,
+  character-readable value of its choice (`PadStore`), not unknown bits. Today a
+  whole-value store gives the padding integer bytes of its choice
+  (`PadStore`), and a member store keeps the padding's bytes (a "more
+  defined" row). Fresh identities are not the way to free the latter:
+  they would make the padding indeterminate and its character read
+  undefined. The PR that frees it lets a member store give the padding
+  next to the member arbitrary integer bytes, as `PadStore` does for a
+  whole store, so the bytes stay readable; `AByte` needs no case for
+  it.
+
+Named costs (in the convention): a `memcpy` of indeterminate bytes, and a
+compare-exchange's write-back, may not be dropped or replaced by other
+bits, since a later compare-exchange can tell; an ordinary value copy
+may relax only the correlation of its unknown bits (they get fresh
+identities): it still transfers the known bits, and its observable
+stores are owed as any store is.
+
+### 5.3 The bridge
+
+`Bridge.ByteRel` relates a `bits` byte to a machine byte by
+`ByteConcr` (each determinate bit equal); identities are not related to
+machine bytes. That is not enough once PR 4 gives values correlated
+unknown bits (section 5.1's sign-extended bit-field promotion): an ABI
+transfer or environment read of such a value uses one valuation
+(section 5.1), and a bridge relating only determinate bits would relate
+the source's 0 or -1 to a machine `int` of 1. So PR 4's bridge
+invariant adds, per bit, that two bits indeterminate in the semantics
+with the same identity and bit index have equal machine bits, for
+every byte that can reach `AbiBytes.cons` or `Mem.ReadOK`, not only
+once compiled code compares indeterminate bytes (a compare-exchange,
+with atomic aggregates in the intake, which uses the same invariant). It is per bit because a copy followed by
+a partial write keeps it, where a per-byte form does not: after copying
+an indeterminate byte and writing a bit-field in one copy, both bytes
+keep the identity for their untouched bits but differ in the machine in
+the written ones, which are determinate in the semantics. It holds
+because the only operations that duplicate an identity are byte copies
+the machine makes too.
+
+## 6. Bit-fields under the new bytes
+
+`BFRead`/`BFWrite` (`BitField.lean`) read and write through `bits`:
+`bfVal` takes the bytes' determinate masks; a read of a field whose bits
+are not all determinate yields a `Val.mixed` of its bits, known bits
+kept (as section 5.1's copy invariant asks: a full-width field with only
+its low byte written, copied by `unsigned copy = s.a;`, keeps that byte),
+and only a use that needs the value (arithmetic, a branch) treats the
+unknown bits as indeterminate. Where 6.3.2.1p2 applies (an automatic
+object that could have been declared `register` and whose address is
+never taken), the lvalue conversion itself is undefined, so the read is
+checked there, not at a later use (a read that is only copied or
+discarded is undefined too, and the C-SEMANTICS 6.3.2.1p2 annotation
+stays until that check lands); otherwise a field of a
+type with no trap representation (an `unsigned` field) has an
+unspecified value, so the use chooses its unknown bits there (each use
+may choose anew) rather than reaching `Step.condUB`: branching on `b`
+of a `malloc`-backed `struct S { unsigned a:1, b:1; }` after writing
+only `a` takes either branch. The C-SEMANTICS *Bit-fields* entries at
+lines 1406–1427, 1515, 2591 and 6810–6826 change from "arbitrary
+determinate" to "indeterminate", which removes their "more defined"
+rows; #217's footprints are untouched (they number bits already).
+
+## 7. Atomic aggregates (folded)
+
+After PR 4, with typed blocks and `ByteSame`:
+- `_Atomic` structures and unions of 1, 2, 4 or 8 bytes, aligned to their
+  size, are lock-free (docs/PROFILE.md) and inlined by GCC: the atomic
+  rules size the access from the object (`atomicAccessOf` takes the
+  `.atomic _ size align` type's size, not the base's scalar chunk), and
+  load, store and exchange a `Val.agg`; compare-exchange compares with
+  `ByteSame` over all its bytes, padding included.
+- GCC selects the lowering by size, not alignment: sizes 1, 2, 4 and 8
+  are inlined, size 16 calls the sized entry points (`__atomic_load_16`,
+  `__atomic_store_16`, `__atomic_exchange_16`,
+  `__atomic_compare_exchange_16`, values in registers), and every other
+  size the generic ones (`__atomic_load` with the size and an output
+  buffer, and so on; `__atomic_load` with size 3 for `_Atomic struct {
+  char a[3]; }`), as docs/PROFILE.md distinguishes them. Both inlining
+  and the sized helpers assume natural alignment, which an `_Atomic`
+  type formed while its structure was incomplete need not have (GCC
+  11.5 emits a plain `movq` for a size-8, alignment-4 one, and
+  `__atomic_load_16` for a size-16, alignment-4 one). PR 5b's intake
+  refuses such under-aligned atomic aggregates, so the compiler follows GCC's
+  selection only where its assumption holds; tests compare the
+  selection with GCC's on a 3-byte, an aligned 16-byte and a 24-byte
+  aggregate. In the C semantics these are the
+  same rules as the inline accesses, not environment calls: the
+  environment's operations write only integer bytes (`Mem.EnvOps.write`
+  installs `.int v`), so a contract could not copy pointer fragments or
+  indeterminate identities into `*expected` or an output buffer as
+  `CasWriteBack` does. The lowering emits the call, and the bridge
+  relates the call's effect to the rule's as it relates an inline
+  instruction's, with libatomic's behaviour an assumption of the target
+  (docs/PROFILE.md). The pinned frontend, however, already rewrites a
+  non-lock-free operation into ordinary helper calls (docs/C-SEMANTICS.md,
+  *Atomics*), so no atomic node reaches these rules: PR 5b needs a
+  frontend change that keeps a typed atomic node for every size (a
+  request to lean-c-frontend, a dependency of PR 5b), and until it lands
+  no parsed program reaches them: non-lock-free atomic aggregates stay
+  outside the frontend and the compiler's intake until PR 5b, though a
+  typed AST with such a node has its step under PR 5's rules. PR 5 is semantics only: it adds the rules, the layout and the
+  comparison, and the intake keeps refusing every atomic aggregate, so
+  no accepted input reaches them yet. A follow-up, PR 5b, waits for that
+  frontend change and admits the supported subset: atomic aggregates of
+  the inlined sizes and the libatomic-lowered ones, the under-aligned
+  ones and `volatile` atomic aggregates still refused. A volatile
+  atomic access is a `.vol` event (`AtomicVolStep`), and the helper
+  transition is silent, so admitting volatile ones needs their events
+  matched apart from the helper call; that is left to a later PR and
+  does not reopen Q6. PR 5b lowers them (inline instructions, and the
+  helper calls the lowering then emits itself) and is the PR that
+  introduces those calls. The target needs its own
+  mechanism too: an ordinary call is an `extCall` event in the target
+  semantics (`Open.Step.extCall`), compared with the source trace by
+  `RefinesStatement`, and its ABI boundary has one integer result slot
+  in `rax`, so it can express neither a silent source operation nor
+  `__atomic_load_16`'s `rdx:rax` result. The plan is a private target
+  transition for calls to libatomic's entry points: no event, the
+  helper's specified effect on memory and registers (both ABIs), an
+  assumption about libatomic recorded with the target's (docs/PROFILE.md).
+  Whether that fits PLAN.md's rule that external calls are matched by
+  their events was Q6: ruled (a), coordinator, 2026-12-17. The calls
+  are a private, silent target transition, not PLAN.md external calls,
+  and the correctness of the libatomic implementation is a trust
+  assumption, which PR 5b, the PR that introduces the calls, adds to
+  docs/TRUST.md's list (as for CFI, 63:a).
+- The source layout and the redex coverage change with the rules, apart
+  from the compiler's intake: `objSize` and `objAlign` of an
+  `.atomic _ size align` type take the frontend's size and alignment
+  (as `layoutSize` does), so an atomic aggregate's block is allocated,
+  and `AtomicNodeIn` takes an aggregate access descriptor (size,
+  alignment, the non-atomic type) for both the atomic object and the
+  non-atomic `expected` buffer, in place of its scalar access checks.
+  `atomicScalarOk` stays the compiler intake's restriction.
+- A member access of an atomic structure or union is undefined
+  (6.5.2.3p5), judged by the object, not only the lvalue's type, and
+  only at an access (3.1: a read or a modification), not at the
+  designation: `Red.member` marks the member lvalue it forms when its
+  base passes the test below or is itself marked (so the mark follows
+  the direct designation chain: `a.inner.x` for an atomic `a` is marked
+  though `inner` is an ordinary structure at a nonzero offset), the loads, stores and bit-field reads and
+  writes of a marked lvalue have a `RedUB` rule (the bit-field
+  designator path, `BFAt` and the bit-field redex rules, which
+  `((struct S *)&a)->x` takes when `x` is a bit-field, carry the same
+  mark), and `Red.addrOf` drops the mark, so `(void)&a.x` for
+  `_Atomic(struct S) a` is defined. Array decay drops it too: a pointer
+  carries no designation, and the decay is no access, so for `struct S
+  { int x[1]; }` the read `a.x[0]` (decay, pointer arithmetic,
+  dereference) is not rejected. That is more defined than C17
+  (6.5.2.3p5), named under the convention, as for the lost designations
+  below: it forbids discarding the path of such an element access of an
+  atomic aggregate's array member, until decision 52's designated
+  subobject carries the restriction through the decay. The test passes when the lvalue's type is
+  atomic, or when there is at least one subobject at the base's offset
+  and every one is an atomic aggregate (an untyped `malloc` block has
+  none, so `p->x = 1` through a non-atomic `struct S *p` into it stays
+  defined), so `((struct S *)&a)->x` for `_Atomic(struct S) a` is
+  undefined whatever the profile's `aliasing`. The base's member path
+  does not survive to the access (`Red.member`, `Red.addrOf` and
+  `Red.deref` pass a location and a footprint only), so in `union U {
+  _Atomic(struct S) a; struct S s; } u` the rule cannot tell
+  `((struct S *)&u.a)->x` (undefined) from `u.s.x` (defined) and accepts
+  both: more defined, named under the convention, until decision 52's
+  designated subobject tells them apart. Allocated storage is a
+  separate gap: after `*p = (struct S){1}` through an `_Atomic(struct
+  S) *p` into a `malloc` block, the stored type is the effective type
+  for later reads (6.5p6), so `((struct S *)p)->x` is undefined
+  (6.5.2.3p5), but the block is untyped and has no subobjects, so the
+  test accepts it. A designated subobject does not close this; it needs
+  the effective type a store gives allocated storage, which PR 3's
+  tags leave unset (more defined, named under the convention, until
+  effective-type tags are tracked for allocated storage; Open for PR
+  5). A character access to the representation is not a member
+  access and stays defined.
+- `AggsLaidOut` checks the non-atomic type (`t.nonAtomic = .composite c →
+  LaidOut …`), closing #165 round 20's `retOutUB` gap; that needs the
+  progress invariant to know `LaidOut` of atomic aggregate parameters,
+  which the intake (refusing them) gives trivially.
+- In PR 5 the intake keeps refusing atomic aggregates and
+  `atomicScalarOk` stays; PR 5b relaxes it to the subset above.
+
+## 8. Room left for what comes later
+
+- **Decision 52 (subobject provenance).** `Ptr.blk b off (sub : Extent)`
+  narrows to the designated subobject. An extent alone does not
+  designate one: `Leaf` has no member path (section 4.4), and in `union
+  { const int c; int i; } u` the members `u.c` and `u.i` have the same
+  extent, so decision 52 must carry a designation that tells
+  overlapping members apart (a member path, or an index into the layout
+  witnesses) and selects the corresponding layout witness. The layout
+  relation that maps such a designation to its extent and type will
+  live in `Layout.lean` and be shared with `Leaf`. With the designated
+  subobject known, `ConstAt`/`VolatileAt` of an access become the
+  attributes of the designated leaf rather than of every leaf, which
+  removes section 4.3's two "more defined" cases. It does not remove a
+  third: a byte copy of a whole union (`memcpy(dst, &u, sizeof u)` for
+  section 4.3's `union U { unsigned char c; volatile unsigned char v[2];
+  }`) designates the union whichever member was last stored, so the
+  byte beyond `c` reads as unspecified after a store of `.c` and as a
+  byte of the volatile `.v` after a store of `.v`, and neither the
+  designation nor the layout tells the two apart. The copy stays
+  defined after either store, more defined than C17 (6.7.3p6), named
+  under the convention, until the semantics records which member a
+  union last stored (Open after decision 52); `ty` is what 52 needs
+  to widen a pointer back to the whole object.
+- **#217's bit-field/character interim rule.** With 52's designated
+  subobject, a character access is a view of a bit-field's representation
+  exactly when it designates a byte of the enclosing object rather than a
+  declared member. #217's rules have no check that could take that
+  answer: `bfTouch` places a field's touches above every byte offset, so
+  `Touch.Same` never relates a character access to the field's bits,
+  `Touch.repr` or not. Decision 52 must add one: a conflict between a
+  character view of the representation (known from the pointer) and an
+  unsequenced access to a field whose bits the viewed byte holds.
+- **Strict aliasing.** `Aliasing.effective` adds one premise to every
+  access, loads and stores (section 4.4, *Effective type*), except a
+  non-character store into storage with no declared type that does not
+  match its tags, which retags the bytes it writes (6.5p6; a `float`
+  then an `int` stored through `malloc`'s pointer is defined): the access as
+  a whole matches one `Sub` witness of the declared type or of the tags
+  of one object, or, run by run, each run of tags matches a subobject of
+  the accessed type at its offset (so `struct S copy = *p` after
+  separate stores to `p->a` and `p->b` is defined).
+- **`restrict`.** Based-on tracking rides on 52's provenance; the
+  profile field is there.
+- **FP contraction, loop termination, wrapping.** Rules read
+  `L.profile u`; nothing in memory changes. For contraction the unit's
+  field is only the default: C17 7.12.2 lets a lexical `#pragma STDC
+  FP_CONTRACT OFF` (or `ON`) override it in its scope, so the rule that
+  adds `FpContract.within` also reads the pragma state the frontend
+  records for each expression and resolves it to one effective setting
+  (7.12.2), one precedence for every case: an explicit
+  `-ffp-contract=off` disables contraction whatever the pragmas say (as
+  GCC's flag does); otherwise an in-scope `ON` or `OFF` decides; and
+  `DEFAULT`, or no pragma, takes the unit's implementation-defined
+  default. So the pragmas override the default, never the explicit
+  `off`: an `ON` in a unit whose default is off permits contraction
+  there, and an `ON` in a unit compiled with explicit `off` does not.
+  The field that adds `within` tells the explicit `off` from the
+  default. PR 2's `.off` and the Q5 flag ruling are unchanged.
+
+## 9. Migration order, PRs, and what breaks
 
 Each PR is "TRUSTED", semantics first where it adds rules (the intake
 keeps refusing what is not yet compiled), with its own Codex rounds,
 mutants for the rules it adds or changes, and the full gate once on its
-final head. The design of PRs 3 to 5b, with what each breaks, is in the
-stacked design PR, #STACKED.
+final head.
 
-| PR | Content | Waits for |
-|---|---|---|
-| 1 | the convention, applied to every entry; *The profile and its costs* tables (this PR) | approval |
-| 2 | `C.Profile`, `Linked.profile : Nat → Profile`, `Opts.profile`, the driver's classification, the `srcOf` change (landed as #232) | approval; Kim, for the statement |
-| 3 | typed blocks | the stacked design PR; #162 |
-| 4 | abstract bytes (`AByte`) | PR 3 |
-| 5 | atomic aggregates in the semantics; the intake still refuses them | PR 4; #165 |
-| 5b | admitting the supported atomic aggregates, with libatomic's entry in docs/TRUST.md | PR 5; a lean-c-frontend change |
+| PR | Content | Waits for | Proof impact (estimate) |
+|---|---|---|---|
+| 1 | the convention, applied to every entry; *The profile and its costs* table | approval | none (docs only) |
+| 2 | `C.Profile`, `Linked.profile : Nat → Profile` (no `WF` conjunct), `Opts.profile`, the driver's classification, **the Correctness.lean `srcOf` change** under "Statement change (needs Kim)" at the top of its body | approval; Kim, for the statement | small: every `C.Linked` and `Opts` literal (about 170 sites, nearly all tests), `srcOf`, `Linked.link`; five lowering lemmas generalised over the profile; statement-deps goldens |
+| 3 | `Layout.lean` (moves, no renames); `ObjType`, `Block.ty`, `Block.eff`, `BlockKind` keeping `mergeable` if strings PR-A has introduced it (PR 3 does not introduce mergeable storage itself); `Leaf` and the attributes; writability per byte; volatility per byte (replacing #162's ranges if it has landed); inherited qualifiers in initialisation; IR slots carry `ty` | approval; #165 merged; #162 settled (Q1) | medium: about 90 lines in 22 proof files that use `isWritable`, `BlockKind`, `localKind`, `objKind`, `.object true/false` (Bridge `Access`, `Lemmas`, `StepWait`, `SlotLemmas`, `LiveOwner`, `EnvLemmas`; Proof `Lower/ScopeObjs`, `SimAlloc`, `Activation`, `CStep/Mem`, `CStep/Alloc`; `Main/StartBlocks`, `StartMem`, `DataImage`), mostly replacing a Boolean by the per-byte predicate with the same proof; the two IR semantics and lowering (slot types copied, so the C/IR memory equality still holds); about 300 mechanical edits in the semantic tests (`Mem.alloc` arity, block literals). The risky spot is the lowering simulation of stores, which today matches `isWritable` of equal blocks; with equal `ty` it matches `WritableAt` the same way |
+| 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities on value stores; per-bit determinacy in `BitField.lean` and the bit-field initialisation rules; `ByteSame` | PR 3 | medium: `.undef` appears about 200 times (about 130 in tests; the rest in `CStep/Mem`, `Lower/ExprOwn`, `Linearise/Sim`, `Progress/Pres`, both IR semantics, `Bridge/Rel`, `Bridge/Lemmas`, `Main/StartMem`); `Bridge.ByteRel` one new case; the C/IR memory equality needs both to advance `undefNext` alike, which they do while every C store is one IR store (an optimisation that splits or drops stores will need the memory relation up to renaming of identities, which it needs anyway for placements). The spike is untouched |
+| 5 | atomic aggregates in the semantics (section 7) and the CAS-over-padding corollary in CONCURRENCY.md; the intake still refuses them | PR 4; #165 merged | medium: new rules (refused by the intake), `AggsLaidOut` with `nonAtomic` and its progress lemma (`Proof/Progress/Expr.lean`) |
+| 5b | admitting the supported atomic aggregates (section 7): their lowering, inline or to libatomic's entry points, the silent target transition, and libatomic's correctness in docs/TRUST.md | PR 5; a lean-c-frontend change keeping a typed atomic node for non-lock-free operations (section 7) | medium: the lowering of the new rules and its simulation, the target transition |
 
-### Open
+PR 1 and PR 2 are independent of each other and of the representation
+work, and can run while PR 3 waits for #165. PRs 3 and 4 are the shared-
+definition restructurings; each is rebased (merged) onto main once before
+its gate, and each tells the coordinator which in-flight branches need a
+mechanical update (the eval-order-nondet branch's `PendStore` holds
+`AByte`s and fires a store; #212's initialisation rules call `Initialise`
+and the new volatile initialisation writes; #217 touches neither).
+
+### Open for the implementing PRs
+
+Implementation-level detail for PRs 3 to 5 is deferred to those PRs'
+reviews by design (coordinator, 2026-12-17): sections 4 to 7 fix the
+design, and each implementing PR settles the items below against the
+code, where its review can check them.
+
+**Open for PR 3** (typed blocks):
+- the zero-length `memcpy` check's designation cases (section 4.4) and
+  the interim when designation is lost;
+- `Step.initAgg`'s prefill and its lowering (`C.initPre`,
+  `Lower.initPreL`, `SimStmtMain`'s matching), byte-granular in PR 3;
+- the event representation of a volatile aggregate store (`Event.vol`
+  takes an `AbiVal` and `VolAbi` has no aggregate case: an aggregate
+  volatile conversion, or the whole-value stores deferred, named);
+- `initZeroSplit` over structures and unions with volatile members;
+- the direct writers' migration to `WritableAt` and `EnvBadOps`;
+- incomplete arrays of environment objects laid out over the block's size with their element type (the opaque fallback for incomplete structures and unions is out of PR 3's scope: linking refuses them, `DeclTypeOK`).
+
+**Open for PR 4** (bytes):
+- the per-bit prefill mask for `Step.initAgg` and `Red.litStartAgg`;
+- when a dead, never-placed block's address used by `ReprSame` becomes
+  fixed (recorded when first observable, consistent with
+  `Mem.Consistent`, or kept symbolic through partial writes), so that a
+  later comparison sees the bits a partial write kept;
+- mask-preserving `Decode` and `encode`, and fresh identities at every
+  direct reset.
+
+**Open for the PR that enforces 6.5p7**: the copy's source designation
+for the tags, the character-wise copy, the access-object selection
+where designation is known.
+
+**Open for PR 5** (atomic aggregates):
+- the atomic member check on the bit-field path (`BFAt`);
+- the atomic member check for allocated storage, which needs the
+  effective type an atomic aggregate store gives an untyped block
+  (6.5p6; section 7), so it depends on
+  effective-type tags being tracked there;
+- the aggregate access descriptor in `AtomicNodeIn`.
+
+**Open for PR 5b** (admitting them):
+- how the link binds the silent helper transition to the compiler's
+  generated call sites and to the assumed libatomic (a source call
+  naming the same entry point keeps its call event; a link that
+  supplies another definition does not get libatomic's modelled
+  effects), consistent with PLAN.md's link rules;
+- the frontend change keeping typed atomic nodes.
+
+**Open after decision 52**: a record of the member a union last
+stored, so a whole-union byte copy can tell an unspecified byte from a
+byte of an active volatile member (section 8).
 
 **Blocking refusal follow-ups** (decision 72: a part of an inventory
 entry less defined than C17 with no tested intake refusal):
@@ -308,15 +1345,52 @@ possible. Review cannot make it complete; cases found later where the
 semantics is more defined than C17 are added in batches, without a
 review cycle of their own (coordinator, 2026-12-17).
 
-## 5. Questions for the coordinator
+### Other in-flight work on `Mem`
 
-Rulings (coordinator, 2026-12-17): Q4 per unit; Q5 (b), accept both
-flags as refinements (section 3.3). The questions on typed blocks,
-mergeable storage, effective-type tags and libatomic (Q1, Q2, Q3, Q6)
-and their rulings are in the stacked design PR. The questions as asked:
+The abi-match task (decision 50:b) removes `Mem.vaSlots`, `Mem.vaLive`
+and the System V `va_list` layout. This task never touches them. PR 3
+changes `Block` and `Mem.alloc`, not `Mem`'s fields; PR 4 adds one `Mem`
+field (`undefNext`), so it and abi-match both edit `Mem`'s structure and
+`Mem.empty` (a textual conflict only), and PR 4's new `AByte` reaches
+`Varargs.lean`'s byte code (`vaListBytes`) mechanically, which abi-match
+deletes; whichever lands second resolves it.
 
+## 10. Questions for the coordinator
+
+Rulings (coordinator, 2026-12-17): Q1 (a); Q2 a `BlockKind.mergeable`
+constructor, literal types kept faithful (section 4.2); Q3 (b), the
+`eff` field only; Q4 per unit; Q5 (b), accept both flags as refinements
+(section 3.3). The questions as asked:
+
+- **Q1. #162 and typed blocks.** (a) #162 lands first with its
+  `Block.volatile` ranges; PR 3 replaces them with `VolatileAt` and fixes
+  its three over-strict cases (recommended if #162 is close to merging:
+  its rules and tests stay, only their premise changes). (b) #162 waits
+  and rebases onto PR 3, dropping `volRanges` (less total churn if #162
+  still has several rounds to go).
+- **Q2. Strings PR-A and mergeability.** Ask the PR-A agent to add
+  `BlockKind.object (mergeable : Bool)` (or a `mergeable` field) rather
+  than encode literals through `object`; PR 3 then gives literal
+  blocks the type `const char[N]` and drops the writable flag. If PR-A
+  lands after PR 3, it adds the field to the new `BlockKind` directly.
+  Recommendation: tell PR-A now.
+- **Q3. The effective-type tags.** (a) Maintain `Block.eff` from PR 3 on,
+  unenforced (recommended: the brief asks for it, and maintaining it costs
+  the lvalue type at the 18 store sites); (b) add only the field, set to
+  `none` and not maintained, until strict aliasing is enforced (cheaper,
+  but a field that is never right until then).
 - **Q4. Profile granularity.** Per unit (recommended, as GCC's flags are)
   or one per link.
+- **Q6 (ruled (a), coordinator, 2026-12-17; concurrency rulings are the coordinator's).** Are calls to
+  libatomic's entry points that the compiler emits for non-lock-free
+  atomics "external calls" in PLAN.md's sense (matched by `extCall`
+  events)? (a) No: they are the implementation of source atomic
+  operations, so the target gets a private, silent transition for them,
+  with libatomic's behaviour a target assumption (recommended: the source
+  operation has no event, and C17 gives these operations no observable
+  call). (b) Yes: the source semantics gets an event for each atomic
+  aggregate operation, so the traces match, at the cost of events C17
+  does not have. Not needed before PR 5b.
 - **Q5. Flags that a supported profile refines.** `-ffp-contract=fast` and
   `-ffinite-loops` request less defined semantics than the one lean-cc
   implements, so accepting them would be sound. (a) Keep today's
