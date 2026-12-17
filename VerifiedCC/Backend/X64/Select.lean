@@ -294,7 +294,7 @@ def selBody (opt : List Rule) : List Cfg.Inst → Nat → List Mx.Instr × Nat
 theorem selInstr_direct (opt : List Rule) (dst : Option ATemp) (f : SymRef) (sig : Sig) (args : List AExpr)
     (hr : sig.ret.all (!·.isFlt) = true) (k : Nat) :
     selInstr opt (.call dst (.direct f) sig args) k =
-      ((selArgs (ET opt) args k).1 ++ [.call f (selArgs (ET opt) args k).2.1 (selDst dst)],
+      ((selArgs (ET opt) args k).1 ++ [.call f (selArgs (ET opt) args k).2.1 (selDst sig.ret dst)],
         (selArgs (ET opt) args k).2.2) := by
   rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> first | rfl | cases hr
 
@@ -302,7 +302,7 @@ theorem selInstr_indirect (opt : List Rule) (dst : Option ATemp) (p : Expr .ptr)
     (hr : sig.ret.all (!·.isFlt) = true) (k : Nat) :
     selInstr opt (.call dst (.indirect p) sig args) k =
       ((toReg (ET opt _ p k)).1 ++ (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).1 ++
-        [.callInd (toReg (ET opt _ p k)).2.1 (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.1 (selDst dst)],
+        [.callInd (toReg (ET opt _ p k)).2.1 (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.1 (selDst sig.ret dst)],
         (selArgs (ET opt) args (toReg (ET opt _ p k)).2.2).2.2) := by
   rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> first | rfl | cases hr
 

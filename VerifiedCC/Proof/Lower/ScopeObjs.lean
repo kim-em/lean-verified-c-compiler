@@ -670,7 +670,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | extRet _ hops hv _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_ofAbiRet hv))
-  | callIn _ _ hops hv _ hb | callInVol _ _ hops hv _ hb =>
+  | callIn _ _ _ hops hv _ hb | callInVol _ _ _ hops hv _ hb =>
     obtain ⟨hk, hn⟩ := bindParams_objs hb
     have := hn.append (ScopeObjs.back hs (((funBack_envOps hops).trans (funBack_ofAbiList hv)).trans hk))
     simpa [StateObjs, Cont.scopes, recordEv_scopes] using this

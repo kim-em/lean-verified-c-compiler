@@ -187,31 +187,8 @@ structure DefOK (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.
   abi : Pw (AbiTyR Target.x86_64_linux) (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
   entry : EntryOK Target.x86_64_linux P d body fn
   pos : ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n
-
-/-- The types the lowering gives an ABI type are not floating. -/
-theorem abiTyR_notFlt {T : Target} : ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts →
-    ∀ c ∈ cs, C.isFltTy c = false
-  | [], [], .nil, _, hc => by cases hc
-  | c :: cs, _ :: _, .cons h hs, x, hx => by
-    rcases List.mem_cons.1 hx with rfl | hx
-    · obtain ⟨h, -⟩ := h
-      cases x <;> first | rfl | simp [styOf?] at h
-    · exact abiTyR_notFlt hs x hx
-
-/-- Nor structures or unions. -/
-theorem abiTyR_notComp {T : Target} : ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts →
-    ∀ c ∈ cs, ∀ i, c ≠ .composite i
-  | [], [], .nil, _, hc => by cases hc
-  | c :: cs, _ :: _, .cons h hs, x, hx => by
-    rcases List.mem_cons.1 hx with rfl | hx
-    · obtain ⟨h, -⟩ := h
-      intro i hi; subst hi; simp [styOf?] at h
-    · exact abiTyR_notComp hs x hx
-
-/-- A definition the lowering accepts has no floating incoming type. -/
-theorem DefOK.incoming_notFlt {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    (h : DefOK P d body fn) : ∀ t ∈ body.params.toList.map (·.incoming.ty), C.isFltTy t = false :=
-  abiTyR_notFlt h.abi
+  /-- It is in the ABI relation's domain (`slice.abi`). -/
+  covered : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true
 
 /-- Atomics: the types the lowering gives an ABI type are not atomic. -/
 theorem abiTyR_nonAtomic {T : Target} : ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts →
@@ -237,17 +214,90 @@ theorem DefOK.incoming_nonAtomic {P : Program} {d : FunctionDecl} {body : Functi
   simp only [List.map_map] at this
   exact this
 
-/-- With no floating parameter, readable arguments are read. -/
-theorem ofAbiList_of_readable {T : Target} {cs : Array CFrontend.Ast.Composite} {es : Array CFrontend.Ast.EnumInfo} :
-    ∀ {m : C.Mem} {ts : List CType} {as : List C.AbiVal}, (∀ t ∈ ts, C.isFltTy t = false) →
-      C.ArgsReadable T cs es m ts as → ∃ m₂ vs, C.OfAbiList T cs es m ts as m₂ vs
-  | _, [], [], _, _ => ⟨_, _, .nil⟩
-  | m, t :: ts, a :: as, hf, h => by
-    simp only [C.ArgsReadable, CStep.noAbiTy_false (hf t (List.mem_cons_self ..)), Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨m₁, v, ho, hr⟩ := h
-    obtain ⟨m₂, vs, hl⟩ := ofAbiList_of_readable (fun t' ht' => hf t' (List.mem_cons_of_mem _ ht')) hr
-    exact ⟨m₂, v :: vs, .cons ho hl⟩
-  | _, [], _ :: _, _, h | _, _ :: _, [], _, h => h.elim
+/-- The shape the C semantics reads a type the lowering gives an ABI
+type with (`C.tyShape`) is the lowered type's (`Cfg.shapeOf`). -/
+theorem tyShape_of_styOf {T : Target} {cs : Array CFrontend.Ast.Composite} {es : Array CFrontend.Ast.EnumInfo}
+    {c : CType} {t : Sty} (h : styOf? T c = some t) : C.tyShape T cs es c = some (Cfg.shapeOf t) := by
+  cases t with
+  | int w s =>
+    obtain ⟨k, rfl⟩ : ∃ k, c = .int k := by
+      cases c <;> first | exact ⟨_, rfl⟩ | simp [styOf?] at h
+    have hnb := styOf_notBits h
+    by_cases hk : k = .bool
+    · subst hk
+      unfold styOf? at h; dsimp only at h
+      split at h
+      · cases h; rfl
+      · cases h
+    · obtain ⟨hsz, hw, -⟩ := styOf_int_size h
+      simp [C.tyShape, hk, hnb, C.abiWidth, hsz, Cfg.shapeOf, hw]
+  | ptr => obtain ⟨q, rfl⟩ := styOf_ptr h; rfl
+  | flt f => exact (styOf_flt h).elim
+
+/-- The shapes of the ABI types the lowering accepts, as `tyShape`
+reads them. -/
+theorem abiTyR_shapes {T : Target} {tb : Array CFrontend.Ast.Composite} {te : Array CFrontend.Ast.EnumInfo} :
+    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts →
+      cs.map (fun c => C.tyShape T tb te c.nonAtomic) = ts.map (fun t => some (Cfg.shapeOf t))
+  | [], [], .nil => rfl
+  | c :: cs, t :: ts, .cons h hs => by
+    have hna : c.nonAtomic = c := by simpa using abiTyR_nonAtomic (T := T) (cs := [c]) (.cons h .nil)
+    simp only [List.map_cons, hna, tyShape_of_styOf h.1, abiTyR_shapes hs]
+
+/-- The shape rule for a return in `Lc` gives C's. -/
+theorem retShape_c {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {stk stk'}
+    (hs : StkR EM ps us stk stk') {r : Option C.AbiVal} (h : Lc.RetShape stk' r) : C.RetShape (srcL ps) stk r := by
+  have hnu : ∀ c w, r ≠ some (.unread c w) := by
+    rintro c w rfl
+    cases stk' with
+    | nil => exact h
+    | cons fr _ => cases fr <;> exact h
+  cases hs with
+  | nil => match r, hnu with
+    | none, _ | some (.mk ..), _ | some (.sse ..), _ | some (.agg ..), _ => trivial
+    | some (.unread ..), hnu => exact absurd rfl (hnu _ _)
+  | cons hf _ =>
+    cases hf with
+    | internal => match r, hnu with
+      | none, _ | some (.mk ..), _ | some (.sse ..), _ | some (.agg ..), _ => trivial
+      | some (.unread ..), hnu => exact absurd rfl (hnu _ _)
+    | @pending f args hist rt e c k a rt' dst K a' _ hr =>
+      have hna := retTyR_nonAtomic hr
+      rcases hr with ⟨hv, rfl⟩ | ⟨t, rfl, ht⟩
+      · match r, hnu, h with
+        | none, _, _ => simp only [C.RetShape, hv]; exact trivial
+        | some (.mk ..), _, h | some (.sse ..), _, h | some (.agg ..), _, h => exact h.elim
+        | some (.unread ..), hnu, _ => exact absurd rfl (hnu _ _)
+      · have hsh := tyShape_of_styOf (cs := (srcL ps).comps a.unit) (es := (srcL ps).enums a.unit) ht.1
+        match r, hnu, h with
+        | none, _, h => exact h.elim
+        | some (.mk ..), _, h | some (.sse ..), _, h | some (.agg ..), _, h =>
+          simp only [C.RetShape, hna]
+          rw [hsh]; exact congrArg some h
+        | some (.unread ..), hnu, _ => exact absurd rfl (hnu _ _)
+
+/-- A definition the lowering accepts is covered, with the linked
+program's tables. -/
+theorem DefOK.covered_src {ps : List Program} {u : Nat} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    {fn : Lc.Func} (hP : ps[u]? = some P) (h : DefOK P d body fn) :
+    C.DefCovered (srcL ps).target ((srcL ps).comps u) ((srcL ps).enums u) d.type body = true := by
+  have hc : (srcL ps).comps u = P.composites := by simp [C.Linked.comps, hP]
+  have he : (srcL ps).enums u = P.enums := by simp [C.Linked.enums, hP]
+  rw [hc, he]; exact h.covered
+
+/-- The parameters' shapes of a definition the lowering accepts, as C
+reads them, are its lowering's. -/
+theorem DefOK.shapes {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (h : DefOK P d body fn)
+    {tb te} {args : List C.AbiVal} (hfit : Cfg.ArgsFit (fn.params.map (·.2)) args) :
+    body.params.toList.map (fun p => C.tyShape Target.x86_64_linux tb te p.incoming.ty.nonAtomic) =
+      args.map (fun a => some a.shape) := by
+  have := abiTyR_shapes (tb := tb) (te := te) h.abi
+  simp only [List.map_map] at this
+  rw [show (fun p : Param => C.tyShape Target.x86_64_linux tb te p.incoming.ty.nonAtomic) =
+    (fun c => C.tyShape Target.x86_64_linux tb te c.nonAtomic) ∘ (·.incoming.ty) from rfl, this]
+  have h2 := congrArg (List.map some) hfit
+  simp only [List.map_map] at h2
+  exact h2
 
 /-- Every definition of the units is `DefOK` with its lowering. -/
 def DefsOK (ps : List Program) : Prop :=
@@ -310,6 +360,33 @@ theorem lc_ofAbiRet_back {m₁ m₂ : C.Mem} {d} {rt : QualType} {rt' : Option S
   have := (ofAbiRet_c hr h).ext m₁.extDefs
   simpa using this
 
+/-- The function the environment calls, by its address: the C
+definition of its block, whose lowering `Lc` runs. -/
+theorem callInTarget_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {mC mL : C.Mem} (hm : MemEq mC mL)
+    {f u fn} (h : Lc.CallInTarget us mL f u fn) :
+    ∃ P d body, ps[u]? = some P ∧ C.CallInTarget (srcL ps) mC f u d body ∧
+      Lower.func Target.x86_64_linux P d body = .ok fn ∧ DefOK P d body fn := by
+  obtain ⟨b, blk, sym, hb, hal, hsh, ha, hk, hfn⟩ := h
+  obtain ⟨P, d, body, hP, hdef, hf⟩ := funDefIn_of_funcIn hl hfn
+  have hok := hD u sym P d body fn hP hdef hf
+  exact ⟨P, d, body, hP, ⟨b, blk, sym, by rw [hm.blocks]; exact hb, hal, hsh, ha, hk, hdef, hok.variadic⟩, hf, hok⟩
+
+/-- Where `Lc` has no function to call, C has none either. -/
+theorem noTarget_c (hl : ps.mapM lower = .ok us) {mC mL : C.Mem} (hm : MemEq mC mL) {f}
+    (hno : ¬ ∃ u fn, Lc.CallInTarget us mL f u fn) : ¬ ∃ u d body, C.CallInTarget (srcL ps) mC f u d body := by
+  rintro ⟨u, d, body, b, blk, sym, hb, hal, hsh, ha, hk, hdef, -⟩
+  obtain ⟨P, fn, -, hfn, -⟩ := funcIn_of_funDefIn hl hdef
+  exact hno ⟨u, fn, b, blk, sym, by rw [← hm.blocks]; exact hb, hal, hsh, ha, hk, hfn⟩
+
+/-- The shape rule for a call in, in `Lc`, gives C's: the callee and
+its parameters' shapes are the same. -/
+theorem callInShape_c (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {mC mL : C.Mem} (hm : MemEq mC mL)
+    {f args} (h : Lc.CallInShape us mL f args) : C.CallInShape (srcL ps) mC f args := by
+  rcases h with hno | ⟨u, fn, ht, hfit⟩
+  · exact .inl (noTarget_c hl hm hno)
+  · obtain ⟨P, d, body, hP, ht', -, hok⟩ := callInTarget_lc hl hD hm ht
+    exact .inr ⟨u, d, body, ht', hok.covered_src hP, hok.shapes hfit⟩
+
 /-- **Contract violations.** Every contract violation of the environment
 in `Lc` is one in C. -/
 theorem envViolation_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {stk stk' mC mL}
@@ -318,6 +395,8 @@ theorem envViolation_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {stk stk'
   cases ev with
   | extRet r ops =>
     unfold C.EnvViolation
+    obtain ⟨hsh, h⟩ := h
+    refine ⟨retShape_c hs hsh, ?_⟩
     rcases h with hb | ⟨m₁, hops, hnp | hc | ⟨f, args, hist, rt', dst, K, a', stk₀, rfl, hno⟩⟩
     · exact .inl (hm.envBadOps hb)
     · exact .inr ⟨_, hm.envOps hops, .inl (hs.notPending hnp)⟩
@@ -328,19 +407,18 @@ theorem envViolation_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {stk stk'
       exact hno ⟨_, v, lc_ofAbiRet_back hr (by rw [← retTyR_nonAtomic hr]; exact hv)⟩
   | callIn f args ops =>
     unfold C.EnvViolation
-    rcases h with hb | ⟨m₁, hops, hc | hno | ⟨u, fn, ⟨b, blk, sym, hb, hal, hsh, ha, hk, hfn⟩, hno⟩⟩
+    obtain ⟨hsh, h⟩ := h
+    refine ⟨callInShape_c hl hD hm hsh, ?_⟩
+    rcases h with hb | ⟨m₁, hops, hc | hno | ⟨u, fn, ht, hno⟩⟩
     · exact .inl (hm.envBadOps hb)
     · exact .inr ⟨_, hm.envOps hops, .inl fun h => hc ((hs.contractOK _).2 h)⟩
-    · refine .inr ⟨_, hm.envOps hops, .inr (.inl ?_)⟩
-      rintro ⟨u, d, body, b, blk, sym, hb, hal, hsh, ha, hk, hdef, -⟩
-      obtain ⟨P, fn, -, hfn, -⟩ := funcIn_of_funDefIn hl hdef
-      exact hno ⟨u, fn, b, blk, sym, by rw [← hm.blocks]; exact hb, hal, hsh, ha, hk, hfn⟩
-    · obtain ⟨P, d, body, hP, hdef, hf⟩ := funDefIn_of_funcIn hl hfn
-      have hok := hD u sym P d body fn hP hdef hf
-      refine .inr ⟨_, hm.envOps hops, .inr (.inr ⟨u, d, body,
-        ⟨b, blk, sym, by rw [hm.blocks]; exact hb, hal, hsh, ha, hk, hdef, hok.variadic⟩, fun hr => ?_⟩)⟩
-      obtain ⟨m₂, vs, hv⟩ := ofAbiList_of_readable hok.incoming_notFlt (hok.incoming_nonAtomic ▸ hr)
+    · exact .inr ⟨_, hm.envOps hops, .inr (.inl (noTarget_c hl hm hno))⟩
+    · obtain ⟨P, d, body, hP, ht', -, hok⟩ := callInTarget_lc hl hD hm ht
+      refine .inr ⟨_, hm.envOps hops, .inr (.inr ⟨u, d, body, ht', fun ⟨m₂, vs, hv⟩ => ?_⟩)⟩
+      rw [hok.incoming_nonAtomic] at hv
       exact hno ⟨_, vs, by simpa using (ofAbiList_c hok.abi hv).ext m₁.extDefs⟩
+  | callInUncovered => cases h
+  | forbidden => cases h
   | exit st ops =>
     unfold C.EnvViolation
     rcases h with hb | ⟨m₁, hops, hc⟩
@@ -445,30 +523,14 @@ theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
     rcases ofAbiRet_lc (ps := ps) hr (hv.ext m.extDefs) with hv' | hno
     rotate_left
     · -- A result C does not read (a `_Bool` neither 0 nor 1): the environment broke its contract.
-      exact ⟨_, .envBad (.inr ⟨_, hops', .inr (.inr ⟨f, args, hist, rt, e, c, k, a, stk₀, rfl,
-        fun ⟨m₃, v₃, h₃⟩ => hno _ _ _ (by rw [← retTyR_nonAtomic hr]; exact h₃)⟩)⟩), .inr (.inl rfl)⟩
+      exact ⟨_, .envBad ⟨retShape_c hs (Lc.retShape_pending hv.fits), .inr ⟨_, hops', .inr (.inr ⟨f, args, hist, rt, e, c, k, a, stk₀, rfl,
+        fun ⟨m₃, v₃, h₃⟩ => hno _ _ _ (by rw [← retTyR_nonAtomic hr]; exact h₃)⟩)⟩⟩, .inr (.inl rfl)⟩
     have hst := C.Step.extRet (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (a := a) (stk := stk₀) ha hops' (by rw [retTyR_nonAtomic hr]; exact hv') hpl
     refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v) hX hV
       (hres X e c k a dst _ _ a' rt' fp e' v _ _ hsusp hpl (retVal_ofAbiRet hv) (hdc none).1 (memEq_withExt _ _))
       (Nat.le_refl _) hs₀ ((hdc none).2.setDst dst v), ?_⟩)⟩
     exact Inv.step hU hst hinv fun m₃ h₃ => by
         cases h₃; exact objPos_ofAbiRet hv' (objPos_envOps hops' (wait_objPos hinv))
-
-/-- No parameter the lowering accepts is of enumerated type: its
-object has a size (`ParamOK`). -/
-theorem paramOK_notEnum {T : Target} {slotOf decls} :
-    ∀ {params : List Param} {lps : List (SlotId × Sty)}, Pw (ParamOK T slotOf decls) params lps →
-      ∀ q ∈ params, ∀ e, q.var.type.ty.nonAtomic ≠ .enum e
-  | [], [], .nil, _, hq, _, _ => by cases hq
-  | p :: _, _ :: _, .cons hp hps, q, hq, e, he => by
-    rcases List.mem_cons.1 hq with rfl | hq
-    · obtain ⟨_, _, _, _, hacc, _⟩ := hp.2.2.1
-      unfold C.accessOf at hacc
-      generalize q.var.type.ty = t at he hacc
-      cases t <;> simp only [CType.nonAtomic, reduceCtorEq] at he
-      · simp [C.chunkOf] at hacc
-      · subst he; simp [C.chunkOf] at hacc
-    · exact paramOK_notEnum hps q hq e he
 
 /-- The arguments of a call read from the ABI need no conversion at
 entry. -/
@@ -482,17 +544,6 @@ theorem entryIds {T : Target} {slotOf decls} :
       refine .cons ?_ (entryIds hps h2)
       have := entryVal_ofAbi h1
       unfold EntryId; rw [hp.2.1]; exact this
-
-/-- The function the environment calls, by its address: the C
-definition of its block, whose lowering `Lc` runs. -/
-theorem callInTarget_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {mC mL : C.Mem} (hm : MemEq mC mL)
-    {f u fn} (h : Lc.CallInTarget us mL f u fn) :
-    ∃ P d body, ps[u]? = some P ∧ C.CallInTarget (srcL ps) mC f u d body ∧
-      Lower.func Target.x86_64_linux P d body = .ok fn ∧ DefOK P d body fn := by
-  obtain ⟨b, blk, sym, hb, hal, hsh, ha, hk, hfn⟩ := h
-  obtain ⟨P, d, body, hP, hdef, hf⟩ := funDefIn_of_funcIn hl hfn
-  have hok := hD u sym P d body fn hP hdef hf
-  exact ⟨P, d, body, hP, ⟨b, blk, sym, by rw [hm.blocks]; exact hb, hal, hsh, ha, hk, hdef, hok.variadic⟩, hf, hok⟩
 
 /-- **The environment calls a function.** C calls the same one, reads
 the arguments as `Lc` does and binds the parameters as `Lc` does; the
@@ -515,13 +566,13 @@ theorem callIn_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us
     rcases hv'' with hv' | hno
     rotate_left
     · -- An argument C does not read (a `_Bool` neither 0 nor 1): the environment broke its contract.
-      exact ⟨_, .envBad (.inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht', fun hr =>
-        have ⟨_, _, h₃⟩ := ofAbiList_of_readable hok.incoming_notFlt (hok.incoming_nonAtomic ▸ hr); noReadList_none hno h₃⟩)⟩),
+      exact ⟨_, .envBad ⟨callInShape_c hl hD hm (.inr ⟨u, fn, ht, hv.fits⟩), .inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht',
+        fun ⟨_, _, h₃⟩ => noReadList_none hno (by rw [hok.incoming_nonAtomic] at h₃; exact h₃)⟩)⟩⟩,
         .inr (.inl rfl)⟩
     obtain ⟨a', hb', hA, hbody⟩ := actR_entry (us := us) hP hf hok.entry (entryIds hok.entry.params hv') (hb.ext m.extDefs)
     have hnv : C.hasVolParam body = false := by
       obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht'; exact Progress.def_noVolParam hU hdef
-    have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) ((hs.contractOK _).1 hc) ht' hops'
+    have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) ((hs.contractOK _).1 hc) ht' (hok.covered_src hP) hops'
       (by rw [hok.incoming_nonAtomic]; exact hv') hnv hb'
     obtain ⟨-, -, -, -, n, hS⟩ := func_inv hf
     refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
@@ -549,14 +600,11 @@ theorem callInUB_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
       have := ofAbiList_lc (tb := (srcL ps).comps u) (te := (srcL ps).enums u) hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
     rcases hv'' with hv' | hno
     rotate_left
-    · exact ⟨_, .envBad (.inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht', fun hr =>
-        have ⟨_, _, h₃⟩ := ofAbiList_of_readable hok.incoming_notFlt (hok.incoming_nonAtomic ▸ hr); noReadList_none hno h₃⟩)⟩),
+    · exact ⟨_, .envBad ⟨callInShape_c hl hD hm (.inr ⟨u, fn, ht, hv.fits⟩), .inr ⟨_, hops', .inr (.inr ⟨u, d, body, ht',
+        fun ⟨_, _, h₃⟩ => noReadList_none hno (by rw [hok.incoming_nonAtomic] at h₃; exact h₃)⟩)⟩⟩,
         .inr (.inl rfl)⟩
-    refine ⟨_, .callInUB (L := srcL ps) ((hs.contractOK _).1 hc) ht' hops'
-      (by rw [hok.incoming_nonAtomic]; exact hv')
-      (fun t ht i hi => absurd hi (abiTyR_notComp hok.abi t ht i))
-      (fun ⟨q, hq, _, ⟨c, hc⟩, _⟩ => abiTyR_notComp hok.abi _ (List.mem_map_of_mem hq) c hc)
-      (fun ⟨q, hq, e, he⟩ => paramOK_notEnum hok.entry.params q hq e he) ?_, .inl rfl⟩
+    refine ⟨_, .callInUB (L := srcL ps) ((hs.contractOK _).1 hc) ht' (hok.covered_src hP) hops'
+      (by rw [hok.incoming_nonAtomic]; exact hv') ?_, .inl rfl⟩
     rintro ⟨a', m₃, bs, hb⟩
     obtain ⟨σ', hb'⟩ := bindParams_c (σ := fun _ => none) hb hok.entry.params (entryIds hok.entry.params hv')
     exact hno ⟨σ', m₃.withExt m₂.extDefs, bs, by simpa using hb'.ext m₂.extDefs⟩

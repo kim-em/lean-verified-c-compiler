@@ -419,7 +419,7 @@ theorem JInv.step (hU : Units L) {log : List Event} {s s' : State} {l : Option E
   | callIn _ ht =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     exact ⟨by simpa [Cont.inLoop, Cont.inBrk] using fun_jumps hU hdef, trivial, JF.recordEv hj _⟩
-  | callInVol _ ht _ _ hv =>
+  | callInVol _ ht _ _ _ hv =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
     rw [def_noVolParam hU hdef] at hv; cases hv
   | callInUB => trivial

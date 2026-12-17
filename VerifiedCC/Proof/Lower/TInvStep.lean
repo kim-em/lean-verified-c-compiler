@@ -516,10 +516,10 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
   | extRet _ _ _ hp =>
     exact ⟨ExprT.plugRet (hs (.pending _ _ _ _ _ _ _ _) List.mem_cons_self) hp (hr := fun _ => .val) (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
-  | callInVol _ ht _ _ hv =>
+  | callInVol _ ht _ _ _ hv =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     rw [tinv_noVolParam hT hdef] at hv; cases hv
-  | callIn _ ht _ _ _ hb =>
+  | callIn _ ht _ _ _ _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
     exact ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _) (bindParams_same hb), typedF_recordEv hs _⟩
   | callInUB | exit | abort | envBad => trivial

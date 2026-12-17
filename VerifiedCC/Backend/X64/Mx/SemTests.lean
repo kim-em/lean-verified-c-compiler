@@ -255,10 +255,22 @@ theorem inc_trace : ∃ m', Star L (init FL mem0) [.callIn 0x1000 [.mk 32 5] [],
     Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h) (fun x => ⟨fun _ => rfl, fun _ => rfl⟩)
   exact .step h1 (.step h2 (.step h3 (.refl _)))
 
-/-- A call in with a 64-bit argument for the 32-bit parameter breaks
-the contract. -/
-theorem callIn_wrong_width_envBad : L.step (init FL mem0) (some (.callIn 0x1000 [.mk 64 5] [])) .envWrong :=
-  Step.envBad (Or.inr (Or.inr ⟨0, incF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))
+/-- A call in with a 64-bit argument for the 32-bit parameter does not
+have the parameter's shape: it is no response at all, not even a
+violation (`CallInShape`); one with an argument the environment did not
+pass, of the parameter's shape, breaks the contract. -/
+theorem callIn_wrong_width_impossible : ¬ L.step (init FL mem0) (some (.callIn 0x1000 [.mk 64 5] [])) .envWrong := by
+  intro h
+  cases h with
+  | envBad hw =>
+    rcases hw.1 with hn | ⟨u, fn, hf, hs⟩
+    · cases hn.symm.trans rfl
+    · have : findByAddr [U] FL 0x1000 = some (0, incF) := rfl
+      rw [this] at hf; cases hf
+      cases hs
+
+theorem callIn_unread_envBad : L.step (init FL mem0) (some (.callIn 0x1000 [.unread false 32] [])) .envWrong :=
+  Step.envBad ⟨.inr ⟨0, incF, rfl, rfl⟩, Or.inr (Or.inr ⟨0, incF, mem0, rfl, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩)⟩
 
 /-- A call in at an address where no unit defines a function is a contract violation, after
 permitted operations; with operations that are neither permitted nor
@@ -266,7 +278,7 @@ rejected (a read of `k`'s first byte, which holds `0x10`, not private to
 the environment, seeing 0) the response is impossible: no violation (as
 `Cfg.EnvWrong`). -/
 theorem callIn_unknown_envBad : L.step (init FL mem0) (some (.callIn 0x3000 [] [])) .envWrong :=
-  Step.envBad (Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))
+  Step.envBad ⟨.inl rfl, Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩)⟩
 
 theorem callIn_unknown_impossible :
     ¬ L.step (init FL mem0) (some (.callIn 0x3000 [] [.read 0x2000 0])) .envWrong := by
@@ -277,7 +289,7 @@ theorem callIn_unknown_impossible :
     have hm : ∀ m₁, Flat.Scribble (FL.Private (symsOf [U]) []) FL.stackLo FL.top mem0 m₁ → m₁ 0x2000 = some 0x10 :=
       fun m₁ he => ((he 0x2000).2 (by simp [FL]) (fun hp => hp.2.2.1 ⟨_, 8, 0x2000, hk, by simp [FL], by omega,
         by omega⟩)).trans (by simp [mem0])
-    obtain ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩ := hw
+    obtain ⟨-, ⟨mh, he, hb⟩ | ⟨m', ⟨mh, m₂, he, ho, -⟩, -⟩ | ⟨u, fn, m', hf, -⟩⟩ := hw
     · cases hb with
       | readBad h => rcases h with h | h
                      · simp [stkReserved] at h
@@ -294,7 +306,7 @@ def pendSt : State := .wait [.pending (act0 (regs2 0 0)) none [] (.ret none)] me
 /-- The environment writing the return address of `inc` breaks the
 contract. -/
 theorem env_write_retaddr_envBad : L.step pendSt (some (.extRet none [.write 0x3F8 0])) .envWrong :=
-  Step.envBad ⟨_, _, _, _, _, rfl, Or.inl ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩⟩
+  Step.envBad ⟨_, _, _, _, _, rfl, rfl, ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩⟩
 
 /-- `exit` carries the environment's operations: one that writes the
 return address of `inc` breaks the contract, one with permitted
@@ -339,7 +351,7 @@ theorem envStep_needs_pending (s : State) : ¬ L.step (init FL mem0) (some (.env
 /-- The environment calls by address: at the address of the object `k`
 no function is defined, a contract violation. -/
 theorem callIn_object_addr_envBad : L.step (init FL mem0) (some (.callIn 0x2000 [] [])) .envWrong :=
-  Step.envBad (Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩))
+  Step.envBad ⟨.inl rfl, Or.inr (Or.inl ⟨mem0, ⟨mem0, mem0, scr, .nil, scr⟩, rfl⟩)⟩
 
 /-- ... and has no accepted effect. -/
 theorem env_write_retaddr_not_ok (m m' : FMem) :
@@ -448,7 +460,8 @@ applies (C17 6.5.2.2p9 with 6.2.7p2). A function the units do not
 declare is not constrained. -/
 theorem declFits_cases :
     declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b32, r 1)) = true ∧
-    declFits [UH] "h" [⟨.b32, true, r 0⟩] none = true ∧
+    declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b32, none)) = true ∧
+    declFits [UH] "h" [⟨.b32, true, r 0⟩] none = false ∧
     declFits [UH] "h" [⟨.b64, true, r 0⟩] (some (.b32, r 1)) = false ∧
     declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b64, r 1)) = false ∧
     declFits [UH] "g" [⟨.b64, true, r 0⟩] none = true := by

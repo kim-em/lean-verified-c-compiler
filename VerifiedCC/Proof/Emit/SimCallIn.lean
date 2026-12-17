@@ -442,10 +442,6 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   subst hsp
   cases hst with
   | @callIn _ _ _ e pc _ M' h' d' ra he hpc hlen henv h16 hlo hbnd hfr hra hdm hdf =>
-  obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
-  case inr =>
-    exact ⟨.envWrong, plus_one (L := E.src) (l := some _) (Mx.Step.envBad (.inl hbad)), trivial⟩
-  obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
   obtain ⟨u, un, fn, hfind, hu, hfm, haddr, hargs, hret⟩ := hEI.entry e he
   have hpcE : pc = E.addr (E.pl.entry u (un.funcs.idxOf fn)) := Option.some.inj (hpc.symm.trans haddr)
   have hfind := hfind pc hpc
@@ -470,6 +466,11 @@ theorem emitSim_callIn {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       rw [List.map_map]; rfl, Open.argVals_int]; rfl
   rw [hvals]
   have hfit := argsFit_entry fn.params _ hlen'
+  obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
+  case inr =>
+    exact ⟨.envWrong, plus_one (L := E.src) (l := some _)
+      (Mx.Step.envBad ⟨.inr ⟨u, fn, hfind, Mx.argsShape_of_argsFit hfit⟩, .inl hbad⟩), trivial⟩
+  obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
   have henvsp : Mx.EnvSP E.FL stk (Open.bound E.I ctl) (r + 8) :=
     ⟨by omega, by omega, by rw [pend_envTop hpend]; exact hbnd⟩
   have hsz : (frameOf fn (E.al fn)).size = (Frame.ofFunc fn (E.al fn)).size := rfl
