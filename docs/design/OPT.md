@@ -730,8 +730,8 @@ The same contract on `Mx`: `Mx.Ok` and `NamesOk'` at the unit's own
 `Opts`, the checks that can be stated on the machine unit, as `Pre`
 (placeability is derived after allocation and emission, as for a `Cfg`
 pass), the body-dependent emission checks kept (return widths, call
-checks, as `refs` does for a `Cfg` pass) and a reference to every
-foreign symbol with its reference kind (as `imports` does), an `Opt.MxBSim` on `Mx.lts` for any choice of units, at the same
+checks, as `refs` does for a `Cfg` pass) and a reference for every
+pair of a foreign symbol and a reference kind (as `imports` does), an `Opt.MxBSim` on `Mx.lts` for any choice of units, at the same
 admissible `FlatLayout` and initial flat memory on both sides, including
 the layout the emission of the actual mixed-level output derives (F4: no `SilentBad`
 escape)
