@@ -3053,9 +3053,8 @@ def EntryRead (X : Ctx) : RExpr → Prop
 
 /-- A redex that has a step, and is nevertheless undefined in some
 execution (`Step.exprUBSome`): converting a pointer to an integer type
-when some result of the conversion (`Mem.PtrToInt`: a known address, a
-raw one, or a reveal at an address valid for the block, `ValidAddr`) is
-out of the type's range (C11 6.3.2.3p6). The placement is
+when some result of the conversion (see `Mem.PtrToInt`) is out of the
+type's range (C11 6.3.2.3p6). The placement is
 unspecified, so the execution in which it is out of range is undefined,
 even though `Conv.ptrToInt` gives a result in the others (an unrevealed
 `x` in `(int)&x`). -/
@@ -3209,11 +3208,9 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
       (bfIndetVal v = true → ¬ ∃ z m', BFInit m b off bf ∧ bfWrap bf z = z ∧ m.BFWrite bf b off z m') →
       LitSlots x ty hs →
       RedUB X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
-  /-- A compound literal's first pending step, a zero step of a bit-field
-  (`Red.litZeroBF`), whose storage unit is within the object (`BFInit`),
-  under the `FragsInBlock` premise (see `Mem.FragsInBlock`), but whose
-  write fails (`Mem.BFWrite`), is
-  undefined (restriction 1 (b), issue #309), as `Step.initZeroBFUB`. -/
+  /-- A compound literal's zero step of a bit-field (`Red.litZeroBF`)
+  whose write fails for want of an address, as `Step.initZeroBFUB`
+  (restriction 1 (b), issue #309; the premises say when). -/
   | litZeroBFUB {x steps rest ty fp h hs m b lv path off bf} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
       bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →

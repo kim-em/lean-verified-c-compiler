@@ -87,11 +87,8 @@ inductive ArgStrs : Mem → ProgArgs → Mem → List BlockId → Prop
 `m` (the startup memory, `InitMem`), then the objects of the strings
 (`ArgStrs`) and the array `argv`, of `argc + 1` pointers of eight bytes,
 aligned for them (`char *`), whose block is `argv`. The addresses are the
-environment's choice, any for which the memory has a consistent placement
-(`Mem.Consistent`: nonzero, aligned, disjoint, and consistent with every
-recorded comparison) that is bounded if `m` had a bounded one
-(`Mem.KeepsBound`, issue #309: the arguments never push an unrevealed
-static above the bound). Each
+environment's choice, subject to `Mem.Consistent` and `Mem.KeepsBound`
+(see those definitions; issue #309). Each
 string is an object of its own, so reading past its null character is
 undefined although the host may store the strings contiguously (a model
 choice: the standard says nothing of their layout, so a program cannot

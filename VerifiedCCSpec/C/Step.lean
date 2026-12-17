@@ -371,13 +371,8 @@ def recordEv : List Frame → Event → List Frame
   | .asm info ins hist rs ds k a :: stk, ev => .asm info ins (hist ++ [ev]) rs ds k a :: stk
   | [], _ => []
 
-/-- The environment's operations of a response that `Mem.EnvOps`
-checks, and that the units' running out of address space can make
-undefined (`Step.envPlaceUB`): every such response but an `asm` block's
-(`Mem.AsmOps`) and a call in to a definition outside the ABI relation's
-domain (`Event.callInUncovered`), which is never undefined: it is the
-environment's violation when `EnvViolation` holds, and impossible
-otherwise. -/
+/-- The environment's operations of the responses `Step.envPlaceUB` can
+take (issue #309). -/
 def envRespOps : Event → Option (List EnvOp)
   | .extRet _ ops | .callIn _ _ ops | .exit _ ops | .abort ops | .envStep ops => some ops
   | _ => none
@@ -542,13 +537,8 @@ def initPre (ty : QualType) (steps : Array InitStep) : List InitStep :=
 entry creates new instances, with indeterminate values, 6.7.9p10). An
 object that no placement can hold is undefined, as an explicit
 restriction of the supported domain ("object too large to place", the
-spike's rule). `Mem.Consistent` lets an unrevealed block be placed above
-`Mem.addrBound` too, subject to its other checks (issue #309), so an object that
-does not fit the address space on its own (`Block.Fits`;
-docs/C-SEMANTICS.md, *Restrictions*, 1 (a)) is one case, and, in a
-consistent memory with no block at or beyond `next` whose recorded
-comparisons do not depend on the new block, the only one
-(`Proof.CStep.alloc_consistent`). A `const` object's block is read-only (`localKind`), and
+spike's rule; issue #309: see `Mem.Consistent`, and for when fitting
+alone suffices, `Proof.CStep.alloc_consistent`). A `const` object's block is read-only (`localKind`), and
 records the bytes of its volatile-qualified subobjects (`volRanges`,
 `Mem.Block.volatile`); its alignment is `localAlign`'s. -/
 inductive AllocLocals : Act → Mem → List String → Act → Mem → List BlockId → Prop
@@ -1181,22 +1171,11 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
         ¬ ContractOK E log stk (.envStep ops))
   | _ => False
 
-/-- **A premise of `Step.envPlaceUB`** (for its other premises, such as
-`envRespOps` and `ContractOK`, see that rule): what the response passes
-is a value of its type. A return (`extRet`) or a step of a call
-(`envStep`) needs a pending external call, as `Step.extRet` and
-`Step.envStep` do, and a return has the pending call's shape
-(`RetShape`, as for `EnvViolation`) and is read as a value of its type
-(`OfAbiRet`). A call in is to a definition in the ABI relation's domain,
-with the parameters' shapes, and its arguments are read as values of
-the parameters' types (`OfAbiList`, as for `Step.callIn`). The values
-are read in the memory before the operations, since only a pointer's
-provenance depends on memory (`IntToPtr`, `IntToFunPtr`). So a response
-with an `unread` argument or a `_Bool` of 2 is never undefined here: it is
-the environment's violation when `EnvViolation` holds, and impossible
-otherwise. A call in to a
-definition outside the domain is `Event.callInUncovered`, which
-`envRespOps` leaves out. `exit` and `abort` are possible anywhere. -/
+/-- **A premise of `Step.envPlaceUB`** (issue #309), so that only a
+response that could happen where it does, with values of its types, is
+undefined (the cases below; as `Step.extRet`, `Step.envStep` and
+`Step.callIn` ask). The values are read in the memory before the
+operations, since only a pointer's provenance depends on memory. -/
 def EnvRespOK (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r _ => RetShape L stk r ∧ ∃ f args hist rt e c k a stk',
       stk = .pending f args hist rt e c k a :: stk' ∧
@@ -1432,13 +1411,9 @@ inductive Step : State → Option Event → State → Prop
       (m.update b (Mem.setBytes blk off (List.replicate n (.int 0)))).Reveal b m₁ base → sty.ty ≠ .nullptr →
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) (some (.vol true (base + off) (.mk w 0)))
         (.stmt .null (.initRest b ty rest k) a (recordEv stk (.vol true (base + off) (.mk w 0))) m₁)
-  /-- The zero initialisation of a volatile scalar subobject whose object
-  cannot be revealed, no address being left below `Mem.addrBound` for it
-  (explicit restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b);
-  issue #309): undefined. Before #309 a live block could be unrevealed
-  here too, but a bounded placement always gave it an address for the
-  reveal, so this state was unreachable (C17 6.7.9p10, p21 give the
-  implicit zero). -/
+  /-- `initZeroVol` whose reveal finds no address (explicit restriction:
+  docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309): undefined.
+  Unreachable before #309, where a bounded placement always gave one. -/
   | initZeroVolUB {b ty path rest k a stk m off sty n blk w} :
       subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) → sty.quals.volatile = true →
       ¬ IsCplx L.target sty.ty → objSize L.target (L.comps a.unit) sty.ty = some n → m.blocks b = some blk →
@@ -1498,12 +1473,9 @@ inductive Step : State → Option Event → State → Prop
       m.BFWrite bf b off 0 m' →
       Step (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
         (.stmt .null (.initRest b ty rest k) a stk m')
-  /-- The zero step of a bit-field member (C17 6.7.9p10, p21) whose
-  storage unit is within the object (`BFInit`), under the
-  `FragsInBlock` premise (see `Mem.FragsInBlock`), but whose write fails (`Mem.BFWrite`): those
-  fragments cannot be exposed (explicit restriction: docs/C-SEMANTICS.md,
-  *Restrictions*, 1 (b); issue #309): undefined. A unit beyond the
-  object (no `BFInit`) has no step, as for `initZeroBF`. -/
+  /-- `initZeroBF` whose write fails for want of an address (explicit
+  restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309):
+  undefined; the premises say when. -/
   | initZeroBFUB {b ty path rest k a stk m off bf} :
       bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) → BFInit m b off bf →
       (∀ blk, m.blocks b = some blk → m.FragsInBlock (bfKept bf 0 (Mem.bfBytes blk bf off))) →
@@ -1953,19 +1925,10 @@ inductive Step : State → Option Event → State → Prop
   | retOutUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       (noAbiTy L.target a.fn.type.ret.ty = false ∨ ¬ Passable m v) → AggsLaidOut L.target (L.comps a.unit) [a.fn.type.ret.ty] →
       (¬ ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) → Step (.ret v k a stk m) none .wrong
-  /-- Returning to the environment when what the environment can then
-  reach cannot all be shared (`ExposeClosure` of the value, after the
-  conversion and `freeAll`: the blocks the value reaches, the exposed
-  ones, and those a pointer stored whole in shared memory reaches, so it
-  can fail with `return 0`): some block cannot be revealed, no address
-  being left below the bound for it (explicit restriction: docs/C-SEMANTICS.md,
-  *Restrictions*, 1 (b); issue #309). Unrevealed blocks are not bounded
-  in total (`Block.Fits`), so a reveal can find the revealed blocks
-  filling the address space. The value converts, but no conversion is
-  followed by a closure: as for every resource fallback, only when no
-  choice of addresses succeeds (docs/C-SEMANTICS.md, *Lazy addresses*),
-  so a return that one choice completes is never undefined because
-  another fails. A result type with no ABI value is outside the domain. -/
+  /-- `retOut` whose sharing closure (`ExposeClosure`) finds no address
+  after every conversion (explicit restriction: docs/C-SEMANTICS.md,
+  *Restrictions*, 1 (b); issue #309): undefined. As for every resource
+  fallback, only when no choice of addresses succeeds. -/
   | retOutShareUB {v k a stk m} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       noAbiTy L.target a.fn.type.ret.ty = false →
       (∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r) →
@@ -2045,16 +2008,12 @@ inductive Step : State → Option Event → State → Prop
         (.wait (.pending f args (hist ++ [.envStep ops]) rt e c k a :: stk) m₁)
   /-- The environment broke its contract. -/
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
-  /-- A response the contract allows whose operations meet
-  `EnvPlaceFail.readExpose` or `readClosure` (see those constructors)
-  (explicit restriction:
-  docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309): the response
-  is undefined. As for every
-  resource fallback, only when no choice of addresses makes the
-  operations succeed (`Mem.EnvOps`). The response must be possible where
-  it happens, with values of its types (`EnvRespOK`). The operations
-  of an `asm` block are not among these: they come after every live
-  block is placed (`Mem.AllPlaced`). -/
+  /-- An environment response whose operations fail for want of an
+  address (`Mem.EnvPlaceFail`; explicit restriction: docs/C-SEMANTICS.md,
+  *Restrictions*, 1 (b); issue #309): undefined. As for every resource
+  fallback, only when no choice of addresses succeeds; the premises say
+  when. An `asm` block's operations are not among these: they come after
+  every live block is placed (`Mem.AllPlaced`). -/
   | envPlaceUB {stk m ev ops} : envRespOps ev = some ops → ContractOK E log stk ev → EnvRespOK L stk m ev →
       m.EnvPlaceFail E.imageArea ops → (¬ ∃ m₁, m.EnvOps E.imageArea ops m₁) →
       Step (.wait stk m) (some ev) .wrong
@@ -2156,12 +2115,10 @@ inductive Step : State → Option Event → State → Prop
   /-- Every operand evaluated, the block starts (GCC manual, *Extended
   Asm*; lean-c-frontend `docs/AST.md`, *Sequencing*: the assembly is
   sequenced after the operands' evaluation): what it receives is
-  `AsmArgs`'s, the operands have a meaning (`AsmItemsOK`; a block whose
-  operands have none is outside the semantics, a refusal, except as
-  `asmPlaceUB` takes it), their accesses
+  `AsmArgs`'s, the operands have a meaning (`AsmItemsOK`), their accesses
   (and the read of a read-write register output) do not conflict (C11
   6.5p2), the register outputs designate objects with no byte in common
-  (`AsmDisjoint`; overlapping ones are a refusal too), a `"memory"` clobber shares what the values reach
+  (`AsmDisjoint`), a `"memory"` clobber shares what the values reach
   (`AsmShare`), and the contract's precondition holds. The bytes of its
   write-only memory outputs that no other memory operand covers become
   indeterminate first (`asmKill`), so their dead values reach nothing.
@@ -2207,10 +2164,8 @@ inductive Step : State → Option Event → State → Prop
   output's is checked by its store, `asmStoreUB`), an input has no ABI value
   (restriction 2), the operands' accesses conflict (6.5p2), or the
   contract's precondition fails. Only for operands with a meaning
-  (`AsmItemsOK`) whose register outputs do not overlap (`AsmOutsDisjoint`, on
-  the items alone: overlapping ones are a refusal, whatever the
-  precondition and whether or not the other operands can be prepared,
-  except as `asmPlaceUB` takes them). As for `volUB`, the addresses of more blocks may be
+  (`AsmItemsOK`) whose register outputs do not overlap (`AsmOutsDisjoint`,
+  on the items alone; for precedence see `asmPlaceUB`). As for `volUB`, the addresses of more blocks may be
   fixed first (`Mem.RevealMore`), so that a precondition on a memory
   operand's address that one placement meets and another does not is
   undefined in the executions with the other. The placement is then
@@ -2232,17 +2187,10 @@ inductive Step : State → Option Event → State → Prop
       m₀.AllPlaced → (¬ ∃ m₂, AsmShare (asmMemory info) [] m₀ m₂ ∧ (E.asm info).pre log [] m₂.envView) →
       Step (.stmt (.asm info outs ins) k a stk m) none .wrong
   /-- An `asm` block whose start needs every live block placed (`asmEnter`,
-  `asmS0`, `Mem.AllPlaced`) when no reveal can place them all below the
-  bound: no legal complete reveal exists under the recorded addresses,
-  lifetimes and comparisons (a recorded equality can pin an unrevealed
-  `char` above the bound however much room the live objects leave;
-  explicit restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b);
-  issue #309).
-  The model completes the placement before it checks the operands
-  (`AsmItemsOK`, `AsmOutsDisjoint`) and the contract, whatever the
-  block's memory permission, even for a block that can access no memory
-  (`asm("" :: "r"(n))`), so none of those is reached here. As for every
-  resource fallback, only when no completion exists. -/
+  `asmS0`, `Mem.AllPlaced`) when no complete placement exists (explicit
+  restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309):
+  undefined. The model completes the placement before it checks the
+  operands and the contract, so this comes first. -/
   | asmPlaceUB {r fp info outs ins res i k a stk m} {rs : List RExpr} : r.done = some fp →
       res.set i (some r) = rs.map some → (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong

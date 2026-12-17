@@ -253,9 +253,9 @@ non-volatile integer type other than a `bits` one, pointer type, or
 immediate input (an rvalue) is of one of these types or a `bits` one
 (`asmAbiType`), and a
 memory operand (a memory output, or an input that is an lvalue) is of a
-type with a size and alignment. A block with another operand is outside
-the semantics (a documented refusal; see also `Step.asmPlaceUB`, which
-does not ask `AsmItemsOK`): a register output of
+type with a size and alignment. Another operand is refused (a documented
+refusal; for which steps apply, see `Step.asmEnter`, `Step.asmUB` and
+`Step.asmPlaceUB`): a register output of
 a volatile object would be a volatile store made by the block's end; a
 register operand of another type is refused by `asmOutType` and
 `asmAbiType`: most such types have no ABI value in the semantics yet,

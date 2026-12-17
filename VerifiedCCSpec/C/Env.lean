@@ -155,9 +155,8 @@ program occupies, at which the environment never allocates):
 * a write hits a byte of a live, shared, writable object;
 * an allocation creates an object owned by the environment (`.envHeap`),
   of positive size, outside the image's area, at an address valid for it,
-  that leaves the units' unrevealed objects room below the bound while
-  they had it (`KeepsBound`, issue #309), shared and exposed from the
-  start: the units can reach it only through
+  under `KeepsBound` (see that definition, issue #309), shared and
+  exposed from the start: the units can reach it only through
   the addresses the environment gives them; not volatile (allocated
   storage has no declared type, so it is no object defined with a
   volatile type, C17 6.7.3p6, 6.5p6);
@@ -181,11 +180,10 @@ inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | output {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.output fd v :: ops) m'
   | input {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.input fd v :: ops) m'
 
-/-- The environment's operations break its contract: the first operation
-that is not permitted (for each kind, see its constructor: `readBad`,
-`writeBad`, `allocBad`, `freeBad`, ...) comes after operations that were. As in the spike, a read that disagrees with the
-memory before any violation makes the response impossible: it is neither
-accepted nor a violation. -/
+/-- The environment's operations break its contract, after a permitted
+prefix (for each kind, see the constructors). Operations that neither
+succeed (`EnvOps`) nor break it make the response impossible, except
+where `EnvPlaceFail` and `Step.envPlaceUB` apply. -/
 inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readBad {m a v ops} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadOps A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvBadOps A m₁ ops → EnvBadOps A m (.read a v :: ops)
