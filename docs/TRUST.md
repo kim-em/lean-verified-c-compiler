@@ -1220,8 +1220,7 @@ its boundary assumes of the other code in the process:
     semantics has the flags. A unit's own test of them is undefined when
     the code was translated with `FENV_ACCESS` off (C17 7.6.1p2, the
     default state being implementation-defined; GCC does not implement
-    the pragma and treats it as off). Under `FENV_ACCESS ON` the test is
-    defined by C17 but not by the model, which has no status flags. The
+    the pragma and treats it as off). The
     intake refuses every pragma in a function body (`slice.pragma`) and,
     with the floats flag, every file-scope `FENV_ACCESS` pragma
     (`slice.fenv`), so such a unit tests the flags only through a

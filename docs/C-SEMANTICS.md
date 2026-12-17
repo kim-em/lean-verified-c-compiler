@@ -2084,8 +2084,10 @@ undefined cases above) is undefined.
 
 `float` and `double` are IEEE 754 binary32 and binary64 (C17 6.2.5p10,
 F.2; docs/PROFILE.md, *Floating point*), of 4 and 8 bytes, aligned to
-their size; `long double` has no values here (no size or chunk: the
-frontend refuses it as a value). The operations are those of
+their size; `long double` has no values on the default target (no
+chunk: the frontend refuses it as a value there); on
+`x86_64_linux_ldbl64` it is binary64 (`fltFmt`), and the ABI excludes it
+on every target (`abiFmt`). The operations are those of
 `lean-hardware-float`'s C view (`X86Float.C`, `IEEEFloat.C`), which
 models the profile's dialect: `FLT_EVAL_METHOD == 0`, round to nearest,
 ties to even, no `FENV_ACCESS`. The control modes are fixed: they are
@@ -2238,18 +2240,21 @@ an external function. A foreign function that changes a control mode
 and returns breaks the profile's premise on concrete executions
 (docs/PROFILE.md, *Floating point at external calls*), so such an
 execution is outside the theorems. Refusing the mode-setting and
-flag-testing functions in the intake is planned (the intake PR of this
-slice). Until then a call of `fetestexcept(FE_INVALID)` with
+flag-testing functions in the intake is proposed, not implemented
+(docs/design/FLOATS.md, section 3). Until then a call of `fetestexcept(FE_INVALID)` with
 `FENV_ACCESS` off, undefined under 7.6.1p2, is an ordinary external call
 that `CallStep.external` admits under `Contract.any`. <a id="c17-32"></a>*More defined than C17 (7.6.1p2): forbids* discarding a path because it tests status flags or sets control modes with `FENV_ACCESS` off (reading the rounding mode, `fegetround`, or clearing flags, `feclearexcept`, is not undefined on that ground), and treating as undefined a function of a unit whose `FENV_ACCESS` state is off, entered from a foreign caller under a non-default mode (`Step.callIn` does not check the mode, and `FltArith` evaluates in the default one; docs/PROFILE.md's concrete-execution premise keeps that callback out of the theorem, not out of the source relation).
-`__STDC_IEC_559__` is defined on neither preprocessing path, as the
-profile claims no Annex F conformance (docs/PROFILE.md): the driver
+By default `__STDC_IEC_559__` is defined on neither preprocessing path,
+as the profile claims no Annex F conformance (docs/PROFILE.md): the driver
 selects the frontend's profile without Annex F
 (`Driver.Frontend.frontendProfile`), and passes `-U__GCC_IEC_559
 -D__GCC_IEC_559=0 -U__GCC_IEC_559_COMPLEX -D__GCC_IEC_559_COMPLEX=0` to
 the host preprocessor of `lean-cc -E` and the dependency modes
 (`Driver.Args.profileCppArgs`), so that its `stdc-predef.h` does not
-define it either (docs/design/FLOATS.md, section 3).
+define it either (docs/design/FLOATS.md, section 3). A user's `-D` or
+`-U` of these macros is refused when compiling
+(`Driver.Frontend.profileMacroNames`), not by `lean-cc -E` or the
+dependency-only modes, where `-D__GCC_IEC_559=2` restores the macro.
 
 ## Complex types (`Complex.lean`, milestone 4)
 
@@ -2858,7 +2863,7 @@ refusal, not a claim about C):
 * a volatile left operand (`fcompound_volatile_out`), as for integers
   (*Volatile accesses*): the rules ask a non-volatile lvalue, so such a
   node has no step (`fcompound_volatile_stuck`);
-* `long double`, which has no values here.
+* `long double`, which has no values on the default target.
 
 The `fenvAccess` flag of the nodes is ignored, as for `arith`: a
 floating operation in the scope of `#pragma STDC FENV_ACCESS ON` is
@@ -2903,9 +2908,9 @@ frontend records it as `EnumInfo.compatible`, and
   enumeration compatible with `unsigned char` is `255`: `double_to_enum`,
   `negPoint9_to_enum`, `double_to_senum`, `double_to_penum`,
   `double_to_wenum`), as GCC gives. Otherwise the integral part cannot
-  be represented by the type, which is undefined (6.3.1.4p1): `(enum
-  U)-1.0`, `enum U e = 0x1p32;`, `256.0` to the packed enumeration, a
-  NaN, an infinity, and an indeterminate value (`negOne_to_enum_ub`,
+  be represented by the type, which is undefined (6.3.1.4p1; for a NaN
+  or an infinity, 4p2): `(enum U)-1.0`, `enum U e = 0x1p32;`, `256.0` to
+  the packed enumeration, a NaN, an infinity, and an indeterminate value (`negOne_to_enum_ub`,
   `two32_to_enum_ub`, `two56_to_penum_ub`, `nan_to_enum_ub`,
   `undef_to_enum_ub`). The range is the compatible type's, not the
   constants': a value that no constant names is a value of the type
@@ -2943,7 +2948,7 @@ imaginary part `+0` to the complex type and discarded from it (6.3.1.7):
 `(enum U)(2.9 + 1i)` is `2` (`enum_to_cplx`, `senum_to_cplx`,
 `cplx_to_enum`, `frontend_enum_cplx_conv`). The real part is truncated
 toward zero first and only the integral part is checked (6.3.1.7p2,
-6.3.1.4p1; `fltToInt`): it is undefined when that integral part is out
+6.3.1.4p1, and 4p2 for an infinity or a NaN; `fltToInt`): it is undefined when that integral part is out
 of the compatible type's range, or the real part is an infinity or a NaN,
 as from a real floating type (`cplx_to_enum_ub`), so for an enum
 compatible with `unsigned int` a real part `-0.5` converts to `0`. From a complex type to a C23 `enum

@@ -1,7 +1,7 @@
 # The floats slice: design
 
 Status: **design note for the floats slice of milestone 4** (PLAN.md,
-*Milestones* 4), written before its Lean code, against the commits
+*Milestones* 4), written on 2026-12-14 before its Lean code, against the commits
 listed under *Inputs*. Sections 1, 13, 14 and 16 and the questions of
 section 15 are that snapshot, kept as history: the repins have
 landed, the current pins are `lake-manifest.json`'s, and a request
@@ -46,7 +46,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F4 | Evaluation method | `FLT_EVAL_METHOD == 0`: every operation is evaluated in its own type, so there is no excess precision and no x87 |
 | F5 | Contraction | `FP_CONTRACT` off: no fused multiply–add is ever formed (C17 6.5p8; F.7) |
 | F6 | Environment | `FENV_ACCESS` off. The MXCSR control bits are at their default whenever compiled code has control: round to nearest even, all exceptions masked, FTZ and DAZ off. Foreign code may change them while it runs if it restores them before control returns (psABI §3.2.1). The status flags are unobservable, to the unit and to the foreign code it interacts with (section 3) |
-| F7 | Overflow, division by zero and invalid operations | defined (but `__builtin_sqrt` of a negative operand has no step), by the IEEE 754 rules this dialect adopts **as its own rules** (F.3's operations, stated in `docs/C-SEMANTICS.md` without relying on `__STDC_IEC_559__`), so they are **not** undefined behaviour. This replaces the generic UB of C17 6.5p5 and 6.5.5p5, and of 6.3.1.5p1 for out-of-range demotion |
+| F7 | Overflow, division by zero and invalid operations | defined (but `__builtin_sqrt` with `sqrtDomainError` has no step), by the IEEE 754 rules this dialect adopts **as its own rules** (F.3's operations, stated in `docs/C-SEMANTICS.md` without relying on `__STDC_IEC_559__`), so they are **not** undefined behaviour. This replaces the generic UB of C17 6.5p5 and 6.5.5p5, and of 6.3.1.5p1 for out-of-range demotion |
 | F8 | Float→integer out of range | **undefined behaviour**, citing 6.3.1.4p1 (PROFILE.md). So the dialect does **not** claim Annex F (F.1) conformance: `__STDC_IEC_559__` must not be predefined (profile change P1 and request R5b, section 3) |
 | F9 | NaNs | payloads are chosen at the producing operation within `Permitted`, and are preserved bit for bit by every copy, load, store, `memcpy`, cast to the same type, `-x`, `fabs` and the ABI |
 | F10 | Signed zeros | exact, as in IEEE 754. No folding or rewrite may change the sign of a zero |
@@ -55,7 +55,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F13 | Classifier | the compiler uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`). The trusted lifting has its own small rule, and the two are proved to agree. The complex slice extends both |
 | F14 | IR | `Sty.flt FFmt`. Arithmetic and demotion are *instructions* with a relational step, since they can produce a NaN. Comparisons and integer→float conversions are pure `Expr`s, and float→integer conversion is an `Expr` with an undefined case |
 | F15 | Selection | baseline SSE2, legacy encodings only: no AVX/VEX, no FMA, no x87, no packed memory operands, no constant pool |
-| F16 | Slice bounds | at most 6 INTEGER and 8 SSE arguments, counted per bank (the trusted boundary rules do; the intake and emission still count six in total, section 8); stack arguments come with the ABI slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected (no `%al` handling yet). Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
+| F16 | Slice bounds | at most 6 INTEGER and 8 SSE arguments, counted per bank (the trusted boundary rules do; the intake, emission and the checked link still count six in total, section 8); stack arguments come with the ABI slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected (no `%al` handling yet). Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
 
 ## 1. Where the dependencies stand
 
@@ -195,8 +195,9 @@ it is conforming: an implementation may always decline to contract.
   - C17 7.6.1p2 makes it undefined to test flags or to run under
     non-default modes while the pragma is off. So status flags are not
     observable to the unit.
-  - The frontend flags the floating operations in the scope of
-    `FENV_ACCESS ON` (`ExprNode.fenvAccess`). With floats, the intake
+  - The frontend flags some floating operations in the scope of
+    `FENV_ACCESS ON` (`ExprNode.fenvAccess`: arithmetic, comparisons,
+    conversions; not `-x`, `fabs` or a static initialiser). With floats, the intake
     refuses every file-scope `#pragma STDC FENV_ACCESS`, in any state,
     since an implicit truth test (`if (x)`) carries no flag
     (`Slice.fenvPragmas`, `slice.fenv`), and every pragma in a function
@@ -296,7 +297,8 @@ it is conforming: an implementation may always decline to contract.
       the environment supplies to a function no unit declares. That is
       a second explicit restriction ("the units do not call, through a
       pointer from the environment, an undeclared function on the
-      denylist"), also not `envBad`;
+      denylist"), also not `envBad`, and blocked by decision 72 until a
+      refusal or follow-up covers it;
     - **the intake** would reject a unit whose definitions *refer* to a
       function on the denylist: a call or an address taken, in a
       function body or a static initialiser (`[floats.fenv]`, a named,
@@ -348,8 +350,8 @@ enough, since the macro still tells source code otherwise. So:
   `docs/C-SEMANTICS.md` and independent of any macro, the IEEE 754
   operations of F.3: correctly rounded `+ - * /` and `sqrt`, comparisons,
   conversions between the floating types and from integers, overflow to
-  ±∞, division by zero, and invalid operations giving NaNs, except a `sqrt` domain error,
-  which has no step (`sqrtDomainError`) (each citing
+  ±∞, division by zero, and invalid operations giving NaNs, except that `__builtin_sqrt` with
+  `sqrtDomainError` has no step (each citing
   F.3 and IEEE 754-2019 as the source of the rule, not as a conformance
   claim). It does not adopt F.4;
 - `__STDC_IEC_559__` is **not** predefined, nor
@@ -384,8 +386,9 @@ enough, since the macro still tells source code otherwise. So:
   `__STDC_NO_ATOMICS__`; `Driver.Frontend.frontendMacros`:
   `__STDC_NO_COMPLEX__`, `__STDC_NO_THREADS__`). A user's `-D` or `-U`
   of any of these, or of `__STDC_IEC_559__` and the other macros
-  `stdc-predef.h` derives from them, is refused for C input
-  (`Driver.Frontend.profileMacroNames`): the host's `stdc-predef.h`
+  `stdc-predef.h` derives from them, is refused when compiling C input
+  (`Driver.Frontend.profileMacroNames`; not by `-E` or the
+  dependency-only modes): the host's `stdc-predef.h`
   would derive `__STDC_IEC_559__` again from an overridden
   `__GCC_IEC_559`, and the passes would diverge. The same host pass
   writes the dependency file and the `.i` of `-save-temps` beside a
@@ -405,7 +408,7 @@ enough, since the macro still tells source code otherwise. So:
 
 ## 4. NaNs and signed zeros
 
-**The rule (F3, F9).** For `+ - * /`, `sqrt` (without a domain error,
+**The rule (F3, F9).** For `+ - * /`, `__builtin_sqrt` (without
 `sqrtDomainError`) and conversions between
 the two formats, the source step chooses a result `r` with `Permitted op
 a b r`, using `lean-hardware-float`'s predicates in
@@ -566,9 +569,8 @@ but is not worth the proof.
 
 Valid rewrites:
 - folding any operation on constants with `eval`. Comparisons and
-  integer→float conversions are deterministic. **Except** `-x`, `fabs`
-  and same-format casts, which fold by section 4's exact rule (sign
-  flipped, sign cleared, the identity) even on a signalling NaN: the
+  integer→float conversions are deterministic. **Except** same-format
+  casts, which fold to the identity even on a signalling NaN: the
   raw evaluator `convertEval` (unlike the predicate) quiets a signalling NaN even when the formats
   are equal, while the emitted cast is no instruction, so folding with
   it could change bytes a later read observes (PLAN.md: bits are
@@ -622,7 +624,7 @@ on `x86_64_linux_ldbl64`).
   pattern. These are exactly the bytes of `encode (.int n false)`, so
   every bridge lemma about integer bytes applies unchanged.
 - **`Decode m (.flt f)`** gets one new rule, a copy of `Decode.int` that
-  builds `.f32`/`.f64` from `intOfBytes false`. Pointer fragments read
+  builds `.f32`/`.f64` from the bytes (`fltOfBytes`). Pointer fragments read
   through a float lvalue expose their blocks, as for an integer read
   (TS 6010: a non-pointer read of a pointer's representation). That is
   the conservative choice, consistent with `Decode.int`. Indeterminate
@@ -700,7 +702,9 @@ an exact and therefore valid upper bound).
   `double` parameters after emission succeeded. All seven uses (the
   five above, `foreignOf`'s arity and the link check) are replaced by
   one predicate, `AbiSig.fitsRegs sig := (int
-  slots ≤ 6) ∧ (SSE slots ≤ 8) ∧ every width ≤ 64`, defined once in
+  slots ≤ 6) ∧ (SSE slots ≤ 8) ∧ every slot, arguments and return,
+  is `AbiSlot.ok`` (an INTEGER slot of at most 64 bits, an SSE one of
+  32 or 64), defined once in
   `Target/X64/Open.lean` and used by `extOf`, both steps and `Boundary`.
   `ImageCheck.ForeignFn` carries the foreign function's `AbiSig` (its
   slot list, with the return slot) instead of a count, and the link
@@ -740,8 +744,9 @@ this.
 **Status (floats PR 2, the ABI at the target).** Landed:
 - `AbiVal.sse`, `AbiSlot`, `argVals`/`retVal` over the `%xmm` registers,
   `AbiSig.fitsRegs` in `extOf`, both boundary steps and `Boundary`
-  (the intake's `bounds.params` and emission's `callArgsOk` and
-  `unitChecks` still bound the total count by six);
+  (the intake's `bounds.params`, emission's `callArgsOk` and
+  `unitChecks`, and the checked link's `ForeignFn.arity` with
+  `LinkError.arity` still bound the total count by six);
 - `abiSlot` for the interface;
 - the TRUST.md premises of section 3;
 - `classify_scalar_agrees` (`VerifiedCC/Target/ClassifyAgree.lean`).
@@ -1510,8 +1515,11 @@ needs `gen_slice.py` features `+float` and `+double`, and a bump of
   initialisers, parameters, results and structure members (the intake
   refuses floating arrays outside structures and the floating builtins,
   section 9, so the first generator leaves them out, and with them
-  `fabs` and a `memcpy` from a floating object's address). Mixed int/float
-  expressions exercise every usual arithmetic conversion, `?:` with
+  `fabs`, a `memcpy` from a floating object's address and a static
+  initialiser with a free result, `slice.init`; the observations below
+  that use them are for a later generator). Mixed int/float
+  expressions exercise the usual arithmetic conversions the intake
+  admits, `?:` with
   float operands, float conditions in `if`/`while`/`&&`/`||`/`!`,
   compound assignment and `++`/`--` on floats, and the casts of section
   5 the intake admits (not `__int128`'s).
@@ -1574,14 +1582,15 @@ needs `gen_slice.py` features `+float` and `+double`, and a bump of
     observation itself, from what the generator emits with it:
     - *determined*: no *free* producer execution reaches it through
       data or control flow. A producer execution is free when its
-      result is not fixed by its operands: arithmetic, `sqrt` or a
+      result relation has more than one result: arithmetic, `sqrt` or a
       conversion between formats with a NaN result or a signalling-NaN
-      operand, or any producer with a free operand. A typed static initialiser that
+      operand. An operation on a free value is not a free producer, but
+      the freedom reaches what it computes. A typed static initialiser that
       evaluates such an operation (`static double x = 0.0/0.0;`) is a
       producer too. Freedom is decided **without the tested result**:
       from operands the generator emitted as constants, or else from
       the operands' values in a reference run, which are unique because
-      a free operand already makes the producer free; whether the
+      a free operand already makes the observation not determined; whether the
       result is a NaN is then a function of those operands. The tested
       compiler's anchor is used only for the membership and consistency
       checks, so a finite `a + b` miscompiled to a quiet NaN is
@@ -1625,8 +1634,8 @@ needs `gen_slice.py` features `+float` and `+double`, and a bump of
     `__builtin_sqrt` (the frontend's `Builtin.sqrt`, `Red.fltBuiltin`)
     leaves `errno` alone and, for every operand without a domain error,
     gives what the C view permits: the correctly rounded result of a
-    number, as `sqrtsd` does, and section 4's choices for a NaN. A domain error (a negative operand
-    other than `-0.0`, 7.12.7.5p2; the library function then sets
+    number, as `sqrtsd` does, and section 4's choices for a NaN. A domain error (`sqrtDomainError`: a negative
+    operand other than `-0.0`, 7.12.7.5p2; the library function then sets
     `errno` if `math_errhandling & MATH_ERRNO`, 7.12.1p2) is outside the
     semantics
     (`docs/C-SEMANTICS.md`, *Floating builtins*). So the reference may
@@ -1635,7 +1644,7 @@ needs `gen_slice.py` features `+float` and `+double`, and a bump of
     operand is outside the comparison domain: its NaN is not a
     required result. Calls of the C library's `sqrt` are tested
     separately, as external calls under their contract;
-  - the frontend interpreter, once repinned after #41.
+  - the frontend interpreter.
 - **Corpora:**
   - c-testsuite's floating-point programs;
   - `lean-c-frontend`'s float programs (`tests/emitc/progs`);
@@ -1653,10 +1662,11 @@ needs `gen_slice.py` features `+float` and `+double`, and a bump of
   for the interpreter's evaluation order, every choice along the run was
   forced, so every permitted execution in that order produces the same
   output, and the interpreter's all-orders exploration covers the
-  orders. The interpreter does not report this yet (request R8). Until
-  it does, and for every run in which a free producer does execute, a
-  corpus program that performs floating-point operations is reported as
-  **inconclusive**, not compared exactly. Programs with no
+  orders. The pinned interpreter reports this (`floating: forced` or
+  `floating: free`; R8), conservatively: an exact `-x` of a signalling
+  NaN counts as free. Until the harness reads the report, and for every
+  run reported free, a corpus program that performs floating-point
+  operations is reported as **inconclusive**, not compared exactly. Programs with no
   floating-point operation (decided on the frontend's AST) are compared
   as before.
 
@@ -1764,7 +1774,7 @@ gets stuck on finite rational arithmetic).
    arguments (section 8), and MXCSR becomes a trust assumption
    (section 3).
 4. **The frontend ignores `#pragma STDC FENV_ACCESS ON`** (R5). (Since
-   resolved: it flags the operations in its scope, and the intake
+   resolved: it flags some operations in its scope, and the intake
    refuses the pragma; section 3.)
 5. **The frontend predefines `__STDC_IEC_559__` 1** (`Predefined.lean`)
    while PROFILE.md keeps ordinary C's undefined float→integer overflow
@@ -2042,6 +2052,7 @@ Title: `[from lean-verified-c-compiler] Do not predefine __STDC_IEC_559__ in the
 > This is AI-generated (Claude Code).
 
 **R7, to `kim-em/lean-verified-asm` (Kraken fork).** Only if needed.
+(Settled: superseded by the landed repins, which share `hardwarefloat`.)
 Title: `[from lean-verified-c-compiler] Kraken integration on a lean-hardware-float revision the frontend can share`
 
 > **From:** `lean-verified-c-compiler`. It blocks our repin of
@@ -2059,7 +2070,8 @@ Title: `[from lean-verified-c-compiler] Kraken integration on a lean-hardware-fl
 >
 > This is AI-generated (Claude Code).
 
-**R8, to `kim-em/lean-c-frontend`.**
+**R8, to `kim-em/lean-c-frontend`.** (Settled: the pinned interpreter
+reports it, `floating: forced`/`free`, counting an exact `-sNaN` as free.)
 Title: `[from lean-verified-c-compiler] Interpreter: report whether a run executed a floating operation with a free result`
 
 > **From:** `lean-verified-c-compiler`. It blocks the exact comparison
@@ -2092,8 +2104,7 @@ it to be closed.
   Annex F macro, or F.4's unspecified value with it?** The two go
   together: with `__STDC_IEC_559__` defined, F.1 makes F.4 govern.
   **Resolved: UB, and no Annex F claim** (section 3: profile change P1;
-  `docs/PROFILE.md`), listed under
-  *Restrictions* in `docs/C-SEMANTICS.md` with both citations:
+  `docs/PROFILE.md`; `docs/C-SEMANTICS.md`, *Floating point*):
   - the frontend interpreter already reports it as UB, so its soundness
     proof needs no change;
   - Cerberus agrees (UB017);
