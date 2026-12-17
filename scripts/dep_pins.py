@@ -406,10 +406,22 @@ def vcs_problems(name, d):
     return []
 
 
+def alternates_problems(name, d):
+    """Objects borrowed from another repository: Lake would find the pin
+    there and fetch nothing from origin."""
+    for f in ("objects/info/alternates", "objects/info/http-alternates"):
+        rc, path = git(d, "rev-parse", "--git-path", f)
+        full = os.path.join(d, path)
+        if rc != 0 or (os.path.lexists(full) and (not os.path.isfile(full) or os.path.getsize(full) > 0)):
+            return [f"{name}: the checkout borrows objects from another repository ({f})"]
+    return []
+
+
 def cached_problems(name, d, url):
     """Before the build, an existing checkout (a restored cache): Lake
     fetches into it with its own git configuration."""
-    return rewrite_problems(name, d, url) + promisor_problems(name, d) + replace_problems(name, d) + vcs_problems(name, d)
+    return rewrite_problems(name, d, url) + promisor_problems(name, d) + replace_problems(name, d) + vcs_problems(name, d) \
+        + alternates_problems(name, d)
 
 
 def check_checkout(name, d, rev, url, at_pin=True):
@@ -514,6 +526,8 @@ def check(root, checkouts=True, tests_dir=False):
     for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE"):
         if k in os.environ:
             problems.append(f"{k} is set: Lake's git would use it, where this check reads each checkout's own repository")
+    if os.environ.get("GIT_DEFAULT_HASH", "sha1") != "sha1":
+        problems.append("GIT_DEFAULT_HASH is set: a new checkout would not be a SHA-1 repository, as the locks are")
     if os.environ.get("GIT_REPLACE_REF_BASE", "refs/replace/") != "refs/replace/":
         problems.append("GIT_REPLACE_REF_BASE is set: git would take replacement commits from another namespace")
     for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"):
@@ -566,7 +580,8 @@ def check(root, checkouts=True, tests_dir=False):
         # One checkout per package, as spelled: not a link to another
         # package's (Lake would move it to the other pin).
         dd = os.path.join(root, pkgs_dir, name)
-        if os.path.islink(dd) or (os.path.lexists(dd) and os.path.realpath(dd) in real_seen):
+        parts = [x for x in os.path.join(pkgs_dir, name).split("/") if x not in ("", ".")]
+        if any(os.path.islink(os.path.join(root, *parts[:i + 1])) for i in range(len(parts))) or (os.path.lexists(dd) and os.path.realpath(dd) in real_seen):
             problems.append(f"{name}: {os.path.join(pkgs_dir, name)} is a link, or the checkout of another package too")
             continue
         if os.path.lexists(dd):
@@ -623,8 +638,10 @@ def check(root, checkouts=True, tests_dir=False):
                     # The pin's tree, when the checkout has it (without a
                     # fetch; otherwise Lake fetches it, as for a fresh
                     # clone): what Lake will load after checking it out.
-                    pin_tree = tracked if at_pin else \
-                        (tree_entries(d, rev) if git(d, "cat-file", "-t", rev)[1] == "commit" else None)
+                    rc, kind = git(d, "cat-file", "-t", rev)
+                    if rc == 0 and kind != "commit":
+                        problems.append(f"{name}: the locked {rev} is not a commit (a {kind})")
+                    pin_tree = tracked if at_pin else (tree_entries(d, rev) if kind == "commit" else None)
                     if pin_tree is not None:
                         problems += pin_tree_problems(name, pin_tree, cfg)
                     for cand in [sel] if ext or at_pin else [cfg + ".lean", cfg + ".toml"]:
@@ -648,6 +665,11 @@ def check(root, checkouts=True, tests_dir=False):
                     if rc != 0:
                         problems.append(f"{name}: git init failed, so the URL a fresh checkout fetches from is unknown")
                         continue
+                    # Lake's repository takes the format git defaults to; the
+                    # locks are SHA-1 commits.
+                    rc, fmt = git(fresh, "rev-parse", "--show-object-format")
+                    if rc != 0 or fmt != "sha1":
+                        problems.append(f"{name}: a new repository would use the object format {fmt!r}, where the lock is a SHA-1 commit")
                     rc, _ = git(fresh, "remote", "add", "origin", url)
                     if rc != 0:
                         problems.append(f"{name}: git remote add origin fails in a new repository (does the init template define origin?)")
@@ -843,7 +865,7 @@ def main(argv):
 def selftest():
     """Each check, on a scratch root with one git package. The checks run
     without the host's global and system git configuration."""
-    isolated = ("LAKE_PKG_URL_MAP", "GIT_TEMPLATE_DIR", "GIT_REPLACE_REF_BASE") + ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE")
+    isolated = ("LAKE_PKG_URL_MAP", "GIT_TEMPLATE_DIR", "GIT_REPLACE_REF_BASE", "GIT_DEFAULT_HASH") + ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE")
     saved = {k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG") or k in isolated}
     for k in saved:
         del os.environ[k]
@@ -1194,6 +1216,28 @@ def selftest_cases():
         os.symlink(pkg + ".away", pkg)
         expect_source_only("refuses a package directory that is a link", "is a link")
         os.remove(pkg)
+        pkgs = os.path.join(root, ".lake", "packages")
+        os.rename(pkgs, pkgs + ".real")
+        os.symlink(pkgs + ".real", pkgs)
+        os.rename(pkgs + ".real/Dep.away", pkgs + ".real/Dep")
+        expect_source_only("refuses a packages directory that is a link", "is a link")
+        os.rename(pkgs + ".real/Dep", pkgs + ".real/Dep.away")
+        os.remove(pkgs)
+        os.rename(pkgs + ".real", pkgs)
+        for k, v, want in (("GIT_DEFAULT_HASH", "sha256", "GIT_DEFAULT_HASH is set"),):
+            os.environ[k] = v
+            try:
+                expect_source_only(f"refuses {k}={v}", want)
+            finally:
+                del os.environ[k]
+        os.environ["GIT_CONFIG_COUNT"] = "1"
+        os.environ["GIT_CONFIG_KEY_0"] = "init.defaultObjectFormat"
+        os.environ["GIT_CONFIG_VALUE_0"] = "sha256"
+        try:
+            expect_source_only("refuses a SHA-256 default for a fresh checkout", "object format 'sha256'")
+        finally:
+            for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+                del os.environ[k]
         with open(pkg, "w") as fh:
             fh.write("x")
         expect_source_only("refuses a file where the package directory goes", "is not a directory")
@@ -1411,6 +1455,23 @@ def selftest_cases():
         print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a rewrite in an existing checkout's configuration" + ("" if ok else f" (got {got})"))
         fails += not ok
         g("config", "--remove-section", "url./var/tmp/local/")
+        alt = os.path.join(pkg, git(pkg, "rev-parse", "--git-path", "objects/info/alternates")[1])
+        with open(alt, "w") as fh:
+            fh.write("/var/tmp/elsewhere/objects\n")
+        expect("a checkout borrowing objects (alternates) fails", root, "borrows objects")
+        got = check(root, checkouts=False)
+        ok = any("borrows objects" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a cached checkout's alternates" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        os.remove(alt)
+        g("tag", "-a", "-m", "t", "annot2", pinned)
+        write(git(pkg, "rev-parse", "annot2")[1])
+        got = check(root, checkouts=False)
+        ok = any("is not a commit (a tag)" in x for x in got)
+        print(f"{'PASS' if ok else 'FAIL'} dep-pins selftest: --source-only refuses a lock that is a tag in the cached checkout" + ("" if ok else f" (got {got})"))
+        fails += not ok
+        g("tag", "-d", "annot2")
+        write(new)
         g("config", "remote.origin.vcs", "helper")
         expect("a remote helper for origin fails", root, "remote.origin.vcs")
         got = check(root, checkouts=False)
