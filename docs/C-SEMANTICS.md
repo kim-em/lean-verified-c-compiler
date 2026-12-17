@@ -2704,7 +2704,8 @@ is sequenced before every access after the call (6.5.2.2p10, 5.1.2.3p3):
 with `x = y = 0` and `pick()` returning `x ? &x : &y`, `*pick() += (x =
 1, v, 1)`, `(*pick() += v) + (x = 1)` and `(p = pick(), *p += v) + (x =
 1)` are defined in C17, and undefined here when `pick` runs after `x =
-1` and returns `&x`. *Less defined than C17 (6.5.2.2p10, 6.5p2): kept
+1` and returns `&x`; so is `(x = 1) + (peek() && x)` with `peek()`
+returning `x`. *Less defined than C17 (6.5.2.2p10, 6.5p2): kept
 out by* `slice.call-order` (tests/intake/reject/call-order.c). A call's return also marks, as
 settled by it, the evaluated first operand of every sequenced operator
 on the path from the root of the full expression to the call whose
@@ -8635,17 +8636,22 @@ over-approximation, and refuses more than the programs it is for:
   object whose address the function never takes (*Known imprecisions*,
   *Callee-like builtins and deferred read-modify-write stores*). Test:
   tests/intake/reject/builtin-rmw.c.
-* `[slice.call-order]`: a full expression with a call, a write other
-  than at its root, and a dereference of a pointer that a call in it
-  computes (`*pick()`, `pick()->m`, `a[f()]`) or that a variable
-  written in it holds (`(p = pick(), *p += v)`), when the write and the
-  dereferenced access may be to one object without a type mismatch (the
-  same size, or a character access, or a size the check does not know).
+* `[slice.call-order]`: a full expression with a call or a builtin, a
+  write other than at its root, and an access sequenced after a call in
+  it that may meet the write: one through a pointer a call computes
+  (`*pick()`, `pick()->m`, `a[f()]`, `*(__builtin_memcpy(...), p)`), or
+  one in the second operand of `&&`, `||` or `,`, or an arm of `?:`,
+  whose first operand has a call (`(p = pick(), *p += v) + (x = 1)`,
+  `(x = 1) + (peek() && x)`). Two accesses may meet unless one names an
+  automatic object whose address the function never takes (no call can
+  depend on it, so C17 has the undefined order too), they name two
+  different variables, or their sizes cannot alias (`Slice.mayMeet`).
   Accesses settled by a call are checked against later ones as
-  unsequenced (*Unsequenced accesses*, `byCall`), so `*pick() += (x = 1, 1)` is
-  undefined here when `pick` returns `&x` after `x = 1`, where C17
+  unsequenced (*Unsequenced accesses*, `byCall`), so `*pick() += (x = 1,
+  1)` is undefined here when `pick` returns `&x` after `x = 1`, where C17
   orders `x = 1` before the call's body and the compound assignment
-  after it. `buf[n++] = getc(fp)` and `q += *idp(q++)` stay in. Test:
+  after it. `buf[n++] = getc(fp)`, `q += *idp(q++)` and `(c = getc(fp))
+  != EOF && n < max` with automatic `c` and `n` stay in. Test:
   tests/intake/reject/call-order.c.
 
 The regression tests are in tests/lean/StructsTests.lean (the
@@ -9450,7 +9456,7 @@ checked for compatibility (*Type compatibility*).
   `volAbove`, and they have no rule. The intake refuses volatile
   structures and unions, so no compiled program has such an
   initialiser. The fix, a PR of its own, is for `initStore` and
-  `initZero` to take the inherited qualifier. *Less defined than C17 (6.7.3p7): kept out by* `slice.type` (tests/intake/reject/volatile.c, struct-volatile-member.c).
+  `initZero` to take the inherited qualifier. *Less defined than C17 (6.7.3p7): kept out by* `slice.type` (tests/intake/reject/volatile.c, struct-volatile-member.c, volatile-struct-init.c; issue #289).
 * A conversion from `void *` is not checked for alignment, and a pointer
   to `T` not aligned for `T` (only an implementation-defined integer
   conversion or bytes make one) converted to a pointer to another

@@ -634,6 +634,15 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "int get(void); int *pick(void);
   int f(int *q) { int buf[4]; int n = 0; buf[n++] = get(); *pick() = get(); q += *pick(); return n; }" == some []
 #guard ids? "int *idp(int *); int f(int *q) { q += *idp(q++); return *q; }" == some []
+-- An access after a call by a sequence point, or through a builtin's
+-- result (Codex round 3 of PR #279).
+#guard ids? "int x; int peek(void); int f(void) { return (x = 1) + (peek() && x); }" ==
+  some ["slice.call-order"]
+#guard ids? "int t, x, y; int f(void) { return (x = 1) + *(__builtin_memcpy(&t, &x, sizeof x), t ? &x : &y); }" ==
+  some ["slice.call-order"]
+-- Automatic objects whose address is never taken stay in.
+#guard ids? "int getc2(void); int f(int max) { int c, n = 0; while ((c = getc2()) != -1 && n < max) n++; return (n = 1) + (getc2() && n); }" ==
+  some []
 
 def gU : Expr := .mk (.var (.global "g")) (compTy 11) .lvalue pos0
 def gM : Expr := .mk (.member gU 11 0) intTy .lvalue pos0
@@ -731,14 +740,21 @@ def pickE : Expr :=
       pos0) #[] (.mk ptrQ [] false true)) ptrQ .rvalue pos0
 def starPick : Expr := .mk (.deref pickE false) intTy .lvalue pos0
 def xG : Expr := .mk (.var (.global "x")) intTy .lvalue pos0
-def pL : Expr := .mk (.var (.local "p")) ptrQ .lvalue pos0
+def pG : Expr := .mk (.var (.global "p")) ptrQ .lvalue pos0
+def nL : Expr := .mk (.var (.local "n")) intTy .lvalue pos0
 
 /-- `(*pick() = 1) + (x = 1)` is refused (`Slice.fullChecks`); `*pick() =
-1` alone, and `*pick() + (p = pick())` with `p` a pointer, are not. -/
+1` alone, `*pick() + (p = pick())` with `p` a pointer, and `*pick() + (n
+= 1)` with `n` an automatic object whose address is not taken,
+are not; `(x = 1) + (pick(), x)` is. -/
 theorem d72_call_order :
     rejIds (Slice.fullChecks cs [] (addI (asg starPick one) (asg xG one))) = ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs [] (asg starPick one)) = [] ∧
-      rejIds (Slice.fullChecks cs [] (addI (rv starPick) (rv (asg pL pickE)))) = [] := by
+      rejIds (Slice.fullChecks cs [] (addI (rv starPick) (rv (asg pG pickE)))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (rv starPick) (asg nL one))) = [] ∧
+      rejIds (Slice.fullChecks cs ["n"] (addI (rv starPick) (asg nL one))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addI (asg xG one) (.mk (.comma pickE (rv xG)) intTy .rvalue pos0))) =
+        ["slice.call-order"] := by
   decide +kernel
 
 end VerifiedCC.StructsTests
