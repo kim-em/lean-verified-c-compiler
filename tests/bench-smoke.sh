@@ -822,7 +822,9 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
     && [ "$(tr '\n' ' ' < "$cb/hang.log")" = "start a.c end a.c start a.c end a.c start b.c end b.c start b.c start slice-1.c end slice-1.c start slice-1.c end slice-1.c start ctl-1.c end ctl-1.c start ctl-1.c end ctl-1.c " ] \
     && [ "$(sed 1d "$cb/hang.tsv" | cut -f1-4 | tr '\t\n' ': ')" = "gen/ctl-1.c:ok:1:5 gen/slice-1.c:ok:1:5 tests/a.c:ok:1:5 tests/sub/b.c:failed:-:- TOTAL(3 ok):-:3:15 " ] \
     && [ "$(grep $'^tests/sub/b.c\t' "$cb/hang.tsv")" = "$(printf 'tests/sub/b.c\tfailed\t-\t-\t-')" ] \
-    && awk -F'\t' '$2 == "ok" { w += $5 } /^TOTAL/ { t = $5 } END { exit !(w > 0 && t == w) }' "$cb/hang.tsv" \
+    && awk -F'\t' 'NR == 1 { if ($0 != "file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns") bad = 1; next }
+         NF != 5 { bad = 1 } $2 == "ok" { if ($5 !~ /^[1-9][0-9]*$/) bad = 1; w += $5 } /^TOTAL/ { t = $5 }
+         END { exit !(!bad && w > 0 && t == w) }' "$cb/hang.tsv" \
     && [ "$(grep '^== ' "$cb/hang.err")" = "== tests/sub/b.c: lean-cc timed out (--timeout 2)" ] \
     && pass "codegen-baseline: a compilation past --timeout (a second repetition, after completed ones) times out, fails its row, and the run goes on" \
     || fail "codegen-baseline with --timeout 2 and a 10 s second repetition (rc=$rc): $(tr '\n' ' ' < "$cb/hang.log")"
@@ -831,11 +833,11 @@ cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", 
   for x in 124 137; do
     stub "exit$x" "exit $x"
     rc=0; cbrun "exit$x" --seeds 0 --reps 1 --out "$cb/exit$x.tsv" 2> "$cb/exit$x.err" || rc=$?
-    [ $rc -eq 1 ] && [ "$(sed 1d "$cb/exit$x.tsv" | tr '\t\n' ': ')" = "tests/a.c:failed:-:-:- tests/sub/b.c:failed:-:-:- TOTAL(0 ok):-:0:0:0 " ] \
+    [ $rc -eq 1 ] && [ "$(cat "$cb/exit$x.tsv")" = "$(printf 'file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns\ntests/a.c\tfailed\t-\t-\t-\ntests/sub/b.c\tfailed\t-\t-\t-\nTOTAL(0 ok)\t-\t0\t0\t0')" ] \
       && [ "$(grep '^== ' "$cb/exit$x.err")" = "$(printf '== tests/a.c: lean-cc exited %s\n== tests/sub/b.c: lean-cc exited %s' $x $x)" ] \
       && ! has 'timed out' < "$cb/exit$x.err" \
       && pass "codegen-baseline: a compiler exiting $x is a failure, not a timeout" \
-      || fail "codegen-baseline took a compiler's exit $x for a timeout (rc=$rc)"
+      || fail "codegen-baseline with a compiler exiting $x (rc=$rc): $(tr '\t\n' '  ' < "$cb/exit$x.tsv") / $(grep '^== ' "$cb/exit$x.err" | tr '\n' ' ')"
   done
   # The wall column: a compiler that takes 0.3 s with a 5 ns compileUnit
   # pass; each row's wall time reflects the delay, the total sums them.
@@ -878,10 +880,10 @@ PY
   */gen/*) exit 3 ;;
 esac
 cp '$cb/tiny.o' \"\$o\"; echo '{\"passes\": [{\"pass\": \"compileUnit:select\", \"ns\": 5}]}' > \"\$r\""
-  rc=0; cbrun genmark --seeds 1 --reps 1 --out "$cb/genmark.tsv" 2> /dev/null <<< 'the script'"'"'s own input' || rc=$?
+  rc=0; cbrun genmark --seeds 1 --reps 1 --out "$cb/genmark.tsv" 2> "$cb/genmark.err" <<< 'the script'"'"'s own input' || rc=$?
   [ $rc -eq 0 ] && [ "$(grep -c '^gen/.*	ok	' "$cb/genmark.tsv")" -eq 2 ] \
     && pass "codegen-baseline: the generated programs come from the corpus's own generator, with each variant's arguments and an empty stdin" \
-    || fail "codegen-baseline did not use the corpus's generator (rc=$rc)"
+    || fail "codegen-baseline did not use the corpus's generator, or gave it input (rc=$rc): $(tail -n 2 "$cb/genmark.err")"
   # A generator that fails (here for the control-flow variant, after
   # writing part of a program) stops the run, exit 2, no table: the
   # program an earlier run left at the stable path is not measured.
