@@ -12135,6 +12135,21 @@ MUTATIONS += [
          file=ABI,
          hunks=[('      pure (leBytes x p.size ++ r)', '      pure (leBytes x w ++ r)')],
          test=(ABI_TESTS, "argsAt_float")),
+    dict(id="m50-abity-8",
+         what='abiTy: an 8-bit value has no ABI type',
+         file=ABI,
+         hunks=[('if w = 8 then some (.scalar (.int .b1 false))', 'if w = 8 then none')],
+         test=(ABI_TESTS, "argsAt_narrow")),
+    dict(id="m50-abity-16",
+         what='abiTy: a 16-bit value has no ABI type',
+         file=ABI,
+         hunks=[('else if w = 16 then some (.scalar (.int .b2 false))', 'else if w = 16 then none')],
+         test=(ABI_TESTS, "argsAt_narrow")),
+    dict(id="m50-sig-float-none",
+         what='abiScalar: no floating type is a scalar of the slice',
+         file=ABI_DOM,
+         hunks=[('  | .float k => (abiFmt T k).isSome', '  | .float k => false')],
+         test=(ABI_TESTS, "sigCovered_float_in")),
 ]
 
 if __name__ == "__main__":

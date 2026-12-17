@@ -4554,8 +4554,8 @@ The definitions of `Target/X64/Abi.lean` (`InWindow`, `ArgsAt`, `AlOk`,
 (`abiScalar`, `SigCovered`; docs/design/ABI-MATCH.md, section 4), tested
 directly by `VerifiedCC/Target/AbiTests.lean`, which imports only them.
 Each mutant was run once (`scripts/mutation_check.py -j 4`, without the
-artifact cache) and killed by the named test. The last twenty-one rows
-were added after Codex's first to third reviews of PR #260;
+artifact cache) and killed by the named test. The last twenty-four rows
+were added after Codex's first to fourth reviews of PR #260;
 `m50-inwindow` was retargeted after the second, and `m50-sig-variadic`
 rewritten after the third (when `SigCovered` began to require a
 prototype for a call in).
@@ -4609,3 +4609,6 @@ prototype for a call in).
 | `m50-inwindow-start` | Target/X64/Abi | InWindow: a stack argument need only start below the window's end | Target/AbiTests `not_argsAt_stack_crossing` | not measured |
 | `m50-regval-rcx` | Target/X64/Abi | regVal: %rcx is read as %r8 | Target/AbiTests `argsAt_stack` | not measured |
 | `m50-piece-size` | Target/X64/Abi | piecesBytes: a piece is its whole register, not its size | Target/AbiTests `argsAt_float` | not measured |
+| `m50-abity-8` | Target/X64/Abi | abiTy: an 8-bit value has no ABI type | Target/AbiTests `argsAt_narrow` | not measured |
+| `m50-abity-16` | Target/X64/Abi | abiTy: a 16-bit value has no ABI type | Target/AbiTests `argsAt_narrow` | not measured |
+| `m50-sig-float-none` | C/AbiDomain | abiScalar: no floating type is a scalar of the slice | Target/AbiTests `sigCovered_float_in` | not measured |

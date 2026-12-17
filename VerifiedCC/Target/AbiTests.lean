@@ -43,6 +43,21 @@ theorem not_argsAt_swapped : ¬ ArgsAt [.mk 64 5, .mk 32 7] (md 7 5 0 0x1000) 0x
   have := (h 0 _ _ rfl rfl).2
   revert this; decide
 
+/-- A `char` and a `short` argument are the low 8 and 16 bits of `%rdi`
+and `%rsi`, whatever is above them. -/
+theorem argsAt_narrow : ArgsAt [.mk 8 0x34, .mk 16 0x1234] (md 0xFF34 0xABCD1234 0 0x1000) 0x1008 := by
+  refine ⟨_, rfl, by decide, ?_⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha => cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | _ + 2, hv, _ => simp at hv
+
+/-- A `char` result is the low 8 bits of `%rax`. -/
+theorem retAt_char : RetAt (some (.mk 8 0x01)) { regs := { rax := 0xFF01 } } := by
+  refine ⟨_, rfl, ?_⟩
+  rw [show retLocOf (some (.scalar (.int .b1 false))) = .regs [⟨.gpr .rax, 0, 1⟩] from by decide]
+  decide
+
 /-- A `float` argument is the low 32 bits of `%xmm0`, whatever is above
 them. -/
 theorem argsAt_float : ArgsAt [.sse 32 0x3F800000] (md 0 0 0 0x1000 0xDEADBEEF3F800000) 0x1008 := by
@@ -160,6 +175,9 @@ theorem stack7 : memBytes stk 0x1008 8 = some (valBytes (.mk 64 0x100F0E0D0C0B0A
 theorem stack8 : memBytes stk 0x1010 8 = some (valBytes (.mk 64 0x1817161514131211)) := by
   rw [stack_slot _ (by omega)]; decide
 
+theorem stack9 : memBytes stk 0x1018 8 = some (valBytes (.mk 64 0x201F1E1D1C1B1A19)) := by
+  rw [stack_slot _ (by omega)]; decide
+
 theorem stack_slot16 (a : Nat) (h : 0x1000 ≤ a ∧ a + 16 ≤ 0x1028) :
     memBytes stk a 16 = some ((List.range 16).map fun i => BitVec.ofNat 8 (a + i - 0x1000 + 1)) := by
   rw [memBytes, show List.range 16 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] from rfl]
@@ -274,6 +292,11 @@ theorem argsAt_mixed : ArgsAt mixed mixedMd 0x1028 := by
 /-- `%al = 8` bounds them: only eight are in vector registers. -/
 theorem alOk_mixed : AlOk mixed mixedMd := ⟨_, rfl, by decide, by decide⟩
 
+/-- `%al = 7` undercounts the eight vector registers they take. -/
+theorem not_alOk_mixed_seven : ¬ AlOk mixed { mixedMd with regs := { mixedMd.regs with rax := 7 } } := by
+  rintro ⟨tys, htys, h, -⟩
+  cases htys; revert h; decide
+
 /-! ## `%al` -/
 
 /-- `%al = 0` bounds the vector registers of an all-INTEGER call. -/
@@ -362,6 +385,36 @@ theorem not_abiMatch_callOut_args : ¬ AbiMatch X (.extCall "f" [.mk 64 5]) (.ca
   cases htys
   have := (h 0 _ _ rfl rfl).2
   revert this; decide
+
+/-- A call out with eight `long`s, the last two in the stack slots above
+the return address, `%rsp + 8` aligned. -/
+def eightB : List AbiVal := [.mk 64 5, .mk 64 7, .mk 64 3, .mk 64 4, .mk 64 6, .mk 64 8,
+  .mk 64 0x1817161514131211, .mk 64 0x201F1E1D1C1B1A19]
+
+def callMd : MachineData := { stkMd with regs := { stkMd.regs with rsp := 0x1008 } }
+
+theorem abiMatch_callOut_stack : AbiMatch X (.extCall "f" eightB) (.callOut 0x2000 callMd 0x1028) := by
+  refine ⟨rfl, ⟨_, rfl, by decide, ?_⟩, ⟨_, rfl, by decide, by decide⟩, rfl, by decide⟩
+  intro i v a hv ha
+  match i, hv, ha with
+  | 0, hv, ha | 1, hv, ha | 2, hv, ha | 3, hv, ha | 4, hv, ha | 5, hv, ha =>
+    cases hv; cases ha; exact ⟨trivial, by decide⟩
+  | 6, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack8⟩
+  | 7, hv, ha =>
+    cases hv; cases ha
+    exact ⟨by dsimp only [InWindow]; decide, stack9⟩
+  | _ + 8, hv, _ => simp [eightB] at hv
+
+/-- ... and not if a spilled argument's byte differs. -/
+theorem not_abiMatch_callOut_stack_byte :
+    ¬ AbiMatch X (.extCall "f" (eightB.set 7 (.mk 64 0x201F1E1D1C1B1A18))) (.callOut 0x2000 callMd 0x1028) := by
+  rintro ⟨-, ⟨tys, htys, -, h⟩, -⟩
+  cases htys
+  have := (h 7 _ _ rfl rfl).2
+  change memBytes stk 0x1018 8 = _ at this
+  rw [stack9] at this; revert this; decide
 
 /-- A call out passing a `double` with `%al = 0` does not match. -/
 theorem not_abiMatch_callOut_al :
@@ -538,6 +591,16 @@ theorem evMatch_skip_then_vol :
   rintro ⟨r, hr, -, -, h1, h2⟩
   simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
 
+/-- An instruction's ordinary accesses are no C event; an observable
+machine event is never none. -/
+theorem evMatch_ordinary : EvMatch X (.mem [.read 0x5000 [7]]) [] := by
+  refine .mem (.skip ?_ .nil)
+  rintro ⟨r, hr, -, -, h1, h2⟩
+  simp [X] at hr; subst hr; simp [Access.addr] at h1 h2
+
+theorem not_evMatch_callOut_empty : ¬ EvMatch X (.callOut 0x2000 (md 0 0 0 0x1008) 0x2000) [] := by
+  intro h; cases h
+
 /-! ## The domain -/
 
 open CFrontend.Ast in
@@ -600,5 +663,12 @@ open CFrontend.Ast in
 theorem not_sigCovered_bits :
     SigCovered .outbound CFrontend.Target.x86_64_linux #[]
       (.mk (.ofType .void) [.ofType (.int (.bits false 40))] false true) = false := by decide
+
+open CFrontend.Ast in
+/-- `double f(float)` is covered, both ways. -/
+def fdTy : FunType := .mk (.ofType (.float .double)) [.ofType (.float .float)] false true
+
+theorem sigCovered_float_out : SigCovered .outbound CFrontend.Target.x86_64_linux #[] fdTy = true := by decide
+theorem sigCovered_float_in : SigCovered .inbound CFrontend.Target.x86_64_linux #[] fdTy = true := by decide
 
 end VerifiedCC.Target.AbiTests
