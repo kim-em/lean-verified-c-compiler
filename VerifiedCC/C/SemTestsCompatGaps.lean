@@ -38,9 +38,9 @@ compatibility*).
   *` for `typedef int AI __attribute__((aligned(8)))` are compatible,
   `AI *` and `const int *` not (`compat_aligned_typedef`), also as a
   structure member's type (`compat_aligned_member`) and at the top level
-  of an object's declarations: `AI g;` links with `extern int g;`
-  (`aligned_typedef_links`), not with `extern const int g;`
-  (`aligned_typedef_const_unlinkable`).
+  of an object's declarations: the definition `AI g;` links with a
+  declaration of `g` as `int` (`aligned_typedef_links`), not as `const
+  int` (`aligned_typedef_const_unlinkable`).
 * A structure ending in a flexible array member is compatible with the
   same ending in `char data[1]` when their layouts agree
   (`compat_flexible`); `struct { char tag; char data[]; }` has size 1
@@ -238,16 +238,16 @@ theorem compat_aligned_typedef :
   ⟨Linked.compatTy_none (by decide), Linked.compatTy_none (by decide), not_compatIn (fun _ => rfl),
     not_compatIn (fun _ => rfl)⟩
 
-/-- `AI g;` (a tentative definition, aligned to 8) in unit 0, `extern int
-g;` in unit 1 (aligned to 4, which divides 8), and `extern const int
-g;` in unit 2. -/
+/-- `AI g;` (a tentative definition, aligned to 8) in unit 0, a
+declaration of `g` as `int` in unit 1 (aligned to 4, which divides 8),
+and as `const int` in unit 2. -/
 def gAI : GlobalVar := { SemTests.gv "g" .external .tentative with type := aiTy, align := 8 }
 def gInt (q : Quals) : GlobalVar := { SemTests.gv "g" .external .declaration with type := .mk (.int .int) q none }
 
 def LG : Linked := { target := T, units := [{ P with globals := #[gAI] }, { P with globals := #[gInt {}] }] }
 def LGc : Linked := { target := T, units := [{ P with globals := #[gAI] }, { P with globals := #[gInt { const := true }] }] }
 
-/-- **`AI g;` and `extern int g;` link** (`Linked.WF.sameObjType`
+/-- **`AI g;` and a declaration of `g` as `int` link** (`Linked.WF.sameObjType`
 compares the C qualifiers, `Quals.cvr`; `alignDef` the alignments), as
 GCC has them. -/
 theorem aligned_typedef_links : LG.WF := by
@@ -278,7 +278,7 @@ theorem aligned_typedef_links : LG.WF := by
     (intro i hi; simp [gAI, SemTests.gv] at hi) |
     (intro i sym off hm; simp_all [gAI, SemTests.gv])
 
-/-- **`AI g;` and `extern const int g;` do not**: `const` is a
+/-- **`AI g;` and a declaration of `g` as `const int` do not**: `const` is a
 qualifier (6.7.3p10). -/
 theorem aligned_typedef_const_unlinkable : ¬ LGc.WF := by
   intro hwf

@@ -2052,20 +2052,20 @@ theorem link_compat_c17 : True := by
   -- compatible integer type in a union, reordered too (`scalarTyKey`
   -- keys a complete enumerated type by that type): `wfCore` accepts
   -- both orders; the full check still refuses the enumerated member.
-  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; extern union U u;",
-    "union U { int a; unsigned : 0; long b; } u;"]) (some (true, false))
-  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; extern union U u;",
-    "union U { long b; unsigned : 0; int a; } u;"]) (some (true, false))
-  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; extern union U u;",
-    "union U { long b; int : 0; int a; } u;"]) (some (false, false))
+  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { int a; unsigned : 0; long b; }; union U *get(void) { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { long b; unsigned : 0; int a; }; union U *get(void) { return 0; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { A }; union U { int a; enum E : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "union U { long b; int : 0; int a; }; union U *get(void) { return 0; }"]) (some (false, false))
   -- A remaining incompleteness of the sound check (docs/C-SEMANTICS.md,
   -- *Type compatibility*): with `enum E : 0` and `enum F : 0` against
   -- `unsigned : 0` and `enum E : 0` in another order, the tag keys
   -- disagree and the greedy pass on the integer keys spends `unsigned :
   -- 0` on `E`, so `wfCore` refuses though `E`-`E`, `F`-`unsigned`
   -- correspond. The guard on enumerated members refuses these anyway.
-  run_tac expectEq (wfLinks? ["enum E { A }; enum F { B }; union U { int a; enum E : 0; enum F : 0; long b; }; extern union U u;",
-    "enum E { A }; union U { long b; unsigned : 0; enum E : 0; int a; } u;"]) (some (false, false))
+  run_tac expectEq (wfLinks? ["enum E { A }; enum F { B }; union U { int a; enum E : 0; enum F : 0; long b; }; union U *get(void); int main(void) { return get() != 0; }",
+    "enum E { A }; union U { long b; unsigned : 0; enum E : 0; int a; }; union U *get(void) { return 0; }"]) (some (false, false))
   -- `enum __attribute__((packed)) E { A }` is `unsigned char`, which the
   -- promotions change, so `int f(enum E)` and `int f()` do not link; with
   -- `A = 65536` it is `unsigned int`, unchanged, and they do
@@ -2075,13 +2075,17 @@ theorem link_compat_c17 : True := by
   run_tac expectEq (wfLinks? ["enum __attribute__((packed)) E { A = 65536 }; int f(enum E x) { return 0; }",
     "int f(); int main(void) { return f(0u); }"]) (some (true, true))
   -- An aligned typedef's alignment is no qualifier for an object's
-  -- declarations either: `AI g;` (aligned to 8) satisfies `extern int
-  -- g;`; the reverse, `int g;` against `extern AI g;`, is refused, as the
-  -- definition is less aligned than the declaration (`alignDef`).
-  run_tac expectEq (wfLinks? ["typedef int AI __attribute__((aligned(8))); AI g;",
-    "extern int g; int main(void) { return g; }"]) (some (true, true))
-  run_tac expectEq (wfLinks? ["int g;",
-    "typedef int AI __attribute__((aligned(8))); extern AI g; int main(void) { return g; }"]) (some (false, false))
+  -- declarations either: the definition `AI g;` (aligned to 8) satisfies
+  -- a declaration of `g` as `int` (tests/link-units/int-g-decl.c); the
+  -- reverse, the definition `int g;` against a declaration as `AI`
+  -- (ai8-g-decl.c), is refused, as the definition is less aligned than
+  -- the declaration (`alignDef`).
+  run_tac do
+    let intDecl ← linkUnit "int-g-decl"
+    expectEq (wfLinks? ["typedef int AI __attribute__((aligned(8))); AI g;", intDecl]) (some (true, true))
+  run_tac do
+    let aiDecl ← linkUnit "ai8-g-decl"
+    expectEq (wfLinks? ["int g;", aiDecl]) (some (false, false))
   -- A flexible array member and `char data[1]` (C17 6.7.6.2p6), passed by
   -- pointer only: one layout (size 16) links; without `long n` the sizes
   -- (1 and 2) differ, which the model's layout requirement refuses.

@@ -387,8 +387,8 @@ structure Linked.WF (L : Linked) : Prop where
   /-- All declarations of a symbol have compatible types (C11 6.2.7p2),
   qualifiers included and typedef names ignored (`Linked.CompatTy`). The
   alignment an aligned typedef gives (`Quals.align`) is no qualifier
-  (`Quals.cvr`): `extern AI g;` and `int g;` for `typedef int AI
-  __attribute__((aligned(8)))` are compatible, as GCC has them; the
+  (`Quals.cvr`): a declaration of `g` as `AI` and the definition `int g;`,
+  for `typedef int AI __attribute__((aligned(8)))`, are compatible, as GCC has them; the
   alignments are compared by `alignDef`. -/
   sameObjType : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s,
     d.2.type.quals.cvr = d'.2.type.quals.cvr ∧ L.CompatTy d.1 d'.1 d.2.type.ty d'.2.type.ty
