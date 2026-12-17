@@ -21,7 +21,14 @@ start of a full expression, with the floats slice (`fl = true`):
   `stmt_inv` at the flag);
 - `return 1.0;` of that function starts a full expression that matches
   at the flag (`exprMatch_start`), its lowered result of the function's
-  floating result type (`retR_start`).
+  floating result type (`retR_start`);
+- `double d = 1;` in an `int` function lowers to the store of a
+  floating value only at the flag, and its use is `FullRAt true .init`,
+  never `FullR`;
+- a `while` on a floating condition decided at `0.5` runs the body and
+  at `-0.0` leaves the loop (`DecRAt.whileCond`, C17 6.8.5p4);
+- `exprMatchAt true` is the match at `true` before and after a call, and
+  resumes after one.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -103,5 +110,78 @@ example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.
   have hsig := (func_inv h).2.1
   rw [this] at hsig
   exact hr.trans (by show fn.sig.ret = _; rw [← Option.some.inj hsig])
+
+/-! ### A floating initialiser -/
+
+/- `double d = 1;` in an `int` function: at the flag the converted
+operand (`itof`) is stored by an `init` of `double`'s lowered type;
+without it the lowering refuses the object's type. The function's
+result is an `int`, so the refusal is the initialiser's. -/
+#guard typedAt "int f(void) { double d = 1; return !d; }" = some (false, true)
+#guard bodyTagsF "int f(void) { double d = 1; return !d; }" "f" =
+  ["scope [0]", "set itof", "init VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)",
+   "load VerifiedCC.IR.Sty.flt (VerifiedCC.C.FFmt.f64)", "set lnot", "ret value", "end"]
+#guard bodyTagsAny "int f(void) { double d = 1; return !d; }" "f" =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a type outside the lowering's scalar types\""]
+
+/-- The use of an initialiser of a `double` object at the flag: its
+address, then the store of the floating value (`FullRAt.init`). -/
+example {G : Cfg.Ctx} {rt : Option Sty} {b : C.BlockId} {v : Expr (.flt .f64)} {n : Nat} (hb : G.slot 0 = some b) :
+    FullRAt true G rt dblX (.init b 0 dblTy) (.initRest b dblTy [] .stop) (some ⟨.flt .f64, v⟩) n
+      ([] ++ [.instr (.init (.slot 0) v 8)] ++ (([] : List St).flatMap flatS ++ [])) .stop :=
+  .init hb (by decide) (by decide) .zero (LowIsAt.nil (n := n)) (.stop rfl rfl) (by decide)
+
+/-- Without the flag no initialiser of a `double` object is related. -/
+example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} (hT : X.E.T = Target.x86_64_linux) {b off ty₀ rest k}
+    {v : Expr (.flt .f64)} {n tail B} :
+    ¬ FullR G rt X (.init b off dblTy) (.initRest b ty₀ rest k) (some ⟨.flt .f64, v⟩) n tail B := by
+  intro h
+  cases h with
+  | init _ ht => rw [hT] at ht; revert ht; decide
+
+/-! ### A decided floating loop condition -/
+
+/-- `0.5` and `-0.0` as C values: true and false (C17 6.8.5p4: the loop
+runs while the controlling expression compares unequal to 0). -/
+theorem half_truth (m : C.Mem) : C.truth m (.f64 0x3FE0000000000000) = some true := by
+  simp only [C.truth, C.fltTruth]; decide +kernel
+
+theorem negZero_truth (m : C.Mem) : C.truth m (.f64 0x8000000000000000) = some false := by
+  simp only [C.truth, C.fltTruth]; decide +kernel
+
+/-- `while (c) ;` with the floating condition decided true: the match
+runs the body's `block` after the test's `skip` (`DecRAt.whileCond`). -/
+example {us : List Lc.Unit} {a' : Lc.Act} {m : C.Mem} {fp} {n₀ code n b n₂} {K : Lc.Cont} {x : Expr (.flt .f64)}
+    (hl : LowRAt dblX.E true oneD n₀ code (some ⟨.flt .f64, x⟩) n) (hb : LowSAt true dblX.loopBody .null n b n₂)
+    (hk : LowKAt true dblX .stop (kflat K).1 (kflat K).2) :
+    FullMAt true us dblX.loopBody (.val (.f64 0x3FE0000000000000) fp) (.whileCond oneD .null) .stop m [.block b]
+      (.loop (.seq (.seq (seqList (code ++ [])) (testIte ⟨.b32, true, .ftruth x⟩)) (.block b)) K) a' :=
+  .inr (.inl ⟨_, _, true, rfl, half_truth m, .whileCond hl .flt hb hk⟩)
+
+/-- Decided false, at `-0.0`: the match leaves the loop (`exit 0`). -/
+example {us : List Lc.Unit} {a' : Lc.Act} {m : C.Mem} {fp} {n₀ code n b n₂} {K : Lc.Cont} {x : Expr (.flt .f64)}
+    (hl : LowRAt dblX.E true oneD n₀ code (some ⟨.flt .f64, x⟩) n) (hb : LowSAt true dblX.loopBody .null n b n₂)
+    (hk : LowKAt true dblX .stop (kflat K).1 (kflat K).2) :
+    FullMAt true us dblX.loopBody (.val (.f64 0x8000000000000000) fp) (.whileCond oneD .null) .stop m [.exit 0, .block b]
+      (.loop (.seq (.seq (seqList (code ++ [])) (testIte ⟨.b32, true, .ftruth x⟩)) (.block b)) K) a' :=
+  .inr (.inl ⟨_, _, false, rfl, negZero_truth m, .whileCond hl .flt hb hk⟩)
+
+/-! ### The expression match at the flag -/
+
+/-- `exprMatchAt true` is the match of `FullMAt true` and `MidMAt true`,
+before and after a call, and resumes after a call. -/
+example {us : List Lc.Unit} {X : SCtx} {e c k a m mL code B a'} :
+    (exprMatchAt true us).cur X e c k a m mL code B a' ↔
+      (FullMAt true us X e c k m code B a' ∧ C.Mem.MemEq m mL) ∨ MidMAt true us X e c k m mL code B a' :=
+  Iff.rfl
+
+example {us : List Lc.Unit} {X : SCtx} {e c k a dst code B a'} :
+    (exprMatchAt true us).susp X e c k a dst code B a' ↔
+      ∀ fp e' v m, C.PlugRet e (.hole fp) (.val v fp.settleCall) e' → DstOK dst v →
+        FullMAt true us X e' c k m code B (a'.setDst dst v) :=
+  Iff.rfl
+
+example (us : List Lc.Unit) : ResumesExt (exprMatchAt true us) ∧ ResumesInt (exprMatchAt true us) :=
+  ⟨exprMatch_resumesExt us, exprMatch_resumesInt us⟩
 
 end VerifiedCC.Proof.Lower.MatchAtTests

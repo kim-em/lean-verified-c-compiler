@@ -103,9 +103,10 @@ inductive LowIsAt (fl : Bool) (X : SCtx) (s : SlotId) (ty : QualType) : List Ini
 /-- `LowIsAt` without the floats slice. -/
 abbrev LowIs := LowIsAt false
 
-/-- The subobject types an initialiser stores to: the slice's scalar
-types (`Typed.initStep`), and with the floats slice also its floating
-types. -/
+/-- The subobject types the match of an initialiser's value asks for
+(`StartAt.init`, `FullRAt.init`), as `Typed.initStep` does: the slice's
+scalar types, and with the floats slice also its unqualified floating
+types. The lowering itself (`LowIAt.store`) has no such guard. -/
 def initTy : Bool → QualType → Bool
   | false, q => (VerifiedCC.Frontend.Slice.QualType.slice? q).isSome
   | true, q => (VerifiedCC.Frontend.Slice.QualType.slice? q).isSome || (VerifiedCC.Frontend.Slice.QualType.flt? q).isSome

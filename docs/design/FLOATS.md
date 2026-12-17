@@ -1086,9 +1086,13 @@ at the same flag, and `stmt_inv` and `func_inv` describe the lowering at
 either flag. So are the continuations (`LowKAt`), the full expressions'
 uses (`FullRAt`, `DecRAt`), the starts (`StartAt`), the expression match
 (`FullMAt`, `MidMAt`, `exprMatchAt`, with its resumes) and the
-activations (`ActRAt`, the function lowered at the flag). An initialiser
-stores to a subobject of `initTy fl`: one of the slice's types, and with
-the flag also a floating one (as `Typed.initStep`). A floating condition
+activations (`ActRAt`, the function lowered at the flag). The match of an
+initialiser's value (`StartAt.init`, `FullRAt.init`) asks the subobject
+for a type of `initTy fl`: one of the slice's types, and with the flag
+also an unqualified floating one, as `Typed.initStep` does. The raw
+lowering (`initStep`, `LowIAt.store`) has no such guard: it also lowers
+a store to a `const double` subobject, which the match leaves to the
+typing. A floating condition
 branches on its truth value (`CondRAt.flt`, `ftruth`). Every start
 matches at the flag (`exprMatch_start`, from `TInvAt ps fl`); for
 `return e` the lowered result has the function's lowered result type
@@ -1115,11 +1119,13 @@ The rest of floats PR 3b-2, and where each assumption is discharged:
   instances have no caller at the top level, and no hypothesis of
   theirs reaches it.
 
-Deferred: the progress invariant these take, `Progress.GE`/`GR`, does
-not yet admit the floats slice. It has no floating constant, and
-`NodeOK` no call with a floating argument or result. With the flag the
-theorems above hold, but only of expressions without either, until the
-C invariant is extended.
+Deferred: the progress invariant, `Progress.GE`/`GR`, does not yet
+admit the floats slice. It has no floating constant, and `NodeOK` no
+call with a floating argument or result. With the flag the results that
+take it hold only of expressions without either, until the C invariant
+is extended. The relations and
+`exprMatch_start` take no progress invariant, and hold of every
+expression.
 
 Deferred too, for the assembly: the rest of the progress invariant,
 `Progress.SInv`, is at `false`. Its statements and initialisation steps
