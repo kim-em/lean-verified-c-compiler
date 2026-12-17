@@ -478,7 +478,12 @@ from the preprocessor (`gcc -E -dM`'s `__pie__`, `__PIE__`, `__pic__` and
 `__PIC__`: `Driver.hostPieLevel`, `Options.hostPieLevel`). It
 does not read the link default: the link gets no `-pie` or `-no-pie` of
 the driver's, so it is gcc's own, and the check reads the kind from the
-image's ELF type (`ET_DYN` is a PIE, `ET_EXEC` is not). A `specs` file
+image: its ELF type and its marker `DF_1_PIE` (in `DT_FLAGS_1`). An
+`ET_DYN` image with the marker is a PIE; an `ET_EXEC` image without it
+is not; an `ET_DYN` image without it (a shared object) is refused, and
+so is a fixed-address `-pie` link, which GNU ld makes an `ET_EXEC` with
+the marker (`docs/DRIVER.md`; #187's sixth, twenty-eighth and
+twenty-ninth reviews). A `specs` file
 may set the two defaults apart (#187's third and sixth reviews):
 
   * code compiled for a PIE (our level 1 or 2, or a foreign `-fpie`

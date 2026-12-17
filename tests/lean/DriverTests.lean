@@ -1194,23 +1194,17 @@ theorem pie_probes : True := by
   -- dump's definitions one line each (#187's twenty-second review).
   run_tac (expectEq (firstRule "x: /dev/null \\\n /i/stdc-predef.h\n\n/i/stdc-predef.h:\n")
     "x: /dev/null \\\n /i/stdc-predef.h")
-  run_tac (expectEq (joinCommentLines false "#define A 1/* x\r y\n z */ + 2\n#define B '\"'\n#define C \"/*\"\n")
-    "#define A 1/* x  y  z */ + 2\n#define B '\"'\n#define C \"/*\"\n")
+  run_tac (expectEq (["A", "B", "C"].map (dumpVal ["#define AB 0", "#define A 1/* x", " z */ + 2", "", "#define B(x) x", ""]))
+    [some " 1/* x\n z */ + 2", some "(x) x", none])
   -- A rule's prerequisites after its first unescaped colon, and C23's
   -- digit separator no character literal (#187's twenty-third review).
   run_tac (expectEq (["foo\\: bar: /dev/null b.h", "$(R:a=b)/m.o x: \\\n /dev/null a.h", "x: a.c",
       "build\\: /dev/null.stamp: /dev/null a.h", "x\\: /dev/null y: /dev/null",
       "$(if yes,app.o,: /dev/null fallback): /dev/null a.h"].map probePrereqs)
     [some " /dev/null b.h", some " \\\n /dev/null a.h", none, some " /dev/null a.h", some " /dev/null", some " /dev/null a.h"])
-  run_tac expectEq (dumpCanon true " 1'000/* note */") " 1'000"
-  run_tac expectEq (dumpCanon true " u'/*' x/**/y") " u'/*' x y"
-  -- A separator only before a digit or nondigit (#187's twenty-sixth
-  -- review).
-  run_tac expectEq (dumpCanon true " 1'/*' /**/ + 2") " 1'/*' + 2"
   -- A `.` begins a number after an identifier too; a C23 `-U` line's
   -- separators; Annex D.2 at an identifier's start; Make's delimiters
   -- matched (#187's twenty-seventh review).
-  run_tac expectEq (dumpCanon true " name.1'000/**/") " name.1'000"
   run_tac expectEq ([openComment true "LOCAL 1'000 /*", openComment false "LOCAL 1'000 /*"]) [true, false]
   run_tac (expectEq (["LOCAL \\u0301", "LOCAL a\\u0301", "LOCAL 1\\u0301", "LOCAL\\u0301"].map (badUcn false))
     [true, false, false, false])
@@ -1220,19 +1214,19 @@ theorem pie_probes : True := by
   run_tac expectEq (probePrereqs "app.o$: /dev/null other.o: /dev/null a.h") (some " /dev/null a.h")
   run_tac (expectEq (["LOCAL 1e+\\u0301", "LOCAL \u0301", "LOCAL a\u0301", "LOCAL 1p-\u0301"].map (badUcn false))
     [false, true, false, false])
-  run_tac expectEq (dumpCanon true " 1e+A'B/* x */") " 1e+A'B"
-  run_tac (expectEq (joinCommentLines true "#define X 1e+A'B/* a\n b */\n#define Y 2\n")
-    "#define X 1e+A'B/* a  b */\n#define Y 2\n")
-  -- Before C23 a `'` after a number begins a character constant (#187's
-  -- twenty-fifth review).
-  run_tac expectEq (dumpCanon false " 1'/*' /**/ + 2") " 1'/*' + 2"
   run_tac (expectEq (["FLAG \\u0041", "FLAG \\u0024", "LOCAL\\u00E9", "FLAG \"\\u0041\"", "FLAG /* \\u0041 */",
       "FLAG \\uD800", "FLAG \\u00", "LOCAL\\u00\\u0041", "LOCAL \"x\n\" \\u0041", "LOCAL \\u00A0", "LOCAL \\u00E9x"].map (badUcn false))
     [true, false, false, false, false, true, false, true, false, true, false])
-  -- Compared without comments and runs of white space, literals kept
-  -- (#187's twenty-first review).
-  run_tac (expectEq ([" 1/**/", " a/* x */b", " a  \t b ", "(x) + 1", " (x) + 1", " \"a  /**/ b\"", " '/*'  x"].map (dumpCanon false))
-    [" 1", " a b", " a b", "(x) + 1", " (x) + 1", " \"a  /**/ b\"", " '/*' x"])
+  -- `\$(` opens a Make reference; the nondigit after a C23 separator
+  -- is no exponent; a trailing UTF-8 character outside Annex D is a
+  -- token of its own; the reference run gets the step probe's `-CC`
+  -- (#187's twenty-ninth review).
+  run_tac expectEq (probePrereqs "\\$(if yes,app.o,: /dev/null fallback): /dev/null a.h") (some " /dev/null a.h")
+  run_tac (expectEq ([openComment true "LOCAL 1'e+'a*/' /* x", openComment true "LOCAL 1'ee+'a*/' /* x",
+      openComment false "LOCAL 1'e+'a*/' /* x"]) [true, false, false])
+  run_tac (expectEq (["LOCAL \u00A0", "LOCAL\u00A0", "LOCAL \u0301"].map (badUcn false)) [false, false, true])
+  run_tac (expectEq ((ok ["-E", "-CC", "x.c"]).map fun o => (pieRefArgs o 0, pieRefArgs o 0 true))
+    (some (#["-Xpreprocessor", "-undef", "-Xpreprocessor", "-CC"], #["-Xpreprocessor", "-undef"])))
   -- The scan's `-MG` (#187's seventeenth review).
   run_tac (expectEq ((ok ["-c", "-MD", "-MG", "x.c"]).map (pieLevelArgs · true true))
     (some (#["-march=x86-64", "-mtune=generic"] ++ profileCppArgs ++ #["-w", "-M", "-MG", "-MF", "/dev/null", "-MT", "lean-cc-reads"])))

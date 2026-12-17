@@ -641,6 +641,11 @@ def probePrereqs (r : String) : Option String :=
   -- within one nests as Make counts it; #187's twenty-sixth and
   -- twenty-seventh reviews).
   let rec go : List Char → List Char → Option (List Char)
+    -- `\$(`: the backslash is Make's, the reference still opens (#187's
+    -- twenty-ninth review).
+    | o, '\\' :: '$' :: '(' :: cs => go (')' :: o) cs
+    | o, '\\' :: '$' :: '{' :: cs => go ('}' :: o) cs
+    | o, '\\' :: '$' :: _ :: cs => go o cs
     | o, '\\' :: _ :: cs => go o cs
     | o, '$' :: '(' :: cs => go (')' :: o) cs
     | o, '$' :: '{' :: cs => go ('}' :: o) cs
@@ -656,57 +661,27 @@ def probePrereqs (r : String) : Option String :=
     | _, [] => none
   (go [] r.toList).map String.ofList
 
-/-- gcc's `-dM` dump with the line breaks inside its comments (kept by
-`-CC`; a carriage return too) made spaces, so that each definition is
-one line (#187's twenty-second review). A literal ends at its line's
-end. `c23` as in `litStep`. Fuel: the text's length, one character or
-more a step. -/
-def joinCommentLines (c23 : Bool) (s : String) : String := String.ofList (go (s.length + 1) 0 false false s.toList)
-where
-  /-- `st`: 0 in text, 1 in a comment, 2 in a string literal, 3 in a
-  character literal (`litStep`). -/
-  go : Nat → Nat → Bool → Bool → List Char → List Char
-  | 0, _, _, _, _ => []
-  | _, _, _, _, [] => []
-  | k + 1, 0, _, _, '/' :: '*' :: r => '/' :: '*' :: go k 1 false false r
-  | k + 1, 1, _, _, '*' :: '/' :: r => '*' :: '/' :: go k 0 false false r
-  | k + 1, 1, _, _, c :: r => (if c == '\n' || c == '\r' then ' ' else c) :: go k 1 false false r
-  | k + 1, 0, num, idc, c :: r =>
-    if expSign num c r.head? then c :: r.take 1 ++ go k 0 true true r.tail
-    else let (st, n, i) := litStep c23 num idc c r.head?; c :: go k st n i r
-  | k + 1, st, _, _, '\\' :: d :: r => '\\' :: d :: go k (if d == '\n' then 0 else st) false false r
-  | k + 1, st, _, _, c :: r =>
-    c :: go k (if c == '\n' || (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) false false r
-
-/-- A definition's text as `pieDump?` reads it, compared without its
-comments (kept by `-CC`) and with each run of white space one space,
-outside string and character literals (C17 5.1.1.2p1, phase 3: a
-comment is white space; `litStep`), its trailing white space dropped
-(#187's twenty-first review). `c23` as in `litStep`. Fuel: the text's
-length, one character a step. -/
-def dumpCanon (c23 : Bool) (s : String) : String :=
-  String.ofList ((go (s.length + 1) 0 false false false s.toList).reverse.dropWhile (· == ' ')).reverse
-where
-  /-- `st`: 0 in text, 1 in a comment, 2 in a string literal, 3 in a
-  character literal; `sp`: the last character given is a space. -/
-  go : Nat → Nat → Bool → Bool → Bool → List Char → List Char
-  | 0, _, _, _, _, _ => []
-  | _, _, _, _, _, [] => []
-  | k + 1, 0, sp, _, _, '/' :: '*' :: r => (if sp then [] else [' ']) ++ go k 1 true false false r
-  | k + 1, 1, sp, _, _, '*' :: '/' :: r => go k 0 sp false false r
-  | k + 1, 1, sp, _, _, _ :: r => go k 1 sp false false r
-  | k + 1, 0, sp, num, idc, c :: r =>
-    if c == ' ' || c == '\t' || c == '\x0c' || c == '\x0b' then (if sp then [] else [' ']) ++ go k 0 true false false r
-    else if expSign num c r.head? then c :: r.take 1 ++ go k 0 false true true r.tail
-    else let (st, n, i) := litStep c23 num idc c r.head?; c :: go k st false n i r
-  | k + 1, st, _, _, _, '\\' :: d :: r => '\\' :: d :: go k st false false false r
-  | k + 1, st, _, _, _, c :: r =>
-    c :: go k (if (st == 2 && c == '"') || (st == 3 && c == '\'') then 0 else st) false false false r
+/-- The definition of macro `m` in gcc's `-dM` dump `ls` (its lines):
+the text after the name (its parameters and replacement list, or a space
+and its replacement list), with the lines after it up to the next
+`#define` (a comment kept by `-CC` may span lines; #187's twenty-second
+review), as gcc prints it; none if the dump has no such line. -/
+def dumpVal (ls : List String) (m : String) : Option String :=
+  match ls with
+  | [] => none
+  | l :: rest =>
+    match l.dropPrefix? s!"#define {m}" with
+    | some r =>
+      let r := r.toString
+      if r.isEmpty || r.startsWith " " || r.startsWith "(" then
+        let cont := ((rest.takeWhile (!·.startsWith "#define ")).reverse.dropWhile (· == "")).reverse
+        some (String.join (r :: cont.map ("\n" ++ ·)))
+      else dumpVal rest m
+    | none => dumpVal rest m
 
 /-- **The definitions of the PIE macros in the host gcc's preprocessor**
-(`pieMacroList`, each the text after its name in gcc's dump: its
-parameters and replacement list, or a space and its replacement list,
-without comments and white-space runs (`dumpCanon`); or none), given `args` (the bare baseline, or the options
+(`pieMacroList`, each the text after its name in gcc's dump, `dumpVal`;
+or none), given `args` (the bare baseline, or the options
 probe's `pieLevelArgs`; `pieLevelOf`), read from `gcc -E -dM`. The
 link's kind is not read: it is gcc's own link default, which a `specs`
 file may set apart from this one (`hostLinkArgs`; #187's third and sixth
@@ -725,22 +700,13 @@ def pieDump? (args : Array String) (predef : Bool) : IO (Except String (List (Op
   -- Its whole diagnostic, the error and its location (#187's
   -- twenty-eighth review).
   if out.exitCode != 0 then return .error out.stderr.trimAscii.toString
-  -- Whether the dialect is C23's (its `__STDC_VERSION__`, which
-  -- `-undef` keeps): digit separators (`litStep`; #187's twenty-fifth
-  -- review).
-  let c23 := (out.stdout.splitOn "\n").any fun l =>
-    match l.dropPrefix? "#define __STDC_VERSION__ " with
-    | some v => (v.toString.takeWhile Char.isDigit).toString.toNat?.any (· ≥ 202000)
-    | none => false
   -- The text after the name, as gcc prints it: a function-like
   -- definition (`#define __PIE__(x) 1`, from a header) with its
   -- parameters, an object-like one after a space (#187's sixteenth to
-  -- twentieth reviews).
-  let val (m : String) : Option String :=
-    ((joinCommentLines c23 out.stdout).splitOn "\n").findSome? fun l =>
-      (l.dropPrefix? s!"#define {m}").bind fun r =>
-        let r := r.toString
-        if r.isEmpty || r.startsWith " " || r.startsWith "(" then some (dumpCanon c23 r) else none
+  -- twentieth reviews), compared as printed: the reference run gets the
+  -- same `-C`/`-CC` (`pieRefArgs`), so that gcc keeps the same comments
+  -- in both (#187's twenty-first and twenty-ninth reviews).
+  let val := dumpVal (out.stdout.splitOn "\n")
   return .ok (pieMacroList.map val)
 
 /-- The first rule of a dependency file: its lines up to the first that
@@ -2194,12 +2160,17 @@ frontend defines, in gcc's own spelling, which the options probes must
 match exactly (#187's eighteenth to twentieth reviews). All are given
 to the preprocessor itself (`-Xpreprocessor`), so that no `specs`
 condition of the driver's sees them. -/
-def pieRefArgs (o : Options) (level : Nat) : Array String :=
+def pieRefArgs (o : Options) (level : Nat) (scan : Bool := false) : Array String :=
   let defs := if level == 0 then [] else pieMacroList.map (s!"-D{·}={level}")
-  -- The dialect too: a `specs` rule keyed on `-std=` (a `-D` of a PIE
-  -- macro, which `-undef` keeps) would run in the probes and here alike
-  -- (#187's twenty-seventh review).
-  (["-undef"] ++ defs ++ pieUserArgs o.cppArgs.toList ++ (probeStd o).toList).toArray.flatMap (#["-Xpreprocessor", ·])
+  -- The dialect too, through `-Xpreprocessor`, so that the driver's
+  -- `specs` does not see it: a rule keyed on `-std=` fires only in the
+  -- options probes, which are refused (#187's twenty-seventh and
+  -- twenty-ninth reviews). And the options probe's `-C` and `-CC`
+  -- (`pieLevelArgs`; the scan gets none), so that gcc keeps the comments
+  -- of a user's `-D` in both dumps alike, which are compared as printed
+  -- (`dumpVal`; #187's twenty-first and twenty-ninth reviews).
+  let cmt := if scan then [] else (cppOutForCompile o).toList.filter (["-C", "-CC"].contains ·)
+  (["-undef"] ++ defs ++ pieUserArgs o.cppArgs.toList ++ cmt ++ (probeStd o).toList).toArray.flatMap (#["-Xpreprocessor", ·])
 
 /-- The arguments of the **options probe** (`pieLevelOf`), which only
 checks that this invocation's options do not change the host gcc's
@@ -2280,7 +2251,7 @@ macros (under any condition), is an unsupported toolchain setup
 section 6; the coordinator, on #187's twelfth review): the options
 probes (`pieLevelArgs`, as the preprocessing step and as the alias scan)
 must give the four macros the frontend defines, as gcc's reference run
-prints them (comments and runs of white space aside, `dumpCanon`) (`pieRefArgs`: the level, with the user's `-D`
+prints them, comments kept by `-C` or `-CC` included (`dumpVal`; `pieRefArgs`: the level, with the user's `-D`
 and `-U` of them applied; #187's eighteenth to twentieth reviews), or the invocation is refused (`pieSpecsMsg`). If gcc refuses
 the options, it is retried without the code-generation, warning and
 machine flags (`pieLevelArgs o false`): lean-cc accepts some of those as
@@ -2292,9 +2263,6 @@ nineteenth review). -/
 def pieLevelOf (o : Options) : IO (Nat × List String) := do
   let n ← hostPieLevel (hostBaseline o)
   let readErr {α : Type} (e : String) : IO α := die s!"lean-cc: cannot read the host gcc's compile default (gcc -E -dM failed: {e})"
-  let want ← match ← pieDump? (pieRefArgs o n) false with
-    | .ok vs => pure vs
-    | .error e => readErr e
   -- The headers each probe reads (`stdc-predef.h`, from the include path
   -- too), from a dependency file its preprocessor writes (given with
   -- `-Xpreprocessor`, unseen by the driver's `specs`), in the driver's
@@ -2303,7 +2271,16 @@ def pieLevelOf (o : Options) : IO (Nat × List String) := do
   let tmp ← mkTempDir
   try
     let mut reads : List String := []
+    -- The reference of each probe; the scan's is run apart only when
+    -- it differs (`-C`, `-CC`; `pieRefArgs`).
+    let ref (scan : Bool) : IO (List (Option String)) := do
+      match ← pieDump? (pieRefArgs o n scan) false with
+      | .ok vs => pure vs
+      | .error e => readErr e
+    let stepRef ← ref false
+    let scanRef ← if pieRefArgs o n true == pieRefArgs o n then pure stepRef else ref true
     for scan in [false, true] do
+      let want := if scan then scanRef else stepRef
       let d := tmp ++ s!"/probe-{scan}.d"
       let deps := #["-Xpreprocessor", "-MD", "-Xpreprocessor", d]
       let vs ← match ← pieDump? (pieLevelArgs o (scan := scan) ++ deps) true with

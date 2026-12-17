@@ -689,8 +689,10 @@ include path (`CPATH`, say) that redefines `__PIE__` or `__PIC__`
 the default is probed (under an explicit `-fpie`, `-fPIE` or `-fno-pie`
 nothing is probed, and such a header is not detected; #187's fourteenth
 review). Each probe must give the four macros the frontend defines,
-as gcc prints them in a reference run (comments, which `-CC` keeps, and
-runs of white space aside): gcc's preprocessor with
+exactly as gcc prints them in a reference run (`Driver.dumpVal`; the
+reference run gets the preprocessing step's `-C` or `-CC`, so that a
+comment `-CC` keeps in a definition is printed in both alike; #187's
+twenty-ninth review): gcc's preprocessor with
 none of gcc's own predefined macros, so none of the four code-model
 ones (`-undef`, which keeps only the standard ones, `__STDC__`,
 `__STDC_VERSION__` and the like; #187's twenty-fifth review), and no
