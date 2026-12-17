@@ -2357,12 +2357,12 @@ exactly the corresponding operation on the object it was given, **and
 that its result comes from that operation**: a load returns the entry
 it read, an exchange and an old-value fetch the entry the RMW replaced,
 a new-value fetch (`__atomic_add_fetch_N` and the like) the value it
-installed, and a test-and-set the byte its own exchange read
-(7.17.7.2p3, 7.17.7.3p3, 7.17.7.5p3, 7.17.8.1p3), never a value read
+installed, and a test-and-set the byte its own exchange read, a compare-exchange its `ok`
+(7.17.7.2p3, 7.17.7.3p3, 7.17.7.5p3, 7.17.8.1p3, 7.17.7.4p8; a store returns nothing, 7.17.7.1p3), never a value read
 separately. **The response check does not choose that result**: a
 sized helper's grouped step performs every memory effect and fills
-the pending call's copy register `r` (the entry read, the old value or
-the installed one); its `extRet` applies no operations (5.2) and its
+the pending call's copy register `r` (the entry read, the old value,
+the installed one or a compare-exchange's `ok`); its `extRet` applies no operations (5.2) and its
 return value is derived from `r` (`EnvOp.retReg r` names that binding), and the
 contract's response predicate sees only the call and its labels. **Their
 preconditions check the orders** that the frontend could not check: a
@@ -2386,8 +2386,8 @@ both the GNU helper's reading.
 On the target a compare-exchange helper is a locked instruction, which drains
 the buffer (5.2), a premise about the pinned `libatomic`. The sized entry points require natural alignment at
 the width they access (one byte for `__atomic_test_and_set_N`, 5.2), and a misaligned sized call by the units is `wrong`; it is
-a GNU entry point outside C17. The inline `__atomic_test_and_set` is
-refused at intake (1.4). Non-atomic accesses
+a GNU entry point outside C17. The inline `__atomic_test_and_set`, and a sized `__atomic_test_and_set_N` declared with any result type but `unsigned char`, are
+refused at intake (1.4): the helper returns the raw old byte, which may exceed 1, and the profile's `_Bool` row makes such a result `envBad`. Non-atomic accesses
 are constrained only by 3.2's rules. A lock-free object may be reached
 both inline and through the helper at the same width (1.2.9), sharing
 one modification order. Tests: deferred to PR C4c.
@@ -4525,7 +4525,7 @@ flag functions and queries to the pinned `libatomic` is `docs/TRUST.md`'s
 link premise, which the statements assume and do not check (it is what
 makes `Tso.lts`'s helper steps the pinned helpers'; no hypothesis
 carries it); only the
-four generic helpers' bindings are checked (`HelperRefsOK`); the premise
+four generic helpers' references are checked against their recorded binding (`HelperRefsOK`), while that the recorded address is the pinned `libatomic`'s definition is the same link premise; the premise
 is used where 7.2 maps a real execution into `Tso.lts`. Beyond
 `LibatomicOK`, no premise fixes `E`'s thread-library contracts: the
 refinement statements hold for whatever contracts `E` gives, and only
@@ -4568,7 +4568,7 @@ apply unchanged to the units' own flags once that refusal lifts.
 or to any other `libatomic` entry point (a foreign factory's return
 value, or `dlsym`'s), is outside these checks and contracts: a call
 through it is an **ordinary foreign call** at an environment-supplied
-address, under the generic foreign-call contract, never `wrong` for its object accesses. **The
+address, under the generic foreign-call contract and the one-step premise, never `wrong` for its object accesses, within the execution premise of the atomic object's width and alignment that `docs/TRUST.md` states for this path (5.2), which a generic helper's object of another size is outside. **The
 boundary matches by address on both sides**: C4c gives the ordinary
 foreign-call boundary an address form, in which the target's call to an
 address outside the units' code is a call-out at that address, matched
@@ -4962,7 +4962,7 @@ execution only under these hypotheses, each stated in 3.1:
   (a non-self `thrd_join` of a thread another join is waiting on, and a
   call on a mutex or condition variable whose bytes the program
   overwrote while live, or a pending call's later phase on it, or one on
-  a byte copy of one before an initialisation, or a write into or end of one's storage while a call on it is pending, #414; a race on a published `errno` slot with any `errno` access an allocator call makes, which C17 leaves out of race determination (7.22.3p2), #428),
+  a byte copy of one before an initialisation, or a write into or end of one's storage while 2.2 counts a call on it pending, #414; a race on a published `errno` slot with any `errno` access an allocator call makes, which C17 leaves out of race determination (7.22.3p2), #428),
   where C17 may define what the model makes `wrong`, or forbid a value the model lets an atomic read return;
 - no atomic history action in it, a foreign contract's included, has a
   span that is not exactly one C17 atomic object, or whose access type 6.5p7 does not permit for that object's effective type (a one-byte `__atomic_test_and_set_4` on an `_Atomic unsigned int` included; 5.1.2.4p7, p23, 6.5p6–7; 3.1); each foreign action it replays needs a C17 witness, an access of the kind, type and order C17 permits for that object (6.5p7, 7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2), and an execution with one that has none is outside the corollary;
@@ -5678,7 +5678,7 @@ the pinned runtime, writes the contract and adds the regression.
   (decision 72; `docs/C-SEMANTICS.md`'s less-defined table): a join
   contract that defines a non-self `thrd_join` of a thread another join is
   waiting on (2.2); one that defines a call on a mutex or condition
-  variable whose bytes the program overwrote while live, a pending call's later phase on it, a call on a byte copy of one, and a write into or end of one's storage while a call on it is pending (#414, 2.2); every `errno` access of an allocator call left out of race determination (7.22.3p2; #428, 2.2); a source model that keeps the automatic objects still
+  variable whose bytes the program overwrote while live, a pending call's later phase on it, a call on a byte copy of one, and a write into or end of one's storage while 2.2 counts a call on it pending (#414); every `errno` access of an allocator call left out of race determination (7.22.3p2; #428, 2.2); a source model that keeps the automatic objects still
   live when a thread-ending call (`thrd_exit` or a foreign one) begins live until its
   thread terminates (1.2.21). Each lifts its restriction and its 6.2
   exclusion; an intake refusal in its place would discharge the
@@ -5836,6 +5836,7 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 140, part 1 #7: 2.1 and its C-SEMANTICS summary say a handler that evaluates a thread-local designator (not `sizeof`, 6.5.3.4p2).
 - Round 140, part 2 #8: C6 lifts `slice.global`'s thread-local refusal only once TLS-aware lowering and emission (local-exec, initial-exec) have landed, as for the atomics.
 - Round 140, part 2 #11: an admitted `__assert_fail`'s diagnostic is an environment effect that may wait for `stderr`'s lock as a pending call (2.5); the abort is the terminal event if reached.
+- Round 150, part 2 #6: C6 states the admission dependency of `thrd_create`, `call_once`, `tss_create` with a destructor and exit-handler registration on the slice's function-pointer gate and of `thrd_exit` on its `_Noreturn` gate, with the stage boundary between callback arguments and calls through foreign addresses (decision 50:b); round 150's other P3s (the `free`-restore-free private `errno` read fixture, `threads_tls.c`'s adaptation, the `atomic_init` node assertion, "evaluates" in C-SEMANTICS, SOURCES' two destructor routes, the mutex and broadcast-destroy examples' qualifications).
 - Round 145, part 1 #2; round 149, part 1 #4: #428 covers every allocator-call `errno` access (round 149); 2.2's zero-size sentence says an otherwise valid access to the reserved byte is the one the model defines (C17 7.22.3p1 forbids it).
 - Round 145, part 2 #1: C4c's regression for 2.2's no-waiter `cnd_signal`/`cnd_broadcast`: an unordered representation read does not race; C6's corollary check excludes the execution (6.2).
 - Round 146, part 1 P3: 2.2's `aligned_alloc` size rule cites N2176 7.22.3.1p2 directly, not DR 460.
