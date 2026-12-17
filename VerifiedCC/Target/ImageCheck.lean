@@ -967,8 +967,13 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
   let meetsOurs (lo hi : Nat) := ours.any fun p => lo < p.hi && p.base < hi
   -- An object of size 0 that our units mention has an extent the symbol
   -- table does not record (an array of unknown size declared elsewhere, C17 6.7.6.2p4): it may
-  -- reach any address above its start (#169's first review).
-  let used : Std.HashSet Label := Std.HashSet.ofList (ours.flatMap fun p => p.dirs.flatMap fun d =>
+  -- reach any address above its start (#169's first review). Read only
+  -- when some range is protected (#169's twenty-fourth review).
+  -- An empty range (both ends on one page) protects nothing: glibc
+  -- calls no `mprotect`, so nothing can collide with it (PR 21's eighth
+  -- review).
+  let rs := (relroRanges f).filter fun (lo, hi) => lo < hi
+  let used : Std.HashSet Label := if rs.isEmpty then {} else Std.HashSet.ofList (ours.flatMap fun p => p.dirs.flatMap fun d =>
     match d.directive with
     | .instr i => X86Asm.X86.instrRefs i
     | .word _ e => X86Asm.X86.constRefs e
@@ -982,10 +987,7 @@ def dynamicProblemsWith (addr : Label → Option Int64) (f : Elf.File) (L : Link
   (f.dynDefs.filterMap fun d => if ours.any (fun p => p.base ≤ d.value && d.value < p.hi) then some (.dynExport d.name) else none) ++
   ((f.sections.filter (·.type == Elf.SHT_DYNAMIC)).filterMap fun s =>
     if meetsOurs s.addr (s.addr + s.size) then some (.dynSection s.addr (s.addr + s.size)) else none) ++
-  -- An empty range (both ends on one page) protects nothing: glibc
-  -- calls no `mprotect`, so nothing can collide with it (PR 21's eighth
-  -- review).
-  (((relroRanges f).filter fun (lo, hi) => lo < hi).filterMap fun (lo, hi) =>
+  (rs.filterMap fun (lo, hi) =>
     -- `PROT_READ` takes execute permission away too: no code, ours or
     -- foreign (a `.text` piece, an executable segment), may lie there
     -- (PR 21's fifth review).

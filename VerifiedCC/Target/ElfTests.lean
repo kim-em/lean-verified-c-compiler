@@ -1600,11 +1600,11 @@ theorem pie_relacount : True := by
 /-- An `ET_DYN` file without a program interpreter (a static PIE, which
 relocates itself) is refused. -/
 theorem pie_static : True := by
-  run_tac expectEq (match Elf.parse (elf) with | .ok f => (match ({ f with header := { f.header with type := 3 } } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter (a static PIE)"))
+  run_tac expectEq (match Elf.parse (elf) with | .ok f => (match ({ f with header := { f.header with type := 3 } } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter (a static PIE or a shared library)"))
   run_tac expectEq (match (pieF).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "a PIE whose first loadable segment's p_vaddr 0x400000 is not 0"))
   -- With `PT_DYNAMIC` and `.dynamic` but no `PT_INTERP`, as `-static-pie`
   -- links (#169's twenty-third review).
-  run_tac expectEq (match ({ pieF with segments := (pieF).segments.filter (·.type != Elf.PT_INTERP) } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter (a static PIE)"))
+  run_tac expectEq (match ({ pieF with segments := (pieF).segments.filter (·.type != Elf.PT_INTERP) } : Elf.File).toRawImage with | .ok _ => none | .error e => some e) (some (.unsupported "an ET_DYN file without a program interpreter (a static PIE or a shared library)"))
   trivial
 
 /-- `pieF` laid out from 0, with a further loadable segment of `0x1000`
@@ -1804,6 +1804,12 @@ def dsoL : Link.Linked :=
     symbols := LinkTests.fixtureL.symbols ++ [{ name := "__dso_handle", func := false, size := 8 }]
     pieces := LinkTests.fixtureL.pieces ++ [Link.opaquePiece .data 0x405100 8 [("__dso_handle", 0)]] }
 
+/-- `dsoL` with our `.data` word holding `__dso_handle`'s address. -/
+def dsoLUsed : Link.Linked :=
+  { dsoL with
+    pieces := dsoL.pieces.map fun p =>
+      if p.kind == .data && !p.foreign then { p with dirs := [⟨.label "counter", 0⟩, ⟨.word 8 (.label "__dso_handle"), 8⟩] } else p }
+
 /-- `__dso_handle`'s extent as the check reads it (`Elf.File.dsoHandleSize`):
 its 8 bytes when its symbol says 0 and they lie in one allocated
 section; any other symbol, or one whose 8 bytes leave the section, or
@@ -1830,6 +1836,9 @@ review), or one of size 8, it is refused, a PIE's too. -/
 theorem relro_empty_object : True := by
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL) (type := 3)) []
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoL)) [.relro 0x405000 0x406000]
+  -- A PIE's `__dso_handle` that our units mention is not exempt (#169's
+  -- twenty-fourth review).
+  run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := dsoLUsed) (type := 3)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 0) (type := 3)) [.relro 0x405000 0x406000]
   run_tac expectEq (dynProblemsOf { copy5 with type := 6, offset := 0x405000, sym := 1 } far 0x405100 (relroSz := 0x1000) (L := farL 8) (type := 3)) [.relro 0x405000 0x406000]
   trivial

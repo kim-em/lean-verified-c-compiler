@@ -451,7 +451,13 @@ plus `β`, ours and foreign alike, and the memory is `Elf.dataByteAt` and
   running the read-back again.
 
 The non-PIE check is the case where the file is `ET_EXEC` and only
-`β = 0` is admitted. Its rules and conclusions are unchanged.
+`β = 0` is admitted. Its conclusions are unchanged, but the reader's
+validation, shared by both kinds, is stricter, so some `ET_EXEC` files
+it accepted before are now refused: `PT_LOAD` headers out of address
+order, a `DT_GNU_HASH` Bloom shift from 32 to 63, an object of size 0
+starting in `PT_GNU_RELRO` (`__dso_handle` is exempt only in a PIE),
+`DF_1_PIE` in `DT_FLAGS_1`, and a nonzero `DT_RELACOUNT` (#169's
+twenty-fourth review).
 
 ## 6. The driver
 
