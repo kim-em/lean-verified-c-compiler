@@ -1445,6 +1445,34 @@ theorem member_decay_packed_layout :
     decayExtent LVp actA mAp (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1)
       (.mk (.array intTy (.fixed 1)) {} none) .lvalue default) = (4, 1) := rfl
 
+/-- A packed ancestor bounds a member's alignment at its decay: with
+`struct In { char bytes[1] __attribute__((aligned(32))); }` and `struct
+__attribute__((packed)) Out { char c; struct In in; }`, `o.in` is at
+offset 1 (GCC), so `o.in.bytes` (and `(*&o.in).bytes`) asks 1, the least
+of the members' alignments along the chain (`memberPathAlign`), not
+`bytes`' 32 in `In`. -/
+def inComp : Composite :=
+  { tag := none, isUnion := false, size := 32, align := 32, complete := true,
+    hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "bytes", type := .mk (.array charQT (.fixed 1)) {} none, offset := 0, align := 32 }] }
+def outComp : Composite :=
+  { tag := none, isUnion := false, size := 33, align := 1, complete := true,
+    hasFlexibleArray := false, packed := true,
+    members := #[{ name := some "c", type := charQT, offset := 0, align := 1 },
+      { name := some "in", type := .mk (.composite 0) {} none, offset := 1, align := 1 }] }
+def LVn : Linked :=
+  { target := T, units := [{ unitV #[allocaDecl] with composites := #[inComp, outComp] }] }
+def oIn : Ast.Expr :=
+  .mk (.member (dz (.mk (.composite 1) {} none)) 1 1) (.mk (.composite 0) {} none) .lvalue default
+def bytesOf (x : Ast.Expr) : Ast.Expr :=
+  .mk (.member x 0 0) (.mk (.array charQT (.fixed 1)) {} none) .lvalue default
+
+theorem member_decay_packed_ancestor :
+    decayExtent LVn actA mAp (bytesOf oIn) = (1, 1) ∧
+      decayExtent LVn actA mAp (bytesOf (derefAddrOf oIn)) = (1, 1) ∧
+      decayExtent LVn actA mAp (bytesOf (dz (.mk (.composite 0) {} none))) = (1, 32) :=
+  ⟨rfl, rfl, rfl⟩
+
 /-- `(Row *)(b + 1)` for `typedef int Row[n]` and a character pointer `b`
 to an object aligned to 16 is undefined at the conversion (6.3.2.3p7). -/
 theorem vm_ptr_conv_misaligned_ub (m' : Mem) (v : Val) :

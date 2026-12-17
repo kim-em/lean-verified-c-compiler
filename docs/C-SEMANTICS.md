@@ -7888,9 +7888,12 @@ checked for compatibility (*Type compatibility*).
   (`rowAlign`, `decayExtent`; `vm_ptr_align_typedef`), except that a
   member's decay asks the alignment the structure's layout gives the
   member (its `align` in the composite table, GNU `__alignof__` of the
-  member), which a packed structure may place below its type's or its
+  member, the least along its chain of members, `memberPathAlign`), which
+  a packed structure may place below its type's or its
   elements' (`int a[1]` after a `char` in a packed structure asks 1,
-  `member_decay_packed_layout`; for a member the table lacks, the
+  `member_decay_packed_layout`; `o.in.bytes` with an `aligned(32)`
+  `bytes` in `struct In`, placed after a `char` in a packed `Out`, asks
+  1, `member_decay_packed_ancestor`; for a member the table lacks, the
   innermost element type's own alignment, `baseAlign`, without kept
   `Quals.align`: `A a` for `typedef int A[4]
   __attribute__((aligned(32)))` and `B a[1]` for `typedef int B[8]

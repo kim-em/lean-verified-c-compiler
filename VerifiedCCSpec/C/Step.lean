@@ -1427,8 +1427,12 @@ inductive Step : State → Option Event → State → Prop
   -- length arrays and `alloca`*; lean-c-frontend `docs/AST.md`, *Variably
   -- modified types*).
   /-- The size expression of a variable length array declarator is
-  evaluated where the declarator is reached (C11 6.7.6.2p5, 6.8p3), as a
-  full expression, for the hidden bound object `bnd`. -/
+  evaluated where the declarator is reached (C11 6.7.6.2p5, 6.8p3), for
+  the hidden bound object `bnd`, each bound on its own, settled before the
+  next: a frontend and model choice. C17 does not make a size expression
+  a full expression (6.8p4 excludes declarators); the sequence point is at
+  the end of the full declarator (6.7.6p3), so `int a[n++][n++];` is
+  undefined in C17 and not here (docs/C-SEMANTICS.md). -/
   | vlaBoundS {bnd e k a stk m b lv} : a.locals bnd = some b → a.localVar bnd = some lv →
       Step (.stmt (.vlaBound bnd e) k a stk m) none (.expr (.src e) (.vlaBound b lv.type) k a stk m)
   /-- A positive size is stored in the bound object, converted to its type

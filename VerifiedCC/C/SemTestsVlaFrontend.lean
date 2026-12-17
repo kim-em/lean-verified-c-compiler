@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import CFrontend.Frontend
+import VerifiedCCSpec.Frontend.Slice
 import Lean.Elab.Tactic
 
 /-!
@@ -38,8 +39,8 @@ source and check that it gives them:
   lean-c-frontend#150);
 * `__builtin_alloca` is rejected unless the embedder declares it; with
   `allocaDecl` declared it is an embedder builtin of that name, with its
-  operand converted to `unsigned long` and a `void *` result
-  (`frontend_alloca`);
+  operand converted to `unsigned long` and a `void *` result, and the
+  intake refuses it (`slice.builtin`, `frontend_alloca`);
 * a variably modified parameter is `[*]` in the function's type and has a
   variable bound in its body, whose first statement sets the bound; the
   two types are compatible (`qtCompat`, C17 6.7.6.2p6), and indexing it is
@@ -381,7 +382,7 @@ theorem frontend_aligned_row : True := by
 
 /-- `__builtin_alloca`: rejected without its declaration; with it, an
 embedder builtin of its name, of type `void *`, with one operand of type
-`unsigned long`. -/
+`unsigned long`, which the compiler's intake refuses (`slice.builtin`). -/
 theorem frontend_alloca : True := by
   run_tac do
     let src := "int f(int n) { void *p = __builtin_alloca(n); return p != 0; }"
@@ -395,6 +396,10 @@ theorem frontend_alloca : True := by
       check (nm == allocaName) s!"name {nm}"
       check (e.ty == .mk (.pointer (.mk .void {} none)) {} none) "result type"
       check (args.map (·.ty) == #[ulongQ]) "operand type"
+    expectOk do
+      let .ok p := parseWith { builtins := #[allocaDecl] } src | .error "rejected"
+      let ids := (VerifiedCC.Frontend.Slice.check p).map (·.id)
+      check (ids.contains "slice.builtin") s!"intake: {ids}"
   trivial
 
 /-- A caller and a callee with `int a[n][n]` as a parameter. -/

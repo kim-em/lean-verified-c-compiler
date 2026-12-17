@@ -681,6 +681,20 @@ def derefAddr : Expr → Expr
   | .mk (.deref (.mk (.addrOf x) ..) _) .. => derefAddr x
   | e => e
 
+/-- The alignment the layout gives the member designator `e` within the
+outermost object of its chain of members: the least of the members'
+`align` in the composite table along the chain (`o.inner.bytes` is at an
+offset of 1 when a packed `o` places `inner` after a `char`, whatever
+`bytes`' alignment in `inner`, GCC), through `*&` (`derefAddr`); none
+when `e` is not a member or the table does not have it. -/
+def memberPathAlign (cs : Array Composite) : Expr → Option Nat
+  | .mk (.deref (.mk (.addrOf x) ..) _) .. => memberPathAlign cs x
+  | .mk (.member b c i) .. => (memberOf cs c i).map fun mb =>
+      match memberPathAlign cs b with
+      | some al => min al mb.align
+      | none => mb.align
+  | _ => none
+
 /-- The extent a decay of the designator `e` checks in the activation
 `a` (`Red.arrayDecay`). A member of a structure of incomplete array type,
 the flexible array member (C11 6.7.2.1p3, p18), asks no size: it
@@ -700,10 +714,11 @@ an array has a byte, `vlaBytes`). Otherwise `arrayExtent`. The
 alignment is `arrayExtent`'s, and at least the one the frontend keeps on
 the designator's type (`Quals.align`, an `aligned` typedef), in every
 case, except for a member: its alignment is the one the structure's
-layout gives it, the member's `align` in the composite table (GNU
-`__alignof__` of the member: a packed structure places it at its
-explicit alignment alone, 1 when it has none, GCC), which `Red.member`
-reached at its offset; for a member the table does not have, which
+layout gives it, the least `align` in the composite table of the
+members along its chain (`memberPathAlign`; GNU `__alignof__` of a
+member: a packed structure places it at its explicit alignment alone, 1
+when it has none, GCC, so a packed ancestor bounds it), which
+`Red.member` reached at its offset; for a member the table does not have, which
 `Red.member` never reaches, the innermost element type's own alignment
 (`baseAlign`, without any `Quals.align`). A designator `*&e` is `e`'s
 (C17 6.5.3.2p3; `derefAddr`), so `*(&s.data)` decays as `s.data` does. -/
@@ -712,7 +727,7 @@ def decayExtent (L : Linked) (a : Act) (m : Mem) (e : Expr) : Nat × Nat :=
   let P := L.prog a.unit
   let t := e.ty.ty
   let al := match e.node with
-    | .member _ c i => ((memberOf P.composites c i).map (·.align)).getD (baseAlign L.target P t)
+    | .member .. => (memberPathAlign P.composites e).getD (baseAlign L.target P t)
     | _ => max e.ty.quals.align (arrayExtent L.target P t).2
   match e.node, t with
   | .member .., .array _ .incomplete => (0, al)
