@@ -880,7 +880,10 @@ def declAttrs (P : Program) (s : String) : Option SymbolAttrs :=
 
 /-- Unit `P` names two external objects that resolution makes one
 object (an alias and its target, or two aliases of one target) only if
-it declares each alias it names with the `alias` attribute. GCC's
+it declares each alias it names with the `alias` attribute, naming the
+target resolution selects (a unit's weak `a` aliasing `u`, overridden by
+another unit's strong `a` aliasing `t`, does not see that `a` is `t`;
+GCC 11 at `-O2` keeps `a` and `t` distinct there). GCC's
 documentation of the variable attribute: "in the absence of the
 attribute GCC assumes that distinct declarations with external linkage
 denote distinct objects. Using both the alias and the alias target to
@@ -894,7 +897,7 @@ def Linked.aliasSeen (LE : LinkEnv) (L : Linked) (P : Program) : Bool :=
   -- references are already the live ones, and an external name is never a dead static.
   let refs := (liveUsedSyms P ++ liveTypedRefs P).filter fun s =>
     declLinkage P s == some .external && P.globals.toList.any (·.symbol == s)
-  refs.all fun s => (L.aliasOf? LE s).isNone || (declAttrs P s).any (·.aliasOf.isSome) ||
+  refs.all fun s => (L.aliasOf? LE s).isNone || (declAttrs P s).any (·.aliasOf == L.aliasOf? LE s) ||
     !(refs.any fun s' => s' != s && (L.aliasOf? LE s').getD s' == (L.aliasOf? LE s).getD s)
 
 /-- Unit `P` (index `u`) defines the external symbol `t`, other than by
@@ -1354,6 +1357,17 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   /-- A unit naming an object alias and its target declares the alias
   with the attribute (`Linked.aliasSeen`). -/
   aliasSeen : ∀ P ∈ L.units, L.aliasSeen LE P = true
+  /-- Every object alias, kept or dropped, agrees with its target in its
+  unit on `_Thread_local`: GCC emits the alias with its target's symbol
+  type (`STT_TLS` or not) whatever the alias's own declaration says, so
+  a weak non-TLS alias of a thread-local `x` dropped for another unit's
+  ordinary `int a = 2;` would not link (GNU ld refuses a TLS definition
+  against a non-TLS one), while resolution would see two ordinary
+  declarations of `a`. -/
+  aliasTls : ∀ P ∈ L.units,
+    -- Every object: an alias is external (`objAlias`), which a dead static is not.
+    ∀ g ∈ P.globals.toList, ∀ t, g.attrs.aliasOf = some t →
+      ∀ h ∈ P.globals.toList, h.symbol = t → h.threadLocal = g.threadLocal
 
 /-- **Symbol resolution**: `L'` is a resolution of `L` in the link
 environment `LE`, for some choice of the inline-only definitions' uses
@@ -1601,6 +1615,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
         List.findSome?_eq_none_iff.2 fun f hf' => by simp [hfa P hP f hf']
       simp only [g1, f1]; rfl
     simp [Linked.aliasSeen, hao]
+  · intro P hP g hg' t ht; rw [hga P hP g hg'] at ht; cases ht
 
 /-- **Units without attributes resolve to themselves**, and only to
 themselves, in the environment that overrides and leaves undefined

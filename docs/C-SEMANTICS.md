@@ -5695,10 +5695,19 @@ another definition, which is then an ordinary declaration):
   that is external there too or not declared there. Otherwise the
   renamed reference would bind to that unit's own `static t`.
 
+Every object alias, kept or dropped, agrees with its target on
+`_Thread_local` (`ResolveOK.aliasTls`, `alias_tls_refused`): GCC emits
+the alias with its target's symbol type whatever the alias's own
+declaration says, so a dropped non-TLS weak alias of a thread-local `x`
+would meet another unit's ordinary `int a` in GNU ld, which refuses the
+pair.
+
 A unit that names both an object alias and its target, or two object
 aliases of one target, must itself declare each alias it names with the
-attribute (`ResolveOK.aliasSeen`, `Linked.aliasSeen`;
-`alias_unseen_refused`). GCC documents such a unit as undefined: "in the
+attribute, naming the target that resolution selects
+(`ResolveOK.aliasSeen`, `Linked.aliasSeen`; `alias_unseen_refused`; a
+weak alias of another target that another unit's strong alias overrides
+does not count, `alias_seen_other_refused`). GCC documents such a unit as undefined: "in the
 absence of the attribute GCC assumes that distinct declarations with
 external linkage denote distinct objects. Using both the alias and the
 alias target to access the same object is undefined in a translation
@@ -5825,11 +5834,15 @@ a conversion to a pointer type may be undefined, 6.3.2.3p5 and p7:
 __attribute__((weak)) = (a + 3) - 2;` for `static int a[2]` undefined
 whichever definition prevails (**model restriction**).
 
-**Model choice**: an object alias and its target are one object, so a
-program may access it through both names. GCC documents that accessing
-an object through both is not supported, since its optimisers may treat
-the two names as distinct objects. The semantics is more defined than
-GCC here: a compiler checked against it must treat them as one.
+**Model choice**: an object alias and its target are one object. A unit
+may access it through both names only if it declares the alias with the
+attribute, naming the target resolution selects (`ResolveOK.aliasSeen`,
+above): GCC documents access through both names in any other unit as
+undefined, and links in which a unit does so are refused. In the links
+that pass `aliasSeen`, the two names are one object in every unit, and a
+compiler checked against the semantics must treat them as one, also in
+a unit that names only one of them and reaches the object through a
+pointer derived from the other.
 
 **`section`, `visibility`, `used`** do not change the C semantics, and
 resolution drops them.
@@ -6268,6 +6281,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | an alias meeting another strong definition of its symbol | `AliasOK` | `alias_dup_refused` |
 | an alias with a section of its own | `AliasOK` | `alias_section_refused` |
 | an alias named `main` that resolution keeps (a dropped weak one is not refused) | `AliasOK` | `alias_main_refused` |
+| an object alias, kept or dropped, that disagrees with its target on `_Thread_local` (GCC gives the alias its target's symbol type, and GNU ld refuses a TLS definition against a non-TLS one) | `aliasTls` | `alias_tls_refused` |
 | a unit that names an object alias and its target (or two aliases of one target) without declaring the alias with the attribute (GCC: "Using both the alias and the alias target to access the same object is undefined in a translation unit without a declaration of the alias with the attribute") | `aliasSeen` | `alias_unseen_refused` |
 | an alias whose target is internal in another unit declaring the alias | `AliasOK` | `alias_static_clash_refused` |
 | a modifiable object in `.data.rel.ro` | `objSection` (`sectionOK`) | `section_names` |
