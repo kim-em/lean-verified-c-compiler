@@ -1,0 +1,210 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Lean FRO, LLC.
+#
+# scripts/tracker/programs.toml: the programs the software tracker
+# compiles (docs/TRACKER.md). Every third-party input is a record of
+# tests/MANIFEST, fetched by bench/fetch.sh into $BENCH_CACHE.
+#
+# [[program]]
+#   name     unique key ([a-z0-9-]+; also the details page's file name)
+#   title    shown on the page
+#   kind     "benchmark", "software" or "classic"
+#   bench    benchmark programs: the bench/run.py workloads this program
+#            is the build of; sources, include directories, defines and
+#            libraries are bench/run.py's (WORKLOADS), so the two agree.
+#            Every listed workload must have the same build.
+#   record   other programs: the tests/MANIFEST record, or "repo" for this
+#            repository's own files
+#   root     the directory srcs and incs are relative to: under
+#            $BENCH_CACHE for a record, under the repository for "repo"
+#   srcs     the C sources, each compiled separately with -c
+#   incs     include directories (-I), relative to root
+#   repo_incs  include directories in this repository, searched first
+#   defs     extra compiler arguments (-D...)
+#   link     whether to link the objects into a program (default false)
+#   libs     link arguments
+#   run      classics: run the linked program and compare its standard
+#            output with gcc -O1's (default false)
+#   args     arguments of that run
+#   stdin    the file (in this repository) that run reads as its input
+
+[[program]]
+name = "coremark"
+title = "CoreMark"
+kind = "benchmark"
+bench = ["coremark"]
+
+[[program]]
+name = "embench-md5sum"
+title = "Embench-IoT md5sum"
+kind = "benchmark"
+bench = ["embench-md5sum"]
+
+[[program]]
+name = "embench-tarfind"
+title = "Embench-IoT tarfind"
+kind = "benchmark"
+bench = ["embench-tarfind"]
+
+[[program]]
+name = "embench-depthconv"
+title = "Embench-IoT depthconv"
+kind = "benchmark"
+bench = ["embench-depthconv"]
+
+[[program]]
+name = "bg-nbody"
+title = "Benchmarks Game nbody"
+kind = "benchmark"
+bench = ["bg-nbody"]
+
+[[program]]
+name = "bg-fannkuchredux"
+title = "Benchmarks Game fannkuch-redux"
+kind = "benchmark"
+bench = ["bg-fannkuchredux"]
+
+[[program]]
+name = "bg-spectralnorm"
+title = "Benchmarks Game spectral-norm"
+kind = "benchmark"
+bench = ["bg-spectralnorm"]
+
+[[program]]
+name = "bg-mandelbrot"
+title = "Benchmarks Game mandelbrot"
+kind = "benchmark"
+bench = ["bg-mandelbrot"]
+
+[[program]]
+name = "bg-fasta"
+title = "Benchmarks Game fasta"
+kind = "benchmark"
+bench = ["bg-fasta"]
+
+[[program]]
+name = "bg-binarytrees"
+title = "Benchmarks Game binary-trees"
+kind = "benchmark"
+bench = ["bg-binarytrees"]
+
+[[program]]
+name = "sqlite-speedtest1"
+title = "SQLite 3.55.0 (amalgamation) with speedtest1"
+kind = "benchmark"
+bench = ["sqlite-speedtest1"]
+
+[[program]]
+name = "lua"
+title = "Lua 5.4.9 interpreter"
+kind = "benchmark"
+bench = ["lua-tables", "lua-objects"]
+
+[[program]]
+name = "zlib"
+title = "zlib 1.3.1 (library)"
+kind = "software"
+record = "zlib"
+root = "zlib/unpacked/zlib-1.3.1"
+srcs = ["adler32.c", "compress.c", "crc32.c", "deflate.c", "gzclose.c",
+        "gzlib.c", "gzread.c", "gzwrite.c", "infback.c", "inffast.c",
+        "inflate.c", "inftrees.c", "trees.c", "uncompr.c", "zutil.c"]
+incs = ["."]
+# As zlib's CMake build configures it on Linux (zconf.h with unistd.h,
+# and the 64-bit file interfaces).
+defs = ["-DHAVE_UNISTD_H", "-D_LARGEFILE64_SOURCE=1"]
+
+[[program]]
+name = "expat"
+title = "Expat 2.6.4 (library)"
+kind = "software"
+record = "expat"
+root = "expat/unpacked/expat-2.6.4"
+srcs = ["lib/xmlparse.c", "lib/xmlrole.c", "lib/xmltok.c"]
+# Our expat_config.h for x86-64 Linux with glibc 2.34, ahead of the one in
+# the release tarball (a maintainer's configuration, with arc4random_buf).
+repo_incs = ["scripts/tracker/config/expat"]
+incs = ["lib"]
+defs = []
+
+[[program]]
+name = "inih"
+title = "inih r58 (library)"
+kind = "software"
+record = "inih"
+root = "inih/unpacked/inih-r58"
+srcs = ["ini.c"]
+incs = ["."]
+defs = []
+
+[[program]]
+name = "hello"
+title = "Hello, world"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["hello.c"]
+link = true
+run = true
+
+[[program]]
+name = "fib"
+title = "Recursive Fibonacci"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["fib.c"]
+link = true
+run = true
+
+[[program]]
+name = "hanoi"
+title = "Towers of Hanoi"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["hanoi.c"]
+link = true
+run = true
+
+[[program]]
+name = "sieve"
+title = "Sieve of Eratosthenes"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["sieve.c"]
+link = true
+run = true
+
+[[program]]
+name = "qsort"
+title = "qsort with a callback"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["qsort.c"]
+link = true
+run = true
+
+[[program]]
+name = "wc"
+title = "Word count"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["wc.c"]
+link = true
+run = true
+stdin = "scripts/tracker/classics/wc.input"
+
+[[program]]
+name = "strrev"
+title = "Reverse the arguments"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["strrev.c"]
+link = true
+run = true
+args = ["hello", "lean-cc"]
