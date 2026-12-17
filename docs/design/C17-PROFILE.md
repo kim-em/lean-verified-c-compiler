@@ -1352,9 +1352,9 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   memory nor source values is `C`'s own. `AsmContract.pre`, which also
   receives source values and `Mem.envView`, is lifted the same way. The lemma is stated for `C` and `lift C`, so it cannot
   be met by a weaker PR 4 contract (coordinator, 2026-12-17). So a precondition that
-  asks byte 1 of `out` to be indeterminate (`Mem.intByte = none`) in the
-  c17-9 example below holds under PR 4 too, the related today memory
-  having that byte indeterminate, and a failed PR 4 precondition fails
+  asks a byte to be indeterminate (`Mem.intByte = none`) holds under PR
+  4 wherever a related today memory has that byte indeterminate, though
+  PR 4 may know some of its bits, and a failed PR 4 precondition fails
   today in every related memory, the one today's execution has
   included. PR 4 is a
   representation change: filled bits (`UndefSrc.fill`) have one value
@@ -1365,14 +1365,15 @@ copy's, and neither kind of copy turns a known bit into an unknown one. `Ptr` st
   It may drop behaviours C17 excludes, and behaviours a named
   more-defined entry already excludes today when PR 4 only carries that
   entry's choice through value reads and copies (amendment to ruling
-  (i), coordinator, 2026-12-17): in an uninitialised `union { unsigned
-  char c; struct { unsigned a:32; } s; } v`, after 42 is written to
-  byte 1 and then `v.c = 1`, `out = v.s.a` for an exported `out` passes
-  42 in byte 1 to the environment, where today's wholly indeterminate
-  read lets it see any byte; the kept 42 is c17-9's choice (6.2.6.1p7),
-  whose C-SEMANTICS text names this propagation. A bit-field copy still
-  keeps today's choice, above, since narrowing it is a different
-  outcome. PR 4's
+  (i), coordinator, 2026-12-17). The case that raised it no longer
+  arises: in an uninitialised `union { unsigned char c; struct {
+  unsigned a:32; } s; } v`, after 42 is written to byte 1 and then `v.c
+  = 1`, `out = v.s.a` would have passed c17-9's kept 42 to the
+  environment under a mask-preserving bit-field read, but bit-field
+  reads and copies keep today's choices (section 6, and the bit-field
+  copy above), so `out` stays wholly indeterminate, as today. A row PR
+  4 finds under the amendment is tabulated as below, and the entry's
+  C-SEMANTICS text is extended to name the propagation. PR 4's
   body tabulates every behaviour it adds or drops relative to today,
   each with its C17 citation: added ones must be ones C17 allows, dropped
   ones ones C17 excludes or ones a named entry already excludes (the row
