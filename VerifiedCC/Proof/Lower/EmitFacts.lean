@@ -343,9 +343,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {e n code r 
   case builtin =>
     intro b e ty c l n code w s v n₁ r _ _ hR hb ih ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
-    have hn : ∀ nm fe, C.nodeRefs (.builtin b ⟨[e]⟩ nm fe) = C.exprRefs e := by
-      intro nm fe; cases b <;> simp_all [Typed.bitBuiltinOk, C.nodeRefs, C.exprArrRefs, C.exprListRefs]
-    have := ih ht.1 (fun s hs => hr s (by simpa [C.exprRefs, hn] using hs))
+    have := ih ht.1 (fun s hs => hr s (by simpa [C.exprRefs, C.nodeRefs, C.exprArrRefs, C.exprListRefs] using hs))
     exact ⟨this.1.append (CodeGood.one ⟨esyms_bitExpr hb this.2.get, trivial⟩), RGood.temp⟩
   case overflow =>
     intro o a b p ty c l n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es _ _ _ hA _ _ hs iha ht hr

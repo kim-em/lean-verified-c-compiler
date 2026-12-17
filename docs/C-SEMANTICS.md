@@ -768,12 +768,18 @@ for both.
   access in its footprint and the memory unchanged, as `Red.sizeofType`
   does (C17 6.5.3.4p2). So `__builtin_object_size(p++, 0)` leaves `p`
   unchanged, and `__builtin_object_size(*(int **)0, 0)` is defined.
-- The operand refers to nothing at the linking boundary either
-  (`nodeRefs`), as GCC emits no reference for it. With `struct S;
-  extern struct S s;`, `__builtin_object_size(&s, 0)` does not make `s`,
-  whose type is incomplete, a symbol of the program
-  (`frontend_unevaluated_refs`). The same holds for an effect-free
-  witness `c` of an overflow predicate.
+- **Refused: an object of incomplete type named only in an operand
+  that is not evaluated.** At the linking boundary the operand still
+  refers to the symbols it names (`nodeRefs`), as does an effect-free
+  witness `c` of an overflow predicate. So their declarations are
+  symbols of the program, and declarations in different units are
+  checked for compatibility (C17 6.2.7p2, `Linked.WF`). GCC emits no
+  reference for them. With `struct S; extern struct S s;` and `s` named
+  only in `__builtin_object_size(&s, 0)`, the program has no initial
+  state (`Linked.WF.objTypes`), and is outside the semantics
+  (`frontend_unevaluated_refs`). Separating the declarations that are
+  checked from the symbols that get storage would model it. That is
+  not done for this corner.
 - The value has the node's type, `size_t` (`unsigned long`).
   `(size_t)-1` is `convInt` of `-1` into it, `2^64 - 1`. The frontend
   gives only `type` 0 to 3. A node with another `type` has no rule and is
@@ -849,19 +855,28 @@ or from the width of its bit-field. Nothing is stored.
   tables it is read in (`Contract.type`). `ChkSpec.baseArgs`
   gives the unchecked function's arguments: the call's arguments without
   `os`, and without `flag` for the formatted output functions.
-- **The check fires exactly when the object is too small.**
+- **A check decided by an argument fires exactly when `os` is smaller
+  than that argument.**
   - For `memcpy`, `memmove`, `mempcpy` and `memset`, the bytes needed are
     the length argument `n`: the function writes `n` bytes (C17
     7.24.2.1p2, 7.24.2.2p2, 7.24.6.1p2).
   - For `strncpy` and `stpncpy` they are also `n`, since the function
     always writes `n` bytes (7.24.2.4p2-3).
-  - For `snprintf` and `vsnprintf` they are the `n` argument, which
-    bounds what the function writes (7.21.6.5p2, 7.21.6.12p2).
+  - For `snprintf` and `vsnprintf` the check compares the caller's limit
+    `n`, which bounds what the function may write (7.21.6.5p2,
+    7.21.6.12p2), with `os`, not the bytes it would actually write. So
+    it fires even when the output would fit: `__snprintf_chk(buf, 8, 0,
+    4, "")` aborts, although `snprintf` would write only the null
+    character.
   - For these functions (`ChkNeed.arg`), when `os < n` (`Fires`), the
     call is defined whatever the unchecked function requires. Its only
     permitted response is an abort after output alone (`ChkAbort`: the
     diagnostic, whose text and stream are the library's; no memory is
-    read or written). It may not diverge. When `os ≥ n`, the size check
+    read or written). It may not diverge (`Contract.diverge`). This
+    constrains the responses only: as for any pending external call, the
+    environment may also stay idle forever (`Step.envIdle`), which is
+    not a response, so a trace that is silent after the call remains
+    possible. When `os ≥ n`, the size check
     does not fire, and the call has the unchecked function's
     precondition and responses. For `snprintf` and `vsnprintf` the flag
     check is separate: with a nonzero `flag` the call may still abort

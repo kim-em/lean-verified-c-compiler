@@ -37,8 +37,8 @@ or refuses (`__builtin_assume_aligned`, `__builtin_prefetch`), and of
 * at the frontend boundary (checked when the file is elaborated):
   `frontend_object_size`, `frontend_overflow_p`, `frontend_chk_call`,
   `frontend_expect_constant_p`, `frontend_refused`,
-  `frontend_float_builtins`, `frontend_unevaluated_refs` (`nodeRefs`),
-  `frontend_chk_va_list`, `frontend_overflow_p_witness`.
+  `frontend_float_builtins`, `frontend_unevaluated_refs` (`nodeRefs`; refused),
+  `frontend_chk_va_list`, `chk_home`, `frontend_overflow_p_witness`.
 -/
 
 namespace VerifiedCC.C.SemTestsBuiltins2
@@ -456,6 +456,18 @@ theorem frontend_chk_va_list : True := by
     | _ => throwError m!"not a call of __vsnprintf_chk: {repr e}"
   trivial
 
+/-- The home unit is the contract's: for a checking function whose
+contract is `Contract.chk c k (h₀, t₀)`, a call is defined only with the
+definition `(h₀, t₀)` (`ExtDefOK`), so the prototype's `va_list`
+structure (`frontend_chk_va_list`) is read in the table of `h₀`, not of
+the caller, and a home that differs is rejected. -/
+theorem chk_home (L : Linked) (E : EnvSpec) (sym : String) (h h₀ : Nat) (t t₀ : FunType) (knr : Bool)
+    (c : Contract) (k : ChkSpec) (hE : E.contract sym = c.chk k (h₀, t₀)) :
+    ExtDefOK L E sym h t knr → h = h₀ ∧ t = t₀ := by
+  intro hd
+  have := hd.2.2.2.1 h₀ t₀ (by rw [hE]; rfl)
+  exact ⟨this.1, this.2.1⟩
+
 /-- In a context that needs a constant, an overflow predicate is folded
 when `a` and `b` are integer constant expressions; its witness `c` need
 not be one, only effect-free, as its value is not read: the static
@@ -493,12 +505,14 @@ theorem frontend_expect_constant_p : True := by
       | _ => throwError m!"{src}: rejected"
   trivial
 
-/-- At the linking boundary: an operand that is not evaluated refers to
-nothing (`nodeRefs`). `__builtin_object_size(&s, 0)` with `s` of an
-incomplete type, and `__builtin_add_overflow_p(a, 1, t)` with `t` only
-declared, make neither `s` nor `t` a symbol of the unit (`unitSyms`), as
-GCC emits no reference to them; an operand that is evaluated, as `a`
-here, still does. -/
+/-- At the linking boundary, an operand that is not evaluated still refers
+to the symbols it names (`nodeRefs`), so that its declarations are
+checked for compatibility across units (C17 6.2.7p2):
+`__builtin_object_size(&s, 0)` and the witness `t` of
+`__builtin_add_overflow_p(a, 1, t)` make `s` and `t` symbols of the unit
+(`unitSyms`), as the evaluated `a` is. GCC emits no reference for them;
+an object of incomplete type named only there (`s` here) leaves the
+program without an initial state (`Linked.WF`): refused. -/
 theorem frontend_unevaluated_refs : True := by
   run_tac do
     let src := "struct S; extern struct S s; extern int t; extern int a;\n" ++
@@ -507,7 +521,7 @@ theorem frontend_unevaluated_refs : True := by
     | .error ids => throwError m!"rejected: {ids}"
     | .ok p =>
       let syms := (unitSyms 0 p).map (·.name)
-      unless syms.contains "a" && !syms.contains "s" && !syms.contains "t" do
+      unless syms.contains "a" && syms.contains "s" && syms.contains "t" do
         throwError m!"unitSyms: {repr syms}"
   trivial
 

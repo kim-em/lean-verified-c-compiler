@@ -108,12 +108,6 @@ def nodeRefs : ExprNode → List String
   | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ =>
       exprRefs a ++ exprRefs b ++ exprRefs c
   | .call f args _ => exprRefs f ++ exprArrRefs args
-  -- builtins2: an operand that is not evaluated refers to nothing, as GCC
-  -- emits no reference for it: that of an object size (`Red.objectSize`),
-  -- and the effect-free third operand of an overflow predicate
-  -- (`builtinKids`).
-  | .builtin (.objectSize ..) _ _ _ => []
-  | .builtin (.overflowP ..) ⟨[a, b, c]⟩ _ _ => exprRefs a ++ exprRefs b ++ (if c.effectFree then [] else exprRefs c)
   | .builtin _ args _ _ => exprArrRefs args
   | .compoundLit _ steps => stepArrRefs steps
   | .stmtExpr _ body v => stmtArrRefs body ++ optRefs v

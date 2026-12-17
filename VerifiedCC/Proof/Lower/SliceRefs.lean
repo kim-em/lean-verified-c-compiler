@@ -140,13 +140,12 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .incDec _ _ a _ _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc a)
   | .ptrIncDec _ _ a _, _, _, _, _ => rc_mk (by simp) fun _ => expr_rc a
   | .call fn ⟨args⟩ fty, _, _, loc, _ => rc_mk (by simp) fun _ => RC.app (callee_rc loc fn fty) (list_rc args)
-  | .builtin bi ⟨args⟩ _ _, _, _, loc, _ => rc_mk (by simp) fun hf => by
+  | .builtin bi ⟨args⟩ _ _, _, _, loc, _ => rc_mk (by simp) fun _ => by
     cases bi
     case memcpy =>
       match args with
       | [a, b, k] => exact memcpy_rc (ptr_rc loc a) (ptr_rc loc b)
       | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp only [checkNode]; exact RC.reject _
-    case objectSize | overflowP => simp [Slice.ExprNode.forbidden?] at hf
     all_goals exact RC.skip (list_rc args)
   | .vaArg _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .compoundLit _ _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
