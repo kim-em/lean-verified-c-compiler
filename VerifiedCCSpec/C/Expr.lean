@@ -682,24 +682,33 @@ def derefAddr : Expr → Expr
   | .mk (.deref (.mk (.addrOf x) ..) _) .. => derefAddr x
   | e => e
 
+mutual
 /-- The alignment the layout gives the member designator `e` within the
 outermost object of its chain of members: the least of the members'
 `align` in the composite table along the chain (`o.inner.bytes` is at an
 offset of 1 when a packed `o` places `inner` after a `char`, whatever
 `bytes`' alignment in `inner`, GCC), through `*&` (`derefAddr`) and
-through an element of an array member (`o.in[i].bytes`, `o.in->bytes`:
-the element is at a multiple of its size, which is one of its type's
+through an element of an array member (`o.in[i].bytes`, `o.in->bytes`,
+`(*(o.in + 1 + 0)).bytes`, `elemPathAlign`: the element is at a multiple
+of its size, which is one of its type's
 alignment, at least any of its members'); none when `e` is not a member
 or the table does not have it. -/
 def memberPathAlign (cs : Array Composite) : Expr → Option Nat
   | .mk (.deref (.mk (.addrOf x) ..) _) .. => memberPathAlign cs x
-  | .mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay x _ _) ..) _ _ _) ..) _) .. => memberPathAlign cs x
-  | .mk (.deref (.mk (.conv .arrayDecay x _ _) ..) _) .. => memberPathAlign cs x
+  | .mk (.deref p _) .. => elemPathAlign cs p
   | .mk (.member b c i) .. => (memberOf cs c i).map fun mb =>
       match memberPathAlign cs b with
       | some al => min al mb.align
       | none => mb.align
   | _ => none
+
+/-- `memberPathAlign` of the array member that the pointer `p` points
+into: `p` is its decay moved by whole elements (`s.a + 1 + 0`). -/
+def elemPathAlign (cs : Array Composite) : Expr → Option Nat
+  | .mk (.ptrAdd p _ _ _) .. => elemPathAlign cs p
+  | .mk (.conv .arrayDecay x _ _) .. => memberPathAlign cs x
+  | _ => none
+end
 
 /-- The extent a decay of the designator `e` checks in the activation
 `a` (`Red.arrayDecay`). A member of a structure of incomplete array type,

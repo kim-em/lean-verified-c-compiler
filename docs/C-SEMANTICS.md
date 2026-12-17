@@ -2556,7 +2556,10 @@ places the array at `vlaAlign al`, `al` raised to the ABI's minimum of
 16 for a variable length array and never lowered, so an explicit
 alignment above 16 is kept. The block that declares it ends
 with `vlaFree names`, and every jump out of the arrays' scope (`goto`,
-`break`, `continue`, `return`) is wrapped as `vlaExit names j`. The
+`break`, `continue`, `return`) is wrapped as `vlaExit names j`, except a
+`goto` in a statement expression in an `asm` operand, which the frontend
+leaves bare (*Known imprecisions*, lean-c-frontend#197,
+`frontend_asm_goto_no_vla_exit`). The
 other declarations of variably modified type (a pointer to a VLA, a
 block-scope `static` one) are `vmDecl x` and `vmStatic g T`,
 which do nothing at run time. `sizeof` of a VLA is `vlaSizeof T size`,
@@ -7895,7 +7898,12 @@ checked for compatibility (*Type compatibility*).
   compares the converted values without asking the operand's type, so
   it gives equal, where 6.5.9p2 and 6.7.6.2p6 make the comparison
   undefined; the check needs no frontend change, only a rule that asks
-  the conversion's operand type, which the semantics does not have yet). A subtraction is checked (`SameVmSize`, `SameShape`:
+  the conversion's operand type, which the semantics does not have yet),
+  nor a conditional operator whose arms the frontend converts to a
+  common pointer type (`c ? p : &a` with `n = 2` and `int a[3]`: 6.5.15p3
+  asks compatible pointed-to types, and 6.7.6.2p6 makes the unequal
+  evaluated bounds undefined whichever arm is chosen; here the
+  conversion of `&a` is not checked, as for the comparison). A subtraction is checked (`SameVmSize`, `SameShape`:
   `vmPtrDiff` asks the two pointee types' evaluated lengths to agree in
   every dimension where both are known, so `int (*)[n][m]` with `n = 3`
   and `m = 4` and `int (*)[2][6]`, of one size, differ too
@@ -8042,7 +8050,9 @@ checked for compatibility (*Type compatibility*).
   member's decay asks the alignment the structure's layout gives the
   member (its `align` in the composite table, GNU `__alignof__` of the
   member, the least along its chain of members, also through an element
-  of an array member, `o.in[1].bytes`, `memberPathAlign`), which
+  of an array member, `o.in[1].bytes`, also reached by a chain of
+  pointer additions, `(*(o.in + 1 + 0)).bytes`, `memberPathAlign`,
+  `elemPathAlign`), which
   a packed structure may place below its type's or its
   elements' (`int a[1]` after a `char` in a packed structure asks 1,
   `member_decay_packed_layout`; `o.in.bytes` with an `aligned(32)`
@@ -8066,7 +8076,8 @@ checked for compatibility (*Type compatibility*).
   GCC; and a row of a member with a larger
   explicit alignment than its rows' (`int a[2][3]
   __attribute__((aligned(64)))`) asks the row's 4, since `s.a[1]` is at
-  offset 12 (`member_row_decay_align`). The intake refuses packed
+  offset 12 (`member_row_decay_align`; `(*(s.a + 1 + 0))` asks what
+  `s.a[1]` asks, `member_row_decay_chain`). The intake refuses packed
   structures (tests/lean/StructsTests.lean, `struct
   __attribute__((packed)) s { char c; int a; } g;` is `slice.type`), as
   well as VLAs. A conversion to a

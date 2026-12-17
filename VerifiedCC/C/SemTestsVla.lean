@@ -1536,6 +1536,30 @@ theorem member_row_decay_align :
       int3 12 1) = (12, 4) ∧
     decayExtent LVr actA mAp (rowAt (dz rowsR) rowR 32 0) = (32, 32) := ⟨rfl, rfl, rfl⟩
 
+/-- The same row reached through a chain of pointer additions over the
+member's decay: with `R a[2]` after a `char` in a packed structure,
+`(*(s.a + 1 + 0))` asks 1, as `s.a[1]` does (`elemPathAlign`), and so does
+`(*(s.a + 1 - 1))`. -/
+def rowsR2 : QualType := .mk (.array rowR (.fixed 2)) {} none
+def pRow2Comp : Composite :=
+  { tag := none, isUnion := false, size := 65, align := 1, complete := true,
+    hasFlexibleArray := false, packed := true,
+    members := #[{ name := some "c", type := charQT, offset := 0, align := 1 },
+      { name := some "a", type := rowsR2, offset := 1, align := 1 }] }
+def LVr2 : Linked := { target := T, units := [{ unitV #[allocaDecl] with composites := #[pRow2Comp] }] }
+def rowPtrR : QualType := .mk (.pointer rowR) {} none
+def addRow (p : Ast.Expr) (i : Int) (sub : Bool) : Ast.Expr :=
+  .mk (.ptrAdd p (.mk (.intConst i) intTy .rvalue default) 32 sub) rowPtrR .rvalue default
+def sA2 : Ast.Expr :=
+  .mk (.conv .arrayDecay (.mk (.member (dz (.mk (.composite 0) {} none)) 0 1) rowsR2 .lvalue default) false false)
+    rowPtrR .rvalue default
+def derefRow (p : Ast.Expr) : Ast.Expr := .mk (.deref p false) rowR .lvalue default
+
+theorem member_row_decay_chain :
+    decayExtent LVr2 actA mAp (derefRow (addRow (addRow sA2 1 false) 0 false)) = (32, 1) ∧
+      decayExtent LVr2 actA mAp (derefRow (addRow (addRow sA2 1 false) 1 true)) = (32, 1) ∧
+      decayExtent LVr2 actA mAp (derefRow (addRow (dz rowPtrR) 1 false)) = (32, 32) := ⟨rfl, rfl, rfl⟩
+
 /-- A conversion to a pointer to a VLA of structures asks no alignment
 (`ptrAlign` 1: it has no composite table): `(struct S (*)[n])((char *)&a
 + 1)` for `struct S { int x; } a[n]` is not undefined at the conversion,

@@ -901,6 +901,13 @@ macro "ap_get" gp:term:max o:term:max : tactic =>
 /-- The memory after `va_arg` from the register save area. -/
 def afterReg (M : Mem) (gp : Nat) : Mem := M.setAt 0 0 ((bytesOfInt 4 gp).map .int)
 
+/-- `va_arg` steps only on the System V target (`Red.vaArgReg`,
+`Red.vaArgOvf`); stated before the tests that build its steps, so that a
+change of the rules' premises fails here first. -/
+theorem va_arg_sysv {X : Ctx} {t : QualType} {p : Ptr} {m r' m'} (h : Red X (argR t p) m r' m') :
+    X.L.target.vaList = .sysvX86_64 := by
+  cases h <;> first | assumption | (exfalso; simp_all; done) | contradiction
+
 /-- The `VaShape` premise of `Red.vaArgReg` and `Red.vaArgOvf` for a
 `va_arg` type with no variable length: it holds whatever the recorded
 type. -/
@@ -1925,10 +1932,6 @@ theorem va_end_sysv {X : Ctx} {p : Ptr} {m r' m'} (h : Red X (endR p) m r' m') :
 theorem va_copy_sysv {X : Ctx} {d s : Ptr} {m r' m'} (h : Red X (copyR d s) m r' m') :
     X.L.target.vaList = .sysvX86_64 := by
   cases h <;> first | assumption | (simp_all [bitWidthOk]; done) | contradiction
-
-theorem va_arg_sysv {X : Ctx} {t : QualType} {p : Ptr} {m r' m'} (h : Red X (argR t p) m r' m') :
-    X.L.target.vaList = .sysvX86_64 := by
-  cases h <;> first | assumption | (simp_all; done) | contradiction
 
 /-- **On AAPCS64 the macros are outside the slice** (`NodeInSlice`): no
 rule, and not undefined. -/
