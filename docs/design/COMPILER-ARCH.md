@@ -208,22 +208,25 @@ the target of its simulation).
   corresponding nodes in the chosen order (`Plug` admits it). Where C
   has undefined behaviour the Lc program need not (unsequenced conflicts,
   `NoConflict`/`WriteClash`, indeterminate uses that Lc copies): the
-  `SilentBad` disjunct. Also lane A: `C.progress`, that an `InSlice`
-  program's C execution is never stuck, for the no-stuck theorem.
-  *(Proved, `Proof/Progress/*`.)* Its hypotheses are `Typed` and
-  `Scoped` (`Frontend/Scoped.lean`) of each unit, not `InSlice`:
-  neither `InSlice` nor `Typed` requires a local to be used inside a
-  block that binds it (`{ { int x; } x = 1; }` as an AST is stuck: no
-  binding of `x`), and `Typed` admits an integer conversion kind between
-  identical pointer types (stuck: `Conv.int` is for integers). The
-  frontend emits neither (`ScopeTests`), so `Scoped` is to follow from
-  the frontend's `WellTyped`, as `Typed` is.
-* **Totality.** `Lower.total` *(to prove)*: `Accepted p → ∃ q, lower p =
-  .ok q ∧ Lc.Ok q`. Until the frontend's `WellTyped` exists
-  (lean-c-frontend milestones 5 and 6), lane A proves it from a decidable
-  typing predicate on the AST that states exactly the typing facts the
-  lowering uses (`Frontend.Typed`), and later `WellTyped p → Typed p`;
-  `Typed` is about the AST, never about the lowering's result.
+  `SilentBad` disjunct. Also lane A: progress, that the C execution is
+  never stuck, for the no-stuck theorem *(proved, `Proof/Progress/*`)*:
+  `C.progress_units` takes `Typed` and `Scoped`
+  (`VerifiedCCSpec/Frontend/Scoped.lean`) of each unit and the startup
+  premise `InitMem`, and excludes `.stuck` from the initial state
+  `(.wait [] m₀, [])`, for the units linked at `Target.x86_64_linux`
+  with `Profile.base` for every unit, in `openLTS`; see the statement.
+  `InSlice` alone is not enough (`ScopeTests.checkGap`: an `InSlice` AST
+  with an unbound local). `Scoped` follows from `Typed` and `InSlice`
+  (`WellTyped.scoped_of_typed`), and both from
+  `WellTyped Target.x86_64_linux p` and `InSlice p`
+  (`WellTyped.typed_of`, `WellTyped.scoped_of_wt`, `Proof/WellTyped/`).
+* **Totality.** `Lower.total` *(proved, `Proof/Lower/Total.lean`)*:
+  `Slice.InSlice p → Frontend.Bounds p → Frontend.Names p →
+  Frontend.Typed p → Progress.Scoped p → ∃ q, lower p = .ok q ∧ Lc.Ok q`.
+  `Frontend.Typed` is a decidable predicate on the AST (see its
+  definition), and `WellTyped Target.x86_64_linux p → Slice.InSlice p →
+  Frontend.Typed p` is `WellTyped.typed_of`; `Typed` is about the AST,
+  never about the lowering's result.
   The pinned frontend's `WellTyped` says nothing of alignments, so
   every global's alignment, declarations included, used or not, being a
   positive power of two (C17 6.2.8p4; the frontend's elaborator checks
@@ -540,18 +543,22 @@ the target of its simulation).
   `correct_with opt` over `gs.map (selectWith opt)` and `Select.correct`
   (`opt = Rules.opt`, `gs.map select`). And `Select.slots`:
   selection keeps every function's slots and signature. `ShapeExtra`
-  (decided by `ShapeExtra.check`, which the pipeline runs) adds to
-  `Cfg.Ok`: distinct block parameters, declared slot references, distinct
-  function names, `ptrDiff` scales in `(0, 2 ^ 63)`, calls of their
-  signature's types (`Instr.sigOk`), branch edge arguments that are
-  temporaries (`Mx.br` computes both edges' arguments first), parameter
-  slots as large as their types. The selected entry block zeroes the
+  (decided by `ShapeExtra.check`, which the pipeline runs) is, with
+  `Cfg.Ok`, the per-unit premise of `Select.correct`; totality reaches `Shape`
+  from both (`Shape.of_ok`, below). See `ShapeExtra` and `FuncExtra`
+  (`Proof/Select/Ok.lean`) for its fields (`blockParams`, `slotRefs`,
+  `names`, and `funcs`, each function's `FuncExtra`: `insts`, `terms`, `params`,
+  and `fltFree`, see `funcFltFree`). The selected entry block zeroes the
   registers of the temporaries live at the entry (the flat semantics
   starts every temporary at zero, `Mx` registers hold anything) before
   storing the arguments; the relation covers only the function's
   temporaries, and holds of a flat state that agrees with the
   semantics' on the live ones (SSA.md 5.4, *As implemented*).
-* **Totality.** `Select.ok` *(to prove)*: `Cfg.Ok g → Mx.Ok (select g)`.
+* **Totality.** `Select.ok_of_cfgOk` *(proved, `Proof/Select/Ok.lean`)*:
+  `Cfg.Ok g → ShapeExtra g → (selectWith opt g).Ok`, for every rule list
+  `opt` (`select` is `selectWith Rules.opt`), through `Select.ok`, which
+  takes `Shape g` (`Shape.of_ok`). `Cfg.Ok` alone is not enough: see
+  `ShapeExtra` and `selectWith`.
 
 ### 3.5 Assignment and emission (lane E): `emit : Opts → Mx.Unit → (Mx.Func → Assignment) → Except CompileError Obj`
 

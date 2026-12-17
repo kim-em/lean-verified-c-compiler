@@ -199,9 +199,6 @@ def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String)
          hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
          noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, level, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
 
-/-- A path of a record, read against the record's working directory. -/
-def underCwd (cwd p : String) : String := if p.startsWith "/" then p else cwd ++ "/" ++ p
-
 /-- `s` quoted for the POSIX shell. -/
 def shQuote (s : String) : String := "'" ++ s.replace "'" "'\\''" ++ "'"
 
@@ -212,17 +209,14 @@ writes no dependency file (it may still write the frontend's own headers,
 `callerDirVars`, and its private scratch). -/
 def replayClearedEnv : List String := ["DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"]
 
-/-- The script through which the replay runs the frontend's external
-preprocessor `cc` (`LeanCFrontend.Options.hostCC`), with `replayClearedEnv`
+/-- The script through which the replay runs the frontend's host
+compiler `cc` (`LeanCFrontend.Options.hostCC`: for its probe of the
+environment; the built-in preprocessor, not this, supplies the text the
+replay elaborates), with `replayClearedEnv`
 cleared. It runs in the directory the replay has entered
-(`withRecordedCwd`), which it inherits: the recorded one, so that the
-source path and the arguments, passed as they were spelled, read as they
-did at the compile (`-include` looking in the working directory first,
-`__FILE__` spelled as at the compile, the presumed file name, which a
-`#line` may set; PR 61's first review), in the same directory
-as the built-in preprocessor, which supplies the text the replay
-elaborates (no second entry by path). The external preprocessor is the frontend's probe of the
-host compiler and the dependency listing (`replayDeps`). -/
+(`withRecordedCwd`, which says why that is the recorded one), which it
+inherits, so that the probe runs where the built-in preprocessor reads
+the source (no second entry by path). -/
 def replayCppScript (cc : String) : String :=
   "#!/bin/sh\n" ++ String.join (replayClearedEnv.map (s!"unset {·}\n")) ++
     s!"exec {shQuote cc} \"$@\"\n"
@@ -323,10 +317,8 @@ leaves running are its own, issue #318), and no path relative to the caller's
 directory is resolved within the call (a relative path the caller keeps,
 such as the output or `--check-image`'s image, is read before or after
 it, in the caller's directory, never within it: `withRecordedCwd`). The driver's `scratch`
-is `Driver.mkTempDir`, which makes it in the stable root as every scratch
-directory of the build (PR #43's fourth review), so that neither the
-script run nor the recursive removal is in a directory another user can
-change. -/
+is `Driver.mkTempDir`, a fresh private directory as every scratch
+directory of the build (PR #43's fourth review). -/
 def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
     (k : LeanCFrontend.Options → IO (Except String α)) : IO (Except String α) := do
   let fo ← match replayOptions r with
@@ -368,25 +360,6 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
       -- The one profile there is (as `compileCSrc`).
       return (compileProgram r.path r.tag VerifiedCC.C.Profile.base r.pie r.level p).map fun ob =>
         (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
-
-/-- The dependency listing (a make rule, `-M`) of the replay of the record
-`r`: the frontend's own preprocessing command for it
-(`ExternalCpp.cppArgs`: its predefined macros, `__has_feature` and the
-rest, its include search, its `-include` files), run by the replay's
-preprocessor in the recorded directory (`withReplayCpp`), with `-M`
-added, so that it lists the files the replay reads (PR 61's second
-review), or why it cannot be had. -/
-def replayDeps (scratch : IO String) (r : UnitRecord.Record) : IO (Except String String) :=
-  withReplayCpp scratch r fun fo => do
-    match ← LeanCFrontend.ExternalCpp.probeChecked fo with
-    | .error d => return .error s!"the frontend's preprocessor probe failed: {d.message} [{d.id}]"
-    | .ok checked =>
-      let args := LeanCFrontend.ExternalCpp.cppArgs checked.env fo r.path ++ #["-M", "-MT", "lean-cc-reads"]
-      match ← LeanCFrontend.ExternalCpp.runCapture checked.env.compiler args with
-      | .error e => return .error e
-      | .ok out =>
-        if out.exitCode != 0 then return .error s!"its preprocessor failed: {out.stderr.trimAscii}"
-        return .ok out.stdout
 
 /-- The refusal of the image `out` for the recorded unit `d` whose
 recompiled assembly does not hash as its record says: the image holds the
