@@ -834,13 +834,15 @@ echo \"end \${src##*/}\" >> '$cb/hang.log'"
     && [ "$(grep '^== ' "$cb/hang.err")" = "== tests/sub/b.c: lean-cc timed out (--timeout 2)" ] \
     && pass "codegen-baseline: a compilation past --timeout (a second repetition, after completed ones) times out, fails its row, and the run goes on" \
     || fail "codegen-baseline with --timeout 2 and a 10 s second repetition (rc=$rc): $(tr '\n' ' ' < "$cb/hang.log") / $(tr '\t\n' '  ' < "$cb/hang.tsv") / $(grep '^== ' "$cb/hang.err" | tr '\n' ' ')"
-  # A compiler that itself exits 124 or 137 (timeout's statuses) did not
-  # time out: its row fails with its own exit status.
-  for x in 124 137; do
-    stub "exit$x" "exit $x"
+  # A compiler that itself exits 124 or 137 (timeout's statuses), or is
+  # killed by SIGKILL (137 from the runner), did not time out: its row
+  # fails with its own exit status.
+  stub exitkill137 'kill -KILL $$'
+  for x in 124 137 kill137; do
+    case $x in kill137) n=137 ;; *) n=$x; stub "exit$x" "exit $x" ;; esac
     rc=0; cbrun "exit$x" --seeds 0 --reps 1 --out "$cb/exit$x.tsv" 2> "$cb/exit$x.err" || rc=$?
     [ $rc -eq 1 ] && printf 'file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns\ntests/a.c\tfailed\t-\t-\t-\ntests/sub/b.c\tfailed\t-\t-\t-\nTOTAL(0 ok)\t-\t0\t0\t0\n' | cmp -s - "$cb/exit$x.tsv" \
-      && [ "$(grep '^== ' "$cb/exit$x.err")" = "$(printf '== tests/a.c: lean-cc exited %s\n== tests/sub/b.c: lean-cc exited %s' $x $x)" ] \
+      && [ "$(grep '^== ' "$cb/exit$x.err")" = "$(printf '== tests/a.c: lean-cc exited %s\n== tests/sub/b.c: lean-cc exited %s' $n $n)" ] \
       && ! has 'timed out' < "$cb/exit$x.err" \
       && pass "codegen-baseline: a compiler exiting $x is a failure, not a timeout" \
       || fail "codegen-baseline with a compiler exiting $x (rc=$rc): $(tr '\t\n' '  ' < "$cb/exit$x.tsv") / $(grep '^== ' "$cb/exit$x.err" | tr '\n' ' ')"
