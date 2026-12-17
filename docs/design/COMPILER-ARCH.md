@@ -506,9 +506,11 @@ the target of its simulation).
   signature's types (`Instr.sigOk`), branch edge arguments that are
   temporaries (`Mx.br` computes both edges' arguments first), parameter
   slots as large as their types. The selected entry block zeroes the
-  registers of the function's temporaries (the flat semantics starts
-  every temporary at zero, `Mx` registers hold anything) before storing
-  the arguments; the relation covers only the function's temporaries.
+  registers of the temporaries live at the entry (the flat semantics
+  starts every temporary at zero, `Mx` registers hold anything) before
+  storing the arguments; the relation covers only the function's
+  temporaries, and holds of a flat state that agrees with the
+  semantics' on the live ones (SSA.md 5.4, *As implemented*).
 * **Totality.** `Select.ok` *(to prove)*: `Cfg.Ok g → Mx.Ok (select g)`.
 
 ### 3.5 Assignment and emission (lane E): `emit : Opts → Mx.Unit → (Mx.Func → Assignment) → Except CompileError Obj`
@@ -1256,15 +1258,19 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   `Bounds`, `Scoped`, `Lc.Ok`) verbatim. Each lane's lemma is to be
   restated with the trace (for example `Main.ProgressUnits`, the shape
   of `C.progress_units` from `(.wait [] m₀, [])`).
-* **Entry zeroing of temporaries** (lane D). `Cfg.flatLTS` starts every
-  temporary of an activation at zero (`FTemps.zero`), so the selected
-  entry block zeroes the registers of all the function's temporaries,
-  which costs code size and time on every call. A later pass should make
-  the temporaries of `Cfg.lts` and `Cfg.flatLTS` start unconstrained
-  (any value, or indeterminate on the block side), which the lowering
-  justifies because it always writes a temporary before it reads it; then
-  `Select` can drop the entry zeroing and `Select.correct` relates only
-  temporaries written so far.
+* **Entry zeroing of temporaries** (lane D; closed by SSA.md 10, PR 6b).
+  `Cfg.flatLTS` starts every temporary of an activation at zero
+  (`FTemps.zero`), and still does. The selected entry block zeroes the
+  registers of only the temporaries live at the start of the entry block
+  (`Select.entryTemps`, the least solution of `Cfg` liveness,
+  `Live.solve_least`), and `Select.correct` relates the registers to a
+  flat state that agrees with the semantics' on the live temporaries
+  (`Proof/Select/Live.lean`; SSA.md 5.4, *As implemented*). A function
+  in which, on every path of its control-flow graph, each temporary is
+  written before it is read zeroes nothing. The paths are the graph's,
+  not the executions': liveness does not evaluate branch conditions, so
+  a temporary read only in the arm of a constant branch that is never
+  taken is still zeroed.
 * **Writable bytes and the environment's own objects** (lane D3). A
   program store in `Cfg.flatLTS` and `Mx.lts` writes only `writableB`
   bytes: the stack, the units' objects that are not read-only (also the
