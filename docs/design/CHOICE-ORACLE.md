@@ -604,10 +604,11 @@ The rest of the file is unchanged:
   end without a guarded transition. So the startup predicate at σ
   checks it directly: it admits a startup memory only if some placement
   σ permits is consistent with that memory's recorded constraints,
-  without pinning unrevealed statics. Startup liveness (section 4) then
-  makes such a σ not `Allowed`. PR 4 tests a test oracle that conflicts
-  with a revealed address: it has no initial state for that memory, and
-  `Allowed` rejects it. That needs no image pinning. `InitMem` gives today's
+  without pinning unrevealed statics. A σ that conflicts with every startup
+  memory of a link is then not `Allowed`, by startup liveness (section
+  4). PR 4 tests a test oracle that conflicts with a revealed address:
+  it has no initial state for that memory, and when that is the link's
+  only startup memory, `Allowed` rejects it. That needs no image pinning. `InitMem` gives today's
   outcomes, which are σ_gcc's. A σ that
   picks a different startup outcome is one at which no theorem is
   stated. The #29 PR, which changes `InitMem` in any case, makes
