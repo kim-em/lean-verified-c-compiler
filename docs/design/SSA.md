@@ -1767,10 +1767,12 @@ the final instruction's operands are exchanged. On the corpus
 (BENCHMARKS.md), `.text` shrinks by 4.0 %: 124 files smaller, none
 larger; `compileUnit` time is 3.9 % higher, not separable from the
 host's noise. The tiler tries all 90 rules (`ptrAddImm`, `ptrAddLea`, and
-`binSwap` and `cmpSwap` at each integer type) at every expression node
-other than a temporary (a leaf, `Select.pick`) and at every
-straight-line instruction (`Select.ipick`); calls and terminators keep
-their fixed lowerings and try none.
+`binSwap` and `cmpSwap` at each integer type) at every node the tiler
+visits: each straight-line instruction (`Select.ipick`), and each
+expression it tiles (`Select.pick`), the operands of calls and
+terminators included, except a temporary (a leaf) and a constant a
+`?c` hole binds. A call's or terminator's own root takes its fixed
+lowering and tries none.
 
 ## 7. Liveness: one solver, two languages
 
