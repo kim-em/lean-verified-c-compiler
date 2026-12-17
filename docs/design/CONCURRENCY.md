@@ -1408,7 +1408,7 @@ hardware harness checks it at startup.
   pending call keeps the generation it entered with, and a
   reinitialisation in between gives it no other; after an ordinary
   `mtx_destroy` and `mtx_init`, a wait's relock uses the current
-  generation, 7.26.3.6p2), is `wrong`, as for a
+  generation, 7.26.3.6p2, and after a `mtx_destroy` with no `mtx_init` since it is `wrong` too: the destroy released the mutex, 7.26.4.1p2, though the pinned glibc's busy destroy leaves it usable; #414), is `wrong`, as for a
   zero-initialised one (7.1.4p1: C17 does not say whether the
   overwritten object still represents one); what the pinned glibc then
   does is a permitted target behaviour (decision 43, `docs/TRUST.md`).
@@ -4716,7 +4716,7 @@ agree with it**: `Conc.LinkLoaded` (the concurrent statements' loader
 predicate: `Open.LinkLoaded` plus the checks below, so the sequential
 statements' premise is unchanged, 6.1) checks that every
 `R_X86_64_TPOFF64` slot the units' initial-exec accesses load holds
-the template offset of the symbol it names, and that every local-exec
+the template offset of the symbol it names (and `Tso.Private` excludes those slots' bytes until `Event.exit`, so no environment step changes or unmaps one after the check), and that every local-exec
 access's loaded offset-bearing field (a `%fs` displacement, a `lea`
 displacement after a `%fs:0` load, or the immediate of an initial-exec
 `mov` a linker relaxation produced) equals its symbol's, so a byte check of the template cannot
@@ -4835,8 +4835,8 @@ and checked by `Conc.LinkLoaded` against the loaded memory.
 `HelperRefsOK` says that every reference **from the verified units'
 code** in `L` to `__atomic_load`, `__atomic_store`, `__atomic_exchange`
 or `__atomic_compare_exchange` is at a site in `sites`, and that the
-binding those references use is the symbol's recorded binding into the
-pinned `libatomic`. References from foreign components are not checked:
+binding those references use is the symbol's recorded binding (that the
+recorded address is the pinned `libatomic`'s definition is TRUST's link premise). References from foreign components are not checked:
 a separately compiled worker may call `__atomic_load` itself (GCC lowers
 a load of a 24-byte atomic object so), and that call is the worker's,
 under its environment contract. `HelperRefsOK` also carries 2.2's
@@ -5836,6 +5836,7 @@ wording is a line here; the implementing PR settles it in Lean.
 - Round 140, part 1 #7: 2.1 and its C-SEMANTICS summary say a handler that evaluates a thread-local designator (not `sizeof`, 6.5.3.4p2).
 - Round 140, part 2 #8: C6 lifts `slice.global`'s thread-local refusal only once TLS-aware lowering and emission (local-exec, initial-exec) have landed, as for the atomics.
 - Round 140, part 2 #11: an admitted `__assert_fail`'s diagnostic is an environment effect that may wait for `stderr`'s lock as a pending call (2.5); the abort is the terminal event if reached.
+- Round 151: `tss_create`'s "on success" covers the registry insertion; `tss_set`'s success gets its own sentence; exit-list selection is "before the handler body begins" (`callIn` for compiled handlers); C4c states a no-waiter `cnd_signal`/`cnd_broadcast` returns `thrd_success` (7.26.3.4p2); the `assert` exception is to the stream gate, not the statement-expression gate; the census points to 2.6's `unsigned char` test-and-set rule; C17-PROFILE's #428 verdict points to 3.3's attribution.
 - Round 150, part 2 #6: C6 states the admission dependency of `thrd_create`, `call_once`, `tss_create` with a destructor and exit-handler registration on the slice's function-pointer gate and of `thrd_exit` on its `_Noreturn` gate, with the stage boundary between callback arguments and calls through foreign addresses (decision 50:b); round 150's other P3s (the `free`-restore-free private `errno` read fixture, `threads_tls.c`'s adaptation, the `atomic_init` node assertion, "evaluates" in C-SEMANTICS, SOURCES' two destructor routes, the mutex and broadcast-destroy examples' qualifications).
 - Round 145, part 1 #2; round 149, part 1 #4: #428 covers every allocator-call `errno` access (round 149); 2.2's zero-size sentence says an otherwise valid access to the reserved byte is the one the model defines (C17 7.22.3p1 forbids it).
 - Round 145, part 2 #1: C4c's regression for 2.2's no-waiter `cnd_signal`/`cnd_broadcast`: an unordered representation read does not race; C6's corollary check excludes the execution (6.2).
