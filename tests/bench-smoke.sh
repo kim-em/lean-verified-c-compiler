@@ -478,6 +478,13 @@ if [ -x "$cc" ]; then
   printf 'struct s { char pad[4611686018427387904ULL]; int m; };\nint f(struct s *p) { return p->m; }\n' > "$rc_/tests/memoff.c"
   # An object past the backend's size bound is a failure (a limit).
   printf 'char big[4611686018427387904ULL];\nint main(void) { return 0; }\n' > "$rc_/tests/big.c"
+  # The host preprocessor's failure to open a header is a failure; an
+  # #error directive's text, even ending as such a failure does, is the
+  # source's rejection.
+  printf '#error fixture unavailable: No such file or directory\nint main(void) { return 0; }\n' > "$rc_/tests/errd.c"
+  echo 'int x;' > "$rc_/tests/unread.h"; chmod 000 "$rc_/tests/unread.h"
+  printf '#include "unread.h"\nint main(void) { return 0; }\n' > "$rc_/tests/perm.c"
+  if [ -r "$rc_/tests/unread.h" ]; then permok=skip; rm -f "$rc_/tests/perm.c"; else permok=check; fi
   # An assembler selected through a relative COMPILER_PATH is the one used.
   mkdir -p "$rc_/tools"; rm -f "$rc_/as.used"
   printf '#!/usr/bin/env bash\ntouch %q\nexec %q "$@"\n' "$rc_/as.used" "$(command -v as)" > "$rc_/tools/as"; chmod +x "$rc_/tools/as"
@@ -505,9 +512,10 @@ if [ -x "$cc" ]; then
     && grep -q $'^tests/inc.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/hdr.c\tok\t[1-9]' "$rc_/t.tsv" \
     && grep -q $'^tests/hdr2.c\tok\t[1-9]' "$rc_/t.tsv" && grep -q $'^tests/ovf.c\trejected' "$rc_/t.tsv" \
     && grep -q $'^tests/big.c\tfailed' "$rc_/t.tsv" && grep -q $'^tests/memoff.c\tfailed' "$rc_/t.tsv" \
+    && grep -q $'^tests/errd.c\trejected' "$rc_/t.tsv" && { [ "$permok" = skip ] || grep -q $'^tests/perm.c\tfailed' "$rc_/t.tsv"; } \
     && grep -q 'big.c:.*\[bounds\.size\]$' "$rc_/err" && grep -q 'memoff.c:.*\[slice\.member\]$' "$rc_/err" \
     && [ -e "$rc_/as.used" ] \
-    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row ([bounds.params]), a failed row (missing include), a relative CPATH (one through a link and ..), an overflowing bound rejected, an object past the size bound failed, an assembler from a relative COMPILER_PATH, LDEMULATION set, exit 1" \
+    && pass "codegen-baseline with lean-cc: a compiled row, a rejected row ([bounds.params]), a failed row (missing include; an unreadable one, unless this process reads mode 000), an #error naming a missing file rejected, a relative CPATH (one through a link and ..), an overflowing bound rejected, an object past the size bound failed, an assembler from a relative COMPILER_PATH, LDEMULATION set, exit 1" \
     || fail "codegen-baseline with lean-cc (rc=$rc): $(tail -n 3 "$rc_/err")"
 else
   echo "SKIP bench: per-pass compile time and codegen-baseline with lean-cc (lean-cc not built)"

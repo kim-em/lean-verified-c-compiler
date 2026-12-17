@@ -703,14 +703,15 @@ def c_testsuite_files():
     return files, excluded
 
 
-def frontend_files():
+def frontend_files(manifest=None):
     """The frontend corpus files listed in tests/MANIFEST
-    [lean-c-frontend-corpus], after checking that lake-manifest.json pins
-    lean-c-frontend at the record's revision, that the checkout is at it,
-    and that every file has its recorded checksum."""
+    [lean-c-frontend-corpus] (or the manifest at `manifest`; by default the
+    harness's, which $BENCH_MANIFEST may override), after checking that
+    lake-manifest.json pins lean-c-frontend at the record's revision, that
+    the checkout is at it, and that every file has its recorded checksum."""
     if not os.path.isdir(FRONTEND):
         corpus_die(f"--frontend: {FRONTEND} not found (lean-c-frontend is not a dependency of this checkout)")
-    rec = harness.manifest_record("lean-c-frontend-corpus")
+    rec = harness.manifest_record("lean-c-frontend-corpus", manifest)
     rev = git_rev(rec.get("revision", [""])[0]) if rec else None
     if not rev:
         corpus_die("--frontend: tests/MANIFEST has no [lean-c-frontend-corpus] record with a git revision")
@@ -739,8 +740,9 @@ def cmd_pins(a):
     lean-c-frontend revision lake-manifest.json pins, that the checkout is
     at it, and that every listed file has its checksum (frontend_files),
     without running anything: the cheap check tests/run.sh makes first, so
-    that a repin without the record's update fails at once."""
-    files = frontend_files()
+    that a repin without the record's update fails at once. Always the
+    checked-in tests/MANIFEST, whatever $BENCH_MANIFEST says."""
+    files = frontend_files(os.path.join(harness.REPO, "tests", "MANIFEST"))
     print(f"difftest: tests/MANIFEST [lean-c-frontend-corpus] matches lake-manifest.json ({len(files)} files)")
     return 0
 

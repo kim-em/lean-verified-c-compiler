@@ -1528,6 +1528,12 @@ for m in -fsyntax-only -c; do
   else grep -q "^$out/forfn.c:2:.*\[stmt\.for-decl\]" "$out/s1.err" && [ ! -e "$out/forfn.o" ] \
     && pass "intake: a function declared in a for clause 1 is rejected ($m), as by gcc" || fail "intake: forfn.c $m: $(head -3 "$out/s1.err")"; fi
 done
+# With an object beside the function (`F g, *p`) the frontend accepts the
+# clause, and lean-cc's own check of the syntax tree refuses it.
+printf 'typedef int F(void);\nint main(void) { for (F g, *p = 0; 0;) ; return 0; }\n' > "$out/forfn2.c"
+if "$cc" -std=c17 -fsyntax-only "$out/forfn2.c" 2>"$out/s1.err" || gcc -std=c17 -fsyntax-only "$out/forfn2.c" 2>/dev/null; then fail "intake: forfn2.c must be rejected by lean-cc and gcc"
+else grep -q "^$out/forfn2.c:2:.*\[stmt\.for-decl\]" "$out/s1.err" && grep -q "violates a constraint (C17 6.8.5p3)" "$out/s1.err" \
+  && pass "intake: a function beside an object in a for clause 1 is rejected by lean-cc's own check, as by gcc" || fail "intake: forfn2.c: $(head -3 "$out/s1.err")"; fi
 printf 'typedef int I;\nint main(void) { int s = 0; for (register I i = 0, j = 2; i < j; i++) s += i; return s; }\n' > "$out/forobj.c"
 "$cc" -std=c17 -fsyntax-only "$out/forobj.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] && gcc -std=c17 -fsyntax-only "$out/forobj.c" \
   && pass "intake: objects declared in a for clause 1 are accepted, as by gcc" || fail "intake: forobj.c: $(head -3 "$out/s1.err")"
@@ -1684,7 +1690,23 @@ else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser 
 # Issue #62: in C23 a cast to typeof(true) converts to _Bool with no
 # _Bool keyword; the fold would hide the null-pointer arithmetic.
 printf 'int x = (typeof(true))((int *)0 + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
-if "$cc" -std=c23 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to typeof(true) in a static initialiser (booltypeof.c, -std=c23) must be refused"
+# C23 with C input needs a host preprocessor whose __STDC_VERSION__ is
+# C23's (decision 43: on GCC 11, -std=c2x gives 202000L, and `#if true`
+# takes the #else arm): otherwise -std=c23 is refused before the frontend.
+{ gcc -std=c23 -dM -E -x c /dev/null 2>/dev/null || gcc -std=c2x -dM -E -x c /dev/null; } > "$out/c23.dm"
+c23v=$(sed -n 's/^#define __STDC_VERSION__ \([0-9]*\)L$/\1/p' "$out/c23.dm")
+printf '#if true\nint main(void) { return 17; }\n#else\nint main(void) { return 19; }\n#endif\n' > "$out/iftrue.c"
+if [ "${c23v:-0}" -lt 202311 ]; then
+  if "$cc" -std=c23 -c "$out/iftrue.c" -o "$out/iftrue.o" 2>"$out/s1.err"; then fail "intake: -std=c23 with a host preprocessor below C23 ($c23v) must be refused"
+  else grep -q "is not supported with C input on this host: its preprocessor gives __STDC_VERSION__ ${c23v}L" "$out/s1.err" && [ ! -e "$out/iftrue.o" ] \
+    && pass "intake: -std=c23 refused, the host preprocessor gives __STDC_VERSION__ ${c23v}L" || fail "intake: -std=c23 on this host: $(head -2 "$out/s1.err")"; fi
+  "$cc" -std=gnu2x -fsyntax-only "$out/iftrue.c" 2>/dev/null && fail "intake: -std=gnu2x below C23 must be refused" || pass "intake: -std=gnu2x refused on this host"
+else
+  "$cc" -std=c23 "$out/iftrue.c" -o "$out/iftrue" 2>"$out/s1.err"; "$out/iftrue"; rc=$?
+  [ "$rc" -eq 17 ] && pass "intake: -std=c23 #if true takes its first arm" || fail "intake: -std=c23 #if true: exit $rc, $(head -2 "$out/s1.err")"
+fi
+if [ "${c23v:-0}" -lt 202311 ]; then pass "intake: booltypeof.c (-std=c23): skipped, C23 is refused on this host"
+elif "$cc" -std=c23 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to typeof(true) in a static initialiser (booltypeof.c, -std=c23) must be refused"
 else grep -q "^lean-cc: $out/booltypeof.c:1:10: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer converted to typeof(true) in a static initialiser refused (-std=c23)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
 # The same through a static structure's member (its initialiser is folded
@@ -1761,7 +1783,8 @@ printf '#define T int\n' > "$out/inc.h"
   || { grep -q "not supported with C input" "$out/s1.err" && pass "intake: unsupported preprocessor option refused" || fail "intake: -isystem message"; }
 "$cc" -fsyntax-only -std=c99 "$s1/accept/control.c" 2>"$out/s1.err" && fail "intake: -std=c99 must be refused" \
   || { grep -q "takes C11, C17 and C23 and their gnu forms, not C99" "$out/s1.err" && pass "intake: C99, which the frontend takes but lean-cc does not, refused" || fail "intake: -std=c99: $(head -1 "$out/s1.err")"; }
-"$cc" -fsyntax-only -std=gnu9x "$s1/accept/control.c" 2>/dev/null && fail "intake: -std=gnu9x must be refused" || pass "intake: -std=gnu9x refused"
+"$cc" -fsyntax-only -std=gnu99 "$s1/accept/control.c" 2>"$out/s1.err" && fail "intake: -std=gnu99 must be refused" \
+  || { grep -q "takes C11, C17 and C23 and their gnu forms, not C99" "$out/s1.err" && pass "intake: -std=gnu99 refused by lean-cc" || fail "intake: -std=gnu99: $(head -1 "$out/s1.err")"; }
 "$cc" -fsyntax-only -std=c90 "$s1/accept/control.c" 2>/dev/null && fail "intake: -std=c90 must be refused" || pass "intake: dialect the frontend lacks refused"
 "$cc" -fsyntax-only -std=c11 "$s1/accept/control.c" && pass "intake: -std=c11 accepted" || fail "intake: -std=c11"
 cp "$s1/accept/control.c" "$out/pre.i"

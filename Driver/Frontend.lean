@@ -496,6 +496,31 @@ def depEnvSet (getEnv : String → IO (Option String) := fun v => IO.getEnv v) :
     if (← getEnv v).isSome then return some v
   return none
 
+/-- Under a C23 dialect, why the host preprocessor that preprocesses C
+input (`cpp := .external`) cannot be used: its `__STDC_VERSION__` for that
+`-std=` is below C23's `202311L` (GCC 11's `-std=c2x` gives `202000L`, and
+its `#if` does not read `true` as 1), so the unit would be preprocessed as
+another language than the one elaborated; or that it cannot be asked.
+`none` for other dialects (decision 43: the pinned host gcc). -/
+def c23HostRefusal (fo : CFrontend.Options) (path : String) : IO (Option String) := do
+  unless fo.dialect.std == .c23 do return none
+  -- The flags the frontend tries, in its order (`Dialect.hostStdFlags`:
+  -- `-std=c23`, then `-std=c2x`); the first the host takes is the one used.
+  for flag in fo.dialect.hostStdFlags do
+    let out ← try
+        IO.Process.output { cmd := fo.hostCC, args := #[flag, "-dM", "-E", "-x", "c", "/dev/null"] }
+      catch e => return some s!"lean-cc: {path}: cannot ask the host preprocessor for its C23 support: {e}"
+    if out.exitCode != 0 then continue
+    let ver := (out.stdout.splitOn "\n").findSome? fun l =>
+      match l.trimAscii.toString.splitOn " " with
+      | ["#define", "__STDC_VERSION__", v] => (v.dropEnd 1).toString.toNat?
+      | _ => none
+    return match ver with
+      | some v => if v ≥ 202311 then none else
+          some s!"lean-cc: {path}: '-std={fo.dialect.name}' is not supported with C input on this host: its preprocessor gives __STDC_VERSION__ {v}L under '{flag}', below C23's 202311L, so it would not preprocess the unit as C23 (decision 43)"
+      | none => some s!"lean-cc: {path}: the host preprocessor does not define __STDC_VERSION__ under '{flag}'"
+  return some s!"lean-cc: {path}: '-std={fo.dialect.name}' is not supported with C input on this host: its preprocessor takes none of {fo.dialect.hostStdFlags}"
+
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the elaborated program
 when it is in the slice, and an error otherwise. Refused while a
@@ -511,6 +536,7 @@ def frontendSlice (fo : CFrontend.Options) (path : String)
     IO (Except String Ast.Program) := do
   if let some v ← depEnvSet getEnv then
     return .error s!"lean-cc: {path}: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which this invocation does not ask for; unset it"
+  if let some e ← c23HostRefusal fo path then return .error e
   let checked ← match ← ExternalCpp.probeChecked fo with
     | .error d => return .error s!"lean-cc: {path}: the frontend's preprocessor probe failed: {d.message} [{d.id}]"
     | .ok c => pure c

@@ -646,7 +646,18 @@ baseline, `-mred-zone`, `-mcmodel=small`, `-mabi=sysv`, and a few other
 defaults.
 
 **Dialect.** `-std=` with the C99, C11, C17 and C23 names and their GNU
-forms (the frontend decides which it accepts).
+forms. With C input checked or compiled, C99 and its GNU forms are
+refused (lean-c-frontend takes them, lean-cc keeps to C11, C17 and C23),
+and the frontend decides which others it accepts; preprocessing alone
+(`-E`, `-M`) and assembly are the host's, under any of them. C input is
+preprocessed by the host gcc (lean-c-frontend's `--cpp=external`), so a
+C23 dialect with C input is refused unless the host preprocessor's
+`__STDC_VERSION__` under it is C23's `202311L` (GCC 11's `-std=c2x`
+gives `202000L`, and its `#if true` takes the `#else` arm; decision 43).
+`__has_attribute`, `__has_builtin` and the like are also the host gcc's
+answers, not lean-cc's: a source that takes a branch for an attribute
+gcc has and lean-cc does not (`vector_size`) is refused, not compiled
+another way (it fails closed).
 
 **Queries**, answered without compiling (as in GCC, inputs are then
 ignored): `--version`, `-dumpversion`, `-dumpfullversion`, `-dumpmachine`,
