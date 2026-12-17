@@ -122,17 +122,18 @@ C17's freedom.
 | `padding.static` | 6.7.9p10 (padding of an object, or a subobject, initialised implicitly: zero), p19 and p21 (omitted subobjects initialised implicitly, as for static storage), 6.2.6.1p6 (padding of an explicitly initialised structure or union: unspecified), 6.7.9p9 (unnamed members indeterminate), 6.2.6.1p7 (the bytes of a union's other members that are not padding: in `static union { unsigned char a; unsigned char b[2]; } u = { .a = 1 };`, `b[1]`) | per subobject: zero where p10 applies, any value where the subobject is explicitly initialised; any value for the other members' bytes of an initialised union | **fixed**: zero, as the frontend's data gives it | `InitBlock`, `InitMem` |
 | `indet.charRead` | 3.19.3 with 6.2.6.1p4, p5 (an `unsigned char` has no trap representation, so an indeterminate one is unspecified) | any byte value for a character read of a never-written byte (`unsigned char a[1]; return a[0];`), and repeated reads with no write between may differ (DR 260, DR 451) | **partly fixed**: any byte, chosen at the first read and then kept, once the pre-PR-3 fix lands (today such a read is undefined: *Known imprecisions*) | `Mem.Load` of a character type, `Mem.intByte` |
 | `strings` | 6.4.5p7 (whether literals with the same elements are distinct arrays), 6.5.2.5p7 (const-qualified compound literals may share storage, with each other and with string literals: `(const char []){"abc"} == "abc"` may be true) | distinct, or storage shared by literals whose overlapping elements agree, suffixes included; each literal keeps its own array, just long enough for its elements (6.4.5p6), so sharing storage never shares bounds (`"b" - 1` stays undefined when `"b"` sits inside `"ab"`). Each literal keeps its own block and extent, and the widening relaxes `Mem.Consistent`'s disjointness for read-only literal blocks whose overlapping bytes agree, so that they can coincide in storage. Provenance recovery comes with that: with both `"ab" + 1` and `"b"` exposed at one address, `Mem.IntToPtr`'s `one` rule (a unique candidate) and `two` rule (adjacency) have no case for overlap, so the widening adds one. `Mem.Reveal.fresh` reveals through `Mem.ValidAddr`, which separately requires disjointness from every revealed block whose lifetime overlaps, so the widening applies the same literal-sharing exception there. The round-trip test starts with neither literal revealed, reveals both (`"ab" + 1` first, then `"b"` at the same address), and checks the integer round trip alongside the separate-bounds check | **fixed**: distinct (`Mem.PtrEq.unknownNe`), for string literals and const compound literals alike (docs/C-SEMANTICS.md, *Compound literals*), lvcc's choice; GCC may merge | `InitMem.strs`, `Linked.strBlock`; for block-scope const compound literals, which are automatic objects (`&(const int){n} == &(const int){n}`), `AllocLocals` and the literal's start rule. Two kinds of sharing are distinct. **Same-object sharing**: identical string literals may designate one array (6.4.5p7), so `"x" - "x"` may be 0, and two const literals with the same type and value may designate one object (6.5.2.5p7), so `&(const int){1} - &(const int){1}` is defined and 0 (6.5.6p7, p9). That needs one block for both, not two blocks at one address, since `Mem.SameObj` asks for one object. **Suffix overlap**: a string literal inside a longer one keeps its own block and bounds. For automatic literals the sharing rule must account for later initialisation writes. The sharing choice must stay valid for the objects' whole lifetimes: it is never split while they live (6.2.4p2, 6.5.2.5p5). So literals are shared only if no re-initialisation in their lifetimes can give them different values. Tests: the subtraction for same-object sharing, of string literals and of const compound literals, the separate-bounds check for overlap, and an address observed before a re-evaluation, with both saved pointers used after it |
+| `inline` | 6.7.4p7 (for a function with external linkage and an inline definition in the unit, it is unspecified whether a call uses the inline definition or the external one) | per evaluation of a call: either definition, independently at each evaluation, so two evaluations of one call position may differ | **fixed** per call position for the whole execution (`LinkChoice.inlineAt`, docs/C-SEMANTICS.md, `c17-74`: a model restriction); a call through a pointer, or `&f`, is the external definition's (`c17-73`), which is more defined than C17 and stays outside σ | `LinkChoice.inlineAt`, `LinkChoice.callee`. The widening makes the choice per evaluation, so `S_std` admits mixed choices: a test has a loop store two results of one call `f()`, inline definition returning 1 and external returning 2, then evaluate `10 / (r[0] == r[1])`, and requires the undefined-behaviour run in `S_std` while σ_gcc keeps today's single answer |
 | `placement` | 6.2.4p2 (an object's address is constant over its lifetime, nothing more), 6.5.9p6 (one past an object may equal the next object) | any consistent placement of the blocks no premise pins | all of them (`Mem.Consistent`); revealed blocks at their load addresses (`ImageMem`) | `Mem.Consistent`, `Mem.PtrEq.unknownMay`, `Mem.RevealMore`, `RedUB.placed` |
-| `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced quiet NaN's payload to IEC 60559, which leaves it open (§6.2.3) | the sign and payload of a quiet NaN that an operation produces, as IEC 60559 permits; a copy keeps both, and `fabs` and unary `-` keep the payload and compute the sign exactly (clear it, flip it), without consulting σ | all of them: the sign and payload freedom of `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules, and the atomic floating read-modify-write (`AtomicRMWNew.farith`, `AtomicStep.rmw`), and parameter binding, where a K&R function's `float` parameter narrows the promoted `double` argument (`BindParams.consFlt`), with a test that the callee receives a permitted encoding, not the excluded one; at startup, a static initialiser's NaN is **fixed**, the encoding the frontend's flattened data holds (`InitBlock.objUnit`). A NaN produced by an exceptional condition is not a C17 choice at all: the dialect does not claim Annex F (docs/design/FLOATS.md, F7, F8), so `0.0/0.0` is undefined by 6.5.5p5 and `inf - inf` by 6.5p5, and lvcc defines them as its own rules. That is more-defined dialect behaviour (section 2; docs/C-SEMANTICS.md's inventory row `c17-30`, *Floating point*), a fixed point of the dialect, not an outcome of `S_std`, which makes those operations undefined, so the widening admits no other encodings for them, at startup (`static double x = 0.0/0.0;`) or at run time. The field's C17 freedom is the payload of a NaN from an operation C17 itself leaves to the implementation |
-| `vaEnd` | 7.16.1.3p2 (`va_end` may modify its argument) | the argument's bytes kept, or modified in any way: made indeterminate, or changed to concrete bytes (cleared, say), which a program may inspect through an `unsigned char` lvalue; the ended state is tracked apart from the bytes | **fixed**: made indeterminate (`Red.vaEnd`), lvcc's choice; GCC keeps them. Either way, a later unmatched varargs operation stays undefined. The widening's kept-bytes outcome needs an ended state distinct from an untracked list, since `Red.vaArgReg`, `Red.vaArgOvf` and the `VaListGet`/`VaStarted` fallback do not check `vaLive`; `Red.vaCopy` reads its source through `VaListGet` the same way, so the ended-state check covers the source of `va_copy` too, while an ended destination may still be initialised from a live source. `va_copy`'s source must have been initialised by `va_start` or `va_copy`: 7.16.1.2p2 defines the copy by the uses of `va_arg` that brought the source to its present state, which a byte copy has none of, so C17 leaves it undefined by omission (4p2). `Red.vaCopy` decodes its source's bytes through `VaListGet` and marks the destination live, so the widened rule checks the source's tracked state, not its bytes. A byte copy (`memcpy`, or character by character) of an ended list's kept bytes into another `va_list` object does not initialise it, since 7.16.1.1p2 requires `va_start` or `va_copy`, so the widened `Red.vaArgReg` and `Red.vaArgOvf` must not decode the cursor of such an untracked destination while the variadic frame lives; a test copies an ended list into a fresh `va_list` and requires `va_arg` on the copy to be undefined, while inspecting the copy's bytes through `unsigned char` stays defined, and a regression `va_copy`s from that byte copy and requires the `va_copy` itself to be undefined, so that no later `va_arg` on its destination is reached; its other tests are that `va_arg`, a second `va_end` and a `va_copy` from an ended list stay undefined with the bytes kept (7.16.1.1p2, 7.16.1.3p2) | `Red.vaEnd` |
+| `nan` | 5.2.4.2.2p3 and Annex F (F.2), which leave a produced quiet NaN's payload to IEC 60559, which leaves it open (§6.2.3) | the sign and payload of a quiet NaN that an operation produces, as IEC 60559 permits; a copy keeps both, and `fabs` and unary `-` keep the payload and compute the sign exactly (clear it, flip it), without consulting σ | all of them: the sign and payload freedom of `lean-hardware-float`'s `Permitted` (docs/design/FLOATS.md, F9) | the floating `Red` rules, and the atomic floating read-modify-write (`AtomicRMWNew.farith`, `AtomicStep.rmw`), and parameter binding, where a K&R function's `float` parameter narrows the promoted `double` argument (`BindParams.consFlt`), with a test that the callee receives a permitted encoding, not the excluded one; at startup, a static initialiser's NaN is **fixed**, the encoding the frontend's flattened data holds (`InitBlock.objUnit`). A NaN produced by an exceptional condition is not a C17 choice at all: the dialect does not claim Annex F (docs/design/FLOATS.md, F7, F8), so `0.0/0.0` is undefined by 6.5.5p5 and `inf - inf` by 6.5p5, and lvcc defines them as its own rules. That is more-defined dialect behaviour (section 2; docs/C-SEMANTICS.md's inventory row `c17-30`, *Floating point*), a fixed point of the dialect, not an outcome of `S_std`, which makes those operations undefined, so the widening admits no other encodings for them, at startup (`static double x = 0.0/0.0;`) or at run time. The field's C17 freedom is the payload of a NaN from an operation C17 itself leaves to the implementation, such as a quiet NaN operand propagating through arithmetic (5.2.4.2.2p3), and the rules consult `σ.nan` only there; a NaN from an exceptional condition takes the dialect's `Permitted` set unfiltered |
+| `vaEnd` | 7.16.1.3p2 (`va_end` may modify its argument) | the argument's bytes kept, or modified in any way: made indeterminate, or changed to concrete bytes (cleared, say), which a program may inspect through an `unsigned char` lvalue; the ended state is tracked apart from the bytes | **fixed**: made indeterminate (`Red.vaEnd`), lvcc's choice; GCC keeps them. Either way, a later unmatched varargs operation stays undefined. The widening's kept-bytes outcome needs an ended state distinct from an untracked list, since `Red.vaArgReg`, `Red.vaArgOvf` and the `VaListGet`/`VaStarted` fallback do not check `vaLive`; `Red.vaCopy` reads its source through `VaListGet` the same way, so the ended-state check covers the source of `va_copy` too, while an ended destination may still be initialised from a live source. `va_copy`'s source must have been initialised by `va_start` or `va_copy`: 7.16.1.2p2 defines the copy by the uses of `va_arg` that brought the source to its present state, which a byte copy has none of, so C17 leaves it undefined by omission (4p2). `Red.vaCopy` decodes its source's bytes through `VaListGet` and marks the destination live. A byte copy (`memcpy`, or character by character) of an ended list's kept bytes into another `va_list` object does not initialise it either (7.16.1.1p2 requires `va_start` or `va_copy`). A location-based check cannot tell such a copy from a valid list that a foreign variadic function initialised and passed to a callback: the environment supplies its bytes and sets no `Mem.vaLive`, and today's fallback accepts it (`va_copy_env_empty`, `va_copy_unit_empty`, the latter in unit-owned storage). So the widening marks the bytes, not the location: `va_end`'s kept-bytes outcome tags the list's bytes as ended, as a ghost on each byte that character reads do not see and that byte copies carry along, and `VaListGet`, so `Red.vaArgReg`, `Red.vaArgOvf` and `Red.vaCopy`'s source, rejects tagged bytes as undefined. Bytes the environment supplies carry no tag, so a foreign list is still accepted; the two existing fixtures stay as positive tests; a test copies an ended list into a fresh `va_list` and requires `va_arg` on the copy to be undefined, while inspecting the copy's bytes through `unsigned char` stays defined, and a regression `va_copy`s from that byte copy and requires the `va_copy` itself to be undefined, so that no later `va_arg` on its destination is reached; its other tests are that `va_arg`, a second `va_end` and a `va_copy` from an ended list stay undefined with the bytes kept (7.16.1.1p2, 7.16.1.3p2) | `Red.vaEnd` |
 
 `Permitted` also lets an operation on a signalling NaN return any result.
 That is a separate rule of the dialect (signalling NaNs are outside
 Annex F's requirements, F.2.1), not a NaN-payload choice, and it is not
 part of the `nan` field.
 
-The order of the stores is not a choice. 6.7.9p19 initialises the
-subobjects in list order, while the frontend's steps are in layout
+The order of the explicit stores is not a choice. 6.7.9p19 initialises
+the explicitly initialised subobjects in list order, while the frontend's steps are in layout
 order. The two differ only with designators, and the difference can be
 observable. In `int a[2] = {[1] = (a[0] = 9, 2), [0] = 1};` C17 leaves
 `a[0]` at 1, while the layout-ordered walk would leave it at 9. The
@@ -140,7 +141,11 @@ intake refuses such a list when one of its values may have a side
 effect or read an object (`Slice.checkInitOrder`, `slice.init-order`,
 until lean-c-frontend#166). The driver also refuses the volatile case
 (`Driver/VolInit.lean`). These are restrictions of the supported
-domain, not σ choices.
+domain, not σ choices. The place of the implicit zeroing of an omitted
+subobject among those stores is a choice: 6.7.9p19 gives omitted
+subobjects no position in the list, so in `int a[3] = { [0] = 1, [2] =
+(a[1] = 9, 2) };` `a[1]` may end as 0 or 9 (docs/C-SEMANTICS.md,
+`c17-57`). That stays part of `order.init` and `order.litInit`.
 
 The names are provisional. The implementing PR fixes the field types
 (section 11).
@@ -896,6 +901,12 @@ Its tests are:
   concrete byte;
 * two reads of `u.a[1]` after `u.c = 1` (for `union { unsigned char c;
   unsigned char a[2]; }`), which must agree;
+* a byte copy before any read: after `u.c = 1` in the same union, a
+  `memcpy` of `u` into an `unsigned char` array, then reads of byte 1 of
+  both copies, which must agree (6.2.6.1p7 makes the choice at the member
+  store, and `memcpy` copies that representation), so that a lazy
+  representation cannot turn one unresolved byte into two independent
+  choices on the raw-byte copy path;
 * a trap representation. A non-character read is undefined only when
   the chosen representation is a trap (6.2.6.1p5), not whenever its type
   has trap representations. If an unspecified byte under a `_Bool`
@@ -963,7 +974,12 @@ to keep.
    * the driver's `-std=c11`, `gnu11`, `c17` and `gnu17` (with their ISO
      spellings) mapped to `.c17`; the C23 modes refused (section 4),
      with driver-level refusal tests for each spelling (`c2x`, `c23`,
-     `gnu2x`, `gnu23`); the C99 refusal is #252's, which PR 2 follows;
+     `gnu2x`, `gnu23`). The preprocessing-only modes are in scope:
+     `Driver/Main.lean` dispatches `-E`, `-M` and `-MM` before
+     `frontendOptions`, so the refusal also precedes that dispatch, and
+     tests run each mode with a C23 spelling (`lean-cc -std=c2x -E t.c`)
+     and assert lean-cc's own diagnostic, so a host GCC failure cannot
+     pass for the refusal; the C99 refusal is #252's, which PR 2 follows;
      the driver's stale error text in `Driver/Frontend.lean` corrected,
      unless #252 already does (it says the frontend accepts only c11, c17
      and c23; the frontend also has c99 and gnu99); and
@@ -991,8 +1007,9 @@ to keep.
      so the replay reads the unit's edition from its record. A test checks
      the profile passed to compilation. The replay also refuses a recorded
      C23 dialect: `replayOptions` calls `frontendOptions` without
-     `Driver.parse` (`Driver/CUnit.lean`), so the refusal sits where both
-     paths pass, and a regression replays a record whose `std` is `c2x`
+     `Driver.parse` (`Driver/CUnit.lean`), so the refusal covers that path
+     too (in `frontendOptions`, which the compile path and the replay
+     share, as well as before the preprocessing-only dispatch), and a regression replays a record whose `std` is `c2x`
      (an object recorded before PR 2) and requires the refusal;
    * `C.progress_units` (`VerifiedCC/Proof/Progress/Main.lean`)
      generalised from `fun _ => Profile.base` to the units' own profiles,
@@ -1027,8 +1044,10 @@ to keep.
    from successful preprocessing. A fresh C99 invocation also has its
    profile checked: the source-to-assembly path passes `settings.profile`
    to `CUnit.emitText` (`Driver/Main.lean`) separately from the replay.
-   So does the standalone image check (`--check-image --c-unit`,
-   `--emit-unit --c-unit`), whose `CUnit.compileCSrc` hard-codes
+   So does the standalone image check (`--check-image=FILE
+   --c-unit=FILE.c`, the mode that compiles a C unit; `--emit-unit
+   --c-unit` is rejected before C compilation, and `--emit-c-unit` takes
+   no `-std`), whose `CUnit.compileCSrc` hard-codes
    `C.Profile.base` today (`Driver/CheckImage.lean`, `Driver/CUnit.lean`).
    PR 2 threads the edition through it, and PR 2a tests it with C99. It adds driver tests
    for that refusal under both `-std=c99` and `-std=gnu99`, on a host
@@ -1110,8 +1129,11 @@ to keep.
      encoding, produces a permitted one and still performs the
      operation, and no transition produces the excluded encoding. Zero
      division (`a /= 0.0` with `a` zero) is tested separately, as
-     dialect behaviour with no oracle filter: its NaN is the dialect's
-     fixed IEEE result (the `nan` row);
+     dialect behaviour that the oracle does not filter: under the same
+     oracle both NaN results today's rules permit (`zero_div_zero`:
+     either sign, through the `FltArith` relation that
+     `AtomicRMWNew.farith` shares) stay possible, including the encoding
+     the oracle forbids for the propagating case;
    * makes the change to `Correctness.lean` in section 6 and adds
      `GccChoiceStatement`;
    * regenerates the statement-dependency goldens and updates the
