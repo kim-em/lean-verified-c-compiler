@@ -210,15 +210,16 @@ structure Spec where
   dataName : Nat := 7
   textFlags : Nat := 6
   dataSize : Nat := 8
+  dataAlign : Nat := 1
 
 def pad (bs : List UInt8) (n : Nat) : List UInt8 := bs ++ List.replicate (n - bs.length) 0
 
 def phdr (type flags off vaddr filesz memsz : Nat) : List UInt8 :=
   le 4 type ++ le 4 flags ++ le 8 off ++ le 8 vaddr ++ le 8 vaddr ++ le 8 filesz ++ le 8 memsz ++ le 8 0x1000
 
-def shdr (name type flags addr off size : Nat) (link info entsize : Nat := 0) : List UInt8 :=
+def shdr (name type flags addr off size : Nat) (link info entsize : Nat := 0) (align : Nat := 1) : List UInt8 :=
   le 4 name ++ le 4 type ++ le 8 flags ++ le 8 addr ++ le 8 off ++ le 8 size ++ le 4 link ++ le 4 info ++
-    le 8 1 ++ le 8 entsize
+    le 8 align ++ le 8 entsize
 
 def sym (name info shndx value size : Nat) : List UInt8 :=
   le 4 name ++ [info.toUInt8, 0] ++ le 2 shndx ++ le 8 value ++ le 8 size
@@ -237,7 +238,7 @@ def elf (sp : Spec := {}) : ByteArray :=
   let shstr := strs ["", ".text", ".data", ".bss", ".shstrtab", ".symtab", ".strtab"]
   let symtab := sym 0 0 0 0 0 ++ sym 8 1 2 0x401204 4 ++ sym sp.mainName 0x12 sp.mainShndx 0x400100 4 ++ sym 6 0x11 2 0x401200 4
   let strtab := strs ["", "main", "x", "loc"]
-  let shdrs := List.replicate 64 0 ++ shdr 1 1 sp.textFlags 0x400100 0x100 4 ++ shdr sp.dataName 1 sp.dataFlags 0x401200 sp.dataOff sp.dataSize ++
+  let shdrs := List.replicate 64 0 ++ shdr 1 1 sp.textFlags 0x400100 0x100 4 ++ shdr sp.dataName 1 sp.dataFlags 0x401200 sp.dataOff sp.dataSize (align := sp.dataAlign) ++
     shdr 13 8 3 sp.bssAddr 0x208 8 ++ shdr 18 3 0 0 0x240 shstr.length ++
     shdr 28 2 0 0 0x280 symtab.length 6 2 24 ++ shdr 36 3 0 0 0x2e0 strtab.length
   let bs := pad (pad (pad (pad (pad (pad (ehdr ++ phdrs) 0x100 ++ [0xc3, 0x90, 0x90, 0x90]) 0x200 ++
@@ -1888,8 +1889,8 @@ def tbssSec : Elf.Section :=
   { ImageTests.sec0 with index := 7, name := ".tbss", type := 8, flags := 0x403, addr := 0x401208, offset := 0x208, size := 8 }
 
 def tlsF (g : Elf.Segment := tlsSeg) (tdataFlags : Nat := 0x403) (extra : List Elf.Segment := [])
-    (tbss : Elf.Section → Elf.Section := id) : Elf.File :=
-  match Elf.parse (elf {}) with
+    (tbss : Elf.Section → Elf.Section := id) (sp : Spec := {}) : Elf.File :=
+  match Elf.parse (elf sp) with
   | .ok f =>
     { f with
       header := { f.header with phnum := 3 + extra.length }
@@ -1929,15 +1930,19 @@ theorem tls_filesz : True := by
   run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 4 })) (some (.badSegment 2 "PT_TLS: p_filesz exceeds p_memsz"))
   trivial
 
-/-- `p_align` not a power of two (0 included), or not dividing `p_vaddr`. -/
+/-- `p_align` not a power of two (0 included), or `p_vaddr` and
+`p_offset` not congruent modulo it (congruent but not multiples of it,
+as GNU ld may lay them out, passes). -/
 theorem tls_align : True := by
   run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 24 })) (some (.badSegment 2 "PT_TLS: p_align 24 is not a power of two"))
   run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0 })) (some (.badSegment 2 "PT_TLS: p_align 0 is not a power of two"))
-  run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0x1000 })) (some (.badSegment 2 "PT_TLS: p_vaddr 0x401200 is not a multiple of p_align 4096"))
-  -- `p_offset` not congruent to `p_vaddr`, with an empty image too.
-  run_tac expectEq (tlsErr (tlsF { tlsSeg with offset := 0x204 })) (some (.badSegment 2 "PT_TLS: p_offset 0x204 is not congruent to p_vaddr modulo p_align 8"))
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0x1000 })) none
+  run_tac expectEq (tlsErr (tlsF { tlsSeg with offset := 0x204 })) (some (.badSegment 2 "PT_TLS: p_vaddr 0x401200 and p_offset 0x204 are not congruent modulo p_align 8"))
   run_tac (expectEq (tlsErr (tlsF { tlsSeg with filesz := 0, memsz := 8, vaddr := 0x401208, offset := 0x20c } (tdataFlags := 3)))
-    (some (.badSegment 2 "PT_TLS: p_offset 0x20c is not congruent to p_vaddr modulo p_align 8")))
+    (some (.badSegment 2 "PT_TLS: p_vaddr 0x401208 and p_offset 0x20c are not congruent modulo p_align 8")))
+  -- `.tdata`'s `sh_addralign` as the parser reads it from the file (16,
+  -- more than `p_align`).
+  run_tac expectEq (tlsErr (tlsF (sp := { dataAlign := 16 }))) (some (.badSection 2 "thread-local section .tdata: its alignment 16 is not met in PT_TLS (p_align 8)"))
   -- Above the profile: `p_align` beyond the page, `p_memsz` beyond `2 ^ 32`.
   run_tac expectEq (tlsErr (tlsF { tlsSeg with align := 0x2000 })) (some (.badSegment 2 "PT_TLS: p_align 8192 is above 4096"))
   run_tac expectEq (tlsErr (tlsF { tlsSeg with memsz := 2 ^ 32 + 16 })) (some (.badSegment 2 "PT_TLS: p_memsz 0x100000010 is above 0x100000000"))

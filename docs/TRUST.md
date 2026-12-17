@@ -1679,7 +1679,7 @@ image has a `PT_TLS` segment, its initialization image `.tdata` and its
 zero-filled tail `.tbss`. Such an image passes the check when the reader
 accepts it (`Elf.File.tlsErrors`; *Foreign thread-local storage* in
 `Target/Elf.lean`): at most one `PT_TLS`, with `p_filesz ≤ p_memsz` and
-`p_vaddr` and `p_offset` multiples of `p_align`, a power of two; `p_align` at most the
+`p_vaddr` and `p_offset` congruent modulo `p_align`, a power of two; `p_align` at most the
 page and `p_memsz` at most `2 ^ 32` (a conservative profile, so that
 the loader's layout arithmetic for the static TLS cannot overflow); its
 initialization image `[p_vaddr, p_vaddr + p_filesz)` mapped from the
@@ -1705,7 +1705,10 @@ its contents. Trusted, beyond the cases above:
 - **The kernel** ignores `PT_TLS`: it maps the loadable segments only.
 - **The dynamic loader** reads `PT_TLS` to lay out the static TLS of
   each thread, which it allocates outside the image (as it allocates the
-  thread control block of every process, `PT_TLS` or not); before
+  thread control block of every process, `PT_TLS` or not), each block
+  placed congruent to `p_vaddr` modulo `p_align` (`l_tls_firstbyte_offset`),
+  so a thread-local section's alignment, met at its link address, is met
+  in every copy; before
   `e_entry` it applies the dynamic relocations, among them any in
   `.tdata` (checked as every other: foreign, outside our pieces), and
   then copies the initialization image from the image's memory into the

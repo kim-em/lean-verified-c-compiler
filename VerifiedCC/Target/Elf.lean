@@ -877,8 +877,10 @@ address: it labels no byte of the image (`definedSymbols`). The reader
 asks (`tlsErrors`; each refusal names its program or section header):
 
 * at most one `PT_TLS`;
-* `p_filesz ≤ p_memsz`, and `p_align` a power of two (1 included) of
-  which `p_vaddr` and `p_offset` are multiples; a conservative profile of sizes, so
+* `p_filesz ≤ p_memsz`, and `p_align` a power of two (1 included)
+  modulo which `p_vaddr` and `p_offset` are congruent (the gABI's rule:
+  GNU ld may give `p_vaddr` a nonzero residue, which the loader keeps in
+  every thread's block); a conservative profile of sizes, so
   that the loader's layout arithmetic cannot overflow: `p_align` at
   most the page (`tlsAlignMax`), `p_memsz` at most `2 ^ 32`
   (`tlsSizeMax`);
@@ -930,10 +932,10 @@ def tlsErrors : R Unit := do
       throw (.badSegment g.index s!"PT_TLS: p_align {g.align} is above {tlsAlignMax}")
     if g.memsz > tlsSizeMax then
       throw (.badSegment g.index s!"PT_TLS: p_memsz {hex g.memsz} is above {hex tlsSizeMax}")
-    if g.vaddr % g.align != 0 then
-      throw (.badSegment g.index s!"PT_TLS: p_vaddr {hex g.vaddr} is not a multiple of p_align {g.align}")
-    if g.offset % g.align != 0 then
-      throw (.badSegment g.index s!"PT_TLS: p_offset {hex g.offset} is not congruent to p_vaddr modulo p_align {g.align}")
+    -- The gABI's rule; GNU ld may give `p_vaddr` a nonzero residue,
+    -- which glibc keeps in every thread's block (`l_tls_firstbyte_offset`).
+    if g.vaddr % g.align != g.offset % g.align then
+      throw (.badSegment g.index s!"PT_TLS: p_vaddr {hex g.vaddr} and p_offset {hex g.offset} are not congruent modulo p_align {g.align}")
     let lo := g.vaddr
     let mid := g.vaddr + g.filesz
     let hi := g.vaddr + g.memsz

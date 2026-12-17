@@ -648,12 +648,19 @@ if "$cc" -fvcc-require-image-check "$fxa/a.c" "$fxa/b.c" "$out/tls.o" -o "$out/t
   pass "-fvcc-require-image-check: a link with a foreign object's thread-local storage is checked (and runs)"
 else fail "the driver's foreign-TLS link must be checked and run: $(head -5 "$out/err")"; fi
 unset VCC_TLS_MARK
+# A .tbss aligned to 64 after a 4-byte .tdata: PT_TLS's p_align is 64,
+# and the run checks the main thread's copy (status 95 otherwise).
+if gcc -c -O2 -fpie "$src/tls-align.c" -o "$out/tls-align.o" \
+  && pie "$out/ad-a.o" "$out/ad-b.o" "$out/tls-align.o" -o "$out/tlsalign" \
+  && checka "$out/tlsalign" 2>"$out/err" && runad "$out/tlsalign"; then
+  pass "a PIE with a foreign object's 64-byte-aligned TLS passes (and runs)"
+else fail "the 64-byte-aligned foreign-TLS PIE must pass and run: $(head -5 "$out/err")"; fi
 corrupt_from tlspie tls-dup tlsdup \
   && reject "a second PT_TLS" "a second PT_TLS (the first is program header" checka "$out/tls-dup"
 corrupt_from tlspie tls-pow2 tls align 1 \
   && reject "PT_TLS's p_align not a power of two" "PT_TLS: p_align 17 is not a power of two" checka "$out/tls-pow2"
-corrupt_from tlspie tls-mis0 tls vaddr 8 && corrupt_from tls-mis0 tls-mis tls offset 8 \
-  && reject "PT_TLS's p_vaddr misaligned" "is not a multiple of p_align 16" checka "$out/tls-mis"
+corrupt_from tlspie tls-mis tls vaddr 8 \
+  && reject "PT_TLS's p_vaddr misaligned (not congruent to p_offset)" "are not congruent modulo p_align 16" checka "$out/tls-mis"
 corrupt_from tlspie tls-fsz tls filesz 0x3000 \
   && reject "PT_TLS's p_filesz above its p_memsz" "PT_TLS: p_filesz exceeds p_memsz" checka "$out/tls-fsz"
 corrupt_from tlspie tls-off tls offset 0x10 \
