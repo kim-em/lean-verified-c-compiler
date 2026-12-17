@@ -229,7 +229,13 @@ its signature `sig` (`sigOf? T fty`) is that of every `Lc` declaration
 of `sym` lowered from a prototyped C declaration of `sym` (the lowering's
 fact `hd`). The declaration is compatible with `t` (`ExtDefOK`, C17
 6.2.7p2), and `t` with `fty` (`ExtTypeOK`, 6.5.2.2p9); all three are
-prototyped (`t` by `ExtDefOK`), so all three lower to one signature. -/
+prototyped (`t` by `ExtDefOK`). `t` itself need not lower (`sigOf?`):
+the environment's `void take(enum E)` is compatible with a lowered
+`void take(unsigned)` (6.7.2.2p4), and `sigOf?` has no enum parameter.
+The proof goes through `sigOfK?` instead, which reads `t`'s enumerated
+types through its home unit's table as their compatible integer types:
+both the declaration's and `fty`'s signature equal `t`'s `sigOfK?`
+signature, so they are one. -/
 theorem extSigOK_of_extCallOK {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {sym : String}
     {fty : FunType} {argTys : List CType} {vs : List C.Val} {h' : Nat} {t : FunType} {knr : Bool} (T : Target)
     (h : C.ExtCallOK L E m u sym fty argTys vs h' t knr) (hp : fty.prototyped = true) {sig : Sig}
