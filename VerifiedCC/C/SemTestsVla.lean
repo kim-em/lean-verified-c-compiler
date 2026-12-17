@@ -1004,6 +1004,29 @@ theorem vla_std_example :
      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
        (.int (ints := [99, 0, 0, 0]) (SemTestsVolatile.exposeInts _ [99, 0, 0, 0]) rfl))⟩
 
+/-- The address of `(*p)[2]` in that example, from `p`'s new value: with
+the bound `n` saved (block 0 holding 3) and `a` in block 1, `*p` for `p`
+at `a[1]` (offset 12) designates the row there, which decays at its
+exact size from the saved bound (12 bytes, `vlaExact`) to a pointer to
+its first element at offset 12, and `+ 2` (element size 4) gives offset
+20, `a[1][2]`, where the store above writes. -/
+def mRowsB : Mem := (m0.alloc 48 16).1
+def starP : Ast.Expr := .mk (.deref rowPE false) vlaTy .lvalue default
+def elemPE : Ast.Expr := .mk (.conv .arrayDecay starP false false) (.mk (.pointer intTy) {} none) .rvalue default
+
+theorem vla_std_example_row :
+    Red ctxV (.op (.deref rowPE false) vlaTy [.val (.ptr (.blk 1 12)) []]) mRowsB (.loc (.blk 1 12) []) mRowsB ∧
+      decayExtent ctxV.L ctxV.act mRowsB starP = (12, 4) ∧
+      Red ctxV (.op (.conv .arrayDecay starP false false) (.mk (.pointer intTy) {} none) [.loc (.blk 1 12) []])
+        mRowsB (.val (.ptr (.blk 1 12)) []) mRowsB ∧
+      Red ctxV (.op (.ptrAdd elemPE idxE 4 false) (.mk (.pointer intTy) {} none)
+          [.val (.ptr (.blk 1 12)) [], .val (.int 2) []]) mRowsB
+        (.val (.ptr (.blk 1 20)) []) (mRowsB.commitAdd (.blk 1 12) ((if false then -2 else 2) * 4)) :=
+  ⟨.deref, rfl,
+   .arrayDecay (n := 12) (al := 4) rfl
+     (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))),
+   .ptrAdd (noConflict_empty _ (by simp)) (.blk rfl rfl rfl (by decide) (by decide) (by decide))⟩
+
 /-- `&a[0] - &a[2]` with rows of 12 bytes (`int a[3][n]`, `n = 3`) is
 -2: the left operand minus the right, in rows (C17 6.5.6p9;
 `frontend_vm_ptr_diff`). -/
@@ -1559,6 +1582,17 @@ theorem member_row_decay_chain :
     decayExtent LVr2 actA mAp (derefRow (addRow (addRow sA2 1 false) 0 false)) = (32, 1) ∧
       decayExtent LVr2 actA mAp (derefRow (addRow (addRow sA2 1 false) 1 true)) = (32, 1) ∧
       decayExtent LVr2 actA mAp (derefRow (addRow (dz rowPtrR) 1 false)) = (32, 32) := ⟨rfl, rfl, rfl⟩
+
+/-- And through a comma expression: `(*((void)0, s.a))` asks what
+`s.a[0]` asks (1), the comma's value being the member's decay
+(`elemPathAlign`). -/
+def voidZ : Ast.Expr := .mk (.intConst 0) (.mk .void {} none) .rvalue default
+def commaRow (p : Ast.Expr) : Ast.Expr := .mk (.comma voidZ p) rowPtrR .rvalue default
+
+theorem member_row_decay_comma :
+    decayExtent LVr2 actA mAp (derefRow (commaRow sA2)) = (32, 1) ∧
+      decayExtent LVr2 actA mAp (derefRow (addRow (commaRow sA2) 1 false)) = (32, 1) ∧
+      decayExtent LVr2 actA mAp (derefRow (commaRow (dz rowPtrR))) = (32, 32) := ⟨rfl, rfl, rfl⟩
 
 /-- A conversion to a pointer to a VLA of structures asks no alignment
 (`ptrAlign` 1: it has no composite table): `(struct S (*)[n])((char *)&a

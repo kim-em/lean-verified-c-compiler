@@ -2815,14 +2815,14 @@ Not covered, stuck:
 
 * a `goto`, `break` or `continue` out of a statement expression in the
   value of a `return` inside a VLA's scope, that stays in the scope
-  (`int a[n]; return ({ goto out; 0; }); out: return a[0];`, or `return
-  ({ break; 0; });` in a loop inside the scope): the frontend wraps the
+  (`int a[n]; a[0] = 42; return ({ goto out; 0; }); out: return a[0];`,
+  or `return ({ break; 0; });` in a loop inside the scope): the frontend wraps the
   `return` in `vlaExit`, whose rule (`Step.vlaExitS`) puts the arrays on
   a block frame before the value is evaluated, so the jump, leaving
   that frame (`gotoLeave`, `breakOut`, `continueAt`), frees them though
   it stays in their scope: a later access to them is then undefined
   here (`.wrong`, a read of a dead object), and the next `vlaExit` has
-  no step (its arrays are dead). GCC returns `a[0]`. This is spurious
+  no step (its arrays are dead). GCC returns 42. This is spurious
   undefined behaviour of the source semantics. Keeping the pending
   return's cleanup apart from the scopes jumps leave needs a frame of
   its own, a queued follow-up (a dedicated `Cont` frame for a
@@ -7903,7 +7903,12 @@ checked for compatibility (*Type compatibility*).
   common pointer type (`c ? p : &a` with `n = 2` and `int a[3]`: 6.5.15p3
   asks compatible pointed-to types, and 6.7.6.2p6 makes the unequal
   evaluated bounds undefined whichever arm is chosen; here the
-  conversion of `&a` is not checked, as for the comparison). A subtraction is checked (`SameVmSize`, `SameShape`:
+  conversion of `&a` is not checked, as for the comparison), nor a
+  conditional whose composite type needs a bound that is not evaluated
+  (`0 ? (int (*)[n])a : a` for `int a[2][n]`: the unchosen arm's cast
+  sets a fresh bound that `Red.condL` skips, and 6.2.7p3 makes forming
+  the composite type from a VLA whose size expression is not evaluated
+  undefined; here it is defined). A subtraction is checked (`SameVmSize`, `SameShape`:
   `vmPtrDiff` asks the two pointee types' evaluated lengths to agree in
   every dimension where both are known, so `int (*)[n][m]` with `n = 3`
   and `m = 4` and `int (*)[2][6]`, of one size, differ too
@@ -8077,7 +8082,8 @@ checked for compatibility (*Type compatibility*).
   explicit alignment than its rows' (`int a[2][3]
   __attribute__((aligned(64)))`) asks the row's 4, since `s.a[1]` is at
   offset 12 (`member_row_decay_align`; `(*(s.a + 1 + 0))` asks what
-  `s.a[1]` asks, `member_row_decay_chain`). The intake refuses packed
+  `s.a[1]` asks, `member_row_decay_chain`, and so does `(*((void)0,
+  s.a))`, through a comma expression, `member_row_decay_comma`). The intake refuses packed
   structures (tests/lean/StructsTests.lean, `struct
   __attribute__((packed)) s { char c; int a; } g;` is `slice.type`), as
   well as VLAs. A conversion to a

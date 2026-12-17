@@ -703,9 +703,11 @@ def memberPathAlign (cs : Array Composite) : Expr → Option Nat
   | _ => none
 
 /-- `memberPathAlign` of the array member that the pointer `p` points
-into: `p` is its decay moved by whole elements (`s.a + 1 + 0`). -/
+into: `p` is its decay moved by whole elements (`s.a + 1 + 0`), also as
+the value of a comma expression (`((void)0, s.a)`, C17 6.5.17p2). -/
 def elemPathAlign (cs : Array Composite) : Expr → Option Nat
   | .mk (.ptrAdd p _ _ _) .. => elemPathAlign cs p
+  | .mk (.comma _ p) .. => elemPathAlign cs p
   | .mk (.conv .arrayDecay x _ _) .. => memberPathAlign cs x
   | _ => none
 end
