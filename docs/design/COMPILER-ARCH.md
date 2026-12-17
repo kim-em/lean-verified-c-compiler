@@ -210,8 +210,10 @@ the target of its simulation).
   `NoConflict`/`WriteClash`, indeterminate uses that Lc copies): the
   `SilentBad` disjunct. Also lane A: progress, that the C execution is
   never stuck, for the no-stuck theorem *(proved, `Proof/Progress/*`)*:
-  `C.progress_units` takes `Typed` and `Scoped` (`Frontend/Scoped.lean`)
-  of each unit and the startup premise `InitMem`; see the statement.
+  `C.progress_units` takes `Typed` and `Scoped`
+  (`VerifiedCCSpec/Frontend/Scoped.lean`) of each unit and the startup
+  premise `InitMem`, and excludes `.stuck` from the initial state
+  `(.wait [] m₀, [])`; see the statement.
   `InSlice` alone is not enough (`ScopeTests.checkGap`: an `InSlice` AST
   with an unbound local). `Scoped` follows from `Typed` and `InSlice`
   (`WellTyped.scoped_of_typed`), and both from
@@ -530,11 +532,9 @@ the target of its simulation).
   selection keeps every function's slots and signature. `ShapeExtra`
   (decided by `ShapeExtra.check`, which the pipeline runs) adds to
   `Cfg.Ok` what selection needs: see `ShapeExtra` and `FuncExtra`
-  (`Proof/Select/Ok.lean`): distinct block parameters, declared slot
-  references and distinct function names, and each function's
-  `FuncExtra` (its instruction, terminator and parameter checks,
-  `instExtra`, `termExtra`, `paramOkB`, and no floating operation,
-  `fltFree`). The selected entry block zeroes the
+  (`Proof/Select/Ok.lean`) for its fields (`blockParams`, `slotRefs`,
+  `names`, and `funcs`, each function's `FuncExtra`: `insts`, `terms`, `params`,
+  and `fltFree`, see `funcFltFree`). The selected entry block zeroes the
   registers of the temporaries live at the entry (the flat semantics
   starts every temporary at zero, `Mx` registers hold anything) before
   storing the arguments; the relation covers only the function's
