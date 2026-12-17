@@ -282,6 +282,19 @@ refused_by "PIE level -1 in codegen" "the record's PIE level is not 0, 1 or 2" l
 refused_by "PIE level null in codegen" "the record's PIE level is not 0, 1 or 2" lv0.rec lv0.o 'r["config"]["codegen"]["pie"] = None'
 # The level is checked before the assembly digest.
 refused_by "PIE level 3 and another assembly digest" "the record's PIE level is not 0, 1 or 2" lv0.rec lv0.o 'r["config"]["codegen"]["pie"] = 3; r["object"]["asmSha256"] = "0" * 64'
+# A valid level the object's note disagrees with, and another assembly
+# digest: the digest (check 6) is refused before the note (check 7).
+refused_by "PIE level 2 (the object's 1) and another assembly digest" "the record's unit compiles to other assembly than the record names" lv1.rec lv1.o 'r["config"]["codegen"]["pie"] = 2; r["object"]["asmSha256"] = "0" * 64'
+# A -fno-pie compile that defines __PIE__ itself: the recorded level is
+# the flag's, 0, not the macro's.
+printf 'int f(void) {\n#if __PIE__ == 2\n  return 77;\n#else\n  return 33;\n#endif\n}\n' > dpie.c
+rm -f dpie.log dpie.chk
+if "$cc" -fno-pie -D__PIE__=2 -c dpie.c -o dpie.o -fvcc-ast-record=dpie.rec > dpie.log 2>&1 && [ -s dpie.rec ] &&
+   py "import json; r = json.load(open('dpie.rec')); assert r['config']['codegen']['pie'] == 0 and r['source']['pie'] == 0, (r['config']['codegen']['pie'], r['source']['pie'])" &&
+   "$cc" -fno-pie -D__PIE__=2 -S dpie.c -o dpie.s >> dpie.log 2>&1 && grep -q '\$77' dpie.s && ! grep -q '\$33' dpie.s &&
+   "$cc" --check-ast-record=dpie.rec dpie.o > dpie.chk 2>&1 && has "matches dpie.o" < dpie.chk; then
+  pass "check: -fno-pie -D__PIE__=2 records level 0 (both fields) and checks"
+else fail "check: -fno-pie -D__PIE__=2 ($(tail -2 dpie.log; [ -e dpie.chk ] && tail -2 dpie.chk))"; fi
 # source.pie alone changed (to another valid level): the object's unit
 # record differs.
 refused_by "source.pie 2, the object's 1" "another source, directory, dialect, PIE level" lv1.rec lv1.o 'assert r["source"]["pie"] == 1; r["source"]["pie"] = 2'

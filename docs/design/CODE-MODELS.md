@@ -1575,8 +1575,10 @@ Each PR is reported before it starts.
    `CodeModel`, with no default; the driver sets `nonPic` or `pie`
    (`Driver.CUnit.codeModelOf`) until PR 6 selects `pic`. Under `pic`,
    `emitFunc` (`Backend/X64/Emit.lean`) starts with `entryLabels`, which puts the alias `.Lv<encTag tag>_<fi>_a` (from `aliasCode`; `fi` the
-   function's index in `Mx.Unit.funcs`, from 0: the unit's function
-   definitions, internal ones included, declarations not) just before an external
+   function's zero-based position in `Mx.Unit.funcs`, the unit's function
+   definitions, internal ones included; an earlier declaration can set
+   where a definition comes in that order, as in `srcFwd` of
+   `Compile/CodeModelTests.lean`) just before an external
    function's label, and `callLabel` (`Backend/X64/Seq.lean`) sends the unit's direct calls of
    its own external functions to it. The compiler emits no weak
    definition. The call lowering theorem is `importCall_lowering`

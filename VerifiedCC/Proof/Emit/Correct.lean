@@ -306,7 +306,7 @@ structure ECtx where
 /-- The options of the `u`-th unit. -/
 def optsOf (os : List Opts) (u : Nat) : Opts := os[u]?.getD default
 
-/-- The names of the `u`-th unit's functions (`emitUnit`'s `funcNames`),
+/-- The symbol references of the `u`-th unit's functions (`emitUnit`'s `funcNames`),
 and `[]` when there is no `u`-th unit. -/
 def fnsOf (ms : List Mx.Unit) (u : Nat) : List SymRef := ((ms[u]?).map funcNames).getD []
 
@@ -322,7 +322,7 @@ def ECtx.tgt (E : ECtx) : LTS Open.OState C.Event := Open.lts E.I
 /-- The function's number in its unit (for its labels). -/
 def fidx (E : ECtx) (a : Mx.Act) : Nat := ((E.P[a.unit]?).map fun un => un.funcs.idxOf a.fn).getD 0
 
-/-- The names of the `u`-th unit's functions (`fnsOf`). -/
+/-- The symbol references of the `u`-th unit's functions (`fnsOf`). -/
 def ECtx.fns (E : ECtx) (u : Nat) : List SymRef := fnsOf E.P u
 
 theorem ECtx.fns_of {E : ECtx} {u : Nat} {un : Mx.Unit} (h : E.P[u]? = some un) : E.fns u = funcNames un :=

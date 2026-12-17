@@ -94,7 +94,8 @@ def EItem.ofCode (c : Code) : List EItem := c.map .dir
 
 /-! ### Functions -/
 
-/-- The names of the unit's functions, in order. -/
+/-- The symbol references of the unit's functions (with their linkage), in
+unit order. -/
 def funcNames (u : Mx.Unit) : List SymRef := u.funcs.map Mx.Func.name
 
 /-- The index `idxOf` of a symbol reference in `funcNames` is that of the
@@ -117,12 +118,12 @@ then its symbol's. -/
 def entryLabels (o : Opts) (fi : Nat) (f : Mx.Func) : Code :=
   aliasCode o fi f ++ [.label (symLabel o f.name)]
 
-/-- The context function `fi`, `f`, of a unit whose functions' names are
+/-- The context function `fi`, `f`, of a unit whose functions' symbol references are
 `fns` is emitted in, under the assignment `a`. -/
 def SCtx.ofFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
   { fr := Frame.ofFunc f a, a, o, fi, fns, params := fun l => ((f.blocks.lookup l).map (·.params)).getD [] }
 
-/-- The code of one function of a unit whose functions' names are `fns`
+/-- The code of one function of a unit whose functions' symbol references are `fns`
 (`funcNames`): its
 entry labels, prologue, a jump to the entry block, its blocks, its
 trampolines, its end label. -/

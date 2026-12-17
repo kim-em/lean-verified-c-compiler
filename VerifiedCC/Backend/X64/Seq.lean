@@ -36,8 +36,8 @@ its trampolines' (`trampLabel`), its end (`endLabel`) and, in a PIC
 compile and with external linkage, its alias (`aliasLabel`), so these
 `.Lv` labels are distinct across a link whenever the tags are
 (docs/design/LINKING.md). For all the units' labels, see `uLabels_cross`;
-that a foreign component's labels are apart from them is the link's
-premise (`ForeignFor.labelsApart`, `Main.Reserved`).
+for the foreign labels the link keeps, see the premise
+`ForeignFor.labelsApart` (over `keptLabels`, apart from `Main.Reserved`).
 The tag is encoded injectively into label characters (`encTag`).
 -/
 
@@ -93,7 +93,7 @@ compile, when it has external linkage (`callLabel` checks that the unit
 defines `g`). -/
 def hasAlias (o : Opts) (g : SymRef) : Bool := o.codeModel == .pic && !g.internal
 
-/-- The label of a direct call of `g` from a unit whose functions' names
+/-- The label of a direct call of `g` from a unit whose functions' symbol references
 are `fns` (in order, `funcNames`): the alias of the unit's own function
 `g` when it has one (`hasAlias`), otherwise `g`'s label. -/
 def callLabel (o : Opts) (fns : List SymRef) (g : SymRef) : String :=
@@ -164,7 +164,7 @@ structure SCtx extends FCtx where
   o : Opts
   /-- The function's number in the unit (for local labels). -/
   fi : Nat
-  /-- The names of the unit's functions, in order (`funcNames`; for the
+  /-- The symbol references of the unit's functions, in unit order (`funcNames`; for the
   direct calls' labels, `callLabel`). -/
   fns : List SymRef
   /-- The parameters of each block. -/
